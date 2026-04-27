@@ -40,5 +40,5 @@ draw :: proc() {
 		}
 	}
 
-	karl2d.draw_text("draw_from_atlas", {10, 10}, 20, karl2d.BLACK)
+	karl2d.draw_text("Draw from atlas", {10, 10}, 20, karl2d.BLACK)
 }
