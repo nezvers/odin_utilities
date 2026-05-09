@@ -136,7 +136,7 @@ GetValue :: proc(input_id: InputID)->f32 {
 }
 
 // Read float value for directions -1 to 1
-GetValueDirection :: proc(negative: InputID, positive: InputID)->f32 {
+GetValueAxis :: proc(negative: InputID, positive: InputID)->f32 {
     return GetValue(positive) - GetValue(negative)
 }
 
