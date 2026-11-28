@@ -51,7 +51,7 @@ prePush :: proc() -> int {
 	}
 	if base == "" { return 0 }
 	fmt.printfln("pre-push: tests and browser checks of the packages changed since %s, not their dependents (git push --no-verify skips this)", base)
-	process, start_error := os.process_start({command = {"odin", "run", "tool/test", "--", "--since", base, "--browser", "--direct"}, stdout = os.stdout, stderr = os.stderr})
+	process, start_error := os.process_start({command = {"odin", "run", "tool/test", "--", "--since", base, "--browser", "--direct", "--jobs", "4"}, stdout = os.stdout, stderr = os.stderr})
 	if start_error != nil {
 		fmt.eprintln("pre-push: could not start tool/test:", start_error)
 		return 1
