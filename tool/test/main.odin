@@ -10,7 +10,7 @@
 //     odin run tool/test -- --all           every package that has tests
 //     odin run tool/test -- --list          only say which packages would run
 //     (a run with 4+ packages and 30+ s of tests ends with its three slowest packages)
-//     odin run tool/test -- --jobs 4        run up to 4 packages at the same time (default 1). A package that needs a fixed port or file of its own may fail when run next to another:
+//     odin run tool/test -- --jobs 4        run up to 4 packages at the same time (the default with --all, else 1; --jobs 1 for one at a time). A package that needs a fixed port or file of its own may fail when run next to another:
 //                                           the output of each package is printed whole when it is done. Timings of the slowest packages are then of a loaded machine
 //     odin run tool/test -- --verbose       print the whole output of a failing package, not only its errors
 //     odin run tool/test -- --cross         instead of the tests: `odin check` the selected packages (with or without tests) for linux_amd64 and darwin_arm64, which finds what only Windows
@@ -55,7 +55,7 @@ Package :: struct {
 main :: proc() {
     explicit: [dynamic]string
     since: string
-    jobs: int = 1
+    jobs: int = 0                   // 0: not given, 4 with --all and 1 otherwise
     all, list, verbose, levels, cross, browser, direct, update_goldens, check_goldens: bool
     arguments: []string = os.args[1:]
     for i := 0; i < len(arguments); i += 1 {
@@ -82,6 +82,8 @@ main :: proc() {
             append(&explicit, strings.trim_right(arguments[i], "/\\"))
         }
     }
+
+    if jobs == 0 { jobs = 4 if all else 1 }
 
     if check_goldens {
         os.exit(checkGoldens())
