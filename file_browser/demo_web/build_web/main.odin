@@ -4,7 +4,7 @@
 //
 // --check loads the page in a headless Chrome or Edge after the build and fails when it writes errors to its console.
 // --drive chrome|edge|firefox clicks through the page in that browser (open a picture and a sound, play, save both, invert, save again; exit code 3 when the browser is not installed),
-// --screenshots <folder> keeps pictures of the steps, --no-build uses the last build.
+// --update-golden writes the stored picture the last step is compared with (file_browser/demo_web/golden), --screenshots <folder> keeps pictures of the steps, --no-build uses the last build.
 //
 // The result is in file_browser/demo_web/game/bin/web (index.html, main.wasm, odin.js and the two JavaScript files of the audio of Karl2D and of file_browser).
 // --serve then serves that folder (Ctrl+C stops), --open opens the page in the default browser.
@@ -27,6 +27,7 @@ main :: proc() {
 	serve, open_browser, check, no_build: bool
 	drive_browser: Maybe(browser_drive.Browser)
 	screenshots: string
+	update_golden: bool
 	port: int = 8000
 	odin_arguments: [dynamic]string
 	arguments: []string = os.args[1:]
@@ -35,6 +36,7 @@ main :: proc() {
 		case "--serve": serve = true
 		case "--check": check = true
 		case "--no-build": no_build = true
+		case "--update-golden": update_golden = true
 		case "--screenshots":
 			i += 1
 			if i >= len(arguments) {
@@ -85,7 +87,7 @@ main :: proc() {
 	fmt.printfln("Done: %s/bin/web", SOURCE)
 	if browser, drive_it := drive_browser.?; drive_it {
 		// the click-through in a real browser (exit code 3 when it is not installed)
-		os.exit(drive.ClickThrough(SOURCE + "/bin/web", browser, screenshots))
+		os.exit(drive.ClickThrough(SOURCE + "/bin/web", browser, screenshots, update_golden))
 	}
 	if check {
 		// the page is loaded in a headless Chrome or Edge: what only a browser sees (a wrong import name, a 404) is reported
