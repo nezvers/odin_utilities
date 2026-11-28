@@ -414,6 +414,8 @@ Job :: struct {
     dirs: []string,
     verbose: bool,
     next: int,                  // the next package to take (atomic)
+    done: int,                  // packages finished (atomic), for the counter in front of a line
+    counter: bool,              // a parallel run shows "[12/36]" before each package
     print_lock: sync.Mutex,     // a package prints its lines when it is done, one at a time
     results: []JobResult,
 }
@@ -439,7 +441,7 @@ runAll :: proc(wanted: []string, verbose: bool, jobs: int, timings: ^[dynamic]Ti
         }
     }
     dirs := ordered[:]
-    job: Job = {dirs = dirs, verbose = verbose, results = make([]JobResult, len(dirs))}
+    job: Job = {dirs = dirs, verbose = verbose, counter = jobs > 1, results = make([]JobResult, len(dirs))}
     workers: [dynamic]^thread.Thread
     for _ in 1 ..< min(jobs, len(dirs)) {
         append(&workers, thread.create_and_start_with_data(&job, jobWorker))
@@ -469,7 +471,9 @@ jobWorker :: proc(data: rawptr) {
         strings.builder_init(&output, context.allocator)
         ok: bool = runPackage(job.dirs[index], job.verbose, &output)
         job.results[index] = {ok, strings.to_string(output), time.duration_seconds(time.tick_since(start))}
+        finished: int = sync.atomic_add(&job.done, 1) + 1
         sync.mutex_lock(&job.print_lock)
+        if job.counter { fmt.printf("[%d/%d] ", finished, len(job.dirs)) }
         fmt.print(job.results[index].output)
         sync.mutex_unlock(&job.print_lock)
     }
