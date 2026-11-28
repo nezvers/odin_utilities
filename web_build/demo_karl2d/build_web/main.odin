@@ -7,6 +7,9 @@ import "core:fmt"
 import "core:os"
 import web_build "../.."
 
+// The demo draws four textures, a font and a text: a page that started and drew nothing (a resource that did not load) has one color
+DRAWN_COLORS :: 16
+
 main :: proc() {
 	check: bool
 	odin_arguments: [dynamic]string
@@ -28,7 +31,7 @@ main :: proc() {
 	}
 	fmt.println("Done: demo_karl2d/game/bin/web. Serve that folder, for example `python -m http.server` inside of it.")
 	if check {
-		result: web_build.WebBuildCheckResult = web_build.WebBuildCheck(config)
+		result: web_build.WebBuildCheckResult = web_build.WebBuildCheck(config, min_colors = DRAWN_COLORS)
 		fmt.printfln("page check: %v %s", result.status, result.message)
 		if result.status == .NO_BROWSER { os.exit(3) }
 		if result.status == .FAILED || result.status == .NOT_RUN { os.exit(1) }
