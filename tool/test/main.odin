@@ -5,6 +5,7 @@
 //     odin run tool/test -- --direct        only the packages whose own files changed, not the ones that import them (quick: the push hook uses it; the full run stays the check before a commit)
 //     odin run tool/test -- --update-goldens   write the stored page pictures again (the web demos and the extension options page; they build first): for an intended change of the look.
 //                                           Look at the pictures, then commit them. Runs no tests
+//     odin run tool/test -- --check-goldens    what --update-goldens would change: draws the pages again and tells, for each stored picture, the share of pixels that differ; the stored pictures are kept
 //     odin run tool/test -- ui reports      these packages, whatever changed
 //     odin run tool/test -- --all           every package that has tests
 //     odin run tool/test -- --list          only say which packages would run
@@ -25,6 +26,7 @@
 package main
 
 import "core:fmt"
+import "core:image/png"
 import "core:os"
 import "core:slice"
 import "core:strings"
@@ -46,7 +48,7 @@ Package :: struct {
 main :: proc() {
     explicit: [dynamic]string
     since: string
-    all, list, verbose, levels, cross, browser, direct, update_goldens: bool
+    all, list, verbose, levels, cross, browser, direct, update_goldens, check_goldens: bool
     arguments: []string = os.args[1:]
     for i := 0; i < len(arguments); i += 1 {
         switch arguments[i] {
@@ -58,6 +60,7 @@ main :: proc() {
         case "--browser": browser = true
         case "--direct": direct = true
         case "--update-goldens": update_goldens = true
+        case "--check-goldens": check_goldens = true
         case "--since":
             i += 1
             if i >= len(arguments) { fail("--since needs a commit or branch") }
@@ -68,6 +71,9 @@ main :: proc() {
         }
     }
 
+    if check_goldens {
+        os.exit(checkGoldens())
+    }
     if update_goldens {
         failures: int
         for update in GOLDEN_UPDATES {
@@ -438,6 +444,60 @@ GOLDEN_UPDATES := [?]BrowserCheck{
     {"file_browser", {"odin", "run", "file_browser/demo_web/build_web", "--", "--drive", "chrome", "--update-golden"}, "", {}},
     {"web_build demo", {"odin", "run", "demo_karl2d/build_web", "--", "--update-golden"}, "web_build", {}},
     {"youtube_shorts options", {"odin", "run", "youtube_shorts/tool", "--", "edge", "--drive", "edge", "--update-golden"}, "browser_extension", {}},
+}
+
+// The stored pictures the updates above write
+GOLDEN_FILES :: [?]string{"file_browser/demo_web/golden/inverted.png", "web_build/demo_karl2d/golden/page.png", "browser_extension/youtube_shorts/golden/options_start.png", "browser_extension/youtube_shorts/golden/options_changed.png"}
+
+// Draw the pages again and say how much each stored picture would change; the stored files are put back. Exit code 0 when nothing differs by more than a pixel or two, 1 when a picture changed or an update failed
+checkGoldens :: proc() -> int {
+    old: [len(GOLDEN_FILES)][]u8
+    for path, i in GOLDEN_FILES {
+        data, error := os.read_entire_file(path, context.allocator)
+        if error == nil { old[i] = data }
+    }
+    failed: bool
+    for update in GOLDEN_UPDATES {
+        if !runBrowserCheck(update.name, update.command, update.working_dir) { failed = true }
+    }
+    changed: bool
+    for path, i in GOLDEN_FILES {
+        fresh, error := os.read_entire_file(path, context.allocator)
+        if error != nil { fmt.printfln("%-62s not written", path); failed = true; continue }
+        if old[i] == nil {
+            fmt.printfln("%-62s new picture", path)
+            changed = true
+            continue
+        }
+        share, comparable := pictureDifference(old[i], fresh)
+        switch {
+        case !comparable: fmt.printfln("%-62s changed (the size or the format differ)", path); changed = true
+        case share > 0: fmt.printfln("%-62s %.2f%% of the pixels differ", path, share * 100); changed = true
+        case: fmt.printfln("%-62s the same", path)
+        }
+        // the stored picture stays until --update-goldens
+        if os.write_entire_file(path, old[i]) != nil { fmt.printfln("could not put %s back: restore it with git checkout", path); failed = true }
+    }
+    if changed { fmt.println("the stored pictures were not changed: --update-goldens writes the new ones") }
+    return 1 if failed || changed else 0
+}
+
+// The share of pixels of two PNG files (8 bit, 3 or 4 channels) that differ in a color channel; not comparable when the sizes differ
+pictureDifference :: proc(a, b: []u8) -> (share: f64, comparable: bool) {
+    first, first_error := png.load_from_bytes(a, allocator = context.temp_allocator)
+    second, second_error := png.load_from_bytes(b, allocator = context.temp_allocator)
+    if first_error != nil || second_error != nil || first.depth != 8 || second.depth != 8 || first.channels < 3 || second.channels < 3 { return 0, false }
+    if first.width != second.width || first.height != second.height { return 0, false }
+    different: int
+    for pixel in 0 ..< first.width * first.height {
+        for channel in 0 ..< 3 {
+            if first.pixels[pixel * first.channels + channel] != second.pixels[pixel * second.channels + channel] {
+                different += 1
+                break
+            }
+        }
+    }
+    return f64(different) / f64(first.width * first.height), true
 }
 
 // The checks that need a browser: a program that prints its verdict (see runBrowserCheck) and the packages whose change makes it worth running (the ones it is made of)
