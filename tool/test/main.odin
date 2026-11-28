@@ -151,6 +151,7 @@ main :: proc() {
 
     failures: int
     start: time.Tick = time.tick_now()
+    if !cross && portClashes() { failures += 1 }
     if cross {
         unchecked: int
         for dir in order {
@@ -354,6 +355,34 @@ crossCheck :: proc(dir: string, package_found: ^Package) -> CrossResult {
 }
 
 Timing :: struct { dir: string, seconds: f64 }
+
+// Tests that start a server use a fixed port of their own (3100..3299): two files with the same one fail when their packages run side by side (--jobs).
+// Looks at the tracked .odin and .gd files; a port twice in one file is fine.
+portClashes :: proc() -> bool {
+    state, stdout, _, error := os.process_exec({command = {"git", "grep", "-noE", `port ?= ?3[12][0-9]{2}|"3[12][0-9]{2}"|[ (,]3[12][0-9]{2}\)`, "--", "*.odin", "*.gd"}}, context.temp_allocator)
+    if error != nil || state.exit_code > 1 { return false }
+    files: map[string][dynamic]string
+    for line in strings.split_lines(string(stdout), context.temp_allocator) {
+        parts: []string = strings.split_n(line, ":", 3, context.temp_allocator)
+        if len(parts) < 3 { continue }
+        digits: string
+        for i in 0 ..< len(parts[2]) - 3 {
+            candidate: string = parts[2][i:i + 4]
+            if candidate[0] == '3' && (candidate[1] == '1' || candidate[1] == '2') && candidate[2] >= '0' && candidate[2] <= '9' && candidate[3] >= '0' && candidate[3] <= '9' { digits = candidate }
+        }
+        if digits == "" { continue }
+        if digits not_in files { files[digits] = make([dynamic]string, context.temp_allocator) }
+        list: ^[dynamic]string = &files[digits]
+        if !slice.contains(list[:], parts[0]) { append(list, parts[0]) }
+    }
+    clashed: bool
+    for port, list in files {
+        if len(list) < 2 { continue }
+        fmt.printfln("FAIL port %s is used by %d files that can run at the same time: %s", port, len(list), strings.join(list[:], ", ", context.temp_allocator))
+        clashed = true
+    }
+    return clashed
+}
 
 TIMES_FILE :: ".test_times"
 
