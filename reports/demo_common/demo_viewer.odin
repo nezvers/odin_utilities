@@ -43,6 +43,8 @@ draw :: proc(ctx: ^kit.Context) {
     screen_end(&screen)
 }
 
+keyboard_from: int // the section before the keys of the script
+
 script: []kit.Step = {
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return len(report.sections) >= 10 && view.section == -1 }, "the whole report is loaded and all of it is shown"),
@@ -67,6 +69,11 @@ script: []kit.Step = {
     kit.Click({60, 333}),
     kit.Wait(4),
     kit.Capture("numbers_convolution"),
+    // the keyboard: the click left the focus on this entry, Tab goes to the next one and Space picks it, Shift+Tab and Space come back
+    kit.Check(proc(ctx: ^kit.Context) -> bool { keyboard_from = view.section; return keyboard_from >= 0 && keyboard_from + 1 < len(report.sections) }, "a section with a next one is shown"),
+    kit.Tap(.TAB), kit.Wait(2),
+    kit.Tap(.SPACE), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return view.section == keyboard_from + 1 }, "Tab and Space pick the next section"),
     // the filter field of the left side
     kit.Click({156, 692}),
     kit.Wait(2),
