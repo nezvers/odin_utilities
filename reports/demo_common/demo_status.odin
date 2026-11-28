@@ -99,5 +99,9 @@ script: []kit.Step = {
         table: ^reports.Table = &report.sections[2].blocks[0].table
         return reports.TableCell(table, 3, 1).status == .FAIL && reports.TableCell(table, 0, 1).status == .OK && reports.TableCell(table, 2, 2).status == .OK
     }, "the budgets gave their statuses"),
+    // the keyboard: the click left the focus on history, Tab goes to the next entry of the list and Space picks it
+    kit.Tap(.TAB), kit.Wait(2),
+    kit.Tap(.SPACE), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return view.section == 4 && report.sections[view.section].title == "review" }, "Tab and Space pick the next section (review)"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return ui.UiProblems(&screen.ctx) == {} }, "the frames had no problems"),
 }
