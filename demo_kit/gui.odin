@@ -9,6 +9,10 @@ package demo_kit
 //     kit.Spinner(ctx, {10, 100, 200, 24}, "Gravity", &gravity, 1, 1, 1000)
 //
 // A widget under the kit's demo menu (ctx.ui_hover) does not react. A mouse press that began on a widget belongs to it until it is let go.
+//
+// The keyboard: Tab and Shift+Tab walk the widgets in the order they were called in the last frame, the focused one has a blue outline; Space or Enter presses a Button or Toggle, Left and
+// Right move a Slider by a twentieth of its range. A click on a widget focuses it too. A widget is known by its rectangle (that is what a demo keeps the same from frame to frame).
+// Limits: the focus order is the call order, a TextField takes no part (it has its own `focused`), Tab does nothing in a frame after one without widgets.
 
 GUI_TEXT_SIZE :: 16
 GUI_BACKGROUND :: Color{225, 225, 225, 255}
@@ -19,6 +23,54 @@ GUI_BORDER :: Color{90, 90, 90, 255}
 @(private="file")
 gui_active_rect: Rect          // the widget that got the press, a drag that leaves it still belongs to it
 
+GUI_MAX_FOCUS :: 64
+
+@(private="file")
+gui_frame: int = -1             // the frame the lists below belong to
+@(private="file")
+gui_order: [GUI_MAX_FOCUS]Rect  // the widgets of this frame, in call order
+@(private="file")
+gui_count: int
+@(private="file")
+gui_previous: [GUI_MAX_FOCUS]Rect   // the widgets of the last frame: what Tab walks
+@(private="file")
+gui_previous_count: int
+@(private="file")
+gui_focus: Rect
+@(private="file")
+gui_has_focus: bool
+@(private="file")
+gui_activate: bool              // Space or Enter went down this frame while a widget had the focus
+
+// Registers a widget in this frame (the first call of a frame also moves the focus for a Tab). True when it has the focus.
+@(private="file")
+guiRegister :: proc(ctx: ^Context, rect: Rect) -> bool {
+    if ctx.frame != gui_frame {
+        gui_frame = ctx.frame
+        gui_previous, gui_previous_count = gui_order, gui_count
+        gui_count = 0
+        if gui_previous_count > 0 && KeyPressed(&ctx.input, .TAB) {
+            at: int = -1
+            if gui_has_focus {
+                for i in 0 ..< gui_previous_count { if gui_previous[i] == gui_focus { at = i } }
+            }
+            next: int = 0
+            if ShiftDown(&ctx.input) {
+                next = gui_previous_count - 1 if at <= 0 else at - 1
+            } else {
+                next = 0 if at < 0 || at + 1 >= gui_previous_count else at + 1
+            }
+            gui_focus, gui_has_focus = gui_previous[next], true
+        }
+        gui_activate = gui_has_focus && (KeyPressed(&ctx.input, .SPACE) || KeyPressed(&ctx.input, .ENTER))
+    }
+    if gui_count < GUI_MAX_FOCUS {
+        gui_order[gui_count] = rect
+        gui_count += 1
+    }
+    return gui_has_focus && gui_focus == rect
+}
+
 @(private="file")
 guiHovered :: proc(ctx: ^Context, rect: Rect) -> bool {
     return !ctx.ui_hover && PointInRect(ctx.input.mouse_position, rect)
@@ -27,20 +79,27 @@ guiHovered :: proc(ctx: ^Context, rect: Rect) -> bool {
 // True on the frame the button is clicked (pressed on it)
 Button :: proc(ctx: ^Context, rect: Rect, text: string) -> bool {
     hovered: bool = guiHovered(ctx, rect)
+    focused: bool = guiRegister(ctx, rect)
     held: bool = hovered && MouseDown(&ctx.input)
     DrawRect(ctx, rect, GUI_PRESSED if held else GUI_HOVER if hovered else GUI_BACKGROUND)
-    DrawRectOutline(ctx, rect, 1, GUI_BORDER)
+    DrawRectOutline(ctx, rect, 2 if focused else 1, DARK_BLUE if focused else GUI_BORDER)
     DrawTextCentered(ctx, text, {rect.x + rect.z * 0.5, rect.y + rect.w * 0.5}, GUI_TEXT_SIZE, BLACK)
-    return hovered && MousePressed(&ctx.input)
+    if hovered && MousePressed(&ctx.input) {
+        gui_focus, gui_has_focus = rect, true
+        return true
+    }
+    return focused && gui_activate
 }
 
 // A button that stays pressed: flips `value`, returns true when it changed
 Toggle :: proc(ctx: ^Context, rect: Rect, text: string, value: ^bool) -> bool {
     hovered: bool = guiHovered(ctx, rect)
+    focused: bool = guiRegister(ctx, rect)
     DrawRect(ctx, rect, GUI_PRESSED if value^ else GUI_HOVER if hovered else GUI_BACKGROUND)
-    DrawRectOutline(ctx, rect, 1, GUI_BORDER)
+    DrawRectOutline(ctx, rect, 2 if focused else 1, DARK_BLUE if focused else GUI_BORDER)
     DrawTextCentered(ctx, text, {rect.x + rect.z * 0.5, rect.y + rect.w * 0.5}, GUI_TEXT_SIZE, BLACK)
-    if hovered && MousePressed(&ctx.input) {
+    if hovered && MousePressed(&ctx.input) { gui_focus, gui_has_focus = rect, true }
+    if (hovered && MousePressed(&ctx.input)) || (focused && gui_activate) {
         value^ = !value^
         return true
     }
@@ -56,9 +115,10 @@ Slider :: proc(ctx: ^Context, rect: Rect, text: string, value: ^f32, minimum: f3
     range: f32 = max(maximum - minimum, 0.000001)
     fill: f32 = clamp((value^ - minimum) / range, 0, 1)
     DrawRect(ctx, {bar.x, bar.y, bar.z * fill, bar.w}, GUI_PRESSED)
-    DrawRectOutline(ctx, bar, 1, GUI_BORDER)
+    focused: bool = guiRegister(ctx, rect)
+    DrawRectOutline(ctx, bar, 2 if focused else 1, DARK_BLUE if focused else GUI_BORDER)
 
-    if guiHovered(ctx, bar) && MousePressed(&ctx.input) { gui_active_rect = rect }      // by the rectangle the caller gave: the label may change its width every frame
+    if guiHovered(ctx, bar) && MousePressed(&ctx.input) { gui_active_rect = rect; gui_focus, gui_has_focus = rect, true }      // by the rectangle the caller gave: the label may change its width every frame
     changed: bool = false
     if gui_active_rect == rect && MouseDown(&ctx.input) {
         t: f32 = clamp((ctx.input.mouse_position.x - bar.x) / bar.z, 0, 1)
@@ -67,6 +127,13 @@ Slider :: proc(ctx: ^Context, rect: Rect, text: string, value: ^f32, minimum: f3
         value^ = new_value
     }
     if gui_active_rect == rect && !MouseDown(&ctx.input) { gui_active_rect = {} }
+    if focused {
+        step: f32 = range * 0.05
+        before: f32 = value^
+        if KeyRepeated(&ctx.input, .LEFT) { value^ = max(value^ - step, minimum) }
+        if KeyRepeated(&ctx.input, .RIGHT) { value^ = min(value^ + step, maximum) }
+        changed ||= value^ != before
+    }
     return changed
 }
 
