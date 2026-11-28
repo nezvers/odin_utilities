@@ -2,6 +2,7 @@
 //
 //     odin run tool/test                    the packages of the uncommitted changes (staged, unstaged, untracked) and the packages that import them
 //     odin run tool/test -- --since main    the changes since a commit or branch (committed ones too)
+//     odin run tool/test -- --direct        only the packages whose own files changed, not the ones that import them (quick: the push hook uses it; the full run stays the check before a commit)
 //     odin run tool/test -- ui reports      these packages, whatever changed
 //     odin run tool/test -- --all           every package that has tests
 //     odin run tool/test -- --list          only say which packages would run
@@ -42,7 +43,7 @@ Package :: struct {
 main :: proc() {
     explicit: [dynamic]string
     since: string
-    all, list, verbose, levels, cross, browser: bool
+    all, list, verbose, levels, cross, browser, direct: bool
     arguments: []string = os.args[1:]
     for i := 0; i < len(arguments); i += 1 {
         switch arguments[i] {
@@ -52,6 +53,7 @@ main :: proc() {
         case "--levels": levels = true
         case "--cross": cross = true
         case "--browser": browser = true
+        case "--direct": direct = true
         case "--since":
             i += 1
             if i >= len(arguments) { fail("--since needs a commit or branch") }
@@ -89,7 +91,7 @@ main :: proc() {
     case:
         changed: map[string]bool = changedPackages(since, packages)
         // the packages that import a changed one, again and again, until nothing is added
-        grew: bool = true
+        grew: bool = !direct
         for grew {
             grew = false
             for dir, package_found in packages {
