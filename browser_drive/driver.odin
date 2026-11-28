@@ -417,6 +417,33 @@ DriverPictureColors :: proc(driver: ^Driver, limit: int) -> (colors: int, error:
     return len(seen), .NONE
 }
 
+// The share (0 to 1) of the pixels of the picture of the page that differ from the PNG file `golden` by more than `tolerance` in a color channel (the edges of letters differ a little between
+// browsers). 1 when the sizes differ. .FILE when the golden is missing: make it with DriverScreenshot once and look at it.
+DriverPictureDiff :: proc(driver: ^Driver, golden: string, tolerance: int = 8) -> (ratio: f64, error: Error) {
+    runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+    if !os.exists(golden) { return 1, .FILE }
+    data, capture_error := driverCapture(driver)
+    if capture_error != .NONE { return 1, capture_error }
+    file, decode_error := base64.decode(data, allocator = context.temp_allocator)
+    if decode_error != nil { return 1, .PROTOCOL }
+    now, now_error := png.load_from_bytes(file, allocator = context.temp_allocator)
+    before, before_error := png.load_from_file(golden, allocator = context.temp_allocator)
+    if now_error != nil || before_error != nil || now.depth != 8 || before.depth != 8 || now.channels < 3 || before.channels < 3 { return 1, .PROTOCOL }
+    if now.width != before.width || now.height != before.height { return 1, .NONE }
+    different: int
+    for pixel in 0 ..< now.width * now.height {
+        for channel in 0 ..< 3 {
+            a: int = int(now.pixels[pixel * now.channels + channel])
+            b: int = int(before.pixels[pixel * before.channels + channel])
+            if abs(a - b) > tolerance {
+                different += 1
+                break
+            }
+        }
+    }
+    return f64(different) / f64(now.width * now.height), .NONE
+}
+
 // A number that is the same for two pictures of the page that are the same (a hash of the PNG; the same pixels give the same PNG)
 DriverPictureHash :: proc(driver: ^Driver) -> (hash: u64, error: Error) {
     // the picture is a few hundred KB of text: give it back at once, a wait takes many of them

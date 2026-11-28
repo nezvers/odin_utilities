@@ -173,6 +173,18 @@ drivePage :: proc(t: ^testing.T, browser: Browser) {
     testing.expect_value(t, DriverScreenshot(driver, shot), Error.NONE)
     data, read_error := os.read_entire_file(shot, context.temp_allocator)
     testing.expectf(t, read_error == nil && len(data) > 100 && data[1] == 'P' && data[2] == 'N' && data[3] == 'G', "%s writes a PNG", name)
+
+    // the picture against a stored one: the same page matches, a page that changed does not
+    ratio, diff_error := DriverPictureDiff(driver, shot)
+    testing.expectf(t, diff_error == .NONE && ratio == 0, "%s: the page matches its own picture: %v %v", name, ratio, diff_error)
+    colors, _ := DriverPictureColors(driver, 100)
+    testing.expectf(t, colors >= 3, "%s: the page has several colors (%d)", name, colors)
+    DriverEvaluate(driver, "document.getElementById('box').style.background = 'green'")
+    DriverWait(driver, 100)
+    ratio, diff_error = DriverPictureDiff(driver, shot)
+    testing.expectf(t, diff_error == .NONE && ratio > 0.001 && ratio < 0.5, "%s: a changed page differs a little: %v", name, ratio)
+    _, missing := DriverPictureDiff(driver, fmt.tprintf("%s/missing.png", directory))
+    testing.expect_value(t, missing, Error.FILE)
 }
 
 @(test)

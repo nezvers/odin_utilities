@@ -30,6 +30,7 @@ errors := browser_drive.DriverConsoleErrors(driver)                  // "" when 
 | `DriverLog`, `DriverWaitForLog(text)`, `DriverLogClear` | every console line (log, info, warn, error; 64 KB, the older half goes when full): wait for a page that says "ready" instead of a fixed time |
 | `DriverConsoleErrors`, `DriverConsoleClear` | uncaught exceptions, `console.error`, failed loads (a 404, a failed import) |
 | `DriverScreenshot(path)` | a PNG of the page |
+| `DriverPictureDiff(golden)` | the share of pixels that differ from a stored PNG (a small tolerance per channel; 1 for another size); write the golden once with `DriverScreenshot` and look at it |
 | `DriverPictureColors(limit)` | how many different colors the picture has (a page that drew nothing has one) |
 | `DriverPictureHash`, `DriverWaitStable`, `DriverWaitChanged(before)` | wait for a canvas that has no event: until the picture is quiet, or until it changed (after a click) and is quiet again. The quiet time must be longer than the page's own delays; a page that always moves times out |
 | `DriverCall`, `DriverSend` | any command of the protocol (`Page.reload`, `browsingContext.reload`, ...) with its JSON params |
