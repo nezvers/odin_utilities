@@ -11,7 +11,7 @@ package demo_kit
 // A widget under the kit's demo menu (ctx.ui_hover) does not react. A mouse press that began on a widget belongs to it until it is let go.
 //
 // The keyboard: Tab and Shift+Tab walk the widgets in the order they were called in the last frame, the focused one has a blue outline; Space or Enter presses a Button or Toggle, Left and
-// Right move a Slider by a twentieth of its range. A click on a widget focuses it too. A widget is known by its rectangle (that is what a demo keeps the same from frame to frame).
+// Right move a Slider by a twentieth of its range. A mouse press drops the focus (a game that jumps on Space must not press the button that was clicked last). A widget is known by its rectangle (that is what a demo keeps the same from frame to frame).
 // Limits: the focus order is the call order, a TextField takes no part (it has its own `focused`), Tab does nothing in a frame after one without widgets.
 
 GUI_TEXT_SIZE :: 16
@@ -62,6 +62,7 @@ guiRegister :: proc(ctx: ^Context, rect: Rect) -> bool {
             }
             gui_focus, gui_has_focus = gui_previous[next], true
         }
+        if MousePressed(&ctx.input) { gui_has_focus = false }
         gui_activate = gui_has_focus && (KeyPressed(&ctx.input, .SPACE) || KeyPressed(&ctx.input, .ENTER))
     }
     if gui_count < GUI_MAX_FOCUS {
@@ -84,11 +85,7 @@ Button :: proc(ctx: ^Context, rect: Rect, text: string) -> bool {
     DrawRect(ctx, rect, GUI_PRESSED if held else GUI_HOVER if hovered else GUI_BACKGROUND)
     DrawRectOutline(ctx, rect, 2 if focused else 1, DARK_BLUE if focused else GUI_BORDER)
     DrawTextCentered(ctx, text, {rect.x + rect.z * 0.5, rect.y + rect.w * 0.5}, GUI_TEXT_SIZE, BLACK)
-    if hovered && MousePressed(&ctx.input) {
-        gui_focus, gui_has_focus = rect, true
-        return true
-    }
-    return focused && gui_activate
+    return (hovered && MousePressed(&ctx.input)) || (focused && gui_activate)
 }
 
 // A button that stays pressed: flips `value`, returns true when it changed
@@ -98,7 +95,6 @@ Toggle :: proc(ctx: ^Context, rect: Rect, text: string, value: ^bool) -> bool {
     DrawRect(ctx, rect, GUI_PRESSED if value^ else GUI_HOVER if hovered else GUI_BACKGROUND)
     DrawRectOutline(ctx, rect, 2 if focused else 1, DARK_BLUE if focused else GUI_BORDER)
     DrawTextCentered(ctx, text, {rect.x + rect.z * 0.5, rect.y + rect.w * 0.5}, GUI_TEXT_SIZE, BLACK)
-    if hovered && MousePressed(&ctx.input) { gui_focus, gui_has_focus = rect, true }
     if (hovered && MousePressed(&ctx.input)) || (focused && gui_activate) {
         value^ = !value^
         return true
@@ -118,7 +114,7 @@ Slider :: proc(ctx: ^Context, rect: Rect, text: string, value: ^f32, minimum: f3
     focused: bool = guiRegister(ctx, rect)
     DrawRectOutline(ctx, bar, 2 if focused else 1, DARK_BLUE if focused else GUI_BORDER)
 
-    if guiHovered(ctx, bar) && MousePressed(&ctx.input) { gui_active_rect = rect; gui_focus, gui_has_focus = rect, true }      // by the rectangle the caller gave: the label may change its width every frame
+    if guiHovered(ctx, bar) && MousePressed(&ctx.input) { gui_active_rect = rect }      // by the rectangle the caller gave: the label may change its width every frame
     changed: bool = false
     if gui_active_rect == rect && MouseDown(&ctx.input) {
         t: f32 = clamp((ctx.input.mouse_position.x - bar.x) / bar.z, 0, 1)
