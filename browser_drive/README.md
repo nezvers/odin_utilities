@@ -27,6 +27,7 @@ errors := browser_drive.DriverConsoleErrors(driver)                  // "" when 
 | `DriverClick`, `DriverType` | a click at a point of the viewport, text into what has the focus |
 | `DriverAnswerFileChooser(path)`, `DriverFileDialogs` | the file the next `<input type=file>` chooser gets (a headless browser shows no dialog: the driver answers the event) |
 | `DriverTrackDownloads`, `DriverDownloads` | what the page saves with an `<a download>`, as `name:bytes,...` (the same on every browser) |
+| `DriverLog`, `DriverWaitForLog(text)`, `DriverLogClear` | every console line (log, info, warn, error; 64 KB, the older half goes when full): wait for a page that says "ready" instead of a fixed time |
 | `DriverConsoleErrors`, `DriverConsoleClear` | uncaught exceptions, `console.error`, failed loads (a 404, a failed import) |
 | `DriverScreenshot(path)` | a PNG of the page |
 | `DriverPictureHash`, `DriverWaitStable`, `DriverWaitChanged(before)` | wait for a canvas that has no event: until the picture is quiet, or until it changed (after a click) and is quiet again. The quiet time must be longer than the page's own delays; a page that always moves times out |
