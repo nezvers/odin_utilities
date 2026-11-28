@@ -11,6 +11,7 @@ Stale build outputs in a library folder (`demo.exe`, `*.pdb`, `log.txt`) are git
 - Facts live in one place: a library fact in its `AGENTS.md`, a cross library fact here. Keep a note short (what is not obvious from code, why), no history, no copies of code.
 - When structure, a command or a rule changes, update the matching `AGENTS.md` in the same commit.
 - Finish with the commands of "Commands" below; report outcome in a few lines.
+- A change to a package that runs in a browser (`web_build`, `web_serve`, `browser_drive`, `browser_extension`, `simd`, `font`, `ui`, `file_browser`, `demo_kit`, or a web demo) is finished only when `odin run tool/test -- --browser` passes too: it selects the browser checks of the changed packages (page start, click-throughs in Chrome, Edge, Firefox; each says so and is skipped when its browser is missing).
 
 ## Per library notes (read only the one you touch)
 Every library below has its own `AGENTS.md` (`CLAUDE.md` there only imports it) with what is not obvious from the code: file roles, decisions, limits, commands. Open `<lib>/AGENTS.md` before working in `<lib>`; do not read the others. Big inventories live in `<lib>/docs/` (grep them by name, do not read whole).
