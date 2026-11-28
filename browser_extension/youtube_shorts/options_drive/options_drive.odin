@@ -5,6 +5,7 @@
 package options_drive
 
 import "core:fmt"
+import "core:os"
 import "core:path/filepath"
 import "core:strings"
 import browser_drive "../../../browser_drive"
@@ -13,11 +14,15 @@ import browser_drive "../../../browser_drive"
 REDIRECT_BUTTON :: [2]f64{260, 98}
 SAVE_BUTTON :: [2]f64{260, 144}
 
+// The pictures of the page at the start and with two toggles changed, stored (youtube_shorts/golden, 1280 x 720): the page draws its own text, so browsers agree within a few pixels
+GOLDEN_FOLDER :: "youtube_shorts/golden"
+GOLDEN_DIFFERENT_SHARE :: 0.01
+
 SETTINGS_DEFAULT :: "redirect=0 save=1 download=1"
 
 // `folder` is the unpacked Chromium build (youtube_shorts/bin/extension/chromium), `name` the manifest name. Exit codes: 0 passed, 1 failed, 3 the browser is not installed or does not load
 // extensions from the command line (the branded Chrome since 137 does not, Edge does).
-OptionsCheck :: proc(folder: string, name: string, browser: browser_drive.Browser, screenshots: string) -> int {
+OptionsCheck :: proc(folder: string, name: string, browser: browser_drive.Browser, screenshots: string, update_golden: bool = false) -> int {
 	browser_name: string = browser_drive.BrowserName(browser)
 	absolute, path_error := filepath.abs(folder, context.temp_allocator)
 	if path_error != nil {
@@ -50,6 +55,22 @@ OptionsCheck :: proc(folder: string, name: string, browser: browser_drive.Browse
 		failures^ += 1
 		fmt.printfln("  FAIL %s %s", what, detail)
 	}
+	// the page against its stored picture (or writes it)
+	golden :: proc(driver: ^browser_drive.Driver, failures: ^int, step: string, update: bool) {
+		path: string = fmt.tprintf("%s/options_%s.png", GOLDEN_FOLDER, step)
+		browser_drive.DriverWaitStable(driver, 200, 5000)
+		if update {
+			os.make_directory_all(GOLDEN_FOLDER)
+			fmt.printfln("golden picture written: %s (look at it before you commit it)", path)
+			if browser_drive.DriverScreenshot(driver, path) != .NONE { failures^ += 1 }
+			return
+		}
+		ratio, error := browser_drive.DriverPictureDiff(driver, path)
+		if error != .NONE || ratio > GOLDEN_DIFFERENT_SHARE {
+			failures^ += 1
+			fmt.printfln("  FAIL the page looks like %s %.4f of the pixels differ (error %v); --update-golden writes new ones when the change is intended", path, ratio, error)
+		}
+	}
 	shot :: proc(driver: ^browser_drive.Driver, folder, browser_name, step: string) {
 		if len(folder) == 0 { return }
 		browser_drive.DriverScreenshot(driver, fmt.tprintf("%s/options_%s_%s.png", folder, browser_name, step))
@@ -63,6 +84,7 @@ OptionsCheck :: proc(folder: string, name: string, browser: browser_drive.Browse
 	check(&failures, browser_drive.DriverNavigate(driver, url) == .NONE, "the options page loads", browser_drive.DriverLastError(driver))
 	check(&failures, browser_drive.DriverWaitUntil(driver, "window.odinStarted === true") == .NONE, "the page starts")
 	shot(driver, screenshots, browser_name, "1_start")
+	golden(driver, &failures, "start", update_golden)
 	check(&failures, settings(driver) == SETTINGS_DEFAULT, "a new profile has the defaults", settings(driver))
 
 	click :: proc(driver: ^browser_drive.Driver, at: [2]f64) {
@@ -74,6 +96,7 @@ OptionsCheck :: proc(folder: string, name: string, browser: browser_drive.Browse
 	click(driver, SAVE_BUTTON)
 	check(&failures, settings(driver) == "redirect=1 save=0 download=1", "the second button switches the save button off", settings(driver))
 	shot(driver, screenshots, browser_name, "2_changed")
+	golden(driver, &failures, "changed", update_golden)
 
 	// a page that is opened again shows what the background kept
 	check(&failures, browser_drive.DriverNavigate(driver, url) == .NONE, "the options page loads again")

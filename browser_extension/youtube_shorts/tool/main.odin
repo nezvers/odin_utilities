@@ -1,5 +1,5 @@
 // Build the YouTube Shorts extension and optionally start a browser with it loaded. Run from the browser_extension directory:
-//   odin run youtube_shorts/tool -- [browser ...] [--install | --release [--no-open]] [--headless] [--drive chrome|edge [--no-build] [--screenshots FOLDER]] [--browser-path PATH] [--firefox-port N] [-- odin arguments]
+//   odin run youtube_shorts/tool -- [browser ...] [--install | --release [--no-open]] [--headless] [--drive chrome|edge [--no-build] [--screenshots FOLDER] [--update-golden]] [--browser-path PATH] [--firefox-port N] [-- odin arguments]
 // Same arguments as demo/tool, see there. The output is in youtube_shorts/bin/extension.
 package main
 
@@ -53,6 +53,7 @@ main :: proc() {
 	no_build: bool
 	drive_browser: Maybe(browser_drive.Browser)
 	screenshots: string
+	update_golden: bool
 
 	arguments: []string = os.args[1:]
 	for i := 0; i < len(arguments); i += 1 {
@@ -67,6 +68,7 @@ main :: proc() {
 		case "--release": release = true
 		case "--no-open": no_open = true
 		case "--no-build": no_build = true
+		case "--update-golden": update_golden = true
 		case "--screenshots":
 			i += 1
 			if i >= len(arguments) { usage(); return }
@@ -120,7 +122,7 @@ main :: proc() {
 
 	if browser, drive_it := drive_browser.?; drive_it {
 		folder: string = fmt.tprintf("%s/chromium", extension.ExtensionOutputDirectory(config, context.temp_allocator))
-		os.exit(options_drive.OptionsCheck(folder, config.name, browser, screenshots))
+		os.exit(options_drive.OptionsCheck(folder, config.name, browser, screenshots, update_golden))
 	}
 	if release {
 		// the browser of your main profile, the way a release is installed (see release.odin for what each browser allows)
