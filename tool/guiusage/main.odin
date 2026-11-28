@@ -1,4 +1,4 @@
-// Which demos draw their controls with the simple widgets of demo_kit (`kit.Button`, `kit.Toggle`, ... : mouse only, no Tab focus) and which with the `ui` library (Tab, Shift+Tab, Space, Enter)?
+// Which demos draw their controls with the simple widgets of demo_kit (`kit.Button`, `kit.Toggle`, ... : Tab, Space, Enter and arrows since the kit got a focus order, but only in the call order of the widgets) and which with the `ui` library (Tab, Shift+Tab, Space, Enter)?
 // It decides where a keyboard check can be written today. Run it from odin_utilities:
 //
 //     odin run tool/guiusage

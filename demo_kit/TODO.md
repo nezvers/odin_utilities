@@ -1,3 +1,3 @@
 # demo_kit TODO
 
-- (medium) The simple gui widgets (`Button`, `Toggle`, `Slider`, in `gui.odin`) are mouse only: no Tab focus, no Space or Enter. The options page of the Shorts extension is made of them, so its toggles cannot be used from the keyboard (found when a keyboard check for it failed). Add a focus order to the kit gui, or move such pages to `ui` (which has Tab, Shift+Tab and Space; the file_browser click-through checks that), then add the keyboard check to `youtube_shorts/options_drive`. `odin run tool/guiusage` lists the libraries that still use only the kit gui (3d_models, browser_extension, cool_math, hot_reload, input, localization, mic_meter, save_file, sound_effects, sprite).
+- (low) The focus order of the gui widgets is the call order; a demo with a different reading order cannot change it, and `TextField` is not part of the Tab walk.

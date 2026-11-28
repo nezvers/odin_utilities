@@ -22,6 +22,9 @@ SETTINGS_DEFAULT :: "redirect=0 save=1 download=1"
 
 // `folder` is the unpacked Chromium build (youtube_shorts/bin/extension/chromium), `name` the manifest name. Exit codes: 0 passed, 1 failed, 3 the browser is not installed or does not load
 // extensions from the command line (the branded Chrome since 137 does not, Edge does).
+// How long the page gets between two keys: it reads the keys once per frame and a headless page can run slow
+KEY_GAP_MS :: 150
+
 OptionsCheck :: proc(folder: string, name: string, browser: browser_drive.Browser, screenshots: string, update_golden: bool = false) -> int {
 	browser_name: string = browser_drive.BrowserName(browser)
 	absolute, path_error := filepath.abs(folder, context.temp_allocator)
@@ -105,6 +108,28 @@ OptionsCheck :: proc(folder: string, name: string, browser: browser_drive.Browse
 	click(driver, REDIRECT_BUTTON)
 	check(&failures, settings(driver) == "redirect=0 save=0 download=1", "the first button switches it off again", settings(driver))
 	shot(driver, screenshots, browser_name, "3_again")
+
+	// the same toggles from the keyboard. The last click left the focus on the first toggle, so Tab goes to the second; Tab after the third comes round to the first
+	waitSettings :: proc(driver: ^browser_drive.Driver, want: string) -> bool {
+		return browser_drive.DriverWaitUntil(driver, fmt.tprintf(`chrome.runtime.sendMessage("get").then(s => s === %q)`, want), 3000) == .NONE
+	}
+	key :: proc(driver: ^browser_drive.Driver, name: string, modifiers: bit_set[browser_drive.Modifier] = {}) {
+		browser_drive.DriverPress(driver, name, modifiers)
+		browser_drive.DriverWait(driver, KEY_GAP_MS)
+	}
+	key(driver, "Tab")
+	key(driver, "Space")
+	check(&failures, waitSettings(driver, "redirect=0 save=1 download=1"), "Tab and Space switch the second toggle on", settings(driver))
+	key(driver, "Tab")
+	key(driver, "Space")
+	check(&failures, waitSettings(driver, "redirect=0 save=1 download=0"), "the next Tab and Space switch the third toggle off", settings(driver))
+	key(driver, "Tab")
+	key(driver, "Space")
+	check(&failures, waitSettings(driver, "redirect=1 save=1 download=0"), "Tab after the last toggle comes round to the first", settings(driver))
+	key(driver, "Tab", {.SHIFT})
+	key(driver, "Space")
+	check(&failures, waitSettings(driver, "redirect=1 save=1 download=1"), "Shift+Tab goes back to the third toggle", settings(driver))
+	shot(driver, screenshots, browser_name, "4_keyboard")
 
 	errors: string = browser_drive.DriverConsoleErrors(driver)
 	check(&failures, len(errors) == 0, "the page writes no console errors", errors)
