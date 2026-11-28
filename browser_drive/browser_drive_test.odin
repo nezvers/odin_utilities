@@ -63,6 +63,8 @@ PAGE :: `<!doctype html><title>start</title><link rel="icon" href="data:,">
 <input id="field" style="position:absolute;left:10px;top:210px;width:200px;height:30px">
 <button style="position:absolute;left:10px;top:260px;width:100px;height:40px" onclick="paint()">paint</button>
 <button style="position:absolute;left:10px;top:310px;width:100px;height:40px" onclick="setTimeout(() => console.log('ready-now', 42), 300)">log</button>
+<div id="hit" style="position:absolute;left:400px;top:110px;width:100px;height:60px;background:#ccc" ondblclick="window.dbl = (window.dbl || 0) + 1" onwheel="window.wheelY = (window.wheelY || 0) + event.deltaY"></div>
+<script>window.keys = []; document.addEventListener('keydown', e => window.keys.push((e.ctrlKey ? 'C+' : '') + (e.shiftKey ? 'S+' : '') + e.key));</script>
 <div id="box" style="position:absolute;left:250px;top:10px;width:80px;height:80px;background:blue"></div>
 <script>
 function pick() { const i = document.createElement('input'); i.type = 'file'; i.onchange = () => { document.title = 'file:' + i.files[0].name + ':' + i.files[0].size; }; document.body.appendChild(i); i.click(); }
@@ -153,6 +155,31 @@ drivePage :: proc(t: ^testing.T, browser: Browser) {
     DriverType(driver, "abc")
     value, _ = DriverEvaluate(driver, "document.getElementById('field').value")
     testing.expectf(t, value == "abc", "%s types: %q", name, value)
+
+    // keys with a name, with modifiers held
+    DriverPress(driver, "ArrowLeft")
+    DriverType(driver, "X")
+    value, _ = DriverEvaluate(driver, "document.getElementById('field').value")
+    testing.expectf(t, value == "abXc", "%s: an arrow key moves the caret: %q", name, value)
+    DriverPress(driver, "Backspace")
+    value, _ = DriverEvaluate(driver, "document.getElementById('field').value")
+    testing.expectf(t, value == "abc", "%s: Backspace deletes: %q", name, value)
+    DriverPress(driver, "a", {.CTRL})
+    DriverPress(driver, "Delete")
+    value, _ = DriverEvaluate(driver, "document.getElementById('field').value")
+    testing.expectf(t, value == "", "%s: Ctrl+A selects all, Delete removes it: %q", name, value)
+    DriverPress(driver, "Enter")
+    DriverPress(driver, "Tab", {.SHIFT})
+    value, _ = DriverEvaluate(driver, "window.keys.join('|')")
+    testing.expectf(t, strings.contains(value, "ArrowLeft") && strings.contains(value, "C+a") && strings.contains(value, "Enter") && strings.has_suffix(value, "S+Tab"), "%s: the page sees the keys: %q", name, value)
+    testing.expect_value(t, DriverPress(driver, "NoSuchKey"), Error.PROTOCOL)
+
+    // double click and wheel
+    DriverDoubleClick(driver, 450, 140)
+    DriverWheel(driver, 450, 140, 120)
+    DriverWait(driver, 200)
+    value, _ = DriverEvaluate(driver, "(window.dbl || 0) + ' ' + Math.sign(window.wheelY || 0)")
+    testing.expectf(t, value == "1 1", "%s: a double click and a wheel turn reach the page: %q", name, value)
 
     // a file chooser, answered with a file
     DriverAnswerFileChooser(driver, upload)
