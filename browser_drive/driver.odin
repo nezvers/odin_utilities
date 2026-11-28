@@ -50,6 +50,7 @@ DriverConfig :: struct {
     width: int,             // the viewport, 0 - 1280
     height: int,            // 0 - 720
     visible: bool,          // a window instead of headless
+    sound: bool,            // let the page be heard: by default the browser is muted (the page still plays, its audio code runs), so a test run is quiet
     extension: string,      // Chrome and Edge: an unpacked extension folder to load (absolute path); see DriverExtensionId
     timeout_ms: int,        // for a call, a page load, the start; 0 - 15000
 }
@@ -112,6 +113,11 @@ DriverStart :: proc(driver: ^Driver, config: DriverConfig) -> Error {
     if os.make_directory_all(profile) != nil { return .START_FAILED }
     driver.profile_length = copy(driver.profile[:], profile)
 
+    // Firefox has no switch for it: a pref of the profile scales every audio output of the page to nothing
+    if driver.protocol == .BIDI && !config.sound {
+        if os.write_entire_file(fmt.tprintf("%s/user.js", profile), `user_pref("media.volume_scale", "0.0");`) != nil { return .START_FAILED }
+    }
+
     command: [dynamic]string
     command.allocator = context.temp_allocator
     append(&command, executable)
@@ -124,6 +130,7 @@ DriverStart :: proc(driver: ^Driver, config: DriverConfig) -> Error {
             append(&command, fmt.tprintf("--load-extension=%s", config.extension), "--disable-features=DisableLoadExtensionCommandLineSwitch")
         }
         if !config.visible { append(&command, "--headless=new") }
+        if !config.sound { append(&command, "--mute-audio") }
     } else {
         append(&command, "--no-remote", "--profile", profile, "--remote-debugging-port", fmt.tprintf("%d", driver.port), "--width", fmt.tprintf("%d", driver.config.width),
             "--height", fmt.tprintf("%d", driver.config.height))
