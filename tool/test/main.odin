@@ -316,11 +316,13 @@ runPackage :: proc(dir: string, verbose: bool) -> bool {
     for own in OWN_DIRECTORY {
         if own == dir { inside = true }
     }
-    description: os.Process_Desc = {command = {"odin", "test", "." if inside else dir, "-strict-style", "-vet"}, working_dir = dir if inside else ""}
+    // a name of its own: `tool.exe` of ui/figma/tool is also the name of a tool that may be running (it could not be overwritten)
+    program: string = fmt.tprintf("%s_test_run.exe", baseName(dir))
+    description: os.Process_Desc = {command = {"odin", "test", "." if inside else dir, "-strict-style", "-vet", fmt.tprintf("-out:%s", program)}, working_dir = dir if inside else ""}
     state, stdout, stderr, err := os.process_exec(description, context.allocator)
     seconds: f64 = time.duration_seconds(time.tick_since(start))
     // `odin test <pkg>` leaves its program in the working directory
-    os.remove(fmt.tprintf("%s/%s.exe", dir, baseName(dir)) if inside else fmt.tprintf("%s.exe", baseName(dir)))
+    os.remove(fmt.tprintf("%s/%s", dir, program) if inside else program)
     if err != nil {
         fmt.printfln("FAIL %s: cannot start odin: %v", dir, err)
         return false
