@@ -44,7 +44,7 @@ test_a_lobby_hosts_and_joins_any_module :: proc(t: ^testing.T) {
     guest := new(Lobby)
     defer free(host)
     defer free(guest)
-    testing.expect(t, LobbyHost(host, {root = root, port = 3147, module_path = module, database = "basic", name = "Ada", loopback = true}), LobbyError(host))
+    testing.expect(t, LobbyHost(host, {root = root, port = 3257, module_path = module, database = "basic", name = "Ada", loopback = true}), LobbyError(host))
     defer LobbyLeave(host)
     testing.expect(t, host.ready, "a host is ready as soon as its server is up")
     testing.expect_value(t, LobbyDatabase(host), "basic")

@@ -91,17 +91,17 @@ test_a_person_with_a_token_of_the_provider_gets_into_the_module :: proc(t: ^test
     defer sync.mutex_unlock(&tests_lock)
     output: strings.Builder
     defer strings.builder_destroy(&output)
-    code: int = runTool({algorithm = .ES256, client_id = "game", subject = "user-1", email = "a@b.c"}, .NONE, 3192, nil, true, &output)
+    code: int = runTool({algorithm = .ES256, client_id = "game", subject = "user-1", email = "a@b.c"}, .NONE, 3252, nil, true, &output)
     text: string = strings.to_string(output)
     testing.expectf(t, code == 0, "exit code %d: %s", code, text)
-    for part in ([]string{"server up on port 3192", "module published", "open this address in a browser:", "login ok: http://127.0.0.1:", ", subject user-1", "the module trusts only http://127.0.0.1:",
+    for part in ([]string{"server up on port 3252", "module published", "open this address in a browser:", "login ok: http://127.0.0.1:", ", subject user-1", "the module trusts only http://127.0.0.1:",
         "an anonymous player is refused: true", "let in, identity ", "the module recorded (email hidden):", "user-1", "game", "<email>"}) {
         testing.expectf(t, strings.contains(text, part), "the output has %q: %s", part, text)
     }
     testing.expect(t, !strings.contains(text, "a@b.c"), "the email address is hidden")
     testing.expect(t, !strings.contains(text, "eyJ"), "no token in the output")
     // the throw away server is gone and its folder removed
-    testing.expect(t, !spacetimedb.ServerPing({host = "127.0.0.1", port = 3192}), "the server was stopped")
+    testing.expect(t, !spacetimedb.ServerPing({host = "127.0.0.1", port = 3252}), "the server was stopped")
     testing.expect(t, !os.exists("auth_live_server_3192"), "its folder was removed")
 }
 
@@ -112,12 +112,12 @@ test_a_token_for_another_application_never_reaches_the_server :: proc(t: ^testin
     defer sync.mutex_unlock(&tests_lock)
     output: strings.Builder
     defer strings.builder_destroy(&output)
-    code: int = runTool({algorithm = .RS256, client_id = "game", subject = "user-1"}, .WRONG_AUDIENCE, 3193, nil, true, &output)
+    code: int = runTool({algorithm = .RS256, client_id = "game", subject = "user-1"}, .WRONG_AUDIENCE, 3253, nil, true, &output)
     text: string = strings.to_string(output)
     testing.expect_value(t, code, 1)
     testing.expectf(t, strings.contains(text, "login failed"), "the login is refused by the client: %s", text)
     testing.expect(t, !strings.contains(text, "let in"), "nobody is let in")
-    testing.expect(t, !spacetimedb.ServerPing({host = "127.0.0.1", port = 3193}), "the server was stopped also after a failure")
+    testing.expect(t, !spacetimedb.ServerPing({host = "127.0.0.1", port = 3253}), "the server was stopped also after a failure")
 }
 
 @(test)
@@ -127,11 +127,11 @@ test_a_login_nobody_answers_ends_and_stops_the_server :: proc(t: ^testing.T) {
     defer sync.mutex_unlock(&tests_lock)
     output: strings.Builder
     defer strings.builder_destroy(&output)
-    code: int = runTool({algorithm = .ES256, client_id = "game", subject = "user-1"}, .NONE, 3194, {"--timeout", "1"}, false, &output)
+    code: int = runTool({algorithm = .ES256, client_id = "game", subject = "user-1"}, .NONE, 3254, {"--timeout", "1"}, false, &output)
     text: string = strings.to_string(output)
     testing.expect_value(t, code, 1)
     testing.expectf(t, strings.contains(text, "no answer in time"), "the wait ended: %s", text)
-    testing.expect(t, !spacetimedb.ServerPing({host = "127.0.0.1", port = 3194}), "the server was stopped")
+    testing.expect(t, !spacetimedb.ServerPing({host = "127.0.0.1", port = 3254}), "the server was stopped")
 }
 
 @(test)
@@ -168,7 +168,7 @@ test_the_email_is_hidden_and_the_rest_is_kept :: proc(t: ^testing.T) {
 
 @(test)
 test_numbers_of_the_arguments :: proc(t: ^testing.T) {
-    testing.expect_value(t, number("3192", 1), 3192)
+    testing.expect_value(t, number("3252", 1), 3252)
     testing.expect_value(t, number("31x2", 7), 7)
     testing.expect_value(t, number("", 7), 7)
     testing.expect_value(t, number("0", 7), 7)

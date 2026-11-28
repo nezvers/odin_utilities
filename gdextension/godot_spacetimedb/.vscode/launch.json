@@ -15,7 +15,7 @@
             "type": "cppvsdbg",
             "request": "launch",
             "program": "godot",
-            "args": ["--headless", "--path", "test_project", "--script", "test.gd", "--", "3194"],
+            "args": ["--headless", "--path", "test_project", "--script", "test.gd", "--", "3264"],
             "cwd": "${workspaceFolder}",
             "preLaunchTask": "Build Extension"
         }
