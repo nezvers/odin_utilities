@@ -38,6 +38,9 @@
 	}
 	// the same signal as web_build's index.html: a driver waits for it instead of a fixed time
 	window.odinStarted = !exports.step;
+	if (window.odinStarted) {
+		console.log("odin started");
+	}
 
 	if (exports.step) {
 		const odin_ctx = exports.default_context_ptr();
@@ -50,6 +53,9 @@
 			prevTimeStamp = currTimeStamp;
 
 			const keep_running = exports.step(dt, odin_ctx);
+			if (!window.odinStarted) {
+				console.log("odin started");
+			}
 			window.odinStarted = true;
 			if (!keep_running) {
 				if (exports.shutdown) {
