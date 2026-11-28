@@ -3,6 +3,8 @@
 //     odin run tool/test                    the packages of the uncommitted changes (staged, unstaged, untracked) and the packages that import them
 //     odin run tool/test -- --since main    the changes since a commit or branch (committed ones too)
 //     odin run tool/test -- --direct        only the packages whose own files changed, not the ones that import them (quick: the push hook uses it; the full run stays the check before a commit)
+//     odin run tool/test -- --update-goldens   write the stored page pictures again (the web demos and the extension options page; they build first): for an intended change of the look.
+//                                           Look at the pictures, then commit them. Runs no tests
 //     odin run tool/test -- ui reports      these packages, whatever changed
 //     odin run tool/test -- --all           every package that has tests
 //     odin run tool/test -- --list          only say which packages would run
@@ -44,7 +46,7 @@ Package :: struct {
 main :: proc() {
     explicit: [dynamic]string
     since: string
-    all, list, verbose, levels, cross, browser, direct: bool
+    all, list, verbose, levels, cross, browser, direct, update_goldens: bool
     arguments: []string = os.args[1:]
     for i := 0; i < len(arguments); i += 1 {
         switch arguments[i] {
@@ -55,6 +57,7 @@ main :: proc() {
         case "--cross": cross = true
         case "--browser": browser = true
         case "--direct": direct = true
+        case "--update-goldens": update_goldens = true
         case "--since":
             i += 1
             if i >= len(arguments) { fail("--since needs a commit or branch") }
@@ -65,6 +68,15 @@ main :: proc() {
         }
     }
 
+    if update_goldens {
+        failures: int
+        for update in GOLDEN_UPDATES {
+            if !runBrowserCheck(update.name, update.command, update.working_dir) { failures += 1 }
+        }
+        if failures > 0 { os.exit(1) }
+        fmt.println("golden pictures written: look at them (git status shows which changed), then commit them")
+        return
+    }
     tracked: [dynamic]string = gitLines({"git", "ls-files", "--", "*.odin"})
     packages: map[string]^Package
     for path in tracked {
@@ -419,6 +431,13 @@ interesting :: proc(line: string) -> bool {
 baseName :: proc(dir: string) -> string {
     slash: int = strings.last_index_byte(dir, '/')
     return dir[slash + 1:]
+}
+
+// The programs that write the stored pictures the browser checks compare with (`--update-goldens`): they build, drive a browser and write the golden
+GOLDEN_UPDATES := [?]BrowserCheck{
+    {"file_browser", {"odin", "run", "file_browser/demo_web/build_web", "--", "--drive", "chrome", "--update-golden"}, "", {}},
+    {"web_build demo", {"odin", "run", "demo_karl2d/build_web", "--", "--update-golden"}, "web_build", {}},
+    {"youtube_shorts options", {"odin", "run", "youtube_shorts/tool", "--", "edge", "--drive", "edge", "--update-golden"}, "browser_extension", {}},
 }
 
 // The checks that need a browser: a program that prints its verdict (see runBrowserCheck) and the packages whose change makes it worth running (the ones it is made of)
