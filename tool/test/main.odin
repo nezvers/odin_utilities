@@ -355,6 +355,29 @@ crossCheck :: proc(dir: string, package_found: ^Package) -> CrossResult {
 
 Timing :: struct { dir: string, seconds: f64 }
 
+TIMES_FILE :: ".test_times"
+
+// "seconds package" per line: how long a package took in the last run that passed it (git ignored, a hint for the order of a parallel run)
+timesRead :: proc() -> map[string]f64 {
+    known: map[string]f64
+    data, error := os.read_entire_file(TIMES_FILE, context.temp_allocator)
+    if error != nil { return known }
+    for line in strings.split_lines(string(data), context.temp_allocator) {
+        space: int = strings.index_byte(line, ' ')
+        if space <= 0 { continue }
+        seconds, ok := strconv.parse_f64(line[:space])
+        if ok { known[strings.clone(strings.trim_space(line[space + 1:]))] = seconds }
+    }
+    return known
+}
+
+timesWrite :: proc(known: map[string]f64) {
+    text: strings.Builder
+    strings.builder_init(&text, context.temp_allocator)
+    for dir, seconds in known { fmt.sbprintfln(&text, "%.1f %s", seconds, dir) }
+    _ = os.write_entire_file(TIMES_FILE, transmute([]u8)strings.to_string(text))
+}
+
 Job :: struct {
     dirs: []string,
     verbose: bool,
@@ -367,10 +390,22 @@ JobResult :: struct { ok: bool, output: string, seconds: f64 }
 
 // The packages run `jobs` at a time; each one's lines are printed when that package is done (so a failure shows at once), never mixed with another's
 runAll :: proc(wanted: []string, verbose: bool, jobs: int, timings: ^[dynamic]Timing, failures: ^int) {
-    // the long packages go first when they run side by side, else one of them starts last and the run waits for it alone
+    // the long packages go first when they run side by side, else one of them starts last and the run waits for it alone: by the times of the last runs (`.test_times`),
+    // the packages of SLOW_FIRST count as long until they were measured
+    known: map[string]f64 = timesRead()
     ordered: [dynamic]string
-    for dir in SLOW_FIRST { if slice.contains(wanted, dir) { append(&ordered, dir) } }
-    for dir in wanted { if !slice.contains(ordered[:], dir) { append(&ordered, dir) } }
+    for dir in wanted { append(&ordered, dir) }
+    if jobs > 1 {
+        expected :: proc(known: map[string]f64, dir: string) -> f64 {
+            if seconds, found := known[dir]; found { return seconds }
+            for slow in SLOW_FIRST { if slow == dir { return 30 } }
+            return 0
+        }
+        // a stable order for equal times: the list is already alphabetical
+        for i in 1 ..< len(ordered) {
+            for j := i; j > 0 && expected(known, ordered[j]) > expected(known, ordered[j - 1]); j -= 1 { ordered[j], ordered[j - 1] = ordered[j - 1], ordered[j] }
+        }
+    }
     dirs := ordered[:]
     job: Job = {dirs = dirs, verbose = verbose, results = make([]JobResult, len(dirs))}
     workers: [dynamic]^thread.Thread
@@ -385,9 +420,10 @@ runAll :: proc(wanted: []string, verbose: bool, jobs: int, timings: ^[dynamic]Ti
         os.remove(fmt.tprintf("%s_test_run.log", flat))
     }
     for result, i in job.results {
-        if !result.ok { failures^ += 1 }
+        if !result.ok { failures^ += 1 } else { known[dirs[i]] = result.seconds }
         append(timings, Timing{dirs[i], result.seconds})
     }
+    timesWrite(known)
 }
 
 @(private = "file")
