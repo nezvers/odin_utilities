@@ -74,6 +74,9 @@ script: []kit.Step = {
     kit.Tap(.TAB), kit.Wait(2),
     kit.Tap(.SPACE), kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return view.section == keyboard_from + 1 }, "Tab and Space pick the next section"),
+    kit.KeyDownStep(.LEFT_SHIFT), kit.Tap(.TAB), kit.KeyUpStep(.LEFT_SHIFT), kit.Wait(2),
+    kit.Tap(.SPACE), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return view.section == keyboard_from }, "Shift+Tab and Space come back to the section before"),
     // the filter field of the left side
     kit.Click({156, 692}),
     kit.Wait(2),
