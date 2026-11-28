@@ -416,6 +416,9 @@ Job :: struct {
     next: int,                  // the next package to take (atomic)
     done: int,                  // packages finished (atomic), for the counter in front of a line
     counter: bool,              // a parallel run shows "[12/36]" before each package
+    running: []bool,            // by package: started and not done (under print_lock)
+    started: []time.Tick,
+    last_line: time.Tick,       // when the last line was printed (under print_lock)
     print_lock: sync.Mutex,     // a package prints its lines when it is done, one at a time
     results: []JobResult,
 }
@@ -441,12 +444,16 @@ runAll :: proc(wanted: []string, verbose: bool, jobs: int, timings: ^[dynamic]Ti
         }
     }
     dirs := ordered[:]
-    job: Job = {dirs = dirs, verbose = verbose, counter = jobs > 1, results = make([]JobResult, len(dirs))}
+    job: Job = {dirs = dirs, verbose = verbose, counter = jobs > 1, results = make([]JobResult, len(dirs)), running = make([]bool, len(dirs)), started = make([]time.Tick, len(dirs)), last_line = time.tick_now()}
     workers: [dynamic]^thread.Thread
-    for _ in 1 ..< min(jobs, len(dirs)) {
-        append(&workers, thread.create_and_start_with_data(&job, jobWorker))
+    if jobs > 1 {
+        for _ in 0 ..< min(jobs, len(dirs)) {
+            append(&workers, thread.create_and_start_with_data(&job, jobWorker))
+        }
+        watchJobs(&job)
+    } else {
+        jobWorker(&job)
     }
-    jobWorker(&job)
     for worker in workers { thread.join(worker); thread.destroy(worker) }
     // a log file stays open in a child that started while it was open (the handle is inherited), so its own remove could fail: all are removed here
     for dir in wanted {
@@ -461,18 +468,43 @@ runAll :: proc(wanted: []string, verbose: bool, jobs: int, timings: ^[dynamic]Ti
 }
 
 @(private = "file")
+// While the workers run: when nothing was printed for QUIET_SECONDS, say which packages are still going (a long one is not a hang)
+QUIET_SECONDS :: 10
+
+watchJobs :: proc(job: ^Job) {
+    last_notice: time.Tick = time.tick_now()
+    for sync.atomic_load(&job.done) < len(job.dirs) {
+        time.sleep(500 * time.Millisecond)
+        sync.mutex_lock(&job.print_lock)
+        if time.duration_seconds(time.tick_since(job.last_line)) >= QUIET_SECONDS && time.duration_seconds(time.tick_since(last_notice)) >= QUIET_SECONDS {
+            last_notice = time.tick_now()
+            fmt.printf("  ... still running:")
+            for active, i in job.running {
+                if active { fmt.printf(" %s (%.0f s)", job.dirs[i], time.duration_seconds(time.tick_since(job.started[i]))) }
+            }
+            fmt.println()
+        }
+        sync.mutex_unlock(&job.print_lock)
+    }
+}
+
 jobWorker :: proc(data: rawptr) {
     job: ^Job = cast(^Job)data
     for {
         index: int = sync.atomic_add(&job.next, 1)
         if index >= len(job.dirs) { return }
         start: time.Tick = time.tick_now()
+        sync.mutex_lock(&job.print_lock)
+        job.running[index], job.started[index] = true, start
+        sync.mutex_unlock(&job.print_lock)
         output: strings.Builder
         strings.builder_init(&output, context.allocator)
         ok: bool = runPackage(job.dirs[index], job.verbose, &output)
         job.results[index] = {ok, strings.to_string(output), time.duration_seconds(time.tick_since(start))}
         finished: int = sync.atomic_add(&job.done, 1) + 1
         sync.mutex_lock(&job.print_lock)
+        job.running[index] = false
+        job.last_line = time.tick_now()
         if job.counter { fmt.printf("[%d/%d] ", finished, len(job.dirs)) }
         fmt.print(job.results[index].output)
         sync.mutex_unlock(&job.print_lock)
