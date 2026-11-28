@@ -98,6 +98,8 @@ ClickThrough :: proc(directory: string, browser: browser_drive.Browser, screensh
 		browser_drive.DriverScreenshot(driver, fmt.tprintf("%s/%s_%s.png", directory, name, step))
 	}
 
+	// the browser is muted: the audio contexts show that the sound still ran
+	check(&failures, browser_drive.DriverTrackAudio(driver) == .NONE, "audio contexts are tracked")
 	check(&failures, browser_drive.DriverNavigate(driver, fmt.tprintf("http://127.0.0.1:%d/", server.port)) == .NONE, "the page loads", browser_drive.DriverLastError(driver))
 	// the wasm starts after the page: the template says when the first frame ran
 	check(&failures, browser_drive.DriverWaitUntil(driver, "window.odinStarted === true") == .NONE, "the page starts")
@@ -137,6 +139,9 @@ ClickThrough :: proc(directory: string, browser: browser_drive.Browser, screensh
 	check(&failures, browser_drive.DriverFileDialogs(driver) == 2, "Open sound opens the file chooser of the browser")
 	check(&failures, clickAndWait(driver, 274, 96), "Play changes the page (the played counter)")
 	shot(driver, screenshots, name, "3_sound")
+
+	audio: string = browser_drive.DriverAudio(driver)
+	check(&failures, strings.has_prefix(audio, "running:") && !strings.has_prefix(audio, "running:0.00"), "the sound ran in the muted browser (an audio context that runs and has played)", audio)
 
 	// save both back: the buttons only work when the files were opened
 	browser_drive.DriverClick(driver, 312, 58)

@@ -315,7 +315,8 @@ DriverNavigate :: proc(driver: ^Driver, url: string) -> Error {
 
 // The page's own value of an expression, as text (`String(expression)`: use JSON.stringify(...) in the expression for an object). A promise is waited for. The text is valid until the next call.
 DriverEvaluate :: proc(driver: ^Driver, expression: string) -> (value: string, error: Error) {
-    wrapped: string = quote(fmt.tprintf("(async () => String(await (%s)))()", expression))
+    // the exception is caught in the page and told by a marker: Firefox cannot build the details of an exception when a preload script exists ("Missing stack"), and this is the same for both
+    wrapped: string = quote(fmt.tprintf("(async () => {{ try {{ return String(await (%s)); }} catch (e) {{ return %s + String((e && e.stack) || e); }} }})()", expression, quote(EXCEPTION_MARK)))
     if driver.protocol == .CDP {
         result, call_error := DriverCall(driver, "Runtime.evaluate", fmt.tprintf(`{{"expression":%s,"returnByValue":true,"awaitPromise":true}}`, wrapped))
         if call_error != .NONE { return "", call_error }
@@ -324,7 +325,7 @@ DriverEvaluate :: proc(driver: ^Driver, expression: string) -> (value: string, e
             driverSetError(driver, text if len(text) > 0 else jsonText(details["text"]))
             return "", .SCRIPT
         }
-        return jsonText(jsonPath(result, "result", "value")), .NONE
+        return driverResult(driver, jsonText(jsonPath(result, "result", "value")))
     }
     result, call_error := DriverCall(driver, "script.evaluate", fmt.tprintf(`{{"expression":%s,"target":{{"context":%s}},"awaitPromise":true,"resultOwnership":"none"}}`, wrapped, quote(driverContext(driver))))
     if call_error != .NONE { return "", call_error }
@@ -332,7 +333,19 @@ DriverEvaluate :: proc(driver: ^Driver, expression: string) -> (value: string, e
         driverSetError(driver, jsonText(jsonPath(result, "exceptionDetails", "text")))
         return "", .SCRIPT
     }
-    return jsonText(jsonPath(result, "result", "value")), .NONE
+    return driverResult(driver, jsonText(jsonPath(result, "result", "value")))
+}
+
+EXCEPTION_MARK :: "__DRIVE_EXCEPTION__:"
+
+// A value that the page's wrapper marked as an exception is a SCRIPT error with its text
+@(private)
+driverResult :: proc(driver: ^Driver, value: string) -> (string, Error) {
+    if strings.has_prefix(value, EXCEPTION_MARK) {
+        driverSetError(driver, value[len(EXCEPTION_MARK):])
+        return "", .SCRIPT
+    }
+    return value, .NONE
 }
 
 // Wait until an expression of the page is true
@@ -508,6 +521,27 @@ DriverAnswerFileChooser :: proc(driver: ^Driver, path: string) {
 // How many file choosers were answered so far
 DriverFileDialogs :: proc(driver: ^Driver) -> int {
     return driver.file_dialogs
+}
+
+// Run a script (JavaScript statements) in every page that is loaded from now on, before the scripts of the page: to wrap what the page uses (Navigate comes after this).
+DriverPreload :: proc(driver: ^Driver, script: string) -> Error {
+    if driver.protocol == .CDP {
+        _, error := DriverCall(driver, "Page.addScriptToEvaluateOnNewDocument", fmt.tprintf(`{{"source":%s}}`, quote(script)))
+        return error
+    }
+    _, error := DriverCall(driver, "script.addPreloadScript", fmt.tprintf(`{{"functionDeclaration":%s}}`, quote(fmt.tprintf("() => {{ %s }}", script))))
+    return error
+}
+
+// Remember the audio contexts the page makes (call it before DriverNavigate), so DriverAudio can say whether the page's sound ran while the browser is muted
+DriverTrackAudio :: proc(driver: ^Driver) -> Error {
+    return DriverPreload(driver, `const Original = window.AudioContext; if (Original) { window.__driveAudio = []; const Tracked = function (...a) { const c = new Original(...a); window.__driveAudio.push(c); return c; }; Tracked.prototype = Original.prototype; window.AudioContext = Tracked; }`)
+}
+
+// The audio contexts of the page as "state:seconds,state:seconds" (running:1.25 - a context that runs and has played for 1.25 s of its own time); "" when the page made none
+DriverAudio :: proc(driver: ^Driver) -> string {
+    value, _ := DriverEvaluate(driver, "(window.__driveAudio || []).map(c => c.state + ':' + c.currentTime.toFixed(2)).join(',')")
+    return value
 }
 
 // Remember what the page saves as a download (an anchor with `download` that is clicked): a headless browser has no place to put it and no event for all browsers. Call it after each navigation.
