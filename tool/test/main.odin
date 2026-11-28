@@ -42,6 +42,8 @@ SKIP_PREFIXES :: [?]string{"karl2d/", "references/", "scratch/", "hot_reload_dem
 // Packages whose tests read files by a path from their own folder: they are run there
 OWN_DIRECTORY :: [?]string{"3d_models"}
 MAX_ERROR_LINES :: 12
+// Packages of 30 s and more (a full run with --jobs 4, 2026-11-28): started first by --jobs
+SLOW_FIRST :: [?]string{"oidc/tool/login", "spacetimedb/arena/demo_common", "gdextension/godot_spacetimedb/godot_test"}
 
 Package :: struct {
     dir: string,
@@ -363,7 +365,12 @@ Job :: struct {
 JobResult :: struct { ok: bool, output: string, seconds: f64 }
 
 // The packages run `jobs` at a time; each one's lines are kept and printed when the package is done, never mixed with another's
-runAll :: proc(dirs: []string, verbose: bool, jobs: int, timings: ^[dynamic]Timing, failures: ^int) {
+runAll :: proc(wanted: []string, verbose: bool, jobs: int, timings: ^[dynamic]Timing, failures: ^int) {
+    // the long packages go first when they run side by side, else one of them starts last and the run waits for it alone
+    ordered: [dynamic]string
+    for dir in SLOW_FIRST { if slice.contains(wanted, dir) { append(&ordered, dir) } }
+    for dir in wanted { if !slice.contains(ordered[:], dir) { append(&ordered, dir) } }
+    dirs := ordered[:]
     job: Job = {dirs = dirs, verbose = verbose, results = make([]JobResult, len(dirs))}
     workers: [dynamic]^thread.Thread
     for _ in 1 ..< min(jobs, len(dirs)) {
