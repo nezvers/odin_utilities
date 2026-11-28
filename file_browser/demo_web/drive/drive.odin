@@ -22,6 +22,8 @@ ServeJob :: struct {
 }
 
 WAIT_MS :: 5000
+GOLDEN :: "file_browser/demo_web/golden/inverted.png"
+GOLDEN_DIFFERENT_SHARE :: 0.01
 
 // Click and wait until the canvas shows a reaction (it changed and is quiet again): for what only shows on the canvas
 clickAndWait :: proc(driver: ^browser_drive.Driver, x, y: f64) -> bool {
@@ -46,7 +48,7 @@ waitDownload :: proc(driver: ^browser_drive.Driver, text: string) {
 }
 
 // Exit codes: 0 passed, 1 failed, 3 the browser is not installed
-ClickThrough :: proc(directory: string, browser: browser_drive.Browser, screenshots: string) -> int {
+ClickThrough :: proc(directory: string, browser: browser_drive.Browser, screenshots: string, update_golden: bool = false) -> int {
 	name: string = browser_drive.BrowserName(browser)
 	picture, picture_error := filepath.abs(PICTURE, context.temp_allocator)
 	sound, sound_error := filepath.abs(SOUND, context.temp_allocator)
@@ -135,6 +137,16 @@ ClickThrough :: proc(directory: string, browser: browser_drive.Browser, screensh
 	downloads = browser_drive.DriverDownloads(driver)
 	check(&failures, strings.contains(downloads, "player_sheet_inverted.png:"), "the inverted picture is saved under its new name", downloads)
 	shot(driver, screenshots, name, "4_inverted")
+
+	// the last picture is the same in every browser (the page draws its own font): a stored one catches a page that draws the wrong thing
+	if update_golden {
+		os.make_directory_all("file_browser/demo_web/golden")
+		check(&failures, browser_drive.DriverScreenshot(driver, GOLDEN) == .NONE, "the golden picture is written")
+		fmt.printfln("golden picture written: %s (look at it before you commit it)", GOLDEN)
+	} else {
+		ratio, diff_error := browser_drive.DriverPictureDiff(driver, GOLDEN)
+		check(&failures, diff_error == .NONE && ratio <= GOLDEN_DIFFERENT_SHARE, "the page looks like the golden picture", fmt.tprintf("%.4f of the pixels differ (error %v); --update-golden writes a new one when the change is intended", ratio, diff_error))
+	}
 
 	check(&failures, len(browser_drive.DriverConsoleErrors(driver)) == 0, "the page ends without console errors", browser_drive.DriverConsoleErrors(driver))
 	if failures > 0 {
