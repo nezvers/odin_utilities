@@ -65,6 +65,19 @@ script: []kit.Step = {
     kit.Click({855, 50}),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return view.sort_block == -1 && !view.sort_descending }, "a third click puts the table back in the order of the report"),
+    // the keyboard sorts too: focus the ratio heading and press Space (the same as the click above)
+    kit.Check(proc(ctx: ^kit.Context) -> bool { ui.UiFocus(&screen.ctx, view.heading_ids[3]); return true }, "focus the ratio heading"),
+    kit.Wait(2),
+    kit.Tap(.SPACE), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return view.sort_column == 3 && !view.sort_descending }, "Space on a focused heading sorts the table"),
+    // the arrow in the heading text is part of its id, so a sorted heading is another widget: focus it again
+    kit.Check(proc(ctx: ^kit.Context) -> bool { ui.UiFocus(&screen.ctx, view.heading_ids[3]); return true }, "focus the heading again"),
+    kit.Wait(2),
+    kit.Tap(.ENTER), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return view.sort_column == 3 && view.sort_descending }, "Enter on it reverses the order"),
+    kit.Click({855, 50}),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return view.sort_block == -1 }, "the order of the report is back"),
     // a section whose numbers have different decimals ("8.3", "118") and notes in the cells
     kit.Click({60, 333}),
     kit.Wait(4),

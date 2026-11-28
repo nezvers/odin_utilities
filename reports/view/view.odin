@@ -38,7 +38,10 @@ View :: struct {
     scratch: [VIEW_SCRATCH]f32,             // the values of the charts of this frame (the ui draws them after the frame is declared)
     scratch_used: int,
     uid: int,                               // names of the widgets of a frame
+    heading_ids: [VIEW_HEADINGS]ui.Id,      // the heading buttons of the last drawn table (a script can focus one and press Space)
 }
+
+VIEW_HEADINGS :: 16
 
 COLOR_OK :: ui.Color{110, 200, 125, 255}
 COLOR_WARN :: ui.Color{232, 184, 80, 255}
@@ -277,7 +280,9 @@ drawTable :: proc(c: ^ui.Context, view: ^View, table: ^reports.Table, key: int) 
         for &column, i in table.columns {
             arrow: string
             if view.sort_block == key && view.sort_column == i { arrow = " v" if view.sort_descending else " ^" }
-            if ui.UiButton(c, nextName(c, view, fmt.tprintf("%s%s", reports.ColumnHeading(&column), arrow)), {ui.Fixed(plans[i].width), {}}) {
+            heading: string = nextName(c, view, fmt.tprintf("%s%s", reports.ColumnHeading(&column), arrow))
+            if i < VIEW_HEADINGS { view.heading_ids[i] = ui.UiId(c, heading) }
+            if ui.UiButton(c, heading, {ui.Fixed(plans[i].width), {}}) {
                 // the same heading again: ascending, then descending, then back to the order of the report
                 if view.sort_block == key && view.sort_column == i {
                     if view.sort_descending {
