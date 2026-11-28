@@ -108,7 +108,10 @@ ClickThrough :: proc(directory: string, browser: browser_drive.Browser, screensh
 
 	// open a picture
 	browser_drive.DriverAnswerFileChooser(driver, picture)
-	browser_drive.DriverClick(driver, 84, 58)
+	// the first one by the keyboard: a click on an empty place gives the page the focus (Firefox takes the first Tab for the canvas itself), Tab goes to the first button, Enter presses it
+	browser_drive.DriverClick(driver, 900, 400)
+	browser_drive.DriverPress(driver, "Tab")
+	browser_drive.DriverPress(driver, "Enter")
 	check(&failures, waitPicks(driver, 1), "the program takes the picture")
 	check(&failures, browser_drive.DriverFileDialogs(driver) == 1, "Open picture opens the file chooser of the browser")
 	shot(driver, screenshots, name, "2_picture")

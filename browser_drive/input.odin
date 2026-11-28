@@ -5,6 +5,9 @@ package browser_drive
 import "core:fmt"
 import "core:strings"
 
+// How long a key stays down: a program that looks at the keys once per frame (a game, a canvas ui) does not see a key that goes down and up inside one frame (about 16 ms)
+KEY_HOLD_MS :: 60
+
 Modifier :: enum {
     CTRL,
     SHIFT,
@@ -23,19 +26,19 @@ Key :: struct {
 
 @(private)
 KEYS := [?]Key{
-    {"Enter", "Enter", "Enter", 13, "\r", ""},
-    {"Escape", "Escape", "Escape", 27, "", ""},
-    {"Tab", "Tab", "Tab", 9, "", ""},
-    {"Backspace", "Backspace", "Backspace", 8, "", ""},
-    {"Delete", "Delete", "Delete", 46, "", ""},
-    {"ArrowLeft", "ArrowLeft", "ArrowLeft", 37, "", ""},
-    {"ArrowUp", "ArrowUp", "ArrowUp", 38, "", ""},
-    {"ArrowRight", "ArrowRight", "ArrowRight", 39, "", ""},
-    {"ArrowDown", "ArrowDown", "ArrowDown", 40, "", ""},
-    {"Home", "Home", "Home", 36, "", ""},
-    {"End", "End", "End", 35, "", ""},
-    {"PageUp", "PageUp", "PageUp", 33, "", ""},
-    {"PageDown", "PageDown", "PageDown", 34, "", ""},
+    {"Enter", "Enter", "Enter", 13, "\r", "\uE006"},
+    {"Escape", "Escape", "Escape", 27, "", "\uE00C"},
+    {"Tab", "Tab", "Tab", 9, "", "\uE004"},
+    {"Backspace", "Backspace", "Backspace", 8, "", "\uE003"},
+    {"Delete", "Delete", "Delete", 46, "", "\uE017"},
+    {"ArrowLeft", "ArrowLeft", "ArrowLeft", 37, "", "\uE012"},
+    {"ArrowUp", "ArrowUp", "ArrowUp", 38, "", "\uE013"},
+    {"ArrowRight", "ArrowRight", "ArrowRight", 39, "", "\uE014"},
+    {"ArrowDown", "ArrowDown", "ArrowDown", 40, "", "\uE015"},
+    {"Home", "Home", "Home", 36, "", "\uE011"},
+    {"End", "End", "End", 35, "", "\uE010"},
+    {"PageUp", "PageUp", "PageUp", 33, "", "\uE00E"},
+    {"PageDown", "PageDown", "PageDown", 34, "", "\uE00F"},
     {"Space", " ", "Space", 32, " ", " "},
 }
 
@@ -89,6 +92,7 @@ DriverPress :: proc(driver: ^Driver, name: string, modifiers: bit_set[Modifier] 
         down_type: string = "keyDown" if len(text) > 0 else "rawKeyDown"
         if _, error := DriverCall(driver, "Input.dispatchKeyEvent", fmt.tprintf(`{{"type":"%s","key":%s,"code":%s,"windowsVirtualKeyCode":%d,"modifiers":%d,"text":%s%s}}`,
             down_type, quote(entry.key), quote(entry.code), entry.virtual_code, mask, quote(text), commands)); error != .NONE { return error }
+        DriverWait(driver, KEY_HOLD_MS)
         _, error := DriverCall(driver, "Input.dispatchKeyEvent", fmt.tprintf(`{{"type":"keyUp","key":%s,"code":%s,"windowsVirtualKeyCode":%d,"modifiers":%d}}`,
             quote(entry.key), quote(entry.code), entry.virtual_code, mask))
         return error
@@ -99,9 +103,10 @@ DriverPress :: proc(driver: ^Driver, name: string, modifiers: bit_set[Modifier] 
     add :: proc(actions: ^strings.Builder, kind, value: string) {
         fmt.sbprintf(actions, `%s{{"type":"%s","value":%s}}`, "," if strings.builder_len(actions^) > 0 else "", kind, quote(value))
     }
-    held := [?]struct { modifier: Modifier, value: string }{{.CTRL, ""}, {.SHIFT, ""}, {.ALT, ""}}
+    held := [?]struct { modifier: Modifier, value: string }{{.CTRL, "\uE009"}, {.SHIFT, "\uE008"}, {.ALT, "\uE00A"}}
     for hold in held { if hold.modifier in modifiers { add(&actions, "keyDown", hold.value) } }
     add(&actions, "keyDown", entry.bidi)
+    fmt.sbprintf(&actions, `,{{"type":"pause","duration":%d}}`, KEY_HOLD_MS)
     add(&actions, "keyUp", entry.bidi)
     #reverse for hold in held { if hold.modifier in modifiers { add(&actions, "keyUp", hold.value) } }
     _, error := DriverCall(driver, "input.performActions", fmt.tprintf(`{{"context":%s,"actions":[{{"type":"key","id":"keyboard","actions":[%s]}}]}}`, quote(driverContext(driver)), strings.to_string(actions)))
