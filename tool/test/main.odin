@@ -359,12 +359,13 @@ Job :: struct {
     dirs: []string,
     verbose: bool,
     next: int,                  // the next package to take (atomic)
+    print_lock: sync.Mutex,     // a package prints its lines when it is done, one at a time
     results: []JobResult,
 }
 
 JobResult :: struct { ok: bool, output: string, seconds: f64 }
 
-// The packages run `jobs` at a time; each one's lines are kept and printed when the package is done, never mixed with another's
+// The packages run `jobs` at a time; each one's lines are printed when that package is done (so a failure shows at once), never mixed with another's
 runAll :: proc(wanted: []string, verbose: bool, jobs: int, timings: ^[dynamic]Timing, failures: ^int) {
     // the long packages go first when they run side by side, else one of them starts last and the run waits for it alone
     ordered: [dynamic]string
@@ -378,8 +379,12 @@ runAll :: proc(wanted: []string, verbose: bool, jobs: int, timings: ^[dynamic]Ti
     }
     jobWorker(&job)
     for worker in workers { thread.join(worker); thread.destroy(worker) }
+    // a log file stays open in a child that started while it was open (the handle is inherited), so its own remove could fail: all are removed here
+    for dir in wanted {
+        flat, _ := strings.replace_all(dir, "/", "_", context.temp_allocator)
+        os.remove(fmt.tprintf("%s_test_run.log", flat))
+    }
     for result, i in job.results {
-        fmt.print(result.output)
         if !result.ok { failures^ += 1 }
         append(timings, Timing{dirs[i], result.seconds})
     }
@@ -396,7 +401,23 @@ jobWorker :: proc(data: rawptr) {
         strings.builder_init(&output, context.allocator)
         ok: bool = runPackage(job.dirs[index], job.verbose, &output)
         job.results[index] = {ok, strings.to_string(output), time.duration_seconds(time.tick_since(start))}
+        sync.mutex_lock(&job.print_lock)
+        fmt.print(job.results[index].output)
+        sync.mutex_unlock(&job.print_lock)
     }
+}
+
+// Runs a program with its stdout and stderr in one file; gives the exit code and what it wrote. The file is removed.
+runToFile :: proc(description: os.Process_Desc, log_name: string) -> (exit_code: int, output: string, err: os.Error) {
+    log_file: ^os.File = os.open(log_name, {.Write, .Create, .Trunc, .Inheritable}, os.Permissions_Default_File) or_return
+    description := description
+    description.stdout, description.stderr = log_file, log_file
+    process: os.Process = os.process_start(description) or_return
+    state: os.Process_State = os.process_wait(process) or_return
+    os.close(log_file)
+    data, _ := os.read_entire_file(log_name, context.allocator)
+    os.remove(log_name)
+    return int(state.exit_code), string(data), nil
 }
 
 runPackage :: proc(dir: string, verbose: bool, out: ^strings.Builder) -> bool {
@@ -409,7 +430,10 @@ runPackage :: proc(dir: string, verbose: bool, out: ^strings.Builder) -> bool {
     flat, _ := strings.replace_all(dir, "/", "_", context.temp_allocator)
     program: string = fmt.tprintf("%s_test_run.exe", flat)
     description: os.Process_Desc = {command = {"odin", "test", "." if inside else dir, "-strict-style", "-vet", fmt.tprintf("-out:%s", program)}, working_dir = dir if inside else ""}
-    state, stdout, stderr, err := os.process_exec(description, context.allocator)
+    // the output goes to a file, not a pipe: on Windows a child started while another pipe is open inherits its handle, and the read of that pipe then ends only when this child ends too
+    // (a fast package was reported as slow as the slowest one that ran beside it)
+    log_name: string = fmt.tprintf("%s_test_run.log", flat)
+    exit_code, captured, err := runToFile(description, log_name)
     seconds: f64 = time.duration_seconds(time.tick_since(start))
     // `odin test <pkg>` leaves its program in the working directory
     os.remove(fmt.tprintf("%s/%s", dir, program) if inside else program)
@@ -417,13 +441,13 @@ runPackage :: proc(dir: string, verbose: bool, out: ^strings.Builder) -> bool {
         fmt.sbprintfln(out, "FAIL %s: cannot start odin: %v", dir, err)
         return false
     }
-    output: string = strings.concatenate({string(stdout), "\n", string(stderr)})
+    output: string = captured
     summary: string
     for line in strings.split_lines(output, context.temp_allocator) {
         if strings.has_prefix(line, "Finished ") { summary = strings.trim_space(line) }
     }
     // the runner can exit with 0 when a test failed: its summary line is the truth
-    if state.exit_code == 0 && summary != "" && !strings.contains(summary, "failed") {
+    if exit_code == 0 && summary != "" && !strings.contains(summary, "failed") {
         fmt.sbprintfln(out, "ok   %-28s %s (%.1f s)", dir, summary if summary != "" else "no summary", seconds)
         return true
     }
