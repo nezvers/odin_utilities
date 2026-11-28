@@ -23,6 +23,7 @@ import web_serve "../web_serve"
 // catches what the first frames write.
 WEB_BUILD_CHECK_START_MS :: 20000
 WEB_BUILD_CHECK_GRACE_MS :: 500
+WEB_BUILD_CHECK_GOLDEN_SHARE :: 0.01
 WEB_BUILD_CHECK_POLL_MS :: 100 // one wait of the loop: it ends at once when the page has started
 
 WebBuildCheckStatus :: enum {
@@ -53,9 +54,11 @@ WebBuildBrowserPick :: proc() -> (browser: browser_drive.Browser, found: bool) {
 }
 
 // Load the page that `WebBuild(config)` made (`<source>/bin/web`) and collect its console errors; `browser` asks for one browser, by default the first installed. `min_colors` above 0 also fails a page
+// `golden` (a PNG path) also compares the picture with a stored one (1% of the pixels may differ; `update_golden` writes it instead: look at it, then commit it); "" does not. A page that moves
+// (an animation) needs a golden of a moment it reaches every time, or none. Fails a page
 // whose picture has fewer colors (a page that started and drew nothing: a resource that did not load is not an error of the console); 0 does not look at the picture. Allocates the message with the temp
 // allocator, and the driver (about 17 MB) for the time of the check.
-WebBuildCheck :: proc(config: WebBuildConfig, browser: Maybe(browser_drive.Browser) = nil, min_colors: int = 0) -> WebBuildCheckResult {
+WebBuildCheck :: proc(config: WebBuildConfig, browser: Maybe(browser_drive.Browser) = nil, min_colors: int = 0, golden: string = "", update_golden: bool = false) -> WebBuildCheckResult {
     chosen, found := browser.?
     if !found { chosen, found = WebBuildBrowserPick() }
     if !found || len(browser_drive.BrowserFind(chosen)) == 0 { return {status = .NO_BROWSER, message = "no Chrome, Edge or Firefox found: the page was not loaded"} }
@@ -108,6 +111,18 @@ WebBuildCheck :: proc(config: WebBuildConfig, browser: Maybe(browser_drive.Brows
         colors, _ := browser_drive.DriverPictureColors(driver, min_colors)
         if colors < min_colors {
             return {status = .FAILED, browser = name, message = fmt.tprintf("the page started but its picture has only %d colors (at least %d expected): it drew nothing or its resources did not load", colors, min_colors)}
+        }
+    }
+    if len(errors) == 0 && len(golden) > 0 {
+        if update_golden {
+            if error := browser_drive.DriverScreenshot(driver, golden); error != .NONE {
+                return {status = .NOT_RUN, browser = name, message = fmt.tprintf("web_build: could not write %s: %v", golden, error)}
+            }
+        } else {
+            ratio, error := browser_drive.DriverPictureDiff(driver, golden)
+            if error != .NONE || ratio > WEB_BUILD_CHECK_GOLDEN_SHARE {
+                return {status = .FAILED, browser = name, message = fmt.tprintf("the page does not look like %s: %.4f of the pixels differ (error %v); write a new one when the change is intended", golden, ratio, error)}
+            }
         }
     }
     if len(errors) == 0 { return {status = .PASSED, browser = name} }
