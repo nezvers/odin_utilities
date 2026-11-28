@@ -10,6 +10,8 @@
 //     odin run tool/test -- --all           every package that has tests
 //     odin run tool/test -- --list          only say which packages would run
 //     (a run with 4+ packages and 30+ s of tests ends with its three slowest packages)
+//     odin run tool/test -- --jobs 4        run up to 4 packages at the same time (default 1). A package that needs a fixed port or file of its own may fail when run next to another:
+//                                           the output of each package is printed whole when it is done. Timings of the slowest packages are then of a loaded machine
 //     odin run tool/test -- --verbose       print the whole output of a failing package, not only its errors
 //     odin run tool/test -- --cross         instead of the tests: `odin check` the selected packages (with or without tests) for linux_amd64 and darwin_arm64, which finds what only Windows
 //                                           compiles (an import that is used only in a `when ODIN_OS == .Windows` branch, a Windows only call). A package that stops at a missing vendor library
@@ -29,7 +31,10 @@ import "core:fmt"
 import "core:image/png"
 import "core:os"
 import "core:slice"
+import "core:strconv"
 import "core:strings"
+import "core:sync"
+import "core:thread"
 import "core:time"
 
 // "templates/": the template of a library has the imports of the place a copy of it goes to, it does not build where it is
@@ -48,6 +53,7 @@ Package :: struct {
 main :: proc() {
     explicit: [dynamic]string
     since: string
+    jobs: int = 1
     all, list, verbose, levels, cross, browser, direct, update_goldens, check_goldens: bool
     arguments: []string = os.args[1:]
     for i := 0; i < len(arguments); i += 1 {
@@ -61,6 +67,10 @@ main :: proc() {
         case "--direct": direct = true
         case "--update-goldens": update_goldens = true
         case "--check-goldens": check_goldens = true
+        case "--jobs":
+            i += 1
+            if i >= len(arguments) { fail("--jobs needs a number") }
+            jobs = max(1, strconv.parse_int(arguments[i]) or_else 1)
         case "--since":
             i += 1
             if i >= len(arguments) { fail("--since needs a commit or branch") }
@@ -156,13 +166,8 @@ main :: proc() {
         fmt.printfln("%d packages check for Linux and macOS, %d are unchecked (%.1f s)", len(order) - unchecked, unchecked, seconds)
         return
     }
-    Timing :: struct { dir: string, seconds: f64 }
     timings: [dynamic]Timing
-    for dir in order {
-        package_start: time.Tick = time.tick_now()
-        if !runPackage(dir, verbose) { failures += 1 }
-        append(&timings, Timing{dir, time.duration_seconds(time.tick_since(package_start))})
-    }
+    runAll(order[:], verbose, jobs, &timings, &failures)
     if levels {
         for dir in order {
             uses: bool = dir == "simd" || dir == "simd/example"
@@ -346,21 +351,63 @@ crossCheck :: proc(dir: string, package_found: ^Package) -> CrossResult {
     return result
 }
 
-runPackage :: proc(dir: string, verbose: bool) -> bool {
+Timing :: struct { dir: string, seconds: f64 }
+
+Job :: struct {
+    dirs: []string,
+    verbose: bool,
+    next: int,                  // the next package to take (atomic)
+    results: []JobResult,
+}
+
+JobResult :: struct { ok: bool, output: string, seconds: f64 }
+
+// The packages run `jobs` at a time; each one's lines are kept and printed when the package is done, never mixed with another's
+runAll :: proc(dirs: []string, verbose: bool, jobs: int, timings: ^[dynamic]Timing, failures: ^int) {
+    job: Job = {dirs = dirs, verbose = verbose, results = make([]JobResult, len(dirs))}
+    workers: [dynamic]^thread.Thread
+    for _ in 1 ..< min(jobs, len(dirs)) {
+        append(&workers, thread.create_and_start_with_data(&job, jobWorker))
+    }
+    jobWorker(&job)
+    for worker in workers { thread.join(worker); thread.destroy(worker) }
+    for result, i in job.results {
+        fmt.print(result.output)
+        if !result.ok { failures^ += 1 }
+        append(timings, Timing{dirs[i], result.seconds})
+    }
+}
+
+@(private = "file")
+jobWorker :: proc(data: rawptr) {
+    job: ^Job = cast(^Job)data
+    for {
+        index: int = sync.atomic_add(&job.next, 1)
+        if index >= len(job.dirs) { return }
+        start: time.Tick = time.tick_now()
+        output: strings.Builder
+        strings.builder_init(&output, context.allocator)
+        ok: bool = runPackage(job.dirs[index], job.verbose, &output)
+        job.results[index] = {ok, strings.to_string(output), time.duration_seconds(time.tick_since(start))}
+    }
+}
+
+runPackage :: proc(dir: string, verbose: bool, out: ^strings.Builder) -> bool {
     start: time.Tick = time.tick_now()
     inside: bool
     for own in OWN_DIRECTORY {
         if own == dir { inside = true }
     }
     // a name of its own: `tool.exe` of ui/figma/tool is also the name of a tool that may be running (it could not be overwritten)
-    program: string = fmt.tprintf("%s_test_run.exe", baseName(dir))
+    flat, _ := strings.replace_all(dir, "/", "_", context.temp_allocator)
+    program: string = fmt.tprintf("%s_test_run.exe", flat)
     description: os.Process_Desc = {command = {"odin", "test", "." if inside else dir, "-strict-style", "-vet", fmt.tprintf("-out:%s", program)}, working_dir = dir if inside else ""}
     state, stdout, stderr, err := os.process_exec(description, context.allocator)
     seconds: f64 = time.duration_seconds(time.tick_since(start))
     // `odin test <pkg>` leaves its program in the working directory
     os.remove(fmt.tprintf("%s/%s", dir, program) if inside else program)
     if err != nil {
-        fmt.printfln("FAIL %s: cannot start odin: %v", dir, err)
+        fmt.sbprintfln(out, "FAIL %s: cannot start odin: %v", dir, err)
         return false
     }
     output: string = strings.concatenate({string(stdout), "\n", string(stderr)})
@@ -370,18 +417,18 @@ runPackage :: proc(dir: string, verbose: bool) -> bool {
     }
     // the runner can exit with 0 when a test failed: its summary line is the truth
     if state.exit_code == 0 && summary != "" && !strings.contains(summary, "failed") {
-        fmt.printfln("ok   %-28s %s (%.1f s)", dir, summary if summary != "" else "no summary", seconds)
+        fmt.sbprintfln(out, "ok   %-28s %s (%.1f s)", dir, summary if summary != "" else "no summary", seconds)
         return true
     }
-    fmt.printfln("FAIL %-28s %s (%.1f s)", dir, summary if summary != "" else "did not build or run", seconds)
+    fmt.sbprintfln(out, "FAIL %-28s %s (%.1f s)", dir, summary if summary != "" else "did not build or run", seconds)
     printed: int
     for line in strings.split_lines(output, context.temp_allocator) {
         text: string = strings.trim_right(line, "\r ")
         if text == "" || strings.contains(text, "[INFO ]") { continue }
         if !verbose && !interesting(text) { continue }
-        fmt.printfln("     %s", text)
+        fmt.sbprintfln(out, "     %s", text)
         printed += 1
-        if !verbose && printed >= MAX_ERROR_LINES * 2 { fmt.println("     ... (--verbose for everything)"); break }
+        if !verbose && printed >= MAX_ERROR_LINES * 2 { fmt.sbprintln(out, "     ... (--verbose for everything)"); break }
     }
     return false
 }
