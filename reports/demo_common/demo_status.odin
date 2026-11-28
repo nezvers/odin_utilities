@@ -103,5 +103,8 @@ script: []kit.Step = {
     kit.Tap(.TAB), kit.Wait(2),
     kit.Tap(.SPACE), kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return view.section == 4 && report.sections[view.section].title == "review" }, "Tab and Space pick the next section (review)"),
+    kit.KeyDownStep(.LEFT_SHIFT), kit.Tap(.TAB), kit.KeyUpStep(.LEFT_SHIFT), kit.Wait(2),
+    kit.Tap(.SPACE), kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return view.section == 3 && report.sections[view.section].title == "history" }, "Shift+Tab and Space come back to history"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return ui.UiProblems(&screen.ctx) == {} }, "the frames had no problems"),
 }
