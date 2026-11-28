@@ -110,7 +110,21 @@ ClickThrough :: proc(directory: string, browser: browser_drive.Browser, screensh
 	browser_drive.DriverAnswerFileChooser(driver, picture)
 	// the first one by the keyboard: a click on an empty place gives the page the focus (Firefox takes the first Tab for the canvas itself), Tab goes to the first button, Enter presses it
 	browser_drive.DriverClick(driver, 900, 400)
+	// Tab moves the focus ring on and Shift+Tab moves it back: the picture is the same after the way back
+	quietHash :: proc(driver: ^browser_drive.Driver) -> u64 {
+		browser_drive.DriverWaitStable(driver, 150, WAIT_MS)
+		hash, _ := browser_drive.DriverPictureHash(driver)
+		return hash
+	}
+	before_tab: u64 = quietHash(driver)
 	browser_drive.DriverPress(driver, "Tab")
+	first_button: u64 = quietHash(driver)
+	browser_drive.DriverPress(driver, "Tab")
+	second_button: u64 = quietHash(driver)
+	browser_drive.DriverPress(driver, "Tab", {.SHIFT})
+	check(&failures, first_button != before_tab, "Tab moves the focus to the first button")
+	check(&failures, second_button != first_button, "the next Tab moves it on")
+	check(&failures, quietHash(driver) == first_button, "Shift+Tab moves it back to the first button")
 	browser_drive.DriverPress(driver, "Enter")
 	check(&failures, waitPicks(driver, 1), "the program takes the picture")
 	check(&failures, browser_drive.DriverFileDialogs(driver) == 1, "Open picture opens the file chooser of the browser")

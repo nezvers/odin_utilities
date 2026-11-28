@@ -89,13 +89,26 @@ DriverPress :: proc(driver: ^Driver, name: string, modifiers: bit_set[Modifier] 
         if .CTRL in modifiers {
             if command := driverEditCommand(letter); len(command) > 0 { commands = fmt.tprintf(`,"commands":[%s]`, quote(command)) }
         }
+        // the modifier keys go down and up as keys too: a program that follows the keys (Karl2D) never sees a modifier that is only in the `modifiers` of the event
+        held := [?]struct { modifier: Modifier, key, code: string, virtual_code: int }{{.CTRL, "Control", "ControlLeft", 17}, {.SHIFT, "Shift", "ShiftLeft", 16}, {.ALT, "Alt", "AltLeft", 18}}
+        pressed: int
+        for hold in held {
+            if hold.modifier not_in modifiers { continue }
+            pressed |= (2 if hold.modifier == .CTRL else (8 if hold.modifier == .SHIFT else 1))
+            if _, error := DriverCall(driver, "Input.dispatchKeyEvent", fmt.tprintf(`{{"type":"rawKeyDown","key":%s,"code":%s,"windowsVirtualKeyCode":%d,"modifiers":%d}}`, quote(hold.key), quote(hold.code), hold.virtual_code, pressed)); error != .NONE { return error }
+        }
         down_type: string = "keyDown" if len(text) > 0 else "rawKeyDown"
         if _, error := DriverCall(driver, "Input.dispatchKeyEvent", fmt.tprintf(`{{"type":"%s","key":%s,"code":%s,"windowsVirtualKeyCode":%d,"modifiers":%d,"text":%s%s}}`,
             down_type, quote(entry.key), quote(entry.code), entry.virtual_code, mask, quote(text), commands)); error != .NONE { return error }
         DriverWait(driver, KEY_HOLD_MS)
-        _, error := DriverCall(driver, "Input.dispatchKeyEvent", fmt.tprintf(`{{"type":"keyUp","key":%s,"code":%s,"windowsVirtualKeyCode":%d,"modifiers":%d}}`,
-            quote(entry.key), quote(entry.code), entry.virtual_code, mask))
-        return error
+        if _, error := DriverCall(driver, "Input.dispatchKeyEvent", fmt.tprintf(`{{"type":"keyUp","key":%s,"code":%s,"windowsVirtualKeyCode":%d,"modifiers":%d}}`,
+            quote(entry.key), quote(entry.code), entry.virtual_code, mask)); error != .NONE { return error }
+        #reverse for hold in held {
+            if hold.modifier not_in modifiers { continue }
+            pressed &= ~(2 if hold.modifier == .CTRL else (8 if hold.modifier == .SHIFT else 1))
+            if _, error := DriverCall(driver, "Input.dispatchKeyEvent", fmt.tprintf(`{{"type":"keyUp","key":%s,"code":%s,"windowsVirtualKeyCode":%d,"modifiers":%d}}`, quote(hold.key), quote(hold.code), hold.virtual_code, pressed)); error != .NONE { return error }
+        }
+        return .NONE
     }
 
     actions: strings.Builder
