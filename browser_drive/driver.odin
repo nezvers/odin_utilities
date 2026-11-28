@@ -18,6 +18,7 @@ import "core:encoding/base64"
 import "base:runtime"
 import "core:encoding/json"
 import "core:fmt"
+import "core:image/png"
 import "core:net"
 import "core:os"
 import "core:strings"
@@ -394,6 +395,26 @@ DriverScreenshot :: proc(driver: ^Driver, path: string) -> Error {
     if decode_error != nil || len(png) == 0 { return .PROTOCOL }
     if os.write_entire_file(path, png) != nil { return .FILE }
     return .NONE
+}
+
+// How many different colors the picture of the page has, counted up to `limit` (it stops there): a page that was started and drew nothing is one color. Decodes the PNG of a screenshot, so it
+// is for a test, not for a loop.
+DriverPictureColors :: proc(driver: ^Driver, limit: int) -> (colors: int, error: Error) {
+    runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+    data, capture_error := driverCapture(driver)
+    if capture_error != .NONE { return 0, capture_error }
+    file, decode_error := base64.decode(data, allocator = context.temp_allocator)
+    if decode_error != nil { return 0, .PROTOCOL }
+    image, image_error := png.load_from_bytes(file, allocator = context.temp_allocator)
+    if image_error != nil || image.depth != 8 || image.channels < 3 { return 0, .PROTOCOL }
+    pixels: []u8 = image.pixels[:]
+    seen: map[u32]struct{}
+    seen.allocator = context.temp_allocator
+    for i := 0; i + image.channels <= len(pixels); i += image.channels {
+        seen[u32(pixels[i]) << 16 | u32(pixels[i + 1]) << 8 | u32(pixels[i + 2])] = {}
+        if len(seen) >= limit { break }
+    }
+    return len(seen), .NONE
 }
 
 // A number that is the same for two pictures of the page that are the same (a hash of the PNG; the same pixels give the same PNG)

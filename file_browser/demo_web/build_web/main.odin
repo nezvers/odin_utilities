@@ -20,6 +20,9 @@ import "../drive"
 
 SOURCE :: "file_browser/demo_web/game"
 
+// The window has buttons, labels and a frame: a page that started and drew nothing has one color
+DRAWN_COLORS :: 8
+
 main :: proc() {
 	serve, open_browser, check, no_build: bool
 	drive_browser: Maybe(browser_drive.Browser)
@@ -86,7 +89,7 @@ main :: proc() {
 	}
 	if check {
 		// the page is loaded in a headless Chrome or Edge: what only a browser sees (a wrong import name, a 404) is reported
-		result: web_build.WebBuildCheckResult = web_build.WebBuildCheck(config)
+		result: web_build.WebBuildCheckResult = web_build.WebBuildCheck(config, min_colors = DRAWN_COLORS)
 		fmt.printfln("page check: %v %s", result.status, result.message)
 		if result.status == .NO_BROWSER { os.exit(3) }
 		if result.status == .FAILED || result.status == .NOT_RUN { os.exit(1) }
