@@ -10,7 +10,7 @@
 //     odin run tool/test -- --all           every package that has tests
 //     odin run tool/test -- --list          only say which packages would run
 //     (a run with 4+ packages and 30+ s of tests ends with its three slowest packages)
-//     odin run tool/test -- --jobs 4        run up to 4 packages at the same time (the default with --all, else 1; --jobs 1 for one at a time). A package that needs a fixed port or file of its own may fail when run next to another:
+//     odin run tool/test -- --jobs 4        run up to 4 packages at the same time (the default with --all or 6 and more packages, else 1; --jobs 1 for one at a time). A package that needs a fixed port or file of its own may fail when run next to another:
 //                                           the output of each package is printed whole when it is done. Timings of the slowest packages are then of a loaded machine
 //     odin run tool/test -- --verbose       print the whole output of a failing package, not only its errors
 //     odin run tool/test -- --cross         instead of the tests: `odin check` the selected packages (with or without tests) for linux_amd64 and darwin_arm64, which finds what only Windows
@@ -42,6 +42,8 @@ SKIP_PREFIXES :: [?]string{"karl2d/", "references/", "scratch/", "hot_reload_dem
 // Packages whose tests read files by a path from their own folder: they are run there
 OWN_DIRECTORY :: [?]string{"3d_models"}
 MAX_ERROR_LINES :: 12
+// A run of this many packages or more goes 4 at a time unless --jobs says otherwise (a change of `ui` selects dozens)
+PARALLEL_FROM :: 6
 // Packages of 30 s and more (a full run with --jobs 4, 2026-11-28): started first by --jobs
 SLOW_FIRST :: [?]string{"oidc/tool/login", "spacetimedb/arena/demo_common", "gdextension/godot_spacetimedb/godot_test"}
 
@@ -55,7 +57,7 @@ Package :: struct {
 main :: proc() {
     explicit: [dynamic]string
     since: string
-    jobs: int = 0                   // 0: not given, 4 with --all and 1 otherwise
+    jobs: int = 0                   // 0: not given: 4 with --all or PARALLEL_FROM packages, else 1
     all, list, verbose, levels, cross, browser, direct, update_goldens, check_goldens: bool
     arguments: []string = os.args[1:]
     for i := 0; i < len(arguments); i += 1 {
@@ -82,8 +84,6 @@ main :: proc() {
             append(&explicit, strings.trim_right(arguments[i], "/\\"))
         }
     }
-
-    if jobs == 0 { jobs = 4 if all else 1 }
 
     if check_goldens {
         os.exit(checkGoldens())
@@ -172,6 +172,7 @@ main :: proc() {
         return
     }
     timings: [dynamic]Timing
+    if jobs == 0 { jobs = 4 if all || len(order) >= PARALLEL_FROM else 1 }
     runAll(order[:], verbose, jobs, &timings, &failures)
     if levels {
         for dir in order {
