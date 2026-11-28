@@ -99,6 +99,8 @@ draw :: proc(ctx: ^kit.Context) {
     kit.DrawText(ctx, "space: jump", {ctx.screen.x * 0.5, 40}, 18, kit.GRAY)
 }
 
+impulse_before_space: f32 // the impulse the script set by hand before Space
+
 script: []kit.Step = {
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return is_grounded }, "starts on the ground"),
@@ -106,9 +108,12 @@ script: []kit.Step = {
     kit.Click({BUTTON_X + 140 + 10, 20}),
     kit.Wait(1),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return abs(jump_impulse - cm.get_impulse_height(target_height, gravity)) < 0.001 }, "the button sets the impulse from the height and the gravity"),
+    // the button was clicked: Space is the game's key now, it must not press that button again (the impulse we change here would be computed anew)
+    kit.Check(proc(ctx: ^kit.Context) -> bool { impulse_before_space = jump_impulse + 0.5; jump_impulse = impulse_before_space; return true }, "change the impulse by hand"),
     kit.Tap(.SPACE),
     kit.Wait(1),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !is_grounded && velocity.y < 0 }, "space jumps"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return jump_impulse == impulse_before_space }, "and does not press the button that was clicked"),
     kit.Wait(240),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return is_grounded }, "and the player comes down"),
     // the jump reaches the height the formula said: watch the top of it
