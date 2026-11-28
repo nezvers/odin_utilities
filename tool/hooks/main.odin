@@ -1,5 +1,5 @@
 // The git hook of odin_utilities, written in Odin like the other tools: a push runs the tests and the browser checks of the packages the pushed commits changed (tool/test --since <what the
-// remote has> --browser) and is stopped when one fails.
+// remote has> --browser --direct: the packages that import a changed one are left to the full run before a commit) and is stopped when one fails.
 //
 //     odin run tool/hooks -- install      writes .git/hooks/pre-push (a one line script that calls this tool); run it from odin_utilities
 //     odin run tool/hooks -- uninstall    removes it
@@ -50,8 +50,8 @@ prePush :: proc() -> int {
 		base = candidate
 	}
 	if base == "" { return 0 }
-	fmt.printfln("pre-push: tests and browser checks of the packages changed since %s (git push --no-verify skips this)", base)
-	process, start_error := os.process_start({command = {"odin", "run", "tool/test", "--", "--since", base, "--browser"}, stdout = os.stdout, stderr = os.stderr})
+	fmt.printfln("pre-push: tests and browser checks of the packages changed since %s, not their dependents (git push --no-verify skips this)", base)
+	process, start_error := os.process_start({command = {"odin", "run", "tool/test", "--", "--since", base, "--browser", "--direct"}, stdout = os.stdout, stderr = os.stderr})
 	if start_error != nil {
 		fmt.eprintln("pre-push: could not start tool/test:", start_error)
 		return 1
