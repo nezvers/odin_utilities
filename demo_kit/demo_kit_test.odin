@@ -475,6 +475,70 @@ test_a_text_field_takes_typing_and_pastes :: proc(t: ^testing.T) {
     testing.expect(t, report.finished)
 }
 
+// ---- the keyboard on the gui widgets ------------------------------------------------------------------------------------------------------------------------
+
+@(private = "file")
+Keys :: struct {
+    clicks: int,
+    toggled: bool,
+    volume: f32,
+}
+@(private = "file")
+keys: Keys
+keys_lock: sync.Mutex
+
+@(private = "file")
+keys_script: []Step = {
+    Wait(3),
+    Tap(.SPACE), Wait(2),
+    Check(proc(ctx: ^Context) -> bool { return keys.clicks == 0 && !keys.toggled }, "Space does nothing while no widget has the focus"),
+    Tap(.TAB), Wait(2),
+    Tap(.SPACE), Wait(2),
+    Check(proc(ctx: ^Context) -> bool { return keys.clicks == 1 }, "Tab focuses the first widget (the button), Space presses it"),
+    Tap(.TAB), Wait(2),
+    Tap(.ENTER), Wait(2),
+    Check(proc(ctx: ^Context) -> bool { return keys.toggled && keys.clicks == 1 }, "Tab goes to the toggle, Enter flips it"),
+    Tap(.TAB), Wait(2),
+    Tap(.RIGHT), Wait(2),
+    Check(proc(ctx: ^Context) -> bool { return keys.volume > 0.49 && keys.volume < 0.56 }, "Tab goes to the slider, Right moves it by a twentieth"),
+    Tap(.TAB), Wait(2),
+    Tap(.SPACE), Wait(2),
+    Check(proc(ctx: ^Context) -> bool { return keys.clicks == 2 }, "Tab after the last widget comes round to the first"),
+    KeyDownStep(.LEFT_SHIFT), Tap(.TAB), KeyUpStep(.LEFT_SHIFT), Wait(2),
+    Tap(.RIGHT), Wait(2),
+    Check(proc(ctx: ^Context) -> bool { return keys.volume > 0.54 && keys.volume < 0.61 }, "Shift+Tab goes back to the slider"),
+    Click({20, 20 + 14}), Wait(2),
+    Check(proc(ctx: ^Context) -> bool { return keys.clicks == 3 }, "a click presses a button"),
+    Tap(.SPACE), Wait(2),
+    Check(proc(ctx: ^Context) -> bool { return keys.clicks == 4 }, "and gives it the focus: Space presses it again"),
+}
+
+@(private = "file")
+keys_demo: Demo = {
+    name = "keys",
+    init = proc(ctx: ^Context) { keys = {volume = 0.5} },
+    draw = proc(ctx: ^Context) {
+        if Button(ctx, {20, 20, 100, 28}, "Go") { keys.clicks += 1 }
+        Toggle(ctx, {20, 60, 100, 28}, "On", &keys.toggled)
+        Slider(ctx, {20, 100, 300, 28}, "Volume", &keys.volume, 0, 1)
+    },
+    script = keys_script,
+}
+
+@(test)
+test_the_gui_widgets_take_tab_space_enter_and_arrows :: proc(t: ^testing.T) {
+    sync.mutex_lock(&keys_lock)
+    defer sync.mutex_unlock(&keys_lock)
+    state: HeadlessState
+    backend: Backend
+    HeadlessInit(&backend, &state)
+    report: Report = TestDemo(keys_demo, &backend)
+    for failure in report.failures[:min(report.failed, MAX_FAILURES)] {
+        testing.expectf(t, false, "frame %d: %s", failure.frame, failure.message)
+    }
+    testing.expect(t, report.finished)
+}
+
 @(test)
 test_a_held_key_repeats_after_a_delay_like_a_keyboard :: proc(t: ^testing.T) {
     state: KeyRepeatState
