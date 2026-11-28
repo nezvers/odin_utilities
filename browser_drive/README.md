@@ -24,7 +24,7 @@ errors := browser_drive.DriverConsoleErrors(driver)                  // "" when 
 | `DriverStart`, `DriverStop` | start the browser with a profile of its own (an open browser of yours is not touched), connect, stop it and delete the profile |
 | `DriverNavigate`, `DriverWaitUntil(expression)` | load a page, wait for an expression of the page to be true |
 | `DriverEvaluate` | the value of an expression, a promise is awaited; an exception in the page is `.SCRIPT` |
-| `DriverClick`, `DriverType` | a click at a point of the viewport, text into what has the focus |
+| `DriverClick`, `DriverDoubleClick`, `DriverWheel`, `DriverType`, `DriverPress` | a click, double click or wheel turn at a point of the viewport; text into what has the focus; a key by name (`"Enter"`, `"Escape"`, `"Tab"`, `"Backspace"`, `"Delete"`, arrows, `"Home"`, `"End"`, `"PageUp"`, `"PageDown"`, `"Space"`) or one character, with `{.CTRL, .SHIFT, .ALT}` held |
 | `DriverAnswerFileChooser(path)`, `DriverFileDialogs` | the file the next `<input type=file>` chooser gets (a headless browser shows no dialog: the driver answers the event) |
 | `DriverTrackDownloads`, `DriverDownloads` | what the page saves with an `<a download>`, as `name:bytes,...` (the same on every browser) |
 | `DriverLog`, `DriverWaitForLog(text)`, `DriverLogClear` | every console line (log, info, warn, error; 64 KB, the older half goes when full): wait for a page that says "ready" instead of a fixed time |
@@ -41,7 +41,7 @@ errors := browser_drive.DriverConsoleErrors(driver)                  // "" when 
 `Driver` holds every buffer (incoming frames 8 MB, the message 8 MB, outgoing 256 KB, console 8 KB), so allocate it once with `new`. The JSON of each message is parsed with the temp allocator: call `free_all(context.temp_allocator)` now and then in a long run. Strings that come back are valid until the next call.
 
 ## Limits
-Local browsers only (127.0.0.1, no TLS). One tab. A viewport size, not device emulation. `DriverType` types characters, it has no named keys yet.
+Local browsers only (127.0.0.1, no TLS). One tab. A viewport size, not device emulation. `DriverPress` knows the named keys above; Ctrl+A, C, X, V, Z, Y run their editing command in Chrome and Edge too.
 
 ## Example
 `file_browser/demo_web/drive` clicks through the web demo of `file_browser` in Chrome, Edge or Firefox (`odin run file_browser/demo_web/build_web -- --drive firefox`), and `odin run tool/test -- --browser` runs it with the other checks.
