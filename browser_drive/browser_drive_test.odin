@@ -62,6 +62,7 @@ PAGE :: `<!doctype html><title>start</title><link rel="icon" href="data:,">
 <button style="position:absolute;left:10px;top:160px;width:100px;height:40px" onclick="save()">save</button>
 <input id="field" style="position:absolute;left:10px;top:210px;width:200px;height:30px">
 <button style="position:absolute;left:10px;top:260px;width:100px;height:40px" onclick="paint()">paint</button>
+<button style="position:absolute;left:10px;top:310px;width:100px;height:40px" onclick="setTimeout(() => console.log('ready-now', 42), 300)">log</button>
 <div id="box" style="position:absolute;left:250px;top:10px;width:80px;height:80px;background:blue"></div>
 <script>
 function pick() { const i = document.createElement('input'); i.type = 'file'; i.onchange = () => { document.title = 'file:' + i.files[0].name + ':' + i.files[0].size; }; document.body.appendChild(i); i.click(); }
@@ -138,6 +139,14 @@ drivePage :: proc(t: ^testing.T, browser: Browser) {
     testing.expect_value(t, DriverWaitChanged(driver, before, 700), Error.NONE) // the click itself changes the button (focus, hover): the quiet time has to be longer than the 400 ms of the page
     value, _ = DriverEvaluate(driver, "document.getElementById('box').style.background")
     testing.expectf(t, value == "red", "%s: the page was drawn again when the wait ended: %q", name, value)
+
+    // a console line that the page writes later, waited for (not an error)
+    DriverLogClear(driver)
+    errors_before: string = strings.clone(DriverConsoleErrors(driver), context.temp_allocator)
+    DriverClick(driver, 30, 330)
+    testing.expectf(t, DriverWaitForLog(driver, "ready-now 42", 3000) == .NONE, "%s waits for a console line: %q", name, DriverLog(driver))
+    testing.expectf(t, DriverWaitForLog(driver, "never-written", 200) == .TIMEOUT, "%s: a line that is not written times out", name)
+    testing.expectf(t, DriverConsoleErrors(driver) == errors_before, "%s: console.log is not an error", name)
 
     // typing into a field
     DriverClick(driver, 30, 225)

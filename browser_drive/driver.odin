@@ -27,6 +27,7 @@ INCOMING_CAPACITY :: 8 * 1024 * 1024        // one frame: a screenshot is one
 MESSAGE_CAPACITY :: 8 * 1024 * 1024
 OUTGOING_CAPACITY :: 256 * 1024
 CONSOLE_CAPACITY :: 8192
+LOG_CAPACITY :: 64 * 1024     // everything the page wrote to its console; when it is full the older half goes
 PATH_CAPACITY :: 512
 DEFAULT_TIMEOUT_MS :: 15000
 
@@ -67,6 +68,8 @@ Driver :: struct {
     context_length: int,
     console: [CONSOLE_CAPACITY]u8,      // the errors the page wrote, a line each
     console_length: int,
+    log: [LOG_CAPACITY]u8,              // every console line (log, info, warn, error), a line each
+    log_length: int,
     pending_file: [PATH_CAPACITY]u8,    // the file the next file chooser gets
     pending_length: int,
     file_dialogs: int,                  // choosers that were answered
@@ -95,6 +98,7 @@ DriverStart :: proc(driver: ^Driver, config: DriverConfig) -> Error {
     if driver.config.height == 0 { driver.config.height = 720 }
     if driver.config.timeout_ms == 0 { driver.config.timeout_ms = DEFAULT_TIMEOUT_MS }
     driver.protocol = BrowserProtocol(config.browser)
+    driver.log_length = 0
     driver.next_id, driver.console_length, driver.pending_length, driver.file_dialogs, driver.last_error_length, driver.context_length = 0, 0, 0, 0, 0, 0
     executable: string = config.executable if len(config.executable) > 0 else BrowserFind(config.browser)
     if len(executable) == 0 { return .NO_BROWSER }
@@ -473,6 +477,27 @@ DriverConsoleClear :: proc(driver: ^Driver) {
     driver.console_length = 0
 }
 
+// Everything the page wrote to its console (console.log and the rest too), a line each, the oldest lines dropped when 64 KB are full
+DriverLog :: proc(driver: ^Driver) -> string {
+    return string(driver.log[:driver.log_length])
+}
+
+DriverLogClear :: proc(driver: ^Driver) {
+    driver.log_length = 0
+}
+
+// Wait until the page wrote a console line that contains `text` (a page that says "ready" or "saved", instead of a fixed wait). Clear the log first when an older line could match. .TIMEOUT
+// after `timeout_ms` (0 - the driver's timeout).
+DriverWaitForLog :: proc(driver: ^Driver, text: string, timeout_ms: int = 0) -> Error {
+    limit: int = timeout_ms if timeout_ms > 0 else driver.config.timeout_ms
+    deadline: time.Time = time.time_add(time.now(), time.Duration(limit) * time.Millisecond)
+    for {
+        if strings.contains(DriverLog(driver), text) { return .NONE }
+        if time.diff(time.now(), deadline) <= 0 { return .TIMEOUT }
+        DriverWait(driver, 20)
+    }
+}
+
 // The text of the last error of the browser (the call that failed, and what it said)
 DriverLastError :: proc(driver: ^Driver) -> string {
     return string(driver.last_error[:driver.last_error_length])
@@ -491,6 +516,20 @@ driverSetError :: proc(driver: ^Driver, text: string) {
 }
 
 @(private)
+driverLogAdd :: proc(driver: ^Driver, text: string) {
+    if len(text) == 0 { return }
+    if driver.log_length + len(text) + 1 > LOG_CAPACITY {
+        half: int = driver.log_length / 2
+        copy(driver.log[:], driver.log[half:driver.log_length])
+        driver.log_length -= half
+    }
+    if len(text) + 1 > LOG_CAPACITY { return }
+    driver.log_length += copy(driver.log[driver.log_length:], text)
+    driver.log[driver.log_length] = '\n'
+    driver.log_length += 1
+}
+
+@(private)
 driverConsoleAdd :: proc(driver: ^Driver, text: string) {
     if len(text) == 0 || driver.console_length >= CONSOLE_CAPACITY - 1 { return }
     driver.console_length += copy(driver.console[driver.console_length:CONSOLE_CAPACITY - 1], text)
@@ -504,7 +543,6 @@ driverEvent :: proc(driver: ^Driver, event: json.Object) {
     params: json.Value = event["params"]
     switch method {
     case "Runtime.consoleAPICalled":
-        if jsonText(jsonPath(params, "type")) != "error" { return }
         line: strings.Builder
         strings.builder_init(&line, context.temp_allocator)
         if arguments, is_array := jsonPath(params, "args").(json.Array); is_array {
@@ -515,7 +553,8 @@ driverEvent :: proc(driver: ^Driver, event: json.Object) {
                 strings.write_string(&line, text)
             }
         }
-        driverConsoleAdd(driver, strings.to_string(line))
+        driverLogAdd(driver, strings.to_string(line))
+        if jsonText(jsonPath(params, "type")) == "error" { driverConsoleAdd(driver, strings.to_string(line)) }
     case "Runtime.exceptionThrown":
         details: json.Value = jsonPath(params, "exceptionDetails")
         text: string = jsonText(jsonPath(details, "exception", "description"))
@@ -523,6 +562,7 @@ driverEvent :: proc(driver: ^Driver, event: json.Object) {
     case "Log.entryAdded":
         if jsonText(jsonPath(params, "entry", "level")) == "error" { driverConsoleAdd(driver, jsonText(jsonPath(params, "entry", "text"))) }
     case "log.entryAdded":
+        driverLogAdd(driver, jsonText(jsonPath(params, "text")))
         if jsonText(jsonPath(params, "level")) == "error" { driverConsoleAdd(driver, jsonText(jsonPath(params, "text"))) }
     case "Page.fileChooserOpened":
         if driver.pending_length == 0 { return }
