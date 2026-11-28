@@ -65,6 +65,7 @@ PAGE :: `<!doctype html><title>start</title><link rel="icon" href="data:,">
 <button style="position:absolute;left:10px;top:310px;width:100px;height:40px" onclick="setTimeout(() => console.log('ready-now', 42), 300)">log</button>
 <div id="hit" style="position:absolute;left:400px;top:110px;width:100px;height:60px;background:#ccc" ondblclick="window.dbl = (window.dbl || 0) + 1" onwheel="window.wheelY = (window.wheelY || 0) + event.deltaY"></div>
 <script>window.keys = []; window.codes = []; document.addEventListener('keydown', e => { window.codes.push(e.code); window.keys.push((e.ctrlKey ? 'C+' : '') + (e.shiftKey ? 'S+' : '') + e.key); });</script>
+<button style="position:absolute;left:10px;top:360px;width:100px;height:40px" onclick="const c = new AudioContext(); c.resume()">audio</button>
 <div id="box" style="position:absolute;left:250px;top:10px;width:80px;height:80px;background:blue"></div>
 <script>
 function pick() { const i = document.createElement('input'); i.type = 'file'; i.onchange = () => { document.title = 'file:' + i.files[0].name + ':' + i.files[0].size; }; document.body.appendChild(i); i.click(); }
@@ -111,7 +112,9 @@ drivePage :: proc(t: ^testing.T, browser: Browser) {
     if error := DriverStart(driver, {browser = browser}); error != .NONE { testing.expectf(t, false, "%s starts: %v %s", name, error, DriverLastError(driver)); return }
     defer DriverStop(driver)
 
+    testing.expect_value(t, DriverTrackAudio(driver), Error.NONE)
     testing.expectf(t, DriverNavigate(driver, fmt.tprintf("http://127.0.0.1:%d/", server.port)) == .NONE, "%s loads the page: %s", name, DriverLastError(driver))
+    testing.expect_value(t, DriverAudio(driver), "")
     value, error := DriverEvaluate(driver, "1 + 1")
     testing.expectf(t, error == .NONE && value == "2", "%s evaluates: %q %v", name, value, error)
     value, _ = DriverEvaluate(driver, "document.title")
@@ -149,6 +152,11 @@ drivePage :: proc(t: ^testing.T, browser: Browser) {
     testing.expectf(t, DriverWaitForLog(driver, "ready-now 42", 3000) == .NONE, "%s waits for a console line: %q", name, DriverLog(driver))
     testing.expectf(t, DriverWaitForLog(driver, "never-written", 200) == .TIMEOUT, "%s: a line that is not written times out", name)
     testing.expectf(t, DriverConsoleErrors(driver) == errors_before, "%s: console.log is not an error", name)
+
+    // a sound in the muted browser (the browser starts muted): the page's audio context still runs
+    DriverClick(driver, 30, 380)
+    testing.expect_value(t, DriverWaitUntil(driver, "window.__driveAudio.length === 1 && window.__driveAudio[0].state === 'running' && window.__driveAudio[0].currentTime > 0", 5000), Error.NONE)
+    testing.expectf(t, strings.has_prefix(DriverAudio(driver), "running:"), "%s: the audio context is told: %q", name, DriverAudio(driver))
 
     // typing into a field
     DriverClick(driver, 30, 225)

@@ -26,6 +26,7 @@ errors := browser_drive.DriverConsoleErrors(driver)                  // "" when 
 | `DriverEvaluate` | the value of an expression, a promise is awaited; an exception in the page is `.SCRIPT` |
 | `DriverClick`, `DriverDoubleClick`, `DriverWheel`, `DriverType`, `DriverPress` | a click, double click or wheel turn at a point of the viewport; text into what has the focus; a key by name (`"Enter"`, `"Escape"`, `"Tab"`, `"Backspace"`, `"Delete"`, arrows, `"Home"`, `"End"`, `"PageUp"`, `"PageDown"`, `"Space"`) or one character, with `{.CTRL, .SHIFT, .ALT}` held |
 | `DriverAnswerFileChooser(path)`, `DriverFileDialogs` | the file the next `<input type=file>` chooser gets (a headless browser shows no dialog: the driver answers the event) |
+| `DriverPreload(script)`, `DriverTrackAudio`, `DriverAudio` | a script that runs before the page's own scripts in every page loaded from now on; the audio contexts of the page and whether they run (the browser is muted by default, the sound still runs) |
 | `DriverTrackDownloads`, `DriverDownloads` | what the page saves with an `<a download>`, as `name:bytes,...` (the same on every browser) |
 | `DriverLog`, `DriverWaitForLog(text)`, `DriverLogClear` | every console line (log, info, warn, error; 64 KB, the older half goes when full): wait for a page that says "ready" instead of a fixed time |
 | `DriverConsoleErrors`, `DriverConsoleClear` | uncaught exceptions, `console.error`, failed loads (a 404, a failed import) |
