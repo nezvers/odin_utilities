@@ -510,7 +510,10 @@ keys_script: []Step = {
     Click({20, 20 + 14}), Wait(2),
     Check(proc(ctx: ^Context) -> bool { return keys.clicks == 3 }, "a click presses a button"),
     Tap(.SPACE), Wait(2),
-    Check(proc(ctx: ^Context) -> bool { return keys.clicks == 4 }, "and gives it the focus: Space presses it again"),
+    Check(proc(ctx: ^Context) -> bool { return keys.clicks == 3 }, "and takes the focus away: Space does not press it again (a game jumps on Space)"),
+    Tap(.TAB), Wait(2),
+    Tap(.SPACE), Wait(2),
+    Check(proc(ctx: ^Context) -> bool { return keys.clicks == 4 }, "Tab starts again at the first widget"),
 }
 
 @(private = "file")
