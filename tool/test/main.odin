@@ -6,6 +6,7 @@
 //     odin run tool/test -- ui reports      these packages, whatever changed
 //     odin run tool/test -- --all           every package that has tests
 //     odin run tool/test -- --list          only say which packages would run
+//     (a run with 4+ packages and 30+ s of tests ends with its three slowest packages)
 //     odin run tool/test -- --verbose       print the whole output of a failing package, not only its errors
 //     odin run tool/test -- --cross         instead of the tests: `odin check` the selected packages (with or without tests) for linux_amd64 and darwin_arm64, which finds what only Windows
 //                                           compiles (an import that is used only in a `when ODIN_OS == .Windows` branch, a Windows only call). A package that stops at a missing vendor library
@@ -137,8 +138,12 @@ main :: proc() {
         fmt.printfln("%d packages check for Linux and macOS, %d are unchecked (%.1f s)", len(order) - unchecked, unchecked, seconds)
         return
     }
+    Timing :: struct { dir: string, seconds: f64 }
+    timings: [dynamic]Timing
     for dir in order {
+        package_start: time.Tick = time.tick_now()
         if !runPackage(dir, verbose) { failures += 1 }
+        append(&timings, Timing{dir, time.duration_seconds(time.tick_since(package_start))})
     }
     if levels {
         for dir in order {
@@ -158,6 +163,17 @@ main :: proc() {
                 }
             }
             if run && !runBrowserCheck(check.name, check.command, check.working_dir) { failures += 1 }
+        }
+    }
+    // where a long run went (the packages that import a changed one are often the slow ones: --direct leaves them out)
+    if len(timings) >= 4 {
+        slice.sort_by(timings[:], proc(a, b: Timing) -> bool { return a.seconds > b.seconds })
+        total: f64
+        for entry in timings { total += entry.seconds }
+        if total >= 30 {
+            fmt.printf("slowest:")
+            for entry in timings[:3] { fmt.printf(" %s %.0f s,", entry.dir, entry.seconds) }
+            fmt.printfln(" of %.0f s of tests", total)
         }
     }
     seconds: f64 = time.duration_seconds(time.tick_since(start))
