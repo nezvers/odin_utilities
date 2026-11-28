@@ -52,9 +52,10 @@ WebBuildBrowserPick :: proc() -> (browser: browser_drive.Browser, found: bool) {
     return {}, false
 }
 
-// Load the page that `WebBuild(config)` made (`<source>/bin/web`) and collect its console errors; `browser` asks for one browser, by default the first installed. Allocates the message with the temp
+// Load the page that `WebBuild(config)` made (`<source>/bin/web`) and collect its console errors; `browser` asks for one browser, by default the first installed. `min_colors` above 0 also fails a page
+// whose picture has fewer colors (a page that started and drew nothing: a resource that did not load is not an error of the console); 0 does not look at the picture. Allocates the message with the temp
 // allocator, and the driver (about 17 MB) for the time of the check.
-WebBuildCheck :: proc(config: WebBuildConfig, browser: Maybe(browser_drive.Browser) = nil) -> WebBuildCheckResult {
+WebBuildCheck :: proc(config: WebBuildConfig, browser: Maybe(browser_drive.Browser) = nil, min_colors: int = 0) -> WebBuildCheckResult {
     chosen, found := browser.?
     if !found { chosen, found = WebBuildBrowserPick() }
     if !found || len(browser_drive.BrowserFind(chosen)) == 0 { return {status = .NO_BROWSER, message = "no Chrome, Edge or Firefox found: the page was not loaded"} }
@@ -103,6 +104,12 @@ WebBuildCheck :: proc(config: WebBuildConfig, browser: Maybe(browser_drive.Brows
     if len(errors) == 0 && !started {
         return {status = .FAILED, browser = name, message = fmt.tprintf("the page did not start in %d ms (window.odinStarted was never set) and wrote no console error", WEB_BUILD_CHECK_START_MS)}
     }
+    if len(errors) == 0 && min_colors > 0 {
+        colors, _ := browser_drive.DriverPictureColors(driver, min_colors)
+        if colors < min_colors {
+            return {status = .FAILED, browser = name, message = fmt.tprintf("the page started but its picture has only %d colors (at least %d expected): it drew nothing or its resources did not load", colors, min_colors)}
+        }
+    }
     if len(errors) == 0 { return {status = .PASSED, browser = name} }
     return {status = .FAILED, browser = name, message = strings.clone(strings.trim_space(errors), context.temp_allocator)}
 }
@@ -110,7 +117,7 @@ WebBuildCheck :: proc(config: WebBuildConfig, browser: Maybe(browser_drive.Brows
 // --- Tests ---
 
 @(private = "file")
-checkTinyPage :: proc(t: ^testing.T, name: string, imports_js: string, browser: browser_drive.Browser) -> (result: WebBuildCheckResult, built: bool) {
+checkTinyPage :: proc(t: ^testing.T, name: string, imports_js: string, browser: browser_drive.Browser, min_colors: int = 0) -> (result: WebBuildCheckResult, built: bool) {
     temp, temp_error := os.temp_directory(context.temp_allocator)
     if temp_error != nil { return {}, false }
     directory: string = fmt.tprintf("%s/odin_utilities_web_build_check_%s", temp, name)
@@ -129,7 +136,7 @@ shutdown :: proc() {}
     if os.write_entire_file(fmt.tprintf("%s/tiny.odin", directory), source) != nil { return {}, false }
     config: WebBuildConfig = {source_directory = directory, title = "Tiny", imports_js = imports_js}
     if !WebBuild(config) { return {}, false }
-    return WebBuildCheck(config, browser), true
+    return WebBuildCheck(config, browser, min_colors), true
 }
 
 @(test)
@@ -147,6 +154,12 @@ test_a_page_that_starts_passes_and_a_page_that_does_not_fails_with_the_error :: 
         good, good_built := checkTinyPage(t, fmt.tprintf("good_%s", name), "", browser)
         testing.expectf(t, good_built, "%s: the good page builds", name)
         testing.expectf(t, good.status == .PASSED && good.browser == name, "%s: a page that starts has no console errors: %v %s", name, good.status, good.message)
+
+        // a page that starts and draws nothing: fine for the console, not when a picture is expected
+        blank, blank_built := checkTinyPage(t, fmt.tprintf("blank_%s", name), "", browser, 2)
+        testing.expectf(t, blank_built, "%s: the blank page builds", name)
+        testing.expectf(t, blank.status == .FAILED && strings.contains(blank.message, "colors"), "%s: a blank page fails when colors are expected: %v %s", name, blank.status, blank.message)
+        defer os.remove_all(fmt.tprintf("%s/odin_utilities_web_build_check_blank_%s", temp, name))
 
         // imports that name something the page does not have: the page builds, links and does not start
         bad, bad_built := checkTinyPage(t, fmt.tprintf("bad_%s", name), "missingImportsOfThePage", browser)
