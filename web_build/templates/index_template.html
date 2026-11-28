@@ -46,6 +46,9 @@
 				}
 				// a test that drives the page (browser_drive, WebBuildCheck) waits for this instead of a fixed time: set once the wasm has run, after the first frame when there are frames
 				window.odinStarted = !exports.step;
+				if (window.odinStarted) {
+					console.log("odin started");
+				}
 
 				// the generated entry exports step and shutdown, step runs once per frame until it returns false
 				if (exports.step) {
@@ -61,6 +64,9 @@
 						prevTimeStamp = currTimeStamp;
 
 						const keep_running = exports.step(dt, odin_ctx);
+						if (!window.odinStarted) {
+							console.log("odin started");
+						}
 						window.odinStarted = true;
 						if (!keep_running) {
 							if (exports.shutdown) {
