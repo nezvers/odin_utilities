@@ -59,7 +59,16 @@ paging_script: []kit.Step = {
 	kit.Tap(.SPACE),
 	kit.Wait(2),
 	kit.Check(proc(ctx: ^kit.Context) -> bool { return page.first_row == 0 }, "Shift+Tab again goes to Previous and Space shows the first page"),
-	// Next on the last page does nothing more
-	kit.Tap(.TAB), kit.Tap(.TAB),
-	kit.Check(proc(ctx: ^kit.Context) -> bool { return page.first_row == 0 }, "(only the focus moved)"),
+	// Previous is focused on the first page: Space does nothing more
+	kit.Tap(.SPACE),
+	kit.Wait(2),
+	kit.Check(proc(ctx: ^kit.Context) -> bool { return page.first_row == 0 }, "Previous on the first page stays on it"),
+	// Tab goes on to Next: the second page, and a second Space on the last page does not go past the end (rows 9 - 10)
+	kit.Tap(.TAB),
+	kit.Tap(.SPACE),
+	kit.Wait(2),
+	kit.Check(proc(ctx: ^kit.Context) -> bool { return page.first_row == 8 }, "Tab goes on to Next, Space shows the second page"),
+	kit.Tap(.SPACE),
+	kit.Wait(2),
+	kit.Check(proc(ctx: ^kit.Context) -> bool { return page.first_row == 8 && page.count == 10 }, "Next on the last page stays on it"),
 }
