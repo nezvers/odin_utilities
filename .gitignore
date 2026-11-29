@@ -46,3 +46,4 @@ providers.local.txt
 /simd/web_check/game/build/
 # measured by tool/test (a hint for the order of a --jobs run)
 /.test_times
+/*_test_run.log
