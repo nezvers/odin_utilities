@@ -173,6 +173,10 @@ main :: proc() {
     }
     timings: [dynamic]Timing
     if jobs == 0 { jobs = 4 if all || len(order) >= PARALLEL_FROM else 1 }
+    // the browser checks need a browser and a page, not a test slot: in a parallel run they go beside the packages (one after the other, each has its own port and profile)
+    browser_run: BrowserRun = {order = order[:], all = all}
+    browser_thread: ^thread.Thread
+    if browser && jobs > 1 { browser_thread = thread.create_and_start_with_data(&browser_run, runBrowserChecks) }
     runAll(order[:], verbose, jobs, &timings, &failures)
     if levels {
         for dir in order {
@@ -183,17 +187,13 @@ main :: proc() {
             if uses && !runLevels(dir, verbose) { failures += 1 }
         }
     }
-    if browser {
-        for check in BROWSER_CHECKS {
-            run: bool = all
-            for dir in order {
-                for trigger in check.triggers {
-                    if dir == trigger { run = true }
-                }
-            }
-            if run && !runBrowserCheck(check.name, check.command, check.working_dir) { failures += 1 }
-        }
+    if browser_thread != nil {
+        thread.join(browser_thread)
+        thread.destroy(browser_thread)
+    } else if browser {
+        runBrowserChecks(&browser_run)
     }
+    failures += browser_run.failures
     // where a long run went (the packages that import a changed one are often the slow ones: --direct leaves them out)
     if len(timings) >= 4 {
         slice.sort_by(timings[:], proc(a, b: Timing) -> bool { return a.seconds > b.seconds })
@@ -702,6 +702,25 @@ BROWSER_CHECKS := [?]BrowserCheck{
 }
 
 // A check that runs in a browser: the program prints its verdict and exits 0 (passed), 1 (failed) or 3 (no browser on this machine: not a failure)
+BrowserRun :: struct {
+    order: []string,
+    all: bool,
+    failures: int,
+}
+
+runBrowserChecks :: proc(data: rawptr) {
+    run_all: ^BrowserRun = cast(^BrowserRun)data
+    for check in BROWSER_CHECKS {
+        run: bool = run_all.all
+        for dir in run_all.order {
+            for trigger in check.triggers {
+                if dir == trigger { run = true }
+            }
+        }
+        if run && !runBrowserCheck(check.name, check.command, check.working_dir) { run_all.failures += 1 }
+    }
+}
+
 // A check that builds and loads a page is long and prints nothing while it runs: a thread says "still running" every QUIET_SECONDS
 Watch :: struct {
     name: string,
