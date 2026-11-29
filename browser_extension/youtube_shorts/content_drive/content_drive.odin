@@ -118,6 +118,14 @@ ContentCheck :: proc(folder: string, browser: browser_drive.Browser) -> int {
 		after, _ := browser_drive.DriverEvaluate(driver, "document.getElementById('odin-floating-bar').innerText")
 		check(&failures, saved, "Save is answered by the background: the label turns to Saved", after)
 	}
+	// Download: the native helper is not registered for the id of this copy, so the click opens the panel that says so (and where to read how to install it)
+	if bar {
+		browser_drive.DriverEvaluate(driver, "document.querySelector('#odin-floating-bar .odin-download-short button').click()")
+		panel: bool = browser_drive.DriverWaitUntil(driver, "!!document.getElementById('odin-download-panel')", 5000) == .NONE
+		panel_text, _ := browser_drive.DriverEvaluate(driver, "(document.getElementById('odin-download-panel') || {innerText: ''}).innerText")
+		check(&failures, panel && strings.contains(panel_text, "download helper is not installed") && strings.contains(panel_text, "How to install it"), "Download without the native helper opens the panel that says so", panel_text)
+	}
+
 	redirected, _ := browser_drive.DriverEvaluate(driver, "String(document.documentElement.dataset.redirectedTo)")
 	check(&failures, redirected == "undefined", "a short is not redirected while the setting is off", redirected)
 
