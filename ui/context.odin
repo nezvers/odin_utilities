@@ -143,6 +143,7 @@ Context :: struct {
     fold_stack: [UI_MAX_DEPTH]Id,   // the headers whose body is open at the moment (UiCollapsing)
     fold_count: int,
     activate: bool,                 // UiActivate was called this frame
+    dropdown_picked: Id,            // the dropdown whose option was clicked this frame, also when it was the chosen one already (UiDropdownPicked)
     cancel_pending: bool,           // the cancel action came this frame and nothing took it yet (a dropdown, a text field: UiCancelled is what is left)
     reveal: bool,                   // the focus moved this frame: a scrolling container shows the focused widget
     last_id: Id,                    // the last widget declared (UiNavLink works on it)
@@ -207,6 +208,7 @@ UiBegin :: proc(ctx: ^Context, input: Input, delta_time: f32, screen: Vec2, styl
     ctx.menu_depth = 0
     ctx.fold_count = 0
     ctx.cancel_pending = false
+    ctx.dropdown_picked = 0
     ctx.reveal = false
     for i in 0 ..< len(ctx.element_slots) {
         ctx.element_slots[i] = 0

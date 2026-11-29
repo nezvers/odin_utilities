@@ -44,7 +44,9 @@ drawDirectory :: proc(ctx: ^ui.Context, browser: ^FileBrowser) {
             options: [DRIVES_MAX]string
             for i in 0 ..< browser.drives.count { options[i] = DrivesName(&browser.drives, i) }
             selected: int = max(DrivesOf(&browser.drives, string(browser.directory[:browser.directory_length])), 0)
-            if ui.UiDropdown(ctx, "##drive", options[:browser.drives.count], &selected, {ui.Fixed(72), {}}) { FileBrowserSetDrive(browser, selected) }
+            changed: bool = ui.UiDropdown(ctx, "##drive", options[:browser.drives.count], &selected, {ui.Fixed(72), {}})
+            // the current drive chosen again goes to its root too (the dropdown says "changed" only for another one)
+            if changed || ui.UiDropdownPicked(ctx, "##drive") { FileBrowserSetDrive(browser, selected) }
         }
         _, submitted := ui.UiTextField(ctx, "##path", browser.edit[:], &browser.edit_length, {ui.Grow(), {}})
         if submitted { FileBrowserGoTo(browser, string(browser.edit[:browser.edit_length])) }
