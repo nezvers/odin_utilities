@@ -42,6 +42,14 @@ gui_has_focus: bool
 @(private="file")
 gui_activate: bool              // Space or Enter went down this frame while a widget had the focus
 
+// True while a widget of the last frame has the keyboard focus. The runner puts it in `ctx.ui_focus` before the demo updates: the widgets are called in draw, after update.
+@(private = "package")
+guiHasFocus :: proc() -> bool {
+    if !gui_has_focus { return false }
+    for i in 0 ..< gui_count { if gui_order[i] == gui_focus { return true } }       // a widget that is not drawn any more (another demo) cannot hold it
+    return false
+}
+
 // Registers a widget in this frame (the first call of a frame also moves the focus for a Tab). True when it has the focus.
 @(private="file")
 guiRegister :: proc(ctx: ^Context, rect: Rect) -> bool {

@@ -102,6 +102,7 @@ Context :: struct {
     frame: int,             // frames since the demo started
     screen: Vec2,
     ui_hover: bool,         // the mouse is over the kit's demo menu: a demo ignores clicks then
+    ui_focus: bool,         // a widget of the kit has the keyboard focus (Tab put it there): Space, Enter, the arrows and Tab are for the widget, a demo ignores them then (and the demo menu keys wait)
     background: Color,      // what the screen is cleared with each frame: a demo may change it (RAY_WHITE when it starts)
     log: ^Log,              // the log of a test run (log.odin), nil when there is none: `LogNote(ctx, ...)` writes to it
 }

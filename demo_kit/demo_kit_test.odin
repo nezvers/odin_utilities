@@ -480,6 +480,8 @@ test_a_text_field_takes_typing_and_pastes :: proc(t: ^testing.T) {
 @(private = "file")
 Keys :: struct {
     clicks: int,
+    demo_space: int,                // Space seen by the demo itself, which asks ctx.ui_focus first
+    demo_space_ignoring_focus: int, // and by a demo that does not ask
     toggled: bool,
     volume: f32,
 }
@@ -491,10 +493,11 @@ keys_lock: sync.Mutex
 keys_script: []Step = {
     Wait(3),
     Tap(.SPACE), Wait(2),
-    Check(proc(ctx: ^Context) -> bool { return keys.clicks == 0 && !keys.toggled }, "Space does nothing while no widget has the focus"),
+    Check(proc(ctx: ^Context) -> bool { return keys.clicks == 0 && !keys.toggled && keys.demo_space == 1 }, "Space does nothing while no widget has the focus, the demo gets it"),
     Tap(.TAB), Wait(2),
     Tap(.SPACE), Wait(2),
     Check(proc(ctx: ^Context) -> bool { return keys.clicks == 1 }, "Tab focuses the first widget (the button), Space presses it"),
+    Check(proc(ctx: ^Context) -> bool { return keys.demo_space == 1 && keys.demo_space_ignoring_focus == 2 }, "the demo that asks ctx.ui_focus does not see that Space: it was for the button"),
     Tap(.TAB), Wait(2),
     Tap(.ENTER), Wait(2),
     Check(proc(ctx: ^Context) -> bool { return keys.toggled && keys.clicks == 1 }, "Tab goes to the toggle, Enter flips it"),
@@ -511,6 +514,7 @@ keys_script: []Step = {
     Check(proc(ctx: ^Context) -> bool { return keys.clicks == 3 }, "a click presses a button"),
     Tap(.SPACE), Wait(2),
     Check(proc(ctx: ^Context) -> bool { return keys.clicks == 3 }, "and takes the focus away: Space does not press it again (a game jumps on Space)"),
+    Check(proc(ctx: ^Context) -> bool { return keys.demo_space == 2 }, "and the demo gets that Space"),
     Tap(.TAB), Wait(2),
     Tap(.SPACE), Wait(2),
     Check(proc(ctx: ^Context) -> bool { return keys.clicks == 4 }, "Tab starts again at the first widget"),
@@ -520,6 +524,10 @@ keys_script: []Step = {
 keys_demo: Demo = {
     name = "keys",
     init = proc(ctx: ^Context) { keys = {volume = 0.5} },
+    update = proc(ctx: ^Context) {
+        if KeyPressed(&ctx.input, .SPACE) { keys.demo_space_ignoring_focus += 1 }
+        if !ctx.ui_focus && KeyPressed(&ctx.input, .SPACE) { keys.demo_space += 1 }
+    },
     draw = proc(ctx: ^Context) {
         if Button(ctx, {20, 20, 100, 28}, "Go") { keys.clicks += 1 }
         Toggle(ctx, {20, 60, 100, 28}, "On", &keys.toggled)
