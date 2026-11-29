@@ -131,6 +131,8 @@ Floating :: struct {
     z_index: i16,                   // higher is on top
     capture: bool,                  // the pointer over it is not for what is under it
     clip_to_parent: bool,           // clipped by what clips its parent
+    keep_inside: bool,              // a popup: when it would leave the screen it opens on the other side of what it is attached to (above instead of under, left instead of right),
+                                    // and when neither side has the room it is pushed inside (a popup bigger than the screen sits at its top left corner)
 }
 
 // A child that is not part of the flow of its parent: it takes no room (the parent neither grows for it nor counts it for the gap and the alignment), sits

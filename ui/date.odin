@@ -100,7 +100,7 @@ UiDateField :: proc(ctx: ^Context, name: string, date: ^Date, size: Size = {}, d
     ElementOpen(ctx, {
         id = popup_id,
         layout = {size = {Fit(), Fit()}, padding = PaddingAll(8), gap = 4, direction = .TOP_TO_BOTTOM},
-        floating = {attach_to = .ELEMENT_WITH_ID, parent = id, parent_point = .LEFT_BOTTOM, element_point = .LEFT_TOP, offset = {0, 4}, z_index = 100, capture = true},
+        floating = {attach_to = .ELEMENT_WITH_ID, parent = id, parent_point = .LEFT_BOTTOM, element_point = .LEFT_TOP, offset = {0, 4}, z_index = 100, capture = true, keep_inside = true},
         hit = {.INTERACTIVE, .BLOCKER},
         draw = {kind = .PANEL, name = "dropdown", font_size = metrics.font_size},
     })

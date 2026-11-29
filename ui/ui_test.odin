@@ -7421,3 +7421,162 @@ test_fade_shapes_run_from_silence_to_unity :: proc(t: ^testing.T) {
     testing.expect(t, TimelineFadeGain(.EQUAL_POWER, 0.5) > 0.7 && TimelineFadeGain(.EXPONENTIAL, 0.5) < 0.2 && TimelineFadeGain(.LOGARITHMIC, 0.5) > 0.8, "the middles differ")
     testing.expect(t, abs(TimelineFadeGain(.S_CURVE, 0.5) - 0.5) < 1e-6, "the S curve is symmetric")
 }
+
+// ---- popups stay inside the screen -------------------------------------------------------------------------------------------------------------------------
+
+@(private = "file")
+PopupCase :: struct {
+    harness: ^Harness,
+    options: []string,
+    selected: int,
+    top: f32,                   // where the box is: space above it
+    left: f32,
+    combo: bool,
+}
+
+@(private = "file")
+numberName :: proc(storage: ^[8]u8, number: int) -> string {
+    copy(storage[:], "Item ")
+    storage[5] = u8('0' + number / 10)
+    storage[6] = u8('0' + number % 10)
+    return string(storage[:7])
+}
+
+// One frame of a box at (left, top) that has a popup; the popup of the box is "popup" of its id
+@(private = "file")
+popupFrame :: proc(c: ^PopupCase, input: Input, screen: Vec2) {
+    frame(c.harness, input, screen)
+    ctx: ^Context = &c.harness.ctx
+    if UiColumn(ctx, {padding = {left = c.left, top = c.top}}) {
+        if c.combo {
+            UiCombo(ctx, "Box", c.options, &c.selected, {}, 12)
+        } else {
+            UiDropdown(ctx, "Box", c.options, &c.selected)
+        }
+    }
+    UiEnd(ctx)
+    UiRender(ctx)
+}
+
+// Open the popup of the box with a click on it
+@(private = "file")
+popupOpen :: proc(c: ^PopupCase, screen: Vec2) -> (box: Rect, popup: Rect, found: bool) {
+    popupFrame(c, pointerAt({-100, -100}), screen)
+    box, found = UiElementRect(&c.harness.ctx, UiIdPath("Box"))
+    if !found { return }
+    inside: Vec2 = {box.x + 10, box.y + 10}
+    popupFrame(c, pointerAt(inside), screen)
+    popupFrame(c, pointerAt(inside, down = true, pressed = true), screen)
+    popupFrame(c, pointerAt(inside, released = true), screen)
+    popupFrame(c, pointerAt(inside), screen)
+    popupFrame(c, pointerAt(inside), screen)
+    popup, found = UiElementRect(&c.harness.ctx, IdFromString("popup", UiIdPath("Box")))
+    return
+}
+
+@(private = "file")
+insideScreen :: proc(rect: Rect, screen: Vec2) -> bool {
+    return rect.x >= -0.01 && rect.y >= -0.01 && rect.x + rect.z <= screen.x + 0.01 && rect.y + rect.w <= screen.y + 0.01
+}
+
+@(test)
+test_popup_position_flips_to_the_side_with_room_and_is_pushed_inside :: proc(t: ^testing.T) {
+    screen: Vec2 = {400, 300}
+    parent: Rect = {100, 250, 80, 28}
+    below: Vec2 = {0, 0}
+    // under the box (LEFT_BOTTOM -> LEFT_TOP factors 0,1 and 0,0): the size 80 x 140 does not fit under y 278, but above
+    position: Vec2 = popupInside({100, 278}, {80, 140}, parent, {0, 1}, {0, 0}, below, screen)
+    testing.expect(t, near(position.y, 250 - 140), "it opens above the box")
+    testing.expect(t, near(position.x, 100))
+    // to the right of the parent (RIGHT_TOP -> LEFT_TOP) at the right edge: the left side
+    position = popupInside({340, 50}, {100, 40}, {300, 50, 40, 28}, {1, 0}, {0, 0}, below, screen)
+    testing.expect(t, near(position.x, 300 - 100), "a submenu goes to the left of its parent")
+    // no side has the room: pushed to the screen, and a popup bigger than the screen is at the top
+    position = popupInside({50, 100}, {100, 400}, {50, 72, 80, 28}, {0, 1}, {0, 0}, below, screen)
+    testing.expect_value(t, position.y, f32(0))
+    position = popupInside({350, 10}, {100, 20}, {20, 10, 30, 5}, {1, 0}, {0, 0}, below, screen)
+    testing.expect(t, near(position.x, 300), "pushed in from the right edge")
+    // a popup that fits stays where it was asked for
+    position = popupInside({10, 40}, {50, 50}, {10, 12, 80, 28}, {0, 1}, {0, 0}, below, screen)
+    testing.expect(t, near(position.x, 10) && near(position.y, 40))
+}
+
+@(test)
+test_a_dropdown_at_the_bottom_opens_upwards_inside_of_the_screen :: proc(t: ^testing.T) {
+    c: ^PopupCase = new(PopupCase)
+    defer free(c)
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    options: [5]string = {"One", "Two", "Three", "Four", "Five"}
+    c^ = {harness = harness, options = options[:], top = 250}
+    screen: Vec2 = {400, 300}
+    box, popup, found := popupOpen(c, screen)
+    testing.expect(t, found, "the popup is open")
+    testing.expect(t, insideScreen(popup, screen), "inside of the screen")
+    testing.expect(t, popup.y + popup.w <= box.y + 0.01, "above the box, which is at the bottom")
+}
+
+@(test)
+test_a_long_dropdown_is_split_into_columns_that_fit_the_height :: proc(t: ^testing.T) {
+    c: ^PopupCase = new(PopupCase)
+    defer free(c)
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    options: [30]string
+    names: [30][8]u8
+    for i in 0 ..< 30 { options[i] = numberName(&names[i], i) }
+    c^ = {harness = harness, options = options[:], top = 100}
+    screen: Vec2 = {900, 300}                           // wide: three columns of ten rows fit the width
+    box, popup, found := popupOpen(c, screen)
+    testing.expect(t, found)
+    testing.expect(t, insideScreen(popup, screen), "the columns are inside of the screen")
+    testing.expect(t, popup.w > box.z * 2, "three columns are wider than the box")
+    testing.expect(t, popup.w <= screen.x, "and inside of the width")
+}
+
+@(test)
+test_columns_wider_than_the_screen_scroll_sideways_with_the_wheel :: proc(t: ^testing.T) {
+    c: ^PopupCase = new(PopupCase)
+    defer free(c)
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    options: [40]string
+    names: [40][8]u8
+    for i in 0 ..< 40 { options[i] = numberName(&names[i], i) }
+    c^ = {harness = harness, options = options[:], top = 20}
+    screen: Vec2 = {400, 300}                           // four columns of 160 do not fit 400
+    _, popup, found := popupOpen(c, screen)
+    testing.expect(t, found)
+    testing.expect(t, insideScreen(popup, screen), "the popup is inside of the screen")
+    testing.expectf(t, near(popup.z, screen.x), "it is as wide as the screen: %v", popup)
+    popup_id: Id = IdFromString("popup", UiIdPath("Box"))
+    before: f32 = stateFind(&harness.ctx, popup_id).scroll.x
+    wheel: Input = pointerAt({200, 150})
+    wheel.wheel = {0, -1}
+    popupFrame(c, pointerAt({200, 150}), screen)
+    popupFrame(c, wheel, screen)
+    popupFrame(c, pointerAt({200, 150}), screen)
+    after: f32 = stateFind(&harness.ctx, popup_id).scroll.x
+    testing.expect(t, before == 0 && after > 0, "the wheel moved the columns sideways")
+}
+
+@(test)
+test_a_combo_at_the_bottom_shows_the_rows_that_fit :: proc(t: ^testing.T) {
+    c: ^PopupCase = new(PopupCase)
+    defer free(c)
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    options: [30]string
+    names: [30][8]u8
+    for i in 0 ..< 30 { options[i] = numberName(&names[i], i) }
+    c^ = {harness = harness, options = options[:], top = 150, combo = true}
+    screen: Vec2 = {400, 300}
+    box, popup, found := popupOpen(c, screen)
+    testing.expect(t, found)
+    testing.expect(t, insideScreen(popup, screen), "twelve rows would leave the screen; the combo shows fewer")
+    testing.expect(t, popup.w > 0 && box.z > 0)
+}
