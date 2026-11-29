@@ -109,6 +109,7 @@ script: []kit.Step = {
     kit.KeyUpStep(.LEFT_SHIFT),
     kit.Wait(2),
     kit.Capture("text_area"),
+    kit.Wait(2),                    // a Capture shares its frame with the step after it
     kit.Check(proc(ctx: ^kit.Context) -> bool { return ctx.ui_focus }, "and the text area, with the arrows and Shift, has it too"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return ui.UiProblems(&state.app.ctx) == {} }, "the frames had no problems"),
     // Escape leaves a text field (the ui action cancel): the keyboard is free again
