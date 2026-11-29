@@ -7677,3 +7677,34 @@ test_an_anchored_picker_at_the_corner_stays_inside_of_the_screen :: proc(t: ^tes
     testing.expect(t, found && panel.z > 0, "the panel is open")
     testing.expect(t, insideScreen(panel, {400, 300}), "inside of the screen")
 }
+
+@(test)
+test_clicking_the_chosen_option_of_a_dropdown_is_reported_as_picked :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    options: [3]string = {"Low", "Medium", "High"}
+    selected: int = 0
+    changed_count: int
+    picked_count: int
+    run :: proc(harness: ^Harness, input: Input, options: []string, selected: ^int, changed_count: ^int, picked_count: ^int) {
+        frame(harness, input)
+        if UiDropdown(&harness.ctx, "Quality", options, selected) { changed_count^ += 1 }
+        if UiDropdownPicked(&harness.ctx, "Quality") { picked_count^ += 1 }
+        UiEnd(&harness.ctx)
+        UiRender(&harness.ctx)
+    }
+    run(harness, pointerAt({-100, -100}), options[:], &selected, &changed_count, &picked_count)
+    run(harness, pointerAt({20, 12}), options[:], &selected, &changed_count, &picked_count)
+    run(harness, pointerAt({20, 12}, down = true, pressed = true), options[:], &selected, &changed_count, &picked_count)
+    run(harness, pointerAt({20, 12}, released = true), options[:], &selected, &changed_count, &picked_count)
+    run(harness, pointerAt({20, 12}), options[:], &selected, &changed_count, &picked_count)
+    testing.expect_value(t, picked_count, 0)
+    first_y: f32 = 28 + 2 + 14                           // the first option, the one that is chosen
+    run(harness, pointerAt({20, first_y}), options[:], &selected, &changed_count, &picked_count)
+    run(harness, pointerAt({20, first_y}, down = true, pressed = true), options[:], &selected, &changed_count, &picked_count)
+    run(harness, pointerAt({20, first_y}, released = true), options[:], &selected, &changed_count, &picked_count)
+    run(harness, pointerAt({20, first_y}), options[:], &selected, &changed_count, &picked_count)
+    testing.expect_value(t, changed_count, 0)
+    testing.expect_value(t, picked_count, 1)
+}

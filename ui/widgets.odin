@@ -713,6 +713,7 @@ UiDropdown :: proc(ctx: ^Context, name: string, options: []string, selected: ^in
             selected^ = i
             state.open = false
             ctx.focus = id
+            ctx.dropdown_picked = id
         }
         item_flags: Flags = {.SELECTED} if i == selected^ else {}
         ElementOpen(ctx, {
@@ -736,6 +737,12 @@ UiDropdown :: proc(ctx: ^Context, name: string, options: []string, selected: ^in
         state.open = false
     }
     return
+}
+
+// True in the frame an option of the dropdown `name` was clicked, also when it is the option that was chosen already (`UiDropdown` returns changed only for another
+// one): ask right after the dropdown, in the same container. For a list of places (drives) where choosing the current one means "go there again".
+UiDropdownPicked :: proc(ctx: ^Context, name: string) -> bool {
+    return ctx.dropdown_picked != 0 && ctx.dropdown_picked == UiId(ctx, name)
 }
 
 // An element drawn by a proc of the user, in whatever way: the proc gets the rect and `user`. It reacts to the pointer when `interactive`.
