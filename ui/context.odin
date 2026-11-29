@@ -140,6 +140,7 @@ Context :: struct {
     menu_close: bool,               // a menu item was used this frame: the menus close
     menu_depth: int,
     menu_opened: [8]bool,
+    menu_type: [8]MenuTypeAhead,    // per menu depth: what the items declared so far say about where a typed letter goes
     fold_stack: [UI_MAX_DEPTH]Id,   // the headers whose body is open at the moment (UiCollapsing)
     fold_count: int,
     activate: bool,                 // UiActivate was called this frame
