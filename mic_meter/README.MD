@@ -1,12 +1,24 @@
 # Mic peak meter
-MiniAudio based mic peak metter.    
-Usable for user microphone volume as an app input.    
-`odin run demo_raylib`    
+MiniAudio based mic peak meter.
+Usable for user microphone volume as an app input.
+`odin run demo_karl2d` (Karl2D needs to be next to the other libraries).
 For Linux first time using MiniAudio, Odin will suggest to compile MiniAudio in the vendors directory.
 
+## API
+```odin
+mic: mic_meter.MicContext           // yours: it must not move after MicInit, the device keeps a pointer to it
+if mic_meter.MicInit(&mic) {        // opens miniaudio and starts the first capture device
+    defer mic_meter.MicFinit(&mic)
+    peak: f32 = mic_meter.MicGetPeak(&mic)             // 0 .. 1, up at once, down by MicSetPeakDropSpeed units per second
+    for i in 0 ..< mic_meter.MicGetDeviceCount(&mic) { name := mic_meter.MicGetDeviceName(&mic, i) }
+    mic_meter.MicSetDevice(&mic, 1)                    // listen to another one
+}
+```
+A failed `MicInit` (no device, or it does not start) has already released miniaudio: no `MicFinit` after it. The peak falls once per frame of audio, so a stereo device falls as fast as a mono one.
+
 ## Demos and tests
-`odin run demo_raylib`, `odin run demo_karl2d` (Karl2D needs to be next to the other libraries): the same demos from `demo_common`, written once against the
-demo kit (`odin_utilities/demo_kit`). Each demo has a script of simulated input with checks:
-`odin test demo_common -strict-style -vet` plays it headless, `odin run demo_raylib -define:DEMO_TEST=true` plays it in the window.
+`odin test mic_meter -strict-style -vet` tests the peak logic with fed samples (no hardware). `odin run demo_karl2d` (Karl2D needs to be next to the other libraries): the demo from `demo_common`, written once against the
+demo kit (`odin_utilities/demo_kit`). Its script of simulated input chooses devices with the mouse and with the keyboard:
+`odin test demo_common -strict-style -vet` plays it headless on whatever microphone the machine has.
 
 There is no `demo_raylib`: the static raylib library contains its own copy of miniaudio (raudio), and linking it with `vendor:miniaudio` fails with "symbol ma_version is multiply defined". The demo runs with Karl2D only.

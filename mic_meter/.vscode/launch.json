@@ -2,9 +2,9 @@
     "version": "0.2.0",
     "configurations": [
         {
-            "name": "Run Debug",
+            "name": "Run Debug Karl2D",
             "request": "launch",
-            "preLaunchTask": "Build Debug",
+            "preLaunchTask": "Build Debug Karl2D",
             "args": [],
             "cwd": "${workspaceFolder}",
 
@@ -22,9 +22,9 @@
             }
         },
         {
-            "name": "Run Release",
+            "name": "Run Release Karl2D",
             "request": "launch",
-            "preLaunchTask": "Build Release",
+            "preLaunchTask": "Build Release Karl2D",
             "args": [],
             "cwd": "${workspaceFolder}",
 
@@ -39,6 +39,26 @@
             "osx": {
                 "type": "lldb",
                 "program": "${workspaceFolder}/${config:project_name}.bin"
+            }
+        },
+        {
+            "name": "Debug Tests",
+            "request": "launch",
+            "preLaunchTask": "Build Tests",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+
+            // Default for Linux
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/${config:project_name}_test.exe",
+
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_test.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_test.bin"
             }
         }
     ]
