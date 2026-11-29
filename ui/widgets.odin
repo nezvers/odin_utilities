@@ -661,19 +661,16 @@ UiDropdown :: proc(ctx: ^Context, name: string, options: []string, selected: ^in
     over_popup: bool = ctx.hover == popup_id
     // Type-ahead: a typed letter moves the focus to the next option that starts with it (after the focused one, wrapping), so pressing it again cycles through them.
     // Only while the focus is on an option: the box keeps its keys.
-    if ctx.input.text_count > 0 {
-        typed: u8 = ctx.input.text[0]
-        if typed >= 'A' && typed <= 'Z' { typed += 'a' - 'A' }
+    if ctx.type_fresh {
         at: int = -1
         for i in 0 ..< count {
             if ctx.focus == IdFromIndex(u32(i), popup_id) { at = i; break }
         }
-        for step in 1 ..= count {
+        start: int = typeAheadStart(ctx)
+        for step in start ..< start + count {
             if at < 0 { break }
             candidate: int = (at + step) % count
-            first: u8 = options[candidate][0] if len(options[candidate]) > 0 else 0
-            if first >= 'A' && first <= 'Z' { first += 'a' - 'A' }
-            if first == typed {
+            if typeAheadMatch(ctx, options[candidate]) {
                 ctx.focus = IdFromIndex(u32(candidate), popup_id)
                 break
             }
