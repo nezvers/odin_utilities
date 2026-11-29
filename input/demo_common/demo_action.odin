@@ -32,12 +32,14 @@ visuals: [ACTION_COUNT]Visual
 selected_rebind: int = -1
 player_rect: kit.Rect = {0, 0, 32, 32}
 rebinds: int                // how many actions got a new input
+activating_key: bool        // the Rebind button was pressed with the keyboard: that key is still down
 
 init :: proc(ctx: ^kit.Context) {
     assert(adapter.update != nil, "set demo_common.adapter before running the demos")
     adapter.init(ctx)
     visuals = {}
     selected_rebind = -1
+    activating_key = false
     player_rect.x = 500
     player_rect.y = 400
     rebinds = 0
@@ -51,6 +53,11 @@ update :: proc(ctx: ^kit.Context) {
         update_timers(ctx, slot)
     }
     if selected_rebind == -1 { return }
+    // Space or Enter pressed the Rebind button: the let go of that key is not the new binding
+    if activating_key {
+        if kit.KeyReleased(&ctx.input, .SPACE) || kit.KeyReleased(&ctx.input, .ENTER) { activating_key = false }
+        return
+    }
     // TODO: add validation for the new input
     if !adapter.listen_rebind(ctx, selected_rebind) { return }
     selected_rebind = -1
@@ -77,7 +84,10 @@ draw :: proc(ctx: ^kit.Context) {
         kit.DrawRect(ctx, {250, y, 20, 20}, fade(visuals[slot].release_timer))
         // SELECT
         if kit.Button(ctx, {REBIND_X, y, 70, 20}, "Waiting" if selected_rebind == slot else "Rebind") {
-            if selected_rebind == -1 { selected_rebind = slot }
+            if selected_rebind == -1 {
+                selected_rebind = slot
+                activating_key = kit.KeyDown(&ctx.input, .SPACE) || kit.KeyDown(&ctx.input, .ENTER)
+            }
         }
     }
     kit.DrawText(ctx, "WASD move the square, space is jump (only shown)", {10, 180}, 18, kit.DARK_GRAY)
@@ -128,4 +138,18 @@ script: []kit.Step = {
     kit.Wait(2),
     kit.Capture("input_action_end"),
     kit.Wait(1),
+    // the same rebind with the keyboard (after the capture: a focus ring would change the stored picture). The click on Rebind dropped the focus, so Tab starts at the first
+    // Rebind button, the one of the first action (Up); Space presses it and the next key is the new binding
+    kit.Tap(.TAB),
+    kit.Tap(.SPACE),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return selected_rebind == ACTION_UP }, "Tab and Space press the first Rebind button: it waits for an input"),
+    kit.Tap(.K),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return selected_rebind == -1 && rebinds == 2 }, "the next key is the binding, not the Space that pressed the button"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { y_before_k = player_rect.y; return true }, "the position is noted"),
+    kit.Hold(.K, 60),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return player_rect.y < y_before_k - 20 }, "K moves the square up now"),
 }
+
+y_before_k: f32
