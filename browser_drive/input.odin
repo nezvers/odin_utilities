@@ -8,6 +8,9 @@ import "core:strings"
 // How long a key stays down: a program that looks at the keys once per frame (a game, a canvas ui) does not see a key that goes down and up inside one frame (about 16 ms)
 KEY_HOLD_MS :: 60
 
+// How long a modifier is down before the key that it changes goes down
+MODIFIER_LEAD_MS :: 40
+
 Modifier :: enum {
     CTRL,
     SHIFT,
@@ -97,6 +100,8 @@ DriverPress :: proc(driver: ^Driver, name: string, modifiers: bit_set[Modifier] 
             pressed |= (2 if hold.modifier == .CTRL else (8 if hold.modifier == .SHIFT else 1))
             if _, error := DriverCall(driver, "Input.dispatchKeyEvent", fmt.tprintf(`{{"type":"rawKeyDown","key":%s,"code":%s,"windowsVirtualKeyCode":%d,"modifiers":%d}}`, quote(hold.key), quote(hold.code), hold.virtual_code, pressed)); error != .NONE { return error }
         }
+        // a program that follows the keys frame by frame (Karl2D in the branded Chrome) saw the key before the modifier when both came in the same instant
+        if pressed != 0 { DriverWait(driver, MODIFIER_LEAD_MS) }
         down_type: string = "keyDown" if len(text) > 0 else "rawKeyDown"
         if _, error := DriverCall(driver, "Input.dispatchKeyEvent", fmt.tprintf(`{{"type":"%s","key":%s,"code":%s,"windowsVirtualKeyCode":%d,"modifiers":%d,"text":%s%s}}`,
             down_type, quote(entry.key), quote(entry.code), entry.virtual_code, mask, quote(text), commands)); error != .NONE { return error }
