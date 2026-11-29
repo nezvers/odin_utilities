@@ -7580,3 +7580,75 @@ test_a_combo_at_the_bottom_shows_the_rows_that_fit :: proc(t: ^testing.T) {
     testing.expect(t, insideScreen(popup, screen), "twelve rows would leave the screen; the combo shows fewer")
     testing.expect(t, popup.w > 0 && box.z > 0)
 }
+
+@(private = "file")
+popupKey :: proc(c: ^PopupCase, screen: Vec2, actions: Actions) {
+    input: Input = pointerAt({-100, -100})
+    input.actions = actions
+    popupFrame(c, input, screen)
+}
+
+@(test)
+test_the_keyboard_walks_across_the_columns_of_a_dropdown :: proc(t: ^testing.T) {
+    c: ^PopupCase = new(PopupCase)
+    defer free(c)
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    options: [30]string
+    names: [30][8]u8
+    for i in 0 ..< 30 { options[i] = numberName(&names[i], i) }
+    c^ = {harness = harness, options = options[:], top = 100}
+    screen: Vec2 = {900, 300}                           // three columns of ten
+    popupKey(c, screen, {})
+    popupKey(c, screen, {.DOWN})                        // the box
+    popupKey(c, screen, {.ACCEPT})                      // opens on option 0
+    popupKey(c, screen, {})
+    popup: Id = IdFromString("popup", UiIdPath("Box"))
+    focused :: proc(c: ^PopupCase, index: int, popup: Id, message: string, t: ^testing.T) {
+        testing.expectf(t, UiFocused(&c.harness.ctx) == IdFromIndex(u32(index), popup), "%s (wanted option %d)", message, index)
+    }
+    focused(c, 0, popup, "opened on the chosen option", t)
+    for _ in 0 ..< 9 { popupKey(c, screen, {.DOWN}) }
+    focused(c, 9, popup, "down walks the column", t)
+    popupKey(c, screen, {.DOWN})
+    focused(c, 10, popup, "down at the bottom goes to the top of the next column", t)
+    popupKey(c, screen, {.UP})
+    focused(c, 9, popup, "up at the top goes to the bottom of the previous column", t)
+    popupKey(c, screen, {.RIGHT})
+    focused(c, 19, popup, "right keeps the row", t)
+    popupKey(c, screen, {.LEFT})
+    focused(c, 9, popup, "left keeps the row", t)
+}
+
+@(test)
+test_the_focused_option_of_a_scrolling_dropdown_is_scrolled_into_view :: proc(t: ^testing.T) {
+    c: ^PopupCase = new(PopupCase)
+    defer free(c)
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    options: [40]string
+    names: [40][8]u8
+    for i in 0 ..< 40 { options[i] = numberName(&names[i], i) }
+    c^ = {harness = harness, options = options[:], top = 20}
+    screen: Vec2 = {400, 300}                           // four columns of ten, 400 wide shows two and a half
+    popupKey(c, screen, {})
+    popupKey(c, screen, {.DOWN})
+    popupKey(c, screen, {.ACCEPT})
+    popupKey(c, screen, {})
+    popup: Id = IdFromString("popup", UiIdPath("Box"))
+    testing.expect_value(t, stateFind(&harness.ctx, popup).scroll.x, f32(0))
+    for _ in 0 ..< 3 {
+        popupKey(c, screen, {.RIGHT})
+        popupKey(c, screen, {})
+    }
+    testing.expect_value(t, UiFocused(&harness.ctx), IdFromIndex(30, popup))
+    testing.expect(t, stateFind(&harness.ctx, popup).scroll.x > 0, "the last column was scrolled into view")
+    for _ in 0 ..< 3 {
+        popupKey(c, screen, {.LEFT})
+        popupKey(c, screen, {})
+    }
+    testing.expect_value(t, UiFocused(&harness.ctx), IdFromIndex(0, popup))
+    testing.expect_value(t, stateFind(&harness.ctx, popup).scroll.x, f32(0))
+}
