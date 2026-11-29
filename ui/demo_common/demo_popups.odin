@@ -69,6 +69,11 @@ popup :: proc(name: string) -> (ui.Rect, bool) {
     return ui.UiElementRect(&state.app.ctx, ui.IdFromString("popup", ui.UiIdPath(name)))
 }
 
+// the id of the option `index` of the open long list
+longOption :: proc(index: int) -> ui.Id {
+    return ui.IdFromIndex(u32(index), ui.IdFromString("popup", ui.UiIdPath("Long")))
+}
+
 inside :: proc(rect: ui.Rect) -> bool {
     screen: ui.Vec2 = state.app.ctx.screen
     return rect.x >= -0.01 && rect.y >= -0.01 && rect.x + rect.z <= screen.x + 0.01 && rect.y + rect.w <= screen.y + 0.01
@@ -85,6 +90,22 @@ script: []kit.Step = {
         return found && inside(rect) && rect.z > box.z * 1.5
     }, "the long list is split into columns and inside of the window"),
     kit.Capture("popups_columns"),
+    kit.Wait(2),
+    // type-ahead: a key puts the focus on an option, then the letters make a prefix: "option 5" is Option 5, the "0" after it makes "option 50": the focus goes to
+    // Option 50, in the second column, and the popup shows it
+    kit.Tap(.DOWN),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.app.ctx.type_idle = 10; return true }, "a pause: a new prefix"),
+    kit.Type("option 5"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return ui.UiFocused(&state.app.ctx) == longOption(4) }, "the prefix option 5 focused Option 5"),
+    kit.Type("0"),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        item, found := ui.UiElementRect(&state.app.ctx, longOption(49))
+        popup_rect, popup_found := popup("Long")
+        return ui.UiFocused(&state.app.ctx) == longOption(49) && found && popup_found && inside(item) && item.x > popup_rect.x + 100
+    }, "the prefix option 50 focused Option 50: in a later column, inside of the window"),
     kit.Wait(2),
     kit.Tap(.ESCAPE),
     kit.Wait(3),
