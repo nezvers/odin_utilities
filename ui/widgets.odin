@@ -630,16 +630,47 @@ UiDropdown :: proc(ctx: ^Context, name: string, options: []string, selected: ^in
 
     ctx.last_id = id
     if !state.open { return }
-    _ = stateGet(ctx, popup_id)
+    popup_state: ^WidgetState = stateGet(ctx, popup_id)
+
+    // The list is one column while it fits on the taller side of the box (the popup opens on that side); else columns as high as the screen, and when the columns are
+    // wider than the screen too, they scroll sideways (wheel, the bar under them).
+    item_height: f32 = metrics.control_height
+    count: int = len(options)
+    rows: int = max(count, 1)
+    if state.rect.z > 0 && f32(count) * item_height + 4 > max(ctx.screen.y - (state.rect.y + state.rect.w), state.rect.y) {
+        rows = max(int((ctx.screen.y - 4) / item_height), 1)
+    }
+    columns: int = max((count + rows - 1) / rows, 1)
+    column_width: f32 = max(widest + metrics.padding.x * 2, state.rect.z)
+    content_width: f32 = f32(columns) * column_width
+    scrolls: bool = columns > 1 && content_width > ctx.screen.x - 4
+    popup_layout: Layout = {size = {Grow(), Fit()}, padding = PaddingAll(2)}
+    if columns > 1 {
+        popup_layout.size.width = Fixed(ctx.screen.x) if scrolls else Fixed(content_width + 4)
+        popup_layout.direction = .TOP_TO_BOTTOM if scrolls else .LEFT_TO_RIGHT
+    }
     ElementOpen(ctx, {
         id = popup_id,
-        layout = {size = {Grow(), Fit()}, padding = PaddingAll(2)},
-        floating = {attach_to = .ELEMENT_WITH_ID, parent = id, parent_point = .LEFT_BOTTOM, element_point = .LEFT_TOP, z_index = 100, capture = true},
+        layout = popup_layout,
+        floating = {attach_to = .ELEMENT_WITH_ID, parent = id, parent_point = .LEFT_BOTTOM, element_point = .LEFT_TOP, z_index = 100, capture = true, keep_inside = true},
         hit = {.INTERACTIVE, .BLOCKER},
         draw = {kind = .PANEL, name = "dropdown", font_size = metrics.font_size},
     })
     over_popup: bool = ctx.hover == popup_id
+    if scrolls {
+        visible: f32 = ctx.screen.x - 4
+        popup_state.scroll.x = clamp(popup_state.scroll.x, 0, content_width - visible)
+        ElementOpen(ctx, {
+            id = IdFromString("view", popup_id),
+            layout = {size = {Grow(), Fit()}, direction = .LEFT_TO_RIGHT},
+            clip = {horizontal = true, offset = {-popup_state.scroll.x, 0}},
+        })
+    }
     for option, i in options {
+        if columns > 1 && i % rows == 0 {
+            if i > 0 { ElementClose(ctx) }
+            ElementOpen(ctx, {layout = {size = {Fixed(column_width), Fit()}, direction = .TOP_TO_BOTTOM}})
+        }
         item_id: Id = IdFromIndex(u32(i), popup_id)
         _ = stateGet(ctx, item_id)
         item: Interaction = widgetBehavior(ctx, item_id)
@@ -653,11 +684,18 @@ UiDropdown :: proc(ctx: ^Context, name: string, options: []string, selected: ^in
         item_flags: Flags = {.SELECTED} if i == selected^ else {}
         ElementOpen(ctx, {
             id = item_id,
-            layout = {size = {Grow(), Fixed(metrics.control_height)}},
+            layout = {size = {Grow(), Fixed(item_height)}},
             hit = {.INTERACTIVE},
             draw = {kind = .DROPDOWN_ITEM, name = option, font_size = metrics.font_size, flags = item_flags, value = f32(i), actual = f32(i)},
         })
         ElementClose(ctx)
+    }
+    if columns > 1 { ElementClose(ctx) }
+    if scrolls {
+        ElementClose(ctx)
+        // after the items: only they tell whether the pointer is over the popup (the wheel acts in the next frame)
+        if over_popup { popup_state.scroll.x -= (ctx.input.wheel.y + ctx.input.wheel.x) * item_height * 2 }
+        UiScrollBar(ctx, "##columns", &popup_state.scroll.x, content_width, ctx.screen.x - 4, true)
     }
     ElementClose(ctx)
     // a press anywhere else closes the list

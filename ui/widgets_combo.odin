@@ -73,10 +73,17 @@ UiCombo :: proc(ctx: ^Context, name: string, options: []string, selected: ^int, 
     ctx.last_id = id
     if !state.open { return }
     _ = stateGet(ctx, popup_id)
+    // fewer rows when the list would leave the screen: what fits on the taller side of the box, or the whole screen when that is too little to be useful
+    if state.rect.z > 0 {
+        pitch: f32 = metrics.control_height + 2
+        fit: int = int((max(ctx.screen.y - (state.rect.y + state.rect.w), state.rect.y) - 8 - metrics.control_height) / pitch)
+        if fit < min(rows, 3) { fit = int((ctx.screen.y - 8 - metrics.control_height) / pitch) }
+        rows = min(rows, max(fit, 1))
+    }
     ElementOpen(ctx, {
         id = popup_id,
         layout = {size = {Grow(), Fit()}, padding = PaddingAll(2), direction = .TOP_TO_BOTTOM, gap = 2},
-        floating = {attach_to = .ELEMENT_WITH_ID, parent = id, parent_point = .LEFT_BOTTOM, element_point = .LEFT_TOP, z_index = 100, capture = true},
+        floating = {attach_to = .ELEMENT_WITH_ID, parent = id, parent_point = .LEFT_BOTTOM, element_point = .LEFT_TOP, z_index = 100, capture = true, keep_inside = true},
         hit = {.INTERACTIVE, .BLOCKER},
         draw = {kind = .PANEL, name = "combo", font_size = metrics.font_size},
     })
