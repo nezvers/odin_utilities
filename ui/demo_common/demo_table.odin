@@ -172,10 +172,28 @@ script: []kit.Step = {
     kit.Type("f"),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return state.table.list.selected == 12 }, "typing f went to the next row: the sorted column is read"),
+    // sorted by Kind (the third header, x 370 to 510): the sorted column is Kind now, so "b" goes to the first binary row, after the audio, image and text ones
+    kit.Click({440, 24}),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.table.sort_column == 2 && !state.table.sort_descending }, "a click on Kind sorted by it"),
+    kit.Click({60, 38 + 6}),                    // the click on the header took the focus: a row gives it back to the table
+    kit.Wait(3),
+    kit.Type("b"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        selected: int = state.table.list.selected
+        return selected == ROWS / len(KINDS) * 3 && KINDS[state.order[selected] % len(KINDS)] == "binary"
+    }, "typing b read the sorted Kind column: the first binary row (the kinds sort in the order of KINDS, binary is the fourth)"),
+    // the sorting of the rest of the script again: Name descending
+    kit.Click({60, 24}),
+    kit.Click({60, 24}),
+    kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         state.table.type_column = 3
-        return true
-    }, "back to the Kind column"),
+        state.table.list.selected = 11
+        state.table.list.reveal = true
+        return state.table.sort_column == 0 && state.table.sort_descending
+    }, "Name descending again, back to the Kind column for type-ahead"),
     kit.MoveTo({60, 150}),
     kit.Wait(3),
     kit.Scroll(-4),
