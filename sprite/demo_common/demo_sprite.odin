@@ -112,4 +112,27 @@ script: []kit.Step = {
     kit.Wait(2),
     kit.Capture("sprite_sprite_end"),
     kit.Wait(1),
+    // the keyboard (after the capture: the focus ring would change the stored picture). The drag dropped the focus, so Tab starts at the first slider, offset.x:
+    // Right moves it by a twentieth of its range (32 wide, so 1.6)
+    kit.Tap(.TAB),
+    kit.Tap(.RIGHT),
+    kit.Tap(.RIGHT),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return abs(player_sprite.offset.x - 3.2) < 0.001 }, "Tab and Right twice move the first slider by 3.2"),
+    kit.Tap(.TAB),
+    kit.Tap(.LEFT),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return abs(player_sprite.offset.y + 1.6) < 0.001 && abs(player_sprite.offset.x - 3.2) < 0.001 }, "the next Tab goes to the second slider and Left moves only that one"),
+    // five more Tabs reach the last slider (rotate, 360 wide: a twentieth is 18 degrees)
+    kit.Tap(.TAB), kit.Tap(.TAB), kit.Tap(.TAB), kit.Tap(.TAB), kit.Tap(.TAB),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { rotation_before_keys = player_sprite.rotation; return true }, "the rotation is noted"),
+    kit.Tap(.LEFT),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return abs(player_sprite.rotation - (rotation_before_keys - 18)) < 0.001 }, "the last slider turns the sprite back by 18 degrees"),
+    // the animation keys still work: a focused slider does not take the digits
+    kit.Tap(.N1),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return player_sprite.animation_set.animation_index == u32(PlayerStates.idle) }, "key 1 still shows idle while a slider has the focus"),
 }
+
+rotation_before_keys: f32
