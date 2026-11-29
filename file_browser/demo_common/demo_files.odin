@@ -433,6 +433,8 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return find(DIALOG_OPEN, "##drive") }, "the drive dropdown"),
     kit.ClickAt(&target),
     kit.Wait(3),
+    kit.Capture("files_drives"),
+    kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return findDriveOption(1) }, "the second drive of the open dropdown"),
     kit.ClickAt(&target),
     kit.Wait(3),
