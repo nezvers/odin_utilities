@@ -170,7 +170,7 @@ ContentCheck :: proc(folder: string, browser: browser_drive.Browser) -> int {
 }
 
 LIVE_WATCH :: "https://www.youtube.com/watch?v=jNQXAC9IVRw"     // the first video on YouTube
-LIVE_SHORT :: "https://www.youtube.com/shorts/jNQXAC9IVRw"
+LIVE_SHORT :: "https://www.youtube.com/shorts"                    // the Shorts feed opens on some short
 
 // Not part of tool/test: the extension on the real youtube.com (needs the network). Tells where the buttons went: `row` under a video and `column` in a short mean that YouTube's markup
 // is still what the content script looks for, `floating` means that it is not (or the page did not draw yet). Exit codes: 0 both places found, 1 not, 3 the browser is not installed.
@@ -199,12 +199,18 @@ LiveCheck :: proc(folder: string, browser: browser_drive.Browser) -> int {
 			continue
 		}
 		found: bool = browser_drive.DriverWaitUntil(driver, "!!document.querySelector('.odin-save-short') || location.hostname.startsWith('consent.')", 30000) == .NONE
-		// in the EU a fresh profile gets the consent page first: nothing of the extension runs there, and answering it is not this check's business
+		// in the EU a fresh profile gets the consent page first: nothing of the extension runs there
 		host, _ := browser_drive.DriverEvaluate(driver, "location.hostname")
 		if host == "consent.youtube.com" {
-			fmt.printfln("  skip %s: YouTube asks for the cookie consent first", page.what)
-			skipped += 1
-			continue
+			// the profile is a throwaway one: "Reject all" (the privacy friendly answer) sends the browser on to the page that was asked for
+			browser_drive.DriverEvaluate(driver, "(([...document.querySelectorAll('button')].find(b => /reject all/i.test(b.innerText + ' ' + (b.getAttribute('aria-label') || ''))) || {click() {}}).click())")
+			back: bool = browser_drive.DriverWaitUntil(driver, "location.hostname.endsWith('www.youtube.com')", 20000) == .NONE
+			if !back {
+				fmt.printfln("  skip %s: the cookie consent page could not be answered", page.what)
+				skipped += 1
+				continue
+			}
+			found = browser_drive.DriverWaitUntil(driver, "!!document.querySelector('.odin-save-short')", 30000) == .NONE
 		}
 		slot, _ := browser_drive.DriverEvaluate(driver, "(document.querySelector('.odin-save-short') || {dataset: {slot: 'none'}}).dataset.slot")
 		if !found || slot != page.expected {
