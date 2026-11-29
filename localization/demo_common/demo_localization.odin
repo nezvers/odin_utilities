@@ -107,4 +107,25 @@ script: []kit.Step = {
     kit.Wait(2),
     kit.Capture("localization_localization_end"),
     kit.Wait(1),
+    // the buttons with the keyboard (after the capture: a focus ring would change the stored picture). The click dropped the focus, so Tab starts at the first button, english
+    kit.Tap(.TAB),
+    kit.Tap(.SPACE),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return current_language() == "en" && text_of("Right") == "Right" }, "Tab and Space press the first language button"),
+    kit.Tap(.TAB),
+    kit.Tap(.ENTER),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return current_language() == "de" && text_of("Right") == "Rechts" }, "the next Tab and Enter choose german"),
+    kit.KeyDownStep(.LEFT_SHIFT), kit.Tap(.TAB), kit.KeyUpStep(.LEFT_SHIFT),
+    kit.Tap(.SPACE),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return current_language() == "en" }, "Shift+Tab goes back to the first button and Space chooses english again"),
+    // and Shift+Tab from the first button wraps to the last one (the tenth language)
+    kit.KeyDownStep(.LEFT_SHIFT), kit.Tap(.TAB), kit.KeyUpStep(.LEFT_SHIFT),
+    kit.Tap(.SPACE),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        languages, _ := local.GetLanguages(&local_data)
+        return current_language() == languages[len(languages) - 1] && current_language() != "en"
+    }, "Shift+Tab from the first button wraps to the last language"),
 }

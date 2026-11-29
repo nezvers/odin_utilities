@@ -108,4 +108,9 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return build_ok && reload_state.reload_count == 1 }, "the button rebuilt the DLL and it was reloaded"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return reload_state.last_result == .KEPT }, "same layout of the game memory: it was kept"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return reported_counter > counter_before }, "the frame counter of the game kept counting over the reload"),
+    // the same button with the keyboard: the click dropped the focus, Tab goes to the only widget, Space presses it (a second build)
+    kit.Tap(.TAB),
+    kit.Tap(.SPACE),
+    kit.Wait(10),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return build_ok && reload_state.reload_count == 2 }, "Tab and Space press Reload: a second rebuild and reload"),
 }
