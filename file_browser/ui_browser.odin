@@ -57,6 +57,12 @@ drawDirectory :: proc(ctx: ^ui.Context, browser: ^FileBrowser) {
 drawFiles :: proc(ctx: ^ui.Context, browser: ^FileBrowser) {
     list: ^ui.VirtualList = &browser.list
     listing: ^Listing = &browser.listing
+    // type-ahead: only the rows in view are declared, so the list asks for the names of the others (set every frame: the browser may have been moved)
+    list.labels = proc(row: int, column: int, data: rawptr) -> string {
+        browser: ^FileBrowser = cast(^FileBrowser)data
+        return browser.listing.entries[row].name if row >= 0 && row < browser.listing.count else ""
+    }
+    list.labels_data = browser
     if ui.UiVirtual(ctx, "##files", list, listing.count, FILE_ROW_HEIGHT, {ui.Grow(), ui.Grow()}) {
         for row in list.first ..< list.last {
             entry: Entry = listing.entries[row]
