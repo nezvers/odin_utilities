@@ -9,7 +9,7 @@ import ui "../ui"
 //     result := file_browser.UiFileBrowser(&ctx, &browser)         // once per frame, anywhere between UiBegin and UiEnd
 //     #partial switch result.kind { case .OPENED: use(result.data) ... }
 //
-// Ids: the modal is `<title>##<name>`, its parts are `##path`, `##up`, `##files`, `##filter`, `##name`, `##choose`, `##cancel`, `##replace`, `##keep` under it. The rows are of `FILE_ROW_HEIGHT`.
+// Ids: the modal is `<title>##<name>`, its parts are `##path`, `##up`, `##drive`, `##files`, `##filter`, `##name`, `##choose`, `##cancel`, `##replace`, `##keep` under it. The rows are of `FILE_ROW_HEIGHT`.
 // Limits: the dialog is a fixed size (`DIALOG_WIDTH` x `DIALOG_HEIGHT`) and does not resize or move; at most `MAX_FILTERS` filters in the dropdown; rows show a name and a size (no dates, no icons per type).
 
 DIALOG_WIDTH :: 600
@@ -40,6 +40,12 @@ drawDirectory :: proc(ctx: ^ui.Context, browser: ^FileBrowser) {
     if ui.UiRow(ctx, {gap = 8, size = {ui.Grow(), {}}}) {
         _, can_go_up := PathParent(string(browser.directory[:browser.directory_length]))
         if ui.UiButton(ctx, "##up", {}, !can_go_up, .CHEVRON_UP) { FileBrowserUp(browser) }
+        if browser.drives.count > 0 {
+            options: [DRIVES_MAX]string
+            for i in 0 ..< browser.drives.count { options[i] = DrivesName(&browser.drives, i) }
+            selected: int = max(DrivesOf(&browser.drives, string(browser.directory[:browser.directory_length])), 0)
+            if ui.UiDropdown(ctx, "##drive", options[:browser.drives.count], &selected, {ui.Fixed(72), {}}) { FileBrowserSetDrive(browser, selected) }
+        }
         _, submitted := ui.UiTextField(ctx, "##path", browser.edit[:], &browser.edit_length, {ui.Grow(), {}})
         if submitted { FileBrowserGoTo(browser, string(browser.edit[:browser.edit_length])) }
     }
