@@ -168,3 +168,60 @@ ContentCheck :: proc(folder: string, browser: browser_drive.Browser) -> int {
 	fmt.printfln("%s content script: PASSED", browser_name)
 	return 0
 }
+
+LIVE_WATCH :: "https://www.youtube.com/watch?v=jNQXAC9IVRw"     // the first video on YouTube
+LIVE_SHORT :: "https://www.youtube.com/shorts/jNQXAC9IVRw"
+
+// Not part of tool/test: the extension on the real youtube.com (needs the network). Tells where the buttons went: `row` under a video and `column` in a short mean that YouTube's markup
+// is still what the content script looks for, `floating` means that it is not (or the page did not draw yet). Exit codes: 0 both places found, 1 not, 3 the browser is not installed.
+LiveCheck :: proc(folder: string, browser: browser_drive.Browser) -> int {
+	browser_name: string = browser_drive.BrowserName(browser)
+	absolute, path_error := filepath.abs(folder, context.temp_allocator)
+	if path_error != nil { return 1 }
+	driver: ^browser_drive.Driver = new(browser_drive.Driver)
+	defer free(driver)
+	#partial switch error := browser_drive.DriverStart(driver, {browser = browser, extension = absolute}); error {
+	case .NONE:
+	case .NO_BROWSER:
+		fmt.printfln("%s is not installed", browser_name)
+		return 3
+	case:
+		fmt.printfln("%s did not start: %v %s", browser_name, error, browser_drive.DriverLastError(driver))
+		return 1
+	}
+	defer browser_drive.DriverStop(driver)
+
+	failures, skipped: int
+	for page in ([?]struct { url, expected, what: string }{{LIVE_WATCH, "row", "a video"}, {LIVE_SHORT, "column", "a short"}}) {
+		if browser_drive.DriverNavigate(driver, page.url) != .NONE {
+			fmt.printfln("  FAIL %s did not load: %s", page.what, browser_drive.DriverLastError(driver))
+			failures += 1
+			continue
+		}
+		found: bool = browser_drive.DriverWaitUntil(driver, "!!document.querySelector('.odin-save-short') || location.hostname.startsWith('consent.')", 30000) == .NONE
+		// in the EU a fresh profile gets the consent page first: nothing of the extension runs there, and answering it is not this check's business
+		host, _ := browser_drive.DriverEvaluate(driver, "location.hostname")
+		if host == "consent.youtube.com" {
+			fmt.printfln("  skip %s: YouTube asks for the cookie consent first", page.what)
+			skipped += 1
+			continue
+		}
+		slot, _ := browser_drive.DriverEvaluate(driver, "(document.querySelector('.odin-save-short') || {dataset: {slot: 'none'}}).dataset.slot")
+		if !found || slot != page.expected {
+			fmt.printfln("  FAIL %s: the buttons are in %q, expected %q", page.what, slot, page.expected)
+			failures += 1
+		} else {
+			fmt.printfln("  ok   %s: the buttons are in the %s", page.what, slot)
+		}
+	}
+	if failures > 0 {
+		fmt.printfln("%s live youtube.com: FAILED, %d checks", browser_name, failures)
+		return 1
+	}
+	if skipped > 0 {
+		fmt.printfln("%s live youtube.com: %d page(s) not checked (consent page)", browser_name, skipped)
+		return 3
+	}
+	fmt.printfln("%s live youtube.com: PASSED", browser_name)
+	return 0
+}

@@ -53,6 +53,7 @@ main :: proc() {
 	no_open: bool
 	no_build: bool
 	content: bool
+	live: bool
 	drive_browser: Maybe(browser_drive.Browser)
 	screenshots: string
 	update_golden: bool
@@ -71,6 +72,7 @@ main :: proc() {
 		case "--no-open": no_open = true
 		case "--no-build": no_build = true
 		case "--content": content = true
+		case "--live": live = true
 		case "--update-golden": update_golden = true
 		case "--screenshots":
 			i += 1
@@ -125,6 +127,7 @@ main :: proc() {
 
 	if browser, drive_it := drive_browser.?; drive_it {
 		folder: string = fmt.tprintf("%s/chromium", extension.ExtensionOutputDirectory(config, context.temp_allocator))
+		if live { os.exit(content_drive.LiveCheck(folder, browser)) }
 		if content { os.exit(content_drive.ContentCheck(folder, browser)) }
 		os.exit(options_drive.OptionsCheck(folder, config.name, browser, screenshots, update_golden))
 	}
