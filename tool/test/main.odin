@@ -6,6 +6,7 @@
 //     odin run tool/test -- --update-goldens   write the stored page pictures again (the web demos and the extension options page; they build first): for an intended change of the look.
 //                                           Look at the pictures, then commit them. Runs no tests
 //     odin run tool/test -- --check-goldens    what --update-goldens would change: draws the pages again and tells, for each stored picture, the share of pixels that differ; the stored pictures are kept
+//     odin run tool/test -- --captures-only    only the window captures of ui and file_browser (raylib and Karl2D, about 2 minutes); with --update-goldens it writes them again
 //     odin run tool/test -- ui reports      these packages, whatever changed
 //     odin run tool/test -- --all           every package that has tests
 //     odin run tool/test -- --list          only say which packages would run
@@ -58,7 +59,7 @@ main :: proc() {
     explicit: [dynamic]string
     since: string
     jobs: int = 0                   // 0: not given: 4 with --all or PARALLEL_FROM packages, else 1
-    all, list, verbose, levels, cross, browser, direct, update_goldens, check_goldens: bool
+    all, list, verbose, levels, cross, browser, direct, update_goldens, check_goldens, captures_only: bool
     arguments: []string = os.args[1:]
     for i := 0; i < len(arguments); i += 1 {
         switch arguments[i] {
@@ -71,6 +72,7 @@ main :: proc() {
         case "--direct": direct = true
         case "--update-goldens": update_goldens = true
         case "--check-goldens": check_goldens = true
+        case "--captures-only": captures_only = true
         case "--jobs":
             i += 1
             if i >= len(arguments) { fail("--jobs needs a number") }
@@ -85,6 +87,10 @@ main :: proc() {
         }
     }
 
+    if captures_only {
+        // only the window captures (the 2 minute part of the golden run): --update-goldens beside it writes them
+        os.exit(0 if runCaptures(update = update_goldens) else 1)
+    }
     if check_goldens {
         os.exit(checkGoldens())
     }
