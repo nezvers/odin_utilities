@@ -7672,6 +7672,72 @@ test_a_typed_letter_jumps_to_the_next_option_that_starts_with_it :: proc(t: ^tes
 }
 
 @(test)
+test_a_typed_letter_selects_the_next_row_of_a_table_that_starts_with_it :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    table: Table
+    TableInit(&table, {{name = "Name", width = 100}, {name = "Size", width = 80}})
+    // row n starts with the letter n mod 26: only the rows in view are ever declared, so the text of the others comes from the program
+    table.list.labels = proc(row: int, data: rawptr) -> string {
+        letters: string = "abcdefghijklmnopqrstuvwxyz"
+        return letters[row % 26:][:1]
+    }
+    for _ in 0 ..< 3 { tableFrame(harness, &table, pointerAt({-10, -10})) }
+    tableClick(harness, &table, {20, 28 + 5})
+    testing.expect_value(t, table.list.selected, 0)
+    type :: proc(harness: ^Harness, table: ^Table, letter: string) {
+        input: Input = pointerAt({-10, -10})
+        input.text_count = u8(copy(input.text[:], letter))
+        tableFrame(harness, table, input)
+    }
+    type(harness, &table, "c")
+    testing.expect_value(t, table.list.selected, 2)
+    testing.expect(t, table.list.changed)
+    type(harness, &table, "C")
+    testing.expect_value(t, table.list.selected, 28)                             // the next row that starts with it, far out of view: the table scrolled to it
+    type(harness, &table, "a")
+    testing.expect_value(t, table.list.selected, 52)
+    // without labels the letter does nothing
+    table.list.labels = nil
+    type(harness, &table, "c")
+    testing.expect_value(t, table.list.selected, 52)
+}
+
+@(test)
+test_a_typed_letter_focuses_the_next_list_box_item_that_starts_with_it :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    items: [5]string = {"Apple", "Avocado", "banana", "Cherry", "Cranberry"}
+    names: [5]string = {"Apple##0", "Avocado##1", "banana##2", "Cherry##3", "Cranberry##4"}
+    boxFrame :: proc(harness: ^Harness, input: Input, items: []string) {
+        frame(harness, input)
+        selected: int
+        UiListBox(&harness.ctx, "L", items, &selected, 5)
+        UiEnd(&harness.ctx)
+        UiRender(&harness.ctx)
+    }
+    boxFrame(harness, pointerAt({-100, -100}), items[:])
+    first: Input = pointerAt({-100, -100})
+    first.actions = {.FOCUS_NEXT}
+    boxFrame(harness, first, items[:])
+    boxFrame(harness, pointerAt({-100, -100}), items[:])
+    type :: proc(harness: ^Harness, letter: string, items: []string, names: []string, index: int, t: ^testing.T) {
+        input: Input = pointerAt({-100, -100})
+        input.text_count = u8(copy(input.text[:], letter))
+        boxFrame(harness, input, items)
+        boxFrame(harness, pointerAt({-100, -100}), items)
+        testing.expectf(t, UiFocused(&harness.ctx) == UiIdPath("L", names[index]), "typing %s: wanted item %d", letter, index)
+    }
+    type(harness, "c", items[:], names[:], 3, t)
+    type(harness, "c", items[:], names[:], 4, t)
+    type(harness, "c", items[:], names[:], 3, t)
+    type(harness, "b", items[:], names[:], 2, t)
+    type(harness, "a", items[:], names[:], 0, t)
+}
+
+@(test)
 test_a_typed_letter_jumps_to_the_next_menu_entry_that_starts_with_it :: proc(t: ^testing.T) {
     harness: ^Harness = new(Harness)
     defer free(harness)
