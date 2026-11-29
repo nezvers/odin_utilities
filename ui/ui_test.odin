@@ -7672,6 +7672,55 @@ test_a_typed_letter_jumps_to_the_next_option_that_starts_with_it :: proc(t: ^tes
 }
 
 @(test)
+test_a_typed_letter_jumps_to_the_next_menu_entry_that_starts_with_it :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    screen: Vec2 = {400, 300}
+    ids: [5]Id                    // Open, Save, Save as, Quit, and the title: the ids of the entries depend on the popup they are in, so they are stored while declaring
+    menuFrame :: proc(harness: ^Harness, input: Input, screen: Vec2, ids: ^[5]Id) {
+        frame(harness, input, screen)
+        ctx: ^Context = &harness.ctx
+        if UiMenuBar(ctx) {
+            if UiMenu(ctx, "File") {
+                ids[0] = UiId(ctx, "Open"); UiMenuItem(ctx, "Open")
+                ids[1] = UiId(ctx, "Save"); UiMenuItem(ctx, "Save")
+                UiMenuItem(ctx, "Sync", enabled = false)
+                ids[2] = UiId(ctx, "Save as")
+                if UiMenu(ctx, "Save as") { UiMenuItem(ctx, "Copy") }
+                ids[3] = UiId(ctx, "Quit"); UiMenuItem(ctx, "Quit")
+            }
+        }
+        UiEnd(ctx)
+        UiRender(ctx)
+    }
+    title, _ := UiElementRect(&harness.ctx, UiIdPath("File"))
+    menuFrame(harness, pointerAt({-100, -100}), screen, &ids)
+    title, _ = UiElementRect(&harness.ctx, UiIdPath("File"))
+    at: Vec2 = {title.x + 6, title.y + 6}
+    menuFrame(harness, pointerAt(at), screen, &ids)
+    menuFrame(harness, pointerAt(at, down = true, pressed = true), screen, &ids)
+    menuFrame(harness, pointerAt(at, released = true), screen, &ids)
+    key: Input = pointerAt({-100, -100})
+    key.actions = {.DOWN}
+    menuFrame(harness, key, screen, &ids)
+    menuFrame(harness, pointerAt({-100, -100}), screen, &ids)
+    type :: proc(harness: ^Harness, letter: string, screen: Vec2, ids: ^[5]Id, index: int, t: ^testing.T) {
+        input: Input = pointerAt({-100, -100})
+        input.text_count = u8(copy(input.text[:], letter))
+        menuFrame(harness, input, screen, ids)
+        menuFrame(harness, pointerAt({-100, -100}), screen, ids)
+        testing.expectf(t, UiFocused(&harness.ctx) == ids[index], "typing %s: wanted entry %d", letter, index)
+    }
+    type(harness, "s", screen, &ids, 1, t)
+    type(harness, "S", screen, &ids, 2, t)
+    type(harness, "s", screen, &ids, 1, t)
+    type(harness, "q", screen, &ids, 3, t)
+    type(harness, "o", screen, &ids, 0, t)
+    type(harness, "z", screen, &ids, 0, t)
+}
+
+@(test)
 test_the_focused_option_of_a_scrolling_dropdown_is_scrolled_into_view :: proc(t: ^testing.T) {
     c: ^PopupCase = new(PopupCase)
     defer free(c)

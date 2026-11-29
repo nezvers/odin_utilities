@@ -520,6 +520,7 @@ UiMenu :: proc(ctx: ^Context, name: string, enabled: bool = true) -> bool {
         if interaction.clicked || UiIsHovered(ctx, id) { state.open = true }
         else if state.open && ctx.hover != 0 && ctx.hover_root != popup { state.open = false }
         open = state.open && enabled
+        menuTypeAheadEntry(ctx, id, IdSplitName(name), enabled)
     }
     metrics: ^Metrics = &ctx.style.metrics
     shown: string = IdSplitName(name)
@@ -535,6 +536,7 @@ UiMenu :: proc(ctx: ^Context, name: string, enabled: bool = true) -> bool {
     ElementClose(ctx)
     if ctx.menu_depth < len(ctx.menu_opened) { ctx.menu_opened[ctx.menu_depth] = open }
     if open {
+        if ctx.menu_depth < len(ctx.menu_type) { ctx.menu_type[ctx.menu_depth] = {} }
         ElementOpen(ctx, {
             id = popup,
             layout = {size = {Fit(metrics.control_width), Fit()}, padding = PaddingAll(3), gap = 1, direction = .TOP_TO_BOTTOM},
@@ -552,7 +554,14 @@ UiMenu :: proc(ctx: ^Context, name: string, enabled: bool = true) -> bool {
 
 UiMenuEnd :: proc(ctx: ^Context, name: string, enabled: bool = true) {
     ctx.menu_depth -= 1
-    if ctx.menu_depth < len(ctx.menu_opened) && ctx.menu_opened[ctx.menu_depth] { ElementClose(ctx) }
+    if ctx.menu_depth < len(ctx.menu_opened) && ctx.menu_opened[ctx.menu_depth] {
+        ElementClose(ctx)
+        // type-ahead: only when the focus was on an entry of this menu; after the last match it wraps to the first
+        typed: MenuTypeAhead = ctx.menu_type[ctx.menu_depth]
+        if typed.seen_focus {
+            if typed.target != 0 { ctx.focus = typed.target } else if typed.first != 0 { ctx.focus = typed.first }
+        }
+    }
     // an item was used somewhere below: this menu closes too
     if ctx.menu_close {
         if ctx.menu_depth == 0 {
@@ -563,11 +572,38 @@ UiMenuEnd :: proc(ctx: ^Context, name: string, enabled: bool = true) {
     }
 }
 
+// What the entries of one open menu tell a typed letter: whether the focus was on an entry already, the first entry that starts with the letter and the first one after the
+// focused entry. Filled while the entries are declared, used at the end of the menu.
+MenuTypeAhead :: struct {
+    seen_focus: bool,
+    first: Id,
+    target: Id,
+}
+
+// One entry of the menu at the current depth: type-ahead looks at it (a letter moves the focus to the next entry that starts with it, wrapping, like in a dropdown)
+@(private)
+menuTypeAheadEntry :: proc(ctx: ^Context, id: Id, shown: string, enabled: bool) {
+    depth: int = ctx.menu_depth - 1
+    if depth < 0 || depth >= len(ctx.menu_type) || ctx.input.text_count == 0 || !enabled { return }
+    entry: ^MenuTypeAhead = &ctx.menu_type[depth]
+    typed: u8 = ctx.input.text[0]
+    first: u8 = shown[0] if len(shown) > 0 else 0
+    if typed >= 'A' && typed <= 'Z' { typed += 'a' - 'A' }
+    if first >= 'A' && first <= 'Z' { first += 'a' - 'A' }
+    if first == typed {
+        if entry.first == 0 { entry.first = id }
+        if entry.seen_focus && entry.target == 0 { entry.target = id }
+    }
+    // the entry that has the focus is counted after its own test: it is not its own next match
+    if ctx.focus == id { entry.seen_focus = true }
+}
+
 // An entry of a menu. `shortcut` is shown on the right, `checked` makes it a check item. True in the frame it was used.
 UiMenuItem :: proc(ctx: ^Context, name: string, shortcut: string = "", checked: ^bool = nil, enabled: bool = true) -> (clicked: bool) {
     id: Id = UiId(ctx, name)
     _ = stateGet(ctx, id)
     interaction: Interaction = widgetBehavior(ctx, id, !enabled)
+    menuTypeAheadEntry(ctx, id, IdSplitName(name), enabled)
     if interaction.clicked {
         clicked = true
         if checked != nil { checked^ = !checked^ }
