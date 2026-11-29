@@ -13,6 +13,7 @@ IoOs :: proc() -> Io {
         write = osWrite,
         stat = osStat,
         start = osStart,
+        drives = osDrives,
     }
 }
 

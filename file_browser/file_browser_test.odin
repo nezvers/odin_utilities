@@ -9,6 +9,44 @@ IMAGES: Filter = {name = "Images", extensions = {"png", ".JPG", "tar.gz"}}
 SOUNDS: Filter = {name = "Sounds", extensions = {"wav", "ogg"}}
 
 @(test)
+test_the_drives_are_stored_and_found_by_the_path :: proc(t: ^testing.T) {
+    drives: Drives
+    testing.expect(t, DrivesAdd(&drives, "C:\\") && DrivesAdd(&drives, "D:\\"))
+    testing.expect(t, !DrivesAdd(&drives, ""), "no empty name")
+    testing.expect(t, !DrivesAdd(&drives, "123456789"), "and no name that does not fit")
+    testing.expect_value(t, DrivesName(&drives, 1), "D:\\")
+    testing.expect_value(t, DrivesOf(&drives, "d:/music"), 1)
+    testing.expect_value(t, DrivesOf(&drives, "C:\\x"), 0)
+    testing.expect_value(t, DrivesOf(&drives, "E:\\"), -1)
+    roots: Drives
+    DrivesAdd(&roots, "/")
+    testing.expect_value(t, DrivesOf(&roots, "/a/b"), 0)
+}
+
+@(test)
+test_the_drive_dropdown_goes_to_the_root_of_a_drive :: proc(t: ^testing.T) {
+    fs: MemoryFs
+    storage: [256]u8
+    files: [8]MemoryFile
+    MemoryFsInit(&fs, files[:], storage[:])
+    MemoryFsAdd(&fs, "/a/x.txt", {1})
+    entries: [16]Entry
+    names: [256]u8
+    browser: FileBrowser
+    FileBrowserInit(&browser, IoMemory(&fs), entries[:], names[:])
+    testing.expect_value(t, browser.drives.count, 1)
+    testing.expect(t, FileBrowserGoTo(&browser, "/a"))
+    testing.expect(t, FileBrowserSetDrive(&browser, 0))
+    testing.expect_value(t, string(browser.directory[:browser.directory_length]), "/")
+    testing.expect(t, !FileBrowserSetDrive(&browser, 5), "no such drive")
+
+    os_browser: FileBrowser
+    FileBrowserInit(&os_browser, IoOs(), entries[:], names[:])
+    testing.expect(t, os_browser.drives.count >= 1, "the disk has at least one root")
+    testing.expect(t, FileBrowserSetDrive(&os_browser, 0), "and it can be browsed")
+}
+
+@(test)
 test_filter_matches_extensions_without_regard_to_case_or_dot :: proc(t: ^testing.T) {
     testing.expect(t, FilterMatches(IMAGES, "photo.png"))
     testing.expect(t, FilterMatches(IMAGES, "PHOTO.PNG"))

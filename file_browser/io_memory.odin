@@ -74,7 +74,13 @@ IoMemory :: proc(fs: ^MemoryFs) -> Io {
         write = memoryWrite,
         stat = memoryStat,
         start = memoryStart,
+        drives = memoryDrives,
     }
+}
+
+@(private)
+memoryDrives :: proc(user: rawptr, out: ^Drives) {
+    DrivesAdd(out, "/")
 }
 
 @(private)
