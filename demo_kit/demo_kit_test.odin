@@ -550,6 +550,65 @@ test_the_gui_widgets_take_tab_space_enter_and_arrows :: proc(t: ^testing.T) {
     testing.expect(t, report.finished)
 }
 
+// Two demos that draw a button each: the runner switches between them with PageDown/PageUp, a focused widget owns the keyboard and the switch waits
+@(private = "file")
+menu_demo_a: Demo = {name = "a", draw = proc(ctx: ^Context) { Button(ctx, {20, 20, 100, 28}, "A") }}
+@(private = "file")
+menu_demo_b: Demo = {name = "b", draw = proc(ctx: ^Context) { Button(ctx, {20, 20, 100, 28}, "B") }}
+
+@(test)
+test_the_demo_menu_keys_wait_while_a_widget_has_the_focus :: proc(t: ^testing.T) {
+    sync.mutex_lock(&keys_lock)
+    defer sync.mutex_unlock(&keys_lock)
+    state: HeadlessState
+    backend: Backend
+    HeadlessInit(&backend, &state)
+    demos: [2]Demo = {menu_demo_a, menu_demo_b}
+    runner: Runner
+    RunnerInit(&runner, demos[:], &backend)
+    runner.fixed_delta = 1.0 / 60.0
+    // one frame with the given keys down for a moment (the input is the caller's in a headless run), the mouse far from the menu and the buttons
+    step :: proc(runner: ^Runner, keys: bit_set[Key; u128], mouse: bool = false) {
+        runner.ctx.input.mouse_position = {600, 500}
+        runner.ctx.input.keys_pressed = keys
+        runner.ctx.input.keys_down = keys
+        runner.ctx.input.mouse_pressed = {.LEFT} if mouse else {}
+        runner.ctx.input.mouse_down = {.LEFT} if mouse else {}
+        RunnerStep(runner)
+        free_all(context.temp_allocator)
+    }
+    for _ in 0 ..< 3 { step(&runner, {}) }
+
+    // a click on an empty place drops a focus that another test may have left behind (the gui state is global)
+    step(&runner, {}, true)
+    step(&runner, {})
+    testing.expect(t, !runner.ctx.ui_focus, "no widget has the focus")
+    step(&runner, {.PAGE_DOWN})
+    testing.expect_value(t, runner.current, 1)                      // PageDown switches to the next demo
+    step(&runner, {})
+    step(&runner, {.PAGE_UP})
+    testing.expect_value(t, runner.current, 0)                      // and PageUp back
+
+    // Tab puts the focus on the button: the keyboard is the widget's, the menu keys wait
+    step(&runner, {})
+    step(&runner, {.TAB})
+    step(&runner, {})
+    testing.expect(t, runner.ctx.ui_focus, "Tab focused the button")
+    step(&runner, {.PAGE_DOWN})
+    testing.expect_value(t, runner.current, 0)
+    step(&runner, {})
+    step(&runner, {.PAGE_UP})
+    testing.expect_value(t, runner.current, 0)
+
+    // a mouse press drops the focus and the keys switch again
+    step(&runner, {}, true)
+    step(&runner, {})
+    testing.expect(t, !runner.ctx.ui_focus, "a click drops the focus")
+    step(&runner, {.PAGE_DOWN})
+    testing.expect_value(t, runner.current, 1)
+    RunnerShutdown(&runner)
+}
+
 @(test)
 test_a_held_key_repeats_after_a_delay_like_a_keyboard :: proc(t: ^testing.T) {
     state: KeyRepeatState
