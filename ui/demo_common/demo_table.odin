@@ -163,6 +163,19 @@ script: []kit.Step = {
     kit.Type("b"),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return state.table.list.selected == 11 }, "typing b again went to the next one, five rows on"),
+    // without a chosen column type-ahead reads the sorted one: the table is sorted by Name, and every name starts with "f", so the letter goes one row on (a kind
+    // would not start with it)
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        state.table.type_column = 0
+        return state.table.sort_column == 0
+    }, "the table is sorted by Name: type-ahead reads it now"),
+    kit.Type("f"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.table.list.selected == 12 }, "typing f went to the next row: the sorted column is read"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        state.table.type_column = 3
+        return true
+    }, "back to the Kind column"),
     kit.MoveTo({60, 150}),
     kit.Wait(3),
     kit.Scroll(-4),
