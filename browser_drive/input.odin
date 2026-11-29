@@ -131,6 +131,37 @@ DriverPress :: proc(driver: ^Driver, name: string, modifiers: bit_set[Modifier] 
     return error
 }
 
+// How long the mouse rests between two steps of a drag: a program that reads the mouse once per frame gets a position per frame
+DRAG_STEP_MS :: 20
+DRAG_STEPS :: 8
+
+// Press the left button at a point, move to another one in DRAG_STEPS steps and let go there (a slider, a window, a card on a canvas)
+DriverDrag :: proc(driver: ^Driver, from_x, from_y, to_x, to_y: f64) -> Error {
+    if driver.protocol == .CDP {
+        if _, error := DriverCall(driver, "Input.dispatchMouseEvent", fmt.tprintf(`{{"type":"mouseMoved","x":%v,"y":%v,"button":"none","buttons":0}}`, from_x, from_y)); error != .NONE { return error }
+        if _, error := DriverCall(driver, "Input.dispatchMouseEvent", fmt.tprintf(`{{"type":"mousePressed","x":%v,"y":%v,"button":"left","buttons":1,"clickCount":1}}`, from_x, from_y)); error != .NONE { return error }
+        for step in 1 ..= DRAG_STEPS {
+            fraction: f64 = f64(step) / DRAG_STEPS
+            x, y: f64 = from_x + (to_x - from_x) * fraction, from_y + (to_y - from_y) * fraction
+            if _, error := DriverCall(driver, "Input.dispatchMouseEvent", fmt.tprintf(`{{"type":"mouseMoved","x":%v,"y":%v,"button":"left","buttons":1}}`, x, y)); error != .NONE { return error }
+            DriverWait(driver, DRAG_STEP_MS)
+        }
+        _, error := DriverCall(driver, "Input.dispatchMouseEvent", fmt.tprintf(`{{"type":"mouseReleased","x":%v,"y":%v,"button":"left","buttons":0,"clickCount":1}}`, to_x, to_y))
+        return error
+    }
+    actions: strings.Builder
+    strings.builder_init(&actions, context.temp_allocator)
+    fmt.sbprintf(&actions, `{{"type":"pointerMove","x":%d,"y":%d}},{{"type":"pointerDown","button":0}}`, int(from_x), int(from_y))
+    for step in 1 ..= DRAG_STEPS {
+        fraction: f64 = f64(step) / DRAG_STEPS
+        fmt.sbprintf(&actions, `,{{"type":"pointerMove","x":%d,"y":%d,"duration":%d}}`, int(from_x + (to_x - from_x) * fraction), int(from_y + (to_y - from_y) * fraction), DRAG_STEP_MS)
+    }
+    fmt.sbprintf(&actions, `,{{"type":"pointerUp","button":0}}`)
+    _, error := DriverCall(driver, "input.performActions", fmt.tprintf(
+        `{{"context":%s,"actions":[{{"type":"pointer","id":"mouse","parameters":{{"pointerType":"mouse"}},"actions":[%s]}}]}}`, quote(driverContext(driver)), strings.to_string(actions)))
+    return error
+}
+
 // Two clicks at a point, fast enough to be a double click for the page (`dblclick`, a selected word)
 DriverDoubleClick :: proc(driver: ^Driver, x: f64, y: f64) -> Error {
     if driver.protocol == .CDP {

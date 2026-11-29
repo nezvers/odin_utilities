@@ -67,6 +67,13 @@ PAGE :: `<!doctype html><title>start</title><link rel="icon" href="data:,">
 <script>window.keys = []; window.codes = []; document.addEventListener('keydown', e => { window.codes.push(e.code); window.keys.push((e.ctrlKey ? 'C+' : '') + (e.shiftKey ? 'S+' : '') + e.key); });</script>
 <button style="position:absolute;left:10px;top:360px;width:100px;height:40px" onclick="const c = new AudioContext(); c.resume()">audio</button>
 <div id="box" style="position:absolute;left:250px;top:10px;width:80px;height:80px;background:blue"></div>
+<div id="handle" style="position:absolute;left:400px;top:200px;width:60px;height:60px;background:orange"></div>
+<script>
+let held = null; window.dragMoves = 0;
+handle.onmousedown = e => { held = {x: e.clientX, y: e.clientY}; };
+window.onmousemove = e => { if (held && e.buttons === 1) { handle.style.left = (400 + e.clientX - held.x) + 'px'; handle.style.top = (200 + e.clientY - held.y) + 'px'; window.dragMoves++; } };
+window.onmouseup = () => { held = null; window.dragDone = 1; };
+</script>
 <script>
 function pick() { const i = document.createElement('input'); i.type = 'file'; i.onchange = () => { document.title = 'file:' + i.files[0].name + ':' + i.files[0].size; }; document.body.appendChild(i); i.click(); }
 function paint() { setTimeout(() => { document.getElementById("box").style.background = "red"; }, 400); }
@@ -157,6 +164,11 @@ drivePage :: proc(t: ^testing.T, browser: Browser) {
     DriverClick(driver, 30, 380)
     testing.expect_value(t, DriverWaitUntil(driver, "window.__driveAudio.length === 1 && window.__driveAudio[0].state === 'running' && window.__driveAudio[0].currentTime > 0", 5000), Error.NONE)
     testing.expectf(t, strings.has_prefix(DriverAudio(driver), "running:"), "%s: the audio context is told: %q", name, DriverAudio(driver))
+
+    // a drag: the mouse goes down on the handle, moves in steps and comes up somewhere else
+    testing.expect_value(t, DriverDrag(driver, 430, 230, 530, 330), Error.NONE)
+    value, _ = DriverEvaluate(driver, "[handle.style.left, handle.style.top, window.dragDone, window.dragMoves >= 4].join(' ')")
+    testing.expectf(t, value == "500px 300px 1 true", "%s: a drag moves the handle by the distance in steps: %q", name, value)
 
     // typing into a field
     DriverClick(driver, 30, 225)
