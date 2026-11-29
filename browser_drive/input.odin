@@ -131,20 +131,57 @@ DriverPress :: proc(driver: ^Driver, name: string, modifiers: bit_set[Modifier] 
     return error
 }
 
-// How long the mouse rests between two steps of a drag: a program that reads the mouse once per frame gets a position per frame
+// How long the pointer rests between two steps of a drag: a program that reads it once per frame gets a position per frame
 DRAG_STEP_MS :: 20
 DRAG_STEPS :: 8
 
 // Press the left button at a point, move to another one in DRAG_STEPS steps and let go there (a slider, a window, a card on a canvas)
 DriverDrag :: proc(driver: ^Driver, from_x, from_y, to_x, to_y: f64) -> Error {
+    return dragPointer(driver, from_x, from_y, to_x, to_y, false)
+}
+
+// The same with a finger: touchstart, steps of touchmove, touchend (pointer events of the type "touch"). A page that handles only the mouse sees nothing, one that
+// handles pointers (Karl2D turns the first touch into the mouse) sees a drag
+DriverTouchDrag :: proc(driver: ^Driver, from_x, from_y, to_x, to_y: f64) -> Error {
+    return dragPointer(driver, from_x, from_y, to_x, to_y, true)
+}
+
+// A short touch at a point: a tap, with the time between down and up that a program needs to see it in one frame
+DriverTap :: proc(driver: ^Driver, x, y: f64) -> Error {
     if driver.protocol == .CDP {
-        if _, error := DriverCall(driver, "Input.dispatchMouseEvent", fmt.tprintf(`{{"type":"mouseMoved","x":%v,"y":%v,"button":"none","buttons":0}}`, from_x, from_y)); error != .NONE { return error }
-        if _, error := DriverCall(driver, "Input.dispatchMouseEvent", fmt.tprintf(`{{"type":"mousePressed","x":%v,"y":%v,"button":"left","buttons":1,"clickCount":1}}`, from_x, from_y)); error != .NONE { return error }
+        if _, error := DriverCall(driver, "Input.dispatchTouchEvent", fmt.tprintf(`{{"type":"touchStart","touchPoints":[{{"x":%v,"y":%v,"id":1}}]}}`, x, y)); error != .NONE { return error }
+        DriverWait(driver, KEY_HOLD_MS)
+        _, error := DriverCall(driver, "Input.dispatchTouchEvent", `{"type":"touchEnd","touchPoints":[]}`)
+        return error
+    }
+    _, error := DriverCall(driver, "input.performActions", fmt.tprintf(
+        `{{"context":%s,"actions":[{{"type":"pointer","id":"finger","parameters":{{"pointerType":"touch"}},"actions":[{{"type":"pointerMove","x":%d,"y":%d}},{{"type":"pointerDown","button":0}},{{"type":"pause","duration":%d}},{{"type":"pointerUp","button":0}}]}}]}}`,
+        quote(driverContext(driver)), int(x), int(y), KEY_HOLD_MS))
+    return error
+}
+
+@(private = "file")
+dragPointer :: proc(driver: ^Driver, from_x, from_y, to_x, to_y: f64, touch: bool) -> Error {
+    if driver.protocol == .CDP {
+        if touch {
+            if _, error := DriverCall(driver, "Input.dispatchTouchEvent", fmt.tprintf(`{{"type":"touchStart","touchPoints":[{{"x":%v,"y":%v,"id":1}}]}}`, from_x, from_y)); error != .NONE { return error }
+        } else {
+            if _, error := DriverCall(driver, "Input.dispatchMouseEvent", fmt.tprintf(`{{"type":"mouseMoved","x":%v,"y":%v,"button":"none","buttons":0}}`, from_x, from_y)); error != .NONE { return error }
+            if _, error := DriverCall(driver, "Input.dispatchMouseEvent", fmt.tprintf(`{{"type":"mousePressed","x":%v,"y":%v,"button":"left","buttons":1,"clickCount":1}}`, from_x, from_y)); error != .NONE { return error }
+        }
         for step in 1 ..= DRAG_STEPS {
             fraction: f64 = f64(step) / DRAG_STEPS
             x, y: f64 = from_x + (to_x - from_x) * fraction, from_y + (to_y - from_y) * fraction
-            if _, error := DriverCall(driver, "Input.dispatchMouseEvent", fmt.tprintf(`{{"type":"mouseMoved","x":%v,"y":%v,"button":"left","buttons":1}}`, x, y)); error != .NONE { return error }
+            if touch {
+                if _, error := DriverCall(driver, "Input.dispatchTouchEvent", fmt.tprintf(`{{"type":"touchMove","touchPoints":[{{"x":%v,"y":%v,"id":1}}]}}`, x, y)); error != .NONE { return error }
+            } else {
+                if _, error := DriverCall(driver, "Input.dispatchMouseEvent", fmt.tprintf(`{{"type":"mouseMoved","x":%v,"y":%v,"button":"left","buttons":1}}`, x, y)); error != .NONE { return error }
+            }
             DriverWait(driver, DRAG_STEP_MS)
+        }
+        if touch {
+            _, error := DriverCall(driver, "Input.dispatchTouchEvent", `{"type":"touchEnd","touchPoints":[]}`)
+            return error
         }
         _, error := DriverCall(driver, "Input.dispatchMouseEvent", fmt.tprintf(`{{"type":"mouseReleased","x":%v,"y":%v,"button":"left","buttons":0,"clickCount":1}}`, to_x, to_y))
         return error
@@ -158,7 +195,8 @@ DriverDrag :: proc(driver: ^Driver, from_x, from_y, to_x, to_y: f64) -> Error {
     }
     fmt.sbprintf(&actions, `,{{"type":"pointerUp","button":0}}`)
     _, error := DriverCall(driver, "input.performActions", fmt.tprintf(
-        `{{"context":%s,"actions":[{{"type":"pointer","id":"mouse","parameters":{{"pointerType":"mouse"}},"actions":[%s]}}]}}`, quote(driverContext(driver)), strings.to_string(actions)))
+        `{{"context":%s,"actions":[{{"type":"pointer","id":"%s","parameters":{{"pointerType":"%s"}},"actions":[%s]}}]}}`,
+        quote(driverContext(driver)), "finger" if touch else "mouse", "touch" if touch else "mouse", strings.to_string(actions)))
     return error
 }
 
