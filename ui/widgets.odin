@@ -659,6 +659,26 @@ UiDropdown :: proc(ctx: ^Context, name: string, options: []string, selected: ^in
         draw = {kind = .PANEL, name = "dropdown", font_size = metrics.font_size},
     })
     over_popup: bool = ctx.hover == popup_id
+    // Type-ahead: a typed letter moves the focus to the next option that starts with it (after the focused one, wrapping), so pressing it again cycles through them.
+    // Only while the focus is on an option: the box keeps its keys.
+    if ctx.input.text_count > 0 {
+        typed: u8 = ctx.input.text[0]
+        if typed >= 'A' && typed <= 'Z' { typed += 'a' - 'A' }
+        at: int = -1
+        for i in 0 ..< count {
+            if ctx.focus == IdFromIndex(u32(i), popup_id) { at = i; break }
+        }
+        for step in 1 ..= count {
+            if at < 0 { break }
+            candidate: int = (at + step) % count
+            first: u8 = options[candidate][0] if len(options[candidate]) > 0 else 0
+            if first >= 'A' && first <= 'Z' { first += 'a' - 'A' }
+            if first == typed {
+                ctx.focus = IdFromIndex(u32(candidate), popup_id)
+                break
+            }
+        }
+    }
     if columns > 1 {
         // The keyboard walks the columns: the spatial navigation does the moves that stay in view, this finishes the ones it cannot (down at the bottom of a column goes to
         // the top of the next, up at the top to the bottom of the previous, left and right when the next column is scrolled out of view) and scrolls the focused option in.

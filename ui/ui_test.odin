@@ -7643,6 +7643,35 @@ test_the_keyboard_walks_across_the_columns_of_a_dropdown :: proc(t: ^testing.T) 
 }
 
 @(test)
+test_a_typed_letter_jumps_to_the_next_option_that_starts_with_it :: proc(t: ^testing.T) {
+    c: ^PopupCase = new(PopupCase)
+    defer free(c)
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    options: [6]string = {"Apple", "Avocado", "banana", "Cherry", "Cranberry", "Date"}
+    c^ = {harness = harness, options = options[:], top = 20}
+    screen: Vec2 = {400, 300}
+    popupKey(c, screen, {})
+    popupKey(c, screen, {.DOWN})
+    popupKey(c, screen, {.ACCEPT})
+    popupKey(c, screen, {})
+    type :: proc(c: ^PopupCase, letter: string, screen: Vec2, index: int, message: string, t: ^testing.T) {
+        input: Input = pointerAt({-100, -100})
+        input.text_count = u8(copy(input.text[:], letter))
+        popupFrame(c, input, screen)
+        popupFrame(c, pointerAt({-100, -100}), screen)
+        testing.expectf(t, UiFocused(&c.harness.ctx) == IdFromIndex(u32(index), IdFromString("popup", UiIdPath("Box"))), "%s (wanted option %d)", message, index)
+    }
+    type(c, "c", screen, 3, "c goes to Cherry", t)
+    type(c, "C", screen, 4, "again (any case) goes to the next one, Cranberry", t)
+    type(c, "c", screen, 3, "and wraps around", t)
+    type(c, "b", screen, 2, "a lower case option matches too", t)
+    type(c, "z", screen, 2, "no option starts with z: the focus stays", t)
+    type(c, "d", screen, 5, "d goes to Date", t)
+}
+
+@(test)
 test_the_focused_option_of_a_scrolling_dropdown_is_scrolled_into_view :: proc(t: ^testing.T) {
     c: ^PopupCase = new(PopupCase)
     defer free(c)
