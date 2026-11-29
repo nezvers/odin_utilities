@@ -529,6 +529,8 @@ button). The first example tab, Rebind, is a controls page of a game with two in
 that gives the face buttons pictures. The kit has gamepad input now: `kit.PadButton`, `Input.pad_down` / `pad_pressed` (the first pad, raylib and Karl2D), `kit.PadTap` in scripts.
 
 ## Known limits
+
+- Popups stay on the screen (`Floating.keep_inside`: they flip to the side with room, else are pushed in). `UiDropdown` splits a long list into columns and scrolls them sideways when they are wider than the screen; `UiCombo` shows fewer rows; `UiMenu` content is only moved, never split.
 a text field edits one line of UTF-8 and scrolls it sideways (a text area has several lines, wrapped by words); a field fades the edges where its text is cut (the default style; no ellipsis), and a drag past an edge walks the cursor along the text;
 an element that is declared after the floating element that names it as parent is not found (declare the parent first).
 

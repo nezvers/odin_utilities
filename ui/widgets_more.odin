@@ -540,7 +540,7 @@ UiMenu :: proc(ctx: ^Context, name: string, enabled: bool = true) -> bool {
             layout = {size = {Fit(metrics.control_width), Fit()}, padding = PaddingAll(3), gap = 1, direction = .TOP_TO_BOTTOM},
             floating = {
                 attach_to = .ELEMENT_WITH_ID, parent = id, parent_point = .LEFT_BOTTOM if top else .RIGHT_TOP, element_point = .LEFT_TOP,
-                z_index = i16(300 + ctx.menu_depth), capture = true,
+                z_index = i16(300 + ctx.menu_depth), capture = true, keep_inside = true,
             },
             hit = {.INTERACTIVE, .BLOCKER},
             draw = {kind = .PANEL, name = "menu", font_size = metrics.font_size},
