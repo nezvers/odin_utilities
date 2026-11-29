@@ -172,4 +172,26 @@ script: []kit.Step = {
 	kit.Check(proc(ctx: ^kit.Context) -> bool {
 		return OptionsLoopbackOpened() == "https://www.youtube.com/watch?v=bbbbbbbbbbb"
 	}, "Open asks the host to open the short"),
+
+	// the same with the keyboard. The click on Open dropped the focus, so Tab starts at the first widget, the redirect toggle (it is on from above)
+	kit.Tap(.TAB),
+	kit.Tap(.SPACE),
+	kit.Wait(2),
+	kit.Check(proc(ctx: ^kit.Context) -> bool {
+		return !page.settings.redirect && !loopback_store.settings.redirect
+	}, "Tab and Space switch the redirect option off, in the page and in the background"),
+	// widgets 2 and 3 are the other toggles, 4 and 5 the Open and Remove buttons of the first row
+	kit.Tap(.TAB), kit.Tap(.TAB), kit.Tap(.TAB), kit.Tap(.TAB),
+	kit.Tap(.SPACE),
+	kit.Wait(2),
+	kit.Check(proc(ctx: ^kit.Context) -> bool {
+		return page.count == 1 && loopback_store.count == 1
+	}, "four more Tabs and Space press Remove of the first row"),
+	// the row below moved up under the same rectangle: the focus is still on its Remove button, Shift+Tab goes to its Open button
+	kit.KeyDownStep(.LEFT_SHIFT), kit.Tap(.TAB), kit.KeyUpStep(.LEFT_SHIFT),
+	kit.Tap(.ENTER),
+	kit.Wait(2),
+	kit.Check(proc(ctx: ^kit.Context) -> bool {
+		return OptionsLoopbackOpened() == fmt.tprintf("https://www.youtube.com/watch?v=%s", string(page.ids[0][:])) && OptionsLoopbackOpened() != "https://www.youtube.com/watch?v=bbbbbbbbbbb"
+	}, "Shift+Tab and Enter press Open of the row that moved up"),
 }
