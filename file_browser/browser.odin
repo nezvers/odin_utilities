@@ -78,6 +78,7 @@ FileBrowser :: struct {
     save_directory: [PATH_MAX]u8,
     save_directory_length: int,
 
+    drives: Drives,                     // the roots of the dropdown, asked from the io when the browser starts
     listing: Listing,
     list: ui.VirtualList,
     confirm: bool,                      // the replace question is open
@@ -97,6 +98,20 @@ FileBrowserInit :: proc(browser: ^FileBrowser, io: Io, entries: []Entry, names: 
     browser^ = {io = io, replace_ask = true}
     browser.list = {selected = ui.VIRTUAL_NONE}
     ListingInit(&browser.listing, entries, names)
+    if io.drives != nil { io.drives(io.user, &browser.drives) }
+}
+
+// The drives again (a disk was plugged in)
+FileBrowserRefreshDrives :: proc(browser: ^FileBrowser) {
+    browser.drives = {}
+    if browser.io.drives != nil { browser.io.drives(browser.io.user, &browser.drives) }
+}
+
+// The dropdown's move: show the root of drive `index`
+FileBrowserSetDrive :: proc(browser: ^FileBrowser, index: int) -> bool {
+    root: string = DrivesName(&browser.drives, index)
+    if len(root) == 0 { return false }
+    return FileBrowserGoTo(browser, root)
 }
 
 // ------------------------------------------------------------------------------------------------------------------------

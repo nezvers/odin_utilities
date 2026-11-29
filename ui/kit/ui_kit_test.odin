@@ -22,15 +22,16 @@ actionsOf :: proc(keys: kit.KeySet, mouse: kit.MouseButtons = {}) -> ui.Actions 
 
 @(test)
 test_a_focused_widget_of_the_ui_is_shared_as_the_focus_of_the_kit :: proc(t: ^testing.T) {
-    ui_ctx: ui.Context
+    ui_ctx: ^ui.Context = new(ui.Context)             // too big for the stack
+    defer free(ui_ctx)
     kit_ctx: kit.Context
-    FocusShare(&ui_ctx, &kit_ctx)
+    FocusShare(ui_ctx, &kit_ctx)
     testing.expect(t, !kit_ctx.ui_focus_external, "nothing is focused")
-    ui.UiFocus(&ui_ctx, 7)
-    FocusShare(&ui_ctx, &kit_ctx)
+    ui.UiFocus(ui_ctx, 7)
+    FocusShare(ui_ctx, &kit_ctx)
     testing.expect(t, kit_ctx.ui_focus_external, "a focused widget of the ui")
-    ui.UiFocus(&ui_ctx, 0)
-    FocusShare(&ui_ctx, &kit_ctx)
+    ui.UiFocus(ui_ctx, 0)
+    FocusShare(ui_ctx, &kit_ctx)
     testing.expect(t, !kit_ctx.ui_focus_external, "and it is let go again")
 }
 

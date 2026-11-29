@@ -42,6 +42,42 @@ PickStatus :: enum {
     FAILED,
 }
 
+// The roots of the file system for the drive dropdown ("C:\", "D:\" or "/"): fixed storage, filled by the backend with DrivesAdd (what does not fit is dropped).
+DRIVES_MAX :: 26
+DRIVE_NAME_MAX :: 8
+
+Drives :: struct {
+    names: [DRIVES_MAX][DRIVE_NAME_MAX]u8,
+    lengths: [DRIVES_MAX]u8,
+    count: int,
+}
+
+DrivesAdd :: proc(drives: ^Drives, name: string) -> bool {
+    if drives.count >= DRIVES_MAX || len(name) == 0 || len(name) > DRIVE_NAME_MAX { return false }
+    copy(drives.names[drives.count][:], name)
+    drives.lengths[drives.count] = u8(len(name))
+    drives.count += 1
+    return true
+}
+
+DrivesName :: proc(drives: ^Drives, index: int) -> string {
+    if index < 0 || index >= drives.count { return "" }
+    return string(drives.names[index][:drives.lengths[index]])
+}
+
+// The index of the drive that holds `path` (same letter, either case, either separator), -1 when none does
+DrivesOf :: proc(drives: ^Drives, path: string) -> int {
+    for i in 0 ..< drives.count {
+        name: string = DrivesName(drives, i)
+        if len(name) == 1 {
+            if len(path) > 0 && PathIsSeparator(path[0]) { return i }
+            continue
+        }
+        if len(path) >= 2 && path[1] == ':' && (path[0] | 0x20) == (name[0] | 0x20) { return i }
+    }
+    return -1
+}
+
 Io :: struct {
     user: rawptr,
 
@@ -53,6 +89,8 @@ Io :: struct {
     write: proc(user: rawptr, path: string, data: []u8) -> Error,
     // does something exist at that path, and is it a directory
     stat: proc(user: rawptr, path: string) -> (exists: bool, directory: bool),
+    // optional: the roots to choose from (a drop down between the Up button and the path). Without it the dropdown is not drawn
+    drives: proc(user: rawptr, out: ^Drives),
     // the directory to browse first when nothing is remembered (home or the working directory), written into `buffer`
     start: proc(user: rawptr, buffer: []u8) -> string,
 
