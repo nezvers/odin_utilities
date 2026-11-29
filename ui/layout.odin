@@ -836,7 +836,7 @@ LayoutCalculate :: proc(ctx: ^Context) {
                 parent.y + parent.w * parent_factor.y - element.size.y * element_factor.y + floating.offset.y,
             }
             if floating.keep_inside && !transform.active {
-                position = popupInside(position, element.size, parent, parent_factor, element_factor, floating.offset, ctx.screen)
+                position = popupInside(position, element.size, parent, parent_factor, element_factor, floating.offset, ctx.screen, floating.attach_to != .ROOT)
             }
         }
         clipped: bool = false
@@ -1157,18 +1157,18 @@ textCommands :: proc(ctx: ^Context, element: ^Element, rect: Rect, clip_rect: Re
 }
 
 // Where a popup goes so that it is inside of the screen: the side it was asked for first; the opposite side of the parent (mirrored points and offset) when the first
-// one overflows and the other does not; at last pushed inside. Per axis, so a menu may open to the left and still go down.
+// one overflows and the other does not (not for a popup attached to the root: its "parent" is the screen, the program flips it itself); at last pushed inside. Per axis, so a menu may open to the left and still go down.
 @(private)
-popupInside :: proc(position: Vec2, size: Vec2, parent: Rect, parent_factor: Vec2, element_factor: Vec2, offset: Vec2, screen: Vec2) -> Vec2 {
+popupInside :: proc(position: Vec2, size: Vec2, parent: Rect, parent_factor: Vec2, element_factor: Vec2, offset: Vec2, screen: Vec2, may_flip: bool = true) -> Vec2 {
     result: Vec2 = position
     mirrored: Vec2 = {
         parent.x + parent.z * (1 - parent_factor.x) - size.x * (1 - element_factor.x) - offset.x,
         parent.y + parent.w * (1 - parent_factor.y) - size.y * (1 - element_factor.y) - offset.y,
     }
-    if result.x < 0 || result.x + size.x > screen.x {
+    if may_flip && (result.x < 0 || result.x + size.x > screen.x) {
         if mirrored.x >= 0 && mirrored.x + size.x <= screen.x { result.x = mirrored.x }
     }
-    if result.y < 0 || result.y + size.y > screen.y {
+    if may_flip && (result.y < 0 || result.y + size.y > screen.y) {
         if mirrored.y >= 0 && mirrored.y + size.y <= screen.y { result.y = mirrored.y }
     }
     result.x = max(min(result.x, screen.x - size.x), 0)

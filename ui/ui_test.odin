@@ -6662,10 +6662,10 @@ PickerState :: struct {
 }
 
 @(private = "file")
-pickerFrame :: proc(harness: ^Harness, input: Input, s: ^PickerState, anchor: Rect = {}) {
+pickerFrame :: proc(harness: ^Harness, input: Input, s: ^PickerState, anchor: Rect = {}, width: f32 = 0) {
     items: []PickerItem = {{"Cutoff", "Filter"}, {"Resonance", "Filter"}, {"Gain", "Output"}, {"Pan", "Output"}}
     frame(harness, input)
-    chosen: int = UiPicker(&harness.ctx, "Parameters", &s.open, items, s.query[:], &s.length, s.matches[:], anchor)
+    chosen: int = UiPicker(&harness.ctx, "Parameters", &s.open, items, s.query[:], &s.length, s.matches[:], anchor, width)
     if chosen >= 0 { s.chosen = chosen }
     UiEnd(&harness.ctx)
     UiRender(&harness.ctx)
@@ -7651,4 +7651,29 @@ test_the_focused_option_of_a_scrolling_dropdown_is_scrolled_into_view :: proc(t:
     }
     testing.expect_value(t, UiFocused(&harness.ctx), IdFromIndex(0, popup))
     testing.expect_value(t, stateFind(&harness.ctx, popup).scroll.x, f32(0))
+}
+
+@(test)
+test_a_root_popup_is_only_pushed_inside_never_mirrored :: proc(t: ^testing.T) {
+    screen: Vec2 = {400, 300}
+    // attached to the root the "parent" is the screen: mirroring would put it at the bottom right, so it is only moved in
+    position: Vec2 = popupInside({350, 280}, {100, 50}, {0, 0, 400, 300}, {0, 0}, {0, 0}, {350, 280}, screen, false)
+    testing.expect(t, near(position.x, 300) && near(position.y, 250), "pushed in from the corner")
+    position = popupInside({10, 20}, {100, 50}, {0, 0, 400, 300}, {0, 0}, {0, 0}, {10, 20}, screen, false)
+    testing.expect(t, near(position.x, 10) && near(position.y, 20), "a popup that fits stays")
+}
+
+@(test)
+test_an_anchored_picker_at_the_corner_stays_inside_of_the_screen :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    s: PickerState = {chosen = -1}
+    anchor: Rect = {320, 270, 80, 28}                  // at the bottom right corner of the 400 x 300 screen
+    pickerFrame(harness, pointerAt({-100, -100}), &s, anchor, 200)
+    s.open = true
+    for _ in 0 ..< 3 { pickerFrame(harness, pointerAt({-100, -100}), &s, anchor, 200) }
+    panel, found := UiElementRect(&harness.ctx, UiIdPath("Parameters"))
+    testing.expect(t, found && panel.z > 0, "the panel is open")
+    testing.expect(t, insideScreen(panel, {400, 300}), "inside of the screen")
 }
