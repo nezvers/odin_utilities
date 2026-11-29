@@ -33,7 +33,7 @@
 - ✅ Icons (the Lucide set as a font, built in Odin from the SVG sprite; SVG path data, stroke to outline, TrueType writer) `odin test icons`, `odin run icons/tool/build`
 - ✅ [Input][input] `odin run input/demo_raylib`
 - ✅ Localization `odin run localization/demo_raylib -out:localization/demo.exe`
-- ✅ MicMeter `odin run mic_meter/demo_raylib`
+- ✅ MicMeter `odin run mic_meter/demo_karl2d`
 - ✅ Microui (raylib, karl2d) `odin run microui/demo_raylib`
 - ✅ Particles `odin run particles/demo_raylib -out:particles/demo.exe`
 - ✅ [Save file][save_file] `odin run save_file/demo_raylib`
