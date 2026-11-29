@@ -620,6 +620,8 @@ UiDropdown :: proc(ctx: ^Context, name: string, options: []string, selected: ^in
     flags: Flags = {.DISABLED} if disabled else {}
     if state.open { flags += {.OPEN} }
     hit: HitKinds = {} if disabled else {.INTERACTIVE}
+    // an open list can sit over its own box (a tall one is pushed up on the screen): the keyboard walks the options, not back to the box under them
+    if state.open && !disabled { hit += {.NO_FOCUS} }
     ElementOpen(ctx, {
         id = id,
         layout = {size = widgetSize(size, widest + metrics.padding.x * 2 + metrics.control_height, metrics.control_height)},
@@ -657,6 +659,37 @@ UiDropdown :: proc(ctx: ^Context, name: string, options: []string, selected: ^in
         draw = {kind = .PANEL, name = "dropdown", font_size = metrics.font_size},
     })
     over_popup: bool = ctx.hover == popup_id
+    if columns > 1 {
+        // The keyboard walks the columns: the spatial navigation does the moves that stay in view, this finishes the ones it cannot (down at the bottom of a column goes to
+        // the top of the next, up at the top to the bottom of the previous, left and right when the next column is scrolled out of view) and scrolls the focused option in.
+        // `cursor` is the focused option of the last frame plus one.
+        focused: int = -1
+        for i in 0 ..< count {
+            if ctx.focus == IdFromIndex(u32(i), popup_id) {
+                focused = i
+                break
+            }
+        }
+        previous: int = popup_state.cursor - 1
+        if focused >= 0 && focused == previous {
+            target: int = focused
+            if UiActionPressed(ctx, .DOWN) && focused % rows == rows - 1 && focused + 1 < count { target = focused + 1 }
+            if UiActionPressed(ctx, .UP) && focused % rows == 0 && focused > 0 { target = focused - 1 }
+            if UiActionPressed(ctx, .RIGHT) && focused / rows < columns - 1 { target = min(focused + rows, count - 1) }
+            if UiActionPressed(ctx, .LEFT) && focused >= rows { target = focused - rows }
+            if target != focused {
+                focused = target
+                ctx.focus = IdFromIndex(u32(focused), popup_id)
+            }
+        }
+        if scrolls && focused >= 0 && focused != previous {
+            left: f32 = f32(focused / rows) * column_width
+            visible: f32 = ctx.screen.x - 4
+            if left < popup_state.scroll.x { popup_state.scroll.x = left }
+            if left + column_width > popup_state.scroll.x + visible { popup_state.scroll.x = left + column_width - visible }
+        }
+        popup_state.cursor = focused + 1
+    }
     if scrolls {
         visible: f32 = ctx.screen.x - 4
         popup_state.scroll.x = clamp(popup_state.scroll.x, 0, content_width - visible)
