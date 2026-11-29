@@ -671,6 +671,20 @@ UiDropdown :: proc(ctx: ^Context, name: string, options: []string, selected: ^in
             }
         }
         previous: int = popup_state.cursor - 1
+        // a page is a column: the top of the next one, the top of the previous one (the last option, the first one at the ends). Set from the option of the last frame:
+        // the spatial navigation may have moved the focus within the column already.
+        if previous >= 0 && (UiActionPressed(ctx, .PAGE_DOWN) || UiActionPressed(ctx, .PAGE_UP)) {
+            column: int = previous / rows
+            target: int
+            if UiActionPressed(ctx, .PAGE_DOWN) {
+                target = min((column + 1) * rows, count - 1)
+            } else {
+                target = max((column - 1) * rows, 0)
+            }
+            focused = target
+            previous = -2                   // taken: the keys below are for the options the navigation did not move
+            ctx.focus = IdFromIndex(u32(focused), popup_id)
+        }
         if focused >= 0 && focused == previous {
             target: int = focused
             if UiActionPressed(ctx, .DOWN) && focused % rows == rows - 1 && focused + 1 < count { target = focused + 1 }
