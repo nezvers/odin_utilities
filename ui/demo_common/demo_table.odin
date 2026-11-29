@@ -169,6 +169,7 @@ script: []kit.Step = {
         state.table.type_column = 0
         return state.table.sort_column == 0
     }, "the table is sorted by Name: type-ahead reads it now"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.app.ctx.type_idle = 10; return true }, "a pause: a new prefix"),
     kit.Type("f"),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return state.table.list.selected == 12 }, "typing f went to the next row: the sorted column is read"),
@@ -178,6 +179,7 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return state.table.sort_column == 2 && !state.table.sort_descending }, "a click on Kind sorted by it"),
     kit.Click({60, 38 + 6}),                    // the click on the header took the focus: a row gives it back to the table
     kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { state.app.ctx.type_idle = 10; return true }, "a pause: a new prefix"),
     kit.Type("b"),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool {

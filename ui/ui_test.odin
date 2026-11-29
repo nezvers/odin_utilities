@@ -7659,6 +7659,7 @@ test_a_typed_letter_jumps_to_the_next_option_that_starts_with_it :: proc(t: ^tes
     type :: proc(c: ^PopupCase, letter: string, screen: Vec2, index: int, message: string, t: ^testing.T) {
         input: Input = pointerAt({-100, -100})
         input.text_count = u8(copy(input.text[:], letter))
+        c.harness.ctx.type_idle = 10                    // a pause: a new prefix
         popupFrame(c, input, screen)
         popupFrame(c, pointerAt({-100, -100}), screen)
         testing.expectf(t, UiFocused(&c.harness.ctx) == IdFromIndex(u32(index), IdFromString("popup", UiIdPath("Box"))), "%s (wanted option %d)", message, index)
@@ -7691,6 +7692,7 @@ test_a_typed_letter_selects_the_next_row_of_a_table_that_starts_with_it :: proc(
     type :: proc(harness: ^Harness, table: ^Table, letter: string) {
         input: Input = pointerAt({-10, -10})
         input.text_count = u8(copy(input.text[:], letter))
+        harness.ctx.type_idle = 10                      // a pause: a new prefix
         tableFrame(harness, table, input)
     }
     type(harness, &table, "c")
@@ -7736,6 +7738,7 @@ test_a_typed_letter_focuses_the_next_list_box_item_that_starts_with_it :: proc(t
     type :: proc(harness: ^Harness, letter: string, items: []string, names: []string, index: int, t: ^testing.T) {
         input: Input = pointerAt({-100, -100})
         input.text_count = u8(copy(input.text[:], letter))
+        harness.ctx.type_idle = 10                      // a pause: a new prefix
         boxFrame(harness, input, items)
         boxFrame(harness, pointerAt({-100, -100}), items)
         testing.expectf(t, UiFocused(&harness.ctx) == UiIdPath("L", names[index]), "typing %s: wanted item %d", letter, index)
@@ -7745,6 +7748,73 @@ test_a_typed_letter_focuses_the_next_list_box_item_that_starts_with_it :: proc(t
     type(harness, "c", items[:], names[:], 3, t)
     type(harness, "b", items[:], names[:], 2, t)
     type(harness, "a", items[:], names[:], 0, t)
+}
+
+@(test)
+test_typed_letters_make_a_prefix_that_times_out :: proc(t: ^testing.T) {
+    c: ^PopupCase = new(PopupCase)
+    defer free(c)
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    options: [7]string = {"Apple", "Avocado", "Banana", "Cherry", "Cranberry", "Crab", "Date"}
+    c^ = {harness = harness, options = options[:], top = 20}
+    screen: Vec2 = {400, 300}
+    popupKey(c, screen, {})
+    popupKey(c, screen, {.DOWN})
+    popupKey(c, screen, {.ACCEPT})
+    popupKey(c, screen, {})
+    type :: proc(c: ^PopupCase, letter: string, screen: Vec2, index: int, message: string, t: ^testing.T, pause: bool = false) {
+        input: Input = pointerAt({-100, -100})
+        input.text_count = u8(copy(input.text[:], letter))
+        if pause { c.harness.ctx.type_idle = 10 }
+        popupFrame(c, input, screen)
+        popupFrame(c, pointerAt({-100, -100}), screen)
+        testing.expectf(t, UiFocused(&c.harness.ctx) == IdFromIndex(u32(index), IdFromString("popup", UiIdPath("Box"))), "%s (wanted option %d)", message, index)
+    }
+    type(c, "c", screen, 3, "c: Cherry", t, true)
+    type(c, "r", screen, 4, "cr: the next one that starts with it, Cranberry", t)
+    type(c, "a", screen, 4, "cra: Cranberry still matches, it stays", t)
+    type(c, "b", screen, 5, "crab: Crab", t)
+    type(c, "x", screen, 5, "crabx: nothing matches, the focus stays", t)
+    type(c, "d", screen, 5, "crabxd: still nothing", t)
+    type(c, "d", screen, 6, "after a pause d starts a new prefix: Date", t, true)
+    // more than a second without a letter: the next one is a new prefix, here a letter that no option starts with
+    c.harness.ctx.type_idle = 1.5
+    type(c, "r", screen, 6, "r alone matches nothing: the old prefix is gone, the focus stays", t)
+    type(c, "a", screen, 6, "ra: no option starts with it", t)
+    type(c, "a", screen, 0, "after a pause a is a new prefix: Apple", t, true)
+}
+
+@(private = "file")
+rowLabel: [2]u8                                     // the text a label proc returns is used at once, so one buffer does
+
+@(test)
+test_typed_letters_make_a_prefix_in_a_virtual_list :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    table: Table
+    TableInit(&table, {{name = "Name", width = 100}, {name = "Size", width = 80}})
+    // row n is two letters: the first changes every 26 rows
+    table.list.labels = proc(row: int, column: int, data: rawptr) -> string {
+        rowLabel[0], rowLabel[1] = u8('a' + (row / 26) % 26), u8('a' + row % 26)
+        return string(rowLabel[:])
+    }
+    for _ in 0 ..< 3 { tableFrame(harness, &table, pointerAt({-10, -10})) }
+    tableClick(harness, &table, {20, 28 + 5})
+    type :: proc(harness: ^Harness, table: ^Table, letter: string, pause: bool) {
+        input: Input = pointerAt({-10, -10})
+        input.text_count = u8(copy(input.text[:], letter))
+        if pause { harness.ctx.type_idle = 10 }
+        tableFrame(harness, table, input)
+    }
+    type(harness, &table, "b", true)
+    testing.expect_value(t, table.list.selected, 26)                              // "ba"
+    type(harness, &table, "c", false)
+    testing.expect_value(t, table.list.selected, 28)                              // "bc"
+    type(harness, &table, "d", false)
+    testing.expect_value(t, table.list.selected, 28)                              // "bcd" matches no row (two letters): it stays
 }
 
 @(test)
@@ -7781,9 +7851,10 @@ test_a_typed_letter_jumps_to_the_next_menu_entry_that_starts_with_it :: proc(t: 
     key.actions = {.DOWN}
     menuFrame(harness, key, screen, &ids)
     menuFrame(harness, pointerAt({-100, -100}), screen, &ids)
-    type :: proc(harness: ^Harness, letter: string, screen: Vec2, ids: ^[5]Id, index: int, t: ^testing.T) {
+    type :: proc(harness: ^Harness, letter: string, screen: Vec2, ids: ^[5]Id, index: int, t: ^testing.T, pause: bool = true) {
         input: Input = pointerAt({-100, -100})
         input.text_count = u8(copy(input.text[:], letter))
+        if pause { harness.ctx.type_idle = 10 }         // a pause: a new prefix
         menuFrame(harness, input, screen, ids)
         menuFrame(harness, pointerAt({-100, -100}), screen, ids)
         testing.expectf(t, UiFocused(&harness.ctx) == ids[index], "typing %s: wanted entry %d", letter, index)
@@ -7794,6 +7865,13 @@ test_a_typed_letter_jumps_to_the_next_menu_entry_that_starts_with_it :: proc(t: 
     type(harness, "q", screen, &ids, 3, t)
     type(harness, "o", screen, &ids, 0, t)
     type(harness, "z", screen, &ids, 0, t)
+    // a prefix: letters typed one after the other; the focused entry stays while it matches
+    type(harness, "s", screen, &ids, 1, t)
+    type(harness, "a", screen, &ids, 1, t, false)
+    type(harness, "v", screen, &ids, 1, t, false)
+    type(harness, "e", screen, &ids, 1, t, false)
+    type(harness, " ", screen, &ids, 2, t, false)                  // "save " no longer matches Save: on to Save as
+    type(harness, "a", screen, &ids, 2, t, false)
 }
 
 @(test)

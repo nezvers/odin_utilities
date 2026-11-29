@@ -147,14 +147,13 @@ UiListBox :: proc(ctx: ^Context, name: string, items: []string, selected: ^int, 
     if UiScroll(ctx, name, {Fixed(metrics.control_width * 1.4), Fixed(height)}, {padding = PaddingAll(4), gap = 2}) {
         // type-ahead: a letter moves the focus to the next item that starts with it (after the focused one, wrapping), like in a dropdown
         typed: MenuTypeAhead
-        letter: u8 = lowerAscii(ctx.input.text[0]) if ctx.input.text_count > 0 else 0
         for item, i in items {
             label: string = UiFormat(ctx, "%s##%d", item, i)
-            if letter != 0 {
+            if ctx.type_fresh {
                 item_id: Id = UiId(ctx, label)
-                if len(item) > 0 && lowerAscii(item[0]) == letter {
+                if typeAheadMatch(ctx, item) {
                     if typed.first == 0 { typed.first = item_id }
-                    if typed.seen_focus && typed.target == 0 { typed.target = item_id }
+                    if typed.target == 0 && (typed.seen_focus || (ctx.focus == item_id && typeAheadStart(ctx) == 0)) { typed.target = item_id }
                 }
                 if ctx.focus == item_id { typed.seen_focus = true }
             }
@@ -605,17 +604,14 @@ lowerAscii :: proc(c: u8) -> u8 {
 @(private)
 menuTypeAheadEntry :: proc(ctx: ^Context, id: Id, shown: string, enabled: bool) {
     depth: int = ctx.menu_depth - 1
-    if depth < 0 || depth >= len(ctx.menu_type) || ctx.input.text_count == 0 || !enabled { return }
+    if depth < 0 || depth >= len(ctx.menu_type) || !ctx.type_fresh || !enabled { return }
     entry: ^MenuTypeAhead = &ctx.menu_type[depth]
-    typed: u8 = ctx.input.text[0]
-    first: u8 = shown[0] if len(shown) > 0 else 0
-    if typed >= 'A' && typed <= 'Z' { typed += 'a' - 'A' }
-    if first >= 'A' && first <= 'Z' { first += 'a' - 'A' }
-    if first == typed {
+    if typeAheadMatch(ctx, shown) {
         if entry.first == 0 { entry.first = id }
-        if entry.seen_focus && entry.target == 0 { entry.target = id }
+        // after the focused entry; a longer prefix may also stay on the focused one
+        if entry.target == 0 && (entry.seen_focus || (ctx.focus == id && typeAheadStart(ctx) == 0)) { entry.target = id }
     }
-    // the entry that has the focus is counted after its own test: it is not its own next match
+    // the entry that has the focus is counted after its own test: a cycling letter does not select it again
     if ctx.focus == id { entry.seen_focus = true }
 }
 

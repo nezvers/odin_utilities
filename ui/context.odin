@@ -81,6 +81,10 @@ Context :: struct {
     select: TextSelect,             // the selection of the text that is read (select.odin)
     combo_filter: [UI_COMBO_FILTER]u8,              // the text of the search field of the combo box that is open (widgets_combo.odin)
     combo_filter_length: int,
+    type_buffer: [TYPE_AHEAD_MAX]u8,    // the type-ahead prefix (typeahead.odin), lower case
+    type_length: int,
+    type_idle: f32,                 // seconds since the last letter
+    type_fresh: bool,               // a letter was typed in this frame
     combo_owner: Id,                                // the combo box that is open
     entry_id: Id,                                   // the value bar that is being typed into (0: none): one at a time, its text is in entry_buffer
     entry_buffer: [24]u8,
@@ -182,6 +186,7 @@ UiBegin :: proc(ctx: ^Context, input: Input, delta_time: f32, screen: Vec2, styl
     ctx.screen = screen
     ctx.style = style
     ctx.input = input
+    typeAheadUpdate(ctx)
     inspectorFilterInput(ctx)
     editFilterInput(ctx)
     ctx.element_count = 0
