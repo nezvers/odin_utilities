@@ -91,12 +91,15 @@ virtualOpen :: proc(ctx: ^Context, id: Id, list: ^VirtualList, count: int, row_h
         if .PAGE_UP in actions { target = max(list.selected, 0) - page }
         if .HOME in actions { target = 0 }
         if .END in actions { target = count - 1 }
-        if list.labels != nil && ctx.input.text_count > 0 {
-            letter: u8 = lowerAscii(ctx.input.text[0])
-            for step in 1 ..= count {
-                row: int = (max(list.selected, -1) + step) % count
+        if list.labels != nil && ctx.type_fresh {
+            // from the selected row (a longer prefix may stay on it), or from the first one when none is selected
+            from: int = list.selected
+            start: int = typeAheadStart(ctx)
+            if from == VIRTUAL_NONE { from, start = -1, 1 }
+            for step in start ..< start + count {
+                row: int = (from + step) % count
                 text: string = list.labels(row, list.labels_column, list.labels_data)
-                if len(text) > 0 && lowerAscii(text[0]) == letter {
+                if typeAheadMatch(ctx, text) {
                     target = row
                     break
                 }
