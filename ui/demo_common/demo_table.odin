@@ -52,7 +52,17 @@ init :: proc(ctx: ^kit.Context) {
     ui.TableInit(&state.table, {{name = "Name", width = 200}, {name = "Size", width = 120}, {name = "Kind", width = 140}, {name = "Path", width = 260}})
     state.table.reorderable = true
     for i in 0 ..< ROWS { state.order[i] = i }
-    state.table.list.labels = proc(row: int, data: rawptr) -> string { return KINDS[state.order[row] % len(KINDS)] }
+    // type-ahead reads the text of the column the table says (Kind below: the Name column starts with "file_" in every row)
+    state.table.type_column = 3
+    state.table.list.labels = proc(row: int, column: int, data: rawptr) -> string {
+        item: int = state.order[row]
+        switch column {
+        case 0: return fmt.tprintf("file_%06d.dat", item)
+        case 1: return fmt.tprintf("%d", sizeOf(item))
+        case 2: return KINDS[item % len(KINDS)]
+        }
+        return fmt.tprintf("/data/%s/file_%06d.dat", KINDS[item % len(KINDS)], item)
+    }
 }
 
 sortRows :: proc() {

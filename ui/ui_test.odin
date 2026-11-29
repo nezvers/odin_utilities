@@ -7679,10 +7679,12 @@ test_a_typed_letter_selects_the_next_row_of_a_table_that_starts_with_it :: proc(
     table: Table
     TableInit(&table, {{name = "Name", width = 100}, {name = "Size", width = 80}})
     // row n starts with the letter n mod 26: only the rows in view are ever declared, so the text of the others comes from the program
-    table.list.labels = proc(row: int, data: rawptr) -> string {
+    // the second column starts with the letter n mod 26 and the first with the letter that follows it
+    table.list.labels = proc(row: int, column: int, data: rawptr) -> string {
         letters: string = "abcdefghijklmnopqrstuvwxyz"
-        return letters[row % 26:][:1]
+        return letters[(row + column) % 26:][:1]
     }
+    table.type_column = 2                                                        // the second column: its number + 1
     for _ in 0 ..< 3 { tableFrame(harness, &table, pointerAt({-10, -10})) }
     tableClick(harness, &table, {20, 28 + 5})
     testing.expect_value(t, table.list.selected, 0)
@@ -7692,16 +7694,24 @@ test_a_typed_letter_selects_the_next_row_of_a_table_that_starts_with_it :: proc(
         tableFrame(harness, table, input)
     }
     type(harness, &table, "c")
-    testing.expect_value(t, table.list.selected, 2)
+    testing.expect_value(t, table.list.selected, 1)
     testing.expect(t, table.list.changed)
     type(harness, &table, "C")
-    testing.expect_value(t, table.list.selected, 28)                             // the next row that starts with it, far out of view: the table scrolled to it
+    testing.expect_value(t, table.list.selected, 27)                             // the next row that starts with it, far out of view: the table scrolled to it
     type(harness, &table, "a")
-    testing.expect_value(t, table.list.selected, 52)
+    testing.expect_value(t, table.list.selected, 51)
+    // the sorted column is read when `type_column` is 0, the first one shown when not sorted
+    table.type_column = 0
+    type(harness, &table, "b")
+    testing.expect_value(t, table.list.selected, 53)                             // the first column: row 53 starts with b
+    table.sort_column = 1
+    type(harness, &table, "b")
+    testing.expect_value(t, table.list.selected, 78)                             // the sorted second column: row 78 starts with b
+    table.sort_column = VIRTUAL_NONE
     // without labels the letter does nothing
     table.list.labels = nil
     type(harness, &table, "c")
-    testing.expect_value(t, table.list.selected, 52)
+    testing.expect_value(t, table.list.selected, 78)
 }
 
 @(test)
