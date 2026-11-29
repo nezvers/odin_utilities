@@ -159,7 +159,7 @@ UiComplete :: proc(ctx: ^Context, area_name: string, buffer: []u8, length: ^int,
     ElementOpen(ctx, {
         id = list,
         layout = {size = {Fit(metrics.control_width), Fit()}, direction = .TOP_TO_BOTTOM, padding = PaddingAll(2)},
-        floating = {attach_to = .ROOT, parent_point = .LEFT_TOP, element_point = .LEFT_BOTTOM if flip else .LEFT_TOP, offset = {state.rect.x + state.caret.x, above if flip else below}, z_index = 100, capture = true},
+        floating = {attach_to = .ROOT, parent_point = .LEFT_TOP, element_point = .LEFT_BOTTOM if flip else .LEFT_TOP, offset = {state.rect.x + state.caret.x, above if flip else below}, z_index = 100, capture = true, keep_inside_x = true},
         hit = {.BLOCKER},
         draw = {kind = .PANEL, name = "dropdown", font_size = metrics.font_size},
     })

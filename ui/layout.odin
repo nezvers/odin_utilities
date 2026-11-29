@@ -835,6 +835,9 @@ LayoutCalculate :: proc(ctx: ^Context) {
                 parent.x + parent.z * parent_factor.x - element.size.x * element_factor.x + floating.offset.x,
                 parent.y + parent.w * parent_factor.y - element.size.y * element_factor.y + floating.offset.y,
             }
+            if floating.keep_inside_x && !floating.keep_inside && !transform.active {
+                position.x = max(min(position.x, ctx.screen.x - element.size.x), 0)
+            }
             if floating.keep_inside && !transform.active {
                 position = popupInside(position, element.size, parent, parent_factor, element_factor, floating.offset, ctx.screen, floating.attach_to != .ROOT)
             }
