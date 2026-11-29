@@ -93,6 +93,7 @@ main :: proc() {
         for update in GOLDEN_UPDATES {
             if !runBrowserCheck(update.name, update.command, update.working_dir) { failures += 1 }
         }
+        if !runCaptures(update = true) { failures += 1 }
         if failures > 0 { os.exit(1) }
         fmt.println("golden pictures written: look at them (git status shows which changed), then commit them")
         return
@@ -632,6 +633,57 @@ GOLDEN_UPDATES := [?]BrowserCheck{
 // The stored pictures the updates above write
 GOLDEN_FILES :: [?]string{"file_browser/demo_web/golden/inverted.png", "sound_effects/demo_web/golden/dragged.png", "web_build/demo_karl2d/golden/page.png", "browser_extension/youtube_shorts/golden/options_start.png", "browser_extension/youtube_shorts/golden/options_changed.png"}
 
+// The libraries whose window captures (`kit.Capture` steps, stored in `<lib>/demo_common/captures/{raylib,karl2d}`) are part of the golden check; the window tests of
+// `demo_kit/tool/captures` open a window on the display of demo_kit/monitor.txt, as they always do
+CAPTURE_LIBRARIES :: [?]string{"ui", "file_browser"}
+
+// Run the capture tool for those libraries on raylib and Karl2D: false when a picture changed, is new or a program failed (the lines say which; the current frame is
+// saved as `<name>.actual.png`, git ignored, removed again here). `update` writes the current frames as the stored pictures instead.
+runCaptures :: proc(update: bool) -> bool {
+    command: [dynamic]string
+    append(&command, "odin", "run", "demo_kit/tool/captures", "--", "--karl2d")
+    if update { append(&command, "--update", "--allow-new") }
+    for library in CAPTURE_LIBRARIES { append(&command, library) }
+    start: time.Tick = time.tick_now()
+    state, stdout, stderr, err := os.process_exec({command = command[:]}, context.allocator)
+    if err != nil {
+        fmt.printfln("FAIL window captures: cannot start odin: %v", err)
+        return false
+    }
+    reports: int                // lines "<library> <backend> N compared, N new, N failed": all must be 0 new and 0 failed
+    clean: bool = true
+    for line in strings.split_lines(strings.concatenate({string(stdout), "\n", string(stderr)}, context.temp_allocator), context.temp_allocator) {
+        text: string = strings.trim_space(line)
+        if strings.contains(text, " compared, ") || strings.has_prefix(text, "capture ") || strings.contains(text, "ERROR") && !strings.contains(text, "COMDAT") {
+            fmt.printfln("     %s", text)
+            if strings.contains(text, " compared, ") {
+                reports += 1
+                if !strings.contains(text, ", 0 new, 0 failed") { clean = false }
+            }
+        }
+    }
+    for library in CAPTURE_LIBRARIES {
+        for backend in ([?]string{"raylib", "karl2d"}) {
+            folder: string = fmt.tprintf("%s/demo_common/captures/%s", library, backend)
+            handle, open_error := os.open(folder)
+            if open_error != nil { continue }
+            entries, _ := os.read_all_directory(handle, context.temp_allocator)
+            os.close(handle)
+            for entry in entries {
+                if strings.has_suffix(entry.name, ".actual.png") { os.remove(fmt.tprintf("%s/%s", folder, entry.name)) }
+            }
+        }
+    }
+    seconds: f64 = time.duration_seconds(time.tick_since(start))
+    // the raylib programs also print a linker warning and may exit 1 with every picture the same: the "compared" lines decide, one per library and backend
+    if clean && reports == len(CAPTURE_LIBRARIES) * 2 {
+        fmt.printfln("ok   window captures of %v (%.1f s)", CAPTURE_LIBRARIES, seconds)
+        return true
+    }
+    fmt.printfln("FAIL window captures of %v (%.1f s, exit code %d): look at the lines above, then --update-goldens", CAPTURE_LIBRARIES, seconds, state.exit_code)
+    return false
+}
+
 // Draw the pages again and say how much each stored picture would change; the stored files are put back. Exit code 0 when nothing differs by more than a pixel or two, 1 when a picture changed or an update failed
 checkGoldens :: proc() -> int {
     old: [len(GOLDEN_FILES)][]u8
@@ -644,6 +696,7 @@ checkGoldens :: proc() -> int {
         if !runBrowserCheck(update.name, update.command, update.working_dir) { failed = true }
     }
     changed: bool
+    if !runCaptures(update = false) { changed = true }
     for path, i in GOLDEN_FILES {
         fresh, error := os.read_entire_file(path, context.allocator)
         if error != nil { fmt.printfln("%-62s not written", path); failed = true; continue }
