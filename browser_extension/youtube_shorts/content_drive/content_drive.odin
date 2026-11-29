@@ -13,8 +13,12 @@ import web_serve "../../../web_serve"
 import "core:sync"
 import "core:thread"
 
-SHORT_ID :: "abcdefghijk"
+SHORT_ID :: "abcdefghijk"       // a short with no place for the buttons: the floating bar
+COLUMN_ID :: "abcdefghijl"      // a short with the action column of YouTube's player
 PAGE :: `<!doctype html><title>mock short</title><link rel="icon" href="data:,"><body style="font-family:sans-serif"><p>A mock short, there is no player on this page.</p></body>`
+
+COLUMN_PAGE :: `<!doctype html><title>mock short with a column</title><link rel="icon" href="data:,"><body><reel-action-bar-view-model style="display:block;width:80px;height:300px"></reel-action-bar-view-model></body>`
+WATCH_PAGE :: `<!doctype html><title>mock watch page</title><link rel="icon" href="data:,"><body><ytd-watch-metadata><div id="top-level-buttons-computed" style="height:40px;width:400px"></div></ytd-watch-metadata></body>`
 
 ServeJob :: struct {
 	server: ^web_serve.Server,
@@ -35,6 +39,9 @@ ContentCheck :: proc(folder: string, browser: browser_drive.Browser) -> int {
 		return 1
 	}
 	if os.write_entire_file(fmt.tprintf("%s/shorts/%s/index.html", site, SHORT_ID), PAGE) != nil { return 1 }
+	if os.make_directory_all(fmt.tprintf("%s/shorts/%s", site, COLUMN_ID)) != nil || os.make_directory_all(fmt.tprintf("%s/watch", site)) != nil { return 1 }
+	if os.write_entire_file(fmt.tprintf("%s/shorts/%s/index.html", site, COLUMN_ID), COLUMN_PAGE) != nil { return 1 }
+	if os.write_entire_file(fmt.tprintf("%s/watch/index.html", site), WATCH_PAGE) != nil { return 1 }
 
 	// the manifest of the copy matches the mock address
 	absolute, path_error := filepath.abs(folder, context.temp_allocator)
@@ -74,7 +81,7 @@ ContentCheck :: proc(folder: string, browser: browser_drive.Browser) -> int {
 		fmt.eprintln("content.js no longer has ask(\"url:\" + href): update content_drive")
 		return 1
 	}
-	rewritten, _ := strings.replace_all(string(script), needle, fmt.tprintf(`ask("url:" + href.replace(%q, "https://www.youtube.com/"))`, mock_prefix), context.temp_allocator)
+	rewritten, _ := strings.replace_all(string(script), needle, fmt.tprintf(`ask("url:" + href.replace(%q, "https://www.youtube.com/").replace("/watch/", "/watch?v=%s"))`, mock_prefix, SHORT_ID), context.temp_allocator)
 	// a redirect would load the real youtube.com: the copy only notes where it would go, in the page (a content script has a world of its own, only the DOM is shared)
 	redirect_call :: `location.replace(reply.slice("redirect:".length))`
 	if !strings.contains(rewritten, redirect_call) {
@@ -128,6 +135,15 @@ ContentCheck :: proc(folder: string, browser: browser_drive.Browser) -> int {
 
 	redirected, _ := browser_drive.DriverEvaluate(driver, "String(document.documentElement.dataset.redirectedTo)")
 	check(&failures, redirected == "undefined", "a short is not redirected while the setting is off", redirected)
+
+	// the places of YouTube's own markup: the action column of a short and the row under a video (the mock has the elements the content script looks for, nothing else of YouTube)
+	check(&failures, browser_drive.DriverNavigate(driver, fmt.tprintf("%sshorts/%s/", mock_prefix, COLUMN_ID)) == .NONE, "the mock short with a column loads", browser_drive.DriverLastError(driver))
+	in_column: bool = browser_drive.DriverWaitUntil(driver, "!!document.querySelector('reel-action-bar-view-model .odin-save-short')", 10000) == .NONE
+	floating, _ := browser_drive.DriverEvaluate(driver, "String(!!document.getElementById('odin-floating-bar'))")
+	check(&failures, in_column && floating == "false", "on a short with the action column the buttons go into it, not into the floating bar")
+	check(&failures, browser_drive.DriverNavigate(driver, fmt.tprintf("%swatch/", mock_prefix)) == .NONE, "the mock watch page loads", browser_drive.DriverLastError(driver))
+	in_row: bool = browser_drive.DriverWaitUntil(driver, "!!document.querySelector('#top-level-buttons-computed .odin-save-short') && !!document.querySelector('#top-level-buttons-computed .odin-download-short')", 10000) == .NONE
+	check(&failures, in_row, "on a watch page Save and Download go into the row under the video")
 
 	// the setting is changed from a page of the extension (the options page sends the same message), then the short is opened again: the background answers with the watch address
 	id: string = strings.clone(browser_drive.DriverExtensionId(driver, "Shorts Helper"), context.temp_allocator)
