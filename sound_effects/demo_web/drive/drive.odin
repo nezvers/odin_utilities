@@ -17,6 +17,7 @@ ServeJob :: struct {
 }
 
 WAIT_MS :: 5000
+KEY_GAP_MS :: 150                // the program reads the keys once per frame
 FRAME_SETTLE_MS :: 200           // a few frames: the release of a finger must be read before the next one goes down
 GOLDEN :: "sound_effects/demo_web/golden/dragged.png"
 GOLDEN_DIFFERENT_SHARE :: 0.01
@@ -123,6 +124,38 @@ DragSlider :: proc(directory: string, browser: browser_drive.Browser, update_gol
 		browser_drive.DriverTouchDrag(driver, START_X, y, LEFT_OF_BAR_X, y)
 		browser_drive.DriverWait(driver, FRAME_SETTLE_MS)
 	}
+	// the keyboard: a mouse press dropped the focus, so Tab goes to the first widget (the two buttons, then the sliders in the order they are drawn); Right and Left move the focused
+	// slider by a twentieth of its range, which stays inside of [minimum, maximum]. All three sliders are at 0 here. Space is left alone: on a button it would play the sound
+	key :: proc(driver: ^browser_drive.Driver, name: string, modifiers: bit_set[browser_drive.Modifier] = {}) {
+		browser_drive.DriverPress(driver, name, modifiers)
+		browser_drive.DriverWait(driver, KEY_GAP_MS)
+	}
+	near :: proc(now: [3]f64, expected: [3]f64) -> bool {
+		for value, i in now { if abs(value - expected[i]) > 0.0001 { return false } }
+		return true
+	}
+	for _ in 0 ..< 3 { key(driver, "Tab") }
+	key(driver, "ArrowRight")
+	key(driver, "ArrowRight")
+	check(&failures, near(settings(driver), {0.1, 0, 0}), "Tab, Tab, Tab and Right twice move the volume slider by 0.1", fmt.tprint(settings(driver)))
+	key(driver, "Tab")
+	key(driver, "ArrowRight")
+	check(&failures, near(settings(driver), {0.1, 0.05, 0}), "the next Tab and Right move the retrigger treshold slider by 0.05", fmt.tprint(settings(driver)))
+	key(driver, "Tab")
+	for _ in 0 ..< 3 { key(driver, "ArrowRight") }
+	check(&failures, near(settings(driver), {0.1, 0.05, 0.03}), "the next Tab and Right three times move the pitch increment slider by 0.03 (a twentieth of 0.2 each)", fmt.tprint(settings(driver)))
+	key(driver, "Tab", {.SHIFT})
+	key(driver, "ArrowLeft")
+	check(&failures, near(settings(driver), {0.1, 0, 0.03}), "Shift+Tab goes back to the retrigger slider and Left takes its 0.05 off", fmt.tprint(settings(driver)))
+	key(driver, "Tab", {.SHIFT})
+	key(driver, "ArrowLeft")
+	key(driver, "ArrowLeft")
+	key(driver, "ArrowLeft")
+	check(&failures, near(settings(driver), {0, 0, 0.03}), "Shift+Tab to the volume slider and Left three times stop at its minimum", fmt.tprint(settings(driver)))
+	// a slider that is dragged with the mouse after the keyboard is not stuck on the focus: the next drag below sets its value from the mouse again
+	browser_drive.DriverDrag(driver, START_X, VOLUME_Y + 2 * SLIDER_STEP, LEFT_OF_BAR_X, VOLUME_Y + 2 * SLIDER_STEP)
+	check(&failures, settings(driver)[2] == 0, "a mouse drag after the keyboard still moves a slider")
+
 	// somewhere between: more to the right is more, and the drag does not jump to an end (the volume slider)
 	browser_drive.DriverDrag(driver, START_X, VOLUME_Y, 150, VOLUME_Y)
 	low: f64 = settings(driver)[0]
