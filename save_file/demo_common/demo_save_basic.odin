@@ -74,4 +74,22 @@ script: []kit.Step = {
     kit.Click(kit.Vec2{60, 82}),                // the load button with the mouse, the rectangle is not moved by this click
     kit.Wait(1),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return test_rect.x == 500 }, "a click on a button does not move the rectangle"),
+    // the buttons with the keyboard. Moving the rectangle with the mouse drops the focus, so Tab starts at the first button, Save; the second is Load
+    kit.MoveTo({300, 300}), kit.MouseDownStep(), kit.Wait(1), kit.MoveTo({320, 220}), kit.Wait(1), kit.MouseUpStep(), kit.Wait(1),
+    kit.Tap(.TAB),
+    kit.Tap(.SPACE),                            // Save: the rectangle is at 320, 220
+    kit.MoveTo({300, 300}), kit.MouseDownStep(), kit.Wait(1), kit.MoveTo({150, 150}), kit.Wait(1), kit.MouseUpStep(), kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return test_rect.x == 150 && test_rect.y == 150 }, "the rectangle moved again after the key save"),
+    kit.Tap(.TAB), kit.Tap(.TAB),
+    kit.Tap(.ENTER),                            // Load
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return test_rect.x == 320 && test_rect.y == 220 }, "Tab, Tab and Enter press Load and bring back what Tab and Space saved"),
+    // the game keys work while a button has the focus (Load has it now): S saves the rectangle where it is, moving it away and L brings it back
+    kit.Tap(.S),
+    kit.MoveTo({330, 230}), kit.MouseDownStep(), kit.Wait(1), kit.MoveTo({160, 160}), kit.Wait(1), kit.MouseUpStep(), kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return test_rect.x == 160 }, "the rectangle is away"),
+    kit.Tap(.TAB), kit.Tap(.TAB),               // Load is focused again
+    kit.Tap(.L),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return test_rect.x == 320 && test_rect.y == 220 }, "the keys S and L save and load while a button has the focus"),
 }
