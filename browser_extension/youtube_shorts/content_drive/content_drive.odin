@@ -75,6 +75,13 @@ ContentCheck :: proc(folder: string, browser: browser_drive.Browser) -> int {
 		return 1
 	}
 	rewritten, _ := strings.replace_all(string(script), needle, fmt.tprintf(`ask("url:" + href.replace(%q, "https://www.youtube.com/"))`, mock_prefix), context.temp_allocator)
+	// a redirect would load the real youtube.com: the copy only notes where it would go, in the page (a content script has a world of its own, only the DOM is shared)
+	redirect_call :: `location.replace(reply.slice("redirect:".length))`
+	if !strings.contains(rewritten, redirect_call) {
+		fmt.eprintln("content.js no longer has the redirect call: update content_drive")
+		return 1
+	}
+	rewritten, _ = strings.replace_all(rewritten, redirect_call, `document.documentElement.dataset.redirectedTo = reply.slice("redirect:".length)`, context.temp_allocator)
 	if os.write_entire_file(script_path, rewritten) != nil { return 1 }
 
 	driver: ^browser_drive.Driver = new(browser_drive.Driver)
@@ -111,6 +118,22 @@ ContentCheck :: proc(folder: string, browser: browser_drive.Browser) -> int {
 		after, _ := browser_drive.DriverEvaluate(driver, "document.getElementById('odin-floating-bar').innerText")
 		check(&failures, saved, "Save is answered by the background: the label turns to Saved", after)
 	}
+	redirected, _ := browser_drive.DriverEvaluate(driver, "String(document.documentElement.dataset.redirectedTo)")
+	check(&failures, redirected == "undefined", "a short is not redirected while the setting is off", redirected)
+
+	// the setting is changed from a page of the extension (the options page sends the same message), then the short is opened again: the background answers with the watch address
+	id: string = strings.clone(browser_drive.DriverExtensionId(driver, "Shorts Helper"), context.temp_allocator)
+	check(&failures, len(id) > 0, "the extension has an id")
+	if len(id) > 0 {
+		check(&failures, browser_drive.DriverNavigate(driver, fmt.tprintf("chrome-extension://%s/options/options.html", id)) == .NONE, "the options page loads", browser_drive.DriverLastError(driver))
+		_, set_error := browser_drive.DriverEvaluate(driver, `chrome.runtime.sendMessage("set:redirect=1")`)
+		check(&failures, set_error == .NONE, "the background takes the setting", browser_drive.DriverLastError(driver))
+		browser_drive.DriverNavigate(driver, url)
+		went: bool = browser_drive.DriverWaitUntil(driver, "!!document.documentElement.dataset.redirectedTo", 10000) == .NONE
+		target, _ := browser_drive.DriverEvaluate(driver, "String(document.documentElement.dataset.redirectedTo)")
+		check(&failures, went && target == fmt.tprintf("https://www.youtube.com/watch?v=%s", SHORT_ID), "with the setting on the short is redirected to its watch address", target)
+	}
+
 	errors: string = browser_drive.DriverConsoleErrors(driver)
 	check(&failures, len(errors) == 0, "no console errors", errors)
 
