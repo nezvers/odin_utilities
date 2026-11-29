@@ -64,6 +64,7 @@ Driver :: struct {
     profile: [PATH_CAPACITY]u8,
     profile_length: int,
     extension_id: [64]u8,           // DriverExtensionId
+    extension_length: int,          // the id of the extension that driverLoadExtension loaded
     ws: WebSocket,
     next_id: int,
     context_id: [64]u8,                 // BiDi: the tab that is driven
@@ -100,7 +101,7 @@ DriverStart :: proc(driver: ^Driver, config: DriverConfig) -> Error {
     if driver.config.height == 0 { driver.config.height = 720 }
     if driver.config.timeout_ms == 0 { driver.config.timeout_ms = DEFAULT_TIMEOUT_MS }
     driver.protocol = BrowserProtocol(config.browser)
-    driver.log_length = 0
+    driver.log_length, driver.extension_length = 0, 0
     driver.next_id, driver.console_length, driver.pending_length, driver.file_dialogs, driver.last_error_length, driver.context_length = 0, 0, 0, 0, 0, 0
     executable: string = config.executable if len(config.executable) > 0 else BrowserFind(config.browser)
     if len(executable) == 0 { return .NO_BROWSER }
@@ -125,10 +126,8 @@ DriverStart :: proc(driver: ^Driver, config: DriverConfig) -> Error {
         // a profile of its own: a browser that is already open would take the request and exit
         append(&command, "--disable-gpu", fmt.tprintf("--remote-debugging-port=%d", driver.port), fmt.tprintf("--user-data-dir=%s", profile), "--no-first-run",
             "--no-default-browser-check", "--autoplay-policy=no-user-gesture-required", fmt.tprintf("--window-size=%d,%d", driver.config.width, driver.config.height))
-        if len(config.extension) > 0 {
-            // Chrome 137+ ignores --load-extension in the branded build unless this feature is off
-            append(&command, fmt.tprintf("--load-extension=%s", config.extension), "--disable-features=DisableLoadExtensionCommandLineSwitch")
-        }
+        // Chrome 137+ ignores --load-extension in the branded build; with this switch the browser endpoint takes Extensions.loadUnpacked instead (driverLoadExtension), also in Edge
+        if len(config.extension) > 0 { append(&command, "--enable-unsafe-extension-debugging") }
         if !config.visible { append(&command, "--headless=new") }
         if !config.sound { append(&command, "--mute-audio") }
     } else {
@@ -143,6 +142,12 @@ DriverStart :: proc(driver: ^Driver, config: DriverConfig) -> Error {
     driver.started = true
 
     WebSocketInit(&driver.ws, driver.incoming[:], driver.message[:], driver.outgoing[:])
+    if driver.protocol == .CDP && len(config.extension) > 0 {
+        if error := driverLoadExtension(driver, config.extension); error != .NONE {
+            DriverStop(driver)
+            return error
+        }
+    }
     if !driverConnect(driver) {
         DriverStop(driver)
         return .CONNECT_FAILED
@@ -151,6 +156,37 @@ DriverStart :: proc(driver: ^Driver, config: DriverConfig) -> Error {
         DriverStop(driver)
         return error
     }
+    return .NONE
+}
+
+// Loads the unpacked extension through the browser endpoint (`/json/version`), the only place that has the Extensions domain. The socket of the driver is used for it and closed again:
+// the page socket comes after. The browser needs the switch --enable-unsafe-extension-debugging.
+@(private)
+driverLoadExtension :: proc(driver: ^Driver, folder: string) -> Error {
+    deadline: time.Time = time.time_add(time.now(), time.Duration(driver.config.timeout_ms) * time.Millisecond)
+    connected: bool
+    for time.diff(time.now(), deadline) > 0 {
+        body, ok := HttpGet(driver.port, "/json/version", driver.message[:])
+        if ok {
+            version, parse_error := json.parse(transmute([]u8)body, json.DEFAULT_SPECIFICATION, true, context.temp_allocator)
+            url: string = jsonText(jsonPath(version, "webSocketDebuggerUrl"))
+            start: int = strings.index(url, "/devtools/")
+            if parse_error == .None && start >= 0 && WebSocketConnect(&driver.ws, "127.0.0.1", driver.port, url[start:]) {
+                connected = true
+                break
+            }
+        }
+        time.sleep(200 * time.Millisecond)
+    }
+    if !connected { return .CONNECT_FAILED }
+    result, error := DriverCall(driver, "Extensions.loadUnpacked", fmt.tprintf(`{{"path":%s}}`, quote(folder)))
+    WebSocketClose(&driver.ws)
+    WebSocketInit(&driver.ws, driver.incoming[:], driver.message[:], driver.outgoing[:])
+    if error != .NONE { return error }
+    id: string = jsonText(jsonPath(result, "id"))
+    if len(id) == 0 || len(id) > len(driver.extension_id) { return .PROTOCOL }
+    copy(driver.extension_id[:], id)
+    driver.extension_length = len(id)
     return .NONE
 }
 
@@ -290,6 +326,8 @@ DriverWait :: proc(driver: ^Driver, ms: int) {
 // navigate again afterwards. "" when it is not found. Valid until the next call.
 DriverExtensionId :: proc(driver: ^Driver, name: string) -> string {
     if driver.protocol != .CDP { return "" }
+    // loaded through Extensions.loadUnpacked, which answers with the id
+    if driver.extension_length > 0 { return string(driver.extension_id[:driver.extension_length]) }
     if DriverNavigate(driver, "chrome://extensions/") != .NONE { return "" }
     expression: string = fmt.tprintf("chrome.developerPrivate.getExtensionsInfo().then(list => (list.find(e => e.location === 'UNPACKED' && e.name === %s) || {{id: ''}}).id)", quote(name))
     id, error := DriverEvaluate(driver, expression)
