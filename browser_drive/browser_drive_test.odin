@@ -67,6 +67,14 @@ PAGE :: `<!doctype html><title>start</title><link rel="icon" href="data:,">
 <script>window.keys = []; window.codes = []; document.addEventListener('keydown', e => { window.codes.push(e.code); window.keys.push((e.ctrlKey ? 'C+' : '') + (e.shiftKey ? 'S+' : '') + e.key); });</script>
 <button style="position:absolute;left:10px;top:360px;width:100px;height:40px" onclick="const c = new AudioContext(); c.resume()">audio</button>
 <div id="box" style="position:absolute;left:250px;top:10px;width:80px;height:80px;background:blue"></div>
+<div id="pad" style="position:absolute;left:600px;top:200px;width:60px;height:60px;background:purple;touch-action:none"></div>
+<script>
+// pointer events of a finger: where the pad is dragged to, how many moves it saw, which pointer types, and the taps
+window.padTypes = ''; window.padMoves = 0; window.taps = 0; let padHeld = null;
+pad.onpointerdown = e => { padHeld = {x: e.clientX, y: e.clientY}; window.padTypes += e.pointerType[0]; window.taps++; };
+pad.onpointermove = e => { if (padHeld) { pad.style.left = (600 + e.clientX - padHeld.x) + 'px'; pad.style.top = (200 + e.clientY - padHeld.y) + 'px'; window.padMoves++; } };
+window.addEventListener('pointerup', () => { padHeld = null; });
+</script>
 <div id="handle" style="position:absolute;left:400px;top:200px;width:60px;height:60px;background:orange"></div>
 <script>
 let held = null; window.dragMoves = 0;
@@ -169,6 +177,14 @@ drivePage :: proc(t: ^testing.T, browser: Browser) {
     testing.expect_value(t, DriverDrag(driver, 430, 230, 530, 330), Error.NONE)
     value, _ = DriverEvaluate(driver, "[handle.style.left, handle.style.top, window.dragDone, window.dragMoves >= 4].join(' ')")
     testing.expectf(t, value == "500px 300px 1 true", "%s: a drag moves the handle by the distance in steps: %q", name, value)
+
+    // a finger: a drag of the pad is touch pointer events (not mouse ones) in steps, a tap is one pointer down
+    testing.expect_value(t, DriverTouchDrag(driver, 630, 230, 730, 330), Error.NONE)
+    value, _ = DriverEvaluate(driver, "[pad.style.left, pad.style.top, window.padTypes, window.padMoves >= 4].join(' ')")
+    testing.expectf(t, value == "700px 300px t true", "%s: a touch drag moves the pad with touch pointers in steps: %q", name, value)
+    testing.expect_value(t, DriverTap(driver, 730, 330), Error.NONE)
+    value, _ = DriverEvaluate(driver, "window.padTypes + ' ' + window.taps")
+    testing.expectf(t, value == "tt 2", "%s: a tap is one more touch pointer down: %q", name, value)
 
     // typing into a field
     DriverClick(driver, 30, 225)

@@ -17,6 +17,7 @@ ServeJob :: struct {
 }
 
 WAIT_MS :: 5000
+FRAME_SETTLE_MS :: 200           // a few frames: the release of a finger must be read before the next one goes down
 GOLDEN :: "sound_effects/demo_web/golden/dragged.png"
 GOLDEN_DIFFERENT_SHARE :: 0.01
 VOLUME_Y :: 111.0                // the middle of the volume slider, the retrigger treshold slider is 30 below it and the pitch increment slider 60
@@ -109,6 +110,18 @@ DragSlider :: proc(directory: string, browser: browser_drive.Browser, update_gol
 		y: f64 = VOLUME_Y + f64(slider) * SLIDER_STEP
 		browser_drive.DriverDrag(driver, START_X, y, LEFT_OF_BAR_X, y)
 		check(&failures, settings(driver)[slider] == 0, fmt.tprintf("a drag left of the %s bar sets its minimum", names[slider]))
+	}
+	// the same with a finger (Karl2D turns the first touch into the mouse): a touch drag past the end of a bar sets that slider to its maximum and the others stay at the 0 of the loop above
+	for slider in 0 ..< 3 {
+		y: f64 = VOLUME_Y + f64(slider) * SLIDER_STEP
+		browser_drive.DriverTouchDrag(driver, START_X, y, AFTER_BAR_X, y)
+		now: [3]f64 = settings(driver)
+		for other in 0 ..< 3 {
+			expected: f64 = maximum[slider] if other == slider else 0
+			check(&failures, abs(now[other] - expected) < 0.0001, fmt.tprintf("a touch drag on the %s slider moves it to its maximum and not the %s one", names[slider], names[other]), fmt.tprintf("%s is %v, expected %v", names[other], now[other], expected))
+		}
+		browser_drive.DriverTouchDrag(driver, START_X, y, LEFT_OF_BAR_X, y)
+		browser_drive.DriverWait(driver, FRAME_SETTLE_MS)
 	}
 	// somewhere between: more to the right is more, and the drag does not jump to an end (the volume slider)
 	browser_drive.DriverDrag(driver, START_X, VOLUME_Y, 150, VOLUME_Y)
