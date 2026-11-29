@@ -53,6 +53,8 @@ script: []kit.Step = {
     kit.Type("hello big world"),
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return string(state.first[:state.first_length]) == "hello big world" }, "the text was typed at the cursor"),
+    // a text field that has the focus owns the keyboard: the kit knows (the demo menu keys PageUp and PageDown wait, a demo ignores its own Space, Enter and arrows)
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return ctx.ui_focus }, "typing in a text field: the keyboard is the field's (ctx.ui_focus)"),
     // shift + ctrl + left twice: the last two words
     kit.KeyDownStep(.LEFT_SHIFT),
     kit.KeyDownStep(.LEFT_CTRL),
@@ -107,5 +109,10 @@ script: []kit.Step = {
     kit.KeyUpStep(.LEFT_SHIFT),
     kit.Wait(2),
     kit.Capture("text_area"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return ctx.ui_focus }, "and the text area, with the arrows and Shift, has it too"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return ui.UiProblems(&state.app.ctx) == {} }, "the frames had no problems"),
+    // Escape leaves a text field (the ui action cancel): the keyboard is free again
+    kit.Tap(.ESCAPE),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !ctx.ui_focus }, "Escape leaves the field and the focus of the kit goes with it"),
 }
