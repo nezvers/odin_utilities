@@ -696,6 +696,10 @@ BROWSER_CHECKS := [?]BrowserCheck{
     // the click-through of the page (open, play, save, invert) in a real browser; they use the build of the check above
     {"file_browser chrome", {"odin", "run", "file_browser/demo_web/build_web", "--", "--no-build", "--drive", "chrome"}, "", {"file_browser", "ui", "web_build", "web_serve", "browser_drive", "simd", "font", "demo_kit"}},
     {"file_browser firefox", {"odin", "run", "file_browser/demo_web/build_web", "--", "--no-build", "--drive", "firefox"}, "", {"file_browser", "ui", "web_build", "web_serve", "browser_drive", "simd", "font", "demo_kit"}},
+    // the damage volume slider of the sound effects page dragged with the mouse (DriverDrag), the volume read from what the program reports
+    {"sound_effects page", {"odin", "run", "sound_effects/demo_web/build_web", "--", "--check"}, "", {"sound_effects", "demo_kit", "web_build", "web_serve", "browser_drive", "simd", "font"}},
+    {"sound_effects chrome", {"odin", "run", "sound_effects/demo_web/build_web", "--", "--no-build", "--drive", "chrome"}, "", {"sound_effects", "demo_kit", "web_build", "web_serve", "browser_drive", "simd", "font"}},
+    {"sound_effects firefox", {"odin", "run", "sound_effects/demo_web/build_web", "--", "--no-build", "--drive", "firefox"}, "", {"sound_effects", "demo_kit", "web_build", "web_serve", "browser_drive", "simd", "font"}},
     {"web_build page", {"odin", "run", "demo_karl2d/build_web", "--", "--check"}, "web_build", {"web_build", "web_serve", "simd", "font", "demo_kit"}},
     // the options page of the youtube_shorts extension, loaded as an extension page of Chrome (Extensions.loadUnpacked) and of Edge; the first builds the extension, so it takes a while
     {"youtube_shorts options", {"odin", "run", "youtube_shorts/tool", "--", "chrome", "--drive", "chrome"}, "browser_extension", {"browser_extension", "browser_drive", "web_build", "web_serve", "demo_kit", "simd", "font"}},

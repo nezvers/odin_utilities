@@ -14,3 +14,6 @@
 `odin run demo_raylib`, `odin run demo_karl2d` (Karl2D needs to be next to the other libraries): the same demos from `demo_common`, written once against the
 demo kit (`odin_utilities/demo_kit`). Each demo has a script of simulated input with checks:
 `odin test demo_common -strict-style -vet` plays it headless, `odin run demo_raylib -define:DEMO_TEST=true` plays it in the window.
+
+###### Web
+`odin run sound_effects/demo_web/build_web` (from odin_utilities) builds the demo for the browser (`js_wasm32`). `-- --drive chrome|edge|firefox` drags the damage volume slider with the mouse (`browser_drive.DriverDrag`) and reads the volume the program reports to the page (`sfx_report.js`); `-- --check` loads the page and wants no console errors.
