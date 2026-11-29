@@ -466,3 +466,50 @@ test_a_long_completion_list_scrolls_with_the_arrow_keys_and_the_wheel :: proc(t:
     testing.expect_value(t, string(test.text[:test.length]), "@itemc9 ")
     testing.expect_value(t, test.item, 29)
 }
+
+@(test)
+test_the_completion_list_is_pushed_in_from_the_right_edge :: proc(t: ^testing.T) {
+    Test :: struct {
+        storage: Storage(128, 256, 64, 2048),
+        ctx: Context,
+        style: Style,
+        text: [64]u8,
+        length: int,
+        area: Id,
+    }
+    test: ^Test = new(Test)
+    defer free(test)
+    test.style = {metrics = DEFAULT_METRICS}
+    UiInit(&test.ctx, &test.storage, measure)
+    screen: Vec2 = {220, 600}
+    frame :: proc(test: ^Test, input: Input, screen: Vec2) {
+        files: [5]string = {"main.odin", "layout.odin", "README.md", "markdown.odin", "render.odin"}
+        UiBegin(&test.ctx, input, 1.0 / 60, screen, &test.style)
+        if UiWindow(&test.ctx, "window", {0, 0}, {Fixed(200), {}}) {
+            test.area = UiId(&test.ctx, "Message")
+            UiComplete(&test.ctx, "Message", test.text[:], &test.length, files[:])
+            UiTextArea(&test.ctx, "Message", test.text[:], &test.length, {Fixed(190), Fixed(60)})
+        }
+        UiEnd(&test.ctx)
+    }
+    away: Input = {mouse_position = {-100, -100}}
+    for _ in 0 ..< 3 { frame(test, away, screen) }
+    UiFocus(&test.ctx, test.area)
+    frame(test, away, screen)
+    typed: Input = away
+    typed.text_count = u8(copy(typed.text[:], "see you at @"))      // the caret is near the right end of the area
+    frame(test, typed, screen)
+    frame(test, away, screen)
+    frame(test, away, screen)
+    count: int
+    left: f32 = 1e9
+    right: f32
+    for command in UiCommands(&test.ctx) {
+        if command.kind != .DRAW || command.info.kind != .DROPDOWN_ITEM { continue }
+        count += 1
+        left = min(left, command.info.rect.x)
+        right = max(right, command.info.rect.x + command.info.rect.z)
+    }
+    testing.expect_value(t, count, 5)
+    testing.expect(t, left >= 0 && right <= screen.x + 0.01, "the rows are inside of the width of the screen")
+}

@@ -131,6 +131,7 @@ Floating :: struct {
     z_index: i16,                   // higher is on top
     capture: bool,                  // the pointer over it is not for what is under it
     clip_to_parent: bool,           // clipped by what clips its parent
+    keep_inside_x: bool,            // only the horizontal push of keep_inside (the program decides about up and down itself, like the completion list)
     keep_inside: bool,              // a popup: when it would leave the screen it opens on the other side of what it is attached to (above instead of under, left instead of right),
                                     // and when neither side has the room it is pushed inside (a popup bigger than the screen sits at its top left corner)
 }
