@@ -137,7 +137,7 @@ UiPicker :: proc(ctx: ^Context, name: string, open: ^bool, items: []PickerItem, 
     })
     ElementClose(ctx)
     panel_width: f32 = width if width > 0 else metrics.control_width * 3
-    floating: Floating = {attach_to = .ROOT, z_index = 501, capture = true}
+    floating: Floating = {attach_to = .ROOT, z_index = 501, capture = true, keep_inside = true}
     if anchored {
         floating.parent_point, floating.element_point = .LEFT_TOP, .LEFT_TOP
         floating.offset = {anchor.x, anchor.y + anchor.w}
