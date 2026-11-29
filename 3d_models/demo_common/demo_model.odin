@@ -69,10 +69,13 @@ update :: proc(ctx: ^kit.Context) {
         }
         view.distance = max(view.distance * (1 - input.mouse_wheel * 0.1), 0.2)
     }
-    if kit.KeyPressed(input, .SPACE) { is_paused = !is_paused }
+    // a button or the slider that Tab focused owns Space and the arrows (ctx.ui_focus)
     count: int = len(model.animations)
-    if kit.KeyPressed(input, .RIGHT) && count > 0 { select_animation((animation_index + 1) % count) }
-    if kit.KeyPressed(input, .LEFT) && count > 0 { select_animation((animation_index + count - 1) % count) }
+    if !ctx.ui_focus {
+        if kit.KeyPressed(input, .SPACE) { is_paused = !is_paused }
+        if kit.KeyPressed(input, .RIGHT) && count > 0 { select_animation((animation_index + 1) % count) }
+        if kit.KeyPressed(input, .LEFT) && count > 0 { select_animation((animation_index + count - 1) % count) }
+    }
     if !is_paused { animation_time += ctx.delta_time * animation_speed }
     if count > 0 { m3d.ModelAnimate(&model, animation_index, animation_time) }
 }
@@ -149,4 +152,24 @@ script: []kit.Step = {
     kit.Scroll(2),
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return view.distance > 0 }, "the wheel zooms"),
+    // the keyboard. The mouse drag dropped the focus, so Tab starts at the first animation button. Space presses it (the animation restarts) and does not pause:
+    // the focused button owns the key
+    kit.Check(proc(ctx: ^kit.Context) -> bool { changes_before_keys = animations_changed; return !is_paused }, "not paused before the keys"),
+    kit.Tap(.TAB),
+    kit.Tap(.SPACE),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return animations_changed == changes_before_keys + 1 && animation_index == 0 && !is_paused }, "Tab and Space press the first animation button and do not pause"),
+    // the arrows are not for the demo either while a widget is focused: no switch to the next animation
+    kit.Tap(.RIGHT),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return animation_index == 0 && animations_changed == changes_before_keys + 1 }, "Right on a focused button does not select the next animation"),
+    // Shift+Tab from the first widget wraps to the last one, the speed slider: Right moves it by a twentieth of 3
+    kit.Check(proc(ctx: ^kit.Context) -> bool { speed_before_keys = animation_speed; return true }, "the speed is noted"),
+    kit.KeyDownStep(.LEFT_SHIFT), kit.Tap(.TAB), kit.KeyUpStep(.LEFT_SHIFT),
+    kit.Tap(.RIGHT),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return abs(animation_speed - min(speed_before_keys + 0.15, 3)) < 0.001 && animation_index == 0 }, "Shift+Tab reaches the speed slider, Right moves it and the animation stays"),
 }
+
+changes_before_keys: int
+speed_before_keys: f32
