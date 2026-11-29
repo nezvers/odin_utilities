@@ -624,12 +624,13 @@ baseName :: proc(dir: string) -> string {
 // The programs that write the stored pictures the browser checks compare with (`--update-goldens`): they build, drive a browser and write the golden
 GOLDEN_UPDATES := [?]BrowserCheck{
     {"file_browser", {"odin", "run", "file_browser/demo_web/build_web", "--", "--drive", "chrome", "--update-golden"}, "", {}},
+    {"sound_effects", {"odin", "run", "sound_effects/demo_web/build_web", "--", "--drive", "chrome", "--update-golden"}, "", {}},
     {"web_build demo", {"odin", "run", "demo_karl2d/build_web", "--", "--update-golden"}, "web_build", {}},
     {"youtube_shorts options", {"odin", "run", "youtube_shorts/tool", "--", "edge", "--drive", "edge", "--update-golden"}, "browser_extension", {}},
 }
 
 // The stored pictures the updates above write
-GOLDEN_FILES :: [?]string{"file_browser/demo_web/golden/inverted.png", "web_build/demo_karl2d/golden/page.png", "browser_extension/youtube_shorts/golden/options_start.png", "browser_extension/youtube_shorts/golden/options_changed.png"}
+GOLDEN_FILES :: [?]string{"file_browser/demo_web/golden/inverted.png", "sound_effects/demo_web/golden/dragged.png", "web_build/demo_karl2d/golden/page.png", "browser_extension/youtube_shorts/golden/options_start.png", "browser_extension/youtube_shorts/golden/options_changed.png"}
 
 // Draw the pages again and say how much each stored picture would change; the stored files are put back. Exit code 0 when nothing differs by more than a pixel or two, 1 when a picture changed or an update failed
 checkGoldens :: proc() -> int {

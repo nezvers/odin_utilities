@@ -1,9 +1,9 @@
 // Build the web version of the sound effects demo with web_build. Run from odin_utilities:
 //
-//   odin run sound_effects/demo_web/build_web -- [--check] [--drive chrome|edge|firefox] [--no-build] [odin arguments such as -o:size]
+//   odin run sound_effects/demo_web/build_web -- [--check] [--drive chrome|edge|firefox] [--no-build] [--update-golden] [odin arguments such as -o:size]
 //
 // --check loads the page in a headless Chrome or Edge and fails when it writes errors to its console, --drive drags the damage volume slider with the mouse in that browser and reads
-// the volume the program reports (exit code 3 when the browser is not installed). The result is in sound_effects/demo_web/game/bin/web.
+// the volume the program reports (exit code 3 when the browser is not installed); the page after the drags is compared with sound_effects/demo_web/golden/dragged.png, --update-golden writes it. The result is in sound_effects/demo_web/game/bin/web.
 package main
 
 import "core:fmt"
@@ -18,7 +18,7 @@ SOURCE :: "sound_effects/demo_web/game"
 DRAWN_COLORS :: 6
 
 main :: proc() {
-	check, no_build: bool
+	check, no_build, update_golden: bool
 	drive_browser: Maybe(browser_drive.Browser)
 	odin_arguments: [dynamic]string
 	arguments: []string = os.args[1:]
@@ -26,6 +26,7 @@ main :: proc() {
 		switch arguments[i] {
 		case "--check": check = true
 		case "--no-build": no_build = true
+		case "--update-golden": update_golden = true
 		case "--drive":
 			i += 1
 			if i >= len(arguments) {
@@ -56,7 +57,7 @@ main :: proc() {
 	if !no_build && !web_build.WebBuild(config) { os.exit(1) }
 	fmt.printfln("Done: %s/bin/web", SOURCE)
 	if browser, drive_it := drive_browser.?; drive_it {
-		os.exit(drive.DragSlider(SOURCE + "/bin/web", browser))
+		os.exit(drive.DragSlider(SOURCE + "/bin/web", browser, update_golden))
 	}
 	if check {
 		result: web_build.WebBuildCheckResult = web_build.WebBuildCheck(config, min_colors = DRAWN_COLORS)

@@ -3,6 +3,7 @@
 package drive
 
 import "core:fmt"
+import "core:os"
 import "core:strconv"
 import "core:sync"
 import "core:thread"
@@ -15,6 +16,8 @@ ServeJob :: struct {
 }
 
 WAIT_MS :: 5000
+GOLDEN :: "sound_effects/demo_web/golden/dragged.png"
+GOLDEN_DIFFERENT_SHARE :: 0.01
 SLIDER_Y :: 111.0                // the middle of the damage volume slider
 START_X :: 250.0                 // inside its bar (the bar starts after the label, a few dozen pixels from the left)
 AFTER_BAR_X :: 600.0             // right of the slider, far enough to reach its end
@@ -29,7 +32,7 @@ volume :: proc(driver: ^browser_drive.Driver) -> f64 {
 }
 
 // Exit codes: 0 passed, 1 failed, 3 the browser is not installed
-DragSlider :: proc(directory: string, browser: browser_drive.Browser) -> int {
+DragSlider :: proc(directory: string, browser: browser_drive.Browser, update_golden: bool = false) -> int {
 	name: string = browser_drive.BrowserName(browser)
 	server: web_serve.Server
 	if !web_serve.ServerInit(&server, {directory = directory, port = 0}) {
@@ -90,6 +93,17 @@ DragSlider :: proc(directory: string, browser: browser_drive.Browser) -> int {
 	browser_drive.DriverDrag(driver, 700, 400, 100, 400)
 	after: f64 = volume(driver)
 	check(&failures, after == high, "a drag that starts away from the slider leaves the volume alone", fmt.tprint(after))
+
+	// the page with the volume at `high` (the end point of the last drag that hit the slider): the same in every browser within 1% of the pixels, the page draws its own font
+	browser_drive.DriverWaitStable(driver, 200, WAIT_MS)
+	if update_golden {
+		os.make_directory_all("sound_effects/demo_web/golden")
+		check(&failures, browser_drive.DriverScreenshot(driver, GOLDEN) == .NONE, "the golden picture is written")
+		fmt.printfln("golden picture written: %s (look at it before you commit it)", GOLDEN)
+	} else {
+		ratio, diff_error := browser_drive.DriverPictureDiff(driver, GOLDEN)
+		check(&failures, diff_error == .NONE && ratio <= GOLDEN_DIFFERENT_SHARE, "the page looks like the golden picture", fmt.tprintf("%.4f of the pixels differ (error %v); --update-golden writes a new one when the change is intended", ratio, diff_error))
+	}
 
 	check(&failures, len(browser_drive.DriverConsoleErrors(driver)) == 0, "the page ends without console errors", browser_drive.DriverConsoleErrors(driver))
 	if failures > 0 {
