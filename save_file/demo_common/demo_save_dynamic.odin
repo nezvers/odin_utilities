@@ -148,4 +148,16 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         return len(save_data.list) == 3 && save_data.list[0].x == 400 && save_data.list[2].x == 600 && save_data.header.count == 3
     }, "load brings back the three that were saved, in order, not the fourth"),
+    // the same buttons with the keyboard. The last mouse press dropped the focus, so Tab starts at the first button; the order is Save, Load, Reset, Random Color
+    kit.Tap(.TAB), kit.Tap(.TAB), kit.Tap(.TAB),
+    kit.Tap(.SPACE),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return len(save_data.list) == 0 }, "Tab three times and Space press Reset"),
+    kit.KeyDownStep(.LEFT_SHIFT), kit.Tap(.TAB), kit.KeyUpStep(.LEFT_SHIFT),
+    kit.Tap(.ENTER),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return len(save_data.list) == 3 && save_data.list[0].x == 400 }, "Shift+Tab goes back to Load and Enter presses it: the three rectangles are back"),
+    // a click on the canvas still makes a rectangle: the focused button does not take the mouse
+    kit.Click({650, 450}),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return len(save_data.list) == 4 }, "a click on the canvas after the keyboard makes a rectangle"),
 }
