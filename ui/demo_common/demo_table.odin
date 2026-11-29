@@ -52,6 +52,7 @@ init :: proc(ctx: ^kit.Context) {
     ui.TableInit(&state.table, {{name = "Name", width = 200}, {name = "Size", width = 120}, {name = "Kind", width = 140}, {name = "Path", width = 260}})
     state.table.reorderable = true
     for i in 0 ..< ROWS { state.order[i] = i }
+    state.table.list.labels = proc(row: int, data: rawptr) -> string { return KINDS[state.order[row] % len(KINDS)] }
 }
 
 sortRows :: proc() {
@@ -142,6 +143,16 @@ script: []kit.Step = {
     kit.Click({60, 38 + 24 * 3 + 6}),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return state.table.list.selected == 3 }, "a click selected the fourth row"),
+    // type-ahead: the list is given the kind of each row as its label, so a letter selects the next row of that kind ("binary"; the rows 4 and 5 are other kinds)
+    kit.Type("b"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        selected: int = state.table.list.selected
+        return selected == 6 && KINDS[state.order[selected] % len(KINDS)] == "binary"
+    }, "typing b selected the next row of the kind binary"),
+    kit.Type("b"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return state.table.list.selected == 11 }, "typing b again went to the next one, five rows on"),
     kit.MoveTo({60, 150}),
     kit.Wait(3),
     kit.Scroll(-4),
