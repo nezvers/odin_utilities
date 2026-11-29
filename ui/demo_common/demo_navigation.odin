@@ -113,6 +113,8 @@ script: []kit.Step = {
     kit.Wait(2),
     kit.KeyUpStep(.LEFT_SHIFT),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return focused("Menu", "Play") }, "shift tab goes back"),
+    // the kit knows that a widget of the ui has the keyboard: a demo ignores its own Space, Enter and arrows then, the demo menu keys wait
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return ctx.ui_focus }, "a focused widget of the ui is the focus of the kit (ctx.ui_focus)"),
     kit.Tap(.DOWN),                 // the link: over Options and the rest to Quit
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return focused("Menu", "Quit") }, "the link jumped to Quit"),
