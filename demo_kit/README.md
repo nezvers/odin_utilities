@@ -21,6 +21,7 @@ demo: kit.Demo = {name = "loop", init = init, update = update, draw = draw, scri
 
 update :: proc(ctx: ^kit.Context) {
     if kit.KeyPressed(&ctx.input, .SPACE) { ... }
+    if !ctx.ui_focus && kit.KeyPressed(&ctx.input, .SPACE) { ... }                        // ui_focus: a widget has the keyboard focus (Tab), Space is for it
     if kit.MousePressed(&ctx.input) && !ctx.ui_hover { ... }     // ui_hover: the mouse is on the kit's demo dropdown (the box at the top right, and its list while it is open)
 }
 draw :: proc(ctx: ^kit.Context) {

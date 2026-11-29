@@ -53,7 +53,8 @@ update :: proc(ctx: ^kit.Context) {
     }
 
     // JUMP
-    if kit.KeyPressed(&ctx.input, .SPACE) && is_grounded {
+    // a Tab-focused button owns Space then: it presses the button and the player stays
+    if !ctx.ui_focus && kit.KeyPressed(&ctx.input, .SPACE) && is_grounded {
         is_grounded = false
         // Negative impulse, because up direction is negative
         velocity.y = -jump_impulse
@@ -144,12 +145,12 @@ script: []kit.Step = {
     kit.Tap(.ENTER),
     kit.Wait(1),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return target_height != height_before_keys && abs(target_height - cm.get_height(jump_impulse, gravity)) < 0.001 }, "widget 11 is Impulse, Gravity: Enter sets the height from the impulse and the gravity that the keys changed"),
-    // Space is the jump key and also presses the button that Tab focused: both happen (a click would have dropped the focus, then only the jump). The player first has to be on the ground
+    // Space is the jump key, but a button that Tab focused owns it: it presses the button and the player stays (a click drops the focus, then Space only jumps). The player first has to be on the ground
     kit.Wait(240),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return is_grounded }, "the player is on the ground again"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { height_before_keys = target_height; jump_impulse = max(jump_impulse, 1); gravity_before_keys = gravity; target_height += 7; return true }, "the height is changed by hand"),
     kit.Tap(.SPACE),
     kit.Wait(1),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return abs(target_height - cm.get_height(jump_impulse, gravity)) < 0.001 }, "Space presses the focused button: the height is computed again"),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return !is_grounded }, "and the player jumps too"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return is_grounded }, "and the player does not jump"),
 }

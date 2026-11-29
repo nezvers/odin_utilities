@@ -71,6 +71,7 @@ RunnerStep :: proc(runner: ^Runner) -> bool {
 
     // the menu is checked first: a click on it is not for the demo
     ctx.ui_hover = runner.show_menu && !runner.playing && menuHover(runner)
+    ctx.ui_focus = guiHasFocus()
     if runner.show_menu && !runner.playing { runnerMenuInput(runner) }
     if !runner.started { runnerStartDemo(runner) }
     demo: ^Demo = &runner.demos[runner.current]
@@ -235,8 +236,9 @@ menuHover :: proc(runner: ^Runner) -> bool {
 @(private)
 runnerMenuInput :: proc(runner: ^Runner) {
     input: ^Input = &runner.ctx.input
-    if KeyPressed(input, .PAGE_DOWN) { RunnerSelect(runner, (runner.current + 1) % len(runner.demos)) }
-    if KeyPressed(input, .PAGE_UP) { RunnerSelect(runner, (runner.current + len(runner.demos) - 1) % len(runner.demos)) }
+    // a focused widget owns the keyboard: the demo menu keys wait
+    if !runner.ctx.ui_focus && KeyPressed(input, .PAGE_DOWN) { RunnerSelect(runner, (runner.current + 1) % len(runner.demos)) }
+    if !runner.ctx.ui_focus && KeyPressed(input, .PAGE_UP) { RunnerSelect(runner, (runner.current + len(runner.demos) - 1) % len(runner.demos)) }
     if !MousePressed(input) { return }
     if PointInRect(input.mouse_position, menuRect(runner, -1)) {
         runner.menu_open = !runner.menu_open
