@@ -100,6 +100,7 @@ draw :: proc(ctx: ^kit.Context) {
 }
 
 impulse_before_space: f32 // the impulse the script set by hand before Space
+gravity_before_keys, height_before_keys: f32
 
 script: []kit.Step = {
     kit.Wait(3),
@@ -126,4 +127,21 @@ script: []kit.Step = {
     kit.Wait(2),
     kit.Capture("cool_math_jump_height_end"),
     kit.Wait(1),
+    // the keyboard (after the capture: a focus ring would change the stored picture). The click on the plus dropped the focus, so Tab starts at the first widget: the minus
+    // of the first spinner, then its plus. Each spinner is two buttons in the Tab order, the five calculation buttons follow the four spinners
+    kit.Check(proc(ctx: ^kit.Context) -> bool { impulse_before_space = jump_impulse; gravity_before_keys = gravity; height_before_keys = target_height; return true }, "the values are noted"),
+    kit.Tap(.TAB), kit.Tap(.TAB),
+    kit.Tap(.SPACE),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return abs(jump_impulse - (impulse_before_space + 1)) < 0.001 && gravity == gravity_before_keys }, "Tab, Tab and Space press the plus of the first spinner, and only it"),
+    // widgets 3 and 4 are the minus and the plus of the gravity spinner
+    kit.Tap(.TAB), kit.Tap(.TAB),
+    kit.Tap(.ENTER),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return abs(gravity - (gravity_before_keys + 1)) < 0.001 && abs(jump_impulse - (impulse_before_space + 1)) < 0.001 }, "two more Tabs and Enter press the plus of the second spinner: only that value changes"),
+    // seven more Tabs: the plus of the gravity spinner is widget 4, the third calculation button "Impulse, Gravity" is widget 11
+    kit.Tap(.TAB), kit.Tap(.TAB), kit.Tap(.TAB), kit.Tap(.TAB), kit.Tap(.TAB), kit.Tap(.TAB), kit.Tap(.TAB),
+    kit.Tap(.ENTER),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return target_height != height_before_keys && abs(target_height - cm.get_height(jump_impulse, gravity)) < 0.001 }, "widget 11 is Impulse, Gravity: Enter sets the height from the impulse and the gravity that the keys changed"),
 }
