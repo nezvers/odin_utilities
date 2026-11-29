@@ -7643,6 +7643,49 @@ test_the_keyboard_walks_across_the_columns_of_a_dropdown :: proc(t: ^testing.T) 
 }
 
 @(test)
+test_a_prefix_typed_into_a_dropdown_scrolls_its_column_into_view :: proc(t: ^testing.T) {
+    c: ^PopupCase = new(PopupCase)
+    defer free(c)
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    options: [40]string
+    names: [40][8]u8
+    for i in 0 ..< 40 { options[i] = numberName(&names[i], i) }          // "Item 0" .. "Item 39"
+    c^ = {harness = harness, options = options[:], top = 20}
+    screen: Vec2 = {400, 300}                           // four columns of ten, 400 wide shows two and a half
+    popupKey(c, screen, {})
+    popupKey(c, screen, {.DOWN})
+    popupKey(c, screen, {.ACCEPT})
+    popupKey(c, screen, {})
+    popup: Id = IdFromString("popup", UiIdPath("Box"))
+    testing.expect_value(t, stateFind(&harness.ctx, popup).scroll.x, f32(0))
+    type :: proc(c: ^PopupCase, letters: string, screen: Vec2, pause: bool) {
+        input: Input = pointerAt({-100, -100})
+        input.text_count = u8(copy(input.text[:], letters))
+        if pause { c.harness.ctx.type_idle = 10 }
+        popupFrame(c, input, screen)
+        popupFrame(c, pointerAt({-100, -100}), screen)
+    }
+    // the names are "Item 00" .. "Item 39", ten to a column
+    type(c, "item 1", screen, true)
+    testing.expect_value(t, UiFocused(&harness.ctx), IdFromIndex(10, popup))
+    testing.expect_value(t, stateFind(&harness.ctx, popup).scroll.x, f32(0))      // the second column is in view already
+    type(c, "item 3", screen, true)                                                // a new prefix: Item 30, the first of the fourth column, which is out of view
+    testing.expect_value(t, UiFocused(&harness.ctx), IdFromIndex(30, popup))
+    testing.expect(t, stateFind(&harness.ctx, popup).scroll.x > 0, "the columns scrolled")
+    item, found := UiElementRect(&harness.ctx, IdFromIndex(30, popup))
+    testing.expect(t, found && item.x >= 0 && item.x + item.z <= screen.x + 0.01, "the column of the focused option is inside of the window")
+    scrolled: f32 = stateFind(&harness.ctx, popup).scroll.x
+    type(c, "5", screen, false)                                                    // "item 35": the same column, the prefix goes on
+    testing.expect_value(t, UiFocused(&harness.ctx), IdFromIndex(35, popup))
+    testing.expect_value(t, stateFind(&harness.ctx, popup).scroll.x, scrolled)
+    type(c, "item 0", screen, true)                                                // after the last option the search wraps to the first column: scrolled back
+    testing.expect_value(t, UiFocused(&harness.ctx), IdFromIndex(0, popup))
+    testing.expect_value(t, stateFind(&harness.ctx, popup).scroll.x, f32(0))
+}
+
+@(test)
 test_a_typed_letter_jumps_to_the_next_option_that_starts_with_it :: proc(t: ^testing.T) {
     c: ^PopupCase = new(PopupCase)
     defer free(c)
