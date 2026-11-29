@@ -685,6 +685,12 @@ UiDropdown :: proc(ctx: ^Context, name: string, options: []string, selected: ^in
             previous = -2                   // taken: the keys below are for the options the navigation did not move
             ctx.focus = IdFromIndex(u32(focused), popup_id)
         }
+        // Home and End: the first and the last option, not the first and last widget the spatial navigation finds on the screen
+        if previous >= 0 && (UiActionPressed(ctx, .HOME) || UiActionPressed(ctx, .END)) {
+            focused = 0 if UiActionPressed(ctx, .HOME) else count - 1
+            previous = -2
+            ctx.focus = IdFromIndex(u32(focused), popup_id)
+        }
         if focused >= 0 && focused == previous {
             target: int = focused
             if UiActionPressed(ctx, .DOWN) && focused % rows == rows - 1 && focused + 1 < count { target = focused + 1 }
