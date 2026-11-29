@@ -114,4 +114,30 @@ script: []kit.Step = {
     kit.Drag({10 + 200, 111}, {10 + 250, 111}, 5),    // from inside of the bar (whatever the label width is) to a bit right of it
     kit.Wait(1),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return settings[DAMAGE].volume > 0.3 && settings[DAMAGE].volume < 0.9 }, "the slider changes the setting"),
+    // the keyboard: the mouse press of the drag dropped the focus, so Tab starts at the first widget, the button; Space presses it
+    kit.Tap(.TAB),
+    kit.Tap(.SPACE),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return triggered[BUTTON] == 3 }, "Tab and Space press the first button"),
+    // two more Tabs reach the volume slider (the second button, then the slider): Right moves it by a twentieth of its range, Left takes it back
+    kit.Tap(.TAB),
+    kit.Tap(.TAB),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { volume_before_keys = settings[DAMAGE].volume; return true }, "the volume is noted"),
+    kit.Tap(.RIGHT),
+    kit.Tap(.RIGHT),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return abs(settings[DAMAGE].volume - min(volume_before_keys + 0.1, 1)) < 0.0001 }, "Right twice moves the focused slider by a tenth of its range"),
+    kit.Tap(.LEFT),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return abs(settings[DAMAGE].volume - min(volume_before_keys + 0.05, 1)) < 0.0001 }, "and Left takes a twentieth back"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return triggered[DAMAGE] == 3 }, "the keys did not press the damage button on the way"),
+    // Shift+Tab goes back to the widget before the volume slider: the damage button
+    kit.KeyDownStep(.LEFT_SHIFT),
+    kit.Tap(.TAB),
+    kit.KeyUpStep(.LEFT_SHIFT),
+    kit.Tap(.SPACE),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return triggered[DAMAGE] == 4 }, "Shift+Tab goes back to the damage button and Space presses it"),
 }
+
+volume_before_keys: f32
