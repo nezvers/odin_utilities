@@ -150,6 +150,7 @@ Context :: struct {
     activate: bool,                 // UiActivate was called this frame
     dropdown_picked: Id,            // the dropdown whose option was clicked this frame, also when it was the chosen one already (UiDropdownPicked)
     cancel_pending: bool,           // the cancel action came this frame and nothing took it yet (a dropdown, a text field: UiCancelled is what is left)
+    reveal_next: bool,              // the focus moved late in the last frame (type-ahead): `reveal` in this one
     reveal: bool,                   // the focus moved this frame: a scrolling container shows the focused widget
     last_id: Id,                    // the last widget declared (UiNavLink works on it)
     problems: Problems,
@@ -215,7 +216,8 @@ UiBegin :: proc(ctx: ^Context, input: Input, delta_time: f32, screen: Vec2, styl
     ctx.fold_count = 0
     ctx.cancel_pending = false
     ctx.dropdown_picked = 0
-    ctx.reveal = false
+    ctx.reveal = ctx.reveal_next
+    ctx.reveal_next = false
     for i in 0 ..< len(ctx.element_slots) {
         ctx.element_slots[i] = 0
     }
