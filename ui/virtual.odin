@@ -33,7 +33,8 @@ VirtualList :: struct {
     chosen: []bool,             // the program says which rows are part of a selection of several (drawn like the selected one): by row, only the rows in view are asked
     marked: int,                // the program marks a row (the target of a drop) by its number plus one: 0 is none
     text: bool,                 // the rows are read and not picked (a log): the list takes the wheel and the bar but not the pointer or the keys, so that the pointer is for the selection of text (UiSelectRows)
-    labels: proc(row: int, data: rawptr) -> string,   // optional: the text of a row, for type-ahead (a typed letter selects the next row that starts with it); the list only declares the rows in view
+    labels: proc(row: int, column: int, data: rawptr) -> string,   // optional: the text of a row (in `column`), for type-ahead (a typed letter selects the next row that starts with it); the list only declares the rows in view
+    labels_column: int,         // the column `labels` is asked for: 0 for a list, the column a table chooses (`Table.type_column`)
     labels_data: rawptr,        // handed to `labels`
     row_width: f32,             // 0: a row is as wide as the list; else it is this wide and the list scrolls sideways when it is wider than the view (tables)
 }
@@ -94,7 +95,7 @@ virtualOpen :: proc(ctx: ^Context, id: Id, list: ^VirtualList, count: int, row_h
             letter: u8 = lowerAscii(ctx.input.text[0])
             for step in 1 ..= count {
                 row: int = (max(list.selected, -1) + step) % count
-                text: string = list.labels(row, list.labels_data)
+                text: string = list.labels(row, list.labels_column, list.labels_data)
                 if len(text) > 0 && lowerAscii(text[0]) == letter {
                     target = row
                     break
@@ -195,6 +196,7 @@ Table :: struct {
     sort_column: int,           // VIRTUAL_NONE for none: start with `{sort_column = VIRTUAL_NONE, list = {selected = VIRTUAL_NONE}}`
     sort_descending: bool,
     sort_changed: bool,
+    type_column: int,           // the column type-ahead reads (`list.labels` is asked for it): 0 is the sorted column, or the first one shown when the table is not sorted; else the column number + 1
     resizing: int,              // the column whose edge is dragged, VIRTUAL_NONE for none
     fill_last: bool,            // the last column takes the room that the others leave (never narrower than its width)
     shown: [TABLE_MAX_COLUMNS]f32,  // the widths of this frame: the widths of the columns, the last one wider when it fills
@@ -350,6 +352,11 @@ UiTable :: proc(ctx: ^Context, name: string, table: ^Table, count: int, row_heig
             }
         }
         table.cell_changed = table.cell != before
+    }
+    switch {
+    case table.type_column > 0: table.list.labels_column = table.type_column - 1
+    case table.sort_column != VIRTUAL_NONE: table.list.labels_column = table.sort_column
+    case: table.list.labels_column = TableColumnAt(table, 0)
     }
     return virtualOpen(ctx, id, &table.list, count, row_height, {Grow(), Grow()}, fixed_body, table.content_width)
 }
