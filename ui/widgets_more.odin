@@ -164,6 +164,7 @@ UiListBox :: proc(ctx: ^Context, name: string, items: []string, selected: ^int, 
         }
         if typed.seen_focus {
             if typed.target != 0 { ctx.focus = typed.target } else if typed.first != 0 { ctx.focus = typed.first }
+        ctx.reveal_next = true              // the focus moved after the scrolling containers of this frame were opened: the next frame shows it
         }
     }
     return
@@ -574,6 +575,7 @@ UiMenuEnd :: proc(ctx: ^Context, name: string, enabled: bool = true) {
         typed: MenuTypeAhead = ctx.menu_type[ctx.menu_depth]
         if typed.seen_focus {
             if typed.target != 0 { ctx.focus = typed.target } else if typed.first != 0 { ctx.focus = typed.first }
+        ctx.reveal_next = true              // the focus moved after the scrolling containers of this frame were opened: the next frame shows it
         }
     }
     // an item was used somewhere below: this menu closes too

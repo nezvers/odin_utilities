@@ -7861,6 +7861,48 @@ test_typed_letters_make_a_prefix_in_a_virtual_list :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_a_typed_prefix_scrolls_a_list_box_to_show_the_focused_item :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    items: [30]string
+    names: [30][8]u8
+    for i in 0 ..< 30 { items[i] = numberName(&names[i], i) }                  // "Item 00" .. "Item 29"
+    boxFrame :: proc(harness: ^Harness, input: Input, items: []string) {
+        frame(harness, input)
+        selected: int
+        UiListBox(&harness.ctx, "L", items, &selected, 5)
+        UiEnd(&harness.ctx)
+        UiRender(&harness.ctx)
+    }
+    boxFrame(harness, pointerAt({-100, -100}), items[:])
+    first: Input = pointerAt({-100, -100})
+    first.actions = {.FOCUS_NEXT}
+    boxFrame(harness, first, items[:])
+    boxFrame(harness, pointerAt({-100, -100}), items[:])
+    type :: proc(harness: ^Harness, letters: string, items: []string, pause: bool) {
+        input: Input = pointerAt({-100, -100})
+        input.text_count = u8(copy(input.text[:], letters))
+        if pause { harness.ctx.type_idle = 10 }
+        boxFrame(harness, input, items)
+        for _ in 0 ..< 3 { boxFrame(harness, pointerAt({-100, -100}), items) }   // the scroll follows the focus a frame later
+    }
+    inView :: proc(harness: ^Harness, index: int, name: string) -> bool {
+        item, found := UiElementRect(&harness.ctx, UiIdPath("L", name))
+        view, view_found := UiElementRect(&harness.ctx, UiIdPath("L"))
+        return found && view_found && item.y >= view.y - 0.5 && item.y + item.w <= view.y + view.w + 0.5
+    }
+    testing.expect_value(t, UiScrollGet(&harness.ctx, UiIdPath("L")), f32(0))
+    type(harness, "item 2", items[:], true)                                      // Item 20: far below the five rows in view
+    testing.expect_value(t, UiFocused(&harness.ctx), UiIdPath("L", "Item 20##20"))
+    testing.expect(t, UiScrollGet(&harness.ctx, UiIdPath("L")) > 0, "the list scrolled")
+    testing.expect(t, inView(harness, 20, "Item 20##20"), "the focused item is inside of the list box")
+    type(harness, "item 0", items[:], true)                                      // back to the top
+    testing.expect_value(t, UiFocused(&harness.ctx), UiIdPath("L", "Item 00##0"))
+    testing.expect_value(t, UiScrollGet(&harness.ctx, UiIdPath("L")), f32(0))
+}
+
+@(test)
 test_a_typed_letter_jumps_to_the_next_menu_entry_that_starts_with_it :: proc(t: ^testing.T) {
     harness: ^Harness = new(Harness)
     defer free(harness)
