@@ -63,10 +63,10 @@ finit :: proc(ctx: ^kit.Context) {
     kit.SoundUnload(ctx, sounds[DAMAGE])
 }
 
-// What the web click-through reads to know what a drag did to the damage volume slider
+// What the web click-through reads to know what a drag did to the sliders of the damage effect: volume, retrigger treshold, pitch increment
 @(private="package")
-damage_volume :: proc() -> f32 {
-    return settings[DAMAGE].volume
+damage_settings :: proc() -> [3]f32 {
+    return {settings[DAMAGE].volume, settings[DAMAGE].retrigger_treshold, settings[DAMAGE].pitch_increment}
 }
 
 play :: proc(ctx: ^kit.Context, id: sfx.SoundId) {

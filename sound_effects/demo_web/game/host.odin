@@ -11,7 +11,7 @@ foreign import web "sfx_report"
 
 @(default_calling_convention = "contextless")
 foreign web {
-	report :: proc(volume: f32) ---
+	report :: proc(volume, retrigger_treshold, pitch_increment: f32) ---
 }
 
 WINDOW_SIZE :: [2]int{1280, 720}
@@ -29,7 +29,8 @@ init :: proc() {
 
 step :: proc() -> bool {
 	running: bool = kit.RunnerStep(&runner)
-	report(demo_common.DamageVolume())
+	settings: [3]f32 = demo_common.DamageSettings()
+	report(settings[0], settings[1], settings[2])
 	return running
 }
 
