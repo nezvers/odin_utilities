@@ -5,4 +5,4 @@ package demo_common
 
 import kit "../../demo_kit"
 
-demos: []kit.Demo = {demo_mic_volume}
+demos: []kit.Demo = {demo_mic_volume, demo_mic_simulated}
