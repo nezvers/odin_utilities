@@ -600,6 +600,17 @@ test_the_demo_menu_keys_wait_while_a_widget_has_the_focus :: proc(t: ^testing.T)
     step(&runner, {.PAGE_UP})
     testing.expect_value(t, runner.current, 0)
 
+    // a gui of another library says so with ui_focus_external: the same
+    step(&runner, {}, true)
+    step(&runner, {})
+    runner.ctx.ui_focus_external = true
+    step(&runner, {.PAGE_DOWN})
+    testing.expect_value(t, runner.current, 0)
+    testing.expect(t, runner.ctx.ui_focus, "an external focus counts")
+    runner.ctx.ui_focus_external = false
+    step(&runner, {})
+    testing.expect(t, !runner.ctx.ui_focus)
+
     // a mouse press drops the focus and the keys switch again
     step(&runner, {}, true)
     step(&runner, {})

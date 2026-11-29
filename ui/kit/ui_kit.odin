@@ -381,9 +381,16 @@ InputFrom :: proc(ctx: ^kit.Context, scale: f32 = 1) -> ui.Input {
     return result
 }
 
+// A widget of the ui has the keyboard focus (Tab, or a click that focused it): the runner then leaves the keyboard to it (`ctx.ui_focus`: a demo ignores its own Space, Enter and
+// arrows, the demo menu keys PageUp and PageDown wait, the ui uses them to move the focus). The focus of the last frame is read: the demo's update runs before its draw.
+FocusShare :: proc(ui_ctx: ^ui.Context, kit_ctx: ^kit.Context) {
+    kit_ctx.ui_focus_external = ui.UiFocused(ui_ctx) != 0
+}
+
 // Starts a ui frame inside of a demo's draw: the painter draws into `kit_ctx`, the input is the one of the frame.
 Begin :: proc(ui_ctx: ^ui.Context, painter: ^ui_default.Painter, style: ^ui.Style, kit_ctx: ^kit.Context) {
     painter.user = kit_ctx
+    FocusShare(ui_ctx, kit_ctx)
     fontsEnsure(painter, kit_ctx)
     scale: f32 = ui_default.PainterScale(painter)
     ui.UiMeasureCacheScale(ui_ctx, scale)
