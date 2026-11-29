@@ -7,7 +7,7 @@ import kit "../../demo_kit"
 
 demos: []kit.Demo = {demo_sfx}
 
-// The volume of the damage effect: the web page shows it to the click-through that drags its slider
-DamageVolume :: proc() -> f32 {
-    return damage_volume()
+// Volume, retrigger treshold and pitch increment of the damage effect: the web page shows them to the click-through that drags the sliders
+DamageSettings :: proc() -> [3]f32 {
+    return damage_settings()
 }
