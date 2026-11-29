@@ -71,7 +71,7 @@ RunnerStep :: proc(runner: ^Runner) -> bool {
 
     // the menu is checked first: a click on it is not for the demo
     ctx.ui_hover = runner.show_menu && !runner.playing && menuHover(runner)
-    ctx.ui_focus = guiHasFocus()
+    ctx.ui_focus = guiHasFocus() || ctx.ui_focus_external
     if runner.show_menu && !runner.playing { runnerMenuInput(runner) }
     if !runner.started { runnerStartDemo(runner) }
     demo: ^Demo = &runner.demos[runner.current]
@@ -204,6 +204,7 @@ runnerStartDemo :: proc(runner: ^Runner) {
     runner.started = true
     runner.ctx.frame = 0
     runner.ctx.background = RAY_WHITE
+    runner.ctx.ui_focus_external = false         // the new demo says so itself when its gui has a focus
     demo: ^Demo = &runner.demos[runner.current]
     if demo.init != nil { demo.init(&runner.ctx) }
 }
