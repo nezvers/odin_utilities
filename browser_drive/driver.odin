@@ -51,6 +51,7 @@ DriverConfig :: struct {
     height: int,            // 0 - 720
     visible: bool,          // a window instead of headless
     sound: bool,            // let the page be heard: by default the browser is muted (the page still plays, its audio code runs), so a test run is quiet
+    arguments: []string,    // more command line arguments of the browser (a host resolver rule to serve a page under another name, ...)
     extension: string,      // Chrome and Edge: an unpacked extension folder to load (absolute path); see DriverExtensionId
     timeout_ms: int,        // for a call, a page load, the start; 0 - 15000
 }
@@ -135,6 +136,7 @@ DriverStart :: proc(driver: ^Driver, config: DriverConfig) -> Error {
             "--height", fmt.tprintf("%d", driver.config.height))
         if !config.visible { append(&command, "--headless") }
     }
+    for argument in config.arguments { append(&command, argument) }
     append(&command, "about:blank")
     process, start_error := os.process_start({command = command[:]})
     if start_error != nil { return .START_FAILED }

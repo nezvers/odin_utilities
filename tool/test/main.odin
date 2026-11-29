@@ -699,6 +699,9 @@ BROWSER_CHECKS := [?]BrowserCheck{
     {"web_build page", {"odin", "run", "demo_karl2d/build_web", "--", "--check"}, "web_build", {"web_build", "web_serve", "simd", "font", "demo_kit"}},
     // the options page of the youtube_shorts extension, loaded as an extension page of Chrome (Extensions.loadUnpacked) and of Edge; the first builds the extension, so it takes a while
     {"youtube_shorts options", {"odin", "run", "youtube_shorts/tool", "--", "chrome", "--drive", "chrome"}, "browser_extension", {"browser_extension", "browser_drive", "web_build", "web_serve", "demo_kit", "simd", "font"}},
+    // the content script on a mock short (served from 127.0.0.1, the Odin background answers it): Chrome and Edge, they use the build of the check above
+    {"youtube_shorts content", {"odin", "run", "youtube_shorts/tool", "--", "chrome", "--no-build", "--drive", "chrome", "--content"}, "browser_extension", {"browser_extension", "browser_drive", "web_build", "web_serve", "demo_kit", "simd", "font"}},
+    {"youtube_shorts content edge", {"odin", "run", "youtube_shorts/tool", "--", "edge", "--no-build", "--drive", "edge", "--content"}, "browser_extension", {"browser_extension", "browser_drive", "web_build", "web_serve", "demo_kit", "simd", "font"}},
     {"youtube_shorts edge", {"odin", "run", "youtube_shorts/tool", "--", "edge", "--no-build", "--drive", "edge"}, "browser_extension", {"browser_extension", "browser_drive", "web_build", "web_serve", "demo_kit", "simd", "font"}},
 }
 
