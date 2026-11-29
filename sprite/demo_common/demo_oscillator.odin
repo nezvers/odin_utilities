@@ -59,4 +59,25 @@ script: []kit.Step = {
     kit.Wait(2),
     kit.Capture("sprite_oscillator_end"),
     kit.Wait(1),
+    // the keyboard (after the capture: a focus ring would change the stored picture). The drag dropped the focus, so Tab starts at the time scale slider.
+    // The labels of the first sliders show their value and change every step: the focus has to stay on the slider anyway (it is known by its rectangle)
+    kit.Check(proc(ctx: ^kit.Context) -> bool { time_scale_before = osc[0].time_scale; amplitude_before = osc[0].amplitude; offset_before = osc[1].offset; return true }, "the values are noted"),
+    kit.Tap(.TAB),
+    kit.Tap(.RIGHT),
+    kit.Tap(.RIGHT),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return abs(osc[0].time_scale - (time_scale_before + 0.6)) < 0.001 && osc[0].amplitude == amplitude_before }, "Tab and Right twice move the time scale by 0.6 (a twentieth of 6, twice) and only that"),
+    kit.Tap(.TAB),
+    kit.Tap(.LEFT),
+    kit.Tap(.LEFT),
+    kit.Tap(.LEFT),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return abs(osc[0].amplitude - (amplitude_before - 4.8)) < 0.001 }, "the next Tab goes to the x amplitude, whose label changes with every step, and Left three times takes 4.8 off"),
+    // five more Tabs: x phase, x offset, y amplitude, y phase, y offset
+    kit.Tap(.TAB), kit.Tap(.TAB), kit.Tap(.TAB), kit.Tap(.TAB), kit.Tap(.TAB),
+    kit.Tap(.RIGHT),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return abs(osc[1].offset - (offset_before + 1.6)) < 0.001 }, "five more Tabs reach the y offset slider and Right moves it by 1.6"),
 }
+
+time_scale_before, amplitude_before, offset_before: f32
