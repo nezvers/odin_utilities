@@ -108,7 +108,10 @@ init :: proc(ctx: ^kit.Context) {
         io = fb.IoPlatform()
     }
     fb.FileBrowserInit(&state.browser, io, state.entries[:], state.names[:])
-    if memory { fb.FileBrowserSetDirectories(&state.browser, "/demo/pictures", "") }
+    if memory {
+        fb.FileBrowserSetDirectories(&state.browser, "/demo/pictures", "")
+        fb.DrivesAdd(&state.browser.drives, "/demo")        // a second root, so the drive dropdown has something to choose
+    }
 }
 
 finit :: proc(ctx: ^kit.Context) {
@@ -377,6 +380,13 @@ findRow :: proc(row: int) -> bool {
     return found
 }
 
+// option `index` of the open drive dropdown: the popup hangs under the box, its padding is 2 and an option is as high as the box
+findDriveOption :: proc(index: int) -> bool {
+    rect, found := ui.UiElementRect(&state.ctx, ui.UiIdPath(DIALOG, "##drive"))
+    if found { target = {rect.x + rect.z * 0.5, rect.y + rect.w + 2 + (f32(index) + 0.5) * rect.w} }
+    return found
+}
+
 DIALOG_OPEN :: "Open a file##file_browser"
 DIALOG_SAVE :: "Save a file##file_browser"
 DIALOG :: DIALOG_OPEN
@@ -419,6 +429,23 @@ script: []kit.Step = {
     kit.Tap(.ENTER),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return directory() == "/demo/sounds" && state.browser.listing.count == 2 }, "the typed path shows the sounds"),
+    // the drive dropdown (roots "/" and "/demo" in memory): open it, choose the second, the dialog shows it; the typed path takes it back
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return find(DIALOG_OPEN, "##drive") }, "the drive dropdown"),
+    kit.ClickAt(&target),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return findDriveOption(1) }, "the second drive of the open dropdown"),
+    kit.ClickAt(&target),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return directory() == "/demo" && state.browser.listing.count == 3 }, "a drive shows its root (pictures, saved, sounds)"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return find(DIALOG_OPEN, "##path") }, "the path field again"),
+    kit.ClickAt(&target),
+    kit.KeyDownStep(.LEFT_CTRL),
+    kit.Tap(.A),
+    kit.KeyUpStep(.LEFT_CTRL),
+    kit.Type("/demo/sounds"),
+    kit.Tap(.ENTER),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return directory() == "/demo/sounds" && state.browser.listing.count == 2 }, "back in the sounds"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return find(DIALOG_OPEN, "##name") }, "the name field"),
     kit.ClickAt(&target),
     kit.Type("button_sound.wav"),
