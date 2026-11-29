@@ -702,9 +702,34 @@ BROWSER_CHECKS := [?]BrowserCheck{
 }
 
 // A check that runs in a browser: the program prints its verdict and exits 0 (passed), 1 (failed) or 3 (no browser on this machine: not a failure)
+// A check that builds and loads a page is long and prints nothing while it runs: a thread says "still running" every QUIET_SECONDS
+Watch :: struct {
+    name: string,
+    start: time.Tick,
+    done: bool,     // atomic
+}
+
+watchCheck :: proc(data: rawptr) {
+    watch: ^Watch = cast(^Watch)data
+    waited: f64
+    for !sync.atomic_load(&watch.done) {
+        time.sleep(500 * time.Millisecond)
+        waited += 0.5
+        if waited >= QUIET_SECONDS && !sync.atomic_load(&watch.done) {
+            waited = 0
+            fmt.printfln("  ... still running: browser %s (%.0f s)", watch.name, time.duration_seconds(time.tick_since(watch.start)))
+        }
+    }
+}
+
 runBrowserCheck :: proc(name: string, command: []string, working_dir: string) -> bool {
     start: time.Tick = time.tick_now()
+    watch: Watch = {name = name, start = start}
+    watcher: ^thread.Thread = thread.create_and_start_with_data(&watch, watchCheck)
     state, stdout, stderr, err := os.process_exec({command = command, working_dir = working_dir}, context.allocator)
+    sync.atomic_store(&watch.done, true)
+    thread.join(watcher)
+    thread.destroy(watcher)
     seconds: f64 = time.duration_seconds(time.tick_since(start))
     if err != nil {
         fmt.printfln("FAIL browser %s: cannot start odin: %v", name, err)
