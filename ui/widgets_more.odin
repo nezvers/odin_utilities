@@ -145,11 +145,26 @@ UiListBox :: proc(ctx: ^Context, name: string, items: []string, selected: ^int, 
     metrics: ^Metrics = &ctx.style.metrics
     height: f32 = (metrics.control_height * 0.85 + metrics.gap) * f32(visible_items) + metrics.gap * 2
     if UiScroll(ctx, name, {Fixed(metrics.control_width * 1.4), Fixed(height)}, {padding = PaddingAll(4), gap = 2}) {
+        // type-ahead: a letter moves the focus to the next item that starts with it (after the focused one, wrapping), like in a dropdown
+        typed: MenuTypeAhead
+        letter: u8 = lowerAscii(ctx.input.text[0]) if ctx.input.text_count > 0 else 0
         for item, i in items {
-            if UiSelectable(ctx, UiFormat(ctx, "%s##%d", item, i), selected^ == i) {
+            label: string = UiFormat(ctx, "%s##%d", item, i)
+            if letter != 0 {
+                item_id: Id = UiId(ctx, label)
+                if len(item) > 0 && lowerAscii(item[0]) == letter {
+                    if typed.first == 0 { typed.first = item_id }
+                    if typed.seen_focus && typed.target == 0 { typed.target = item_id }
+                }
+                if ctx.focus == item_id { typed.seen_focus = true }
+            }
+            if UiSelectable(ctx, label, selected^ == i) {
                 selected^ = i
                 changed = true
             }
+        }
+        if typed.seen_focus {
+            if typed.target != 0 { ctx.focus = typed.target } else if typed.first != 0 { ctx.focus = typed.first }
         }
     }
     return
@@ -578,6 +593,12 @@ MenuTypeAhead :: struct {
     seen_focus: bool,
     first: Id,
     target: Id,
+}
+
+// The lower case of an ASCII letter, other bytes as they are
+@(private)
+lowerAscii :: proc(c: u8) -> u8 {
+    return c + ('a' - 'A') if c >= 'A' && c <= 'Z' else c
 }
 
 // One entry of the menu at the current depth: type-ahead looks at it (a letter moves the focus to the next entry that starts with it, wrapping, like in a dropdown)

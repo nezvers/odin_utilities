@@ -33,6 +33,8 @@ VirtualList :: struct {
     chosen: []bool,             // the program says which rows are part of a selection of several (drawn like the selected one): by row, only the rows in view are asked
     marked: int,                // the program marks a row (the target of a drop) by its number plus one: 0 is none
     text: bool,                 // the rows are read and not picked (a log): the list takes the wheel and the bar but not the pointer or the keys, so that the pointer is for the selection of text (UiSelectRows)
+    labels: proc(row: int, data: rawptr) -> string,   // optional: the text of a row, for type-ahead (a typed letter selects the next row that starts with it); the list only declares the rows in view
+    labels_data: rawptr,        // handed to `labels`
     row_width: f32,             // 0: a row is as wide as the list; else it is this wide and the list scrolls sideways when it is wider than the view (tables)
 }
 
@@ -88,6 +90,17 @@ virtualOpen :: proc(ctx: ^Context, id: Id, list: ^VirtualList, count: int, row_h
         if .PAGE_UP in actions { target = max(list.selected, 0) - page }
         if .HOME in actions { target = 0 }
         if .END in actions { target = count - 1 }
+        if list.labels != nil && ctx.input.text_count > 0 {
+            letter: u8 = lowerAscii(ctx.input.text[0])
+            for step in 1 ..= count {
+                row: int = (max(list.selected, -1) + step) % count
+                text: string = list.labels(row, list.labels_data)
+                if len(text) > 0 && lowerAscii(text[0]) == letter {
+                    target = row
+                    break
+                }
+            }
+        }
         target = clamp(target, 0, count - 1)
         if target != list.selected {
             list.selected = target
