@@ -6,3 +6,8 @@ package demo_common
 import kit "../../demo_kit"
 
 demos: []kit.Demo = {demo_sfx}
+
+// The volume of the damage effect: the web page shows it to the click-through that drags its slider
+DamageVolume :: proc() -> f32 {
+    return damage_volume()
+}

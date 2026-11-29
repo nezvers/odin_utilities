@@ -42,6 +42,8 @@ arena_schema_server/
 providers.local.txt
 /file_browser/demo_web/game/bin/
 /file_browser/demo_web/game/build/
+/sound_effects/demo_web/game/bin/
+/sound_effects/demo_web/game/build/
 /simd/web_check/game/bin/
 /simd/web_check/game/build/
 # measured by tool/test (a hint for the order of a --jobs run)

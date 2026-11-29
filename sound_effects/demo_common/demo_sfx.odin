@@ -63,6 +63,12 @@ finit :: proc(ctx: ^kit.Context) {
     kit.SoundUnload(ctx, sounds[DAMAGE])
 }
 
+// What the web click-through reads to know what a drag did to the damage volume slider
+@(private="package")
+damage_volume :: proc() -> f32 {
+    return settings[DAMAGE].volume
+}
+
 play :: proc(ctx: ^kit.Context, id: sfx.SoundId) {
     triggered[id] += 1
     volume, pitch, ok := sfx.SoundBankTrigger(&bank, id, ctx.time)
