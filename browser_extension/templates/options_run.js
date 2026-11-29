@@ -8,6 +8,8 @@
 	const canvas = document.getElementById("webgl-canvas");
 	canvas.addEventListener("contextmenu", (event) => event.preventDefault());
 	canvas.addEventListener("mousedown", () => canvas.focus());
+	// Tab belongs to the page (the ui walks its widgets with it): the browser must not move its own focus out of the canvas
+	window.addEventListener("keydown", (event) => { if (event.key === "Tab") event.preventDefault(); }, true);
 	const wasmMemoryInterface = new odin.WasmMemoryInterface();
 	wasmMemoryInterface.setIntSize(4);
 

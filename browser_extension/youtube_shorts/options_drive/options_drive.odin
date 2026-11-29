@@ -126,12 +126,9 @@ OptionsCheck :: proc(folder: string, name: string, browser: browser_drive.Browse
 	key(driver, "Tab")
 	key(driver, "Space")
 	check(&failures, waitSettings(driver, "redirect=1 save=1 download=0"), "the third Tab and Space switch the third toggle off", settings(driver))
-	// Chrome 158 takes this Shift+Tab as a Tab (the focus wraps to the first toggle) although file_browser's Shift+Tab works there: not understood yet, so only Edge checks it (TODO.md)
-	if browser == .EDGE {
-		key(driver, "Tab", {.SHIFT})
-		key(driver, "Space")
-		check(&failures, waitSettings(driver, "redirect=1 save=0 download=0"), "Shift+Tab goes back to the second toggle", settings(driver))
-	}
+	key(driver, "Tab", {.SHIFT})
+	key(driver, "Space")
+	check(&failures, waitSettings(driver, "redirect=1 save=0 download=0"), "Shift+Tab goes back to the second toggle", settings(driver))
 	shot(driver, screenshots, browser_name, "4_keyboard")
 
 	errors: string = browser_drive.DriverConsoleErrors(driver)
