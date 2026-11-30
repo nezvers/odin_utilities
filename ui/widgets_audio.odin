@@ -83,7 +83,8 @@ FaderHandleHeight :: proc(width: f32) -> f32 {
 }
 
 // A slider that stands up (the top is the maximum): the pointer sets the value where it is, the wheel and the up and down keys step it, a double click sets
-// `default_value`. The style gets value 0..1, the real number and its text.
+// `default_value`, so does a Ctrl + click. Dragging with Shift held moves the value at a tenth of the speed (from where it is, not to the pointer, until the button goes up).
+// The style gets value 0..1, the real number and its text.
 UiFader :: proc(ctx: ^Context, name: string, value: ^f32, minimum: f32 = 0, maximum: f32 = 1, default_value: f32 = 0, size: Size = {}, format: string = "%.2f", disabled: bool = false) -> (changed: bool) {
     id: Id = UiId(ctx, name)
     state: ^WidgetState = stateGet(ctx, id)
@@ -95,13 +96,33 @@ UiFader :: proc(ctx: ^Context, name: string, value: ^f32, minimum: f32 = 0, maxi
         value^ = clamped
         return true
     }
-    if interaction.double_clicked {
+    if interaction.pressed && ctx.input.mouse_pressed && .CTRL in ctx.input.modifiers {
+        changed = set(value, default_value, minimum, maximum) || changed
+        state.cursor = 1                    // the drag that may follow leaves it
+        state.drag = ctx.input.mouse_position
+    } else if interaction.double_clicked {
         changed = set(value, default_value, minimum, maximum) || changed
     } else if interaction.pressed && (ctx.input.mouse_down || ctx.input.mouse_released) && state.rect.w > 0 && range != 0 {
+        // state.cursor: 0 the pointer sets the value, 1 a Ctrl + click set the default, 2 a fine drag (relative, Shift makes it a tenth)
+        if ctx.input.mouse_pressed {
+            state.drag = ctx.input.mouse_position
+            state.cursor = 0
+        }
+        if state.cursor == 0 && .SHIFT in ctx.input.modifiers {
+            state.cursor = 2
+            state.drag = ctx.input.mouse_position
+        }
         handle: f32 = FaderHandleHeight(state.rect.z)
         run: f32 = max(state.rect.w - handle, 1)
-        t: f32 = clamp(1 - (ctx.input.mouse_position.y - state.rect.y - handle * 0.5) / run, 0, 1)
-        changed = set(value, minimum + t * range, minimum, maximum) || changed
+        switch state.cursor {
+        case 0:
+            t: f32 = clamp(1 - (ctx.input.mouse_position.y - state.rect.y - handle * 0.5) / run, 0, 1)
+            changed = set(value, minimum + t * range, minimum, maximum) || changed
+        case 2:
+            moved: f32 = (state.drag.y - ctx.input.mouse_position.y) / run
+            state.drag = ctx.input.mouse_position
+            changed = set(value, value^ + moved * range * (KNOB_FINE_FACTOR if .SHIFT in ctx.input.modifiers else 1), minimum, maximum) || changed
+        }
     }
     if interaction.hovered && ctx.input.wheel.y != 0 {
         changed = set(value, value^ + ctx.input.wheel.y * range * WHEEL_STEP, minimum, maximum) || changed
