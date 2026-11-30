@@ -1743,6 +1743,32 @@ audioFrame :: proc(harness: ^Harness, input: Input, knob: ^f32, fader: ^f32) -> 
 }
 
 @(test)
+test_a_knob_drags_a_tenth_as_fast_with_shift_and_resets_on_ctrl_click :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    knob: f32 = 5
+    fader: f32 = 0.5
+    with :: proc(input: Input, modifiers: Modifiers) -> Input {
+        result: Input = input
+        result.modifiers = modifiers
+        return result
+    }
+    for _ in 0 ..< 3 { audioFrame(harness, pointerAt({20, 20}), &knob, &fader) }
+    audioFrame(harness, with(pointerAt({20, 20}, true, true), {.SHIFT}), &knob, &fader)
+    for i in 1 ..= 8 { audioFrame(harness, with(pointerAt({20, 20 - f32(i) * 10}, true), {.SHIFT}), &knob, &fader) }
+    audioFrame(harness, pointerAt({20, -60}, false, false, true), &knob, &fader)
+    testing.expect(t, abs(knob - (5 + 10 * 80.0 * KNOB_FINE_FACTOR / KNOB_DRAG_PIXELS)) < 0.01, "Shift: a tenth of the speed")
+    // Ctrl + click: the default, and dragging on does not move it
+    audioFrame(harness, pointerAt({20, 20}), &knob, &fader)
+    audioFrame(harness, with(pointerAt({20, 20}, true, true), {.CTRL}), &knob, &fader)
+    testing.expect_value(t, knob, 5)
+    for i in 1 ..= 4 { audioFrame(harness, with(pointerAt({20, 20 - f32(i) * 10}, true), {.CTRL}), &knob, &fader) }
+    audioFrame(harness, pointerAt({20, -20}, false, false, true), &knob, &fader)
+    testing.expect_value(t, knob, 5)
+}
+
+@(test)
 test_a_knob_turns_by_dragging_up_and_resets_on_a_double_click :: proc(t: ^testing.T) {
     harness: ^Harness = new(Harness)
     defer free(harness)
