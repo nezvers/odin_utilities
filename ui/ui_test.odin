@@ -442,6 +442,88 @@ test_dropdown_opens_and_selects :: proc(t: ^testing.T) {
     testing.expect_value(t, seen.kinds[.DROPDOWN_ITEM], 0)              // the list closed
 }
 
+@(private = "file")
+dropListFrame :: proc(harness: ^Harness, input: Input, options: []string, selected: ^int, screen: Vec2 = {400, 300}) -> (changed: bool) {
+    frame(harness, input, screen)
+    // the box sits at the right of the screen, like a menu of a plugin window
+    if UiRow(&harness.ctx, {size = {Grow(), Fixed(28)}, align = {x = .RIGHT}}) {
+        changed = UiDropList(&harness.ctx, "Preset", options, selected, {Fixed(60), {}})
+    }
+    UiEnd(&harness.ctx)
+    UiRender(&harness.ctx)
+    return
+}
+
+@(private = "file")
+dropListOpen :: proc(harness: ^Harness, options: []string, selected: ^int, screen: Vec2 = {400, 300}) -> (popup: Rect, ok: bool) {
+    box: Vec2 = {screen.x - 20, 14}
+    dropListFrame(harness, pointerAt({-1, -1}), options, selected, screen)
+    dropListFrame(harness, pointerAt(box), options, selected, screen)
+    dropListFrame(harness, pointerAt(box, true, true), options, selected, screen)
+    dropListFrame(harness, pointerAt(box, false, false, true), options, selected, screen)
+    dropListFrame(harness, pointerAt({-1, -1}), options, selected, screen)
+    dropListFrame(harness, pointerAt({-1, -1}), options, selected, screen)
+    return UiElementRect(&harness.ctx, IdFromString("popup", UiIdPath("Preset")))
+}
+
+@(test)
+test_a_drop_list_opens_as_wide_as_its_longest_option_inside_of_the_screen :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    options: [4]string = {"Reset", "Tube Crunch", "Dan Worall's Loudness War", "Roar"}
+    selected: int = 0
+    popup, ok := dropListOpen(harness, options[:], &selected)
+    if !testing.expect(t, ok, "the list is open") { return }
+    testing.expect(t, popup.z >= UiDropListWidth(&harness.ctx, options[2:3]) - 40, "the longest name fits")
+    testing.expect(t, popup.z < 300, "the list is not as wide as the screen")
+    testing.expect(t, popup.x >= 0 && popup.x + popup.z <= 400, "inside of the screen")
+    testing.expect(t, abs(popup.x + popup.z - 400) < 1, "a box at the right edge: the list is joined at its right edge")
+    testing.expect(t, popup.y >= 27, "under the box")
+}
+
+@(test)
+test_a_drop_list_in_a_low_screen_scrolls_and_stays_inside :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    options: [12]string = {"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"}
+    selected: int = 0
+    popup, ok := dropListOpen(harness, options[:], &selected, {400, 120})
+    if !testing.expect(t, ok, "the list is open") { return }
+    testing.expect(t, popup.y + popup.w <= 120, "the list ends inside of the screen")
+    testing.expect(t, popup.w < 12 * 28, "it is lower than all of its options: the rest scrolls")
+    testing.expect(t, seen.kinds[.SCROLLBAR] > 0, "with a bar")
+}
+
+@(test)
+test_the_arrows_walk_a_drop_list_and_enter_takes_the_option :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    options: [5]string = {"a", "b", "c", "d", "e"}
+    selected: int = 1
+    _, ok := dropListOpen(harness, options[:], &selected)
+    if !testing.expect(t, ok, "the list is open") { return }
+    key :: proc(action: Action) -> Input {
+        input: Input = pointerAt({-1, -1})
+        input.actions += {action}
+        return input
+    }
+    dropListFrame(harness, key(.DOWN), options[:], &selected)
+    dropListFrame(harness, key(.DOWN), options[:], &selected)
+    dropListFrame(harness, key(.UP), options[:], &selected)
+    testing.expect_value(t, selected, 1)                    // walking does not choose
+    changed: bool = dropListFrame(harness, key(.END), options[:], &selected)
+    testing.expect(t, !changed)
+    changed = dropListFrame(harness, key(.ACCEPT), options[:], &selected)
+    testing.expect_value(t, selected, 4)
+    testing.expect(t, changed, "Enter takes the option")
+    dropListFrame(harness, pointerAt({-1, -1}), options[:], &selected)
+    state: ^WidgetState = stateFind(&harness.ctx, UiIdPath("Preset"))
+    testing.expect(t, state != nil && !state.open, "and closes the list")
+}
+
 @(test)
 test_scroll_container_takes_the_wheel :: proc(t: ^testing.T) {
     harness: ^Harness = new(Harness)

@@ -530,7 +530,7 @@ that gives the face buttons pictures. The kit has gamepad input now: `kit.PadBut
 
 ## Known limits
 
-- Popups stay on the screen (`Floating.keep_inside`: they flip to the side with room, else are pushed in). `UiDropdown` splits a long list into columns and scrolls them sideways when they are wider than the screen; `UiCombo` shows fewer rows; `UiMenu` content is only moved, never split.
+- Popups stay on the screen (`Floating.keep_inside`: they flip to the side with room, else are pushed in). `UiDropdown` splits a long list into columns and scrolls them sideways when they are wider than the screen; `UiCombo` shows fewer rows; `UiDropList` keeps one column as wide as its widest option, on the side of the box with more room, and scrolls it (bar, wheel, keys) when it does not fit, with the arrow keys, Home, End, pages and Enter (a plugin window); `UiMenu` content is only moved, never split.
 a text field edits one line of UTF-8 and scrolls it sideways (a text area has several lines, wrapped by words); a field fades the edges where its text is cut (the default style; no ellipsis), and a drag past an edge walks the cursor along the text;
 an element that is declared after the floating element that names it as parent is not found (declare the parent first).
 
