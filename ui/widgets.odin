@@ -425,16 +425,41 @@ UiToggle :: proc(ctx: ^Context, name: string, value: ^bool, size: Size = {}, dis
 }
 
 // A bar that sets `value` between `minimum` and `maximum` while the mouse is dragged on it. True while it changes.
-// The style gets value 0..1, the real number (`actual`) and its text made with `format`.
-UiSlider :: proc(ctx: ^Context, name: string, value: ^f32, minimum: f32 = 0, maximum: f32 = 1, size: Size = {}, format: string = "%.2f", disabled: bool = false) -> (changed: bool) {
+// The style gets value 0..1, the real number (`actual`) and its text made with `format`. Dragging with Shift held moves the value at a tenth of the speed (KNOB_FINE_FACTOR, from
+// where it is, not to the pointer, until the button goes up); with a `default_value` a Ctrl + click sets it.
+UiSlider :: proc(ctx: ^Context, name: string, value: ^f32, minimum: f32 = 0, maximum: f32 = 1, size: Size = {}, format: string = "%.2f", disabled: bool = false, default_value: Maybe(f32) = nil) -> (changed: bool) {
     id: Id = UiId(ctx, name)
     state: ^WidgetState = stateGet(ctx, id)
     interaction: Interaction = widgetBehavior(ctx, id, disabled)
     range: f32 = maximum - minimum
     // the frame the button goes up still counts: the pointer may have moved since the last one
     if interaction.pressed && (ctx.input.mouse_down || ctx.input.mouse_released) && state.rect.z > 0 && range != 0 {
-        t: f32 = clamp((ctx.input.mouse_position.x - state.rect.x) / state.rect.z, 0, 1)
-        new_value: f32 = minimum + t * range
+        // state.cursor: 0 the pointer sets the value, 1 a Ctrl + click set the default (the drag leaves it), 2 a fine drag (relative, Shift makes it a tenth)
+        if ctx.input.mouse_pressed {
+            state.drag = ctx.input.mouse_position
+            state.cursor = 0
+            if reset, has_default := default_value.?; has_default && .CTRL in ctx.input.modifiers {
+                state.cursor = 1
+                if reset != value^ {
+                    value^ = clamp(reset, min(minimum, maximum), max(minimum, maximum))
+                    changed = true
+                }
+            }
+        }
+        if state.cursor == 0 && .SHIFT in ctx.input.modifiers {
+            state.cursor = 2
+            state.drag = ctx.input.mouse_position
+        }
+        new_value: f32 = value^
+        switch state.cursor {
+        case 0:
+            t: f32 = clamp((ctx.input.mouse_position.x - state.rect.x) / state.rect.z, 0, 1)
+            new_value = minimum + t * range
+        case 2:
+            moved: f32 = (ctx.input.mouse_position.x - state.drag.x) / state.rect.z
+            state.drag = ctx.input.mouse_position
+            new_value = clamp(value^ + moved * range * (KNOB_FINE_FACTOR if .SHIFT in ctx.input.modifiers else 1), min(minimum, maximum), max(minimum, maximum))
+        }
         if new_value != value^ {
             value^ = new_value
             changed = true

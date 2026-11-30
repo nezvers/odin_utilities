@@ -1769,6 +1769,36 @@ test_a_knob_drags_a_tenth_as_fast_with_shift_and_resets_on_ctrl_click :: proc(t:
 }
 
 @(test)
+test_a_fader_drags_fine_with_shift_and_resets_on_ctrl_click :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    knob: f32 = 5
+    fader: f32 = 0.5
+    with :: proc(input: Input, modifiers: Modifiers) -> Input {
+        result: Input = input
+        result.modifiers = modifiers
+        return result
+    }
+    for _ in 0 ..< 3 { audioFrame(harness, pointerAt({20, 20}), &knob, &fader) }
+    state: ^WidgetState = stateFind(&harness.ctx, UiIdPath("Vol"))
+    if !testing.expect(t, state != nil) { return }
+    middle: Vec2 = {state.rect.x + state.rect.z / 2, state.rect.y + state.rect.w / 2}
+    audioFrame(harness, pointerAt(middle), &knob, &fader)
+    // Shift: the value moves from where it was, by a tenth of the distance the pointer went
+    audioFrame(harness, with(pointerAt(middle, true, true), {.SHIFT}), &knob, &fader)
+    testing.expect(t, near(fader, 0.5), "a Shift press does not jump to the pointer")
+    audioFrame(harness, with(pointerAt({middle.x, middle.y - 30}, true), {.SHIFT}), &knob, &fader)
+    run: f32 = max(state.rect.w - FaderHandleHeight(state.rect.z), 1)
+    testing.expect(t, near(fader, 0.5 + 30 / run * KNOB_FINE_FACTOR), "a tenth of the speed")
+    audioFrame(harness, pointerAt({middle.x, middle.y - 30}, false, false, true), &knob, &fader)
+    // Ctrl + click: the default
+    audioFrame(harness, pointerAt({middle.x, middle.y - 30}), &knob, &fader)
+    audioFrame(harness, with(pointerAt({middle.x, middle.y - 30}, true, true), {.CTRL}), &knob, &fader)
+    testing.expect(t, near(fader, 0.5), "Ctrl + click sets the default")
+}
+
+@(test)
 test_a_knob_turns_by_dragging_up_and_resets_on_a_double_click :: proc(t: ^testing.T) {
     harness: ^Harness = new(Harness)
     defer free(harness)
