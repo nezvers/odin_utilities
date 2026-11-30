@@ -34,7 +34,7 @@ DrawKnob :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
     center: ui.Vec2 = ui.RectCenter(info.rect)
     radius: f32 = side * 0.5 - 3
     disabled: bool = .DISABLED in info.flags
-    if .FOCUSED in info.flags { FocusRing(painter, info, 1) }
+    if .FOCUSED in info.flags && !theme.no_knob_focus_ring { FocusRing(painter, info, 1) }
     FillRounded(painter, {center.x - radius, center.y - radius, radius * 2, radius * 2}, 1, ControlColor(theme, info))
     thickness: f32 = max(side * 0.07, 2)
     arc_radius: f32 = radius - thickness
