@@ -56,6 +56,7 @@ Theme :: struct {
     hover: f32,                     // how much of the text color is mixed into a control under the pointer
     press: f32,                     // and while it is pressed
     rounding: f32,                  // controls: 0 sharp .. 1 full round
+    no_knob_focus_ring: bool,       // a knob with the keyboard focus is not outlined (a plugin whose knobs are used with the pointer)
     panel_rounding: f32,
     max_radius: f32,                // pixels, 0: no limit
     panel_max_radius: f32,

@@ -7,6 +7,8 @@ package ui
 KNOB_DRAG_PIXELS :: 160
 // The part of the range one step of the wheel moves a knob or a fader.
 WHEEL_STEP :: 0.02
+// Dragging with Shift held turns a knob this much of the usual speed (fine adjustment).
+KNOB_FINE_FACTOR :: 0.1
 
 @(private)
 normalizedOf :: proc(value: f32, minimum: f32, maximum: f32) -> f32 {
@@ -28,14 +30,21 @@ UiKnob :: proc(ctx: ^Context, name: string, value: ^f32, minimum: f32 = 0, maxim
         value^ = clamped
         return true
     }
-    if interaction.double_clicked {
+    // Ctrl + click: the default; the drag that may follow does not move it away again
+    if interaction.pressed && ctx.input.mouse_pressed && .CTRL in ctx.input.modifiers {
+        changed = set(value, default_value, minimum, maximum) || changed
+        state.drag = ctx.input.mouse_position
+        state.cursor = 1
+    } else if interaction.double_clicked {
         changed = set(value, default_value, minimum, maximum) || changed
     } else if interaction.pressed && (ctx.input.mouse_down || ctx.input.mouse_released) {
         if ctx.input.mouse_pressed {
             state.drag = ctx.input.mouse_position
-        } else {
+            state.cursor = 0
+        } else if state.cursor == 0 {
             moved: f32 = state.drag.y - ctx.input.mouse_position.y
             state.drag = ctx.input.mouse_position
+            if .SHIFT in ctx.input.modifiers { moved *= KNOB_FINE_FACTOR }
             changed = set(value, value^ + moved * range / KNOB_DRAG_PIXELS, minimum, maximum) || changed
         }
     }
