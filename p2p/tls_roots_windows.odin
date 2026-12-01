@@ -72,7 +72,6 @@ X509_ASN_ENCODING :: 1
 @(default_calling_convention = "system")
 foreign p2p_crypt32 {
     CertCreateCertificateContext :: proc(encoding: win.DWORD, encoded: [^]byte, size: win.DWORD) -> ^win.CERT_CONTEXT ---
-    CertOpenStore :: proc(provider: rawptr, encoding: win.DWORD, crypt_provider: uintptr, flags: win.DWORD, parameter: rawptr) -> win.HCERTSTORE ---
     CertAddCertificateContextToStore :: proc(store: win.HCERTSTORE, certificate: ^win.CERT_CONTEXT, disposition: win.DWORD, stored: ^^win.CERT_CONTEXT) -> win.BOOL ---
     CertGetCertificateChain :: proc(engine: rawptr, certificate: ^win.CERT_CONTEXT, time: ^win.FILETIME, additional_store: win.HCERTSTORE, parameter: ^CertChainPara, flags: win.DWORD, reserved: rawptr, chain: ^^CertChainContext) -> win.BOOL ---
     CertFreeCertificateChain :: proc(chain: ^CertChainContext) ---
@@ -126,7 +125,7 @@ TlsSystemTrust :: proc(chain: [][]byte) -> (root: []byte, ok: bool) {
     }
     defer win.CertFreeCertificateContext(leaf)
     // the other certificates of the server go in a store of memory so that the chain can use them
-    store: win.HCERTSTORE = CertOpenStore(rawptr(uintptr(CERT_STORE_PROV_MEMORY)), 0, 0, 0, nil)
+    store: win.HCERTSTORE = win.CertOpenStore(transmute(win.LPCSTR)uintptr(CERT_STORE_PROV_MEMORY), 0, nil, 0, nil)      // the system package declares it now (another type of signature would not link)
     if store == nil {
         return
     }
