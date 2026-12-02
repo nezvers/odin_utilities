@@ -2,6 +2,7 @@
 // Not part of the OpenFX headers (a host is written against the C API, the standard only describes the bundle layout).
 package openfx
 
+import "base:runtime"
 import "core:c"
 import "core:dynlib"
 import "core:testing"
@@ -67,6 +68,57 @@ OfxBundleBinaryPath :: proc(bundle: string, allocator := context.allocator) -> s
     platform: string
     when ODIN_OS == .Windows { platform = "Win64" } else when ODIN_OS == .Darwin { platform = "MacOS" } else { platform = "Linux-x86-64" }
     return fmt.aprintf("%s/Contents/%s/%s", bundle, platform, name, allocator = allocator)
+}
+
+// Find the binaries of all bundles `*.ofx.bundle` under a folder (subfolders too, a bundle is not searched inside).
+// Only bundles whose binary exists are listed. The caller owns the paths and the array: OfxBundlePathsDelete.
+OfxFindBundles :: proc(root: string, allocator := context.allocator) -> (paths: [dynamic]string) {
+    paths = make([dynamic]string, allocator)
+    findBundles(root, &paths, 0, allocator)
+    return
+}
+
+OfxBundlePathsDelete :: proc(paths: [dynamic]string) {
+    for path in paths { delete(path, paths.allocator) }
+    delete(paths)
+}
+
+@(private="file")
+BUNDLE_SEARCH_DEPTH :: 4
+
+@(private="file")
+findBundles :: proc(folder: string, paths: ^[dynamic]string, depth: int, allocator: runtime.Allocator) {
+    entries, err := os.read_directory_by_path(folder, -1, context.temp_allocator)
+    if err != nil { return }
+    for entry in entries {
+        if entry.type != .Directory { continue }
+        if strings.has_suffix(entry.name, ".ofx.bundle") {
+            binary: string = OfxBundleBinaryPath(entry.fullpath, context.temp_allocator)
+            if os.exists(binary) { append(paths, strings.clone(binary, allocator)) }
+        } else if depth < BUNDLE_SEARCH_DEPTH {
+            findBundles(entry.fullpath, paths, depth + 1, allocator)
+        }
+    }
+}
+
+// The folders a host searches for plug-ins: the ones in OFX_PLUGIN_PATH (separated by ; on Windows, : elsewhere), then the standard one
+// of the platform. The caller owns the array and the strings: OfxBundlePathsDelete.
+OfxPluginFolders :: proc(allocator := context.allocator) -> (folders: [dynamic]string) {
+    folders = make([dynamic]string, allocator)
+    separator: string = ";" when ODIN_OS == .Windows else ":"
+    if value, found := os.lookup_env("OFX_PLUGIN_PATH", context.temp_allocator); found {
+        for part in strings.split_iterator(&value, separator) {
+            if len(part) > 0 { append(&folders, strings.clone(part, allocator)) }
+        }
+    }
+    when ODIN_OS == .Windows {
+        append(&folders, strings.clone(`C:\Program Files\Common Files\OFX\Plugins`, allocator))
+    } else when ODIN_OS == .Darwin {
+        append(&folders, strings.clone("/Library/OFX/Plugins", allocator))
+    } else {
+        append(&folders, strings.clone("/usr/OFX/Plugins", allocator))
+    }
+    return
 }
 
 @(test)
@@ -181,4 +233,43 @@ test_a_host_loads_a_plugin_binary_and_describes_it :: proc(t: ^testing.T) {
 
     testing.expect_value(t, OfxPluginAction(plugin, "OfxActionUnknownToThePlugin"), OFX_STAT_REPLY_DEFAULT)
     testing.expect_value(t, OfxPluginAction(plugin, OFX_ACTION_UNLOAD), OFX_STAT_OK)
+}
+
+// The plug-in found by the scanner: a folder of bundles is searched and the binary of a bundle loads.
+@(test)
+test_the_scanner_finds_bundles_and_their_plugins_load :: proc(t: ^testing.T) {
+    source: string = #directory + "example_invert"
+    root: string = fmt.tprintf("%s/scan_test", #directory)
+    _ = os.remove_all(root)
+    defer os.remove_all(root)
+    bundle: string = fmt.tprintf("%s/vendor/Invert.ofx.bundle", root)
+    binary: string = OfxBundleBinaryPath(bundle, context.temp_allocator)
+    testing.expect(t, os.make_directory_all(fmt.tprintf("%s/Contents", bundle)) == nil)
+    when ODIN_OS == .Windows { testing.expect(t, os.make_directory_all(fmt.tprintf("%s/Contents/Win64", bundle)) == nil) }
+    else when ODIN_OS == .Darwin { testing.expect(t, os.make_directory_all(fmt.tprintf("%s/Contents/MacOS", bundle)) == nil) }
+    else { testing.expect(t, os.make_directory_all(fmt.tprintf("%s/Contents/Linux-x86-64", bundle)) == nil) }
+    // A bundle without a binary, and a folder that is no bundle, are not listed.
+    testing.expect(t, os.make_directory_all(fmt.tprintf("%s/vendor/Empty.ofx.bundle/Contents", root)) == nil)
+
+    state, _, error_output, err := os.process_exec({command = {"odin", "build", source, "-build-mode:dll", "-strict-style", "-vet", fmt.tprintf("-out:%s", binary)}}, context.allocator)
+    defer delete(error_output)
+    testing.expectf(t, err == nil && state.exit_code == 0, "building the plug-in failed: %s", string(error_output))
+    if err != nil || state.exit_code != 0 { return }
+
+    found: [dynamic]string = OfxFindBundles(root)
+    defer OfxBundlePathsDelete(found)
+    testing.expect_value(t, len(found), 1)
+    if len(found) != 1 { return }
+    testing.expect(t, strings.has_suffix(found[0], "Invert.ofx"))
+
+    library, ok := OfxLibraryLoad(found[0])
+    testing.expect(t, ok)
+    if !ok { return }
+    defer OfxLibraryUnload(&library)
+    testing.expect_value(t, OfxLibraryCount(&library), 1)
+
+    folders: [dynamic]string = OfxPluginFolders()
+    defer OfxBundlePathsDelete(folders)
+    testing.expect(t, len(folders) >= 1)
+    testing.expect(t, len(OfxFindBundles("does/not/exist", context.temp_allocator)) == 0)
 }
