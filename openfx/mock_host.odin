@@ -10,6 +10,7 @@ OFX_MOCK_PROPS  :: 32      // properties of one set
 OFX_MOCK_VALUES :: 8       // values of one property
 OFX_MOCK_SETS   :: 16      // property sets: the host, the effect, and one per defined clip or parameter
 OFX_MOCK_PARAMS :: 8
+OFX_MOCK_IMAGES :: 4
 
 OfxMockKind :: enum { None, String, Int, Double, Pointer }
 
@@ -27,6 +28,7 @@ OfxMockSet :: struct {
     props: [OFX_MOCK_PROPS]OfxMockProp,
     used:  int,
     name:  cstring,                 // the name of a clip, for the sets made by clipDefine
+    owner: ^OfxMockHost,            // the mock the set belongs to, so a handle leads back to it
 }
 
 OfxMockHost :: struct {
@@ -35,6 +37,8 @@ OfxMockHost :: struct {
     sets_used: int,
     params: [OFX_MOCK_PARAMS]OfxMockParam,     // see mock_params.odin
     params_used: int,
+    images: [OFX_MOCK_IMAGES]OfxMockClipImage, // see mock_images.odin
+    images_used: int,
 }
 
 // The effect handle that describe actions are given is the set of the effect: sets[1].
@@ -47,6 +51,8 @@ OfxMockHostInit :: proc(mock: ^OfxMockHost, name: cstring = "OdinMockHost") {
     mockSuitesInit()
     mock^ = {}
     mock.sets_used = 2
+    mock.sets[0].owner = mock
+    mock.sets[1].owner = mock
     mock.host = {host = OfxPropertySetHandle(&mock.sets[0]), fetchSuite = mockFetchSuite}
     OfxMockSetString(&mock.sets[0], OFX_PROP_NAME, name)
     OfxMockSetString(&mock.sets[0], OFX_PROP_LABEL, name)
@@ -70,7 +76,7 @@ OfxMockFind :: proc "contextless" (set: ^OfxMockSet, name: cstring) -> ^OfxMockP
 }
 
 // Find the set that clipDefine made for a clip name, or nil.
-OfxMockClip :: proc(mock: ^OfxMockHost, name: cstring) -> ^OfxMockSet {
+OfxMockClip :: proc "contextless" (mock: ^OfxMockHost, name: cstring) -> ^OfxMockSet {
     for i in 2 ..< mock.sets_used {
         if mock.sets[i].name == name { return &mock.sets[i] }
     }
@@ -108,6 +114,10 @@ mockSuitesInit :: proc() {
     mock_image_effect = {
         getPropertySet = mockEffectPropertySet,
         getParamSet = mockEffectParamSet,
+        clipGetHandle = mockClipGetHandle,
+        clipGetImage = mockClipGetImage,
+        clipReleaseImage = mockClipReleaseImage,
+        abort = mockAbort,
         clipDefine = mockClipDefine,
         clipGetPropertySet = mockClipPropertySet,
     }
@@ -152,7 +162,7 @@ mockRead :: proc "contextless" (handle: OfxPropertySetHandle, name: cstring, kin
     return prop, OFX_STAT_OK
 }
 
-@(private="file")
+@(private="package")
 mockSetString :: proc "c" (properties: OfxPropertySetHandle, property: cstring, index: c.int, value: cstring) -> OfxStatus {
     prop: ^OfxMockProp = mockSlot(properties, property, .String, int(index))
     if prop == nil { return OFX_STAT_ERR_BAD_INDEX }
@@ -160,7 +170,7 @@ mockSetString :: proc "c" (properties: OfxPropertySetHandle, property: cstring, 
     return OFX_STAT_OK
 }
 
-@(private="file")
+@(private="package")
 mockSetInt :: proc "c" (properties: OfxPropertySetHandle, property: cstring, index: c.int, value: c.int) -> OfxStatus {
     prop: ^OfxMockProp = mockSlot(properties, property, .Int, int(index))
     if prop == nil { return OFX_STAT_ERR_BAD_INDEX }
@@ -168,7 +178,7 @@ mockSetInt :: proc "c" (properties: OfxPropertySetHandle, property: cstring, ind
     return OFX_STAT_OK
 }
 
-@(private="file")
+@(private="package")
 mockSetDouble :: proc "c" (properties: OfxPropertySetHandle, property: cstring, index: c.int, value: c.double) -> OfxStatus {
     prop: ^OfxMockProp = mockSlot(properties, property, .Double, int(index))
     if prop == nil { return OFX_STAT_ERR_BAD_INDEX }
@@ -176,7 +186,7 @@ mockSetDouble :: proc "c" (properties: OfxPropertySetHandle, property: cstring, 
     return OFX_STAT_OK
 }
 
-@(private="file")
+@(private="package")
 mockSetPointer :: proc "c" (properties: OfxPropertySetHandle, property: cstring, index: c.int, value: rawptr) -> OfxStatus {
     prop: ^OfxMockProp = mockSlot(properties, property, .Pointer, int(index))
     if prop == nil { return OFX_STAT_ERR_BAD_INDEX }
@@ -316,9 +326,7 @@ mockClipDefine :: proc "c" (imageEffect: OfxImageEffectHandle, name: cstring, pr
     mock: ^OfxMockHost = mockOfEffect(imageEffect)
     if mock == nil { return OFX_STAT_ERR_BAD_HANDLE }
     if mock.sets_used >= OFX_MOCK_SETS { return OFX_STAT_ERR_MEMORY }
-    set: ^OfxMockSet = &mock.sets[mock.sets_used]
-    mock.sets_used += 1
-    set^ = {name = name}
+    set: ^OfxMockSet = mockNewSet(mock, name)
     propertySet^ = OfxPropertySetHandle(set)
     return OFX_STAT_OK
 }
@@ -330,10 +338,18 @@ mockClipPropertySet :: proc "c" (clip: OfxImageClipHandle, propHandle: ^OfxPrope
     return OFX_STAT_OK
 }
 
-// The effect handle is sets[1] of a mock and the sets of one mock are contiguous, so the mock is found from the handle.
+// The mock of an effect handle (the set of the effect).
 mockOfEffect :: proc "contextless" (effect: OfxImageEffectHandle) -> ^OfxMockHost {
     if effect == nil { return nil }
-    return cast(^OfxMockHost)(uintptr(effect) - offset_of(OfxMockHost, sets) - size_of(OfxMockSet))
+    return (cast(^OfxMockSet)effect).owner
+}
+
+// Take the next free set of the mock (the caller checked there is one), empty, with the owner and a name.
+mockNewSet :: proc "contextless" (mock: ^OfxMockHost, name: cstring = nil) -> ^OfxMockSet {
+    set: ^OfxMockSet = &mock.sets[mock.sets_used]
+    mock.sets_used += 1
+    set^ = {name = name, owner = mock}
+    return set
 }
 
 @(private="file")

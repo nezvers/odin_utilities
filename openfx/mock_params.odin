@@ -85,9 +85,7 @@ mockParamDefine :: proc "c" (paramSet: OfxParamSetHandle, paramType: cstring, na
     if mock == nil { return OFX_STAT_ERR_BAD_HANDLE }
     if class, _ := mockParamShape(paramType); class == .None { return OFX_STAT_ERR_UNSUPPORTED }
     if mock.params_used >= OFX_MOCK_PARAMS || mock.sets_used >= OFX_MOCK_SETS { return OFX_STAT_ERR_MEMORY }
-    set: ^OfxMockSet = &mock.sets[mock.sets_used]
-    mock.sets_used += 1
-    set^ = {name = name}
+    set: ^OfxMockSet = mockNewSet(mock, name)
     param: ^OfxMockParam = &mock.params[mock.params_used]
     mock.params_used += 1
     param^ = {name = name, type = paramType, set = set}
