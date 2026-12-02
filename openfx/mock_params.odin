@@ -202,3 +202,15 @@ OfxMockParamSetDoubles :: proc "contextless" (mock: ^OfxMockHost, name: cstring,
     param.assigned = true
     return true
 }
+
+// The first value of a double parameter as the plug-in would read it (what was written, else the default), and its range
+// from the min and max properties (0 and 1 when the plug-in set none). ok is false for an unknown name.
+OfxMockParamDouble :: proc "contextless" (mock: ^OfxMockHost, name: cstring) -> (value: c.double, minimum: c.double, maximum: c.double, ok: bool) {
+    param: ^OfxMockParam = OfxMockParamFind(mock, name)
+    if param == nil { return }
+    _, value, _ = mockParamValue(param, 0)
+    minimum, maximum = 0, 1
+    if prop := OfxMockFind(param.set, OFX_PARAM_PROP_MIN); prop != nil && prop.kind == .Double { minimum = prop.doubles[0] }
+    if prop := OfxMockFind(param.set, OFX_PARAM_PROP_MAX); prop != nil && prop.kind == .Double { maximum = prop.doubles[0] }
+    return value, minimum, maximum, true
+}
