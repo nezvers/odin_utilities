@@ -275,6 +275,13 @@ test_a_host_loads_a_plugin_binary_and_describes_it :: proc(t: ^testing.T) {
     OfxMockParamClearKeys(&mock, "amount")
     OfxMockSetDouble(&render_args, OFX_PROP_TIME, 0)
 
+    // The time domain: the plug-in says its first and last frame.
+    domain_in, domain_out: OfxMockSet
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_GET_TIME_DOMAIN, rawptr(effect), OfxMockSetHandle(&domain_in), OfxMockSetHandle(&domain_out)), OFX_STAT_OK)
+    first, first_found := OfxMockGetDouble(&domain_out, OFX_IMAGE_EFFECT_PROP_FRAME_RANGE, 0)
+    last, last_found := OfxMockGetDouble(&domain_out, OFX_IMAGE_EFFECT_PROP_FRAME_RANGE, 1)
+    testing.expect(t, first_found && last_found && first == 0 && last == 20)
+
     // The render pipeline questions of a host before a render: region of definition, regions of interest, frames needed.
     pipeline_in, pipeline_out: OfxMockSet
     OfxMockSetDouble(&pipeline_in, OFX_PROP_TIME, 3)
