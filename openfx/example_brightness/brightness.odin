@@ -14,7 +14,6 @@ import ofx ".."
 @(private="file") threads: ^ofx.OfxMultiThreadSuiteV1     // optional: without them the render runs on the calling thread
 @(private="file") memory: ^ofx.OfxMemorySuiteV1
 @(private="file") curves: ^ofx.OfxParametricParameterSuiteV1   // optional: without it there is no tone curve
-@(private="file") destroyed: bool                              // between destroy instance and the next create: nothing to render with
 @(private="file") dialogs: ^ofx.OfxDialogSuiteV1        // optional: a label "help" asks the host for a dialog
 @(private="file") messages: ^ofx.OfxMessageSuiteV1
 
@@ -39,6 +38,7 @@ mainEntry :: proc "c" (action: cstring, handle: rawptr, in_args: ofx.OfxProperty
         return ofx.OFX_STAT_OK
     case ofx.OFX_ACTION_UNLOAD:
         properties, effects, parameters, threads, memory, dialogs, messages, curves = nil, nil, nil, nil, nil, nil, nil, nil
+        pool = {}
         return ofx.OFX_STAT_OK
     case ofx.OFX_ACTION_DESCRIBE:
         set: ofx.OfxPropertySetHandle
@@ -60,18 +60,20 @@ mainEntry :: proc "c" (action: cstring, handle: rawptr, in_args: ofx.OfxProperty
         if dialogs != nil { dialogs.NotifyRedrawPending() }
         return ofx.OFX_STAT_OK
     case ofx.OFX_ACTION_CREATE_INSTANCE:
-        destroyed = false
+        if instanceOf(ofx.OfxImageEffectHandle(handle), true) == nil { return ofx.OFX_STAT_ERR_MEMORY }
         return echoLabel(ofx.OfxImageEffectHandle(handle))
     case ofx.OFX_ACTION_DESTROY_INSTANCE:
-        sequence, destroyed = {}, true                      // a sequence of the old instance does not go on in the new one
+        instanceFree(ofx.OfxImageEffectHandle(handle))     // a sequence of the old instance does not go on in the next one
         return ofx.OFX_STAT_OK
     case ofx.OFX_ACTION_INSTANCE_CHANGED:
         return echoLabel(ofx.OfxImageEffectHandle(handle))
     case ofx.OFX_IMAGE_EFFECT_ACTION_BEGIN_SEQUENCE_RENDER:
-        sequence = {active = true}
-        return buildSequence(ofx.OfxImageEffectHandle(handle), in_args)
+        inst: ^Instance = instanceOf(ofx.OfxImageEffectHandle(handle), false)
+        if inst == nil { return ofx.OFX_STAT_ERR_BAD_HANDLE }
+        inst.sequence = {active = true}
+        return buildSequence(ofx.OfxImageEffectHandle(handle), in_args, inst)
     case ofx.OFX_IMAGE_EFFECT_ACTION_END_SEQUENCE_RENDER:
-        sequence = {}
+        if inst := instanceOf(ofx.OfxImageEffectHandle(handle), false); inst != nil { inst.sequence = {} }
         return ofx.OFX_STAT_OK
     case ofx.OFX_IMAGE_EFFECT_ACTION_RENDER:
         return render(ofx.OfxImageEffectHandle(handle), in_args)
@@ -81,11 +83,11 @@ mainEntry :: proc "c" (action: cstring, handle: rawptr, in_args: ofx.OfxProperty
 
 // The table is built when the sequence begins, at the first frame of its range.
 @(private="file")
-buildSequence :: proc "contextless" (effect: ofx.OfxImageEffectHandle, in_args: ofx.OfxPropertySetHandle) -> ofx.OfxStatus {
+buildSequence :: proc "contextless" (effect: ofx.OfxImageEffectHandle, in_args: ofx.OfxPropertySetHandle, inst: ^Instance) -> ofx.OfxStatus {
     first, status := ofx.OfxPropGetDouble(properties, in_args, ofx.OFX_IMAGE_EFFECT_PROP_FRAME_RANGE, 0)
     if ofx.OfxFailed(status) { return status }
     job: Job
-    buildCurve(effect, first, &job)
+    buildCurve(effect, first, &job, inst)
     return ofx.OFX_STAT_OK
 }
 
@@ -149,13 +151,13 @@ defineCurve :: proc "contextless" (param_set: ofx.OfxParamSetHandle) -> ofx.OfxS
 // The curve as a table of 257 values over 0 to 1 (a call to the host per pixel would be slow). Not active when it is the identity,
 // so the plain linear result stays exact.
 @(private="file")
-buildCurve :: proc "contextless" (effect: ofx.OfxImageEffectHandle, time: f64, job: ^Job) {
+buildCurve :: proc "contextless" (effect: ofx.OfxImageEffectHandle, time: f64, job: ^Job, inst: ^Instance) {
     job.curve_active = false
     if curves == nil { return }
     // Inside of a sequence render the host promises that no parameter changes, and the curve does not animate: the table is built for
     // the first frame only (begin sequence render) and every frame of the sequence copies it.
-    if sequence.ready {
-        job.lut, job.curve_active = sequence.lut, sequence.curve_active
+    if inst.sequence.ready {
+        job.lut, job.curve_active = inst.sequence.lut, inst.sequence.curve_active
         return
     }
     param_set: ofx.OfxParamSetHandle
@@ -168,18 +170,51 @@ buildCurve :: proc "contextless" (effect: ofx.OfxImageEffectHandle, time: f64, j
         job.lut[i] = f32(value)
         if abs(value - at) > 1e-6 { job.curve_active = true }
     }
-    if sequence.active { sequence.lut, sequence.curve_active, sequence.ready = job.lut, job.curve_active, true }
+    if inst.sequence.active { inst.sequence.lut, inst.sequence.curve_active, inst.sequence.ready = job.lut, job.curve_active, true }
 }
 
 // The state of one sequence render: begun by OFX_IMAGE_EFFECT_ACTION_BEGIN_SEQUENCE_RENDER, ended by the END action (the host sends it
-// also after a failed render). One instance only, like the other state of this example.
+// also after a failed render).
 @(private="file")
 Sequence :: struct {
     active, ready: bool,
     lut:           [CURVE_SAMPLES + 1]f32,
     curve_active:  bool,
 }
-@(private="file") sequence: Sequence
+
+// What an instance keeps, found again through the OfxPropInstanceData of the effect; a fixed pool, creating one more than INSTANCES fails.
+INSTANCES :: 4
+@(private="file")
+Instance :: struct {
+    in_use:   bool,
+    sequence: Sequence,
+}
+@(private="file") pool: [INSTANCES]Instance
+
+@(private="file")
+instanceOf :: proc "contextless" (effect: ofx.OfxImageEffectHandle, make: bool) -> ^Instance {
+    effect_set: ofx.OfxPropertySetHandle
+    if ofx.OfxFailed(effects.getPropertySet(effect, &effect_set)) { return nil }
+    if pointer, status := ofx.OfxPropGetPointer(properties, effect_set, ofx.OFX_PROP_INSTANCE_DATA); !ofx.OfxFailed(status) && pointer != nil { return cast(^Instance)pointer }
+    if !make { return nil }
+    for &slot in pool {
+        if slot.in_use { continue }
+        slot = {in_use = true}
+        ofx.OfxPropSetPointer(properties, effect_set, ofx.OFX_PROP_INSTANCE_DATA, &slot)
+        return &slot
+    }
+    return nil
+}
+
+@(private="file")
+instanceFree :: proc "contextless" (effect: ofx.OfxImageEffectHandle) {
+    inst: ^Instance = instanceOf(effect, false)
+    if inst == nil { return }
+    inst^ = {}
+    effect_set: ofx.OfxPropertySetHandle
+    if ofx.OfxFailed(effects.getPropertySet(effect, &effect_set)) { return }
+    ofx.OfxPropSetPointer(properties, effect_set, ofx.OFX_PROP_INSTANCE_DATA, nil)
+}
 
 CURVE_SAMPLES :: 256
 
@@ -223,7 +258,8 @@ averageDouble :: proc "contextless" (param_set: ofx.OfxParamSetHandle, name: cst
 
 @(private="file")
 render :: proc "contextless" (effect: ofx.OfxImageEffectHandle, in_args: ofx.OfxPropertySetHandle) -> ofx.OfxStatus {
-    if destroyed { return ofx.OFX_STAT_ERR_BAD_HANDLE }
+    inst: ^Instance = instanceOf(effect, false)
+    if inst == nil { return ofx.OFX_STAT_ERR_BAD_HANDLE }          // before create or after destroy: nothing to render with
     time, status := ofx.OfxPropGetDouble(properties, in_args, ofx.OFX_PROP_TIME)
     if ofx.OfxFailed(status) { return status }
     window: [4]i32
@@ -254,7 +290,7 @@ render :: proc "contextless" (effect: ofx.OfxImageEffectHandle, in_args: ofx.Ofx
 
     if source.depth != output.depth || source.depth == .Other || source.components != output.components || source.components == .Other { return ofx.OFX_STAT_ERR_FORMAT }
     job: Job = {source = source, output = output, window = window, gain = gain, lift = lift, threads = threads, field = ofx.OfxFieldToRender(properties, in_args)}
-    buildCurve(effect, time, &job)
+    buildCurve(effect, time, &job, inst)
     if threads == nil || memory == nil {
         job.rows_done = 0
         renderRows(0, 1, &job)

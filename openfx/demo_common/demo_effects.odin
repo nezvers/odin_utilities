@@ -29,6 +29,7 @@ Slot :: struct {
     mock:    ofx.OfxMockHost,           // a few tens of KB each: static storage
     library: ofx.OfxLibrary,
     plugin:  ^ofx.OfxPlugin,
+    shared:  bool,                      // a second instance of a plug-in another slot loaded: no library or load action of its own
     label:   string,
     values:  [ofx.OFX_MOCK_PARAMS][4]f32,   // the sliders of a parameter: one for a double, three for an RGB
     choices: [ofx.OFX_MOCK_PARAMS]i32,      // the chosen option of a choice parameter
@@ -193,6 +194,13 @@ init :: proc(ctx: ^kit.Context) {
         if slot_count >= MAX_SLOTS { break }
         if slotLoad(&slots[slot_count], binary) { slot_count += 1 }
     }
+    // A second instance of Brightness (the plug-in is loaded once): its sliders and state are its own.
+    for i in 0 ..< slot_count {
+        if slots[i].label == "Brightness" && slot_count < MAX_SLOTS && slotShare(&slots[slot_count], &slots[i]) {
+            slot_count += 1
+            break
+        }
+    }
     status = fmt.tprintf("%d plug-ins found in %s", slot_count, "openfx/bundles_effects")
 }
 
@@ -204,12 +212,26 @@ slotLoad :: proc(slot: ^Slot, binary: string) -> bool {
     slot.plugin = ofx.OfxLibraryPlugin(&slot.library, 0)
     if slot.plugin == nil { return false }
     ofx.OfxMockHostInit(&slot.mock, "OdinDemoWindow")
-    effect: ofx.OfxImageEffectHandle = ofx.OfxMockEffectHandle(&slot.mock)
     ofx.OfxPluginSetHost(&slot.library, slot.plugin, &slot.mock.host)
+    if ofx.OfxFailed(ofx.OfxPluginAction(slot.plugin, ofx.OFX_ACTION_LOAD)) { return false }
+    return slotDescribe(slot)
+}
+
+// A second effect instance of the plug-in of another slot: the plug-in is loaded once, this slot has a host (a mock) and an instance of
+// its own, so the parameters and the state of the two instances must stay apart.
+slotShare :: proc(slot: ^Slot, from: ^Slot) -> bool {
+    slot.plugin, slot.shared = from.plugin, true
+    ofx.OfxMockHostInit(&slot.mock, "OdinDemoWindow")
+    if !slotDescribe(slot) { return false }
+    slot.label = "Brightness (2)"
+    return true
+}
+
+slotDescribe :: proc(slot: ^Slot) -> bool {
+    effect: ofx.OfxImageEffectHandle = ofx.OfxMockEffectHandle(&slot.mock)
     context_args: ofx.OfxMockSet
     ofx.OfxMockSetString(&context_args, ofx.OFX_IMAGE_EFFECT_PROP_CONTEXT, ofx.OFX_IMAGE_EFFECT_CONTEXT_FILTER)
-    steps: [3]ofx.OfxStatus = {
-        ofx.OfxPluginAction(slot.plugin, ofx.OFX_ACTION_LOAD),
+    steps: [2]ofx.OfxStatus = {
         ofx.OfxPluginAction(slot.plugin, ofx.OFX_ACTION_DESCRIBE, rawptr(effect)),
         ofx.OfxPluginAction(slot.plugin, ofx.OFX_IMAGE_EFFECT_ACTION_DESCRIBE_IN_CONTEXT, rawptr(effect), ofx.OfxMockSetHandle(&context_args)),
     }
@@ -248,6 +270,7 @@ slotLoad :: proc(slot: ^Slot, binary: string) -> bool {
 
 finit :: proc(ctx: ^kit.Context) {
     for i in 0 ..< slot_count {
+        if slots[i].shared { continue }                   // the plug-in belongs to the slot that loaded it
         if slots[i].plugin != nil { ofx.OfxPluginAction(slots[i].plugin, ofx.OFX_ACTION_UNLOAD) }
         ofx.OfxLibraryUnload(&slots[i].library)
     }
@@ -639,7 +662,7 @@ draw :: proc(ctx: ^kit.Context) {
 // Which slot is which comes from the order the scan lists them (alphabetical): Brightness first, Invert second.
 script: []kit.Step = {
     kit.Wait(3),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return slot_count == 2 && slots[0].label == "Brightness" && slots[1].label == "Invert" }, "both plug-ins were built, found, loaded and described"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return slot_count == 3 && slots[0].label == "Brightness" && slots[1].label == "Invert" && slots[2].shared }, "both plug-ins were built, found, loaded and described, and Brightness has a second instance"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return output[3][7] == source[3][7] }, "brightness at gain 1 and lift 0 leaves the picture as it is"),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         // Brightness answers none of the pipeline actions: the host falls back to the defaults, the whole image and the same time
@@ -866,5 +889,19 @@ script: []kit.Step = {
             string(slots[1].mock.message_type) == ofx.OFX_MESSAGE_WARNING && output[0][int(region_from) + 1] != UNRENDERED
     }, "a render between destroy and create is refused, the new instance reads the mode from the host and renders"),
     kit.Capture("effects_recreated"),
+    kit.Wait(1),
+    // The second instance of Brightness lives in the plug-in loaded once: its gain is its own, the first instance keeps the 4 set long before.
+    kit.Click({LIMIT_RECT.x + 10, LIMIT_RECT.y + 10}),
+    kit.Click({ANIMATE_RECT.x + 10, ANIMATE_RECT.y + 10}),          // the animated gain would be held at its minimum at time 20
+    kit.Click({buttonRect(2).x + 10, buttonRect(2).y + 10}),
+    kit.Wait(2),
+    kit.Click({sliderRect(0).x + 40 + (sliderRect(0).z - 40) * 0.5, sliderRect(0).y + sliderRect(0).w * 0.5}),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        first, _, _, _ := ofx.OfxMockParamDouble(&slots[0].mock, "gain")
+        second, _, _, _ := ofx.OfxMockParamDouble(&slots[2].mock, "gain")
+        return selected == 2 && first > 3.9 && second > 1.8 && second < 2.2 && abs(output[0][COLUMNS - 1][0] - 2) < 0.1
+    }, "the second instance has its own gain (about 2) while the first still has 4, and its render uses its own"),
+    kit.Capture("effects_second_instance"),
     kit.Wait(1),
 }
