@@ -251,6 +251,21 @@ imageChannel :: proc "contextless" (image: OfxImage, k: int) -> int {
     return k
 }
 
+// The field a render call asks for (OFX_IMAGE_EFFECT_PROP_FIELD_TO_RENDER): a host that does not fields says nothing, which is both.
+OfxFieldToRender :: proc "contextless" (props: ^OfxPropertySuiteV1, in_args: OfxPropertySetHandle) -> cstring {
+    field, status := OfxPropGetString(props, in_args, OFX_IMAGE_EFFECT_PROP_FIELD_TO_RENDER)
+    if OfxFailed(status) || field == nil { return OFX_IMAGE_FIELD_NONE }
+    return field
+}
+
+// Whether the row y belongs to the field: the lower field is the rows 0, 2, 4 ..., the upper one 1, 3, 5 ... (the rows of the
+// image as the plug-in sees them, row 0 at the lower left corner); anything else (none, both) is every row.
+OfxFieldHasRow :: proc "contextless" (field: cstring, y: c.int) -> bool {
+    if field == OFX_IMAGE_FIELD_LOWER { return y & 1 == 0 }
+    if field == OFX_IMAGE_FIELD_UPPER { return y & 1 == 1 }
+    return true
+}
+
 // A channel of a pixel (k 0..3) as a number where 1 is white whatever the depth (bytes /255, shorts /65535, floats as they are).
 OfxImageGet :: proc "contextless" (image: OfxImage, x, y: c.int, k: int) -> f32 {
     pixel: [^]u8 = OfxImagePixel(image, x, y)
@@ -356,4 +371,28 @@ test_the_structs_have_the_layout_of_the_c_headers :: proc(t: ^testing.T) {
     testing.expect_value(t, OFX_KEY_a, 0x061)
     testing.expect_value(t, OFX_KEY_A, 0x041)
     testing.expect_value(t, OFX_PROPERTY_SUITE, "OfxPropertySuite")
+}
+
+@(test)
+test_image_helpers_read_and_write_every_depth_and_components :: proc(t: ^testing.T) {
+    // A missing alpha reads opaque, missing colours read black, writes to a missing channel go nowhere.
+    rgb: [2][3]u16 = {{65535, 0, 32768}, {1, 2, 3}}
+    image: OfxImage = {data = cast([^]u8)&rgb, row_bytes = 12, depth = .Short, components = .RGB}
+    testing.expect_value(t, OfxImageGet(image, 0, 0, 0), 1)
+    testing.expect_value(t, OfxImageGet(image, 0, 0, 3), 1)                  // opaque
+    OfxImageSet(image, 0, 0, 3, 0)
+    testing.expect_value(t, rgb[0], [3]u16{65535, 0, 32768})                // nothing written
+    OfxImageSet(image, 1, 0, 1, 0.5)
+    testing.expect_value(t, rgb[1], [3]u16{1, 32768, 3})                    // only the green channel of the second pixel
+    alpha: [2]u8 = {255, 51}
+    mask: OfxImage = {data = cast([^]u8)&alpha, row_bytes = 2, depth = .Byte, components = .Alpha}
+    testing.expect_value(t, OfxImageGet(mask, 1, 0, 3), 0.2)
+    testing.expect_value(t, OfxImageGet(mask, 1, 0, 0), 0)                   // a mask has no colour
+    OfxImageSet(mask, 0, 0, 3, 2)                                            // out of range clamps
+    testing.expect_value(t, alpha[0], 255)
+    testing.expect_value(t, OfxFieldHasRow(OFX_IMAGE_FIELD_LOWER, 4), true)
+    testing.expect_value(t, OfxFieldHasRow(OFX_IMAGE_FIELD_LOWER, 5), false)
+    testing.expect_value(t, OfxFieldHasRow(OFX_IMAGE_FIELD_UPPER, 5), true)
+    testing.expect_value(t, OfxFieldHasRow(OFX_IMAGE_FIELD_BOTH, 5), true)
+    testing.expect_value(t, OfxFieldHasRow(OFX_IMAGE_FIELD_NONE, 4), true)
 }
