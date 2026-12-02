@@ -18,7 +18,7 @@ import "core:time"
 
 REPOSITORY :: "nezvers/odin_utilities"
 WAIT_SECONDS :: 900
-POLL_SECONDS :: 15
+POLL_SECONDS :: 60     // every poll is one of the 60 requests an hour
 
 main :: proc() {
 	workflow: string
