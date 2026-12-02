@@ -12,14 +12,27 @@ props := ofx.OfxFetchSuite(host, ofx.OfxPropertySuiteV1, ofx.OFX_PROPERTY_SUITE,
 ofx.OfxPropSetString(props, effect, ofx.OFX_PROP_LABEL, "My effect")
 ```
 
-- Names follow the C headers: `OfxHost`, `OfxPlugin`, `OfxImageEffectSuiteV1`; constants are upper case: `kOfxActionDescribe` is `OFX_ACTION_DESCRIBE`.
-- Helpers for the plug-in side: `OfxFetchSuite`, `OfxPropGet...`, `OfxPropSet...`, `OfxParamGet...`, `OfxFailed`, `OfxStatusName`.
-- Host side: `OfxLibraryLoad`, `OfxLibraryPlugin`, `OfxPluginAction`; `OfxMockHost` is a small host for testing a plug-in. `example_invert/` is a plug-in that builds as a DLL.
-- Build a plug-in as a DLL (`-build-mode:dll`) and rename it to `.ofx` inside a `Name.ofx.bundle/Contents/Win64/` folder.
+## What is in it
 
-Window demo (raylib or Karl2D): `odin run demo_raylib` or `odin run demo_karl2d` inside this folder; a slider drives the `amount` parameter of the example plug-in and shows the gradient before and after. Console demo: `odin build demo_host -out:demo.exe` inside this folder, then `demo.exe`: a host and a plug-in in Odin. The host builds `example_invert` into `Invert.ofx.bundle` here, finds it by scanning, loads it, lists its parameters and renders a gradient through it. Both binaries stay in this folder.
+- **The API:** every suite of the headers (property, memory, multi thread, message, progress, timeline, dialog, image effect, parameter, parametric parameter, interact, draw, OpenGL, OpenCL), all names and the key codes. Names follow the C headers: `OfxHost`, `OfxPlugin`, `OfxImageEffectSuiteV1`; constants are upper case: `kOfxActionDescribe` is `OFX_ACTION_DESCRIBE`.
+- **For a plug-in:** `OfxFetchSuite`, `OfxPropGet...`, `OfxPropSet...`, `OfxParamGet...`, `OfxFailed`, `OfxStatusName`; for pictures `OfxImageFetch`, `OfxImageRelease` and `OfxImageGet`/`OfxImageSet`, which read and write a channel as a number whatever the depth (8 bit, 16 bit, float) and components (RGBA, RGB, alpha); `OfxFieldToRender` and `OfxFieldHasRow` for field rendering.
+- **For a host:** `OfxLibraryLoad`, `OfxLibraryPlugin`, `OfxPluginAction`, `OfxFindBundles` (scan folders such as `OFX_PLUGIN_PATH`), `OfxBuildPluginBundle` (runs the Odin compiler for a plug-in package), `OfxRenderSequence` (begin, a render per frame, end, also after a failure).
+- **A host to test with:** `OfxMockHost`, with fixed storage and no allocation: the property, image effect, parameter (keyframes, derivative, integral, copy, strings), parametric (curves), interact, draw, message, progress, memory, multi thread, timeline and dialog suites. `mock_*.odin` says what each one does and what it leaves out.
+- **Two example plug-ins** that build as DLLs: `example_invert/` (amount, tint, mode; region of definition, regions of interest, frames needed, time domain, an overlay with a draggable handle and a timeline strip, messages, progress with cancel) and `example_brightness/` (gain, lift, smooth over a time window with the integral of the host, a tone curve, string parameters, a render split over the threads of the host, a help dialog). Both keep their state per instance (up to four) and honour depth, components, fields and sequence renders.
 
-Tests: `odin test openfx -strict-style -vet`.
+## Demos
+
+Window demo (raylib or Karl2D): `odin run demo_raylib` or `odin run demo_karl2d` inside this folder. It builds the two example plug-ins, loads them with a mock host each and shows a source picture and the output of the plug-in. Parameters become sliders and button rows; the controls on the right ask the host to do the rest: animate the doubles, move the time, limit the render region, cancel, offer 1 to 8 threads, change the clip depth, components and field, render a whole sequence, recreate the instance. A tone curve editor and a second instance of Brightness show that parameters and state stay apart. The stored pictures in `demo_common/captures/` are a tour of all of it (one picture per feature, `effects_*.png`), and the demo script checks the same things headless.
+
+Console demo: `odin build demo_host -out:demo.exe` inside this folder, then `demo.exe`: a host and a plug-in in Odin. The host builds `example_invert` into `Invert.ofx.bundle` here, finds it by scanning, loads it, lists its parameters and renders a gradient through it. Both binaries stay in this folder.
+
+## Limits
+
+- The parameter suite and the message suite take C varargs. A plug-in can call them. The mock host answers them with fixed-argument procs cast to the vararg type, which works on Windows x64 and System V, not on macOS arm64 (no parameter or message suite in the mock there). A production host would use a C shim for them.
+- The mock runs `multiThread` one index after the other on the calling thread; it is a test host, not a renderer.
+- Half float, YUVA and other components, pixel aspect, field order and extraction on the clips, animated curve points, and the OpenGL and OpenCL render suites are not covered by the mock.
+
+Tests: `odin test openfx -strict-style -vet`, the demo script: `odin test openfx/demo_common`, the pictures: `odin run demo_kit/tool/captures -- [--karl2d] openfx` (window tests, on the display of `demo_kit/monitor.txt`).
 
 ## License
 
