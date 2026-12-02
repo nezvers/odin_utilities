@@ -172,14 +172,16 @@ OfxParamSetRGBA :: proc "contextless" (suite: ^OfxParameterSuiteV1, param: OfxPa
     return suite.paramSetValue(param, value[0], value[1], value[2], value[3])
 }
 
-// An image of a clip as a plug-in reads it: the buffer, where its first pixel is, the bytes of a row and whether the pixels are floats.
+OfxImageDepth :: enum { Other, Byte, Short, Float }
+
+// An image of a clip as a plug-in reads it: the buffer, where its first pixel is, the bytes of a row and the depth of the pixels.
 // The origin of the bounds is the first pixel of the buffer. Release it with OfxImageRelease, in the reverse order of getting.
 OfxImage :: struct {
     props:     OfxPropertySetHandle,
     data:      [^]u8,
     x1, y1:    c.int,
     row_bytes: c.int,
-    float:     bool,           // the depth is OFX_BIT_DEPTH_FLOAT, else it is bytes (other depths are not read)
+    depth:     OfxImageDepth,  // Other for a depth these helpers do not read (a plug-in answers OFX_STAT_ERR_FORMAT)
 }
 
 // Get the image of a clip at a time. Fails with the status of the host, or OFX_STAT_FAILED when the host gave no buffer.
@@ -195,7 +197,12 @@ OfxImageFetch :: proc "contextless" (effects: ^OfxImageEffectSuiteV1, properties
     image.row_bytes, _ = OfxPropGetInt(properties, image.props, OFX_IMAGE_PROP_ROW_BYTES)
     depth: cstring
     depth, _ = OfxPropGetString(properties, image.props, OFX_IMAGE_EFFECT_PROP_PIXEL_DEPTH)
-    image.float = depth == OFX_BIT_DEPTH_FLOAT
+    image.depth = .Other
+    switch depth {
+    case OFX_BIT_DEPTH_BYTE:  image.depth = .Byte
+    case OFX_BIT_DEPTH_SHORT: image.depth = .Short
+    case OFX_BIT_DEPTH_FLOAT: image.depth = .Float
+    }
     if image.data == nil { status = OFX_STAT_FAILED }
     return
 }
@@ -204,10 +211,37 @@ OfxImageRelease :: proc "contextless" (effects: ^OfxImageEffectSuiteV1, image: O
     return effects.clipReleaseImage(image.props)
 }
 
-// The first byte of the RGBA pixel at x, y (4 bytes or four floats); cast it to [^]f32 for float images.
+// The first byte of the RGBA pixel at x, y (four bytes, shorts or floats); cast it to [^]f32 or [^]u16 for those depths.
 OfxImagePixel :: proc "contextless" (image: OfxImage, x, y: c.int) -> [^]u8 {
-    pixel_size: int = 16 if image.float else 4
+    pixel_size: int = 4
+    #partial switch image.depth {
+    case .Short: pixel_size = 8
+    case .Float: pixel_size = 16
+    }
     return image.data[int(y - image.y1) * int(image.row_bytes) + int(x - image.x1) * pixel_size:]
+}
+
+// A channel of a pixel (k 0..3) as a number where 1 is white whatever the depth (bytes /255, shorts /65535, floats as they are).
+OfxImageGet :: proc "contextless" (image: OfxImage, x, y: c.int, k: int) -> f32 {
+    pixel: [^]u8 = OfxImagePixel(image, x, y)
+    switch image.depth {
+    case .Byte:  return f32(pixel[k]) / 255
+    case .Short: return f32((cast([^]u16)pixel)[k]) / 65535
+    case .Float: return (cast([^]f32)pixel)[k]
+    case .Other: return 0
+    }
+    return 0
+}
+
+// The reverse of OfxImageGet: integer depths round and clamp to black and white, floats keep any value.
+OfxImageSet :: proc "contextless" (image: OfxImage, x, y: c.int, k: int, value: f32) {
+    pixel: [^]u8 = OfxImagePixel(image, x, y)
+    switch image.depth {
+    case .Byte:  pixel[k] = u8(clamp(value * 255 + 0.5, 0, 255))
+    case .Short: (cast([^]u16)pixel)[k] = u16(clamp(value * 65535 + 0.5, 0, 65535))
+    case .Float: (cast([^]f32)pixel)[k] = value
+    case .Other:
+    }
 }
 
 // ---- tests: the mock host of mock_host.odin and a plug-in that describes itself to it.
