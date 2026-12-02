@@ -173,6 +173,7 @@ OfxParamSetRGBA :: proc "contextless" (suite: ^OfxParameterSuiteV1, param: OfxPa
 }
 
 OfxImageDepth :: enum { Other, Byte, Short, Float }
+OfxImageComponents :: enum { Other, RGBA, RGB, Alpha }
 
 // An image of a clip as a plug-in reads it: the buffer, where its first pixel is, the bytes of a row and the depth of the pixels.
 // The origin of the bounds is the first pixel of the buffer. Release it with OfxImageRelease, in the reverse order of getting.
@@ -181,6 +182,7 @@ OfxImage :: struct {
     data:      [^]u8,
     x1, y1:    c.int,
     row_bytes: c.int,
+    components: OfxImageComponents,   // Other (YUVA, none) answers OFX_STAT_ERR_FORMAT like an unknown depth
     depth:     OfxImageDepth,  // Other for a depth these helpers do not read (a plug-in answers OFX_STAT_ERR_FORMAT)
 }
 
@@ -197,6 +199,14 @@ OfxImageFetch :: proc "contextless" (effects: ^OfxImageEffectSuiteV1, properties
     image.row_bytes, _ = OfxPropGetInt(properties, image.props, OFX_IMAGE_PROP_ROW_BYTES)
     depth: cstring
     depth, _ = OfxPropGetString(properties, image.props, OFX_IMAGE_EFFECT_PROP_PIXEL_DEPTH)
+    components: cstring
+    components, _ = OfxPropGetString(properties, image.props, OFX_IMAGE_EFFECT_PROP_COMPONENTS)
+    image.components = .Other
+    switch components {
+    case OFX_IMAGE_COMPONENT_RGBA:  image.components = .RGBA
+    case OFX_IMAGE_COMPONENT_RGB:   image.components = .RGB
+    case OFX_IMAGE_COMPONENT_ALPHA: image.components = .Alpha
+    }
     image.depth = .Other
     switch depth {
     case OFX_BIT_DEPTH_BYTE:  image.depth = .Byte
@@ -213,21 +223,44 @@ OfxImageRelease :: proc "contextless" (effects: ^OfxImageEffectSuiteV1, image: O
 
 // The first byte of the RGBA pixel at x, y (four bytes, shorts or floats); cast it to [^]f32 or [^]u16 for those depths.
 OfxImagePixel :: proc "contextless" (image: OfxImage, x, y: c.int) -> [^]u8 {
-    pixel_size: int = 4
+    channel_size: int = 1
     #partial switch image.depth {
-    case .Short: pixel_size = 8
-    case .Float: pixel_size = 16
+    case .Short: channel_size = 2
+    case .Float: channel_size = 4
     }
+    pixel_size: int = channel_size * OfxImageChannels(image)
     return image.data[int(y - image.y1) * int(image.row_bytes) + int(x - image.x1) * pixel_size:]
+}
+
+// How many channels a pixel of the image has.
+OfxImageChannels :: proc "contextless" (image: OfxImage) -> int {
+    #partial switch image.components {
+    case .RGB:   return 3
+    case .Alpha: return 1
+    }
+    return 4
+}
+
+// The place of channel k (0 red .. 3 alpha) in the pixel, -1 when the image has none (alpha of RGB, colours of an alpha image).
+@(private="file")
+imageChannel :: proc "contextless" (image: OfxImage, k: int) -> int {
+    #partial switch image.components {
+    case .RGB:   return k if k < 3 else -1
+    case .Alpha: return 0 if k == 3 else -1
+    }
+    return k
 }
 
 // A channel of a pixel (k 0..3) as a number where 1 is white whatever the depth (bytes /255, shorts /65535, floats as they are).
 OfxImageGet :: proc "contextless" (image: OfxImage, x, y: c.int, k: int) -> f32 {
     pixel: [^]u8 = OfxImagePixel(image, x, y)
+    // A missing alpha is opaque, missing colours are black.
+    place: int = imageChannel(image, k)
+    if place < 0 { return 1 if k == 3 else 0 }
     switch image.depth {
-    case .Byte:  return f32(pixel[k]) / 255
-    case .Short: return f32((cast([^]u16)pixel)[k]) / 65535
-    case .Float: return (cast([^]f32)pixel)[k]
+    case .Byte:  return f32(pixel[place]) / 255
+    case .Short: return f32((cast([^]u16)pixel)[place]) / 65535
+    case .Float: return (cast([^]f32)pixel)[place]
     case .Other: return 0
     }
     return 0
@@ -235,11 +268,13 @@ OfxImageGet :: proc "contextless" (image: OfxImage, x, y: c.int, k: int) -> f32 
 
 // The reverse of OfxImageGet: integer depths round and clamp to black and white, floats keep any value.
 OfxImageSet :: proc "contextless" (image: OfxImage, x, y: c.int, k: int, value: f32) {
+    place: int = imageChannel(image, k)
+    if place < 0 { return }                  // writing a channel the image does not have is not an error: it has nowhere to go
     pixel: [^]u8 = OfxImagePixel(image, x, y)
     switch image.depth {
-    case .Byte:  pixel[k] = u8(clamp(value * 255 + 0.5, 0, 255))
-    case .Short: (cast([^]u16)pixel)[k] = u16(clamp(value * 65535 + 0.5, 0, 65535))
-    case .Float: (cast([^]f32)pixel)[k] = value
+    case .Byte:  pixel[place] = u8(clamp(value * 255 + 0.5, 0, 255))
+    case .Short: (cast([^]u16)pixel)[place] = u16(clamp(value * 65535 + 0.5, 0, 65535))
+    case .Float: (cast([^]f32)pixel)[place] = value
     case .Other:
     }
 }

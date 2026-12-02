@@ -225,7 +225,9 @@ describeInContext :: proc "contextless" (effect: ofx.OfxImageEffectHandle) -> of
     for name in names {
         clip: ofx.OfxPropertySetHandle
         if status := effects.clipDefine(effect, name, &clip); ofx.OfxFailed(status) { return status }
-        ofx.OfxPropSetString(properties, clip, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTED_COMPONENTS, ofx.OFX_IMAGE_COMPONENT_RGBA)
+        ofx.OfxPropSetString(properties, clip, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTED_COMPONENTS, ofx.OFX_IMAGE_COMPONENT_RGBA, 0)
+        ofx.OfxPropSetString(properties, clip, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTED_COMPONENTS, ofx.OFX_IMAGE_COMPONENT_RGB, 1)
+        ofx.OfxPropSetString(properties, clip, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTED_COMPONENTS, ofx.OFX_IMAGE_COMPONENT_ALPHA, 2)
     }
 
     param_set: ofx.OfxParamSetHandle
@@ -328,7 +330,7 @@ render :: proc "contextless" (effect: ofx.OfxImageEffectHandle, in_args: ofx.Ofx
     // Release in the reverse order of getting: a host is free to need it.
     defer { ofx.OfxImageRelease(effects, output); ofx.OfxImageRelease(effects, source) }
 
-    if source.depth != output.depth || source.depth == .Other { return ofx.OFX_STAT_ERR_FORMAT }
+    if source.depth != output.depth || source.depth == .Other || source.components != output.components || source.components == .Other { return ofx.OFX_STAT_ERR_FORMAT }
     // The mode chooses which channels are inverted: Off none, RGB all, Red only the first. The tint then multiplies the result.
     strength: [3]f64 = {1, 1, 1}
     switch instance.mode {
