@@ -29,19 +29,13 @@ main :: proc() {
 
 // Build example_invert as the binary of the bundle Invert.ofx.bundle in the root folder.
 buildPlugin :: proc(root: string) -> bool {
-    bundle: string = fmt.tprintf("%s/Invert.ofx.bundle", root)
-    binary: string = ofx.OfxBundleBinaryPath(bundle, context.temp_allocator)
-    if i := strings.last_index_byte(binary, '/'); i >= 0 {
-        if err := os.make_directory_all(binary[:i]); err != nil {
-            fmt.eprintfln("cannot make the bundle folder: %v", err)
-            return false
-        }
-    }
-    state, _, error_output, err := os.process_exec({command = {"odin", "build", fmt.tprintf("%s/example_invert", root), "-build-mode:dll", "-strict-style", "-vet", fmt.tprintf("-out:%s", binary)}}, context.allocator)
-    if err != nil || state.exit_code != 0 {
-        fmt.eprintfln("building the plug-in failed: %s", string(error_output))
+    log: string
+    binary: string = ofx.OfxBuildPluginBundle(fmt.tprintf("%s/example_invert", root), fmt.tprintf("%s/Invert.ofx.bundle", root), &log)
+    if binary == "" {
+        fmt.eprintfln("building the plug-in failed: %s", log)
         return false
     }
+    delete(binary)
     return true
 }
 
