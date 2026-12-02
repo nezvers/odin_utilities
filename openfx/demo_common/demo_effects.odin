@@ -32,6 +32,8 @@ Slot :: struct {
     label:   string,
     values:  [ofx.OFX_MOCK_PARAMS][4]f32,   // the sliders of a parameter: one for a double, three for an RGB
     choices: [ofx.OFX_MOCK_PARAMS]i32,      // the chosen option of a choice parameter
+    pipeline_text: [256]u8,                 // what the last render sequence asked the plug-in and what it answered
+    pipeline_len:  int,
 }
 
 slots: [MAX_SLOTS]Slot
@@ -183,6 +185,44 @@ finit :: proc(ctx: ^kit.Context) {
 }
 
 // What the host does when the user edits a parameter: write the values, tell the plug-in, ask for a frame.
+// The questions a host asks before a render, in the order of the standard: the region of definition of the output, the region of the
+// source needed for the region to render, the frames of the source needed. A plug-in that does not answer (reply default) gets the
+// defaults: the whole image, the same time. Returns the render window (the region of definition) and notes the answers in the slot.
+pipeline :: proc(slot: ^Slot, effect: ofx.OfxImageEffectHandle) -> (window: [4]i32) {
+    time: f64 = f64(clip_time)
+    rod: [4]f64 = {0, 0, COLUMNS, ROWS}
+    roi: [4]f64
+    frames: [2]f64 = {time, time}
+    answered: [3]bool
+
+    in_args, out_args: ofx.OfxMockSet
+    ofx.OfxMockSetDouble(&in_args, ofx.OFX_PROP_TIME, time)
+    if ofx.OfxPluginAction(slot.plugin, ofx.OFX_IMAGE_EFFECT_ACTION_GET_REGION_OF_DEFINITION, rawptr(effect), ofx.OfxMockSetHandle(&in_args), ofx.OfxMockSetHandle(&out_args)) == ofx.OFX_STAT_OK {
+        answered[0] = true
+        for i in 0 ..< 4 { rod[i], _ = ofx.OfxMockGetDouble(&out_args, ofx.OFX_IMAGE_EFFECT_PROP_REGION_OF_DEFINITION, i) }
+    }
+    roi = rod
+    for v, i in rod { ofx.OfxMockSetDouble(&in_args, ofx.OFX_IMAGE_EFFECT_PROP_REGION_OF_INTEREST, v, i) }
+    out_args = {}
+    if ofx.OfxPluginAction(slot.plugin, ofx.OFX_IMAGE_EFFECT_ACTION_GET_REGIONS_OF_INTEREST, rawptr(effect), ofx.OfxMockSetHandle(&in_args), ofx.OfxMockSetHandle(&out_args)) == ofx.OFX_STAT_OK {
+        answered[1] = true
+        for i in 0 ..< 4 { roi[i], _ = ofx.OfxMockGetDouble(&out_args, ofx.OFX_IMAGE_CLIP_PROP_ROI_PREFIX + "Source", i) }
+    }
+    out_args = {}
+    if ofx.OfxPluginAction(slot.plugin, ofx.OFX_IMAGE_EFFECT_ACTION_GET_FRAMES_NEEDED, rawptr(effect), ofx.OfxMockSetHandle(&in_args), ofx.OfxMockSetHandle(&out_args)) == ofx.OFX_STAT_OK {
+        answered[2] = true
+        for i in 0 ..< 2 { frames[i], _ = ofx.OfxMockGetDouble(&out_args, ofx.OFX_IMAGE_CLIP_PROP_FRAME_RANGE_PREFIX + "Source", i) }
+    }
+    for v, i in rod { window[i] = i32(v) }
+    text: string = fmt.bprintf(slot.pipeline_text[:], "region of definition %v %v, source region %v %v, source frames %v %v|%s, %s, %s",
+        [2]i32{window[0], window[1]}, [2]i32{window[2], window[3]}, [2]i32{i32(roi[0]), i32(roi[1])}, [2]i32{i32(roi[2]), i32(roi[3])}, frames[0], frames[1],
+        "region of definition from the plug-in" if answered[0] else "region of definition by default",
+        "source region from the plug-in" if answered[1] else "source region by default",
+        "frames from the plug-in" if answered[2] else "frames by default")
+    slot.pipeline_len = len(text)
+    return
+}
+
 render :: proc(slot: ^Slot) {
     effect: ofx.OfxImageEffectHandle = ofx.OfxMockEffectHandle(&slot.mock)
     slot.mock.time = f64(clip_time)
@@ -205,9 +245,10 @@ render :: proc(slot: ^Slot) {
         }
     }
     ofx.OfxPluginAction(slot.plugin, ofx.OFX_ACTION_INSTANCE_CHANGED, rawptr(effect))
+    window: [4]i32 = pipeline(slot, effect)
     args: ofx.OfxMockSet
     ofx.OfxMockSetDouble(&args, ofx.OFX_PROP_TIME, f64(clip_time))
-    for v, i in ([4]i32{0, 0, COLUMNS, ROWS}) { ofx.OfxMockSetInt(&args, ofx.OFX_IMAGE_EFFECT_PROP_RENDER_WINDOW, v, i) }
+    for v, i in window { ofx.OfxMockSetInt(&args, ofx.OFX_IMAGE_EFFECT_PROP_RENDER_WINDOW, v, i) }
     ofx.OfxPluginAction(slot.plugin, ofx.OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), ofx.OfxMockSetHandle(&args))
     rendered_slot = selected
     rendered_values = slot.values
@@ -268,6 +309,10 @@ draw :: proc(ctx: ^kit.Context) {
     }
     kit.Toggle(ctx, ANIMATE_RECT, "animate the doubles", &animate)
     kit.Slider(ctx, TIME_RECT, "time", &clip_time, 0, TIME_END)
+    if first, _, second := strings.partition(string(slot.pipeline_text[:slot.pipeline_len]), "|"); second != "" {
+        kit.DrawText(ctx, first, {40, 656}, 16, kit.DARK_GRAY)
+        kit.DrawText(ctx, second, {40, 680}, 16, kit.DARK_GRAY)
+    }
     if animate { kit.DrawText(ctx, "keys: minimum at 0, maximum at 5, minimum at 10", {ANIMATE_RECT.x + ANIMATE_RECT.z + 12, ANIMATE_RECT.y + 8}, 16, kit.DARK_GRAY) }
     if rendered_slot != selected || rendered_values != slot.values || rendered_choices != slot.choices || rendered_animate != animate || rendered_time != clip_time { render(slot) }
 
@@ -288,6 +333,15 @@ script: []kit.Step = {
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return slot_count == 2 && slots[0].label == "Brightness" && slots[1].label == "Invert" }, "both plug-ins were built, found, loaded and described"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return output[3][7] == source[3][7] }, "brightness at gain 1 and lift 0 leaves the picture as it is"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        // Brightness answers none of the pipeline actions: the host falls back to the defaults, the whole image and the same time
+        text: string = string(slots[0].pipeline_text[:slots[0].pipeline_len])
+        return len(text) > 0
+    }, "brightness has text"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        text: string = string(slots[0].pipeline_text[:slots[0].pipeline_len])
+        return strings.count(text, "by default") == 3 && strings.count(text, "from the plug-in") == 0
+    }, "brightness does not answer the pipeline actions: the host uses its defaults"),
     kit.Capture("effects_brightness"),
     kit.Wait(1),
     kit.Click({sliderRect(0).x + sliderRect(0).z - 1, sliderRect(0).y + sliderRect(0).w * 0.5}),
@@ -301,6 +355,10 @@ script: []kit.Step = {
     kit.Click({sliderRect(0).x + sliderRect(0).z - 1, sliderRect(0).y + sliderRect(0).w * 0.5}),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return output[0][0][0] > 0.95 && output[0][COLUMNS - 1][0] < 0.05 && output[ROWS - 1][0][3] == 1 }, "invert at amount 1 reverses the gradient and keeps alpha"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        text: string = string(slots[1].pipeline_text[:slots[1].pipeline_len])
+        return strings.count(text, "from the plug-in") == 3 && strings.contains(text, "region of definition [0, 0] [32, 12]")
+    }, "invert answers region of definition, regions of interest and frames needed, and the render window follows"),
     kit.Capture("effects_invert"),
     kit.Wait(1),
     kit.Click({sliderRect(2).x + 75, sliderRect(2).y + sliderRect(2).w * 0.5}),
