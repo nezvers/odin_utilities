@@ -210,78 +210,8 @@ OfxImagePixel :: proc "contextless" (image: OfxImage, x, y: c.int) -> [^]u8 {
     return image.data[int(y - image.y1) * int(image.row_bytes) + int(x - image.x1) * pixel_size:]
 }
 
-// ---- tests: a host written in Odin (property sets in a fixed table) and a plug-in that describes itself to it.
+// ---- tests: the mock host of mock_host.odin and a plug-in that describes itself to it.
 
-@(private="file") TEST_PROP_MAX :: 8
-
-@(private="file")
-TestProp :: struct {
-    name: cstring,
-    text: cstring,
-    number: c.int,
-    used: bool,
-}
-
-@(private="file")
-TestSet :: struct { props: [TEST_PROP_MAX]TestProp }
-
-@(private="file")
-testFind :: proc "contextless" (set: ^TestSet, name: cstring, create: bool) -> ^TestProp {
-    for &p in set.props {
-        if p.used && p.name == name { return &p }
-    }
-    if !create { return nil }
-    for &p in set.props {
-        if !p.used { p = {name = name, used = true}; return &p }
-    }
-    return nil
-}
-
-@(private="file")
-testSetString :: proc "c" (properties: OfxPropertySetHandle, property: cstring, index: c.int, value: cstring) -> OfxStatus {
-    p: ^TestProp = testFind(cast(^TestSet)properties, property, true)
-    if p == nil { return OFX_STAT_ERR_MEMORY }
-    p.text = value
-    return OFX_STAT_OK
-}
-
-@(private="file")
-testSetInt :: proc "c" (properties: OfxPropertySetHandle, property: cstring, index: c.int, value: c.int) -> OfxStatus {
-    p: ^TestProp = testFind(cast(^TestSet)properties, property, true)
-    if p == nil { return OFX_STAT_ERR_MEMORY }
-    p.number = value
-    return OFX_STAT_OK
-}
-
-@(private="file")
-testGetString :: proc "c" (properties: OfxPropertySetHandle, property: cstring, index: c.int, value: ^cstring) -> OfxStatus {
-    p: ^TestProp = testFind(cast(^TestSet)properties, property, false)
-    if p == nil { return OFX_STAT_ERR_UNKNOWN }
-    value^ = p.text
-    return OFX_STAT_OK
-}
-
-@(private="file")
-testGetInt :: proc "c" (properties: OfxPropertySetHandle, property: cstring, index: c.int, value: ^c.int) -> OfxStatus {
-    p: ^TestProp = testFind(cast(^TestSet)properties, property, false)
-    if p == nil { return OFX_STAT_ERR_UNKNOWN }
-    value^ = p.number
-    return OFX_STAT_OK
-}
-
-@(private="file") test_properties: OfxPropertySuiteV1 = {
-    propSetString = testSetString, propSetInt = testSetInt,
-    propGetString = testGetString, propGetInt = testGetInt,
-}
-
-@(private="file")
-testFetch :: proc "c" (host: OfxPropertySetHandle, suiteName: cstring, suiteVersion: c.int) -> rawptr {
-    if suiteName == OFX_PROPERTY_SUITE && suiteVersion == 1 { return &test_properties }
-    return nil
-}
-
-@(private="file") test_host_set: TestSet
-@(private="file") test_host: OfxHost
 @(private="file") test_fetched: ^OfxHost
 
 @(private="file")
@@ -314,20 +244,21 @@ testMain :: proc "c" (action: cstring, handle: rawptr, inArgs: OfxPropertySetHan
 
 @(test)
 test_a_plugin_describes_itself_through_the_host_suites :: proc(t: ^testing.T) {
-    test_host_set = {}
+    mock: OfxMockHost
+    OfxMockHostInit(&mock)
     test_fetched = nil
-    test_host = {host = cast(OfxPropertySetHandle)&test_host_set, fetchSuite = testFetch}
 
     testing.expect_value(t, test_plugin.apiVersion, 1)
-    test_plugin.setHost(&test_host)
-    testing.expect(t, OfxFetchSuite(&test_host, OfxPropertySuiteV1, OFX_MEMORY_SUITE, 1) == nil)
-    testing.expect(t, OfxFetchSuite(&test_host, OfxPropertySuiteV1, OFX_PROPERTY_SUITE, 2) == nil)
+    test_plugin.setHost(&mock.host)
+    testing.expect(t, OfxFetchSuite(&mock.host, OfxPropertySuiteV1, OFX_MEMORY_SUITE, 1) == nil)
+    testing.expect(t, OfxFetchSuite(&mock.host, OfxPropertySuiteV1, OFX_PROPERTY_SUITE, 2) == nil)
 
-    status: OfxStatus = test_plugin.mainEntry(OFX_ACTION_DESCRIBE, &test_host_set, nil, nil)
+    effect: OfxImageEffectHandle = OfxMockEffectHandle(&mock)
+    status: OfxStatus = test_plugin.mainEntry(OFX_ACTION_DESCRIBE, rawptr(effect), nil, nil)
     testing.expect_value(t, status, OFX_STAT_OK)
 
-    props: ^OfxPropertySuiteV1 = OfxFetchSuite(&test_host, OfxPropertySuiteV1, OFX_PROPERTY_SUITE, 1)
-    handle: OfxPropertySetHandle = cast(OfxPropertySetHandle)&test_host_set
+    props: ^OfxPropertySuiteV1 = OfxFetchSuite(&mock.host, OfxPropertySuiteV1, OFX_PROPERTY_SUITE, 1)
+    handle: OfxPropertySetHandle = OfxPropertySetHandle(effect)
     label, label_status := OfxPropGetString(props, handle, OFX_PROP_LABEL)
     testing.expect_value(t, label_status, OFX_STAT_OK)
     testing.expect_value(t, string(label), "Test effect")
