@@ -1,0 +1,26 @@
+# Runs the openfx tests on Apple silicon: the mock host answers the C vararg suites there with assembly shims
+# (openfx/mock_va_darwin_arm64.s) that cannot be run on the Windows development machine.
+name: openfx macOS arm64
+
+on:
+  push:
+    paths:
+      - "openfx/**"
+      - ".github/workflows/openfx_macos.yml"
+  pull_request:
+    paths:
+      - "openfx/**"
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - uses: laytan/setup-odin@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Check
+        run: odin check openfx -strict-style -vet -no-entry-point
+      - name: Test
+        run: odin test openfx -strict-style -vet
