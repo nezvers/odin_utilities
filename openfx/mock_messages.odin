@@ -29,7 +29,6 @@ mockMessageFetch :: proc "contextless" (suiteName: cstring) -> rawptr {
 }
 
 // The handle is an effect (its set) or nil: the mock is found through the effect.
-@(private="file")
 mockMessageHost :: proc "contextless" (handle: rawptr) -> ^OfxMockHost {
     if handle == nil { return nil }
     return (cast(^OfxMockSet)handle).owner

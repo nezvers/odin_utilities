@@ -58,6 +58,8 @@ OfxMockHost :: struct {
     progress_updates: int,
     progress_ends: int,
     cancel: bool,                   // the user "cancels": progressUpdate answers reply no
+    timeline_first, timeline_last: c.double,   // the bounds of the timeline suite, see mock_timeline.odin
+    goto_count: int,                // how often a plug-in moved the timeline
 }
 
 // The effect handle that describe actions are given is the set of the effect: sets[1].
@@ -70,6 +72,7 @@ OfxMockHostInit :: proc(mock: ^OfxMockHost, name: cstring = "OdinMockHost") {
     mockSuitesInit()
     mock^ = {}
     mock.sets_used = 2
+    mock.timeline_last = 10
     mock.sets[0].owner = mock
     mock.sets[1].owner = mock
     mock.host = {host = OfxPropertySetHandle(&mock.sets[0]), fetchSuite = mockFetchSuite}
@@ -159,6 +162,7 @@ mockFetchSuite :: proc "c" (host: OfxPropertySetHandle, suiteName: cstring, suit
     if suiteName == OFX_PARAMETER_SUITE { return mockParameterSuite() }
     if suiteName == OFX_INTERACT_SUITE || suiteName == OFX_DRAW_SUITE { return mockOverlayFetch(suiteName) }
     if suiteName == OFX_MESSAGE_SUITE || suiteName == OFX_PROGRESS_SUITE { return mockMessageFetch(suiteName) }
+    if suiteName == OFX_TIME_LINE_SUITE || suiteName == OFX_DIALOG_SUITE { return mockTimelineFetch(suiteName) }
     if suiteName == OFX_MULTI_THREAD_SUITE || suiteName == OFX_MEMORY_SUITE { return mockThreadsFetch(suiteName) }
     return nil
 }

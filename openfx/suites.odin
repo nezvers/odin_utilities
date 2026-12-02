@@ -250,7 +250,7 @@ test_a_plugin_describes_itself_through_the_host_suites :: proc(t: ^testing.T) {
 
     testing.expect_value(t, test_plugin.apiVersion, 1)
     test_plugin.setHost(&mock.host)
-    testing.expect(t, OfxFetchSuite(&mock.host, OfxPropertySuiteV1, OFX_DIALOG_SUITE, 1) == nil)
+    testing.expect(t, OfxFetchSuite(&mock.host, OfxPropertySuiteV1, OFX_OPEN_GL_RENDER_SUITE, 1) == nil)
     testing.expect(t, OfxFetchSuite(&mock.host, OfxPropertySuiteV1, OFX_PROPERTY_SUITE, 2) == nil)
 
     effect: OfxImageEffectHandle = OfxMockEffectHandle(&mock)

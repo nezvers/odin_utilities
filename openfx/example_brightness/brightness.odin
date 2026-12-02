@@ -13,6 +13,8 @@ import ofx ".."
 @(private="file") parameters: ^ofx.OfxParameterSuiteV1
 @(private="file") threads: ^ofx.OfxMultiThreadSuiteV1     // optional: without them the render runs on the calling thread
 @(private="file") memory: ^ofx.OfxMemorySuiteV1
+@(private="file") dialogs: ^ofx.OfxDialogSuiteV1        // optional: a label "help" asks the host for a dialog
+@(private="file") messages: ^ofx.OfxMessageSuiteV1
 
 @(private="file")
 setHost :: proc "c" (given: ^ofx.OfxHost) {
@@ -28,10 +30,12 @@ mainEntry :: proc "c" (action: cstring, handle: rawptr, in_args: ofx.OfxProperty
         parameters = ofx.OfxFetchSuite(host, ofx.OfxParameterSuiteV1, ofx.OFX_PARAMETER_SUITE, 1)
         threads = ofx.OfxFetchSuite(host, ofx.OfxMultiThreadSuiteV1, ofx.OFX_MULTI_THREAD_SUITE, 1)
         memory = ofx.OfxFetchSuite(host, ofx.OfxMemorySuiteV1, ofx.OFX_MEMORY_SUITE, 1)
+        dialogs = ofx.OfxFetchSuite(host, ofx.OfxDialogSuiteV1, ofx.OFX_DIALOG_SUITE, 1)
+        messages = ofx.OfxFetchSuite(host, ofx.OfxMessageSuiteV1, ofx.OFX_MESSAGE_SUITE, 1)
         if properties == nil || effects == nil || parameters == nil { return ofx.OFX_STAT_ERR_MISSING_HOST_FEATURE }
         return ofx.OFX_STAT_OK
     case ofx.OFX_ACTION_UNLOAD:
-        properties, effects, parameters, threads, memory = nil, nil, nil, nil, nil
+        properties, effects, parameters, threads, memory, dialogs, messages = nil, nil, nil, nil, nil, nil, nil
         return ofx.OFX_STAT_OK
     case ofx.OFX_ACTION_DESCRIBE:
         set: ofx.OfxPropertySetHandle
@@ -44,6 +48,13 @@ mainEntry :: proc "c" (action: cstring, handle: rawptr, in_args: ofx.OfxProperty
         return ofx.OFX_STAT_OK
     case ofx.OFX_IMAGE_EFFECT_ACTION_DESCRIBE_IN_CONTEXT:
         return describeInContext(ofx.OfxImageEffectHandle(handle))
+    case ofx.OFX_ACTION_DIALOG:
+        // The host answers the request: its user data (the effect we gave) is the handle. This plug-in has no window, it explains itself in a message.
+        if messages != nil {
+            messages.message(handle, ofx.OFX_MESSAGE_MESSAGE, "help", "Brightness: gain multiplies the picture, lift adds to it, smooth averages the animation over a time window")
+        }
+        if dialogs != nil { dialogs.NotifyRedrawPending() }
+        return ofx.OFX_STAT_OK
     case ofx.OFX_ACTION_CREATE_INSTANCE, ofx.OFX_ACTION_INSTANCE_CHANGED:
         return echoLabel(ofx.OfxImageEffectHandle(handle))
     case ofx.OFX_IMAGE_EFFECT_ACTION_RENDER:
@@ -100,6 +111,10 @@ echoLabel :: proc "contextless" (effect: ofx.OfxImageEffectHandle) -> ofx.OfxSta
     if status := parameters.paramGetHandle(param_set, "echo", &echo, nil); ofx.OfxFailed(status) { return status }
     text, status := ofx.OfxParamGetString(parameters, label)
     if ofx.OfxFailed(status) { return status }
+    // The label "help" is a command: ask the host to open a dialog, with the effect as the user data of the request.
+    if text == "help" && dialogs != nil {
+        if status = dialogs.RequestDialog(rawptr(effect)); ofx.OfxFailed(status) { return status }
+    }
     return ofx.OfxParamSetString(parameters, echo, text)
 }
 
