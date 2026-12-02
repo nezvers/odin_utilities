@@ -43,6 +43,11 @@ slot_count: int
 selected: int
 source: [ROWS][COLUMNS][4]f32
 output: [ROWS][COLUMNS][4]f32
+source_shorts, output_shorts: [ROWS][COLUMNS][4]u16      // the same pictures at 16 bits, what a host with that depth hands the plug-in
+source_bytes, output_bytes: [ROWS][COLUMNS][4]u8
+depth_reference: [ROWS][COLUMNS][4]f32      // the float render, to compare the other depths with
+depth_choice: int                       // 0 float, 1 16 bit, 2 8 bit: the depth of the clips the host gives the plug-in
+rendered_depth: int
 rendered_slot: int = -1
 rendered_values: [ofx.OFX_MOCK_PARAMS][4]f32
 rendered_choices: [ofx.OFX_MOCK_PARAMS]i32
@@ -65,6 +70,8 @@ cancel_renders: bool                    // the user cancels: the host answers "n
 rendered_cancel: bool
 pen_down: bool                          // the pen of the overlay went down in the output picture and the button is still held
 
+DEPTH_NAMES  := [3]string{"clips: float", "clips: 16 bit", "clips: 8 bit"}
+DEPTH_RECT   :: kit.Rect{910, 150, 200, 32}
 CURVE_RECT   :: kit.Rect{600, 452, 130, 130}
 CPUS_RECT    :: kit.Rect{810, 592, 300, 32}
 CANCEL_RECT  :: kit.Rect{600, 592, 200, 32}
@@ -130,6 +137,7 @@ init :: proc(ctx: ^kit.Context) {
     rendered_cancel = false
     cpus = 4
     rendered_cpus = 0
+    depth_choice, rendered_depth = 0, 0
     curve_points[0], curve_points[1], curve_count, curve_drag, curve_version, rendered_curve = {0, 0}, {1, 1}, 2, -1, 0, 0
     ofx.OfxMockThreadsReset()
     region_from = 0
@@ -272,6 +280,45 @@ pipeline :: proc(slot: ^Slot, effect: ofx.OfxImageEffectHandle) -> (window: [4]i
     return
 }
 
+// The clips of the host at the chosen depth: integer pictures are the quantised float ones; what the host shows of the output is its
+// own float picture again, so an unrendered pixel (quantised the same way) stays recognisable.
+depthImages :: proc(slot: ^Slot) {
+    slot.mock.images_used = 0
+    switch depth_choice {
+    case 1:
+        for y in 0 ..< ROWS { for x in 0 ..< COLUMNS { for k in 0 ..< 4 {
+            source_shorts[y][x][k] = u16(source[y][x][k] * 65535 + 0.5)
+            output_shorts[y][x][k] = u16(output[y][x][k] * 65535 + 0.5)
+        } } }
+        _ = ofx.OfxMockSetClipImage(&slot.mock, ofx.OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, &source_shorts, COLUMNS, ROWS, COLUMNS * 8, ofx.OFX_BIT_DEPTH_SHORT)
+        _ = ofx.OfxMockSetClipImage(&slot.mock, ofx.OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, &output_shorts, COLUMNS, ROWS, COLUMNS * 8, ofx.OFX_BIT_DEPTH_SHORT)
+    case 2:
+        for y in 0 ..< ROWS { for x in 0 ..< COLUMNS { for k in 0 ..< 4 {
+            source_bytes[y][x][k] = u8(source[y][x][k] * 255 + 0.5)
+            output_bytes[y][x][k] = u8(output[y][x][k] * 255 + 0.5)
+        } } }
+        _ = ofx.OfxMockSetClipImage(&slot.mock, ofx.OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, &source_bytes, COLUMNS, ROWS, COLUMNS * 4, ofx.OFX_BIT_DEPTH_BYTE)
+        _ = ofx.OfxMockSetClipImage(&slot.mock, ofx.OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, &output_bytes, COLUMNS, ROWS, COLUMNS * 4, ofx.OFX_BIT_DEPTH_BYTE)
+    case:
+        _ = ofx.OfxMockSetClipImage(&slot.mock, ofx.OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, &source, COLUMNS, ROWS, COLUMNS * size_of([4]f32), ofx.OFX_BIT_DEPTH_FLOAT)
+        _ = ofx.OfxMockSetClipImage(&slot.mock, ofx.OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, &output, COLUMNS, ROWS, COLUMNS * size_of([4]f32), ofx.OFX_BIT_DEPTH_FLOAT)
+    }
+}
+
+depthResult :: proc() {
+    if depth_choice == 0 { return }
+    background: [4]f32 = UNRENDERED
+    for y in 0 ..< ROWS { for x in 0 ..< COLUMNS {
+        unrendered: bool = true
+        for k in 0 ..< 4 {
+            wanted: f32 = background[k]
+            if depth_choice == 1 { unrendered &&= output_shorts[y][x][k] == u16(wanted * 65535 + 0.5); output[y][x][k] = f32(output_shorts[y][x][k]) / 65535 }
+            else { unrendered &&= output_bytes[y][x][k] == u8(wanted * 255 + 0.5); output[y][x][k] = f32(output_bytes[y][x][k]) / 255 }
+        }
+        if unrendered { output[y][x] = UNRENDERED }
+    } }
+}
+
 render :: proc(slot: ^Slot) {
     effect: ofx.OfxImageEffectHandle = ofx.OfxMockEffectHandle(&slot.mock)
     slot.mock.time = f64(clip_time)
@@ -298,12 +345,15 @@ render :: proc(slot: ^Slot) {
     ofx.OfxMockThreadsStats().cpus = u32(cpus + 0.5)
     ofx.OfxMockCurveSet(&slot.mock, "curve", 0, curve_points[:curve_count])      // a slot without the parameter says no, which is fine
     for y in 0 ..< ROWS { for x in 0 ..< COLUMNS { output[y][x] = UNRENDERED } }
+    depthImages(slot)
     window: [4]i32 = pipeline(slot, effect)
     args: ofx.OfxMockSet
     ofx.OfxMockSetDouble(&args, ofx.OFX_PROP_TIME, f64(clip_time))
     for v, i in window { ofx.OfxMockSetInt(&args, ofx.OFX_IMAGE_EFFECT_PROP_RENDER_WINDOW, v, i) }
     ofx.OfxPluginAction(slot.plugin, ofx.OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), ofx.OfxMockSetHandle(&args))
+    depthResult()
     rendered_slot = selected
+    rendered_depth = depth_choice
     rendered_values = slot.values
     rendered_choices = slot.choices
     rendered_animate = animate
@@ -459,6 +509,7 @@ draw :: proc(ctx: ^kit.Context) {
     }
     kit.Toggle(ctx, ANIMATE_RECT, "animate the doubles", &animate)
     kit.Slider(ctx, TIME_RECT, "time", &clip_time, 0, slot.time_end)
+    if kit.Button(ctx, DEPTH_RECT, DEPTH_NAMES[depth_choice]) { depth_choice = (depth_choice + 1) % 3 }
     if first, _, second := strings.partition(string(slot.pipeline_text[:slot.pipeline_len]), "|"); second != "" {
         kit.DrawText(ctx, first, {40, 656}, 16, kit.DARK_GRAY)
         kit.DrawText(ctx, second, {40, 680}, 16, kit.DARK_GRAY)
@@ -481,7 +532,7 @@ draw :: proc(ctx: ^kit.Context) {
     stats: ^ofx.OfxMockThreadStats = ofx.OfxMockThreadsStats()
     kit.DrawText(ctx, fmt.tprintf("threads: %d offered, %d used, %d locks; memory: %d allocs, peak %d B, %d alive", stats.cpus, stats.last_threads, stats.mutex_locks, stats.allocations, stats.peak, stats.live), {600, 636}, 16, kit.DARK_GRAY)
     if _, has_curve := ofx.OfxMockCurveValue(&slot.mock, "curve", 0, 0); has_curve { curveEditor(ctx, slot) }
-    if rendered_cancel != cancel_renders || rendered_cpus != cpus || rendered_curve != curve_version { render(slot) }
+    if rendered_cancel != cancel_renders || rendered_depth != depth_choice || rendered_cpus != cpus || rendered_curve != curve_version { render(slot) }
     if rendered_region != {limit ? 1 : 0, region_from, region_to} { render(slot) }
     if rendered_slot != selected || rendered_values != slot.values || rendered_choices != slot.choices || rendered_animate != animate || rendered_time != clip_time { render(slot) }
 
@@ -536,6 +587,27 @@ script: []kit.Step = {
     }, "a point added and pulled down in the curve editor darkens the picture but the end of the curve keeps the ends of the ramp"),
     kit.Capture("effects_curve"),
     kit.Wait(1),
+    // The depth of the clips: the plug-in reads and writes 16 and 8 bit pictures through the same helpers and gets the same picture, rounded.
+    kit.Check(proc(ctx: ^kit.Context) -> bool { depth_reference = output; return depth_choice == 0 }, "the float render is the reference for the other depths"),
+    kit.Click({DEPTH_RECT.x + 10, DEPTH_RECT.y + 10}),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        worst: f32
+        for y in 0 ..< ROWS { for x in 0 ..< COLUMNS { for k in 0 ..< 4 { worst = max(worst, abs(output[y][x][k] - depth_reference[y][x][k])) } } }
+        return depth_choice == 1 && worst < 0.001 && output != depth_reference
+    }, "16 bit clips give the float picture within a thousandth, but not the same bits"),
+    kit.Click({DEPTH_RECT.x + 10, DEPTH_RECT.y + 10}),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        worst: f32
+        for y in 0 ..< ROWS { for x in 0 ..< COLUMNS { for k in 0 ..< 4 { worst = max(worst, abs(output[y][x][k] - depth_reference[y][x][k])) } } }
+        return depth_choice == 2 && worst < 0.01 && worst > 0.0005
+    }, "8 bit clips give it within a hundredth and visibly coarser than 16 bit"),
+    kit.Capture("effects_bytes"),
+    kit.Wait(1),
+    kit.Click({DEPTH_RECT.x + 10, DEPTH_RECT.y + 10}),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return depth_choice == 0 && output == depth_reference }, "back at float the picture is the reference again"),
     kit.Click({sliderRect(0).x + sliderRect(0).z - 1, sliderRect(0).y + sliderRect(0).w * 0.5}),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return slots[0].values[0][0] > 3.9 && abs(output[0][COLUMNS - 1][0] - 4 * source[0][COLUMNS - 1][0]) < 0.1 }, "the gain slider at its right end multiplies by 4"),
