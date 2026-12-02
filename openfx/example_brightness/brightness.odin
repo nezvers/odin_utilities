@@ -14,6 +14,7 @@ import ofx ".."
 @(private="file") threads: ^ofx.OfxMultiThreadSuiteV1     // optional: without them the render runs on the calling thread
 @(private="file") memory: ^ofx.OfxMemorySuiteV1
 @(private="file") curves: ^ofx.OfxParametricParameterSuiteV1   // optional: without it there is no tone curve
+@(private="file") destroyed: bool                              // between destroy instance and the next create: nothing to render with
 @(private="file") dialogs: ^ofx.OfxDialogSuiteV1        // optional: a label "help" asks the host for a dialog
 @(private="file") messages: ^ofx.OfxMessageSuiteV1
 
@@ -58,7 +59,13 @@ mainEntry :: proc "c" (action: cstring, handle: rawptr, in_args: ofx.OfxProperty
         }
         if dialogs != nil { dialogs.NotifyRedrawPending() }
         return ofx.OFX_STAT_OK
-    case ofx.OFX_ACTION_CREATE_INSTANCE, ofx.OFX_ACTION_INSTANCE_CHANGED:
+    case ofx.OFX_ACTION_CREATE_INSTANCE:
+        destroyed = false
+        return echoLabel(ofx.OfxImageEffectHandle(handle))
+    case ofx.OFX_ACTION_DESTROY_INSTANCE:
+        sequence, destroyed = {}, true                      // a sequence of the old instance does not go on in the new one
+        return ofx.OFX_STAT_OK
+    case ofx.OFX_ACTION_INSTANCE_CHANGED:
         return echoLabel(ofx.OfxImageEffectHandle(handle))
     case ofx.OFX_IMAGE_EFFECT_ACTION_BEGIN_SEQUENCE_RENDER:
         sequence = {active = true}
@@ -216,6 +223,7 @@ averageDouble :: proc "contextless" (param_set: ofx.OfxParamSetHandle, name: cst
 
 @(private="file")
 render :: proc "contextless" (effect: ofx.OfxImageEffectHandle, in_args: ofx.OfxPropertySetHandle) -> ofx.OfxStatus {
+    if destroyed { return ofx.OFX_STAT_ERR_BAD_HANDLE }
     time, status := ofx.OfxPropGetDouble(properties, in_args, ofx.OFX_PROP_TIME)
     if ofx.OfxFailed(status) { return status }
     window: [4]i32

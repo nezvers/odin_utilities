@@ -403,6 +403,19 @@ test_a_host_loads_a_plugin_binary_and_describes_it :: proc(t: ^testing.T) {
     testing.expect_value(t, sequence_status, OFX_STAT_OK)
     testing.expect_value(t, OfxMockMessage(&mock), "sequence ended after 3 renders")
 
+    // The life of an instance: after destroy there is nothing to render with, and a new instance reads the parameters again, also the
+    // ones that changed while there was none (mode Off warns, which proves it was read).
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_ACTION_DESTROY_INSTANCE, rawptr(effect)), OFX_STAT_OK)
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), OfxMockSetHandle(&render_args)), OFX_STAT_ERR_BAD_HANDLE)
+    testing.expect(t, OfxMockParamSetInts(&mock, "mode", 0))
+    messages_before = mock.messages
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_ACTION_CREATE_INSTANCE, rawptr(effect)), OFX_STAT_OK)
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), OfxMockSetHandle(&render_args)), OFX_STAT_OK)
+    testing.expect_value(t, mock.messages, messages_before + 1)
+    testing.expect_value(t, string(mock.message_type), "OfxMessageWarning")
+    testing.expect(t, OfxMockParamSetInts(&mock, "mode", 1))
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_ACTION_INSTANCE_CHANGED, rawptr(effect)), OFX_STAT_OK)
+
     // The overlay: the plug-in announced an interact while describing; it draws a bar and a knob at the amount and the pen scrubs the amount.
     testing.expect(t, OfxMockOverlayCreate(&mock))
     testing.expect(t, OfxMockParamSetDoubles(&mock, "amount", 0.5))
@@ -698,6 +711,15 @@ test_a_plugin_splits_its_render_over_the_threads_of_the_host :: proc(t: ^testing
         testing.expect(t, abs(output_pixels[y][0] - expected) < 1e-5)
     }
     testing.expect_value(t, output_pixels[2][3], 1)                          // alpha is left alone
+
+    // A new instance copies the label to echo again (it changed while there was none), and a sequence of the old instance does not go on.
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_ACTION_DESTROY_INSTANCE, rawptr(effect)), OFX_STAT_OK)
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), OfxMockSetHandle(&render_args)), OFX_STAT_ERR_BAD_HANDLE)
+    testing.expect(t, OfxMockParamSetText(&mock, "label", "Reborn"))
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_ACTION_CREATE_INSTANCE, rawptr(effect)), OFX_STAT_OK)
+    reborn, found := OfxMockParamText(&mock, "echo")
+    testing.expect(t, found && reborn == "Reborn")
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), OfxMockSetHandle(&render_args)), OFX_STAT_OK)
 
     // A sequence render: the table of the curve is asked for once (257 values) when the sequence begins, not once a frame; the same
     // five frames outside of a sequence ask for it every time. The pictures are the same.

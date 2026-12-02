@@ -50,6 +50,10 @@ sequence_requested: bool                // the button asks for the whole time do
 sequence_frames: int                    // what the last one rendered, how it ended and how often the plug-in read the curve of the host
 sequence_status: ofx.OfxStatus
 sequence_reads: int
+recreate_requested: bool               // the button destroys the instance of the selected plug-in and makes a new one
+recreations: int
+messages_mark: int                      // a script counts messages from here
+recreate_probe: ofx.OfxStatus           // what a render answered while there was no instance
 components_choice: int                  // 0 RGBA, 1 RGB, 2 Alpha
 rendered_components: int
 depth_reference: [ROWS][COLUMNS][4]f32      // the float render, to compare the other depths with
@@ -78,6 +82,7 @@ rendered_cancel: bool
 pen_down: bool                          // the pen of the overlay went down in the output picture and the button is still held
 
 DEPTH_NAMES  := [3]string{"clips: float", "clips: 16 bit", "clips: 8 bit"}
+RECREATE_RECT :: kit.Rect{1010, 380, 250, 32}
 SEQUENCE_RECT :: kit.Rect{1010, 266, 250, 32}
 FIELD_RECT   :: kit.Rect{1120, 150, 140, 32}
 FIELD_NAMES  := [3]string{"fields: both", "fields: lower", "fields: upper"}
@@ -152,6 +157,7 @@ init :: proc(ctx: ^kit.Context) {
     depth_choice, rendered_depth, components_choice, rendered_components = 0, 0, 0, 0
     field_choice, rendered_field = 0, 0
     sequence_requested, sequence_frames, sequence_status, sequence_reads = false, 0, 0, 0
+    recreate_requested, recreations, recreate_probe = false, 0, 0
     curve_points[0], curve_points[1], curve_count, curve_drag, curve_version, rendered_curve = {0, 0}, {1, 1}, 2, -1, 0, 0
     ofx.OfxMockThreadsReset()
     region_from = 0
@@ -369,6 +375,17 @@ render :: proc(slot: ^Slot) {
     if sequence_requested { clip_time = slot.time_end }          // the sequence ends at the last frame: the slider says so
     effect: ofx.OfxImageEffectHandle = ofx.OfxMockEffectHandle(&slot.mock)
     slot.mock.time = f64(clip_time)
+    if recreate_requested {
+        // The host destroys the instance: a render now has nothing to work with. A new one reads the parameters from the host again.
+        recreate_requested = false
+        recreations += 1
+        ofx.OfxPluginAction(slot.plugin, ofx.OFX_ACTION_DESTROY_INSTANCE, rawptr(effect))
+        probe: ofx.OfxMockSet
+        ofx.OfxMockSetDouble(&probe, ofx.OFX_PROP_TIME, f64(clip_time))
+        for v, i in ([4]i32{0, 0, COLUMNS, ROWS}) { ofx.OfxMockSetInt(&probe, ofx.OFX_IMAGE_EFFECT_PROP_RENDER_WINDOW, v, i) }
+        recreate_probe = ofx.OfxPluginAction(slot.plugin, ofx.OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), ofx.OfxMockSetHandle(&probe))
+        ofx.OfxPluginAction(slot.plugin, ofx.OFX_ACTION_CREATE_INSTANCE, rawptr(effect))
+    }
     for i in 0 ..< slot.mock.params_used {
         name: cstring = slot.mock.params[i].name
         v: [4]f32 = slot.values[i]
@@ -567,6 +584,11 @@ draw :: proc(ctx: ^kit.Context) {
     kit.Toggle(ctx, ANIMATE_RECT, "animate the doubles", &animate)
     kit.Slider(ctx, TIME_RECT, "time", &clip_time, 0, slot.time_end)
     if kit.Button(ctx, DEPTH_RECT, DEPTH_NAMES[depth_choice]) { depth_choice = (depth_choice + 1) % 3 }
+    if kit.Button(ctx, RECREATE_RECT, "recreate the instance") { recreate_requested = true; rendered_time = -1 }
+    if recreations > 0 {
+        kit.DrawText(ctx, fmt.tprintf("recreated %d times", recreations), {RECREATE_RECT.x, RECREATE_RECT.y + 40}, 16, kit.DARK_GRAY)
+        kit.DrawText(ctx, fmt.tprintf("render in between: %s", "refused" if ofx.OfxFailed(recreate_probe) else "ran"), {RECREATE_RECT.x, RECREATE_RECT.y + 60}, 16, kit.DARK_GRAY)
+    }
     if kit.Button(ctx, SEQUENCE_RECT, "render the whole sequence") { sequence_requested = true; rendered_time = -1 }
     if sequence_frames > 0 || ofx.OfxFailed(sequence_status) {
         kit.DrawText(ctx, fmt.tprintf("%d frames, %s", sequence_frames, "ended ok" if !ofx.OfxFailed(sequence_status) else "failed"), {SEQUENCE_RECT.x, SEQUENCE_RECT.y + 40}, 16, kit.DARK_GRAY)
@@ -833,4 +855,16 @@ script: []kit.Step = {
     kit.Wait(1),
     kit.Click({CANCEL_RECT.x + 10, CANCEL_RECT.y + 10}),
     kit.Wait(3),
+    // The life of an instance: destroyed, it refuses to render; the new one reads mode Off from the host again and warns on its first render.
+    kit.Click({choiceRect(4, 0).x + 10, choiceRect(4, 0).y + 10}),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { messages_mark = slots[1].mock.messages; return slots[1].choices[2] == 0 }, "mode Off is set"),
+    kit.Click({RECREATE_RECT.x + 10, RECREATE_RECT.y + 10}),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        return recreations == 1 && recreate_probe == ofx.OFX_STAT_ERR_BAD_HANDLE && slots[1].mock.messages == messages_mark + 1 &&
+            string(slots[1].mock.message_type) == ofx.OFX_MESSAGE_WARNING && output[0][int(region_from) + 1] != UNRENDERED
+    }, "a render between destroy and create is refused, the new instance reads the mode from the host and renders"),
+    kit.Capture("effects_recreated"),
+    kit.Wait(1),
 }
