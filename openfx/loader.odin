@@ -141,7 +141,7 @@ TestInstance :: struct {
 @(test)
 test_a_host_loads_a_plugin_binary_and_describes_it :: proc(t: ^testing.T) {
     source: string = #directory + "example_invert"
-    binary: string = fmt.tprintf("%s/invert_test.%s", source, dynlib.LIBRARY_FILE_EXTENSION)
+    binary: string = fmt.tprintf("%sinvert_test.%s", #directory, dynlib.LIBRARY_FILE_EXTENSION)
     state, _, error_output, err := os.process_exec({command = {"odin", "build", source, "-build-mode:dll", "-strict-style", "-vet", fmt.tprintf("-out:%s", binary)}}, context.allocator)
     defer delete(error_output)
     testing.expectf(t, err == nil && state.exit_code == 0, "building the plug-in failed: %s", string(error_output))
@@ -239,7 +239,7 @@ test_a_host_loads_a_plugin_binary_and_describes_it :: proc(t: ^testing.T) {
 @(test)
 test_the_scanner_finds_bundles_and_their_plugins_load :: proc(t: ^testing.T) {
     source: string = #directory + "example_invert"
-    root: string = fmt.tprintf("%s/scan_test", #directory)
+    root: string = fmt.tprintf("%sscan_test", #directory)
     _ = os.remove_all(root)
     defer os.remove_all(root)
     bundle: string = fmt.tprintf("%s/vendor/Invert.ofx.bundle", root)
@@ -272,4 +272,18 @@ test_the_scanner_finds_bundles_and_their_plugins_load :: proc(t: ^testing.T) {
     defer OfxBundlePathsDelete(folders)
     testing.expect(t, len(folders) >= 1)
     testing.expect(t, len(OfxFindBundles("does/not/exist", context.temp_allocator)) == 0)
+}
+
+// The demo is a host and a plug-in in one run: it builds the plug-in as a bundle, scans, loads, describes and renders.
+@(test)
+test_the_demo_host_builds_loads_and_renders_the_plugin :: proc(t: ^testing.T) {
+    exe: string = fmt.tprintf("%sdemo_test%s", #directory, ".exe" when ODIN_OS == .Windows else ".bin")
+    state, output, error_output, err := os.process_exec({command = {"odin", "run", fmt.tprintf("%sdemo_host", #directory), "-strict-style", "-vet", fmt.tprintf("-out:%s", exe)}}, context.allocator)
+    defer delete(output)
+    defer delete(error_output)
+    testing.expectf(t, err == nil && state.exit_code == 0, "the demo failed: %s", string(error_output))
+    text: string = string(output)
+    testing.expect(t, strings.contains(text, "label     Invert"))
+    testing.expect(t, strings.contains(text, "render    OK"))
+    testing.expect(t, strings.contains(text, "red   out 1.00 0.86 0.71 0.57 0.43 0.29 0.14 0.00"))
 }
