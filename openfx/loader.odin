@@ -174,6 +174,7 @@ test_a_bundle_binary_path_follows_the_standard :: proc(t: ^testing.T) {
 // The layout of Instance in example_invert (the plug-in hands it out through OfxPropInstanceData).
 @(private="file")
 TestInstance :: struct {
+    in_use: bool,
     amount: f64,
     tint:   [3]f64,
     mode:   i32,
@@ -672,6 +673,7 @@ test_a_plugin_splits_its_render_over_the_threads_of_the_host :: proc(t: ^testing
     testing.expect_value(t, OfxPluginAction(plugin, OFX_ACTION_LOAD), OFX_STAT_OK)
     testing.expect_value(t, OfxPluginAction(plugin, OFX_ACTION_DESCRIBE, rawptr(effect)), OFX_STAT_OK)
     testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_DESCRIBE_IN_CONTEXT, rawptr(effect), OfxMockSetHandle(&in_args)), OFX_STAT_OK)
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_ACTION_CREATE_INSTANCE, rawptr(effect)), OFX_STAT_OK)
     testing.expect(t, OfxMockParamSetDoubles(&mock, "gain", 2))
 
     ROWS :: 6
@@ -749,4 +751,94 @@ test_a_plugin_splits_its_render_over_the_threads_of_the_host :: proc(t: ^testing
     testing.expect(t, OfxMockCurveSet(&mock, "curve", 0, {{0, 0}, {0.5, 0.5}, {1, 1}}))      // the curve changed meanwhile: a stale table would show
     testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), OfxMockSetHandle(&render_args)), OFX_STAT_OK)
     for y in 0 ..< ROWS { testing.expect(t, abs(output_pixels[y][0] - source_pixels[y][0] * 2) < 1e-5) }
+}
+
+// Two hosts (two effect instances) share one loaded plug-in: each keeps its own parameters, curve table, sequence and label, destroying
+// one leaves the other running, and the pool of instances is fixed: one more than it holds fails instead of growing.
+@(test)
+test_two_instances_of_one_plugin_do_not_share_state :: proc(t: ^testing.T) {
+    source: string = #directory + "example_brightness"
+    binary: string = fmt.tprintf("%sbrightness_instances_test.%s", #directory, dynlib.LIBRARY_FILE_EXTENSION)
+    state, _, error_output, err := os.process_exec({command = {"odin", "build", source, "-build-mode:dll", "-strict-style", "-vet", fmt.tprintf("-out:%s", binary)}}, context.allocator)
+    defer delete(error_output)
+    testing.expectf(t, err == nil && state.exit_code == 0, "building the plug-in failed: %s", string(error_output))
+    if err != nil || state.exit_code != 0 { return }
+    library, ok := OfxLibraryLoad(binary)
+    testing.expect(t, ok)
+    if !ok { return }
+    defer OfxLibraryUnload(&library)
+    plugin: ^OfxPlugin = OfxLibraryPlugin(&library, 0)
+    if plugin == nil { testing.fail_now(t) }
+
+    OfxMockThreadsReset()
+    HOSTS :: 6
+    hosts: [HOSTS]^OfxMockHost
+    for i in 0 ..< HOSTS {
+        hosts[i] = new(OfxMockHost)
+        OfxMockHostInit(hosts[i])
+    }
+    defer { for host in hosts { free(host) } }
+    testing.expect_value(t, OfxPluginSetHost(&library, plugin, &hosts[0].host), OFX_STAT_OK)
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_ACTION_LOAD), OFX_STAT_OK)
+    in_args: OfxMockSet
+    effects: [HOSTS]rawptr
+    for host, i in hosts {
+        effects[i] = rawptr(OfxMockEffectHandle(host))
+        testing.expect_value(t, OfxPluginAction(plugin, OFX_ACTION_DESCRIBE, effects[i]), OFX_STAT_OK)
+        testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_DESCRIBE_IN_CONTEXT, effects[i], OfxMockSetHandle(&in_args)), OFX_STAT_OK)
+    }
+    a, b := hosts[0], hosts[1]
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_ACTION_CREATE_INSTANCE, effects[0]), OFX_STAT_OK)
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_ACTION_CREATE_INSTANCE, effects[1]), OFX_STAT_OK)
+
+    ROWS :: 3
+    source_pixels: [ROWS][4]f32 = {{0.1, 0.2, 0.3, 1}, {0.2, 0.2, 0.3, 1}, {0.3, 0.2, 0.3, 1}}
+    output_a, output_b: [ROWS][4]f32
+    render_args: OfxMockSet
+    OfxMockSetDouble(&render_args, OFX_PROP_TIME, 0)
+    for v, i in ([4]c.int{0, 0, 1, ROWS}) { OfxMockSetInt(&render_args, OFX_IMAGE_EFFECT_PROP_RENDER_WINDOW, v, i) }
+    for host, i in ([2]^OfxMockHost{a, b}) {
+        output: ^[ROWS][4]f32 = &output_a if i == 0 else &output_b
+        testing.expect(t, OfxMockSetClipImage(host, OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, &source_pixels, 1, ROWS, 16, OFX_BIT_DEPTH_FLOAT))
+        testing.expect(t, OfxMockSetClipImage(host, OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, output, 1, ROWS, 16, OFX_BIT_DEPTH_FLOAT))
+    }
+    testing.expect(t, OfxMockParamSetDoubles(a, "gain", 2))
+    testing.expect(t, OfxMockParamSetDoubles(b, "gain", 0.5))
+    testing.expect(t, OfxMockCurveSet(a, "curve", 0, {{0, 0}, {0.5, 0.1}, {1, 1}}))        // a bends the curve, b keeps the identity
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_RENDER, effects[0], OfxMockSetHandle(&render_args)), OFX_STAT_OK)
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_RENDER, effects[1], OfxMockSetHandle(&render_args)), OFX_STAT_OK)
+    for y in 0 ..< ROWS {
+        testing.expect(t, abs(output_b[y][0] - source_pixels[y][0] * 0.5) < 1e-5)             // b: gain 0.5 and no bend
+        testing.expect(t, output_a[y][0] < source_pixels[y][0] * 2 - 0.01 || y == 0)         // a: gain 2 and the bend darkens the middle
+    }
+
+    // a is in a sequence (its table is cached), b renders on its own: b must still read its own curve.
+    sequence: OfxMockSet
+    OfxMockSetDouble(&sequence, OFX_IMAGE_EFFECT_PROP_FRAME_RANGE, 0, 0)
+    OfxMockSetDouble(&sequence, OFX_IMAGE_EFFECT_PROP_FRAME_RANGE, 2, 1)
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_BEGIN_SEQUENCE_RENDER, effects[0], OfxMockSetHandle(&sequence)), OFX_STAT_OK)
+    reads: int = OfxMockCurveReads()
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_RENDER, effects[0], OfxMockSetHandle(&render_args)), OFX_STAT_OK)
+    testing.expect_value(t, OfxMockCurveReads() - reads, 0)                                   // from the table of the sequence
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_RENDER, effects[1], OfxMockSetHandle(&render_args)), OFX_STAT_OK)
+    testing.expect_value(t, OfxMockCurveReads() - reads, 257)                                 // b is not in the sequence of a
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_END_SEQUENCE_RENDER, effects[0], OfxMockSetHandle(&sequence)), OFX_STAT_OK)
+
+    // The label of each instance goes to its own echo.
+    testing.expect(t, OfxMockParamSetText(a, "label", "Alpha"))
+    testing.expect(t, OfxMockParamSetText(b, "label", "Beta"))
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_ACTION_INSTANCE_CHANGED, effects[0]), OFX_STAT_OK)
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_ACTION_INSTANCE_CHANGED, effects[1]), OFX_STAT_OK)
+    echo_a, found_a := OfxMockParamText(a, "echo")
+    echo_b, found_b := OfxMockParamText(b, "echo")
+    testing.expect(t, found_a && echo_a == "Alpha" && found_b && echo_b == "Beta")
+
+    // Destroying a leaves b running; the freed place is taken by the next instance, and the pool (4) is fixed.
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_ACTION_DESTROY_INSTANCE, effects[0]), OFX_STAT_OK)
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_RENDER, effects[0], OfxMockSetHandle(&render_args)), OFX_STAT_ERR_BAD_HANDLE)
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_RENDER, effects[1], OfxMockSetHandle(&render_args)), OFX_STAT_OK)
+    for i in 2 ..< 5 { testing.expect_value(t, OfxPluginAction(plugin, OFX_ACTION_CREATE_INSTANCE, effects[i]), OFX_STAT_OK) }   // b, and these: 4 in use
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_ACTION_CREATE_INSTANCE, effects[5]), OFX_STAT_ERR_MEMORY)
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_ACTION_DESTROY_INSTANCE, effects[2]), OFX_STAT_OK)
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_ACTION_CREATE_INSTANCE, effects[5]), OFX_STAT_OK)                          // a place came free
 }
