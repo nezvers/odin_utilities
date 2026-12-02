@@ -48,6 +48,15 @@ animate: bool                           // keys on the double parameters (not "s
 clip_time: f32
 rendered_animate: bool
 rendered_time: f32
+limit: bool                             // render only the columns from region_from to region_to: the host sends them as the region to render
+region_from: f32
+region_to: f32 = COLUMNS
+rendered_region: [3]f32                 // limit, from, to as rendered
+
+LIMIT_RECT   :: kit.Rect{600, 188, 200, 32}
+FROM_RECT    :: kit.Rect{600, 226, 300, 32}
+TO_RECT      :: kit.Rect{600, 264, 300, 32}
+UNRENDERED   :: [4]f32{0.15, 0.15, 0.15, 1}     // what the output holds where nothing was rendered
 
 ANIMATE_RECT :: kit.Rect{600, 112, 200, 32}
 TIME_RECT    :: kit.Rect{600, 150, 300, 32}
@@ -101,6 +110,10 @@ init :: proc(ctx: ^kit.Context) {
     clip_time = 0
     rendered_animate = false
     rendered_time = 0
+    limit = false
+    region_from = 0
+    region_to = COLUMNS
+    rendered_region = {}
     output = {}
     status = ""
     ctx.background = kit.WHITE
@@ -192,6 +205,7 @@ pipeline :: proc(slot: ^Slot, effect: ofx.OfxImageEffectHandle) -> (window: [4]i
     time: f64 = f64(clip_time)
     rod: [4]f64 = {0, 0, COLUMNS, ROWS}
     roi: [4]f64
+    wanted: [4]f64
     frames: [2]f64 = {time, time}
     answered: [3]bool
 
@@ -201,8 +215,14 @@ pipeline :: proc(slot: ^Slot, effect: ofx.OfxImageEffectHandle) -> (window: [4]i
         answered[0] = true
         for i in 0 ..< 4 { rod[i], _ = ofx.OfxMockGetDouble(&out_args, ofx.OFX_IMAGE_EFFECT_PROP_REGION_OF_DEFINITION, i) }
     }
-    roi = rod
-    for v, i in rod { ofx.OfxMockSetDouble(&in_args, ofx.OFX_IMAGE_EFFECT_PROP_REGION_OF_INTEREST, v, i) }
+    // The region to render is what the user limited it to, inside of the region of definition; the source region needed is asked for it.
+    wanted = rod
+    if limit {
+        wanted[0] = max(rod[0], f64(min(region_from, region_to)))
+        wanted[2] = min(rod[2], f64(max(region_from, region_to)))
+    }
+    roi = wanted
+    for v, i in wanted { ofx.OfxMockSetDouble(&in_args, ofx.OFX_IMAGE_EFFECT_PROP_REGION_OF_INTEREST, v, i) }
     out_args = {}
     if ofx.OfxPluginAction(slot.plugin, ofx.OFX_IMAGE_EFFECT_ACTION_GET_REGIONS_OF_INTEREST, rawptr(effect), ofx.OfxMockSetHandle(&in_args), ofx.OfxMockSetHandle(&out_args)) == ofx.OFX_STAT_OK {
         answered[1] = true
@@ -213,9 +233,9 @@ pipeline :: proc(slot: ^Slot, effect: ofx.OfxImageEffectHandle) -> (window: [4]i
         answered[2] = true
         for i in 0 ..< 2 { frames[i], _ = ofx.OfxMockGetDouble(&out_args, ofx.OFX_IMAGE_CLIP_PROP_FRAME_RANGE_PREFIX + "Source", i) }
     }
-    for v, i in rod { window[i] = i32(v) }
-    text: string = fmt.bprintf(slot.pipeline_text[:], "region of definition %v %v, source region %v %v, source frames %v %v|%s, %s, %s",
-        [2]i32{window[0], window[1]}, [2]i32{window[2], window[3]}, [2]i32{i32(roi[0]), i32(roi[1])}, [2]i32{i32(roi[2]), i32(roi[3])}, frames[0], frames[1],
+    for v, i in wanted { window[i] = i32(v) }
+    text: string = fmt.bprintf(slot.pipeline_text[:], "region of definition %v %v, render window %v %v, source region %v %v, source frames %.2f %.2f|%s, %s, %s",
+        [2]i32{i32(rod[0]), i32(rod[1])}, [2]i32{i32(rod[2]), i32(rod[3])}, [2]i32{window[0], window[1]}, [2]i32{window[2], window[3]}, [2]i32{i32(roi[0]), i32(roi[1])}, [2]i32{i32(roi[2]), i32(roi[3])}, frames[0], frames[1],
         "region of definition from the plug-in" if answered[0] else "region of definition by default",
         "source region from the plug-in" if answered[1] else "source region by default",
         "frames from the plug-in" if answered[2] else "frames by default")
@@ -245,6 +265,7 @@ render :: proc(slot: ^Slot) {
         }
     }
     ofx.OfxPluginAction(slot.plugin, ofx.OFX_ACTION_INSTANCE_CHANGED, rawptr(effect))
+    for y in 0 ..< ROWS { for x in 0 ..< COLUMNS { output[y][x] = UNRENDERED } }
     window: [4]i32 = pipeline(slot, effect)
     args: ofx.OfxMockSet
     ofx.OfxMockSetDouble(&args, ofx.OFX_PROP_TIME, f64(clip_time))
@@ -255,6 +276,7 @@ render :: proc(slot: ^Slot) {
     rendered_choices = slot.choices
     rendered_animate = animate
     rendered_time = clip_time
+    rendered_region = {limit ? 1 : 0, region_from, region_to}
 }
 
 color :: proc(pixel: [4]f32) -> kit.Color {
@@ -314,6 +336,12 @@ draw :: proc(ctx: ^kit.Context) {
         kit.DrawText(ctx, second, {40, 680}, 16, kit.DARK_GRAY)
     }
     if animate { kit.DrawText(ctx, "keys: minimum at 0, maximum at 5, minimum at 10", {ANIMATE_RECT.x + ANIMATE_RECT.z + 12, ANIMATE_RECT.y + 8}, 16, kit.DARK_GRAY) }
+    kit.Toggle(ctx, LIMIT_RECT, "limit the region", &limit)
+    if limit {
+        kit.Slider(ctx, FROM_RECT, "from", &region_from, 0, COLUMNS)
+        kit.Slider(ctx, TO_RECT, "to", &region_to, 0, COLUMNS)
+    }
+    if rendered_region != {limit ? 1 : 0, region_from, region_to} { render(slot) }
     if rendered_slot != selected || rendered_values != slot.values || rendered_choices != slot.choices || rendered_animate != animate || rendered_time != clip_time { render(slot) }
 
     top: f32 = 112 + f32(max(shown, 1)) * 38 + 10
@@ -391,5 +419,21 @@ script: []kit.Step = {
         return smooth > 3.5 && gain < plain_gain - 0.5 && pixelIs(gain, lift)
     }, "smooth: gain and lift are the average over the window around the time, not the value at the time"),
     kit.Capture("effects_smoothed"),
+    kit.Wait(1),
+    kit.Click({buttonRect(1).x + 10, buttonRect(1).y + 10}),
+    kit.Click({LIMIT_RECT.x + 10, LIMIT_RECT.y + 10}),
+    kit.Click({FROM_RECT.x + 40 + (FROM_RECT.z - 40) * 0.25, FROM_RECT.y + FROM_RECT.w * 0.5}),
+    kit.Click({TO_RECT.x + 40 + (TO_RECT.z - 40) * 0.75, TO_RECT.y + TO_RECT.w * 0.5}),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return limit && region_from > 4 && region_from < 12 && region_to > 20 && region_to < 28 }, "the region is limited to the middle columns"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        // only the limited columns were rendered, the plug-in was asked for the same region of the source
+        inside: int = int(region_from) + 1
+        text: string = string(slots[1].pipeline_text[:slots[1].pipeline_len])
+        return output[0][0] == UNRENDERED && output[0][COLUMNS - 1] == UNRENDERED && output[0][inside] != UNRENDERED &&
+            strings.contains(text, fmt.tprintf("render window [%d, 0] [%d, 12]", int(region_from), int(region_to))) &&
+            strings.contains(text, fmt.tprintf("source region [%d, 0] [%d, 12]", int(region_from), int(region_to)))
+    }, "invert rendered only the window and answered the same source region"),
+    kit.Capture("effects_region"),
     kit.Wait(1),
 }
