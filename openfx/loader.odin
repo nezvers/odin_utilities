@@ -384,6 +384,11 @@ test_a_host_loads_a_plugin_binary_and_describes_it :: proc(t: ^testing.T) {
     testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, &output_pixels, 2, 2, 32, OFX_BIT_DEPTH_FLOAT))
     testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), OfxMockSetHandle(&render_args)), OFX_STAT_FAILED)
     testing.expect_value(t, mock.progress_ends, ends_before + 2)                  // it still ended the progress
+    // A cancelled sequence: the first render fails, the host still sends the end action and the plug-in says how far it got.
+    frames, sequence_status := OfxRenderSequence(plugin, effect, 0, 4, 1, &render_args)
+    testing.expect_value(t, frames, 0)
+    testing.expect_value(t, sequence_status, OFX_STAT_FAILED)
+    testing.expect_value(t, OfxMockMessage(&mock), "sequence ended after 0 renders")
     mock.cancel = false
     testing.expect(t, OfxMockParamSetInts(&mock, "mode", 1))
     testing.expect_value(t, OfxPluginAction(plugin, OFX_ACTION_INSTANCE_CHANGED, rawptr(effect)), OFX_STAT_OK)
@@ -391,6 +396,12 @@ test_a_host_loads_a_plugin_binary_and_describes_it :: proc(t: ^testing.T) {
     mock.images_used = 0
     testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, &source_pixels, 2, 2, 32, OFX_BIT_DEPTH_FLOAT))
     testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, &output_pixels, 2, 2, 32, OFX_BIT_DEPTH_FLOAT))
+
+    // The same sequence uncancelled: three frames, the plug-in counted them from the begin action.
+    frames, sequence_status = OfxRenderSequence(plugin, effect, 0, 2, 1, &render_args)
+    testing.expect_value(t, frames, 3)
+    testing.expect_value(t, sequence_status, OFX_STAT_OK)
+    testing.expect_value(t, OfxMockMessage(&mock), "sequence ended after 3 renders")
 
     // The overlay: the plug-in announced an interact while describing; it draws a bar and a knob at the amount and the pen scrubs the amount.
     testing.expect(t, OfxMockOverlayCreate(&mock))

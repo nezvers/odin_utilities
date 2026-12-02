@@ -16,6 +16,7 @@ import ofx ".."
 @(private="file") progress: ^ofx.OfxProgressSuiteV1
 @(private="file") timeline: ^ofx.OfxTimeLineSuiteV1      // optional: the strip at the top of the overlay needs it
 @(private="file") dragging_time: bool                         // the pen went down in the timeline strip
+@(private="file") sequence_renders: int                       // renders since the begin of a sequence, told to the user when it ends
 @(private="file") dragging: bool                              // the pen went down on the overlay and has not come up
 
 // What the instance reads from its parameters: the host finds it through the OfxPropInstanceData of the effect.
@@ -62,6 +63,15 @@ mainEntry :: proc "c" (action: cstring, handle: rawptr, in_args: ofx.OfxProperty
         return describe(ofx.OfxImageEffectHandle(handle))
     case ofx.OFX_ACTION_CREATE_INSTANCE, ofx.OFX_ACTION_INSTANCE_CHANGED:
         return readParameters(ofx.OfxImageEffectHandle(handle))
+    case ofx.OFX_IMAGE_EFFECT_ACTION_BEGIN_SEQUENCE_RENDER:
+        sequence_renders = 0
+        return ofx.OFX_STAT_OK
+    case ofx.OFX_IMAGE_EFFECT_ACTION_END_SEQUENCE_RENDER:
+        // Sent also when a render of the sequence failed or was cancelled: this is where a plug-in gives back what the sequence held.
+        if messages != nil {
+            messages.message(handle, ofx.OFX_MESSAGE_MESSAGE, "invert-sequence", "sequence ended after %d renders", c.int(sequence_renders))
+        }
+        return ofx.OFX_STAT_OK
     case ofx.OFX_IMAGE_EFFECT_ACTION_RENDER:
         return render(ofx.OfxImageEffectHandle(handle), in_args)
     case ofx.OFX_IMAGE_EFFECT_ACTION_DESCRIBE_IN_CONTEXT:
@@ -359,6 +369,7 @@ render :: proc "contextless" (effect: ofx.OfxImageEffectHandle, in_args: ofx.Ofx
             ofx.OfxImageSet(output, x, y, 3, ofx.OfxImageGet(source, x, y, 3))
         }
     }
+    sequence_renders += 1
     return ofx.OFX_STAT_OK
 }
 

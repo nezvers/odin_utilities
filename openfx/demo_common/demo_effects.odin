@@ -568,7 +568,7 @@ draw :: proc(ctx: ^kit.Context) {
     kit.Slider(ctx, TIME_RECT, "time", &clip_time, 0, slot.time_end)
     if kit.Button(ctx, DEPTH_RECT, DEPTH_NAMES[depth_choice]) { depth_choice = (depth_choice + 1) % 3 }
     if kit.Button(ctx, SEQUENCE_RECT, "render the whole sequence") { sequence_requested = true; rendered_time = -1 }
-    if sequence_frames > 0 {
+    if sequence_frames > 0 || ofx.OfxFailed(sequence_status) {
         kit.DrawText(ctx, fmt.tprintf("%d frames, %s", sequence_frames, "ended ok" if !ofx.OfxFailed(sequence_status) else "failed"), {SEQUENCE_RECT.x, SEQUENCE_RECT.y + 40}, 16, kit.DARK_GRAY)
         kit.DrawText(ctx, fmt.tprintf("curve read %d times", sequence_reads), {SEQUENCE_RECT.x, SEQUENCE_RECT.y + 60}, 16, kit.DARK_GRAY)
     }
@@ -821,4 +821,16 @@ script: []kit.Step = {
     }, "invert rendered only the window and answered the same source region"),
     kit.Capture("effects_region"),
     kit.Wait(1),
+    // A cancelled sequence: Invert stops at the first row of the first frame, the host still sends the end action and Invert says how far it got.
+    kit.Click({CANCEL_RECT.x + 10, CANCEL_RECT.y + 10}),
+    kit.Wait(3),
+    kit.Click({SEQUENCE_RECT.x + 10, SEQUENCE_RECT.y + 10}),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        return cancel_renders && sequence_frames == 0 && ofx.OfxFailed(sequence_status) && strings.contains(ofx.OfxMockMessage(&slots[1].mock), "sequence ended after 0 renders")
+    }, "the cancelled sequence rendered no frame, failed, and the plug-in still got the end action (its message says so)"),
+    kit.Capture("effects_sequence_failed"),
+    kit.Wait(1),
+    kit.Click({CANCEL_RECT.x + 10, CANCEL_RECT.y + 10}),
+    kit.Wait(3),
 }
