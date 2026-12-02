@@ -12,8 +12,10 @@ OFX_MOCK_MESSAGE :: 256
 
 mockMessageFetch :: proc "contextless" (suiteName: cstring) -> rawptr {
     if !mock_messages_ready {
-        // The message call takes C varargs: a fixed argument proc with the same registers, like the parameter suite (not on macOS arm64).
-        when ODIN_OS == .Windows || ODIN_OS == .Linux {
+        // The message call takes C varargs: a fixed argument proc with the same registers, or an assembly shim on macOS arm64 (mock_va.odin).
+        when MOCK_VA_STACK {
+            mock_message.message = cast(type_of(mock_message.message))mockVaShimMessage
+        } else when MOCK_VA_CAST {
             mock_message.message = cast(type_of(mock_message.message))mockMessage
         }
         mock_progress.progressStart = mockProgressStart
@@ -21,7 +23,7 @@ mockMessageFetch :: proc "contextless" (suiteName: cstring) -> rawptr {
         mock_progress.progressEnd = mockProgressEnd
         mock_messages_ready = true
     }
-    when ODIN_OS == .Windows || ODIN_OS == .Linux {
+    when MOCK_VA {
         if suiteName == OFX_MESSAGE_SUITE { return &mock_message }
     }
     if suiteName == OFX_PROGRESS_SUITE { return &mock_progress }
@@ -37,9 +39,13 @@ mockMessageHost :: proc "contextless" (handle: rawptr) -> ^OfxMockHost {
 // Up to four arguments after the format: integers, or C strings as pointers.
 @(private="file")
 mockMessage :: proc "c" (handle: rawptr, messageType: cstring, messageId: cstring, format: cstring, a, b, c_, d: uintptr) -> OfxStatus {
+    return mockMessageText(handle, messageType, format, {a, b, c_, d})
+}
+
+// The message with its arguments as words, from the registers or from the stack (mock_va.odin).
+mockMessageText :: proc "contextless" (handle: rawptr, messageType: cstring, format: cstring, args: [4]uintptr) -> OfxStatus {
     mock: ^OfxMockHost = mockMessageHost(handle)
     if mock == nil { return OFX_STAT_ERR_BAD_HANDLE }
-    args: [4]uintptr = {a, b, c_, d}
     used: int
     out: int
     put :: proc "contextless" (mock: ^OfxMockHost, out: ^int, ch: u8) {

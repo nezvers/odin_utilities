@@ -1,9 +1,10 @@
 // The parameter suite of the mock host (mock_host.odin): define, find, read and write the values of parameters.
 //
-// The value procs of the standard are C varargs, which Odin cannot implement. They are written here as procs with fixed arguments
-// and used as the vararg type: on Windows x64 and on System V (Linux) the arguments of a vararg call sit in the same registers as the
+// The value procs of the standard are C varargs, which Odin cannot implement. On Windows x64 and on System V (Linux) they are written
+// here as procs with fixed arguments and used as the vararg type: the arguments of a vararg call sit in the same registers as the
 // arguments of a fixed call (a double of a vararg call is also copied to the integer register on Windows). On macOS arm64 vararg
-// arguments go on the stack, so the mock has no parameter suite there (fetchSuite answers nil).
+// arguments go on the stack: assembly shims pass the address of that stack to the `mockVa...` procs of mock_va.odin, which call into
+// the same code below. Other platforms have no parameter suite in the mock (fetchSuite answers nil).
 package openfx
 
 import "core:c"
@@ -36,19 +37,28 @@ OfxMockKey :: struct {
 
 // The suite, or nil where the mock cannot make one.
 mockParameterSuite :: proc "contextless" () -> ^OfxParameterSuiteV1 {
-    when !(ODIN_OS == .Windows || ODIN_OS == .Linux) { return nil }
+    when !MOCK_VA { return nil }
     if !mock_parameter_ready {
         // Field by field: as one struct literal of this many casted procs the first call through the suite crashed (compiler, 2026-12-02).
         mock_parameter.paramDefine = mockParamDefine
         mock_parameter.paramGetHandle = mockParamGetHandle
         mock_parameter.paramSetGetPropertySet = mockParamSetPropertySet
         mock_parameter.paramGetPropertySet = mockParamPropertySet
-        mock_parameter.paramGetValue = cast(type_of(mock_parameter.paramGetValue))mockParamGet
-        mock_parameter.paramGetValueAtTime = cast(type_of(mock_parameter.paramGetValueAtTime))mockParamGetAtTime
-        mock_parameter.paramSetValue = cast(type_of(mock_parameter.paramSetValue))mockParamSet
-        mock_parameter.paramGetDerivative = cast(type_of(mock_parameter.paramGetDerivative))mockParamDerivative
-        mock_parameter.paramGetIntegral = cast(type_of(mock_parameter.paramGetIntegral))mockParamIntegral
-        mock_parameter.paramSetValueAtTime = cast(type_of(mock_parameter.paramSetValueAtTime))mockParamSetAtTime
+        when MOCK_VA_STACK {
+            mock_parameter.paramGetValue = cast(type_of(mock_parameter.paramGetValue))mockVaShimParamGet
+            mock_parameter.paramGetValueAtTime = cast(type_of(mock_parameter.paramGetValueAtTime))mockVaShimParamGetAtTime
+            mock_parameter.paramSetValue = cast(type_of(mock_parameter.paramSetValue))mockVaShimParamSet
+            mock_parameter.paramGetDerivative = cast(type_of(mock_parameter.paramGetDerivative))mockVaShimParamDerivative
+            mock_parameter.paramGetIntegral = cast(type_of(mock_parameter.paramGetIntegral))mockVaShimParamIntegral
+            mock_parameter.paramSetValueAtTime = cast(type_of(mock_parameter.paramSetValueAtTime))mockVaShimParamSetAtTime
+        } else {
+            mock_parameter.paramGetValue = cast(type_of(mock_parameter.paramGetValue))mockParamGet
+            mock_parameter.paramGetValueAtTime = cast(type_of(mock_parameter.paramGetValueAtTime))mockParamGetAtTime
+            mock_parameter.paramSetValue = cast(type_of(mock_parameter.paramSetValue))mockParamSet
+            mock_parameter.paramGetDerivative = cast(type_of(mock_parameter.paramGetDerivative))mockParamDerivative
+            mock_parameter.paramGetIntegral = cast(type_of(mock_parameter.paramGetIntegral))mockParamIntegral
+            mock_parameter.paramSetValueAtTime = cast(type_of(mock_parameter.paramSetValueAtTime))mockParamSetAtTime
+        }
         mock_parameter.paramGetNumKeys = mockParamNumKeys
         mock_parameter.paramGetKeyTime = mockParamKeyTime
         mock_parameter.paramGetKeyIndex = mockParamKeyIndex
@@ -175,7 +185,6 @@ mockParamGet :: proc "c" (handle: OfxParamHandle, a, b, c_, d: rawptr) -> OfxSta
     return mockParamRead(param, param.owner.time, {a, b, c_, d})
 }
 
-@(private="file")
 mockParamRead :: proc "contextless" (param: ^OfxMockParam, time: c.double, outs: [4]rawptr) -> OfxStatus {
     class, dimension := mockParamShape(param.type)
     for i in 0 ..< dimension {
@@ -214,7 +223,6 @@ mockKeySet :: proc "contextless" (param: ^OfxMockParam, key: OfxMockKey) -> bool
 
 // The slope of a double parameter at a time: the slope of the segment between the keys that start at or before the time and end after it,
 // and 0 before the first key, from the last key on, and without keys (the value is held there).
-@(private="file")
 mockParamDerivative :: proc "c" (handle: OfxParamHandle, time: c.double, a, b, c_, d: rawptr) -> OfxStatus {
     param: ^OfxMockParam = cast(^OfxMockParam)handle
     if param == nil { return OFX_STAT_ERR_BAD_HANDLE }
@@ -237,7 +245,6 @@ mockParamDerivative :: proc "c" (handle: OfxParamHandle, time: c.double, a, b, c
 
 // The integral of a double parameter between two times (negative when the second is earlier). The value between the keys is linear
 // and constant outside of them, so the trapezoids between the keys inside of the range, and the two ends, are exact.
-@(private="file")
 mockParamIntegral :: proc "c" (handle: OfxParamHandle, time1: c.double, time2: c.double, a, b, c_, d: rawptr) -> OfxStatus {
     param: ^OfxMockParam = cast(^OfxMockParam)handle
     if param == nil { return OFX_STAT_ERR_BAD_HANDLE }
@@ -370,7 +377,6 @@ when ODIN_OS == .Windows {
     }
 }
 
-@(private="file")
 mockKeyStore :: proc "contextless" (handle: OfxParamHandle, time: c.double, ints: [4]uintptr, doubles: [4]c.double) -> OfxStatus {
     param: ^OfxMockParam = cast(^OfxMockParam)handle
     if param == nil { return OFX_STAT_ERR_BAD_HANDLE }
@@ -419,7 +425,6 @@ when ODIN_OS == .Windows {
     }
 }
 
-@(private="file")
 mockParamStore :: proc "c" (handle: OfxParamHandle, ints: [4]uintptr, doubles: [4]c.double) -> OfxStatus {
     param: ^OfxMockParam = cast(^OfxMockParam)handle
     if param == nil { return OFX_STAT_ERR_BAD_HANDLE }
