@@ -41,6 +41,13 @@ OfxMockHost :: struct {
     images: [OFX_MOCK_IMAGES]OfxMockClipImage, // see mock_images.odin
     images_used: int,
     time: c.double,                 // the time of the effect: what paramGetValue (without a time) answers
+    overlay_entry: OfxPluginEntryPoint,        // the overlay interact of the plug-in, see mock_interact.odin
+    overlay: ^OfxMockSet,           // its instance (a set that is the interact handle)
+    redraws: int,                   // how often the plug-in asked for a redraw
+    draws: [OFX_MOCK_DRAWS]OfxMockDraw,        // what the last draw action drew
+    draw_count: int,
+    draw_colour: OfxRGBAColourF,
+    draw_width: f32,
 }
 
 // The effect handle that describe actions are given is the set of the effect: sets[1].
@@ -140,6 +147,7 @@ mockFetchSuite :: proc "c" (host: OfxPropertySetHandle, suiteName: cstring, suit
     if suiteName == OFX_PROPERTY_SUITE { return &mock_properties }
     if suiteName == OFX_IMAGE_EFFECT_SUITE { return &mock_image_effect }
     if suiteName == OFX_PARAMETER_SUITE { return mockParameterSuite() }
+    if suiteName == OFX_INTERACT_SUITE || suiteName == OFX_DRAW_SUITE { return mockOverlayFetch(suiteName) }
     return nil
 }
 

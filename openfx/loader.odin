@@ -275,6 +275,33 @@ test_a_host_loads_a_plugin_binary_and_describes_it :: proc(t: ^testing.T) {
     OfxMockParamClearKeys(&mock, "amount")
     OfxMockSetDouble(&render_args, OFX_PROP_TIME, 0)
 
+    // The overlay: the plug-in announced an interact while describing; it draws a bar and a knob at the amount and the pen scrubs the amount.
+    testing.expect(t, OfxMockOverlayCreate(&mock))
+    testing.expect(t, OfxMockParamSetDoubles(&mock, "amount", 0.5))
+    testing.expect_value(t, OfxMockOverlayDraw(&mock, 0), OFX_STAT_OK)
+    testing.expect_value(t, mock.draw_count, 3)
+    if mock.draw_count == 3 {
+        testing.expect_value(t, mock.draws[1].points[0].x, 1)            // the bar of amount 0.5 over a picture 2 wide
+        testing.expect_value(t, mock.draws[1].points[1].y, 2)
+        testing.expect_value(t, mock.draws[2].primitive, OfxDrawPrimitive.Rectangle)
+        testing.expect_value(t, mock.draws[1].colour, OfxRGBAColourF{1, 0.9, 0.1, 1})
+    }
+    redraws: int = mock.redraws
+    testing.expect_value(t, OfxMockOverlayPen(&mock, OFX_INTERACT_ACTION_PEN_MOTION, 0.2, 0, 0), OFX_STAT_REPLY_DEFAULT)       // not dragging yet
+    testing.expect_value(t, OfxMockOverlayPen(&mock, OFX_INTERACT_ACTION_PEN_DOWN, 1.5, 0, 0), OFX_STAT_OK)
+    amount, _, _, _ := OfxMockParamDouble(&mock, "amount")
+    testing.expect_value(t, amount, 0.75)
+    testing.expect_value(t, OfxMockOverlayPen(&mock, OFX_INTERACT_ACTION_PEN_MOTION, 0.5, 0, 0), OFX_STAT_OK)
+    amount, _, _, _ = OfxMockParamDouble(&mock, "amount")
+    testing.expect_value(t, amount, 0.25)
+    testing.expect_value(t, mock.redraws, redraws + 2)
+    testing.expect_value(t, OfxMockOverlayPen(&mock, OFX_INTERACT_ACTION_PEN_UP, 0.5, 0, 0), OFX_STAT_OK)
+    testing.expect_value(t, OfxMockOverlayPen(&mock, OFX_INTERACT_ACTION_PEN_MOTION, 2, 0, 0), OFX_STAT_REPLY_DEFAULT)
+    amount, _, _, _ = OfxMockParamDouble(&mock, "amount")
+    testing.expect_value(t, amount, 0.25)                                                          // after pen up the motion is ignored
+    testing.expect_value(t, OfxMockOverlayDraw(&mock, 0), OFX_STAT_OK)
+    testing.expect_value(t, mock.draws[1].points[0].x, 0.5)
+
     // The time domain: the plug-in says its first and last frame.
     domain_in, domain_out: OfxMockSet
     testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_GET_TIME_DOMAIN, rawptr(effect), OfxMockSetHandle(&domain_in), OfxMockSetHandle(&domain_out)), OFX_STAT_OK)
