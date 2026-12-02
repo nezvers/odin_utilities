@@ -75,10 +75,13 @@ init :: proc(ctx: ^kit.Context) {
         }
     }
 
+    // The bundles of this demo have a folder of their own: the tests of the package and the console demo build bundles in openfx/ at the same
+    // time when packages run side by side, and two builds of one file would clash.
     folder: string = strings.trim_suffix(#directory, "demo_common/")
+    bundles: string = fmt.tprintf("%sbundles_effects", folder)
     for name in ([2]string{"Invert", "Brightness"}) {
         log: string
-        binary: string = ofx.OfxBuildPluginBundle(fmt.tprintf("%sexample_%s", folder, strings.to_lower(name, context.temp_allocator)), fmt.tprintf("%s%s.ofx.bundle", folder, name), &log)
+        binary: string = ofx.OfxBuildPluginBundle(fmt.tprintf("%sexample_%s", folder, strings.to_lower(name, context.temp_allocator)), fmt.tprintf("%s/%s.ofx.bundle", bundles, name), &log)
         if binary == "" {
             status = fmt.tprintf("building %s failed: %s", name, log)
             return
@@ -86,13 +89,13 @@ init :: proc(ctx: ^kit.Context) {
         delete(binary)
     }
 
-    binaries: [dynamic]string = ofx.OfxFindBundles(strings.trim_suffix(folder, "/"))
+    binaries: [dynamic]string = ofx.OfxFindBundles(bundles)
     defer ofx.OfxBundlePathsDelete(binaries)
     for binary in binaries {
         if slot_count >= MAX_SLOTS { break }
         if slotLoad(&slots[slot_count], binary) { slot_count += 1 }
     }
-    status = fmt.tprintf("%d plug-ins found in %s", slot_count, "the openfx folder")
+    status = fmt.tprintf("%d plug-ins found in %s", slot_count, "openfx/bundles_effects")
 }
 
 // Load a binary, give its first plug-in a host and let it describe itself.
