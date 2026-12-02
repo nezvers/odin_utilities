@@ -54,8 +54,11 @@ limit: bool                             // render only the columns from region_f
 region_from: f32
 region_to: f32 = COLUMNS
 rendered_region: [3]f32                 // limit, from, to as rendered
+cancel_renders: bool                    // the user cancels: the host answers "no" to the progress updates of a plug-in
+rendered_cancel: bool
 pen_down: bool                          // the pen of the overlay went down in the output picture and the button is still held
 
+CANCEL_RECT  :: kit.Rect{600, 592, 200, 32}
 LIMIT_RECT   :: kit.Rect{600, 188, 200, 32}
 FROM_RECT    :: kit.Rect{600, 226, 300, 32}
 TO_RECT      :: kit.Rect{600, 264, 300, 32}
@@ -114,6 +117,8 @@ init :: proc(ctx: ^kit.Context) {
     rendered_animate = false
     rendered_time = 0
     limit = false
+    cancel_renders = false
+    rendered_cancel = false
     region_from = 0
     region_to = COLUMNS
     rendered_region = {}
@@ -275,6 +280,7 @@ render :: proc(slot: ^Slot) {
         }
     }
     ofx.OfxPluginAction(slot.plugin, ofx.OFX_ACTION_INSTANCE_CHANGED, rawptr(effect))
+    slot.mock.cancel = cancel_renders
     for y in 0 ..< ROWS { for x in 0 ..< COLUMNS { output[y][x] = UNRENDERED } }
     window: [4]i32 = pipeline(slot, effect)
     args: ofx.OfxMockSet
@@ -287,6 +293,7 @@ render :: proc(slot: ^Slot) {
     rendered_animate = animate
     rendered_time = clip_time
     rendered_region = {limit ? 1 : 0, region_from, region_to}
+    rendered_cancel = cancel_renders
 }
 
 color :: proc(pixel: [4]f32) -> kit.Color {
@@ -394,6 +401,15 @@ draw :: proc(ctx: ^kit.Context) {
         kit.Slider(ctx, FROM_RECT, "from", &region_from, 0, COLUMNS)
         kit.Slider(ctx, TO_RECT, "to", &region_to, 0, COLUMNS)
     }
+    kit.Toggle(ctx, CANCEL_RECT, "cancel (progress says no)", &cancel_renders)
+    if slot.mock.messages > 0 {
+        kit.DrawText(ctx, fmt.tprintf("last message (%s):", string(slot.mock.message_type)[len("OfxMessage"):]), {600, 530}, 16, kit.DARK_GRAY)
+        kit.DrawText(ctx, ofx.OfxMockMessage(&slot.mock), {600, 552}, 16, kit.BLACK)
+    }
+    if slot.mock.progress_ends > 0 || slot.mock.progress_active {
+        kit.DrawText(ctx, fmt.tprintf("progress \"%s\": %d%% (%d updates)", slot.mock.progress_label, int(slot.mock.progress * 100), slot.mock.progress_updates), {600, 574}, 16, kit.DARK_GRAY)
+    }
+    if rendered_cancel != cancel_renders { render(slot) }
     if rendered_region != {limit ? 1 : 0, region_from, region_to} { render(slot) }
     if rendered_slot != selected || rendered_values != slot.values || rendered_choices != slot.choices || rendered_animate != animate || rendered_time != clip_time { render(slot) }
 
@@ -459,6 +475,25 @@ script: []kit.Step = {
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return slots[1].values[0][0] > 0.55 && slots[1].values[0][0] < 0.8 && slots[1].mock.redraws > 0 }, "the pen of the overlay scrubbed amount from the left quarter to about three quarters (it was 1 before)"),
     kit.Capture("effects_overlay"),
+    kit.Wait(1),
+    // Messages and progress: mode Off makes the plug-in warn, cancelling makes it stop at the first row.
+    kit.Click({choiceRect(4, 0).x + 10, choiceRect(4, 0).y + 10}),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        return strings.contains(ofx.OfxMockMessage(&slots[1].mock), "the picture is only copied (12 rows)") && string(slots[1].mock.message_type) == ofx.OFX_MESSAGE_WARNING
+    }, "mode Off made the plug-in send a warning through the message suite, formatted by the host"),
+    kit.Click({CANCEL_RECT.x + 10, CANCEL_RECT.y + 10}),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        return cancel_renders && output[0][0] == UNRENDERED && output[ROWS - 1][COLUMNS - 1] == UNRENDERED && !slots[1].mock.progress_active
+    }, "with the user cancelling the plug-in stopped at the first row and still ended its progress"),
+    kit.Wait(2),
+    kit.Capture("effects_cancelled"),
+    kit.Wait(1),
+    kit.Click({CANCEL_RECT.x + 10, CANCEL_RECT.y + 10}),
+    kit.Click({choiceRect(4, 2).x + 10, choiceRect(4, 2).y + 10}),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !cancel_renders && output[0][0] != UNRENDERED && slots[1].mock.progress >= 0.9 }, "without cancelling the render finished and the progress reached the last row"),
     kit.Wait(1),
     kit.Click({buttonRect(0).x + 10, buttonRect(0).y + 10}),
     kit.Click({ANIMATE_RECT.x + 10, ANIMATE_RECT.y + 10}),

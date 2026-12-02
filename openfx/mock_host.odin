@@ -48,6 +48,16 @@ OfxMockHost :: struct {
     draw_count: int,
     draw_colour: OfxRGBAColourF,
     draw_width: f32,
+    message: [OFX_MOCK_MESSAGE]u8,  // the last message, see mock_messages.odin
+    message_len: int,
+    message_type: cstring,
+    messages: int,
+    progress_label: cstring,
+    progress: f64,
+    progress_active: bool,
+    progress_updates: int,
+    progress_ends: int,
+    cancel: bool,                   // the user "cancels": progressUpdate answers reply no
 }
 
 // The effect handle that describe actions are given is the set of the effect: sets[1].
@@ -148,6 +158,7 @@ mockFetchSuite :: proc "c" (host: OfxPropertySetHandle, suiteName: cstring, suit
     if suiteName == OFX_IMAGE_EFFECT_SUITE { return &mock_image_effect }
     if suiteName == OFX_PARAMETER_SUITE { return mockParameterSuite() }
     if suiteName == OFX_INTERACT_SUITE || suiteName == OFX_DRAW_SUITE { return mockOverlayFetch(suiteName) }
+    if suiteName == OFX_MESSAGE_SUITE || suiteName == OFX_PROGRESS_SUITE { return mockMessageFetch(suiteName) }
     return nil
 }
 

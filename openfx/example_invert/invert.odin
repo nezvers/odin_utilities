@@ -12,6 +12,8 @@ import ofx ".."
 @(private="file") parameters: ^ofx.OfxParameterSuiteV1
 @(private="file") interacts: ^ofx.OfxInteractSuiteV1       // with the draw suite optional: a host without overlays still gets the filter
 @(private="file") drawing: ^ofx.OfxDrawSuiteV1
+@(private="file") messages: ^ofx.OfxMessageSuiteV1        // optional too: no message or progress without them
+@(private="file") progress: ^ofx.OfxProgressSuiteV1
 @(private="file") dragging: bool                              // the pen went down on the overlay and has not come up
 
 // What the instance reads from its parameters: the host finds it through the OfxPropInstanceData of the effect.
@@ -37,6 +39,8 @@ mainEntry :: proc "c" (action: cstring, handle: rawptr, in_args: ofx.OfxProperty
         parameters = ofx.OfxFetchSuite(host, ofx.OfxParameterSuiteV1, ofx.OFX_PARAMETER_SUITE, 1)
         interacts = ofx.OfxFetchSuite(host, ofx.OfxInteractSuiteV1, ofx.OFX_INTERACT_SUITE, 1)
         drawing = ofx.OfxFetchSuite(host, ofx.OfxDrawSuiteV1, ofx.OFX_DRAW_SUITE, 1)
+        messages = ofx.OfxFetchSuite(host, ofx.OfxMessageSuiteV1, ofx.OFX_MESSAGE_SUITE, 1)
+        progress = ofx.OfxFetchSuite(host, ofx.OfxProgressSuiteV1, ofx.OFX_PROGRESS_SUITE, 1)
         if properties == nil || effects == nil || parameters == nil { return ofx.OFX_STAT_ERR_MISSING_HOST_FEATURE }
         return ofx.OFX_STAT_OK
     case ofx.OFX_ACTION_UNLOAD:
@@ -46,6 +50,8 @@ mainEntry :: proc "c" (action: cstring, handle: rawptr, in_args: ofx.OfxProperty
         interacts = nil
         drawing = nil
         dragging = false
+        messages = nil
+        progress = nil
         return ofx.OFX_STAT_OK
     case ofx.OFX_ACTION_DESCRIBE:
         return describe(ofx.OfxImageEffectHandle(handle))
@@ -293,7 +299,18 @@ render :: proc "contextless" (effect: ofx.OfxImageEffectHandle, in_args: ofx.Ofx
     case 0: strength = {0, 0, 0}
     case 2: strength = {1, 0, 0}
     }
+    // The mode "Off" copies the picture: tell the user, once a render.
+    if instance.mode == 0 && messages != nil {
+        mode_name: cstring = "Off"
+        messages.message(rawptr(effect), ofx.OFX_MESSAGE_WARNING, "invert-off", "mode %s: the picture is only copied (%d rows)", mode_name, window[3] - window[1])
+    }
+    if progress != nil { progress.progressStart(rawptr(effect), "Invert") }
+    defer { if progress != nil { progress.progressEnd(rawptr(effect)) } }
     for y in window[1] ..< window[3] {
+        // A host that answers "no" to the progress update says the user cancelled: stop at the row, the render failed.
+        if progress != nil && progress.progressUpdate(rawptr(effect), f64(y - window[1]) / f64(window[3] - window[1])) == ofx.OFX_STAT_REPLY_NO {
+            return ofx.OFX_STAT_FAILED
+        }
         for x in window[0] ..< window[2] {
             if source.float {
                 a: [^]f32 = cast([^]f32)ofx.OfxImagePixel(source, x, y)
