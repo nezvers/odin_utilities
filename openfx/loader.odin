@@ -70,6 +70,25 @@ OfxBundleBinaryPath :: proc(bundle: string, allocator := context.allocator) -> s
     return fmt.aprintf("%s/Contents/%s/%s", bundle, platform, name, allocator = allocator)
 }
 
+// Development helper: build a plug-in package with the Odin compiler (`odin build <source> -build-mode:dll`) as the binary of the bundle
+// folder `<bundle>` (made when missing), in the layout of the standard. Returns the binary path (owned by the caller) or "" with the compiler output in `log`.
+OfxBuildPluginBundle :: proc(source: string, bundle: string, log: ^string = nil, allocator := context.allocator) -> (binary: string) {
+    binary = OfxBundleBinaryPath(bundle, allocator)
+    if i := strings.last_index_byte(binary, '/'); i >= 0 {
+        if err := os.make_directory_all(binary[:i]); err != nil {
+            delete(binary, allocator)
+            return ""
+        }
+    }
+    state, _, error_output, err := os.process_exec({command = {"odin", "build", source, "-build-mode:dll", "-strict-style", "-vet", fmt.tprintf("-out:%s", binary)}}, context.temp_allocator)
+    if err != nil || state.exit_code != 0 {
+        if log != nil { log^ = strings.clone(string(error_output), allocator) }
+        delete(binary, allocator)
+        return ""
+    }
+    return binary
+}
+
 // Find the binaries of all bundles `*.ofx.bundle` under a folder (subfolders too, a bundle is not searched inside).
 // Only bundles whose binary exists are listed. The caller owns the paths and the array: OfxBundlePathsDelete.
 OfxFindBundles :: proc(root: string, allocator := context.allocator) -> (paths: [dynamic]string) {
