@@ -275,6 +275,37 @@ test_a_host_loads_a_plugin_binary_and_describes_it :: proc(t: ^testing.T) {
     OfxMockParamClearKeys(&mock, "amount")
     OfxMockSetDouble(&render_args, OFX_PROP_TIME, 0)
 
+    // Messages and progress during a render: mode "Off" warns with a formatted text, every row reports progress, a cancel stops the render.
+    // (The render window of the test is the first row only; time is 0 and the source and output images hold two rows of two pixels.)
+    testing.expect(t, OfxMockParamSetInts(&mock, "mode", 0))
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_ACTION_INSTANCE_CHANGED, rawptr(effect)), OFX_STAT_OK)
+    for v, i in ([4]c.int{0, 0, 2, 2}) { OfxMockSetInt(&render_args, OFX_IMAGE_EFFECT_PROP_RENDER_WINDOW, v, i) }
+    mock.images_used = 0
+    testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, &source_pixels, 2, 2, 32, OFX_BIT_DEPTH_FLOAT))
+    testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, &output_pixels, 2, 2, 32, OFX_BIT_DEPTH_FLOAT))
+    messages_before, updates_before, ends_before: int = mock.messages, mock.progress_updates, mock.progress_ends
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), OfxMockSetHandle(&render_args)), OFX_STAT_OK)
+    testing.expect_value(t, mock.messages, messages_before + 1)
+    testing.expect_value(t, string(mock.message_type), "OfxMessageWarning")
+    testing.expect_value(t, OfxMockMessage(&mock), "mode Off: the picture is only copied (2 rows)")
+    testing.expect_value(t, mock.progress_updates, updates_before + 2)
+    testing.expect_value(t, mock.progress_ends, ends_before + 1)
+    testing.expect(t, !mock.progress_active)
+    testing.expect_value(t, mock.progress, 0.5)                                  // the last update was before the second row
+    mock.cancel = true
+    mock.images_used = 0
+    testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, &source_pixels, 2, 2, 32, OFX_BIT_DEPTH_FLOAT))
+    testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, &output_pixels, 2, 2, 32, OFX_BIT_DEPTH_FLOAT))
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), OfxMockSetHandle(&render_args)), OFX_STAT_FAILED)
+    testing.expect_value(t, mock.progress_ends, ends_before + 2)                  // it still ended the progress
+    mock.cancel = false
+    testing.expect(t, OfxMockParamSetInts(&mock, "mode", 1))
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_ACTION_INSTANCE_CHANGED, rawptr(effect)), OFX_STAT_OK)
+    for v, i in ([4]c.int{0, 0, 2, 1}) { OfxMockSetInt(&render_args, OFX_IMAGE_EFFECT_PROP_RENDER_WINDOW, v, i) }
+    mock.images_used = 0
+    testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, &source_pixels, 2, 2, 32, OFX_BIT_DEPTH_FLOAT))
+    testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, &output_pixels, 2, 2, 32, OFX_BIT_DEPTH_FLOAT))
+
     // The overlay: the plug-in announced an interact while describing; it draws a bar and a knob at the amount and the pen scrubs the amount.
     testing.expect(t, OfxMockOverlayCreate(&mock))
     testing.expect(t, OfxMockParamSetDoubles(&mock, "amount", 0.5))
