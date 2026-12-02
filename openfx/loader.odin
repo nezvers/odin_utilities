@@ -232,6 +232,8 @@ test_a_host_loads_a_plugin_binary_and_describes_it :: proc(t: ^testing.T) {
     testing.expect(t, data != nil)
     if data != nil {
         read: ^TestInstance = cast(^TestInstance)data.pointers[0]
+        // The defaults were read by the plug-in with C vararg calls: on macOS arm64 these went through the assembly shims.
+        testing.expect(t, mock.vararg_calls >= 3, "the plug-in read its parameters through the vararg suite")
         testing.expect_value(t, read.amount, 0.5)
         testing.expect_value(t, read.tint, [3]f64{1, 1, 1})
         testing.expect_value(t, read.mode, 1)
@@ -375,6 +377,7 @@ test_a_host_loads_a_plugin_binary_and_describes_it :: proc(t: ^testing.T) {
     testing.expect_value(t, mock.messages, messages_before + 1)
     testing.expect_value(t, string(mock.message_type), "OfxMessageWarning")
     testing.expect_value(t, OfxMockMessage(&mock), "mode Off: the picture is only copied (2 rows)")
+    testing.expect(t, mock.vararg_calls > 0)
     testing.expect_value(t, mock.progress_updates, updates_before + 2)
     testing.expect_value(t, mock.progress_ends, ends_before + 1)
     testing.expect(t, !mock.progress_active)

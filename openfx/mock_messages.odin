@@ -46,6 +46,7 @@ mockMessage :: proc "c" (handle: rawptr, messageType: cstring, messageId: cstrin
 mockMessageText :: proc "contextless" (handle: rawptr, messageType: cstring, format: cstring, args: [4]uintptr) -> OfxStatus {
     mock: ^OfxMockHost = mockMessageHost(handle)
     if mock == nil { return OFX_STAT_ERR_BAD_HANDLE }
+    mock.vararg_calls += 1
     used: int
     out: int
     put :: proc "contextless" (mock: ^OfxMockHost, out: ^int, ch: u8) {

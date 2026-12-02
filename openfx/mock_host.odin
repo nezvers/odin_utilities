@@ -60,6 +60,7 @@ OfxMockHost :: struct {
     cancel: bool,                   // the user "cancels": progressUpdate answers reply no
     timeline_first, timeline_last: c.double,   // the bounds of the timeline suite, see mock_timeline.odin
     goto_count: int,                // how often a plug-in moved the timeline
+    vararg_calls: int,              // calls of the vararg procs (parameter values, message) that reached the mock: proves a platform path (mock_va.odin) is used
 }
 
 // The effect handle that describe actions are given is the set of the effect: sets[1].
