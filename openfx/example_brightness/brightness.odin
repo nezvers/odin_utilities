@@ -1,4 +1,6 @@
 // A second example OpenFX image effect plug-in: "Brightness" multiplies RGB by the parameter "gain" and adds "lift", alpha stays.
+// "smooth" is a time window: above 0 gain and lift are the average of their animation over that window around the render time
+// (the host's paramGetIntegral divided by the window), which softens a fast animation.
 // Build it as a DLL: `odin build openfx/example_brightness -build-mode:dll -out:Brightness.ofx`.
 package brightness
 
@@ -64,7 +66,8 @@ describeInContext :: proc "contextless" (effect: ofx.OfxImageEffectHandle) -> of
     param_set: ofx.OfxParamSetHandle
     if status := effects.getParamSet(effect, &param_set); ofx.OfxFailed(status) { return status }
     if status := defineDouble(param_set, "gain", 1, 0, 4); ofx.OfxFailed(status) { return status }
-    return defineDouble(param_set, "lift", 0, -1, 1)
+    if status := defineDouble(param_set, "lift", 0, -1, 1); ofx.OfxFailed(status) { return status }
+    return defineDouble(param_set, "smooth", 0, 0, 4)
 }
 
 @(private="file")
@@ -72,6 +75,16 @@ readDouble :: proc "contextless" (param_set: ofx.OfxParamSetHandle, name: cstrin
     param: ofx.OfxParamHandle
     if status = parameters.paramGetHandle(param_set, name, &param, nil); ofx.OfxFailed(status) { return }
     return ofx.OfxParamGetDoubleAtTime(parameters, param, time)
+}
+
+// The average of a parameter over a window of the given width centred on the time.
+@(private="file")
+averageDouble :: proc "contextless" (param_set: ofx.OfxParamSetHandle, name: cstring, time, width: f64) -> (value: f64, status: ofx.OfxStatus) {
+    param: ofx.OfxParamHandle
+    if status = parameters.paramGetHandle(param_set, name, &param, nil); ofx.OfxFailed(status) { return }
+    area: f64
+    if status = parameters.paramGetIntegral(param, time - width * 0.5, time + width * 0.5, &area); ofx.OfxFailed(status) { return }
+    return area / width, status
 }
 
 @(private="file")
@@ -88,6 +101,12 @@ render :: proc "contextless" (effect: ofx.OfxImageEffectHandle, in_args: ofx.Ofx
     gain, lift: f64
     if gain, status = readDouble(param_set, "gain", time); ofx.OfxFailed(status) { return status }
     if lift, status = readDouble(param_set, "lift", time); ofx.OfxFailed(status) { return status }
+    smooth: f64
+    if smooth, status = readDouble(param_set, "smooth", time); ofx.OfxFailed(status) { return status }
+    if smooth > 0 {
+        if gain, status = averageDouble(param_set, "gain", time, smooth); ofx.OfxFailed(status) { return status }
+        if lift, status = averageDouble(param_set, "lift", time, smooth); ofx.OfxFailed(status) { return status }
+    }
 
     source, source_status := ofx.OfxImageFetch(effects, properties, effect, ofx.OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, time)
     if ofx.OfxFailed(source_status) { return source_status }

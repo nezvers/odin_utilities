@@ -284,6 +284,53 @@ test_a_host_loads_a_plugin_binary_and_describes_it :: proc(t: ^testing.T) {
 }
 
 // The plug-in found by the scanner: a folder of bundles is searched and the binary of a bundle loads.
+// Brightness smooths its animation with the integral of the host: gain keyed 0 at 0, 4 at 5, 0 at 10 peaks at 4; averaged over
+// a window of 2 around the peak it is 3.6.
+@(test)
+test_a_plugin_averages_an_animation_with_the_integral_of_the_host :: proc(t: ^testing.T) {
+    source: string = #directory + "example_brightness"
+    binary: string = fmt.tprintf("%sbrightness_test.%s", #directory, dynlib.LIBRARY_FILE_EXTENSION)
+    state, _, error_output, err := os.process_exec({command = {"odin", "build", source, "-build-mode:dll", "-strict-style", "-vet", fmt.tprintf("-out:%s", binary)}}, context.allocator)
+    defer delete(error_output)
+    testing.expectf(t, err == nil && state.exit_code == 0, "building the plug-in failed: %s", string(error_output))
+    if err != nil || state.exit_code != 0 { return }
+    library, ok := OfxLibraryLoad(binary)
+    testing.expect(t, ok)
+    if !ok { return }
+    defer OfxLibraryUnload(&library)
+    plugin: ^OfxPlugin = OfxLibraryPlugin(&library, 0)
+    if plugin == nil { testing.fail_now(t) }
+    mock: OfxMockHost
+    OfxMockHostInit(&mock)
+    testing.expect_value(t, OfxPluginSetHost(&library, plugin, &mock.host), OFX_STAT_OK)
+    effect: OfxImageEffectHandle = OfxMockEffectHandle(&mock)
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_ACTION_LOAD), OFX_STAT_OK)
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_ACTION_DESCRIBE, rawptr(effect)), OFX_STAT_OK)
+    in_args: OfxMockSet
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_DESCRIBE_IN_CONTEXT, rawptr(effect), OfxMockSetHandle(&in_args)), OFX_STAT_OK)
+
+    source_pixels: [1][4]f32 = {{1, 0.5, 0, 1}}
+    output_pixels: [1][4]f32
+    testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, &source_pixels, 1, 1, 16, OFX_BIT_DEPTH_FLOAT))
+    testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, &output_pixels, 1, 1, 16, OFX_BIT_DEPTH_FLOAT))
+    render_args: OfxMockSet
+    OfxMockSetDouble(&render_args, OFX_PROP_TIME, 5)
+    for v, i in ([4]c.int{0, 0, 1, 1}) { OfxMockSetInt(&render_args, OFX_IMAGE_EFFECT_PROP_RENDER_WINDOW, v, i) }
+    testing.expect(t, OfxMockParamKey(&mock, "gain", 0, 0))
+    testing.expect(t, OfxMockParamKey(&mock, "gain", 5, 4))
+    testing.expect(t, OfxMockParamKey(&mock, "gain", 10, 0))
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), OfxMockSetHandle(&render_args)), OFX_STAT_OK)
+    testing.expect_value(t, output_pixels[0][0], 4)             // no smoothing: the value at the time (red 1 * 4)
+
+    mock.images_used = 0
+    testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, &source_pixels, 1, 1, 16, OFX_BIT_DEPTH_FLOAT))
+    testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, &output_pixels, 1, 1, 16, OFX_BIT_DEPTH_FLOAT))
+    testing.expect(t, OfxMockParamSetDoubles(&mock, "smooth", 2))
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), OfxMockSetHandle(&render_args)), OFX_STAT_OK)
+    testing.expect(t, abs(output_pixels[0][0] - 3.6) < 1e-5)
+    testing.expect(t, abs(output_pixels[0][1] - 1.8) < 1e-5)
+}
+
 @(test)
 test_the_scanner_finds_bundles_and_their_plugins_load :: proc(t: ^testing.T) {
     source: string = #directory + "example_invert"
