@@ -1,0 +1,127 @@
+// Host side: load a plug-in binary (a DLL or shared object, `.ofx` inside of a bundle), find the plug-ins in it and talk to them.
+// Not part of the OpenFX headers (a host is written against the C API, the standard only describes the bundle layout).
+package openfx
+
+import "core:c"
+import "core:dynlib"
+import "core:testing"
+import "core:os"
+import "core:fmt"
+import "core:strings"
+
+OfxLibrary :: struct {
+    handle:             dynlib.Library,
+    getNumberOfPlugins: OfxGetNumberOfPluginsProc,
+    getPlugin:          OfxGetPluginProc,
+    setHost:            OfxSetHostProc,     // nil when the binary does not export OfxSetHost (optional in the standard)
+}
+
+// Load a binary and look up its entry points. Fails when the file does not load or lacks OfxGetNumberOfPlugins or OfxGetPlugin.
+OfxLibraryLoad :: proc(path: string) -> (library: OfxLibrary, ok: bool) {
+    handle, loaded := dynlib.load_library(path)
+    if !loaded { return {}, false }
+    count, count_found := dynlib.symbol_address(handle, "OfxGetNumberOfPlugins")
+    get, get_found := dynlib.symbol_address(handle, "OfxGetPlugin")
+    if !count_found || !get_found {
+        _ = dynlib.unload_library(handle)
+        return {}, false
+    }
+    library = {handle = handle, getNumberOfPlugins = cast(OfxGetNumberOfPluginsProc)count, getPlugin = cast(OfxGetPluginProc)get}
+    if set, set_found := dynlib.symbol_address(handle, "OfxSetHost"); set_found { library.setHost = cast(OfxSetHostProc)set }
+    return library, true
+}
+
+OfxLibraryUnload :: proc(library: ^OfxLibrary) {
+    if library.handle != nil { _ = dynlib.unload_library(library.handle) }
+    library^ = {}
+}
+
+OfxLibraryCount :: proc(library: ^OfxLibrary) -> int {
+    return int(library.getNumberOfPlugins())
+}
+
+OfxLibraryPlugin :: proc(library: ^OfxLibrary, nth: int) -> ^OfxPlugin {
+    return library.getPlugin(c.int(nth))
+}
+
+// Give the host to a plug-in: the binary's OfxSetHost first when it has one, then the setHost of the plug-in itself.
+OfxPluginSetHost :: proc(library: ^OfxLibrary, plugin: ^OfxPlugin, host: ^OfxHost) -> OfxStatus {
+    status: OfxStatus = OFX_STAT_OK
+    if library.setHost != nil { status = library.setHost(host) }
+    if plugin.setHost != nil { plugin.setHost(host) }
+    return status
+}
+
+// Send an action to a plug-in. A plug-in that has no entry answers a missing host feature.
+OfxPluginAction :: proc(plugin: ^OfxPlugin, action: cstring, handle: rawptr = nil, in_args: OfxPropertySetHandle = nil, out_args: OfxPropertySetHandle = nil) -> OfxStatus {
+    if plugin.mainEntry == nil { return OFX_STAT_ERR_MISSING_HOST_FEATURE }
+    return plugin.mainEntry(action, handle, in_args, out_args)
+}
+
+// The path of the binary inside of a bundle folder `Name.ofx.bundle`: Contents/<platform>/Name.ofx.
+// The name is the folder name without the `.bundle`. The caller owns the string.
+OfxBundleBinaryPath :: proc(bundle: string, allocator := context.allocator) -> string {
+    name: string = bundle
+    if i := strings.last_index_any(bundle, "/\\"); i >= 0 { name = bundle[i + 1:] }
+    name = strings.trim_suffix(name, ".bundle")
+    platform: string
+    when ODIN_OS == .Windows { platform = "Win64" } else when ODIN_OS == .Darwin { platform = "MacOS" } else { platform = "Linux-x86-64" }
+    return fmt.aprintf("%s/Contents/%s/%s", bundle, platform, name, allocator = allocator)
+}
+
+@(test)
+test_a_bundle_binary_path_follows_the_standard :: proc(t: ^testing.T) {
+    path: string = OfxBundleBinaryPath("plugins/Invert.ofx.bundle")
+    defer delete(path)
+    when ODIN_OS == .Windows { testing.expect_value(t, path, "plugins/Invert.ofx.bundle/Contents/Win64/Invert.ofx") }
+    testing.expect(t, strings.has_suffix(path, "/Invert.ofx"))
+}
+
+// Builds the example plug-in as a DLL, loads it with the loader and describes it to the mock host.
+@(test)
+test_a_host_loads_a_plugin_binary_and_describes_it :: proc(t: ^testing.T) {
+    source: string = #directory + "example_invert"
+    binary: string = fmt.tprintf("%s/invert_test.%s", source, dynlib.LIBRARY_FILE_EXTENSION)
+    state, _, error_output, err := os.process_exec({command = {"odin", "build", source, "-build-mode:dll", "-strict-style", "-vet", fmt.tprintf("-out:%s", binary)}}, context.allocator)
+    defer delete(error_output)
+    testing.expectf(t, err == nil && state.exit_code == 0, "building the plug-in failed: %s", string(error_output))
+    if err != nil || state.exit_code != 0 { return }
+
+    library, ok := OfxLibraryLoad(binary)
+    testing.expect(t, ok)
+    if !ok { return }
+    defer OfxLibraryUnload(&library)
+    testing.expect_value(t, OfxLibraryCount(&library), 1)
+    plugin: ^OfxPlugin = OfxLibraryPlugin(&library, 0)
+    testing.expect(t, plugin != nil)
+    if plugin == nil { return }
+    testing.expect_value(t, string(plugin.pluginApi), "OfxImageEffectPluginAPI")
+    testing.expect_value(t, string(plugin.pluginIdentifier), "org.odin_utilities.openfx.invert")
+    testing.expect_value(t, plugin.pluginVersionMajor, 1)
+
+    mock: OfxMockHost
+    OfxMockHostInit(&mock)
+    testing.expect_value(t, OfxPluginSetHost(&library, plugin, &mock.host), OFX_STAT_OK)
+    effect: OfxImageEffectHandle = OfxMockEffectHandle(&mock)
+    effect_set: ^OfxMockSet = &mock.sets[1]
+
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_ACTION_LOAD), OFX_STAT_OK)
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_ACTION_DESCRIBE, rawptr(effect)), OFX_STAT_OK)
+    testing.expect_value(t, OfxMockGetString(effect_set, OFX_PROP_LABEL), "Invert")
+    testing.expect_value(t, OfxMockGetString(effect_set, OFX_IMAGE_EFFECT_PLUGIN_PROP_GROUPING), "Odin utilities")
+    testing.expect_value(t, OfxMockGetString(effect_set, OFX_IMAGE_EFFECT_PROP_SUPPORTED_CONTEXTS), OFX_IMAGE_EFFECT_CONTEXT_FILTER)
+    testing.expect_value(t, OfxMockGetString(effect_set, OFX_IMAGE_EFFECT_PROP_SUPPORTED_PIXEL_DEPTHS, 1), OFX_BIT_DEPTH_FLOAT)
+
+    in_args: OfxMockSet
+    OfxMockSetString(&in_args, OFX_IMAGE_EFFECT_PROP_CONTEXT, OFX_IMAGE_EFFECT_CONTEXT_FILTER)
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_DESCRIBE_IN_CONTEXT, rawptr(effect), OfxMockSetHandle(&in_args)), OFX_STAT_OK)
+    source_clip: ^OfxMockSet = OfxMockClip(&mock, OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME)
+    output_clip: ^OfxMockSet = OfxMockClip(&mock, OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME)
+    testing.expect(t, source_clip != nil && output_clip != nil)
+    if source_clip != nil {
+        testing.expect_value(t, OfxMockGetString(source_clip, OFX_IMAGE_EFFECT_PROP_SUPPORTED_COMPONENTS), OFX_IMAGE_COMPONENT_RGBA)
+    }
+
+    testing.expect_value(t, OfxPluginAction(plugin, "OfxActionUnknownToThePlugin"), OFX_STAT_REPLY_DEFAULT)
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_ACTION_UNLOAD), OFX_STAT_OK)
+}

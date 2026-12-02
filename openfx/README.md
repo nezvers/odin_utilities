@@ -14,6 +14,7 @@ ofx.OfxPropSetString(props, effect, ofx.OFX_PROP_LABEL, "My effect")
 
 - Names follow the C headers: `OfxHost`, `OfxPlugin`, `OfxImageEffectSuiteV1`; constants are upper case: `kOfxActionDescribe` is `OFX_ACTION_DESCRIBE`.
 - Helpers for the plug-in side: `OfxFetchSuite`, `OfxPropGet...`, `OfxPropSet...`, `OfxParamGet...`, `OfxFailed`, `OfxStatusName`.
+- Host side: `OfxLibraryLoad`, `OfxLibraryPlugin`, `OfxPluginAction`; `OfxMockHost` is a small host for testing a plug-in. `example_invert/` is a plug-in that builds as a DLL.
 - Build a plug-in as a DLL (`-build-mode:dll`) and rename it to `.ofx` inside a `Name.ofx.bundle/Contents/Win64/` folder.
 
 Tests: `odin test openfx -strict-style -vet`.
