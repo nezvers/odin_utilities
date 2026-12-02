@@ -1,0 +1,139 @@
+// A second example OpenFX image effect plug-in: "Brightness" multiplies RGB by the parameter "gain" and adds "lift", alpha stays.
+// Build it as a DLL: `odin build openfx/example_brightness -build-mode:dll -out:Brightness.ofx`.
+package brightness
+
+import "core:c"
+import ofx ".."
+
+@(private="file") host: ^ofx.OfxHost
+@(private="file") properties: ^ofx.OfxPropertySuiteV1
+@(private="file") effects: ^ofx.OfxImageEffectSuiteV1
+@(private="file") parameters: ^ofx.OfxParameterSuiteV1
+
+@(private="file")
+setHost :: proc "c" (given: ^ofx.OfxHost) {
+    host = given
+}
+
+@(private="file")
+mainEntry :: proc "c" (action: cstring, handle: rawptr, in_args: ofx.OfxPropertySetHandle, out_args: ofx.OfxPropertySetHandle) -> ofx.OfxStatus {
+    switch action {
+    case ofx.OFX_ACTION_LOAD:
+        properties = ofx.OfxFetchSuite(host, ofx.OfxPropertySuiteV1, ofx.OFX_PROPERTY_SUITE, 1)
+        effects = ofx.OfxFetchSuite(host, ofx.OfxImageEffectSuiteV1, ofx.OFX_IMAGE_EFFECT_SUITE, 1)
+        parameters = ofx.OfxFetchSuite(host, ofx.OfxParameterSuiteV1, ofx.OFX_PARAMETER_SUITE, 1)
+        if properties == nil || effects == nil || parameters == nil { return ofx.OFX_STAT_ERR_MISSING_HOST_FEATURE }
+        return ofx.OFX_STAT_OK
+    case ofx.OFX_ACTION_UNLOAD:
+        properties, effects, parameters = nil, nil, nil
+        return ofx.OFX_STAT_OK
+    case ofx.OFX_ACTION_DESCRIBE:
+        set: ofx.OfxPropertySetHandle
+        if status := effects.getPropertySet(ofx.OfxImageEffectHandle(handle), &set); ofx.OfxFailed(status) { return status }
+        ofx.OfxPropSetString(properties, set, ofx.OFX_PROP_LABEL, "Brightness")
+        ofx.OfxPropSetString(properties, set, ofx.OFX_IMAGE_EFFECT_PLUGIN_PROP_GROUPING, "Odin utilities")
+        ofx.OfxPropSetString(properties, set, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTED_CONTEXTS, ofx.OFX_IMAGE_EFFECT_CONTEXT_FILTER)
+        ofx.OfxPropSetString(properties, set, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTED_PIXEL_DEPTHS, ofx.OFX_BIT_DEPTH_BYTE, 0)
+        ofx.OfxPropSetString(properties, set, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTED_PIXEL_DEPTHS, ofx.OFX_BIT_DEPTH_FLOAT, 1)
+        return ofx.OFX_STAT_OK
+    case ofx.OFX_IMAGE_EFFECT_ACTION_DESCRIBE_IN_CONTEXT:
+        return describeInContext(ofx.OfxImageEffectHandle(handle))
+    case ofx.OFX_IMAGE_EFFECT_ACTION_RENDER:
+        return render(ofx.OfxImageEffectHandle(handle), in_args)
+    }
+    return ofx.OFX_STAT_REPLY_DEFAULT
+}
+
+@(private="file")
+defineDouble :: proc "contextless" (param_set: ofx.OfxParamSetHandle, name: cstring, default, minimum, maximum: f64) -> ofx.OfxStatus {
+    definition: ofx.OfxPropertySetHandle
+    if status := parameters.paramDefine(param_set, ofx.OFX_PARAM_TYPE_DOUBLE, name, &definition); ofx.OfxFailed(status) { return status }
+    ofx.OfxPropSetDouble(properties, definition, ofx.OFX_PARAM_PROP_DEFAULT, default)
+    ofx.OfxPropSetDouble(properties, definition, ofx.OFX_PARAM_PROP_MIN, minimum)
+    ofx.OfxPropSetDouble(properties, definition, ofx.OFX_PARAM_PROP_MAX, maximum)
+    return ofx.OFX_STAT_OK
+}
+
+@(private="file")
+describeInContext :: proc "contextless" (effect: ofx.OfxImageEffectHandle) -> ofx.OfxStatus {
+    for name in ([2]cstring{ofx.OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, ofx.OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME}) {
+        clip: ofx.OfxPropertySetHandle
+        if status := effects.clipDefine(effect, name, &clip); ofx.OfxFailed(status) { return status }
+        ofx.OfxPropSetString(properties, clip, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTED_COMPONENTS, ofx.OFX_IMAGE_COMPONENT_RGBA)
+    }
+    param_set: ofx.OfxParamSetHandle
+    if status := effects.getParamSet(effect, &param_set); ofx.OfxFailed(status) { return status }
+    if status := defineDouble(param_set, "gain", 1, 0, 4); ofx.OfxFailed(status) { return status }
+    return defineDouble(param_set, "lift", 0, -1, 1)
+}
+
+@(private="file")
+readDouble :: proc "contextless" (param_set: ofx.OfxParamSetHandle, name: cstring, time: f64) -> (value: f64, status: ofx.OfxStatus) {
+    param: ofx.OfxParamHandle
+    if status = parameters.paramGetHandle(param_set, name, &param, nil); ofx.OfxFailed(status) { return }
+    return ofx.OfxParamGetDoubleAtTime(parameters, param, time)
+}
+
+@(private="file")
+render :: proc "contextless" (effect: ofx.OfxImageEffectHandle, in_args: ofx.OfxPropertySetHandle) -> ofx.OfxStatus {
+    time, status := ofx.OfxPropGetDouble(properties, in_args, ofx.OFX_PROP_TIME)
+    if ofx.OfxFailed(status) { return status }
+    window: [4]i32
+    for i in 0 ..< 4 {
+        window[i], status = ofx.OfxPropGetInt(properties, in_args, ofx.OFX_IMAGE_EFFECT_PROP_RENDER_WINDOW, i32(i))
+        if ofx.OfxFailed(status) { return status }
+    }
+    param_set: ofx.OfxParamSetHandle
+    if status = effects.getParamSet(effect, &param_set); ofx.OfxFailed(status) { return status }
+    gain, lift: f64
+    if gain, status = readDouble(param_set, "gain", time); ofx.OfxFailed(status) { return status }
+    if lift, status = readDouble(param_set, "lift", time); ofx.OfxFailed(status) { return status }
+
+    source, source_status := ofx.OfxImageFetch(effects, properties, effect, ofx.OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, time)
+    if ofx.OfxFailed(source_status) { return source_status }
+    output, output_status := ofx.OfxImageFetch(effects, properties, effect, ofx.OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, time)
+    if ofx.OfxFailed(output_status) {
+        ofx.OfxImageRelease(effects, source)
+        return output_status
+    }
+    defer { ofx.OfxImageRelease(effects, output); ofx.OfxImageRelease(effects, source) }
+
+    if source.float != output.float { return ofx.OFX_STAT_ERR_FORMAT }
+    for y in window[1] ..< window[3] {
+        for x in window[0] ..< window[2] {
+            if source.float {
+                a: [^]f32 = cast([^]f32)ofx.OfxImagePixel(source, x, y)
+                b: [^]f32 = cast([^]f32)ofx.OfxImagePixel(output, x, y)
+                for k in 0 ..< 3 { b[k] = a[k] * f32(gain) + f32(lift) }
+                b[3] = a[3]
+            } else {
+                a: [^]u8 = ofx.OfxImagePixel(source, x, y)
+                b: [^]u8 = ofx.OfxImagePixel(output, x, y)
+                for k in 0 ..< 3 { b[k] = u8(clamp((f64(a[k]) / 255 * gain + lift) * 255 + 0.5, 0, 255)) }
+                b[3] = a[3]
+            }
+        }
+    }
+    return ofx.OFX_STAT_OK
+}
+
+@(private="file") plugin: ofx.OfxPlugin = {
+    pluginApi = ofx.OFX_IMAGE_EFFECT_PLUGIN_API,
+    apiVersion = ofx.OFX_IMAGE_EFFECT_PLUGIN_API_VERSION,
+    pluginIdentifier = "org.odin_utilities.openfx.brightness",
+    pluginVersionMajor = 1,
+    pluginVersionMinor = 0,
+    setHost = setHost,
+    mainEntry = mainEntry,
+}
+
+@(export)
+OfxGetNumberOfPlugins :: proc "c" () -> c.int {
+    return 1
+}
+
+@(export)
+OfxGetPlugin :: proc "c" (nth: c.int) -> ^ofx.OfxPlugin {
+    if nth != 0 { return nil }
+    return &plugin
+}

@@ -6,7 +6,7 @@
 //     odin run tool/test -- --update-goldens   write the stored page pictures again (the web demos and the extension options page; they build first): for an intended change of the look.
 //                                           Look at the pictures, then commit them. Runs no tests
 //     odin run tool/test -- --check-goldens    what --update-goldens would change: draws the pages again and tells, for each stored picture, the share of pixels that differ; the stored pictures are kept
-//     odin run tool/test -- --captures-only    only the window captures of ui and file_browser (raylib and Karl2D, about 2 minutes); with --update-goldens it writes them again
+//     odin run tool/test -- --captures-only    only the window captures of ui, file_browser and openfx (raylib and Karl2D, about 2 minutes); with --update-goldens it writes them again
 //     odin run tool/test -- ui reports      these packages, whatever changed
 //     odin run tool/test -- --all           every package that has tests
 //     odin run tool/test -- --list          only say which packages would run
@@ -641,7 +641,7 @@ GOLDEN_FILES :: [?]string{"file_browser/demo_web/golden/inverted.png", "sound_ef
 
 // The libraries whose window captures (`kit.Capture` steps, stored in `<lib>/demo_common/captures/{raylib,karl2d}`) are part of the golden check; the window tests of
 // `demo_kit/tool/captures` open a window on the display of demo_kit/monitor.txt, as they always do
-CAPTURE_LIBRARIES :: [?]string{"ui", "file_browser"}
+CAPTURE_LIBRARIES :: [?]string{"ui", "file_browser", "openfx"}
 
 // Run the capture tool for those libraries on raylib and Karl2D: false when a picture changed, is new or a program failed (the lines say which; the current frame is
 // saved as `<name>.actual.png`, git ignored, removed again here). `update` writes the current frames as the stored pictures instead.
