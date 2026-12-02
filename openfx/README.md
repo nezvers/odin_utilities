@@ -28,7 +28,7 @@ Console demo: `odin build demo_host -out:demo.exe` inside this folder, then `dem
 
 ## Limits
 
-- The parameter suite and the message suite take C varargs. A plug-in can call them. The mock host answers them with fixed-argument procs cast to the vararg type (Windows x64, System V) or, on macOS arm64 where variadic arguments go on the stack, with a few lines of assembly that the Odin compiler builds itself (`mock_va_darwin_arm64.s`). The assembly is written to the standard but is run by the macOS arm64 GitHub workflow of this repository (`.github/workflows/openfx_macos.yml`), not on the development machine; other platforms have no parameter and message suite in the mock. A production host would use the same ideas.
+- The parameter suite and the message suite take C varargs. A plug-in can call them. The mock host answers them with fixed-argument procs cast to the vararg type (Windows x64, System V) or, on macOS arm64 where variadic arguments go on the stack, with a few lines of assembly that the Odin compiler builds itself (`mock_va_darwin_arm64.s`). The assembly is written to the standard but passes the tests in the macOS arm64 GitHub workflow of this repository (`.github/workflows/openfx_macos.yml`), not on the development machine; other platforms have no parameter and message suite in the mock. A production host would use the same ideas.
 - The mock runs `multiThread` one index after the other on the calling thread; it is a test host, not a renderer.
 - Half float, YUVA and other components, pixel aspect, field order and extraction on the clips, animated curve points, and the OpenGL and OpenCL render suites are not covered by the mock.
 
