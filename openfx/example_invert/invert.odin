@@ -89,7 +89,8 @@ describe :: proc "contextless" (effect: ofx.OfxImageEffectHandle) -> ofx.OfxStat
     ofx.OfxPropSetString(properties, set, ofx.OFX_IMAGE_EFFECT_PLUGIN_PROP_GROUPING, "Odin utilities")
     ofx.OfxPropSetString(properties, set, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTED_CONTEXTS, ofx.OFX_IMAGE_EFFECT_CONTEXT_FILTER)
     ofx.OfxPropSetString(properties, set, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTED_PIXEL_DEPTHS, ofx.OFX_BIT_DEPTH_BYTE, 0)
-    ofx.OfxPropSetString(properties, set, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTED_PIXEL_DEPTHS, ofx.OFX_BIT_DEPTH_FLOAT, 1)
+    ofx.OfxPropSetString(properties, set, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTED_PIXEL_DEPTHS, ofx.OFX_BIT_DEPTH_SHORT, 1)
+    ofx.OfxPropSetString(properties, set, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTED_PIXEL_DEPTHS, ofx.OFX_BIT_DEPTH_FLOAT, 2)
     ofx.OfxPropSetInt(properties, set, ofx.OFX_IMAGE_EFFECT_PLUGIN_PROP_SINGLE_INSTANCE, 0)
     if interacts != nil && drawing != nil {
         ofx.OfxPropSetPointer(properties, set, ofx.OFX_IMAGE_EFFECT_PLUGIN_PROP_OVERLAY_INTERACT_V1, cast(rawptr)overlayEntry)
@@ -327,7 +328,7 @@ render :: proc "contextless" (effect: ofx.OfxImageEffectHandle, in_args: ofx.Ofx
     // Release in the reverse order of getting: a host is free to need it.
     defer { ofx.OfxImageRelease(effects, output); ofx.OfxImageRelease(effects, source) }
 
-    if source.float != output.float { return ofx.OFX_STAT_ERR_FORMAT }
+    if source.depth != output.depth || source.depth == .Other { return ofx.OFX_STAT_ERR_FORMAT }
     // The mode chooses which channels are inverted: Off none, RGB all, Red only the first. The tint then multiplies the result.
     strength: [3]f64 = {1, 1, 1}
     switch instance.mode {
@@ -347,20 +348,11 @@ render :: proc "contextless" (effect: ofx.OfxImageEffectHandle, in_args: ofx.Ofx
             return ofx.OFX_STAT_FAILED
         }
         for x in window[0] ..< window[2] {
-            if source.float {
-                a: [^]f32 = cast([^]f32)ofx.OfxImagePixel(source, x, y)
-                b: [^]f32 = cast([^]f32)ofx.OfxImagePixel(output, x, y)
-                for k in 0 ..< 3 { b[k] = (a[k] + (1 - 2 * a[k]) * f32(amount) * f32(strength[k])) * f32(instance.tint[k]) }
-                b[3] = a[3]
-            } else {
-                a: [^]u8 = ofx.OfxImagePixel(source, x, y)
-                b: [^]u8 = ofx.OfxImagePixel(output, x, y)
-                for k in 0 ..< 3 {
-                    v: f64 = (f64(a[k]) + (255 - 2 * f64(a[k])) * amount * strength[k]) * instance.tint[k]
-                    b[k] = u8(clamp(v + 0.5, 0, 255))
-                }
-                b[3] = a[3]
+            for k in 0 ..< 3 {
+                a: f32 = ofx.OfxImageGet(source, x, y, k)
+                ofx.OfxImageSet(output, x, y, k, (a + (1 - 2 * a) * f32(amount) * f32(strength[k])) * f32(instance.tint[k]))
             }
+            ofx.OfxImageSet(output, x, y, 3, ofx.OfxImageGet(source, x, y, 3))
         }
     }
     return ofx.OFX_STAT_OK

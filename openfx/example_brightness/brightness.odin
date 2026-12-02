@@ -46,7 +46,8 @@ mainEntry :: proc "c" (action: cstring, handle: rawptr, in_args: ofx.OfxProperty
         ofx.OfxPropSetString(properties, set, ofx.OFX_IMAGE_EFFECT_PLUGIN_PROP_GROUPING, "Odin utilities")
         ofx.OfxPropSetString(properties, set, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTED_CONTEXTS, ofx.OFX_IMAGE_EFFECT_CONTEXT_FILTER)
         ofx.OfxPropSetString(properties, set, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTED_PIXEL_DEPTHS, ofx.OFX_BIT_DEPTH_BYTE, 0)
-        ofx.OfxPropSetString(properties, set, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTED_PIXEL_DEPTHS, ofx.OFX_BIT_DEPTH_FLOAT, 1)
+        ofx.OfxPropSetString(properties, set, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTED_PIXEL_DEPTHS, ofx.OFX_BIT_DEPTH_SHORT, 1)
+        ofx.OfxPropSetString(properties, set, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTED_PIXEL_DEPTHS, ofx.OFX_BIT_DEPTH_FLOAT, 2)
         return ofx.OFX_STAT_OK
     case ofx.OFX_IMAGE_EFFECT_ACTION_DESCRIBE_IN_CONTEXT:
         return describeInContext(ofx.OfxImageEffectHandle(handle))
@@ -208,7 +209,7 @@ render :: proc "contextless" (effect: ofx.OfxImageEffectHandle, in_args: ofx.Ofx
     }
     defer { ofx.OfxImageRelease(effects, output); ofx.OfxImageRelease(effects, source) }
 
-    if source.float != output.float { return ofx.OFX_STAT_ERR_FORMAT }
+    if source.depth != output.depth || source.depth == .Other { return ofx.OFX_STAT_ERR_FORMAT }
     job: Job = {source = source, output = output, window = window, gain = gain, lift = lift, threads = threads}
     buildCurve(effect, time, &job)
     if threads == nil || memory == nil {
@@ -250,17 +251,11 @@ renderRows :: proc "c" (index: u32, count: u32, arg: rawptr) {
     last: i32 = job.window[1] + i32(rows * int(index + 1) / int(count))
     for y in first ..< last {
         for x in job.window[0] ..< job.window[2] {
-            if job.source.float {
-                a: [^]f32 = cast([^]f32)ofx.OfxImagePixel(job.source, x, y)
-                b: [^]f32 = cast([^]f32)ofx.OfxImagePixel(job.output, x, y)
-                for k in 0 ..< 3 { b[k] = toneCurve(job, a[k] * f32(job.gain) + f32(job.lift)) }
-                b[3] = a[3]
-            } else {
-                a: [^]u8 = ofx.OfxImagePixel(job.source, x, y)
-                b: [^]u8 = ofx.OfxImagePixel(job.output, x, y)
-                for k in 0 ..< 3 { b[k] = u8(clamp(f64(toneCurve(job, f32(f64(a[k]) / 255 * job.gain + job.lift))) * 255 + 0.5, 0, 255)) }
-                b[3] = a[3]
+            for k in 0 ..< 3 {
+                a: f32 = ofx.OfxImageGet(job.source, x, y, k)
+                ofx.OfxImageSet(job.output, x, y, k, toneCurve(job, a * f32(job.gain) + f32(job.lift)))
             }
+            ofx.OfxImageSet(job.output, x, y, 3, ofx.OfxImageGet(job.source, x, y, 3))
         }
     }
     if job.threads != nil {

@@ -189,7 +189,8 @@ test_a_host_loads_a_plugin_binary_and_describes_it :: proc(t: ^testing.T) {
     testing.expect_value(t, OfxMockGetString(effect_set, OFX_PROP_LABEL), "Invert")
     testing.expect_value(t, OfxMockGetString(effect_set, OFX_IMAGE_EFFECT_PLUGIN_PROP_GROUPING), "Odin utilities")
     testing.expect_value(t, OfxMockGetString(effect_set, OFX_IMAGE_EFFECT_PROP_SUPPORTED_CONTEXTS), OFX_IMAGE_EFFECT_CONTEXT_FILTER)
-    testing.expect_value(t, OfxMockGetString(effect_set, OFX_IMAGE_EFFECT_PROP_SUPPORTED_PIXEL_DEPTHS, 1), OFX_BIT_DEPTH_FLOAT)
+    testing.expect_value(t, OfxMockGetString(effect_set, OFX_IMAGE_EFFECT_PROP_SUPPORTED_PIXEL_DEPTHS, 1), OFX_BIT_DEPTH_SHORT)
+    testing.expect_value(t, OfxMockGetString(effect_set, OFX_IMAGE_EFFECT_PROP_SUPPORTED_PIXEL_DEPTHS, 2), OFX_BIT_DEPTH_FLOAT)
 
     in_args: OfxMockSet
     OfxMockSetString(&in_args, OFX_IMAGE_EFFECT_PROP_CONTEXT, OFX_IMAGE_EFFECT_CONTEXT_FILTER)
@@ -247,6 +248,22 @@ test_a_host_loads_a_plugin_binary_and_describes_it :: proc(t: ^testing.T) {
     testing.expect(t, OfxMockParamSetDoubles(&mock, "amount", 1.0))
     testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), OfxMockSetHandle(&render_args)), OFX_STAT_OK)
     testing.expect_value(t, output_bytes[0], [4]u8{255, 155, 0, 7})
+
+    // 16 bit: the same inversion at the resolution of shorts, and a clip pair of two depths is a format error, not a wild read.
+    mock.images_used = 0
+    source_shorts: [4][4]u16 = {{0, 25000, 65535, 7}, {}, {}, {}}
+    output_shorts: [4][4]u16
+    testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, &source_shorts, 2, 2, 16, OFX_BIT_DEPTH_SHORT))
+    testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, &output_shorts, 2, 2, 16, OFX_BIT_DEPTH_SHORT))
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), OfxMockSetHandle(&render_args)), OFX_STAT_OK)
+    testing.expect_value(t, output_shorts[0], [4]u16{65535, 40535, 0, 7})
+    mock.images_used = 0
+    testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, &source_shorts, 2, 2, 16, OFX_BIT_DEPTH_SHORT))
+    testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, &output_bytes, 2, 2, 8, OFX_BIT_DEPTH_BYTE))
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), OfxMockSetHandle(&render_args)), OFX_STAT_ERR_FORMAT)
+    mock.images_used = 0
+    testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, &source_bytes, 2, 2, 8, OFX_BIT_DEPTH_BYTE))
+    testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, &output_bytes, 2, 2, 8, OFX_BIT_DEPTH_BYTE))
 
     // The mode and the tint of the plug-in: "Off" copies, "Red only" inverts one channel, the tint multiplies.
     mock.images_used = 0
