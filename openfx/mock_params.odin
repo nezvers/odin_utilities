@@ -186,6 +186,7 @@ mockParamGet :: proc "c" (handle: OfxParamHandle, a, b, c_, d: rawptr) -> OfxSta
 }
 
 mockParamRead :: proc "contextless" (param: ^OfxMockParam, time: c.double, outs: [4]rawptr) -> OfxStatus {
+    param.owner.vararg_calls += 1
     class, dimension := mockParamShape(param.type)
     for i in 0 ..< dimension {
         iv, dv, tv := mockParamValueAt(param, i, time)
@@ -428,6 +429,7 @@ when ODIN_OS == .Windows {
 mockParamStore :: proc "c" (handle: OfxParamHandle, ints: [4]uintptr, doubles: [4]c.double) -> OfxStatus {
     param: ^OfxMockParam = cast(^OfxMockParam)handle
     if param == nil { return OFX_STAT_ERR_BAD_HANDLE }
+    param.owner.vararg_calls += 1
     class, dimension := mockParamShape(param.type)
     for i in 0 ..< dimension {
         switch class {
