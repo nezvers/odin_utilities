@@ -351,6 +351,32 @@ test_a_plugin_averages_an_animation_with_the_integral_of_the_host :: proc(t: ^te
     testing.expect(t, abs(output_pixels[0][1] - 1.8) < 1e-5)
 }
 
+// OFX_PLUGIN_PATH entries come first, in order, empty parts are skipped, and the standard folder of the platform is always last.
+// Only this test touches the variable, tests of a package run side by side.
+@(test)
+test_plugin_folders_follow_the_environment_and_end_with_the_standard_one :: proc(t: ^testing.T) {
+    separator: string = ";" when ODIN_OS == .Windows else ":"
+    old, had := os.lookup_env("OFX_PLUGIN_PATH", context.allocator)
+    defer {
+        if had { _ = os.set_env("OFX_PLUGIN_PATH", old) } else { _ = os.unset_env("OFX_PLUGIN_PATH") }
+        delete(old)
+    }
+    _ = os.set_env("OFX_PLUGIN_PATH", fmt.tprintf("one%s%stwo%s", separator, separator, separator))
+    folders := OfxPluginFolders()
+    defer OfxBundlePathsDelete(folders)
+    testing.expect_value(t, len(folders), 3)
+    if len(folders) == 3 {
+        testing.expect_value(t, folders[0], "one")
+        testing.expect_value(t, folders[1], "two")
+        testing.expect(t, len(folders[2]) > 0)
+    }
+
+    _ = os.unset_env("OFX_PLUGIN_PATH")
+    plain := OfxPluginFolders()
+    defer OfxBundlePathsDelete(plain)
+    testing.expect_value(t, len(plain), 1)
+}
+
 @(test)
 test_the_scanner_finds_bundles_and_their_plugins_load :: proc(t: ^testing.T) {
     source: string = #directory + "example_invert"
