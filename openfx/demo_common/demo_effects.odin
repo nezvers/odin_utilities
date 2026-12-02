@@ -181,12 +181,13 @@ slotLoad :: proc(slot: ^Slot, binary: string) -> bool {
     for step in steps { if ofx.OfxFailed(step) { return false } }
     if ofx.OfxFailed(ofx.OfxPluginAction(slot.plugin, ofx.OFX_ACTION_CREATE_INSTANCE, rawptr(effect))) { return false }
     slot.overlay = ofx.OfxMockOverlayCreate(&slot.mock)
-    // The time domain: a plug-in that knows its length says so (first and last frame), else the host takes TIME_END.
+    // The time domain: a plug-in that knows its length says so (first and last frame), else the host takes TIME_END. The timeline suite shows the same bounds.
     slot.time_end = TIME_END
     domain_in, domain_out: ofx.OfxMockSet
     if ofx.OfxPluginAction(slot.plugin, ofx.OFX_IMAGE_EFFECT_ACTION_GET_TIME_DOMAIN, rawptr(effect), ofx.OfxMockSetHandle(&domain_in), ofx.OfxMockSetHandle(&domain_out)) == ofx.OFX_STAT_OK {
         if last, found := ofx.OfxMockGetDouble(&domain_out, ofx.OFX_IMAGE_EFFECT_PROP_FRAME_RANGE, 1); found && last > 0 { slot.time_end = f32(last) }
     }
+    slot.mock.timeline_last = f64(slot.time_end)
     row_bytes: int = COLUMNS * size_of([4]f32)
     _ = ofx.OfxMockSetClipImage(&slot.mock, ofx.OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, &source, COLUMNS, ROWS, row_bytes, ofx.OFX_BIT_DEPTH_FLOAT)
     _ = ofx.OfxMockSetClipImage(&slot.mock, ofx.OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, &output, COLUMNS, ROWS, row_bytes, ofx.OFX_BIT_DEPTH_FLOAT)
@@ -336,7 +337,9 @@ overlay :: proc(ctx: ^kit.Context, slot: ^Slot, origin: kit.Vec2) {
         action = ofx.OFX_INTERACT_ACTION_PEN_MOTION
     }
     if action != nil {
+        gotos: int = slot.mock.goto_count
         ofx.OfxMockOverlayPen(&slot.mock, action, x, y, time)
+        if slot.mock.goto_count != gotos { clip_time = f32(slot.mock.time) }        // the plug-in moved the timeline of the host: the time slider follows
         for i in 0 ..< slot.mock.params_used {
             if slot.mock.params[i].type != ofx.OFX_PARAM_TYPE_DOUBLE { continue }
             value, _, _, _ := ofx.OfxMockParamDouble(&slot.mock, slot.mock.params[i].name)
@@ -497,6 +500,14 @@ script: []kit.Step = {
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return slots[1].values[0][0] > 0.55 && slots[1].values[0][0] < 0.8 && slots[1].mock.redraws > 0 }, "the pen of the overlay scrubbed amount from the left quarter to about three quarters (it was 1 before)"),
     kit.Capture("effects_overlay"),
+    kit.Wait(1),
+    // The strip at the top of the overlay is the timeline of the host: the pen there moves the time (and amount stays where it was).
+    kit.Drag({548 + 14 * 3, 342 + 14}, {548 + 14 * 16, 342 + 14}, 10),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        return clip_time > 6 && clip_time <= 10 && slots[1].mock.goto_count > 0 && slots[1].values[0][0] > 0.55 && slots[1].values[0][0] < 0.8
+    }, "the pen in the timeline strip moved the time of the host (over the 20 frames of Invert) and left amount alone"),
+    kit.Capture("effects_timeline"),
     kit.Wait(1),
     // Messages and progress: mode Off makes the plug-in warn, cancelling makes it stop at the first row.
     kit.Click({choiceRect(4, 0).x + 10, choiceRect(4, 0).y + 10}),

@@ -14,6 +14,8 @@ import ofx ".."
 @(private="file") drawing: ^ofx.OfxDrawSuiteV1
 @(private="file") messages: ^ofx.OfxMessageSuiteV1        // optional too: no message or progress without them
 @(private="file") progress: ^ofx.OfxProgressSuiteV1
+@(private="file") timeline: ^ofx.OfxTimeLineSuiteV1      // optional: the strip at the top of the overlay needs it
+@(private="file") dragging_time: bool                         // the pen went down in the timeline strip
 @(private="file") dragging: bool                              // the pen went down on the overlay and has not come up
 
 // What the instance reads from its parameters: the host finds it through the OfxPropInstanceData of the effect.
@@ -40,6 +42,7 @@ mainEntry :: proc "c" (action: cstring, handle: rawptr, in_args: ofx.OfxProperty
         interacts = ofx.OfxFetchSuite(host, ofx.OfxInteractSuiteV1, ofx.OFX_INTERACT_SUITE, 1)
         drawing = ofx.OfxFetchSuite(host, ofx.OfxDrawSuiteV1, ofx.OFX_DRAW_SUITE, 1)
         messages = ofx.OfxFetchSuite(host, ofx.OfxMessageSuiteV1, ofx.OFX_MESSAGE_SUITE, 1)
+        timeline = ofx.OfxFetchSuite(host, ofx.OfxTimeLineSuiteV1, ofx.OFX_TIME_LINE_SUITE, 1)
         progress = ofx.OfxFetchSuite(host, ofx.OfxProgressSuiteV1, ofx.OFX_PROGRESS_SUITE, 1)
         if properties == nil || effects == nil || parameters == nil { return ofx.OFX_STAT_ERR_MISSING_HOST_FEATURE }
         return ofx.OFX_STAT_OK
@@ -52,6 +55,8 @@ mainEntry :: proc "c" (action: cstring, handle: rawptr, in_args: ofx.OfxProperty
         dragging = false
         messages = nil
         progress = nil
+        timeline = nil
+        dragging_time = false
         return ofx.OFX_STAT_OK
     case ofx.OFX_ACTION_DESCRIBE:
         return describe(ofx.OfxImageEffectHandle(handle))
@@ -103,12 +108,14 @@ overlayEntry :: proc "c" (action: cstring, handle: rawptr, in_args: ofx.OfxPrope
         return overlayDraw(ofx.OfxInteractHandle(handle), in_args)
     case ofx.OFX_INTERACT_ACTION_PEN_DOWN:
         dragging = true
-        return overlayPen(ofx.OfxInteractHandle(handle), in_args)
+        dragging_time = false
+        return overlayPen(ofx.OfxInteractHandle(handle), in_args, true)
     case ofx.OFX_INTERACT_ACTION_PEN_MOTION:
         if !dragging { return ofx.OFX_STAT_REPLY_DEFAULT }
-        return overlayPen(ofx.OfxInteractHandle(handle), in_args)
+        return overlayPen(ofx.OfxInteractHandle(handle), in_args, false)
     case ofx.OFX_INTERACT_ACTION_PEN_UP:
         dragging = false
+        dragging_time = false
         return ofx.OFX_STAT_OK
     }
     return ofx.OFX_STAT_REPLY_DEFAULT
@@ -164,18 +171,46 @@ overlayDraw :: proc "contextless" (interact: ofx.OfxInteractHandle, in_args: ofx
     drawing.setColour(draw_context, &yellow)
     drawing.draw(draw_context, .LineStrip, raw_data(bar[:]), 2)
     drawing.draw(draw_context, .Rectangle, raw_data(knob[:]), 2)
+
+    // The timeline strip along the top fifth of the picture with a marker at the time of the host: the pen moves the time there.
+    if timeline != nil {
+        first, last, now: f64
+        if timeline.getTimeBounds(rawptr(effect), &first, &last) == ofx.OFX_STAT_OK && last > first && timeline.getTime(rawptr(effect), &now) == ofx.OFX_STAT_OK {
+            strip: [2]ofx.OfxPointD = {{0, size.y * STRIP}, {size.x, size.y}}
+            at: f64 = (clamp(now, first, last) - first) / (last - first) * size.x
+            marker: [2]ofx.OfxPointD = {{at, size.y * STRIP}, {at, size.y}}
+            dark: ofx.OfxRGBAColourF = {0.1, 0.1, 0.1, 1}
+            white: ofx.OfxRGBAColourF = {1, 1, 1, 1}
+            drawing.setColour(draw_context, &dark)
+            drawing.draw(draw_context, .Rectangle, raw_data(strip[:]), 2)
+            drawing.setColour(draw_context, &white)
+            drawing.draw(draw_context, .LineStrip, raw_data(marker[:]), 2)
+        }
+    }
     return ofx.OFX_STAT_OK
 }
 
+STRIP :: 0.8      // the timeline strip is above this part of the picture height
+
 // A pen position sets amount to its place along the picture width (0 at the left edge, 1 at the right).
 @(private="file")
-overlayPen :: proc "contextless" (interact: ofx.OfxInteractHandle, in_args: ofx.OfxPropertySetHandle) -> ofx.OfxStatus {
+overlayPen :: proc "contextless" (interact: ofx.OfxInteractHandle, in_args: ofx.OfxPropertySetHandle, pen_went_down: bool) -> ofx.OfxStatus {
     time, status := ofx.OfxPropGetDouble(properties, in_args, ofx.OFX_PROP_TIME)
     if ofx.OfxFailed(status) { return status }
     x: f64
     if x, status = ofx.OfxPropGetDouble(properties, in_args, ofx.OFX_INTERACT_PROP_PEN_POSITION, 0); ofx.OfxFailed(status) { return status }
+    y: f64
+    if y, status = ofx.OfxPropGetDouble(properties, in_args, ofx.OFX_INTERACT_PROP_PEN_POSITION, 1); ofx.OfxFailed(status) { return status }
     effect, size, effect_status := overlayEffect(interact, time)
     if ofx.OfxFailed(effect_status) { return effect_status }
+    // A pen that goes down in the strip scrubs the timeline until it comes up, anywhere else it scrubs amount.
+    if pen_went_down { dragging_time = timeline != nil && y > size.y * STRIP }
+    if dragging_time {
+        first, last: f64
+        if status = timeline.getTimeBounds(rawptr(effect), &first, &last); ofx.OfxFailed(status) { return status }
+        if status = timeline.gotoTime(rawptr(effect), first + clamp(x / size.x, 0, 1) * (last - first)); ofx.OfxFailed(status) { return status }
+        return interacts.interactRedraw(interact)
+    }
     param: ofx.OfxParamHandle
     if param, status = amountParam(effect); ofx.OfxFailed(status) { return status }
     if status = ofx.OfxParamSetDouble(parameters, param, clamp(x / size.x, 0, 1)); ofx.OfxFailed(status) { return status }

@@ -310,12 +310,14 @@ test_a_host_loads_a_plugin_binary_and_describes_it :: proc(t: ^testing.T) {
     testing.expect(t, OfxMockOverlayCreate(&mock))
     testing.expect(t, OfxMockParamSetDoubles(&mock, "amount", 0.5))
     testing.expect_value(t, OfxMockOverlayDraw(&mock, 0), OFX_STAT_OK)
-    testing.expect_value(t, mock.draw_count, 3)
-    if mock.draw_count == 3 {
+    testing.expect_value(t, mock.draw_count, 5)         // baseline, bar, knob and the timeline strip with its marker
+    if mock.draw_count == 5 {
         testing.expect_value(t, mock.draws[1].points[0].x, 1)            // the bar of amount 0.5 over a picture 2 wide
         testing.expect_value(t, mock.draws[1].points[1].y, 2)
         testing.expect_value(t, mock.draws[2].primitive, OfxDrawPrimitive.Rectangle)
         testing.expect_value(t, mock.draws[1].colour, OfxRGBAColourF{1, 0.9, 0.1, 1})
+        testing.expect_value(t, mock.draws[3].primitive, OfxDrawPrimitive.Rectangle)
+        testing.expect_value(t, mock.draws[4].points[0].x, 0)            // the time of the mock is 0: the marker is at the left
     }
     redraws: int = mock.redraws
     testing.expect_value(t, OfxMockOverlayPen(&mock, OFX_INTERACT_ACTION_PEN_MOTION, 0.2, 0, 0), OFX_STAT_REPLY_DEFAULT)       // not dragging yet
@@ -330,6 +332,19 @@ test_a_host_loads_a_plugin_binary_and_describes_it :: proc(t: ^testing.T) {
     testing.expect_value(t, OfxMockOverlayPen(&mock, OFX_INTERACT_ACTION_PEN_MOTION, 2, 0, 0), OFX_STAT_REPLY_DEFAULT)
     amount, _, _, _ = OfxMockParamDouble(&mock, "amount")
     testing.expect_value(t, amount, 0.25)                                                          // after pen up the motion is ignored
+
+    // The strip at the top: a pen that goes down there scrubs the timeline (bounds 0 to 10 over a picture 2 wide), not amount.
+    testing.expect_value(t, OfxMockOverlayPen(&mock, OFX_INTERACT_ACTION_PEN_DOWN, 1.5, 1.9, 0), OFX_STAT_OK)
+    testing.expect_value(t, mock.time, 7.5)
+    testing.expect_value(t, OfxMockOverlayPen(&mock, OFX_INTERACT_ACTION_PEN_MOTION, 0.2, 0.1, 0), OFX_STAT_OK)    // the pen left the strip but the drag goes on
+    testing.expect_value(t, mock.time, 1)
+    amount, _, _, _ = OfxMockParamDouble(&mock, "amount")
+    testing.expect_value(t, amount, 0.25)
+    testing.expect_value(t, mock.goto_count, 2)
+    testing.expect_value(t, OfxMockOverlayPen(&mock, OFX_INTERACT_ACTION_PEN_UP, 0.2, 0.1, 0), OFX_STAT_OK)
+    testing.expect_value(t, OfxMockOverlayDraw(&mock, 0), OFX_STAT_OK)
+    testing.expect_value(t, mock.draws[4].points[0].x, 0.2)                                         // the marker follows the time of the host
+    mock.time = 0
     testing.expect_value(t, OfxMockOverlayDraw(&mock, 0), OFX_STAT_OK)
     testing.expect_value(t, mock.draws[1].points[0].x, 0.5)
 
@@ -402,6 +417,23 @@ test_a_plugin_averages_an_animation_with_the_integral_of_the_host :: proc(t: ^te
     testing.expect_value(t, OfxPluginAction(plugin, OFX_ACTION_INSTANCE_CHANGED, rawptr(effect)), OFX_STAT_OK)
     echo, echo_found = OfxMockParamText(&mock, "echo")
     testing.expect(t, echo_found && echo == "Hello")
+
+    // The label "help" is a command: the plug-in asks for a dialog, the host answers with the dialog action and the user data it was given.
+    OfxMockDialogReset()
+    _, pending := OfxMockDialogTake()
+    testing.expect(t, !pending)
+    testing.expect(t, OfxMockParamSetText(&mock, "label", "help"))
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_ACTION_INSTANCE_CHANGED, rawptr(effect)), OFX_STAT_OK)
+    user_data, requested := OfxMockDialogTake()
+    testing.expect(t, requested && user_data == rawptr(effect))
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_ACTION_DIALOG, user_data), OFX_STAT_OK)
+    testing.expect_value(t, string(mock.message_type), "OfxMessageMessage")
+    testing.expect(t, strings.has_prefix(OfxMockMessage(&mock), "Brightness: gain multiplies"))
+    testing.expect_value(t, OfxMockRedrawNotes(), 1)
+    testing.expect(t, OfxMockParamSetText(&mock, "label", "Hello"))
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_ACTION_INSTANCE_CHANGED, rawptr(effect)), OFX_STAT_OK)
+    _, extra := OfxMockDialogTake()
+    testing.expect(t, !extra)                                                  // other labels ask for nothing
 
     source_pixels: [1][4]f32 = {{1, 0.5, 0, 1}}
     output_pixels: [1][4]f32
