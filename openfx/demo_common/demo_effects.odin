@@ -54,10 +54,13 @@ limit: bool                             // render only the columns from region_f
 region_from: f32
 region_to: f32 = COLUMNS
 rendered_region: [3]f32                 // limit, from, to as rendered
+cpus: f32 = 4                          // the threads the host offers: a plug-in that splits its render uses that many
+rendered_cpus: f32
 cancel_renders: bool                    // the user cancels: the host answers "no" to the progress updates of a plug-in
 rendered_cancel: bool
 pen_down: bool                          // the pen of the overlay went down in the output picture and the button is still held
 
+CPUS_RECT    :: kit.Rect{810, 592, 300, 32}
 CANCEL_RECT  :: kit.Rect{600, 592, 200, 32}
 LIMIT_RECT   :: kit.Rect{600, 188, 200, 32}
 FROM_RECT    :: kit.Rect{600, 226, 300, 32}
@@ -119,6 +122,9 @@ init :: proc(ctx: ^kit.Context) {
     limit = false
     cancel_renders = false
     rendered_cancel = false
+    cpus = 4
+    rendered_cpus = 0
+    ofx.OfxMockThreadsReset()
     region_from = 0
     region_to = COLUMNS
     rendered_region = {}
@@ -281,6 +287,7 @@ render :: proc(slot: ^Slot) {
     }
     ofx.OfxPluginAction(slot.plugin, ofx.OFX_ACTION_INSTANCE_CHANGED, rawptr(effect))
     slot.mock.cancel = cancel_renders
+    ofx.OfxMockThreadsStats().cpus = u32(cpus + 0.5)
     for y in 0 ..< ROWS { for x in 0 ..< COLUMNS { output[y][x] = UNRENDERED } }
     window: [4]i32 = pipeline(slot, effect)
     args: ofx.OfxMockSet
@@ -294,6 +301,7 @@ render :: proc(slot: ^Slot) {
     rendered_time = clip_time
     rendered_region = {limit ? 1 : 0, region_from, region_to}
     rendered_cancel = cancel_renders
+    rendered_cpus = cpus
 }
 
 color :: proc(pixel: [4]f32) -> kit.Color {
@@ -409,7 +417,10 @@ draw :: proc(ctx: ^kit.Context) {
     if slot.mock.progress_ends > 0 || slot.mock.progress_active {
         kit.DrawText(ctx, fmt.tprintf("progress \"%s\": %d%% (%d updates)", slot.mock.progress_label, int(slot.mock.progress * 100), slot.mock.progress_updates), {600, 574}, 16, kit.DARK_GRAY)
     }
-    if rendered_cancel != cancel_renders { render(slot) }
+    kit.Slider(ctx, CPUS_RECT, "cpus", &cpus, 1, 8)
+    stats: ^ofx.OfxMockThreadStats = ofx.OfxMockThreadsStats()
+    kit.DrawText(ctx, fmt.tprintf("threads: %d offered, %d used, %d locks; memory: %d allocs, peak %d B, %d alive", stats.cpus, stats.last_threads, stats.mutex_locks, stats.allocations, stats.peak, stats.live), {600, 636}, 16, kit.DARK_GRAY)
+    if rendered_cancel != cancel_renders || rendered_cpus != cpus { render(slot) }
     if rendered_region != {limit ? 1 : 0, region_from, region_to} { render(slot) }
     if rendered_slot != selected || rendered_values != slot.values || rendered_choices != slot.choices || rendered_animate != animate || rendered_time != clip_time { render(slot) }
 
@@ -441,6 +452,17 @@ script: []kit.Step = {
         text: string = string(slots[0].pipeline_text[:slots[0].pipeline_len])
         return strings.count(text, "by default") == 3 && strings.count(text, "from the plug-in") == 0
     }, "brightness does not answer the pipeline actions: the host uses its defaults"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        // Brightness splits its render over the threads of the host: 4 offered, a job of the host memory, a mutex lock per thread
+        stats: ^ofx.OfxMockThreadStats = ofx.OfxMockThreadsStats()
+        return stats.last_threads == 4 && stats.live == 0 && stats.allocations > 0 && stats.mutex_locks >= 4
+    }, "brightness rendered on the four threads the host offers, with host memory, and gave everything back"),
+    kit.Click({CPUS_RECT.x + 40 + (CPUS_RECT.z - 40) * 0.2, CPUS_RECT.y + CPUS_RECT.w * 0.5}),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        stats: ^ofx.OfxMockThreadStats = ofx.OfxMockThreadsStats()
+        return stats.cpus != 4 && stats.last_threads == stats.cpus && output[3][7] == source[3][7] && stats.live == 0
+    }, "with another number of cpus the render uses that many threads and the picture is the same"),
     kit.Capture("effects_brightness"),
     kit.Wait(1),
     kit.Click({sliderRect(0).x + sliderRect(0).z - 1, sliderRect(0).y + sliderRect(0).w * 0.5}),
