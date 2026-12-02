@@ -1,5 +1,5 @@
 // An example OpenFX image effect plug-in written with the openfx package: it describes an "Invert" filter (source and output clip,
-// RGBA, byte, short and float). Build it as a DLL: `odin build openfx/example_invert -build-mode:dll -out:Invert.ofx`.
+// RGBA, byte and float; parameters amount, tint and mode). Build it as a DLL: `odin build openfx/example_invert -build-mode:dll -out:Invert.ofx`.
 // The render action inverts the RGB of the render window in proportion to the "amount" parameter (1: a full invert) and copies alpha.
 package invert
 
@@ -78,10 +78,13 @@ describeInContext :: proc "contextless" (effect: ofx.OfxImageEffectHandle) -> of
     definition: ofx.OfxPropertySetHandle
     if status := parameters.paramDefine(param_set, ofx.OFX_PARAM_TYPE_DOUBLE, "amount", &definition); ofx.OfxFailed(status) { return status }
     ofx.OfxPropSetDouble(properties, definition, ofx.OFX_PARAM_PROP_DEFAULT, 0.5)
+    ofx.OfxPropSetDouble(properties, definition, ofx.OFX_PARAM_PROP_MIN, 0)
+    ofx.OfxPropSetDouble(properties, definition, ofx.OFX_PARAM_PROP_MAX, 1)
     if status := parameters.paramDefine(param_set, ofx.OFX_PARAM_TYPE_RGB, "tint", &definition); ofx.OfxFailed(status) { return status }
-    for value, i in ([3]f64{1, 0.5, 0.25}) { ofx.OfxPropSetDouble(properties, definition, ofx.OFX_PARAM_PROP_DEFAULT, value, i32(i)) }
+    for value, i in ([3]f64{1, 1, 1}) { ofx.OfxPropSetDouble(properties, definition, ofx.OFX_PARAM_PROP_DEFAULT, value, i32(i)) }
     if status := parameters.paramDefine(param_set, ofx.OFX_PARAM_TYPE_CHOICE, "mode", &definition); ofx.OfxFailed(status) { return status }
     ofx.OfxPropSetInt(properties, definition, ofx.OFX_PARAM_PROP_DEFAULT, 1)
+    for label, i in ([3]cstring{"Off", "RGB", "Red only"}) { ofx.OfxPropSetString(properties, definition, ofx.OFX_PARAM_PROP_CHOICE_OPTION, label, i32(i)) }
     return ofx.OFX_STAT_OK
 }
 
@@ -134,18 +137,24 @@ render :: proc "contextless" (effect: ofx.OfxImageEffectHandle, in_args: ofx.Ofx
     defer { ofx.OfxImageRelease(effects, output); ofx.OfxImageRelease(effects, source) }
 
     if source.float != output.float { return ofx.OFX_STAT_ERR_FORMAT }
+    // The mode chooses which channels are inverted: Off none, RGB all, Red only the first. The tint then multiplies the result.
+    strength: [3]f64 = {1, 1, 1}
+    switch instance.mode {
+    case 0: strength = {0, 0, 0}
+    case 2: strength = {1, 0, 0}
+    }
     for y in window[1] ..< window[3] {
         for x in window[0] ..< window[2] {
             if source.float {
                 a: [^]f32 = cast([^]f32)ofx.OfxImagePixel(source, x, y)
                 b: [^]f32 = cast([^]f32)ofx.OfxImagePixel(output, x, y)
-                for k in 0 ..< 3 { b[k] = a[k] + (1 - 2 * a[k]) * f32(amount) }
+                for k in 0 ..< 3 { b[k] = (a[k] + (1 - 2 * a[k]) * f32(amount) * f32(strength[k])) * f32(instance.tint[k]) }
                 b[3] = a[3]
             } else {
                 a: [^]u8 = ofx.OfxImagePixel(source, x, y)
                 b: [^]u8 = ofx.OfxImagePixel(output, x, y)
                 for k in 0 ..< 3 {
-                    v: f64 = f64(a[k]) + (255 - 2 * f64(a[k])) * amount
+                    v: f64 = (f64(a[k]) + (255 - 2 * f64(a[k])) * amount * strength[k]) * instance.tint[k]
                     b[k] = u8(clamp(v + 0.5, 0, 255))
                 }
                 b[3] = a[3]

@@ -208,7 +208,7 @@ test_a_host_loads_a_plugin_binary_and_describes_it :: proc(t: ^testing.T) {
     if data != nil {
         read: ^TestInstance = cast(^TestInstance)data.pointers[0]
         testing.expect_value(t, read.amount, 0.5)
-        testing.expect_value(t, read.tint, [3]f64{1, 0.5, 0.25})
+        testing.expect_value(t, read.tint, [3]f64{1, 1, 1})
         testing.expect_value(t, read.mode, 1)
         testing.expect(t, OfxMockParamSetDoubles(&mock, "amount", 2.0))
         testing.expect(t, OfxMockParamSetDoubles(&mock, "tint", 0.1, 0.2, 0.3))
@@ -217,7 +217,9 @@ test_a_host_loads_a_plugin_binary_and_describes_it :: proc(t: ^testing.T) {
         testing.expect_value(t, read.tint, [3]f64{0.1, 0.2, 0.3})
     }
 
-    // Render: float pixels, then bytes, through the images of the mock.
+    // Render: float pixels, then bytes, through the images of the mock. The tint of the parameter test above is undone first.
+    testing.expect(t, OfxMockParamSetDoubles(&mock, "tint", 1, 1, 1))
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_ACTION_INSTANCE_CHANGED, rawptr(effect)), OFX_STAT_OK)
     FLOAT_PIXELS :: [8]f32{0, 0.25, 1, 0.5, 0.75, 0.5, 0, 1}      // two RGBA pixels
     source_pixels: [2][8]f32 = {FLOAT_PIXELS, FLOAT_PIXELS}
     output_pixels: [2][8]f32
@@ -245,6 +247,20 @@ test_a_host_loads_a_plugin_binary_and_describes_it :: proc(t: ^testing.T) {
     testing.expect(t, OfxMockParamSetDoubles(&mock, "amount", 1.0))
     testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), OfxMockSetHandle(&render_args)), OFX_STAT_OK)
     testing.expect_value(t, output_bytes[0], [4]u8{255, 155, 0, 7})
+
+    // The mode and the tint of the plug-in: "Off" copies, "Red only" inverts one channel, the tint multiplies.
+    mock.images_used = 0
+    testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, &source_pixels, 2, 2, 32, OFX_BIT_DEPTH_FLOAT))
+    testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, &output_pixels, 2, 2, 32, OFX_BIT_DEPTH_FLOAT))
+    testing.expect(t, OfxMockParamSetInts(&mock, "mode", 0))
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_ACTION_INSTANCE_CHANGED, rawptr(effect)), OFX_STAT_OK)
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), OfxMockSetHandle(&render_args)), OFX_STAT_OK)
+    testing.expect_value(t, output_pixels[0], [8]f32{0, 0.25, 1, 0.5, 0.75, 0.5, 0, 1})
+    testing.expect(t, OfxMockParamSetInts(&mock, "mode", 2))
+    testing.expect(t, OfxMockParamSetDoubles(&mock, "tint", 0.5, 1, 1))
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_ACTION_INSTANCE_CHANGED, rawptr(effect)), OFX_STAT_OK)
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), OfxMockSetHandle(&render_args)), OFX_STAT_OK)
+    testing.expect_value(t, output_pixels[0], [8]f32{0.5, 0.25, 1, 0.5, 0.125, 0.5, 0, 1})     // red: 0 -> 1 -> 0.5 and 0.75 -> 0.25 -> 0.125 (amount 1); green and blue as they are
 
     // A host without an image for the clip: the plug-in reports the failure and gives back what it took.
     mock.images_used = 0

@@ -203,12 +203,29 @@ OfxMockParamSetDoubles :: proc "contextless" (mock: ^OfxMockHost, name: cstring,
     return true
 }
 
-// The first value of a double parameter as the plug-in would read it (what was written, else the default), and its range
-// from the min and max properties (0 and 1 when the plug-in set none). ok is false for an unknown name.
-OfxMockParamDouble :: proc "contextless" (mock: ^OfxMockHost, name: cstring) -> (value: c.double, minimum: c.double, maximum: c.double, ok: bool) {
+// Write the value of an int, boolean or choice parameter (before an instance changed action). False for an unknown name.
+OfxMockParamSetInts :: proc "contextless" (mock: ^OfxMockHost, name: cstring, values: ..c.int) -> bool {
+    param: ^OfxMockParam = OfxMockParamFind(mock, name)
+    if param == nil { return false }
+    for v, i in values { if i < 4 { param.ints[i] = v } }
+    param.assigned = true
+    return true
+}
+
+// The value at an index of an int or choice parameter as the plug-in would read it (written, else the default).
+OfxMockParamInt :: proc "contextless" (mock: ^OfxMockHost, name: cstring, index: int = 0) -> (value: c.int, ok: bool) {
     param: ^OfxMockParam = OfxMockParamFind(mock, name)
     if param == nil { return }
-    _, value, _ = mockParamValue(param, 0)
+    value, _, _ = mockParamValue(param, index)
+    return value, true
+}
+
+// The first value of a double parameter as the plug-in would read it (what was written, else the default), and its range
+// from the min and max properties (0 and 1 when the plug-in set none). ok is false for an unknown name.
+OfxMockParamDouble :: proc "contextless" (mock: ^OfxMockHost, name: cstring, index: int = 0) -> (value: c.double, minimum: c.double, maximum: c.double, ok: bool) {
+    param: ^OfxMockParam = OfxMockParamFind(mock, name)
+    if param == nil { return }
+    _, value, _ = mockParamValue(param, index)
     minimum, maximum = 0, 1
     if prop := OfxMockFind(param.set, OFX_PARAM_PROP_MIN); prop != nil && prop.kind == .Double { minimum = prop.doubles[0] }
     if prop := OfxMockFind(param.set, OFX_PARAM_PROP_MAX); prop != nil && prop.kind == .Double { maximum = prop.doubles[0] }
