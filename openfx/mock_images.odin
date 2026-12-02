@@ -1,0 +1,84 @@
+// Images for the mock host (mock_host.odin): a test gives each clip a pixel buffer, a plug-in gets it through clipGetImage
+// with the properties of the standard (data, bounds, row bytes, depth, components) and releases it again.
+package openfx
+
+import "core:c"
+
+OfxMockClipImage :: struct {
+    clip:       ^OfxMockSet,
+    data:       rawptr,
+    bounds:     OfxRectI,
+    row_bytes:  c.int,
+    depth:      cstring,        // OFX_BIT_DEPTH_...
+    components: cstring,        // OFX_IMAGE_COMPONENT_...
+}
+
+// Give a clip (defined by the plug-in) a buffer of width x height pixels. The caller keeps the memory. Returns false for an unknown clip.
+OfxMockSetClipImage :: proc(mock: ^OfxMockHost, clip: cstring, data: rawptr, width, height: int, row_bytes: int, depth: cstring, components: cstring = OFX_IMAGE_COMPONENT_RGBA) -> bool {
+    set: ^OfxMockSet = OfxMockClip(mock, clip)
+    if set == nil || mock.images_used >= OFX_MOCK_IMAGES { return false }
+    mock.images[mock.images_used] = {
+        clip = set, data = data, bounds = {0, 0, c.int(width), c.int(height)}, row_bytes = c.int(row_bytes), depth = depth, components = components,
+    }
+    mock.images_used += 1
+    return true
+}
+
+// Set one value of an int or double property (arguments of an action such as the render window).
+OfxMockSetInt :: proc(set: ^OfxMockSet, name: cstring, value: c.int, index: int = 0) {
+    _ = mockSetInt(OfxPropertySetHandle(set), name, c.int(index), value)
+}
+
+OfxMockSetDouble :: proc(set: ^OfxMockSet, name: cstring, value: c.double, index: int = 0) {
+    _ = mockSetDouble(OfxPropertySetHandle(set), name, c.int(index), value)
+}
+
+// A clip handle is its property set, as for clipDefine.
+@(private="package")
+mockClipGetHandle :: proc "c" (imageEffect: OfxImageEffectHandle, name: cstring, clip: ^OfxImageClipHandle, propertySet: ^OfxPropertySetHandle) -> OfxStatus {
+    mock: ^OfxMockHost = mockOfEffect(imageEffect)
+    if mock == nil { return OFX_STAT_ERR_BAD_HANDLE }
+    set: ^OfxMockSet = OfxMockClip(mock, name)
+    if set == nil { return OFX_STAT_ERR_UNKNOWN }
+    clip^ = OfxImageClipHandle(set)
+    if propertySet != nil { propertySet^ = OfxPropertySetHandle(set) }
+    return OFX_STAT_OK
+}
+
+// The image is a new property set, taken from the end of the sets of the mock and given back by clipReleaseImage (in reverse order).
+@(private="package")
+mockClipGetImage :: proc "c" (clip: OfxImageClipHandle, time: OfxTime, region: ^OfxRectD, imageHandle: ^OfxPropertySetHandle) -> OfxStatus {
+    set: ^OfxMockSet = cast(^OfxMockSet)clip
+    if set == nil { return OFX_STAT_ERR_BAD_HANDLE }
+    mock: ^OfxMockHost = set.owner
+    for i in 0 ..< mock.images_used {
+        image: ^OfxMockClipImage = &mock.images[i]
+        if image.clip != set { continue }
+        if mock.sets_used >= OFX_MOCK_SETS { return OFX_STAT_ERR_MEMORY }
+        props: ^OfxMockSet = mockNewSet(mock)
+        handle: OfxPropertySetHandle = OfxPropertySetHandle(props)
+        _ = mockSetPointer(handle, OFX_IMAGE_PROP_DATA, 0, image.data)
+        bounds: [4]c.int = {image.bounds.x1, image.bounds.y1, image.bounds.x2, image.bounds.y2}
+        for v, k in bounds { _ = mockSetInt(handle, OFX_IMAGE_PROP_BOUNDS, c.int(k), v) }
+        _ = mockSetInt(handle, OFX_IMAGE_PROP_ROW_BYTES, 0, image.row_bytes)
+        _ = mockSetString(handle, OFX_IMAGE_EFFECT_PROP_PIXEL_DEPTH, 0, image.depth)
+        _ = mockSetString(handle, OFX_IMAGE_EFFECT_PROP_COMPONENTS, 0, image.components)
+        imageHandle^ = handle
+        return OFX_STAT_OK
+    }
+    return OFX_STAT_FAILED     // a clip without an image: the plug-in has to cope (the host says there is nothing to read)
+}
+
+@(private="package")
+mockClipReleaseImage :: proc "c" (imageHandle: OfxPropertySetHandle) -> OfxStatus {
+    props: ^OfxMockSet = cast(^OfxMockSet)imageHandle
+    if props == nil { return OFX_STAT_ERR_BAD_HANDLE }
+    mock: ^OfxMockHost = props.owner
+    if props == &mock.sets[mock.sets_used - 1] { mock.sets_used -= 1 }
+    return OFX_STAT_OK
+}
+
+@(private="package")
+mockAbort :: proc "c" (imageEffect: OfxImageEffectHandle) -> c.int {
+    return 0
+}

@@ -146,6 +146,39 @@ test_a_host_loads_a_plugin_binary_and_describes_it :: proc(t: ^testing.T) {
         testing.expect_value(t, read.tint, [3]f64{0.1, 0.2, 0.3})
     }
 
+    // Render: float pixels, then bytes, through the images of the mock.
+    FLOAT_PIXELS :: [8]f32{0, 0.25, 1, 0.5, 0.75, 0.5, 0, 1}      // two RGBA pixels
+    source_pixels: [2][8]f32 = {FLOAT_PIXELS, FLOAT_PIXELS}
+    output_pixels: [2][8]f32
+    testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, &source_pixels, 2, 2, 32, OFX_BIT_DEPTH_FLOAT))
+    testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, &output_pixels, 2, 2, 32, OFX_BIT_DEPTH_FLOAT))
+    render_args: OfxMockSet
+    OfxMockSetDouble(&render_args, OFX_PROP_TIME, 0)
+    for v, i in ([4]c.int{0, 0, 2, 1}) { OfxMockSetInt(&render_args, OFX_IMAGE_EFFECT_PROP_RENDER_WINDOW, v, i) }     // only the first row
+    testing.expect(t, OfxMockParamSetDoubles(&mock, "amount", 1.0))
+    sets_before: int = mock.sets_used
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), OfxMockSetHandle(&render_args)), OFX_STAT_OK)
+    testing.expect_value(t, mock.sets_used, sets_before)        // both images were released
+    testing.expect_value(t, output_pixels[0], [8]f32{1, 0.75, 0, 0.5, 0.25, 0.5, 1, 1})
+    testing.expect_value(t, output_pixels[1], [8]f32{})         // outside of the render window: untouched
+
+    testing.expect(t, OfxMockParamSetDoubles(&mock, "amount", 0.5))
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), OfxMockSetHandle(&render_args)), OFX_STAT_OK)
+    testing.expect_value(t, output_pixels[0][0], 0.5)           // half way is grey
+
+    mock.images_used = 0
+    source_bytes: [4][4]u8 = {{0, 100, 255, 7}, {}, {}, {}}
+    output_bytes: [4][4]u8
+    testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, &source_bytes, 2, 2, 8, OFX_BIT_DEPTH_BYTE))
+    testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, &output_bytes, 2, 2, 8, OFX_BIT_DEPTH_BYTE))
+    testing.expect(t, OfxMockParamSetDoubles(&mock, "amount", 1.0))
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), OfxMockSetHandle(&render_args)), OFX_STAT_OK)
+    testing.expect_value(t, output_bytes[0], [4]u8{255, 155, 0, 7})
+
+    // A host without an image for the clip: the plug-in reports the failure and gives back what it took.
+    mock.images_used = 0
+    testing.expect(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), OfxMockSetHandle(&render_args)) == OFX_STAT_FAILED)
+
     testing.expect_value(t, OfxPluginAction(plugin, "OfxActionUnknownToThePlugin"), OFX_STAT_REPLY_DEFAULT)
     testing.expect_value(t, OfxPluginAction(plugin, OFX_ACTION_UNLOAD), OFX_STAT_OK)
 }
