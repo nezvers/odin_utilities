@@ -52,3 +52,4 @@ providers.local.txt
 # openfx: the bundle the demo host builds, the folder of the scan test
 /openfx/*.ofx.bundle/
 /openfx/scan_test/
+/openfx/bundles_effects/
