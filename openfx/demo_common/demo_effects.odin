@@ -30,7 +30,8 @@ Slot :: struct {
     library: ofx.OfxLibrary,
     plugin:  ^ofx.OfxPlugin,
     label:   string,
-    values:  [ofx.OFX_MOCK_PARAMS]f32,  // the sliders, by parameter
+    values:  [ofx.OFX_MOCK_PARAMS][4]f32,   // the sliders of a parameter: one for a double, three for an RGB
+    choices: [ofx.OFX_MOCK_PARAMS]i32,      // the chosen option of a choice parameter
 }
 
 slots: [MAX_SLOTS]Slot
@@ -39,7 +40,8 @@ selected: int
 source: [ROWS][COLUMNS][4]f32
 output: [ROWS][COLUMNS][4]f32
 rendered_slot: int = -1
-rendered_values: [ofx.OFX_MOCK_PARAMS]f32
+rendered_values: [ofx.OFX_MOCK_PARAMS][4]f32
+rendered_choices: [ofx.OFX_MOCK_PARAMS]i32
 status: string
 
 BUTTON :: kit.Rect{40, 58, 200, 32}
@@ -50,6 +52,12 @@ buttonRect :: proc "contextless" (index: int) -> kit.Rect {
 
 sliderRect :: proc "contextless" (index: int) -> kit.Rect {
     return {40, 112 + f32(index) * 38, 520, 32}
+}
+
+// The buttons of a choice parameter sit in the row of a slider, after its name.
+choiceRect :: proc "contextless" (index: int, option: int) -> kit.Rect {
+    row: kit.Rect = sliderRect(index)
+    return {row.x + 70 + f32(option) * 130, row.y, 120, row.w}
 }
 
 init :: proc(ctx: ^kit.Context) {
@@ -111,8 +119,19 @@ slotLoad :: proc(slot: ^Slot, binary: string) -> bool {
     _ = ofx.OfxMockSetClipImage(&slot.mock, ofx.OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, &output, COLUMNS, ROWS, row_bytes, ofx.OFX_BIT_DEPTH_FLOAT)
     slot.label = ofx.OfxMockGetString(&slot.mock.sets[1], ofx.OFX_PROP_LABEL)
     for i in 0 ..< slot.mock.params_used {
-        if value, _, _, found := ofx.OfxMockParamDouble(&slot.mock, slot.mock.params[i].name); found && slot.mock.params[i].type == ofx.OFX_PARAM_TYPE_DOUBLE {
-            slot.values[i] = f32(value)
+        name: cstring = slot.mock.params[i].name
+        switch slot.mock.params[i].type {
+        case ofx.OFX_PARAM_TYPE_DOUBLE:
+            value, _, _, _ := ofx.OfxMockParamDouble(&slot.mock, name)
+            slot.values[i][0] = f32(value)
+        case ofx.OFX_PARAM_TYPE_RGB:
+            for k in 0 ..< 3 {
+                value, _, _, _ := ofx.OfxMockParamDouble(&slot.mock, name, k)
+                slot.values[i][k] = f32(value)
+            }
+        case ofx.OFX_PARAM_TYPE_CHOICE:
+            value, _ := ofx.OfxMockParamInt(&slot.mock, name)
+            slot.choices[i] = value
         }
     }
     return true
@@ -130,7 +149,13 @@ finit :: proc(ctx: ^kit.Context) {
 render :: proc(slot: ^Slot) {
     effect: ofx.OfxImageEffectHandle = ofx.OfxMockEffectHandle(&slot.mock)
     for i in 0 ..< slot.mock.params_used {
-        if slot.mock.params[i].type == ofx.OFX_PARAM_TYPE_DOUBLE { ofx.OfxMockParamSetDoubles(&slot.mock, slot.mock.params[i].name, f64(slot.values[i])) }
+        name: cstring = slot.mock.params[i].name
+        v: [4]f32 = slot.values[i]
+        switch slot.mock.params[i].type {
+        case ofx.OFX_PARAM_TYPE_DOUBLE: ofx.OfxMockParamSetDoubles(&slot.mock, name, f64(v[0]))
+        case ofx.OFX_PARAM_TYPE_RGB:    ofx.OfxMockParamSetDoubles(&slot.mock, name, f64(v[0]), f64(v[1]), f64(v[2]))
+        case ofx.OFX_PARAM_TYPE_CHOICE: ofx.OfxMockParamSetInts(&slot.mock, name, slot.choices[i])
+        }
     }
     ofx.OfxPluginAction(slot.plugin, ofx.OFX_ACTION_INSTANCE_CHANGED, rawptr(effect))
     args: ofx.OfxMockSet
@@ -139,6 +164,7 @@ render :: proc(slot: ^Slot) {
     ofx.OfxPluginAction(slot.plugin, ofx.OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), ofx.OfxMockSetHandle(&args))
     rendered_slot = selected
     rendered_values = slot.values
+    rendered_choices = slot.choices
 }
 
 color :: proc(pixel: [4]f32) -> kit.Color {
@@ -166,15 +192,32 @@ draw :: proc(ctx: ^kit.Context) {
         if i == selected { kit.DrawRectOutline(ctx, rect, 3, kit.DARK_BLUE) }
     }
     slot: ^Slot = &slots[selected]
+    channels: [3]string = {"r", "g", "b"}
     shown: int
     for i in 0 ..< slot.mock.params_used {
         param: ^ofx.OfxMockParam = &slot.mock.params[i]
-        if param.type != ofx.OFX_PARAM_TYPE_DOUBLE { continue }
-        _, minimum, maximum, _ := ofx.OfxMockParamDouble(&slot.mock, param.name)
-        kit.Slider(ctx, sliderRect(shown), string(param.name), &slot.values[i], f32(minimum), f32(maximum))
-        shown += 1
+        switch param.type {
+        case ofx.OFX_PARAM_TYPE_DOUBLE:
+            _, minimum, maximum, _ := ofx.OfxMockParamDouble(&slot.mock, param.name)
+            kit.Slider(ctx, sliderRect(shown), string(param.name), &slot.values[i][0], f32(minimum), f32(maximum))
+            shown += 1
+        case ofx.OFX_PARAM_TYPE_RGB:
+            for k in 0 ..< 3 {
+                kit.Slider(ctx, sliderRect(shown), fmt.tprintf("%s %s", param.name, channels[k]), &slot.values[i][k], 0, 1)
+                shown += 1
+            }
+        case ofx.OFX_PARAM_TYPE_CHOICE:
+            kit.DrawText(ctx, string(param.name), {40, sliderRect(shown).y + 6}, 16, kit.BLACK)
+            options: ^ofx.OfxMockProp = ofx.OfxMockFind(param.set, ofx.OFX_PARAM_PROP_CHOICE_OPTION)
+            for k in 0 ..< (options.count if options != nil else 0) {
+                rect: kit.Rect = choiceRect(shown, k)
+                if kit.Button(ctx, rect, string(options.strings[k])) { slot.choices[i] = i32(k) }
+                if slot.choices[i] == i32(k) { kit.DrawRectOutline(ctx, rect, 3, kit.DARK_BLUE) }
+            }
+            shown += 1
+        }
     }
-    if rendered_slot != selected || rendered_values != slot.values { render(slot) }
+    if rendered_slot != selected || rendered_values != slot.values || rendered_choices != slot.choices { render(slot) }
 
     top: f32 = 112 + f32(max(shown, 1)) * 38 + 10
     kit.DrawText(ctx, "source", {40, top}, 20, kit.DARK_GRAY)
@@ -197,7 +240,7 @@ script: []kit.Step = {
     kit.Wait(1),
     kit.Click({sliderRect(0).x + sliderRect(0).z - 1, sliderRect(0).y + sliderRect(0).w * 0.5}),
     kit.Wait(3),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return slots[0].values[0] > 3.9 && abs(output[0][COLUMNS - 1][0] - 4 * source[0][COLUMNS - 1][0]) < 0.1 }, "the gain slider at its right end multiplies by 4"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return slots[0].values[0][0] > 3.9 && abs(output[0][COLUMNS - 1][0] - 4 * source[0][COLUMNS - 1][0]) < 0.1 }, "the gain slider at its right end multiplies by 4"),
     kit.Capture("effects_gain"),
     kit.Wait(1),
     kit.Click({buttonRect(1).x + 10, buttonRect(1).y + 10}),
@@ -207,5 +250,15 @@ script: []kit.Step = {
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return output[0][0][0] > 0.95 && output[0][COLUMNS - 1][0] < 0.05 && output[ROWS - 1][0][3] == 1 }, "invert at amount 1 reverses the gradient and keeps alpha"),
     kit.Capture("effects_invert"),
+    kit.Wait(1),
+    kit.Click({sliderRect(2).x + 75, sliderRect(2).y + sliderRect(2).w * 0.5}),
+    kit.Click({choiceRect(4, 2).x + 10, choiceRect(4, 2).y + 10}),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return slots[1].values[1][1] < 0.1 && slots[1].choices[2] == 2 }, "the tint green slider is nearly at its left end and the mode is Red only"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        x: int = 8
+        return abs(output[0][x][0] - (1 - source[0][x][0])) < 0.01 && abs(output[0][x][2] - source[0][x][2]) < 0.001 && output[0][x][1] < 0.1
+    }, "red only: red is inverted, blue is as it was, green is multiplied away by the tint"),
+    kit.Capture("effects_invert_tint"),
     kit.Wait(1),
 }
