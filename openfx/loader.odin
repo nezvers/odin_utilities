@@ -589,4 +589,16 @@ test_a_plugin_splits_its_render_over_the_threads_of_the_host :: proc(t: ^testing
         }
     }
     testing.expect(t, stats.peak >= 100)                                    // the job came from the arena of the host
+
+    // The tone curve is a parametric parameter: identity at first (checked above), then a bend at the middle set by the host.
+    testing.expect(t, OfxMockCurveSet(&mock, "curve", 0, {{0, 0}, {0.5, 0.25}, {1, 1}}))
+    output_pixels = {}
+    mock.images_used = 0
+    testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, &source_pixels, 1, ROWS, 16, OFX_BIT_DEPTH_FLOAT))
+    testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, &output_pixels, 1, ROWS, 16, OFX_BIT_DEPTH_FLOAT))
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), OfxMockSetHandle(&render_args)), OFX_STAT_OK)
+    for expected, y in ([ROWS]f32{0, 0.1, 0.2, 0.4, 0.7, 1.0}) {            // gain 2 gives 0, 0.2 ... 1.0 and the curve bends it
+        testing.expect(t, abs(output_pixels[y][0] - expected) < 1e-5)
+    }
+    testing.expect_value(t, output_pixels[2][3], 1)                          // alpha is left alone
 }
