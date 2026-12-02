@@ -34,6 +34,7 @@ Slot :: struct {
     choices: [ofx.OFX_MOCK_PARAMS]i32,      // the chosen option of a choice parameter
     pipeline_text: [384]u8,                 // what the last render sequence asked the plug-in and what it answered
     pipeline_len:  int,
+    overlay: bool,                          // the plug-in announced an overlay interact and the mock made its instance
     time_end: f32,                          // the end of the time domain the plug-in answered (it starts at 0), TIME_END when it did not
 }
 
@@ -53,6 +54,7 @@ limit: bool                             // render only the columns from region_f
 region_from: f32
 region_to: f32 = COLUMNS
 rendered_region: [3]f32                 // limit, from, to as rendered
+pen_down: bool                          // the pen of the overlay went down in the output picture and the button is still held
 
 LIMIT_RECT   :: kit.Rect{600, 188, 200, 32}
 FROM_RECT    :: kit.Rect{600, 226, 300, 32}
@@ -167,6 +169,7 @@ slotLoad :: proc(slot: ^Slot, binary: string) -> bool {
     }
     for step in steps { if ofx.OfxFailed(step) { return false } }
     if ofx.OfxFailed(ofx.OfxPluginAction(slot.plugin, ofx.OFX_ACTION_CREATE_INSTANCE, rawptr(effect))) { return false }
+    slot.overlay = ofx.OfxMockOverlayCreate(&slot.mock)
     // The time domain: a plug-in that knows its length says so (first and last frame), else the host takes TIME_END.
     slot.time_end = TIME_END
     domain_in, domain_out: ofx.OfxMockSet
@@ -299,6 +302,49 @@ drawImage :: proc(ctx: ^kit.Context, image: ^[ROWS][COLUMNS][4]f32, origin: kit.
     kit.DrawRectOutline(ctx, {origin.x, origin.y, COLUMNS * CELL, ROWS * CELL}, 1, kit.DARK_GRAY)
 }
 
+// The overlay of the plug-in over the output picture: the mouse becomes the pen (the canvas is the picture, one unit a pixel of the
+// image, y up), and what the plug-in draws is shown with the kit. A pen change of a parameter comes back into the sliders.
+overlay :: proc(ctx: ^kit.Context, slot: ^Slot, origin: kit.Vec2) {
+    mouse: kit.Vec2 = ctx.input.mouse_position
+    x: f64 = f64((mouse.x - origin.x) / CELL)
+    y: f64 = ROWS - f64((mouse.y - origin.y) / CELL)
+    inside: bool = x >= 0 && x <= COLUMNS && y >= 0 && y <= ROWS
+    time: f64 = f64(clip_time)
+    action: cstring
+    if inside && !ctx.ui_hover && .LEFT in ctx.input.mouse_pressed {
+        pen_down = true
+        action = ofx.OFX_INTERACT_ACTION_PEN_DOWN
+    } else if pen_down && .LEFT in ctx.input.mouse_released {
+        pen_down = false
+        action = ofx.OFX_INTERACT_ACTION_PEN_UP
+    } else if pen_down && ctx.input.mouse_delta != {} {
+        action = ofx.OFX_INTERACT_ACTION_PEN_MOTION
+    }
+    if action != nil {
+        ofx.OfxMockOverlayPen(&slot.mock, action, x, y, time)
+        for i in 0 ..< slot.mock.params_used {
+            if slot.mock.params[i].type != ofx.OFX_PARAM_TYPE_DOUBLE { continue }
+            value, _, _, _ := ofx.OfxMockParamDouble(&slot.mock, slot.mock.params[i].name)
+            slot.values[i][0] = f32(value)
+        }
+    }
+    ofx.OfxMockOverlayDraw(&slot.mock, time)
+    at :: proc(origin: kit.Vec2, point: ofx.OfxPointD) -> kit.Vec2 {
+        return {origin.x + f32(point.x) * CELL, origin.y + (ROWS - f32(point.y)) * CELL}
+    }
+    for i in 0 ..< slot.mock.draw_count {
+        draw: ^ofx.OfxMockDraw = &slot.mock.draws[i]
+        colour: kit.Color = {u8(draw.colour.r * 255), u8(draw.colour.g * 255), u8(draw.colour.b * 255), u8(draw.colour.a * 255)}
+        #partial switch draw.primitive {
+        case .LineStrip:
+            for k in 1 ..< draw.count { kit.DrawLine(ctx, at(origin, draw.points[k - 1]), at(origin, draw.points[k]), draw.width, colour) }
+        case .Rectangle:
+            a, b: kit.Vec2 = at(origin, draw.points[0]), at(origin, draw.points[1])
+            kit.DrawRect(ctx, {min(a.x, b.x), min(a.y, b.y), abs(b.x - a.x), abs(b.y - a.y)}, colour)
+        }
+    }
+}
+
 draw :: proc(ctx: ^kit.Context) {
     kit.DrawText(ctx, "OpenFX: a host and plug-ins in Odin", {40, 20}, 28, kit.BLACK)
     if slot_count == 0 {
@@ -355,7 +401,9 @@ draw :: proc(ctx: ^kit.Context) {
     kit.DrawText(ctx, "source", {40, top}, 20, kit.DARK_GRAY)
     drawImage(ctx, &source, {40, top + 30})
     kit.DrawText(ctx, fmt.tprintf("output of %s", slot.label), {40 + COLUMNS * CELL + 60, top}, 20, kit.DARK_GRAY)
-    drawImage(ctx, &output, {40 + COLUMNS * CELL + 60, top + 30})
+    output_origin: kit.Vec2 = {40 + COLUMNS * CELL + 60, top + 30}
+    drawImage(ctx, &output, output_origin)
+    if slot.overlay { overlay(ctx, slot, output_origin) }
     kit.DrawText(ctx, fmt.tprintf("%s, parameters:", ofx.OfxMockGetString(&slot.mock.sets[1], ofx.OFX_IMAGE_EFFECT_PLUGIN_PROP_GROUPING)), {40, top + 30 + ROWS * CELL + 20}, 20, kit.DARK_GRAY)
     for i in 0 ..< slot.mock.params_used {
         param: ^ofx.OfxMockParam = &slot.mock.params[i]
@@ -406,6 +454,11 @@ script: []kit.Step = {
         return abs(output[0][x][0] - (1 - source[0][x][0])) < 0.01 && abs(output[0][x][2] - source[0][x][2]) < 0.001 && output[0][x][1] < 0.1
     }, "red only: red is inverted, blue is as it was, green is multiplied away by the tint"),
     kit.Capture("effects_invert_tint"),
+    // The overlay: dragging the pen over the picture scrubs amount through the plug-in (x of the picture / its width).
+    kit.Drag({548 + 14 * 8, 342 + 84}, {548 + 14 * 24, 342 + 84}, 10),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return slots[1].values[0][0] > 0.55 && slots[1].values[0][0] < 0.8 && slots[1].mock.redraws > 0 }, "the pen of the overlay scrubbed amount from the left quarter to about three quarters (it was 1 before)"),
+    kit.Capture("effects_overlay"),
     kit.Wait(1),
     kit.Click({buttonRect(0).x + 10, buttonRect(0).y + 10}),
     kit.Click({ANIMATE_RECT.x + 10, ANIMATE_RECT.y + 10}),
