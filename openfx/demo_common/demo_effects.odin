@@ -42,7 +42,7 @@ output: [ROWS][COLUMNS][4]f32
 rendered_slot: int = -1
 rendered_values: [ofx.OFX_MOCK_PARAMS][4]f32
 rendered_choices: [ofx.OFX_MOCK_PARAMS]i32
-animate: bool                           // keys on every double parameter: its minimum at time 0, its maximum at time 10
+animate: bool                           // keys on the double parameters (not "smooth"): minimum at time 0, maximum at 5, minimum at 10
 clip_time: f32
 rendered_animate: bool
 rendered_time: f32
@@ -60,6 +60,28 @@ buttonRect :: proc "contextless" (index: int) -> kit.Rect {
 
 sliderRect :: proc "contextless" (index: int) -> kit.Rect {
     return {40, 112 + f32(index) * 38, 520, 32}
+}
+
+// What the keys of the animation say for Brightness (gain 0 -> 4 -> 0, lift -1 -> 1 -> -1 at times 0, 5, 10, held outside), averaged over a
+// window of the given width centred on the time when it is above 0: the check of the plug-in's smoothing, computed here by sampling.
+keyedValues :: proc "contextless" (time, window: f32) -> (gain, lift: f32) {
+    SAMPLES :: 400
+    count: int = SAMPLES if window > 0 else 1
+    for i in 0 ..< count {
+        at: f32 = time
+        if window > 0 { at = time - window * 0.5 + window * (f32(i) + 0.5) / SAMPLES }
+        at = clamp(at, 0, TIME_END)
+        peak: f32 = 1 - abs(at - TIME_END * 0.5) / (TIME_END * 0.5)
+        gain += 4 * peak / f32(count)
+        lift += (-1 + 2 * peak) / f32(count)
+    }
+    return
+}
+
+// Is the middle pixel of the first row (a colour of the gradient) source * gain + lift, red and blue?
+pixelIs :: proc "contextless" (gain, lift: f32) -> bool {
+    x: int = 8
+    return abs(output[0][x][0] - (source[0][x][0] * gain + lift)) < 0.02 && abs(output[0][x][2] - (source[0][x][2] * gain + lift)) < 0.02
 }
 
 // The buttons of a choice parameter sit in the row of a slider, after its name.
@@ -171,10 +193,12 @@ render :: proc(slot: ^Slot) {
         case ofx.OFX_PARAM_TYPE_DOUBLE:
             ofx.OfxMockParamSetDoubles(&slot.mock, name, f64(v[0]))
             ofx.OfxMockParamClearKeys(&slot.mock, name)
-            if animate {
+            // "smooth" stays a plain value: it is the window the plug-in averages the other animations over, and the kink at 5 is what it softens.
+            if animate && name != "smooth" {
                 _, minimum, maximum, _ := ofx.OfxMockParamDouble(&slot.mock, name)
                 ofx.OfxMockParamKey(&slot.mock, name, 0, minimum)
-                ofx.OfxMockParamKey(&slot.mock, name, TIME_END, maximum)
+                ofx.OfxMockParamKey(&slot.mock, name, TIME_END * 0.5, maximum)
+                ofx.OfxMockParamKey(&slot.mock, name, TIME_END, minimum)
             }
         case ofx.OFX_PARAM_TYPE_RGB:    ofx.OfxMockParamSetDoubles(&slot.mock, name, f64(v[0]), f64(v[1]), f64(v[2]))
         case ofx.OFX_PARAM_TYPE_CHOICE: ofx.OfxMockParamSetInts(&slot.mock, name, slot.choices[i])
@@ -244,7 +268,7 @@ draw :: proc(ctx: ^kit.Context) {
     }
     kit.Toggle(ctx, ANIMATE_RECT, "animate the doubles", &animate)
     kit.Slider(ctx, TIME_RECT, "time", &clip_time, 0, TIME_END)
-    if animate { kit.DrawText(ctx, "keys: minimum at 0, maximum at 10", {ANIMATE_RECT.x + ANIMATE_RECT.z + 12, ANIMATE_RECT.y + 8}, 16, kit.DARK_GRAY) }
+    if animate { kit.DrawText(ctx, "keys: minimum at 0, maximum at 5, minimum at 10", {ANIMATE_RECT.x + ANIMATE_RECT.z + 12, ANIMATE_RECT.y + 8}, 16, kit.DARK_GRAY) }
     if rendered_slot != selected || rendered_values != slot.values || rendered_choices != slot.choices || rendered_animate != animate || rendered_time != clip_time { render(slot) }
 
     top: f32 = 112 + f32(max(shown, 1)) * 38 + 10
@@ -291,16 +315,23 @@ script: []kit.Step = {
     kit.Wait(1),
     kit.Click({buttonRect(0).x + 10, buttonRect(0).y + 10}),
     kit.Click({ANIMATE_RECT.x + 10, ANIMATE_RECT.y + 10}),
-    kit.Click({TIME_RECT.x + TIME_RECT.z * 0.6, TIME_RECT.y + TIME_RECT.w * 0.5}),
+    kit.Click({TIME_RECT.x + 37 + (TIME_RECT.z - 37) * 0.5, TIME_RECT.y + TIME_RECT.w * 0.5}),
     kit.Wait(3),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return animate && clip_time > 3 && clip_time < 8 }, "animate is on and the time slider is in the middle"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return animate && abs(clip_time - 5) < 0.6 }, "animate is on and the time slider is at the peak"),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
-        // gain runs 0 -> 4 and lift -1 -> 1 over the time 0 -> 10, the pixel follows what the keys say
-        gain: f32 = 0.4 * clip_time
-        lift: f32 = -1 + 0.2 * clip_time
-        x: int = 8
-        return abs(output[0][x][0] - (source[0][x][0] * gain + lift)) < 0.01 && abs(output[0][x][2] - (source[0][x][2] * gain + lift)) < 0.01
+        gain, lift := keyedValues(clip_time, 0)
+        return pixelIs(gain, lift)
     }, "an animated gain and lift: the pixel is source * gain + lift at the time of the slider"),
     kit.Capture("effects_animated"),
+    kit.Click({sliderRect(2).x + sliderRect(2).z - 1, sliderRect(2).y + sliderRect(2).w * 0.5}),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        // the window averages the peak with its lower sides: clearly less than the value at the time
+        smooth: f32 = slots[0].values[2][0]
+        gain, lift := keyedValues(clip_time, smooth)
+        plain_gain, _ := keyedValues(clip_time, 0)
+        return smooth > 3.5 && gain < plain_gain - 0.5 && pixelIs(gain, lift)
+    }, "smooth: gain and lift are the average over the window around the time, not the value at the time"),
+    kit.Capture("effects_smoothed"),
     kit.Wait(1),
 }
