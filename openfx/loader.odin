@@ -257,6 +257,25 @@ test_a_host_loads_a_plugin_binary_and_describes_it :: proc(t: ^testing.T) {
     testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), OfxMockSetHandle(&render_args)), OFX_STAT_OK)
     testing.expect_value(t, output_rgb[0][0], [3]f32{1, 0.75, 0})
     testing.expect_value(t, output_rgb[0][1], [3]f32{1, 1, 1})                         // the pixel next to it, the picture is packed tight
+    // Fields: asked for the lower field the plug-in writes the rows 0 and 2 only, for the upper field the rows 1 and 3.
+    mock.images_used = 0
+    source_rows: [4][2][4]f32
+    output_rows: [4][2][4]f32
+    for y in 0 ..< 4 { source_rows[y] = {{0, 0, 0, 1}, {0, 0, 0, 1}} }
+    testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, &source_rows, 2, 4, 32, OFX_BIT_DEPTH_FLOAT))
+    testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, &output_rows, 2, 4, 32, OFX_BIT_DEPTH_FLOAT))
+    field_args: OfxMockSet
+    OfxMockSetDouble(&field_args, OFX_PROP_TIME, 0)
+    for v, i in ([4]c.int{0, 0, 2, 4}) { OfxMockSetInt(&field_args, OFX_IMAGE_EFFECT_PROP_RENDER_WINDOW, v, i) }
+    for field, wanted in ([3]cstring{OFX_IMAGE_FIELD_LOWER, OFX_IMAGE_FIELD_UPPER, OFX_IMAGE_FIELD_BOTH}) {
+        output_rows = {}
+        OfxMockSetString(&field_args, OFX_IMAGE_EFFECT_PROP_FIELD_TO_RENDER, field)
+        testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), OfxMockSetHandle(&field_args)), OFX_STAT_OK)
+        for y in 0 ..< 4 {
+            written: bool = output_rows[y][0][0] == 1
+            testing.expect_value(t, written, wanted == 2 || (y & 1) == wanted)
+        }
+    }
     mock.images_used = 0
     source_alpha: [2][2]u8 = {{10, 20}, {30, 40}}
     output_alpha: [2][2]u8
