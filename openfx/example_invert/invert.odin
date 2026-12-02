@@ -15,19 +15,46 @@ import ofx ".."
 @(private="file") messages: ^ofx.OfxMessageSuiteV1        // optional too: no message or progress without them
 @(private="file") progress: ^ofx.OfxProgressSuiteV1
 @(private="file") timeline: ^ofx.OfxTimeLineSuiteV1      // optional: the strip at the top of the overlay needs it
-@(private="file") dragging_time: bool                         // the pen went down in the timeline strip
-@(private="file") destroyed: bool                              // between destroy instance and the next create: nothing to render with
-@(private="file") sequence_renders: int                       // renders since the begin of a sequence, told to the user when it ends
-@(private="file") dragging: bool                              // the pen went down on the overlay and has not come up
 
-// What the instance reads from its parameters: the host finds it through the OfxPropInstanceData of the effect.
-// One instance only: an example keeps it simple, a real plug-in allocates one per instance.
+// What an instance reads from its parameters and what its overlay and sequences keep: the host finds it again through the
+// OfxPropInstanceData of the effect. The instances live in a fixed pool (a plug-in does not grow, creating one more than INSTANCES fails).
+INSTANCES :: 4
 Instance :: struct {
-    amount: f64,
-    tint:   [3]f64,
-    mode:   i32,
+    in_use:           bool,
+    amount:           f64,
+    tint:             [3]f64,
+    mode:             i32,
+    dragging:         bool,       // the pen went down on the overlay and has not come up
+    dragging_time:    bool,       // the pen went down in the timeline strip
+    sequence_renders: int,        // renders since the begin of a sequence, told to the user when it ends
 }
-@(private="file") instance: Instance
+@(private="file") pool: [INSTANCES]Instance
+
+// The instance of an effect from its instance data; with `make` a missing one is taken from the pool.
+@(private="file")
+instanceOf :: proc "contextless" (effect: ofx.OfxImageEffectHandle, make: bool) -> ^Instance {
+    effect_set: ofx.OfxPropertySetHandle
+    if ofx.OfxFailed(effects.getPropertySet(effect, &effect_set)) { return nil }
+    if pointer, status := ofx.OfxPropGetPointer(properties, effect_set, ofx.OFX_PROP_INSTANCE_DATA); !ofx.OfxFailed(status) && pointer != nil { return cast(^Instance)pointer }
+    if !make { return nil }
+    for &slot in pool {
+        if slot.in_use { continue }
+        slot = {in_use = true}
+        ofx.OfxPropSetPointer(properties, effect_set, ofx.OFX_PROP_INSTANCE_DATA, &slot)
+        return &slot
+    }
+    return nil
+}
+
+@(private="file")
+instanceFree :: proc "contextless" (effect: ofx.OfxImageEffectHandle) {
+    inst: ^Instance = instanceOf(effect, false)
+    if inst == nil { return }
+    inst^ = {}
+    effect_set: ofx.OfxPropertySetHandle
+    if ofx.OfxFailed(effects.getPropertySet(effect, &effect_set)) { return }
+    ofx.OfxPropSetPointer(properties, effect_set, ofx.OFX_PROP_INSTANCE_DATA, nil)
+}
 
 @(private="file")
 setHost :: proc "c" (given: ^ofx.OfxHost) {
@@ -54,30 +81,30 @@ mainEntry :: proc "c" (action: cstring, handle: rawptr, in_args: ofx.OfxProperty
         parameters = nil
         interacts = nil
         drawing = nil
-        dragging = false
+        pool = {}
         messages = nil
         progress = nil
         timeline = nil
-        dragging_time = false
         return ofx.OFX_STAT_OK
     case ofx.OFX_ACTION_DESCRIBE:
         return describe(ofx.OfxImageEffectHandle(handle))
     case ofx.OFX_ACTION_CREATE_INSTANCE:
         // A new instance reads its parameters again from the host: they may have changed while there was none.
-        destroyed = false
-        return readParameters(ofx.OfxImageEffectHandle(handle))
+        return readParameters(ofx.OfxImageEffectHandle(handle), true)
     case ofx.OFX_ACTION_DESTROY_INSTANCE:
-        instance, destroyed, dragging, dragging_time, sequence_renders = {}, true, false, false, 0
+        instanceFree(ofx.OfxImageEffectHandle(handle))
         return ofx.OFX_STAT_OK
     case ofx.OFX_ACTION_INSTANCE_CHANGED:
-        return readParameters(ofx.OfxImageEffectHandle(handle))
+        return readParameters(ofx.OfxImageEffectHandle(handle), false)
     case ofx.OFX_IMAGE_EFFECT_ACTION_BEGIN_SEQUENCE_RENDER:
-        sequence_renders = 0
+        inst: ^Instance = instanceOf(ofx.OfxImageEffectHandle(handle), false)
+        if inst == nil { return ofx.OFX_STAT_ERR_BAD_HANDLE }
+        inst.sequence_renders = 0
         return ofx.OFX_STAT_OK
     case ofx.OFX_IMAGE_EFFECT_ACTION_END_SEQUENCE_RENDER:
         // Sent also when a render of the sequence failed or was cancelled: this is where a plug-in gives back what the sequence held.
-        if messages != nil {
-            messages.message(handle, ofx.OFX_MESSAGE_MESSAGE, "invert-sequence", "sequence ended after %d renders", c.int(sequence_renders))
+        if inst := instanceOf(ofx.OfxImageEffectHandle(handle), false); inst != nil && messages != nil {
+            messages.message(handle, ofx.OFX_MESSAGE_MESSAGE, "invert-sequence", "sequence ended after %d renders", c.int(inst.sequence_renders))
         }
         return ofx.OFX_STAT_OK
     case ofx.OFX_IMAGE_EFFECT_ACTION_RENDER:
@@ -126,18 +153,30 @@ overlayEntry :: proc "c" (action: cstring, handle: rawptr, in_args: ofx.OfxPrope
     case ofx.OFX_INTERACT_ACTION_DRAW:
         return overlayDraw(ofx.OfxInteractHandle(handle), in_args)
     case ofx.OFX_INTERACT_ACTION_PEN_DOWN:
-        dragging = true
-        dragging_time = false
-        return overlayPen(ofx.OfxInteractHandle(handle), in_args, true)
+        inst: ^Instance = overlayInstance(ofx.OfxInteractHandle(handle))
+        if inst == nil { return ofx.OFX_STAT_ERR_BAD_HANDLE }
+        inst.dragging, inst.dragging_time = true, false
+        return overlayPen(ofx.OfxInteractHandle(handle), in_args, inst, true)
     case ofx.OFX_INTERACT_ACTION_PEN_MOTION:
-        if !dragging { return ofx.OFX_STAT_REPLY_DEFAULT }
-        return overlayPen(ofx.OfxInteractHandle(handle), in_args, false)
+        inst: ^Instance = overlayInstance(ofx.OfxInteractHandle(handle))
+        if inst == nil || !inst.dragging { return ofx.OFX_STAT_REPLY_DEFAULT }
+        return overlayPen(ofx.OfxInteractHandle(handle), in_args, inst, false)
     case ofx.OFX_INTERACT_ACTION_PEN_UP:
-        dragging = false
-        dragging_time = false
+        inst: ^Instance = overlayInstance(ofx.OfxInteractHandle(handle))
+        if inst != nil { inst.dragging, inst.dragging_time = false, false }
         return ofx.OFX_STAT_OK
     }
     return ofx.OFX_STAT_REPLY_DEFAULT
+}
+
+// The instance the interact belongs to: its property set says which effect it is the overlay of.
+@(private="file")
+overlayInstance :: proc "contextless" (interact: ofx.OfxInteractHandle) -> ^Instance {
+    set: ofx.OfxPropertySetHandle
+    if ofx.OfxFailed(interacts.interactGetPropertySet(interact, &set)) { return nil }
+    pointer, status := ofx.OfxPropGetPointer(properties, set, ofx.OFX_PROP_EFFECT_INSTANCE)
+    if ofx.OfxFailed(status) { return nil }
+    return instanceOf(ofx.OfxImageEffectHandle(pointer), false)
 }
 
 // The effect of an interact, and the size of its source (the canvas of the overlay is the picture, one unit a pixel).
@@ -213,7 +252,7 @@ STRIP :: 0.8      // the timeline strip is above this part of the picture height
 
 // A pen position sets amount to its place along the picture width (0 at the left edge, 1 at the right).
 @(private="file")
-overlayPen :: proc "contextless" (interact: ofx.OfxInteractHandle, in_args: ofx.OfxPropertySetHandle, pen_went_down: bool) -> ofx.OfxStatus {
+overlayPen :: proc "contextless" (interact: ofx.OfxInteractHandle, in_args: ofx.OfxPropertySetHandle, inst: ^Instance, pen_went_down: bool) -> ofx.OfxStatus {
     time, status := ofx.OfxPropGetDouble(properties, in_args, ofx.OFX_PROP_TIME)
     if ofx.OfxFailed(status) { return status }
     x: f64
@@ -223,8 +262,8 @@ overlayPen :: proc "contextless" (interact: ofx.OfxInteractHandle, in_args: ofx.
     effect, size, effect_status := overlayEffect(interact, time)
     if ofx.OfxFailed(effect_status) { return effect_status }
     // A pen that goes down in the strip scrubs the timeline until it comes up, anywhere else it scrubs amount.
-    if pen_went_down { dragging_time = timeline != nil && y > size.y * STRIP }
-    if dragging_time {
+    if pen_went_down { inst.dragging_time = timeline != nil && y > size.y * STRIP }
+    if inst.dragging_time {
         first, last: f64
         if status = timeline.getTimeBounds(rawptr(effect), &first, &last); ofx.OfxFailed(status) { return status }
         if status = timeline.gotoTime(rawptr(effect), first + clamp(x / size.x, 0, 1) * (last - first)); ofx.OfxFailed(status) { return status }
@@ -233,7 +272,7 @@ overlayPen :: proc "contextless" (interact: ofx.OfxInteractHandle, in_args: ofx.
     param: ofx.OfxParamHandle
     if param, status = amountParam(effect); ofx.OfxFailed(status) { return status }
     if status = ofx.OfxParamSetDouble(parameters, param, clamp(x / size.x, 0, 1)); ofx.OfxFailed(status) { return status }
-    if status = readParameters(effect); ofx.OfxFailed(status) { return status }
+    if status = readParameters(effect, false); ofx.OfxFailed(status) { return status }
     return interacts.interactRedraw(interact)
 }
 
@@ -302,7 +341,9 @@ framesNeeded :: proc "contextless" (in_args, out_args: ofx.OfxPropertySetHandle)
 
 // Read the parameters into the instance and tell the host where it is. Runs on create and when a parameter changed.
 @(private="file")
-readParameters :: proc "contextless" (effect: ofx.OfxImageEffectHandle) -> ofx.OfxStatus {
+readParameters :: proc "contextless" (effect: ofx.OfxImageEffectHandle, make: bool) -> ofx.OfxStatus {
+    instance: ^Instance = instanceOf(effect, make)
+    if instance == nil { return ofx.OFX_STAT_ERR_BAD_HANDLE if !make else ofx.OFX_STAT_ERR_MEMORY }
     param_set: ofx.OfxParamSetHandle
     if status := effects.getParamSet(effect, &param_set); ofx.OfxFailed(status) { return status }
     handle: ofx.OfxParamHandle
@@ -316,14 +357,13 @@ readParameters :: proc "contextless" (effect: ofx.OfxImageEffectHandle) -> ofx.O
     if status = parameters.paramGetHandle(param_set, "mode", &handle, nil); ofx.OfxFailed(status) { return status }
     instance.mode, status = ofx.OfxParamGetInt(parameters, handle)
     if ofx.OfxFailed(status) { return status }
-    effect_set: ofx.OfxPropertySetHandle
-    if status = effects.getPropertySet(effect, &effect_set); ofx.OfxFailed(status) { return status }
-    return ofx.OfxPropSetPointer(properties, effect_set, ofx.OFX_PROP_INSTANCE_DATA, &instance)
+    return ofx.OFX_STAT_OK
 }
 
 @(private="file")
 render :: proc "contextless" (effect: ofx.OfxImageEffectHandle, in_args: ofx.OfxPropertySetHandle) -> ofx.OfxStatus {
-    if destroyed { return ofx.OFX_STAT_ERR_BAD_HANDLE }
+    instance: ^Instance = instanceOf(effect, false)
+    if instance == nil { return ofx.OFX_STAT_ERR_BAD_HANDLE }          // before create or after destroy: nothing to render with
     time, status := ofx.OfxPropGetDouble(properties, in_args, ofx.OFX_PROP_TIME)
     if ofx.OfxFailed(status) { return status }
     window: [4]i32
@@ -378,7 +418,7 @@ render :: proc "contextless" (effect: ofx.OfxImageEffectHandle, in_args: ofx.Ofx
             ofx.OfxImageSet(output, x, y, 3, ofx.OfxImageGet(source, x, y, 3))
         }
     }
-    sequence_renders += 1
+    instance.sequence_renders += 1
     return ofx.OFX_STAT_OK
 }
 
