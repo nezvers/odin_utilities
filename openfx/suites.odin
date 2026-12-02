@@ -121,6 +121,53 @@ OfxParamSetString :: proc "contextless" (suite: ^OfxParameterSuiteV1, param: Ofx
     return suite.paramSetValue(param, value)
 }
 
+// Parameters with several values: the host writes one value through each pointer.
+OfxParamGetDouble2D :: proc "contextless" (suite: ^OfxParameterSuiteV1, param: OfxParamHandle) -> (value: [2]c.double, status: OfxStatus) {
+    status = suite.paramGetValue(param, &value[0], &value[1])
+    return
+}
+
+OfxParamGetDouble3D :: proc "contextless" (suite: ^OfxParameterSuiteV1, param: OfxParamHandle) -> (value: [3]c.double, status: OfxStatus) {
+    status = suite.paramGetValue(param, &value[0], &value[1], &value[2])
+    return
+}
+
+// An RGB parameter: red, green, blue.
+OfxParamGetRGB :: proc "contextless" (suite: ^OfxParameterSuiteV1, param: OfxParamHandle) -> (value: [3]c.double, status: OfxStatus) {
+    return OfxParamGetDouble3D(suite, param)
+}
+
+OfxParamGetRGBA :: proc "contextless" (suite: ^OfxParameterSuiteV1, param: OfxParamHandle) -> (value: [4]c.double, status: OfxStatus) {
+    status = suite.paramGetValue(param, &value[0], &value[1], &value[2], &value[3])
+    return
+}
+
+OfxParamGetInt2D :: proc "contextless" (suite: ^OfxParameterSuiteV1, param: OfxParamHandle) -> (value: [2]c.int, status: OfxStatus) {
+    status = suite.paramGetValue(param, &value[0], &value[1])
+    return
+}
+
+OfxParamGetInt3D :: proc "contextless" (suite: ^OfxParameterSuiteV1, param: OfxParamHandle) -> (value: [3]c.int, status: OfxStatus) {
+    status = suite.paramGetValue(param, &value[0], &value[1], &value[2])
+    return
+}
+
+OfxParamSetDouble2D :: proc "contextless" (suite: ^OfxParameterSuiteV1, param: OfxParamHandle, value: [2]c.double) -> OfxStatus {
+    return suite.paramSetValue(param, value[0], value[1])
+}
+
+OfxParamSetDouble3D :: proc "contextless" (suite: ^OfxParameterSuiteV1, param: OfxParamHandle, value: [3]c.double) -> OfxStatus {
+    return suite.paramSetValue(param, value[0], value[1], value[2])
+}
+
+OfxParamSetRGB :: proc "contextless" (suite: ^OfxParameterSuiteV1, param: OfxParamHandle, value: [3]c.double) -> OfxStatus {
+    return OfxParamSetDouble3D(suite, param, value)
+}
+
+OfxParamSetRGBA :: proc "contextless" (suite: ^OfxParameterSuiteV1, param: OfxParamHandle, value: [4]c.double) -> OfxStatus {
+    return suite.paramSetValue(param, value[0], value[1], value[2], value[3])
+}
+
 // ---- tests: a host written in Odin (property sets in a fixed table) and a plug-in that describes itself to it.
 
 @(private="file") TEST_PROP_MAX :: 8
