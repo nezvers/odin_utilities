@@ -97,6 +97,12 @@ OfxMockGetString :: proc(set: ^OfxMockSet, name: cstring, index: int = 0) -> str
     return string(prop.strings[index])
 }
 
+OfxMockGetDouble :: proc(set: ^OfxMockSet, name: cstring, index: int = 0) -> (value: c.double, ok: bool) {
+    prop: ^OfxMockProp = OfxMockFind(set, name)
+    if prop == nil || prop.kind != .Double || index >= prop.count { return 0, false }
+    return prop.doubles[index], true
+}
+
 OfxMockGetInt :: proc(set: ^OfxMockSet, name: cstring, index: int = 0) -> (value: c.int, ok: bool) {
     prop: ^OfxMockProp = OfxMockFind(set, name)
     if prop == nil || prop.kind != .Int || index >= prop.count { return 0, false }
@@ -123,6 +129,8 @@ mockSuitesInit :: proc() {
         clipDefine = mockClipDefine,
         clipGetPropertySet = mockClipPropertySet,
     }
+    // Assigned apart from the literal: a literal of casted procs crashed once (see mock_params.odin).
+    mock_image_effect.clipGetRegionOfDefinition = mockClipRegionOfDefinition
     mock_ready = true
 }
 

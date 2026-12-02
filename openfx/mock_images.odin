@@ -45,6 +45,20 @@ mockClipGetHandle :: proc "c" (imageEffect: OfxImageEffectHandle, name: cstring,
     return OFX_STAT_OK
 }
 
+// The region of definition of a clip: the bounds of the image the test gave it (the mock has no time varying images).
+mockClipRegionOfDefinition :: proc "c" (clip: OfxImageClipHandle, time: OfxTime, bounds: ^OfxRectD) -> OfxStatus {
+    set: ^OfxMockSet = cast(^OfxMockSet)clip
+    if set == nil { return OFX_STAT_ERR_BAD_HANDLE }
+    mock: ^OfxMockHost = set.owner
+    for i in 0 ..< mock.images_used {
+        image: ^OfxMockClipImage = &mock.images[i]
+        if image.clip != set { continue }
+        bounds^ = {f64(image.bounds.x1), f64(image.bounds.y1), f64(image.bounds.x2), f64(image.bounds.y2)}
+        return OFX_STAT_OK
+    }
+    return OFX_STAT_FAILED
+}
+
 // The image is a new property set, taken from the end of the sets of the mock and given back by clipReleaseImage (in reverse order).
 @(private="package")
 mockClipGetImage :: proc "c" (clip: OfxImageClipHandle, time: OfxTime, region: ^OfxRectD, imageHandle: ^OfxPropertySetHandle) -> OfxStatus {

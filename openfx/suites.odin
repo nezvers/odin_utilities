@@ -56,6 +56,10 @@ OfxPropGetInt :: proc "contextless" (suite: ^OfxPropertySuiteV1, props: OfxPrope
     return
 }
 
+// The per clip properties of the regions of interest and frames needed actions are named with the clip name added to these.
+OFX_IMAGE_CLIP_PROP_ROI_PREFIX         :: "OfxImageClipPropRoI_"
+OFX_IMAGE_CLIP_PROP_FRAME_RANGE_PREFIX :: "OfxImageClipPropFrameRange_"
+
 OfxPropGetDouble :: proc "contextless" (suite: ^OfxPropertySuiteV1, props: OfxPropertySetHandle, name: cstring, index: c.int = 0) -> (value: c.double, status: OfxStatus) {
     status = suite.propGetDouble(props, name, index, &value)
     return

@@ -275,6 +275,26 @@ test_a_host_loads_a_plugin_binary_and_describes_it :: proc(t: ^testing.T) {
     OfxMockParamClearKeys(&mock, "amount")
     OfxMockSetDouble(&render_args, OFX_PROP_TIME, 0)
 
+    // The render pipeline questions of a host before a render: region of definition, regions of interest, frames needed.
+    pipeline_in, pipeline_out: OfxMockSet
+    OfxMockSetDouble(&pipeline_in, OFX_PROP_TIME, 3)
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_GET_FRAMES_NEEDED, rawptr(effect), OfxMockSetHandle(&pipeline_in), OfxMockSetHandle(&pipeline_out)), OFX_STAT_OK)
+    for i in 0 ..< 2 {
+        v, found := OfxMockGetDouble(&pipeline_out, OFX_IMAGE_CLIP_PROP_FRAME_RANGE_PREFIX + "Source", i)
+        testing.expect(t, found && v == 3)
+    }
+    for v, i in ([4]f64{0, 0, 1, 1}) { OfxMockSetDouble(&pipeline_in, OFX_IMAGE_EFFECT_PROP_REGION_OF_INTEREST, v, i) }
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_GET_REGIONS_OF_INTEREST, rawptr(effect), OfxMockSetHandle(&pipeline_in), OfxMockSetHandle(&pipeline_out)), OFX_STAT_OK)
+    for v, i in ([4]f64{0, 0, 1, 1}) {
+        got, found := OfxMockGetDouble(&pipeline_out, OFX_IMAGE_CLIP_PROP_ROI_PREFIX + "Source", i)
+        testing.expect(t, found && got == v)
+    }
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_GET_REGION_OF_DEFINITION, rawptr(effect), OfxMockSetHandle(&pipeline_in), OfxMockSetHandle(&pipeline_out)), OFX_STAT_OK)
+    for v, i in ([4]f64{0, 0, 2, 2}) {          // the source image of the test is 2 x 2
+        got, found := OfxMockGetDouble(&pipeline_out, OFX_IMAGE_EFFECT_PROP_REGION_OF_DEFINITION, i)
+        testing.expect(t, found && got == v)
+    }
+
     // A host without an image for the clip: the plug-in reports the failure and gives back what it took.
     mock.images_used = 0
     testing.expect(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), OfxMockSetHandle(&render_args)) == OFX_STAT_FAILED)
