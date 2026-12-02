@@ -19,6 +19,7 @@ OfxMockParam :: struct {
     owner:    ^OfxMockHost,         // for the time of the effect
     keys:     [OFX_MOCK_KEYS]OfxMockKey,   // keyframes sorted by time; with any, the value depends on the time
     key_count: int,
+    curves:   OfxMockCurves,        // the control points of a parametric parameter, see mock_curves.odin
 }
 
 OfxMockKey :: struct {
@@ -91,7 +92,7 @@ mockParamShape :: proc "contextless" (type: cstring) -> (class: MockParamClass, 
 mockParamDefine :: proc "c" (paramSet: OfxParamSetHandle, paramType: cstring, name: cstring, propertySet: ^OfxPropertySetHandle) -> OfxStatus {
     mock: ^OfxMockHost = cast(^OfxMockHost)paramSet
     if mock == nil { return OFX_STAT_ERR_BAD_HANDLE }
-    if class, _ := mockParamShape(paramType); class == .None { return OFX_STAT_ERR_UNSUPPORTED }
+    if class, _ := mockParamShape(paramType); class == .None && paramType != OFX_PARAM_TYPE_PARAMETRIC { return OFX_STAT_ERR_UNSUPPORTED }
     if mock.params_used >= OFX_MOCK_PARAMS || mock.sets_used >= OFX_MOCK_SETS { return OFX_STAT_ERR_MEMORY }
     set: ^OfxMockSet = mockNewSet(mock, name)
     param: ^OfxMockParam = &mock.params[mock.params_used]

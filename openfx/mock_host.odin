@@ -160,6 +160,7 @@ mockFetchSuite :: proc "c" (host: OfxPropertySetHandle, suiteName: cstring, suit
     if suiteName == OFX_PROPERTY_SUITE { return &mock_properties }
     if suiteName == OFX_IMAGE_EFFECT_SUITE { return &mock_image_effect }
     if suiteName == OFX_PARAMETER_SUITE { return mockParameterSuite() }
+    if suiteName == OFX_PARAMETRIC_PARAMETER_SUITE { return mockParametricSuite() }
     if suiteName == OFX_INTERACT_SUITE || suiteName == OFX_DRAW_SUITE { return mockOverlayFetch(suiteName) }
     if suiteName == OFX_MESSAGE_SUITE || suiteName == OFX_PROGRESS_SUITE { return mockMessageFetch(suiteName) }
     if suiteName == OFX_TIME_LINE_SUITE || suiteName == OFX_DIALOG_SUITE { return mockTimelineFetch(suiteName) }

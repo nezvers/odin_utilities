@@ -13,6 +13,7 @@ import ofx ".."
 @(private="file") parameters: ^ofx.OfxParameterSuiteV1
 @(private="file") threads: ^ofx.OfxMultiThreadSuiteV1     // optional: without them the render runs on the calling thread
 @(private="file") memory: ^ofx.OfxMemorySuiteV1
+@(private="file") curves: ^ofx.OfxParametricParameterSuiteV1   // optional: without it there is no tone curve
 @(private="file") dialogs: ^ofx.OfxDialogSuiteV1        // optional: a label "help" asks the host for a dialog
 @(private="file") messages: ^ofx.OfxMessageSuiteV1
 
@@ -30,12 +31,13 @@ mainEntry :: proc "c" (action: cstring, handle: rawptr, in_args: ofx.OfxProperty
         parameters = ofx.OfxFetchSuite(host, ofx.OfxParameterSuiteV1, ofx.OFX_PARAMETER_SUITE, 1)
         threads = ofx.OfxFetchSuite(host, ofx.OfxMultiThreadSuiteV1, ofx.OFX_MULTI_THREAD_SUITE, 1)
         memory = ofx.OfxFetchSuite(host, ofx.OfxMemorySuiteV1, ofx.OFX_MEMORY_SUITE, 1)
+        curves = ofx.OfxFetchSuite(host, ofx.OfxParametricParameterSuiteV1, ofx.OFX_PARAMETRIC_PARAMETER_SUITE, 1)
         dialogs = ofx.OfxFetchSuite(host, ofx.OfxDialogSuiteV1, ofx.OFX_DIALOG_SUITE, 1)
         messages = ofx.OfxFetchSuite(host, ofx.OfxMessageSuiteV1, ofx.OFX_MESSAGE_SUITE, 1)
         if properties == nil || effects == nil || parameters == nil { return ofx.OFX_STAT_ERR_MISSING_HOST_FEATURE }
         return ofx.OFX_STAT_OK
     case ofx.OFX_ACTION_UNLOAD:
-        properties, effects, parameters, threads, memory, dialogs, messages = nil, nil, nil, nil, nil, nil, nil
+        properties, effects, parameters, threads, memory, dialogs, messages, curves = nil, nil, nil, nil, nil, nil, nil, nil
         return ofx.OFX_STAT_OK
     case ofx.OFX_ACTION_DESCRIBE:
         set: ofx.OfxPropertySetHandle
@@ -91,7 +93,7 @@ describeInContext :: proc "contextless" (effect: ofx.OfxImageEffectHandle) -> of
         if status := parameters.paramDefine(param_set, ofx.OFX_PARAM_TYPE_STRING, name, &definition); ofx.OfxFailed(status) { return status }
         ofx.OfxPropSetString(properties, definition, ofx.OFX_PARAM_PROP_DEFAULT, "Odin" if i == 0 else "")
     }
-    return ofx.OFX_STAT_OK
+    return defineCurve(param_set)
 }
 
 @(private="file")
@@ -99,6 +101,54 @@ readDouble :: proc "contextless" (param_set: ofx.OfxParamSetHandle, name: cstrin
     param: ofx.OfxParamHandle
     if status = parameters.paramGetHandle(param_set, name, &param, nil); ofx.OfxFailed(status) { return }
     return ofx.OfxParamGetDoubleAtTime(parameters, param, time)
+}
+
+// A tone curve: one curve over the range 0 to 1, defined as the identity (two control points) so a host without a curve editor shows no change.
+@(private="file")
+defineCurve :: proc "contextless" (param_set: ofx.OfxParamSetHandle) -> ofx.OfxStatus {
+    if curves == nil { return ofx.OFX_STAT_OK }
+    definition: ofx.OfxPropertySetHandle
+    if status := parameters.paramDefine(param_set, ofx.OFX_PARAM_TYPE_PARAMETRIC, "curve", &definition); ofx.OfxFailed(status) { return status }
+    ofx.OfxPropSetInt(properties, definition, ofx.OFX_PARAM_PROP_PARAMETRIC_DIMENSION, 1)
+    ofx.OfxPropSetDouble(properties, definition, ofx.OFX_PARAM_PROP_PARAMETRIC_RANGE, 0, 0)
+    ofx.OfxPropSetDouble(properties, definition, ofx.OFX_PARAM_PROP_PARAMETRIC_RANGE, 1, 1)
+    param: ofx.OfxParamHandle
+    if status := parameters.paramGetHandle(param_set, "curve", &param, nil); ofx.OfxFailed(status) { return status }
+    for end in ([2]f64{0, 1}) {
+        if status := curves.parametricParamAddControlPoint(param, 0, 0, end, end, false); ofx.OfxFailed(status) { return status }
+    }
+    return ofx.OFX_STAT_OK
+}
+
+// The curve as a table of 257 values over 0 to 1 (a call to the host per pixel would be slow). Not active when it is the identity,
+// so the plain linear result stays exact.
+@(private="file")
+buildCurve :: proc "contextless" (effect: ofx.OfxImageEffectHandle, time: f64, job: ^Job) {
+    job.curve_active = false
+    if curves == nil { return }
+    param_set: ofx.OfxParamSetHandle
+    param: ofx.OfxParamHandle
+    if ofx.OfxFailed(effects.getParamSet(effect, &param_set)) || ofx.OfxFailed(parameters.paramGetHandle(param_set, "curve", &param, nil)) { return }
+    for i in 0 ..< CURVE_SAMPLES + 1 {
+        at: f64 = f64(i) / CURVE_SAMPLES
+        value: f64
+        if ofx.OfxFailed(curves.parametricParamGetValue(param, 0, time, at, &value)) { return }
+        job.lut[i] = f32(value)
+        if abs(value - at) > 1e-6 { job.curve_active = true }
+    }
+}
+
+CURVE_SAMPLES :: 256
+
+// The curve for a value: inside of 0 to 1 through the table, above and below it the value goes on linearly (a gain of 4 keeps its highlights).
+@(private="file")
+toneCurve :: proc "contextless" (job: ^Job, v: f32) -> f32 {
+    if !job.curve_active { return v }
+    inside: f32 = clamp(v, 0, 1)
+    position: f32 = inside * CURVE_SAMPLES
+    i: int = min(int(position), CURVE_SAMPLES - 1)
+    fraction: f32 = position - f32(i)
+    return job.lut[i] + (job.lut[i + 1] - job.lut[i]) * fraction + (v - inside)
 }
 
 // Copy the label parameter to the echo parameter: the host owns the text, the plug-in only passes it on.
@@ -160,6 +210,7 @@ render :: proc "contextless" (effect: ofx.OfxImageEffectHandle, in_args: ofx.Ofx
 
     if source.float != output.float { return ofx.OFX_STAT_ERR_FORMAT }
     job: Job = {source = source, output = output, window = window, gain = gain, lift = lift, threads = threads}
+    buildCurve(effect, time, &job)
     if threads == nil || memory == nil {
         job.rows_done = 0
         renderRows(0, 1, &job)
@@ -186,6 +237,8 @@ Job :: struct {
     threads:        ^ofx.OfxMultiThreadSuiteV1,
     mutex:          ofx.OfxMutexHandle,
     rows_done:      int,
+    lut:            [CURVE_SAMPLES + 1]f32,
+    curve_active:   bool,
 }
 
 // One thread's share of the render window: a block of rows (the blocks follow each other, so any number of threads works).
@@ -200,12 +253,12 @@ renderRows :: proc "c" (index: u32, count: u32, arg: rawptr) {
             if job.source.float {
                 a: [^]f32 = cast([^]f32)ofx.OfxImagePixel(job.source, x, y)
                 b: [^]f32 = cast([^]f32)ofx.OfxImagePixel(job.output, x, y)
-                for k in 0 ..< 3 { b[k] = a[k] * f32(job.gain) + f32(job.lift) }
+                for k in 0 ..< 3 { b[k] = toneCurve(job, a[k] * f32(job.gain) + f32(job.lift)) }
                 b[3] = a[3]
             } else {
                 a: [^]u8 = ofx.OfxImagePixel(job.source, x, y)
                 b: [^]u8 = ofx.OfxImagePixel(job.output, x, y)
-                for k in 0 ..< 3 { b[k] = u8(clamp((f64(a[k]) / 255 * job.gain + job.lift) * 255 + 0.5, 0, 255)) }
+                for k in 0 ..< 3 { b[k] = u8(clamp(f64(toneCurve(job, f32(f64(a[k]) / 255 * job.gain + job.lift))) * 255 + 0.5, 0, 255)) }
                 b[3] = a[3]
             }
         }
