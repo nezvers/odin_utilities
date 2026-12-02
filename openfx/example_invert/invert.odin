@@ -47,6 +47,11 @@ mainEntry :: proc "c" (action: cstring, handle: rawptr, in_args: ofx.OfxProperty
         return render(ofx.OfxImageEffectHandle(handle), in_args)
     case ofx.OFX_IMAGE_EFFECT_ACTION_DESCRIBE_IN_CONTEXT:
         return describeInContext(ofx.OfxImageEffectHandle(handle))
+    case ofx.OFX_IMAGE_EFFECT_ACTION_GET_TIME_DOMAIN:
+        // A filter has the length of its source; this example is a generator of nothing, so it just claims 20 frames to show the question.
+        ofx.OfxPropSetDouble(properties, out_args, ofx.OFX_IMAGE_EFFECT_PROP_FRAME_RANGE, 0, 0)
+        ofx.OfxPropSetDouble(properties, out_args, ofx.OFX_IMAGE_EFFECT_PROP_FRAME_RANGE, 20, 1)
+        return ofx.OFX_STAT_OK
     case ofx.OFX_IMAGE_EFFECT_ACTION_GET_REGION_OF_DEFINITION:
         return regionOfDefinition(ofx.OfxImageEffectHandle(handle), in_args, out_args)
     case ofx.OFX_IMAGE_EFFECT_ACTION_GET_REGIONS_OF_INTEREST:
