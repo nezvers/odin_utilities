@@ -10,6 +10,9 @@ import ofx ".."
 @(private="file") properties: ^ofx.OfxPropertySuiteV1
 @(private="file") effects: ^ofx.OfxImageEffectSuiteV1
 @(private="file") parameters: ^ofx.OfxParameterSuiteV1
+@(private="file") interacts: ^ofx.OfxInteractSuiteV1       // with the draw suite optional: a host without overlays still gets the filter
+@(private="file") drawing: ^ofx.OfxDrawSuiteV1
+@(private="file") dragging: bool                              // the pen went down on the overlay and has not come up
 
 // What the instance reads from its parameters: the host finds it through the OfxPropInstanceData of the effect.
 // One instance only: an example keeps it simple, a real plug-in allocates one per instance.
@@ -32,12 +35,17 @@ mainEntry :: proc "c" (action: cstring, handle: rawptr, in_args: ofx.OfxProperty
         properties = ofx.OfxFetchSuite(host, ofx.OfxPropertySuiteV1, ofx.OFX_PROPERTY_SUITE, 1)
         effects = ofx.OfxFetchSuite(host, ofx.OfxImageEffectSuiteV1, ofx.OFX_IMAGE_EFFECT_SUITE, 1)
         parameters = ofx.OfxFetchSuite(host, ofx.OfxParameterSuiteV1, ofx.OFX_PARAMETER_SUITE, 1)
+        interacts = ofx.OfxFetchSuite(host, ofx.OfxInteractSuiteV1, ofx.OFX_INTERACT_SUITE, 1)
+        drawing = ofx.OfxFetchSuite(host, ofx.OfxDrawSuiteV1, ofx.OFX_DRAW_SUITE, 1)
         if properties == nil || effects == nil || parameters == nil { return ofx.OFX_STAT_ERR_MISSING_HOST_FEATURE }
         return ofx.OFX_STAT_OK
     case ofx.OFX_ACTION_UNLOAD:
         properties = nil
         effects = nil
         parameters = nil
+        interacts = nil
+        drawing = nil
+        dragging = false
         return ofx.OFX_STAT_OK
     case ofx.OFX_ACTION_DESCRIBE:
         return describe(ofx.OfxImageEffectHandle(handle))
@@ -72,7 +80,101 @@ describe :: proc "contextless" (effect: ofx.OfxImageEffectHandle) -> ofx.OfxStat
     ofx.OfxPropSetString(properties, set, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTED_PIXEL_DEPTHS, ofx.OFX_BIT_DEPTH_BYTE, 0)
     ofx.OfxPropSetString(properties, set, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTED_PIXEL_DEPTHS, ofx.OFX_BIT_DEPTH_FLOAT, 1)
     ofx.OfxPropSetInt(properties, set, ofx.OFX_IMAGE_EFFECT_PLUGIN_PROP_SINGLE_INSTANCE, 0)
+    if interacts != nil && drawing != nil {
+        ofx.OfxPropSetPointer(properties, set, ofx.OFX_IMAGE_EFFECT_PLUGIN_PROP_OVERLAY_INTERACT_V1, cast(rawptr)overlayEntry)
+    }
     return ofx.OFX_STAT_OK
+}
+
+// The overlay: a bar over the picture with a handle at the position of "amount" (the picture width is 1). The pen scrubs it: down and
+// moving with the button held set the parameter, which the host sees as a parameter change by the plug-in. One interact only, like the instance.
+@(private="file")
+overlayEntry :: proc "c" (action: cstring, handle: rawptr, in_args: ofx.OfxPropertySetHandle, out_args: ofx.OfxPropertySetHandle) -> ofx.OfxStatus {
+    switch action {
+    case ofx.OFX_ACTION_DESCRIBE, ofx.OFX_ACTION_CREATE_INSTANCE, ofx.OFX_ACTION_DESTROY_INSTANCE:
+        return ofx.OFX_STAT_OK
+    case ofx.OFX_INTERACT_ACTION_DRAW:
+        return overlayDraw(ofx.OfxInteractHandle(handle), in_args)
+    case ofx.OFX_INTERACT_ACTION_PEN_DOWN:
+        dragging = true
+        return overlayPen(ofx.OfxInteractHandle(handle), in_args)
+    case ofx.OFX_INTERACT_ACTION_PEN_MOTION:
+        if !dragging { return ofx.OFX_STAT_REPLY_DEFAULT }
+        return overlayPen(ofx.OfxInteractHandle(handle), in_args)
+    case ofx.OFX_INTERACT_ACTION_PEN_UP:
+        dragging = false
+        return ofx.OFX_STAT_OK
+    }
+    return ofx.OFX_STAT_REPLY_DEFAULT
+}
+
+// The effect of an interact, and the size of its source (the canvas of the overlay is the picture, one unit a pixel).
+@(private="file")
+overlayEffect :: proc "contextless" (interact: ofx.OfxInteractHandle, time: f64) -> (effect: ofx.OfxImageEffectHandle, size: [2]f64, status: ofx.OfxStatus) {
+    set: ofx.OfxPropertySetHandle
+    if status = interacts.interactGetPropertySet(interact, &set); ofx.OfxFailed(status) { return }
+    pointer: rawptr
+    if pointer, status = ofx.OfxPropGetPointer(properties, set, ofx.OFX_PROP_EFFECT_INSTANCE); ofx.OfxFailed(status) { return }
+    effect = ofx.OfxImageEffectHandle(pointer)
+    clip: ofx.OfxImageClipHandle
+    if status = effects.clipGetHandle(effect, ofx.OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, &clip, nil); ofx.OfxFailed(status) { return }
+    bounds: ofx.OfxRectD
+    if status = effects.clipGetRegionOfDefinition(clip, time, &bounds); ofx.OfxFailed(status) { return }
+    size = {bounds.x2 - bounds.x1, bounds.y2 - bounds.y1}
+    return
+}
+
+@(private="file")
+amountParam :: proc "contextless" (effect: ofx.OfxImageEffectHandle) -> (param: ofx.OfxParamHandle, status: ofx.OfxStatus) {
+    param_set: ofx.OfxParamSetHandle
+    if status = effects.getParamSet(effect, &param_set); ofx.OfxFailed(status) { return }
+    status = parameters.paramGetHandle(param_set, "amount", &param, nil)
+    return
+}
+
+@(private="file")
+overlayDraw :: proc "contextless" (interact: ofx.OfxInteractHandle, in_args: ofx.OfxPropertySetHandle) -> ofx.OfxStatus {
+    time, status := ofx.OfxPropGetDouble(properties, in_args, ofx.OFX_PROP_TIME)
+    if ofx.OfxFailed(status) { return status }
+    pointer: rawptr
+    if pointer, status = ofx.OfxPropGetPointer(properties, in_args, ofx.OFX_INTERACT_PROP_DRAW_CONTEXT); ofx.OfxFailed(status) { return status }
+    draw_context: ofx.OfxDrawContextHandle = ofx.OfxDrawContextHandle(pointer)
+    effect, size, effect_status := overlayEffect(interact, time)
+    if ofx.OfxFailed(effect_status) { return effect_status }
+    param: ofx.OfxParamHandle
+    if param, status = amountParam(effect); ofx.OfxFailed(status) { return status }
+    amount: f64
+    if amount, status = ofx.OfxParamGetDoubleAtTime(parameters, param, time); ofx.OfxFailed(status) { return status }
+
+    x: f64 = amount * size.x
+    grey: ofx.OfxRGBAColourF = {0.6, 0.6, 0.6, 1}
+    yellow: ofx.OfxRGBAColourF = {1, 0.9, 0.1, 1}
+    base: [2]ofx.OfxPointD = {{0, size.y * 0.5}, {size.x, size.y * 0.5}}
+    bar: [2]ofx.OfxPointD = {{x, 0}, {x, size.y}}
+    knob: [2]ofx.OfxPointD = {{x - 1, size.y * 0.5 - 1}, {x + 1, size.y * 0.5 + 1}}
+    drawing.setLineWidth(draw_context, 2)
+    drawing.setColour(draw_context, &grey)
+    drawing.draw(draw_context, .LineStrip, raw_data(base[:]), 2)
+    drawing.setColour(draw_context, &yellow)
+    drawing.draw(draw_context, .LineStrip, raw_data(bar[:]), 2)
+    drawing.draw(draw_context, .Rectangle, raw_data(knob[:]), 2)
+    return ofx.OFX_STAT_OK
+}
+
+// A pen position sets amount to its place along the picture width (0 at the left edge, 1 at the right).
+@(private="file")
+overlayPen :: proc "contextless" (interact: ofx.OfxInteractHandle, in_args: ofx.OfxPropertySetHandle) -> ofx.OfxStatus {
+    time, status := ofx.OfxPropGetDouble(properties, in_args, ofx.OFX_PROP_TIME)
+    if ofx.OfxFailed(status) { return status }
+    x: f64
+    if x, status = ofx.OfxPropGetDouble(properties, in_args, ofx.OFX_INTERACT_PROP_PEN_POSITION, 0); ofx.OfxFailed(status) { return status }
+    effect, size, effect_status := overlayEffect(interact, time)
+    if ofx.OfxFailed(effect_status) { return effect_status }
+    param: ofx.OfxParamHandle
+    if param, status = amountParam(effect); ofx.OfxFailed(status) { return status }
+    if status = ofx.OfxParamSetDouble(parameters, param, clamp(x / size.x, 0, 1)); ofx.OfxFailed(status) { return status }
+    if status = readParameters(effect); ofx.OfxFailed(status) { return status }
+    return interacts.interactRedraw(interact)
 }
 
 @(private="file")
