@@ -36,6 +36,8 @@ Slot :: struct {
     pipeline_text: [384]u8,                 // what the last render sequence asked the plug-in and what it answered
     pipeline_len:  int,
     overlay: bool,                          // the plug-in announced an overlay interact and the mock made its instance
+    curve_points: [ofx.OFX_MOCK_POINTS][2]f64,   // the tone curve as the host curve editor holds it for this instance; render hands it to the parameter
+    curve_count:  int,
     time_end: f32,                          // the end of the time domain the plug-in answered (it starts at 0), TIME_END when it did not
 }
 
@@ -57,6 +59,7 @@ messages_mark: int                      // a script counts messages from here
 recreate_probe: ofx.OfxStatus           // what a render answered while there was no instance
 components_choice: int                  // 0 RGBA, 1 RGB, 2 Alpha
 rendered_components: int
+other_reference: [ROWS][COLUMNS][4]f32      // the picture of another instance, to see that it did not change
 depth_reference: [ROWS][COLUMNS][4]f32      // the float render, to compare the other depths with
 depth_choice: int                       // 0 float, 1 16 bit, 2 8 bit: the depth of the clips the host gives the plug-in
 rendered_depth: int
@@ -73,8 +76,6 @@ region_to: f32 = COLUMNS
 rendered_region: [3]f32                 // limit, from, to as rendered
 cpus: f32 = 4                          // the threads the host offers: a plug-in that splits its render uses that many
 rendered_cpus: f32
-curve_points: [ofx.OFX_MOCK_POINTS][2]f64     // the tone curve of Brightness as the host curve editor holds it; render hands it to the parameter
-curve_count: int
 curve_drag: int = -1                         // the control point the mouse holds
 curve_version: int
 rendered_curve: int
@@ -159,7 +160,7 @@ init :: proc(ctx: ^kit.Context) {
     field_choice, rendered_field = 0, 0
     sequence_requested, sequence_frames, sequence_status, sequence_reads = false, 0, 0, 0
     recreate_requested, recreations, recreate_probe = false, 0, 0
-    curve_points[0], curve_points[1], curve_count, curve_drag, curve_version, rendered_curve = {0, 0}, {1, 1}, 2, -1, 0, 0
+    curve_drag, curve_version, rendered_curve = -1, 0, 0
     ofx.OfxMockThreadsReset()
     region_from = 0
     region_to = COLUMNS
@@ -240,6 +241,7 @@ slotDescribe :: proc(slot: ^Slot) -> bool {
     slot.overlay = ofx.OfxMockOverlayCreate(&slot.mock)
     // The time domain: a plug-in that knows its length says so (first and last frame), else the host takes TIME_END. The timeline suite shows the same bounds.
     slot.time_end = TIME_END
+    slot.curve_points[0], slot.curve_points[1], slot.curve_count = {0, 0}, {1, 1}, 2
     domain_in, domain_out: ofx.OfxMockSet
     if ofx.OfxPluginAction(slot.plugin, ofx.OFX_IMAGE_EFFECT_ACTION_GET_TIME_DOMAIN, rawptr(effect), ofx.OfxMockSetHandle(&domain_in), ofx.OfxMockSetHandle(&domain_out)) == ofx.OFX_STAT_OK {
         if last, found := ofx.OfxMockGetDouble(&domain_out, ofx.OFX_IMAGE_EFFECT_PROP_FRAME_RANGE, 1); found && last > 0 { slot.time_end = f32(last) }
@@ -430,7 +432,7 @@ render :: proc(slot: ^Slot) {
     ofx.OfxPluginAction(slot.plugin, ofx.OFX_ACTION_INSTANCE_CHANGED, rawptr(effect))
     slot.mock.cancel = cancel_renders
     ofx.OfxMockThreadsStats().cpus = u32(cpus + 0.5)
-    ofx.OfxMockCurveSet(&slot.mock, "curve", 0, curve_points[:curve_count])      // a slot without the parameter says no, which is fine
+    ofx.OfxMockCurveSet(&slot.mock, "curve", 0, slot.curve_points[:slot.curve_count])      // a slot without the parameter says no, which is fine
     for y in 0 ..< ROWS { for x in 0 ..< COLUMNS { output[y][x] = UNRENDERED } }
     depthImages(slot)
     window: [4]i32 = pipeline(slot, effect)
@@ -533,26 +535,26 @@ curveEditor :: proc(ctx: ^kit.Context, slot: ^Slot) {
     changed: bool
     if .LEFT in ctx.input.mouse_pressed && key >= 0 && key <= 1 && value >= 0 && value <= 1 {
         curve_drag = -1
-        for i in 0 ..< curve_count {
-            if abs(curve_points[i][0] - key) < 0.08 && abs(curve_points[i][1] - value) < 0.08 { curve_drag = i }
+        for i in 0 ..< slot.curve_count {
+            if abs(slot.curve_points[i][0] - key) < 0.08 && abs(slot.curve_points[i][1] - value) < 0.08 { curve_drag = i }
         }
-        if curve_drag < 0 && curve_count < ofx.OFX_MOCK_POINTS {
-            at_index: int = curve_count
-            for i in 0 ..< curve_count { if curve_points[i][0] > key { at_index = i; break } }
-            for i := curve_count; i > at_index; i -= 1 { curve_points[i] = curve_points[i - 1] }
-            curve_points[at_index] = {key, value}
-            curve_count += 1
+        if curve_drag < 0 && slot.curve_count < ofx.OFX_MOCK_POINTS {
+            at_index: int = slot.curve_count
+            for i in 0 ..< slot.curve_count { if slot.curve_points[i][0] > key { at_index = i; break } }
+            for i := slot.curve_count; i > at_index; i -= 1 { slot.curve_points[i] = slot.curve_points[i - 1] }
+            slot.curve_points[at_index] = {key, value}
+            slot.curve_count += 1
             curve_drag = at_index
             changed = true
         }
     }
     if curve_drag >= 0 && .LEFT in ctx.input.mouse_down {
-        old: [2]f64 = curve_points[curve_drag]
+        old: [2]f64 = slot.curve_points[curve_drag]
         moved: [2]f64 = {clamp(key, 0, 1), clamp(value, 0, 1)}
-        if curve_drag == 0 || curve_drag == curve_count - 1 { moved[0] = old[0] } else {
-            moved[0] = clamp(moved[0], curve_points[curve_drag - 1][0] + 0.01, curve_points[curve_drag + 1][0] - 0.01)
+        if curve_drag == 0 || curve_drag == slot.curve_count - 1 { moved[0] = old[0] } else {
+            moved[0] = clamp(moved[0], slot.curve_points[curve_drag - 1][0] + 0.01, slot.curve_points[curve_drag + 1][0] - 0.01)
         }
-        if moved != old { curve_points[curve_drag] = moved; changed = true }
+        if moved != old { slot.curve_points[curve_drag] = moved; changed = true }
     } else if .LEFT not_in ctx.input.mouse_down { curve_drag = -1 }
     if changed { curve_version += 1 }
     previous: kit.Vec2 = at(rect, 0, 0)
@@ -563,7 +565,7 @@ curveEditor :: proc(ctx: ^kit.Context, slot: ^Slot) {
         if i > 0 { kit.DrawLine(ctx, previous, point, 2, kit.DARK_BLUE) }
         previous = point
     }
-    for i in 0 ..< curve_count { kit.DrawCircle(ctx, at(rect, curve_points[i][0], curve_points[i][1]), 4, kit.DARK_BLUE) }
+    for i in 0 ..< slot.curve_count { kit.DrawCircle(ctx, at(rect, slot.curve_points[i][0], slot.curve_points[i][1]), 4, kit.DARK_BLUE) }
     kit.DrawText(ctx, "tone curve (a parametric parameter): click adds a point, drag moves it", {rect.x + rect.z + 12, rect.y + 4}, 16, kit.DARK_GRAY)
 }
 
@@ -692,7 +694,7 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         sum_source, sum_output: f32
         for x in 0 ..< COLUMNS { for k in 0 ..< 3 { sum_source += source[6][x][k]; sum_output += output[6][x][k] } }
-        return curve_count == 3 && curve_points[1][1] < 0.2 && sum_output < sum_source - 5 && output[6][0][2] == source[6][0][2]
+        return slots[0].curve_count == 3 && slots[0].curve_points[1][1] < 0.2 && sum_output < sum_source - 5 && output[6][0][2] == source[6][0][2]
     }, "a point added and pulled down in the curve editor darkens the picture but the end of the curve keeps the ends of the ramp"),
     kit.Capture("effects_curve"),
     kit.Wait(1),
@@ -902,6 +904,21 @@ script: []kit.Step = {
         second, _, _, _ := ofx.OfxMockParamDouble(&slots[2].mock, "gain")
         return selected == 2 && first > 3.9 && second > 1.8 && second < 2.2 && abs(output[0][COLUMNS - 1][0] - 2) < 0.1
     }, "the second instance has its own gain (about 2) while the first still has 4, and its render uses its own"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return slots[2].curve_count == 2 && abs(output[3][8][0] - 2 * source[3][8][0]) < 0.02 }, "the second instance still has the straight curve: its picture is gain 2 and nothing else"),
     kit.Capture("effects_second_instance"),
     kit.Wait(1),
+    // The curve of each instance is its own: bending the curve of the second one does not touch the picture of the first.
+    kit.Click({buttonRect(0).x + 10, buttonRect(0).y + 10}),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { other_reference = output; return selected == 0 && slots[0].curve_count == 3 }, "the first instance keeps its bent curve"),
+    kit.Click({buttonRect(2).x + 10, buttonRect(2).y + 10}),
+    kit.Wait(3),
+    kit.Drag({CURVE_RECT.x + CURVE_RECT.z * 0.5, CURVE_RECT.y + CURVE_RECT.w * 0.5}, {CURVE_RECT.x + CURVE_RECT.z * 0.5, CURVE_RECT.y + CURVE_RECT.w * 0.9}, 8),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return selected == 2 && slots[2].curve_count == 3 && output[3][8][0] < 2 * source[3][8][0] - 0.2 }, "the curve of the second instance was bent and its picture got darker"),
+    kit.Capture("effects_second_curve"),
+    kit.Wait(1),
+    kit.Click({buttonRect(0).x + 10, buttonRect(0).y + 10}),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return selected == 0 && output == other_reference && slots[0].curve_count == 3 && slots[0].curve_points[1][1] < 0.2 }, "the first instance is as it was: the other curve did not reach it"),
 }
