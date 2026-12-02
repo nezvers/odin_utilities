@@ -11,6 +11,8 @@ import ofx ".."
 @(private="file") properties: ^ofx.OfxPropertySuiteV1
 @(private="file") effects: ^ofx.OfxImageEffectSuiteV1
 @(private="file") parameters: ^ofx.OfxParameterSuiteV1
+@(private="file") threads: ^ofx.OfxMultiThreadSuiteV1     // optional: without them the render runs on the calling thread
+@(private="file") memory: ^ofx.OfxMemorySuiteV1
 
 @(private="file")
 setHost :: proc "c" (given: ^ofx.OfxHost) {
@@ -24,10 +26,12 @@ mainEntry :: proc "c" (action: cstring, handle: rawptr, in_args: ofx.OfxProperty
         properties = ofx.OfxFetchSuite(host, ofx.OfxPropertySuiteV1, ofx.OFX_PROPERTY_SUITE, 1)
         effects = ofx.OfxFetchSuite(host, ofx.OfxImageEffectSuiteV1, ofx.OFX_IMAGE_EFFECT_SUITE, 1)
         parameters = ofx.OfxFetchSuite(host, ofx.OfxParameterSuiteV1, ofx.OFX_PARAMETER_SUITE, 1)
+        threads = ofx.OfxFetchSuite(host, ofx.OfxMultiThreadSuiteV1, ofx.OFX_MULTI_THREAD_SUITE, 1)
+        memory = ofx.OfxFetchSuite(host, ofx.OfxMemorySuiteV1, ofx.OFX_MEMORY_SUITE, 1)
         if properties == nil || effects == nil || parameters == nil { return ofx.OFX_STAT_ERR_MISSING_HOST_FEATURE }
         return ofx.OFX_STAT_OK
     case ofx.OFX_ACTION_UNLOAD:
-        properties, effects, parameters = nil, nil, nil
+        properties, effects, parameters, threads, memory = nil, nil, nil, nil, nil
         return ofx.OFX_STAT_OK
     case ofx.OFX_ACTION_DESCRIBE:
         set: ofx.OfxPropertySetHandle
@@ -140,22 +144,64 @@ render :: proc "contextless" (effect: ofx.OfxImageEffectHandle, in_args: ofx.Ofx
     defer { ofx.OfxImageRelease(effects, output); ofx.OfxImageRelease(effects, source) }
 
     if source.float != output.float { return ofx.OFX_STAT_ERR_FORMAT }
-    for y in window[1] ..< window[3] {
-        for x in window[0] ..< window[2] {
-            if source.float {
-                a: [^]f32 = cast([^]f32)ofx.OfxImagePixel(source, x, y)
-                b: [^]f32 = cast([^]f32)ofx.OfxImagePixel(output, x, y)
-                for k in 0 ..< 3 { b[k] = a[k] * f32(gain) + f32(lift) }
+    job: Job = {source = source, output = output, window = window, gain = gain, lift = lift, threads = threads}
+    if threads == nil || memory == nil {
+        job.rows_done = 0
+        renderRows(0, 1, &job)
+        return ofx.OFX_STAT_OK if job.rows_done == int(window[3] - window[1]) else ofx.OFX_STAT_FAILED
+    }
+    // The rows are shared between the threads of the host: the job lives in memory of the host and the threads count their rows under a mutex.
+    cpus: u32
+    if status = threads.multiThreadNumCPUs(&cpus); ofx.OfxFailed(status) || cpus == 0 { cpus = 1 }
+    shared: rawptr
+    if status = memory.memoryAlloc(rawptr(effect), size_of(Job), &shared); ofx.OfxFailed(status) { return status }
+    defer memory.memoryFree(shared)
+    (cast(^Job)shared)^ = job
+    if status = threads.mutexCreate(&(cast(^Job)shared).mutex, 0); ofx.OfxFailed(status) { return status }
+    defer threads.mutexDestroy((cast(^Job)shared).mutex)
+    if status = threads.multiThread(renderRows, cpus, shared); ofx.OfxFailed(status) { return status }
+    return ofx.OFX_STAT_OK if (cast(^Job)shared).rows_done == int(window[3] - window[1]) else ofx.OFX_STAT_FAILED
+}
+
+@(private="file")
+Job :: struct {
+    source, output: ofx.OfxImage,
+    window:         [4]i32,
+    gain, lift:     f64,
+    threads:        ^ofx.OfxMultiThreadSuiteV1,
+    mutex:          ofx.OfxMutexHandle,
+    rows_done:      int,
+}
+
+// One thread's share of the render window: a block of rows (the blocks follow each other, so any number of threads works).
+@(private="file")
+renderRows :: proc "c" (index: u32, count: u32, arg: rawptr) {
+    job: ^Job = cast(^Job)arg
+    rows: int = int(job.window[3] - job.window[1])
+    first: i32 = job.window[1] + i32(rows * int(index) / int(count))
+    last: i32 = job.window[1] + i32(rows * int(index + 1) / int(count))
+    for y in first ..< last {
+        for x in job.window[0] ..< job.window[2] {
+            if job.source.float {
+                a: [^]f32 = cast([^]f32)ofx.OfxImagePixel(job.source, x, y)
+                b: [^]f32 = cast([^]f32)ofx.OfxImagePixel(job.output, x, y)
+                for k in 0 ..< 3 { b[k] = a[k] * f32(job.gain) + f32(job.lift) }
                 b[3] = a[3]
             } else {
-                a: [^]u8 = ofx.OfxImagePixel(source, x, y)
-                b: [^]u8 = ofx.OfxImagePixel(output, x, y)
-                for k in 0 ..< 3 { b[k] = u8(clamp((f64(a[k]) / 255 * gain + lift) * 255 + 0.5, 0, 255)) }
+                a: [^]u8 = ofx.OfxImagePixel(job.source, x, y)
+                b: [^]u8 = ofx.OfxImagePixel(job.output, x, y)
+                for k in 0 ..< 3 { b[k] = u8(clamp((f64(a[k]) / 255 * job.gain + job.lift) * 255 + 0.5, 0, 255)) }
                 b[3] = a[3]
             }
         }
     }
-    return ofx.OFX_STAT_OK
+    if job.threads != nil {
+        job.threads.mutexLock(job.mutex)
+        job.rows_done += int(last - first)
+        job.threads.mutexUnLock(job.mutex)
+    } else {
+        job.rows_done += int(last - first)
+    }
 }
 
 @(private="file") plugin: ofx.OfxPlugin = {
