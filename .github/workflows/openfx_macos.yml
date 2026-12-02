@@ -15,6 +15,7 @@ on:
 jobs:
   test:
     runs-on: macos-14
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: laytan/setup-odin@v2
