@@ -40,6 +40,8 @@ mainEntry :: proc "c" (action: cstring, handle: rawptr, in_args: ofx.OfxProperty
         return ofx.OFX_STAT_OK
     case ofx.OFX_IMAGE_EFFECT_ACTION_DESCRIBE_IN_CONTEXT:
         return describeInContext(ofx.OfxImageEffectHandle(handle))
+    case ofx.OFX_ACTION_CREATE_INSTANCE, ofx.OFX_ACTION_INSTANCE_CHANGED:
+        return echoLabel(ofx.OfxImageEffectHandle(handle))
     case ofx.OFX_IMAGE_EFFECT_ACTION_RENDER:
         return render(ofx.OfxImageEffectHandle(handle), in_args)
     }
@@ -67,7 +69,14 @@ describeInContext :: proc "contextless" (effect: ofx.OfxImageEffectHandle) -> of
     if status := effects.getParamSet(effect, &param_set); ofx.OfxFailed(status) { return status }
     if status := defineDouble(param_set, "gain", 1, 0, 4); ofx.OfxFailed(status) { return status }
     if status := defineDouble(param_set, "lift", 0, -1, 1); ofx.OfxFailed(status) { return status }
-    return defineDouble(param_set, "smooth", 0, 0, 4)
+    if status := defineDouble(param_set, "smooth", 0, 0, 4); ofx.OfxFailed(status) { return status }
+    // Two string parameters: "label" is typed by the user, "echo" is written by the plug-in (a string goes through the same calls both ways).
+    for name, i in ([2]cstring{"label", "echo"}) {
+        definition: ofx.OfxPropertySetHandle
+        if status := parameters.paramDefine(param_set, ofx.OFX_PARAM_TYPE_STRING, name, &definition); ofx.OfxFailed(status) { return status }
+        ofx.OfxPropSetString(properties, definition, ofx.OFX_PARAM_PROP_DEFAULT, "Odin" if i == 0 else "")
+    }
+    return ofx.OFX_STAT_OK
 }
 
 @(private="file")
@@ -75,6 +84,19 @@ readDouble :: proc "contextless" (param_set: ofx.OfxParamSetHandle, name: cstrin
     param: ofx.OfxParamHandle
     if status = parameters.paramGetHandle(param_set, name, &param, nil); ofx.OfxFailed(status) { return }
     return ofx.OfxParamGetDoubleAtTime(parameters, param, time)
+}
+
+// Copy the label parameter to the echo parameter: the host owns the text, the plug-in only passes it on.
+@(private="file")
+echoLabel :: proc "contextless" (effect: ofx.OfxImageEffectHandle) -> ofx.OfxStatus {
+    param_set: ofx.OfxParamSetHandle
+    if status := effects.getParamSet(effect, &param_set); ofx.OfxFailed(status) { return status }
+    label, echo: ofx.OfxParamHandle
+    if status := parameters.paramGetHandle(param_set, "label", &label, nil); ofx.OfxFailed(status) { return status }
+    if status := parameters.paramGetHandle(param_set, "echo", &echo, nil); ofx.OfxFailed(status) { return status }
+    text, status := ofx.OfxParamGetString(parameters, label)
+    if ofx.OfxFailed(status) { return status }
+    return ofx.OfxParamSetString(parameters, echo, text)
 }
 
 // The average of a parameter over a window of the given width centred on the time.

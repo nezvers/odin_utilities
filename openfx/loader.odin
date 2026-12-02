@@ -329,6 +329,15 @@ test_a_plugin_averages_an_animation_with_the_integral_of_the_host :: proc(t: ^te
     in_args: OfxMockSet
     testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_DESCRIBE_IN_CONTEXT, rawptr(effect), OfxMockSetHandle(&in_args)), OFX_STAT_OK)
 
+    // A string parameter both ways: the plug-in reads "label" and writes it to "echo".
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_ACTION_CREATE_INSTANCE, rawptr(effect)), OFX_STAT_OK)
+    echo, echo_found := OfxMockParamText(&mock, "echo")
+    testing.expect(t, echo_found && echo == "Odin")
+    testing.expect(t, OfxMockParamSetText(&mock, "label", "Hello"))
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_ACTION_INSTANCE_CHANGED, rawptr(effect)), OFX_STAT_OK)
+    echo, echo_found = OfxMockParamText(&mock, "echo")
+    testing.expect(t, echo_found && echo == "Hello")
+
     source_pixels: [1][4]f32 = {{1, 0.5, 0, 1}}
     output_pixels: [1][4]f32
     testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, &source_pixels, 1, 1, 16, OFX_BIT_DEPTH_FLOAT))

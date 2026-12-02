@@ -454,6 +454,22 @@ OfxMockParamSetInts :: proc "contextless" (mock: ^OfxMockHost, name: cstring, va
 }
 
 // The value at an index of an int or choice parameter as the plug-in would read it (written, else the default).
+// A string parameter's value: the caller keeps the memory of the text (it is not copied).
+OfxMockParamSetText :: proc "contextless" (mock: ^OfxMockHost, name: cstring, text: cstring) -> bool {
+    param: ^OfxMockParam = OfxMockParamFind(mock, name)
+    if param == nil { return false }
+    param.text = text
+    param.assigned = true
+    return true
+}
+
+OfxMockParamText :: proc "contextless" (mock: ^OfxMockHost, name: cstring) -> (text: cstring, ok: bool) {
+    param: ^OfxMockParam = OfxMockParamFind(mock, name)
+    if param == nil { return }
+    _, _, text = mockParamValue(param, 0)
+    return text, true
+}
+
 OfxMockParamInt :: proc "contextless" (mock: ^OfxMockHost, name: cstring, index: int = 0) -> (value: c.int, ok: bool) {
     param: ^OfxMockParam = OfxMockParamFind(mock, name)
     if param == nil { return }
