@@ -1,0 +1,262 @@
+// Memory and multi thread suites for the mock host (mock_host.odin). The host here is single threaded on purpose: `multiThread` calls
+// the function once per thread index one after the other, which the standard allows (the function must work with any order and any
+// number of real threads), is deterministic for tests and needs no allocation. The memory comes from a fixed arena: no hidden allocation.
+// The suites have no host handle in their calls, so the state is per thread (`@(thread_local)`): tests of a package run side by side.
+package openfx
+
+import "core:c"
+import "core:testing"
+
+OFX_MOCK_ARENA :: 64 * 1024
+OFX_MOCK_MUTEXES :: 8
+@(private="file") ARENA_ALIGN :: 16
+
+OfxMockMutex :: struct {
+    used: bool,
+    count: c.int,
+}
+
+// What the plug-ins did with the suites, for a test or a demo to show.
+OfxMockThreadStats :: struct {
+    cpus:          c.uint,        // what multiThreadNumCPUs answers, 4 at the start
+    multi_calls:   int,           // calls of multiThread
+    last_threads:  c.uint,        // the thread count of the last call
+    mutex_locks:   int,
+    mutexes:       int,           // alive now
+    allocations:   int,           // memoryAlloc calls
+    live:          int,           // allocations not freed yet
+    peak:          int,           // most bytes of the arena in use at once
+}
+
+@(private="file") mock_multi_thread: OfxMultiThreadSuiteV1
+@(private="file") mock_memory: OfxMemorySuiteV1
+@(private="file") mock_threads_ready: bool
+@(private="file", thread_local) mock_stats: OfxMockThreadStats
+@(private="file", thread_local) mock_stats_ready: bool
+@(private="file", thread_local) mock_arena: [OFX_MOCK_ARENA]u8
+@(private="file", thread_local) mock_arena_used: int
+@(private="file", thread_local) mock_mutexes: [OFX_MOCK_MUTEXES]OfxMockMutex
+@(private="file", thread_local) mock_thread_index: c.uint
+@(private="file", thread_local) mock_in_threads: bool
+
+// The numbers of this thread's host: how many CPUs it offers. Back to the start: `OfxMockThreadsReset`.
+OfxMockThreadsStats :: proc "contextless" () -> ^OfxMockThreadStats {
+    mockThreadsInit()
+    return &mock_stats
+}
+
+OfxMockThreadsReset :: proc "contextless" () {
+    mock_stats = {cpus = 4}
+    mock_stats_ready = true
+    mock_arena_used = 0
+    mock_mutexes = {}
+    mock_thread_index = 0
+    mock_in_threads = false
+}
+
+@(private="file")
+mockThreadsInit :: proc "contextless" () {
+    if !mock_stats_ready { OfxMockThreadsReset() }
+}
+
+mockThreadsFetch :: proc "contextless" (suiteName: cstring) -> rawptr {
+    if !mock_threads_ready {
+        mock_multi_thread.multiThread = mockMultiThread
+        mock_multi_thread.multiThreadNumCPUs = mockNumCPUs
+        mock_multi_thread.multiThreadIndex = mockThreadIndex
+        mock_multi_thread.multiThreadIsSpawnedThread = mockIsSpawned
+        mock_multi_thread.mutexCreate = mockMutexCreate
+        mock_multi_thread.mutexDestroy = mockMutexDestroy
+        mock_multi_thread.mutexLock = mockMutexLock
+        mock_multi_thread.mutexUnLock = mockMutexUnlock
+        mock_multi_thread.mutexTryLock = mockMutexTryLock
+        mock_memory.memoryAlloc = mockMemoryAlloc
+        mock_memory.memoryFree = mockMemoryFree
+        mock_threads_ready = true
+    }
+    if suiteName == OFX_MULTI_THREAD_SUITE { return &mock_multi_thread }
+    if suiteName == OFX_MEMORY_SUITE { return &mock_memory }
+    return nil
+}
+
+@(private="file")
+mockMultiThread :: proc "c" (func: OfxThreadFunctionV1, nThreads: c.uint, customArg: rawptr) -> OfxStatus {
+    mockThreadsInit()
+    if mock_in_threads { return OFX_STAT_ERR_EXISTS }         // multiThread called from a function it started
+    if func == nil || nThreads == 0 { return OFX_STAT_FAILED }
+    mock_stats.multi_calls += 1
+    mock_stats.last_threads = nThreads
+    mock_in_threads = true
+    for i in 0 ..< nThreads {
+        mock_thread_index = i
+        func(i, nThreads, customArg)
+    }
+    mock_thread_index = 0
+    mock_in_threads = false
+    return OFX_STAT_OK
+}
+
+@(private="file")
+mockNumCPUs :: proc "c" (nCPUs: ^c.uint) -> OfxStatus {
+    mockThreadsInit()
+    nCPUs^ = mock_stats.cpus
+    return OFX_STAT_OK
+}
+
+@(private="file")
+mockThreadIndex :: proc "c" (threadIndex: ^c.uint) -> OfxStatus {
+    threadIndex^ = mock_thread_index
+    return OFX_STAT_OK
+}
+
+@(private="file")
+mockIsSpawned :: proc "c" () -> c.int {
+    return 1 if mock_in_threads else 0
+}
+
+@(private="file")
+mockMutexCreate :: proc "c" (mutex: ^OfxMutexHandle, lockCount: c.int) -> OfxStatus {
+    mockThreadsInit()
+    for &m in mock_mutexes {
+        if m.used { continue }
+        m = {used = true, count = lockCount}
+        mutex^ = OfxMutexHandle(&m)
+        mock_stats.mutexes += 1
+        return OFX_STAT_OK
+    }
+    return OFX_STAT_ERR_MEMORY
+}
+
+@(private="file")
+mockMutexOf :: proc "contextless" (handle: OfxMutexHandle) -> ^OfxMockMutex {
+    for &m in mock_mutexes {
+        if m.used && rawptr(&m) == rawptr(handle) { return &m }
+    }
+    return nil
+}
+
+@(private="file")
+mockMutexDestroy :: proc "c" (mutex: OfxMutexHandle) -> OfxStatus {
+    m: ^OfxMockMutex = mockMutexOf(mutex)
+    if m == nil { return OFX_STAT_ERR_BAD_HANDLE }
+    m^ = {}
+    mock_stats.mutexes -= 1
+    return OFX_STAT_OK
+}
+
+// Single threaded: nobody else holds the mutex, so a lock always succeeds and only counts (it can nest).
+@(private="file")
+mockMutexLock :: proc "c" (mutex: OfxMutexHandle) -> OfxStatus {
+    m: ^OfxMockMutex = mockMutexOf(mutex)
+    if m == nil { return OFX_STAT_ERR_BAD_HANDLE }
+    m.count += 1
+    mock_stats.mutex_locks += 1
+    return OFX_STAT_OK
+}
+
+@(private="file")
+mockMutexUnlock :: proc "c" (mutex: OfxMutexHandle) -> OfxStatus {
+    m: ^OfxMockMutex = mockMutexOf(mutex)
+    if m == nil { return OFX_STAT_ERR_BAD_HANDLE }
+    m.count -= 1
+    return OFX_STAT_OK
+}
+
+// A try lock fails while the count is above 0, like a mutex that somebody holds.
+@(private="file")
+mockMutexTryLock :: proc "c" (mutex: OfxMutexHandle) -> OfxStatus {
+    m: ^OfxMockMutex = mockMutexOf(mutex)
+    if m == nil { return OFX_STAT_ERR_BAD_HANDLE }
+    if m.count > 0 { return OFX_STAT_FAILED }
+    m.count += 1
+    mock_stats.mutex_locks += 1
+    return OFX_STAT_OK
+}
+
+// A bump allocator: it fails when the arena is full, and starts again at the beginning when everything was freed.
+@(private="file")
+mockMemoryAlloc :: proc "c" (handle: rawptr, nBytes: c.size_t, allocatedData: ^rawptr) -> OfxStatus {
+    mockThreadsInit()
+    base: uintptr = uintptr(&mock_arena[0])        // aligned by address: the array itself is not
+    start: int = int(((base + uintptr(mock_arena_used) + ARENA_ALIGN - 1) &~ (ARENA_ALIGN - 1)) - base)
+    if nBytes > OFX_MOCK_ARENA || start + int(nBytes) > OFX_MOCK_ARENA { return OFX_STAT_ERR_MEMORY }
+    mock_arena_used = start + int(nBytes)
+    allocatedData^ = &mock_arena[start]
+    mock_stats.allocations += 1
+    mock_stats.live += 1
+    mock_stats.peak = max(mock_stats.peak, mock_arena_used)
+    return OFX_STAT_OK
+}
+
+@(private="file")
+mockMemoryFree :: proc "c" (allocatedData: rawptr) -> OfxStatus {
+    if allocatedData == nil { return OFX_STAT_OK }
+    low, high: uintptr = uintptr(&mock_arena[0]), uintptr(&mock_arena[OFX_MOCK_ARENA - 1])
+    if uintptr(allocatedData) < low || uintptr(allocatedData) > high || mock_stats.live == 0 { return OFX_STAT_ERR_BAD_HANDLE }
+    mock_stats.live -= 1
+    if mock_stats.live == 0 { mock_arena_used = 0 }
+    return OFX_STAT_OK
+}
+
+// ---- tests
+
+@(private="file")
+SumJob :: struct { sums: [4]int, seen: [4]bool, mutex: OfxMutexHandle, suite: ^OfxMultiThreadSuiteV1 }
+
+@(private="file")
+sumThread :: proc "c" (index: c.uint, max: c.uint, arg: rawptr) {
+    job: ^SumJob = cast(^SumJob)arg
+    job.sums[index] = int(index) * 10
+    job.seen[index] = true
+    job.suite.mutexLock(job.mutex)
+    job.suite.mutexUnLock(job.mutex)
+}
+
+@(test)
+test_the_mock_memory_and_thread_suites_work_the_way_the_standard_says :: proc(t: ^testing.T) {
+    OfxMockThreadsReset()
+    memory: ^OfxMemorySuiteV1 = cast(^OfxMemorySuiteV1)mockThreadsFetch(OFX_MEMORY_SUITE)
+    threads: ^OfxMultiThreadSuiteV1 = cast(^OfxMultiThreadSuiteV1)mockThreadsFetch(OFX_MULTI_THREAD_SUITE)
+    testing.expect(t, memory != nil && threads != nil)
+    if memory == nil || threads == nil { return }
+    stats: ^OfxMockThreadStats = OfxMockThreadsStats()
+
+    first, second: rawptr
+    testing.expect_value(t, memory.memoryAlloc(nil, 100, &first), OFX_STAT_OK)
+    testing.expect_value(t, memory.memoryAlloc(nil, 1, &second), OFX_STAT_OK)
+    testing.expect(t, uintptr(first) % ARENA_ALIGN == 0 && uintptr(second) % ARENA_ALIGN == 0)
+    testing.expect(t, uintptr(second) >= uintptr(first) + 100)
+    testing.expect_value(t, stats.live, 2)
+    big: rawptr
+    testing.expect_value(t, memory.memoryAlloc(nil, OFX_MOCK_ARENA, &big), OFX_STAT_ERR_MEMORY)       // fail, never grow
+    testing.expect_value(t, memory.memoryFree(&stats), OFX_STAT_ERR_BAD_HANDLE)                       // not ours
+    testing.expect_value(t, memory.memoryFree(first), OFX_STAT_OK)
+    testing.expect_value(t, memory.memoryFree(second), OFX_STAT_OK)
+    testing.expect_value(t, stats.live, 0)
+    again: rawptr
+    testing.expect_value(t, memory.memoryAlloc(nil, 8, &again), OFX_STAT_OK)
+    testing.expect(t, again == first)                      // everything was freed: the arena starts over
+    testing.expect_value(t, memory.memoryFree(again), OFX_STAT_OK)
+
+    cpus: c.uint
+    testing.expect_value(t, threads.multiThreadNumCPUs(&cpus), OFX_STAT_OK)
+    testing.expect_value(t, cpus, 4)
+    job: SumJob = {suite = threads}
+    testing.expect_value(t, threads.mutexCreate(&job.mutex, 0), OFX_STAT_OK)
+    testing.expect_value(t, threads.multiThread(sumThread, 4, &job), OFX_STAT_OK)
+    testing.expect_value(t, job.sums, [4]int{0, 10, 20, 30})
+    testing.expect_value(t, job.seen, [4]bool{true, true, true, true})
+    testing.expect_value(t, stats.mutex_locks, 4)
+    testing.expect_value(t, stats.last_threads, 4)
+    testing.expect_value(t, threads.multiThread(sumThread, 0, &job), OFX_STAT_FAILED)
+    testing.expect_value(t, threads.multiThreadIsSpawnedThread(), 0)
+    index: c.uint = 9
+    testing.expect_value(t, threads.multiThreadIndex(&index), OFX_STAT_OK)
+    testing.expect_value(t, index, 0)                      // not in a spawned thread
+    testing.expect_value(t, threads.mutexTryLock(job.mutex), OFX_STAT_OK)
+    testing.expect_value(t, threads.mutexTryLock(job.mutex), OFX_STAT_FAILED)         // somebody holds it
+    testing.expect_value(t, threads.mutexUnLock(job.mutex), OFX_STAT_OK)
+    testing.expect_value(t, threads.mutexDestroy(job.mutex), OFX_STAT_OK)
+    testing.expect_value(t, threads.mutexDestroy(job.mutex), OFX_STAT_ERR_BAD_HANDLE)
+    testing.expect_value(t, stats.mutexes, 0)
+}

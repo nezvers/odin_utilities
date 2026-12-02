@@ -502,3 +502,59 @@ test_the_demo_host_builds_loads_and_renders_the_plugin :: proc(t: ^testing.T) {
     testing.expect(t, strings.contains(text, "render    OK"))
     testing.expect(t, strings.contains(text, "red   out 1.00 0.86 0.71 0.57 0.43 0.29 0.14 0.00"))
 }
+
+// Brightness splits its render over the threads the host offers, with a job in memory of the host and a mutex: the result is the
+// same for any number of threads, even more threads than rows, and everything is given back.
+@(test)
+test_a_plugin_splits_its_render_over_the_threads_of_the_host :: proc(t: ^testing.T) {
+    source: string = #directory + "example_brightness"
+    binary: string = fmt.tprintf("%sbrightness_threads_test.%s", #directory, dynlib.LIBRARY_FILE_EXTENSION)
+    state, _, error_output, err := os.process_exec({command = {"odin", "build", source, "-build-mode:dll", "-strict-style", "-vet", fmt.tprintf("-out:%s", binary)}}, context.allocator)
+    defer delete(error_output)
+    testing.expectf(t, err == nil && state.exit_code == 0, "building the plug-in failed: %s", string(error_output))
+    if err != nil || state.exit_code != 0 { return }
+    library, ok := OfxLibraryLoad(binary)
+    testing.expect(t, ok)
+    if !ok { return }
+    defer OfxLibraryUnload(&library)
+    plugin: ^OfxPlugin = OfxLibraryPlugin(&library, 0)
+    if plugin == nil { testing.fail_now(t) }
+
+    OfxMockThreadsReset()
+    stats: ^OfxMockThreadStats = OfxMockThreadsStats()
+    mock: OfxMockHost
+    OfxMockHostInit(&mock)
+    testing.expect_value(t, OfxPluginSetHost(&library, plugin, &mock.host), OFX_STAT_OK)
+    effect: OfxImageEffectHandle = OfxMockEffectHandle(&mock)
+    in_args: OfxMockSet
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_ACTION_LOAD), OFX_STAT_OK)
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_ACTION_DESCRIBE, rawptr(effect)), OFX_STAT_OK)
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_DESCRIBE_IN_CONTEXT, rawptr(effect), OfxMockSetHandle(&in_args)), OFX_STAT_OK)
+    testing.expect(t, OfxMockParamSetDoubles(&mock, "gain", 2))
+
+    ROWS :: 6
+    source_pixels: [ROWS][4]f32
+    output_pixels: [ROWS][4]f32
+    for y in 0 ..< ROWS { source_pixels[y] = {f32(y) * 0.1, 0.25, 0.5, 1} }
+    render_args: OfxMockSet
+    OfxMockSetDouble(&render_args, OFX_PROP_TIME, 0)
+    for v, i in ([4]c.int{0, 0, 1, ROWS}) { OfxMockSetInt(&render_args, OFX_IMAGE_EFFECT_PROP_RENDER_WINDOW, v, i) }
+    for cpus in ([3]c.uint{3, 1, 8}) {
+        stats.cpus = cpus
+        output_pixels = {}
+        mock.images_used = 0
+        testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, &source_pixels, 1, ROWS, 16, OFX_BIT_DEPTH_FLOAT))
+        testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, &output_pixels, 1, ROWS, 16, OFX_BIT_DEPTH_FLOAT))
+        locks: int = stats.mutex_locks
+        testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), OfxMockSetHandle(&render_args)), OFX_STAT_OK)
+        testing.expect_value(t, stats.last_threads, cpus)
+        testing.expect_value(t, stats.mutex_locks - locks, int(cpus))       // every thread reported its rows once
+        testing.expect_value(t, stats.live, 0)                              // the job was freed
+        testing.expect_value(t, stats.mutexes, 0)                           // and the mutex destroyed
+        for y in 0 ..< ROWS {
+            testing.expect_value(t, output_pixels[y][0], source_pixels[y][0] * 2)
+            testing.expect_value(t, output_pixels[y][3], 1)
+        }
+    }
+    testing.expect(t, stats.peak >= 100)                                    // the job came from the arena of the host
+}
