@@ -168,6 +168,44 @@ OfxParamSetRGBA :: proc "contextless" (suite: ^OfxParameterSuiteV1, param: OfxPa
     return suite.paramSetValue(param, value[0], value[1], value[2], value[3])
 }
 
+// An image of a clip as a plug-in reads it: the buffer, where its first pixel is, the bytes of a row and whether the pixels are floats.
+// The origin of the bounds is the first pixel of the buffer. Release it with OfxImageRelease, in the reverse order of getting.
+OfxImage :: struct {
+    props:     OfxPropertySetHandle,
+    data:      [^]u8,
+    x1, y1:    c.int,
+    row_bytes: c.int,
+    float:     bool,           // the depth is OFX_BIT_DEPTH_FLOAT, else it is bytes (other depths are not read)
+}
+
+// Get the image of a clip at a time. Fails with the status of the host, or OFX_STAT_FAILED when the host gave no buffer.
+OfxImageFetch :: proc "contextless" (effects: ^OfxImageEffectSuiteV1, properties: ^OfxPropertySuiteV1, effect: OfxImageEffectHandle, clip_name: cstring, time: OfxTime) -> (image: OfxImage, status: OfxStatus) {
+    clip: OfxImageClipHandle
+    if status = effects.clipGetHandle(effect, clip_name, &clip, nil); OfxFailed(status) { return }
+    if status = effects.clipGetImage(clip, time, nil, &image.props); OfxFailed(status) { return }
+    data: rawptr
+    data, status = OfxPropGetPointer(properties, image.props, OFX_IMAGE_PROP_DATA)
+    image.data = cast([^]u8)data
+    image.x1, _ = OfxPropGetInt(properties, image.props, OFX_IMAGE_PROP_BOUNDS, 0)
+    image.y1, _ = OfxPropGetInt(properties, image.props, OFX_IMAGE_PROP_BOUNDS, 1)
+    image.row_bytes, _ = OfxPropGetInt(properties, image.props, OFX_IMAGE_PROP_ROW_BYTES)
+    depth: cstring
+    depth, _ = OfxPropGetString(properties, image.props, OFX_IMAGE_EFFECT_PROP_PIXEL_DEPTH)
+    image.float = depth == OFX_BIT_DEPTH_FLOAT
+    if image.data == nil { status = OFX_STAT_FAILED }
+    return
+}
+
+OfxImageRelease :: proc "contextless" (effects: ^OfxImageEffectSuiteV1, image: OfxImage) -> OfxStatus {
+    return effects.clipReleaseImage(image.props)
+}
+
+// The first byte of the RGBA pixel at x, y (4 bytes or four floats); cast it to [^]f32 for float images.
+OfxImagePixel :: proc "contextless" (image: OfxImage, x, y: c.int) -> [^]u8 {
+    pixel_size: int = 16 if image.float else 4
+    return image.data[int(y - image.y1) * int(image.row_bytes) + int(x - image.x1) * pixel_size:]
+}
+
 // ---- tests: a host written in Odin (property sets in a fixed table) and a plug-in that describes itself to it.
 
 @(private="file") TEST_PROP_MAX :: 8
