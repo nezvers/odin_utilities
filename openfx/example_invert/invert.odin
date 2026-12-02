@@ -16,6 +16,7 @@ import ofx ".."
 @(private="file") progress: ^ofx.OfxProgressSuiteV1
 @(private="file") timeline: ^ofx.OfxTimeLineSuiteV1      // optional: the strip at the top of the overlay needs it
 @(private="file") dragging_time: bool                         // the pen went down in the timeline strip
+@(private="file") destroyed: bool                              // between destroy instance and the next create: nothing to render with
 @(private="file") sequence_renders: int                       // renders since the begin of a sequence, told to the user when it ends
 @(private="file") dragging: bool                              // the pen went down on the overlay and has not come up
 
@@ -61,7 +62,14 @@ mainEntry :: proc "c" (action: cstring, handle: rawptr, in_args: ofx.OfxProperty
         return ofx.OFX_STAT_OK
     case ofx.OFX_ACTION_DESCRIBE:
         return describe(ofx.OfxImageEffectHandle(handle))
-    case ofx.OFX_ACTION_CREATE_INSTANCE, ofx.OFX_ACTION_INSTANCE_CHANGED:
+    case ofx.OFX_ACTION_CREATE_INSTANCE:
+        // A new instance reads its parameters again from the host: they may have changed while there was none.
+        destroyed = false
+        return readParameters(ofx.OfxImageEffectHandle(handle))
+    case ofx.OFX_ACTION_DESTROY_INSTANCE:
+        instance, destroyed, dragging, dragging_time, sequence_renders = {}, true, false, false, 0
+        return ofx.OFX_STAT_OK
+    case ofx.OFX_ACTION_INSTANCE_CHANGED:
         return readParameters(ofx.OfxImageEffectHandle(handle))
     case ofx.OFX_IMAGE_EFFECT_ACTION_BEGIN_SEQUENCE_RENDER:
         sequence_renders = 0
@@ -315,6 +323,7 @@ readParameters :: proc "contextless" (effect: ofx.OfxImageEffectHandle) -> ofx.O
 
 @(private="file")
 render :: proc "contextless" (effect: ofx.OfxImageEffectHandle, in_args: ofx.OfxPropertySetHandle) -> ofx.OfxStatus {
+    if destroyed { return ofx.OFX_STAT_ERR_BAD_HANDLE }
     time, status := ofx.OfxPropGetDouble(properties, in_args, ofx.OFX_PROP_TIME)
     if ofx.OfxFailed(status) { return status }
     window: [4]i32
