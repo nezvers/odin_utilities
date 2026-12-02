@@ -48,7 +48,6 @@ source: [ROWS][COLUMNS][4]f32
 output: [ROWS][COLUMNS][4]f32
 scratch_source, scratch_output: [ROWS * COLUMNS * 4]f32   // the pictures in the depth and components the host hands the plug-in, as floats for the alignment
 field_choice: int                      // 0 both (a frame without fields), 1 lower, 2 upper: the field the host asks the plug-in to render
-rendered_field: int
 sequence_requested: bool                // the button asks for the whole time domain as a sequence render
 sequence_frames: int                    // what the last one rendered, how it ended and how often the plug-in read the curve of the host
 sequence_status: ofx.OfxStatus
@@ -58,29 +57,18 @@ recreations: int
 messages_mark: int                      // a script counts messages from here
 recreate_probe: ofx.OfxStatus           // what a render answered while there was no instance
 components_choice: int                  // 0 RGBA, 1 RGB, 2 Alpha
-rendered_components: int
 other_reference: [ROWS][COLUMNS][4]f32      // the picture of another instance, to see that it did not change
 depth_reference: [ROWS][COLUMNS][4]f32      // the float render, to compare the other depths with
 depth_choice: int                       // 0 float, 1 16 bit, 2 8 bit: the depth of the clips the host gives the plug-in
-rendered_depth: int
-rendered_slot: int = -1
-rendered_values: [ofx.OFX_MOCK_PARAMS][4]f32
-rendered_choices: [ofx.OFX_MOCK_PARAMS]i32
 animate: bool                           // keys on the double parameters (not "smooth"): minimum at time 0, maximum at 5, minimum at 10
 clip_time: f32
-rendered_animate: bool
-rendered_time: f32
 limit: bool                             // render only the columns from region_from to region_to: the host sends them as the region to render
 region_from: f32
 region_to: f32 = COLUMNS
-rendered_region: [3]f32                 // limit, from, to as rendered
 cpus: f32 = 4                          // the threads the host offers: a plug-in that splits its render uses that many
-rendered_cpus: f32
 curve_drag: int = -1                         // the control point the mouse holds
 curve_version: int
-rendered_curve: int
 cancel_renders: bool                    // the user cancels: the host answers "no" to the progress updates of a plug-in
-rendered_cancel: bool
 pen_down: bool                          // the pen of the overlay went down in the output picture and the button is still held
 
 DEPTH_NAMES  := [3]string{"clips: float", "clips: 16 bit", "clips: 8 bit"}
@@ -146,25 +134,20 @@ init :: proc(ctx: ^kit.Context) {
     slots = {}
     slot_count = 0
     selected = 0
-    rendered_slot = -1
+    rendered_key = {slot = -1}
     animate = false
     clip_time = 0
-    rendered_animate = false
-    rendered_time = 0
     limit = false
     cancel_renders = false
-    rendered_cancel = false
     cpus = 4
-    rendered_cpus = 0
-    depth_choice, rendered_depth, components_choice, rendered_components = 0, 0, 0, 0
-    field_choice, rendered_field = 0, 0
+    depth_choice, components_choice = 0, 0
+    field_choice = 0
     sequence_requested, sequence_frames, sequence_status, sequence_reads = false, 0, 0, 0
     recreate_requested, recreations, recreate_probe = false, 0, 0
-    curve_drag, curve_version, rendered_curve = -1, 0, 0
+    curve_drag, curve_version = -1, 0
     ofx.OfxMockThreadsReset()
     region_from = 0
     region_to = COLUMNS
-    rendered_region = {}
     output = {}
     status = ""
     ctx.background = kit.WHITE
@@ -396,6 +379,25 @@ depthResult :: proc() {
     } }
 }
 
+// Everything a render depends on, as the host user sets it: when it differs from the key of the last render, the picture is stale.
+RenderKey :: struct {
+    slot:       int,
+    values:     [ofx.OFX_MOCK_PARAMS][4]f32,
+    choices:    [ofx.OFX_MOCK_PARAMS]i32,
+    animate:    bool,
+    time:       f32,
+    region:     [3]f32,           // limit, from, to
+    cancel:     bool,
+    cpus:       f32,
+    curve:      int,
+    depth, components, field: int,
+}
+rendered_key: RenderKey = {slot = -1}
+
+renderKey :: proc(slot: ^Slot) -> RenderKey {
+    return {selected, slot.values, slot.choices, animate, clip_time, {limit ? 1 : 0, region_from, region_to}, cancel_renders, cpus, curve_version, depth_choice, components_choice, field_choice}
+}
+
 render :: proc(slot: ^Slot) {
     if sequence_requested { clip_time = slot.time_end }          // the sequence ends at the last frame: the slider says so
     effect: ofx.OfxImageEffectHandle = ofx.OfxMockEffectHandle(&slot.mock)
@@ -451,16 +453,7 @@ render :: proc(slot: ^Slot) {
         ofx.OfxPluginAction(slot.plugin, ofx.OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), ofx.OfxMockSetHandle(&args))
     }
     depthResult()
-    rendered_slot = selected
-    rendered_depth, rendered_components, rendered_field = depth_choice, components_choice, field_choice
-    rendered_values = slot.values
-    rendered_choices = slot.choices
-    rendered_animate = animate
-    rendered_time = clip_time
-    rendered_region = {limit ? 1 : 0, region_from, region_to}
-    rendered_cancel = cancel_renders
-    rendered_cpus = cpus
-    rendered_curve = curve_version
+    rendered_key = renderKey(slot)
 }
 
 color :: proc(pixel: [4]f32) -> kit.Color {
@@ -609,12 +602,12 @@ draw :: proc(ctx: ^kit.Context) {
     kit.Toggle(ctx, ANIMATE_RECT, "animate the doubles", &animate)
     kit.Slider(ctx, TIME_RECT, "time", &clip_time, 0, slot.time_end)
     if kit.Button(ctx, DEPTH_RECT, DEPTH_NAMES[depth_choice]) { depth_choice = (depth_choice + 1) % 3 }
-    if kit.Button(ctx, RECREATE_RECT, "recreate the instance") { recreate_requested = true; rendered_time = -1 }
+    if kit.Button(ctx, RECREATE_RECT, "recreate the instance") { recreate_requested = true; rendered_key.slot = -1 }
     if recreations > 0 {
         kit.DrawText(ctx, fmt.tprintf("recreated %d times", recreations), {RECREATE_RECT.x, RECREATE_RECT.y + 40}, 16, kit.DARK_GRAY)
         kit.DrawText(ctx, fmt.tprintf("render in between: %s", "refused" if ofx.OfxFailed(recreate_probe) else "ran"), {RECREATE_RECT.x, RECREATE_RECT.y + 60}, 16, kit.DARK_GRAY)
     }
-    if kit.Button(ctx, SEQUENCE_RECT, "render the whole sequence") { sequence_requested = true; rendered_time = -1 }
+    if kit.Button(ctx, SEQUENCE_RECT, "render the whole sequence") { sequence_requested = true; rendered_key.slot = -1 }
     if sequence_frames > 0 || ofx.OfxFailed(sequence_status) {
         kit.DrawText(ctx, fmt.tprintf("%d frames, %s", sequence_frames, "ended ok" if !ofx.OfxFailed(sequence_status) else "failed"), {SEQUENCE_RECT.x, SEQUENCE_RECT.y + 40}, 16, kit.DARK_GRAY)
         kit.DrawText(ctx, fmt.tprintf("curve read %d times", sequence_reads), {SEQUENCE_RECT.x, SEQUENCE_RECT.y + 60}, 16, kit.DARK_GRAY)
@@ -643,9 +636,7 @@ draw :: proc(ctx: ^kit.Context) {
     stats: ^ofx.OfxMockThreadStats = ofx.OfxMockThreadsStats()
     kit.DrawText(ctx, fmt.tprintf("threads: %d offered, %d used, %d locks; memory: %d allocs, peak %d B, %d alive", stats.cpus, stats.last_threads, stats.mutex_locks, stats.allocations, stats.peak, stats.live), {600, 636}, 16, kit.DARK_GRAY)
     if _, has_curve := ofx.OfxMockCurveValue(&slot.mock, "curve", 0, 0); has_curve { curveEditor(ctx, slot) }
-    if rendered_cancel != cancel_renders || rendered_depth != depth_choice || rendered_components != components_choice || rendered_field != field_choice || rendered_cpus != cpus || rendered_curve != curve_version { render(slot) }
-    if rendered_region != {limit ? 1 : 0, region_from, region_to} { render(slot) }
-    if rendered_slot != selected || rendered_values != slot.values || rendered_choices != slot.choices || rendered_animate != animate || rendered_time != clip_time { render(slot) }
+    if renderKey(slot) != rendered_key { render(slot) }
 
     top: f32 = 112 + f32(max(shown, 1)) * 38 + 10
     kit.DrawText(ctx, "source", {40, top}, 20, kit.DARK_GRAY)
