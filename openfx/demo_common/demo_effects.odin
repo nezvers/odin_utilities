@@ -43,8 +43,9 @@ slot_count: int
 selected: int
 source: [ROWS][COLUMNS][4]f32
 output: [ROWS][COLUMNS][4]f32
-source_shorts, output_shorts: [ROWS][COLUMNS][4]u16      // the same pictures at 16 bits, what a host with that depth hands the plug-in
-source_bytes, output_bytes: [ROWS][COLUMNS][4]u8
+scratch_source, scratch_output: [ROWS * COLUMNS * 4]f32   // the pictures in the depth and components the host hands the plug-in, as floats for the alignment
+components_choice: int                  // 0 RGBA, 1 RGB, 2 Alpha
+rendered_components: int
 depth_reference: [ROWS][COLUMNS][4]f32      // the float render, to compare the other depths with
 depth_choice: int                       // 0 float, 1 16 bit, 2 8 bit: the depth of the clips the host gives the plug-in
 rendered_depth: int
@@ -71,6 +72,8 @@ rendered_cancel: bool
 pen_down: bool                          // the pen of the overlay went down in the output picture and the button is still held
 
 DEPTH_NAMES  := [3]string{"clips: float", "clips: 16 bit", "clips: 8 bit"}
+COMPONENTS_RECT :: kit.Rect{910, 188, 200, 32}
+COMPONENT_NAMES := [3]string{"pixels: RGBA", "pixels: RGB", "pixels: alpha"}
 DEPTH_RECT   :: kit.Rect{910, 150, 200, 32}
 CURVE_RECT   :: kit.Rect{600, 452, 130, 130}
 CPUS_RECT    :: kit.Rect{810, 592, 300, 32}
@@ -137,7 +140,7 @@ init :: proc(ctx: ^kit.Context) {
     rendered_cancel = false
     cpus = 4
     rendered_cpus = 0
-    depth_choice, rendered_depth = 0, 0
+    depth_choice, rendered_depth, components_choice, rendered_components = 0, 0, 0, 0
     curve_points[0], curve_points[1], curve_count, curve_drag, curve_version, rendered_curve = {0, 0}, {1, 1}, 2, -1, 0, 0
     ofx.OfxMockThreadsReset()
     region_from = 0
@@ -280,41 +283,73 @@ pipeline :: proc(slot: ^Slot, effect: ofx.OfxImageEffectHandle) -> (window: [4]i
     return
 }
 
-// The clips of the host at the chosen depth: integer pictures are the quantised float ones; what the host shows of the output is its
-// own float picture again, so an unrendered pixel (quantised the same way) stays recognisable.
-depthImages :: proc(slot: ^Slot) {
-    slot.mock.images_used = 0
-    switch depth_choice {
-    case 1:
-        for y in 0 ..< ROWS { for x in 0 ..< COLUMNS { for k in 0 ..< 4 {
-            source_shorts[y][x][k] = u16(source[y][x][k] * 65535 + 0.5)
-            output_shorts[y][x][k] = u16(output[y][x][k] * 65535 + 0.5)
-        } } }
-        _ = ofx.OfxMockSetClipImage(&slot.mock, ofx.OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, &source_shorts, COLUMNS, ROWS, COLUMNS * 8, ofx.OFX_BIT_DEPTH_SHORT)
-        _ = ofx.OfxMockSetClipImage(&slot.mock, ofx.OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, &output_shorts, COLUMNS, ROWS, COLUMNS * 8, ofx.OFX_BIT_DEPTH_SHORT)
-    case 2:
-        for y in 0 ..< ROWS { for x in 0 ..< COLUMNS { for k in 0 ..< 4 {
-            source_bytes[y][x][k] = u8(source[y][x][k] * 255 + 0.5)
-            output_bytes[y][x][k] = u8(output[y][x][k] * 255 + 0.5)
-        } } }
-        _ = ofx.OfxMockSetClipImage(&slot.mock, ofx.OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, &source_bytes, COLUMNS, ROWS, COLUMNS * 4, ofx.OFX_BIT_DEPTH_BYTE)
-        _ = ofx.OfxMockSetClipImage(&slot.mock, ofx.OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, &output_bytes, COLUMNS, ROWS, COLUMNS * 4, ofx.OFX_BIT_DEPTH_BYTE)
-    case:
-        _ = ofx.OfxMockSetClipImage(&slot.mock, ofx.OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, &source, COLUMNS, ROWS, COLUMNS * size_of([4]f32), ofx.OFX_BIT_DEPTH_FLOAT)
-        _ = ofx.OfxMockSetClipImage(&slot.mock, ofx.OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, &output, COLUMNS, ROWS, COLUMNS * size_of([4]f32), ofx.OFX_BIT_DEPTH_FLOAT)
+// The clips of the host at the chosen depth and components: integer or short pictures are the quantised float ones, RGB drops the
+// alpha, Alpha keeps only it. What the host shows of the output is its own float RGBA picture again (an alpha only output is shown as
+// grey), so an unrendered pixel (converted the same way) stays recognisable.
+CHANNELS := [3]int{4, 3, 1}
+SIZES    := [3]int{4, 2, 1}          // bytes of a channel per depth: float, 16 bit, 8 bit
+
+scratchAt :: proc(buffer: ^[ROWS * COLUMNS * 4]f32, offset: int) -> [^]u8 { return (cast([^]u8)buffer)[offset:] }
+
+packPixel :: proc(dst: [^]u8, pixel: [4]f32) {
+    channels: int = CHANNELS[components_choice]
+    for k in 0 ..< channels {
+        v: f32 = pixel[k] if components_choice != 2 else pixel[0]       // an alpha only picture is made of the red ramp, so there is something to see
+        switch depth_choice {
+        case 0: (cast([^]f32)dst)[k] = v
+        case 1: (cast([^]u16)dst)[k] = u16(v * 65535 + 0.5)
+        case 2: dst[k] = u8(v * 255 + 0.5)
+        }
     }
 }
 
-depthResult :: proc() {
-    if depth_choice == 0 { return }
-    background: [4]f32 = UNRENDERED
-    for y in 0 ..< ROWS { for x in 0 ..< COLUMNS {
-        unrendered: bool = true
-        for k in 0 ..< 4 {
-            wanted: f32 = background[k]
-            if depth_choice == 1 { unrendered &&= output_shorts[y][x][k] == u16(wanted * 65535 + 0.5); output[y][x][k] = f32(output_shorts[y][x][k]) / 65535 }
-            else { unrendered &&= output_bytes[y][x][k] == u8(wanted * 255 + 0.5); output[y][x][k] = f32(output_bytes[y][x][k]) / 255 }
+unpackPixel :: proc(src: [^]u8) -> (pixel: [4]f32) {
+    pixel = {0, 0, 0, 1}
+    channels: int = CHANNELS[components_choice]
+    for k in 0 ..< channels {
+        v: f32
+        switch depth_choice {
+        case 0: v = (cast([^]f32)src)[k]
+        case 1: v = f32((cast([^]u16)src)[k]) / 65535
+        case 2: v = f32(src[k]) / 255
         }
+        if components_choice == 2 { pixel = {v, v, v, v} } else { pixel[k] = v }
+    }
+    return
+}
+
+pixelBytes :: proc() -> int { return CHANNELS[components_choice] * SIZES[depth_choice] }
+
+depthImages :: proc(slot: ^Slot) {
+    slot.mock.images_used = 0
+    depths: [3]cstring = {ofx.OFX_BIT_DEPTH_FLOAT, ofx.OFX_BIT_DEPTH_SHORT, ofx.OFX_BIT_DEPTH_BYTE}
+    components: [3]cstring = {ofx.OFX_IMAGE_COMPONENT_RGBA, ofx.OFX_IMAGE_COMPONENT_RGB, ofx.OFX_IMAGE_COMPONENT_ALPHA}
+    depth_name, components_name: cstring = depths[depth_choice], components[components_choice]
+    if depth_choice == 0 && components_choice == 0 {
+        _ = ofx.OfxMockSetClipImage(&slot.mock, ofx.OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, &source, COLUMNS, ROWS, COLUMNS * size_of([4]f32), depth_name, components_name)
+        _ = ofx.OfxMockSetClipImage(&slot.mock, ofx.OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, &output, COLUMNS, ROWS, COLUMNS * size_of([4]f32), depth_name, components_name)
+        return
+    }
+    size: int = pixelBytes()
+    for y in 0 ..< ROWS { for x in 0 ..< COLUMNS {
+        packPixel(scratchAt(&scratch_source, (y * COLUMNS + x) * size), source[y][x])
+        packPixel(scratchAt(&scratch_output, (y * COLUMNS + x) * size), output[y][x])
+    } }
+    _ = ofx.OfxMockSetClipImage(&slot.mock, ofx.OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, scratchAt(&scratch_source, 0), COLUMNS, ROWS, COLUMNS * size, depth_name, components_name)
+    _ = ofx.OfxMockSetClipImage(&slot.mock, ofx.OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, scratchAt(&scratch_output, 0), COLUMNS, ROWS, COLUMNS * size, depth_name, components_name)
+}
+
+depthResult :: proc() {
+    if depth_choice == 0 && components_choice == 0 { return }
+    background: [4]f32 = UNRENDERED
+    wanted: [16]u8
+    packPixel(raw_data(wanted[:]), background)
+    size: int = pixelBytes()
+    for y in 0 ..< ROWS { for x in 0 ..< COLUMNS {
+        at: int = (y * COLUMNS + x) * size
+        output[y][x] = unpackPixel(scratchAt(&scratch_output, at))
+        unrendered: bool = true
+        for k in 0 ..< size { unrendered &&= scratchAt(&scratch_output, at)[k] == wanted[k] }
         if unrendered { output[y][x] = UNRENDERED }
     } }
 }
@@ -353,7 +388,7 @@ render :: proc(slot: ^Slot) {
     ofx.OfxPluginAction(slot.plugin, ofx.OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), ofx.OfxMockSetHandle(&args))
     depthResult()
     rendered_slot = selected
-    rendered_depth = depth_choice
+    rendered_depth, rendered_components = depth_choice, components_choice
     rendered_values = slot.values
     rendered_choices = slot.choices
     rendered_animate = animate
@@ -510,6 +545,7 @@ draw :: proc(ctx: ^kit.Context) {
     kit.Toggle(ctx, ANIMATE_RECT, "animate the doubles", &animate)
     kit.Slider(ctx, TIME_RECT, "time", &clip_time, 0, slot.time_end)
     if kit.Button(ctx, DEPTH_RECT, DEPTH_NAMES[depth_choice]) { depth_choice = (depth_choice + 1) % 3 }
+    if kit.Button(ctx, COMPONENTS_RECT, COMPONENT_NAMES[components_choice]) { components_choice = (components_choice + 1) % 3 }
     if first, _, second := strings.partition(string(slot.pipeline_text[:slot.pipeline_len]), "|"); second != "" {
         kit.DrawText(ctx, first, {40, 656}, 16, kit.DARK_GRAY)
         kit.DrawText(ctx, second, {40, 680}, 16, kit.DARK_GRAY)
@@ -532,7 +568,7 @@ draw :: proc(ctx: ^kit.Context) {
     stats: ^ofx.OfxMockThreadStats = ofx.OfxMockThreadsStats()
     kit.DrawText(ctx, fmt.tprintf("threads: %d offered, %d used, %d locks; memory: %d allocs, peak %d B, %d alive", stats.cpus, stats.last_threads, stats.mutex_locks, stats.allocations, stats.peak, stats.live), {600, 636}, 16, kit.DARK_GRAY)
     if _, has_curve := ofx.OfxMockCurveValue(&slot.mock, "curve", 0, 0); has_curve { curveEditor(ctx, slot) }
-    if rendered_cancel != cancel_renders || rendered_depth != depth_choice || rendered_cpus != cpus || rendered_curve != curve_version { render(slot) }
+    if rendered_cancel != cancel_renders || rendered_depth != depth_choice || rendered_components != components_choice || rendered_cpus != cpus || rendered_curve != curve_version { render(slot) }
     if rendered_region != {limit ? 1 : 0, region_from, region_to} { render(slot) }
     if rendered_slot != selected || rendered_values != slot.values || rendered_choices != slot.choices || rendered_animate != animate || rendered_time != clip_time { render(slot) }
 
@@ -608,6 +644,28 @@ script: []kit.Step = {
     kit.Click({DEPTH_RECT.x + 10, DEPTH_RECT.y + 10}),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return depth_choice == 0 && output == depth_reference }, "back at float the picture is the reference again"),
+    // The components: RGB clips have no alpha to read or write (the plug-in gets an opaque one), alpha only clips have no colours.
+    kit.Click({COMPONENTS_RECT.x + 10, COMPONENTS_RECT.y + 10}),
+    kit.Click({DEPTH_RECT.x + 10, DEPTH_RECT.y + 10}),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        worst: f32
+        for y in 0 ..< ROWS { for x in 0 ..< COLUMNS { for k in 0 ..< 4 { worst = max(worst, abs(output[y][x][k] - depth_reference[y][x][k])) } } }
+        return components_choice == 1 && depth_choice == 1 && worst < 0.001
+    }, "16 bit RGB clips (six bytes a pixel) give the same picture"),
+    kit.Click({DEPTH_RECT.x + 10, DEPTH_RECT.y + 10}),
+    kit.Click({DEPTH_RECT.x + 10, DEPTH_RECT.y + 10}),
+    kit.Click({COMPONENTS_RECT.x + 10, COMPONENTS_RECT.y + 10}),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        // Alpha only: the colour channels do not exist, the plug-in keeps the alpha, which is all that is left to show (a grey picture made of the red ramp)
+        return components_choice == 2 && depth_choice == 0 && output[3][7][0] == source[3][7][0] && output[0][0][0] == output[0][0][3] && output[3][7] != UNRENDERED
+    }, "alpha only clips: the plug-in copies the one channel it has"),
+    kit.Capture("effects_alpha"),
+    kit.Wait(1),
+    kit.Click({COMPONENTS_RECT.x + 10, COMPONENTS_RECT.y + 10}),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return components_choice == 0 && depth_choice == 0 && output == depth_reference }, "back at RGBA float the picture is the reference again"),
     kit.Click({sliderRect(0).x + sliderRect(0).z - 1, sliderRect(0).y + sliderRect(0).w * 0.5}),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return slots[0].values[0][0] > 3.9 && abs(output[0][COLUMNS - 1][0] - 4 * source[0][COLUMNS - 1][0]) < 0.1 }, "the gain slider at its right end multiplies by 4"),
