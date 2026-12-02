@@ -56,10 +56,16 @@ region_to: f32 = COLUMNS
 rendered_region: [3]f32                 // limit, from, to as rendered
 cpus: f32 = 4                          // the threads the host offers: a plug-in that splits its render uses that many
 rendered_cpus: f32
+curve_points: [ofx.OFX_MOCK_POINTS][2]f64     // the tone curve of Brightness as the host curve editor holds it; render hands it to the parameter
+curve_count: int
+curve_drag: int = -1                         // the control point the mouse holds
+curve_version: int
+rendered_curve: int
 cancel_renders: bool                    // the user cancels: the host answers "no" to the progress updates of a plug-in
 rendered_cancel: bool
 pen_down: bool                          // the pen of the overlay went down in the output picture and the button is still held
 
+CURVE_RECT   :: kit.Rect{600, 452, 130, 130}
 CPUS_RECT    :: kit.Rect{810, 592, 300, 32}
 CANCEL_RECT  :: kit.Rect{600, 592, 200, 32}
 LIMIT_RECT   :: kit.Rect{600, 188, 200, 32}
@@ -124,6 +130,7 @@ init :: proc(ctx: ^kit.Context) {
     rendered_cancel = false
     cpus = 4
     rendered_cpus = 0
+    curve_points[0], curve_points[1], curve_count, curve_drag, curve_version, rendered_curve = {0, 0}, {1, 1}, 2, -1, 0, 0
     ofx.OfxMockThreadsReset()
     region_from = 0
     region_to = COLUMNS
@@ -289,6 +296,7 @@ render :: proc(slot: ^Slot) {
     ofx.OfxPluginAction(slot.plugin, ofx.OFX_ACTION_INSTANCE_CHANGED, rawptr(effect))
     slot.mock.cancel = cancel_renders
     ofx.OfxMockThreadsStats().cpus = u32(cpus + 0.5)
+    ofx.OfxMockCurveSet(&slot.mock, "curve", 0, curve_points[:curve_count])      // a slot without the parameter says no, which is fine
     for y in 0 ..< ROWS { for x in 0 ..< COLUMNS { output[y][x] = UNRENDERED } }
     window: [4]i32 = pipeline(slot, effect)
     args: ofx.OfxMockSet
@@ -303,6 +311,7 @@ render :: proc(slot: ^Slot) {
     rendered_region = {limit ? 1 : 0, region_from, region_to}
     rendered_cancel = cancel_renders
     rendered_cpus = cpus
+    rendered_curve = curve_version
 }
 
 color :: proc(pixel: [4]f32) -> kit.Color {
@@ -361,6 +370,54 @@ overlay :: proc(ctx: ^kit.Context, slot: ^Slot, origin: kit.Vec2) {
             kit.DrawRect(ctx, {min(a.x, b.x), min(a.y, b.y), abs(b.x - a.x), abs(b.y - a.y)}, colour)
         }
     }
+}
+
+// The host curve editor for a parametric parameter: a press on a point holds it, a press elsewhere adds a point, the end points only
+// move up and down, the others stay between their neighbours. The curve shown is what the plug-in gets back from the host.
+curveEditor :: proc(ctx: ^kit.Context, slot: ^Slot) {
+    rect: kit.Rect = CURVE_RECT
+    kit.DrawRect(ctx, rect, {250, 250, 250, 255})
+    kit.DrawRectOutline(ctx, rect, 1, kit.DARK_GRAY)
+    at :: proc(rect: kit.Rect, key, value: f64) -> kit.Vec2 { return {rect.x + f32(key) * rect.z, rect.y + (1 - f32(value)) * rect.w} }
+    kit.DrawLine(ctx, at(rect, 0, 0), at(rect, 1, 1), 1, {200, 200, 200, 255})
+    mouse: kit.Vec2 = ctx.input.mouse_position
+    key: f64 = f64((mouse.x - rect.x) / rect.z)
+    value: f64 = 1 - f64((mouse.y - rect.y) / rect.w)
+    changed: bool
+    if .LEFT in ctx.input.mouse_pressed && key >= 0 && key <= 1 && value >= 0 && value <= 1 {
+        curve_drag = -1
+        for i in 0 ..< curve_count {
+            if abs(curve_points[i][0] - key) < 0.08 && abs(curve_points[i][1] - value) < 0.08 { curve_drag = i }
+        }
+        if curve_drag < 0 && curve_count < ofx.OFX_MOCK_POINTS {
+            at_index: int = curve_count
+            for i in 0 ..< curve_count { if curve_points[i][0] > key { at_index = i; break } }
+            for i := curve_count; i > at_index; i -= 1 { curve_points[i] = curve_points[i - 1] }
+            curve_points[at_index] = {key, value}
+            curve_count += 1
+            curve_drag = at_index
+            changed = true
+        }
+    }
+    if curve_drag >= 0 && .LEFT in ctx.input.mouse_down {
+        old: [2]f64 = curve_points[curve_drag]
+        moved: [2]f64 = {clamp(key, 0, 1), clamp(value, 0, 1)}
+        if curve_drag == 0 || curve_drag == curve_count - 1 { moved[0] = old[0] } else {
+            moved[0] = clamp(moved[0], curve_points[curve_drag - 1][0] + 0.01, curve_points[curve_drag + 1][0] - 0.01)
+        }
+        if moved != old { curve_points[curve_drag] = moved; changed = true }
+    } else if .LEFT not_in ctx.input.mouse_down { curve_drag = -1 }
+    if changed { curve_version += 1 }
+    previous: kit.Vec2 = at(rect, 0, 0)
+    for i in 0 ..< 33 {
+        sample: f64 = f64(i) / 32
+        v, _ := ofx.OfxMockCurveValue(&slot.mock, "curve", 0, sample)
+        point: kit.Vec2 = at(rect, sample, v)
+        if i > 0 { kit.DrawLine(ctx, previous, point, 2, kit.DARK_BLUE) }
+        previous = point
+    }
+    for i in 0 ..< curve_count { kit.DrawCircle(ctx, at(rect, curve_points[i][0], curve_points[i][1]), 4, kit.DARK_BLUE) }
+    kit.DrawText(ctx, "tone curve (a parametric parameter): click adds a point, drag moves it", {rect.x + rect.z + 12, rect.y + 4}, 16, kit.DARK_GRAY)
 }
 
 draw :: proc(ctx: ^kit.Context) {
@@ -423,7 +480,8 @@ draw :: proc(ctx: ^kit.Context) {
     kit.Slider(ctx, CPUS_RECT, "cpus", &cpus, 1, 8)
     stats: ^ofx.OfxMockThreadStats = ofx.OfxMockThreadsStats()
     kit.DrawText(ctx, fmt.tprintf("threads: %d offered, %d used, %d locks; memory: %d allocs, peak %d B, %d alive", stats.cpus, stats.last_threads, stats.mutex_locks, stats.allocations, stats.peak, stats.live), {600, 636}, 16, kit.DARK_GRAY)
-    if rendered_cancel != cancel_renders || rendered_cpus != cpus { render(slot) }
+    if _, has_curve := ofx.OfxMockCurveValue(&slot.mock, "curve", 0, 0); has_curve { curveEditor(ctx, slot) }
+    if rendered_cancel != cancel_renders || rendered_cpus != cpus || rendered_curve != curve_version { render(slot) }
     if rendered_region != {limit ? 1 : 0, region_from, region_to} { render(slot) }
     if rendered_slot != selected || rendered_values != slot.values || rendered_choices != slot.choices || rendered_animate != animate || rendered_time != clip_time { render(slot) }
 
@@ -467,6 +525,16 @@ script: []kit.Step = {
         return stats.cpus != 4 && stats.last_threads == stats.cpus && output[3][7] == source[3][7] && stats.live == 0
     }, "with another number of cpus the render uses that many threads and the picture is the same"),
     kit.Capture("effects_brightness"),
+    kit.Wait(1),
+    // The host curve editor: a point added in the middle and pulled down darkens the middle of the ramp through the parametric suite.
+    kit.Drag({CURVE_RECT.x + CURVE_RECT.z * 0.5, CURVE_RECT.y + CURVE_RECT.w * 0.5}, {CURVE_RECT.x + CURVE_RECT.z * 0.5, CURVE_RECT.y + CURVE_RECT.w * 0.9}, 8),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        sum_source, sum_output: f32
+        for x in 0 ..< COLUMNS { for k in 0 ..< 3 { sum_source += source[6][x][k]; sum_output += output[6][x][k] } }
+        return curve_count == 3 && curve_points[1][1] < 0.2 && sum_output < sum_source - 5 && output[6][0][2] == source[6][0][2]
+    }, "a point added and pulled down in the curve editor darkens the picture but the end of the curve keeps the ends of the ramp"),
+    kit.Capture("effects_curve"),
     kit.Wait(1),
     kit.Click({sliderRect(0).x + sliderRect(0).z - 1, sliderRect(0).y + sliderRect(0).w * 0.5}),
     kit.Wait(3),
