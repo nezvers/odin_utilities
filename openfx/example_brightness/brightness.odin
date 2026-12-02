@@ -60,10 +60,26 @@ mainEntry :: proc "c" (action: cstring, handle: rawptr, in_args: ofx.OfxProperty
         return ofx.OFX_STAT_OK
     case ofx.OFX_ACTION_CREATE_INSTANCE, ofx.OFX_ACTION_INSTANCE_CHANGED:
         return echoLabel(ofx.OfxImageEffectHandle(handle))
+    case ofx.OFX_IMAGE_EFFECT_ACTION_BEGIN_SEQUENCE_RENDER:
+        sequence = {active = true}
+        return buildSequence(ofx.OfxImageEffectHandle(handle), in_args)
+    case ofx.OFX_IMAGE_EFFECT_ACTION_END_SEQUENCE_RENDER:
+        sequence = {}
+        return ofx.OFX_STAT_OK
     case ofx.OFX_IMAGE_EFFECT_ACTION_RENDER:
         return render(ofx.OfxImageEffectHandle(handle), in_args)
     }
     return ofx.OFX_STAT_REPLY_DEFAULT
+}
+
+// The table is built when the sequence begins, at the first frame of its range.
+@(private="file")
+buildSequence :: proc "contextless" (effect: ofx.OfxImageEffectHandle, in_args: ofx.OfxPropertySetHandle) -> ofx.OfxStatus {
+    first, status := ofx.OfxPropGetDouble(properties, in_args, ofx.OFX_IMAGE_EFFECT_PROP_FRAME_RANGE, 0)
+    if ofx.OfxFailed(status) { return status }
+    job: Job
+    buildCurve(effect, first, &job)
+    return ofx.OFX_STAT_OK
 }
 
 @(private="file")
@@ -129,6 +145,12 @@ defineCurve :: proc "contextless" (param_set: ofx.OfxParamSetHandle) -> ofx.OfxS
 buildCurve :: proc "contextless" (effect: ofx.OfxImageEffectHandle, time: f64, job: ^Job) {
     job.curve_active = false
     if curves == nil { return }
+    // Inside of a sequence render the host promises that no parameter changes, and the curve does not animate: the table is built for
+    // the first frame only (begin sequence render) and every frame of the sequence copies it.
+    if sequence.ready {
+        job.lut, job.curve_active = sequence.lut, sequence.curve_active
+        return
+    }
     param_set: ofx.OfxParamSetHandle
     param: ofx.OfxParamHandle
     if ofx.OfxFailed(effects.getParamSet(effect, &param_set)) || ofx.OfxFailed(parameters.paramGetHandle(param_set, "curve", &param, nil)) { return }
@@ -139,7 +161,18 @@ buildCurve :: proc "contextless" (effect: ofx.OfxImageEffectHandle, time: f64, j
         job.lut[i] = f32(value)
         if abs(value - at) > 1e-6 { job.curve_active = true }
     }
+    if sequence.active { sequence.lut, sequence.curve_active, sequence.ready = job.lut, job.curve_active, true }
 }
+
+// The state of one sequence render: begun by OFX_IMAGE_EFFECT_ACTION_BEGIN_SEQUENCE_RENDER, ended by the END action (the host sends it
+// also after a failed render). One instance only, like the other state of this example.
+@(private="file")
+Sequence :: struct {
+    active, ready: bool,
+    lut:           [CURVE_SAMPLES + 1]f32,
+    curve_active:  bool,
+}
+@(private="file") sequence: Sequence
 
 CURVE_SAMPLES :: 256
 

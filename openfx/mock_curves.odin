@@ -18,6 +18,10 @@ OfxMockCurves :: struct {
 
 @(private="file") mock_parametric: OfxParametricParameterSuiteV1
 @(private="file") mock_parametric_ready: bool
+@(private="file", thread_local) mock_curve_reads: int
+
+// How often a plug-in asked for a value of a curve (getValue): a test counts what a render sequence saves.
+OfxMockCurveReads :: proc "contextless" () -> int { return mock_curve_reads }
 
 mockParametricSuite :: proc "contextless" () -> ^OfxParametricParameterSuiteV1 {
     if !mock_parametric_ready {
@@ -64,6 +68,7 @@ mockCurveValue :: proc "c" (param: OfxParamHandle, curveIndex: c.int, time: OfxT
     curves, index := mockCurveOf(param, curveIndex)
     if curves == nil { return OFX_STAT_ERR_BAD_HANDLE }
     returnValue^ = curveEvaluate(curves, index, parametricPosition)
+    mock_curve_reads += 1
     return OFX_STAT_OK
 }
 

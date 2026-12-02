@@ -46,6 +46,10 @@ output: [ROWS][COLUMNS][4]f32
 scratch_source, scratch_output: [ROWS * COLUMNS * 4]f32   // the pictures in the depth and components the host hands the plug-in, as floats for the alignment
 field_choice: int                      // 0 both (a frame without fields), 1 lower, 2 upper: the field the host asks the plug-in to render
 rendered_field: int
+sequence_requested: bool                // the button asks for the whole time domain as a sequence render
+sequence_frames: int                    // what the last one rendered, how it ended and how often the plug-in read the curve of the host
+sequence_status: ofx.OfxStatus
+sequence_reads: int
 components_choice: int                  // 0 RGBA, 1 RGB, 2 Alpha
 rendered_components: int
 depth_reference: [ROWS][COLUMNS][4]f32      // the float render, to compare the other depths with
@@ -74,6 +78,7 @@ rendered_cancel: bool
 pen_down: bool                          // the pen of the overlay went down in the output picture and the button is still held
 
 DEPTH_NAMES  := [3]string{"clips: float", "clips: 16 bit", "clips: 8 bit"}
+SEQUENCE_RECT :: kit.Rect{1010, 266, 250, 32}
 FIELD_RECT   :: kit.Rect{1120, 150, 140, 32}
 FIELD_NAMES  := [3]string{"fields: both", "fields: lower", "fields: upper"}
 COMPONENTS_RECT :: kit.Rect{910, 188, 200, 32}
@@ -146,6 +151,7 @@ init :: proc(ctx: ^kit.Context) {
     rendered_cpus = 0
     depth_choice, rendered_depth, components_choice, rendered_components = 0, 0, 0, 0
     field_choice, rendered_field = 0, 0
+    sequence_requested, sequence_frames, sequence_status, sequence_reads = false, 0, 0, 0
     curve_points[0], curve_points[1], curve_count, curve_drag, curve_version, rendered_curve = {0, 0}, {1, 1}, 2, -1, 0, 0
     ofx.OfxMockThreadsReset()
     region_from = 0
@@ -360,6 +366,7 @@ depthResult :: proc() {
 }
 
 render :: proc(slot: ^Slot) {
+    if sequence_requested { clip_time = slot.time_end }          // the sequence ends at the last frame: the slider says so
     effect: ofx.OfxImageEffectHandle = ofx.OfxMockEffectHandle(&slot.mock)
     slot.mock.time = f64(clip_time)
     for i in 0 ..< slot.mock.params_used {
@@ -392,7 +399,15 @@ render :: proc(slot: ^Slot) {
     for v, i in window { ofx.OfxMockSetInt(&args, ofx.OFX_IMAGE_EFFECT_PROP_RENDER_WINDOW, v, i) }
     fields: [3]cstring = {ofx.OFX_IMAGE_FIELD_BOTH, ofx.OFX_IMAGE_FIELD_LOWER, ofx.OFX_IMAGE_FIELD_UPPER}
     ofx.OfxMockSetString(&args, ofx.OFX_IMAGE_EFFECT_PROP_FIELD_TO_RENDER, fields[field_choice])
-    ofx.OfxPluginAction(slot.plugin, ofx.OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), ofx.OfxMockSetHandle(&args))
+    if sequence_requested {
+        // Every frame of the time domain between a begin and an end action; the picture left is the last frame.
+        sequence_requested = false
+        reads: int = ofx.OfxMockCurveReads()
+        sequence_frames, sequence_status = ofx.OfxRenderSequence(slot.plugin, effect, 0, f64(slot.time_end), 1, &args)
+        sequence_reads = ofx.OfxMockCurveReads() - reads
+    } else {
+        ofx.OfxPluginAction(slot.plugin, ofx.OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), ofx.OfxMockSetHandle(&args))
+    }
     depthResult()
     rendered_slot = selected
     rendered_depth, rendered_components, rendered_field = depth_choice, components_choice, field_choice
@@ -552,6 +567,11 @@ draw :: proc(ctx: ^kit.Context) {
     kit.Toggle(ctx, ANIMATE_RECT, "animate the doubles", &animate)
     kit.Slider(ctx, TIME_RECT, "time", &clip_time, 0, slot.time_end)
     if kit.Button(ctx, DEPTH_RECT, DEPTH_NAMES[depth_choice]) { depth_choice = (depth_choice + 1) % 3 }
+    if kit.Button(ctx, SEQUENCE_RECT, "render the whole sequence") { sequence_requested = true; rendered_time = -1 }
+    if sequence_frames > 0 {
+        kit.DrawText(ctx, fmt.tprintf("%d frames, %s", sequence_frames, "ended ok" if !ofx.OfxFailed(sequence_status) else "failed"), {SEQUENCE_RECT.x, SEQUENCE_RECT.y + 40}, 16, kit.DARK_GRAY)
+        kit.DrawText(ctx, fmt.tprintf("curve read %d times", sequence_reads), {SEQUENCE_RECT.x, SEQUENCE_RECT.y + 60}, 16, kit.DARK_GRAY)
+    }
     if kit.Button(ctx, FIELD_RECT, FIELD_NAMES[field_choice]) { field_choice = (field_choice + 1) % 3 }
     if kit.Button(ctx, COMPONENTS_RECT, COMPONENT_NAMES[components_choice]) { components_choice = (components_choice + 1) % 3 }
     if first, _, second := strings.partition(string(slot.pipeline_text[:slot.pipeline_len]), "|"); second != "" {
@@ -696,6 +716,14 @@ script: []kit.Step = {
     kit.Click({FIELD_RECT.x + 10, FIELD_RECT.y + 10}),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return field_choice == 0 && output == depth_reference }, "both fields is the whole picture again"),
+    // A sequence render: the plug-in gets begin, a render for each of the 11 frames and end, and reads the host curve once instead of 11 times.
+    kit.Click({SEQUENCE_RECT.x + 10, SEQUENCE_RECT.y + 10}),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        return sequence_frames == 11 && !ofx.OfxFailed(sequence_status) && sequence_reads == 257 && clip_time == 10
+    }, "the sequence rendered 11 frames, the plug-in asked for its curve once (257 values, not 11 times) and the time slider is at the last frame"),
+    kit.Capture("effects_sequence"),
+    kit.Wait(1),
     kit.Click({sliderRect(0).x + sliderRect(0).z - 1, sliderRect(0).y + sliderRect(0).w * 0.5}),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return slots[0].values[0][0] > 3.9 && abs(output[0][COLUMNS - 1][0] - 4 * source[0][COLUMNS - 1][0]) < 0.1 }, "the gain slider at its right end multiplies by 4"),
