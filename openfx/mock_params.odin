@@ -16,6 +16,16 @@ OfxMockParam :: struct {
     ints:     [4]c.int,
     doubles:  [4]c.double,
     text:     cstring,
+    owner:    ^OfxMockHost,         // for the time of the effect
+    keys:     [OFX_MOCK_KEYS]OfxMockKey,   // keyframes sorted by time; with any, the value depends on the time
+    key_count: int,
+}
+
+OfxMockKey :: struct {
+    time:    c.double,
+    ints:    [4]c.int,
+    doubles: [4]c.double,
+    text:    cstring,
 }
 
 @(private="file") MockParamClass :: enum { None, Int, Double, Text }
@@ -38,12 +48,12 @@ mockParameterSuite :: proc "contextless" () -> ^OfxParameterSuiteV1 {
             paramSetValue = cast(type_of(mock_parameter.paramSetValue))mockParamSet,
             paramGetDerivative = cast(type_of(mock_parameter.paramGetDerivative))stub,
             paramGetIntegral = cast(type_of(mock_parameter.paramGetIntegral))stub,
-            paramSetValueAtTime = cast(type_of(mock_parameter.paramSetValueAtTime))stub,
-            paramGetNumKeys = cast(type_of(mock_parameter.paramGetNumKeys))stub,
-            paramGetKeyTime = cast(type_of(mock_parameter.paramGetKeyTime))stub,
-            paramGetKeyIndex = cast(type_of(mock_parameter.paramGetKeyIndex))stub,
-            paramDeleteKey = cast(type_of(mock_parameter.paramDeleteKey))stub,
-            paramDeleteAllKeys = cast(type_of(mock_parameter.paramDeleteAllKeys))stub,
+            paramSetValueAtTime = cast(type_of(mock_parameter.paramSetValueAtTime))mockParamSetAtTime,
+            paramGetNumKeys = mockParamNumKeys,
+            paramGetKeyTime = mockParamKeyTime,
+            paramGetKeyIndex = mockParamKeyIndex,
+            paramDeleteKey = mockParamDeleteKey,
+            paramDeleteAllKeys = mockParamDeleteAllKeys,
             paramCopy = cast(type_of(mock_parameter.paramCopy))stub,
             paramEditBegin = mockParamEditBegin,
             paramEditEnd = cast(type_of(mock_parameter.paramEditEnd))stub,
@@ -88,7 +98,7 @@ mockParamDefine :: proc "c" (paramSet: OfxParamSetHandle, paramType: cstring, na
     set: ^OfxMockSet = mockNewSet(mock, name)
     param: ^OfxMockParam = &mock.params[mock.params_used]
     mock.params_used += 1
-    param^ = {name = name, type = paramType, set = set}
+    param^ = {name = name, type = paramType, set = set, owner = mock}
     propertySet^ = OfxPropertySetHandle(set)
     return OFX_STAT_OK
 }
@@ -134,15 +144,43 @@ mockParamValue :: proc "contextless" (param: ^OfxMockParam, index: int) -> (i: c
     return prop.ints[index], prop.doubles[index], prop.strings[index]
 }
 
+// The value of a parameter at a time: without keys it is the value of mockParamValue; with keys a double is interpolated linearly
+// between the two keys around the time (and held before the first and after the last), an int or a string holds the value of the key before.
+@(private="file")
+mockParamValueAt :: proc "contextless" (param: ^OfxMockParam, index: int, time: c.double) -> (i: c.int, d: c.double, text: cstring) {
+    if param.key_count == 0 { return mockParamValue(param, index) }
+    next: int = param.key_count
+    for k in 0 ..< param.key_count {
+        if param.keys[k].time >= time { next = k; break }
+    }
+    pick: ^OfxMockKey
+    if next == 0 { pick = &param.keys[0] }
+    else if next == param.key_count { pick = &param.keys[param.key_count - 1] }
+    else {
+        before, after: ^OfxMockKey = &param.keys[next - 1], &param.keys[next]
+        if after.time == time { pick = after }
+        else {
+            span: c.double = after.time - before.time
+            t: c.double = (time - before.time) / span
+            return before.ints[index], before.doubles[index] + (after.doubles[index] - before.doubles[index]) * t, before.text
+        }
+    }
+    return pick.ints[index], pick.doubles[index], pick.text
+}
+
 // paramGetValue: the handle, then one pointer per value of the parameter (the C call has as many as the type needs).
 @(private="file")
 mockParamGet :: proc "c" (handle: OfxParamHandle, a, b, c_, d: rawptr) -> OfxStatus {
     param: ^OfxMockParam = cast(^OfxMockParam)handle
     if param == nil { return OFX_STAT_ERR_BAD_HANDLE }
-    outs: [4]rawptr = {a, b, c_, d}
+    return mockParamRead(param, param.owner.time, {a, b, c_, d})
+}
+
+@(private="file")
+mockParamRead :: proc "contextless" (param: ^OfxMockParam, time: c.double, outs: [4]rawptr) -> OfxStatus {
     class, dimension := mockParamShape(param.type)
     for i in 0 ..< dimension {
-        iv, dv, tv := mockParamValue(param, i)
+        iv, dv, tv := mockParamValueAt(param, i, time)
         switch class {
         case .Int:    (cast(^c.int)outs[i])^ = iv
         case .Double: (cast(^c.double)outs[i])^ = dv
@@ -153,10 +191,131 @@ mockParamGet :: proc "c" (handle: OfxParamHandle, a, b, c_, d: rawptr) -> OfxSta
     return OFX_STAT_OK
 }
 
-// paramGetValueAtTime: the mock has no animation, so the value is the same at every time.
 @(private="file")
 mockParamGetAtTime :: proc "c" (handle: OfxParamHandle, time: c.double, a, b, c_, d: rawptr) -> OfxStatus {
-    return mockParamGet(handle, a, b, c_, d)
+    param: ^OfxMockParam = cast(^OfxMockParam)handle
+    if param == nil { return OFX_STAT_ERR_BAD_HANDLE }
+    return mockParamRead(param, time, {a, b, c_, d})
+}
+
+// Put a key at a time, in the sorted place, or replace the key that is there. False when the parameter has no room.
+@(private="file")
+mockKeySet :: proc "contextless" (param: ^OfxMockParam, key: OfxMockKey) -> bool {
+    at: int = param.key_count
+    for k in 0 ..< param.key_count {
+        if param.keys[k].time == key.time { param.keys[k] = key; return true }
+        if param.keys[k].time > key.time { at = k; break }
+    }
+    if param.key_count >= OFX_MOCK_KEYS { return false }
+    for k := param.key_count; k > at; k -= 1 { param.keys[k] = param.keys[k - 1] }
+    param.keys[at] = key
+    param.key_count += 1
+    return true
+}
+
+@(private="file")
+mockParamNumKeys :: proc "c" (paramHandle: OfxParamHandle, numberOfKeys: ^c.uint) -> OfxStatus {
+    param: ^OfxMockParam = cast(^OfxMockParam)paramHandle
+    if param == nil { return OFX_STAT_ERR_BAD_HANDLE }
+    numberOfKeys^ = c.uint(param.key_count)
+    return OFX_STAT_OK
+}
+
+@(private="file")
+mockParamKeyTime :: proc "c" (paramHandle: OfxParamHandle, nthKey: c.uint, time: ^OfxTime) -> OfxStatus {
+    param: ^OfxMockParam = cast(^OfxMockParam)paramHandle
+    if param == nil { return OFX_STAT_ERR_BAD_HANDLE }
+    if int(nthKey) >= param.key_count { return OFX_STAT_ERR_BAD_INDEX }
+    time^ = param.keys[nthKey].time
+    return OFX_STAT_OK
+}
+
+// direction 0: the key at the time, below 0: the last key before it, above 0: the first key after it.
+@(private="file")
+mockParamKeyIndex :: proc "c" (paramHandle: OfxParamHandle, time: OfxTime, direction: c.int, index: ^c.int) -> OfxStatus {
+    param: ^OfxMockParam = cast(^OfxMockParam)paramHandle
+    if param == nil { return OFX_STAT_ERR_BAD_HANDLE }
+    found: int = -1
+    for k in 0 ..< param.key_count {
+        key: c.double = param.keys[k].time
+        switch {
+        case direction == 0 && key == time: found = k
+        case direction < 0 && key < time:   found = k
+        case direction > 0 && key > time && found < 0: found = k
+        }
+    }
+    if found < 0 { return OFX_STAT_FAILED }
+    index^ = c.int(found)
+    return OFX_STAT_OK
+}
+
+@(private="file")
+mockParamDeleteKey :: proc "c" (paramHandle: OfxParamHandle, time: OfxTime) -> OfxStatus {
+    param: ^OfxMockParam = cast(^OfxMockParam)paramHandle
+    if param == nil { return OFX_STAT_ERR_BAD_HANDLE }
+    for k in 0 ..< param.key_count {
+        if param.keys[k].time != time { continue }
+        for j in k ..< param.key_count - 1 { param.keys[j] = param.keys[j + 1] }
+        param.key_count -= 1
+        return OFX_STAT_OK
+    }
+    return OFX_STAT_ERR_BAD_INDEX
+}
+
+@(private="file")
+mockParamDeleteAllKeys :: proc "c" (paramHandle: OfxParamHandle) -> OfxStatus {
+    param: ^OfxMockParam = cast(^OfxMockParam)paramHandle
+    if param == nil { return OFX_STAT_ERR_BAD_HANDLE }
+    param.key_count = 0
+    return OFX_STAT_OK
+}
+
+// paramSetValueAtTime: the time, then the values like paramSetValue (on Windows x64 the slots are positional, so the time is
+// the third argument and the values are the integer registers after it).
+when ODIN_OS == .Windows {
+    @(private="file")
+    mockParamSetAtTime :: proc "c" (handle: OfxParamHandle, time: c.double, a, b, c_, d: uintptr) -> OfxStatus {
+        words: [4]uintptr = {a, b, c_, d}
+        doubles: [4]c.double
+        for i in 0 ..< 4 { doubles[i] = transmute(c.double)u64(words[i]) }
+        return mockKeyStore(handle, time, words, doubles)
+    }
+} else {
+    @(private="file")
+    mockParamSetAtTime :: proc "c" (handle: OfxParamHandle, a, b, c_, d: uintptr, time: c.double, d0, d1, d2, d3: c.double) -> OfxStatus {
+        return mockKeyStore(handle, time, {a, b, c_, d}, {d0, d1, d2, d3})
+    }
+}
+
+@(private="file")
+mockKeyStore :: proc "contextless" (handle: OfxParamHandle, time: c.double, ints: [4]uintptr, doubles: [4]c.double) -> OfxStatus {
+    param: ^OfxMockParam = cast(^OfxMockParam)handle
+    if param == nil { return OFX_STAT_ERR_BAD_HANDLE }
+    class, dimension := mockParamShape(param.type)
+    key: OfxMockKey = {time = time}
+    for i in 0 ..< dimension {
+        switch class {
+        case .Int:    key.ints[i] = c.int(ints[i])
+        case .Double: key.doubles[i] = doubles[i]
+        case .Text:   key.text = cast(cstring)rawptr(ints[i])
+        case .None:   return OFX_STAT_ERR_BAD_HANDLE
+        }
+    }
+    return OFX_STAT_OK if mockKeySet(param, key) else OFX_STAT_ERR_MEMORY
+}
+
+// For a test or a host: a keyframe of a double parameter (one value per dimension). False when the name is unknown or there is no room.
+OfxMockParamKey :: proc "contextless" (mock: ^OfxMockHost, name: cstring, time: c.double, values: ..c.double) -> bool {
+    param: ^OfxMockParam = OfxMockParamFind(mock, name)
+    if param == nil { return false }
+    key: OfxMockKey = {time = time}
+    for v, i in values { if i < 4 { key.doubles[i] = v } }
+    return mockKeySet(param, key)
+}
+
+// Remove every keyframe of a parameter: it goes back to its plain value.
+OfxMockParamClearKeys :: proc "contextless" (mock: ^OfxMockHost, name: cstring) {
+    if param := OfxMockParamFind(mock, name); param != nil { param.key_count = 0 }
 }
 
 // paramSetValue: the values follow the handle in the integer registers (doubles as their bits on Windows) or, on System V,
@@ -230,4 +389,67 @@ OfxMockParamDouble :: proc "contextless" (mock: ^OfxMockHost, name: cstring, ind
     if prop := OfxMockFind(param.set, OFX_PARAM_PROP_MIN); prop != nil && prop.kind == .Double { minimum = prop.doubles[0] }
     if prop := OfxMockFind(param.set, OFX_PARAM_PROP_MAX); prop != nil && prop.kind == .Double { maximum = prop.doubles[0] }
     return value, minimum, maximum, true
+}
+
+// ---- tests
+
+import "core:testing"
+
+@(test)
+test_keyframes_of_a_mock_parameter_interpolate_and_the_key_calls_work :: proc(t: ^testing.T) {
+    mock: OfxMockHost
+    OfxMockHostInit(&mock)
+    suite: ^OfxParameterSuiteV1 = OfxFetchSuite(&mock.host, OfxParameterSuiteV1, OFX_PARAMETER_SUITE, 1)
+    testing.expect(t, suite != nil)
+    if suite == nil { return }
+    set: OfxParamSetHandle = OfxParamSetHandle(&mock)
+    definition: OfxPropertySetHandle
+    value_param, step_param: OfxParamHandle
+    testing.expect_value(t, suite.paramDefine(set, OFX_PARAM_TYPE_DOUBLE, "x", &definition), OFX_STAT_OK)
+    testing.expect_value(t, suite.paramDefine(set, OFX_PARAM_TYPE_CHOICE, "n", &definition), OFX_STAT_OK)
+    testing.expect_value(t, suite.paramGetHandle(set, "x", &value_param, nil), OFX_STAT_OK)
+    testing.expect_value(t, suite.paramGetHandle(set, "n", &step_param, nil), OFX_STAT_OK)
+
+    // Keys written the way a plug-in or a host does, through the vararg call; one set later than another to test the order.
+    testing.expect_value(t, suite.paramSetValueAtTime(value_param, 10.0, 20.0), OFX_STAT_OK)
+    testing.expect_value(t, suite.paramSetValueAtTime(value_param, 0.0, 10.0), OFX_STAT_OK)
+    count: c.uint
+    testing.expect_value(t, suite.paramGetNumKeys(value_param, &count), OFX_STAT_OK)
+    testing.expect_value(t, count, 2)
+    key_time: OfxTime
+    testing.expect_value(t, suite.paramGetKeyTime(value_param, 0, &key_time), OFX_STAT_OK)
+    testing.expect_value(t, key_time, 0)
+    testing.expect_value(t, suite.paramGetKeyTime(value_param, 2, &key_time), OFX_STAT_ERR_BAD_INDEX)
+
+    // Doubles are interpolated and held outside of the keys, ints hold the key before.
+    for sample in ([4][2]f64{{-3, 10}, {0, 10}, {2.5, 12.5}, {20, 20}}) {
+        value: c.double
+        value, _ = OfxParamGetDoubleAtTime(suite, value_param, sample[0])
+        testing.expect_value(t, value, sample[1])
+    }
+    mock.time = 5
+    now, _ := OfxParamGetDouble(suite, value_param)
+    testing.expect_value(t, now, 15)       // the value without a time is the one at the time of the effect
+
+    testing.expect_value(t, suite.paramSetValueAtTime(step_param, 0.0, c.int(3)), OFX_STAT_OK)
+    testing.expect_value(t, suite.paramSetValueAtTime(step_param, 4.0, c.int(7)), OFX_STAT_OK)
+    chosen: c.int
+    testing.expect_value(t, suite.paramGetValueAtTime(step_param, 3.9, &chosen), OFX_STAT_OK)
+    testing.expect_value(t, chosen, 3)
+    testing.expect_value(t, suite.paramGetValueAtTime(step_param, 4.0, &chosen), OFX_STAT_OK)
+    testing.expect_value(t, chosen, 7)
+
+    index: c.int
+    testing.expect_value(t, suite.paramGetKeyIndex(value_param, 0, 1, &index), OFX_STAT_OK)      // the key after time 0
+    testing.expect_value(t, index, 1)
+    testing.expect_value(t, suite.paramGetKeyIndex(value_param, 10, -1, &index), OFX_STAT_OK)    // the key before time 10
+    testing.expect_value(t, index, 0)
+    testing.expect_value(t, suite.paramGetKeyIndex(value_param, 3, 0, &index), OFX_STAT_FAILED)  // no key exactly there
+    testing.expect_value(t, suite.paramDeleteKey(value_param, 10), OFX_STAT_OK)
+    testing.expect_value(t, suite.paramDeleteKey(value_param, 10), OFX_STAT_ERR_BAD_INDEX)
+    held, _ := OfxParamGetDoubleAtTime(suite, value_param, 8)
+    testing.expect_value(t, held, 10)      // one key left: held everywhere
+    testing.expect_value(t, suite.paramDeleteAllKeys(value_param), OFX_STAT_OK)
+    testing.expect_value(t, OfxMockParamKey(&mock, "x", 1, 5), true)
+    testing.expect_value(t, mock.params[0].key_count, 1)
 }

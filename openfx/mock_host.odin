@@ -10,6 +10,7 @@ OFX_MOCK_PROPS  :: 32      // properties of one set
 OFX_MOCK_VALUES :: 8       // values of one property
 OFX_MOCK_SETS   :: 16      // property sets: the host, the effect, and one per defined clip or parameter
 OFX_MOCK_PARAMS :: 8
+OFX_MOCK_KEYS   :: 8       // keyframes of one parameter
 OFX_MOCK_IMAGES :: 4
 
 OfxMockKind :: enum { None, String, Int, Double, Pointer }
@@ -39,6 +40,7 @@ OfxMockHost :: struct {
     params_used: int,
     images: [OFX_MOCK_IMAGES]OfxMockClipImage, // see mock_images.odin
     images_used: int,
+    time: c.double,                 // the time of the effect: what paramGetValue (without a time) answers
 }
 
 // The effect handle that describe actions are given is the set of the effect: sets[1].

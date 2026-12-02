@@ -42,6 +42,14 @@ output: [ROWS][COLUMNS][4]f32
 rendered_slot: int = -1
 rendered_values: [ofx.OFX_MOCK_PARAMS][4]f32
 rendered_choices: [ofx.OFX_MOCK_PARAMS]i32
+animate: bool                           // keys on every double parameter: its minimum at time 0, its maximum at time 10
+clip_time: f32
+rendered_animate: bool
+rendered_time: f32
+
+ANIMATE_RECT :: kit.Rect{600, 112, 200, 32}
+TIME_RECT    :: kit.Rect{600, 150, 300, 32}
+TIME_END     :: 10
 status: string
 
 BUTTON :: kit.Rect{40, 58, 200, 32}
@@ -65,6 +73,10 @@ init :: proc(ctx: ^kit.Context) {
     slot_count = 0
     selected = 0
     rendered_slot = -1
+    animate = false
+    clip_time = 0
+    rendered_animate = false
+    rendered_time = 0
     output = {}
     status = ""
     ctx.background = kit.WHITE
@@ -151,23 +163,33 @@ finit :: proc(ctx: ^kit.Context) {
 // What the host does when the user edits a parameter: write the values, tell the plug-in, ask for a frame.
 render :: proc(slot: ^Slot) {
     effect: ofx.OfxImageEffectHandle = ofx.OfxMockEffectHandle(&slot.mock)
+    slot.mock.time = f64(clip_time)
     for i in 0 ..< slot.mock.params_used {
         name: cstring = slot.mock.params[i].name
         v: [4]f32 = slot.values[i]
         switch slot.mock.params[i].type {
-        case ofx.OFX_PARAM_TYPE_DOUBLE: ofx.OfxMockParamSetDoubles(&slot.mock, name, f64(v[0]))
+        case ofx.OFX_PARAM_TYPE_DOUBLE:
+            ofx.OfxMockParamSetDoubles(&slot.mock, name, f64(v[0]))
+            ofx.OfxMockParamClearKeys(&slot.mock, name)
+            if animate {
+                _, minimum, maximum, _ := ofx.OfxMockParamDouble(&slot.mock, name)
+                ofx.OfxMockParamKey(&slot.mock, name, 0, minimum)
+                ofx.OfxMockParamKey(&slot.mock, name, TIME_END, maximum)
+            }
         case ofx.OFX_PARAM_TYPE_RGB:    ofx.OfxMockParamSetDoubles(&slot.mock, name, f64(v[0]), f64(v[1]), f64(v[2]))
         case ofx.OFX_PARAM_TYPE_CHOICE: ofx.OfxMockParamSetInts(&slot.mock, name, slot.choices[i])
         }
     }
     ofx.OfxPluginAction(slot.plugin, ofx.OFX_ACTION_INSTANCE_CHANGED, rawptr(effect))
     args: ofx.OfxMockSet
-    ofx.OfxMockSetDouble(&args, ofx.OFX_PROP_TIME, 0)
+    ofx.OfxMockSetDouble(&args, ofx.OFX_PROP_TIME, f64(clip_time))
     for v, i in ([4]i32{0, 0, COLUMNS, ROWS}) { ofx.OfxMockSetInt(&args, ofx.OFX_IMAGE_EFFECT_PROP_RENDER_WINDOW, v, i) }
     ofx.OfxPluginAction(slot.plugin, ofx.OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), ofx.OfxMockSetHandle(&args))
     rendered_slot = selected
     rendered_values = slot.values
     rendered_choices = slot.choices
+    rendered_animate = animate
+    rendered_time = clip_time
 }
 
 color :: proc(pixel: [4]f32) -> kit.Color {
@@ -220,7 +242,10 @@ draw :: proc(ctx: ^kit.Context) {
             shown += 1
         }
     }
-    if rendered_slot != selected || rendered_values != slot.values || rendered_choices != slot.choices { render(slot) }
+    kit.Toggle(ctx, ANIMATE_RECT, "animate the doubles", &animate)
+    kit.Slider(ctx, TIME_RECT, "time", &clip_time, 0, TIME_END)
+    if animate { kit.DrawText(ctx, "keys: minimum at 0, maximum at 10", {ANIMATE_RECT.x + ANIMATE_RECT.z + 12, ANIMATE_RECT.y + 8}, 16, kit.DARK_GRAY) }
+    if rendered_slot != selected || rendered_values != slot.values || rendered_choices != slot.choices || rendered_animate != animate || rendered_time != clip_time { render(slot) }
 
     top: f32 = 112 + f32(max(shown, 1)) * 38 + 10
     kit.DrawText(ctx, "source", {40, top}, 20, kit.DARK_GRAY)
@@ -263,5 +288,19 @@ script: []kit.Step = {
         return abs(output[0][x][0] - (1 - source[0][x][0])) < 0.01 && abs(output[0][x][2] - source[0][x][2]) < 0.001 && output[0][x][1] < 0.1
     }, "red only: red is inverted, blue is as it was, green is multiplied away by the tint"),
     kit.Capture("effects_invert_tint"),
+    kit.Wait(1),
+    kit.Click({buttonRect(0).x + 10, buttonRect(0).y + 10}),
+    kit.Click({ANIMATE_RECT.x + 10, ANIMATE_RECT.y + 10}),
+    kit.Click({TIME_RECT.x + TIME_RECT.z * 0.6, TIME_RECT.y + TIME_RECT.w * 0.5}),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return animate && clip_time > 3 && clip_time < 8 }, "animate is on and the time slider is in the middle"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        // gain runs 0 -> 4 and lift -1 -> 1 over the time 0 -> 10, the pixel follows what the keys say
+        gain: f32 = 0.4 * clip_time
+        lift: f32 = -1 + 0.2 * clip_time
+        x: int = 8
+        return abs(output[0][x][0] - (source[0][x][0] * gain + lift)) < 0.01 && abs(output[0][x][2] - (source[0][x][2] * gain + lift)) < 0.01
+    }, "an animated gain and lift: the pixel is source * gain + lift at the time of the slider"),
+    kit.Capture("effects_animated"),
     kit.Wait(1),
 }

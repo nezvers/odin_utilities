@@ -262,6 +262,19 @@ test_a_host_loads_a_plugin_binary_and_describes_it :: proc(t: ^testing.T) {
     testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), OfxMockSetHandle(&render_args)), OFX_STAT_OK)
     testing.expect_value(t, output_pixels[0], [8]f32{0.5, 0.25, 1, 0.5, 0.125, 0.5, 0, 1})     // red: 0 -> 1 -> 0.5 and 0.75 -> 0.25 -> 0.125 (amount 1); green and blue as they are
 
+    // An animated amount: keys 0 at time 0 and 1 at time 10, the render asks for time 2.5 and gets a quarter.
+    testing.expect(t, OfxMockParamSetInts(&mock, "mode", 1))
+    testing.expect(t, OfxMockParamSetDoubles(&mock, "tint", 1, 1, 1))
+    testing.expect(t, OfxMockParamKey(&mock, "amount", 0, 0))
+    testing.expect(t, OfxMockParamKey(&mock, "amount", 10, 1))
+    OfxMockSetDouble(&render_args, OFX_PROP_TIME, 2.5)
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_ACTION_INSTANCE_CHANGED, rawptr(effect)), OFX_STAT_OK)
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), OfxMockSetHandle(&render_args)), OFX_STAT_OK)
+    testing.expect_value(t, output_pixels[0][0], 0.25)         // red 0: 0 + (1 - 0) * 0.25
+    testing.expect_value(t, output_pixels[0][4], 0.75 + (1 - 1.5) * 0.25)
+    OfxMockParamClearKeys(&mock, "amount")
+    OfxMockSetDouble(&render_args, OFX_PROP_TIME, 0)
+
     // A host without an image for the clip: the plug-in reports the failure and gives back what it took.
     mock.images_used = 0
     testing.expect(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), OfxMockSetHandle(&render_args)) == OFX_STAT_FAILED)
