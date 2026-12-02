@@ -344,11 +344,13 @@ render :: proc "contextless" (effect: ofx.OfxImageEffectHandle, in_args: ofx.Ofx
     }
     if progress != nil { progress.progressStart(rawptr(effect), "Invert") }
     defer { if progress != nil { progress.progressEnd(rawptr(effect)) } }
+    field: cstring = ofx.OfxFieldToRender(properties, in_args)
     for y in window[1] ..< window[3] {
         // A host that answers "no" to the progress update says the user cancelled: stop at the row, the render failed.
         if progress != nil && progress.progressUpdate(rawptr(effect), f64(y - window[1]) / f64(window[3] - window[1])) == ofx.OFX_STAT_REPLY_NO {
             return ofx.OFX_STAT_FAILED
         }
+        if !ofx.OfxFieldHasRow(field, y) { continue }         // the other field is not ours to write
         for x in window[0] ..< window[2] {
             for k in 0 ..< 3 {
                 a: f32 = ofx.OfxImageGet(source, x, y, k)

@@ -44,6 +44,8 @@ selected: int
 source: [ROWS][COLUMNS][4]f32
 output: [ROWS][COLUMNS][4]f32
 scratch_source, scratch_output: [ROWS * COLUMNS * 4]f32   // the pictures in the depth and components the host hands the plug-in, as floats for the alignment
+field_choice: int                      // 0 both (a frame without fields), 1 lower, 2 upper: the field the host asks the plug-in to render
+rendered_field: int
 components_choice: int                  // 0 RGBA, 1 RGB, 2 Alpha
 rendered_components: int
 depth_reference: [ROWS][COLUMNS][4]f32      // the float render, to compare the other depths with
@@ -72,6 +74,8 @@ rendered_cancel: bool
 pen_down: bool                          // the pen of the overlay went down in the output picture and the button is still held
 
 DEPTH_NAMES  := [3]string{"clips: float", "clips: 16 bit", "clips: 8 bit"}
+FIELD_RECT   :: kit.Rect{1120, 150, 140, 32}
+FIELD_NAMES  := [3]string{"fields: both", "fields: lower", "fields: upper"}
 COMPONENTS_RECT :: kit.Rect{910, 188, 200, 32}
 COMPONENT_NAMES := [3]string{"pixels: RGBA", "pixels: RGB", "pixels: alpha"}
 DEPTH_RECT   :: kit.Rect{910, 150, 200, 32}
@@ -141,6 +145,7 @@ init :: proc(ctx: ^kit.Context) {
     cpus = 4
     rendered_cpus = 0
     depth_choice, rendered_depth, components_choice, rendered_components = 0, 0, 0, 0
+    field_choice, rendered_field = 0, 0
     curve_points[0], curve_points[1], curve_count, curve_drag, curve_version, rendered_curve = {0, 0}, {1, 1}, 2, -1, 0, 0
     ofx.OfxMockThreadsReset()
     region_from = 0
@@ -385,10 +390,12 @@ render :: proc(slot: ^Slot) {
     args: ofx.OfxMockSet
     ofx.OfxMockSetDouble(&args, ofx.OFX_PROP_TIME, f64(clip_time))
     for v, i in window { ofx.OfxMockSetInt(&args, ofx.OFX_IMAGE_EFFECT_PROP_RENDER_WINDOW, v, i) }
+    fields: [3]cstring = {ofx.OFX_IMAGE_FIELD_BOTH, ofx.OFX_IMAGE_FIELD_LOWER, ofx.OFX_IMAGE_FIELD_UPPER}
+    ofx.OfxMockSetString(&args, ofx.OFX_IMAGE_EFFECT_PROP_FIELD_TO_RENDER, fields[field_choice])
     ofx.OfxPluginAction(slot.plugin, ofx.OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), ofx.OfxMockSetHandle(&args))
     depthResult()
     rendered_slot = selected
-    rendered_depth, rendered_components = depth_choice, components_choice
+    rendered_depth, rendered_components, rendered_field = depth_choice, components_choice, field_choice
     rendered_values = slot.values
     rendered_choices = slot.choices
     rendered_animate = animate
@@ -545,6 +552,7 @@ draw :: proc(ctx: ^kit.Context) {
     kit.Toggle(ctx, ANIMATE_RECT, "animate the doubles", &animate)
     kit.Slider(ctx, TIME_RECT, "time", &clip_time, 0, slot.time_end)
     if kit.Button(ctx, DEPTH_RECT, DEPTH_NAMES[depth_choice]) { depth_choice = (depth_choice + 1) % 3 }
+    if kit.Button(ctx, FIELD_RECT, FIELD_NAMES[field_choice]) { field_choice = (field_choice + 1) % 3 }
     if kit.Button(ctx, COMPONENTS_RECT, COMPONENT_NAMES[components_choice]) { components_choice = (components_choice + 1) % 3 }
     if first, _, second := strings.partition(string(slot.pipeline_text[:slot.pipeline_len]), "|"); second != "" {
         kit.DrawText(ctx, first, {40, 656}, 16, kit.DARK_GRAY)
@@ -568,7 +576,7 @@ draw :: proc(ctx: ^kit.Context) {
     stats: ^ofx.OfxMockThreadStats = ofx.OfxMockThreadsStats()
     kit.DrawText(ctx, fmt.tprintf("threads: %d offered, %d used, %d locks; memory: %d allocs, peak %d B, %d alive", stats.cpus, stats.last_threads, stats.mutex_locks, stats.allocations, stats.peak, stats.live), {600, 636}, 16, kit.DARK_GRAY)
     if _, has_curve := ofx.OfxMockCurveValue(&slot.mock, "curve", 0, 0); has_curve { curveEditor(ctx, slot) }
-    if rendered_cancel != cancel_renders || rendered_depth != depth_choice || rendered_components != components_choice || rendered_cpus != cpus || rendered_curve != curve_version { render(slot) }
+    if rendered_cancel != cancel_renders || rendered_depth != depth_choice || rendered_components != components_choice || rendered_field != field_choice || rendered_cpus != cpus || rendered_curve != curve_version { render(slot) }
     if rendered_region != {limit ? 1 : 0, region_from, region_to} { render(slot) }
     if rendered_slot != selected || rendered_values != slot.values || rendered_choices != slot.choices || rendered_animate != animate || rendered_time != clip_time { render(slot) }
 
@@ -666,6 +674,28 @@ script: []kit.Step = {
     kit.Click({COMPONENTS_RECT.x + 10, COMPONENTS_RECT.y + 10}),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return components_choice == 0 && depth_choice == 0 && output == depth_reference }, "back at RGBA float the picture is the reference again"),
+    // Fields: the lower field is the rows 0, 2, 4 ... of the buffer, the plug-in leaves the other rows alone.
+    kit.Click({FIELD_RECT.x + 10, FIELD_RECT.y + 10}),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        for y in 0 ..< ROWS {
+            wanted: bool = y & 1 == 0                                   // row 0 is the first row of the buffer, the demo draws it at the top
+            if (output[y][5] != UNRENDERED) != wanted { return false }
+            if wanted && output[y][5] != depth_reference[y][5] { return false }
+        }
+        return field_choice == 1
+    }, "the lower field: the plug-in rendered the rows 0, 2, 4 ... of the image and left the others"),
+    kit.Capture("effects_fields"),
+    kit.Wait(1),
+    kit.Click({FIELD_RECT.x + 10, FIELD_RECT.y + 10}),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        for y in 0 ..< ROWS { if (output[y][5] != UNRENDERED) != (y & 1 == 1) { return false } }
+        return field_choice == 2
+    }, "the upper field is the other rows"),
+    kit.Click({FIELD_RECT.x + 10, FIELD_RECT.y + 10}),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return field_choice == 0 && output == depth_reference }, "both fields is the whole picture again"),
     kit.Click({sliderRect(0).x + sliderRect(0).z - 1, sliderRect(0).y + sliderRect(0).w * 0.5}),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return slots[0].values[0][0] > 3.9 && abs(output[0][COLUMNS - 1][0] - 4 * source[0][COLUMNS - 1][0]) < 0.1 }, "the gain slider at its right end multiplies by 4"),

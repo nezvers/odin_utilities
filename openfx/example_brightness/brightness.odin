@@ -212,7 +212,7 @@ render :: proc "contextless" (effect: ofx.OfxImageEffectHandle, in_args: ofx.Ofx
     defer { ofx.OfxImageRelease(effects, output); ofx.OfxImageRelease(effects, source) }
 
     if source.depth != output.depth || source.depth == .Other || source.components != output.components || source.components == .Other { return ofx.OFX_STAT_ERR_FORMAT }
-    job: Job = {source = source, output = output, window = window, gain = gain, lift = lift, threads = threads}
+    job: Job = {source = source, output = output, window = window, gain = gain, lift = lift, threads = threads, field = ofx.OfxFieldToRender(properties, in_args)}
     buildCurve(effect, time, &job)
     if threads == nil || memory == nil {
         job.rows_done = 0
@@ -242,6 +242,7 @@ Job :: struct {
     rows_done:      int,
     lut:            [CURVE_SAMPLES + 1]f32,
     curve_active:   bool,
+    field:          cstring,       // the field to render: rows of the other field stay as they are
 }
 
 // One thread's share of the render window: a block of rows (the blocks follow each other, so any number of threads works).
@@ -252,6 +253,7 @@ renderRows :: proc "c" (index: u32, count: u32, arg: rawptr) {
     first: i32 = job.window[1] + i32(rows * int(index) / int(count))
     last: i32 = job.window[1] + i32(rows * int(index + 1) / int(count))
     for y in first ..< last {
+        if !ofx.OfxFieldHasRow(job.field, y) { continue }
         for x in job.window[0] ..< job.window[2] {
             for k in 0 ..< 3 {
                 a: f32 = ofx.OfxImageGet(job.source, x, y, k)
