@@ -54,6 +54,29 @@ OfxPluginSetHost :: proc(library: ^OfxLibrary, plugin: ^OfxPlugin, host: ^OfxHos
 }
 
 // Send an action to a plug-in. A plug-in that has no entry answers a missing host feature.
+// What the host does for a range of frames: begin sequence render, a render per frame, end sequence render. The end action is sent
+// also when a render failed (the plug-in has state to give back), and the failure of the first render that failed is the result.
+// `args` is the render arguments of the caller (render window ...): this sets the time of each frame. Returns the frames rendered.
+OfxRenderSequence :: proc(plugin: ^OfxPlugin, effect: OfxImageEffectHandle, first, last, step: f64, args: ^OfxMockSet) -> (frames: int, status: OfxStatus) {
+    sequence: OfxMockSet
+    OfxMockSetDouble(&sequence, OFX_IMAGE_EFFECT_PROP_FRAME_RANGE, first, 0)
+    OfxMockSetDouble(&sequence, OFX_IMAGE_EFFECT_PROP_FRAME_RANGE, last, 1)
+    OfxMockSetDouble(&sequence, OFX_IMAGE_EFFECT_PROP_FRAME_STEP, step)
+    OfxMockSetInt(&sequence, OFX_PROP_IS_INTERACTIVE, 0)
+    for v, i in ([2]f64{1, 1}) { OfxMockSetDouble(&sequence, OFX_IMAGE_EFFECT_PROP_RENDER_SCALE, v, i) }
+    status = OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_BEGIN_SEQUENCE_RENDER, rawptr(effect), OfxMockSetHandle(&sequence))
+    if OfxFailed(status) { return }
+    for time := first; time <= last && step > 0; time += step {
+        OfxMockSetDouble(args, OFX_PROP_TIME, time)
+        status = OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), OfxMockSetHandle(args))
+        if OfxFailed(status) { break }
+        frames += 1
+    }
+    ended: OfxStatus = OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_END_SEQUENCE_RENDER, rawptr(effect), OfxMockSetHandle(&sequence))
+    if !OfxFailed(status) { status = ended }
+    return
+}
+
 OfxPluginAction :: proc(plugin: ^OfxPlugin, action: cstring, handle: rawptr = nil, in_args: OfxPropertySetHandle = nil, out_args: OfxPropertySetHandle = nil) -> OfxStatus {
     if plugin.mainEntry == nil { return OFX_STAT_ERR_MISSING_HOST_FEATURE }
     return plugin.mainEntry(action, handle, in_args, out_args)
@@ -664,4 +687,33 @@ test_a_plugin_splits_its_render_over_the_threads_of_the_host :: proc(t: ^testing
         testing.expect(t, abs(output_pixels[y][0] - expected) < 1e-5)
     }
     testing.expect_value(t, output_pixels[2][3], 1)                          // alpha is left alone
+
+    // A sequence render: the table of the curve is asked for once (257 values) when the sequence begins, not once a frame; the same
+    // five frames outside of a sequence ask for it every time. The pictures are the same.
+    first_frame: [ROWS]f32
+    for y in 0 ..< ROWS { first_frame[y] = output_pixels[y][0] }
+    reads: int = OfxMockCurveReads()
+    for _ in 0 ..< 5 { testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), OfxMockSetHandle(&render_args)), OFX_STAT_OK) }
+    testing.expect_value(t, OfxMockCurveReads() - reads, 5 * 257)
+    reads = OfxMockCurveReads()
+    output_pixels = {}
+    frames, sequence_status := OfxRenderSequence(plugin, effect, 0, 4, 1, &render_args)
+    testing.expect_value(t, sequence_status, OFX_STAT_OK)
+    testing.expect_value(t, frames, 5)
+    testing.expect_value(t, OfxMockCurveReads() - reads, 257)
+    for y in 0 ..< ROWS { testing.expect_value(t, output_pixels[y][0], first_frame[y]) }
+    // After the end action the plug-in builds its own table again.
+    reads = OfxMockCurveReads()
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), OfxMockSetHandle(&render_args)), OFX_STAT_OK)
+    testing.expect_value(t, OfxMockCurveReads() - reads, 257)
+    // A render that fails ends the sequence there, the end action still comes (a following render is not stuck in the sequence).
+    mock.images_used = 0                                                    // no clips: the render cannot fetch an image
+    frames, sequence_status = OfxRenderSequence(plugin, effect, 0, 4, 1, &render_args)
+    testing.expect(t, OfxFailed(sequence_status))
+    testing.expect_value(t, frames, 0)
+    testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, &source_pixels, 1, ROWS, 16, OFX_BIT_DEPTH_FLOAT))
+    testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, &output_pixels, 1, ROWS, 16, OFX_BIT_DEPTH_FLOAT))
+    testing.expect(t, OfxMockCurveSet(&mock, "curve", 0, {{0, 0}, {0.5, 0.5}, {1, 1}}))      // the curve changed meanwhile: a stale table would show
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), OfxMockSetHandle(&render_args)), OFX_STAT_OK)
+    for y in 0 ..< ROWS { testing.expect(t, abs(output_pixels[y][0] - source_pixels[y][0] * 2) < 1e-5) }
 }
