@@ -9,6 +9,16 @@ import ofx ".."
 @(private="file") host: ^ofx.OfxHost
 @(private="file") properties: ^ofx.OfxPropertySuiteV1
 @(private="file") effects: ^ofx.OfxImageEffectSuiteV1
+@(private="file") parameters: ^ofx.OfxParameterSuiteV1
+
+// What the instance reads from its parameters: the host finds it through the OfxPropInstanceData of the effect.
+// One instance only: an example keeps it simple, a real plug-in allocates one per instance.
+Instance :: struct {
+    amount: f64,
+    tint:   [3]f64,
+    mode:   i32,
+}
+@(private="file") instance: Instance
 
 @(private="file")
 setHost :: proc "c" (given: ^ofx.OfxHost) {
@@ -21,14 +31,18 @@ mainEntry :: proc "c" (action: cstring, handle: rawptr, in_args: ofx.OfxProperty
     case ofx.OFX_ACTION_LOAD:
         properties = ofx.OfxFetchSuite(host, ofx.OfxPropertySuiteV1, ofx.OFX_PROPERTY_SUITE, 1)
         effects = ofx.OfxFetchSuite(host, ofx.OfxImageEffectSuiteV1, ofx.OFX_IMAGE_EFFECT_SUITE, 1)
-        if properties == nil || effects == nil { return ofx.OFX_STAT_ERR_MISSING_HOST_FEATURE }
+        parameters = ofx.OfxFetchSuite(host, ofx.OfxParameterSuiteV1, ofx.OFX_PARAMETER_SUITE, 1)
+        if properties == nil || effects == nil || parameters == nil { return ofx.OFX_STAT_ERR_MISSING_HOST_FEATURE }
         return ofx.OFX_STAT_OK
     case ofx.OFX_ACTION_UNLOAD:
         properties = nil
         effects = nil
+        parameters = nil
         return ofx.OFX_STAT_OK
     case ofx.OFX_ACTION_DESCRIBE:
         return describe(ofx.OfxImageEffectHandle(handle))
+    case ofx.OFX_ACTION_CREATE_INSTANCE, ofx.OFX_ACTION_INSTANCE_CHANGED:
+        return readParameters(ofx.OfxImageEffectHandle(handle))
     case ofx.OFX_IMAGE_EFFECT_ACTION_DESCRIBE_IN_CONTEXT:
         return describeInContext(ofx.OfxImageEffectHandle(handle))
     }
@@ -55,7 +69,38 @@ describeInContext :: proc "contextless" (effect: ofx.OfxImageEffectHandle) -> of
         if status := effects.clipDefine(effect, name, &clip); ofx.OfxFailed(status) { return status }
         ofx.OfxPropSetString(properties, clip, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTED_COMPONENTS, ofx.OFX_IMAGE_COMPONENT_RGBA)
     }
+
+    param_set: ofx.OfxParamSetHandle
+    if status := effects.getParamSet(effect, &param_set); ofx.OfxFailed(status) { return status }
+    definition: ofx.OfxPropertySetHandle
+    if status := parameters.paramDefine(param_set, ofx.OFX_PARAM_TYPE_DOUBLE, "amount", &definition); ofx.OfxFailed(status) { return status }
+    ofx.OfxPropSetDouble(properties, definition, ofx.OFX_PARAM_PROP_DEFAULT, 0.5)
+    if status := parameters.paramDefine(param_set, ofx.OFX_PARAM_TYPE_RGB, "tint", &definition); ofx.OfxFailed(status) { return status }
+    for value, i in ([3]f64{1, 0.5, 0.25}) { ofx.OfxPropSetDouble(properties, definition, ofx.OFX_PARAM_PROP_DEFAULT, value, i32(i)) }
+    if status := parameters.paramDefine(param_set, ofx.OFX_PARAM_TYPE_CHOICE, "mode", &definition); ofx.OfxFailed(status) { return status }
+    ofx.OfxPropSetInt(properties, definition, ofx.OFX_PARAM_PROP_DEFAULT, 1)
     return ofx.OFX_STAT_OK
+}
+
+// Read the parameters into the instance and tell the host where it is. Runs on create and when a parameter changed.
+@(private="file")
+readParameters :: proc "contextless" (effect: ofx.OfxImageEffectHandle) -> ofx.OfxStatus {
+    param_set: ofx.OfxParamSetHandle
+    if status := effects.getParamSet(effect, &param_set); ofx.OfxFailed(status) { return status }
+    handle: ofx.OfxParamHandle
+    status: ofx.OfxStatus
+    if status = parameters.paramGetHandle(param_set, "amount", &handle, nil); ofx.OfxFailed(status) { return status }
+    instance.amount, status = ofx.OfxParamGetDouble(parameters, handle)
+    if ofx.OfxFailed(status) { return status }
+    if status = parameters.paramGetHandle(param_set, "tint", &handle, nil); ofx.OfxFailed(status) { return status }
+    instance.tint, status = ofx.OfxParamGetRGB(parameters, handle)
+    if ofx.OfxFailed(status) { return status }
+    if status = parameters.paramGetHandle(param_set, "mode", &handle, nil); ofx.OfxFailed(status) { return status }
+    instance.mode, status = ofx.OfxParamGetInt(parameters, handle)
+    if ofx.OfxFailed(status) { return status }
+    effect_set: ofx.OfxPropertySetHandle
+    if status = effects.getPropertySet(effect, &effect_set); ofx.OfxFailed(status) { return status }
+    return ofx.OfxPropSetPointer(properties, effect_set, ofx.OFX_PROP_INSTANCE_DATA, &instance)
 }
 
 @(private="file") plugin: ofx.OfxPlugin = {
