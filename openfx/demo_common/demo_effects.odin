@@ -32,8 +32,9 @@ Slot :: struct {
     label:   string,
     values:  [ofx.OFX_MOCK_PARAMS][4]f32,   // the sliders of a parameter: one for a double, three for an RGB
     choices: [ofx.OFX_MOCK_PARAMS]i32,      // the chosen option of a choice parameter
-    pipeline_text: [256]u8,                 // what the last render sequence asked the plug-in and what it answered
+    pipeline_text: [384]u8,                 // what the last render sequence asked the plug-in and what it answered
     pipeline_len:  int,
+    time_end: f32,                          // the end of the time domain the plug-in answered (it starts at 0), TIME_END when it did not
 }
 
 slots: [MAX_SLOTS]Slot
@@ -60,7 +61,7 @@ UNRENDERED   :: [4]f32{0.15, 0.15, 0.15, 1}     // what the output holds where n
 
 ANIMATE_RECT :: kit.Rect{600, 112, 200, 32}
 TIME_RECT    :: kit.Rect{600, 150, 300, 32}
-TIME_END     :: 10
+TIME_END     :: 10                                      // the time domain of a plug-in that does not answer the question
 status: string
 
 BUTTON :: kit.Rect{40, 58, 200, 32}
@@ -166,6 +167,12 @@ slotLoad :: proc(slot: ^Slot, binary: string) -> bool {
     }
     for step in steps { if ofx.OfxFailed(step) { return false } }
     if ofx.OfxFailed(ofx.OfxPluginAction(slot.plugin, ofx.OFX_ACTION_CREATE_INSTANCE, rawptr(effect))) { return false }
+    // The time domain: a plug-in that knows its length says so (first and last frame), else the host takes TIME_END.
+    slot.time_end = TIME_END
+    domain_in, domain_out: ofx.OfxMockSet
+    if ofx.OfxPluginAction(slot.plugin, ofx.OFX_IMAGE_EFFECT_ACTION_GET_TIME_DOMAIN, rawptr(effect), ofx.OfxMockSetHandle(&domain_in), ofx.OfxMockSetHandle(&domain_out)) == ofx.OFX_STAT_OK {
+        if last, found := ofx.OfxMockGetDouble(&domain_out, ofx.OFX_IMAGE_EFFECT_PROP_FRAME_RANGE, 1); found && last > 0 { slot.time_end = f32(last) }
+    }
     row_bytes: int = COLUMNS * size_of([4]f32)
     _ = ofx.OfxMockSetClipImage(&slot.mock, ofx.OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, &source, COLUMNS, ROWS, row_bytes, ofx.OFX_BIT_DEPTH_FLOAT)
     _ = ofx.OfxMockSetClipImage(&slot.mock, ofx.OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, &output, COLUMNS, ROWS, row_bytes, ofx.OFX_BIT_DEPTH_FLOAT)
@@ -234,8 +241,8 @@ pipeline :: proc(slot: ^Slot, effect: ofx.OfxImageEffectHandle) -> (window: [4]i
         for i in 0 ..< 2 { frames[i], _ = ofx.OfxMockGetDouble(&out_args, ofx.OFX_IMAGE_CLIP_PROP_FRAME_RANGE_PREFIX + "Source", i) }
     }
     for v, i in wanted { window[i] = i32(v) }
-    text: string = fmt.bprintf(slot.pipeline_text[:], "region of definition %v %v, render window %v %v, source region %v %v, source frames %.2f %.2f|%s, %s, %s",
-        [2]i32{i32(rod[0]), i32(rod[1])}, [2]i32{i32(rod[2]), i32(rod[3])}, [2]i32{window[0], window[1]}, [2]i32{window[2], window[3]}, [2]i32{i32(roi[0]), i32(roi[1])}, [2]i32{i32(roi[2]), i32(roi[3])}, frames[0], frames[1],
+    text: string = fmt.bprintf(slot.pipeline_text[:], "time domain 0 %v, region of definition %v %v, render window %v %v, source region %v %v, source frames %.2f %.2f|%s, %s, %s",
+        slot.time_end, [2]i32{i32(rod[0]), i32(rod[1])}, [2]i32{i32(rod[2]), i32(rod[3])}, [2]i32{window[0], window[1]}, [2]i32{window[2], window[3]}, [2]i32{i32(roi[0]), i32(roi[1])}, [2]i32{i32(roi[2]), i32(roi[3])}, frames[0], frames[1],
         "region of definition from the plug-in" if answered[0] else "region of definition by default",
         "source region from the plug-in" if answered[1] else "source region by default",
         "frames from the plug-in" if answered[2] else "frames by default")
@@ -257,8 +264,8 @@ render :: proc(slot: ^Slot) {
             if animate && name != "smooth" {
                 _, minimum, maximum, _ := ofx.OfxMockParamDouble(&slot.mock, name)
                 ofx.OfxMockParamKey(&slot.mock, name, 0, minimum)
-                ofx.OfxMockParamKey(&slot.mock, name, TIME_END * 0.5, maximum)
-                ofx.OfxMockParamKey(&slot.mock, name, TIME_END, minimum)
+                ofx.OfxMockParamKey(&slot.mock, name, f64(slot.time_end) * 0.5, maximum)
+                ofx.OfxMockParamKey(&slot.mock, name, f64(slot.time_end), minimum)
             }
         case ofx.OFX_PARAM_TYPE_RGB:    ofx.OfxMockParamSetDoubles(&slot.mock, name, f64(v[0]), f64(v[1]), f64(v[2]))
         case ofx.OFX_PARAM_TYPE_CHOICE: ofx.OfxMockParamSetInts(&slot.mock, name, slot.choices[i])
@@ -330,12 +337,12 @@ draw :: proc(ctx: ^kit.Context) {
         }
     }
     kit.Toggle(ctx, ANIMATE_RECT, "animate the doubles", &animate)
-    kit.Slider(ctx, TIME_RECT, "time", &clip_time, 0, TIME_END)
+    kit.Slider(ctx, TIME_RECT, "time", &clip_time, 0, slot.time_end)
     if first, _, second := strings.partition(string(slot.pipeline_text[:slot.pipeline_len]), "|"); second != "" {
         kit.DrawText(ctx, first, {40, 656}, 16, kit.DARK_GRAY)
         kit.DrawText(ctx, second, {40, 680}, 16, kit.DARK_GRAY)
     }
-    if animate { kit.DrawText(ctx, "keys: minimum at 0, maximum at 5, minimum at 10", {ANIMATE_RECT.x + ANIMATE_RECT.z + 12, ANIMATE_RECT.y + 8}, 16, kit.DARK_GRAY) }
+    if animate { kit.DrawText(ctx, "keys: min, max in the middle, min", {ANIMATE_RECT.x + ANIMATE_RECT.z + 12, ANIMATE_RECT.y + 8}, 16, kit.DARK_GRAY) }
     kit.Toggle(ctx, LIMIT_RECT, "limit the region", &limit)
     if limit {
         kit.Slider(ctx, FROM_RECT, "from", &region_from, 0, COLUMNS)
@@ -385,8 +392,9 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return output[0][0][0] > 0.95 && output[0][COLUMNS - 1][0] < 0.05 && output[ROWS - 1][0][3] == 1 }, "invert at amount 1 reverses the gradient and keeps alpha"),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         text: string = string(slots[1].pipeline_text[:slots[1].pipeline_len])
-        return strings.count(text, "from the plug-in") == 3 && strings.contains(text, "region of definition [0, 0] [32, 12]")
+        return strings.count(text, "from the plug-in") == 3 && strings.contains(text, "region of definition [0, 0] [32, 12]") && strings.contains(text, "time domain 0 20")
     }, "invert answers region of definition, regions of interest and frames needed, and the render window follows"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return slots[0].time_end == TIME_END && slots[1].time_end == 20 }, "the time domain is the answer of the plug-in, or the default of the host"),
     kit.Capture("effects_invert"),
     kit.Wait(1),
     kit.Click({sliderRect(2).x + 75, sliderRect(2).y + sliderRect(2).w * 0.5}),
