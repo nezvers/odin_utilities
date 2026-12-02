@@ -37,35 +37,33 @@ OfxMockKey :: struct {
 mockParameterSuite :: proc "contextless" () -> ^OfxParameterSuiteV1 {
     when !(ODIN_OS == .Windows || ODIN_OS == .Linux) { return nil }
     if !mock_parameter_ready {
-        stub: proc "c" () -> OfxStatus = mockUnsupported
-        mock_parameter = {
-            paramDefine = mockParamDefine,
-            paramGetHandle = mockParamGetHandle,
-            paramSetGetPropertySet = mockParamSetPropertySet,
-            paramGetPropertySet = mockParamPropertySet,
-            paramGetValue = cast(type_of(mock_parameter.paramGetValue))mockParamGet,
-            paramGetValueAtTime = cast(type_of(mock_parameter.paramGetValueAtTime))mockParamGetAtTime,
-            paramSetValue = cast(type_of(mock_parameter.paramSetValue))mockParamSet,
-            paramGetDerivative = cast(type_of(mock_parameter.paramGetDerivative))stub,
-            paramGetIntegral = cast(type_of(mock_parameter.paramGetIntegral))stub,
-            paramSetValueAtTime = cast(type_of(mock_parameter.paramSetValueAtTime))mockParamSetAtTime,
-            paramGetNumKeys = mockParamNumKeys,
-            paramGetKeyTime = mockParamKeyTime,
-            paramGetKeyIndex = mockParamKeyIndex,
-            paramDeleteKey = mockParamDeleteKey,
-            paramDeleteAllKeys = mockParamDeleteAllKeys,
-            paramCopy = cast(type_of(mock_parameter.paramCopy))stub,
-            paramEditBegin = mockParamEditBegin,
-            paramEditEnd = cast(type_of(mock_parameter.paramEditEnd))stub,
-        }
+        // Field by field: as one struct literal of this many casted procs the first call through the suite crashed (compiler, 2026-12-02).
+        mock_parameter.paramDefine = mockParamDefine
+        mock_parameter.paramGetHandle = mockParamGetHandle
+        mock_parameter.paramSetGetPropertySet = mockParamSetPropertySet
+        mock_parameter.paramGetPropertySet = mockParamPropertySet
+        mock_parameter.paramGetValue = cast(type_of(mock_parameter.paramGetValue))mockParamGet
+        mock_parameter.paramGetValueAtTime = cast(type_of(mock_parameter.paramGetValueAtTime))mockParamGetAtTime
+        mock_parameter.paramSetValue = cast(type_of(mock_parameter.paramSetValue))mockParamSet
+        mock_parameter.paramGetDerivative = cast(type_of(mock_parameter.paramGetDerivative))mockParamDerivative
+        mock_parameter.paramGetIntegral = cast(type_of(mock_parameter.paramGetIntegral))mockParamIntegral
+        mock_parameter.paramSetValueAtTime = cast(type_of(mock_parameter.paramSetValueAtTime))mockParamSetAtTime
+        mock_parameter.paramGetNumKeys = mockParamNumKeys
+        mock_parameter.paramGetKeyTime = mockParamKeyTime
+        mock_parameter.paramGetKeyIndex = mockParamKeyIndex
+        mock_parameter.paramDeleteKey = mockParamDeleteKey
+        mock_parameter.paramDeleteAllKeys = mockParamDeleteAllKeys
+        mock_parameter.paramCopy = mockParamCopy
+        mock_parameter.paramEditBegin = mockParamEditBegin
+        mock_parameter.paramEditEnd = mockParamEditEnd
         mock_parameter_ready = true
     }
     return &mock_parameter
 }
 
 @(private="file")
-mockUnsupported :: proc "c" () -> OfxStatus {
-    return OFX_STAT_ERR_UNSUPPORTED
+mockParamEditEnd :: proc "c" (paramSet: OfxParamSetHandle) -> OfxStatus {
+    return OFX_STAT_OK
 }
 
 @(private="file")
@@ -211,6 +209,90 @@ mockKeySet :: proc "contextless" (param: ^OfxMockParam, key: OfxMockKey) -> bool
     param.keys[at] = key
     param.key_count += 1
     return true
+}
+
+// The slope of a double parameter at a time: the slope of the segment between the keys that start at or before the time and end after it,
+// and 0 before the first key, from the last key on, and without keys (the value is held there).
+@(private="file")
+mockParamDerivative :: proc "c" (handle: OfxParamHandle, time: c.double, a, b, c_, d: rawptr) -> OfxStatus {
+    param: ^OfxMockParam = cast(^OfxMockParam)handle
+    if param == nil { return OFX_STAT_ERR_BAD_HANDLE }
+    class, dimension := mockParamShape(param.type)
+    if class != .Double { return OFX_STAT_ERR_BAD_HANDLE }
+    outs: [4]rawptr = {a, b, c_, d}
+    for i in 0 ..< dimension {
+        slope: c.double
+        for k in 0 ..< param.key_count - 1 {
+            before, after: ^OfxMockKey = &param.keys[k], &param.keys[k + 1]
+            if time >= before.time && time < after.time {
+                slope = (after.doubles[i] - before.doubles[i]) / (after.time - before.time)
+                break
+            }
+        }
+        (cast(^c.double)outs[i])^ = slope
+    }
+    return OFX_STAT_OK
+}
+
+// The integral of a double parameter between two times (negative when the second is earlier). The value between the keys is linear
+// and constant outside of them, so the trapezoids between the keys inside of the range, and the two ends, are exact.
+@(private="file")
+mockParamIntegral :: proc "c" (handle: OfxParamHandle, time1: c.double, time2: c.double, a, b, c_, d: rawptr) -> OfxStatus {
+    param: ^OfxMockParam = cast(^OfxMockParam)handle
+    if param == nil { return OFX_STAT_ERR_BAD_HANDLE }
+    class, dimension := mockParamShape(param.type)
+    if class != .Double { return OFX_STAT_ERR_BAD_HANDLE }
+    outs: [4]rawptr = {a, b, c_, d}
+    low, high: c.double = min(time1, time2), max(time1, time2)
+    sign: c.double = 1 if time2 >= time1 else -1
+    for i in 0 ..< dimension {
+        _, start, _ := mockParamValueAt(param, i, low)
+        total: c.double
+        previous_time, previous_value: c.double = low, start
+        for k in 0 ..< param.key_count {
+            key: ^OfxMockKey = &param.keys[k]
+            if key.time <= low || key.time >= high { continue }
+            total += (previous_value + key.doubles[i]) * 0.5 * (key.time - previous_time)
+            previous_time, previous_value = key.time, key.doubles[i]
+        }
+        _, finish, _ := mockParamValueAt(param, i, high)
+        total += (previous_value + finish) * 0.5 * (high - previous_time)
+        (cast(^c.double)outs[i])^ = total * sign
+    }
+    return OFX_STAT_OK
+}
+
+// paramCopy: the keys of the source in the frame range (all of them and its plain value without a range), moved later by dstOffset.
+// The keys of the destination inside of the moved range are replaced, the others stay. The two parameters have to be of one type.
+@(private="file")
+mockParamCopy :: proc "c" (paramTo: OfxParamHandle, paramFrom: OfxParamHandle, dstOffset: OfxTime, frameRange: ^OfxRangeD) -> OfxStatus {
+    to, from: ^OfxMockParam = cast(^OfxMockParam)paramTo, cast(^OfxMockParam)paramFrom
+    if to == nil || from == nil || to.type != from.type { return OFX_STAT_ERR_BAD_HANDLE }
+    if frameRange == nil {
+        to.ints, to.doubles, to.text, to.assigned = from.ints, from.doubles, from.text, from.assigned
+        to.key_count = 0
+        for k in 0 ..< from.key_count {
+            key: OfxMockKey = from.keys[k]
+            key.time += dstOffset
+            mockKeySet(to, key)
+        }
+        return OFX_STAT_OK
+    }
+    kept: int
+    for k in 0 ..< to.key_count {
+        time: c.double = to.keys[k].time
+        if time >= frameRange.min + dstOffset && time <= frameRange.max + dstOffset { continue }
+        to.keys[kept] = to.keys[k]
+        kept += 1
+    }
+    to.key_count = kept
+    for k in 0 ..< from.key_count {
+        key: OfxMockKey = from.keys[k]
+        if key.time < frameRange.min || key.time > frameRange.max { continue }
+        key.time += dstOffset
+        if !mockKeySet(to, key) { return OFX_STAT_ERR_MEMORY }
+    }
+    return OFX_STAT_OK
 }
 
 @(private="file")
@@ -452,4 +534,65 @@ test_keyframes_of_a_mock_parameter_interpolate_and_the_key_calls_work :: proc(t:
     testing.expect_value(t, suite.paramDeleteAllKeys(value_param), OFX_STAT_OK)
     testing.expect_value(t, OfxMockParamKey(&mock, "x", 1, 5), true)
     testing.expect_value(t, mock.params[0].key_count, 1)
+}
+
+@(test)
+test_the_mock_derives_integrates_and_copies_keyed_parameters :: proc(t: ^testing.T) {
+    mock: OfxMockHost
+    OfxMockHostInit(&mock)
+    suite: ^OfxParameterSuiteV1 = OfxFetchSuite(&mock.host, OfxParameterSuiteV1, OFX_PARAMETER_SUITE, 1)
+    testing.expect(t, suite != nil)
+    if suite == nil { return }
+    set: OfxParamSetHandle = OfxParamSetHandle(&mock)
+    definition: OfxPropertySetHandle
+    x, y, rgb: OfxParamHandle
+    for def in ([3]struct{ name: cstring, type: cstring }{{"x", OFX_PARAM_TYPE_DOUBLE}, {"y", OFX_PARAM_TYPE_DOUBLE}, {"rgb", OFX_PARAM_TYPE_RGB}}) {
+        testing.expect_value(t, suite.paramDefine(set, def.type, def.name, &definition), OFX_STAT_OK)
+    }
+    testing.expect_value(t, suite.paramGetHandle(set, "x", &x, nil), OFX_STAT_OK)
+    testing.expect_value(t, suite.paramGetHandle(set, "y", &y, nil), OFX_STAT_OK)
+    testing.expect_value(t, suite.paramGetHandle(set, "rgb", &rgb, nil), OFX_STAT_OK)
+    testing.expect(t, OfxMockParamKey(&mock, "x", 0, 10))
+    testing.expect(t, OfxMockParamKey(&mock, "x", 10, 20))
+    testing.expect(t, OfxMockParamKey(&mock, "rgb", 0, 0, 0, 0))
+    testing.expect(t, OfxMockParamKey(&mock, "rgb", 10, 10, 20, 30))
+
+    slope: c.double
+    testing.expect_value(t, suite.paramGetDerivative(x, 5.0, &slope), OFX_STAT_OK)
+    testing.expect_value(t, slope, 1)
+    testing.expect_value(t, suite.paramGetDerivative(x, -1.0, &slope), OFX_STAT_OK)
+    testing.expect_value(t, slope, 0)      // held before the first key
+    testing.expect_value(t, suite.paramGetDerivative(x, 10.0, &slope), OFX_STAT_OK)
+    testing.expect_value(t, slope, 0)      // held from the last key on
+    r, g, b: c.double
+    testing.expect_value(t, suite.paramGetDerivative(rgb, 5.0, &r, &g, &b), OFX_STAT_OK)
+    testing.expect_value(t, [3]f64{r, g, b}, [3]f64{1, 2, 3})
+
+    area: c.double
+    testing.expect_value(t, suite.paramGetIntegral(x, 0.0, 10.0, &area), OFX_STAT_OK)
+    testing.expect_value(t, area, 150)
+    testing.expect_value(t, suite.paramGetIntegral(x, 5.0, 20.0, &area), OFX_STAT_OK)
+    testing.expect_value(t, area, 287.5)   // 5..10 average 17.5, then 10 more at the held 20
+    testing.expect_value(t, suite.paramGetIntegral(x, 20.0, 5.0, &area), OFX_STAT_OK)
+    testing.expect_value(t, area, -287.5)
+    testing.expect_value(t, suite.paramGetIntegral(x, -4.0, 0.0, &area), OFX_STAT_OK)
+    testing.expect_value(t, area, 40)      // held at 10 before the first key
+    testing.expect_value(t, suite.paramGetIntegral(rgb, 0.0, 10.0, &r, &g, &b), OFX_STAT_OK)
+    testing.expect_value(t, [3]f64{r, g, b}, [3]f64{50, 100, 150})
+
+    // Copy a range of keys later in time: the key of the destination outside of the range stays.
+    testing.expect(t, OfxMockParamKey(&mock, "y", 50, 7))
+    range: OfxRangeD = {0, 10}
+    testing.expect_value(t, suite.paramCopy(y, x, 100, &range), OFX_STAT_OK)
+    count: c.uint
+    testing.expect_value(t, suite.paramGetNumKeys(y, &count), OFX_STAT_OK)
+    testing.expect_value(t, count, 3)
+    copied, _ := OfxParamGetDoubleAtTime(suite, y, 105)
+    testing.expect_value(t, copied, 15)
+    kept, _ := OfxParamGetDoubleAtTime(suite, y, 50)
+    testing.expect_value(t, kept, 7)
+    testing.expect_value(t, suite.paramCopy(y, rgb, 0, nil), OFX_STAT_ERR_BAD_HANDLE)    // types differ
+    testing.expect_value(t, suite.paramCopy(y, x, 0, nil), OFX_STAT_OK)                  // no range: all of it, the old keys go
+    testing.expect_value(t, suite.paramGetNumKeys(y, &count), OFX_STAT_OK)
+    testing.expect_value(t, count, 2)
 }
