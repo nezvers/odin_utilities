@@ -77,6 +77,14 @@ test_a_bundle_binary_path_follows_the_standard :: proc(t: ^testing.T) {
     testing.expect(t, strings.has_suffix(path, "/Invert.ofx"))
 }
 
+// The layout of Instance in example_invert (the plug-in hands it out through OfxPropInstanceData).
+@(private="file")
+TestInstance :: struct {
+    amount: f64,
+    tint:   [3]f64,
+    mode:   i32,
+}
+
 // Builds the example plug-in as a DLL, loads it with the loader and describes it to the mock host.
 @(test)
 test_a_host_loads_a_plugin_binary_and_describes_it :: proc(t: ^testing.T) {
@@ -120,6 +128,22 @@ test_a_host_loads_a_plugin_binary_and_describes_it :: proc(t: ^testing.T) {
     testing.expect(t, source_clip != nil && output_clip != nil)
     if source_clip != nil {
         testing.expect_value(t, OfxMockGetString(source_clip, OFX_IMAGE_EFFECT_PROP_SUPPORTED_COMPONENTS), OFX_IMAGE_COMPONENT_RGBA)
+    }
+
+    // Parameters: the defaults come back through the parameter suite, then a value the host changed.
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_ACTION_CREATE_INSTANCE, rawptr(effect)), OFX_STAT_OK)
+    data: ^OfxMockProp = OfxMockFind(effect_set, OFX_PROP_INSTANCE_DATA)
+    testing.expect(t, data != nil)
+    if data != nil {
+        read: ^TestInstance = cast(^TestInstance)data.pointers[0]
+        testing.expect_value(t, read.amount, 0.5)
+        testing.expect_value(t, read.tint, [3]f64{1, 0.5, 0.25})
+        testing.expect_value(t, read.mode, 1)
+        testing.expect(t, OfxMockParamSetDoubles(&mock, "amount", 2.0))
+        testing.expect(t, OfxMockParamSetDoubles(&mock, "tint", 0.1, 0.2, 0.3))
+        testing.expect_value(t, OfxPluginAction(plugin, OFX_ACTION_INSTANCE_CHANGED, rawptr(effect)), OFX_STAT_OK)
+        testing.expect_value(t, read.amount, 2.0)
+        testing.expect_value(t, read.tint, [3]f64{0.1, 0.2, 0.3})
     }
 
     testing.expect_value(t, OfxPluginAction(plugin, "OfxActionUnknownToThePlugin"), OFX_STAT_REPLY_DEFAULT)
