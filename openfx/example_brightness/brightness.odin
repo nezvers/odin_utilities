@@ -81,7 +81,9 @@ describeInContext :: proc "contextless" (effect: ofx.OfxImageEffectHandle) -> of
     for name in ([2]cstring{ofx.OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, ofx.OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME}) {
         clip: ofx.OfxPropertySetHandle
         if status := effects.clipDefine(effect, name, &clip); ofx.OfxFailed(status) { return status }
-        ofx.OfxPropSetString(properties, clip, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTED_COMPONENTS, ofx.OFX_IMAGE_COMPONENT_RGBA)
+        ofx.OfxPropSetString(properties, clip, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTED_COMPONENTS, ofx.OFX_IMAGE_COMPONENT_RGBA, 0)
+        ofx.OfxPropSetString(properties, clip, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTED_COMPONENTS, ofx.OFX_IMAGE_COMPONENT_RGB, 1)
+        ofx.OfxPropSetString(properties, clip, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTED_COMPONENTS, ofx.OFX_IMAGE_COMPONENT_ALPHA, 2)
     }
     param_set: ofx.OfxParamSetHandle
     if status := effects.getParamSet(effect, &param_set); ofx.OfxFailed(status) { return status }
@@ -209,7 +211,7 @@ render :: proc "contextless" (effect: ofx.OfxImageEffectHandle, in_args: ofx.Ofx
     }
     defer { ofx.OfxImageRelease(effects, output); ofx.OfxImageRelease(effects, source) }
 
-    if source.depth != output.depth || source.depth == .Other { return ofx.OFX_STAT_ERR_FORMAT }
+    if source.depth != output.depth || source.depth == .Other || source.components != output.components || source.components == .Other { return ofx.OFX_STAT_ERR_FORMAT }
     job: Job = {source = source, output = output, window = window, gain = gain, lift = lift, threads = threads}
     buildCurve(effect, time, &job)
     if threads == nil || memory == nil {

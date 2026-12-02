@@ -245,6 +245,33 @@ test_a_host_loads_a_plugin_binary_and_describes_it :: proc(t: ^testing.T) {
     output_bytes: [4][4]u8
     testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, &source_bytes, 2, 2, 8, OFX_BIT_DEPTH_BYTE))
     testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, &output_bytes, 2, 2, 8, OFX_BIT_DEPTH_BYTE))
+
+    // Components: RGB pixels are three floats (no alpha to copy, none to write), alpha only has one channel that is copied, and the
+    // two clips with different components are a format error.
+    testing.expect(t, OfxMockParamSetDoubles(&mock, "amount", 1.0))
+    mock.images_used = 0
+    source_rgb: [2][2][3]f32 = {{{0, 0.25, 1}, {}}, {}}
+    output_rgb: [2][2][3]f32
+    testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, &source_rgb, 2, 2, 24, OFX_BIT_DEPTH_FLOAT, OFX_IMAGE_COMPONENT_RGB))
+    testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, &output_rgb, 2, 2, 24, OFX_BIT_DEPTH_FLOAT, OFX_IMAGE_COMPONENT_RGB))
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), OfxMockSetHandle(&render_args)), OFX_STAT_OK)
+    testing.expect_value(t, output_rgb[0][0], [3]f32{1, 0.75, 0})
+    testing.expect_value(t, output_rgb[0][1], [3]f32{1, 1, 1})                         // the pixel next to it, the picture is packed tight
+    mock.images_used = 0
+    source_alpha: [2][2]u8 = {{10, 20}, {30, 40}}
+    output_alpha: [2][2]u8
+    testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, &source_alpha, 2, 2, 2, OFX_BIT_DEPTH_BYTE, OFX_IMAGE_COMPONENT_ALPHA))
+    testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, &output_alpha, 2, 2, 2, OFX_BIT_DEPTH_BYTE, OFX_IMAGE_COMPONENT_ALPHA))
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), OfxMockSetHandle(&render_args)), OFX_STAT_OK)
+    testing.expect_value(t, output_alpha[0], source_alpha[0])                         // the render window is the first row
+    testing.expect_value(t, output_alpha[1], [2]u8{})
+    mock.images_used = 0
+    testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, &source_alpha, 2, 2, 2, OFX_BIT_DEPTH_BYTE, OFX_IMAGE_COMPONENT_ALPHA))
+    testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, &output_rgb, 2, 2, 24, OFX_BIT_DEPTH_FLOAT, OFX_IMAGE_COMPONENT_RGB))
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), OfxMockSetHandle(&render_args)), OFX_STAT_ERR_FORMAT)
+    mock.images_used = 0
+    testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, &source_bytes, 2, 2, 8, OFX_BIT_DEPTH_BYTE))
+    testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, &output_bytes, 2, 2, 8, OFX_BIT_DEPTH_BYTE))
     testing.expect(t, OfxMockParamSetDoubles(&mock, "amount", 1.0))
     testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), OfxMockSetHandle(&render_args)), OFX_STAT_OK)
     testing.expect_value(t, output_bytes[0], [4]u8{255, 155, 0, 7})
