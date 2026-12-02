@@ -16,6 +16,18 @@
             }
         },
         {
+            "label": "Build Demo",
+            "type": "shell",
+            "command": "odin build demo_host -strict-style -vet -debug -out:${config:project_name}.exe",
+            "group": "build",
+            "linux": {
+                "command": "odin build demo_host -strict-style -vet -debug -out:${config:project_name}.bin"
+            },
+            "osx": {
+                "command": "odin build demo_host -strict-style -vet -debug -out:${config:project_name}.bin"
+            }
+        },
+        {
             "label": "Test",
             "type": "shell",
             "command": "odin test . -strict-style -vet",
