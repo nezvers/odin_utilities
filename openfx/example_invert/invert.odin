@@ -47,6 +47,12 @@ mainEntry :: proc "c" (action: cstring, handle: rawptr, in_args: ofx.OfxProperty
         return render(ofx.OfxImageEffectHandle(handle), in_args)
     case ofx.OFX_IMAGE_EFFECT_ACTION_DESCRIBE_IN_CONTEXT:
         return describeInContext(ofx.OfxImageEffectHandle(handle))
+    case ofx.OFX_IMAGE_EFFECT_ACTION_GET_REGION_OF_DEFINITION:
+        return regionOfDefinition(ofx.OfxImageEffectHandle(handle), in_args, out_args)
+    case ofx.OFX_IMAGE_EFFECT_ACTION_GET_REGIONS_OF_INTEREST:
+        return regionsOfInterest(in_args, out_args)
+    case ofx.OFX_IMAGE_EFFECT_ACTION_GET_FRAMES_NEEDED:
+        return framesNeeded(in_args, out_args)
     }
     return ofx.OFX_STAT_REPLY_DEFAULT
 }
@@ -85,6 +91,43 @@ describeInContext :: proc "contextless" (effect: ofx.OfxImageEffectHandle) -> of
     if status := parameters.paramDefine(param_set, ofx.OFX_PARAM_TYPE_CHOICE, "mode", &definition); ofx.OfxFailed(status) { return status }
     ofx.OfxPropSetInt(properties, definition, ofx.OFX_PARAM_PROP_DEFAULT, 1)
     for label, i in ([3]cstring{"Off", "RGB", "Red only"}) { ofx.OfxPropSetString(properties, definition, ofx.OFX_PARAM_PROP_CHOICE_OPTION, label, i32(i)) }
+    return ofx.OFX_STAT_OK
+}
+
+// A pixel by pixel filter: the output is as large as the source...
+@(private="file")
+regionOfDefinition :: proc "contextless" (effect: ofx.OfxImageEffectHandle, in_args, out_args: ofx.OfxPropertySetHandle) -> ofx.OfxStatus {
+    time, status := ofx.OfxPropGetDouble(properties, in_args, ofx.OFX_PROP_TIME)
+    if ofx.OfxFailed(status) { return status }
+    clip: ofx.OfxImageClipHandle
+    if status = effects.clipGetHandle(effect, ofx.OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, &clip, nil); ofx.OfxFailed(status) { return status }
+    bounds: ofx.OfxRectD
+    if status = effects.clipGetRegionOfDefinition(clip, time, &bounds); ofx.OfxFailed(status) { return status }
+    for v, i in ([4]f64{bounds.x1, bounds.y1, bounds.x2, bounds.y2}) {
+        ofx.OfxPropSetDouble(properties, out_args, ofx.OFX_IMAGE_EFFECT_PROP_REGION_OF_DEFINITION, v, i32(i))
+    }
+    return ofx.OFX_STAT_OK
+}
+
+// ...needs exactly the region that is asked for of the source...
+@(private="file")
+regionsOfInterest :: proc "contextless" (in_args, out_args: ofx.OfxPropertySetHandle) -> ofx.OfxStatus {
+    for i in 0 ..< 4 {
+        v, status := ofx.OfxPropGetDouble(properties, in_args, ofx.OFX_IMAGE_EFFECT_PROP_REGION_OF_INTEREST, i32(i))
+        if ofx.OfxFailed(status) { return status }
+        ofx.OfxPropSetDouble(properties, out_args, ofx.OFX_IMAGE_CLIP_PROP_ROI_PREFIX + ofx.OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, v, i32(i))
+    }
+    return ofx.OFX_STAT_OK
+}
+
+// ...at the same time.
+@(private="file")
+framesNeeded :: proc "contextless" (in_args, out_args: ofx.OfxPropertySetHandle) -> ofx.OfxStatus {
+    time, status := ofx.OfxPropGetDouble(properties, in_args, ofx.OFX_PROP_TIME)
+    if ofx.OfxFailed(status) { return status }
+    for i in 0 ..< 2 {
+        ofx.OfxPropSetDouble(properties, out_args, ofx.OFX_IMAGE_CLIP_PROP_FRAME_RANGE_PREFIX + ofx.OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, time, i32(i))
+    }
     return ofx.OFX_STAT_OK
 }
 
