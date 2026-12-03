@@ -655,7 +655,11 @@ draw :: proc(ctx: ^kit.Context) {
 // Which slot is which comes from the order the scan lists them (alphabetical): Brightness first, Invert second.
 script: []kit.Step = {
     kit.Wait(3),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return slot_count == 3 && slots[0].label == "Brightness" && slots[1].label == "Invert" && slots[2].shared }, "both plug-ins were built, found, loaded and described, and Brightness has a second instance"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        found: bool = slot_count == 3 && slots[0].label == "Brightness" && slots[1].label == "Invert" && slots[2].shared
+        if !found { fmt.eprintfln("effects demo setup: %d slots, status: %s", slot_count, status) }     // the reason is in the status, a check message cannot carry it
+        return found
+    }, "both plug-ins were built, found, loaded and described, and Brightness has a second instance"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return output[3][7] == source[3][7] }, "brightness at gain 1 and lift 0 leaves the picture as it is"),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         // Brightness answers none of the pipeline actions: the host falls back to the defaults, the whole image and the same time
