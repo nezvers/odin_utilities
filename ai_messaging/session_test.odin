@@ -39,7 +39,14 @@ FakeAgent :: proc() -> string {
 // for the notes, and where it is cut depends on the machine (it broke between "not" and "instructions" on Linux).
 @(private)
 NoteHasWrapped :: proc(node: ^Node, text: string) -> bool {
-    return strings.contains(strings.join(node.notes[:], " ", context.temp_allocator), text)
+    // every note starts with its kind ("REPLY: "): that is not part of the text that was cut
+    texts: [dynamic]string
+    texts.allocator = context.temp_allocator
+    for note in node.notes {
+        colon: int = strings.index(note, ": ")
+        append(&texts, note[colon + 2:] if colon >= 0 else note)
+    }
+    return strings.contains(strings.join(texts[:], " ", context.temp_allocator), text)
 }
 
 @(private)
