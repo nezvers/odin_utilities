@@ -195,6 +195,8 @@ test_a_stored_login_is_written_and_read_back :: proc(t: ^testing.T) {
         _, protected := protect(transmute([]u8)string("probe"), STORE_ENTROPY, sealed[:])
         slash: int = strings.last_index_byte(path, '/')
         directory_error := os.make_directory_all(path[:slash])
+        write_error := os.write_entire_file(path, transmute([]u8)string("probe"), {.Read_User, .Write_User})
+        fmt.eprintfln("STORE write_error=%v", write_error)
         fmt.eprintfln("STORE protect=%v directory_error=%v exists=%v path=%s", protected, directory_error, os.exists(path[:slash]), path)
     }
     testing.expect(t, written)
