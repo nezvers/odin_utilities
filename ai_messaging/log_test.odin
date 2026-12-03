@@ -179,6 +179,11 @@ LogTraceTest :: proc(t: ^testing.T) {
     }
     testing.expect(t, "alice u" in seen)
     testing.expect(t, "alice i" in seen)                       // handed to the agent, caused by the typed line
+    if !("alice GA" in seen) {
+        // the trace says what was logged when the race shows (a loaded machine): every entry with its ids
+        for entry in entries { fmt.eprintfln("LOGTRACE %s kind=%s msg=%q turn=%q who=%q text=%q t=%d", entry.owner, entry.kind, entry.msg, entry.turn, entry.who, entry.text, entry.time_ms) }
+        fmt.eprintfln("LOGTRACE typed=%q", typed.msg)
+    }
     testing.expect(t, "alice GA" in seen)                      // and sent a group message
     testing.expect(t, "alice d" in seen)                       // the turn ended
     testing.expect(t, "bob g" in seen)                         // bob heard it
