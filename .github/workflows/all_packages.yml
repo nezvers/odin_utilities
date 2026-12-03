@@ -1,0 +1,18 @@
+# Every package of odin_utilities on Linux (tests, no windows and no browsers): finds what only Windows compiles or runs.
+# Manual: the whole run takes minutes, `gh workflow run all_packages.yml`, then `odin run tool/ci -- all_packages.yml --wait --log`.
+name: all packages (Linux)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: laytan/setup-odin@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Test every package
+        run: odin run tool/test -- --all --jobs 4
