@@ -200,27 +200,37 @@ driverLoadExtension :: proc(driver: ^Driver, folder: string) -> Error {
 @(private)
 driverConnect :: proc(driver: ^Driver) -> bool {
     deadline: time.Time = time.time_add(time.now(), time.Duration(driver.config.timeout_ms) * time.Millisecond)
+    tries, answers, pages, upgrades: int       // for the message when it never connects: which step was the last that worked
     for time.diff(time.now(), deadline) > 0 {
+        tries += 1
         if driver.protocol == .BIDI {
             if WebSocketConnect(&driver.ws, "127.0.0.1", driver.port, "/session") { return true }
         } else {
             // the list of tabs: the first page is the one to drive
             body, ok := HttpGet(driver.port, "/json", driver.message[:])
             if ok {
+                answers += 1
                 list, parse_error := json.parse(transmute([]u8)body, json.DEFAULT_SPECIFICATION, true, context.temp_allocator)
                 if array, is_array := list.(json.Array); parse_error == .None && is_array {
                     for item in array {
                         if jsonText(jsonPath(item, "type")) != "page" { continue }
+                        pages += 1
                         url: string = jsonText(jsonPath(item, "webSocketDebuggerUrl"))
                         // ws://127.0.0.1:PORT/devtools/page/ID: the path is what the handshake needs
                         start: int = strings.index(url, "/devtools/")
                         if start >= 0 && WebSocketConnect(&driver.ws, "127.0.0.1", driver.port, url[start:]) { return true }
+                        upgrades += 1
                     }
                 }
             }
         }
         time.sleep(200 * time.Millisecond)
     }
+    // is the browser still running: a process that has gone says it with an exit code, a running one times out
+    state, wait_error := os.process_wait(driver.process, 0)
+    running: bool = wait_error == .Timeout
+    driverSetError(driver, fmt.tprintf("no connection on port %d after %d tries: %d answers of /json, %d pages, %d refused sockets; browser %s", driver.port, tries, answers, pages, upgrades,
+        "still running" if running else fmt.tprintf("exited with %d", state.exit_code)))
     return false
 }
 
