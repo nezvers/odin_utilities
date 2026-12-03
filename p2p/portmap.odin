@@ -811,6 +811,8 @@ FakeIgdRun :: proc(igd: ^FakeIgd) {
             time.sleep(time.Millisecond)
             continue
         }
+        // macOS and the BSDs hand out a connection that is non blocking like its (non blocking) listener: the receive timeout needs a blocking one
+        net.set_blocking(client, true)
         net.set_option(client, .Receive_Timeout, 500 * time.Millisecond)
         length, _ := net.recv_tcp(client, buffer[:])
         request: string = string(buffer[:max(length, 0)])
