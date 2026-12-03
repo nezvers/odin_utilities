@@ -192,78 +192,202 @@ Label :: proc(ctx: ^Context, position: Vec2, text: string, color: Color = BLACK)
     DrawText(ctx, text, position, GUI_TEXT_SIZE, color)
 }
 
-// A line of text that the keyboard types into. `focused` is where the focus is kept (the field takes it when it is clicked and gives it up when something else is): the characters typed this frame
-// are added, Backspace removes one, Ctrl+V pastes the clipboard (one line, no control characters), Ctrl+C copies, Ctrl+X cuts (copies the whole line and clears it), Ctrl+A selects the whole line (the only selection there is: typing, Backspace and Ctrl+V replace it, a click or losing the focus drops it), Enter is `submitted`. `buffer` is the text (`length` of it is used); what does
-// not fit is not added. A long text shows its end.
+// A line of text that the keyboard types into. `focused` is where the focus is kept (the field takes it when it is clicked and gives it up when something else is). The text is edited at
+// a caret: typing inserts there, Backspace and Delete remove, Left, Right, Home and End move it (with Shift they select), a click puts it where the mouse is and a drag selects, Ctrl+A selects
+// the whole line. What is selected is replaced by typing and pasting and deleted by Backspace and Delete. Ctrl+V pastes the clipboard (one line, no control characters), Ctrl+C copies and
+// Ctrl+X cuts the selection, or the whole line when nothing is selected. Enter is `submitted`. `buffer` is the text (`length` of it is used); what does not fit is not added. A long text
+// scrolls to keep the caret in view. The caret and the selection are kept in `ctx` for the field that has the keyboard (they are dropped when it loses the focus).
 //
 //     kit.TextField(ctx, {10, 10, 300, 28}, name[:], &name_length, &focus_name, "your name")
 TextField :: proc(ctx: ^Context, rect: Rect, buffer: []u8, length: ^int, focused: ^bool, placeholder: string = "") -> (submitted: bool) {
     hovered: bool = guiHovered(ctx, rect)
-    if MousePressed(&ctx.input) { focused^ = hovered }
     self: rawptr = raw_data(buffer)
-    if (MousePressed(&ctx.input) || !focused^) && ctx.text_selected == self { ctx.text_selected = nil }
+    available: f32 = rect.z - 14
+    if MousePressed(&ctx.input) {
+        focused^ = hovered
+        if hovered {
+            textFieldState(ctx, self, length^)
+            ctx.text_caret = textFieldIndexAt(ctx, buffer[:length^], rect.x + 6, available, ctx.input.mouse_position.x)
+            ctx.text_anchor = ctx.text_caret
+            ctx.text_dragging = true
+        }
+    }
+    if !focused^ && ctx.text_owner == self { ctx.text_owner = nil }
     DrawRect(ctx, rect, WHITE)
     DrawRectOutline(ctx, rect, 2 if focused^ else 1, DARK_BLUE if focused^ else GUI_BORDER)
     if focused^ {
-        // what the keys do to a selected line: it is replaced (typing, paste) or deleted (Backspace); copy and cut take the whole line either way
-        drop :: proc(ctx: ^Context, self: rawptr, length: ^int) {
-            if ctx.text_selected == self { length^ = 0; ctx.text_selected = nil }
+        textFieldState(ctx, self, length^)
+        if ctx.text_dragging {
+            if MouseDown(&ctx.input) {
+                ctx.text_caret = textFieldIndexAt(ctx, buffer[:length^], rect.x + 6, available, ctx.input.mouse_position.x)
+            } else {
+                ctx.text_dragging = false
+            }
         }
+        control: bool = CtrlDown(&ctx.input)
+        shift: bool = ShiftDown(&ctx.input)
         for i in 0 ..< int(ctx.input.text_count) {
             character: u8 = ctx.input.text[i]
             if character >= 32 && character < 127 {
-                drop(ctx, self, length)
-                if length^ < len(buffer) {
-                    buffer[length^] = character
-                    length^ += 1
-                }
+                textFieldDeleteSelection(ctx, buffer, length)
+                textFieldInsert(ctx, buffer, length, character)
             }
         }
-        if KeyPressed(&ctx.input, .BACKSPACE) {
-            if ctx.text_selected == self { drop(ctx, self, length) } else if length^ > 0 { length^ -= 1 }
+        if KeyRepeated(&ctx.input, .BACKSPACE) && !textFieldDeleteSelection(ctx, buffer, length) && ctx.text_caret > 0 {
+            copy(buffer[ctx.text_caret - 1:], buffer[ctx.text_caret:length^])
+            length^ -= 1
+            ctx.text_caret -= 1
+            ctx.text_anchor = ctx.text_caret
         }
-        control: bool = KeyDown(&ctx.input, .LEFT_CTRL) || KeyDown(&ctx.input, .RIGHT_CTRL)
+        if KeyRepeated(&ctx.input, .DELETE) && !textFieldDeleteSelection(ctx, buffer, length) && ctx.text_caret < length^ {
+            copy(buffer[ctx.text_caret:], buffer[ctx.text_caret + 1:length^])
+            length^ -= 1
+        }
+        low, high: int = textFieldRange(ctx)
+        if KeyRepeated(&ctx.input, .LEFT) { textFieldMove(ctx, low if low < high && !shift else max(ctx.text_caret - 1, 0), shift) }
+        if KeyRepeated(&ctx.input, .RIGHT) { textFieldMove(ctx, high if low < high && !shift else min(ctx.text_caret + 1, length^), shift) }
+        if KeyPressed(&ctx.input, .HOME) { textFieldMove(ctx, 0, shift) }
+        if KeyPressed(&ctx.input, .END) { textFieldMove(ctx, length^, shift) }
+        if control && KeyPressed(&ctx.input, .A) {
+            ctx.text_anchor = 0
+            ctx.text_caret = length^
+        }
+        low, high = textFieldRange(ctx)
+        copied: string = string(buffer[low:high]) if low < high else string(buffer[:length^])
+        if control && KeyPressed(&ctx.input, .C) { ClipboardSet(ctx, copied) }
+        if control && KeyPressed(&ctx.input, .X) {
+            ClipboardSet(ctx, copied)
+            if low < high { textFieldDeleteSelection(ctx, buffer, length) } else { length^ = 0; ctx.text_caret = 0; ctx.text_anchor = 0 }
+        }
         if control && KeyPressed(&ctx.input, .V) {
-            drop(ctx, self, length)
+            textFieldDeleteSelection(ctx, buffer, length)
             TextFieldPaste(ctx, buffer, length)
         }
-        if control && KeyPressed(&ctx.input, .C) { ClipboardSet(ctx, string(buffer[:length^])) }
-        if control && KeyPressed(&ctx.input, .X) {
-            ClipboardSet(ctx, string(buffer[:length^]))
-            length^ = 0
-            if ctx.text_selected == self { ctx.text_selected = nil }
-        }
-        if control && KeyPressed(&ctx.input, .A) && length^ > 0 { ctx.text_selected = self }
         submitted = KeyPressed(&ctx.input, .ENTER)
     }
-    shown: string = string(buffer[:length^])
-    if len(shown) == 0 && !focused^ {
+    if length^ == 0 && !focused^ {
         DrawText(ctx, placeholder, {rect.x + 6, rect.y + (rect.w - GUI_TEXT_SIZE) * 0.5}, GUI_TEXT_SIZE, GRAY)
         return
     }
-    // the end of a long text: drop letters from the start until it fits
-    for len(shown) > 1 && MeasureText(ctx, shown, GUI_TEXT_SIZE).x > rect.z - 14 { shown = shown[1:] }
-    if ctx.text_selected == self && focused^ {
-        DrawRect(ctx, {rect.x + 5, rect.y + 4, MeasureText(ctx, shown, GUI_TEXT_SIZE).x + 3, rect.w - 8}, Color{150, 190, 245, 255})
+    // the part of the text that is shown: it starts where the caret is still in view and ends where the width is used up
+    mine: bool = ctx.text_owner == self
+    caret: int = ctx.text_caret if mine else length^
+    first: int = ctx.text_first if mine else 0
+    if first > caret || first > length^ { first = min(caret, length^) }
+    if textFieldWidth(ctx, buffer[first:caret]) > available {
+        low_first, high_first: int = first, caret                            // the smallest start from which the caret still fits
+        for low_first < high_first {
+            middle: int = (low_first + high_first) / 2
+            if textFieldWidth(ctx, buffer[middle:caret]) > available { low_first = middle + 1 } else { high_first = middle }
+        }
+        first = low_first
     }
-    DrawText(ctx, shown, {rect.x + 6, rect.y + (rect.w - GUI_TEXT_SIZE) * 0.5}, GUI_TEXT_SIZE, BLACK)
-    if focused^ && ctx.text_selected != self && int(ctx.time * 2) % 2 == 0 {
-        width: f32 = MeasureText(ctx, shown, GUI_TEXT_SIZE).x
-        DrawRect(ctx, {rect.x + 7 + width, rect.y + 4, 2, rect.w - 8}, BLACK)
+    if mine { ctx.text_first = first }
+    last: int = textFieldFit(ctx, buffer[:length^], first, available)
+    if focused^ && mine && ctx.text_anchor != ctx.text_caret {
+        low, high: int = textFieldRange(ctx)
+        from: f32 = rect.x + 6 + textFieldWidth(ctx, buffer[first:clamp(low, first, last)])
+        to: f32 = rect.x + 6 + textFieldWidth(ctx, buffer[first:clamp(high, first, last)])
+        DrawRect(ctx, {from - 1, rect.y + 4, to - from + 3, rect.w - 8}, Color{150, 190, 245, 255})
+    }
+    DrawText(ctx, string(buffer[first:last]), {rect.x + 6, rect.y + (rect.w - GUI_TEXT_SIZE) * 0.5}, GUI_TEXT_SIZE, BLACK)
+    if focused^ && int(ctx.time * 2) % 2 == 0 {
+        DrawRect(ctx, {rect.x + 7 + textFieldWidth(ctx, buffer[first:caret]), rect.y + 4, 2, rect.w - 8}, BLACK)
     }
     return
 }
 
-// Adds the clipboard to a text field's buffer (the first line of it, printable characters only)
+// The part of a text field that is selected: from, to (equal when nothing is). Only the field that has the keyboard has a selection.
+TextFieldSelection :: proc(ctx: ^Context, buffer: []u8) -> (from: int, to: int) {
+    if ctx.text_owner != raw_data(buffer) { return 0, 0 }
+    return min(ctx.text_anchor, ctx.text_caret), max(ctx.text_anchor, ctx.text_caret)
+}
+
+// The field that has the keyboard takes the caret state of `ctx`: a field that just got the focus has the caret at the end of its text
+@(private = "file")
+textFieldState :: proc(ctx: ^Context, self: rawptr, length: int) {
+    if ctx.text_owner != self {
+        ctx.text_owner = self
+        ctx.text_caret, ctx.text_anchor, ctx.text_first = length, length, 0
+        ctx.text_dragging = false
+    }
+    ctx.text_caret = min(ctx.text_caret, length)
+    ctx.text_anchor = min(ctx.text_anchor, length)
+}
+
+@(private = "file")
+textFieldRange :: proc(ctx: ^Context) -> (low: int, high: int) {
+    return min(ctx.text_anchor, ctx.text_caret), max(ctx.text_anchor, ctx.text_caret)
+}
+
+@(private = "file")
+textFieldMove :: proc(ctx: ^Context, to: int, extend: bool) {
+    ctx.text_caret = to
+    if !extend { ctx.text_anchor = to }
+}
+
+// Removes what is selected, true when there was something
+@(private = "file")
+textFieldDeleteSelection :: proc(ctx: ^Context, buffer: []u8, length: ^int) -> bool {
+    low, high: int = textFieldRange(ctx)
+    if low == high { return false }
+    copy(buffer[low:], buffer[high:length^])
+    length^ -= high - low
+    ctx.text_caret, ctx.text_anchor = low, low
+    return true
+}
+
+// A character at the caret, when there is room
+@(private = "file")
+textFieldInsert :: proc(ctx: ^Context, buffer: []u8, length: ^int, character: u8) {
+    if length^ >= len(buffer) { return }
+    copy(buffer[ctx.text_caret + 1:], buffer[ctx.text_caret:length^])
+    buffer[ctx.text_caret] = character
+    length^ += 1
+    ctx.text_caret += 1
+    ctx.text_anchor = ctx.text_caret
+}
+
+@(private = "file")
+textFieldWidth :: proc(ctx: ^Context, text: []u8) -> f32 {
+    if len(text) == 0 { return 0 }
+    return MeasureText(ctx, string(text), GUI_TEXT_SIZE).x
+}
+
+// The end of the part of `text` that fits in `available` from the index `first` (binary search: a text can be long)
+@(private = "file")
+textFieldFit :: proc(ctx: ^Context, text: []u8, first: int, available: f32) -> int {
+    low, high: int = first, len(text)
+    for low < high {
+        middle: int = (low + high + 1) / 2
+        if textFieldWidth(ctx, text[first:middle]) <= available { low = middle } else { high = middle - 1 }
+    }
+    return low
+}
+
+// The index of the character boundary nearest to the x of the mouse, in the part of the text that is shown
+@(private = "file")
+textFieldIndexAt :: proc(ctx: ^Context, text: []u8, left: f32, available: f32, x: f32) -> int {
+    first: int = ctx.text_first if ctx.text_owner == raw_data(text) else 0
+    first = min(first, len(text))
+    last: int = textFieldFit(ctx, text, first, available)
+    best: int = first
+    best_distance: f32 = abs(x - left)
+    for i in first + 1 ..= last {
+        distance: f32 = abs(x - (left + textFieldWidth(ctx, text[first:i])))
+        if distance < best_distance { best, best_distance = i, distance }
+    }
+    return best
+}
+
+// Inserts the clipboard at the caret of a text field (the first line of it, printable characters only)
 TextFieldPaste :: proc(ctx: ^Context, buffer: []u8, length: ^int) {
+    textFieldState(ctx, raw_data(buffer), length^)
     scratch: [CLIPBOARD_LOCAL]u8
     pasted: string = ClipboardGet(ctx, scratch[:])
     for i in 0 ..< len(pasted) {
         character: u8 = pasted[i]
         if character == '\n' || character == '\r' { break }
-        if character >= 32 && character < 127 && length^ < len(buffer) {
-            buffer[length^] = character
-            length^ += 1
-        }
+        if character >= 32 && character < 127 { textFieldInsert(ctx, buffer, length, character) }
     }
 }
