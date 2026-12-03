@@ -18,6 +18,7 @@ package oidc
 //         StoreRemove(path)                                        // sign out
 //     }
 
+import "core:fmt"
 import "core:mem"
 import "core:os"
 import "core:strings"
@@ -187,7 +188,16 @@ test_a_stored_login_is_written_and_read_back :: proc(t: ^testing.T) {
     path: string = testPath("roundtrip")
     defer testClean(path)
     stored: Stored = {provider = "Google", issuer = "https://accounts.google.com", client_id = "id-1", name = "Ada Lovelace", refresh_token = "1//refresh-token_value"}
-    testing.expect(t, StoreWrite(path, stored))
+    written: bool = StoreWrite(path, stored)
+    if !written {
+        // which step said no (a system that has a key keeper but fails here is the one to learn from)
+        sealed: [STORE_FILE_MAX]u8
+        _, protected := protect(transmute([]u8)string("probe"), STORE_ENTROPY, sealed[:])
+        slash: int = strings.last_index_byte(path, '/')
+        directory_error := os.make_directory_all(path[:slash])
+        fmt.eprintfln("STORE protect=%v directory_error=%v exists=%v path=%s", protected, directory_error, os.exists(path[:slash]), path)
+    }
+    testing.expect(t, written)
     buffer: [STORE_MAX_SIZE]u8
     read, ok := StoreRead(path, buffer[:])
     testing.expect(t, ok)
