@@ -25,7 +25,8 @@ HttpGet :: proc(port: int, path: string, buffer: []u8, timeout_ms: int = 2000) -
         if remaining <= 0 { break }
         net.set_option(socket, .Receive_Timeout, max(remaining, time.Millisecond))
         count, receive_error := net.recv_tcp(socket, buffer[length:])
-        if receive_error == .Timeout { continue }
+        // a receive that waited out its timeout is .Timeout on Windows and .Would_Block (EAGAIN) on Linux and macOS
+        if receive_error == .Timeout || receive_error == .Would_Block { continue }
         if receive_error != nil || count == 0 { break }
         length += count
         if httpComplete(string(buffer[:length])) { break }

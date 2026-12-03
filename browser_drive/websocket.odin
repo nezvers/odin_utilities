@@ -96,7 +96,7 @@ WebSocketConnect :: proc(ws: ^WebSocket, host: string, port: int, path: string, 
         }
         net.set_option(socket, .Receive_Timeout, 100 * time.Millisecond)
         count, receive_error := net.recv_tcp(socket, ws.incoming[ws.incoming_length:])
-        if receive_error != nil && receive_error != .Timeout {
+        if receive_error != nil && receive_error != .Timeout && receive_error != .Would_Block {
             net.close(socket)
             return false
         }
@@ -246,7 +246,7 @@ WebSocketReceive :: proc(ws: ^WebSocket, timeout_ms: int) -> (text: string, stat
         if remaining <= 0 { return "", .TIMEOUT }
         net.set_option(ws.socket, .Receive_Timeout, max(remaining, time.Millisecond))
         count, receive_error := net.recv_tcp(ws.socket, ws.incoming[ws.incoming_length:])
-        if receive_error == .Timeout { continue }
+        if receive_error == .Timeout || receive_error == .Would_Block { continue }
         if receive_error != nil || count == 0 {
             ws.open = false
             return "", .CLOSED
