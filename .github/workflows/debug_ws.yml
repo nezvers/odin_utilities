@@ -1,0 +1,20 @@
+name: debug ws
+on:
+  workflow_dispatch:
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: chrome websocket probe
+        run: |
+          which google-chrome chromium microsoft-edge firefox || true
+          google-chrome --version || true
+          google-chrome --headless=new --no-sandbox --disable-gpu --remote-debugging-port=9333 --user-data-dir=/tmp/probe_profile about:blank > /tmp/chrome.log 2>&1 &
+          sleep 6
+          echo "--- /json"; curl -s -i http://127.0.0.1:9333/json | head -30
+          ID=$(curl -s http://127.0.0.1:9333/json | python3 -c "import sys,json;print(json.load(sys.stdin)[0]['id'])")
+          echo "--- upgrade without Origin"
+          curl -s -i -N --max-time 3 -H "Connection: Upgrade" -H "Upgrade: websocket" -H "Sec-WebSocket-Version: 13" -H "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==" http://127.0.0.1:9333/devtools/page/$ID | head -12
+          echo "--- /json again"; curl -s http://127.0.0.1:9333/json | head -5
+          echo "--- chrome log"; grep -v dbus /tmp/chrome.log | head -20
