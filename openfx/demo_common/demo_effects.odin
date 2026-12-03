@@ -753,7 +753,10 @@ script: []kit.Step = {
     }, "text typed into the string parameter reaches the plug-in, which writes it to its echo parameter"),
     // The label "help" is a command: the plug-in asks the host for a dialog and the host answers it; other labels ask for nothing
     kit.Check(proc(ctx: ^kit.Context) -> bool { return dialogs_answered == 0 && slots[0].mock.messages == 0 }, "no dialog was asked for by a label that is no command"),
-    kit.KeyDownStep(.LEFT_CTRL), kit.Tap(.X), kit.KeyUpStep(.LEFT_CTRL),          // cuts the whole line
+    kit.KeyDownStep(.LEFT_CTRL), kit.Tap(.A), kit.KeyUpStep(.LEFT_CTRL),          // selects the whole line: what is typed next replaces it
+    kit.Wait(2),
+    kit.Capture("effects_selected"),
+    kit.Wait(1),
     kit.Type("help"),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
@@ -761,7 +764,7 @@ script: []kit.Step = {
     }, "the label help makes the plug-in ask for a dialog, the host answers it and the plug-in shows its help as a message"),
     kit.Capture("effects_help"),
     kit.Wait(1),
-    kit.KeyDownStep(.LEFT_CTRL), kit.Tap(.X), kit.KeyUpStep(.LEFT_CTRL),
+    kit.KeyDownStep(.LEFT_CTRL), kit.Tap(.A), kit.KeyUpStep(.LEFT_CTRL),
     kit.Type("Hello"),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool {

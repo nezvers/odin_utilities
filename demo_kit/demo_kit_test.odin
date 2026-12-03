@@ -456,12 +456,38 @@ field_script: []Step = {
     KeyUpStep(.LEFT_CTRL),
     Wait(2),
     Check(proc(ctx: ^Context) -> bool { return string(field.buffer[:field.length]) == "hellXY" }, "and ctrl+v brings it back"),
+    // Ctrl+A selects the line: what is typed, deleted or pasted replaces all of it
+    KeyDownStep(.LEFT_CTRL), Tap(.A), KeyUpStep(.LEFT_CTRL),
+    Wait(2),
+    Check(proc(ctx: ^Context) -> bool { return ctx.text_selected != nil && field.length == 6 }, "ctrl+a selects the line and leaves the text"),
+    Type("Q"),
+    Wait(2),
+    Check(proc(ctx: ^Context) -> bool { return string(field.buffer[:field.length]) == "Q" && ctx.text_selected == nil }, "typing replaces the selected line"),
+    Type("rs"),
+    KeyDownStep(.LEFT_CTRL), Tap(.A), KeyUpStep(.LEFT_CTRL),
+    Tap(.BACKSPACE),
+    Wait(2),
+    Check(proc(ctx: ^Context) -> bool { return field.length == 0 && ctx.text_selected == nil }, "backspace deletes the selected line"),
+    Type("cd"),
+    KeyDownStep(.LEFT_CTRL), Tap(.A), Tap(.C), KeyUpStep(.LEFT_CTRL),
+    Type("e"),
+    Wait(2),
+    Check(proc(ctx: ^Context) -> bool {
+        scratch: [CLIPBOARD_LOCAL]u8
+        return string(field.buffer[:field.length]) == "e" && ClipboardGet(ctx, scratch[:]) == "cd"
+    }, "ctrl+c copies the whole line and typing replaces it"),
+    KeyDownStep(.LEFT_CTRL), Tap(.A), Tap(.V), KeyUpStep(.LEFT_CTRL),
+    Wait(2),
+    Check(proc(ctx: ^Context) -> bool { return string(field.buffer[:field.length]) == "cd" && ctx.text_selected == nil }, "ctrl+v replaces the selected line"),
+    KeyDownStep(.LEFT_CTRL), Tap(.A), KeyUpStep(.LEFT_CTRL),
+    Wait(2),
+    Check(proc(ctx: ^Context) -> bool { return ctx.text_selected != nil }, "selected again"),
     Tap(.ENTER),
     Wait(2),
     Check(proc(ctx: ^Context) -> bool { return field.submitted == 1 }, "enter submits"),
     Click({600, 300}),
     Wait(2),
-    Check(proc(ctx: ^Context) -> bool { return !field.focused }, "a click elsewhere takes the focus away"),
+    Check(proc(ctx: ^Context) -> bool { return !field.focused && ctx.text_selected == nil }, "a click elsewhere takes the focus away and drops the selection"),
 }
 
 @(private = "file")
