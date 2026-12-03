@@ -208,6 +208,7 @@ KeyMapDefault :: proc() -> ui.KeyMap {
             enter = k(.ENTER), space = k(.SPACE), escape = k(.ESCAPE), tab = k(.TAB),
             up = k(.UP), down = k(.DOWN), left = k(.LEFT), right = k(.RIGHT), page_up = k(.PAGE_UP), page_down = k(.PAGE_DOWN), home = k(.HOME), end = k(.END),
             f2 = k(.F2), c = k(.C), x = k(.X), v = k(.V), a = k(.A), d = k(.D), z = k(.Z), y = k(.Y), i = k(.I), r = k(.R),
+            backspace = k(.BACKSPACE), delete = k(.DELETE),
         },
         {
             present = true, up = p(.DPAD_UP), down = p(.DPAD_DOWN), left = p(.DPAD_LEFT), right = p(.DPAD_RIGHT),
@@ -236,8 +237,8 @@ inputProbe :: proc(user: rawptr, device: ui.InputDevice, code: u16) -> bool {
     switch device {
     case .KEYBOARD:
         key: kit.Key = kit.Key(u8(code))
-        // the directions and the pages repeat while held (lists, menus, tables), the other keys act once
-        if key == .UP || key == .DOWN || key == .LEFT || key == .RIGHT || key == .PAGE_UP || key == .PAGE_DOWN { return key in source.keys_repeat }
+        // the directions, the pages and the deleting keys repeat while held (lists, menus, tables, text), the other keys act once
+        if key == .UP || key == .DOWN || key == .LEFT || key == .RIGHT || key == .PAGE_UP || key == .PAGE_DOWN || key == .BACKSPACE || key == .DELETE { return key in source.keys_repeat }
         return key in source.keys_pressed
     case .MOUSE: return kit.MouseButton(u8(code)) in source.mouse_pressed
     case .GAMEPAD: return kit.PadButton(u8(code)) in source.pad_pressed

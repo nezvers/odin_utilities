@@ -269,6 +269,7 @@ KeyMapDefault :: proc() -> ui.KeyMap {
             enter = k(.Enter), space = k(.Space), escape = k(.Escape), tab = k(.Tab),
             up = k(.Up), down = k(.Down), left = k(.Left), right = k(.Right), page_up = k(.Page_Up), page_down = k(.Page_Down), home = k(.Home), end = k(.End),
             f2 = k(.F2), c = k(.C), x = k(.X), v = k(.V), a = k(.A), d = k(.D), z = k(.Z), y = k(.Y), i = k(.I), r = k(.R),
+            backspace = k(.Backspace), delete = k(.Delete),
         },
         {
             present = true, up = p(.Left_Face_Up), down = p(.Left_Face_Down), left = p(.Left_Face_Left), right = p(.Left_Face_Right),
@@ -290,14 +291,14 @@ KeyMapOf :: proc() -> ^ui.KeyMap {
     return &keymap
 }
 
-// What went down in this frame, for the table. The arrows and the page keys repeat while held, like in a text editor.
+// What went down in this frame, for the table. The arrows, the page keys and the deleting keys repeat while held, like in a text editor.
 @(private)
 inputProbe :: proc(user: rawptr, device: ui.InputDevice, code: u16) -> bool {
     switch device {
     case .KEYBOARD:
         key: karl2d.Keyboard_Key = karl2d.Keyboard_Key(code)
         #partial switch key {
-        case .Up, .Down, .Left, .Right, .Page_Up, .Page_Down: return karl2d.key_went_down(key, allow_repeat = true)
+        case .Up, .Down, .Left, .Right, .Page_Up, .Page_Down, .Backspace, .Delete: return karl2d.key_went_down(key, allow_repeat = true)
         }
         return karl2d.key_went_down(key)
     case .MOUSE:

@@ -383,6 +383,7 @@ KeyMapDefault :: proc() -> ui.KeyMap {
             enter = k(.ENTER), keypad_enter = k(.KP_ENTER), space = k(.SPACE), escape = k(.ESCAPE), tab = k(.TAB),
             up = k(.UP), down = k(.DOWN), left = k(.LEFT), right = k(.RIGHT), page_up = k(.PAGE_UP), page_down = k(.PAGE_DOWN), home = k(.HOME), end = k(.END),
             f2 = k(.F2), c = k(.C), x = k(.X), v = k(.V), a = k(.A), d = k(.D), z = k(.Z), y = k(.Y), i = k(.I), r = k(.R),
+            backspace = k(.BACKSPACE), delete = k(.DELETE),
         },
         {
             present = true, up = p(.LEFT_FACE_UP), down = p(.LEFT_FACE_DOWN), left = p(.LEFT_FACE_LEFT), right = p(.LEFT_FACE_RIGHT),
@@ -412,7 +413,7 @@ inputProbe :: proc(user: rawptr, device: ui.InputDevice, code: u16) -> bool {
         key: rl.KeyboardKey = rl.KeyboardKey(code)
         if rl.IsKeyPressed(key) { return true }
         #partial switch key {
-        case .UP, .DOWN, .LEFT, .RIGHT, .PAGE_UP, .PAGE_DOWN: return rl.IsKeyPressedRepeat(key)
+        case .UP, .DOWN, .LEFT, .RIGHT, .PAGE_UP, .PAGE_DOWN, .BACKSPACE, .DELETE: return rl.IsKeyPressedRepeat(key)
         }
     case .MOUSE:
         return rl.IsMouseButtonPressed(rl.MouseButton(code))

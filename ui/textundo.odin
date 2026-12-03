@@ -101,8 +101,10 @@ textFieldEdit :: proc(ctx: ^Context, state: ^WidgetState, buffer: []u8, length: 
     had_selection: bool = high > low
     cursor_before: int = state.cursor
     input: ^Input = &ctx.input
-    typed: bool = input.text_count > 0 && .PASTE not_in input.actions && .CUT not_in input.actions && .BACKSPACE not_in input.keys && .DELETE not_in input.keys
-    erased: bool = input.text_count == 0 && .BACKSPACE in input.keys && .DELETE not_in input.keys && .PASTE not_in input.actions && .CUT not_in input.actions
+    backspace: bool = .TEXT_BACKSPACE in input.actions || .TEXT_BACKSPACE_WORD in input.actions
+    delete: bool = .TEXT_DELETE in input.actions || .TEXT_DELETE_WORD in input.actions
+    typed: bool = input.text_count > 0 && .PASTE not_in input.actions && .CUT not_in input.actions && !backspace && !delete
+    erased: bool = input.text_count == 0 && backspace && !delete && .PASTE not_in input.actions && .CUT not_in input.actions
     changed, submitted = textFieldEditKeys(ctx, state, buffer, length, multiline, read_only)
     if changed && undo.count > 0 {
         kind: TextUndoKind = .NONE

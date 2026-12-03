@@ -78,7 +78,7 @@ test_a_key_map_turns_what_went_down_into_actions_by_its_modifiers :: proc(t: ^te
 test_the_default_table_is_made_from_the_key_numbers_of_a_framework :: proc(t: ^testing.T) {
     keys: DefaultKeys = {
         enter = 10, keypad_enter = 11, space = 12, escape = 13, tab = 14, up = 20, down = 21, left = 22, right = 23, page_up = 24, page_down = 25, home = 26, end = 27,
-        f2 = 30, c = 31, x = 32, v = 33, a = 34, d = 35, z = 36, y = 37, i = 38, r = 39,
+        f2 = 30, c = 31, x = 32, v = 33, a = 34, d = 35, z = 36, y = 37, i = 38, r = 39, backspace = 40, delete = 41,
     }
     table: KeyMap = KeyMapFromCodes(keys, {present = true, up = 0, down = 1, left = 2, right = 3, accept = 4, cancel = 5, previous = 6, next = 7})
     down: Down
@@ -96,9 +96,23 @@ test_the_default_table_is_made_from_the_key_numbers_of_a_framework :: proc(t: ^t
     down = {pad = {0 = 6}, pad_count = 1}
     testing.expect_value(t, actions(&table, &down), Actions{.FOCUS_PREV})
     down = {keys = {0 = 22}, count = 1}
-    testing.expect_value(t, actions(&table, &down), Actions{.LEFT})
+    testing.expect_value(t, actions(&table, &down), Actions{.LEFT, .TEXT_LEFT})                      // the caret of a text field walks with it
+    testing.expect_value(t, actions(&table, &down, {.SHIFT}), Actions{.LEFT, .TEXT_LEFT})            // Shift extends a selection: the same move
+    testing.expect_value(t, actions(&table, &down, {.CTRL}), Actions{.LEFT, .TEXT_WORD_LEFT})
     testing.expect_value(t, actions(&table, &down, {.ALT}), Actions{.ROTATE_LEFT})                   // Alt turns, it is no arrow
     testing.expect_value(t, actions(&table, &down, {.ALT, .CTRL}), Actions{.LEFT})
+    down = {keys = {0 = 40}, count = 1}
+    testing.expect_value(t, actions(&table, &down), Actions{.TEXT_BACKSPACE})
+    testing.expect_value(t, actions(&table, &down, {.CTRL}), Actions{.TEXT_BACKSPACE_WORD})
+    down = {keys = {0 = 41}, count = 1}
+    testing.expect_value(t, actions(&table, &down), Actions{.TEXT_DELETE})
+    // a program rebinds a text editing key like any other: Backspace of the field on key 50
+    KeyMapClear(&table, .TEXT_BACKSPACE)
+    KeyMapSet(&table, .TEXT_BACKSPACE, 0, {device = .KEYBOARD, code = 50, ctrl = .NO})
+    down = {keys = {0 = 40}, count = 1}
+    testing.expect_value(t, actions(&table, &down), Actions{})
+    down = {keys = {0 = 50}, count = 1}
+    testing.expect_value(t, actions(&table, &down), Actions{.TEXT_BACKSPACE})
     down = {keys = {0 = 36}, count = 1}
     testing.expect_value(t, actions(&table, &down, {.CTRL}), Actions{.UNDO})
     testing.expect_value(t, actions(&table, &down, {.CTRL, .SHIFT}), Actions{.REDO})
