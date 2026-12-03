@@ -124,7 +124,9 @@ drivePage :: proc(t: ^testing.T, browser: Browser) {
     driver: ^Driver = new(Driver)
     defer free(driver)
     name: string = BrowserName(browser)
-    if error := DriverStart(driver, {browser = browser}); error != .NONE {
+    // A cold CI runner starts Edge in about 20 s (its debugging port answers only then), more than the 15 s of the default
+    start_timeout: int = 60_000 if os.get_env("CI", context.temp_allocator) != "" else 0
+    if error := DriverStart(driver, {browser = browser, timeout_ms = start_timeout}); error != .NONE {
         testing.expectf(t, false, "%s starts: %v %s", name, error, DriverLastError(driver))
         // The browser says why on its own stderr; the driver cannot show it, so run it once more for a second and print what it wrote.
         if os.get_env("CI", context.temp_allocator) != "" && browser != .FIREFOX {
