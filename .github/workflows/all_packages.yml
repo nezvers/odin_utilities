@@ -1,4 +1,4 @@
-# Every package of odin_utilities on Linux and macOS arm64 (tests, no windows and no browsers): finds what only Windows compiles or runs.
+# Every package of odin_utilities on Linux, macOS arm64 and Windows (tests and the browser checks of the packages): finds what only one platform compiles or runs.
 # Manual: the whole run takes minutes, `gh workflow run all_packages.yml`, then `odin run tool/ci -- all_packages.yml --wait --log`.
 name: all packages
 
@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: [ubuntu-latest, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -33,6 +33,7 @@ jobs:
           token: ${{ secrets.GITHUB_TOKEN }}
       # The vendor libraries of Odin that are C sources (not shipped compiled on Linux) and the Karl2D fork the glue packages import.
       - name: Build the vendor libraries
+        if: runner.os != 'Windows'          # Odin ships them compiled there
         run: |
           ODIN_ROOT="$(odin root)"
           bash "$ODIN_ROOT/vendor/stb/src/build_stb.sh"
