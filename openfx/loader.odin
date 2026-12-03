@@ -8,6 +8,7 @@ import "core:dynlib"
 import "core:testing"
 import "core:os"
 import "core:fmt"
+import "core:slice"
 import "core:strings"
 
 OfxLibrary :: struct {
@@ -117,6 +118,8 @@ OfxBuildPluginBundle :: proc(source: string, bundle: string, log: ^string = nil,
 OfxFindBundles :: proc(root: string, allocator := context.allocator) -> (paths: [dynamic]string) {
     paths = make([dynamic]string, allocator)
     findBundles(root, &paths, 0, allocator)
+    // the order of a directory listing is the file system's (alphabetical on Windows and macOS, not on Linux): a host that loads in this order must not depend on it
+    slice.sort(paths[:])
     return
 }
 
