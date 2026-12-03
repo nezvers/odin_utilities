@@ -14,5 +14,14 @@ jobs:
       - uses: laytan/setup-odin@v2
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
+      # The vendor libraries of Odin that are C sources (not shipped compiled on Linux) and the Karl2D fork the glue packages import.
+      - name: Build the vendor libraries
+        run: |
+          ODIN_ROOT="$(odin root)"
+          make -C "$ODIN_ROOT/vendor/stb/src"
+          make -C "$ODIN_ROOT/vendor/miniaudio/src"
+          bash "$ODIN_ROOT/vendor/box2d/build_box2d.sh"
+      - name: Get the Karl2D fork
+        run: git clone --depth 1 --branch render3d https://github.com/nezvers/karl2d_fork.git karl2d
       - name: Test every package
         run: odin run tool/test -- --all --jobs 4
