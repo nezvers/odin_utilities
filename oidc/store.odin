@@ -99,26 +99,24 @@ lineSafe :: proc(text: string) -> bool {
 // Writes the file, encrypted (the folder is made when it is missing). False when nothing can be kept safely here (no protection), a field has a line break (the content is one value per line), there is
 // no refresh token, or the file cannot be written. Nothing is written in those cases.
 StoreWrite :: proc(path: string, stored: Stored) -> bool {
-    if !StoreAvailable() { fmt.eprintfln("STOREW 1"); return false }
-    if stored.refresh_token == "" || stored.issuer == "" || stored.client_id == "" { fmt.eprintfln("STOREW 2"); return false }
+    if !StoreAvailable() { return false }
+    if stored.refresh_token == "" || stored.issuer == "" || stored.client_id == "" { return false }
     for field in ([]string{stored.provider, stored.issuer, stored.client_id, stored.name, stored.refresh_token}) {
-        if !lineSafe(field) { fmt.eprintfln("STOREW 3"); return false }
+        if !lineSafe(field) { return false }
     }
     plain: string = strings.concatenate({"provider=", stored.provider, "\nissuer=", stored.issuer, "\nclient_id=", stored.client_id, "\nname=", stored.name, "\nrefresh_token=", stored.refresh_token, "\n"}, context.temp_allocator)
     defer StoreWipe(transmute([]u8)plain)
-    if len(plain) > STORE_MAX_SIZE { fmt.eprintfln("STOREW 4"); return false }
+    if len(plain) > STORE_MAX_SIZE { return false }
     cipher_buffer: [STORE_FILE_MAX]u8
     cipher, protected := protect(transmute([]u8)plain, STORE_ENTROPY, cipher_buffer[:])
-    if !protected { fmt.eprintfln("STOREW 5"); return false }
+    if !protected { return false }
     slash: int = strings.last_index_byte(path, '/')
-    if slash > 0 && os.make_directory_all(path[:slash]) != nil && !os.exists(path[:slash]) { fmt.eprintfln("STOREW 6"); return false }
+    if slash > 0 && os.make_directory_all(path[:slash]) != nil && !os.exists(path[:slash]) { return false }
     file := make([]u8, len(STORE_MAGIC) + len(cipher), context.temp_allocator)
     copy(file, STORE_MAGIC)
     copy(file[len(STORE_MAGIC):], cipher)
     _ = os.remove(path)                                   // a shorter file written over a longer one must not keep the tail of it
-    werr := os.write_entire_file(path, file, {.Read_User, .Write_User})
-    fmt.eprintfln("STOREW end %v len=%d", werr, len(file))
-    return werr == nil
+    return os.write_entire_file(path, file, {.Read_User, .Write_User}) == nil
 }
 
 // Reads and decrypts it: the strings of the result point into `buffer`. False when there is no file, it is not one of ours, it was made under another account or computer, it was changed, `buffer` is too
@@ -197,8 +195,6 @@ test_a_stored_login_is_written_and_read_back :: proc(t: ^testing.T) {
         _, protected := protect(transmute([]u8)string("probe"), STORE_ENTROPY, sealed[:])
         slash: int = strings.last_index_byte(path, '/')
         directory_error := os.make_directory_all(path[:slash])
-        write_error := os.write_entire_file(path, transmute([]u8)string("probe"), {.Read_User, .Write_User})
-        fmt.eprintfln("STORE write_error=%v", write_error)
         fmt.eprintfln("STORE protect=%v directory_error=%v exists=%v path=%s", protected, directory_error, os.exists(path[:slash]), path)
     }
     testing.expect(t, written)

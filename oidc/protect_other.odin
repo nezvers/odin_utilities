@@ -13,6 +13,7 @@ import "core:crypto"
 import "core:encoding/hex"
 import "core:os"
 import "core:strings"
+import "core:sync"
 
 @(private = "file")
 KEY_SERVICE :: "odin_utilities.oidc.store"
@@ -20,14 +21,17 @@ KEY_SERVICE :: "odin_utilities.oidc.store"
 KEY_ACCOUNT :: "store-key"
 
 @(private = "file")
+tool_lock: sync.Mutex
+@(private = "file")
 tool_checked: bool
 @(private = "file")
 tool_present: bool
 
 // Is there a keychain tool that starts (checked once)
 protectionAvailable :: proc() -> bool {
+    // the tests (and a program with several threads) ask at the same time: a second caller must wait for the answer, not read "not yet" as "no"
+    sync.mutex_guard(&tool_lock)
     if !tool_checked {
-        tool_checked = true
         when ODIN_OS == .Darwin {
             tool_present = os.exists("/usr/bin/security")
         } else {
@@ -42,6 +46,7 @@ protectionAvailable :: proc() -> bool {
             tool_present = keyFetch(&key, true)
             crypto.zero_explicit(&key, size_of(key))
         }
+        tool_checked = true
     }
     return tool_present
 }
