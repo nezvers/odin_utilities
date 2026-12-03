@@ -280,12 +280,10 @@ UiTextArea :: proc(ctx: ^Context, name: string, buffer: []u8, length: ^int, size
                 move(state, int(line.start) + within, shift)
             }
         }
-        if .HOME in input.keys {
-            move(state, 0 if ctrl else int(lines[row].start), shift)
-        }
-        if .END in input.keys {
-            move(state, length^ if ctrl else areaLineLimit(text, lines[row], row == count - 1), shift)
-        }
+        if .TEXT_START in input.actions { move(state, 0, shift) }
+        if .TEXT_LINE_START in input.actions { move(state, int(lines[row].start), shift) }
+        if .TEXT_END in input.actions { move(state, length^, shift) }
+        if .TEXT_LINE_END in input.actions { move(state, areaLineLimit(text, lines[row], row == count - 1), shift) }
         if vertical != 0 {
             state.last_cursor = state.cursor            // the column stays: it is not a move to a new place
         }

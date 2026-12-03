@@ -111,6 +111,7 @@ DefaultKeys :: struct {
     enter, keypad_enter, space, escape, tab: u16,
     up, down, left, right, page_up, page_down, home, end: u16,
     f2, c, x, v, a, d, z, y, i, r: u16,
+    backspace, delete: u16,         // the keys of text editing
 }
 
 // The buttons of a gamepad for the default table: the d-pad, the confirm and cancel buttons and the two shoulders. `present` is false for a framework or a program
@@ -178,5 +179,18 @@ KeyMapFromCodes :: proc "contextless" (keys: DefaultKeys, pad: DefaultPad = {}) 
     key(&table, &next, .REPEAT, keys.d, ctrl = .NO, alt = .YES)
     key(&table, &next, .ROTATE_LEFT, keys.left, ctrl = .NO, alt = .YES)
     key(&table, &next, .ROTATE_RIGHT, keys.right, ctrl = .NO, alt = .YES)
+    // Text editing. Shift is ANY on the moves: Shift + the key is the same move that extends the selection. Alt + the arrows are the timeline's, so they are not a caret move.
+    key(&table, &next, .TEXT_LEFT, keys.left, ctrl = .NO, alt = .NO)
+    key(&table, &next, .TEXT_RIGHT, keys.right, ctrl = .NO, alt = .NO)
+    key(&table, &next, .TEXT_WORD_LEFT, keys.left, ctrl = .YES, alt = .NO)
+    key(&table, &next, .TEXT_WORD_RIGHT, keys.right, ctrl = .YES, alt = .NO)
+    key(&table, &next, .TEXT_LINE_START, keys.home, ctrl = .NO)
+    key(&table, &next, .TEXT_LINE_END, keys.end, ctrl = .NO)
+    key(&table, &next, .TEXT_START, keys.home, ctrl = .YES)
+    key(&table, &next, .TEXT_END, keys.end, ctrl = .YES)
+    key(&table, &next, .TEXT_BACKSPACE, keys.backspace, ctrl = .NO)
+    key(&table, &next, .TEXT_DELETE, keys.delete, ctrl = .NO)
+    key(&table, &next, .TEXT_BACKSPACE_WORD, keys.backspace, ctrl = .YES)
+    key(&table, &next, .TEXT_DELETE_WORD, keys.delete, ctrl = .YES)
     return table
 }

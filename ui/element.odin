@@ -338,8 +338,22 @@ Action :: enum u8 {
     RENAME,         // F2: the tree edits the name of the selected node
     ROTATE_LEFT,    // Alt + Left, Alt + Right: the selected automation points move around the timeline by a step (instead of the focus going left or right)
     ROTATE_RIGHT,
+    // The keys of text editing (UiTextField, UiTextArea): what a key does in a field that has the focus is an action too, so a program rebinds it like any other hotkey (Shift is the
+    // modifier that extends the selection: Shift + any of the moves selects, so a binding of a move has `shift` ANY). They repeat while held.
+    TEXT_LEFT,              // the caret one letter left (a selection closes at its start): Left
+    TEXT_RIGHT,             // Right
+    TEXT_WORD_LEFT,         // to the start of the word before the caret: Ctrl + Left
+    TEXT_WORD_RIGHT,        // Ctrl + Right
+    TEXT_LINE_START,        // the start of the line (the whole text of a one line field): Home
+    TEXT_LINE_END,          // End
+    TEXT_START,             // the start of the whole text: Ctrl + Home
+    TEXT_END,               // Ctrl + End
+    TEXT_BACKSPACE,         // the letter before the caret, or the selection: Backspace
+    TEXT_DELETE,            // the letter after the caret, or the selection: Delete
+    TEXT_BACKSPACE_WORD,    // the word before the caret: Ctrl + Backspace
+    TEXT_DELETE_WORD,       // the word after the caret: Ctrl + Delete
 }
-Actions :: bit_set[Action; u32]
+Actions :: bit_set[Action; u64]
 
 // Keys that change what another key means: Shift extends a selection, Ctrl moves by a word
 Modifier :: enum u8 {
