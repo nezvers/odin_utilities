@@ -193,31 +193,47 @@ Label :: proc(ctx: ^Context, position: Vec2, text: string, color: Color = BLACK)
 }
 
 // A line of text that the keyboard types into. `focused` is where the focus is kept (the field takes it when it is clicked and gives it up when something else is): the characters typed this frame
-// are added, Backspace removes one, Ctrl+V pastes the clipboard (one line, no control characters), Ctrl+C copies, Ctrl+X cuts (copies the whole line and clears it), Enter is `submitted`. `buffer` is the text (`length` of it is used); what does
+// are added, Backspace removes one, Ctrl+V pastes the clipboard (one line, no control characters), Ctrl+C copies, Ctrl+X cuts (copies the whole line and clears it), Ctrl+A selects the whole line (the only selection there is: typing, Backspace and Ctrl+V replace it, a click or losing the focus drops it), Enter is `submitted`. `buffer` is the text (`length` of it is used); what does
 // not fit is not added. A long text shows its end.
 //
 //     kit.TextField(ctx, {10, 10, 300, 28}, name[:], &name_length, &focus_name, "your name")
 TextField :: proc(ctx: ^Context, rect: Rect, buffer: []u8, length: ^int, focused: ^bool, placeholder: string = "") -> (submitted: bool) {
     hovered: bool = guiHovered(ctx, rect)
     if MousePressed(&ctx.input) { focused^ = hovered }
+    self: rawptr = raw_data(buffer)
+    if (MousePressed(&ctx.input) || !focused^) && ctx.text_selected == self { ctx.text_selected = nil }
     DrawRect(ctx, rect, WHITE)
     DrawRectOutline(ctx, rect, 2 if focused^ else 1, DARK_BLUE if focused^ else GUI_BORDER)
     if focused^ {
+        // what the keys do to a selected line: it is replaced (typing, paste) or deleted (Backspace); copy and cut take the whole line either way
+        drop :: proc(ctx: ^Context, self: rawptr, length: ^int) {
+            if ctx.text_selected == self { length^ = 0; ctx.text_selected = nil }
+        }
         for i in 0 ..< int(ctx.input.text_count) {
             character: u8 = ctx.input.text[i]
-            if character >= 32 && character < 127 && length^ < len(buffer) {
-                buffer[length^] = character
-                length^ += 1
+            if character >= 32 && character < 127 {
+                drop(ctx, self, length)
+                if length^ < len(buffer) {
+                    buffer[length^] = character
+                    length^ += 1
+                }
             }
         }
-        if KeyPressed(&ctx.input, .BACKSPACE) && length^ > 0 { length^ -= 1 }
+        if KeyPressed(&ctx.input, .BACKSPACE) {
+            if ctx.text_selected == self { drop(ctx, self, length) } else if length^ > 0 { length^ -= 1 }
+        }
         control: bool = KeyDown(&ctx.input, .LEFT_CTRL) || KeyDown(&ctx.input, .RIGHT_CTRL)
-        if control && KeyPressed(&ctx.input, .V) { TextFieldPaste(ctx, buffer, length) }
+        if control && KeyPressed(&ctx.input, .V) {
+            drop(ctx, self, length)
+            TextFieldPaste(ctx, buffer, length)
+        }
         if control && KeyPressed(&ctx.input, .C) { ClipboardSet(ctx, string(buffer[:length^])) }
-        if control && KeyPressed(&ctx.input, .X) {          // no selection in this field: the whole line is what is cut
+        if control && KeyPressed(&ctx.input, .X) {
             ClipboardSet(ctx, string(buffer[:length^]))
             length^ = 0
+            if ctx.text_selected == self { ctx.text_selected = nil }
         }
+        if control && KeyPressed(&ctx.input, .A) && length^ > 0 { ctx.text_selected = self }
         submitted = KeyPressed(&ctx.input, .ENTER)
     }
     shown: string = string(buffer[:length^])
@@ -227,8 +243,11 @@ TextField :: proc(ctx: ^Context, rect: Rect, buffer: []u8, length: ^int, focused
     }
     // the end of a long text: drop letters from the start until it fits
     for len(shown) > 1 && MeasureText(ctx, shown, GUI_TEXT_SIZE).x > rect.z - 14 { shown = shown[1:] }
+    if ctx.text_selected == self && focused^ {
+        DrawRect(ctx, {rect.x + 5, rect.y + 4, MeasureText(ctx, shown, GUI_TEXT_SIZE).x + 3, rect.w - 8}, Color{150, 190, 245, 255})
+    }
     DrawText(ctx, shown, {rect.x + 6, rect.y + (rect.w - GUI_TEXT_SIZE) * 0.5}, GUI_TEXT_SIZE, BLACK)
-    if focused^ && int(ctx.time * 2) % 2 == 0 {
+    if focused^ && ctx.text_selected != self && int(ctx.time * 2) % 2 == 0 {
         width: f32 = MeasureText(ctx, shown, GUI_TEXT_SIZE).x
         DrawRect(ctx, {rect.x + 7 + width, rect.y + 4, 2, rect.w - 8}, BLACK)
     }
