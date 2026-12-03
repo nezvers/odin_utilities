@@ -193,7 +193,7 @@ Label :: proc(ctx: ^Context, position: Vec2, text: string, color: Color = BLACK)
 }
 
 // A line of text that the keyboard types into. `focused` is where the focus is kept (the field takes it when it is clicked and gives it up when something else is): the characters typed this frame
-// are added, Backspace removes one, Ctrl+V pastes the clipboard (one line, no control characters), Ctrl+C copies, Enter is `submitted`. `buffer` is the text (`length` of it is used); what does
+// are added, Backspace removes one, Ctrl+V pastes the clipboard (one line, no control characters), Ctrl+C copies, Ctrl+X cuts (copies the whole line and clears it), Enter is `submitted`. `buffer` is the text (`length` of it is used); what does
 // not fit is not added. A long text shows its end.
 //
 //     kit.TextField(ctx, {10, 10, 300, 28}, name[:], &name_length, &focus_name, "your name")
@@ -214,6 +214,10 @@ TextField :: proc(ctx: ^Context, rect: Rect, buffer: []u8, length: ^int, focused
         control: bool = KeyDown(&ctx.input, .LEFT_CTRL) || KeyDown(&ctx.input, .RIGHT_CTRL)
         if control && KeyPressed(&ctx.input, .V) { TextFieldPaste(ctx, buffer, length) }
         if control && KeyPressed(&ctx.input, .C) { ClipboardSet(ctx, string(buffer[:length^])) }
+        if control && KeyPressed(&ctx.input, .X) {          // no selection in this field: the whole line is what is cut
+            ClipboardSet(ctx, string(buffer[:length^]))
+            length^ = 0
+        }
         submitted = KeyPressed(&ctx.input, .ENTER)
     }
     shown: string = string(buffer[:length^])
