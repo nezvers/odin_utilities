@@ -26,6 +26,7 @@ jobs:
         run: git clone --depth 1 --branch render3d https://github.com/nezvers/karl2d_fork.git karl2d
       - name: hot_reload by hand
         run: |
+          sudo apt-get install -y gdb > /dev/null
           cd hot_reload
-          odin test . -strict-style -vet -out:hr_test.bin 2>&1 | tail -40
-          echo "exit: ${PIPESTATUS[0]}"
+          odin build . -build-mode:test -debug -strict-style -vet -out:hr_test.bin
+          ODIN_TEST_THREADS=1 gdb -batch -ex run -ex bt -ex "info registers rip rsp" ./hr_test.bin 2>&1 | tail -40
