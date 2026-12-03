@@ -24,9 +24,5 @@ jobs:
           sudo apt-get install -y lld        # wasm-ld for web_build
       - name: Get the Karl2D fork
         run: git clone --depth 1 --branch render3d https://github.com/nezvers/karl2d_fork.git karl2d
-      - name: hot_reload by hand
-        run: |
-          sudo apt-get install -y gdb > /dev/null
-          cd hot_reload
-          odin build . -build-mode:test -debug -strict-style -vet -out:hr_test.bin
-          ODIN_TEST_THREADS=1 gdb -batch -ex run -ex "shell ls -la /tmp/odin_utilities_hot_reload_test /tmp/odin_utilities_hot_reload_test/variants /tmp/odin_utilities_hot_reload_test/copies" ./hr_test.bin 2>&1 | tail -40
+      - name: file round trip
+        run: odin run zz_rw
