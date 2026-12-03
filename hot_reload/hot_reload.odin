@@ -117,6 +117,37 @@ ApiIsComplete :: proc(api: ^Api) -> bool {
         api.memory_layout != nil && api.release != nil && api.reloaded != nil
 }
 
+// False for an ELF file that ends before one of its segments does (a DLL that is still being written). Every other file is passed on to
+// the loader, which refuses what is no DLL; only the cut ELF file is the one it cannot survive.
+@(private)
+DllIsComplete :: proc(path: string) -> bool {
+    when ODIN_OS == .Linux || ODIN_OS == .FreeBSD || ODIN_OS == .OpenBSD || ODIN_OS == .NetBSD {
+        data, read_error := os.read_entire_file(path, context.temp_allocator)
+        if read_error != nil { return false }
+        ELF_HEADER_SIZE :: 64
+        if len(data) < ELF_HEADER_SIZE || data[0] != 0x7f || data[1] != 'E' || data[2] != 'L' || data[3] != 'F' { return true }
+        if data[4] != 2 || data[5] != 1 { return true }          // only 64 bit little endian is checked
+        read_u16 :: proc(data: []u8, at: int) -> int { return int(data[at]) | int(data[at + 1]) << 8 }
+        read_u64 :: proc(data: []u8, at: int) -> u64 {
+            value: u64
+            for i in 0 ..< 8 { value |= u64(data[at + i]) << uint(8 * i) }
+            return value
+        }
+        table: u64 = read_u64(data, 0x20)
+        entry_size, entry_count: int = read_u16(data, 0x36), read_u16(data, 0x38)
+        if entry_size < 56 { return false }
+        if table + u64(entry_size * entry_count) > u64(len(data)) { return false }
+        for i in 0 ..< entry_count {
+            at: int = int(table) + i * entry_size
+            offset, size: u64 = read_u64(data, at + 8), read_u64(data, at + 32)
+            if offset + size > u64(len(data)) { return false }
+        }
+        return true
+    } else {
+        return true
+    }
+}
+
 // Copy the DLL to a versioned name and load the copy. A DLL that is still being written, or that doesn't match, is not fatal
 @(private)
 LoadApi :: proc(hot_reload: ^HotReload, version: int) -> (api: Api, ok: bool) {
@@ -130,6 +161,12 @@ LoadApi :: proc(hot_reload: ^HotReload, version: int) -> (api: Api, ok: bool) {
     api.copy_length = len(copy_path)
 
     if os.copy_file(copy_path, hot_reload.config.dll_path) != nil {
+        return
+    }
+
+    // Windows refuses a half written DLL cleanly; dlopen of a cut ELF file kills the process with SIGBUS (the loader zeroes memory that
+    // lies behind the end of the file), so the file is checked first.
+    if !DllIsComplete(copy_path) {
         return
     }
 
