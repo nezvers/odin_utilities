@@ -422,6 +422,12 @@ Field :: struct {
 }
 @(private = "file")
 field: Field
+
+@(private = "file")
+selectedCount :: proc(ctx: ^Context) -> int {
+    from, to := TextFieldSelection(ctx, field.buffer[:])
+    return to - from
+}
 field_lock: sync.Mutex
 
 @(private = "file")
@@ -459,15 +465,15 @@ field_script: []Step = {
     // Ctrl+A selects the line: what is typed, deleted or pasted replaces all of it
     KeyDownStep(.LEFT_CTRL), Tap(.A), KeyUpStep(.LEFT_CTRL),
     Wait(2),
-    Check(proc(ctx: ^Context) -> bool { return ctx.text_selected != nil && field.length == 6 }, "ctrl+a selects the line and leaves the text"),
+    Check(proc(ctx: ^Context) -> bool { return selectedCount(ctx) > 0 && field.length == 6 }, "ctrl+a selects the line and leaves the text"),
     Type("Q"),
     Wait(2),
-    Check(proc(ctx: ^Context) -> bool { return string(field.buffer[:field.length]) == "Q" && ctx.text_selected == nil }, "typing replaces the selected line"),
+    Check(proc(ctx: ^Context) -> bool { return string(field.buffer[:field.length]) == "Q" && selectedCount(ctx) == 0 }, "typing replaces the selected line"),
     Type("rs"),
     KeyDownStep(.LEFT_CTRL), Tap(.A), KeyUpStep(.LEFT_CTRL),
     Tap(.BACKSPACE),
     Wait(2),
-    Check(proc(ctx: ^Context) -> bool { return field.length == 0 && ctx.text_selected == nil }, "backspace deletes the selected line"),
+    Check(proc(ctx: ^Context) -> bool { return field.length == 0 && selectedCount(ctx) == 0 }, "backspace deletes the selected line"),
     Type("cd"),
     KeyDownStep(.LEFT_CTRL), Tap(.A), Tap(.C), KeyUpStep(.LEFT_CTRL),
     Type("e"),
@@ -478,16 +484,59 @@ field_script: []Step = {
     }, "ctrl+c copies the whole line and typing replaces it"),
     KeyDownStep(.LEFT_CTRL), Tap(.A), Tap(.V), KeyUpStep(.LEFT_CTRL),
     Wait(2),
-    Check(proc(ctx: ^Context) -> bool { return string(field.buffer[:field.length]) == "cd" && ctx.text_selected == nil }, "ctrl+v replaces the selected line"),
+    Check(proc(ctx: ^Context) -> bool { return string(field.buffer[:field.length]) == "cd" && selectedCount(ctx) == 0 }, "ctrl+v replaces the selected line"),
     KeyDownStep(.LEFT_CTRL), Tap(.A), KeyUpStep(.LEFT_CTRL),
     Wait(2),
-    Check(proc(ctx: ^Context) -> bool { return ctx.text_selected != nil }, "selected again"),
+    Check(proc(ctx: ^Context) -> bool { return selectedCount(ctx) > 0 }, "selected again"),
+    // a caret that moves: Home, Right, Shift+Left, Delete and Backspace work where it is
+    Tap(.HOME),
+    Type("X"),
+    Wait(2),
+    Check(proc(ctx: ^Context) -> bool { return string(field.buffer[:field.length]) == "Xcd" && selectedCount(ctx) == 0 }, "Home puts the caret at the start and a letter goes in there, replacing the selection"),
+    Tap(.RIGHT),
+    Type("-"),
+    Wait(2),
+    Check(proc(ctx: ^Context) -> bool { return string(field.buffer[:field.length]) == "Xc-d" }, "Right moves the caret, a letter goes in at the caret"),
+    KeyDownStep(.LEFT_SHIFT), Tap(.LEFT), Tap(.LEFT), KeyUpStep(.LEFT_SHIFT),
+    Wait(2),
+    Check(proc(ctx: ^Context) -> bool { from, to := TextFieldSelection(ctx, field.buffer[:]); return from == 1 && to == 3 }, "Shift+Left selects the letters before the caret"),
+    Tap(.DELETE),
+    Wait(2),
+    Check(proc(ctx: ^Context) -> bool { return string(field.buffer[:field.length]) == "Xd" && selectedCount(ctx) == 0 }, "Delete removes the selection"),
+    Tap(.DELETE),
+    Wait(2),
+    Check(proc(ctx: ^Context) -> bool { return string(field.buffer[:field.length]) == "X" }, "Delete removes the letter after the caret"),
+    Tap(.LEFT), Tap(.BACKSPACE),
+    Wait(2),
+    Check(proc(ctx: ^Context) -> bool { return string(field.buffer[:field.length]) == "X" }, "Backspace at the start removes nothing"),
+    Tap(.END), Tap(.BACKSPACE), Type("abc"),
+    Wait(2),
+    Click({27, 34}),
+    Type("Z"),
+    Wait(2),
+    Check(proc(ctx: ^Context) -> bool { return string(field.buffer[:field.length]) == "Zabc" }, "a click at the start of the text puts the caret there"),
+    Click({215, 34}),
+    Type("!"),
+    Wait(2),
+    Check(proc(ctx: ^Context) -> bool { return string(field.buffer[:field.length]) == "Zabc!" }, "a click behind the text puts the caret at the end"),
+    Drag({27, 34}, {215, 34}, 4),
+    Wait(2),
+    Check(proc(ctx: ^Context) -> bool { return selectedCount(ctx) == field.length && field.length == 5 }, "a drag over the whole text selects it"),
+    // a text longer than the field scrolls with the caret
+    Type("abcdefghijklmnop"),                          // 16 letters a frame at most
+    Wait(1),
+    Type("qrstuvwxyz012345"),
+    Wait(2),
+    Check(proc(ctx: ^Context) -> bool { return field.length == 32 && ctx.text_first > 0 }, "a long text scrolls so that the caret at the end stays in view"),
+    Tap(.HOME),
+    Wait(2),
+    Check(proc(ctx: ^Context) -> bool { return ctx.text_first == 0 }, "Home scrolls back to the start"),
     Tap(.ENTER),
     Wait(2),
     Check(proc(ctx: ^Context) -> bool { return field.submitted == 1 }, "enter submits"),
     Click({600, 300}),
     Wait(2),
-    Check(proc(ctx: ^Context) -> bool { return !field.focused && ctx.text_selected == nil }, "a click elsewhere takes the focus away and drops the selection"),
+    Check(proc(ctx: ^Context) -> bool { return !field.focused && selectedCount(ctx) == 0 }, "a click elsewhere takes the focus away and drops the selection"),
 }
 
 @(private = "file")
