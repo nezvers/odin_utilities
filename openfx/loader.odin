@@ -605,12 +605,12 @@ test_the_scanner_finds_bundles_and_their_plugins_load :: proc(t: ^testing.T) {
     defer os.remove_all(root)
     bundle: string = fmt.tprintf("%s/vendor/Invert.ofx.bundle", root)
     binary: string = OfxBundleBinaryPath(bundle, context.temp_allocator)
-    testing.expect(t, os.make_directory_all(fmt.tprintf("%s/Contents", bundle)) == nil)
-    when ODIN_OS == .Windows { testing.expect(t, os.make_directory_all(fmt.tprintf("%s/Contents/Win64", bundle)) == nil) }
-    else when ODIN_OS == .Darwin { testing.expect(t, os.make_directory_all(fmt.tprintf("%s/Contents/MacOS", bundle)) == nil) }
-    else { testing.expect(t, os.make_directory_all(fmt.tprintf("%s/Contents/Linux-x86-64", bundle)) == nil) }
+    testing.expect(t, (os.exists(fmt.tprintf("%s/Contents", bundle)) || os.make_directory_all(fmt.tprintf("%s/Contents", bundle)) == nil))
+    when ODIN_OS == .Windows { testing.expect(t, (os.exists(fmt.tprintf("%s/Contents/Win64", bundle)) || os.make_directory_all(fmt.tprintf("%s/Contents/Win64", bundle)) == nil)) }
+    else when ODIN_OS == .Darwin { testing.expect(t, (os.exists(fmt.tprintf("%s/Contents/MacOS", bundle)) || os.make_directory_all(fmt.tprintf("%s/Contents/MacOS", bundle)) == nil)) }
+    else { testing.expect(t, (os.exists(fmt.tprintf("%s/Contents/Linux-x86-64", bundle)) || os.make_directory_all(fmt.tprintf("%s/Contents/Linux-x86-64", bundle)) == nil)) }
     // A bundle without a binary, and a folder that is no bundle, are not listed.
-    testing.expect(t, os.make_directory_all(fmt.tprintf("%s/vendor/Empty.ofx.bundle/Contents", root)) == nil)
+    testing.expect(t, (os.exists(fmt.tprintf("%s/vendor/Empty.ofx.bundle/Contents", root)) || os.make_directory_all(fmt.tprintf("%s/vendor/Empty.ofx.bundle/Contents", root)) == nil))
 
     state, _, error_output, err := os.process_exec({command = {"odin", "build", source, "-build-mode:dll", "-strict-style", "-vet", fmt.tprintf("-out:%s", binary)}}, context.allocator)
     defer delete(error_output)

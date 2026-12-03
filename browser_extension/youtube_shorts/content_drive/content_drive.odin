@@ -34,12 +34,12 @@ ContentCheck :: proc(folder: string, browser: browser_drive.Browser) -> int {
 	defer os.remove_all(work)
 	site: string = fmt.tprintf("%s/site", work)
 	copy_folder: string = fmt.tprintf("%s/extension", work)
-	if os.make_directory_all(fmt.tprintf("%s/shorts/%s", site, SHORT_ID)) != nil {
+	if (!os.exists(fmt.tprintf("%s/shorts/%s", site, SHORT_ID)) && os.make_directory_all(fmt.tprintf("%s/shorts/%s", site, SHORT_ID)) != nil) {
 		fmt.eprintln("could not make the folder of the mock page")
 		return 1
 	}
 	if os.write_entire_file(fmt.tprintf("%s/shorts/%s/index.html", site, SHORT_ID), PAGE) != nil { return 1 }
-	if os.make_directory_all(fmt.tprintf("%s/shorts/%s", site, COLUMN_ID)) != nil || os.make_directory_all(fmt.tprintf("%s/watch", site)) != nil { return 1 }
+	if (!os.exists(fmt.tprintf("%s/shorts/%s", site, COLUMN_ID)) && os.make_directory_all(fmt.tprintf("%s/shorts/%s", site, COLUMN_ID)) != nil) || (!os.exists(fmt.tprintf("%s/watch", site)) && os.make_directory_all(fmt.tprintf("%s/watch", site)) != nil) { return 1 }
 	if os.write_entire_file(fmt.tprintf("%s/shorts/%s/index.html", site, COLUMN_ID), COLUMN_PAGE) != nil { return 1 }
 	if os.write_entire_file(fmt.tprintf("%s/watch/index.html", site), WATCH_PAGE) != nil { return 1 }
 

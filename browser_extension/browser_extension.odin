@@ -339,7 +339,7 @@ ExtensionBuild :: proc(config: ExtensionConfig, targets: bit_set[Target] = {.CHR
     assert(len(config.source_directory) > 0)
     entry_directory: string = fmt.tprintf("%s/build/extension", config.source_directory)
     output: string = ExtensionOutputDirectory(config, context.temp_allocator)
-    if os.make_directory_all(entry_directory) != nil || os.make_directory_all(output) != nil {
+    if (!os.exists(entry_directory) && os.make_directory_all(entry_directory) != nil) || (!os.exists(output) && os.make_directory_all(output) != nil) {
         fmt.eprintfln("browser_extension: could not create the folders in %s", config.source_directory)
         return false
     }
@@ -427,7 +427,7 @@ ExtensionBuild :: proc(config: ExtensionConfig, targets: bit_set[Target] = {.CHR
     for target in targets {
         directory: string = ExtensionTargetDirectory(config, target, context.temp_allocator)
         os.remove_all(directory)
-        if os.make_directory_all(directory) != nil {
+        if (!os.exists(directory) && os.make_directory_all(directory) != nil) {
             fmt.eprintfln("browser_extension: could not create %s", directory)
             return false
         }
@@ -446,7 +446,7 @@ ExtensionBuild :: proc(config: ExtensionConfig, targets: bit_set[Target] = {.CHR
         }
         if len(options_files) > 0 {
             options_directory: string = fmt.tprintf("%s/%s", directory, OPTIONS_DIRECTORY)
-            ok &&= os.make_directory_all(options_directory) == nil
+            ok &&= (os.exists(options_directory) || os.make_directory_all(options_directory) == nil)
             for file in options_files {
                 ok &&= ExtensionWriteFile(options_directory, file.name, file.data)
             }
