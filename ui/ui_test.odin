@@ -8184,6 +8184,47 @@ test_a_typed_letter_jumps_to_the_next_menu_entry_that_starts_with_it :: proc(t: 
     type(harness, "a", screen, &ids, 2, t, false)
 }
 
+// A press on an entry of a submenu is a press inside the menu: the entry is used (it used to close the menu before the entry saw the click)
+@(test)
+test_an_entry_of_a_submenu_can_be_clicked :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    screen: Vec2 = {400, 300}
+    used: int
+    menuFrame :: proc(harness: ^Harness, input: Input, screen: Vec2, used: ^int) {
+        frame(harness, input, screen)
+        ctx: ^Context = &harness.ctx
+        if UiMenuBar(ctx) {
+            if UiMenu(ctx, "File") {
+                UiMenuItem(ctx, "Open")
+                if UiMenu(ctx, "Recent") { if UiMenuItem(ctx, "song.plugsess") { used^ += 1 } }
+            }
+        }
+        UiEnd(ctx)
+        UiRender(ctx)
+    }
+    menuFrame(harness, pointerAt({-100, -100}), screen, &used)
+    title, _ := UiElementRect(&harness.ctx, UiIdPath("File"))
+    at: Vec2 = {title.x + 6, title.y + 6}
+    menuFrame(harness, pointerAt(at), screen, &used)
+    menuFrame(harness, pointerAt(at, down = true, pressed = true), screen, &used)
+    menuFrame(harness, pointerAt(at, released = true), screen, &used)
+    menuFrame(harness, pointerAt(at), screen, &used)
+    recent, found := UiElementRect(&harness.ctx, IdFromString("Recent", IdFromString("menu", UiIdPath("File"))))
+    testing.expect(t, found, "the File menu is open")
+    over: Vec2 = {recent.x + 6, recent.y + 6}
+    for _ in 0 ..< 3 { menuFrame(harness, pointerAt(over), screen, &used) }
+    entry_id: Id = IdFromString("song.plugsess", IdFromString("menu", IdFromString("Recent", IdFromString("menu", UiIdPath("File")))))
+    entry, found_entry := UiElementRect(&harness.ctx, entry_id)
+    testing.expect(t, found_entry, "the submenu is open under the pointer")
+    on: Vec2 = {entry.x + 6, entry.y + 6}
+    menuFrame(harness, pointerAt(on), screen, &used)
+    menuFrame(harness, pointerAt(on, down = true, pressed = true), screen, &used)
+    menuFrame(harness, pointerAt(on, released = true), screen, &used)
+    testing.expect_value(t, used, 1)
+}
+
 @(test)
 test_the_focused_option_of_a_scrolling_dropdown_is_scrolled_into_view :: proc(t: ^testing.T) {
     c: ^PopupCase = new(PopupCase)

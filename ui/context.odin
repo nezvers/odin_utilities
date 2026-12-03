@@ -144,6 +144,7 @@ Context :: struct {
     menu_close: bool,               // a menu item was used this frame: the menus close
     menu_depth: int,
     menu_opened: [8]bool,
+    menu_popups: [8]Id,             // the popup of the open menu at each depth (0: none): a press in a submenu is a press in the menu
     menu_type: [8]MenuTypeAhead,    // per menu depth: what the items declared so far say about where a typed letter goes
     fold_stack: [UI_MAX_DEPTH]Id,   // the headers whose body is open at the moment (UiCollapsing)
     fold_count: int,
