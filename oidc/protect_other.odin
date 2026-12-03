@@ -35,6 +35,13 @@ protectionAvailable :: proc() -> bool {
             _, _, _, error := os.process_exec({command = {"secret-tool", "lookup", "service", KEY_SERVICE, "account", "probe"}}, context.temp_allocator)
             tool_present = error == nil
         }
+        if tool_present {
+            // The tool starts, but it may have nowhere to keep a key (a macOS runner or a server without a login keychain, a Linux session without a
+            // running keyring): then nothing can be stored, and saying so here keeps the callers from treating the store as usable.
+            key: [AEAD_KEY]u8
+            tool_present = keyFetch(&key, true)
+            crypto.zero_explicit(&key, size_of(key))
+        }
     }
     return tool_present
 }

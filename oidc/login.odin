@@ -169,6 +169,8 @@ LoginPoll :: proc(login: ^Login) -> LoginState {
     client, _, accept_error := net.accept_tcp(login.listener)
     if accept_error != nil { return .WAITING }
     defer net.close(client)
+    // macOS and the BSDs hand out a connection that is non blocking like its listener (Linux and Windows do not): the receive timeout needs a blocking one
+    net.set_blocking(client, true)
     net.set_option(client, .Receive_Timeout, 2 * time.Second)
     request: [4096]u8
     length: int
