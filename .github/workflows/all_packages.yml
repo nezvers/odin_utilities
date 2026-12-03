@@ -41,6 +41,8 @@ jobs:
         env:
           ODIN_TEST_THREADS: ${{ inputs.threads }}
           ODIN_TEST_NAMES: ${{ inputs.names }}
+          # the runner has no session bus and its address is not valid: every browser call waits for dbus (25 s) before it goes on
+          DBUS_SESSION_BUS_ADDRESS: "disabled:"
         run: |
           if [ -n "${{ inputs.packages }}" ]; then
             odin run tool/test -- --verbose ${{ inputs.packages }}
