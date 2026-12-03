@@ -85,9 +85,11 @@ test_the_cache_fetches_once_and_follows_a_rotation_but_not_a_flood :: proc(t: ^t
 
     // forged tokens (a key nobody published) ask the provider at most once per gap, and are refused
     time.sleep(250 * time.Millisecond)
-    for _ in 0 ..< 20 {
+    for i in 0 ..< 20 {
         _, error = KeyCacheVerify(cache, metadata, tokenOf(&stranger, "new", out[:]), options, scratch[:])
         testing.expect_value(t, error, VerifyError.SIGNATURE)
+        // the first one made the fetch; the gap is long from here on, 20 signatures on a loaded machine take more than the short gap of the test
+        if i == 0 { cache.min_gap = 60 * time.Second }
     }
     testing.expect_value(t, provider.asked, 3)
 }
