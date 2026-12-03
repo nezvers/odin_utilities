@@ -64,6 +64,7 @@ other_reference: [ROWS][COLUMNS][4]f32      // the picture of another instance, 
 depth_reference: [ROWS][COLUMNS][4]f32      // the float render, to compare the other depths with
 depth_choice: int                       // 0 float, 1 16 bit, 2 8 bit: the depth of the clips the host gives the plug-in
 text_focus: bool                        // the keyboard goes to the text field of the string parameter
+dialogs_answered: int                   // dialogs the plug-in asked the host for (the label "help") and the host answered with the dialog action
 animate: bool                           // keys on the double parameters (not "smooth"): minimum at time 0, maximum at 5, minimum at 10
 clip_time: f32
 limit: bool                             // render only the columns from region_from to region_to: the host sends them as the region to render
@@ -84,7 +85,8 @@ COMPONENTS_RECT :: kit.Rect{910, 188, 200, 32}
 COMPONENT_NAMES := [3]string{"pixels: RGBA", "pixels: RGB", "pixels: alpha"}
 DEPTH_RECT   :: kit.Rect{910, 150, 200, 32}
 CURVE_RECT   :: kit.Rect{600, 452, 130, 130}
-TEXT_RECT    :: kit.Rect{820, 500, 300, 32}      // the string parameter the user types ("label"), right of the curve editor; what the plug-in answers ("echo") is written below it
+TEXT_RECT    :: kit.Rect{820, 490, 200, 32}      // the string parameter the user types ("label"), right of the curve editor; what the plug-in answers ("echo") is written beside it
+                                                  // (the last message of the plug-in is drawn from y 530 on)
 CPUS_RECT    :: kit.Rect{810, 592, 300, 32}
 CANCEL_RECT  :: kit.Rect{600, 592, 200, 32}
 LIMIT_RECT   :: kit.Rect{600, 188, 200, 32}
@@ -457,6 +459,13 @@ render :: proc(slot: ^Slot) {
         }
     }
     ofx.OfxPluginAction(slot.plugin, ofx.OFX_ACTION_INSTANCE_CHANGED, rawptr(effect))
+    // A plug-in that wants a dialog asks the host, which answers with the dialog action and the user data of the request (the plug-in shows its help as a message)
+    for {
+        user_data, requested := ofx.OfxMockDialogTake()
+        if !requested { break }
+        ofx.OfxPluginAction(slot.plugin, ofx.OFX_ACTION_DIALOG, user_data)
+        dialogs_answered += 1
+    }
     slot.mock.cancel = cancel_renders
     ofx.OfxMockThreadsStats().cpus = u32(cpus + 0.5)
     ofx.OfxMockCurveSet(&slot.mock, "curve", 0, slot.curve_points[:slot.curve_count])      // a slot without the parameter says no, which is fine
@@ -625,7 +634,7 @@ draw :: proc(ctx: ^kit.Context) {
         case ofx.OFX_PARAM_TYPE_STRING:
             if param.name == "echo" {
                 text, _ := ofx.OfxMockParamText(&slot.mock, param.name)
-                kit.DrawText(ctx, fmt.tprintf("echo: %s", text), {TEXT_RECT.x - 80, TEXT_RECT.y + 44}, 16, kit.DARK_GRAY)
+                kit.DrawText(ctx, fmt.tprintf("echo: %s", text), {TEXT_RECT.x + TEXT_RECT.z + 10, TEXT_RECT.y + 8}, 16, kit.DARK_GRAY)
             } else {
                 kit.DrawText(ctx, string(param.name), {TEXT_RECT.x - 80, TEXT_RECT.y + 6}, 16, kit.BLACK)
                 kit.TextField(ctx, TEXT_RECT, slot.texts[i][:TEXT_CAPACITY - 1], &slot.text_lengths[i], &text_focus, "type here")
@@ -660,8 +669,25 @@ draw :: proc(ctx: ^kit.Context) {
     }
     kit.Toggle(ctx, CANCEL_RECT, "cancel (progress says no)", &cancel_renders)
     if slot.mock.messages > 0 {
-        kit.DrawText(ctx, fmt.tprintf("last message (%s):", string(slot.mock.message_type)[len("OfxMessage"):]), {600, 530}, 16, kit.DARK_GRAY)
-        kit.DrawText(ctx, ofx.OfxMockMessage(&slot.mock), {600, 552}, 16, kit.BLACK)
+        // with a curve editor the message goes right of it (it would be hidden behind it) and is wrapped to the width that is left
+        _, has_curve := ofx.OfxMockCurveValue(&slot.mock, "curve", 0, 0)
+        left: f32 = 740 if has_curve else 600
+        kit.DrawText(ctx, fmt.tprintf("last message (%s):", string(slot.mock.message_type)[len("OfxMessage"):]), {left, 530}, 16, kit.DARK_GRAY)
+        message: string = ofx.OfxMockMessage(&slot.mock)
+        if !has_curve {
+            kit.DrawText(ctx, message, {600, 552}, 16, kit.BLACK)
+        } else {
+            WRAP :: 58
+            for line in 0 ..< 2 {
+                cut: int = len(message)
+                if cut > WRAP {
+                    cut = strings.last_index_byte(message[:WRAP], ' ')
+                    if cut <= 0 { cut = WRAP }
+                }
+                kit.DrawText(ctx, message[:cut], {left, 552 + f32(line) * 18}, 16, kit.BLACK)
+                message = strings.trim_left_space(message[cut:])
+            }
+        }
     }
     if slot.mock.progress_ends > 0 || slot.mock.progress_active {
         kit.DrawText(ctx, fmt.tprintf("progress \"%s\": %d%% (%d updates)", slot.mock.progress_label, int(slot.mock.progress * 100), slot.mock.progress_updates), {600, 574}, 16, kit.DARK_GRAY)
@@ -725,6 +751,23 @@ script: []kit.Step = {
         echo, found := ofx.OfxMockParamText(&slots[0].mock, "echo")
         return found && string(echo) == "Hello" && output[3][7] == source[3][7]
     }, "text typed into the string parameter reaches the plug-in, which writes it to its echo parameter"),
+    // The label "help" is a command: the plug-in asks the host for a dialog and the host answers it; other labels ask for nothing
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return dialogs_answered == 0 && slots[0].mock.messages == 0 }, "no dialog was asked for by a label that is no command"),
+    kit.Tap(.BACKSPACE), kit.Tap(.BACKSPACE), kit.Tap(.BACKSPACE), kit.Tap(.BACKSPACE), kit.Tap(.BACKSPACE),
+    kit.Type("help"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        return dialogs_answered == 1 && string(slots[0].mock.message_type) == ofx.OFX_MESSAGE_MESSAGE && strings.has_prefix(ofx.OfxMockMessage(&slots[0].mock), "Brightness: gain multiplies")
+    }, "the label help makes the plug-in ask for a dialog, the host answers it and the plug-in shows its help as a message"),
+    kit.Capture("effects_help"),
+    kit.Wait(1),
+    kit.Tap(.BACKSPACE), kit.Tap(.BACKSPACE), kit.Tap(.BACKSPACE), kit.Tap(.BACKSPACE),
+    kit.Type("Hello"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        echo, _ := ofx.OfxMockParamText(&slots[0].mock, "echo")
+        return dialogs_answered == 1 && string(echo) == "Hello"
+    }, "a label that is no command asks for no further dialog"),
     // The host curve editor: a point added in the middle and pulled down darkens the middle of the ramp through the parametric suite.
     kit.Drag({CURVE_RECT.x + CURVE_RECT.z * 0.5, CURVE_RECT.y + CURVE_RECT.w * 0.5}, {CURVE_RECT.x + CURVE_RECT.z * 0.5, CURVE_RECT.y + CURVE_RECT.w * 0.9}, 8),
     kit.Wait(3),
