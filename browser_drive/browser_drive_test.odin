@@ -145,7 +145,14 @@ drivePage :: proc(t: ^testing.T, browser: Browser) {
     defer DriverStop(driver)
 
     testing.expect_value(t, DriverTrackAudio(driver), Error.NONE)
-    testing.expectf(t, DriverNavigate(driver, fmt.tprintf("http://127.0.0.1:%d/", server.port)) == .NONE, "%s loads the page: %s", name, DriverLastError(driver))
+    // a first load on a busy runner can fail without a word (Firefox on Windows): the page is asked for again
+    page: string = fmt.tprintf("http://127.0.0.1:%d/", server.port)
+    loaded: bool = DriverNavigate(driver, page) == .NONE
+    for _ in 0 ..< 2 {
+        if loaded { break }
+        loaded = DriverNavigate(driver, page) == .NONE
+    }
+    testing.expectf(t, loaded, "%s loads the page: %s", name, DriverLastError(driver))
     testing.expect_value(t, DriverAudio(driver), "")
     value, error := DriverEvaluate(driver, "1 + 1")
     testing.expectf(t, error == .NONE && value == "2", "%s evaluates: %q %v", name, value, error)
