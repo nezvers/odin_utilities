@@ -526,7 +526,7 @@ UiMenu :: proc(ctx: ^Context, name: string, enabled: bool = true) -> bool {
             ctx.focus = id
             open = false
         }
-        if open && ctx.input.mouse_pressed && ctx.hover != id && ctx.hover_root != popup {
+        if open && ctx.input.mouse_pressed && ctx.hover != id && ctx.hover_root != popup && !menuSubPopupHovered(ctx) {
             ctx.open_menu = 0
             open = false
         }
@@ -550,6 +550,7 @@ UiMenu :: proc(ctx: ^Context, name: string, enabled: bool = true) -> bool {
     })
     ElementClose(ctx)
     if ctx.menu_depth < len(ctx.menu_opened) { ctx.menu_opened[ctx.menu_depth] = open }
+    if ctx.menu_depth < len(ctx.menu_popups) { ctx.menu_popups[ctx.menu_depth] = popup if open else 0 }
     if open {
         if ctx.menu_depth < len(ctx.menu_type) { ctx.menu_type[ctx.menu_depth] = {} }
         ElementOpen(ctx, {
@@ -565,6 +566,15 @@ UiMenu :: proc(ctx: ^Context, name: string, enabled: bool = true) -> bool {
     }
     ctx.menu_depth += 1
     return open
+}
+
+// Is the pointer in the popup of a submenu that was open in the last frame
+@(private)
+menuSubPopupHovered :: proc(ctx: ^Context) -> bool {
+    for depth in 1 ..< len(ctx.menu_popups) {
+        if ctx.menu_popups[depth] != 0 && ctx.hover_root == ctx.menu_popups[depth] { return true }
+    }
+    return false
 }
 
 UiMenuEnd :: proc(ctx: ^Context, name: string, enabled: bool = true) {
