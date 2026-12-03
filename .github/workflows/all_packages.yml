@@ -9,6 +9,10 @@ on:
         description: "Only these packages (space separated), empty is every package"
         required: false
         default: ""
+      names:
+        description: "ODIN_TEST_NAMES: only these tests (package.test_name, comma separated)"
+        required: false
+        default: ""
       threads:
         description: "ODIN_TEST_THREADS for the tests, empty is the default (all cores)"
         required: false
@@ -36,6 +40,7 @@ jobs:
       - name: Test every package
         env:
           ODIN_TEST_THREADS: ${{ inputs.threads }}
+          ODIN_TEST_NAMES: ${{ inputs.names }}
         run: |
           if [ -n "${{ inputs.packages }}" ]; then
             odin run tool/test -- --verbose ${{ inputs.packages }}
