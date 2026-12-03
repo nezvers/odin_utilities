@@ -10,6 +10,9 @@ import "core:fmt"
 import "core:strings"
 import kit "../../demo_kit"
 import ofx ".."
+import ui "../../ui"
+import ui_default "../../ui/default_style"
+import ui_kit "../../ui/kit"
 
 @(private="package")
 demo_effects: kit.Demo = {
@@ -63,7 +66,12 @@ components_choice: int                  // 0 RGBA, 1 RGB, 2 Alpha
 other_reference: [ROWS][COLUMNS][4]f32      // the picture of another instance, to see that it did not change
 depth_reference: [ROWS][COLUMNS][4]f32      // the float render, to compare the other depths with
 depth_choice: int                       // 0 float, 1 16 bit, 2 8 bit: the depth of the clips the host gives the plug-in
-text_focus: bool                        // the keyboard goes to the text field of the string parameter
+// The text field of the string parameter is a widget of the ui library (caret, selection, words, clipboard, undo and the hotkeys of its key map): the demo has a ui context of its
+// own for it, a floating window at TEXT_RECT, drawn over what the kit drew.
+ui_storage: ui.Storage(128, 256, 64, 4096)
+ui_context: ui.Context
+ui_painter: ui_default.Painter
+ui_style: ui.Style
 dialogs_answered: int                   // dialogs the plug-in asked the host for (the label "help") and the host answered with the dialog action
 animate: bool                           // keys on the double parameters (not "smooth"): minimum at time 0, maximum at 5, minimum at 10
 clip_time: f32
@@ -85,6 +93,7 @@ COMPONENTS_RECT :: kit.Rect{910, 188, 200, 32}
 COMPONENT_NAMES := [3]string{"pixels: RGBA", "pixels: RGB", "pixels: alpha"}
 DEPTH_RECT   :: kit.Rect{910, 150, 200, 32}
 CURVE_RECT   :: kit.Rect{600, 452, 130, 130}
+TEXT_PAD     :: 4
 TEXT_RECT    :: kit.Rect{820, 490, 200, 32}      // the string parameter the user types ("label"), right of the curve editor; what the plug-in answers ("echo") is written beside it
                                                   // (the last message of the plug-in is drawn from y 530 on)
 CPUS_RECT    :: kit.Rect{810, 592, 300, 32}
@@ -138,6 +147,10 @@ choiceRect :: proc "contextless" (index: int, option: int) -> kit.Rect {
 }
 
 init :: proc(ctx: ^kit.Context) {
+    ui_kit.PainterInit(&ui_painter)
+    ui_style = ui_default.StyleMake()
+    ui_storage = {}
+    ui.UiInit(&ui_context, &ui_storage, ui_default.Measure, &ui_painter)
     slots = {}
     slot_count = 0
     selected = 0
@@ -602,6 +615,7 @@ draw :: proc(ctx: ^kit.Context) {
         kit.DrawText(ctx, status, {40, 58}, 20, kit.DARK_GRAY)
         return
     }
+    ui_kit.Begin(&ui_context, &ui_painter, &ui_style, ctx)
     for i in 0 ..< slot_count {
         rect: kit.Rect = buttonRect(i)
         if kit.Button(ctx, rect, slots[i].label) { selected = i }
@@ -637,7 +651,10 @@ draw :: proc(ctx: ^kit.Context) {
                 kit.DrawText(ctx, fmt.tprintf("echo: %s", text), {TEXT_RECT.x + TEXT_RECT.z + 10, TEXT_RECT.y + 8}, 16, kit.DARK_GRAY)
             } else {
                 kit.DrawText(ctx, string(param.name), {TEXT_RECT.x - 80, TEXT_RECT.y + 6}, 16, kit.BLACK)
-                kit.TextField(ctx, TEXT_RECT, slot.texts[i][:TEXT_CAPACITY - 1], &slot.text_lengths[i], &text_focus, "type here")
+                // a window round the field (its padding is TEXT_PAD), so that the field itself is TEXT_RECT; one id a slot: each instance has its own cursor
+                if ui.UiWindow(&ui_context, fmt.tprintf("##label_window%d", selected), {TEXT_RECT.x - TEXT_PAD, TEXT_RECT.y - TEXT_PAD}, {ui.Fixed(TEXT_RECT.z + 2 * TEXT_PAD), {}}, {padding = ui.PaddingAll(TEXT_PAD)}) {
+                    ui.UiTextField(&ui_context, fmt.tprintf("##label_field%d", selected), slot.texts[i][:TEXT_CAPACITY - 1], &slot.text_lengths[i], {ui.Grow(), {}})
+                }
                 slot.texts[i][slot.text_lengths[i]] = 0
             }
         }
@@ -710,6 +727,8 @@ draw :: proc(ctx: ^kit.Context) {
         param: ^ofx.OfxMockParam = &slot.mock.params[i]
         kit.DrawText(ctx, fmt.tprintf("%s  (%s)", param.name, param.type), {60, top + 30 + ROWS * CELL + 48 + f32(i) * 26}, 20, kit.BLACK)
     }
+    ui.UiEnd(&ui_context)
+    ui.UiRender(&ui_context)
 }
 
 // Which slot is which comes from the order the scan lists them (alphabetical): Brightness first, Invert second.
