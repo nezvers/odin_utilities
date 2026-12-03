@@ -106,6 +106,7 @@ LogPart :: proc(l: ^Log, now_ms: i64) -> bool {
     l.part += 1
     file, error := os.open(fmt.tprintf("%s.%d.amsglog.gz", l.stem, l.part), {.Write, .Create, .Trunc}, {.Read_User, .Write_User})
     if error != nil {
+        fmt.eprintfln("LOGDEBUG open %s.%d.amsglog.gz: %v", l.stem, l.part, error)
         return false
     }
     l.file = file
