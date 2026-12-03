@@ -238,6 +238,10 @@ UiScroll :: proc(ctx: ^Context, name: string, size: Size = {}, layout: Layout = 
         size.width if size.width != {} else Grow(),
         size.height if size.height != {} else Grow(),
     }
+    // the bar gets a lane of its own while the content overflows (known from the last frame), so it never covers a child
+    if limit > 0.5 {
+        result.padding.right += ctx.style.metrics.scrollbar_width + 2
+    }
     return ElementOpen(ctx, {
         id = id,
         layout = result,
@@ -245,6 +249,42 @@ UiScroll :: proc(ctx: ^Context, name: string, size: Size = {}, layout: Layout = 
         hit = {.SCROLL, .BLOCKER},
         draw = {kind = .SCROLL_AREA, name = IdSplitName(name), font_size = ctx.style.metrics.font_size},
     })
+}
+
+// The same sideways: a container that cuts its children at its left and right edge and scrolls them with the wheel and a bar under it (the bar has a lane of its own while the
+// content is wider than the view, known from the last frame). Give it a width (Fixed, Percent or Grow inside of something that has one). Limits: one direction only, no keyboard reveal.
+// The id of the box (the name in the open container) holds the scroll area as "##area" inside of it, so the end finds it again.
+@(deferred_in = UiScrollXEnd)
+UiScrollX :: proc(ctx: ^Context, name: string, size: Size = {}, layout: Layout = {}) -> bool {
+    box: Id = UiId(ctx, name)
+    area: Id = IdFromString("##area", box)
+    state: ^WidgetState = stateGet(ctx, area)
+    limit: f32 = max(state.content_size.x - state.rect.z, 0)
+    if ctx.hover_scroll == area && ctx.input.wheel.y != 0 {
+        state.scroll.x += ctx.input.wheel.y * scrollStep(ctx, state)
+    }
+    state.scroll.x = clamp(state.scroll.x, -limit, 0)
+    ElementOpen(ctx, {id = box, layout = {size = {size.width if size.width != {} else Grow(), size.height if size.height != {} else Grow()}, direction = .TOP_TO_BOTTOM, exact = true}})
+    result: Layout = layoutOrDefault(ctx, layout)
+    result.size = {Grow(), Grow()}
+    return ElementOpen(ctx, {
+        id = area,
+        layout = result,
+        clip = {horizontal = true, offset = state.scroll},
+        hit = {.SCROLL, .BLOCKER},
+    })
+}
+
+UiScrollXEnd :: proc(ctx: ^Context, name: string, size: Size = {}, layout: Layout = {}) {
+    ElementClose(ctx)
+    state: ^WidgetState = stateGet(ctx, UiId(ctx, "##area"))
+    if state.content_size.x - state.rect.z > 0.5 {
+        offset: f32 = -state.scroll.x
+        if UiScrollBar(ctx, "##bar", &offset, state.content_size.x, state.rect.z, true, {Grow(), Fixed(ctx.style.metrics.scrollbar_width + 2)}) {
+            state.scroll.x = -offset
+        }
+    }
+    ElementClose(ctx)
 }
 
 // The id the scrollbar of a scrolling container has for the pointer
