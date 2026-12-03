@@ -15,6 +15,7 @@ Modifier :: enum {
     CTRL,
     SHIFT,
     ALT,
+    META,       // Cmd on macOS, the Windows key elsewhere
 }
 
 @(private)
@@ -59,6 +60,18 @@ driverEditCommand :: proc(letter: u8) -> string {
     return ""
 }
 
+// The `modifiers` bit of a CDP key event
+@(private)
+driverModifierBit :: proc(modifier: Modifier) -> int {
+    switch modifier {
+    case .ALT:   return 1
+    case .CTRL:  return 2
+    case .META:  return 4
+    case .SHIFT: return 8
+    }
+    return 0
+}
+
 // Press and release a key, with modifiers held: a name of KEYS ("Enter", "Escape", "Tab", "Backspace", "Delete", the arrows, "Home", "End", "PageUp", "PageDown", "Space") or one character
 // ("a" with {.CTRL} is Ctrl+A). Use DriverType for text. .PROTOCOL when the name is not known.
 DriverPress :: proc(driver: ^Driver, name: string, modifiers: bit_set[Modifier] = {}) -> Error {
@@ -85,19 +98,19 @@ DriverPress :: proc(driver: ^Driver, name: string, modifiers: bit_set[Modifier] 
     }
 
     if driver.protocol == .CDP {
-        mask: int = (1 if .ALT in modifiers else 0) | (2 if .CTRL in modifiers else 0) | (8 if .SHIFT in modifiers else 0)
-        // a key that is held with Ctrl or Alt types nothing
-        text: string = entry.text if .CTRL not_in modifiers && .ALT not_in modifiers else ""
+        mask: int = (1 if .ALT in modifiers else 0) | (2 if .CTRL in modifiers else 0) | (4 if .META in modifiers else 0) | (8 if .SHIFT in modifiers else 0)
+        // a key that is held with Ctrl, Alt or Meta types nothing
+        text: string = entry.text if .CTRL not_in modifiers && .ALT not_in modifiers && .META not_in modifiers else ""
         commands: string
-        if .CTRL in modifiers {
+        if .CTRL in modifiers || .META in modifiers {
             if command := driverEditCommand(letter); len(command) > 0 { commands = fmt.tprintf(`,"commands":[%s]`, quote(command)) }
         }
         // the modifier keys go down and up as keys too: a program that follows the keys (Karl2D) never sees a modifier that is only in the `modifiers` of the event
-        held := [?]struct { modifier: Modifier, key, code: string, virtual_code: int }{{.CTRL, "Control", "ControlLeft", 17}, {.SHIFT, "Shift", "ShiftLeft", 16}, {.ALT, "Alt", "AltLeft", 18}}
+        held := [?]struct { modifier: Modifier, key, code: string, virtual_code: int }{{.CTRL, "Control", "ControlLeft", 17}, {.SHIFT, "Shift", "ShiftLeft", 16}, {.ALT, "Alt", "AltLeft", 18}, {.META, "Meta", "MetaLeft", 91}}
         pressed: int
         for hold in held {
             if hold.modifier not_in modifiers { continue }
-            pressed |= (2 if hold.modifier == .CTRL else (8 if hold.modifier == .SHIFT else 1))
+            pressed |= driverModifierBit(hold.modifier)
             if _, error := DriverCall(driver, "Input.dispatchKeyEvent", fmt.tprintf(`{{"type":"rawKeyDown","key":%s,"code":%s,"windowsVirtualKeyCode":%d,"modifiers":%d}}`, quote(hold.key), quote(hold.code), hold.virtual_code, pressed)); error != .NONE { return error }
         }
         // a program that follows the keys frame by frame (Karl2D in the branded Chrome) saw the key before the modifier when both came in the same instant
@@ -110,7 +123,7 @@ DriverPress :: proc(driver: ^Driver, name: string, modifiers: bit_set[Modifier] 
             quote(entry.key), quote(entry.code), entry.virtual_code, mask)); error != .NONE { return error }
         #reverse for hold in held {
             if hold.modifier not_in modifiers { continue }
-            pressed &= ~(2 if hold.modifier == .CTRL else (8 if hold.modifier == .SHIFT else 1))
+            pressed &= ~driverModifierBit(hold.modifier)
             if _, error := DriverCall(driver, "Input.dispatchKeyEvent", fmt.tprintf(`{{"type":"keyUp","key":%s,"code":%s,"windowsVirtualKeyCode":%d,"modifiers":%d}}`, quote(hold.key), quote(hold.code), hold.virtual_code, pressed)); error != .NONE { return error }
         }
         return .NONE
@@ -121,7 +134,7 @@ DriverPress :: proc(driver: ^Driver, name: string, modifiers: bit_set[Modifier] 
     add :: proc(actions: ^strings.Builder, kind, value: string) {
         fmt.sbprintf(actions, `%s{{"type":"%s","value":%s}}`, "," if strings.builder_len(actions^) > 0 else "", kind, quote(value))
     }
-    held := [?]struct { modifier: Modifier, value: string }{{.CTRL, "\uE009"}, {.SHIFT, "\uE008"}, {.ALT, "\uE00A"}}
+    held := [?]struct { modifier: Modifier, value: string }{{.CTRL, "\uE009"}, {.SHIFT, "\uE008"}, {.ALT, "\uE00A"}, {.META, "\uE03D"}}
     for hold in held { if hold.modifier in modifiers { add(&actions, "keyDown", hold.value) } }
     add(&actions, "keyDown", entry.bidi)
     fmt.sbprintf(&actions, `,{{"type":"pause","duration":%d}}`, KEY_HOLD_MS)

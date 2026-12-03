@@ -64,7 +64,7 @@ PAGE :: `<!doctype html><title>start</title><link rel="icon" href="data:,">
 <button style="position:absolute;left:10px;top:260px;width:100px;height:40px" onclick="paint()">paint</button>
 <button style="position:absolute;left:10px;top:310px;width:100px;height:40px" onclick="setTimeout(() => console.log('ready-now', 42), 300)">log</button>
 <div id="hit" style="position:absolute;left:400px;top:110px;width:100px;height:60px;background:#ccc" ondblclick="window.dbl = (window.dbl || 0) + 1" onwheel="window.wheelY = (window.wheelY || 0) + event.deltaY"></div>
-<script>window.keys = []; window.codes = []; document.addEventListener('keydown', e => { window.codes.push(e.code); window.keys.push((e.ctrlKey ? 'C+' : '') + (e.shiftKey ? 'S+' : '') + e.key); });</script>
+<script>window.keys = []; window.codes = []; document.addEventListener('keydown', e => { window.codes.push(e.code); window.keys.push((e.ctrlKey ? 'C+' : '') + (e.metaKey ? 'M+' : '') + (e.shiftKey ? 'S+' : '') + e.key); });</script>
 <button style="position:absolute;left:10px;top:360px;width:100px;height:40px" onclick="const c = new AudioContext(); c.resume()">audio</button>
 <div id="box" style="position:absolute;left:250px;top:10px;width:80px;height:80px;background:blue"></div>
 <div id="pad" style="position:absolute;left:600px;top:200px;width:60px;height:60px;background:purple;touch-action:none"></div>
@@ -242,21 +242,16 @@ drivePage :: proc(t: ^testing.T, browser: Browser) {
     DriverPress(driver, "Backspace")
     value, _ = DriverEvaluate(driver, "document.getElementById('field').value")
     testing.expectf(t, value == "abc", "%s: Backspace deletes: %q", name, value)
-    if ODIN_OS == .Darwin && browser == .FIREFOX {
-        // select all is Cmd+A in Firefox on macOS (Ctrl+A moves to the line start there): the driver has no Meta modifier, so this deletes the text by hand
-        // (End scrolls the page there and leaves the caret)
-        for _ in 0 ..< 3 { DriverPress(driver, "ArrowRight") }
-        for _ in 0 ..< 3 { DriverPress(driver, "Backspace") }
-    } else {
-        DriverPress(driver, "a", {.CTRL})
-        DriverPress(driver, "Delete")
-    }
+    // select all is Cmd+A in Firefox on macOS (Ctrl+A moves to the line start there)
+    select_all: Modifier = .META if ODIN_OS == .Darwin && browser == .FIREFOX else .CTRL
+    DriverPress(driver, "a", {select_all})
+    DriverPress(driver, "Delete")
     value, _ = DriverEvaluate(driver, "document.getElementById('field').value")
-    testing.expectf(t, value == "", "%s: Ctrl+A selects all, Delete removes it: %q", name, value)
+    testing.expectf(t, value == "", "%s: select all (Ctrl+A, Cmd+A in Firefox on macOS), Delete removes it: %q", name, value)
     DriverPress(driver, "Enter")
     DriverPress(driver, "Tab", {.SHIFT})
     value, _ = DriverEvaluate(driver, "window.keys.join('|')")
-    testing.expectf(t, strings.contains(value, "ArrowLeft") && (strings.contains(value, "C+a") || ODIN_OS == .Darwin && browser == .FIREFOX) && strings.contains(value, "Enter") && strings.has_suffix(value, "S+Tab"), "%s: the page sees the keys: %q", name, value)
+    testing.expectf(t, strings.contains(value, "ArrowLeft") && strings.contains(value, "M+a" if select_all == .META else "C+a") && strings.contains(value, "Enter") && strings.has_suffix(value, "S+Tab"), "%s: the page sees the keys: %q", name, value)
     codes, _ := DriverEvaluate(driver, "window.codes.join('|')")
     testing.expectf(t, strings.contains(codes, "Enter") && !strings.contains(codes, "NumpadEnter") && strings.contains(codes, "Backspace"), "%s: the keys have their DOM codes (Enter is not the numpad Enter): %q", name, codes)
     testing.expect_value(t, DriverPress(driver, "NoSuchKey"), Error.PROTOCOL)
