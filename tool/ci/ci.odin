@@ -6,6 +6,7 @@
 //     odin run tool/ci -- <workflow.yml>    the newest run of one workflow with jobs, steps and annotations
 //     odin run tool/ci -- <run id>          one run by its id (the first column of the list)
 //     odin run tool/ci -- <workflow.yml> --wait   the same, after waiting (up to 15 minutes) until that run is completed
+//     odin run tool/ci -- --head [revision] every run of the commit that is checked out or of the revision (what a push started), waiting until they are all completed
 //     odin run tool/ci -- <workflow.yml> --log    also the log of the failed steps (needs gh)
 //     odin run tool/ci -- <workflow.yml> --rerun  runs the newest run again (needs gh), for a job that was never given a runner
 package ci
@@ -23,17 +24,19 @@ POLL_SECONDS :: 30
 
 main :: proc() {
 	workflow: string
-	wait, log, rerun: bool
+	wait, log, rerun, head: bool
 	for arg in os.args[1:] {
 		switch arg {
 		case "--wait":  wait = true
 		case "--log":   log = true
 		case "--rerun": rerun = true
+		case "--head":  head = true
 		case:           workflow = arg
 		}
 	}
 	findGh()
 	if (log || rerun) && gh == "" { fmt.eprintln("--log and --rerun need the GitHub CLI, logged in: gh auth login"); os.exit(2) }
+	if head { os.exit(showHead(log, workflow if workflow != "" else "HEAD")) }
 	if workflow == "" { os.exit(listRuns("")) }
 	os.exit(showRun(workflow, wait, log, rerun))
 }
@@ -162,5 +165,42 @@ showAnnotations :: proc(checkRunPath: string) {
 	for a in list {
 		annotation := a.(json.Object)
 		fmt.printfln("    annotation: %s (%s)", text(annotation, "message"), text(annotation, "path"))
+	}
+}
+
+// The runs of the commit that is checked out, after a push: GitHub needs a moment to start them (a workflow whose paths the push did not
+// touch has none), so wait for the first one to appear, then until every run is completed. Exit 1 when one did not succeed.
+showHead :: proc(log: bool, revision: string) -> int {
+	state, out, _, e := os.process_exec({command = {"git", "rev-parse", revision}}, context.temp_allocator)
+	if e != nil || state.exit_code != 0 { fmt.eprintln("not in a git checkout"); return 2 }
+	sha: string = strings.trim_space(string(out))
+	deadline: time.Time = time.time_add(time.now(), WAIT_SECONDS * time.Second)
+	appear: time.Time = time.time_add(time.now(), 60 * time.Second)
+	for {
+		object, ok := parse(get(fmt.tprintf("actions/runs?head_sha=%s", sha)))
+		if !ok { return 1 }
+		runs, _ := object["workflow_runs"].(json.Array)
+		pending: bool
+		for r in runs { if text(r.(json.Object), "status") != "completed" { pending = true } }
+		if len(runs) == 0 && time.diff(time.now(), appear) > 0 { time.sleep(5 * time.Second); continue }
+		if pending && time.diff(time.now(), deadline) > 0 {
+			fmt.printfln("%d run(s) of %s, waiting ...", len(runs), sha[:7])
+			time.sleep(POLL_SECONDS * time.Second)
+			continue
+		}
+		if len(runs) == 0 { fmt.println("no workflow ran for", sha[:7]); return 0 }
+		code: int
+		for r in runs {
+			run := r.(json.Object)
+			fmt.printfln("run %d  %s  %s  %s", id(run), text(run, "name"), text(run, "status"), text(run, "conclusion"))
+			if showJobs(run) != 0 {
+				code = 1
+				if log && gh != "" {
+					_, logs, _, _ := os.process_exec({command = {gh, "run", "view", fmt.tprintf("%d", id(run)), "--log-failed", "-R", REPOSITORY}}, context.temp_allocator)
+					fmt.println(string(logs))
+				}
+			}
+		}
+		return code
 	}
 }
