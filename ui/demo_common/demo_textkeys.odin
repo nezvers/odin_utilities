@@ -111,5 +111,8 @@ script: []kit.Step = {
     kit.Tap(.F8),
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return text() == "abc d" }, "F8 deletes"),
+    kit.Click({400, 500}),          // the focus leaves the field: no caret in the picture
+    kit.Wait(3),
+    kit.Capture("textkeys_rebound"),
     kit.Wait(2),
 }
