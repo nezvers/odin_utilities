@@ -126,8 +126,13 @@ drivePage :: proc(t: ^testing.T, browser: Browser) {
     name: string = BrowserName(browser)
     // A cold CI runner starts Edge in about 20 s (its debugging port answers only then), more than the 15 s of the default
     start_timeout: int = 60_000 if os.get_env("CI", context.temp_allocator) != "" else 0
-    if error := DriverStart(driver, {browser = browser, timeout_ms = start_timeout}); error != .NONE {
-        testing.expectf(t, false, "%s starts: %v %s", name, error, DriverLastError(driver))
+    start_error: Error = DriverStart(driver, {browser = browser, timeout_ms = start_timeout})
+    if start_error != .NONE && start_timeout != 0 {
+        // once more: a cold runner that is busy with the other browser sometimes misses even the long time (Firefox on Windows)
+        start_error = DriverStart(driver, {browser = browser, timeout_ms = start_timeout})
+    }
+    if start_error != .NONE {
+        testing.expectf(t, false, "%s starts: %v %s", name, start_error, DriverLastError(driver))
         // The browser says why on its own stderr; the driver cannot show it, so run it once more for a second and print what it wrote.
         if os.get_env("CI", context.temp_allocator) != "" && browser != .FIREFOX {
             profile: string = fmt.tprintf("%s/odin_utilities_browser_drive_probe", temp)
@@ -262,8 +267,14 @@ drivePage :: proc(t: ^testing.T, browser: Browser) {
     // a download
     testing.expect_value(t, DriverTrackDownloads(driver), Error.NONE)
     DriverClick(driver, 30, 180)
-    DriverWait(driver, 800)
-    testing.expect_value(t, DriverDownloads(driver), "x.txt:5")
+    // the file is written by the browser at its own pace: a loaded runner needs longer than a fixed wait
+    downloads: string
+    for _ in 0 ..< 40 {
+        DriverWait(driver, 200)
+        downloads = DriverDownloads(driver)
+        if downloads != "" { break }
+    }
+    testing.expect_value(t, downloads, "x.txt:5")
 
     // a picture
     shot: string = fmt.tprintf("%s/shot.png", directory)
