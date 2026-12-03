@@ -182,8 +182,14 @@ drivePage :: proc(t: ^testing.T, browser: Browser) {
 
     // a sound in the muted browser (the browser starts muted): the page's audio context still runs
     DriverClick(driver, 30, 380)
-    testing.expect_value(t, DriverWaitUntil(driver, "window.__driveAudio.length === 1 && window.__driveAudio[0].state === 'running' && window.__driveAudio[0].currentTime > 0", 5000), Error.NONE)
-    testing.expectf(t, strings.has_prefix(DriverAudio(driver), "running:"), "%s: the audio context is told: %q", name, DriverAudio(driver))
+    // Firefox on a Linux CI runner has no audio device: its context never starts to run (the Chromium browsers do not need one)
+    no_audio_device: bool = ODIN_OS == .Linux && browser == .FIREFOX && os.get_env("CI", context.temp_allocator) != ""
+    if no_audio_device {
+        fmt.printfln("%s: no audio device on this runner, the audio check is skipped", name)
+    } else {
+        testing.expect_value(t, DriverWaitUntil(driver, "window.__driveAudio.length === 1 && window.__driveAudio[0].state === 'running' && window.__driveAudio[0].currentTime > 0", 5000), Error.NONE)
+        testing.expectf(t, strings.has_prefix(DriverAudio(driver), "running:"), "%s: the audio context is told: %q", name, DriverAudio(driver))
+    }
 
     // a drag: the mouse goes down on the handle, moves in steps and comes up somewhere else
     testing.expect_value(t, DriverDrag(driver, 430, 230, 530, 330), Error.NONE)
