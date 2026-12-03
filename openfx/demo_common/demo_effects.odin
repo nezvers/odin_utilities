@@ -164,7 +164,13 @@ init :: proc(ctx: ^kit.Context) {
     bundles: string = fmt.tprintf("%sbundles_effects", folder)
     for name in ([2]string{"Invert", "Brightness"}) {
         log: string
-        binary: string = ofx.OfxBuildPluginBundle(fmt.tprintf("%sexample_%s", folder, strings.to_lower(name, context.temp_allocator)), fmt.tprintf("%s/%s.ofx.bundle", bundles, name), &log)
+        binary: string
+        // other packages build the same plug-in sources while the tests run side by side, and two compiler runs over one package can clash: once more
+        for _ in 0 ..< 3 {
+            binary = ofx.OfxBuildPluginBundle(fmt.tprintf("%sexample_%s", folder, strings.to_lower(name, context.temp_allocator)), fmt.tprintf("%s/%s.ofx.bundle", bundles, name), &log)
+            if binary != "" { break }
+            fmt.eprintfln("effects demo: building %s failed: %s", name, log)
+        }
         if binary == "" {
             status = fmt.tprintf("building %s failed: %s", name, log)
             return
