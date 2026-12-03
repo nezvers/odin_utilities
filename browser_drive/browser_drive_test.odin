@@ -124,7 +124,17 @@ drivePage :: proc(t: ^testing.T, browser: Browser) {
     driver: ^Driver = new(Driver)
     defer free(driver)
     name: string = BrowserName(browser)
-    if error := DriverStart(driver, {browser = browser}); error != .NONE { testing.expectf(t, false, "%s starts: %v %s", name, error, DriverLastError(driver)); return }
+    if error := DriverStart(driver, {browser = browser}); error != .NONE {
+        testing.expectf(t, false, "%s starts: %v %s", name, error, DriverLastError(driver))
+        // The browser says why on its own stderr; the driver cannot show it, so run it once more for a second and print what it wrote.
+        if os.get_env("CI", context.temp_allocator) != "" && browser != .FIREFOX {
+            profile: string = fmt.tprintf("%s/odin_utilities_browser_drive_probe", temp)
+            _, probe_out, probe_err, _ := os.process_exec({command = {BrowserFind(browser), "--headless=new", "--no-sandbox", "--disable-gpu", fmt.tprintf("--user-data-dir=%s", profile), "--dump-dom", "about:blank"}}, context.temp_allocator)
+            fmt.eprintfln("PROBE %s stdout: %s", name, string(probe_out))
+            fmt.eprintfln("PROBE %s stderr: %s", name, string(probe_err))
+        }
+        return
+    }
     defer DriverStop(driver)
 
     testing.expect_value(t, DriverTrackAudio(driver), Error.NONE)
