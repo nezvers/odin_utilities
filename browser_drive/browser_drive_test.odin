@@ -226,7 +226,12 @@ drivePage :: proc(t: ^testing.T, browser: Browser) {
     // typing into a field
     DriverClick(driver, 30, 225)
     DriverType(driver, "abc")
-    value, _ = DriverEvaluate(driver, "document.getElementById('field').value")
+    // the keys arrive one by one: a loaded runner has handled only the first when the value is read at once
+    for _ in 0 ..< 20 {
+        value, _ = DriverEvaluate(driver, "document.getElementById('field').value")
+        if value == "abc" { break }
+        DriverWait(driver, 100)
+    }
     testing.expectf(t, value == "abc", "%s types: %q", name, value)
 
     // keys with a name, with modifiers held
@@ -291,7 +296,7 @@ drivePage :: proc(t: ^testing.T, browser: Browser) {
 
     // the picture against a stored one: the same page matches, a page that changed does not
     ratio, diff_error := DriverPictureDiff(driver, shot)
-    testing.expectf(t, diff_error == .NONE && ratio == 0, "%s: the page matches its own picture: %v %v", name, ratio, diff_error)
+    testing.expectf(t, diff_error == .NONE && ratio < 0.0001, "%s: the page matches its own picture: %v %v", name, ratio, diff_error)     // the caret of the focused field may blink between the two pictures: a few pixels
     colors, _ := DriverPictureColors(driver, 100)
     testing.expectf(t, colors >= 3, "%s: the page has several colors (%d)", name, colors)
     DriverEvaluate(driver, "document.getElementById('box').style.background = 'green'")
