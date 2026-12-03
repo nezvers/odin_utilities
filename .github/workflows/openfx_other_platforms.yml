@@ -1,6 +1,6 @@
-# Runs the openfx tests on Apple silicon: the mock host answers the C vararg suites there with assembly shims
-# (openfx/mock_va_darwin_arm64.s) that cannot be run on the Windows development machine.
-name: openfx macOS arm64
+# Runs the openfx tests where the development machine (Windows x64) cannot: Apple silicon, where the mock host answers the C vararg
+# suites with assembly shims (openfx/mock_va_darwin_arm64.s), and Linux x64 and arm64, where it casts fixed argument procs to the vararg type.
+name: openfx other platforms
 
 on:
   push:
@@ -14,7 +14,11 @@ on:
 
 jobs:
   test:
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
