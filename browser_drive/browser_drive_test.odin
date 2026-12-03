@@ -182,8 +182,8 @@ drivePage :: proc(t: ^testing.T, browser: Browser) {
 
     // a sound in the muted browser (the browser starts muted): the page's audio context still runs
     DriverClick(driver, 30, 380)
-    // Firefox on a Linux CI runner has no audio device: its context never starts to run (the Chromium browsers do not need one)
-    no_audio_device: bool = ODIN_OS == .Linux && browser == .FIREFOX && os.get_env("CI", context.temp_allocator) != ""
+    // Firefox on a CI runner (Linux and Windows) has no audio device: its context never starts to run (the Chromium browsers do not need one)
+    no_audio_device: bool = browser == .FIREFOX && os.get_env("CI", context.temp_allocator) != ""
     if no_audio_device {
         fmt.printfln("%s: no audio device on this runner, the audio check is skipped", name)
     } else {
