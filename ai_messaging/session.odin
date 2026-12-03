@@ -18,6 +18,7 @@
 package ai_messaging
 
 import "core:fmt"
+import "core:mem"
 import "core:os"
 import "core:crypto"
 import "core:strings"
@@ -1232,7 +1233,13 @@ SessionAgentPath :: proc(s: ^Session, path: string) -> (full: string, ok: bool) 
     }
     absolute, error := os.get_absolute_path(joined, context.temp_allocator)
     if error != nil {
-        return
+        // POSIX resolves a path through realpath, which fails for a file that is not there (yet); the lexical form is enough to judge it,
+        // `..` is resolved by it and a link can only be inside the folder when the file exists, and then realpath above has seen it
+        clean_error: mem.Allocator_Error
+        absolute, clean_error = os.clean_path(joined, context.temp_allocator)
+        if clean_error != nil {
+            return
+        }
     }
     inside_base, _ := strings.replace_all(base, "\\", "/", context.temp_allocator)
     inside_full, _ := strings.replace_all(absolute, "\\", "/", context.temp_allocator)
