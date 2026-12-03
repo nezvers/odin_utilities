@@ -1,12 +1,13 @@
-// What the GitHub workflows of this repository did, read from the public API (no login, no gh): the newest runs, their jobs and steps,
-// and the annotations of a failed job (that is where "configuration not supported" and the failing line of a step are written).
+// What the GitHub workflows of this repository did: the newest runs, their jobs and steps, and the annotations of a failed job (that is
+// where "configuration not supported" is written). With the GitHub CLI installed and logged in (`gh auth login`) the calls carry the token
+// (5000 requests an hour) and --log / --rerun work; without it the public API is used (no login, 60 requests an hour).
 //
 //     odin run tool/ci                      the 5 newest runs of all workflows
 //     odin run tool/ci -- <workflow.yml>    the newest run of one workflow with jobs, steps and annotations
 //     odin run tool/ci -- <run id>          one run by its id (the first column of the list)
 //     odin run tool/ci -- <workflow.yml> --wait   the same, after waiting (up to 15 minutes) until that run is completed
-//
-// The API of a public repository allows 60 requests an hour without a token; a log needs a login, so a step that failed is shown by name only.
+//     odin run tool/ci -- <workflow.yml> --log    also the log of the failed steps (needs gh)
+//     odin run tool/ci -- <workflow.yml> --rerun  runs the newest run again (needs gh), for a job that was never given a runner
 package ci
 
 import "core:encoding/json"
@@ -18,24 +19,43 @@ import "core:time"
 
 REPOSITORY :: "nezvers/odin_utilities"
 WAIT_SECONDS :: 900
-POLL_SECONDS :: 60     // every poll is one of the 60 requests an hour
+POLL_SECONDS :: 30
 
 main :: proc() {
 	workflow: string
-	wait: bool
+	wait, log, rerun: bool
 	for arg in os.args[1:] {
-		if arg == "--wait" { wait = true } else { workflow = arg }
+		switch arg {
+		case "--wait":  wait = true
+		case "--log":   log = true
+		case "--rerun": rerun = true
+		case:           workflow = arg
+		}
 	}
+	findGh()
+	if (log || rerun) && gh == "" { fmt.eprintln("--log and --rerun need the GitHub CLI, logged in: gh auth login"); os.exit(2) }
 	if workflow == "" { os.exit(listRuns("")) }
-	os.exit(showRun(workflow, wait))
+	os.exit(showRun(workflow, wait, log, rerun))
+}
+
+// The GitHub CLI when it is in PATH or in its usual Windows folder and logged in, else "".
+gh: string
+
+findGh :: proc() {
+	for candidate in ([]string{"gh", "C:/Program Files/GitHub CLI/gh.exe"}) {
+		state, _, _, e := os.process_exec({command = {candidate, "auth", "status"}}, context.temp_allocator)
+		if e == nil && state.exit_code == 0 { gh = candidate; return }
+	}
 }
 
 // The body of a GET of the API, or "" with a message.
 get :: proc(path: string) -> string {
 	url: string = fmt.tprintf("https://api.github.com/repos/%s/%s", REPOSITORY, path)
-	state, out, err, e := os.process_exec({command = {"curl", "-s", "-H", "Accept: application/vnd.github+json", url}}, context.temp_allocator)
+	command: []string = {"curl", "-s", "-H", "Accept: application/vnd.github+json", url}
+	if gh != "" { command = {gh, "api", fmt.tprintf("repos/%s/%s", REPOSITORY, path)} }
+	state, out, err, e := os.process_exec({command = command}, context.temp_allocator)
 	if e != nil || state.exit_code != 0 {
-		fmt.eprintln("curl failed:", string(err))
+		fmt.eprintln("request failed:", string(err))
 		return ""
 	}
 	return string(out)
@@ -75,7 +95,7 @@ listRuns :: proc(workflow: string) -> int {
 	return 0
 }
 
-showRun :: proc(workflow: string, wait: bool) -> int {
+showRun :: proc(workflow: string, wait, log, rerun: bool) -> int {
 	deadline: time.Time = time.time_add(time.now(), WAIT_SECONDS * time.Second)
 	for {
 		run: json.Object
@@ -97,7 +117,16 @@ showRun :: proc(workflow: string, wait: bool) -> int {
 			continue
 		}
 		fmt.printfln("run %d  %s  %s  %s  %s", id(run), text(run, "name"), status, text(run, "conclusion"), text(run, "display_title"))
-		return showJobs(run)
+		code: int = showJobs(run)
+		if log && code != 0 {
+			state, out, _, _ := os.process_exec({command = {gh, "run", "view", fmt.tprintf("%d", id(run)), "--log-failed", "-R", REPOSITORY}}, context.temp_allocator)
+			if state.exit_code == 0 { fmt.println(string(out)) } else { fmt.eprintln("no log of the failed steps (a job that never started has none)") }
+		}
+		if rerun {
+			state, _, err, _ := os.process_exec({command = {gh, "run", "rerun", fmt.tprintf("%d", id(run)), "-R", REPOSITORY}}, context.temp_allocator)
+			fmt.println("rerun asked" if state.exit_code == 0 else string(err))
+		}
+		return code
 	}
 }
 
