@@ -138,3 +138,14 @@ test_a_binding_field_listens_after_a_click_and_takes_the_next_input :: proc(t: ^
     testing.expect_value(t, test.binding, Binding{device = .KEYBOARD, code = 4})
     testing.expect_value(t, UiProblems(&test.ctx), Problems{})
 }
+
+@(test)
+test_a_chord_binding_shows_the_modifiers_it_asks_for :: proc(t: ^testing.T) {
+    names: [3]string
+    testing.expect_value(t, bindingModifiers({device = .KEYBOARD, code = 4}, &names), 0)
+    count: int = bindingModifiers({device = .KEYBOARD, code = 4, ctrl = .YES, shift = .YES, alt = .NO}, &names)
+    testing.expect_value(t, count, 2)
+    testing.expect_value(t, names[0], "Ctrl")
+    testing.expect_value(t, names[1], "Shift")
+    testing.expect_value(t, bindingModifiers({device = .GAMEPAD, code = 4, ctrl = .YES}, &names), 0)           // a pad has no modifiers
+}
