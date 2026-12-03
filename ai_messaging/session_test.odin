@@ -67,8 +67,17 @@ Pump :: proc(nodes: []^Node, milliseconds: int) {
 
 // Waits for `ready` (a closure-less proc over the nodes) for up to ten seconds.
 @(private)
-Until :: proc(nodes: []^Node, ready: proc(nodes: []^Node) -> bool) -> bool {
-    return PumpUntil(nodes, ready, 10000)
+Until :: proc(nodes: []^Node, ready: proc(nodes: []^Node) -> bool, location := #caller_location) -> bool {
+    reached: bool = PumpUntil(nodes, ready, 10000)
+    if !reached {
+        // the failing line of the test is the one of the closure, this is the line of the wait and what the nodes had heard
+        fmt.eprintfln("UNTIL timed out at %s:%d", location.file_path, location.line)
+        for node, i in nodes {
+            fmt.eprintfln("UNTIL node %d notes=%d texts=%d", i, len(node.notes), len(node.texts))
+            for note in node.notes { fmt.eprintfln("UNTIL   note: %s", note) }
+        }
+    }
+    return reached
 }
 
 // Two members, each with a session. Everything the agent does goes through the real process, pipes, MCP-less control door and Messenger;
