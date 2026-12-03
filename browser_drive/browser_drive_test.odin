@@ -166,6 +166,13 @@ drivePage :: proc(t: ^testing.T, browser: Browser) {
     before, hash_error := DriverPictureHash(driver)
     testing.expect_value(t, hash_error, Error.NONE)
     again, _ := DriverPictureHash(driver)
+    // a slow runner can catch the page between two paints (Firefox on Windows did): the page is waited for again, a page that really changes never settles
+    for _ in 0 ..< 3 {
+        if before == again { break }
+        DriverWaitStable(driver)
+        before, _ = DriverPictureHash(driver)
+        again, _ = DriverPictureHash(driver)
+    }
     testing.expectf(t, before == again, "%s: the same page has the same picture hash", name)
     DriverClick(driver, 30, 280)
     testing.expect_value(t, DriverWaitChanged(driver, before, 700), Error.NONE) // the click itself changes the button (focus, hover): the quiet time has to be longer than the 400 ms of the page
