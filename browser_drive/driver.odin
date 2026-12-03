@@ -133,7 +133,7 @@ DriverStart :: proc(driver: ^Driver, config: DriverConfig) -> Error {
         if !config.sound { append(&command, "--mute-audio") }
         // A CI runner (GitHub sets CI=true) is a container or a VM where the sandbox of Chrome cannot start (user namespaces are restricted).
         when ODIN_OS == .Linux {
-            if os.get_env("CI", context.temp_allocator) != "" { append(&command, "--no-sandbox") }
+            if os.get_env("CI", context.temp_allocator) != "" { append(&command, "--no-sandbox", "--disable-dev-shm-usage") }
         }
     } else {
         append(&command, "--no-remote", "--profile", profile, "--remote-debugging-port", fmt.tprintf("%d", driver.port), "--width", fmt.tprintf("%d", driver.config.width),
