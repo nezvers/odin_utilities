@@ -69,7 +69,8 @@ Log :: struct {
 // Opens the log of this instance in `dir`. The file is for its owner only. False: no folder, no file (the program goes on without a log).
 LogOpen :: proc(l: ^Log, dir: string, channel: string, name: string, now_ms: i64) -> (path: string, ok: bool) {
     l^ = {}
-    if os.make_directory_all(dir, {.Read_User, .Write_User, .Execute_User}) != nil {
+    if mkerr := os.make_directory_all(dir, {.Read_User, .Write_User, .Execute_User}); mkerr != nil {
+        fmt.eprintfln("LOGDEBUG mkdir %q: %v", dir, mkerr)
         return "", false
     }
     random: [4]byte
