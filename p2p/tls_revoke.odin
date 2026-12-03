@@ -783,7 +783,8 @@ CrlFetchTest :: proc(t: ^testing.T) {
 CrlDiskCacheCheck :: proc(t: ^testing.T) {
     context.allocator = runtime.heap_allocator()
     pinned: time.Time = time.unix(1_795_000_000, 0)
-    folder: string = fmt.aprintf("%s/p2p_crl_%d", os.get_env("TEMP", context.temp_allocator), time.tick_now()._nsec)
+    temp_directory, _ := os.temp_directory(context.temp_allocator)      // not the TEMP variable: it exists on Windows only
+    folder: string = fmt.aprintf("%s/p2p_crl_%d", temp_directory, time.tick_now()._nsec)
     defer os.remove_all(folder)
     defer delete(folder)
     os.set_env("P2P_CACHE_DIR", folder)
