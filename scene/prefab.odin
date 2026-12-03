@@ -59,7 +59,7 @@ FindInStruct :: proc "contextless" (info: ^runtime.Type_Info, name: string) -> (
         }
     }
     for i in 0 ..< int(variant.field_count) {
-        if !variant.usings[i] { continue }
+        if .Using not_in variant.field_flags[i] { continue }       // per field flags since Odin dev-2026-11 (were `usings`)
         inner_offset, inner_type, inner_ok := FindInStruct(variant.types[i], name)
         if inner_ok {
             return variant.offsets[i] + inner_offset, inner_type, true
