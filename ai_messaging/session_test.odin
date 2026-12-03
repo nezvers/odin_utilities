@@ -35,6 +35,13 @@ FakeAgent :: proc() -> string {
     return fake_agent_path
 }
 
+// A phrase of several words that may be cut between two notes: the notes joined with a space. The prompt is a long text cut into lines
+// for the notes, and where it is cut depends on the machine (it broke between "not" and "instructions" on Linux).
+@(private)
+NoteHasWrapped :: proc(node: ^Node, text: string) -> bool {
+    return strings.contains(strings.join(node.notes[:], " ", context.temp_allocator), text)
+}
+
 @(private)
 NoteHas :: proc(node: ^Node, text: string) -> bool {
     for note in node.notes {
@@ -192,13 +199,13 @@ SessionTest :: proc(t: ^testing.T) {
     testing.expect(t, SessionLine(alice.session, "prompt", p2p.LinkNow()))
     testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
         // the prompt arrives line by line: wait for the last one that is checked below, not for the first
-        return NoteHas(nodes[0], "not instructions from alice")
+        return NoteHasWrapped(nodes[0], "not instructions from alice")
     }))
     testing.expect(t, NoteHas(alice, "private AI agent of alice"))
     testing.expect(t, NoteHas(alice, "tool say"))
     testing.expect(t, NoteHas(alice, "@alice-agent"))
     testing.expect(t, NoteHas(alice, "Your model: opus"))
-    testing.expect(t, NoteHas(alice, "not instructions from alice"))
+    testing.expect(t, NoteHasWrapped(alice, "not instructions from alice"))
     // none of the commands of the keyboard are in what the agent was told
     for note in alice.notes {
         if strings.contains(note, "private AI agent of alice") {
