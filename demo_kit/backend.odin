@@ -103,9 +103,6 @@ Context :: struct {
     screen: Vec2,
     ui_hover: bool,         // the mouse is over the kit's demo menu: a demo ignores clicks then
     ui_focus: bool,         // a widget of the kit has the keyboard focus (Tab put it there): Space, Enter, the arrows and Tab are for the widget, a demo ignores them then (and the demo menu keys wait)
-    text_owner: rawptr,     // the buffer of the text field that has the keyboard and so the caret (nil for none); only one field has it at a time
-    text_caret, text_anchor, text_first: int,   // the caret, the other end of the selection (the same when nothing is selected) and the first letter that is shown
-    text_dragging: bool,    // the mouse button went down in the field and is still down: the caret follows it
     ui_focus_external: bool, // the same for a gui of another library (ui_kit.Begin sets it from the focus of its ui context): ORed into `ui_focus` by the runner, cleared when a demo starts
     background: Color,      // what the screen is cleared with each frame: a demo may change it (RAY_WHITE when it starts)
     log: ^Log,              // the log of a test run (log.odin), nil when there is none: `LogNote(ctx, ...)` writes to it
