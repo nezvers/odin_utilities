@@ -1,8 +1,10 @@
 # Every package of odin_utilities on Linux, macOS arm64 and Windows (tests and the browser checks of the packages): finds what only one platform compiles or runs.
-# Manual: the whole run takes minutes, `gh workflow run all_packages.yml`, then `odin run tool/ci -- all_packages.yml --wait --log`.
+# Weekly (Monday) and manual: the whole run takes minutes, `gh workflow run all_packages.yml`, then `odin run tool/ci -- all_packages.yml --wait --log`.
 name: all packages
 
 on:
+  schedule:
+    - cron: "0 4 * * 1"          # Mondays 04:00 UTC: new flakes and platform regressions show up without a push waiting for the run
   workflow_dispatch:
     inputs:
       packages:
