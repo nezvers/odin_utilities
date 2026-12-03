@@ -48,16 +48,26 @@ test_the_default_hotkeys_are_the_keys_that_were_fixed_before_and_can_be_rebound 
     testing.expect_value(t, actionsOf({.TAB}), ui.Actions{.FOCUS_NEXT})
     testing.expect_value(t, actionsOf({.TAB, .LEFT_SHIFT}), ui.Actions{.FOCUS_PREV})
     testing.expect_value(t, actionsOf({.UP}), ui.Actions{.UP})
-    testing.expect_value(t, actionsOf({.LEFT}), ui.Actions{.LEFT})
-    testing.expect_value(t, actionsOf({.LEFT, .LEFT_SHIFT}), ui.Actions{.LEFT})                // Shift extends a selection: the arrow is still the arrow
+    testing.expect_value(t, actionsOf({.LEFT}), ui.Actions{.LEFT, .TEXT_LEFT})
+    testing.expect_value(t, actionsOf({.LEFT, .LEFT_SHIFT}), ui.Actions{.LEFT, .TEXT_LEFT})                // Shift extends a selection: the arrow is still the arrow
     testing.expect_value(t, actionsOf({.PAGE_DOWN}), ui.Actions{.PAGE_DOWN})
-    testing.expect_value(t, actionsOf({.HOME}), ui.Actions{.HOME})
+    testing.expect_value(t, actionsOf({.HOME}), ui.Actions{.HOME, .TEXT_LINE_START})
     testing.expect_value(t, actionsOf({.F2}), ui.Actions{.RENAME})
     testing.expect_value(t, actionsOf({.C}), ui.Actions{})
     testing.expect_value(t, actionsOf({.C, .LEFT_CTRL}), ui.Actions{.COPY})
     testing.expect_value(t, actionsOf({.X, .LEFT_CTRL}), ui.Actions{.CUT})
     testing.expect_value(t, actionsOf({.V, .LEFT_CTRL}), ui.Actions{.PASTE})
     testing.expect_value(t, actionsOf({.A, .LEFT_CTRL}), ui.Actions{.SELECT_ALL})
+    testing.expect_value(t, actionsOf({.LEFT, .LEFT_CTRL}), ui.Actions{.LEFT, .TEXT_WORD_LEFT})
+    testing.expect_value(t, actionsOf({.BACKSPACE}), ui.Actions{.TEXT_BACKSPACE})
+    testing.expect_value(t, actionsOf({.BACKSPACE, .LEFT_CTRL}), ui.Actions{.TEXT_BACKSPACE_WORD})
+    testing.expect_value(t, actionsOf({.DELETE}), ui.Actions{.TEXT_DELETE})
+    // the text editing keys are rebound like any hotkey: Ctrl+B walks the caret left, and Left no longer does
+    table: ^ui.KeyMap = KeyMapOf()
+    for &slot in table.slots[.TEXT_LEFT] { slot = {} }
+    table.slots[.TEXT_LEFT][0] = {device = .KEYBOARD, code = u16(kit.Key.B), ctrl = .YES, alt = .NO}
+    testing.expect_value(t, actionsOf({.B, .LEFT_CTRL}) & {.TEXT_LEFT}, ui.Actions{.TEXT_LEFT})
+    testing.expect_value(t, actionsOf({.LEFT}) & {.TEXT_LEFT}, ui.Actions{})
     testing.expect_value(t, actionsOf({.D, .LEFT_CTRL}), ui.Actions{.DUPLICATE})
     testing.expect_value(t, actionsOf({.Z, .LEFT_CTRL}), ui.Actions{.UNDO})
     testing.expect_value(t, actionsOf({.Z, .LEFT_CTRL, .LEFT_SHIFT}), ui.Actions{.REDO})
@@ -72,16 +82,16 @@ test_the_default_hotkeys_are_the_keys_that_were_fixed_before_and_can_be_rebound 
     testing.expect_value(t, actionsOf({.D, .LEFT_ALT, .LEFT_CTRL}), ui.Actions{.DUPLICATE})
 
     // rebinding: Copy on K (with Ctrl), the old key goes with the old binding; a mouse button does Cancel; the accept key is gone
-    table: ^ui.KeyMap = KeyMapOf()
-    ui.KeyMapClear(table, .COPY)
-    ui.KeyMapSet(table, .COPY, 0, {device = .KEYBOARD, code = u16(kit.Key.K), ctrl = .YES})
+    rebound: ^ui.KeyMap = KeyMapOf()
+    ui.KeyMapClear(rebound, .COPY)
+    ui.KeyMapSet(rebound, .COPY, 0, {device = .KEYBOARD, code = u16(kit.Key.K), ctrl = .YES})
     testing.expect_value(t, actionsOf({.C, .LEFT_CTRL}), ui.Actions{})
     testing.expect_value(t, actionsOf({.K, .LEFT_CTRL}), ui.Actions{.COPY})
     testing.expect_value(t, actionsOf({}, {.RIGHT}), ui.Actions{})
-    ui.KeyMapSet(table, .CANCEL, 1, {device = .MOUSE, code = u16(kit.MouseButton.RIGHT)})
+    ui.KeyMapSet(rebound, .CANCEL, 1, {device = .MOUSE, code = u16(kit.MouseButton.RIGHT)})
     testing.expect_value(t, actionsOf({}, {.RIGHT}), ui.Actions{.CANCEL})
     testing.expect_value(t, actionsOf({.ESCAPE}), ui.Actions{.CANCEL})
-    ui.KeyMapClear(table, .ACCEPT)
+    ui.KeyMapClear(rebound, .ACCEPT)
     testing.expect_value(t, actionsOf({.ENTER}), ui.Actions{})
     testing.expect_value(t, actionsOf({.SPACE}), ui.Actions{.SELECT})
 }

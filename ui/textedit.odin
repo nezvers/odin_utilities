@@ -128,13 +128,13 @@ textInsert :: proc(state: ^WidgetState, buffer: []u8, length: ^int, text: string
     return true
 }
 
-// What the keyboard does to a focused field. Shift extends the selection, Ctrl moves and deletes by words, the actions copy, cut, paste and select all.
+// What the keyboard does to a focused field. All of it is actions of the key map: the moves and deletes (TEXT_*, with the word and the start and end variants), copy, cut, paste and
+// select all. Shift extends the selection.
 // `read_only`: the text is looked at, not changed: the caret moves, the selection grows and Copy works; cut, paste, typing, backspace and delete do nothing.
 @(private)
 textFieldEditKeys :: proc(ctx: ^Context, state: ^WidgetState, buffer: []u8, length: ^int, multiline: bool = false, read_only: bool = false) -> (changed: bool, submitted: bool) {
     input: ^Input = &ctx.input
     shift: bool = .SHIFT in input.modifiers
-    ctrl: bool = .CTRL in input.modifiers
     state.anchor = clamp(state.anchor, 0, length^)
     state.cursor = clamp(state.cursor, 0, length^)
 
@@ -172,31 +172,36 @@ textFieldEditKeys :: proc(ctx: ^Context, state: ^WidgetState, buffer: []u8, leng
     }
     text: string = string(buffer[:length^])
     low, high = textSelection(state)
-    if .LEFT in input.keys {
+    // the moves: the keys are actions of the key map (TEXT_*), so a program rebinds them; Shift extends the selection, a selection that is not extended closes at its edge
+    left: bool = .TEXT_LEFT in input.actions || .TEXT_WORD_LEFT in input.actions
+    right: bool = .TEXT_RIGHT in input.actions || .TEXT_WORD_RIGHT in input.actions
+    if left {
         if high > low && !shift {
             move(state, low, false)                 // the selection closes at its start
         } else if state.cursor > 0 {
             _, width := utf8.decode_last_rune_in_string(text[:state.cursor])
-            move(state, textWordLeft(text, state.cursor) if ctrl else state.cursor - width, shift)
+            move(state, textWordLeft(text, state.cursor) if .TEXT_WORD_LEFT in input.actions else state.cursor - width, shift)
         }
     }
-    if .RIGHT in input.keys {
+    if right {
         if high > low && !shift {
             move(state, high, false)
         } else if state.cursor < length^ {
             _, width := utf8.decode_rune_in_string(text[state.cursor:])
-            move(state, textWordRight(text, state.cursor) if ctrl else state.cursor + width, shift)
+            move(state, textWordRight(text, state.cursor) if .TEXT_WORD_RIGHT in input.actions else state.cursor + width, shift)
         }
     }
-    if .HOME in input.keys && !multiline { move(state, 0, shift) }
-    if .END in input.keys && !multiline { move(state, length^, shift) }
+    if !multiline {         // a text area moves by lines (textarea.odin)
+        if .TEXT_LINE_START in input.actions || .TEXT_START in input.actions { move(state, 0, shift) }
+        if .TEXT_LINE_END in input.actions || .TEXT_END in input.actions { move(state, length^, shift) }
+    }
 
     text = string(buffer[:length^])
-    if .BACKSPACE in input.keys && !read_only {
+    if (.TEXT_BACKSPACE in input.actions || .TEXT_BACKSPACE_WORD in input.actions) && !read_only {
         removed: bool = textDeleteSelection(state, buffer, length)
         if !removed && state.cursor > 0 {
             _, width := utf8.decode_last_rune_in_string(text[:state.cursor])
-            from: int = textWordLeft(text, state.cursor) if ctrl else state.cursor - width
+            from: int = textWordLeft(text, state.cursor) if .TEXT_BACKSPACE_WORD in input.actions else state.cursor - width
             copy(buffer[from:], buffer[state.cursor:length^])
             length^ -= state.cursor - from
             move(state, from, false)
@@ -205,11 +210,11 @@ textFieldEditKeys :: proc(ctx: ^Context, state: ^WidgetState, buffer: []u8, leng
         changed = changed || removed
     }
     text = string(buffer[:length^])
-    if .DELETE in input.keys && !read_only {
+    if (.TEXT_DELETE in input.actions || .TEXT_DELETE_WORD in input.actions) && !read_only {
         removed: bool = textDeleteSelection(state, buffer, length)
         if !removed && state.cursor < length^ {
             _, width := utf8.decode_rune_in_string(text[state.cursor:])
-            to: int = textWordRight(text, state.cursor) if ctrl else state.cursor + width
+            to: int = textWordRight(text, state.cursor) if .TEXT_DELETE_WORD in input.actions else state.cursor + width
             copy(buffer[state.cursor:], buffer[to:length^])
             length^ -= to - state.cursor
             removed = true

@@ -389,6 +389,7 @@ test_text_field_edits_its_buffer :: proc(t: ^testing.T) {
     typed.text_count = 2
     backspace: Input = pointerAt({20, 12})
     backspace.keys = {.BACKSPACE}
+    backspace.actions = {.TEXT_BACKSPACE}
     enter: Input = pointerAt({20, 12})
     enter.keys = {.ENTER}
     inputs: [6]Input = {
@@ -2176,6 +2177,7 @@ test_a_text_field_selects_copies_cuts_and_pastes :: proc(t: ^testing.T) {
     shift_left: Input = pointerAt({20, 10})
     shift_left.modifiers = {.SHIFT, .CTRL}
     shift_left.keys = {.LEFT}
+    shift_left.actions = {.TEXT_WORD_LEFT}
     fieldFrame(harness, shift_left, buffer[:], &length)
     state: ^WidgetState = stateFind(&harness.ctx, UiIdPath("Field"))
     testing.expect_value(t, state.cursor, 6)                            // the start of "world"
@@ -2226,6 +2228,7 @@ test_a_text_field_moves_by_words_and_deletes_the_selection_with_the_keys :: proc
     ctrl_left: Input = pointerAt({500, 10})
     ctrl_left.modifiers = {.CTRL}
     ctrl_left.keys = {.LEFT}
+    ctrl_left.actions = {.TEXT_WORD_LEFT}
     fieldFrame(harness, ctrl_left, buffer[:], &length)
     testing.expect_value(t, state.cursor, 9)                            // before "three"
     fieldFrame(harness, ctrl_left, buffer[:], &length)
@@ -2234,17 +2237,20 @@ test_a_text_field_moves_by_words_and_deletes_the_selection_with_the_keys :: proc
     ctrl_backspace: Input = pointerAt({500, 10})
     ctrl_backspace.modifiers = {.CTRL}
     ctrl_backspace.keys = {.BACKSPACE}
+    ctrl_backspace.actions = {.TEXT_BACKSPACE_WORD}
     fieldFrame(harness, ctrl_backspace, buffer[:], &length)
     testing.expect_value(t, fieldText(buffer[:], length), "two  three")
     // shift + end selects to the end, delete removes it
     shift_end: Input = pointerAt({500, 10})
     shift_end.modifiers = {.SHIFT}
     shift_end.keys = {.END}
+    shift_end.actions = {.TEXT_LINE_END}
     fieldFrame(harness, shift_end, buffer[:], &length)
     testing.expect_value(t, state.anchor, 0)
     testing.expect_value(t, state.cursor, length)
     deleting: Input = pointerAt({500, 10})
     deleting.keys = {.DELETE}
+    deleting.actions = {.TEXT_DELETE}
     fieldFrame(harness, deleting, buffer[:], &length)
     testing.expect_value(t, length, 0)
 }
@@ -2353,11 +2359,11 @@ test_a_text_area_takes_new_lines_and_up_and_down_keep_the_column :: proc(t: ^tes
     testing.expect_value(t, string(buffer[:length]), "oneX\ntwo")
     areaKey(harness, buffer[:], &length, actions = {.DOWN})
     testing.expect_value(t, state.cursor, 8)                            // the end of "two": it is shorter than the column
-    areaKey(harness, buffer[:], &length, keys = {.HOME})
+    areaKey(harness, buffer[:], &length, keys = {.HOME}, actions = {.TEXT_LINE_START})
     testing.expect_value(t, state.cursor, 5)
-    areaKey(harness, buffer[:], &length, keys = {.END})
+    areaKey(harness, buffer[:], &length, keys = {.END}, actions = {.TEXT_LINE_END})
     testing.expect_value(t, state.cursor, 8)
-    areaKey(harness, buffer[:], &length, keys = {.HOME}, modifiers = {.CTRL})
+    areaKey(harness, buffer[:], &length, keys = {.HOME}, actions = {.TEXT_START}, modifiers = {.CTRL})
     testing.expect_value(t, state.cursor, 0)
     // shift + down selects over the line break: "oneX\n" is what is copied
     areaKey(harness, buffer[:], &length, actions = {.DOWN}, modifiers = {.SHIFT})
@@ -2368,7 +2374,7 @@ test_a_text_area_takes_new_lines_and_up_and_down_keep_the_column :: proc(t: ^tes
     count: int = UiClipboardGet(&harness.ctx, clipboard[:])
     testing.expect_value(t, string(clipboard[:count]), "oneX\n")
     // paste keeps the new line (a text field would make a space of it)
-    areaKey(harness, buffer[:], &length, keys = {.END}, modifiers = {.CTRL})
+    areaKey(harness, buffer[:], &length, keys = {.END}, actions = {.TEXT_END}, modifiers = {.CTRL})
     areaKey(harness, buffer[:], &length, actions = {.PASTE})
     testing.expect_value(t, string(buffer[:length]), "oneX\ntwooneX\n")
     // the history is the area's too: the paste is a step of its own
@@ -2396,7 +2402,7 @@ test_a_text_area_scrolls_to_the_cursor_and_wraps_to_its_width :: proc(t: ^testin
     }
     state: ^WidgetState = stateFind(&harness.ctx, UiIdPath("Notes"))
     testing.expect(t, state.scroll.y < -50, "the view went down with the cursor")
-    areaKey(harness, buffer[:], &length, keys = {.HOME}, modifiers = {.CTRL})
+    areaKey(harness, buffer[:], &length, keys = {.HOME}, actions = {.TEXT_START}, modifiers = {.CTRL})
     testing.expect_value(t, state.scroll.y, 0)                           // and back up when the cursor does
     // a scrollbar is declared while the text is longer than the box
     areaKey(harness, buffer[:], &length)
@@ -4809,8 +4815,8 @@ test_a_text_field_undoes_and_redoes_by_words_and_by_edits :: proc(t: ^testing.T)
     press(harness, buffer[:], &length, actions = {.REDO})
     testing.expect_value(t, fieldText(buffer[:], length), "hey x")
     // a run of backspaces is one step, a paste is a step of its own
-    press(harness, buffer[:], &length, keys = {.BACKSPACE})
-    press(harness, buffer[:], &length, keys = {.BACKSPACE})
+    press(harness, buffer[:], &length, keys = {.BACKSPACE}, actions = {.TEXT_BACKSPACE})
+    press(harness, buffer[:], &length, keys = {.BACKSPACE}, actions = {.TEXT_BACKSPACE})
     testing.expect_value(t, fieldText(buffer[:], length), "hey")
     press(harness, buffer[:], &length, actions = {.UNDO})
     testing.expect_value(t, fieldText(buffer[:], length), "hey x")
@@ -5635,10 +5641,12 @@ test_a_text_longer_than_the_field_scrolls_with_the_caret :: proc(t: ^testing.T) 
     // Home: the start is shown again; End: the end
     home: Input = pointerAt({20, 10})
     home.keys = {.HOME}
+    home.actions = {.TEXT_LINE_START}
     fieldFrame(harness, home, buffer[:], &length)
     testing.expect(t, near(seen.last[.TEXT_FIELD].scroll, 0), "Home shows the start")
     end: Input = pointerAt({20, 10})
     end.keys = {.END}
+    end.actions = {.TEXT_LINE_END}
     fieldFrame(harness, end, buffer[:], &length)
     scrolled: f32 = seen.last[.TEXT_FIELD].scroll
     testing.expect(t, scrolled > 0, "End shows the end")
@@ -5646,6 +5654,7 @@ test_a_text_longer_than_the_field_scrolls_with_the_caret :: proc(t: ^testing.T) 
     // a few steps left: the view stays until the caret would leave it on the left, then follows
     left: Input = pointerAt({20, 10})
     left.keys = {.LEFT}
+    left.actions = {.TEXT_LEFT}
     for _ in 0 ..< 5 { fieldFrame(harness, left, buffer[:], &length) }
     testing.expect(t, near(seen.last[.TEXT_FIELD].scroll, scrolled), "a caret that is still in view does not move the text")
     for _ in 0 ..< 70 { fieldFrame(harness, left, buffer[:], &length) }
@@ -5727,9 +5736,11 @@ test_a_read_only_field_and_area_can_be_selected_and_copied_but_not_changed :: pr
         testing.expect(t, !frame_of(harness, item.area, typing, buffer[:], &length), "typing")
         back: Input = pointerAt(at)
         back.keys = {.BACKSPACE}
+        back.actions = {.TEXT_BACKSPACE}
         testing.expect(t, !frame_of(harness, item.area, back, buffer[:], &length), "backspace")
         delete_key: Input = pointerAt(at)
         delete_key.keys = {.DELETE}
+        delete_key.actions = {.TEXT_DELETE}
         testing.expect(t, !frame_of(harness, item.area, delete_key, buffer[:], &length), "delete")
         enter: Input = pointerAt(at)
         enter.keys = {.ENTER}
@@ -5752,6 +5763,7 @@ test_a_read_only_field_and_area_can_be_selected_and_copied_but_not_changed :: pr
         id: Id = UiIdPath("Area" if item.area else "Field")
         left: Input = pointerAt(at)
         left.keys = {.LEFT}
+        left.actions = {.TEXT_LEFT}
         frame_of(harness, item.area, left, buffer[:], &length)                         // the selection (all of it) closes at its start
         cursor, anchor, found := UiTextCursor(&harness.ctx, id)
         testing.expect(t, found)
@@ -5759,12 +5771,14 @@ test_a_read_only_field_and_area_can_be_selected_and_copied_but_not_changed :: pr
         testing.expect_value(t, anchor, 0)
         right: Input = pointerAt(at)
         right.keys = {.RIGHT}
+        right.actions = {.TEXT_RIGHT}
         for _ in 0 ..< 3 { frame_of(harness, item.area, right, buffer[:], &length) }
         cursor, anchor, _ = UiTextCursor(&harness.ctx, id)
         testing.expect_value(t, cursor, 3)
         // shift + right selects the next characters, and copy gives them
         shift_right: Input = pointerAt(at)
         shift_right.keys = {.RIGHT}
+        shift_right.actions = {.TEXT_RIGHT}
         shift_right.modifiers = {.SHIFT}
         for _ in 0 ..< 2 { frame_of(harness, item.area, shift_right, buffer[:], &length) }
         copy_part: Input = pointerAt(at)
