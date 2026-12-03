@@ -128,6 +128,10 @@ LogTraceTest :: proc(t: ^testing.T) {
     testing.expect(t, Until(both, proc(nodes: []^Node) -> bool {
         return nodes[0].session.ready
     }))
+    // "up" is said while the intro turn still runs: a line typed now belongs to the agent's turn that is open (the group message would carry the id of the intro), so wait for it to end
+    testing.expect(t, Until(both, proc(nodes: []^Node) -> bool {
+        return !AgentBusy(&nodes[0].session.agent)
+    }))
     // alice types a line for her agent; the agent says "pong" to the group; bob hears it. Bob answers privately to alice
     testing.expect(t, SessionLine(alice.session, "say:pong", p2p.LinkNow()))
     testing.expect(t, Until(both, proc(nodes: []^Node) -> bool {
