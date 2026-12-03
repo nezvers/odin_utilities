@@ -590,6 +590,52 @@ test_sideways_scroll_takes_the_wheel_and_shows_a_bar :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_a_context_menu_opens_at_a_point_and_closes_on_use_and_on_a_press_elsewhere :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    open: bool = true
+    used: int
+    entry :: proc(harness: ^Harness, open: ^bool, used: ^int) {
+        if UiContextMenu(&harness.ctx, "ctx", open, {100, 100}) {
+            if UiMenuItem(&harness.ctx, "Delete") { used^ += 1 }
+        }
+    }
+    for _ in 0 ..< 3 {
+        frame(harness, pointerAt({300, 300}))
+        entry(harness, &open, &used)
+        UiEnd(&harness.ctx)
+        UiRender(&harness.ctx)
+    }
+    item, found := UiElementRect(&harness.ctx, UiIdPath("ctx", "Delete"))
+    testing.expect(t, found && item.x >= 100 && item.y >= 100, "the entry is at the point")
+    center: Vec2 = {item.x + item.z * 0.5, item.y + item.w * 0.5}
+    click: [3]Input = {pointerAt(center), pointerAt(center), pointerAt(center)}
+    click[1].mouse_down, click[1].mouse_pressed = true, true
+    click[2].mouse_released = true
+    for input in click {
+        frame(harness, input)
+        entry(harness, &open, &used)
+        UiEnd(&harness.ctx)
+        UiRender(&harness.ctx)
+    }
+    testing.expect_value(t, used, 1)
+    testing.expect(t, !open, "using an entry closes the menu")
+    // a press elsewhere closes it too
+    open = true
+    outside: [3]Input = {pointerAt({600, 500}), pointerAt({600, 500}), pointerAt({600, 500})}
+    outside[1].mouse_down, outside[1].mouse_pressed = true, true
+    for input in outside {
+        frame(harness, input)
+        entry(harness, &open, &used)
+        UiEnd(&harness.ctx)
+        UiRender(&harness.ctx)
+    }
+    testing.expect(t, !open, "a press elsewhere closes the menu")
+    testing.expect_value(t, used, 1)
+}
+
+@(test)
 test_state_of_widgets_that_are_gone_is_released :: proc(t: ^testing.T) {
     harness: ^Harness = new(Harness)
     defer free(harness)

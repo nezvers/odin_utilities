@@ -40,7 +40,7 @@ if ui.UiWindow(&ctx, "Settings", {40, 40}) {                    // `if` blocks c
 ui.UiEnd(&ctx)
 ui.UiRender(&ctx)
 ```
-Widgets: `UiWindow UiPanel UiRow UiColumn UiBox UiScroll UiScrollX UiLabel UiButton UiToggle UiSlider UiProgress UiTextField UiDropdown UiSeparator UiSpacer UiCustom`.
+Widgets: `UiWindow UiPanel UiRow UiColumn UiBox UiScroll UiScrollX UiContextMenu UiLabel UiButton UiToggle UiSlider UiProgress UiTextField UiDropdown UiSeparator UiSpacer UiCustom`.
 More widgets (`widgets_more.odin`): `UiCollapsing` / `UiTreeNode` (headers with a body; opening one scrolls the container to show what it opened, with the header kept in view), `UiRadio`, `UiSelectable`, `UiListBox`, `UiTabBar`, `UiArrowButton` (repeats),
 `UiDrag` / `UiDragInt`, `UiSliderInt` / `UiSliderAngle`, `UiInputInt` / `UiInputFloat`, `UiPlotLines` / `UiPlotHistogram`, `UiColorEdit3` / `UiColorButton`,
 `UiLabelColored` / `UiBullet` / `UiLabelText` / `UiSeparatorText`, `UiTooltip`, `UiDisabled` (a block of disabled widgets), menus (`UiMenuBar`, `UiMenu` with submenus, `UiMenuItem` with shortcut and check),
@@ -530,6 +530,7 @@ that gives the face buttons pictures. The kit has gamepad input now: `kit.PadBut
 
 ## Known limits
 
+- `UiContextMenu` is a popup at a point (the program opens it on a right click: the ui input has no right button yet): entries are `UiMenuItem`s, no submenus, no type-ahead, one at a time.
 - `UiScroll` takes a lane of its own for the bar (right padding of the scrollbar width plus 2) from the frame after its content overflows. `UiScrollX` scrolls sideways (wheel, bar under it, same lane rule); it has no keyboard reveal and no two direction scrolling.
 - Popups stay on the screen (`Floating.keep_inside`: they flip to the side with room, else are pushed in). `UiDropdown` splits a long list into columns and scrolls them sideways when they are wider than the screen; `UiCombo` shows fewer rows; `UiDropList` keeps one column as wide as its widest option, on the side of the box with more room, and scrolls it (bar, wheel, keys) when it does not fit, with the arrow keys, Home, End, pages and Enter (a plugin window); `UiMenu` content is only moved, never split.
 a text field edits one line of UTF-8 and scrolls it sideways (a text area has several lines, wrapped by words); a field fades the edges where its text is cut (the default style; no ellipsis), and a drag past an edge walks the cursor along the text;

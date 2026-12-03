@@ -588,6 +588,41 @@ UiMenuEnd :: proc(ctx: ^Context, name: string, enabled: bool = true) {
     }
 }
 
+// A popup menu at a point of the screen (a right click): the program sets `open` and `at` (the pointer) when the click happens, and declares the entries inside, UiMenuItem and UiSeparator,
+// `if UiContextMenu(&ctx, "track menu", &open, at) { if UiMenuItem(&ctx, "Delete") { ... } }`. It closes when an entry was used, with a press anywhere else and with Escape; it stays on the
+// screen (opens on the other side of the point when it would leave it). Limits: no submenus, no type-ahead, one at a time.
+@(deferred_in = UiContextMenuEnd)
+UiContextMenu :: proc(ctx: ^Context, name: string, open: ^bool, at: Vec2) -> bool {
+    if open^ && ctx.cancel_pending {
+        open^ = false
+        ctx.cancel_pending = false
+    }
+    id: Id = UiId(ctx, name)
+    if open^ && ctx.input.mouse_pressed && ctx.hover_root != id {
+        open^ = false
+    }
+    if !open^ {
+        ElementOpen(ctx, {})                // UiContextMenuEnd closes one element either way
+        return false
+    }
+    metrics: ^Metrics = &ctx.style.metrics
+    return ElementOpen(ctx, {
+        id = id,
+        layout = {size = {Fit(metrics.control_width), Fit()}, padding = PaddingAll(3), gap = 1, direction = .TOP_TO_BOTTOM},
+        floating = {attach_to = .ROOT, parent_point = .LEFT_TOP, element_point = .LEFT_TOP, offset = at, z_index = 320, capture = true, keep_inside = true},
+        hit = {.INTERACTIVE, .BLOCKER},
+        draw = {kind = .PANEL, name = "menu", font_size = metrics.font_size},
+    })
+}
+
+UiContextMenuEnd :: proc(ctx: ^Context, name: string, open: ^bool, at: Vec2) {
+    ElementClose(ctx)
+    if open^ && ctx.menu_close {
+        open^ = false
+        ctx.menu_close = false
+    }
+}
+
 // What the entries of one open menu tell a typed letter: whether the focus was on an entry already, the first entry that starts with the letter and the first one after the
 // focused entry. Filled while the entries are declared, used at the end of the menu.
 MenuTypeAhead :: struct {
