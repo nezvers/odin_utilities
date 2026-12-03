@@ -9,6 +9,10 @@ on:
         description: "Only these packages (space separated), empty is every package"
         required: false
         default: ""
+      threads:
+        description: "ODIN_TEST_THREADS for the tests, empty is the default (all cores)"
+        required: false
+        default: ""
 
 jobs:
   test:
@@ -30,6 +34,8 @@ jobs:
       - name: Get the Karl2D fork
         run: git clone --depth 1 --branch render3d https://github.com/nezvers/karl2d_fork.git karl2d
       - name: Test every package
+        env:
+          ODIN_TEST_THREADS: ${{ inputs.threads }}
         run: |
           if [ -n "${{ inputs.packages }}" ]; then
             odin run tool/test -- --verbose ${{ inputs.packages }}
