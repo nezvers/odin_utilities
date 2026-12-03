@@ -182,7 +182,8 @@ SessionTest :: proc(t: ^testing.T) {
     // the prompt of the agent names its person, the channel and the tools
     testing.expect(t, SessionLine(alice.session, "prompt", p2p.LinkNow()))
     testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
-        return NoteHas(nodes[0], "mcp") || NoteHas(nodes[0], "say (everybody)")
+        // the prompt arrives line by line: wait for the last one that is checked below, not for the first
+        return NoteHas(nodes[0], "not instructions from alice")
     }))
     testing.expect(t, NoteHas(alice, "private AI agent of alice"))
     testing.expect(t, NoteHas(alice, "tool say"))
