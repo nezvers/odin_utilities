@@ -1,6 +1,6 @@
-# Every package of odin_utilities on Linux (tests, no windows and no browsers): finds what only Windows compiles or runs.
+# Every package of odin_utilities on Linux and macOS arm64 (tests, no windows and no browsers): finds what only Windows compiles or runs.
 # Manual: the whole run takes minutes, `gh workflow run all_packages.yml`, then `odin run tool/ci -- all_packages.yml --wait --log`.
-name: all packages (Linux)
+name: all packages
 
 on:
   workflow_dispatch:
@@ -20,7 +20,11 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
@@ -34,7 +38,7 @@ jobs:
           bash "$ODIN_ROOT/vendor/stb/src/build_stb.sh"
           bash "$ODIN_ROOT/vendor/miniaudio/src/build_miniaudio.sh"
           bash "$ODIN_ROOT/vendor/box2d/build_box2d.sh"
-          sudo apt-get install -y lld        # wasm-ld for web_build
+          if [ "$RUNNER_OS" = "Linux" ]; then sudo apt-get install -y lld; else brew install lld; fi        # wasm-ld for web_build
       - name: Get the Karl2D fork
         run: git clone --depth 1 --branch render3d https://github.com/nezvers/karl2d_fork.git karl2d
       - name: Test every package
