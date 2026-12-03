@@ -145,7 +145,7 @@ NativeHostRegister :: proc(config: ExtensionConfig, browser: Browser, executable
         folders := NATIVE_HOME_FOLDERS_MAC if ODIN_OS == .Darwin else NATIVE_HOME_FOLDERS
         folder: string = fmt.tprintf("%s/%s", home, folders[browser])
     }
-    if os.make_directory_all(folder) != nil {
+    if (!os.exists(folder) && os.make_directory_all(folder) != nil) {
         fmt.eprintfln("browser_extension: could not create %s", folder)
         return false
     }

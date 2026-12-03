@@ -112,7 +112,7 @@ DriverStart :: proc(driver: ^Driver, config: DriverConfig) -> Error {
     temp, _ := os.temp_directory(context.temp_allocator)
     profile: string = fmt.tprintf("%s/odin_utilities_browser_drive_%d", temp, driver.port)
     os.remove_all(profile)
-    if os.make_directory_all(profile) != nil { return .START_FAILED }
+    if (!os.exists(profile) && os.make_directory_all(profile) != nil) { return .START_FAILED }
     driver.profile_length = copy(driver.profile[:], profile)
 
     // Firefox has no switch for it: a pref of the profile scales every audio output of the page to nothing

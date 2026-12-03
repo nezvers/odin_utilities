@@ -111,7 +111,7 @@ ExtensionInstall :: proc(config: ExtensionConfig, browser: Browser, options: Ins
         profile = fmt.tprintf("%s/profile/%s", ExtensionOutputDirectory(config, context.temp_allocator), BrowserName(browser))
     }
     profile, _ = os.get_absolute_path(profile, context.temp_allocator)
-    if os.make_directory_all(profile) != nil {
+    if (!os.exists(profile) && os.make_directory_all(profile) != nil) {
         fmt.eprintfln("browser_extension: could not create the profile folder %s", profile)
         return false
     }

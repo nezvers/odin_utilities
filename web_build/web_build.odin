@@ -91,7 +91,7 @@ WebBuildTry :: proc(config: WebBuildConfig) -> WebBuildResult {
     assert(len(config.source_directory) > 0)
     paths: WebBuildPaths = WebBuildGetPaths(config, context.temp_allocator)
 
-    if os.make_directory_all(paths.build_directory) != nil || os.make_directory_all(paths.output_directory) != nil {
+    if (!os.exists(paths.build_directory) && os.make_directory_all(paths.build_directory) != nil) || (!os.exists(paths.output_directory) && os.make_directory_all(paths.output_directory) != nil) {
         return {message = fmt.tprintf("web_build: could not create the folders in %s", config.source_directory)}
     }
 

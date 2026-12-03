@@ -69,8 +69,8 @@ Log :: struct {
 // Opens the log of this instance in `dir`. The file is for its owner only. False: no folder, no file (the program goes on without a log).
 LogOpen :: proc(l: ^Log, dir: string, channel: string, name: string, now_ms: i64) -> (path: string, ok: bool) {
     l^ = {}
-    if mkerr := os.make_directory_all(dir, {.Read_User, .Write_User, .Execute_User}); mkerr != nil {
-        fmt.eprintfln("LOGDEBUG mkdir %q: %v", dir, mkerr)
+    // POSIX answers .Exist for a folder that is there already, Windows answers nil
+    if !os.exists(dir) && os.make_directory_all(dir, {.Read_User, .Write_User, .Execute_User}) != nil {
         return "", false
     }
     random: [4]byte
@@ -107,7 +107,6 @@ LogPart :: proc(l: ^Log, now_ms: i64) -> bool {
     l.part += 1
     file, error := os.open(fmt.tprintf("%s.%d.amsglog.gz", l.stem, l.part), {.Write, .Create, .Trunc}, {.Read_User, .Write_User})
     if error != nil {
-        fmt.eprintfln("LOGDEBUG open %s.%d.amsglog.gz: %v", l.stem, l.part, error)
         return false
     }
     l.file = file
