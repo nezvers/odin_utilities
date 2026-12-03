@@ -443,6 +443,19 @@ field_script: []Step = {
     KeyUpStep(.LEFT_CTRL),
     Wait(2),
     Check(proc(ctx: ^Context) -> bool { return string(field.buffer[:field.length]) == "hellXY" }, "ctrl+v pastes the first line of the clipboard"),
+    KeyDownStep(.LEFT_CTRL),
+    Tap(.X),
+    KeyUpStep(.LEFT_CTRL),
+    Wait(2),
+    Check(proc(ctx: ^Context) -> bool {
+        scratch: [CLIPBOARD_LOCAL]u8
+        return field.length == 0 && ClipboardGet(ctx, scratch[:]) == "hellXY"
+    }, "ctrl+x cuts the whole line: the field is empty and the clipboard has the text"),
+    KeyDownStep(.LEFT_CTRL),
+    Tap(.V),
+    KeyUpStep(.LEFT_CTRL),
+    Wait(2),
+    Check(proc(ctx: ^Context) -> bool { return string(field.buffer[:field.length]) == "hellXY" }, "and ctrl+v brings it back"),
     Tap(.ENTER),
     Wait(2),
     Check(proc(ctx: ^Context) -> bool { return field.submitted == 1 }, "enter submits"),
