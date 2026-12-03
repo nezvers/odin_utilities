@@ -63,7 +63,7 @@ draw :: proc(ctx: ^kit.Context) {
             field: string = ui.UiFormat(c, "##text key %d", i)
             state.ids[i] = ui.UiId(c, field)
             table: ^ui.KeyMap = ui_kit.KeyMapOf()
-            changed, here := ui.UiBindingField(c, field, &table.slots[action][0], pressed, ui_kit.GlyphOf, nil, {ui.Fixed(124), {}})
+            changed, here := ui.UiBindingField(c, field, &table.slots[action][0], pressed, ui_kit.GlyphOf, nil, {ui.Fixed(150), {}})
             listening ||= here
             _ = changed
             ui.ElementClose(c)

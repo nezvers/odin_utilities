@@ -75,7 +75,26 @@ UiBindingGlyph :: proc(ctx: ^Context, binding: Binding, lookup: GlyphProc, user:
         UiLabelDim(ctx, "None")
         return
     }
+    modifiers: [3]string
+    count: int = bindingModifiers(binding, &modifiers)
+    if count == 0 {
+        UiGlyph(ctx, lookup(user, binding), height)
+        return
+    }
+    // a chord: the keys of the modifiers that must be down come first, as small keys of their own
+    ElementOpen(ctx, {layout = {size = {Fit(), Fit()}, direction = .LEFT_TO_RIGHT, gap = 2, align = {y = .CENTER}}})
+    for i in 0 ..< count { UiGlyph(ctx, {shape = .KEY, label = modifiers[i]}, height) }
     UiGlyph(ctx, lookup(user, binding), height)
+    ElementClose(ctx)
+}
+
+// The modifiers a keyboard binding asks for (Tri YES), in the order Ctrl, Alt, Shift; those that are ANY or NO are not shown
+bindingModifiers :: proc(binding: Binding, names: ^[3]string) -> (count: int) {
+    if binding.device != .KEYBOARD { return 0 }
+    if binding.ctrl == .YES { names[count] = "Ctrl"; count += 1 }
+    if binding.alt == .YES { names[count] = "Alt"; count += 1 }
+    if binding.shift == .YES { names[count] = "Shift"; count += 1 }
+    return
 }
 
 // The button of one binding. `pressed`: the input that went down in this frame (device NONE: nothing did). True in the frame the binding changed. `listening`: it waits for
@@ -110,7 +129,10 @@ UiBindingField :: proc(ctx: ^Context, name: string, binding: ^Binding, pressed: 
     state.editing = listening
     state.own_vertical = listening
     glyph: Glyph = lookup(user, binding^) if binding.device != .NONE && lookup != nil else {}
-    width: f32 = max(GlyphSize(ctx, glyph).x if binding.device != .NONE else textWidth(ctx, "None"), textWidth(ctx, SHORTCUT_LISTENING)) + metrics.padding.x * 2
+    glyph_width: f32 = GlyphSize(ctx, glyph).x if binding.device != .NONE else textWidth(ctx, "None")
+    modifiers: [3]string
+    for i in 0 ..< bindingModifiers(binding^, &modifiers) { glyph_width += GlyphSize(ctx, {shape = .KEY, label = modifiers[i]}).x + 2 }
+    width: f32 = max(glyph_width, textWidth(ctx, SHORTCUT_LISTENING)) + metrics.padding.x * 2
     UiPushTag(ctx, "primary" if listening else "outline")
     ElementOpen(ctx, {
         id = id,
