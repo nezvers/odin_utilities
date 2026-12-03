@@ -549,6 +549,47 @@ test_scroll_container_takes_the_wheel :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_a_scroll_container_keeps_a_lane_for_its_bar :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    right: f32
+    for i in 0 ..< 4 {
+        frame(harness, pointerAt({500, 500}))
+        if UiScroll(&harness.ctx, "List", {Fixed(100), Fixed(100)}, {exact = true, direction = .TOP_TO_BOTTOM}) {
+            for k in 0 ..< 10 { UiButton(&harness.ctx, UiFormat(&harness.ctx, "b%d", k), {Grow(), {}}) }
+        }
+        UiEnd(&harness.ctx)
+        UiRender(&harness.ctx)
+        _ = i
+    }
+    button, found := UiElementRect(&harness.ctx, UiIdPath("List", "b0"))
+    testing.expect(t, found)
+    right = button.x + button.z
+    testing.expect(t, right <= 100 - DEFAULT_METRICS.scrollbar_width + 0.5, "the bar does not cover the children")
+}
+
+@(test)
+test_sideways_scroll_takes_the_wheel_and_shows_a_bar :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    wheel: Input = pointerAt({50, 30})
+    wheel.wheel = {0, -1}
+    inputs: [4]Input = {pointerAt({50, 30}), pointerAt({50, 30}), wheel, pointerAt({50, 30})}
+    for input in inputs {
+        frame(harness, input)
+        if UiScrollX(&harness.ctx, "Cards", {Fixed(100), Fixed(60)}, {direction = .LEFT_TO_RIGHT, exact = true}) {
+            for k in 0 ..< 6 { UiButton(&harness.ctx, UiFormat(&harness.ctx, "card%d", k), {Fixed(60), {}}) }
+        }
+        UiEnd(&harness.ctx)
+        UiRender(&harness.ctx)
+    }
+    state: ^WidgetState = stateFind(&harness.ctx, IdFromString("##area", UiIdPath("Cards")))
+    testing.expect(t, state != nil && state.scroll.x < 0, "the wheel moved the content to the left")
+}
+
+@(test)
 test_state_of_widgets_that_are_gone_is_released :: proc(t: ^testing.T) {
     harness: ^Harness = new(Harness)
     defer free(harness)
