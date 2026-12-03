@@ -557,6 +557,11 @@ runPackage :: proc(dir: string, verbose: bool, out: ^strings.Builder) -> bool {
     for line in strings.split_lines(output, context.temp_allocator) {
         if strings.has_prefix(line, "Finished ") { summary = strings.trim_space(line) }
     }
+    // a package whose tests are all excluded on this platform (font: no arm64) has nothing to run here
+    if summary == "" && strings.contains(output, "no procedures with @(test) attribute found") {
+        fmt.sbprintfln(out, "ok   %-28s no tests on this platform (%.1f s)", dir, seconds)
+        return true
+    }
     // the runner can exit with 0 when a test failed: its summary line is the truth
     if exit_code == 0 && summary != "" && !strings.contains(summary, "failed") {
         fmt.sbprintfln(out, "ok   %-28s %s (%.1f s)", dir, summary if summary != "" else "no summary", seconds)
