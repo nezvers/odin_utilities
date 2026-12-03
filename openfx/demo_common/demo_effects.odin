@@ -24,6 +24,7 @@ COLUMNS   :: 32
 ROWS      :: 12
 CELL      :: 14
 MAX_SLOTS :: 4
+TEXT_CAPACITY :: 33         // 32 characters and the 0 behind them
 
 Slot :: struct {
     mock:    ofx.OfxMockHost,           // a few tens of KB each: static storage
@@ -33,6 +34,8 @@ Slot :: struct {
     label:   string,
     values:  [ofx.OFX_MOCK_PARAMS][4]f32,   // the sliders of a parameter: one for a double, three for an RGB
     choices: [ofx.OFX_MOCK_PARAMS]i32,      // the chosen option of a choice parameter
+    texts:   [ofx.OFX_MOCK_PARAMS][TEXT_CAPACITY]u8,    // the text of a string parameter the user types (always ends with a 0: the plug-in reads it as a C string)
+    text_lengths: [ofx.OFX_MOCK_PARAMS]int,
     pipeline_text: [384]u8,                 // what the last render sequence asked the plug-in and what it answered
     pipeline_len:  int,
     overlay: bool,                          // the plug-in announced an overlay interact and the mock made its instance
@@ -60,6 +63,7 @@ components_choice: int                  // 0 RGBA, 1 RGB, 2 Alpha
 other_reference: [ROWS][COLUMNS][4]f32      // the picture of another instance, to see that it did not change
 depth_reference: [ROWS][COLUMNS][4]f32      // the float render, to compare the other depths with
 depth_choice: int                       // 0 float, 1 16 bit, 2 8 bit: the depth of the clips the host gives the plug-in
+text_focus: bool                        // the keyboard goes to the text field of the string parameter
 animate: bool                           // keys on the double parameters (not "smooth"): minimum at time 0, maximum at 5, minimum at 10
 clip_time: f32
 limit: bool                             // render only the columns from region_from to region_to: the host sends them as the region to render
@@ -80,6 +84,7 @@ COMPONENTS_RECT :: kit.Rect{910, 188, 200, 32}
 COMPONENT_NAMES := [3]string{"pixels: RGBA", "pixels: RGB", "pixels: alpha"}
 DEPTH_RECT   :: kit.Rect{910, 150, 200, 32}
 CURVE_RECT   :: kit.Rect{600, 452, 130, 130}
+TEXT_RECT    :: kit.Rect{820, 500, 300, 32}      // the string parameter the user types ("label"), right of the curve editor; what the plug-in answers ("echo") is written below it
 CPUS_RECT    :: kit.Rect{810, 592, 300, 32}
 CANCEL_RECT  :: kit.Rect{600, 592, 200, 32}
 LIMIT_RECT   :: kit.Rect{600, 188, 200, 32}
@@ -390,6 +395,7 @@ RenderKey :: struct {
     slot:       int,
     values:     [ofx.OFX_MOCK_PARAMS][4]f32,
     choices:    [ofx.OFX_MOCK_PARAMS]i32,
+    texts:      u64,              // a hash of the typed texts
     animate:    bool,
     time:       f32,
     region:     [3]f32,           // limit, from, to
@@ -400,8 +406,18 @@ RenderKey :: struct {
 }
 rendered_key: RenderKey = {slot = -1}
 
+// FNV-1a over what is typed into the string parameters: the render key only has to see that it changed
+textsHash :: proc(slot: ^Slot) -> u64 {
+    hash: u64 = 14695981039346656037
+    for i in 0 ..< slot.mock.params_used {
+        for k in 0 ..< slot.text_lengths[i] { hash = (hash ~ u64(slot.texts[i][k])) * 1099511628211 }
+        hash = (hash ~ 0xff) * 1099511628211
+    }
+    return hash
+}
+
 renderKey :: proc(slot: ^Slot) -> RenderKey {
-    return {selected, slot.values, slot.choices, animate, clip_time, {limit ? 1 : 0, region_from, region_to}, cancel_renders, cpus, curve_version, depth_choice, components_choice, field_choice}
+    return {selected, slot.values, slot.choices, textsHash(slot), animate, clip_time, {limit ? 1 : 0, region_from, region_to}, cancel_renders, cpus, curve_version, depth_choice, components_choice, field_choice}
 }
 
 render :: proc(slot: ^Slot) {
@@ -435,6 +451,9 @@ render :: proc(slot: ^Slot) {
             }
         case ofx.OFX_PARAM_TYPE_RGB:    ofx.OfxMockParamSetDoubles(&slot.mock, name, f64(v[0]), f64(v[1]), f64(v[2]))
         case ofx.OFX_PARAM_TYPE_CHOICE: ofx.OfxMockParamSetInts(&slot.mock, name, slot.choices[i])
+        case ofx.OFX_PARAM_TYPE_STRING:
+            // "echo" is what the plug-in writes: the host only sets what the user types
+            if name != "echo" { ofx.OfxMockParamSetText(&slot.mock, name, cstring(raw_data(slot.texts[i][:]))) }
         }
     }
     ofx.OfxPluginAction(slot.plugin, ofx.OFX_ACTION_INSTANCE_CHANGED, rawptr(effect))
@@ -603,6 +622,15 @@ draw :: proc(ctx: ^kit.Context) {
                 if slot.choices[i] == i32(k) { kit.DrawRectOutline(ctx, rect, 3, kit.DARK_BLUE) }
             }
             shown += 1
+        case ofx.OFX_PARAM_TYPE_STRING:
+            if param.name == "echo" {
+                text, _ := ofx.OfxMockParamText(&slot.mock, param.name)
+                kit.DrawText(ctx, fmt.tprintf("echo: %s", text), {TEXT_RECT.x - 80, TEXT_RECT.y + 44}, 16, kit.DARK_GRAY)
+            } else {
+                kit.DrawText(ctx, string(param.name), {TEXT_RECT.x - 80, TEXT_RECT.y + 6}, 16, kit.BLACK)
+                kit.TextField(ctx, TEXT_RECT, slot.texts[i][:TEXT_CAPACITY - 1], &slot.text_lengths[i], &text_focus, "type here")
+                slot.texts[i][slot.text_lengths[i]] = 0
+            }
         }
     }
     kit.Toggle(ctx, ANIMATE_RECT, "animate the doubles", &animate)
@@ -689,6 +717,14 @@ script: []kit.Step = {
     }, "with another number of cpus the render uses that many threads and the picture is the same"),
     kit.Capture("effects_brightness"),
     kit.Wait(1),
+    // A string parameter typed by the user: the plug-in reads "label" and writes it to "echo" (the mock host keeps the text, the plug-in copies it)
+    kit.Click({TEXT_RECT.x + 20, TEXT_RECT.y + TEXT_RECT.w * 0.5}),
+    kit.Type("Hello"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        echo, found := ofx.OfxMockParamText(&slots[0].mock, "echo")
+        return found && string(echo) == "Hello" && output[3][7] == source[3][7]
+    }, "text typed into the string parameter reaches the plug-in, which writes it to its echo parameter"),
     // The host curve editor: a point added in the middle and pulled down darkens the middle of the ramp through the parametric suite.
     kit.Drag({CURVE_RECT.x + CURVE_RECT.z * 0.5, CURVE_RECT.y + CURVE_RECT.w * 0.5}, {CURVE_RECT.x + CURVE_RECT.z * 0.5, CURVE_RECT.y + CURVE_RECT.w * 0.9}, 8),
     kit.Wait(3),
