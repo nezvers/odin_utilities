@@ -220,7 +220,8 @@ drivePage :: proc(t: ^testing.T, browser: Browser) {
     testing.expectf(t, value == "abc", "%s: Backspace deletes: %q", name, value)
     if ODIN_OS == .Darwin && browser == .FIREFOX {
         // select all is Cmd+A in Firefox on macOS (Ctrl+A moves to the line start there): the driver has no Meta modifier, so this deletes the text by hand
-        DriverPress(driver, "End")
+        // (End scrolls the page there and leaves the caret)
+        for _ in 0 ..< 3 { DriverPress(driver, "ArrowRight") }
         for _ in 0 ..< 3 { DriverPress(driver, "Backspace") }
     } else {
         DriverPress(driver, "a", {.CTRL})
