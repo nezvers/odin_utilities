@@ -338,7 +338,7 @@ RemoteFolderMake :: proc(s: ^Session) -> bool {
     random: [4]byte
     crypto.rand_bytes(random[:])
     folder: string = fmt.aprintf("%s/amsg_remote_%x", strings.trim_right(base, "/\\"), random)
-    if os.make_directory_all(folder, {.Read_User, .Write_User, .Execute_User}) != nil {
+    if !os.exists(folder) && os.make_directory_all(folder, {.Read_User, .Write_User, .Execute_User}) != nil {
         delete(folder)
         return false
     }
