@@ -118,7 +118,8 @@ ApiIsComplete :: proc(api: ^Api) -> bool {
 }
 
 // False for an ELF file that ends before one of its segments does (a DLL that is still being written). Every other file is passed on to
-// the loader, which refuses what is no DLL; only the cut ELF file is the one it cannot survive.
+// the loader, which refuses what is no DLL; only the cut ELF file is the one it cannot survive (a Mach-O file cut to a third is refused
+// cleanly by dyld, a PE file by Windows: the test below runs that on all three platforms).
 @(private)
 DllIsComplete :: proc(path: string) -> bool {
     when ODIN_OS == .Linux || ODIN_OS == .FreeBSD || ODIN_OS == .OpenBSD || ODIN_OS == .NetBSD {
