@@ -1148,6 +1148,15 @@ script: []kit.Step = {
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return ui.UiIsOpen(&ui_context, foldId(0)) }, "a click opens the fold"),
     kit.Capture("effects_ntsc"),
+    kit.Wait(1),
+    // A control inside of the open fold: the switch of the composite noise. Switching it off writes 0 to the plug-in and the picture changes.
+    kit.Check(proc(ctx: ^kit.Context) -> bool { other_reference = output; return switchTarget("composite_noise") }, "the switch of the composite noise is in the open fold"),
+    kit.ClickAt(&fold_target),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        value, found := ofx.OfxMockParamInt(&slots[3].mock, "composite_noise")
+        return found && value == 0 && output != other_reference
+    }, "a click on the switch turns the composite noise off in the plug-in and the picture changes"),
 }
 
 // Where the header of a fold is (for the script) and its id
@@ -1169,4 +1178,19 @@ foldTarget :: proc(fold: int) -> bool {
     rect, found := ui.UiElementRect(&ui_context, foldId(fold))
     fold_target = {rect.x + rect.z * 0.5, rect.y + rect.w * 0.5}
     return found && rect.z > 0 && rect.y >= PANEL_RECT.y && rect.y + rect.w <= PANEL_RECT.y + PANEL_RECT.w
+}
+
+// The place of the widget of a parameter that is in the first fold (the body of a header scopes the ids of its widgets)
+switchTarget :: proc(name: string) -> bool {
+    slot: ^Slot = &slots[selected]
+    for i in 0 ..< slot.mock.params_used {
+        param: ^ofx.OfxMockParam = &slot.mock.params[i]
+        if string(param.name) != name { continue }
+        label: string = ofx.OfxMockGetString(param.set, ofx.OFX_PROP_LABEL)
+        id: ui.Id = ui.IdFromString(fmt.tprintf("%s##param%d", label, i), ui.UiBodyId(foldId(0)))
+        rect, found := ui.UiElementRect(&ui_context, id)
+        fold_target = {rect.x + 12, rect.y + rect.w * 0.5}
+        return found && rect.z > 0
+    }
+    return false
 }
