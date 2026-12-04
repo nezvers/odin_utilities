@@ -78,4 +78,4 @@ samples are the same bit for bit, tested against `FilterRow`): input filters 9.5
 about 69 ms with one thread and 15 ms with 8. Left: the noise (35 ms, per sample hash and simplex) and composite noise and snow (11 ms).
 
 Noise runs four samples at a time (`simplex4`: the cell and gradient lookup stays per lane with the cache, the polynomial is in a vector; same values, the test uses a row length that is not a multiple of four):
-luma and chroma noise 35 to 27 ms, a 1080p frame about 61 ms with one thread and 14 ms with 8. Composite noise and snow is 10.5 ms, mostly the snow (random numbers per transient).
+luma and chroma noise 35 to 27 ms, a 1080p frame about 61 ms with one thread and 14 ms with 8. Correction after splitting the stage in the bench: composite noise is 10.5 ms (one octave, but the cell changes every second sample, so it hashes a lot) and snow with its default (0.00025) 0.04 ms.
