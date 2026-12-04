@@ -619,6 +619,12 @@ test_the_ntsc_plugin_describes_its_controls_and_renders_a_repeatable_picture :: 
     first := render(t, &mock, plugin, effect, &render_args, &source_pixels)
     again := render(t, &mock, plugin, effect, &render_args, &source_pixels)
     testing.expect(t, first == again, "the same seed and frame give the same picture")
+    // the host offers 4 threads here: the plug-in works the rows in bands on them, other numbers of threads must give the same picture
+    for cpus in ([?]c.uint{1, 2, 7, 16}) {
+        OfxMockThreadsStats().cpus = cpus
+        testing.expect(t, render(t, &mock, plugin, effect, &render_args, &source_pixels) == first, "the picture does not depend on the number of host threads")
+    }
+    OfxMockThreadsStats().cpus = 4
     changed: bool
     for y in 0 ..< height { for x in 0 ..< width {
         for k in 0 ..< 3 { value: f32 = first[y][x][k]; testing.expect(t, value == value && abs(value) < 100, "finite") ; if abs(value - source_pixels[y][x][k]) > 0.01 { changed = true } }
