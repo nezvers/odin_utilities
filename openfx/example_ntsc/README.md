@@ -90,4 +90,4 @@ luma and chroma noise 35 to 27 ms, a 1080p frame about 61 ms with one thread and
 
 ## Without a host
 
-The effect core has no OpenFX in it. `odin run openfx/example_ntsc/tool/ntsc_png -o:speed -- input.png output.png [frames [seed]]` runs the default settings on a PNG (several frames write `output_0001.png` ...; the noise follows the frame number). It is also the shortest example of feeding rows to `EffectRun` from another front end.
+The effect core has no OpenFX in it. `odin run openfx/example_ntsc/tool/ntsc_png -o:speed -- input.png output.png [--frames N] [--set name=value]...` runs it on a PNG (several frames write `output_0001.png` ...; the noise follows the frame number). `--set` changes a control by the name of its parameter, e.g. `--set random_seed=3 --set vhs=off --set chroma_demodulation=4`; `-- --list` prints all names with kind, default and range. It is also the shortest example of feeding rows to `EffectRun` from another front end.
