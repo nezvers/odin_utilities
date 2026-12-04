@@ -4,8 +4,9 @@ An image effect that makes a picture look like it went through NTSC composite vi
 [ntsc-rs](https://github.com/ntsc-rs/ntsc-rs) (MIT / ISC / Apache-2.0, a local checkout in the git ignored `references/ntsc-rs`); the code here is written again in Odin
 with the rules of this repository (no hidden allocations, buffers allocated once, plain data), it is not a translation line by line.
 
-Status: the controls (`settings.odin`), the filters (`filter.odin`), YIQ and fields (`yiq.odin`) and the plain NTSC chain (`effect.odin`: luma filter, chroma low-pass, modulate, sharpening,
-demodulate with box / notch / 1 and 2 line comb, luma smear, ringing, vertical blend) are done, and the noise (`noise.odin`: SplitMix64 per pass/frame/row, 1D simplex fractal noise for composite, luma and chroma, snow, chroma phase error and noise). the VHS parts (`vhs.odin`: head switching with the mid-line start, tracking noise, chroma delay, edge wave, tape speed filters, chroma loss, sharpen). The plug-in (`ntsc.odin`) is done: parameters from `CONTROLS`, float, short and byte RGB/RGBA, a workspace in host memory per instance, the conversion on the host threads. 2D demodulation and the plug-in are the next steps (see "Order of work").
+Status: done. The 56 controls (`settings.odin`), the filters (`filter.odin`), YIQ and fields (`yiq.odin`), the NTSC chain (`effect.odin`), the noise (`noise.odin`), the VHS stages (`vhs.odin`)
+and the plug-in (`ntsc.odin`) are written and tested; it renders in Natron (`openfx/tool/natron`) and is listed in the effects demo. Bands of rows run on the host threads, filters and noise use SIMD
+lanes (`## Speed`).
 
 ## How the effect works (what ntsc-rs does, in the order it does it)
 
@@ -46,7 +47,66 @@ boolean parameter and the parameters of the section; a host without parameter gr
 ## Order of work
 
 1. Controls and defaults (done).
-2. (done, 2D filters still use the notch) YIQ conversion, fields, filters, modulate/demodulate (box, notch, comb), chroma low-pass, luma smear, sharpening, ringing: the plain NTSC look.
+2. (done) YIQ conversion, fields, filters, modulate/demodulate (box, notch, comb), chroma low-pass, luma smear, sharpening, ringing: the plain NTSC look.
+3. (done) Noise: simplex fractal noise, composite, luma, chroma, snow, chroma phase. The noise is ours, not bit for bit that of ntsc-rs (another simplex hash).
+4. (done; the edge wave is a 1D simplex blended frame to frame, not the 2D noise of ntsc-rs) VHS: tape speed, chroma loss, sharpen, edge wave, head switching, tracking noise, chroma delay, vertical blend.
+5. (done) 2D and adaptive 2D demodulation, interlaced fields, scale.
+6. The plug-in (`ntsc.odin`): describe, parameters from the table, render for float and byte RGBA, instance workspace; the demo "effects" lists it with its controls; tests against hand worked
+   expectations (a flat picture stays flat, the filters' step responses, the same seed gives the same picture, any thread count gives the same picture).
+
+## Limits
+
+Everything of ntsc-rs that is a control is implemented; the demo "effects" lists it: the plug-in defines a group parameter per section (`group_<name>`, at most 16, a control of a later section stays in the flat list) and the demo draws the controls as a scrolling lane of folds (`ui`), a parameter whose parent is no known group goes into a fold "other". ntsc-rs is not run here for comparison: tests check the behavior of each stage, not the pixels of ntsc-rs.
+
+What differs from ntsc-rs or is not done:
+- The noise is ours (another simplex hash, 1D), so a picture does not match ntsc-rs pixel for pixel; the edge wave is a 1D noise blended from frame to frame, not the 2D noise of ntsc-rs.
+- The plug-in does not support tiles (it needs the whole picture: comb filters, noise rows, head switching read across the frame) and works on a whole frame at a time.
+- Pixels: byte, 16 bit (short) and float RGBA / RGB; no alpha-only output, half float and YUVA answer a format error. Pixel aspect ratio and the fielding of the clip (field order, field extraction by the host) are not used: the effect makes its own fields from the rows (`use_field`).
+- Parameters are not animatable beyond what the host does with them (the plug-in reads the values at the render time).
+- The edge wave, head switching, tracking noise and chroma loss are described by `Settings` of ntsc-rs but their random sequences are ours.
+
+## Speed`).
+
+## How the effect works (what ntsc-rs does, in the order it does it)
+
+The picture is turned from RGB to YIQ (luma and two chroma planes, floats). A frame is split in fields (every second row); each field goes through the chain, with
+the frame number deciding the phase of the color carrier and the noise:
+
+1. **Input luma filter** (none, box, notch) against rainbow artifacts, **chroma low-pass in** (none, light, full: I at 1.3 MHz, Q at 0.6 MHz, delayed 2 and 4 samples).
+2. **Modulate** the chroma into the luma plane (a carrier of four samples a cycle, phase moves two samples a row and with the frame).
+3. **Composite sharpening** (a negative scaled low-pass: high frequencies are boosted), **composite noise** (fractal noise added to the signal), **snow** (random speckles,
+   anisotropy decides if they gather in rows), **head switching** (the bottom rows of the field shift sideways, optionally from the middle of a line with a jittering start and static),
+   **tracking noise** (a band of waves, snow and noise).
+4. **Demodulate**: separate the chroma out of the signal again with a box, a notch, a 1 or 2 line comb, a 2D filter or an adaptive 2D filter. What the filter fails to separate is the
+   dot crawl and the rainbows.
+5. **Luma smear**, **ringing** (a notch filter on the luma), **luma noise**, **chroma noise** (per plane), **chroma phase error and noise** (hue rotation per line), **chroma delay**
+   (horizontal in pixels, vertical in rows).
+6. **VHS**: edge wave (rows shift with noise), the tape speed low-pass of luma and chroma (SP, LP, EP, with a chroma delay), chroma loss (lines that lose color), sharpening.
+7. **Vertical chroma blend**, **chroma low-pass out**.
+8. **Scale** changes the sample rate the filters think in (bandwidth) and can follow the height of the picture (480 rows are 1).
+
+The IIR filters are constant-k low-passes (three in a row, as one polynomial) or second order Butterworth ones, a notch from the same family; a plane is filtered row by row with an
+initial condition (zero or the first sample) and an optional delay.
+
+## Controls
+
+56 controls, all in `CONTROLS` (`settings.odin`) with name, label, kind, range and the default of ntsc-rs; the plug-in defines its parameters from that table and `SettingsFromValues`
+turns the values the host gives into `Settings`. Sections with a switch (composite noise, head switching, tracking noise, ringing, luma noise, chroma noise, VHS, scale) are a
+boolean parameter and the parameters of the section; a host without parameter groups shows them in a flat list (the `group` field names the section).
+
+## Memory plan (the rules of this repository)
+
+- `Settings` and `ControlValues` are plain data on the stack.
+- The planes (Y, I, Q, a scratch plane for the modulated signal and the noise rows) are one `Workspace` allocated when the size of the picture is known (create instance or the first
+  render), through the host memory suite or the plug-in's allocator, and reused for every frame; a render of another size replaces it, nothing else allocates per frame.
+- Filters are structs of coefficients (`Filter` with up to 7 taps), made per render from the settings, on the stack.
+- Random numbers are a counter based generator (SplitMix64 of seed, pass and row), so a row can be made without the rows before it and the result does not depend on the number of threads.
+- Bands of rows go to the host multi thread suite (`Runner` in `effect.odin`) for the passes that write only their own row: filters, modulation, every demodulation filter (the signal is copied for all rows first, a band reads the copy of the rows around and writes its own), smear, ringing, noise, snow, phase, tape speed, sharpening. The chroma delay and the vertical blend are banded too, in two steps (the moved rows go to the scratch plane, then they are stored). The edge wave is banded too (its noise depends only on the row of the field). Head switching, tracking noise and chroma loss run on the calling thread: they depend on the whole field (a position counted from the bottom, one random sequence over the rows). A test renders with 2, 3, 7 and 64 parts, last part first, and compares with one part: the picture is the same.
+
+## Order of work
+
+1. Controls and defaults (done).
+2. (done) YIQ conversion, fields, filters, modulate/demodulate (box, notch, comb), chroma low-pass, luma smear, sharpening, ringing: the plain NTSC look.
 3. (done) Noise: simplex fractal noise, composite, luma, chroma, snow, chroma phase. The noise is ours, not bit for bit that of ntsc-rs (another simplex hash).
 4. (done; the edge wave is a 1D simplex blended frame to frame, not the 2D noise of ntsc-rs) VHS: tape speed, chroma loss, sharpen, edge wave, head switching, tracking noise, chroma delay, vertical blend.
 5. (done) 2D and adaptive 2D demodulation, interlaced fields, scale.
