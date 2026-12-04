@@ -126,6 +126,8 @@ main :: proc() {
     everything.compression.deblocking, everything.compression.generations, everything.compression.smooth = 0.5, 1, true
     everything.vcr.enabled, everything.rf.enabled, everything.tv.enabled, everything.resolution.enabled, everything.crt.enabled = true, true, true, true, true
     stageTable(&workspace, &everything, source, output, frames, cores, "every section on")
+    everything.crt.fast = true
+    stageTable(&workspace, &everything, source, output, frames, cores, "every section on, fast CRT curves")
 }
 
 stageTable :: proc(workspace: ^ntsc.Workspace, settings: ^ntsc.Settings, source, output: []f32, frames, cores: int, title: string) {

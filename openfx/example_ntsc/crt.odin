@@ -32,6 +32,7 @@ Crt :: struct {
     warp_x, warp_y: f32,                // how much the glass bends
     corner_size, corner_smooth: f32,    // how round the corners are, how sharp their edge is
     noise: f32,
+    fast: bool,                         // tables with interpolation for the powers: faster, within a level of 8 bits of the exact picture
 }
 
 CRT_GLOW_RADIUS_MAX :: 64               // samples a side of the glow blur: the weights are on the stack
@@ -45,9 +46,40 @@ crtLines :: proc(crt: Crt, res: Resolution, width, count: int, one_field: bool =
     return max(lines / 2, 1) if one_field else lines
 }
 
+// x^exponent for x in 0 .. 1 through a table over the square root of x (v^g is steep at 0 for g below 1, but as a function of sqrt(v) the slope is finite for any exponent of 0.5 and more), with linear
+// interpolation: the error is below 1e-4. Outside of 0 .. 1 (colour overshoot) the power itself.
+CRT_TABLE :: 4096
+CRT_BEAM_TABLE :: 1024
+
+CrtPower :: struct {
+    exponent: f32,
+    values: [CRT_TABLE + 1]f32,
+}
+
+crtPowerMake :: proc(power: ^CrtPower, exponent: f32) {
+    power.exponent = exponent
+    for k in 0 ..= CRT_TABLE { power.values[k] = math.pow(f32(k) * f32(k) / (CRT_TABLE * CRT_TABLE), exponent) }
+}
+
+crtPower :: proc(power: ^CrtPower, v: f32) -> f32 {
+    if !(v < 1) { return math.pow(max(v, 0), power.exponent) }
+    at: f32 = math.sqrt(max(v, 0)) * CRT_TABLE
+    k: int = min(int(at), CRT_TABLE - 1)
+    return power.values[k] + (power.values[k + 1] - power.values[k]) * (at - f32(k))
+}
+
 // RGB in linear light (the planes hold R, G, B from here until `passCrtFinish`)
 passCrtLinear :: proc(rows: ^Rows, crt: Crt) {
     n: int = rows.count * rows.width
+    if crt.fast {
+        power: CrtPower
+        crtPowerMake(&power, crt.input_gamma)
+        for k in 0 ..< n {
+            r, g, b := YiqToRgb(rows.y[k], rows.i[k], rows.q[k])
+            rows.y[k], rows.i[k], rows.q[k] = crtPower(&power, r), crtPower(&power, g), crtPower(&power, b)
+        }
+        return
+    }
     for k in 0 ..< n {
         r, g, b := YiqToRgb(rows.y[k], rows.i[k], rows.q[k])
         rows.y[k] = math.pow(max(r, 0), crt.input_gamma)
@@ -127,10 +159,31 @@ passCrtScanlines :: proc(rows: ^Rows, crt: Crt, lines, total: int) {
     width: int = rows.width
     period: f32 = f32(total) / f32(max(lines, 1))
     if period <= 1.0001 { return }
+    beam: [CRT_BEAM_TABLE + 1]f32
+    beam_d: f32 = -1
     for row in 0 ..< rows.count {
         at: f32 = f32(rows.first + row) + 0.5
         line: f32 = math.floor(at / period)
         d: f32 = abs(at - (line + 0.5) * period) / period            // 0 at the middle of the scanline, 0.5 halfway to the next
+        if crt.fast {
+            // the gain of a row depends only on the colour and on d: a table over the colour for every distinct d (the rows of a scanline repeat theirs)
+            if d != beam_d {
+                for k in 0 ..= CRT_BEAM_TABLE {
+                    size: f32 = crt.scan_min + (crt.scan_max - crt.scan_min) * f32(k) / CRT_BEAM_TABLE
+                    beam[k] = math.exp(-math.pow(d / (0.35 * max(size, 0.05)), 2 * crt.scan_shape))
+                }
+                beam_d = d
+            }
+            for plane in 0 ..< 3 {
+                data: []f32 = workPlane(rows^, plane)
+                for x in row * width ..< (row + 1) * width {
+                    at_value: f32 = clamp(data[x], 0, 1) * CRT_BEAM_TABLE
+                    k: int = min(int(at_value), CRT_BEAM_TABLE - 1)
+                    data[x] *= beam[k] + (beam[k + 1] - beam[k]) * (at_value - f32(k))
+                }
+            }
+            continue
+        }
         for plane in 0 ..< 3 {
             data: []f32 = workPlane(rows^, plane)
             for x in row * width ..< (row + 1) * width {
@@ -190,6 +243,8 @@ crtMaskGain :: proc(crt: Crt, x, y, channel: int) -> f32 {
 passCrtFinish :: proc(ctx: ^Context, rows: ^Rows, crt: Crt, total: int) {
     width: int = rows.width
     inverse_gamma: f32 = 1 / crt.output_gamma
+    power: CrtPower
+    if crt.fast { crtPowerMake(&power, inverse_gamma) }
     for row in 0 ..< rows.count {
         at: int = rows.first + row
         rng: Rng = RngMix(RngForPass(ctx, .CRT), u64(at))
@@ -205,7 +260,7 @@ passCrtFinish :: proc(ctx: ^Context, rows: ^Rows, crt: Crt, total: int) {
             }
             for p in 0 ..< 3 {
                 c[p] *= crtMaskGain(crt, x, at, p) * crt.boost * round_edge
-                c[p] = math.pow(max(c[p], 0), inverse_gamma)
+                c[p] = crtPower(&power, c[p]) if crt.fast else math.pow(max(c[p], 0), inverse_gamma)
                 if crt.noise > 0 { c[p] += crt.noise * (RngFloat(&rng) - 0.5) }
                 c[p] = clamp(c[p], 0, 1)
             }
@@ -333,4 +388,33 @@ test_the_tiled_glow_is_the_plain_sum_of_the_taps :: proc(t: ^testing.T) {
     same: bool = true
     for k in 0 ..< width * count { same = same && rows.y[k] == expected[k] }
     testing.expect(t, same, "the tiled glow gives the numbers of the plain loops, bit for bit")
+}
+
+@(test)
+test_the_fast_curves_stay_within_a_level_of_the_exact_picture :: proc(t: ^testing.T) {
+    context.allocator = context.temp_allocator
+    width, count :: 64, 24
+    exact, fast: [3][]f32
+    for variant in 0 ..< 2 {
+        storage: []f32 = make([]f32, 4 * width * count)
+        rows: Rows = crtRows(storage, width, count)
+        state: u32 = 21
+        for k in 0 ..< width * count {
+            state = state * 1664525 + 1013904223
+            v: f32 = f32(state >> 8) / f32(1 << 24)
+            rows.y[k], rows.i[k], rows.q[k] = v, 0.3 * (v - 0.5), 0.2 * (0.5 - v)
+        }
+        crt: Crt = SettingsDefault().crt
+        crt.fast, crt.noise, crt.glow = variant == 1, 0, 0
+        ctx: Context = {}
+        passCrtLinear(&rows, crt)
+        passCrtScanlines(&rows, crt, 6, count)
+        passCrtFinish(&ctx, &rows, crt, count)
+        planes: [3][]f32 = {make([]f32, width * count), make([]f32, width * count), make([]f32, width * count)}
+        copy(planes[0], rows.y); copy(planes[1], rows.i); copy(planes[2], rows.q)
+        if variant == 0 { exact = planes } else { fast = planes }
+    }
+    worst: f32
+    for p in 0 ..< 3 { for k in 0 ..< width * count { worst = max(worst, abs(exact[p][k] - fast[p][k])) } }
+    testing.expectf(t, worst < 1.0 / 255, "the fast curves differ by %v", worst)
 }
