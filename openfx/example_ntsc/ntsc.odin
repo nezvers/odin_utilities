@@ -172,6 +172,7 @@ describeInContext :: proc(effect: ofx.OfxImageEffectHandle) -> ofx.OfxStatus {
         if status := effects.clipDefine(effect, name, &clip); ofx.OfxFailed(status) { return status }
         ofx.OfxPropSetString(properties, clip, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTED_COMPONENTS, ofx.OFX_IMAGE_COMPONENT_RGBA, 0)
         ofx.OfxPropSetString(properties, clip, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTED_COMPONENTS, ofx.OFX_IMAGE_COMPONENT_RGB, 1)
+        ofx.OfxPropSetString(properties, clip, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTED_COMPONENTS, ofx.OFX_IMAGE_COMPONENT_YUVA, 3)       // for hosts that work in video colour
         ofx.OfxPropSetString(properties, clip, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTED_COMPONENTS, ofx.OFX_IMAGE_COMPONENT_ALPHA, 2)       // a matte is a monochrome picture
     }
     param_set: ofx.OfxParamSetHandle
@@ -252,6 +253,27 @@ Job :: struct {
     host_field: cstring,    // the field the host asked for: only its rows are written (both or none: every row)
 }
 
+// YUVA as OpenFX hosts store it: BT.601 weights, U and V centred on 0 for floats and on one half for integer depths
+@(private="file")
+chromaOffset :: proc(image: ofx.OfxImage) -> f32 {
+    #partial switch image.depth {
+    case .Float, .Half: return 0
+    }
+    return 0.5
+}
+
+@(private="file")
+yuvToRgb :: proc(y, u, v, offset: f32) -> (r, g, b: f32) {
+    cb, cr: f32 = u - offset, v - offset
+    return y + 1.402 * cr, y - 0.344136 * cb - 0.714136 * cr, y + 1.772 * cb
+}
+
+@(private="file")
+rgbToYuv :: proc(r, g, b, offset: f32) -> (y, u, v: f32) {
+    y = 0.299 * r + 0.587 * g + 0.114 * b
+    return y, (b - y) / 1.772 + offset, (r - y) / 1.402 + offset
+}
+
 // The row of the picture `py` (0 on top) is the row `y2 - 1 - py` of the image: an OFX image starts at the bottom
 @(private="file")
 convertRows :: proc "c" (index: u32, count: u32, arg: rawptr) {
@@ -276,6 +298,7 @@ convertRows :: proc "c" (index: u32, count: u32, arg: rawptr) {
                     green, blue = red, red
                 } else {
                     red, green, blue = ofx.OfxImageGet(job.source, px, y, 0), ofx.OfxImageGet(job.source, px, y, 1), ofx.OfxImageGet(job.source, px, y, 2)
+                    if job.source.components == .YUVA { red, green, blue = yuvToRgb(red, green, blue, chromaOffset(job.source)) }
                 }
                 luma, in_phase, quadrature := RgbToYiq(red, green, blue)
                 job.workspace.y[base + x], job.workspace.i[base + x], job.workspace.q[base + x] = luma, in_phase, quadrature
@@ -290,6 +313,7 @@ convertRows :: proc "c" (index: u32, count: u32, arg: rawptr) {
                     continue
                 }
                 r, g, b := YiqToRgb(job.workspace.y[base + x], job.workspace.i[base + x], job.workspace.q[base + x])
+                if job.output.components == .YUVA { r, g, b = rgbToYuv(r, g, b, chromaOffset(job.output)) }
                 ofx.OfxImageSet(job.output, px, y, 0, r)
                 ofx.OfxImageSet(job.output, px, y, 1, g)
                 ofx.OfxImageSet(job.output, px, y, 2, b)

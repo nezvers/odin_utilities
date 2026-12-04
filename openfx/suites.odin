@@ -173,7 +173,7 @@ OfxParamSetRGBA :: proc "contextless" (suite: ^OfxParameterSuiteV1, param: OfxPa
 }
 
 OfxImageDepth :: enum { Other, Byte, Short, Float, Half }
-OfxImageComponents :: enum { Other, RGBA, RGB, Alpha }
+OfxImageComponents :: enum { Other, RGBA, RGB, Alpha, YUVA }
 
 // An image of a clip as a plug-in reads it: the buffer, where its first pixel is, the bytes of a row and the depth of the pixels.
 // The origin of the bounds is the first pixel of the buffer. Release it with OfxImageRelease, in the reverse order of getting.
@@ -182,7 +182,7 @@ OfxImage :: struct {
     data:      [^]u8,
     x1, y1:    c.int,
     row_bytes: c.int,
-    components: OfxImageComponents,   // Other (YUVA, none) answers OFX_STAT_ERR_FORMAT like an unknown depth
+    components: OfxImageComponents,   // Other (none) answers OFX_STAT_ERR_FORMAT like an unknown depth
     depth:     OfxImageDepth,  // Other for a depth these helpers do not read (a plug-in answers OFX_STAT_ERR_FORMAT)
     pixel_aspect: c.double,    // width / height of a pixel (1 when the host does not say)
 }
@@ -207,6 +207,7 @@ OfxImageFetch :: proc "contextless" (effects: ^OfxImageEffectSuiteV1, properties
     case OFX_IMAGE_COMPONENT_RGBA:  image.components = .RGBA
     case OFX_IMAGE_COMPONENT_RGB:   image.components = .RGB
     case OFX_IMAGE_COMPONENT_ALPHA: image.components = .Alpha
+    case OFX_IMAGE_COMPONENT_YUVA:  image.components = .YUVA      // channels 0..2 are Y, U, V as stored: the plug-in converts
     }
     aspect, aspect_status := OfxPropGetDouble(properties, image.props, OFX_IMAGE_PROP_PIXEL_ASPECT_RATIO)
     image.pixel_aspect = aspect if !OfxFailed(aspect_status) && aspect > 0 else 1

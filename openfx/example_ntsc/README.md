@@ -61,7 +61,7 @@ Everything of ntsc-rs that is a control is implemented; the demo "effects" lists
 What differs from ntsc-rs or is not done:
 - During development the effect was compared with the real ntsc-rs on 64 configurations (every demodulation filter, field mode, filter type, scale, noise, snow, head switching, tracking noise, VHS, chroma delay, vertical blend, two picture sizes): the largest difference of a channel was about 4e-5 (a color is 0 .. 1), the rounding of the fused multiply add that ntsc-rs uses. That comparison needed ntsc-rs built by hand and is not kept in the repository.
 - The plug-in does not support tiles (it needs the whole picture: comb filters, noise rows, head switching read across the frame) and works on a whole frame at a time.
-- Pixels: byte, 16 bit (short), half float and float; RGBA, RGB or alpha only (a matte goes through the effect as a grey picture and comes back as its luma). YUVA answers a format error: hosts convert to RGB for effects that do not list it.
+- Pixels: byte, 16 bit (short), half float and float; RGBA, RGB or alpha only (a matte goes through the effect as a grey picture and comes back as its luma). YUVA is converted to RGB and back (BT.601, U and V centred on 0 for float and half, on one half for integer depths).
 - Pixel aspect ratio of the source clip scales the horizontal filters (1 / aspect). When the host renders one field (lower or upper) only the rows of that field are written; the effect still makes its own fields from the rows (`use_field`), the field order of the clip is not read.
 - Parameters are not animatable beyond what the host does with them (the plug-in reads the values at the render time).
 
