@@ -279,6 +279,9 @@ Control :: enum {
     COMPRESSION_MOSH_MOTION,
     COMPRESSION_MOSH_SPEED,
     COMPRESSION_MOSH_REUSE,
+    COMPRESSION_BITRATE,
+    COMPRESSION_FIXED_BITRATE,
+    COMPRESSION_BUFFER,
     VCR_DECK,
     VCR_SEED,
     VCR_SPEED,
@@ -503,6 +506,9 @@ CONTROLS := [Control]ControlInfo{
     .COMPRESSION_DATAMOSH = {"compression_datamosh", "Datamosh", "The chance that a keyframe is thrown away: the changes that follow are applied to the old picture, motion drags the previous scene around (needs a keyframe interval)", .DOUBLE, 0, 1, 0, false, nil, "compression"},
     .COMPRESSION_MOSH_MOTION = {"compression_mosh_motion", "Added motion", "Motion the decoder is told about that never happened, repeated until the next keyframe: the picture melts along it (needs a keyframe interval; turn up Datamosh to keep keyframes from repairing it)", .CHOICE, 0, 4, 0, false, COMPRESSION_MOTION_OPTIONS, "compression"},
     .COMPRESSION_MOSH_REUSE = {"compression_mosh_reuse", "Reuse the frame before", "Playing forward, build on the last frame instead of replaying every frame since the keyframe: much faster, and the same picture unless a source frame before the last one was changed while the effect stayed on a later frame (the source of the last frame is checked)", .BOOL, 0, 1, 0, false, nil, "compression"},
+    .COMPRESSION_BITRATE = {"compression_bitrate", "Bitrate limit", "A real budget of bits, counted from what the coding takes: 0 is no limit, up the slider it tightens from about 2 bits a pixel to a hundredth of one. A picture that needs more is quantised coarser until it fits, as far as about quality 46%. With keyframes the buffer can be borrowed from; tighter still the codec skips frames and the picture freezes", .DOUBLE, 0, 1, 0, false, nil, "compression"},
+    .COMPRESSION_FIXED_BITRATE = {"compression_fixed_bitrate", "Fixed bitrate", "How strictly the codec keeps to a fixed bitrate: busy pictures (detail, motion, grain) get coarser steps, calm ones finer", .DOUBLE, 0, 1, 0, false, nil, "compression"},
+    .COMPRESSION_BUFFER = {"compression_buffer", "Buffer", "Seconds of bits a keyframe or a burst of motion may borrow, paid back by the frames after it; small: they collapse into blocks, large: the picture sags later (needs the bitrate limit and a keyframe interval)", .DOUBLE, 0, 5, 1, false, nil, "compression"},
     .COMPRESSION_MOSH_SPEED = {"compression_mosh_speed", "Motion speed", "How fast the added motion pushes the picture and which way (right or left, down or up, out or in, clockwise or counterclockwise); at 100% the edge moves a fortieth of the width a frame", .DOUBLE, -1, 1, 0.5, false, nil, "compression"},
     .VCR_DECK = {"vcr_deck", "VCR deck", "The picture played from a VHS tape in a VCR: tape wear and flaws, head dirt, skew, tracking (the Deck and Tape knobs of the Glitch stage of NTSCRT; the defects are drawn directly, not followed through time)", .BOOL, 0, 1, 0, false, nil, "vcr"},
     .VCR_SEED = {"vcr_seed", "Cassette", "Which cassette: its flaws are in other places", .INT, 0, 999, 1, false, nil, "vcr"},
@@ -604,6 +610,7 @@ SettingsFromValues :: proc(values: ControlValues) -> (settings: Settings) {
         generations = whole(values, .COMPRESSION_GENERATIONS), loss = real(values, .COMPRESSION_LOSS), pattern = LossPattern(whole(values, .COMPRESSION_LOSS_PATTERN)),
         concealment = Concealment(whole(values, .COMPRESSION_CONCEALMENT)), bit_errors = real(values, .COMPRESSION_BIT_ERRORS),
         keyframes = real(values, .COMPRESSION_KEYFRAMES), datamosh = real(values, .COMPRESSION_DATAMOSH), motion = MoshMotion(whole(values, .COMPRESSION_MOSH_MOTION)), motion_speed = real(values, .COMPRESSION_MOSH_SPEED), reuse = flag(values, .COMPRESSION_MOSH_REUSE),
+        bitrate = real(values, .COMPRESSION_BITRATE), strictness = real(values, .COMPRESSION_FIXED_BITRATE), buffer = real(values, .COMPRESSION_BUFFER),
     }
     settings.camera = {
         enabled = flag(values, .CAMERA), noise = real(values, .CAMERA_NOISE), low_light = real(values, .CAMERA_LOW_LIGHT), reduction = real(values, .CAMERA_REDUCTION),

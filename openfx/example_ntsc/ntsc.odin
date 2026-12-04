@@ -472,6 +472,9 @@ render :: proc(effect: ofx.OfxImageEffectHandle, in_args: ofx.OfxPropertySetHand
     comp: Compression = settings.compression
     interval: int = MoshInterval(comp.keyframes, sourceRate(effect))
     wants_mosh: bool = moshWanted(comp, interval)
+    // the bitrate limit: a keyframe of the stream may borrow the buffer
+    settings.compression.key_frame = interval > 0 && MoshStart(comp, interval, int(time + 0.5)) == int(time + 0.5)
+    settings.compression.buffer_frames = comp.buffer * f32(sourceRate(effect))
     workspace, ok := instanceWorkspace(effect, inst, width, height, wants_previous, wants_mosh)
     if !ok { return ofx.OFX_STAT_ERR_MEMORY }
 
