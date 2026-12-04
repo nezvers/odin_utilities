@@ -61,7 +61,6 @@ RngForPass :: proc(ctx: ^Context, pass: NoisePass) -> Rng {
 }
 
 // The number of events missed before the next one when each trial succeeds with chance p (from the logarithm of 1 - p)
-@(private="file")
 rngGeometric :: proc(rng: ^Rng, lambda: f64) -> int {
     return int(math.ln(RngDouble(rng)) / lambda)
 }
@@ -108,7 +107,6 @@ Fbm1d :: proc(x: f32, seed: i32, octaves: int, frequency: f32) -> f32 {
 // Passes
 
 // Fractal noise added to one row of a plane
-@(private="file")
 noiseRow :: proc(ctx: ^Context, row: []f32, rng: Rng, index: int, noise: FbmNoise) {
     if len(row) == 0 { return }
     line: Rng = RngMix(rng, u64(index))
@@ -138,7 +136,6 @@ passPlaneNoise :: proc(ctx: ^Context, rows: ^Rows, plane: []f32, noise: FbmNoise
 }
 
 // Speckles (transients: a short burst that fades) in one row. Anisotropy gathers them in some rows instead of spreading them over all.
-@(private="file")
 rowSpeckles :: proc(ctx: ^Context, row: []f32, rng: ^Rng, intensity, anisotropy: f64) {
     LONGEST :: 64.0
     SHORTEST :: 8.0
