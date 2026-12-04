@@ -37,9 +37,23 @@ RngNext :: proc(rng: ^Rng) -> u64 {
     return z ~ (z >> 31)
 }
 
+// 32 random bits: another finalizer than the 64 bit one (David Stafford's Mix4 variant of the MurmurHash3 finalizer), as in ntsc-rs
+RngNext32 :: proc(rng: ^Rng) -> u32 {
+    rng.state += PHI
+    z: u64 = rng.state
+    z = (z ~ (z >> 33)) * 0x62A9D9ED799705F5
+    z = (z ~ (z >> 28)) * 0xCB24D0A5C88C35B3
+    return u32(z >> 32)
+}
+
+// A seed for a noise (a signed integer from the 32 bit generator)
+RngSeed :: proc(rng: ^Rng) -> i32 {
+    return i32(RngNext32(rng))
+}
+
 // A float in [0, 1)
 RngFloat :: proc(rng: ^Rng) -> f32 {
-    return f32(RngNext(rng) >> 40) * (1.0 / f32(1 << 24))
+    return f32(RngNext32(rng) >> 8) * (1.0 / f32(1 << 24))
 }
 
 RngDouble :: proc(rng: ^Rng) -> f64 {
@@ -69,16 +83,24 @@ rngGeometric :: proc(rng: ^Rng, lambda: f64) -> int {
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 // 1D simplex noise, gradient noise that has no grid look
 
+// The ESGTSA hash of "Hash Functions for GPU Rendering" (what ntsc-rs uses for its 1D noise)
+@(private="file")
+hash1d :: proc(value: u32) -> u32 {
+    v: u32 = (value ~ 2747636419) * 2654435769
+    v = (v ~ (v >> 16)) * 2654435769
+    v = (v ~ (v >> 16)) * 2654435769
+    return v
+}
+
+// A nonzero whole gradient between -8 and 8
 @(private="file")
 gradient1d :: proc(seed: i32, cell: i32) -> f32 {
-    z: u64 = u64(u32(cell ~ seed)) * 0x9e3779b97f4a7c15
-    z = (z ~ (z >> 32)) * 0xd6e8feb86659fd93
-    h: u32 = u32(z >> 32)
+    h: u32 = hash1d(u32(cell ~ seed))
     magnitude: f32 = f32((h >> 28) & 7) + 1       // 1 .. 8
     return -magnitude if h & 0x80000000 != 0 else magnitude
 }
 
-// About -1 .. 1 (the values are scaled so that the range matches ntsc-rs, where the amplitude of the noise is what the controls were tuned for)
+// 1D simplex noise as in ntsc-rs: not normalised (the controls were tuned for that amplitude, a value reaches about +-2.5)
 Simplex1d :: proc(x: f32, seed: i32) -> f32 {
     cell: f32 = math.floor(x)
     i0: i32 = i32(cell)
@@ -90,10 +112,84 @@ Simplex1d :: proc(x: f32, seed: i32) -> f32 {
     t1 *= t1
     n0: f32 = t0 * t0 * gradient1d(seed, i0) * x0
     n1: f32 = t1 * t1 * gradient1d(seed, i0 + 1) * x1
-    return (n0 + n1) * 0.395          // 1 / the largest value of the sum of the gradients (8 * 0.3164)
+    return (n0 + n1)
 }
 
 // Fractal noise: octaves of simplex noise, each at twice the frequency (gain 1, as the effect uses it: the octaves are equally strong)
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+// 2D simplex noise (the edge wave: rows along one axis, the frame along the other)
+
+// PCG3D of "Hash Functions for GPU Rendering", the first word of its result
+@(private="file")
+pcg3d :: proc(x, y, z: u32) -> u32 {
+    vx, vy, vz: u32 = x * 1664525 + 1013904223, y * 1664525 + 1013904223, z * 1664525 + 1013904223
+    vx += vy * vz
+    vy += vz * vx
+    vz += vx * vy
+    vx ~= vx >> 16
+    vy ~= vy >> 16
+    vz ~= vz >> 16
+    vx += vy * vz
+    return vx
+}
+
+// One of eight gradients, (+-1, +-2) or (+-2, +-1)
+@(private="file")
+gradient2d :: proc(hash: u32) -> (gx, gy: f32) {
+    h: u32 = hash & 7
+    low: bool = h < 4
+    x_magnitude: f32 = 1 if low else 2
+    y_magnitude: f32 = 2 if low else 1
+    x_plus: bool = (h & 1) == 0 if low else (h & 2) == 0
+    y_plus: bool = (h & 2) == 0 if low else (h & 1) == 0
+    return x_magnitude if x_plus else -x_magnitude, y_magnitude if y_plus else -y_magnitude
+}
+
+SKEW_2D :: 0.36602542       // (sqrt 3 - 1) / 2
+UNSKEW_2D :: 0.21132487     // (3 - sqrt 3) / 6
+
+// 2D simplex noise as in ntsc-rs (not normalised: about +-0.022 * 45)
+Simplex2d :: proc(x, y: f32, seed: i32) -> f32 {
+    skew: f32 = (x + y) * SKEW_2D
+    ips: f32 = math.floor(x + skew)
+    jps: f32 = math.floor(y + skew)
+    i, j: i32 = i32(ips), i32(jps)
+    unskew: f32 = f32(i + j) * UNSKEW_2D
+    x0: f32 = x - (ips - unskew)
+    y0: f32 = y - (jps - unskew)
+    i1: i32 = 1 if x0 >= y0 else 0
+    j1: i32 = 1 if y0 > x0 else 0
+    x1: f32 = x0 - f32(i1) + UNSKEW_2D
+    y1: f32 = y0 - f32(j1) + UNSKEW_2D
+    x2: f32 = x0 - 1 + 2 * UNSKEW_2D
+    y2: f32 = y0 - 1 + 2 * UNSKEW_2D
+    corners: [3][2]i32 = {{i, j}, {i + i1, j + j1}, {i + 1, j + 1}}
+    offsets: [3][2]f32 = {{x0, y0}, {x1, y1}, {x2, y2}}
+    sum: f32
+    for corner in 0 ..< 3 {
+        px, py: f32 = offsets[corner][0], offsets[corner][1]
+        t: f32 = max(0.5 - px * px - py * py, 0)
+        t2: f32 = t * t
+        gx, gy: f32 = gradient2d(pcg3d(u32(corners[corner][0]), u32(corners[corner][1]), u32(seed)))
+        sum += t2 * t2 * (gx * px + gy * py)
+    }
+    return sum
+}
+
+// Fractal sum of 2D simplex noise: every octave doubles the point and weighs `gain` times the one before (the first has weight 1)
+Fbm2d :: proc(x, y: f32, seed: i32, octaves: int, gain, frequency: f32) -> f32 {
+    px, py: f32 = x * frequency, y * frequency
+    sum: f32 = Simplex2d(px, py, seed)
+    amplitude: f32 = gain
+    for _ in 1 ..< octaves {
+        px *= 2
+        py *= 2
+        sum += Simplex2d(px, py, seed) * amplitude
+        amplitude *= gain
+    }
+    return sum
+}
+
 // The gradients of the cell a walk along a row is in (and the next one): a step to the next cell reuses the second gradient, so a hash is made once per cell
 GradientCache :: struct {
     cell: i32,
@@ -127,7 +223,7 @@ simplex4 :: proc(x: Lanes4, seed: i32, cache: ^GradientCache) -> Lanes4 {
     tb: Lanes4 = 1 - b * b
     ta *= ta
     tb *= tb
-    return (ta * ta * simd.from_array(g0) * a + tb * tb * simd.from_array(g1) * b) * 0.395
+    return (ta * ta * simd.from_array(g0) * a + tb * tb * simd.from_array(g1) * b)
 }
 
 // Simplex1d with the gradients kept between calls; the same values as Simplex1d
@@ -152,7 +248,7 @@ Simplex1dCached :: proc(x: f32, seed: i32, cache: ^GradientCache) -> f32 {
     t1 *= t1
     n0: f32 = t0 * t0 * cache.first * x0
     n1: f32 = t1 * t1 * cache.second * x1
-    return (n0 + n1) * 0.395
+    return n0 + n1
 }
 
 Fbm1d :: proc(x: f32, seed: i32, octaves: int, frequency: f32) -> f32 {
@@ -172,7 +268,7 @@ Fbm1d :: proc(x: f32, seed: i32, octaves: int, frequency: f32) -> f32 {
 noiseRow :: proc(ctx: ^Context, row: []f32, rng: Rng, index: int, noise: FbmNoise) {
     if len(row) == 0 { return }
     line: Rng = RngMix(rng, u64(index))
-    seed: i32 = i32(u32(RngNext(&line) >> 32))
+    seed: i32 = RngSeed(&line)
     offset: f32 = RngFloat(&line) * f32(len(row))
     octaves: int = clamp(noise.detail, 1, 5)
     frequency: f32 = noise.frequency / ctx.horizontal_scale
@@ -315,10 +411,10 @@ test_simplex_noise_is_continuous_and_stays_in_range :: proc(t: ^testing.T) {
         x: f32 = f32(k) * 0.01
         v: f32 = Simplex1d(x, 3)
         peak = max(peak, abs(v))
-        testing.expectf(t, abs(v - previous) < 0.2, "a step of 0.01 moved the noise from %v to %v", previous, v)
+        testing.expectf(t, abs(v - previous) < 0.5, "a step of 0.01 moved the noise from %v to %v", previous, v)
         previous = v
     }
-    testing.expect(t, peak > 0.3 && peak <= 1.05, "the noise reaches a good part of -1 .. 1")
+    testing.expect(t, peak > 1.0 && peak <= 3, "the noise is not normalised: it reaches past 1")
 }
 
 @(test)
@@ -374,9 +470,24 @@ test_noise_with_kept_gradients_equals_noise_that_hashes_every_sample :: proc(t: 
         rng: Rng = RngForPass(&ctx, .LUMA)
         noiseRow(&ctx, got[:], rng, 7, noise)
         line: Rng = RngMix(rng, 7)
-        seed: i32 = i32(u32(RngNext(&line) >> 32))
+        seed: i32 = RngSeed(&line)
         offset: f32 = RngFloat(&line) * f32(len(want))
         for &sample, x in want { sample += Fbm1d(f32(x) + offset, seed, clamp(noise.detail, 1, 5), noise.frequency) * noise.intensity * 0.25 }
         testing.expect(t, got == want, "same values as hashing every sample")
     }
+}
+
+@(test)
+test_the_2d_noise_is_continuous_and_of_the_size_the_edge_wave_expects :: proc(t: ^testing.T) {
+    peak: f32
+    previous: f32 = Simplex2d(0.1, 0.2, 9)
+    for k in 1 ..< 4000 {
+        v: f32 = Simplex2d(f32(k) * 0.01 + 0.1, 0.2 + f32(k) * 0.003, 9)
+        peak = max(peak, abs(v))
+        testing.expectf(t, abs(v - previous) < 0.01, "a small step moved the noise from %v to %v", previous, v)
+        previous = v
+    }
+    // the edge wave divides by 0.022, the largest values of this noise
+    testing.expect(t, peak > 0.01 && peak < 0.03, "the 2D noise is about 0.02 at most")
+    testing.expect_value(t, Simplex2d(3.3, 1.7, 4), Simplex2d(3.3, 1.7, 4))
 }
