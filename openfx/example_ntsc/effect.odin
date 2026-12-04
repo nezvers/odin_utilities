@@ -225,11 +225,20 @@ EffectField :: proc(ctx: ^Context, settings: ^Settings, rows: ^Rows) {
     passChromaLowpass(ctx, rows, settings.chroma_lowpass_in, settings.filter_type)
     passModulate(ctx, rows)
     passCompositeSharpening(ctx, rows, settings.composite_sharpening)
-    // composite noise, snow, head switching and tracking noise go here
+    if settings.composite_noise.enabled { passCompositeNoise(ctx, rows, settings.composite_noise) }
+    passSnow(ctx, rows, settings.snow_intensity, settings.snow_anisotropy)
+    // head switching and tracking noise go here
     passDemodulate(ctx, rows, settings.chroma_demodulation)
     passLumaSmear(ctx, rows, settings.luma_smear)
     if settings.ringing.enabled { passRinging(ctx, rows, settings.ringing.frequency, settings.ringing.power, settings.ringing.intensity) }
-    // luma and chroma noise, chroma phase error and noise, chroma delay and the VHS passes go here
+    if settings.luma_noise.enabled { passPlaneNoise(ctx, rows, rows.y, settings.luma_noise, .LUMA) }
+    if settings.chroma_noise.enabled {
+        passPlaneNoise(ctx, rows, rows.i, settings.chroma_noise, .CHROMA_I)
+        passPlaneNoise(ctx, rows, rows.q, settings.chroma_noise, .CHROMA_Q)
+    }
+    if settings.chroma_phase_error > 0 { passChromaPhaseError(rows, settings.chroma_phase_error) }
+    if settings.chroma_phase_noise > 0 { passChromaPhaseNoise(ctx, rows, settings.chroma_phase_noise) }
+    // chroma delay and the VHS passes go here
     if settings.chroma_vert_blend { passChromaVertBlend(rows) }
     passChromaLowpass(ctx, rows, settings.chroma_lowpass_out, settings.filter_type)
 }
@@ -344,4 +353,17 @@ test_the_vertical_blend_averages_a_row_with_the_one_before :: proc(t: ^testing.T
     testing.expect_value(t, rows.i[0], f32(1))          // (0 + 2) / 2
     testing.expect_value(t, rows.i[width], f32(3))
     testing.expect_value(t, rows.i[2 * width], f32(5))
+}
+
+@(test)
+test_the_default_settings_give_the_same_noisy_picture_every_time_and_a_seed_changes_it :: proc(t: ^testing.T) {
+    settings: Settings = SettingsDefault()
+    settings.vhs.enabled, settings.head_switching.enabled, settings.tracking_noise.enabled = false, false, false
+    a: [3]f32 = runFlat(&settings, {0.6, 0.4, 0.3})
+    b: [3]f32 = runFlat(&settings, {0.6, 0.4, 0.3})
+    testing.expect_value(t, a, b)
+    settings.random_seed += 1
+    c: [3]f32 = runFlat(&settings, {0.6, 0.4, 0.3})
+    testing.expect(t, a != c, "another seed gives another picture")
+    for channel in a { testing.expect(t, channel > 0 && channel < 1.2, "a sane picture") }
 }

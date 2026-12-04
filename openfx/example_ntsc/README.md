@@ -5,7 +5,7 @@ An image effect that makes a picture look like it went through NTSC composite vi
 with the rules of this repository (no hidden allocations, buffers allocated once, plain data), it is not a translation line by line.
 
 Status: the controls (`settings.odin`), the filters (`filter.odin`), YIQ and fields (`yiq.odin`) and the plain NTSC chain (`effect.odin`: luma filter, chroma low-pass, modulate, sharpening,
-demodulate with box / notch / 1 and 2 line comb, luma smear, ringing, vertical blend) are done. Noise, VHS, 2D demodulation and the plug-in are the next steps (see "Order of work").
+demodulate with box / notch / 1 and 2 line comb, luma smear, ringing, vertical blend) are done, and the noise (`noise.odin`: SplitMix64 per pass/frame/row, 1D simplex fractal noise for composite, luma and chroma, snow, chroma phase error and noise). VHS, 2D demodulation and the plug-in are the next steps (see "Order of work").
 
 ## How the effect works (what ntsc-rs does, in the order it does it)
 
@@ -47,7 +47,7 @@ boolean parameter and the parameters of the section; a host without parameter gr
 
 1. Controls and defaults (done).
 2. (done, 2D filters still use the notch) YIQ conversion, fields, filters, modulate/demodulate (box, notch, comb), chroma low-pass, luma smear, sharpening, ringing: the plain NTSC look.
-3. Noise: simplex fractal noise, composite, luma, chroma, snow, chroma phase.
+3. (done) Noise: simplex fractal noise, composite, luma, chroma, snow, chroma phase. The noise is ours, not bit for bit that of ntsc-rs (another simplex hash).
 4. VHS: tape speed, chroma loss, sharpen, edge wave, head switching, tracking noise, chroma delay, vertical blend.
 5. 2D and adaptive 2D demodulation, interlaced fields, scale.
 6. The plug-in (`ntsc.odin`): describe, parameters from the table, render for float and byte RGBA, instance workspace; the demo "effects" lists it with its controls; tests against hand worked
