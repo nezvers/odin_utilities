@@ -61,7 +61,7 @@ Compression :: struct {
     // set by the plug-in for the frame, not controls:
     coarseness: f32,                // what the steps of the quantiser are multiplied by (below 1 is 1): the quality the bitrate leaves
     buffer_frames: f32,             // the buffer in frames
-    key_frame: bool,                // the frame is a keyframe of the stream (it may fill the buffer)
+    fill: f32,                      // bits the buffer is in debt (the frames before borrowed them), set by RateReplay
 }
 
 COMP_BLOCK_MAX :: 16

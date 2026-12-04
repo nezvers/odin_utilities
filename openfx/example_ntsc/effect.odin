@@ -431,7 +431,7 @@ compressField :: proc(runner: Runner, band: ^Band, comp: Compression) {
             total: CompHistogram
             for part in hists { for bin in 0 ..< COMP_BINS { total.bins[bin] += part.bins[bin] } }
             share: f64 = compBitsPerPixel(comp.bitrate) * f64(rows.width * rows.count)
-            budget: f64 = share * (1 + f64(comp.buffer_frames) if comp.key_frame else 1)
+            budget: f64 = share + max(0, f64(comp.buffer_frames) * share - f64(comp.fill))
             coarseness, _, _ = compFit(&total, finest, max(compCoarsest(comp), finest), budget)
         }
         comp.coarseness, settings.compression.coarseness = coarseness, coarseness

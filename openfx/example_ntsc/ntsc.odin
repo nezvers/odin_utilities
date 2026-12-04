@@ -379,6 +379,12 @@ moshWanted :: proc(comp: Compression, interval: int) -> bool {
     return comp.enabled && interval > 0 && (comp.datamosh > 0 || (comp.motion != .NONE && comp.motion_speed != 0) || lost)
 }
 
+// Whether the buffer of the bitrate limit is worked out from the frames since the keyframe
+@(private="file")
+rateWanted :: proc(comp: Compression, interval: int) -> bool {
+    return comp.enabled && interval > 0 && comp.bitrate > 0 && comp.buffer > 0
+}
+
 // A number for all the values of the controls (and the field mapping): a replay of the frame before can be built on only with the same ones
 @(private="file")
 valuesKey :: proc(values: ControlValues, frame_mul: int) -> u64 {
@@ -428,7 +434,7 @@ framesNeeded :: proc(effect: ofx.OfxImageEffectHandle, in_args, out_args: ofx.Of
     held: f64 = heldTime(effect, time, settings)
     first: f64 = held - 1 if settings.compression.enabled && settings.compression.loss > 0 && settings.compression.concealment == .LAST_PICTURE else held     // the picture before, for lost blocks
     interval: int = MoshInterval(settings.compression.keyframes, sourceRate(effect))
-    if moshWanted(settings.compression, interval) {
+    if moshWanted(settings.compression, interval) || rateWanted(settings.compression, interval) {
         // the errors of the decoder come from every frame since its last keyframe
         first = heldTime(effect, f64(MoshStart(settings.compression, interval, int(time + 0.5))), settings)
     }
@@ -472,10 +478,10 @@ render :: proc(effect: ofx.OfxImageEffectHandle, in_args: ofx.OfxPropertySetHand
     comp: Compression = settings.compression
     interval: int = MoshInterval(comp.keyframes, sourceRate(effect))
     wants_mosh: bool = moshWanted(comp, interval)
-    // the bitrate limit: a keyframe of the stream may borrow the buffer
-    settings.compression.key_frame = interval > 0 && MoshStart(comp, interval, int(time + 0.5)) == int(time + 0.5)
+    // the bitrate limit: the frames since the keyframe borrow from the buffer and pay it back (skipped frames show the last one sent)
     settings.compression.buffer_frames = comp.buffer * f32(sourceRate(effect))
-    workspace, ok := instanceWorkspace(effect, inst, width, height, wants_previous, wants_mosh)
+    wants_rate: bool = rateWanted(comp, interval)
+    workspace, ok := instanceWorkspace(effect, inst, width, height, wants_previous, wants_mosh || wants_rate)
     if !ok { return ofx.OFX_STAT_ERR_MEMORY }
 
     frame: int = int(time + 0.5)
@@ -488,6 +494,23 @@ render :: proc(effect: ofx.OfxImageEffectHandle, in_args: ofx.OfxPropertySetHand
     job^ = {workspace = workspace, source = source, output = output, window = window, field = field, host_field = ofx.OfxFieldToRender(properties, in_args)}
     ofx.OfxBandRun(threads, ofx.OfxCpus(threads), convertRows, job)
     at: SourceAt = {job = job, effect = effect, settings = &settings}
+    if wants_rate {
+        planes: MoshPlanes = job.workspace.mosh
+        fill, shown, rate_ok := RateReplay(settings.compression, interval, frame, width, FieldRows(field, height), &planes, moshLoad, &at, {parts = ofx.OfxCpus(threads), run = runnerRun})
+        if rate_ok {
+            job.workspace.mosh.active = false
+            settings.compression.fill = f32(fill)
+            if shown != frame {
+                // the codec sent nothing: the decoder shows the frame it had, the effect works on that source
+                held: ofx.OfxImage
+                held, status = ofx.OfxImageFetch(effects, properties, effect, ofx.OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, heldTime(effect, f64(shown), settings))
+                if ofx.OfxFailed(status) { return status }
+                ofx.OfxImageRelease(effects, source)
+                source, job.source = held, held
+                ofx.OfxBandRun(threads, ofx.OfxCpus(threads), convertRows, job)
+            }
+        }
+    }
     if wants_previous && !sourceInto(&at, time - 1, job.workspace.previous) { job.workspace.previous = {} }      // no picture before: the block stays as it is
     if wants_mosh {
         planes: MoshPlanes = job.workspace.mosh
