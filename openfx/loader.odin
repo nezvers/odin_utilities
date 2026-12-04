@@ -651,6 +651,41 @@ test_the_ntsc_plugin_describes_its_controls_and_renders_a_repeatable_picture :: 
     worst: f32
     for y in 0 ..< height { for x in 0 ..< width { for k in 0 ..< 4 { worst = max(worst, abs(f32(half_out[y][x][k]) - first[y][x][k])) } } }
     testing.expectf(t, worst < 0.01, "the half float render is the float render within the precision of a half (largest difference %v)", worst)
+    // an alpha only clip is a matte: it goes through the effect as a grey picture and comes back as its luma
+    matte_in: [height][width]f32
+    matte_out: [height][width]f32
+    for y in 0 ..< height { for x in 0 ..< width { matte_in[y][x] = 0.2 + 0.6 * f32(x) / width } }
+    mock.images_used = 0
+    testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, rawptr(&matte_in), width, height, width * 4, OFX_BIT_DEPTH_FLOAT, OFX_IMAGE_COMPONENT_ALPHA))
+    testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, rawptr(&matte_out), width, height, width * 4, OFX_BIT_DEPTH_FLOAT, OFX_IMAGE_COMPONENT_ALPHA))
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), OfxMockSetHandle(&render_args)), OFX_STAT_OK)
+    matte_changed: bool
+    for y in 0 ..< height { for x in 0 ..< width {
+        testing.expect(t, matte_out[y][x] == matte_out[y][x] && abs(matte_out[y][x]) < 100, "the matte is finite")
+        if abs(matte_out[y][x] - matte_in[y][x]) > 0.005 { matte_changed = true }
+    } }
+    testing.expect(t, matte_changed, "the effect changes a matte")
+    // the host asks for the lower field only: the other rows of the output stay as they were
+    mock.images_used = 0
+    field_out: [height][width][4]f32
+    for y in 0 ..< height { for x in 0 ..< width { field_out[y][x] = {-7, -7, -7, -7} } }
+    testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, rawptr(&source_pixels), width, height, width * 16, OFX_BIT_DEPTH_FLOAT))
+    testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, rawptr(&field_out), width, height, width * 16, OFX_BIT_DEPTH_FLOAT))
+    OfxMockSetString(&render_args, OFX_IMAGE_EFFECT_PROP_FIELD_TO_RENDER, OFX_IMAGE_FIELD_LOWER)
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), OfxMockSetHandle(&render_args)), OFX_STAT_OK)
+    for y in 0 ..< height {
+        // image row y is row y of the buffer: the lower field is the even rows
+        testing.expect_value(t, field_out[y][3][0] == -7, y & 1 == 1)
+    }
+    OfxMockSetString(&render_args, OFX_IMAGE_EFFECT_PROP_FIELD_TO_RENDER, OFX_IMAGE_FIELD_NONE)
+    // wide pixels change the horizontal filtering
+    mock.images_used = 0
+    wide_out: [height][width][4]f32
+    testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, rawptr(&source_pixels), width, height, width * 16, OFX_BIT_DEPTH_FLOAT))
+    testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, rawptr(&wide_out), width, height, width * 16, OFX_BIT_DEPTH_FLOAT))
+    testing.expect(t, OfxMockSetClipPixelAspect(&mock, OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, 2))
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), OfxMockSetHandle(&render_args)), OFX_STAT_OK)
+    testing.expect(t, wide_out != first, "the pixel aspect ratio of the clip changes the picture")
     testing.expect(t, OfxMockParamSetInts(&mock, "random_seed", 5))
     other := render(t, &mock, plugin, effect, &render_args, &source_pixels)
     testing.expect(t, other != first, "another seed gives another picture")
