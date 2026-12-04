@@ -124,6 +124,7 @@ Settings :: struct {
     crt: Crt,
     camera: Camera,
     compression: Compression,
+    vcr: Vcr,
 }
 
 Control :: enum {
@@ -270,6 +271,28 @@ Control :: enum {
     COMPRESSION_LOSS_PATTERN,
     COMPRESSION_CONCEALMENT,
     COMPRESSION_BIT_ERRORS,
+    VCR_DECK,
+    VCR_SEED,
+    VCR_SPEED,
+    VCR_GENERATION,
+    VCR_WEAR,
+    VCR_FLAWS,
+    VCR_SCRATCHES,
+    VCR_CREASES,
+    VCR_EDGE_DAMAGE,
+    VCR_MOLD,
+    VCR_STICKY,
+    VCR_VASELINE,
+    VCR_HEAD_WEAR,
+    VCR_HEAD_DIRT,
+    VCR_DIRT_BUILDUP,
+    VCR_HEAD_MISMATCH,
+    VCR_HEAD_SWITCH,
+    VCR_BACK_TENSION,
+    VCR_FLUTTER,
+    VCR_TRACKING,
+    VCR_SEARCH,
+    VCR_COMPENSATION,
 }
 
 ControlKind :: enum {
@@ -301,6 +324,8 @@ COMPRESSION_CHROMA_OPTIONS :: Options{0 = "4:4:4 (full)", 1 = "4:2:2 (half)", 2 
 COMPRESSION_UPSAMPLING_OPTIONS :: Options{0 = "Smooth", 1 = "Blocky"}
 COMPRESSION_PATTERN_OPTIONS :: Options{0 = "Packets", 1 = "DV tape", 2 = "Clogged head"}
 COMPRESSION_CONCEALMENT_OPTIONS :: Options{0 = "Last picture", 1 = "Gray", 2 = "Green", 3 = "Stretched"}
+VCR_SPEED_OPTIONS :: Options{0 = "SP", 1 = "LP", 2 = "EP"}
+VCR_GENERATION_OPTIONS :: Options{0 = "Original", 1 = "Copy", 2 = "Copy of a copy", 3 = "Third copy"}
 CRT_MASK_OPTIONS :: Options{0 = "None", 1 = "Aperture grille", 2 = "Slot mask", 3 = "Dot triads"}
 TV_MODEL_OPTIONS :: Options{0 = "Approximation", 1 = "Simulation"}
 CHROMA_LOWPASS_OPTIONS :: Options{0 = "None", 1 = "Light", 2 = "Full"}
@@ -463,6 +488,28 @@ CONTROLS := [Control]ControlInfo{
     .COMPRESSION_LOSS_PATTERN = {"compression_loss_pattern", "Loss pattern", "Packets: runs of blocks in reading order. DV tape: single blocks. Clogged head: whole rows of blocks", .CHOICE, 0, 2, 0, false, COMPRESSION_PATTERN_OPTIONS, "compression"},
     .COMPRESSION_CONCEALMENT = {"compression_concealment", "Lost blocks show", "What the decoder puts where data was lost. Last picture needs the frame before, which this plug-in does not have: nothing shows", .CHOICE, 0, 3, 0, false, COMPRESSION_CONCEALMENT_OPTIONS, "compression"},
     .COMPRESSION_BIT_ERRORS = {"compression_bit_errors", "Bit errors", "Damaged data decoded wrong: striped blocks, level errors that carry on along the row", .DOUBLE, 0, 1, 0, false, nil, "compression"},
+    .VCR_DECK = {"vcr_deck", "VCR deck", "The picture played from a VHS tape in a VCR: tape wear and flaws, head dirt, skew, tracking (the Deck and Tape knobs of the Glitch stage of NTSCRT; the defects are drawn directly, not followed through time)", .BOOL, 0, 1, 0, false, nil, "vcr"},
+    .VCR_SEED = {"vcr_seed", "Cassette", "Which cassette: its flaws are in other places", .INT, 0, 999, 1, false, nil, "vcr"},
+    .VCR_SPEED = {"vcr_speed", "Recorded at", "The tape speed it was recorded at: LP and EP are softer and noisier, flaws take longer to pass, tracking errors are forgiven less", .CHOICE, 0, 2, 0, false, VCR_SPEED_OPTIONS, "vcr"},
+    .VCR_GENERATION = {"vcr_generation", "Generation", "How many times the picture was dubbed from tape to tape before this one", .CHOICE, 0, 3, 0, false, VCR_GENERATION_OPTIONS, "vcr"},
+    .VCR_WEAR = {"vcr_wear", "Wear", "Age and plays: softer, noisier, sparkles where the signal sinks", .DOUBLE, 0, 1, 0, false, nil, "vcr"},
+    .VCR_FLAWS = {"vcr_flaws", "Oxide flaws", "Pinholes and flakes in the coating: dropouts, somewhere new every field, a blizzard at the top", .DOUBLE, 0, 1, 0, false, nil, "vcr"},
+    .VCR_SCRATCHES = {"vcr_scratches", "Scratches", "Thin sparkling lines right across, at the same height in every field", .DOUBLE, 0, 1, 0, false, nil, "vcr"},
+    .VCR_CREASES = {"vcr_creases", "Creases", "Folds across the tape: bands of noise that sweep up the picture, with a timing jump", .DOUBLE, 0, 1, 0, false, nil, "vcr"},
+    .VCR_EDGE_DAMAGE = {"vcr_edge_damage", "Edge damage", "Crinkled tape edges lift the tape off the heads at the top and bottom of the picture", .DOUBLE, 0, 1, 0, false, nil, "vcr"},
+    .VCR_MOLD = {"vcr_mold", "Mold", "Colonies of fungus, thickest near the edges: dark blotches", .DOUBLE, 0, 1, 0, false, nil, "vcr"},
+    .VCR_STICKY = {"vcr_sticky", "Sticky shed", "Gummy patches: the top of the patch leans and noise creeps in, then it tears loose with a lurch", .DOUBLE, 0, 1, 0, false, nil, "vcr"},
+    .VCR_VASELINE = {"vcr_vaseline", "Vaseline", "A film on the tape holds the heads off it: the picture breaks into noise, colour survives and smears", .DOUBLE, 0, 1, 0, false, nil, "vcr"},
+    .VCR_HEAD_WEAR = {"vcr_head_wear", "Head wear", "Black streaks trail bright edges, bands of snow come and go", .DOUBLE, 0, 1, 0, false, nil, "vcr"},
+    .VCR_HEAD_DIRT = {"vcr_head_dirt", "Head dirt", "Debris on the heads: one head can be clogged while the other is clear, so every other field fails", .DOUBLE, 0, 1, 0, false, nil, "vcr"},
+    .VCR_DIRT_BUILDUP = {"vcr_dirt_buildup", "Dirt buildup", "How readily the heads collect what the tape sheds", .DOUBLE, 0, 1, 0, false, nil, "vcr"},
+    .VCR_HEAD_MISMATCH = {"vcr_head_mismatch", "Head mismatch", "One head reads a weaker signal than the other: the picture flickers between them", .DOUBLE, 0, 1, 0, false, nil, "vcr"},
+    .VCR_HEAD_SWITCH = {"vcr_head_switch", "Head switching", "Microseconds the two heads are off: the bottom lines jump sideways", .DOUBLE, 0, 8, 0, false, nil, "vcr"},
+    .VCR_BACK_TENSION = {"vcr_back_tension", "Back tension", "Tight hooks the top of the picture sideways, slack makes it wave and adds noise", .DOUBLE, -1, 1, 0, false, nil, "vcr"},
+    .VCR_FLUTTER = {"vcr_flutter", "Flutter", "A tired transport: the verticals bow and sway", .DOUBLE, 0, 1, 0, false, nil, "vcr"},
+    .VCR_TRACKING = {"vcr_tracking", "Tracking", "The tracking control: the picture holds until a head rides on its neighbor track, then noise bands break out", .DOUBLE, -1, 1, 0, false, nil, "vcr"},
+    .VCR_SEARCH = {"vcr_search", "Search", "Fast-forward search at n times the speed: bars of noise without colour", .DOUBLE, 1, 9, 1, false, nil, "vcr"},
+    .VCR_COMPENSATION = {"vcr_compensation", "Dropout compensation", "The deck fills a dropout from the line above; off, dropouts are black and white streaks", .BOOL, 0, 1, 1, false, nil, "vcr"},
 }
 
 ControlValues :: [Control]f64
@@ -526,6 +573,14 @@ SettingsFromValues :: proc(values: ControlValues) -> (settings: Settings) {
     settings.chroma_lowpass_out = ChromaLowpass(whole(values, .CHROMA_LOWPASS_OUT))
     settings.scale = {enabled = flag(values, .SCALE), horizontal = real(values, .SCALE_HORIZONTAL), vertical = real(values, .SCALE_VERTICAL), with_video_size = flag(values, .SCALE_WITH_VIDEO_SIZE)}
     settings.resolution = {enabled = flag(values, .RESOLUTION), width = whole(values, .RESOLUTION_WIDTH), method = ResolutionMethod(whole(values, .RESOLUTION_METHOD))}
+    settings.vcr = {
+        enabled = flag(values, .VCR_DECK), seed = whole(values, .VCR_SEED), speed = VcrSpeed(whole(values, .VCR_SPEED)), generation = whole(values, .VCR_GENERATION),
+        wear = real(values, .VCR_WEAR), flaws = real(values, .VCR_FLAWS), scratches = real(values, .VCR_SCRATCHES), creases = real(values, .VCR_CREASES),
+        edge_damage = real(values, .VCR_EDGE_DAMAGE), mold = real(values, .VCR_MOLD), sticky = real(values, .VCR_STICKY), vaseline = real(values, .VCR_VASELINE),
+        head_wear = real(values, .VCR_HEAD_WEAR), head_dirt = real(values, .VCR_HEAD_DIRT), dirt_buildup = real(values, .VCR_DIRT_BUILDUP), head_mismatch = real(values, .VCR_HEAD_MISMATCH),
+        head_switch = real(values, .VCR_HEAD_SWITCH), back_tension = real(values, .VCR_BACK_TENSION), flutter = real(values, .VCR_FLUTTER), tracking = real(values, .VCR_TRACKING),
+        search = real(values, .VCR_SEARCH), compensation = flag(values, .VCR_COMPENSATION),
+    }
     settings.compression = {
         enabled = flag(values, .COMPRESSION), block = 4 << uint(whole(values, .COMPRESSION_BLOCK)), chroma = ChromaSubsampling(whole(values, .COMPRESSION_CHROMA)),
         smooth = whole(values, .COMPRESSION_UPSAMPLING) == 0, quality = real(values, .COMPRESSION_QUALITY), deblocking = real(values, .COMPRESSION_DEBLOCKING),

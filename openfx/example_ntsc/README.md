@@ -4,7 +4,7 @@ An image effect that makes a picture look like it went through NTSC composite vi
 [ntsc-rs](https://github.com/ntsc-rs/ntsc-rs) (MIT / ISC / Apache-2.0, a local checkout in the git ignored `references/ntsc-rs`); the code here is written again in Odin
 with the rules of this repository (no hidden allocations, buffers allocated once, plain data), it is not a translation line by line.
 
-Status: done. The 143 controls (`settings.odin`), the filters (`filter.odin`), YIQ and fields (`yiq.odin`), the NTSC chain (`effect.odin`), the noise (`noise.odin`), the VHS stages (`vhs.odin`)
+Status: done. The 165 controls (`settings.odin`), the filters (`filter.odin`), YIQ and fields (`yiq.odin`), the NTSC chain (`effect.odin`), the noise (`noise.odin`), the VHS stages (`vhs.odin`)
 and the plug-in (`ntsc.odin`) are written and tested; it was checked in a real host (Natron) and is listed in the effects demo. Bands of rows run on the host threads, filters and noise use SIMD
 lanes (`## Speed`).
 
@@ -31,7 +31,7 @@ initial condition (zero or the first sample) and an optional delay.
 
 ## Controls
 
-143 controls, all in `CONTROLS` (`settings.odin`) with name, label, kind, range and the default of ntsc-rs; the plug-in defines its parameters from that table and `SettingsFromValues`
+165 controls, all in `CONTROLS` (`settings.odin`) with name, label, kind, range and the default of ntsc-rs; the plug-in defines its parameters from that table and `SettingsFromValues`
 turns the values the host gives into `Settings`. Sections with a switch (composite noise, head switching, tracking noise, ringing, luma noise, chroma noise, VHS, scale) are a
 boolean parameter and the parameters of the section; a host without parameter groups shows them in a flat list (the `group` field names the section).
 
@@ -134,4 +134,6 @@ A "Camera" section (off by default; `camera.odin`) comes first in the chain: sen
 
 A "Compression" section (off by default; `compression.odin`) puts the picture through the block transform of a lossy codec, after the camera and before the signal is made: the colour kept at 4:2:2, 4:2:0 or 4:1:1 and decoded smooth or blocky; blocks of 4, 8 or 16 pixels through the DCT with the quantiser of JPEG (the tables of the standard scaled by the quality as libjpeg does: flat tiles, ringing, lost detail); deblocking (small steps at block edges are smoothed, real edges stay); generations (coded again with the blocks a few samples elsewhere); data loss (runs of blocks, single blocks, rows of blocks, shown as gray, green, or the row above pulled down) and bit errors (striped blocks, level errors that carry on along the row). The bands of rows are cut along the block grid, so the picture does not depend on the number of threads. Not here, because they need the frames before: keyframes, datamosh and added motion, frame rate, the bitrate and its buffer, and "Last picture" concealment (nothing shows); also the Video 1 codec and the fields of the capture. `PresetRead` reads these knobs from the `digital` section of an NTSCRT look.
 
-Other NTSCRT stages (the VCR deck, tape and transport) are not here yet.
+## VCR deck and tape (the Deck and Tape knobs of the Glitch stage of NTSCRT)
+
+A "VCR deck" section (off by default; `vcr.odin`, between the signal and the TV): cassette number, recorded speed (SP, LP, EP), generation, wear, oxide flaws (dropouts, filled from the line above by the dropout compensation or black and white streaks), scratches, creases (a band of noise that sweeps up the picture every frame, with a timing jump), edge damage, mold, sticky shed, vaseline, head wear, head dirt (the two heads take turns field by field, so one can fail while the other is clear), dirt buildup, head mismatch, head switching in microseconds, back tension, flutter, tracking and search. NTSCRT follows the tape and heads through time and plays them back as an FM signal; here every defect is drawn directly and decided by the frame number and the cassette alone, so a frame renders without the ones before it and bands give the same picture on any thread count. The ids are NTSCRT's, so its looks load (old ids `head_clog`, `crinkle`, `dropouts`, `tracking`, `timebase_jitter` become the knobs that replaced them).

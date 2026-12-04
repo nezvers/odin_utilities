@@ -47,6 +47,28 @@ PresetGlitchId :: proc(control: Control) -> string {
     case .TV_SLIDE: return "horizontal_hold"
     case .TV_AFC: return "afc_speed"
     case .TV_HUM: return "hum"
+    case .VCR_DECK: return "vcr"
+    case .VCR_SEED: return "tape_seed"
+    case .VCR_SPEED: return "tape_speed"
+    case .VCR_GENERATION: return "tape_generation"
+    case .VCR_WEAR: return "tape_wear"
+    case .VCR_FLAWS: return "tape_dropouts"
+    case .VCR_SCRATCHES: return "tape_scratches"
+    case .VCR_CREASES: return "tape_creases"
+    case .VCR_EDGE_DAMAGE: return "tape_edge_damage"
+    case .VCR_MOLD: return "tape_mold"
+    case .VCR_STICKY: return "tape_sticky"
+    case .VCR_VASELINE: return "tape_vaseline"
+    case .VCR_HEAD_WEAR: return "head_wear"
+    case .VCR_HEAD_DIRT: return "head_dirt"
+    case .VCR_DIRT_BUILDUP: return "dirt_buildup"
+    case .VCR_HEAD_MISMATCH: return "head_mismatch"
+    case .VCR_HEAD_SWITCH: return "head_switch"
+    case .VCR_BACK_TENSION: return "back_tension"
+    case .VCR_FLUTTER: return "transport_flutter"
+    case .VCR_TRACKING: return "tracking_offset"
+    case .VCR_SEARCH: return "search_speed"
+    case .VCR_COMPENSATION: return "dropout_compensation"
     }
     return ""
 }
@@ -174,6 +196,18 @@ PresetRead :: proc(text: string, values: ^ControlValues, allocator := context.te
         values[control] = ControlClamp(control, number)
         named += 1
     }
+    // looks from before the transport was simulated: the old ids become the knobs that replaced them, unless the look has the new one
+    legacy :: proc(glitch: json.Object, values: ^ControlValues, id: string, control: Control, scale, offset: f64) -> int {
+        number, is_number := presetNumber(glitch[id])
+        if !is_number || PresetGlitchId(control) in glitch { return 0 }
+        values[control] = ControlClamp(control, number * scale + (offset if number > 1e-9 else 0))
+        return 1
+    }
+    named += legacy(glitch, values, "head_clog", .VCR_HEAD_DIRT, 0.9, 0)
+    named += legacy(glitch, values, "crinkle", .VCR_CREASES, 1, 0)
+    named += legacy(glitch, values, "dropouts", .VCR_FLAWS, 1, 0)
+    named += legacy(glitch, values, "tracking", .VCR_TRACKING, 0.4, 0.45)
+    named += legacy(glitch, values, "timebase_jitter", .VCR_FLUTTER, 0.4, 0)
     for _, control in CONTROLS {
         id: string = PresetGlitchId(control)
         value, found := glitch[id]
@@ -201,6 +235,20 @@ PresetWrite :: proc(values: ControlValues, builder: ^strings.Builder) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+@(test)
+test_a_look_with_a_tape_sets_the_deck_and_old_ids_become_the_knobs_that_replaced_them :: proc(t: ^testing.T) {
+    deck: string = `{"glitch": {"enabled": true, "values": {"vcr": 1, "tape_wear": 0.5, "head_switch": 4, "tape_speed": 2, "crinkle": 0.5, "tracking": 0.5}}}`
+    values: ControlValues = ControlDefaults()
+    _, ok := PresetRead(deck, &values)
+    testing.expect(t, ok)
+    testing.expect_value(t, values[.VCR_DECK], 1)
+    testing.expect_value(t, values[.VCR_WEAR], 0.5)
+    testing.expect_value(t, values[.VCR_HEAD_SWITCH], 4)
+    testing.expect_value(t, values[.VCR_SPEED], 2)
+    testing.expect_value(t, values[.VCR_CREASES], 0.5)                          // the old crinkle
+    testing.expect(t, abs(values[.VCR_TRACKING] - 0.65) < 1e-9, "the old tracking: 0.45 + 0.4 * 0.5")
+}
 
 @(test)
 test_a_preset_written_here_reads_back_the_same :: proc(t: ^testing.T) {

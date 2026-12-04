@@ -310,7 +310,7 @@ mark :: proc(runner: Runner, stage: string) {
 }
 
 @(private="file")
-BandStage :: enum { INPUT, MODULATE, COMPOSITE, SNOW, RF_SIGNAL, COPY, DEMOD, MIDDLE, NOISE, PHASE, DELAY, BLEND, STORE, WAVE, TAPE, SHARPEN, OUTPUT, RF_DECODE, TV_SHIFT, RES_COLUMNS, RES_ROWS, RES_STORE, CRT_LINEAR, CRT_GLOW_COLUMNS, CRT_GLOW_ROWS, CRT_SCAN, CRT_WARP, CRT_FINISH, CAM_PIXELS, CAM_FILTERS, COMP_BLOCKS, COMP_DEBLOCK_COLUMNS, COMP_DEBLOCK_ROWS, COMP_UPSAMPLE, COMP_ERRORS, COMP_LOSS }
+BandStage :: enum { INPUT, MODULATE, COMPOSITE, SNOW, RF_SIGNAL, COPY, DEMOD, MIDDLE, NOISE, PHASE, DELAY, BLEND, STORE, WAVE, TAPE, SHARPEN, OUTPUT, RF_DECODE, TV_SHIFT, RES_COLUMNS, RES_ROWS, RES_STORE, CRT_LINEAR, CRT_GLOW_COLUMNS, CRT_GLOW_ROWS, CRT_SCAN, CRT_WARP, CRT_FINISH, CAM_PIXELS, CAM_FILTERS, COMP_BLOCKS, COMP_DEBLOCK_COLUMNS, COMP_DEBLOCK_ROWS, COMP_UPSAMPLE, COMP_ERRORS, COMP_LOSS, VCR_ROWS, VCR_DROPOUTS }
 
 @(private="file")
 Band :: struct {
@@ -363,6 +363,8 @@ bandBody :: proc(part, parts: int, arg: rawptr) {
     case .COMP_UPSAMPLE: passCompUpsample(band.rows^, &rows, settings.compression, band.plane)
     case .COMP_ERRORS: passCompErrors(ctx, &rows, settings.compression)
     case .COMP_LOSS: passCompLoss(ctx, band.rows^, &rows, settings.compression, band.plane)
+    case .VCR_ROWS: passVcrRows(ctx, &rows, settings.vcr, band.rows.count)
+    case .VCR_DROPOUTS: passVcrDropouts(ctx, band.rows^, &rows, settings.vcr, band.plane)
     case .TV_SHIFT: passTvShift(ctx, &rows, settings.tv, band.rows.first + count)
     case .RF_SIGNAL: passRfSignal(ctx, &rows, settings.rf)
     case .RF_DECODE: passRfDecode(ctx, &rows, settings.rf)
@@ -394,7 +396,7 @@ bandBody :: proc(part, parts: int, arg: rawptr) {
 runBand :: proc(runner: Runner, band: ^Band, stage: BandStage) {
     band.stage = stage
     if runner.mark != nil {
-        names: [BandStage]string = {.INPUT = "input filters", .MODULATE = "modulation, sharpening", .COMPOSITE = "composite noise", .SNOW = "snow", .RF_SIGNAL = "rf signal", .RF_DECODE = "rf decode", .COPY = "copy of the signal", .DEMOD = "demodulation", .MIDDLE = "smear, ringing", .NOISE = "luma and chroma noise", .PHASE = "chroma phase", .DELAY = "chroma delay", .BLEND = "vertical blend", .STORE = "store of the planes", .WAVE = "edge wave", .TAPE = "tape speed", .SHARPEN = "vhs sharpen", .OUTPUT = "output low-pass", .TV_SHIFT = "tv shift", .RES_COLUMNS = "resolution columns", .RES_ROWS = "resolution rows", .RES_STORE = "resolution store", .CRT_LINEAR = "crt linear light", .CRT_GLOW_COLUMNS = "crt glow columns", .CRT_GLOW_ROWS = "crt glow rows", .CRT_SCAN = "crt scanlines", .CRT_WARP = "crt curvature", .CRT_FINISH = "crt mask and gamma", .CAM_PIXELS = "camera pixels", .CAM_FILTERS = "camera filters", .COMP_BLOCKS = "compression blocks", .COMP_DEBLOCK_COLUMNS = "deblocking columns", .COMP_DEBLOCK_ROWS = "deblocking rows", .COMP_UPSAMPLE = "colour decode", .COMP_ERRORS = "bit errors", .COMP_LOSS = "data loss"}
+        names: [BandStage]string = {.INPUT = "input filters", .MODULATE = "modulation, sharpening", .COMPOSITE = "composite noise", .SNOW = "snow", .RF_SIGNAL = "rf signal", .RF_DECODE = "rf decode", .COPY = "copy of the signal", .DEMOD = "demodulation", .MIDDLE = "smear, ringing", .NOISE = "luma and chroma noise", .PHASE = "chroma phase", .DELAY = "chroma delay", .BLEND = "vertical blend", .STORE = "store of the planes", .WAVE = "edge wave", .TAPE = "tape speed", .SHARPEN = "vhs sharpen", .OUTPUT = "output low-pass", .TV_SHIFT = "tv shift", .RES_COLUMNS = "resolution columns", .RES_ROWS = "resolution rows", .RES_STORE = "resolution store", .CRT_LINEAR = "crt linear light", .CRT_GLOW_COLUMNS = "crt glow columns", .CRT_GLOW_ROWS = "crt glow rows", .CRT_SCAN = "crt scanlines", .CRT_WARP = "crt curvature", .CRT_FINISH = "crt mask and gamma", .CAM_PIXELS = "camera pixels", .CAM_FILTERS = "camera filters", .COMP_BLOCKS = "compression blocks", .COMP_DEBLOCK_COLUMNS = "deblocking columns", .COMP_DEBLOCK_ROWS = "deblocking rows", .COMP_UPSAMPLE = "colour decode", .COMP_ERRORS = "bit errors", .COMP_LOSS = "data loss", .VCR_ROWS = "vcr tape and heads", .VCR_DROPOUTS = "vcr dropouts"}
         mark(runner, names[stage])
     }
     parts: int = min(runner.parts, band.rows.count)
@@ -488,6 +490,16 @@ EffectField :: proc(ctx: ^Context, settings: ^Settings, rows: ^Rows, runner: Run
             band.plane = plane
             runBand(runner, &band, .RES_ROWS)
             runBand(runner, &band, .RES_STORE)
+        }
+    }
+    if settings.vcr.enabled {
+        runBand(runner, &band, .VCR_ROWS)
+        if settings.vcr.flaws > 0 {
+            for plane in 0 ..< 3 {
+                band.plane = plane
+                runBand(runner, &band, .VCR_DROPOUTS)
+                runBand(runner, &band, .RES_STORE)
+            }
         }
     }
     if settings.tv.enabled {
