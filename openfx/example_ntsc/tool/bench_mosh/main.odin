@@ -106,6 +106,13 @@ main :: proc() {
     cached_rate: time.Tick = time.tick_now()
     for step in 1 ..= 5 { ntsc.RateReplay(comp, interval, frames + step, width, height, &planes, load, &source, runner, &rate_cache, 1) }
     fmt.printfln("%d threads, buffer walk on the cache: %.2f ms a frame", threads, time.duration_milliseconds(time.tick_since(cached_rate)) / 5)
+    // the sensors of the camera: one thread over the whole field
+    sensor_rows: ntsc.Rows = {width = width, count = height, y = ws.y, i = ws.i, q = ws.q, scratch = ws.scratch}
+    for sensor in ([]ntsc.CameraSensor{.MOSAIC, .CAMCORDER}) {
+        sensor_start: time.Tick = time.tick_now()
+        for _ in 0 ..< 5 { ntsc.passCameraSensor(&sensor_rows, sensor) }
+        fmt.printfln("sensor %v: %.1f ms a frame", sensor, time.duration_milliseconds(time.tick_since(sensor_start)) / 5)
+    }
     start: time.Tick = time.tick_now()
     for n in 0 ..< frames { load(&source, n, planes.now) }
     fmt.printfln("loading alone: %.2f ms a frame", time.duration_milliseconds(time.tick_since(start)) / f64(frames))
