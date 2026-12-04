@@ -1,10 +1,12 @@
 #+private file
 package demo_common
 
-// The keys of text editing are hotkeys of the key map (ui.Action TEXT_*), so a program rebinds them like any other: the rows are the key map's own first slot of each action,
-// and the field above them is edited with whatever is bound now. The script rebinds Backspace of the field to F8 and shows that F8 deletes and Backspace does not;
-// finit puts the table back so no other demo sees the change.
+// The keys of text editing are hotkeys of the key map (ui.Action TEXT_*), so a program rebinds them like any other: the page is a UiShortcutEditor over the key map
+// (ui.KeyMapShortcuts / KeyMapApplyShortcuts), and the field above it is edited with whatever is bound now. The script rebinds Backspace of the field to F8 and shows
+// that F8 deletes and Backspace does not; finit puts the table back so no other demo sees the change.
 
+import "core:fmt"
+import "core:reflect"
 import ui ".."
 import kit "../../demo_kit"
 import ui_kit "../kit"
@@ -18,14 +20,17 @@ demo_textkeys: kit.Demo = {
     script = script,
 }
 
-ROWS :: [?]ui.Action{.TEXT_WORD_LEFT, .TEXT_WORD_RIGHT, .TEXT_LINE_START, .TEXT_LINE_END, .TEXT_BACKSPACE, .TEXT_DELETE, .TEXT_BACKSPACE_WORD, .TEXT_DELETE_WORD}
-NAMES :: [?]string{"Word left", "Word right", "Line start", "Line end", "Backspace", "Delete", "Backspace word", "Delete word"}
+ACTIONS :: [?]ui.Action{.TEXT_LEFT, .TEXT_RIGHT, .TEXT_WORD_LEFT, .TEXT_WORD_RIGHT, .TEXT_LINE_START, .TEXT_LINE_END, .TEXT_START, .TEXT_END, .TEXT_BACKSPACE, .TEXT_DELETE, .TEXT_BACKSPACE_WORD, .TEXT_DELETE_WORD}
+NAMES :: [?]string{"Left", "Right", "Word left", "Word right", "Line start", "Line end", "Text start", "Text end", "Backspace", "Delete", "Backspace word", "Delete word"}
+BACKSPACE_ROW :: 8
 
 State :: struct {
     app: UiDemo,
     text: [64]u8,
     length: int,
-    ids: [len(ROWS)]ui.Id,
+    filter: [32]u8,
+    filter_length: int,
+    commands: [len(ACTIONS)]ui.ShortcutCommand,
     saved: ui.KeyMap,
     listening: bool,
 }
@@ -36,6 +41,9 @@ target: [2]f32
 init :: proc(ctx: ^kit.Context) {
     state = {}
     state.saved = ui_kit.KeyMapOf()^
+    names: [len(NAMES)]string = NAMES
+    actions: [len(ACTIONS)]ui.Action = ACTIONS
+    ui.KeyMapShortcuts(ui_kit.KeyMapOf(), &state.saved, actions[:], names[:], state.commands[:])
     ui_demo_init(&state.app)
     ctx.background = {17, 19, 21, 255}
 }
@@ -47,34 +55,26 @@ finit :: proc(ctx: ^kit.Context) {
 draw :: proc(ctx: ^kit.Context) {
     ui_demo_begin(&state.app, ctx)
     c: ^ui.Context = &state.app.ctx
-    pressed: ui.Binding = ui_kit.BindingPressed(&ctx.input)
-    if pressed.device == .MOUSE { pressed = {} }
-    listening: bool
-    if ui.UiPanel(c, "text keys demo", {size = {ui.Fixed(300), ui.Fit()}, direction = .TOP_TO_BOTTOM, padding = ui.PaddingAll(10), gap = 8}) {
-        ui.UiTextField(c, "Type here", state.text[:], &state.length, {ui.Fixed(280), {}})
-        ui.UiLabelDim(c, "Click a key and press the one that should do it. Escape lets go, Backspace takes it away.", .WORDS)
-        rows: [len(ROWS)]ui.Action = ROWS
-        names: [len(NAMES)]string = NAMES
-        for action, i in rows {
-            ui.ElementOpen(c, {layout = {size = {ui.Grow(), ui.Fit()}, direction = .LEFT_TO_RIGHT, gap = 8, align = {y = .CENTER}}})
-            ui.UiLabel(c, names[i])
-            ui.ElementOpen(c, {layout = {size = {ui.Grow(), ui.Fit()}}})
-            ui.ElementClose(c)
-            field: string = ui.UiFormat(c, "##text key %d", i)
-            state.ids[i] = ui.UiId(c, field)
-            table: ^ui.KeyMap = ui_kit.KeyMapOf()
-            changed, here := ui.UiBindingField(c, field, &table.slots[action][0], pressed, ui_kit.GlyphOf, nil, {ui.Fixed(150), {}})
-            listening ||= here
-            _ = changed
-            ui.ElementClose(c)
-        }
+    pressed: ui.Chord = {modifiers = c.input.modifiers}
+    for key in kit.Key {
+        if key == .None || (key >= .LEFT_SHIFT && key <= .RIGHT_ALT) || key not_in ctx.input.keys_pressed { continue }
+        pressed.key = u16(key)
+        break
     }
-    state.listening = listening
+    if ui.UiPanel(c, "text keys demo", {size = {ui.Fixed(440), ui.Fit()}, direction = .TOP_TO_BOTTOM, padding = ui.PaddingAll(10), gap = 8}) {
+        ui.UiTextField(c, "Type here", state.text[:], &state.length, {ui.Fixed(420), {}})
+        changed, listening := ui.UiShortcutEditor(c, "Keys", state.commands[:], pressed, proc(key: u16) -> string { return reflect.enum_string(kit.Key(key)) }, state.filter[:], &state.filter_length, {ui.Fixed(420), ui.Fixed(470)})
+        if changed >= 0 {
+            actions: [len(ACTIONS)]ui.Action = ACTIONS
+            ui.KeyMapApplyShortcuts(ui_kit.KeyMapOf(), actions[:], state.commands[:])
+        }
+        state.listening = listening
+    }
     ui_demo_end(&state.app)
 }
 
 field_target :: proc(row: int) -> bool {
-    rect, found := ui.UiElementRect(&state.app.ctx, state.ids[row])
+    rect, found := ui.UiElementRect(&state.app.ctx, ui.UiIdPath("text keys demo", "Keys", "##list", fmt.tprintf("##chord%d", row)))
     target = {rect.x + rect.z * 0.5, rect.y + rect.w * 0.5}
     return found && rect.z > 0
 }
@@ -93,7 +93,7 @@ script: []kit.Step = {
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return text() == "abc de" }, "Backspace deletes with the default table"),
     // Backspace of the field goes to F8
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return field_target(4) }, "the Backspace row"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return field_target(BACKSPACE_ROW) }, "the Backspace row"),
     kit.ClickAt(&target),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return state.listening }, "the row listens"),
@@ -111,7 +111,7 @@ script: []kit.Step = {
     kit.Tap(.F8),
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return text() == "abc d" }, "F8 deletes"),
-    kit.Click({400, 500}),          // the focus leaves the field: no caret in the picture
+    kit.Click({700, 600}),          // the focus leaves the field: no caret in the picture
     kit.Wait(3),
     kit.Capture("textkeys_rebound"),
     kit.Wait(2),
