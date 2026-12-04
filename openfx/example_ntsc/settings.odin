@@ -262,6 +262,7 @@ Control :: enum {
     CAMERA_SATURATION,
     CAMERA_SHARPEN,
     CAMERA_HALO,
+    CAMERA_FRAME_RATE,
     COMPRESSION,
     COMPRESSION_BLOCK,
     COMPRESSION_CHROMA,
@@ -479,6 +480,7 @@ CONTROLS := [Control]ControlInfo{
     .CAMERA_TINT = {"camera_tint", "Tint", "Magenta (positive) or green (negative)", .DOUBLE, -1, 1, 0, false, nil, "camera"},
     .CAMERA_SATURATION = {"camera_saturation", "Saturation", "Colour strength", .DOUBLE, 0, 2, 1, false, nil, "camera"},
     .CAMERA_SHARPEN = {"camera_sharpen", "Sharpening", "The detail circuit: bright and dark halos at edges", .DOUBLE, 0, 1, 0, false, nil, "camera"},
+    .CAMERA_FRAME_RATE = {"camera_frame_rate", "Frame rate", "Frames a second the camera takes; the picture holds until its next frame (0 takes every frame of the source)", .DOUBLE, 0, 120, 0, false, nil, "camera"},
     .CAMERA_HALO = {"camera_halo", "Halo width", "How far the halos reach, in pixels (needs sharpening)", .DOUBLE, 1, 4, 1, false, nil, "camera"},
     .COMPRESSION = {"compression", "Compression", "The picture after a lossy video codec: blocks, subsampled colour, deblocking, generations, lost data (the compression half of the Digital video stage of NTSCRT; what needs earlier frames is not here)", .BOOL, 0, 1, 0, false, nil, "compression"},
     .COMPRESSION_BLOCK = {"compression_block", "Block size", "The size of the blocks the picture is compressed in: 4, 8 (MPEG, JPEG, DV) or 16 pixels", .CHOICE, 0, 2, 1, false, COMPRESSION_BLOCK_OPTIONS, "compression"},
@@ -594,7 +596,7 @@ SettingsFromValues :: proc(values: ControlValues) -> (settings: Settings) {
     settings.camera = {
         enabled = flag(values, .CAMERA), noise = real(values, .CAMERA_NOISE), low_light = real(values, .CAMERA_LOW_LIGHT), reduction = real(values, .CAMERA_REDUCTION),
         smear = real(values, .CAMERA_SMEAR), response = real(values, .CAMERA_RESPONSE), white_balance = real(values, .CAMERA_WHITE_BALANCE), tint = real(values, .CAMERA_TINT),
-        saturation = real(values, .CAMERA_SATURATION), sharpen = real(values, .CAMERA_SHARPEN), halo = real(values, .CAMERA_HALO),
+        saturation = real(values, .CAMERA_SATURATION), sharpen = real(values, .CAMERA_SHARPEN), halo = real(values, .CAMERA_HALO), frame_rate = real(values, .CAMERA_FRAME_RATE),
     }
     settings.crt = {
         enabled = flag(values, .CRT), input_gamma = real(values, .CRT_INPUT_GAMMA), output_gamma = real(values, .CRT_OUTPUT_GAMMA), boost = real(values, .CRT_BOOST),
