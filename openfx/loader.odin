@@ -665,6 +665,25 @@ test_the_ntsc_plugin_describes_its_controls_and_renders_a_repeatable_picture :: 
         if abs(matte_out[y][x] - matte_in[y][x]) > 0.005 { matte_changed = true }
     } }
     testing.expect(t, matte_changed, "the effect changes a matte")
+    // YUVA clips (U and V centred on 0 in floats): a grey picture stays grey, and the picture matches the RGB render of the same colours
+    yuva_in: [height][width][4]f32
+    yuva_out: [height][width][4]f32
+    for y in 0 ..< height { for x in 0 ..< width {
+        luma: f32 = 0.299 * 0.6 + 0.587 * 0.4 + 0.114 * 0.3
+        yuva_in[y][x] = {luma, (0.3 - luma) / 1.772, (0.6 - luma) / 1.402, 1}
+    } }
+    mock.images_used = 0
+    testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, rawptr(&yuva_in), width, height, width * 16, OFX_BIT_DEPTH_FLOAT, OFX_IMAGE_COMPONENT_YUVA))
+    testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, rawptr(&yuva_out), width, height, width * 16, OFX_BIT_DEPTH_FLOAT, OFX_IMAGE_COMPONENT_YUVA))
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), OfxMockSetHandle(&render_args)), OFX_STAT_OK)
+    yuva_worst: f32
+    for y in 0 ..< height { for x in 0 ..< width {
+        luma, cb, cr: f32 = yuva_out[y][x][0], yuva_out[y][x][1], yuva_out[y][x][2]
+        r, g, b: f32 = luma + 1.402 * cr, luma - 0.344136 * cb - 0.714136 * cr, luma + 1.772 * cb
+        yuva_worst = max(yuva_worst, abs(r - first[y][x][0]), abs(g - first[y][x][1]), abs(b - first[y][x][2]))
+        testing.expect_value(t, yuva_out[y][x][3], f32(1))
+    } }
+    testing.expectf(t, yuva_worst < 0.01, "a YUVA render is the RGB render of the same colours (largest difference %v)", yuva_worst)
     // the host asks for the lower field only: the other rows of the output stay as they were
     mock.images_used = 0
     field_out: [height][width][4]f32
