@@ -42,6 +42,46 @@
             }
         },
         {
+            "name": "Run NTSC Mosh Bench",
+            "request": "launch",
+            "preLaunchTask": "Build NTSC Mosh Bench",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+
+            // Default for Windows
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/ntsc_bench_mosh.exe",
+
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/ntsc_bench_mosh.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/ntsc_bench_mosh.bin"
+            }
+        },
+        {
+            "name": "Run NTSC Png (control list)",
+            "request": "launch",
+            "preLaunchTask": "Build NTSC Png",
+            "args": ["--list"],
+            "cwd": "${workspaceFolder}",
+
+            // Default for Windows
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/ntsc_png.exe",
+
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/ntsc_png.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/ntsc_png.bin"
+            }
+        },
+        {
             "name": "Run NTSC Bench",
             "request": "launch",
             "preLaunchTask": "Build NTSC Bench",
