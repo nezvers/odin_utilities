@@ -296,7 +296,7 @@ mark :: proc(runner: Runner, stage: string) {
 }
 
 @(private="file")
-BandStage :: enum { INPUT, COPY, MIDDLE, DELAY, BLEND, STORE, TAPE, SHARPEN, OUTPUT }
+BandStage :: enum { INPUT, COPY, MIDDLE, DELAY, BLEND, STORE, WAVE, TAPE, SHARPEN, OUTPUT }
 
 @(private="file")
 Band :: struct {
@@ -342,6 +342,7 @@ bandBody :: proc(part, parts: int, arg: rawptr) {
     case .DELAY: passChromaDelayCompute(ctx, band.rows, &rows, band.plane, settings.chroma_delay_horizontal, settings.chroma_delay_vertical)
     case .BLEND: passChromaVertBlendCompute(band.rows, &rows, band.plane)
     case .STORE: passScratchStore(&rows, band.plane)
+    case .WAVE: passVhsEdgeWave(ctx, &rows, settings, band.rows.count)
     case .TAPE: passTapeSpeed(ctx, &rows, settings.vhs.tape_speed, settings.filter_type)
     case .SHARPEN: passVhsSharpen(ctx, &rows, settings)
     case .OUTPUT: passChromaLowpass(ctx, &rows, settings.chroma_lowpass_out, settings.filter_type)
@@ -352,7 +353,7 @@ bandBody :: proc(part, parts: int, arg: rawptr) {
 runBand :: proc(runner: Runner, band: ^Band, stage: BandStage) {
     band.stage = stage
     if runner.mark != nil {
-        names: [BandStage]string = {.INPUT = "input filters, modulation, noise", .COPY = "copy of the signal", .MIDDLE = "demodulation, smear, noise", .DELAY = "chroma delay", .BLEND = "vertical blend", .STORE = "store of the planes", .TAPE = "tape speed", .SHARPEN = "vhs sharpen", .OUTPUT = "output low-pass"}
+        names: [BandStage]string = {.INPUT = "input filters, modulation, noise", .COPY = "copy of the signal", .MIDDLE = "demodulation, smear, noise", .DELAY = "chroma delay", .BLEND = "vertical blend", .STORE = "store of the planes", .WAVE = "edge wave", .TAPE = "tape speed", .SHARPEN = "vhs sharpen", .OUTPUT = "output low-pass"}
         mark(runner, names[stage])
     }
     parts: int = min(runner.parts, band.rows.count)
@@ -379,7 +380,7 @@ EffectField :: proc(ctx: ^Context, settings: ^Settings, rows: ^Rows, runner: Run
         }
     }
     if settings.vhs.enabled {
-        if settings.vhs.edge_wave && settings.vhs.edge_wave_intensity > 0 { mark(runner, "edge wave"); passVhsEdgeWave(ctx, rows, settings) }
+        if settings.vhs.edge_wave && settings.vhs.edge_wave_intensity > 0 { runBand(runner, &band, .WAVE) }
         if settings.vhs.tape_speed != .NONE { runBand(runner, &band, .TAPE) }
         mark(runner, "chroma loss")
         passChromaLoss(ctx, rows, settings.vhs.chroma_loss)
