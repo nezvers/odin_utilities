@@ -1,4 +1,4 @@
-// Renders the NTSC plug-in in a real host, Natron, and checks the pictures: the effect changes the picture, the same seed gives the same picture, another seed another one, and the picture follows the frame number.
+// Renders the NTSC plug-in in a real host, Natron, and checks the pictures: the effect changes the picture, the same seed gives the same picture, another seed another one, the picture follows the frame number, and a switch, a choice and a number set by the host change it.
 // `odin run tool/natron` from the openfx folder. It builds the plug-in into `bundles_natron/Ntsc.ofx.bundle`, runs NatronRenderer with OFX_PLUGIN_PATH on that folder and
 // reads the PNG files back. Without Natron it says so and ends with 0 (set NATRON_RENDERER to the path of NatronRenderer to use another install).
 package main
@@ -20,10 +20,12 @@ def write(name, source, frame=1):
     w.getParam("filename").setValue(out + "/" + name + ".png")
     w.connectInput(0, source)
     app.render(w, frame, frame)
-def ntsc(seed):
+def ntsc(seed, **values):
     n = app.createNode("org.odin_utilities.openfx.ntsc")
     n.connectInput(0, wheel)
     n.getParam("random_seed").setValue(seed)
+    for name in values:
+        n.getParam(name).setValue(values[name])
     return n
 write("plain", wheel)
 write("seed0", ntsc(0))
@@ -32,6 +34,9 @@ write("seed3", ntsc(3))
 moving = ntsc(0)
 for frame in (1, 2, 3):
     write("frame" + str(frame), moving, frame)
+write("no_vhs", ntsc(0, vhs=False))
+write("demodulation", ntsc(0, chroma_demodulation=4))
+write("edge_wave", ntsc(0, vhs_edge_wave_intensity=10.0))
 quit()
 `
 
@@ -50,7 +55,7 @@ main :: proc() {
         fmt.eprintfln("building the plug-in failed: %s", log)
         os.exit(1)
     }
-    for name in ([?]string{"plain", "seed0", "seed0_again", "seed3", "frame1", "frame2", "frame3"}) { _ = os.remove(fmt.tprintf("%s/%s.png", out, name)) }       // a picture of an earlier run must not pass
+    for name in ([?]string{"plain", "seed0", "seed0_again", "seed3", "frame1", "frame2", "frame3", "no_vhs", "demodulation", "edge_wave"}) { _ = os.remove(fmt.tprintf("%s/%s.png", out, name)) }       // a picture of an earlier run must not pass
     if !os.exists(out) { _ = os.make_directory_all(out) }
     script_path: string = fmt.tprintf("%s/natron_script.py", out)
     if err := os.write_entire_file(script_path, transmute([]u8)fmt.tprintf(SCRIPT, out)); err != nil {
@@ -69,7 +74,8 @@ main :: proc() {
 
     plain, seed0, again, seed3 := load(out, "plain"), load(out, "seed0"), load(out, "seed0_again"), load(out, "seed3")
     frame1, frame2, frame3 := load(out, "frame1"), load(out, "frame2"), load(out, "frame3")
-    ok: bool = plain != nil && seed0 != nil && again != nil && seed3 != nil && frame1 != nil && frame2 != nil && frame3 != nil
+    no_vhs, demodulation, edge_wave := load(out, "no_vhs"), load(out, "demodulation"), load(out, "edge_wave")
+    ok: bool = plain != nil && seed0 != nil && again != nil && seed3 != nil && frame1 != nil && frame2 != nil && frame3 != nil && no_vhs != nil && demodulation != nil && edge_wave != nil
     if !ok {
         fmt.eprintfln("Natron did not write all the pictures:\n%s", string(stdout))
         os.exit(1)
@@ -87,6 +93,11 @@ main :: proc() {
     check(!slice.equal(seed0, seed3), "another seed gives another picture", &checks, &fail)
     check(slice.equal(seed0, frame1), "frame 1 of a sequence is the picture of that frame alone", &checks, &fail)
     check(!slice.equal(frame1, frame2) && !slice.equal(frame2, frame3), "the noise follows the frame number", &checks, &fail)
+    // a value the host writes into a parameter reaches the plug-in: a switch, a choice and a number each change the picture
+    check(!slice.equal(seed0, no_vhs), "a switch (vhs off) changes the picture", &checks, &fail)
+    check(!slice.equal(seed0, demodulation), "a choice (another demodulation filter) changes the picture", &checks, &fail)
+    check(!slice.equal(seed0, edge_wave), "a number (edge wave intensity) changes the picture", &checks, &fail)
+    delete(no_vhs); delete(demodulation); delete(edge_wave)
     delete(frame1); delete(frame2); delete(frame3)
     delete(plain); delete(seed0); delete(again); delete(seed3)
     if fail { os.exit(1) }
