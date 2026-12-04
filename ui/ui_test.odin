@@ -323,6 +323,19 @@ test_button_is_not_clicked_when_the_press_leaves_it :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_slider_with_an_empty_format_shows_no_text :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    value: f32 = 1
+    frame(harness, pointerAt({-100, -100}))
+    UiSlider(&harness.ctx, "Volume", &value, 0, 1, format = "")
+    UiEnd(&harness.ctx)
+    UiRender(&harness.ctx)
+    testing.expect_value(t, seen.last[.SLIDER].text, "")
+}
+
+@(test)
 test_slider_follows_the_pointer_while_dragged :: proc(t: ^testing.T) {
     harness: ^Harness = new(Harness)
     defer free(harness)
