@@ -121,6 +121,7 @@ Settings :: struct {
     rf: Rf,
     tv: Tv,
     resolution: Resolution,
+    crt: Crt,
 }
 
 Control :: enum {
@@ -225,6 +226,26 @@ Control :: enum {
     RESOLUTION,
     RESOLUTION_WIDTH,
     RESOLUTION_METHOD,
+    CRT,
+    CRT_INPUT_GAMMA,
+    CRT_OUTPUT_GAMMA,
+    CRT_BOOST,
+    CRT_LINES,
+    CRT_SCAN_MIN,
+    CRT_SCAN_MAX,
+    CRT_SCAN_SHAPE,
+    CRT_GLOW,
+    CRT_GLOW_RADIUS,
+    CRT_MASK,
+    CRT_MASK_DARK,
+    CRT_MASK_LIGHT,
+    CRT_MASK_SIZE,
+    CRT_CURVATURE,
+    CRT_WARP_X,
+    CRT_WARP_Y,
+    CRT_CORNER_SIZE,
+    CRT_CORNER_SMOOTH,
+    CRT_NOISE,
 }
 
 ControlKind :: enum {
@@ -251,6 +272,7 @@ FIELD_OPTIONS :: Options{0 = "Alternating", 1 = "Upper only", 2 = "Lower only", 
 FILTER_OPTIONS :: Options{0 = "Constant K (blurry)", 1 = "Butterworth (sharper)"}
 LUMA_OPTIONS :: Options{0 = "None", 1 = "Box", 2 = "Notch"}
 RESOLUTION_OPTIONS :: Options{0 = "Nearest", 1 = "Nearest+", 2 = "Bilinear", 3 = "Bicubic", 4 = "Lanczos", 5 = "Area"}
+CRT_MASK_OPTIONS :: Options{0 = "None", 1 = "Aperture grille", 2 = "Slot mask", 3 = "Dot triads"}
 TV_MODEL_OPTIONS :: Options{0 = "Approximation", 1 = "Simulation"}
 CHROMA_LOWPASS_OPTIONS :: Options{0 = "None", 1 = "Light", 2 = "Full"}
 DEMODULATION_OPTIONS :: Options{0 = "Box", 1 = "Notch", 2 = "1-line comb", 3 = "2-line comb", 4 = "2D", 5 = "2D adaptive"}
@@ -370,6 +392,26 @@ CONTROLS := [Control]ControlInfo{
     .RESOLUTION = {"resolution", "Low resolution", "The picture is taken down to a few columns and drawn back at its size with square pixels (the Downscale stage of NTSCRT)", .BOOL, 0, 1, 0, false, nil, "resolution"},
     .RESOLUTION_WIDTH = {"resolution_width", "Width", "Columns of the low resolution picture (never more than the picture has); the rows keep its shape", .INT, 8, 1024, 160, false, nil, "resolution"},
     .RESOLUTION_METHOD = {"resolution_method", "Method", "How the picture is taken down: Nearest is chunky, Area averages every block, the others are filters", .CHOICE, 0, 5, 5, false, RESOLUTION_OPTIONS, "resolution"},
+    .CRT = {"crt", "CRT", "The picture on a cathode ray tube: glow, scanlines, curved glass, phosphor mask (the CRT stage of NTSCRT, a look of our own with the same knobs)", .BOOL, 0, 1, 0, false, nil, "crt"},
+    .CRT_INPUT_GAMMA = {"crt_input_gamma", "Input gamma", "The gamma the picture is taken to be in; it is turned to linear light with it", .DOUBLE, 1, 3, 2.4, false, nil, "crt"},
+    .CRT_OUTPUT_GAMMA = {"crt_output_gamma", "Output gamma", "The gamma of the display", .DOUBLE, 1, 3, 2.2, false, nil, "crt"},
+    .CRT_BOOST = {"crt_boost", "Boost", "Gain of the picture after the scanlines and the mask darkened it", .DOUBLE, 0.5, 3, 1.1, false, nil, "crt"},
+    .CRT_LINES = {"crt_lines", "Scanlines", "Lines of the picture; 0 is the rows of the Low resolution picture, or all rows (then the beam leaves no gaps)", .INT, 0, 1024, 0, false, nil, "crt"},
+    .CRT_SCAN_MIN = {"crt_scan_min", "Beam size, dark", "How wide the beam is on a dark picture: smaller leaves wider gaps", .DOUBLE, 0.1, 2, 0.5, false, nil, "crt"},
+    .CRT_SCAN_MAX = {"crt_scan_max", "Beam size, bright", "How wide the beam is on a bright picture", .DOUBLE, 0.2, 3, 1.5, false, nil, "crt"},
+    .CRT_SCAN_SHAPE = {"crt_scan_shape", "Beam shape", "1 is a Gaussian beam, more is flatter with sharper edges", .DOUBLE, 0.5, 4, 1, false, nil, "crt"},
+    .CRT_GLOW = {"crt_glow", "Glow", "How much light bleeds into the neighbors of a bright spot", .DOUBLE, 0, 1, 0.1, false, nil, "crt"},
+    .CRT_GLOW_RADIUS = {"crt_glow_radius", "Glow radius", "How far it bleeds, a share of the picture width", .DOUBLE, 0, 0.1, 0.01, false, nil, "crt"},
+    .CRT_MASK = {"crt_mask", "Phosphor mask", "The mask in front of the glass: stripes, slots or dots of red, green and blue", .CHOICE, 0, 3, 0, false, CRT_MASK_OPTIONS, "crt"},
+    .CRT_MASK_DARK = {"crt_mask_dark", "Mask, dark", "The gain behind a phosphor that is not lit", .DOUBLE, 0, 1, 0.5, false, nil, "crt"},
+    .CRT_MASK_LIGHT = {"crt_mask_light", "Mask, lit", "The gain behind the lit one", .DOUBLE, 1, 3, 1.5, false, nil, "crt"},
+    .CRT_MASK_SIZE = {"crt_mask_size", "Mask size", "Pixels of one phosphor", .INT, 1, 8, 1, false, nil, "crt"},
+    .CRT_CURVATURE = {"crt_curvature", "Curved glass", "The screen is barrel shaped with rounded corners", .BOOL, 0, 1, 0, false, nil, "crt"},
+    .CRT_WARP_X = {"crt_warp_x", "Curvature, horizontal", "How much the glass bends sideways", .DOUBLE, 0, 0.5, 0.031, false, nil, "crt"},
+    .CRT_WARP_Y = {"crt_warp_y", "Curvature, vertical", "How much the glass bends up and down", .DOUBLE, 0, 0.5, 0.041, false, nil, "crt"},
+    .CRT_CORNER_SIZE = {"crt_corner_size", "Corner size", "How round the corners of the glass are", .DOUBLE, 0, 0.2, 0.01, false, nil, "crt"},
+    .CRT_CORNER_SMOOTH = {"crt_corner_smooth", "Corner smoothness", "How sharp the edge of the corner is (larger is sharper)", .DOUBLE, 50, 1000, 1000, false, nil, "crt"},
+    .CRT_NOISE = {"crt_noise", "Screen noise", "Fine noise on the screen", .DOUBLE, 0, 0.2, 0.02, false, nil, "crt"},
 }
 
 ControlValues :: [Control]f64
@@ -433,6 +475,13 @@ SettingsFromValues :: proc(values: ControlValues) -> (settings: Settings) {
     settings.chroma_lowpass_out = ChromaLowpass(whole(values, .CHROMA_LOWPASS_OUT))
     settings.scale = {enabled = flag(values, .SCALE), horizontal = real(values, .SCALE_HORIZONTAL), vertical = real(values, .SCALE_VERTICAL), with_video_size = flag(values, .SCALE_WITH_VIDEO_SIZE)}
     settings.resolution = {enabled = flag(values, .RESOLUTION), width = whole(values, .RESOLUTION_WIDTH), method = ResolutionMethod(whole(values, .RESOLUTION_METHOD))}
+    settings.crt = {
+        enabled = flag(values, .CRT), input_gamma = real(values, .CRT_INPUT_GAMMA), output_gamma = real(values, .CRT_OUTPUT_GAMMA), boost = real(values, .CRT_BOOST),
+        lines = whole(values, .CRT_LINES), scan_min = real(values, .CRT_SCAN_MIN), scan_max = real(values, .CRT_SCAN_MAX), scan_shape = real(values, .CRT_SCAN_SHAPE),
+        glow = real(values, .CRT_GLOW), glow_radius = real(values, .CRT_GLOW_RADIUS), mask = CrtMask(whole(values, .CRT_MASK)), mask_dark = real(values, .CRT_MASK_DARK),
+        mask_light = real(values, .CRT_MASK_LIGHT), mask_size = whole(values, .CRT_MASK_SIZE), curvature = flag(values, .CRT_CURVATURE), warp_x = real(values, .CRT_WARP_X),
+        warp_y = real(values, .CRT_WARP_Y), corner_size = real(values, .CRT_CORNER_SIZE), corner_smooth = real(values, .CRT_CORNER_SMOOTH), noise = real(values, .CRT_NOISE),
+    }
     settings.tv = {
         enabled = flag(values, .TV), simulate = whole(values, .TV_MODEL) == 1, roll = real(values, .TV_ROLL), slide = real(values, .TV_SLIDE), bend = real(values, .TV_BEND),
         hum = real(values, .TV_HUM), tear = real(values, .TV_TEAR), afc = real(values, .TV_AFC),

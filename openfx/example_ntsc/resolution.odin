@@ -91,8 +91,8 @@ resolutionSize :: proc(res: Resolution, width, count: int) -> (dw, dh: int) {
     return
 }
 
-@(private="file")
-planeOf :: proc(rows: Rows, plane: int) -> []f32 {
+// The plane of the workspace by number: Y, I, Q (or R, G, B while the CRT runs)
+workPlane :: proc(rows: Rows, plane: int) -> []f32 {
     switch plane {
     case 0: return rows.y
     case 1: return rows.i
@@ -106,7 +106,7 @@ passResolutionColumns :: proc(rows: ^Rows, res: Resolution) {
     dw, _ := resolutionSize(res, width, rows.count)
     if dw >= width { return }
     for plane in 0 ..< 3 {
-        data: []f32 = planeOf(rows^, plane)
+        data: []f32 = workPlane(rows^, plane)
         for row in 0 ..< rows.count {
             line: []f32 = data[row * width:(row + 1) * width]
             copy_of: []f32 = rows.scratch[row * width:(row + 1) * width]
@@ -126,7 +126,7 @@ passResolutionColumns :: proc(rows: ^Rows, res: Resolution) {
 passResolutionRowsCompute :: proc(whole: Rows, rows: ^Rows, res: Resolution, plane: int) {
     width, count: int = rows.width, whole.count
     _, dh := resolutionSize(res, width, count)
-    source: []f32 = planeOf(whole, plane)
+    source: []f32 = workPlane(whole, plane)
     for row in 0 ..< rows.count {
         at: int = rows.first + row
         texel: int = min(int((f32(at) + 0.5) * f32(dh) / f32(count)), dh - 1)
@@ -137,7 +137,7 @@ passResolutionRowsCompute :: proc(whole: Rows, rows: ^Rows, res: Resolution, pla
 }
 
 passResolutionStore :: proc(rows: ^Rows, plane: int) {
-    data: []f32 = planeOf(rows^, plane)
+    data: []f32 = workPlane(rows^, plane)
     copy(data, rows.scratch[:len(data)])
 }
 
