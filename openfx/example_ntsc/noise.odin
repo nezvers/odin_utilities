@@ -1,0 +1,285 @@
+// Randomness of the effect. Every row makes its own generator from (seed, pass, frame, row) and nothing else, so a row never depends on the rows before it: the result is the
+// same whatever the order or the number of threads, and a change of the picture size does not shuffle the noise of the rows that stay.
+package ntsc
+
+import "core:math"
+import "core:testing"
+
+// What makes the noise of one pass differ from that of another (the numbers of ntsc-rs)
+NoisePass :: enum u64 {
+    COMPOSITE = 0,
+    CHROMA_I = 1,
+    HEAD_SWITCHING = 2,
+    TRACKING = 3,
+    CHROMA_PHASE = 4,
+    EDGE_WAVE = 5,
+    SNOW = 6,
+    CHROMA_LOSS = 7,
+    HEAD_SWITCHING_JITTER = 8,
+    CHROMA_Q = 9,
+    LUMA = 10,
+}
+
+// SplitMix64: the state moves by a constant, a finalizer mixes it (cheap, and `RngMix` forks it)
+Rng :: struct {
+    state: u64,
+}
+
+@(private="file")
+PHI :: 0x9e3779b97f4a7c15
+
+RngNext :: proc(rng: ^Rng) -> u64 {
+    rng.state += PHI
+    z: u64 = rng.state
+    z = (z ~ (z >> 30)) * 0xbf58476d1ce4e5b9
+    z = (z ~ (z >> 27)) * 0x94d049bb133111eb
+    return z ~ (z >> 31)
+}
+
+// A float in [0, 1)
+RngFloat :: proc(rng: ^Rng) -> f32 {
+    return f32(RngNext(rng) >> 40) * (1.0 / f32(1 << 24))
+}
+
+RngDouble :: proc(rng: ^Rng) -> f64 {
+    return f64(RngNext(rng) >> 11) * (1.0 / f64(1 << 53))
+}
+
+RngRange :: proc(rng: ^Rng, low, high: f32) -> f32 {
+    return low + RngFloat(rng) * (high - low)
+}
+
+// A new generator that has `input` mixed into the state of this one
+RngMix :: proc(rng: Rng, input: u64) -> Rng {
+    forked: Rng = {rng.state + input}
+    return {RngNext(&forked)}
+}
+
+// The generator of a pass of a frame; mix the row into it
+RngForPass :: proc(ctx: ^Context, pass: NoisePass) -> Rng {
+    return RngMix(RngMix({ctx.seed}, u64(pass)), u64(ctx.frame))
+}
+
+// The number of events missed before the next one when each trial succeeds with chance p (from the logarithm of 1 - p)
+@(private="file")
+rngGeometric :: proc(rng: ^Rng, lambda: f64) -> int {
+    return int(math.ln(RngDouble(rng)) / lambda)
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+// 1D simplex noise, gradient noise that has no grid look
+
+@(private="file")
+gradient1d :: proc(seed: i32, cell: i32) -> f32 {
+    z: u64 = u64(u32(cell ~ seed)) * 0x9e3779b97f4a7c15
+    z = (z ~ (z >> 32)) * 0xd6e8feb86659fd93
+    h: u32 = u32(z >> 32)
+    magnitude: f32 = f32((h >> 28) & 7) + 1       // 1 .. 8
+    return -magnitude if h & 0x80000000 != 0 else magnitude
+}
+
+// About -1 .. 1 (the values are scaled so that the range matches ntsc-rs, where the amplitude of the noise is what the controls were tuned for)
+Simplex1d :: proc(x: f32, seed: i32) -> f32 {
+    cell: f32 = math.floor(x)
+    i0: i32 = i32(cell)
+    x0: f32 = x - cell
+    x1: f32 = x0 - 1
+    t0: f32 = 1 - x0 * x0
+    t1: f32 = 1 - x1 * x1
+    t0 *= t0
+    t1 *= t1
+    n0: f32 = t0 * t0 * gradient1d(seed, i0) * x0
+    n1: f32 = t1 * t1 * gradient1d(seed, i0 + 1) * x1
+    return (n0 + n1) * 0.395          // 1 / the largest value of the sum of the gradients (8 * 0.3164)
+}
+
+// Fractal noise: octaves of simplex noise, each at twice the frequency (gain 1, as the effect uses it: the octaves are equally strong)
+Fbm1d :: proc(x: f32, seed: i32, octaves: int, frequency: f32) -> f32 {
+    point: f32 = x * frequency
+    sum: f32 = Simplex1d(point, seed)
+    for _ in 1 ..< octaves {
+        point *= 2
+        sum += Simplex1d(point, seed)
+    }
+    return sum
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+// Passes
+
+// Fractal noise added to one row of a plane
+@(private="file")
+noiseRow :: proc(ctx: ^Context, row: []f32, rng: Rng, index: int, noise: FbmNoise) {
+    if len(row) == 0 { return }
+    line: Rng = RngMix(rng, u64(index))
+    seed: i32 = i32(u32(RngNext(&line) >> 32))
+    offset: f32 = RngFloat(&line) * f32(len(row))
+    octaves: int = clamp(noise.detail, 1, 5)
+    frequency: f32 = noise.frequency / ctx.horizontal_scale
+    amount: f32 = noise.intensity * 0.25
+    for &sample, x in row {
+        sample += Fbm1d(f32(x) + offset, seed, octaves, frequency) * amount
+    }
+}
+
+passCompositeNoise :: proc(ctx: ^Context, rows: ^Rows, noise: FbmNoise) {
+    rng: Rng = RngForPass(ctx, .COMPOSITE)
+    for row in 0 ..< rows.count {
+        noiseRow(ctx, rows.y[row * rows.width:(row + 1) * rows.width], rng, row, noise)
+    }
+}
+
+// Noise on one plane: luma, or I and Q with their own passes
+passPlaneNoise :: proc(ctx: ^Context, rows: ^Rows, plane: []f32, noise: FbmNoise, pass: NoisePass) {
+    rng: Rng = RngForPass(ctx, pass)
+    for row in 0 ..< rows.count {
+        noiseRow(ctx, plane[row * rows.width:(row + 1) * rows.width], rng, row, noise)
+    }
+}
+
+// Speckles (transients: a short burst that fades) in one row. Anisotropy gathers them in some rows instead of spreading them over all.
+@(private="file")
+rowSpeckles :: proc(ctx: ^Context, row: []f32, rng: ^Rng, intensity, anisotropy: f64) {
+    LONGEST :: 64.0
+    SHORTEST :: 8.0
+    // from a flat chance (intensity) to a step (a row is full of snow or empty) with the anisotropy: an S curve between them
+    factor: f64 = math.exp((RngDouble(rng) - intensity) / (intensity * (1 - intensity) * (1 - anisotropy)))
+    line: f64 = anisotropy / (1 + factor) + intensity * (1 - anisotropy)
+    line = clamp(line * 0.125, 0, 1)       // at 1 a row would be white; an eighth looks right
+    if line <= 0 { return }
+    lambda: f64 = math.ln(1 - line)
+    // starting left of the row: a transient that began before it still reaches in
+    index: int = -LONGEST
+    for {
+        index += rngGeometric(rng, lambda)
+        if index >= len(row) { break }
+        length: f32 = RngRange(rng, SHORTEST, LONGEST) * ctx.horizontal_scale
+        frequency: f32 = RngRange(rng, length * 3, length * 5)
+        end: int = index + int(math.ceil(length))
+        // the samples of a transient have a generator of their own: its length does not move the random numbers of the next one
+        inner: Rng = {RngNext(rng)}
+        for i in clamp(index, 0, len(row)) ..< clamp(end, 0, len(row)) {
+            x: f32 = f32(i - index)
+            fade: f32 = 1 - x / length
+            row[i] += math.cos(x * math.PI / frequency) * fade * fade * RngRange(&inner, -1, 2)
+        }
+        index += 1
+    }
+}
+
+passSnow :: proc(ctx: ^Context, rows: ^Rows, intensity, anisotropy: f32) {
+    if intensity <= 0 || ctx.horizontal_scale <= 0 { return }
+    rng: Rng = RngForPass(ctx, .SNOW)
+    for row in 0 ..< rows.count {
+        line: Rng = RngMix(rng, u64(row))
+        rowSpeckles(ctx, rows.y[row * rows.width:(row + 1) * rows.width], &line, f64(intensity * 0.01), f64(anisotropy))
+    }
+}
+
+// Rotates the color (I, Q) of one row by a fraction of a turn
+@(private="file")
+rotateRow :: proc(i, q: []f32, turns: f32) {
+    angle: f32 = turns * math.PI * 2
+    s, c := math.sincos(angle)
+    for x in 0 ..< len(i) {
+        i[x], q[x] = i[x] * c - q[x] * s, i[x] * s + q[x] * c
+    }
+}
+
+// A hue shift of the whole picture
+passChromaPhaseError :: proc(rows: ^Rows, intensity: f32) {
+    for row in 0 ..< rows.count {
+        base: int = row * rows.width
+        rotateRow(rows.i[base:base + rows.width], rows.q[base:base + rows.width], intensity)
+    }
+}
+
+// A random hue shift for every row
+passChromaPhaseNoise :: proc(ctx: ^Context, rows: ^Rows, intensity: f32) {
+    rng: Rng = RngForPass(ctx, .CHROMA_PHASE)
+    for row in 0 ..< rows.count {
+        line: Rng = RngMix(rng, u64(row))
+        turns: f32 = (RngFloat(&line) - 0.5) * 2 * intensity
+        base: int = row * rows.width
+        rotateRow(rows.i[base:base + rows.width], rows.q[base:base + rows.width], turns)
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+@(test)
+test_the_same_pass_and_row_give_the_same_numbers_and_others_differ :: proc(t: ^testing.T) {
+    ctx: Context = {seed = 7, frame = 3, horizontal_scale = 1, vertical_scale = 1}
+    a: Rng = RngMix(RngForPass(&ctx, .SNOW), 5)
+    b: Rng = RngMix(RngForPass(&ctx, .SNOW), 5)
+    testing.expect_value(t, RngNext(&a), RngNext(&b))
+    c: Rng = RngMix(RngForPass(&ctx, .SNOW), 6)
+    d: Rng = RngMix(RngForPass(&ctx, .LUMA), 5)
+    a = RngMix(RngForPass(&ctx, .SNOW), 5)
+    first: u64 = RngNext(&a)
+    testing.expect(t, RngNext(&c) != first && RngNext(&d) != first, "another row or pass has other numbers")
+    ctx.frame = 4
+    e: Rng = RngMix(RngForPass(&ctx, .SNOW), 5)
+    testing.expect(t, RngNext(&e) != first, "another frame has other numbers")
+    sum: f64
+    rng: Rng = {1}
+    for _ in 0 ..< 10000 { sum += f64(RngFloat(&rng)) }
+    testing.expect(t, abs(sum / 10000 - 0.5) < 0.02, "uniform")
+}
+
+@(test)
+test_simplex_noise_is_continuous_and_stays_in_range :: proc(t: ^testing.T) {
+    peak: f32
+    previous: f32 = Simplex1d(0, 3)
+    for k in 1 ..< 4000 {
+        x: f32 = f32(k) * 0.01
+        v: f32 = Simplex1d(x, 3)
+        peak = max(peak, abs(v))
+        testing.expectf(t, abs(v - previous) < 0.2, "a step of 0.01 moved the noise from %v to %v", previous, v)
+        previous = v
+    }
+    testing.expect(t, peak > 0.3 && peak <= 1.05, "the noise reaches a good part of -1 .. 1")
+}
+
+@(test)
+test_the_noise_passes_change_a_flat_picture_but_not_when_switched_off :: proc(t: ^testing.T) {
+    width, height :: 64, 4
+    storage: [4 * width * height]f32
+    workspace: Workspace = WorkspaceMake(storage[:], width, height)
+    rows: Rows = WorkspaceRows(&workspace, 0, height)
+    ctx: Context = {seed = 1, frame = 0, horizontal_scale = 1, vertical_scale = 1}
+    for &sample in rows.y { sample = 0.5 }
+    passCompositeNoise(&ctx, &rows, {enabled = true, frequency = 0.5, intensity = 0.5, detail = 2})
+    moved: bool
+    for sample in rows.y { if abs(sample - 0.5) > 0.001 { moved = true } }
+    testing.expect(t, moved, "composite noise changes the signal")
+    // the same call again from a flat picture gives the same picture
+    again: [width * height]f32
+    copy(again[:], rows.y)
+    for &sample in rows.y { sample = 0.5 }
+    passCompositeNoise(&ctx, &rows, {enabled = true, frequency = 0.5, intensity = 0.5, detail = 2})
+    for sample, k in rows.y { testing.expect(t, sample == again[k], "same seed, same noise") }
+    for &sample in rows.y { sample = 0.5 }
+    passSnow(&ctx, &rows, 0, 0.5)
+    for sample in rows.y { testing.expect(t, sample == 0.5, "no snow with zero intensity") }
+    passSnow(&ctx, &rows, 50, 0.5)
+    snowed: bool
+    for sample in rows.y { if abs(sample - 0.5) > 0.01 { snowed = true } }
+    testing.expect(t, snowed, "snow changes the signal")
+}
+
+@(test)
+test_a_phase_rotation_keeps_the_length_of_the_color :: proc(t: ^testing.T) {
+    width :: 8
+    storage: [4 * width * 2]f32
+    workspace: Workspace = WorkspaceMake(storage[:], width, 2)
+    rows: Rows = WorkspaceRows(&workspace, 0, 2)
+    for k in 0 ..< len(rows.i) { rows.i[k], rows.q[k] = 0.3, 0.1 }
+    ctx: Context = {seed = 2, horizontal_scale = 1, vertical_scale = 1}
+    passChromaPhaseNoise(&ctx, &rows, 0.5)
+    passChromaPhaseError(&rows, 0.25)
+    for k in 0 ..< len(rows.i) {
+        length: f32 = math.sqrt(rows.i[k] * rows.i[k] + rows.q[k] * rows.q[k])
+        testing.expect(t, abs(length - math.sqrt(f32(0.1))) < 1e-4, "a rotation keeps the length")
+    }
+}
