@@ -1,0 +1,271 @@
+package ntsc
+
+// The picture on a cathode ray tube: the last stage of NTSCRT's pipeline, which there is a RetroArch shader (glow_gauss, aperture, royale, ...). The shaders themselves are GPL licensed code
+// that this does not copy: it is a CRT of our own with the same knobs by name and meaning, so the numbers of a look map, but the picture is not the shader's.
+//
+// In the order the light takes: the picture is put in linear light (the input gamma), the bright parts bleed into their neighbors (glow), the beam draws it in scanlines (a line is thicker where the
+// picture is bright), the glass is barrel shaped (curvature, rounded corners), the phosphor mask is in front of it (stripes, slots or dots of the three colours, fixed on the screen), a gain (boost)
+// and a little noise, and the display gamma takes it back. The planes of the workspace hold R, G and B while the stage runs and YIQ again when it is done, so the stages in front and behind do
+// not know. The scanlines follow the number of lines of the picture: with Low resolution on a line is a block of rows, and the beam leaves gaps between them (more lines, finer scanlines;
+// with every row a line there is nothing to see).
+
+import "core:math"
+import "core:testing"
+
+CrtMask :: enum u8 {
+    NONE,
+    GRILLE,         // vertical stripes of red, green and blue (aperture grille)
+    SLOT,           // stripes broken into slots, every second column of slots staggered
+    DOTS,           // dot triads, every second row shifted
+}
+
+Crt :: struct {
+    enabled: bool,
+    input_gamma, output_gamma, boost: f32,
+    lines: int,                         // scanlines of the picture; 0: the rows of the low resolution picture, or all rows
+    scan_min, scan_max, scan_shape: f32,// the beam's size on a dark and on a bright picture, its shape (1: a Gaussian, more: flatter with sharper edges)
+    glow, glow_radius: f32,             // how much light bleeds, and how far (a share of the width)
+    mask: CrtMask,
+    mask_dark, mask_light: f32,         // the gain behind a phosphor that is not lit and behind the one that is
+    mask_size: int,                     // pixels of one phosphor
+    curvature: bool,
+    warp_x, warp_y: f32,                // how much the glass bends
+    corner_size, corner_smooth: f32,    // how round the corners are, how sharp their edge is
+    noise: f32,
+}
+
+CRT_GLOW_RADIUS_MAX :: 64               // samples a side of the glow blur: the weights are on the stack
+
+// The number of scanlines of a picture of `count` rows
+crtLines :: proc(crt: Crt, res: Resolution, width, count: int) -> int {
+    if crt.lines > 0 { return clamp(crt.lines, 1, count) }
+    if res.enabled { _, dh := resolutionSize(res, width, count); return dh }
+    return count
+}
+
+// RGB in linear light (the planes hold R, G, B from here until `passCrtFinish`)
+passCrtLinear :: proc(rows: ^Rows, crt: Crt) {
+    n: int = rows.count * rows.width
+    for k in 0 ..< n {
+        r, g, b := YiqToRgb(rows.y[k], rows.i[k], rows.q[k])
+        rows.y[k] = math.pow(max(r, 0), crt.input_gamma)
+        rows.i[k] = math.pow(max(g, 0), crt.input_gamma)
+        rows.q[k] = math.pow(max(b, 0), crt.input_gamma)
+    }
+}
+
+@(private="file")
+glowKernel :: proc(sigma: f32, weights: ^[2 * CRT_GLOW_RADIUS_MAX + 1]f32) -> (radius: int) {
+    radius = min(int(math.ceil(3 * sigma)), CRT_GLOW_RADIUS_MAX)
+    sum: f32
+    for k in -radius ..= radius {
+        w: f32 = math.exp(-0.5 * f32(k * k) / (sigma * sigma))
+        weights[k + radius] = w
+        sum += w
+    }
+    for k in 0 ..= 2 * radius { weights[k] /= sum }
+    return
+}
+
+// The glow, columns first: the scratch gets the plane blurred along its rows
+passCrtGlowColumns :: proc(rows: ^Rows, crt: Crt, plane: int) {
+    width: int = rows.width
+    sigma: f32 = crt.glow_radius * f32(width)
+    if sigma < 0.3 { return }
+    weights: [2 * CRT_GLOW_RADIUS_MAX + 1]f32
+    radius: int = glowKernel(sigma, &weights)
+    data: []f32 = workPlane(rows^, plane)
+    for row in 0 ..< rows.count {
+        line: []f32 = data[row * width:(row + 1) * width]
+        out: []f32 = rows.scratch[row * width:(row + 1) * width]
+        for x in 0 ..< width {
+            sum: f32
+            for k in -radius ..= radius { sum += line[clamp(x + k, 0, width - 1)] * weights[k + radius] }
+            out[x] = sum
+        }
+    }
+}
+
+// ... then rows: the plane gets the light of the blur added, `whole` is the field with the scratch every band wrote
+passCrtGlowRows :: proc(whole: Rows, rows: ^Rows, crt: Crt, plane: int) {
+    width, count: int = rows.width, whole.count
+    sigma: f32 = crt.glow_radius * f32(width)
+    if sigma < 0.3 { return }
+    weights: [2 * CRT_GLOW_RADIUS_MAX + 1]f32
+    radius: int = glowKernel(sigma, &weights)
+    data: []f32 = workPlane(rows^, plane)
+    for row in 0 ..< rows.count {
+        at: int = rows.first + row
+        for x in 0 ..< width {
+            sum: f32
+            for k in -radius ..= radius { sum += whole.scratch[clamp(at + k, 0, count - 1) * width + x] * weights[k + radius] }
+            data[row * width + x] += crt.glow * sum
+        }
+    }
+}
+
+// The beam: every row is weighed by its distance to the middle of the scanline it belongs to; the beam is wider where the colour is bright
+passCrtScanlines :: proc(rows: ^Rows, crt: Crt, lines, total: int) {
+    width: int = rows.width
+    period: f32 = f32(total) / f32(max(lines, 1))
+    if period <= 1.0001 { return }
+    for row in 0 ..< rows.count {
+        at: f32 = f32(rows.first + row) + 0.5
+        line: f32 = math.floor(at / period)
+        d: f32 = abs(at - (line + 0.5) * period) / period            // 0 at the middle of the scanline, 0.5 halfway to the next
+        for plane in 0 ..< 3 {
+            data: []f32 = workPlane(rows^, plane)
+            for x in row * width ..< (row + 1) * width {
+                value: f32 = clamp(data[x], 0, 1)
+                size: f32 = crt.scan_min + (crt.scan_max - crt.scan_min) * value
+                data[x] *= math.exp(-math.pow(d / (0.35 * max(size, 0.05)), 2 * crt.scan_shape))
+            }
+        }
+    }
+}
+
+// Where the screen point (u, v) (0 .. 1) takes its colour from: the glass is barrel shaped, the picture fills it
+crtWarp :: proc(crt: Crt, u, v: f32) -> (su, sv: f32) {
+    cx, cy: f32 = u * 2 - 1, v * 2 - 1
+    sx: f32 = cx * (1 + cy * cy * crt.warp_x) / (1 + crt.warp_x)
+    sy: f32 = cy * (1 + cx * cx * crt.warp_y) / (1 + crt.warp_y)
+    return (sx + 1) * 0.5, (sy + 1) * 0.5
+}
+
+// The curvature of one plane: the scratch gets the plane taken from the warped places (bilinear), the result is stored by `passResolutionStore`
+passCrtWarpCompute :: proc(whole: Rows, rows: ^Rows, crt: Crt, plane: int, total: int) {
+    width, count: int = rows.width, whole.count
+    data: []f32 = workPlane(whole, plane)
+    for row in 0 ..< rows.count {
+        v: f32 = (f32(rows.first + row) + 0.5) / f32(total)
+        for x in 0 ..< width {
+            su, sv := crtWarp(crt, (f32(x) + 0.5) / f32(width), v)
+            fx, fy: f32 = clamp(su * f32(width) - 0.5, 0, f32(width - 1)), clamp(sv * f32(count) - 0.5, 0, f32(count - 1))
+            x0, y0: int = int(fx), int(fy)
+            x1, y1: int = min(x0 + 1, width - 1), min(y0 + 1, count - 1)
+            ax, ay: f32 = fx - f32(x0), fy - f32(y0)
+            top: f32 = data[y0 * width + x0] * (1 - ax) + data[y0 * width + x1] * ax
+            bottom: f32 = data[y1 * width + x0] * (1 - ax) + data[y1 * width + x1] * ax
+            rows.scratch[row * width + x] = top * (1 - ay) + bottom * ay
+        }
+    }
+}
+
+// The gain of the phosphor of colour `channel` (0 R, 1 G, 2 B) at the screen pixel (x, y)
+crtMaskGain :: proc(crt: Crt, x, y, channel: int) -> f32 {
+    size: int = max(crt.mask_size, 1)
+    column: int = x / size
+    switch crt.mask {
+    case .NONE: return 1
+    case .GRILLE:
+    case .SLOT:
+        cell: int = y / (4 * size)
+        if y % (4 * size) >= 3 * size { return crt.mask_dark }          // the gap between two slots
+        column += (cell & 1) * 2
+    case .DOTS:
+        column += ((y / size) & 1) * 2
+    }
+    return crt.mask_light if column % 3 == channel else crt.mask_dark
+}
+
+// The mask, the gain, the corners, the noise and the display gamma; back to YIQ
+passCrtFinish :: proc(ctx: ^Context, rows: ^Rows, crt: Crt, total: int) {
+    width: int = rows.width
+    inverse_gamma: f32 = 1 / crt.output_gamma
+    for row in 0 ..< rows.count {
+        at: int = rows.first + row
+        rng: Rng = RngMix(RngForPass(ctx, .CRT), u64(at))
+        v: f32 = (f32(at) + 0.5) / f32(total) * 2 - 1
+        for x in 0 ..< width {
+            k: int = row * width + x
+            c: [3]f32 = {rows.y[k], rows.i[k], rows.q[k]}
+            round_edge: f32 = 1
+            if crt.curvature {
+                u: f32 = (f32(x) + 0.5) / f32(width) * 2 - 1
+                qx, qy: f32 = max(abs(u) - (1 - crt.corner_size), 0), max(abs(v) - (1 - crt.corner_size), 0)
+                round_edge = clamp((crt.corner_size - math.sqrt(qx * qx + qy * qy)) * crt.corner_smooth, 0, 1)
+            }
+            for p in 0 ..< 3 {
+                c[p] *= crtMaskGain(crt, x, at, p) * crt.boost * round_edge
+                c[p] = math.pow(max(c[p], 0), inverse_gamma)
+                if crt.noise > 0 { c[p] += crt.noise * (RngFloat(&rng) - 0.5) }
+                c[p] = clamp(c[p], 0, 1)
+            }
+            rows.y[k], rows.i[k], rows.q[k] = RgbToYiq(c[0], c[1], c[2])
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+@(private="file")
+crtRows :: proc(storage: []f32, width, count: int) -> Rows {
+    plane: int = width * count
+    return {width = width, count = count, y = storage[0:plane], i = storage[plane:2 * plane], q = storage[2 * plane:3 * plane], scratch = storage[3 * plane:4 * plane]}
+}
+
+@(test)
+test_the_scanlines_leave_the_middle_of_a_line_and_darken_between_lines :: proc(t: ^testing.T) {
+    width, count :: 2, 8
+    storage: [4 * width * count]f32
+    rows: Rows = crtRows(storage[:], width, count)
+    for k in 0 ..< width * count { rows.y[k], rows.i[k], rows.q[k] = 0.5, 0.5, 0.5 }
+    crt: Crt = SettingsDefault().crt
+    passCrtScanlines(&rows, crt, 2, count)                                      // two scanlines of four rows
+    middle, edge: f32 = rows.y[1 * width], rows.y[3 * width]                    // rows 1 and 3 of the first scanline: near the middle and at its edge
+    testing.expect(t, middle > edge, "the rows at the middle of a line are brighter than those at its edge")
+    for k in 0 ..< width * count { rows.y[k] = 0.5 }
+    passCrtScanlines(&rows, crt, count, count)                                  // a line to every row: no scanlines
+    testing.expect_value(t, rows.y[0], f32(0.5))
+    testing.expect_value(t, rows.y[3 * width], f32(0.5))
+}
+
+@(test)
+test_the_phosphor_masks_light_one_colour_at_a_time_and_the_glow_spreads_light :: proc(t: ^testing.T) {
+    crt: Crt = SettingsDefault().crt
+    crt.mask, crt.mask_size, crt.mask_dark, crt.mask_light = .GRILLE, 1, 0.5, 1.5
+    testing.expect_value(t, crtMaskGain(crt, 0, 0, 0), f32(1.5))
+    testing.expect_value(t, crtMaskGain(crt, 0, 0, 1), f32(0.5))
+    testing.expect_value(t, crtMaskGain(crt, 1, 0, 1), f32(1.5))
+    testing.expect_value(t, crtMaskGain(crt, 3, 0, 0), f32(1.5))
+    crt.mask = .NONE
+    testing.expect_value(t, crtMaskGain(crt, 1, 1, 1), f32(1))
+
+    width, count :: 16, 16
+    storage: [4 * width * count]f32
+    rows: Rows = crtRows(storage[:], width, count)
+    rows.y[8 * width + 8] = 1
+    crt.glow, crt.glow_radius = 0.5, 0.1
+    passCrtGlowColumns(&rows, crt, 0)
+    whole: Rows = rows
+    passCrtGlowRows(whole, &rows, crt, 0)
+    testing.expect(t, rows.y[8 * width + 8] > 1 && rows.y[8 * width + 9] > 0 && rows.y[9 * width + 8] > 0, "the light bleeds into the neighbors, along both directions")
+}
+
+@(test)
+test_the_glass_bends_the_picture_keeps_the_middle_and_the_corners :: proc(t: ^testing.T) {
+    crt: Crt = SettingsDefault().crt
+    crt.curvature, crt.warp_x, crt.warp_y = true, 0.1, 0.1
+    su, sv := crtWarp(crt, 0.5, 0.5)
+    testing.expect_value(t, su, f32(0.5))
+    testing.expect_value(t, sv, f32(0.5))
+    cu, cv := crtWarp(crt, 1, 1)                                                // the corner of the screen shows the corner of the picture
+    testing.expect(t, abs(cu - 1) < 1e-5 && abs(cv - 1) < 1e-5, "the picture fills the glass")
+    eu, _ := crtWarp(crt, 1, 0.5)                                               // the middle of an edge shows a place inside of the picture
+    testing.expect(t, eu < 0.99, "the edges of the picture bulge out of the glass at their middle")
+}
+
+@(test)
+test_a_crt_round_trip_with_everything_neutral_keeps_the_colour :: proc(t: ^testing.T) {
+    width, count :: 4, 4
+    storage: [4 * width * count]f32
+    rows: Rows = crtRows(storage[:], width, count)
+    for k in 0 ..< width * count { rows.y[k], rows.i[k], rows.q[k] = RgbToYiq(0.25, 0.5, 0.75) }
+    crt: Crt = SettingsDefault().crt
+    crt.enabled, crt.boost, crt.output_gamma, crt.input_gamma, crt.noise, crt.glow, crt.mask = true, 1, 2.4, 2.4, 0, 0, .NONE
+    ctx: Context = {}
+    passCrtLinear(&rows, crt)
+    passCrtFinish(&ctx, &rows, crt, count)
+    r, g, b := YiqToRgb(rows.y[5], rows.i[5], rows.q[5])
+    testing.expectf(t, abs(r - 0.25) < 1e-3 && abs(g - 0.5) < 1e-3 && abs(b - 0.75) < 1e-3, "gamma in and out of the same value is the identity: %v %v %v", r, g, b)
+}

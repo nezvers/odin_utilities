@@ -310,7 +310,7 @@ mark :: proc(runner: Runner, stage: string) {
 }
 
 @(private="file")
-BandStage :: enum { INPUT, MODULATE, COMPOSITE, SNOW, RF_SIGNAL, COPY, DEMOD, MIDDLE, NOISE, PHASE, DELAY, BLEND, STORE, WAVE, TAPE, SHARPEN, OUTPUT, RF_DECODE, TV_SHIFT, RES_COLUMNS, RES_ROWS, RES_STORE }
+BandStage :: enum { INPUT, MODULATE, COMPOSITE, SNOW, RF_SIGNAL, COPY, DEMOD, MIDDLE, NOISE, PHASE, DELAY, BLEND, STORE, WAVE, TAPE, SHARPEN, OUTPUT, RF_DECODE, TV_SHIFT, RES_COLUMNS, RES_ROWS, RES_STORE, CRT_LINEAR, CRT_GLOW_COLUMNS, CRT_GLOW_ROWS, CRT_SCAN, CRT_WARP, CRT_FINISH }
 
 @(private="file")
 Band :: struct {
@@ -347,6 +347,12 @@ bandBody :: proc(part, parts: int, arg: rawptr) {
     case .RES_COLUMNS: passResolutionColumns(&rows, settings.resolution)
     case .RES_ROWS: passResolutionRowsCompute(band.rows^, &rows, settings.resolution, band.plane)
     case .RES_STORE: passResolutionStore(&rows, band.plane)
+    case .CRT_LINEAR: passCrtLinear(&rows, settings.crt)
+    case .CRT_GLOW_COLUMNS: passCrtGlowColumns(&rows, settings.crt, band.plane)
+    case .CRT_GLOW_ROWS: passCrtGlowRows(band.rows^, &rows, settings.crt, band.plane)
+    case .CRT_SCAN: passCrtScanlines(&rows, settings.crt, crtLines(settings.crt, settings.resolution, rows.width, count), band.rows.first + count)
+    case .CRT_WARP: passCrtWarpCompute(band.rows^, &rows, settings.crt, band.plane, band.rows.count)
+    case .CRT_FINISH: passCrtFinish(ctx, &rows, settings.crt, band.rows.count)
     case .TV_SHIFT: passTvShift(ctx, &rows, settings.tv, band.rows.first + count)
     case .RF_SIGNAL: passRfSignal(ctx, &rows, settings.rf)
     case .RF_DECODE: passRfDecode(ctx, &rows, settings.rf)
@@ -378,7 +384,7 @@ bandBody :: proc(part, parts: int, arg: rawptr) {
 runBand :: proc(runner: Runner, band: ^Band, stage: BandStage) {
     band.stage = stage
     if runner.mark != nil {
-        names: [BandStage]string = {.INPUT = "input filters", .MODULATE = "modulation, sharpening", .COMPOSITE = "composite noise", .SNOW = "snow", .RF_SIGNAL = "rf signal", .RF_DECODE = "rf decode", .COPY = "copy of the signal", .DEMOD = "demodulation", .MIDDLE = "smear, ringing", .NOISE = "luma and chroma noise", .PHASE = "chroma phase", .DELAY = "chroma delay", .BLEND = "vertical blend", .STORE = "store of the planes", .WAVE = "edge wave", .TAPE = "tape speed", .SHARPEN = "vhs sharpen", .OUTPUT = "output low-pass", .TV_SHIFT = "tv shift", .RES_COLUMNS = "resolution columns", .RES_ROWS = "resolution rows", .RES_STORE = "resolution store"}
+        names: [BandStage]string = {.INPUT = "input filters", .MODULATE = "modulation, sharpening", .COMPOSITE = "composite noise", .SNOW = "snow", .RF_SIGNAL = "rf signal", .RF_DECODE = "rf decode", .COPY = "copy of the signal", .DEMOD = "demodulation", .MIDDLE = "smear, ringing", .NOISE = "luma and chroma noise", .PHASE = "chroma phase", .DELAY = "chroma delay", .BLEND = "vertical blend", .STORE = "store of the planes", .WAVE = "edge wave", .TAPE = "tape speed", .SHARPEN = "vhs sharpen", .OUTPUT = "output low-pass", .TV_SHIFT = "tv shift", .RES_COLUMNS = "resolution columns", .RES_ROWS = "resolution rows", .RES_STORE = "resolution store", .CRT_LINEAR = "crt linear light", .CRT_GLOW_COLUMNS = "crt glow columns", .CRT_GLOW_ROWS = "crt glow rows", .CRT_SCAN = "crt scanlines", .CRT_WARP = "crt curvature", .CRT_FINISH = "crt mask and gamma"}
         mark(runner, names[stage])
     }
     parts: int = min(runner.parts, band.rows.count)
@@ -439,6 +445,25 @@ EffectField :: proc(ctx: ^Context, settings: ^Settings, rows: ^Rows, runner: Run
         runBand(runner, &band, .TV_SHIFT)
         mark(runner, "tv roll")
         passTvRoll(ctx, rows, settings.tv)
+    }
+    if settings.crt.enabled {
+        runBand(runner, &band, .CRT_LINEAR)
+        if settings.crt.glow > 0 && settings.crt.glow_radius > 0 {
+            for plane in 0 ..< 3 {
+                band.plane = plane
+                runBand(runner, &band, .CRT_GLOW_COLUMNS)
+                runBand(runner, &band, .CRT_GLOW_ROWS)
+            }
+        }
+        runBand(runner, &band, .CRT_SCAN)
+        if settings.crt.curvature {
+            for plane in 0 ..< 3 {
+                band.plane = plane
+                runBand(runner, &band, .CRT_WARP)
+                runBand(runner, &band, .RES_STORE)
+            }
+        }
+        runBand(runner, &band, .CRT_FINISH)
     }
     mark(runner, "end")
 }
