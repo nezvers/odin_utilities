@@ -1,0 +1,385 @@
+// The controls of the NTSC effect: every one of them as data (name, label, kind, range, default), so the plug-in defines its parameters from the table and reads them back
+// into `Settings` with one proc. The set of controls and their ranges and defaults follow ntsc-rs (references/ntsc-rs, MIT / ISC / Apache-2.0, crates/ntscrs/src/settings):
+// the effect is written again in Odin, nothing is copied. Memory: `Settings` is plain data, a `[Control]f64` is all the plug-in keeps per render.
+package ntsc
+
+import "core:testing"
+
+UseField :: enum u8 {
+    ALTERNATING,
+    UPPER,
+    LOWER,
+    BOTH,
+    INTERLEAVED_UPPER,
+    INTERLEAVED_LOWER,
+}
+
+FilterType :: enum u8 {
+    CONSTANT_K,
+    BUTTERWORTH,
+}
+
+LumaLowpass :: enum u8 {
+    NONE,
+    BOX,
+    NOTCH,
+}
+
+ChromaLowpass :: enum u8 {
+    NONE,
+    LIGHT,
+    FULL,
+}
+
+ChromaDemodulation :: enum u8 {
+    BOX,
+    NOTCH,
+    ONE_LINE_COMB,
+    TWO_LINE_COMB,
+    TWO_D,
+    TWO_D_ADAPTIVE,
+}
+
+TapeSpeed :: enum u8 {
+    NONE,
+    SP,
+    LP,
+    EP,
+}
+
+// Noise of one plane or of the composite signal: fractal noise of `detail` octaves
+FbmNoise :: struct {
+    enabled: bool,
+    frequency: f32,
+    intensity: f32,
+    detail: int,
+}
+
+Settings :: struct {
+    random_seed: i32,
+    use_field: UseField,
+    filter_type: FilterType,
+    input_luma_filter: LumaLowpass,
+    chroma_lowpass_in: ChromaLowpass,
+    chroma_demodulation: ChromaDemodulation,
+    luma_smear: f32,
+    composite_sharpening: f32,
+
+    head_switching: struct {
+        enabled: bool,
+        height: int,
+        offset: int,
+        horizontal_shift: f32,
+        mid_line: bool,
+        mid_line_position: f32,
+        mid_line_jitter: f32,
+    },
+    tracking_noise: struct {
+        enabled: bool,
+        height: int,
+        wave_intensity: f32,
+        snow_intensity: f32,
+        snow_anisotropy: f32,
+        noise_intensity: f32,
+    },
+    composite_noise: FbmNoise,
+    ringing: struct {
+        enabled: bool,
+        frequency: f32,
+        power: f32,
+        intensity: f32,
+    },
+    luma_noise: FbmNoise,
+    chroma_noise: FbmNoise,
+    snow_intensity: f32,
+    snow_anisotropy: f32,
+    chroma_phase_noise: f32,
+    chroma_phase_error: f32,
+    chroma_delay_horizontal: f32,
+    chroma_delay_vertical: int,
+    vhs: struct {
+        enabled: bool,
+        tape_speed: TapeSpeed,
+        chroma_loss: f32,
+        sharpen: bool,
+        sharpen_intensity: f32,
+        sharpen_frequency: f32,
+        edge_wave: bool,
+        edge_wave_intensity: f32,
+        edge_wave_speed: f32,
+        edge_wave_frequency: f32,
+        edge_wave_detail: int,
+    },
+    chroma_vert_blend: bool,
+    chroma_lowpass_out: ChromaLowpass,
+    scale: struct {
+        enabled: bool,
+        horizontal: f32,
+        vertical: f32,
+        with_video_size: bool,
+    },
+}
+
+Control :: enum {
+    RANDOM_SEED,
+    USE_FIELD,
+    FILTER_TYPE,
+    INPUT_LUMA_FILTER,
+    CHROMA_LOWPASS_IN,
+    CHROMA_DEMODULATION,
+    LUMA_SMEAR,
+    COMPOSITE_SHARPENING,
+    COMPOSITE_NOISE,
+    COMPOSITE_NOISE_INTENSITY,
+    COMPOSITE_NOISE_FREQUENCY,
+    COMPOSITE_NOISE_DETAIL,
+    SNOW,
+    SNOW_ANISOTROPY,
+    HEAD_SWITCHING,
+    HEAD_SWITCHING_HEIGHT,
+    HEAD_SWITCHING_OFFSET,
+    HEAD_SWITCHING_HORIZONTAL_SHIFT,
+    HEAD_SWITCHING_MID_LINE,
+    HEAD_SWITCHING_MID_LINE_POSITION,
+    HEAD_SWITCHING_MID_LINE_JITTER,
+    TRACKING_NOISE,
+    TRACKING_NOISE_HEIGHT,
+    TRACKING_NOISE_WAVE_INTENSITY,
+    TRACKING_NOISE_SNOW_INTENSITY,
+    TRACKING_NOISE_SNOW_ANISOTROPY,
+    TRACKING_NOISE_NOISE_INTENSITY,
+    RINGING,
+    RINGING_FREQUENCY,
+    RINGING_POWER,
+    RINGING_SCALE,
+    LUMA_NOISE,
+    LUMA_NOISE_INTENSITY,
+    LUMA_NOISE_FREQUENCY,
+    LUMA_NOISE_DETAIL,
+    CHROMA_NOISE,
+    CHROMA_NOISE_INTENSITY,
+    CHROMA_NOISE_FREQUENCY,
+    CHROMA_NOISE_DETAIL,
+    CHROMA_PHASE_ERROR,
+    CHROMA_PHASE_NOISE,
+    CHROMA_DELAY_HORIZONTAL,
+    CHROMA_DELAY_VERTICAL,
+    VHS,
+    VHS_TAPE_SPEED,
+    VHS_CHROMA_LOSS,
+    VHS_SHARPEN,
+    VHS_SHARPEN_INTENSITY,
+    VHS_SHARPEN_FREQUENCY,
+    VHS_EDGE_WAVE,
+    VHS_EDGE_WAVE_INTENSITY,
+    VHS_EDGE_WAVE_SPEED,
+    VHS_EDGE_WAVE_FREQUENCY,
+    VHS_EDGE_WAVE_DETAIL,
+    CHROMA_VERT_BLEND,
+    CHROMA_LOWPASS_OUT,
+    SCALE,
+    SCALE_HORIZONTAL,
+    SCALE_VERTICAL,
+    SCALE_WITH_VIDEO_SIZE,
+}
+
+ControlKind :: enum {
+    INT,
+    DOUBLE,
+    BOOL,
+    CHOICE,
+}
+
+ControlInfo :: struct {
+    name: cstring,          // the name of the parameter (the host shows `label`)
+    label: cstring,
+    hint: cstring,
+    kind: ControlKind,
+    min, max, default: f64, // a choice: the number of the option is the value, a bool: 0 or 1
+    logarithmic: bool,      // a slider that wants more room for small values
+    options: []cstring,     // for a choice
+    group: cstring,         // the section the control is shown in ("" none); a switch of the section is the first control with that group name
+}
+
+FIELD_OPTIONS: []cstring = {"Alternating", "Upper only", "Lower only", "Both", "Interleaved (upper first)", "Interleaved (lower first)"}
+FILTER_OPTIONS: []cstring = {"Constant K (blurry)", "Butterworth (sharper)"}
+LUMA_OPTIONS: []cstring = {"None", "Box", "Notch"}
+CHROMA_LOWPASS_OPTIONS: []cstring = {"None", "Light", "Full"}
+DEMODULATION_OPTIONS: []cstring = {"Box", "Notch", "1-line comb", "2-line comb", "2D", "2D adaptive"}
+TAPE_OPTIONS: []cstring = {"None", "SP", "LP", "EP"}
+
+// The defaults are those of ntsc-rs `NtscEffect::default()`: everything that has a switch is on
+CONTROLS: [Control]ControlInfo = {
+    .RANDOM_SEED = {"random_seed", "Random seed", "Seed of every random part of the effect", .INT, -2147483648, 2147483647, 0, false, nil, ""},
+    .USE_FIELD = {"use_field", "Use field", "Which rows (fields) of the source are used", .CHOICE, 0, 5, f64(UseField.INTERLEAVED_UPPER), false, FIELD_OPTIONS, ""},
+    .FILTER_TYPE = {"filter_type", "Lowpass filter type", "The low-pass filter used throughout the effect", .CHOICE, 0, 1, f64(FilterType.BUTTERWORTH), false, FILTER_OPTIONS, ""},
+    .INPUT_LUMA_FILTER = {"input_luma_filter", "Input luma filter", "Filter the input luminance to decrease rainbow artifacts", .CHOICE, 0, 2, f64(LumaLowpass.NOTCH), false, LUMA_OPTIONS, ""},
+    .CHROMA_LOWPASS_IN = {"chroma_lowpass_in", "Chroma low-pass in", "Low-pass filter of the input chrominance", .CHOICE, 0, 2, f64(ChromaLowpass.FULL), false, CHROMA_LOWPASS_OPTIONS, ""},
+    .CHROMA_DEMODULATION = {"chroma_demodulation", "Chroma demodulation filter", "Filter that separates the color from the composite signal", .CHOICE, 0, 5, f64(ChromaDemodulation.NOTCH), false, DEMODULATION_OPTIONS, ""},
+    .LUMA_SMEAR = {"luma_smear", "Luma smear", "", .DOUBLE, 0, 1, 0.5, false, nil, ""},
+    .COMPOSITE_SHARPENING = {"composite_sharpening", "Composite signal sharpening", "Boost high frequencies of the composite signal", .DOUBLE, -1, 2, 1.0, false, nil, ""},
+
+    .COMPOSITE_NOISE = {"composite_noise", "Composite signal noise", "Noise applied to the composite signal", .BOOL, 0, 1, 1, false, nil, "composite_noise"},
+    .COMPOSITE_NOISE_INTENSITY = {"composite_noise_intensity", "Intensity", "", .DOUBLE, 0, 1, 0.05, true, nil, "composite_noise"},
+    .COMPOSITE_NOISE_FREQUENCY = {"composite_noise_frequency", "Frequency", "Base wavelength of the noise in pixels", .DOUBLE, 0, 1, 0.5, false, nil, "composite_noise"},
+    .COMPOSITE_NOISE_DETAIL = {"composite_noise_detail", "Detail", "Octaves of noise", .INT, 1, 5, 1, false, nil, "composite_noise"},
+
+    .SNOW = {"snow", "Snow", "Frequency of random speckles", .DOUBLE, 0, 100, 0.00025, true, nil, ""},
+    .SNOW_ANISOTROPY = {"snow_anisotropy", "Snow anisotropy", "Speckles placed truly at random or concentrated in some rows", .DOUBLE, 0, 1, 0.5, false, nil, ""},
+
+    .HEAD_SWITCHING = {"head_switching", "Head switching", "VHS head-switching artifacts at the bottom of the image", .BOOL, 0, 1, 1, false, nil, "head_switching"},
+    .HEAD_SWITCHING_HEIGHT = {"head_switching_height", "Height", "Total height of the artifact", .INT, 0, 24, 8, false, nil, "head_switching"},
+    .HEAD_SWITCHING_OFFSET = {"head_switching_offset", "Offset", "How much of the artifact is off-screen", .INT, 0, 24, 3, false, nil, "head_switching"},
+    .HEAD_SWITCHING_HORIZONTAL_SHIFT = {"head_switching_horizontal_shift", "Horizontal shift", "How much the artifact shifts rows sideways", .DOUBLE, -100, 100, 72, false, nil, "head_switching"},
+    .HEAD_SWITCHING_MID_LINE = {"head_switching_mid_line", "Start mid-line", "Start the artifact in the middle of a scanline, with some static where it begins", .BOOL, 0, 1, 1, false, nil, "head_switching"},
+    .HEAD_SWITCHING_MID_LINE_POSITION = {"head_switching_mid_line_position", "Position", "Where the artifact starts on the line", .DOUBLE, 0, 1, 0.95, false, nil, "head_switching"},
+    .HEAD_SWITCHING_MID_LINE_JITTER = {"head_switching_mid_line_jitter", "Jitter", "How much the start jitters sideways", .DOUBLE, 0, 1, 0.03, true, nil, "head_switching"},
+
+    .TRACKING_NOISE = {"tracking_noise", "Tracking noise", "Noise of a VHS tracking error", .BOOL, 0, 1, 1, false, nil, "tracking_noise"},
+    .TRACKING_NOISE_HEIGHT = {"tracking_noise_height", "Height", "", .INT, 0, 120, 12, false, nil, "tracking_noise"},
+    .TRACKING_NOISE_WAVE_INTENSITY = {"tracking_noise_wave_intensity", "Wave intensity", "", .DOUBLE, -50, 50, 15, false, nil, "tracking_noise"},
+    .TRACKING_NOISE_SNOW_INTENSITY = {"tracking_noise_snow_intensity", "Snow intensity", "", .DOUBLE, 0, 1, 0.025, true, nil, "tracking_noise"},
+    .TRACKING_NOISE_SNOW_ANISOTROPY = {"tracking_noise_snow_anisotropy", "Snow anisotropy", "", .DOUBLE, 0, 1, 0.25, false, nil, "tracking_noise"},
+    .TRACKING_NOISE_NOISE_INTENSITY = {"tracking_noise_noise_intensity", "Noise intensity", "", .DOUBLE, 0, 1, 0.25, true, nil, "tracking_noise"},
+
+    .RINGING = {"ringing", "Ringing", "Ringing of an overly sharp low-pass filter", .BOOL, 0, 1, 1, false, nil, "ringing"},
+    .RINGING_FREQUENCY = {"ringing_frequency", "Frequency", "", .DOUBLE, 0, 1, 0.45, false, nil, "ringing"},
+    .RINGING_POWER = {"ringing_power", "Power", "", .DOUBLE, 1, 10, 4, false, nil, "ringing"},
+    .RINGING_SCALE = {"ringing_scale", "Scale", "", .DOUBLE, 0, 10, 4, false, nil, "ringing"},
+
+    .LUMA_NOISE = {"luma_noise", "Luma noise", "Noise of the luminance", .BOOL, 0, 1, 1, false, nil, "luma_noise"},
+    .LUMA_NOISE_INTENSITY = {"luma_noise_intensity", "Intensity", "", .DOUBLE, 0, 1, 0.01, true, nil, "luma_noise"},
+    .LUMA_NOISE_FREQUENCY = {"luma_noise_frequency", "Frequency", "", .DOUBLE, 0, 1, 0.5, false, nil, "luma_noise"},
+    .LUMA_NOISE_DETAIL = {"luma_noise_detail", "Detail", "", .INT, 1, 5, 1, false, nil, "luma_noise"},
+
+    .CHROMA_NOISE = {"chroma_noise", "Chroma noise", "Noise of the chrominance", .BOOL, 0, 1, 1, false, nil, "chroma_noise"},
+    .CHROMA_NOISE_INTENSITY = {"chroma_noise_intensity", "Intensity", "", .DOUBLE, 0, 1, 0.1, true, nil, "chroma_noise"},
+    .CHROMA_NOISE_FREQUENCY = {"chroma_noise_frequency", "Frequency", "", .DOUBLE, 0, 0.5, 0.05, false, nil, "chroma_noise"},
+    .CHROMA_NOISE_DETAIL = {"chroma_noise_detail", "Detail", "", .INT, 1, 5, 2, false, nil, "chroma_noise"},
+
+    .CHROMA_PHASE_ERROR = {"chroma_phase_error", "Chroma phase error", "", .DOUBLE, 0, 1, 0, false, nil, ""},
+    .CHROMA_PHASE_NOISE = {"chroma_phase_noise", "Chroma phase noise", "", .DOUBLE, 0, 1, 0.001, true, nil, ""},
+    .CHROMA_DELAY_HORIZONTAL = {"chroma_delay_horizontal", "Chroma delay (horizontal)", "Shift the color sideways, in pixels", .DOUBLE, -40, 40, 0, false, nil, ""},
+    .CHROMA_DELAY_VERTICAL = {"chroma_delay_vertical", "Chroma delay (vertical)", "Shift the color down, in rows", .INT, -20, 20, 0, false, nil, ""},
+
+    .VHS = {"vhs", "VHS emulation", "Tape speed, chroma loss, sharpening and edge waves of a VHS tape", .BOOL, 0, 1, 1, false, nil, "vhs"},
+    .VHS_TAPE_SPEED = {"vhs_tape_speed", "Tape speed", "", .CHOICE, 0, 3, f64(TapeSpeed.LP), false, TAPE_OPTIONS, "vhs"},
+    .VHS_CHROMA_LOSS = {"vhs_chroma_loss", "Chroma loss", "Chance that a line loses its color", .DOUBLE, 0, 1, 0.000025, true, nil, "vhs"},
+    .VHS_SHARPEN = {"vhs_sharpen", "Sharpen", "", .BOOL, 0, 1, 1, false, nil, "vhs"},
+    .VHS_SHARPEN_INTENSITY = {"vhs_sharpen_intensity", "Sharpen intensity", "", .DOUBLE, 0, 5, 0.25, false, nil, "vhs"},
+    .VHS_SHARPEN_FREQUENCY = {"vhs_sharpen_frequency", "Sharpen frequency", "", .DOUBLE, 0.5, 4, 1, false, nil, "vhs"},
+    .VHS_EDGE_WAVE = {"vhs_edge_wave", "Edge wave", "", .BOOL, 0, 1, 1, false, nil, "vhs"},
+    .VHS_EDGE_WAVE_INTENSITY = {"vhs_edge_wave_intensity", "Edge wave intensity", "", .DOUBLE, 0, 20, 0.5, false, nil, "vhs"},
+    .VHS_EDGE_WAVE_SPEED = {"vhs_edge_wave_speed", "Edge wave speed", "", .DOUBLE, 0, 10, 4, false, nil, "vhs"},
+    .VHS_EDGE_WAVE_FREQUENCY = {"vhs_edge_wave_frequency", "Edge wave frequency", "", .DOUBLE, 0, 0.5, 0.05, false, nil, "vhs"},
+    .VHS_EDGE_WAVE_DETAIL = {"vhs_edge_wave_detail", "Edge wave detail", "", .INT, 1, 5, 2, false, nil, "vhs"},
+
+    .CHROMA_VERT_BLEND = {"chroma_vert_blend", "Vertically blend chroma", "Blend the color of a row with the row before it", .BOOL, 0, 1, 0, false, nil, ""},
+    .CHROMA_LOWPASS_OUT = {"chroma_lowpass_out", "Chroma low-pass out", "Low-pass filter of the output chrominance", .CHOICE, 0, 2, f64(ChromaLowpass.FULL), false, CHROMA_LOWPASS_OPTIONS, ""},
+
+    .SCALE = {"scale", "Scale", "Scale the effect by these factors", .BOOL, 0, 1, 1, false, nil, "scale"},
+    .SCALE_HORIZONTAL = {"scale_horizontal", "Horizontal scale", "", .DOUBLE, 0.125, 8, 1, false, nil, "scale"},
+    .SCALE_VERTICAL = {"scale_vertical", "Vertical scale", "", .DOUBLE, 0.125, 8, 1, false, nil, "scale"},
+    .SCALE_WITH_VIDEO_SIZE = {"scale_with_video_size", "Scale with video size", "Scale the effect with the height of the picture (480 rows are scale 1)", .BOOL, 0, 1, 0, false, nil, "scale"},
+}
+
+ControlValues :: [Control]f64
+
+// The default of every control
+ControlDefaults :: proc() -> (values: ControlValues) {
+    for info, control in CONTROLS { values[control] = info.default }
+    return
+}
+
+// A value a host gave, held to the range of its control (an int is rounded)
+ControlClamp :: proc(control: Control, value: f64) -> f64 {
+    info: ControlInfo = CONTROLS[control]
+    result: f64 = clamp(value, info.min, info.max)
+    if info.kind != .DOUBLE { result = f64(int(result + 0.5)) if result >= 0 else f64(int(result - 0.5)) }
+    return result
+}
+
+// The settings the values make
+SettingsFromValues :: proc(values: ControlValues) -> (settings: Settings) {
+    flag :: proc(values: ControlValues, control: Control) -> bool { return values[control] >= 0.5 }
+    real :: proc(values: ControlValues, control: Control) -> f32 { return f32(values[control]) }
+    whole :: proc(values: ControlValues, control: Control) -> int { return int(values[control]) }
+
+    settings.random_seed = i32(values[.RANDOM_SEED])
+    settings.use_field = UseField(whole(values, .USE_FIELD))
+    settings.filter_type = FilterType(whole(values, .FILTER_TYPE))
+    settings.input_luma_filter = LumaLowpass(whole(values, .INPUT_LUMA_FILTER))
+    settings.chroma_lowpass_in = ChromaLowpass(whole(values, .CHROMA_LOWPASS_IN))
+    settings.chroma_demodulation = ChromaDemodulation(whole(values, .CHROMA_DEMODULATION))
+    settings.luma_smear = real(values, .LUMA_SMEAR)
+    settings.composite_sharpening = real(values, .COMPOSITE_SHARPENING)
+    settings.composite_noise = {flag(values, .COMPOSITE_NOISE), real(values, .COMPOSITE_NOISE_FREQUENCY), real(values, .COMPOSITE_NOISE_INTENSITY), whole(values, .COMPOSITE_NOISE_DETAIL)}
+    settings.snow_intensity = real(values, .SNOW)
+    settings.snow_anisotropy = real(values, .SNOW_ANISOTROPY)
+
+    head: ^type_of(settings.head_switching) = &settings.head_switching
+    head^ = {
+        enabled = flag(values, .HEAD_SWITCHING), height = whole(values, .HEAD_SWITCHING_HEIGHT), offset = whole(values, .HEAD_SWITCHING_OFFSET),
+        horizontal_shift = real(values, .HEAD_SWITCHING_HORIZONTAL_SHIFT), mid_line = flag(values, .HEAD_SWITCHING_MID_LINE),
+        mid_line_position = real(values, .HEAD_SWITCHING_MID_LINE_POSITION), mid_line_jitter = real(values, .HEAD_SWITCHING_MID_LINE_JITTER),
+    }
+    settings.tracking_noise = {
+        enabled = flag(values, .TRACKING_NOISE), height = whole(values, .TRACKING_NOISE_HEIGHT), wave_intensity = real(values, .TRACKING_NOISE_WAVE_INTENSITY),
+        snow_intensity = real(values, .TRACKING_NOISE_SNOW_INTENSITY), snow_anisotropy = real(values, .TRACKING_NOISE_SNOW_ANISOTROPY), noise_intensity = real(values, .TRACKING_NOISE_NOISE_INTENSITY),
+    }
+    settings.ringing = {enabled = flag(values, .RINGING), frequency = real(values, .RINGING_FREQUENCY), power = real(values, .RINGING_POWER), intensity = real(values, .RINGING_SCALE)}
+    settings.luma_noise = {flag(values, .LUMA_NOISE), real(values, .LUMA_NOISE_FREQUENCY), real(values, .LUMA_NOISE_INTENSITY), whole(values, .LUMA_NOISE_DETAIL)}
+    settings.chroma_noise = {flag(values, .CHROMA_NOISE), real(values, .CHROMA_NOISE_FREQUENCY), real(values, .CHROMA_NOISE_INTENSITY), whole(values, .CHROMA_NOISE_DETAIL)}
+    settings.chroma_phase_error = real(values, .CHROMA_PHASE_ERROR)
+    settings.chroma_phase_noise = real(values, .CHROMA_PHASE_NOISE)
+    settings.chroma_delay_horizontal = real(values, .CHROMA_DELAY_HORIZONTAL)
+    settings.chroma_delay_vertical = whole(values, .CHROMA_DELAY_VERTICAL)
+    settings.vhs = {
+        enabled = flag(values, .VHS), tape_speed = TapeSpeed(whole(values, .VHS_TAPE_SPEED)), chroma_loss = real(values, .VHS_CHROMA_LOSS),
+        sharpen = flag(values, .VHS_SHARPEN), sharpen_intensity = real(values, .VHS_SHARPEN_INTENSITY), sharpen_frequency = real(values, .VHS_SHARPEN_FREQUENCY),
+        edge_wave = flag(values, .VHS_EDGE_WAVE), edge_wave_intensity = real(values, .VHS_EDGE_WAVE_INTENSITY), edge_wave_speed = real(values, .VHS_EDGE_WAVE_SPEED),
+        edge_wave_frequency = real(values, .VHS_EDGE_WAVE_FREQUENCY), edge_wave_detail = whole(values, .VHS_EDGE_WAVE_DETAIL),
+    }
+    settings.chroma_vert_blend = flag(values, .CHROMA_VERT_BLEND)
+    settings.chroma_lowpass_out = ChromaLowpass(whole(values, .CHROMA_LOWPASS_OUT))
+    settings.scale = {enabled = flag(values, .SCALE), horizontal = real(values, .SCALE_HORIZONTAL), vertical = real(values, .SCALE_VERTICAL), with_video_size = flag(values, .SCALE_WITH_VIDEO_SIZE)}
+    return
+}
+
+// The settings a person starts with
+SettingsDefault :: proc() -> Settings {
+    return SettingsFromValues(ControlDefaults())
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+
+@(test)
+test_the_defaults_are_those_of_ntsc_rs :: proc(t: ^testing.T) {
+    settings: Settings = SettingsDefault()
+    testing.expect_value(t, settings.use_field, UseField.INTERLEAVED_UPPER)
+    testing.expect_value(t, settings.filter_type, FilterType.BUTTERWORTH)
+    testing.expect_value(t, settings.input_luma_filter, LumaLowpass.NOTCH)
+    testing.expect_value(t, settings.chroma_demodulation, ChromaDemodulation.NOTCH)
+    testing.expect_value(t, settings.composite_noise, FbmNoise{true, 0.5, 0.05, 1})
+    testing.expect_value(t, settings.luma_noise, FbmNoise{true, 0.5, 0.01, 1})
+    testing.expect_value(t, settings.chroma_noise, FbmNoise{true, 0.05, 0.1, 2})
+    testing.expect_value(t, settings.head_switching.height, 8)
+    testing.expect_value(t, settings.head_switching.horizontal_shift, f32(72))
+    testing.expect_value(t, settings.tracking_noise.height, 12)
+    testing.expect_value(t, settings.ringing.power, f32(4))
+    testing.expect_value(t, settings.vhs.tape_speed, TapeSpeed.LP)
+    testing.expect(t, settings.vhs.enabled && settings.vhs.sharpen && settings.vhs.edge_wave, "the VHS switches are on")
+    testing.expect(t, !settings.chroma_vert_blend && settings.scale.enabled && !settings.scale.with_video_size)
+}
+
+@(test)
+test_every_default_is_inside_its_range :: proc(t: ^testing.T) {
+    for info, control in CONTROLS {
+        testing.expectf(t, info.name != "" && info.label != "", "%v has a name and a label", control)
+        testing.expectf(t, info.min <= info.default && info.default <= info.max, "%v: the default %v is in %v .. %v", control, info.default, info.min, info.max)
+        if info.kind == .CHOICE { testing.expectf(t, len(info.options) == int(info.max) + 1, "%v: an option for every number", control) }
+    }
+    testing.expect_value(t, ControlClamp(.HEAD_SWITCHING_HEIGHT, 99), 24)
+    testing.expect_value(t, ControlClamp(.CHROMA_DELAY_VERTICAL, -2.6), -3)
+}
