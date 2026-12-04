@@ -820,7 +820,7 @@ draw :: proc(ctx: ^kit.Context) {
     if _, has_curve := ofx.OfxMockCurveValue(&slot.mock, "curve", 0, 0); has_curve { curveEditor(ctx, slot) }
     if renderKey(slot) != rendered_key { render(slot) }
 
-    top: f32 = 112 + f32(max(shown, 1)) * 38 + 10
+    top: f32 = 112 + f32(max(shown, 3)) * 38 + 10       // never above the buttons of the right column
     kit.DrawText(ctx, "source", {40, top}, 20, kit.DARK_GRAY)
     drawImage(ctx, &source, {40, top + 30})
     kit.DrawText(ctx, fmt.tprintf("output of %s", slot.label), {40 + COLUMNS * CELL + 60, top}, 20, kit.DARK_GRAY)
@@ -1188,6 +1188,7 @@ script: []kit.Step = {
         }
         return dark == ROWS / 2 && same == ROWS / 2
     }, "the Scanlines plug-in darkens every second row and leaves the others"),
+    kit.Capture("effects_scanlines"),
 }
 
 // Where the header of a fold is (for the script) and its id
