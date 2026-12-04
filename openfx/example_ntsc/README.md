@@ -49,10 +49,10 @@ boolean parameter and the parameters of the section; a host without parameter gr
 2. (done, 2D filters still use the notch) YIQ conversion, fields, filters, modulate/demodulate (box, notch, comb), chroma low-pass, luma smear, sharpening, ringing: the plain NTSC look.
 3. (done) Noise: simplex fractal noise, composite, luma, chroma, snow, chroma phase. The noise is ours, not bit for bit that of ntsc-rs (another simplex hash).
 4. (done; the edge wave is a 1D simplex blended frame to frame, not the 2D noise of ntsc-rs) VHS: tape speed, chroma loss, sharpen, edge wave, head switching, tracking noise, chroma delay, vertical blend.
-5. 2D and adaptive 2D demodulation, interlaced fields, scale.
+5. (done) 2D and adaptive 2D demodulation, interlaced fields, scale.
 6. The plug-in (`ntsc.odin`): describe, parameters from the table, render for float and byte RGBA, instance workspace; the demo "effects" lists it with its controls; tests against hand worked
    expectations (a flat picture stays flat, the filters' step responses, the same seed gives the same picture, any thread count gives the same picture).
 
 ## Limits
 
-Not done yet is everything after the controls. ntsc-rs is not run here for comparison: tests check the behavior of each stage, not the pixels of ntsc-rs.
+Everything of ntsc-rs that is a control is implemented; the demo "effects" does not list it yet (its panel is made for a few sliders, 56 need a scrolling panel). ntsc-rs is not run here for comparison: tests check the behavior of each stage, not the pixels of ntsc-rs.

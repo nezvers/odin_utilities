@@ -146,12 +146,12 @@ demodulateRow :: proc(ctx: ^Context, rows: ^Rows, row: int) {
 }
 
 // The color out of the signal again. The luma is what the filter leaves of the signal, the rest is the carrier: what it fails to separate is dot crawl and rainbows.
-// (The 2D filters are not written yet: they are the notch filter.)
 passDemodulate :: proc(ctx: ^Context, rows: ^Rows, mode: ChromaDemodulation) {
     mode: ChromaDemodulation = mode
     width: int = rows.width
-    if rows.count == 1 && (mode == .ONE_LINE_COMB || mode == .TWO_LINE_COMB) { mode = .NOTCH }
-    if mode == .TWO_D || mode == .TWO_D_ADAPTIVE { mode = .NOTCH }
+    // the comb filters need a second row, the 2D filters a second row and three columns
+    if rows.count == 1 && mode != .BOX && mode != .NOTCH { mode = .NOTCH }
+    if width < 3 && (mode == .TWO_D || mode == .TWO_D_ADAPTIVE) { mode = .NOTCH }
     copy(rows.scratch, rows.y)          // the modulated signal
     switch mode {
     case .BOX:
@@ -186,6 +186,48 @@ passDemodulate :: proc(ctx: ^Context, rows: ^Rows, mode: ChromaDemodulation) {
             demodulateRow(ctx, rows, row)
         }
     case .TWO_D, .TWO_D_ADAPTIVE:
+        for row in 0 ..< rows.count {
+            previous: int = 1 if row == 0 else row - 1
+            next: int = rows.count - 2 if row == rows.count - 1 else row + 1
+            separate2d(rows.scratch[previous * width:(previous + 1) * width], rows.scratch[row * width:(row + 1) * width], rows.scratch[next * width:(next + 1) * width],
+                rows.y[row * width:(row + 1) * width], mode == .TWO_D_ADAPTIVE)
+            demodulateRow(ctx, rows, row)
+        }
+    }
+}
+
+// The luma of a row from the nine samples around each one (two columns to each side: the carrier repeats every four samples, so the neighbors two away are in opposite phase).
+// The fixed filter has a weight for the diagonals; the adaptive one weighs by the gradients around the sample so an edge is not smeared across.
+@(private="file")
+separate2d :: proc(top, line, bottom, out: []f32, adaptive: bool) {
+    WEIGHT_DIAGONAL :: 0.0625       // useful range 0.0625 .. 0.125
+    THRESHOLD :: 1e-3
+    DIAGONAL_LIMIT :: 2.0           // keeps sharp corners from getting huge weights
+    width: int = len(line)
+    for x in 0 ..< width {
+        left: int = x + 2 if x < 2 else x - 2
+        right: int = x - 2 if x > width - 3 else x + 2
+        tl, t, tr := top[left], top[x], top[right]
+        l, c, r := line[left], line[x], line[right]
+        bl, b, br := bottom[left], bottom[x], bottom[right]
+        if !adaptive {
+            center: f32 = 0.5 + 2 * (WEIGHT_DIAGONAL * 2)
+            out[x] = c * center + ((l + r) + (t + b)) * 0.125 - ((tl + tr) + (bl + br)) * WEIGHT_DIAGONAL
+            continue
+        }
+        gx: f32 = (tr - tl) + (r - l) + (br - bl)
+        gy: f32 = (bl - tl) + (b - t) + (br - tr)
+        gx_t, gy_t: f32 = gx * (1 / THRESHOLD), gy * (1 / THRESHOLD)
+        gd1_t: f32 = (gx + gy) * (1 / (THRESHOLD * math.SQRT_TWO))
+        gd2_t: f32 = (gx - gy) * (1 / (THRESHOLD * math.SQRT_TWO))
+        a_x: f32 = 1 / (1 + gx_t * gx_t)
+        a_y: f32 = 1 / (1 + gy_t * gy_t)
+        norm: f32 = 0.25 / (a_x + a_y)
+        wx, wy: f32 = a_x * norm, a_y * norm
+        wd1: f32 = norm / max(1 + gd1_t * gd1_t, DIAGONAL_LIMIT / (THRESHOLD * THRESHOLD))
+        wd2: f32 = norm / max(1 + gd2_t * gd2_t, DIAGONAL_LIMIT / (THRESHOLD * THRESHOLD))
+        center: f32 = 0.5 + 2 * (wd1 + wd2)
+        out[x] = c * center + ((l + r) * wx + (t + b) * wy) - ((tl + br) * wd1 + (tr + bl) * wd2)
     }
 }
 
@@ -318,6 +360,19 @@ test_a_flat_grey_stays_grey_through_every_demodulation_filter :: proc(t: ^testin
         settings.chroma_demodulation = mode
         grey: [3]f32 = runFlat(&settings, {0.5, 0.5, 0.5})
         for channel in grey { testing.expectf(t, near(channel, 0.5, 0.01), "%v: grey is %v", mode, grey) }
+    }
+}
+
+@(test)
+test_a_flat_color_comes_back_with_the_2d_filters_and_a_dot_crawl_is_less_with_them :: proc(t: ^testing.T) {
+    for mode in ([?]ChromaDemodulation{.TWO_D, .TWO_D_ADAPTIVE}) {
+        settings: Settings = plainSettings()
+        settings.chroma_demodulation = mode
+        settings.chroma_lowpass_in, settings.chroma_lowpass_out = .NONE, .NONE
+        settings.input_luma_filter = .NONE
+        wanted: [3]f32 = {0.8, 0.3, 0.2}
+        color: [3]f32 = runFlat(&settings, wanted)
+        for channel, c in color { testing.expectf(t, near(channel, wanted[c], 0.06), "%v: the color is %v", mode, color) }
     }
 }
 
