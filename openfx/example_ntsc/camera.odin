@@ -8,7 +8,7 @@ package ntsc
 //   - white balance, tint, saturation: gains of the colour channels and of the chroma
 //   - CCD response: the tone of a camcorder: more gain and a soft knee that rolls the highlights off before they clip
 //   - sharpening: the detail circuit, bright and dark halos at edges, `halo` pixels wide (along the rows)
-// The sensor mosaic and the aliasing of NTSCRT, and the fields and frame rate of the capture, are not here.
+// The sensor is in sensor.odin; the aliasing of NTSCRT needs the capture resolution the plug-in does not resample to, so it is not here.
 
 import "core:math"
 import "core:testing"
@@ -27,6 +27,7 @@ Camera :: struct {
     halo: f32,                          // pixels
     frame_rate: f32,                    // frames a second the camera takes (0: every frame of the source); acts through the time the host fetches the source at, see FrameHoldTime
     fields: CameraFields,               // acts while the picture is read, see convertRows
+    sensor: CameraSensor,               // three chips, a mosaic of filters (webcam) or the complementary filters of a camcorder, see sensor.odin
 }
 
 CAMERA_NOISE_LUMA :: 0.03               // the standard deviation of the noise at 100%, in the units of the picture (0 .. 1)

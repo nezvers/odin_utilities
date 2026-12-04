@@ -4,7 +4,7 @@ An image effect that makes a picture look like it went through NTSC composite vi
 [ntsc-rs](https://github.com/ntsc-rs/ntsc-rs) (MIT / ISC / Apache-2.0, a local checkout in the git ignored `references/ntsc-rs`); the code here is written again in Odin
 with the rules of this repository (no hidden allocations, buffers allocated once, plain data), it is not a translation line by line.
 
-Status: done. The 177 controls (`settings.odin`), the filters (`filter.odin`), YIQ and fields (`yiq.odin`), the NTSC chain (`effect.odin`), the noise (`noise.odin`), the VHS stages (`vhs.odin`)
+Status: done. The 178 controls (`settings.odin`), the filters (`filter.odin`), YIQ and fields (`yiq.odin`), the NTSC chain (`effect.odin`), the noise (`noise.odin`), the VHS stages (`vhs.odin`)
 and the plug-in (`ntsc.odin`) are written and tested; it was checked in a real host (Natron) and is listed in the effects demo. Bands of rows run on the host threads, filters and noise use SIMD
 lanes (`## Speed`).
 
@@ -31,7 +31,7 @@ initial condition (zero or the first sample) and an optional delay.
 
 ## Controls
 
-177 controls, all in `CONTROLS` (`settings.odin`) with name, label, kind, range and the default of ntsc-rs; the plug-in defines its parameters from that table and `SettingsFromValues`
+178 controls, all in `CONTROLS` (`settings.odin`) with name, label, kind, range and the default of ntsc-rs; the plug-in defines its parameters from that table and `SettingsFromValues`
 turns the values the host gives into `Settings`. Sections with a switch (composite noise, head switching, tracking noise, ringing, luma noise, chroma noise, VHS, scale) are a
 boolean parameter and the parameters of the section; a host without parameter groups shows them in a flat list (the `group` field names the section).
 
@@ -128,7 +128,7 @@ A "CRT" section (off by default; `crt.odin`) is the last stage, after the TV war
 
 ## Camera (the capture half of the Digital video stage of NTSCRT)
 
-A "Camera" section (off by default; `camera.odin`) comes first in the chain: sensor noise (new every frame, much stronger in the colour) with low-light noise (up to 8 times in dark parts) and noise reduction, vertical smear (a bright spot leaks into its column), white balance, tint, saturation, CCD response (more gain and a highlight knee) and sharpening with a halo width. The ids and meaning follow NTSCRT, the arithmetic is ours; sharpening and noise reduction work along the rows only. `PresetRead` reads the same knobs from the `digital` section of an NTSCRT look. Not here: the sensor mosaic and aliasing (frame rate and fields are, see below).
+A "Camera" section (off by default; `camera.odin`) comes first in the chain: sensor noise (new every frame, much stronger in the colour) with low-light noise (up to 8 times in dark parts) and noise reduction, vertical smear (a bright spot leaks into its column), white balance, tint, saturation, CCD response (more gain and a highlight knee) and sharpening with a halo width. The ids and meaning follow NTSCRT, the arithmetic is ours; sharpening and noise reduction work along the rows only. `PresetRead` reads the same knobs from the `digital` section of an NTSCRT look. Not here: the aliasing of NTSCRT (it needs the capture resolution the camera reads the source at; the plug-in keeps the size of its picture). Frame rate, fields and the sensor are, see below.
 
 ## Stages alone
 
@@ -152,3 +152,6 @@ A "VCR deck" section (off by default; `vcr.odin`, between the signal and the TV)
 
 ### Block colors (Video 1)
 **Codec** (Compression section) chooses how the picture is compressed: DCT (the default) or *Block colors*, Microsoft Video 1 (1992, Video for Windows): every 4 x 4 block becomes one, two or eight flat colours of 5 bits a channel, whichever is the cheapest that stays within the error the quality allows (quality 0 is nearly everything one colour, 100% nearly every block exact to 15 bits). It keeps full colour and has no deblocking, so block size, chroma and deblocking are ignored; generations, data loss, bit errors and fixed bitrate (it coarsens the error limit) still apply. Left out against the real codec: skipped blocks (a block that did not change is not sent, so it freezes between keyframes) need the frames before, which the replay of keyframes does not carry, and the bitrate limit is not modelled (there is no transform to count bits of). Each frame is coded alone.
+
+### Camera sensor
+**Sensor** (Camera section; `sensor.odin`) is *Three chips* (the picture as it is), *One chip (webcam)*, a mosaic of red, green and blue filters where every pixel sees one colour and the other two are guessed from the neighbours (false colour and a zipper at edges and fine detail), or *One chip (camcorder)*, the cyan, yellow, magenta and green filters of a 90s camcorder read two rows at a time (the colour has half the detail and lags a line, it smears down at horizontal edges, a sharp vertical edge picks up false colour). The arithmetic is the one of NTSCRT, nothing is added. It runs after the camera pixels, so the sensor noise goes through the same reconstruction and comes out in blotches. It works on the whole field on one thread (the neighbour rows are the field's), in the scratch plane, so a picture of fewer than 16 rows is left alone. The mosaic follows the rows of the field, not of the picture (an upper or lower field shifts the pattern). The camcorder reads the two fields as one exposure (NTSCRT keeps separate noise for them).
