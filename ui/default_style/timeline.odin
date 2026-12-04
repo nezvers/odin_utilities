@@ -84,6 +84,11 @@ DrawRuler :: proc(ctx: ^ui.Context, ruler: ^ui.RulerDraw) {
             if ruler.loop_end_x <= ruler.rect.x + ruler.rect.z { painter.fill_rect(painter, {ruler.loop_end_x - 2, ruler.rect.y, 2, ruler.rect.w - 1}, accent) }
         }
     }
+    for span in ruler.spans {
+        left: f32 = max(ruler.rect.x + f32((span.start - ruler.origin) * f64(ruler.zoom)), ruler.rect.x)
+        right: f32 = min(ruler.rect.x + f32((span.end - ruler.origin) * f64(ruler.zoom)), ruler.rect.x + ruler.rect.z)
+        if right > left { painter.fill_rect(painter, {left, ruler.rect.y + ruler.rect.w * 0.55, right - left, ruler.rect.w * 0.45 - 1}, span.color) }
+    }
     size: f32 = ctx.style.metrics.font_size * 0.8
     if ruler.beat_seconds > 0 {
         barsRuler(ctx, painter, ruler, size)
@@ -196,6 +201,10 @@ DrawCurve :: proc(ctx: ^ui.Context, curve: ^ui.CurveDraw) {
 barsRuler :: proc(ctx: ^ui.Context, painter: ^Painter, ruler: ^ui.RulerDraw, size: f32) {
     theme: ^Theme = &painter.theme
     area: ui.Rect = ruler.rect
+    if len(ruler.bar_segments) > 0 {
+        segmentsRuler(ctx, painter, ruler, size)
+        return
+    }
     per_bar: int = max(ruler.beats_per_bar, 1)
     beat_pixels: f32 = f32(ruler.beat_seconds) * ruler.zoom
     bar_pixels: f32 = beat_pixels * f32(per_bar)
@@ -218,6 +227,42 @@ barsRuler :: proc(ctx: ^ui.Context, painter: ^Painter, ruler: ^ui.RulerDraw, siz
             for part in 1 ..< 4 {
                 minor: f32 = x + beat_pixels * f32(part) / 4
                 if minor < area.x + area.z { painter.fill_rect(painter, {minor, area.y + area.w * 0.78, 1, area.w * 0.22}, theme.border) }
+            }
+        }
+    }
+}
+
+// The same ruler for a song with several time signatures: every segment counts its own bars and beats; a new signature is named at its bar line ("6/8" style: beats per bar)
+@(private)
+segmentsRuler :: proc(ctx: ^ui.Context, painter: ^Painter, ruler: ^ui.RulerDraw, size: f32) {
+    theme: ^Theme = &painter.theme
+    area: ui.Rect = ruler.rect
+    left, right: f64 = ruler.origin, ruler.origin + f64(area.z / ruler.zoom)
+    for segment, index in ruler.bar_segments {
+        end: f64 = ruler.bar_segments[index + 1].start if index + 1 < len(ruler.bar_segments) else max(right, segment.start) + 1
+        if end < left || segment.start > right || segment.beat_length <= 0 { continue }
+        per_bar: int = max(segment.beats_per_bar, 1)
+        bar_length: f64 = segment.beat_length * f64(per_bar)
+        beat_pixels: f32 = f32(segment.beat_length) * ruler.zoom
+        label_every: int = 1
+        for beat_pixels * f32(per_bar) * f32(label_every) < 44 { label_every *= 2 }
+        first_bar: int = max(0, int(math.floor((left - segment.start) / bar_length)))
+        last_bar: int = int(math.ceil((min(right, end) - segment.start) / bar_length))
+        for bar in first_bar ..= last_bar {
+            bar_start: f64 = segment.start + f64(bar) * bar_length
+            if bar_start >= end - 1e-9 { break }
+            number: int = segment.first_bar + bar
+            x: f32 = area.x + f32((bar_start - ruler.origin) * f64(ruler.zoom))
+            if x >= area.x - 1 && x <= area.x + area.z {
+                painter.fill_rect(painter, {x, area.y + area.w * 0.3, 1, area.w * 0.7}, theme.text_dim)
+                if number % label_every == 0 || bar == 0 { painter.draw_text(painter, ui.UiFormat(ctx, "%d", number + 1), {x + 3, area.y + 2}, size, theme.text) }
+            }
+            if beat_pixels < 6 { continue }
+            for beat in 1 ..< per_bar {
+                beat_x: f32 = x + f32(f64(beat) * segment.beat_length * f64(ruler.zoom))
+                if beat_x < area.x - 1 || beat_x > area.x + area.z || bar_start + f64(beat) * segment.beat_length >= end - 1e-9 { continue }
+                painter.fill_rect(painter, {beat_x, area.y + area.w * 0.55, 1, area.w * 0.45}, theme.text_dim)
+                if beat_pixels >= 40 { painter.draw_text(painter, ui.UiFormat(ctx, "%d.%d", number + 1, beat + 1), {beat_x + 3, area.y + 2}, size, theme.text_dim) }
             }
         }
     }
