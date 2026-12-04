@@ -13,6 +13,9 @@ package ntsc
 import "core:math"
 import "core:testing"
 
+// What becomes of an interlaced camera's two fields (the lines of a frame taken a moment apart); the earlier field comes from the frame before
+CameraFields :: enum { PROGRESSIVE, ONE_FIELD, WOVEN, BLENDED }
+
 Camera :: struct {
     enabled: bool,
     noise, low_light, reduction: f32,   // 0 .. 1
@@ -23,6 +26,7 @@ Camera :: struct {
     sharpen: f32,                       // 0 .. 1
     halo: f32,                          // pixels
     frame_rate: f32,                    // frames a second the camera takes (0: every frame of the source); acts through the time the host fetches the source at, see FrameHoldTime
+    fields: CameraFields,               // acts while the picture is read, see convertRows
 }
 
 CAMERA_NOISE_LUMA :: 0.03               // the standard deviation of the noise at 100%, in the units of the picture (0 .. 1)

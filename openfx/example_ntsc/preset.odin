@@ -147,9 +147,9 @@ PresetRead :: proc(text: string, values: ^ControlValues, allocator := context.te
     if section, has_section := root.(json.Object)["digital"].(json.Object); has_section {
         if enabled, has := section["enabled"].(json.Boolean); has { values[.CAMERA] = 1 if bool(enabled) else 0; named += 1 }
         digital, _ := section["values"].(json.Object)
-        pairs: [11][2]string = {{"sensor_noise", "camera_noise"}, {"low_light_noise", "camera_low_light"}, {"noise_reduction", "camera_reduction"}, {"smear", "camera_smear"},
+        pairs: [12][2]string = {{"sensor_noise", "camera_noise"}, {"low_light_noise", "camera_low_light"}, {"noise_reduction", "camera_reduction"}, {"smear", "camera_smear"},
                                 {"ccd_response", "camera_response"}, {"white_balance", "camera_white_balance"}, {"tint", "camera_tint"}, {"saturation", "camera_saturation"},
-                                {"sharpening", "camera_sharpen"}, {"sharpening_width", "camera_halo"}, {"frame_rate", "camera_frame_rate"}}
+                                {"sharpening", "camera_sharpen"}, {"sharpening_width", "camera_halo"}, {"frame_rate", "camera_frame_rate"}, {"fields", "camera_fields"}}
         for pair in pairs {
             number, is_number := presetNumber(digital[pair[0]])
             if !is_number { continue }

@@ -10,6 +10,7 @@ package ntsc
 
 import "base:runtime"
 import "core:c"
+import "core:testing"
 import ofx ".."
 
 @(private="file") host: ^ofx.OfxHost
@@ -259,6 +260,8 @@ Job :: struct {
     field: Field,
     store: bool,            // false: pixels to planes, true: planes to pixels
     target: [3][]f32,       // where the pixels of a source frame go: nil, the planes of the picture
+    before: ofx.OfxImage,   // the source frame before, the earlier field of the camera's fields
+    fields: CameraFields,   // PROGRESSIVE when there is nothing to do (or no frame before)
     host_field: cstring,    // the field the host asked for: only its rows are written (both or none: every row)
 }
 
@@ -284,6 +287,34 @@ rgbToYuv :: proc(r, g, b, offset: f32) -> (y, u, v: f32) {
 }
 
 // The row of the picture `py` (0 on top) is the row `y2 - 1 - py` of the image: an OFX image starts at the bottom
+FIELD_ROW_MAX :: 8192
+
+// The row of a frame as the fields of the camera make it: the even lines are the source, the odd ones the frame before (woven); one field repeats the even line; blended mixes every line with the two
+// beside it (1-2-1)
+@(private="file")
+readFieldRow :: proc(job: ^Job, py: int, r, g, b: []f32) {
+    height: int = job.workspace.height
+    width: int = len(r)
+    line :: proc(job: ^Job, py: int, r, g, b: []f32, woven: bool) {
+        y: i32 = job.window[3] - 1 - i32(py)
+        ofx.OfxImageReadRow(job.before if woven && py % 2 == 1 else job.source, job.window[0], y, len(r), r, g, b)
+    }
+    switch job.fields {
+    case .PROGRESSIVE: line(job, py, r, g, b, false)
+    case .ONE_FIELD: line(job, py - py % 2, r, g, b, false)
+    case .WOVEN: line(job, py, r, g, b, true)
+    case .BLENDED:
+        tr, tg, tb: [FIELD_ROW_MAX]f32
+        for k in 0 ..< width { r[k], g[k], b[k] = 0, 0, 0 }
+        for tap in -1 ..= 1 {
+            weight: f32 = 2 if tap == 0 else 1
+            line(job, clamp(py + tap, 0, height - 1), tr[:width], tg[:width], tb[:width], true)
+            for k in 0 ..< width { r[k] += weight * tr[k]; g[k] += weight * tg[k]; b[k] += weight * tb[k] }
+        }
+        for k in 0 ..< width { r[k] *= 0.25; g[k] *= 0.25; b[k] *= 0.25 }
+    }
+}
+
 @(private="file")
 convertRows :: proc(index: int, count: int, arg: rawptr) {
     job: ^Job = cast(^Job)arg
@@ -303,7 +334,11 @@ convertRows :: proc(index: int, count: int, arg: rawptr) {
                 planes: [3][]f32 = job.target
                 if planes[0] == nil { planes = {job.workspace.y, job.workspace.i, job.workspace.q} }
                 r, g, b: []f32 = planes[0][base:base + width], planes[1][base:base + width], planes[2][base:base + width]
-                ofx.OfxImageReadRow(job.source, x1, y, width, r, g, b)
+                if job.fields == .PROGRESSIVE || width > FIELD_ROW_MAX {
+                    ofx.OfxImageReadRow(job.source, x1, y, width, r, g, b)
+                } else {
+                    readFieldRow(job, py, r, g, b)
+                }
                 for x in 0 ..< width { r[x], g[x], b[x] = RgbToYiq(r[x], g[x], b[x]) }
                 continue
             }
@@ -414,9 +449,10 @@ sourceInto :: proc(at: ^SourceAt, frame: f64, into: [3][]f32) -> bool {
     defer ofx.OfxImageRelease(effects, image)
     if image.depth != at.job.source.depth || image.components != at.job.source.components { return false }
     saved: ofx.OfxImage = at.job.source
-    at.job.source, at.job.target = image, into
+    saved_fields: CameraFields = at.job.fields
+    at.job.source, at.job.target, at.job.fields = image, into, .PROGRESSIVE      // the frames of the replays are the pictures themselves
     ofx.OfxBandRun(threads, ofx.OfxCpus(threads), convertRows, at.job)
-    at.job.source, at.job.target = saved, {}
+    at.job.source, at.job.target, at.job.fields = saved, {}, saved_fields
     return true
 }
 
@@ -434,7 +470,8 @@ framesNeeded :: proc(effect: ofx.OfxImageEffectHandle, in_args, out_args: ofx.Of
     if values, status = readControls(effect, time); ofx.OfxFailed(status) { return status }
     settings: Settings = SettingsFromValues(values)
     held: f64 = heldTime(effect, time, settings)
-    first: f64 = held - 1 if settings.compression.enabled && settings.compression.loss > 0 && settings.compression.concealment == .LAST_PICTURE else held     // the picture before, for lost blocks
+    interlaced: bool = settings.camera.enabled && (settings.camera.fields == .WOVEN || settings.camera.fields == .BLENDED)
+    first: f64 = held - 1 if interlaced || (settings.compression.enabled && settings.compression.loss > 0 && settings.compression.concealment == .LAST_PICTURE) else held     // the picture before, for lost blocks
     interval: int = MoshInterval(settings.compression.keyframes, sourceRate(effect))
     if moshWanted(settings.compression, interval) || rateWanted(settings.compression, interval) {
         // the errors of the decoder come from every frame since its last keyframe
@@ -493,7 +530,17 @@ render :: proc(effect: ofx.OfxImageEffectHandle, in_args: ofx.OfxPropertySetHand
     if status = memory.memoryAlloc(rawptr(effect), size_of(Job), &raw); ofx.OfxFailed(status) { return status }
     defer memory.memoryFree(raw)
     job: ^Job = cast(^Job)raw
-    job^ = {workspace = workspace, source = source, output = output, window = window, field = field, host_field = ofx.OfxFieldToRender(properties, in_args)}
+    // interlaced cameras: the odd lines come from the frame before
+    fields: CameraFields = settings.camera.fields if settings.camera.enabled else .PROGRESSIVE
+    before: ofx.OfxImage = source
+    if fields == .WOVEN || fields == .BLENDED {
+        earlier, earlier_status := ofx.OfxImageFetch(effects, properties, effect, ofx.OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, source_time - 1)
+        if !ofx.OfxFailed(earlier_status) {
+            if earlier.depth == source.depth && earlier.components == source.components { before = earlier } else { ofx.OfxImageRelease(effects, earlier) }
+        }
+    }
+    defer if before.data != source.data { ofx.OfxImageRelease(effects, before) }
+    job^ = {workspace = workspace, source = source, output = output, window = window, field = field, host_field = ofx.OfxFieldToRender(properties, in_args), before = before, fields = fields}
     ofx.OfxBandRun(threads, ofx.OfxCpus(threads), convertRows, job)
     at: SourceAt = {job = job, effect = effect, settings = &settings}
     if wants_rate {
@@ -553,4 +600,25 @@ OfxGetNumberOfPlugins :: proc "c" () -> c.int {
 OfxGetPlugin :: proc "c" (nth: c.int) -> ^ofx.OfxPlugin {
     if nth != 0 { return nil }
     return &plugin
+}
+
+@(test)
+testFieldRows :: proc(t: ^testing.T) {
+    now, earlier: [4 * 4 * 3]f32
+    for k in 0 ..< len(now) { now[k], earlier[k] = 0.8, 0.2 }
+    job: Job = {window = {0, 0, 4, 4}}
+    job.workspace.height = 4
+    job.source = {data = cast([^]u8)&now, row_bytes = 4 * 3 * 4, depth = .Float, components = .RGB}
+    job.before = {data = cast([^]u8)&earlier, row_bytes = 4 * 3 * 4, depth = .Float, components = .RGB}
+    r, g, b: [4]f32
+    check :: proc(t: ^testing.T, job: ^Job, fields: CameraFields, py: int, want: f32, r, g, b: []f32) {
+        job.fields = fields
+        readFieldRow(job, py, r, g, b)
+        testing.expect(t, abs(r[0] - want) < 1e-6 && abs(g[3] - want) < 1e-6 && abs(b[1] - want) < 1e-6, "the line of the fields")
+    }
+    check(t, &job, .WOVEN, 0, 0.8, r[:], g[:], b[:])        // even lines are the frame
+    check(t, &job, .WOVEN, 1, 0.2, r[:], g[:], b[:])        // odd lines the frame before
+    check(t, &job, .ONE_FIELD, 1, 0.8, r[:], g[:], b[:])    // one field repeats the even line
+    check(t, &job, .BLENDED, 1, 0.5, r[:], g[:], b[:])      // 1-2-1 of 0.8, 0.2, 0.8
+    check(t, &job, .BLENDED, 0, 0.65, r[:], g[:], b[:])     // the top line has no line above: it counts twice
 }
