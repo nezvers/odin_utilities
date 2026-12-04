@@ -4,7 +4,7 @@ An image effect that makes a picture look like it went through NTSC composite vi
 [ntsc-rs](https://github.com/ntsc-rs/ntsc-rs) (MIT / ISC / Apache-2.0, a local checkout in the git ignored `references/ntsc-rs`); the code here is written again in Odin
 with the rules of this repository (no hidden allocations, buffers allocated once, plain data), it is not a translation line by line.
 
-Status: done. The 175 controls (`settings.odin`), the filters (`filter.odin`), YIQ and fields (`yiq.odin`), the NTSC chain (`effect.odin`), the noise (`noise.odin`), the VHS stages (`vhs.odin`)
+Status: done. The 176 controls (`settings.odin`), the filters (`filter.odin`), YIQ and fields (`yiq.odin`), the NTSC chain (`effect.odin`), the noise (`noise.odin`), the VHS stages (`vhs.odin`)
 and the plug-in (`ntsc.odin`) are written and tested; it was checked in a real host (Natron) and is listed in the effects demo. Bands of rows run on the host threads, filters and noise use SIMD
 lanes (`## Speed`).
 
@@ -31,7 +31,7 @@ initial condition (zero or the first sample) and an optional delay.
 
 ## Controls
 
-175 controls, all in `CONTROLS` (`settings.odin`) with name, label, kind, range and the default of ntsc-rs; the plug-in defines its parameters from that table and `SettingsFromValues`
+176 controls, all in `CONTROLS` (`settings.odin`) with name, label, kind, range and the default of ntsc-rs; the plug-in defines its parameters from that table and `SettingsFromValues`
 turns the values the host gives into `Settings`. Sections with a switch (composite noise, head switching, tracking noise, ringing, luma noise, chroma noise, VHS, scale) are a
 boolean parameter and the parameters of the section; a host without parameter groups shows them in a flat list (the `group` field names the section).
 
@@ -146,3 +146,6 @@ A "VCR deck" section (off by default; `vcr.odin`, between the signal and the TV)
 
 ### Bitrate limit, fixed bitrate, buffer
 **Bitrate limit** is a real budget of bits counted from what the coding takes (every quantised coefficient costs a few bits plus two per doubling, the estimate NTSCRT uses, made from a histogram of the coefficients so a trial costs a few hundred bins). 0 is no limit; up the slider the share tightens from about 2 bits a pixel to a hundredth of one. A frame that needs more is quantised coarser until it fits, no further than about quality 46%. **Fixed bitrate** coarsens busy frames (detail) and keeps calm ones fine. With a keyframe interval, **Buffer** (seconds of bits) is a loan: the keyframe may take more than its share and the frames after it pay it back; a frame that does not fit even at the coarsest quantiser while the buffer is in debt is not sent, and the decoder keeps showing the last frame that was sent (the picture freezes, the signal chain still runs on it, so noise moves). The plug-in walks the frames since the keyframe to know this (`rate.odin`, `RateReplay`: the bits of a frame are counted from its difference to the last sent source frame, a little cheaper than the picture after the signal chain; every frame costs a transform of the picture, split over the host threads: 1920 x 1080 measured with `bench_mosh`, 75 ms a frame on one thread and 19 on eight, so a 24 frame interval is about half a second a render; **Reuse the frame before** keeps the state of the walk and makes the next frame one step, with the caveat described there). The errors of the keyframe replay (datamosh, lost blocks that show the last picture) do not know about skipped frames.
+
+### Camera fields
+**Fields** (Camera section) is what becomes of an interlaced camera's two fields: *One field* keeps the even lines and shows each twice, *Woven fields* puts the even lines of the frame and the odd lines of the frame before together (what moved between them breaks into comb teeth, which the compression then struggles with), *Blended fields* mixes every line with the two beside it (1-2-1), the cheap deinterlacing. It acts while the picture is read, so it works for RGB and RGBA pictures (not for alpha only or YUVA); the plug-in asks the host for the frame before. Progressive is the default.
