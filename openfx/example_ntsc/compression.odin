@@ -143,7 +143,38 @@ Block :: [COMP_BLOCK_MAX][COMP_BLOCK_MAX]f32
 // The two dimensional transform of an n x n block in place (forward, or inverse when `inverse`). The sums run along the output (u) in the inner loop, which the compiler runs on a vector; every output
 // is still added up over its samples in order, from the first, so the numbers are the ones of the plain loops
 @(private="file")
+dctBlockOf :: proc(block: ^Block, table: ^DctTable, inverse: bool, $N: int) {
+    tmp: Block
+    first: ^[COMP_BLOCK_MAX][COMP_BLOCK_MAX]f32 = &table.t if inverse else &table.tt     // [x][u]: the weight of sample x in output u
+    for y in 0 ..< N {
+        for x in 0 ..< N {
+            sample: f32 = block[y][x]
+            for u in 0 ..< N { tmp[y][u] += sample * first[x][u] }
+        }
+    }
+    for v in 0 ..< N {
+        row: [COMP_BLOCK_MAX]f32
+        for y in 0 ..< N {
+            weight: f32 = table.t[y][v] if inverse else table.t[v][y]
+            for u in 0 ..< N { row[u] += tmp[y][u] * weight }
+        }
+        for u in 0 ..< N { block[v][u] = row[u] }
+    }
+}
+
+// The sizes the codecs use have loops of a size the compiler knows (it unrolls them and runs the sums on vectors); the same sums as the general one
+@(private="file")
 dctBlock :: proc(block: ^Block, n: int, table: ^DctTable, inverse: bool) {
+    switch n {
+    case 4: dctBlockOf(block, table, inverse, 4)
+    case 8: dctBlockOf(block, table, inverse, 8)
+    case 16: dctBlockOf(block, table, inverse, 16)
+    case: dctBlockGeneral(block, n, table, inverse)
+    }
+}
+
+@(private="file")
+dctBlockGeneral :: proc(block: ^Block, n: int, table: ^DctTable, inverse: bool) {
     tmp: Block
     first: ^[COMP_BLOCK_MAX][COMP_BLOCK_MAX]f32 = &table.t if inverse else &table.tt     // [x][u]: the weight of sample x in output u
     for y in 0 ..< n {
@@ -201,7 +232,16 @@ compPlane :: proc(data: []f32, rows: Rows, comp: Compression, luma: bool, pass: 
             if tx >= width { break }
             x0, x1 := max(tx, 0), min(tx + px, width)
             if x1 <= x0 { continue }
+            // one pixel a sample and the whole block in the picture (the most of them): read straight, the same numbers as the general way (a sum of one pixel over one)
+            direct: bool = cw == 1 && ch == 1 && x1 - x0 == px && y1 - y0 == py
+            if direct {
+                for cv in 0 ..< n {
+                    line: []f32 = data[(ty + cv - a) * width + tx:][:n]
+                    for cu in 0 ..< n { block[cv][cu] = (line[cu] - centre) * 255 }
+                }
+            }
             for cv in 0 ..< n {
+                if direct { break }
                 for cu in 0 ..< n {
                     // the pixels of the sample that are in the picture (a sample outside of it takes the nearest line of pixels)
                     sx0: int = clamp(tx + cu * cw, x0, x1 - 1)
@@ -226,6 +266,13 @@ compPlane :: proc(data: []f32, rows: Rows, comp: Compression, luma: bool, pass: 
                 }
             }
             dctBlock(&block, n, &table, true)
+            if direct {
+                for cv in 0 ..< n {
+                    line: []f32 = data[(ty + cv - a) * width + tx:][:n]
+                    for cu in 0 ..< n { line[cu] = block[cv][cu] / 255 + centre }
+                }
+                continue
+            }
             for yy in y0 ..< y1 {
                 for xx in x0 ..< x1 { data[(yy - a) * width + xx] = block[(yy - ty) / ch][(xx - tx) / cw] / 255 + centre }
             }
