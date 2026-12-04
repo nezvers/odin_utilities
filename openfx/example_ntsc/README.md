@@ -76,3 +76,6 @@ a frame about 101 ms with one thread and 19 ms with 8. The input stage is now sp
 Filters run four rows at a time (`FilterRows4`, one row per lane of a `#simd[4]f32`; an IIR is a chain of dependent steps along a row, rows are independent; same operations in the same order, so the
 samples are the same bit for bit, tested against `FilterRow`): input filters 9.5 to 2.6 ms, tape speed 12.3 to 3.3 ms, output low-pass 6.1 to 1.6 ms, smear and ringing 6.1 to 1.7 ms; a 1080p frame is
 about 69 ms with one thread and 15 ms with 8. Left: the noise (35 ms, per sample hash and simplex) and composite noise and snow (11 ms).
+
+Noise runs four samples at a time (`simplex4`: the cell and gradient lookup stays per lane with the cache, the polynomial is in a vector; same values, the test uses a row length that is not a multiple of four):
+luma and chroma noise 35 to 27 ms, a 1080p frame about 61 ms with one thread and 14 ms with 8. Composite noise and snow is 10.5 ms, mostly the snow (random numbers per transient).

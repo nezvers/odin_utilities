@@ -104,7 +104,6 @@ FilterRow :: proc(filter: Filter, row: []f32, initial: f32, delay: int) {
     }
 }
 
-Lanes4 :: #simd[4]f32
 
 // Four rows of the same width at once, one row in each lane of a vector: the filter is a chain of dependent steps along a row, so one row cannot be sped up, but rows are independent.
 // Every lane does exactly the operations of FilterRow in the same order, so the result is the same bit for bit.
