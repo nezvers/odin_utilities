@@ -93,6 +93,37 @@ Simplex1d :: proc(x: f32, seed: i32) -> f32 {
 }
 
 // Fractal noise: octaves of simplex noise, each at twice the frequency (gain 1, as the effect uses it: the octaves are equally strong)
+// The gradients of the cell a walk along a row is in (and the next one): a step to the next cell reuses the second gradient, so a hash is made once per cell
+GradientCache :: struct {
+    cell: i32,
+    first, second: f32,
+    valid: bool,
+}
+
+// Simplex1d with the gradients kept between calls; the same values as Simplex1d
+Simplex1dCached :: proc(x: f32, seed: i32, cache: ^GradientCache) -> f32 {
+    cell: f32 = math.floor(x)
+    i0: i32 = i32(cell)
+    switch {
+    case cache.valid && cache.cell == i0:
+    case cache.valid && cache.cell + 1 == i0:
+        cache.first = cache.second
+        cache.second = gradient1d(seed, i0 + 1)
+    case:
+        cache.first, cache.second = gradient1d(seed, i0), gradient1d(seed, i0 + 1)
+    }
+    cache.cell, cache.valid = i0, true
+    x0: f32 = x - cell
+    x1: f32 = x0 - 1
+    t0: f32 = 1 - x0 * x0
+    t1: f32 = 1 - x1 * x1
+    t0 *= t0
+    t1 *= t1
+    n0: f32 = t0 * t0 * cache.first * x0
+    n1: f32 = t1 * t1 * cache.second * x1
+    return (n0 + n1) * 0.395
+}
+
 Fbm1d :: proc(x: f32, seed: i32, octaves: int, frequency: f32) -> f32 {
     point: f32 = x * frequency
     sum: f32 = Simplex1d(point, seed)
@@ -115,8 +146,15 @@ noiseRow :: proc(ctx: ^Context, row: []f32, rng: Rng, index: int, noise: FbmNois
     octaves: int = clamp(noise.detail, 1, 5)
     frequency: f32 = noise.frequency / ctx.horizontal_scale
     amount: f32 = noise.intensity * 0.25
+    caches: [5]GradientCache
     for &sample, x in row {
-        sample += Fbm1d(f32(x) + offset, seed, octaves, frequency) * amount
+        point: f32 = (f32(x) + offset) * frequency
+        sum: f32 = Simplex1dCached(point, seed, &caches[0])
+        for octave in 1 ..< octaves {
+            point *= 2
+            sum += Simplex1dCached(point, seed, &caches[octave])
+        }
+        sample += sum * amount
     }
 }
 
@@ -278,5 +316,22 @@ test_a_phase_rotation_keeps_the_length_of_the_color :: proc(t: ^testing.T) {
     for k in 0 ..< len(rows.i) {
         length: f32 = math.sqrt(rows.i[k] * rows.i[k] + rows.q[k] * rows.q[k])
         testing.expect(t, abs(length - math.sqrt(f32(0.1))) < 1e-4, "a rotation keeps the length")
+    }
+}
+
+@(test)
+test_noise_with_kept_gradients_equals_noise_that_hashes_every_sample :: proc(t: ^testing.T) {
+    settings: Settings = SettingsDefault()
+    ctx: Context = ContextMake(&settings, 480, 3, {1, 1})
+    for noise in ([?]FbmNoise{{true, 0.5, 0.3, 1}, {true, 0.05, 0.3, 2}, {true, 0.9, 0.3, 5}, {true, 2.5, 0.3, 3}}) {
+        got: [200]f32
+        want: [200]f32
+        rng: Rng = RngForPass(&ctx, .LUMA)
+        noiseRow(&ctx, got[:], rng, 7, noise)
+        line: Rng = RngMix(rng, 7)
+        seed: i32 = i32(u32(RngNext(&line) >> 32))
+        offset: f32 = RngFloat(&line) * f32(len(want))
+        for &sample, x in want { sample += Fbm1d(f32(x) + offset, seed, clamp(noise.detail, 1, 5), noise.frequency) * noise.intensity * 0.25 }
+        testing.expect(t, got == want, "same values as hashing every sample")
     }
 }

@@ -66,3 +66,6 @@ wave and chroma loss, and the cost of making the threads for every banded stage 
 
 Per stage (the bench prints it too, defaults, NOTCH, ms a frame, 1 thread / 8 threads): input filters, modulation, noise 30.7 / 4.4; demodulation, smear, noise 78.0 / 11.7; tape speed 12.2 / 1.9;
 output low-pass 6.1 / 1.1; vhs sharpen 3.0 / 0.7; edge wave 4.0 / 1.1 (banded since); tracking noise 0.2, head switching and chroma loss about 0. What stays serial (head switching, tracking noise, chroma loss) costs under 0.2 ms; the demodulation stage is the biggest.
+
+Noise rows keep the gradients of the cell they walk in (`Simplex1dCached`: one hash per cell instead of two per octave and sample, same values, tested against `Fbm1d`): luma and chroma noise
+went from 64 to 42 ms single threaded (5.6 ms with 8 threads); a frame is about 110 ms with one thread and 19.5 ms with 8.

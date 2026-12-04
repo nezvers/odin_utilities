@@ -296,7 +296,7 @@ mark :: proc(runner: Runner, stage: string) {
 }
 
 @(private="file")
-BandStage :: enum { INPUT, COPY, MIDDLE, DELAY, BLEND, STORE, WAVE, TAPE, SHARPEN, OUTPUT }
+BandStage :: enum { INPUT, COPY, DEMOD, MIDDLE, NOISE, PHASE, DELAY, BLEND, STORE, WAVE, TAPE, SHARPEN, OUTPUT }
 
 @(private="file")
 Band :: struct {
@@ -328,15 +328,17 @@ bandBody :: proc(part, parts: int, arg: rawptr) {
         if settings.composite_noise.enabled { passCompositeNoise(ctx, &rows, settings.composite_noise) }
         passSnow(ctx, &rows, settings.snow_intensity, settings.snow_anisotropy)
     case .COPY: passModulatedCopy(&rows)
+    case .DEMOD: passDemodulate(ctx, &rows, band.demodulation, band.rows)
     case .MIDDLE:
-        passDemodulate(ctx, &rows, band.demodulation, band.rows)
         passLumaSmear(ctx, &rows, settings.luma_smear)
         if settings.ringing.enabled { passRinging(ctx, &rows, settings.ringing.frequency, settings.ringing.power, settings.ringing.intensity) }
+    case .NOISE:
         if settings.luma_noise.enabled { passPlaneNoise(ctx, &rows, rows.y, settings.luma_noise, .LUMA) }
         if settings.chroma_noise.enabled {
             passPlaneNoise(ctx, &rows, rows.i, settings.chroma_noise, .CHROMA_I)
             passPlaneNoise(ctx, &rows, rows.q, settings.chroma_noise, .CHROMA_Q)
         }
+    case .PHASE:
         if settings.chroma_phase_error > 0 { passChromaPhaseError(&rows, settings.chroma_phase_error) }
         if settings.chroma_phase_noise > 0 { passChromaPhaseNoise(ctx, &rows, settings.chroma_phase_noise) }
     case .DELAY: passChromaDelayCompute(ctx, band.rows, &rows, band.plane, settings.chroma_delay_horizontal, settings.chroma_delay_vertical)
@@ -353,7 +355,7 @@ bandBody :: proc(part, parts: int, arg: rawptr) {
 runBand :: proc(runner: Runner, band: ^Band, stage: BandStage) {
     band.stage = stage
     if runner.mark != nil {
-        names: [BandStage]string = {.INPUT = "input filters, modulation, noise", .COPY = "copy of the signal", .MIDDLE = "demodulation, smear, noise", .DELAY = "chroma delay", .BLEND = "vertical blend", .STORE = "store of the planes", .WAVE = "edge wave", .TAPE = "tape speed", .SHARPEN = "vhs sharpen", .OUTPUT = "output low-pass"}
+        names: [BandStage]string = {.INPUT = "input filters, modulation, noise", .COPY = "copy of the signal", .DEMOD = "demodulation", .MIDDLE = "smear, ringing", .NOISE = "luma and chroma noise", .PHASE = "chroma phase", .DELAY = "chroma delay", .BLEND = "vertical blend", .STORE = "store of the planes", .WAVE = "edge wave", .TAPE = "tape speed", .SHARPEN = "vhs sharpen", .OUTPUT = "output low-pass"}
         mark(runner, names[stage])
     }
     parts: int = min(runner.parts, band.rows.count)
@@ -371,7 +373,10 @@ EffectField :: proc(ctx: ^Context, settings: ^Settings, rows: ^Rows, runner: Run
     if settings.head_switching.enabled { mark(runner, "head switching"); passHeadSwitching(ctx, rows, settings) }
     if settings.tracking_noise.enabled { mark(runner, "tracking noise"); passTrackingNoise(ctx, rows, settings) }
     runBand(runner, &band, .COPY)           // every row is copied before any band demodulates: the filters read the rows around
+    runBand(runner, &band, .DEMOD)
     runBand(runner, &band, .MIDDLE)
+    runBand(runner, &band, .NOISE)
+    runBand(runner, &band, .PHASE)
     if settings.chroma_delay_horizontal != 0 || settings.chroma_delay_vertical != 0 {
         for plane in 0 ..< 2 {
             band.plane = plane
