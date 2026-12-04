@@ -1163,6 +1163,15 @@ script: []kit.Step = {
         for y in 0 ..< ROWS { for x in 0 ..< COLUMNS { for k in 0 ..< 3 { difference += abs(output[y][x][k] - other_reference[y][x][k]) } } }
         return found && value == 0 && difference > 0.5
     }, "a click on the switch turns the composite noise off in the plug-in and moves the picture by more than the noise of a rerender (none)"),
+    // The number of threads the host offers must not change the picture: rendered with one cpu, with eight and with three, always the same.
+    kit.Check(proc(ctx: ^kit.Context) -> bool { cpus = 1; return true }, "one cpu is offered"),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { other_reference = output; cpus = 8; return true }, "the picture of one cpu is kept (the plug-in does not call the thread suite for one); eight are offered next"),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return ofx.OfxMockThreadsStats().last_threads == 8 && output == other_reference }, "eight threads give the picture of one thread"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { cpus = 3; return true }, "three cpus are offered"),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return ofx.OfxMockThreadsStats().last_threads == 3 && output == other_reference }, "three threads give the same picture too"),
 }
 
 // Where the header of a fold is (for the script) and its id
