@@ -849,3 +849,13 @@ test_many_tracks_are_compiled_into_one_storage_and_rendered_in_one_call :: proc(
     testing.expect(t, abs(values[0] - 0.5) < 1e-6 && values[1] == 1 && values[2] == 0)
     testing.expect(t, !AutomationValuesAt(plans[:], 2, values[:2]))
 }
+
+@(test)
+test_bar_lines_follow_the_signatures :: proc(t: ^testing.T) {
+    segments: [2]TimelineBarSegment = {{start = 0, first_bar = 0, beats_per_bar = 4, beat_length = 1}, {start = 8, first_bar = 2, beats_per_bar = 6, beat_length = 0.5}}
+    testing.expect_value(t, TimelineNearestBarLine(segments[:], 5.4), 4)
+    testing.expect_value(t, TimelineNearestBarLine(segments[:], 6.3), 8)       // the 4/4 bars end at beat 8
+    testing.expect_value(t, TimelineNearestBarLine(segments[:], 9.4), 8)
+    testing.expect_value(t, TimelineNearestBarLine(segments[:], 9.6), 11)      // 6/8 bars are 3 quarter notes long
+    testing.expect_value(t, TimelineNearestBarLine(segments[:], 20), 20)       // 8 + 4 bars of 3
+}
