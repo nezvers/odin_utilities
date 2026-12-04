@@ -439,6 +439,46 @@ compressField :: proc(runner: Runner, band: ^Band, comp: Compression) {
     }
 }
 
+// The NTSC chain: input filters, the composite signal with its noise and the RF input, demodulation, VHS, the output low-pass
+@(private="file")
+signalField :: proc(runner: Runner, band: ^Band, settings: ^Settings, ctx: ^Context, rows: ^Rows) {
+    runBand(runner, band, .INPUT)
+    runBand(runner, band, .MODULATE)
+    runBand(runner, band, .COMPOSITE)
+    runBand(runner, band, .SNOW)
+    if settings.head_switching.enabled { mark(runner, "head switching"); passHeadSwitching(ctx, rows, settings) }
+    if settings.tracking_noise.enabled { mark(runner, "tracking noise"); passTrackingNoise(ctx, rows, settings) }
+    if settings.rf.enabled { runBand(runner, band, .RF_SIGNAL) }
+    runBand(runner, band, .COPY)           // every row is copied before any band demodulates: the filters read the rows around
+    runBand(runner, band, .DEMOD)
+    runBand(runner, band, .MIDDLE)
+    runBand(runner, band, .NOISE)
+    runBand(runner, band, .PHASE)
+    if settings.rf.enabled { runBand(runner, band, .RF_DECODE) }
+    if settings.chroma_delay_horizontal != 0 || settings.chroma_delay_vertical != 0 {
+        for plane in 0 ..< 2 {
+            band.plane = plane
+            runBand(runner, band, .DELAY)
+            runBand(runner, band, .STORE)
+        }
+    }
+    if settings.vhs.enabled {
+        if settings.vhs.edge_wave && settings.vhs.edge_wave_intensity > 0 { runBand(runner, band, .WAVE) }
+        if settings.vhs.tape_speed != .NONE { runBand(runner, band, .TAPE) }
+        mark(runner, "chroma loss")
+        passChromaLoss(ctx, rows, settings.vhs.chroma_loss)
+        if settings.vhs.sharpen { runBand(runner, band, .SHARPEN) }
+    }
+    if settings.chroma_vert_blend && rows.count >= 2 {
+        for plane in 0 ..< 2 {
+            band.plane = plane
+            runBand(runner, band, .BLEND)
+            runBand(runner, band, .STORE)
+        }
+    }
+    runBand(runner, band, .OUTPUT)
+}
+
 EffectField :: proc(ctx: ^Context, settings: ^Settings, rows: ^Rows, runner: Runner = {}) {
     mode: ChromaDemodulation = DemodulationResolve(rows.count, rows.width, settings.chroma_demodulation)
     band: Band = {ctx = ctx, settings = settings, rows = rows, demodulation = mode}
@@ -449,41 +489,7 @@ EffectField :: proc(ctx: ^Context, settings: ^Settings, rows: ^Rows, runner: Run
         runBand(runner, &band, .CAM_FILTERS)
     }
     if settings.compression.enabled { compressField(runner, &band, settings.compression) }
-    runBand(runner, &band, .INPUT)
-    runBand(runner, &band, .MODULATE)
-    runBand(runner, &band, .COMPOSITE)
-    runBand(runner, &band, .SNOW)
-    if settings.head_switching.enabled { mark(runner, "head switching"); passHeadSwitching(ctx, rows, settings) }
-    if settings.tracking_noise.enabled { mark(runner, "tracking noise"); passTrackingNoise(ctx, rows, settings) }
-    if settings.rf.enabled { runBand(runner, &band, .RF_SIGNAL) }
-    runBand(runner, &band, .COPY)           // every row is copied before any band demodulates: the filters read the rows around
-    runBand(runner, &band, .DEMOD)
-    runBand(runner, &band, .MIDDLE)
-    runBand(runner, &band, .NOISE)
-    runBand(runner, &band, .PHASE)
-    if settings.rf.enabled { runBand(runner, &band, .RF_DECODE) }
-    if settings.chroma_delay_horizontal != 0 || settings.chroma_delay_vertical != 0 {
-        for plane in 0 ..< 2 {
-            band.plane = plane
-            runBand(runner, &band, .DELAY)
-            runBand(runner, &band, .STORE)
-        }
-    }
-    if settings.vhs.enabled {
-        if settings.vhs.edge_wave && settings.vhs.edge_wave_intensity > 0 { runBand(runner, &band, .WAVE) }
-        if settings.vhs.tape_speed != .NONE { runBand(runner, &band, .TAPE) }
-        mark(runner, "chroma loss")
-        passChromaLoss(ctx, rows, settings.vhs.chroma_loss)
-        if settings.vhs.sharpen { runBand(runner, &band, .SHARPEN) }
-    }
-    if settings.chroma_vert_blend && rows.count >= 2 {
-        for plane in 0 ..< 2 {
-            band.plane = plane
-            runBand(runner, &band, .BLEND)
-            runBand(runner, &band, .STORE)
-        }
-    }
-    runBand(runner, &band, .OUTPUT)
+    if settings.signal { signalField(runner, &band, settings, ctx, rows) }
     if settings.resolution.enabled {
         runBand(runner, &band, .RES_COLUMNS)
         for plane in 0 ..< 3 {
@@ -597,6 +603,19 @@ test_a_flat_grey_stays_grey_through_every_demodulation_filter :: proc(t: ^testin
         grey: [3]f32 = runFlat(&settings, {0.5, 0.5, 0.5})
         for channel in grey { testing.expectf(t, near(channel, 0.5, 0.01), "%v: grey is %v", mode, grey) }
     }
+}
+
+@(test)
+test_without_the_ntsc_signal_a_stage_runs_alone :: proc(t: ^testing.T) {
+    // the signal chain keeps a colour approximately; off, the picture reaches the stage after it as it is, and a stage after it still acts
+    settings: Settings = SettingsDefault()
+    settings.signal = false
+    wanted: [3]f32 = {0.8, 0.3, 0.2}
+    color: [3]f32 = runFlat(&settings, wanted)
+    for channel, c in color { testing.expectf(t, near(channel, wanted[c], 0.003), "the picture is as it was: %v", color) }
+    settings.camera = {enabled = true, saturation = 0, halo = 1}
+    grey: [3]f32 = runFlat(&settings, wanted)
+    testing.expectf(t, near(grey[0], grey[1], 0.01) && near(grey[1], grey[2], 0.01), "the camera alone took the colour out: %v", grey)
 }
 
 @(test)

@@ -56,6 +56,7 @@ FbmNoise :: struct {
 }
 
 Settings :: struct {
+    signal: bool,                   // the NTSC chain (filters, composite signal, VHS, noise); off, the other stages run alone
     random_seed: i32,
     use_field: UseField,
     filter_type: FilterType,
@@ -128,6 +129,7 @@ Settings :: struct {
 }
 
 Control :: enum {
+    SIGNAL,
     RANDOM_SEED,
     USE_FIELD,
     FILTER_TYPE,
@@ -334,6 +336,7 @@ TAPE_OPTIONS :: Options{0 = "None", 1 = "SP", 2 = "LP", 3 = "EP"}
 
 // The defaults are those of ntsc-rs `NtscEffect::default()`: everything that has a switch is on
 CONTROLS := [Control]ControlInfo{
+    .SIGNAL = {"ntsc_signal", "NTSC signal", "The picture goes through the NTSC composite signal and everything the section switches below do to it; off, only the stages after it (RF input, resolution, VCR, TV, CRT) and the ones before it (camera, compression) run", .BOOL, 0, 1, 1, false, nil, ""},
     .RANDOM_SEED = {"random_seed", "Random seed", "Seed of every random part of the effect", .INT, -2147483648, 2147483647, 0, false, nil, ""},
     .USE_FIELD = {"use_field", "Use field", "Which rows (fields) of the source are used", .CHOICE, 0, 5, 4, false, FIELD_OPTIONS, ""},
     .FILTER_TYPE = {"filter_type", "Lowpass filter type", "The low-pass filter used throughout the effect", .CHOICE, 0, 1, 1, false, FILTER_OPTIONS, ""},
@@ -570,6 +573,7 @@ SettingsFromValues :: proc(values: ControlValues) -> (settings: Settings) {
         edge_wave_frequency = real(values, .VHS_EDGE_WAVE_FREQUENCY), edge_wave_detail = whole(values, .VHS_EDGE_WAVE_DETAIL),
     }
     settings.chroma_vert_blend = flag(values, .CHROMA_VERT_BLEND)
+    settings.signal = flag(values, .SIGNAL)
     settings.chroma_lowpass_out = ChromaLowpass(whole(values, .CHROMA_LOWPASS_OUT))
     settings.scale = {enabled = flag(values, .SCALE), horizontal = real(values, .SCALE_HORIZONTAL), vertical = real(values, .SCALE_VERTICAL), with_video_size = flag(values, .SCALE_WITH_VIDEO_SIZE)}
     settings.resolution = {enabled = flag(values, .RESOLUTION), width = whole(values, .RESOLUTION_WIDTH), method = ResolutionMethod(whole(values, .RESOLUTION_METHOD))}
