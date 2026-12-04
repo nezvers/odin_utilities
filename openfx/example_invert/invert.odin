@@ -136,6 +136,7 @@ describe :: proc "contextless" (effect: ofx.OfxImageEffectHandle) -> ofx.OfxStat
     ofx.OfxPropSetString(properties, set, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTED_PIXEL_DEPTHS, ofx.OFX_BIT_DEPTH_BYTE, 0)
     ofx.OfxPropSetString(properties, set, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTED_PIXEL_DEPTHS, ofx.OFX_BIT_DEPTH_SHORT, 1)
     ofx.OfxPropSetString(properties, set, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTED_PIXEL_DEPTHS, ofx.OFX_BIT_DEPTH_FLOAT, 2)
+    ofx.OfxPropSetString(properties, set, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTED_PIXEL_DEPTHS, ofx.OFX_BIT_DEPTH_HALF, 3)
     ofx.OfxPropSetInt(properties, set, ofx.OFX_IMAGE_EFFECT_PLUGIN_PROP_SINGLE_INSTANCE, 0)
     if interacts != nil && drawing != nil {
         ofx.OfxPropSetPointer(properties, set, ofx.OFX_IMAGE_EFFECT_PLUGIN_PROP_OVERLAY_INTERACT_V1, cast(rawptr)overlayEntry)
