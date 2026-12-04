@@ -98,6 +98,7 @@ Rows :: struct {
     first: int,                     // the row of the field this run starts at: the carrier phase and the noise of a row follow its row of the field, whatever band it is worked in
     y, i, q, scratch: []f32,
     previous: [3][]f32,
+    reference: [3][]f32,            // the encoder's picture at the frame before (Video 1: blocks that did not change are skipped); nil when there is none
     error: [3][]f32,                // the error of the decoder's picture against the source (keyframes, datamosh), added after the compression; nil when there is none
 }
 
@@ -137,6 +138,7 @@ RowsBand :: proc(rows: Rows, from, count: int) -> Rows {
     for plane in 0 ..< 3 {
         if rows.previous[plane] != nil { band.previous[plane] = rows.previous[plane][low:high] }
         if rows.error[plane] != nil { band.error[plane] = rows.error[plane][low:high] }
+        if rows.reference[plane] != nil { band.reference[plane] = rows.reference[plane][low:high] }
     }
     return band
 }
@@ -150,6 +152,7 @@ WorkspaceRows :: proc(workspace: ^Workspace, first, count: int) -> Rows {
     }
     for plane in 0 ..< 3 {
         if workspace.previous[plane] != nil { rows.previous[plane] = workspace.previous[plane][low:high] }
+        if workspace.mosh.before[plane] != nil && workspace.mosh.reference { rows.reference[plane] = workspace.mosh.before[plane][low:high] }
         if workspace.mosh.error[plane] != nil && workspace.mosh.active { rows.error[plane] = workspace.mosh.error[plane][low:high] }
     }
     return rows
