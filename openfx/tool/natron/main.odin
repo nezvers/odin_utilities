@@ -1,4 +1,4 @@
-// Renders the NTSC plug-in in a real host, Natron, and checks the pictures: the effect changes the picture, the same seed gives the same picture, another seed another one.
+// Renders the NTSC plug-in in a real host, Natron, and checks the pictures: the effect changes the picture, the same seed gives the same picture, another seed another one, and the picture follows the frame number.
 // `odin run tool/natron` from the openfx folder. It builds the plug-in into `bundles_natron/Ntsc.ofx.bundle`, runs NatronRenderer with OFX_PLUGIN_PATH on that folder and
 // reads the PNG files back. Without Natron it says so and ends with 0 (set NATRON_RENDERER to the path of NatronRenderer to use another install).
 package main
@@ -15,11 +15,11 @@ SCRIPT :: `import NatronEngine
 app = app1
 out = r"%s"
 wheel = app.createNode("net.sf.openfx.ColorWheel")
-def write(name, source):
+def write(name, source, frame=1):
     w = app.createNode("fr.inria.openfx.WriteOIIO")
     w.getParam("filename").setValue(out + "/" + name + ".png")
     w.connectInput(0, source)
-    app.render(w, 1, 1)
+    app.render(w, frame, frame)
 def ntsc(seed):
     n = app.createNode("org.odin_utilities.openfx.ntsc")
     n.connectInput(0, wheel)
@@ -29,6 +29,9 @@ write("plain", wheel)
 write("seed0", ntsc(0))
 write("seed0_again", ntsc(0))
 write("seed3", ntsc(3))
+moving = ntsc(0)
+for frame in (1, 2, 3):
+    write("frame" + str(frame), moving, frame)
 quit()
 `
 
@@ -47,7 +50,7 @@ main :: proc() {
         fmt.eprintfln("building the plug-in failed: %s", log)
         os.exit(1)
     }
-    for name in ([?]string{"plain", "seed0", "seed0_again", "seed3"}) { _ = os.remove(fmt.tprintf("%s/%s.png", out, name)) }       // a picture of an earlier run must not pass
+    for name in ([?]string{"plain", "seed0", "seed0_again", "seed3", "frame1", "frame2", "frame3"}) { _ = os.remove(fmt.tprintf("%s/%s.png", out, name)) }       // a picture of an earlier run must not pass
     if !os.exists(out) { _ = os.make_directory_all(out) }
     script_path: string = fmt.tprintf("%s/natron_script.py", out)
     if err := os.write_entire_file(script_path, transmute([]u8)fmt.tprintf(SCRIPT, out)); err != nil {
@@ -65,7 +68,8 @@ main :: proc() {
     if state.exit_code != 0 { fmt.printfln("(NatronRenderer ended with exit code %d, its crash at shutdown is known)", state.exit_code) }
 
     plain, seed0, again, seed3 := load(out, "plain"), load(out, "seed0"), load(out, "seed0_again"), load(out, "seed3")
-    ok: bool = plain != nil && seed0 != nil && again != nil && seed3 != nil
+    frame1, frame2, frame3 := load(out, "frame1"), load(out, "frame2"), load(out, "frame3")
+    ok: bool = plain != nil && seed0 != nil && again != nil && seed3 != nil && frame1 != nil && frame2 != nil && frame3 != nil
     if !ok {
         fmt.eprintfln("Natron did not write all the pictures:\n%s", string(stdout))
         os.exit(1)
@@ -81,6 +85,9 @@ main :: proc() {
     check(!slice.equal(plain, seed0), "the effect changes the picture", &checks, &fail)
     check(slice.equal(seed0, again), "the same seed gives the same picture", &checks, &fail)
     check(!slice.equal(seed0, seed3), "another seed gives another picture", &checks, &fail)
+    check(slice.equal(seed0, frame1), "frame 1 of a sequence is the picture of that frame alone", &checks, &fail)
+    check(!slice.equal(frame1, frame2) && !slice.equal(frame2, frame3), "the noise follows the frame number", &checks, &fail)
+    delete(frame1); delete(frame2); delete(frame3)
     delete(plain); delete(seed0); delete(again); delete(seed3)
     if fail { os.exit(1) }
     fmt.printfln("all %d checks passed in Natron", checks)
