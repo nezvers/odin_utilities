@@ -33,7 +33,18 @@ InitialCondition :: enum {
 }
 
 filterPlane :: proc(plane: []f32, width: int, filter: Filter, initial: InitialCondition, delay: int) {
-    for start := 0; start + width <= len(plane); start += width {
+    start: int
+    // groups of four rows go through the vector filter
+    for ; width > 0 && start + 4 * width <= len(plane); start += 4 * width {
+        rows: [4][]f32
+        first: [4]f32
+        for lane in 0 ..< 4 {
+            rows[lane] = plane[start + lane * width:start + (lane + 1) * width]
+            if initial == .FIRST_SAMPLE { first[lane] = rows[lane][0] }
+        }
+        FilterRows4(filter, rows, first, delay)
+    }
+    for ; start + width <= len(plane); start += width {
         row: []f32 = plane[start:start + width]
         FilterRow(filter, row, row[0] if initial == .FIRST_SAMPLE else 0, delay)
     }
@@ -604,6 +615,26 @@ test_bands_of_rows_give_the_picture_of_one_thread_for_every_filter_and_number_of
             for parts in ([?]int{2, 3, 7, 64}) {
                 got: [width * height]f32 = render(&settings, field, {run = reverseRun, parts = parts})
                 testing.expectf(t, got == expected, "%v %v with %d parts differs from one", use, mode, parts)
+            }
+        }
+    }
+}
+
+@(test)
+test_filtering_four_rows_at_once_equals_filtering_them_one_by_one :: proc(t: ^testing.T) {
+    width, count :: 37, 11
+    for filter in ([?]Filter{FilterLowpass(1000000, NTSC_RATE), FilterNotch(0.5, 2), FilterScale(FilterLowpass(2000000, NTSC_RATE), -1.6), FilterLowpassFor(600000, NTSC_RATE, .BUTTERWORTH)}) {
+        for initial in ([?]InitialCondition{.ZERO, .FIRST_SAMPLE}) {
+            for delay in ([?]int{0, 1, 4}) {
+                a, b: [width * count]f32
+                for k in 0 ..< len(a) { a[k] = f32((k * 7919) % 101) / 101 - 0.3 }
+                b = a
+                filterPlane(a[:], width, filter, initial, delay)
+                for row in 0 ..< count {
+                    line: []f32 = b[row * width:(row + 1) * width]
+                    FilterRow(filter, line, line[0] if initial == .FIRST_SAMPLE else 0, delay)
+                }
+                testing.expect(t, a == b, "the vector filter gives the same samples")
             }
         }
     }
