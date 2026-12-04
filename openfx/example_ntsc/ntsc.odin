@@ -1,0 +1,312 @@
+// The "NTSC" OpenFX image effect: a picture through composite video, a VHS tape and an old television (see README.md). The parameters are made from the table CONTROLS
+// (settings.odin), the processing is effect.odin and what it calls.
+// Build it as a DLL: `odin build openfx/example_ntsc -build-mode:dll -out:Ntsc.ofx`.
+//
+// Memory: the planes of the picture (one `Workspace`) are a block of the memory suite of the host, kept by the instance and replaced only when the size of the picture changes; a
+// render allocates nothing else. The conversion from and to the pixels of the host runs on the threads of the host (rows are independent there), the passes of the effect run on the
+// calling thread: comb filters, chroma delay and the tracking noise read rows around the row they write.
+package ntsc
+
+import "base:runtime"
+import "core:c"
+import ofx ".."
+
+@(private="file") host: ^ofx.OfxHost
+@(private="file") properties: ^ofx.OfxPropertySuiteV1
+@(private="file") effects: ^ofx.OfxImageEffectSuiteV1
+@(private="file") parameters: ^ofx.OfxParameterSuiteV1
+@(private="file") threads: ^ofx.OfxMultiThreadSuiteV1     // optional: without them the render runs on the calling thread
+@(private="file") memory: ^ofx.OfxMemorySuiteV1
+
+@(private="file")
+setHost :: proc "c" (given: ^ofx.OfxHost) {
+    host = given
+}
+
+// What an instance keeps, found again through the OfxPropInstanceData of the effect; a fixed pool, creating one more than INSTANCES fails.
+INSTANCES :: 8
+@(private="file")
+Instance :: struct {
+    in_use: bool,
+    storage: [^]f32,        // memory of the host: the planes of the picture
+    floats: int,
+    width, height: int,
+}
+@(private="file") pool: [INSTANCES]Instance
+
+@(private="file")
+instanceOf :: proc "contextless" (effect: ofx.OfxImageEffectHandle, make: bool) -> ^Instance {
+    effect_set: ofx.OfxPropertySetHandle
+    if ofx.OfxFailed(effects.getPropertySet(effect, &effect_set)) { return nil }
+    if pointer, status := ofx.OfxPropGetPointer(properties, effect_set, ofx.OFX_PROP_INSTANCE_DATA); !ofx.OfxFailed(status) && pointer != nil { return cast(^Instance)pointer }
+    if !make { return nil }
+    for &slot in pool {
+        if slot.in_use { continue }
+        slot = {in_use = true}
+        ofx.OfxPropSetPointer(properties, effect_set, ofx.OFX_PROP_INSTANCE_DATA, &slot)
+        return &slot
+    }
+    return nil
+}
+
+@(private="file")
+instanceRelease :: proc "contextless" (inst: ^Instance) {
+    if inst.storage != nil && memory != nil { memory.memoryFree(rawptr(inst.storage)) }
+    inst.storage, inst.floats = nil, 0
+}
+
+@(private="file")
+instanceFree :: proc "contextless" (effect: ofx.OfxImageEffectHandle) {
+    inst: ^Instance = instanceOf(effect, false)
+    if inst == nil { return }
+    instanceRelease(inst)
+    inst^ = {}
+    effect_set: ofx.OfxPropertySetHandle
+    if ofx.OfxFailed(effects.getPropertySet(effect, &effect_set)) { return }
+    ofx.OfxPropSetPointer(properties, effect_set, ofx.OFX_PROP_INSTANCE_DATA, nil)
+}
+
+// Planes for a picture of this size: the block of the instance when it is the right one, else a new one
+@(private="file")
+instanceWorkspace :: proc "contextless" (effect: ofx.OfxImageEffectHandle, inst: ^Instance, width, height: int) -> (workspace: Workspace, ok: bool) {
+    context = runtime.default_context()
+    need: int = WorkspaceFloats(width, height)
+    if inst.storage == nil || inst.floats < need || inst.width != width || inst.height != height {
+        instanceRelease(inst)
+        if memory == nil { return }
+        raw: rawptr
+        if ofx.OfxFailed(memory.memoryAlloc(rawptr(effect), c.size_t(need * size_of(f32)), &raw)) || raw == nil { return }
+        inst.storage, inst.floats, inst.width, inst.height = cast([^]f32)raw, need, width, height
+    }
+    return WorkspaceMake(inst.storage[:need], width, height), true
+}
+
+@(private="file")
+mainEntry :: proc "c" (action: cstring, handle: rawptr, in_args: ofx.OfxPropertySetHandle, out_args: ofx.OfxPropertySetHandle) -> ofx.OfxStatus {
+    context = runtime.default_context()
+    switch action {
+    case ofx.OFX_ACTION_LOAD:
+        properties = ofx.OfxFetchSuite(host, ofx.OfxPropertySuiteV1, ofx.OFX_PROPERTY_SUITE, 1)
+        effects = ofx.OfxFetchSuite(host, ofx.OfxImageEffectSuiteV1, ofx.OFX_IMAGE_EFFECT_SUITE, 1)
+        parameters = ofx.OfxFetchSuite(host, ofx.OfxParameterSuiteV1, ofx.OFX_PARAMETER_SUITE, 1)
+        threads = ofx.OfxFetchSuite(host, ofx.OfxMultiThreadSuiteV1, ofx.OFX_MULTI_THREAD_SUITE, 1)
+        memory = ofx.OfxFetchSuite(host, ofx.OfxMemorySuiteV1, ofx.OFX_MEMORY_SUITE, 1)
+        if properties == nil || effects == nil || parameters == nil || memory == nil { return ofx.OFX_STAT_ERR_MISSING_HOST_FEATURE }
+        return ofx.OFX_STAT_OK
+    case ofx.OFX_ACTION_UNLOAD:
+        for &inst in pool { if inst.in_use { instanceRelease(&inst); inst = {} } }
+        properties, effects, parameters, threads, memory = nil, nil, nil, nil, nil
+        return ofx.OFX_STAT_OK
+    case ofx.OFX_ACTION_DESCRIBE:
+        set: ofx.OfxPropertySetHandle
+        if status := effects.getPropertySet(ofx.OfxImageEffectHandle(handle), &set); ofx.OfxFailed(status) { return status }
+        ofx.OfxPropSetString(properties, set, ofx.OFX_PROP_LABEL, "NTSC")
+        ofx.OfxPropSetString(properties, set, ofx.OFX_IMAGE_EFFECT_PLUGIN_PROP_GROUPING, "Odin utilities")
+        ofx.OfxPropSetString(properties, set, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTED_CONTEXTS, ofx.OFX_IMAGE_EFFECT_CONTEXT_FILTER)
+        ofx.OfxPropSetString(properties, set, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTED_PIXEL_DEPTHS, ofx.OFX_BIT_DEPTH_BYTE, 0)
+        ofx.OfxPropSetString(properties, set, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTED_PIXEL_DEPTHS, ofx.OFX_BIT_DEPTH_SHORT, 1)
+        ofx.OfxPropSetString(properties, set, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTED_PIXEL_DEPTHS, ofx.OFX_BIT_DEPTH_FLOAT, 2)
+        // The filters run along whole rows and the comb filters read rows around: a picture is rendered whole, never in tiles.
+        ofx.OfxPropSetInt(properties, set, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTS_TILES, 0)
+        return ofx.OFX_STAT_OK
+    case ofx.OFX_IMAGE_EFFECT_ACTION_DESCRIBE_IN_CONTEXT:
+        return describeInContext(ofx.OfxImageEffectHandle(handle))
+    case ofx.OFX_ACTION_CREATE_INSTANCE:
+        if instanceOf(ofx.OfxImageEffectHandle(handle), true) == nil { return ofx.OFX_STAT_ERR_MEMORY }
+        return ofx.OFX_STAT_OK
+    case ofx.OFX_ACTION_DESTROY_INSTANCE:
+        instanceFree(ofx.OfxImageEffectHandle(handle))
+        return ofx.OFX_STAT_OK
+    case ofx.OFX_IMAGE_EFFECT_ACTION_RENDER:
+        return render(ofx.OfxImageEffectHandle(handle), in_args)
+    }
+    return ofx.OFX_STAT_REPLY_DEFAULT
+}
+
+// One parameter for every control of the table
+@(private="file")
+describeInContext :: proc(effect: ofx.OfxImageEffectHandle) -> ofx.OfxStatus {
+    for name in ([2]cstring{ofx.OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, ofx.OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME}) {
+        clip: ofx.OfxPropertySetHandle
+        if status := effects.clipDefine(effect, name, &clip); ofx.OfxFailed(status) { return status }
+        ofx.OfxPropSetString(properties, clip, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTED_COMPONENTS, ofx.OFX_IMAGE_COMPONENT_RGBA, 0)
+        ofx.OfxPropSetString(properties, clip, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTED_COMPONENTS, ofx.OFX_IMAGE_COMPONENT_RGB, 1)
+    }
+    param_set: ofx.OfxParamSetHandle
+    if status := effects.getParamSet(effect, &param_set); ofx.OfxFailed(status) { return status }
+    for info in CONTROLS {
+        type: cstring
+        switch info.kind {
+        case .INT: type = ofx.OFX_PARAM_TYPE_INTEGER
+        case .DOUBLE: type = ofx.OFX_PARAM_TYPE_DOUBLE
+        case .BOOL: type = ofx.OFX_PARAM_TYPE_BOOLEAN
+        case .CHOICE: type = ofx.OFX_PARAM_TYPE_CHOICE
+        }
+        definition: ofx.OfxPropertySetHandle
+        if status := parameters.paramDefine(param_set, type, info.name, &definition); ofx.OfxFailed(status) { return status }
+        ofx.OfxPropSetString(properties, definition, ofx.OFX_PROP_LABEL, info.label)
+        if info.hint != nil && (cast([^]u8)info.hint)[0] != 0 { ofx.OfxPropSetString(properties, definition, ofx.OFX_PARAM_PROP_HINT, info.hint) }
+        switch info.kind {
+        case .DOUBLE:
+            ofx.OfxPropSetDouble(properties, definition, ofx.OFX_PARAM_PROP_DEFAULT, info.default)
+            ofx.OfxPropSetDouble(properties, definition, ofx.OFX_PARAM_PROP_MIN, info.min)
+            ofx.OfxPropSetDouble(properties, definition, ofx.OFX_PARAM_PROP_MAX, info.max)
+        case .INT:
+            ofx.OfxPropSetInt(properties, definition, ofx.OFX_PARAM_PROP_DEFAULT, c.int(info.default))
+            ofx.OfxPropSetInt(properties, definition, ofx.OFX_PARAM_PROP_MIN, c.int(info.min))
+            ofx.OfxPropSetInt(properties, definition, ofx.OFX_PARAM_PROP_MAX, c.int(info.max))
+        case .BOOL:
+            ofx.OfxPropSetInt(properties, definition, ofx.OFX_PARAM_PROP_DEFAULT, c.int(info.default))
+        case .CHOICE:
+            for option, i in info.options {
+                if option == nil { break }
+                ofx.OfxPropSetString(properties, definition, ofx.OFX_PARAM_PROP_CHOICE_OPTION, option, c.int(i))
+            }
+            ofx.OfxPropSetInt(properties, definition, ofx.OFX_PARAM_PROP_DEFAULT, c.int(info.default))
+        }
+    }
+    return ofx.OFX_STAT_OK
+}
+
+// The values of all parameters at a time
+@(private="file")
+readControls :: proc(effect: ofx.OfxImageEffectHandle, time: f64) -> (values: ControlValues, status: ofx.OfxStatus) {
+    param_set: ofx.OfxParamSetHandle
+    if status = effects.getParamSet(effect, &param_set); ofx.OfxFailed(status) { return }
+    for info, control in CONTROLS {
+        param: ofx.OfxParamHandle
+        if status = parameters.paramGetHandle(param_set, info.name, &param, nil); ofx.OfxFailed(status) { return }
+        switch info.kind {
+        case .DOUBLE:
+            value: f64
+            if value, status = ofx.OfxParamGetDoubleAtTime(parameters, param, time); ofx.OfxFailed(status) { return }
+            values[control] = ControlClamp(control, value)
+        case .INT, .BOOL, .CHOICE:
+            value: c.int
+            if value, status = ofx.OfxParamGetInt(parameters, param); ofx.OfxFailed(status) { return }
+            values[control] = ControlClamp(control, f64(value))
+        }
+    }
+    return
+}
+
+// What the threads of a conversion share (rows of it are disjoint, no lock is needed); lives in memory of the host while they run
+@(private="file")
+Job :: struct {
+    workspace: Workspace,
+    source, output: ofx.OfxImage,
+    window: [4]i32,         // x1, y1, x2, y2 of the picture
+    field: Field,
+    store: bool,            // false: pixels to planes, true: planes to pixels
+}
+
+// The row of the picture `py` (0 on top) is the row `y2 - 1 - py` of the image: an OFX image starts at the bottom
+@(private="file")
+convertRows :: proc "c" (index: u32, count: u32, arg: rawptr) {
+    context = runtime.default_context()
+    job: ^Job = cast(^Job)arg
+    height: int = job.workspace.height
+    first: int = height * int(index) / int(count)
+    last: int = height * int(index + 1) / int(count)
+    width: int = job.workspace.width
+    x1: i32 = job.window[0]
+    for py in first ..< last {
+        y: i32 = job.window[3] - 1 - i32(py)
+        if !job.store {
+            row, used := FieldRowOf(job.field, height, py)
+            if !used { continue }
+            base: int = row * width
+            for x in 0 ..< width {
+                px: i32 = x1 + i32(x)
+                luma, in_phase, quadrature := RgbToYiq(ofx.OfxImageGet(job.source, px, y, 0), ofx.OfxImageGet(job.source, px, y, 1), ofx.OfxImageGet(job.source, px, y, 2))
+                job.workspace.y[base + x], job.workspace.i[base + x], job.workspace.q[base + x] = luma, in_phase, quadrature
+            }
+        } else {
+            base: int = py * width
+            for x in 0 ..< width {
+                px: i32 = x1 + i32(x)
+                r, g, b := YiqToRgb(job.workspace.y[base + x], job.workspace.i[base + x], job.workspace.q[base + x])
+                ofx.OfxImageSet(job.output, px, y, 0, r)
+                ofx.OfxImageSet(job.output, px, y, 1, g)
+                ofx.OfxImageSet(job.output, px, y, 2, b)
+                ofx.OfxImageSet(job.output, px, y, 3, ofx.OfxImageGet(job.source, px, y, 3))
+            }
+        }
+    }
+}
+
+@(private="file")
+runRows :: proc(job: ^Job) -> ofx.OfxStatus {
+    cpus: u32 = 1
+    if threads != nil { if ofx.OfxFailed(threads.multiThreadNumCPUs(&cpus)) || cpus == 0 { cpus = 1 } }
+    if threads == nil || cpus == 1 {
+        convertRows(0, 1, job)
+        return ofx.OFX_STAT_OK
+    }
+    return threads.multiThread(convertRows, cpus, job)
+}
+
+@(private="file")
+render :: proc(effect: ofx.OfxImageEffectHandle, in_args: ofx.OfxPropertySetHandle) -> ofx.OfxStatus {
+    inst: ^Instance = instanceOf(effect, false)
+    if inst == nil { return ofx.OFX_STAT_ERR_BAD_HANDLE }
+    time, status := ofx.OfxPropGetDouble(properties, in_args, ofx.OFX_PROP_TIME)
+    if ofx.OfxFailed(status) { return status }
+    window: [4]i32
+    for i in 0 ..< 4 {
+        window[i], status = ofx.OfxPropGetInt(properties, in_args, ofx.OFX_IMAGE_EFFECT_PROP_RENDER_WINDOW, i32(i))
+        if ofx.OfxFailed(status) { return status }
+    }
+    values: ControlValues
+    if values, status = readControls(effect, time); ofx.OfxFailed(status) { return status }
+    settings: Settings = SettingsFromValues(values)
+
+    source, source_status := ofx.OfxImageFetch(effects, properties, effect, ofx.OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, time)
+    if ofx.OfxFailed(source_status) { return source_status }
+    output, output_status := ofx.OfxImageFetch(effects, properties, effect, ofx.OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, time)
+    if ofx.OfxFailed(output_status) {
+        ofx.OfxImageRelease(effects, source)
+        return output_status
+    }
+    defer { ofx.OfxImageRelease(effects, output); ofx.OfxImageRelease(effects, source) }
+    if source.depth != output.depth || source.depth == .Other || source.components == .Other || output.components == .Other || output.components == .Alpha { return ofx.OFX_STAT_ERR_FORMAT }
+
+    width, height: int = int(window[2] - window[0]), int(window[3] - window[1])
+    if width <= 0 || height <= 0 { return ofx.OFX_STAT_OK }
+    workspace, ok := instanceWorkspace(effect, inst, width, height)
+    if !ok { return ofx.OFX_STAT_ERR_MEMORY }
+
+    frame: int = int(time + 0.5)
+    field: Field = FieldOf(settings.use_field, frame)
+    // The job is memory of the host while the threads run
+    raw: rawptr
+    if status = memory.memoryAlloc(rawptr(effect), size_of(Job), &raw); ofx.OfxFailed(status) { return status }
+    defer memory.memoryFree(raw)
+    job: ^Job = cast(^Job)raw
+    job^ = {workspace = workspace, source = source, output = output, window = window, field = field}
+    if status = runRows(job); ofx.OfxFailed(status) { return status }
+    EffectRun(&job.workspace, &settings, field, frame, {1, 1})
+    job.store = true
+    return runRows(job)
+}
+
+@(private="file") plugin: ofx.OfxPlugin = {
+    pluginApi = ofx.OFX_IMAGE_EFFECT_PLUGIN_API,
+    apiVersion = ofx.OFX_IMAGE_EFFECT_PLUGIN_API_VERSION,
+    pluginIdentifier = "org.odin_utilities.openfx.ntsc",
+    pluginVersionMajor = 1,
+    pluginVersionMinor = 0,
+    setHost = setHost,
+    mainEntry = mainEntry,
+}
+
+@(export)
+OfxGetNumberOfPlugins :: proc "c" () -> c.int {
+    return 1
+}
+
+@(export)
+OfxGetPlugin :: proc "c" (nth: c.int) -> ^ofx.OfxPlugin {
+    if nth != 0 { return nil }
+    return &plugin
+}

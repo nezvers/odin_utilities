@@ -36,8 +36,7 @@ FieldRows :: proc(field: Field, height: int) -> int {
 }
 
 // The row of the planes the picture row `y` is stored in; false when the field does not use that row
-@(private="file")
-fieldRowOf :: proc(field: Field, height, y: int) -> (row: int, used: bool) {
+FieldRowOf :: proc(field: Field, height, y: int) -> (row: int, used: bool) {
     switch field {
     case .UPPER: return y / 2, y % 2 == 0
     case .LOWER:
@@ -122,7 +121,7 @@ WorkspaceRows :: proc(workspace: ^Workspace, first, count: int) -> Rows {
 
 // Puts a row of the picture (RGBA floats, width * 4) in the planes if the field uses it; returns true when it did
 FieldLoadRow :: proc(workspace: ^Workspace, field: Field, y: int, rgba: []f32) -> bool {
-    row, used := fieldRowOf(field, workspace.height, y)
+    row, used := FieldRowOf(field, workspace.height, y)
     if !used { return false }
     width: int = workspace.width
     base: int = row * width
@@ -158,7 +157,7 @@ FieldExpand :: proc(workspace: ^Workspace, field: Field) {
                 if y != r { copy(plane[y * width:(y + 1) * width], plane[r * width:(r + 1) * width]) }
             }
             for y in 0 ..< height {
-                _, used := fieldRowOf(field, height, y)
+                _, used := FieldRowOf(field, height, y)
                 if used { continue }
                 // a row the field did not use sits between two used ones, or at an end: the nearest one is copied
                 has_above: bool = y - 1 >= 0

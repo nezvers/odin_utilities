@@ -5,7 +5,7 @@ An image effect that makes a picture look like it went through NTSC composite vi
 with the rules of this repository (no hidden allocations, buffers allocated once, plain data), it is not a translation line by line.
 
 Status: the controls (`settings.odin`), the filters (`filter.odin`), YIQ and fields (`yiq.odin`) and the plain NTSC chain (`effect.odin`: luma filter, chroma low-pass, modulate, sharpening,
-demodulate with box / notch / 1 and 2 line comb, luma smear, ringing, vertical blend) are done, and the noise (`noise.odin`: SplitMix64 per pass/frame/row, 1D simplex fractal noise for composite, luma and chroma, snow, chroma phase error and noise). the VHS parts (`vhs.odin`: head switching with the mid-line start, tracking noise, chroma delay, edge wave, tape speed filters, chroma loss, sharpen). 2D demodulation and the plug-in are the next steps (see "Order of work").
+demodulate with box / notch / 1 and 2 line comb, luma smear, ringing, vertical blend) are done, and the noise (`noise.odin`: SplitMix64 per pass/frame/row, 1D simplex fractal noise for composite, luma and chroma, snow, chroma phase error and noise). the VHS parts (`vhs.odin`: head switching with the mid-line start, tracking noise, chroma delay, edge wave, tape speed filters, chroma loss, sharpen). The plug-in (`ntsc.odin`) is done: parameters from `CONTROLS`, float, short and byte RGB/RGBA, a workspace in host memory per instance, the conversion on the host threads. 2D demodulation and the plug-in are the next steps (see "Order of work").
 
 ## How the effect works (what ntsc-rs does, in the order it does it)
 
