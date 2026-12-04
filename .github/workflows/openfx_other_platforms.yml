@@ -6,7 +6,7 @@ on:
   push:
     paths:
       - "openfx/**"
-      - ".github/workflows/openfx_macos.yml"
+      - ".github/workflows/openfx_other_platforms.yml"
   pull_request:
     paths:
       - "openfx/**"
