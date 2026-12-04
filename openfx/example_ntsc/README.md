@@ -90,4 +90,9 @@ luma and chroma noise 35 to 27 ms, a 1080p frame about 61 ms with one thread and
 
 ## Without a host
 
-The effect core has no OpenFX in it. `odin run openfx/example_ntsc/tool/ntsc_png -o:speed -- input.png output.png [--frames N] [--set name=value]...` runs it on a PNG (several frames write `output_0001.png` ...; the noise follows the frame number). `--set` changes a control by the name of its parameter, e.g. `--set random_seed=3 --set vhs=off --set chroma_demodulation=4`; `-- --list` prints all names with kind, default and range. It is also the shortest example of feeding rows to `EffectRun` from another front end.
+The effect core has no OpenFX in it. `odin run openfx/example_ntsc/tool/ntsc_png -o:speed -- input output.png [options]` runs it on a picture or an image sequence. The input is a PNG file, a folder of PNG files (frames in the order of their names, all the same size) or a PNG strip cut into frames with `--strip N`; a single picture with `--frames N` is repeated. Several frames write `output_0001.png` ... and the noise follows the frame number.
+
+- `--set name=value` changes a control by the name of its parameter, e.g. `--set random_seed=3 --set vhs=off --set chroma_demodulation=4`; `-- --list` prints all names with kind, default and range.
+- `--scale-in S` resizes every frame before the effect (the filters work in pixels of a TV line, so a tiny sprite needs enlarging first), `--scale-out S` resizes the result, `--resample nearest|linear` picks the sampling of both (nearest keeps hard pixels).
+
+Try it on the sprite strip of the assets: `... -- assets/textures/player_sheet.png out/player.png --strip 8 --scale-in 20`. It is also the shortest example of feeding rows to `EffectRun` from another front end.
