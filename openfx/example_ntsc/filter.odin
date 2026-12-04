@@ -3,6 +3,7 @@
 package ntsc
 
 import "core:math"
+import "core:simd"
 import "core:testing"
 
 NTSC_RATE :: 315000000.0 / 88.0 * 4.0       // the sample rate the cutoffs of the effect are given for (ntsc-rs does the same)
@@ -100,6 +101,37 @@ FilterRow :: proc(filter: Filter, row: []f32, initial: f32, delay: int) {
             z[k] = z[k + 1] + filter.num[k + 1] * sample - filter.den[k] * out
         }
         if i >= delay { row[i - delay] = out }
+    }
+}
+
+Lanes4 :: #simd[4]f32
+
+// Four rows of the same width at once, one row in each lane of a vector: the filter is a chain of dependent steps along a row, so one row cannot be sped up, but rows are independent.
+// Every lane does exactly the operations of FilterRow in the same order, so the result is the same bit for bit.
+FilterRows4 :: proc(filter: Filter, rows: [4][]f32, initial: [4]f32, delay: int) {
+    width: int = len(rows[0])
+    if width == 0 { return }
+    z: [FILTER_TAPS]Lanes4
+    for lane in 0 ..< 4 {
+        start: [FILTER_TAPS]f32 = filterInitial(filter, initial[lane])
+        for k in 0 ..< FILTER_TAPS { z[k] = simd.replace(z[k], lane, start[k]) }
+    }
+    length: int = filter.length
+    num: [FILTER_TAPS]Lanes4
+    den: [FILTER_TAPS - 1]Lanes4
+    for k in 0 ..< FILTER_TAPS { num[k] = Lanes4(filter.num[k]) }
+    for k in 0 ..< FILTER_TAPS - 1 { den[k] = Lanes4(filter.den[k]) }
+    for i in 0 ..< width + delay {
+        at: int = min(i, width - 1)
+        sample: Lanes4 = {rows[0][at], rows[1][at], rows[2][at], rows[3][at]}
+        out: Lanes4 = z[0] + num[0] * sample
+        for k in 0 ..< length - 1 {
+            z[k] = z[k + 1] + num[k + 1] * sample - den[k] * out
+        }
+        if i >= delay {
+            to: int = i - delay
+            rows[0][to], rows[1][to], rows[2][to], rows[3][to] = simd.extract(out, 0), simd.extract(out, 1), simd.extract(out, 2), simd.extract(out, 3)
+        }
     }
 }
 
