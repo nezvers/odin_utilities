@@ -4,7 +4,7 @@ An image effect that makes a picture look like it went through NTSC composite vi
 [ntsc-rs](https://github.com/ntsc-rs/ntsc-rs) (MIT / ISC / Apache-2.0, a local checkout in the git ignored `references/ntsc-rs`); the code here is written again in Odin
 with the rules of this repository (no hidden allocations, buffers allocated once, plain data), it is not a translation line by line.
 
-Status: done. The 56 controls (`settings.odin`), the filters (`filter.odin`), YIQ and fields (`yiq.odin`), the NTSC chain (`effect.odin`), the noise (`noise.odin`), the VHS stages (`vhs.odin`)
+Status: done. The 64 controls (`settings.odin`), the filters (`filter.odin`), YIQ and fields (`yiq.odin`), the NTSC chain (`effect.odin`), the noise (`noise.odin`), the VHS stages (`vhs.odin`)
 and the plug-in (`ntsc.odin`) are written and tested; it was checked in a real host (Natron) and is listed in the effects demo. Bands of rows run on the host threads, filters and noise use SIMD
 lanes (`## Speed`).
 
@@ -31,7 +31,7 @@ initial condition (zero or the first sample) and an optional delay.
 
 ## Controls
 
-56 controls, all in `CONTROLS` (`settings.odin`) with name, label, kind, range and the default of ntsc-rs; the plug-in defines its parameters from that table and `SettingsFromValues`
+64 controls, all in `CONTROLS` (`settings.odin`) with name, label, kind, range and the default of ntsc-rs; the plug-in defines its parameters from that table and `SettingsFromValues`
 turns the values the host gives into `Settings`. Sections with a switch (composite noise, head switching, tracking noise, ringing, luma noise, chroma noise, VHS, scale) are a
 boolean parameter and the parameters of the section; a host without parameter groups shows them in a flat list (the `group` field names the section).
 
@@ -104,3 +104,7 @@ Try it on the sprite strip of the assets: `... -- assets/textures/player_sheet.p
 ## Control strength
 
 `strength_test.odin` renders every control at its minimum, middle and maximum (its group switched on) and compares the picture with the one of the default settings; the mean differences are kept in `control_strength.txt`. The test fails when a control goes dead, wakes up, or acts more than 1.6 times stronger or weaker than the file says, so a change of one stage cannot weaken the controls of another unseen. After a deliberate change: `odin test openfx/example_ntsc -define:NTSC_STRENGTH_UPDATE=true`, then read the diff of the file (it lists every control the change moved). The idea is from the control-strength sweep of NTSCRT (a local reference, not used by the test). The first sweep found a real bug: a ringing frequency of 0 filled the picture with NaN (a notch at frequency 0 has a double pole on the unit circle; ntsc-rs does the same), it is held at 0.001 now.
+
+## RF input (our own extension)
+
+An "RF input" section (off by default, so the default picture is the one of ntsc-rs) puts the picture through a television's antenna socket: a ghost with its own delay, edge crawl, colour, tuner smear, softness and tuner offset. The idea and the knobs are from the RF input of NTSCRT; NTSCRT builds it as a separate receiver at six samples a carrier cycle, here the knobs act on the modulated signal this effect already has (`rf.odin`: a pass on the signal before the demodulation reads it, a pass on the decoded planes after), so the numbers are our own choices and there is nothing to compare with. The ntsc-rs preset format has no ids for these: `rf_*` are written by `PresetWrite` and ignored by other readers.
