@@ -37,3 +37,5 @@ Tests: `odin test openfx -strict-style -vet`, the demo script: `odin test openfx
 ## License
 
 The translated headers are derived from OpenFX, Copyright (c) OpenFX and contributors to the OpenFX project, under the BSD 3-Clause License: see [LICENSE-OPENFX.md](LICENSE-OPENFX.md). Keep it with the files when you copy them.
+
+`example_scanlines/` is the smallest threaded effect (about 170 lines): darkness, period and softness, no instance data and no allocation, the rows split in bands for `OfxBandRun`. Read it first to see what a plug-in needs to run on the threads of the host; `example_ntsc/` is the large one.
