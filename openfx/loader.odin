@@ -712,6 +712,70 @@ test_the_ntsc_plugin_describes_its_controls_and_renders_a_repeatable_picture :: 
     testing.expect_value(t, OfxPluginAction(plugin, OFX_ACTION_UNLOAD), OFX_STAT_OK)
 }
 
+// The Scanlines example: dark rows every `period` rows counted from the top, a softness that mixes the rows around, the same picture for any number of host threads.
+@(test)
+test_the_scanlines_plugin_darkens_rows_the_same_on_any_number_of_threads :: proc(t: ^testing.T) {
+    source: string = #directory + "example_scanlines"
+    binary: string = fmt.tprintf("%sscanlines_test.%s", #directory, dynlib.LIBRARY_FILE_EXTENSION)
+    state, _, error_output, err := os.process_exec({command = {"odin", "build", source, "-build-mode:dll", "-strict-style", "-vet", fmt.tprintf("-out:%s", binary)}}, context.allocator)
+    defer delete(error_output)
+    testing.expectf(t, err == nil && state.exit_code == 0, "building the plug-in failed: %s", string(error_output))
+    if err != nil || state.exit_code != 0 { return }
+    library, ok := OfxLibraryLoad(binary)
+    testing.expect(t, ok)
+    if !ok { return }
+    defer OfxLibraryUnload(&library)
+    plugin: ^OfxPlugin = OfxLibraryPlugin(&library, 0)
+    if plugin == nil { testing.fail_now(t) }
+    mock: OfxMockHost
+    OfxMockHostInit(&mock)
+    testing.expect_value(t, OfxPluginSetHost(&library, plugin, &mock.host), OFX_STAT_OK)
+    effect: OfxImageEffectHandle = OfxMockEffectHandle(&mock)
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_ACTION_LOAD), OFX_STAT_OK)
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_ACTION_DESCRIBE, rawptr(effect)), OFX_STAT_OK)
+    in_args: OfxMockSet
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_DESCRIBE_IN_CONTEXT, rawptr(effect), OfxMockSetHandle(&in_args)), OFX_STAT_OK)
+
+    ROWS :: 8
+    source_pixels: [ROWS][1][4]f32
+    for r in 0 ..< ROWS { source_pixels[r][0] = {0.8, 0.8, 0.8, 1} }
+    source_pixels[3][0] = {0, 0, 0, 1}                                        // a black row among the grey ones
+    render_args: OfxMockSet
+    OfxMockSetDouble(&render_args, OFX_PROP_TIME, 0)
+    for v, i in ([4]c.int{0, 0, 1, ROWS}) { OfxMockSetInt(&render_args, OFX_IMAGE_EFFECT_PROP_RENDER_WINDOW, v, i) }
+    render :: proc(t: ^testing.T, mock: ^OfxMockHost, plugin: ^OfxPlugin, effect: OfxImageEffectHandle, args: ^OfxMockSet, input: ^[ROWS][1][4]f32) -> (output: [ROWS][1][4]f32) {
+        mock.images_used = 0
+        testing.expect(t, OfxMockSetClipImage(mock, OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, rawptr(input), 1, ROWS, 16, OFX_BIT_DEPTH_FLOAT))
+        testing.expect(t, OfxMockSetClipImage(mock, OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, rawptr(&output), 1, ROWS, 16, OFX_BIT_DEPTH_FLOAT))
+        testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), OfxMockSetHandle(args)), OFX_STAT_OK)
+        return
+    }
+    // every second row counted from the top is dark: the top row of the picture is the last row of the buffer, so the buffer rows 6, 4, 2 and 0 are the dark ones (period 2, row 1 from the top first)
+    testing.expect(t, OfxMockParamSetDoubles(&mock, "darkness", 0.5))
+    testing.expect(t, OfxMockParamSetDoubles(&mock, "softness", 0))
+    testing.expect(t, OfxMockParamSetInts(&mock, "period", 2))
+    plain := render(t, &mock, plugin, effect, &render_args, &source_pixels)
+    for r in 0 ..< ROWS {
+        from_top: int = ROWS - 1 - r
+        expected: f32 = source_pixels[r][0][0] * (0.5 if from_top % 2 == 1 else 1)
+        testing.expectf(t, abs(plain[r][0][0] - expected) < 1e-6 && plain[r][0][3] == 1, "row %d: %v, expected %v", r, plain[r][0], expected)
+    }
+    // the bands go to the threads of the host: any number of them gives the same picture
+    for cpus in ([?]c.uint{1, 2, 3, 8}) {
+        OfxMockThreadsStats().cpus = cpus
+        testing.expect(t, render(t, &mock, plugin, effect, &render_args, &source_pixels) == plain, "the picture does not depend on the number of host threads")
+    }
+    OfxMockThreadsStats().cpus = 4
+    // softness 1 with no darkness: every row is the mean of the rows around it (the ends repeat themselves)
+    testing.expect(t, OfxMockParamSetDoubles(&mock, "darkness", 0))
+    testing.expect(t, OfxMockParamSetDoubles(&mock, "softness", 1))
+    soft := render(t, &mock, plugin, effect, &render_args, &source_pixels)
+    testing.expect(t, abs(soft[3][0][0] - 0.8) < 1e-6, "the black row is mixed with the grey rows around it")
+    testing.expect(t, abs(soft[2][0][0] - 0.4) < 1e-6, "a grey row next to the black one gets half of it")
+    testing.expect(t, abs(soft[0][0][0] - 0.8) < 1e-6, "the edge row repeats itself")
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_ACTION_UNLOAD), OFX_STAT_OK)
+}
+
 // OFX_PLUGIN_PATH entries come first, in order, empty parts are skipped, and the standard folder of the platform is always last.
 // Only this test touches the variable, tests of a package run side by side.
 @(test)
