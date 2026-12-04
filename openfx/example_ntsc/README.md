@@ -69,3 +69,6 @@ output low-pass 6.1 / 1.1; vhs sharpen 3.0 / 0.7; edge wave 4.0 / 1.1 (banded si
 
 Noise rows keep the gradients of the cell they walk in (`Simplex1dCached`: one hash per cell instead of two per octave and sample, same values, tested against `Fbm1d`): luma and chroma noise
 went from 64 to 42 ms single threaded (5.6 ms with 8 threads); a frame is about 110 ms with one thread and 19.5 ms with 8.
+
+`math.floor` is a call without SSE4.1 (the default target): the cached simplex floors with a truncation and a step down, luma and chroma noise 42 to 35 ms, composite noise and snow 15 to 11 ms,
+a frame about 101 ms with one thread and 19 ms with 8. The input stage is now split in the bench: input filters 9.5 ms (an IIR is a chain of dependent steps per row), modulation and sharpening 5.5 ms.
