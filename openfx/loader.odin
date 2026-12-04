@@ -218,6 +218,7 @@ test_a_host_loads_a_plugin_binary_and_describes_it :: proc(t: ^testing.T) {
     testing.expect_value(t, OfxMockGetString(effect_set, OFX_IMAGE_EFFECT_PROP_SUPPORTED_CONTEXTS), OFX_IMAGE_EFFECT_CONTEXT_FILTER)
     testing.expect_value(t, OfxMockGetString(effect_set, OFX_IMAGE_EFFECT_PROP_SUPPORTED_PIXEL_DEPTHS, 1), OFX_BIT_DEPTH_SHORT)
     testing.expect_value(t, OfxMockGetString(effect_set, OFX_IMAGE_EFFECT_PROP_SUPPORTED_PIXEL_DEPTHS, 2), OFX_BIT_DEPTH_FLOAT)
+    testing.expect_value(t, OfxMockGetString(effect_set, OFX_IMAGE_EFFECT_PROP_SUPPORTED_PIXEL_DEPTHS, 3), OFX_BIT_DEPTH_HALF)
 
     in_args: OfxMockSet
     OfxMockSetString(&in_args, OFX_IMAGE_EFFECT_PROP_CONTEXT, OFX_IMAGE_EFFECT_CONTEXT_FILTER)
@@ -332,6 +333,14 @@ test_a_host_loads_a_plugin_binary_and_describes_it :: proc(t: ^testing.T) {
     testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, &output_shorts, 2, 2, 16, OFX_BIT_DEPTH_SHORT))
     testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), OfxMockSetHandle(&render_args)), OFX_STAT_OK)
     testing.expect_value(t, output_shorts[0], [4]u16{65535, 40535, 0, 7})
+    // half float: the same inversion, values beyond 1 stay as they are
+    mock.images_used = 0
+    source_halves: [4][4]f16 = {{0, 0.25, 2, 0.5}, {}, {}, {}}
+    output_halves: [4][4]f16
+    testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, &source_halves, 2, 2, 16, OFX_BIT_DEPTH_HALF))
+    testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, &output_halves, 2, 2, 16, OFX_BIT_DEPTH_HALF))
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), OfxMockSetHandle(&render_args)), OFX_STAT_OK)
+    testing.expect_value(t, output_halves[0], [4]f16{1, 0.75, -1, 0.5})
     mock.images_used = 0
     testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, &source_shorts, 2, 2, 16, OFX_BIT_DEPTH_SHORT))
     testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, &output_bytes, 2, 2, 8, OFX_BIT_DEPTH_BYTE))
