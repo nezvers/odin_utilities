@@ -522,7 +522,7 @@ EffectField :: proc(ctx: ^Context, settings: ^Settings, rows: ^Rows, runner: Run
         mark(runner, "camera smear")
         passCameraSmearSum(rows, settings.camera)
         runBand(runner, &band, .CAM_PIXELS)
-        if settings.camera.sensor != .THREE_CHIPS { mark(runner, "camera sensor"); passCameraSensor(rows, settings.camera.sensor) }
+        if settings.camera.sensor != .THREE_CHIPS { mark(runner, "camera sensor"); passCameraSensor(rows, settings.camera.sensor, runner) }
         runBand(runner, &band, .CAM_FILTERS)
     }
     if settings.compression.enabled { compressField(runner, &band, settings.compression) }
