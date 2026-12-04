@@ -398,20 +398,32 @@ passCompUpsample :: proc(whole: Rows, rows: ^Rows, comp: Compression, plane: int
     cw, ch: int = compCell(comp.chroma)
     width, count: int = rows.width, whole.count
     data: []f32 = workPlane(whole, plane)
-    at :: proc(data: []f32, width, count, cx, cy, cw, ch: int) -> f32 {
-        return data[clamp(cy, 0, (count - 1) / ch) * ch * width + clamp(cx, 0, (width - 1) / cw) * cw]
-    }
-    for row in 0 ..< rows.count {
-        fy: f32 = (f32(rows.first + row) + 0.5) / f32(ch) - 0.5
-        cy: int = int(math.floor(fy))
-        ay: f32 = fy - f32(cy)
-        for x in 0 ..< width {
-            fx: f32 = (f32(x) + 0.5) / f32(cw) - 0.5
+    // the columns do not depend on the row: for a tile of columns the two samples a pixel is taken from and the share of the second are made once, then every row of the band is a gather and a blend
+    // (the same operations in the same order as one pixel at a time)
+    TILE :: 256
+    left, right: [TILE]int
+    share: [TILE]f32
+    for x0 := 0; x0 < width; x0 += TILE {
+        n: int = min(TILE, width - x0)
+        for i in 0 ..< n {
+            fx: f32 = (f32(x0 + i) + 0.5) / f32(cw) - 0.5
             cx: int = int(math.floor(fx))
-            ax: f32 = fx - f32(cx)
-            top: f32 = at(data, width, count, cx, cy, cw, ch) * (1 - ax) + at(data, width, count, cx + 1, cy, cw, ch) * ax
-            bottom: f32 = at(data, width, count, cx, cy + 1, cw, ch) * (1 - ax) + at(data, width, count, cx + 1, cy + 1, cw, ch) * ax
-            rows.scratch[row * width + x] = top * (1 - ay) + bottom * ay
+            share[i] = fx - f32(cx)
+            left[i], right[i] = clamp(cx, 0, (width - 1) / cw) * cw, clamp(cx + 1, 0, (width - 1) / cw) * cw
+        }
+        for row in 0 ..< rows.count {
+            fy: f32 = (f32(rows.first + row) + 0.5) / f32(ch) - 0.5
+            cy: int = int(math.floor(fy))
+            ay: f32 = fy - f32(cy)
+            above: []f32 = data[clamp(cy, 0, (count - 1) / ch) * ch * width:][:width]
+            below: []f32 = data[clamp(cy + 1, 0, (count - 1) / ch) * ch * width:][:width]
+            out: []f32 = rows.scratch[row * width + x0:][:n]
+            for i in 0 ..< n {
+                ax: f32 = share[i]
+                top: f32 = above[left[i]] * (1 - ax) + above[right[i]] * ax
+                bottom: f32 = below[left[i]] * (1 - ax) + below[right[i]] * ax
+                out[i] = top * (1 - ay) + bottom * ay
+            }
         }
     }
 }
