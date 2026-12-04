@@ -110,6 +110,8 @@ mainEntry :: proc "c" (action: cstring, handle: rawptr, in_args: ofx.OfxProperty
         ofx.OfxPropSetString(properties, set, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTED_PIXEL_DEPTHS, ofx.OFX_BIT_DEPTH_HALF, 3)
         // The filters run along whole rows and the comb filters read rows around: a picture is rendered whole, never in tiles.
         ofx.OfxPropSetInt(properties, set, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTS_TILES, 0)
+        // Both fields of a frame go through the effect in one call (the control "use field" decides how); a host that renders fields one at a time is answered per field
+        ofx.OfxPropSetInt(properties, set, ofx.OFX_IMAGE_EFFECT_PLUGIN_PROP_FIELD_RENDER_TWICE_ALWAYS, 0)
         return ofx.OFX_STAT_OK
     case ofx.OFX_IMAGE_EFFECT_ACTION_DESCRIBE_IN_CONTEXT:
         return describeInContext(ofx.OfxImageEffectHandle(handle))
@@ -170,6 +172,7 @@ describeInContext :: proc(effect: ofx.OfxImageEffectHandle) -> ofx.OfxStatus {
         if status := effects.clipDefine(effect, name, &clip); ofx.OfxFailed(status) { return status }
         ofx.OfxPropSetString(properties, clip, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTED_COMPONENTS, ofx.OFX_IMAGE_COMPONENT_RGBA, 0)
         ofx.OfxPropSetString(properties, clip, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTED_COMPONENTS, ofx.OFX_IMAGE_COMPONENT_RGB, 1)
+        ofx.OfxPropSetString(properties, clip, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTED_COMPONENTS, ofx.OFX_IMAGE_COMPONENT_ALPHA, 2)       // a matte is a monochrome picture
     }
     param_set: ofx.OfxParamSetHandle
     if status := effects.getParamSet(effect, &param_set); ofx.OfxFailed(status) { return status }
@@ -246,6 +249,7 @@ Job :: struct {
     window: [4]i32,         // x1, y1, x2, y2 of the picture
     field: Field,
     store: bool,            // false: pixels to planes, true: planes to pixels
+    host_field: cstring,    // the field the host asked for: only its rows are written (both or none: every row)
 }
 
 // The row of the picture `py` (0 on top) is the row `y2 - 1 - py` of the image: an OFX image starts at the bottom
@@ -266,13 +270,25 @@ convertRows :: proc "c" (index: u32, count: u32, arg: rawptr) {
             base: int = row * width
             for x in 0 ..< width {
                 px: i32 = x1 + i32(x)
-                luma, in_phase, quadrature := RgbToYiq(ofx.OfxImageGet(job.source, px, y, 0), ofx.OfxImageGet(job.source, px, y, 1), ofx.OfxImageGet(job.source, px, y, 2))
+                red, green, blue: f32
+                if job.source.components == .Alpha {
+                    red = ofx.OfxImageGet(job.source, px, y, 3)         // a matte is the luminance of a grey picture
+                    green, blue = red, red
+                } else {
+                    red, green, blue = ofx.OfxImageGet(job.source, px, y, 0), ofx.OfxImageGet(job.source, px, y, 1), ofx.OfxImageGet(job.source, px, y, 2)
+                }
+                luma, in_phase, quadrature := RgbToYiq(red, green, blue)
                 job.workspace.y[base + x], job.workspace.i[base + x], job.workspace.q[base + x] = luma, in_phase, quadrature
             }
         } else {
+            if !ofx.OfxFieldHasRow(job.host_field, y) { continue }
             base: int = py * width
             for x in 0 ..< width {
                 px: i32 = x1 + i32(x)
+                if job.output.components == .Alpha {
+                    ofx.OfxImageSet(job.output, px, y, 3, job.workspace.y[base + x])      // the luma of the result
+                    continue
+                }
                 r, g, b := YiqToRgb(job.workspace.y[base + x], job.workspace.i[base + x], job.workspace.q[base + x])
                 ofx.OfxImageSet(job.output, px, y, 0, r)
                 ofx.OfxImageSet(job.output, px, y, 1, g)
@@ -347,7 +363,7 @@ render :: proc(effect: ofx.OfxImageEffectHandle, in_args: ofx.OfxPropertySetHand
         return output_status
     }
     defer { ofx.OfxImageRelease(effects, output); ofx.OfxImageRelease(effects, source) }
-    if source.depth != output.depth || source.depth == .Other || source.components == .Other || output.components == .Other || output.components == .Alpha { return ofx.OFX_STAT_ERR_FORMAT }
+    if source.depth != output.depth || source.depth == .Other || source.components == .Other || output.components == .Other { return ofx.OFX_STAT_ERR_FORMAT }
 
     width, height: int = int(window[2] - window[0]), int(window[3] - window[1])
     if width <= 0 || height <= 0 { return ofx.OFX_STAT_OK }
@@ -361,9 +377,11 @@ render :: proc(effect: ofx.OfxImageEffectHandle, in_args: ofx.OfxPropertySetHand
     if status = memory.memoryAlloc(rawptr(effect), size_of(Job), &raw); ofx.OfxFailed(status) { return status }
     defer memory.memoryFree(raw)
     job: ^Job = cast(^Job)raw
-    job^ = {workspace = workspace, source = source, output = output, window = window, field = field}
+    job^ = {workspace = workspace, source = source, output = output, window = window, field = field, host_field = ofx.OfxFieldToRender(properties, in_args)}
     if status = runRows(job); ofx.OfxFailed(status) { return status }
-    EffectRun(&job.workspace, &settings, field, frame, {1, 1}, {parts = int(hostCpus()), run = runnerRun})
+    // wide pixels (aspect above 1) hold less of the picture horizontally, so the horizontal filters shrink by the same ratio
+    aspect: f32 = f32(source.pixel_aspect)
+    EffectRun(&job.workspace, &settings, field, frame, {1 / aspect, 1}, {parts = int(hostCpus()), run = runnerRun})
     job.store = true
     return runRows(job)
 }

@@ -11,6 +11,7 @@ OfxMockClipImage :: struct {
     row_bytes:  c.int,
     depth:      cstring,        // OFX_BIT_DEPTH_...
     components: cstring,        // OFX_IMAGE_COMPONENT_...
+    pixel_aspect: c.double,     // 0 is a square pixel (1)
 }
 
 // Give a clip (defined by the plug-in) a buffer of width x height pixels. The caller keeps the memory. Returns false for an unknown clip.
@@ -22,6 +23,15 @@ OfxMockSetClipImage :: proc(mock: ^OfxMockHost, clip: cstring, data: rawptr, wid
     }
     mock.images_used += 1
     return true
+}
+
+// The pixel aspect ratio (width / height of a pixel) the host reports for the image of a clip; call it after OfxMockSetClipImage.
+OfxMockSetClipPixelAspect :: proc(mock: ^OfxMockHost, clip: cstring, aspect: f64) -> bool {
+    set: ^OfxMockSet = OfxMockClip(mock, clip)
+    for i in 0 ..< mock.images_used {
+        if mock.images[i].clip == set { mock.images[i].pixel_aspect = c.double(aspect); return true }
+    }
+    return false
 }
 
 // Set one value of an int or double property (arguments of an action such as the render window).
@@ -77,6 +87,7 @@ mockClipGetImage :: proc "c" (clip: OfxImageClipHandle, time: OfxTime, region: ^
         _ = mockSetInt(handle, OFX_IMAGE_PROP_ROW_BYTES, 0, image.row_bytes)
         _ = mockSetString(handle, OFX_IMAGE_EFFECT_PROP_PIXEL_DEPTH, 0, image.depth)
         _ = mockSetString(handle, OFX_IMAGE_EFFECT_PROP_COMPONENTS, 0, image.components)
+        _ = mockSetDouble(handle, OFX_IMAGE_PROP_PIXEL_ASPECT_RATIO, 0, image.pixel_aspect if image.pixel_aspect > 0 else 1)
         imageHandle^ = handle
         return OFX_STAT_OK
     }
