@@ -4,7 +4,7 @@ An image effect that makes a picture look like it went through NTSC composite vi
 [ntsc-rs](https://github.com/ntsc-rs/ntsc-rs) (MIT / ISC / Apache-2.0, a local checkout in the git ignored `references/ntsc-rs`); the code here is written again in Odin
 with the rules of this repository (no hidden allocations, buffers allocated once, plain data), it is not a translation line by line.
 
-Status: done. The 96 controls (`settings.odin`), the filters (`filter.odin`), YIQ and fields (`yiq.odin`), the NTSC chain (`effect.odin`), the noise (`noise.odin`), the VHS stages (`vhs.odin`)
+Status: done. The 101 controls (`settings.odin`), the filters (`filter.odin`), YIQ and fields (`yiq.odin`), the NTSC chain (`effect.odin`), the noise (`noise.odin`), the VHS stages (`vhs.odin`)
 and the plug-in (`ntsc.odin`) are written and tested; it was checked in a real host (Natron) and is listed in the effects demo. Bands of rows run on the host threads, filters and noise use SIMD
 lanes (`## Speed`).
 
@@ -31,7 +31,7 @@ initial condition (zero or the first sample) and an optional delay.
 
 ## Controls
 
-96 controls, all in `CONTROLS` (`settings.odin`) with name, label, kind, range and the default of ntsc-rs; the plug-in defines its parameters from that table and `SettingsFromValues`
+101 controls, all in `CONTROLS` (`settings.odin`) with name, label, kind, range and the default of ntsc-rs; the plug-in defines its parameters from that table and `SettingsFromValues`
 turns the values the host gives into `Settings`. Sections with a switch (composite noise, head switching, tracking noise, ringing, luma noise, chroma noise, VHS, scale) are a
 boolean parameter and the parameters of the section; a host without parameter groups shows them in a flat list (the `group` field names the section).
 
@@ -117,3 +117,9 @@ A "TV sync" section (off by default) warps the finished picture like a set whose
 - **Simulation**: the two circuits of a set. The vertical oscillator is pulled to the sync pulses inside a lock range and slips by the beat sqrt(detune^2 - lock^2) past it (so the roll speed follows from the knob); the horizontal oscillator is a row by row loop with a detector, a proportional and an integral term (the AFC, "AFC response") and a free running offset from the knob. Inside its range the picture slides as far as the loop strains; past it the loop slips and tears into bands, the colour wild. A head switch jump at the end of the field before and the hum pull the detector, so flagging is the loop settling and a slow AFC leans further. The loop of a field starts from a warm up of 64 rows, so a frame depends on nothing before it (any frame renders alone, in bands, on any number of threads); its constants are controls too ("... (simulation)").
 
 The sequence of the roll in the simulation is uniform (NTSCRT's is the continuous Adler beat with a sine lag). Like `rf_*`, `tv_*` are not ids of ntsc-rs; an NTSCRT look's `glitch.values` (`vertical_hold`, `horizontal_hold`, `afc_speed`, `hum`, `rf*`, `ghost_level`, `ghost_delay` in microseconds) are read by `PresetRead` into the same knobs, whichever model is chosen; the model and the constants are written and read as the `tv_*` ids of a preset of this plug-in.
+
+## Low resolution (the Downscale stage of NTSCRT)
+
+A "Low resolution" section (off by default; `resolution.odin`): the picture is resampled down to a width in columns (and the rows that keep its shape) and drawn back at its size with square pixels, after the NTSC chain and before the TV warps, like NTSCRT's pipeline. Six methods as in NTSCRT: Nearest (chunky), Nearest+ (a narrow Gaussian), Bilinear, Bicubic (Mitchell-Netravali), Lanczos-3, Area. The `downscale` section of an NTSCRT look (`enabled`, `width`, `method`) is read by `PresetRead`. The plug-in keeps the size of its output; NTSCRT makes the picture smaller. The rows are resampled per field, so an interlaced picture is taken down per field.
+
+Other NTSCRT stages (digital camera and codec, the VCR deck, tape and transport, the CRT shader) are not here yet.
