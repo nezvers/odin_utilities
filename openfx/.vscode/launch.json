@@ -42,6 +42,26 @@
             }
         },
         {
+            "name": "Run NTSC Bench",
+            "request": "launch",
+            "preLaunchTask": "Build NTSC Bench",
+            "args": ["1920", "1080", "5"],
+            "cwd": "${workspaceFolder}",
+
+            // Default for Windows
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/ntsc_bench.exe",
+
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/ntsc_bench.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/ntsc_bench.bin"
+            }
+        },
+        {
             "name": "Run Host Console Demo",
             "request": "launch",
             "preLaunchTask": "Build Host Demo",
