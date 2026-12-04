@@ -143,6 +143,10 @@ compression_loss 0.000000 0.033047 0.050626
 compression_loss_pattern 0.000000 0.057521 0.107902
 compression_concealment 0.000000 0.111123 0.046984
 compression_bit_errors 0.000000 0.000000 0.000712
+compression_keyframes 0.000000 0.000000 0.000000
+compression_datamosh 0.000000 0.000000 0.000000
+compression_mosh_motion 0.000000 0.000000 0.000000
+compression_mosh_speed 0.000000 0.000000 0.000000
 vcr_deck 0.000000 0.000000 0.000000
 vcr_seed 0.080366 0.080813 0.089082
 vcr_speed 0.000000 0.003063 0.006504

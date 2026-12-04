@@ -69,9 +69,9 @@ instanceFree :: proc "contextless" (effect: ofx.OfxImageEffectHandle) {
 
 // Planes for a picture of this size: the block of the instance when it is the right one, else a new one
 @(private="file")
-instanceWorkspace :: proc "contextless" (effect: ofx.OfxImageEffectHandle, inst: ^Instance, width, height: int, previous: bool) -> (workspace: Workspace, ok: bool) {
+instanceWorkspace :: proc "contextless" (effect: ofx.OfxImageEffectHandle, inst: ^Instance, width, height: int, previous, mosh: bool) -> (workspace: Workspace, ok: bool) {
     context = runtime.default_context()
-    need: int = WorkspaceFloats(width, height, previous)
+    need: int = WorkspaceFloats(width, height, previous, mosh)
     if inst.storage == nil || inst.floats < need || inst.width != width || inst.height != height {      // storage that is larger (the room for the picture before is left) is kept
         instanceRelease(inst)
         if memory == nil { return }
@@ -254,7 +254,7 @@ Job :: struct {
     window: [4]i32,         // x1, y1, x2, y2 of the picture
     field: Field,
     store: bool,            // false: pixels to planes, true: planes to pixels
-    into_previous: bool,    // false: pixels to the planes of the picture, true: to the planes of the picture before
+    target: [3][]f32,       // where the pixels of a source frame go: nil, the planes of the picture
     host_field: cstring,    // the field the host asked for: only its rows are written (both or none: every row)
 }
 
@@ -305,8 +305,8 @@ convertRows :: proc(index: int, count: int, arg: rawptr) {
                     if job.source.components == .YUVA { red, green, blue = yuvToRgb(red, green, blue, chromaOffset(job.source)) }
                 }
                 luma, in_phase, quadrature := RgbToYiq(red, green, blue)
-                if job.into_previous {
-                    job.workspace.previous[0][base + x], job.workspace.previous[1][base + x], job.workspace.previous[2][base + x] = luma, in_phase, quadrature
+                if job.target[0] != nil {
+                    job.target[0][base + x], job.target[1][base + x], job.target[2][base + x] = luma, in_phase, quadrature
                 } else {
                     job.workspace.y[base + x], job.workspace.i[base + x], job.workspace.q[base + x] = luma, in_phase, quadrature
                 }
@@ -340,12 +340,44 @@ runnerRun :: proc(user: rawptr, parts: int, body: proc(part, parts: int, arg: ra
 @(private="file")
 heldTime :: proc(effect: ofx.OfxImageEffectHandle, time: f64, settings: Settings) -> f64 {
     if !settings.camera.enabled || settings.camera.frame_rate <= 0 { return time }
-    source_rate: f64 = 25
+    return FrameHoldTime(time, f64(settings.camera.frame_rate), sourceRate(effect))
+}
+
+// The frame rate of the effect (the source), 25 when the host has none
+@(private="file")
+sourceRate :: proc(effect: ofx.OfxImageEffectHandle) -> f64 {
     set: ofx.OfxPropertySetHandle
     if !ofx.OfxFailed(effects.getPropertySet(effect, &set)) {
-        if rate, status := ofx.OfxPropGetDouble(properties, set, ofx.OFX_IMAGE_EFFECT_PROP_FRAME_RATE); !ofx.OfxFailed(status) && rate > 0 { source_rate = rate }
+        if rate, status := ofx.OfxPropGetDouble(properties, set, ofx.OFX_IMAGE_EFFECT_PROP_FRAME_RATE); !ofx.OfxFailed(status) && rate > 0 { return rate }
     }
-    return FrameHoldTime(time, f64(settings.camera.frame_rate), source_rate)
+    return 25
+}
+
+// What the loading of a source frame in the middle of a render needs
+@(private="file")
+SourceAt :: struct {
+    job: ^Job,
+    effect: ofx.OfxImageEffectHandle,
+    settings: ^Settings,
+}
+
+// The source frame `frame` into `into` planes (the held frame of a slow camera); false when the host has none or in another format than the picture
+@(private="file")
+sourceInto :: proc(at: ^SourceAt, frame: f64, into: [3][]f32) -> bool {
+    image, status := ofx.OfxImageFetch(effects, properties, at.effect, ofx.OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, heldTime(at.effect, frame, at.settings^))
+    if ofx.OfxFailed(status) { return false }
+    defer ofx.OfxImageRelease(effects, image)
+    if image.depth != at.job.source.depth || image.components != at.job.source.components { return false }
+    saved: ofx.OfxImage = at.job.source
+    at.job.source, at.job.target = image, into
+    ofx.OfxBandRun(threads, ofx.OfxCpus(threads), convertRows, at.job)
+    at.job.source, at.job.target = saved, {}
+    return true
+}
+
+@(private="file")
+moshLoad :: proc(user: rawptr, frame: int, into: [3][]f32) -> bool {
+    return sourceInto(cast(^SourceAt)user, f64(frame), into)
 }
 
 // The host asks which frames of the source a render needs: the held one (and the one before it for lost blocks that show the last picture)
@@ -394,7 +426,11 @@ render :: proc(effect: ofx.OfxImageEffectHandle, in_args: ofx.OfxPropertySetHand
     if width <= 0 || height <= 0 { return ofx.OFX_STAT_OK }
     // lost blocks of the compression show the picture before: the source one frame earlier (of the held one)
     wants_previous: bool = settings.compression.enabled && settings.compression.loss > 0 && settings.compression.concealment == .LAST_PICTURE
-    workspace, ok := instanceWorkspace(effect, inst, width, height, wants_previous)
+    // keyframes: the errors of the decoder that persist (a thrown away keyframe, added motion, lost blocks) are found again from the last keyframe it received
+    comp: Compression = settings.compression
+    interval: int = MoshInterval(comp.keyframes, sourceRate(effect))
+    wants_mosh: bool = comp.enabled && interval > 0 && (comp.datamosh > 0 || (comp.motion != .NONE && comp.motion_speed != 0) || wants_previous)
+    workspace, ok := instanceWorkspace(effect, inst, width, height, wants_previous, wants_mosh)
     if !ok { return ofx.OFX_STAT_ERR_MEMORY }
 
     frame: int = int(time + 0.5)
@@ -406,19 +442,15 @@ render :: proc(effect: ofx.OfxImageEffectHandle, in_args: ofx.OfxPropertySetHand
     job: ^Job = cast(^Job)raw
     job^ = {workspace = workspace, source = source, output = output, window = window, field = field, host_field = ofx.OfxFieldToRender(properties, in_args)}
     ofx.OfxBandRun(threads, ofx.OfxCpus(threads), convertRows, job)
-    if wants_previous {
-        before, before_status := ofx.OfxImageFetch(effects, properties, effect, ofx.OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, source_time - 1)
-        if !ofx.OfxFailed(before_status) {
-            if before.depth == source.depth && before.components == source.components {
-                job.source, job.into_previous = before, true
-                ofx.OfxBandRun(threads, ofx.OfxCpus(threads), convertRows, job)
-                job.source, job.into_previous = source, false
-            } else {
-                job.workspace.previous = {}                   // another format: no picture before
-            }
-            ofx.OfxImageRelease(effects, before)
-        } else {
-            job.workspace.previous = {}
+    at: SourceAt = {job = job, effect = effect, settings = &settings}
+    if wants_previous && !sourceInto(&at, time - 1, job.workspace.previous) { job.workspace.previous = {} }      // no picture before: the block stays as it is
+    if wants_mosh {
+        planes: MoshPlanes = job.workspace.mosh
+        frame_mul: int = 2 if field == .INTERLEAVED_UPPER || field == .INTERLEAVED_LOWER else 1
+        // the replay writes the picture the decoder held before into `previous` (when it has planes)
+        if MoshReplay(comp, interval, frame, width, height, &planes, job.workspace.scratch, job.workspace.previous, u64(u32(settings.random_seed)), frame_mul, moshLoad, &at, {parts = ofx.OfxCpus(threads), run = runnerRun}) {
+            job.workspace.mosh = planes
+            job.workspace.mosh.active = true
         }
     }
     // wide pixels (aspect above 1) hold less of the picture horizontally, so the horizontal filters shrink by the same ratio
