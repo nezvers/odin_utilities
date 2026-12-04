@@ -315,14 +315,12 @@ run :: proc(runner: Runner, items: int, job: ^MoshJob) {
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
-@(private="file")
 MoshTest :: struct {
     width, height: int,
     frames: [][3][]f32,                 // the source frames
     loads: int,                         // how many were asked for
 }
 
-@(private="file")
 moshTestLoad :: proc(user: rawptr, frame: int, into: [3][]f32) -> bool {
     test: ^MoshTest = cast(^MoshTest)user
     test.loads += 1
@@ -337,7 +335,6 @@ moshStripes :: proc(width, height, frame, speed: int, plane: []f32) {
     for y in 0 ..< height { for x in 0 ..< width { plane[y * width + x] = 0.8 if ((x - frame * speed + 1024) / 8) % 2 == 0 else 0.2 } }
 }
 
-@(private="file")
 moshSetup :: proc(width, height, count, speed: int, storage: []f32) -> (test: MoshTest, planes: MoshPlanes) {
     plane: int = width * height
     test = {width = width, height = height, frames = make([][3][]f32, count, context.temp_allocator)}
