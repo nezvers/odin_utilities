@@ -1,4 +1,5 @@
-// The NTSC effect without a host: `odin run openfx/example_ntsc/tool/ntsc_png -o:speed -- input.png output.png [frames [seed]]`.
+// The NTSC effect without a host: `odin run openfx/example_ntsc/tool/ntsc_png -o:speed -- input.png output.png [--frames N] [--set name=value]...`.
+// `--set name=value` changes a control (names and ranges: `--list`; a switch takes 0/1, on/off or true/false, a choice the number of the option).
 // One frame writes output.png; several frames write output_0001.png, output_0002.png ... (the noise follows the frame number, so a still picture becomes a moving one).
 // It shows that the effect core (`EffectRun`) has no OpenFX in it: any front end feeds it rows of float RGBA and takes rows back.
 package main
@@ -12,14 +13,33 @@ import "core:strconv"
 import "core:strings"
 import ntsc "../.."
 
+USAGE :: "usage: ntsc_png input.png output.png [--frames N] [--set name=value]...   |   ntsc_png --list"
+
 main :: proc() {
+    if len(os.args) == 2 && os.args[1] == "--list" {
+        for info in ntsc.CONTROLS { fmt.printfln("%-34s %-8v default %v  range %v .. %v", info.name, info.kind, info.default, info.min, info.max) }
+        return
+    }
     if len(os.args) < 3 {
-        fmt.eprintln("usage: ntsc_png input.png output.png [frames [seed]]")
+        fmt.eprintln(USAGE)
         os.exit(2)
     }
-    frames, seed: int = 1, 0
-    if len(os.args) > 3 { frames, _ = strconv.parse_int(os.args[3]) }
-    if len(os.args) > 4 { seed, _ = strconv.parse_int(os.args[4]) }
+    frames: int = 1
+    values: ntsc.ControlValues = ntsc.ControlDefaults()
+    for i := 3; i < len(os.args); i += 1 {
+        switch os.args[i] {
+        case "--frames":
+            i += 1
+            if i >= len(os.args) { fmt.eprintln(USAGE); os.exit(2) }
+            frames, _ = strconv.parse_int(os.args[i])
+        case "--set":
+            i += 1
+            if i >= len(os.args) || !setControl(&values, os.args[i]) { fmt.eprintfln("cannot set %s (see --list)", os.args[i] if i < len(os.args) else ""); os.exit(2) }
+        case:
+            fmt.eprintln(USAGE)
+            os.exit(2)
+        }
+    }
     frames = max(frames, 1)
 
     picture, err := png.load_from_file(os.args[1], {.alpha_add_if_missing})
@@ -43,8 +63,7 @@ main :: proc() {
     result: [][4]u8 = make([][4]u8, width * height)
     defer delete(result)
 
-    settings: ntsc.Settings = ntsc.SettingsDefault()
-    settings.random_seed = i32(seed)
+    settings: ntsc.Settings = ntsc.SettingsFromValues(values)
     for frame in 0 ..< frames {
         field: ntsc.Field = ntsc.FieldOf(settings.use_field, frame)
         for y in 0 ..< height {
@@ -67,4 +86,22 @@ main :: proc() {
         }
         fmt.println("wrote", path)
     }
+}
+
+// "name=value": the control of that name, the value held to its range
+setControl :: proc(values: ^ntsc.ControlValues, text: string) -> bool {
+    name, _, value_text := strings.partition(text, "=")
+    value: f64
+    switch value_text {
+    case "on", "true": value = 1
+    case "off", "false": value = 0
+    case:
+        parsed, ok := strconv.parse_f64(value_text)
+        if !ok { return false }
+        value = parsed
+    }
+    for info, control in ntsc.CONTROLS {
+        if string(info.name) == name { values[control] = ntsc.ControlClamp(control, value); return true }
+    }
+    return false
 }
