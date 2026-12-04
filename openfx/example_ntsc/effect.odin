@@ -32,7 +32,6 @@ InitialCondition :: enum {
     FIRST_SAMPLE,
 }
 
-@(private="file")
 filterPlane :: proc(plane: []f32, width: int, filter: Filter, initial: InitialCondition, delay: int) {
     for start := 0; start + width <= len(plane); start += width {
         row: []f32 = plane[start:start + width]
@@ -227,7 +226,8 @@ EffectField :: proc(ctx: ^Context, settings: ^Settings, rows: ^Rows) {
     passCompositeSharpening(ctx, rows, settings.composite_sharpening)
     if settings.composite_noise.enabled { passCompositeNoise(ctx, rows, settings.composite_noise) }
     passSnow(ctx, rows, settings.snow_intensity, settings.snow_anisotropy)
-    // head switching and tracking noise go here
+    if settings.head_switching.enabled { passHeadSwitching(ctx, rows, settings) }
+    if settings.tracking_noise.enabled { passTrackingNoise(ctx, rows, settings) }
     passDemodulate(ctx, rows, settings.chroma_demodulation)
     passLumaSmear(ctx, rows, settings.luma_smear)
     if settings.ringing.enabled { passRinging(ctx, rows, settings.ringing.frequency, settings.ringing.power, settings.ringing.intensity) }
@@ -238,7 +238,15 @@ EffectField :: proc(ctx: ^Context, settings: ^Settings, rows: ^Rows) {
     }
     if settings.chroma_phase_error > 0 { passChromaPhaseError(rows, settings.chroma_phase_error) }
     if settings.chroma_phase_noise > 0 { passChromaPhaseNoise(ctx, rows, settings.chroma_phase_noise) }
-    // chroma delay and the VHS passes go here
+    if settings.chroma_delay_horizontal != 0 || settings.chroma_delay_vertical != 0 {
+        passChromaDelay(ctx, rows, settings.chroma_delay_horizontal, settings.chroma_delay_vertical)
+    }
+    if settings.vhs.enabled {
+        if settings.vhs.edge_wave && settings.vhs.edge_wave_intensity > 0 { passVhsEdgeWave(ctx, rows, settings) }
+        passTapeSpeed(ctx, rows, settings.vhs.tape_speed, settings.filter_type)
+        passChromaLoss(ctx, rows, settings.vhs.chroma_loss)
+        if settings.vhs.sharpen { passVhsSharpen(ctx, rows, settings) }
+    }
     if settings.chroma_vert_blend { passChromaVertBlend(rows) }
     passChromaLowpass(ctx, rows, settings.chroma_lowpass_out, settings.filter_type)
 }
@@ -366,4 +374,27 @@ test_the_default_settings_give_the_same_noisy_picture_every_time_and_a_seed_chan
     c: [3]f32 = runFlat(&settings, {0.6, 0.4, 0.3})
     testing.expect(t, a != c, "another seed gives another picture")
     for channel in a { testing.expect(t, channel > 0 && channel < 1.2, "a sane picture") }
+}
+
+@(test)
+test_every_pass_on_at_once_gives_finite_numbers_in_every_field :: proc(t: ^testing.T) {
+    for use in UseField {
+        settings: Settings = SettingsDefault()
+        settings.use_field = use
+        settings.vhs.enabled, settings.vhs.edge_wave, settings.vhs.sharpen = true, true, true
+        settings.chroma_vert_blend = true
+        settings.chroma_delay_horizontal, settings.chroma_delay_vertical = 3.5, 1
+        width, height :: 48, 12
+        storage: [4 * width * height]f32
+        workspace: Workspace = WorkspaceMake(storage[:], width, height)
+        field: Field = FieldOf(use, 1)
+        row: [width * 4]f32
+        for x in 0 ..< width { row[4 * x], row[4 * x + 1], row[4 * x + 2], row[4 * x + 3] = f32(x) / width, 0.5, 1 - f32(x) / width, 1 }
+        for y in 0 ..< height { FieldLoadRow(&workspace, field, y, row[:]) }
+        EffectRun(&workspace, &settings, field, 1, {1, 1})
+        for y in 0 ..< height {
+            FieldStoreRow(&workspace, y, row[:])
+            for value in row { testing.expectf(t, value == value && abs(value) < 100, "%v: row %d has %v", use, y, value) }
+        }
+    }
 }
