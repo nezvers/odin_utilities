@@ -4,7 +4,7 @@ An image effect that makes a picture look like it went through NTSC composite vi
 [ntsc-rs](https://github.com/ntsc-rs/ntsc-rs) (MIT / ISC / Apache-2.0, a local checkout in the git ignored `references/ntsc-rs`); the code here is written again in Odin
 with the rules of this repository (no hidden allocations, buffers allocated once, plain data), it is not a translation line by line.
 
-Status: done. The 166 controls (`settings.odin`), the filters (`filter.odin`), YIQ and fields (`yiq.odin`), the NTSC chain (`effect.odin`), the noise (`noise.odin`), the VHS stages (`vhs.odin`)
+Status: done. The 167 controls (`settings.odin`), the filters (`filter.odin`), YIQ and fields (`yiq.odin`), the NTSC chain (`effect.odin`), the noise (`noise.odin`), the VHS stages (`vhs.odin`)
 and the plug-in (`ntsc.odin`) are written and tested; it was checked in a real host (Natron) and is listed in the effects demo. Bands of rows run on the host threads, filters and noise use SIMD
 lanes (`## Speed`).
 
@@ -31,7 +31,7 @@ initial condition (zero or the first sample) and an optional delay.
 
 ## Controls
 
-166 controls, all in `CONTROLS` (`settings.odin`) with name, label, kind, range and the default of ntsc-rs; the plug-in defines its parameters from that table and `SettingsFromValues`
+167 controls, all in `CONTROLS` (`settings.odin`) with name, label, kind, range and the default of ntsc-rs; the plug-in defines its parameters from that table and `SettingsFromValues`
 turns the values the host gives into `Settings`. Sections with a switch (composite noise, head switching, tracking noise, ringing, luma noise, chroma noise, VHS, scale) are a
 boolean parameter and the parameters of the section; a host without parameter groups shows them in a flat list (the `group` field names the section).
 
@@ -134,9 +134,11 @@ A "Camera" section (off by default; `camera.odin`) comes first in the chain: sen
 
 Every stage has its own switch, so the plug-in can stand in for a separate one: "NTSC signal" (on by default, with `ntsc_enabled` of an NTSCRT look) is the switch of the whole composite chain: the input filters, the signal and its noise, the VHS section, ringing and the rest; off, the picture is not turned into a signal and the other stages (camera, compression, resolution, VCR deck, TV, CRT) run on their own. The RF input is part of the signal and needs it on. One plug-in keeps the order of the stages fixed; a host that wants another order puts several instances of it in a row, each with its own stages on.
 
+The camera also has a **frame rate**: the picture holds the source frame the camera took last (`FrameHoldTime`). It works through the time the plug-in fetches the source at, and the plug-in answers the frames needed action with that held frame, so it needs no history of its own; the rate of the source is the effect's frame rate (25 when the host has none).
+
 ## Compression (the compression half of the Digital video stage of NTSCRT)
 
-A "Compression" section (off by default; `compression.odin`) puts the picture through the block transform of a lossy codec, after the camera and before the signal is made: the colour kept at 4:2:2, 4:2:0 or 4:1:1 and decoded smooth or blocky; blocks of 4, 8 or 16 pixels through the DCT with the quantiser of JPEG (the tables of the standard scaled by the quality as libjpeg does: flat tiles, ringing, lost detail); deblocking (small steps at block edges are smoothed, real edges stay); generations (coded again with the blocks a few samples elsewhere); data loss (runs of blocks, single blocks, rows of blocks, shown as gray, green, or the row above pulled down) and bit errors (striped blocks, level errors that carry on along the row). The bands of rows are cut along the block grid, so the picture does not depend on the number of threads. Not here, because they need the frames before: keyframes, datamosh and added motion, frame rate, the bitrate and its buffer, and "Last picture" concealment (nothing shows); also the Video 1 codec and the fields of the capture. `PresetRead` reads these knobs from the `digital` section of an NTSCRT look.
+A "Compression" section (off by default; `compression.odin`) puts the picture through the block transform of a lossy codec, after the camera and before the signal is made: the colour kept at 4:2:2, 4:2:0 or 4:1:1 and decoded smooth or blocky; blocks of 4, 8 or 16 pixels through the DCT with the quantiser of JPEG (the tables of the standard scaled by the quality as libjpeg does: flat tiles, ringing, lost detail); deblocking (small steps at block edges are smoothed, real edges stay); generations (coded again with the blocks a few samples elsewhere); data loss (runs of blocks, single blocks, rows of blocks, shown as gray, green, or the row above pulled down) and bit errors (striped blocks, level errors that carry on along the row). The bands of rows are cut along the block grid, so the picture does not depend on the number of threads. Not here, because they need the frames before: keyframes, datamosh and added motion, the bitrate and its buffer, and "Last picture" concealment (nothing shows); also the Video 1 codec and the fields of the capture. `PresetRead` reads these knobs from the `digital` section of an NTSCRT look.
 
 ## VCR deck and tape (the Deck and Tape knobs of the Glitch stage of NTSCRT)
 

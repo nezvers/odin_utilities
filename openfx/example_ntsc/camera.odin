@@ -22,6 +22,7 @@ Camera :: struct {
     saturation: f32,                    // 0 .. 2
     sharpen: f32,                       // 0 .. 1
     halo: f32,                          // pixels
+    frame_rate: f32,                    // frames a second the camera takes (0: every frame of the source); acts through the time the host fetches the source at, see FrameHoldTime
 }
 
 CAMERA_NOISE_LUMA :: 0.03               // the standard deviation of the noise at 100%, in the units of the picture (0 .. 1)
@@ -32,6 +33,14 @@ CAMERA_SMEAR_GAIN :: 2
 CAMERA_WB_RANGE :: 0.25                 // the red and blue gain a white balance of 100% moves by
 CAMERA_TINT_RANGE :: 0.2
 CAMERA_SHARPEN_AMOUNT :: 1.5
+
+// The time of the source frame a camera of `rate` frames a second shows at `time` when the source has `source_rate`: the frame it took last, held until its next one. 0 or a rate at or above the
+// source's keeps every frame. The plug-in fetches the source at this time, so a host that caches or renders ahead has to be told (the frames needed action).
+FrameHoldTime :: proc(time: f64, rate, source_rate: f64) -> f64 {
+    if rate <= 0 || source_rate <= 0 || rate >= source_rate { return time }
+    step: f64 = source_rate / rate
+    return math.floor(math.floor(time / step + 1e-6) * step + 0.5)
+}
 
 // The sum of the light above the threshold of every column of the whole picture, divided by the rows: the streak of every column, in the first row of the scratch
 passCameraSmearSum :: proc(rows: ^Rows, camera: Camera) {
@@ -204,4 +213,15 @@ test_sharpening_makes_halos_reduction_smooths_and_the_smear_streaks_a_column :: 
 test_the_tone_curve_rolls_the_highlights_off_instead_of_clipping :: proc(t: ^testing.T) {
     testing.expect_value(t, cameraTone(0.4, 0.6), f32(0.4))
     testing.expect(t, cameraTone(1.5, 0.6) < 1 && cameraTone(1.5, 0.6) > cameraTone(1.0, 0.6), "brighter stays brighter but below 1")
+}
+
+@(test)
+test_a_slow_camera_holds_the_source_frame_until_its_next_one :: proc(t: ^testing.T) {
+    testing.expect_value(t, FrameHoldTime(7, 0, 24), 7)                         // 0 keeps every frame
+    testing.expect_value(t, FrameHoldTime(7, 24, 24), 7)
+    testing.expect_value(t, FrameHoldTime(7, 60, 24), 7)                        // a camera faster than the source adds nothing
+    for time in ([]f64{0, 1}) { testing.expect_value(t, FrameHoldTime(time, 12, 24), 0) }        // every second frame
+    for time in ([]f64{2, 3}) { testing.expect_value(t, FrameHoldTime(time, 12, 24), 2) }
+    testing.expect_value(t, FrameHoldTime(8, 8, 24), 6)                         // every third
+    testing.expect_value(t, FrameHoldTime(5, 8, 24), 3)
 }
