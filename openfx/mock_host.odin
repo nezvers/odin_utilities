@@ -6,10 +6,10 @@ package openfx
 
 import "core:c"
 
-OFX_MOCK_PROPS  :: 32      // properties of one set
+OFX_MOCK_PROPS  :: 24      // properties of one set
 OFX_MOCK_VALUES :: 8       // values of one property
-OFX_MOCK_SETS   :: 16      // property sets: the host, the effect, and one per defined clip or parameter
-OFX_MOCK_PARAMS :: 8
+OFX_MOCK_SETS   :: 72      // property sets: the host, the effect, and one per defined clip or parameter (the ntsc plug-in has 56 parameters)
+OFX_MOCK_PARAMS :: 64
 OFX_MOCK_KEYS   :: 8       // keyframes of one parameter
 OFX_MOCK_IMAGES :: 4
 
@@ -19,10 +19,12 @@ OfxMockProp :: struct {
     name:     cstring,
     kind:     OfxMockKind,
     count:    int,
-    strings:  [OFX_MOCK_VALUES]cstring,
-    ints:     [OFX_MOCK_VALUES]c.int,
-    doubles:  [OFX_MOCK_VALUES]c.double,
-    pointers: [OFX_MOCK_VALUES]rawptr,
+    using values: struct #raw_union {      // a property has one kind: the values share the space (the mock holds many sets)
+        strings:  [OFX_MOCK_VALUES]cstring,
+        ints:     [OFX_MOCK_VALUES]c.int,
+        doubles:  [OFX_MOCK_VALUES]c.double,
+        pointers: [OFX_MOCK_VALUES]rawptr,
+    },
 }
 
 OfxMockSet :: struct {
