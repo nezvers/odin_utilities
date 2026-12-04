@@ -353,7 +353,6 @@ passSnow :: proc(ctx: ^Context, rows: ^Rows, intensity, anisotropy: f32) {
 }
 
 // Rotates the color (I, Q) of one row by a fraction of a turn
-@(private="file")
 rotateRow :: proc(i, q: []f32, turns: f32) {
     angle: f32 = turns * math.PI * 2
     s, c := math.sincos(angle)
