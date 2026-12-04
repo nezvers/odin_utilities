@@ -63,3 +63,7 @@ Everything of ntsc-rs that is a control is implemented; the demo "effects" lists
 picture is the same for every number of threads. On a 32 thread machine (2026-12-04), 1920 x 1080, the defaults of ntsc-rs with VHS on: about 143 ms with one thread, 80 ms with two,
 51 ms with four, 35 ms with eight and 29 ms with sixteen (x1.8, x2.8, x4.1, x4.9); more threads do not help (the stages that run on the calling thread, head switching, tracking noise, edge
 wave and chroma loss, and the cost of making the threads for every banded stage in the bench, are the rest). The plug-in uses the thread suite of the host instead.
+
+Per stage (the bench prints it too, defaults, NOTCH, ms a frame, 1 thread / 8 threads): input filters, modulation, noise 30.7 / 4.4; demodulation, smear, noise 78.0 / 11.7; tape speed 12.2 / 1.9;
+output low-pass 6.1 / 1.1; vhs sharpen 3.0 / 0.7; edge wave 4.1 / 4.3 (serial); tracking noise 0.2, head switching and chroma loss about 0. The one serial stage that matters is the edge wave
+(about 17 % of a frame with 8 threads); the demodulation stage is the biggest banded one.

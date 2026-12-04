@@ -287,6 +287,12 @@ Runner :: struct {
     user: rawptr,
     parts: int,
     run: proc(user: rawptr, parts: int, body: proc(part, parts: int, arg: rawptr), arg: rawptr),
+    mark: proc(user: rawptr, stage: string),      // optional: called when a stage of a field begins and once when the field is done ("end"), for timing
+}
+
+@(private="file")
+mark :: proc(runner: Runner, stage: string) {
+    if runner.mark != nil { runner.mark(runner.user, stage) }
 }
 
 @(private="file")
@@ -345,6 +351,10 @@ bandBody :: proc(part, parts: int, arg: rawptr) {
 @(private="file")
 runBand :: proc(runner: Runner, band: ^Band, stage: BandStage) {
     band.stage = stage
+    if runner.mark != nil {
+        names: [BandStage]string = {.INPUT = "input filters, modulation, noise", .COPY = "copy of the signal", .MIDDLE = "demodulation, smear, noise", .DELAY = "chroma delay", .BLEND = "vertical blend", .STORE = "store of the planes", .TAPE = "tape speed", .SHARPEN = "vhs sharpen", .OUTPUT = "output low-pass"}
+        mark(runner, names[stage])
+    }
     parts: int = min(runner.parts, band.rows.count)
     if runner.run == nil || parts <= 1 {
         bandBody(0, 1, band)
@@ -357,8 +367,8 @@ EffectField :: proc(ctx: ^Context, settings: ^Settings, rows: ^Rows, runner: Run
     mode: ChromaDemodulation = DemodulationResolve(rows.count, rows.width, settings.chroma_demodulation)
     band: Band = {ctx = ctx, settings = settings, rows = rows, demodulation = mode}
     runBand(runner, &band, .INPUT)
-    if settings.head_switching.enabled { passHeadSwitching(ctx, rows, settings) }
-    if settings.tracking_noise.enabled { passTrackingNoise(ctx, rows, settings) }
+    if settings.head_switching.enabled { mark(runner, "head switching"); passHeadSwitching(ctx, rows, settings) }
+    if settings.tracking_noise.enabled { mark(runner, "tracking noise"); passTrackingNoise(ctx, rows, settings) }
     runBand(runner, &band, .COPY)           // every row is copied before any band demodulates: the filters read the rows around
     runBand(runner, &band, .MIDDLE)
     if settings.chroma_delay_horizontal != 0 || settings.chroma_delay_vertical != 0 {
@@ -369,8 +379,9 @@ EffectField :: proc(ctx: ^Context, settings: ^Settings, rows: ^Rows, runner: Run
         }
     }
     if settings.vhs.enabled {
-        if settings.vhs.edge_wave && settings.vhs.edge_wave_intensity > 0 { passVhsEdgeWave(ctx, rows, settings) }
+        if settings.vhs.edge_wave && settings.vhs.edge_wave_intensity > 0 { mark(runner, "edge wave"); passVhsEdgeWave(ctx, rows, settings) }
         if settings.vhs.tape_speed != .NONE { runBand(runner, &band, .TAPE) }
+        mark(runner, "chroma loss")
         passChromaLoss(ctx, rows, settings.vhs.chroma_loss)
         if settings.vhs.sharpen { runBand(runner, &band, .SHARPEN) }
     }
@@ -382,6 +393,7 @@ EffectField :: proc(ctx: ^Context, settings: ^Settings, rows: ^Rows, runner: Run
         }
     }
     runBand(runner, &band, .OUTPUT)
+    mark(runner, "end")
 }
 
 // The effect on a loaded workspace (`FieldLoadRow` for every row of the picture): the field or both fields of an interleaved picture, then the planes put in the order of the picture
