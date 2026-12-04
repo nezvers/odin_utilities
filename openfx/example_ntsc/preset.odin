@@ -162,10 +162,11 @@ PresetRead :: proc(text: string, values: ^ControlValues, allocator := context.te
     if section, has_section := root.(json.Object)["digital"].(json.Object); has_section {
         if enabled, has := section["enabled"].(json.Boolean); has { values[.COMPRESSION] = 1 if bool(enabled) else 0 }
         digital, _ := section["values"].(json.Object)
-        pairs: [14][2]string = {{"block_size", "compression_block"}, {"chroma", "compression_chroma"}, {"chroma_upsampling", "compression_upsampling"}, {"quality", "compression_quality"},
+        pairs: [17][2]string = {{"block_size", "compression_block"}, {"chroma", "compression_chroma"}, {"chroma_upsampling", "compression_upsampling"}, {"quality", "compression_quality"},
                                 {"deblocking", "compression_deblocking"}, {"generations", "compression_generations"}, {"data_loss", "compression_loss"},
                                 {"loss_pattern", "compression_loss_pattern"}, {"concealment", "compression_concealment"}, {"bit_errors", "compression_bit_errors"},
-                                {"keyframe_interval", "compression_keyframes"}, {"datamosh", "compression_datamosh"}, {"mosh_motion", "compression_mosh_motion"}, {"mosh_speed", "compression_mosh_speed"}}
+                                {"keyframe_interval", "compression_keyframes"}, {"datamosh", "compression_datamosh"}, {"mosh_motion", "compression_mosh_motion"}, {"mosh_speed", "compression_mosh_speed"},
+                                {"bitrate_limit", "compression_bitrate"}, {"fixed_bitrate", "compression_fixed_bitrate"}, {"rate_buffer", "compression_buffer"}}
         for pair in pairs {
             number, is_number := presetNumber(digital[pair[0]])
             if !is_number { continue }
