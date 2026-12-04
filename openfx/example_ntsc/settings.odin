@@ -119,6 +119,7 @@ Settings :: struct {
         with_video_size: bool,
     },
     rf: Rf,
+    tv: Tv,
 }
 
 Control :: enum {
@@ -190,6 +191,12 @@ Control :: enum {
     RF_SMEAR,
     RF_SOFT,
     RF_OFFSET,
+    TV,
+    TV_ROLL,
+    TV_SLIDE,
+    TV_BEND,
+    TV_HUM,
+    TV_TEAR,
 }
 
 ControlKind :: enum {
@@ -300,6 +307,12 @@ CONTROLS := [Control]ControlInfo{
     .RF_SMEAR = {"rf_smear", "Tuner smear", "The colour arrives late and is drawn out to the right", .DOUBLE, 0, 1, 0, false, nil, "rf"},
     .RF_SOFT = {"rf_soft", "Softness", "The bandwidth of the brightness comes down: fine detail goes", .DOUBLE, 0, 1, 0, false, nil, "rf"},
     .RF_OFFSET = {"rf_offset", "Tuner offset", "The set is tuned off the channel: the colour weakens and wanders", .DOUBLE, 0, 1, 0, false, nil, "rf"},
+    .TV = {"tv", "TV sync", "The television loses its hold on the picture: it rolls, slides, tears, leans and hums (the knobs are from NTSCRT, the shapes are ours)", .BOOL, 0, 1, 0, false, nil, "tv"},
+    .TV_ROLL = {"tv_roll", "Vertical hold", "Near the middle the picture holds; past a tenth either way it rolls, a black bar crossing it", .DOUBLE, -1, 1, 0, false, nil, "tv"},
+    .TV_SLIDE = {"tv_slide", "Horizontal hold", "Off the middle the picture slides sideways; past 0.6 the lock breaks and it tears into slanted bands with wild colour", .DOUBLE, -1, 1, 0, false, nil, "tv"},
+    .TV_BEND = {"tv_bend", "Flagging", "The top of the picture leans sideways", .DOUBLE, 0, 1, 0, false, nil, "tv"},
+    .TV_HUM = {"tv_hum", "Hum bars", "Bars of light and dark drift up the picture and bend it", .DOUBLE, 0, 1, 0, false, nil, "tv"},
+    .TV_TEAR = {"tv_tear", "Tearing", "How often a band of rows jumps sideways for a frame", .DOUBLE, 0, 1, 0, false, nil, "tv"},
 }
 
 ControlValues :: [Control]f64
@@ -362,6 +375,10 @@ SettingsFromValues :: proc(values: ControlValues) -> (settings: Settings) {
     settings.chroma_vert_blend = flag(values, .CHROMA_VERT_BLEND)
     settings.chroma_lowpass_out = ChromaLowpass(whole(values, .CHROMA_LOWPASS_OUT))
     settings.scale = {enabled = flag(values, .SCALE), horizontal = real(values, .SCALE_HORIZONTAL), vertical = real(values, .SCALE_VERTICAL), with_video_size = flag(values, .SCALE_WITH_VIDEO_SIZE)}
+    settings.tv = {
+        enabled = flag(values, .TV), roll = real(values, .TV_ROLL), slide = real(values, .TV_SLIDE), bend = real(values, .TV_BEND),
+        hum = real(values, .TV_HUM), tear = real(values, .TV_TEAR),
+    }
     settings.rf = {
         enabled = flag(values, .RF), ghost = real(values, .RF_GHOST), ghost_delay = whole(values, .RF_GHOST_DELAY), crawl = real(values, .RF_CRAWL),
         color = real(values, .RF_COLOR), smear = real(values, .RF_SMEAR), soft = real(values, .RF_SOFT), offset = real(values, .RF_OFFSET),
