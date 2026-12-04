@@ -4,7 +4,7 @@ An image effect that makes a picture look like it went through NTSC composite vi
 [ntsc-rs](https://github.com/ntsc-rs/ntsc-rs) (MIT / ISC / Apache-2.0, a local checkout in the git ignored `references/ntsc-rs`); the code here is written again in Odin
 with the rules of this repository (no hidden allocations, buffers allocated once, plain data), it is not a translation line by line.
 
-Status: done. The 132 controls (`settings.odin`), the filters (`filter.odin`), YIQ and fields (`yiq.odin`), the NTSC chain (`effect.odin`), the noise (`noise.odin`), the VHS stages (`vhs.odin`)
+Status: done. The 143 controls (`settings.odin`), the filters (`filter.odin`), YIQ and fields (`yiq.odin`), the NTSC chain (`effect.odin`), the noise (`noise.odin`), the VHS stages (`vhs.odin`)
 and the plug-in (`ntsc.odin`) are written and tested; it was checked in a real host (Natron) and is listed in the effects demo. Bands of rows run on the host threads, filters and noise use SIMD
 lanes (`## Speed`).
 
@@ -31,7 +31,7 @@ initial condition (zero or the first sample) and an optional delay.
 
 ## Controls
 
-132 controls, all in `CONTROLS` (`settings.odin`) with name, label, kind, range and the default of ntsc-rs; the plug-in defines its parameters from that table and `SettingsFromValues`
+143 controls, all in `CONTROLS` (`settings.odin`) with name, label, kind, range and the default of ntsc-rs; the plug-in defines its parameters from that table and `SettingsFromValues`
 turns the values the host gives into `Settings`. Sections with a switch (composite noise, head switching, tracking noise, ringing, luma noise, chroma noise, VHS, scale) are a
 boolean parameter and the parameters of the section; a host without parameter groups shows them in a flat list (the `group` field names the section).
 
@@ -130,4 +130,8 @@ A "CRT" section (off by default; `crt.odin`) is the last stage, after the TV war
 
 A "Camera" section (off by default; `camera.odin`) comes first in the chain: sensor noise (new every frame, much stronger in the colour) with low-light noise (up to 8 times in dark parts) and noise reduction, vertical smear (a bright spot leaks into its column), white balance, tint, saturation, CCD response (more gain and a highlight knee) and sharpening with a halo width. The ids and meaning follow NTSCRT, the arithmetic is ours; sharpening and noise reduction work along the rows only. `PresetRead` reads the same knobs from the `digital` section of an NTSCRT look. Not here: the sensor mosaic and aliasing, fields and frame rate (the camera works on the single frame it is given).
 
-Other NTSCRT stages (the compression half of Digital video: DCT blocks, chroma subsampling, quality, data loss, bit errors, datamosh; the VCR deck, tape and transport) are not here yet.
+## Compression (the compression half of the Digital video stage of NTSCRT)
+
+A "Compression" section (off by default; `compression.odin`) puts the picture through the block transform of a lossy codec, after the camera and before the signal is made: the colour kept at 4:2:2, 4:2:0 or 4:1:1 and decoded smooth or blocky; blocks of 4, 8 or 16 pixels through the DCT with the quantiser of JPEG (the tables of the standard scaled by the quality as libjpeg does: flat tiles, ringing, lost detail); deblocking (small steps at block edges are smoothed, real edges stay); generations (coded again with the blocks a few samples elsewhere); data loss (runs of blocks, single blocks, rows of blocks, shown as gray, green, or the row above pulled down) and bit errors (striped blocks, level errors that carry on along the row). The bands of rows are cut along the block grid, so the picture does not depend on the number of threads. Not here, because they need the frames before: keyframes, datamosh and added motion, frame rate, the bitrate and its buffer, and "Last picture" concealment (nothing shows); also the Video 1 codec and the fields of the capture. `PresetRead` reads these knobs from the `digital` section of an NTSCRT look.
+
+Other NTSCRT stages (the VCR deck, tape and transport) are not here yet.

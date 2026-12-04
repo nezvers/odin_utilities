@@ -132,6 +132,21 @@ PresetRead :: proc(text: string, values: ^ControlValues, allocator := context.te
             }
         }
     }
+    // the compression half of the same section: the switch is the one of the camera
+    if section, has_section := root.(json.Object)["digital"].(json.Object); has_section {
+        if enabled, has := section["enabled"].(json.Boolean); has { values[.COMPRESSION] = 1 if bool(enabled) else 0 }
+        digital, _ := section["values"].(json.Object)
+        pairs: [10][2]string = {{"block_size", "compression_block"}, {"chroma", "compression_chroma"}, {"chroma_upsampling", "compression_upsampling"}, {"quality", "compression_quality"},
+                                {"deblocking", "compression_deblocking"}, {"generations", "compression_generations"}, {"data_loss", "compression_loss"},
+                                {"loss_pattern", "compression_loss_pattern"}, {"concealment", "compression_concealment"}, {"bit_errors", "compression_bit_errors"}}
+        for pair in pairs {
+            number, is_number := presetNumber(digital[pair[0]])
+            if !is_number { continue }
+            for info, which in CONTROLS {
+                if string(info.name) == pair[1] { values[which] = ControlClamp(which, number); named += 1 }
+            }
+        }
+    }
     // the CRT shader: the switch and the parameters of the preset it names
     if section, has_section := root.(json.Object)["shader"].(json.Object); has_section {
         if enabled, has := section["enabled"].(json.Boolean); has { values[.CRT] = 1 if bool(enabled) else 0; named += 1 }
@@ -271,6 +286,19 @@ test_the_glitch_values_of_an_ntscrt_look_set_the_tv_knobs_of_both_models :: proc
     testing.expect_value(t, values[.CAMERA_NOISE], 0.6)
     testing.expect_value(t, values[.CAMERA_SATURATION], 1.4)
     testing.expect_value(t, values[.CAMERA_SHARPEN], 0.3)
+    values = ControlDefaults()
+    // the compression half of the same section
+    codec: string = `{"digital": {"enabled": true, "values": {"block_size": 2, "chroma": 3, "quality": 0.3, "generations": 4, "concealment": 3, "keyframe_interval": 2}}}`
+    values = ControlDefaults()
+    named, ok = PresetRead(codec, &values)
+    testing.expect(t, ok)
+    testing.expect_value(t, named, 6)                                           // the camera switch and five knobs (the compression has no count of its own for the switch), the keyframes are not here
+    testing.expect_value(t, values[.COMPRESSION], 1)
+    testing.expect_value(t, values[.COMPRESSION_BLOCK], 2)
+    testing.expect_value(t, values[.COMPRESSION_CHROMA], 3)
+    testing.expect_value(t, values[.COMPRESSION_QUALITY], 0.3)
+    testing.expect_value(t, values[.COMPRESSION_GENERATIONS], 4)
+    testing.expect_value(t, values[.COMPRESSION_CONCEALMENT], 3)
     values = ControlDefaults()
     // the CRT shader of the same look
     crt: string = `{"shader": {"enabled": true, "preset": "glow_gauss", "params": {"BLOOM_STRENGTH": 0.2, "warpX": 0.05, "CURVATURE": 1, "noise_amt": 1, "shadowMask": 1, "UNKNOWN": 3}}}`
