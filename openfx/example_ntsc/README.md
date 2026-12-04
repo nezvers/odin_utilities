@@ -48,8 +48,8 @@ boolean parameter and the parameters of the section; a host without parameter gr
 
 1. Controls and defaults (done).
 2. (done) YIQ conversion, fields, filters, modulate/demodulate (box, notch, comb), chroma low-pass, luma smear, sharpening, ringing: the plain NTSC look.
-3. (done) Noise: simplex fractal noise, composite, luma, chroma, snow, chroma phase. The noise is ours, not bit for bit that of ntsc-rs (another simplex hash).
-4. (done; the edge wave is a 1D simplex blended frame to frame, not the 2D noise of ntsc-rs) VHS: tape speed, chroma loss, sharpen, edge wave, head switching, tracking noise, chroma delay, vertical blend.
+3. (done) Noise: simplex fractal noise, composite, luma, chroma, snow, chroma phase. The noise is that of ntsc-rs (hash, gradients, generator).
+4. (done) VHS: tape speed, chroma loss, sharpen, edge wave, head switching, tracking noise, chroma delay, vertical blend.
 5. (done) 2D and adaptive 2D demodulation, interlaced fields, scale.
 6. The plug-in (`ntsc.odin`): describe, parameters from the table, render for float and byte RGBA, instance workspace; the demo "effects" lists it with its controls; tests against hand worked
    expectations (a flat picture stays flat, the filters' step responses, the same seed gives the same picture, any thread count gives the same picture).
@@ -59,11 +59,10 @@ boolean parameter and the parameters of the section; a host without parameter gr
 Everything of ntsc-rs that is a control is implemented; the demo "effects" lists it: the plug-in defines a group parameter per section (`group_<name>`, at most 16, a control of a later section stays in the flat list) and the demo draws the controls as a scrolling lane of folds (`ui`), a parameter whose parent is no known group goes into a fold "other". ntsc-rs is not run here for comparison: tests check the behavior of each stage, not the pixels of ntsc-rs.
 
 What differs from ntsc-rs or is not done:
-- The noise is ours (another simplex hash, 1D), so a picture does not match ntsc-rs pixel for pixel; the edge wave is a 1D noise blended from frame to frame, not the 2D noise of ntsc-rs.
+- The noise follows ntsc-rs: the same generator (SplitMix64 with the 32 bit finalizer for seeds and floats), the ESGTSA hash and unnormalised gradients of its 1D simplex, PCG3D and the 2D simplex of its edge wave, the same pass numbers and the same order of random numbers. The pixels are still not identical: ntsc-rs uses fused multiply-add in its noise and runs its own SIMD, ours rounds each operation, and the filters differ in the last bits. Not verified against a run of ntsc-rs.
 - The plug-in does not support tiles (it needs the whole picture: comb filters, noise rows, head switching read across the frame) and works on a whole frame at a time.
 - Pixels: byte, 16 bit (short) and float RGBA / RGB; no alpha-only output, half float and YUVA answer a format error. Pixel aspect ratio and the fielding of the clip (field order, field extraction by the host) are not used: the effect makes its own fields from the rows (`use_field`).
 - Parameters are not animatable beyond what the host does with them (the plug-in reads the values at the render time).
-- The edge wave, head switching, tracking noise and chroma loss are described by `Settings` of ntsc-rs but their random sequences are ours.
 
 ## Speed`).
 
@@ -107,8 +106,8 @@ boolean parameter and the parameters of the section; a host without parameter gr
 
 1. Controls and defaults (done).
 2. (done) YIQ conversion, fields, filters, modulate/demodulate (box, notch, comb), chroma low-pass, luma smear, sharpening, ringing: the plain NTSC look.
-3. (done) Noise: simplex fractal noise, composite, luma, chroma, snow, chroma phase. The noise is ours, not bit for bit that of ntsc-rs (another simplex hash).
-4. (done; the edge wave is a 1D simplex blended frame to frame, not the 2D noise of ntsc-rs) VHS: tape speed, chroma loss, sharpen, edge wave, head switching, tracking noise, chroma delay, vertical blend.
+3. (done) Noise: simplex fractal noise, composite, luma, chroma, snow, chroma phase. The noise is that of ntsc-rs (hash, gradients, generator).
+4. (done) VHS: tape speed, chroma loss, sharpen, edge wave, head switching, tracking noise, chroma delay, vertical blend.
 5. (done) 2D and adaptive 2D demodulation, interlaced fields, scale.
 6. The plug-in (`ntsc.odin`): describe, parameters from the table, render for float and byte RGBA, instance workspace; the demo "effects" lists it with its controls; tests against hand worked
    expectations (a flat picture stays flat, the filters' step responses, the same seed gives the same picture, any thread count gives the same picture).
