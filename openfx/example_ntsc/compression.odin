@@ -319,7 +319,7 @@ concealed :: proc(comp: Compression, plane: int) -> f32 {
     switch comp.concealment {
     case .GRAY: return 0.5 if plane == 0 else 0
     case .GREEN: return y if plane == 0 else i if plane == 1 else q
-    case .LAST_PICTURE, .STRETCHED:
+    case .LAST_PICTURE, .STRETCHED:                // these two show picture, see passCompLoss
     }
     return 0
 }
@@ -330,13 +330,18 @@ passCompLoss :: proc(ctx: ^Context, whole: Rows, rows: ^Rows, comp: Compression,
     size: int = errorBlock(comp)
     across: int = (width + size - 1) / size
     data: []f32 = workPlane(whole, plane)
+    previous: []f32 = whole.previous[plane]
     for row in 0 ..< rows.count {
         y: int = rows.first + row
         by: int = y / size
         for x in 0 ..< width {
             value: f32 = data[y * width + x]
-            if comp.concealment != .LAST_PICTURE && compLost(ctx, comp, x / size, by, across) {
-                if comp.concealment == .STRETCHED { value = data[max(by * size - 1, 0) * width + x] } else { value = concealed(comp, plane) }
+            if compLost(ctx, comp, x / size, by, across) {
+                switch comp.concealment {
+                case .STRETCHED: value = data[max(by * size - 1, 0) * width + x]
+                case .LAST_PICTURE: if previous != nil { value = previous[y * width + x] }          // the picture before, when the host gave one
+                case .GRAY, .GREEN: value = concealed(comp, plane)
+                }
             }
             rows.scratch[row * width + x] = value
         }
@@ -500,6 +505,41 @@ test_data_loss_is_decided_by_the_block_and_the_frame_and_shows_gray_green_or_the
         for k in 0 ..< width * count { if rows.scratch[k] == 0.5 { return } }
     }
     testing.expect(t, false, "some frame of ten loses a row of blocks, shown as gray")
+}
+
+@(test)
+test_a_lost_block_shows_the_picture_before_when_there_is_one :: proc(t: ^testing.T) {
+    width, count :: 16, 16
+    storage: [7 * width * count]f32
+    plane: int = width * count
+    rows: Rows = compRows(storage[:], width, count)
+    rows.previous = {storage[4 * plane:5 * plane], storage[5 * plane:6 * plane], storage[6 * plane:7 * plane]}
+    for k in 0 ..< plane { rows.y[k], rows.previous[0][k] = 0.9, 0.2 }
+    comp: Compression = compDefault()
+    comp.enabled, comp.loss, comp.pattern, comp.concealment = true, 1, .CLOGGED_HEAD, .LAST_PICTURE
+    whole: Rows = rows
+    for frame in 0 ..< 10 {
+        ctx: Context = {frame = frame}
+        passCompLoss(&ctx, whole, &rows, comp, 0)
+        for k in 0 ..< plane { if rows.scratch[k] == 0.2 { return } }
+    }
+    testing.expect(t, false, "a block lost in some frame of ten shows the picture before")
+}
+
+@(test)
+test_a_lost_block_stays_as_it_is_when_the_host_gave_no_picture_before :: proc(t: ^testing.T) {
+    width, count :: 16, 16
+    storage: [4 * width * count]f32
+    rows: Rows = compRows(storage[:], width, count)
+    for k in 0 ..< width * count { rows.y[k] = 0.9 }
+    comp: Compression = compDefault()
+    comp.enabled, comp.loss, comp.pattern, comp.concealment = true, 1, .CLOGGED_HEAD, .LAST_PICTURE
+    whole: Rows = rows
+    for frame in 0 ..< 10 {
+        ctx: Context = {frame = frame}
+        passCompLoss(&ctx, whole, &rows, comp, 0)
+        for k in 0 ..< width * count { testing.expect_value(t, rows.scratch[k], f32(0.9)) }
+    }
 }
 
 @(test)
