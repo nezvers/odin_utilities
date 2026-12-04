@@ -1,6 +1,6 @@
 // Renders the NTSC plug-in in a real host, Natron, and checks the pictures: the effect changes the picture, the same seed gives the same picture, another seed another one, the picture follows the frame number, and a switch, a choice and a number set by the host change it.
 // `odin run tool/natron` from the openfx folder. It builds the plug-in into `bundles_natron/Ntsc.ofx.bundle`, runs NatronRenderer with OFX_PLUGIN_PATH on that folder and
-// reads the PNG files back. Without Natron it says so and ends with 0 (set NATRON_RENDERER to the path of NatronRenderer to use another install).
+// reads the PNG files back. Without Natron it says so and ends with 3 (set NATRON_RENDERER to the path of NatronRenderer to use another install).
 package main
 
 import "core:fmt"
@@ -45,7 +45,7 @@ main :: proc() {
     renderer: string = findRenderer()
     if renderer == "" {
         fmt.println("skipped: NatronRenderer was not found (install Natron or set NATRON_RENDERER)")
-        return
+        os.exit(3)          // the code tool/test reads as "no such program on this machine": not a failure
     }
     bundles: string = fmt.tprintf("%s/bundles_natron", root)
     out: string = fmt.tprintf("%s/natron_out", root)
