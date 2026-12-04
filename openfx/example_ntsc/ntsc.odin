@@ -32,6 +32,7 @@ Instance :: struct {
     storage: [^]f32,        // memory of the host: the planes of the picture
     floats: int,
     width, height: int,
+    rate: RateCache,        // the walk of the buffer for the frame before
     mosh: MoshCache,        // what the replay of keyframes left for the next frame (buffers of `storage`)
 }
 @(private="file") pool: [INSTANCES]Instance
@@ -56,6 +57,7 @@ instanceRelease :: proc "contextless" (inst: ^Instance) {
     if inst.storage != nil && memory != nil { memory.memoryFree(rawptr(inst.storage)) }
     inst.storage, inst.floats = nil, 0
     inst.mosh = {}
+    inst.rate = {}
 }
 
 @(private="file")
@@ -496,7 +498,7 @@ render :: proc(effect: ofx.OfxImageEffectHandle, in_args: ofx.OfxPropertySetHand
     at: SourceAt = {job = job, effect = effect, settings = &settings}
     if wants_rate {
         planes: MoshPlanes = job.workspace.mosh
-        fill, shown, rate_ok := RateReplay(settings.compression, interval, frame, width, FieldRows(field, height), &planes, moshLoad, &at, {parts = ofx.OfxCpus(threads), run = runnerRun})
+        fill, shown, rate_ok := RateReplay(settings.compression, interval, frame, width, FieldRows(field, height), &planes, moshLoad, &at, {parts = ofx.OfxCpus(threads), run = runnerRun}, &inst.rate if comp.reuse else nil, valuesKey(values, 1))
         if rate_ok {
             job.workspace.mosh.active = false
             settings.compression.fill = f32(fill)
