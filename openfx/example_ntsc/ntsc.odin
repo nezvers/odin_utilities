@@ -4,8 +4,8 @@
 //
 // Memory: the planes of the picture (one `Workspace`) are a block of the memory suite of the host, kept by the instance and replaced only when the size of the picture changes; a
 // render allocates nothing else. The conversion from and to the pixels of the host runs on the threads of the host, and so do the passes that write only their own row (filters,
-// modulation, every demodulation filter, noise, snow, tape speed) in bands of rows; the others (chroma delay, head switching, tracking noise, edge wave, chroma loss, vertical blend)
-// look at the whole field and run on the calling thread. The picture does not depend on the number of threads.
+// modulation, every demodulation filter, noise, snow, chroma delay, vertical blend, tape speed) in bands of rows; the others (head switching, tracking noise, edge wave, chroma loss)
+// depend on the whole field and run on the calling thread. The picture does not depend on the number of threads.
 package ntsc
 
 import "base:runtime"
