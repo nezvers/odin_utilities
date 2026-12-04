@@ -115,16 +115,28 @@ main :: proc() {
         }
     }
 
-    // Where the time goes: one frame of the defaults with one thread and with 8, per stage (the stages that are not banded run on the calling thread whatever the number of threads)
+    // Where the time goes: one frame with one thread and with 8, per stage (the stages that are not banded run on the calling thread whatever the number of threads). First the defaults, then every
+    // section on at its defaults (camera with the camcorder sensor, compression, VCR deck, RF, TV, low resolution, CRT): what the whole plug-in costs when all of it is used.
     settings: ntsc.Settings = ntsc.SettingsDefault()
-    fmt.printfln("\nper stage, %v, ms a frame (mean of %d frames)", settings.chroma_demodulation, frames)
+    stageTable(&workspace, &settings, source, output, frames, cores, "the defaults of ntsc-rs")
+    everything: ntsc.Settings = ntsc.SettingsDefault()
+    everything.camera.enabled, everything.camera.sensor, everything.camera.saturation, everything.camera.halo = true, .CAMCORDER, 1, 1
+    everything.camera.noise, everything.camera.sharpen, everything.camera.reduction = 0.3, 0.3, 0.3
+    everything.compression.enabled, everything.compression.block, everything.compression.chroma, everything.compression.quality = true, 8, .HALF, 0.5
+    everything.compression.deblocking, everything.compression.generations, everything.compression.smooth = 0.5, 1, true
+    everything.vcr.enabled, everything.rf.enabled, everything.tv.enabled, everything.resolution.enabled, everything.crt.enabled = true, true, true, true, true
+    stageTable(&workspace, &everything, source, output, frames, cores, "every section on")
+}
+
+stageTable :: proc(workspace: ^ntsc.Workspace, settings: ^ntsc.Settings, source, output: []f32, frames, cores: int, title: string) {
+    fmt.printfln("\nper stage, %s, ms a frame (mean of %d frames)", title, frames)
     results: [2]Marks
     counts: [2]int = {1, min(8, max(cores, 1))}
     for k in 0 ..< 2 {
         results[k].current = -1
-        _ = frame(&workspace, &settings, source, output, 3, counts[k])         // warm up
+        _ = frame(workspace, settings, source, output, 3, counts[k])         // warm up
         clear(&results[k].names); clear(&results[k].totals)
-        for _ in 0 ..< frames { _ = frame(&workspace, &settings, source, output, 3, counts[k], &results[k]) }
+        for _ in 0 ..< frames { _ = frame(workspace, settings, source, output, 3, counts[k], &results[k]) }
     }
     fmt.printfln("  %-34s %10s %10s", "stage", fmt.tprintf("%d thread", counts[0]), fmt.tprintf("%d threads", counts[1]))
     total: [2]f64

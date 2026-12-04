@@ -70,6 +70,10 @@ glowKernel :: proc(sigma: f32, weights: ^[2 * CRT_GLOW_RADIUS_MAX + 1]f32) -> (r
 }
 
 // The glow, columns first: the scratch gets the plane blurred along its rows
+// The glow works on tiles of GLOW_TILE outputs: for every tap the tile is one multiply and add along x, which the compiler runs on a vector; the sum of an output is still added in the order of the taps,
+// from the first, so the numbers are the ones of the plain loop over the taps
+GLOW_TILE :: 256
+
 passCrtGlowColumns :: proc(rows: ^Rows, crt: Crt, plane: int) {
     width: int = rows.width
     sigma: f32 = crt.glow_radius * f32(width)
@@ -80,10 +84,17 @@ passCrtGlowColumns :: proc(rows: ^Rows, crt: Crt, plane: int) {
     for row in 0 ..< rows.count {
         line: []f32 = data[row * width:(row + 1) * width]
         out: []f32 = rows.scratch[row * width:(row + 1) * width]
-        for x in 0 ..< width {
-            sum: f32
-            for k in -radius ..= radius { sum += line[clamp(x + k, 0, width - 1)] * weights[k + radius] }
-            out[x] = sum
+        for x0 := 0; x0 < width; x0 += GLOW_TILE {
+            n: int = min(GLOW_TILE, width - x0)
+            // the inputs of the tile with the edge pixels repeated past the picture
+            window: [GLOW_TILE + 2 * CRT_GLOW_RADIUS_MAX]f32
+            for i in 0 ..< n + 2 * radius { window[i] = line[clamp(x0 + i - radius, 0, width - 1)] }
+            acc: [GLOW_TILE]f32
+            for k in 0 ..= 2 * radius {
+                weight: f32 = weights[k]
+                for i in 0 ..< n { acc[i] += window[i + k] * weight }
+            }
+            copy(out[x0:x0 + n], acc[:n])
         }
     }
 }
@@ -98,10 +109,15 @@ passCrtGlowRows :: proc(whole: Rows, rows: ^Rows, crt: Crt, plane: int) {
     data: []f32 = workPlane(rows^, plane)
     for row in 0 ..< rows.count {
         at: int = rows.first + row
-        for x in 0 ..< width {
-            sum: f32
-            for k in -radius ..= radius { sum += whole.scratch[clamp(at + k, 0, count - 1) * width + x] * weights[k + radius] }
-            data[row * width + x] += crt.glow * sum
+        for x0 := 0; x0 < width; x0 += GLOW_TILE {
+            n: int = min(GLOW_TILE, width - x0)
+            acc: [GLOW_TILE]f32
+            for k in 0 ..= 2 * radius {
+                weight: f32 = weights[k]
+                source: []f32 = whole.scratch[clamp(at + k - radius, 0, count - 1) * width + x0:][:n]
+                for i in 0 ..< n { acc[i] += source[i] * weight }
+            }
+            for i in 0 ..< n { data[row * width + x0 + i] += crt.glow * acc[i] }
         }
     }
 }
@@ -280,4 +296,41 @@ test_one_field_halves_the_automatic_scanlines :: proc(t: ^testing.T) {
     testing.expect_value(t, crtLines(crt, res, 64, 480, true), 240)
     crt.lines = 100
     testing.expect_value(t, crtLines(crt, res, 64, 480, true), 100)         // a number the user set is kept
+}
+
+@(test)
+test_the_tiled_glow_is_the_plain_sum_of_the_taps :: proc(t: ^testing.T) {
+    context.allocator = context.temp_allocator
+    width, count :: 300, 20                                 // not a multiple of the tile
+    storage: []f32 = make([]f32, 4 * width * count)
+    rows: Rows = {width = width, count = count, y = storage[0:width * count], i = storage[width * count:2 * width * count], q = storage[2 * width * count:3 * width * count], scratch = storage[3 * width * count:]}
+    state: u32 = 5
+    for k in 0 ..< width * count {
+        state = state * 1664525 + 1013904223
+        rows.y[k] = f32(state >> 8) / f32(1 << 24)
+    }
+    crt: Crt
+    crt.glow, crt.glow_radius = 0.5, 0.03
+    original: []f32 = make([]f32, width * count)
+    copy(original, rows.y)
+    // the plain loops: every output a sum over the taps, in the order of the taps
+    weights: [2 * CRT_GLOW_RADIUS_MAX + 1]f32
+    radius: int = glowKernel(crt.glow_radius * f32(width), &weights)
+    horizontal: []f32 = make([]f32, width * count)
+    for row in 0 ..< count { for x in 0 ..< width {
+        sum: f32
+        for k in -radius ..= radius { sum += original[row * width + clamp(x + k, 0, width - 1)] * weights[k + radius] }
+        horizontal[row * width + x] = sum
+    } }
+    expected: []f32 = make([]f32, width * count)
+    for row in 0 ..< count { for x in 0 ..< width {
+        sum: f32
+        for k in -radius ..= radius { sum += horizontal[clamp(row + k, 0, count - 1) * width + x] * weights[k + radius] }
+        expected[row * width + x] = original[row * width + x] + crt.glow * sum
+    } }
+    passCrtGlowColumns(&rows, crt, 0)
+    passCrtGlowRows(rows, &rows, crt, 0)
+    same: bool = true
+    for k in 0 ..< width * count { same = same && rows.y[k] == expected[k] }
+    testing.expect(t, same, "the tiled glow gives the numbers of the plain loops, bit for bit")
 }

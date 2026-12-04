@@ -58,6 +58,49 @@ resampleAt :: proc(src: []f32, offset, stride, n_src, pos, n_dst: int, method: R
     return 0
 }
 
+// The texel `pos` of `n_dst` for a run of columns at once: a row of `n_src` rows of `width` samples, the columns x0 .. x0 + n of it into `out`. The taps and their weights do not depend on the column, so each
+// one is one multiply and add along the run (vectorised); every output is added up over the taps in the same order as `resampleAt` does, so the numbers are the same bit for bit
+RESAMPLE_TILE :: 256
+
+resampleTile :: proc(src: []f32, x0, n, width, n_src, pos, n_dst: int, method: ResolutionMethod, out: []f32) {
+    ratio: f32 = f32(n_src) / f32(n_dst)
+    last: int = n_src - 1
+    acc: [RESAMPLE_TILE]f32
+    tap :: proc(src: []f32, acc: ^[RESAMPLE_TILE]f32, i, last, x0, n, width: int, w: f32) {
+        row: []f32 = src[clamp(i, 0, last) * width + x0:][:n]
+        for k in 0 ..< n { acc[k] += row[k] * w }
+    }
+    switch method {
+    case .NEAREST:
+        texel: int = clamp(int(math.floor((f32(pos) + 0.5) * ratio)), 0, last)
+        copy(out[:n], src[texel * width + x0:][:n])
+        return
+    case .AREA:
+        from, to: f32 = f32(pos) * ratio, f32(pos + 1) * ratio
+        weights: f32
+        for i in int(math.floor(from)) ..< int(math.ceil(to)) {
+            share: f32 = clamp(min(f32(i + 1), to) - max(f32(i), from), 0, 1)
+            tap(src, &acc, i, last, x0, n, width, share)
+            weights += share
+        }
+        divisor: f32 = max(weights, 1e-6)
+        for k in 0 ..< n { out[k] = acc[k] / divisor }
+    case .NEAREST_AA, .BILINEAR, .BICUBIC, .LANCZOS:
+        scale: f32 = max(1, ratio)
+        center: f32 = (f32(pos) + 0.5) * ratio - 0.5
+        radius: f32 = 2 if method == .BICUBIC else 3 if method == .LANCZOS else 1
+        support: f32 = radius * scale
+        weights: f32
+        for i in int(math.ceil(center - support)) ..= int(math.floor(center + support)) {
+            w: f32 = resampleWeight(method, (f32(i) - center) / scale)
+            tap(src, &acc, i, last, x0, n, width, w)
+            weights += w
+        }
+        divisor: f32 = max(weights, 1e-6)
+        for k in 0 ..< n { out[k] = acc[k] / divisor }
+    }
+}
+
 @(private="file")
 resampleWeight :: proc(method: ResolutionMethod, t: f32) -> f32 {
     x: f32 = abs(t)
@@ -127,12 +170,22 @@ passResolutionRowsCompute :: proc(whole: Rows, rows: ^Rows, res: Resolution, pla
     width, count: int = rows.width, whole.count
     _, dh := resolutionSize(res, width, count)
     source: []f32 = workPlane(whole, plane)
+    last_texel: int = -1
     for row in 0 ..< rows.count {
         at: int = rows.first + row
         texel: int = min(int((f32(at) + 0.5) * f32(dh) / f32(count)), dh - 1)
-        for x in 0 ..< width {
-            rows.scratch[row * width + x] = resampleAt(source, x, width, count, texel, dh, res.method) if dh < count else source[at * width + x]
+        out: []f32 = rows.scratch[row * width:(row + 1) * width]
+        if dh >= count {
+            copy(out, source[at * width:(at + 1) * width])
+        } else if texel == last_texel {
+            copy(out, rows.scratch[(row - 1) * width:row * width])          // the rows of one texel are the same
+        } else {
+            for x0 := 0; x0 < width; x0 += RESAMPLE_TILE {
+                n: int = min(RESAMPLE_TILE, width - x0)
+                resampleTile(source, x0, n, width, count, texel, dh, res.method, out[x0:x0 + n])
+            }
         }
+        last_texel = texel
     }
 }
 
@@ -183,4 +236,28 @@ test_a_low_resolution_picture_is_made_of_blocks_in_both_directions :: proc(t: ^t
     for r in 0 ..< count { for x in 0 ..< width { rows.y[r * width + x] = f32(x + 10 * r) } }
     passResolutionColumns(&rows, {enabled = true, width = 8, method = .AREA})
     testing.expect_value(t, rows.y[5], f32(5))
+}
+
+@(test)
+test_the_tiled_resampling_is_the_resampling_of_every_column :: proc(t: ^testing.T) {
+    context.allocator = context.temp_allocator
+    width, count, target :: 300, 40, 7
+    plane: []f32 = make([]f32, width * count)
+    state: u32 = 9
+    for k in 0 ..< width * count {
+        state = state * 1664525 + 1013904223
+        plane[k] = f32(state >> 8) / f32(1 << 24)
+    }
+    out: []f32 = make([]f32, width)
+    for method in ResolutionMethod {
+        for pos in 0 ..< target {
+            for x0 := 0; x0 < width; x0 += RESAMPLE_TILE {
+                n: int = min(RESAMPLE_TILE, width - x0)
+                resampleTile(plane, x0, n, width, count, pos, target, method, out[x0:x0 + n])
+            }
+            same: bool = true
+            for x in 0 ..< width { same = same && out[x] == resampleAt(plane, x, width, count, pos, target, method) }
+            testing.expectf(t, same, "%v texel %d: the same numbers as the column at a time", method, pos)
+        }
+    }
 }
