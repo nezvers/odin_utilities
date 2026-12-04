@@ -1,8 +1,8 @@
 #+build !js
 package ntsc
 
-// The strength of every control: each control is rendered at its smallest, its middle and its largest value (with its group switched on) and the picture is compared with the one of
-// the default settings, as the mean difference of the colours (0 .. 1). The numbers are kept in `control_strength.txt` next to this file. The test fails when
+// The strength of every control: each control is rendered at its smallest, its middle and its largest value and the picture is compared with the one of the default settings with the
+// group of the control switched on (and what it needs, see `needs`), so a control is measured by what it changes in its section, as the mean difference of the colours (0 .. 1). The numbers are kept in `control_strength.txt` next to this file. The test fails when
 //   - a control that had an effect does nothing now (a dead control), or one that did nothing starts to act (the baseline is stale),
 //   - or the effect is more than 1.6 times larger or smaller than the baseline says.
 // A change of one stage that weakens the controls of another is what this catches.
@@ -68,6 +68,9 @@ groupSwitch :: proc(control: Control) -> (switch_control: Control, found: bool) 
 needs :: proc(control: Control, values: ^ControlValues) {
     #partial switch control {
     case .SNOW_ANISOTROPY: values[.SNOW] = 10
+    case .COMPRESSION_LOSS: values[.COMPRESSION_CONCEALMENT] = 1
+    case .COMPRESSION_LOSS_PATTERN: values[.COMPRESSION_LOSS], values[.COMPRESSION_CONCEALMENT] = 0.8, 1
+    case .COMPRESSION_CONCEALMENT: values[.COMPRESSION_LOSS] = 0.8
     case .CAMERA_LOW_LIGHT: values[.CAMERA_NOISE] = 0.5
     case .CAMERA_HALO: values[.CAMERA_SHARPEN] = 0.5
     case .CRT_LINES: values[.RESOLUTION], values[.RESOLUTION_WIDTH] = 1, 24
@@ -100,19 +103,21 @@ test_every_control_acts_as_strongly_as_the_baseline_says :: proc(t: ^testing.T) 
     defer { delete(base); delete(other) }
     strengthPicture(input)
 
-    // the default look is the reference; the groups that are off in it are switched on in the sweeps of their own controls
     defaults: ControlValues = ControlDefaults()
-    strengthRender(defaults, input, base, storage)
 
     lines: strings.Builder
     strings.builder_init(&lines, context.temp_allocator)
     for info, control in CONTROLS {
         // the middle is there for controls that turn back to nothing at their maximum (a phase error of 1 is a whole turn)
+        // the reference is the default picture with the section of the control switched on (and what the control needs), so a control inside of a section is measured by what it changes
+        // in that section and not by what the whole section does
+        reference: ControlValues = defaults
+        if switch_control, found := groupSwitch(control); found { reference[switch_control] = 1 }
+        needs(control, &reference)
+        strengthRender(reference, input, base, storage)
         results: [3]f64
         for point, k in ([3]f64{0, 0.5, 1}) {
-            values: ControlValues = defaults
-            if switch_control, found := groupSwitch(control); found { values[switch_control] = 1 }
-            needs(control, &values)
+            values: ControlValues = reference
             values[control] = ControlClamp(control, info.min + (info.max - info.min) * point)
             strengthRender(values, input, other, storage)
             results[k] = strengthDifference(base, other)

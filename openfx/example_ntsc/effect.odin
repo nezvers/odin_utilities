@@ -310,7 +310,7 @@ mark :: proc(runner: Runner, stage: string) {
 }
 
 @(private="file")
-BandStage :: enum { INPUT, MODULATE, COMPOSITE, SNOW, RF_SIGNAL, COPY, DEMOD, MIDDLE, NOISE, PHASE, DELAY, BLEND, STORE, WAVE, TAPE, SHARPEN, OUTPUT, RF_DECODE, TV_SHIFT, RES_COLUMNS, RES_ROWS, RES_STORE, CRT_LINEAR, CRT_GLOW_COLUMNS, CRT_GLOW_ROWS, CRT_SCAN, CRT_WARP, CRT_FINISH, CAM_PIXELS, CAM_FILTERS }
+BandStage :: enum { INPUT, MODULATE, COMPOSITE, SNOW, RF_SIGNAL, COPY, DEMOD, MIDDLE, NOISE, PHASE, DELAY, BLEND, STORE, WAVE, TAPE, SHARPEN, OUTPUT, RF_DECODE, TV_SHIFT, RES_COLUMNS, RES_ROWS, RES_STORE, CRT_LINEAR, CRT_GLOW_COLUMNS, CRT_GLOW_ROWS, CRT_SCAN, CRT_WARP, CRT_FINISH, CAM_PIXELS, CAM_FILTERS, COMP_BLOCKS, COMP_DEBLOCK_COLUMNS, COMP_DEBLOCK_ROWS, COMP_UPSAMPLE, COMP_ERRORS, COMP_LOSS }
 
 @(private="file")
 Band :: struct {
@@ -320,6 +320,7 @@ Band :: struct {
     stage: BandStage,
     demodulation: ChromaDemodulation,
     plane: int,                             // the colour plane of the delay, blend and store stages
+    pass: int,                              // the coding of the compression
 }
 
 // The passes that write only their own row, in the order of the chain; the stages between them (head switching, tracking noise, chroma delay, edge wave, chroma loss, vertical blend)
@@ -329,6 +330,7 @@ bandBody :: proc(part, parts: int, arg: rawptr) {
     band: ^Band = cast(^Band)arg
     count: int = band.rows.count
     from, to: int = count * part / parts, count * (part + 1) / parts
+    if band.stage == .COMP_BLOCKS { from, to = compBandRows(band.settings.compression, band.pass, count, part, parts) }    // whole block rows
     if to <= from { return }
     rows: Rows = RowsBand(band.rows^, from, to - from)
     ctx: ^Context = band.ctx
@@ -355,6 +357,12 @@ bandBody :: proc(part, parts: int, arg: rawptr) {
     case .CRT_FINISH: passCrtFinish(ctx, &rows, settings.crt, band.rows.count)
     case .CAM_PIXELS: passCameraPixels(ctx, &rows, settings.camera, band.rows.scratch[:rows.width])
     case .CAM_FILTERS: passCameraFilters(ctx, &rows, settings.camera)
+    case .COMP_BLOCKS: passCompBlocks(&rows, settings.compression, band.pass)
+    case .COMP_DEBLOCK_COLUMNS: passCompDeblockColumns(&rows, settings.compression, band.pass)
+    case .COMP_DEBLOCK_ROWS: passCompDeblockRows(band.rows^, &rows, settings.compression, band.plane, band.pass)
+    case .COMP_UPSAMPLE: passCompUpsample(band.rows^, &rows, settings.compression, band.plane)
+    case .COMP_ERRORS: passCompErrors(ctx, &rows, settings.compression)
+    case .COMP_LOSS: passCompLoss(ctx, band.rows^, &rows, settings.compression, band.plane)
     case .TV_SHIFT: passTvShift(ctx, &rows, settings.tv, band.rows.first + count)
     case .RF_SIGNAL: passRfSignal(ctx, &rows, settings.rf)
     case .RF_DECODE: passRfDecode(ctx, &rows, settings.rf)
@@ -386,7 +394,7 @@ bandBody :: proc(part, parts: int, arg: rawptr) {
 runBand :: proc(runner: Runner, band: ^Band, stage: BandStage) {
     band.stage = stage
     if runner.mark != nil {
-        names: [BandStage]string = {.INPUT = "input filters", .MODULATE = "modulation, sharpening", .COMPOSITE = "composite noise", .SNOW = "snow", .RF_SIGNAL = "rf signal", .RF_DECODE = "rf decode", .COPY = "copy of the signal", .DEMOD = "demodulation", .MIDDLE = "smear, ringing", .NOISE = "luma and chroma noise", .PHASE = "chroma phase", .DELAY = "chroma delay", .BLEND = "vertical blend", .STORE = "store of the planes", .WAVE = "edge wave", .TAPE = "tape speed", .SHARPEN = "vhs sharpen", .OUTPUT = "output low-pass", .TV_SHIFT = "tv shift", .RES_COLUMNS = "resolution columns", .RES_ROWS = "resolution rows", .RES_STORE = "resolution store", .CRT_LINEAR = "crt linear light", .CRT_GLOW_COLUMNS = "crt glow columns", .CRT_GLOW_ROWS = "crt glow rows", .CRT_SCAN = "crt scanlines", .CRT_WARP = "crt curvature", .CRT_FINISH = "crt mask and gamma", .CAM_PIXELS = "camera pixels", .CAM_FILTERS = "camera filters"}
+        names: [BandStage]string = {.INPUT = "input filters", .MODULATE = "modulation, sharpening", .COMPOSITE = "composite noise", .SNOW = "snow", .RF_SIGNAL = "rf signal", .RF_DECODE = "rf decode", .COPY = "copy of the signal", .DEMOD = "demodulation", .MIDDLE = "smear, ringing", .NOISE = "luma and chroma noise", .PHASE = "chroma phase", .DELAY = "chroma delay", .BLEND = "vertical blend", .STORE = "store of the planes", .WAVE = "edge wave", .TAPE = "tape speed", .SHARPEN = "vhs sharpen", .OUTPUT = "output low-pass", .TV_SHIFT = "tv shift", .RES_COLUMNS = "resolution columns", .RES_ROWS = "resolution rows", .RES_STORE = "resolution store", .CRT_LINEAR = "crt linear light", .CRT_GLOW_COLUMNS = "crt glow columns", .CRT_GLOW_ROWS = "crt glow rows", .CRT_SCAN = "crt scanlines", .CRT_WARP = "crt curvature", .CRT_FINISH = "crt mask and gamma", .CAM_PIXELS = "camera pixels", .CAM_FILTERS = "camera filters", .COMP_BLOCKS = "compression blocks", .COMP_DEBLOCK_COLUMNS = "deblocking columns", .COMP_DEBLOCK_ROWS = "deblocking rows", .COMP_UPSAMPLE = "colour decode", .COMP_ERRORS = "bit errors", .COMP_LOSS = "data loss"}
         mark(runner, names[stage])
     }
     parts: int = min(runner.parts, band.rows.count)
@@ -395,6 +403,38 @@ runBand :: proc(runner: Runner, band: ^Band, stage: BandStage) {
         return
     }
     runner.run(runner.user, parts, bandBody, band)
+}
+
+// The codings of the compression and the errors of its decoder
+@(private="file")
+compressField :: proc(runner: Runner, band: ^Band, comp: Compression) {
+    for pass in 0 ..= comp.generations {
+        band.pass = pass
+        runBand(runner, band, .COMP_BLOCKS)
+        if comp.chroma != .FULL && comp.smooth {
+            for plane in 1 ..< 3 {
+                band.plane = plane
+                runBand(runner, band, .COMP_UPSAMPLE)
+                runBand(runner, band, .RES_STORE)
+            }
+        }
+        if comp.deblocking > 0 {
+            runBand(runner, band, .COMP_DEBLOCK_COLUMNS)
+            for plane in 0 ..< 3 {
+                band.plane = plane
+                runBand(runner, band, .COMP_DEBLOCK_ROWS)
+                runBand(runner, band, .RES_STORE)
+            }
+        }
+    }
+    if comp.bit_errors > 0 { runBand(runner, band, .COMP_ERRORS) }
+    if comp.loss > 0 && comp.concealment != .LAST_PICTURE {
+        for plane in 0 ..< 3 {
+            band.plane = plane
+            runBand(runner, band, .COMP_LOSS)
+            runBand(runner, band, .RES_STORE)
+        }
+    }
 }
 
 EffectField :: proc(ctx: ^Context, settings: ^Settings, rows: ^Rows, runner: Runner = {}) {
@@ -406,6 +446,7 @@ EffectField :: proc(ctx: ^Context, settings: ^Settings, rows: ^Rows, runner: Run
         runBand(runner, &band, .CAM_PIXELS)
         runBand(runner, &band, .CAM_FILTERS)
     }
+    if settings.compression.enabled { compressField(runner, &band, settings.compression) }
     runBand(runner, &band, .INPUT)
     runBand(runner, &band, .MODULATE)
     runBand(runner, &band, .COMPOSITE)

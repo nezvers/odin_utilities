@@ -123,6 +123,7 @@ Settings :: struct {
     resolution: Resolution,
     crt: Crt,
     camera: Camera,
+    compression: Compression,
 }
 
 Control :: enum {
@@ -258,6 +259,17 @@ Control :: enum {
     CAMERA_SATURATION,
     CAMERA_SHARPEN,
     CAMERA_HALO,
+    COMPRESSION,
+    COMPRESSION_BLOCK,
+    COMPRESSION_CHROMA,
+    COMPRESSION_UPSAMPLING,
+    COMPRESSION_QUALITY,
+    COMPRESSION_DEBLOCKING,
+    COMPRESSION_GENERATIONS,
+    COMPRESSION_LOSS,
+    COMPRESSION_LOSS_PATTERN,
+    COMPRESSION_CONCEALMENT,
+    COMPRESSION_BIT_ERRORS,
 }
 
 ControlKind :: enum {
@@ -284,6 +296,11 @@ FIELD_OPTIONS :: Options{0 = "Alternating", 1 = "Upper only", 2 = "Lower only", 
 FILTER_OPTIONS :: Options{0 = "Constant K (blurry)", 1 = "Butterworth (sharper)"}
 LUMA_OPTIONS :: Options{0 = "None", 1 = "Box", 2 = "Notch"}
 RESOLUTION_OPTIONS :: Options{0 = "Nearest", 1 = "Nearest+", 2 = "Bilinear", 3 = "Bicubic", 4 = "Lanczos", 5 = "Area"}
+COMPRESSION_BLOCK_OPTIONS :: Options{0 = "4 px", 1 = "8 px", 2 = "16 px"}
+COMPRESSION_CHROMA_OPTIONS :: Options{0 = "4:4:4 (full)", 1 = "4:2:2 (half)", 2 = "4:2:0 (quarter)", 3 = "4:1:1 (DV)"}
+COMPRESSION_UPSAMPLING_OPTIONS :: Options{0 = "Smooth", 1 = "Blocky"}
+COMPRESSION_PATTERN_OPTIONS :: Options{0 = "Packets", 1 = "DV tape", 2 = "Clogged head"}
+COMPRESSION_CONCEALMENT_OPTIONS :: Options{0 = "Last picture", 1 = "Gray", 2 = "Green", 3 = "Stretched"}
 CRT_MASK_OPTIONS :: Options{0 = "None", 1 = "Aperture grille", 2 = "Slot mask", 3 = "Dot triads"}
 TV_MODEL_OPTIONS :: Options{0 = "Approximation", 1 = "Simulation"}
 CHROMA_LOWPASS_OPTIONS :: Options{0 = "None", 1 = "Light", 2 = "Full"}
@@ -435,6 +452,17 @@ CONTROLS := [Control]ControlInfo{
     .CAMERA_SATURATION = {"camera_saturation", "Saturation", "Colour strength", .DOUBLE, 0, 2, 1, false, nil, "camera"},
     .CAMERA_SHARPEN = {"camera_sharpen", "Sharpening", "The detail circuit: bright and dark halos at edges", .DOUBLE, 0, 1, 0, false, nil, "camera"},
     .CAMERA_HALO = {"camera_halo", "Halo width", "How far the halos reach, in pixels (needs sharpening)", .DOUBLE, 1, 4, 1, false, nil, "camera"},
+    .COMPRESSION = {"compression", "Compression", "The picture after a lossy video codec: blocks, subsampled colour, deblocking, generations, lost data (the compression half of the Digital video stage of NTSCRT; what needs earlier frames is not here)", .BOOL, 0, 1, 0, false, nil, "compression"},
+    .COMPRESSION_BLOCK = {"compression_block", "Block size", "The size of the blocks the picture is compressed in: 4, 8 (MPEG, JPEG, DV) or 16 pixels", .CHOICE, 0, 2, 1, false, COMPRESSION_BLOCK_OPTIONS, "compression"},
+    .COMPRESSION_CHROMA = {"compression_chroma", "Color", "How much colour detail is kept against brightness detail", .CHOICE, 0, 3, 2, false, COMPRESSION_CHROMA_OPTIONS, "compression"},
+    .COMPRESSION_UPSAMPLING = {"compression_upsampling", "Color decode", "How the decoder scales the colour back up: Smooth interpolates, Blocky repeats each sample (needs Color below 4:4:4)", .CHOICE, 0, 1, 0, false, COMPRESSION_UPSAMPLING_OPTIONS, "compression"},
+    .COMPRESSION_QUALITY = {"compression_quality", "Quality", "How finely each block keeps its detail (the quantiser of JPEG): lower turns blocks into flat tiles and rings edges", .DOUBLE, 0, 1, 0.749, false, nil, "compression"},
+    .COMPRESSION_DEBLOCKING = {"compression_deblocking", "Deblocking", "The decoder smooths block edges, as H.264 does; real edges stay", .DOUBLE, 0, 1, 0, false, nil, "compression"},
+    .COMPRESSION_GENERATIONS = {"compression_generations", "Generations", "How many more times the picture is coded again with the blocks a few pixels elsewhere", .INT, 0, 20, 0, false, nil, "compression"},
+    .COMPRESSION_LOSS = {"compression_loss", "Data loss", "Blocks the decoder did not get (shown as set by Lost blocks show)", .DOUBLE, 0, 1, 0, false, nil, "compression"},
+    .COMPRESSION_LOSS_PATTERN = {"compression_loss_pattern", "Loss pattern", "Packets: runs of blocks in reading order. DV tape: single blocks. Clogged head: whole rows of blocks", .CHOICE, 0, 2, 0, false, COMPRESSION_PATTERN_OPTIONS, "compression"},
+    .COMPRESSION_CONCEALMENT = {"compression_concealment", "Lost blocks show", "What the decoder puts where data was lost. Last picture needs the frame before, which this plug-in does not have: nothing shows", .CHOICE, 0, 3, 0, false, COMPRESSION_CONCEALMENT_OPTIONS, "compression"},
+    .COMPRESSION_BIT_ERRORS = {"compression_bit_errors", "Bit errors", "Damaged data decoded wrong: striped blocks, level errors that carry on along the row", .DOUBLE, 0, 1, 0, false, nil, "compression"},
 }
 
 ControlValues :: [Control]f64
@@ -498,6 +526,12 @@ SettingsFromValues :: proc(values: ControlValues) -> (settings: Settings) {
     settings.chroma_lowpass_out = ChromaLowpass(whole(values, .CHROMA_LOWPASS_OUT))
     settings.scale = {enabled = flag(values, .SCALE), horizontal = real(values, .SCALE_HORIZONTAL), vertical = real(values, .SCALE_VERTICAL), with_video_size = flag(values, .SCALE_WITH_VIDEO_SIZE)}
     settings.resolution = {enabled = flag(values, .RESOLUTION), width = whole(values, .RESOLUTION_WIDTH), method = ResolutionMethod(whole(values, .RESOLUTION_METHOD))}
+    settings.compression = {
+        enabled = flag(values, .COMPRESSION), block = 4 << uint(whole(values, .COMPRESSION_BLOCK)), chroma = ChromaSubsampling(whole(values, .COMPRESSION_CHROMA)),
+        smooth = whole(values, .COMPRESSION_UPSAMPLING) == 0, quality = real(values, .COMPRESSION_QUALITY), deblocking = real(values, .COMPRESSION_DEBLOCKING),
+        generations = whole(values, .COMPRESSION_GENERATIONS), loss = real(values, .COMPRESSION_LOSS), pattern = LossPattern(whole(values, .COMPRESSION_LOSS_PATTERN)),
+        concealment = Concealment(whole(values, .COMPRESSION_CONCEALMENT)), bit_errors = real(values, .COMPRESSION_BIT_ERRORS),
+    }
     settings.camera = {
         enabled = flag(values, .CAMERA), noise = real(values, .CAMERA_NOISE), low_light = real(values, .CAMERA_LOW_LIGHT), reduction = real(values, .CAMERA_REDUCTION),
         smear = real(values, .CAMERA_SMEAR), response = real(values, .CAMERA_RESPONSE), white_balance = real(values, .CAMERA_WHITE_BALANCE), tint = real(values, .CAMERA_TINT),
