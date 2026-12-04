@@ -172,7 +172,7 @@ OfxParamSetRGBA :: proc "contextless" (suite: ^OfxParameterSuiteV1, param: OfxPa
     return suite.paramSetValue(param, value[0], value[1], value[2], value[3])
 }
 
-OfxImageDepth :: enum { Other, Byte, Short, Float }
+OfxImageDepth :: enum { Other, Byte, Short, Float, Half }
 OfxImageComponents :: enum { Other, RGBA, RGB, Alpha }
 
 // An image of a clip as a plug-in reads it: the buffer, where its first pixel is, the bytes of a row and the depth of the pixels.
@@ -212,6 +212,7 @@ OfxImageFetch :: proc "contextless" (effects: ^OfxImageEffectSuiteV1, properties
     case OFX_BIT_DEPTH_BYTE:  image.depth = .Byte
     case OFX_BIT_DEPTH_SHORT: image.depth = .Short
     case OFX_BIT_DEPTH_FLOAT: image.depth = .Float
+    case OFX_BIT_DEPTH_HALF:  image.depth = .Half
     }
     if image.data == nil { status = OFX_STAT_FAILED }
     return
@@ -221,11 +222,11 @@ OfxImageRelease :: proc "contextless" (effects: ^OfxImageEffectSuiteV1, image: O
     return effects.clipReleaseImage(image.props)
 }
 
-// The first byte of the RGBA pixel at x, y (four bytes, shorts or floats); cast it to [^]f32 or [^]u16 for those depths.
+// The first byte of the RGBA pixel at x, y (four bytes, shorts or floats); cast it to [^]f32, [^]f16 or [^]u16 for those depths.
 OfxImagePixel :: proc "contextless" (image: OfxImage, x, y: c.int) -> [^]u8 {
     channel_size: int = 1
     #partial switch image.depth {
-    case .Short: channel_size = 2
+    case .Short, .Half: channel_size = 2
     case .Float: channel_size = 4
     }
     pixel_size: int = channel_size * OfxImageChannels(image)
@@ -266,7 +267,7 @@ OfxFieldHasRow :: proc "contextless" (field: cstring, y: c.int) -> bool {
     return true
 }
 
-// A channel of a pixel (k 0..3) as a number where 1 is white whatever the depth (bytes /255, shorts /65535, floats as they are).
+// A channel of a pixel (k 0..3) as a number where 1 is white whatever the depth (bytes /255, shorts /65535, floats and halves as they are).
 OfxImageGet :: proc "contextless" (image: OfxImage, x, y: c.int, k: int) -> f32 {
     pixel: [^]u8 = OfxImagePixel(image, x, y)
     // A missing alpha is opaque, missing colours are black.
@@ -276,6 +277,7 @@ OfxImageGet :: proc "contextless" (image: OfxImage, x, y: c.int, k: int) -> f32 
     case .Byte:  return f32(pixel[place]) / 255
     case .Short: return f32((cast([^]u16)pixel)[place]) / 65535
     case .Float: return (cast([^]f32)pixel)[place]
+    case .Half:  return f32((cast([^]f16)pixel)[place])
     case .Other: return 0
     }
     return 0
@@ -290,6 +292,7 @@ OfxImageSet :: proc "contextless" (image: OfxImage, x, y: c.int, k: int, value: 
     case .Byte:  pixel[place] = u8(clamp(value * 255 + 0.5, 0, 255))
     case .Short: (cast([^]u16)pixel)[place] = u16(clamp(value * 65535 + 0.5, 0, 65535))
     case .Float: (cast([^]f32)pixel)[place] = value
+    case .Half:  (cast([^]f16)pixel)[place] = f16(clamp(value, -65504, 65504))     // beyond the largest half a float would turn infinite
     case .Other:
     }
 }
@@ -390,6 +393,17 @@ test_image_helpers_read_and_write_every_depth_and_components :: proc(t: ^testing
     testing.expect_value(t, OfxImageGet(mask, 1, 0, 0), 0)                   // a mask has no colour
     OfxImageSet(mask, 0, 0, 3, 2)                                            // out of range clamps
     testing.expect_value(t, alpha[0], 255)
+    // half floats: the same scale as floats (1 is white, values beyond 1 are kept), the largest finite half is the limit
+    half: [2][4]f16
+    picture: OfxImage = {data = cast([^]u8)&half, row_bytes = 8, depth = .Half, components = .RGBA}
+    testing.expect_value(t, OfxImagePixel(picture, 1, 0), cast([^]u8)&half[1])
+    OfxImageSet(picture, 1, 0, 0, 0.5)
+    OfxImageSet(picture, 1, 0, 1, 3.25)
+    OfxImageSet(picture, 1, 0, 2, 1e9)
+    testing.expect_value(t, OfxImageGet(picture, 1, 0, 0), 0.5)
+    testing.expect_value(t, OfxImageGet(picture, 1, 0, 1), 3.25)
+    testing.expect_value(t, OfxImageGet(picture, 1, 0, 2), 65504)
+    testing.expect_value(t, OfxImageGet(picture, 0, 0, 3), 0)
     testing.expect_value(t, OfxFieldHasRow(OFX_IMAGE_FIELD_LOWER, 4), true)
     testing.expect_value(t, OfxFieldHasRow(OFX_IMAGE_FIELD_LOWER, 5), false)
     testing.expect_value(t, OfxFieldHasRow(OFX_IMAGE_FIELD_UPPER, 5), true)

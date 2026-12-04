@@ -631,6 +631,17 @@ test_the_ntsc_plugin_describes_its_controls_and_renders_a_repeatable_picture :: 
         testing.expect_value(t, first[y][x][3], f32(1))
     } }
     testing.expect(t, changed, "the effect changes the picture")
+    // half float clips: the same picture as float clips of the same values, up to the precision of a half
+    half_in: [height][width][4]f16
+    half_out: [height][width][4]f16
+    for y in 0 ..< height { for x in 0 ..< width { for k in 0 ..< 4 { half_in[y][x][k] = f16(source_pixels[y][x][k]) } } }
+    mock.images_used = 0
+    testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, rawptr(&half_in), width, height, width * 8, OFX_BIT_DEPTH_HALF))
+    testing.expect(t, OfxMockSetClipImage(&mock, OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, rawptr(&half_out), width, height, width * 8, OFX_BIT_DEPTH_HALF))
+    testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), OfxMockSetHandle(&render_args)), OFX_STAT_OK)
+    worst: f32
+    for y in 0 ..< height { for x in 0 ..< width { for k in 0 ..< 4 { worst = max(worst, abs(f32(half_out[y][x][k]) - first[y][x][k])) } } }
+    testing.expectf(t, worst < 0.01, "the half float render is the float render within the precision of a half (largest difference %v)", worst)
     testing.expect(t, OfxMockParamSetInts(&mock, "random_seed", 5))
     other := render(t, &mock, plugin, effect, &render_args, &source_pixels)
     testing.expect(t, other != first, "another seed gives another picture")
