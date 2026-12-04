@@ -263,6 +263,7 @@ Control :: enum {
     CAMERA_SHARPEN,
     CAMERA_HALO,
     CAMERA_FRAME_RATE,
+    CAMERA_FIELDS,
     COMPRESSION,
     COMPRESSION_BLOCK,
     COMPRESSION_CHROMA,
@@ -333,6 +334,7 @@ RESOLUTION_OPTIONS :: Options{0 = "Nearest", 1 = "Nearest+", 2 = "Bilinear", 3 =
 COMPRESSION_BLOCK_OPTIONS :: Options{0 = "4 px", 1 = "8 px", 2 = "16 px"}
 COMPRESSION_CHROMA_OPTIONS :: Options{0 = "4:4:4 (full)", 1 = "4:2:2 (half)", 2 = "4:2:0 (quarter)", 3 = "4:1:1 (DV)"}
 COMPRESSION_UPSAMPLING_OPTIONS :: Options{0 = "Smooth", 1 = "Blocky"}
+CAMERA_FIELD_OPTIONS :: Options{0 = "Progressive", 1 = "One field", 2 = "Woven fields", 3 = "Blended fields"}
 COMPRESSION_MOTION_OPTIONS :: Options{0 = "None", 1 = "Pan", 2 = "Tilt", 3 = "Zoom", 4 = "Swirl"}
 COMPRESSION_PATTERN_OPTIONS :: Options{0 = "Packets", 1 = "DV tape", 2 = "Clogged head"}
 COMPRESSION_CONCEALMENT_OPTIONS :: Options{0 = "Last picture", 1 = "Gray", 2 = "Green", 3 = "Stretched"}
@@ -489,6 +491,7 @@ CONTROLS := [Control]ControlInfo{
     .CAMERA_TINT = {"camera_tint", "Tint", "Magenta (positive) or green (negative)", .DOUBLE, -1, 1, 0, false, nil, "camera"},
     .CAMERA_SATURATION = {"camera_saturation", "Saturation", "Colour strength", .DOUBLE, 0, 2, 1, false, nil, "camera"},
     .CAMERA_SHARPEN = {"camera_sharpen", "Sharpening", "The detail circuit: bright and dark halos at edges", .DOUBLE, 0, 1, 0, false, nil, "camera"},
+    .CAMERA_FIELDS = {"camera_fields", "Fields", "Interlaced cameras record every frame as two fields of alternate lines taken a moment apart. One field keeps just the even lines, each shown twice; Woven shows both, so what moved between them breaks into comb teeth; Blended mixes them 1-2-1, the cheap deinterlacing (the earlier field comes from the frame before; RGB and RGBA pictures)", .CHOICE, 0, 3, 0, false, CAMERA_FIELD_OPTIONS, "camera"},
     .CAMERA_FRAME_RATE = {"camera_frame_rate", "Frame rate", "Frames a second the camera takes; the picture holds until its next frame (0 takes every frame of the source)", .DOUBLE, 0, 120, 0, false, nil, "camera"},
     .CAMERA_HALO = {"camera_halo", "Halo width", "How far the halos reach, in pixels (needs sharpening)", .DOUBLE, 1, 4, 1, false, nil, "camera"},
     .COMPRESSION = {"compression", "Compression", "The picture after a lossy video codec: blocks, subsampled colour, deblocking, generations, lost data (the compression half of the Digital video stage of NTSCRT; what needs earlier frames is not here)", .BOOL, 0, 1, 0, false, nil, "compression"},
@@ -615,7 +618,7 @@ SettingsFromValues :: proc(values: ControlValues) -> (settings: Settings) {
     settings.camera = {
         enabled = flag(values, .CAMERA), noise = real(values, .CAMERA_NOISE), low_light = real(values, .CAMERA_LOW_LIGHT), reduction = real(values, .CAMERA_REDUCTION),
         smear = real(values, .CAMERA_SMEAR), response = real(values, .CAMERA_RESPONSE), white_balance = real(values, .CAMERA_WHITE_BALANCE), tint = real(values, .CAMERA_TINT),
-        saturation = real(values, .CAMERA_SATURATION), sharpen = real(values, .CAMERA_SHARPEN), halo = real(values, .CAMERA_HALO), frame_rate = real(values, .CAMERA_FRAME_RATE),
+        saturation = real(values, .CAMERA_SATURATION), sharpen = real(values, .CAMERA_SHARPEN), halo = real(values, .CAMERA_HALO), frame_rate = real(values, .CAMERA_FRAME_RATE), fields = CameraFields(whole(values, .CAMERA_FIELDS)),
     }
     settings.crt = {
         enabled = flag(values, .CRT), input_gamma = real(values, .CRT_INPUT_GAMMA), output_gamma = real(values, .CRT_OUTPUT_GAMMA), boost = real(values, .CRT_BOOST),
