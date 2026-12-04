@@ -64,6 +64,18 @@
             }
         },
         {
+            "label": "Build NTSC Compare",
+            "type": "shell",
+            "command": "odin build example_ntsc/tool/compare -strict-style -vet -out:ntsc_compare.exe",
+            "group": "build",
+            "linux": {
+                "command": "odin build example_ntsc/tool/compare -strict-style -vet -out:ntsc_compare.bin"
+            },
+            "osx": {
+                "command": "odin build example_ntsc/tool/compare -strict-style -vet -out:ntsc_compare.bin"
+            }
+        },
+        {
             "label": "Build Natron Check",
             "type": "shell",
             "command": "odin build tool/natron -strict-style -vet -out:natron_check.exe",

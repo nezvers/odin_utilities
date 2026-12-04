@@ -62,6 +62,26 @@
             }
         },
         {
+            "name": "Run NTSC Compare",
+            "request": "launch",
+            "preLaunchTask": "Build NTSC Compare",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+
+            // Default for Windows
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/ntsc_compare.exe",
+
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/ntsc_compare.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/ntsc_compare.bin"
+            }
+        },
+        {
             "name": "Run Natron Check",
             "request": "launch",
             "preLaunchTask": "Build Natron Check",
