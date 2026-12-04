@@ -22,6 +22,8 @@
 //     odin run tool/test -- --browser       also run the checks that need a browser, when the package they belong to is selected: `simd` runs its SIMD128 text kernels in every installed browser
 //                                           (simd/web_check), and the web demos load their page in it and report console errors (`--check` of file_browser/demo_web and web_build/demo_karl2d:
 //                                           they build first, so it takes a while). A check runs when a package it depends on is selected. Without a browser on the machine it says so and does not fail
+//     odin run tool/test -- --natron        also render the ntsc plug-in in Natron (openfx/tool/natron: change, same seed, frames, parameters) when openfx or openfx/example_ntsc is selected; says so and does not fail
+//                                           when Natron is not installed. Not part of --browser or the push hook (a real host, about 20 s)
 //
 // Run it from odin_utilities. A package is a folder with .odin files; one is tested when it has an @(test) proc. A change in a folder
 // counts for that package and, through the imports (`import x "../ui"`), for every package that uses it, so a change of `ui` also runs
@@ -59,7 +61,7 @@ main :: proc() {
     explicit: [dynamic]string
     since: string
     jobs: int = 0                   // 0: not given: 4 with --all or PARALLEL_FROM packages, else 1
-    all, list, verbose, levels, cross, browser, direct, update_goldens, check_goldens, captures_only: bool
+    all, list, verbose, levels, cross, browser, direct, update_goldens, check_goldens, captures_only, natron: bool
     arguments: []string = os.args[1:]
     for i := 0; i < len(arguments); i += 1 {
         switch arguments[i] {
@@ -69,6 +71,7 @@ main :: proc() {
         case "--levels": levels = true
         case "--cross": cross = true
         case "--browser": browser = true
+        case "--natron": natron = true
         case "--direct": direct = true
         case "--update-goldens": update_goldens = true
         case "--check-goldens": check_goldens = true
@@ -181,9 +184,9 @@ main :: proc() {
     timings: [dynamic]Timing
     if jobs == 0 { jobs = 4 if all || len(order) >= PARALLEL_FROM else 1 }
     // the browser checks need a browser and a page, not a test slot: in a parallel run they go beside the packages (one after the other, each has its own port and profile)
-    browser_run: BrowserRun = {order = order[:], all = all}
+    browser_run: BrowserRun = {order = order[:], all = all, natron = natron, browser_enabled = browser}
     browser_thread: ^thread.Thread
-    if browser && jobs > 1 { browser_thread = thread.create_and_start_with_data(&browser_run, runBrowserChecks) }
+    if (browser || natron) && jobs > 1 { browser_thread = thread.create_and_start_with_data(&browser_run, runBrowserChecks) }
     runAll(order[:], verbose, jobs, &timings, &failures)
     if levels {
         for dir in order {
@@ -197,7 +200,7 @@ main :: proc() {
     if browser_thread != nil {
         thread.join(browser_thread)
         thread.destroy(browser_thread)
-    } else if browser {
+    } else if browser || natron {
         runBrowserChecks(&browser_run)
     }
     failures += browser_run.failures
@@ -778,11 +781,26 @@ BROWSER_CHECKS := [?]BrowserCheck{
 BrowserRun :: struct {
     order: []string,
     all: bool,
+    natron: bool,       // also the checks of HOST_CHECKS
+    browser_enabled: bool,
     failures: int,
+}
+
+// Checks in a real host program (they need it installed: exit 3 when it is not), run with --natron
+HOST_CHECKS := [?]BrowserCheck{
+    {"natron ntsc", {"odin", "run", "openfx/tool/natron"}, "", {"openfx", "openfx/example_ntsc"}},
 }
 
 runBrowserChecks :: proc(data: rawptr) {
     run_all: ^BrowserRun = cast(^BrowserRun)data
+    if run_all.natron {
+        for check in HOST_CHECKS {
+            run: bool = run_all.all
+            for dir in run_all.order { for trigger in check.triggers { if dir == trigger { run = true } } }
+            if run && !runBrowserCheck(check.name, check.command, check.working_dir) { run_all.failures += 1 }
+        }
+    }
+    if !run_all.browser_enabled { return }
     for check in BROWSER_CHECKS {
         run: bool = run_all.all
         for dir in run_all.order {
