@@ -63,13 +63,24 @@ groupSwitch :: proc(control: Control) -> (switch_control: Control, found: bool) 
     return {}, false
 }
 
-// Controls that act only when another one is not zero (the snow of the whole picture has to exist for its anisotropy to show)
+// Controls that act only when others are not zero (the snow of the whole picture has to exist for its anisotropy to show, a constant of the TV needs the knob it scales and its model)
 @(private="file")
-needs :: proc(control: Control) -> (other: Control, value: f64, found: bool) {
+needs :: proc(control: Control, values: ^ControlValues) {
     #partial switch control {
-    case .SNOW_ANISOTROPY: return .SNOW, 10, true
+    case .SNOW_ANISOTROPY: values[.SNOW] = 10
+    case .TV_MODEL: values[.TV_ROLL], values[.TV_SLIDE], values[.TV_BEND] = 0.5, 0.5, 0.5
+    case .TV_AFC: values[.TV_MODEL], values[.TV_SLIDE], values[.TV_BEND] = 1, 0.7, 0.5
+    case .TV_BAR: values[.TV_ROLL] = 0.8
+    case .TV_HUM_BARS, .TV_HUM_DRIFT, .TV_HUM_LEVEL, .TV_HUM_BEND: values[.TV_HUM] = 0.5
+    case .TV_ROLL_LOCK, .TV_ROLL_MOST: values[.TV_ROLL] = 0.5
+    case .TV_SLIDE_LOCK, .TV_SLIDE_MOST: values[.TV_SLIDE] = 0.5
+    case .TV_SLIDE_SLANT: values[.TV_SLIDE] = 0.9
+    case .TV_BEND_MOST, .TV_BEND_REACH: values[.TV_BEND] = 0.5
+    case .TV_V_LOCK, .TV_V_BUILT_IN, .TV_V_MOST: values[.TV_MODEL], values[.TV_ROLL] = 1, 0.5
+    case .TV_H_KNEE, .TV_H_MOST, .TV_KP, .TV_KI_RATIO: values[.TV_MODEL], values[.TV_SLIDE] = 1, 0.5
+    case .TV_H_HUM: values[.TV_MODEL], values[.TV_HUM] = 1, 0.5
+    case .TV_H_JUMP, .TV_HEAD_ROWS: values[.TV_MODEL], values[.TV_BEND] = 1, 0.5
     }
-    return {}, 0, false
 }
 
 @(test)
@@ -94,7 +105,7 @@ test_every_control_acts_as_strongly_as_the_baseline_says :: proc(t: ^testing.T) 
         for point, k in ([3]f64{0, 0.5, 1}) {
             values: ControlValues = defaults
             if switch_control, found := groupSwitch(control); found { values[switch_control] = 1 }
-            if dependency, value, found := needs(control); found { values[dependency] = value }
+            needs(control, &values)
             values[control] = ControlClamp(control, info.min + (info.max - info.min) * point)
             strengthRender(values, input, other, storage)
             results[k] = strengthDifference(base, other)
