@@ -3,8 +3,9 @@
 // Build it as a DLL: `odin build openfx/example_ntsc -build-mode:dll -out:Ntsc.ofx`.
 //
 // Memory: the planes of the picture (one `Workspace`) are a block of the memory suite of the host, kept by the instance and replaced only when the size of the picture changes; a
-// render allocates nothing else. The conversion from and to the pixels of the host runs on the threads of the host (rows are independent there), the passes of the effect run on the
-// calling thread: comb filters, chroma delay and the tracking noise read rows around the row they write.
+// render allocates nothing else. The conversion from and to the pixels of the host runs on the threads of the host, and so do the passes that write only their own row (filters,
+// modulation, every demodulation filter, noise, snow, tape speed) in bands of rows; the others (chroma delay, head switching, tracking noise, edge wave, chroma loss, vertical blend)
+// look at the whole field and run on the calling thread. The picture does not depend on the number of threads.
 package ntsc
 
 import "base:runtime"
