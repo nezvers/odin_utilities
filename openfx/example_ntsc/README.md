@@ -4,7 +4,7 @@ An image effect that makes a picture look like it went through NTSC composite vi
 [ntsc-rs](https://github.com/ntsc-rs/ntsc-rs) (MIT / ISC / Apache-2.0, a local checkout in the git ignored `references/ntsc-rs`); the code here is written again in Odin
 with the rules of this repository (no hidden allocations, buffers allocated once, plain data), it is not a translation line by line.
 
-Status: done. The 172 controls (`settings.odin`), the filters (`filter.odin`), YIQ and fields (`yiq.odin`), the NTSC chain (`effect.odin`), the noise (`noise.odin`), the VHS stages (`vhs.odin`)
+Status: done. The 175 controls (`settings.odin`), the filters (`filter.odin`), YIQ and fields (`yiq.odin`), the NTSC chain (`effect.odin`), the noise (`noise.odin`), the VHS stages (`vhs.odin`)
 and the plug-in (`ntsc.odin`) are written and tested; it was checked in a real host (Natron) and is listed in the effects demo. Bands of rows run on the host threads, filters and noise use SIMD
 lanes (`## Speed`).
 
@@ -31,7 +31,7 @@ initial condition (zero or the first sample) and an optional delay.
 
 ## Controls
 
-172 controls, all in `CONTROLS` (`settings.odin`) with name, label, kind, range and the default of ntsc-rs; the plug-in defines its parameters from that table and `SettingsFromValues`
+175 controls, all in `CONTROLS` (`settings.odin`) with name, label, kind, range and the default of ntsc-rs; the plug-in defines its parameters from that table and `SettingsFromValues`
 turns the values the host gives into `Settings`. Sections with a switch (composite noise, head switching, tracking noise, ringing, luma noise, chroma noise, VHS, scale) are a
 boolean parameter and the parameters of the section; a host without parameter groups shows them in a flat list (the `group` field names the section).
 
@@ -143,3 +143,6 @@ A "Compression" section (off by default; `compression.odin`) puts the picture th
 ## VCR deck and tape (the Deck and Tape knobs of the Glitch stage of NTSCRT)
 
 A "VCR deck" section (off by default; `vcr.odin`, between the signal and the TV): cassette number, recorded speed (SP, LP, EP), generation, wear, oxide flaws (dropouts, filled from the line above by the dropout compensation or black and white streaks), scratches, creases (a band of noise that sweeps up the picture every frame, with a timing jump), edge damage, mold, sticky shed, vaseline, head wear, head dirt (the two heads take turns field by field, so one can fail while the other is clear), dirt buildup, head mismatch, head switching in microseconds, back tension, flutter, tracking and search. NTSCRT follows the tape and heads through time and plays them back as an FM signal; here every defect is drawn directly and decided by the frame number and the cassette alone, so a frame renders without the ones before it and bands give the same picture on any thread count. The ids are NTSCRT's, so its looks load (old ids `head_clog`, `crinkle`, `dropouts`, `tracking`, `timebase_jitter` become the knobs that replaced them).
+
+### Bitrate limit, fixed bitrate, buffer
+**Bitrate limit** is a real budget of bits counted from what the coding takes (every quantised coefficient costs a few bits plus two per doubling, the estimate NTSCRT uses, made from a histogram of the coefficients so a trial costs a few hundred bins). 0 is no limit; up the slider the share tightens from about 2 bits a pixel to a hundredth of one. A frame that needs more is quantised coarser until it fits, no further than about quality 46%. **Fixed bitrate** coarsens busy frames (detail) and keeps calm ones fine. A keyframe (see keyframes) may borrow **Buffer** seconds of bits. Left out against NTSCRT: the buffer is not paid back by the frames after the keyframe and the codec never skips a frame (both need the state of the frames before; the replay of the keyframes could carry them).

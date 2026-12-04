@@ -55,6 +55,13 @@ Compression :: struct {
     motion: MoshMotion,             // motion the decoder is told about that never happened
     motion_speed: f32,              // -1 .. 1
     reuse: bool,                    // a render of the next frame builds on the last one (see MoshCache)
+    bitrate: f32,                   // the bitrate limit 0 .. 1 (0: none), see compBitsPerPixel
+    strictness: f32,                // fixed bitrate 0 .. 1: busy frames get coarser steps
+    buffer: f32,                    // seconds of bits that may be borrowed
+    // set by the plug-in for the frame, not controls:
+    coarseness: f32,                // what the steps of the quantiser are multiplied by (below 1 is 1): the quality the bitrate leaves
+    buffer_frames: f32,             // the buffer in frames
+    key_frame: bool,                // the frame is a keyframe of the stream (it may fill the buffer)
 }
 
 COMP_BLOCK_MAX :: 16
@@ -146,17 +153,17 @@ dctBlock :: proc(block: ^Block, n: int, t: ^DctTable, inverse: bool) {
 
 // The quantiser step of the coefficient (u, v) of an n x n block: the table of the standard (8 x 8) read at the same relative frequency, scaled by the quality as libjpeg does
 @(private="file")
-quantStep :: proc(table: ^[64]f32, quality: f32, u, v, n: int) -> f32 {
+quantStep :: proc(table: ^[64]f32, quality: f32, u, v, n: int, coarseness: f32 = 1) -> f32 {
     q: f32 = clamp(math.round(quality * 100), 1, 100)
     scale: f32 = 5000 / q if q < 50 else 200 - 2 * q
     base: f32 = table[min(v * 8 / n, 7) * 8 + min(u * 8 / n, 7)]
-    return clamp(math.floor((base * scale + 50) / 100), 1, 255)
+    return clamp(math.floor((base * scale + 50) / 100), 1, 255) * (coarseness if coarseness > 0 else 1)
 }
 
 // One plane through the block transform: the blocks of the grid that start at (ox, oy), `cw` x `ch` pixels to a sample, are averaged to samples, transformed, rounded, rebuilt and written back
 // to every pixel of their sample. The rows of the band are [first, first + count) of the field, which the grid lines lie between.
 @(private="file")
-compPlane :: proc(data: []f32, rows: Rows, comp: Compression, luma: bool, pass: int) {
+compPlane :: proc(data: []f32, rows: Rows, comp: Compression, luma: bool, pass: int, centre: f32 = 0, histogram: ^CompHistogram = nil) {
     width: int = rows.width
     n: int = comp.block
     cw, ch: int = 1, 1
@@ -186,19 +193,25 @@ compPlane :: proc(data: []f32, rows: Rows, comp: Compression, luma: bool, pass: 
                     sy1: int = clamp(ty + (cv + 1) * ch, sy0 + 1, y1)
                     sum: f32
                     for yy in sy0 ..< sy1 { for xx in sx0 ..< sx1 { sum += data[(yy - a) * width + xx] } }
-                    block[cv][cu] = (sum / f32((sx1 - sx0) * (sy1 - sy0)) - (0.5 if luma else 0)) * 255
+                    block[cv][cu] = (sum / f32((sx1 - sx0) * (sy1 - sy0)) - centre) * 255
                 }
             }
             dctBlock(&block, n, &table, false)
+            if histogram != nil {
+                // only counting: how many coefficients there are of every size against their step
+                for v in 0 ..< n { for u in 0 ..< n { compCount(histogram, abs(block[v][u]) / quantStep(quant, comp.quality, u, v, n)) } }
+                continue
+            }
+            coarse: f32 = comp.coarseness
             for v in 0 ..< n {
                 for u in 0 ..< n {
-                    step: f32 = quantStep(quant, comp.quality, u, v, n)
+                    step: f32 = quantStep(quant, comp.quality, u, v, n, coarse)
                     block[v][u] = math.round(block[v][u] / step) * step
                 }
             }
             dctBlock(&block, n, &table, true)
             for yy in y0 ..< y1 {
-                for xx in x0 ..< x1 { data[(yy - a) * width + xx] = block[(yy - ty) / ch][(xx - tx) / cw] / 255 + (0.5 if luma else 0) }
+                for xx in x0 ..< x1 { data[(yy - a) * width + xx] = block[(yy - ty) / ch][(xx - tx) / cw] / 255 + centre }
             }
         }
     }
@@ -206,9 +219,115 @@ compPlane :: proc(data: []f32, rows: Rows, comp: Compression, luma: bool, pass: 
 
 // One coding of the band: the three planes through the block transform
 passCompBlocks :: proc(rows: ^Rows, comp: Compression, pass: int) {
-    compPlane(rows.y, rows^, comp, true, pass)
+    compPlane(rows.y, rows^, comp, true, pass, 0.5)
     compPlane(rows.i, rows^, comp, false, pass)
     compPlane(rows.q, rows^, comp, false, pass)
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+// The bitrate limit: how many bits a coding of the picture would take, and how coarse the steps have to be for it to fit. The count is the size of every quantised coefficient in a run length
+// code (a few bits for where it is and its sign, two more every time it doubles; the estimate of NTSCRT); it is made from a histogram of the coefficients against their steps, so that trying a
+// coarseness costs a pass over a few hundred bins and not over the picture.
+
+COMP_BINS :: 224
+COMP_BINS_PER_OCTAVE :: 16
+COMP_BIN_LOWEST :: -3                       // the exponent of the smallest ratio counted (2^-3): smaller ones round to zero at any coarseness of 1 or more
+COMP_RATE_PARTS :: 16                       // the histograms of the bands of an analysis
+
+CompHistogram :: struct {
+    bins: [COMP_BINS]u32,
+}
+
+// Counts a coefficient of `ratio` times its step: the bin is the exponent and the top 4 bits of the mantissa (16 bins an octave, linear within it)
+@(private="file")
+compCount :: proc(histogram: ^CompHistogram, ratio: f32) {
+    if ratio < 0.125 { return }
+    bits: u32 = transmute(u32)ratio
+    bin: int = (int(bits >> 23) - 127 - COMP_BIN_LOWEST) * COMP_BINS_PER_OCTAVE + int((bits >> 19) & 15)
+    histogram.bins[min(bin, COMP_BINS - 1)] += 1
+}
+
+// The ratio at the middle of a bin
+@(private="file")
+compBinRatio :: proc(bin: int) -> f32 {
+    exponent: int = bin / COMP_BINS_PER_OCTAVE + COMP_BIN_LOWEST
+    return math.pow(f32(2), f32(exponent)) * (1 + (f32(bin % COMP_BINS_PER_OCTAVE) + 0.5) / COMP_BINS_PER_OCTAVE)
+}
+
+// Bits one quantised value costs
+compLevelBits :: proc(level: int) -> int {
+    if level == 0 { return 0 }
+    length: int
+    for l := level; l > 0; l >>= 1 { length += 1 }
+    return 2 + 2 * length
+}
+
+// The bits the coefficients of the histogram take with the steps multiplied by `coarseness`
+compBits :: proc(histogram: ^CompHistogram, coarseness: f32) -> f64 {
+    total: f64
+    for bin in 0 ..< COMP_BINS {
+        if histogram.bins[bin] == 0 { continue }
+        total += f64(histogram.bins[bin]) * f64(compLevelBits(int(compBinRatio(bin) / coarseness + 0.5)))
+    }
+    return total
+}
+
+// The coarseness from `finest` up to `coarsest` that makes the picture fit `budget` bits, and what it takes. When even the coarsest does not fit that is what is returned (fits is false).
+compFit :: proc(histogram: ^CompHistogram, finest, coarsest: f32, budget: f64) -> (coarseness: f32, bits: f64, fits: bool) {
+    first: f64 = compBits(histogram, finest)
+    if first <= budget { return finest, first, true }
+    most: f64 = compBits(histogram, coarsest)
+    if most > budget { return coarsest, most, false }
+    lo, hi: f32 = math.ln(finest), math.ln(coarsest)
+    best: f32 = coarsest
+    best_bits: f64 = most
+    for _ in 0 ..< 10 {
+        mid: f32 = (lo + hi) * 0.5
+        cost: f64 = compBits(histogram, math.exp(mid))
+        if cost <= budget { hi, best, best_bits = mid, math.exp(mid), cost } else { lo = mid }
+    }
+    return best, best_bits, true
+}
+
+// The bits a pixel may take at the setting of the limit: about 2 at the top of the slider down to a hundredth at the bottom (0: no limit)
+compBitsPerPixel :: proc(bitrate: f32) -> f64 {
+    if bitrate <= 0 { return 0 }
+    return 2 * math.pow(f64(0.005), f64(min(bitrate, 1)))
+}
+
+// How coarse the steps may get: about as far as quality 46%, where blocks flatten to their averages but the colours stay; no finer than the quality asks for
+compCoarsest :: proc(comp: Compression) -> f32 {
+    scale :: proc(quality: f32) -> f32 {
+        q: f32 = clamp(math.round(quality * 100), 1, 100)
+        return 5000 / q if q < 50 else 200 - 2 * q
+    }
+    return max(1, scale(0.46) / scale(comp.quality))
+}
+
+// How much a fixed bitrate coarsens the steps of a frame: in proportion to how much there is to code against a typical frame
+compSqueeze :: proc(complexity, typical, strictness: f32) -> f32 {
+    if strictness <= 0 { return 1 }
+    return min(6, max(0.5, math.pow(max(0.05, complexity / typical), strictness)))
+}
+
+// The mean absolute gradient of the luma (in steps of 1/255): how much detail a picture holds
+compDetail :: proc(luma: []f32, width, height: int) -> f32 {
+    if width < 2 || height < 1 { return 0 }
+    sum: f64
+    for y in 0 ..< height {
+        row: []f32 = luma[y * width:(y + 1) * width]
+        below: []f32 = luma[min(y + 1, height - 1) * width:][:width]
+        for x in 0 ..< width - 1 { sum += f64(abs(row[x + 1] - row[x]) + abs(below[x] - row[x])) }
+    }
+    return f32(sum / f64(width * height)) * 255
+}
+
+// The coefficients of a band of the picture counted into `histogram` (grid of the first coding). `intra`: the picture is coded itself (the luma is taken around the middle grey), else it is
+// a difference
+passCompAnalyse :: proc(rows: ^Rows, comp: Compression, histogram: ^CompHistogram, intra: bool) {
+    compPlane(rows.y, rows^, comp, true, 0, 0.5 if intra else 0, histogram)
+    compPlane(rows.i, rows^, comp, false, 0, 0, histogram)
+    compPlane(rows.q, rows^, comp, false, 0, 0, histogram)
 }
 
 // The colour put back from its samples by interpolation (the decoder's "smooth"), into the scratch: the samples are read from the whole plane, which holds the value of the sample in all of its pixels
@@ -560,4 +679,20 @@ test_deblocking_smooths_a_small_step_at_a_block_edge_and_keeps_a_real_edge :: pr
     passCompDeblockColumns(&rows, comp, 0)
     testing.expect_value(t, rows.y[7], f32(0.1))
     testing.expect_value(t, rows.y[8], f32(0.9))
+}
+
+@(test)
+testBitrateFit :: proc(t: ^testing.T) {
+    h: CompHistogram
+    for k in 0 ..< 1000 { compCount(&h, 0.2 + f32(k) * 0.05) }                 // ratios of 0.2 .. 50 against their steps
+    finest: f64 = compBits(&h, 1)
+    coarse: f64 = compBits(&h, 4)
+    testing.expect(t, coarse < finest, "coarser steps take fewer bits")
+    c, bits, fits := compFit(&h, 1, 8, finest * 0.8)
+    testing.expect(t, fits && bits <= finest * 0.8 && c > 1, "a tighter budget gets a coarser quantiser that fits")
+    c2, _, fits2 := compFit(&h, 1, 8, 1)
+    testing.expect(t, !fits2 && c2 == 8, "a budget nothing fits in gets the coarsest")
+    c3, _, _ := compFit(&h, 1, 8, finest * 2)
+    testing.expect_value(t, c3, f32(1))
+    testing.expect(t, compBitsPerPixel(0) == 0 && compBitsPerPixel(1) < compBitsPerPixel(0.5) && compBitsPerPixel(0.01) < 2, "the slider tightens")
 }
