@@ -57,8 +57,12 @@ main :: proc() {
     if len(os.args) < 3 { fmt.eprintln(USAGE); os.exit(2) }
     options: Options = {frames = 1, threads = os.get_processor_core_count(), scale_in = 1, scale_out = 1, values = ntsc.ControlDefaults()}
     parseOptions(&options)
+    Render(os.args[1], os.args[2], options)
+}
 
-    source: Source = sourceOpen(os.args[1], options)
+// Every frame of the input through the effect, written next to `output`; returns how many files were written
+Render :: proc(input, output: string, options: Options) -> (written: int) {
+    source: Source = sourceOpen(input, options)
     frames: int = source.count if source.count > 1 else options.frames
     width, height: int = scaledSize(source.width, source.height, options.scale_in)
     out_width, out_height: int = scaledSize(width, height, options.scale_out)
@@ -96,14 +100,16 @@ main :: proc() {
         }
         decompose(scaled, alphas, options)
         resize(scaled, width, height, final, out_width, out_height, options.linear)
-        path: string = os.args[2]
-        if frames > 1 { path = fmt.tprintf("%s_%04d.png", strings.trim_suffix(os.args[2], ".png"), frame + 1) }
+        path: string = output
+        if frames > 1 { path = fmt.tprintf("%s_%04d.png", strings.trim_suffix(output, ".png"), frame + 1) }
         // the standard helper that wraps pixels in an Image does not compile in this Odin version: the Image is made by hand and borrows the buffer
         out: image.Image = {width = out_width, height = out_height, channels = 4, depth = 8}
         out.pixels = transmute([dynamic]u8)runtime.Raw_Dynamic_Array{data = raw_data(final), len = len(final) * 4, cap = len(final) * 4, allocator = runtime.nil_allocator()}
         if png.save_to_file(path, &out) != nil { fmt.eprintfln("cannot write %s", path); os.exit(1) }
         fmt.println("wrote", path)
+        written += 1
     }
+    return
 }
 
 parseOptions :: proc(options: ^Options) {
@@ -327,4 +333,36 @@ test_transparency_is_flattened_and_comes_back :: proc(t: ^testing.T) {
     testing.expect_value(t, flat[0], [4]u8{255, 255, 255, 255})             // nothing there: the background
     decompose(flat[:], alphas[2:], options)
     testing.expect_value(t, flat[0][3], 255)
+}
+
+// A generated strip of 4 frames (each 6x3, a different grey and a transparent corner) through the whole path: cut, enlarge, effect, shrink, write
+@(test)
+test_a_strip_becomes_a_sequence_of_scaled_pictures :: proc(t: ^testing.T) {
+    folder: string = fmt.tprintf("%s/ntsc_png_test", os.get_env("TEMP", context.temp_allocator))
+    _ = os.make_directory_all(folder)
+    strip: [4 * 6 * 3][4]u8
+    for y in 0 ..< 3 { for x in 0 ..< 24 { strip[y * 24 + x] = {u8(40 + x / 6 * 60), u8(40 + x / 6 * 60), u8(40 + x / 6 * 60), 255} } }
+    strip[0][3] = 0
+    input: image.Image = {width = 24, height = 3, channels = 4, depth = 8}
+    input.pixels = transmute([dynamic]u8)runtime.Raw_Dynamic_Array{data = raw_data(strip[:]), len = len(strip) * 4, cap = len(strip) * 4, allocator = runtime.nil_allocator()}
+    input_path: string = fmt.tprintf("%s/strip.png", folder)
+    testing.expect(t, png.save_to_file(input_path, &input) == nil)
+    options: Options = {frames = 1, strip = 4, threads = 2, scale_in = 4, scale_out = 0.5, values = ntsc.ControlDefaults()}
+    output_path: string = fmt.tprintf("%s/out.png", folder)
+    testing.expect_value(t, Render(input_path, output_path, options), 4)
+    // 6x3 enlarged by 4 and halved is 12x6
+    for frame in 1 ..= 4 {
+        path: string = fmt.tprintf("%s/out_%04d.png", folder, frame)
+        picture, err := png.load_from_file(path, {.alpha_add_if_missing})
+        testing.expect(t, err == nil && picture != nil, "the frame was written")
+        if picture == nil { continue }
+        testing.expect_value(t, picture.width, 12)
+        testing.expect_value(t, picture.height, 6)
+        pixels: [][4]u8 = slice.reinterpret([][4]u8, picture.pixels[:])
+        testing.expect_value(t, pixels[0].a, u8(0) if frame == 1 else u8(255))      // the transparent corner of the first frame stays transparent
+        testing.expect_value(t, pixels[len(pixels) - 1].a, 255)
+        image.destroy(picture)
+        _ = os.remove(path)
+    }
+    _ = os.remove(input_path)
 }
