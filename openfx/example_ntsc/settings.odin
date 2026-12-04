@@ -120,6 +120,7 @@ Settings :: struct {
     },
     rf: Rf,
     tv: Tv,
+    resolution: Resolution,
 }
 
 Control :: enum {
@@ -221,6 +222,9 @@ Control :: enum {
     TV_H_HUM,
     TV_H_JUMP,
     TV_HEAD_ROWS,
+    RESOLUTION,
+    RESOLUTION_WIDTH,
+    RESOLUTION_METHOD,
 }
 
 ControlKind :: enum {
@@ -246,6 +250,7 @@ ControlInfo :: struct {
 FIELD_OPTIONS :: Options{0 = "Alternating", 1 = "Upper only", 2 = "Lower only", 3 = "Both", 4 = "Interleaved (upper first)", 5 = "Interleaved (lower first)"}
 FILTER_OPTIONS :: Options{0 = "Constant K (blurry)", 1 = "Butterworth (sharper)"}
 LUMA_OPTIONS :: Options{0 = "None", 1 = "Box", 2 = "Notch"}
+RESOLUTION_OPTIONS :: Options{0 = "Nearest", 1 = "Nearest+", 2 = "Bilinear", 3 = "Bicubic", 4 = "Lanczos", 5 = "Area"}
 TV_MODEL_OPTIONS :: Options{0 = "Approximation", 1 = "Simulation"}
 CHROMA_LOWPASS_OPTIONS :: Options{0 = "None", 1 = "Light", 2 = "Full"}
 DEMODULATION_OPTIONS :: Options{0 = "Box", 1 = "Notch", 2 = "1-line comb", 3 = "2-line comb", 4 = "2D", 5 = "2D adaptive"}
@@ -362,6 +367,9 @@ CONTROLS := [Control]ControlInfo{
     .TV_H_HUM = {"tv_h_hum", "Hum pull (simulation)", "Picture widths the hum pulls the detector by", .DOUBLE, 0, 0.5, 0.05, false, nil, "tv"},
     .TV_H_JUMP = {"tv_h_jump", "Head switch jump (simulation)", "Picture widths the timing jumps at the end of a field at the top of the flagging knob", .DOUBLE, 0, 0.5, 0.12, false, nil, "tv"},
     .TV_HEAD_ROWS = {"tv_head_rows", "Head switch rows (simulation)", "Rows at the end of a field the jump lasts", .INT, 1, 24, 6, false, nil, "tv"},
+    .RESOLUTION = {"resolution", "Low resolution", "The picture is taken down to a few columns and drawn back at its size with square pixels (the Downscale stage of NTSCRT)", .BOOL, 0, 1, 0, false, nil, "resolution"},
+    .RESOLUTION_WIDTH = {"resolution_width", "Width", "Columns of the low resolution picture (never more than the picture has); the rows keep its shape", .INT, 8, 1024, 160, false, nil, "resolution"},
+    .RESOLUTION_METHOD = {"resolution_method", "Method", "How the picture is taken down: Nearest is chunky, Area averages every block, the others are filters", .CHOICE, 0, 5, 5, false, RESOLUTION_OPTIONS, "resolution"},
 }
 
 ControlValues :: [Control]f64
@@ -424,6 +432,7 @@ SettingsFromValues :: proc(values: ControlValues) -> (settings: Settings) {
     settings.chroma_vert_blend = flag(values, .CHROMA_VERT_BLEND)
     settings.chroma_lowpass_out = ChromaLowpass(whole(values, .CHROMA_LOWPASS_OUT))
     settings.scale = {enabled = flag(values, .SCALE), horizontal = real(values, .SCALE_HORIZONTAL), vertical = real(values, .SCALE_VERTICAL), with_video_size = flag(values, .SCALE_WITH_VIDEO_SIZE)}
+    settings.resolution = {enabled = flag(values, .RESOLUTION), width = whole(values, .RESOLUTION_WIDTH), method = ResolutionMethod(whole(values, .RESOLUTION_METHOD))}
     settings.tv = {
         enabled = flag(values, .TV), simulate = whole(values, .TV_MODEL) == 1, roll = real(values, .TV_ROLL), slide = real(values, .TV_SLIDE), bend = real(values, .TV_BEND),
         hum = real(values, .TV_HUM), tear = real(values, .TV_TEAR), afc = real(values, .TV_AFC),
