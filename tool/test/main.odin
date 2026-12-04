@@ -24,6 +24,8 @@
 //                                           they build first, so it takes a while). A check runs when a package it depends on is selected. Without a browser on the machine it says so and does not fail
 //     odin run tool/test -- --natron        also render the ntsc plug-in in Natron (openfx/tool/natron: change, same seed, frames, parameters) when openfx or openfx/example_ntsc is selected; says so and does not fail
 //                                           when Natron is not installed. Not part of --browser or the push hook (a real host, about 20 s)
+//     odin run tool/test -- --ntsc-rs       also compare the ntsc effect with the real ntsc-rs (openfx/example_ntsc/tool/compare: builds the Rust reference with cargo, 64 runs) when openfx or
+//                                           openfx/example_ntsc is selected; says so and does not fail without cargo or the clone references/ntsc-rs
 //
 // Run it from odin_utilities. A package is a folder with .odin files; one is tested when it has an @(test) proc. A change in a folder
 // counts for that package and, through the imports (`import x "../ui"`), for every package that uses it, so a change of `ui` also runs
@@ -61,7 +63,7 @@ main :: proc() {
     explicit: [dynamic]string
     since: string
     jobs: int = 0                   // 0: not given: 4 with --all or PARALLEL_FROM packages, else 1
-    all, list, verbose, levels, cross, browser, direct, update_goldens, check_goldens, captures_only, natron: bool
+    all, list, verbose, levels, cross, browser, direct, update_goldens, check_goldens, captures_only, natron, ntsc_rs: bool
     arguments: []string = os.args[1:]
     for i := 0; i < len(arguments); i += 1 {
         switch arguments[i] {
@@ -72,6 +74,7 @@ main :: proc() {
         case "--cross": cross = true
         case "--browser": browser = true
         case "--natron": natron = true
+        case "--ntsc-rs": ntsc_rs = true
         case "--direct": direct = true
         case "--update-goldens": update_goldens = true
         case "--check-goldens": check_goldens = true
@@ -184,9 +187,9 @@ main :: proc() {
     timings: [dynamic]Timing
     if jobs == 0 { jobs = 4 if all || len(order) >= PARALLEL_FROM else 1 }
     // the browser checks need a browser and a page, not a test slot: in a parallel run they go beside the packages (one after the other, each has its own port and profile)
-    browser_run: BrowserRun = {order = order[:], all = all, natron = natron, browser_enabled = browser}
+    browser_run: BrowserRun = {order = order[:], all = all, natron = natron, ntsc_rs = ntsc_rs, browser_enabled = browser}
     browser_thread: ^thread.Thread
-    if (browser || natron) && jobs > 1 { browser_thread = thread.create_and_start_with_data(&browser_run, runBrowserChecks) }
+    if (browser || natron || ntsc_rs) && jobs > 1 { browser_thread = thread.create_and_start_with_data(&browser_run, runBrowserChecks) }
     runAll(order[:], verbose, jobs, &timings, &failures)
     if levels {
         for dir in order {
@@ -200,7 +203,7 @@ main :: proc() {
     if browser_thread != nil {
         thread.join(browser_thread)
         thread.destroy(browser_thread)
-    } else if browser || natron {
+    } else if browser || natron || ntsc_rs {
         runBrowserChecks(&browser_run)
     }
     failures += browser_run.failures
@@ -781,7 +784,8 @@ BROWSER_CHECKS := [?]BrowserCheck{
 BrowserRun :: struct {
     order: []string,
     all: bool,
-    natron: bool,       // also the checks of HOST_CHECKS
+    natron: bool,       // also the Natron check of HOST_CHECKS
+    ntsc_rs: bool,      // also the comparison with ntsc-rs of HOST_CHECKS
     browser_enabled: bool,
     failures: int,
 }
@@ -789,12 +793,14 @@ BrowserRun :: struct {
 // Checks in a real host program (they need it installed: exit 3 when it is not), run with --natron
 HOST_CHECKS := [?]BrowserCheck{
     {"natron ntsc", {"odin", "run", "openfx/tool/natron"}, "", {"openfx", "openfx/example_ntsc"}},
+    {"ntsc-rs compare", {"odin", "run", "openfx/example_ntsc/tool/compare"}, "", {"openfx", "openfx/example_ntsc"}},
 }
 
 runBrowserChecks :: proc(data: rawptr) {
     run_all: ^BrowserRun = cast(^BrowserRun)data
-    if run_all.natron {
+    if run_all.natron || run_all.ntsc_rs {
         for check in HOST_CHECKS {
+            if (check.name == "natron ntsc" && !run_all.natron) || (check.name == "ntsc-rs compare" && !run_all.ntsc_rs) { continue }
             run: bool = run_all.all
             for dir in run_all.order { for trigger in check.triggers { if dir == trigger { run = true } } }
             if run && !runBrowserCheck(check.name, check.command, check.working_dir) { run_all.failures += 1 }

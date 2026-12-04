@@ -55,3 +55,4 @@ providers.local.txt
 /openfx/bundles_effects/
 /openfx/bundles_natron/
 /openfx/natron_out/
+/openfx/example_ntsc/tool/compare/reference/target/
