@@ -118,6 +118,7 @@ Settings :: struct {
         vertical: f32,
         with_video_size: bool,
     },
+    rf: Rf,
 }
 
 Control :: enum {
@@ -181,6 +182,14 @@ Control :: enum {
     SCALE_HORIZONTAL,
     SCALE_VERTICAL,
     SCALE_WITH_VIDEO_SIZE,
+    RF,
+    RF_GHOST,
+    RF_GHOST_DELAY,
+    RF_CRAWL,
+    RF_COLOR,
+    RF_SMEAR,
+    RF_SOFT,
+    RF_OFFSET,
 }
 
 ControlKind :: enum {
@@ -283,6 +292,14 @@ CONTROLS := [Control]ControlInfo{
     .SCALE_HORIZONTAL = {"scale_horizontal", "Horizontal scale", "", .DOUBLE, 0.125, 8, 1, false, nil, "scale"},
     .SCALE_VERTICAL = {"scale_vertical", "Vertical scale", "", .DOUBLE, 0.125, 8, 1, false, nil, "scale"},
     .SCALE_WITH_VIDEO_SIZE = {"scale_with_video_size", "Scale with video size", "Scale the effect with the height of the picture (480 rows are scale 1)", .BOOL, 0, 1, 0, false, nil, "scale"},
+    .RF = {"rf", "RF input", "The picture reaches the television through its antenna socket, as from a game console or a VCR (the knobs are ours, the idea is from NTSCRT)", .BOOL, 0, 1, 0, false, nil, "rf"},
+    .RF_GHOST = {"rf_ghost", "Ghost", "A reflection of the signal that arrives later: a second, fainter picture with colour of its own", .DOUBLE, 0, 1, 0.25, false, nil, "rf"},
+    .RF_GHOST_DELAY = {"rf_ghost_delay", "Ghost delay", "Samples between the picture and its ghost", .INT, 1, 64, 12, false, nil, "rf"},
+    .RF_CRAWL = {"rf_crawl", "Edge crawl", "Crawling colour fringes and outlines at hard edges", .DOUBLE, 0, 1, 0.4, false, nil, "rf"},
+    .RF_COLOR = {"rf_color", "Color", "The colour of the picture: 0 grey, 1 as sent, more is garish", .DOUBLE, 0, RF_COLOR_MOST, 1, false, nil, "rf"},
+    .RF_SMEAR = {"rf_smear", "Tuner smear", "The colour arrives late and is drawn out to the right", .DOUBLE, 0, 1, 0, false, nil, "rf"},
+    .RF_SOFT = {"rf_soft", "Softness", "The bandwidth of the brightness comes down: fine detail goes", .DOUBLE, 0, 1, 0, false, nil, "rf"},
+    .RF_OFFSET = {"rf_offset", "Tuner offset", "The set is tuned off the channel: the colour weakens and wanders", .DOUBLE, 0, 1, 0, false, nil, "rf"},
 }
 
 ControlValues :: [Control]f64
@@ -345,6 +362,10 @@ SettingsFromValues :: proc(values: ControlValues) -> (settings: Settings) {
     settings.chroma_vert_blend = flag(values, .CHROMA_VERT_BLEND)
     settings.chroma_lowpass_out = ChromaLowpass(whole(values, .CHROMA_LOWPASS_OUT))
     settings.scale = {enabled = flag(values, .SCALE), horizontal = real(values, .SCALE_HORIZONTAL), vertical = real(values, .SCALE_VERTICAL), with_video_size = flag(values, .SCALE_WITH_VIDEO_SIZE)}
+    settings.rf = {
+        enabled = flag(values, .RF), ghost = real(values, .RF_GHOST), ghost_delay = whole(values, .RF_GHOST_DELAY), crawl = real(values, .RF_CRAWL),
+        color = real(values, .RF_COLOR), smear = real(values, .RF_SMEAR), soft = real(values, .RF_SOFT), offset = real(values, .RF_OFFSET),
+    }
     return
 }
 
