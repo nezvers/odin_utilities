@@ -260,9 +260,12 @@ passLumaSmear :: proc(ctx: ^Context, rows: ^Rows, amount: f32) {
     filterPlane(rows.y, rows.width, FilterLowpass(math.pow(f32(2), -4 * amount) * 0.25, ctx.horizontal_scale), .ZERO, 0)
 }
 
+// A notch at frequency 0 has a double pole on the unit circle and fills the picture with infinities (ntsc-rs does the same): the lowest frequency a control can ask for is held a little above it
+RINGING_FREQUENCY_FLOOR :: 0.001
+
 // A notch filter on the luma rings at its edges
 passRinging :: proc(ctx: ^Context, rows: ^Rows, frequency, power, intensity: f32) {
-    notch: Filter = FilterScale(FilterNotch(clamp(frequency / ctx.horizontal_scale, 0, 1), power), intensity)
+    notch: Filter = FilterScale(FilterNotch(clamp(frequency / ctx.horizontal_scale, RINGING_FREQUENCY_FLOOR, 1), power), intensity)
     filterPlane(rows.y, rows.width, notch, .FIRST_SAMPLE, 1)
 }
 

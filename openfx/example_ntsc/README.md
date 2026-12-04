@@ -99,3 +99,7 @@ The effect core has no OpenFX in it. `odin run openfx/example_ntsc/tool/ntsc_png
 - Transparency: the effect sees the picture on black and the alpha of the input is kept (the colour is taken back off black), so a sprite sheet stays a sprite sheet. `--background RRGGBB` flattens onto that colour instead and writes opaque pictures.
 
 Try it on the sprite strip of the assets: `... -- assets/textures/player_sheet.png out/player.png --strip 8 --scale-in 20`. It is also the shortest example of feeding rows to `EffectRun` from another front end.
+
+## Control strength
+
+`strength_test.odin` renders every control at its minimum, middle and maximum (its group switched on) and compares the picture with the one of the default settings; the mean differences are kept in `control_strength.txt`. The test fails when a control goes dead, wakes up, or acts more than 1.6 times stronger or weaker than the file says, so a change of one stage cannot weaken the controls of another unseen. After a deliberate change: `odin test openfx/example_ntsc -define:NTSC_STRENGTH_UPDATE=true`, then read the diff of the file (it lists every control the change moved). The idea is from the control-strength sweep of NTSCRT (a local reference, not used by the test). The first sweep found a real bug: a ringing frequency of 0 filled the picture with NaN (a notch at frequency 0 has a double pole on the unit circle; ntsc-rs does the same), it is held at 0.001 now.
