@@ -184,6 +184,7 @@ OfxImage :: struct {
     row_bytes: c.int,
     components: OfxImageComponents,   // Other (YUVA, none) answers OFX_STAT_ERR_FORMAT like an unknown depth
     depth:     OfxImageDepth,  // Other for a depth these helpers do not read (a plug-in answers OFX_STAT_ERR_FORMAT)
+    pixel_aspect: c.double,    // width / height of a pixel (1 when the host does not say)
 }
 
 // Get the image of a clip at a time. Fails with the status of the host, or OFX_STAT_FAILED when the host gave no buffer.
@@ -207,6 +208,8 @@ OfxImageFetch :: proc "contextless" (effects: ^OfxImageEffectSuiteV1, properties
     case OFX_IMAGE_COMPONENT_RGB:   image.components = .RGB
     case OFX_IMAGE_COMPONENT_ALPHA: image.components = .Alpha
     }
+    aspect, aspect_status := OfxPropGetDouble(properties, image.props, OFX_IMAGE_PROP_PIXEL_ASPECT_RATIO)
+    image.pixel_aspect = aspect if !OfxFailed(aspect_status) && aspect > 0 else 1
     image.depth = .Other
     switch depth {
     case OFX_BIT_DEPTH_BYTE:  image.depth = .Byte
