@@ -87,3 +87,7 @@ about 69 ms with one thread and 15 ms with 8. Left: the noise (35 ms, per sample
 
 Noise runs four samples at a time (`simplex4`: the cell and gradient lookup stays per lane with the cache, the polynomial is in a vector; same values, the test uses a row length that is not a multiple of four):
 luma and chroma noise 35 to 27 ms, a 1080p frame about 61 ms with one thread and 14 ms with 8. Correction after splitting the stage in the bench: composite noise is 10.5 ms (one octave, but the cell changes every second sample, so it hashes a lot) and snow with its default (0.00025) 0.04 ms.
+
+## Without a host
+
+The effect core has no OpenFX in it. `odin run openfx/example_ntsc/tool/ntsc_png -o:speed -- input.png output.png [frames [seed]]` runs the default settings on a PNG (several frames write `output_0001.png` ...; the noise follows the frame number). It is also the shortest example of feeding rows to `EffectRun` from another front end.
