@@ -41,11 +41,32 @@ run :: proc(user: rawptr, parts: int, body: proc(part, parts: int, arg: rawptr),
     }
 }
 
+// The time of every stage: a mark closes the stage before it (the stage of the last mark is closed by "end")
+Marks :: struct {
+    names: [dynamic]string,
+    totals: [dynamic]f64,         // milliseconds
+    last: time.Tick,
+    current: int,                 // index of the open stage, -1 none
+}
+
+mark :: proc(user: rawptr, stage: string) {
+    marks: ^Marks = cast(^Marks)user
+    now: time.Tick = time.tick_now()
+    if marks.current >= 0 { marks.totals[marks.current] += time.duration_milliseconds(time.tick_diff(marks.last, now)) }
+    marks.last = now
+    marks.current = -1
+    if stage == "end" { return }
+    for name, i in marks.names { if name == stage { marks.current = i; return } }
+    append(&marks.names, stage)
+    append(&marks.totals, 0)
+    marks.current = len(marks.names) - 1
+}
+
 // One frame: the picture is loaded, the effect runs, the picture is written back; returns a hash of the output
-frame :: proc(workspace: ^ntsc.Workspace, settings: ^ntsc.Settings, source, output: []f32, number: int, parts: int) -> u32 {
+frame :: proc(workspace: ^ntsc.Workspace, settings: ^ntsc.Settings, source, output: []f32, number: int, parts: int, marks: ^Marks = nil) -> u32 {
     width, height: int = workspace.width, workspace.height
     for y in 0 ..< height { ntsc.FieldLoadRow(workspace, .BOTH, y, source[y * width * 4:(y + 1) * width * 4]) }
-    ntsc.EffectRun(workspace, settings, .BOTH, number, {1, 1}, {parts = parts, run = run})
+    ntsc.EffectRun(workspace, settings, .BOTH, number, {1, 1}, {user = marks, parts = parts, run = run, mark = mark if marks != nil else nil})
     for y in 0 ..< height { ntsc.FieldStoreRow(workspace, y, output[y * width * 4:(y + 1) * width * 4]) }
     return hash.crc32(slice.to_bytes(output))
 }
@@ -93,4 +114,25 @@ main :: proc() {
             parts *= 2
         }
     }
+
+    // Where the time goes: one frame of the defaults with one thread and with 8, per stage (the stages that are not banded run on the calling thread whatever the number of threads)
+    settings: ntsc.Settings = ntsc.SettingsDefault()
+    fmt.printfln("\nper stage, %v, ms a frame (mean of %d frames)", settings.chroma_demodulation, frames)
+    results: [2]Marks
+    counts: [2]int = {1, min(8, max(cores, 1))}
+    for k in 0 ..< 2 {
+        results[k].current = -1
+        _ = frame(&workspace, &settings, source, output, 3, counts[k])         // warm up
+        clear(&results[k].names); clear(&results[k].totals)
+        for _ in 0 ..< frames { _ = frame(&workspace, &settings, source, output, 3, counts[k], &results[k]) }
+    }
+    fmt.printfln("  %-34s %10s %10s", "stage", fmt.tprintf("%d thread", counts[0]), fmt.tprintf("%d threads", counts[1]))
+    total: [2]f64
+    for name, i in results[0].names {
+        one: f64 = results[0].totals[i] / f64(frames)
+        many: f64 = results[1].totals[i] / f64(frames) if i < len(results[1].totals) else 0
+        total[0] += one; total[1] += many
+        fmt.printfln("  %-34s %10.2f %10.2f", name, one, many)
+    }
+    fmt.printfln("  %-34s %10.2f %10.2f", "stages together", total[0], total[1])
 }
