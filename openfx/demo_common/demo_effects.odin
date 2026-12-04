@@ -68,7 +68,7 @@ depth_reference: [ROWS][COLUMNS][4]f32      // the float render, to compare the 
 depth_choice: int                       // 0 float, 1 16 bit, 2 8 bit: the depth of the clips the host gives the plug-in
 // The text field of the string parameter is a widget of the ui library (caret, selection, words, clipboard, undo and the hotkeys of its key map): the demo has a ui context of its
 // own for it, a floating window at TEXT_RECT, drawn over what the kit drew.
-ui_storage: ui.Storage(128, 256, 64, 4096)
+ui_storage: ui.Storage(512, 1024, 128, 16384)       // the controls of a plug-in with sections (NTSC has 56 and 8 sections) are ui widgets too
 ui_context: ui.Context
 ui_painter: ui_default.Painter
 ui_style: ui.Style
@@ -182,7 +182,7 @@ init :: proc(ctx: ^kit.Context) {
     // time when packages run side by side, and two builds of one file would clash.
     folder: string = strings.trim_suffix(#directory, "demo_common/")
     bundles: string = fmt.tprintf("%sbundles_effects", folder)
-    for name in ([2]string{"Invert", "Brightness"}) {
+    for name in ([3]string{"Invert", "Brightness", "Ntsc"}) {
         log: string
         binary: string
         // other packages build the same plug-in sources while the tests run side by side, and two compiler runs over one package can clash: once more
@@ -200,18 +200,117 @@ init :: proc(ctx: ^kit.Context) {
 
     binaries: [dynamic]string = ofx.OfxFindBundles(bundles)
     defer ofx.OfxBundlePathsDelete(binaries)
-    for binary in binaries {
-        if slot_count >= MAX_SLOTS { break }
-        if slotLoad(&slots[slot_count], binary) { slot_count += 1 }
-    }
-    // A second instance of Brightness (the plug-in is loaded once): its sliders and state are its own.
-    for i in 0 ..< slot_count {
-        if slots[i].label == "Brightness" && slot_count < MAX_SLOTS && slotShare(&slots[slot_count], &slots[i]) {
-            slot_count += 1
-            break
+    // NTSC goes last: the second instance of Brightness keeps its place before it
+    for last in ([2]bool{false, true}) {
+        for binary in binaries {
+            if slot_count >= MAX_SLOTS { break }
+            if strings.contains(binary, "Ntsc") != last { continue }
+            if slotLoad(&slots[slot_count], binary) { slot_count += 1 }
+        }
+        if !last {
+            for i in 0 ..< slot_count {
+                if slots[i].label == "Brightness" && slot_count < MAX_SLOTS && slotShare(&slots[slot_count], &slots[i]) {
+                    slot_count += 1
+                    break
+                }
+            }
         }
     }
     status = fmt.tprintf("%d plug-ins found in %s", slot_count, "openfx/bundles_effects")
+}
+
+// A plug-in that defines group parameters has its controls in a panel of the ui library: one scrolling lane, a fold per group. The panel is as high as PANEL_SHOWN slider rows
+// of the flat list, so what is below it keeps its place.
+PANEL_RECT  :: kit.Rect{40, 112, 520, 300}
+PANEL_SHOWN :: 8
+MAX_GROUPS  :: 16                       // folds the panel makes; a parameter of a group past that, or of a parent that is no group, is listed in a fold "other"
+OPTIONS_MAX :: 8
+
+slotGrouped :: proc(slot: ^Slot) -> bool {
+    for i in 0 ..< slot.mock.params_used { if slot.mock.params[i].type == ofx.OFX_PARAM_TYPE_GROUP { return true } }
+    return false
+}
+
+// The number of the fold a parameter is in: -1 none (listed first), MAX_GROUPS for "other"
+paramGroup :: proc(slot: ^Slot, groups: []int, param: ^ofx.OfxMockParam) -> int {
+    parent: string = ofx.OfxMockGetString(param.set, ofx.OFX_PARAM_PROP_PARENT)
+    if parent == "" { return -1 }
+    for g, k in groups { if string(slot.mock.params[g].name) == parent { return k } }
+    return MAX_GROUPS
+}
+
+controlsPanel :: proc(slot: ^Slot) {
+    groups: [MAX_GROUPS]int          // the index of the group parameter of each fold
+    group_count: int
+    for i in 0 ..< slot.mock.params_used {
+        if slot.mock.params[i].type == ofx.OFX_PARAM_TYPE_GROUP && group_count < MAX_GROUPS {
+            groups[group_count] = i
+            group_count += 1
+        }
+    }
+    window: string = fmt.tprintf("##controls_window%d", selected)
+    // the end calls of the ui run when the `if` that opened them ends: the body goes inside of it
+    if ui.UiWindow(&ui_context, window, {PANEL_RECT.x, PANEL_RECT.y}, {ui.Fixed(PANEL_RECT.z), ui.Fixed(PANEL_RECT.w)}, {direction = .TOP_TO_BOTTOM}) {
+        if ui.UiScroll(&ui_context, "##controls", {ui.Grow(), ui.Grow()}, {direction = .TOP_TO_BOTTOM, gap = 4, padding = {0, 12, 0, 0}}) {
+            // the parameters without a group first, then a fold for every group, then the fold of what did not fit
+            for fold in -1 ..= group_count {
+                if fold == group_count && !hasOther(slot, groups[:group_count]) { continue }
+                if fold < 0 {
+                    controlsOfFold(slot, groups[:group_count], fold)
+                    continue
+                }
+                title: string = "other"
+                if fold < group_count { title = ofx.OfxMockGetString(slot.mock.params[groups[fold]].set, ofx.OFX_PROP_LABEL) }
+                if ui.UiCollapsing(&ui_context, fmt.tprintf("%s##fold%d", title, fold)) { controlsOfFold(slot, groups[:group_count], fold) }
+            }
+        }
+    }
+}
+
+// The widgets of the parameters that belong to a fold (-1: no group; the last fold, number group_count, is "other")
+controlsOfFold :: proc(slot: ^Slot, groups: []int, fold: int) {
+    for i in 0 ..< slot.mock.params_used {
+        param: ^ofx.OfxMockParam = &slot.mock.params[i]
+        if param.type == ofx.OFX_PARAM_TYPE_GROUP { continue }
+        in_fold: int = paramGroup(slot, groups, param)
+        if in_fold == MAX_GROUPS { in_fold = len(groups) }
+        if in_fold == fold { paramWidget(slot, i) }
+    }
+}
+
+hasOther :: proc(slot: ^Slot, groups: []int) -> bool {
+    for i in 0 ..< slot.mock.params_used {
+        if slot.mock.params[i].type != ofx.OFX_PARAM_TYPE_GROUP && paramGroup(slot, groups, &slot.mock.params[i]) == MAX_GROUPS { return true }
+    }
+    return false
+}
+
+// The widget of a parameter: a slider for a number, a toggle, a drop down for a choice. The ids carry the index, labels may repeat between sections.
+paramWidget :: proc(slot: ^Slot, i: int) {
+    param: ^ofx.OfxMockParam = &slot.mock.params[i]
+    label: string = ofx.OfxMockGetString(param.set, ofx.OFX_PROP_LABEL)
+    if label == "" { label = string(param.name) }
+    name: string = fmt.tprintf("%s##param%d", label, i)
+    switch param.type {
+    case ofx.OFX_PARAM_TYPE_DOUBLE:
+        _, minimum, maximum, _ := ofx.OfxMockParamDouble(&slot.mock, param.name)
+        ui.UiSlider(&ui_context, name, &slot.values[i][0], f32(minimum), f32(maximum))
+    case ofx.OFX_PARAM_TYPE_INTEGER:
+        minimum, _ := ofx.OfxMockGetInt(param.set, ofx.OFX_PARAM_PROP_MIN)
+        maximum, _ := ofx.OfxMockGetInt(param.set, ofx.OFX_PARAM_PROP_MAX)
+        value: int = int(slot.choices[i])
+        if ui.UiSliderInt(&ui_context, name, &value, int(minimum), int(maximum)) { slot.choices[i] = i32(value) }
+    case ofx.OFX_PARAM_TYPE_BOOLEAN:
+        value: bool = slot.choices[i] != 0
+        if ui.UiToggle(&ui_context, name, &value) { slot.choices[i] = 1 if value else 0 }
+    case ofx.OFX_PARAM_TYPE_CHOICE:
+        options: ^ofx.OfxMockProp = ofx.OfxMockFind(param.set, ofx.OFX_PARAM_PROP_CHOICE_OPTION)
+        names: [OPTIONS_MAX]string
+        count: int = min(options.count if options != nil else 0, OPTIONS_MAX)
+        for k in 0 ..< count { names[k] = string(options.strings[k]) }
+        value: int = int(slot.choices[i])
+        if count > 0 && ui.UiCombo(&ui_context, name, names[:count], &value) { slot.choices[i] = i32(value) }
+    }
 }
 
 // Load a binary, give its first plug-in a host and let it describe itself.
@@ -271,7 +370,7 @@ slotDescribe :: proc(slot: ^Slot) -> bool {
                 value, _, _, _ := ofx.OfxMockParamDouble(&slot.mock, name, k)
                 slot.values[i][k] = f32(value)
             }
-        case ofx.OFX_PARAM_TYPE_CHOICE:
+        case ofx.OFX_PARAM_TYPE_CHOICE, ofx.OFX_PARAM_TYPE_INTEGER, ofx.OFX_PARAM_TYPE_BOOLEAN:
             value, _ := ofx.OfxMockParamInt(&slot.mock, name)
             slot.choices[i] = value
         }
@@ -465,7 +564,7 @@ render :: proc(slot: ^Slot) {
                 ofx.OfxMockParamKey(&slot.mock, name, f64(slot.time_end), minimum)
             }
         case ofx.OFX_PARAM_TYPE_RGB:    ofx.OfxMockParamSetDoubles(&slot.mock, name, f64(v[0]), f64(v[1]), f64(v[2]))
-        case ofx.OFX_PARAM_TYPE_CHOICE: ofx.OfxMockParamSetInts(&slot.mock, name, slot.choices[i])
+        case ofx.OFX_PARAM_TYPE_CHOICE, ofx.OFX_PARAM_TYPE_INTEGER, ofx.OFX_PARAM_TYPE_BOOLEAN: ofx.OfxMockParamSetInts(&slot.mock, name, slot.choices[i])
         case ofx.OFX_PARAM_TYPE_STRING:
             // "echo" is what the plug-in writes: the host only sets what the user types
             if name != "echo" { ofx.OfxMockParamSetText(&slot.mock, name, cstring(raw_data(slot.texts[i][:]))) }
@@ -624,7 +723,12 @@ draw :: proc(ctx: ^kit.Context) {
     slot: ^Slot = &slots[selected]
     channels: [3]string = {"r", "g", "b"}
     shown: int
-    for i in 0 ..< slot.mock.params_used {
+    grouped: bool = slotGrouped(slot)
+    if grouped {
+        controlsPanel(slot)
+        shown = PANEL_SHOWN
+    }
+    for i in 0 ..< (0 if grouped else slot.mock.params_used) {
         param: ^ofx.OfxMockParam = &slot.mock.params[i]
         switch param.type {
         case ofx.OFX_PARAM_TYPE_DOUBLE:
@@ -722,8 +826,8 @@ draw :: proc(ctx: ^kit.Context) {
     output_origin: kit.Vec2 = {40 + COLUMNS * CELL + 60, top + 30}
     drawImage(ctx, &output, output_origin)
     if slot.overlay { overlay(ctx, slot, output_origin) }
-    kit.DrawText(ctx, fmt.tprintf("%s, parameters:", ofx.OfxMockGetString(&slot.mock.sets[1], ofx.OFX_IMAGE_EFFECT_PLUGIN_PROP_GROUPING)), {40, top + 30 + ROWS * CELL + 20}, 20, kit.DARK_GRAY)
-    for i in 0 ..< slot.mock.params_used {
+    if !grouped { kit.DrawText(ctx, fmt.tprintf("%s, parameters:", ofx.OfxMockGetString(&slot.mock.sets[1], ofx.OFX_IMAGE_EFFECT_PLUGIN_PROP_GROUPING)), {40, top + 30 + ROWS * CELL + 20}, 20, kit.DARK_GRAY) }
+    for i in 0 ..< (0 if grouped else slot.mock.params_used) {
         param: ^ofx.OfxMockParam = &slot.mock.params[i]
         kit.DrawText(ctx, fmt.tprintf("%s  (%s)", param.name, param.type), {60, top + 30 + ROWS * CELL + 48 + f32(i) * 26}, 20, kit.BLACK)
     }
@@ -735,10 +839,10 @@ draw :: proc(ctx: ^kit.Context) {
 script: []kit.Step = {
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
-        found: bool = slot_count == 3 && slots[0].label == "Brightness" && slots[1].label == "Invert" && slots[2].shared
+        found: bool = slot_count == 4 && slots[0].label == "Brightness" && slots[1].label == "Invert" && slots[2].shared && slots[3].label == "NTSC"
         if !found { fmt.eprintfln("effects demo setup failed: %d slots, status: %s", slot_count, status) }     // the reason is in the status, a check message cannot carry it
         return found
-    }, "both plug-ins were built, found, loaded and described, and Brightness has a second instance"),
+    }, "the three plug-ins were built, found, loaded and described, and Brightness has a second instance"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return output[3][7] == source[3][7] }, "brightness at gain 1 and lift 0 leaves the picture as it is"),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         // Brightness answers none of the pipeline actions: the host falls back to the defaults, the whole image and the same time
@@ -1023,4 +1127,46 @@ script: []kit.Step = {
     kit.Click({buttonRect(0).x + 10, buttonRect(0).y + 10}),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return selected == 0 && output == other_reference && slots[0].curve_count == 3 && slots[0].curve_points[1][1] < 0.2 }, "the first instance is as it was: the other curve did not reach it"),
+    // NTSC: a plug-in with 56 controls in 8 sections. The controls are a scrolling lane with a fold per group; the render goes through the plug-in's own multi thread suite calls.
+    kit.Click({buttonRect(3).x + 10, buttonRect(3).y + 10}),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        if selected != 3 || !slotGrouped(&slots[3]) { return false }
+        moved: bool
+        for y in 0 ..< ROWS { for x in 0 ..< COLUMNS { for k in 0 ..< 3 {
+            v: f32 = output[y][x][k]
+            if v != v || abs(v) > 100 { return false }
+            if abs(v - source[y][x][k]) > 0.01 { moved = true }
+        } } }
+        return moved
+    }, "the NTSC plug-in has groups, and its render changed the picture with finite numbers"),
+    kit.MoveTo({300, 300}),
+    kit.Scroll(-40),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return foldTarget(0) }, "the first fold is in view after scrolling to the end of the lane"),
+    kit.ClickAt(&fold_target),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return ui.UiIsOpen(&ui_context, foldId(0)) }, "a click opens the fold"),
+    kit.Capture("effects_ntsc"),
+}
+
+// Where the header of a fold is (for the script) and its id
+fold_target: kit.Vec2
+foldId :: proc(fold: int) -> ui.Id {
+    slot: ^Slot = &slots[selected]
+    group: int
+    for i in 0 ..< slot.mock.params_used {
+        if slot.mock.params[i].type != ofx.OFX_PARAM_TYPE_GROUP { continue }
+        if group == fold {
+            title: string = ofx.OfxMockGetString(slot.mock.params[i].set, ofx.OFX_PROP_LABEL)
+            return ui.UiIdPath(fmt.tprintf("##controls_window%d", selected), "##controls", fmt.tprintf("%s##fold%d", title, fold))
+        }
+        group += 1
+    }
+    return 0
+}
+foldTarget :: proc(fold: int) -> bool {
+    rect, found := ui.UiElementRect(&ui_context, foldId(fold))
+    fold_target = {rect.x + rect.z * 0.5, rect.y + rect.w * 0.5}
+    return found && rect.z > 0 && rect.y >= PANEL_RECT.y && rect.y + rect.w <= PANEL_RECT.y + PANEL_RECT.w
 }

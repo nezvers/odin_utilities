@@ -102,7 +102,7 @@ mockParamShape :: proc "contextless" (type: cstring) -> (class: MockParamClass, 
 mockParamDefine :: proc "c" (paramSet: OfxParamSetHandle, paramType: cstring, name: cstring, propertySet: ^OfxPropertySetHandle) -> OfxStatus {
     mock: ^OfxMockHost = cast(^OfxMockHost)paramSet
     if mock == nil { return OFX_STAT_ERR_BAD_HANDLE }
-    if class, _ := mockParamShape(paramType); class == .None && paramType != OFX_PARAM_TYPE_PARAMETRIC { return OFX_STAT_ERR_UNSUPPORTED }
+    if class, _ := mockParamShape(paramType); class == .None && paramType != OFX_PARAM_TYPE_PARAMETRIC && paramType != OFX_PARAM_TYPE_GROUP { return OFX_STAT_ERR_UNSUPPORTED }
     if mock.params_used >= OFX_MOCK_PARAMS || mock.sets_used >= OFX_MOCK_SETS { return OFX_STAT_ERR_MEMORY }
     set: ^OfxMockSet = mockNewSet(mock, name)
     param: ^OfxMockParam = &mock.params[mock.params_used]
