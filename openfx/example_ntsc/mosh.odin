@@ -37,6 +37,7 @@ MoshPlanes :: struct {
     before: [3][]f32,                   // the source frame before
     now: [3][]f32,                      // the source frame
     active: bool,                       // the replay ran and `error` holds its result
+    reference: bool,                    // the replay of Video 1 ran and `before` holds the picture its encoder had at the frame before (the blocks that did not change are not sent)
 }
 
 // Gives the planes of the source frame `frame` (in the order of the picture rows the effect works in); false when the host cannot

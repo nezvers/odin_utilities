@@ -422,7 +422,9 @@ compressField :: proc(runner: Runner, band: ^Band, comp: Compression) {
     if comp.codec == .BLOCK_COLORS {
         // no transform to count bits of: the fixed bitrate coarsens the error limit, as it coarsens the quantiser
         if comp.strictness > 0 {
-            squeeze: f32 = compSqueeze(compDetail(band.rows.y, band.rows.width, band.rows.count), 14, comp.strictness)
+            rows: ^Rows = band.rows
+            squeeze: f32 = compSqueeze(compDetail(rows.y, rows.width, rows.count), 14, comp.strictness)
+            if rows.reference[0] != nil { squeeze = compSqueeze(video1Change(rows.y, rows.reference[0]), 3, comp.strictness) }
             comp.coarseness, settings.compression.coarseness = squeeze, squeeze
         }
     } else if comp.bitrate > 0 || comp.strictness > 0 {

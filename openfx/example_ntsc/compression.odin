@@ -798,7 +798,8 @@ video1CodeBlock :: proc(source: ^[16]Colour, limit: f32) -> (mode: Video1Mode, c
     return .EIGHT, eight
 }
 
-// One coding of the band with the blocks of the grid of the pass (blocks of the grid that stick out of the picture take the nearest pixels), `squeeze` coarsens the limit (fixed bitrate)
+// One coding of the band with the blocks of the grid of the pass (blocks of the grid that stick out of the picture take the nearest pixels), `squeeze` coarsens the limit (fixed bitrate). In the first
+// coding of a frame that has `rows.reference` (the encoder's picture at the frame before) a block that is within the limit of the reference is not sent: it keeps the reference, exactly.
 passCompVideo1 :: proc(rows: ^Rows, comp: Compression, pass: int) {
     width: int = rows.width
     a, b: int = rows.first, rows.first + rows.count
@@ -816,6 +817,24 @@ passCompVideo1 :: proc(rows: ^Rows, comp: Compression, pass: int) {
                 x, y: int = clamp(tx + k % 4, 0, width - 1), clamp(ty + k / 4, a, b - 1)
                 r, g, bl := YiqToRgb(rows.y[(y - a) * width + x], rows.i[(y - a) * width + x], rows.q[(y - a) * width + x])
                 source[k] = {r * 255, g * 255, bl * 255}
+            }
+            if pass == 0 && rows.reference[0] != nil {
+                error: f32
+                for k in 0 ..< 16 {
+                    x, y: int = clamp(tx + k % 4, 0, width - 1), clamp(ty + k / 4, a, b - 1)
+                    at: int = (y - a) * width + x
+                    r, g, bl := YiqToRgb(rows.reference[0][at], rows.reference[1][at], rows.reference[2][at])
+                    error += video1Distance(source[k], {r * 255, g * 255, bl * 255})
+                }
+                if error <= limit {
+                    for k in 0 ..< 16 {
+                        x, y: int = tx + k % 4, ty + k / 4
+                        if x < 0 || x >= width || y < a || y >= b { continue }
+                        at: int = (y - a) * width + x
+                        rows.y[at], rows.i[at], rows.q[at] = rows.reference[0][at], rows.reference[1][at], rows.reference[2][at]
+                    }
+                    continue
+                }
             }
             _, coded := video1CodeBlock(&source, limit)
             for k in 0 ..< 16 {
@@ -845,4 +864,37 @@ testVideo1 :: proc(t: ^testing.T) {
     // 15 bit colour: 5 bits a channel
     testing.expect(t, video1Q555(0) == 0 && video1Q555(255) == 255 && video1Q555(128) != 128, "colours have 5 bits a channel")
     testing.expect(t, video1Threshold(1, 1) < video1Threshold(0, 1), "a higher quality allows less error")
+}
+
+// The mean absolute luma change of a picture against the one before (0 .. 255): how much there is to code, for the fixed bitrate
+video1Change :: proc(now, before: []f32) -> f32 {
+    if len(now) == 0 { return 0 }
+    sum: f64
+    for k in 0 ..< len(now) { sum += f64(abs(now[k] - before[k])) }
+    return f32(sum / f64(len(now))) * 255
+}
+
+@(test)
+testVideo1Skip :: proc(t: ^testing.T) {
+    width, count :: 16, 16
+    storage: [8 * width * count]f32
+    plane :: width * count
+    rows: Rows = {width = width, count = count, y = storage[0:plane], i = storage[plane:2 * plane], q = storage[2 * plane:3 * plane], scratch = storage[3 * plane:4 * plane]}
+    rows.reference = {storage[4 * plane:5 * plane], storage[5 * plane:6 * plane], storage[6 * plane:7 * plane]}
+    comp: Compression = SettingsDefault().compression
+    comp.enabled, comp.codec, comp.quality, comp.block, comp.chroma = true, .BLOCK_COLORS, 0.5, 4, .FULL
+    // the reference is a picture, the frame is nearly the same (a change smaller than the limit): every block is skipped and the reference is kept to the bit
+    for k in 0 ..< plane {
+        v: f32 = 0.2 + 0.6 * f32(k % width) / width
+        rows.reference[0][k], rows.reference[1][k], rows.reference[2][k] = RgbToYiq(v, 0.3, 0.5)
+        rows.y[k], rows.i[k], rows.q[k] = RgbToYiq(v + 0.003, 0.3, 0.5)
+    }
+    passCompVideo1(&rows, comp, 0)
+    same: bool = true
+    for k in 0 ..< plane { same = same && rows.y[k] == rows.reference[0][k] && rows.i[k] == rows.reference[1][k] }
+    testing.expect(t, same, "blocks that did not change keep the reference exactly")
+    // a frame that changed a lot is coded: it is not the reference
+    for k in 0 ..< plane { rows.y[k], rows.i[k], rows.q[k] = RgbToYiq(0.9, 0.1, 0.1) }
+    passCompVideo1(&rows, comp, 0)
+    testing.expect(t, abs(rows.i[5] - rows.reference[1][5]) > 0.05, "blocks that changed are coded")
 }
