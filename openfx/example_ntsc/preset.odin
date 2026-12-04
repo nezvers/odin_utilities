@@ -162,9 +162,10 @@ PresetRead :: proc(text: string, values: ^ControlValues, allocator := context.te
     if section, has_section := root.(json.Object)["digital"].(json.Object); has_section {
         if enabled, has := section["enabled"].(json.Boolean); has { values[.COMPRESSION] = 1 if bool(enabled) else 0 }
         digital, _ := section["values"].(json.Object)
-        pairs: [10][2]string = {{"block_size", "compression_block"}, {"chroma", "compression_chroma"}, {"chroma_upsampling", "compression_upsampling"}, {"quality", "compression_quality"},
+        pairs: [14][2]string = {{"block_size", "compression_block"}, {"chroma", "compression_chroma"}, {"chroma_upsampling", "compression_upsampling"}, {"quality", "compression_quality"},
                                 {"deblocking", "compression_deblocking"}, {"generations", "compression_generations"}, {"data_loss", "compression_loss"},
-                                {"loss_pattern", "compression_loss_pattern"}, {"concealment", "compression_concealment"}, {"bit_errors", "compression_bit_errors"}}
+                                {"loss_pattern", "compression_loss_pattern"}, {"concealment", "compression_concealment"}, {"bit_errors", "compression_bit_errors"},
+                                {"keyframe_interval", "compression_keyframes"}, {"datamosh", "compression_datamosh"}, {"mosh_motion", "compression_mosh_motion"}, {"mosh_speed", "compression_mosh_speed"}}
         for pair in pairs {
             number, is_number := presetNumber(digital[pair[0]])
             if !is_number { continue }
@@ -333,7 +334,7 @@ test_the_glitch_values_of_an_ntscrt_look_set_the_tv_knobs_of_both_models :: proc
     values = ControlDefaults()
     named, ok = PresetRead(camera, &values)
     testing.expect(t, ok)
-    testing.expect_value(t, named, 5)                                           // the switch and four knobs (frame rate too); the datamosh is not here
+    testing.expect_value(t, named, 6)                                           // the switch and five knobs (frame rate and datamosh too)
     testing.expect_value(t, values[.CAMERA], 1)
     testing.expect_value(t, values[.CAMERA_FRAME_RATE], 24)
     testing.expect_value(t, values[.CAMERA_NOISE], 0.6)
@@ -345,13 +346,14 @@ test_the_glitch_values_of_an_ntscrt_look_set_the_tv_knobs_of_both_models :: proc
     values = ControlDefaults()
     named, ok = PresetRead(codec, &values)
     testing.expect(t, ok)
-    testing.expect_value(t, named, 6)                                           // the camera switch and five knobs (the compression has no count of its own for the switch), the keyframes are not here
+    testing.expect_value(t, named, 7)                                           // the camera switch and six knobs (the keyframe interval too)
     testing.expect_value(t, values[.COMPRESSION], 1)
     testing.expect_value(t, values[.COMPRESSION_BLOCK], 2)
     testing.expect_value(t, values[.COMPRESSION_CHROMA], 3)
     testing.expect_value(t, values[.COMPRESSION_QUALITY], 0.3)
     testing.expect_value(t, values[.COMPRESSION_GENERATIONS], 4)
     testing.expect_value(t, values[.COMPRESSION_CONCEALMENT], 3)
+    testing.expect_value(t, values[.COMPRESSION_KEYFRAMES], 2)
     values = ControlDefaults()
     // the CRT shader of the same look
     crt: string = `{"shader": {"enabled": true, "preset": "glow_gauss", "params": {"BLOOM_STRENGTH": 0.2, "warpX": 0.05, "CURVATURE": 1, "noise_amt": 1, "shadowMask": 1, "UNKNOWN": 3}}}`

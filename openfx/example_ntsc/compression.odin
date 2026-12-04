@@ -50,6 +50,10 @@ Compression :: struct {
     pattern: LossPattern,
     concealment: Concealment,
     bit_errors: f32,
+    keyframes: f32,                 // seconds between keyframes (0: every frame is coded alone); acts through MoshReplay, which the plug-in runs
+    datamosh: f32,                  // the chance that a keyframe is thrown away
+    motion: MoshMotion,             // motion the decoder is told about that never happened
+    motion_speed: f32,              // -1 .. 1
 }
 
 COMP_BLOCK_MAX :: 16
@@ -287,7 +291,6 @@ passCompDeblockRows :: proc(whole: Rows, rows: ^Rows, comp: Compression, plane: 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 // Errors
 
-@(private="file")
 errorBlock :: proc(comp: Compression) -> int {
     return max(comp.block, 8)
 }
