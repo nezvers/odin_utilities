@@ -358,7 +358,8 @@ bandBody :: proc(part, parts: int, arg: rawptr) {
     case .CRT_FINISH: passCrtFinish(ctx, &rows, settings.crt, band.rows.count)
     case .CAM_PIXELS: passCameraPixels(ctx, &rows, settings.camera, band.rows.scratch[:rows.width])
     case .CAM_FILTERS: passCameraFilters(ctx, &rows, settings.camera)
-    case .COMP_BLOCKS: passCompBlocks(&rows, settings.compression, band.pass)
+    case .COMP_BLOCKS:
+        if settings.compression.codec == .BLOCK_COLORS { passCompVideo1(&rows, settings.compression, band.pass) } else { passCompBlocks(&rows, settings.compression, band.pass) }
     case .COMP_DEBLOCK_COLUMNS: passCompDeblockColumns(&rows, settings.compression, band.pass)
     case .COMP_DEBLOCK_ROWS: passCompDeblockRows(band.rows^, &rows, settings.compression, band.plane, band.pass)
     case .COMP_UPSAMPLE: passCompUpsample(band.rows^, &rows, settings.compression, band.plane)
@@ -418,7 +419,13 @@ compressField :: proc(runner: Runner, band: ^Band, comp: Compression) {
     settings: ^Settings = band.settings
     original: Compression = settings.compression
     defer settings.compression = original                    // the coarseness found for this field is not the next one's
-    if (comp.bitrate > 0 || comp.strictness > 0) {
+    if comp.codec == .BLOCK_COLORS {
+        // no transform to count bits of: the fixed bitrate coarsens the error limit, as it coarsens the quantiser
+        if comp.strictness > 0 {
+            squeeze: f32 = compSqueeze(compDetail(band.rows.y, band.rows.width, band.rows.count), 14, comp.strictness)
+            comp.coarseness, settings.compression.coarseness = squeeze, squeeze
+        }
+    } else if comp.bitrate > 0 || comp.strictness > 0 {
         // a frame coded on its own gets its share of the bits (a keyframe may borrow from the buffer)
         rows: ^Rows = band.rows
         finest: f32 = 1
