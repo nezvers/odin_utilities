@@ -31,6 +31,38 @@ PresetId :: proc(control: Control) -> string {
     return string(CONTROLS[control].name)
 }
 
+// The id of a control in the `glitch` values of an NTSCRT look (the antenna socket and the sync circuits of the television); "" for the controls that have none there. Both models of the TV
+// read the same knobs, the constants of either model are only in the files of this plug-in.
+PresetGlitchId :: proc(control: Control) -> string {
+    #partial switch control {
+    case .RF: return "rf"
+    case .RF_GHOST: return "ghost_level"
+    case .RF_GHOST_DELAY: return "ghost_delay"
+    case .RF_CRAWL: return "rf_crawl"
+    case .RF_COLOR: return "rf_color"
+    case .RF_SMEAR: return "rf_smear"
+    case .RF_SOFT: return "rf_soft"
+    case .RF_OFFSET: return "rf_offset"
+    case .TV_ROLL: return "vertical_hold"
+    case .TV_SLIDE: return "horizontal_hold"
+    case .TV_AFC: return "afc_speed"
+    case .TV_HUM: return "hum"
+    }
+    return ""
+}
+
+// NTSCRT gives the ghost delay in microseconds, this plug-in in samples of the colour clock rate (4 samples a subcarrier cycle)
+PRESET_SAMPLES_PER_MICROSECOND :: NTSC_RATE / 1e6
+
+presetNumber :: proc(value: json.Value) -> (number: f64, ok: bool) {
+    #partial switch v in value {
+    case json.Float: return f64(v), true
+    case json.Integer: return f64(v), true
+    case json.Boolean: return 1 if v else 0, true
+    }
+    return
+}
+
 // Put the settings of a preset into `values`; returns how many controls the file named. ok is false when the text is not JSON or holds no settings object.
 PresetRead :: proc(text: string, values: ^ControlValues, allocator := context.temp_allocator) -> (named: int, ok: bool) {
     root, err := json.parse_string(text, allocator = allocator)
@@ -41,17 +73,31 @@ PresetRead :: proc(text: string, values: ^ControlValues, allocator := context.te
     if stage, has_stage := object["ntsc"].(json.Object); has_stage {
         if settings, has_settings := stage["settings"].(json.Object); has_settings { object = settings }
     }
-    if len(object) == 0 { return }
+    // ... and the television knobs in `glitch` / `values`, which switch the TV section on when the look is enabled
+    glitch: json.Object
+    if section, has_section := root.(json.Object)["glitch"].(json.Object); has_section {
+        glitch, _ = section["values"].(json.Object)
+        if enabled, has := section["enabled"].(json.Boolean); has && bool(enabled) && len(glitch) > 0 {
+            values[.TV] = 1
+            named += 1
+        }
+    }
+    if len(object) == 0 && len(glitch) == 0 { return }
     for _, control in CONTROLS {
         value, found := object[PresetId(control)]
         if !found { continue }
-        number: f64
-        #partial switch v in value {
-        case json.Float: number = f64(v)
-        case json.Integer: number = f64(v)
-        case json.Boolean: number = 1 if v else 0
-        case: continue
-        }
+        number, is_number := presetNumber(value)
+        if !is_number { continue }
+        values[control] = ControlClamp(control, number)
+        named += 1
+    }
+    for _, control in CONTROLS {
+        id: string = PresetGlitchId(control)
+        value, found := glitch[id]
+        if len(id) == 0 || !found { continue }
+        number, is_number := presetNumber(value)
+        if !is_number { continue }
+        if control == .RF_GHOST_DELAY { number *= PRESET_SAMPLES_PER_MICROSECOND }
         values[control] = ControlClamp(control, number)
         named += 1
     }
@@ -118,6 +164,34 @@ test_a_preset_of_ntsc_rs_sets_the_controls_it_names_and_keeps_the_others :: proc
     testing.expect(t, !ok)
     _, ok = PresetRead("{}", &values)
     testing.expect(t, !ok)
+}
+
+@(test)
+test_the_glitch_values_of_an_ntscrt_look_set_the_tv_knobs_of_both_models :: proc(t: ^testing.T) {
+    look: string = `{"version": 1, "ntsc": {"enabled": true, "settings": {"random_seed": 4}}, "glitch": {"enabled": true, "values": {"vertical_hold": 0.6, "horizontal_hold": -0.4, "afc_speed": 0.8, "hum": 0.3, "rf": 1, "ghost_delay": 2.0, "rf_color": 2}}}`
+    values: ControlValues = ControlDefaults()
+    named, ok := PresetRead(look, &values)
+    testing.expect(t, ok)
+    testing.expect_value(t, named, 9)
+    testing.expect_value(t, values[.RANDOM_SEED], 4)
+    testing.expect_value(t, values[.TV], 1)
+    testing.expect_value(t, values[.TV_ROLL], 0.6)
+    testing.expect_value(t, values[.TV_SLIDE], -0.4)
+    testing.expect_value(t, values[.TV_AFC], 0.8)
+    testing.expect_value(t, values[.TV_HUM], 0.3)
+    testing.expect_value(t, values[.RF], 1)
+    testing.expect_value(t, values[.RF_COLOR], 2)
+    testing.expect_value(t, values[.RF_GHOST_DELAY], ControlClamp(.RF_GHOST_DELAY, 2.0 * PRESET_SAMPLES_PER_MICROSECOND))
+    testing.expect_value(t, values[.TV_MODEL], CONTROLS[.TV_MODEL].default)     // the model and the constants are not in an NTSCRT look: the approximation stays
+    // a look of this plug-in with the simulation chosen and a constant tuned reads back whole
+    values[.TV_MODEL], values[.TV_ROLL_LOCK], values[.TV_KP] = 1, 0.2, 0.08
+    builder: strings.Builder
+    strings.builder_init(&builder, context.temp_allocator)
+    PresetWrite(values, &builder)
+    read: ControlValues = ControlDefaults()
+    _, ok = PresetRead(strings.to_string(builder), &read)
+    testing.expect(t, ok)
+    testing.expect_value(t, read, values)
 }
 
 @(test)

@@ -4,7 +4,7 @@ An image effect that makes a picture look like it went through NTSC composite vi
 [ntsc-rs](https://github.com/ntsc-rs/ntsc-rs) (MIT / ISC / Apache-2.0, a local checkout in the git ignored `references/ntsc-rs`); the code here is written again in Odin
 with the rules of this repository (no hidden allocations, buffers allocated once, plain data), it is not a translation line by line.
 
-Status: done. The 70 controls (`settings.odin`), the filters (`filter.odin`), YIQ and fields (`yiq.odin`), the NTSC chain (`effect.odin`), the noise (`noise.odin`), the VHS stages (`vhs.odin`)
+Status: done. The 96 controls (`settings.odin`), the filters (`filter.odin`), YIQ and fields (`yiq.odin`), the NTSC chain (`effect.odin`), the noise (`noise.odin`), the VHS stages (`vhs.odin`)
 and the plug-in (`ntsc.odin`) are written and tested; it was checked in a real host (Natron) and is listed in the effects demo. Bands of rows run on the host threads, filters and noise use SIMD
 lanes (`## Speed`).
 
@@ -31,7 +31,7 @@ initial condition (zero or the first sample) and an optional delay.
 
 ## Controls
 
-70 controls, all in `CONTROLS` (`settings.odin`) with name, label, kind, range and the default of ntsc-rs; the plug-in defines its parameters from that table and `SettingsFromValues`
+96 controls, all in `CONTROLS` (`settings.odin`) with name, label, kind, range and the default of ntsc-rs; the plug-in defines its parameters from that table and `SettingsFromValues`
 turns the values the host gives into `Settings`. Sections with a switch (composite noise, head switching, tracking noise, ringing, luma noise, chroma noise, VHS, scale) are a
 boolean parameter and the parameters of the section; a host without parameter groups shows them in a flat list (the `group` field names the section).
 
@@ -111,4 +111,9 @@ An "RF input" section (off by default, so the default picture is the one of ntsc
 
 ## TV sync (our own extension)
 
-A "TV sync" section (off by default) warps the finished picture like a set whose sync circuits fail (`tv.odin`): vertical hold (the picture rolls, a black bar crossing it), horizontal hold (slides sideways, past 0.6 the lock breaks into slanted bands with wild colour), flagging (the top leans), hum bars and tearing (a band of rows jumps for a frame). The knobs follow the Glitch stage of NTSCRT; the shapes are drawn directly as row shifts, not simulated oscillators, so the numbers are our own. The sideways shifts run in bands, the roll on the calling thread. Like `rf_*`, `tv_*` are not ids of ntsc-rs.
+A "TV sync" section (off by default) warps the finished picture like a set whose sync circuits fail (`tv.odin`): vertical hold (the picture rolls, a black bar crossing it), horizontal hold (slides sideways, past the lock range it tears into slanted bands with wild colour), flagging (the top leans), hum bars and tearing (a band of rows jumps for a frame). The knobs follow the Glitch stage of NTSCRT. Two models draw them, chosen by "TV model":
+
+- **Approximation** (the default): every warp is drawn directly (a constant shift, a lean that dies out over a set length, a sine of hum). All its numbers are controls ("... (approximation)": lock knobs, speeds, slant, lean, hum bend; the blanking bar and the hum bars, drift and brightness are shared with the simulation).
+- **Simulation**: the two circuits of a set. The vertical oscillator is pulled to the sync pulses inside a lock range and slips by the beat sqrt(detune^2 - lock^2) past it (so the roll speed follows from the knob); the horizontal oscillator is a row by row loop with a detector, a proportional and an integral term (the AFC, "AFC response") and a free running offset from the knob. Inside its range the picture slides as far as the loop strains; past it the loop slips and tears into bands, the colour wild. A head switch jump at the end of the field before and the hum pull the detector, so flagging is the loop settling and a slow AFC leans further. The loop of a field starts from a warm up of 64 rows, so a frame depends on nothing before it (any frame renders alone, in bands, on any number of threads); its constants are controls too ("... (simulation)").
+
+The sequence of the roll in the simulation is uniform (NTSCRT's is the continuous Adler beat with a sine lag). Like `rf_*`, `tv_*` are not ids of ntsc-rs; an NTSCRT look's `glitch.values` (`vertical_hold`, `horizontal_hold`, `afc_speed`, `hum`, `rf*`, `ghost_level`, `ghost_delay` in microseconds) are read by `PresetRead` into the same knobs, whichever model is chosen; the model and the constants are written and read as the `tv_*` ids of a preset of this plug-in.

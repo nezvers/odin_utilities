@@ -197,6 +197,30 @@ Control :: enum {
     TV_BEND,
     TV_HUM,
     TV_TEAR,
+    TV_MODEL,
+    TV_AFC,
+    TV_BAR,
+    TV_HUM_BARS,
+    TV_HUM_DRIFT,
+    TV_HUM_LEVEL,
+    TV_ROLL_LOCK,
+    TV_ROLL_MOST,
+    TV_SLIDE_LOCK,
+    TV_SLIDE_MOST,
+    TV_SLIDE_SLANT,
+    TV_BEND_MOST,
+    TV_BEND_REACH,
+    TV_HUM_BEND,
+    TV_V_LOCK,
+    TV_V_BUILT_IN,
+    TV_V_MOST,
+    TV_H_KNEE,
+    TV_H_MOST,
+    TV_KP,
+    TV_KI_RATIO,
+    TV_H_HUM,
+    TV_H_JUMP,
+    TV_HEAD_ROWS,
 }
 
 ControlKind :: enum {
@@ -222,6 +246,7 @@ ControlInfo :: struct {
 FIELD_OPTIONS :: Options{0 = "Alternating", 1 = "Upper only", 2 = "Lower only", 3 = "Both", 4 = "Interleaved (upper first)", 5 = "Interleaved (lower first)"}
 FILTER_OPTIONS :: Options{0 = "Constant K (blurry)", 1 = "Butterworth (sharper)"}
 LUMA_OPTIONS :: Options{0 = "None", 1 = "Box", 2 = "Notch"}
+TV_MODEL_OPTIONS :: Options{0 = "Approximation", 1 = "Simulation"}
 CHROMA_LOWPASS_OPTIONS :: Options{0 = "None", 1 = "Light", 2 = "Full"}
 DEMODULATION_OPTIONS :: Options{0 = "Box", 1 = "Notch", 2 = "1-line comb", 3 = "2-line comb", 4 = "2D", 5 = "2D adaptive"}
 TAPE_OPTIONS :: Options{0 = "None", 1 = "SP", 2 = "LP", 3 = "EP"}
@@ -313,6 +338,30 @@ CONTROLS := [Control]ControlInfo{
     .TV_BEND = {"tv_bend", "Flagging", "The top of the picture leans sideways", .DOUBLE, 0, 1, 0, false, nil, "tv"},
     .TV_HUM = {"tv_hum", "Hum bars", "Bars of light and dark drift up the picture and bend it", .DOUBLE, 0, 1, 0, false, nil, "tv"},
     .TV_TEAR = {"tv_tear", "Tearing", "How often a band of rows jumps sideways for a frame", .DOUBLE, 0, 1, 0, false, nil, "tv"},
+    .TV_MODEL = {"tv_model", "TV model", "Approximation draws each warp directly from the constants below; Simulation runs the two sync circuits of a set (oscillators, a lock range and the AFC)", .CHOICE, 0, 1, 0, false, TV_MODEL_OPTIONS, "tv"},
+    .TV_AFC = {"tv_afc", "AFC response", "How quickly the horizontal loop follows timing changes: a slow set bends at the top of the picture on a VCR, a fast one jitters (simulation)", .DOUBLE, 0, 1, 0.5, false, nil, "tv"},
+    .TV_BAR = {"tv_bar", "Blanking bar", "Height of the black bar of a rolling picture, a share of the height (both models)", .DOUBLE, 0, 0.3, 0.07, false, nil, "tv"},
+    .TV_HUM_BARS = {"tv_hum_bars", "Hum bars", "Bars on the picture (both models)", .INT, 1, 12, 3, false, nil, "tv"},
+    .TV_HUM_DRIFT = {"tv_hum_drift", "Hum drift", "Bars the hum moves up a frame (both models)", .DOUBLE, -0.5, 0.5, 0.04, false, nil, "tv"},
+    .TV_HUM_LEVEL = {"tv_hum_level", "Hum brightness", "The brightness swing of the bars at the top of the knob (both models)", .DOUBLE, 0, 1, 0.25, false, nil, "tv"},
+    .TV_ROLL_LOCK = {"tv_roll_lock", "Roll lock (approximation)", "The knob where the picture starts to roll", .DOUBLE, 0.01, 0.5, 0.1, false, nil, "tv"},
+    .TV_ROLL_MOST = {"tv_roll_most", "Roll speed (approximation)", "Picture heights a frame at the top of the knob", .DOUBLE, 0.01, 1, 0.3, false, nil, "tv"},
+    .TV_SLIDE_LOCK = {"tv_slide_lock", "Slide lock (approximation)", "The knob where the lock breaks", .DOUBLE, 0.1, 0.95, 0.6, false, nil, "tv"},
+    .TV_SLIDE_MOST = {"tv_slide_most", "Slide range (approximation)", "Picture widths the picture slides inside of the lock range at its end", .DOUBLE, 0, 0.5, 0.15, false, nil, "tv"},
+    .TV_SLIDE_SLANT = {"tv_slide_slant", "Slant (approximation)", "Picture widths the slant adds down the picture at the top of the knob", .DOUBLE, 0, 4, 0.8, false, nil, "tv"},
+    .TV_BEND_MOST = {"tv_bend_most", "Lean (approximation)", "Picture widths the top row leans at the top of the flagging knob", .DOUBLE, 0, 0.5, 0.12, false, nil, "tv"},
+    .TV_BEND_REACH = {"tv_bend_reach", "Lean reach (approximation)", "Share of the height the lean dies out over", .DOUBLE, 0.01, 1, 0.1, false, nil, "tv"},
+    .TV_HUM_BEND = {"tv_hum_bend", "Hum bend (approximation)", "Picture widths the hum bars bend the picture by", .DOUBLE, 0, 0.2, 0.02, false, nil, "tv"},
+    .TV_V_LOCK = {"tv_v_lock", "Vertical lock range (simulation)", "How far the vertical oscillator may run off and still be pulled in by the sync pulses (fractions of a field)", .DOUBLE, 0.001, 0.1, 0.015, false, nil, "tv"},
+    .TV_V_BUILT_IN = {"tv_v_built_in", "Vertical built-in detune (simulation)", "How far off a set runs with the knob in the middle", .DOUBLE, 0, 0.02, 0.002, false, nil, "tv"},
+    .TV_V_MOST = {"tv_v_most", "Vertical detune at the end (simulation)", "The detune at the end of the knob: sets the roll speed", .DOUBLE, 0.01, 0.5, 0.1, false, nil, "tv"},
+    .TV_H_KNEE = {"tv_h_knee", "Horizontal knee (simulation)", "The knob where the free running offset outgrows what the integral term can take away", .DOUBLE, 0.05, 0.95, 0.35, false, nil, "tv"},
+    .TV_H_MOST = {"tv_h_most", "Horizontal offset past the knee (simulation)", "Widths a row the offset grows from the knee to the end of the knob", .DOUBLE, 0.001, 0.2, 0.0265, false, nil, "tv"},
+    .TV_KP = {"tv_kp", "Loop gain (simulation)", "Proportional gain of the horizontal loop with the AFC at 0 (10 times that at 1)", .DOUBLE, 0.005, 0.2, 0.04, false, nil, "tv"},
+    .TV_KI_RATIO = {"tv_ki_ratio", "Loop damping (simulation)", "Proportional gain over the square root of the integral gain: larger settles slower", .DOUBLE, 0.5, 4, 1.4, false, nil, "tv"},
+    .TV_H_HUM = {"tv_h_hum", "Hum pull (simulation)", "Picture widths the hum pulls the detector by", .DOUBLE, 0, 0.5, 0.05, false, nil, "tv"},
+    .TV_H_JUMP = {"tv_h_jump", "Head switch jump (simulation)", "Picture widths the timing jumps at the end of a field at the top of the flagging knob", .DOUBLE, 0, 0.5, 0.12, false, nil, "tv"},
+    .TV_HEAD_ROWS = {"tv_head_rows", "Head switch rows (simulation)", "Rows at the end of a field the jump lasts", .INT, 1, 24, 6, false, nil, "tv"},
 }
 
 ControlValues :: [Control]f64
@@ -376,8 +425,18 @@ SettingsFromValues :: proc(values: ControlValues) -> (settings: Settings) {
     settings.chroma_lowpass_out = ChromaLowpass(whole(values, .CHROMA_LOWPASS_OUT))
     settings.scale = {enabled = flag(values, .SCALE), horizontal = real(values, .SCALE_HORIZONTAL), vertical = real(values, .SCALE_VERTICAL), with_video_size = flag(values, .SCALE_WITH_VIDEO_SIZE)}
     settings.tv = {
-        enabled = flag(values, .TV), roll = real(values, .TV_ROLL), slide = real(values, .TV_SLIDE), bend = real(values, .TV_BEND),
-        hum = real(values, .TV_HUM), tear = real(values, .TV_TEAR),
+        enabled = flag(values, .TV), simulate = whole(values, .TV_MODEL) == 1, roll = real(values, .TV_ROLL), slide = real(values, .TV_SLIDE), bend = real(values, .TV_BEND),
+        hum = real(values, .TV_HUM), tear = real(values, .TV_TEAR), afc = real(values, .TV_AFC),
+        bar = real(values, .TV_BAR), hum_bars = whole(values, .TV_HUM_BARS), hum_drift = real(values, .TV_HUM_DRIFT), hum_level = real(values, .TV_HUM_LEVEL),
+    }
+    settings.tv.approx = {
+        roll_lock = real(values, .TV_ROLL_LOCK), roll_most = real(values, .TV_ROLL_MOST), slide_lock = real(values, .TV_SLIDE_LOCK), slide_most = real(values, .TV_SLIDE_MOST),
+        slide_slant = real(values, .TV_SLIDE_SLANT), bend_most = real(values, .TV_BEND_MOST), bend_reach = real(values, .TV_BEND_REACH), hum_bend = real(values, .TV_HUM_BEND),
+    }
+    settings.tv.sim = {
+        v_lock = real(values, .TV_V_LOCK), v_built_in = real(values, .TV_V_BUILT_IN), v_most = real(values, .TV_V_MOST), h_knee = real(values, .TV_H_KNEE),
+        h_most = real(values, .TV_H_MOST), kp = real(values, .TV_KP), ki_ratio = real(values, .TV_KI_RATIO), h_hum = real(values, .TV_H_HUM),
+        h_jump = real(values, .TV_H_JUMP), head_rows = whole(values, .TV_HEAD_ROWS),
     }
     settings.rf = {
         enabled = flag(values, .RF), ghost = real(values, .RF_GHOST), ghost_delay = whole(values, .RF_GHOST_DELAY), crawl = real(values, .RF_CRAWL),
