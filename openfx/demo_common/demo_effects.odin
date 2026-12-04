@@ -736,6 +736,14 @@ draw :: proc(ctx: ^kit.Context) {
             _, minimum, maximum, _ := ofx.OfxMockParamDouble(&slot.mock, param.name)
             kit.Slider(ctx, sliderRect(shown), string(param.name), &slot.values[i][0], f32(minimum), f32(maximum))
             shown += 1
+        case ofx.OFX_PARAM_TYPE_INTEGER:
+            // a whole number on a slider of floats: the value is held to the grid again every frame
+            minimum, _ := ofx.OfxMockGetInt(param.set, ofx.OFX_PARAM_PROP_MIN)
+            maximum, _ := ofx.OfxMockGetInt(param.set, ofx.OFX_PARAM_PROP_MAX)
+            value: f32 = f32(slot.choices[i])
+            kit.Slider(ctx, sliderRect(shown), string(param.name), &value, f32(minimum), f32(maximum))
+            slot.choices[i] = i32(clamp(value + 0.5, f32(minimum), f32(maximum)))
+            shown += 1
         case ofx.OFX_PARAM_TYPE_RGB:
             for k in 0 ..< 3 {
                 kit.Slider(ctx, sliderRect(shown), fmt.tprintf("%s %s", param.name, channels[k]), &slot.values[i][k], 0, 1)
@@ -834,6 +842,21 @@ draw :: proc(ctx: ^kit.Context) {
     }
     ui.UiEnd(&ui_context)
     ui.UiRender(&ui_context)
+}
+
+// The index of the "period" parameter of the Scanlines slot
+periodIndex :: proc() -> int {
+    for i in 0 ..< slots[4].mock.params_used { if slots[4].mock.params[i].name == "period" { return i } }
+    return 0
+}
+
+// Where the end of the period slider is, in fold_target (the click target of the script)
+periodSlider :: proc() -> bool {
+    shown: int
+    for i in 0 ..< periodIndex() { if slots[4].mock.params[i].type == ofx.OFX_PARAM_TYPE_DOUBLE { shown += 1 } }
+    rect: kit.Rect = sliderRect(shown)
+    fold_target = {rect.x + rect.z - 3, rect.y + rect.w * 0.5}
+    return selected == 4
 }
 
 // Which slot is which comes from the order the scan lists them (alphabetical): Brightness first, Invert second.
@@ -1189,6 +1212,27 @@ script: []kit.Step = {
         return dark == ROWS / 2 && same == ROWS / 2
     }, "the Scanlines plug-in darkens every second row and leaves the others"),
     kit.Capture("effects_scanlines"),
+    kit.Wait(1),             // the picture is taken before the click of the next steps moves the slider
+    // The integer parameter has a slider now: the far end of it is the largest period (32 rows, more than the picture has: no row is dark), then 4 is set the way a user would
+    // type it and every fourth row is dark
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return periodSlider() }, "the period of the Scanlines plug-in has a slider"),
+    kit.ClickAt(&fold_target),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        value, _ := ofx.OfxMockParamInt(&slots[4].mock, "period")
+        return value == 32 && output == source
+    }, "a click at the end of the slider sets period 32 in the plug-in: no row of the picture is dark"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { slots[4].choices[periodIndex()] = 4; return true }, "period 4 is chosen"),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        dark: int
+        for y in 0 ..< ROWS {
+            total, shown: f32
+            for x in 0 ..< COLUMNS { for k in 0 ..< 3 { total += source[y][x][k]; shown += output[y][x][k] } }
+            if abs(shown / max(total, 1e-6) - 0.5) < 0.01 { dark += 1 }
+        }
+        return dark == ROWS / 4
+    }, "period 4 darkens every fourth row"),
 }
 
 // Where the header of a fold is (for the script) and its id

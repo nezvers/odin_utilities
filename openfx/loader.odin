@@ -766,6 +766,15 @@ test_the_scanlines_plugin_darkens_rows_the_same_on_any_number_of_threads :: proc
         testing.expect(t, render(t, &mock, plugin, effect, &render_args, &source_pixels) == plain, "the picture does not depend on the number of host threads")
     }
     OfxMockThreadsStats().cpus = 4
+    // another period: every fourth row from the top (rows 3 and 7 from the top, the buffer rows 4 and 0)
+    testing.expect(t, OfxMockParamSetInts(&mock, "period", 4))
+    fourth := render(t, &mock, plugin, effect, &render_args, &source_pixels)
+    for r in 0 ..< ROWS {
+        from_top: int = ROWS - 1 - r
+        expected: f32 = source_pixels[r][0][0] * (0.5 if from_top % 4 == 3 else 1)
+        testing.expectf(t, abs(fourth[r][0][0] - expected) < 1e-6, "period 4, row %d: %v, expected %v", r, fourth[r][0][0], expected)
+    }
+    testing.expect(t, OfxMockParamSetInts(&mock, "period", 2))
     // softness 1 with no darkness: every row is the mean of the rows around it (the ends repeat themselves)
     testing.expect(t, OfxMockParamSetDoubles(&mock, "darkness", 0))
     testing.expect(t, OfxMockParamSetDoubles(&mock, "softness", 1))
