@@ -353,7 +353,7 @@ bandBody :: proc(part, parts: int, arg: rawptr) {
     case .CRT_LINEAR: passCrtLinear(&rows, settings.crt)
     case .CRT_GLOW_COLUMNS: passCrtGlowColumns(&rows, settings.crt, band.plane)
     case .CRT_GLOW_ROWS: passCrtGlowRows(band.rows^, &rows, settings.crt, band.plane)
-    case .CRT_SCAN: passCrtScanlines(&rows, settings.crt, crtLines(settings.crt, settings.resolution, rows.width, count), band.rows.first + count)
+    case .CRT_SCAN: passCrtScanlines(&rows, settings.crt, crtLines(settings.crt, settings.resolution, rows.width, count, settings.camera.enabled && settings.camera.fields == .ONE_FIELD), band.rows.first + count)
     case .CRT_WARP: passCrtWarpCompute(band.rows^, &rows, settings.crt, band.plane, band.rows.count)
     case .CRT_FINISH: passCrtFinish(ctx, &rows, settings.crt, band.rows.count)
     case .CAM_PIXELS: passCameraPixels(ctx, &rows, settings.camera, band.rows.scratch[:rows.width])

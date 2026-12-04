@@ -36,11 +36,13 @@ Crt :: struct {
 
 CRT_GLOW_RADIUS_MAX :: 64               // samples a side of the glow blur: the weights are on the stack
 
-// The number of scanlines of a picture of `count` rows
-crtLines :: proc(crt: Crt, res: Resolution, width, count: int) -> int {
+// The number of scanlines of a picture of `count` rows. With the camera's One field every line is shown twice: the CRT draws a scanline for each pair, twice as tall (the 240p look), unless the
+// number of lines is set
+crtLines :: proc(crt: Crt, res: Resolution, width, count: int, one_field: bool = false) -> int {
     if crt.lines > 0 { return clamp(crt.lines, 1, count) }
-    if res.enabled { _, dh := resolutionSize(res, width, count); return dh }
-    return count
+    lines: int = count
+    if res.enabled { _, lines = resolutionSize(res, width, count) }
+    return max(lines / 2, 1) if one_field else lines
 }
 
 // RGB in linear light (the planes hold R, G, B from here until `passCrtFinish`)
@@ -268,4 +270,14 @@ test_a_crt_round_trip_with_everything_neutral_keeps_the_colour :: proc(t: ^testi
     passCrtFinish(&ctx, &rows, crt, count)
     r, g, b := YiqToRgb(rows.y[5], rows.i[5], rows.q[5])
     testing.expectf(t, abs(r - 0.25) < 1e-3 && abs(g - 0.5) < 1e-3 && abs(b - 0.75) < 1e-3, "gamma in and out of the same value is the identity: %v %v %v", r, g, b)
+}
+
+@(test)
+test_one_field_halves_the_automatic_scanlines :: proc(t: ^testing.T) {
+    crt: Crt
+    res: Resolution
+    testing.expect_value(t, crtLines(crt, res, 64, 480), 480)
+    testing.expect_value(t, crtLines(crt, res, 64, 480, true), 240)
+    crt.lines = 100
+    testing.expect_value(t, crtLines(crt, res, 64, 480, true), 100)         // a number the user set is kept
 }
