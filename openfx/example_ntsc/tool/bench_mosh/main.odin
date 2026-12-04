@@ -93,6 +93,19 @@ main :: proc() {
         ntsc.MoshReplay(comp, interval, frames + step, width, height, &again, ws.scratch, {}, 1, 1, load, &source, runner, &cache, 1)
     }
     fmt.printfln("%d threads with the frame before reused: %.2f ms a frame", threads, time.duration_milliseconds(time.tick_since(cached_start)) / f64(runs))
+    // the buffer of the bitrate limit: every frame of the walk is a transform of the picture
+    comp.bitrate, comp.buffer_frames = 0.5, 12
+    for thread_count in ([]int{1, threads}) {
+        rate_runner: ntsc.Runner = {parts = thread_count, run = run}
+        rate_start: time.Tick = time.tick_now()
+        ntsc.RateReplay(comp, interval, frames, width, height, &planes, load, &source, rate_runner)
+        fmt.printfln("%d threads, buffer walk: %.1f ms for %d frames, %.2f ms a frame", thread_count, time.duration_milliseconds(time.tick_since(rate_start)), frames, time.duration_milliseconds(time.tick_since(rate_start)) / f64(frames))
+    }
+    rate_cache: ntsc.RateCache
+    ntsc.RateReplay(comp, interval, frames, width, height, &planes, load, &source, runner, &rate_cache, 1)
+    cached_rate: time.Tick = time.tick_now()
+    for step in 1 ..= 5 { ntsc.RateReplay(comp, interval, frames + step, width, height, &planes, load, &source, runner, &rate_cache, 1) }
+    fmt.printfln("%d threads, buffer walk on the cache: %.2f ms a frame", threads, time.duration_milliseconds(time.tick_since(cached_rate)) / 5)
     start: time.Tick = time.tick_now()
     for n in 0 ..< frames { load(&source, n, planes.now) }
     fmt.printfln("loading alone: %.2f ms a frame", time.duration_milliseconds(time.tick_since(start)) / f64(frames))
