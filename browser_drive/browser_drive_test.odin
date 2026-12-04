@@ -195,7 +195,13 @@ drivePage :: proc(t: ^testing.T, browser: Browser) {
     DriverLogClear(driver)
     errors_before: string = strings.clone(DriverConsoleErrors(driver), context.temp_allocator)
     DriverClick(driver, 30, 330)
-    testing.expectf(t, DriverWaitForLog(driver, "ready-now 42", 3000) == .NONE, "%s waits for a console line: %q", name, DriverLog(driver))
+    waited: Error = DriverWaitForLog(driver, "ready-now 42", 3000)
+    if waited != .NONE {
+        // a slow runner can lose the click while the page repaints after the one before (Firefox on Windows did): once more
+        DriverClick(driver, 30, 330)
+        waited = DriverWaitForLog(driver, "ready-now 42", 3000)
+    }
+    testing.expectf(t, waited == .NONE, "%s waits for a console line: %q", name, DriverLog(driver))
     testing.expectf(t, DriverWaitForLog(driver, "never-written", 200) == .TIMEOUT, "%s: a line that is not written times out", name)
     testing.expectf(t, DriverConsoleErrors(driver) == errors_before, "%s: console.log is not an error", name)
 
