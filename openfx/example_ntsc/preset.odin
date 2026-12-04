@@ -129,6 +129,10 @@ PresetRead :: proc(text: string, values: ^ControlValues, allocator := context.te
             named += 1
         }
     }
+    // the NTSC stage of NTSCRT: its switch is ours
+    if section, has_section := root.(json.Object)["ntsc"].(json.Object); has_section {
+        if enabled, has := section["enabled"].(json.Boolean); has { values[.SIGNAL] = 1 if bool(enabled) else 0; named += 1 }
+    }
     // the Downscale stage of NTSCRT
     if section, has_section := root.(json.Object)["downscale"].(json.Object); has_section {
         if enabled, has := section["enabled"].(json.Boolean); has { values[.RESOLUTION] = 1 if bool(enabled) else 0; named += 1 }
@@ -287,7 +291,7 @@ test_a_preset_of_ntsc_rs_sets_the_controls_it_names_and_keeps_the_others :: proc
     values = ControlDefaults()
     named, ok = PresetRead(wrapped, &values)
     testing.expect(t, ok)
-    testing.expect_value(t, named, 2)
+    testing.expect_value(t, named, 3)    // the ntsc switch of the wrapper counts
     testing.expect_value(t, values[.LUMA_SMEAR], 1)                              // held to the range of the control
     testing.expect_value(t, values[.RANDOM_SEED], 3)
 
@@ -303,7 +307,7 @@ test_the_glitch_values_of_an_ntscrt_look_set_the_tv_knobs_of_both_models :: proc
     values: ControlValues = ControlDefaults()
     named, ok := PresetRead(look, &values)
     testing.expect(t, ok)
-    testing.expect_value(t, named, 9)
+    testing.expect_value(t, named, 10)
     testing.expect_value(t, values[.RANDOM_SEED], 4)
     testing.expect_value(t, values[.TV], 1)
     testing.expect_value(t, values[.TV_ROLL], 0.6)
