@@ -57,4 +57,5 @@ providers.local.txt
 /openfx/tool/natron/
 /openfx/example_ntsc/tool/compare/
 /openfx/bundles_natron/
+/openfx/bundles_natron_run/
 /openfx/natron_out/

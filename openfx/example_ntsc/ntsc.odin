@@ -25,7 +25,7 @@ setHost :: proc "c" (given: ^ofx.OfxHost) {
 }
 
 // What an instance keeps, found again through the OfxPropInstanceData of the effect; a fixed pool, creating one more than INSTANCES fails.
-INSTANCES :: 8
+INSTANCES :: 64     // a host chains one instance per stage, and keeps the ones of every node of a project
 @(private="file")
 Instance :: struct {
     in_use: bool,
