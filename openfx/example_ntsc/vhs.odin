@@ -88,7 +88,7 @@ passTrackingNoise :: proc(ctx: ^Context, rows: ^Rows, settings: ^Settings) {
     if total == 0 { return }
     rng: Rng = RngForPass(ctx, .TRACKING)
     seed_rng: Rng = rng
-    noise_seed: i32 = i32(u32(RngNext(&seed_rng) >> 32))
+    noise_seed: i32 = RngSeed(&seed_rng)
     offset: f32 = RngFloat(&seed_rng) * f32(count)
     start: int = max(count, total) - total
     cut_off: int = max(total - count, 0)
@@ -142,33 +142,20 @@ passChromaDelay :: proc(ctx: ^Context, rows: ^Rows, horizontal: f32, vertical: i
     }
 }
 
-// Rows wave sideways with a noise that follows the frame (the 2D noise of ntsc-rs is one simplex noise per whole frame step, blended from one frame to the next)
+// Rows wave sideways with a 2D simplex noise: along the rows of the field, and the other axis is the frame (time x speed), as in ntsc-rs
 // `total` is the number of rows of the whole field (the start of the noise depends on it), `rows` may be a band: a row only reads and writes itself
 passVhsEdgeWave :: proc(ctx: ^Context, rows: ^Rows, settings: ^Settings, total: int) {
     s := &settings.vhs
     width, count: int = rows.width, rows.count
     rng: Rng = RngMix({ctx.seed}, u64(NoisePass.EDGE_WAVE))
-    seed: i32 = i32(u32(RngNext(&rng) >> 32))
+    seed: i32 = RngSeed(&rng)
     offset: f32 = RngFloat(&rng) * f32(total)
     time: f32 = f32(ctx.frame) * s.edge_wave_speed
-    step: f32 = math.floor(time)
-    blend: f32 = time - step
-    blend = blend * blend * (3 - 2 * blend)
     frequency: f32 = s.edge_wave_frequency / ctx.vertical_scale
     octaves: int = clamp(s.edge_wave_detail, 1, 5)
     for row in 0 ..< count {
-        x: f32 = f32(rows.first + row) + offset
-        a: f32
-        b: f32
-        amplitude: f32 = 1
-        point: f32 = x * frequency
-        for _ in 0 ..< octaves {
-            a += Simplex1d(point, seed + i32(step)) * amplitude
-            b += Simplex1d(point, seed + i32(step) + 1) * amplitude
-            amplitude *= math.SQRT_TWO * 0.5          // the gain of ntsc-rs, 1 / sqrt 2
-            point *= 2
-        }
-        shift: f32 = (a * (1 - blend) + b * blend) / 0.022 * s.edge_wave_intensity * 0.5 * ctx.horizontal_scale
+        a: f32 = Fbm2d(f32(rows.first + row) + offset, time, seed, octaves, math.SQRT_TWO * 0.5, frequency)       // the gain of ntsc-rs is 1 / sqrt 2
+        shift: f32 = a / 0.022 * s.edge_wave_intensity * 0.5 * ctx.horizontal_scale
         for plane in ([3][]f32{rows.y, rows.i, rows.q}) {
             shiftRow(rowOf(plane, width, row), rowOf(rows.scratch, width, row), shift, .EXTEND)
         }
