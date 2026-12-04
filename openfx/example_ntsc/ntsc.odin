@@ -107,6 +107,7 @@ mainEntry :: proc "c" (action: cstring, handle: rawptr, in_args: ofx.OfxProperty
         ofx.OfxPropSetString(properties, set, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTED_PIXEL_DEPTHS, ofx.OFX_BIT_DEPTH_BYTE, 0)
         ofx.OfxPropSetString(properties, set, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTED_PIXEL_DEPTHS, ofx.OFX_BIT_DEPTH_SHORT, 1)
         ofx.OfxPropSetString(properties, set, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTED_PIXEL_DEPTHS, ofx.OFX_BIT_DEPTH_FLOAT, 2)
+        ofx.OfxPropSetString(properties, set, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTED_PIXEL_DEPTHS, ofx.OFX_BIT_DEPTH_HALF, 3)
         // The filters run along whole rows and the comb filters read rows around: a picture is rendered whole, never in tiles.
         ofx.OfxPropSetInt(properties, set, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTS_TILES, 0)
         return ofx.OFX_STAT_OK
