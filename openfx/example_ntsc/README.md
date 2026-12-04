@@ -4,7 +4,7 @@ An image effect that makes a picture look like it went through NTSC composite vi
 [ntsc-rs](https://github.com/ntsc-rs/ntsc-rs) (MIT / ISC / Apache-2.0, a local checkout in the git ignored `references/ntsc-rs`); the code here is written again in Odin
 with the rules of this repository (no hidden allocations, buffers allocated once, plain data), it is not a translation line by line.
 
-Status: done. The 121 controls (`settings.odin`), the filters (`filter.odin`), YIQ and fields (`yiq.odin`), the NTSC chain (`effect.odin`), the noise (`noise.odin`), the VHS stages (`vhs.odin`)
+Status: done. The 132 controls (`settings.odin`), the filters (`filter.odin`), YIQ and fields (`yiq.odin`), the NTSC chain (`effect.odin`), the noise (`noise.odin`), the VHS stages (`vhs.odin`)
 and the plug-in (`ntsc.odin`) are written and tested; it was checked in a real host (Natron) and is listed in the effects demo. Bands of rows run on the host threads, filters and noise use SIMD
 lanes (`## Speed`).
 
@@ -31,7 +31,7 @@ initial condition (zero or the first sample) and an optional delay.
 
 ## Controls
 
-121 controls, all in `CONTROLS` (`settings.odin`) with name, label, kind, range and the default of ntsc-rs; the plug-in defines its parameters from that table and `SettingsFromValues`
+132 controls, all in `CONTROLS` (`settings.odin`) with name, label, kind, range and the default of ntsc-rs; the plug-in defines its parameters from that table and `SettingsFromValues`
 turns the values the host gives into `Settings`. Sections with a switch (composite noise, head switching, tracking noise, ringing, luma noise, chroma noise, VHS, scale) are a
 boolean parameter and the parameters of the section; a host without parameter groups shows them in a flat list (the `group` field names the section).
 
@@ -126,4 +126,8 @@ A "Low resolution" section (off by default; `resolution.odin`): the picture is r
 
 A "CRT" section (off by default; `crt.odin`) is the last stage, after the TV warps: linear light (input gamma), glow (a Gaussian bleed, per plane), scanlines (one per line of the picture: the Low resolution rows, or "Scanlines"; the beam is wider where the picture is bright), curved glass with rounded corners, a phosphor mask (aperture grille, slot, dots), boost, screen noise and the display gamma. NTSCRT runs RetroArch shaders (glow_gauss, aperture, royale, ...), which are mostly GPL code: this is a CRT of our own with the same knob names, so the numbers of a look map, the picture is not the shader's. `PresetRead` reads the `shader` section of an NTSCRT look: `enabled` and the parameters of glow_gauss / glow_lanczos (BLOOM_STRENGTH, BOOST, gamma, CURVATURE, warp, corner, shadowMask, maskDark, maskLight, noise_amt) and of aperture (scanline size and shape, mask size and strength, halation, brightness); the rest is ignored. While the stage runs the planes of the workspace hold R, G, B.
 
-Other NTSCRT stages (digital camera and codec, the VCR deck, tape and transport) are not here yet.
+## Camera (the capture half of the Digital video stage of NTSCRT)
+
+A "Camera" section (off by default; `camera.odin`) comes first in the chain: sensor noise (new every frame, much stronger in the colour) with low-light noise (up to 8 times in dark parts) and noise reduction, vertical smear (a bright spot leaks into its column), white balance, tint, saturation, CCD response (more gain and a highlight knee) and sharpening with a halo width. The ids and meaning follow NTSCRT, the arithmetic is ours; sharpening and noise reduction work along the rows only. `PresetRead` reads the same knobs from the `digital` section of an NTSCRT look. Not here: the sensor mosaic and aliasing, fields and frame rate (the camera works on the single frame it is given).
+
+Other NTSCRT stages (the compression half of Digital video: DCT blocks, chroma subsampling, quality, data loss, bit errors, datamosh; the VCR deck, tape and transport) are not here yet.

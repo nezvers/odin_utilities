@@ -68,6 +68,8 @@ groupSwitch :: proc(control: Control) -> (switch_control: Control, found: bool) 
 needs :: proc(control: Control, values: ^ControlValues) {
     #partial switch control {
     case .SNOW_ANISOTROPY: values[.SNOW] = 10
+    case .CAMERA_LOW_LIGHT: values[.CAMERA_NOISE] = 0.5
+    case .CAMERA_HALO: values[.CAMERA_SHARPEN] = 0.5
     case .CRT_LINES: values[.RESOLUTION], values[.RESOLUTION_WIDTH] = 1, 24
     case .CRT_SCAN_MIN, .CRT_SCAN_MAX, .CRT_SCAN_SHAPE: values[.CRT_LINES] = 16
     case .CRT_MASK_DARK, .CRT_MASK_LIGHT, .CRT_MASK_SIZE: values[.CRT_MASK] = 1
