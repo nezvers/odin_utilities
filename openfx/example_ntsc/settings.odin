@@ -231,6 +231,7 @@ Control :: enum {
     RESOLUTION,
     RESOLUTION_WIDTH,
     RESOLUTION_METHOD,
+    RESOLUTION_ALIASING,
     CRT,
     CRT_INPUT_GAMMA,
     CRT_OUTPUT_GAMMA,
@@ -466,6 +467,7 @@ CONTROLS := [Control]ControlInfo{
     .TV_HEAD_ROWS = {"tv_head_rows", "Head switch rows (simulation)", "Rows at the end of a field the jump lasts", .INT, 1, 24, 6, false, nil, "tv"},
     .RESOLUTION = {"resolution", "Low resolution", "The picture is taken down to a few columns and drawn back at its size with square pixels (the Downscale stage of NTSCRT)", .BOOL, 0, 1, 0, false, nil, "resolution"},
     .RESOLUTION_WIDTH = {"resolution_width", "Width", "Columns of the low resolution picture (never more than the picture has); the rows keep its shape", .INT, 8, 1024, 160, false, nil, "resolution"},
+    .RESOLUTION_ALIASING = {"resolution_aliasing", "Aliasing", "The sensor reads points instead of whole blocks (up to 50%), with red, green and blue a third of a texel apart (false colour, moire); above 50% the finest detail is boosted at each point", .DOUBLE, 0, 1, 0, false, nil, "resolution"},
     .RESOLUTION_METHOD = {"resolution_method", "Method", "How the picture is taken down: Nearest is chunky, Area averages every block, the others are filters", .CHOICE, 0, 5, 5, false, RESOLUTION_OPTIONS, "resolution"},
     .CRT = {"crt", "CRT", "The picture on a cathode ray tube: glow, scanlines, curved glass, phosphor mask (the CRT stage of NTSCRT, a look of our own with the same knobs)", .BOOL, 0, 1, 0, false, nil, "crt"},
     .CRT_INPUT_GAMMA = {"crt_input_gamma", "Input gamma", "The gamma the picture is taken to be in; it is turned to linear light with it", .DOUBLE, 1, 3, 2.4, false, nil, "crt"},
@@ -608,7 +610,7 @@ SettingsFromValues :: proc(values: ControlValues) -> (settings: Settings) {
     settings.signal = flag(values, .SIGNAL)
     settings.chroma_lowpass_out = ChromaLowpass(whole(values, .CHROMA_LOWPASS_OUT))
     settings.scale = {enabled = flag(values, .SCALE), horizontal = real(values, .SCALE_HORIZONTAL), vertical = real(values, .SCALE_VERTICAL), with_video_size = flag(values, .SCALE_WITH_VIDEO_SIZE)}
-    settings.resolution = {enabled = flag(values, .RESOLUTION), width = whole(values, .RESOLUTION_WIDTH), method = ResolutionMethod(whole(values, .RESOLUTION_METHOD))}
+    settings.resolution = {enabled = flag(values, .RESOLUTION), width = whole(values, .RESOLUTION_WIDTH), method = ResolutionMethod(whole(values, .RESOLUTION_METHOD)), aliasing = real(values, .RESOLUTION_ALIASING)}
     settings.vcr = {
         enabled = flag(values, .VCR_DECK), seed = whole(values, .VCR_SEED), speed = VcrSpeed(whole(values, .VCR_SPEED)), generation = whole(values, .VCR_GENERATION),
         wear = real(values, .VCR_WEAR), flaws = real(values, .VCR_FLAWS), scratches = real(values, .VCR_SCRATCHES), creases = real(values, .VCR_CREASES),

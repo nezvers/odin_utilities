@@ -4,7 +4,7 @@ An image effect that makes a picture look like it went through NTSC composite vi
 [ntsc-rs](https://github.com/ntsc-rs/ntsc-rs) (MIT / ISC / Apache-2.0, a local checkout in the git ignored `references/ntsc-rs`); the code here is written again in Odin
 with the rules of this repository (no hidden allocations, buffers allocated once, plain data), it is not a translation line by line.
 
-Status: done. The 180 controls (`settings.odin`), the filters (`filter.odin`), YIQ and fields (`yiq.odin`), the NTSC chain (`effect.odin`), the noise (`noise.odin`), the VHS stages (`vhs.odin`)
+Status: done. The 181 controls (`settings.odin`), the filters (`filter.odin`), YIQ and fields (`yiq.odin`), the NTSC chain (`effect.odin`), the noise (`noise.odin`), the VHS stages (`vhs.odin`)
 and the plug-in (`ntsc.odin`) are written and tested; it was checked in a real host (Natron) and is listed in the effects demo. Bands of rows run on the host threads, filters and noise use SIMD
 lanes (`## Speed`).
 
@@ -31,7 +31,7 @@ initial condition (zero or the first sample) and an optional delay.
 
 ## Controls
 
-180 controls, all in `CONTROLS` (`settings.odin`) with name, label, kind, range and the default of ntsc-rs; the plug-in defines its parameters from that table and `SettingsFromValues`
+181 controls, all in `CONTROLS` (`settings.odin`) with name, label, kind, range and the default of ntsc-rs; the plug-in defines its parameters from that table and `SettingsFromValues`
 turns the values the host gives into `Settings`. Sections with a switch (composite noise, head switching, tracking noise, ringing, luma noise, chroma noise, VHS, scale) are a
 boolean parameter and the parameters of the section; a host without parameter groups shows them in a flat list (the `group` field names the section).
 
@@ -120,7 +120,7 @@ The sequence of the roll in the simulation is uniform (NTSCRT's is the continuou
 
 ## Low resolution (the Downscale stage of NTSCRT)
 
-A "Low resolution" section (off by default; `resolution.odin`): the picture is resampled down to a width in columns (and the rows that keep its shape) and drawn back at its size with square pixels, after the NTSC chain and before the TV warps, like NTSCRT's pipeline. Six methods as in NTSCRT: Nearest (chunky), Nearest+ (a narrow Gaussian), Bilinear, Bicubic (Mitchell-Netravali), Lanczos-3, Area. The `downscale` section of an NTSCRT look (`enabled`, `width`, `method`) is read by `PresetRead`. The plug-in keeps the size of its output; NTSCRT makes the picture smaller. The rows are resampled per field, so an interlaced picture is taken down per field.
+A "Low resolution" section (off by default; `resolution.odin`): the picture is resampled down to a width in columns (and the rows that keep its shape) and drawn back at its size with square pixels, after the NTSC chain and before the TV warps, like NTSCRT's pipeline. Six methods as in NTSCRT: Nearest (chunky), Nearest+ (a narrow Gaussian), Bilinear, Bicubic (Mitchell-Netravali), Lanczos-3, Area. The `downscale` section of an NTSCRT look (`enabled`, `width`, `method`) is read by `PresetRead`. The plug-in keeps the size of its output; NTSCRT makes the picture smaller. The rows are resampled per field, so an interlaced picture is taken down per field. **Aliasing** (0 .. 1, 0 by default; the `aliasing` value of the digital section of a look is read into it) is the sampling of the camera of NTSCRT, kept in this section since it needs the capture resolution: up to 50% the area average is blended towards point samples, red, green and blue are read a third of a texel apart along the row (a fine stripe pattern turns into a moire with false colour, in the columns only; it needs the Width below the picture's), and above 50% the finest detail (the point against the mean of its three neighbours, along the row and down the column) is boosted by up to 1.5. The shape follows the description in NTSCRT's notes, the numbers are ours; with Aliasing on the columns take the area / point sample whatever the Method says (the rows still follow the Method and blend towards the point).
 
 ## CRT (the CRT stage of NTSCRT)
 
