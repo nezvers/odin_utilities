@@ -106,6 +106,21 @@ main :: proc() {
     cached_rate: time.Tick = time.tick_now()
     for step in 1 ..= 5 { ntsc.RateReplay(comp, interval, frames + step, width, height, &planes, load, &source, runner, &rate_cache, 1) }
     fmt.printfln("%d threads, buffer walk on the cache: %.2f ms a frame", threads, time.duration_milliseconds(time.tick_since(cached_rate)) / 5)
+    // Video 1: the encoder's picture at the frame before, from the keyframe
+    video: ntsc.Compression = ntsc.SettingsDefault().compression
+    video.enabled, video.codec, video.quality, video.block, video.chroma = true, .BLOCK_COLORS, 0.5, 4, .FULL
+    for thread_count in ([]int{1, threads}) {
+        video_runner: ntsc.Runner = {parts = thread_count, run = run}
+        video_start: time.Tick = time.tick_now()
+        ntsc.Video1Replay(video, interval, frames, width, height, &planes, load, &source, video_runner)
+        total: f64 = time.duration_milliseconds(time.tick_since(video_start))
+        fmt.printfln("%d threads, video 1 replay: %.1f ms for %d frames, %.2f ms a frame", thread_count, total, frames, total / f64(frames))
+    }
+    video_cache: ntsc.Video1Cache
+    ntsc.Video1Replay(video, interval, frames, width, height, &planes, load, &source, runner, &video_cache, 1)
+    video_cached: time.Tick = time.tick_now()
+    for step in 1 ..= 5 { ntsc.Video1Replay(video, interval, frames + step, width, height, &planes, load, &source, runner, &video_cache, 1) }
+    fmt.printfln("%d threads, video 1 replay on the cache: %.2f ms a frame", threads, time.duration_milliseconds(time.tick_since(video_cached)) / 5)
     // the sensors of the camera: one thread over the whole field
     sensor_rows: ntsc.Rows = {width = width, count = height, y = ws.y, i = ws.i, q = ws.q, scratch = ws.scratch}
     for sensor in ([]ntsc.CameraSensor{.MOSAIC, .CAMCORDER}) {
