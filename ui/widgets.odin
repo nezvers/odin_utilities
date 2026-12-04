@@ -526,7 +526,7 @@ UiSlider :: proc(ctx: ^Context, name: string, value: ^f32, minimum: f32 = 0, max
         hit = hit,
         cursor = .RESIZE_HORIZONTAL,
         draw = {
-            kind = .SLIDER, name = IdSplitName(name), text = UiFormat(ctx, format, value^),
+            kind = .SLIDER, name = IdSplitName(name), text = UiFormat(ctx, format, value^) if format != "" else "",
             value = normalized, actual = value^, minimum = minimum, maximum = maximum,
             font_size = metrics.font_size, flags = flags,
         },
