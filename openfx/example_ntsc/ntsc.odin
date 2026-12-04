@@ -69,10 +69,10 @@ instanceFree :: proc "contextless" (effect: ofx.OfxImageEffectHandle) {
 
 // Planes for a picture of this size: the block of the instance when it is the right one, else a new one
 @(private="file")
-instanceWorkspace :: proc "contextless" (effect: ofx.OfxImageEffectHandle, inst: ^Instance, width, height: int) -> (workspace: Workspace, ok: bool) {
+instanceWorkspace :: proc "contextless" (effect: ofx.OfxImageEffectHandle, inst: ^Instance, width, height: int, previous: bool) -> (workspace: Workspace, ok: bool) {
     context = runtime.default_context()
-    need: int = WorkspaceFloats(width, height)
-    if inst.storage == nil || inst.floats < need || inst.width != width || inst.height != height {
+    need: int = WorkspaceFloats(width, height, previous)
+    if inst.storage == nil || inst.floats < need || inst.width != width || inst.height != height {      // storage that is larger (the room for the picture before is left) is kept
         instanceRelease(inst)
         if memory == nil { return }
         raw: rawptr
@@ -254,6 +254,7 @@ Job :: struct {
     window: [4]i32,         // x1, y1, x2, y2 of the picture
     field: Field,
     store: bool,            // false: pixels to planes, true: planes to pixels
+    into_previous: bool,    // false: pixels to the planes of the picture, true: to the planes of the picture before
     host_field: cstring,    // the field the host asked for: only its rows are written (both or none: every row)
 }
 
@@ -304,7 +305,11 @@ convertRows :: proc(index: int, count: int, arg: rawptr) {
                     if job.source.components == .YUVA { red, green, blue = yuvToRgb(red, green, blue, chromaOffset(job.source)) }
                 }
                 luma, in_phase, quadrature := RgbToYiq(red, green, blue)
-                job.workspace.y[base + x], job.workspace.i[base + x], job.workspace.q[base + x] = luma, in_phase, quadrature
+                if job.into_previous {
+                    job.workspace.previous[0][base + x], job.workspace.previous[1][base + x], job.workspace.previous[2][base + x] = luma, in_phase, quadrature
+                } else {
+                    job.workspace.y[base + x], job.workspace.i[base + x], job.workspace.q[base + x] = luma, in_phase, quadrature
+                }
             }
         } else {
             if !ofx.OfxFieldHasRow(job.host_field, y) { continue }
@@ -343,15 +348,18 @@ heldTime :: proc(effect: ofx.OfxImageEffectHandle, time: f64, settings: Settings
     return FrameHoldTime(time, f64(settings.camera.frame_rate), source_rate)
 }
 
-// The host asks which frames of the source a render needs: the held one
+// The host asks which frames of the source a render needs: the held one (and the one before it for lost blocks that show the last picture)
 @(private="file")
 framesNeeded :: proc(effect: ofx.OfxImageEffectHandle, in_args, out_args: ofx.OfxPropertySetHandle) -> ofx.OfxStatus {
     time, status := ofx.OfxPropGetDouble(properties, in_args, ofx.OFX_PROP_TIME)
     if ofx.OfxFailed(status) { return status }
     values: ControlValues
     if values, status = readControls(effect, time); ofx.OfxFailed(status) { return status }
-    held: f64 = heldTime(effect, time, SettingsFromValues(values))
-    for i in 0 ..< 2 { ofx.OfxPropSetDouble(properties, out_args, ofx.OFX_IMAGE_CLIP_PROP_FRAME_RANGE_PREFIX + ofx.OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, held, i32(i)) }
+    settings: Settings = SettingsFromValues(values)
+    held: f64 = heldTime(effect, time, settings)
+    first: f64 = held - 1 if settings.compression.enabled && settings.compression.loss > 0 && settings.compression.concealment == .LAST_PICTURE else held     // the picture before, for lost blocks
+    ofx.OfxPropSetDouble(properties, out_args, ofx.OFX_IMAGE_CLIP_PROP_FRAME_RANGE_PREFIX + ofx.OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, first, 0)
+    ofx.OfxPropSetDouble(properties, out_args, ofx.OFX_IMAGE_CLIP_PROP_FRAME_RANGE_PREFIX + ofx.OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, held, 1)
     return ofx.OFX_STAT_OK
 }
 
@@ -384,7 +392,9 @@ render :: proc(effect: ofx.OfxImageEffectHandle, in_args: ofx.OfxPropertySetHand
 
     width, height: int = int(window[2] - window[0]), int(window[3] - window[1])
     if width <= 0 || height <= 0 { return ofx.OFX_STAT_OK }
-    workspace, ok := instanceWorkspace(effect, inst, width, height)
+    // lost blocks of the compression show the picture before: the source one frame earlier (of the held one)
+    wants_previous: bool = settings.compression.enabled && settings.compression.loss > 0 && settings.compression.concealment == .LAST_PICTURE
+    workspace, ok := instanceWorkspace(effect, inst, width, height, wants_previous)
     if !ok { return ofx.OFX_STAT_ERR_MEMORY }
 
     frame: int = int(time + 0.5)
@@ -396,6 +406,21 @@ render :: proc(effect: ofx.OfxImageEffectHandle, in_args: ofx.OfxPropertySetHand
     job: ^Job = cast(^Job)raw
     job^ = {workspace = workspace, source = source, output = output, window = window, field = field, host_field = ofx.OfxFieldToRender(properties, in_args)}
     ofx.OfxBandRun(threads, ofx.OfxCpus(threads), convertRows, job)
+    if wants_previous {
+        before, before_status := ofx.OfxImageFetch(effects, properties, effect, ofx.OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, source_time - 1)
+        if !ofx.OfxFailed(before_status) {
+            if before.depth == source.depth && before.components == source.components {
+                job.source, job.into_previous = before, true
+                ofx.OfxBandRun(threads, ofx.OfxCpus(threads), convertRows, job)
+                job.source, job.into_previous = source, false
+            } else {
+                job.workspace.previous = {}                   // another format: no picture before
+            }
+            ofx.OfxImageRelease(effects, before)
+        } else {
+            job.workspace.previous = {}
+        }
+    }
     // wide pixels (aspect above 1) hold less of the picture horizontally, so the horizontal filters shrink by the same ratio
     aspect: f32 = f32(source.pixel_aspect)
     EffectRun(&job.workspace, &settings, field, frame, {1 / aspect, 1}, {parts = ofx.OfxCpus(threads), run = runnerRun})

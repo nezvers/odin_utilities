@@ -88,6 +88,7 @@ YiqToRgb :: proc(y, i, q: f32) -> (r, g, b: f32) {
 Workspace :: struct {
     width, height: int,
     y, i, q, scratch: []f32,        // width * height each
+    previous: [3][]f32,             // the planes of the picture before (Y, I, Q), nil unless the workspace was made with room for them: what a lost block of the compression shows
 }
 
 // A run of rows of the planes (a field): the passes of the effect work on one
@@ -95,39 +96,46 @@ Rows :: struct {
     width, count: int,
     first: int,                     // the row of the field this run starts at: the carrier phase and the noise of a row follow its row of the field, whatever band it is worked in
     y, i, q, scratch: []f32,
+    previous: [3][]f32,
 }
 
-WorkspaceFloats :: proc(width, height: int) -> int {
-    return 4 * width * height
+WorkspaceFloats :: proc(width, height: int, previous: bool = false) -> int {
+    return (7 if previous else 4) * width * height
 }
 
 // The planes in `storage` (WorkspaceFloats of the size); the storage stays the caller's
 WorkspaceMake :: proc(storage: []f32, width, height: int) -> Workspace {
     plane: int = width * height
     assert(len(storage) >= 4 * plane, "the storage is too small for the picture")
-    return {
+    workspace: Workspace = {
         width = width, height = height,
         y = storage[0:plane], i = storage[plane:2 * plane], q = storage[2 * plane:3 * plane], scratch = storage[3 * plane:4 * plane],
     }
+    if len(storage) >= 7 * plane { workspace.previous = {storage[4 * plane:5 * plane], storage[5 * plane:6 * plane], storage[6 * plane:7 * plane]} }
+    return workspace
 }
 
 // A band of rows of a run of rows (the part of it one thread works on)
 RowsBand :: proc(rows: Rows, from, count: int) -> Rows {
     width: int = rows.width
     low, high: int = from * width, (from + count) * width
-    return {
+    band: Rows = {
         width = width, count = count, first = rows.first + from,
         y = rows.y[low:high], i = rows.i[low:high], q = rows.q[low:high], scratch = rows.scratch[low:high],
     }
+    for plane in 0 ..< 3 { if rows.previous[plane] != nil { band.previous[plane] = rows.previous[plane][low:high] } }
+    return band
 }
 
 WorkspaceRows :: proc(workspace: ^Workspace, first, count: int) -> Rows {
     width: int = workspace.width
     low, high: int = first * width, (first + count) * width
-    return {
+    rows: Rows = {
         width = width, count = count,
         y = workspace.y[low:high], i = workspace.i[low:high], q = workspace.q[low:high], scratch = workspace.scratch[low:high],
     }
+    for plane in 0 ..< 3 { if workspace.previous[plane] != nil { rows.previous[plane] = workspace.previous[plane][low:high] } }
+    return rows
 }
 
 // Puts a row of the picture (RGBA floats, width * 4) in the planes if the field uses it; returns true when it did
