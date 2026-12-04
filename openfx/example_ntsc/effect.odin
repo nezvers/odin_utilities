@@ -152,15 +152,11 @@ DemodulationResolve :: proc(rows, width: int, mode: ChromaDemodulation) -> Chrom
     return mode
 }
 
-// Does the filter read only the row it writes (so bands of rows can run at the same time)?
-DemodulationIsRowLocal :: proc(mode: ChromaDemodulation) -> bool {
-    return mode == .BOX || mode == .NOTCH
-}
-
 // The color out of the signal again. The luma is what the filter leaves of the signal, the rest is the carrier: what it fails to separate is dot crawl and rainbows.
-passDemodulate :: proc(ctx: ^Context, rows: ^Rows, mode: ChromaDemodulation) {
+// `rows` is the band of rows to do, `whole` the whole field: the comb and 2D filters read the modulated signal of the rows around (`whole.scratch`, a copy of the signal made before
+// by `passModulatedCopy` for every row, so no band writes what another reads).
+passDemodulate :: proc(ctx: ^Context, rows: ^Rows, mode: ChromaDemodulation, whole: ^Rows) {
     width: int = rows.width
-    copy(rows.scratch, rows.y)          // the modulated signal
     switch mode {
     case .BOX:
         for row in 0 ..< rows.count {
@@ -178,30 +174,38 @@ passDemodulate :: proc(ctx: ^Context, rows: ^Rows, mode: ChromaDemodulation) {
     case .ONE_LINE_COMB:
         for row in 0 ..< rows.count {
             // the first row is paired with the second: the carrier has to alternate from line to line
-            top: int = 1 if row == 0 else row - 1
+            at: int = rows.first + row
+            top: int = 1 if at == 0 else at - 1
             for x in 0 ..< width {
-                rows.y[row * width + x] = (rows.scratch[top * width + x] + rows.scratch[row * width + x]) * 0.5
+                rows.y[row * width + x] = (whole.scratch[top * width + x] + whole.scratch[at * width + x]) * 0.5
             }
             demodulateRow(ctx, rows, row)
         }
     case .TWO_LINE_COMB:
         for row in 0 ..< rows.count {
-            previous: int = 1 if row == 0 else row - 1
-            next: int = rows.count - 2 if row == rows.count - 1 else row + 1
+            at: int = rows.first + row
+            previous: int = 1 if at == 0 else at - 1
+            next: int = whole.count - 2 if at == whole.count - 1 else at + 1
             for x in 0 ..< width {
-                rows.y[row * width + x] = rows.scratch[row * width + x] * 0.5 + rows.scratch[previous * width + x] * 0.25 + rows.scratch[next * width + x] * 0.25
+                rows.y[row * width + x] = whole.scratch[at * width + x] * 0.5 + whole.scratch[previous * width + x] * 0.25 + whole.scratch[next * width + x] * 0.25
             }
             demodulateRow(ctx, rows, row)
         }
     case .TWO_D, .TWO_D_ADAPTIVE:
         for row in 0 ..< rows.count {
-            previous: int = 1 if row == 0 else row - 1
-            next: int = rows.count - 2 if row == rows.count - 1 else row + 1
-            separate2d(rows.scratch[previous * width:(previous + 1) * width], rows.scratch[row * width:(row + 1) * width], rows.scratch[next * width:(next + 1) * width],
+            at: int = rows.first + row
+            previous: int = 1 if at == 0 else at - 1
+            next: int = whole.count - 2 if at == whole.count - 1 else at + 1
+            separate2d(whole.scratch[previous * width:(previous + 1) * width], whole.scratch[at * width:(at + 1) * width], whole.scratch[next * width:(next + 1) * width],
                 rows.y[row * width:(row + 1) * width], mode == .TWO_D_ADAPTIVE)
             demodulateRow(ctx, rows, row)
         }
     }
+}
+
+// The modulated signal, kept for the demodulation (a band copies its own rows)
+passModulatedCopy :: proc(rows: ^Rows) {
+    copy(rows.scratch, rows.y)
 }
 
 // The luma of a row from the nine samples around each one (two columns to each side: the carrier repeats every four samples, so the neighbors two away are in opposite phase).
@@ -278,7 +282,7 @@ Runner :: struct {
 }
 
 @(private="file")
-BandStage :: enum { INPUT, MIDDLE, TAPE, SHARPEN, OUTPUT }
+BandStage :: enum { INPUT, COPY, MIDDLE, TAPE, SHARPEN, OUTPUT }
 
 @(private="file")
 Band :: struct {
@@ -286,12 +290,11 @@ Band :: struct {
     settings: ^Settings,
     rows: ^Rows,
     stage: BandStage,
-    demodulation: ChromaDemodulation,       // the filter when it is row local: the middle stage does it
-    with_demodulation: bool,
+    demodulation: ChromaDemodulation,
 }
 
-// The passes that read and write only their own row, in the order of the chain; the stages between them (head switching, tracking, comb and 2D filters, chroma delay, edge wave,
-// chroma loss, vertical blend) look at other rows or at the whole field and run on the calling thread.
+// The passes that write only their own row, in the order of the chain; the stages between them (head switching, tracking noise, chroma delay, edge wave, chroma loss, vertical blend)
+// look at other rows or at the whole field and run on the calling thread. The demodulation reads the copy of the signal of the rows around but writes its own row.
 @(private="file")
 bandBody :: proc(part, parts: int, arg: rawptr) {
     band: ^Band = cast(^Band)arg
@@ -309,8 +312,9 @@ bandBody :: proc(part, parts: int, arg: rawptr) {
         passCompositeSharpening(ctx, &rows, settings.composite_sharpening)
         if settings.composite_noise.enabled { passCompositeNoise(ctx, &rows, settings.composite_noise) }
         passSnow(ctx, &rows, settings.snow_intensity, settings.snow_anisotropy)
+    case .COPY: passModulatedCopy(&rows)
     case .MIDDLE:
-        if band.with_demodulation { passDemodulate(ctx, &rows, band.demodulation) }
+        passDemodulate(ctx, &rows, band.demodulation, band.rows)
         passLumaSmear(ctx, &rows, settings.luma_smear)
         if settings.ringing.enabled { passRinging(ctx, &rows, settings.ringing.frequency, settings.ringing.power, settings.ringing.intensity) }
         if settings.luma_noise.enabled { passPlaneNoise(ctx, &rows, rows.y, settings.luma_noise, .LUMA) }
@@ -339,12 +343,11 @@ runBand :: proc(runner: Runner, band: ^Band, stage: BandStage) {
 
 EffectField :: proc(ctx: ^Context, settings: ^Settings, rows: ^Rows, runner: Runner = {}) {
     mode: ChromaDemodulation = DemodulationResolve(rows.count, rows.width, settings.chroma_demodulation)
-    local: bool = DemodulationIsRowLocal(mode)
-    band: Band = {ctx = ctx, settings = settings, rows = rows, demodulation = mode, with_demodulation = local}
+    band: Band = {ctx = ctx, settings = settings, rows = rows, demodulation = mode}
     runBand(runner, &band, .INPUT)
     if settings.head_switching.enabled { passHeadSwitching(ctx, rows, settings) }
     if settings.tracking_noise.enabled { passTrackingNoise(ctx, rows, settings) }
-    if !local { passDemodulate(ctx, rows, mode) }
+    runBand(runner, &band, .COPY)           // every row is copied before any band demodulates: the filters read the rows around
     runBand(runner, &band, .MIDDLE)
     if settings.chroma_delay_horizontal != 0 || settings.chroma_delay_vertical != 0 {
         passChromaDelay(ctx, rows, settings.chroma_delay_horizontal, settings.chroma_delay_vertical)
