@@ -108,6 +108,8 @@ mainEntry :: proc "c" (action: cstring, handle: rawptr, in_args: ofx.OfxProperty
         ofx.OfxPropSetString(properties, set, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTED_PIXEL_DEPTHS, ofx.OFX_BIT_DEPTH_SHORT, 1)
         ofx.OfxPropSetString(properties, set, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTED_PIXEL_DEPTHS, ofx.OFX_BIT_DEPTH_FLOAT, 2)
         ofx.OfxPropSetString(properties, set, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTED_PIXEL_DEPTHS, ofx.OFX_BIT_DEPTH_HALF, 3)
+        // A slow camera shows an earlier frame of the source: the host has to allow images at other times
+        ofx.OfxPropSetInt(properties, set, ofx.OFX_IMAGE_EFFECT_PROP_TEMPORAL_CLIP_ACCESS, 1)
         // The filters run along whole rows and the comb filters read rows around: a picture is rendered whole, never in tiles.
         ofx.OfxPropSetInt(properties, set, ofx.OFX_IMAGE_EFFECT_PROP_SUPPORTS_TILES, 0)
         // Both fields of a frame go through the effect in one call (the control "use field" decides how); a host that renders fields one at a time is answered per field
@@ -121,6 +123,8 @@ mainEntry :: proc "c" (action: cstring, handle: rawptr, in_args: ofx.OfxProperty
     case ofx.OFX_ACTION_DESTROY_INSTANCE:
         instanceFree(ofx.OfxImageEffectHandle(handle))
         return ofx.OFX_STAT_OK
+    case ofx.OFX_IMAGE_EFFECT_ACTION_GET_FRAMES_NEEDED:
+        return framesNeeded(ofx.OfxImageEffectHandle(handle), in_args, out_args)
     case ofx.OFX_IMAGE_EFFECT_ACTION_RENDER:
         return render(ofx.OfxImageEffectHandle(handle), in_args)
     }
@@ -327,6 +331,30 @@ runnerRun :: proc(user: rawptr, parts: int, body: proc(part, parts: int, arg: ra
     ofx.OfxBandRun(threads, parts, body, arg)
 }
 
+// The time of the source frame the render at `time` shows (the time itself unless the camera has a frame rate); the frame rate of the source is the one of the effect, 25 when the host has none
+@(private="file")
+heldTime :: proc(effect: ofx.OfxImageEffectHandle, time: f64, settings: Settings) -> f64 {
+    if !settings.camera.enabled || settings.camera.frame_rate <= 0 { return time }
+    source_rate: f64 = 25
+    set: ofx.OfxPropertySetHandle
+    if !ofx.OfxFailed(effects.getPropertySet(effect, &set)) {
+        if rate, status := ofx.OfxPropGetDouble(properties, set, ofx.OFX_IMAGE_EFFECT_PROP_FRAME_RATE); !ofx.OfxFailed(status) && rate > 0 { source_rate = rate }
+    }
+    return FrameHoldTime(time, f64(settings.camera.frame_rate), source_rate)
+}
+
+// The host asks which frames of the source a render needs: the held one
+@(private="file")
+framesNeeded :: proc(effect: ofx.OfxImageEffectHandle, in_args, out_args: ofx.OfxPropertySetHandle) -> ofx.OfxStatus {
+    time, status := ofx.OfxPropGetDouble(properties, in_args, ofx.OFX_PROP_TIME)
+    if ofx.OfxFailed(status) { return status }
+    values: ControlValues
+    if values, status = readControls(effect, time); ofx.OfxFailed(status) { return status }
+    held: f64 = heldTime(effect, time, SettingsFromValues(values))
+    for i in 0 ..< 2 { ofx.OfxPropSetDouble(properties, out_args, ofx.OFX_IMAGE_CLIP_PROP_FRAME_RANGE_PREFIX + ofx.OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, held, i32(i)) }
+    return ofx.OFX_STAT_OK
+}
+
 @(private="file")
 render :: proc(effect: ofx.OfxImageEffectHandle, in_args: ofx.OfxPropertySetHandle) -> ofx.OfxStatus {
     inst: ^Instance = instanceOf(effect, false)
@@ -342,7 +370,9 @@ render :: proc(effect: ofx.OfxImageEffectHandle, in_args: ofx.OfxPropertySetHand
     if values, status = readControls(effect, time); ofx.OfxFailed(status) { return status }
     settings: Settings = SettingsFromValues(values)
 
-    source, source_status := ofx.OfxImageFetch(effects, properties, effect, ofx.OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, time)
+    // a slow camera shows the source frame it took last
+    source_time: f64 = heldTime(effect, time, settings)
+    source, source_status := ofx.OfxImageFetch(effects, properties, effect, ofx.OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, source_time)
     if ofx.OfxFailed(source_status) { return source_status }
     output, output_status := ofx.OfxImageFetch(effects, properties, effect, ofx.OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, time)
     if ofx.OfxFailed(output_status) {

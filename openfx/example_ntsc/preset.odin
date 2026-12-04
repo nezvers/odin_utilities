@@ -147,9 +147,9 @@ PresetRead :: proc(text: string, values: ^ControlValues, allocator := context.te
     if section, has_section := root.(json.Object)["digital"].(json.Object); has_section {
         if enabled, has := section["enabled"].(json.Boolean); has { values[.CAMERA] = 1 if bool(enabled) else 0; named += 1 }
         digital, _ := section["values"].(json.Object)
-        pairs: [10][2]string = {{"sensor_noise", "camera_noise"}, {"low_light_noise", "camera_low_light"}, {"noise_reduction", "camera_reduction"}, {"smear", "camera_smear"},
+        pairs: [11][2]string = {{"sensor_noise", "camera_noise"}, {"low_light_noise", "camera_low_light"}, {"noise_reduction", "camera_reduction"}, {"smear", "camera_smear"},
                                 {"ccd_response", "camera_response"}, {"white_balance", "camera_white_balance"}, {"tint", "camera_tint"}, {"saturation", "camera_saturation"},
-                                {"sharpening", "camera_sharpen"}, {"sharpening_width", "camera_halo"}}
+                                {"sharpening", "camera_sharpen"}, {"sharpening_width", "camera_halo"}, {"frame_rate", "camera_frame_rate"}}
         for pair in pairs {
             number, is_number := presetNumber(digital[pair[0]])
             if !is_number { continue }
@@ -333,8 +333,9 @@ test_the_glitch_values_of_an_ntscrt_look_set_the_tv_knobs_of_both_models :: proc
     values = ControlDefaults()
     named, ok = PresetRead(camera, &values)
     testing.expect(t, ok)
-    testing.expect_value(t, named, 4)                                           // the switch and three knobs; the frame rate and the datamosh are not here
+    testing.expect_value(t, named, 5)                                           // the switch and four knobs (frame rate too); the datamosh is not here
     testing.expect_value(t, values[.CAMERA], 1)
+    testing.expect_value(t, values[.CAMERA_FRAME_RATE], 24)
     testing.expect_value(t, values[.CAMERA_NOISE], 0.6)
     testing.expect_value(t, values[.CAMERA_SATURATION], 1.4)
     testing.expect_value(t, values[.CAMERA_SHARPEN], 0.3)
