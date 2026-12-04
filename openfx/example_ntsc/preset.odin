@@ -51,6 +51,31 @@ PresetGlitchId :: proc(control: Control) -> string {
     return ""
 }
 
+// The id of a CRT shader parameter of an NTSCRT look and the control it sets (the looks name the parameters of the RetroArch shader they use: glow_gauss and glow_lanczos share theirs, aperture has
+// its own); `scale` brings the value to the control. Parameters this CRT has no control for (the sharpness and the glow size of aperture, the glow rolloff) are not read.
+PresetShaderControl :: proc(id: string) -> (control: Control, scale: f64, ok: bool) {
+    switch id {
+    case "BLOOM_STRENGTH", "GLOW_HALATION": return .CRT_GLOW, 1, true
+    case "BOOST", "BRIGHTNESS": return .CRT_BOOST, 1, true
+    case "INPUT_GAMMA", "GAMMA_INPUT": return .CRT_INPUT_GAMMA, 1, true
+    case "OUTPUT_GAMMA", "GAMMA_OUTPUT": return .CRT_OUTPUT_GAMMA, 1, true
+    case "CURVATURE": return .CRT_CURVATURE, 1, true
+    case "warpX": return .CRT_WARP_X, 1, true
+    case "warpY": return .CRT_WARP_Y, 1, true
+    case "cornersize": return .CRT_CORNER_SIZE, 1, true
+    case "cornersmooth": return .CRT_CORNER_SMOOTH, 1, true
+    case "shadowMask": return .CRT_MASK, 1, true
+    case "maskDark": return .CRT_MASK_DARK, 1, true
+    case "maskLight": return .CRT_MASK_LIGHT, 1, true
+    case "noise_amt": return .CRT_NOISE, 0.02, true                      // NTSCRT's 1 is a fine dither: a fiftieth of the screen here
+    case "SCANLINE_SIZE_MIN": return .CRT_SCAN_MIN, 1, true
+    case "SCANLINE_SIZE_MAX": return .CRT_SCAN_MAX, 1, true
+    case "SCANLINE_SHAPE": return .CRT_SCAN_SHAPE, 1, true
+    case "MASK_SIZE": return .CRT_MASK_SIZE, 1, true
+    }
+    return
+}
+
 // NTSCRT gives the ghost delay in microseconds, this plug-in in samples of the colour clock rate (4 samples a subcarrier cycle)
 PRESET_SAMPLES_PER_MICROSECOND :: NTSC_RATE / 1e6
 
@@ -89,6 +114,24 @@ PresetRead :: proc(text: string, values: ^ControlValues, allocator := context.te
         if name, has := section["method"].(json.String); has {
             for option, index in ([]string{"nearest", "nearest+", "bilinear", "bicubic", "lanczos", "area"}) {
                 if option == string(name) { values[.RESOLUTION_METHOD] = f64(index); named += 1 }
+            }
+        }
+    }
+    // the CRT shader: the switch and the parameters of the preset it names
+    if section, has_section := root.(json.Object)["shader"].(json.Object); has_section {
+        if enabled, has := section["enabled"].(json.Boolean); has { values[.CRT] = 1 if bool(enabled) else 0; named += 1 }
+        if params, has := section["params"].(json.Object); has {
+            for id, value in params {
+                control, scale, known := PresetShaderControl(id)
+                number, is_number := presetNumber(value)
+                if !known || !is_number { continue }
+                values[control] = ControlClamp(control, number * scale)
+                named += 1
+            }
+            // aperture draws its mask by a strength: the grille at that strength
+            if strength, has_strength := presetNumber(params["MASK_STRENGTH"]); has_strength {
+                values[.CRT_MASK], values[.CRT_MASK_DARK], values[.CRT_MASK_LIGHT] = 1, ControlClamp(.CRT_MASK_DARK, 1 - strength), ControlClamp(.CRT_MASK_LIGHT, 1 + strength * 0.5)
+                named += 1
             }
         }
     }
@@ -202,6 +245,19 @@ test_the_glitch_values_of_an_ntscrt_look_set_the_tv_knobs_of_both_models :: proc
     testing.expect_value(t, values[.RESOLUTION], 1)
     testing.expect_value(t, values[.RESOLUTION_WIDTH], 160)
     testing.expect_value(t, values[.RESOLUTION_METHOD], 0)
+    values = ControlDefaults()
+    // the CRT shader of the same look
+    crt: string = `{"shader": {"enabled": true, "preset": "glow_gauss", "params": {"BLOOM_STRENGTH": 0.2, "warpX": 0.05, "CURVATURE": 1, "noise_amt": 1, "shadowMask": 1, "UNKNOWN": 3}}}`
+    values = ControlDefaults()
+    named, ok = PresetRead(crt, &values)
+    testing.expect(t, ok)
+    testing.expect_value(t, named, 6)
+    testing.expect_value(t, values[.CRT], 1)
+    testing.expect_value(t, values[.CRT_GLOW], 0.2)
+    testing.expect_value(t, values[.CRT_WARP_X], 0.05)
+    testing.expect_value(t, values[.CRT_CURVATURE], 1)
+    testing.expect_value(t, values[.CRT_NOISE], 0.02)
+    testing.expect_value(t, values[.CRT_MASK], 1)
     values = ControlDefaults()
     // a look of this plug-in with the simulation chosen and a constant tuned reads back whole
     values[.TV_MODEL], values[.TV_ROLL_LOCK], values[.TV_KP] = 1, 0.2, 0.08
