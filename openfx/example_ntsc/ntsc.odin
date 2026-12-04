@@ -276,8 +276,7 @@ rgbToYuv :: proc(r, g, b, offset: f32) -> (y, u, v: f32) {
 
 // The row of the picture `py` (0 on top) is the row `y2 - 1 - py` of the image: an OFX image starts at the bottom
 @(private="file")
-convertRows :: proc "c" (index: u32, count: u32, arg: rawptr) {
-    context = runtime.default_context()
+convertRows :: proc(index: int, count: int, arg: rawptr) {
     job: ^Job = cast(^Job)arg
     height: int = job.workspace.height
     first: int = height * int(index) / int(count)
@@ -323,45 +322,9 @@ convertRows :: proc "c" (index: u32, count: u32, arg: rawptr) {
     }
 }
 
-// The threads the host offers (1 without the suite)
-@(private="file")
-hostCpus :: proc() -> u32 {
-    cpus: u32 = 1
-    if threads != nil { if ofx.OfxFailed(threads.multiThreadNumCPUs(&cpus)) || cpus == 0 { cpus = 1 } }
-    return cpus
-}
-
-// The bands of rows of the passes go to the threads of the host: the host calls `taskEntry` on each thread with the same task
-@(private="file")
-Task :: struct {
-    body: proc(part, parts: int, arg: rawptr),
-    arg: rawptr,
-}
-
-@(private="file")
-taskEntry :: proc "c" (index: u32, count: u32, arg: rawptr) {
-    context = runtime.default_context()
-    task: ^Task = cast(^Task)arg
-    task.body(int(index), int(count), task.arg)
-}
-
 @(private="file")
 runnerRun :: proc(user: rawptr, parts: int, body: proc(part, parts: int, arg: rawptr), arg: rawptr) {
-    task: Task = {body, arg}
-    if threads == nil || parts <= 1 || ofx.OfxFailed(threads.multiThread(taskEntry, u32(parts), &task)) {
-        // no threads, or the host refused: the same work on this thread, the picture is the same
-        for part in 0 ..< max(parts, 1) { body(part, max(parts, 1), arg) }
-    }
-}
-
-@(private="file")
-runRows :: proc(job: ^Job) -> ofx.OfxStatus {
-    cpus: u32 = hostCpus()
-    if threads == nil || cpus == 1 {
-        convertRows(0, 1, job)
-        return ofx.OFX_STAT_OK
-    }
-    return threads.multiThread(convertRows, cpus, job)
+    ofx.OfxBandRun(threads, parts, body, arg)
 }
 
 @(private="file")
@@ -402,12 +365,13 @@ render :: proc(effect: ofx.OfxImageEffectHandle, in_args: ofx.OfxPropertySetHand
     defer memory.memoryFree(raw)
     job: ^Job = cast(^Job)raw
     job^ = {workspace = workspace, source = source, output = output, window = window, field = field, host_field = ofx.OfxFieldToRender(properties, in_args)}
-    if status = runRows(job); ofx.OfxFailed(status) { return status }
+    ofx.OfxBandRun(threads, ofx.OfxCpus(threads), convertRows, job)
     // wide pixels (aspect above 1) hold less of the picture horizontally, so the horizontal filters shrink by the same ratio
     aspect: f32 = f32(source.pixel_aspect)
-    EffectRun(&job.workspace, &settings, field, frame, {1 / aspect, 1}, {parts = int(hostCpus()), run = runnerRun})
+    EffectRun(&job.workspace, &settings, field, frame, {1 / aspect, 1}, {parts = ofx.OfxCpus(threads), run = runnerRun})
     job.store = true
-    return runRows(job)
+    ofx.OfxBandRun(threads, ofx.OfxCpus(threads), convertRows, job)
+    return ofx.OFX_STAT_OK
 }
 
 @(private="file") plugin: ofx.OfxPlugin = {

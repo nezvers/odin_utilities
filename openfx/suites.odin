@@ -2,6 +2,7 @@
 // They are thin: every one is one call through the suite struct, with the status passed on. Not part of the C headers.
 package openfx
 
+import "base:runtime"
 import "core:c"
 import "core:testing"
 
@@ -301,6 +302,37 @@ OfxImageSet :: proc "contextless" (image: OfxImage, x, y: c.int, k: int, value: 
     }
 }
 
+// The threads the host offers (1 when it has no multi thread suite).
+OfxCpus :: proc "contextless" (threads: ^OfxMultiThreadSuiteV1) -> int {
+    cpus: c.uint = 1
+    if threads != nil { if OfxFailed(threads.multiThreadNumCPUs(&cpus)) || cpus == 0 { cpus = 1 } }
+    return int(cpus)
+}
+
+@(private="file")
+BandTask :: struct {
+    body: proc(part, parts: int, arg: rawptr),
+    arg: rawptr,
+}
+
+@(private="file")
+bandEntry :: proc "c" (index: c.uint, count: c.uint, arg: rawptr) {
+    context = runtime.default_context()
+    task: ^BandTask = cast(^BandTask)arg
+    task.body(int(index), int(count), task.arg)
+}
+
+// Run `body(part, parts, arg)` for every part 0 ..< parts on the threads of the host and return when all are done. A band of rows is the usual part: part p of n
+// works on the rows height * p / n up to height * (p + 1) / n, so the parts never touch the same row and need no lock. Without the suite, with one part or when the
+// host refuses, the parts run one after the other on this thread: the work must not depend on the number of parts for the picture to be the same.
+OfxBandRun :: proc(threads: ^OfxMultiThreadSuiteV1, parts: int, body: proc(part, parts: int, arg: rawptr), arg: rawptr) {
+    count: int = max(parts, 1)
+    task: BandTask = {body, arg}
+    if threads == nil || count == 1 || OfxFailed(threads.multiThread(bandEntry, c.uint(count), &task)) {
+        for part in 0 ..< count { body(part, count, arg) }
+    }
+}
+
 // ---- tests: the mock host of mock_host.odin and a plug-in that describes itself to it.
 
 @(private="file") test_fetched: ^OfxHost
@@ -413,4 +445,25 @@ test_image_helpers_read_and_write_every_depth_and_components :: proc(t: ^testing
     testing.expect_value(t, OfxFieldHasRow(OFX_IMAGE_FIELD_UPPER, 5), true)
     testing.expect_value(t, OfxFieldHasRow(OFX_IMAGE_FIELD_BOTH, 5), true)
     testing.expect_value(t, OfxFieldHasRow(OFX_IMAGE_FIELD_NONE, 4), true)
+}
+
+@(test)
+test_band_run_gives_every_part_once_with_or_without_threads :: proc(t: ^testing.T) {
+    OfxMockThreadsStats().cpus = 4
+    mock_suite: ^OfxMultiThreadSuiteV1 = cast(^OfxMultiThreadSuiteV1)mockThreadsFetch(OFX_MULTI_THREAD_SUITE)
+    testing.expect_value(t, OfxCpus(mock_suite), 4)
+    testing.expect_value(t, OfxCpus(nil), 1)
+    seen: [8]int
+    mark :: proc(part, parts: int, arg: rawptr) {
+        counts: ^[8]int = cast(^[8]int)arg
+        counts[part] += 1 + parts * 0
+    }
+    OfxBandRun(mock_suite, 8, mark, &seen)
+    testing.expect_value(t, seen, [8]int{1, 1, 1, 1, 1, 1, 1, 1})
+    seen = {}
+    OfxBandRun(nil, 5, mark, &seen)                                          // no suite: the same parts on this thread
+    testing.expect_value(t, seen, [8]int{1, 1, 1, 1, 1, 0, 0, 0})
+    seen = {}
+    OfxBandRun(mock_suite, 0, mark, &seen)                        // never fewer than one part
+    testing.expect_value(t, seen, [8]int{1, 0, 0, 0, 0, 0, 0, 0})
 }
