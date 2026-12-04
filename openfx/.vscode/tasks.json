@@ -52,6 +52,18 @@
             }
         },
         {
+            "label": "Build NTSC Bench",
+            "type": "shell",
+            "command": "odin build example_ntsc/tool/bench -o:speed -strict-style -vet -out:ntsc_bench.exe",
+            "group": "build",
+            "linux": {
+                "command": "odin build example_ntsc/tool/bench -o:speed -strict-style -vet -out:ntsc_bench.bin"
+            },
+            "osx": {
+                "command": "odin build example_ntsc/tool/bench -o:speed -strict-style -vet -out:ntsc_bench.bin"
+            }
+        },
+        {
             "label": "Test",
             "type": "shell",
             "command": "odin test . -strict-style -vet",
