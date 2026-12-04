@@ -107,11 +107,14 @@ glowKernel :: proc(sigma: f32, weights: ^[2 * CRT_GLOW_RADIUS_MAX + 1]f32) -> (r
 // from the first, so the numbers are the ones of the plain loop over the taps
 GLOW_TILE :: 256
 
+// The Gaussian taps are cut at CRT_GLOW_RADIUS_MAX samples a side (3 sigma up to that): a wider glow is made by the box blurs, which have no such cut and cost the same at any radius
+glowFast :: proc(crt: Crt, sigma: f32) -> bool { return crt.fast_glow || int(math.ceil(3 * sigma)) > CRT_GLOW_RADIUS_MAX }
+
 passCrtGlowColumns :: proc(rows: ^Rows, crt: Crt, plane: int) {
     width: int = rows.width
     sigma: f32 = crt.glow_radius * f32(width)
     if sigma < 0.3 { return }
-    if crt.fast_glow { glowColumnsFast(rows, sigma, plane); return }
+    if glowFast(crt, sigma) { glowColumnsFast(rows, sigma, plane); return }
     weights: [2 * CRT_GLOW_RADIUS_MAX + 1]f32
     radius: int = glowKernel(sigma, &weights)
     data: []f32 = workPlane(rows^, plane)
@@ -138,7 +141,7 @@ passCrtGlowRows :: proc(whole: Rows, rows: ^Rows, crt: Crt, plane: int) {
     width, count: int = rows.width, whole.count
     sigma: f32 = crt.glow_radius * f32(width)
     if sigma < 0.3 { return }
-    if crt.fast_glow { glowRowsFast(whole, rows, crt.glow, sigma, plane); return }
+    if glowFast(crt, sigma) { glowRowsFast(whole, rows, crt.glow, sigma, plane); return }
     weights: [2 * CRT_GLOW_RADIUS_MAX + 1]f32
     radius: int = glowKernel(sigma, &weights)
     data: []f32 = workPlane(rows^, plane)
@@ -159,11 +162,12 @@ passCrtGlowRows :: proc(whole: Rows, rows: ^Rows, crt: Crt, plane: int) {
 
 // The fast glow: three box blurs of the same width are close to a Gaussian (the variance of a box of width w is (w^2 - 1) / 12, three of them (w^2 - 1) / 4), and a box blur is a running sum: a few
 // operations a pixel whatever the radius. Each box repeats the edge pixel past the picture.
-GLOW_FAST_TILE :: 64
-GLOW_RING :: 2 * CRT_GLOW_RADIUS_MAX + 1
+GLOW_FAST_TILE :: 32
+GLOW_BOX_MAX :: 256                       // half width of a box: a sigma up to 256 samples
+GLOW_RING :: 2 * GLOW_BOX_MAX + 1
 
 @(private="file")
-glowBoxHalf :: proc(sigma: f32) -> int { return clamp(int(math.round((math.sqrt(4 * sigma * sigma + 1) - 1) * 0.5)), 0, CRT_GLOW_RADIUS_MAX) }
+glowBoxHalf :: proc(sigma: f32) -> int { return clamp(int(math.round((math.sqrt(4 * sigma * sigma + 1) - 1) * 0.5)), 0, GLOW_BOX_MAX) }
 
 // One box blur of a line, `dst` may be `src`: the inputs that are still to leave the window are kept in a ring
 @(private="file")
@@ -575,4 +579,21 @@ test_the_fast_glow_is_close_to_the_gaussian_and_a_band_to_the_whole :: proc(t: ^
     }
     testing.expectf(t, near < 0.03, "the fast glow differs from the Gaussian by %v", near)
     testing.expectf(t, split < 1e-4, "two bands differ from one by %v", split)
+}
+
+@(test)
+test_a_glow_wider_than_the_taps_falls_off_with_the_distance_past_them :: proc(t: ^testing.T) {
+    context.allocator = context.temp_allocator
+    width, count :: 400, 9
+    storage: []f32 = make([]f32, 4 * width * count)
+    rows: Rows = crtRows(storage, width, count)
+    rows.y[4 * width + 200] = 1
+    crt: Crt = SettingsDefault().crt
+    crt.glow, crt.glow_radius = 1, 0.08                                   // sigma 32: 3 sigma is 96 samples, past the 64 of the taps
+    testing.expect(t, glowFast(crt, 0.08 * width), "the box blurs take over")
+    passCrtGlowColumns(&rows, crt, 0)
+    whole: Rows = rows
+    passCrtGlowRows(whole, &rows, crt, 0)
+    near, middle, far: f32 = rows.y[4 * width + 200 + 8], rows.y[4 * width + 200 + 64], rows.y[4 * width + 200 + 120]
+    testing.expectf(t, near > middle && middle > far && far > 0, "falls off with the distance past the taps too: %v %v %v", near, middle, far)
 }
