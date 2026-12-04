@@ -53,3 +53,5 @@ providers.local.txt
 /openfx/*.ofx.bundle/
 /openfx/scan_test/
 /openfx/bundles_effects/
+/openfx/bundles_natron/
+/openfx/natron_out/
