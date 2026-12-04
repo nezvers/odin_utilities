@@ -12,6 +12,8 @@
 //   --scale-out S      resize the result by S after the effect
 //   --background RRGGBB   flatten transparency onto this colour (hex) before the effect and write opaque pictures. Without it the effect sees the picture on black
 //                      and the alpha of the input is kept, so a sprite sheet stays a sprite sheet
+//   --preset file.json   settings of a preset of ntsc-rs (or NTSCRT), applied where it stands among the options: a later --set wins
+//   --save-preset file.json   write the final settings as a preset of ntsc-rs
 //   --threads N        threads for the effect (default: all cores; the picture is the same for any number)
 //   --resample nearest|linear   how both resizes sample (default nearest: hard pixels stay hard)
 //
@@ -30,12 +32,13 @@ import "core:testing"
 import "core:thread"
 import ntsc "../.."
 
-USAGE :: "usage: ntsc_png input output.png [--frames N] [--strip N] [--scale-in S] [--scale-out S] [--resample nearest|linear] [--background RRGGBB] [--threads N] [--set name=value]...   |   ntsc_png --list"
+USAGE :: "usage: ntsc_png input output.png [--frames N] [--strip N] [--scale-in S] [--scale-out S] [--resample nearest|linear] [--background RRGGBB] [--threads N] [--preset file.json] [--save-preset file.json] [--set name=value]...   |   ntsc_png --list"
 
 Options :: struct {
     frames, strip, threads: int,
     scale_in, scale_out: f64,
     linear: bool,
+    save_preset: string,
     flatten: bool,
     background: [3]f32,
     values: ntsc.ControlValues,
@@ -57,6 +60,12 @@ main :: proc() {
     if len(os.args) < 3 { fmt.eprintln(USAGE); os.exit(2) }
     options: Options = {frames = 1, threads = os.get_processor_core_count(), scale_in = 1, scale_out = 1, values = ntsc.ControlDefaults()}
     parseOptions(&options)
+    if options.save_preset != "" {
+        builder: strings.Builder
+        strings.builder_init(&builder, context.temp_allocator)
+        ntsc.PresetWrite(options.values, &builder)
+        if err := os.write_entire_file(options.save_preset, transmute([]u8)strings.to_string(builder)); err != nil { fmt.eprintfln("cannot write %s", options.save_preset); os.exit(1) }
+    }
     Render(os.args[1], os.args[2], options)
 }
 
@@ -124,6 +133,15 @@ parseOptions :: proc(options: ^Options) {
         switch os.args[i] {
         case "--frames": options.frames = max(int(number(&i)), 1)
         case "--threads": options.threads = max(int(number(&i)), 1)
+        case "--preset":
+            i += 1
+            data, err := os.read_entire_file(os.args[i] if i < len(os.args) else "", context.temp_allocator)
+            if err != nil { fmt.eprintfln("cannot read the preset %s", os.args[i] if i < len(os.args) else ""); os.exit(2) }
+            if _, ok := ntsc.PresetRead(string(data), &options.values); !ok { fmt.eprintfln("%s holds no settings of ntsc-rs", os.args[i]); os.exit(2) }
+        case "--save-preset":
+            i += 1
+            if i >= len(os.args) { fmt.eprintln(USAGE); os.exit(2) }
+            options.save_preset = os.args[i]
         case "--strip": options.strip = int(number(&i))
         case "--scale-in": options.scale_in = number(&i)
         case "--scale-out": options.scale_out = number(&i)
