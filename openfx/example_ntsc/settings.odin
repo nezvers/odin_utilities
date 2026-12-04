@@ -265,6 +265,7 @@ Control :: enum {
     CAMERA_FRAME_RATE,
     CAMERA_FIELDS,
     COMPRESSION,
+    COMPRESSION_CODEC,
     COMPRESSION_BLOCK,
     COMPRESSION_CHROMA,
     COMPRESSION_UPSAMPLING,
@@ -331,6 +332,7 @@ FIELD_OPTIONS :: Options{0 = "Alternating", 1 = "Upper only", 2 = "Lower only", 
 FILTER_OPTIONS :: Options{0 = "Constant K (blurry)", 1 = "Butterworth (sharper)"}
 LUMA_OPTIONS :: Options{0 = "None", 1 = "Box", 2 = "Notch"}
 RESOLUTION_OPTIONS :: Options{0 = "Nearest", 1 = "Nearest+", 2 = "Bilinear", 3 = "Bicubic", 4 = "Lanczos", 5 = "Area"}
+COMPRESSION_CODEC_OPTIONS :: Options{0 = "DCT (MPEG, DV)", 1 = "Block colors (Video 1)"}
 COMPRESSION_BLOCK_OPTIONS :: Options{0 = "4 px", 1 = "8 px", 2 = "16 px"}
 COMPRESSION_CHROMA_OPTIONS :: Options{0 = "4:4:4 (full)", 1 = "4:2:2 (half)", 2 = "4:2:0 (quarter)", 3 = "4:1:1 (DV)"}
 COMPRESSION_UPSAMPLING_OPTIONS :: Options{0 = "Smooth", 1 = "Blocky"}
@@ -495,6 +497,7 @@ CONTROLS := [Control]ControlInfo{
     .CAMERA_FRAME_RATE = {"camera_frame_rate", "Frame rate", "Frames a second the camera takes; the picture holds until its next frame (0 takes every frame of the source)", .DOUBLE, 0, 120, 0, false, nil, "camera"},
     .CAMERA_HALO = {"camera_halo", "Halo width", "How far the halos reach, in pixels (needs sharpening)", .DOUBLE, 1, 4, 1, false, nil, "camera"},
     .COMPRESSION = {"compression", "Compression", "The picture after a lossy video codec: blocks, subsampled colour, deblocking, generations, lost data (the compression half of the Digital video stage of NTSCRT; what needs earlier frames is not here)", .BOOL, 0, 1, 0, false, nil, "compression"},
+    .COMPRESSION_CODEC = {"compression_codec", "Codec", "How the picture is compressed: DCT blocks (MPEG, JPEG, DV) or block colours, Microsoft Video 1 (1992): every 4 x 4 block becomes one, two or eight flat 15 bit colours, the early CD-ROM look (it keeps full colour and has no deblocking; block size, chroma and deblocking are ignored)", .CHOICE, 0, 1, 0, false, COMPRESSION_CODEC_OPTIONS, "compression"},
     .COMPRESSION_BLOCK = {"compression_block", "Block size", "The size of the blocks the picture is compressed in: 4, 8 (MPEG, JPEG, DV) or 16 pixels", .CHOICE, 0, 2, 1, false, COMPRESSION_BLOCK_OPTIONS, "compression"},
     .COMPRESSION_CHROMA = {"compression_chroma", "Color", "How much colour detail is kept against brightness detail", .CHOICE, 0, 3, 2, false, COMPRESSION_CHROMA_OPTIONS, "compression"},
     .COMPRESSION_UPSAMPLING = {"compression_upsampling", "Color decode", "How the decoder scales the colour back up: Smooth interpolates, Blocky repeats each sample (needs Color below 4:4:4)", .CHOICE, 0, 1, 0, false, COMPRESSION_UPSAMPLING_OPTIONS, "compression"},
@@ -608,13 +611,14 @@ SettingsFromValues :: proc(values: ControlValues) -> (settings: Settings) {
         search = real(values, .VCR_SEARCH), compensation = flag(values, .VCR_COMPENSATION),
     }
     settings.compression = {
-        enabled = flag(values, .COMPRESSION), block = 4 << uint(whole(values, .COMPRESSION_BLOCK)), chroma = ChromaSubsampling(whole(values, .COMPRESSION_CHROMA)),
+        enabled = flag(values, .COMPRESSION), codec = CompCodec(whole(values, .COMPRESSION_CODEC)), block = 4 << uint(whole(values, .COMPRESSION_BLOCK)), chroma = ChromaSubsampling(whole(values, .COMPRESSION_CHROMA)),
         smooth = whole(values, .COMPRESSION_UPSAMPLING) == 0, quality = real(values, .COMPRESSION_QUALITY), deblocking = real(values, .COMPRESSION_DEBLOCKING),
         generations = whole(values, .COMPRESSION_GENERATIONS), loss = real(values, .COMPRESSION_LOSS), pattern = LossPattern(whole(values, .COMPRESSION_LOSS_PATTERN)),
         concealment = Concealment(whole(values, .COMPRESSION_CONCEALMENT)), bit_errors = real(values, .COMPRESSION_BIT_ERRORS),
         keyframes = real(values, .COMPRESSION_KEYFRAMES), datamosh = real(values, .COMPRESSION_DATAMOSH), motion = MoshMotion(whole(values, .COMPRESSION_MOSH_MOTION)), motion_speed = real(values, .COMPRESSION_MOSH_SPEED), reuse = flag(values, .COMPRESSION_MOSH_REUSE),
         bitrate = real(values, .COMPRESSION_BITRATE), strictness = real(values, .COMPRESSION_FIXED_BITRATE), buffer = real(values, .COMPRESSION_BUFFER),
     }
+    if settings.compression.codec == .BLOCK_COLORS { settings.compression.block, settings.compression.chroma, settings.compression.deblocking = 4, .FULL, 0 }      // the structure of Video 1 is fixed
     settings.camera = {
         enabled = flag(values, .CAMERA), noise = real(values, .CAMERA_NOISE), low_light = real(values, .CAMERA_LOW_LIGHT), reduction = real(values, .CAMERA_REDUCTION),
         smear = real(values, .CAMERA_SMEAR), response = real(values, .CAMERA_RESPONSE), white_balance = real(values, .CAMERA_WHITE_BALANCE), tint = real(values, .CAMERA_TINT),

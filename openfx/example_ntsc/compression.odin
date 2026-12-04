@@ -38,8 +38,11 @@ Concealment :: enum u8 {
     STRETCHED,
 }
 
+CompCodec :: enum u8 { DCT, BLOCK_COLORS }
+
 Compression :: struct {
     enabled: bool,
+    codec: CompCodec,               // BLOCK_COLORS (Microsoft Video 1) codes 4 x 4 blocks as one, two or eight flat 15 bit colours; the settings then have block 4, full colour and no deblocking
     block: int,                     // 4, 8 or 16
     chroma: ChromaSubsampling,
     smooth: bool,                   // the colour is interpolated back (else every sample is repeated)
@@ -695,4 +698,151 @@ testBitrateFit :: proc(t: ^testing.T) {
     c3, _, _ := compFit(&h, 1, 8, finest * 2)
     testing.expect_value(t, c3, f32(1))
     testing.expect(t, compBitsPerPixel(0) == 0 && compBitsPerPixel(1) < compBitsPerPixel(0.5) && compBitsPerPixel(0.01) < 2, "the slider tightens")
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+// Block colours (Microsoft Video 1, 1992): every 4 x 4 block of the picture becomes one, two or eight flat colours of 5 bits a channel, the cheapest way that stays within the error the quality allows.
+// Each frame is coded alone here (the skipped blocks of the real codec need the frames before; the replay of keyframes does not carry them).
+
+VIDEO1_QUALITY_WORST :: 50              // the roots of the largest squared error per pixel and channel (0 .. 255) a block may carry at quality 0 and 1; the damage changes evenly along the slider
+VIDEO1_QUALITY_BEST :: 1
+VIDEO1_BLOCKS_PER_LIMIT :: 48           // sixteen pixels of three channels
+
+Video1Mode :: enum { FILL, TWO, EIGHT }
+
+@(private="file")
+video1Threshold :: proc(quality, squeeze: f32) -> f32 {
+    root: f32 = VIDEO1_QUALITY_WORST + (VIDEO1_QUALITY_BEST - VIDEO1_QUALITY_WORST) * clamp(quality, 0, 1)
+    return root * root * squeeze * squeeze
+}
+
+// 5 bits a channel
+@(private="file")
+video1Q555 :: proc(v: f32) -> f32 { return math.round(clamp(v, 0, 255) * 31 / 255) * 255 / 31 }
+
+@(private="file")
+Colour :: [3]f32
+
+@(private="file")
+video1Distance :: proc(a, b: Colour) -> f32 {
+    d: Colour = a - b
+    return d.x * d.x + d.y * d.y + d.z * d.z
+}
+
+@(private="file")
+video1Q3 :: proc(c: Colour) -> Colour { return {video1Q555(c.x), video1Q555(c.y), video1Q555(c.z)} }
+
+@(private="file")
+video1Luma :: proc(c: Colour) -> f32 { return 0.299 * c.x + 0.587 * c.y + 0.114 * c.z }
+
+// Two colours for the pixels `members` (indices of `pixels`): split at the mean brightness, then one pass of moving every pixel to the nearer colour. Writes the coded colours to `out`, returns the
+// squared error.
+@(private="file")
+video1TwoColours :: proc(pixels: ^[16]Colour, members: []int, out: ^[16]Colour) -> f32 {
+    mean: f32
+    for i in members { mean += video1Luma(pixels[i]) }
+    mean /= f32(len(members))
+    high: [16]bool
+    for i in members { high[i] = video1Luma(pixels[i]) > mean }
+    centres :: proc(pixels: ^[16]Colour, members: []int, high: ^[16]bool) -> (a, b: Colour, ok: bool) {
+        na, nb: f32
+        for i in members {
+            if high[i] { b += pixels[i]; nb += 1 } else { a += pixels[i]; na += 1 }
+        }
+        if na == 0 || nb == 0 { return {}, {}, false }
+        return a / na, b / nb, true
+    }
+    a, b, ok := centres(pixels, members, &high)
+    if !ok {
+        // all one brightness: one colour, twice
+        sum: Colour
+        for i in members { sum += pixels[i] }
+        c: Colour = video1Q3(sum / f32(len(members)))
+        error: f32
+        for i in members { out[i] = c; error += video1Distance(pixels[i], c) }
+        return error
+    }
+    for i in members { high[i] = video1Distance(pixels[i], b) < video1Distance(pixels[i], a) }
+    if na, nb, again := centres(pixels, members, &high); again { a, b = na, nb }
+    qa, qb: Colour = video1Q3(a), video1Q3(b)
+    error: f32
+    for i in members {
+        c: Colour = qb if video1Distance(pixels[i], qb) < video1Distance(pixels[i], qa) else qa
+        out[i] = c
+        error += video1Distance(pixels[i], c)
+    }
+    return error
+}
+
+VIDEO1_QUARTERS := [4][4]int{{0, 1, 4, 5}, {2, 3, 6, 7}, {8, 9, 12, 13}, {10, 11, 14, 15}}
+
+// One block's 16 pixels coded the cheapest way that is within `limit` (squared error over the block), or no worse than the best any mode can do: on a flat block the 15 bit rounding alone can exceed a fine
+// limit, and eight colours would buy nothing
+@(private="file")
+video1CodeBlock :: proc(source: ^[16]Colour, limit: f32) -> (mode: Video1Mode, coded: [16]Colour) {
+    sum: Colour
+    for p in source { sum += p }
+    fill: Colour = video1Q3(sum / 16)
+    fill_error: f32
+    for p in source { fill_error += video1Distance(p, fill) }
+    if fill_error <= limit { return .FILL, {0 ..< 16 = fill} }
+    all: [16]int = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15}
+    two: [16]Colour = source^
+    two_error: f32 = video1TwoColours(source, all[:], &two)
+    eight: [16]Colour = source^
+    eight_error: f32
+    for q in 0 ..< 4 { eight_error += video1TwoColours(source, VIDEO1_QUARTERS[q][:], &eight) }
+    good: f32 = max(limit, eight_error * 1.05 + 1e-3)
+    if fill_error <= good { return .FILL, {0 ..< 16 = fill} }
+    if two_error <= good { return .TWO, two }
+    return .EIGHT, eight
+}
+
+// One coding of the band with the blocks of the grid of the pass (blocks of the grid that stick out of the picture take the nearest pixels), `squeeze` coarsens the limit (fixed bitrate)
+passCompVideo1 :: proc(rows: ^Rows, comp: Compression, pass: int) {
+    width: int = rows.width
+    a, b: int = rows.first, rows.first + rows.count
+    ox, oy: int = compOffset(comp, pass)
+    squeeze: f32 = comp.coarseness if comp.coarseness > 0 else 1
+    limit: f32 = video1Threshold(comp.quality, squeeze) * VIDEO1_BLOCKS_PER_LIMIT
+    source: [16]Colour
+    for my := floorDiv(a - oy, 4); ; my += 1 {
+        ty: int = oy + my * 4
+        if ty >= b { break }
+        for mx := floorDiv(-ox, 4); ; mx += 1 {
+            tx: int = ox + mx * 4
+            if tx >= width { break }
+            for k in 0 ..< 16 {
+                x, y: int = clamp(tx + k % 4, 0, width - 1), clamp(ty + k / 4, a, b - 1)
+                r, g, bl := YiqToRgb(rows.y[(y - a) * width + x], rows.i[(y - a) * width + x], rows.q[(y - a) * width + x])
+                source[k] = {r * 255, g * 255, bl * 255}
+            }
+            _, coded := video1CodeBlock(&source, limit)
+            for k in 0 ..< 16 {
+                x, y: int = tx + k % 4, ty + k / 4
+                if x < 0 || x >= width || y < a || y >= b { continue }
+                luma, in_phase, quadrature := RgbToYiq(coded[k].x / 255, coded[k].y / 255, coded[k].z / 255)
+                rows.y[(y - a) * width + x], rows.i[(y - a) * width + x], rows.q[(y - a) * width + x] = luma, in_phase, quadrature
+            }
+        }
+    }
+}
+
+@(test)
+testVideo1 :: proc(t: ^testing.T) {
+    flat: [16]Colour
+    for k in 0 ..< 16 { flat[k] = {100, 150, 200} }
+    mode, coded := video1CodeBlock(&flat, 100)
+    testing.expect(t, mode == .FILL && video1Distance(coded[0], flat[0]) < 40, "a flat block is one colour")
+    edge: [16]Colour
+    for k in 0 ..< 16 { edge[k] = {30, 30, 30} if k % 4 < 2 else {220, 220, 220} }
+    mode, coded = video1CodeBlock(&edge, 100)
+    testing.expect(t, mode == .TWO, "a two tone block is two colours")
+    noisy: [16]Colour
+    for k in 0 ..< 16 { noisy[k] = {f32(k * 15), f32((k * 37) % 255), f32((k * 91) % 255)} }
+    mode, _ = video1CodeBlock(&noisy, 10)
+    testing.expect(t, mode == .EIGHT, "a busy block needs eight colours")
+    // 15 bit colour: 5 bits a channel
+    testing.expect(t, video1Q555(0) == 0 && video1Q555(255) == 255 && video1Q555(128) != 128, "colours have 5 bits a channel")
+    testing.expect(t, video1Threshold(1, 1) < video1Threshold(0, 1), "a higher quality allows less error")
 }
