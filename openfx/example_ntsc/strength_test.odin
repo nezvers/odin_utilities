@@ -68,6 +68,9 @@ groupSwitch :: proc(control: Control) -> (switch_control: Control, found: bool) 
 needs :: proc(control: Control, values: ^ControlValues) {
     #partial switch control {
     case .SNOW_ANISOTROPY: values[.SNOW] = 10
+    case .VCR_DIRT_BUILDUP: values[.VCR_WEAR], values[.VCR_MOLD], values[.VCR_STICKY] = 1, 1, 1                    // the heads collect what a worn, shedding tape leaves
+    case .VCR_COMPENSATION: values[.VCR_FLAWS] = 0.8
+    case .VCR_SEED: values[.VCR_CREASES], values[.VCR_SCRATCHES], values[.VCR_MOLD] = 0.6, 0.6, 0.6
     case .COMPRESSION_LOSS: values[.COMPRESSION_CONCEALMENT] = 1
     case .COMPRESSION_LOSS_PATTERN: values[.COMPRESSION_LOSS], values[.COMPRESSION_CONCEALMENT] = 0.8, 1
     case .COMPRESSION_CONCEALMENT: values[.COMPRESSION_LOSS] = 0.8

@@ -1,0 +1,392 @@
+package ntsc
+
+// The picture played from a VHS tape in a VCR: the Deck and Tape knobs of the Glitch stage of NTSCRT. There the tape is recorded as an FM signal on slanted tracks, read by two spinning heads and
+// followed through time (what the heads collected, how the tape sat on the guides a second ago). Here every defect is drawn directly and decided from the frame and a cassette number alone, so a
+// frame renders without the ones before it, in bands, on any number of threads; the knobs have the ids and meaning of NTSCRT, the shapes and numbers are ours, and so is what moves from field
+// to field: creases sweep up the picture a little each frame, the two heads take turns field by field (one can be clogged while the other is clear), flaws are somewhere new every field.
+//
+// The tape: wear, generation, speed and vaseline soften the picture, take the colour with them and add noise; oxide flaws are short dropouts (the deck fills them from the line above, or they are
+// black and white streaks), scratches are thin sparkling lines at the same height every field, creases are bands of noise that sweep up with a timing jump, edge damage and mold lift the tape off
+// the heads, sticky shed makes the top of a patch lean and ends in a lurch. The deck: head wear leaves black streaks behind bright edges and bands of snow, dirt clogs a head (every other field),
+// head mismatch makes the two heads read differently, head switching jumps the bottom lines, back tension skews or sways the top, flutter bows the picture, tracking and search put noise bars in
+// the picture.
+//
+// Two passes: the rows (every row alone, with the row's own copy of the planes in the scratch), and the dropouts (they read the row above: into the scratch and stored).
+
+import "core:math"
+import "core:testing"
+
+VcrSpeed :: enum u8 {
+    SP,
+    LP,
+    EP,
+}
+
+Vcr :: struct {
+    enabled: bool,
+    seed: int,                      // the cassette: where its flaws are
+    speed: VcrSpeed,
+    generation: int,                // 0 .. 3
+    wear, flaws, scratches, creases, edge_damage, mold, sticky, vaseline: f32,
+    head_wear, head_dirt, dirt_buildup, head_mismatch: f32,
+    head_switch: f32,               // microseconds
+    back_tension: f32,              // -1 .. 1
+    flutter: f32,
+    tracking: f32,                  // -1 .. 1
+    search: f32,                    // 1 .. 9
+    compensation: bool,             // the deck fills a dropout from the line above
+}
+
+VCR_SPEED_FACTOR := [VcrSpeed]f32{.SP = 1, .LP = 2, .EP = 3}         // how much longer a flaw takes to pass and how much less a tracking error is forgiven
+VCR_SPEED_LOSS := [VcrSpeed]f32{.SP = 0, .LP = 0.12, .EP = 0.25}      // the softness of a slower tape
+VCR_ACTIVE_MICROSECONDS :: 52.66                                      // the active part of a line
+
+// A number between 0 and 1 from the cassette and three keys: the same every frame unless a key is the frame
+vcrUnit :: proc(seed, a, b, c: int) -> f32 {
+    rng: Rng = RngMix(RngMix(RngMix({u64(seed) + 0x5643}, u64(a)), u64(b)), u64(c))
+    return RngFloat(&rng)
+}
+
+// What a row of the picture is made to suffer
+VcrRow :: struct {
+    shift: f32,                     // a share of the width, to the right
+    noise: f32,                     // the grain of the luma added to this row (the colour has half of it)
+    chroma_gain: f32,
+    luma_gain: f32,
+}
+
+// The row `row` of `total` at the frame `frame` of the field: everything that depends on where in the picture it is
+vcrRow :: proc(vcr: Vcr, frame, row, total: int) -> (r: VcrRow) {
+    r = {chroma_gain = 1, luma_gain = 1}
+    at: f32 = (f32(row) + 0.5) / f32(total)
+    head: int = frame & 1
+    speed: f32 = VCR_SPEED_FACTOR[vcr.speed]
+    seed: int = vcr.seed
+    if vcr.creases > 0 {
+        // folds across the tape: the heads reach each a little earlier every field, so it sweeps up the picture
+        for k in 0 ..< 1 + int(vcr.creases * 3) {
+            position: f32 = vcrUnit(seed, 100, k, 0) - f32(frame) * 0.011 * (1 + 0.3 * f32(k))
+            position -= math.floor(position)
+            half: f32 = 0.015 + 0.02 * vcr.creases
+            d: f32 = abs(at - position)
+            if d < half {
+                tri: f32 = 1 - d / half
+                r.noise += 0.25 * vcr.creases * tri
+                r.shift -= 0.025 * vcr.creases * tri
+                r.chroma_gain *= 1 - 0.5 * tri
+            }
+        }
+    }
+    if vcr.sticky > 0 {
+        epoch: int = frame / 10
+        if vcrUnit(seed, 200, epoch, 0) < vcr.sticky * 0.6 {
+            start: f32 = vcrUnit(seed, 201, epoch, 0) * 0.8
+            length: f32 = 0.1 + 0.15 * vcr.sticky
+            if at >= start && at <= start + length {
+                local: f32 = (at - start) / length
+                r.shift += vcr.sticky * 0.05 * (1 - local) + 0.004 * vcr.sticky * math.sin(at * 300 + f32(frame) * 2)
+                r.noise += 0.05 * vcr.sticky * (1 - local)
+                if local > 0.95 { r.shift -= vcr.sticky * 0.08 }                    // it tears loose with a sideways lurch
+            }
+        }
+    }
+    if vcr.back_tension > 0 {
+        r.shift += vcr.back_tension * 0.07 * (1 + 0.3 * (speed - 1)) * math.exp(-at / 0.07)
+    } else if vcr.back_tension < 0 {
+        slack: f32 = -vcr.back_tension
+        r.shift += slack * 0.03 * math.sin(at * 38 + f32(frame) * 0.8) * math.exp(-at / 0.25)
+        r.noise += slack * 0.08 * math.exp(-at / 0.06)
+    }
+    if vcr.flutter > 0 {
+        r.shift += vcr.flutter * 0.012 * (math.sin(2 * math.PI * (at * 1.3 + f32(frame) * 0.11)) + 0.5 * math.sin(2 * math.PI * (at * 3.1 - f32(frame) * 0.23)))
+    }
+    if vcr.head_switch > 0 {
+        bottom: int = max(int(f32(total) * 0.025), 1)
+        if row >= total - bottom { r.shift += vcr.head_switch / VCR_ACTIVE_MICROSECONDS }
+    }
+    if vcr.edge_damage > 0 {
+        edge: f32 = min(at, 1 - at)
+        if edge < 0.08 {
+            t: f32 = 1 - edge / 0.08
+            r.noise += vcr.edge_damage * 0.3 * t
+            r.chroma_gain *= 1 - 0.7 * vcr.edge_damage * t
+        }
+    }
+    if vcr.head_wear > 0 {
+        // bands of snow that come and go, worst at the top and the bottom
+        for k in 0 ..< 3 {
+            position: f32 = vcrUnit(seed, 300 + k, frame / 2, 0)
+            width: f32 = 0.03 + 0.04 * vcr.head_wear
+            d: f32 = abs(at - position)
+            if d < width {
+                ends: f32 = 1 + 2 * math.pow(abs(at - 0.5) * 2, 2)
+                r.noise += vcr.head_wear * 0.25 * ends * (1 - d / width)
+                r.chroma_gain *= 1 - 0.3 * vcr.head_wear
+            }
+        }
+    }
+    if vcr.head_dirt > 0 || vcr.dirt_buildup > 0 {
+        // a head clogged for a few fields: the fields of that head fail, the other's do not
+        chance: f32 = clamp(vcr.head_dirt * 0.6 + vcr.dirt_buildup * 0.25 * (0.3 + vcr.wear + vcr.mold + vcr.flaws + vcr.sticky), 0, 0.95)
+        if vcrUnit(seed, 400 + head, frame / 6, 0) < chance {
+            r.noise += 0.3
+            r.chroma_gain *= 0.3
+            r.luma_gain *= 0.8
+        }
+    }
+    if vcr.head_mismatch > 0 && head == 1 {
+        r.luma_gain *= 1 - vcr.head_mismatch * 0.3
+        r.noise += vcr.head_mismatch * 0.03
+    }
+    if vcr.tracking != 0 {
+        threshold: f32 = 0.5 / (1 + 0.3 * (speed - 1))
+        if abs(vcr.tracking) > threshold {
+            amount: f32 = (abs(vcr.tracking) - threshold) / (1 - threshold)
+            for k in 0 ..< 3 {
+                position: f32 = vcrUnit(seed, 600 + k, 0, 0) + 0.15 * math.sin(f32(frame) * 0.2 + f32(k) * 2)
+                width: f32 = 0.05 + 0.1 * amount
+                d: f32 = abs(at - (position - math.floor(position)))
+                if d < width {
+                    r.noise += amount * 0.35 * (1 - d / width)
+                    r.chroma_gain *= 1 - 0.5 * amount * (1 - d / width)
+                }
+            }
+        }
+    }
+    if vcr.search > 1.0001 {
+        // each sweep of a head crosses vcr.search - 1 tracks of the other azimuth: bars of noise with no colour that drift between the speeds
+        phase: f32 = at * vcr.search + f32(frame) * 0.37 * (vcr.search - math.floor(vcr.search + 0.5))
+        phase -= math.floor(phase)
+        if phase >= 1 / vcr.search {
+            r.noise += 0.3
+            r.chroma_gain = 0
+        }
+    }
+    return
+}
+
+// The tape and the heads on one row: softness, noise, sparkles, streaks, scratches, mold, then the shift
+passVcrRows :: proc(ctx: ^Context, rows: ^Rows, vcr: Vcr, total: int) {
+    width: int = rows.width
+    if width < 4 { return }
+    speed_loss: f32 = VCR_SPEED_LOSS[vcr.speed]
+    soft: f32 = clamp(0.25 * f32(vcr.generation) + 0.35 * vcr.wear + speed_loss, 0, 0.8)
+    chroma_blur: int = 1 + int(f32(vcr.generation) * 3 + vcr.vaseline * 10 + vcr.wear * 2 + speed_loss * 8)
+    base_noise: f32 = 0.012 * (f32(vcr.generation) + 1.5 * vcr.wear + 3 * speed_loss) + 0.07 * vcr.vaseline
+    scratch_rows: int = int(math.ceil(vcr.scratches * 8))
+    blobs: int = 0 if vcr.mold <= 0 else 1 + int(vcr.mold * 8)
+    for row in 0 ..< rows.count {
+        at_row: int = rows.first + row
+        effects: VcrRow = vcrRow(vcr, ctx.frame, at_row, total)
+        rng: Rng = RngMix(RngForPass(ctx, .VCR), u64(at_row))
+        y: []f32 = rows.y[row * width:(row + 1) * width]
+        i: []f32 = rows.i[row * width:(row + 1) * width]
+        q: []f32 = rows.q[row * width:(row + 1) * width]
+        line: []f32 = rows.scratch[row * width:(row + 1) * width]
+        if soft > 0 {
+            copy(line, y)
+            for x in 0 ..< width { y[x] = line[x] + soft * ((line[max(x - 1, 0)] + 2 * line[x] + line[min(x + 1, width - 1)]) * 0.25 - line[x]) }
+        }
+        if chroma_blur > 1 {
+            for plane in ([2][]f32{i, q}) {
+                copy(line, plane)
+                // a running mean of `chroma_blur` samples centred on the sample
+                half: int = chroma_blur / 2
+                for x in 0 ..< width {
+                    lo, hi := x - half, x + chroma_blur - half
+                    total_w: f32
+                    acc: f32
+                    for k in max(lo, 0) ..< min(hi, width) { acc += line[k]; total_w += 1 }
+                    plane[x] = acc / max(total_w, 1)
+                }
+            }
+        }
+        sigma: f32 = base_noise + effects.noise
+        for x in 0 ..< width {
+            if sigma > 0 {
+                y[x] += sigma * (RngFloat(&rng) + RngFloat(&rng) - 1)
+                i[x] += 0.5 * sigma * (RngFloat(&rng) + RngFloat(&rng) - 1)
+                q[x] += 0.5 * sigma * (RngFloat(&rng) + RngFloat(&rng) - 1)
+            }
+            if vcr.wear > 0 && RngFloat(&rng) < vcr.wear * 0.0015 { y[x] = 1 if RngFloat(&rng) < 0.5 else 0 }   // sparkles where the signal sinks to the FM threshold
+            y[x] *= effects.luma_gain
+            i[x] *= effects.chroma_gain
+            q[x] *= effects.chroma_gain
+        }
+        if vcr.head_wear > 0 {
+            // black streaks trail bright edges
+            trail: f32
+            for x in 1 ..< width {
+                step: f32 = y[x] - y[x - 1]
+                if step > 0.25 { trail = max(trail, vcr.head_wear * 0.5) }
+                y[x] -= trail
+                trail *= 0.9
+            }
+        }
+        for k in 0 ..< scratch_rows {
+            if at_row == int(vcrUnit(vcr.seed, 500, k, 0) * f32(total)) {
+                // a lengthwise scratch: a thin sparkling line at the same height every field
+                for x in 0 ..< width { if RngFloat(&rng) < 0.55 { y[x] = clamp(y[x] + (0.5 if RngFloat(&rng) < 0.7 else -0.5), 0, 1) } }
+            }
+        }
+        for k in 0 ..< blobs {
+            // colonies of mold, thickest near the edges of the picture (where the tape is wound): a dark blotch with noise
+            ey: f32 = vcrUnit(vcr.seed, 700, k, 0)
+            cy: f32 = (0.5 - 0.5 * math.pow(abs(ey * 2 - 1), 0.5) * math.sign(ey * 2 - 1)) * f32(total)
+            cx: f32 = vcrUnit(vcr.seed, 701, k, 0) * f32(width)
+            radius: f32 = (0.02 + 0.04 * vcrUnit(vcr.seed, 702, k, 0)) * f32(total) * (0.5 + vcr.mold)
+            dy: f32 = f32(at_row) - cy
+            if abs(dy) < radius {
+                half_chord: f32 = math.sqrt(radius * radius - dy * dy) * 1.5
+                for x in max(int(cx - half_chord), 0) ..< min(int(cx + half_chord) + 1, width) {
+                    y[x] = y[x] * 0.45 + 0.2 * (RngFloat(&rng) - 0.5)
+                    i[x] *= 0.4
+                    q[x] *= 0.4
+                }
+            }
+        }
+        if effects.shift != 0 {
+            shift: f32 = effects.shift * f32(width)
+            whole: f32 = math.floor(shift)
+            share: f32 = shift - whole
+            step: int = int(whole)
+            for plane in ([3][]f32{y, i, q}) {
+                copy(line, plane)
+                for x in 0 ..< width {
+                    a, b: int = x - step, x - step - 1
+                    first: f32 = line[a] if a >= 0 && a < width else 0
+                    second: f32 = line[b] if b >= 0 && b < width else 0
+                    plane[x] = first * (1 - share) + second * share
+                }
+            }
+        }
+    }
+}
+
+// The oxide flaws of one plane into the scratch: short dropouts, somewhere new every field, more of them at the top; the deck fills each from the line above, or it is a black or white streak
+// (with a spark at its start). `whole` is read for the line above.
+passVcrDropouts :: proc(ctx: ^Context, whole: Rows, rows: ^Rows, vcr: Vcr, plane: int) {
+    width: int = rows.width
+    total: int = whole.count
+    data: []f32 = workPlane(whole, plane)
+    speed: f32 = VCR_SPEED_FACTOR[vcr.speed]
+    for row in 0 ..< rows.count {
+        at_row: int = rows.first + row
+        at: f32 = (f32(at_row) + 0.5) / f32(total)
+        copy(rows.scratch[row * width:(row + 1) * width], data[at_row * width:(at_row + 1) * width])
+        if vcr.flaws <= 0 { continue }
+        rng: Rng = RngMix(RngForPass(ctx, .VCR), u64(at_row) + 5000)
+        chance: f32 = vcr.flaws * 0.12 * (1 + 3 * math.pow(1 - at, 3))
+        if RngFloat(&rng) >= chance { continue }
+        start: int = int(RngFloat(&rng) * f32(width))
+        length: int = max(int((0.01 + 0.06 * RngFloat(&rng)) * f32(width) * speed), 2)
+        white: bool = RngFloat(&rng) < 0.5
+        above: int = max(at_row - 1, 0)
+        for x in start ..< min(start + length, width) {
+            if vcr.compensation {
+                rows.scratch[row * width + x] = data[above * width + x]
+            } else if plane == 0 {
+                rows.scratch[row * width + x] = 1 if white || x < start + 2 else 0
+            } else {
+                rows.scratch[row * width + x] = 0
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+@(private="file")
+vcrDefault :: proc() -> Vcr {
+    return SettingsDefault().vcr
+}
+
+@(test)
+test_the_deck_puts_noise_where_the_tape_is_damaged_and_the_two_heads_take_turns :: proc(t: ^testing.T) {
+    vcr: Vcr = vcrDefault()
+    vcr.enabled = true
+    total :: 100
+    clean: VcrRow = vcrRow(vcr, 5, 40, total)
+    testing.expect(t, clean.noise == 0 && clean.shift == 0 && clean.chroma_gain == 1 && clean.luma_gain == 1, "a good tape and deck leave every row alone")
+    vcr.creases = 1
+    seen: f32
+    for row in 0 ..< total { seen = max(seen, vcrRow(vcr, 5, row, total).noise) }
+    testing.expect(t, seen > 0.1, "a crease is a band of noise")
+    // it sweeps: the band is not at the same rows 55 fields later
+    first, second: int = -1, -1
+    for row in 0 ..< total { if first < 0 && vcrRow(vcr, 5, row, total).noise > 0.1 { first = row }; if second < 0 && vcrRow(vcr, 60, row, total).noise > 0.1 { second = row } }
+    testing.expect(t, first != second, "the crease has moved")
+    vcr = vcrDefault()
+    vcr.head_dirt = 1
+    clogged: int
+    for frame in 0 ..< 40 { if vcrRow(vcr, frame, 50, total).noise > 0.1 { clogged += 1 } }
+    testing.expect(t, clogged > 5 && clogged < 40, "a dirty head fails in the fields of its own")
+    vcr = vcrDefault()
+    vcr.back_tension = 1
+    testing.expect(t, vcrRow(vcr, 0, 0, total).shift > 0.03 && abs(vcrRow(vcr, 0, 60, total).shift) < 0.001, "a tight tape hooks the top of the picture")
+    vcr = vcrDefault()
+    vcr.head_switch = 8
+    testing.expect(t, vcrRow(vcr, 0, total - 1, total).shift > 0.1 && vcrRow(vcr, 0, 10, total).shift == 0, "the bottom lines jump with the head switch")
+}
+
+@(test)
+test_the_rows_of_the_tape_soften_the_picture_and_a_dropout_is_filled_from_the_line_above :: proc(t: ^testing.T) {
+    width, count :: 64, 8
+    storage: [4 * width * count]f32
+    plane: int = width * count
+    rows: Rows = {width = width, count = count, y = storage[0:plane], i = storage[plane:2 * plane], q = storage[2 * plane:3 * plane], scratch = storage[3 * plane:]}
+    for k in 0 ..< plane { rows.y[k] = 0.2 if k % width < 32 else 0.8 }
+    ctx: Context = {horizontal_scale = 1}
+    vcr: Vcr = vcrDefault()
+    vcr.enabled, vcr.wear = true, 0                                              // nothing set: the rows stay
+    passVcrRows(&ctx, &rows, vcr, count)
+    testing.expect_value(t, rows.y[31], f32(0.2))
+    vcr.generation = 3
+    passVcrRows(&ctx, &rows, vcr, count)
+    testing.expect(t, rows.y[31] > 0.2 || rows.y[32] < 0.8, "a third generation copy is softer at the edge")
+
+    for k in 0 ..< plane { rows.y[k] = f32(k / width) * 0.1 }                    // every row has its own value: a dropout shows which row it was filled from
+    vcr = vcrDefault()
+    vcr.enabled, vcr.flaws, vcr.compensation = true, 1, true
+    found: bool
+    for frame in 0 ..< 30 {
+        ctx = {horizontal_scale = 1, frame = frame}
+        whole: Rows = rows
+        passVcrDropouts(&ctx, whole, &rows, vcr, 0)
+        for row in 1 ..< count {
+            for x in 0 ..< width {
+                if rows.scratch[row * width + x] != rows.y[row * width + x] {
+                    testing.expect_value(t, rows.scratch[row * width + x], rows.y[(row - 1) * width + x])
+                    found = true
+                }
+            }
+        }
+    }
+    testing.expect(t, found, "a dropout is filled with the line above")
+}
+
+@(test)
+test_a_picture_through_the_deck_is_the_same_in_bands_as_in_one_run :: proc(t: ^testing.T) {
+    width, count :: 32, 24
+    whole_storage, part_storage: [4 * width * count]f32
+    plane: int = width * count
+    fill :: proc(storage: []f32) {
+        for k in 0 ..< len(storage) / 4 { storage[k] = f32((k * 11) % 17) / 17; storage[len(storage) / 4 + k] = 0.1 }
+    }
+    vcr: Vcr = vcrDefault()
+    vcr.enabled, vcr.wear, vcr.creases, vcr.back_tension, vcr.head_wear, vcr.scratches, vcr.mold, vcr.generation, vcr.flutter = true, 0.6, 0.8, 0.5, 0.7, 0.9, 0.8, 2, 0.5
+    ctx: Context = {horizontal_scale = 1, frame = 3}
+    fill(whole_storage[:])
+    fill(part_storage[:])
+    a: Rows = {width = width, count = count, y = whole_storage[0:plane], i = whole_storage[plane:2 * plane], q = whole_storage[2 * plane:3 * plane], scratch = whole_storage[3 * plane:]}
+    passVcrRows(&ctx, &a, vcr, count)
+    for from in ([]int{0, 7, 16}) {
+        to: int = 7 if from == 0 else 16 if from == 7 else count
+        b: Rows = {width = width, count = to - from, first = from, y = part_storage[from * width:to * width], i = part_storage[plane + from * width:plane + to * width],
+                   q = part_storage[2 * plane + from * width:2 * plane + to * width], scratch = part_storage[3 * plane + from * width:3 * plane + to * width]}
+        passVcrRows(&ctx, &b, vcr, count)
+    }
+    same: bool = true
+    for k in 0 ..< 3 * plane { if whole_storage[k] != part_storage[k] { same = false } }
+    testing.expect(t, same, "every row is decided by its own place and the frame")
+}
