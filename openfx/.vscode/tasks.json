@@ -64,6 +64,30 @@
             }
         },
         {
+            "label": "Build NTSC Mosh Bench",
+            "type": "shell",
+            "command": "odin build example_ntsc/tool/bench_mosh -o:speed -strict-style -vet -out:ntsc_bench_mosh.exe",
+            "group": "build",
+            "linux": {
+                "command": "odin build example_ntsc/tool/bench_mosh -o:speed -strict-style -vet -out:ntsc_bench_mosh.bin"
+            },
+            "osx": {
+                "command": "odin build example_ntsc/tool/bench_mosh -o:speed -strict-style -vet -out:ntsc_bench_mosh.bin"
+            }
+        },
+        {
+            "label": "Build NTSC Png",
+            "type": "shell",
+            "command": "odin build example_ntsc/tool/ntsc_png -o:speed -strict-style -vet -out:ntsc_png.exe",
+            "group": "build",
+            "linux": {
+                "command": "odin build example_ntsc/tool/ntsc_png -o:speed -strict-style -vet -out:ntsc_png.bin"
+            },
+            "osx": {
+                "command": "odin build example_ntsc/tool/ntsc_png -o:speed -strict-style -vet -out:ntsc_png.bin"
+            }
+        },
+        {
             "label": "Test",
             "type": "shell",
             "command": "odin test . -strict-style -vet",

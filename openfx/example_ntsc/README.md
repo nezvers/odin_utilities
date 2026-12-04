@@ -8,6 +8,12 @@ Status: done. The 182 controls (`settings.odin`), the filters (`filter.odin`), Y
 and the plug-in (`ntsc.odin`) are written and tested; it was checked in a real host (Natron) and is listed in the effects demo. Bands of rows run on the host threads, filters and noise use SIMD
 lanes (`## Speed`).
 
+Beyond ntsc-rs the plug-in has the effect kinds of [NTSCRT](https://github.com/finnmckenty/NTSCRT) (a local checkout in `references/NTSCRT`), each a section with its own switch and off by default: RF input, TV sync,
+low resolution (with Aliasing), CRT, camera, compression (with the Video 1 codec, keyframes, datamosh and the bitrate limit), VCR deck and tape; the stages can run alone (`ntsc_signal` off), so one plug-in can
+stand in a chain of several. All the effect kinds of NTSCRT are translated; the Digital video, Downscale, Glitch and shader sections of an NTSCRT look are read by `PresetRead`. Some stages have an optional
+fast or smoother alternative (Fast curves, Fast glow, Anti-aliased lines in the CRT section); the defaults are the exact ones. Tools: `tool/bench` (the whole chain per stage and thread count), `tool/bench_mosh`,
+`tool/ntsc_png` (the effect on pictures and sequences without a host), `tool/compare` (VS Code: "Build NTSC Bench", "Build NTSC Mosh Bench", "Build NTSC Png" and their launches).
+
 ## How the effect works (what ntsc-rs does, in the order it does it)
 
 The picture is turned from RGB to YIQ (luma and two chroma planes, floats). A frame is split in fields (every second row); each field goes through the chain, with
