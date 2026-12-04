@@ -190,6 +190,8 @@ ControlKind :: enum {
     CHOICE,
 }
 
+Options :: [6]cstring
+
 ControlInfo :: struct {
     name: cstring,          // the name of the parameter (the host shows `label`)
     label: cstring,
@@ -197,25 +199,25 @@ ControlInfo :: struct {
     kind: ControlKind,
     min, max, default: f64, // a choice: the number of the option is the value, a bool: 0 or 1
     logarithmic: bool,      // a slider that wants more room for small values
-    options: []cstring,     // for a choice
+    options: Options,       // for a choice: the names of the options, nil after the last
     group: cstring,         // the section the control is shown in ("" none); a switch of the section is the first control with that group name
 }
 
-FIELD_OPTIONS: []cstring = {"Alternating", "Upper only", "Lower only", "Both", "Interleaved (upper first)", "Interleaved (lower first)"}
-FILTER_OPTIONS: []cstring = {"Constant K (blurry)", "Butterworth (sharper)"}
-LUMA_OPTIONS: []cstring = {"None", "Box", "Notch"}
-CHROMA_LOWPASS_OPTIONS: []cstring = {"None", "Light", "Full"}
-DEMODULATION_OPTIONS: []cstring = {"Box", "Notch", "1-line comb", "2-line comb", "2D", "2D adaptive"}
-TAPE_OPTIONS: []cstring = {"None", "SP", "LP", "EP"}
+FIELD_OPTIONS :: Options{0 = "Alternating", 1 = "Upper only", 2 = "Lower only", 3 = "Both", 4 = "Interleaved (upper first)", 5 = "Interleaved (lower first)"}
+FILTER_OPTIONS :: Options{0 = "Constant K (blurry)", 1 = "Butterworth (sharper)"}
+LUMA_OPTIONS :: Options{0 = "None", 1 = "Box", 2 = "Notch"}
+CHROMA_LOWPASS_OPTIONS :: Options{0 = "None", 1 = "Light", 2 = "Full"}
+DEMODULATION_OPTIONS :: Options{0 = "Box", 1 = "Notch", 2 = "1-line comb", 3 = "2-line comb", 4 = "2D", 5 = "2D adaptive"}
+TAPE_OPTIONS :: Options{0 = "None", 1 = "SP", 2 = "LP", 3 = "EP"}
 
 // The defaults are those of ntsc-rs `NtscEffect::default()`: everything that has a switch is on
-CONTROLS: [Control]ControlInfo = {
+CONTROLS := [Control]ControlInfo{
     .RANDOM_SEED = {"random_seed", "Random seed", "Seed of every random part of the effect", .INT, -2147483648, 2147483647, 0, false, nil, ""},
-    .USE_FIELD = {"use_field", "Use field", "Which rows (fields) of the source are used", .CHOICE, 0, 5, f64(UseField.INTERLEAVED_UPPER), false, FIELD_OPTIONS, ""},
-    .FILTER_TYPE = {"filter_type", "Lowpass filter type", "The low-pass filter used throughout the effect", .CHOICE, 0, 1, f64(FilterType.BUTTERWORTH), false, FILTER_OPTIONS, ""},
-    .INPUT_LUMA_FILTER = {"input_luma_filter", "Input luma filter", "Filter the input luminance to decrease rainbow artifacts", .CHOICE, 0, 2, f64(LumaLowpass.NOTCH), false, LUMA_OPTIONS, ""},
-    .CHROMA_LOWPASS_IN = {"chroma_lowpass_in", "Chroma low-pass in", "Low-pass filter of the input chrominance", .CHOICE, 0, 2, f64(ChromaLowpass.FULL), false, CHROMA_LOWPASS_OPTIONS, ""},
-    .CHROMA_DEMODULATION = {"chroma_demodulation", "Chroma demodulation filter", "Filter that separates the color from the composite signal", .CHOICE, 0, 5, f64(ChromaDemodulation.NOTCH), false, DEMODULATION_OPTIONS, ""},
+    .USE_FIELD = {"use_field", "Use field", "Which rows (fields) of the source are used", .CHOICE, 0, 5, 4, false, FIELD_OPTIONS, ""},
+    .FILTER_TYPE = {"filter_type", "Lowpass filter type", "The low-pass filter used throughout the effect", .CHOICE, 0, 1, 1, false, FILTER_OPTIONS, ""},
+    .INPUT_LUMA_FILTER = {"input_luma_filter", "Input luma filter", "Filter the input luminance to decrease rainbow artifacts", .CHOICE, 0, 2, 2, false, LUMA_OPTIONS, ""},
+    .CHROMA_LOWPASS_IN = {"chroma_lowpass_in", "Chroma low-pass in", "Low-pass filter of the input chrominance", .CHOICE, 0, 2, 2, false, CHROMA_LOWPASS_OPTIONS, ""},
+    .CHROMA_DEMODULATION = {"chroma_demodulation", "Chroma demodulation filter", "Filter that separates the color from the composite signal", .CHOICE, 0, 5, 1, false, DEMODULATION_OPTIONS, ""},
     .LUMA_SMEAR = {"luma_smear", "Luma smear", "", .DOUBLE, 0, 1, 0.5, false, nil, ""},
     .COMPOSITE_SHARPENING = {"composite_sharpening", "Composite signal sharpening", "Boost high frequencies of the composite signal", .DOUBLE, -1, 2, 1.0, false, nil, ""},
 
@@ -263,7 +265,7 @@ CONTROLS: [Control]ControlInfo = {
     .CHROMA_DELAY_VERTICAL = {"chroma_delay_vertical", "Chroma delay (vertical)", "Shift the color down, in rows", .INT, -20, 20, 0, false, nil, ""},
 
     .VHS = {"vhs", "VHS emulation", "Tape speed, chroma loss, sharpening and edge waves of a VHS tape", .BOOL, 0, 1, 1, false, nil, "vhs"},
-    .VHS_TAPE_SPEED = {"vhs_tape_speed", "Tape speed", "", .CHOICE, 0, 3, f64(TapeSpeed.LP), false, TAPE_OPTIONS, "vhs"},
+    .VHS_TAPE_SPEED = {"vhs_tape_speed", "Tape speed", "", .CHOICE, 0, 3, 2, false, TAPE_OPTIONS, "vhs"},
     .VHS_CHROMA_LOSS = {"vhs_chroma_loss", "Chroma loss", "Chance that a line loses its color", .DOUBLE, 0, 1, 0.000025, true, nil, "vhs"},
     .VHS_SHARPEN = {"vhs_sharpen", "Sharpen", "", .BOOL, 0, 1, 1, false, nil, "vhs"},
     .VHS_SHARPEN_INTENSITY = {"vhs_sharpen_intensity", "Sharpen intensity", "", .DOUBLE, 0, 5, 0.25, false, nil, "vhs"},
@@ -275,7 +277,7 @@ CONTROLS: [Control]ControlInfo = {
     .VHS_EDGE_WAVE_DETAIL = {"vhs_edge_wave_detail", "Edge wave detail", "", .INT, 1, 5, 2, false, nil, "vhs"},
 
     .CHROMA_VERT_BLEND = {"chroma_vert_blend", "Vertically blend chroma", "Blend the color of a row with the row before it", .BOOL, 0, 1, 0, false, nil, ""},
-    .CHROMA_LOWPASS_OUT = {"chroma_lowpass_out", "Chroma low-pass out", "Low-pass filter of the output chrominance", .CHOICE, 0, 2, f64(ChromaLowpass.FULL), false, CHROMA_LOWPASS_OPTIONS, ""},
+    .CHROMA_LOWPASS_OUT = {"chroma_lowpass_out", "Chroma low-pass out", "Low-pass filter of the output chrominance", .CHOICE, 0, 2, 2, false, CHROMA_LOWPASS_OPTIONS, ""},
 
     .SCALE = {"scale", "Scale", "Scale the effect by these factors", .BOOL, 0, 1, 1, false, nil, "scale"},
     .SCALE_HORIZONTAL = {"scale_horizontal", "Horizontal scale", "", .DOUBLE, 0.125, 8, 1, false, nil, "scale"},
@@ -378,7 +380,11 @@ test_every_default_is_inside_its_range :: proc(t: ^testing.T) {
     for info, control in CONTROLS {
         testing.expectf(t, info.name != "" && info.label != "", "%v has a name and a label", control)
         testing.expectf(t, info.min <= info.default && info.default <= info.max, "%v: the default %v is in %v .. %v", control, info.default, info.min, info.max)
-        if info.kind == .CHOICE { testing.expectf(t, len(info.options) == int(info.max) + 1, "%v: an option for every number", control) }
+        if info.kind == .CHOICE {
+            count: int
+            for option in info.options { if option != nil { count += 1 } }
+            testing.expectf(t, count == int(info.max) + 1, "%v: an option for every number", control)
+        }
     }
     testing.expect_value(t, ControlClamp(.HEAD_SWITCHING_HEIGHT, 99), 24)
     testing.expect_value(t, ControlClamp(.CHROMA_DELAY_VERTICAL, -2.6), -3)

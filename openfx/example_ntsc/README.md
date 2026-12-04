@@ -4,7 +4,8 @@ An image effect that makes a picture look like it went through NTSC composite vi
 [ntsc-rs](https://github.com/ntsc-rs/ntsc-rs) (MIT / ISC / Apache-2.0, a local checkout in the git ignored `references/ntsc-rs`); the code here is written again in Odin
 with the rules of this repository (no hidden allocations, buffers allocated once, plain data), it is not a translation line by line.
 
-Status: the controls (`settings.odin`) are done. The processing and the plug-in are the next steps (see "Order of work").
+Status: the controls (`settings.odin`), the filters (`filter.odin`), YIQ and fields (`yiq.odin`) and the plain NTSC chain (`effect.odin`: luma filter, chroma low-pass, modulate, sharpening,
+demodulate with box / notch / 1 and 2 line comb, luma smear, ringing, vertical blend) are done. Noise, VHS, 2D demodulation and the plug-in are the next steps (see "Order of work").
 
 ## How the effect works (what ntsc-rs does, in the order it does it)
 
@@ -45,7 +46,7 @@ boolean parameter and the parameters of the section; a host without parameter gr
 ## Order of work
 
 1. Controls and defaults (done).
-2. YIQ conversion, fields, filters, modulate/demodulate (box, notch, comb), chroma low-pass, luma smear, sharpening, ringing: the plain NTSC look.
+2. (done, 2D filters still use the notch) YIQ conversion, fields, filters, modulate/demodulate (box, notch, comb), chroma low-pass, luma smear, sharpening, ringing: the plain NTSC look.
 3. Noise: simplex fractal noise, composite, luma, chroma, snow, chroma phase.
 4. VHS: tape speed, chroma loss, sharpen, edge wave, head switching, tracking noise, chroma delay, vertical blend.
 5. 2D and adaptive 2D demodulation, interlaced fields, scale.
