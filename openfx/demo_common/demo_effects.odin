@@ -26,7 +26,7 @@ demo_effects: kit.Demo = {
 COLUMNS   :: 32
 ROWS      :: 12
 CELL      :: 14
-MAX_SLOTS :: 4
+MAX_SLOTS :: 5
 TEXT_CAPACITY :: 33         // 32 characters and the 0 behind them
 
 Slot :: struct {
@@ -182,7 +182,7 @@ init :: proc(ctx: ^kit.Context) {
     // time when packages run side by side, and two builds of one file would clash.
     folder: string = strings.trim_suffix(#directory, "demo_common/")
     bundles: string = fmt.tprintf("%sbundles_effects", folder)
-    for name in ([3]string{"Invert", "Brightness", "Ntsc"}) {
+    for name in ([4]string{"Invert", "Brightness", "Ntsc", "Scanlines"}) {
         log: string
         binary: string
         // other packages build the same plug-in sources while the tests run side by side, and two compiler runs over one package can clash: once more
@@ -200,14 +200,15 @@ init :: proc(ctx: ^kit.Context) {
 
     binaries: [dynamic]string = ofx.OfxFindBundles(bundles)
     defer ofx.OfxBundlePathsDelete(binaries)
-    // NTSC goes last: the second instance of Brightness keeps its place before it
-    for last in ([2]bool{false, true}) {
+    // NTSC and Scanlines go last, in that order: the second instance of Brightness keeps its place before them
+    for stage in 0 ..< 3 {
         for binary in binaries {
             if slot_count >= MAX_SLOTS { break }
-            if strings.contains(binary, "Ntsc") != last { continue }
+            wanted: int = 1 if strings.contains(binary, "Ntsc") else 2 if strings.contains(binary, "Scanlines") else 0
+            if wanted != stage { continue }
             if slotLoad(&slots[slot_count], binary) { slot_count += 1 }
         }
-        if !last {
+        if stage == 0 {
             for i in 0 ..< slot_count {
                 if slots[i].label == "Brightness" && slot_count < MAX_SLOTS && slotShare(&slots[slot_count], &slots[i]) {
                     slot_count += 1
@@ -839,10 +840,10 @@ draw :: proc(ctx: ^kit.Context) {
 script: []kit.Step = {
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
-        found: bool = slot_count == 4 && slots[0].label == "Brightness" && slots[1].label == "Invert" && slots[2].shared && slots[3].label == "NTSC"
+        found: bool = slot_count == 5 && slots[0].label == "Brightness" && slots[1].label == "Invert" && slots[2].shared && slots[3].label == "NTSC" && slots[4].label == "Scanlines"
         if !found { fmt.eprintfln("effects demo setup failed: %d slots, status: %s", slot_count, status) }     // the reason is in the status, a check message cannot carry it
         return found
-    }, "the three plug-ins were built, found, loaded and described, and Brightness has a second instance"),
+    }, "the four plug-ins were built, found, loaded and described, and Brightness has a second instance"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return output[3][7] == source[3][7] }, "brightness at gain 1 and lift 0 leaves the picture as it is"),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         // Brightness answers none of the pipeline actions: the host falls back to the defaults, the whole image and the same time
@@ -1172,6 +1173,21 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { cpus = 3; return true }, "three cpus are offered"),
     kit.Wait(4),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return ofx.OfxMockThreadsStats().last_threads == 3 && output == other_reference }, "three threads give the same picture too"),
+    // Scanlines: the smallest threaded plug-in, every second row of the picture half as bright (the default: darkness 0.5, period 2)
+    kit.Click({buttonRect(4).x + 10, buttonRect(4).y + 10}),
+    kit.Wait(4),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        if selected != 4 { return false }
+        dark, same: int
+        for y in 0 ..< ROWS {
+            // a row of the picture as a whole (the sum of its colours), so a channel that is black at one end does not decide
+            total, shown: f32
+            for x in 0 ..< COLUMNS { for k in 0 ..< 3 { total += source[y][x][k]; shown += output[y][x][k] } }
+            ratio: f32 = shown / max(total, 1e-6)
+            if abs(ratio - 0.5) < 0.01 { dark += 1 } else if abs(ratio - 1) < 0.01 { same += 1 }
+        }
+        return dark == ROWS / 2 && same == ROWS / 2
+    }, "the Scanlines plug-in darkens every second row and leaves the others"),
 }
 
 // Where the header of a fold is (for the script) and its id
