@@ -130,6 +130,8 @@ main :: proc() {
     stageTable(&workspace, &everything, source, output, frames, cores, "every section on, fast CRT curves")
     everything.crt.fast_glow = true
     stageTable(&workspace, &everything, source, output, frames, cores, "every section on, fast CRT curves and glow")
+    everything.crt.fast, everything.crt.fast_glow, everything.crt.anti_alias = false, false, true
+    stageTable(&workspace, &everything, source, output, frames, cores, "every section on, anti-aliased lines")
 }
 
 stageTable :: proc(workspace: ^ntsc.Workspace, settings: ^ntsc.Settings, source, output: []f32, frames, cores: int, title: string) {
