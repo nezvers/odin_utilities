@@ -32,6 +32,7 @@ Crt :: struct {
     warp_x, warp_y: f32,                // how much the glass bends
     corner_size, corner_smooth: f32,    // how round the corners are, how sharp their edge is
     noise: f32,
+    anti_alias: bool,                   // scanlines: the beam averaged over the height of a row (4 samples), not taken at its middle
     fast_glow: bool,                    // the glow as three box blurs: the cost does not depend on the radius, the shape is near the Gaussian
     fast: bool,                         // tables with interpolation for the powers: faster, within a level of 8 bits of the exact picture
 }
@@ -51,6 +52,7 @@ crtLines :: proc(crt: Crt, res: Resolution, width, count: int, one_field: bool =
 // interpolation: the error is below 1e-4. Outside of 0 .. 1 (colour overshoot) the power itself.
 CRT_TABLE :: 4096
 CRT_BEAM_TABLE :: 1024
+CRT_AA_TABLE :: 128
 
 CrtPower :: struct {
     exponent: f32,
@@ -288,6 +290,28 @@ passCrtScanlines :: proc(rows: ^Rows, crt: Crt, lines, total: int) {
     beam_d: f32 = -1
     for row in 0 ..< rows.count {
         at: f32 = f32(rows.first + row) + 0.5
+        if crt.anti_alias {
+            // a row covers the beam from at - 0.5 to at + 0.5: four samples of it, one table over the colour (the rows of one line differ, so one for every row)
+            for k in 0 ..= CRT_AA_TABLE {
+                size: f32 = max(crt.scan_min + (crt.scan_max - crt.scan_min) * f32(k) / CRT_AA_TABLE, 0.05)
+                sum: f32
+                for sample in 0 ..< 4 {
+                    place: f32 = at - 0.5 + (f32(sample) + 0.5) * 0.25
+                    middle: f32 = (math.floor(place / period) + 0.5) * period
+                    sum += math.exp(-math.pow(abs(place - middle) / period / (0.35 * size), 2 * crt.scan_shape))
+                }
+                beam[k] = sum * 0.25
+            }
+            for plane in 0 ..< 3 {
+                data: []f32 = workPlane(rows^, plane)
+                for x in row * width ..< (row + 1) * width {
+                    at_value: f32 = clamp(data[x], 0, 1) * CRT_AA_TABLE
+                    k: int = min(int(at_value), CRT_AA_TABLE - 1)
+                    data[x] *= beam[k] + (beam[k + 1] - beam[k]) * (at_value - f32(k))
+                }
+            }
+            continue
+        }
         line: f32 = math.floor(at / period)
         d: f32 = abs(at - (line + 0.5) * period) / period            // 0 at the middle of the scanline, 0.5 halfway to the next
         if crt.fast {
@@ -596,4 +620,27 @@ test_a_glow_wider_than_the_taps_falls_off_with_the_distance_past_them :: proc(t:
     passCrtGlowRows(whole, &rows, crt, 0)
     near, middle, far: f32 = rows.y[4 * width + 200 + 8], rows.y[4 * width + 200 + 64], rows.y[4 * width + 200 + 120]
     testing.expectf(t, near > middle && middle > far && far > 0, "falls off with the distance past the taps too: %v %v %v", near, middle, far)
+}
+
+@(test)
+test_anti_aliased_lines_keep_a_beam_thinner_than_a_row_that_the_middle_of_a_row_misses :: proc(t: ^testing.T) {
+    context.allocator = context.temp_allocator
+    width, count :: 4, 90
+    crt: Crt = SettingsDefault().crt
+    crt.scan_min, crt.scan_max, crt.scan_shape = 0.08, 0.08, 3                 // a beam much thinner than a row: its value at the middle of a row says nothing of the row
+    brightest: [2]f32
+    for variant in 0 ..< 2 {
+        storage: []f32 = make([]f32, 4 * width * count)
+        rows: Rows = crtRows(storage, width, count)
+        for k in 0 ..< width * count { rows.y[k] = 0.6 }
+        crt.anti_alias = variant == 1
+        passCrtScanlines(&rows, crt, 20, count)                                   // 4.5 rows to a line
+        // the light a line gets over its rows: the dimmest line against the others
+        sums: [20]f32
+        for r in 0 ..< count { sums[int(f32(r) / 4.5)] += rows.y[r * width] }
+        dimmest: f32 = 1e9
+        for line in 0 ..< 20 { dimmest = min(dimmest, sums[line]) }
+        brightest[variant] = dimmest
+    }
+    testing.expectf(t, brightest[1] > brightest[0], "the dimmest line has %v with anti-aliasing, %v without", brightest[1], brightest[0])
 }

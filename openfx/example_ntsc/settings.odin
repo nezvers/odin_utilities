@@ -254,6 +254,7 @@ Control :: enum {
     CRT_NOISE,
     CRT_FAST,
     CRT_FAST_GLOW,
+    CRT_ANTI_ALIAS,
     CAMERA,
     CAMERA_NOISE,
     CAMERA_LOW_LIGHT,
@@ -490,6 +491,7 @@ CONTROLS := [Control]ControlInfo{
     .CRT_CORNER_SMOOTH = {"crt_corner_smooth", "Corner smoothness", "How sharp the edge of the corner is (larger is sharper)", .DOUBLE, 50, 1000, 1000, false, nil, "crt"},
     .CRT_FAST = {"crt_fast", "Fast curves", "The gamma curves and the beam of the scanlines through tables with interpolation instead of a power for every pixel: about twice as fast, the pictures differ from the exact ones by less than a level of 8 bits", .BOOL, 0, 1, 0, false, nil, "crt"},
     .CRT_FAST_GLOW = {"crt_fast_glow", "Fast glow", "The glow as three box blurs (a cost that does not grow with the radius) instead of the Gaussian: about 5 times faster, a slightly different shape of the bleed", .BOOL, 0, 1, 0, false, nil, "crt"},
+    .CRT_ANTI_ALIAS = {"crt_anti_alias", "Anti-aliased lines", "Every row takes the average of the beam over its height instead of its value at the middle: no beat pattern when the lines do not divide the rows evenly (4.5 rows to a line)", .BOOL, 0, 1, 0, false, nil, "crt"},
     .CRT_NOISE = {"crt_noise", "Screen noise", "Fine noise on the screen", .DOUBLE, 0, 0.2, 0.02, false, nil, "crt"},
     .CAMERA = {"camera", "Camera", "The camera that took the picture: grain, smear, white balance, colour, tone, sharpening (the capture half of the Digital video stage of NTSCRT; the arithmetic is ours)", .BOOL, 0, 1, 0, false, nil, "camera"},
     .CAMERA_NOISE = {"camera_noise", "Sensor noise", "Grain of a small sensor, much stronger in the colour; new every frame", .DOUBLE, 0, 1, 0.4, false, nil, "camera"},
@@ -638,7 +640,7 @@ SettingsFromValues :: proc(values: ControlValues) -> (settings: Settings) {
         lines = whole(values, .CRT_LINES), scan_min = real(values, .CRT_SCAN_MIN), scan_max = real(values, .CRT_SCAN_MAX), scan_shape = real(values, .CRT_SCAN_SHAPE),
         glow = real(values, .CRT_GLOW), glow_radius = real(values, .CRT_GLOW_RADIUS), mask = CrtMask(whole(values, .CRT_MASK)), mask_dark = real(values, .CRT_MASK_DARK),
         mask_light = real(values, .CRT_MASK_LIGHT), mask_size = whole(values, .CRT_MASK_SIZE), curvature = flag(values, .CRT_CURVATURE), warp_x = real(values, .CRT_WARP_X),
-        warp_y = real(values, .CRT_WARP_Y), corner_size = real(values, .CRT_CORNER_SIZE), corner_smooth = real(values, .CRT_CORNER_SMOOTH), noise = real(values, .CRT_NOISE), fast = flag(values, .CRT_FAST), fast_glow = flag(values, .CRT_FAST_GLOW),
+        warp_y = real(values, .CRT_WARP_Y), corner_size = real(values, .CRT_CORNER_SIZE), corner_smooth = real(values, .CRT_CORNER_SMOOTH), noise = real(values, .CRT_NOISE), fast = flag(values, .CRT_FAST), fast_glow = flag(values, .CRT_FAST_GLOW), anti_alias = flag(values, .CRT_ANTI_ALIAS),
     }
     settings.tv = {
         enabled = flag(values, .TV), simulate = whole(values, .TV_MODEL) == 1, roll = real(values, .TV_ROLL), slide = real(values, .TV_SLIDE), bend = real(values, .TV_BEND),
