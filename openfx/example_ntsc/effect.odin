@@ -310,7 +310,7 @@ mark :: proc(runner: Runner, stage: string) {
 }
 
 @(private="file")
-BandStage :: enum { INPUT, MODULATE, COMPOSITE, SNOW, RF_SIGNAL, COPY, DEMOD, MIDDLE, NOISE, PHASE, DELAY, BLEND, STORE, WAVE, TAPE, SHARPEN, OUTPUT, RF_DECODE }
+BandStage :: enum { INPUT, MODULATE, COMPOSITE, SNOW, RF_SIGNAL, COPY, DEMOD, MIDDLE, NOISE, PHASE, DELAY, BLEND, STORE, WAVE, TAPE, SHARPEN, OUTPUT, RF_DECODE, TV_SHIFT }
 
 @(private="file")
 Band :: struct {
@@ -344,6 +344,7 @@ bandBody :: proc(part, parts: int, arg: rawptr) {
         if settings.composite_noise.enabled { passCompositeNoise(ctx, &rows, settings.composite_noise) }
     case .SNOW:
         passSnow(ctx, &rows, settings.snow_intensity, settings.snow_anisotropy)
+    case .TV_SHIFT: passTvShift(ctx, &rows, settings.tv, band.rows.first + count)
     case .RF_SIGNAL: passRfSignal(ctx, &rows, settings.rf)
     case .RF_DECODE: passRfDecode(ctx, &rows, settings.rf)
     case .COPY: passModulatedCopy(&rows)
@@ -374,7 +375,7 @@ bandBody :: proc(part, parts: int, arg: rawptr) {
 runBand :: proc(runner: Runner, band: ^Band, stage: BandStage) {
     band.stage = stage
     if runner.mark != nil {
-        names: [BandStage]string = {.INPUT = "input filters", .MODULATE = "modulation, sharpening", .COMPOSITE = "composite noise", .SNOW = "snow", .RF_SIGNAL = "rf signal", .RF_DECODE = "rf decode", .COPY = "copy of the signal", .DEMOD = "demodulation", .MIDDLE = "smear, ringing", .NOISE = "luma and chroma noise", .PHASE = "chroma phase", .DELAY = "chroma delay", .BLEND = "vertical blend", .STORE = "store of the planes", .WAVE = "edge wave", .TAPE = "tape speed", .SHARPEN = "vhs sharpen", .OUTPUT = "output low-pass"}
+        names: [BandStage]string = {.INPUT = "input filters", .MODULATE = "modulation, sharpening", .COMPOSITE = "composite noise", .SNOW = "snow", .RF_SIGNAL = "rf signal", .RF_DECODE = "rf decode", .COPY = "copy of the signal", .DEMOD = "demodulation", .MIDDLE = "smear, ringing", .NOISE = "luma and chroma noise", .PHASE = "chroma phase", .DELAY = "chroma delay", .BLEND = "vertical blend", .STORE = "store of the planes", .WAVE = "edge wave", .TAPE = "tape speed", .SHARPEN = "vhs sharpen", .OUTPUT = "output low-pass", .TV_SHIFT = "tv shift"}
         mark(runner, names[stage])
     }
     parts: int = min(runner.parts, band.rows.count)
@@ -421,6 +422,11 @@ EffectField :: proc(ctx: ^Context, settings: ^Settings, rows: ^Rows, runner: Run
             runBand(runner, &band, .BLEND)
             runBand(runner, &band, .STORE)
         }
+    }
+    if settings.tv.enabled {
+        runBand(runner, &band, .TV_SHIFT)
+        mark(runner, "tv roll")
+        passTvRoll(ctx, rows, settings.tv)
     }
     runBand(runner, &band, .OUTPUT)
     mark(runner, "end")
