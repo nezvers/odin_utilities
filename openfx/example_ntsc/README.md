@@ -4,7 +4,7 @@ An image effect that makes a picture look like it went through NTSC composite vi
 [ntsc-rs](https://github.com/ntsc-rs/ntsc-rs) (MIT / ISC / Apache-2.0, a local checkout in the git ignored `references/ntsc-rs`); the code here is written again in Odin
 with the rules of this repository (no hidden allocations, buffers allocated once, plain data), it is not a translation line by line.
 
-Status: done. The 165 controls (`settings.odin`), the filters (`filter.odin`), YIQ and fields (`yiq.odin`), the NTSC chain (`effect.odin`), the noise (`noise.odin`), the VHS stages (`vhs.odin`)
+Status: done. The 166 controls (`settings.odin`), the filters (`filter.odin`), YIQ and fields (`yiq.odin`), the NTSC chain (`effect.odin`), the noise (`noise.odin`), the VHS stages (`vhs.odin`)
 and the plug-in (`ntsc.odin`) are written and tested; it was checked in a real host (Natron) and is listed in the effects demo. Bands of rows run on the host threads, filters and noise use SIMD
 lanes (`## Speed`).
 
@@ -31,7 +31,7 @@ initial condition (zero or the first sample) and an optional delay.
 
 ## Controls
 
-165 controls, all in `CONTROLS` (`settings.odin`) with name, label, kind, range and the default of ntsc-rs; the plug-in defines its parameters from that table and `SettingsFromValues`
+166 controls, all in `CONTROLS` (`settings.odin`) with name, label, kind, range and the default of ntsc-rs; the plug-in defines its parameters from that table and `SettingsFromValues`
 turns the values the host gives into `Settings`. Sections with a switch (composite noise, head switching, tracking noise, ringing, luma noise, chroma noise, VHS, scale) are a
 boolean parameter and the parameters of the section; a host without parameter groups shows them in a flat list (the `group` field names the section).
 
@@ -129,6 +129,10 @@ A "CRT" section (off by default; `crt.odin`) is the last stage, after the TV war
 ## Camera (the capture half of the Digital video stage of NTSCRT)
 
 A "Camera" section (off by default; `camera.odin`) comes first in the chain: sensor noise (new every frame, much stronger in the colour) with low-light noise (up to 8 times in dark parts) and noise reduction, vertical smear (a bright spot leaks into its column), white balance, tint, saturation, CCD response (more gain and a highlight knee) and sharpening with a halo width. The ids and meaning follow NTSCRT, the arithmetic is ours; sharpening and noise reduction work along the rows only. `PresetRead` reads the same knobs from the `digital` section of an NTSCRT look. Not here: the sensor mosaic and aliasing, fields and frame rate (the camera works on the single frame it is given).
+
+## Stages alone
+
+Every stage has its own switch, so the plug-in can stand in for a separate one: "NTSC signal" (on by default, with `ntsc_enabled` of an NTSCRT look) is the switch of the whole composite chain: the input filters, the signal and its noise, the VHS section, ringing and the rest; off, the picture is not turned into a signal and the other stages (camera, compression, resolution, VCR deck, TV, CRT) run on their own. The RF input is part of the signal and needs it on. One plug-in keeps the order of the stages fixed; a host that wants another order puts several instances of it in a row, each with its own stages on.
 
 ## Compression (the compression half of the Digital video stage of NTSCRT)
 
