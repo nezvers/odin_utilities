@@ -32,6 +32,7 @@ Instance :: struct {
     storage: [^]f32,        // memory of the host: the planes of the picture
     floats: int,
     width, height: int,
+    mosh: MoshCache,        // what the replay of keyframes left for the next frame (buffers of `storage`)
 }
 @(private="file") pool: [INSTANCES]Instance
 
@@ -54,6 +55,7 @@ instanceOf :: proc "contextless" (effect: ofx.OfxImageEffectHandle, make: bool) 
 instanceRelease :: proc "contextless" (inst: ^Instance) {
     if inst.storage != nil && memory != nil { memory.memoryFree(rawptr(inst.storage)) }
     inst.storage, inst.floats = nil, 0
+    inst.mosh = {}
 }
 
 @(private="file")
@@ -294,6 +296,15 @@ convertRows :: proc(index: int, count: int, arg: rawptr) {
             row, used := FieldRowOf(job.field, height, py)
             if !used { continue }
             base: int = row * width
+            if job.source.components == .RGB || job.source.components == .RGBA {
+                // the common case a row at a time: one loop per depth instead of a call for every channel, converted in place
+                planes: [3][]f32 = job.target
+                if planes[0] == nil { planes = {job.workspace.y, job.workspace.i, job.workspace.q} }
+                r, g, b: []f32 = planes[0][base:base + width], planes[1][base:base + width], planes[2][base:base + width]
+                ofx.OfxImageReadRow(job.source, x1, y, width, r, g, b)
+                for x in 0 ..< width { r[x], g[x], b[x] = RgbToYiq(r[x], g[x], b[x]) }
+                continue
+            }
             for x in 0 ..< width {
                 px: i32 = x1 + i32(x)
                 red, green, blue: f32
@@ -314,6 +325,14 @@ convertRows :: proc(index: int, count: int, arg: rawptr) {
         } else {
             if !ofx.OfxFieldHasRow(job.host_field, y) { continue }
             base: int = py * width
+            if job.output.components == .RGB || job.output.components == .RGBA {
+                // converted in place (the row is stored once) and written a row at a time
+                luma, in_phase, quadrature: []f32 = job.workspace.y[base:base + width], job.workspace.i[base:base + width], job.workspace.q[base:base + width]
+                for x in 0 ..< width { luma[x], in_phase[x], quadrature[x] = YiqToRgb(luma[x], in_phase[x], quadrature[x]) }
+                ofx.OfxImageWriteRow(job.output, x1, y, width, luma, in_phase, quadrature)
+                ofx.OfxImageCopyAlphaRow(job.output, job.source, x1, y, width)
+                continue
+            }
             for x in 0 ..< width {
                 px: i32 = x1 + i32(x)
                 if job.output.components == .Alpha {
@@ -353,6 +372,24 @@ sourceRate :: proc(effect: ofx.OfxImageEffectHandle) -> f64 {
     return 25
 }
 
+// Whether the compression has errors that persist from frame to frame (so the replay of the frames since the keyframe is needed)
+@(private="file")
+moshWanted :: proc(comp: Compression, interval: int) -> bool {
+    lost: bool = comp.loss > 0 && comp.concealment == .LAST_PICTURE
+    return comp.enabled && interval > 0 && (comp.datamosh > 0 || (comp.motion != .NONE && comp.motion_speed != 0) || lost)
+}
+
+// A number for all the values of the controls (and the field mapping): a replay of the frame before can be built on only with the same ones
+@(private="file")
+valuesKey :: proc(values: ControlValues, frame_mul: int) -> u64 {
+    hash: u64 = 0xcbf29ce484222325 ~ u64(frame_mul)
+    for value in values {
+        bits: u64 = transmute(u64)value
+        for shift in 0 ..< 8 { hash = (hash ~ ((bits >> uint(shift * 8)) & 0xff)) * 0x100000001b3 }
+    }
+    return hash
+}
+
 // What the loading of a source frame in the middle of a render needs
 @(private="file")
 SourceAt :: struct {
@@ -390,6 +427,11 @@ framesNeeded :: proc(effect: ofx.OfxImageEffectHandle, in_args, out_args: ofx.Of
     settings: Settings = SettingsFromValues(values)
     held: f64 = heldTime(effect, time, settings)
     first: f64 = held - 1 if settings.compression.enabled && settings.compression.loss > 0 && settings.compression.concealment == .LAST_PICTURE else held     // the picture before, for lost blocks
+    interval: int = MoshInterval(settings.compression.keyframes, sourceRate(effect))
+    if moshWanted(settings.compression, interval) {
+        // the errors of the decoder come from every frame since its last keyframe
+        first = heldTime(effect, f64(MoshStart(settings.compression, interval, int(time + 0.5))), settings)
+    }
     ofx.OfxPropSetDouble(properties, out_args, ofx.OFX_IMAGE_CLIP_PROP_FRAME_RANGE_PREFIX + ofx.OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, first, 0)
     ofx.OfxPropSetDouble(properties, out_args, ofx.OFX_IMAGE_CLIP_PROP_FRAME_RANGE_PREFIX + ofx.OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, held, 1)
     return ofx.OFX_STAT_OK
@@ -429,7 +471,7 @@ render :: proc(effect: ofx.OfxImageEffectHandle, in_args: ofx.OfxPropertySetHand
     // keyframes: the errors of the decoder that persist (a thrown away keyframe, added motion, lost blocks) are found again from the last keyframe it received
     comp: Compression = settings.compression
     interval: int = MoshInterval(comp.keyframes, sourceRate(effect))
-    wants_mosh: bool = comp.enabled && interval > 0 && (comp.datamosh > 0 || (comp.motion != .NONE && comp.motion_speed != 0) || wants_previous)
+    wants_mosh: bool = moshWanted(comp, interval)
     workspace, ok := instanceWorkspace(effect, inst, width, height, wants_previous, wants_mosh)
     if !ok { return ofx.OFX_STAT_ERR_MEMORY }
 
@@ -448,7 +490,10 @@ render :: proc(effect: ofx.OfxImageEffectHandle, in_args: ofx.OfxPropertySetHand
         planes: MoshPlanes = job.workspace.mosh
         frame_mul: int = 2 if field == .INTERLEAVED_UPPER || field == .INTERLEAVED_LOWER else 1
         // the replay writes the picture the decoder held before into `previous` (when it has planes)
-        if MoshReplay(comp, interval, frame, width, height, &planes, job.workspace.scratch, job.workspace.previous, u64(u32(settings.random_seed)), frame_mul, moshLoad, &at, {parts = ofx.OfxCpus(threads), run = runnerRun}) {
+        cache: ^MoshCache = &inst.mosh if comp.reuse else nil
+        if cache == nil { inst.mosh = {} }
+        if MoshReplay(comp, interval, frame, width, height, &planes, job.workspace.scratch, job.workspace.previous, u64(u32(settings.random_seed)), frame_mul, moshLoad, &at,
+                      {parts = ofx.OfxCpus(threads), run = runnerRun}, cache, valuesKey(values, frame_mul)) {
             job.workspace.mosh = planes
             job.workspace.mosh.active = true
         }

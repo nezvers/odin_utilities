@@ -288,6 +288,72 @@ OfxImageGet :: proc "contextless" (image: OfxImage, x, y: c.int, k: int) -> f32 
     return 0
 }
 
+// The colour channels (red, green, blue) of `count` pixels of row y from x, as numbers where 1 is white, into r, g and b: the same numbers as OfxImageGet, one loop per depth instead of a call per
+// channel (several times quicker on a picture of a real size). For RGB and RGBA images only; any other image reads as black.
+OfxImageReadRow :: proc "contextless" (image: OfxImage, x, y: c.int, count: int, r, g, b: []f32) {
+    channels: int = OfxImageChannels(image)
+    if image.components != .RGB && image.components != .RGBA {
+        for i in 0 ..< count { r[i], g[i], b[i] = 0, 0, 0 }
+        return
+    }
+    row: [^]u8 = OfxImagePixel(image, x, y)
+    switch image.depth {
+    case .Byte:
+        for i in 0 ..< count { p: [^]u8 = row[i * channels:]; r[i], g[i], b[i] = f32(p[0]) / 255, f32(p[1]) / 255, f32(p[2]) / 255 }          // divided, as OfxImageGet does: the same bits
+    case .Short:
+        for i in 0 ..< count { p: [^]u16 = (cast([^]u16)row)[i * channels:]; r[i], g[i], b[i] = f32(p[0]) / 65535, f32(p[1]) / 65535, f32(p[2]) / 65535 }
+    case .Float:
+        for i in 0 ..< count { p: [^]f32 = (cast([^]f32)row)[i * channels:]; r[i], g[i], b[i] = p[0], p[1], p[2] }
+    case .Half:
+        for i in 0 ..< count { p: [^]f16 = (cast([^]f16)row)[i * channels:]; r[i], g[i], b[i] = f32(p[0]), f32(p[1]), f32(p[2]) }
+    case .Other:
+        for i in 0 ..< count { r[i], g[i], b[i] = 0, 0, 0 }
+    }
+}
+
+// The reverse of OfxImageReadRow for the colour channels (the alpha is left alone, see OfxImageCopyAlphaRow); integer depths round and clamp like OfxImageSet. RGB and RGBA images only.
+OfxImageWriteRow :: proc "contextless" (image: OfxImage, x, y: c.int, count: int, r, g, b: []f32) {
+    if image.components != .RGB && image.components != .RGBA { return }
+    channels: int = OfxImageChannels(image)
+    row: [^]u8 = OfxImagePixel(image, x, y)
+    switch image.depth {
+    case .Byte:
+        for i in 0 ..< count {
+            p: [^]u8 = row[i * channels:]
+            p[0], p[1], p[2] = u8(clamp(r[i] * 255 + 0.5, 0, 255)), u8(clamp(g[i] * 255 + 0.5, 0, 255)), u8(clamp(b[i] * 255 + 0.5, 0, 255))
+        }
+    case .Short:
+        for i in 0 ..< count {
+            p: [^]u16 = (cast([^]u16)row)[i * channels:]
+            p[0], p[1], p[2] = u16(clamp(r[i] * 65535 + 0.5, 0, 65535)), u16(clamp(g[i] * 65535 + 0.5, 0, 65535)), u16(clamp(b[i] * 65535 + 0.5, 0, 65535))
+        }
+    case .Float:
+        for i in 0 ..< count { p: [^]f32 = (cast([^]f32)row)[i * channels:]; p[0], p[1], p[2] = r[i], g[i], b[i] }
+    case .Half:
+        for i in 0 ..< count {
+            p: [^]f16 = (cast([^]f16)row)[i * channels:]
+            p[0], p[1], p[2] = f16(clamp(r[i], -65504, 65504)), f16(clamp(g[i], -65504, 65504)), f16(clamp(b[i], -65504, 65504))
+        }
+    case .Other:
+    }
+}
+
+// The alpha of `count` pixels of the source into the output (an output without alpha has nowhere to put it; a source without one is opaque). Raw copy when both have the same depth and an alpha.
+OfxImageCopyAlphaRow :: proc "contextless" (output, source: OfxImage, x, y: c.int, count: int) {
+    if output.components != .RGBA { return }
+    if source.components == .RGBA && source.depth == output.depth {
+        out_channels, in_channels: int = 4, 4
+        out_row, in_row: [^]u8 = OfxImagePixel(output, x, y), OfxImagePixel(source, x, y)
+        #partial switch output.depth {
+        case .Byte:  for i in 0 ..< count { out_row[i * out_channels + 3] = in_row[i * in_channels + 3] }
+        case .Short, .Half: for i in 0 ..< count { (cast([^]u16)out_row)[i * out_channels + 3] = (cast([^]u16)in_row)[i * in_channels + 3] }
+        case .Float: for i in 0 ..< count { (cast([^]f32)out_row)[i * out_channels + 3] = (cast([^]f32)in_row)[i * in_channels + 3] }
+        }
+        return
+    }
+    for i in 0 ..< count { OfxImageSet(output, x + c.int(i), y, 3, OfxImageGet(source, x + c.int(i), y, 3)) }
+}
+
 // The reverse of OfxImageGet: integer depths round and clamp to black and white, floats keep any value.
 OfxImageSet :: proc "contextless" (image: OfxImage, x, y: c.int, k: int, value: f32) {
     place: int = imageChannel(image, k)
@@ -445,6 +511,32 @@ test_image_helpers_read_and_write_every_depth_and_components :: proc(t: ^testing
     testing.expect_value(t, OfxFieldHasRow(OFX_IMAGE_FIELD_UPPER, 5), true)
     testing.expect_value(t, OfxFieldHasRow(OFX_IMAGE_FIELD_BOTH, 5), true)
     testing.expect_value(t, OfxFieldHasRow(OFX_IMAGE_FIELD_NONE, 4), true)
+}
+
+@(test)
+test_the_row_helpers_give_what_the_pixel_helpers_give_for_every_depth :: proc(t: ^testing.T) {
+    width :: 5
+    storage: [width * 4 * 4]u8 = {}                                           // room for the largest pixel row: 5 pixels of 4 float channels is 80 bytes
+    other: [width * 4 * 4]u8 = {}
+    for components in ([]OfxImageComponents{.RGBA, .RGB}) {
+        for depth in ([]OfxImageDepth{.Byte, .Short, .Float, .Half}) {
+            channels: int = 4 if components == .RGBA else 3
+            size: int = 1 if depth == .Byte else 2 if depth == .Short || depth == .Half else 4
+            image: OfxImage = {data = raw_data(storage[:]), row_bytes = c.int(width * channels * size), depth = depth, components = components}
+            copy_image: OfxImage = {data = raw_data(other[:]), row_bytes = image.row_bytes, depth = depth, components = components}
+            for i in 0 ..< width * channels { OfxImageSet(image, c.int(i / channels), 0, i % channels, f32(i) / f32(width * channels)) }
+            r, g, b: [width]f32
+            OfxImageReadRow(image, 0, 0, width, r[:], g[:], b[:])
+            for x in 0 ..< width {
+                testing.expectf(t, r[x] == OfxImageGet(image, c.int(x), 0, 0) && g[x] == OfxImageGet(image, c.int(x), 0, 1) && b[x] == OfxImageGet(image, c.int(x), 0, 2), "%v %v: pixel %d read as the pixel helper does", components, depth, x)
+            }
+            OfxImageWriteRow(copy_image, 0, 0, width, r[:], g[:], b[:])
+            OfxImageCopyAlphaRow(copy_image, image, 0, 0, width)
+            for x in 0 ..< width {
+                for k in 0 ..< 4 { testing.expectf(t, OfxImageGet(copy_image, c.int(x), 0, k) == OfxImageGet(image, c.int(x), 0, k), "%v %v: channel %d of pixel %d copied", components, depth, k, x) }
+            }
+        }
+    }
 }
 
 @(test)

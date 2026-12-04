@@ -68,7 +68,7 @@ depth_reference: [ROWS][COLUMNS][4]f32      // the float render, to compare the 
 depth_choice: int                       // 0 float, 1 16 bit, 2 8 bit: the depth of the clips the host gives the plug-in
 // The text field of the string parameter is a widget of the ui library (caret, selection, words, clipboard, undo and the hotkeys of its key map): the demo has a ui context of its
 // own for it, a floating window at TEXT_RECT, drawn over what the kit drew.
-ui_storage: ui.Storage(512, 1024, 128, 16384)       // the controls of a plug-in with sections (NTSC has 171 and 16 sections) are ui widgets too
+ui_storage: ui.Storage(512, 1024, 128, 16384)       // the controls of a plug-in with sections (NTSC has 172 and 16 sections) are ui widgets too
 ui_context: ui.Context
 ui_painter: ui_default.Painter
 ui_style: ui.Style
@@ -1151,7 +1151,7 @@ script: []kit.Step = {
     kit.Click({buttonRect(0).x + 10, buttonRect(0).y + 10}),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return selected == 0 && output == other_reference && slots[0].curve_count == 3 && slots[0].curve_points[1][1] < 0.2 }, "the first instance is as it was: the other curve did not reach it"),
-    // NTSC: a plug-in with 171 controls in 16 sections. The controls are a scrolling lane with a fold per group; the render goes through the plug-in's own multi thread suite calls.
+    // NTSC: a plug-in with 172 controls in 16 sections. The controls are a scrolling lane with a fold per group; the render goes through the plug-in's own multi thread suite calls.
     kit.Click({buttonRect(3).x + 10, buttonRect(3).y + 10}),
     kit.Wait(4),
     kit.Check(proc(ctx: ^kit.Context) -> bool {

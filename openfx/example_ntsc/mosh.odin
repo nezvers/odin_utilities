@@ -171,54 +171,104 @@ moshBody :: proc(part, parts: int, arg: rawptr) {
     ctx: Context = {seed = job.seed, frame = job.frame * job.frame_mul}
     size: int = errorBlock(job.comp)
     lost_across: int = (width + size - 1) / size
+    // segments of 8 pixels: the vector (blocks of 16) and the loss (blocks of 8 or 16) are the same all along one
     for y in height * part / parts ..< height * (part + 1) / parts {
         block_row: int = y / MOSH_BLOCK
-        for x in 0 ..< width {
+        for x := 0; x < width; x += 8 {
+            end: int = min(x + 8, width)
             k: int = 2 * (block_row * across + x / MOSH_BLOCK)
             vx, vy: int = int(job.vectors[k]), int(job.vectors[k + 1])
             replace: bool = job.mosh
             if job.lost && compLost(&ctx, job.comp, x / size, y / size, lost_across) {
                 vx, vy, replace = 0, 0, true                        // the decoder repeats its last picture here
             }
-            sx, sy: int = clamp(x + vx, 0, width - 1), clamp(y + vy, 0, height - 1)
+            sy: int = clamp(y + vy, 0, height - 1)
+            inside: bool = x + vx >= 0 && end - 1 + vx < width
             for plane in 0 ..< 3 {
-                value: f32 = job.error[plane][sy * width + sx]
-                if replace { value += job.planes.before[plane][sy * width + sx] - job.planes.now[plane][y * width + x] }
-                job.next[plane][y * width + x] = value
+                error: []f32 = job.error[plane][sy * width:(sy + 1) * width]
+                before: []f32 = job.planes.before[plane][sy * width:(sy + 1) * width]
+                now: []f32 = job.planes.now[plane][y * width:(y + 1) * width]
+                next: []f32 = job.next[plane][y * width:(y + 1) * width]
+                if inside && !replace {
+                    for i in x ..< end { next[i] = error[i + vx] }
+                } else if inside {
+                    for i in x ..< end { next[i] = error[i + vx] + before[i + vx] - now[i] }
+                } else {
+                    for i in x ..< end {
+                        sx: int = clamp(i + vx, 0, width - 1)
+                        next[i] = error[sx] + (before[sx] - now[i] if replace else 0)
+                    }
+                }
             }
         }
     }
 }
 
+// What a replay leaves for the next frame: the errors and pictures of the frame before, in the buffers of the planes by index (0 error, 1 next, 2 before, 3 now), so a render of the next frame
+// can take two steps instead of every step since the keyframe. Valid only for the same settings (`key`), size, keyframe and for the very next frame.
+MoshCache :: struct {
+    valid: bool,
+    frame, start, width, height: int,
+    key: u64,
+    result, error_before, source_before, source_now: int,       // the buffers: E of the frame, E of the frame before, the source before, the source
+}
+
 // The error of the decoder's picture at `frame`, in `planes.error`, and the picture the decoder held before it (the source before plus the error then) in `previous` (when it has planes).
-// The result is in `planes.error` afterwards (the two buffers of the replay are swapped as it goes: read the field, not the planes given). `vectors` is room for two floats a block of the picture. `interval` is the frames between keyframes (above 0). Returns false when a source frame could not be had: no error is added then.
-// `lost_before`: the data loss of the frames before this one is carried too (the lost blocks of the frame itself are the business of the compression pass, which shows `previous`).
+// The result is in `planes.error` afterwards (the buffers of the replay are swapped as it goes: read the field, not the planes given). `vectors` is room for two floats a block of the picture.
+// `interval` is the frames between keyframes (above 0). Returns false when a source frame could not be had: no error is added then. The data loss of the frames before this one is carried too (the
+// lost blocks of the frame itself are the business of the compression pass, which shows `previous`).
+// With a `cache` (and the `key` of everything the picture depends on but the source) a render of the frame after the last one takes two steps instead of all of them. The source of the frame
+// before is loaded again and compared first, so a change of the last frame is seen; a change of an earlier one is not (leave the cache off to be exact then).
 MoshReplay :: proc(comp: Compression, interval, frame, width, height: int, planes: ^MoshPlanes, vectors: []f32, previous: [3][]f32,
-                   seed: u64, frame_mul: int, load: MoshLoad, user: rawptr, runner: Runner = {}) -> bool {
+                   seed: u64, frame_mul: int, load: MoshLoad, user: rawptr, runner: Runner = {}, cache: ^MoshCache = nil, key: u64 = 0) -> bool {
     assert(interval > 0, "keyframes need an interval")
     clear :: proc(planes: [3][]f32) { for plane in planes { for k in 0 ..< len(plane) { plane[k] = 0 } } }
-    clear(planes.error)
+    buffers: [4][3][]f32 = {planes.error, planes.next, planes.before, planes.now}
     start: int = MoshStart(comp, interval, frame)
-    if start >= frame { return true }                                    // a keyframe came through: the picture is right
-    if !load(user, start, planes.before) { return false }      // (the error is zero)
-    error, next, before, now := planes.error, planes.next, planes.before, planes.now
+    if start >= frame {
+        clear(planes.error)
+        if cache != nil { cache.valid = false }
+        return true                                                      // a keyframe came through: the picture is right
+    }
+    error, next, before, now: int = 0, 1, 2, 3
+    first: int = start + 1
+    resumed: bool
+    if cache != nil && cache.valid && cache.frame == frame - 1 && cache.start == start && cache.key == key && cache.width == width && cache.height == height {
+        // the frame before is the last of the buffers: check that its source is still the one it was made from
+        spare: int = cache.result
+        if load(user, frame - 1, buffers[spare]) && moshSame(buffers[spare], buffers[cache.source_now]) {
+            error, next, before, now = cache.error_before, spare, cache.source_before, cache.source_now
+            first, resumed = frame - 1, true
+        }
+    }
+    if cache != nil { cache.valid = false }
+    if !resumed {
+        clear(buffers[error])
+        if !load(user, start, buffers[before]) { return false }          // (the error is zero)
+    }
     lost_wanted: bool = comp.loss > 0 && comp.concealment == .LAST_PICTURE
-    dirty: bool
+    dirty: bool = resumed
     across: int = (width + MOSH_BLOCK - 1) / MOSH_BLOCK
     down: int = (height + MOSH_BLOCK - 1) / MOSH_BLOCK
     assert(len(vectors) >= 2 * across * down, "room for the vectors")
     job: MoshJob = {comp = comp, planes = planes, vectors = vectors, width = width, height = height, seed = seed, frame_mul = frame_mul}
-    for n in start + 1 ..= frame {
-        if !load(user, n, now) { clear(error); planes.error = error; return false }
-        planes.error, planes.next, planes.before, planes.now = error, next, before, now
-        key: bool = n % interval == 0                                      // every keyframe after the start was thrown away
+    stepped: bool
+    for n in first ..= frame {
+        if !(resumed && n == first) && !load(user, n, buffers[now]) {
+            clear(buffers[error])
+            planes.error = buffers[error]
+            return false
+        }
+        planes.error, planes.next, planes.before, planes.now = buffers[error], buffers[next], buffers[before], buffers[now]
+        key_frame: bool = n % interval == 0                                // every keyframe after the start was thrown away
         added: bool = comp.motion != .NONE && comp.motion_speed != 0
         lost: bool = lost_wanted && n < frame
         if n == frame {
-            for plane in 0 ..< 3 { if previous[plane] != nil { for k in 0 ..< len(previous[plane]) { previous[plane][k] = before[plane][k] + error[plane][k] } } }
+            for plane in 0 ..< 3 { if previous[plane] != nil { for k in 0 ..< len(previous[plane]) { previous[plane][k] = buffers[before][plane][k] + buffers[error][plane][k] } } }
         }
-        if dirty || key || added || lost {
-            job.frame, job.mosh, job.lost, job.error, job.next = n, key || added, lost, error, next
+        stepped = dirty || key_frame || added || lost
+        if stepped {
+            job.frame, job.mosh, job.lost, job.error, job.next = n, key_frame || added, lost, buffers[error], buffers[next]
             job.search = true
             run(runner, down, &job)
             if added {
@@ -237,7 +287,19 @@ MoshReplay :: proc(comp: Compression, interval, frame, width, height: int, plane
         }
         before, now = now, before
     }
-    planes.error, planes.next = error, next             // the result may be in either of the two buffers: read `planes.error`
+    planes.error, planes.next, planes.before, planes.now = buffers[error], buffers[next], buffers[before], buffers[now]
+    if cache != nil && stepped {
+        // after the last step: error is E of this frame, next E of the frame before, before this frame's source, now the source before it
+        cache.valid, cache.frame, cache.start, cache.width, cache.height, cache.key = true, frame, start, width, height, key
+        cache.result, cache.error_before, cache.source_now, cache.source_before = error, next, before, now
+    }
+    return true
+}
+
+// Whether two sets of planes hold the same numbers
+@(private="file")
+moshSame :: proc(a, b: [3][]f32) -> bool {
+    for plane in 0 ..< 3 { for k in 0 ..< len(a[plane]) { if a[plane][k] != b[plane][k] { return false } } }
     return true
 }
 
@@ -257,11 +319,13 @@ run :: proc(runner: Runner, items: int, job: ^MoshJob) {
 MoshTest :: struct {
     width, height: int,
     frames: [][3][]f32,                 // the source frames
+    loads: int,                         // how many were asked for
 }
 
 @(private="file")
 moshTestLoad :: proc(user: rawptr, frame: int, into: [3][]f32) -> bool {
     test: ^MoshTest = cast(^MoshTest)user
+    test.loads += 1
     if frame < 0 || frame >= len(test.frames) { return false }
     for plane in 0 ..< 3 { copy(into[plane], test.frames[frame][plane]) }
     return true
@@ -382,4 +446,47 @@ test_the_added_motion_of_a_pan_adds_up_to_the_speed :: proc(t: ^testing.T) {
     testing.expect_value(t, total, 320)                                    // 100%: a fortieth of the width a frame, 40 frames
     dx, dy := MoshAdded(.NONE, 1, 3, 0, 0, 320, 240)
     testing.expect(t, dx == 0 && dy == 0, "no added motion")
+}
+
+@(test)
+test_a_cached_replay_of_the_next_frame_gives_the_picture_of_a_full_one :: proc(t: ^testing.T) {
+    width, height :: 48, 32
+    plane: int = width * height
+    storage_full, storage_cached: [12 * width * height]f32
+    prev_full, prev_cached: [3 * width * height]f32
+    test, planes_full := moshSetup(width, height, 14, 2, storage_full[:])
+    _, planes_cached := moshSetup(width, height, 14, 2, storage_cached[:])
+    vectors: [2 * 3 * 2]f32
+    comp: Compression = SettingsDefault().compression
+    comp.enabled, comp.datamosh, comp.motion, comp.motion_speed = true, 1, .ZOOM, 0.6
+    comp.loss, comp.pattern, comp.concealment = 0.5, .DV_TAPE, .LAST_PICTURE
+    cache: MoshCache
+    for frame in 4 ..= 12 {
+        full, cached := planes_full, planes_cached
+        // a fresh set of buffers every time (what a render gets), the cache is the only thing that stays between renders
+        previous_full: [3][]f32 = {prev_full[0:plane], prev_full[plane:2 * plane], prev_full[2 * plane:3 * plane]}
+        previous_cached: [3][]f32 = {prev_cached[0:plane], prev_cached[plane:2 * plane], prev_cached[2 * plane:3 * plane]}
+        test.loads = 0
+        testing.expect(t, MoshReplay(comp, 6, frame, width, height, &full, vectors[:], previous_full, 3, 1, moshTestLoad, &test))
+        loads_full: int = test.loads
+        test.loads = 0
+        testing.expect(t, MoshReplay(comp, 6, frame, width, height, &cached, vectors[:], previous_cached, 3, 1, moshTestLoad, &test, {}, &cache, 77))
+        if frame == 12 { testing.expectf(t, test.loads == 2 && loads_full > 6, "two steps instead of every step: %d loads against %d", test.loads, loads_full) }
+        for p in 0 ..< 3 {
+            for k in 0 ..< plane {
+                if full.error[p][k] != cached.error[p][k] || previous_full[p][k] != previous_cached[p][k] {
+                    testing.expectf(t, false, "frame %d: the cached replay differs from the full one (plane %d, sample %d)", frame, p, k)
+                    return
+                }
+            }
+        }
+    }
+    testing.expect(t, cache.valid, "the cache is kept for the next frame")
+    // a changed source of the last frame is seen and the picture is made again
+    for k in 0 ..< plane { test.frames[12][0][k] = 0.55 }
+    full, cached := planes_full, planes_cached
+    previous: [3][]f32
+    testing.expect(t, MoshReplay(comp, 6, 13, width, height, &full, vectors[:], previous, 3, 1, moshTestLoad, &test))
+    testing.expect(t, MoshReplay(comp, 6, 13, width, height, &cached, vectors[:], previous, 3, 1, moshTestLoad, &test, {}, &cache, 77))
+    for p in 0 ..< 3 { for k in 0 ..< plane { if full.error[p][k] != cached.error[p][k] { testing.expect(t, false, "a changed last frame gives the full replay's picture"); return } } }
 }
