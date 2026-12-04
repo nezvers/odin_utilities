@@ -12,6 +12,7 @@
 //   --scale-out S      resize the result by S after the effect
 //   --background RRGGBB   flatten transparency onto this colour (hex) before the effect and write opaque pictures. Without it the effect sees the picture on black
 //                      and the alpha of the input is kept, so a sprite sheet stays a sprite sheet
+//   --threads N        threads for the effect (default: all cores; the picture is the same for any number)
 //   --resample nearest|linear   how both resizes sample (default nearest: hard pixels stay hard)
 //
 // It shows that the effect core (`EffectRun`) has no OpenFX in it: any front end feeds it rows of float RGBA and takes rows back.
@@ -26,12 +27,13 @@ import "core:slice"
 import "core:strconv"
 import "core:strings"
 import "core:testing"
+import "core:thread"
 import ntsc "../.."
 
-USAGE :: "usage: ntsc_png input output.png [--frames N] [--strip N] [--scale-in S] [--scale-out S] [--resample nearest|linear] [--background RRGGBB] [--set name=value]...   |   ntsc_png --list"
+USAGE :: "usage: ntsc_png input output.png [--frames N] [--strip N] [--scale-in S] [--scale-out S] [--resample nearest|linear] [--background RRGGBB] [--threads N] [--set name=value]...   |   ntsc_png --list"
 
 Options :: struct {
-    frames, strip: int,
+    frames, strip, threads: int,
     scale_in, scale_out: f64,
     linear: bool,
     flatten: bool,
@@ -53,7 +55,7 @@ main :: proc() {
         return
     }
     if len(os.args) < 3 { fmt.eprintln(USAGE); os.exit(2) }
-    options: Options = {frames = 1, scale_in = 1, scale_out = 1, values = ntsc.ControlDefaults()}
+    options: Options = {frames = 1, threads = os.get_processor_core_count(), scale_in = 1, scale_out = 1, values = ntsc.ControlDefaults()}
     parseOptions(&options)
 
     source: Source = sourceOpen(os.args[1], options)
@@ -87,7 +89,7 @@ main :: proc() {
             for x in 0 ..< width { for k in 0 ..< 4 { rgba[x * 4 + k] = f32(scaled[y * width + x][k]) / 255 } }
             ntsc.FieldLoadRow(&workspace, field, y, rgba)
         }
-        ntsc.EffectRun(&workspace, &settings, field, frame, {1, 1})
+        ntsc.EffectRun(&workspace, &settings, field, frame, {1, 1}, {parts = options.threads, run = runParts})
         for y in 0 ..< height {
             ntsc.FieldStoreRow(&workspace, y, rgba)
             for x in 0 ..< width { for k in 0 ..< 4 { scaled[y * width + x][k] = u8(clamp(rgba[x * 4 + k] * 255 + 0.5, 0, 255)) } }
@@ -115,6 +117,7 @@ parseOptions :: proc(options: ^Options) {
     for i := 3; i < len(os.args); i += 1 {
         switch os.args[i] {
         case "--frames": options.frames = max(int(number(&i)), 1)
+        case "--threads": options.threads = max(int(number(&i)), 1)
         case "--strip": options.strip = int(number(&i))
         case "--scale-in": options.scale_in = number(&i)
         case "--scale-out": options.scale_out = number(&i)
@@ -155,6 +158,35 @@ decompose :: proc(pixels: [][4]u8, alphas: []u8, options: Options) {
         alpha: f32 = f32(alphas[i]) / 255
         for k in 0 ..< 3 { pixel[k] = u8(clamp(f32(pixel[k]) / alpha + 0.5, 0, 255)) if alpha > 0 else 0 }
         pixel.a = alphas[i]
+    }
+}
+
+Task :: struct {
+    body: proc(part, parts: int, arg: rawptr),
+    arg: rawptr,
+    part, parts: int,
+}
+
+taskRun :: proc(t: ^thread.Thread) {
+    task: ^Task = cast(^Task)t.data
+    task.body(task.part, task.parts, task.arg)
+}
+
+// The bands of rows of a stage at the same time: the first on this thread, the others on new ones (the effect gives the same picture for any number of parts)
+runParts :: proc(user: rawptr, parts: int, body: proc(part, parts: int, arg: rawptr), arg: rawptr) {
+    tasks: [64]Task
+    workers: [64]^thread.Thread
+    count: int = min(parts, len(tasks))
+    for part in 0 ..< count { tasks[part] = {body, arg, part, count} }
+    for part in 1 ..< count {
+        workers[part] = thread.create(taskRun)
+        workers[part].data = &tasks[part]
+        thread.start(workers[part])
+    }
+    body(0, count, arg)
+    for part in 1 ..< count {
+        thread.join(workers[part])
+        thread.destroy(workers[part])
     }
 }
 
