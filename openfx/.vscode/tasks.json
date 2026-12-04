@@ -64,6 +64,18 @@
             }
         },
         {
+            "label": "Build Natron Check",
+            "type": "shell",
+            "command": "odin build tool/natron -strict-style -vet -out:natron_check.exe",
+            "group": "build",
+            "linux": {
+                "command": "odin build tool/natron -strict-style -vet -out:natron_check.bin"
+            },
+            "osx": {
+                "command": "odin build tool/natron -strict-style -vet -out:natron_check.bin"
+            }
+        },
+        {
             "label": "Test",
             "type": "shell",
             "command": "odin test . -strict-style -vet",
