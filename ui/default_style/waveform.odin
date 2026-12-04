@@ -44,7 +44,7 @@ DrawWaveform :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
         if x >= body.x + body.z { break }
         if tick * unit > total { break }
         painter.fill_rect(painter, {x, areas.ruler.y + areas.ruler.w - 6, 1, 6}, theme.text_dim)
-        label: string = fmt.tprintf("%g s", tick) if wave.sample_rate > 0 else fmt.tprintf("%.0f", tick)
+        label: string = fmt.tprintf("%.3g s", tick) if wave.sample_rate > 0 else fmt.tprintf("%.0f", tick)
         painter.draw_text(painter, label, {x + 3, areas.ruler.y + 2}, size, theme.text_dim)
     }
     painter.fill_rect(painter, {areas.ruler.x, areas.ruler.y + areas.ruler.w - 1, areas.ruler.z, 1}, theme.border)

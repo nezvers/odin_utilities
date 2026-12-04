@@ -11,6 +11,7 @@ package ui
 
 import "core:fmt"
 import "core:math"
+import "core:testing"
 
 TimelineSnapChoice :: enum u8 {
     OFF,
@@ -75,4 +76,30 @@ TimelineBarsBeatsText :: proc(buffer: []u8, view: ^TimelineView, time: f64) -> s
     if view.tempo <= 0 { return fmt.bprintf(buffer, "%.2f s", time) }
     bar, beat, sixteenth := TimelineBarsBeats(view, time)
     return fmt.bprintf(buffer, "%d.%d.%d", bar, beat, sixteenth)
+}
+
+// The bar line nearest to a time when the ruler has several time signatures (sorted segments, the first starts at 0)
+TimelineNearestBarLine :: proc(segments: []TimelineBarSegment, time: f64) -> f64 {
+    if len(segments) == 0 { return time }
+    index: int
+    for index + 1 < len(segments) && segments[index + 1].start <= time { index += 1 }
+    segment: TimelineBarSegment = segments[index]
+    bar_length: f64 = segment.beat_length * f64(max(segment.beats_per_bar, 1))
+    if bar_length <= 0 { return time }
+    line: f64 = segment.start + math.max(math.round((time - segment.start) / bar_length), 0) * bar_length
+    if index + 1 < len(segments) {
+        next: f64 = segments[index + 1].start
+        if line > next || next - time < abs(line - time) { line = next }        // the bars of a segment end where the next one starts
+    }
+    return line
+}
+
+@(test)
+test_bar_lines_follow_the_signatures :: proc(t: ^testing.T) {
+    segments: [2]TimelineBarSegment = {{start = 0, first_bar = 0, beats_per_bar = 4, beat_length = 1}, {start = 8, first_bar = 2, beats_per_bar = 6, beat_length = 0.5}}
+    testing.expect_value(t, TimelineNearestBarLine(segments[:], 5.4), 4)
+    testing.expect_value(t, TimelineNearestBarLine(segments[:], 6.3), 8)       // the 4/4 bars end at beat 8
+    testing.expect_value(t, TimelineNearestBarLine(segments[:], 9.4), 8)
+    testing.expect_value(t, TimelineNearestBarLine(segments[:], 9.6), 11)      // 6/8 bars are 3 quarter notes long
+    testing.expect_value(t, TimelineNearestBarLine(segments[:], 20), 20)       // 8 + 4 bars of 3
 }

@@ -134,6 +134,7 @@ TimelineEventKind :: enum u8 {
     MARKER_ADDED,
     MARKER_REMOVED,
     MARKER_MOVED,       // `time` is the new time, `previous_start` the old one
+    MARKER_DOUBLE_CLICK,    // a double click on the flag of a marker (`marker`, `time`)
     POINT_ADDED,        // an automation point: `point`, `track`, `time`, `value`
     POINT_MOVED,        // the new `time` and `value`, and `previous_start` and `previous_value`
     POINT_REMOVED,

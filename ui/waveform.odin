@@ -54,6 +54,7 @@ Waveform :: struct {
     sample_rate: f32,                   // 0: times are shown in samples
     peaks: []WavePeak,                  // optional (`WaveformBuildPeaks`)
     peak_block: int,                    // samples per peak
+    peaks_only: bool,                   // the peaks are the picture and the samples only give its length and place the markers (a preview of the sound as an edit would make it): the columns read the peaks alone
     markers: []WaveMarker,              // the storage
     marker_count: int,
     on_event: WaveEventProc,
@@ -138,6 +139,12 @@ WaveformRemoveMarker :: proc(wave: ^Waveform, index: int) {
 WaveformRange :: proc(wave: ^Waveform, first: int, last: int) -> (low: f32, high: f32) {
     a, b: int = clamp(first, 0, len(wave.samples)), clamp(last, 0, len(wave.samples))
     if b <= a { return 0, 0 }
+    if wave.peaks_only && wave.peak_block > 0 && len(wave.peaks) > 0 {
+        from, to: int = clamp(a / wave.peak_block, 0, len(wave.peaks) - 1), clamp((b - 1) / wave.peak_block, 0, len(wave.peaks) - 1)
+        low, high = 1e30, -1e30
+        for peak in wave.peaks[from:max(to, from) + 1] { low, high = min(low, peak.low), max(high, peak.high) }
+        return
+    }
     if wave.peak_block > 0 && b - a >= wave.peak_block * 2 {
         start, end: int = (a + wave.peak_block - 1) / wave.peak_block, b / wave.peak_block
         low, high = 1e30, -1e30
