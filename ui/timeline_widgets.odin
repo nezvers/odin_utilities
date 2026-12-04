@@ -70,6 +70,9 @@ TimelineView :: struct {
     snap_pixels: f32,           // 0: 8
     tempo: f64,                 // beats per minute: above 0 the ruler counts bars and beats (the times stay seconds), see timeline_grid.odin
     beats_per_bar: int,         // 0: 4
+    snap_to_bars: bool,         // with `bar_segments`: starts and ends snap to the bar lines of the signatures instead of a multiple of `snap` (the Bar choice of the grid)
+    spans: []TimelineSpan,      // stretches of the ruler to tint (the caller's memory): the regions of a song
+    bar_segments: []TimelineBarSegment, // a ruler with several time signatures (the caller's memory); empty: `beats_per_bar` everywhere
     rect: Rect,                 // where the widget is on the screen (as drawn in the last frame)
     hover_clip: ClipHandle,
     hover_marker: MarkerHandle,
@@ -103,6 +106,7 @@ TimelineView :: struct {
     link_pending: bool,         // Shift on the body of a clip: a drag leaves linked copies behind (the clips that move are the originals)
     link_toggle: bool,          // ... and a click without a drag takes the clip out of the selection (Shift click toggles)
     grab_time: f64,
+    marker_start: f64,              // MARKER gesture: where the marker was when it was grabbed (a click on the flag keeps it there)
     grab_track: int,
     loop_anchor: f64,
     box_time: f64,              // the corners of the box: a time and a distance from the top of the lanes (before the scroll)
@@ -160,6 +164,7 @@ timelineSnapValue :: proc(view: ^TimelineView, value: f32) -> f32 {
 
 @(private)
 timelineSnap :: proc(view: ^TimelineView, time: f64) -> f64 {
+    if view.snap_to_bars && len(view.bar_segments) > 0 { return TimelineNearestBarLine(view.bar_segments, time) }
     if view.snap <= 0 { return time }
     return math.round(time / view.snap) * view.snap
 }
@@ -545,6 +550,7 @@ UiTimeline :: proc(ctx: ^Context, name: string, timeline: ^Timeline, view: ^Time
             view.grab_y, view.bend_start = mouse.y, lane.bend_fall if view.hover_bend_fall else lane.bend_rise
         case view.hover_marker != {}:
             marker: ^TimelineMarker = TimelineMarkerGet(timeline, view.hover_marker)
+            if interaction.double_clicked { timelineEmit(timeline, {kind = .MARKER_DOUBLE_CLICK, marker = view.hover_marker, time = marker.time}) }
             if shift {
                 marker.selected = !marker.selected
             } else if !marker.selected {
@@ -553,6 +559,7 @@ UiTimeline :: proc(ctx: ^Context, name: string, timeline: ^Timeline, view: ^Time
             }
             if marker.selected {
                 view.gesture, view.gesture_marker = .MARKER, view.hover_marker
+                view.grab_time, view.marker_start = time, marker.time
             }
         case mouse.y < lanes_top:
             if interaction.double_clicked {
@@ -839,7 +846,8 @@ UiTimeline :: proc(ctx: ^Context, name: string, timeline: ^Timeline, view: ^Time
                 }
             case .MARKER:
                 if marker := TimelineMarkerGet(timeline, view.gesture_marker); marker != nil {
-                    TimelineMarkerMove(timeline, view.gesture_marker, max(timelineSnapTime(timeline, view, time, true), 0))
+                    // the marker keeps its distance to the pointer, and a press without a move leaves it where it is
+                    if time != view.grab_time { TimelineMarkerMove(timeline, view.gesture_marker, max(timelineSnapTime(timeline, view, view.marker_start + (time - view.grab_time), true), 0)) }
                 }
             case .PAN:
                 view.origin = max(view.origin - f64(delta.x / zoom), 0)
@@ -1128,7 +1136,7 @@ TimelineDraw :: proc(ctx: ^Context, info: ^DrawInfo) {
         ruler: RulerDraw = {
             rect = {area.x, area.y, area.z, style.ruler_height}, origin = view.origin, zoom = zoom, step = TimelineRulerStep(zoom),
             loop_enabled = view.loop_enabled, loop_x = TimelineX(view, view.loop_start), loop_end_x = TimelineX(view, view.loop_end), user = style.user,
-            beat_seconds = TimelineBeatSeconds(view), beats_per_bar = TimelineBeatsPerBar(view),
+            beat_seconds = TimelineBeatSeconds(view), beats_per_bar = TimelineBeatsPerBar(view), bar_segments = view.bar_segments, spans = view.spans,
         }
         style.draw_ruler(ctx, &ruler)
     }

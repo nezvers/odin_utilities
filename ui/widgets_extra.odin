@@ -120,7 +120,7 @@ UiAvatar :: proc(ctx: ^Context, initials: string, color: Color, size: f32 = 0) {
 UiSegmented :: proc(ctx: ^Context, name: string, labels: []string, selected: ^int) -> (changed: bool) {
     track: Id = UiId(ctx, name)
     metrics: ^Metrics = &ctx.style.metrics
-    selected^ = clamp(selected^, 0, max(len(labels) - 1, 0))
+    // a value outside the labels (a screen that has no tab) leaves every segment unselected and stays as it is
     ElementOpen(ctx, {
         id = track,
         layout = {size = {Fit(), Fit()}, direction = .LEFT_TO_RIGHT, padding = PaddingAll(3), gap = 2},

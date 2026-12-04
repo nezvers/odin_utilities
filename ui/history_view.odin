@@ -39,6 +39,7 @@ TimelineEventLabel :: proc(kind: TimelineEventKind) -> string {
     case .MARKER_ADDED: return "Add marker"
     case .MARKER_REMOVED: return "Remove marker"
     case .MARKER_MOVED: return "Move marker"
+    case .MARKER_DOUBLE_CLICK: return "Edit"
     case .POINT_ADDED: return "Add point"
     case .POINT_MOVED: return "Move point"
     case .POINT_REMOVED: return "Remove point"

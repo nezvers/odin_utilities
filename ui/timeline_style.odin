@@ -80,6 +80,21 @@ ClipDraw :: struct {
     user: rawptr,
 }
 
+// One time signature of a ruler: from `start` (a time, a bar line) on, bars of `beats_per_bar` beats of `beat_length` time units, the first of them is bar number `first_bar` (counted from 0).
+// The segments are sorted, the first starts at 0, and each one is valid until the next starts.
+TimelineBarSegment :: struct {
+    start: f64,
+    first_bar: int,
+    beats_per_bar: int,
+    beat_length: f64,
+}
+
+// A stretch of time tinted on the ruler (a region of the song): from `start` to `end` in time units
+TimelineSpan :: struct {
+    start, end: f64,
+    color: Color,
+}
+
 // The ruler: a tick every `step` units, starting at a multiple of it, `zoom` pixels per unit, `origin` the time at the left edge of `rect`.
 RulerDraw :: struct {
     rect: Rect,
@@ -91,6 +106,8 @@ RulerDraw :: struct {
     loop_end_x: f32,
     beat_seconds: f64,          // above 0: count bars and beats (a beat is this long, `beats_per_bar` of them make a bar); 0: plain numbers, a tick every `step`
     beats_per_bar: int,
+    bar_segments: []TimelineBarSegment,     // several time signatures: the ruler counts bars by these (`beat_seconds` and `beats_per_bar` are then not used)
+    spans: []TimelineSpan,                  // tinted stretches, drawn under the ticks
     user: rawptr,
 }
 
