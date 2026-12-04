@@ -4,7 +4,7 @@ An image effect that makes a picture look like it went through NTSC composite vi
 [ntsc-rs](https://github.com/ntsc-rs/ntsc-rs) (MIT / ISC / Apache-2.0, a local checkout in the git ignored `references/ntsc-rs`); the code here is written again in Odin
 with the rules of this repository (no hidden allocations, buffers allocated once, plain data), it is not a translation line by line.
 
-Status: done. The 176 controls (`settings.odin`), the filters (`filter.odin`), YIQ and fields (`yiq.odin`), the NTSC chain (`effect.odin`), the noise (`noise.odin`), the VHS stages (`vhs.odin`)
+Status: done. The 177 controls (`settings.odin`), the filters (`filter.odin`), YIQ and fields (`yiq.odin`), the NTSC chain (`effect.odin`), the noise (`noise.odin`), the VHS stages (`vhs.odin`)
 and the plug-in (`ntsc.odin`) are written and tested; it was checked in a real host (Natron) and is listed in the effects demo. Bands of rows run on the host threads, filters and noise use SIMD
 lanes (`## Speed`).
 
@@ -31,7 +31,7 @@ initial condition (zero or the first sample) and an optional delay.
 
 ## Controls
 
-176 controls, all in `CONTROLS` (`settings.odin`) with name, label, kind, range and the default of ntsc-rs; the plug-in defines its parameters from that table and `SettingsFromValues`
+177 controls, all in `CONTROLS` (`settings.odin`) with name, label, kind, range and the default of ntsc-rs; the plug-in defines its parameters from that table and `SettingsFromValues`
 turns the values the host gives into `Settings`. Sections with a switch (composite noise, head switching, tracking noise, ringing, luma noise, chroma noise, VHS, scale) are a
 boolean parameter and the parameters of the section; a host without parameter groups shows them in a flat list (the `group` field names the section).
 
@@ -149,3 +149,6 @@ A "VCR deck" section (off by default; `vcr.odin`, between the signal and the TV)
 
 ### Camera fields
 **Fields** (Camera section) is what becomes of an interlaced camera's two fields: *One field* keeps the even lines and shows each twice, *Woven fields* puts the even lines of the frame and the odd lines of the frame before together (what moved between them breaks into comb teeth, which the compression then struggles with), *Blended fields* mixes every line with the two beside it (1-2-1), the cheap deinterlacing. It acts while the picture is read, so it works for RGB and RGBA pictures (not for alpha only or YUVA); the plug-in asks the host for the frame before. Progressive is the default.
+
+### Block colors (Video 1)
+**Codec** (Compression section) chooses how the picture is compressed: DCT (the default) or *Block colors*, Microsoft Video 1 (1992, Video for Windows): every 4 x 4 block becomes one, two or eight flat colours of 5 bits a channel, whichever is the cheapest that stays within the error the quality allows (quality 0 is nearly everything one colour, 100% nearly every block exact to 15 bits). It keeps full colour and has no deblocking, so block size, chroma and deblocking are ignored; generations, data loss, bit errors and fixed bitrate (it coarsens the error limit) still apply. Left out against the real codec: skipped blocks (a block that did not change is not sent, so it freezes between keyframes) need the frames before, which the replay of keyframes does not carry, and the bitrate limit is not modelled (there is no transform to count bits of). Each frame is coded alone.

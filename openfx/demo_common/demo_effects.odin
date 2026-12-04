@@ -1151,7 +1151,7 @@ script: []kit.Step = {
     kit.Click({buttonRect(0).x + 10, buttonRect(0).y + 10}),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return selected == 0 && output == other_reference && slots[0].curve_count == 3 && slots[0].curve_points[1][1] < 0.2 }, "the first instance is as it was: the other curve did not reach it"),
-    // NTSC: a plug-in with 176 controls in 16 sections. The controls are a scrolling lane with a fold per group; the render goes through the plug-in's own multi thread suite calls.
+    // NTSC: a plug-in with 177 controls in 16 sections. The controls are a scrolling lane with a fold per group; the render goes through the plug-in's own multi thread suite calls.
     kit.Click({buttonRect(3).x + 10, buttonRect(3).y + 10}),
     kit.Wait(4),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
