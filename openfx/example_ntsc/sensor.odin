@@ -14,18 +14,40 @@ SENSOR_MIN_ROWS :: 16                   // the row buffers live in the scratch p
 
 // The planes of a row as linear (camcorder) or plain (mosaic) RGB into three buffers
 @(private="file")
-sensorLoad :: proc(rows: ^Rows, y: int, out: [][]f32, linear: bool) {
+sensorLoad :: proc(rows: ^Rows, y: int, out: [][]f32, linear: bool, table: ^[SENSOR_TABLE + 1]f32 = nil) {
     width: int = rows.width
     for x in 0 ..< width {
         k: int = y * width + x
         r, g, b := YiqToRgb(rows.y[k], rows.i[k], rows.q[k])
-        if linear { r, g, b = sensorToLinear(r), sensorToLinear(g), sensorToLinear(b) }
+        if linear { r, g, b = sensorLookup(table, r), sensorLookup(table, g), sensorLookup(table, b) }
         out[0][x], out[1][x], out[2][x] = r, g, b
     }
 }
 
 @(private="file")
 sensorToLinear :: proc(v: f32) -> f32 { return math.pow(clamp(v, 0, 1), 2.2) }
+
+// The same through a table with linear interpolation: the curve is smooth on 0 .. 1 (the error of 4096 steps is below 1e-6), and a power is the most expensive thing the camcorder does per pixel
+SENSOR_TABLE :: 4096
+
+@(private="file")
+sensorTable :: proc(table: ^[SENSOR_TABLE + 1]f32) { for k in 0 ..= SENSOR_TABLE { table[k] = sensorToLinear(f32(k) / SENSOR_TABLE) } }
+
+@(private="file")
+sensorGammaTable :: proc(table: ^[SENSOR_TABLE + 1]f32) { for k in 0 ..= SENSOR_TABLE { table[k] = sensorToGamma(f32(k * k) / (SENSOR_TABLE * SENSOR_TABLE)) } }
+
+// The way back, tabulated over the square root of the value: v^(1/2.2) is steep at 0, but as a function of sqrt(v) it has a finite slope everywhere (the error is below 1e-4, under a level of 8 bits)
+@(private="file")
+sensorGammaLookup :: proc(table: ^[SENSOR_TABLE + 1]f32, v: f32) -> f32 {
+    return sensorLookup(table, math.sqrt(clamp(v, 0, 1)))
+}
+
+@(private="file")
+sensorLookup :: proc(table: ^[SENSOR_TABLE + 1]f32, v: f32) -> f32 {
+    at: f32 = clamp(v, 0, 1) * SENSOR_TABLE
+    k: int = min(int(at), SENSOR_TABLE - 1)
+    return table[k] + (table[k + 1] - table[k]) * (at - f32(k))
+}
 
 @(private="file")
 sensorToGamma :: proc(v: f32) -> f32 { return math.pow(clamp(v, 0, 1), 1 / 2.2) }
@@ -107,10 +129,14 @@ passSensorCamcorder :: proc(rows: ^Rows) {
     sums: []f32 = scratch[6 * width:7 * width + 5]          // width + 5 columns: x from -2 to width + 2
     ring: [3][]f32                                          // the colour signal of the last lines (before they are overwritten by the result)
     for slot in 0 ..< 3 { ring[slot] = scratch[(8 + slot) * width:(9 + slot) * width] }
+    table, gamma: [SENSOR_TABLE + 1]f32
+    sensorTable(&table)
+    sensorGammaTable(&gamma)
+    sensorLoad(rows, 0, lin[0][:], true, &table)
     // pass 1: the brightness and the colour signal of every line, kept in the planes of the line itself (the line below only reads rows further down)
     for y in 0 ..< count {
-        sensorLoad(rows, y, lin[0][:], true)
-        sensorLoad(rows, min(y + 1, count - 1), lin[1][:], true)
+        // the row below becomes the row of the next line: it is read once (the planes of the row above are written over, the copy stays)
+        sensorLoad(rows, min(y + 1, count - 1), lin[1][:], true, &table)
         for k in 0 ..< width + 5 {
             x: int = k - 2
             cx: int = clamp(x, 0, width - 1)
@@ -129,6 +155,7 @@ passSensorCamcorder :: proc(rows: ^Rows) {
             }
             rows.y[y * width + x], rows.i[y * width + x] = luma, acc * 0.125
         }
+        lin[0], lin[1] = lin[1], lin[0]
     }
     // pass 2: the colour a line lacks comes from the line two rows away in its field (the line two rows below for the first two)
     for y in 0 ..< count {
@@ -142,7 +169,7 @@ passSensorCamcorder :: proc(rows: ^Rows) {
             cr, cb: f32 = own, other
             if !red_line { cr, cb = other, own }
             green: f32 = (2 * luma - cr - cb) / 5
-            sensorStore(rows, y, x, sensorToGamma((cr + green) / 2), sensorToGamma(green), sensorToGamma((cb + green) / 2))
+            sensorStore(rows, y, x, sensorGammaLookup(&gamma, (cr + green) / 2), sensorGammaLookup(&gamma, green), sensorGammaLookup(&gamma, (cb + green) / 2))
         }
     }
 }
