@@ -54,6 +54,7 @@ Compression :: struct {
     datamosh: f32,                  // the chance that a keyframe is thrown away
     motion: MoshMotion,             // motion the decoder is told about that never happened
     motion_speed: f32,              // -1 .. 1
+    reuse: bool,                    // a render of the next frame builds on the last one (see MoshCache)
 }
 
 COMP_BLOCK_MAX :: 16

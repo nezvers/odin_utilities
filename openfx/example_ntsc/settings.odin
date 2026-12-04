@@ -278,6 +278,7 @@ Control :: enum {
     COMPRESSION_DATAMOSH,
     COMPRESSION_MOSH_MOTION,
     COMPRESSION_MOSH_SPEED,
+    COMPRESSION_MOSH_REUSE,
     VCR_DECK,
     VCR_SEED,
     VCR_SPEED,
@@ -501,6 +502,7 @@ CONTROLS := [Control]ControlInfo{
     .COMPRESSION_KEYFRAMES = {"compression_keyframes", "Keyframe interval", "Seconds between whole pictures. Between them the codec sends what moved, so lost blocks, thrown away keyframes and added motion stay until the next one; the plug-in finds them again from the last keyframe the decoder got, which costs time (0 codes every frame alone)", .DOUBLE, 0, 10, 0, false, nil, "compression"},
     .COMPRESSION_DATAMOSH = {"compression_datamosh", "Datamosh", "The chance that a keyframe is thrown away: the changes that follow are applied to the old picture, motion drags the previous scene around (needs a keyframe interval)", .DOUBLE, 0, 1, 0, false, nil, "compression"},
     .COMPRESSION_MOSH_MOTION = {"compression_mosh_motion", "Added motion", "Motion the decoder is told about that never happened, repeated until the next keyframe: the picture melts along it (needs a keyframe interval; turn up Datamosh to keep keyframes from repairing it)", .CHOICE, 0, 4, 0, false, COMPRESSION_MOTION_OPTIONS, "compression"},
+    .COMPRESSION_MOSH_REUSE = {"compression_mosh_reuse", "Reuse the frame before", "Playing forward, build on the last frame instead of replaying every frame since the keyframe: much faster, and the same picture unless a source frame before the last one was changed while the effect stayed on a later frame (the source of the last frame is checked)", .BOOL, 0, 1, 0, false, nil, "compression"},
     .COMPRESSION_MOSH_SPEED = {"compression_mosh_speed", "Motion speed", "How fast the added motion pushes the picture and which way (right or left, down or up, out or in, clockwise or counterclockwise); at 100% the edge moves a fortieth of the width a frame", .DOUBLE, -1, 1, 0.5, false, nil, "compression"},
     .VCR_DECK = {"vcr_deck", "VCR deck", "The picture played from a VHS tape in a VCR: tape wear and flaws, head dirt, skew, tracking (the Deck and Tape knobs of the Glitch stage of NTSCRT; the defects are drawn directly, not followed through time)", .BOOL, 0, 1, 0, false, nil, "vcr"},
     .VCR_SEED = {"vcr_seed", "Cassette", "Which cassette: its flaws are in other places", .INT, 0, 999, 1, false, nil, "vcr"},
@@ -601,7 +603,7 @@ SettingsFromValues :: proc(values: ControlValues) -> (settings: Settings) {
         smooth = whole(values, .COMPRESSION_UPSAMPLING) == 0, quality = real(values, .COMPRESSION_QUALITY), deblocking = real(values, .COMPRESSION_DEBLOCKING),
         generations = whole(values, .COMPRESSION_GENERATIONS), loss = real(values, .COMPRESSION_LOSS), pattern = LossPattern(whole(values, .COMPRESSION_LOSS_PATTERN)),
         concealment = Concealment(whole(values, .COMPRESSION_CONCEALMENT)), bit_errors = real(values, .COMPRESSION_BIT_ERRORS),
-        keyframes = real(values, .COMPRESSION_KEYFRAMES), datamosh = real(values, .COMPRESSION_DATAMOSH), motion = MoshMotion(whole(values, .COMPRESSION_MOSH_MOTION)), motion_speed = real(values, .COMPRESSION_MOSH_SPEED),
+        keyframes = real(values, .COMPRESSION_KEYFRAMES), datamosh = real(values, .COMPRESSION_DATAMOSH), motion = MoshMotion(whole(values, .COMPRESSION_MOSH_MOTION)), motion_speed = real(values, .COMPRESSION_MOSH_SPEED), reuse = flag(values, .COMPRESSION_MOSH_REUSE),
     }
     settings.camera = {
         enabled = flag(values, .CAMERA), noise = real(values, .CAMERA_NOISE), low_light = real(values, .CAMERA_LOW_LIGHT), reduction = real(values, .CAMERA_REDUCTION),
