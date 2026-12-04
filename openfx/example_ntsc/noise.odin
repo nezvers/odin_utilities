@@ -3,6 +3,7 @@
 package ntsc
 
 import "core:math"
+import "core:simd"
 import "core:testing"
 
 // What makes the noise of one pass differ from that of another (the numbers of ntsc-rs)
@@ -100,6 +101,35 @@ GradientCache :: struct {
     valid: bool,
 }
 
+Lanes4 :: #simd[4]f32
+
+// Four points of one octave: the same values as four calls of Simplex1dCached
+simplex4 :: proc(x: Lanes4, seed: i32, cache: ^GradientCache) -> Lanes4 {
+    x0, g0, g1: [4]f32
+    for lane in 0 ..< 4 {
+        point: f32 = simd.extract(x, lane)
+        i0: i32 = i32(point)
+        if f32(i0) > point { i0 -= 1 }
+        switch {
+        case cache.valid && cache.cell == i0:
+        case cache.valid && cache.cell + 1 == i0:
+            cache.first = cache.second
+            cache.second = gradient1d(seed, i0 + 1)
+        case:
+            cache.first, cache.second = gradient1d(seed, i0), gradient1d(seed, i0 + 1)
+        }
+        cache.cell, cache.valid = i0, true
+        x0[lane], g0[lane], g1[lane] = point - f32(i0), cache.first, cache.second
+    }
+    a: Lanes4 = simd.from_array(x0)
+    b: Lanes4 = a - 1
+    ta: Lanes4 = 1 - a * a
+    tb: Lanes4 = 1 - b * b
+    ta *= ta
+    tb *= tb
+    return (ta * ta * simd.from_array(g0) * a + tb * tb * simd.from_array(g1) * b) * 0.395
+}
+
 // Simplex1d with the gradients kept between calls; the same values as Simplex1d
 Simplex1dCached :: proc(x: f32, seed: i32, cache: ^GradientCache) -> f32 {
     i0: i32 = i32(x)                // floor without a call: the truncation is one too high below zero
@@ -148,14 +178,28 @@ noiseRow :: proc(ctx: ^Context, row: []f32, rng: Rng, index: int, noise: FbmNois
     frequency: f32 = noise.frequency / ctx.horizontal_scale
     amount: f32 = noise.intensity * 0.25
     caches: [5]GradientCache
-    for &sample, x in row {
+    // four samples at a time: the cells and gradients are looked up one lane after the other (the cache keeps the hash to once per cell), the polynomial is done in the vector
+    x: int
+    for ; x + 4 <= len(row); x += 4 {
+        base: Lanes4 = {(f32(x) + offset) * frequency, (f32(x + 1) + offset) * frequency, (f32(x + 2) + offset) * frequency, (f32(x + 3) + offset) * frequency}
+        sum: Lanes4 = simplex4(base, seed, &caches[0])
+        point: Lanes4 = base
+        for octave in 1 ..< octaves {
+            point *= 2
+            sum += simplex4(point, seed, &caches[octave])
+        }
+        row[x], row[x + 1], row[x + 2], row[x + 3] = row[x] + simd.extract(sum, 0) * amount, row[x + 1] + simd.extract(sum, 1) * amount, row[x + 2] + simd.extract(sum, 2) * amount, row[x + 3] + simd.extract(sum, 3) * amount
+    }
+    for ; x < len(row); x += 1 {
+        sample: ^f32 = &row[x]
+
         point: f32 = (f32(x) + offset) * frequency
         sum: f32 = Simplex1dCached(point, seed, &caches[0])
         for octave in 1 ..< octaves {
             point *= 2
             sum += Simplex1dCached(point, seed, &caches[octave])
         }
-        sample += sum * amount
+        sample^ += sum * amount
     }
 }
 
@@ -325,8 +369,8 @@ test_noise_with_kept_gradients_equals_noise_that_hashes_every_sample :: proc(t: 
     settings: Settings = SettingsDefault()
     ctx: Context = ContextMake(&settings, 480, 3, {1, 1})
     for noise in ([?]FbmNoise{{true, 0.5, 0.3, 1}, {true, 0.05, 0.3, 2}, {true, 0.9, 0.3, 5}, {true, 2.5, 0.3, 3}}) {
-        got: [200]f32
-        want: [200]f32
+        got: [203]f32
+        want: [203]f32
         rng: Rng = RngForPass(&ctx, .LUMA)
         noiseRow(&ctx, got[:], rng, 7, noise)
         line: Rng = RngMix(rng, 7)
