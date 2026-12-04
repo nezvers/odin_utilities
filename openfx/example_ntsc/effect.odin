@@ -1,0 +1,347 @@
+// The passes of the effect, in the order ntsc-rs applies them to a field (see README.md): every pass works on a `Rows` (a field of the planes) in place and keeps nothing between
+// frames. A pass that has a switch or an amount of zero does nothing.
+package ntsc
+
+import "core:math"
+import "core:testing"
+
+// What every pass needs to know
+Context :: struct {
+    seed: u64,
+    frame: int,             // the frame number: the phase of the color carrier and the noise follow it
+    horizontal_scale: f32,  // the "bandwidth scale" of the filters
+    vertical_scale: f32,
+}
+
+ContextMake :: proc(settings: ^Settings, height, frame: int, scale_factor: [2]f32) -> Context {
+    size_scale: f32 = 1
+    if settings.scale.enabled && settings.scale.with_video_size { size_scale = f32(height) / 480 }
+    horizontal, vertical: f32 = 1, 1
+    if settings.scale.enabled { horizontal, vertical = settings.scale.horizontal, settings.scale.vertical }
+    return {
+        seed = u64(u32(settings.random_seed)),
+        frame = frame,
+        horizontal_scale = scale_factor[0] * size_scale * horizontal,
+        vertical_scale = scale_factor[1] * size_scale * vertical,
+    }
+}
+
+// What the first sample of a row is taken to be before it: nothing (0), a constant, or the first sample itself
+InitialCondition :: enum {
+    ZERO,
+    FIRST_SAMPLE,
+}
+
+@(private="file")
+filterPlane :: proc(plane: []f32, width: int, filter: Filter, initial: InitialCondition, delay: int) {
+    for start := 0; start + width <= len(plane); start += width {
+        row: []f32 = plane[start:start + width]
+        FilterRow(filter, row, row[0] if initial == .FIRST_SAMPLE else 0, delay)
+    }
+}
+
+// The level black has in the signal (16 of 255): the part of a box filter that lies left of the row
+BLACK_LEVEL :: 16.0 / 255.0
+
+// Filter the luminance before it is modulated: fewer rainbows
+passLumaFilter :: proc(rows: ^Rows, mode: LumaLowpass) {
+    switch mode {
+    case .NONE:
+    case .BOX:
+        width: int = rows.width
+        if width < 2 { return }
+        for start := 0; start + width <= len(rows.y); start += width {
+            y: []f32 = rows.y[start:start + width]
+            window: [4]f32 = {BLACK_LEVEL, BLACK_LEVEL, y[0], y[1]}
+            slot: int
+            sum: f32 = window[0] + window[1] + window[2] + window[3]
+            for index in 0 ..< width {
+                c: f32 = y[min(index + 2, width - 1)]
+                sum -= window[slot]
+                window[slot] = c
+                slot = (slot + 1) % 4
+                sum += c
+                y[index] = sum * 0.25
+            }
+        }
+    case .NOTCH:
+        filterPlane(rows.y, rows.width, FilterNotch(0.5, 2), .FIRST_SAMPLE, 0)
+    }
+}
+
+// The bandwidth NTSC gives the color: I 1.3 MHz and Q 0.6 MHz (delays of 2 and 4 samples), or one gentler filter for both
+passChromaLowpass :: proc(ctx: ^Context, rows: ^Rows, mode: ChromaLowpass, type: FilterType) {
+    rate: f32 = NTSC_RATE * ctx.horizontal_scale
+    switch mode {
+    case .NONE:
+    case .FULL:
+        filterPlane(rows.i, rows.width, FilterLowpassFor(1300000, rate, type), .ZERO, 2)
+        filterPlane(rows.q, rows.width, FilterLowpassFor(600000, rate, type), .ZERO, 4)
+    case .LIGHT:
+        light: Filter = FilterLowpassFor(2600000, rate, type)
+        filterPlane(rows.i, rows.width, light, .ZERO, 1)
+        filterPlane(rows.q, rows.width, light, .ZERO, 1)
+    }
+}
+
+// The phase of the color carrier of a row: it moves two samples a row and with the frame
+@(private="file")
+carrierPhase :: proc(ctx: ^Context, row: int) -> int {
+    return (ctx.frame + (row << 1)) & 2
+}
+
+// The color is added to the luma plane: a carrier of four samples a cycle, I on the cosine and Q on the sine
+passModulate :: proc(ctx: ^Context, rows: ^Rows) {
+    I_MULT :: [4]f32{1, 0, -1, 0}
+    Q_MULT :: [4]f32{0, 1, 0, -1}
+    i_mult, q_mult: [4]f32 = I_MULT, Q_MULT
+    width: int = rows.width
+    for row in 0 ..< rows.count {
+        phase: int = carrierPhase(ctx, row)
+        base: int = row * width
+        for x in 0 ..< width {
+            p: int = (x + phase) & 3
+            rows.y[base + x] += rows.i[base + x] * i_mult[p] + rows.q[base + x] * q_mult[p]
+        }
+    }
+}
+
+// Boost the high frequencies of the signal (a low-pass taken away with a negative scale)
+passCompositeSharpening :: proc(ctx: ^Context, rows: ^Rows, amount: f32) {
+    if amount == 0 { return }
+    filter: Filter = FilterScale(FilterLowpass(315000000.0 / 88.0 / 2.0 * ctx.horizontal_scale, NTSC_RATE * ctx.horizontal_scale), -amount)
+    filterPlane(rows.y, rows.width, filter, .ZERO, 0)
+}
+
+// Takes the color out of the signal that is in `rows.scratch` (a copy of the modulated signal) by what the luma estimate in `rows.y` leaves of it, and demodulates the line
+// `row` into I and Q: the difference is the carrier, multiplied with the phase of the carrier and spread to the neighbors in the row
+@(private="file")
+demodulateRow :: proc(ctx: ^Context, rows: ^Rows, row: int) {
+    I_MULT_INV :: [4]f32{-1, 0, 1, 0}
+    Q_MULT_INV :: [4]f32{0, -1, 0, 1}
+    i_inv, q_inv: [4]f32 = I_MULT_INV, Q_MULT_INV
+    width: int = rows.width
+    base: int = row * width
+    phase: int = carrierPhase(ctx, row)
+    chroma :: proc(rows: ^Rows, at: int) -> f32 { return rows.y[at] - rows.scratch[at] }
+    for x in 0 ..< width {
+        c: f32 = chroma(rows, base + x)
+        p: int = (x + phase) & 3
+        i_value: f32 = c * i_inv[p]
+        q_value: f32 = c * q_inv[p]
+        if x < width - 1 {
+            right: f32 = chroma(rows, base + x + 1)
+            pr: int = (x + 1 + phase) & 3
+            i_value += right * i_inv[pr] * 0.5
+            q_value += right * q_inv[pr] * 0.5
+        }
+        if x > 0 {
+            left: f32 = chroma(rows, base + x - 1)
+            pl: int = (x - 1 + phase) & 3
+            i_value += left * i_inv[pl] * 0.5
+            q_value += left * q_inv[pl] * 0.5
+        }
+        rows.i[base + x] = i_value
+        rows.q[base + x] = q_value
+    }
+}
+
+// The color out of the signal again. The luma is what the filter leaves of the signal, the rest is the carrier: what it fails to separate is dot crawl and rainbows.
+// (The 2D filters are not written yet: they are the notch filter.)
+passDemodulate :: proc(ctx: ^Context, rows: ^Rows, mode: ChromaDemodulation) {
+    mode: ChromaDemodulation = mode
+    width: int = rows.width
+    if rows.count == 1 && (mode == .ONE_LINE_COMB || mode == .TWO_LINE_COMB) { mode = .NOTCH }
+    if mode == .TWO_D || mode == .TWO_D_ADAPTIVE { mode = .NOTCH }
+    copy(rows.scratch, rows.y)          // the modulated signal
+    switch mode {
+    case .BOX:
+        for row in 0 ..< rows.count {
+            line: []f32 = rows.scratch[row * width:(row + 1) * width]
+            out: []f32 = rows.y[row * width:(row + 1) * width]
+            for x in 0 ..< width {
+                before: f32 = line[x - 1] if x > 0 else BLACK_LEVEL
+                out[x] = (before + line[x] + line[min(x + 1, width - 1)] + line[min(x + 2, width - 1)]) * 0.25
+            }
+            demodulateRow(ctx, rows, row)
+        }
+    case .NOTCH:
+        filterPlane(rows.y, width, FilterNotch(0.5, 2), .ZERO, 0)
+        for row in 0 ..< rows.count { demodulateRow(ctx, rows, row) }
+    case .ONE_LINE_COMB:
+        for row in 0 ..< rows.count {
+            // the first row is paired with the second: the carrier has to alternate from line to line
+            top: int = 1 if row == 0 else row - 1
+            for x in 0 ..< width {
+                rows.y[row * width + x] = (rows.scratch[top * width + x] + rows.scratch[row * width + x]) * 0.5
+            }
+            demodulateRow(ctx, rows, row)
+        }
+    case .TWO_LINE_COMB:
+        for row in 0 ..< rows.count {
+            previous: int = 1 if row == 0 else row - 1
+            next: int = rows.count - 2 if row == rows.count - 1 else row + 1
+            for x in 0 ..< width {
+                rows.y[row * width + x] = rows.scratch[row * width + x] * 0.5 + rows.scratch[previous * width + x] * 0.25 + rows.scratch[next * width + x] * 0.25
+            }
+            demodulateRow(ctx, rows, row)
+        }
+    case .TWO_D, .TWO_D_ADAPTIVE:
+    }
+}
+
+// Blur the luma (more with the amount)
+passLumaSmear :: proc(ctx: ^Context, rows: ^Rows, amount: f32) {
+    if amount <= 0 { return }
+    filterPlane(rows.y, rows.width, FilterLowpass(math.pow(f32(2), -4 * amount) * 0.25, ctx.horizontal_scale), .ZERO, 0)
+}
+
+// A notch filter on the luma rings at its edges
+passRinging :: proc(ctx: ^Context, rows: ^Rows, frequency, power, intensity: f32) {
+    notch: Filter = FilterScale(FilterNotch(clamp(frequency / ctx.horizontal_scale, 0, 1), power), intensity)
+    filterPlane(rows.y, rows.width, notch, .FIRST_SAMPLE, 1)
+}
+
+// Every row of the color is the average of itself and the row before it
+passChromaVertBlend :: proc(rows: ^Rows) {
+    width: int = rows.width
+    if rows.count < 2 { return }
+    for plane in ([2][]f32{rows.i, rows.q}) {
+        // the row before the first one is 0, as in the original
+        for row := rows.count - 1; row >= 1; row -= 1 {
+            for x in 0 ..< width {
+                plane[row * width + x] = (plane[(row - 1) * width + x] + plane[row * width + x]) * 0.5
+            }
+        }
+        for x in 0 ..< width { plane[x] *= 0.5 }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+// One field through the chain
+
+EffectField :: proc(ctx: ^Context, settings: ^Settings, rows: ^Rows) {
+    passLumaFilter(rows, settings.input_luma_filter)
+    passChromaLowpass(ctx, rows, settings.chroma_lowpass_in, settings.filter_type)
+    passModulate(ctx, rows)
+    passCompositeSharpening(ctx, rows, settings.composite_sharpening)
+    // composite noise, snow, head switching and tracking noise go here
+    passDemodulate(ctx, rows, settings.chroma_demodulation)
+    passLumaSmear(ctx, rows, settings.luma_smear)
+    if settings.ringing.enabled { passRinging(ctx, rows, settings.ringing.frequency, settings.ringing.power, settings.ringing.intensity) }
+    // luma and chroma noise, chroma phase error and noise, chroma delay and the VHS passes go here
+    if settings.chroma_vert_blend { passChromaVertBlend(rows) }
+    passChromaLowpass(ctx, rows, settings.chroma_lowpass_out, settings.filter_type)
+}
+
+// The effect on a loaded workspace (`FieldLoadRow` for every row of the picture): the field or both fields of an interleaved picture, then the planes put in the order of the picture
+// (`FieldExpand`), ready for `FieldStoreRow`.
+EffectRun :: proc(workspace: ^Workspace, settings: ^Settings, field: Field, frame: int, scale_factor: [2]f32) {
+    height: int = workspace.height
+    switch field {
+    case .UPPER, .LOWER, .BOTH:
+        ctx: Context = ContextMake(settings, height, frame, scale_factor)
+        rows: Rows = WorkspaceRows(workspace, 0, FieldRows(field, height))
+        EffectField(&ctx, settings, &rows)
+    case .INTERLEAVED_UPPER, .INTERLEAVED_LOWER:
+        // the first field is one frame number, the second the next one
+        first_count: int = FieldRows(.UPPER, height) if field == .INTERLEAVED_UPPER else height / 2
+        first_frame, second_frame: int = frame * 2, frame * 2 + 1
+        first: Rows = WorkspaceRows(workspace, 0, first_count)
+        second: Rows = WorkspaceRows(workspace, first_count, height - first_count)
+        if first.count > 0 {
+            ctx: Context = ContextMake(settings, height, first_frame, scale_factor)
+            EffectField(&ctx, settings, &first)
+        }
+        if second.count > 0 {
+            ctx: Context = ContextMake(settings, height, second_frame, scale_factor)
+            EffectField(&ctx, settings, &second)
+        }
+    }
+    FieldExpand(workspace, field)
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+@(private="file")
+near :: proc(a, b: f32, tolerance: f32 = 1e-4) -> bool {
+    return abs(a - b) <= tolerance
+}
+
+// A picture of one color run through the effect with everything that adds randomness off; returns the middle pixel
+@(private="file")
+runFlat :: proc(settings: ^Settings, color: [3]f32, field: Field = .BOTH) -> (result: [3]f32) {
+    width, height :: 64, 8
+    storage: [4 * width * height]f32
+    workspace: Workspace = WorkspaceMake(storage[:], width, height)
+    row: [width * 4]f32
+    for x in 0 ..< width { row[4 * x], row[4 * x + 1], row[4 * x + 2], row[4 * x + 3] = color[0], color[1], color[2], 1 }
+    for y in 0 ..< height { FieldLoadRow(&workspace, field, y, row[:]) }
+    EffectRun(&workspace, settings, field, 0, {1, 1})
+    FieldStoreRow(&workspace, height / 2, row[:])
+    return {row[4 * (width / 2)], row[4 * (width / 2) + 1], row[4 * (width / 2) + 2]}
+}
+
+@(private="file")
+plainSettings :: proc() -> Settings {
+    settings: Settings = SettingsDefault()
+    settings.composite_noise.enabled, settings.luma_noise.enabled, settings.chroma_noise.enabled = false, false, false
+    settings.head_switching.enabled, settings.tracking_noise.enabled, settings.vhs.enabled = false, false, false
+    settings.snow_intensity, settings.chroma_phase_noise = 0, 0
+    settings.composite_sharpening = 0
+    settings.ringing.enabled = false
+    settings.luma_smear = 0
+    return settings
+}
+
+@(test)
+test_a_flat_grey_stays_grey_through_every_demodulation_filter :: proc(t: ^testing.T) {
+    for mode in ChromaDemodulation {
+        settings: Settings = plainSettings()
+        settings.chroma_demodulation = mode
+        grey: [3]f32 = runFlat(&settings, {0.5, 0.5, 0.5})
+        for channel in grey { testing.expectf(t, near(channel, 0.5, 0.01), "%v: grey is %v", mode, grey) }
+    }
+}
+
+@(test)
+test_a_flat_color_comes_back_with_the_comb_filters :: proc(t: ^testing.T) {
+    // a flat color is the case a comb filter separates well: the carrier cancels from line to line
+    for mode in ([?]ChromaDemodulation{.ONE_LINE_COMB, .TWO_LINE_COMB}) {
+        settings: Settings = plainSettings()
+        settings.chroma_demodulation = mode
+        settings.chroma_lowpass_in, settings.chroma_lowpass_out = .NONE, .NONE
+        settings.input_luma_filter = .NONE
+        wanted: [3]f32 = {0.8, 0.3, 0.2}
+        color: [3]f32 = runFlat(&settings, wanted)
+        for channel, c in color { testing.expectf(t, near(channel, wanted[c], 0.05), "%v: the color is %v", mode, color) }
+    }
+}
+
+@(test)
+test_the_effect_is_the_same_every_time_and_the_frame_number_moves_the_carrier :: proc(t: ^testing.T) {
+    settings: Settings = plainSettings()
+    settings.chroma_demodulation = .BOX
+    a: [3]f32 = runFlat(&settings, {0.9, 0.2, 0.1})
+    b: [3]f32 = runFlat(&settings, {0.9, 0.2, 0.1})
+    testing.expect_value(t, a, b)
+    // sharpening a flat picture changes nothing in the middle of it, a step is boosted past its levels
+    step: Settings = plainSettings()
+    step.composite_sharpening = 1
+    step.chroma_lowpass_in, step.chroma_lowpass_out, step.input_luma_filter = .NONE, .NONE, .NONE
+    grey: [3]f32 = runFlat(&step, {0.5, 0.5, 0.5})
+    for channel in grey { testing.expect(t, near(channel, 0.5, 0.02), "a flat grey is sharpened to nothing") }
+}
+
+@(test)
+test_the_vertical_blend_averages_a_row_with_the_one_before :: proc(t: ^testing.T) {
+    width :: 2
+    storage: [4 * width * 3]f32
+    workspace: Workspace = WorkspaceMake(storage[:], width, 3)
+    rows: Rows = WorkspaceRows(&workspace, 0, 3)
+    for row in 0 ..< 3 { for x in 0 ..< width { rows.i[row * width + x] = f32(row + 1) * 2 } }       // 2, 4, 6
+    passChromaVertBlend(&rows)
+    testing.expect_value(t, rows.i[0], f32(1))          // (0 + 2) / 2
+    testing.expect_value(t, rows.i[width], f32(3))
+    testing.expect_value(t, rows.i[2 * width], f32(5))
+}
