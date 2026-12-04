@@ -611,8 +611,8 @@ test_the_ntsc_plugin_describes_its_controls_and_renders_a_repeatable_picture :: 
     for v, i in ([4]c.int{0, 0, width, height}) { OfxMockSetInt(&render_args, OFX_IMAGE_EFFECT_PROP_RENDER_WINDOW, v, i) }
     render :: proc(t: ^testing.T, mock: ^OfxMockHost, plugin: ^OfxPlugin, effect: OfxImageEffectHandle, args: ^OfxMockSet, input: ^[height][width][4]f32) -> (output: [height][width][4]f32) {
         mock.images_used = 0
-        testing.expect(t, OfxMockSetClipImage(mock, OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, input, width, height, width * 16, OFX_BIT_DEPTH_FLOAT))
-        testing.expect(t, OfxMockSetClipImage(mock, OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, &output, width, height, width * 16, OFX_BIT_DEPTH_FLOAT))
+        testing.expect(t, OfxMockSetClipImage(mock, OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, rawptr(input), width, height, width * 16, OFX_BIT_DEPTH_FLOAT))
+        testing.expect(t, OfxMockSetClipImage(mock, OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, rawptr(&output), width, height, width * 16, OFX_BIT_DEPTH_FLOAT))
         testing.expect_value(t, OfxPluginAction(plugin, OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), OfxMockSetHandle(args)), OFX_STAT_OK)
         return
     }
