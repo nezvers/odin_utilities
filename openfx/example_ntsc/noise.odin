@@ -19,6 +19,7 @@ NoisePass :: enum u64 {
     HEAD_SWITCHING_JITTER = 8,
     CHROMA_Q = 9,
     LUMA = 10,
+    TV_TEAR = 11,
 }
 
 // SplitMix64: the state moves by a constant, a finalizer mixes it (cheap, and `RngMix` forks it)
