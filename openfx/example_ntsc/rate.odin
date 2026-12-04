@@ -36,22 +36,37 @@ rateHistogram :: proc(comp: Compression, planes: [3][]f32, width, count: int, in
     return
 }
 
+// What the walk of the frame before leaves for the next frame (the state after it, not its planes: the frame the decoder shows is loaded again). With it a frame takes one step instead of the whole
+// walk; the one thing it does not see is a source frame earlier than the last one edited while the effect sits on a later frame.
+RateCache :: struct {
+    valid: bool,
+    frame, start, width, count: int,
+    key: u64,
+    fill: f64,                              // the debt after `frame`
+    shown: int,                             // the frame the decoder showed at `frame`
+}
+
 // Walks the frames from the last keyframe to `frame`. Returns the bits the buffer is in debt before `frame` and the frame the decoder shows at `frame`: the last one that was sent (`frame` itself unless
 // it was skipped).
 // `planes` are used as scratch (any 12 planes of the size of a field); `load` gives the planes of a source frame. false when a frame could not be loaded.
-RateReplay :: proc(comp: Compression, interval, frame, width, count: int, planes: ^MoshPlanes, load: MoshLoad, user: rawptr, runner: Runner = {}) -> (fill: f64, shown: int, ok: bool) {
+RateReplay :: proc(comp: Compression, interval, frame, width, count: int, planes: ^MoshPlanes, load: MoshLoad, user: rawptr, runner: Runner = {}, cache: ^RateCache = nil, key: u64 = 0) -> (fill: f64, shown: int, ok: bool) {
     assert(interval > 0, "the buffer needs keyframes")
     start: int = MoshStart(comp, interval, frame)
     shown = start
     share: f64 = compBitsPerPixel(comp.bitrate) * f64(width * count)
     capacity: f64 = f64(comp.buffer_frames) * share
-    if share <= 0 || start >= frame { return 0, frame, true }
+    if share <= 0 { return 0, frame, true }
     coarsest: f32 = compCoarsest(comp)
     before: f64
     now, sent, diff: [3][]f32 = planes.now, planes.before, planes.next      // the frame, the last frame that was sent, their difference
-    for f in start ..= frame {
+    first: int = start
+    if cache != nil && cache.valid && cache.frame == frame - 1 && cache.start == start && cache.key == key && cache.width == width && cache.count == count && frame > start {
+        if !load(user, cache.shown, sent) { cache.valid = false; return 0, frame, false }
+        fill, shown, first = cache.fill, cache.shown, frame
+    }
+    for f in first ..= frame {
         if f == frame { before = fill }
-        if !load(user, f, now) { return 0, frame, false }
+        if !load(user, f, now) { if cache != nil { cache.valid = false }; return 0, frame, false }
         if f == start {
             hist: CompHistogram = rateHistogram(comp, now, width, count, true, runner)
             _, bits, _ := compFit(&hist, 1, coarsest, share + capacity)
@@ -70,6 +85,7 @@ RateReplay :: proc(comp: Compression, interval, frame, width, count: int, planes
         shown = f
         now, sent = sent, now
     }
+    if cache != nil { cache^ = {valid = true, frame = frame, start = start, width = width, count = count, key = key, fill = fill, shown = shown} }
     return before, shown, true
 }
 
@@ -97,4 +113,25 @@ testRateReplay :: proc(t: ^testing.T) {
     comp.bitrate = 0.001                                                                 // two bits a pixel: all of it fits
     fill, shown, ok = RateReplay(comp, 6, 4, width, height, &planes, moshTestLoad, &test)
     testing.expect(t, ok && shown == 4 && fill == 0, "a generous share sends every frame")
+}
+
+@(test)
+testRateCache :: proc(t: ^testing.T) {
+    context.allocator = context.temp_allocator
+    width, height: int = 32, 32
+    storage: []f32 = make([]f32, 12 * width * height)
+    test, planes := moshSetup(width, height, 8, 3, storage)
+    state: u32 = 99
+    for n in 0 ..< 8 { for p in 0 ..< 3 { for k in 0 ..< width * height {
+        state = state * 1664525 + 1013904223
+        test.frames[n][p][k] = f32(state >> 8) / f32(1 << 24)
+    } } }
+    comp: Compression = SettingsDefault().compression
+    comp.enabled, comp.keyframes, comp.bitrate, comp.buffer_frames = true, 8, 0.8, 2
+    cache: RateCache
+    for frame in 0 ..< 8 {
+        fill, shown, ok := RateReplay(comp, 8, frame, width, height, &planes, moshTestLoad, &test, {}, &cache, 1)
+        fill2, shown2, ok2 := RateReplay(comp, 8, frame, width, height, &planes, moshTestLoad, &test)
+        testing.expect(t, ok && ok2 && fill == fill2 && shown == shown2, "the step on the cache gives the walk")
+    }
 }
