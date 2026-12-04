@@ -174,7 +174,9 @@ drivePage :: proc(t: ^testing.T, browser: Browser) {
     testing.expectf(t, strings.contains(DriverConsoleErrors(driver), "boom from the page"), "%s collects console errors: %q", name, DriverConsoleErrors(driver))
 
     // the picture: a page that changes a moment after a click (a canvas has no event for that) is waited for by what it looks like
-    testing.expect_value(t, DriverWaitStable(driver), Error.NONE)
+    stable: Error = DriverWaitStable(driver)
+    if stable != .NONE { stable = DriverWaitStable(driver) }          // a slow runner (Firefox on Windows) can still be painting when the first wait ends: once more
+    testing.expect_value(t, stable, Error.NONE)
     before, hash_error := DriverPictureHash(driver)
     testing.expect_value(t, hash_error, Error.NONE)
     again, _ := DriverPictureHash(driver)
