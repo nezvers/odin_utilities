@@ -255,18 +255,26 @@ passRinging :: proc(ctx: ^Context, rows: ^Rows, frequency, power, intensity: f32
     filterPlane(rows.y, rows.width, notch, .FIRST_SAMPLE, 1)
 }
 
-// Every row of the color is the average of itself and the row before it
-passChromaVertBlend :: proc(rows: ^Rows) {
+// Every row of the color is the average of itself and the row before it (the row before the first is 0, as in the original). In two steps for bands of rows, like the chroma
+// delay: the blended rows of the band go to its scratch rows, then they are stored.
+passChromaVertBlendCompute :: proc(whole: ^Rows, rows: ^Rows, plane: int) {
     width: int = rows.width
-    if rows.count < 2 { return }
-    for plane in ([2][]f32{rows.i, rows.q}) {
-        // the row before the first one is 0, as in the original
-        for row := rows.count - 1; row >= 1; row -= 1 {
-            for x in 0 ..< width {
-                plane[row * width + x] = (plane[(row - 1) * width + x] + plane[row * width + x]) * 0.5
-            }
+    source: []f32 = planeOf(whole, plane)
+    for row in 0 ..< rows.count {
+        at: int = rows.first + row
+        for x in 0 ..< width {
+            before: f32 = source[(at - 1) * width + x] if at > 0 else 0
+            rows.scratch[row * width + x] = (before + source[at * width + x]) * 0.5
         }
-        for x in 0 ..< width { plane[x] *= 0.5 }
+    }
+}
+
+// The whole field at once (what the tests use)
+passChromaVertBlend :: proc(rows: ^Rows) {
+    if rows.count < 2 { return }
+    for plane in 0 ..< 2 {
+        passChromaVertBlendCompute(rows, rows, plane)
+        passScratchStore(rows, plane)
     }
 }
 
@@ -282,7 +290,7 @@ Runner :: struct {
 }
 
 @(private="file")
-BandStage :: enum { INPUT, COPY, MIDDLE, TAPE, SHARPEN, OUTPUT }
+BandStage :: enum { INPUT, COPY, MIDDLE, DELAY, BLEND, STORE, TAPE, SHARPEN, OUTPUT }
 
 @(private="file")
 Band :: struct {
@@ -291,6 +299,7 @@ Band :: struct {
     rows: ^Rows,
     stage: BandStage,
     demodulation: ChromaDemodulation,
+    plane: int,                             // the colour plane of the delay, blend and store stages
 }
 
 // The passes that write only their own row, in the order of the chain; the stages between them (head switching, tracking noise, chroma delay, edge wave, chroma loss, vertical blend)
@@ -324,6 +333,9 @@ bandBody :: proc(part, parts: int, arg: rawptr) {
         }
         if settings.chroma_phase_error > 0 { passChromaPhaseError(&rows, settings.chroma_phase_error) }
         if settings.chroma_phase_noise > 0 { passChromaPhaseNoise(ctx, &rows, settings.chroma_phase_noise) }
+    case .DELAY: passChromaDelayCompute(ctx, band.rows, &rows, band.plane, settings.chroma_delay_horizontal, settings.chroma_delay_vertical)
+    case .BLEND: passChromaVertBlendCompute(band.rows, &rows, band.plane)
+    case .STORE: passScratchStore(&rows, band.plane)
     case .TAPE: passTapeSpeed(ctx, &rows, settings.vhs.tape_speed, settings.filter_type)
     case .SHARPEN: passVhsSharpen(ctx, &rows, settings)
     case .OUTPUT: passChromaLowpass(ctx, &rows, settings.chroma_lowpass_out, settings.filter_type)
@@ -350,7 +362,11 @@ EffectField :: proc(ctx: ^Context, settings: ^Settings, rows: ^Rows, runner: Run
     runBand(runner, &band, .COPY)           // every row is copied before any band demodulates: the filters read the rows around
     runBand(runner, &band, .MIDDLE)
     if settings.chroma_delay_horizontal != 0 || settings.chroma_delay_vertical != 0 {
-        passChromaDelay(ctx, rows, settings.chroma_delay_horizontal, settings.chroma_delay_vertical)
+        for plane in 0 ..< 2 {
+            band.plane = plane
+            runBand(runner, &band, .DELAY)
+            runBand(runner, &band, .STORE)
+        }
     }
     if settings.vhs.enabled {
         if settings.vhs.edge_wave && settings.vhs.edge_wave_intensity > 0 { passVhsEdgeWave(ctx, rows, settings) }
@@ -358,7 +374,13 @@ EffectField :: proc(ctx: ^Context, settings: ^Settings, rows: ^Rows, runner: Run
         passChromaLoss(ctx, rows, settings.vhs.chroma_loss)
         if settings.vhs.sharpen { runBand(runner, &band, .SHARPEN) }
     }
-    if settings.chroma_vert_blend { passChromaVertBlend(rows) }
+    if settings.chroma_vert_blend && rows.count >= 2 {
+        for plane in 0 ..< 2 {
+            band.plane = plane
+            runBand(runner, &band, .BLEND)
+            runBand(runner, &band, .STORE)
+        }
+    }
     runBand(runner, &band, .OUTPUT)
 }
 

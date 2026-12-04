@@ -106,39 +106,39 @@ passTrackingNoise :: proc(ctx: ^Context, rows: ^Rows, settings: ^Settings) {
     }
 }
 
-// Moves the color planes sideways (a fraction of a sample is fine) and down or up whole rows
-passChromaDelay :: proc(ctx: ^Context, rows: ^Rows, horizontal: f32, vertical: int) {
+// The chroma plane `plane` (0 I, 1 Q) of a run of rows
+planeOf :: proc(rows: ^Rows, plane: int) -> []f32 {
+    return rows.i if plane == 0 else rows.q
+}
+
+// The colour planes moved sideways (a fraction of a sample is fine) and down or up whole rows. It is done in two steps so that bands of rows can work at the same time: the
+// moved rows of the band are written to the scratch rows of the band (reading any row of the whole field), then every band stores its scratch rows into the plane.
+passChromaDelayCompute :: proc(ctx: ^Context, whole: ^Rows, rows: ^Rows, plane: int, horizontal: f32, vertical: int) {
     shift: f32 = horizontal * ctx.horizontal_scale
     down: int = int(math.round(f32(vertical) * ctx.vertical_scale))
-    width, count: int = rows.width, rows.count
-    if shift == 0 && down == 0 { return }
-    for plane in ([2][]f32{rows.i, rows.q}) {
-        if down > 0 {
-            for row := count - 1; row >= 0; row -= 1 {
-                dst: []f32 = rowOf(plane, width, row)
-                if row < down {
-                    for &sample in dst { sample = 0 }
-                } else if shift == 0 {
-                    copy(dst, rowOf(plane, width, row - down))
-                } else {
-                    shiftRowTo(rowOf(plane, width, row - down), dst, shift, .ZERO)
-                }
-            }
-        } else if down < 0 {
-            up: int = -down
-            for row in 0 ..< count {
-                dst: []f32 = rowOf(plane, width, row)
-                if row + up >= count {
-                    for &sample in dst { sample = 0 }
-                } else if shift == 0 {
-                    copy(dst, rowOf(plane, width, row + up))
-                } else {
-                    shiftRowTo(rowOf(plane, width, row + up), dst, shift, .ZERO)
-                }
-            }
-        } else {
-            for row in 0 ..< count { shiftRow(rowOf(plane, width, row), rowOf(rows.scratch, width, row), shift, .ZERO) }
+    width: int = rows.width
+    source: []f32 = planeOf(whole, plane)
+    for row in 0 ..< rows.count {
+        from: int = rows.first + row - down
+        dst: []f32 = rowOf(rows.scratch, width, row)
+        switch {
+        case from < 0 || from >= whole.count: for &sample in dst { sample = 0 }
+        case shift == 0: copy(dst, rowOf(source, width, from))
+        case: shiftRowTo(rowOf(source, width, from), dst, shift, .ZERO)
         }
+    }
+}
+
+// The rows kept in the scratch plane go back into a colour plane
+passScratchStore :: proc(rows: ^Rows, plane: int) {
+    copy(planeOf(rows, plane), rows.scratch)
+}
+
+// The whole field at once (what the tests use)
+passChromaDelay :: proc(ctx: ^Context, rows: ^Rows, horizontal: f32, vertical: int) {
+    for plane in 0 ..< 2 {
+        passChromaDelayCompute(ctx, rows, rows, plane, horizontal, vertical)
+        passScratchStore(rows, plane)
     }
 }
 
