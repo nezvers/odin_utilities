@@ -63,7 +63,7 @@ passHeadSwitching :: proc(ctx: ^Context, rows: ^Rows, settings: ^Settings) {
         }
         // the whole row is shifted but only the part right of the start is taken
         shiftRowTo(line, temp, noisy, .ZERO)
-        jitter_rng: Rng = RngMix(RngForPass(ctx, .HEAD_SWITCHING_JITTER), 0)
+        jitter_rng: Rng = RngForPass(ctx, .HEAD_SWITCHING_JITTER)
         spread: f32 = (RngFloat(&jitter_rng) + RngFloat(&jitter_rng)) * 0.5       // two numbers averaged: the start stays near the middle of its range
         jitter: f32 = (spread - 0.5) * s.mid_line_jitter
         from: int = int(f32(width) * (s.mid_line_position + jitter))
@@ -87,9 +87,9 @@ passTrackingNoise :: proc(ctx: ^Context, rows: ^Rows, settings: ^Settings) {
     width, count: int = rows.width, rows.count
     if total == 0 { return }
     rng: Rng = RngForPass(ctx, .TRACKING)
-    seed_rng: Rng = rng
-    noise_seed: i32 = RngSeed(&seed_rng)
-    offset: f32 = RngFloat(&seed_rng) * f32(count)
+    // the seed and the offset of the wave are the first numbers of this generator, the noise and the snow of the rows fork from what is left (as in ntsc-rs)
+    noise_seed: i32 = RngSeed(&rng)
+    offset: f32 = RngFloat(&rng) * f32(count)
     start: int = max(count, total) - total
     cut_off: int = max(total - count, 0)
     for row in start ..< count {
