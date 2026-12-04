@@ -310,7 +310,7 @@ mark :: proc(runner: Runner, stage: string) {
 }
 
 @(private="file")
-BandStage :: enum { INPUT, MODULATE, COMPOSITE, SNOW, RF_SIGNAL, COPY, DEMOD, MIDDLE, NOISE, PHASE, DELAY, BLEND, STORE, WAVE, TAPE, SHARPEN, OUTPUT, RF_DECODE, TV_SHIFT, RES_COLUMNS, RES_ROWS, RES_STORE, CRT_LINEAR, CRT_GLOW_COLUMNS, CRT_GLOW_ROWS, CRT_SCAN, CRT_WARP, CRT_FINISH }
+BandStage :: enum { INPUT, MODULATE, COMPOSITE, SNOW, RF_SIGNAL, COPY, DEMOD, MIDDLE, NOISE, PHASE, DELAY, BLEND, STORE, WAVE, TAPE, SHARPEN, OUTPUT, RF_DECODE, TV_SHIFT, RES_COLUMNS, RES_ROWS, RES_STORE, CRT_LINEAR, CRT_GLOW_COLUMNS, CRT_GLOW_ROWS, CRT_SCAN, CRT_WARP, CRT_FINISH, CAM_PIXELS, CAM_FILTERS }
 
 @(private="file")
 Band :: struct {
@@ -353,6 +353,8 @@ bandBody :: proc(part, parts: int, arg: rawptr) {
     case .CRT_SCAN: passCrtScanlines(&rows, settings.crt, crtLines(settings.crt, settings.resolution, rows.width, count), band.rows.first + count)
     case .CRT_WARP: passCrtWarpCompute(band.rows^, &rows, settings.crt, band.plane, band.rows.count)
     case .CRT_FINISH: passCrtFinish(ctx, &rows, settings.crt, band.rows.count)
+    case .CAM_PIXELS: passCameraPixels(ctx, &rows, settings.camera, band.rows.scratch[:rows.width])
+    case .CAM_FILTERS: passCameraFilters(ctx, &rows, settings.camera)
     case .TV_SHIFT: passTvShift(ctx, &rows, settings.tv, band.rows.first + count)
     case .RF_SIGNAL: passRfSignal(ctx, &rows, settings.rf)
     case .RF_DECODE: passRfDecode(ctx, &rows, settings.rf)
@@ -384,7 +386,7 @@ bandBody :: proc(part, parts: int, arg: rawptr) {
 runBand :: proc(runner: Runner, band: ^Band, stage: BandStage) {
     band.stage = stage
     if runner.mark != nil {
-        names: [BandStage]string = {.INPUT = "input filters", .MODULATE = "modulation, sharpening", .COMPOSITE = "composite noise", .SNOW = "snow", .RF_SIGNAL = "rf signal", .RF_DECODE = "rf decode", .COPY = "copy of the signal", .DEMOD = "demodulation", .MIDDLE = "smear, ringing", .NOISE = "luma and chroma noise", .PHASE = "chroma phase", .DELAY = "chroma delay", .BLEND = "vertical blend", .STORE = "store of the planes", .WAVE = "edge wave", .TAPE = "tape speed", .SHARPEN = "vhs sharpen", .OUTPUT = "output low-pass", .TV_SHIFT = "tv shift", .RES_COLUMNS = "resolution columns", .RES_ROWS = "resolution rows", .RES_STORE = "resolution store", .CRT_LINEAR = "crt linear light", .CRT_GLOW_COLUMNS = "crt glow columns", .CRT_GLOW_ROWS = "crt glow rows", .CRT_SCAN = "crt scanlines", .CRT_WARP = "crt curvature", .CRT_FINISH = "crt mask and gamma"}
+        names: [BandStage]string = {.INPUT = "input filters", .MODULATE = "modulation, sharpening", .COMPOSITE = "composite noise", .SNOW = "snow", .RF_SIGNAL = "rf signal", .RF_DECODE = "rf decode", .COPY = "copy of the signal", .DEMOD = "demodulation", .MIDDLE = "smear, ringing", .NOISE = "luma and chroma noise", .PHASE = "chroma phase", .DELAY = "chroma delay", .BLEND = "vertical blend", .STORE = "store of the planes", .WAVE = "edge wave", .TAPE = "tape speed", .SHARPEN = "vhs sharpen", .OUTPUT = "output low-pass", .TV_SHIFT = "tv shift", .RES_COLUMNS = "resolution columns", .RES_ROWS = "resolution rows", .RES_STORE = "resolution store", .CRT_LINEAR = "crt linear light", .CRT_GLOW_COLUMNS = "crt glow columns", .CRT_GLOW_ROWS = "crt glow rows", .CRT_SCAN = "crt scanlines", .CRT_WARP = "crt curvature", .CRT_FINISH = "crt mask and gamma", .CAM_PIXELS = "camera pixels", .CAM_FILTERS = "camera filters"}
         mark(runner, names[stage])
     }
     parts: int = min(runner.parts, band.rows.count)
@@ -398,6 +400,12 @@ runBand :: proc(runner: Runner, band: ^Band, stage: BandStage) {
 EffectField :: proc(ctx: ^Context, settings: ^Settings, rows: ^Rows, runner: Runner = {}) {
     mode: ChromaDemodulation = DemodulationResolve(rows.count, rows.width, settings.chroma_demodulation)
     band: Band = {ctx = ctx, settings = settings, rows = rows, demodulation = mode}
+    if settings.camera.enabled {
+        mark(runner, "camera smear")
+        passCameraSmearSum(rows, settings.camera)
+        runBand(runner, &band, .CAM_PIXELS)
+        runBand(runner, &band, .CAM_FILTERS)
+    }
     runBand(runner, &band, .INPUT)
     runBand(runner, &band, .MODULATE)
     runBand(runner, &band, .COMPOSITE)

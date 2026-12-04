@@ -122,6 +122,7 @@ Settings :: struct {
     tv: Tv,
     resolution: Resolution,
     crt: Crt,
+    camera: Camera,
 }
 
 Control :: enum {
@@ -246,6 +247,17 @@ Control :: enum {
     CRT_CORNER_SIZE,
     CRT_CORNER_SMOOTH,
     CRT_NOISE,
+    CAMERA,
+    CAMERA_NOISE,
+    CAMERA_LOW_LIGHT,
+    CAMERA_REDUCTION,
+    CAMERA_SMEAR,
+    CAMERA_RESPONSE,
+    CAMERA_WHITE_BALANCE,
+    CAMERA_TINT,
+    CAMERA_SATURATION,
+    CAMERA_SHARPEN,
+    CAMERA_HALO,
 }
 
 ControlKind :: enum {
@@ -412,6 +424,17 @@ CONTROLS := [Control]ControlInfo{
     .CRT_CORNER_SIZE = {"crt_corner_size", "Corner size", "How round the corners of the glass are", .DOUBLE, 0, 0.2, 0.01, false, nil, "crt"},
     .CRT_CORNER_SMOOTH = {"crt_corner_smooth", "Corner smoothness", "How sharp the edge of the corner is (larger is sharper)", .DOUBLE, 50, 1000, 1000, false, nil, "crt"},
     .CRT_NOISE = {"crt_noise", "Screen noise", "Fine noise on the screen", .DOUBLE, 0, 0.2, 0.02, false, nil, "crt"},
+    .CAMERA = {"camera", "Camera", "The camera that took the picture: grain, smear, white balance, colour, tone, sharpening (the capture half of the Digital video stage of NTSCRT; the arithmetic is ours)", .BOOL, 0, 1, 0, false, nil, "camera"},
+    .CAMERA_NOISE = {"camera_noise", "Sensor noise", "Grain of a small sensor, much stronger in the colour; new every frame", .DOUBLE, 0, 1, 0.4, false, nil, "camera"},
+    .CAMERA_LOW_LIGHT = {"camera_low_light", "Low-light noise", "The grain grows in dark parts, up to 8 times (needs sensor noise)", .DOUBLE, 0, 1, 0, false, nil, "camera"},
+    .CAMERA_REDUCTION = {"camera_reduction", "Noise reduction", "The camera smooths its grain away, and fine detail with it", .DOUBLE, 0, 1, 0.5, false, nil, "camera"},
+    .CAMERA_SMEAR = {"camera_smear", "Vertical smear", "Light of a very bright spot leaks into its whole column", .DOUBLE, 0, 1, 0, false, nil, "camera"},
+    .CAMERA_RESPONSE = {"camera_response", "CCD response", "The tone of a camcorder: more gain and a soft knee that rolls the highlights off", .DOUBLE, 0, 1, 0, false, nil, "camera"},
+    .CAMERA_WHITE_BALANCE = {"camera_white_balance", "White balance", "Warm (positive) or cool (negative)", .DOUBLE, -1, 1, 0, false, nil, "camera"},
+    .CAMERA_TINT = {"camera_tint", "Tint", "Magenta (positive) or green (negative)", .DOUBLE, -1, 1, 0, false, nil, "camera"},
+    .CAMERA_SATURATION = {"camera_saturation", "Saturation", "Colour strength", .DOUBLE, 0, 2, 1, false, nil, "camera"},
+    .CAMERA_SHARPEN = {"camera_sharpen", "Sharpening", "The detail circuit: bright and dark halos at edges", .DOUBLE, 0, 1, 0, false, nil, "camera"},
+    .CAMERA_HALO = {"camera_halo", "Halo width", "How far the halos reach, in pixels (needs sharpening)", .DOUBLE, 1, 4, 1, false, nil, "camera"},
 }
 
 ControlValues :: [Control]f64
@@ -475,6 +498,11 @@ SettingsFromValues :: proc(values: ControlValues) -> (settings: Settings) {
     settings.chroma_lowpass_out = ChromaLowpass(whole(values, .CHROMA_LOWPASS_OUT))
     settings.scale = {enabled = flag(values, .SCALE), horizontal = real(values, .SCALE_HORIZONTAL), vertical = real(values, .SCALE_VERTICAL), with_video_size = flag(values, .SCALE_WITH_VIDEO_SIZE)}
     settings.resolution = {enabled = flag(values, .RESOLUTION), width = whole(values, .RESOLUTION_WIDTH), method = ResolutionMethod(whole(values, .RESOLUTION_METHOD))}
+    settings.camera = {
+        enabled = flag(values, .CAMERA), noise = real(values, .CAMERA_NOISE), low_light = real(values, .CAMERA_LOW_LIGHT), reduction = real(values, .CAMERA_REDUCTION),
+        smear = real(values, .CAMERA_SMEAR), response = real(values, .CAMERA_RESPONSE), white_balance = real(values, .CAMERA_WHITE_BALANCE), tint = real(values, .CAMERA_TINT),
+        saturation = real(values, .CAMERA_SATURATION), sharpen = real(values, .CAMERA_SHARPEN), halo = real(values, .CAMERA_HALO),
+    }
     settings.crt = {
         enabled = flag(values, .CRT), input_gamma = real(values, .CRT_INPUT_GAMMA), output_gamma = real(values, .CRT_OUTPUT_GAMMA), boost = real(values, .CRT_BOOST),
         lines = whole(values, .CRT_LINES), scan_min = real(values, .CRT_SCAN_MIN), scan_max = real(values, .CRT_SCAN_MAX), scan_shape = real(values, .CRT_SCAN_SHAPE),

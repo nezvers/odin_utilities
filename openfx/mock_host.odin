@@ -8,7 +8,7 @@ import "core:c"
 
 OFX_MOCK_PROPS  :: 24      // properties of one set
 OFX_MOCK_VALUES :: 8       // values of one property
-OFX_MOCK_SETS   :: 176     // property sets: the host, the effect, and one per defined clip or parameter (the ntsc plug-in has 121 parameters and 12 groups)
+OFX_MOCK_SETS   :: 176     // property sets: the host, the effect, and one per defined clip or parameter (the ntsc plug-in has 132 parameters and 13 groups)
 OFX_MOCK_PARAMS :: 176
 OFX_MOCK_KEYS   :: 8       // keyframes of one parameter
 OFX_MOCK_IMAGES :: 4
