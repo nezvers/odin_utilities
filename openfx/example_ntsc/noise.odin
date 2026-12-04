@@ -102,8 +102,9 @@ GradientCache :: struct {
 
 // Simplex1d with the gradients kept between calls; the same values as Simplex1d
 Simplex1dCached :: proc(x: f32, seed: i32, cache: ^GradientCache) -> f32 {
-    cell: f32 = math.floor(x)
-    i0: i32 = i32(cell)
+    i0: i32 = i32(x)                // floor without a call: the truncation is one too high below zero
+    if f32(i0) > x { i0 -= 1 }
+    cell: f32 = f32(i0)
     switch {
     case cache.valid && cache.cell == i0:
     case cache.valid && cache.cell + 1 == i0:
