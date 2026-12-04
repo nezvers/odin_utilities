@@ -82,7 +82,17 @@ PresetRead :: proc(text: string, values: ^ControlValues, allocator := context.te
             named += 1
         }
     }
-    if len(object) == 0 && len(glitch) == 0 { return }
+    // the Downscale stage of NTSCRT
+    if section, has_section := root.(json.Object)["downscale"].(json.Object); has_section {
+        if enabled, has := section["enabled"].(json.Boolean); has { values[.RESOLUTION] = 1 if bool(enabled) else 0; named += 1 }
+        if width, has := presetNumber(section["width"]); has { values[.RESOLUTION_WIDTH] = ControlClamp(.RESOLUTION_WIDTH, width); named += 1 }
+        if name, has := section["method"].(json.String); has {
+            for option, index in ([]string{"nearest", "nearest+", "bilinear", "bicubic", "lanczos", "area"}) {
+                if option == string(name) { values[.RESOLUTION_METHOD] = f64(index); named += 1 }
+            }
+        }
+    }
+    if len(object) == 0 && len(glitch) == 0 && named == 0 { return }
     for _, control in CONTROLS {
         value, found := object[PresetId(control)]
         if !found { continue }
@@ -183,6 +193,16 @@ test_the_glitch_values_of_an_ntscrt_look_set_the_tv_knobs_of_both_models :: proc
     testing.expect_value(t, values[.RF_COLOR], 2)
     testing.expect_value(t, values[.RF_GHOST_DELAY], ControlClamp(.RF_GHOST_DELAY, 2.0 * PRESET_SAMPLES_PER_MICROSECOND))
     testing.expect_value(t, values[.TV_MODEL], CONTROLS[.TV_MODEL].default)     // the model and the constants are not in an NTSCRT look: the approximation stays
+    // the downscale stage of the same look
+    chunky: string = `{"downscale": {"enabled": true, "method": "nearest", "preset": "Custom", "width": 160}}`
+    values = ControlDefaults()
+    named, ok = PresetRead(chunky, &values)
+    testing.expect(t, ok)
+    testing.expect_value(t, named, 3)
+    testing.expect_value(t, values[.RESOLUTION], 1)
+    testing.expect_value(t, values[.RESOLUTION_WIDTH], 160)
+    testing.expect_value(t, values[.RESOLUTION_METHOD], 0)
+    values = ControlDefaults()
     // a look of this plug-in with the simulation chosen and a constant tuned reads back whole
     values[.TV_MODEL], values[.TV_ROLL_LOCK], values[.TV_KP] = 1, 0.2, 0.08
     builder: strings.Builder
