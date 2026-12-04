@@ -62,46 +62,6 @@
             }
         },
         {
-            "name": "Run NTSC Compare",
-            "request": "launch",
-            "preLaunchTask": "Build NTSC Compare",
-            "args": [],
-            "cwd": "${workspaceFolder}",
-
-            // Default for Windows
-            "type": "cppvsdbg",
-            "program": "${workspaceFolder}/ntsc_compare.exe",
-
-            "linux": {
-                "type": "lldb",
-                "program": "${workspaceFolder}/ntsc_compare.bin"
-            },
-            "osx": {
-                "type": "lldb",
-                "program": "${workspaceFolder}/ntsc_compare.bin"
-            }
-        },
-        {
-            "name": "Run Natron Check",
-            "request": "launch",
-            "preLaunchTask": "Build Natron Check",
-            "args": [],
-            "cwd": "${workspaceFolder}",
-
-            // Default for Windows
-            "type": "cppvsdbg",
-            "program": "${workspaceFolder}/natron_check.exe",
-
-            "linux": {
-                "type": "lldb",
-                "program": "${workspaceFolder}/natron_check.bin"
-            },
-            "osx": {
-                "type": "lldb",
-                "program": "${workspaceFolder}/natron_check.bin"
-            }
-        },
-        {
             "name": "Run Host Console Demo",
             "request": "launch",
             "preLaunchTask": "Build Host Demo",

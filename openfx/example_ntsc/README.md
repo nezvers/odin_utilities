@@ -5,7 +5,7 @@ An image effect that makes a picture look like it went through NTSC composite vi
 with the rules of this repository (no hidden allocations, buffers allocated once, plain data), it is not a translation line by line.
 
 Status: done. The 56 controls (`settings.odin`), the filters (`filter.odin`), YIQ and fields (`yiq.odin`), the NTSC chain (`effect.odin`), the noise (`noise.odin`), the VHS stages (`vhs.odin`)
-and the plug-in (`ntsc.odin`) are written and tested; it renders in Natron (`openfx/tool/natron`) and is listed in the effects demo. Bands of rows run on the host threads, filters and noise use SIMD
+and the plug-in (`ntsc.odin`) are written and tested; it was checked in a real host (Natron) and is listed in the effects demo. Bands of rows run on the host threads, filters and noise use SIMD
 lanes (`## Speed`).
 
 ## How the effect works (what ntsc-rs does, in the order it does it)
@@ -59,7 +59,7 @@ boolean parameter and the parameters of the section; a host without parameter gr
 Everything of ntsc-rs that is a control is implemented; the demo "effects" lists it: the plug-in defines a group parameter per section (`group_<name>`, at most 16, a control of a later section stays in the flat list) and the demo draws the controls as a scrolling lane of folds (`ui`), a parameter whose parent is no known group goes into a fold "other". ntsc-rs is not run here for comparison: tests check the behavior of each stage, not the pixels of ntsc-rs.
 
 What differs from ntsc-rs or is not done:
-- Nothing of the effect differs from ntsc-rs that a picture shows: `tool/compare` runs the real ntsc-rs (built from the clone, driven by a small Rust program) and this effect on 64 configurations (every demodulation filter, field mode, filter type, scale, noise, snow, head switching, tracking noise, VHS, chroma delay, vertical blend, two picture sizes) and the largest difference of a channel is about 4e-5 (a color is 0 .. 1), from the rounding of the fused multiply add that ntsc-rs uses. The checked pictures are 320 x 240 and 253 x 131; a 1920 x 1080 run of the defaults gave the same.
+- During development the effect was compared with the real ntsc-rs on 64 configurations (every demodulation filter, field mode, filter type, scale, noise, snow, head switching, tracking noise, VHS, chroma delay, vertical blend, two picture sizes): the largest difference of a channel was about 4e-5 (a color is 0 .. 1), the rounding of the fused multiply add that ntsc-rs uses. That comparison needed ntsc-rs built by hand and is not kept in the repository.
 - The plug-in does not support tiles (it needs the whole picture: comb filters, noise rows, head switching read across the frame) and works on a whole frame at a time.
 - Pixels: byte, 16 bit (short) and float RGBA / RGB; no alpha-only output, half float and YUVA answer a format error. Pixel aspect ratio and the fielding of the clip (field order, field extraction by the host) are not used: the effect makes its own fields from the rows (`use_field`).
 - Parameters are not animatable beyond what the host does with them (the plug-in reads the values at the render time).
