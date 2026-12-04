@@ -119,14 +119,20 @@ compBandRows :: proc(comp: Compression, pass, count, part, parts: int) -> (from,
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 // The transform
 
+// The basis: t[u][x] the weight of sample x in coefficient u, and the same turned around (tt[x][u]) so that both products are read along the row
 @(private="file")
-DctTable :: [COMP_BLOCK_MAX][COMP_BLOCK_MAX]f32
+DctTable :: struct {
+    t, tt: [COMP_BLOCK_MAX][COMP_BLOCK_MAX]f32,
+}
 
 @(private="file")
-dctTable :: proc(n: int) -> (t: DctTable) {
+dctTable :: proc(n: int) -> (table: DctTable) {
     for u in 0 ..< n {
         a: f32 = math.sqrt(f32(1) / f32(n)) if u == 0 else math.sqrt(f32(2) / f32(n))
-        for x in 0 ..< n { t[u][x] = a * math.cos(f32(2 * x + 1) * f32(u) * math.PI / f32(2 * n)) }
+        for x in 0 ..< n {
+            table.t[u][x] = a * math.cos(f32(2 * x + 1) * f32(u) * math.PI / f32(2 * n))
+            table.tt[x][u] = table.t[u][x]
+        }
     }
     return
 }
@@ -134,23 +140,25 @@ dctTable :: proc(n: int) -> (t: DctTable) {
 @(private="file")
 Block :: [COMP_BLOCK_MAX][COMP_BLOCK_MAX]f32
 
-// The two dimensional transform of an n x n block in place (forward, or inverse when `inverse`)
+// The two dimensional transform of an n x n block in place (forward, or inverse when `inverse`). The sums run along the output (u) in the inner loop, which the compiler runs on a vector; every output
+// is still added up over its samples in order, from the first, so the numbers are the ones of the plain loops
 @(private="file")
-dctBlock :: proc(block: ^Block, n: int, t: ^DctTable, inverse: bool) {
+dctBlock :: proc(block: ^Block, n: int, table: ^DctTable, inverse: bool) {
     tmp: Block
+    first: ^[COMP_BLOCK_MAX][COMP_BLOCK_MAX]f32 = &table.t if inverse else &table.tt     // [x][u]: the weight of sample x in output u
     for y in 0 ..< n {
-        for u in 0 ..< n {
-            sum: f32
-            for x in 0 ..< n { sum += block[y][x] * (t[x][u] if inverse else t[u][x]) }
-            tmp[y][u] = sum
+        for x in 0 ..< n {
+            sample: f32 = block[y][x]
+            for u in 0 ..< n { tmp[y][u] += sample * first[x][u] }
         }
     }
-    for u in 0 ..< n {
-        for v in 0 ..< n {
-            sum: f32
-            for y in 0 ..< n { sum += tmp[y][u] * (t[y][v] if inverse else t[v][y]) }
-            block[v][u] = sum
+    for v in 0 ..< n {
+        row: [COMP_BLOCK_MAX]f32
+        for y in 0 ..< n {
+            weight: f32 = table.t[y][v] if inverse else table.t[v][y]
+            for u in 0 ..< n { row[u] += tmp[y][u] * weight }
         }
+        for u in 0 ..< n { block[v][u] = row[u] }
     }
 }
 
@@ -175,6 +183,12 @@ compPlane :: proc(data: []f32, rows: Rows, comp: Compression, luma: bool, pass: 
     px, py: int = n * cw, n * ch
     table: DctTable = dctTable(n)
     quant: ^[64]f32 = &LUMA_TABLE if luma else &CHROMA_TABLE
+    // the steps of the quantiser are the same for every block: made once (the plain and the coarsened ones)
+    plain, coarse_steps: Block
+    for v in 0 ..< n { for u in 0 ..< n {
+        plain[v][u] = quantStep(quant, comp.quality, u, v, n)
+        coarse_steps[v][u] = quantStep(quant, comp.quality, u, v, n, comp.coarseness)
+    } }
     a, b: int = rows.first, rows.first + rows.count
     block: Block
     for my := floorDiv(a - oy, py); ; my += 1 {
@@ -202,13 +216,12 @@ compPlane :: proc(data: []f32, rows: Rows, comp: Compression, luma: bool, pass: 
             dctBlock(&block, n, &table, false)
             if histogram != nil {
                 // only counting: how many coefficients there are of every size against their step
-                for v in 0 ..< n { for u in 0 ..< n { compCount(histogram, abs(block[v][u]) / quantStep(quant, comp.quality, u, v, n)) } }
+                for v in 0 ..< n { for u in 0 ..< n { compCount(histogram, abs(block[v][u]) / plain[v][u]) } }
                 continue
             }
-            coarse: f32 = comp.coarseness
             for v in 0 ..< n {
                 for u in 0 ..< n {
-                    step: f32 = quantStep(quant, comp.quality, u, v, n, coarse)
+                    step: f32 = coarse_steps[v][u]
                     block[v][u] = math.round(block[v][u] / step) * step
                 }
             }
