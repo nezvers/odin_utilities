@@ -274,6 +274,10 @@ Control :: enum {
     COMPRESSION_LOSS_PATTERN,
     COMPRESSION_CONCEALMENT,
     COMPRESSION_BIT_ERRORS,
+    COMPRESSION_KEYFRAMES,
+    COMPRESSION_DATAMOSH,
+    COMPRESSION_MOSH_MOTION,
+    COMPRESSION_MOSH_SPEED,
     VCR_DECK,
     VCR_SEED,
     VCR_SPEED,
@@ -325,6 +329,7 @@ RESOLUTION_OPTIONS :: Options{0 = "Nearest", 1 = "Nearest+", 2 = "Bilinear", 3 =
 COMPRESSION_BLOCK_OPTIONS :: Options{0 = "4 px", 1 = "8 px", 2 = "16 px"}
 COMPRESSION_CHROMA_OPTIONS :: Options{0 = "4:4:4 (full)", 1 = "4:2:2 (half)", 2 = "4:2:0 (quarter)", 3 = "4:1:1 (DV)"}
 COMPRESSION_UPSAMPLING_OPTIONS :: Options{0 = "Smooth", 1 = "Blocky"}
+COMPRESSION_MOTION_OPTIONS :: Options{0 = "None", 1 = "Pan", 2 = "Tilt", 3 = "Zoom", 4 = "Swirl"}
 COMPRESSION_PATTERN_OPTIONS :: Options{0 = "Packets", 1 = "DV tape", 2 = "Clogged head"}
 COMPRESSION_CONCEALMENT_OPTIONS :: Options{0 = "Last picture", 1 = "Gray", 2 = "Green", 3 = "Stretched"}
 VCR_SPEED_OPTIONS :: Options{0 = "SP", 1 = "LP", 2 = "EP"}
@@ -493,6 +498,10 @@ CONTROLS := [Control]ControlInfo{
     .COMPRESSION_LOSS_PATTERN = {"compression_loss_pattern", "Loss pattern", "Packets: runs of blocks in reading order. DV tape: single blocks. Clogged head: whole rows of blocks", .CHOICE, 0, 2, 0, false, COMPRESSION_PATTERN_OPTIONS, "compression"},
     .COMPRESSION_CONCEALMENT = {"compression_concealment", "Lost blocks show", "What the decoder puts where data was lost. Last picture shows the source frame before (the picture the decoder still holds); a host that gives no earlier frame shows the block as it is", .CHOICE, 0, 3, 0, false, COMPRESSION_CONCEALMENT_OPTIONS, "compression"},
     .COMPRESSION_BIT_ERRORS = {"compression_bit_errors", "Bit errors", "Damaged data decoded wrong: striped blocks, level errors that carry on along the row", .DOUBLE, 0, 1, 0, false, nil, "compression"},
+    .COMPRESSION_KEYFRAMES = {"compression_keyframes", "Keyframe interval", "Seconds between whole pictures. Between them the codec sends what moved, so lost blocks, thrown away keyframes and added motion stay until the next one; the plug-in finds them again from the last keyframe the decoder got, which costs time (0 codes every frame alone)", .DOUBLE, 0, 10, 0, false, nil, "compression"},
+    .COMPRESSION_DATAMOSH = {"compression_datamosh", "Datamosh", "The chance that a keyframe is thrown away: the changes that follow are applied to the old picture, motion drags the previous scene around (needs a keyframe interval)", .DOUBLE, 0, 1, 0, false, nil, "compression"},
+    .COMPRESSION_MOSH_MOTION = {"compression_mosh_motion", "Added motion", "Motion the decoder is told about that never happened, repeated until the next keyframe: the picture melts along it (needs a keyframe interval; turn up Datamosh to keep keyframes from repairing it)", .CHOICE, 0, 4, 0, false, COMPRESSION_MOTION_OPTIONS, "compression"},
+    .COMPRESSION_MOSH_SPEED = {"compression_mosh_speed", "Motion speed", "How fast the added motion pushes the picture and which way (right or left, down or up, out or in, clockwise or counterclockwise); at 100% the edge moves a fortieth of the width a frame", .DOUBLE, -1, 1, 0.5, false, nil, "compression"},
     .VCR_DECK = {"vcr_deck", "VCR deck", "The picture played from a VHS tape in a VCR: tape wear and flaws, head dirt, skew, tracking (the Deck and Tape knobs of the Glitch stage of NTSCRT; the defects are drawn directly, not followed through time)", .BOOL, 0, 1, 0, false, nil, "vcr"},
     .VCR_SEED = {"vcr_seed", "Cassette", "Which cassette: its flaws are in other places", .INT, 0, 999, 1, false, nil, "vcr"},
     .VCR_SPEED = {"vcr_speed", "Recorded at", "The tape speed it was recorded at: LP and EP are softer and noisier, flaws take longer to pass, tracking errors are forgiven less", .CHOICE, 0, 2, 0, false, VCR_SPEED_OPTIONS, "vcr"},
@@ -592,6 +601,7 @@ SettingsFromValues :: proc(values: ControlValues) -> (settings: Settings) {
         smooth = whole(values, .COMPRESSION_UPSAMPLING) == 0, quality = real(values, .COMPRESSION_QUALITY), deblocking = real(values, .COMPRESSION_DEBLOCKING),
         generations = whole(values, .COMPRESSION_GENERATIONS), loss = real(values, .COMPRESSION_LOSS), pattern = LossPattern(whole(values, .COMPRESSION_LOSS_PATTERN)),
         concealment = Concealment(whole(values, .COMPRESSION_CONCEALMENT)), bit_errors = real(values, .COMPRESSION_BIT_ERRORS),
+        keyframes = real(values, .COMPRESSION_KEYFRAMES), datamosh = real(values, .COMPRESSION_DATAMOSH), motion = MoshMotion(whole(values, .COMPRESSION_MOSH_MOTION)), motion_speed = real(values, .COMPRESSION_MOSH_SPEED),
     }
     settings.camera = {
         enabled = flag(values, .CAMERA), noise = real(values, .CAMERA_NOISE), low_light = real(values, .CAMERA_LOW_LIGHT), reduction = real(values, .CAMERA_REDUCTION),
