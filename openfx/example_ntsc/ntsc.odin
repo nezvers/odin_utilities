@@ -123,7 +123,44 @@ mainEntry :: proc "c" (action: cstring, handle: rawptr, in_args: ofx.OfxProperty
     return ofx.OFX_STAT_REPLY_DEFAULT
 }
 
-// One parameter for every control of the table
+GROUPS :: 16        // sections the table may have: a control of a section past that has no group (it stays in the flat list), nothing fails
+
+// The sections of the controls, found from the `group` field of the table: a group parameter for each, named "group_<name>" (a host shows them as folds)
+@(private="file")
+Groups :: struct {
+    count: int,
+    names: [GROUPS]cstring,
+    labels: [GROUPS]cstring,         // the label of the first control of the section, which is its switch
+    parent_names: [GROUPS][48]u8,    // the names of the group parameters, 0 ended (the host keeps the pointers)
+}
+
+@(private="file") groups_table: Groups
+
+@(private="file")
+groupsFind :: proc() -> (groups: Groups) {
+    for info in CONTROLS {
+        name: string = string(info.group)
+        if len(name) == 0 { continue }
+        known: bool
+        for k in 0 ..< groups.count { if string(groups.names[k]) == name { known = true } }
+        if known || groups.count >= GROUPS || len(name) + len("group_") >= len(groups.parent_names[0]) { continue }
+        k: int = groups.count
+        groups.count += 1
+        groups.names[k], groups.labels[k] = info.group, info.label
+        copy(groups.parent_names[k][:], "group_")
+        copy(groups.parent_names[k][len("group_"):], name)
+    }
+    return
+}
+
+// The group parameter of a section name, nil for no section or one that did not fit
+@(private="file")
+groupParentOf :: proc(groups: ^Groups, name: cstring) -> cstring {
+    for k in 0 ..< groups.count { if string(groups.names[k]) == string(name) { return cstring(&groups.parent_names[k][0]) } }
+    return nil
+}
+
+// One parameter for every control of the table, in the sections of its group
 @(private="file")
 describeInContext :: proc(effect: ofx.OfxImageEffectHandle) -> ofx.OfxStatus {
     for name in ([2]cstring{ofx.OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, ofx.OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME}) {
@@ -134,6 +171,14 @@ describeInContext :: proc(effect: ofx.OfxImageEffectHandle) -> ofx.OfxStatus {
     }
     param_set: ofx.OfxParamSetHandle
     if status := effects.getParamSet(effect, &param_set); ofx.OfxFailed(status) { return status }
+    groups_table = groupsFind()          // global: the host keeps the names of the group parameters
+    groups: ^Groups = &groups_table
+    for g in 0 ..< groups.count {
+        definition: ofx.OfxPropertySetHandle
+        if status := parameters.paramDefine(param_set, ofx.OFX_PARAM_TYPE_GROUP, cstring(&groups.parent_names[g][0]), &definition); ofx.OfxFailed(status) { return status }
+        ofx.OfxPropSetString(properties, definition, ofx.OFX_PROP_LABEL, groups.labels[g])
+        ofx.OfxPropSetInt(properties, definition, ofx.OFX_PARAM_PROP_GROUP_OPEN, 0)
+    }
     for info in CONTROLS {
         type: cstring
         switch info.kind {
@@ -145,6 +190,7 @@ describeInContext :: proc(effect: ofx.OfxImageEffectHandle) -> ofx.OfxStatus {
         definition: ofx.OfxPropertySetHandle
         if status := parameters.paramDefine(param_set, type, info.name, &definition); ofx.OfxFailed(status) { return status }
         ofx.OfxPropSetString(properties, definition, ofx.OFX_PROP_LABEL, info.label)
+        if parent := groupParentOf(groups, info.group); parent != nil { ofx.OfxPropSetString(properties, definition, ofx.OFX_PARAM_PROP_PARENT, parent) }
         if info.hint != nil && (cast([^]u8)info.hint)[0] != 0 { ofx.OfxPropSetString(properties, definition, ofx.OFX_PARAM_PROP_HINT, info.hint) }
         switch info.kind {
         case .DOUBLE:

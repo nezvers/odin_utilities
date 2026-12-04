@@ -55,4 +55,4 @@ boolean parameter and the parameters of the section; a host without parameter gr
 
 ## Limits
 
-Everything of ntsc-rs that is a control is implemented; the demo "effects" does not list it yet (its panel is made for a few sliders, 56 need a scrolling panel). ntsc-rs is not run here for comparison: tests check the behavior of each stage, not the pixels of ntsc-rs.
+Everything of ntsc-rs that is a control is implemented; the demo "effects" lists it: the plug-in defines a group parameter per section (`group_<name>`, at most 16, a control of a later section stays in the flat list) and the demo draws the controls as a scrolling lane of folds (`ui`), a parameter whose parent is no known group goes into a fold "other". ntsc-rs is not run here for comparison: tests check the behavior of each stage, not the pixels of ntsc-rs.
