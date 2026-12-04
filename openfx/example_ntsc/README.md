@@ -41,7 +41,7 @@ boolean parameter and the parameters of the section; a host without parameter gr
   render), through the host memory suite or the plug-in's allocator, and reused for every frame; a render of another size replaces it, nothing else allocates per frame.
 - Filters are structs of coefficients (`Filter` with up to 7 taps), made per render from the settings, on the stack.
 - Random numbers are a counter based generator (SplitMix64 of seed, pass and row), so a row can be made without the rows before it and the result does not depend on the number of threads.
-- Rows (or bands of rows, comb and 2D filters read the rows around) are handed to the host multi thread suite.
+- Bands of rows go to the host multi thread suite (`Runner` in `effect.odin`) for the passes that read only their own row: filters, modulation, box and notch demodulation, smear, ringing, noise, snow, phase, tape speed, sharpening. Comb and 2D filters, head switching, tracking noise, chroma delay, edge wave, chroma loss and the vertical blend look at other rows or the whole field and run on the calling thread. A test renders with 2, 3, 7 and 64 parts, last part first, and compares with one part: the picture is the same.
 
 ## Order of work
 
