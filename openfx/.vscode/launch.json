@@ -62,6 +62,26 @@
             }
         },
         {
+            "name": "Run Natron Check",
+            "request": "launch",
+            "preLaunchTask": "Build Natron Check",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+
+            // Default for Windows
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/natron_check.exe",
+
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/natron_check.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/natron_check.bin"
+            }
+        },
+        {
             "name": "Run Host Console Demo",
             "request": "launch",
             "preLaunchTask": "Build Host Demo",
