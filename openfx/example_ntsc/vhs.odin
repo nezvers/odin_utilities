@@ -143,12 +143,13 @@ passChromaDelay :: proc(ctx: ^Context, rows: ^Rows, horizontal: f32, vertical: i
 }
 
 // Rows wave sideways with a noise that follows the frame (the 2D noise of ntsc-rs is one simplex noise per whole frame step, blended from one frame to the next)
-passVhsEdgeWave :: proc(ctx: ^Context, rows: ^Rows, settings: ^Settings) {
+// `total` is the number of rows of the whole field (the start of the noise depends on it), `rows` may be a band: a row only reads and writes itself
+passVhsEdgeWave :: proc(ctx: ^Context, rows: ^Rows, settings: ^Settings, total: int) {
     s := &settings.vhs
     width, count: int = rows.width, rows.count
     rng: Rng = RngMix({ctx.seed}, u64(NoisePass.EDGE_WAVE))
     seed: i32 = i32(u32(RngNext(&rng) >> 32))
-    offset: f32 = RngFloat(&rng) * f32(count)
+    offset: f32 = RngFloat(&rng) * f32(total)
     time: f32 = f32(ctx.frame) * s.edge_wave_speed
     step: f32 = math.floor(time)
     blend: f32 = time - step
@@ -156,7 +157,7 @@ passVhsEdgeWave :: proc(ctx: ^Context, rows: ^Rows, settings: ^Settings) {
     frequency: f32 = s.edge_wave_frequency / ctx.vertical_scale
     octaves: int = clamp(s.edge_wave_detail, 1, 5)
     for row in 0 ..< count {
-        x: f32 = f32(row) + offset
+        x: f32 = f32(rows.first + row) + offset
         a: f32
         b: f32
         amplitude: f32 = 1
@@ -327,6 +328,6 @@ test_the_tape_filters_smear_a_step_and_the_wave_keeps_the_picture_size :: proc(t
     settings: Settings = SettingsDefault()
     settings.vhs.edge_wave_intensity = 1
     for k in 0 ..< len(rows.y) { rows.y[k], rows.i[k], rows.q[k] = 0.5, 0.1, 0.1 }
-    passVhsEdgeWave(&ctx, &rows, &settings)
+    passVhsEdgeWave(&ctx, &rows, &settings, rows.count)
     for sample in rows.y { testing.expect(t, near(sample, 0.5, 1e-3), "a flat picture stays flat when its rows move") }
 }
