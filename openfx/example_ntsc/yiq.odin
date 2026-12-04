@@ -93,6 +93,7 @@ Workspace :: struct {
 // A run of rows of the planes (a field): the passes of the effect work on one
 Rows :: struct {
     width, count: int,
+    first: int,                     // the row of the field this run starts at: the carrier phase and the noise of a row follow its row of the field, whatever band it is worked in
     y, i, q, scratch: []f32,
 }
 
@@ -107,6 +108,16 @@ WorkspaceMake :: proc(storage: []f32, width, height: int) -> Workspace {
     return {
         width = width, height = height,
         y = storage[0:plane], i = storage[plane:2 * plane], q = storage[2 * plane:3 * plane], scratch = storage[3 * plane:4 * plane],
+    }
+}
+
+// A band of rows of a run of rows (the part of it one thread works on)
+RowsBand :: proc(rows: Rows, from, count: int) -> Rows {
+    width: int = rows.width
+    low, high: int = from * width, (from + count) * width
+    return {
+        width = width, count = count, first = rows.first + from,
+        y = rows.y[low:high], i = rows.i[low:high], q = rows.q[low:high], scratch = rows.scratch[low:high],
     }
 }
 

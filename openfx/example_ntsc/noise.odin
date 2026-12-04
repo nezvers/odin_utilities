@@ -123,7 +123,7 @@ noiseRow :: proc(ctx: ^Context, row: []f32, rng: Rng, index: int, noise: FbmNois
 passCompositeNoise :: proc(ctx: ^Context, rows: ^Rows, noise: FbmNoise) {
     rng: Rng = RngForPass(ctx, .COMPOSITE)
     for row in 0 ..< rows.count {
-        noiseRow(ctx, rows.y[row * rows.width:(row + 1) * rows.width], rng, row, noise)
+        noiseRow(ctx, rows.y[row * rows.width:(row + 1) * rows.width], rng, rows.first + row, noise)
     }
 }
 
@@ -131,7 +131,7 @@ passCompositeNoise :: proc(ctx: ^Context, rows: ^Rows, noise: FbmNoise) {
 passPlaneNoise :: proc(ctx: ^Context, rows: ^Rows, plane: []f32, noise: FbmNoise, pass: NoisePass) {
     rng: Rng = RngForPass(ctx, pass)
     for row in 0 ..< rows.count {
-        noiseRow(ctx, plane[row * rows.width:(row + 1) * rows.width], rng, row, noise)
+        noiseRow(ctx, plane[row * rows.width:(row + 1) * rows.width], rng, rows.first + row, noise)
     }
 }
 
@@ -168,7 +168,7 @@ passSnow :: proc(ctx: ^Context, rows: ^Rows, intensity, anisotropy: f32) {
     if intensity <= 0 || ctx.horizontal_scale <= 0 { return }
     rng: Rng = RngForPass(ctx, .SNOW)
     for row in 0 ..< rows.count {
-        line: Rng = RngMix(rng, u64(row))
+        line: Rng = RngMix(rng, u64(rows.first + row))
         rowSpeckles(ctx, rows.y[row * rows.width:(row + 1) * rows.width], &line, f64(intensity * 0.01), f64(anisotropy))
     }
 }
@@ -195,7 +195,7 @@ passChromaPhaseError :: proc(rows: ^Rows, intensity: f32) {
 passChromaPhaseNoise :: proc(ctx: ^Context, rows: ^Rows, intensity: f32) {
     rng: Rng = RngForPass(ctx, .CHROMA_PHASE)
     for row in 0 ..< rows.count {
-        line: Rng = RngMix(rng, u64(row))
+        line: Rng = RngMix(rng, u64(rows.first + row))
         turns: f32 = (RngFloat(&line) - 0.5) * 2 * intensity
         base: int = row * rows.width
         rotateRow(rows.i[base:base + rows.width], rows.q[base:base + rows.width], turns)

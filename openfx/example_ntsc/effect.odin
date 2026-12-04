@@ -96,7 +96,7 @@ passModulate :: proc(ctx: ^Context, rows: ^Rows) {
     i_mult, q_mult: [4]f32 = I_MULT, Q_MULT
     width: int = rows.width
     for row in 0 ..< rows.count {
-        phase: int = carrierPhase(ctx, row)
+        phase: int = carrierPhase(ctx, rows.first + row)
         base: int = row * width
         for x in 0 ..< width {
             p: int = (x + phase) & 3
@@ -121,7 +121,7 @@ demodulateRow :: proc(ctx: ^Context, rows: ^Rows, row: int) {
     i_inv, q_inv: [4]f32 = I_MULT_INV, Q_MULT_INV
     width: int = rows.width
     base: int = row * width
-    phase: int = carrierPhase(ctx, row)
+    phase: int = carrierPhase(ctx, rows.first + row)
     chroma :: proc(rows: ^Rows, at: int) -> f32 { return rows.y[at] - rows.scratch[at] }
     for x in 0 ..< width {
         c: f32 = chroma(rows, base + x)
@@ -145,13 +145,21 @@ demodulateRow :: proc(ctx: ^Context, rows: ^Rows, row: int) {
     }
 }
 
+// The filter that is really used: the comb filters need a second row, the 2D filters a second row and three columns (decided for the whole field, not for a band)
+DemodulationResolve :: proc(rows, width: int, mode: ChromaDemodulation) -> ChromaDemodulation {
+    if rows == 1 && mode != .BOX && mode != .NOTCH { return .NOTCH }
+    if width < 3 && (mode == .TWO_D || mode == .TWO_D_ADAPTIVE) { return .NOTCH }
+    return mode
+}
+
+// Does the filter read only the row it writes (so bands of rows can run at the same time)?
+DemodulationIsRowLocal :: proc(mode: ChromaDemodulation) -> bool {
+    return mode == .BOX || mode == .NOTCH
+}
+
 // The color out of the signal again. The luma is what the filter leaves of the signal, the rest is the carrier: what it fails to separate is dot crawl and rainbows.
 passDemodulate :: proc(ctx: ^Context, rows: ^Rows, mode: ChromaDemodulation) {
-    mode: ChromaDemodulation = mode
     width: int = rows.width
-    // the comb filters need a second row, the 2D filters a second row and three columns
-    if rows.count == 1 && mode != .BOX && mode != .NOTCH { mode = .NOTCH }
-    if width < 3 && (mode == .TWO_D || mode == .TWO_D_ADAPTIVE) { mode = .NOTCH }
     copy(rows.scratch, rows.y)          // the modulated signal
     switch mode {
     case .BOX:
@@ -261,47 +269,105 @@ passChromaVertBlend :: proc(rows: ^Rows) {
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 // One field through the chain
 
-EffectField :: proc(ctx: ^Context, settings: ^Settings, rows: ^Rows) {
-    passLumaFilter(rows, settings.input_luma_filter)
-    passChromaLowpass(ctx, rows, settings.chroma_lowpass_in, settings.filter_type)
-    passModulate(ctx, rows)
-    passCompositeSharpening(ctx, rows, settings.composite_sharpening)
-    if settings.composite_noise.enabled { passCompositeNoise(ctx, rows, settings.composite_noise) }
-    passSnow(ctx, rows, settings.snow_intensity, settings.snow_anisotropy)
+// How the work is shared: `run` calls `body(part, parts, arg)` for every part of `parts` at the same time and returns when all are done (the plug-in hands it to the threads of the host).
+// Without one every pass runs on the calling thread. A part is a band of rows, the result does not depend on the number of parts.
+Runner :: struct {
+    user: rawptr,
+    parts: int,
+    run: proc(user: rawptr, parts: int, body: proc(part, parts: int, arg: rawptr), arg: rawptr),
+}
+
+@(private="file")
+BandStage :: enum { INPUT, MIDDLE, TAPE, SHARPEN, OUTPUT }
+
+@(private="file")
+Band :: struct {
+    ctx: ^Context,
+    settings: ^Settings,
+    rows: ^Rows,
+    stage: BandStage,
+    demodulation: ChromaDemodulation,       // the filter when it is row local: the middle stage does it
+    with_demodulation: bool,
+}
+
+// The passes that read and write only their own row, in the order of the chain; the stages between them (head switching, tracking, comb and 2D filters, chroma delay, edge wave,
+// chroma loss, vertical blend) look at other rows or at the whole field and run on the calling thread.
+@(private="file")
+bandBody :: proc(part, parts: int, arg: rawptr) {
+    band: ^Band = cast(^Band)arg
+    count: int = band.rows.count
+    from, to: int = count * part / parts, count * (part + 1) / parts
+    if to <= from { return }
+    rows: Rows = RowsBand(band.rows^, from, to - from)
+    ctx: ^Context = band.ctx
+    settings: ^Settings = band.settings
+    switch band.stage {
+    case .INPUT:
+        passLumaFilter(&rows, settings.input_luma_filter)
+        passChromaLowpass(ctx, &rows, settings.chroma_lowpass_in, settings.filter_type)
+        passModulate(ctx, &rows)
+        passCompositeSharpening(ctx, &rows, settings.composite_sharpening)
+        if settings.composite_noise.enabled { passCompositeNoise(ctx, &rows, settings.composite_noise) }
+        passSnow(ctx, &rows, settings.snow_intensity, settings.snow_anisotropy)
+    case .MIDDLE:
+        if band.with_demodulation { passDemodulate(ctx, &rows, band.demodulation) }
+        passLumaSmear(ctx, &rows, settings.luma_smear)
+        if settings.ringing.enabled { passRinging(ctx, &rows, settings.ringing.frequency, settings.ringing.power, settings.ringing.intensity) }
+        if settings.luma_noise.enabled { passPlaneNoise(ctx, &rows, rows.y, settings.luma_noise, .LUMA) }
+        if settings.chroma_noise.enabled {
+            passPlaneNoise(ctx, &rows, rows.i, settings.chroma_noise, .CHROMA_I)
+            passPlaneNoise(ctx, &rows, rows.q, settings.chroma_noise, .CHROMA_Q)
+        }
+        if settings.chroma_phase_error > 0 { passChromaPhaseError(&rows, settings.chroma_phase_error) }
+        if settings.chroma_phase_noise > 0 { passChromaPhaseNoise(ctx, &rows, settings.chroma_phase_noise) }
+    case .TAPE: passTapeSpeed(ctx, &rows, settings.vhs.tape_speed, settings.filter_type)
+    case .SHARPEN: passVhsSharpen(ctx, &rows, settings)
+    case .OUTPUT: passChromaLowpass(ctx, &rows, settings.chroma_lowpass_out, settings.filter_type)
+    }
+}
+
+@(private="file")
+runBand :: proc(runner: Runner, band: ^Band, stage: BandStage) {
+    band.stage = stage
+    parts: int = min(runner.parts, band.rows.count)
+    if runner.run == nil || parts <= 1 {
+        bandBody(0, 1, band)
+        return
+    }
+    runner.run(runner.user, parts, bandBody, band)
+}
+
+EffectField :: proc(ctx: ^Context, settings: ^Settings, rows: ^Rows, runner: Runner = {}) {
+    mode: ChromaDemodulation = DemodulationResolve(rows.count, rows.width, settings.chroma_demodulation)
+    local: bool = DemodulationIsRowLocal(mode)
+    band: Band = {ctx = ctx, settings = settings, rows = rows, demodulation = mode, with_demodulation = local}
+    runBand(runner, &band, .INPUT)
     if settings.head_switching.enabled { passHeadSwitching(ctx, rows, settings) }
     if settings.tracking_noise.enabled { passTrackingNoise(ctx, rows, settings) }
-    passDemodulate(ctx, rows, settings.chroma_demodulation)
-    passLumaSmear(ctx, rows, settings.luma_smear)
-    if settings.ringing.enabled { passRinging(ctx, rows, settings.ringing.frequency, settings.ringing.power, settings.ringing.intensity) }
-    if settings.luma_noise.enabled { passPlaneNoise(ctx, rows, rows.y, settings.luma_noise, .LUMA) }
-    if settings.chroma_noise.enabled {
-        passPlaneNoise(ctx, rows, rows.i, settings.chroma_noise, .CHROMA_I)
-        passPlaneNoise(ctx, rows, rows.q, settings.chroma_noise, .CHROMA_Q)
-    }
-    if settings.chroma_phase_error > 0 { passChromaPhaseError(rows, settings.chroma_phase_error) }
-    if settings.chroma_phase_noise > 0 { passChromaPhaseNoise(ctx, rows, settings.chroma_phase_noise) }
+    if !local { passDemodulate(ctx, rows, mode) }
+    runBand(runner, &band, .MIDDLE)
     if settings.chroma_delay_horizontal != 0 || settings.chroma_delay_vertical != 0 {
         passChromaDelay(ctx, rows, settings.chroma_delay_horizontal, settings.chroma_delay_vertical)
     }
     if settings.vhs.enabled {
         if settings.vhs.edge_wave && settings.vhs.edge_wave_intensity > 0 { passVhsEdgeWave(ctx, rows, settings) }
-        passTapeSpeed(ctx, rows, settings.vhs.tape_speed, settings.filter_type)
+        if settings.vhs.tape_speed != .NONE { runBand(runner, &band, .TAPE) }
         passChromaLoss(ctx, rows, settings.vhs.chroma_loss)
-        if settings.vhs.sharpen { passVhsSharpen(ctx, rows, settings) }
+        if settings.vhs.sharpen { runBand(runner, &band, .SHARPEN) }
     }
     if settings.chroma_vert_blend { passChromaVertBlend(rows) }
-    passChromaLowpass(ctx, rows, settings.chroma_lowpass_out, settings.filter_type)
+    runBand(runner, &band, .OUTPUT)
 }
 
 // The effect on a loaded workspace (`FieldLoadRow` for every row of the picture): the field or both fields of an interleaved picture, then the planes put in the order of the picture
 // (`FieldExpand`), ready for `FieldStoreRow`.
-EffectRun :: proc(workspace: ^Workspace, settings: ^Settings, field: Field, frame: int, scale_factor: [2]f32) {
+EffectRun :: proc(workspace: ^Workspace, settings: ^Settings, field: Field, frame: int, scale_factor: [2]f32, runner: Runner = {}) {
     height: int = workspace.height
     switch field {
     case .UPPER, .LOWER, .BOTH:
         ctx: Context = ContextMake(settings, height, frame, scale_factor)
         rows: Rows = WorkspaceRows(workspace, 0, FieldRows(field, height))
-        EffectField(&ctx, settings, &rows)
+        EffectField(&ctx, settings, &rows, runner)
     case .INTERLEAVED_UPPER, .INTERLEAVED_LOWER:
         // the first field is one frame number, the second the next one
         first_count: int = FieldRows(.UPPER, height) if field == .INTERLEAVED_UPPER else height / 2
@@ -310,11 +376,11 @@ EffectRun :: proc(workspace: ^Workspace, settings: ^Settings, field: Field, fram
         second: Rows = WorkspaceRows(workspace, first_count, height - first_count)
         if first.count > 0 {
             ctx: Context = ContextMake(settings, height, first_frame, scale_factor)
-            EffectField(&ctx, settings, &first)
+            EffectField(&ctx, settings, &first, runner)
         }
         if second.count > 0 {
             ctx: Context = ContextMake(settings, height, second_frame, scale_factor)
-            EffectField(&ctx, settings, &second)
+            EffectField(&ctx, settings, &second, runner)
         }
     }
     FieldExpand(workspace, field)
@@ -450,6 +516,48 @@ test_every_pass_on_at_once_gives_finite_numbers_in_every_field :: proc(t: ^testi
         for y in 0 ..< height {
             FieldStoreRow(&workspace, y, row[:])
             for value in row { testing.expectf(t, value == value && abs(value) < 100, "%v: row %d has %v", use, y, value) }
+        }
+    }
+}
+
+// A runner that works the parts one after the other, the last first: parts that depend on the order would show
+@(private="file")
+reverseRun :: proc(user: rawptr, parts: int, body: proc(part, parts: int, arg: rawptr), arg: rawptr) {
+    for part := parts - 1; part >= 0; part -= 1 { body(part, parts, arg) }
+}
+
+@(test)
+test_bands_of_rows_give_the_picture_of_one_thread_for_every_filter_and_number_of_parts :: proc(t: ^testing.T) {
+    width, height :: 40, 19
+    for use in ([?]UseField{.UPPER, .BOTH, .INTERLEAVED_LOWER}) {
+        for mode in ChromaDemodulation {
+            settings: Settings = SettingsDefault()
+            settings.use_field = use
+            settings.chroma_demodulation = mode
+            settings.vhs.enabled, settings.vhs.edge_wave, settings.vhs.sharpen = true, true, true
+            settings.chroma_vert_blend = true
+            settings.chroma_delay_horizontal, settings.chroma_delay_vertical = 2.5, 1
+            field: Field = FieldOf(use, 1)
+            render :: proc(settings: ^Settings, field: Field, runner: Runner) -> (result: [width * height]f32) {
+                storage: [4 * width * height]f32
+                workspace: Workspace = WorkspaceMake(storage[:], width, height)
+                row: [width * 4]f32
+                for y in 0 ..< height {
+                    for x in 0 ..< width { row[4 * x], row[4 * x + 1], row[4 * x + 2], row[4 * x + 3] = f32(x) / width, f32(y) / height, f32((x * y) % 7) / 7, 1 }
+                    FieldLoadRow(&workspace, field, y, row[:])
+                }
+                EffectRun(&workspace, settings, field, 3, {1, 1}, runner)
+                for y in 0 ..< height {
+                    FieldStoreRow(&workspace, y, row[:])
+                    for x in 0 ..< width { result[y * width + x] = row[4 * x] + 2 * row[4 * x + 1] + 3 * row[4 * x + 2] }
+                }
+                return
+            }
+            expected: [width * height]f32 = render(&settings, field, {})
+            for parts in ([?]int{2, 3, 7, 64}) {
+                got: [width * height]f32 = render(&settings, field, {run = reverseRun, parts = parts})
+                testing.expectf(t, got == expected, "%v %v with %d parts differs from one", use, mode, parts)
+            }
         }
     }
 }
