@@ -1,0 +1,208 @@
+package ntsc
+
+import "core:math"
+import "core:testing"
+
+// The sensor of the camera (the Sensor knob of NTSCRT): three chips read red, green and blue everywhere (the picture as it is); one chip with a mosaic of red, green and blue filters (a webcam) reads one
+// colour at each pixel and guesses the other two from the neighbours; one chip with cyan, yellow, magenta and green filters read two rows at a time (a 90s camcorder) carries the colour as two signals
+// on alternate lines, so every line borrows half its colour from the line two rows up. The false colour, the zipper at edges and the colour that lags a line are what the arithmetic gives, nothing is added.
+// It runs after the pixels stage, so the sensor noise goes through the same reconstruction and comes out in blotches. The arithmetic is the one of NTSCRT, in floats; the rows are the rows of the field.
+
+CameraSensor :: enum { THREE_CHIPS, MOSAIC, CAMCORDER }
+
+SENSOR_MIN_ROWS :: 16                   // the row buffers live in the scratch plane: a smaller picture is left alone
+
+// The planes of a row as linear (camcorder) or plain (mosaic) RGB into three buffers
+@(private="file")
+sensorLoad :: proc(rows: ^Rows, y: int, out: [][]f32, linear: bool) {
+    width: int = rows.width
+    for x in 0 ..< width {
+        k: int = y * width + x
+        r, g, b := YiqToRgb(rows.y[k], rows.i[k], rows.q[k])
+        if linear { r, g, b = sensorToLinear(r), sensorToLinear(g), sensorToLinear(b) }
+        out[0][x], out[1][x], out[2][x] = r, g, b
+    }
+}
+
+@(private="file")
+sensorToLinear :: proc(v: f32) -> f32 { return math.pow(clamp(v, 0, 1), 2.2) }
+
+@(private="file")
+sensorToGamma :: proc(v: f32) -> f32 { return math.pow(clamp(v, 0, 1), 1 / 2.2) }
+
+@(private="file")
+sensorStore :: proc(rows: ^Rows, y, x: int, r, g, b: f32) {
+    k: int = y * rows.width + x
+    rows.y[k], rows.i[k], rows.q[k] = RgbToYiq(r, g, b)
+}
+
+// The mirrored neighbour past an edge (it keeps its own colour)
+@(private="file")
+sensorMirror :: proc(v, count: int) -> int {
+    if v < 0 { return -v }
+    if v >= count { return 2 * count - 2 - v }
+    return v
+}
+
+// The webcam's mosaic: red and green on even lines, green and blue on odd ones. A red or blue pixel takes green from the four beside it and the other colour from the four diagonals; a green pixel
+// takes red and blue from the two beside it along the row or the column.
+passSensorMosaic :: proc(rows: ^Rows) {
+    width, count: int = rows.width, rows.count
+    if width < 2 || count < SENSOR_MIN_ROWS { return }
+    // the original rows y-1, y and y+1: the row above is kept before it is overwritten
+    buffers: [3][3][]f32
+    for b in 0 ..< 3 { for c in 0 ..< 3 { buffers[b][c] = rows.scratch[(b * 3 + c) * width:(b * 3 + c + 1) * width] } }
+    above, here, below: int = 0, 1, 2
+    sensorLoad(rows, 1, buffers[above][:], false)                   // the row above row 0 is row 1 (mirrored)
+    for y in 0 ..< count {
+        sensorLoad(rows, y, buffers[here][:], false)
+        sensorLoad(rows, y + 1 if y + 1 < count else count - 2, buffers[below][:], false)
+        up, down := buffers[above], buffers[below]
+        mid := buffers[here]
+        for x in 0 ..< width {
+            left, right: int = sensorMirror(x - 1, width), sensorMirror(x + 1, width)
+            even_x, even_y: bool = x % 2 == 0, y % 2 == 0
+            r, g, b: f32
+            if even_x == even_y {
+                own: int = 0 if even_x else 2
+                other: int = 2 if even_x else 0
+                g = (mid[1][left] + mid[1][right] + up[1][x] + down[1][x]) * 0.25
+                diagonal: f32 = (up[other][left] + up[other][right] + down[other][left] + down[other][right]) * 0.25
+                mine: f32 = mid[own][x]
+                if even_x { r, b = mine, diagonal } else { r, b = diagonal, mine }
+            } else {
+                g = mid[1][x]
+                across_channel: int = 0 if even_y else 2
+                along_channel: int = 2 if even_y else 0
+                across: f32 = (mid[across_channel][left] + mid[across_channel][right]) * 0.5
+                along: f32 = (up[along_channel][x] + down[along_channel][x]) * 0.5
+                if even_y { r, b = across, along } else { r, b = along, across }
+            }
+            sensorStore(rows, y, x, r, g, b)
+        }
+        // the next row above is this original row
+        above, here = here, above
+    }
+}
+
+// What the photosite at column x of line y reads of linear red, green and blue
+@(private="file")
+sensorSite :: proc(x, y: int, r, g, b: f32) -> f32 {
+    even_x: bool = x & 1 == 0
+    switch y & 3 {
+    case 0, 2: return g + b if even_x else r + g        // cyan, yellow
+    case 1: return g if even_x else r + b               // green, magenta
+    }
+    return r + b if even_x else g                       // magenta, green
+}
+
+// The camcorder's complementary filters (cyan, yellow, magenta, green) read two rows at a time, summed. Along a summed line the pixels alternate between two sums: their average is the brightness,
+// their difference one colour-difference signal (2R - G on one line, 2B - G on the next); each line has only one of the two and takes the other from the line two rows away in its field.
+passSensorCamcorder :: proc(rows: ^Rows) {
+    width, count: int = rows.width, rows.count
+    if width < 8 || count < SENSOR_MIN_ROWS { return }
+    scratch: []f32 = rows.scratch
+    lin: [2][3][]f32                                        // the rows y and y + 1
+    for pair in 0 ..< 2 { for c in 0 ..< 3 { lin[pair][c] = scratch[(pair * 3 + c) * width:(pair * 3 + c + 1) * width] } }
+    sums: []f32 = scratch[6 * width:7 * width + 5]          // width + 5 columns: x from -2 to width + 2
+    ring: [3][]f32                                          // the colour signal of the last lines (before they are overwritten by the result)
+    for slot in 0 ..< 3 { ring[slot] = scratch[(8 + slot) * width:(9 + slot) * width] }
+    // pass 1: the brightness and the colour signal of every line, kept in the planes of the line itself (the line below only reads rows further down)
+    for y in 0 ..< count {
+        sensorLoad(rows, y, lin[0][:], true)
+        sensorLoad(rows, min(y + 1, count - 1), lin[1][:], true)
+        for k in 0 ..< width + 5 {
+            x: int = k - 2
+            cx: int = clamp(x, 0, width - 1)
+            sums[k] = sensorSite(x, y, lin[0][0][cx], lin[0][1][cx], lin[0][2][cx]) + sensorSite(x, y + 1, lin[1][0][cx], lin[1][1][cx], lin[1][2][cx])
+        }
+        red_line: bool = y & 3 < 2
+        for x in 0 ..< width {
+            k: int = x + 2
+            luma: f32 = (sums[k - 1] + 2 * sums[k] + sums[k + 1]) * 0.25
+            acc: f32
+            taps: [4]f32 = {1, 3, 3, 1}
+            for t in 0 ..< 4 {
+                j: int = k - 2 + t
+                step: f32 = sums[j + 1] - sums[j]
+                acc += taps[t] * (step if ((j - 2) & 1 == 0) == red_line else -step)
+            }
+            rows.y[y * width + x], rows.i[y * width + x] = luma, acc * 0.125
+        }
+    }
+    // pass 2: the colour a line lacks comes from the line two rows away in its field (the line two rows below for the first two)
+    for y in 0 ..< count {
+        red_line: bool = y & 3 < 2
+        from: int = y - 2 if y >= 2 else y + 2
+        for x in 0 ..< width {
+            own: f32 = rows.i[y * width + x]
+            other: f32 = ring[from % 3][x] if y >= 2 else rows.i[from * width + x]
+            luma: f32 = rows.y[y * width + x]
+            ring[y % 3][x] = own
+            cr, cb: f32 = own, other
+            if !red_line { cr, cb = other, own }
+            green: f32 = (2 * luma - cr - cb) / 5
+            sensorStore(rows, y, x, sensorToGamma((cr + green) / 2), sensorToGamma(green), sensorToGamma((cb + green) / 2))
+        }
+    }
+}
+
+// The sensor of the settings on the whole field
+passCameraSensor :: proc(rows: ^Rows, sensor: CameraSensor) {
+    switch sensor {
+    case .THREE_CHIPS:
+    case .MOSAIC: passSensorMosaic(rows)
+    case .CAMCORDER: passSensorCamcorder(rows)
+    }
+}
+
+@(private="file")
+sensorTestRows :: proc(storage: []f32, width, count: int) -> Rows {
+    plane: int = width * count
+    return {width = width, count = count, y = storage[0:plane], i = storage[plane:2 * plane], q = storage[2 * plane:3 * plane], scratch = storage[3 * plane:4 * plane]}
+}
+
+@(test)
+test_a_flat_picture_stays_flat_through_every_sensor :: proc(t: ^testing.T) {
+    width, count :: 16, 16
+    for sensor in ([]CameraSensor{.MOSAIC, .CAMCORDER}) {
+        storage: [4 * width * count]f32
+        rows: Rows = sensorTestRows(storage[:], width, count)
+        grey, _, _ := RgbToYiq(0.5, 0.5, 0.5)
+        for k in 0 ..< width * count { rows.y[k], rows.i[k], rows.q[k] = grey, 0, 0 }
+        passCameraSensor(&rows, sensor)
+        worst: f32
+        for k in 0 ..< width * count { worst = max(worst, abs(rows.y[k] - rows.y[0]), abs(rows.i[k]), abs(rows.q[k])) }
+        testing.expect(t, abs(rows.y[0] - grey) < 0.02 && worst < 0.02, "grey stays grey")
+    }
+}
+
+@(test)
+test_an_edge_picks_up_false_colour_on_one_chip :: proc(t: ^testing.T) {
+    width, count :: 16, 16
+    for sensor in ([]CameraSensor{.MOSAIC, .CAMCORDER}) {
+        storage: [4 * width * count]f32
+        rows: Rows = sensorTestRows(storage[:], width, count)
+        for y in 0 ..< count { for x in 0 ..< width {
+            v: f32 = 0.1 if x < width / 2 else 0.9                  // a grey vertical edge
+            rows.y[y * width + x], rows.i[y * width + x], rows.q[y * width + x] = RgbToYiq(v, v, v)
+        } }
+        passCameraSensor(&rows, sensor)
+        colour: f32
+        for k in 0 ..< width * count { colour = max(colour, abs(rows.i[k]), abs(rows.q[k])) }
+        testing.expect(t, colour > 0.01, "the edge has colour that was not in the picture")
+    }
+}
+
+@(test)
+test_white_stays_white :: proc(t: ^testing.T) {
+    width, count :: 16, 16
+    for sensor in ([]CameraSensor{.MOSAIC, .CAMCORDER}) {
+        storage: [4 * width * count]f32
+        rows: Rows = sensorTestRows(storage[:], width, count)
+        white, _, _ := RgbToYiq(1, 1, 1)
+        for k in 0 ..< width * count { rows.y[k], rows.i[k], rows.q[k] = white, 0, 0 }
+        passCameraSensor(&rows, sensor)
+        testing.expect(t, abs(rows.y[5 * width + 5] - white) < 0.02, "white stays white")
+    }
+}
