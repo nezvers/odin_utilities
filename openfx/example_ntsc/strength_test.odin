@@ -80,7 +80,7 @@ needs :: proc(control: Control, values: ^ControlValues) {
     case .CRT_SCAN_MIN, .CRT_SCAN_MAX, .CRT_SCAN_SHAPE: values[.CRT_LINES] = 16
     case .CRT_MASK_DARK, .CRT_MASK_LIGHT, .CRT_MASK_SIZE: values[.CRT_MASK] = 1
     case .CRT_WARP_X, .CRT_WARP_Y, .CRT_CORNER_SIZE, .CRT_CORNER_SMOOTH: values[.CRT_CURVATURE] = 1
-    case .RESOLUTION_METHOD: values[.RESOLUTION_WIDTH] = 24
+    case .RESOLUTION_METHOD, .RESOLUTION_ALIASING: values[.RESOLUTION_WIDTH] = 24
     case .TV_MODEL: values[.TV_ROLL], values[.TV_SLIDE], values[.TV_BEND] = 0.5, 0.5, 0.5
     case .TV_AFC: values[.TV_MODEL], values[.TV_SLIDE], values[.TV_BEND] = 1, 0.7, 0.5
     case .TV_BAR: values[.TV_ROLL] = 0.8

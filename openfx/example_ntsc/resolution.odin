@@ -23,6 +23,7 @@ Resolution :: struct {
     enabled: bool,
     width: int,
     method: ResolutionMethod,
+    aliasing: f32,                  // 0 .. 1: the sensor samples points instead of blocks, the colours a third of a texel apart, above one half the detail boosted
 }
 
 // The texel `pos` of `n_dst` taken from `n_src` samples of `src` (the first at `offset`, `stride` apart)
@@ -148,6 +149,7 @@ passResolutionColumns :: proc(rows: ^Rows, res: Resolution) {
     width: int = rows.width
     dw, _ := resolutionSize(res, width, rows.count)
     if dw >= width { return }
+    if res.aliasing > 0 { passResolutionColumnsAliased(rows, res, dw); return }
     for plane in 0 ..< 3 {
         data: []f32 = workPlane(rows^, plane)
         for row in 0 ..< rows.count {
@@ -161,6 +163,60 @@ passResolutionColumns :: proc(rows: ^Rows, res: Resolution) {
                 if texel != last { value = resampleAt(copy_of, 0, 1, width, texel, dw, res.method); last = texel }
                 line[x] = value
             }
+        }
+    }
+}
+
+// The sensor of NTSCRT samples the picture at the capture pitch: area resampling blended towards point samples as Aliasing rises to 50%, red, green and blue read a third of a texel apart (a fine
+// stripe pattern turns into a moire whose hue turns around), and above 50% the finest detail (the pixel against the mean of its three neighbours) is boosted at each point. The columns do it on
+// the row as red, green and blue; the rows (below) take the point sample and the boost along the rows.
+aliasShare :: proc(aliasing: f32) -> (mix, boost: f32) { return min(1, aliasing * 2), max(0, aliasing * 2 - 1) * 1.5 }
+
+@(private="file")
+aliasColumn :: proc(src: []f32, texel, texels: int, offset, mix, boost: f32) -> f32 {
+    n: int = len(src)
+    ratio: f32 = f32(n) / f32(texels)
+    pos: f32 = f32(texel) + offset
+    from, to: f32 = pos * ratio, (pos + 1) * ratio
+    sum, weights: f32
+    for i in int(math.floor(from)) ..< int(math.ceil(to)) {
+        share: f32 = clamp(min(f32(i + 1), to) - max(f32(i), from), 0, 1)
+        sum += src[clamp(i, 0, n - 1)] * share
+        weights += share
+    }
+    area: f32 = sum / max(weights, 1e-6)
+    centre: int = clamp(int(math.floor((pos + 0.5) * ratio)), 0, n - 1)
+    point: f32 = src[centre]
+    value: f32 = area * (1 - mix) + point * mix
+    if boost > 0 { value += boost * (point - (src[max(centre - 1, 0)] + point + src[min(centre + 1, n - 1)]) / 3) }
+    return value
+}
+
+@(private="file")
+passResolutionColumnsAliased :: proc(rows: ^Rows, res: Resolution, dw: int) {
+    width: int = rows.width
+    mix, boost: f32 = aliasShare(res.aliasing)
+    for row in 0 ..< rows.count {
+        for x in 0 ..< width {
+            k: int = row * width + x
+            rows.y[k], rows.i[k], rows.q[k] = YiqToRgb(rows.y[k], rows.i[k], rows.q[k])
+        }
+        for plane in 0 ..< 3 {
+            line: []f32 = workPlane(rows^, plane)[row * width:(row + 1) * width]
+            copy_of: []f32 = rows.scratch[row * width:(row + 1) * width]
+            copy(copy_of, line)
+            offset: f32 = f32(plane - 1) / 3                    // red a third of a texel before, blue after
+            last: int = -1
+            value: f32
+            for x in 0 ..< width {
+                texel: int = min(int((f32(x) + 0.5) * f32(dw) / f32(width)), dw - 1)
+                if texel != last { value = aliasColumn(copy_of, texel, dw, offset, mix, boost); last = texel }
+                line[x] = value
+            }
+        }
+        for x in 0 ..< width {
+            k: int = row * width + x
+            rows.y[k], rows.i[k], rows.q[k] = RgbToYiq(rows.y[k], rows.i[k], rows.q[k])
         }
     }
 }
@@ -183,6 +239,14 @@ passResolutionRowsCompute :: proc(whole: Rows, rows: ^Rows, res: Resolution, pla
             for x0 := 0; x0 < width; x0 += RESAMPLE_TILE {
                 n: int = min(RESAMPLE_TILE, width - x0)
                 resampleTile(source, x0, n, width, count, texel, dh, res.method, out[x0:x0 + n])
+            }
+        }
+        if res.aliasing > 0 && dh < count && texel != last_texel {
+            mix, boost: f32 = aliasShare(res.aliasing)
+            centre: int = clamp(int((f32(texel) + 0.5) * f32(count) / f32(dh)), 0, count - 1)
+            above, middle, below: []f32 = source[max(centre - 1, 0) * width:][:width], source[centre * width:][:width], source[min(centre + 1, count - 1) * width:][:width]
+            for x in 0 ..< width {
+                out[x] = out[x] * (1 - mix) + middle[x] * mix + boost * (middle[x] - (above[x] + middle[x] + below[x]) / 3)
             }
         }
         last_texel = texel
@@ -260,4 +324,26 @@ test_the_tiled_resampling_is_the_resampling_of_every_column :: proc(t: ^testing.
             testing.expectf(t, same, "%v texel %d: the same numbers as the column at a time", method, pos)
         }
     }
+}
+
+@(test)
+test_aliasing_samples_points_and_pulls_the_colours_apart :: proc(t: ^testing.T) {
+    context.allocator = context.temp_allocator
+    width, count :: 64, 16
+    result: [2][]f32
+    for variant in 0 ..< 2 {
+        storage: []f32 = make([]f32, 4 * width * count)
+        plane: int = width * count
+        rows: Rows = {width = width, count = count, y = storage[0:plane], i = storage[plane:2 * plane], q = storage[2 * plane:3 * plane], scratch = storage[3 * plane:]}
+        for r in 0 ..< count { for x in 0 ..< width { rows.y[r * width + x] = 0.5 + 0.4 * f32(x % 2) - 0.2 } }       // stripes one pixel wide, grey
+        res: Resolution = {enabled = true, width = 16, method = .AREA, aliasing = 0.8 if variant == 1 else 0}
+        passResolutionColumns(&rows, res)
+        result[variant] = make([]f32, 2 * plane)
+        copy(result[variant], rows.i)
+        copy(result[variant][plane:], rows.q)
+    }
+    flat, moire: f32
+    for k in 0 ..< 2 * width * count { flat = max(flat, abs(result[0][k])); moire = max(moire, abs(result[1][k])) }
+    testing.expectf(t, flat < 1e-5, "area sampling of grey stripes stays grey: %v", flat)
+    testing.expectf(t, moire > 0.01, "aliased sampling reads the colours apart and leaves false colour: %v", moire)
 }
