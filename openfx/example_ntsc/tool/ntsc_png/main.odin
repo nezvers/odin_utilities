@@ -10,6 +10,8 @@
 //   --strip N          the input is a row of N frames of the same size
 //   --scale-in S       resize every frame by S before the effect (tiny sprites need it: the filters work in pixels of a TV line)
 //   --scale-out S      resize the result by S after the effect
+//   --background RRGGBB   flatten transparency onto this colour (hex) before the effect and write opaque pictures. Without it the effect sees the picture on black
+//                      and the alpha of the input is kept, so a sprite sheet stays a sprite sheet
 //   --resample nearest|linear   how both resizes sample (default nearest: hard pixels stay hard)
 //
 // It shows that the effect core (`EffectRun`) has no OpenFX in it: any front end feeds it rows of float RGBA and takes rows back.
@@ -26,12 +28,14 @@ import "core:strings"
 import "core:testing"
 import ntsc "../.."
 
-USAGE :: "usage: ntsc_png input output.png [--frames N] [--strip N] [--scale-in S] [--scale-out S] [--resample nearest|linear] [--set name=value]...   |   ntsc_png --list"
+USAGE :: "usage: ntsc_png input output.png [--frames N] [--strip N] [--scale-in S] [--scale-out S] [--resample nearest|linear] [--background RRGGBB] [--set name=value]...   |   ntsc_png --list"
 
 Options :: struct {
     frames, strip: int,
     scale_in, scale_out: f64,
     linear: bool,
+    flatten: bool,
+    background: [3]f32,
     values: ntsc.ControlValues,
 }
 
@@ -67,6 +71,8 @@ main :: proc() {
     defer delete(frame_pixels)
     scaled: [][4]u8 = make([][4]u8, width * height)
     defer delete(scaled)
+    alphas: []u8 = make([]u8, width * height)
+    defer delete(alphas)
     final: [][4]u8 = make([][4]u8, out_width * out_height)
     defer delete(final)
 
@@ -74,6 +80,8 @@ main :: proc() {
     for frame in 0 ..< frames {
         sourceFrame(&source, frame, frame_pixels)
         resize(frame_pixels, source.width, source.height, scaled, width, height, options.linear)
+        for pixel, i in scaled { alphas[i] = pixel.a }
+        compose(scaled, options)
         field: ntsc.Field = ntsc.FieldOf(settings.use_field, frame)
         for y in 0 ..< height {
             for x in 0 ..< width { for k in 0 ..< 4 { rgba[x * 4 + k] = f32(scaled[y * width + x][k]) / 255 } }
@@ -84,6 +92,7 @@ main :: proc() {
             ntsc.FieldStoreRow(&workspace, y, rgba)
             for x in 0 ..< width { for k in 0 ..< 4 { scaled[y * width + x][k] = u8(clamp(rgba[x * 4 + k] * 255 + 0.5, 0, 255)) } }
         }
+        decompose(scaled, alphas, options)
         resize(scaled, width, height, final, out_width, out_height, options.linear)
         path: string = os.args[2]
         if frames > 1 { path = fmt.tprintf("%s_%04d.png", strings.trim_suffix(os.args[2], ".png"), frame + 1) }
@@ -109,6 +118,12 @@ parseOptions :: proc(options: ^Options) {
         case "--strip": options.strip = int(number(&i))
         case "--scale-in": options.scale_in = number(&i)
         case "--scale-out": options.scale_out = number(&i)
+        case "--background":
+            i += 1
+            hex, ok := strconv.parse_int(os.args[i] if i < len(os.args) else "", 16)
+            if !ok || len(os.args[i]) != 6 { fmt.eprintln(USAGE); os.exit(2) }
+            options.flatten = true
+            options.background = {f32(hex >> 16 & 255) / 255, f32(hex >> 8 & 255) / 255, f32(hex & 255) / 255}
         case "--resample":
             i += 1
             if i >= len(os.args) || (os.args[i] != "nearest" && os.args[i] != "linear") { fmt.eprintln(USAGE); os.exit(2) }
@@ -118,6 +133,28 @@ parseOptions :: proc(options: ^Options) {
             if i >= len(os.args) || !setControl(&options.values, os.args[i]) { fmt.eprintfln("cannot set %s (see --list)", os.args[i] if i < len(os.args) else ""); os.exit(2) }
         case: fmt.eprintln(USAGE); os.exit(2)
         }
+    }
+}
+
+// The picture as the effect sees it: transparency flattened onto the background (black unless --background), opaque
+compose :: proc(pixels: [][4]u8, options: Options) {
+    for &pixel in pixels {
+        alpha: f32 = f32(pixel.a) / 255
+        for k in 0 ..< 3 {
+            behind: f32 = options.background[k] if options.flatten else 0
+            pixel[k] = u8(clamp((f32(pixel[k]) / 255 * alpha + behind * (1 - alpha)) * 255 + 0.5, 0, 255))
+        }
+        pixel.a = 255
+    }
+}
+
+// The result as it is written: opaque on a background, otherwise the colour taken back off black (straight alpha) with the alpha of the input
+decompose :: proc(pixels: [][4]u8, alphas: []u8, options: Options) {
+    for &pixel, i in pixels {
+        if options.flatten { pixel.a = 255; continue }
+        alpha: f32 = f32(alphas[i]) / 255
+        for k in 0 ..< 3 { pixel[k] = u8(clamp(f32(pixel[k]) / alpha + 0.5, 0, 255)) if alpha > 0 else 0 }
+        pixel.a = alphas[i]
     }
 }
 
@@ -238,4 +275,24 @@ test_resize_keeps_hard_pixels_and_mixes_for_linear :: proc(t: ^testing.T) {
     testing.expect_value(t, height, 2)                                                // 1.5 rounds up
     width, height = scaledSize(1, 1, 0.1)
     testing.expect_value(t, width, 1)                                                 // never empty
+}
+
+@(test)
+test_transparency_is_flattened_and_comes_back :: proc(t: ^testing.T) {
+    pixels: [3][4]u8 = {{200, 100, 50, 255}, {200, 100, 50, 128}, {9, 9, 9, 0}}
+    alphas: [3]u8 = {255, 128, 0}
+    compose(pixels[:], {})
+    testing.expect_value(t, pixels[0], [4]u8{200, 100, 50, 255})            // opaque is untouched
+    testing.expect_value(t, pixels[1], [4]u8{100, 50, 25, 255})             // half transparent on black is half as bright
+    testing.expect_value(t, pixels[2], [4]u8{0, 0, 0, 255})                 // fully transparent has no colour
+    decompose(pixels[:], alphas[:], {})
+    testing.expect_value(t, pixels[0], [4]u8{200, 100, 50, 255})
+    testing.expect_value(t, pixels[1], [4]u8{199, 100, 50, 128})            // the colour comes back up to a rounding step
+    testing.expect_value(t, pixels[2][3], 0)                                // and the alpha is the input one
+    flat: [1][4]u8 = {{200, 100, 50, 0}}
+    options: Options = {flatten = true, background = {1, 1, 1}}
+    compose(flat[:], options)
+    testing.expect_value(t, flat[0], [4]u8{255, 255, 255, 255})             // nothing there: the background
+    decompose(flat[:], alphas[2:], options)
+    testing.expect_value(t, flat[0][3], 255)
 }
