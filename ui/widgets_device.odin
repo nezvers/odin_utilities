@@ -109,6 +109,7 @@ TrackHeader :: struct {
     inputs: []string,
     input: ^int,
     fold: ^bool,                        // a group: the chevron that folds its tracks (nil: none)
+    compact: bool,                      // two rows (name and switches above, fader and pan below) for a header that is narrow and low: nothing is left out
 }
 
 // A row of the track list. `size.height` 0 is two controls high.
@@ -133,6 +134,10 @@ UiTrackHeader :: proc(ctx: ^Context, name: string, header: TrackHeader, size: Si
             changed = true
         }
     }
+    if header.compact {
+        uiTrackHeaderCompact(ctx, header, &changed)
+        return
+    }
     if column := UiColumn(ctx, {size = {Fixed(120), Fit()}, gap = 0, exact = true}); column {
         UiLabel(ctx, header.name)
         if header.kind != "" { UiLabelDim(ctx, header.kind) }
@@ -149,4 +154,26 @@ UiTrackHeader :: proc(ctx: ^Context, name: string, header: TrackHeader, size: Si
     if header.pan != nil { changed = UiValueBar(ctx, "##pan", header.pan, ValueBarPan(), {Fixed(72), {}}) || changed }
     if len(header.inputs) > 0 && header.input != nil { changed = UiDropdown(ctx, "##input", header.inputs, header.input, {Fixed(110), {}}) || changed }
     return
+}
+
+// The compact body of a track header: the first row has the name, the kind (dim) and the switches, the second the fader (grows) and the pan. The rows are as high as half of the header, controls included
+@(private = "file")
+uiTrackHeaderCompact :: proc(ctx: ^Context, header: TrackHeader, changed: ^bool) {
+    metrics: ^Metrics = &ctx.style.metrics
+    row: SizingAxis = Fixed(f32(int(metrics.control_height * 0.6)))
+    if column := UiColumn(ctx, {size = {Grow(), Grow()}, gap = 2, exact = true, align = {y = .CENTER}}); column {
+        if top := UiRow(ctx, {size = {Grow(), row}, gap = 6, align = {y = .CENTER}, exact = true}); top {
+            UiLabel(ctx, header.name, .TRUNCATE)
+            if header.kind != "" { UiLabelDim(ctx, header.kind) }
+            UiSpacer(ctx, {Grow(), Fixed(1)})
+            button: SizingAxis = Fixed(metrics.control_height * 0.8)
+            if header.mute != nil { changed^ = UiToggle(ctx, "M##m", header.mute, {button, row}) || changed^ }
+            if header.solo != nil { changed^ = UiToggle(ctx, "S##s", header.solo, {button, row}) || changed^ }
+            if header.arm != nil { changed^ = UiToggle(ctx, "R##r", header.arm, {button, row}) || changed^ }
+        }
+        if bottom := UiRow(ctx, {size = {Grow(), row}, gap = 6, align = {y = .CENTER}, exact = true}); bottom {
+            if header.volume != nil { changed^ = UiValueBar(ctx, "##volume", header.volume, {minimum = -60, maximum = 6, default_value = 0, format = "%+.1f dB", snap = 0.1}, {Grow(), row}) || changed^ }
+            if header.pan != nil { changed^ = UiValueBar(ctx, "##pan", header.pan, ValueBarPan(), {Fixed(60), row}) || changed^ }
+        }
+    }
 }

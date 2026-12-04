@@ -8326,3 +8326,26 @@ test_clicking_the_chosen_option_of_a_dropdown_is_reported_as_picked :: proc(t: ^
     testing.expect_value(t, changed_count, 0)
     testing.expect_value(t, picked_count, 1)
 }
+
+@(test)
+test_a_compact_track_header_keeps_its_fader_and_pan_inside_a_narrow_low_header :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    mute, solo, arm: bool
+    volume, pan: f32
+    for _ in 0 ..< 3 {
+        frame(harness, pointerAt({-100, -100}))
+        header: TrackHeader = {name = "Keys", kind = "MIDI", color = {80, 200, 120, 255}, mute = &mute, solo = &solo, arm = &arm, volume = &volume, pan = &pan, compact = true}
+        UiTrackHeader(&harness.ctx, "track", header, {Fixed(230), Fixed(42)})
+        UiEnd(&harness.ctx)
+        UiRender(&harness.ctx)
+    }
+    outer, found := UiElementRect(&harness.ctx, UiIdPath("track"))
+    testing.expect(t, found)
+    for name in ([?]string{"##volume", "##pan", "M##m", "R##r"}) {
+        rect, there := UiElementRect(&harness.ctx, UiIdPath("track", name))
+        testing.expectf(t, there, "%s is drawn", name)
+        testing.expectf(t, rect.x >= outer.x && rect.x + rect.z <= outer.x + outer.z + 0.5 && rect.y >= outer.y && rect.y + rect.w <= outer.y + outer.w + 0.5, "%s lies inside the header: %v in %v", name, rect, outer)
+    }
+}
