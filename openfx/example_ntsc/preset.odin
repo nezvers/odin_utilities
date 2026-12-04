@@ -147,7 +147,7 @@ PresetRead :: proc(text: string, values: ^ControlValues, allocator := context.te
     if section, has_section := root.(json.Object)["digital"].(json.Object); has_section {
         if enabled, has := section["enabled"].(json.Boolean); has { values[.CAMERA] = 1 if bool(enabled) else 0; named += 1 }
         digital, _ := section["values"].(json.Object)
-        pairs: [13][2]string = {{"sensor_noise", "camera_noise"}, {"low_light_noise", "camera_low_light"}, {"noise_reduction", "camera_reduction"}, {"smear", "camera_smear"},
+        pairs: [14][2]string = {{"aliasing", "resolution_aliasing"}, {"sensor_noise", "camera_noise"}, {"low_light_noise", "camera_low_light"}, {"noise_reduction", "camera_reduction"}, {"smear", "camera_smear"},
                                 {"ccd_response", "camera_response"}, {"white_balance", "camera_white_balance"}, {"tint", "camera_tint"}, {"saturation", "camera_saturation"},
                                 {"sharpening", "camera_sharpen"}, {"sharpening_width", "camera_halo"}, {"frame_rate", "camera_frame_rate"}, {"fields", "camera_fields"}, {"sensor", "camera_sensor"}}
         for pair in pairs {
@@ -331,16 +331,17 @@ test_the_glitch_values_of_an_ntscrt_look_set_the_tv_knobs_of_both_models :: proc
     testing.expect_value(t, values[.RESOLUTION_METHOD], 0)
     values = ControlDefaults()
     // the camera half of the digital video stage
-    camera: string = `{"digital": {"enabled": true, "values": {"sensor_noise": 0.6, "saturation": 1.4, "sharpening": 0.3, "frame_rate": 24, "datamosh": 1}}}`
+    camera: string = `{"digital": {"enabled": true, "values": {"sensor_noise": 0.6, "saturation": 1.4, "sharpening": 0.3, "frame_rate": 24, "datamosh": 1, "aliasing": 0.8}}}`
     values = ControlDefaults()
     named, ok = PresetRead(camera, &values)
     testing.expect(t, ok)
-    testing.expect_value(t, named, 6)                                           // the switch and five knobs (frame rate and datamosh too)
+    testing.expect_value(t, named, 7)                                           // the switch and six knobs (frame rate, datamosh and aliasing too)
     testing.expect_value(t, values[.CAMERA], 1)
     testing.expect_value(t, values[.CAMERA_FRAME_RATE], 24)
     testing.expect_value(t, values[.CAMERA_NOISE], 0.6)
     testing.expect_value(t, values[.CAMERA_SATURATION], 1.4)
     testing.expect_value(t, values[.CAMERA_SHARPEN], 0.3)
+    testing.expect_value(t, values[.RESOLUTION_ALIASING], 0.8)
     values = ControlDefaults()
     // the compression half of the same section
     codec: string = `{"digital": {"enabled": true, "values": {"block_size": 2, "chroma": 3, "quality": 0.3, "generations": 4, "concealment": 3, "keyframe_interval": 2}}}`
