@@ -33,6 +33,7 @@ Instance :: struct {
     storage: [^]f32,        // memory of the host: the planes of the picture
     floats: int,
     width, height: int,
+    video: Video1Cache,     // the reference of the encoder of Video 1 for the frame before
     rate: RateCache,        // the walk of the buffer for the frame before
     mosh: MoshCache,        // what the replay of keyframes left for the next frame (buffers of `storage`)
 }
@@ -59,6 +60,7 @@ instanceRelease :: proc "contextless" (inst: ^Instance) {
     inst.storage, inst.floats = nil, 0
     inst.mosh = {}
     inst.rate = {}
+    inst.video = {}
 }
 
 @(private="file")
@@ -416,10 +418,16 @@ moshWanted :: proc(comp: Compression, interval: int) -> bool {
     return comp.enabled && interval > 0 && (comp.datamosh > 0 || (comp.motion != .NONE && comp.motion_speed != 0) || lost)
 }
 
+// Whether the encoder of Video 1 needs its picture at the frame before (blocks that did not change are not sent); the replay of the keyframes of the decoder uses the same planes, so it wins
+@(private="file")
+videoWanted :: proc(comp: Compression, interval: int) -> bool {
+    return comp.enabled && comp.codec == .BLOCK_COLORS && interval > 0 && !moshWanted(comp, interval)
+}
+
 // Whether the buffer of the bitrate limit is worked out from the frames since the keyframe
 @(private="file")
 rateWanted :: proc(comp: Compression, interval: int) -> bool {
-    return comp.enabled && interval > 0 && comp.bitrate > 0 && comp.buffer > 0
+    return comp.enabled && comp.codec == .DCT && interval > 0 && comp.bitrate > 0 && comp.buffer > 0
 }
 
 // A number for all the values of the controls (and the field mapping): a replay of the frame before can be built on only with the same ones
@@ -473,7 +481,7 @@ framesNeeded :: proc(effect: ofx.OfxImageEffectHandle, in_args, out_args: ofx.Of
     interlaced: bool = settings.camera.enabled && (settings.camera.fields == .WOVEN || settings.camera.fields == .BLENDED)
     first: f64 = held - 1 if interlaced || (settings.compression.enabled && settings.compression.loss > 0 && settings.compression.concealment == .LAST_PICTURE) else held     // the picture before, for lost blocks
     interval: int = MoshInterval(settings.compression.keyframes, sourceRate(effect))
-    if moshWanted(settings.compression, interval) || rateWanted(settings.compression, interval) {
+    if moshWanted(settings.compression, interval) || rateWanted(settings.compression, interval) || videoWanted(settings.compression, interval) {
         // the errors of the decoder come from every frame since its last keyframe
         first = heldTime(effect, f64(MoshStart(settings.compression, interval, int(time + 0.5))), settings)
     }
@@ -520,7 +528,8 @@ render :: proc(effect: ofx.OfxImageEffectHandle, in_args: ofx.OfxPropertySetHand
     // the bitrate limit: the frames since the keyframe borrow from the buffer and pay it back (skipped frames show the last one sent)
     settings.compression.buffer_frames = comp.buffer * f32(sourceRate(effect))
     wants_rate: bool = rateWanted(comp, interval)
-    workspace, ok := instanceWorkspace(effect, inst, width, height, wants_previous, wants_mosh || wants_rate)
+    wants_video: bool = videoWanted(comp, interval)
+    workspace, ok := instanceWorkspace(effect, inst, width, height, wants_previous, wants_mosh || wants_rate || wants_video)
     if !ok { return ofx.OFX_STAT_ERR_MEMORY }
 
     frame: int = int(time + 0.5)
@@ -571,6 +580,15 @@ render :: proc(effect: ofx.OfxImageEffectHandle, in_args: ofx.OfxPropertySetHand
                       {parts = ofx.OfxCpus(threads), run = runnerRun}, cache, valuesKey(values, frame_mul)) {
             job.workspace.mosh = planes
             job.workspace.mosh.active = true
+        }
+    }
+    if wants_video {
+        // Video 1 does not send a block that did not change: its encoder's picture at the frame before is what such a block keeps
+        planes: MoshPlanes = job.workspace.mosh
+        video_cache: ^Video1Cache = &inst.video if comp.reuse else nil
+        if video_cache == nil { inst.video = {} }
+        if Video1Replay(settings.compression, interval, frame, width, FieldRows(field, height), &planes, moshLoad, &at, {parts = ofx.OfxCpus(threads), run = runnerRun}, video_cache, valuesKey(values, 1)) {
+            job.workspace.mosh.reference = true
         }
     }
     // wide pixels (aspect above 1) hold less of the picture horizontally, so the horizontal filters shrink by the same ratio
