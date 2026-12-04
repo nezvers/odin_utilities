@@ -56,3 +56,10 @@ boolean parameter and the parameters of the section; a host without parameter gr
 ## Limits
 
 Everything of ntsc-rs that is a control is implemented; the demo "effects" lists it: the plug-in defines a group parameter per section (`group_<name>`, at most 16, a control of a later section stays in the flat list) and the demo draws the controls as a scrolling lane of folds (`ui`), a parameter whose parent is no known group goes into a fold "other". ntsc-rs is not run here for comparison: tests check the behavior of each stage, not the pixels of ntsc-rs.
+
+## Speed
+
+`odin run openfx/example_ntsc/tool/bench -o:speed -- [width height frames]` times a frame (load, effect, store) with 1, 2, 4 ... threads for every demodulation filter and checks that the
+picture is the same for every number of threads. On a 32 thread machine (2026-12-04), 1920 x 1080, the defaults of ntsc-rs with VHS on: about 143 ms with one thread, 80 ms with two,
+51 ms with four, 35 ms with eight and 29 ms with sixteen (x1.8, x2.8, x4.1, x4.9); more threads do not help (the stages that run on the calling thread, head switching, tracking noise, edge
+wave and chroma loss, and the cost of making the threads for every banded stage in the bench, are the rest). The plug-in uses the thread suite of the host instead.
