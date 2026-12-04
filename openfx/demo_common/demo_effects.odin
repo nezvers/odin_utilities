@@ -1149,14 +1149,20 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return ui.UiIsOpen(&ui_context, foldId(0)) }, "a click opens the fold"),
     kit.Capture("effects_ntsc"),
     kit.Wait(1),
-    // A control inside of the open fold: the switch of the composite noise. Switching it off writes 0 to the plug-in and the picture changes.
-    kit.Check(proc(ctx: ^kit.Context) -> bool { other_reference = output; return switchTarget("composite_noise") }, "the switch of the composite noise is in the open fold"),
+    // A control inside of the open fold: the switch of the composite noise. The effect is noisy, so a changed picture alone would prove little: the same settings are rendered again first and
+    // must give the same picture (the noise follows seed and frame, not the render), then the switch must move the picture by more than rounding.
+    kit.Check(proc(ctx: ^kit.Context) -> bool { other_reference = output; rendered_key.slot = -1; return true }, "the picture of the NTSC plug-in is kept as the reference and rendered once more"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return output == other_reference }, "the same settings give the same noisy picture again"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return switchTarget("composite_noise") }, "the switch of the composite noise is in the open fold"),
     kit.ClickAt(&fold_target),
     kit.Wait(4),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         value, found := ofx.OfxMockParamInt(&slots[3].mock, "composite_noise")
-        return found && value == 0 && output != other_reference
-    }, "a click on the switch turns the composite noise off in the plug-in and the picture changes"),
+        difference: f32
+        for y in 0 ..< ROWS { for x in 0 ..< COLUMNS { for k in 0 ..< 3 { difference += abs(output[y][x][k] - other_reference[y][x][k]) } } }
+        return found && value == 0 && difference > 0.5
+    }, "a click on the switch turns the composite noise off in the plug-in and moves the picture by more than the noise of a rerender (none)"),
 }
 
 // Where the header of a fold is (for the script) and its id
