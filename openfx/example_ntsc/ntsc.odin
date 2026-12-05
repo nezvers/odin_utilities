@@ -76,9 +76,9 @@ instanceFree :: proc "contextless" (effect: ofx.OfxImageEffectHandle) {
 
 // Planes for a picture of this size: the block of the instance when it is the right one, else a new one
 @(private="file")
-instanceWorkspace :: proc "contextless" (effect: ofx.OfxImageEffectHandle, inst: ^Instance, width, height: int, previous, mosh: bool) -> (workspace: Workspace, ok: bool) {
+instanceWorkspace :: proc "contextless" (effect: ofx.OfxImageEffectHandle, inst: ^Instance, width, height: int, previous, mosh, alias: bool) -> (workspace: Workspace, ok: bool) {
     context = runtime.default_context()
-    need: int = WorkspaceFloats(width, height, previous, mosh)
+    need: int = WorkspaceFloats(width, height, previous, mosh, alias)
     if inst.storage == nil || inst.floats < need || inst.width != width || inst.height != height {      // storage that is larger (the room for the picture before is left) is kept
         instanceRelease(inst)
         if memory == nil { return }
@@ -86,7 +86,7 @@ instanceWorkspace :: proc "contextless" (effect: ofx.OfxImageEffectHandle, inst:
         if ofx.OfxFailed(memory.memoryAlloc(rawptr(effect), c.size_t(need * size_of(f32)), &raw)) || raw == nil { return }
         inst.storage, inst.floats, inst.width, inst.height = cast([^]f32)raw, need, width, height
     }
-    return WorkspaceMake(inst.storage[:need], width, height), true
+    return WorkspaceMake(inst.storage[:need], width, height, alias), true
 }
 
 @(private="file")
@@ -529,7 +529,7 @@ render :: proc(effect: ofx.OfxImageEffectHandle, in_args: ofx.OfxPropertySetHand
     settings.compression.buffer_frames = comp.buffer * f32(sourceRate(effect))
     wants_rate: bool = rateWanted(comp, interval)
     wants_video: bool = videoWanted(comp, interval)
-    workspace, ok := instanceWorkspace(effect, inst, width, height, wants_previous, wants_mosh || wants_rate || wants_video)
+    workspace, ok := instanceWorkspace(effect, inst, width, height, wants_previous, wants_mosh || wants_rate || wants_video, AliasWanted(settings.resolution))
     if !ok { return ofx.OFX_STAT_ERR_MEMORY }
 
     frame: int = int(time + 0.5)
