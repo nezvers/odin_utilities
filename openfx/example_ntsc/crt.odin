@@ -9,6 +9,7 @@ package ntsc
 // not know. The scanlines follow the number of lines of the picture: with Low resolution on a line is a block of rows, and the beam leaves gaps between them (more lines, finer scanlines;
 // with every row a line there is nothing to see).
 
+import "base:intrinsics"
 import "core:math"
 import "core:testing"
 
@@ -525,6 +526,18 @@ crtMaskGain :: proc(crt: Crt, x, y, channel: int) -> f32 {
     return crt.mask_light if column % 3 == channel else crt.mask_dark
 }
 
+BLOOM_BLOCK :: 8
+
+// The gaussian of the eight pixels x0 .. x0 + 7 at once (the neighbourhood must lie inside the row: x0 >= radius and x0 + 8 + radius <= width); the loads are unaligned
+@(private="file")
+bloomBlur8 :: #force_inline proc(data: []f32, weights: ^[33]f32, radius, x0: int) -> [BLOOM_BLOCK]f32 {
+    Lanes :: #simd[BLOOM_BLOCK]f32
+    load :: #force_inline proc(p: ^f32) -> Lanes { return intrinsics.unaligned_load((^Lanes)(p)) }
+    acc: Lanes = load(&data[x0]) * weights[radius]
+    for k in 1 ..= radius { acc += (load(&data[x0 - k]) + load(&data[x0 + k])) * weights[radius + k] }
+    return transmute([BLOOM_BLOCK]f32)acc
+}
+
 // The gaussian (symmetric weights, `weights[radius]` the middle) of a row at x; the edges repeat the outermost pixel
 @(private="file")
 bloomBlur :: #force_inline proc(data: []f32, weights: ^[33]f32, radius, x, width: int) -> f32 {
@@ -568,16 +581,39 @@ passCrtBloomRow :: proc(rows: ^Rows, crt: Crt, row, at, total: int) {
             }
             data[x] = data[x] * crtMaskGain(crt, x, at, p) * crt.boost * round_edge
         }
-        for x in 0 ..< width {
-            light: f32 = data[x]
-            blurred: f32 = bloomBlur(data, &weights, radius, x, width)
-            spill: f32 = crt.bloom * max(blurred - centre * light, 0)          // what the neighbours are expected to put on this pixel
-            ratio: f32 = 0
-            if light > 1e-6 { ratio = clamp(((1 - spill) / (crt.bloom * light) - 1) / (centre - 1), 0, 1) }
-            shares[x] = light * ratio
+        // Blocks of pixels: most of a picture stays below white, and a block whose neighbourhood cannot reach it (the light of the pixel plus the brightest light within the blur radius, times the
+        // bloom, stays below white: the spill is a weighted mean of that light, so ratio is 0) needs no blur at all
+        for x0 := 0; x0 < width; x0 += BLOOM_BLOCK {
+            x1: int = min(x0 + BLOOM_BLOCK, width)
+            reach: f32
+            for k in max(x0 - radius, 0) ..< min(x1 + radius, width) { reach = max(reach, data[k]) }
+            inside: bool = x1 - x0 == BLOOM_BLOCK && x0 >= radius && x1 + radius <= width
+            blurs: [BLOOM_BLOCK]f32
+            if inside && crt.bloom * 2 * reach > 1 { blurs = bloomBlur8(data, &weights, radius, x0) } else { inside = false }
+            for x in x0 ..< x1 {
+                light: f32 = data[x]
+                shares[x] = 0
+                if crt.bloom * (light + reach) <= 1 || light <= 1e-6 { continue }
+                blurred: f32 = blurs[x - x0] if inside else bloomBlur(data, &weights, radius, x, width)
+                spill: f32 = crt.bloom * max(blurred - centre * light, 0)          // what the neighbours are expected to put on this pixel
+                ratio: f32 = clamp(((1 - spill) / (crt.bloom * light) - 1) / (centre - 1), 0, 1)
+                shares[x] = light * ratio
+            }
         }
-        for x in 0 ..< width {
-            data[x] = min(data[x] - shares[x] + bloomBlur(shares, &weights, radius, x, width), 1)
+        for x0 := 0; x0 < width; x0 += BLOOM_BLOCK {
+            x1: int = min(x0 + BLOOM_BLOCK, width)
+            active: bool
+            for k in max(x0 - radius, 0) ..< min(x1 + radius, width) { if shares[k] != 0 { active = true; break } }
+            if !active {                                                             // nothing is spread into this block, nothing leaves it
+                for x in x0 ..< x1 { data[x] = min(data[x], 1) }
+                continue
+            }
+            if x1 - x0 == BLOOM_BLOCK && x0 >= radius && x1 + radius <= width {
+                added: [BLOOM_BLOCK]f32 = bloomBlur8(shares, &weights, radius, x0)
+                for x in x0 ..< x1 { data[x] = min(data[x] - shares[x] + added[x - x0], 1) }
+            } else {
+                for x in x0 ..< x1 { data[x] = min(data[x] - shares[x] + bloomBlur(shares, &weights, radius, x, width), 1) }
+            }
         }
     }
 }
