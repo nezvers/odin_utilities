@@ -169,7 +169,6 @@ moshBody :: proc(part, parts: int, arg: rawptr) {
         for row in down * part / parts ..< down * (part + 1) / parts { moshSearchRow(job.vectors, job.planes.now[0], job.planes.before[0], width, height, row) }
         return
     }
-    ctx: Context = {seed = job.seed, frame = job.frame * job.frame_mul}
     size: int = errorBlock(job.comp)
     lost_across: int = (width + size - 1) / size
     // segments of 8 pixels: the vector (blocks of 16) and the loss (blocks of 8 or 16) are the same all along one
@@ -181,7 +180,7 @@ moshBody :: proc(part, parts: int, arg: rawptr) {
         block_row: int = y / MOSH_BLOCK
         if job.lost && y / size != lost_at {
             lost_at = y / size
-            lost_any = compLostRow(job.comp, ctx.frame, lost_across, lost_down, lost_at, lost_row[:])
+            lost_any = compLostRow(job.comp, job.frame, lost_across, lost_down, lost_at, lost_row[:])
         }
         for x := 0; x < width; x += 8 {
             end: int = min(x + 8, width)
