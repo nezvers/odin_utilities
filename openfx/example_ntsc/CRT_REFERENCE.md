@@ -65,3 +65,6 @@ The grey patches stay the worst part: royale's mask contrast falls with brightne
 
 The Sony Wega look-up table of crt-hyllian mixes a little of the other colours into each primary (its red patch reads 252 / 46 / 46, its blue 0 / 59 / 230). A 3 x 3 colour matrix in linear light (`crt_matrix_rr` ... `crt_matrix_bb`, identity by default) fitted
 with the gammas and beam takes the probe difference from 19.0 to 16.6; the rest is the horizontal filtering and the look-up table's nonlinearity, which a matrix cannot do. It is the seventh *Look* (`presets/crt_hyllian.json`).
+
+Tried and not kept: a *triad softness* (each column's gain mixed with its two neighbours', to smooth the checkered fringe our Royale look shows on blue next to green, where the real render is smooth). Fitted together with the nine gains and the rest it stayed at 0 (probe difference 7.51 -> 7.36 with softness 0,
+the optimiser rejected every positive step), so the fringe is not what the probe difference is made of; it stays a known visual difference of the Royale look (crop on a green / blue edge: mean difference 4.1, the pattern is stronger than the real one).
