@@ -310,7 +310,7 @@ mark :: proc(runner: Runner, stage: string) {
 }
 
 @(private="file")
-BandStage :: enum { INPUT, MODULATE, COMPOSITE, SNOW, RF_SIGNAL, COPY, DEMOD, MIDDLE, NOISE, PHASE, DELAY, BLEND, STORE, WAVE, TAPE, SHARPEN, OUTPUT, RF_DECODE, TV_SHIFT, RES_COLUMNS, RES_ROWS, RES_STORE, ALIAS_SAVE, ALIAS_BLEND, CRT_LINEAR, CRT_GLOW_COLUMNS, CRT_GLOW_ROWS, CRT_SCAN, CRT_WARP, CRT_FINISH, CAM_PIXELS, CAM_FILTERS, COMP_BLOCKS, COMP_DEBLOCK_COLUMNS, COMP_DEBLOCK_ROWS, COMP_UPSAMPLE, COMP_ERRORS, COMP_LOSS, VCR_ROWS, VCR_DROPOUTS, MOSH_ADD, COMP_ANALYSE }
+BandStage :: enum { INPUT, MODULATE, COMPOSITE, SNOW, RF_SIGNAL, COPY, DEMOD, MIDDLE, NOISE, PHASE, DELAY, BLEND, STORE, WAVE, TAPE, SHARPEN, OUTPUT, RF_DECODE, TV_SHIFT, RES_COLUMNS, RES_ROWS, RES_STORE, ALIAS_SAVE, ALIAS_BLEND, CRT_LINEAR, CRT_GLOW_COLUMNS, CRT_GLOW_ROWS, CRT_SCAN, CRT_WARP, CRT_FINISH, CAM_PIXELS, CAM_SIGMA, CAM_NR_ROWS, CAM_NR_COLUMNS, CAM_SHARP_ROWS, CAM_SHARP_COLUMNS, CAM_LEVELS, COMP_BLOCKS, COMP_DEBLOCK_COLUMNS, COMP_DEBLOCK_ROWS, COMP_UPSAMPLE, COMP_ERRORS, COMP_LOSS, VCR_ROWS, VCR_DROPOUTS, MOSH_ADD, COMP_ANALYSE }
 
 @(private="file")
 Band :: struct {
@@ -319,6 +319,7 @@ Band :: struct {
     rows: ^Rows,
     stage: BandStage,
     demodulation: ChromaDemodulation,
+    meter: CameraMeter,                     // what the camera made of the whole picture
     plane: int,                             // the colour plane of the delay, blend and store stages
     pass: int,                              // the coding of the compression
     hists: ^[COMP_RATE_PARTS]CompHistogram, // the coefficients counted by the bands of the analysis
@@ -358,8 +359,13 @@ bandBody :: proc(part, parts: int, arg: rawptr) {
     case .CRT_SCAN: passCrtScanlines(&rows, settings.crt, crtLines(settings.crt, settings.resolution, rows.width, count, settings.camera.enabled && settings.camera.fields == .ONE_FIELD), band.rows.first + count)
     case .CRT_WARP: passCrtWarpCompute(band.rows^, &rows, settings.crt, band.plane, band.rows.count)
     case .CRT_FINISH: passCrtFinish(ctx, &rows, settings.crt, band.rows.count)
-    case .CAM_PIXELS: passCameraPixels(ctx, &rows, settings.camera, band.rows.scratch[:rows.width])
-    case .CAM_FILTERS: passCameraFilters(ctx, &rows, settings.camera)
+    case .CAM_PIXELS: passCameraPixels(ctx, &rows, settings.camera, band.meter, band.rows.scratch[:rows.width])
+    case .CAM_SIGMA: passCameraSigma(band.rows^, &rows, settings.camera)
+    case .CAM_NR_ROWS: passCameraBlurRows(&rows, band.plane, 2)
+    case .CAM_NR_COLUMNS: passCameraBlurColumns(band.rows^, &rows, band.plane, 2, min(1, settings.camera.reduction), 0)
+    case .CAM_SHARP_ROWS: passCameraBlurRows(&rows, 0, cameraHalo(ctx, settings.camera))
+    case .CAM_SHARP_COLUMNS: passCameraBlurColumns(band.rows^, &rows, 0, cameraHalo(ctx, settings.camera), 0, 2.2 * settings.camera.sharpen)
+    case .CAM_LEVELS: passCameraLevels(&rows, settings.camera)
     case .COMP_BLOCKS:
         if settings.compression.codec == .BLOCK_COLORS { passCompVideo1(&rows, settings.compression, band.pass) } else { passCompBlocks(&rows, settings.compression, band.pass) }
     case .COMP_DEBLOCK_COLUMNS: passCompDeblockColumns(&rows, settings.compression, band.pass)
@@ -402,7 +408,7 @@ bandBody :: proc(part, parts: int, arg: rawptr) {
 runBand :: proc(runner: Runner, band: ^Band, stage: BandStage) {
     band.stage = stage
     if runner.mark != nil {
-        names: [BandStage]string = {.INPUT = "input filters", .MODULATE = "modulation, sharpening", .COMPOSITE = "composite noise", .SNOW = "snow", .RF_SIGNAL = "rf signal", .RF_DECODE = "rf decode", .COPY = "copy of the signal", .DEMOD = "demodulation", .MIDDLE = "smear, ringing", .NOISE = "luma and chroma noise", .PHASE = "chroma phase", .DELAY = "chroma delay", .BLEND = "vertical blend", .STORE = "store of the planes", .WAVE = "edge wave", .TAPE = "tape speed", .SHARPEN = "vhs sharpen", .OUTPUT = "output low-pass", .TV_SHIFT = "tv shift", .RES_COLUMNS = "resolution columns", .RES_ROWS = "resolution rows", .RES_STORE = "resolution store", .ALIAS_SAVE = "aliasing save", .ALIAS_BLEND = "aliasing blend", .CRT_LINEAR = "crt linear light", .CRT_GLOW_COLUMNS = "crt glow columns", .CRT_GLOW_ROWS = "crt glow rows", .CRT_SCAN = "crt scanlines", .CRT_WARP = "crt curvature", .CRT_FINISH = "crt mask and gamma", .CAM_PIXELS = "camera pixels", .CAM_FILTERS = "camera filters", .COMP_BLOCKS = "compression blocks", .COMP_DEBLOCK_COLUMNS = "deblocking columns", .COMP_DEBLOCK_ROWS = "deblocking rows", .COMP_UPSAMPLE = "colour decode", .COMP_ERRORS = "bit errors", .COMP_LOSS = "data loss", .VCR_ROWS = "vcr tape and heads", .VCR_DROPOUTS = "vcr dropouts", .MOSH_ADD = "decoder error", .COMP_ANALYSE = "bitrate analysis"}
+        names: [BandStage]string = {.INPUT = "input filters", .MODULATE = "modulation, sharpening", .COMPOSITE = "composite noise", .SNOW = "snow", .RF_SIGNAL = "rf signal", .RF_DECODE = "rf decode", .COPY = "copy of the signal", .DEMOD = "demodulation", .MIDDLE = "smear, ringing", .NOISE = "luma and chroma noise", .PHASE = "chroma phase", .DELAY = "chroma delay", .BLEND = "vertical blend", .STORE = "store of the planes", .WAVE = "edge wave", .TAPE = "tape speed", .SHARPEN = "vhs sharpen", .OUTPUT = "output low-pass", .TV_SHIFT = "tv shift", .RES_COLUMNS = "resolution columns", .RES_ROWS = "resolution rows", .RES_STORE = "resolution store", .ALIAS_SAVE = "aliasing save", .ALIAS_BLEND = "aliasing blend", .CRT_LINEAR = "crt linear light", .CRT_GLOW_COLUMNS = "crt glow columns", .CRT_GLOW_ROWS = "crt glow rows", .CRT_SCAN = "crt scanlines", .CRT_WARP = "crt curvature", .CRT_FINISH = "crt mask and gamma", .CAM_PIXELS = "camera pixels", .CAM_SIGMA = "camera noise reduction (brightness)", .CAM_NR_ROWS = "camera noise reduction rows", .CAM_NR_COLUMNS = "camera noise reduction columns", .CAM_SHARP_ROWS = "camera sharpening rows", .CAM_SHARP_COLUMNS = "camera sharpening columns", .CAM_LEVELS = "camera levels", .COMP_BLOCKS = "compression blocks", .COMP_DEBLOCK_COLUMNS = "deblocking columns", .COMP_DEBLOCK_ROWS = "deblocking rows", .COMP_UPSAMPLE = "colour decode", .COMP_ERRORS = "bit errors", .COMP_LOSS = "data loss", .VCR_ROWS = "vcr tape and heads", .VCR_DROPOUTS = "vcr dropouts", .MOSH_ADD = "decoder error", .COMP_ANALYSE = "bitrate analysis"}
         mark(runner, names[stage])
     }
     parts: int = min(runner.parts, band.rows.count)
@@ -522,10 +528,24 @@ EffectField :: proc(ctx: ^Context, settings: ^Settings, rows: ^Rows, runner: Run
     band: Band = {ctx = ctx, settings = settings, rows = rows, demodulation = mode}
     if settings.camera.enabled {
         mark(runner, "camera smear")
-        passCameraSmearSum(rows, settings.camera)
+        band.meter = passCameraMeter(rows, settings.camera)
         runBand(runner, &band, .CAM_PIXELS)
         if settings.camera.sensor != .THREE_CHIPS { mark(runner, "camera sensor"); passCameraSensor(rows, settings.camera.sensor, runner) }
-        runBand(runner, &band, .CAM_FILTERS)
+        if settings.camera.reduction > 0 {
+            band.plane = 0
+            runBand(runner, &band, .CAM_SIGMA)
+            runBand(runner, &band, .RES_STORE)
+            for plane in 1 ..< 3 {
+                band.plane = plane
+                runBand(runner, &band, .CAM_NR_ROWS)
+                runBand(runner, &band, .CAM_NR_COLUMNS)
+            }
+        }
+        if settings.camera.sharpen > 0 {
+            runBand(runner, &band, .CAM_SHARP_ROWS)
+            runBand(runner, &band, .CAM_SHARP_COLUMNS)
+        }
+        runBand(runner, &band, .CAM_LEVELS)
     }
     if settings.compression.enabled { compressField(runner, &band, settings.compression) }
     if settings.signal { signalField(runner, &band, settings, ctx, rows) }
