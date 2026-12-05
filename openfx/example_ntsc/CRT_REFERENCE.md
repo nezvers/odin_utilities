@@ -68,3 +68,9 @@ with the gammas and beam takes the probe difference from 19.0 to 16.6; the rest 
 
 Tried and not kept: a *triad softness* (each column's gain mixed with its two neighbours', to smooth the checkered fringe our Royale look shows on blue next to green, where the real render is smooth). Fitted together with the nine gains and the rest it stayed at 0 (probe difference 7.51 -> 7.36 with softness 0,
 the optimiser rejected every positive step), so the fringe is not what the probe difference is made of; it stays a known visual difference of the Royale look (crop on a green / blue edge: mean difference 4.1, the pattern is stronger than the real one).
+
+### The two pixel mask of aperture and hyllian
+
+Their renders alternate every output pixel (aperture: red and blue 176, green 136 on one pixel, green 176 and red and blue 136 on the next; hyllian 194 / 115), which the earlier fits missed because they averaged over it: both shaders carry a magenta / green
+pair mask at the output resolution. The mask kind *Magenta / green pair* (`crt_mask` 5, lit and dark gains, size as the others) reproduces it. Refitted with it, aperture goes from 10.4 to 3.9 and hyllian from 16.6 to 6.3 (probe difference), so the horizontal filtering
+that I had suspected was this mask. Both looks use it now (`presets/crt_aperture.json`, `crt_hyllian.json`; 4.0 and 6.3 were still falling at the fifth round).
