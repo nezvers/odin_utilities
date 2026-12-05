@@ -4,7 +4,9 @@
 // The suites have no host handle in their calls, so the state is per thread (`@(thread_local)`): tests of a package run side by side.
 package openfx
 
+import "base:runtime"
 import "core:c"
+import "core:mem"
 import "core:testing"
 
 OFX_MOCK_ARENA :: 64 * 1024
@@ -35,9 +37,16 @@ OfxMockThreadStats :: struct {
 @(private="file", thread_local) mock_stats_ready: bool
 @(private="file", thread_local) mock_arena: [OFX_MOCK_ARENA]u8
 @(private="file", thread_local) mock_arena_used: int
+@(private="file", thread_local) mock_heap: bool
 @(private="file", thread_local) mock_mutexes: [OFX_MOCK_MUTEXES]OfxMockMutex
 @(private="file", thread_local) mock_thread_index: c.uint
 @(private="file", thread_local) mock_in_threads: bool
+
+// A host that has to give a plug-in real pictures (an editor) cannot work with an arena of 64 KB: with this on, what does not fit in the arena comes from the heap (the context allocator of
+// the thread) and goes back to it by memoryFree. Off at the start and after `OfxMockThreadsReset`, so the tests keep their "fail, never grow".
+OfxMockMemoryUseHeap :: proc "contextless" (on: bool) {
+    mock_heap = on
+}
 
 // The numbers of this thread's host: how many CPUs it offers. Back to the start: `OfxMockThreadsReset`.
 OfxMockThreadsStats :: proc "contextless" () -> ^OfxMockThreadStats {
@@ -52,6 +61,7 @@ OfxMockThreadsReset :: proc "contextless" () {
     mock_mutexes = {}
     mock_thread_index = 0
     mock_in_threads = false
+    mock_heap = false
 }
 
 @(private="file")
@@ -179,7 +189,16 @@ mockMemoryAlloc :: proc "c" (handle: rawptr, nBytes: c.size_t, allocatedData: ^r
     mockThreadsInit()
     base: uintptr = uintptr(&mock_arena[0])        // aligned by address: the array itself is not
     start: int = int(((base + uintptr(mock_arena_used) + ARENA_ALIGN - 1) &~ (ARENA_ALIGN - 1)) - base)
-    if nBytes > OFX_MOCK_ARENA || start + int(nBytes) > OFX_MOCK_ARENA { return OFX_STAT_ERR_MEMORY }
+    if nBytes > OFX_MOCK_ARENA || start + int(nBytes) > OFX_MOCK_ARENA {
+        if !mock_heap { return OFX_STAT_ERR_MEMORY }
+        context = runtime.default_context()
+        block, error := mem.alloc(int(nBytes), 64)
+        if error != nil || block == nil { return OFX_STAT_ERR_MEMORY }
+        allocatedData^ = block
+        mock_stats.allocations += 1
+        mock_stats.live += 1
+        return OFX_STAT_OK
+    }
     mock_arena_used = start + int(nBytes)
     allocatedData^ = &mock_arena[start]
     mock_stats.allocations += 1
@@ -192,6 +211,12 @@ mockMemoryAlloc :: proc "c" (handle: rawptr, nBytes: c.size_t, allocatedData: ^r
 mockMemoryFree :: proc "c" (allocatedData: rawptr) -> OfxStatus {
     if allocatedData == nil { return OFX_STAT_OK }
     low, high: uintptr = uintptr(&mock_arena[0]), uintptr(&mock_arena[OFX_MOCK_ARENA - 1])
+    if (uintptr(allocatedData) < low || uintptr(allocatedData) > high) && mock_heap && mock_stats.live > 0 {
+        context = runtime.default_context()
+        mem.free(allocatedData)
+        mock_stats.live -= 1
+        return OFX_STAT_OK
+    }
     if uintptr(allocatedData) < low || uintptr(allocatedData) > high || mock_stats.live == 0 { return OFX_STAT_ERR_BAD_HANDLE }
     mock_stats.live -= 1
     if mock_stats.live == 0 { mock_arena_used = 0 }
