@@ -233,6 +233,7 @@ Control :: enum {
     RESOLUTION_METHOD,
     RESOLUTION_ALIASING,
     CRT,
+    CRT_LOOK,
     CRT_INPUT_GAMMA,
     CRT_OUTPUT_GAMMA,
     CRT_BOOST,
@@ -350,6 +351,7 @@ COMPRESSION_PATTERN_OPTIONS :: Options{0 = "Packets", 1 = "DV tape", 2 = "Clogge
 COMPRESSION_CONCEALMENT_OPTIONS :: Options{0 = "Last picture", 1 = "Gray", 2 = "Green", 3 = "Stretched"}
 VCR_SPEED_OPTIONS :: Options{0 = "SP", 1 = "LP", 2 = "EP"}
 VCR_GENERATION_OPTIONS :: Options{0 = "Original", 1 = "Copy", 2 = "Copy of a copy", 3 = "Third copy"}
+CRT_LOOK_OPTIONS :: Options{0 = "Custom (the controls below)", 1 = "EasyMode (grille, glow)", 2 = "Glow Gaussian", 3 = "Glow Lanczos", 4 = "CRT Sim", 5 = "Aperture"}
 CRT_BEAM_OPTIONS :: Options{0 = "Rows (own)", 1 = "Two lines (Hyllian)"}
 CRT_MASK_OPTIONS :: Options{0 = "None", 1 = "Aperture grille", 2 = "Slot mask", 3 = "Dot triads"}
 TV_MODEL_OPTIONS :: Options{0 = "Approximation", 1 = "Simulation"}
@@ -474,6 +476,7 @@ CONTROLS := [Control]ControlInfo{
     .RESOLUTION_ALIASING = {"resolution_aliasing", "Aliasing", "The sensor reads points instead of whole blocks (up to 50%), with red, green and blue a third of a texel apart (false colour, moire); above 50% the finest detail is boosted at each point", .DOUBLE, 0, 1, 0, false, nil, "resolution"},
     .RESOLUTION_METHOD = {"resolution_method", "Method", "How the picture is taken down: Nearest is chunky, Area averages every block, the others are filters", .CHOICE, 0, 5, 5, false, RESOLUTION_OPTIONS, "resolution"},
     .CRT = {"crt", "CRT", "The picture on a cathode ray tube: glow, scanlines, curved glass, phosphor mask (the CRT stage of NTSCRT, a look of our own with the same knobs)", .BOOL, 0, 1, 0, false, nil, "crt"},
+    .CRT_LOOK = {"crt_look", "Look", "A look that resembles one of the CRT shaders of NTSCRT (fitted to their renders of a test picture): it sets the gammas, boost, beam, glow and mask and overrides those controls; the lines, phosphor size, glass and noise stay yours", .CHOICE, 0, 5, 0, false, CRT_LOOK_OPTIONS, "crt"},
     .CRT_INPUT_GAMMA = {"crt_input_gamma", "Input gamma", "The gamma the picture is taken to be in; it is turned to linear light with it", .DOUBLE, 1, 3, 2.4, false, nil, "crt"},
     .CRT_OUTPUT_GAMMA = {"crt_output_gamma", "Output gamma", "The gamma of the display", .DOUBLE, 1, 3, 2.2, false, nil, "crt"},
     .CRT_BOOST = {"crt_boost", "Boost", "Gain of the picture after the scanlines and the mask darkened it", .DOUBLE, 0.5, 3, 1.1, false, nil, "crt"},
@@ -647,6 +650,7 @@ SettingsFromValues :: proc(values: ControlValues) -> (settings: Settings) {
         mask_light = real(values, .CRT_MASK_LIGHT), mask_size = whole(values, .CRT_MASK_SIZE), curvature = flag(values, .CRT_CURVATURE), warp_x = real(values, .CRT_WARP_X),
         warp_y = real(values, .CRT_WARP_Y), corner_size = real(values, .CRT_CORNER_SIZE), corner_smooth = real(values, .CRT_CORNER_SMOOTH), noise = real(values, .CRT_NOISE), fast = flag(values, .CRT_FAST), fast_glow = flag(values, .CRT_FAST_GLOW), anti_alias = flag(values, .CRT_ANTI_ALIAS),
     }
+    crtLookApply(&settings.crt, whole(values, .CRT_LOOK))
     settings.tv = {
         enabled = flag(values, .TV), simulate = whole(values, .TV_MODEL) == 1, roll = real(values, .TV_ROLL), slide = real(values, .TV_SLIDE), bend = real(values, .TV_BEND),
         hum = real(values, .TV_HUM), tear = real(values, .TV_TEAR), afc = real(values, .TV_AFC),
