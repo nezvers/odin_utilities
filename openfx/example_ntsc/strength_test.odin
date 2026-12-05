@@ -71,9 +71,11 @@ needs :: proc(control: Control, values: ^ControlValues) {
     case .VCR_DIRT_BUILDUP: values[.VCR_WEAR], values[.VCR_MOLD], values[.VCR_STICKY] = 1, 1, 1                    // the heads collect what a worn, shedding tape leaves
     case .VCR_COMPENSATION: values[.VCR_FLAWS] = 0.8
     case .VCR_SEED: values[.VCR_CREASES], values[.VCR_SCRATCHES], values[.VCR_MOLD] = 0.6, 0.6, 0.6
-    case .COMPRESSION_LOSS: values[.COMPRESSION_CONCEALMENT] = 1
-    case .COMPRESSION_LOSS_PATTERN: values[.COMPRESSION_LOSS], values[.COMPRESSION_CONCEALMENT] = 0.8, 1
-    case .COMPRESSION_CONCEALMENT: values[.COMPRESSION_LOSS] = 0.8
+    // few macroblocks in a small picture: blocks of 4 make 96 of them, so that a loss or an error lands somewhere
+    case .COMPRESSION_LOSS: values[.COMPRESSION_CONCEALMENT], values[.COMPRESSION_BLOCK] = 1, 0
+    case .COMPRESSION_LOSS_PATTERN: values[.COMPRESSION_LOSS], values[.COMPRESSION_CONCEALMENT], values[.COMPRESSION_BLOCK] = 0.8, 1, 0
+    case .COMPRESSION_CONCEALMENT: values[.COMPRESSION_LOSS], values[.COMPRESSION_BLOCK] = 0.8, 0
+    case .COMPRESSION_BIT_ERRORS: values[.COMPRESSION_BLOCK] = 0
     case .CAMERA_LOW_LIGHT: values[.CAMERA_NOISE] = 0.5
     case .CAMERA_HALO: values[.CAMERA_SHARPEN] = 0.5
     case .CRT_LINES: values[.RESOLUTION], values[.RESOLUTION_WIDTH] = 1, 24
