@@ -1,8 +1,10 @@
 #+private file
 package demo_common
 
-// An editor for the NTSC plug-in, the shape of the ntsc-rs program: the picture with the effect on the left, every control of the plug-in on the right in folds (one per section), presets
-// above them. The host is the mock host of the library, the same way the effects demo hosts it: the plug-in is built into a bundle, loaded, described, its parameters become widgets, and
+// An editor in the shape of the ntsc-rs program: the picture with the effect on the left, on the right the plug-ins that are loaded and the controls of the one you edit, in folds (one per
+// section), presets above them. Plug-ins are loaded and unloaded while it runs, the way a plug-in host loads CLAP or VST3 files: the list holds the examples of this library (built into
+// `bundles_editor` when loaded) and the `*.ofx.bundle` folders found in the OFX plug-in folders, "Add..." takes any other binary. The loaded plug-ins are a chain, in the order of the list:
+// each reads the picture the one before made, one can be switched off, moved or unloaded. The host is the mock host of the library, the same way the effects demo hosts it: the plug-in is built into a bundle, loaded, described, its parameters become widgets, and
 // every change is written to the plug-in followed by "instance changed" and a render of the whole picture (the host's clips are buffers of this demo, sized like the picture).
 //   - the picture: a test card made in memory, or a file opened with the file browser (png, jpg, bmp; a picture over 1920 x 1080 is averaged down by a whole number)
 //   - the result is shown at once, "Show original" swaps the two textures, "Play" renders a new frame of the noise every frame
@@ -66,9 +68,28 @@ EditorSlot :: struct {
     mock:    ofx.OfxMockHost,
     library: ofx.OfxLibrary,
     plugin:  ^ofx.OfxPlugin,
-    label:   string,
+    label:   string,                            // a copy in `label_text`: the text of the mock points into the plug-in, which is gone after an unload
+    label_text: [64]u8,
     values:  [ofx.OFX_MOCK_PARAMS][4]f32,
     choices: [ofx.OFX_MOCK_PARAMS]i32,
+    defaults_values:  [ofx.OFX_MOCK_PARAMS][4]f32,
+    defaults_choices: [ofx.OFX_MOCK_PARAMS]i32,
+    used:    bool,                              // the slot holds a plug-in
+    enabled: bool,                              // in the chain (a switched off plug-in stays loaded)
+    stage:   int,                               // how far the loading came: 1 library, 2 load action, 3 instance (what an unload has to undo)
+    entry:   int,                               // the plug-in of the list it was loaded from
+}
+
+EDITOR_SLOTS   :: 4                         // plug-ins loaded at the same time
+EDITOR_PLUGINS :: 32                        // entries of the plug-in list
+
+// One entry of the list of plug-ins a host can load
+EditorPlugin :: struct {
+    name:   string,
+    source: string,                         // the package a built-in example is built from; empty for a bundle found on disk
+    bundle: string,                         // the bundle folder a built-in example is built into
+    binary: string,                         // the file that is loaded
+    slot:   int,                            // the slot it is loaded in, -1 when it is not
 }
 
 EDITOR_GROUPS  :: 16                        // folds of the controls; a parameter of a group past that is listed in a fold "other"
@@ -80,6 +101,7 @@ EditorRequest :: enum {
     SAVE_PICTURE,
     OPEN_PRESET,
     SAVE_PRESET,
+    OPEN_PLUGIN,
 }
 
 EDITOR_ZOOMS := [?]string{"Fit", "1:1", "2:1", "4:1"}
@@ -90,14 +112,18 @@ EditorState :: struct {
     painter: ui_default.Painter,
     style: ui.Style,
 
-    slot: EditorSlot,                                     // the plug-in, its host and the values of its parameters
-    loaded: bool,
+    slots: [EDITOR_SLOTS]EditorSlot,                      // the loaded plug-ins, each with a host of its own (a mock keeps pointers into itself: a slot never moves)
+    slot: ^EditorSlot,                                    // the plug-in the controls show, nil when none is loaded
+    order: [EDITOR_SLOTS]int,                             // the chain: slot numbers, the first plug-in first
+    order_count: int,
+    plugins: [EDITOR_PLUGINS]EditorPlugin,
+    plugin_count: int,
+    plugin_pick: int,
     status: [320]u8,
-    defaults_values: [ofx.OFX_MOCK_PARAMS][4]f32,
-    defaults_choices: [ofx.OFX_MOCK_PARAMS]i32,
 
     source: []f32,                                  // the picture in float RGBA, width * height * 4 (the capacity is the biggest picture)
     output: []f32,
+    temp: []f32,                                    // between two plug-ins of the chain
     pixels: []u8,                                   // 8 bit RGBA of a picture for a texture or a file
     width, height: int,
     source_texture, result_texture: kit.Texture,
@@ -147,6 +173,7 @@ editorInit :: proc(ctx: ^kit.Context) {
     ctx.background = {17, 19, 21, 255}
     s.source = make([]f32, EDITOR_MAX_WIDTH * EDITOR_MAX_HEIGHT * 4)
     s.output = make([]f32, EDITOR_MAX_WIDTH * EDITOR_MAX_HEIGHT * 4)
+    s.temp = make([]f32, EDITOR_MAX_WIDTH * EDITOR_MAX_HEIGHT * 4)
     s.pixels = make([]u8, EDITOR_MAX_WIDTH * EDITOR_MAX_HEIGHT * 4)
     s.file_bytes = make([]u8, EDITOR_FILE_CAPACITY)
     s.threads = 8
@@ -168,7 +195,8 @@ editorInit :: proc(ctx: ^kit.Context) {
     if memory { fb.FileBrowserSetDirectories(&s.browser, "/demo/saved", "/demo/saved") }
 
     editorMakeCard(s)
-    editorLoadPlugin(s)
+    editorPluginsScan(s, memory)
+    editorPluginLoad(s, 0)
     editorUploadSource(ctx, s)
 }
 
@@ -176,12 +204,17 @@ editorFinit :: proc(ctx: ^kit.Context) {
     s: ^EditorState = editor
     if s.source_texture != kit.TEXTURE_NONE { kit.TextureUnload(ctx, s.source_texture) }
     if s.result_texture != kit.TEXTURE_NONE { kit.TextureUnload(ctx, s.result_texture) }
-    if s.loaded {
-        ofx.OfxPluginAction(s.slot.plugin, ofx.OFX_ACTION_UNLOAD)
-        ofx.OfxLibraryUnload(&s.slot.library)
+    for i in 0 ..< EDITOR_SLOTS { if s.slots[i].used { editorSlotUnload(&s.slots[i]) } }
+    for i in 0 ..< s.plugin_count {
+        p: ^EditorPlugin = &s.plugins[i]
+        delete(p.name)
+        delete(p.source)
+        delete(p.bundle)
+        delete(p.binary)
     }
     delete(s.source)
     delete(s.output)
+    delete(s.temp)
     delete(s.pixels)
     delete(s.file_bytes)
     delete(s.encode_memory)
@@ -190,31 +223,110 @@ editorFinit :: proc(ctx: ^kit.Context) {
     editor = nil
 }
 
-// The plug-in is built into a bundle of its own folder (the effects demo and the console demo build bundles in the openfx folder at the same time when packages run side by side)
-editorLoadPlugin :: proc(s: ^EditorState) {
+// The list of plug-ins: the examples of this library (each is built into a bundle of its own folder `bundles_editor` when it is loaded: the effects demo and the console demo build bundles in
+// other folders at the same time when packages run side by side), then the bundles found in the plug-in folders of the platform. A scripted run lists the examples only: the same on every machine.
+editorPluginAdd :: proc(s: ^EditorState, name, source, bundle, binary: string) -> int {
+    if s.plugin_count >= EDITOR_PLUGINS { return -1 }
+    s.plugins[s.plugin_count] = {name = strings.clone(name), source = strings.clone(source), bundle = strings.clone(bundle), binary = strings.clone(binary), slot = -1}
+    s.plugin_count += 1
+    return s.plugin_count - 1
+}
+
+editorPluginsScan :: proc(s: ^EditorState, examples_only: bool) {
     folder: string = strings.trim_suffix(#directory, "demo_common/")
-    log: string
-    binary: string
-    for _ in 0 ..< 3 {
-        binary = ofx.OfxBuildPluginBundle(fmt.tprintf("%sexample_ntsc", folder), fmt.tprintf("%sbundles_editor/Ntsc.ofx.bundle", folder), &log)
-        if binary != "" { break }
+    for name in ([]string{"Ntsc", "Scanlines", "Brightness", "Invert"}) {
+        bundle: string = fmt.tprintf("%sbundles_editor/%s.ofx.bundle", folder, name)
+        binary: string = ofx.OfxBundleBinaryPath(bundle, context.temp_allocator)
+        editorPluginAdd(s, name, fmt.tprintf("%sexample_%s", folder, strings.to_lower(name, context.temp_allocator)), bundle, binary)
     }
-    if binary == "" {
-        editorStatus("building the plug-in failed: %s", log)
-        return
+    if examples_only { return }
+    folders: [dynamic]string = ofx.OfxPluginFolders()
+    defer ofx.OfxBundlePathsDelete(folders)
+    for root in folders {
+        binaries: [dynamic]string = ofx.OfxFindBundles(root)
+        defer ofx.OfxBundlePathsDelete(binaries)
+        for binary in binaries { editorPluginAddFile(s, binary) }
     }
-    defer delete(binary)
-    if !editorSlotLoad(&s.slot, binary) {
-        editorStatus("the plug-in did not load")
-        return
+}
+
+// A binary of a file: listed once (the same file in another spelling of the path counts as the same), named after the file. Returns its place in the list.
+editorPluginAddFile :: proc(s: ^EditorState, binary: string) -> int {
+    same :: proc(a, b: string) -> bool {
+        x, _ := strings.replace_all(a, "\\", "/", context.temp_allocator)
+        y, _ := strings.replace_all(b, "\\", "/", context.temp_allocator)
+        return strings.equal_fold(x, y)
     }
-    s.loaded = true
-    s.defaults_values, s.defaults_choices = s.slot.values, s.slot.choices
-    editorStatus("%s loaded, %d parameters", s.slot.label, s.slot.mock.params_used)
+    for i in 0 ..< s.plugin_count { if same(s.plugins[i].binary, binary) { return i } }
+    name: string = binary
+    if k := strings.last_index_any(binary, "/\\"); k >= 0 { name = binary[k + 1:] }
+    name = strings.trim_suffix(name, ".ofx")
+    return editorPluginAdd(s, name, "", "", binary)
+}
+
+// Load a plug-in of the list into a free slot: built when it is an example, loaded, described, its instance made, its parameters read. A plug-in is loaded once (two copies of one binary would share its
+// state), the chain holds at most EDITOR_SLOTS of them.
+editorPluginLoad :: proc(s: ^EditorState, entry: int) -> bool {
+    p: ^EditorPlugin = &s.plugins[entry]
+    if p.slot >= 0 { return false }
+    free_slot: int = -1
+    for i in 0 ..< EDITOR_SLOTS { if !s.slots[i].used { free_slot = i; break } }
+    if free_slot < 0 {
+        editorStatus("no free slot: unload a plug-in first")
+        return false
+    }
+    binary: string = p.binary
+    if p.source != "" {
+        log: string
+        built: string
+        for _ in 0 ..< 3 {
+            built = ofx.OfxBuildPluginBundle(p.source, p.bundle, &log, context.temp_allocator)
+            if built != "" { break }
+        }
+        if built == "" {
+            editorStatus("building %s failed: %s", p.name, log)
+            return false
+        }
+        binary = built
+    }
+    slot: ^EditorSlot = &s.slots[free_slot]
+    if !editorSlotLoad(slot, binary) {
+        editorSlotUnload(slot)
+        editorStatus("%s did not load", p.name)
+        return false
+    }
+    slot.used, slot.enabled, slot.entry = true, true, entry
+    slot.defaults_values, slot.defaults_choices = slot.values, slot.choices
+    p.slot = free_slot
+    s.order[s.order_count] = free_slot
+    s.order_count += 1
+    s.slot = slot
+    s.preset = 0
+    s.rendered_key = 0
+    editorStatus("%s loaded, %d parameters", slot.label, slot.mock.params_used)
+    return true
+}
+
+// The plug-in goes away the way the standard says: its instance is destroyed, it gets the unload action, then the library is closed (the file can be built again after that)
+editorPluginUnload :: proc(s: ^EditorState, slot_index: int) {
+    slot: ^EditorSlot = &s.slots[slot_index]
+    if !slot.used { return }
+    label: string = fmt.tprintf("%s", slot.label)
+    s.plugins[slot.entry].slot = -1
+    for k in 0 ..< s.order_count {
+        if s.order[k] != slot_index { continue }
+        for j in k ..< s.order_count - 1 { s.order[j] = s.order[j + 1] }
+        s.order_count -= 1
+        break
+    }
+    editorSlotUnload(slot)
+    if s.slot == slot { s.slot = &s.slots[s.order[s.order_count - 1]] if s.order_count > 0 else nil }
+    s.preset = 0
+    s.rendered_key = 0
+    editorStatus("%s unloaded", label)
 }
 
 editorStatus :: proc(format: string, args: ..any) {
-    editor.status[0] = 0
+    editor.status = {}                                 // the text of an earlier, longer message must not stay behind the new one
     _ = fmt.bprintf(editor.status[:len(editor.status) - 1], format, ..args)
 }
 
@@ -266,13 +378,6 @@ editorUploadSource :: proc(ctx: ^kit.Context, s: ^EditorState) {
     editorToBytes(s.source, s.pixels, count)
     if s.source_texture != kit.TEXTURE_NONE { kit.TextureUnload(ctx, s.source_texture) }
     s.source_texture = kit.TextureFromPixels(ctx, s.width, s.height, s.pixels[:count])
-    if s.loaded {
-        mock: ^ofx.OfxMockHost = &s.slot.mock
-        mock.images_used = 0
-        row_bytes: int = s.width * size_of([4]f32)
-        _ = ofx.OfxMockSetClipImage(mock, ofx.OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, raw_data(s.source), s.width, s.height, row_bytes, ofx.OFX_BIT_DEPTH_FLOAT)
-        _ = ofx.OfxMockSetClipImage(mock, ofx.OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, raw_data(s.output), s.width, s.height, row_bytes, ofx.OFX_BIT_DEPTH_FLOAT)
-    }
     s.rendered_key = 0
 }
 
@@ -322,19 +427,25 @@ editorLoadPicture :: proc(ctx: ^kit.Context, s: ^EditorState, bytes: []u8, name:
 // ------------------------------------------------------------------------------------------------------------------------
 // The host: parameters to the plug-in, a render
 
+// What the last render was made of: the chain (the plug-ins, their order and switches), every value, the frame, the threads
 editorKey :: proc(s: ^EditorState) -> u64 {
-    n: int = s.slot.mock.params_used
-    key: u64 = hash.fnv64a(mem.slice_to_bytes(s.slot.values[:n]))
-    key = hash.fnv64a(mem.slice_to_bytes(s.slot.choices[:n]), key)
+    key: u64 = hash.fnv64a(mem.slice_to_bytes(s.order[:s.order_count]))
+    for k in 0 ..< s.order_count {
+        slot: ^EditorSlot = &s.slots[s.order[k]]
+        n: int = slot.mock.params_used
+        enabled: bool = slot.enabled
+        key = hash.fnv64a(mem.ptr_to_bytes(&enabled), key)
+        key = hash.fnv64a(mem.slice_to_bytes(slot.values[:n]), key)
+        key = hash.fnv64a(mem.slice_to_bytes(slot.choices[:n]), key)
+    }
     frame: int = s.frame
     key = hash.fnv64a(mem.ptr_to_bytes(&frame), key)
     threads: int = s.threads
     return hash.fnv64a(mem.ptr_to_bytes(&threads), key)
 }
 
-editorRender :: proc(ctx: ^kit.Context, s: ^EditorState) {
-    slot: ^EditorSlot = &s.slot
-    started: time.Tick = time.tick_now()
+// One plug-in of the chain: its parameters get the values of the widgets, then instance changed and a render of the whole picture from `from` to `to`
+editorRenderStage :: proc(s: ^EditorState, slot: ^EditorSlot, from, to: []f32) -> ofx.OfxStatus {
     effect: ofx.OfxImageEffectHandle = ofx.OfxMockEffectHandle(&slot.mock)
     slot.mock.time = f64(s.frame)
     for i in 0 ..< slot.mock.params_used {
@@ -349,23 +460,50 @@ editorRender :: proc(ctx: ^kit.Context, s: ^EditorState) {
     ofx.OfxPluginAction(slot.plugin, ofx.OFX_ACTION_INSTANCE_CHANGED, rawptr(effect))
     ofx.OfxMockThreadsStats().cpus = u32(s.threads)
     count: int = s.width * s.height * 4
-    for k in 0 ..< count { s.output[k] = 0 }
+    for k in 0 ..< count { to[k] = 0 }
+    // the clips of the host are the two buffers of this stage (images are taken from the end of the mock's pools: start again)
+    slot.mock.images_used = 0
+    row_bytes: int = s.width * size_of([4]f32)
+    _ = ofx.OfxMockSetClipImage(&slot.mock, ofx.OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, raw_data(from), s.width, s.height, row_bytes, ofx.OFX_BIT_DEPTH_FLOAT)
+    _ = ofx.OfxMockSetClipImage(&slot.mock, ofx.OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, raw_data(to), s.width, s.height, row_bytes, ofx.OFX_BIT_DEPTH_FLOAT)
     args: ofx.OfxMockSet
     ofx.OfxMockSetDouble(&args, ofx.OFX_PROP_TIME, f64(s.frame))
     for v, i in ([4]i32{0, 0, i32(s.width), i32(s.height)}) { ofx.OfxMockSetInt(&args, ofx.OFX_IMAGE_EFFECT_PROP_RENDER_WINDOW, v, i) }
     ofx.OfxMockSetString(&args, ofx.OFX_IMAGE_EFFECT_PROP_FIELD_TO_RENDER, ofx.OFX_IMAGE_FIELD_BOTH)
-    status: ofx.OfxStatus = ofx.OfxPluginAction(slot.plugin, ofx.OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), ofx.OfxMockSetHandle(&args))
+    return ofx.OfxPluginAction(slot.plugin, ofx.OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), ofx.OfxMockSetHandle(&args))
+}
+
+// The chain: the picture goes through the plug-ins that are switched on, in order. The last one writes `output`, the one before it `temp`, the one before that `output` again, so
+// every plug-in reads what the one before wrote. Without any the result is the picture itself.
+editorRender :: proc(ctx: ^kit.Context, s: ^EditorState) {
+    started: time.Tick = time.tick_now()
+    count: int = s.width * s.height * 4
+    stages: [EDITOR_SLOTS]^EditorSlot
+    n: int
+    for k in 0 ..< s.order_count {
+        slot: ^EditorSlot = &s.slots[s.order[k]]
+        if slot.enabled { stages[n] = slot; n += 1 }
+    }
+    failed: ofx.OfxStatus
+    failed_label: string
+    if n == 0 { copy(s.output[:count], s.source[:count]) }
+    for k in 0 ..< n {
+        from_end: int = n - 1 - k
+        to: []f32 = s.output if from_end % 2 == 0 else s.temp
+        from: []f32 = s.source if k == 0 else (s.temp if from_end % 2 == 0 else s.output)
+        status: ofx.OfxStatus = editorRenderStage(s, stages[k], from, to)
+        if ofx.OfxFailed(status) && !ofx.OfxFailed(failed) { failed, failed_label = status, stages[k].label }
+    }
     editorToBytes(s.output, s.pixels, count)
     if s.result_texture != kit.TEXTURE_NONE { kit.TextureUnload(ctx, s.result_texture) }
     s.result_texture = kit.TextureFromPixels(ctx, s.width, s.height, s.pixels[:count])
     s.render_ms = f32(time.duration_milliseconds(time.tick_since(started)))
     s.renders += 1
     s.rendered_key = editorKey(s)
-    if ofx.OfxFailed(status) { editorStatus("the render failed: status %d", int(status)) }
+    if ofx.OfxFailed(failed) { editorStatus("the render of %s failed: status %d", failed_label, int(failed)) }
 }
 
 editorUpdate :: proc(ctx: ^kit.Context, s: ^EditorState) {
-    if !s.loaded { return }
     if s.play { s.frame += 1 }
     if s.result_texture == kit.TEXTURE_NONE || editorKey(s) != s.rendered_key { editorRender(ctx, s) }
 }
@@ -393,11 +531,13 @@ editorSlotLoad :: proc(slot: ^EditorSlot, binary: string) -> bool {
     ok: bool
     slot.library, ok = ofx.OfxLibraryLoad(binary)
     if !ok { return false }
+    slot.stage = 1
     slot.plugin = ofx.OfxLibraryPlugin(&slot.library, 0)
     if slot.plugin == nil { return false }
-    ofx.OfxMockHostInit(&slot.mock, "OdinNtscEditor")
+    ofx.OfxMockHostInit(&slot.mock, "OdinOfxEditor")
     ofx.OfxPluginSetHost(&slot.library, slot.plugin, &slot.mock.host)
     if ofx.OfxFailed(ofx.OfxPluginAction(slot.plugin, ofx.OFX_ACTION_LOAD)) { return false }
+    slot.stage = 2
     effect: ofx.OfxImageEffectHandle = ofx.OfxMockEffectHandle(&slot.mock)
     context_args: ofx.OfxMockSet
     ofx.OfxMockSetString(&context_args, ofx.OFX_IMAGE_EFFECT_PROP_CONTEXT, ofx.OFX_IMAGE_EFFECT_CONTEXT_FILTER)
@@ -407,7 +547,8 @@ editorSlotLoad :: proc(slot: ^EditorSlot, binary: string) -> bool {
         ofx.OfxPluginAction(slot.plugin, ofx.OFX_ACTION_CREATE_INSTANCE, rawptr(effect)),
     }
     for step in steps { if ofx.OfxFailed(step) { return false } }
-    slot.label = ofx.OfxMockGetString(&slot.mock.sets[1], ofx.OFX_PROP_LABEL)
+    slot.stage = 3
+    slot.label = string(slot.label_text[:copy(slot.label_text[:], ofx.OfxMockGetString(&slot.mock.sets[1], ofx.OFX_PROP_LABEL))])
     for i in 0 ..< slot.mock.params_used {
         name: cstring = slot.mock.params[i].name
         switch slot.mock.params[i].type {
@@ -427,17 +568,27 @@ editorSlotLoad :: proc(slot: ^EditorSlot, binary: string) -> bool {
     return true
 }
 
+// Undo what the loading did, as far as it came
+editorSlotUnload :: proc(slot: ^EditorSlot) {
+    if slot.stage >= 3 { ofx.OfxPluginAction(slot.plugin, ofx.OFX_ACTION_DESTROY_INSTANCE, rawptr(ofx.OfxMockEffectHandle(&slot.mock))) }
+    if slot.stage >= 2 { ofx.OfxPluginAction(slot.plugin, ofx.OFX_ACTION_UNLOAD) }
+    if slot.stage >= 1 { ofx.OfxLibraryUnload(&slot.library) }
+    slot^ = {}
+}
+
 editorParamIndex :: proc(slot: ^EditorSlot, name: string) -> int {
     for i in 0 ..< slot.mock.params_used { if string(slot.mock.params[i].name) == name { return i } }
     return -1
 }
 
 editorReset :: proc(s: ^EditorState) {
-    s.slot.values, s.slot.choices = s.defaults_values, s.defaults_choices
+    if s.slot == nil { return }
+    s.slot.values, s.slot.choices = s.slot.defaults_values, s.slot.defaults_choices
 }
 
 // The text of a preset: a JSON object of control names and values (the format of the files in example_ntsc/presets); a name the plug-in does not have is skipped. Returns the number of controls set.
 editorApplyPreset :: proc(s: ^EditorState, text: string, from_defaults: bool) -> int {
+    if s.slot == nil { return 0 }
     if from_defaults { editorReset(s) }
     if len(text) == 0 { return 0 }
     value, error := json.parse(transmute([]u8)text, allocator = context.temp_allocator)
@@ -452,7 +603,7 @@ editorApplyPreset :: proc(s: ^EditorState, text: string, from_defaults: bool) ->
     }
     set: int
     for key, item in object {
-        i: int = editorParamIndex(&s.slot, key)
+        i: int = editorParamIndex(s.slot, key)
         if i < 0 { continue }
         number: f64
         switch v in item {
@@ -475,6 +626,7 @@ editorApplyPreset :: proc(s: ^EditorState, text: string, from_defaults: bool) ->
 editorPresetText :: proc(s: ^EditorState) -> string {
     out: []u8 = s.preset_text[:]
     length: int
+    if s.slot == nil { return "{}" }
     append :: proc(out: []u8, length: ^int, format: string, args: ..any) {
         length^ += len(fmt.bprintf(out[length^:], format, ..args))
     }
@@ -484,11 +636,11 @@ editorPresetText :: proc(s: ^EditorState) -> string {
         if length > len(out) - 200 { break }
         switch param.type {
         case ofx.OFX_PARAM_TYPE_DOUBLE:
-            if s.slot.values[i][0] != s.defaults_values[i][0] { append(out, &length, "  \"%s\": %v,\n", string(param.name), s.slot.values[i][0]) }
+            if s.slot.values[i][0] != s.slot.defaults_values[i][0] { append(out, &length, "  \"%s\": %v,\n", string(param.name), s.slot.values[i][0]) }
         case ofx.OFX_PARAM_TYPE_BOOLEAN:
-            if s.slot.choices[i] != s.defaults_choices[i] { append(out, &length, "  \"%s\": %v,\n", string(param.name), s.slot.choices[i] != 0) }
+            if s.slot.choices[i] != s.slot.defaults_choices[i] { append(out, &length, "  \"%s\": %v,\n", string(param.name), s.slot.choices[i] != 0) }
         case ofx.OFX_PARAM_TYPE_INTEGER, ofx.OFX_PARAM_TYPE_CHOICE:
-            if s.slot.choices[i] != s.defaults_choices[i] { append(out, &length, "  \"%s\": %d,\n", string(param.name), s.slot.choices[i]) }
+            if s.slot.choices[i] != s.slot.defaults_choices[i] { append(out, &length, "  \"%s\": %d,\n", string(param.name), s.slot.choices[i]) }
         }
     }
     append(out, &length, "  \"version\": 1\n}}\n")
@@ -500,11 +652,44 @@ editorPresetText :: proc(s: ^EditorState) -> string {
 
 EDITOR_PICTURE_FILTERS := [?]fb.Filter{{name = "Pictures", extensions = {"png", "jpg", "jpeg", "bmp"}}}
 EDITOR_PNG_FILTERS := [?]fb.Filter{{name = "PNG", extensions = {"png"}}}
+EDITOR_PLUGIN_FILTERS := [?]fb.Filter{{name = "OFX plug-ins", extensions = {"ofx"}}}
 EDITOR_PRESET_FILTERS := [?]fb.Filter{{name = "Presets", extensions = {"json"}}}
+
+// The list of what can be loaded and the plug-ins that are: a switch (in the chain or not), the name (the one whose controls show), up, down, unload
+editorPluginsPanel :: proc(s: ^EditorState, busy: bool) {
+    c: ^ui.Context = &s.ctx
+    if ui.UiRow(c, {gap = 6, size = {ui.Grow(), {}}}) {
+        names: [EDITOR_PLUGINS]string
+        for i in 0 ..< s.plugin_count { names[i] = fmt.tprintf("%s%s", s.plugins[i].name, " (loaded)" if s.plugins[i].slot >= 0 else "") }
+        ui.UiCombo(c, "##plugin_pick", names[:s.plugin_count], &s.plugin_pick, {ui.Grow(), {}}, 12)
+        loaded: bool = s.plugins[s.plugin_pick].slot >= 0
+        if ui.UiButton(c, "Load##plugin_load", {}, busy || loaded) { editorPluginLoad(s, s.plugin_pick) }
+        if ui.UiButton(c, "Add...##plugin_add", {}, busy) { editorRequest(s, .OPEN_PLUGIN) }
+    }
+    // changes of the chain wait for the end of the loop: the list must not move under the widgets that are being made
+    unload, up, down: int = -1, -1, -1
+    for k in 0 ..< s.order_count {
+        index: int = s.order[k]
+        slot: ^EditorSlot = &s.slots[index]
+        if ui.UiRow(c, {gap = 6, size = {ui.Grow(), {}}}) {
+            ui.UiSwitch(c, fmt.tprintf("##on%d", index), &slot.enabled)
+            if ui.UiButton(c, fmt.tprintf("%s%s##select%d", "> " if slot == s.slot else "", slot.label, index), {ui.Grow(), {}}) {
+                s.slot = slot
+                s.preset = 0
+            }
+            if ui.UiButton(c, fmt.tprintf("Up##up%d", index), {}, k == 0) { up = k }
+            if ui.UiButton(c, fmt.tprintf("Down##down%d", index), {}, k == s.order_count - 1) { down = k }
+            if ui.UiButton(c, fmt.tprintf("Unload##unload%d", index)) { unload = index }
+        }
+    }
+    if up > 0 { s.order[up], s.order[up - 1] = s.order[up - 1], s.order[up] }
+    if down >= 0 { s.order[down], s.order[down + 1] = s.order[down + 1], s.order[down] }
+    if unload >= 0 { editorPluginUnload(s, unload) }
+}
 
 editorParamWidget :: proc(s: ^EditorState, i: int) {
     c: ^ui.Context = &s.ctx
-    slot: ^EditorSlot = &s.slot
+    slot: ^EditorSlot = s.slot
     param: ^ofx.OfxMockParam = &slot.mock.params[i]
     label: string = ofx.OfxMockGetString(param.set, ofx.OFX_PROP_LABEL)
     if label == "" { label = string(param.name) }
@@ -512,7 +697,7 @@ editorParamWidget :: proc(s: ^EditorState, i: int) {
     switch param.type {
     case ofx.OFX_PARAM_TYPE_DOUBLE:
         _, minimum, maximum, _ := ofx.OfxMockParamDouble(&slot.mock, param.name)
-        ui.UiSlider(c, name, &slot.values[i][0], f32(minimum), f32(maximum), {ui.Grow(), {}}, default_value = s.defaults_values[i][0])
+        ui.UiSlider(c, name, &slot.values[i][0], f32(minimum), f32(maximum), {ui.Grow(), {}}, default_value = s.slot.defaults_values[i][0])
     case ofx.OFX_PARAM_TYPE_INTEGER:
         minimum, _ := ofx.OfxMockGetInt(param.set, ofx.OFX_PARAM_PROP_MIN)
         maximum, _ := ofx.OfxMockGetInt(param.set, ofx.OFX_PARAM_PROP_MAX)
@@ -536,7 +721,7 @@ editorControlsOfFold :: proc(s: ^EditorState, groups: []int, fold: int) {
     for i in 0 ..< s.slot.mock.params_used {
         param: ^ofx.OfxMockParam = &s.slot.mock.params[i]
         if param.type == ofx.OFX_PARAM_TYPE_GROUP { continue }
-        in_fold: int = editorParamGroup(&s.slot, groups, param)
+        in_fold: int = editorParamGroup(s.slot, groups, param)
         if in_fold == EDITOR_GROUPS { in_fold = len(groups) }
         if in_fold == fold { editorParamWidget(s, i) }
     }
@@ -555,7 +740,7 @@ editorControls :: proc(s: ^EditorState) {
     }
     if ui.UiScroll(c, "##editor_controls", {ui.Grow(), ui.Grow()}, {direction = .TOP_TO_BOTTOM, gap = 4, padding = {0, 12, 0, 0}}) {
         for fold in -1 ..= group_count {
-            if fold == group_count && !editorHasOther(&s.slot, groups[:group_count]) { continue }
+            if fold == group_count && !editorHasOther(s.slot, groups[:group_count]) { continue }
             if fold < 0 {
                 editorControlsOfFold(s, groups[:group_count], fold)
                 continue
@@ -605,29 +790,40 @@ editorDraw :: proc(ctx: ^kit.Context) {
             if s.notice_length > 0 { ui.UiLabelColored(c, string(s.notice[:s.notice_length]), {255, 140, 120, 255}, .WORDS) }
         }
         if ui.UiColumn(c, {gap = 6, size = {ui.Fixed(EDITOR_PANEL_WIDTH), ui.Grow()}}) {
-            ui.UiTitle(c, "NTSC")
-            if ui.UiRow(c, {gap = 6, size = {ui.Grow(), {}}}) {
-                names: [len(EDITOR_PRESETS)]string
-                for p, k in EDITOR_PRESETS { names[k] = p.name }
-                if ui.UiCombo(c, "##preset", names[:], &s.preset, {ui.Grow(), {}}, 12) {
-                    n: int = editorApplyPreset(s, EDITOR_PRESETS[s.preset].json, true)
-                    editorStatus("%s: %d controls set", EDITOR_PRESETS[s.preset].name, n)
-                }
-                if ui.UiButton(c, "Reset##reset") {
-                    editorReset(s)
-                    s.preset = 0
-                    editorStatus("every control at its default")
-                }
-            }
-            if ui.UiRow(c, {gap = 6, size = {ui.Grow(), {}}}) {
-                if ui.UiButton(c, "Open preset...##open_preset", {}, busy) { editorRequest(s, .OPEN_PRESET) }
-                if ui.UiButton(c, "Save preset...##save_preset", {}, busy) { editorRequest(s, .SAVE_PRESET) }
-                ui.UiSpacer(c)
-                ui.UiLabelDim(c, "Threads")
-                ui.UiSliderInt(c, "##threads", &s.threads, 1, 16, {ui.Fixed(110), {}})
-            }
+            editorPluginsPanel(s, busy)
             ui.UiSeparator(c)
-            if s.loaded { editorControls(s) }
+            if s.slot != nil {
+                ui.UiTitle(c, s.slot.label)
+                if ui.UiRow(c, {gap = 6, size = {ui.Grow(), {}}}) {
+                    // the looks are presets of the NTSC plug-in (the control "crt_look" is how it is told from the others)
+                    if editorParamIndex(s.slot, "crt_look") >= 0 {
+                        names: [len(EDITOR_PRESETS)]string
+                        for p, k in EDITOR_PRESETS { names[k] = p.name }
+                        if ui.UiCombo(c, "##preset", names[:], &s.preset, {ui.Grow(), {}}, 12) {
+                            n: int = editorApplyPreset(s, EDITOR_PRESETS[s.preset].json, true)
+                            editorStatus("%s: %d controls set", EDITOR_PRESETS[s.preset].name, n)
+                        }
+                    } else {
+                        ui.UiSpacer(c)
+                    }
+                    if ui.UiButton(c, "Reset##reset") {
+                        editorReset(s)
+                        s.preset = 0
+                        editorStatus("every control at its default")
+                    }
+                }
+                if ui.UiRow(c, {gap = 6, size = {ui.Grow(), {}}}) {
+                    if ui.UiButton(c, "Open preset...##open_preset", {}, busy) { editorRequest(s, .OPEN_PRESET) }
+                    if ui.UiButton(c, "Save preset...##save_preset", {}, busy) { editorRequest(s, .SAVE_PRESET) }
+                    ui.UiSpacer(c)
+                    ui.UiLabelDim(c, "Threads")
+                    ui.UiSliderInt(c, "##threads", &s.threads, 1, 16, {ui.Fixed(110), {}})
+                }
+                ui.UiSeparator(c)
+                editorControls(s)
+            } else {
+                ui.UiLabelDim(c, "No plug-in is loaded: pick one above and press Load.")
+            }
         }
     }
     result: fb.Result = fb.UiFileBrowser(c, browser)
@@ -639,6 +835,11 @@ editorDraw :: proc(ctx: ^kit.Context) {
         case .OPEN_PRESET:
             n: int = editorApplyPreset(s, string(result.data), false)
             editorStatus("%s: %d controls set", fb.PathFileName(result.path), n)
+        case .OPEN_PLUGIN:
+            if entry: int = editorPluginAddFile(s, result.path); entry >= 0 {
+                s.plugin_pick = entry
+                editorPluginLoad(s, entry)
+            }
         }
     }
     ui.UiEnd(c)
@@ -652,6 +853,7 @@ editorRequest :: proc(s: ^EditorState, request: EditorRequest) {
     case .NONE:
     case .OPEN_PICTURE: fb.FileBrowserOpen(&s.browser, s.file_bytes[:], EDITOR_PICTURE_FILTERS[:])
     case .OPEN_PRESET: fb.FileBrowserOpen(&s.browser, s.preset_text[:], EDITOR_PRESET_FILTERS[:])
+    case .OPEN_PLUGIN: fb.FileBrowserOpen(&s.browser, s.file_bytes[:], EDITOR_PLUGIN_FILTERS[:])
     case .SAVE_PRESET: fb.FileBrowserSave(&s.browser, transmute([]u8)editorPresetText(s), "ntsc_preset.json", EDITOR_PRESET_FILTERS[:])
     case .SAVE_PICTURE:
         if editorEncode(s) { fb.FileBrowserSave(&s.browser, s.saved[:], "ntsc_result.png", EDITOR_PNG_FILTERS[:]) }
@@ -712,8 +914,8 @@ editorScript: []kit.Step = {
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         s: ^EditorState = editor
-        if !s.loaded { fmt.eprintfln("ntsc editor setup failed: %s", editorStatusText(s)) }
-        return s.loaded && s.slot.mock.params_used > 150 && s.renders >= 1 && s.result_texture != kit.TEXTURE_NONE
+        if s.slot == nil { fmt.eprintfln("ntsc editor setup failed: %s", editorStatusText(s)) }
+        return s.slot != nil && s.slot.mock.params_used > 150 && s.renders >= 1 && s.result_texture != kit.TEXTURE_NONE
     }, "the plug-in was built, loaded and described, and the test card was rendered"),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         s: ^EditorState = editor
@@ -820,6 +1022,48 @@ editorScript: []kit.Step = {
         for k in 0 ..< s.width * s.height * 4 { low, high = min(low, s.output[k]), max(high, s.output[k]) }
         return s.width == EDITOR_MAX_WIDTH && s.height == EDITOR_MAX_HEIGHT && high > 0.3 && high == high && low == low
     }, "a full HD picture renders with the Royale look"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        // plug-ins come and go while the editor runs: Brightness is loaded after NTSC and joins the chain, with its gain at 0 the picture is black, switched off the chain is NTSC alone again,
+        // unloaded the slot is free; with nothing loaded the picture is the source; NTSC loads again (its file was closed, so it can be built again)
+        s: ^EditorState = editor
+        s.width, s.height = EDITOR_CARD_WIDTH, EDITOR_CARD_HEIGHT
+        editorMakeCard(s)
+        editorUploadSource(ctx, s)
+        editorApplyPreset(s, "", true)
+        editorUpdate(ctx, s)
+        n: int = s.width * s.height * 4
+        ntsc_alone: []f32 = make([]f32, n, context.temp_allocator)
+        copy(ntsc_alone, s.output[:n])
+        brightness: int
+        for i in 0 ..< s.plugin_count { if s.plugins[i].name == "Brightness" { brightness = i } }
+        if !editorPluginLoad(s, brightness) || s.order_count != 2 || s.slot.label != "Brightness" { fmt.eprintfln("load: %s", editorStatusText(s)); return false }
+        s.slot.values[editorParamIndex(s.slot, "gain")][0] = 0
+        s.slot.values[editorParamIndex(s.slot, "lift")][0] = 0
+        editorUpdate(ctx, s)
+        dark: f32
+        for k in 0 ..< n { if k % 4 != 3 { dark = max(dark, s.output[k]) } }        // alpha stays
+        if dark > 0.001 { fmt.eprintfln("chain: gain 0 gives %v", dark); return false }
+        s.slot.enabled = false
+        editorUpdate(ctx, s)
+        for k in 0 ..< n { if s.output[k] != ntsc_alone[k] { fmt.eprintfln("chain: switched off differs at %d", k); return false } }
+        s.slot.enabled = true
+        // moved first: Brightness before NTSC, still black (NTSC keeps black dark enough)
+        s.order[0], s.order[1] = s.order[1], s.order[0]
+        editorUpdate(ctx, s)
+        if s.renders < 3 { return false }
+        editorPluginUnload(s, s.order[0])
+        if s.order_count != 1 || s.slot == nil || s.slot.label != "NTSC" { fmt.eprintfln("unload: %s", editorStatusText(s)); return false }
+        editorUpdate(ctx, s)
+        for k in 0 ..< n { if s.output[k] != ntsc_alone[k] { fmt.eprintfln("unload: differs at %d", k); return false } }
+        editorPluginUnload(s, s.order[0])
+        if s.order_count != 0 || s.slot != nil { return false }
+        editorUpdate(ctx, s)
+        for k in 0 ..< n { if s.output[k] != s.source[k] { return false } }
+        if !editorPluginLoad(s, 0) || s.order_count != 1 || s.slot.label != "NTSC" { fmt.eprintfln("reload: %s", editorStatusText(s)); return false }
+        editorUpdate(ctx, s)
+        for k in 0 ..< n { if s.output[k] != ntsc_alone[k] { fmt.eprintfln("reload: differs at %d", k); return false } }
+        return true
+    }, "plug-ins load and unload while the editor runs and form a chain"),
     // the picture of the golden: the test card with the Royale look (the checks above changed the picture and the controls)
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         s: ^EditorState = editor
