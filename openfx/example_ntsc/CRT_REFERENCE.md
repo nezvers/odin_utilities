@@ -91,3 +91,12 @@ is not clipped but spread sideways by a blur, with the share set by how far the 
 after the mask and the boost a channel keeps min(light, 1) and the excess goes through a horizontal gaussian of sigma pixels, times the share, back onto the row. A test checks that the energy is kept. Refitted with it the Royale look has bloom 0.19, sigma 0.85 pixels, boost 1.43 and diagonal gains
 2.5 to 2.7: probe difference 7.9 (7.8 without), column pattern difference 4.6 (7.0), blue-edge crop 4.3 (4.55). The fringe on saturated blue stays visible (the fit keeps the bloom small because the grey patches get too bright with more); the real shader has more
 going on (a halation blur of the first passes, mask sampling at beam resolution), which this does not model.
+
+### What crt-easymode does (read 2026-12-05)
+
+Its picture, in order: a sharpened horizontal Lanczos of the source; the colour raised to the input gamma (with an optional dilation that squares bright colours); one brightness for the whole pixel, `(brightest channel + luma) / 2`; a beam width that grows with that brightness;
+the scanline weight `1 - cos(...)^width * strength`; the scanline *fades with brightness* (`mix(col * scan, col, clamp(brightness, min, max))`, bright pixels have no scanline at all); the mask (1 on the lit phosphor, `1 - strength` on the others, period 3, applied after the scanlines); the output gamma; the boost.
+Our look matches it within 1 to 4 levels over the grey ramp. The one visible difference left is that its beam follows the brightness of the whole pixel: for pure blue (brightness 0.54) the dark row of a scanline is 209, ours 223 (red 219 / 223, green 225 / 224).
+Following it exactly needs the three colour planes unchanged while each plane is scanlined; the planes are scanlined one after the other in place (plane 0 is stored before plane 1 is read), so it needs a fifth plane of the workspace or a three plane scanline stage. Tried to the point of implementing a `crt_beam_shared`
+control, not kept: the memory cost is out of proportion to one colour's second row.
+
