@@ -163,7 +163,9 @@ EditorState :: struct {
     renders: int,
     render_ms: f32,
     worker: EditorWorker,
-    load_id: ui.Id,                                 // where the buttons were in the last frame (a script clicks them)
+    load_id: ui.Id,
+    preset_id, pick_id: ui.Id,
+    select_ids: [EDITOR_SLOTS]ui.Id,                                 // where the buttons were in the last frame (a script clicks them)
     unload_ids: [EDITOR_SLOTS]ui.Id,
     switch_ids: [EDITOR_SLOTS]ui.Id,
     up_ids: [EDITOR_SLOTS]ui.Id,
@@ -893,6 +895,7 @@ editorPluginsPanel :: proc(s: ^EditorState, busy: bool) {
         names: [EDITOR_PLUGINS]string
         for i in 0 ..< s.plugin_count { names[i] = fmt.tprintf("%s%s", s.plugins[i].name, " (loaded)" if s.plugins[i].slot >= 0 else "") }
         ui.UiCombo(c, "##plugin_pick", names[:s.plugin_count], &s.plugin_pick, {ui.Grow(), {}}, 12)
+        s.pick_id = ui.UiId(c, "##plugin_pick")
         loaded: bool = s.plugins[s.plugin_pick].slot >= 0
         if ui.UiButton(c, "Load##plugin_load", {}, busy || loaded) { editorPluginLoad(s, s.plugin_pick) }
         s.load_id = ui.UiId(c, "Load##plugin_load")
@@ -914,6 +917,7 @@ editorPluginsPanel :: proc(s: ^EditorState, busy: bool) {
                 s.slot = slot
                 s.preset = 0
             }
+            s.select_ids[index] = ui.UiId(c, fmt.tprintf("%s%s##select%d", "> " if slot == s.slot else "", slot.label, index))
             // the times differ on every run: a scripted test (the stored pictures) shows none
             if !kit.DEMO_TEST { ui.UiLabelDim(c, fmt.tprintf("%.0f ms", slot.render_ms if slot.enabled else 0)) }
             if ui.UiButton(c, fmt.tprintf("Up##up%d", index), {}, k == 0) { up = k }
@@ -1045,6 +1049,7 @@ editorDraw :: proc(ctx: ^kit.Context) {
                     if editorParamIndex(s.slot, "crt_look") >= 0 {
                         names: [len(EDITOR_PRESETS)]string
                         for p, k in EDITOR_PRESETS { names[k] = p.name }
+                        s.preset_id = ui.UiId(c, "##preset")
                         if ui.UiCombo(c, "##preset", names[:], &s.preset, {ui.Grow(), {}}, 12) {
                             n: int = editorApplyPreset(s, EDITOR_PRESETS[s.preset].json, true)
                             editorStatus("%s: %d controls set", EDITOR_PRESETS[s.preset].name, n)
@@ -1451,4 +1456,37 @@ editorScript: []kit.Step = {
     kit.Wait(3),
     kit.WaitUntil(editorSettled, "the chain is rendered in the order it has again", 60),
     kit.Check(proc(ctx: ^kit.Context) -> bool { s: ^EditorState = editor; return s.slots[s.order[0]].label == "NTSC" && s.slots[s.order[1]].label == "Brightness" }, "a click on Up moved NTSC back above Brightness"),
+    // the two dropdowns, by a click and typed letters: the preset list of NTSC and the list of plug-ins
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        s: ^EditorState = editor
+        for k in 0 ..< s.order_count { if s.slots[s.order[k]].label == "NTSC" { return editorFind(s.select_ids[s.order[k]]) } }
+        return false
+    }, "the row of NTSC is there"),
+    kit.ClickAt(&editorTarget),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return editor.slot != nil && editor.slot.label == "NTSC" && editorFind(editor.preset_id) }, "a click on a row selects the plug-in and its preset list is there"),
+    kit.ClickAt(&editorTarget),
+    kit.Wait(2),
+    kit.Type("hyllian"),
+    kit.Wait(2),
+    kit.Tap(.ENTER),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        s: ^EditorState = editor
+        crt: int = editorParamIndex(s.slot, "crt")
+        return s.preset == 7 && crt >= 0 && s.slot.choices[crt] == 1
+    }, "typing the name in the preset list and Enter chose CRT hyllian: the CRT is on"),
+    kit.WaitUntil(editorSettled, "the picture of the preset is rendered", 60),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return editorFind(editor.pick_id) }, "the plug-in list is there"),
+    kit.ClickAt(&editorTarget),
+    kit.Wait(2),
+    kit.Type("scan"),
+    kit.Wait(2),
+    kit.Tap(.ENTER),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { s: ^EditorState = editor; return s.plugins[s.plugin_pick].name == "Scanlines" && editorFind(s.load_id) }, "typing in the plug-in list chose Scanlines"),
+    kit.ClickAt(&editorTarget),
+    kit.Wait(2),
+    kit.WaitUntil(editorSettled, "Scanlines is loaded and the chain is rendered", 120),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { s: ^EditorState = editor; return s.order_count == 3 && s.slots[s.order[2]].label == "Scanlines" }, "Load put Scanlines at the end of the chain"),
 }
