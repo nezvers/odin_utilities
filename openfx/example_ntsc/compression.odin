@@ -91,11 +91,14 @@ compCell :: proc(chroma: ChromaSubsampling) -> (cw, ch: int) {
     return 1, 1
 }
 
-// Where the blocks of a coding start: every generation moves the grid by a few samples (the colour samples keep their places: the offset is a whole number of them)
+// Where the blocks of a coding start: every generation is the picture saved again with its content moved by (dx, dy) = (1 + 2k mod (n - 1), 1 + (4k + 1) mod (n - 1)) pixels (NTSCRT's `regenerate`,
+// n the block), so the blocks start at -dx and -dy of the content. The colour samples keep their places: the offset is a whole number of them.
 compOffset :: proc(comp: Compression, pass: int) -> (ox, oy: int) {
-    if pass == 0 { return 0, 0 }
+    if pass == 0 || comp.block < 2 { return 0, 0 }
     cw, ch: int = compCell(comp.chroma)
-    return ((pass * 3) % comp.block) / cw * cw, ((pass * 5) % comp.block) / ch * ch
+    n: int = comp.block
+    dx, dy: int = 1 + (2 * pass) % (n - 1), 1 + (4 * pass + 1) % (n - 1)
+    return (n - dx) / cw * cw, (n - dy) / ch * ch
 }
 
 @(private="file")
