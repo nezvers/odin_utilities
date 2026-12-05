@@ -501,15 +501,17 @@ passCompDeblockRows :: proc(whole: Rows, rows: ^Rows, comp: Compression, plane: 
     for row in 0 ..< rows.count {
         y: int = rows.first + row
         phase: int = ((y - oy) % period + period) % period
+        // the edge lies between the row before phase 0 and phase 0: phase 0 is q0, 1 is q1, the last is p0 and the one before p1
+        edge: int = -1
+        if phase == 0 { edge = y } else if phase == 1 { edge = y - 1 } else if phase == period - 1 { edge = y + 1 } else if phase == period - 2 { edge = y + 2 }
+        if !(period >= 4 && edge >= 2 && edge + 1 < count) {                      // most rows are no neighbour of an edge: a copy
+            copy(rows.scratch[row * width:(row + 1) * width], data[y * width:(y + 1) * width])
+            continue
+        }
         for x in 0 ..< width {
             value: f32 = data[y * width + x]
-            // the edge lies between the row before phase 0 and phase 0: phase 0 is q0, 1 is q1, the last is p0 and the one before p1
-            edge: int = -1
-            if phase == 0 { edge = y } else if phase == 1 { edge = y - 1 } else if phase == period - 1 { edge = y + 1 } else if phase == period - 2 { edge = y + 2 }
-            if period >= 4 && edge >= 2 && edge + 1 < count {
-                d1, d0, e0, e1 := deblockEdge(data[(edge - 2) * width + x], data[(edge - 1) * width + x], data[edge * width + x], data[(edge + 1) * width + x], threshold, comp.deblocking)
-                if phase == 0 { value += e0 } else if phase == 1 { value += e1 } else if phase == period - 1 { value += d0 } else { value += d1 }
-            }
+            d1, d0, e0, e1 := deblockEdge(data[(edge - 2) * width + x], data[(edge - 1) * width + x], data[edge * width + x], data[(edge + 1) * width + x], threshold, comp.deblocking)
+            if phase == 0 { value += e0 } else if phase == 1 { value += e1 } else if phase == period - 1 { value += d0 } else { value += d1 }
             rows.scratch[row * width + x] = value
         }
     }
