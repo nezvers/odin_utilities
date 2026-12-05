@@ -21,3 +21,23 @@ The search tries the mask kinds, the beam model and a few glow amounts, then mov
 What it says: the glow shaders and easymode are within about 9 of 255 of our stage (the scanline profile, gamma and boost are close: at a flat column our rows go 70 / 85 where the shader's go 70 / 83),
 royale and crtsim are loosely matched, aperture and hyllian are not (their horizontal filtering and their own masks have no counterpart in our controls). The fit is one picture, so it
 shows the order of magnitude, not a preset. The reference pictures are not in this repository's tests and must not be (external pictures stay a local development tool).
+
+## With the shaders themselves (the built `ntscrt-spike`)
+
+`references/NTSCRT/port/target/release/ntscrt-spike.exe` (built locally with `cargo build --release -p ntscrt-spike` after `port/fetch-librashader.sh`) runs the real shaders: on `testpattern.png` it
+reproduces `ref-mac` (mean difference 0.14 of 255), so it can render pictures made for the purpose. The probe (320 x 240 in, 1280 x 960 out, `... crt-easymode.slangp out.png 1280 960 320 240 area`):
+sixteen grey columns (0 .. 255 in steps of 17), seven colour patches (red, green, blue, cyan, magenta, yellow, white), a one pixel white line each way, a single pixel and a 2 x 2 square on black.
+The same fit on the probe (mean difference of 255, our defaults with the mask on -> fitted; per area: grey patches / colour patches / lines):
+
+| shader | start | fitted | grey | colour | lines | what the numbers say |
+|---|---|---|---|---|---|---|
+| crtglow_lanczos | 34.4 | 4.2 | | | | our two-line beam, glow 0.36, gammas 1.8 / 1.9, boost 1.3: a close match |
+| crtglow_gauss | 33.1 | 4.2 | | | | the same with glow 0.31 |
+| crt-easymode | 17.8 | 4.2 | 3.2 | 4.7 | 4.4 | grille mask, input gamma 1.93, output 1.8, boost 1.19, mask dark 0.7, beam 0.61 / 1.53 |
+| crtsim | 29.8 | 6.7 | | | | no mask visible, glow 0.21, beam 0.69 / 1.45 / shape 0.8 |
+| crt-royale | 23.6 | 10.5 | 17.7 | 4.7 | 3.1 | its colour patches fit (strong grille), its grey ones do not: the mask pattern differs from a plain grille |
+| crt-aperture | 19.5 | 14.3 | 20.4 | 14.0 | 1.4 | its beam is not centred on a pair of rows (rows 70 / 140 / 172 / 140 at grey 153, ours are symmetric): a different phase of the scanline |
+| crt-hyllian | 25.1 | 19.0 | 24.2 | 25.1 | 1.4 | the scanline profile matches (rows 100 / 171 / 169 / 96 against ours 94 / 163 / 163 / 94) but its first pass is a colour look-up table (Sony Wega), which changes every colour: no control of ours does that |
+
+Reading the probe also gave the shapes to expect: easymode's mask is a 3 pixel RGB grille at 0.7 strength, its rows go 30 / 44 / 44 / 30 at grey 51 and 225 / 250 / 250 / 225 at 255 (the beam widens with brightness); the glow shaders lose their
+scanlines at full white (255 on every row) because the glow fills the gaps; crtsim has no scanlines on flat grey at all (its bloom and mask only).
