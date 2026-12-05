@@ -151,3 +151,8 @@ a slang preset with only that first pass was rendered (`ntscrt-spike`, 320 x 240
 If a table derived this way is not wanted, delete `crt_lut.odin` and the control `crt_lut`; the matrix of the look comes back from the git history (cube error 4.8, probe 6.6).
 Hyllian look refitted with it: colour cube 7.5 -> 1.7, probe difference 6.3 -> 5.7. The matrix controls stay (identity by default).
 
+### The colour cube for every look (216 colours, mean error of the patch means / leak into a channel whose input is 0, ref and ours), 2026-12-05
+
+easymode 3.0 / 0.0 and 0.7; glow gauss 1.2 / 3.4 and 4.0; glow lanczos 1.3 / 3.6 and 3.9; sim 1.6 / 2.5 and 1.5; aperture 3.0 / 0.0 and 0.7; royale 3.9 / 3.9 and 4.0; hyllian 1.7 / 22.1 and 20.8 (mean leak; only hyllian's table gives large crosstalk, up to 52 levels).
+No other look needs a colour table; royale has the largest cube error left, which comes from its brightness dependent mask and bloom, not from its colours.
+
