@@ -317,6 +317,38 @@ readFieldRow :: proc(job: ^Job, py: int, r, g, b: []f32) {
     }
 }
 
+// The source into the planes. With `sense_first` (an interlaced camera with a one chip sensor) each frame goes through the sensor on its own and the fields are woven from the sensed planes,
+// the way NTSCRT does it; the sensor pass of the effect is skipped then (`workspace.sensed`). The sensed frame before waits in the planes of the picture before.
+@(private="file")
+loadSource :: proc(job: ^Job, camera: Camera, sense_first: bool) {
+    cpus: int = ofx.OfxCpus(threads)
+    if !sense_first {
+        ofx.OfxBandRun(threads, cpus, convertRows, job)
+        return
+    }
+    workspace: ^Workspace = &job.workspace
+    runner: Runner = {parts = cpus, run = runnerRun}
+    fields: CameraFields = job.fields
+    job.fields = .PROGRESSIVE
+    ofx.OfxBandRun(threads, cpus, convertRows, job)
+    now: Rows = WorkspaceRows(workspace, 0, workspace.height)
+    passCameraSensor(&now, camera.sensor, runner)
+    source: ofx.OfxImage = job.source
+    job.source, job.target = job.before, workspace.previous
+    ofx.OfxBandRun(threads, cpus, convertRows, job)
+    job.source, job.target = source, {}
+    earlier: Rows = now
+    earlier.y, earlier.i, earlier.q = workspace.previous[0], workspace.previous[1], workspace.previous[2]
+    passCameraSensor(&earlier, camera.sensor, runner)
+    planes: [3][]f32 = {workspace.y, workspace.i, workspace.q}
+    for plane, p in planes {
+        CameraWeave(plane, workspace.previous[p], workspace.scratch, workspace.width, workspace.height, fields)
+        copy(plane, workspace.scratch)
+    }
+    job.fields = fields
+    workspace.sensed = true
+}
+
 @(private="file")
 convertRows :: proc(index: int, count: int, arg: rawptr) {
     job: ^Job = cast(^Job)arg
@@ -519,6 +551,11 @@ render :: proc(effect: ofx.OfxImageEffectHandle, in_args: ofx.OfxPropertySetHand
 
     width, height: int = int(window[2] - window[0]), int(window[3] - window[1])
     if width <= 0 || height <= 0 { return ofx.OFX_STAT_OK }
+    frame: int = int(time + 0.5)
+    field: Field = FieldOf(settings.use_field, frame)
+    // a one chip sensor reads each frame and the fields are put together from what was read (NTSCRT's order): room for the sensed frame before
+    interlaced: bool = settings.camera.enabled && (settings.camera.fields == .WOVEN || settings.camera.fields == .BLENDED)
+    sense_first: bool = interlaced && settings.camera.sensor != .THREE_CHIPS && field == .BOTH && width >= 8 && height >= SENSOR_MIN_ROWS
     // lost blocks of the compression show the picture before: the source one frame earlier (of the held one)
     wants_previous: bool = settings.compression.enabled && settings.compression.loss > 0 && settings.compression.concealment == .LAST_PICTURE
     // keyframes: the errors of the decoder that persist (a thrown away keyframe, added motion, lost blocks) are found again from the last keyframe it received
@@ -529,11 +566,9 @@ render :: proc(effect: ofx.OfxImageEffectHandle, in_args: ofx.OfxPropertySetHand
     settings.compression.buffer_frames = comp.buffer * f32(sourceRate(effect))
     wants_rate: bool = rateWanted(comp, interval)
     wants_video: bool = videoWanted(comp, interval)
-    workspace, ok := instanceWorkspace(effect, inst, width, height, wants_previous, wants_mosh || wants_rate || wants_video, AliasWanted(settings.resolution))
+    workspace, ok := instanceWorkspace(effect, inst, width, height, wants_previous || sense_first, wants_mosh || wants_rate || wants_video, AliasWanted(settings.resolution))
     if !ok { return ofx.OFX_STAT_ERR_MEMORY }
 
-    frame: int = int(time + 0.5)
-    field: Field = FieldOf(settings.use_field, frame)
     // The job is memory of the host while the threads run
     raw: rawptr
     if status = memory.memoryAlloc(rawptr(effect), size_of(Job), &raw); ofx.OfxFailed(status) { return status }
@@ -550,7 +585,9 @@ render :: proc(effect: ofx.OfxImageEffectHandle, in_args: ofx.OfxPropertySetHand
     }
     defer if before.data != source.data { ofx.OfxImageRelease(effects, before) }
     job^ = {workspace = workspace, source = source, output = output, window = window, field = field, host_field = ofx.OfxFieldToRender(properties, in_args), before = before, fields = fields}
-    ofx.OfxBandRun(threads, ofx.OfxCpus(threads), convertRows, job)
+    sense_first = sense_first && before.data != source.data
+    loadSource(job, settings.camera, sense_first)
+    if sense_first && !wants_previous { job.workspace.previous = {} }       // the room only held the sensed frame before
     at: SourceAt = {job = job, effect = effect, settings = &settings}
     if wants_rate {
         planes: MoshPlanes = job.workspace.mosh
@@ -565,7 +602,8 @@ render :: proc(effect: ofx.OfxImageEffectHandle, in_args: ofx.OfxPropertySetHand
                 if ofx.OfxFailed(status) { return status }
                 ofx.OfxImageRelease(effects, source)
                 source, job.source = held, held
-                ofx.OfxBandRun(threads, ofx.OfxCpus(threads), convertRows, job)
+                job.workspace.sensed = false
+                loadSource(job, settings.camera, sense_first)
             }
         }
     }

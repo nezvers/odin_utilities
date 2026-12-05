@@ -16,6 +16,24 @@ import "core:testing"
 // What becomes of an interlaced camera's two fields (the lines of a frame taken a moment apart); the earlier field comes from the frame before
 CameraFields :: enum { PROGRESSIVE, ONE_FIELD, WOVEN, BLENDED }
 
+// The picture of an interlaced camera from the planes of two frames (each already through the sensor, as NTSCRT senses a frame and then puts the fields together): the odd lines come
+// from `earlier`, the even ones from `now`; Blended mixes every line 1-2-1 with the lines beside it (the top and bottom line count twice). The result goes to `out`.
+CameraWeave :: proc(now, earlier, out: []f32, width, height: int, fields: CameraFields) {
+    assert(fields == .WOVEN || fields == .BLENDED)
+    line :: proc(now, earlier: []f32, width, y: int) -> []f32 {
+        return earlier[y * width:(y + 1) * width] if y % 2 == 1 else now[y * width:(y + 1) * width]
+    }
+    for y in 0 ..< height {
+        row: []f32 = out[y * width:(y + 1) * width]
+        if fields == .WOVEN {
+            copy(row, line(now, earlier, width, y))
+            continue
+        }
+        above, here, below: []f32 = line(now, earlier, width, max(y - 1, 0)), line(now, earlier, width, y), line(now, earlier, width, min(y + 1, height - 1))
+        for x in 0 ..< width { row[x] = (above[x] + 2 * here[x] + below[x]) * 0.25 }
+    }
+}
+
 Camera :: struct {
     enabled: bool,
     noise, low_light, reduction: f32,   // 0 .. 1
@@ -506,4 +524,14 @@ test_a_slow_camera_holds_the_source_frame_until_its_next_one :: proc(t: ^testing
     for time in ([]f64{2, 3}) { testing.expect_value(t, FrameHoldTime(time, 12, 24), 2) }
     testing.expect_value(t, FrameHoldTime(8, 8, 24), 6)                         // every third
     testing.expect_value(t, FrameHoldTime(5, 8, 24), 3)
+}
+
+@(test)
+testCameraWeave :: proc(t: ^testing.T) {
+    now, earlier, out: [4 * 4]f32
+    for k in 0 ..< len(now) { now[k], earlier[k] = 0.8, 0.2 }
+    CameraWeave(now[:], earlier[:], out[:], 4, 4, .WOVEN)
+    testing.expect(t, out[0] == 0.8 && out[4] == 0.2 && out[8] == 0.8 && out[12] == 0.2, "woven: even lines the frame, odd lines the frame before")
+    CameraWeave(now[:], earlier[:], out[:], 4, 4, .BLENDED)
+    testing.expect(t, abs(out[4] - 0.5) < 1e-6 && abs(out[0] - 0.65) < 1e-6 && abs(out[12] - 0.35) < 1e-6, "blended: 1-2-1, the edge lines count twice")
 }
