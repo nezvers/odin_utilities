@@ -135,6 +135,7 @@ EditorState :: struct {
     rendered_key: u64,                              // what the last render was made of
     renders: int,
     render_ms: f32,
+    not_before: time.Tick,                          // the next render waits for this (see editorUpdate)
     show_original: bool,
     play: bool,
     frame: int,                                     // the frame time sent to the plug-in (the noise of a frame is its own)
@@ -505,10 +506,17 @@ editorRender :: proc(ctx: ^kit.Context, s: ^EditorState) {
     s.render_ms = f32(time.duration_milliseconds(time.tick_since(started)))
     s.renders += 1
     s.rendered_key = editorKey(s)
+    s.not_before = time.tick_add(time.tick_now(), time.Duration(f64(s.render_ms) * f64(time.Millisecond)))
     if ofx.OfxFailed(failed) { editorStatus("the render of %s failed: status %d", failed_label, int(failed)) }
 }
 
-editorUpdate :: proc(ctx: ^kit.Context, s: ^EditorState) {
+// A render runs on the thread of the window, so a slow one holds the controls up. In a window a render that took long is followed by a pause as long as itself (the controls get half of
+// the time): a slider that is dragged or Play renders at most every second frame of the window, and what was changed meanwhile is rendered after the pause, never lost. A scripted
+// run (headless or a test) renders at once, so its checks do not depend on the clock.
+EDITOR_SLOW_MS :: 30
+
+editorUpdate :: proc(ctx: ^kit.Context, s: ^EditorState, pace: bool = false) {
+    if pace && s.render_ms > EDITOR_SLOW_MS && time.tick_diff(time.tick_now(), s.not_before) > 0 { return }
     if s.play { s.frame += 1 }
     if s.result_texture == kit.TEXTURE_NONE || editorKey(s) != s.rendered_key { editorRender(ctx, s) }
 }
@@ -868,7 +876,7 @@ editorControls :: proc(s: ^EditorState) {
 
 editorDraw :: proc(ctx: ^kit.Context) {
     s: ^EditorState = editor
-    editorUpdate(ctx, s)
+    editorUpdate(ctx, s, !ctx.backend.headless && !kit.DEMO_TEST)
     ui_kit.Begin(&s.ctx, &s.painter, &s.style, ctx)
     c: ^ui.Context = &s.ctx
     browser: ^fb.FileBrowser = &s.browser
@@ -1210,6 +1218,21 @@ editorScript: []kit.Step = {
         editorApplyChain(s, "{\"chain\": [{\"plugin\": \"Ntsc\"}]}")
         return s.order_count == 1
     }, "a chain is saved to a file and made again from it"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        // pacing (what a window does after a slow render): a change waits for the pause and is rendered after it, Play does not run ahead of the renders
+        s: ^EditorState = editor
+        editorUpdate(ctx, s)
+        renders, frame: int = s.renders, s.frame
+        s.render_ms = 100
+        s.not_before = time.tick_add(time.tick_now(), 10 * time.Second)
+        s.play = true
+        editorUpdate(ctx, s, true)
+        waited: bool = s.renders == renders && s.frame == frame
+        s.not_before = time.tick_now()
+        editorUpdate(ctx, s, true)
+        s.play = false
+        return waited && s.renders == renders + 1 && s.frame == frame + 1
+    }, "a render after a slow one waits for its pause and nothing is lost"),
     // the picture of the golden: the test card with the Royale look (the checks above changed the picture and the controls)
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         s: ^EditorState = editor
