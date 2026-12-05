@@ -512,6 +512,20 @@ passCrtWarpCompute :: proc(whole: Rows, rows: ^Rows, crt: Crt, plane: int, total
 }
 
 // The gain of the phosphor of colour `channel` (0 R, 1 G, 2 B) at the screen pixel (x, y)
+// The gains of one picture row for every channel: the pattern repeats every 6 phosphor widths at most (two and three column masks both divide it), so one table of 48 pixels serves the
+// whole row and the per pixel work is a table read instead of the switch with its divisions
+CrtMaskRow :: struct {
+    gain:   [48][3]f32,
+    period: int,
+}
+
+crtMaskRowMake :: proc(crt: Crt, y: int) -> CrtMaskRow {
+    row: CrtMaskRow
+    row.period = 6 * max(crt.mask_size, 1)
+    for x in 0 ..< row.period { for p in 0 ..< 3 { row.gain[x][p] = crtMaskGain(crt, x, y, p) } }
+    return row
+}
+
 crtMaskGain :: proc(crt: Crt, x, y, channel: int) -> f32 {
     size: int = max(crt.mask_size, 1)
     column: int = x / size
@@ -575,8 +589,10 @@ passCrtBloomRow :: proc(rows: ^Rows, crt: Crt, row, at, total: int) {
     centre: f32 = weights[radius]
     shares: []f32 = rows.scratch[row * width:(row + 1) * width]
     planes: [3][]f32 = {rows.y, rows.i, rows.q}
+    mask: CrtMaskRow = crtMaskRowMake(crt, at)
     for p in 0 ..< 3 {
         data: []f32 = planes[p][row * width:(row + 1) * width]
+        phase: int = 0
         for x in 0 ..< width {
             round_edge: f32 = 1
             if crt.curvature {
@@ -584,7 +600,9 @@ passCrtBloomRow :: proc(rows: ^Rows, crt: Crt, row, at, total: int) {
                 qx, qy: f32 = max(abs(u) - (1 - crt.corner_size), 0), max(abs(v) - (1 - crt.corner_size), 0)
                 round_edge = clamp((crt.corner_size - math.sqrt(qx * qx + qy * qy)) * crt.corner_smooth, 0, 1)
             }
-            data[x] = data[x] * crtMaskGain(crt, x, at, p) * crt.boost * round_edge
+            data[x] = data[x] * mask.gain[phase][p] * crt.boost * round_edge
+            phase += 1
+            if phase == mask.period { phase = 0 }
         }
         // Blocks of pixels: most of a picture stays below white, and a block whose neighbourhood cannot reach it (the light of the pixel plus the brightest light within the blur radius, times the
         // bloom, stays below white: the spill is a weighted mean of that light, so ratio is 0) needs no blur at all
@@ -634,6 +652,8 @@ passCrtMask :: proc(rows: ^Rows, crt: Crt, total: int) {
         }
         v: f32 = (f32(at) + 0.5) / f32(total) * 2 - 1
         planes: [3][]f32 = {rows.y, rows.i, rows.q}
+        mask: CrtMaskRow = crtMaskRowMake(crt, at)
+        phase: int = 0
         for x in 0 ..< width {
             round_edge: f32 = 1
             if crt.curvature {
@@ -641,7 +661,9 @@ passCrtMask :: proc(rows: ^Rows, crt: Crt, total: int) {
                 qx, qy: f32 = max(abs(u) - (1 - crt.corner_size), 0), max(abs(v) - (1 - crt.corner_size), 0)
                 round_edge = clamp((crt.corner_size - math.sqrt(qx * qx + qy * qy)) * crt.corner_smooth, 0, 1)
             }
-            for p in 0 ..< 3 { planes[p][row * width + x] *= crtMaskGain(crt, x, at, p) * crt.boost * round_edge }
+            for p in 0 ..< 3 { planes[p][row * width + x] *= mask.gain[phase][p] * crt.boost * round_edge }
+            phase += 1
+            if phase == mask.period { phase = 0 }
         }
     }
 }
@@ -660,6 +682,8 @@ passCrtFinish :: proc(ctx: ^Context, rows: ^Rows, crt: Crt, total: int) {
         if bloom && !late { passCrtBloomRow(rows, crt, row, at, total) }
         masked: bool = bloom || late
         v: f32 = (f32(at) + 0.5) / f32(total) * 2 - 1
+        mask: CrtMaskRow = crtMaskRowMake(crt, at)
+        phase: int = 0
         for x in 0 ..< width {
             k: int = row * width + x
             c: [3]f32 = {rows.y[k], rows.i[k], rows.q[k]}
@@ -670,12 +694,14 @@ passCrtFinish :: proc(ctx: ^Context, rows: ^Rows, crt: Crt, total: int) {
                 round_edge = clamp((crt.corner_size - math.sqrt(qx * qx + qy * qy)) * crt.corner_smooth, 0, 1)
             }
             for p in 0 ..< 3 {
-                if !masked { c[p] *= crtMaskGain(crt, x, at, p) * crt.boost * round_edge }
+                if !masked { c[p] *= mask.gain[phase][p] * crt.boost * round_edge }
                 c[p] = crtPower(&power, c[p]) if crt.fast else math.pow(max(c[p], 0), inverse_gamma)
                 if crt.noise > 0 { c[p] += crt.noise * (RngFloat(&rng) - 0.5) }
                 c[p] = clamp(c[p], 0, 1)
             }
             rows.y[k], rows.i[k], rows.q[k] = RgbToYiq(c[0], c[1], c[2])
+            phase += 1
+            if phase == mask.period { phase = 0 }
         }
     }
 }
