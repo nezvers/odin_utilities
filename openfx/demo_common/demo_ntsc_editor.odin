@@ -1010,6 +1010,8 @@ editorDraw :: proc(ctx: ^kit.Context) {
                 ui.UiLabelDim(c, "View")
                 ui.UiCombo(c, "##zoom", EDITOR_ZOOMS[:], &s.zoom, {ui.Fixed(90), {}})
                 ui.UiSwitch(c, "Play##play", &s.play)
+                // the picture is behind the controls while a worker renders (never in a scripted run: it renders at once)
+                if s.worker.working { ui.UiLabelColored(c, "rendering...", {255, 190, 90, 255}) }
                 ui.UiSpacer(c)
                 // the time of a render differs on every run: a scripted test (the stored pictures) leaves it out
                 shown: string = fmt.tprintf("%s, %d x %d, rendered %d times", string(s.picture_name[:s.picture_name_length]), s.width, s.height, s.renders)
