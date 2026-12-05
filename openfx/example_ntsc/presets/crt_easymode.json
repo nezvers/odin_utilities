@@ -3,15 +3,16 @@
   "crt_lines": 240,
   "crt_mask": 1,
   "crt_beam": 1,
-  "crt_glow": 0.231,
-  "crt_input_gamma": 1.925,
-  "crt_output_gamma": 1.8,
+  "crt_glow": 0.2053,
+  "crt_input_gamma": 1.9988,
+  "crt_output_gamma": 1.8509,
   "crt_boost": 1.188,
-  "crt_mask_dark": 0.7,
+  "crt_mask_dark": 0.6905,
   "crt_mask_light": 1.062,
   "crt_scan_min": 0.612,
-  "crt_scan_max": 1.525,
+  "crt_scan_max": 1.5393,
   "crt_scan_shape": 1.0,
-  "crt_glow_radius": 0.01,
-  "version": 1
+  "crt_glow_radius": 0.0011,
+  "version": 1,
+  "crt_glow_late": false
 }

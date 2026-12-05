@@ -131,3 +131,14 @@ A crossfade of weight w is the same as an additive glow of g = w / (1 - w) with 
 probe difference 7.4 -> 5.8, halo area 4.05 -> 2.26, grey patches 11.2 -> 9.5, the skirt right of the white square 255 255 134 48 30 16 8 3 against 255 236 145 43 30 18 9 0. Glow 0.16, radius 0.006, bloom 0.87 / sigma 1.9.
 Our skirt is a gaussian, the real one is flatter and has square corners (a box-like blur); not modelled.
 
+### The halo probe for the other looks (probe difference + the area around the halo shapes, early / late glow), 2026-12-05
+
+| look | before | early glow, refitted | late glow, refitted |
+|---|---|---|---|
+| glow gauss | 4.2 + 7.4 | 2.8 + 3.6 | 2.3 + 2.4 (kept) |
+| glow lanczos | 4.2 + 7.2 | 2.7 + 3.3 | 2.3 + 1.9 (kept) |
+| easymode | 4.2 + 6.4 | 2.0 + 1.6 (kept) | 2.1 + 1.5 |
+
+The patches alone could not tell these apart; the halo shapes show the skirt, and fitting both lowers the patch difference as well (the glow gets a share of the light instead of the gammas compensating). The glow looks use *Glow after the mask* (their glow is applied after the beam in the shaders), easymode keeps the early glow
+(the difference is within noise there). Aperture (1.8), hyllian (2.4) and sim (3.1) were already close on the halo area.
+
