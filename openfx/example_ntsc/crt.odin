@@ -29,6 +29,7 @@ Crt :: struct {
     input_gamma, output_gamma, boost: f32,
     lines: int,                         // scanlines of the picture; 0: the rows of the low resolution picture, or all rows
     beam: CrtBeam,
+    scan_phase: f32,                    // the middle of a scanline, moved by this share of a line
     scan_min, scan_max, scan_shape: f32,// the beam's size on a dark and on a bright picture, its shape (1: a Gaussian, more: flatter with sharper edges)
     glow, glow_radius: f32,             // how much light bleeds, and how far (a share of the width)
     mask: CrtMask,
@@ -341,7 +342,7 @@ passCrtScanlinesTwoLines :: proc(whole: Rows, rows: ^Rows, crt: Crt, lines: int,
     }
     min_width, max_width: f32 = crt.scan_min * 1.44, crt.scan_max / 1.5
     for row in 0 ..< rows.count {
-        v: f32 = (f32(rows.first + row) + 0.5) / period - 0.5      // the position in lines, a line's middle at a whole number
+        v: f32 = (f32(rows.first + row) + 0.5) / period - 0.5 - crt.scan_phase      // the position in lines, a line's middle at a whole number
         first: int = int(math.floor(v))
         fp: f32 = v - f32(first)
         // the rows of the two lines (clamped to the picture: the edge lines repeat)
@@ -367,7 +368,7 @@ passCrtScanlines :: proc(rows: ^Rows, crt: Crt, lines, total: int) {
     beam: [CRT_BEAM_TABLE + 1]f32
     beam_d: f32 = -1
     for row in 0 ..< rows.count {
-        at: f32 = f32(rows.first + row) + 0.5
+        at: f32 = f32(rows.first + row) + 0.5 - crt.scan_phase * period
         if crt.anti_alias {
             // a row covers the beam from at - 0.5 to at + 0.5: four samples of it, one table over the colour (the rows of one line differ, so one for every row)
             for k in 0 ..= CRT_AA_TABLE {
@@ -748,4 +749,24 @@ test_the_two_line_beam_lets_a_bright_line_bleed_into_the_gap_and_bands_agree_wit
         passCrtScanlinesTwoLines(whole, &band, crt, lines, 0)
         for row in from ..< to { for x in 0 ..< width { testing.expect(t, workspace.scratch[row * width + x] == result[row * width + x], "a band gives the rows of the whole") } }
     }
+}
+
+@(test)
+test_the_beam_position_moves_the_middle_of_a_scanline :: proc(t: ^testing.T) {
+    context.allocator = context.temp_allocator
+    width, count :: 4, 16                           // four lines of four rows
+    crt: Crt = SettingsDefault().crt
+    rows_of :: proc(crt: Crt, width, count: int) -> [4]f32 {
+        storage: []f32 = make([]f32, 4 * width * count)
+        workspace: Workspace = WorkspaceMake(storage, width, count)
+        for k in 0 ..< width * count { workspace.y[k] = 0.5 }
+        rows: Rows = WorkspaceRows(&workspace, 0, count)
+        passCrtScanlines(&rows, crt, 4, count)
+        return {workspace.y[4 * width], workspace.y[5 * width], workspace.y[6 * width], workspace.y[7 * width]}
+    }
+    centred: [4]f32 = rows_of(crt, width, count)
+    testing.expect(t, abs(centred[0] - centred[3]) < 1e-5 && abs(centred[1] - centred[2]) < 1e-5 && centred[1] > centred[0], "by default the beam is between two rows: the profile is symmetric")
+    crt.scan_phase = 0.125                          // half a row of four
+    moved: [4]f32 = rows_of(crt, width, count)
+    testing.expect(t, abs(moved[1] - moved[3]) < 1e-5 && moved[2] > moved[1] && moved[2] > moved[0], "a position of 0.125 puts the middle of the beam on the third row")
 }

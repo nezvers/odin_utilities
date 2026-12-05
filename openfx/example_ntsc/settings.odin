@@ -241,6 +241,7 @@ Control :: enum {
     CRT_SCAN_MAX,
     CRT_SCAN_SHAPE,
     CRT_BEAM,
+    CRT_SCAN_PHASE,
     CRT_GLOW,
     CRT_GLOW_RADIUS,
     CRT_MASK,
@@ -483,6 +484,7 @@ CONTROLS := [Control]ControlInfo{
     .CRT_GLOW = {"crt_glow", "Glow", "How much light bleeds into the neighbors of a bright spot", .DOUBLE, 0, 1, 0.1, false, nil, "crt"},
     .CRT_GLOW_RADIUS = {"crt_glow_radius", "Glow radius", "How far it bleeds, a share of the picture width", .DOUBLE, 0, 0.1, 0.01, false, nil, "crt"},
     .CRT_BEAM = {"crt_beam", "Beam model", "Rows: every row of the picture is lit by the beam of its own scanline. Two lines: a row between two scanlines takes the light of both (the beam model of Hyllian's CRT shader, MIT licence): a bright line bleeds into the gap, a thin beam on a dark line leaves wide gaps", .CHOICE, 0, 1, 0, false, CRT_BEAM_OPTIONS, "crt"},
+    .CRT_SCAN_PHASE = {"crt_scan_phase", "Beam position", "Where the middle of a scanline lies, a share of a line (0: halfway between the rows of a line of an even number of rows; 0.125 with 4 rows a line puts it on a row, as the aperture shader does)", .DOUBLE, -0.5, 0.5, 0, false, nil, "crt"},
     .CRT_MASK = {"crt_mask", "Phosphor mask", "The mask in front of the glass: stripes, slots or dots of red, green and blue", .CHOICE, 0, 3, 0, false, CRT_MASK_OPTIONS, "crt"},
     .CRT_MASK_DARK = {"crt_mask_dark", "Mask, dark", "The gain behind a phosphor that is not lit", .DOUBLE, 0, 1, 0.5, false, nil, "crt"},
     .CRT_MASK_LIGHT = {"crt_mask_light", "Mask, lit", "The gain behind the lit one", .DOUBLE, 1, 3, 1.5, false, nil, "crt"},
@@ -640,7 +642,7 @@ SettingsFromValues :: proc(values: ControlValues) -> (settings: Settings) {
     }
     settings.crt = {
         enabled = flag(values, .CRT), input_gamma = real(values, .CRT_INPUT_GAMMA), output_gamma = real(values, .CRT_OUTPUT_GAMMA), boost = real(values, .CRT_BOOST),
-        lines = whole(values, .CRT_LINES), scan_min = real(values, .CRT_SCAN_MIN), scan_max = real(values, .CRT_SCAN_MAX), scan_shape = real(values, .CRT_SCAN_SHAPE), beam = CrtBeam(whole(values, .CRT_BEAM)),
+        lines = whole(values, .CRT_LINES), scan_min = real(values, .CRT_SCAN_MIN), scan_max = real(values, .CRT_SCAN_MAX), scan_shape = real(values, .CRT_SCAN_SHAPE), beam = CrtBeam(whole(values, .CRT_BEAM)), scan_phase = real(values, .CRT_SCAN_PHASE),
         glow = real(values, .CRT_GLOW), glow_radius = real(values, .CRT_GLOW_RADIUS), mask = CrtMask(whole(values, .CRT_MASK)), mask_dark = real(values, .CRT_MASK_DARK),
         mask_light = real(values, .CRT_MASK_LIGHT), mask_size = whole(values, .CRT_MASK_SIZE), curvature = flag(values, .CRT_CURVATURE), warp_x = real(values, .CRT_WARP_X),
         warp_y = real(values, .CRT_WARP_Y), corner_size = real(values, .CRT_CORNER_SIZE), corner_smooth = real(values, .CRT_CORNER_SMOOTH), noise = real(values, .CRT_NOISE), fast = flag(values, .CRT_FAST), fast_glow = flag(values, .CRT_FAST_GLOW), anti_alias = flag(values, .CRT_ANTI_ALIAS),
