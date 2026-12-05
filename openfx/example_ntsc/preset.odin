@@ -397,7 +397,7 @@ test_every_id_of_a_preset_is_unique :: proc(t: ^testing.T) {
 @(test)
 test_the_crt_looks_are_presets_that_switch_the_crt_on :: proc(t: ^testing.T) {
     context.allocator = context.temp_allocator
-    looks: [6]string = {#load("presets/crt_easymode.json"), #load("presets/crt_glow_gauss.json"), #load("presets/crt_glow_lanczos.json"), #load("presets/crt_sim.json"), #load("presets/crt_aperture.json"), #load("presets/crt_royale.json")}
+    looks: [7]string = {#load("presets/crt_easymode.json"), #load("presets/crt_glow_gauss.json"), #load("presets/crt_glow_lanczos.json"), #load("presets/crt_sim.json"), #load("presets/crt_aperture.json"), #load("presets/crt_royale.json"), #load("presets/crt_hyllian.json")}
     for text in looks {
         values: ControlValues = ControlDefaults()
         named, ok := PresetRead(text, &values)
@@ -416,6 +416,7 @@ test_the_crt_looks_are_presets_that_switch_the_crt_on :: proc(t: ^testing.T) {
         same = same && from_file.scan_min == from_look.scan_min && from_file.scan_max == from_look.scan_max && from_file.scan_shape == from_look.scan_shape && from_file.scan_phase == from_look.scan_phase
         same = same && from_file.glow == from_look.glow && from_file.glow_radius == from_look.glow_radius && from_file.mask == from_look.mask && (from_file.mask == .COUPLED || (from_file.mask_dark == from_look.mask_dark && from_file.mask_light == from_look.mask_light))
         same = same && (from_file.mask != .COUPLED || from_file.triad == from_look.triad)
+        same = same && (from_file.mask == .COUPLED || from_file.tint == from_look.tint || from_look.tint == [9]f32{1, 0, 0, 0, 1, 0, 0, 0, 1} && from_file.tint == [9]f32{1, 0, 0, 0, 1, 0, 0, 0, 1})
         testing.expectf(t, same, "the look %d is the file's numbers", index + 1)
     }
 }

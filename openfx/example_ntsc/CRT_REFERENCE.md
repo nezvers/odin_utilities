@@ -60,3 +60,8 @@ that is a new mask kind with nine numbers, to be added only if a royale look is 
 The mask kind *Coupled triad* (`crt_mask` 4) takes nine gains (`crt_triad_rr` ... `crt_triad_bb`: the pixel column of the red, green or blue phosphor, then the channel). Fitting them, the gammas, boost, beam and glow to the probe gives royale's render 7.5 instead of 10.5
 (grey patches 11.9, colour patches 4.0, lines 3.4): gains 1.36 / 0.44 / 0.43 on the red column, 0.53 / 1.44 / 0.53 on the green, 0.40 / 0.45 / 1.36 on the blue, boost 1.74, gammas 2.13 / 1.57. It is the sixth *Look* (`presets/crt_royale.json`).
 The grey patches stay the worst part: royale's mask contrast falls with brightness in a way a fixed gain does not follow.
+
+### The hyllian look (colour matrix)
+
+The Sony Wega look-up table of crt-hyllian mixes a little of the other colours into each primary (its red patch reads 252 / 46 / 46, its blue 0 / 59 / 230). A 3 x 3 colour matrix in linear light (`crt_matrix_rr` ... `crt_matrix_bb`, identity by default) fitted
+with the gammas and beam takes the probe difference from 19.0 to 16.6; the rest is the horizontal filtering and the look-up table's nonlinearity, which a matrix cannot do. It is the seventh *Look* (`presets/crt_hyllian.json`).

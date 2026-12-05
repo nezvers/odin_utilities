@@ -35,6 +35,7 @@ Crt :: struct {
     glow, glow_radius: f32,             // how much light bleeds, and how far (a share of the width)
     mask: CrtMask,
     mask_dark, mask_light: f32,         // the gain behind a phosphor that is not lit and behind the one that is
+    tint: [9]f32,                     // the colour matrix in linear light: output o takes matrix[3 * o + i] of input i (identity: no change)
     triad: [9]f32,                      // COUPLED: the gain of channel c on a pixel column of phosphor p at [3 * p + c]
     mask_size: int,                     // pixels of one phosphor
     curvature: bool,
@@ -55,6 +56,7 @@ CrtLook :: struct {
     mask: CrtMask,
     mask_dark, mask_light: f32,
     triad: [9]f32,                      // the nine gains of the coupled triad mask
+    tint: [9]f32,                     // the colour matrix (zeros: the identity)
 }
 
 CRT_LOOKS :: [?]CrtLook{
@@ -64,6 +66,7 @@ CRT_LOOKS :: [?]CrtLook{
     {input_gamma = 1.825, output_gamma = 1.725, boost = 1.113, scan_min = 0.688, scan_max = 1.45, scan_shape = 0.8, scan_phase = 0, glow = 0.206, glow_radius = 0.01, mask = .NONE, mask_dark = 0.7, mask_light = 1.0},      // crt_sim
     {input_gamma = 1.725, output_gamma = 1.725, boost = 1.1, scan_min = 0.562, scan_max = 1.5, scan_shape = 1.0, scan_phase = 0.125, glow = 0, glow_radius = 0.01, mask = .NONE, mask_dark = 0.7, mask_light = 1.0},      // crt_aperture
     {input_gamma = 2.127, output_gamma = 1.573, boost = 1.743, scan_min = 0.486, scan_max = 1.55, scan_shape = 0.8, scan_phase = 0, glow = 0.292, glow_radius = 0.01, mask = .COUPLED, triad = {1.357, 0.44, 0.429, 0.529, 1.435, 0.531, 0.404, 0.452, 1.357}},      // crt_royale
+    {input_gamma = 1.617, output_gamma = 2.003, boost = 0.962, scan_min = 0.487, scan_max = 1.525, scan_shape = 1.0, scan_phase = -0.012, glow = 0, glow_radius = 0.01, mask = .NONE, mask_dark = 0.7, mask_light = 1.0, tint = {1.062, 0.1, 0.0, 0.062, 1.047, 0.1, 0.038, 0.076, 0.9}},      // crt_hyllian
 }
 
 crtLookApply :: proc(crt: ^Crt, look: int) {
@@ -74,6 +77,7 @@ crtLookApply :: proc(crt: ^Crt, look: int) {
     crt.scan_min, crt.scan_max, crt.scan_shape, crt.scan_phase = l.scan_min, l.scan_max, l.scan_shape, l.scan_phase
     crt.glow, crt.glow_radius, crt.mask, crt.mask_dark, crt.mask_light = l.glow, l.glow_radius, l.mask, l.mask_dark, l.mask_light
     if l.mask == .COUPLED { crt.triad = l.triad }
+    crt.tint = l.tint if l.tint != [9]f32{} else [9]f32{1, 0, 0, 0, 1, 0, 0, 0, 1}
 }
 
 CRT_GLOW_RADIUS_MAX :: 64               // samples a side of the glow blur: the weights are on the stack
@@ -111,8 +115,17 @@ crtPower :: proc(power: ^CrtPower, v: f32) -> f32 {
 }
 
 // RGB in linear light (the planes hold R, G, B from here until `passCrtFinish`)
+crtTintIdentity :: proc(m: [9]f32) -> bool { return m == [9]f32{1, 0, 0, 0, 1, 0, 0, 0, 1} }
+
 passCrtLinear :: proc(rows: ^Rows, crt: Crt) {
     n: int = rows.count * rows.width
+    defer if !crtTintIdentity(crt.tint) {
+        m: [9]f32 = crt.tint
+        for k in 0 ..< n {
+            r, g, b: f32 = rows.y[k], rows.i[k], rows.q[k]
+            rows.y[k], rows.i[k], rows.q[k] = m[0] * r + m[1] * g + m[2] * b, m[3] * r + m[4] * g + m[5] * b, m[6] * r + m[7] * g + m[8] * b
+        }
+    }
     if crt.fast {
         power: CrtPower
         crtPowerMake(&power, crt.input_gamma)
