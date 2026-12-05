@@ -149,7 +149,6 @@ passResolutionColumns :: proc(rows: ^Rows, res: Resolution) {
     width: int = rows.width
     dw, _ := resolutionSize(res, width, rows.count)
     if dw >= width { return }
-    if res.aliasing > 0 { passResolutionColumnsAliased(rows, res, dw); return }
     for plane in 0 ..< 3 {
         data: []f32 = workPlane(rows^, plane)
         for row in 0 ..< rows.count {
@@ -167,56 +166,63 @@ passResolutionColumns :: proc(rows: ^Rows, res: Resolution) {
     }
 }
 
-// The sensor of NTSCRT samples the picture at the capture pitch: area resampling blended towards point samples as Aliasing rises to 50%, red, green and blue read a third of a texel apart (a fine
-// stripe pattern turns into a moire whose hue turns around), and above 50% the finest detail (the pixel against the mean of its three neighbours) is boosted at each point. The columns do it on
-// the row as red, green and blue; the rows (below) take the point sample and the boost along the rows.
+// Aliasing, as in the sensor of NTSCRT (`DigitalVideoRenderer.sense`): the picture scaled down by the Method is blended towards the picture's own pixels at the middle of each texel, `mix` of the way
+// (all of it at 50%), and above 50% those pixels are boosted by `boost` times their difference from the mean of the 3 x 3 pixels around them. Red and blue are read a third of a texel (of a capture
+// pixel: `kx` source pixels) left and right of green, so a stripe pattern the texels cannot resolve beats as a rainbow; a one chip sensor (the webcam or camcorder of the camera) reads the three at
+// one place. The blend is in red, green and blue: the planes are kept in R, G, B in `alias` before the stage (`passAliasSave`) and the result of the Method is blended with them after it.
 aliasShare :: proc(aliasing: f32) -> (mix, boost: f32) { return min(1, aliasing * 2), max(0, aliasing * 2 - 1) * 1.5 }
 
-@(private="file")
-aliasColumn :: proc(src: []f32, texel, texels: int, offset, mix, boost: f32) -> f32 {
-    n: int = len(src)
-    ratio: f32 = f32(n) / f32(texels)
-    pos: f32 = f32(texel) + offset
-    from, to: f32 = pos * ratio, (pos + 1) * ratio
-    sum, weights: f32
-    for i in int(math.floor(from)) ..< int(math.ceil(to)) {
-        share: f32 = clamp(min(f32(i + 1), to) - max(f32(i), from), 0, 1)
-        sum += src[clamp(i, 0, n - 1)] * share
-        weights += share
+// Whether the stage has anything to do for Aliasing (it needs the room in the workspace)
+AliasWanted :: proc(res: Resolution) -> bool { return res.enabled && res.aliasing > 0 }
+
+passAliasSave :: proc(rows: ^Rows) {
+    if rows.alias[0] == nil { return }
+    for k in 0 ..< rows.count * rows.width {
+        base: int = rows.first * rows.width + k
+        rows.alias[0][base], rows.alias[1][base], rows.alias[2][base] = YiqToRgb(rows.y[k], rows.i[k], rows.q[k])
     }
-    area: f32 = sum / max(weights, 1e-6)
-    centre: int = clamp(int(math.floor((pos + 0.5) * ratio)), 0, n - 1)
-    point: f32 = src[centre]
-    value: f32 = area * (1 - mix) + point * mix
-    if boost > 0 { value += boost * (point - (src[max(centre - 1, 0)] + point + src[min(centre + 1, n - 1)]) / 3) }
-    return value
 }
 
+// The point sample of texel (tx, ty) for channel `c` at the source pixel `sx` of the row `sy`, its detail boosted
 @(private="file")
-passResolutionColumnsAliased :: proc(rows: ^Rows, res: Resolution, dw: int) {
-    width: int = rows.width
+aliasRead :: proc(plane: []f32, width, count, sx, sy: int, boost: f32) -> f32 {
+    v: f32 = plane[sy * width + sx]
+    if !(boost > 0) { return v }
+    sum: f32
+    for dy in -1 ..= 1 {
+        line: []f32 = plane[clamp(sy + dy, 0, count - 1) * width:][:width]
+        for dx in -1 ..= 1 { sum += line[clamp(sx + dx, 0, width - 1)] }
+    }
+    return clamp(v + boost * (v - sum / 9), 0, 1)
+}
+
+passAliasBlend :: proc(whole: Rows, rows: ^Rows, res: Resolution, one_chip: bool) {
+    if rows.alias[0] == nil || res.aliasing <= 0 { return }
+    width, count: int = rows.width, whole.count
+    dw, dh := resolutionSize(res, width, count)
+    if dw >= width && dh >= count { return }
     mix, boost: f32 = aliasShare(res.aliasing)
+    kx, ky: f32 = f32(width) / f32(dw), f32(count) / f32(dh)
     for row in 0 ..< rows.count {
+        at: int = rows.first + row
+        ty: int = min(int((f32(at) + 0.5) * f32(dh) / f32(count)), dh - 1)
+        sy: int = min(count - 1, int((f32(ty) + 0.5) * ky))
+        last: int = -1
+        point: [3]f32
         for x in 0 ..< width {
-            k: int = row * width + x
-            rows.y[k], rows.i[k], rows.q[k] = YiqToRgb(rows.y[k], rows.i[k], rows.q[k])
-        }
-        for plane in 0 ..< 3 {
-            line: []f32 = workPlane(rows^, plane)[row * width:(row + 1) * width]
-            copy_of: []f32 = rows.scratch[row * width:(row + 1) * width]
-            copy(copy_of, line)
-            offset: f32 = f32(plane - 1) / 3                    // red a third of a texel before, blue after
-            last: int = -1
-            value: f32
-            for x in 0 ..< width {
-                texel: int = min(int((f32(x) + 0.5) * f32(dw) / f32(width)), dw - 1)
-                if texel != last { value = aliasColumn(copy_of, texel, dw, offset, mix, boost); last = texel }
-                line[x] = value
+            tx: int = min(int((f32(x) + 0.5) * f32(dw) / f32(width)), dw - 1)
+            if tx != last {
+                centre: f32 = (f32(tx) + 0.5) * kx
+                xg: int = min(width - 1, int(centre))
+                xr, xb: int = xg, xg
+                if !one_chip { xr, xb = clamp(int(centre - kx / 3), 0, width - 1), min(width - 1, int(centre + kx / 3)) }
+                point = {aliasRead(rows.alias[0], width, count, xr, sy, boost), aliasRead(rows.alias[1], width, count, xg, sy, boost), aliasRead(rows.alias[2], width, count, xb, sy, boost)}
+                last = tx
             }
-        }
-        for x in 0 ..< width {
             k: int = row * width + x
-            rows.y[k], rows.i[k], rows.q[k] = RgbToYiq(rows.y[k], rows.i[k], rows.q[k])
+            r, g, b := YiqToRgb(rows.y[k], rows.i[k], rows.q[k])
+            r, g, b = r + (point[0] - r) * mix, g + (point[1] - g) * mix, b + (point[2] - b) * mix
+            rows.y[k], rows.i[k], rows.q[k] = RgbToYiq(r, g, b)
         }
     }
 }
@@ -239,14 +245,6 @@ passResolutionRowsCompute :: proc(whole: Rows, rows: ^Rows, res: Resolution, pla
             for x0 := 0; x0 < width; x0 += RESAMPLE_TILE {
                 n: int = min(RESAMPLE_TILE, width - x0)
                 resampleTile(source, x0, n, width, count, texel, dh, res.method, out[x0:x0 + n])
-            }
-        }
-        if res.aliasing > 0 && dh < count && texel != last_texel {
-            mix, boost: f32 = aliasShare(res.aliasing)
-            centre: int = clamp(int((f32(texel) + 0.5) * f32(count) / f32(dh)), 0, count - 1)
-            above, middle, below: []f32 = source[max(centre - 1, 0) * width:][:width], source[centre * width:][:width], source[min(centre + 1, count - 1) * width:][:width]
-            for x in 0 ..< width {
-                out[x] = out[x] * (1 - mix) + middle[x] * mix + boost * (middle[x] - (above[x] + middle[x] + below[x]) / 3)
             }
         }
         last_texel = texel
@@ -330,20 +328,28 @@ test_the_tiled_resampling_is_the_resampling_of_every_column :: proc(t: ^testing.
 test_aliasing_samples_points_and_pulls_the_colours_apart :: proc(t: ^testing.T) {
     context.allocator = context.temp_allocator
     width, count :: 64, 16
-    result: [2][]f32
-    for variant in 0 ..< 2 {
-        storage: []f32 = make([]f32, 4 * width * count)
+    result: [3][]f32
+    for variant in 0 ..< 3 {                                          // no aliasing, aliasing with three chips, aliasing with one chip
+        storage: []f32 = make([]f32, 7 * width * count)
+        workspace: Workspace = WorkspaceMake(storage, width, count, true)
+        rows: Rows = WorkspaceRows(&workspace, 0, count)
         plane: int = width * count
-        rows: Rows = {width = width, count = count, y = storage[0:plane], i = storage[plane:2 * plane], q = storage[2 * plane:3 * plane], scratch = storage[3 * plane:]}
         for r in 0 ..< count { for x in 0 ..< width { rows.y[r * width + x] = 0.5 + 0.4 * f32(x % 2) - 0.2 } }       // stripes one pixel wide, grey
-        res: Resolution = {enabled = true, width = 16, method = .AREA, aliasing = 0.8 if variant == 1 else 0}
+        res: Resolution = {enabled = true, width = 16, method = .AREA, aliasing = 0.8 if variant > 0 else 0}
+        passAliasSave(&rows)
         passResolutionColumns(&rows, res)
+        for p in 0 ..< 3 {
+            passResolutionRowsCompute(rows, &rows, res, p)
+            passResolutionStore(&rows, p)
+        }
+        passAliasBlend(rows, &rows, res, variant == 2)
         result[variant] = make([]f32, 2 * plane)
         copy(result[variant], rows.i)
         copy(result[variant][plane:], rows.q)
     }
-    flat, moire: f32
-    for k in 0 ..< 2 * width * count { flat = max(flat, abs(result[0][k])); moire = max(moire, abs(result[1][k])) }
+    flat, moire, one: f32
+    for k in 0 ..< 2 * width * count { flat = max(flat, abs(result[0][k])); moire = max(moire, abs(result[1][k])); one = max(one, abs(result[2][k])) }
     testing.expectf(t, flat < 1e-5, "area sampling of grey stripes stays grey: %v", flat)
-    testing.expectf(t, moire > 0.01, "aliased sampling reads the colours apart and leaves false colour: %v", moire)
+    testing.expectf(t, moire > 0.01, "points read a third of a texel apart leave false colour: %v", moire)
+    testing.expectf(t, one < 1e-5, "a one chip sensor reads the three at one place: %v", one)
 }

@@ -89,6 +89,7 @@ Workspace :: struct {
     width, height: int,
     y, i, q, scratch: []f32,        // width * height each
     previous: [3][]f32,             // the planes of the picture before (Y, I, Q), nil unless the workspace was made with room for them: what a lost block of the compression shows
+    alias: [3][]f32,                // the picture as it was before the low resolution stage, in R, G, B (nil unless made with room): the point samples of Aliasing read it
     mosh: MoshPlanes,               // the planes of the replay of keyframes and datamosh (nil unless made with room); `mosh.error` is what the effect adds to the picture
 }
 
@@ -99,24 +100,34 @@ Rows :: struct {
     y, i, q, scratch: []f32,
     previous: [3][]f32,
     reference: [3][]f32,            // the encoder's picture at the frame before (Video 1: blocks that did not change are skipped); nil when there is none
+    alias: [3][]f32,                // the whole picture in R, G, B before the low resolution stage (Aliasing); nil when there is none
     error: [3][]f32,                // the error of the decoder's picture against the source (keyframes, datamosh), added after the compression; nil when there is none
 }
 
-WorkspaceFloats :: proc(width, height: int, previous: bool = false, mosh: bool = false) -> int {
+WorkspaceFloats :: proc(width, height: int, previous: bool = false, mosh: bool = false, alias: bool = false) -> int {
     planes: int = 4
     if previous || mosh { planes = 7 }
     if mosh { planes = 19 }
+    if alias { planes += 3 }
     return planes * width * height
 }
 
 // The planes in `storage` (WorkspaceFloats of the size); the storage stays the caller's
-WorkspaceMake :: proc(storage: []f32, width, height: int) -> Workspace {
+WorkspaceMake :: proc(storage: []f32, width, height: int, alias: bool = false) -> Workspace {
     plane: int = width * height
     assert(len(storage) >= 4 * plane, "the storage is too small for the picture")
+    storage: []f32 = storage                                   // with `alias` the last three planes are the room of Aliasing
+    workspace_alias: [3][]f32
+    if alias {
+        assert(len(storage) >= 7 * plane, "the storage has no room for the aliasing planes")
+        for p in 0 ..< 3 { workspace_alias[p] = storage[len(storage) - (3 - p) * plane:len(storage) - (2 - p) * plane] }
+        storage = storage[:len(storage) - 3 * plane]
+    }
     workspace: Workspace = {
         width = width, height = height,
         y = storage[0:plane], i = storage[plane:2 * plane], q = storage[2 * plane:3 * plane], scratch = storage[3 * plane:4 * plane],
     }
+    workspace.alias = workspace_alias
     if len(storage) >= 19 * plane {
         for p in 0 ..< 3 {
             workspace.mosh.error[p], workspace.mosh.next[p] = storage[(7 + p) * plane:(8 + p) * plane], storage[(10 + p) * plane:(11 + p) * plane]
@@ -138,6 +149,7 @@ RowsBand :: proc(rows: Rows, from, count: int) -> Rows {
     for plane in 0 ..< 3 {
         if rows.previous[plane] != nil { band.previous[plane] = rows.previous[plane][low:high] }
         if rows.error[plane] != nil { band.error[plane] = rows.error[plane][low:high] }
+        if rows.alias[plane] != nil { band.alias[plane] = rows.alias[plane] }          // the whole picture: the point samples read the rows around theirs
         if rows.reference[plane] != nil { band.reference[plane] = rows.reference[plane][low:high] }
     }
     return band
@@ -152,6 +164,7 @@ WorkspaceRows :: proc(workspace: ^Workspace, first, count: int) -> Rows {
     }
     for plane in 0 ..< 3 {
         if workspace.previous[plane] != nil { rows.previous[plane] = workspace.previous[plane][low:high] }
+        if workspace.alias[plane] != nil { rows.alias[plane] = workspace.alias[plane][low:] }          // from the first row of the run to the end of the picture
         if workspace.mosh.before[plane] != nil && workspace.mosh.reference { rows.reference[plane] = workspace.mosh.before[plane][low:high] }
         if workspace.mosh.error[plane] != nil && workspace.mosh.active { rows.error[plane] = workspace.mosh.error[plane][low:high] }
     }

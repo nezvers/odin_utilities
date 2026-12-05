@@ -37,7 +37,7 @@ strengthPicture :: proc(rgba: []f32) {
 @(private="file")
 strengthRender :: proc(values: ControlValues, input, output, storage: []f32) {
     settings: Settings = SettingsFromValues(values)
-    workspace: Workspace = WorkspaceMake(storage, STRENGTH_WIDTH, STRENGTH_HEIGHT)
+    workspace: Workspace = WorkspaceMake(storage, STRENGTH_WIDTH, STRENGTH_HEIGHT, true)
     field: Field = FieldOf(settings.use_field, STRENGTH_FRAME)
     for y in 0 ..< STRENGTH_HEIGHT { FieldLoadRow(&workspace, field, y, input[y * STRENGTH_WIDTH * 4:(y + 1) * STRENGTH_WIDTH * 4]) }
     EffectRun(&workspace, &settings, field, STRENGTH_FRAME, {1, 1})
@@ -98,7 +98,7 @@ needs :: proc(control: Control, values: ^ControlValues) {
 
 @(test)
 test_every_control_acts_as_strongly_as_the_baseline_says :: proc(t: ^testing.T) {
-    storage: []f32 = make([]f32, WorkspaceFloats(STRENGTH_WIDTH, STRENGTH_HEIGHT))
+    storage: []f32 = make([]f32, WorkspaceFloats(STRENGTH_WIDTH, STRENGTH_HEIGHT, false, false, true))
     defer delete(storage)
     input: []f32 = make([]f32, STRENGTH_WIDTH * STRENGTH_HEIGHT * 4)
     defer delete(input)
