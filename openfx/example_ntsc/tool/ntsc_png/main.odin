@@ -76,10 +76,11 @@ Render :: proc(input, output: string, options: Options) -> (written: int) {
     width, height: int = scaledSize(source.width, source.height, options.scale_in)
     out_width, out_height: int = scaledSize(width, height, options.scale_out)
 
+    settings: ntsc.Settings = ntsc.SettingsFromValues(options.values)
     // everything is allocated here once; a frame allocates nothing but what the decoder of a file needs
-    storage: []f32 = make([]f32, ntsc.WorkspaceFloats(width, height))
+    storage: []f32 = make([]f32, ntsc.WorkspaceFloats(width, height, false, false, ntsc.AliasWanted(settings.resolution)))
     defer delete(storage)
-    workspace: ntsc.Workspace = ntsc.WorkspaceMake(storage, width, height)
+    workspace: ntsc.Workspace = ntsc.WorkspaceMake(storage, width, height, ntsc.AliasWanted(settings.resolution))
     rgba: []f32 = make([]f32, width * 4)
     defer delete(rgba)
     frame_pixels: [][4]u8 = make([][4]u8, source.width * source.height)
@@ -91,7 +92,6 @@ Render :: proc(input, output: string, options: Options) -> (written: int) {
     final: [][4]u8 = make([][4]u8, out_width * out_height)
     defer delete(final)
 
-    settings: ntsc.Settings = ntsc.SettingsFromValues(options.values)
     for frame in 0 ..< frames {
         sourceFrame(&source, frame, frame_pixels)
         resize(frame_pixels, source.width, source.height, scaled, width, height, options.linear)
