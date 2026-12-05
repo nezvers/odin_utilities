@@ -2,6 +2,8 @@
 //   odin run openfx/example_ntsc/tool/ntsc_png -o:speed -- input output.png [options]      odin run ... -- --list
 // input is a PNG file, a folder of PNG files (frames in the order of their names) or a PNG strip cut into frames with --strip N.
 // A single picture with --frames N repeats it (the noise follows the frame number, so a still becomes a moving picture).
+// Keyframes, datamosh, added motion and lost blocks that show the last picture need frames to replay: give a folder or a strip (a single picture has no motion to carry),
+// the frame rate for a keyframe interval in seconds is 24.
 // One frame writes output.png; several write output_0001.png, output_0002.png ...
 //
 // Options
