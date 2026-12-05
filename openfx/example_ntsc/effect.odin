@@ -371,7 +371,7 @@ bandBody :: proc(part, parts: int, arg: rawptr) {
     case .COMP_DEBLOCK_COLUMNS: passCompDeblockColumns(&rows, settings.compression, band.pass)
     case .COMP_DEBLOCK_ROWS: passCompDeblockRows(band.rows^, &rows, settings.compression, band.plane, band.pass)
     case .COMP_UPSAMPLE: passCompUpsample(band.rows^, &rows, settings.compression, band.plane)
-    case .COMP_ERRORS: passCompErrors(ctx, &rows, settings.compression)
+    case .COMP_ERRORS: passCompErrors(ctx, band.rows^, &rows, settings.compression)
     case .COMP_LOSS: passCompLoss(ctx, band.rows^, &rows, settings.compression, band.plane)
     case .VCR_ROWS: passVcrRows(ctx, &rows, settings.vcr, band.rows.count)
     case .VCR_DROPOUTS: passVcrDropouts(ctx, band.rows^, &rows, settings.vcr, band.plane)
@@ -456,6 +456,17 @@ compressField :: proc(runner: Runner, band: ^Band, comp: Compression) {
     for pass in 0 ..= comp.generations {
         band.pass = pass
         runBand(runner, band, .COMP_BLOCKS)
+        if pass == 0 {
+            // what goes wrong happens to the decoded blocks, before the decoder's display filters (as in NTSCRT)
+            if comp.bit_errors > 0 { runBand(runner, band, .COMP_ERRORS) }
+            if comp.loss > 0 {
+                for plane in 0 ..< 3 {
+                    band.plane = plane
+                    runBand(runner, band, .COMP_LOSS)
+                    runBand(runner, band, .RES_STORE)
+                }
+            }
+        }
         if comp.chroma != .FULL && comp.smooth {
             for plane in 1 ..< 3 {
                 band.plane = plane
@@ -473,14 +484,6 @@ compressField :: proc(runner: Runner, band: ^Band, comp: Compression) {
         }
     }
     if band.rows.error[0] != nil { runBand(runner, band, .MOSH_ADD) }          // what the decoder carries from the frames before
-    if comp.bit_errors > 0 { runBand(runner, band, .COMP_ERRORS) }
-    if comp.loss > 0 {
-        for plane in 0 ..< 3 {
-            band.plane = plane
-            runBand(runner, band, .COMP_LOSS)
-            runBand(runner, band, .RES_STORE)
-        }
-    }
 }
 
 // The NTSC chain: input filters, the composite signal with its noise and the RF input, demodulation, VHS, the output low-pass

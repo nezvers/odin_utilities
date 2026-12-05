@@ -146,10 +146,10 @@ compression_upsampling 0.000000 0.018399 0.018399
 compression_quality 0.112033 0.065280 0.039536
 compression_deblocking 0.000000 0.000896 0.004198
 compression_generations 0.000000 0.084697 0.100813
-compression_loss 0.000000 0.031519 0.049094
-compression_loss_pattern 0.000000 0.055498 0.105227
-compression_concealment 0.000000 0.111545 0.048513
-compression_bit_errors 0.000000 0.000000 0.000712
+compression_loss 0.000000 0.042098 0.042098
+compression_loss_pattern 0.000000 0.132980 0.075563
+compression_concealment 0.000000 0.062523 0.046367
+compression_bit_errors 0.000000 0.003800 0.022503
 compression_keyframes 0.000000 0.000000 0.000000
 compression_datamosh 0.000000 0.000000 0.000000
 compression_mosh_motion 0.000000 0.000000 0.000000

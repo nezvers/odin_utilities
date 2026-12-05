@@ -173,14 +173,22 @@ moshBody :: proc(part, parts: int, arg: rawptr) {
     size: int = errorBlock(job.comp)
     lost_across: int = (width + size - 1) / size
     // segments of 8 pixels: the vector (blocks of 16) and the loss (blocks of 8 or 16) are the same all along one
+    lost_down: int = (height + size - 1) / size
+    lost_row: [COMP_MB_COLS_MAX]bool
+    lost_any: bool
+    lost_at: int = -1
     for y in height * part / parts ..< height * (part + 1) / parts {
         block_row: int = y / MOSH_BLOCK
+        if job.lost && y / size != lost_at {
+            lost_at = y / size
+            lost_any = compLostRow(job.comp, ctx.frame, lost_across, lost_down, lost_at, lost_row[:])
+        }
         for x := 0; x < width; x += 8 {
             end: int = min(x + 8, width)
             k: int = 2 * (block_row * across + x / MOSH_BLOCK)
             vx, vy: int = int(job.vectors[k]), int(job.vectors[k + 1])
             replace: bool = job.mosh
-            if job.lost && compLost(&ctx, job.comp, x / size, y / size, lost_across) {
+            if job.lost && lost_any && lost_row[x / size] {
                 vx, vy, replace = 0, 0, true                        // the decoder repeats its last picture here
             }
             sy: int = clamp(y + vy, 0, height - 1)
