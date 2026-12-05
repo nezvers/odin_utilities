@@ -139,6 +139,9 @@ main :: proc() {
     everything.crt.triad = {2.76, 0.255, 0.108, 0.648, 2.744, 0.616, 0.098, 0.287, 2.771}
     everything.crt.bloom, everything.crt.bloom_sigma, everything.crt.glow, everything.crt.glow_radius, everything.crt.fast_glow = 0.866, 1.872, 0.164, 0.006, true
     stageTable(&workspace, &everything, source, output, frames, cores, "every section on, Royale look (bloom, late glow)")
+    // the same without bloom and glow: the mask stage alone
+    everything.crt.bloom, everything.crt.glow = 0, 0.001
+    stageTable(&workspace, &everything, source, output, frames, cores, "every section on, Royale mask only (no bloom, the glow almost off)")
 }
 
 stageTable :: proc(workspace: ^ntsc.Workspace, settings: ^ntsc.Settings, source, output: []f32, frames, cores: int, title: string) {
