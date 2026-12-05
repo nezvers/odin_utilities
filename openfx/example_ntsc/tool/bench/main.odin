@@ -134,6 +134,11 @@ main :: proc() {
     stageTable(&workspace, &everything, source, output, frames, cores, "every section on, anti-aliased lines")
     everything.crt.anti_alias, everything.crt.beam = false, .TWO_LINES
     stageTable(&workspace, &everything, source, output, frames, cores, "every section on, two-line beam")
+    // the Royale look: coupled triad mask, bloom (bright pass) and the glow after the mask
+    everything.crt.beam, everything.crt.mask, everything.crt.glow_late = .TWO_LINES, .COUPLED, true
+    everything.crt.triad = {2.76, 0.255, 0.108, 0.648, 2.744, 0.616, 0.098, 0.287, 2.771}
+    everything.crt.bloom, everything.crt.bloom_sigma, everything.crt.glow, everything.crt.glow_radius, everything.crt.fast_glow = 0.866, 1.872, 0.164, 0.006, true
+    stageTable(&workspace, &everything, source, output, frames, cores, "every section on, Royale look (bloom, late glow)")
 }
 
 stageTable :: proc(workspace: ^ntsc.Workspace, settings: ^ntsc.Settings, source, output: []f32, frames, cores: int, title: string) {

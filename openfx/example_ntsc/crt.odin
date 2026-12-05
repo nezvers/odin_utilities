@@ -525,6 +525,18 @@ crtMaskGain :: proc(crt: Crt, x, y, channel: int) -> f32 {
     return crt.mask_light if column % 3 == channel else crt.mask_dark
 }
 
+// The gaussian (symmetric weights, `weights[radius]` the middle) of a row at x; the edges repeat the outermost pixel
+@(private="file")
+bloomBlur :: #force_inline proc(data: []f32, weights: ^[33]f32, radius, x, width: int) -> f32 {
+    sum: f32 = weights[radius] * data[x]
+    if x >= radius && x + radius < width {
+        for k in 1 ..= radius { sum += weights[radius + k] * (data[x - k] + data[x + k]) }
+    } else {
+        for k in 1 ..= radius { sum += weights[radius + k] * (data[max(x - k, 0)] + data[min(x + k, width - 1)]) }
+    }
+    return sum
+}
+
 // Bloom of one row, the idea of crt-royale's bright pass: the mask and the boost amplify the lit phosphors, past white where a screen clips them. A share of the light of every pixel is
 // spread over its neighbours with a gaussian, the share growing with how much the pixel would clip (`ratio`: zero while the pixel and the light its neighbours spill on it stay below white,
 // one where it is far above): the energy is kept and a bright area loses the fringe of the mask. `bloom` is the share of the pixel's light that is assumed to count when deciding (0.8 in
@@ -558,17 +570,14 @@ passCrtBloomRow :: proc(rows: ^Rows, crt: Crt, row, at, total: int) {
         }
         for x in 0 ..< width {
             light: f32 = data[x]
-            blurred: f32
-            for k in -radius ..= radius { blurred += weights[k + radius] * data[clamp(x + k, 0, width - 1)] }
+            blurred: f32 = bloomBlur(data, &weights, radius, x, width)
             spill: f32 = crt.bloom * max(blurred - centre * light, 0)          // what the neighbours are expected to put on this pixel
             ratio: f32 = 0
             if light > 1e-6 { ratio = clamp(((1 - spill) / (crt.bloom * light) - 1) / (centre - 1), 0, 1) }
             shares[x] = light * ratio
         }
         for x in 0 ..< width {
-            added: f32
-            for k in -radius ..= radius { added += weights[k + radius] * shares[clamp(x + k, 0, width - 1)] }
-            data[x] = min(data[x] - shares[x] + added, 1)
+            data[x] = min(data[x] - shares[x] + bloomBlur(shares, &weights, radius, x, width), 1)
         }
     }
 }
