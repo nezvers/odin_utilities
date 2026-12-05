@@ -80,3 +80,7 @@ that I had suspected was this mask. Both looks use it now (`presets/crt_aperture
 Comparing the period 3 column pattern of a bright row (what the mean difference hides): the real render has the lit channel at 202 and its neighbours at 53 to 99, ours had 169 and 81 to 96, a pattern difference of 21.6.
 The fit with that pattern in the objective (mean difference plus 0.15 times the pattern difference) lifts the diagonal gains to about 2.2 and lowers the output gamma to 1.36: mean difference 7.8 (was 7.5), pattern difference 7.0. The look uses it.
 The same check for the other looks (mean difference / pattern difference): easymode 4.2 / 4.3, glow_gauss 4.2 / 1.8, glow_lanczos 4.2 / 2.9, sim 6.7 / 4.2, aperture 3.9 / 0.9, hyllian 6.3 / 5.5.
+
+Tried and not kept: a *triad bloom* for the Royale fringe (the dark columns of a channel catch up as the channel gets brighter, `gain += (target - gain) * min(bloom * c^2, 1)`). With the target the lit gain (light added) the probe difference went from 7.8 to 14.3 at bloom 1 and 20 at bloom 8
+(the grey patches get far too bright); with the target the average of the three gains (light shared) 11.9 at bloom 1 and 16.2 at bloom 8, and the crop on the green / blue edge got worse as well (4.55 -> 5.3). Not kept. What the real shader does there is something else
+(its mask is sampled from a texture at the beam's own resolution and blurred with the glow); the fringe stays a known visual difference of the Royale look.
