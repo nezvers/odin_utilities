@@ -4,6 +4,7 @@
 // A single picture with --frames N repeats it (the noise follows the frame number, so a still becomes a moving picture).
 // Keyframes, datamosh, added motion and lost blocks that show the last picture need frames to replay: give a folder or a strip (a single picture has no motion to carry),
 // the frame rate for a keyframe interval in seconds is --fps (default 24).
+// The camera's Woven and Blended fields need the frame before: with a sequence and `--set use_field=3` (Both) each frame and the one before it go through the sensor and are woven.
 // One frame writes output.png; several write output_0001.png, output_0002.png ...
 //
 // Options
@@ -85,18 +86,23 @@ Render :: proc(input, output: string, options: Options) -> (written: int) {
     comp: ntsc.Compression = settings.compression
     interval: int = ntsc.MoshInterval(comp.keyframes, f64(options.fps))
     mosh: bool = comp.enabled && interval > 0 && (comp.datamosh > 0 || (comp.motion != .NONE && comp.motion_speed != 0) || (comp.loss > 0 && comp.concealment == .LAST_PICTURE))
-    storage: []f32 = make([]f32, ntsc.WorkspaceFloats(width, height, false, mosh, ntsc.AliasWanted(settings.resolution)))
+    // an interlaced camera puts the fields of a frame and the frame before together (after the sensor has read each); the frame before waits in the planes of the picture before
+    camera: ntsc.Camera = settings.camera
+    interlaced: bool = camera.enabled && (camera.fields == .WOVEN || camera.fields == .BLENDED) && settings.use_field == .BOTH
+    storage: []f32 = make([]f32, ntsc.WorkspaceFloats(width, height, interlaced, mosh, ntsc.AliasWanted(settings.resolution)))
     defer delete(storage)
     workspace: ntsc.Workspace = ntsc.WorkspaceMake(storage, width, height, ntsc.AliasWanted(settings.resolution))
+    spare: [3][]f32 = workspace.previous
+    if !mosh && interlaced { workspace.previous = {} }
     replay: MoshFrames
-    if mosh {
+    if mosh || interlaced {
         replay.tmp_storage = make([]f32, 4 * width * height)
         replay.tmp = ntsc.WorkspaceMake(replay.tmp_storage, width, height)
         replay.pixels, replay.scaled = make([][4]u8, source.width * source.height), make([][4]u8, width * height)
         replay.rgba = make([]f32, width * 4)
         replay.source, replay.options, replay.width, replay.height = &source, options, width, height
     }
-    defer if mosh { delete(replay.tmp_storage); delete(replay.pixels); delete(replay.scaled); delete(replay.rgba) }
+    defer if mosh || interlaced { delete(replay.tmp_storage); delete(replay.pixels); delete(replay.scaled); delete(replay.rgba) }
     rgba: []f32 = make([]f32, width * 4)
     defer delete(rgba)
     frame_pixels: [][4]u8 = make([][4]u8, source.width * source.height)
@@ -117,6 +123,11 @@ Render :: proc(input, output: string, options: Options) -> (written: int) {
         for y in 0 ..< height {
             for x in 0 ..< width { for k in 0 ..< 4 { rgba[x * 4 + k] = f32(scaled[y * width + x][k]) / 255 } }
             ntsc.FieldLoadRow(&workspace, field, y, rgba)
+        }
+        workspace.sensed = false
+        if interlaced && frame > 0 {
+            weaveFields(&workspace, spare, &replay, frame, camera, {parts = options.threads, run = runParts})
+            if !mosh { workspace.previous = {} }
         }
         if mosh {
             planes: ntsc.MoshPlanes = workspace.mosh
@@ -155,6 +166,22 @@ MoshFrames :: struct {
     rgba: []f32,
     tmp: ntsc.Workspace,
     tmp_storage: []f32,
+}
+
+// The two fields of the camera from the frame (in the planes of the workspace) and the frame before: each goes through the sensor on its own, then the lines are woven or blended
+weaveFields :: proc(workspace: ^ntsc.Workspace, room: [3][]f32, replay: ^MoshFrames, frame: int, camera: ntsc.Camera, runner: ntsc.Runner) {
+    if !moshFrame(replay, frame - 1, room) { return }
+    now: ntsc.Rows = ntsc.WorkspaceRows(workspace, 0, workspace.height)
+    earlier: ntsc.Rows = now
+    earlier.y, earlier.i, earlier.q = room[0], room[1], room[2]
+    ntsc.passCameraSensor(&now, camera.sensor, runner)
+    ntsc.passCameraSensor(&earlier, camera.sensor, runner)
+    planes: [3][]f32 = {workspace.y, workspace.i, workspace.q}
+    for plane, p in planes {
+        ntsc.CameraWeave(plane, room[p], workspace.scratch, workspace.width, workspace.height, camera.fields)
+        copy(plane, workspace.scratch)
+    }
+    workspace.sensed = true
 }
 
 moshFrame :: proc(user: rawptr, frame: int, into: [3][]f32) -> bool {
