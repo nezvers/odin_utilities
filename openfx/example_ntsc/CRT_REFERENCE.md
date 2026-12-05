@@ -122,3 +122,12 @@ Lesson: look at the vertical profile of a real render before fitting a beam; a f
 
 No other look assumes a structure the real render lacks.
 
+### Halation (crt-royale's diffusion) as a late glow, 2026-12-05
+
+A second probe (`halo`: small and large white squares, a red and a blue square and a line on black, rendered by crt-royale) shows what the grey and colour patches cannot: around a bright square the real picture has a smooth skirt about 16 pixels wide
+with no scanline gaps and no mask pattern (right of the edge: 145, 43, 30, 18, 9, 0 over 20 pixels). In crt-royale the diffusion is a 7.5 % crossfade to a blurry copy of the picture, applied after the mask; our glow ran before the scanlines and the mask,
+so its skirt was cut into scanlines and coloured by the mask and mostly lost. The control *Glow after the mask* (`crt_glow_late`) runs the mask stage first and the glow after it (the glow blurs the masked picture, whose mean gain is about 1).
+A crossfade of weight w is the same as an additive glow of g = w / (1 - w) with the gain divided by 1 + g, which the boost and gamma of the fit absorb, so no separate crossfade control is needed. Royale refitted with it (probe + the area around the shapes of the halo probe, 97 pixel margin):
+probe difference 7.4 -> 5.8, halo area 4.05 -> 2.26, grey patches 11.2 -> 9.5, the skirt right of the white square 255 255 134 48 30 16 8 3 against 255 236 145 43 30 18 9 0. Glow 0.16, radius 0.006, bloom 0.87 / sigma 1.9.
+Our skirt is a gaussian, the real one is flatter and has square corners (a box-like blur); not modelled.
+
