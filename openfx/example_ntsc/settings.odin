@@ -256,6 +256,8 @@ Control :: enum {
     CRT_GLOW_RADIUS,
     CRT_MASK,
     CRT_MASK_DARK,
+    CRT_BLOOM,
+    CRT_BLOOM_SIGMA,
     CRT_TRIAD_RR,
     CRT_TRIAD_RG,
     CRT_TRIAD_RB,
@@ -516,6 +518,8 @@ CONTROLS := [Control]ControlInfo{
     .CRT_BEAM = {"crt_beam", "Beam model", "Rows: every row of the picture is lit by the beam of its own scanline. Two lines: a row between two scanlines takes the light of both (the beam model of Hyllian's CRT shader, MIT licence): a bright line bleeds into the gap, a thin beam on a dark line leaves wide gaps", .CHOICE, 0, 1, 0, false, CRT_BEAM_OPTIONS, "crt"},
     .CRT_SCAN_PHASE = {"crt_scan_phase", "Beam position", "Where the middle of a scanline lies, a share of a line (0: halfway between the rows of a line of an even number of rows; 0.125 with 4 rows a line puts it on a row, as the aperture shader does)", .DOUBLE, -0.5, 0.5, 0, false, nil, "crt"},
     .CRT_MASK = {"crt_mask", "Phosphor mask", "The mask in front of the glass: stripes, slots or dots of red, green and blue; the pair is two pixel columns, magenta then green; the coupled triad takes the nine gains below (each pixel column of a repeating red, green, blue triad has its own gain for every channel, so light can spread unevenly to the neighbours)", .CHOICE, 0, 5, 0, false, CRT_MASK_OPTIONS, "crt"},
+    .CRT_BLOOM = {"crt_bloom", "Bloom", "The share of the light that the mask and the boost push past white that is spread sideways instead of clipped (the bright pass of crt-royale): bright areas lose the fringe of the mask; 0 clips", .DOUBLE, 0, 1, 0, false, nil, "crt"},
+    .CRT_BLOOM_SIGMA = {"crt_bloom_sigma", "Bloom spread", "How far the bloom spreads, in pixels", .DOUBLE, 0.3, 6, 1.5, false, nil, "crt"},
     .CRT_TRIAD_RR = {"crt_triad_rr", "Triad: red phosphor, red", "Coupled triad mask: the gain of the red channel on a pixel column of the red phosphor (columns repeat red, green, blue)", .DOUBLE, 0, 4, 1.5, false, nil, "crt"},
     .CRT_TRIAD_RG = {"crt_triad_rg", "Triad: red phosphor, green", "Coupled triad mask: the gain of the green channel on a pixel column of the red phosphor (columns repeat red, green, blue)", .DOUBLE, 0, 4, 0.5, false, nil, "crt"},
     .CRT_TRIAD_RB = {"crt_triad_rb", "Triad: red phosphor, blue", "Coupled triad mask: the gain of the blue channel on a pixel column of the red phosphor (columns repeat red, green, blue)", .DOUBLE, 0, 4, 0.5, false, nil, "crt"},
@@ -683,7 +687,7 @@ SettingsFromValues :: proc(values: ControlValues) -> (settings: Settings) {
         enabled = flag(values, .CRT), input_gamma = real(values, .CRT_INPUT_GAMMA), output_gamma = real(values, .CRT_OUTPUT_GAMMA), boost = real(values, .CRT_BOOST),
         lines = whole(values, .CRT_LINES), scan_min = real(values, .CRT_SCAN_MIN), scan_max = real(values, .CRT_SCAN_MAX), scan_shape = real(values, .CRT_SCAN_SHAPE), beam = CrtBeam(whole(values, .CRT_BEAM)), scan_phase = real(values, .CRT_SCAN_PHASE),
         glow = real(values, .CRT_GLOW), glow_radius = real(values, .CRT_GLOW_RADIUS), mask = CrtMask(whole(values, .CRT_MASK)), mask_dark = real(values, .CRT_MASK_DARK),
-        mask_light = real(values, .CRT_MASK_LIGHT), mask_size = whole(values, .CRT_MASK_SIZE), tint = [9]f32{real(values, .CRT_MATRIX_RR), real(values, .CRT_MATRIX_RG), real(values, .CRT_MATRIX_RB), real(values, .CRT_MATRIX_GR), real(values, .CRT_MATRIX_GG), real(values, .CRT_MATRIX_GB), real(values, .CRT_MATRIX_BR), real(values, .CRT_MATRIX_BG), real(values, .CRT_MATRIX_BB)}, triad = [9]f32{real(values, .CRT_TRIAD_RR), real(values, .CRT_TRIAD_RG), real(values, .CRT_TRIAD_RB), real(values, .CRT_TRIAD_GR), real(values, .CRT_TRIAD_GG), real(values, .CRT_TRIAD_GB), real(values, .CRT_TRIAD_BR), real(values, .CRT_TRIAD_BG), real(values, .CRT_TRIAD_BB)}, curvature = flag(values, .CRT_CURVATURE), warp_x = real(values, .CRT_WARP_X),
+        mask_light = real(values, .CRT_MASK_LIGHT), mask_size = whole(values, .CRT_MASK_SIZE), bloom = real(values, .CRT_BLOOM), bloom_sigma = real(values, .CRT_BLOOM_SIGMA), tint = [9]f32{real(values, .CRT_MATRIX_RR), real(values, .CRT_MATRIX_RG), real(values, .CRT_MATRIX_RB), real(values, .CRT_MATRIX_GR), real(values, .CRT_MATRIX_GG), real(values, .CRT_MATRIX_GB), real(values, .CRT_MATRIX_BR), real(values, .CRT_MATRIX_BG), real(values, .CRT_MATRIX_BB)}, triad = [9]f32{real(values, .CRT_TRIAD_RR), real(values, .CRT_TRIAD_RG), real(values, .CRT_TRIAD_RB), real(values, .CRT_TRIAD_GR), real(values, .CRT_TRIAD_GG), real(values, .CRT_TRIAD_GB), real(values, .CRT_TRIAD_BR), real(values, .CRT_TRIAD_BG), real(values, .CRT_TRIAD_BB)}, curvature = flag(values, .CRT_CURVATURE), warp_x = real(values, .CRT_WARP_X),
         warp_y = real(values, .CRT_WARP_Y), corner_size = real(values, .CRT_CORNER_SIZE), corner_smooth = real(values, .CRT_CORNER_SMOOTH), noise = real(values, .CRT_NOISE), fast = flag(values, .CRT_FAST), fast_glow = flag(values, .CRT_FAST_GLOW), anti_alias = flag(values, .CRT_ANTI_ALIAS),
     }
     crtLookApply(&settings.crt, whole(values, .CRT_LOOK))

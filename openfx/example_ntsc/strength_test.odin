@@ -83,7 +83,7 @@ needs :: proc(control: Control, values: ^ControlValues) {
     case .CRT_SCAN_MIN, .CRT_SCAN_MAX, .CRT_SCAN_SHAPE, .CRT_ANTI_ALIAS, .CRT_BEAM: values[.CRT_LINES] = 16
     case .CRT_SCAN_PHASE: values[.CRT_LINES] = 8                                // four rows of the field a line: with two rows a line the profile is flat whatever its position
     case .CRT_MASK_DARK, .CRT_MASK_LIGHT, .CRT_MASK_SIZE: values[.CRT_MASK] = 1
-    case .CRT_TRIAD_RR ..= .CRT_TRIAD_BB: values[.CRT_MASK] = 4
+    case .CRT_BLOOM ..= .CRT_TRIAD_BB: values[.CRT_MASK] = 4
     case .CRT_WARP_X, .CRT_WARP_Y, .CRT_CORNER_SIZE, .CRT_CORNER_SMOOTH: values[.CRT_CURVATURE] = 1
     case .RESOLUTION_METHOD, .RESOLUTION_ALIASING: values[.RESOLUTION_WIDTH] = 24
     case .TV_MODEL: values[.TV_ROLL], values[.TV_SLIDE], values[.TV_BEND] = 0.5, 0.5, 0.5
