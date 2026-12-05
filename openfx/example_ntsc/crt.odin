@@ -71,7 +71,7 @@ CRT_LOOKS :: [?]CrtLook{
     {input_gamma = 1.825, output_gamma = 1.925, boost = 1.312, scan_min = 0.537, scan_max = 1.5, scan_shape = 1.0, scan_phase = 0, glow = 0.356, glow_radius = 0.01, mask = .NONE, mask_dark = 0.7, mask_light = 1.0},      // crt_glow_lanczos
     {input_gamma = 1.589, output_gamma = 1.597, boost = 0.985, scan_min = 0.5, scan_max = 1.5, scan_shape = 1, glow = 0.001, glow_radius = 0.1, mask = .ALTERNATE, mask_dark = 0.993, mask_light = 1.101, flat = true},      // crt_sim
     {input_gamma = 1.522, output_gamma = 1.849, boost = 1.014, scan_min = 0.525, scan_max = 1.469, scan_shape = 1.0, scan_phase = 0.125, glow = 0, glow_radius = 0.01, mask = .PAIR, mask_dark = 0.823, mask_light = 1.29},      // crt_aperture
-    {input_gamma = 2.046, output_gamma = 1.37, boost = 1.43, scan_min = 0.49, scan_max = 1.55, scan_shape = 0.8, scan_phase = -0.009, glow = 0.295, glow_radius = 0.01, mask = .COUPLED, triad = {2.599, 0.44, 0.417, 0.701, 2.711, 0.684, 0.404, 0.44, 2.524}, bloom = 0.187, bloom_sigma = 0.85},      // crt_royale
+    {input_gamma = 1.572, output_gamma = 1.752, boost = 0.8, scan_min = 0.443, scan_max = 1.55, scan_shape = 0.8, scan_phase = -0.011, glow = 0.211, glow_radius = 0.01, mask = .COUPLED, triad = {2.432, 0.345, 0.217, 0.704, 2.493, 0.665, 0.216, 0.369, 2.498}, bloom = 0.822, bloom_sigma = 1.018},      // crt_royale
     {input_gamma = 1.697, output_gamma = 1.847, boost = 1.203, scan_min = 0.526, scan_max = 1.525, scan_shape = 1.0, scan_phase = -0.007, glow = 0, glow_radius = 0.01, mask = .PAIR, mask_dark = 0.691, mask_light = 1.563, tint = {0.982, 0.068, 0.0, 0.024, 0.996, 0.068, 0.026, 0.076, 0.912}},      // crt_hyllian
 }
 
@@ -523,8 +523,10 @@ crtMaskGain :: proc(crt: Crt, x, y, channel: int) -> f32 {
     return crt.mask_light if column % 3 == channel else crt.mask_dark
 }
 
-// Bloom of one row, the idea of crt-royale's bright pass: the mask and the boost amplify the lit phosphors past white, where a screen clips them; light a phosphor cannot show is
-// spread over its neighbours instead (energy is kept), so a bright area loses the fringe of the mask. The planes get min(light, 1) plus the blurred excess; `rows.scratch` holds the excess of one row.
+// Bloom of one row, the idea of crt-royale's bright pass: the mask and the boost amplify the lit phosphors, past white where a screen clips them. A share of the light of every pixel is
+// spread over its neighbours with a gaussian, the share growing with how much the pixel would clip (`ratio`: zero while the pixel and the light its neighbours spill on it stay below white,
+// one where it is far above): the energy is kept and a bright area loses the fringe of the mask. `bloom` is the share of the pixel's light that is assumed to count when deciding (0.8 in
+// the shader; 0 is off). The planes get the light minus its blurred share plus the blur of the shares; `rows.scratch` holds the shares of one row.
 @(private="file")
 passCrtBloomRow :: proc(rows: ^Rows, crt: Crt, row, at, total: int) {
     width: int = rows.width
@@ -537,8 +539,9 @@ passCrtBloomRow :: proc(rows: ^Rows, crt: Crt, row, at, total: int) {
         weights[k + radius] = w
         sum += w
     }
-    for k in 0 ..= 2 * radius { weights[k] *= crt.bloom / sum }
-    excess: []f32 = rows.scratch[row * width:(row + 1) * width]
+    for k in 0 ..= 2 * radius { weights[k] /= sum }
+    centre: f32 = weights[radius]
+    shares: []f32 = rows.scratch[row * width:(row + 1) * width]
     planes: [3][]f32 = {rows.y, rows.i, rows.q}
     for p in 0 ..< 3 {
         data: []f32 = planes[p][row * width:(row + 1) * width]
@@ -549,13 +552,21 @@ passCrtBloomRow :: proc(rows: ^Rows, crt: Crt, row, at, total: int) {
                 qx, qy: f32 = max(abs(u) - (1 - crt.corner_size), 0), max(abs(v) - (1 - crt.corner_size), 0)
                 round_edge = clamp((crt.corner_size - math.sqrt(qx * qx + qy * qy)) * crt.corner_smooth, 0, 1)
             }
-            light: f32 = data[x] * crtMaskGain(crt, x, at, p) * crt.boost * round_edge
-            data[x], excess[x] = min(light, 1), max(light - 1, 0)
+            data[x] = data[x] * crtMaskGain(crt, x, at, p) * crt.boost * round_edge
+        }
+        for x in 0 ..< width {
+            light: f32 = data[x]
+            blurred: f32
+            for k in -radius ..= radius { blurred += weights[k + radius] * data[clamp(x + k, 0, width - 1)] }
+            spill: f32 = crt.bloom * max(blurred - centre * light, 0)          // what the neighbours are expected to put on this pixel
+            ratio: f32 = 0
+            if light > 1e-6 { ratio = clamp(((1 - spill) / (crt.bloom * light) - 1) / (centre - 1), 0, 1) }
+            shares[x] = light * ratio
         }
         for x in 0 ..< width {
             added: f32
-            for k in -radius ..= radius { added += weights[k + radius] * excess[clamp(x + k, 0, width - 1)] }
-            data[x] += added
+            for k in -radius ..= radius { added += weights[k + radius] * shares[clamp(x + k, 0, width - 1)] }
+            data[x] = min(data[x] - shares[x] + added, 1)
         }
     }
 }
@@ -891,27 +902,28 @@ test_the_pair_mask_alternates_magenta_and_green_every_pixel :: proc(t: ^testing.
 }
 
 @(test)
-test_the_bloom_spreads_the_light_past_white_and_keeps_its_energy :: proc(t: ^testing.T) {
+test_the_bloom_spreads_the_light_of_a_pixel_that_would_clip_and_keeps_its_energy :: proc(t: ^testing.T) {
     width, count :: 31, 1
     crt: Crt = SettingsDefault().crt
     crt.enabled, crt.boost, crt.output_gamma, crt.input_gamma, crt.noise, crt.glow, crt.mask = true, 3, 1, 1, 0, 0, .NONE
-    total :: proc(crt: Crt) -> (sum: f32, middle: f32) {
+    total :: proc(crt: Crt, level: f32) -> (sum: f32, middle: f32, side: f32) {
         storage: [4 * width * count]f32
         rows: Rows = crtRows(storage[:], width, count)
         for k in 0 ..< width * count { rows.y[k], rows.i[k], rows.q[k] = RgbToYiq(0, 0, 0) }
-        rows.y[15], rows.i[15], rows.q[15] = RgbToYiq(0.5, 0.5, 0.5)
+        rows.y[15], rows.i[15], rows.q[15] = RgbToYiq(level, level, level)
         ctx: Context = {}
         passCrtFinish(&ctx, &rows, crt, count)
         for x in 0 ..< width { r, _, _ := YiqToRgb(rows.y[x], rows.i[x], rows.q[x]); sum += r }
         r, _, _ := YiqToRgb(rows.y[15], rows.i[15], rows.q[15])
-        return sum, r
+        s, _, _ := YiqToRgb(rows.y[17], rows.i[17], rows.q[17])
+        return sum, r, s
     }
-    clipped, centre := total(crt)
+    clipped, centre, _ := total(crt, 0.5)
     testing.expectf(t, abs(clipped - 1) < 1e-3 && abs(centre - 1) < 1e-3, "without bloom the 1.5 of light clips to 1: %v %v", clipped, centre)
-    crt.bloom, crt.bloom_sigma = 1, 1.5
-    spread: f32
-    spread, centre = total(crt)
-    // the share of the excess that comes back onto the lit pixel clips again, the rest stays on the row
-    testing.expectf(t, spread > clipped + 0.3 && spread < 1.5 + 1e-3, "with bloom the excess is spread, not lost: %v", spread)
-    testing.expectf(t, abs(centre - 1) < 1e-3, "the lit pixel stays at white: %v", centre)
+    crt.bloom, crt.bloom_sigma = 2, 1.5        // counts the whole light of the pixel twice: it blurs enough for nothing to clip
+    spread, centre2, side := total(crt, 0.5)
+    testing.expectf(t, abs(spread - 1.5) < 5e-3, "with bloom the light is spread, none is lost: %v", spread)
+    testing.expectf(t, centre2 <= 1.001 && side > 0.05, "the neighbours carry what the pixel could not show: %v %v", centre2, side)
+    dim, _, dim_side := total(crt, 0.1)     // 0.3 of light stays below white: nothing is spread
+    testing.expectf(t, abs(dim - 0.3) < 1e-3 && dim_side < 1e-3, "a pixel that does not clip stays as it is: %v %v", dim, dim_side)
 }
