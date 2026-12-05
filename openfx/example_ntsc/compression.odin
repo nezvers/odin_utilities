@@ -3,7 +3,7 @@ package ntsc
 // The picture after a lossy video codec: the compression half of the Digital video stage of NTSCRT, for what one frame can show (it comes after the camera and before the signal is made). There
 // the stage is a small video codec run for real; here the block transform of the codec is run on the frame and its errors are drawn:
 //   - the colour is kept at a lower resolution (4:2:2, 4:2:0, 4:1:1, as the codecs do) and decoded smooth or blocky
-//   - every block of 4, 8 or 16 pixels goes through the DCT, its coefficients are rounded by the quantiser of JPEG (the tables of the standard, scaled by the quality exactly as libjpeg does),
+//   - every block of 4, 8 or 16 pixels goes through the DCT, its coefficients are rounded by the quantiser of JPEG (the tables of the standard, times the scale NTSCRT derives from the quality (`compTableScale`)),
 //     and the block is rebuilt: the flat tiles, the ringing at edges and the loss of fine detail. The colour is coded in blocks of the same number of samples, so a block of it is as many pixels
 //     as the subsampling makes it
 //   - the decoder may smooth the block edges (deblocking), as H.264 does; edges that are really there (a large step) are left alone
@@ -68,7 +68,6 @@ Compression :: struct {
 }
 
 COMP_BLOCK_MAX :: 16
-COMP_DEBLOCK_LIMIT :: 0.12          // a step across a block edge larger than this is taken for a real edge
 
 @(private="file")
 LUMA_TABLE := [64]f32{
@@ -193,13 +192,35 @@ dctBlockGeneral :: proc(block: ^Block, n: int, table: ^DctTable, inverse: bool) 
     }
 }
 
-// The quantiser step of the coefficient (u, v) of an n x n block: the table of the standard (8 x 8) read at the same relative frequency, scaled by the quality as libjpeg does
+// The multiple of the reference tables the Quality control asks for, as in NTSCRT (`DigitalCodec.table_scale`): 25 at 0 to 0.1 at 1. The square root of the scale runs linearly with the slider (5 to
+// the square root of 0.1), so every step of the slider changes the damage by about the same amount.
+compTableScale :: proc(quality: f32) -> f32 {
+    root: f32 = 5 + (math.sqrt(f32(0.1)) - 5) * clamp(quality, 0, 1)
+    return root * root
+}
+
+// The coarsest the bitrate limit may push the quantiser: a scale of 8 (Quality 46%), blocks flatten to their averages but keep their colours
+COMP_COARSEST_SCALE :: 8
+
+// The quantiser step of the coefficient (u, v) of an n x n block (`Steps.from_scale`): the JPEG table of the standard read at the same spatial frequency (between two entries for 16 x 16) times
+// (n / 8) ^ 0.5, so that the damage at one quality is about the same for every block size, times the scale, rounded, at least 1. `coarseness` multiplies the scale before it is rounded.
 @(private="file")
 quantStep :: proc(table: ^[64]f32, quality: f32, u, v, n: int, coarseness: f32 = 1) -> f32 {
-    q: f32 = clamp(math.round(quality * 100), 1, 100)
-    scale: f32 = 5000 / q if q < 50 else 200 - 2 * q
-    base: f32 = table[min(v * 8 / n, 7) * 8 + min(u * 8 / n, 7)]
-    return clamp(math.floor((base * scale + 50) / 100), 1, 255) * (coarseness if coarseness > 0 else 1)
+    scale: f32 = compTableScale(quality) * (coarseness if coarseness > 0 else 1)
+    base: f32
+    if n == 8 {
+        base = table[v * 8 + u]
+    } else {
+        gain: f32 = math.sqrt(f32(n) / 8)
+        fu, fv: f32 = f32(u) * 8 / f32(n), f32(v) * 8 / f32(n)
+        u0, v0: int = min(7, int(fu)), min(7, int(fv))
+        u1, v1: int = min(7, u0 + 1), min(7, v0 + 1)
+        tu, tv: f32 = fu - f32(u0), fv - f32(v0)
+        top: f32 = table[v0 * 8 + u0] + (table[v0 * 8 + u1] - table[v0 * 8 + u0]) * tu
+        bottom: f32 = table[v1 * 8 + u0] + (table[v1 * 8 + u1] - table[v1 * 8 + u0]) * tu
+        base = (top + (bottom - top) * tv) * gain
+    }
+    return max(1, math.round(base * scale))
 }
 
 // One plane through the block transform: the blocks of the grid that start at (ox, oy), `cw` x `ch` pixels to a sample, are averaged to samples, transformed, rounded, rebuilt and written back
@@ -358,13 +379,9 @@ compBitsPerPixel :: proc(bitrate: f32) -> f64 {
     return 2 * math.pow(f64(0.005), f64(min(bitrate, 1)))
 }
 
-// How coarse the steps may get: about as far as quality 46%, where blocks flatten to their averages but the colours stay; no finer than the quality asks for
+// How coarse the steps may get: the scale of the coarsest allowed (8), no finer than the quality asks for
 compCoarsest :: proc(comp: Compression) -> f32 {
-    scale :: proc(quality: f32) -> f32 {
-        q: f32 = clamp(math.round(quality * 100), 1, 100)
-        return 5000 / q if q < 50 else 200 - 2 * q
-    }
-    return max(1, scale(0.46) / scale(comp.quality))
+    return max(1, COMP_COARSEST_SCALE / compTableScale(comp.quality))
 }
 
 // How much a fixed bitrate coarsens the steps of a frame: in proportion to how much there is to code against a typical frame
@@ -431,27 +448,42 @@ passCompUpsample :: proc(whole: Rows, rows: ^Rows, comp: Compression, plane: int
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 // Deblocking
 
+// NTSCRT's loop filter (`DigitalCodec.deblock`) across one block edge: p1 p0 | q0 q1. The step is smoothed only when it is quantisation, not picture: smaller than the threshold with both outer
+// pixels within half of it of their neighbour. The two nearest pixels move 3/8 of the step times the strength towards each other, the outer ones 1/8.
+@(private="file")
+deblockEdge :: proc(p1, p0, q0, q1, threshold, strength: f32) -> (dp1, dp0, dq0, dq1: f32) {
+    delta: f32 = q0 - p0
+    if !(abs(delta) < threshold && abs(p1 - p0) < threshold / 2 && abs(q1 - q0) < threshold / 2) { return }
+    return delta * 0.125 * strength, delta * 0.375 * strength, -delta * 0.375 * strength, -delta * 0.125 * strength
+}
+
+// The threshold of the filter (0 .. 1): the strength times 4 plus 0.9 of the flat step of the quantiser (the one of the differences, 16 times the scale), in code values
+@(private="file")
+deblockThreshold :: proc(comp: Compression) -> f32 {
+    scale: f32 = compTableScale(comp.quality) * (comp.coarseness if comp.coarseness > 0 else 1)
+    inter: f32 = max(1, 16 * scale * math.sqrt(f32(comp.block) / 8) if comp.block != 8 else 16 * scale)
+    return comp.deblocking * (4 + 0.9 * inter) / 255
+}
+
 // Across the columns: the pixels at both sides of every block edge of a row move towards each other (not when the step is a real edge)
 passCompDeblockColumns :: proc(rows: ^Rows, comp: Compression, pass: int) {
     if comp.deblocking <= 0 { return }
     width: int = rows.width
     cw, _ := compCell(comp.chroma)
     ox, _ := compOffset(comp, pass)
+    threshold: f32 = deblockThreshold(comp)
     for plane in 0 ..< 3 {
         period: int = comp.block * (cw if plane > 0 else 1)
-        limit: f32 = COMP_DEBLOCK_LIMIT * (1 if plane == 0 else 0.7)
         data: []f32 = workPlane(rows^, plane)
         for row in 0 ..< rows.count {
             line: []f32 = data[row * width:(row + 1) * width]
             for edge := ox if ox > 0 else period; edge < width; edge += period {
                 if edge < 2 || edge + 1 >= width { continue }
-                d: f32 = line[edge] - line[edge - 1]
-                if abs(d) > limit { continue }
-                adjust: f32 = comp.deblocking * d * 0.25
-                line[edge - 1] += adjust
-                line[edge] -= adjust
-                line[edge - 2] += adjust * 0.5
-                line[edge + 1] -= adjust * 0.5
+                d1, d0, e0, e1 := deblockEdge(line[edge - 2], line[edge - 1], line[edge], line[edge + 1], threshold, comp.deblocking)
+                line[edge - 2] += d1
+                line[edge - 1] += d0
+                line[edge] += e0
+                line[edge + 1] += e1
             }
         }
     }
@@ -463,20 +495,19 @@ passCompDeblockRows :: proc(whole: Rows, rows: ^Rows, comp: Compression, plane: 
     _, ch := compCell(comp.chroma)
     _, oy := compOffset(comp, pass)
     period: int = comp.block * (ch if plane > 0 else 1)
-    limit: f32 = COMP_DEBLOCK_LIMIT * (1 if plane == 0 else 0.7)
+    threshold: f32 = deblockThreshold(comp)
     data: []f32 = workPlane(whole, plane)
     for row in 0 ..< rows.count {
         y: int = rows.first + row
         phase: int = ((y - oy) % period + period) % period
         for x in 0 ..< width {
             value: f32 = data[y * width + x]
-            // the edge lies between the row before phase 0 and phase 0; rows at distance 1 and 2 of it move towards each other
+            // the edge lies between the row before phase 0 and phase 0: phase 0 is q0, 1 is q1, the last is p0 and the one before p1
             edge: int = -1
-            sign, weight: f32
-            if phase == 0 { edge, sign, weight = y, -1, 1 } else if phase == 1 { edge, sign, weight = y - 1, -1, 0.5 } else if phase == period - 1 { edge, sign, weight = y + 1, 1, 1 } else if phase == period - 2 { edge, sign, weight = y + 2, 1, 0.5 }
+            if phase == 0 { edge = y } else if phase == 1 { edge = y - 1 } else if phase == period - 1 { edge = y + 1 } else if phase == period - 2 { edge = y + 2 }
             if period >= 4 && edge >= 2 && edge + 1 < count {
-                d: f32 = data[edge * width + x] - data[(edge - 1) * width + x]
-                if abs(d) <= limit { value += sign * weight * comp.deblocking * d * 0.25 }
+                d1, d0, e0, e1 := deblockEdge(data[(edge - 2) * width + x], data[(edge - 1) * width + x], data[edge * width + x], data[(edge + 1) * width + x], threshold, comp.deblocking)
+                if phase == 0 { value += e0 } else if phase == 1 { value += e1 } else if phase == period - 1 { value += d0 } else { value += d1 }
             }
             rows.scratch[row * width + x] = value
         }
@@ -597,8 +628,11 @@ test_the_transform_rebuilds_a_block_and_a_low_quality_flattens_it :: proc(t: ^te
     dctBlock(&block, 8, &table, false)
     dctBlock(&block, 8, &table, true)
     for y in 0 ..< 8 { for x in 0 ..< 8 { testing.expectf(t, abs(block[y][x] - original[y][x]) < 1e-3, "the transform is exact: %v %v", block[y][x], original[y][x]) } }
-    testing.expect_value(t, quantStep(&LUMA_TABLE, 0.5, 0, 0, 8), f32(16))     // quality 50 is the table itself
-    testing.expect_value(t, quantStep(&LUMA_TABLE, 1, 7, 7, 8), f32(1))         // quality 100: steps of 1
+    testing.expect_value(t, quantStep(&LUMA_TABLE, 0, 0, 0, 8), f32(400))       // quality 0: 25 times the table (JPEG's 16)
+    testing.expect_value(t, quantStep(&LUMA_TABLE, 1, 7, 7, 8), f32(10))        // quality 1: a tenth of the table (99), rounded
+    testing.expect_value(t, quantStep(&LUMA_TABLE, 0, 0, 0, 4), f32(283))       // a block of 4: the step of the same frequency times (4 / 8) ^ 0.5
+    testing.expect_value(t, quantStep(&LUMA_TABLE, 0, 1, 0, 16), f32(round_to(0.5 * (16 + 11) * 25 * 1.4142135)))   // a block of 16 reads between two entries of the table
+    testing.expectf(t, abs(compTableScale(0.46) - COMP_COARSEST_SCALE) < 0.1, "quality 46%% is the coarsest scale: %v", compTableScale(0.46))
     testing.expect(t, quantStep(&LUMA_TABLE, 0.1, 3, 3, 8) > quantStep(&LUMA_TABLE, 0.9, 3, 3, 8), "a lower quality has coarser steps")
 
     width, count :: 16, 16
@@ -970,3 +1004,6 @@ testVideo1Skip :: proc(t: ^testing.T) {
     passCompVideo1(&rows, comp, 0)
     testing.expect(t, abs(rows.i[5] - rows.reference[1][5]) > 0.05, "blocks that changed are coded")
 }
+
+@(private="file")
+round_to :: proc(v: f32) -> f32 { return math.round(v) }
