@@ -162,6 +162,8 @@ EditorState :: struct {
     renders: int,
     render_ms: f32,
     worker: EditorWorker,
+    load_id: ui.Id,                                 // where the buttons were in the last frame (a script clicks them)
+    unload_ids: [EDITOR_SLOTS]ui.Id,
     kit_context: ^kit.Context,                      // for the texture of a render that a worker finished
     show_original: bool,
     play: bool,
@@ -886,6 +888,7 @@ editorPluginsPanel :: proc(s: ^EditorState, busy: bool) {
         ui.UiCombo(c, "##plugin_pick", names[:s.plugin_count], &s.plugin_pick, {ui.Grow(), {}}, 12)
         loaded: bool = s.plugins[s.plugin_pick].slot >= 0
         if ui.UiButton(c, "Load##plugin_load", {}, busy || loaded) { editorPluginLoad(s, s.plugin_pick) }
+        s.load_id = ui.UiId(c, "Load##plugin_load")
         if ui.UiButton(c, "Add...##plugin_add", {}, busy) { editorRequest(s, .OPEN_PLUGIN) }
     }
     if ui.UiRow(c, {gap = 6, size = {ui.Grow(), {}}}) {
@@ -908,6 +911,7 @@ editorPluginsPanel :: proc(s: ^EditorState, busy: bool) {
             if ui.UiButton(c, fmt.tprintf("Up##up%d", index), {}, k == 0) { up = k }
             if ui.UiButton(c, fmt.tprintf("Down##down%d", index), {}, k == s.order_count - 1) { down = k }
             if ui.UiButton(c, fmt.tprintf("Unload##unload%d", index)) { unload = index }
+            s.unload_ids[index] = ui.UiId(c, fmt.tprintf("Unload##unload%d", index))
         }
     }
     if up > 0 || down >= 0 { editorWait(s) }
@@ -987,7 +991,7 @@ editorControls :: proc(s: ^EditorState) {
 editorDraw :: proc(ctx: ^kit.Context) {
     s: ^EditorState = editor
     s.kit_context = ctx
-    editorUpdate(ctx, s, !ctx.backend.headless && !kit.DEMO_TEST)
+    editorUpdate(ctx, s, !ctx.backend.headless)
     ui_kit.Begin(&s.ctx, &s.painter, &s.style, ctx)
     c: ^ui.Context = &s.ctx
     browser: ^fb.FileBrowser = &s.browser
@@ -1148,8 +1152,23 @@ editorPictureDraw :: proc(c: ^ui.Context, info: ^ui.DrawInfo) {
 // ------------------------------------------------------------------------------------------------------------------------
 // The test
 
+editorTarget: ui.Vec2
+
+// The middle of a button of the last frame, for a click of the script
+editorFind :: proc(id: ui.Id) -> bool {
+    rect, found := ui.UiElementRect(&editor.ctx, id)
+    if found { editorTarget = {rect.x + rect.z * 0.5, rect.y + rect.w * 0.5} }
+    return found
+}
+
+// The picture is the one of the controls and no worker is busy
+editorSettled :: proc(ctx: ^kit.Context) -> bool {
+    return !editor.worker.working && editor.rendered_key == editorKey(editor)
+}
+
 editorScript: []kit.Step = {
     kit.Wait(3),
+    kit.WaitUntil(editorSettled, "the first render of the test card is done (a window renders on the worker)", 60),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         s: ^EditorState = editor
         if s.slot == nil { fmt.eprintfln("ntsc editor setup failed: %s", editorStatusText(s)) }
@@ -1370,6 +1389,27 @@ editorScript: []kit.Step = {
         editorUpdate(ctx, s)
         return s.card && s.renders > 0
     }, "the test card with the Royale look is back"),
+    kit.WaitUntil(editorSettled, "the picture of the controls is rendered", 60),
     kit.Wait(2),
     kit.Capture("ntsc_editor_royale"),
+    kit.Wait(2),
+    // real clicks on the buttons of the panel: Unload takes the plug-in out (the picture is the source again), Load puts the picked one back
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return editorFind(editor.unload_ids[editor.order[0]]) }, "the Unload button of the first plug-in is there"),
+    kit.ClickAt(&editorTarget),
+    kit.WaitUntil(editorSettled, "the chain is rendered without the plug-in", 60),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        s: ^EditorState = editor
+        n: int = s.width * s.height * 4
+        for k in 0 ..< n { if s.output[k] != s.source[k] { return false } }
+        return s.order_count == 0 && s.slot == nil && s.plugins[0].slot < 0
+    }, "a click on Unload unloaded the plug-in and the picture is the source"),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return editorFind(editor.load_id) }, "the Load button is there"),
+    kit.ClickAt(&editorTarget),
+    kit.Wait(2),
+    kit.WaitUntil(editorSettled, "the plug-in is loaded again and the picture is rendered", 120),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        s: ^EditorState = editor
+        return s.order_count == 1 && s.slot != nil && s.slot.label == "NTSC" && s.plugins[0].slot >= 0 && s.output[0] != s.source[0]
+    }, "a click on Load loaded the picked plug-in and the effect is on the picture"),
 }
