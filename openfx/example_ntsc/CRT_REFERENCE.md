@@ -108,3 +108,16 @@ The earlier Sim look had scanlines (fitted as if the beam were needed); without 
 The look sets `flat` (more lines than rows: no scanline gaps) and the alternate mask; gammas 1.59 / 1.60, boost 0.99, mask gains 1.10 / 0.99. Its bloom does not reach what the fit could see on the probe (glow 0.001), so it is not modelled.
 Lesson: look at the vertical profile of a real render before fitting a beam; a fit will find parameters that approximate a structure that is not there.
 
+### Structure check of all seven renders (rows down a grey patch, horizontal autocorrelation of a row), 2026-12-05
+
+| render | rows (4 of one patch) | horizontal period | our look |
+|---|---|---|---|
+| easymode | 90 131 131 90 | 3 (grille) | two lines, grille: matches |
+| glow gauss / lanczos | 99 168 168 99 / 102 172 172 102 | none (smooth) | two lines, no mask: matches |
+| aperture | 56 123 156 123 | 2 (magenta / green) | two lines at phase 0.125, pair mask: matches |
+| hyllian | 83 155 154 81 | 2 (magenta / green) | two lines, pair mask: matches |
+| royale | 65 130 129 65 | 3 | two lines, coupled triad: matches |
+| sim | 139 139 139 139 | 2 (red / blue) | flat, alternate mask: matches (was wrong before) |
+
+No other look assumes a structure the real render lacks.
+
