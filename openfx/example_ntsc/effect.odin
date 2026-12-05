@@ -359,7 +359,7 @@ bandBody :: proc(part, parts: int, arg: rawptr) {
     case .CRT_SCAN: passCrtScanlines(&rows, settings.crt, crtLines(settings.crt, settings.resolution, rows.width, count, settings.camera.enabled && settings.camera.fields == .ONE_FIELD), band.rows.first + count)
     case .CRT_WARP: passCrtWarpCompute(band.rows^, &rows, settings.crt, band.plane, band.rows.count)
     case .CRT_FINISH: passCrtFinish(ctx, &rows, settings.crt, band.rows.count)
-    case .CAM_PIXELS: passCameraPixels(ctx, &rows, settings.camera, band.meter, band.rows.scratch[:rows.width])
+    case .CAM_PIXELS: passCameraPixels(ctx, &rows, settings.camera, band.meter, band.rows.scratch[:rows.width], band.rows.count)
     case .CAM_SIGMA: passCameraSigma(band.rows^, &rows, settings.camera)
     case .CAM_NR_ROWS: passCameraBlurRows(&rows, band.plane, 2)
     case .CAM_NR_COLUMNS: passCameraBlurColumns(band.rows^, &rows, band.plane, 2, min(1, settings.camera.reduction), 0)
@@ -413,6 +413,7 @@ runBand :: proc(runner: Runner, band: ^Band, stage: BandStage) {
     }
     parts: int = min(runner.parts, band.rows.count)
     if stage == .COMP_ANALYSE { parts = min(parts, COMP_RATE_PARTS) }
+    if stage == .CAM_PIXELS && band.settings.camera.sensor != .THREE_CHIPS { parts = max(1, min(parts, band.rows.count / grainMinRows(band.rows.width))) }
     if runner.run == nil || parts <= 1 {
         bandBody(0, 1, band)
         return
@@ -530,10 +531,11 @@ EffectField :: proc(ctx: ^Context, settings: ^Settings, rows: ^Rows, runner: Run
     mode: ChromaDemodulation = DemodulationResolve(rows.count, rows.width, settings.chroma_demodulation)
     band: Band = {ctx = ctx, settings = settings, rows = rows, demodulation = mode}
     if settings.camera.enabled {
+        // the sensor reads the picture first and the camera's electronics work on what it read, its grain included
+        if settings.camera.sensor != .THREE_CHIPS { mark(runner, "camera sensor"); passCameraSensor(rows, settings.camera.sensor, runner) }
         mark(runner, "camera smear")
         band.meter = passCameraMeter(rows, settings.camera)
         runBand(runner, &band, .CAM_PIXELS)
-        if settings.camera.sensor != .THREE_CHIPS { mark(runner, "camera sensor"); passCameraSensor(rows, settings.camera.sensor, runner) }
         if settings.camera.reduction > 0 {
             band.plane = 0
             runBand(runner, &band, .CAM_SIGMA)
