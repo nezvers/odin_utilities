@@ -392,3 +392,16 @@ test_every_id_of_a_preset_is_unique :: proc(t: ^testing.T) {
         seen[id] = control
     }
 }
+
+// The looks in `presets/` (CRT settings fitted to NTSCRT's CRT shaders, see CRT_REFERENCE.md) are presets of this plug-in: each must read and switch the CRT on
+@(test)
+test_the_crt_looks_are_presets_that_switch_the_crt_on :: proc(t: ^testing.T) {
+    context.allocator = context.temp_allocator
+    looks: [5]string = {#load("presets/crt_easymode.json"), #load("presets/crt_glow_gauss.json"), #load("presets/crt_glow_lanczos.json"), #load("presets/crt_sim.json"), #load("presets/crt_aperture.json")}
+    for text in looks {
+        values: ControlValues = ControlDefaults()
+        named, ok := PresetRead(text, &values)
+        testing.expect(t, ok && named >= 10, "a look reads and names its controls")
+        testing.expect(t, values[.CRT] == 1 && values[.CRT_LINES] == 240 && values[.CRT_BEAM] == 1, "a look switches the CRT on with 240 lines and the two-line beam")
+    }
+}
