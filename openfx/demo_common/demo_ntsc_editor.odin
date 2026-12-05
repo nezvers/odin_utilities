@@ -20,6 +20,8 @@ import "core:image/png"
 import "core:math"
 import "core:mem"
 import "core:strings"
+import "core:sync"
+import "core:thread"
 import "core:time"
 import "core:encoding/json"
 import fb "../../file_browser"
@@ -81,6 +83,30 @@ EditorSlot :: struct {
     entry:   int,                               // the plug-in of the list it was loaded from
 }
 
+// What one render needs, taken on the window thread when it starts: the plug-ins that are switched on in the order of the chain and the numbers of the picture and the frame. A worker reads
+// only this and the buffers, so the controls can change while it works.
+EditorJob :: struct {
+    stages: [EDITOR_SLOTS]^EditorSlot,
+    stage_count: int,
+    frame, threads, width, height: int,
+    key: u64,
+    failed: ofx.OfxStatus,
+    failed_label: [64]u8,
+    failed_length: int,
+    elapsed_ms: f32,
+}
+
+// The thread that renders in a window. `working` belongs to the window thread, `done` and `quit` are set with atomics, the job is written by the window thread before the semaphore is posted and
+// read by the worker, then the result is read by the window thread after `done`.
+EditorWorker :: struct {
+    thread:  ^thread.Thread,
+    request: sync.Sema,
+    working: bool,
+    done:    bool,
+    quit:    bool,
+    job:     EditorJob,
+}
+
 EDITOR_SLOTS   :: 4                         // plug-ins loaded at the same time
 EDITOR_PLUGINS :: 32                        // entries of the plug-in list
 
@@ -135,7 +161,8 @@ EditorState :: struct {
     rendered_key: u64,                              // what the last render was made of
     renders: int,
     render_ms: f32,
-    not_before: time.Tick,                          // the next render waits for this (see editorUpdate)
+    worker: EditorWorker,
+    kit_context: ^kit.Context,                      // for the texture of a render that a worker finished
     show_original: bool,
     play: bool,
     frame: int,                                     // the frame time sent to the plug-in (the noise of a frame is its own)
@@ -182,6 +209,7 @@ editorInit :: proc(ctx: ^kit.Context) {
     s.file_bytes = make([]u8, EDITOR_FILE_CAPACITY)
     s.threads = 8
     s.zoom = 0
+    s.kit_context = ctx
     ofx.OfxMockThreadsReset()
     ofx.OfxMockMemoryUseHeap(true)             // the plug-in asks the host for the planes of the picture: more than the arena of the mock
 
@@ -208,6 +236,13 @@ editorFinit :: proc(ctx: ^kit.Context) {
     s: ^EditorState = editor
     if s.source_texture != kit.TEXTURE_NONE { kit.TextureUnload(ctx, s.source_texture) }
     if s.result_texture != kit.TEXTURE_NONE { kit.TextureUnload(ctx, s.result_texture) }
+    editorWait(s)
+    if s.worker.thread != nil {
+        sync.atomic_store(&s.worker.quit, true)
+        sync.sema_post(&s.worker.request)
+        thread.join(s.worker.thread)
+        thread.destroy(s.worker.thread)
+    }
     for i in 0 ..< EDITOR_SLOTS { if s.slots[i].used { editorSlotUnload(&s.slots[i]) } }
     for i in 0 ..< s.plugin_count {
         p: ^EditorPlugin = &s.plugins[i]
@@ -270,6 +305,7 @@ editorPluginAddFile :: proc(s: ^EditorState, binary: string) -> int {
 // Load a plug-in of the list into a free slot: built when it is an example, loaded, described, its instance made, its parameters read. A plug-in is loaded once (two copies of one binary would share its
 // state), the chain holds at most EDITOR_SLOTS of them.
 editorPluginLoad :: proc(s: ^EditorState, entry: int) -> bool {
+    editorWait(s)
     p: ^EditorPlugin = &s.plugins[entry]
     if p.slot >= 0 { return false }
     free_slot: int = -1
@@ -312,6 +348,7 @@ editorPluginLoad :: proc(s: ^EditorState, entry: int) -> bool {
 
 // The plug-in goes away the way the standard says: its instance is destroyed, it gets the unload action, then the library is closed (the file can be built again after that)
 editorPluginUnload :: proc(s: ^EditorState, slot_index: int) {
+    editorWait(s)
     slot: ^EditorSlot = &s.slots[slot_index]
     if !slot.used { return }
     label: string = fmt.tprintf("%s", slot.label)
@@ -343,6 +380,7 @@ editorStatusText :: proc(s: ^EditorState) -> string {
 
 // A test card: colour bars, a grey ramp, a gradient, a circle, a checkerboard and fine diagonal lines (what the effect does to detail, colour and edges shows on it)
 editorMakeCard :: proc(s: ^EditorState) {
+    editorWait(s)
     s.width, s.height = EDITOR_CARD_WIDTH, EDITOR_CARD_HEIGHT
     s.card = true
     bars: [8][3]f32 = {{0.75, 0.75, 0.75}, {0.75, 0.75, 0}, {0, 0.75, 0.75}, {0, 0.75, 0}, {0.75, 0, 0.75}, {0.75, 0, 0}, {0, 0, 0.75}, {0.08, 0.08, 0.08}}
@@ -378,6 +416,7 @@ editorToBytes :: proc(floats: []f32, bytes: []u8, count: int) {
 
 // The picture as the first texture and the host's source clip; whatever was rendered is out of date
 editorUploadSource :: proc(ctx: ^kit.Context, s: ^EditorState) {
+    editorWait(s)
     count: int = s.width * s.height * 4
     editorToBytes(s.source, s.pixels, count)
     if s.source_texture != kit.TEXTURE_NONE { kit.TextureUnload(ctx, s.source_texture) }
@@ -387,6 +426,7 @@ editorUploadSource :: proc(ctx: ^kit.Context, s: ^EditorState) {
 
 // A picture file: decoded to 8 bit RGBA, averaged down by a whole number until it fits the buffers
 editorLoadPicture :: proc(ctx: ^kit.Context, s: ^EditorState, bytes: []u8, name: string) -> bool {
+    editorWait(s)
     decoded, error := image.load_from_bytes(bytes, {.alpha_add_if_missing})
     if error != nil {
         editorSay("%s cannot be decoded: %v", name, error)
@@ -449,9 +489,9 @@ editorKey :: proc(s: ^EditorState) -> u64 {
 }
 
 // One plug-in of the chain: its parameters get the values of the widgets, then instance changed and a render of the whole picture from `from` to `to`
-editorRenderStage :: proc(s: ^EditorState, slot: ^EditorSlot, from, to: []f32) -> ofx.OfxStatus {
+editorRenderStage :: proc(job: ^EditorJob, slot: ^EditorSlot, from, to: []f32) -> ofx.OfxStatus {
     effect: ofx.OfxImageEffectHandle = ofx.OfxMockEffectHandle(&slot.mock)
-    slot.mock.time = f64(s.frame)
+    slot.mock.time = f64(job.frame)
     for i in 0 ..< slot.mock.params_used {
         name: cstring = slot.mock.params[i].name
         v: [4]f32 = slot.values[i]
@@ -462,61 +502,127 @@ editorRenderStage :: proc(s: ^EditorState, slot: ^EditorSlot, from, to: []f32) -
         }
     }
     ofx.OfxPluginAction(slot.plugin, ofx.OFX_ACTION_INSTANCE_CHANGED, rawptr(effect))
-    ofx.OfxMockThreadsStats().cpus = u32(s.threads)
-    count: int = s.width * s.height * 4
+    ofx.OfxMockThreadsStats().cpus = u32(job.threads)
+    count: int = job.width * job.height * 4
     for k in 0 ..< count { to[k] = 0 }
     // the clips of the host are the two buffers of this stage (images are taken from the end of the mock's pools: start again)
     slot.mock.images_used = 0
-    row_bytes: int = s.width * size_of([4]f32)
-    _ = ofx.OfxMockSetClipImage(&slot.mock, ofx.OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, raw_data(from), s.width, s.height, row_bytes, ofx.OFX_BIT_DEPTH_FLOAT)
-    _ = ofx.OfxMockSetClipImage(&slot.mock, ofx.OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, raw_data(to), s.width, s.height, row_bytes, ofx.OFX_BIT_DEPTH_FLOAT)
+    row_bytes: int = job.width * size_of([4]f32)
+    _ = ofx.OfxMockSetClipImage(&slot.mock, ofx.OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, raw_data(from), job.width, job.height, row_bytes, ofx.OFX_BIT_DEPTH_FLOAT)
+    _ = ofx.OfxMockSetClipImage(&slot.mock, ofx.OFX_IMAGE_EFFECT_OUTPUT_CLIP_NAME, raw_data(to), job.width, job.height, row_bytes, ofx.OFX_BIT_DEPTH_FLOAT)
     args: ofx.OfxMockSet
-    ofx.OfxMockSetDouble(&args, ofx.OFX_PROP_TIME, f64(s.frame))
-    for v, i in ([4]i32{0, 0, i32(s.width), i32(s.height)}) { ofx.OfxMockSetInt(&args, ofx.OFX_IMAGE_EFFECT_PROP_RENDER_WINDOW, v, i) }
+    ofx.OfxMockSetDouble(&args, ofx.OFX_PROP_TIME, f64(job.frame))
+    for v, i in ([4]i32{0, 0, i32(job.width), i32(job.height)}) { ofx.OfxMockSetInt(&args, ofx.OFX_IMAGE_EFFECT_PROP_RENDER_WINDOW, v, i) }
     ofx.OfxMockSetString(&args, ofx.OFX_IMAGE_EFFECT_PROP_FIELD_TO_RENDER, ofx.OFX_IMAGE_FIELD_BOTH)
     return ofx.OfxPluginAction(slot.plugin, ofx.OFX_IMAGE_EFFECT_ACTION_RENDER, rawptr(effect), ofx.OfxMockSetHandle(&args))
 }
 
-// The chain: the picture goes through the plug-ins that are switched on, in order. The last one writes `output`, the one before it `temp`, the one before that `output` again, so
-// every plug-in reads what the one before wrote. Without any the result is the picture itself.
-editorRender :: proc(ctx: ^kit.Context, s: ^EditorState) {
-    started: time.Tick = time.tick_now()
-    count: int = s.width * s.height * 4
-    stages: [EDITOR_SLOTS]^EditorSlot
-    n: int
+// The plug-ins that are switched on, in the order of the chain, with the numbers of this render
+editorJobMake :: proc(s: ^EditorState) -> (job: EditorJob) {
     for k in 0 ..< s.order_count {
         slot: ^EditorSlot = &s.slots[s.order[k]]
-        if slot.enabled { stages[n] = slot; n += 1 }
+        if slot.enabled { job.stages[job.stage_count] = slot; job.stage_count += 1 }
     }
-    failed: ofx.OfxStatus
-    failed_label: string
+    job.frame, job.threads, job.width, job.height = s.frame, s.threads, s.width, s.height
+    job.key = editorKey(s)
+    return
+}
+
+// The chain: the picture goes through the plug-ins of the job. The last one writes `output`, the one before it `temp`, the one before that `output` again, so every plug-in reads what the
+// one before wrote. Without any the result is the picture itself. Runs on the thread of the window or of the worker; the 8 bit copy for the texture is made here too.
+editorRunJob :: proc(s: ^EditorState, job: ^EditorJob) {
+    started: time.Tick = time.tick_now()
+    count: int = job.width * job.height * 4
+    n: int = job.stage_count
+    job.failed, job.failed_length = ofx.OFX_STAT_OK, 0
     if n == 0 { copy(s.output[:count], s.source[:count]) }
     for k in 0 ..< n {
         from_end: int = n - 1 - k
         to: []f32 = s.output if from_end % 2 == 0 else s.temp
         from: []f32 = s.source if k == 0 else (s.temp if from_end % 2 == 0 else s.output)
         stage_started: time.Tick = time.tick_now()
-        status: ofx.OfxStatus = editorRenderStage(s, stages[k], from, to)
-        stages[k].render_ms = f32(time.duration_milliseconds(time.tick_since(stage_started)))
-        if ofx.OfxFailed(status) && !ofx.OfxFailed(failed) { failed, failed_label = status, stages[k].label }
+        status: ofx.OfxStatus = editorRenderStage(job, job.stages[k], from, to)
+        job.stages[k].render_ms = f32(time.duration_milliseconds(time.tick_since(stage_started)))
+        if ofx.OfxFailed(status) && !ofx.OfxFailed(job.failed) {
+            job.failed = status
+            job.failed_length = copy(job.failed_label[:], job.stages[k].label)
+        }
     }
     editorToBytes(s.output, s.pixels, count)
-    if s.result_texture != kit.TEXTURE_NONE { kit.TextureUnload(ctx, s.result_texture) }
-    s.result_texture = kit.TextureFromPixels(ctx, s.width, s.height, s.pixels[:count])
-    s.render_ms = f32(time.duration_milliseconds(time.tick_since(started)))
-    s.renders += 1
-    s.rendered_key = editorKey(s)
-    s.not_before = time.tick_add(time.tick_now(), time.Duration(f64(s.render_ms) * f64(time.Millisecond)))
-    if ofx.OfxFailed(failed) { editorStatus("the render of %s failed: status %d", failed_label, int(failed)) }
+    job.elapsed_ms = f32(time.duration_milliseconds(time.tick_since(started)))
 }
 
-// A render runs on the thread of the window, so a slow one holds the controls up. In a window a render that took long is followed by a pause as long as itself (the controls get half of
-// the time): a slider that is dragged or Play renders at most every second frame of the window, and what was changed meanwhile is rendered after the pause, never lost. A scripted
-// run (headless or a test) renders at once, so its checks do not depend on the clock.
-EDITOR_SLOW_MS :: 30
+// A render is done: the picture goes to a texture (on the window thread)
+editorFinish :: proc(ctx: ^kit.Context, s: ^EditorState, job: ^EditorJob) {
+    count: int = job.width * job.height * 4
+    if s.result_texture != kit.TEXTURE_NONE { kit.TextureUnload(ctx, s.result_texture) }
+    s.result_texture = kit.TextureFromPixels(ctx, job.width, job.height, s.pixels[:count])
+    s.render_ms = job.elapsed_ms
+    s.renders += 1
+    s.rendered_key = job.key
+    if ofx.OfxFailed(job.failed) { editorStatus("the render of %s failed: status %d", string(job.failed_label[:job.failed_length]), int(job.failed)) }
+}
 
-editorUpdate :: proc(ctx: ^kit.Context, s: ^EditorState, pace: bool = false) {
-    if pace && s.render_ms > EDITOR_SLOW_MS && time.tick_diff(time.tick_now(), s.not_before) > 0 { return }
+// Render now, on this thread (what a scripted run and the saving of a picture use)
+editorRender :: proc(ctx: ^kit.Context, s: ^EditorState) {
+    editorWait(s)
+    job: EditorJob = editorJobMake(s)
+    editorRunJob(s, &job)
+    editorFinish(ctx, s, &job)
+}
+
+// The thread that renders in a window. The mock memory suite of a thread that renders is switched to the heap like the one of the window thread, so what the plug-in allocated on one thread
+// can be freed on the other
+editorWorkerMain :: proc(t: ^thread.Thread) {
+    s: ^EditorState = cast(^EditorState)t.data
+    ofx.OfxMockMemoryUseHeap(true)
+    for {
+        sync.sema_wait(&s.worker.request)
+        if sync.atomic_load(&s.worker.quit) { break }
+        editorRunJob(s, &s.worker.job)
+        sync.atomic_store(&s.worker.done, true)
+    }
+}
+
+editorSubmit :: proc(s: ^EditorState) {
+    if s.worker.thread == nil {
+        s.worker.thread = thread.create(editorWorkerMain)
+        s.worker.thread.data = s
+        thread.start(s.worker.thread)
+    }
+    s.worker.job = editorJobMake(s)
+    sync.atomic_store(&s.worker.done, false)
+    s.worker.working = true
+    sync.sema_post(&s.worker.request)
+}
+
+// Take the result of the worker when it is done
+editorPoll :: proc(ctx: ^kit.Context, s: ^EditorState) {
+    if s.worker.working && sync.atomic_load(&s.worker.done) {
+        s.worker.working = false
+        editorFinish(ctx, s, &s.worker.job)
+    }
+}
+
+// Wait for the render that is out: nothing that a worker reads (the picture, the plug-ins, the order) may change while it runs
+editorWait :: proc(s: ^EditorState) {
+    for s.worker.working {
+        editorPoll(s.kit_context, s)
+        if s.worker.working { time.sleep(time.Millisecond) }
+    }
+}
+
+// `async`: a window, where a render takes longer than a frame: the result of the last one is taken when it is done and a new one is handed to the worker (Play goes one frame per render, not per
+// window frame); the controls stay usable meanwhile. Not async (a scripted run, a test): the render is done at once, so a check does not depend on the clock.
+editorUpdate :: proc(ctx: ^kit.Context, s: ^EditorState, async: bool = false) {
+    if async {
+        editorPoll(ctx, s)
+        if s.worker.working { return }
+        if s.play { s.frame += 1 }
+        if s.result_texture == kit.TEXTURE_NONE || editorKey(s) != s.rendered_key { editorSubmit(s) }
+        return
+    }
+    editorWait(s)
     if s.play { s.frame += 1 }
     if s.result_texture == kit.TEXTURE_NONE || editorKey(s) != s.rendered_key { editorRender(ctx, s) }
 }
@@ -706,6 +812,7 @@ editorChainText :: proc(s: ^EditorState) -> string {
 // Make the chain of a file: the plug-ins that stay loaded keep their place in memory, the others are unloaded, the ones that are missing are loaded; every plug-in then gets its settings
 // from its defaults. A plug-in that is not in the list, a second copy of one, and what does not fit in the slots are skipped (said in the notice). Returns the plug-ins in the chain.
 editorApplyChain :: proc(s: ^EditorState, text: string) -> int {
+    editorWait(s)
     value, error := json.parse(transmute([]u8)text, allocator = context.temp_allocator)
     object, is_object := value.(json.Object)
     if error != .None || !is_object {
@@ -801,6 +908,7 @@ editorPluginsPanel :: proc(s: ^EditorState, busy: bool) {
             if ui.UiButton(c, fmt.tprintf("Unload##unload%d", index)) { unload = index }
         }
     }
+    if up > 0 || down >= 0 { editorWait(s) }
     if up > 0 { s.order[up], s.order[up - 1] = s.order[up - 1], s.order[up] }
     if down >= 0 { s.order[down], s.order[down + 1] = s.order[down + 1], s.order[down] }
     if unload >= 0 { editorPluginUnload(s, unload) }
@@ -876,6 +984,7 @@ editorControls :: proc(s: ^EditorState) {
 
 editorDraw :: proc(ctx: ^kit.Context) {
     s: ^EditorState = editor
+    s.kit_context = ctx
     editorUpdate(ctx, s, !ctx.backend.headless && !kit.DEMO_TEST)
     ui_kit.Begin(&s.ctx, &s.painter, &s.style, ctx)
     c: ^ui.Context = &s.ctx
@@ -986,6 +1095,7 @@ editorRequest :: proc(s: ^EditorState, request: EditorRequest) {
 
 // The result as PNG bytes, in `saved`
 editorEncode :: proc(s: ^EditorState) -> bool {
+    editorWait(s)
     count: int = s.width * s.height * 4
     editorToBytes(s.output, s.pixels, count)
     img: image.Image = {width = s.width, height = s.height, channels = 4, depth = 8}
@@ -1219,20 +1329,31 @@ editorScript: []kit.Step = {
         return s.order_count == 1
     }, "a chain is saved to a file and made again from it"),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
-        // pacing (what a window does after a slow render): a change waits for the pause and is rendered after it, Play does not run ahead of the renders
+        // the render of a window: handed to the worker thread, taken when done, and the picture is the one a render on this thread makes (the plug-in works with memory of both threads)
         s: ^EditorState = editor
         editorUpdate(ctx, s)
-        renders, frame: int = s.renders, s.frame
-        s.render_ms = 100
-        s.not_before = time.tick_add(time.tick_now(), 10 * time.Second)
+        renders: int = s.renders
+        n: int = s.width * s.height * 4
+        s.slot.values[editorParamIndex(s.slot, "snow")][0] = 0.3
+        editorUpdate(ctx, s, true)
+        out: bool = s.worker.working                          // out: the result is taken by the next update or a wait
+        editorWait(s)
+        from_worker: []f32 = make([]f32, n, context.temp_allocator)
+        copy(from_worker, s.output[:n])
+        s.rendered_key = 0
+        editorUpdate(ctx, s)
+        same: bool = true
+        for k in 0 ..< n { if from_worker[k] != s.output[k] { same = false } }
+        s.slot.values[editorParamIndex(s.slot, "snow")][0] = s.slot.defaults_values[editorParamIndex(s.slot, "snow")][0]
+        // Play in a window goes one frame per render
         s.play = true
+        frame: int = s.frame
         editorUpdate(ctx, s, true)
-        waited: bool = s.renders == renders && s.frame == frame
-        s.not_before = time.tick_now()
-        editorUpdate(ctx, s, true)
+        editorUpdate(ctx, s, true)                            // the render is out: nothing is added
+        editorWait(s)
         s.play = false
-        return waited && s.renders == renders + 1 && s.frame == frame + 1
-    }, "a render after a slow one waits for its pause and nothing is lost"),
+        return out && same && s.renders == renders + 3 && s.frame == frame + 1
+    }, "a render on the worker thread gives the picture of one on this thread"),
     // the picture of the golden: the test card with the Royale look (the checks above changed the picture and the controls)
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         s: ^EditorState = editor
