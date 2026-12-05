@@ -28,11 +28,17 @@ grainFits :: proc(rows: ^Rows) -> bool {
 grainNoise :: proc(frame, y, tag: int, out: []f32) {
     seeder: SplitMix = {(u64(frame) * 0x2545F4914F6CDD1D) ~ (u64(y) * 0x9E3779B97F4A7C15) ~ (u64(tag) * 0xD6E8FEB86659FD93)}
     rng: SplitMix = {splitNext(&seeder)}
-    for x in 0 ..< len(out) {
+    done: int
+    done = grainNoiseWide(rng.state, out)
+    rng.state += u64(2 * done) * SPLIT_GAMMA
+    for x in done ..< len(out) {
         a, b: f64 = splitUnit(&rng), splitUnit(&rng)
         out[x] = f32(a + b - 1) * 2.449
     }
 }
+
+SPLIT_GAMMA :: 0x9E3779B97F4A7C15
+
 
 // What the rows of scratch already hold when the next line of a band is asked for: the noise rows of the mosaic (by their row mod 3) and the colour signal of the camcorder's last lines of each parity,
 // so that a line costs one new noise row (mosaic) or two (camcorder) instead of three or four. Made empty at the start of a band.
@@ -105,16 +111,21 @@ grainLine :: proc(rows: ^Rows, frame, y: int, luma, color: []f32) {
     grainNoise(frame, y + 1, tag, n1)
     for k in 0 ..< width + 5 { n0[k] += n1[k] }
     red_line: bool = y & 3 < 2
-    taps: [4]f32 = {1, 3, 3, 1}
+    // the step between neighbouring photosites with the sign of its colour (the filters alternate along the line), made once so that the sums below have no branch and run on vectors; the
+    // sums are the same four terms in the same order as before (a sign flip is exact)
+    signed: []f32 = grainSlot(rows, 7)[:width + 4]            // a slot of the results, which are made after the two lines
+    for j in 0 ..< width + 4 {
+        step: f32 = n0[j + 1] - n0[j]
+        signed[j] = step if ((j - 2) & 1 == 0) == red_line else -step
+    }
+    if luma != nil {
+        for x in 0 ..< width { luma[x] = (n0[x + 1] + 2 * n0[x + 2] + n0[x + 3]) / 4 }
+    }
     for x in 0 ..< width {
-        k: int = x + 2
-        if luma != nil { luma[x] = (n0[k - 1] + 2 * n0[k] + n0[k + 1]) / 4 }
-        acc: f32
-        for t in 0 ..< 4 {
-            j: int = k - 2 + t
-            step: f32 = n0[j + 1] - n0[j]
-            acc += taps[t] * (step if ((j - 2) & 1 == 0) == red_line else -step)
-        }
+        acc: f32 = 1 * signed[x]
+        acc += 3 * signed[x + 1]
+        acc += 3 * signed[x + 2]
+        acc += 1 * signed[x + 3]
         color[x] = acc / 8
     }
 }
@@ -230,4 +241,22 @@ test_the_pixels_stage_gives_the_same_grain_in_bands_as_in_one_piece :: proc(t: ^
     for k in 0 ..< width * height { if whole_storage[k] != 0.4 { changed = true } }
     testing.expect(t, changed, "the grain changes the picture")
     testing.expect(t, same, "two bands give the grain of one")
+}
+
+@(test)
+test_the_wide_grain_numbers_are_the_scalar_ones_bit_for_bit :: proc(t: ^testing.T) {
+    tag: int = 2
+    for seed in ([]int{0, 1, 7, 12345, 99999}) {
+        for length in ([]int{1, 3, 4, 5, 8, 31, 64, 129, 1000}) {
+            wide, scalar: [1024]f32
+            grainNoise(seed, seed * 3 + 1, 2, wide[:length])
+            seeder: SplitMix = {(u64(seed) * 0x2545F4914F6CDD1D) ~ (u64(seed * 3 + 1) * 0x9E3779B97F4A7C15) ~ (u64(tag) * 0xD6E8FEB86659FD93)}
+            rng: SplitMix = {splitNext(&seeder)}
+            for x in 0 ..< length {
+                a, b: f64 = splitUnit(&rng), splitUnit(&rng)
+                scalar[x] = f32(a + b - 1) * 2.449
+            }
+            for x in 0 ..< length { testing.expectf(t, wide[x] == scalar[x], "seed %v length %v sample %v: %v against %v", seed, length, x, wide[x], scalar[x]) }
+        }
+    }
 }
