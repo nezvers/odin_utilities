@@ -44,7 +44,7 @@ EDITOR_CARD_WIDTH  :: 640
 EDITOR_CARD_HEIGHT :: 480
 EDITOR_PANEL_WIDTH :: 440
 EDITOR_FILE_CAPACITY :: 8 * 1024 * 1024        // the biggest picture file the editor opens
-EDITOR_TEXT_CAPACITY :: 64 * 1024              // a preset file
+EDITOR_TEXT_CAPACITY :: 256 * 1024             // a preset file or a chain file
 
 EditorPreset :: struct {
     name: string,
@@ -102,6 +102,8 @@ EditorRequest :: enum {
     OPEN_PRESET,
     SAVE_PRESET,
     OPEN_PLUGIN,
+    OPEN_CHAIN,
+    SAVE_CHAIN,
 }
 
 EDITOR_ZOOMS := [?]string{"Fit", "1:1", "2:1", "4:1"}
@@ -586,7 +588,30 @@ editorReset :: proc(s: ^EditorState) {
     s.slot.values, s.slot.choices = s.slot.defaults_values, s.slot.defaults_choices
 }
 
-// The text of a preset: a JSON object of control names and values (the format of the files in example_ntsc/presets); a name the plug-in does not have is skipped. Returns the number of controls set.
+// The controls of an object of names and values (the format of the files in example_ntsc/presets); a name the plug-in does not have is skipped. Returns the number of controls set.
+editorApplyObject :: proc(slot: ^EditorSlot, object: json.Object) -> int {
+    set: int
+    for key, item in object {
+        i: int = editorParamIndex(slot, key)
+        if i < 0 { continue }
+        number: f64
+        switch v in item {
+        case json.Boolean: number = 1 if v else 0
+        case json.Float: number = f64(v)
+        case json.Integer: number = f64(v)
+        case json.Null, json.String, json.Array, json.Object: continue
+        }
+        switch slot.mock.params[i].type {
+        case ofx.OFX_PARAM_TYPE_DOUBLE: slot.values[i][0] = f32(number)
+        case ofx.OFX_PARAM_TYPE_INTEGER, ofx.OFX_PARAM_TYPE_CHOICE, ofx.OFX_PARAM_TYPE_BOOLEAN: slot.choices[i] = i32(math.round(number))
+        case: continue
+        }
+        set += 1
+    }
+    return set
+}
+
+// The text of a preset: a JSON object of control names and values. Returns the number of controls set.
 editorApplyPreset :: proc(s: ^EditorState, text: string, from_defaults: bool) -> int {
     if s.slot == nil { return 0 }
     if from_defaults { editorReset(s) }
@@ -601,25 +626,40 @@ editorApplyPreset :: proc(s: ^EditorState, text: string, from_defaults: bool) ->
         editorSay("the preset is not an object")
         return 0
     }
-    set: int
-    for key, item in object {
-        i: int = editorParamIndex(s.slot, key)
-        if i < 0 { continue }
-        number: f64
-        switch v in item {
-        case json.Boolean: number = 1 if v else 0
-        case json.Float: number = f64(v)
-        case json.Integer: number = f64(v)
-        case json.Null, json.String, json.Array, json.Object: continue
+    return editorApplyObject(s.slot, object)
+}
+
+editorAppend :: proc(out: []u8, length: ^int, format: string, args: ..any) {
+    length^ += len(fmt.bprintf(out[length^:], format, ..args))
+}
+
+// What differs from the defaults, as lines `"name": value` separated by commas, no comma or new line after the last (the body of a preset object)
+editorSlotSettings :: proc(slot: ^EditorSlot, out: []u8, length: ^int, indent: string) {
+    first: bool = true
+    for i in 0 ..< slot.mock.params_used {
+        param: ^ofx.OfxMockParam = &slot.mock.params[i]
+        if length^ > len(out) - 200 { break }
+        name: string = string(param.name)
+        line: bool
+        switch param.type {
+        case ofx.OFX_PARAM_TYPE_DOUBLE:
+            if slot.values[i][0] != slot.defaults_values[i][0] {
+                editorAppend(out, length, "%s%s\"%s\": %v", ",\n" if !first else "", indent, name, slot.values[i][0])
+                line = true
+            }
+        case ofx.OFX_PARAM_TYPE_BOOLEAN:
+            if slot.choices[i] != slot.defaults_choices[i] {
+                editorAppend(out, length, "%s%s\"%s\": %v", ",\n" if !first else "", indent, name, slot.choices[i] != 0)
+                line = true
+            }
+        case ofx.OFX_PARAM_TYPE_INTEGER, ofx.OFX_PARAM_TYPE_CHOICE:
+            if slot.choices[i] != slot.defaults_choices[i] {
+                editorAppend(out, length, "%s%s\"%s\": %d", ",\n" if !first else "", indent, name, slot.choices[i])
+                line = true
+            }
         }
-        switch s.slot.mock.params[i].type {
-        case ofx.OFX_PARAM_TYPE_DOUBLE: s.slot.values[i][0] = f32(number)
-        case ofx.OFX_PARAM_TYPE_INTEGER, ofx.OFX_PARAM_TYPE_CHOICE, ofx.OFX_PARAM_TYPE_BOOLEAN: s.slot.choices[i] = i32(math.round(number))
-        case: continue
-        }
-        set += 1
+        if line { first = false }
     }
-    return set
 }
 
 // What differs from the defaults, as a preset file
@@ -627,24 +667,86 @@ editorPresetText :: proc(s: ^EditorState) -> string {
     out: []u8 = s.preset_text[:]
     length: int
     if s.slot == nil { return "{}" }
-    append :: proc(out: []u8, length: ^int, format: string, args: ..any) {
-        length^ += len(fmt.bprintf(out[length^:], format, ..args))
-    }
-    append(out, &length, "{{\n")
-    for i in 0 ..< s.slot.mock.params_used {
-        param: ^ofx.OfxMockParam = &s.slot.mock.params[i]
-        if length > len(out) - 200 { break }
-        switch param.type {
-        case ofx.OFX_PARAM_TYPE_DOUBLE:
-            if s.slot.values[i][0] != s.slot.defaults_values[i][0] { append(out, &length, "  \"%s\": %v,\n", string(param.name), s.slot.values[i][0]) }
-        case ofx.OFX_PARAM_TYPE_BOOLEAN:
-            if s.slot.choices[i] != s.slot.defaults_choices[i] { append(out, &length, "  \"%s\": %v,\n", string(param.name), s.slot.choices[i] != 0) }
-        case ofx.OFX_PARAM_TYPE_INTEGER, ofx.OFX_PARAM_TYPE_CHOICE:
-            if s.slot.choices[i] != s.slot.defaults_choices[i] { append(out, &length, "  \"%s\": %d,\n", string(param.name), s.slot.choices[i]) }
-        }
-    }
-    append(out, &length, "  \"version\": 1\n}}\n")
+    editorAppend(out, &length, "{{\n")
+    before: int = length
+    editorSlotSettings(s.slot, out, &length, "  ")
+    if length > before { editorAppend(out, &length, ",\n") }
+    editorAppend(out, &length, "  \"version\": 1\n}}\n")
     return string(out[:length])
+}
+
+// The whole chain as a file: the plug-ins in order, each with its switch and what differs from its defaults
+editorChainText :: proc(s: ^EditorState) -> string {
+    out: []u8 = s.preset_text[:]
+    length: int
+    editorAppend(out, &length, "{{\n  \"chain\": [")
+    for k in 0 ..< s.order_count {
+        slot: ^EditorSlot = &s.slots[s.order[k]]
+        editorAppend(out, &length, "%s\n    {{\"plugin\": \"%s\", \"enabled\": %v, \"settings\": {{\n", "," if k > 0 else "", s.plugins[slot.entry].name, slot.enabled)
+        before: int = length
+        editorSlotSettings(slot, out, &length, "      ")
+        if length > before { editorAppend(out, &length, "\n") }
+        editorAppend(out, &length, "    }}}}")
+    }
+    editorAppend(out, &length, "\n  ],\n  \"version\": 1\n}}\n")
+    return string(out[:length])
+}
+
+// Make the chain of a file: the plug-ins that stay loaded keep their place in memory, the others are unloaded, the ones that are missing are loaded; every plug-in then gets its settings
+// from its defaults. A plug-in that is not in the list, a second copy of one, and what does not fit in the slots are skipped (said in the notice). Returns the plug-ins in the chain.
+editorApplyChain :: proc(s: ^EditorState, text: string) -> int {
+    value, error := json.parse(transmute([]u8)text, allocator = context.temp_allocator)
+    object, is_object := value.(json.Object)
+    if error != .None || !is_object {
+        editorSay("the chain file is not JSON")
+        return 0
+    }
+    chain, has_chain := object["chain"].(json.Array)
+    if !has_chain {
+        editorSay("the file has no chain")
+        return 0
+    }
+    wanted: [EDITOR_SLOTS]int
+    items: [EDITOR_SLOTS]json.Object
+    count: int
+    skipped: int
+    for item in chain {
+        entry, is_entry := item.(json.Object)
+        name, has_name := entry["plugin"].(json.String)
+        found: int = -1
+        for i in 0 ..< s.plugin_count { if has_name && s.plugins[i].name == string(name) { found = i; break } }
+        duplicate: bool
+        for k in 0 ..< count { if wanted[k] == found { duplicate = true } }
+        if !is_entry || found < 0 || duplicate || count >= EDITOR_SLOTS { skipped += 1; continue }
+        wanted[count], items[count] = found, entry
+        count += 1
+    }
+    for i in 0 ..< EDITOR_SLOTS {
+        if !s.slots[i].used { continue }
+        keep: bool
+        for k in 0 ..< count { if wanted[k] == s.slots[i].entry { keep = true } }
+        if !keep { editorPluginUnload(s, i) }
+    }
+    placed: [EDITOR_SLOTS]int
+    placed_count: int
+    for k in 0 ..< count {
+        if s.plugins[wanted[k]].slot < 0 && !editorPluginLoad(s, wanted[k]) { skipped += 1; continue }
+        slot_index: int = s.plugins[wanted[k]].slot
+        slot: ^EditorSlot = &s.slots[slot_index]
+        slot.values, slot.choices = slot.defaults_values, slot.defaults_choices
+        if settings, ok := items[k]["settings"].(json.Object); ok { editorApplyObject(slot, settings) }
+        slot.enabled = true
+        if enabled, ok := items[k]["enabled"].(json.Boolean); ok { slot.enabled = bool(enabled) }
+        placed[placed_count] = slot_index
+        placed_count += 1
+    }
+    // a plug-in loaded just now put itself at the end of the order: the order of the file replaces it
+    s.order, s.order_count = placed, placed_count
+    s.slot = &s.slots[s.order[0]] if s.order_count > 0 else nil
+    s.preset = 0
+    s.rendered_key = 0
+    if skipped > 0 { editorSay("%d entries of the chain could not be used", skipped) }
+    return s.order_count
 }
 
 // ------------------------------------------------------------------------------------------------------------------------
@@ -665,6 +767,10 @@ editorPluginsPanel :: proc(s: ^EditorState, busy: bool) {
         loaded: bool = s.plugins[s.plugin_pick].slot >= 0
         if ui.UiButton(c, "Load##plugin_load", {}, busy || loaded) { editorPluginLoad(s, s.plugin_pick) }
         if ui.UiButton(c, "Add...##plugin_add", {}, busy) { editorRequest(s, .OPEN_PLUGIN) }
+    }
+    if ui.UiRow(c, {gap = 6, size = {ui.Grow(), {}}}) {
+        if ui.UiButton(c, "Open chain...##open_chain", {}, busy) { editorRequest(s, .OPEN_CHAIN) }
+        if ui.UiButton(c, "Save chain...##save_chain", {}, busy || s.order_count == 0) { editorRequest(s, .SAVE_CHAIN) }
     }
     // changes of the chain wait for the end of the loop: the list must not move under the widgets that are being made
     unload, up, down: int = -1, -1, -1
@@ -835,6 +941,9 @@ editorDraw :: proc(ctx: ^kit.Context) {
         case .OPEN_PRESET:
             n: int = editorApplyPreset(s, string(result.data), false)
             editorStatus("%s: %d controls set", fb.PathFileName(result.path), n)
+        case .OPEN_CHAIN:
+            n: int = editorApplyChain(s, string(result.data))
+            editorStatus("%s: %d plug-ins in the chain", fb.PathFileName(result.path), n)
         case .OPEN_PLUGIN:
             if entry: int = editorPluginAddFile(s, result.path); entry >= 0 {
                 s.plugin_pick = entry
@@ -853,6 +962,8 @@ editorRequest :: proc(s: ^EditorState, request: EditorRequest) {
     case .NONE:
     case .OPEN_PICTURE: fb.FileBrowserOpen(&s.browser, s.file_bytes[:], EDITOR_PICTURE_FILTERS[:])
     case .OPEN_PRESET: fb.FileBrowserOpen(&s.browser, s.preset_text[:], EDITOR_PRESET_FILTERS[:])
+    case .OPEN_CHAIN: fb.FileBrowserOpen(&s.browser, s.preset_text[:], EDITOR_PRESET_FILTERS[:])
+    case .SAVE_CHAIN: fb.FileBrowserSave(&s.browser, transmute([]u8)editorChainText(s), "ntsc_chain.json", EDITOR_PRESET_FILTERS[:])
     case .OPEN_PLUGIN: fb.FileBrowserOpen(&s.browser, s.file_bytes[:], EDITOR_PLUGIN_FILTERS[:])
     case .SAVE_PRESET: fb.FileBrowserSave(&s.browser, transmute([]u8)editorPresetText(s), "ntsc_preset.json", EDITOR_PRESET_FILTERS[:])
     case .SAVE_PICTURE:
@@ -1064,6 +1175,35 @@ editorScript: []kit.Step = {
         for k in 0 ..< n { if s.output[k] != ntsc_alone[k] { fmt.eprintfln("reload: differs at %d", k); return false } }
         return true
     }, "plug-ins load and unload while the editor runs and form a chain"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        // a chain file: NTSC with the Royale look and Brightness at half gain, written, undone, read back
+        s: ^EditorState = editor
+        editorApplyPreset(s, EDITOR_PRESETS[6].json, true)
+        ntsc_slot: ^EditorSlot = s.slot
+        brightness: int
+        for i in 0 ..< s.plugin_count { if s.plugins[i].name == "Brightness" { brightness = i } }
+        if !editorPluginLoad(s, brightness) { return false }
+        s.slot.values[editorParamIndex(s.slot, "gain")][0] = 0.5
+        s.slot.enabled = false
+        text: string = strings.clone(editorChainText(s), context.temp_allocator)
+        values: [ofx.OFX_MOCK_PARAMS][4]f32 = ntsc_slot.values
+        choices: [ofx.OFX_MOCK_PARAMS]i32 = ntsc_slot.choices
+        editorPluginUnload(s, s.order[1])
+        editorReset(s)
+        if editorApplyChain(s, text) != 2 { fmt.eprintfln("chain file: %s", editorStatusText(s)); return false }
+        ntsc: ^EditorSlot = &s.slots[s.order[0]]
+        bright: ^EditorSlot = &s.slots[s.order[1]]
+        ok: bool = ntsc.label == "NTSC" && bright.label == "Brightness" && ntsc.enabled && !bright.enabled
+        ok = ok && ntsc.values == values && ntsc.choices == choices && bright.values[editorParamIndex(bright, "gain")][0] == 0.5
+        // a chain of another order, and a file that holds only one plug-in: the other is unloaded
+        reversed: string = "{\"chain\": [{\"plugin\": \"Brightness\"}, {\"plugin\": \"Ntsc\"}, {\"plugin\": \"Nothing\"}]}"
+        ok = ok && editorApplyChain(s, reversed) == 2 && s.slots[s.order[0]].label == "Brightness" && s.slots[s.order[1]].label == "NTSC" && s.slots[s.order[0]].enabled
+        ok = ok && editorApplyChain(s, "{\"chain\": [{\"plugin\": \"Ntsc\"}]}") == 1 && s.order_count == 1 && s.slot.label == "NTSC"
+        ok = ok && editorApplyChain(s, "[1]") == 0
+        if !ok { return false }
+        editorApplyChain(s, "{\"chain\": [{\"plugin\": \"Ntsc\"}]}")
+        return s.order_count == 1
+    }, "a chain is saved to a file and made again from it"),
     // the picture of the golden: the test card with the Royale look (the checks above changed the picture and the controls)
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         s: ^EditorState = editor
@@ -1071,6 +1211,8 @@ editorScript: []kit.Step = {
         editorUploadSource(ctx, s)
         editorApplyPreset(s, EDITOR_PRESETS[6].json, true)
         s.preset = 6
+        s.notice_length = 0                                  // what the checks above said is not part of the picture
+        editorStatus("%s: %d controls set", EDITOR_PRESETS[6].name, 0 if s.slot == nil else s.slot.mock.params_used)
         editorUpdate(ctx, s)
         return s.card && s.renders > 0
     }, "the test card with the Royale look is back"),
