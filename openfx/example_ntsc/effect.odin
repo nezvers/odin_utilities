@@ -378,7 +378,7 @@ bandBody :: proc(part, parts: int, arg: rawptr) {
     case .COMP_LOSS: passCompLoss(ctx, band.rows^, &rows, settings.compression, band.plane)
     case .VCR_ROWS: passVcrRows(ctx, &rows, settings.vcr, band.rows.count)
     case .VCR_DROPOUTS: passVcrDropouts(ctx, band.rows^, &rows, settings.vcr, band.plane)
-    case .MOSH_ADD: moshAdd(&rows)
+    case .MOSH_ADD: moshAdd(&rows, settings.compression.chroma)
     case .COMP_ANALYSE: passCompAnalyse(&rows, settings.compression, &band.hists[part], true)
     case .TV_SHIFT: passTvShift(ctx, &rows, settings.tv, band.rows.first + count)
     case .RF_SIGNAL: passRfSignal(ctx, &rows, settings.rf)
@@ -460,6 +460,7 @@ compressField :: proc(runner: Runner, band: ^Band, comp: Compression) {
     for pass in 0 ..= comp.generations {
         band.pass = pass
         runBand(runner, band, .COMP_BLOCKS)
+        if pass == 0 && band.rows.error[0] != nil { runBand(runner, band, .MOSH_ADD) }          // what the decoder carries from the frames before is in the decoded blocks
         if pass == 0 {
             // what goes wrong happens to the decoded blocks, before the decoder's display filters (as in NTSCRT)
             if comp.bit_errors > 0 { runBand(runner, band, .COMP_ERRORS) }
@@ -487,7 +488,6 @@ compressField :: proc(runner: Runner, band: ^Band, comp: Compression) {
             }
         }
     }
-    if band.rows.error[0] != nil { runBand(runner, band, .MOSH_ADD) }          // what the decoder carries from the frames before
 }
 
 // The NTSC chain: input filters, the composite signal with its noise and the RF input, demodulation, VHS, the output low-pass
