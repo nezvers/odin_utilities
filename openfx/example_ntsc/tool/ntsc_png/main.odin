@@ -78,9 +78,22 @@ Render :: proc(input, output: string, options: Options) -> (written: int) {
 
     settings: ntsc.Settings = ntsc.SettingsFromValues(options.values)
     // everything is allocated here once; a frame allocates nothing but what the decoder of a file needs
-    storage: []f32 = make([]f32, ntsc.WorkspaceFloats(width, height, false, false, ntsc.AliasWanted(settings.resolution)))
+    // keyframes: the errors of the decoder that persist (datamosh, added motion, lost blocks showing the last picture) are found again from the last keyframe it received, as the plug-in does
+    comp: ntsc.Compression = settings.compression
+    interval: int = ntsc.MoshInterval(comp.keyframes, FRAME_RATE)
+    mosh: bool = comp.enabled && interval > 0 && (comp.datamosh > 0 || (comp.motion != .NONE && comp.motion_speed != 0) || (comp.loss > 0 && comp.concealment == .LAST_PICTURE))
+    storage: []f32 = make([]f32, ntsc.WorkspaceFloats(width, height, false, mosh, ntsc.AliasWanted(settings.resolution)))
     defer delete(storage)
     workspace: ntsc.Workspace = ntsc.WorkspaceMake(storage, width, height, ntsc.AliasWanted(settings.resolution))
+    replay: MoshFrames
+    if mosh {
+        replay.tmp_storage = make([]f32, 4 * width * height)
+        replay.tmp = ntsc.WorkspaceMake(replay.tmp_storage, width, height)
+        replay.pixels, replay.scaled = make([][4]u8, source.width * source.height), make([][4]u8, width * height)
+        replay.rgba = make([]f32, width * 4)
+        replay.source, replay.options, replay.width, replay.height = &source, options, width, height
+    }
+    defer if mosh { delete(replay.tmp_storage); delete(replay.pixels); delete(replay.scaled); delete(replay.rgba) }
     rgba: []f32 = make([]f32, width * 4)
     defer delete(rgba)
     frame_pixels: [][4]u8 = make([][4]u8, source.width * source.height)
@@ -102,6 +115,14 @@ Render :: proc(input, output: string, options: Options) -> (written: int) {
             for x in 0 ..< width { for k in 0 ..< 4 { rgba[x * 4 + k] = f32(scaled[y * width + x][k]) / 255 } }
             ntsc.FieldLoadRow(&workspace, field, y, rgba)
         }
+        if mosh {
+            planes: ntsc.MoshPlanes = workspace.mosh
+            frame_mul: int = 2 if field == .INTERLEAVED_UPPER || field == .INTERLEAVED_LOWER else 1
+            if ntsc.MoshReplay(comp, interval, frame, width, height, &planes, workspace.scratch, workspace.previous, u64(u32(settings.random_seed)), frame_mul, moshFrame, &replay, {parts = options.threads, run = runParts}) {
+                workspace.mosh = planes
+                workspace.mosh.active = true
+            }
+        }
         ntsc.EffectRun(&workspace, &settings, field, frame, {1, 1}, {parts = options.threads, run = runParts})
         for y in 0 ..< height {
             ntsc.FieldStoreRow(&workspace, y, rgba)
@@ -119,6 +140,35 @@ Render :: proc(input, output: string, options: Options) -> (written: int) {
         written += 1
     }
     return
+}
+
+FRAME_RATE :: 24                        // the rate of the frames, for the keyframe interval in seconds
+
+// What the replay of keyframes needs to load any frame of the input as the planes the effect works on: the picture itself, scaled and composed like the frame being made
+MoshFrames :: struct {
+    source: ^Source,
+    options: Options,
+    width, height: int,
+    pixels, scaled: [][4]u8,
+    rgba: []f32,
+    tmp: ntsc.Workspace,
+    tmp_storage: []f32,
+}
+
+moshFrame :: proc(user: rawptr, frame: int, into: [3][]f32) -> bool {
+    replay: ^MoshFrames = cast(^MoshFrames)user
+    if frame < 0 || (replay.source.count > 1 && frame >= replay.source.count) { return false }
+    sourceFrame(replay.source, frame, replay.pixels)
+    resize(replay.pixels, replay.source.width, replay.source.height, replay.scaled, replay.width, replay.height, replay.options.linear)
+    compose(replay.scaled, replay.options)
+    for y in 0 ..< replay.height {
+        for x in 0 ..< replay.width { for k in 0 ..< 4 { replay.rgba[x * 4 + k] = f32(replay.scaled[y * replay.width + x][k]) / 255 } }
+        ntsc.FieldLoadRow(&replay.tmp, .BOTH, y, replay.rgba)
+    }
+    copy(into[0], replay.tmp.y)
+    copy(into[1], replay.tmp.i)
+    copy(into[2], replay.tmp.q)
+    return true
 }
 
 parseOptions :: proc(options: ^Options) {
