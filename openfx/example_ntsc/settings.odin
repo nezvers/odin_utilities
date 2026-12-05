@@ -235,6 +235,7 @@ Control :: enum {
     CRT,
     CRT_LOOK,
     CRT_INPUT_GAMMA,
+    CRT_LUT,
     CRT_MATRIX_RR,
     CRT_MATRIX_RG,
     CRT_MATRIX_RB,
@@ -372,7 +373,7 @@ COMPRESSION_PATTERN_OPTIONS :: Options{0 = "Packets", 1 = "DV tape", 2 = "Clogge
 COMPRESSION_CONCEALMENT_OPTIONS :: Options{0 = "Last picture", 1 = "Gray", 2 = "Green", 3 = "Stretched"}
 VCR_SPEED_OPTIONS :: Options{0 = "SP", 1 = "LP", 2 = "EP"}
 VCR_GENERATION_OPTIONS :: Options{0 = "Original", 1 = "Copy", 2 = "Copy of a copy", 3 = "Third copy"}
-CRT_LOOK_OPTIONS :: Options{0 = "Custom (the controls below)", 1 = "EasyMode (grille, glow)", 2 = "Glow Gaussian", 3 = "Glow Lanczos", 4 = "CRT Sim", 5 = "Aperture", 6 = "Royale (coupled triad)", 7 = "Hyllian (colour matrix)"}
+CRT_LOOK_OPTIONS :: Options{0 = "Custom (the controls below)", 1 = "EasyMode (grille, glow)", 2 = "Glow Gaussian", 3 = "Glow Lanczos", 4 = "CRT Sim", 5 = "Aperture", 6 = "Royale (coupled triad)", 7 = "Hyllian (colour table)"}
 CRT_BEAM_OPTIONS :: Options{0 = "Rows (own)", 1 = "Two lines (Hyllian)"}
 CRT_MASK_OPTIONS :: Options{0 = "None", 1 = "Aperture grille", 2 = "Slot mask", 3 = "Dot triads", 4 = "Coupled triad (nine gains)", 5 = "Magenta / green pair", 6 = "Red / blue alternate"}
 TV_MODEL_OPTIONS :: Options{0 = "Approximation", 1 = "Simulation"}
@@ -498,6 +499,7 @@ CONTROLS := [Control]ControlInfo{
     .RESOLUTION_METHOD = {"resolution_method", "Method", "How the picture is taken down: Nearest is chunky, Area averages every block, the others are filters", .CHOICE, 0, 5, 5, false, RESOLUTION_OPTIONS, "resolution"},
     .CRT = {"crt", "CRT", "The picture on a cathode ray tube: glow, scanlines, curved glass, phosphor mask (the CRT stage of NTSCRT, a look of our own with the same knobs)", .BOOL, 0, 1, 0, false, nil, "crt"},
     .CRT_LOOK = {"crt_look", "Look", "A look that resembles one of the CRT shaders of NTSCRT (fitted to their renders of a test picture): it sets the gammas, boost, beam, glow and mask and overrides those controls; the lines, phosphor size, glass and noise stay yours", .CHOICE, 0, 7, 0, false, CRT_LOOK_OPTIONS, "crt"},
+    .CRT_LUT = {"crt_lut", "Colour table", "The colours go through a table measured from the first pass of crt-hyllian (a Sony Wega look: a cool white and colours that leak into their neighbours) before the input gamma", .BOOL, 0, 1, 0, false, nil, "crt"},
     .CRT_MATRIX_RR = {"crt_matrix_rr", "Colour: red from red", "Colour matrix, in linear light before the glow and the beam: how much of the input red the red output takes (the identity leaves the colours alone; a TV's primaries mix a little of the other colours into each)", .DOUBLE, -0.5, 1.5, 1, false, nil, "crt"},
     .CRT_MATRIX_RG = {"crt_matrix_rg", "Colour: red from green", "Colour matrix, in linear light before the glow and the beam: how much of the input green the red output takes (the identity leaves the colours alone; a TV's primaries mix a little of the other colours into each)", .DOUBLE, -0.5, 1.5, 0, false, nil, "crt"},
     .CRT_MATRIX_RB = {"crt_matrix_rb", "Colour: red from blue", "Colour matrix, in linear light before the glow and the beam: how much of the input blue the red output takes (the identity leaves the colours alone; a TV's primaries mix a little of the other colours into each)", .DOUBLE, -0.5, 1.5, 0, false, nil, "crt"},
@@ -690,7 +692,7 @@ SettingsFromValues :: proc(values: ControlValues) -> (settings: Settings) {
         lines = whole(values, .CRT_LINES), scan_min = real(values, .CRT_SCAN_MIN), scan_max = real(values, .CRT_SCAN_MAX), scan_shape = real(values, .CRT_SCAN_SHAPE), beam = CrtBeam(whole(values, .CRT_BEAM)), scan_phase = real(values, .CRT_SCAN_PHASE),
         glow = real(values, .CRT_GLOW), glow_radius = real(values, .CRT_GLOW_RADIUS), mask = CrtMask(whole(values, .CRT_MASK)), mask_dark = real(values, .CRT_MASK_DARK),
         mask_light = real(values, .CRT_MASK_LIGHT), mask_size = whole(values, .CRT_MASK_SIZE), bloom = real(values, .CRT_BLOOM), bloom_sigma = real(values, .CRT_BLOOM_SIGMA), tint = [9]f32{real(values, .CRT_MATRIX_RR), real(values, .CRT_MATRIX_RG), real(values, .CRT_MATRIX_RB), real(values, .CRT_MATRIX_GR), real(values, .CRT_MATRIX_GG), real(values, .CRT_MATRIX_GB), real(values, .CRT_MATRIX_BR), real(values, .CRT_MATRIX_BG), real(values, .CRT_MATRIX_BB)}, triad = [9]f32{real(values, .CRT_TRIAD_RR), real(values, .CRT_TRIAD_RG), real(values, .CRT_TRIAD_RB), real(values, .CRT_TRIAD_GR), real(values, .CRT_TRIAD_GG), real(values, .CRT_TRIAD_GB), real(values, .CRT_TRIAD_BR), real(values, .CRT_TRIAD_BG), real(values, .CRT_TRIAD_BB)}, curvature = flag(values, .CRT_CURVATURE), warp_x = real(values, .CRT_WARP_X),
-        warp_y = real(values, .CRT_WARP_Y), corner_size = real(values, .CRT_CORNER_SIZE), corner_smooth = real(values, .CRT_CORNER_SMOOTH), noise = real(values, .CRT_NOISE), fast = flag(values, .CRT_FAST), glow_late = flag(values, .CRT_GLOW_LATE), fast_glow = flag(values, .CRT_FAST_GLOW), anti_alias = flag(values, .CRT_ANTI_ALIAS),
+        warp_y = real(values, .CRT_WARP_Y), corner_size = real(values, .CRT_CORNER_SIZE), corner_smooth = real(values, .CRT_CORNER_SMOOTH), noise = real(values, .CRT_NOISE), fast = flag(values, .CRT_FAST), glow_late = flag(values, .CRT_GLOW_LATE), lut = flag(values, .CRT_LUT), fast_glow = flag(values, .CRT_FAST_GLOW), anti_alias = flag(values, .CRT_ANTI_ALIAS),
     }
     crtLookApply(&settings.crt, whole(values, .CRT_LOOK))
     settings.tv = {

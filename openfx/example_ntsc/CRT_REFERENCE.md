@@ -142,3 +142,12 @@ Our skirt is a gaussian, the real one is flatter and has square corners (a box-l
 The patches alone could not tell these apart; the halo shapes show the skirt, and fitting both lowers the patch difference as well (the glow gets a share of the light instead of the gammas compensating). The glow looks use *Glow after the mask* (their glow is applied after the beam in the shaders), easymode keeps the early glow
 (the difference is within noise there). Aperture (1.8), hyllian (2.4) and sim (3.1) were already close on the halo area.
 
+### The hyllian colour table, 2026-12-05
+
+crt-hyllian's first pass sends the encoded picture through a 32 x 32 x 32 look-up table (a Sony Wega look) and then raises it to 2.4. A 216 colour cube (6 levels a channel, 16 pixel patches) rendered through the whole look showed what the matrix could not do:
+(0, 153, 255) leaks 44 into red in the render (ours 8), (255, 255, 102) darkens blue to 72 (ours 94); the colour cube error was 7.5 with the matrix, 4.8 after refitting the matrix on the cube, and 1.7 with the table.
+The table image is not copied: the licence of the images in the slang-shaders repository is not stated (the shader itself is MIT, and the images are distributed as part of it, which suggests the same terms, but it is not said). What is in `crt_lut.odin` is a measurement of the pass's behaviour:
+a slang preset with only that first pass was rendered (`ntscrt-spike`, 320 x 240, flat 8 x 8 patches of a 9 x 9 x 9 grid of colours) and each patch read back (the output is the colour raised to 2.4, so the table value is the patch to the power 1 / 2.4): 2187 numbers, trilinear between the nodes, 2 % of the data of the image.
+If a table derived this way is not wanted, delete `crt_lut.odin` and the control `crt_lut`; the matrix of the look comes back from the git history (cube error 4.8, probe 6.6).
+Hyllian look refitted with it: colour cube 7.5 -> 1.7, probe difference 6.3 -> 5.7. The matrix controls stay (identity by default).
+
