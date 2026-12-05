@@ -5,7 +5,7 @@ An image effect that makes a picture look like it went through NTSC composite vi
 with the rules of this repository (no hidden allocations, buffers allocated once, plain data), it is not a translation line by line.
 
 Status: done. The 207 controls (`settings.odin`), the filters (`filter.odin`), YIQ and fields (`yiq.odin`), the NTSC chain (`effect.odin`), the noise (`noise.odin`), the VHS stages (`vhs.odin`)
-and the plug-in (`ntsc.odin`) are written and tested; it was checked in a real host (Natron) and is listed in the effects demo. Bands of rows run on the host threads, filters and noise use SIMD
+and the plug-in (`ntsc.odin`) are written and tested; it was checked in a real host (Natron) and is listed in the effects demo, and the demo "ntsc editor" (`odin run demo_raylib` in `openfx`) is the way to try it on your own pictures: open a picture, pick a CRT look, change any control, save the result. Bands of rows run on the host threads, filters and noise use SIMD
 lanes (`## Speed`).
 
 Beyond ntsc-rs the plug-in has the effect kinds of [NTSCRT](https://github.com/finnmckenty/NTSCRT) (a local checkout in `references/NTSCRT`), each a section with its own switch and off by default: RF input, TV sync,
@@ -60,7 +60,7 @@ The Royale look (coupled triad mask, bloom, glow after the mask) costs, at 1920 
 3. (done) Noise: simplex fractal noise, composite, luma, chroma, snow, chroma phase. The noise is that of ntsc-rs (hash, gradients, generator).
 4. (done) VHS: tape speed, chroma loss, sharpen, edge wave, head switching, tracking noise, chroma delay, vertical blend.
 5. (done) 2D and adaptive 2D demodulation, interlaced fields, scale.
-6. The plug-in (`ntsc.odin`): describe, parameters from the table, render for float and byte RGBA, instance workspace; the demo "effects" lists it with its controls; tests against hand worked
+6. The plug-in (`ntsc.odin`): describe, parameters from the table, render for float and byte RGBA, instance workspace; the demos "effects" and "ntsc editor" list it with its controls; tests against hand worked
    expectations (a flat picture stays flat, the filters' step responses, the same seed gives the same picture, any thread count gives the same picture).
 
 ## Limits
