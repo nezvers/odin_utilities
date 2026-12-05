@@ -9,6 +9,7 @@ import "core:testing"
 Context :: struct {
     seed: u64,
     frame: int,             // the frame number: the phase of the color carrier and the noise follow it (the field number when the fields are interleaved)
+    sensed: bool,           // the sensor of the camera has run already (on each frame before its fields were woven)
     capture: int,           // the number of the picture the codec lost and damaged things in: both fields of an interleaved frame share it
     horizontal_scale: f32,  // the "bandwidth scale" of the filters
     vertical_scale: f32,
@@ -534,7 +535,7 @@ EffectField :: proc(ctx: ^Context, settings: ^Settings, rows: ^Rows, runner: Run
     band: Band = {ctx = ctx, settings = settings, rows = rows, demodulation = mode}
     if settings.camera.enabled {
         // the sensor reads the picture first and the camera's electronics work on what it read, its grain included
-        if settings.camera.sensor != .THREE_CHIPS { mark(runner, "camera sensor"); passCameraSensor(rows, settings.camera.sensor, runner) }
+        if settings.camera.sensor != .THREE_CHIPS && !ctx.sensed { mark(runner, "camera sensor"); passCameraSensor(rows, settings.camera.sensor, runner) }
         mark(runner, "camera smear")
         band.meter = passCameraMeter(rows, settings.camera)
         runBand(runner, &band, .CAM_PIXELS)
@@ -611,6 +612,7 @@ EffectRun :: proc(workspace: ^Workspace, settings: ^Settings, field: Field, fram
     switch field {
     case .UPPER, .LOWER, .BOTH:
         ctx: Context = ContextMake(settings, height, frame, scale_factor)
+        ctx.sensed = workspace.sensed
         rows: Rows = WorkspaceRows(workspace, 0, FieldRows(field, height))
         EffectField(&ctx, settings, &rows, runner)
     case .INTERLEAVED_UPPER, .INTERLEAVED_LOWER:
