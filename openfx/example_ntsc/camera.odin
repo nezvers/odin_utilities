@@ -195,7 +195,7 @@ passCameraMeter :: proc(rows: ^Rows, camera: Camera) -> (meter: CameraMeter) {
 cameraHalo :: proc(ctx: ^Context, camera: Camera) -> f32 { return clamp(camera.halo / ctx.horizontal_scale, 1, 4) }
 
 // The pixels: the gains of light, flare and smear, the noise, and the knee of the highlights, in code values 0 .. 255. `streak` is the first row of the scratch of the whole picture.
-passCameraPixels :: proc(ctx: ^Context, rows: ^Rows, camera: Camera, meter: CameraMeter, streak: []f32) {
+passCameraPixels :: proc(ctx: ^Context, rows: ^Rows, camera: Camera, meter: CameraMeter, streak: []f32, height: int) {
     if !meter.linear && meter.noise <= 0 { return }
     width: int = rows.width
     curves: CameraCurves
@@ -209,7 +209,16 @@ passCameraPixels :: proc(ctx: ^Context, rows: ^Rows, camera: Camera, meter: Came
         clip = math.pow((v + 0.055) / 1.055, 2.4)
     }
     for row in 0 ..< rows.count {
-        rng: Rng = RngMix(RngForPass(ctx, .CAMERA), u64(rows.first + row))
+        // The row's seed is hashed first (see grainNoise); the numbers are NTSCRT's. A one-chip sensor's grain comes through its colour reconstruction instead (when the scratch has room for it).
+        seeder: SplitMix = {(u64(ctx.frame) * 0x2545F4914F6CDD1D) ~ (u64(rows.first + row) * 0x9E3779B97F4A7C15)}
+        rng: SplitMix = {splitNext(&seeder)}
+        gauss :: proc(rng: ^SplitMix) -> f32 {
+            a, b: f64 = splitUnit(rng), splitUnit(rng)
+            return f32(a + b - 1) * 2.449
+        }
+        grain: [3][]f32
+        has_grain: bool
+        if meter.noise > 0 && camera.sensor != .THREE_CHIPS && height >= grainMinRows(width) && grainFits(rows) { grain, has_grain = grainRow(rows, camera.sensor, ctx.frame, rows.first + row, height) }
         for x in 0 ..< width {
             k: int = row * width + x
             rf, gf, bf := YiqToRgb(rows.y[k], rows.i[k], rows.q[k])
@@ -229,12 +238,17 @@ passCameraPixels :: proc(ctx: ^Context, rows: ^Rows, camera: Camera, meter: Came
             if meter.noise > 0 {
                 // gain noise: worst in the shadows, and under the clip (a blown sky is clean): luma noise plus colour noise along Cb and Cr
                 shade: f32 = 1.3 - 0.6 * min(255, 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]) / 255
-                n: f32 = (RngFloat(&rng) + RngFloat(&rng) - 1) * 2.449 * 7 * meter.noise * shade
-                nb: f32 = (RngFloat(&rng) + RngFloat(&rng) - 1) * 2.449 * 11 * meter.noise * shade
-                nc: f32 = (RngFloat(&rng) + RngFloat(&rng) - 1) * 2.449 * 11 * meter.noise * shade
-                c[0] += n + 1.402 * nc
-                c[1] += n - 0.344136 * nb - 0.714136 * nc
-                c[2] += n + 1.772 * nb
+                if has_grain {
+                    amount: f32 = PHOTOSITE_NOISE * meter.noise * shade
+                    for p in 0 ..< 3 { c[p] += amount * grain[p][x] }
+                } else {
+                    n: f32 = gauss(&rng) * 7 * meter.noise * shade
+                    nb: f32 = gauss(&rng) * 11 * meter.noise * shade
+                    nc: f32 = gauss(&rng) * 11 * meter.noise * shade
+                    c[0] += n + 1.402 * nc
+                    c[1] += n - 0.344136 * nb - 0.714136 * nc
+                    c[2] += n + 1.772 * nb
+                }
             }
             if camera.response > 0 {
                 for p in 0 ..< 3 { if c[p] > knee_point { c[p] = min(255, knee_point + (c[p] - knee_point) * slope) } }
@@ -347,7 +361,7 @@ cameraWhole :: proc(ctx: ^Context, rows: ^Rows, camera: Camera) {
     meter: CameraMeter = passCameraMeter(rows, camera)
     streak: [256]f32
     if meter.smear { copy(streak[:rows.width], rows.scratch[:rows.width]) }
-    passCameraPixels(ctx, rows, camera, meter, streak[:])
+    passCameraPixels(ctx, rows, camera, meter, streak[:], rows.count)
     if camera.reduction > 0 {
         passCameraSigma(rows^, rows, camera)
         passResolutionStore(rows, 0)

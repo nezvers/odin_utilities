@@ -6,7 +6,7 @@ import "core:testing"
 // The sensor of the camera (the Sensor knob of NTSCRT): three chips read red, green and blue everywhere (the picture as it is); one chip with a mosaic of red, green and blue filters (a webcam) reads one
 // colour at each pixel and guesses the other two from the neighbours; one chip with cyan, yellow, magenta and green filters read two rows at a time (a 90s camcorder) carries the colour as two signals
 // on alternate lines, so every line borrows half its colour from the line two rows up. The false colour, the zipper at edges and the colour that lags a line are what the arithmetic gives, nothing is added.
-// It runs after the pixels stage, so the sensor noise goes through the same reconstruction and comes out in blotches. The arithmetic is the one of NTSCRT, in floats; the rows are the rows of the field.
+// It runs before the pixels stage (NTSCRT senses, then the camera works on what was sensed); the sensor noise goes through the same reconstruction (camera_grain.odin). The arithmetic is the one of NTSCRT, in floats; the rows are the rows of the field.
 
 CameraSensor :: enum { THREE_CHIPS, MOSAIC, CAMCORDER }
 
