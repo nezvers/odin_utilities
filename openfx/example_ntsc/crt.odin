@@ -17,6 +17,7 @@ CrtMask :: enum u8 {
     GRILLE,         // vertical stripes of red, green and blue (aperture grille)
     SLOT,           // stripes broken into slots, every second column of slots staggered
     DOTS,           // dot triads, every second row shifted
+    COUPLED,        // stripes with a gain of their own for every channel of every pixel column of the triad (`triad`)
 }
 
 CrtBeam :: enum u8 {
@@ -34,6 +35,7 @@ Crt :: struct {
     glow, glow_radius: f32,             // how much light bleeds, and how far (a share of the width)
     mask: CrtMask,
     mask_dark, mask_light: f32,         // the gain behind a phosphor that is not lit and behind the one that is
+    triad: [9]f32,                      // COUPLED: the gain of channel c on a pixel column of phosphor p at [3 * p + c]
     mask_size: int,                     // pixels of one phosphor
     curvature: bool,
     warp_x, warp_y: f32,                // how much the glass bends
@@ -52,6 +54,7 @@ CrtLook :: struct {
     glow, glow_radius: f32,
     mask: CrtMask,
     mask_dark, mask_light: f32,
+    triad: [9]f32,                      // the nine gains of the coupled triad mask
 }
 
 CRT_LOOKS :: [?]CrtLook{
@@ -60,6 +63,7 @@ CRT_LOOKS :: [?]CrtLook{
     {input_gamma = 1.825, output_gamma = 1.925, boost = 1.312, scan_min = 0.537, scan_max = 1.5, scan_shape = 1.0, scan_phase = 0, glow = 0.356, glow_radius = 0.01, mask = .NONE, mask_dark = 0.7, mask_light = 1.0},      // crt_glow_lanczos
     {input_gamma = 1.825, output_gamma = 1.725, boost = 1.113, scan_min = 0.688, scan_max = 1.45, scan_shape = 0.8, scan_phase = 0, glow = 0.206, glow_radius = 0.01, mask = .NONE, mask_dark = 0.7, mask_light = 1.0},      // crt_sim
     {input_gamma = 1.725, output_gamma = 1.725, boost = 1.1, scan_min = 0.562, scan_max = 1.5, scan_shape = 1.0, scan_phase = 0.125, glow = 0, glow_radius = 0.01, mask = .NONE, mask_dark = 0.7, mask_light = 1.0},      // crt_aperture
+    {input_gamma = 2.127, output_gamma = 1.573, boost = 1.743, scan_min = 0.486, scan_max = 1.55, scan_shape = 0.8, scan_phase = 0, glow = 0.292, glow_radius = 0.01, mask = .COUPLED, triad = {1.357, 0.44, 0.429, 0.529, 1.435, 0.531, 0.404, 0.452, 1.357}},      // crt_royale
 }
 
 crtLookApply :: proc(crt: ^Crt, look: int) {
@@ -69,6 +73,7 @@ crtLookApply :: proc(crt: ^Crt, look: int) {
     crt.input_gamma, crt.output_gamma, crt.boost, crt.beam = l.input_gamma, l.output_gamma, l.boost, .TWO_LINES
     crt.scan_min, crt.scan_max, crt.scan_shape, crt.scan_phase = l.scan_min, l.scan_max, l.scan_shape, l.scan_phase
     crt.glow, crt.glow_radius, crt.mask, crt.mask_dark, crt.mask_light = l.glow, l.glow_radius, l.mask, l.mask_dark, l.mask_light
+    if l.mask == .COUPLED { crt.triad = l.triad }
 }
 
 CRT_GLOW_RADIUS_MAX :: 64               // samples a side of the glow blur: the weights are on the stack
@@ -483,6 +488,7 @@ crtMaskGain :: proc(crt: Crt, x, y, channel: int) -> f32 {
     column: int = x / size
     switch crt.mask {
     case .NONE: return 1
+    case .COUPLED: return crt.triad[3 * (column % 3) + channel]
     case .GRILLE:
     case .SLOT:
         cell: int = y / (4 * size)
@@ -796,4 +802,17 @@ test_the_beam_position_moves_the_middle_of_a_scanline :: proc(t: ^testing.T) {
     crt.scan_phase = 0.125                          // half a row of four
     moved: [4]f32 = rows_of(crt, width, count)
     testing.expect(t, abs(moved[1] - moved[3]) < 1e-5 && moved[2] > moved[1] && moved[2] > moved[0], "a position of 0.125 puts the middle of the beam on the third row")
+}
+
+@(test)
+test_the_coupled_triad_gives_every_channel_of_every_column_its_own_gain :: proc(t: ^testing.T) {
+    crt: Crt = SettingsDefault().crt
+    crt.mask, crt.mask_size = .COUPLED, 1
+    for k in 0 ..< 9 { crt.triad[k] = f32(k + 1) }
+    testing.expect_value(t, crtMaskGain(crt, 0, 0, 0), f32(1))       // column of the red phosphor, red channel
+    testing.expect_value(t, crtMaskGain(crt, 0, 0, 2), f32(3))
+    testing.expect_value(t, crtMaskGain(crt, 1, 5, 1), f32(5))       // green column, green channel (rows do not matter)
+    testing.expect_value(t, crtMaskGain(crt, 5, 0, 0), f32(7))       // x = 5 is a blue column
+    crt.mask_size = 2
+    testing.expect_value(t, crtMaskGain(crt, 3, 0, 1), f32(5))       // phosphors two pixels wide: x = 3 is the second column
 }
