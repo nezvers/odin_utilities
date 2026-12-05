@@ -8,7 +8,8 @@ import "core:testing"
 // What every pass needs to know
 Context :: struct {
     seed: u64,
-    frame: int,             // the frame number: the phase of the color carrier and the noise follow it
+    frame: int,             // the frame number: the phase of the color carrier and the noise follow it (the field number when the fields are interleaved)
+    capture: int,           // the number of the picture the codec lost and damaged things in: both fields of an interleaved frame share it
     horizontal_scale: f32,  // the "bandwidth scale" of the filters
     vertical_scale: f32,
 }
@@ -21,6 +22,7 @@ ContextMake :: proc(settings: ^Settings, height, frame: int, scale_factor: [2]f3
     return {
         seed = u64(u32(settings.random_seed)),
         frame = frame,
+        capture = frame,
         horizontal_scale = scale_factor[0] * size_scale * horizontal,
         vertical_scale = scale_factor[1] * size_scale * vertical,
     }
@@ -619,10 +621,12 @@ EffectRun :: proc(workspace: ^Workspace, settings: ^Settings, field: Field, fram
         second: Rows = WorkspaceRows(workspace, first_count, height - first_count)
         if first.count > 0 {
             ctx: Context = ContextMake(settings, height, first_frame, scale_factor)
+            ctx.capture = frame
             EffectField(&ctx, settings, &first, runner)
         }
         if second.count > 0 {
             ctx: Context = ContextMake(settings, height, second_frame, scale_factor)
+            ctx.capture = frame
             EffectField(&ctx, settings, &second, runner)
         }
     }

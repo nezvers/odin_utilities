@@ -221,8 +221,8 @@ passCompLoss :: proc(ctx: ^Context, whole: Rows, rows: ^Rows, comp: Compression,
         my: int = y / size
         if my != cached {
             cached = my
-            any = compLostRow(comp, ctx.frame, across, down, my, lost[:])
-            if any && comp.concealment == .STRETCHED { stretchTops(comp, ctx.frame, across, down, my, lost[:], top[:]) }
+            any = compLostRow(comp, ctx.capture, across, down, my, lost[:])
+            if any && comp.concealment == .STRETCHED { stretchTops(comp, ctx.capture, across, down, my, lost[:], top[:]) }
         }
         for x in 0 ..< width {
             value: f32 = data[y * width + x]
@@ -295,7 +295,7 @@ passCompErrors :: proc(ctx: ^Context, whole: Rows, rows: ^Rows, comp: Compressio
     across: int = (width + size - 1) / size
     down: int = (whole.count + size - 1) / size
     table: DctTable = dctTable(n)
-    rng: SplitMix = {(u64(ctx.frame) * 0x8CB92BA7) ~ 0xB17E44}
+    rng: SplitMix = {(u64(ctx.capture) * 0x8CB92BA7) ~ 0xB17E44}
     chance: f64 = 0.035 * math.pow(min(1, f64(comp.bit_errors)), 1.3)
     padded_w, padded_h: int = across * size, down * size
     for my in 0 ..< down {
@@ -433,7 +433,7 @@ test_a_lost_block_shows_the_picture_before_gray_green_or_the_stretched_row_above
     for x in 0 ..< width / size { if lost[x] { mx = x; break } }
     for y in 0 ..< count { for x in 0 ..< width { rows.y[y * width + x] = f32(y) / 100 } }
     whole: Rows = rows
-    ctx: Context = {frame = frame}
+    ctx: Context = {frame = frame, capture = frame}
     comp.concealment = .GRAY
     passCompLoss(&ctx, whole, &rows, comp, 0)
     testing.expect_value(t, rows.scratch[(my * size) * width + mx * size], f32(0.5))
@@ -455,10 +455,10 @@ test_bit_errors_change_the_picture_and_a_band_gives_the_picture_of_the_whole :: 
     comp.enabled, comp.block, comp.chroma, comp.bit_errors = true, 8, .HALF, 1
     for k in 0 ..< width * count { whole_storage[k] = 0.5; band_storage[k] = 0.5 }
     rows: Rows = errorsRows(whole_storage[:], width, count)
-    ctx: Context = {frame = 5}
+    ctx: Context = {frame = 5, capture = 5}
     changed: bool
     for frame in 0 ..< 40 {
-        ctx = {frame = frame}
+        ctx = {frame = frame, capture = frame}
         whole: Rows = rows
         passCompErrors(&ctx, whole, &rows, comp)
     }
@@ -467,7 +467,7 @@ test_bit_errors_change_the_picture_and_a_band_gives_the_picture_of_the_whole :: 
     // the same frames in two bands
     band_rows: Rows = errorsRows(band_storage[:], width, count)
     for frame in 0 ..< 40 {
-        ctx = {frame = frame}
+        ctx = {frame = frame, capture = frame}
         whole: Rows = band_rows
         for part in 0 ..< 2 {
             from, to: int = count * part / 2, count * (part + 1) / 2

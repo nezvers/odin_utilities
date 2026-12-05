@@ -19,7 +19,7 @@ STRENGTH_UPDATE :: #config(NTSC_STRENGTH_UPDATE, false)
 STRENGTH_RATIO :: 1.6
 STRENGTH_FLOOR :: 2e-5          // a mean difference below this is "no effect" (rounding of the arithmetic, not a change of the picture)
 STRENGTH_WIDTH, STRENGTH_HEIGHT :: 96, 64
-STRENGTH_FRAME :: 3
+STRENGTH_FRAME :: 4
 
 // A picture with ramps, hard edges and saturated bars: every stage has something to act on
 @(private="file")
