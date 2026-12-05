@@ -48,6 +48,7 @@ Crt :: struct {
     corner_size, corner_smooth: f32,    // how round the corners are, how sharp their edge is
     noise: f32,
     anti_alias: bool,                   // scanlines: the beam averaged over the height of a row (4 samples), not taken at its middle
+    lut: bool,                          // the colours go through the measured colour table (`CRT_LUT`, crt-hyllian's Sony Wega look) before the input gamma
     glow_late: bool,                    // the glow is added after the beam and the mask (what crt-royale's diffusion does): its skirt carries no scanline gaps and no mask pattern
     fast_glow: bool,                    // the glow as three box blurs: the cost does not depend on the radius, the shape is near the Gaussian
     fast: bool,                         // tables with interpolation for the powers: faster, within a level of 8 bits of the exact picture
@@ -64,6 +65,7 @@ CrtLook :: struct {
     triad: [9]f32,                      // the nine gains of the coupled triad mask
     bloom, bloom_sigma: f32,
     glow_late: bool,
+    lut: bool,
     flat: bool,                         // no scanlines at all (crtsim draws none), whatever the Scanlines control says
     tint: [9]f32,                     // the colour matrix (zeros: the identity)
 }
@@ -75,7 +77,7 @@ CRT_LOOKS :: [?]CrtLook{
     {input_gamma = 1.589, output_gamma = 1.597, boost = 0.985, scan_min = 0.5, scan_max = 1.5, scan_shape = 1, glow = 0.001, glow_radius = 0.1, mask = .ALTERNATE, mask_dark = 0.993, mask_light = 1.101, flat = true},      // crt_sim
     {input_gamma = 1.522, output_gamma = 1.849, boost = 1.014, scan_min = 0.525, scan_max = 1.469, scan_shape = 1.0, scan_phase = 0.125, glow = 0, glow_radius = 0.01, mask = .PAIR, mask_dark = 0.823, mask_light = 1.29},      // crt_aperture
     {input_gamma = 1.479, output_gamma = 1.803, boost = 0.8, scan_min = 0.4, scan_max = 1.639, scan_shape = 0.8, scan_phase = -0.008, glow = 0.164, glow_radius = 0.006, mask = .COUPLED, triad = {2.76, 0.255, 0.108, 0.648, 2.744, 0.616, 0.098, 0.287, 2.771}, bloom = 0.866, bloom_sigma = 1.872, glow_late = true},      // crt_royale
-    {input_gamma = 1.697, output_gamma = 1.847, boost = 1.203, scan_min = 0.526, scan_max = 1.525, scan_shape = 1.0, scan_phase = -0.007, glow = 0, glow_radius = 0.01, mask = .PAIR, mask_dark = 0.691, mask_light = 1.563, tint = {0.982, 0.068, 0.0, 0.024, 0.996, 0.068, 0.026, 0.076, 0.912}},      // crt_hyllian
+    {input_gamma = 2.0537, output_gamma = 2.1341, boost = 1.283, scan_min = 0.526, scan_max = 1.5052, scan_shape = 1.0, scan_phase = -0.007, glow = 0, glow_radius = 0.01, mask = .PAIR, mask_dark = 0.7107, mask_light = 1.7177, lut = true},      // crt_hyllian
 }
 
 crtLookApply :: proc(crt: ^Crt, look: int) {
@@ -87,6 +89,7 @@ crtLookApply :: proc(crt: ^Crt, look: int) {
     crt.glow, crt.glow_radius, crt.mask, crt.mask_dark, crt.mask_light = l.glow, l.glow_radius, l.mask, l.mask_dark, l.mask_light
     if l.mask == .COUPLED { crt.triad = l.triad }
     crt.bloom, crt.bloom_sigma, crt.glow_late = l.bloom, l.bloom_sigma, l.glow_late
+    crt.lut = l.lut
     if l.flat { crt.lines = 1 << 20 }          // more lines than rows: the beam has no gaps
     crt.tint = l.tint if l.tint != [9]f32{} else [9]f32{1, 0, 0, 0, 1, 0, 0, 0, 1}
 }
@@ -142,12 +145,14 @@ passCrtLinear :: proc(rows: ^Rows, crt: Crt) {
         crtPowerMake(&power, crt.input_gamma)
         for k in 0 ..< n {
             r, g, b := YiqToRgb(rows.y[k], rows.i[k], rows.q[k])
+            if crt.lut { r, g, b = crtLut(r, g, b) }
             rows.y[k], rows.i[k], rows.q[k] = crtPower(&power, r), crtPower(&power, g), crtPower(&power, b)
         }
         return
     }
     for k in 0 ..< n {
         r, g, b := YiqToRgb(rows.y[k], rows.i[k], rows.q[k])
+        if crt.lut { r, g, b = crtLut(r, g, b) }
         rows.y[k] = math.pow(max(r, 0), crt.input_gamma)
         rows.i[k] = math.pow(max(g, 0), crt.input_gamma)
         rows.q[k] = math.pow(max(b, 0), crt.input_gamma)
