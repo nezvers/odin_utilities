@@ -596,7 +596,10 @@ editorDraw :: proc(ctx: ^kit.Context) {
                 ui.UiCombo(c, "##zoom", EDITOR_ZOOMS[:], &s.zoom, {ui.Fixed(90), {}})
                 ui.UiSwitch(c, "Play##play", &s.play)
                 ui.UiSpacer(c)
-                ui.UiLabelDim(c, fmt.tprintf("%s, %d x %d, rendered %d times, %.0f ms", string(s.picture_name[:s.picture_name_length]), s.width, s.height, s.renders, s.render_ms))
+                // the time of a render differs on every run: a scripted test (the stored pictures) leaves it out
+                shown: string = fmt.tprintf("%s, %d x %d, rendered %d times", string(s.picture_name[:s.picture_name_length]), s.width, s.height, s.renders)
+                if !kit.DEMO_TEST { shown = fmt.tprintf("%s, %.0f ms", shown, s.render_ms) }
+                ui.UiLabelDim(c, shown)
             }
             ui.UiLabelDim(c, editorStatusText(s))
             if s.notice_length > 0 { ui.UiLabelColored(c, string(s.notice[:s.notice_length]), {255, 140, 120, 255}, .WORDS) }
@@ -737,7 +740,7 @@ editorScript: []kit.Step = {
         return n > 10 && difference > 1 && s.renders >= 2
     }, "a preset sets controls and renders a new picture"),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
-        // the number of threads: the picture of the defaults is the same bit for bit, the CRT glow of a look adds up its rows in a different order per band (at most 5e-4, 0.13 of a level of 8 bits)
+        // the number of threads changes nothing: the defaults and the Royale look (CRT with the fast glow) give the same picture bit for bit
         s: ^EditorState = editor
         for preset in ([]int{0, 6}) {
             editorApplyPreset(s, EDITOR_PRESETS[preset].json, true)
@@ -750,12 +753,12 @@ editorScript: []kit.Step = {
             editorRender(ctx, s)
             worst: f32
             for k in 0 ..< n { worst = max(worst, abs(eight[k] - s.output[k])) }
-            if worst > (0 if preset == 0 else 5e-4) { fmt.eprintfln("threads: preset %d, 8 against 1 thread: largest difference %v", preset, worst); return false }
+            if worst != 0 { fmt.eprintfln("threads: preset %d, 8 against 1 thread: largest difference %v", preset, worst); return false }
         }
         s.threads = 8
         editorApplyPreset(s, "", true)
         return true
-    }, "one thread and eight give the same picture (the CRT glow within a tenth of a level)"),
+    }, "one thread and eight give the same picture bit for bit"),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         // a preset file: what differs from the defaults, read back, gives the same controls
         s: ^EditorState = editor

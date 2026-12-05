@@ -250,7 +250,7 @@ passCrtGlowRows :: proc(whole: Rows, rows: ^Rows, crt: Crt, plane: int) {
 
 // The fast glow: three box blurs of the same width are close to a Gaussian (the variance of a box of width w is (w^2 - 1) / 12, three of them (w^2 - 1) / 4), and a box blur is a running sum: a few
 // operations a pixel whatever the radius. Each box repeats the edge pixel past the picture.
-GLOW_FAST_TILE :: 32
+GLOW_FAST_TILE :: 16                      // f64 sums: the rings keep the size in bytes they had
 GLOW_BOX_MAX :: 256                       // half width of a box: a sigma up to 256 samples
 GLOW_RING :: 2 * GLOW_BOX_MAX + 1
 
@@ -294,13 +294,13 @@ glowColumnsFast :: proc(rows: ^Rows, sigma: f32, plane: int) {
 }
 
 // The three boxes down the columns, a tile of columns at a time: f1 is the first box of the scratch rows, f2 the box of f1, the glow the box of f2. Each is a running sum along the rows; two rings of
-// the last 2 * half + 1 rows of f1 and f2 hold what leaves the window. A band starts its sums from the rows around its first row (so a band is the whole to the rounding of the sums).
+// the last 2 * half + 1 rows of f1 and f2 hold what leaves the window. The inputs are rounded to multiples of 2^-20 and the sums run in f64: integers below 2^53 add without rounding, so a running sum is the same number wherever a band starts it, and any number of threads gives the same picture bit for bit (a sum in f32 depended on where it began).
 @(private="file")
 GlowTile :: struct {
     whole: ^Rows,
     x0, n, width, half, size, u: int,
-    sum1: [GLOW_FAST_TILE]f32,
-    ring1: [GLOW_RING][GLOW_FAST_TILE]f32,
+    sum1: [GLOW_FAST_TILE]f64,
+    ring1: [GLOW_RING][GLOW_FAST_TILE]f64,
 }
 
 @(private="file")
@@ -309,13 +309,17 @@ glowInput :: proc(g: ^GlowTile, r: int) -> []f32 { return g.whole.scratch[clamp(
 @(private="file")
 glowSlot :: proc(r, size: int) -> int { return ((r % size) + size) % size }
 
+// The input of a sum: the value in units of 2^-20. Adding 2^23 and taking it away rounds a float32 to a whole number (nearest even), exactly the same on every row and band
+@(private="file")
+glowQuantum :: #force_inline proc(v: f32) -> f64 { return f64((v * 1048576 + 8388608) - 8388608) }
+
 // f1 of the next row: the window of the scratch rows moves one row down
 @(private="file")
 glowAdvance :: proc(g: ^GlowTile) {
     g.u += 1
     add, drop := glowInput(g, g.u + g.half), glowInput(g, g.u - g.half - 1)
     slot: int = glowSlot(g.u, g.size)
-    for i in 0 ..< g.n { g.sum1[i] += add[i] - drop[i]; g.ring1[slot][i] = g.sum1[i] }
+    for i in 0 ..< g.n { g.sum1[i] += glowQuantum(add[i]) - glowQuantum(drop[i]); g.ring1[slot][i] = g.sum1[i] }
 }
 
 @(private="file")
@@ -329,40 +333,40 @@ glowRowsFast :: proc(whole: Rows, rows: ^Rows, glow, sigma: f32, plane: int) {
         return
     }
     size: int = 2 * half + 1
-    scale: f32 = glow / f32(size * size * size)
+    scale: f32 = glow / (f32(size * size * size) * 1048576)
     whole_rows: Rows = whole
     g: GlowTile = {whole = &whole_rows, width = width, half = half, size = size}
-    ring2: [GLOW_RING][GLOW_FAST_TILE]f32
+    ring2: [GLOW_RING][GLOW_FAST_TILE]f64
     for x0 := 0; x0 < width; x0 += GLOW_FAST_TILE {
         n: int = min(GLOW_FAST_TILE, width - x0)
         g.x0, g.n = x0, n
         g.sum1 = {}
         // f1 of the row first - 2 half directly, then the rows up to `first` by the running sum
         g.u = first - 2 * half
-        for j in -half ..= half { row: []f32 = glowInput(&g, g.u + j); for i in 0 ..< n { g.sum1[i] += row[i] } }
+        for j in -half ..= half { row: []f32 = glowInput(&g, g.u + j); for i in 0 ..< n { g.sum1[i] += glowQuantum(row[i]) } }
         for i in 0 ..< n { g.ring1[glowSlot(g.u, size)][i] = g.sum1[i] }
         for g.u < first { glowAdvance(&g) }
         // f2 of the row first - half is the sum of the ring, the next ones by the running sum up to first + half; the glow of `first` is the sum of f2 over them
-        sum2, out: [GLOW_FAST_TILE]f32
+        sum2, out: [GLOW_FAST_TILE]f64
         for k in 0 ..< size { for i in 0 ..< n { sum2[i] += g.ring1[k][i] } }
         r: int = first - half
         for i in 0 ..< n { ring2[glowSlot(r, size)][i] = sum2[i] }
         for r += 1; r <= first + half; r += 1 {
-            old: [GLOW_FAST_TILE]f32 = g.ring1[glowSlot(r + half, size)]
+            old: [GLOW_FAST_TILE]f64 = g.ring1[glowSlot(r + half, size)]
             glowAdvance(&g)
             for i in 0 ..< n { sum2[i] += g.ring1[glowSlot(r + half, size)][i] - old[i] }
             for i in 0 ..< n { ring2[glowSlot(r, size)][i] = sum2[i] }
         }
         for k in 0 ..< size { for i in 0 ..< n { out[i] += ring2[k][i] } }
-        for i in 0 ..< n { data[x0 + i] += scale * out[i] }
+        for i in 0 ..< n { data[x0 + i] += scale * f32(out[i]) }
         for row in 1 ..< rows.count {
             r = first + row + half
-            old1: [GLOW_FAST_TILE]f32 = g.ring1[glowSlot(r + half, size)]
+            old1: [GLOW_FAST_TILE]f64 = g.ring1[glowSlot(r + half, size)]
             glowAdvance(&g)
             for i in 0 ..< n { sum2[i] += g.ring1[glowSlot(r + half, size)][i] - old1[i] }
             slot2: int = glowSlot(r, size)
             for i in 0 ..< n { out[i] += sum2[i] - ring2[slot2][i]; ring2[slot2][i] = sum2[i] }
-            for i in 0 ..< n { data[row * width + x0 + i] += scale * out[i] }
+            for i in 0 ..< n { data[row * width + x0 + i] += scale * f32(out[i]) }
         }
     }
 }
@@ -913,14 +917,14 @@ test_a_glow_wider_than_the_taps_falls_off_with_the_distance_past_them :: proc(t:
     width, count :: 400, 9
     storage: []f32 = make([]f32, 4 * width * count)
     rows: Rows = crtRows(storage, width, count)
-    rows.y[4 * width + 200] = 1
+    rows.y[4 * width + 200] = 64                                         // a lone point: the far tail is a few millionths of it, which the sums of the fast glow (units of 2^-20) keep
     crt: Crt = SettingsDefault().crt
     crt.glow, crt.glow_radius = 1, 0.08                                   // sigma 32: 3 sigma is 96 samples, past the 64 of the taps
     testing.expect(t, glowFast(crt, 0.08 * width), "the box blurs take over")
     passCrtGlowColumns(&rows, crt, 0)
     whole: Rows = rows
     passCrtGlowRows(whole, &rows, crt, 0)
-    near, middle, far: f32 = rows.y[4 * width + 200 + 8], rows.y[4 * width + 200 + 64], rows.y[4 * width + 200 + 120]
+    near, middle, far: f32 = rows.y[4 * width + 200 + 8], rows.y[4 * width + 200 + 64], rows.y[4 * width + 200 + 90]
     testing.expectf(t, near > middle && middle > far && far > 0, "falls off with the distance past the taps too: %v %v %v", near, middle, far)
 }
 
