@@ -100,3 +100,11 @@ Our look matches it within 1 to 4 levels over the grey ramp. The one visible dif
 Following it exactly needs the three colour planes unchanged while each plane is scanlined; the planes are scanlined one after the other in place (plane 0 is stored before plane 1 is read), so it needs a fifth plane of the workspace or a three plane scanline stage. Tried to the point of implementing a `crt_beam_shared`
 control, not kept: the memory cost is out of proportion to one colour's second row.
 
+### What crtsim does (CC0, read 2026-12-05) and the Sim look redone
+
+crtsim has no scanlines: its mask picture (64 x 32, tiled once per source pixel) is uniform down the rows and holds a faint red / green / blue phosphor pattern (lit 255, dark 79; the mask opacity 0.3 and brightness 0.5 turn that into gains of about 0.94 to 1.15),
+and the picture gets an additive wide bloom (a seven sample Poisson blur of about 19 pixels, times 0.1), then barrel distortion. The probe render shows exactly that: constant rows (139 down a grey patch), and along a row red up by 9 % on even pixels, blue up by 10 % on odd pixels, green flat.
+The earlier Sim look had scanlines (fitted as if the beam were needed); without them the same controls reach 3.6 instead of 6.7, with the new mask kind *Red / blue alternate* (`crt_mask` 6: red lit on even pixel columns, blue on odd, green never) 3.12.
+The look sets `flat` (more lines than rows: no scanline gaps) and the alternate mask; gammas 1.59 / 1.60, boost 0.99, mask gains 1.10 / 0.99. Its bloom does not reach what the fit could see on the probe (glow 0.001), so it is not modelled.
+Lesson: look at the vertical profile of a real render before fitting a beam; a fit will find parameters that approximate a structure that is not there.
+
