@@ -90,6 +90,7 @@ Workspace :: struct {
     y, i, q, scratch: []f32,        // width * height each
     previous: [3][]f32,             // the planes of the picture before (Y, I, Q), nil unless the workspace was made with room for them: what a lost block of the compression shows
     alias: [3][]f32,                // the picture as it was before the low resolution stage, in R, G, B (nil unless made with room): the point samples of Aliasing read it
+    sensed: bool,                   // the camera sensor already read the picture (before the fields were woven): the effect skips it
     mosh: MoshPlanes,               // the planes of the replay of keyframes and datamosh (nil unless made with room); `mosh.error` is what the effect adds to the picture
 }
 
