@@ -84,13 +84,14 @@ The same check for the other looks (mean difference / pattern difference): easym
 Superseded: a *triad bloom* tried before (the dark columns of a channel catch up as the channel gets brighter) was judged at the gains of the fit without it, and its refit ran with a control that had been removed (the renders failed and the
 script read a stale picture), so its "no gain" is not a result. The real mechanism, read in the bright pass of crt-royale, is the *Bloom* below.
 
-### Bloom (the idea of crt-royale's bright pass), 2026-12-05
+### Bloom (the bright pass of crt-royale), 2026-12-05
 
-Reading how crt-royale composes its picture (its passes: linearise, scanlines, a bloom estimate, the mask applied, a *bright pass*, a blur, and the blurred bright pass added back): the mask and the amplification push the lit phosphors past white, and what a screen cannot show
-is not clipped but spread sideways by a blur, with the share set by how far the intensity exceeds 1. So the energy is kept and a bright area loses the fringe of the mask. We do the same in a simple way (`crt_bloom`, `crt_bloom_sigma`; our own code from that idea):
-after the mask and the boost a channel keeps min(light, 1) and the excess goes through a horizontal gaussian of sigma pixels, times the share, back onto the row. A test checks that the energy is kept. Refitted with it the Royale look has bloom 0.19, sigma 0.85 pixels, boost 1.43 and diagonal gains
-2.5 to 2.7: probe difference 7.9 (7.8 without), column pattern difference 4.6 (7.0), blue-edge crop 4.3 (4.55). The fringe on saturated blue stays visible (the fit keeps the bloom small because the grey patches get too bright with more); the real shader has more
-going on (a halation blur of the first passes, mask sampling at beam resolution), which this does not model.
+Read in crt-royale: the mask and the amplification (it divides by the mask's average, hence our gains above 1) push lit phosphors past white. Its bright pass takes, per pixel, the share of the light that would clip, `ratio = clamp(((1 - spill) / (u * light) - 1) / (centre - 1), 0, 1)`
+(`spill` = u times what a gaussian blur says the neighbours put on the pixel, `centre` the centre weight of the gaussian, `u` = 0.8), blurs that share with a gaussian whose sigma blurs a triad, and adds it back; the diffusion is a plain 7.5 % crossfade to a blurry copy.
+We implement the bright pass in this form (`crt_bloom` = u, `crt_bloom_sigma`; our own code from the idea): pixels that stay below white are untouched, those that would clip give a growing share to their neighbours, energy is kept (a test). A first version that spread only light past white
+(excess over 1) fitted worse (probe 7.9, pattern 4.6); this one, refitted from a start with a lower boost, ends on bloom 0.82 (crt-royale's own 0.8) and sigma 1.0: probe difference 7.36, column pattern 3.5, blue-edge crop 4.5.
+The fit has two basins: the first start (boost 1.3) stayed at bloom 0.34 and 7.9. The fringe on saturated blue is fainter but still visible near the edge; the real picture also carries the halation blur of the earlier passes (a smooth blue gradient next to the green), not modelled.
+The look's glow (0.21) plays the part of the diffusion.
 
 ### What crt-easymode does (read 2026-12-05)
 
