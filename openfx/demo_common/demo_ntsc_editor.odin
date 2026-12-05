@@ -796,6 +796,30 @@ editorScript: []kit.Step = {
         if !editorLoadPicture(ctx, s, s.file_bytes[:len(encoded)], "wide.png") { return false }
         return s.width == EDITOR_MAX_WIDTH && s.height == 10 && abs(s.source[0] - 200.0 / 255) < 0.01
     }, "a picture wider than the buffer is averaged down"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        // the biggest picture the editor takes: a full HD frame with the Royale look renders, whole (the planes come from the host memory, not the arena)
+        s: ^EditorState = editor
+        big: image.Image = {width = EDITOR_MAX_WIDTH, height = EDITOR_MAX_HEIGHT, channels = 4, depth = 8}
+        resize(&big.pixels, big.width * big.height * 4)
+        defer image.destroy(&big)
+        for y in 0 ..< big.height {
+            for x in 0 ..< big.width {
+                k: int = (y * big.width + x) * 4
+                big.pixels[k], big.pixels[k + 1], big.pixels[k + 2], big.pixels[k + 3] = u8(x * 255 / big.width), u8(y * 255 / big.height), u8(((x / 64 + y / 64) % 2) * 255), 255
+            }
+        }
+        encoded: [dynamic]u8
+        defer delete(encoded)
+        if png.save_to_buffer(&encoded, &big) != nil { return false }
+        bytes: []u8 = make([]u8, len(encoded), context.temp_allocator)
+        copy(bytes, encoded[:])
+        if !editorLoadPicture(ctx, s, bytes, "hd.png") { return false }
+        editorApplyPreset(s, EDITOR_PRESETS[6].json, true)
+        editorUpdate(ctx, s)
+        low, high: f32 = 1, 0
+        for k in 0 ..< s.width * s.height * 4 { low, high = min(low, s.output[k]), max(high, s.output[k]) }
+        return s.width == EDITOR_MAX_WIDTH && s.height == EDITOR_MAX_HEIGHT && high > 0.3 && high == high && low == low
+    }, "a full HD picture renders with the Royale look"),
     // the picture of the golden: the test card with the Royale look (the checks above changed the picture and the controls)
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         s: ^EditorState = editor
