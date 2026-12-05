@@ -17,6 +17,7 @@ package ntsc
 
 import "core:math"
 import "core:testing"
+import su "../../simd"
 
 ChromaSubsampling :: enum u8 {
     FULL,           // 4:4:4
@@ -163,8 +164,51 @@ dctBlockOf :: proc(block: ^Block, table: ^DctTable, inverse: bool, $N: int) {
 }
 
 // The sizes the codecs use have loops of a size the compiler knows (it unrolls them and runs the sums on vectors); the same sums as the general one
+// The same sums compiled for AVX (256 bit vectors, no FMA: a fused multiply add rounds once and would change the numbers, the same plain multiply and add on eight lanes gives the same ones).
+// Chosen once by the CPU of the machine (`su.CpuLevel`, which `SIMD_LEVEL` can lower for tests)
+@(private="file")
+compAvxUsable :: proc() -> bool {
+    return su.LevelUsable(.AVX, su.CpuLevel())
+}
+
+@(private="file")
+dctBlockAvx :: proc(block: ^Block, table: ^DctTable, inverse: bool, $N: int) {
+    when ODIN_ARCH == .amd64 { dctBlockAvxKernel(block, table, inverse, N) }
+}
+
+when ODIN_ARCH == .amd64 {
+    @(private="file", enable_target_feature = su.FEATURES_AVX)
+    dctBlockAvxKernel :: proc(block: ^Block, table: ^DctTable, inverse: bool, $N: int) {
+        tmp: Block
+        first: ^[COMP_BLOCK_MAX][COMP_BLOCK_MAX]f32 = &table.t if inverse else &table.tt
+        for y in 0 ..< N {
+            for x in 0 ..< N {
+                sample: f32 = block[y][x]
+                for u in 0 ..< N { tmp[y][u] += sample * first[x][u] }
+            }
+        }
+        for v in 0 ..< N {
+            row: [COMP_BLOCK_MAX]f32
+            for y in 0 ..< N {
+                weight: f32 = table.t[y][v] if inverse else table.t[v][y]
+                for u in 0 ..< N { row[u] += tmp[y][u] * weight }
+            }
+            for u in 0 ..< N { block[v][u] = row[u] }
+        }
+    }
+}
+
 @(private="file")
 dctBlock :: proc(block: ^Block, n: int, table: ^DctTable, inverse: bool) {
+    when ODIN_ARCH == .amd64 {
+        if compAvxUsable() {
+            switch n {
+            case 4: dctBlockAvx(block, table, inverse, 4); return
+            case 8: dctBlockAvx(block, table, inverse, 8); return
+            case 16: dctBlockAvx(block, table, inverse, 16); return
+            }
+        }
+    }
     switch n {
     case 4: dctBlockOf(block, table, inverse, 4)
     case 8: dctBlockOf(block, table, inverse, 8)
@@ -262,8 +306,23 @@ compPlane :: proc(data: []f32, rows: Rows, comp: Compression, luma: bool, pass: 
                     for cu in 0 ..< n { block[cv][cu] = (line[cu] - centre) * 255 }
                 }
             }
+            // a whole block of samples more than one pixel wide (the subsampled colours): no clamping, the sums read the rows straight
+            whole: bool = !direct && x1 - x0 == px && y1 - y0 == py
+            if whole {
+                inverse_area: f32 = 1 / f32(cw * ch)
+                for cv in 0 ..< n {
+                    for cu in 0 ..< n {
+                        sum: f32
+                        for yy in 0 ..< ch {
+                            line: []f32 = data[(ty + cv * ch + yy - a) * width + tx + cu * cw:][:cw]
+                            for xx in 0 ..< cw { sum += line[xx] }
+                        }
+                        block[cv][cu] = (sum * inverse_area - centre) * 255
+                    }
+                }
+            }
             for cv in 0 ..< n {
-                if direct { break }
+                if direct || whole { break }
                 for cu in 0 ..< n {
                     // the pixels of the sample that are in the picture (a sample outside of it takes the nearest line of pixels)
                     sx0: int = clamp(tx + cu * cw, x0, x1 - 1)
@@ -292,6 +351,18 @@ compPlane :: proc(data: []f32, rows: Rows, comp: Compression, luma: bool, pass: 
                 for cv in 0 ..< n {
                     line: []f32 = data[(ty + cv - a) * width + tx:][:n]
                     for cu in 0 ..< n { line[cu] = block[cv][cu] / 255 + centre }
+                }
+                continue
+            }
+            if whole {
+                for cv in 0 ..< n {
+                    for yy in 0 ..< ch {
+                        line: []f32 = data[(ty + cv * ch + yy - a) * width + tx:][:px]
+                        for cu in 0 ..< n {
+                            value: f32 = block[cv][cu] / 255 + centre
+                            for xx in 0 ..< cw { line[cu * cw + xx] = value }
+                        }
+                    }
                 }
                 continue
             }
