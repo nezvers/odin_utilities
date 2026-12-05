@@ -211,6 +211,7 @@ editorInit :: proc(ctx: ^kit.Context) {
     s.zoom = 0
     s.kit_context = ctx
     ofx.OfxMockThreadsReset()
+    ofx.OfxMockThreadsParallel(true)           // the render of the plug-in runs its bands on real threads, as a host does
     ofx.OfxMockMemoryUseHeap(true)             // the plug-in asks the host for the planes of the picture: more than the arena of the mock
 
     io: fb.Io
@@ -576,6 +577,7 @@ editorRender :: proc(ctx: ^kit.Context, s: ^EditorState) {
 editorWorkerMain :: proc(t: ^thread.Thread) {
     s: ^EditorState = cast(^EditorState)t.data
     ofx.OfxMockMemoryUseHeap(true)
+    ofx.OfxMockThreadsParallel(true)
     for {
         sync.sema_wait(&s.worker.request)
         if sync.atomic_load(&s.worker.quit) { break }
