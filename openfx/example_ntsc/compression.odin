@@ -119,12 +119,10 @@ compBandRows :: proc(comp: Compression, pass, count, part, parts: int) -> (from,
 // The transform
 
 // The basis: t[u][x] the weight of sample x in coefficient u, and the same turned around (tt[x][u]) so that both products are read along the row
-@(private="file")
 DctTable :: struct {
     t, tt: [COMP_BLOCK_MAX][COMP_BLOCK_MAX]f32,
 }
 
-@(private="file")
 dctTable :: proc(n: int) -> (table: DctTable) {
     for u in 0 ..< n {
         a: f32 = math.sqrt(f32(1) / f32(n)) if u == 0 else math.sqrt(f32(2) / f32(n))
@@ -517,95 +515,6 @@ passCompDeblockRows :: proc(whole: Rows, rows: ^Rows, comp: Compression, plane: 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 // Errors
 
-errorBlock :: proc(comp: Compression) -> int {
-    return max(comp.block, 8)
-}
-
-// The blocks lost in the row of blocks `by` (as the pixel ranges of columns) and the chance of a single one: decided from the frame, the row and the column of the block, nothing else
-compLost :: proc(ctx: ^Context, comp: Compression, bx, by, blocks_across: int) -> bool {
-    if comp.loss <= 0 { return false }
-    rng: Rng = RngMix(RngMix(RngForPass(ctx, .COMPRESSION), u64(by) + 1), 1)
-    switch comp.pattern {
-    case .PACKETS:
-        // runs of blocks in reading order: a row may hold one that starts anywhere
-        if RngFloat(&rng) >= comp.loss * 1.5 { return false }
-        start: int = int(RngFloat(&rng) * f32(blocks_across))
-        length: int = 1 + int(RngFloat(&rng) * comp.loss * f32(blocks_across) * 0.6)
-        return bx >= start && bx < start + length
-    case .DV_TAPE:
-        block_rng: Rng = RngMix(RngMix(RngForPass(ctx, .COMPRESSION), u64(by) + 1), u64(bx) + 2)
-        return RngFloat(&block_rng) < comp.loss * 0.08
-    case .CLOGGED_HEAD:
-        return RngFloat(&rng) < comp.loss * 0.3
-    }
-    return false
-}
-
-// The value of a lost block of a plane: gray, or the green of a picture of zeros
-@(private="file")
-concealed :: proc(comp: Compression, plane: int) -> f32 {
-    y, i, q := RgbToYiq(0, 0.53, 0)
-    switch comp.concealment {
-    case .GRAY: return 0.5 if plane == 0 else 0
-    case .GREEN: return y if plane == 0 else i if plane == 1 else q
-    case .LAST_PICTURE, .STRETCHED:                // these two show picture, see passCompLoss
-    }
-    return 0
-}
-
-// The lost blocks of one plane into the scratch (the others copied); stored by `passResolutionStore`
-passCompLoss :: proc(ctx: ^Context, whole: Rows, rows: ^Rows, comp: Compression, plane: int) {
-    width: int = rows.width
-    size: int = errorBlock(comp)
-    across: int = (width + size - 1) / size
-    data: []f32 = workPlane(whole, plane)
-    previous: []f32 = whole.previous[plane]
-    for row in 0 ..< rows.count {
-        y: int = rows.first + row
-        by: int = y / size
-        for x in 0 ..< width {
-            value: f32 = data[y * width + x]
-            if compLost(ctx, comp, x / size, by, across) {
-                switch comp.concealment {
-                case .STRETCHED: value = data[max(by * size - 1, 0) * width + x]
-                case .LAST_PICTURE: if previous != nil { value = previous[y * width + x] }          // the picture before, when the host gave one
-                case .GRAY, .GREEN: value = concealed(comp, plane)
-                }
-            }
-            rows.scratch[row * width + x] = value
-        }
-    }
-}
-
-// Bit errors: a block turns into stripes, or a level error is carried along the row to its end
-passCompErrors :: proc(ctx: ^Context, rows: ^Rows, comp: Compression) {
-    if comp.bit_errors <= 0 { return }
-    width: int = rows.width
-    size: int = errorBlock(comp)
-    across: int = (width + size - 1) / size
-    for row in 0 ..< rows.count {
-        y: int = rows.first + row
-        by: int = y / size
-        for bx in 0 ..< across {
-            rng: Rng = RngMix(RngMix(RngForPass(ctx, .COMPRESSION), u64(by) + 100), u64(bx) + 7)
-            if RngFloat(&rng) >= comp.bit_errors * 0.03 { continue }
-            kind: f32 = RngFloat(&rng)
-            amount: f32 = (RngFloat(&rng) - 0.5) * 0.8
-            x0: int = bx * size
-            if kind < 0.5 {
-                // detail that is decoded wrong: a bright striped or checkered pattern
-                for x in x0 ..< min(x0 + size, width) {
-                    rows.y[row * width + x] += 0.35 * (1 if ((x - x0) / 2 + (y % size) / 2) % 2 == 0 else -1) * (amount + 0.1 * math.sign(amount))
-                }
-            } else {
-                // a level error that goes on along the row
-                plane: []f32 = rows.y if kind < 0.75 else rows.i if kind < 0.9 else rows.q
-                for x in x0 ..< width { plane[row * width + x] += amount * 0.5 }
-            }
-        }
-    }
-}
-
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 @(private="file")
@@ -705,73 +614,6 @@ test_a_band_of_rows_gives_the_same_picture_as_the_whole_and_the_grid_moves_with_
     from, to := compBandRows(comp, 0, count, 0, 1)
     testing.expect_value(t, from, 0)
     testing.expect_value(t, to, count)
-}
-
-@(test)
-test_data_loss_is_decided_by_the_block_and_the_frame_and_shows_gray_green_or_the_row_above :: proc(t: ^testing.T) {
-    comp: Compression = compDefault()
-    comp.enabled, comp.loss, comp.pattern, comp.concealment = true, 1, .DV_TAPE, .GRAY
-    lost: int
-    for frame in 0 ..< 20 {
-        ctx: Context = {frame = frame}
-        for by in 0 ..< 10 { for bx in 0 ..< 10 { if compLost(&ctx, comp, bx, by, 10) { lost += 1 } } }
-    }
-    testing.expect(t, lost > 50 && lost < 400, "single blocks are lost: about 8 in 100 at the top of the knob")
-    ctx: Context = {frame = 1}
-    a, b: bool = compLost(&ctx, comp, 3, 4, 10), compLost(&ctx, comp, 3, 4, 10)
-    testing.expect_value(t, a, b)
-    comp.loss = 0
-    testing.expect(t, !compLost(&ctx, comp, 3, 4, 10), "nothing is lost with the knob down")
-
-    width, count :: 16, 16
-    storage: [4 * width * count]f32
-    rows: Rows = compRows(storage[:], width, count)
-    for k in 0 ..< width * count { rows.y[k] = 0.9 }
-    comp.loss, comp.pattern = 1, .CLOGGED_HEAD
-    comp.concealment = .GRAY
-    whole: Rows = rows
-    ctx = {frame = 0}
-    for frame in 0 ..< 10 {
-        ctx = {frame = frame}
-        passCompLoss(&ctx, whole, &rows, comp, 0)
-        for k in 0 ..< width * count { if rows.scratch[k] == 0.5 { return } }
-    }
-    testing.expect(t, false, "some frame of ten loses a row of blocks, shown as gray")
-}
-
-@(test)
-test_a_lost_block_shows_the_picture_before_when_there_is_one :: proc(t: ^testing.T) {
-    width, count :: 16, 16
-    storage: [7 * width * count]f32
-    plane: int = width * count
-    rows: Rows = compRows(storage[:], width, count)
-    rows.previous = {storage[4 * plane:5 * plane], storage[5 * plane:6 * plane], storage[6 * plane:7 * plane]}
-    for k in 0 ..< plane { rows.y[k], rows.previous[0][k] = 0.9, 0.2 }
-    comp: Compression = compDefault()
-    comp.enabled, comp.loss, comp.pattern, comp.concealment = true, 1, .CLOGGED_HEAD, .LAST_PICTURE
-    whole: Rows = rows
-    for frame in 0 ..< 10 {
-        ctx: Context = {frame = frame}
-        passCompLoss(&ctx, whole, &rows, comp, 0)
-        for k in 0 ..< plane { if rows.scratch[k] == 0.2 { return } }
-    }
-    testing.expect(t, false, "a block lost in some frame of ten shows the picture before")
-}
-
-@(test)
-test_a_lost_block_stays_as_it_is_when_the_host_gave_no_picture_before :: proc(t: ^testing.T) {
-    width, count :: 16, 16
-    storage: [4 * width * count]f32
-    rows: Rows = compRows(storage[:], width, count)
-    for k in 0 ..< width * count { rows.y[k] = 0.9 }
-    comp: Compression = compDefault()
-    comp.enabled, comp.loss, comp.pattern, comp.concealment = true, 1, .CLOGGED_HEAD, .LAST_PICTURE
-    whole: Rows = rows
-    for frame in 0 ..< 10 {
-        ctx: Context = {frame = frame}
-        passCompLoss(&ctx, whole, &rows, comp, 0)
-        for k in 0 ..< width * count { testing.expect_value(t, rows.scratch[k], f32(0.9)) }
-    }
 }
 
 @(test)
