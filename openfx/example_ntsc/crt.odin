@@ -19,10 +19,16 @@ CrtMask :: enum u8 {
     DOTS,           // dot triads, every second row shifted
 }
 
+CrtBeam :: enum u8 {
+    ROWS,           // each row is weighed by its distance to the middle of the scanline it belongs to
+    TWO_LINES,      // each row takes the light of the two scanlines around it (Hyllian's model)
+}
+
 Crt :: struct {
     enabled: bool,
     input_gamma, output_gamma, boost: f32,
     lines: int,                         // scanlines of the picture; 0: the rows of the low resolution picture, or all rows
+    beam: CrtBeam,
     scan_min, scan_max, scan_shape: f32,// the beam's size on a dark and on a bright picture, its shape (1: a Gaussian, more: flatter with sharper edges)
     glow, glow_radius: f32,             // how much light bleeds, and how far (a share of the width)
     mask: CrtMask,
@@ -294,6 +300,61 @@ glowRowsFast :: proc(whole: Rows, rows: ^Rows, glow, sigma: f32, plane: int) {
             slot2: int = glowSlot(r, size)
             for i in 0 ..< n { out[i] += sum2[i] - ring2[slot2][i]; ring2[slot2][i] = sum2[i] }
             for i in 0 ..< n { data[row * width + x0 + i] += scale * out[i] }
+        }
+    }
+}
+
+// The beam of Hyllian's CRT shader (MIT licence), on the rows of the picture: the scanlines are the lines of the picture, a row at the fraction `fp` between the middles of two of them is lit by both,
+// each through a Gaussian of its distance (scaled by strength over the square of the beam width, which grows with the line's colour): a bright line is wide, a dark one thin and leaves a gap.
+// The knobs map so that the defaults are the shader's: min width = beam dark * 1.44 (0.72), max width = beam bright / 1.5 (1.0); a shape below 1 takes the shader's soft (smoothstep) profile.
+// The lines are read from the rows nearest their middles (the whole plane: a band reads the rows of the others), the result goes to the scratch (`passResolutionStore` puts it back).
+CRT_TWO_LINES_STRENGTH :: 0.56          // 0.72 of the shader's default minus 0.16 for its Gaussian shape
+CRT_LINE_WEIGHTS :: 2048
+CRT_LINE_WEIGHT_RANGE :: 1.5            // exp(-16 d^2) is 1e-16 there
+
+crtLineWeight :: proc(table: ^[CRT_LINE_WEIGHTS + 1]f32, d: f32) -> f32 {
+    at: f32 = d * (CRT_LINE_WEIGHTS / CRT_LINE_WEIGHT_RANGE)
+    if at >= CRT_LINE_WEIGHTS { return 0 }
+    k: int = int(at)
+    return table[k] + (table[k + 1] - table[k]) * (at - f32(k))
+}
+
+passCrtScanlinesTwoLines :: proc(whole: Rows, rows: ^Rows, crt: Crt, lines: int, plane: int) {
+    width, total: int = rows.width, whole.count
+    data: []f32 = workPlane(whole, plane)
+    out: []f32 = rows.scratch
+    period: f32 = f32(total) / f32(max(lines, 1))
+    if period <= 1.0001 {
+        copy(out[:rows.count * width], workPlane(rows^, plane))
+        return
+    }
+    table: [CRT_LINE_WEIGHTS + 1]f32
+    soft: bool = crt.scan_shape < 1
+    for k in 0 ..= CRT_LINE_WEIGHTS {
+        d: f32 = f32(k) * (CRT_LINE_WEIGHT_RANGE / CRT_LINE_WEIGHTS)
+        if soft {
+            s: f32 = clamp(d / 0.5, 0, 1)
+            table[k] = 1 - s * s * (3 - 2 * s)
+        } else {
+            table[k] = math.exp(-16 * d * d)
+        }
+    }
+    min_width, max_width: f32 = crt.scan_min * 1.44, crt.scan_max / 1.5
+    for row in 0 ..< rows.count {
+        v: f32 = (f32(rows.first + row) + 0.5) / period - 0.5      // the position in lines, a line's middle at a whole number
+        first: int = int(math.floor(v))
+        fp: f32 = v - f32(first)
+        // the rows of the two lines (clamped to the picture: the edge lines repeat)
+        r0: int = clamp(int(math.floor((f32(clamp(first, 0, lines - 1)) + 0.5) * period)), 0, total - 1)
+        r1: int = clamp(int(math.floor((f32(clamp(first + 1, 0, lines - 1)) + 0.5) * period)), 0, total - 1)
+        line0, line1: []f32 = data[r0 * width:][:width], data[r1 * width:][:width]
+        for x in 0 ..< width {
+            c0, c1: f32 = line0[x], line1[x]
+            lum0: f32 = min_width + (max_width - min_width) * clamp(c0, 0, 1)
+            lum1: f32 = min_width + (max_width - min_width) * clamp(c1, 0, 1)
+            w0: f32 = crtLineWeight(&table, CRT_TWO_LINES_STRENGTH * fp / (lum0 * lum0 + 1e-7))
+            w1: f32 = crtLineWeight(&table, CRT_TWO_LINES_STRENGTH * (1 - fp) / (lum1 * lum1 + 1e-7))
+            out[row * width + x] = c0 * w0 + c1 * w1
         }
     }
 }
@@ -660,4 +721,31 @@ test_anti_aliased_lines_keep_a_beam_thinner_than_a_row_that_the_middle_of_a_row_
         brightest[variant] = dimmest
     }
     testing.expectf(t, brightest[1] > brightest[0], "the dimmest line has %v with anti-aliasing, %v without", brightest[1], brightest[0])
+}
+
+@(test)
+test_the_two_line_beam_lets_a_bright_line_bleed_into_the_gap_and_bands_agree_with_the_whole :: proc(t: ^testing.T) {
+    context.allocator = context.temp_allocator
+    width, count, lines :: 4, 32, 8                  // a line is four rows; the line 3 (rows 12 .. 15) is bright, the others dark
+    crt: Crt = SettingsDefault().crt
+    storage: []f32 = make([]f32, 4 * width * count)
+    whole: Rows = WorkspaceRows(&{}, 0, 0)
+    workspace: Workspace = WorkspaceMake(storage, width, count)
+    for row in 0 ..< count { for x in 0 ..< width { workspace.y[row * width + x] = 1 if row / 4 == 3 else 0 } }
+    whole = WorkspaceRows(&workspace, 0, count)
+    passCrtScanlinesTwoLines(whole, &whole, crt, lines, 0)
+    result: []f32 = make([]f32, width * count)
+    copy(result, workspace.scratch)
+    middle, edge, gap, far: f32 = result[13 * width], result[12 * width], result[16 * width], result[24 * width]
+    testing.expectf(t, middle > 0.9, "the middle of the bright line is lit: %v", middle)
+    testing.expectf(t, edge > 0 && edge < middle, "the edge of the line is dimmer: %v", edge)
+    testing.expectf(t, gap > 0 && gap < edge, "the light reaches into the gap below the bright line: %v", gap)
+    testing.expectf(t, far == 0, "a dark line stays dark: %v", far)
+    // a band reads the rows of the others: the same rows as the whole
+    for from in ([]int{0, 10, 21}) {
+        to: int = min(from + 11, count)
+        band: Rows = RowsBand(whole, from, to - from)
+        passCrtScanlinesTwoLines(whole, &band, crt, lines, 0)
+        for row in from ..< to { for x in 0 ..< width { testing.expect(t, workspace.scratch[row * width + x] == result[row * width + x], "a band gives the rows of the whole") } }
+    }
 }
