@@ -35,9 +35,11 @@ The same fit on the probe (mean difference of 255, our defaults with the mask on
 | crtglow_gauss | 33.1 | 4.2 | | | | the same with glow 0.31 |
 | crt-easymode | 17.8 | 4.2 | 3.2 | 4.7 | 4.4 | grille mask, input gamma 1.93, output 1.8, boost 1.19, mask dark 0.7, beam 0.61 / 1.53 |
 | crtsim | 29.8 | 6.7 | | | | no mask visible, glow 0.21, beam 0.69 / 1.45 / shape 0.8 |
-| crt-royale | 23.6 | 10.5 | 17.7 | 4.7 | 3.1 | its colour patches fit (strong grille), its grey ones do not: the mask pattern differs from a plain grille |
+| crt-royale | 23.6 | 10.5 | 17.7 | 4.7 | 3.1 | its mask is our grille in the same phase (red, green, blue by the pixel column), but soft: at grey 153 a lit phosphor reads 252 and its neighbours 93 and 77 on a red pixel, 130 and 128 on a green one (the middle phosphor gets light from both sides), and the contrast falls as the picture brightens (86 against 24 at grey 51, 255 against 251 at 255). A hard lit / dark mask cannot follow that; a mask softness (bleed between neighbouring phosphors) would |
 | crt-aperture | 19.5 | 10.4 with Beam position 0.125 (14.3 without) | 20.4 | 14.0 | 1.4 | its beam is not centred between two rows (rows 70 / 140 / 172 / 140 at grey 153): the control Beam position (`crt_scan_phase`) moves the middle of the beam; 0.125 with four rows a line is the shader's. The rest is its own mask and filtering |
 | crt-hyllian | 25.1 | 19.0 | 24.2 | 25.1 | 1.4 | the scanline profile matches (rows 100 / 171 / 169 / 96 against ours 94 / 163 / 163 / 94) but its first pass is a colour look-up table (Sony Wega), which changes every colour: no control of ours does that |
 
 Reading the probe also gave the shapes to expect: easymode's mask is a 3 pixel RGB grille at 0.7 strength, its rows go 30 / 44 / 44 / 30 at grey 51 and 225 / 250 / 250 / 225 at 255 (the beam widens with brightness); the glow shaders lose their
 scanlines at full white (255 on every row) because the glow fills the gaps; crtsim has no scanlines on flat grey at all (its bloom and mask only).
+
+(A first reading of royale's mask suggested a shifted pattern; that was a mistake of mine: the columns were counted from the patch, not from the picture. With absolute columns the phase is ours, so no mask offset control was added.)
