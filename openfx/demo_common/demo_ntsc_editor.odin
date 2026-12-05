@@ -164,6 +164,8 @@ EditorState :: struct {
     render_ms: f32,
     worker: EditorWorker,
     load_id: ui.Id,
+    slider_id: ui.Id,                               // the last double slider declared (a script drags it)
+    slider_index: int,
     preset_id, pick_id: ui.Id,
     select_ids: [EDITOR_SLOTS]ui.Id,                                 // where the buttons were in the last frame (a script clicks them)
     unload_ids: [EDITOR_SLOTS]ui.Id,
@@ -944,6 +946,7 @@ editorParamWidget :: proc(s: ^EditorState, i: int) {
     switch param.type {
     case ofx.OFX_PARAM_TYPE_DOUBLE:
         _, minimum, maximum, _ := ofx.OfxMockParamDouble(&slot.mock, param.name)
+        s.slider_id, s.slider_index = ui.UiId(c, name), i
         ui.UiSlider(c, name, &slot.values[i][0], f32(minimum), f32(maximum), {ui.Grow(), {}}, default_value = s.slot.defaults_values[i][0])
     case ofx.OFX_PARAM_TYPE_INTEGER:
         minimum, _ := ofx.OfxMockGetInt(param.set, ofx.OFX_PARAM_PROP_MIN)
@@ -1168,6 +1171,8 @@ editorPictureDraw :: proc(c: ^ui.Context, info: ^ui.DrawInfo) {
 // The test
 
 editorTarget: ui.Vec2
+editorDragEnd: ui.Vec2
+editorDragBefore: f32
 
 // The middle of a button of the last frame, for a click of the script
 editorFind :: proc(id: ui.Id) -> bool {
@@ -1489,4 +1494,29 @@ editorScript: []kit.Step = {
     kit.Wait(2),
     kit.WaitUntil(editorSettled, "Scanlines is loaded and the chain is rendered", 120),
     kit.Check(proc(ctx: ^kit.Context) -> bool { s: ^EditorState = editor; return s.order_count == 3 && s.slots[s.order[2]].label == "Scanlines" }, "Load put Scanlines at the end of the chain"),
+    // a real drag on a slider: press in the middle of the last slider of Scanlines, move to the right, release
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        s: ^EditorState = editor
+        for k in 0 ..< s.order_count { if s.slots[s.order[k]].label == "Scanlines" { return editorFind(s.select_ids[s.order[k]]) } }
+        return false
+    }, "the row of Scanlines is there"),
+    kit.ClickAt(&editorTarget),
+    kit.Wait(4),
+    kit.WaitUntil(editorSettled, "the picture is rendered", 60),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        editorDragBefore = editor.slot.values[editor.slider_index][0]
+        ok: bool = editor.slot.label == "Scanlines" && editorFind(editor.slider_id)
+        editorDragEnd = {editorTarget.x + 80, editorTarget.y}
+        return ok
+    }, "a slider of Scanlines is there"),
+    kit.MoveAt(&editorTarget),
+    kit.Wait(2),
+    kit.MouseDownStep(),
+    kit.Wait(2),
+    kit.MoveAt(&editorDragEnd),
+    kit.Wait(3),
+    kit.MouseUpStep(),
+    kit.Wait(3),
+    kit.WaitUntil(editorSettled, "the dragged value is rendered", 60),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return editor.slot.values[editor.slider_index][0] != editorDragBefore }, "a drag on the slider changed the value"),
 }
