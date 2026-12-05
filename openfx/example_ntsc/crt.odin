@@ -11,6 +11,7 @@ package ntsc
 
 import "base:intrinsics"
 import "core:math"
+import "core:simd"
 import "core:testing"
 
 CrtMask :: enum u8 {
@@ -612,7 +613,20 @@ passCrtBloomRow :: proc(rows: ^Rows, crt: Crt, row, at, total: int) {
             for k in max(x0 - radius, 0) ..< min(x1 + radius, width) { reach = max(reach, data[k]) }
             inside: bool = x1 - x0 == BLOOM_BLOCK && x0 >= radius && x1 + radius <= width
             blurs: [BLOOM_BLOCK]f32
-            if inside && crt.bloom * 2 * reach > 1 { blurs = bloomBlur8(data, &weights, radius, x0) } else { inside = false }
+            if inside && crt.bloom * 2 * reach > 1 {
+                // the whole block at once: the same arithmetic as the scalar path below, with the pixels that need nothing (dark, or no bloom reaching white) selected out
+                Lanes :: #simd[BLOOM_BLOCK]f32
+                blurred: Lanes = transmute(Lanes)bloomBlur8(data, &weights, radius, x0)
+                light: Lanes = intrinsics.unaligned_load((^Lanes)(&data[x0]))
+                bloom: Lanes = crt.bloom
+                spill: Lanes = bloom * simd.max(blurred - centre * light, Lanes(0))
+                ratio: Lanes = simd.clamp(((Lanes(1) - spill) / (bloom * light) - Lanes(1)) * (1 / (centre - 1)), Lanes(0), Lanes(1))
+                live: Lanes = simd.select(simd.lanes_gt(light, Lanes(1e-6)) & simd.lanes_gt(bloom * (light + Lanes(reach)), Lanes(1)), Lanes(1), Lanes(0))
+                out: [BLOOM_BLOCK]f32 = transmute([BLOOM_BLOCK]f32)(light * ratio * live)
+                for x in x0 ..< x1 { shares[x] = out[x - x0] }
+                continue
+            }
+            inside = false
             for x in x0 ..< x1 {
                 light: f32 = data[x]
                 shares[x] = 0
