@@ -43,3 +43,14 @@ Reading the probe also gave the shapes to expect: easymode's mask is a 3 pixel R
 scanlines at full white (255 on every row) because the glow fills the gaps; crtsim has no scanlines on flat grey at all (its bloom and mask only).
 
 (A first reading of royale's mask suggested a shifted pattern; that was a mistake of mine: the columns were counted from the patch, not from the picture. With absolute columns the phase is ours, so no mask offset control was added.)
+
+## crt-royale, measured with grey fields (nothing of its code read)
+
+Reading the 16 grey columns of the probe on a bright row, per pixel column phase (red, green, blue phosphor) and channel, in output values:
+- the lit channel of a pixel rises about 1.5 to 1.8 times the input (input 17 -> 26, 51 -> 86, 102 -> 188, 136 -> 243) and clips at 255 from input 153 on: a gain above 1 in the display's encoding, not a darkening mask;
+- the other channels are not a flat "dark" level: the red channel under a green phosphor is 0.73 to 0.85 of the input, under a blue phosphor 0.26 to 0.36, although both neighbour the red phosphor at the same distance, so the light spread is not symmetric
+  (at input 153 a red pixel reads 252 / 93 / 77, a green one 130 / 253 / 128, a blue one 76 / 97 / 252 in R / G / B);
+- the dark row of a scanline rises faster than the bright one (lit red 12 -> 137 -> 255 over the dark row from input 51 to 153 to 221 against 86 -> 252 -> 254), the beam widens strongly with brightness.
+
+A grid over dark, lit and boost with the gammas at 2.2 fitted worse (13.8) than the descent from the earlier fit (10.5), so the two-value mask (lit gain, dark gain) and the boost cannot give this. What would: a 3 x 3 table of gains (phosphor column x channel) in place of "lit" and "dark", with the asymmetry above;
+that is a new mask kind with nine numbers, to be added only if a royale look is wanted. No royale look was added.
