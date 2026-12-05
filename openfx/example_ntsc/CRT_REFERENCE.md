@@ -74,3 +74,9 @@ the optimiser rejected every positive step), so the fringe is not what the probe
 Their renders alternate every output pixel (aperture: red and blue 176, green 136 on one pixel, green 176 and red and blue 136 on the next; hyllian 194 / 115), which the earlier fits missed because they averaged over it: both shaders carry a magenta / green
 pair mask at the output resolution. The mask kind *Magenta / green pair* (`crt_mask` 5, lit and dark gains, size as the others) reproduces it. Refitted with it, aperture goes from 10.4 to 3.9 and hyllian from 16.6 to 6.3 (probe difference), so the horizontal filtering
 that I had suspected was this mask. Both looks use it now (`presets/crt_aperture.json`, `crt_hyllian.json`; 4.0 and 6.3 were still falling at the fifth round).
+
+### Royale refitted for the mask pattern
+
+Comparing the period 3 column pattern of a bright row (what the mean difference hides): the real render has the lit channel at 202 and its neighbours at 53 to 99, ours had 169 and 81 to 96, a pattern difference of 21.6.
+The fit with that pattern in the objective (mean difference plus 0.15 times the pattern difference) lifts the diagonal gains to about 2.2 and lowers the output gamma to 1.36: mean difference 7.8 (was 7.5), pattern difference 7.0. The look uses it.
+The same check for the other looks (mean difference / pattern difference): easymode 4.2 / 4.3, glow_gauss 4.2 / 1.8, glow_lanczos 4.2 / 2.9, sim 6.7 / 4.2, aperture 3.9 / 0.9, hyllian 6.3 / 5.5.
