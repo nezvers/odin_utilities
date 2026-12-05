@@ -3,7 +3,7 @@
 // input is a PNG file, a folder of PNG files (frames in the order of their names) or a PNG strip cut into frames with --strip N.
 // A single picture with --frames N repeats it (the noise follows the frame number, so a still becomes a moving picture).
 // Keyframes, datamosh, added motion and lost blocks that show the last picture need frames to replay: give a folder or a strip (a single picture has no motion to carry),
-// the frame rate for a keyframe interval in seconds is 24.
+// the frame rate for a keyframe interval in seconds is --fps (default 24).
 // One frame writes output.png; several write output_0001.png, output_0002.png ...
 //
 // Options
@@ -16,6 +16,7 @@
 //                      and the alpha of the input is kept, so a sprite sheet stays a sprite sheet
 //   --preset file.json   settings of a preset of ntsc-rs (or NTSCRT), applied where it stands among the options: a later --set wins
 //   --save-preset file.json   write the final settings as a preset of ntsc-rs
+//   --fps N            the rate of the frames, for a keyframe interval in seconds (default 24)
 //   --threads N        threads for the effect (default: all cores; the picture is the same for any number)
 //   --resample nearest|linear   how both resizes sample (default nearest: hard pixels stay hard)
 //
@@ -34,10 +35,10 @@ import "core:testing"
 import "core:thread"
 import ntsc "../.."
 
-USAGE :: "usage: ntsc_png input output.png [--frames N] [--strip N] [--scale-in S] [--scale-out S] [--resample nearest|linear] [--background RRGGBB] [--threads N] [--preset file.json] [--save-preset file.json] [--set name=value]...   |   ntsc_png --list"
+USAGE :: "usage: ntsc_png input output.png [--frames N] [--strip N] [--scale-in S] [--scale-out S] [--resample nearest|linear] [--background RRGGBB] [--fps N] [--threads N] [--preset file.json] [--save-preset file.json] [--set name=value]...   |   ntsc_png --list"
 
 Options :: struct {
-    frames, strip, threads: int,
+    frames, strip, threads, fps: int,
     scale_in, scale_out: f64,
     linear: bool,
     save_preset: string,
@@ -60,7 +61,7 @@ main :: proc() {
         return
     }
     if len(os.args) < 3 { fmt.eprintln(USAGE); os.exit(2) }
-    options: Options = {frames = 1, threads = os.get_processor_core_count(), scale_in = 1, scale_out = 1, values = ntsc.ControlDefaults()}
+    options: Options = {frames = 1, threads = os.get_processor_core_count(), fps = 24, scale_in = 1, scale_out = 1, values = ntsc.ControlDefaults()}
     parseOptions(&options)
     if options.save_preset != "" {
         builder: strings.Builder
@@ -82,7 +83,7 @@ Render :: proc(input, output: string, options: Options) -> (written: int) {
     // everything is allocated here once; a frame allocates nothing but what the decoder of a file needs
     // keyframes: the errors of the decoder that persist (datamosh, added motion, lost blocks showing the last picture) are found again from the last keyframe it received, as the plug-in does
     comp: ntsc.Compression = settings.compression
-    interval: int = ntsc.MoshInterval(comp.keyframes, FRAME_RATE)
+    interval: int = ntsc.MoshInterval(comp.keyframes, options.fps)
     mosh: bool = comp.enabled && interval > 0 && (comp.datamosh > 0 || (comp.motion != .NONE && comp.motion_speed != 0) || (comp.loss > 0 && comp.concealment == .LAST_PICTURE))
     storage: []f32 = make([]f32, ntsc.WorkspaceFloats(width, height, false, mosh, ntsc.AliasWanted(settings.resolution)))
     defer delete(storage)
@@ -144,7 +145,6 @@ Render :: proc(input, output: string, options: Options) -> (written: int) {
     return
 }
 
-FRAME_RATE :: 24                        // the rate of the frames, for the keyframe interval in seconds
 
 // What the replay of keyframes needs to load any frame of the input as the planes the effect works on: the picture itself, scaled and composed like the frame being made
 MoshFrames :: struct {
@@ -184,6 +184,7 @@ parseOptions :: proc(options: ^Options) {
     for i := 3; i < len(os.args); i += 1 {
         switch os.args[i] {
         case "--frames": options.frames = max(int(number(&i)), 1)
+        case "--fps": options.fps = max(int(number(&i)), 1)
         case "--threads": options.threads = max(int(number(&i)), 1)
         case "--preset":
             i += 1
