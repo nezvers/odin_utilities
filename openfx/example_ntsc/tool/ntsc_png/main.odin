@@ -83,7 +83,7 @@ Render :: proc(input, output: string, options: Options) -> (written: int) {
     // everything is allocated here once; a frame allocates nothing but what the decoder of a file needs
     // keyframes: the errors of the decoder that persist (datamosh, added motion, lost blocks showing the last picture) are found again from the last keyframe it received, as the plug-in does
     comp: ntsc.Compression = settings.compression
-    interval: int = ntsc.MoshInterval(comp.keyframes, options.fps)
+    interval: int = ntsc.MoshInterval(comp.keyframes, f64(options.fps))
     mosh: bool = comp.enabled && interval > 0 && (comp.datamosh > 0 || (comp.motion != .NONE && comp.motion_speed != 0) || (comp.loss > 0 && comp.concealment == .LAST_PICTURE))
     storage: []f32 = make([]f32, ntsc.WorkspaceFloats(width, height, false, mosh, ntsc.AliasWanted(settings.resolution)))
     defer delete(storage)
