@@ -110,9 +110,11 @@ testRateReplay :: proc(t: ^testing.T) {
     testing.expect(t, shown == 0, "the next frame does not fit: the keyframe stays")
     _, shown, _ = RateReplay(comp, 6, 5, width, height, &planes, moshTestLoad, &test)
     testing.expect(t, shown < 5, "a starved stream freezes")
-    comp.bitrate = 0.001                                                                 // two bits a pixel: all of it fits
+    // the coarsest quantiser the limit may reach (a scale of 8) still leaves grain more than two bits a pixel, so the generous share is tried on a picture that is cheap to send: a slow ramp
+    for n in 0 ..< 6 { for p in 0 ..< 3 { for k in 0 ..< width * height { test.frames[n][p][k] = 0.002 * f32(k % width) + 0.001 * f32(n) } } }
+    comp.bitrate = 0.001                                                                 // about two bits a pixel: all of it fits
     fill, shown, ok = RateReplay(comp, 6, 4, width, height, &planes, moshTestLoad, &test)
-    testing.expect(t, ok && shown == 4 && fill == 0, "a generous share sends every frame")
+    testing.expectf(t, ok && shown == 4 && fill == 0, "a generous share sends every frame: ok %v shown %v fill %v", ok, shown, fill)
 }
 
 @(test)
