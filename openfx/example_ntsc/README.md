@@ -41,7 +41,7 @@ initial condition (zero or the first sample) and an optional delay.
 turns the values the host gives into `Settings`. Sections with a switch (composite noise, head switching, tracking noise, ringing, luma noise, chroma noise, VHS, scale) are a
 boolean parameter and the parameters of the section; a host without parameter groups shows them in a flat list (the `group` field names the section).
 
-The Royale look (coupled triad mask, bloom, glow after the mask) costs, at 1920 x 1080 (2026-12-05, the bench table "Royale look"), about 30 / 4.5 ms (1 / 8 threads) for the mask and bloom stage (108 / 14 at first; the blur uses its symmetric weights, eight pixels at a time with SIMD, and skips blocks of eight pixels where nothing can clip or nothing is spread; the mask gains come from a per row table),
+The Royale look (coupled triad mask, bloom, glow after the mask) costs, at 1920 x 1080 (2026-12-05, the bench table "Royale look"), about 30 / 4.5 ms (1 / 8 threads) for the mask and bloom stage (108 / 14 at first; the blur uses its symmetric weights, eight pixels at a time with SIMD, and skips blocks of eight pixels where nothing can clip or nothing is spread; the mask gains come from a per row table, so the mask alone is 2.9 / 0.7 and the bloom is the other 27 / 3.8),
 21 / 5 for the glow columns, 12 / 4 for the rows, 21 / 4 for the two lines beam and 40 / 6 for the gamma: about as much as the exact curves and glow of the default CRT.
 
 ## Memory plan (the rules of this repository)
