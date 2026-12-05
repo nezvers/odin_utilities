@@ -78,6 +78,7 @@ needs :: proc(control: Control, values: ^ControlValues) {
     case .COMPRESSION_BIT_ERRORS: values[.COMPRESSION_BLOCK] = 0
     case .CAMERA_LOW_LIGHT: values[.CAMERA_NOISE] = 0.5
     case .CAMERA_HALO: values[.CAMERA_SHARPEN] = 0.5
+    case .CRT_LOOK: values[.CRT_BEAM] = 0
     case .CRT_LINES: values[.RESOLUTION], values[.RESOLUTION_WIDTH] = 1, 24
     case .CRT_SCAN_MIN, .CRT_SCAN_MAX, .CRT_SCAN_SHAPE, .CRT_ANTI_ALIAS, .CRT_BEAM: values[.CRT_LINES] = 16
     case .CRT_SCAN_PHASE: values[.CRT_LINES] = 8                                // four rows of the field a line: with two rows a line the profile is flat whatever its position
