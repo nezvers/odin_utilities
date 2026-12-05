@@ -4,7 +4,7 @@ An image effect that makes a picture look like it went through NTSC composite vi
 [ntsc-rs](https://github.com/ntsc-rs/ntsc-rs) (MIT / ISC / Apache-2.0, a local checkout in the git ignored `references/ntsc-rs`); the code here is written again in Odin
 with the rules of this repository (no hidden allocations, buffers allocated once, plain data), it is not a translation line by line.
 
-Status: done. The 194 controls (`settings.odin`), the filters (`filter.odin`), YIQ and fields (`yiq.odin`), the NTSC chain (`effect.odin`), the noise (`noise.odin`), the VHS stages (`vhs.odin`)
+Status: done. The 203 controls (`settings.odin`), the filters (`filter.odin`), YIQ and fields (`yiq.odin`), the NTSC chain (`effect.odin`), the noise (`noise.odin`), the VHS stages (`vhs.odin`)
 and the plug-in (`ntsc.odin`) are written and tested; it was checked in a real host (Natron) and is listed in the effects demo. Bands of rows run on the host threads, filters and noise use SIMD
 lanes (`## Speed`).
 
@@ -37,7 +37,7 @@ initial condition (zero or the first sample) and an optional delay.
 
 ## Controls
 
-194 controls, all in `CONTROLS` (`settings.odin`) with name, label, kind, range and the default of ntsc-rs; the plug-in defines its parameters from that table and `SettingsFromValues`
+203 controls, all in `CONTROLS` (`settings.odin`) with name, label, kind, range and the default of ntsc-rs; the plug-in defines its parameters from that table and `SettingsFromValues`
 turns the values the host gives into `Settings`. Sections with a switch (composite noise, head switching, tracking noise, ringing, luma noise, chroma noise, VHS, scale) are a
 boolean parameter and the parameters of the section; a host without parameter groups shows them in a flat list (the `group` field names the section).
 
