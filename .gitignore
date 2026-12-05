@@ -53,6 +53,7 @@ providers.local.txt
 /openfx/*.ofx.bundle/
 /openfx/scan_test/
 /openfx/bundles_effects/
+/openfx/bundles_editor/
 # local development tools that need programs from outside (Natron, a build of ntsc-rs): not part of the repository
 /openfx/tool/natron/
 /openfx/example_ntsc/tool/compare/
