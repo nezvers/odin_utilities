@@ -164,6 +164,9 @@ EditorState :: struct {
     worker: EditorWorker,
     load_id: ui.Id,                                 // where the buttons were in the last frame (a script clicks them)
     unload_ids: [EDITOR_SLOTS]ui.Id,
+    switch_ids: [EDITOR_SLOTS]ui.Id,
+    up_ids: [EDITOR_SLOTS]ui.Id,
+    down_ids: [EDITOR_SLOTS]ui.Id,
     kit_context: ^kit.Context,                      // for the texture of a render that a worker finished
     show_original: bool,
     play: bool,
@@ -902,6 +905,7 @@ editorPluginsPanel :: proc(s: ^EditorState, busy: bool) {
         slot: ^EditorSlot = &s.slots[index]
         if ui.UiRow(c, {gap = 6, size = {ui.Grow(), {}}}) {
             ui.UiSwitch(c, fmt.tprintf("##on%d", index), &slot.enabled)
+            s.switch_ids[index] = ui.UiId(c, fmt.tprintf("##on%d", index))
             if ui.UiButton(c, fmt.tprintf("%s%s##select%d", "> " if slot == s.slot else "", slot.label, index), {ui.Grow(), {}}) {
                 s.slot = slot
                 s.preset = 0
@@ -909,7 +913,9 @@ editorPluginsPanel :: proc(s: ^EditorState, busy: bool) {
             // the times differ on every run: a scripted test (the stored pictures) shows none
             if !kit.DEMO_TEST { ui.UiLabelDim(c, fmt.tprintf("%.0f ms", slot.render_ms if slot.enabled else 0)) }
             if ui.UiButton(c, fmt.tprintf("Up##up%d", index), {}, k == 0) { up = k }
+            s.up_ids[index] = ui.UiId(c, fmt.tprintf("Up##up%d", index))
             if ui.UiButton(c, fmt.tprintf("Down##down%d", index), {}, k == s.order_count - 1) { down = k }
+            s.down_ids[index] = ui.UiId(c, fmt.tprintf("Down##down%d", index))
             if ui.UiButton(c, fmt.tprintf("Unload##unload%d", index)) { unload = index }
             s.unload_ids[index] = ui.UiId(c, fmt.tprintf("Unload##unload%d", index))
         }
@@ -1412,4 +1418,33 @@ editorScript: []kit.Step = {
         s: ^EditorState = editor
         return s.order_count == 1 && s.slot != nil && s.slot.label == "NTSC" && s.plugins[0].slot >= 0 && s.output[0] != s.source[0]
     }, "a click on Load loaded the picked plug-in and the effect is on the picture"),
+    // the switch, Down and Up with a second plug-in in the chain, by real clicks
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return editorFind(editor.switch_ids[editor.order[0]]) }, "the switch of the first plug-in is there"),
+    kit.ClickAt(&editorTarget),
+    kit.WaitUntil(editorSettled, "the chain is rendered with the plug-in switched off", 60),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        s: ^EditorState = editor
+        n: int = s.width * s.height * 4
+        for k in 0 ..< n { if s.output[k] != s.source[k] { return false } }
+        return !s.slots[s.order[0]].enabled
+    }, "a click on the switch took the plug-in out of the chain (the picture is the source)"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return editorFind(editor.switch_ids[editor.order[0]]) }, "the switch is still there"),
+    kit.ClickAt(&editorTarget),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        s: ^EditorState = editor
+        brightness: int
+        for i in 0 ..< s.plugin_count { if s.plugins[i].name == "Brightness" { brightness = i } }
+        return s.slots[s.order[0]].enabled && editorPluginLoad(s, brightness) && s.order_count == 2
+    }, "the plug-in is switched on again and Brightness joins the chain"),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return editorFind(editor.down_ids[editor.order[0]]) }, "the Down button of the first row is there"),
+    kit.ClickAt(&editorTarget),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { s: ^EditorState = editor; return s.slots[s.order[0]].label == "Brightness" && s.slots[s.order[1]].label == "NTSC" }, "a click on Down moved NTSC below Brightness"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return editorFind(editor.up_ids[editor.order[1]]) }, "the Up button of the second row is there"),
+    kit.ClickAt(&editorTarget),
+    kit.Wait(3),
+    kit.WaitUntil(editorSettled, "the chain is rendered in the order it has again", 60),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { s: ^EditorState = editor; return s.slots[s.order[0]].label == "NTSC" && s.slots[s.order[1]].label == "Brightness" }, "a click on Up moved NTSC back above Brightness"),
 }
