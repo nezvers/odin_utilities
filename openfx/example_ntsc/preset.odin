@@ -417,6 +417,7 @@ test_the_crt_looks_are_presets_that_switch_the_crt_on :: proc(t: ^testing.T) {
         same = same && from_file.glow == from_look.glow && from_file.glow_radius == from_look.glow_radius && from_file.mask == from_look.mask && (from_file.mask == .COUPLED || (from_file.mask_dark == from_look.mask_dark && from_file.mask_light == from_look.mask_light))
         same = same && (from_file.mask != .COUPLED || from_file.triad == from_look.triad)
         same = same && (from_file.mask == .COUPLED || from_file.tint == from_look.tint || from_look.tint == [9]f32{1, 0, 0, 0, 1, 0, 0, 0, 1} && from_file.tint == [9]f32{1, 0, 0, 0, 1, 0, 0, 0, 1})
+        same = same && from_file.glow_late == from_look.glow_late
         same = same && (from_look.lines == 0 || from_file.lines >= 1024)
         testing.expectf(t, same, "the look %d is the file's numbers", index + 1)
     }
