@@ -102,7 +102,8 @@ Rows :: struct {
     previous: [3][]f32,
     reference: [3][]f32,            // the encoder's picture at the frame before (Video 1: blocks that did not change are skipped); nil when there is none
     alias: [3][]f32,                // the whole picture in R, G, B before the low resolution stage (Aliasing); nil when there is none
-    error: [3][]f32,                // the error of the decoder's picture against the source (keyframes, datamosh), added after the compression; nil when there is none
+    error_whole: [3][]f32,          // the same for the whole picture (a band reads the sample a chroma cell takes its value from, which can lie above the band)
+    error: [3][]f32,                // the error of the decoder's picture against the source (keyframes, datamosh), added to the decoded blocks of the compression, before its errors and display filters; nil when there is none
 }
 
 WorkspaceFloats :: proc(width, height: int, previous: bool = false, mosh: bool = false, alias: bool = false) -> int {
@@ -149,7 +150,7 @@ RowsBand :: proc(rows: Rows, from, count: int) -> Rows {
     }
     for plane in 0 ..< 3 {
         if rows.previous[plane] != nil { band.previous[plane] = rows.previous[plane][low:high] }
-        if rows.error[plane] != nil { band.error[plane] = rows.error[plane][low:high] }
+        if rows.error[plane] != nil { band.error[plane], band.error_whole[plane] = rows.error[plane][low:high], rows.error_whole[plane] }
         if rows.alias[plane] != nil { band.alias[plane] = rows.alias[plane] }          // the whole picture: the point samples read the rows around theirs
         if rows.reference[plane] != nil { band.reference[plane] = rows.reference[plane][low:high] }
     }
@@ -167,7 +168,7 @@ WorkspaceRows :: proc(workspace: ^Workspace, first, count: int) -> Rows {
         if workspace.previous[plane] != nil { rows.previous[plane] = workspace.previous[plane][low:high] }
         if workspace.alias[plane] != nil { rows.alias[plane] = workspace.alias[plane][low:] }          // from the first row of the run to the end of the picture
         if workspace.mosh.before[plane] != nil && workspace.mosh.reference { rows.reference[plane] = workspace.mosh.before[plane][low:high] }
-        if workspace.mosh.error[plane] != nil && workspace.mosh.active { rows.error[plane] = workspace.mosh.error[plane][low:high] }
+        if workspace.mosh.error[plane] != nil && workspace.mosh.active { rows.error[plane], rows.error_whole[plane] = workspace.mosh.error[plane][low:high], workspace.mosh.error[plane] }
     }
     return rows
 }

@@ -136,12 +136,25 @@ moshSearchRow :: proc(vectors: []f32, now, before: []f32, width, height, row: in
     }
 }
 
-// The error of the decoder's picture added to the planes of a band of rows
-moshAdd :: proc(rows: ^Rows) {
-    for k in 0 ..< len(rows.y) {
-        rows.y[k] += rows.error[0][k]
-        rows.i[k] += rows.error[1][k]
-        rows.q[k] += rows.error[2][k]
+// The error of the decoder's picture added to the planes of a band of rows. It is added to the decoded blocks, before the errors that damage them, the loss that replaces them and the
+// display filters (the colour decode, deblocking), where NTSCRT's decoder has it. The colour of a picture with subsampled chroma is one sample for a cell of pixels: the error of the cell's
+// first pixel is what that sample carries, so the whole cell gets it (the colour decode reads the first pixel of a cell).
+moshAdd :: proc(rows: ^Rows, chroma: ChromaSubsampling) {
+    for k in 0 ..< len(rows.y) { rows.y[k] += rows.error[0][k] }
+    cw, ch: int = compCell(chroma)
+    width: int = rows.width
+    planes: [2][]f32 = {rows.i, rows.q}
+    for plane, p in planes {
+        if cw == 1 && ch == 1 {
+            for k in 0 ..< len(plane) { plane[k] += rows.error[p + 1][k] }
+            continue
+        }
+        whole: []f32 = rows.error_whole[p + 1]
+        for row in 0 ..< rows.count {
+            origin: []f32 = whole[(rows.first + row) / ch * ch * width:][:width]
+            line: []f32 = plane[row * width:][:width]
+            for x in 0 ..< width { line[x] += origin[x / cw * cw] }
+        }
     }
 }
 
