@@ -156,3 +156,7 @@ Hyllian look refitted with it: colour cube 7.5 -> 1.7, probe difference 6.3 -> 5
 easymode 3.0 / 0.0 and 0.7; glow gauss 1.2 / 3.4 and 4.0; glow lanczos 1.3 / 3.6 and 3.9; sim 1.6 / 2.5 and 1.5; aperture 3.0 / 0.0 and 0.7; royale 3.9 / 3.9 and 4.0; hyllian 1.7 / 22.1 and 20.8 (mean leak; only hyllian's table gives large crosstalk, up to 52 levels).
 No other look needs a colour table; royale has the largest cube error left, which comes from its brightness dependent mask and bloom, not from its colours.
 
+### Aperture with the grey ramp in the objective (tried, not kept), 2026-12-05
+
+Fitting boost and mask levels of crt-aperture on the colour cube patch means plus the probe (boost 1.014 -> 1.094, mask 0.823 / 1.29 -> 0.743 / 1.37) took the patch mean error from 3.0 to 1.4 and removed the grey offset, but the probe difference rose from 3.9 to 4.4 and the whole cube picture difference from 4.0 to 4.4 (halo 0.69 either way). The patch centres gain what the scanline and mask edges lose; the look stays as fitted on the probe.
+
