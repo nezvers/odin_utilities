@@ -18,6 +18,7 @@ CrtMask :: enum u8 {
     SLOT,           // stripes broken into slots, every second column of slots staggered
     DOTS,           // dot triads, every second row shifted
     COUPLED,        // stripes with a gain of their own for every channel of every pixel column of the triad (`triad`)
+    PAIR,           // two pixel columns: magenta (red and blue lit), green (green lit); the mask of crt-aperture and crt-hyllian at the output resolution
 }
 
 CrtBeam :: enum u8 {
@@ -64,9 +65,9 @@ CRT_LOOKS :: [?]CrtLook{
     {input_gamma = 1.875, output_gamma = 1.975, boost = 1.3, scan_min = 0.537, scan_max = 1.5, scan_shape = 1.0, scan_phase = 0, glow = 0.306, glow_radius = 0.01, mask = .NONE, mask_dark = 0.7, mask_light = 1.0},      // crt_glow_gauss
     {input_gamma = 1.825, output_gamma = 1.925, boost = 1.312, scan_min = 0.537, scan_max = 1.5, scan_shape = 1.0, scan_phase = 0, glow = 0.356, glow_radius = 0.01, mask = .NONE, mask_dark = 0.7, mask_light = 1.0},      // crt_glow_lanczos
     {input_gamma = 1.825, output_gamma = 1.725, boost = 1.113, scan_min = 0.688, scan_max = 1.45, scan_shape = 0.8, scan_phase = 0, glow = 0.206, glow_radius = 0.01, mask = .NONE, mask_dark = 0.7, mask_light = 1.0},      // crt_sim
-    {input_gamma = 1.725, output_gamma = 1.725, boost = 1.1, scan_min = 0.562, scan_max = 1.5, scan_shape = 1.0, scan_phase = 0.125, glow = 0, glow_radius = 0.01, mask = .NONE, mask_dark = 0.7, mask_light = 1.0},      // crt_aperture
+    {input_gamma = 1.522, output_gamma = 1.849, boost = 1.014, scan_min = 0.525, scan_max = 1.469, scan_shape = 1.0, scan_phase = 0.125, glow = 0, glow_radius = 0.01, mask = .PAIR, mask_dark = 0.823, mask_light = 1.29},      // crt_aperture
     {input_gamma = 2.127, output_gamma = 1.573, boost = 1.743, scan_min = 0.486, scan_max = 1.55, scan_shape = 0.8, scan_phase = 0, glow = 0.292, glow_radius = 0.01, mask = .COUPLED, triad = {1.357, 0.44, 0.429, 0.529, 1.435, 0.531, 0.404, 0.452, 1.357}},      // crt_royale
-    {input_gamma = 1.617, output_gamma = 2.003, boost = 0.962, scan_min = 0.487, scan_max = 1.525, scan_shape = 1.0, scan_phase = -0.012, glow = 0, glow_radius = 0.01, mask = .NONE, mask_dark = 0.7, mask_light = 1.0, tint = {1.062, 0.1, 0.0, 0.062, 1.047, 0.1, 0.038, 0.076, 0.9}},      // crt_hyllian
+    {input_gamma = 1.697, output_gamma = 1.847, boost = 1.203, scan_min = 0.526, scan_max = 1.525, scan_shape = 1.0, scan_phase = -0.007, glow = 0, glow_radius = 0.01, mask = .PAIR, mask_dark = 0.691, mask_light = 1.563, tint = {0.982, 0.068, 0.0, 0.024, 0.996, 0.068, 0.026, 0.076, 0.912}},      // crt_hyllian
 }
 
 crtLookApply :: proc(crt: ^Crt, look: int) {
@@ -501,6 +502,7 @@ crtMaskGain :: proc(crt: Crt, x, y, channel: int) -> f32 {
     column: int = x / size
     switch crt.mask {
     case .NONE: return 1
+    case .PAIR: return crt.mask_light if (column % 2 == 0) == (channel != 1) else crt.mask_dark
     case .COUPLED: return crt.triad[3 * (column % 3) + channel]
     case .GRILLE:
     case .SLOT:
@@ -828,4 +830,15 @@ test_the_coupled_triad_gives_every_channel_of_every_column_its_own_gain :: proc(
     testing.expect_value(t, crtMaskGain(crt, 5, 0, 0), f32(7))       // x = 5 is a blue column
     crt.mask_size = 2
     testing.expect_value(t, crtMaskGain(crt, 3, 0, 1), f32(5))       // phosphors two pixels wide: x = 3 is the second column
+}
+
+@(test)
+test_the_pair_mask_alternates_magenta_and_green_every_pixel :: proc(t: ^testing.T) {
+    crt: Crt = SettingsDefault().crt
+    crt.mask, crt.mask_light, crt.mask_dark, crt.mask_size = .PAIR, 2, 0.5, 1
+    testing.expect_value(t, crtMaskGain(crt, 0, 0, 0), f32(2))       // even pixel: red and blue lit
+    testing.expect_value(t, crtMaskGain(crt, 0, 0, 1), f32(0.5))
+    testing.expect_value(t, crtMaskGain(crt, 0, 0, 2), f32(2))
+    testing.expect_value(t, crtMaskGain(crt, 1, 0, 1), f32(2))       // odd pixel: green lit
+    testing.expect_value(t, crtMaskGain(crt, 1, 0, 0), f32(0.5))
 }
