@@ -4,7 +4,7 @@ An image effect that makes a picture look like it went through NTSC composite vi
 [ntsc-rs](https://github.com/ntsc-rs/ntsc-rs) (MIT / ISC / Apache-2.0, a local checkout in the git ignored `references/ntsc-rs`); the code here is written again in Odin
 with the rules of this repository (no hidden allocations, buffers allocated once, plain data), it is not a translation line by line.
 
-Status: done. The 184 controls (`settings.odin`), the filters (`filter.odin`), YIQ and fields (`yiq.odin`), the NTSC chain (`effect.odin`), the noise (`noise.odin`), the VHS stages (`vhs.odin`)
+Status: done. The 185 controls (`settings.odin`), the filters (`filter.odin`), YIQ and fields (`yiq.odin`), the NTSC chain (`effect.odin`), the noise (`noise.odin`), the VHS stages (`vhs.odin`)
 and the plug-in (`ntsc.odin`) are written and tested; it was checked in a real host (Natron) and is listed in the effects demo. Bands of rows run on the host threads, filters and noise use SIMD
 lanes (`## Speed`).
 
@@ -37,7 +37,7 @@ initial condition (zero or the first sample) and an optional delay.
 
 ## Controls
 
-184 controls, all in `CONTROLS` (`settings.odin`) with name, label, kind, range and the default of ntsc-rs; the plug-in defines its parameters from that table and `SettingsFromValues`
+185 controls, all in `CONTROLS` (`settings.odin`) with name, label, kind, range and the default of ntsc-rs; the plug-in defines its parameters from that table and `SettingsFromValues`
 turns the values the host gives into `Settings`. Sections with a switch (composite noise, head switching, tracking noise, ringing, luma noise, chroma noise, VHS, scale) are a
 boolean parameter and the parameters of the section; a host without parameter groups shows them in a flat list (the `group` field names the section).
 
@@ -101,7 +101,7 @@ The effect core has no OpenFX in it. `odin run openfx/example_ntsc/tool/ntsc_png
 - `--set name=value` changes a control by the name of its parameter, e.g. `--set random_seed=3 --set vhs=off --set chroma_demodulation=4`; `-- --list` prints all names with kind, default and range.
 - `--scale-in S` resizes every frame before the effect (the filters work in pixels of a TV line, so a tiny sprite needs enlarging first), `--scale-out S` resizes the result, `--resample nearest|linear` picks the sampling of both (nearest keeps hard pixels).
 
-- `presets/` holds CRT looks (`crt_easymode`, `crt_glow_gauss`, `crt_glow_lanczos`, `crt_sim`, `crt_aperture`: our controls fitted to the picture of the RetroArch shader of that name, see `CRT_REFERENCE.md`; 240 lines, two-line beam); load one with `--preset openfx/example_ntsc/presets/crt_easymode.json`, a later `--set` wins.
+- `presets/` holds CRT looks (`crt_easymode`, `crt_glow_gauss`, `crt_glow_lanczos`, `crt_sim`, `crt_aperture`: our controls fitted to the picture of the RetroArch shader of that name, see `CRT_REFERENCE.md`; 240 lines, two-line beam); load one with `--preset openfx/example_ntsc/presets/crt_easymode.json`, a later `--set` wins. The **Look** control of the CRT section (`crt_look`) applies the same numbers in the plug-in: it sets the gammas, boost, beam, glow and mask and overrides those controls (Custom leaves them alone); a test keeps the table in `crt.odin` equal to the files.
 - `--preset file.json` loads a preset in the format of ntsc-rs (the app, or the NTSC settings of an NTSCRT look); `--save-preset file.json` writes the final settings in that format. The ids of ntsc-rs differ from the control names in a few places (`composite_preemphasis`, `bandwidth_scale`, ...): `PresetId` in `preset.odin` is the table, `PresetRead` / `PresetWrite` the library calls. Ids this plug-in has no control for (the removed scanline phase shift) are ignored; a preset is applied where it stands among the options, so a later `--set` wins.
 - `--threads N` sets the threads of the effect (default all cores; the picture is the same for any number).
 - Transparency: the effect sees the picture on black and the alpha of the input is kept (the colour is taken back off black), so a sprite sheet stays a sprite sheet. `--background RRGGBB` flattens onto that colour instead and writes opaque pictures.

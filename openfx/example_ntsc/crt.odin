@@ -44,6 +44,33 @@ Crt :: struct {
     fast: bool,                         // tables with interpolation for the powers: faster, within a level of 8 bits of the exact picture
 }
 
+// A look: the settings that make our CRT resemble one of the RetroArch shaders of NTSCRT, fitted to its renders of a probe picture (CRT_REFERENCE.md; the same numbers as `presets/*.json`, a test keeps
+// them equal). It sets the gammas, the boost, the beam (two lines), the glow and the mask; the lines, the size of a phosphor, the glass and the noise stay the user's.
+CrtLook :: struct {
+    input_gamma, output_gamma, boost: f32,
+    scan_min, scan_max, scan_shape, scan_phase: f32,
+    glow, glow_radius: f32,
+    mask: CrtMask,
+    mask_dark, mask_light: f32,
+}
+
+CRT_LOOKS :: [?]CrtLook{
+    {input_gamma = 1.925, output_gamma = 1.8, boost = 1.188, scan_min = 0.612, scan_max = 1.525, scan_shape = 1.0, scan_phase = 0, glow = 0.231, glow_radius = 0.01, mask = .GRILLE, mask_dark = 0.7, mask_light = 1.062},      // crt_easymode
+    {input_gamma = 1.875, output_gamma = 1.975, boost = 1.3, scan_min = 0.537, scan_max = 1.5, scan_shape = 1.0, scan_phase = 0, glow = 0.306, glow_radius = 0.01, mask = .NONE, mask_dark = 0.7, mask_light = 1.0},      // crt_glow_gauss
+    {input_gamma = 1.825, output_gamma = 1.925, boost = 1.312, scan_min = 0.537, scan_max = 1.5, scan_shape = 1.0, scan_phase = 0, glow = 0.356, glow_radius = 0.01, mask = .NONE, mask_dark = 0.7, mask_light = 1.0},      // crt_glow_lanczos
+    {input_gamma = 1.825, output_gamma = 1.725, boost = 1.113, scan_min = 0.688, scan_max = 1.45, scan_shape = 0.8, scan_phase = 0, glow = 0.206, glow_radius = 0.01, mask = .NONE, mask_dark = 0.7, mask_light = 1.0},      // crt_sim
+    {input_gamma = 1.725, output_gamma = 1.725, boost = 1.1, scan_min = 0.562, scan_max = 1.5, scan_shape = 1.0, scan_phase = 0.125, glow = 0, glow_radius = 0.01, mask = .NONE, mask_dark = 0.7, mask_light = 1.0},      // crt_aperture
+}
+
+crtLookApply :: proc(crt: ^Crt, look: int) {
+    looks: [len(CRT_LOOKS)]CrtLook = CRT_LOOKS
+    if look < 1 || look > len(looks) { return }
+    l: CrtLook = looks[look - 1]
+    crt.input_gamma, crt.output_gamma, crt.boost, crt.beam = l.input_gamma, l.output_gamma, l.boost, .TWO_LINES
+    crt.scan_min, crt.scan_max, crt.scan_shape, crt.scan_phase = l.scan_min, l.scan_max, l.scan_shape, l.scan_phase
+    crt.glow, crt.glow_radius, crt.mask, crt.mask_dark, crt.mask_light = l.glow, l.glow_radius, l.mask, l.mask_dark, l.mask_light
+}
+
 CRT_GLOW_RADIUS_MAX :: 64               // samples a side of the glow blur: the weights are on the stack
 
 // The number of scanlines of a picture of `count` rows. With the camera's One field every line is shown twice: the CRT draws a scanline for each pair, twice as tall (the 240p look), unless the

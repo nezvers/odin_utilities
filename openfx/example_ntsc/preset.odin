@@ -404,4 +404,17 @@ test_the_crt_looks_are_presets_that_switch_the_crt_on :: proc(t: ^testing.T) {
         testing.expect(t, ok && named >= 10, "a look reads and names its controls")
         testing.expect(t, values[.CRT] == 1 && values[.CRT_LINES] == 240 && values[.CRT_BEAM] == 1, "a look switches the CRT on with 240 lines and the two-line beam")
     }
+    // the Look control of the CRT section is the same numbers as the files
+    for text, index in looks {
+        values: ControlValues = ControlDefaults()
+        PresetRead(text, &values)
+        from_file: Crt = SettingsFromValues(values).crt
+        chosen: ControlValues = ControlDefaults()
+        chosen[.CRT], chosen[.CRT_LOOK] = 1, f64(index + 1)
+        from_look: Crt = SettingsFromValues(chosen).crt
+        same: bool = from_file.input_gamma == from_look.input_gamma && from_file.output_gamma == from_look.output_gamma && from_file.boost == from_look.boost && from_file.beam == from_look.beam
+        same = same && from_file.scan_min == from_look.scan_min && from_file.scan_max == from_look.scan_max && from_file.scan_shape == from_look.scan_shape && from_file.scan_phase == from_look.scan_phase
+        same = same && from_file.glow == from_look.glow && from_file.glow_radius == from_look.glow_radius && from_file.mask == from_look.mask && from_file.mask_dark == from_look.mask_dark && from_file.mask_light == from_look.mask_light
+        testing.expectf(t, same, "the look %d is the file's numbers", index + 1)
+    }
 }
