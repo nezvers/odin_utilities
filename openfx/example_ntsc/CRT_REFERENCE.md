@@ -81,6 +81,13 @@ Comparing the period 3 column pattern of a bright row (what the mean difference 
 The fit with that pattern in the objective (mean difference plus 0.15 times the pattern difference) lifts the diagonal gains to about 2.2 and lowers the output gamma to 1.36: mean difference 7.8 (was 7.5), pattern difference 7.0. The look uses it.
 The same check for the other looks (mean difference / pattern difference): easymode 4.2 / 4.3, glow_gauss 4.2 / 1.8, glow_lanczos 4.2 / 2.9, sim 6.7 / 4.2, aperture 3.9 / 0.9, hyllian 6.3 / 5.5.
 
-Tried and not kept: a *triad bloom* for the Royale fringe (the dark columns of a channel catch up as the channel gets brighter, `gain += (target - gain) * min(bloom * c^2, 1)`). With the target the lit gain (light added) the probe difference went from 7.8 to 14.3 at bloom 1 and 20 at bloom 8
-(the grey patches get far too bright); with the target the average of the three gains (light shared) 11.9 at bloom 1 and 16.2 at bloom 8, and the crop on the green / blue edge got worse as well (4.55 -> 5.3). Not kept. What the real shader does there is something else
-(its mask is sampled from a texture at the beam's own resolution and blurred with the glow); the fringe stays a known visual difference of the Royale look.
+Superseded: a *triad bloom* tried before (the dark columns of a channel catch up as the channel gets brighter) was judged at the gains of the fit without it, and its refit ran with a control that had been removed (the renders failed and the
+script read a stale picture), so its "no gain" is not a result. The real mechanism, read in the bright pass of crt-royale, is the *Bloom* below.
+
+### Bloom (the idea of crt-royale's bright pass), 2026-12-05
+
+Reading how crt-royale composes its picture (its passes: linearise, scanlines, a bloom estimate, the mask applied, a *bright pass*, a blur, and the blurred bright pass added back): the mask and the amplification push the lit phosphors past white, and what a screen cannot show
+is not clipped but spread sideways by a blur, with the share set by how far the intensity exceeds 1. So the energy is kept and a bright area loses the fringe of the mask. We do the same in a simple way (`crt_bloom`, `crt_bloom_sigma`; our own code from that idea):
+after the mask and the boost a channel keeps min(light, 1) and the excess goes through a horizontal gaussian of sigma pixels, times the share, back onto the row. A test checks that the energy is kept. Refitted with it the Royale look has bloom 0.19, sigma 0.85 pixels, boost 1.43 and diagonal gains
+2.5 to 2.7: probe difference 7.9 (7.8 without), column pattern difference 4.6 (7.0), blue-edge crop 4.3 (4.55). The fringe on saturated blue stays visible (the fit keeps the bloom small because the grey patches get too bright with more); the real shader has more
+going on (a halation blur of the first passes, mask sampling at beam resolution), which this does not model.
