@@ -75,6 +75,7 @@ EditorSlot :: struct {
     defaults_values:  [ofx.OFX_MOCK_PARAMS][4]f32,
     defaults_choices: [ofx.OFX_MOCK_PARAMS]i32,
     used:    bool,                              // the slot holds a plug-in
+    render_ms: f32,                             // the last render of this plug-in in the chain
     enabled: bool,                              // in the chain (a switched off plug-in stays loaded)
     stage:   int,                               // how far the loading came: 1 library, 2 load action, 3 instance (what an unload has to undo)
     entry:   int,                               // the plug-in of the list it was loaded from
@@ -493,7 +494,9 @@ editorRender :: proc(ctx: ^kit.Context, s: ^EditorState) {
         from_end: int = n - 1 - k
         to: []f32 = s.output if from_end % 2 == 0 else s.temp
         from: []f32 = s.source if k == 0 else (s.temp if from_end % 2 == 0 else s.output)
+        stage_started: time.Tick = time.tick_now()
         status: ofx.OfxStatus = editorRenderStage(s, stages[k], from, to)
+        stages[k].render_ms = f32(time.duration_milliseconds(time.tick_since(stage_started)))
         if ofx.OfxFailed(status) && !ofx.OfxFailed(failed) { failed, failed_label = status, stages[k].label }
     }
     editorToBytes(s.output, s.pixels, count)
@@ -783,6 +786,8 @@ editorPluginsPanel :: proc(s: ^EditorState, busy: bool) {
                 s.slot = slot
                 s.preset = 0
             }
+            // the times differ on every run: a scripted test (the stored pictures) shows none
+            if !kit.DEMO_TEST { ui.UiLabelDim(c, fmt.tprintf("%.0f ms", slot.render_ms if slot.enabled else 0)) }
             if ui.UiButton(c, fmt.tprintf("Up##up%d", index), {}, k == 0) { up = k }
             if ui.UiButton(c, fmt.tprintf("Down##down%d", index), {}, k == s.order_count - 1) { down = k }
             if ui.UiButton(c, fmt.tprintf("Unload##unload%d", index)) { unload = index }
@@ -1143,6 +1148,7 @@ editorScript: []kit.Step = {
         editorApplyPreset(s, "", true)
         editorUpdate(ctx, s)
         n: int = s.width * s.height * 4
+        if s.slot.render_ms <= 0 { return false }                // every plug-in of the chain is timed
         ntsc_alone: []f32 = make([]f32, n, context.temp_allocator)
         copy(ntsc_alone, s.output[:n])
         brightness: int
