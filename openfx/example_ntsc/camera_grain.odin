@@ -8,7 +8,7 @@ import "core:testing"
 // the pixels stage reaches it, from the noise rows it reconstructs from; nothing but a few rows of the scratch plane of the band is used.
 
 PHOTOSITE_NOISE :: 15.1             // code values (0 .. 255) of grain at one photosite for a noise of 100%
-GRAIN_SLOT_ROWS :: 8                // rows of scratch the camcorder needs (two noise rows, the brightness, the two colour signals and the three results)
+GRAIN_SLOT_ROWS :: 10               // rows of scratch the camcorder needs (two noise rows, the brightness, the two colour signals, the three results and the colour signals of the last two lines of each parity)
 GRAIN_SLOT_PAD :: 8                 // a row of the camcorder has five more photosites than the picture has pixels
 
 // The rows of scratch a band needs for grain (a row more than the streaks the pixels stage keeps in the first row of the scratch). A picture with fewer rows than that has plain noise, and the bands of the
@@ -34,6 +34,17 @@ grainNoise :: proc(frame, y, tag: int, out: []f32) {
     }
 }
 
+// What the rows of scratch already hold when the next line of a band is asked for: the noise rows of the mosaic (by their row mod 3) and the colour signal of the camcorder's last lines of each parity,
+// so that a line costs one new noise row (mosaic) or two (camcorder) instead of three or four. Made empty at the start of a band.
+GrainState :: struct {
+    noise: [3]int,
+    line: [2]int,
+}
+
+grainStateNew :: proc() -> GrainState {
+    return {noise = {-100, -100, -100}, line = {-100, -100}}
+}
+
 @(private="file")
 grainSlot :: proc(rows: ^Rows, slot: int) -> []f32 {
     width: int = rows.width
@@ -50,12 +61,16 @@ grainMirror :: proc(v, count: int) -> int {
 
 // The grain of the webcam's mosaic at line y (`mosaic_colors` of NTSCRT): into slots 3, 4, 5 as red, green and blue
 @(private="file")
-grainMosaic :: proc(rows: ^Rows, frame, y, height: int) -> [3][]f32 {
+grainMosaic :: proc(rows: ^Rows, state: ^GrainState, frame, y, height: int) -> [3][]f32 {
     width: int = rows.width
     site: [3][]f32
     for k in 0 ..< 3 {
-        site[k] = grainSlot(rows, k)[:width]
-        grainNoise(frame, grainMirror(y - 1 + k, height), 1, site[k])
+        at: int = grainMirror(y - 1 + k, height)
+        site[k] = grainSlot(rows, at % 3)[:width]
+        if state.noise[at % 3] != at {
+            grainNoise(frame, at, 1, site[k])
+            state.noise[at % 3] = at
+        }
     }
     out: [3][]f32 = {grainSlot(rows, 3)[:width], grainSlot(rows, 4)[:width], grainSlot(rows, 5)[:width]}
     up, mid, down: []f32 = site[0], site[1], site[2]
@@ -106,11 +121,18 @@ grainLine :: proc(rows: ^Rows, frame, y: int, luma, color: []f32) {
 
 // The grain of the camcorder at line y (`complementary_colors`): red, green and blue into slots 5, 6 and 7. The colour signal the line lacks comes from the line two away in its field.
 @(private="file")
-grainCamcorder :: proc(rows: ^Rows, frame, y: int) -> [3][]f32 {
+grainCamcorder :: proc(rows: ^Rows, state: ^GrainState, frame, y: int) -> [3][]f32 {
     width: int = rows.width
     luma, own, other: []f32 = grainSlot(rows, 2)[:width], grainSlot(rows, 3)[:width], grainSlot(rows, 4)[:width]
     grainLine(rows, frame, y, luma, own)
-    grainLine(rows, frame, y + 2 if y < 2 else y - 2, nil, other)
+    ring: []f32 = grainSlot(rows, 8 + (y & 1))[:width]
+    if y >= 2 && state.line[y & 1] == y - 2 {
+        copy(other, ring)
+    } else {
+        grainLine(rows, frame, y + 2 if y < 2 else y - 2, nil, other)
+    }
+    copy(ring, own)
+    state.line[y & 1] = y
     out: [3][]f32 = {grainSlot(rows, 5)[:width], grainSlot(rows, 6)[:width], grainSlot(rows, 7)[:width]}
     red_line: bool = y & 3 < 2
     for x in 0 ..< width {
@@ -125,11 +147,11 @@ grainCamcorder :: proc(rows: ^Rows, frame, y: int) -> [3][]f32 {
 }
 
 // The grain of the line `y` (of `height`) of a one-chip sensor as unit red, green and blue noise; the slices stay valid until the next call
-grainRow :: proc(rows: ^Rows, sensor: CameraSensor, frame, y, height: int) -> (grain: [3][]f32, ok: bool) {
+grainRow :: proc(rows: ^Rows, state: ^GrainState, sensor: CameraSensor, frame, y, height: int) -> (grain: [3][]f32, ok: bool) {
     switch sensor {
     case .THREE_CHIPS: return
-    case .MOSAIC: if rows.width >= 2 && height >= 2 { return grainMosaic(rows, frame, y, height), true }
-    case .CAMCORDER: if rows.width >= 4 && height >= 4 { return grainCamcorder(rows, frame, y), true }
+    case .MOSAIC: if rows.width >= 2 && height >= 2 { return grainMosaic(rows, state, frame, y, height), true }
+    case .CAMCORDER: if rows.width >= 4 && height >= 4 { return grainCamcorder(rows, state, frame, y), true }
     }
     return
 }
@@ -143,8 +165,15 @@ test_the_grain_of_a_one_chip_sensor_comes_in_blotches_and_is_the_same_for_a_fram
     for sensor in ([]CameraSensor{.MOSAIC, .CAMCORDER}) {
         // the correlation of the red grain of neighbours along a row: independent specks give 0, a reconstruction from shared photosites gives a lot
         along, same: f64
+        state: GrainState = grainStateNew()
         for y in 4 ..< height - 4 {
-            grain, ok := grainRow(&rows, sensor, 3, y, height)
+            grain, ok := grainRow(&rows, &state, sensor, 3, y, height)
+            kept: [width]f32
+            copy(kept[:], grain[2][:width])
+            fresh: GrainState = grainStateNew()
+            again, _ := grainRow(&rows, &fresh, sensor, 3, y, height)           // the rows kept from the line before are the rows made again
+            for x in 0 ..< width { testing.expect_value(t, again[2][x], kept[x]) }
+            grain, _ = grainRow(&rows, &state, sensor, 3, y + 0, height)   // asked again with the state it has: the same
             testing.expect(t, ok, "a one-chip sensor has grain")
             for x in 1 ..< width - 1 {
                 along += f64(grain[0][x] * grain[0][x + 1])
@@ -152,19 +181,23 @@ test_the_grain_of_a_one_chip_sensor_comes_in_blotches_and_is_the_same_for_a_fram
             }
         }
         testing.expectf(t, along / same > 0.1, "the grain of %v has neighbours that agree: %v", sensor, along / same)
-        a, _ := grainRow(&rows, sensor, 3, 10, height)
+        state = grainStateNew()
+        a, _ := grainRow(&rows, &state, sensor, 3, 10, height)
         first: [width]f32
         copy(first[:], a[1][:width])
-        b, _ := grainRow(&rows, sensor, 3, 10, height)
+        state = grainStateNew()
+        b, _ := grainRow(&rows, &state, sensor, 3, 10, height)
         same_row: bool = true
         for x in 0 ..< width { if b[1][x] != first[x] { same_row = false } }
         testing.expect(t, same_row, "a frame has one grain")
-        c, _ := grainRow(&rows, sensor, 4, 10, height)
+        state = grainStateNew()
+        c, _ := grainRow(&rows, &state, sensor, 4, 10, height)
         differs: bool
         for x in 0 ..< width { if c[1][x] != first[x] { differs = true } }
         testing.expect(t, differs, "the next frame has another")
     }
-    _, ok := grainRow(&rows, .THREE_CHIPS, 3, 10, height)
+    none: GrainState = grainStateNew()
+    _, ok := grainRow(&rows, &none, .THREE_CHIPS, 3, 10, height)
     testing.expect(t, !ok, "three chips have no sensor grain")
 }
 

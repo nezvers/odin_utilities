@@ -208,6 +208,7 @@ passCameraPixels :: proc(ctx: ^Context, rows: ^Rows, camera: Camera, meter: Came
         v: f32 = (knee_point + (255 - knee_point) / slope) / 255
         clip = math.pow((v + 0.055) / 1.055, 2.4)
     }
+    grain_state: GrainState = grainStateNew()
     for row in 0 ..< rows.count {
         // The row's seed is hashed first (see grainNoise); the numbers are NTSCRT's. A one-chip sensor's grain comes through its colour reconstruction instead (when the scratch has room for it).
         seeder: SplitMix = {(u64(ctx.frame) * 0x2545F4914F6CDD1D) ~ (u64(rows.first + row) * 0x9E3779B97F4A7C15)}
@@ -218,7 +219,7 @@ passCameraPixels :: proc(ctx: ^Context, rows: ^Rows, camera: Camera, meter: Came
         }
         grain: [3][]f32
         has_grain: bool
-        if meter.noise > 0 && camera.sensor != .THREE_CHIPS && height >= grainMinRows(width) && grainFits(rows) { grain, has_grain = grainRow(rows, camera.sensor, ctx.frame, rows.first + row, height) }
+        if meter.noise > 0 && camera.sensor != .THREE_CHIPS && height >= grainMinRows(width) && grainFits(rows) { grain, has_grain = grainRow(rows, &grain_state, camera.sensor, ctx.frame, rows.first + row, height) }
         for x in 0 ..< width {
             k: int = row * width + x
             rf, gf, bf := YiqToRgb(rows.y[k], rows.i[k], rows.q[k])
@@ -264,19 +265,40 @@ passCameraSigma :: proc(whole: Rows, rows: ^Rows, camera: Camera) {
     width, count: int = rows.width, whole.count
     threshold: f32 = (4 + 26 * camera.reduction) / 255
     mix: f32 = min(1, camera.reduction * 1.2)
+    SIGMA_TILE :: 128
     for row in 0 ..< rows.count {
         at: int = rows.first + row
-        for x in 0 ..< width {
-            c: f32 = whole.y[at * width + x]
+        lines: [3][]f32
+        for dy in 0 ..< 3 { lines[dy] = whole.y[clamp(at + dy - 1, 0, count - 1) * width:][:width] }
+        out: []f32 = rows.scratch[row * width:(row + 1) * width]
+        // the columns that have both neighbours go through in tiles with no branch (so that the compiler can use vectors), the sums in the order of the taps; the two at the edges clamp
+        for x0 := 1; x0 < width - 1; x0 += SIGMA_TILE {
+            n: int = min(SIGMA_TILE, width - 1 - x0)
+            sum, taken: [SIGMA_TILE]f32
+            centre: []f32 = lines[1][x0:][:n]
+            for dy in 0 ..< 3 {
+                for dx in 0 ..< 3 {
+                    line: []f32 = lines[dy][x0 + dx - 1:][:n]
+                    for i in 0 ..< n {
+                        near: bool = abs(line[i] - centre[i]) < threshold
+                        sum[i] += line[i] if near else 0
+                        taken[i] += 1 if near else 0
+                    }
+                }
+            }
+            for i in 0 ..< n { out[x0 + i] = centre[i] + (sum[i] / taken[i] - centre[i]) * mix }
+        }
+        for x in ([2]int{0, width - 1}) {
+            if width < 2 && x != 0 { continue }
+            c: f32 = lines[1][x]
             sum, n: f32
-            for dy in -1 ..= 1 {
-                line: []f32 = whole.y[clamp(at + dy, 0, count - 1) * width:][:width]
+            for dy in 0 ..< 3 {
                 for dx in -1 ..= 1 {
-                    v: f32 = line[clamp(x + dx, 0, width - 1)]
+                    v: f32 = lines[dy][clamp(x + dx, 0, width - 1)]
                     if abs(v - c) < threshold { sum += v; n += 1 }
                 }
             }
-            rows.scratch[row * width + x] = c + (sum / n - c) * mix
+            out[x] = c + (sum / n - c) * mix
         }
     }
 }
