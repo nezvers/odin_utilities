@@ -54,3 +54,9 @@ Reading the 16 grey columns of the probe on a bright row, per pixel column phase
 
 A grid over dark, lit and boost with the gammas at 2.2 fitted worse (13.8) than the descent from the earlier fit (10.5), so the two-value mask (lit gain, dark gain) and the boost cannot give this. What would: a 3 x 3 table of gains (phosphor column x channel) in place of "lit" and "dark", with the asymmetry above;
 that is a new mask kind with nine numbers, to be added only if a royale look is wanted. No royale look was added.
+
+### The royale look (coupled triad)
+
+The mask kind *Coupled triad* (`crt_mask` 4) takes nine gains (`crt_triad_rr` ... `crt_triad_bb`: the pixel column of the red, green or blue phosphor, then the channel). Fitting them, the gammas, boost, beam and glow to the probe gives royale's render 7.5 instead of 10.5
+(grey patches 11.9, colour patches 4.0, lines 3.4): gains 1.36 / 0.44 / 0.43 on the red column, 0.53 / 1.44 / 0.53 on the green, 0.40 / 0.45 / 1.36 on the blue, boost 1.74, gammas 2.13 / 1.57. It is the sixth *Look* (`presets/crt_royale.json`).
+The grey patches stay the worst part: royale's mask contrast falls with brightness in a way a fixed gain does not follow.
