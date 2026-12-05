@@ -68,9 +68,9 @@ CrtLook :: struct {
 }
 
 CRT_LOOKS :: [?]CrtLook{
-    {input_gamma = 1.925, output_gamma = 1.8, boost = 1.188, scan_min = 0.612, scan_max = 1.525, scan_shape = 1.0, scan_phase = 0, glow = 0.231, glow_radius = 0.01, mask = .GRILLE, mask_dark = 0.7, mask_light = 1.062},      // crt_easymode
-    {input_gamma = 1.875, output_gamma = 1.975, boost = 1.3, scan_min = 0.537, scan_max = 1.5, scan_shape = 1.0, scan_phase = 0, glow = 0.306, glow_radius = 0.01, mask = .NONE, mask_dark = 0.7, mask_light = 1.0},      // crt_glow_gauss
-    {input_gamma = 1.825, output_gamma = 1.925, boost = 1.312, scan_min = 0.537, scan_max = 1.5, scan_shape = 1.0, scan_phase = 0, glow = 0.356, glow_radius = 0.01, mask = .NONE, mask_dark = 0.7, mask_light = 1.0},      // crt_glow_lanczos
+    {input_gamma = 1.9988, output_gamma = 1.8509, boost = 1.188, scan_min = 0.612, scan_max = 1.5393, scan_shape = 1.0, scan_phase = 0, glow = 0.2053, glow_radius = 0.0011, mask = .GRILLE, mask_dark = 0.6905, mask_light = 1.062},      // crt_easymode
+    {input_gamma = 2.0274, output_gamma = 2.0821, boost = 1.5264, scan_min = 0.4863, scan_max = 1.558, scan_shape = 1.0, scan_phase = 0, glow = 0.3314, glow_radius = 0.004, mask = .NONE, mask_dark = 0.7, mask_light = 1.0, glow_late = true},      // crt_glow_gauss
+    {input_gamma = 1.8979, output_gamma = 2.0378, boost = 1.5003, scan_min = 0.4692, scan_max = 1.5905, scan_shape = 1.0, scan_phase = 0, glow = 0.3496, glow_radius = 0.004, mask = .NONE, mask_dark = 0.7, mask_light = 1.0, glow_late = true},      // crt_glow_lanczos
     {input_gamma = 1.589, output_gamma = 1.597, boost = 0.985, scan_min = 0.5, scan_max = 1.5, scan_shape = 1, glow = 0.001, glow_radius = 0.1, mask = .ALTERNATE, mask_dark = 0.993, mask_light = 1.101, flat = true},      // crt_sim
     {input_gamma = 1.522, output_gamma = 1.849, boost = 1.014, scan_min = 0.525, scan_max = 1.469, scan_shape = 1.0, scan_phase = 0.125, glow = 0, glow_radius = 0.01, mask = .PAIR, mask_dark = 0.823, mask_light = 1.29},      // crt_aperture
     {input_gamma = 1.479, output_gamma = 1.803, boost = 0.8, scan_min = 0.4, scan_max = 1.639, scan_shape = 0.8, scan_phase = -0.008, glow = 0.164, glow_radius = 0.006, mask = .COUPLED, triad = {2.76, 0.255, 0.108, 0.648, 2.744, 0.616, 0.098, 0.287, 2.771}, bloom = 0.866, bloom_sigma = 1.872, glow_late = true},      // crt_royale
