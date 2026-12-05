@@ -36,7 +36,7 @@ The same fit on the probe (mean difference of 255, our defaults with the mask on
 | crt-easymode | 17.8 | 4.2 | 3.2 | 4.7 | 4.4 | grille mask, input gamma 1.93, output 1.8, boost 1.19, mask dark 0.7, beam 0.61 / 1.53 |
 | crtsim | 29.8 | 6.7 | | | | no mask visible, glow 0.21, beam 0.69 / 1.45 / shape 0.8 |
 | crt-royale | 23.6 | 10.5 | 17.7 | 4.7 | 3.1 | its colour patches fit (strong grille), its grey ones do not: the mask pattern differs from a plain grille |
-| crt-aperture | 19.5 | 14.3 | 20.4 | 14.0 | 1.4 | its beam is not centred on a pair of rows (rows 70 / 140 / 172 / 140 at grey 153, ours are symmetric): a different phase of the scanline |
+| crt-aperture | 19.5 | 10.4 with Beam position 0.125 (14.3 without) | 20.4 | 14.0 | 1.4 | its beam is not centred between two rows (rows 70 / 140 / 172 / 140 at grey 153): the control Beam position (`crt_scan_phase`) moves the middle of the beam; 0.125 with four rows a line is the shader's. The rest is its own mask and filtering |
 | crt-hyllian | 25.1 | 19.0 | 24.2 | 25.1 | 1.4 | the scanline profile matches (rows 100 / 171 / 169 / 96 against ours 94 / 163 / 163 / 94) but its first pass is a colour look-up table (Sony Wega), which changes every colour: no control of ours does that |
 
 Reading the probe also gave the shapes to expect: easymode's mask is a 3 pixel RGB grille at 0.7 strength, its rows go 30 / 44 / 44 / 30 at grey 51 and 225 / 250 / 250 / 225 at 255 (the beam widens with brightness); the glow shaders lose their
