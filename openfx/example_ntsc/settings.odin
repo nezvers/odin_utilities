@@ -247,6 +247,15 @@ Control :: enum {
     CRT_GLOW_RADIUS,
     CRT_MASK,
     CRT_MASK_DARK,
+    CRT_TRIAD_RR,
+    CRT_TRIAD_RG,
+    CRT_TRIAD_RB,
+    CRT_TRIAD_GR,
+    CRT_TRIAD_GG,
+    CRT_TRIAD_GB,
+    CRT_TRIAD_BR,
+    CRT_TRIAD_BG,
+    CRT_TRIAD_BB,
     CRT_MASK_LIGHT,
     CRT_MASK_SIZE,
     CRT_CURVATURE,
@@ -323,7 +332,7 @@ ControlKind :: enum {
     CHOICE,
 }
 
-Options :: [6]cstring
+Options :: [8]cstring
 
 ControlInfo :: struct {
     name: cstring,          // the name of the parameter (the host shows `label`)
@@ -351,9 +360,9 @@ COMPRESSION_PATTERN_OPTIONS :: Options{0 = "Packets", 1 = "DV tape", 2 = "Clogge
 COMPRESSION_CONCEALMENT_OPTIONS :: Options{0 = "Last picture", 1 = "Gray", 2 = "Green", 3 = "Stretched"}
 VCR_SPEED_OPTIONS :: Options{0 = "SP", 1 = "LP", 2 = "EP"}
 VCR_GENERATION_OPTIONS :: Options{0 = "Original", 1 = "Copy", 2 = "Copy of a copy", 3 = "Third copy"}
-CRT_LOOK_OPTIONS :: Options{0 = "Custom (the controls below)", 1 = "EasyMode (grille, glow)", 2 = "Glow Gaussian", 3 = "Glow Lanczos", 4 = "CRT Sim", 5 = "Aperture"}
+CRT_LOOK_OPTIONS :: Options{0 = "Custom (the controls below)", 1 = "EasyMode (grille, glow)", 2 = "Glow Gaussian", 3 = "Glow Lanczos", 4 = "CRT Sim", 5 = "Aperture", 6 = "Royale (coupled triad)"}
 CRT_BEAM_OPTIONS :: Options{0 = "Rows (own)", 1 = "Two lines (Hyllian)"}
-CRT_MASK_OPTIONS :: Options{0 = "None", 1 = "Aperture grille", 2 = "Slot mask", 3 = "Dot triads"}
+CRT_MASK_OPTIONS :: Options{0 = "None", 1 = "Aperture grille", 2 = "Slot mask", 3 = "Dot triads", 4 = "Coupled triad (nine gains)"}
 TV_MODEL_OPTIONS :: Options{0 = "Approximation", 1 = "Simulation"}
 CHROMA_LOWPASS_OPTIONS :: Options{0 = "None", 1 = "Light", 2 = "Full"}
 DEMODULATION_OPTIONS :: Options{0 = "Box", 1 = "Notch", 2 = "1-line comb", 3 = "2-line comb", 4 = "2D", 5 = "2D adaptive"}
@@ -476,7 +485,7 @@ CONTROLS := [Control]ControlInfo{
     .RESOLUTION_ALIASING = {"resolution_aliasing", "Aliasing", "The sensor reads points instead of whole blocks (up to 50%), with red, green and blue a third of a texel apart (false colour, moire); above 50% the finest detail is boosted at each point", .DOUBLE, 0, 1, 0, false, nil, "resolution"},
     .RESOLUTION_METHOD = {"resolution_method", "Method", "How the picture is taken down: Nearest is chunky, Area averages every block, the others are filters", .CHOICE, 0, 5, 5, false, RESOLUTION_OPTIONS, "resolution"},
     .CRT = {"crt", "CRT", "The picture on a cathode ray tube: glow, scanlines, curved glass, phosphor mask (the CRT stage of NTSCRT, a look of our own with the same knobs)", .BOOL, 0, 1, 0, false, nil, "crt"},
-    .CRT_LOOK = {"crt_look", "Look", "A look that resembles one of the CRT shaders of NTSCRT (fitted to their renders of a test picture): it sets the gammas, boost, beam, glow and mask and overrides those controls; the lines, phosphor size, glass and noise stay yours", .CHOICE, 0, 5, 0, false, CRT_LOOK_OPTIONS, "crt"},
+    .CRT_LOOK = {"crt_look", "Look", "A look that resembles one of the CRT shaders of NTSCRT (fitted to their renders of a test picture): it sets the gammas, boost, beam, glow and mask and overrides those controls; the lines, phosphor size, glass and noise stay yours", .CHOICE, 0, 6, 0, false, CRT_LOOK_OPTIONS, "crt"},
     .CRT_INPUT_GAMMA = {"crt_input_gamma", "Input gamma", "The gamma the picture is taken to be in; it is turned to linear light with it", .DOUBLE, 1, 3, 2.4, false, nil, "crt"},
     .CRT_OUTPUT_GAMMA = {"crt_output_gamma", "Output gamma", "The gamma of the display", .DOUBLE, 1, 3, 2.2, false, nil, "crt"},
     .CRT_BOOST = {"crt_boost", "Boost", "Gain of the picture after the scanlines and the mask darkened it", .DOUBLE, 0.5, 3, 1.1, false, nil, "crt"},
@@ -488,7 +497,16 @@ CONTROLS := [Control]ControlInfo{
     .CRT_GLOW_RADIUS = {"crt_glow_radius", "Glow radius", "How far it bleeds, a share of the picture width", .DOUBLE, 0, 0.1, 0.01, false, nil, "crt"},
     .CRT_BEAM = {"crt_beam", "Beam model", "Rows: every row of the picture is lit by the beam of its own scanline. Two lines: a row between two scanlines takes the light of both (the beam model of Hyllian's CRT shader, MIT licence): a bright line bleeds into the gap, a thin beam on a dark line leaves wide gaps", .CHOICE, 0, 1, 0, false, CRT_BEAM_OPTIONS, "crt"},
     .CRT_SCAN_PHASE = {"crt_scan_phase", "Beam position", "Where the middle of a scanline lies, a share of a line (0: halfway between the rows of a line of an even number of rows; 0.125 with 4 rows a line puts it on a row, as the aperture shader does)", .DOUBLE, -0.5, 0.5, 0, false, nil, "crt"},
-    .CRT_MASK = {"crt_mask", "Phosphor mask", "The mask in front of the glass: stripes, slots or dots of red, green and blue", .CHOICE, 0, 3, 0, false, CRT_MASK_OPTIONS, "crt"},
+    .CRT_MASK = {"crt_mask", "Phosphor mask", "The mask in front of the glass: stripes, slots or dots of red, green and blue; the coupled triad takes the nine gains below (each pixel column of a repeating red, green, blue triad has its own gain for every channel, so light can spread unevenly to the neighbours)", .CHOICE, 0, 4, 0, false, CRT_MASK_OPTIONS, "crt"},
+    .CRT_TRIAD_RR = {"crt_triad_rr", "Triad: red phosphor, red", "Coupled triad mask: the gain of the red channel on a pixel column of the red phosphor (columns repeat red, green, blue)", .DOUBLE, 0, 4, 1.5, false, nil, "crt"},
+    .CRT_TRIAD_RG = {"crt_triad_rg", "Triad: red phosphor, green", "Coupled triad mask: the gain of the green channel on a pixel column of the red phosphor (columns repeat red, green, blue)", .DOUBLE, 0, 4, 0.5, false, nil, "crt"},
+    .CRT_TRIAD_RB = {"crt_triad_rb", "Triad: red phosphor, blue", "Coupled triad mask: the gain of the blue channel on a pixel column of the red phosphor (columns repeat red, green, blue)", .DOUBLE, 0, 4, 0.5, false, nil, "crt"},
+    .CRT_TRIAD_GR = {"crt_triad_gr", "Triad: green phosphor, red", "Coupled triad mask: the gain of the red channel on a pixel column of the green phosphor (columns repeat red, green, blue)", .DOUBLE, 0, 4, 0.5, false, nil, "crt"},
+    .CRT_TRIAD_GG = {"crt_triad_gg", "Triad: green phosphor, green", "Coupled triad mask: the gain of the green channel on a pixel column of the green phosphor (columns repeat red, green, blue)", .DOUBLE, 0, 4, 1.5, false, nil, "crt"},
+    .CRT_TRIAD_GB = {"crt_triad_gb", "Triad: green phosphor, blue", "Coupled triad mask: the gain of the blue channel on a pixel column of the green phosphor (columns repeat red, green, blue)", .DOUBLE, 0, 4, 0.5, false, nil, "crt"},
+    .CRT_TRIAD_BR = {"crt_triad_br", "Triad: blue phosphor, red", "Coupled triad mask: the gain of the red channel on a pixel column of the blue phosphor (columns repeat red, green, blue)", .DOUBLE, 0, 4, 0.5, false, nil, "crt"},
+    .CRT_TRIAD_BG = {"crt_triad_bg", "Triad: blue phosphor, green", "Coupled triad mask: the gain of the green channel on a pixel column of the blue phosphor (columns repeat red, green, blue)", .DOUBLE, 0, 4, 0.5, false, nil, "crt"},
+    .CRT_TRIAD_BB = {"crt_triad_bb", "Triad: blue phosphor, blue", "Coupled triad mask: the gain of the blue channel on a pixel column of the blue phosphor (columns repeat red, green, blue)", .DOUBLE, 0, 4, 1.5, false, nil, "crt"},
     .CRT_MASK_DARK = {"crt_mask_dark", "Mask, dark", "The gain behind a phosphor that is not lit", .DOUBLE, 0, 1, 0.5, false, nil, "crt"},
     .CRT_MASK_LIGHT = {"crt_mask_light", "Mask, lit", "The gain behind the lit one", .DOUBLE, 1, 3, 1.5, false, nil, "crt"},
     .CRT_MASK_SIZE = {"crt_mask_size", "Mask size", "Pixels of one phosphor", .INT, 1, 8, 1, false, nil, "crt"},
@@ -647,7 +665,7 @@ SettingsFromValues :: proc(values: ControlValues) -> (settings: Settings) {
         enabled = flag(values, .CRT), input_gamma = real(values, .CRT_INPUT_GAMMA), output_gamma = real(values, .CRT_OUTPUT_GAMMA), boost = real(values, .CRT_BOOST),
         lines = whole(values, .CRT_LINES), scan_min = real(values, .CRT_SCAN_MIN), scan_max = real(values, .CRT_SCAN_MAX), scan_shape = real(values, .CRT_SCAN_SHAPE), beam = CrtBeam(whole(values, .CRT_BEAM)), scan_phase = real(values, .CRT_SCAN_PHASE),
         glow = real(values, .CRT_GLOW), glow_radius = real(values, .CRT_GLOW_RADIUS), mask = CrtMask(whole(values, .CRT_MASK)), mask_dark = real(values, .CRT_MASK_DARK),
-        mask_light = real(values, .CRT_MASK_LIGHT), mask_size = whole(values, .CRT_MASK_SIZE), curvature = flag(values, .CRT_CURVATURE), warp_x = real(values, .CRT_WARP_X),
+        mask_light = real(values, .CRT_MASK_LIGHT), mask_size = whole(values, .CRT_MASK_SIZE), triad = [9]f32{real(values, .CRT_TRIAD_RR), real(values, .CRT_TRIAD_RG), real(values, .CRT_TRIAD_RB), real(values, .CRT_TRIAD_GR), real(values, .CRT_TRIAD_GG), real(values, .CRT_TRIAD_GB), real(values, .CRT_TRIAD_BR), real(values, .CRT_TRIAD_BG), real(values, .CRT_TRIAD_BB)}, curvature = flag(values, .CRT_CURVATURE), warp_x = real(values, .CRT_WARP_X),
         warp_y = real(values, .CRT_WARP_Y), corner_size = real(values, .CRT_CORNER_SIZE), corner_smooth = real(values, .CRT_CORNER_SMOOTH), noise = real(values, .CRT_NOISE), fast = flag(values, .CRT_FAST), fast_glow = flag(values, .CRT_FAST_GLOW), anti_alias = flag(values, .CRT_ANTI_ALIAS),
     }
     crtLookApply(&settings.crt, whole(values, .CRT_LOOK))
