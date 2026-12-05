@@ -47,6 +47,7 @@ Crt :: struct {
     corner_size, corner_smooth: f32,    // how round the corners are, how sharp their edge is
     noise: f32,
     anti_alias: bool,                   // scanlines: the beam averaged over the height of a row (4 samples), not taken at its middle
+    glow_late: bool,                    // the glow is added after the beam and the mask (what crt-royale's diffusion does): its skirt carries no scanline gaps and no mask pattern
     fast_glow: bool,                    // the glow as three box blurs: the cost does not depend on the radius, the shape is near the Gaussian
     fast: bool,                         // tables with interpolation for the powers: faster, within a level of 8 bits of the exact picture
 }
@@ -61,6 +62,7 @@ CrtLook :: struct {
     mask_dark, mask_light: f32,
     triad: [9]f32,                      // the nine gains of the coupled triad mask
     bloom, bloom_sigma: f32,
+    glow_late: bool,
     flat: bool,                         // no scanlines at all (crtsim draws none), whatever the Scanlines control says
     tint: [9]f32,                     // the colour matrix (zeros: the identity)
 }
@@ -71,7 +73,7 @@ CRT_LOOKS :: [?]CrtLook{
     {input_gamma = 1.825, output_gamma = 1.925, boost = 1.312, scan_min = 0.537, scan_max = 1.5, scan_shape = 1.0, scan_phase = 0, glow = 0.356, glow_radius = 0.01, mask = .NONE, mask_dark = 0.7, mask_light = 1.0},      // crt_glow_lanczos
     {input_gamma = 1.589, output_gamma = 1.597, boost = 0.985, scan_min = 0.5, scan_max = 1.5, scan_shape = 1, glow = 0.001, glow_radius = 0.1, mask = .ALTERNATE, mask_dark = 0.993, mask_light = 1.101, flat = true},      // crt_sim
     {input_gamma = 1.522, output_gamma = 1.849, boost = 1.014, scan_min = 0.525, scan_max = 1.469, scan_shape = 1.0, scan_phase = 0.125, glow = 0, glow_radius = 0.01, mask = .PAIR, mask_dark = 0.823, mask_light = 1.29},      // crt_aperture
-    {input_gamma = 1.572, output_gamma = 1.752, boost = 0.8, scan_min = 0.443, scan_max = 1.55, scan_shape = 0.8, scan_phase = -0.011, glow = 0.211, glow_radius = 0.01, mask = .COUPLED, triad = {2.432, 0.345, 0.217, 0.704, 2.493, 0.665, 0.216, 0.369, 2.498}, bloom = 0.822, bloom_sigma = 1.018},      // crt_royale
+    {input_gamma = 1.479, output_gamma = 1.803, boost = 0.8, scan_min = 0.4, scan_max = 1.639, scan_shape = 0.8, scan_phase = -0.008, glow = 0.164, glow_radius = 0.006, mask = .COUPLED, triad = {2.76, 0.255, 0.108, 0.648, 2.744, 0.616, 0.098, 0.287, 2.771}, bloom = 0.866, bloom_sigma = 1.872, glow_late = true},      // crt_royale
     {input_gamma = 1.697, output_gamma = 1.847, boost = 1.203, scan_min = 0.526, scan_max = 1.525, scan_shape = 1.0, scan_phase = -0.007, glow = 0, glow_radius = 0.01, mask = .PAIR, mask_dark = 0.691, mask_light = 1.563, tint = {0.982, 0.068, 0.0, 0.024, 0.996, 0.068, 0.026, 0.076, 0.912}},      // crt_hyllian
 }
 
@@ -83,7 +85,7 @@ crtLookApply :: proc(crt: ^Crt, look: int) {
     crt.scan_min, crt.scan_max, crt.scan_shape, crt.scan_phase = l.scan_min, l.scan_max, l.scan_shape, l.scan_phase
     crt.glow, crt.glow_radius, crt.mask, crt.mask_dark, crt.mask_light = l.glow, l.glow_radius, l.mask, l.mask_dark, l.mask_light
     if l.mask == .COUPLED { crt.triad = l.triad }
-    crt.bloom, crt.bloom_sigma = l.bloom, l.bloom_sigma
+    crt.bloom, crt.bloom_sigma, crt.glow_late = l.bloom, l.bloom_sigma, l.glow_late
     if l.flat { crt.lines = 1 << 20 }          // more lines than rows: the beam has no gaps
     crt.tint = l.tint if l.tint != [9]f32{} else [9]f32{1, 0, 0, 0, 1, 0, 0, 0, 1}
 }
@@ -571,6 +573,29 @@ passCrtBloomRow :: proc(rows: ^Rows, crt: Crt, row, at, total: int) {
     }
 }
 
+// With a late glow the mask, the boost and the bloom are applied before it, in their own stage (the planes stay in linear light)
+passCrtMask :: proc(rows: ^Rows, crt: Crt, total: int) {
+    width: int = rows.width
+    for row in 0 ..< rows.count {
+        at: int = rows.first + row
+        if crt.bloom > 0 && crt.bloom_sigma > 0 {
+            passCrtBloomRow(rows, crt, row, at, total)
+            continue
+        }
+        v: f32 = (f32(at) + 0.5) / f32(total) * 2 - 1
+        planes: [3][]f32 = {rows.y, rows.i, rows.q}
+        for x in 0 ..< width {
+            round_edge: f32 = 1
+            if crt.curvature {
+                u: f32 = (f32(x) + 0.5) / f32(width) * 2 - 1
+                qx, qy: f32 = max(abs(u) - (1 - crt.corner_size), 0), max(abs(v) - (1 - crt.corner_size), 0)
+                round_edge = clamp((crt.corner_size - math.sqrt(qx * qx + qy * qy)) * crt.corner_smooth, 0, 1)
+            }
+            for p in 0 ..< 3 { planes[p][row * width + x] *= crtMaskGain(crt, x, at, p) * crt.boost * round_edge }
+        }
+    }
+}
+
 // The mask, the gain, the corners, the noise and the display gamma; back to YIQ
 passCrtFinish :: proc(ctx: ^Context, rows: ^Rows, crt: Crt, total: int) {
     width: int = rows.width
@@ -580,20 +605,22 @@ passCrtFinish :: proc(ctx: ^Context, rows: ^Rows, crt: Crt, total: int) {
     for row in 0 ..< rows.count {
         at: int = rows.first + row
         rng: Rng = RngMix(RngForPass(ctx, .CRT), u64(at))
+        late: bool = crt.glow_late && crt.glow > 0 && crt.glow_radius > 0       // the mask stage already ran
         bloom: bool = crt.bloom > 0 && crt.bloom_sigma > 0
-        if bloom { passCrtBloomRow(rows, crt, row, at, total) }
+        if bloom && !late { passCrtBloomRow(rows, crt, row, at, total) }
+        masked: bool = bloom || late
         v: f32 = (f32(at) + 0.5) / f32(total) * 2 - 1
         for x in 0 ..< width {
             k: int = row * width + x
             c: [3]f32 = {rows.y[k], rows.i[k], rows.q[k]}
             round_edge: f32 = 1
-            if crt.curvature && !bloom {
+            if crt.curvature && !masked {
                 u: f32 = (f32(x) + 0.5) / f32(width) * 2 - 1
                 qx, qy: f32 = max(abs(u) - (1 - crt.corner_size), 0), max(abs(v) - (1 - crt.corner_size), 0)
                 round_edge = clamp((crt.corner_size - math.sqrt(qx * qx + qy * qy)) * crt.corner_smooth, 0, 1)
             }
             for p in 0 ..< 3 {
-                if !bloom { c[p] *= crtMaskGain(crt, x, at, p) * crt.boost * round_edge }
+                if !masked { c[p] *= crtMaskGain(crt, x, at, p) * crt.boost * round_edge }
                 c[p] = crtPower(&power, c[p]) if crt.fast else math.pow(max(c[p], 0), inverse_gamma)
                 if crt.noise > 0 { c[p] += crt.noise * (RngFloat(&rng) - 0.5) }
                 c[p] = clamp(c[p], 0, 1)
