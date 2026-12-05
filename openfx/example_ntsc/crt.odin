@@ -152,9 +152,26 @@ passCrtGlowRows :: proc(whole: Rows, rows: ^Rows, crt: Crt, plane: int) {
         for x0 := 0; x0 < width; x0 += GLOW_TILE {
             n: int = min(GLOW_TILE, width - x0)
             acc: [GLOW_TILE]f32
-            for k in 0 ..= 2 * radius {
+            // four taps for each trip through the accumulator (a trip loads and stores it, as much work as the arithmetic); the sum of an output is still added tap by tap in the same order
+            line :: proc(whole: Rows, at, k, radius, count, width, x0, n: int) -> []f32 {
+                return whole.scratch[clamp(at + k - radius, 0, count - 1) * width + x0:][:n]
+            }
+            k: int
+            for ; k + 4 <= 2 * radius + 1; k += 4 {
+                w0, w1, w2, w3: f32 = weights[k], weights[k + 1], weights[k + 2], weights[k + 3]
+                s0, s1, s2, s3: []f32 = line(whole, at, k, radius, count, width, x0, n), line(whole, at, k + 1, radius, count, width, x0, n), line(whole, at, k + 2, radius, count, width, x0, n), line(whole, at, k + 3, radius, count, width, x0, n)
+                for i in 0 ..< n {
+                    v: f32 = acc[i]
+                    v += s0[i] * w0
+                    v += s1[i] * w1
+                    v += s2[i] * w2
+                    v += s3[i] * w3
+                    acc[i] = v
+                }
+            }
+            for ; k <= 2 * radius; k += 1 {
                 weight: f32 = weights[k]
-                source: []f32 = whole.scratch[clamp(at + k - radius, 0, count - 1) * width + x0:][:n]
+                source: []f32 = line(whole, at, k, radius, count, width, x0, n)
                 for i in 0 ..< n { acc[i] += source[i] * weight }
             }
             for i in 0 ..< n { data[row * width + x0 + i] += crt.glow * acc[i] }
