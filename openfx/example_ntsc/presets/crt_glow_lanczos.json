@@ -1,0 +1,17 @@
+{
+  "crt": true,
+  "crt_lines": 240,
+  "crt_mask": 0,
+  "crt_beam": 1,
+  "crt_glow": 0.356,
+  "crt_input_gamma": 1.825,
+  "crt_output_gamma": 1.925,
+  "crt_boost": 1.312,
+  "crt_mask_dark": 0.7,
+  "crt_mask_light": 1.0,
+  "crt_scan_min": 0.537,
+  "crt_scan_max": 1.5,
+  "crt_scan_shape": 1.0,
+  "crt_glow_radius": 0.01,
+  "version": 1
+}
