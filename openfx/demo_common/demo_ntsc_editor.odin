@@ -117,6 +117,7 @@ EditorPlugin :: struct {
     bundle: string,                         // the bundle folder a built-in example is built into
     binary: string,                         // the file that is loaded
     slot:   int,                            // the slot it is loaded in, -1 when it is not
+    built:  bool,                           // an example that was built in this run: a load after an unload takes the file as it is
 }
 
 EDITOR_GROUPS  :: 16                        // folds of the controls; a parameter of a group past that is listed in a fold "other"
@@ -321,7 +322,9 @@ editorPluginLoad :: proc(s: ^EditorState, entry: int) -> bool {
         return false
     }
     binary: string = p.binary
-    if p.source != "" {
+    // An example is built the first time it is loaded in a run. After an unload the file is used as it is: a library that was closed can stay mapped (a Linux run found the build of the
+    // same file failing then), and building again is seconds of waiting for the same bytes.
+    if p.source != "" && !p.built {
         log: string
         built: string
         for _ in 0 ..< 3 {
@@ -333,6 +336,7 @@ editorPluginLoad :: proc(s: ^EditorState, entry: int) -> bool {
             return false
         }
         binary = built
+        p.built = true
     }
     slot: ^EditorSlot = &s.slots[free_slot]
     if !editorSlotLoad(slot, binary) {
@@ -1287,7 +1291,7 @@ editorScript: []kit.Step = {
     }, "a full HD picture renders with the Royale look"),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         // plug-ins come and go while the editor runs: Brightness is loaded after NTSC and joins the chain, with its gain at 0 the picture is black, switched off the chain is NTSC alone again,
-        // unloaded the slot is free; with nothing loaded the picture is the source; NTSC loads again (its file was closed, so it can be built again)
+        // unloaded the slot is free; with nothing loaded the picture is the source; NTSC loads again (from the file built before: a closed library can stay mapped, so it is not built again)
         s: ^EditorState = editor
         s.width, s.height = EDITOR_CARD_WIDTH, EDITOR_CARD_HEIGHT
         editorMakeCard(s)
