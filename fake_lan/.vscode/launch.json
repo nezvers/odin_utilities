@@ -100,6 +100,26 @@
                 "type": "lldb",
                 "program": "${workspaceFolder}/${config:project_name}_test.bin"
             }
+        },
+        {
+            "name": "Run check",
+            "request": "launch",
+            "preLaunchTask": "Build Check",
+            "args": ["host"],
+            "cwd": "${workspaceFolder}",
+
+            // Default for Linux
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/${config:project_name}_tool_check.exe",
+
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_tool_check.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_tool_check.bin"
+            }
         }
     ]
 }

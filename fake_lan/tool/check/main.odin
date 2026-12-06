@@ -1,0 +1,255 @@
+// Checks fake_lan over a real network with two programs, no game needed: the host runs a stand in game (a TCP server that answers in upper case, a UDP server that answers "pong",
+// a game that announces itself on a UDP port) and the guest talks to it through the fake LAN. One computer for each, or both on one computer with `--shift`.
+//
+//   host:  odin run tool/check -- host [--guests 2] [--no-relay] [--relay-only]       prints "CODE: ..." and waits for the guests (the same code serves all of them)
+//   guest: odin run tool/check -- join <code or @file> [--shift 1000] [--no-relay]
+//
+// The exit code is 0 when the guest got the TCP answer, the UDP answer and the announcement (the host: when it served TCP and UDP). `--shift` moves the guest's ports up (the host's
+// stand in servers hold the game's ports on the same computer); `--relay-only` makes the host's code carry only the relay, so the traffic cannot take a direct path.
+package main
+
+import "core:fmt"
+import "core:net"
+import "core:os"
+import "core:strconv"
+import "core:strings"
+import "core:time"
+import p2p "../../../p2p"
+import fake_lan "../.."
+
+TCP_PORT :: 47751
+UDP_PORT :: 47752
+ANNOUNCE_PORT :: 47753
+RELAY_SERVER :: 4                   // the relay the host starts with (the library replaces a relay that stays down)
+TIMEOUT_MS :: 180000
+
+Options :: struct {
+    host: bool,
+    code: string,
+    shift: int,
+    relay: bool,
+    relay_only: bool,
+    guests: int,                    // host: how many guests have to be served
+}
+
+main :: proc() {
+    options: Options = {relay = true, guests = 1}
+    args: []string = os.args[1:]
+    if len(args) < 1 { usage() }
+    switch args[0] {
+    case "host":
+        options.host = true
+    case "join":
+        if len(args) < 2 { usage() }
+        options.code = args[1]
+        if strings.has_prefix(options.code, "@") {
+            data, error := os.read_entire_file(options.code[1:], context.allocator)
+            if error != nil { fmt.eprintln("cannot read", options.code[1:]); os.exit(2) }
+            options.code = strings.trim_space(string(data))
+        }
+    case:
+        usage()
+    }
+    for i := 1; i < len(args); i += 1 {
+        switch args[i] {
+        case "--no-relay": options.relay = false
+        case "--relay-only": options.relay_only = true
+        case "--guests":
+            if i + 1 >= len(args) { usage() }
+            i += 1
+            options.guests, _ = strconv.parse_int(args[i])
+        case "--shift":
+            if i + 1 >= len(args) { usage() }
+            i += 1
+            options.shift, _ = strconv.parse_int(args[i])
+        }
+    }
+    os.exit(runHost(options) if options.host else runGuest(options))
+}
+
+usage :: proc() {
+    fmt.eprintln("usage: check host [--guests N] [--no-relay] [--relay-only]   |   check join <code|@file> [--shift N] [--no-relay]")
+    os.exit(2)
+}
+
+// A link that has gathered its addresses (and, with a relay, connected to it)
+startLink :: proc(options: Options, relay_server: int) -> ^p2p.Link {
+    link: ^p2p.Link = new(p2p.Link)
+    config: p2p.LinkConfig = {derp_only = options.relay_only && options.host}
+    if !p2p.LinkInit(link, config) { fmt.eprintln("cannot open a UDP socket"); os.exit(1) }
+    servers: [p2p.STUN_MAX_SERVERS]net.Endpoint
+    count: int = p2p.LinkResolveStun(servers[:])
+    fmt.printfln("STUN servers: %d", count)
+    if options.relay && relay_server > 0 {
+        fmt.printfln("relay server %d: %v", relay_server, p2p.LinkDerpBegin(link, relay_server, p2p.LinkNow()))
+    }
+    p2p.LinkGatherBegin(link, servers[:count], p2p.LinkNow())
+    for !p2p.LinkGathered(link) || link.derp.state == .CONNECTING {
+        p2p.LinkUpdate(link, p2p.LinkNow())
+        time.sleep(10 * time.Millisecond)
+    }
+    fmt.printfln("gathered: %d candidates, nat %v / %v, relay %v", link.candidate_count, link.nat_mapping, link.nat_filtering, link.derp.state)
+    if link.derp.failure != "" { fmt.printfln("relay failure: %s", link.derp.failure) }
+    return link
+}
+
+pump :: proc(link: ^p2p.Link, lan: ^fake_lan.FakeLan, host: bool) {
+    now: i64 = p2p.LinkNow()
+    p2p.LinkUpdate(link, now)
+    for {
+        event, ok := p2p.LinkPollEvent(link)
+        if !ok { break }
+        #partial switch event.kind {
+        case .PEER_CONNECTED:
+            fmt.printfln("connected: %s (%s)", p2p.LinkPeerName(link, event.peer), "relayed" if link.peers[event.peer].via_relay else "direct")
+            if host { fake_lan.LanPeerConnected(lan, link, event.peer, now) }
+        case .PEER_FAILED:
+            fmt.printfln("could not reach %s", p2p.LinkPeerName(link, event.peer))
+        case .PEER_LOST:
+            fmt.printfln("%s left", p2p.LinkPeerName(link, event.peer))
+            fake_lan.LanPeerLost(lan, event.peer)
+        case .DERP_FAILED:
+            fmt.printfln("relay failed: %s", link.derp.failure)
+        }
+    }
+    fake_lan.LanUpdate(lan, link, now)
+}
+
+anyConnected :: proc(link: ^p2p.Link) -> bool {
+    for peer in link.peers { if peer.state == .CONNECTED { return true } }
+    return false
+}
+
+// The stand in game announces itself twice a second
+advertise :: proc(advertiser: net.UDP_Socket, last: ^i64) {
+    now: i64 = p2p.LinkNow()
+    if now - last^ <= 500 { return }
+    last^ = now
+    advert: string = "game here"
+    net.send_udp(advertiser, transmute([]byte)advert, {net.IP4_Loopback, ANNOUNCE_PORT})
+}
+
+runHost :: proc(options: Options) -> int {
+    link: ^p2p.Link = startLink(options, RELAY_SERVER)
+    lan: ^fake_lan.FakeLan = new(fake_lan.FakeLan)
+    p2p.LinkHost(link, "host")
+    profile, parsed := fake_lan.ProfileParse(fmt.tprintf("t%d u%d a%d", TCP_PORT, UDP_PORT, ANNOUNCE_PORT), "check game")
+    assert(parsed)
+    fake_lan.LanHost(lan, profile)
+
+    // the stand in game
+    server, listen_ok := fake_lan.TcpListen(TCP_PORT)
+    udp, udp_ok := fake_lan.UdpOpen(UDP_PORT)
+    advertiser, advertiser_ok := fake_lan.UdpOpen(0)
+    if !listen_ok || !udp_ok || !advertiser_ok { fmt.eprintln("the stand in game ports are in use"); return 1 }
+    text: [p2p.CODE_TEXT_MAX]byte
+    code, _ := p2p.InviteEncode(p2p.LinkMakeInvite(link), text[:])
+    fmt.printfln("CODE: %s", code)
+
+    served: [8]net.TCP_Socket
+    served_count, tcp_done, udp_done: int
+    started: i64 = p2p.LinkNow()
+    last_advert: i64
+    for p2p.LinkNow() - started < TIMEOUT_MS {
+        pump(link, lan, true)
+        advertise(advertiser, &last_advert)
+        if connection, _, error := net.accept_tcp(server); error == nil && served_count < len(served) {
+            _ = net.set_blocking(connection, false)
+            served[served_count] = connection
+            served_count += 1
+        }
+        buffer: [128]byte
+        for i in 0 ..< served_count {
+            if served[i] == {} { continue }
+            n, _ := net.recv_tcp(served[i], buffer[:])
+            if n > 0 {
+                for k in 0 ..< n { if buffer[k] >= 'a' && buffer[k] <= 'z' { buffer[k] -= 32 } }
+                _, _ = net.send_tcp(served[i], buffer[:n])
+                tcp_done += 1
+                fmt.printfln("tcp served: %d bytes", n)
+            }
+        }
+        if n, from, error := net.recv_udp(udp, buffer[:]); error == nil && n > 0 {
+            pong: string = "pong"
+            net.send_udp(udp, transmute([]byte)pong, from)
+            udp_done += 1
+            fmt.printfln("udp served")
+        }
+        if tcp_done >= options.guests && udp_done >= options.guests {
+            // the guest still waits for the announcement: stay until it has left (it ends when it has everything) or 30 s
+            until: i64 = p2p.LinkNow() + 30000
+            for p2p.LinkNow() < until && anyConnected(link) {
+                pump(link, lan, true)
+                advertise(advertiser, &last_advert)
+                time.sleep(10 * time.Millisecond)
+            }
+            fmt.printfln("RESULT PASS: served tcp %d udp %d, announcements forwarded %d", tcp_done, udp_done, lan.stats.announces)
+            return 0
+        }
+        time.sleep(time.Millisecond)
+    }
+    fmt.printfln("RESULT FAIL: served tcp %d udp %d", tcp_done, udp_done)
+    return 1
+}
+
+runGuest :: proc(options: Options) -> int {
+    invite, ok := p2p.InviteDecode(options.code)
+    if !ok || invite.kind != .INVITE { fmt.eprintln("that is not an invite code"); return 2 }
+    link: ^p2p.Link = startLink(options, int(invite.derp_server))
+    lan: ^fake_lan.FakeLan = new(fake_lan.FakeLan)
+    fmt.printfln("join: %v", p2p.LinkJoin(link, invite, "guest", p2p.LinkNow()))
+    fake_lan.LanGuest(lan)
+    lan.port_shift = options.shift
+    started: i64 = p2p.LinkNow()
+    retries: int
+    for !fake_lan.LanReady(lan) && p2p.LinkNow() - started < TIMEOUT_MS {
+        pump(link, lan, false)
+        // a punching round ends after 20 s: start again while the host has no reply (a person carries the code by hand without the relay)
+        if link.peers[0].state == .FAILED && p2p.LinkPeerRetry(link, 0, p2p.LinkNow()) { retries += 1; fmt.printfln("retry %d", retries) }
+        time.sleep(time.Millisecond)
+    }
+    if !fake_lan.LanReady(lan) { fmt.println("RESULT FAIL: the room's settings never arrived"); return 1 }
+    fmt.println("room settings received")
+
+    announce_listener, announce_ok := fake_lan.UdpOpen(u16(ANNOUNCE_PORT + options.shift))
+    udp_client, udp_client_ok := fake_lan.UdpOpen(0)
+    if !announce_ok || !udp_client_ok { fmt.eprintln("a port is in use here"); return 1 }
+    client: net.TCP_Socket
+    tcp_ok, udp_ok, announce_seen, sent_tcp, sent_udp: bool
+    last_ping: i64
+    for p2p.LinkNow() - started < TIMEOUT_MS && !(tcp_ok && udp_ok && announce_seen) {
+        pump(link, lan, false)
+        now: i64 = p2p.LinkNow()
+        if client == {} {
+            connection, dial_ok := fake_lan.TcpDialLocal(u16(TCP_PORT + options.shift))
+            if dial_ok { client = connection; _ = net.set_blocking(client, false) }
+        }
+        if client != {} && !sent_tcp {
+            hello: string = "hello fake lan"
+            _, _ = net.send_tcp(client, transmute([]byte)hello)
+            sent_tcp = true
+        }
+        buffer: [128]byte
+        if client != {} && !tcp_ok {
+            n, _ := net.recv_tcp(client, buffer[:])
+            if n > 0 && string(buffer[:n]) == "HELLO FAKE LAN" { tcp_ok = true; fmt.println("tcp answer ok") }
+        }
+        if !udp_ok && now - last_ping > 1000 {
+            last_ping = now
+            ping: string = "ping"
+            net.send_udp(udp_client, transmute([]byte)ping, {net.IP4_Loopback, UDP_PORT + options.shift})
+            sent_udp = true
+        }
+        if n, _, error := net.recv_udp(udp_client, buffer[:]); error == nil && string(buffer[:n]) == "pong" && !udp_ok { udp_ok = true; fmt.println("udp answer ok") }
+        if n, _, error := net.recv_udp(announce_listener, buffer[:]); error == nil && string(buffer[:n]) == "game here" && !announce_seen { announce_seen = true; fmt.println("announcement seen") }
+        time.sleep(time.Millisecond)
+    }
+    _ = sent_udp
+    path: string = "relayed" if link.peers[0].via_relay else "direct"
+    if tcp_ok && udp_ok && announce_seen {
+        fmt.printfln("RESULT PASS: tcp, udp and the announcement came through (%s)", path)
+        return 0
+    }
+    fmt.printfln("RESULT FAIL: tcp %v udp %v announcement %v (%s)", tcp_ok, udp_ok, announce_seen, path)
+    return 1
+}
