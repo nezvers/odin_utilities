@@ -284,6 +284,8 @@ PresetRead :: proc(text: string, values: ^ControlValues, allocator := context.te
         number, is_number := presetNumber(value)
         if !is_number { continue }
         if control == .RF_GHOST_DELAY { number *= PRESET_SAMPLES_PER_MICROSECOND }
+        // before version 4 the knob was the tension itself; above half it now goes four times as far, so an older setting becomes the position that gives the same tension
+        if control == .VCR_BACK_TENSION && version < 4 && abs(number) > 0.5 { number = (1 if number > 0 else -1) * (min(abs(number), 1) + 3) / 7 }
         values[control] = ControlClamp(control, number)
         named += 1
     }
