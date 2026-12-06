@@ -466,7 +466,7 @@ compressField :: proc(runner: Runner, band: ^Band, comp: Compression) {
         if pass == 0 {
             // what goes wrong happens to the decoded blocks, before the decoder's display filters (as in NTSCRT)
             if comp.bit_errors > 0 { runBand(runner, band, .COMP_ERRORS) }
-            if comp.loss > 0 {
+            if comp.loss > 0 && !comp.key_frame {
                 for plane in 0 ..< 3 {
                     band.plane = plane
                     runBand(runner, band, .COMP_LOSS)

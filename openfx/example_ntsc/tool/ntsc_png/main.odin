@@ -137,6 +137,7 @@ Render :: proc(input, output: string, options: Options) -> (written: int) {
                 workspace.mosh.active = true
             }
         }
+        settings.compression.key_frame = ntsc.MoshIsKeyFrame(interval, frame)
         ntsc.EffectRun(&workspace, &settings, field, frame, {1, 1}, {parts = options.threads, run = runParts})
         for y in 0 ..< height {
             ntsc.FieldStoreRow(&workspace, y, rgba)

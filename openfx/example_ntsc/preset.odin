@@ -8,6 +8,7 @@ package ntsc
 
 import "core:encoding/json"
 import "core:fmt"
+import "core:math"
 import "core:strings"
 import "core:testing"
 
@@ -110,12 +111,24 @@ presetNumber :: proc(value: json.Value) -> (number: f64, ok: bool) {
     return
 }
 
+// Quality as the looks of NTSCRT before its version 0.19 (look version 1) stored it: the JPEG quality scale (2 + 93 u), as the slider value that gives the same quantiser today
+// (`DigitalCodec::quality_from_jpeg_scale`). Without this a version 1 look is read as a far coarser picture than it was made for (the grey, blotchy webcam).
+PresetQualityFromJpegScale :: proc(old: f64) -> f64 {
+    q: f64 = 2 + 93 * clamp(old, 0, 1)
+    scale: f64 = (5000 / q if q < 50 else 200 - 2 * q) / 100
+    best: f64 = math.sqrt(f64(0.1))
+    return clamp((5 - math.sqrt(scale)) / (5 - best), 0, 1)
+}
+
 // Put the settings of a preset into `values`; returns how many controls the file named. ok is false when the text is not JSON or holds no settings object.
 PresetRead :: proc(text: string, values: ^ControlValues, allocator := context.temp_allocator) -> (named: int, ok: bool) {
     root, err := json.parse_string(text, allocator = allocator)
     if err != nil { return }
     object, is_object := root.(json.Object)
     if !is_object { return }
+    // the version of a look file: NTSCRT keeps old files readable by converting what changed meaning since (a file of ntsc-rs has no version that matters here)
+    version: f64 = 2
+    if number, has := presetNumber(root.(json.Object)["version"]); has && root.(json.Object)["digital"] != nil { version = number }
     // NTSCRT looks keep the settings of the NTSC stage one level down
     if stage, has_stage := object["ntsc"].(json.Object); has_stage {
         if settings, has_settings := stage["settings"].(json.Object); has_settings { object = settings }
@@ -147,6 +160,19 @@ PresetRead :: proc(text: string, values: ^ControlValues, allocator := context.te
     if section, has_section := root.(json.Object)["digital"].(json.Object); has_section {
         if enabled, has := section["enabled"].(json.Boolean); has { values[.CAMERA] = 1 if bool(enabled) else 0; named += 1 }
         digital, _ := section["values"].(json.Object)
+        // look version 1: Exposure and Black level became CCD response, the stronger of the two decides (`DigitalSettings::migrated`; Lens softness is gone)
+        if version < 2 {
+            if _, has_response := presetNumber(digital["ccd_response"]); !has_response {
+                exposure, has_exposure := presetNumber(digital["exposure"])
+                black, has_black := presetNumber(digital["black_level"])
+                if has_exposure || has_black {
+                    strength: f64 = min(1, max(0, exposure / 0.6, black / 0.08))
+                    for info, which in CONTROLS {
+                        if string(info.name) == "camera_response" { values[which] = ControlClamp(which, strength); named += 1 }
+                    }
+                }
+            }
+        }
         pairs: [14][2]string = {{"aliasing", "resolution_aliasing"}, {"sensor_noise", "camera_noise"}, {"low_light_noise", "camera_low_light"}, {"noise_reduction", "camera_reduction"}, {"smear", "camera_smear"},
                                 {"ccd_response", "camera_response"}, {"white_balance", "camera_white_balance"}, {"tint", "camera_tint"}, {"saturation", "camera_saturation"},
                                 {"sharpening", "camera_sharpen"}, {"sharpening_width", "camera_halo"}, {"frame_rate", "camera_frame_rate"}, {"fields", "camera_fields"}, {"sensor", "camera_sensor"}}
@@ -170,6 +196,7 @@ PresetRead :: proc(text: string, values: ^ControlValues, allocator := context.te
         for pair in pairs {
             number, is_number := presetNumber(digital[pair[0]])
             if !is_number { continue }
+            if pair[0] == "quality" && version < 2 { number = PresetQualityFromJpegScale(number) }
             for info, which in CONTROLS {
                 if string(info.name) == pair[1] { values[which] = ControlClamp(which, number); named += 1 }
             }
@@ -421,4 +448,21 @@ test_the_crt_looks_are_presets_that_switch_the_crt_on :: proc(t: ^testing.T) {
         same = same && (from_look.lines == 0 || from_file.lines >= 1024)
         testing.expectf(t, same, "the look %d is the file's numbers", index + 1)
     }
+}
+
+@(test)
+test_a_look_of_version_1_has_its_quality_on_the_jpeg_scale_and_its_exposure_becomes_the_ccd_response :: proc(t: ^testing.T) {
+    // the numbers are the ones `DigitalCodec::quality_from_jpeg_scale` gives (0.1859 -> 0.724: JPEG quality 19, scale 2.59) and `DigitalSettings::migrated` (exposure 0.3 / 0.6 = 0.5)
+    old: string = `{"version": 1, "digital": {"enabled": true, "values": {"quality": 0.18591515344074017, "exposure": 0.3}}}`
+    values: ControlValues = ControlDefaults()
+    _, ok := PresetRead(old, &values)
+    testing.expect(t, ok)
+    testing.expectf(t, abs(values[.COMPRESSION_QUALITY] - 0.7239) < 0.001, "quality of a version 1 look: %v", values[.COMPRESSION_QUALITY])
+    testing.expectf(t, abs(values[.CAMERA_RESPONSE] - 0.5) < 1e-9, "exposure became the response: %v", values[.CAMERA_RESPONSE])
+    current: string = `{"version": 2, "digital": {"enabled": true, "values": {"quality": 0.18591515344074017}}}`
+    values = ControlDefaults()
+    PresetRead(current, &values)
+    testing.expectf(t, abs(values[.COMPRESSION_QUALITY] - 0.18591515344074017) < 1e-9, "a version 2 look keeps its quality: %v", values[.COMPRESSION_QUALITY])
+    testing.expect_value(t, PresetQualityFromJpegScale(1), 1)
+    testing.expect_value(t, PresetQualityFromJpegScale(0), 0)
 }
