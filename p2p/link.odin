@@ -797,6 +797,16 @@ LinkJoin :: proc(link: ^Link, invite: Invite, name: string, now_ms: i64) -> bool
     return true
 }
 
+// A guest whose punching timed out starts again (a person carries the reply code to the host by hand and that takes longer than PUNCH_TIMEOUT_MS: the guest keeps its
+// candidates and keeps the NAT holes it opened fresh until the host has the reply). False when the peer is not a failed one.
+LinkPeerRetry :: proc(link: ^Link, peer: int, now_ms: i64) -> bool {
+    if peer < 0 || peer >= MAX_PEERS || link.peers[peer].state != .FAILED { return false }
+    link.peers[peer].state = .PUNCHING
+    link.peers[peer].punch_start_ms = now_ms
+    link.peers[peer].punch_last_ms = now_ms - PUNCH_INTERVAL_MS
+    return true
+}
+
 // The host adds the guest of a pasted REPLY. Returns its peer index. The same reply pasted twice gives the same peer.
 LinkAcceptReply :: proc(link: ^Link, reply: Invite, now_ms: i64) -> (peer: int, ok: bool) {
     if link.role != .HOST || reply.kind != .REPLY || reply.session != link.session {
@@ -1785,6 +1795,20 @@ LinkPunchFailsWithoutAnswerTest :: proc(t: ^testing.T) {
         found ||= event.kind == .PEER_FAILED
     }
     testing.expect(t, found)
+
+    // the reply code arrives late: the guest starts again, the host accepts, and they connect
+    testing.expect(t, !LinkPeerRetry(host, 0, now), "only a failed peer is retried")
+    testing.expect(t, LinkPeerRetry(guest, 0, now))
+    testing.expect_value(t, guest.peers[0].state, PeerState.PUNCHING)
+    reply_text: [CODE_TEXT_MAX]byte
+    reply_code, reply_ok := InviteEncode(LinkMakeInvite(guest), reply_text[:])
+    reply, decoded := InviteDecode(reply_code)
+    testing.expect(t, reply_ok && decoded)
+    _, accepted := LinkAcceptReply(host, reply, now)
+    testing.expect(t, accepted)
+    TestPump(host, guest, &now, 100)
+    testing.expect_value(t, guest.peers[0].state, PeerState.CONNECTED)
+    testing.expect_value(t, LinkPeerCount(host), 1)
 }
 
 @(test)
