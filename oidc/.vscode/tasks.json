@@ -26,6 +26,18 @@
             "type": "shell",
             "command": "odin check . -no-entry-point -strict-style -vet && odin check . -no-entry-point -target:freestanding_wasm32 -strict-style -vet",
             "group": "build"
+        },
+        {
+            "label": "Build Login",
+            "type": "shell",
+            "command": "odin build tool/login -strict-style -vet -out:${config:project_name}_tool_login.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build tool/login -strict-style -vet -out:${config:project_name}_tool_login.bin -debug"
+            },
+            "osx": {
+                "command": "odin build tool/login -strict-style -vet -out:${config:project_name}_tool_login.bin -debug"
+            }
         }
     ]
 }

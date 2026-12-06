@@ -30,7 +30,7 @@
         {
             "label": "Build amsg with its commit (tool/build)",
             "type": "shell",
-            "command": "odin run ai_messaging/tool/build",
+            "command": "odin run tool/build",
             "options": { "cwd": "${workspaceFolder}/.." },
             "group": "build"
         },
@@ -57,6 +57,18 @@
             "type": "shell",
             "command": "odin check . -no-entry-point -strict-style -vet",
             "group": "test"
+        },
+        {
+            "label": "Build Fakeagent",
+            "type": "shell",
+            "command": "odin build tool/fakeagent -strict-style -vet -out:${config:project_name}_tool_fakeagent.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build tool/fakeagent -strict-style -vet -out:${config:project_name}_tool_fakeagent.bin -debug"
+            },
+            "osx": {
+                "command": "odin build tool/fakeagent -strict-style -vet -out:${config:project_name}_tool_fakeagent.bin -debug"
+            }
         }
     ]
 }

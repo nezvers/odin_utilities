@@ -120,6 +120,66 @@
                 "type": "lldb",
                 "program": "${workspaceFolder}/${config:project_name}_test.bin"
             }
+        },
+        {
+            "name": "Run portmap",
+            "request": "launch",
+            "preLaunchTask": "Build Portmap",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+
+            // Default for Linux
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/${config:project_name}_tool_portmap.exe",
+
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_tool_portmap.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_tool_portmap.bin"
+            }
+        },
+        {
+            "name": "Run probe",
+            "request": "launch",
+            "preLaunchTask": "Build Probe",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+
+            // Default for Linux
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/${config:project_name}_tool_probe.exe",
+
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_tool_probe.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_tool_probe.bin"
+            }
+        },
+        {
+            "name": "Run turn",
+            "request": "launch",
+            "preLaunchTask": "Build Turn",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+
+            // Default for Linux
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/${config:project_name}_tool_turn.exe",
+
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_tool_turn.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_tool_turn.bin"
+            }
         }
     ]
 }

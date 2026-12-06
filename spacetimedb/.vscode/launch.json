@@ -51,6 +51,126 @@
                 "type": "lldb",
                 "program": "${workspaceFolder}/${config:project_name}_setup.bin"
             }
+        },
+        {
+            "name": "Run arena demo karl2d",
+            "request": "launch",
+            "preLaunchTask": "Build Arena Demo Karl2d",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+
+            // Default for Linux
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/${config:project_name}_arena_demo_karl2d.exe",
+
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_arena_demo_karl2d.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_arena_demo_karl2d.bin"
+            }
+        },
+        {
+            "name": "Run arena demo raylib",
+            "request": "launch",
+            "preLaunchTask": "Build Arena Demo Raylib",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+
+            // Default for Linux
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/${config:project_name}_arena_demo_raylib.exe",
+
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_arena_demo_raylib.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_arena_demo_raylib.bin"
+            }
+        },
+        {
+            "name": "Run arena schema",
+            "request": "launch",
+            "preLaunchTask": "Build Arena Schema",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+
+            // Default for Linux
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/${config:project_name}_arena_tool_schema.exe",
+
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_arena_tool_schema.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_arena_tool_schema.bin"
+            }
+        },
+        {
+            "name": "Run auth live",
+            "request": "launch",
+            "preLaunchTask": "Build Auth Live",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+
+            // Default for Linux
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/${config:project_name}_tool_auth_live.exe",
+
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_tool_auth_live.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_tool_auth_live.bin"
+            }
+        },
+        {
+            "name": "Run build module",
+            "request": "launch",
+            "preLaunchTask": "Build Build Module",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+
+            // Default for Linux
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/${config:project_name}_tool_build_module.exe",
+
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_tool_build_module.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_tool_build_module.bin"
+            }
+        },
+        {
+            "name": "Run generate",
+            "request": "launch",
+            "preLaunchTask": "Build Generate",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+
+            // Default for Linux
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/${config:project_name}_tool_generate.exe",
+
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_tool_generate.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_tool_generate.bin"
+            }
         }
     ]
 }

@@ -62,6 +62,78 @@
             "type": "shell",
             "command": "odin run tool/session -strict-style -vet",
             "group": "none"
+        },
+        {
+            "label": "Build Arena Demo Karl2d",
+            "type": "shell",
+            "command": "odin build arena/demo_karl2d -strict-style -vet -out:${config:project_name}_arena_demo_karl2d.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build arena/demo_karl2d -strict-style -vet -out:${config:project_name}_arena_demo_karl2d.bin -debug"
+            },
+            "osx": {
+                "command": "odin build arena/demo_karl2d -strict-style -vet -out:${config:project_name}_arena_demo_karl2d.bin -debug"
+            }
+        },
+        {
+            "label": "Build Arena Demo Raylib",
+            "type": "shell",
+            "command": "odin build arena/demo_raylib -strict-style -vet -out:${config:project_name}_arena_demo_raylib.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build arena/demo_raylib -strict-style -vet -out:${config:project_name}_arena_demo_raylib.bin -debug"
+            },
+            "osx": {
+                "command": "odin build arena/demo_raylib -strict-style -vet -out:${config:project_name}_arena_demo_raylib.bin -debug"
+            }
+        },
+        {
+            "label": "Build Arena Schema",
+            "type": "shell",
+            "command": "odin build arena/tool/schema -strict-style -vet -out:${config:project_name}_arena_tool_schema.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build arena/tool/schema -strict-style -vet -out:${config:project_name}_arena_tool_schema.bin -debug"
+            },
+            "osx": {
+                "command": "odin build arena/tool/schema -strict-style -vet -out:${config:project_name}_arena_tool_schema.bin -debug"
+            }
+        },
+        {
+            "label": "Build Auth Live",
+            "type": "shell",
+            "command": "odin build tool/auth_live -strict-style -vet -out:${config:project_name}_tool_auth_live.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build tool/auth_live -strict-style -vet -out:${config:project_name}_tool_auth_live.bin -debug"
+            },
+            "osx": {
+                "command": "odin build tool/auth_live -strict-style -vet -out:${config:project_name}_tool_auth_live.bin -debug"
+            }
+        },
+        {
+            "label": "Build Build Module",
+            "type": "shell",
+            "command": "odin build tool/build_module -strict-style -vet -out:${config:project_name}_tool_build_module.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build tool/build_module -strict-style -vet -out:${config:project_name}_tool_build_module.bin -debug"
+            },
+            "osx": {
+                "command": "odin build tool/build_module -strict-style -vet -out:${config:project_name}_tool_build_module.bin -debug"
+            }
+        },
+        {
+            "label": "Build Generate",
+            "type": "shell",
+            "command": "odin build tool/generate -strict-style -vet -out:${config:project_name}_tool_generate.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build tool/generate -strict-style -vet -out:${config:project_name}_tool_generate.bin -debug"
+            },
+            "osx": {
+                "command": "odin build tool/generate -strict-style -vet -out:${config:project_name}_tool_generate.bin -debug"
+            }
         }
     ]
 }

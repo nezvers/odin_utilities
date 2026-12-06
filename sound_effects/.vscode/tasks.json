@@ -50,6 +50,36 @@
             "osx": {
                 "command": "odin build demo_karl2d -strict-style -vet -no-bounds-check -o:speed -out:${config:project_name}.bin"
             }
+        },
+        {
+            "label": "Build Tests",
+            "type": "shell",
+            "command": "odin build . -strict-style -vet -build-mode:test -out:${config:project_name}_test.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build . -strict-style -vet -build-mode:test -out:${config:project_name}_test.bin -debug"
+            },
+            "osx": {
+                "command": "odin build . -strict-style -vet -build-mode:test -out:${config:project_name}_test.bin -debug"
+            }
+        },
+        {
+            "label": "Test",
+            "type": "shell",
+            "command": "odin test . -strict-style -vet",
+            "group": "test"
+        },
+        {
+            "label": "Check",
+            "type": "shell",
+            "command": "odin check . -no-entry-point -strict-style -vet",
+            "group": "test"
+        },
+        {
+            "label": "Run demo_web/build_web",
+            "type": "shell",
+            "command": "odin run demo_web/build_web",
+            "group": "build"
         }
     ]
 }

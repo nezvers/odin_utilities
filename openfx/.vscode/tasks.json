@@ -98,6 +98,54 @@
             "type": "shell",
             "command": "odin check . -no-entry-point -strict-style -vet",
             "group": "test"
+        },
+        {
+            "label": "Build Release",
+            "type": "shell",
+            "command": "odin build demo_raylib -strict-style -vet -no-bounds-check -o:speed -out:${config:project_name}.exe",
+            "group": "build",
+            "linux": {
+                "command": "odin build demo_raylib -strict-style -vet -no-bounds-check -o:speed -out:${config:project_name}.bin"
+            },
+            "osx": {
+                "command": "odin build demo_raylib -strict-style -vet -no-bounds-check -o:speed -out:${config:project_name}.bin"
+            }
+        },
+        {
+            "label": "Build Release Karl2D",
+            "type": "shell",
+            "command": "odin build demo_karl2d -strict-style -vet -no-bounds-check -o:speed -out:${config:project_name}.exe",
+            "group": "build",
+            "linux": {
+                "command": "odin build demo_karl2d -strict-style -vet -no-bounds-check -o:speed -out:${config:project_name}.bin"
+            },
+            "osx": {
+                "command": "odin build demo_karl2d -strict-style -vet -no-bounds-check -o:speed -out:${config:project_name}.bin"
+            }
+        },
+        {
+            "label": "Build Example Ntsc Compare",
+            "type": "shell",
+            "command": "odin build example_ntsc/tool/compare -strict-style -vet -out:${config:project_name}_example_ntsc_tool_compare.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build example_ntsc/tool/compare -strict-style -vet -out:${config:project_name}_example_ntsc_tool_compare.bin -debug"
+            },
+            "osx": {
+                "command": "odin build example_ntsc/tool/compare -strict-style -vet -out:${config:project_name}_example_ntsc_tool_compare.bin -debug"
+            }
+        },
+        {
+            "label": "Build Natron",
+            "type": "shell",
+            "command": "odin build tool/natron -strict-style -vet -out:${config:project_name}_tool_natron.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build tool/natron -strict-style -vet -out:${config:project_name}_tool_natron.bin -debug"
+            },
+            "osx": {
+                "command": "odin build tool/natron -strict-style -vet -out:${config:project_name}_tool_natron.bin -debug"
+            }
         }
     ]
 }

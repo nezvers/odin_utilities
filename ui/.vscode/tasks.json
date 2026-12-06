@@ -62,6 +62,78 @@
             "type": "shell",
             "command": "odin run figma/tool -strict-style -vet -- --in figma/fixtures/login.json --package login --ui ../../../..",
             "group": "build"
+        },
+        {
+            "label": "Build Tests",
+            "type": "shell",
+            "command": "odin build . -strict-style -vet -build-mode:test -out:${config:project_name}_test.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build . -strict-style -vet -build-mode:test -out:${config:project_name}_test.bin -debug"
+            },
+            "osx": {
+                "command": "odin build . -strict-style -vet -build-mode:test -out:${config:project_name}_test.bin -debug"
+            }
+        },
+        {
+            "label": "Test",
+            "type": "shell",
+            "command": "odin test . -strict-style -vet",
+            "group": "test"
+        },
+        {
+            "label": "Check",
+            "type": "shell",
+            "command": "odin check . -no-entry-point -strict-style -vet",
+            "group": "test"
+        },
+        {
+            "label": "Build Ansi Bench",
+            "type": "shell",
+            "command": "odin build tool/ansi_bench -strict-style -vet -out:${config:project_name}_tool_ansi_bench.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build tool/ansi_bench -strict-style -vet -out:${config:project_name}_tool_ansi_bench.bin -debug"
+            },
+            "osx": {
+                "command": "odin build tool/ansi_bench -strict-style -vet -out:${config:project_name}_tool_ansi_bench.bin -debug"
+            }
+        },
+        {
+            "label": "Build Automation Bench",
+            "type": "shell",
+            "command": "odin build tool/automation_bench -strict-style -vet -out:${config:project_name}_tool_automation_bench.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build tool/automation_bench -strict-style -vet -out:${config:project_name}_tool_automation_bench.bin -debug"
+            },
+            "osx": {
+                "command": "odin build tool/automation_bench -strict-style -vet -out:${config:project_name}_tool_automation_bench.bin -debug"
+            }
+        },
+        {
+            "label": "Build Styles",
+            "type": "shell",
+            "command": "odin build tool/styles -strict-style -vet -out:${config:project_name}_tool_styles.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build tool/styles -strict-style -vet -out:${config:project_name}_tool_styles.bin -debug"
+            },
+            "osx": {
+                "command": "odin build tool/styles -strict-style -vet -out:${config:project_name}_tool_styles.bin -debug"
+            }
+        },
+        {
+            "label": "Build Vector Text",
+            "type": "shell",
+            "command": "odin build tool/vector_text -strict-style -vet -out:${config:project_name}_tool_vector_text.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build tool/vector_text -strict-style -vet -out:${config:project_name}_tool_vector_text.bin -debug"
+            },
+            "osx": {
+                "command": "odin build tool/vector_text -strict-style -vet -out:${config:project_name}_tool_vector_text.bin -debug"
+            }
         }
     ]
 }
