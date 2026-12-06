@@ -234,6 +234,11 @@ PresetRead :: proc(text: string, values: ^ControlValues, allocator := context.te
     // the CRT shader: the switch and the parameters of the preset it names
     if section, has_section := root.(json.Object)["shader"].(json.Object); has_section {
         if enabled, has := section["enabled"].(json.Boolean); has { values[.CRT] = 1 if bool(enabled) else 0; named += 1 }
+        // the shader the look names, as the app draws it with its parameters (the Look control: it sets the gammas, boost, beam, glow and mask, so those parameters below do not count then)
+        if name, has_name := section["preset"].(json.String); has_name {
+            names: [3]string = {"glow_gauss", "glow_lanczos", "aperture"}
+            for shader, index in names { if string(name) == shader { values[.CRT_LOOK] = f64(8 + index); named += 1 } }
+        }
         if params, has := section["params"].(json.Object); has {
             for id, value in params {
                 control, scale, known := PresetShaderControl(id)
@@ -360,6 +365,14 @@ test_a_preset_of_ntsc_rs_sets_the_controls_it_names_and_keeps_the_others :: proc
 }
 
 @(test)
+test_a_look_that_names_a_shader_chooses_the_look_of_that_shader :: proc(t: ^testing.T) {
+    values: ControlValues = ControlDefaults()
+    PresetRead(`{"version": 2, "shader": {"enabled": true, "preset": "glow_lanczos", "params": {}}}`, &values)
+    testing.expect_value(t, values[.CRT_LOOK], 9)
+    testing.expect_value(t, values[.CRT], 1)
+}
+
+@(test)
 test_a_look_with_a_timeline_is_read_as_it_stands_at_its_first_key :: proc(t: ^testing.T) {
     look: string = `{"version": 2, "ntsc": {"enabled": true, "settings": {"composite_noise_intensity": 0.2}}, "timeline": {"enabled": true, "keys": [{"t": 0.5, "ntsc": {"composite_noise_intensity": 0.9}}, {"t": 0, "ntsc": {"composite_noise_intensity": 0.7}}]}}`
     values: ControlValues = ControlDefaults()
@@ -431,7 +444,7 @@ test_the_glitch_values_of_an_ntscrt_look_set_the_tv_knobs_of_both_models :: proc
     values = ControlDefaults()
     named, ok = PresetRead(crt, &values)
     testing.expect(t, ok)
-    testing.expect_value(t, named, 6)
+    testing.expect_value(t, named, 7)
     testing.expect_value(t, values[.CRT], 1)
     testing.expect_value(t, values[.CRT_GLOW], 0.2)
     testing.expect_value(t, values[.CRT_WARP_X], 0.05)
