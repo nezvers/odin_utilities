@@ -578,23 +578,22 @@ lossColor :: proc(loss: f32) -> kit.Color {
 
 percent :: proc(loss: f32) -> string { return "--" if loss < 0 else fmt.tprintf("%d%%", int(loss * 100 + 0.5)) }
 
-drawNetDebug :: proc(ctx: ^kit.Context, top: f32) -> f32 {
+drawNetDebug :: proc(ctx: ^kit.Context, x, top: f32) {
     y: f32 = top
-    if link == nil { return y }
-    kit.Label(ctx, {X0, y}, "Network (ping: probes every 100 ms, loss: last 3 s; out = our packets lost, in = theirs)", kit.DARK_GRAY)
+    kit.Label(ctx, {x, y}, "Network, last 3 s (out: ours lost, in: theirs)", kit.DARK_GRAY)
     y += 22
     for peer in 0 ..< p2p.MAX_PEERS {
-        if link.peers[peer].state != .CONNECTED { continue }
+        if link == nil || link.peers[peer].state != .CONNECTED { continue }
         stats: p2p.PeerStats = p2p.LinkPeerStats(link, peer, now_ms)
         worst: f32 = max(stats.loss_in, stats.loss_out, stats.loss_round)
-        ping: string = "--" if stats.rtt_ms < 0 else fmt.tprintf("%d ms", int(stats.rtt_ms + 0.5))
-        jitter: string = "--" if stats.jitter_ms < 0 else fmt.tprintf("%d ms", int(stats.jitter_ms + 0.5))
-        line: string = fmt.tprintf("%s   ping %s  jitter %s   loss out %s  in %s  round %s   window %d/%d  resent %d   %s", p2p.LinkPeerName(link, peer), ping, jitter, percent(stats.loss_out), percent(stats.loss_in), percent(stats.loss_round), stats.in_flight, p2p.WINDOW, stats.resent, "relayed" if stats.via_relay else "direct")
-        kit.Label(ctx, {X0 + 10, y}, line, lossColor(worst))
-        y += 22
+        ping: string = "--" if stats.rtt_ms < 0 else fmt.tprintf("%d", int(stats.rtt_ms + 0.5))
+        jitter: string = "--" if stats.jitter_ms < 0 else fmt.tprintf("%d", int(stats.jitter_ms + 0.5))
+        kit.Label(ctx, {x, y}, fmt.tprintf("%s: ping %s ms, jitter %s ms, %s", p2p.LinkPeerName(link, peer), ping, jitter, "relayed" if stats.via_relay else "direct"), lossColor(worst))
+        kit.Label(ctx, {x + 10, y + 18}, fmt.tprintf("loss out %s in %s round %s, window %d/%d, resent %d", percent(stats.loss_out), percent(stats.loss_in), percent(stats.loss_round), stats.in_flight, p2p.WINDOW, stats.resent), lossColor(worst))
+        y += 42
+        if y > 440 { break }
     }
-    kit.Label(ctx, {X0 + 10, y}, fmt.tprintf("data waited for a full window %d times, %d dropped", lan.stats.window_full, lan.stats.dropped), kit.DARK_GRAY)
-    return y + 26
+    kit.Label(ctx, {x, y}, fmt.tprintf("full window %d times, %d dropped", lan.stats.window_full, lan.stats.dropped), kit.DARK_GRAY)
 }
 
 // The other members one line each, also the ones that are still joining or could not be reached
@@ -692,15 +691,16 @@ drawConnected :: proc(ctx: ^kit.Context, top: f32) {
         kit.TextField(ctx, {right, top + 88, 400, 28}, paste[:], &paste_length, &paste_focus, "reply code of the guest")
         if kit.Button(ctx, {right + 410, top + 88, 140, 28}, "Accept reply") { acceptPasted() }
     }
-    if net_debug { y = drawNetDebug(ctx, y) }
+    // the figures go in the right column, below the guest controls of the host: the left column already is full of lines
+    if net_debug { drawNetDebug(ctx, X0 + 520, top + (140 if lan.role == .HOST else 30)) }
     stats: fake_lan.Stats = lan.stats
     kit.Label(ctx, {X0, y}, fmt.tprintf("TCP connections %d   up %d B   down %d B", stats.tcp_connections, stats.tcp_bytes_up, stats.tcp_bytes_down))
     kit.Label(ctx, {X0, y + 22}, fmt.tprintf("UDP datagrams  up %d   down %d     announcements %d     dropped %d", stats.udp_up, stats.udp_down, stats.announces, stats.dropped))
     y += 60
     for age in 0 ..< fake_lan.LOG_LINES {
         line, ok := fake_lan.LanLogLine(lan, age)
-        if !ok { break }
-        kit.Label(ctx, {X0, y}, line, kit.DARK_GRAY)
+        if !ok || y > 460 { break }                 // the buttons below keep their place
+        kit.Label(ctx, {X0, y}, line[:min(len(line), 64)], kit.DARK_GRAY)       // the whole line is in "Copy debug info"; the right column is not for it
         y += 20
     }
     if kit.Button(ctx, EXIT_BUTTON, "Leave the room") { stop() }
@@ -795,4 +795,16 @@ script: []kit.Step = {
     kit.Wait(2),
     kit.Capture("host_room"),
     kit.Wait(1),
+    // the optional network panel must not run into the guest controls or the buttons
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        net_debug = true
+        return true
+    }, "the network panel is switched on"),
+    kit.Wait(2),
+    kit.Capture("host_room_net"),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        net_debug = false
+        return true
+    }, "and off again"),
 }
