@@ -38,17 +38,18 @@ Profile :: struct {
 BuiltinSource :: struct {
     name: string,
     spec: string,                   // the text ProfileParse reads
+    howto: string,                  // what the host and the guests do in the game
 }
 
 // The ports are the ones the games document; none of them was tried against the game here (the tests use stand-in servers), so a game that does not connect needs the Custom entry
 BUILTIN_SOURCES :: [?]BuiltinSource{
-    {"Minecraft Java (Open to LAN)", "a4445@224.0.2.60!mc"},
-    {"Warcraft III / StarCraft LAN", "t6112 u6112"},
-    {"Source games (L4D2, CS, TF2)", "t27015 u27015-27020"},
-    {"Quake / Doom engines", "u26000 u27910 u27960 u5029"},
-    {"Terraria (LAN game list)", "t7777 a8888"},
-    {"Valheim (direct IP)", "u2456-2458"},
-    {"Don't Starve Together", "u10999"},
+    {"Minecraft Java (Open to LAN)", "a4445@224.0.2.60!mc", "Host: open a world to LAN. Guests: it appears in Multiplayer under the LAN worlds."},
+    {"Warcraft III / StarCraft LAN", "t6112 u6112", "Host: create a LAN game. Guests: look in the LAN game list."},
+    {"Source games (L4D2, CS, TF2)", "t27015 u27015-27020", "Host: start a LAN server. Guests: LAN tab of the server browser, or connect 127.0.0.1 in the console."},
+    {"Quake / Doom engines", "u26000 u27910 u27960 u5029", "Host: start a server. Guests: connect to 127.0.0.1 (the game's own port)."},
+    {"Terraria (LAN game list)", "t7777 a8888", "Host: start a multiplayer game. Guests: Join via LAN lists it, or Join via IP with 127.0.0.1."},
+    {"Valheim (direct IP)", "u2456-2458", "Host: start a world. Guests: join by IP with 127.0.0.1:2456."},
+    {"Don't Starve Together", "u10999", "Host: start a server. Guests: connect directly to 127.0.0.1."},
 }
 
 // A profile from a list of words: `t7777` a TCP port, `u27015-27020` UDP ports, `a4445` an announcement caught on UDP 4445 (`a4445@224.0.2.60` to a multicast group, `!mc` after it:
@@ -127,6 +128,13 @@ ProfileBuiltinSpec :: proc(index: int) -> string {
     sources: [PROFILE_BUILTIN_COUNT]BuiltinSource = BUILTIN_SOURCES
     assert(index >= 0 && index < PROFILE_BUILTIN_COUNT)
     return sources[index].spec
+}
+
+// What the host and the guests do in the game for a built in profile (from the games' documentation, none tried against the game here)
+ProfileBuiltinHowto :: proc(index: int) -> string {
+    sources: [PROFILE_BUILTIN_COUNT]BuiltinSource = BUILTIN_SOURCES
+    assert(index >= 0 && index < PROFILE_BUILTIN_COUNT)
+    return sources[index].howto
 }
 
 // The name of a built in profile without parsing it
