@@ -8,6 +8,9 @@ import "core:testing"
 // What every pass needs to know
 Context :: struct {
     seed: u64,
+    phase_set: bool,            // phase_shift and phase_offset are given (a Context made by hand has the 180 degrees of newer ntsc-rs)
+    phase_shift: PhaseShift,    // the turn of the carrier from row to row and the offset (see PhaseShift)
+    phase_offset: int,
     frame: int,             // the frame number: the phase of the color carrier and the noise follow it (the field number when the fields are interleaved)
     sensed: bool,           // the sensor of the camera has run already (on each frame before its fields were woven)
     phase: Phase,           // which half of a captured run this is (see capture.odin), ALL for a run in one workspace
@@ -24,6 +27,9 @@ ContextMake :: proc(settings: ^Settings, height, frame: int, scale_factor: [2]f3
     return {
         seed = u64(u32(settings.random_seed)),
         frame = frame,
+        phase_set = true,
+        phase_shift = settings.phase_shift,
+        phase_offset = settings.phase_offset,
         capture = frame,
         horizontal_scale = scale_factor[0] * size_scale * horizontal,
         vertical_scale = scale_factor[1] * size_scale * vertical,
@@ -98,10 +104,17 @@ passChromaLowpass :: proc(ctx: ^Context, rows: ^Rows, mode: ChromaLowpass, type:
     }
 }
 
-// The phase of the color carrier of a row: it moves two samples a row and with the frame
+// The phase of the color carrier of a row (`chroma_phase_shift` of ntsc-rs 0.9.4): at 180 degrees it moves two samples a row and with the frame, plus the offset
 @(private="file")
 carrierPhase :: proc(ctx: ^Context, row: int) -> int {
-    return (ctx.frame + (row << 1)) & 2
+    line: int = row << 1
+    if !ctx.phase_set { return (ctx.frame + line) & 2 }
+    switch ctx.phase_shift {
+    case .DEGREES_90, .DEGREES_270: return (ctx.frame + ctx.phase_offset + (line >> 1)) & 3
+    case .DEGREES_180: return (((ctx.frame + line) & 2) + ctx.phase_offset) & 3
+    case .DEGREES_0: return 0
+    }
+    return 0
 }
 
 // The color is added to the luma plane: a carrier of four samples a cycle, I on the cosine and Q on the sine

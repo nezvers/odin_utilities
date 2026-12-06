@@ -5,6 +5,14 @@ package ntsc
 
 import "core:testing"
 
+// How the phase of the colour carrier moves from row to row (the settings of ntsc-rs up to 0.9.4, which NTSCRT ships; 180 degrees and offset 0 is what later versions do alone)
+PhaseShift :: enum u8 {
+    DEGREES_0,
+    DEGREES_90,
+    DEGREES_180,
+    DEGREES_270,
+}
+
 UseField :: enum u8 {
     ALTERNATING,
     UPPER,
@@ -59,6 +67,8 @@ Settings :: struct {
     signal: bool,                   // the NTSC chain (filters, composite signal, VHS, noise); off, the other stages run alone
     random_seed: i32,
     use_field: UseField,
+    phase_shift: PhaseShift,
+    phase_offset: int,
     filter_type: FilterType,
     input_luma_filter: LumaLowpass,
     chroma_lowpass_in: ChromaLowpass,
@@ -132,6 +142,8 @@ Control :: enum {
     SIGNAL,
     RANDOM_SEED,
     USE_FIELD,
+    PHASE_SHIFT,
+    PHASE_OFFSET,
     FILTER_TYPE,
     INPUT_LUMA_FILTER,
     CHROMA_LOWPASS_IN,
@@ -358,6 +370,7 @@ ControlInfo :: struct {
     group: cstring,         // the section the control is shown in ("" none); a switch of the section is the first control with that group name
 }
 
+PHASE_OPTIONS :: Options{0 = "0 degrees", 1 = "90 degrees", 2 = "180 degrees", 3 = "270 degrees"}
 FIELD_OPTIONS :: Options{0 = "Alternating", 1 = "Upper only", 2 = "Lower only", 3 = "Both", 4 = "Interleaved (upper first)", 5 = "Interleaved (lower first)"}
 FILTER_OPTIONS :: Options{0 = "Constant K (blurry)", 1 = "Butterworth (sharper)"}
 LUMA_OPTIONS :: Options{0 = "None", 1 = "Box", 2 = "Notch"}
@@ -386,6 +399,8 @@ CONTROLS := [Control]ControlInfo{
     .SIGNAL = {"ntsc_signal", "NTSC signal", "The picture goes through the NTSC composite signal and everything the section switches below do to it; off, only the stages after it (RF input, resolution, VCR, TV, CRT) and the ones before it (camera, compression) run", .BOOL, 0, 1, 1, false, nil, ""},
     .RANDOM_SEED = {"random_seed", "Random seed", "Seed of every random part of the effect", .INT, -2147483648, 2147483647, 0, false, nil, ""},
     .USE_FIELD = {"use_field", "Use field", "Which rows (fields) of the source are used", .CHOICE, 0, 5, 4, false, FIELD_OPTIONS, ""},
+    .PHASE_SHIFT = {"video_scanline_phase_shift", "Scanline phase shift", "How far the colour carrier turns from one row to the next (ntsc-rs up to 0.9.4; 180 degrees is what newer versions do alone)", .CHOICE, 0, 3, 2, false, PHASE_OPTIONS, ""},
+    .PHASE_OFFSET = {"video_scanline_phase_shift_offset", "Scanline phase offset", "A quarter turn of the carrier added to the phase of every row, 0 to 3 (ntsc-rs up to 0.9.4)", .INT, 0, 3, 0, false, nil, ""},
     .FILTER_TYPE = {"filter_type", "Lowpass filter type", "The low-pass filter used throughout the effect", .CHOICE, 0, 1, 1, false, FILTER_OPTIONS, ""},
     .INPUT_LUMA_FILTER = {"input_luma_filter", "Input luma filter", "Filter the input luminance to decrease rainbow artifacts", .CHOICE, 0, 2, 2, false, LUMA_OPTIONS, ""},
     .CHROMA_LOWPASS_IN = {"chroma_lowpass_in", "Chroma low-pass in", "Low-pass filter of the input chrominance", .CHOICE, 0, 2, 2, false, CHROMA_LOWPASS_OPTIONS, ""},
@@ -627,6 +642,7 @@ SettingsFromValues :: proc(values: ControlValues) -> (settings: Settings) {
 
     settings.random_seed = i32(values[.RANDOM_SEED])
     settings.use_field = UseField(whole(values, .USE_FIELD))
+    settings.phase_shift, settings.phase_offset = PhaseShift(whole(values, .PHASE_SHIFT)), whole(values, .PHASE_OFFSET)
     settings.filter_type = FilterType(whole(values, .FILTER_TYPE))
     settings.input_luma_filter = LumaLowpass(whole(values, .INPUT_LUMA_FILTER))
     settings.chroma_lowpass_in = ChromaLowpass(whole(values, .CHROMA_LOWPASS_IN))
