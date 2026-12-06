@@ -93,7 +93,7 @@ text, _ := p2p.InviteEncode(p2p.LinkMakeInvite(link), buffer[:])   // show it, c
 p2p.LinkSend(link, peer, data, reliable = true, now)               // false: window full, try next frame
 peer, length, ok := p2p.LinkReceive(link, message[:])
 ```
-`LinkPollEvent` reports `GATHERED`, `NAT_MEASURED`, `RELAY_READY`, `RELAY_FAILED`, `PEER_CONNECTED`, `PEER_FAILED` (nobody answered in 20 s) and
+`LinkPollEvent` reports `GATHERED`, `NAT_MEASURED`, `RELAY_READY`, `RELAY_FAILED`, `PEER_CONNECTED`, `PEER_FAILED` (nobody answered in 20 s; a guest whose reply code is carried by hand calls `LinkPeerRetry` and keeps trying) and
 `PEER_LOST` (closed, or 8 s of silence). After the gathering `link.nat_mapping` / `link.nat_filtering` say what the NAT does.
 Binary messages: build them with `serial.Writer` / `Reader` (`odin_utilities/serial`, bounds checked, little endian, safe on untrusted data).
 
