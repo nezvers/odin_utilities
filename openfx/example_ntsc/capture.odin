@@ -341,7 +341,7 @@ test_a_captured_run_keeps_a_flat_picture_and_draws_the_capture_with_hard_pixels 
     small: Workspace = WorkspaceMake(small_storage[:], spec.width, spec.height)
     for k in 0 ..< width * height { full.y[k], full.i[k], full.q[k] = 0.5, 0, 0 }
     CaptureFromYiq({full.y, full.i, full.q}, width, height, {small.y, small.i, small.q}, spec.width, spec.height, full.scratch, spec.aliasing, spec.one_chip, spec.one_field)
-    EffectRunCaptured(&full, &small, &settings, 0, {1, 1})
+    EffectRunCaptured(&full, &small, &settings, .BOTH, 0, {1, 1})
     for y in 0 ..< height { for x in 0 ..< width {
         r, g, b := YiqToRgb(full.y[y * width + x], full.i[y * width + x], full.q[y * width + x])
         testing.expectf(t, abs(r - 0.5) < 0.1 && abs(g - 0.5) < 0.1 && abs(b - 0.5) < 0.1, "(%d, %d) is %v %v %v", x, y, r, g, b)
