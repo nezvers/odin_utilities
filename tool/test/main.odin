@@ -23,6 +23,8 @@
 //                                           (simd/web_check), and the web demos load their page in it and report console errors (`--check` of file_browser/demo_web and web_build/demo_karl2d:
 //                                           they build first, so it takes a while). A check runs when a package it depends on is selected. Without a browser on the machine it says so and does not fail
 //
+// Every run also checks the README and .vscode rules of the libraries (docsProblems below).
+//
 // Run it from odin_utilities. A package is a folder with .odin files; one is tested when it has an @(test) proc. A change in a folder
 // counts for that package and, through the imports (`import x "../ui"`), for every package that uses it, so a change of `ui` also runs
 // `ui/demo_common`. Exit code 0: all passed (or nothing to run), 1: a test failed or a package did not build, 2: wrong argument.
@@ -105,6 +107,8 @@ main :: proc() {
         return
     }
     tracked: [dynamic]string = gitLines({"git", "ls-files", "--", "*.odin"})
+    // the rules for READMEs and .vscode files are checked on every run, also when only a README changed
+    docs_bad: bool = !cross && !levels && docsProblems(tracked[:])
     packages: map[string]^Package
     for path in tracked {
         if skipped(path) { continue }
@@ -151,6 +155,7 @@ main :: proc() {
     slice.sort(order[:])
     if len(order) == 0 {
         fmt.println("nothing to test: no changed package has tests")
+        if docs_bad { os.exit(1) }
         return
     }
     if list {
@@ -161,6 +166,7 @@ main :: proc() {
     failures: int
     start: time.Tick = time.tick_now()
     if !cross && portClashes() { failures += 1 }
+    if docs_bad { failures += 1 }
     if cross {
         unchecked: int
         for dir in order {
@@ -392,6 +398,72 @@ portClashes :: proc() -> bool {
         clashed = true
     }
     return clashed
+}
+
+// The rules of AGENTS.md for the files around a library, checked on every run (they are cheap): the README starts with `## Build and run` and has no command of the form
+// `odin run <lib>/...` (commands in a library README run from the library folder), and `.vscode/tasks.json` builds every program of the library (a folder with `main :: proc`).
+// Returns true when something is wrong.
+docsProblems :: proc(tracked: []string) -> bool {
+    not_libraries: [8]string = {"karl2d", "templates", "assets", "references", "tool", "scratch", "hot_reload_demo", "sdl3_vulkan"}
+    libraries: map[string]bool
+    programs: map[string][dynamic]string          // library -> program folders
+    for path in tracked {
+        slash: int = strings.index_byte(path, '/')
+        if slash < 0 { continue }
+        library: string = path[:slash]
+        if slice.contains(not_libraries[:], library) { continue }
+        libraries[library] = true
+        data, error := os.read_entire_file(path, context.temp_allocator)
+        if error != nil { continue }
+        text: string = string(data)
+        if !(strings.has_prefix(text, "main :: proc") || strings.contains(text, "\nmain :: proc")) { continue }
+        folder: string = directoryOf(path)
+        if folder == library { continue }
+        if library not_in programs { programs[library] = make([dynamic]string, context.temp_allocator) }
+        if !slice.contains(programs[library][:], folder[slash + 1:]) { append(&programs[library], folder[slash + 1:]) }
+    }
+    problems: bool
+    for library in libraries {
+        readme: string
+        for name in ([?]string{"README.md", "README.MD"}) {
+            path: string = fmt.tprintf("%s/%s", library, name)
+            if os.exists(path) { readme = path; break }
+        }
+        if readme == "" { continue }
+        data, _ := os.read_entire_file(readme, context.temp_allocator)
+        text: string = string(data)
+        title: int = strings.index(text, "\n## Build and run")
+        first_section: int = strings.index(text, "\n## ")
+        if title < 0 || title != first_section {
+            fmt.printfln("FAIL %s: the first section has to be `## Build and run` (commands from the library folder)", readme)
+            problems = true
+        }
+        for line in strings.split_lines(text, context.temp_allocator) {
+            wrong: bool
+            for verb in ([?]string{"run", "test", "check", "build"}) {
+                if strings.contains(line, fmt.tprintf("odin %s %s/", verb, library)) { wrong = true }
+            }
+            if wrong {
+                fmt.printfln("FAIL %s: `%s` runs from odin_utilities; a library README gives the command for its own folder", readme, strings.trim_space(line[:min(len(line), 70)]))
+                problems = true
+                break
+            }
+        }
+        tasks_data, tasks_error := os.read_entire_file(fmt.tprintf("%s/.vscode/tasks.json", library), context.temp_allocator)
+        if tasks_error != nil {
+            fmt.printfln("FAIL %s/.vscode/tasks.json is missing", library)
+            problems = true
+            continue
+        }
+        tasks: string = string(tasks_data)
+        for program in programs[library] {
+            if !strings.contains(tasks, program) {
+                fmt.printfln("FAIL %s/.vscode/tasks.json has no task for the program %s", library, program)
+                problems = true
+            }
+        }
+    }
+    return problems
 }
 
 TIMES_FILE :: ".test_times"
