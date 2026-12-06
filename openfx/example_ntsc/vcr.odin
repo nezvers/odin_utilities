@@ -125,9 +125,22 @@ vcrRow :: proc(vcr: Vcr, frame, row, total: int) -> (r: VcrRow) {
             }
         }
     }
-    if vcr.head_dirt > 0 || vcr.dirt_buildup > 0 {
-        // a head clogged for a few fields: the fields of that head fail, the other's do not
-        chance: f32 = clamp(vcr.head_dirt * 0.6 + vcr.dirt_buildup * 0.25 * (0.3 + vcr.wear + vcr.mold + vcr.flaws + vcr.sticky), 0, 0.95)
+    if vcr.head_dirt > 0 {
+        // debris already on the head holds it off the tape a little: a grain that grows as the cube of the knob (against NTSCRT: 0.66 is a trace, 1 is noisy and worse as the tape drags over it),
+        // each head with its own amount so one picture is worse than the other
+        own: f32 = vcr.head_dirt * (0.8 + 0.4 * vcrUnit(seed, 410 + head, 0, 0))
+        drag: f32 = 1 + min(f32(frame) * 0.04, 1.5)
+        dirt: f32 = own * own * own * drag
+        r.noise += 0.06 * dirt
+        r.chroma_gain *= max(1 - 0.6 * dirt, 0.2)
+    }
+    if vcr.dirt_buildup > 0 {
+        // what the tape sheds collects on the head: a clog of a few fields, rare on a clean tape and likely when the tape sheds (mold, wear, flaws, sticky shed)
+        shed: f32 = vcr.wear + vcr.mold + vcr.flaws + vcr.sticky * vcr.sticky * 4
+        grime: f32 = vcr.dirt_buildup * clamp(shed, 0, 1)                             // a film that builds on the head, slight grain on a tape that sheds
+        r.noise += 0.04 * grime
+        r.chroma_gain *= 1 - 0.2 * grime
+        chance: f32 = clamp(vcr.dirt_buildup * 0.03 * (0.3 + shed), 0, 0.95)
         if vcrUnit(seed, 400 + head, frame / 6, 0) < chance {
             r.noise += 0.3
             r.chroma_gain *= 0.3
@@ -318,9 +331,12 @@ test_the_deck_puts_noise_where_the_tape_is_damaged_and_the_two_heads_take_turns 
     testing.expect(t, first != second, "the crease has moved")
     vcr = vcrDefault()
     vcr.head_dirt = 1
-    clogged: int
-    for frame in 0 ..< 40 { if vcrRow(vcr, frame, 50, total).noise > 0.1 { clogged += 1 } }
-    testing.expect(t, clogged > 5 && clogged < 40, "a dirty head fails in the fields of its own")
+    // debris holds a head off the tape a little (a grain, not a failed picture), each head with its own amount, and it gets worse as the tape drags over it
+    grain: [2]f32 = {vcrRow(vcr, 0, 50, total).noise, vcrRow(vcr, 1, 50, total).noise}
+    testing.expect(t, grain[0] > 0.01 && grain[0] < 0.12 && grain[0] != grain[1], "a dirty head grains the picture, the two heads differently")
+    testing.expect(t, vcrRow(vcr, 80, 50, total).noise > grain[0], "dirt grows as the tape drags")
+    vcr.head_dirt = 0.4
+    testing.expect(t, vcrRow(vcr, 0, 50, total).noise < grain[0] * 0.2, "a little dirt is a trace")
     vcr = vcrDefault()
     vcr.back_tension = 1
     testing.expect(t, vcrRow(vcr, 0, 0, total).shift > 0.03 && abs(vcrRow(vcr, 0, 60, total).shift) < 0.001, "a tight tape hooks the top of the picture")
