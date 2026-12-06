@@ -1,5 +1,17 @@
 # file_browser
 
+## Build and run
+
+Run from this folder (`cd file_browser`); the commands for checking the whole repository are in the root [README](../README.md).
+
+```sh
+odin test . -strict-style -vet            # tests
+odin run demo_raylib                      # demo on raylib
+odin run demo_karl2d                      # the same demos on Karl2D (needs the Karl2D fork next to the libraries)
+odin run demo_web/build_web -- --open
+odin test demo_common -strict-style -vet  # demo scripts, headless
+```
+
 Open and save files from an Odin program on the desktop and in a web page, with a dialog made of the `ui` library, extension filters and remembered folders. Framework agnostic, no hidden allocations: the caller gives the entry list, the name storage and the buffer a file is read into.
 
 ## Use
@@ -27,5 +39,5 @@ file_browser.FileBrowserSave(&browser, bytes, "picture.png", filters)
 - Saving over an existing file asks first.
 
 ## Demos
-`odin run file_browser/demo_raylib`, `odin run file_browser/demo_karl2d`: open a picture (png, jpg, bmp) and a sound (wav, ogg), invert the picture, make a tone, play the sound, save both back; labels show the state and the error. `-define:DEMO_TEST=true` plays the script over files in memory.
-Web: `odin run file_browser/demo_web/build_web -- --open` builds with `web_build` and serves with `web_serve` (from odin_utilities).
+`odin run demo_raylib`, `odin run demo_karl2d`: open a picture (png, jpg, bmp) and a sound (wav, ogg), invert the picture, make a tone, play the sound, save both back; labels show the state and the error. `-define:DEMO_TEST=true` plays the script over files in memory.
+Web: `odin run demo_web/build_web -- --open` builds with `web_build` and serves with `web_serve`.

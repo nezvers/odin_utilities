@@ -1,5 +1,13 @@
 # blake3
 
+## Build and run
+
+Run from this folder (`cd blake3`); the commands for checking the whole repository are in the root [README](../README.md).
+
+```sh
+odin test . -strict-style -vet  # tests
+```
+
 BLAKE3 for Odin: the reference algorithm in portable code. Hashing, keyed hashing (MAC), key derivation, an incremental API and output of any length. No allocation, no operating system, no dependency (`core:encoding/hex` and `core:encoding/json` only in the test), so it builds for the web too. Odin's `core:crypto` has no BLAKE3.
 
 ```odin
@@ -28,7 +36,7 @@ blake3.Blake3InitDeriveKey(&hasher, "my-app 2026-01-01 session keys")   // a har
 
 ## Correct
 
-`odin test blake3` runs the official test vectors of the BLAKE3 team (`testdata/test_vectors.json`): 35 input lengths from 0 to 102400 bytes, each for the hash, the keyed hash and the derived key, 131 bytes of output each. Every length is also fed in pieces of 1, 7, 63, 64, 65, 1023, 1024, 1025 and 4096 bytes, so that the block and chunk borders are crossed in every way.
+`odin test .` runs the official test vectors of the BLAKE3 team (`testdata/test_vectors.json`): 35 input lengths from 0 to 102400 bytes, each for the hash, the keyed hash and the derived key, 131 bytes of output each. Every length is also fed in pieces of 1, 7, 63, 64, 65, 1023, 1024, 1025 and 4096 bytes, so that the block and chunk borders are crossed in every way.
 
 ## Speed
 

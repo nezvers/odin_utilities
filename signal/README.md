@@ -1,5 +1,16 @@
 # Signal
 
+## Build and run
+
+Run from this folder (`cd signal`); the commands for checking the whole repository are in the root [README](../README.md).
+
+```sh
+odin test . -strict-style -vet            # tests
+odin run demo_raylib                      # demo on raylib
+odin run demo_karl2d                      # the same demos on Karl2D (needs the Karl2D fork next to the libraries)
+odin test demo_common -strict-style -vet  # demo scripts, headless
+```
+
 Godot style signals with the `Callable` features (bound values, fewer parameters). Generic over the payload type, the number of
 connections, the size of the deferred queue and the size of the bound value. No allocations: connections live in a
 `core:container/handle_map` inside the `Signal`, a `ConnectionId` is a handle (index + generation) so an id of a removed connection is
@@ -67,10 +78,9 @@ Callbacks run in connection order. Safe while emitting: a callback can disconnec
 the same emit), connect new ones (called from the next emit) and emit the same signal again.
 The same connection twice is refused: the same `Key`, or without a key the same callback with the same bound bytes (zero a bound struct before filling it when it has padding).
 
-`odin test signal -strict-style -vet`
 
 ### Demos and tests
 `odin run demo_raylib`, `odin run demo_karl2d` (Karl2D needs to be next to the other libraries): the same demo from `demo_common`, written against the demo kit.
 A health bar with three listeners (bar, red flash, deferred log) and a one shot one. Space damage, H heal, R revive, 1/2/3 connect and disconnect a listener,
 B block the signal, F rebind everything the way a hot reload does.
-`odin test signal/demo_common` plays the demo with simulated input and checks (headless), `-define:DEMO_TEST=true` plays it in the window.
+`odin test demo_common` plays the demo with simulated input and checks (headless), `-define:DEMO_TEST=true` plays it in the window.

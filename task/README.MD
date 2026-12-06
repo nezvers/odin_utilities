@@ -1,4 +1,14 @@
 # Task
+
+## Build and run
+
+Run from this folder (`cd task`); the commands for checking the whole repository are in the root [README](../README.md).
+
+```sh
+odin check . -strict-style -vet -no-entry-point  # compile check, the library has no tests
+odin run demo
+```
+
 Utility functions to do project automatizations.    
     
 - Call process with arguments

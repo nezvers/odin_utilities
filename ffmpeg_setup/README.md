@@ -1,5 +1,13 @@
 # ffmpeg_setup
 
+## Build and run
+
+Run from this folder (`cd ffmpeg_setup`); the commands for checking the whole repository are in the root [README](../README.md).
+
+```sh
+odin test . -strict-style -vet  # tests
+```
+
 Finds ffmpeg for programs that need it (video input and output of the NTSC post processing app), or downloads it once, so the repository never carries a 100 MB binary.
 
 ```odin
@@ -23,4 +31,4 @@ Order of the search (`FfmpegFind`, nothing is downloaded):
 | `FfmpegCacheDir`, `FfmpegCachedPath` | where it lives |
 | `FfmpegChecksumOf`, `FileSha256` | the check, usable alone |
 
-The real download is a test that is off by default: `odin test ffmpeg_setup -define:FFMPEG_SETUP_DOWNLOAD=true` (network, about 15 s).
+The real download is a test that is off by default: `odin test . -define:FFMPEG_SETUP_DOWNLOAD=true` (network, about 15 s).

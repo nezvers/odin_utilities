@@ -1,9 +1,20 @@
 # Tilemap
+
+## Build and run
+
+Run from this folder (`cd tilemap`); the commands for checking the whole repository are in the root [README](../README.md).
+
+```sh
+odin test . -strict-style -vet            # tests
+odin run demo_raylib                      # demo on raylib
+odin run demo_karl2d                      # the same demos on Karl2D (needs the Karl2D fork next to the libraries)
+odin test demo_common -strict-style -vet  # demo scripts, headless
+```
+
 Designed to not allocate but work on provided slices. Meaning user can manage allocations or use predefined buffers.   
 Very flexible and hackable API.    
 To increase chance for more games including level editors I created common actions as demo examples that also helped me to bugfix the system.    
 
-`odin run demo_raylib`    
 
 Provides `raylib` implementation and demo example for integration with drawing and data management.    
 
@@ -38,7 +49,6 @@ Library comes with Raylib implementation for drawing that are easily reproducibl
 
 ## Karl2D
 Implemented glue code for `karl2d` and demo examples. It expects for Karl2D repository to be next to other libraries, like this Tilemap library.     
-`odin run demo_karl2d`
 
 ## Demos and tests
 `odin run demo_raylib`, `odin run demo_karl2d` (Karl2D needs to be next to the other libraries): the same demos from `demo_common`, written once against the

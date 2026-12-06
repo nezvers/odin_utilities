@@ -1,4 +1,4 @@
-// Build the web version of the sound effects demo with web_build. Run from odin_utilities:
+// Build the web version of the sound effects demo with web_build. Runs from any folder (the paths are relative to odin_utilities, the tool changes there first):
 //
 //   odin run sound_effects/demo_web/build_web -- [--check] [--drive chrome|edge|firefox] [--no-build] [--update-golden] [odin arguments such as -o:size]
 //
@@ -18,6 +18,8 @@ SOURCE :: "sound_effects/demo_web/game"
 DRAWN_COLORS :: 6
 
 main :: proc() {
+	// the paths of this tool are relative to odin_utilities: it works from any folder (`odin run demo_web/build_web` inside the library too)
+	_ = os.set_working_directory(#directory + "../../..")
 	check, no_build, update_golden: bool
 	drive_browser: Maybe(browser_drive.Browser)
 	odin_arguments: [dynamic]string

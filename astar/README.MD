@@ -1,6 +1,15 @@
 # Astar
 
-`odin run demo_raylib`
+## Build and run
+
+Run from this folder (`cd astar`); the commands for checking the whole repository are in the root [README](../README.md).
+
+```sh
+odin test . -strict-style -vet            # tests
+odin run demo_raylib                      # demo on raylib
+odin run demo_karl2d                      # the same demos on Karl2D (needs the Karl2D fork next to the libraries)
+odin test demo_common -strict-style -vet  # demo scripts, headless
+```
 
 ### Grid
 Uses pre-cached neighbours    

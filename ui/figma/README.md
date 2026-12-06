@@ -3,7 +3,7 @@
 Reads the JSON of a Figma file and writes an Odin source file that builds the same structure with the `ui` library: one procedure per top level frame.
 
 ```
-odin run ui/figma/tool -- --in design.json --out my_screen.odin --package my_screen --ui ../ui
+odin run tool -- --in design.json --out my_screen.odin --package my_screen --ui ../ui
 ```
 
 Get the JSON with a personal access token (keep the token in your shell, never in a file of the repository):
@@ -66,4 +66,4 @@ A widget is recognised by the letters at the start of the name (or, when none st
 
 The package imports only `core`: copy the folder `ui/figma/` next to the ui library of the other project and run the tool with `--ui` set to the import path of THAT ui package, as seen from the generated file
 (odin_plug: the copy in `source/ui`). Keep the folder directly inside the ui folder, like here: the committed fixture output imports the ui package as `../../../..`, which the test compiles.
-Tests: `odin test figma` and `odin test figma/tool`. Change the library here and copy again, not the other way around.
+Tests: `odin test .` and `odin test tool`. Change the library here and copy again, not the other way around.

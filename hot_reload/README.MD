@@ -1,5 +1,16 @@
 # Hot reload
 
+## Build and run
+
+Run from this folder (`cd hot_reload`); the commands for checking the whole repository are in the root [README](../README.md).
+
+```sh
+odin test . -strict-style -vet            # tests
+odin run demo_raylib                      # demo on raylib
+odin run demo_karl2d                      # the same demos on Karl2D (needs the Karl2D fork next to the libraries)
+odin test demo_common -strict-style -vet  # demo scripts, headless
+```
+
 Reload a game DLL while the host executable keeps running. Framework agnostic: the host owns the window and the loop, the DLL owns the game.
 The game memory is kept across reloads when its layout is the same, and rebuilt when it changed (a reordered or retyped field keeps the
 size, so the layout is compared with `LayoutHash`, not only the size).
@@ -28,7 +39,7 @@ hot_reload.HotReloadShutdown(&reload)
 Change `BOX_COLOR` or `BOX_SPEED` in `demo_game/game.odin` and press it: the box keeps its place and the frame counter keeps counting.
 
 ## Tests
-`odin test hot_reload -strict-style -vet`. The reload test builds the demo game three times with `odin build`, so `odin` has to be in PATH.
+`odin test . -strict-style -vet`. The reload test builds the demo game three times with `odin build`, so `odin` has to be in PATH.
 
 ## Demos and tests
 `odin run demo_raylib`, `odin run demo_karl2d` (Karl2D needs to be next to the other libraries): the same demos from `demo_common`, written once against the

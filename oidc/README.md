@@ -1,5 +1,14 @@
 # oidc
 
+## Build and run
+
+Run from this folder (`cd oidc`); the commands for checking the whole repository are in the root [README](../README.md).
+
+```sh
+odin test . -strict-style -vet                              # tests
+odin run tool/login -- discord|google|github|spacetimeauth
+```
+
 OpenID Connect for programs written in Odin: sign a person in with any provider that speaks OIDC (SpacetimeAuth, Auth0, Keycloak, Google, a provider of your own), check the token that comes back, and renew it. No hidden allocation: caller buffers and fixed storage, nothing to free.
 
 ```odin
@@ -32,7 +41,7 @@ A client id is what the provider gives an application you register with it. It i
 2. **Google:** https://console.cloud.google.com > APIs and Services > OAuth consent screen (External, add yourself as a test user) > Credentials > Create credentials > OAuth client ID > **Desktop app** > copy the **Client ID** (`....apps.googleusercontent.com`). Any loopback port works, nothing to register.
 3. **GitHub:** https://github.com/settings/developers > OAuth Apps > New OAuth App (callback `http://127.0.0.1:48217/callback`) > tick **Enable Device Flow** > copy the **Client ID** (`Ov23...`). GitHub is OAuth 2.0 only: an access token, no ID token.
 4. **Put them in a file that stays out of git:** copy `providers/providers.example.txt` to `providers/providers.local.txt` (git ignored at any depth) and fill in `discord.client_id = ...`, `google.client_id = ...`, `github.client_id = ...`. A secret, when a provider insists on one, goes only into that file (`google.client_secret`), never into a committed one.
-5. **Try it:** `odin run oidc/tool/login -- discord|google|github|spacetimeauth` (the browser opens by itself; GitHub needs `github.client_secret` for the browser flow, without it or with `--device` it uses the device flow and the code is typed at the page that opens; add `--no-browser` to print the address and paste it into a browser yourself). It prints the verified claims, or the provider's error.
+5. **Try it:** `odin run tool/login -- discord|google|github|spacetimeauth` (the browser opens by itself; GitHub needs `github.client_secret` for the browser flow, without it or with `--device` it uses the device flow and the code is typed at the page that opens; add `--no-browser` to print the address and paste it into a browser yourself). It prints the verified claims, or the provider's error.
 6. **Use it in code:** `PresetConfig(.DISCORD, client_id)` (or `ClientConfigRead(text, "discord", ...)` for the file) gives the `ClientConfig` for `LoginBegin`; GitHub uses `PresetMetadataGithub` and `DeviceStart`.
 
 ## What is stored (`store.odin`)
@@ -47,6 +56,6 @@ On **macOS and Linux** the file is encrypted with a random key (ChaCha20-Poly130
 - `odin_utilities/spacetimedb`: `AuthSession` / `AuthToken` / `AuthRefresh` hand the ID token to a connection (`spacetimedb/auth.odin`); a module reads and checks the claims of its callers with `module.Claims` / `module.RequireClaims` (`spacetimedb/module/jwt.odin`, example `module/example/auth`).
 
 ## Tests
-`OIDC_LIVE=1 odin test oidc` also talks to real providers (Google, Microsoft, SpacetimeAuth, the Duende demo server: discovery, keys, and a real token verified). `odin test oidc -strict-style -vet` (base64url, claims, signing and verifying with both algorithms and every way of being wrong) and `odin test oidc/mock -strict-style -vet` (a whole login against the mock provider, a provider that cheats in six ways, a forged redirect, PKCE, refresh, user info, the device flow). The test with a real SpacetimeDB server is `odin test spacetimedb` (`auth_test.odin`). The tools are tested too: `odin test oidc/tool/login` (a whole login, a wrong audience, a refresh that needs the secret, the device flow, a timeout, every usage error, never a token in the output) and `odin test spacetimedb/tool/auth_live` (a person with a token of the mock provider gets into the module on a real local server).
+`OIDC_LIVE=1 odin test .` also talks to real providers (Google, Microsoft, SpacetimeAuth, the Duende demo server: discovery, keys, and a real token verified). `odin test . -strict-style -vet` (base64url, claims, signing and verifying with both algorithms and every way of being wrong) and `odin test mock -strict-style -vet` (a whole login against the mock provider, a provider that cheats in six ways, a forged redirect, PKCE, refresh, user info, the device flow). The test with a real SpacetimeDB server is `odin test ../spacetimedb` (`auth_test.odin`). The tools are tested too: `odin test tool/login` (a whole login, a wrong audience, a refresh that needs the secret, the device flow, a timeout, every usage error, never a token in the output) and `odin test ../spacetimedb/tool/auth_live` (a person with a token of the mock provider gets into the module on a real local server).
 
 Limits and the list of what comes next: TODO.md.
