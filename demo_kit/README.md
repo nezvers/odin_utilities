@@ -16,6 +16,7 @@ and headless. The kit also plays simulated user input into a demo and checks wha
 demo_kit/
 ├── input.odin       Input (keys, mouse, text) of one frame as plain data, Key, MouseButton, helpers (KeyPressed, AxisKeys...)
 ├── backend.odin     Backend: the table of procs a framework implements, Context: what a demo gets, Draw* / Texture* / Sound* / Camera* procs
+├── gui.odin         simple widgets for demos: Button, Toggle, Slider, Spinner, TextField, Dropdown (a list under a button, call it last in draw)
 ├── sim.odin         Step, Player: simulated input and Checks as data
 ├── runner.odin      Demo, Runner (menu, switching), TestDemo / TestAll / RunTests, Report
 ├── headless.odin    a backend without a window or device, drawing is only counted

@@ -33,7 +33,6 @@ Stage :: enum {
 
 X0 :: 190                           // the kit's menu takes the left side
 FIELD_W :: 560
-PRESET_LIST_Y :: 80                 // the open preset list
 EXIT_BUTTON :: kit.Rect{X0, 480, 160, 28}     // where every page ends it
 CODE_LINE :: 56                     // characters of a code per drawn line
 
@@ -193,16 +192,6 @@ draw :: proc(ctx: ^kit.Context) {
     y: f32 = 44
     switch stage {
     case .START:
-        if dropdown_open {
-            kit.Label(ctx, {X0, y}, "Game preset: it fills in the ports below")
-            for index in 0 ..< fake_lan.PROFILE_BUILTIN_COUNT {
-                if kit.Button(ctx, {X0 + 140, PRESET_LIST_Y + f32(index) * 26, 400, 26}, fake_lan.ProfileBuiltinName(index)) {
-                    presetSelect(index)
-                    dropdown_open = false
-                }
-            }
-            break
-        }
         kit.Label(ctx, {X0, y + 4}, "LAN user name")
         kit.TextField(ctx, {X0 + 140, y - 2, 220, 26}, name_buffer[:], &name_length, &name_focus, "player")
         y += 38
@@ -211,7 +200,7 @@ draw :: proc(ctx: ^kit.Context) {
         kit.Label(ctx, {X0 + 370, y + 4}, "(what your guests see)", kit.DARK_GRAY)
         y += 38
         kit.Label(ctx, {X0, y + 6}, "Game preset")
-        if kit.Button(ctx, {X0 + 140, y - 2, 400, 28}, fmt.tprintf("%s   v", fake_lan.ProfileBuiltinName(preset))) { dropdown_open = true }
+        preset_rect: kit.Rect = {X0 + 140, y - 2, 400, 28}
         y += 38
         kit.Label(ctx, {X0, y + 6}, "Ports")
         kit.TextField(ctx, {X0 + 140, y - 2, 400, 28}, ports[:], &ports_length, &ports_focus, "t7777 u27015-27020 a4445")
@@ -224,6 +213,11 @@ draw :: proc(ctx: ^kit.Context) {
         if kit.Button(ctx, {X0, y, 200, 32}, "Host LAN") && valid && begin() { stage = .HOST_GATHER }
         if kit.Button(ctx, {X0 + 220, y, 200, 32}, "Join LAN") { stage = .GUEST_INPUT; message = "" }
         if !valid { kit.Label(ctx, {X0 + 440, y + 8}, "the ports text is not understood", kit.RED) }
+        // last: the list is drawn over the widgets above it
+        names: [fake_lan.PROFILE_BUILTIN_COUNT]string
+        for index in 0 ..< fake_lan.PROFILE_BUILTIN_COUNT { names[index] = fake_lan.ProfileBuiltinName(index) }
+        choice: int = preset
+        if kit.Dropdown(ctx, preset_rect, names[:], &choice, &dropdown_open) { presetSelect(choice) }
     case .HOST_GATHER, .GUEST_GATHER:
         kit.Label(ctx, {X0, y}, "Looking for your network addresses...")
         if kit.Button(ctx, EXIT_BUTTON, "Cancel") { stop() }
@@ -311,7 +305,7 @@ drawConnected :: proc(ctx: ^kit.Context, top: f32) {
 HOST_BUTTON :: kit.Vec2{X0 + 100, 284}
 JOIN_BUTTON :: kit.Vec2{X0 + 320, 284}
 PRESET_BUTTON :: kit.Vec2{X0 + 340, 134}
-PRESET_TERRARIA :: kit.Vec2{X0 + 340, PRESET_LIST_Y + 4 * 26 + 13}
+PRESET_TERRARIA :: kit.Vec2{X0 + 340, 146 + 4 * 28 + 14}      // the fifth entry of the list under the button
 
 script: []kit.Step = {
     kit.Wait(3),

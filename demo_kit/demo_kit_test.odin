@@ -742,3 +742,56 @@ test_the_time_scale_comes_from_the_environment_of_the_program :: proc(t: ^testin
     testing.expect_value(t, TimeScale, wait_for.Scale())
     testing.expect(t, TimeScale >= 1)
 }
+
+// ---- the dropdown -------------------------------------------------------------------------------------------------------------------------------------------
+
+@(private = "file")
+Choice :: struct {
+    selected: int,
+    open: bool,
+    under: int,                     // presses of a button that lies under the open list
+}
+@(private = "file")
+choice: Choice
+@(private = "file")
+choice_items: [3]string = {"one", "two", "three"}
+
+@(private = "file")
+choice_demo: Demo = {
+    name = "dropdown",
+    init = proc(ctx: ^Context) { choice = {} },
+    draw = proc(ctx: ^Context) {
+        if Button(ctx, {20, 60, 200, 24}, "under the list") { choice.under += 1 }
+        Dropdown(ctx, {20, 20, 200, 24}, choice_items[:], &choice.selected, &choice.open)
+    },
+    script = {
+        Wait(3),
+        Click({100, 32}), Wait(2),
+        Check(proc(ctx: ^Context) -> bool { return choice.open && choice.selected == 0 }, "a click on the button opens the list"),
+        Click({100, 44 + 24 + 12}), Wait(2),
+        Check(proc(ctx: ^Context) -> bool { return !choice.open && choice.selected == 1 }, "a click on an item chooses it and closes the list"),
+        Check(proc(ctx: ^Context) -> bool { return choice.under == 0 }, "the button under the list did not get that click"),
+        Click({100, 72}), Wait(2),
+        Check(proc(ctx: ^Context) -> bool { return choice.under == 1 }, "with the list closed the button reacts again"),
+        Click({100, 32}), Wait(2),
+        Click({600, 400}), Wait(2),
+        Check(proc(ctx: ^Context) -> bool { return !choice.open && choice.selected == 1 }, "a click elsewhere closes the list and keeps the choice"),
+        Click({100, 32}), Wait(2),
+        Tap(.ESCAPE), Wait(2),
+        Check(proc(ctx: ^Context) -> bool { return !choice.open }, "Escape closes the list"),
+    },
+}
+
+@(test)
+test_a_dropdown_opens_chooses_and_blocks_what_is_under_its_list :: proc(t: ^testing.T) {
+    sync.mutex_lock(&keys_lock)
+    defer sync.mutex_unlock(&keys_lock)
+    state: HeadlessState
+    backend: Backend
+    HeadlessInit(&backend, &state)
+    report: Report = TestDemo(choice_demo, &backend)
+    for failure in report.failures[:min(report.failed, MAX_FAILURES)] {
+        testing.expectf(t, false, "frame %d: %s", failure.frame, failure.message)
+    }
+    testing.expect(t, report.finished)
+}
