@@ -285,6 +285,12 @@ PresetRead :: proc(text: string, values: ^ControlValues, allocator := context.te
         values[control] = ControlClamp(control, number)
         named += 1
     }
+    // NTSCRT numbers the frames of ntsc-rs from 1 (a still at time 0 is frame 1), and the carrier phase of a row follows the frame number. With interleaved fields the two fields are the frame numbers 2n and
+    // 2n + 1, so one frame more turns the phase of every row by two samples at 180 degrees (a constant, the offset) and by two quarters at 90 and 270: the look holds that offset, which makes our frame 0
+    // the picture of its frame 1. The other field modes count one frame, whose effect depends on the parity of the frame and cannot be put in the offset.
+    if _, is_ntscrt := root.(json.Object)["ntsc"].(json.Object); is_ntscrt && (values[.USE_FIELD] == 4 || values[.USE_FIELD] == 5) {
+        values[.PHASE_OFFSET] = f64((int(values[.PHASE_OFFSET]) + 2) & 3)
+    }
     return named, true
 }
 
@@ -338,11 +344,11 @@ test_a_preset_written_here_reads_back_the_same :: proc(t: ^testing.T) {
 @(test)
 test_a_preset_of_ntsc_rs_sets_the_controls_it_names_and_keeps_the_others :: proc(t: ^testing.T) {
     // the old ids, a number written as an integer, a switch, an id this plug-in does not have, and the file in the layout of NTSCRT
-    flat: string = `{"version": 1, "composite_preemphasis": 1.5, "bandwidth_scale": 0.3, "vhs_settings": false, "random_seed": 12, "video_scanline_phase_shift": 2, "snow_intensity": 0.5}`
+    flat: string = `{"version": 1, "composite_preemphasis": 1.5, "bandwidth_scale": 0.3, "vhs_settings": false, "random_seed": 12, "video_scanline_phase_shift": 2, "unknown_id": 7, "snow_intensity": 0.5}`
     values: ControlValues = ControlDefaults()
     named, ok := PresetRead(flat, &values)
     testing.expect(t, ok)
-    testing.expect_value(t, named, 5)                                           // "version" and the scanline shift are no controls here
+    testing.expect_value(t, named, 6)                                           // "version" and the id this plug-in does not have are no controls here
     testing.expect_value(t, values[.COMPOSITE_SHARPENING], 1.5)
     testing.expect_value(t, values[.SCALE_HORIZONTAL], 0.3)
     testing.expect_value(t, values[.VHS], 0)
@@ -362,6 +368,16 @@ test_a_preset_of_ntsc_rs_sets_the_controls_it_names_and_keeps_the_others :: proc
     testing.expect(t, !ok)
     _, ok = PresetRead("{}", &values)
     testing.expect(t, !ok)
+}
+
+@(test)
+test_a_look_of_ntscrt_counts_its_frames_from_one_for_the_phase_of_the_carrier :: proc(t: ^testing.T) {
+    values: ControlValues = ControlDefaults()
+    PresetRead(`{"version": 2, "ntsc": {"enabled": true, "settings": {"use_field": 4, "video_scanline_phase_shift": 2, "video_scanline_phase_shift_offset": 3}}}`, &values)
+    testing.expect_value(t, values[.PHASE_OFFSET], 1)                         // 3 + 2, modulo 4
+    values = ControlDefaults()
+    PresetRead(`{"video_scanline_phase_shift": 2, "video_scanline_phase_shift_offset": 3}`, &values)
+    testing.expect_value(t, values[.PHASE_OFFSET], 3)                         // a file of ntsc-rs is read as it is
 }
 
 @(test)
