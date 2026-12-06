@@ -103,9 +103,11 @@ windows.debug.x86_64 = "res://bin/%s.dll"
 windows.release.x86_64 = "res://bin/%s.dll"
 linux.debug.x86_64 = "res://bin/lib%s.so"
 linux.release.x86_64 = "res://bin/lib%s.so"
+linux.debug.arm64 = "res://bin/lib%s.so"
+linux.release.arm64 = "res://bin/lib%s.so"
 macos.debug = "res://bin/lib%s.dylib"
 macos.release = "res://bin/lib%s.dylib"
-`, entry, name, name, name, name, name, name)
+`, entry, name, name, name, name, name, name, name, name)
     if len(icons) == 0 { return text }
     builder: strings.Builder
     strings.builder_init(&builder, context.temp_allocator)
@@ -161,6 +163,7 @@ test_the_descriptor_names_every_platform :: proc(t: ^testing.T) {
     testing.expect(t, strings.contains(text, `entry_symbol = "my_entry"`))
     testing.expect(t, strings.contains(text, `windows.release.x86_64 = "res://bin/my_ext.dll"`))
     testing.expect(t, strings.contains(text, `linux.debug.x86_64 = "res://bin/libmy_ext.so"`))
+    testing.expect(t, strings.contains(text, `linux.release.arm64 = "res://bin/libmy_ext.so"`))
     testing.expect(t, strings.contains(text, `macos.release = "res://bin/libmy_ext.dylib"`))
     testing.expect(t, !strings.contains(text, "[icons]"), "no icons, no section")
 }
