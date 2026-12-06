@@ -10,6 +10,7 @@ Context :: struct {
     seed: u64,
     frame: int,             // the frame number: the phase of the color carrier and the noise follow it (the field number when the fields are interleaved)
     sensed: bool,           // the sensor of the camera has run already (on each frame before its fields were woven)
+    phase: Phase,           // which half of a captured run this is (see capture.odin), ALL for a run in one workspace
     capture: int,           // the number of the picture the codec lost and damaged things in: both fields of an interleaved frame share it
     horizontal_scale: f32,  // the "bandwidth scale" of the filters
     vertical_scale: f32,
@@ -535,7 +536,7 @@ signalField :: proc(runner: Runner, band: ^Band, settings: ^Settings, ctx: ^Cont
 EffectField :: proc(ctx: ^Context, settings: ^Settings, rows: ^Rows, runner: Runner = {}) {
     mode: ChromaDemodulation = DemodulationResolve(rows.count, rows.width, settings.chroma_demodulation)
     band: Band = {ctx = ctx, settings = settings, rows = rows, demodulation = mode}
-    if settings.camera.enabled {
+    if settings.camera.enabled && ctx.phase != .ANALOG {
         // the sensor reads the picture first and the camera's electronics work on what it read, its grain included
         if settings.camera.sensor != .THREE_CHIPS && !ctx.sensed { mark(runner, "camera sensor"); passCameraSensor(rows, settings.camera.sensor, runner) }
         mark(runner, "camera smear")
@@ -557,7 +558,11 @@ EffectField :: proc(ctx: ^Context, settings: ^Settings, rows: ^Rows, runner: Run
         }
         runBand(runner, &band, .CAM_LEVELS)
     }
-    if settings.compression.enabled { compressField(runner, &band, settings.compression) }
+    if settings.compression.enabled && ctx.phase != .ANALOG { compressField(runner, &band, settings.compression) }
+    if ctx.phase == .CAPTURE {
+        mark(runner, "end")
+        return
+    }
     if settings.signal { signalField(runner, &band, settings, ctx, rows) }
     if settings.resolution.enabled {
         aliasing: bool = AliasWanted(settings.resolution) && band.rows.alias[0] != nil
@@ -651,6 +656,25 @@ EffectRun :: proc(workspace: ^Workspace, settings: ^Settings, field: Field, fram
         }
     }
     FieldExpand(workspace, field)
+}
+
+// The effect in two phases (capture.odin): the camera and the compression on `small` (the capture picture, loaded by `CaptureFromYiq`, with the planes of the frame before and of the replay of
+// keyframes at its size when it was made with room for them), then its planes drawn into `full` with hard pixels and everything else on that. Both fields at once only (`.BOTH`).
+EffectRunCaptured :: proc(full, small: ^Workspace, settings: ^Settings, frame: int, scale_factor: [2]f32, runner: Runner = {}) {
+    ctx: Context = ContextMake(settings, full.height, frame, scale_factor)
+    ctx.phase = .CAPTURE
+    ctx.horizontal_scale, ctx.vertical_scale = 1, 1        // the halo and the other widths of the camera are in pixels of the capture picture
+    rows: Rows = WorkspaceRows(small, 0, small.height)
+    EffectField(&ctx, settings, &rows, runner)
+    CaptureExpand({small.y, small.i, small.q}, small.width, small.height, {full.y, full.i, full.q}, full.width, full.height, .BOTH, runner)
+    later: Settings = settings^
+    later.resolution.aliasing = 0                // done by the capture scaling
+    ctx = ContextMake(&later, full.height, frame, scale_factor)
+    ctx.phase = .ANALOG
+    ctx.sensed = true
+    rows = WorkspaceRows(full, 0, full.height)
+    EffectField(&ctx, &later, &rows, runner)
+    FieldExpand(full, .BOTH)
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
