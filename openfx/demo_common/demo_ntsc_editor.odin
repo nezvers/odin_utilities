@@ -27,6 +27,7 @@ import "core:encoding/json"
 import fb "../../file_browser"
 import kit "../../demo_kit"
 import ofx ".."
+import ntsc "../example_ntsc"
 import ui "../../ui"
 import ui_default "../../ui/default_style"
 import ui_kit "../../ui/kit"
@@ -63,6 +64,66 @@ EDITOR_PRESETS := [?]EditorPreset{
     {"CRT aperture", #load("../example_ntsc/presets/crt_aperture.json", string)},
     {"CRT royale", #load("../example_ntsc/presets/crt_royale.json", string)},
     {"CRT hyllian", #load("../example_ntsc/presets/crt_hyllian.json", string)},
+}
+
+// The looks of NTSCRT (MIT, Finn McKenty: example_ntsc/presets/ntscrt/LICENSE-NTSCRT.txt), copied from its presets folder as they are (file names made safe for #load). Its "Screen Loop"
+// presets are not here: they are settings of a video feedback effect (kind ntscrt-video-feedback) that this plug-in does not have. A new look is a file and a line here.
+
+EDITOR_NTSCRT := [?]EditorPreset{
+    {"NTSCRT 2 second dirty VCR loop", #load("../example_ntsc/presets/ntscrt/2_second_dirty_vcr_loop.json", string)},
+    {"NTSCRT 2 second glitch", #load("../example_ntsc/presets/ntscrt/2_second_glitch.json", string)},
+    {"NTSCRT 2 second glitches", #load("../example_ntsc/presets/ntscrt/2_second_glitches.json", string)},
+    {"NTSCRT 2 second mild glitch", #load("../example_ntsc/presets/ntscrt/2_second_mild_glitch.json", string)},
+    {"NTSCRT 5 second blips", #load("../example_ntsc/presets/ntscrt/5_second_blips.json", string)},
+    {"NTSCRT 90s VHS bootleg", #load("../example_ntsc/presets/ntscrt/90s_vhs_bootleg.json", string)},
+    {"NTSCRT CD-ROM (low quality)", #load("../example_ntsc/presets/ntscrt/cd-rom_low_quality_.json", string)},
+    {"NTSCRT Cheap camcorder", #load("../example_ntsc/presets/ntscrt/cheap_camcorder.json", string)},
+    {"NTSCRT Chunky webcam", #load("../example_ntsc/presets/ntscrt/chunky_webcam.json", string)},
+    {"NTSCRT Clean CRT", #load("../example_ntsc/presets/ntscrt/clean_crt.json", string)},
+    {"NTSCRT Clean VHS", #load("../example_ntsc/presets/ntscrt/clean_vhs.json", string)},
+    {"NTSCRT CRT aperture mask", #load("../example_ntsc/presets/ntscrt/crt_aperture_mask.json", string)},
+    {"NTSCRT CRT RF edge crawl", #load("../example_ntsc/presets/ntscrt/crt_rf_edge_crawl.json", string)},
+    {"NTSCRT Damaged VHS - strong", #load("../example_ntsc/presets/ntscrt/damaged_vhs_-_strong.json", string)},
+    {"NTSCRT Dirty VCR + CRT (vertical)", #load("../example_ntsc/presets/ntscrt/dirty_vcr_crt_vertical_.json", string)},
+    {"NTSCRT Dirty VCR", #load("../example_ntsc/presets/ntscrt/dirty_vcr.json", string)},
+    {"NTSCRT Gentle waves loop", #load("../example_ntsc/presets/ntscrt/gentle_waves_loop.json", string)},
+    {"NTSCRT Glitch 1", #load("../example_ntsc/presets/ntscrt/glitch_1.json", string)},
+    {"NTSCRT Glitch 2", #load("../example_ntsc/presets/ntscrt/glitch_2.json", string)},
+    {"NTSCRT Glitch 3", #load("../example_ntsc/presets/ntscrt/glitch_3.json", string)},
+    {"NTSCRT Glitch loop 1", #load("../example_ntsc/presets/ntscrt/glitch_loop_1.json", string)},
+    {"NTSCRT Glitch pop", #load("../example_ntsc/presets/ntscrt/glitch_pop.json", string)},
+    {"NTSCRT glitchy block video", #load("../example_ntsc/presets/ntscrt/glitchy_block_video.json", string)},
+    {"NTSCRT glitchy streaming video with noise", #load("../example_ntsc/presets/ntscrt/glitchy_streaming_video_with_noise.json", string)},
+    {"NTSCRT glitchy streaming video", #load("../example_ntsc/presets/ntscrt/glitchy_streaming_video.json", string)},
+    {"NTSCRT Glitchy title screen", #load("../example_ntsc/presets/ntscrt/glitchy_title_screen.json", string)},
+    {"NTSCRT High Chroma static", #load("../example_ntsc/presets/ntscrt/high_chroma_static.json", string)},
+    {"NTSCRT Low Res", #load("../example_ntsc/presets/ntscrt/low_res.json", string)},
+    {"NTSCRT Medium VHS", #load("../example_ntsc/presets/ntscrt/medium_vhs.json", string)},
+    {"NTSCRT Mild VHS", #load("../example_ntsc/presets/ntscrt/mild_vhs.json", string)},
+    {"NTSCRT MiniDV tape", #load("../example_ntsc/presets/ntscrt/minidv_tape.json", string)},
+    {"NTSCRT Noisy TV broadcast on VHS", #load("../example_ntsc/presets/ntscrt/noisy_tv_broadcast_on_vhs.json", string)},
+    {"NTSCRT Obliterated", #load("../example_ntsc/presets/ntscrt/obliterated.json", string)},
+    {"NTSCRT Readable Text", #load("../example_ntsc/presets/ntscrt/readable_text.json", string)},
+    {"NTSCRT snappy jerks w CRT 2 seconds", #load("../example_ntsc/presets/ntscrt/snappy_jerks_w_crt_2_seconds.json", string)},
+    {"NTSCRT Static loop 1", #load("../example_ntsc/presets/ntscrt/static_loop_1.json", string)},
+    {"NTSCRT Tracking Noise up", #load("../example_ntsc/presets/ntscrt/tracking_noise_up.json", string)},
+    {"NTSCRT Two blips loop", #load("../example_ntsc/presets/ntscrt/two_blips_loop.json", string)},
+    {"NTSCRT V Hold glitch", #load("../example_ntsc/presets/ntscrt/v_hold_glitch.json", string)},
+    {"NTSCRT Vertical Freak Out", #load("../example_ntsc/presets/ntscrt/vertical_freak_out.json", string)},
+    {"NTSCRT Vertical spike loop", #load("../example_ntsc/presets/ntscrt/vertical_spike_loop.json", string)},
+    {"NTSCRT Very wavy", #load("../example_ntsc/presets/ntscrt/very_wavy.json", string)},
+    {"NTSCRT VHS with color loss", #load("../example_ntsc/presets/ntscrt/vhs_with_color_loss.json", string)},
+    {"NTSCRT Wavy loop", #load("../example_ntsc/presets/ntscrt/wavy_loop.json", string)},
+    {"NTSCRT Webcam (low quality)", #load("../example_ntsc/presets/ntscrt/webcam_low_quality_.json", string)},
+    {"NTSCRT Webcam Glitchy Dataloss", #load("../example_ntsc/presets/ntscrt/webcam_glitchy_dataloss.json", string)},
+}
+
+EDITOR_PRESET_COUNT :: len(EDITOR_PRESETS) + len(EDITOR_NTSCRT)
+
+// The list of the combo: the looks of this library first, then the ones of NTSCRT (demo_ntsc_looks.odin)
+editorPresetAt :: proc(index: int) -> EditorPreset {
+    if index < len(EDITOR_PRESETS) { return EDITOR_PRESETS[index] }
+    return EDITOR_NTSCRT[index - len(EDITOR_PRESETS)]
 }
 
 // The plug-in, its host (a mock, a few hundred KB: the state lives on the heap) and the values the widgets edit
@@ -743,11 +804,41 @@ editorApplyObject :: proc(slot: ^EditorSlot, object: json.Object) -> int {
     return set
 }
 
+// A preset of the NTSC plug-in in the formats it reads (ntsc-rs, NTSCRT looks, the files of this library): the plug-in's own reader maps the ids and the nesting, the controls it names are
+// the ones that change (the others keep what the slot has). Returns the number of controls the file named, 0 when it is not such a file.
+editorApplyNtscPreset :: proc(slot: ^EditorSlot, text: string) -> int {
+    values: ntsc.ControlValues
+    index: [ntsc.Control]int
+    for control in ntsc.Control {
+        index[control] = editorParamIndex(slot, string(ntsc.CONTROLS[control].name))
+        i: int = index[control]
+        if i < 0 { continue }
+        switch slot.mock.params[i].type {
+        case ofx.OFX_PARAM_TYPE_DOUBLE: values[control] = f64(slot.values[i][0])
+        case: values[control] = f64(slot.choices[i])
+        }
+    }
+    named, ok := ntsc.PresetRead(text, &values)
+    if !ok || named == 0 { return 0 }
+    for control in ntsc.Control {
+        i: int = index[control]
+        if i < 0 { continue }
+        switch slot.mock.params[i].type {
+        case ofx.OFX_PARAM_TYPE_DOUBLE: slot.values[i][0] = f32(values[control])
+        case ofx.OFX_PARAM_TYPE_INTEGER, ofx.OFX_PARAM_TYPE_CHOICE, ofx.OFX_PARAM_TYPE_BOOLEAN: slot.choices[i] = i32(math.round(values[control]))
+        }
+    }
+    return named
+}
+
 // The text of a preset: a JSON object of control names and values. Returns the number of controls set.
 editorApplyPreset :: proc(s: ^EditorState, text: string, from_defaults: bool) -> int {
     if s.slot == nil { return 0 }
     if from_defaults { editorReset(s) }
     if len(text) == 0 { return 0 }
+    if editorParamIndex(s.slot, "crt_look") >= 0 {
+        if named := editorApplyNtscPreset(s.slot, text); named > 0 { return named }
+    }
     value, error := json.parse(transmute([]u8)text, allocator = context.temp_allocator)
     if error != .None {
         editorSay("the preset is not JSON: %v", error)
@@ -1050,12 +1141,12 @@ editorDraw :: proc(ctx: ^kit.Context) {
                 if ui.UiRow(c, {gap = 6, size = {ui.Grow(), {}}}) {
                     // the looks are presets of the NTSC plug-in (the control "crt_look" is how it is told from the others)
                     if editorParamIndex(s.slot, "crt_look") >= 0 {
-                        names: [len(EDITOR_PRESETS)]string
-                        for p, k in EDITOR_PRESETS { names[k] = p.name }
+                        names: [EDITOR_PRESET_COUNT]string
+                        for k in 0 ..< EDITOR_PRESET_COUNT { names[k] = editorPresetAt(k).name }
                         s.preset_id = ui.UiId(c, "##preset")
                         if ui.UiCombo(c, "##preset", names[:], &s.preset, {ui.Grow(), {}}, 12) {
-                            n: int = editorApplyPreset(s, EDITOR_PRESETS[s.preset].json, true)
-                            editorStatus("%s: %d controls set", EDITOR_PRESETS[s.preset].name, n)
+                            n: int = editorApplyPreset(s, editorPresetAt(s.preset).json, true)
+                            editorStatus("%s: %d controls set", editorPresetAt(s.preset).name, n)
                         }
                     } else {
                         ui.UiSpacer(c)
@@ -1218,6 +1309,14 @@ editorScript: []kit.Step = {
         for k in 0 ..< 512 { difference += abs(before[k] - s.output[middle + k]) }
         return n > 10 && difference > 1 && s.renders >= 2
     }, "a preset sets controls and renders a new picture"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        // every look of NTSCRT names controls of the plug-in (the files are read as they are in its presets folder)
+        s: ^EditorState = editor
+        for look in EDITOR_NTSCRT {
+            if editorApplyPreset(s, look.json, true) <= 0 { fmt.eprintfln("the look %s sets no control", look.name); return false }
+        }
+        return len(EDITOR_NTSCRT) == 46
+    }, "all 46 looks of NTSCRT set controls"),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         // the number of threads changes nothing: the defaults and the Royale look (CRT with the fast glow) give the same picture bit for bit
         s: ^EditorState = editor
