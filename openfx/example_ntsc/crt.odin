@@ -209,6 +209,7 @@ passCrtLinear :: proc(rows: ^Rows, crt: Crt) {
         crtPowerMake(&power, crt.input_gamma)
         for k in 0 ..< n {
             r, g, b := YiqToRgb(rows.y[k], rows.i[k], rows.q[k])
+            r, g, b = clamp(r, 0, 1), clamp(g, 0, 1), clamp(b, 0, 1)         // the shader reads a texture of the engine: 8 bit, nothing outside 0 .. 1
             if crt.lut { r, g, b = crtLut(r, g, b) }
             rows.y[k], rows.i[k], rows.q[k] = crtPower(&power, r), crtPower(&power, g), crtPower(&power, b)
         }
@@ -216,6 +217,7 @@ passCrtLinear :: proc(rows: ^Rows, crt: Crt) {
     }
     for k in 0 ..< n {
         r, g, b := YiqToRgb(rows.y[k], rows.i[k], rows.q[k])
+        r, g, b = clamp(r, 0, 1), clamp(g, 0, 1), clamp(b, 0, 1)
         if crt.lut { r, g, b = crtLut(r, g, b) }
         rows.y[k] = math.pow(max(r, 0), crt.input_gamma)
         rows.i[k] = math.pow(max(g, 0), crt.input_gamma)

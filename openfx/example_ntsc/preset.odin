@@ -212,6 +212,8 @@ PresetRead :: proc(text: string, values: ^ControlValues, allocator := context.te
                 if string(info.name) == pair[1] { values[which] = ControlClamp(which, number); named += 1 }
             }
         }
+        // the Aliasing of the digital stage is part of it: with the stage off the engine draws none (a look keeps the value it had when the stage was switched off)
+        if enabled, has := section["enabled"].(json.Boolean); has && !bool(enabled) { values[.RESOLUTION_ALIASING] = 0 }
     }
     // the compression half of the same section: the switch is the one of the camera
     if section, has_section := root.(json.Object)["digital"].(json.Object); has_section {
@@ -440,6 +442,11 @@ test_the_glitch_values_of_an_ntscrt_look_set_the_tv_knobs_of_both_models :: proc
     testing.expect_value(t, values[.CAMERA_SATURATION], 1.4)
     testing.expect_value(t, values[.CAMERA_SHARPEN], 0.3)
     testing.expect_value(t, values[.RESOLUTION_ALIASING], 0.8)
+    values = ControlDefaults()
+    off: string = `{"digital": {"enabled": false, "values": {"aliasing": 0.8}}}`      // the stage is off: the engine draws no aliasing
+    _, ok = PresetRead(off, &values)
+    testing.expect(t, ok)
+    testing.expect_value(t, values[.RESOLUTION_ALIASING], 0)
     values = ControlDefaults()
     // the compression half of the same section
     codec: string = `{"digital": {"enabled": true, "values": {"block_size": 2, "chroma": 3, "quality": 0.3, "generations": 4, "concealment": 3, "keyframe_interval": 2}}}`
