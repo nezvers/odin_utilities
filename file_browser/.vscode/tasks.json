@@ -78,7 +78,7 @@
         {
             "label": "Web demo (build and serve)",
             "type": "shell",
-            "command": "cd .. && odin run file_browser/demo_web/build_web -- --open",
+            "command": "odin run demo_web/build_web -- --open",
             "group": "build"
         }
     ]

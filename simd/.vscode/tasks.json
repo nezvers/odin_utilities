@@ -38,6 +38,24 @@
             "type": "shell",
             "command": "odin check . -no-entry-point -strict-style -vet",
             "group": "test"
+        },
+        {
+            "label": "Build Gen",
+            "type": "shell",
+            "command": "odin build tool/gen -strict-style -vet -out:${config:project_name}_tool_gen.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build tool/gen -strict-style -vet -out:${config:project_name}_tool_gen.bin -debug"
+            },
+            "osx": {
+                "command": "odin build tool/gen -strict-style -vet -out:${config:project_name}_tool_gen.bin -debug"
+            }
+        },
+        {
+            "label": "Run web_check/build_web",
+            "type": "shell",
+            "command": "odin run web_check/build_web",
+            "group": "build"
         }
     ]
 }

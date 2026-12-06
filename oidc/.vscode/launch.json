@@ -9,6 +9,26 @@
             "args": [],
             "cwd": "${workspaceFolder}",
             "preLaunchTask": "Build Tests"
+        },
+        {
+            "name": "Run login",
+            "request": "launch",
+            "preLaunchTask": "Build Login",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+
+            // Default for Linux
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/${config:project_name}_tool_login.exe",
+
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_tool_login.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_tool_login.bin"
+            }
         }
     ]
 }

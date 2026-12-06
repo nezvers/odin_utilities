@@ -120,6 +120,26 @@
                 "type": "lldb",
                 "program": "${workspaceFolder}/${config:project_name}_test.bin"
             }
+        },
+        {
+            "name": "Run fakeagent",
+            "request": "launch",
+            "preLaunchTask": "Build Fakeagent",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+
+            // Default for Linux
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/${config:project_name}_tool_fakeagent.exe",
+
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_tool_fakeagent.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_tool_fakeagent.bin"
+            }
         }
     ]
 }

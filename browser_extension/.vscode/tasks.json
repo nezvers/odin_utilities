@@ -133,6 +133,48 @@
             "type": "shell",
             "command": "odin test . -strict-style -vet",
             "group": "test"
+        },
+        {
+            "label": "Build Tests",
+            "type": "shell",
+            "command": "odin build . -strict-style -vet -build-mode:test -out:${config:project_name}_test.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build . -strict-style -vet -build-mode:test -out:${config:project_name}_test.bin -debug"
+            },
+            "osx": {
+                "command": "odin build . -strict-style -vet -build-mode:test -out:${config:project_name}_test.bin -debug"
+            }
+        },
+        {
+            "label": "Check",
+            "type": "shell",
+            "command": "odin check . -no-entry-point -strict-style -vet",
+            "group": "test"
+        },
+        {
+            "label": "Build Build Extension",
+            "type": "shell",
+            "command": "odin build demo/build/extension -strict-style -vet -out:${config:project_name}_demo_build_extension.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build demo/build/extension -strict-style -vet -out:${config:project_name}_demo_build_extension.bin -debug"
+            },
+            "osx": {
+                "command": "odin build demo/build/extension -strict-style -vet -out:${config:project_name}_demo_build_extension.bin -debug"
+            }
+        },
+        {
+            "label": "Build Youtube Shorts Native Host",
+            "type": "shell",
+            "command": "odin build youtube_shorts/native_host -strict-style -vet -out:${config:project_name}_youtube_shorts_native_host.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build youtube_shorts/native_host -strict-style -vet -out:${config:project_name}_youtube_shorts_native_host.bin -debug"
+            },
+            "osx": {
+                "command": "odin build youtube_shorts/native_host -strict-style -vet -out:${config:project_name}_youtube_shorts_native_host.bin -debug"
+            }
         }
     ]
 }

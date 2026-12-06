@@ -119,6 +119,46 @@
                 "type": "lldb",
                 "program": "${workspaceFolder}/${config:project_name}_test.bin"
             }
+        },
+        {
+            "name": "Run bake",
+            "request": "launch",
+            "preLaunchTask": "Build Bake",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+
+            // Default for Linux
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/${config:project_name}_tool_bake.exe",
+
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_tool_bake.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_tool_bake.bin"
+            }
+        },
+        {
+            "name": "Run measure bench",
+            "request": "launch",
+            "preLaunchTask": "Build Measure Bench",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+
+            // Default for Linux
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/${config:project_name}_tool_measure_bench.exe",
+
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_tool_measure_bench.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_tool_measure_bench.bin"
+            }
         }
     ]
 }

@@ -74,6 +74,12 @@
             "type": "shell",
             "command": "odin check . -no-entry-point -strict-style -vet",
             "group": "test"
+        },
+        {
+            "label": "Run demo_karl2d/build_web",
+            "type": "shell",
+            "command": "odin run demo_karl2d/build_web",
+            "group": "build"
         }
     ]
 }
