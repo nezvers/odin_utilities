@@ -20,6 +20,7 @@ import "core:testing"
 MOSH_BLOCK :: 16                        // the blocks of the motion search (macroblocks)
 MOSH_RANGE :: 16                        // how far a vector reaches, in pixels
 MOSH_MAX_FRAMES :: 96
+MOSH_START_STEP :: 32               // a capped start moves in steps of this many frames: a replay that goes frame by frame resumes (MoshCache) between the steps instead of starting over every frame
 MOSH_STILL_BIAS :: 48                   // keeps a still block still: a vector must beat zero by this much of a 16 x 16 block
 
 MoshMotion :: enum u8 {
@@ -68,7 +69,10 @@ MoshStart :: proc(comp: Compression, interval, frame: int) -> int {
         start = index * interval
         if !MoshDropsKey(index, comp.datamosh) { break }
     }
-    return max(start, frame - MOSH_MAX_FRAMES)
+    // older than the cap: the first multiple of the step inside it (a pure function of the frame, so a cached replay and a fresh one agree)
+    cap: int = frame - MOSH_MAX_FRAMES
+    if start < cap { start = (cap + MOSH_START_STEP - 1) / MOSH_START_STEP * MOSH_START_STEP }
+    return start
 }
 
 // The vector the added motion gives the block at (x, y) of the frame `index`: where the prediction reads from, so the picture moves the other way. A speed below a pixel a frame moves on some
