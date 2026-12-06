@@ -15,6 +15,7 @@ PROFILE_BUILTIN_COUNT :: len(BUILTIN_SOURCES)
 
 ProfileFlag :: enum u8 {
     TCP_PORT_IN_TEXT,               // the announcement says where the server listens: `[AD]25565[/AD]` (Minecraft); that TCP port is forwarded too
+    TCP_PORT_TERRARIA,              // ... as the 32 bit number after the 4 bytes of magic (`f2 03 00 00`, then the port, little endian), measured on Terraria
 }
 
 // An announcement a server sends by broadcast (group all zero) or to a multicast group; the host catches it on `port`, the guests send it again on their own network
@@ -47,12 +48,12 @@ BUILTIN_SOURCES :: [?]BuiltinSource{
     {"Warcraft III / StarCraft LAN", "t6112 u6112", "Host: create a LAN game. Guests: look in the LAN game list."},
     {"Source games (L4D2, CS, TF2)", "t27015 u27015-27020", "Host: start a LAN server. Guests: LAN tab of the server browser, or connect 127.0.0.1 in the console."},
     {"Quake / Doom engines", "u26000 u27910 u27960 u5029", "Host: start a server. Guests: connect to 127.0.0.1 (the game's own port)."},
-    {"Terraria (LAN list + Join via IP)", "t7777 a8888", "Host: Multiplayer, Host & Play. Guests: Join via IP 127.0.0.1 port 7777, or the list of local games."},
+    {"Terraria (LAN list + Join via IP)", "t7777 a8888!tr", "Host: Multiplayer, Host & Play. Guests: Join via IP 127.0.0.1 port 7777, or the list of local games."},
     {"Valheim (direct IP)", "u2456-2458", "Host: start a world. Guests: join by IP with 127.0.0.1:2456."},
     {"Don't Starve Together", "u10999", "Host: start a server. Guests: connect directly to 127.0.0.1."},
 }
 
-// A profile from a list of words: `t7777` a TCP port, `u27015-27020` UDP ports, `a4445` an announcement caught on UDP 4445 (`a4445@224.0.2.60` to a multicast group, `!mc` after it:
+// A profile from a list of words: `t7777` a TCP port, `u27015-27020` UDP ports, `a4445` an announcement caught on UDP 4445 (`a4445@224.0.2.60` to a multicast group, `!mc` (Minecraft text) or `!tr` (Terraria packet) after it:
 // the TCP port is in its text). Words are separated by spaces or commas. False when a word is not understood or a list is full.
 ProfileParse :: proc(spec: string, name: string = "") -> (profile: Profile, ok: bool) {
     profile.name_length = min(len(name), PROFILE_NAME_MAX)
@@ -92,8 +93,11 @@ ProfileParse :: proc(spec: string, name: string = "") -> (profile: Profile, ok: 
             announce: Announce
             text: string = body
             if bang := strings.index_byte(text, '!'); bang >= 0 {
-                if text[bang + 1:] != "mc" { return {}, false }
-                announce.flags = {.TCP_PORT_IN_TEXT}
+                switch text[bang + 1:] {
+                case "mc": announce.flags = {.TCP_PORT_IN_TEXT}
+                case "tr": announce.flags = {.TCP_PORT_TERRARIA}
+                case: return {}, false
+                }
                 text = text[:bang]
             }
             if at := strings.index_byte(text, '@'); at >= 0 {

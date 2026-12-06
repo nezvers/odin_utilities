@@ -61,7 +61,8 @@ Field :: struct {
 f_tcp, f_udp, f_announce, f_group: Field
 announce_on: bool                   // the game announces itself (the LAN game list)
 multicast_on: bool                  // ... to a multicast group, else by broadcast
-names_tcp: bool                     // ... and the announcement says which TCP port the game listens on (Minecraft)
+names_tcp: bool                     // ... and the announcement says which TCP port the game listens on, as text (Minecraft)
+names_terraria: bool                // ... or as a number after the magic of the packet (Terraria)
 name_buffer: [p2p.NAME_MAX]u8
 name_length: int
 name_focus: bool
@@ -132,7 +133,7 @@ debugText :: proc() -> string {
     strings.builder_init(&builder, context.temp_allocator)
     fmt.sbprintfln(&builder, "fake_lan demo debug, stage %v, preset %d", stage, preset)
     profile, problems := chosenProfile()
-    fmt.sbprintfln(&builder, "fields: tcp [%s] udp [%s] announce %v [%s] multicast %v [%s] names tcp port %v, problems %v, tcp ports %d udp ports %d", fieldText(&f_tcp), fieldText(&f_udp), announce_on, fieldText(&f_announce), multicast_on, fieldText(&f_group), names_tcp, problems, profile.tcp_count, profile.udp_count)
+    fmt.sbprintfln(&builder, "fields: tcp [%s] udp [%s] announce %v [%s] multicast %v [%s] names tcp port %v terraria %v, problems %v, tcp ports %d udp ports %d", fieldText(&f_tcp), fieldText(&f_udp), announce_on, fieldText(&f_announce), multicast_on, fieldText(&f_group), names_tcp, names_terraria, problems, profile.tcp_count, profile.udp_count)
     fmt.sbprintfln(&builder, "engine: role %v has profile %v, profile name %s", lan.role, lan.has_profile, fake_lan.ProfileName(&lan.profile))
     if link != nil {
         fmt.sbprintfln(&builder, "link: role %v, nat mapping %v filtering %v, candidates %d, stun %v, relay wanted %v, relay state %v server %d", link.role, link.nat_mapping, link.nat_filtering, link.candidate_count, use_stun, use_relay, link.derp.state, link.derp.server)
@@ -217,7 +218,7 @@ presetSelect :: proc(index: int) {
     fieldSet(&f_tcp, fake_lan.PortsFormat(profile.tcp[:profile.tcp_count], scratch[:]))
     fieldSet(&f_udp, fake_lan.PortsFormat(profile.udp[:profile.udp_count], scratch[:]))
     announce_on = profile.announce_count > 0
-    multicast_on, names_tcp = false, false
+    multicast_on, names_tcp, names_terraria = false, false, false
     fieldSet(&f_announce, "")
     fieldSet(&f_group, "")
     if announce_on {
@@ -226,6 +227,7 @@ presetSelect :: proc(index: int) {
         multicast_on = announce.group != {}
         if multicast_on { fieldSet(&f_group, fake_lan.Ip4Format(announce.group, scratch[:])) }
         names_tcp = .TCP_PORT_IN_TEXT in announce.flags
+        names_terraria = .TCP_PORT_TERRARIA in announce.flags
     }
 }
 
@@ -252,7 +254,8 @@ chosenProfile :: proc() -> (profile: fake_lan.Profile, problems: bit_set[Problem
             group, group_ok := fake_lan.Ip4Parse(fieldText(&f_group))
             if !group_ok { problems += {.GROUP} } else { announce.group = group }
         }
-        if names_tcp { announce.flags = {.TCP_PORT_IN_TEXT} }
+        if names_tcp { announce.flags += {.TCP_PORT_IN_TEXT} }
+        if names_terraria { announce.flags += {.TCP_PORT_TERRARIA} }
         profile.announce[0], profile.announce_count = announce, 1
     }
     if profile.tcp_count + profile.udp_count + profile.announce_count == 0 { problems += {.NOTHING} }
@@ -311,7 +314,7 @@ learnUse :: proc(index: int) {
     if index < 0 || index >= learner.heard_count { return }
     entry: fake_lan.Heard = learner.heard[index]
     fieldSet(&f_announce, fmt.tprintf("%d", entry.port))
-    announce_on, multicast_on, names_tcp = true, false, false
+    announce_on, multicast_on, names_tcp, names_terraria = true, false, false, false
     fake_lan.LanLog(lan, "learned: announcement on UDP %d (%d datagrams, %d bytes)", entry.port, entry.count, entry.length)
     learnStop()
 }
@@ -421,7 +424,8 @@ draw :: proc(ctx: ^kit.Context) {
         if .GROUP in problems { bad(ctx, y, "four numbers like 224.0.2.60") } else { hint(ctx, y, "the group it is sent to" if multicast_on else "off: sent as a broadcast to the whole network") }
         y += 38
         kit.Toggle(ctx, {X0, y - 2, 132, 28}, "Names TCP port", &names_tcp)
-        hint(ctx, y - 6, "the announcement says where the game listens (Minecraft)")
+        kit.Toggle(ctx, {X0 + 140, y - 2, 190, 28}, "Port in Terraria packet", &names_terraria)
+        hint(ctx, y - 6, "the announcement says where the game listens (Minecraft text, Terraria number)")
         y += 52
         if kit.Button(ctx, {X0, y, 200, 32}, "Host LAN") && problems == {} && begin(RELAY_SERVER if use_relay else 0) { stage = .HOST_GATHER }
         if kit.Button(ctx, {X0 + 220, y, 200, 32}, "Join LAN") { stage, message, message_error = .GUEST_INPUT, "", false }
@@ -645,7 +649,7 @@ script: []kit.Step = {
     kit.Capture("terraria"),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         profile, problems := chosenProfile()
-        return problems == {} && !dropdown_open && fake_lan.ProfileName(&profile) == "Terraria (LAN list + Join via IP)" && fake_lan.ProfileHasTcp(&profile, 7777) && profile.announce[0].port == 8888 && !multicast_on && announce_on && fieldText(&f_tcp) == "7777"
+        return problems == {} && !dropdown_open && fake_lan.ProfileName(&profile) == "Terraria (LAN list + Join via IP)" && fake_lan.ProfileHasTcp(&profile, 7777) && profile.announce[0].port == 8888 && .TCP_PORT_TERRARIA in profile.announce[0].flags && names_terraria && !multicast_on && announce_on && fieldText(&f_tcp) == "7777"
     }, "the Terraria preset fills in its TCP port and the announcement port"),
     // learn the announcement of a game: a broadcast arrives on a port nobody listed
     kit.Click(LEARN_BUTTON),
