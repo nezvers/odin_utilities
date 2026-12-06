@@ -27,6 +27,7 @@ CrtMask :: enum u8 {
 CrtBeam :: enum u8 {
     ROWS,           // each row is weighed by its distance to the middle of the scanline it belongs to
     TWO_LINES,      // each row takes the light of the two scanlines around it (Hyllian's model)
+    SMOOTH,         // the weight of crt-aperture (EasyMode): smoothstep of the distance, per channel, divided by the beam size; the neighbour scanlines add nothing
 }
 
 Crt :: struct {
@@ -68,6 +69,7 @@ CrtLook :: struct {
     bloom, bloom_sigma: f32,
     glow_late: bool,
     lut: bool,
+    smooth: bool,                       // the beam of crt-aperture (smoothstep) instead of Hyllian's two lines
     flat: bool,                         // no scanlines at all (crtsim draws none), whatever the Scanlines control says
     tint: [9]f32,                     // the colour matrix (zeros: the identity)
 }
@@ -83,14 +85,14 @@ CRT_LOOKS :: [?]CrtLook{
     // the next three are the shaders as the NTSCRT app draws them (its default parameters, not those of the .slangp files), fitted to renders of its command line at 1280 x 960 from 320 x 240 (CRT_REFERENCE.md)
     {input_gamma = 2.1524, output_gamma = 2.1571, boost = 1.5514, scan_min = 0.5238, scan_max = 1.258, scan_shape = 0.8, scan_phase = 0, glow = 0.1939, glow_radius = 0.0025, mask = .NONE, mask_dark = 0.7, mask_light = 1.0, glow_late = true},      // NTSCRT glow_gauss
     {input_gamma = 1.9979, output_gamma = 2.1628, boost = 1.3003, scan_min = 0.4942, scan_max = 1.2905, scan_shape = 0.8, scan_phase = 0, glow = 0.3496, glow_radius = 0.00175, mask = .NONE, mask_dark = 0.7, mask_light = 1.0, glow_late = true},      // NTSCRT glow_lanczos
-    {input_gamma = 1.622, output_gamma = 1.849, boost = 1.014, scan_min = 0.5125, scan_max = 1.469, scan_shape = 1.0, scan_phase = 0.0875, glow = 0.0625, glow_radius = 0.00175, mask = .COUPLED, triad = {1.7, 0.65, 0.65, 0.65, 1.7, 0.65, 0.65, 0.65, 1.7}},      // NTSCRT aperture
+    {input_gamma = 2.6, output_gamma = 2.4, boost = 1.75, scan_min = 0.95, scan_max = 1.825, scan_shape = 0.6, scan_phase = 0.05, glow = 0.14, glow_radius = 0.001, mask = .COUPLED, triad = {0.7625, 0.775, 0.7125, 0.775, 0.7625, 0.7125, 0.775, 0.775, 0.7}, smooth = true},      // NTSCRT aperture: the shader's smoothstep beam, fitted
 }
 
 crtLookApply :: proc(crt: ^Crt, look: int) {
     looks: [len(CRT_LOOKS)]CrtLook = CRT_LOOKS
     if look < 1 || look > len(looks) { return }
     l: CrtLook = looks[look - 1]
-    crt.input_gamma, crt.output_gamma, crt.boost, crt.beam = l.input_gamma, l.output_gamma, l.boost, .TWO_LINES
+    crt.input_gamma, crt.output_gamma, crt.boost, crt.beam = l.input_gamma, l.output_gamma, l.boost, .SMOOTH if l.smooth else .TWO_LINES
     crt.scan_min, crt.scan_max, crt.scan_shape, crt.scan_phase = l.scan_min, l.scan_max, l.scan_shape, l.scan_phase
     crt.glow, crt.glow_radius, crt.mask, crt.mask_dark, crt.mask_light = l.glow, l.glow_radius, l.mask, l.mask_dark, l.mask_light
     if l.mask == .COUPLED { crt.triad = l.triad }
@@ -517,6 +519,18 @@ passCrtScanlines :: proc(rows: ^Rows, crt: Crt, lines, total: int) {
         }
         line: f32 = math.floor(at / period)
         d: f32 = abs(at - (line + 0.5) * period) / period            // 0 at the middle of the scanline, 0.5 halfway to the next
+        if crt.beam == .SMOOTH {
+            for plane in 0 ..< 3 {
+                data: []f32 = workPlane(rows^, plane)
+                for x in row * width ..< (row + 1) * width {
+                    value: f32 = clamp(data[x], 0, 1)
+                    size: f32 = max(crt.scan_min + (crt.scan_max - crt.scan_min) * math.pow(value, 1 / crt.scan_shape), 0.05)
+                    t: f32 = clamp(1 - 2 * d / size, 0, 1)
+                    data[x] *= t * t * (3 - 2 * t) / size
+                }
+            }
+            continue
+        }
         if crt.fast {
             // the gain of a row depends only on the colour and on d: a table over the colour for every distinct d (the rows of a scanline repeat theirs)
             if d != beam_d {
