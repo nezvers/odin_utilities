@@ -1,4 +1,4 @@
-// Build the web version of the file browser demo with web_build and, with --serve, serve it with web_serve. Run from odin_utilities:
+// Build the web version of the file browser demo with web_build and, with --serve, serve it with web_serve. Runs from any folder (the paths are relative to odin_utilities, the tool changes there first):
 //
 //   odin run file_browser/demo_web/build_web -- [--serve] [--open] [--check] [--port N] [odin arguments such as -o:size]
 //
@@ -24,6 +24,8 @@ SOURCE :: "file_browser/demo_web/game"
 DRAWN_COLORS :: 8
 
 main :: proc() {
+	// the paths of this tool are relative to odin_utilities: it works from any folder (`odin run demo_web/build_web` inside the library too)
+	_ = os.set_working_directory(#directory + "../../..")
 	serve, open_browser, check, no_build: bool
 	drive_browser: Maybe(browser_drive.Browser)
 	screenshots: string

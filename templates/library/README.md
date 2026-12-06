@@ -1,5 +1,17 @@
 # Example library (template)
 
+## Build and run
+
+Run from the folder of the library (`cd <lib>`).
+
+```sh
+odin test . -strict-style -vet               # the library tests
+odin test demo_common -strict-style -vet     # the scripts of the demos, headless
+odin run demo_raylib                         # the demos
+odin run demo_karl2d
+odin run demo_raylib -define:DEMO_TEST=true  # the scripts, in a window
+```
+
 Copy this folder to `odin_utilities/<lib>`, rename `example` (package names, the files, the imports), delete what the library does not need.
 The structure is the same for every library of odin_utilities, so any of them is a reference for the others.
 
@@ -27,12 +39,3 @@ The structure is the same for every library of odin_utilities, so any of them is
   plays it in a window and exits with 1 when a check fails.
 - A demo menu is on the right when a library has more than one demo (mouse, or page up / page down).
 - A framework specific demo (the fps controller in 3D with the Karl2D fork) is a normal `demo_<framework>/` with its own files, and says so in its README.
-
-## Commands (from odin_utilities)
-```
-odin test <lib> -strict-style -vet                 # the library tests
-odin test <lib>/demo_common -strict-style -vet     # the scripts of the demos, headless
-odin run <lib>/demo_raylib                         # the demos
-odin run <lib>/demo_karl2d
-odin run <lib>/demo_raylib -define:DEMO_TEST=true  # the scripts, in a window
-```

@@ -3,6 +3,24 @@
  Libraries are bite sized and data only and avoiding allocations if possible.    
  Each one comes with demo example and if needed glue code at least for Raylib.    
 
+## Build and check (run in this folder, for a quick check of the whole repository)
+
+Every command below runs from `odin_utilities`. To work on one library `cd` into its folder instead: its README starts with the build commands for that folder.
+
+```sh
+odin run tool/test                       # tests of the packages with uncommitted changes and of what imports them
+odin run tool/test -- --all              # every package (ends with "all N packages passed")
+odin run tool/test -- <lib> <lib>/demo_common   # chosen packages
+odin run tool/test -- --cross --all      # compile check for linux_amd64 and darwin_arm64
+odin run tool/test -- --browser          # also the checks that need a browser
+odin run tool/test -- --check-goldens    # stored pictures against the current look
+odin check <lib>/demo_raylib -strict-style -vet     # one demo on raylib
+odin check <lib>/demo_karl2d -strict-style -vet     # the same on Karl2D
+odin run <lib>/demo_raylib               # run a demo (the list below has one per library)
+odin run tool/todo                       # what is left to do
+odin run tool/ci                         # the newest GitHub workflow runs
+```
+
 [app_state]: ## "Simple showcase how to manage multi state application. Uses struct with callback functions."
 [atlas_packer]: ## "Runtime 2D asset packing"
 [save_file]: ## "Simple save file system to store structs as POD or byte array"
@@ -40,7 +58,7 @@
 - ✅ Sound Effect `odin run sound_effects/demo_raylib -out:sound_effects/demo.exe`
 - ✅ Spring `odin run spring/demo_raylib`
 - ✅ Sprite `odin run sprite/demo_raylib -out:sprite/demo.exe`
-- ✅ [Task][task] `odin run task/demo_raylib -out:task/demo.exe`
+- ✅ [Task][task] `odin run task/demo`
     - Call process with arguments
     - Download file
     - Extract TAR & ZIP
@@ -48,3 +66,18 @@
 - ✅ [Tilemap][tilemap] `odin run tilemap/demo_raylib -out:tilemap/demo.exe`
 - ✅ Timer `odin run timer/demo_raylib -out:timer/demo.exe`
 - ✅ Viewport Rect `odin run viewport_rect/demo_raylib`
+
+## More libraries (commands from this folder)
+- ✅ Fake LAN (play LAN games over the internet, forwards the game ports over p2p) `odin run fake_lan/demo_raylib`
+- ✅ File browser (open/save dialog, desktop and web) `odin run file_browser/demo_raylib`
+- ✅ Font (vector fonts from outlines) `odin run font/demo_raylib`
+- ✅ Grid collision map `odin run grid_collision_map/demo_raylib`
+- ✅ Hot reload `odin run hot_reload/demo_raylib`
+- ✅ OpenFX (video effect plug-ins, NTSC) `odin run openfx/demo_raylib`
+- ✅ Quadtree `odin run quadtree/demo_raylib`
+- ✅ Reports `odin run reports/demo_raylib`
+- ✅ Scene `odin run scene/demo_karl2d`
+- ✅ Signal `odin run signal/demo_raylib`
+- ✅ Tween `odin run tween/demo_raylib`
+- ✅ Web build `odin run web_build/demo_raylib`
+- ✅ Libraries without a window, tested with `odin test <lib>`: `ai_messaging`, `blake3`, `browser_drive`, `browser_extension`, `demo_kit`, `ffmpeg_setup`, `oidc`, `p2p`, `scratch`, `serial`, `simd`, `spacetimedb`, `thread_lanes`, `unicode_data`, `wait_for`, `web_serve`; `gdextension` builds with `odin check gdextension -no-entry-point`

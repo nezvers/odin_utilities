@@ -1,5 +1,17 @@
 # reports
 
+## Build and run
+
+Run from this folder (`cd reports`); the commands for checking the whole repository are in the root [README](../README.md).
+
+```sh
+odin test . -strict-style -vet            # tests
+odin run demo_raylib                      # demo on raylib
+odin run demo_karl2d                      # the same demos on Karl2D (needs the Karl2D fork next to the libraries)
+odin run tool/reports -- help
+odin test demo_common -strict-style -vet  # demo scripts, headless
+```
+
 A report is a title, some facts, and sections made of blocks: paragraphs, tables, lists of facts, checks (pass / fail), findings (issues with a severity), charts and code. It is for anything that is
 measured, checked or found: benchmark results, test runs, time and size budgets, the comparison of two versions, the progress of a task, the findings of a review, the history of a measurement.
 Build it in code, import it from Markdown or from the lines a benchmark prints, save it as JSON, read it as Markdown, text, XML or a short digest, compare two of them, and show it with the ui library.
@@ -100,7 +112,7 @@ reports diff OLD NEW [options]
 ```
 Options: `--format md|text|xml|json|digest`, `--out FILE`, `--pretty`, `--section NAME` (repeat), `--sort COLUMN [--desc]`, `--rows N`, `--precision N`, `--marks`, `--no-meta`, `--no-notes`, `--top N`, `--band 0.05`,
 `--check` (exit code 3 when the report has a failure, for scripts), `--title TEXT`; for `results`: `--subject Odin --ref-label C --unit ns --section NAME --table TITLE`. Exit codes: 0 fine, 1 an input could not be read,
-2 wrong use, 3 `--check` found a failure. `odin run reports/tool/reports -- help` prints it all.
+2 wrong use, 3 `--check` found a failure. `odin run tool/reports -- help` prints it all.
 
 **For an agent that reports to a person:** write Markdown (a title, sections, tables, `- [x]` checks, `- **high**` findings), then `reports import notes.md --out report.json`, `reports digest report.json` to see what the
 report says in a few lines, `reports render report.json --format md` for the person. To keep a record, keep the JSON: it is small, keeps every number, and `reports diff old.json new.json` says what changed. A benchmark that
@@ -112,17 +124,17 @@ are columns sized to their text whose headings sort them (first click ascending,
 charts are plotted (a log scale is plotted as logarithms), a filter field keeps the rows whose first cell contains a text. The view keeps only what the person chose; the report is the program's, and a report that changes
 between frames is fine. The ui storage needs room for the tables (a cell is two to four elements): the demos use `ui.Storage(6144, 12288, 1024, 65536)`.
 
-Demos (`odin run reports/demo_raylib` or `reports/demo_karl2d`, written once against `demo_kit`): `viewer` shows `demo_common/bench_results.report.json`, the results of an audio DSP library against C references (made
+Demos (`odin run demo_raylib` or `reports/demo_karl2d`, written once against `demo_kit`): `viewer` shows `demo_common/bench_results.report.json`, the results of an audio DSP library against C references (made
 from its notes with `reports import`: 14 sections, 16 tables), `compare` shows a comparison of two runs of it (the second is the first with its numbers moved by a pattern, plus checks and findings), `status` shows a
 report built with the API: facts, checks, budgets, a history chart, findings, a log. Each has a script (a click on a section, three clicks on a heading: ascending, descending, the order of the report, typing in the filter, and checks of the numbers
-and of the statuses) that runs headless: `odin test reports/demo_common`.
+and of the statuses) that runs headless: `odin test demo_common`.
 
-## Commands (from odin_utilities)
+## Commands (from this folder)
 ```
-odin test reports -strict-style -vet                 # the library tests (16)
-odin test reports/demo_common -strict-style -vet     # the scripts of the demos, headless
-odin run reports/tool/reports -- help                # the command line
-odin run reports/demo_raylib                         # the demos
+odin test . -strict-style -vet                 # the library tests (16)
+odin test demo_common -strict-style -vet     # the scripts of the demos, headless
+odin run tool/reports -- help                # the command line
+odin run demo_raylib                         # the demos
 ```
 
 ## Limits

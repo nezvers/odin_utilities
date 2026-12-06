@@ -1,5 +1,16 @@
 # youtube_shorts: Shorts Helper
 
+## Build and run
+
+Run from this folder.
+
+```sh
+odin test . -strict-style -vet        # tests
+odin test options -strict-style -vet  # the options page
+odin run host_raylib                  # the page on the desktop
+odin run tool -- all                  # build the extension (chrome | opera | edge | firefox | all)
+```
+
 An example extension for `browser_extension` with most of the logic in Odin. Two things for YouTube Shorts:
 
 1. **Open Shorts as a full video.** `youtube.com/shorts/<id>` becomes `youtube.com/watch?v=<id>`: the normal player with the timeline, the description and the recommendations. An option, off by default.
@@ -14,7 +25,7 @@ An example extension for `browser_extension` with most of the logic in Odin. Two
 youtube_shorts/
 ├── shorts.odin              ALL decisions, no browser in it: parse a Shorts address, build the watch address, the settings, the saved list
 │                            (fixed 64 entries, newest first), the text form for the storage, ShortsHandle = the messages of the page
-├── shorts_test.odin         odin test youtube_shorts
+├── shorts_test.odin         odin test .
 ├── background/              the background (wasm): keeps the Store, answers messages, SaveState / on_load   (about 30 lines)
 ├── options/                 the options page as a demo_kit demo: toggles and the list, the loopback "background" for the desktop and the tests
 ├── host_raylib/             the options page in a raylib window (desktop preview, no browser)
@@ -34,14 +45,14 @@ What happens on a click: content script `download:<id>` -> background (Odin) -> 
 ## raylib and Karl2D for the options
 The options page is written once against `demo_kit` (`options/options.odin`) and runs on both:
 - **Karl2D**, in the extension: the options page (`options/options.html`) is a canvas, `host_karl2d` is a web_build package (`init`, `step`, `shutdown`). Messages go to the background, the replies come back to `OptionsOnReply`.
-- **raylib**, on the desktop: `odin run youtube_shorts/host_raylib` opens the same page with a loopback background that has three saved shorts, no browser needed. Fast to work on the layout.
-- The script of the page (clicks on the toggles and on Remove / Open, checks of what the page shows and what the background kept) is a test: `odin test youtube_shorts/options` headless, or in the raylib window with `-define:DEMO_TEST=true`.
+- **raylib**, on the desktop: `odin run host_raylib` opens the same page with a loopback background that has three saved shorts, no browser needed. Fast to work on the layout.
+- The script of the page (clicks on the toggles and on Remove / Open, checks of what the page shows and what the background kept) is a test: `odin test options` headless, or in the raylib window with `-define:DEMO_TEST=true`.
 
 ## Build and install
 From `odin_utilities/browser_extension`:
 ```
-odin run youtube_shorts/tool -- all                  # chrome | opera | edge | firefox | all
-odin run youtube_shorts/tool -- chrome --install     # build and start the browser with the extension
+odin run tool -- all                  # chrome | opera | edge | firefox | all
+odin run tool -- chrome --install     # build and start the browser with the extension
 ```
 Output in `youtube_shorts/bin/extension/` (`chromium/`, `firefox/`, `Shorts_Helper-chromium.zip`, `Shorts_Helper-firefox.zip`). Manual install steps for each browser are in `../README.md`. VS Code: the launch configurations "Shorts: ..." and tasks "Shorts: ...".
 
@@ -52,12 +63,12 @@ For the browser you use every day (main profile) run the same tool with `--relea
 Using it: **Details / Extension options** of the extension opens the options page in a tab (Chrome: right click the icon, Options; Firefox: add-ons page, the extension, Preferences). Turn on "Open Shorts as a full video" and a short opens in the normal player; leave it off, open a short on desktop YouTube and the Save button is below the share button.
 
 ## What was checked
-- `odin test youtube_shorts`, `odin test youtube_shorts/options`, the raylib window with `-define:DEMO_TEST=true`.
+- `odin test .`, `odin test options`, the raylib window with `-define:DEMO_TEST=true`.
 - In Edge (Chromium) with the extension loaded, end to end: the options page (Karl2D) toggles the redirect option and the background answers; a short address is replaced by the watch address; the Save button is added before the "more" button, a click saves, a second click removes, the state is in `chrome.storage.local` and the options page lists it.
 - **On the real youtube.com** (a throwaway profile, cookies accepted), logged out: in Edge and in Firefox 160 (WebDriver BiDi) a short (`/shorts/<id>`) gets Save and Download in `reel-action-bar-view-model`, the column of the desktop player, and a normal video (`/watch?v=<id>`) gets them in `#top-level-buttons-computed`, the row under the video. Both look like the native buttons (round 48 px in the column, pills in the row). A first version used selectors from memory (`ytd-reel-video-renderer[is-active] #actions`) and showed nothing on the real page, the layout above was read from the live page. YouTube renames things now and then: if both places are missing the floating bar is the fallback (tested on a page with neither). The older `#actions` of the reel is still tried for older layouts.
 - Mock pages (served instead of youtube.com) were used for the cases the real page cannot give: redirect, the missing-program panel, the floating bar.
 - Chrome itself was not installed: Chrome, Opera and Edge share the Chromium build, Opera GX and Edge ran it.
-- Download, in Edge with the real helper (`odin test youtube_shorts/native` for the rest): the button is added after Save, the label goes Downloading... then Done and the tooltip has the file the program wrote; with no yt-dlp / youtube-dl on PATH a click opens the panel with Install and both repositories; an extension the helper does not allow gets the "helper is not installed" panel. Opera GX finds the helper through the Chrome key. The download program in those tests was a fake `yt-dlp.exe` (no video was downloaded), the **Install yt-dlp** button was not pressed (it would download and run a program on this machine), and Firefox was not tried with the helper (the registration for it is written the same way, untested).
+- Download, in Edge with the real helper (`odin test native` for the rest): the button is added after Save, the label goes Downloading... then Done and the tooltip has the file the program wrote; with no yt-dlp / youtube-dl on PATH a click opens the panel with Install and both repositories; an extension the helper does not allow gets the "helper is not installed" panel. Opera GX finds the helper through the Chrome key. The download program in those tests was a fake `yt-dlp.exe` (no video was downloaded), the **Install yt-dlp** button was not pressed (it would download and run a program on this machine), and Firefox was not tried with the helper (the registration for it is written the same way, untested).
 - Firefox accepts the add-on (`installTemporaryAddon`), its pages were not driven.
 
 ## Firefox

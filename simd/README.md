@@ -1,5 +1,16 @@
 # simd
 
+## Build and run
+
+Run from this folder (`cd simd`); the commands for checking the whole repository are in the root [README](../README.md).
+
+```sh
+odin test . -strict-style -vet  # tests
+odin run tool/gen -- <folder>
+odin run tool/info -- --bench
+odin run web_check/build_web
+```
+
 Which vector instructions this machine runs, which of them each library of a program may use, and which kernel it runs. The dispatch layer that the audio library
 of `odin_plug` (`dsp`) grew by hand (CPUID, a `level` stored in every plan, an environment variable to compare levels), made reusable, plus a manager for programs
 that have several libraries competing for the same vector units. Builds for js_wasm32 and arm64 (tests are in `simd_test.odin`, `#+build !js`).
@@ -11,7 +22,7 @@ that have several libraries competing for the same vector units. Builds for js_w
 | `table.odin` | `Table($P)`: one kernel per level, `TablePick` takes the best at or below a level, `TableUseful` caps an algorithm where width stops paying |
 | `manager.odin` | `Manager`: clients with a priority, a policy for the wide level, a queue, `ManagerSelect` |
 | `example/` | a dot product with a kernel per level, tests that every level agrees, written to be copied |
-| `tool/info` | `odin run simd/tool/info -- --bench`: the machine, the ladder, a manager scenario, a timing per level |
+| `tool/info` | `odin run tool/info -- --bench`: the machine, the ladder, a manager scenario, a timing per level |
 
 ## The ladder
 
@@ -46,7 +57,7 @@ sequence is ONE error the size of its maximal subpart, as in the Unicode standar
 for every bad subpart). A kernel per level (`TextLevel(level)` gives the table of a level, the plain procedures use `CpuLevel()` and follow `CpuForce` and `SIMD_LEVEL`): 16 bytes for SSE2, NEON
 and SIMD128 from one source of `core:simd`, 32 for AVX2, 64 for AVX-512; the UTF-8 validator is the lookup method of Keiser and Lemire (nibble tables and a byte shuffle, 16 byte vectors, ASCII
 groups skipped with one test, the exact place of an error from the scalar rule). 40 to 170 GB/s for the scans and 20 to 25 GB/s for the validator on mixed text (4 to 5 times the scalar one).
-`odin run simd/tool/info -o:speed -- --bench` prints them per level.
+`odin run tool/info -o:speed -- --bench` prints them per level.
 
 ## The manager
 
@@ -141,8 +152,8 @@ and its rules are worth keeping:
 - **The build level.** A build that targets a level (`-microarch:native`) runs its kernels without `enable_target_feature` and without a run time check: `BuildCovers(level)`.
 - **`LanesOf(level, T)`** is the number of elements a hot loop takes in a step: twice the native vector.
 - **A prefetch hint** was measured (`DotAvx2Prefetch` in `example/`): 5 to 12 percent slower than none on 64 MB on a Zen 5; the library's kernels have none.
-- **Per level tests:** `odin run tool/test -- --levels simd font ui` runs the packages that use this library at every level. **Benchmarks on the same bytes:** `odin run simd/tool/gen -- <folder>` and
-  `odin run simd/tool/info -o:speed -- --bench --data <folder>`.
+- **Per level tests:** `odin run ../tool/test -- --levels simd font ui` runs the packages that use this library at every level. **Benchmarks on the same bytes:** `odin run tool/gen -- <folder>` and
+  `odin run tool/info -o:speed -- --bench --data <folder>`.
 
 ## Limits
 
@@ -162,5 +173,5 @@ or a blocked loop starts to pay in odin_plug's FFT (a working set of the size of
 0x8000001D on AMD with TOPOEXT (the same layout, decoded by `CacheFromLeaf` / `CachesFromLeaves`, which take the registers so a test can feed the geometry of any CPU), the old AMD leaves 0x80000005 / 6
 before that. The numbers are what the hardware reports for one core's view (a Zen core's L2 is its own 1 MB, its L3 the 32 MB of its chiplet), not what a program may use: the other hardware thread of a core
 shares its L1 and L2 and the same program ran 1.15 to 1.20 times slower while that thread was busy, so choose with a margin and measure before moving a threshold. Elsewhere (arm64, the web) the sizes are
-not known (`known` false) and a library keeps its defaults. `SIMD_L2_KB=2048 odin run simd/tool/info` shows what a program would do on a machine with a 2 MB L2: the way to try the other rows of a table that
+not known (`known` false) and a library keeps its defaults. `SIMD_L2_KB=2048 odin run tool/info` shows what a program would do on a machine with a 2 MB L2: the way to try the other rows of a table that
 only one CPU has measured. `CacheOverride` does the same in a test.

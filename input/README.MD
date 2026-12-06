@@ -1,4 +1,15 @@
 # Input
+
+## Build and run
+
+Run from this folder (`cd input`); the commands for checking the whole repository are in the root [README](../README.md).
+
+```sh
+odin run demo_raylib                      # demo on raylib
+odin run demo_karl2d                      # the same demos on Karl2D (needs the Karl2D fork next to the libraries)
+odin test demo_common -strict-style -vet  # demo scripts, headless
+```
+
 Helper functions to implement input rebinding and reading axis inputs as button state (pressed, released, held).    
 `UpdateAxis()` - call at update loop beginning to enable axis as button states    
 `GetAxisState(device: i32, id: i32)` - used internally but can be used to read if axis is in either polarity end    

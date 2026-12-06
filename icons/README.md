@@ -1,5 +1,14 @@
 # icons
 
+## Build and run
+
+Run from this folder (`cd icons`); the commands for checking the whole repository are in the root [README](../README.md).
+
+```sh
+odin test . -strict-style -vet  # tests
+odin run tool/build
+```
+
 Icons as a font: the [Lucide](https://lucide.dev) set as glyphs of `lucide.ttf`, drawn like letters by whatever draws your text, in any size and color, in the same batch as the text around them.
 The font is built here, in Odin, from Lucide's sprite sheet: the pictures of Lucide are lines of a width, a font wants filled shapes, so the tool walks along both sides of every line.
 
@@ -41,7 +50,7 @@ draw_text(font, icons.IconString(&text, length), position, size, color)
 `lucide/icons.txt` lists the icons that go into the font (188 of the 1820 of the sprite: 90 KB). Add a line with the name of an icon and run
 
 ```
-odin run icons/tool/build
+odin run tool/build
 ```
 New names go at the end of the list: the numbers of the enum, and so the characters, of the icons that were there stay as they are. A line `name = id` gives an icon another name in the enum than it has in the sprite (Lucide renames icons between releases).
 
@@ -53,7 +62,7 @@ The three parts of the tool are library procs and work for other pictures too:
 All of them write into slices of the caller and say when something does not fit.
 
 ## What is tested
-`odin test icons -strict-style -vet` (8 tests): path data (commands, numbers, arcs on their circle), the outline of a line, a dot, a circle and a corner (closed contours, their area, their distance to the path), the direction of filled shapes, the font file read back with the parser of odin_utilities/font (every icon has its glyph and an outline inside of its box, the pictures of minus, plus and circle are where they belong, the checksum of the file), a font of two glyphs, buffers that are too small. The font file and the two static Inter fonts were also compared glyph by glyph with stb_truetype (`FONT_TEST_FILES` of the font library).
+`odin test . -strict-style -vet` (8 tests): path data (commands, numbers, arcs on their circle), the outline of a line, a dot, a circle and a corner (closed contours, their area, their distance to the path), the direction of filled shapes, the font file read back with the parser of odin_utilities/font (every icon has its glyph and an outline inside of its box, the pictures of minus, plus and circle are where they belong, the checksum of the file), a font of two glyphs, buffers that are too small. The font file and the two static Inter fonts were also compared glyph by glyph with stb_truetype (`FONT_TEST_FILES` of the font library).
 
 ## Limits
 - One line width for the whole font (2 of 24, Lucide's own). A thinner or bolder set is another run of the tool with another `STROKE_WIDTH` and another file.

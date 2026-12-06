@@ -1,4 +1,4 @@
-// Build the check that runs the text kernels of simd in a browser, and serve it. Run from odin_utilities:
+// Build the check that runs the text kernels of simd in a browser, and serve it. Runs from any folder (the paths are relative to odin_utilities, the tool changes there first):
 //
 //   odin run simd/web_check/build_web -- [--open] [--port N]
 //   odin run simd/web_check/build_web -- --headless     build, serve, load the page in every installed browser (Chrome, Edge, Firefox) with browser_drive, print each verdict; exit code 0 passed, 1 failed, 3 no browser found
@@ -20,6 +20,8 @@ import web_serve "../../../web_serve"
 SOURCE :: "simd/web_check/game"
 
 main :: proc() {
+	// the paths of this tool are relative to odin_utilities: it works from any folder (`odin run demo_web/build_web` inside the library too)
+	_ = os.set_working_directory(#directory + "../../..")
 	open_browser, build_only, headless: bool
 	port: int = 8000
 	arguments: []string = os.args[1:]

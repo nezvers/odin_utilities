@@ -1,5 +1,22 @@
 # openfx
 
+## Build and run
+
+Run from this folder (`cd openfx`); the commands for checking the whole repository are in the root [README](../README.md).
+
+```sh
+odin test . -strict-style -vet            # tests
+odin run demo_raylib                      # demo on raylib
+odin run demo_karl2d                      # the same demos on Karl2D (needs the Karl2D fork next to the libraries)
+odin build demo_host -out:demo.exe
+odin run example_ntsc/tool/bench
+odin run example_ntsc/tool/bench_mosh
+odin run example_ntsc/tool/compare
+odin run example_ntsc/tool/ntsc_png
+odin run tool/natron
+odin test demo_common -strict-style -vet  # demo scripts, headless
+```
+
 The [OpenFX](https://openfx.readthedocs.io) plug-in API (image effects for video hosts such as Natron, Nuke, DaVinci Resolve) in Odin. A translation of the C headers: the structs have the layout of the C ones and the callbacks use the C calling convention, so a plug-in made with it is a normal OFX binary.
 
 ```odin
@@ -34,7 +51,7 @@ Console demo: `odin build demo_host -out:demo.exe` inside this folder, then `dem
 - The mock runs `multiThread` one index after the other on the calling thread; it is a test host, not a renderer.
 - Half float, YUVA and other components, pixel aspect, field order and extraction on the clips, animated curve points, and the OpenGL and OpenCL render suites are not covered by the mock.
 
-Tests: `odin test openfx -strict-style -vet`, the demo script: `odin test openfx/demo_common`, the pictures: `odin run demo_kit/tool/captures -- [--karl2d] openfx` (window tests, on the display of `demo_kit/monitor.txt`).
+Tests: `odin test . -strict-style -vet`, the demo script: `odin test demo_common`, the pictures: `odin run ../demo_kit/tool/captures -- [--karl2d] openfx` (window tests, on the display of `demo_kit/monitor.txt`).
 
 ## License
 

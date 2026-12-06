@@ -1,5 +1,13 @@
 # browser_drive
 
+## Build and run
+
+Run from this folder (`cd browser_drive`); the commands for checking the whole repository are in the root [README](../README.md).
+
+```sh
+odin test . -strict-style -vet  # tests
+```
+
 Drive a real browser from Odin: load a page, click, type, read values out of the page, answer its file chooser, take screenshots, and collect what the page writes to its console as an error. For testing anything that runs in a browser: a web build of a game (`web_build`), a browser extension, a page you serve with `web_serve`. Chrome and Edge are driven through the Chrome DevTools Protocol, Firefox through WebDriver BiDi. Both are JSON over a WebSocket, so there is no driver program, no Node and no Selenium: a WebSocket client (`websocket.odin`) and the two protocols.
 
 ```odin
@@ -45,4 +53,4 @@ errors := browser_drive.DriverConsoleErrors(driver)                  // "" when 
 Local browsers only (127.0.0.1, no TLS). One tab. A viewport size, not device emulation. `DriverPress` knows the named keys above; Ctrl+A, C, X, V, Z, Y run their editing command in Chrome and Edge too.
 
 ## Example
-`file_browser/demo_web/drive` clicks through the web demo of `file_browser` in Chrome, Edge or Firefox (`odin run file_browser/demo_web/build_web -- --drive firefox`), and `odin run tool/test -- --browser` runs it with the other checks.
+`file_browser/demo_web/drive` clicks through the web demo of `file_browser` in Chrome, Edge or Firefox (`odin run ../file_browser/demo_web/build_web -- --drive firefox`), and `odin run ../tool/test -- --browser` (from odin_utilities) runs it with the other checks.

@@ -1,5 +1,21 @@
 # spacetimedb
 
+## Build and run
+
+Run from this folder (`cd spacetimedb`); the commands for checking the whole repository are in the root [README](../README.md).
+
+```sh
+odin test . -strict-style -vet                                                                                                       # tests
+odin run arena/demo_karl2d
+odin run arena/demo_raylib
+odin run arena/tool/schema
+odin run tool/auth_live
+odin run tool/build_module -- path/to/package out.wasm
+odin run tool/generate -- --server 127.0.0.1:3000 --database chat --package game_data --library ../spacetimedb --out game/data.odin
+odin run tool/session
+odin run tool/setup
+```
+
 SpacetimeDB (https://github.com/clockworklabs/SpacetimeDB) from Odin: set it up, run a server of your own, publish modules, connect clients, in a form a game or an application can adopt. SpacetimeDB is a
 database that is also the server of an application: a *module* (a WebAssembly program) holds the tables and the *reducers* (the transactions) and runs inside of the database; a *client* connects by
 websocket, *subscribes* to queries and receives the changes of the rows it asked for, and *calls reducers* to change them. This library is the Odin side of that, step by step:
@@ -19,9 +35,9 @@ websocket, *subscribes* to queries and receives the changes of the rows it asked
 
 ## Quick start
 ```
-odin run spacetimedb/tool/setup        # clones the references (untracked), downloads the server of the release, builds the test module (needs Rust for that step)
-odin run spacetimedb/tool/session      # starts a server, publishes a module, two clients subscribe and call a reducer, prints what they see
-odin test spacetimedb                  # the same checked by assertions (a few seconds; the session is skipped when the server or the module is not set up)
+odin run tool/setup        # clones the references (untracked), downloads the server of the release, builds the test module (needs Rust for that step)
+odin run tool/session      # starts a server, publishes a module, two clients subscribe and call a reducer, prints what they see
+odin test .                  # the same checked by assertions (a few seconds; the session is skipped when the server or the module is not set up)
 ```
 A library that builds on this one calls `spacetimedb.SetupRun(options)` from its own setup: the sources and the server are fetched once for all of them. The main repository of SpacetimeDB is vendored into this
 library (`spacetimedb/SpacetimeDB/`, untracked: it is the source the protocol and the module ABI are written against, and what a build of the server for a platform without a release uses); the other references
@@ -70,7 +86,7 @@ add :: proc(ctx: ^module.ReducerContext, args: ^bsatn.Reader) -> string {
     return module.TableInsert(people, bsatn.WriterBytes(&writer))        // "" is success, a text is an error: the call is rolled back
 }
 ```
-`odin run spacetimedb/tool/build_module -- path/to/package out.wasm` builds it with `web_build.WasmBuild` (`-target:freestanding_wasm32 -no-entry-point`: 25 KB for the example, `module/example/basic`) and checks the result: the exports `__describe_module__`, `__call_reducer__` and `memory` are there and only the namespaces of the ABI are imported, `DatabasePublish` or `spacetime publish --bin-path` publishes it. There is no heap in a module: the buffers are fixed arrays, a call gets an arena in `ctx.allocator`. A table of primitive columns, reducers with parameters, the lifecycle reducers (`.INIT`, `.ON_CONNECT`, `.ON_DISCONNECT`), `TableInsert`, `TableScan`, `TableCount`, `TableClear` and `Log` are there; the session test runs the same steps against the Rust module and the Odin one.
+`odin run tool/build_module -- path/to/package out.wasm` builds it with `web_build.WasmBuild` (`-target:freestanding_wasm32 -no-entry-point`: 25 KB for the example, `module/example/basic`) and checks the result: the exports `__describe_module__`, `__call_reducer__` and `memory` are there and only the namespaces of the ABI are imported, `DatabasePublish` or `spacetime publish --bin-path` publishes it. There is no heap in a module: the buffers are fixed arrays, a call gets an arena in `ctx.allocator`. A table of primitive columns, reducers with parameters, the lifecycle reducers (`.INIT`, `.ON_CONNECT`, `.ON_DISCONNECT`), `TableInsert`, `TableScan`, `TableCount`, `TableClear` and `Log` are there; the session test runs the same steps against the Rust module and the Odin one.
 
 ## What a module in Odin can do
 Tables with a primary key, unique columns, an auto increment column and btree indexes; identity, timestamp, option and array columns; a reducer by name, lifecycle reducers and scheduled reducers; reads and deletes by an index, updates by a unique key, deletes by value (`module/example/rich`).
@@ -79,7 +95,7 @@ Tables with a primary key, unique columns, an auto increment column and btree in
 No. The server is a release binary that setup downloads, the client is Odin, a module can be Odin (`module/`), and a module is published over HTTP (the CLI is not needed for that). Rust is used for two optional things: the test module `fixtures/basic-rs` (without cargo setup skips it and the session test runs with the Odin module alone) and building the server from source on a platform that has no release. A module can also be written in C#, TypeScript or C++ with their own toolchains: any `.wasm` that follows the module ABI is published the same way.
 
 ## Code generation
-`odin run spacetimedb/tool/generate -- --server 127.0.0.1:3000 --database chat --package game_data --library ../spacetimedb --out game/data.odin` (or `--schema file.json`) writes the row structs with `<Type>Read` / `<Type>Write`, a `Call<Reducer>(&connection, ...)` per reducer, `TablesAdd(&cache)` and `SubscribeAll(&connection, id)`. Then a game does `CacheCollect(&cache, tables.person, PersonRead, people[:])`.
+`odin run tool/generate -- --server 127.0.0.1:3000 --database chat --package game_data --library ../spacetimedb --out game/data.odin` (or `--schema file.json`) writes the row structs with `<Type>Read` / `<Type>Write`, a `Call<Reducer>(&connection, ...)` per reducer, `TablesAdd(&cache)` and `SubscribeAll(&connection, id)`. Then a game does `CacheCollect(&cache, tables.person, PersonRead, people[:])`.
 
 ## A game to try it with
 `arena/` is a small multiplayer game whose world lives in a SpacetimeDB database, with a window on raylib and Karl2D; players find each other with p2p (an invite code, or one code through a free relay) and reach the host's database through `tunnel/`. See `arena/README.md`. The p2p host and join part is generic (`session/`: any module, any database name; `Lobby` is the same in one object), so another game gets friends without a server the same way.
