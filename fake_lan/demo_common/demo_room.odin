@@ -299,8 +299,22 @@ learnStart :: proc() {
     learn_opened = fake_lan.LearnAddRange(learner, 25000, 27999)
     _ = fake_lan.LearnAddGroup(learner, {224, 0, 2, 60}, 4445)       // Minecraft Java announces to this group
     learn_started = p2p.LinkNow()
+    learn_only_port = 0
     stage = .LEARN
     fake_lan.LanLog(lan, "learning: listening for announcements")
+}
+
+// Script only: drops what else was heard, so a game announcing itself on this machine's network cannot change a picture
+learn_only_port: u16
+learnKeepOnly :: proc(port: u16) {
+    kept: int
+    for entry in learner.heard[:learner.heard_count] {
+        if entry.port == port {
+            learner.heard[kept] = entry
+            kept += 1
+        }
+    }
+    learner.heard_count = kept
 }
 
 learnStop :: proc() {
@@ -336,6 +350,7 @@ PROBE_MS :: 100                     // one probe per member every 100 ms: about 
 update :: proc(ctx: ^kit.Context) {
     if stage == .LEARN && learner.active {
         fake_lan.LearnUpdate(learner)
+        if learn_only_port != 0 { learnKeepOnly(learn_only_port) }
         if p2p.LinkNow() - learn_started >= LEARN_MS { fake_lan.LearnEnd(learner) }      // the list stays
     }
     if link == nil { return }
@@ -727,6 +742,11 @@ script: []kit.Step = {
         return true
     }, "a game announces on UDP 8899"),
     kit.WaitUntil(proc(ctx: ^kit.Context) -> bool { return learnFind(8899) >= 0 }, "the announcement is heard"),
+    // a real game on this network (a Terraria world announces itself every second) would be on the page too: the picture shows only ours
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        learn_only_port = 8899
+        return true
+    }, "only the announcement of this script stays on the page"),
     kit.Wait(1),
     kit.Capture("learn"),
     kit.Wait(1),
