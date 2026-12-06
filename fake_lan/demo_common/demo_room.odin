@@ -393,6 +393,7 @@ draw :: proc(ctx: ^kit.Context) {
         if kit.Button(ctx, {X0, y, 140, 28}, "Accept reply") {
             acceptPasted()
         }
+        y = drawPeers(ctx, y + 44)
         if kit.Button(ctx, EXIT_BUTTON, "Cancel") { stop() }
     case .GUEST_INPUT:
         kit.Label(ctx, {X0, y}, "Paste the code the host sent you:")
@@ -429,6 +430,34 @@ draw :: proc(ctx: ^kit.Context) {
     }
 }
 
+// The other members one line each, also the ones that are still joining or could not be reached
+drawPeers :: proc(ctx: ^kit.Context, top: f32) -> f32 {
+    y: f32 = top
+    if link == nil { return y }
+    for peer in 0 ..< p2p.MAX_PEERS {
+        state: p2p.PeerState = link.peers[peer].state
+        if state == .EMPTY { continue }
+        role: string = "a guest" if lan.role == .HOST else "the host"
+        status: string
+        color: kit.Color = kit.BLACK
+        #partial switch state {
+        case .CONNECTED:
+            status = "relayed" if link.peers[peer].via_relay else "direct"
+        case .PUNCHING:
+            status, color = "joining...", kit.DARK_GRAY
+        case .FAILED:
+            status, color = "could not be reached", kit.RED
+        case .LOST:
+            status, color = "left", kit.DARK_GRAY
+        case:
+            status = fmt.tprintf("%v", state)
+        }
+        kit.Label(ctx, {X0 + 10, y}, fmt.tprintf("%s   (%s, %s)", p2p.LinkPeerName(link, peer), role, status), color)
+        y += 22
+    }
+    return y
+}
+
 drawConnected :: proc(ctx: ^kit.Context, top: f32) {
     y: f32 = top
     profile: ^fake_lan.Profile = &lan.profile
@@ -457,14 +486,7 @@ drawConnected :: proc(ctx: ^kit.Context, top: f32) {
     y += 22
     kit.Label(ctx, {X0 + 10, y}, fmt.tprintf("%s   (you, %s)", nameText(), "the host" if lan.role == .HOST else "a guest"))
     y += 22
-    for peer in 0 ..< p2p.MAX_PEERS {
-        if link == nil { break }
-        if link.peers[peer].state != .CONNECTED { continue }
-        path: string = "relayed" if link.peers[peer].via_relay else "direct"
-        role: string = "a guest" if lan.role == .HOST else "the host"
-        kit.Label(ctx, {X0 + 10, y}, fmt.tprintf("%s   (%s, %s)", p2p.LinkPeerName(link, peer), role, path))
-        y += 22
-    }
+    y = drawPeers(ctx, y)
     y += 10
     if lan.role == .HOST {
         // the same invite code serves every guest: each one sends back a reply of its own
