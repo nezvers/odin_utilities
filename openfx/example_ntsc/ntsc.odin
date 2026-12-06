@@ -32,6 +32,8 @@ Instance :: struct {
     in_use: bool,
     storage: [^]f32,        // memory of the host: the planes of the picture
     floats: int,
+    capture_storage: [^]f32,    // the planes of the capture picture (capture.odin), when the camera and the codec work on one
+    capture_floats: int,
     width, height: int,
     video: Video1Cache,     // the reference of the encoder of Video 1 for the frame before
     rate: RateCache,        // the walk of the buffer for the frame before
@@ -58,6 +60,8 @@ instanceOf :: proc "contextless" (effect: ofx.OfxImageEffectHandle, make: bool) 
 instanceRelease :: proc "contextless" (inst: ^Instance) {
     if inst.storage != nil && memory != nil { memory.memoryFree(rawptr(inst.storage)) }
     inst.storage, inst.floats = nil, 0
+    if inst.capture_storage != nil && memory != nil { memory.memoryFree(rawptr(inst.capture_storage)) }
+    inst.capture_storage, inst.capture_floats = nil, 0
     inst.mosh = {}
     inst.rate = {}
     inst.video = {}
@@ -87,6 +91,21 @@ instanceWorkspace :: proc "contextless" (effect: ofx.OfxImageEffectHandle, inst:
         inst.storage, inst.floats, inst.width, inst.height = cast([^]f32)raw, need, width, height
     }
     return WorkspaceMake(inst.storage[:need], width, height, alias), true
+}
+
+// Planes for the capture picture
+@(private="file")
+instanceCapture :: proc(effect: ofx.OfxImageEffectHandle, inst: ^Instance, width, height: int, previous, mosh: bool) -> (workspace: Workspace, ok: bool) {
+    need: int = WorkspaceFloats(width, height, previous, mosh)
+    if inst.capture_storage == nil || inst.capture_floats < need {
+        if inst.capture_storage != nil && memory != nil { memory.memoryFree(rawptr(inst.capture_storage)) }
+        inst.capture_storage, inst.capture_floats = nil, 0
+        if memory == nil { return }
+        raw: rawptr
+        if ofx.OfxFailed(memory.memoryAlloc(rawptr(effect), c.size_t(need * size_of(f32)), &raw)) || raw == nil { return }
+        inst.capture_storage, inst.capture_floats = cast([^]f32)raw, need
+    }
+    return WorkspaceMake(inst.capture_storage[:need], width, height), true
 }
 
 @(private="file")
@@ -479,6 +498,8 @@ SourceAt :: struct {
     job: ^Job,
     effect: ofx.OfxImageEffectHandle,
     settings: ^Settings,
+    capture: CaptureSpec,       // when wanted, the frames of the replays are scaled to the capture picture (through the planes `previous` of the picture, which are the room of that)
+    runner: Runner,
 }
 
 // The source frame `frame` into `into` planes (the held frame of a slow camera); false when the host has none or in another format than the picture
@@ -498,7 +519,19 @@ sourceInto :: proc(at: ^SourceAt, frame: f64, into: [3][]f32) -> bool {
 
 @(private="file")
 moshLoad :: proc(user: rawptr, frame: int, into: [3][]f32) -> bool {
-    return sourceInto(cast(^SourceAt)user, f64(frame), into)
+    at: ^SourceAt = cast(^SourceAt)user
+    if !at.capture.wanted { return sourceInto(at, f64(frame), into) }
+    return sourceCaptured(at, f64(frame), into)
+}
+
+// A source frame as the camera sees it: into the room of the picture, then scaled to the capture size into `into`
+@(private="file")
+sourceCaptured :: proc(at: ^SourceAt, frame: f64, into: [3][]f32) -> bool {
+    full: ^Workspace = &at.job.workspace
+    if !sourceInto(at, frame, full.previous) { return false }
+    c: CaptureSpec = at.capture
+    CaptureFromYiq(full.previous, full.width, full.height, into, c.width, c.height, full.scratch, c.aliasing, c.one_chip, c.one_field, at.runner)
+    return true
 }
 
 // The host asks which frames of the source a render needs: the held one (and the one before it for lost blocks that show the last picture)
@@ -568,8 +601,16 @@ render :: proc(effect: ofx.OfxImageEffectHandle, in_args: ofx.OfxPropertySetHand
     settings.compression.buffer_frames = comp.buffer * f32(sourceRate(effect))
     wants_rate: bool = rateWanted(comp, interval)
     wants_video: bool = videoWanted(comp, interval)
-    workspace, ok := instanceWorkspace(effect, inst, width, height, wants_previous || sense_first, wants_mosh || wants_rate || wants_video, AliasWanted(settings.resolution))
+    // the camera and the codec work on the capture picture when it is smaller (NTSCRT): one pass over the picture before the analog stages, the caches of the replays at full size are not used then
+    capture: CaptureSpec = CaptureSpecMake(&settings, width, height)
+    capture.wanted = capture.wanted && !interlaced && field == .BOTH && !wants_rate && !wants_video
+    workspace, ok := instanceWorkspace(effect, inst, width, height, wants_previous || sense_first || capture.wanted, (wants_mosh || wants_rate || wants_video) && !capture.wanted, AliasWanted(settings.resolution) && !capture.wanted)
     if !ok { return ofx.OFX_STAT_ERR_MEMORY }
+    small: Workspace
+    if capture.wanted {
+        small, ok = instanceCapture(effect, inst, capture.width, capture.height, wants_previous, wants_mosh)
+        if !ok { return ofx.OFX_STAT_ERR_MEMORY }
+    }
 
     // The job is memory of the host while the threads run
     raw: rawptr
@@ -590,7 +631,7 @@ render :: proc(effect: ofx.OfxImageEffectHandle, in_args: ofx.OfxPropertySetHand
     sense_first = sense_first && before.data != source.data
     loadSource(job, settings.camera, sense_first)
     if sense_first && !wants_previous { job.workspace.previous = {} }       // the room only held the sensed frame before
-    at: SourceAt = {job = job, effect = effect, settings = &settings}
+    at: SourceAt = {job = job, effect = effect, settings = &settings, capture = capture, runner = {parts = ofx.OfxCpus(threads), run = runnerRun}}
     if wants_rate {
         planes: MoshPlanes = job.workspace.mosh
         fill, shown, rate_ok := RateReplay(settings.compression, interval, frame, width, FieldRows(field, height), &planes, moshLoad, &at, {parts = ofx.OfxCpus(threads), run = runnerRun}, &inst.rate if comp.reuse else nil, valuesKey(values, 1))
@@ -608,6 +649,24 @@ render :: proc(effect: ofx.OfxImageEffectHandle, in_args: ofx.OfxPropertySetHand
                 loadSource(job, settings.camera, sense_first)
             }
         }
+    }
+    if capture.wanted {
+        // the picture itself is scaled first: the room `previous` holds the frame before while the replays load, which clobbers the planes of the picture only after it was captured
+        CaptureFromYiq({job.workspace.y, job.workspace.i, job.workspace.q}, width, height, {small.y, small.i, small.q}, capture.width, capture.height, job.workspace.scratch, capture.aliasing, capture.one_chip, capture.one_field, at.runner)
+        if wants_previous && !sourceCaptured(&at, time - 1, small.previous) { small.previous = {} }
+        if wants_mosh {
+            planes: MoshPlanes = small.mosh
+            if MoshReplay(comp, interval, frame, capture.width, capture.height, &planes, small.scratch, small.previous, u64(u32(settings.random_seed)), 1, moshLoad, &at, at.runner) {
+                small.mosh = planes
+                small.mosh.active = true
+            }
+        }
+        inst.mosh = {}
+        aspect: f32 = f32(source.pixel_aspect)
+        EffectRunCaptured(&job.workspace, &small, &settings, frame, {1 / aspect, 1}, at.runner)
+        job.store = true
+        ofx.OfxBandRun(threads, ofx.OfxCpus(threads), convertRows, job)
+        return ofx.OFX_STAT_OK
     }
     if wants_previous && !sourceInto(&at, time - 1, job.workspace.previous) { job.workspace.previous = {} }      // no picture before: the block stays as it is
     if wants_mosh {

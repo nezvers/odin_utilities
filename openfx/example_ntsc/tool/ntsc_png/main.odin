@@ -89,12 +89,23 @@ Render :: proc(input, output: string, options: Options) -> (written: int) {
     // an interlaced camera puts the fields of a frame and the frame before together (after the sensor has read each); the frame before waits in the planes of the picture before
     camera: ntsc.Camera = settings.camera
     interlaced: bool = camera.enabled && (camera.fields == .WOVEN || camera.fields == .BLENDED) && settings.use_field == .BOTH
-    storage: []f32 = make([]f32, ntsc.WorkspaceFloats(width, height, interlaced, mosh, ntsc.AliasWanted(settings.resolution)))
+    // the camera and the codec of NTSCRT work on a smaller picture, the capture (capture.odin): a second workspace of that size holds them, the one of the picture the rest
+    capture: ntsc.CaptureSpec = ntsc.CaptureSpecMake(&settings, width, height)
+    if interlaced { capture.wanted = false }
+    storage: []f32 = make([]f32, ntsc.WorkspaceFloats(width, height, interlaced, mosh && !capture.wanted, ntsc.AliasWanted(settings.resolution) && !capture.wanted))
     defer delete(storage)
-    workspace: ntsc.Workspace = ntsc.WorkspaceMake(storage, width, height, ntsc.AliasWanted(settings.resolution))
+    workspace: ntsc.Workspace = ntsc.WorkspaceMake(storage, width, height, ntsc.AliasWanted(settings.resolution) && !capture.wanted)
+    small_storage: []f32
+    small: ntsc.Workspace
+    if capture.wanted {
+        small_storage = make([]f32, ntsc.WorkspaceFloats(capture.width, capture.height, mosh, mosh))
+        small = ntsc.WorkspaceMake(small_storage, capture.width, capture.height)
+    }
+    defer delete(small_storage)
     spare: [3][]f32 = workspace.previous
     if !mosh && interlaced { workspace.previous = {} }
     replay: MoshFrames
+    replay.capture = capture
     if mosh || interlaced {
         replay.tmp_storage = make([]f32, 4 * width * height)
         replay.tmp = ntsc.WorkspaceMake(replay.tmp_storage, width, height)
@@ -138,7 +149,19 @@ Render :: proc(input, output: string, options: Options) -> (written: int) {
             }
         }
         settings.compression.key_frame = ntsc.MoshIsKeyFrame(interval, frame)
+        if capture.wanted && field == .BOTH {
+            ntsc.CaptureFromYiq({workspace.y, workspace.i, workspace.q}, width, height, {small.y, small.i, small.q}, capture.width, capture.height, workspace.scratch, capture.aliasing, capture.one_chip, capture.one_field, {parts = options.threads, run = runParts})
+            if mosh {
+                planes: ntsc.MoshPlanes = small.mosh
+                if ntsc.MoshReplay(comp, interval, frame, capture.width, capture.height, &planes, small.scratch, small.previous, u64(u32(settings.random_seed)), 1, moshFrame, &replay, {parts = options.threads, run = runParts}) {
+                    small.mosh = planes
+                    small.mosh.active = true
+                }
+            }
+            ntsc.EffectRunCaptured(&workspace, &small, &settings, frame, {1, 1}, {parts = options.threads, run = runParts})
+        } else {
         ntsc.EffectRun(&workspace, &settings, field, frame, {1, 1}, {parts = options.threads, run = runParts})
+        }
         for y in 0 ..< height {
             ntsc.FieldStoreRow(&workspace, y, rgba)
             for x in 0 ..< width { for k in 0 ..< 4 { scaled[y * width + x][k] = u8(clamp(rgba[x * 4 + k] * 255 + 0.5, 0, 255)) } }
@@ -167,6 +190,7 @@ MoshFrames :: struct {
     rgba: []f32,
     tmp: ntsc.Workspace,
     tmp_storage: []f32,
+    capture: ntsc.CaptureSpec,      // set when the camera and the codec work on the capture picture: the frames of the replay come at that size
 }
 
 // The two fields of the camera from the frame (in the planes of the workspace) and the frame before: each goes through the sensor on its own, then the lines are woven or blended
@@ -194,6 +218,11 @@ moshFrame :: proc(user: rawptr, frame: int, into: [3][]f32) -> bool {
     for y in 0 ..< replay.height {
         for x in 0 ..< replay.width { for k in 0 ..< 4 { replay.rgba[x * 4 + k] = f32(replay.scaled[y * replay.width + x][k]) / 255 } }
         ntsc.FieldLoadRow(&replay.tmp, .BOTH, y, replay.rgba)
+    }
+    if replay.capture.wanted {
+        c: ntsc.CaptureSpec = replay.capture
+        ntsc.CaptureFromYiq({replay.tmp.y, replay.tmp.i, replay.tmp.q}, replay.width, replay.height, into, c.width, c.height, replay.tmp.scratch, c.aliasing, c.one_chip, c.one_field)
+        return true
     }
     copy(into[0], replay.tmp.y)
     copy(into[1], replay.tmp.i)
