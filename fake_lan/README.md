@@ -1,0 +1,15 @@
+# fake_lan
+
+Play LAN co-op games over the internet without a VPN driver or administrator rights. One player hosts a room and picks the game; friends join with a pasted code (p2p hole punching, relays as fallback). On every friend's computer the game's ports are opened and forwarded to the host's game, and the host's "game found on the LAN" announcements are repeated on their network, so the game's LAN list shows the host.
+
+```odin
+lan: ^fake_lan.FakeLan = new(fake_lan.FakeLan)
+profile, _ := fake_lan.ProfileParse("t7777 u27015-27020 a4445@224.0.2.60!mc", "my game")
+fake_lan.LanHost(lan, profile)                 // or fake_lan.LanGuest(lan) on the other side
+// every frame, after p2p.LinkUpdate:  fake_lan.LanUpdate(lan, link, now_ms)
+// on p2p events: PEER_CONNECTED -> LanPeerConnected (host), PEER_LOST -> LanPeerLost
+```
+
+Demo: `odin run demo_raylib` or `odin run demo_karl2d`: Host a room (copy the code, paste the friend's reply) or Join a room.
+
+Limits: guests reach the host, not each other; games that put the host's IP inside packets, or find servers some other way than the profile lists, are not served; the profile's ports must be free on the guests' computers; the built in profiles are from documentation, use "Custom ports" when a game differs. Guests connect to `localhost` when the game has no LAN list.
