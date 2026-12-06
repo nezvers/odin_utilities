@@ -56,6 +56,11 @@ MoshDropsKey :: proc(index: int, amount: f32) -> bool {
     return RngFloat(&rng) < amount
 }
 
+// Whether `frame` opens a group of pictures: a keyframe arrives whole (NTSCRT: "streams protect them"), so no block of it is lost, and a thrown away one is not decoded at all. `interval` 0: none
+MoshIsKeyFrame :: proc(interval, frame: int) -> bool {
+    return interval > 0 && frame % interval == 0
+}
+
 // The frame the decoder's picture is known from: the last keyframe it received at or before `frame`
 MoshStart :: proc(comp: Compression, interval, frame: int) -> int {
     start: int = frame
@@ -508,3 +513,12 @@ test_a_cached_replay_of_the_next_frame_gives_the_picture_of_a_full_one :: proc(t
     testing.expect(t, MoshReplay(comp, 6, 13, width, height, &cached, vectors[:], previous, 3, 1, moshTestLoad, &test, {}, &cache, 77))
     for p in 0 ..< 3 { for k in 0 ..< plane { if full.error[p][k] != cached.error[p][k] { testing.expect(t, false, "a changed last frame gives the full replay's picture"); return } } }
 }
+
+@(test)
+test_only_the_frames_that_open_a_group_of_pictures_are_keyframes :: proc(t: ^testing.T) {
+    testing.expect(t, MoshIsKeyFrame(5, 0), "the first frame of a clip is a keyframe")
+    testing.expect(t, MoshIsKeyFrame(5, 10))
+    testing.expect(t, !MoshIsKeyFrame(5, 3))
+    testing.expect(t, !MoshIsKeyFrame(0, 0), "without keyframes every frame is coded alone and may lose blocks")
+}
+
