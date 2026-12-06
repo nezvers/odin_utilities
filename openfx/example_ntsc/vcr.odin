@@ -90,12 +90,20 @@ vcrRow :: proc(vcr: Vcr, frame, row, total: int) -> (r: VcrRow) {
             }
         }
     }
-    if vcr.back_tension > 0 {
-        r.shift += vcr.back_tension * 0.07 * (1 + 0.3 * (speed - 1)) * math.exp(-at / 0.07)
-    } else if vcr.back_tension < 0 {
-        slack: f32 = -vcr.back_tension
-        r.shift += slack * 0.03 * math.sin(at * 38 + f32(frame) * 0.8) * math.exp(-at / 0.25)
-        r.noise += slack * 0.08 * math.exp(-at / 0.06)
+    if vcr.back_tension != 0 {
+        // the knob as NTSCRT reads it: up to half it is the tension, above half it goes four times as far (a tape pulled tight leans the whole picture, measured at 320 wide:
+        // a constant shift of 0.0078 of the width for each unit of tension above half, and a hook at the top that is a little more)
+        sign: f32 = 1 if vcr.back_tension > 0 else -1
+        k: f32 = abs(vcr.back_tension)
+        tension: f32 = k if k <= 0.5 else k + 3 * (k - 0.5) / 0.5
+        r.shift += sign * max(tension - 0.5, 0) * 0.0078
+        if sign > 0 {
+            r.shift += tension * 0.0023 * (1 + 0.3 * (speed - 1)) * math.exp(-at / 0.07)
+        } else {
+            r.shift -= tension * 0.004 * math.exp(-at / 0.07)
+            r.shift += -sign * 0.03 * k * math.sin(at * 38 + f32(frame) * 0.8) * math.exp(-at / 0.25)
+            r.noise += k * 0.08 * math.exp(-at / 0.06)
+        }
     }
     if vcr.flutter > 0 {
         r.shift += vcr.flutter * 0.012 * (math.sin(2 * math.PI * (at * 1.3 + f32(frame) * 0.11)) + 0.5 * math.sin(2 * math.PI * (at * 3.1 - f32(frame) * 0.23)))
@@ -374,7 +382,10 @@ test_the_deck_puts_noise_where_the_tape_is_damaged_and_the_two_heads_take_turns 
     testing.expect(t, vcrRow(vcr, 0, 50, total).noise < grain[0] * 0.2, "a little dirt is a trace")
     vcr = vcrDefault()
     vcr.back_tension = 1
-    testing.expect(t, vcrRow(vcr, 0, 0, total).shift > 0.03 && abs(vcrRow(vcr, 0, 60, total).shift) < 0.001, "a tight tape hooks the top of the picture")
+    testing.expect(t, vcrRow(vcr, 0, 0, total).shift > vcrRow(vcr, 0, 60, total).shift + 0.005, "a tight tape hooks the top of the picture")
+    testing.expect(t, abs(vcrRow(vcr, 0, 60, total).shift - 0.0078 * 3.5) < 0.001, "and leans the whole picture")
+    vcr.back_tension = 0.5
+    testing.expect(t, abs(vcrRow(vcr, 0, 60, total).shift) < 0.001, "up to half the knob it is the tension and the lean waits")
     vcr = vcrDefault()
     vcr.head_switch = 8
     testing.expect(t, vcrRow(vcr, 0, total - 1, total).shift > 0.1 && vcrRow(vcr, 0, 10, total).shift == 0, "the bottom lines jump with the head switch")
