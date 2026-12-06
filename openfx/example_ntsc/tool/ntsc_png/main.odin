@@ -150,6 +150,9 @@ Render :: proc(input, output: string, options: Options) -> (written: int) {
     final: [][4]u8 = make([][4]u8, out_width * out_height)
     defer delete(final)
 
+    // the replay of a frame builds on the one before (two steps instead of every step since the keyframe): the cache refers to the buffers in the order they were made, so every frame starts from the same planes
+    base_full, base_small: ntsc.MoshPlanes = workspace.mosh, small.mosh
+    cache_full, cache_small: ntsc.MoshCache
     for frame in 0 ..< frames {
         if source.pipe != nil && !streamAdvance(&source, frame) { break }
         sourceFrame(&source, frame, frame_pixels)
@@ -168,9 +171,9 @@ Render :: proc(input, output: string, options: Options) -> (written: int) {
             if !mosh { workspace.previous = {} }
         }
         if mosh && !capture.wanted {                // with a capture the replay below works on the small picture; the full one has no planes for it
-            planes: ntsc.MoshPlanes = workspace.mosh
+            planes: ntsc.MoshPlanes = base_full
             frame_mul: int = 2 if field == .INTERLEAVED_UPPER || field == .INTERLEAVED_LOWER else 1
-            if ntsc.MoshReplay(comp, interval, frame, width, height, &planes, workspace.scratch, workspace.previous, u64(u32(settings.random_seed)), frame_mul, moshFrame, &replay, ntsc.PoolRunner(&pool)) {
+            if ntsc.MoshReplay(comp, interval, frame, width, height, &planes, workspace.scratch, workspace.previous, u64(u32(settings.random_seed)), frame_mul, moshFrame, &replay, ntsc.PoolRunner(&pool), &cache_full, u64(frame_mul)) {
                 workspace.mosh = planes
                 workspace.mosh.active = true
             }
@@ -179,8 +182,8 @@ Render :: proc(input, output: string, options: Options) -> (written: int) {
         if capture.wanted {
             ntsc.CaptureFromYiq({workspace.y, workspace.i, workspace.q}, width, height, {small.y, small.i, small.q}, capture.width, capture.height, workspace.scratch, capture.aliasing, capture.one_chip, capture.one_field, ntsc.PoolRunner(&pool))
             if mosh {
-                planes: ntsc.MoshPlanes = small.mosh
-                if ntsc.MoshReplay(comp, interval, frame, capture.width, capture.height, &planes, small.scratch, small.previous, u64(u32(settings.random_seed)), 1, moshFrame, &replay, ntsc.PoolRunner(&pool)) {
+                planes: ntsc.MoshPlanes = base_small
+                if ntsc.MoshReplay(comp, interval, frame, capture.width, capture.height, &planes, small.scratch, small.previous, u64(u32(settings.random_seed)), 1, moshFrame, &replay, ntsc.PoolRunner(&pool), &cache_small, 1) {
                     small.mosh = planes
                     small.mosh.active = true
                 }
