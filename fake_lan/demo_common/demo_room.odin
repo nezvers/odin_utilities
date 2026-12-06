@@ -388,6 +388,7 @@ drawConnected :: proc(ctx: ^kit.Context, top: f32) {
     kit.Label(ctx, {X0 + 10, y}, fmt.tprintf("%s   (you, %s)", nameText(), "the host" if lan.role == .HOST else "a guest"))
     y += 22
     for peer in 0 ..< p2p.MAX_PEERS {
+        if link == nil { break }
         if link.peers[peer].state != .CONNECTED { continue }
         path: string = "relayed" if link.peers[peer].via_relay else "direct"
         role: string = "a guest" if lan.role == .HOST else "the host"
@@ -444,4 +445,15 @@ script: []kit.Step = {
     kit.Type("not-a-code"),
     kit.Click({X0 + 70, 122}),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return stage == .GUEST_INPUT && message == "that is not an invite code" }, "a wrong code is refused"),
+    // The page of a guest that is in a room, with no network: the state a joined guest has, set by hand
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        presetSelect(4)
+        profile, _ := chosenProfile()
+        lan.role, lan.profile, lan.has_profile = .GUEST, profile, true
+        stage, message = .CONNECTED, ""
+        return true
+    }, "a guest page can be shown without a network"),
+    kit.Wait(2),
+    kit.Capture("guest_room"),
+    kit.Wait(1),
 }
