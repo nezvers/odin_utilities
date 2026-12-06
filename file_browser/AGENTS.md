@@ -4,6 +4,7 @@ Open/save dialog on `ui` plus IO backends. See README for the API.
 
 - `io.odin` is the `Io` vtable (list/read/write/stat/start, optional native chooser: pick_start/poll/name/take, download). Backends: `io_os.odin` (`#+build !js`), `io_web.odin` + `file_browser.js` (`#+build js`, polled each frame, no callbacks), `io_memory.odin` (tests, scripted demos). `io_default.odin` picks.
 - `browser.odin` is the state machine; results are delivered once, by `FileBrowserUpdate`. Directory memory is saved on a successful open/save only, and falls back to the nearest existing parent, then `io.start`.
+- `FileBrowserOpenPath` answers the path only (`path_only`, nothing read, no buffer): for files no buffer holds (a video that ffmpeg opens). A native chooser (the web page) has no paths and fails with `.FAILED`.
 - `Io.drives` (optional) fills `Drives` (fixed storage: "C:\\" ... via `GetLogicalDrives`, "/" elsewhere and in memory) once in `FileBrowserInit`; `ui_browser.odin` draws the `##drive` dropdown between `##up` and `##path` when there is at least one, `FileBrowserSetDrive` goes to the root of the chosen one (no memory per drive); the dropdown also does it when the shown drive is chosen again (`ui.UiDropdownPicked`: `UiDropdown` reports `changed` only for another option). `FileBrowserRefreshDrives` rereads.
 - `ui_browser.odin` is the modal; no image widget exists in `ui`, the demo draws its picture with a `.CUSTOM` element.
 - A browser chooser needs a user gesture: the request is made in the frame after the click.

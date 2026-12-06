@@ -3,6 +3,7 @@ package file_browser
 
 import "core:fmt"
 import "core:os"
+import "core:strings"
 import "core:testing"
 
 IMAGES: Filter = {name = "Images", extensions = {"png", ".JPG", "tar.gz"}}
@@ -241,6 +242,14 @@ test_errors_keep_the_dialog_open_and_say_what_went_wrong :: proc(t: ^testing.T) 
     browser: ^FileBrowser = &rig.browser
     FileBrowserSetDirectories(browser, disk.photos, "")
     status: [160]u8
+
+    // a path only: nothing is read, so a file of any size is chosen
+    FileBrowserOpenPath(browser, {})
+    FileBrowserSelect(browser, ListingFind(&browser.listing, "cat.png"))
+    chooseInside(t, browser, disk.root)
+    path_result: Result = FileBrowserUpdate(browser)
+    testing.expect_value(t, path_result.kind, ResultKind.OPENED)
+    testing.expect(t, strings.has_suffix(path_result.path, "cat.png") && len(path_result.data) == 0)
 
     small: [3]u8
     FileBrowserOpen(browser, small[:], {})
