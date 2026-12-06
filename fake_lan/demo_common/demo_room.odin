@@ -44,6 +44,7 @@ CODE_LINE :: 56                     // characters of a code per drawn line
 link: ^p2p.Link
 lan: ^fake_lan.FakeLan
 learner: ^fake_lan.Learn
+stats_log_ms: i64
 net_debug: bool                     // the optional network panel: ping and packet loss per member (turns the probes of the link on)
 learn_started: i64
 learn_opened: int
@@ -299,7 +300,7 @@ learnStart :: proc() {
     _ = fake_lan.LearnAddGroup(learner, {224, 0, 2, 60}, 4445)       // Minecraft Java announces to this group
     learn_started = p2p.LinkNow()
     stage = .LEARN
-    fake_lan.LanLog(lan, "learning: %d UDP ports open", learn_opened)
+    fake_lan.LanLog(lan, "learning: listening for announcements")
 }
 
 learnStop :: proc() {
@@ -329,6 +330,7 @@ learnUse :: proc(index: int) {
     learnStop()
 }
 
+STATS_LOG_MS :: 3000
 PROBE_MS :: 100                     // one probe per member every 100 ms: about 600 bytes a second
 
 update :: proc(ctx: ^kit.Context) {
@@ -340,6 +342,15 @@ update :: proc(ctx: ^kit.Context) {
     now_ms = p2p.LinkNow()
     p2p.LinkProbeSet(link, PROBE_MS if net_debug else 0)
     p2p.LinkUpdate(link, now_ms)
+    // a figures line per member every 3 s into the log, so "Copy debug info" shows how the link behaved before a problem (the reference project's playtest log does the same)
+    if net_debug && now_ms - stats_log_ms >= STATS_LOG_MS {
+        stats_log_ms = now_ms
+        for peer in 0 ..< p2p.MAX_PEERS {
+            if link.peers[peer].state != .CONNECTED { continue }
+            stats: p2p.PeerStats = p2p.LinkPeerStats(link, peer, now_ms)
+            fake_lan.LanLog(lan, "stats p%d ping=%.0f jitter=%.0f loss_out=%.2f loss_in=%.2f round=%.2f resent=%d window=%d full=%d", peer, stats.rtt_ms, stats.jitter_ms, stats.loss_out, stats.loss_in, stats.loss_round, stats.resent, stats.in_flight, lan.stats.window_full)
+        }
+    }
     for {
         event, ok := p2p.LinkPollEvent(link)
         if !ok { break }
@@ -607,6 +618,13 @@ drawPeers :: proc(ctx: ^kit.Context, top: f32) -> f32 {
             status = fmt.tprintf("%v", state)
         }
         kit.Label(ctx, {X0 + 10, y}, fmt.tprintf("%s   (%s, %s)", name, role, status), color)
+        // like the party card of the reference project: "42ms 98%", the share of probes answered in the last 3 s, coloured by it
+        if net_debug && state == .CONNECTED {
+            stats: p2p.PeerStats = p2p.LinkPeerStats(link, peer, now_ms)
+            ping: string = "--ms" if stats.rtt_ms < 0 else fmt.tprintf("%dms", int(stats.rtt_ms + 0.5))
+            health: string = "--" if stats.loss_round < 0 else fmt.tprintf("%d%%", int((1 - stats.loss_round) * 100 + 0.5))
+            kit.Label(ctx, {X0 + 300, y}, fmt.tprintf("%s %s", ping, health), lossColor(stats.loss_round))
+        }
         // the host answers on every guest's computer at the loopback address: a game takes it as the server address
         if lan.role == .GUEST && state == .CONNECTED {
             kit.Label(ctx, {X0 + 380, y}, "server IP " + HOST_ADDRESS, kit.DARK_BLUE)
@@ -646,7 +664,7 @@ drawConnected :: proc(ctx: ^kit.Context, top: f32) {
     kit.Label(ctx, {X0 + 10, y}, fmt.tprintf("%s   (you, %s)", nameText(), "the host" if lan.role == .HOST else "a guest"))
     if lan.role == .HOST {
         kit.Label(ctx, {X0 + 230, y}, "your guests use " + HOST_ADDRESS, kit.DARK_BLUE)
-        if kit.Button(ctx, {X0 + 440, y - 4, 120, 24}, "Copy IP") { kit.ClipboardSet(ctx, HOST_ADDRESS) }
+        if kit.Button(ctx, {X0 + 420, y - 4, 90, 24}, "Copy IP") { kit.ClipboardSet(ctx, HOST_ADDRESS) }
     }
     y += 22
     y = drawPeers(ctx, y)
