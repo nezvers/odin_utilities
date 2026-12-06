@@ -48,6 +48,9 @@ dropdown_open: bool
 name_buffer: [p2p.NAME_MAX]u8
 name_length: int
 name_focus: bool
+room: [fake_lan.PROFILE_NAME_MAX]u8      // what the guests see as the name of the room
+room_length: int
+room_focus: bool
 paste: [p2p.CODE_TEXT_MAX + 32]u8
 paste_length: int
 paste_focus: bool
@@ -63,6 +66,8 @@ init :: proc(ctx: ^kit.Context) {
     copy(name_buffer[:], "player")
     name_length = len("player")
     presetSelect(0)
+    copy(room[:], "LAN room")
+    room_length = len("LAN room")
     lan = new(fake_lan.FakeLan)
     stage = .START
     message = ""
@@ -85,6 +90,12 @@ stop :: proc() {
     stage = .START
     code = ""
     paste_length = 0
+}
+
+// The name the guests see for the room
+roomText :: proc() -> string {
+    text: string = strings.trim_space(string(room[:room_length]))
+    return text if text != "" else "LAN room"
 }
 
 nameText :: proc() -> string {
@@ -146,6 +157,8 @@ update :: proc(ctx: ^kit.Context) {
     case .HOST_GATHER:
         if p2p.LinkGathered(link) {
             profile, _ := chosenProfile()
+            profile.name_length = min(len(roomText()), fake_lan.PROFILE_NAME_MAX)
+            copy(profile.name[:], roomText()[:profile.name_length])
             p2p.LinkHost(link, nameText())
             fake_lan.LanHost(lan, profile)
             code, _ = p2p.InviteEncode(p2p.LinkMakeInvite(link), code_buffer[:])
@@ -192,7 +205,11 @@ draw :: proc(ctx: ^kit.Context) {
         }
         kit.Label(ctx, {X0, y + 4}, "LAN user name")
         kit.TextField(ctx, {X0 + 140, y - 2, 220, 26}, name_buffer[:], &name_length, &name_focus, "player")
-        y += 40
+        y += 38
+        kit.Label(ctx, {X0, y + 4}, "Room name")
+        kit.TextField(ctx, {X0 + 140, y - 2, 220, 26}, room[:], &room_length, &room_focus, "LAN room")
+        kit.Label(ctx, {X0 + 370, y + 4}, "(what your guests see)", kit.DARK_GRAY)
+        y += 38
         kit.Label(ctx, {X0, y + 6}, "Game preset")
         if kit.Button(ctx, {X0 + 140, y - 2, 400, 28}, fmt.tprintf("%s   v", fake_lan.ProfileBuiltinName(preset))) { dropdown_open = true }
         y += 38
@@ -265,10 +282,15 @@ drawConnected :: proc(ctx: ^kit.Context, top: f32) {
         kit.Label(ctx, {X0, y}, "Connected, waiting for the room's settings...")
     }
     y += 30
+    kit.Label(ctx, {X0, y}, "Members of the room", kit.DARK_GRAY)
+    y += 22
+    kit.Label(ctx, {X0 + 10, y}, fmt.tprintf("%s   (you, %s)", nameText(), "the host" if lan.role == .HOST else "a guest"))
+    y += 22
     for peer in 0 ..< p2p.MAX_PEERS {
         if link.peers[peer].state != .CONNECTED { continue }
         path: string = "relayed" if link.peers[peer].via_relay else "direct"
-        kit.Label(ctx, {X0, y}, fmt.tprintf("%s   %s", p2p.LinkPeerName(link, peer), path))
+        role: string = "a guest" if lan.role == .HOST else "the host"
+        kit.Label(ctx, {X0 + 10, y}, fmt.tprintf("%s   (%s, %s)", p2p.LinkPeerName(link, peer), role, path))
         y += 22
     }
     y += 10
@@ -286,9 +308,9 @@ drawConnected :: proc(ctx: ^kit.Context, top: f32) {
 }
 
 // What the script clicks: the places of the widgets of the start page
-HOST_BUTTON :: kit.Vec2{X0 + 100, 246}
-JOIN_BUTTON :: kit.Vec2{X0 + 320, 246}
-PRESET_BUTTON :: kit.Vec2{X0 + 340, 94}
+HOST_BUTTON :: kit.Vec2{X0 + 100, 284}
+JOIN_BUTTON :: kit.Vec2{X0 + 320, 284}
+PRESET_BUTTON :: kit.Vec2{X0 + 340, 134}
 PRESET_TERRARIA :: kit.Vec2{X0 + 340, PRESET_LIST_Y + 4 * 26 + 13}
 
 script: []kit.Step = {
@@ -308,7 +330,7 @@ script: []kit.Step = {
     kit.WaitUntil(proc(ctx: ^kit.Context) -> bool { return stage == .HOST_CODE }, "the invite code appears"),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         invite, ok := p2p.InviteDecode(code)
-        return ok && invite.kind == .INVITE && lan.role == .HOST && lan.profile.announce_count > 0 && fake_lan.ProfileHasTcp(&lan.profile, 7777)
+        return ok && invite.kind == .INVITE && fake_lan.ProfileName(&lan.profile) == "LAN room" && lan.role == .HOST && lan.profile.announce_count > 0 && fake_lan.ProfileHasTcp(&lan.profile, 7777)
     }, "the code of the room can be read back and names the host"),
     kit.Wait(2),
     kit.Click({X0 + 80, 494}),      // Cancel
