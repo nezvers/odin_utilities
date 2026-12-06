@@ -515,7 +515,7 @@ drawLearn :: proc(ctx: ^kit.Context, top: f32) {
     kit.Label(ctx, {X0, y}, "Start your game now as the host (for example Terraria: Multiplayer, Host & Play, or Minecraft: Open to LAN).")
     y += 24
     if learner.active {
-        kit.Label(ctx, {X0, y}, fmt.tprintf("Listening on %d UDP ports (1024-9999, 19132-19133, 25000-27999) and the Minecraft group for broadcasts, about %d s left", learner.count, (int(left) + 9) / 10 * 10), kit.DARK_GRAY)
+        kit.Label(ctx, {X0, y}, fmt.tprintf("Listening on UDP ports 1024-9999, 19132-19133, 25000-27999 and the Minecraft group, about %d s left", (int(left) + 9) / 10 * 10), kit.DARK_GRAY)
     } else {
         kit.Label(ctx, {X0, y}, "Done listening.", kit.DARK_GRAY)
     }
