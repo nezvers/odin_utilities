@@ -74,6 +74,18 @@
             "type": "shell",
             "command": "odin check . -no-entry-point -strict-style -vet",
             "group": "test"
+        },
+        {
+            "label": "Build Check",
+            "type": "shell",
+            "command": "odin build tool/check -strict-style -vet -out:${config:project_name}_tool_check.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build tool/check -strict-style -vet -out:${config:project_name}_tool_check.bin -debug"
+            },
+            "osx": {
+                "command": "odin build tool/check -strict-style -vet -out:${config:project_name}_tool_check.bin -debug"
+            }
         }
     ]
 }
