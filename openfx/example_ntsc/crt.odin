@@ -33,6 +33,7 @@ Crt :: struct {
     enabled: bool,
     input_gamma, output_gamma, boost: f32,
     lines: int,                         // scanlines of the picture; 0: the rows of the low resolution picture, or all rows
+    columns: int,                       // columns of the picture the CRT reads (the shader samples its source texture, not the enlarged picture); 0: the Low resolution width, or all columns
     beam: CrtBeam,
     scan_phase: f32,                    // the middle of a scanline, moved by this share of a line
     scan_min, scan_max, scan_shape: f32,// the beam's size on a dark and on a bright picture, its shape (1: a Gaussian, more: flatter with sharper edges)
@@ -108,6 +109,59 @@ crtLines :: proc(crt: Crt, res: Resolution, width, count: int, one_field: bool =
     lines: int = count
     if res.enabled { _, lines = resolutionSize(res, width, count) }
     return max(lines / 2, 1) if one_field else lines
+}
+
+// The columns of the picture that the shader reads: it samples a texture of the source's size at the output size, so one source pixel is a soft spot of several output pixels
+crtColumns :: proc(crt: Crt, res: Resolution, width, count: int) -> int {
+    if crt.columns > 0 { return clamp(crt.columns, 2, width) }
+    if res.enabled { dw, _ := resolutionSize(res, width, count); return dw }
+    return width
+}
+
+CRT_LANCZOS_TABLE :: 1024       // entries of the kernel over -2 .. 2
+
+// The picture as `columns` samples (the pixel at the middle of each block of the enlarged picture) interpolated again at the output width with the Lanczos kernel of two lobes that crt-aperture and the
+// other EasyMode shaders use, in linear light: the soft spot of a source pixel
+passCrtColumns :: proc(rows: ^Rows, crt: Crt, columns: int) {
+    width: int = rows.width
+    if columns >= width { return }
+    kernel: [CRT_LANCZOS_TABLE + 1]f32
+    for k in 0 ..= CRT_LANCZOS_TABLE {
+        t: f32 = f32(k) * 4 / CRT_LANCZOS_TABLE - 2
+        kernel[k] = 1 if abs(t) < 1e-6 else (2 * math.sin(math.PI * t) * math.sin(math.PI * t * 0.5)) / (math.PI * math.PI * t * t)
+    }
+    scale: f32 = f32(columns) / f32(width)
+    first: [8192]i32
+    weights: [8192][4]f32
+    if width > len(first) { return }
+    for x in 0 ..< width {
+        u: f32 = (f32(x) + 0.5) * scale - 0.5
+        t0: int = int(math.floor(u))
+        d: f32 = u - f32(t0)
+        first[x] = i32(t0 - 1)
+        sum: f32
+        for k in 0 ..< 4 {
+            at: f32 = (f32(k - 1) - d + 2) * (CRT_LANCZOS_TABLE / 4)          // the kernel at the distance of tap k - 1
+            i: int = clamp(int(at), 0, CRT_LANCZOS_TABLE - 1)
+            w: f32 = kernel[i] + (kernel[i + 1] - kernel[i]) * (at - f32(i))
+            weights[x][k] = w
+            sum += w
+        }
+        for k in 0 ..< 4 { weights[x][k] /= sum }
+    }
+    for plane in 0 ..< 3 {
+        data: []f32 = workPlane(rows^, plane)
+        for row in 0 ..< rows.count {
+            line: []f32 = data[row * width:(row + 1) * width]
+            samples: []f32 = rows.scratch[row * width:(row + 1) * width]
+            for t in 0 ..< columns { samples[t] = line[min(width - 1, int((f32(t) + 0.5) / scale))] }
+            for x in 0 ..< width {
+                v: f32
+                for k in 0 ..< 4 { v += weights[x][k] * samples[clamp(int(first[x]) + k, 0, columns - 1)] }
+                line[x] = v
+            }
+        }
+    }
 }
 
 // x^exponent for x in 0 .. 1 through a table over the square root of x (v^g is steep at 0 for g below 1, but as a function of sqrt(v) the slope is finite for any exponent of 0.5 and more), with linear
@@ -1051,4 +1105,24 @@ test_the_bloom_spreads_the_light_of_a_pixel_that_would_clip_and_keeps_its_energy
     testing.expectf(t, centre2 <= 1.001 && side > 0.05, "the neighbours carry what the pixel could not show: %v %v", centre2, side)
     dim, _, dim_side := total(crt, 0.1)     // 0.3 of light stays below white: nothing is spread
     testing.expectf(t, abs(dim - 0.3) < 1e-3 && dim_side < 1e-3, "a pixel that does not clip stays as it is: %v %v", dim, dim_side)
+}
+
+@(test)
+test_the_source_columns_make_a_soft_spot_of_a_pixel_and_keep_a_flat_picture :: proc(t: ^testing.T) {
+    width, columns :: 32, 8                                 // the picture is the source enlarged by 4
+    storage: [4 * width]f32
+    rows: Rows = crtRows(storage[:], width, 1)
+    crt: Crt
+    for x in 0 ..< width {
+        rows.y[x], rows.i[x], rows.q[x] = 0.5, 0.25, 0.75                // flat: stays flat (the weights add up to one)
+    }
+    passCrtColumns(&rows, crt, columns)
+    for x in 0 ..< width { testing.expectf(t, abs(rows.y[x] - 0.5) < 1e-5 && abs(rows.q[x] - 0.75) < 1e-5, "x %d: %v %v", x, rows.y[x], rows.q[x]) }
+    for x in 0 ..< width { rows.y[x] = 1 if x / 4 == 3 else 0 }       // one source pixel (columns 12 .. 15)
+    passCrtColumns(&rows, crt, columns)
+    testing.expect(t, rows.y[10] > 0.01 && rows.y[17] > 0.01, "the spot is wider than the pixel")
+    testing.expect(t, rows.y[14] > rows.y[10] && rows.y[14] > rows.y[17], "and brightest in its middle")
+    testing.expect_value(t, crtColumns(Crt{}, Resolution{}, 1280, 960), 1280)
+    testing.expect_value(t, crtColumns(Crt{columns = 320}, Resolution{}, 1280, 960), 320)
+    testing.expect_value(t, crtColumns(Crt{}, Resolution{enabled = true, width = 128}, 1280, 960), 128)
 }

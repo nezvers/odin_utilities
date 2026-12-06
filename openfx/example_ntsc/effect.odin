@@ -327,7 +327,7 @@ mark :: proc(runner: Runner, stage: string) {
 }
 
 @(private="file")
-BandStage :: enum { CRT_MASK, INPUT, MODULATE, COMPOSITE, SNOW, RF_SIGNAL, COPY, DEMOD, MIDDLE, NOISE, PHASE, DELAY, BLEND, STORE, WAVE, TAPE, SHARPEN, OUTPUT, RF_DECODE, TV_SHIFT, RES_COLUMNS, RES_ROWS, RES_STORE, ALIAS_SAVE, ALIAS_BLEND, CRT_LINEAR, CRT_GLOW_COLUMNS, CRT_GLOW_ROWS, CRT_SCAN, CRT_SCAN_LINES, CRT_WARP, CRT_FINISH, CAM_PIXELS, CAM_SIGMA, CAM_NR_ROWS, CAM_NR_COLUMNS, CAM_SHARP_ROWS, CAM_SHARP_COLUMNS, CAM_LEVELS, COMP_BLOCKS, COMP_DEBLOCK_COLUMNS, COMP_DEBLOCK_ROWS, COMP_UPSAMPLE, COMP_ERRORS, COMP_LOSS, VCR_ROWS, VCR_DROPOUTS, MOSH_ADD, COMP_ANALYSE }
+BandStage :: enum { CRT_MASK, INPUT, MODULATE, COMPOSITE, SNOW, RF_SIGNAL, COPY, DEMOD, MIDDLE, NOISE, PHASE, DELAY, BLEND, STORE, WAVE, TAPE, SHARPEN, OUTPUT, RF_DECODE, TV_SHIFT, RES_COLUMNS, RES_ROWS, RES_STORE, ALIAS_SAVE, ALIAS_BLEND, CRT_LINEAR, CRT_SOURCE_COLUMNS, CRT_GLOW_COLUMNS, CRT_GLOW_ROWS, CRT_SCAN, CRT_SCAN_LINES, CRT_WARP, CRT_FINISH, CAM_PIXELS, CAM_SIGMA, CAM_NR_ROWS, CAM_NR_COLUMNS, CAM_SHARP_ROWS, CAM_SHARP_COLUMNS, CAM_LEVELS, COMP_BLOCKS, COMP_DEBLOCK_COLUMNS, COMP_DEBLOCK_ROWS, COMP_UPSAMPLE, COMP_ERRORS, COMP_LOSS, VCR_ROWS, VCR_DROPOUTS, MOSH_ADD, COMP_ANALYSE }
 
 @(private="file")
 Band :: struct {
@@ -371,6 +371,7 @@ bandBody :: proc(part, parts: int, arg: rawptr) {
     case .ALIAS_SAVE: passAliasSave(&rows)
     case .ALIAS_BLEND: passAliasBlend(band.rows^, &rows, settings.resolution, settings.camera.enabled && settings.camera.sensor != .THREE_CHIPS)
     case .CRT_LINEAR: passCrtLinear(&rows, settings.crt)
+    case .CRT_SOURCE_COLUMNS: passCrtColumns(&rows, settings.crt, crtColumns(settings.crt, settings.resolution, rows.width, count))
     case .CRT_GLOW_COLUMNS: passCrtGlowColumns(&rows, settings.crt, band.plane)
     case .CRT_GLOW_ROWS: passCrtGlowRows(band.rows^, &rows, settings.crt, band.plane)
     case .CRT_SCAN: passCrtScanlines(&rows, settings.crt, crtLines(settings.crt, settings.resolution, rows.width, count, settings.camera.enabled && settings.camera.fields == .ONE_FIELD), band.rows.first + count)
@@ -427,7 +428,7 @@ bandBody :: proc(part, parts: int, arg: rawptr) {
 runBand :: proc(runner: Runner, band: ^Band, stage: BandStage) {
     band.stage = stage
     if runner.mark != nil {
-        names: [BandStage]string = {.INPUT = "input filters", .MODULATE = "modulation, sharpening", .COMPOSITE = "composite noise", .SNOW = "snow", .RF_SIGNAL = "rf signal", .RF_DECODE = "rf decode", .COPY = "copy of the signal", .DEMOD = "demodulation", .MIDDLE = "smear, ringing", .NOISE = "luma and chroma noise", .PHASE = "chroma phase", .DELAY = "chroma delay", .BLEND = "vertical blend", .STORE = "store of the planes", .WAVE = "edge wave", .TAPE = "tape speed", .SHARPEN = "vhs sharpen", .OUTPUT = "output low-pass", .TV_SHIFT = "tv shift", .RES_COLUMNS = "resolution columns", .RES_ROWS = "resolution rows", .RES_STORE = "resolution store", .ALIAS_SAVE = "aliasing save", .ALIAS_BLEND = "aliasing blend", .CRT_LINEAR = "crt linear light", .CRT_GLOW_COLUMNS = "crt glow columns", .CRT_GLOW_ROWS = "crt glow rows", .CRT_SCAN = "crt scanlines", .CRT_SCAN_LINES = "crt scanlines (two lines)", .CRT_WARP = "crt curvature", .CRT_FINISH = "crt mask and gamma", .CRT_MASK = "crt mask (late glow)", .CAM_PIXELS = "camera pixels", .CAM_SIGMA = "camera noise reduction (brightness)", .CAM_NR_ROWS = "camera noise reduction rows", .CAM_NR_COLUMNS = "camera noise reduction columns", .CAM_SHARP_ROWS = "camera sharpening rows", .CAM_SHARP_COLUMNS = "camera sharpening columns", .CAM_LEVELS = "camera levels", .COMP_BLOCKS = "compression blocks", .COMP_DEBLOCK_COLUMNS = "deblocking columns", .COMP_DEBLOCK_ROWS = "deblocking rows", .COMP_UPSAMPLE = "colour decode", .COMP_ERRORS = "bit errors", .COMP_LOSS = "data loss", .VCR_ROWS = "vcr tape and heads", .VCR_DROPOUTS = "vcr dropouts", .MOSH_ADD = "decoder error", .COMP_ANALYSE = "bitrate analysis"}
+        names: [BandStage]string = {.INPUT = "input filters", .MODULATE = "modulation, sharpening", .COMPOSITE = "composite noise", .SNOW = "snow", .RF_SIGNAL = "rf signal", .RF_DECODE = "rf decode", .COPY = "copy of the signal", .DEMOD = "demodulation", .MIDDLE = "smear, ringing", .NOISE = "luma and chroma noise", .PHASE = "chroma phase", .DELAY = "chroma delay", .BLEND = "vertical blend", .STORE = "store of the planes", .WAVE = "edge wave", .TAPE = "tape speed", .SHARPEN = "vhs sharpen", .OUTPUT = "output low-pass", .TV_SHIFT = "tv shift", .RES_COLUMNS = "resolution columns", .RES_ROWS = "resolution rows", .RES_STORE = "resolution store", .ALIAS_SAVE = "aliasing save", .ALIAS_BLEND = "aliasing blend", .CRT_LINEAR = "crt linear light", .CRT_SOURCE_COLUMNS = "crt source columns", .CRT_GLOW_COLUMNS = "crt glow columns", .CRT_GLOW_ROWS = "crt glow rows", .CRT_SCAN = "crt scanlines", .CRT_SCAN_LINES = "crt scanlines (two lines)", .CRT_WARP = "crt curvature", .CRT_FINISH = "crt mask and gamma", .CRT_MASK = "crt mask (late glow)", .CAM_PIXELS = "camera pixels", .CAM_SIGMA = "camera noise reduction (brightness)", .CAM_NR_ROWS = "camera noise reduction rows", .CAM_NR_COLUMNS = "camera noise reduction columns", .CAM_SHARP_ROWS = "camera sharpening rows", .CAM_SHARP_COLUMNS = "camera sharpening columns", .CAM_LEVELS = "camera levels", .COMP_BLOCKS = "compression blocks", .COMP_DEBLOCK_COLUMNS = "deblocking columns", .COMP_DEBLOCK_ROWS = "deblocking rows", .COMP_UPSAMPLE = "colour decode", .COMP_ERRORS = "bit errors", .COMP_LOSS = "data loss", .VCR_ROWS = "vcr tape and heads", .VCR_DROPOUTS = "vcr dropouts", .MOSH_ADD = "decoder error", .COMP_ANALYSE = "bitrate analysis"}
         mark(runner, names[stage])
     }
     parts: int = min(runner.parts, band.rows.count)
@@ -550,6 +551,7 @@ signalField :: proc(runner: Runner, band: ^Band, settings: ^Settings, ctx: ^Cont
 @(private="file")
 crtField :: proc(runner: Runner, band: ^Band, settings: ^Settings) {
         runBand(runner, band, .CRT_LINEAR)
+        if crtColumns(settings.crt, settings.resolution, band.rows.width, band.rows.count) < band.rows.width { runBand(runner, band, .CRT_SOURCE_COLUMNS) }
         if settings.crt.glow > 0 && settings.crt.glow_radius > 0 && !settings.crt.glow_late {
             for plane in 0 ..< 3 {
                 band.plane = plane
