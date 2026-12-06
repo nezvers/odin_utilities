@@ -345,7 +345,7 @@ ControlKind :: enum {
     CHOICE,
 }
 
-Options :: [9]cstring
+Options :: [11]cstring
 
 ControlInfo :: struct {
     name: cstring,          // the name of the parameter (the host shows `label`)
@@ -373,7 +373,7 @@ COMPRESSION_PATTERN_OPTIONS :: Options{0 = "Packets", 1 = "DV tape", 2 = "Clogge
 COMPRESSION_CONCEALMENT_OPTIONS :: Options{0 = "Last picture", 1 = "Gray", 2 = "Green", 3 = "Stretched"}
 VCR_SPEED_OPTIONS :: Options{0 = "SP", 1 = "LP", 2 = "EP"}
 VCR_GENERATION_OPTIONS :: Options{0 = "Original", 1 = "Copy", 2 = "Copy of a copy", 3 = "Third copy"}
-CRT_LOOK_OPTIONS :: Options{0 = "Custom (the controls below)", 1 = "EasyMode (grille, glow)", 2 = "Glow Gaussian", 3 = "Glow Lanczos", 4 = "CRT Sim", 5 = "Aperture", 6 = "Royale (coupled triad)", 7 = "Hyllian (colour table)"}
+CRT_LOOK_OPTIONS :: Options{0 = "Custom (the controls below)", 1 = "EasyMode (grille, glow)", 2 = "Glow Gaussian", 3 = "Glow Lanczos", 4 = "CRT Sim", 5 = "Aperture", 6 = "Royale (coupled triad)", 7 = "Hyllian (colour table)", 8 = "NTSCRT Glow Gaussian", 9 = "NTSCRT Glow Lanczos", 10 = "NTSCRT Aperture"}
 CRT_BEAM_OPTIONS :: Options{0 = "Rows (own)", 1 = "Two lines (Hyllian)"}
 CRT_MASK_OPTIONS :: Options{0 = "None", 1 = "Aperture grille", 2 = "Slot mask", 3 = "Dot triads", 4 = "Coupled triad (nine gains)", 5 = "Magenta / green pair", 6 = "Red / blue alternate"}
 TV_MODEL_OPTIONS :: Options{0 = "Approximation", 1 = "Simulation"}
@@ -498,7 +498,7 @@ CONTROLS := [Control]ControlInfo{
     .RESOLUTION_ALIASING = {"resolution_aliasing", "Aliasing", "The sensor reads points instead of whole blocks (up to 50%), with red, green and blue a third of a texel apart (false colour, moire); above 50% the finest detail is boosted at each point", .DOUBLE, 0, 1, 0, false, nil, "resolution"},
     .RESOLUTION_METHOD = {"resolution_method", "Method", "How the picture is taken down: Nearest is chunky, Area averages every block, the others are filters", .CHOICE, 0, 5, 5, false, RESOLUTION_OPTIONS, "resolution"},
     .CRT = {"crt", "CRT", "The picture on a cathode ray tube: glow, scanlines, curved glass, phosphor mask (the CRT stage of NTSCRT, a look of our own with the same knobs)", .BOOL, 0, 1, 0, false, nil, "crt"},
-    .CRT_LOOK = {"crt_look", "Look", "A look that resembles one of the CRT shaders of NTSCRT (fitted to their renders of a test picture): it sets the gammas, boost, beam, glow and mask and overrides those controls; the lines, phosphor size, glass and noise stay yours", .CHOICE, 0, 7, 0, false, CRT_LOOK_OPTIONS, "crt"},
+    .CRT_LOOK = {"crt_look", "Look", "A look that resembles one of the CRT shaders of NTSCRT (fitted to their renders of a test picture): it sets the gammas, boost, beam, glow and mask and overrides those controls; the lines, phosphor size, glass and noise stay yours", .CHOICE, 0, 10, 0, false, CRT_LOOK_OPTIONS, "crt"},
     .CRT_LUT = {"crt_lut", "Colour table", "The colours go through a table measured from the first pass of crt-hyllian (a Sony Wega look: a cool white and colours that leak into their neighbours) before the input gamma", .BOOL, 0, 1, 0, false, nil, "crt"},
     .CRT_MATRIX_RR = {"crt_matrix_rr", "Colour: red from red", "Colour matrix, in linear light before the glow and the beam: how much of the input red the red output takes (the identity leaves the colours alone; a TV's primaries mix a little of the other colours into each)", .DOUBLE, -0.5, 1.5, 1, false, nil, "crt"},
     .CRT_MATRIX_RG = {"crt_matrix_rg", "Colour: red from green", "Colour matrix, in linear light before the glow and the beam: how much of the input green the red output takes (the identity leaves the colours alone; a TV's primaries mix a little of the other colours into each)", .DOUBLE, -0.5, 1.5, 0, false, nil, "crt"},
