@@ -164,6 +164,20 @@ FileBrowserSave :: proc(browser: ^FileBrowser, data: []u8, suggested_name: strin
     begin(browser)
 }
 
+// Choose a name for a file that the program writes itself and get its path (`result.path` of the SAVED result), nothing is written here; the question "replace it?" is asked as for any save.
+// For output that no buffer holds (a video that ffmpeg encodes). Fails with `.FAILED` where there are no paths (the web page).
+FileBrowserSavePath :: proc(browser: ^FileBrowser, suggested_name: string, filters: []Filter = {}) {
+    start(browser, .SAVE, filters)
+    browser.path_only = true
+    setFileName(browser, suggested_name)
+    if IoNative(&browser.io) {
+        fail(browser, .FAILED, "a path needs a file system")
+        browser.state = .FAILED
+        return
+    }
+    begin(browser)
+}
+
 // Close the dialog without a result (the Cancel button and Escape do it)
 FileBrowserCancel :: proc(browser: ^FileBrowser) {
     if browser.state != .BROWSING { return }
@@ -298,9 +312,11 @@ FileBrowserChoose :: proc(browser: ^FileBrowser) {
             return
         }
         browser.confirm = false
-        if err := browser.io.write(browser.io.user, joined, browser.source); err != .NONE {
-            fail(browser, err, name)
-            return
+        if !browser.path_only {
+            if err := browser.io.write(browser.io.user, joined, browser.source); err != .NONE {
+                fail(browser, err, name)
+                return
+            }
         }
         browser.transferred = len(browser.source)
         copyPath(browser, joined)
