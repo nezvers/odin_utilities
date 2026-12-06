@@ -120,12 +120,41 @@ PresetQualityFromJpegScale :: proc(old: f64) -> f64 {
     return clamp((5 - math.sqrt(scale)) / (5 - best), 0, 1)
 }
 
+// A look of NTSCRT can animate its settings: `timeline` (when enabled) holds keys, each with the values the sections have at its time `t` (0 .. 1 of the loop). The plug-in has no timeline, a host animates the
+// controls: a look is read as it stands at the start of its loop, the values of the first key over those of the look.
+presetStartOfTimeline :: proc(root: json.Object) {
+    timeline, has := root["timeline"].(json.Object)
+    if !has { return }
+    if enabled, is_bool := timeline["enabled"].(json.Boolean); !is_bool || !bool(enabled) { return }
+    keys, has_keys := timeline["keys"].(json.Array)
+    if !has_keys || len(keys) == 0 { return }
+    first: json.Object
+    first_time: f64 = max(f64)
+    for key in keys {
+        object, is_object := key.(json.Object)
+        if !is_object { continue }
+        time, has_time := presetNumber(object["t"])
+        if has_time && time < first_time { first, first_time = object, time }
+    }
+    if first == nil { return }
+    sections: [4][2]string = {{"digital", "values"}, {"glitch", "values"}, {"ntsc", "settings"}, {"shader", "params"}}
+    for pair in sections {
+        over, has_over := first[pair[0]].(json.Object)
+        stage, has_stage := root[pair[0]].(json.Object)
+        if !has_over || !has_stage { continue }
+        target, has_target := stage[pair[1]].(json.Object)
+        if !has_target { continue }
+        for name, value in over { target[name] = value }
+    }
+}
+
 // Put the settings of a preset into `values`; returns how many controls the file named. ok is false when the text is not JSON or holds no settings object.
 PresetRead :: proc(text: string, values: ^ControlValues, allocator := context.temp_allocator) -> (named: int, ok: bool) {
     root, err := json.parse_string(text, allocator = allocator)
     if err != nil { return }
     object, is_object := root.(json.Object)
     if !is_object { return }
+    presetStartOfTimeline(object)
     // the version of a look file: NTSCRT keeps old files readable by converting what changed meaning since (a file of ntsc-rs has no version that matters here)
     version: f64 = 2
     if number, has := presetNumber(root.(json.Object)["version"]); has && root.(json.Object)["digital"] != nil { version = number }
@@ -328,6 +357,19 @@ test_a_preset_of_ntsc_rs_sets_the_controls_it_names_and_keeps_the_others :: proc
     testing.expect(t, !ok)
     _, ok = PresetRead("{}", &values)
     testing.expect(t, !ok)
+}
+
+@(test)
+test_a_look_with_a_timeline_is_read_as_it_stands_at_its_first_key :: proc(t: ^testing.T) {
+    look: string = `{"version": 2, "ntsc": {"enabled": true, "settings": {"composite_noise_intensity": 0.2}}, "timeline": {"enabled": true, "keys": [{"t": 0.5, "ntsc": {"composite_noise_intensity": 0.9}}, {"t": 0, "ntsc": {"composite_noise_intensity": 0.7}}]}}`
+    values: ControlValues = ControlDefaults()
+    _, ok := PresetRead(look, &values)
+    testing.expect(t, ok)
+    testing.expect_value(t, values[.COMPOSITE_NOISE_INTENSITY], 0.7)
+    off: string = `{"version": 2, "ntsc": {"enabled": true, "settings": {"composite_noise_intensity": 0.2}}, "timeline": {"enabled": false, "keys": [{"t": 0, "ntsc": {"composite_noise_intensity": 0.7}}]}}`
+    values = ControlDefaults()
+    PresetRead(off, &values)
+    testing.expect_value(t, values[.COMPOSITE_NOISE_INTENSITY], 0.2)
 }
 
 @(test)
