@@ -206,6 +206,9 @@ sequence + a bit mask), the sender resends only the missing ones on a timer of 2
 come out of `LinkReceive` once and in order; a peer that acknowledges nothing for 6 s is lost. 200 messages each way over 20% random loss
 arrive in order in about 2 s.
 
+## Ping and packet loss (`LinkProbeSet`, `LinkPeerStats`)
+`LinkProbeSet(link, PROBE_DEFAULT_MS)` makes the link send a small numbered probe to every peer every 100 ms (the other side always answers). `LinkPeerStats(link, peer, now_ms)` then gives, over the last 3 seconds: `rtt_ms` and `jitter_ms` of the answered probes, `loss_round` (probes without an answer, either direction), `loss_out` (our packets that never arrived, from the packet count the answer carries) and `loss_in` (the peer's packets that never arrived, from the gaps in the packet counters: needs no probe). -1 means not known yet. Also the reliable channel's own round trip, resends and window use. Method from the Godot project this grew out of (NetStats.gd); thresholds used by the fake_lan panel: green under 5 percent, yellow under 20, red above. About 600 bytes a second per peer.
+
 ## What free servers exist (measured with `tool/probe` on 2026-11-16, from one home network; run it on yours)
 - **STUN**: 28 of 41 candidates answer. Google and Cloudflare are the dependable ones. Only `stun.nextcloud.com` honored CHANGE-REQUEST with
   a public second address, the others ignore it or announce a private address, so it is the one used for the filtering test.
