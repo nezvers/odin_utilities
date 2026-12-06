@@ -72,6 +72,7 @@ copied code is refused before any packet is sent. The host can paste more replie
 - `wireguard/`: optional encrypted tunnel (separate package), see "Encryption with WireGuard" below.
 - `sim_test.odin`: a simulated internet for the tests: NAT boxes with every mapping and filtering behavior, LANs, hairpin, IPv6 with
   firewalls, STUN servers with a second address, a TURN server. Deterministic, no sockets, milliseconds per scenario.
+- `tool/chat` commands while running: `/code` (show your code again), `/stats` (ping, share of probes answered, jitter and loss per member, like `42ms 98%`), `/quit`.
 - `tool/multi`: runs many chat processes at once with one merged log and a pass/fail check (the many-peer test).
 - `tool/chat`: terminal chat, the demo and the manual test. `tool/derp`: connect to every public DERP relay (time and failures), two clients through one relay, listen / send to a public key (works with the derpnet
   examples). `tool/probe`: which free servers work from this network. `tool/portmap`: can this
