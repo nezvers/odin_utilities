@@ -9,6 +9,46 @@
             "args": [],
             "cwd": "${workspaceFolder}",
             "preLaunchTask": "Build Example Tests"
+        },
+        {
+            "name": "Run bindings",
+            "request": "launch",
+            "preLaunchTask": "Generate Engine Wrappers",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+
+            // Default for Linux
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/${config:project_name}_tool_bindings.exe",
+
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_tool_bindings.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_tool_bindings.bin"
+            }
+        },
+        {
+            "name": "Run build",
+            "request": "launch",
+            "preLaunchTask": "Build Extension Into Project",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+
+            // Default for Linux
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/${config:project_name}_tool_build.exe",
+
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_tool_build.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_tool_build.bin"
+            }
         }
     ]
 }

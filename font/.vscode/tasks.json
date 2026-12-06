@@ -98,6 +98,30 @@
             "type": "shell",
             "command": "odin check . -no-entry-point -strict-style -vet",
             "group": "test"
+        },
+        {
+            "label": "Build Bake",
+            "type": "shell",
+            "command": "odin build tool/bake -strict-style -vet -out:${config:project_name}_tool_bake.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build tool/bake -strict-style -vet -out:${config:project_name}_tool_bake.bin -debug"
+            },
+            "osx": {
+                "command": "odin build tool/bake -strict-style -vet -out:${config:project_name}_tool_bake.bin -debug"
+            }
+        },
+        {
+            "label": "Build Measure Bench",
+            "type": "shell",
+            "command": "odin build tool/measure_bench -strict-style -vet -out:${config:project_name}_tool_measure_bench.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build tool/measure_bench -strict-style -vet -out:${config:project_name}_tool_measure_bench.bin -debug"
+            },
+            "osx": {
+                "command": "odin build tool/measure_bench -strict-style -vet -out:${config:project_name}_tool_measure_bench.bin -debug"
+            }
         }
     ]
 }

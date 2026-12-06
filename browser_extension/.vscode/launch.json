@@ -241,6 +241,86 @@
                 "type": "lldb",
                 "program": "${workspaceFolder}/${config:project_name}_shorts.bin"
             }
+        },
+        {
+            "name": "Debug Tests",
+            "request": "launch",
+            "preLaunchTask": "Build Tests",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+
+            // Default for Linux
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/${config:project_name}_test.exe",
+
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_test.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_test.bin"
+            }
+        },
+        {
+            "name": "Run build extension",
+            "request": "launch",
+            "preLaunchTask": "Build Build Extension",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+
+            // Default for Linux
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/${config:project_name}_demo_build_extension.exe",
+
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_demo_build_extension.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_demo_build_extension.bin"
+            }
+        },
+        {
+            "name": "Run youtube shorts host raylib",
+            "request": "launch",
+            "preLaunchTask": "Shorts: Options Page (raylib)",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+
+            // Default for Linux
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/${config:project_name}_youtube_shorts_host_raylib.exe",
+
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_youtube_shorts_host_raylib.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_youtube_shorts_host_raylib.bin"
+            }
+        },
+        {
+            "name": "Run youtube shorts native host",
+            "request": "launch",
+            "preLaunchTask": "Build Youtube Shorts Native Host",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+
+            // Default for Linux
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/${config:project_name}_youtube_shorts_native_host.exe",
+
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_youtube_shorts_native_host.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_youtube_shorts_native_host.bin"
+            }
         }
     ]
 }

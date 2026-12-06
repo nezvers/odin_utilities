@@ -62,6 +62,42 @@
             "type": "shell",
             "command": "odin check . -no-entry-point -strict-style -vet",
             "group": "test"
+        },
+        {
+            "label": "Build Portmap",
+            "type": "shell",
+            "command": "odin build tool/portmap -strict-style -vet -out:${config:project_name}_tool_portmap.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build tool/portmap -strict-style -vet -out:${config:project_name}_tool_portmap.bin -debug"
+            },
+            "osx": {
+                "command": "odin build tool/portmap -strict-style -vet -out:${config:project_name}_tool_portmap.bin -debug"
+            }
+        },
+        {
+            "label": "Build Probe",
+            "type": "shell",
+            "command": "odin build tool/probe -strict-style -vet -out:${config:project_name}_tool_probe.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build tool/probe -strict-style -vet -out:${config:project_name}_tool_probe.bin -debug"
+            },
+            "osx": {
+                "command": "odin build tool/probe -strict-style -vet -out:${config:project_name}_tool_probe.bin -debug"
+            }
+        },
+        {
+            "label": "Build Turn",
+            "type": "shell",
+            "command": "odin build tool/turn -strict-style -vet -out:${config:project_name}_tool_turn.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build tool/turn -strict-style -vet -out:${config:project_name}_tool_turn.bin -debug"
+            },
+            "osx": {
+                "command": "odin build tool/turn -strict-style -vet -out:${config:project_name}_tool_turn.bin -debug"
+            }
         }
     ]
 }
