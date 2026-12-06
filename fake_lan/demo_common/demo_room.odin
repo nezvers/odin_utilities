@@ -293,6 +293,7 @@ learnStart :: proc() {
     // Minecraft Bedrock, the Source and Quake families and a few high ranges
     learn_opened = fake_lan.LearnAddRange(learner, 19132, 19133)
     learn_opened = fake_lan.LearnAddRange(learner, 25000, 27999)
+    _ = fake_lan.LearnAddGroup(learner, {224, 0, 2, 60}, 4445)       // Minecraft Java announces to this group
     learn_started = p2p.LinkNow()
     stage = .LEARN
     fake_lan.LanLog(lan, "learning: %d UDP ports open", learn_opened)
@@ -316,7 +317,11 @@ learnUse :: proc(index: int) {
     fieldSet(&f_announce, fmt.tprintf("%d", entry.port))
     // the packet may say where the game listens: the matching toggle is switched on
     guessed: bit_set[fake_lan.ProfileFlag; u8] = fake_lan.LearnGuessFlags(&learner.heard[index])
-    announce_on, multicast_on, names_tcp, names_terraria = true, false, .TCP_PORT_IN_TEXT in guessed, .TCP_PORT_TERRARIA in guessed
+    announce_on, multicast_on, names_tcp, names_terraria = true, entry.group != {}, .TCP_PORT_IN_TEXT in guessed, .TCP_PORT_TERRARIA in guessed
+    if entry.group != {} {
+        scratch: [16]u8
+        fieldSet(&f_group, fake_lan.Ip4Format(entry.group, scratch[:]))
+    }
     fake_lan.LanLog(lan, "learned: announcement on UDP %d (%d datagrams, %d bytes)", entry.port, entry.count, entry.length)
     learnStop()
 }
@@ -510,7 +515,7 @@ drawLearn :: proc(ctx: ^kit.Context, top: f32) {
     kit.Label(ctx, {X0, y}, "Start your game now as the host (for example Terraria: Multiplayer, Host & Play, or Minecraft: Open to LAN).")
     y += 24
     if learner.active {
-        kit.Label(ctx, {X0, y}, fmt.tprintf("Listening on %d UDP ports (1024-9999, 19132-19133, 25000-27999) for broadcasts, about %d s left", learner.count, (int(left) + 9) / 10 * 10), kit.DARK_GRAY)
+        kit.Label(ctx, {X0, y}, fmt.tprintf("Listening on %d UDP ports (1024-9999, 19132-19133, 25000-27999) and the Minecraft group for broadcasts, about %d s left", learner.count, (int(left) + 9) / 10 * 10), kit.DARK_GRAY)
     } else {
         kit.Label(ctx, {X0, y}, "Done listening.", kit.DARK_GRAY)
     }
@@ -518,7 +523,7 @@ drawLearn :: proc(ctx: ^kit.Context, top: f32) {
     for &entry, index in learner.heard[:learner.heard_count] {
         if kit.Button(ctx, {X0, y, 70, 26}, "Use") { learnUse(index) }
         text: [32]u8
-        kit.Label(ctx, {X0 + 84, y + 4}, fmt.tprintf("UDP %d   %d datagrams   from %d.%d.%d.%d   %d bytes   %s", entry.port, entry.count, entry.from[0], entry.from[1], entry.from[2], entry.from[3], entry.length, fake_lan.LearnSampleText(&entry, text[:])))
+        kit.Label(ctx, {X0 + 84, y + 4}, fmt.tprintf("UDP %d%s   %d datagrams   from %d.%d.%d.%d   %d bytes   %s", entry.port, " (multicast)" if entry.group != {} else "", entry.count, entry.from[0], entry.from[1], entry.from[2], entry.from[3], entry.length, fake_lan.LearnSampleText(&entry, text[:])))
         if fake_lan.LearnGuessFlags(&entry) != {} { kit.Label(ctx, {X0 + 84, y + 20}, "(it names the game's TCP port: that toggle is switched on by Use)", kit.DARK_GRAY) }
         y += 42
     }
