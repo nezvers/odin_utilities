@@ -36,6 +36,7 @@ X0 :: 190                           // the kit's menu takes the left side
 FIELD_W :: 560
 EXIT_BUTTON :: kit.Rect{X0, 480, 160, 28}
 DEBUG_BUTTON :: kit.Rect{X0 + 180, 480, 200, 28}     // where every page ends it
+MAX_RETRIES :: 30                  // 30 rounds of 20 s: ten minutes to carry a code across
 CODE_LINE :: 56                     // characters of a code per drawn line
 
 link: ^p2p.Link
@@ -73,6 +74,7 @@ message_buffer: [200]u8
 message_error: bool                 // red and with the debug text on offer
 use_stun: bool
 now_ms: i64
+retries: int                        // times the guest started punching again while the host had no reply yet
 
 init :: proc(ctx: ^kit.Context) {
     use_stun = ctx.log == nil       // a test run stays off the internet
@@ -103,6 +105,7 @@ stop :: proc() {
     stage = .START
     code = ""
     paste_length = 0
+    retries = 0
 }
 
 // Tell the user something. It also goes into the log of the engine so the debug text has the whole story. An error is red and the debug text can be copied.
@@ -125,7 +128,8 @@ debugText :: proc() -> string {
         for peer in 0 ..< p2p.MAX_PEERS {
             state: p2p.PeerState = link.peers[peer].state
             if state == .EMPTY { continue }
-            fmt.sbprintfln(&builder, "peer %d %s: %v, %s", peer, p2p.LinkPeerName(link, peer), state, "relayed" if link.peers[peer].via_relay else "direct")
+            candidate: ^p2p.Peer = &link.peers[peer]
+            fmt.sbprintfln(&builder, "peer %d %s: %v, %s, its nat mapping %v filtering %v, %d candidates, punching since %d ms, last packet %d ms ago, retries %d", peer, p2p.LinkPeerName(link, peer), state, "relayed" if candidate.via_relay else "direct", candidate.nat_mapping, candidate.nat_filtering, candidate.candidate_count, now_ms - candidate.punch_start_ms, now_ms - candidate.rx_ms if candidate.rx_ms != 0 else -1, retries)
         }
     } else {
         fmt.sbprintln(&builder, "link: none")
@@ -273,6 +277,12 @@ update :: proc(ctx: ^kit.Context) {
             fake_lan.LanPeerConnected(lan, link, event.peer, now_ms)
             stage = .CONNECTED
         case .PEER_FAILED:
+            // a guest waits for the host to paste its reply code, which a person carries by hand and takes longer than the 20 s of one punching round: start again
+            if lan.role == .GUEST && stage == .GUEST_CODE && retries < MAX_RETRIES && p2p.LinkPeerRetry(link, event.peer, now_ms) {
+                retries += 1
+                report(false, "waiting for the host to add your reply code (try %d of %d)", retries, MAX_RETRIES)
+                continue
+            }
             report(true, "could not reach %s (a firewall or a strict router; try the other way round)", p2p.LinkPeerName(link, event.peer))
         case .PEER_LOST:
             fake_lan.LanPeerLost(lan, event.peer)
