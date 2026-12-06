@@ -314,7 +314,9 @@ learnUse :: proc(index: int) {
     if index < 0 || index >= learner.heard_count { return }
     entry: fake_lan.Heard = learner.heard[index]
     fieldSet(&f_announce, fmt.tprintf("%d", entry.port))
-    announce_on, multicast_on, names_tcp, names_terraria = true, false, false, false
+    // the packet may say where the game listens: the matching toggle is switched on
+    guessed: bit_set[fake_lan.ProfileFlag; u8] = fake_lan.LearnGuessFlags(&learner.heard[index])
+    announce_on, multicast_on, names_tcp, names_terraria = true, false, .TCP_PORT_IN_TEXT in guessed, .TCP_PORT_TERRARIA in guessed
     fake_lan.LanLog(lan, "learned: announcement on UDP %d (%d datagrams, %d bytes)", entry.port, entry.count, entry.length)
     learnStop()
 }
@@ -515,9 +517,10 @@ drawLearn :: proc(ctx: ^kit.Context, top: f32) {
     y += 34
     for &entry, index in learner.heard[:learner.heard_count] {
         if kit.Button(ctx, {X0, y, 70, 26}, "Use") { learnUse(index) }
-        text: [fake_lan.LEARN_SAMPLE]u8
+        text: [32]u8
         kit.Label(ctx, {X0 + 84, y + 4}, fmt.tprintf("UDP %d   %d datagrams   from %d.%d.%d.%d   %d bytes   %s", entry.port, entry.count, entry.from[0], entry.from[1], entry.from[2], entry.from[3], entry.length, fake_lan.LearnSampleText(&entry, text[:])))
-        y += 32
+        if fake_lan.LearnGuessFlags(&entry) != {} { kit.Label(ctx, {X0 + 84, y + 20}, "(it names the game's TCP port: that toggle is switched on by Use)", kit.DARK_GRAY) }
+        y += 42
     }
     if learner.heard_count == 0 {
         kit.Label(ctx, {X0, y}, "Nothing heard yet." if learner.active else "Nothing heard: is the game hosting? A game that announces by multicast (Minecraft) or on a port outside these ranges is not found.", kit.DARK_GRAY if learner.active else kit.RED)

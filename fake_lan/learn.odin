@@ -9,7 +9,7 @@ import "core:testing"
 
 LEARN_PORTS_MAX :: 16000
 LEARN_HEARD_MAX :: 8
-LEARN_SAMPLE :: 24
+LEARN_SAMPLE :: 128
 
 // What every network says anyway: NetBIOS, DHCP, mDNS, SSDP, WS-Discovery, LLMNR
 LEARN_IGNORED :: [?]u16{67, 68, 137, 138, 1900, 3702, 5353, 5355}
@@ -90,6 +90,15 @@ LearnEnd :: proc(learn: ^Learn) {
     learn.active = false
 }
 
+// Which way the heard datagram names the game's TCP port, if it does (the flags of an Announce): Minecraft's text or Terraria's number. Empty: it names none we know.
+LearnGuessFlags :: proc(entry: ^Heard) -> bit_set[ProfileFlag; u8] {
+    flags: bit_set[ProfileFlag; u8]
+    for flag in ProfileFlag {
+        if _, found := announcedPort(entry.sample[:entry.sample_length], {flag}); found { flags += {flag} }
+    }
+    return flags
+}
+
 // The first bytes of a heard datagram as text, unprintable bytes as dots
 LearnSampleText :: proc(entry: ^Heard, out: []u8) -> string {
     n: int = min(entry.sample_length, len(out))
@@ -125,6 +134,14 @@ test_learn_hears_a_broadcast_on_one_of_the_ports :: proc(t: ^testing.T) {
         text: [LEARN_SAMPLE]u8
         testing.expect_value(t, LearnSampleText(&learn.heard[0], text[:]), "game here")
     }
+    // the way a heard datagram names a TCP port
+    terraria: Heard
+    terraria.sample_length = copy(terraria.sample[:], []u8{0xf2, 0x03, 0, 0, 0x61, 0x1e, 0, 0})
+    testing.expect_value(t, LearnGuessFlags(&terraria), bit_set[ProfileFlag; u8]{.TCP_PORT_TERRARIA})
+    minecraft: Heard
+    minecraft.sample_length = copy(minecraft.sample[:], "[MOTD]a[/MOTD][AD]25565[/AD]")
+    testing.expect_value(t, LearnGuessFlags(&minecraft), bit_set[ProfileFlag; u8]{.TCP_PORT_IN_TEXT})
+    testing.expect_value(t, LearnGuessFlags(&Heard{}), bit_set[ProfileFlag; u8]{})
     // ignored ports are never opened
     LearnEnd(learn)
     testing.expect_value(t, LearnBegin(learn, 137, 138), 0)
