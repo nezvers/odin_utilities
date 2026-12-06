@@ -59,6 +59,8 @@ PacketKind :: enum u8 {
     SIGNAL,                         // an invite sent through the DERP relay (see derp_link.odin)
     WHO,                            // "is there a host of this channel?" to the channel key at the relay (no session yet, no tag)
     HERE,                           // the host's answer: its short invite
+    PROBE,                          // seq u32: a ping for the statistics (netstats.odin)
+    PROBE_ACK,                      // seq u32, packets opened u32
 }
 
 // How the NAT chooses the public port of a socket (RFC 4787 mapping behavior), measured by asking several STUN servers.
@@ -208,6 +210,7 @@ Peer :: struct {
     recv_seen: u64,
     recv_any: bool,
     rejected: u64,                  // packets that did not open: forged, damaged or sealed for another session
+    meter: PeerMeter,               // ping and loss figures, see netstats.odin
 }
 
 Link :: struct {
@@ -265,6 +268,7 @@ Link :: struct {
     // test hook: drop this percent of the received datagrams (pseudo random, so a pattern cannot line up with the resends)
     drop_percent: int,
     drop_state: u32,
+    probe_interval_ms: int,         // 0: no probes are sent, see LinkProbeSet
     datagram: [PACKET_HEADER + PACKET_CRYPTO + 8 + MAX_PAYLOAD + TURN_OVERHEAD + 16]byte,
 }
 
@@ -1088,6 +1092,7 @@ PeerOpen :: proc(link: ^Link, peer: ^Peer, data: []byte, plain: []byte) -> int {
     if !BoxOpen(plain, sealed, PacketNonce(counter, peer.id > link.id), peer.key) {
         return 0
     }
+    peer.meter.opened += 1
     if !peer.recv_any {
         peer.recv_any = true
         peer.recv_top = counter
@@ -1249,6 +1254,10 @@ LinkHandleDatagram :: proc(link: ^Link, from: net.Endpoint, data: []byte, now_ms
         if len(body) >= 4 {
             LinkHandleAck(peer, GetU16BE(body[0:]), GetU16BE(body[2:]), now_ms)
         }
+    case .PROBE:
+        PeerProbeReceived(link, peer, body)
+    case .PROBE_ACK:
+        PeerProbeAnswered(peer, body, now_ms)
     case .CLOSE:
         peer.state = .LOST
         LinkPushEvent(link, {kind = .PEER_LOST, peer = peer_index})
@@ -1477,6 +1486,7 @@ LinkUpdatePeer :: proc(link: ^Link, index: int, peer: ^Peer, now_ms: i64) {
     if peer.ack_due || now_ms - peer.tx_ms >= KEEPALIVE_MS {
         LinkSendAck(link, peer, now_ms)
     }
+    PeerMeterUpdate(link, peer, now_ms)
     // through a relay: keep trying the direct path, the first punch that is answered moves the connection (LinkHandleDatagram)
     if peer.via_relay && now_ms - peer.upgrade_ms >= DERP_UPGRADE_MS {
         peer.upgrade_ms = now_ms
@@ -1835,4 +1845,35 @@ LanAddressTest :: proc(t: ^testing.T) {
     testing.expect_value(t, LinkPeerPath(link, 0), PeerPath.DIRECT)
     link.peers[0].via_relay = true
     testing.expect_value(t, LinkPeerPath(link, 0), PeerPath.RELAY)
+}
+
+@(test)
+LinkStatsMeasureLossBothWaysTest :: proc(t: ^testing.T) {
+    host := new(Link)
+    defer free(host)
+    guest := new(Link)
+    defer free(guest)
+    testing.expect(t, LinkInit(host, {include_loopback = true}))
+    testing.expect(t, LinkInit(guest, {include_loopback = true}))
+    defer LinkClose(host)
+    defer LinkClose(guest)
+    now: i64
+    testing.expect(t, TestConnect(t, host, guest, &now))
+    LinkProbeSet(guest, PROBE_DEFAULT_MS)
+    LinkProbeSet(host, PROBE_DEFAULT_MS)
+    // clean link first: nothing lost, a round trip that exists
+    TestPump(host, guest, &now, 600)
+    clean: PeerStats = LinkPeerStats(guest, 0, now)
+    testing.expect(t, clean.rtt_ms >= 0, "a round trip was measured")
+    testing.expect(t, clean.loss_round >= 0 && clean.loss_round < 0.05, "no loss on a clean link")
+    testing.expect(t, clean.loss_out < 0.05 && clean.loss_in < 0.05)
+    // the host throws away 30 percent of what it receives: the guest's packets are lost on the way out
+    host.drop_percent = 30
+    TestPump(host, guest, &now, 700)
+    guest_view: PeerStats = LinkPeerStats(guest, 0, now)
+    host_view: PeerStats = LinkPeerStats(host, 0, now)
+    testing.expectf(t, guest_view.loss_out > 0.15 && guest_view.loss_out < 0.45, "the guest sees its own packets lost, got %v", guest_view.loss_out)
+    testing.expectf(t, host_view.loss_in > 0.15 && host_view.loss_in < 0.45, "the host sees the guest's packets missing, got %v", host_view.loss_in)
+    testing.expectf(t, guest_view.loss_round > 0.15 && guest_view.loss_round < 0.5, "probes come back less often, got %v", guest_view.loss_round)
+    testing.expect(t, guest_view.loss_in < 0.05, "what the host sends arrives")
 }

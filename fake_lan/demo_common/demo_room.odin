@@ -44,6 +44,7 @@ CODE_LINE :: 56                     // characters of a code per drawn line
 link: ^p2p.Link
 lan: ^fake_lan.FakeLan
 learner: ^fake_lan.Learn
+net_debug: bool                     // the optional network panel: ping and packet loss per member (turns the probes of the link on)
 learn_started: i64
 learn_opened: int
 stage: Stage
@@ -142,6 +143,8 @@ debugText :: proc() -> string {
             state: p2p.PeerState = link.peers[peer].state
             if state == .EMPTY { continue }
             candidate: ^p2p.Peer = &link.peers[peer]
+            stats: p2p.PeerStats = p2p.LinkPeerStats(link, peer, now_ms)
+            fmt.sbprintfln(&builder, "  link figures (probing %v): ping %.0f ms jitter %.0f ms, loss out %.2f in %.2f round %.2f (probes %d), reliable rtt %.0f ms, resent %d, in flight %d, tx %d rx %d, window full %d times", stats.probing, stats.rtt_ms, stats.jitter_ms, stats.loss_out, stats.loss_in, stats.loss_round, stats.probes, stats.reliable_rtt_ms, stats.resent, stats.in_flight, stats.tx_packets, stats.rx_packets, lan.stats.window_full)
             fmt.sbprintfln(&builder, "peer %d %s: %v, %s, its nat mapping %v filtering %v, %d candidates, punching since %d ms, last packet %d ms ago, retries %d", peer, p2p.LinkPeerName(link, peer), state, "relayed" if candidate.via_relay else "direct", candidate.nat_mapping, candidate.nat_filtering, candidate.candidate_count, now_ms - candidate.punch_start_ms, now_ms - candidate.rx_ms if candidate.rx_ms != 0 else -1, retries)
         }
     } else {
@@ -326,6 +329,8 @@ learnUse :: proc(index: int) {
     learnStop()
 }
 
+PROBE_MS :: 100                     // one probe per member every 100 ms: about 600 bytes a second
+
 update :: proc(ctx: ^kit.Context) {
     if stage == .LEARN && learner.active {
         fake_lan.LearnUpdate(learner)
@@ -333,6 +338,7 @@ update :: proc(ctx: ^kit.Context) {
     }
     if link == nil { return }
     now_ms = p2p.LinkNow()
+    p2p.LinkProbeSet(link, PROBE_MS if net_debug else 0)
     p2p.LinkUpdate(link, now_ms)
     for {
         event, ok := p2p.LinkPollEvent(link)
@@ -506,6 +512,8 @@ draw :: proc(ctx: ^kit.Context) {
             }
         }
     }
+    // the optional panel with ping and packet loss per member, on the pages where there are members
+    if stage == .CONNECTED || stage == .HOST_CODE { kit.Toggle(ctx, {X0 + 400, 480, 200, 28}, "Network debug", &net_debug) }
 }
 
 // The page that listens for the announcement of a game: start the game as the host while it runs
@@ -532,6 +540,35 @@ drawLearn :: proc(ctx: ^kit.Context, top: f32) {
     }
     if !learner.active && kit.Button(ctx, {X0 + 180, 480, 160, 28}, "Listen again") { learnStart() }
     if kit.Button(ctx, EXIT_BUTTON, "Back") { learnStop() }
+}
+
+// Ping and packet loss per member (the numbers come from p2p.LinkPeerStats; green under 5 percent loss, yellow under 20, red above, like the project the Link grew out of)
+lossColor :: proc(loss: f32) -> kit.Color {
+    if loss < 0 { return kit.DARK_GRAY }
+    if loss < 0.05 { return kit.DARK_GREEN }
+    if loss < 0.2 { return kit.ORANGE }
+    return kit.RED
+}
+
+percent :: proc(loss: f32) -> string { return "--" if loss < 0 else fmt.tprintf("%d%%", int(loss * 100 + 0.5)) }
+
+drawNetDebug :: proc(ctx: ^kit.Context, top: f32) -> f32 {
+    y: f32 = top
+    if link == nil { return y }
+    kit.Label(ctx, {X0, y}, "Network (ping: probes every 100 ms, loss: last 3 s; out = our packets lost, in = theirs)", kit.DARK_GRAY)
+    y += 22
+    for peer in 0 ..< p2p.MAX_PEERS {
+        if link.peers[peer].state != .CONNECTED { continue }
+        stats: p2p.PeerStats = p2p.LinkPeerStats(link, peer, now_ms)
+        worst: f32 = max(stats.loss_in, stats.loss_out, stats.loss_round)
+        ping: string = "--" if stats.rtt_ms < 0 else fmt.tprintf("%d ms", int(stats.rtt_ms + 0.5))
+        jitter: string = "--" if stats.jitter_ms < 0 else fmt.tprintf("%d ms", int(stats.jitter_ms + 0.5))
+        line: string = fmt.tprintf("%s   ping %s  jitter %s   loss out %s  in %s  round %s   window %d/%d  resent %d   %s", p2p.LinkPeerName(link, peer), ping, jitter, percent(stats.loss_out), percent(stats.loss_in), percent(stats.loss_round), stats.in_flight, p2p.WINDOW, stats.resent, "relayed" if stats.via_relay else "direct")
+        kit.Label(ctx, {X0 + 10, y}, line, lossColor(worst))
+        y += 22
+    }
+    kit.Label(ctx, {X0 + 10, y}, fmt.tprintf("data waited for a full window %d times, %d dropped", lan.stats.window_full, lan.stats.dropped), kit.DARK_GRAY)
+    return y + 26
 }
 
 // The other members one line each, also the ones that are still joining or could not be reached
@@ -622,6 +659,7 @@ drawConnected :: proc(ctx: ^kit.Context, top: f32) {
         kit.TextField(ctx, {right, top + 88, 400, 28}, paste[:], &paste_length, &paste_focus, "reply code of the guest")
         if kit.Button(ctx, {right + 410, top + 88, 140, 28}, "Accept reply") { acceptPasted() }
     }
+    if net_debug { y = drawNetDebug(ctx, y) }
     stats: fake_lan.Stats = lan.stats
     kit.Label(ctx, {X0, y}, fmt.tprintf("TCP connections %d   up %d B   down %d B", stats.tcp_connections, stats.tcp_bytes_up, stats.tcp_bytes_down))
     kit.Label(ctx, {X0, y + 22}, fmt.tprintf("UDP datagrams  up %d   down %d     announcements %d     dropped %d", stats.udp_up, stats.udp_down, stats.announces, stats.dropped))
