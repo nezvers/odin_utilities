@@ -47,7 +47,7 @@ BUILTIN_SOURCES :: [?]BuiltinSource{
     {"Warcraft III / StarCraft LAN", "t6112 u6112", "Host: create a LAN game. Guests: look in the LAN game list."},
     {"Source games (L4D2, CS, TF2)", "t27015 u27015-27020", "Host: start a LAN server. Guests: LAN tab of the server browser, or connect 127.0.0.1 in the console."},
     {"Quake / Doom engines", "u26000 u27910 u27960 u5029", "Host: start a server. Guests: connect to 127.0.0.1 (the game's own port)."},
-    {"Terraria (Join via IP)", "t7777", "Host: Multiplayer, Host & Play. Guests: Join via IP, 127.0.0.1, port 7777 (its LAN list is not forwarded yet)."},
+    {"Terraria (LAN list + Join via IP)", "t7777 a8888", "Host: Multiplayer, Host & Play. Guests: Join via IP 127.0.0.1 port 7777, or the list of local games."},
     {"Valheim (direct IP)", "u2456-2458", "Host: start a world. Guests: join by IP with 127.0.0.1:2456."},
     {"Don't Starve Together", "u10999", "Host: start a server. Guests: connect directly to 127.0.0.1."},
 }
