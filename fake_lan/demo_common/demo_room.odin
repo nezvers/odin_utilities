@@ -558,13 +558,13 @@ script: []kit.Step = {
     kit.Capture("terraria"),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         profile, problems := chosenProfile()
-        return problems == {} && !dropdown_open && fake_lan.ProfileName(&profile) == "Terraria (LAN game list)" && fake_lan.ProfileHasTcp(&profile, 7777) && profile.announce[0].port == 8888 && !multicast_on && announce_on && fieldText(&f_tcp) == "7777"
-    }, "the Terraria preset fills in its ports and the LAN game list announcement"),
+        return problems == {} && !dropdown_open && fake_lan.ProfileName(&profile) == "Terraria (Join via IP)" && fake_lan.ProfileHasTcp(&profile, 7777) && profile.announce_count == 0 && !announce_on && fieldText(&f_tcp) == "7777"
+    }, "the Terraria preset fills in its TCP port and no announcement"),
     kit.Click(HOST_BUTTON),
     kit.WaitUntil(proc(ctx: ^kit.Context) -> bool { return stage == .HOST_CODE }, "the invite code appears"),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         invite, ok := p2p.InviteDecode(code)
-        return ok && invite.kind == .INVITE && fake_lan.ProfileName(&lan.profile) == "LAN room" && lan.role == .HOST && lan.profile.announce_count > 0 && fake_lan.ProfileHasTcp(&lan.profile, 7777)
+        return ok && invite.kind == .INVITE && fake_lan.ProfileName(&lan.profile) == "LAN room" && lan.role == .HOST && fake_lan.ProfileHasTcp(&lan.profile, 7777)
     }, "the code of the room can be read back and names the host"),
     kit.Wait(2),
     kit.Click({X0 + 80, 494}),      // Cancel
