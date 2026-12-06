@@ -659,22 +659,24 @@ EffectRun :: proc(workspace: ^Workspace, settings: ^Settings, field: Field, fram
 }
 
 // The effect in two phases (capture.odin): the camera and the compression on `small` (the capture picture, loaded by `CaptureFromYiq`, with the planes of the frame before and of the replay of
-// keyframes at its size when it was made with room for them), then its planes drawn into `full` with hard pixels and everything else on that. Both fields at once only (`.BOTH`).
-EffectRunCaptured :: proc(full, small: ^Workspace, settings: ^Settings, frame: int, scale_factor: [2]f32, runner: Runner = {}) {
+// keyframes at its size when it was made with room for them), then its planes drawn into `full` with hard pixels (the rows of `field`) and everything else on that.
+// The picture has to be loaded whole (every row) and scaled to `small` before; the interleaved fields are not supported (use `EffectRun`).
+EffectRunCaptured :: proc(full, small: ^Workspace, settings: ^Settings, field: Field, frame: int, scale_factor: [2]f32, runner: Runner = {}) {
+    assert(field == .BOTH || field == .UPPER || field == .LOWER)
     ctx: Context = ContextMake(settings, full.height, frame, scale_factor)
     ctx.phase = .CAPTURE
     ctx.horizontal_scale, ctx.vertical_scale = 1, 1        // the halo and the other widths of the camera are in pixels of the capture picture
     rows: Rows = WorkspaceRows(small, 0, small.height)
     EffectField(&ctx, settings, &rows, runner)
-    CaptureExpand({small.y, small.i, small.q}, small.width, small.height, {full.y, full.i, full.q}, full.width, full.height, .BOTH, runner)
+    CaptureExpand({small.y, small.i, small.q}, small.width, small.height, {full.y, full.i, full.q}, full.width, full.height, field, runner)
     later: Settings = settings^
     later.resolution.aliasing = 0                // done by the capture scaling
     ctx = ContextMake(&later, full.height, frame, scale_factor)
     ctx.phase = .ANALOG
     ctx.sensed = true
-    rows = WorkspaceRows(full, 0, full.height)
+    rows = WorkspaceRows(full, 0, FieldRows(field, full.height))
     EffectField(&ctx, &later, &rows, runner)
-    FieldExpand(full, .BOTH)
+    FieldExpand(full, field)
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------

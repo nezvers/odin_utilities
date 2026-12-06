@@ -603,7 +603,9 @@ render :: proc(effect: ofx.OfxImageEffectHandle, in_args: ofx.OfxPropertySetHand
     wants_video: bool = videoWanted(comp, interval)
     // the camera and the codec work on the capture picture when it is smaller (NTSCRT): one pass over the picture before the analog stages, the caches of the replays at full size are not used then
     capture: CaptureSpec = CaptureSpecMake(&settings, width, height)
-    capture.wanted = capture.wanted && !interlaced && field == .BOTH && !wants_rate && !wants_video
+    interleaved: bool = field == .INTERLEAVED_UPPER || field == .INTERLEAVED_LOWER
+    capture.wanted = capture.wanted && !interlaced && !(interleaved && settings.signal) && !wants_rate && !wants_video
+    if capture.wanted && interleaved { field = .BOTH }       // without the signal the fields make no difference
     workspace, ok := instanceWorkspace(effect, inst, width, height, wants_previous || sense_first || capture.wanted, (wants_mosh || wants_rate || wants_video) && !capture.wanted, AliasWanted(settings.resolution) && !capture.wanted)
     if !ok { return ofx.OFX_STAT_ERR_MEMORY }
     small: Workspace
@@ -627,7 +629,7 @@ render :: proc(effect: ofx.OfxImageEffectHandle, in_args: ofx.OfxPropertySetHand
         }
     }
     defer if before.data != source.data { ofx.OfxImageRelease(effects, before) }
-    job^ = {workspace = workspace, source = source, output = output, window = window, field = field, host_field = ofx.OfxFieldToRender(properties, in_args), before = before, fields = fields}
+    job^ = {workspace = workspace, source = source, output = output, window = window, field = Field.BOTH if capture.wanted else field, host_field = ofx.OfxFieldToRender(properties, in_args), before = before, fields = fields}
     sense_first = sense_first && before.data != source.data
     loadSource(job, settings.camera, sense_first)
     if sense_first && !wants_previous { job.workspace.previous = {} }       // the room only held the sensed frame before
@@ -663,7 +665,7 @@ render :: proc(effect: ofx.OfxImageEffectHandle, in_args: ofx.OfxPropertySetHand
         }
         inst.mosh = {}
         aspect: f32 = f32(source.pixel_aspect)
-        EffectRunCaptured(&job.workspace, &small, &settings, frame, {1 / aspect, 1}, at.runner)
+        EffectRunCaptured(&job.workspace, &small, &settings, field, frame, {1 / aspect, 1}, at.runner)
         job.store = true
         ofx.OfxBandRun(threads, ofx.OfxCpus(threads), convertRows, job)
         return ofx.OFX_STAT_OK

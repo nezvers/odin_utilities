@@ -91,7 +91,9 @@ Render :: proc(input, output: string, options: Options) -> (written: int) {
     interlaced: bool = camera.enabled && (camera.fields == .WOVEN || camera.fields == .BLENDED) && settings.use_field == .BOTH
     // the camera and the codec of NTSCRT work on a smaller picture, the capture (capture.odin): a second workspace of that size holds them, the one of the picture the rest
     capture: ntsc.CaptureSpec = ntsc.CaptureSpecMake(&settings, width, height)
-    if interlaced { capture.wanted = false }
+    // the two fields of the interleaved kinds are worked one after the other: only a look without the NTSC signal (where the fields make no difference) takes the capture then
+    interleaved: bool = settings.use_field == .INTERLEAVED_UPPER || settings.use_field == .INTERLEAVED_LOWER
+    if interlaced || (interleaved && settings.signal) { capture.wanted = false }
     storage: []f32 = make([]f32, ntsc.WorkspaceFloats(width, height, interlaced, mosh && !capture.wanted, ntsc.AliasWanted(settings.resolution) && !capture.wanted))
     defer delete(storage)
     workspace: ntsc.Workspace = ntsc.WorkspaceMake(storage, width, height, ntsc.AliasWanted(settings.resolution) && !capture.wanted)
@@ -131,9 +133,10 @@ Render :: proc(input, output: string, options: Options) -> (written: int) {
         for pixel, i in scaled { alphas[i] = pixel.a }
         compose(scaled, options)
         field: ntsc.Field = ntsc.FieldOf(settings.use_field, frame)
+        if capture.wanted && interleaved { field = .BOTH }
         for y in 0 ..< height {
             for x in 0 ..< width { for k in 0 ..< 4 { rgba[x * 4 + k] = f32(scaled[y * width + x][k]) / 255 } }
-            ntsc.FieldLoadRow(&workspace, field, y, rgba)
+            ntsc.FieldLoadRow(&workspace, ntsc.Field.BOTH if capture.wanted else field, y, rgba)
         }
         workspace.sensed = false
         if interlaced && frame > 0 {
@@ -149,7 +152,7 @@ Render :: proc(input, output: string, options: Options) -> (written: int) {
             }
         }
         settings.compression.key_frame = ntsc.MoshIsKeyFrame(interval, frame)
-        if capture.wanted && field == .BOTH {
+        if capture.wanted {
             ntsc.CaptureFromYiq({workspace.y, workspace.i, workspace.q}, width, height, {small.y, small.i, small.q}, capture.width, capture.height, workspace.scratch, capture.aliasing, capture.one_chip, capture.one_field, {parts = options.threads, run = runParts})
             if mosh {
                 planes: ntsc.MoshPlanes = small.mosh
@@ -158,7 +161,7 @@ Render :: proc(input, output: string, options: Options) -> (written: int) {
                     small.mosh.active = true
                 }
             }
-            ntsc.EffectRunCaptured(&workspace, &small, &settings, frame, {1, 1}, {parts = options.threads, run = runParts})
+            ntsc.EffectRunCaptured(&workspace, &small, &settings, field, frame, {1, 1}, {parts = options.threads, run = runParts})
         } else {
         ntsc.EffectRun(&workspace, &settings, field, frame, {1, 1}, {parts = options.threads, run = runParts})
         }
