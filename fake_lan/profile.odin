@@ -1,5 +1,6 @@
 package fake_lan
 
+import "core:fmt"
 import "core:strconv"
 import "core:strings"
 import "core:testing"
@@ -95,7 +96,7 @@ ProfileParse :: proc(spec: string, name: string = "") -> (profile: Profile, ok: 
                 text = text[:bang]
             }
             if at := strings.index_byte(text, '@'); at >= 0 {
-                group, group_parsed := address4Parse(text[at + 1:])
+                group, group_parsed := Ip4Parse(text[at + 1:])
                 if !group_parsed { return {}, false }
                 announce.group = group
                 text = text[:at]
@@ -161,8 +162,7 @@ wordNext :: proc(rest: ^string) -> (word: string, ok: bool) {
 }
 
 // "a.b.c.d" as four bytes
-@(private)
-address4Parse :: proc(text: string) -> (address: [4]u8, ok: bool) {
+Ip4Parse :: proc(text: string) -> (address: [4]u8, ok: bool) {
     rest: string = text
     index: int
     for part in strings.split_iterator(&rest, ".") {
@@ -172,6 +172,81 @@ address4Parse :: proc(text: string) -> (address: [4]u8, ok: bool) {
         index += 1
     }
     return address, index == 4
+}
+
+// A list of ports for a text field: numbers and ranges (`7777, 27015-27020`) separated by spaces or commas into `out`. Empty text is no port. False when a word is not a port, a range is
+// backwards or `out` is full.
+PortsParse :: proc(text: string, out: []u16) -> (count: int, ok: bool) {
+    rest: string = text
+    for word in wordNext(&rest) {
+        first, last: int
+        if dash := strings.index_byte(word, '-'); dash >= 0 {
+            low, low_parsed := strconv.parse_int(word[:dash])
+            high, high_parsed := strconv.parse_int(word[dash + 1:])
+            if !low_parsed || !high_parsed { return 0, false }
+            first, last = low, high
+        } else {
+            number, parsed := strconv.parse_int(word)
+            if !parsed { return 0, false }
+            first, last = number, number
+        }
+        if first < 1 || last > 65535 || last < first { return 0, false }
+        for port in first ..= last {
+            if count >= len(out) { return 0, false }
+            out[count] = u16(port)
+            count += 1
+        }
+    }
+    return count, true
+}
+
+// The text for a field from ports: runs of three or more in a row become a range (`27015-27020`), the rest are listed (`7777, 7780`). Cut when `out` is too short.
+PortsFormat :: proc(ports: []u16, out: []u8) -> string {
+    written: int
+    put :: proc(out: []u8, written: ^int, text: string) {
+        for i in 0 ..< len(text) { if written^ < len(out) { out[written^] = text[i]; written^ += 1 } }
+    }
+    number: [16]u8
+    i: int
+    for i < len(ports) {
+        run: int = 1
+        for i + run < len(ports) && int(ports[i + run]) == int(ports[i]) + run { run += 1 }
+        if written > 0 { put(out, &written, ", ") }
+        if run >= 3 {
+            put(out, &written, fmt.bprintf(number[:], "%d-%d", ports[i], ports[i + run - 1]))
+            i += run
+        } else {
+            put(out, &written, fmt.bprintf(number[:], "%d", ports[i]))
+            i += 1
+        }
+    }
+    return string(out[:written])
+}
+
+// "a.b.c.d" of four bytes
+Ip4Format :: proc(address: [4]u8, out: []u8) -> string {
+    return fmt.bprintf(out, "%d.%d.%d.%d", address[0], address[1], address[2], address[3])
+}
+
+@(test)
+test_port_lists_for_text_fields_parse_and_format :: proc(t: ^testing.T) {
+    ports: [PORTS_MAX]u16
+    count, ok := PortsParse("7777, 7780 27015-27017", ports[:])
+    testing.expect(t, ok)
+    testing.expect_value(t, count, 5)
+    text: [64]u8
+    testing.expect_value(t, PortsFormat(ports[:count], text[:]), "7777, 7780, 27015-27017")
+    count, ok = PortsParse("", ports[:])
+    testing.expect(t, ok && count == 0)
+    testing.expect_value(t, PortsFormat(nil, text[:]), "")
+    for bad in ([]string{"x", "0", "70000", "5-3", "1-99999", "1-"}) {
+        _, parsed := PortsParse(bad, ports[:])
+        testing.expectf(t, !parsed, "%q is not a port list", bad)
+    }
+    _, fits := PortsParse("1-20", ports[:])
+    testing.expect(t, !fits, "more ports than the list holds")
+    group: [16]u8
+    testing.expect_value(t, Ip4Format({224, 0, 2, 60}, group[:]), "224.0.2.60")
 }
 
 @(test)
