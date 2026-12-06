@@ -177,6 +177,7 @@ EditorWorker :: struct {
 EditorVideo :: struct {
     input, output: [fb.PATH_MAX]u8,
     input_length, output_length: int,
+    crf: int,                               // the quality of the encode: 0 best, 51 worst
     stage: int,                             // 0 preparing (ffmpeg may be downloaded), 1 cutting into frames, 2 rendering, 3 encoding
     frame, frames: int,                     // the frame being rendered and how many there are
     cancel: bool,
@@ -205,6 +206,7 @@ EditorRequest :: enum {
     NONE,
     OPEN_PICTURE,
     OPEN_VIDEO,
+    SAVE_VIDEO,
     SAVE_PICTURE,
     OPEN_PRESET,
     SAVE_PRESET,
@@ -243,6 +245,7 @@ EditorState :: struct {
     render_ms: f32,
     worker: EditorWorker,
     video: EditorVideo,
+    video_crf: int,                                 // the quality of the next video (the slider)
     load_id: ui.Id,
     slider_id: ui.Id,                               // the last double slider declared (a script drags it)
     slider_index: int,
@@ -298,6 +301,7 @@ editorInit :: proc(ctx: ^kit.Context) {
     s.pixels = make([]u8, EDITOR_MAX_WIDTH * EDITOR_MAX_HEIGHT * 4)
     s.file_bytes = make([]u8, EDITOR_FILE_CAPACITY)
     s.threads = 8
+    s.video_crf = 18
     s.zoom = 0
     s.kit_context = ctx
     ofx.OfxMockThreadsReset()
@@ -733,14 +737,13 @@ editorUpdate :: proc(ctx: ^kit.Context, s: ^EditorState, async: bool = false) {
 // ------------------------------------------------------------------------------------------------------------------------
 // Video: the chain on every frame of a video file, with ffmpeg (found or downloaded once by ffmpeg_setup)
 
-// The video `path` goes through the chain into `<name>_ntsc.mp4` beside it, on the worker (the window shows a progress dialog and the chain is not touched meanwhile)
-editorVideoStart :: proc(s: ^EditorState, path: string) {
+// The video `input` goes through the chain into the file `output` (mp4, webm or gif by its suffix), on the worker (the window shows a progress dialog and the chain is not touched meanwhile)
+editorVideoStart :: proc(s: ^EditorState, input, output: string) {
     editorWait(s)
     v: ^EditorVideo = &s.video
-    dot: int = strings.last_index_byte(path, '.')
-    stem: string = path[:dot] if dot > 0 else path
-    v.input_length = copy(v.input[:], path)
-    v.output_length = copy(v.output[:], fmt.tprintf("%s_ntsc.mp4", stem))
+    v.input_length = copy(v.input[:], input)
+    v.output_length = copy(v.output[:], output)
+    v.crf = s.video_crf
     v.stage, v.frame, v.frames, v.cancel, v.ok, v.error_length = 0, 0, 0, false, false, 0
     editorSubmit(s, true)
 }
@@ -808,7 +811,7 @@ editorVideoRun :: proc(s: ^EditorState) {
     }
     sync.atomic_store(&v.frame, len(names))
     sync.atomic_store(&v.stage, 3)
-    args: []string = ffmpeg_setup.EncodeArguments(ffmpeg.path, fmt.tprintf("%s/%%06d.png", out_work), input, output, fps, 18)
+    args: []string = ffmpeg_setup.EncodeArguments(ffmpeg.path, fmt.tprintf("%s/%%06d.png", out_work), input, output, fps, v.crf)
     encode, _, encode_err, encode_error := os.process_exec({command = args}, context.temp_allocator)
     if encode_error != nil || encode.exit_code != 0 {
         videoError(v, "encoding failed: %s", strings.trim_space(string(encode_err)))
@@ -1103,6 +1106,7 @@ editorApplyChain :: proc(s: ^EditorState, text: string) -> int {
 // The controls
 
 EDITOR_PICTURE_FILTERS := [?]fb.Filter{{name = "Pictures", extensions = {"png", "jpg", "jpeg", "bmp"}}}
+EDITOR_VIDEO_OUT_FILTERS := [?]fb.Filter{{name = "Videos", extensions = {"mp4", "webm", "gif"}}}
 EDITOR_VIDEO_FILTERS := [?]fb.Filter{{name = "Videos", extensions = {"mp4", "mov", "mkv", "webm", "avi", "m4v", "gif"}}}
 EDITOR_PNG_FILTERS := [?]fb.Filter{{name = "PNG", extensions = {"png"}}}
 EDITOR_PLUGIN_FILTERS := [?]fb.Filter{{name = "OFX plug-ins", extensions = {"ofx"}}}
@@ -1250,6 +1254,8 @@ editorDraw :: proc(ctx: ^kit.Context) {
                 ui.UiLabelDim(c, "View")
                 ui.UiCombo(c, "##zoom", EDITOR_ZOOMS[:], &s.zoom, {ui.Fixed(90), {}})
                 ui.UiSwitch(c, "Play##play", &s.play)
+                ui.UiLabelDim(c, "Video quality (CRF)")
+                ui.UiSliderInt(c, "##video_crf", &s.video_crf, 0, 51, {ui.Fixed(90), {}})
                 // the picture is behind the controls while a worker renders (never in a scripted run: it renders at once)
                 if s.worker.working { ui.UiLabelColored(c, "rendering...", {255, 190, 90, 255}) }
                 ui.UiSpacer(c)
@@ -1312,7 +1318,10 @@ editorDraw :: proc(ctx: ^kit.Context) {
     result: fb.Result = fb.UiFileBrowser(c, browser)
     if result.kind == .OPENED {
         #partial switch s.request {
-        case .OPEN_VIDEO: editorVideoStart(s, result.path)
+        case .OPEN_VIDEO:
+            s.video.input_length = copy(s.video.input[:], result.path)
+            dot: int = strings.last_index_byte(result.path, '.')
+            editorRequest(s, .SAVE_VIDEO, fmt.tprintf("%s_ntsc.mp4", result.path[:dot] if dot > 0 else result.path))
         case .OPEN_PICTURE:
             name: string = fb.PathFileName(result.path)
             editorLoadPicture(ctx, s, s.file_bytes[:len(result.data)], name)
@@ -1329,17 +1338,19 @@ editorDraw :: proc(ctx: ^kit.Context) {
             }
         }
     }
+    if result.kind == .SAVED && s.request == .SAVE_VIDEO { editorVideoStart(s, string(s.video.input[:s.video.input_length]), result.path) }
     ui.UiEnd(c)
     ui.UiRender(c)
 }
 
-editorRequest :: proc(s: ^EditorState, request: EditorRequest) {
+editorRequest :: proc(s: ^EditorState, request: EditorRequest, name: string = "") {
     s.request = request
     s.notice_length = 0
     switch request {
     case .NONE:
     case .OPEN_PICTURE: fb.FileBrowserOpen(&s.browser, s.file_bytes[:], EDITOR_PICTURE_FILTERS[:])
     case .OPEN_VIDEO: fb.FileBrowserOpenPath(&s.browser, EDITOR_VIDEO_FILTERS[:])
+    case .SAVE_VIDEO: fb.FileBrowserSavePath(&s.browser, name, EDITOR_VIDEO_OUT_FILTERS[:])
     case .OPEN_PRESET: fb.FileBrowserOpen(&s.browser, s.preset_text[:], EDITOR_PRESET_FILTERS[:])
     case .OPEN_CHAIN: fb.FileBrowserOpen(&s.browser, s.preset_text[:], EDITOR_PRESET_FILTERS[:])
     case .SAVE_CHAIN: fb.FileBrowserSave(&s.browser, transmute([]u8)editorChainText(s), "ntsc_chain.json", EDITOR_PRESET_FILTERS[:])
@@ -1775,7 +1786,7 @@ editorScript: []kit.Step = {
         made, _, _, made_error := os.process_exec({command = {ffmpeg.path, "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc=duration=0.5:size=160x120:rate=10", "-pix_fmt", "yuv420p", clip}}, context.temp_allocator)
         if made_error != nil || made.exit_code != 0 { return false }
         s: ^EditorState = editor
-        editorVideoStart(s, clip)
+        editorVideoStart(s, clip, fmt.tprintf("%s/clip_ntsc.mp4", folder))
         editorWait(s)
         counted, count, _, count_error := os.process_exec({command = {ffmpeg_setup.FfprobeOf(ffmpeg.path), "-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", fmt.tprintf("%s/clip_ntsc.mp4", folder)}}, context.temp_allocator)
         return s.video.ok && s.video.frames == 5 && count_error == nil && counted.exit_code == 0 && strings.trim_space(string(count)) == "5"

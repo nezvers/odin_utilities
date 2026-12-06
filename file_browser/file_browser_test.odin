@@ -251,6 +251,13 @@ test_errors_keep_the_dialog_open_and_say_what_went_wrong :: proc(t: ^testing.T) 
     testing.expect_value(t, path_result.kind, ResultKind.OPENED)
     testing.expect(t, strings.has_suffix(path_result.path, "cat.png") && len(path_result.data) == 0)
 
+    // a path to write: the name comes back and nothing was written
+    FileBrowserSavePath(browser, "new_video.mp4", {})
+    chooseInside(t, browser, disk.root)
+    saved_path: Result = FileBrowserUpdate(browser)
+    testing.expect_value(t, saved_path.kind, ResultKind.SAVED)
+    testing.expect(t, strings.has_suffix(saved_path.path, "new_video.mp4") && !os.exists(saved_path.path))
+
     small: [3]u8
     FileBrowserOpen(browser, small[:], {})
     FileBrowserSelect(browser, ListingFind(&browser.listing, "cat.png"))

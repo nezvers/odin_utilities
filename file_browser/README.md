@@ -17,6 +17,7 @@ if result.kind == .OPENED { /* result.path, result.data (the bytes, in your buff
 // from a button
 file_browser.FileBrowserOpenPath(&browser, filters)                              // only the path of the chosen file (result.path), nothing is read: for a video that another program opens
 file_browser.FileBrowserOpen(&browser, buffer[:], filters)                     // filters: {name = "Pictures", extensions = {"png", "jpg"}}
+file_browser.FileBrowserSavePath(&browser, "out.mp4", filters)                    // only the path to write (result.path): the program writes the file itself
 file_browser.FileBrowserSave(&browser, bytes, "picture.png", filters)
 ```
 - `IoPlatform()` is the disk on a desktop (`IoOs`) and the file chooser plus a download in a web page (`IoWeb`, needs `file_browser.js`, see `demo_web`). `IoMemory` is a file system in fixed memory for tests.
