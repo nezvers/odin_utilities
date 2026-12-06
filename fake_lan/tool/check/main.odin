@@ -79,6 +79,7 @@ learnPorts :: proc(args: []string) -> int {
     learn: ^fake_lan.Learn = new(fake_lan.Learn)
     started: time.Tick = time.tick_now()
     opened: int = fake_lan.LearnBegin(learn, first, last)
+    _ = fake_lan.LearnAddGroup(learn, {224, 0, 2, 60}, 4445)       // Minecraft Java announces to this group
     fmt.printfln("listening on %d UDP ports (%d..%d), opened in %v; start the game as the host now", opened, first, last, time.tick_since(started))
     for time.duration_seconds(time.tick_since(started)) < 30 {
         fake_lan.LearnUpdate(learn)
@@ -86,7 +87,7 @@ learnPorts :: proc(args: []string) -> int {
     }
     for &entry in learn.heard[:learn.heard_count] {
         text: [fake_lan.LEARN_SAMPLE]u8
-        fmt.printfln("UDP %d: %d datagrams, first %d bytes from %d.%d.%d.%d: %s", entry.port, entry.count, entry.length, entry.from[0], entry.from[1], entry.from[2], entry.from[3], fake_lan.LearnSampleText(&entry, text[:]))
+        fmt.printfln("UDP %d%s: %d datagrams, first %d bytes from %d.%d.%d.%d: %s", entry.port, " (group 224.0.2.60)" if entry.group != {} else "", entry.count, entry.length, entry.from[0], entry.from[1], entry.from[2], entry.from[3], fake_lan.LearnSampleText(&entry, text[:]))
     }
     if learn.heard_count == 0 { fmt.println("nothing heard") }
     fake_lan.LearnEnd(learn)
