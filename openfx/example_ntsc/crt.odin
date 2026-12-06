@@ -23,6 +23,7 @@ CrtMask :: enum u8 {
     PAIR,           // two pixel columns: magenta (red and blue lit), green (green lit); the mask of crt-aperture and crt-hyllian at the output resolution
     ALTERNATE,      // red lit on the even pixel columns, blue on the odd ones, green never: the mask of crtsim at the output resolution (its mask picture tiles a source pixel)
     COUPLED_PAIR,   // the coupled triad over two pixel columns: the gains of the first two rows of the table (what the NTSCRT engine draws for crt-aperture: red and blue swap, green stays)
+    SUPER,          // stripes of red, green and blue one internal pixel wide, averaged over the output pixel (the engine draws the shader at 1920 wide and averages down): mask dark is the gain of the other channels, mask light of the lit one
 }
 
 CrtBeam :: enum u8 {
@@ -86,7 +87,7 @@ CRT_LOOKS :: [?]CrtLook{
     // the next three are the shaders as the NTSCRT app draws them (its default parameters, not those of the .slangp files), fitted to renders of its command line at 1280 x 960 from 320 x 240 (CRT_REFERENCE.md)
     {input_gamma = 2.1524, output_gamma = 2.1571, boost = 1.5514, scan_min = 0.5238, scan_max = 1.258, scan_shape = 0.8, scan_phase = 0, glow = 0.1939, glow_radius = 0.0025, mask = .NONE, mask_dark = 0.7, mask_light = 1.0, glow_late = true},      // NTSCRT glow_gauss
     {input_gamma = 1.9979, output_gamma = 2.1628, boost = 1.3003, scan_min = 0.4942, scan_max = 1.2905, scan_shape = 0.8, scan_phase = 0, glow = 0.3496, glow_radius = 0.00175, mask = .NONE, mask_dark = 0.7, mask_light = 1.0, glow_late = true},      // NTSCRT glow_lanczos
-    {input_gamma = 2.65, output_gamma = 2.45, boost = 1.6, scan_min = 0.825, scan_max = 1.725, scan_shape = 0.65, scan_phase = 0.0625, glow = 0.165, glow_radius = 0.001, mask = .COUPLED_PAIR, triad = {0.89, 0.75, 0.6725, 0.735, 0.75, 0.8275, 1, 1, 1}, smooth = true},      // NTSCRT aperture: the smoothstep beam (averaged over the row) and the red / blue swapping mask of the engine, fitted at 320 and 1280
+    {input_gamma = 2.6, output_gamma = 2.4, boost = 1.5, scan_min = 0.7333, scan_max = 1.6102, scan_shape = 0.8926, scan_phase = 0.075, glow = 0.14, glow_radius = 0.003, mask = .SUPER, mask_dark = 0.6321, mask_light = 1.2117, smooth = true},      // NTSCRT aperture: smoothstep beam and stripes averaged over the row and the pixel, fitted at the source size, 4 times it and with a Downscale
 }
 
 crtLookApply :: proc(crt: ^Crt, look: int) {
@@ -607,13 +608,42 @@ passCrtWarpCompute :: proc(whole: Rows, rows: ^Rows, crt: Crt, plane: int, total
 CrtMaskRow :: struct {
     gain:   [48][3]f32,
     period: int,
+    steps:  f32,                        // supersampled stripes: table entries a pixel advances (of 48 a period of three internal pixels); 0: the table repeats every `period` pixels
 }
 
-crtMaskRowMake :: proc(crt: Crt, y: int) -> CrtMaskRow {
+// The table entry of pixel x
+crtMaskIndex :: #force_inline proc(m: CrtMaskRow, x: int) -> int {
+    if m.steps == 0 { return x % m.period }
+    at: f32 = f32(x) * m.steps
+    return int(at - 48 * math.floor(at / 48)) % 48
+}
+
+CRT_INTERNAL_WIDTH :: 1920              // the width the NTSCRT engine draws the shader at before it averages down to the output (a flat grey shows it: the stripes of 960, 1280 and 1920 wide pictures follow it)
+
+crtMaskRowMake :: proc(crt: Crt, y: int, width: int) -> CrtMaskRow {
     row: CrtMaskRow
+    if crt.mask == .SUPER {
+        // an output pixel covers `across` internal pixels of stripes of three; entry k is the mean over the pixel whose start is k / 16 internal pixels into a period
+        across: f32 = f32(CRT_INTERNAL_WIDTH) / f32(max(width, 1))
+        row.period, row.steps = 48, across * 16
+        for k in 0 ..< 48 {
+            start: f32 = f32(k) / 16
+            for p in 0 ..< 3 { row.gain[k][p] = crt.mask_dark + (crt.mask_light - crt.mask_dark) * crtStripeShare(start, start + across, p) }
+        }
+        return row
+    }
     row.period = 6 * max(crt.mask_size, 1)
     for x in 0 ..< row.period { for p in 0 ..< 3 { row.gain[x][p] = crtMaskGain(crt, x, y, p) } }
     return row
+}
+
+// The share of [a, b) (internal pixels) that stripe `channel` of the repeating red, green, blue covers
+crtStripeShare :: proc(a, b: f32, channel: int) -> f32 {
+    below :: proc(t: f32, channel: int) -> f32 {          // the length of the stripe before t
+        whole: f32 = math.floor(t / 3)
+        return whole + clamp(t - 3 * whole - f32(channel), 0, 1)
+    }
+    return (below(b, channel) - below(a, channel)) / (b - a)
 }
 
 crtMaskGain :: proc(crt: Crt, x, y, channel: int) -> f32 {
@@ -623,6 +653,7 @@ crtMaskGain :: proc(crt: Crt, x, y, channel: int) -> f32 {
     case .NONE: return 1
     case .ALTERNATE: return crt.mask_light if (channel == 0 && column % 2 == 0) || (channel == 2 && column % 2 == 1) else crt.mask_dark
     case .PAIR: return crt.mask_light if (column % 2 == 0) == (channel != 1) else crt.mask_dark
+    case .SUPER: return 1
     case .COUPLED_PAIR: return crt.triad[3 * (column % 2) + channel]
     case .COUPLED: return crt.triad[3 * (column % 3) + channel]
     case .GRILLE:
@@ -680,7 +711,7 @@ passCrtBloomRow :: proc(rows: ^Rows, crt: Crt, row, at, total: int) {
     centre: f32 = weights[radius]
     shares: []f32 = rows.scratch[row * width:(row + 1) * width]
     planes: [3][]f32 = {rows.y, rows.i, rows.q}
-    mask: CrtMaskRow = crtMaskRowMake(crt, at)
+    mask: CrtMaskRow = crtMaskRowMake(crt, at, width)
     for p in 0 ..< 3 {
         data: []f32 = planes[p][row * width:(row + 1) * width]
         phase: int = 0
@@ -692,8 +723,7 @@ passCrtBloomRow :: proc(rows: ^Rows, crt: Crt, row, at, total: int) {
                 round_edge = clamp((crt.corner_size - math.sqrt(qx * qx + qy * qy)) * crt.corner_smooth, 0, 1)
             }
             data[x] = data[x] * mask.gain[phase][p] * crt.boost * round_edge
-            phase += 1
-            if phase == mask.period { phase = 0 }
+            phase = crtMaskIndex(mask, x + 1)
         }
         // Blocks of pixels: most of a picture stays below white, and a block whose neighbourhood cannot reach it (the light of the pixel plus the brightest light within the blur radius, times the
         // bloom, stays below white: the spill is a weighted mean of that light, so ratio is 0) needs no blur at all
@@ -756,7 +786,7 @@ passCrtMask :: proc(rows: ^Rows, crt: Crt, total: int) {
         }
         v: f32 = (f32(at) + 0.5) / f32(total) * 2 - 1
         planes: [3][]f32 = {rows.y, rows.i, rows.q}
-        mask: CrtMaskRow = crtMaskRowMake(crt, at)
+        mask: CrtMaskRow = crtMaskRowMake(crt, at, width)
         phase: int = 0
         for x in 0 ..< width {
             round_edge: f32 = 1
@@ -766,8 +796,7 @@ passCrtMask :: proc(rows: ^Rows, crt: Crt, total: int) {
                 round_edge = clamp((crt.corner_size - math.sqrt(qx * qx + qy * qy)) * crt.corner_smooth, 0, 1)
             }
             for p in 0 ..< 3 { planes[p][row * width + x] *= mask.gain[phase][p] * crt.boost * round_edge }
-            phase += 1
-            if phase == mask.period { phase = 0 }
+            phase = crtMaskIndex(mask, x + 1)
         }
     }
 }
@@ -786,7 +815,7 @@ passCrtFinish :: proc(ctx: ^Context, rows: ^Rows, crt: Crt, total: int) {
         if bloom && !late { passCrtBloomRow(rows, crt, row, at, total) }
         masked: bool = bloom || late
         v: f32 = (f32(at) + 0.5) / f32(total) * 2 - 1
-        mask: CrtMaskRow = crtMaskRowMake(crt, at)
+        mask: CrtMaskRow = crtMaskRowMake(crt, at, width)
         phase: int = 0
         for x in 0 ..< width {
             k: int = row * width + x
@@ -804,8 +833,7 @@ passCrtFinish :: proc(ctx: ^Context, rows: ^Rows, crt: Crt, total: int) {
                 c[p] = clamp(c[p], 0, 1)
             }
             rows.y[k], rows.i[k], rows.q[k] = RgbToYiq(c[0], c[1], c[2])
-            phase += 1
-            if phase == mask.period { phase = 0 }
+            phase = crtMaskIndex(mask, x + 1)
         }
     }
 }
@@ -1153,4 +1181,19 @@ test_the_source_columns_make_a_soft_spot_of_a_pixel_and_keep_a_flat_picture :: p
     testing.expect_value(t, crtColumns(Crt{}, Resolution{}, 1280, 960), 1280)
     testing.expect_value(t, crtColumns(Crt{columns = 320}, Resolution{}, 1280, 960), 320)
     testing.expect_value(t, crtColumns(Crt{}, Resolution{enabled = true, width = 128}, 1280, 960), 128)
+}
+
+@(test)
+test_the_supersampled_stripes_average_the_internal_pixels_a_pixel_covers :: proc(t: ^testing.T) {
+    testing.expect_value(t, crtStripeShare(0, 1, 0), f32(1))                     // one internal pixel: the stripe itself
+    testing.expect_value(t, crtStripeShare(0, 1, 1), f32(0))
+    testing.expect(t, abs(crtStripeShare(0, 3, 2) - 1.0 / 3) < 1e-6, "a whole period: a third for every stripe")
+    testing.expect(t, abs(crtStripeShare(0, 1.5, 0) - 2.0 / 3) < 1e-6, "one and a half internal pixels")
+    crt: Crt
+    crt.mask, crt.mask_dark, crt.mask_light = .SUPER, 0.5, 1.5
+    flat: CrtMaskRow = crtMaskRowMake(crt, 0, 640)                                // three internal pixels a pixel: the same gain everywhere
+    for k in 0 ..< 48 { testing.expectf(t, abs(flat.gain[k][0] - 0.8333333) < 1e-4, "entry %d: %v", k, flat.gain[k][0]) }
+    wide: CrtMaskRow = crtMaskRowMake(crt, 0, 1920)                               // one internal pixel a pixel: red lit on every third
+    testing.expect(t, wide.gain[crtMaskIndex(wide, 0)][0] > wide.gain[crtMaskIndex(wide, 1)][0], "red is lit on the first pixel of three")
+    testing.expect_value(t, crtMaskIndex(wide, 3), crtMaskIndex(wide, 0))
 }
