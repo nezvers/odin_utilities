@@ -455,11 +455,10 @@ passCrtScanlinesTwoLines :: proc(whole: Rows, rows: ^Rows, crt: Crt, lines: int,
     width, total: int = rows.width, whole.count
     data: []f32 = workPlane(whole, plane)
     out: []f32 = rows.scratch
-    period: f32 = f32(total) / f32(max(lines, 1))
-    if period <= 1.0001 {
-        copy(out[:rows.count * width], workPlane(rows^, plane))
-        return
-    }
+    period: f32 = max(f32(total) / f32(max(lines, 1)), 1)
+    // The engine draws the shader at CRT_INTERNAL_WIDTH and averages down: a row is the mean of the internal rows it covers (about 1.5 of them at 1280 wide, 6 at 320), which also keeps the
+    // brightness of a picture with a line to every row (a single sample at the middle of a row would see the peak of the beam only)
+    samples: int = clamp(int(math.round(f32(CRT_INTERNAL_WIDTH) * 0.75 / f32(max(total, 1)))), 1, 8)
     table: [CRT_LINE_WEIGHTS + 1]f32
     soft: bool = crt.scan_shape < 1
     for k in 0 ..= CRT_LINE_WEIGHTS {
@@ -473,20 +472,25 @@ passCrtScanlinesTwoLines :: proc(whole: Rows, rows: ^Rows, crt: Crt, lines: int,
     }
     min_width, max_width: f32 = crt.scan_min * 1.44, crt.scan_max / 1.5
     for row in 0 ..< rows.count {
-        v: f32 = (f32(rows.first + row) + 0.5) / period - 0.5 - crt.scan_phase      // the position in lines, a line's middle at a whole number
-        first: int = int(math.floor(v))
-        fp: f32 = v - f32(first)
-        // the rows of the two lines (clamped to the picture: the edge lines repeat)
-        r0: int = clamp(int(math.floor((f32(clamp(first, 0, lines - 1)) + 0.5) * period)), 0, total - 1)
-        r1: int = clamp(int(math.floor((f32(clamp(first + 1, 0, lines - 1)) + 0.5) * period)), 0, total - 1)
-        line0, line1: []f32 = data[r0 * width:][:width], data[r1 * width:][:width]
-        for x in 0 ..< width {
-            c0, c1: f32 = line0[x], line1[x]
-            lum0: f32 = min_width + (max_width - min_width) * clamp(c0, 0, 1)
-            lum1: f32 = min_width + (max_width - min_width) * clamp(c1, 0, 1)
-            w0: f32 = crtLineWeight(&table, CRT_TWO_LINES_STRENGTH * fp / (lum0 * lum0 + 1e-7))
-            w1: f32 = crtLineWeight(&table, CRT_TWO_LINES_STRENGTH * (1 - fp) / (lum1 * lum1 + 1e-7))
-            out[row * width + x] = c0 * w0 + c1 * w1
+        for x in 0 ..< width { out[row * width + x] = 0 }
+        for sample in 0 ..< samples {
+            at: f32 = f32(rows.first + row) + 0.5 + ((f32(sample) + 0.5) / f32(samples) - 0.5)
+            v: f32 = at / period - 0.5 - crt.scan_phase                                  // the position in lines, a line's middle at a whole number
+            first: int = int(math.floor(v))
+            fp: f32 = v - f32(first)
+            // the rows of the two lines (clamped to the picture: the edge lines repeat)
+            r0: int = clamp(int(math.floor((f32(clamp(first, 0, lines - 1)) + 0.5) * period)), 0, total - 1)
+            r1: int = clamp(int(math.floor((f32(clamp(first + 1, 0, lines - 1)) + 0.5) * period)), 0, total - 1)
+            line0, line1: []f32 = data[r0 * width:][:width], data[r1 * width:][:width]
+            share: f32 = 1 / f32(samples)
+            for x in 0 ..< width {
+                c0, c1: f32 = line0[x], line1[x]
+                lum0: f32 = min_width + (max_width - min_width) * clamp(c0, 0, 1)
+                lum1: f32 = min_width + (max_width - min_width) * clamp(c1, 0, 1)
+                w0: f32 = crtLineWeight(&table, CRT_TWO_LINES_STRENGTH * fp / (lum0 * lum0 + 1e-7))
+                w1: f32 = crtLineWeight(&table, CRT_TWO_LINES_STRENGTH * (1 - fp) / (lum1 * lum1 + 1e-7))
+                out[row * width + x] += (c0 * w0 + c1 * w1) * share
+            }
         }
     }
 }
