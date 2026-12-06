@@ -86,7 +86,7 @@ CRT_LOOKS :: [?]CrtLook{
     // the next three are the shaders as the NTSCRT app draws them (its default parameters, not those of the .slangp files), fitted to renders of its command line at 1280 x 960 from 320 x 240 (CRT_REFERENCE.md)
     {input_gamma = 2.1524, output_gamma = 2.1571, boost = 1.5514, scan_min = 0.5238, scan_max = 1.258, scan_shape = 0.8, scan_phase = 0, glow = 0.1939, glow_radius = 0.0025, mask = .NONE, mask_dark = 0.7, mask_light = 1.0, glow_late = true},      // NTSCRT glow_gauss
     {input_gamma = 1.9979, output_gamma = 2.1628, boost = 1.3003, scan_min = 0.4942, scan_max = 1.2905, scan_shape = 0.8, scan_phase = 0, glow = 0.3496, glow_radius = 0.00175, mask = .NONE, mask_dark = 0.7, mask_light = 1.0, glow_late = true},      // NTSCRT glow_lanczos
-    {input_gamma = 2.9, output_gamma = 2.4, boost = 1.45, scan_min = 1.175, scan_max = 2.0, scan_shape = 0.65, scan_phase = 0.1, glow = 0.215, glow_radius = 0.001, mask = .COUPLED_PAIR, triad = {1.015, 0.75, 0.735, 0.735, 0.75, 0.8275, 1, 1, 1}, smooth = true},      // NTSCRT aperture: the smoothstep beam and the red / blue swapping mask of the engine, fitted at 320 and 1280
+    {input_gamma = 2.65, output_gamma = 2.45, boost = 1.6, scan_min = 0.825, scan_max = 1.725, scan_shape = 0.65, scan_phase = 0.0625, glow = 0.165, glow_radius = 0.001, mask = .COUPLED_PAIR, triad = {0.89, 0.75, 0.6725, 0.735, 0.75, 0.8275, 1, 1, 1}, smooth = true},      // NTSCRT aperture: the smoothstep beam (averaged over the row) and the red / blue swapping mask of the engine, fitted at 320 and 1280
 }
 
 crtLookApply :: proc(crt: ^Crt, look: int) {
@@ -172,6 +172,7 @@ passCrtColumns :: proc(rows: ^Rows, crt: Crt, columns: int) {
 CRT_TABLE :: 4096
 CRT_BEAM_TABLE :: 1024
 CRT_AA_TABLE :: 128
+CRT_SMOOTH_SAMPLES :: 16
 
 CrtPower :: struct {
     exponent: f32,
@@ -491,7 +492,7 @@ passCrtScanlinesTwoLines :: proc(whole: Rows, rows: ^Rows, crt: Crt, lines: int,
 passCrtScanlines :: proc(rows: ^Rows, crt: Crt, lines, total: int) {
     width: int = rows.width
     period: f32 = max(f32(total) / f32(max(lines, 1)), 1)
-    if period <= 1.0001 && crt.beam != .SMOOTH { return }       // the smoothstep beam also weighs a picture with a line to every row (its weight is not 1 at the middle)
+    if period <= 1.0001 && crt.beam != .SMOOTH { return }       // the smoothstep beam also weighs a picture with a line to every row (the mean of its weight is a half, not 1)
     beam: [CRT_BEAM_TABLE + 1]f32
     beam_d: f32 = -1
     for row in 0 ..< rows.count {
@@ -521,13 +522,24 @@ passCrtScanlines :: proc(rows: ^Rows, crt: Crt, lines, total: int) {
         line: f32 = math.floor(at / period)
         d: f32 = abs(at - (line + 0.5) * period) / period            // 0 at the middle of the scanline, 0.5 halfway to the next
         if crt.beam == .SMOOTH {
+            // The engine renders the shader finer than the output and averages, so a row takes the mean of the weight over its own extent: the weight integrates to one half of a line for any beam
+            // size up to a line, which keeps the brightness of the picture the same at every output size (at a line per row the mean of the whole line, no gaps and no peak)
+            for k in 0 ..= CRT_AA_TABLE {
+                size: f32 = max(crt.scan_min + (crt.scan_max - crt.scan_min) * math.pow(f32(k) / CRT_AA_TABLE, 1 / crt.scan_shape), 0.05)
+                sum: f32
+                for sample in 0 ..< CRT_SMOOTH_SAMPLES {
+                    place: f32 = at - 0.5 + (f32(sample) + 0.5) / CRT_SMOOTH_SAMPLES
+                    t: f32 = clamp(1 - 2 * abs(place - (math.floor(place / period) + 0.5) * period) / period / size, 0, 1)
+                    sum += t * t * (3 - 2 * t) / size
+                }
+                beam[k] = sum / CRT_SMOOTH_SAMPLES
+            }
             for plane in 0 ..< 3 {
                 data: []f32 = workPlane(rows^, plane)
                 for x in row * width ..< (row + 1) * width {
-                    value: f32 = clamp(data[x], 0, 1)
-                    size: f32 = max(crt.scan_min + (crt.scan_max - crt.scan_min) * math.pow(value, 1 / crt.scan_shape), 0.05)
-                    t: f32 = clamp(1 - 2 * d / size, 0, 1)
-                    data[x] *= t * t * (3 - 2 * t) / size
+                    at_value: f32 = clamp(data[x], 0, 1) * CRT_AA_TABLE
+                    k: int = min(int(at_value), CRT_AA_TABLE - 1)
+                    data[x] *= beam[k] + (beam[k + 1] - beam[k]) * (at_value - f32(k))
                 }
             }
             continue
