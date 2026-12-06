@@ -36,6 +36,7 @@ X0 :: 190                           // the kit's menu takes the left side
 FIELD_W :: 560
 EXIT_BUTTON :: kit.Rect{X0, 480, 160, 28}
 DEBUG_BUTTON :: kit.Rect{X0 + 180, 480, 200, 28}     // where every page ends it
+RELAY_SERVER :: 4                   // the relay the host starts with (a relay that stays down is replaced by the library)
 MAX_RETRIES :: 30                  // 30 rounds of 20 s: ten minutes to carry a code across
 CODE_LINE :: 56                     // characters of a code per drawn line
 
@@ -73,11 +74,13 @@ message: string                     // the last thing to tell the user, a view o
 message_buffer: [200]u8
 message_error: bool                 // red and with the debug text on offer
 use_stun: bool
+use_relay: bool                      // a free DERP relay carries the join: the guest needs no reply code to paste back, and strict NATs still connect
 now_ms: i64
 retries: int                        // times the guest started punching again while the host had no reply yet
 
 init :: proc(ctx: ^kit.Context) {
     use_stun = ctx.log == nil       // a test run stays off the internet
+    use_relay = use_stun
     copy(name_buffer[:], "player")
     name_length = len("player")
     presetSelect(0)
@@ -124,7 +127,8 @@ debugText :: proc() -> string {
     fmt.sbprintfln(&builder, "fields: tcp [%s] udp [%s] announce %v [%s] multicast %v [%s] names tcp port %v, problems %v, tcp ports %d udp ports %d", fieldText(&f_tcp), fieldText(&f_udp), announce_on, fieldText(&f_announce), multicast_on, fieldText(&f_group), names_tcp, problems, profile.tcp_count, profile.udp_count)
     fmt.sbprintfln(&builder, "engine: role %v has profile %v, profile name %s", lan.role, lan.has_profile, fake_lan.ProfileName(&lan.profile))
     if link != nil {
-        fmt.sbprintfln(&builder, "link: role %v, nat mapping %v filtering %v, candidates %d, stun %v", link.role, link.nat_mapping, link.nat_filtering, link.candidate_count, use_stun)
+        fmt.sbprintfln(&builder, "link: role %v, nat mapping %v filtering %v, candidates %d, stun %v, relay wanted %v, relay state %v server %d", link.role, link.nat_mapping, link.nat_filtering, link.candidate_count, use_stun, use_relay, link.derp.state, link.derp.server)
+        if link.derp.failure != "" { fmt.sbprintfln(&builder, "relay failure (%v): %s", link.derp.failure_kind, link.derp.failure) }
         for peer in 0 ..< p2p.MAX_PEERS {
             state: p2p.PeerState = link.peers[peer].state
             if state == .EMPTY { continue }
@@ -170,7 +174,7 @@ nameText :: proc() -> string {
 }
 
 // A fresh link that starts gathering its addresses; false (with a message) when the socket cannot be opened
-begin :: proc() -> bool {
+begin :: proc(relay_server: int = 0) -> bool {
     link = new(p2p.Link)
     if !p2p.LinkInit(link, {include_loopback = !use_stun}) {
         free(link)
@@ -181,6 +185,8 @@ begin :: proc() -> bool {
     servers: [p2p.STUN_MAX_SERVERS]net.Endpoint
     count: int
     if use_stun { count = p2p.LinkResolveStun(servers[:]) }
+    // the relay connects while the addresses are gathered (LinkGathered waits for it)
+    if relay_server > 0 && !p2p.LinkDerpBegin(link, relay_server, p2p.LinkNow()) { fake_lan.LanLog(lan, "the relay %d cannot be used", relay_server) }
     p2p.LinkGatherBegin(link, servers[:count], p2p.LinkNow())
     return true
 }
@@ -276,6 +282,10 @@ update :: proc(ctx: ^kit.Context) {
         case .PEER_CONNECTED:
             fake_lan.LanPeerConnected(lan, link, event.peer, now_ms)
             stage = .CONNECTED
+        case .DERP_READY:
+            fake_lan.LanLog(lan, "relay ready: %s", p2p.LinkDerpHost(link))
+        case .DERP_FAILED:
+            report(true, "the relay could not be used: %s (%s)", link.derp.failure, p2p.DerpAdvice(link.derp.failure_kind))
         case .PEER_FAILED:
             // a guest waits for the host to paste its reply code, which a person carries by hand and takes longer than the 20 s of one punching round: start again
             if lan.role == .GUEST && stage == .GUEST_CODE && retries < MAX_RETRIES && p2p.LinkPeerRetry(link, event.peer, now_ms) {
@@ -303,7 +313,7 @@ update :: proc(ctx: ^kit.Context) {
             stage = .HOST_CODE
         }
     case .GUEST_GATHER:
-        if p2p.LinkGathered(link) {
+        if p2p.LinkGathered(link) && link.derp.state != .CONNECTING {
             if p2p.LinkJoin(link, pending, nameText(), now_ms) {
                 fake_lan.LanGuest(lan)
                 code, _ = p2p.InviteEncode(p2p.LinkMakeInvite(link), code_buffer[:])
@@ -363,9 +373,10 @@ draw :: proc(ctx: ^kit.Context) {
         kit.Toggle(ctx, {X0, y - 2, 132, 28}, "Names TCP port", &names_tcp)
         hint(ctx, y - 6, "the announcement says where the game listens (Minecraft)")
         y += 52
-        if kit.Button(ctx, {X0, y, 200, 32}, "Host LAN") && problems == {} && begin() { stage = .HOST_GATHER }
+        if kit.Button(ctx, {X0, y, 200, 32}, "Host LAN") && problems == {} && begin(RELAY_SERVER if use_relay else 0) { stage = .HOST_GATHER }
         if kit.Button(ctx, {X0 + 220, y, 200, 32}, "Join LAN") { stage, message, message_error = .GUEST_INPUT, "", false }
-        if .NOTHING in problems { kit.Label(ctx, {X0 + 440, y + 8}, "nothing to forward: fill in a port or the announcement", kit.RED) }
+        kit.Toggle(ctx, {X0 + 440, y, 300, 32}, "Relay: no reply code to paste", &use_relay)
+        if .NOTHING in problems { kit.Label(ctx, {X0 + 440, y + 40}, "nothing to forward: fill in a port or the announcement", kit.RED) }
         if f_howto_shown() {
             kit.Label(ctx, {X0, y + 50}, fake_lan.ProfileBuiltinHowto(preset), kit.DARK_BLUE)
             kit.Label(ctx, {X0, y + 72}, "Not tried against the real game yet: when it does not connect, change the fields above.", kit.DARK_GRAY)
@@ -404,7 +415,7 @@ draw :: proc(ctx: ^kit.Context) {
             invite, ok := p2p.InviteDecode(string(paste[:paste_length]))
             if !ok || invite.kind != .INVITE {
                 report(true, "that is not an invite code")
-            } else if begin() {
+            } else if begin(int(invite.derp_server) if use_relay else 0) {
                 pending, message, message_error, stage = invite, "", false, .GUEST_GATHER
             }
         }
@@ -413,7 +424,11 @@ draw :: proc(ctx: ^kit.Context) {
         kit.Label(ctx, {X0, y}, "Send this reply code back to the host:")
         y = drawCode(ctx, y + 24)
         if kit.Button(ctx, {X0, y + 6, 140, 26}, "Copy code") { kit.ClipboardSet(ctx, code) }
-        kit.Label(ctx, {X0, y + 46}, "Connecting as soon as the host adds it...")
+        if link.derp.state == .READY {
+            kit.Label(ctx, {X0, y + 46}, "Connecting through the relay: no reply code needs to be sent back (the code above is only a fallback).")
+        } else {
+            kit.Label(ctx, {X0, y + 46}, "Connecting as soon as the host adds it...")
+        }
         if kit.Button(ctx, EXIT_BUTTON, "Cancel") { stop() }
     case .CONNECTED:
         drawConnected(ctx, y)
@@ -517,6 +532,8 @@ PRESET_TERRARIA :: kit.Vec2{X0 + 340, 146 + 4 * 28 + 14}      // the fifth entry
 
 script: []kit.Step = {
     kit.Wait(3),
+    // a window run has no log, so the relay is on by default: the script stays off the internet
+    kit.Check(proc(ctx: ^kit.Context) -> bool { use_relay = false; return true }, "the script runs without the relay"),
     kit.Capture("start"),
     kit.Wait(1),
     kit.Click(PRESET_BUTTON),
