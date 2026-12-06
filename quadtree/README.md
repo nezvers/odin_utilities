@@ -1,4 +1,17 @@
 # Quadtree
+
+## Build and run
+
+Run from this folder (`cd quadtree`); the commands for checking the whole repository are in the root [README](../README.md).
+
+```sh
+odin test . -strict-style -vet            # tests
+odin run demo_raylib                      # demo on raylib
+odin run demo_karl2d                      # the same demos on Karl2D (needs the Karl2D fork next to the libraries)
+odin run tool/bench -o:speed
+odin test demo_common -strict-style -vet  # demo scripts, headless
+```
+
 Immediate mode broad phase for 2D rectangles, without allocations: the tree is rebuilt every frame (clear, insert everything, query). Nothing is kept between frames, so there is no remove, no move and no handle to keep valid, and your own arrays stay the owner of the objects.
 The size of the tree is given by compile time parameters, all memory is inside of the `Quadtree` value (put it in a global or in your own struct). Functions fail (return false) instead of growing.
 

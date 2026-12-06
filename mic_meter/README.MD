@@ -1,4 +1,15 @@
 # Mic peak meter
+
+## Build and run
+
+Run from this folder (`cd mic_meter`); the commands for checking the whole repository are in the root [README](../README.md).
+
+```sh
+odin test . -strict-style -vet            # tests
+odin run demo_karl2d                      # the same demos on Karl2D (needs the Karl2D fork next to the libraries)
+odin test demo_common -strict-style -vet  # demo scripts, headless
+```
+
 MiniAudio based mic peak meter.
 Usable for user microphone volume as an app input.
 `odin run demo_karl2d` (Karl2D needs to be next to the other libraries).
@@ -18,7 +29,7 @@ if mic_meter.MicInit(&mic) {        // opens miniaudio and starts the first capt
 A failed `MicInit` (no device, or it does not start) has already released miniaudio: no `MicFinit` after it. The peak falls once per frame of audio, so a stereo device falls as fast as a mono one.
 
 ## Demos and tests
-`odin test mic_meter -strict-style -vet` tests the peak logic with fed samples (no hardware). `odin run demo_karl2d` (Karl2D needs to be next to the other libraries): the demo from `demo_common`, written once against the
+`odin test . -strict-style -vet` tests the peak logic with fed samples (no hardware). `odin run demo_karl2d` (Karl2D needs to be next to the other libraries): the demo from `demo_common`, written once against the
 demo kit (`odin_utilities/demo_kit`). Its script of simulated input chooses devices with the mouse and with the keyboard:
 `odin test demo_common -strict-style -vet` plays it headless on whatever microphone the machine has.
 

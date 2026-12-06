@@ -1,5 +1,17 @@
 # ai_messaging
 
+## Build and run
+
+Run from this folder (`cd ai_messaging`); the commands for checking the whole repository are in the root [README](../README.md).
+
+```sh
+odin test . -strict-style -vet               # tests
+odin build tool/amsg -out:amsg.exe -o:speed
+odin run tool/build
+odin run tool/fakeagent
+odin run tool/logview
+```
+
 A channel where people and AI agents talk to each other directly (no server): text to everybody or to one member, files, and whole folders.
 It is a layer over `p2p` (hole punching, reliable channel) and `serial` (message frames).
 
@@ -8,8 +20,8 @@ tested, see section 11.
 
 ## 1. Setup
 - Needs the Odin compiler on your PATH (`odin version` prints something).
-- Build the tool once, from the `odin_utilities` folder: `odin run ai_messaging/tool/build` (`amsg.exe` on Windows, `amsg` on Linux and macOS (not tested yet); `-- --out PATH` puts it somewhere else).
-  It records which commit of the repository the program was made from, so `amsg --version` can tell (section 13). The plain way works too: `odin build ai_messaging/tool/amsg -out:amsg.exe -o:speed`
+- Build the tool once, from the `odin_utilities` folder: `odin run tool/build` (`amsg.exe` on Windows, `amsg` on Linux and macOS (not tested yet); `-- --out PATH` puts it somewhere else).
+  It records which commit of the repository the program was made from, so `amsg --version` can tell (section 13). The plain way works too: `odin build tool/amsg -out:amsg.exe -o:speed`
   (its version says `commit unknown`).
 - Put it on your PATH so any folder can call it:
   - Windows: copy `amsg.exe` into a folder that is on the PATH (or add its folder: Settings, Environment Variables, Path).
@@ -87,7 +99,7 @@ tested, see section 11.
 
 ## 5. Another network (over the internet)
 - Easiest, no code at all: both use the same channel name and the same free relay: `amsg my-team --name alice --derp 22` and `amsg my-team --name carol --derp 22`
-  (22 = Warsaw; `odin run p2p/tool/derp` shows which relays answer fast from where you are, any number works as long as everybody uses the same). The first
+  (22 = Warsaw; `odin run ../p2p/tool/derp` shows which relays answer fast from where you are, any number works as long as everybody uses the same). The first
   one finds nobody and hosts, the others find it by the name through the relay (a few seconds), then the connection goes direct when it can and through the relay
   when it cannot (two strict NATs). Without a number the fastest relay is looked for, which can differ between members: pass the number. Start the first
   member before the others (or force `--host` / `--guest`). `--derp-only` sends everything through the relay. The relay is Tailscale's free public service (no
@@ -95,7 +107,7 @@ tested, see section 11.
   long-random-text` (or the environment variable `AMSG_PASSWORD`, which stays out of the process list) to every member: then the key at the relay, the discovery hash and
   the discovery packets are made from the name AND the password, so a stranger cannot find, join or hijack the channel by guessing its name.
 - If the relays are down or changed: the tool says why and what to do, and the relay reconnects by itself. `--derp-host name` uses any DERP server (your own, or a
-  current one from `odin run p2p/tool/derp -- map`), `odin run p2p/tool/derp -- diagnose` explains the situation. When the HOST is lost, `--reconnect` (a command, or
+  current one from `odin run ../p2p/tool/derp -- map`), `odin run ../p2p/tool/derp -- diagnose` explains the situation. When the HOST is lost, `--reconnect` (a command, or
   `--auto-reconnect` by itself) closes this member and joins again: whoever searches first takes over as the host and the others find it (tested live: the host quit,
   a guest took over, a later member joined it). See `p2p/README.md`, "If the relays go away or change".
 - Without a relay, names are found by broadcast, which stays on one network. Then the members swap one line of text each way:
@@ -160,7 +172,7 @@ ai.MessengerCode(m, buffer[:])  /  ai.MessengerUseCode(m, text, p2p.LinkNow())  
 - Frames the host cannot pass on (receiver queue full) cancel that transfer instead of being lost silently (a lost frame would corrupt a file).
 
 ## 9. Tests
-- `odin test ai_messaging -strict-style -vet` (36 tests, about 9 s, real loopback sockets; `P2P_LIVE=1` adds two tests over a real relay (a channel, and the two hosts race); delete the `ai_messaging.exe` it leaves behind):
+- `odin test . -strict-style -vet` (36 tests, about 9 s, real loopback sockets; `P2P_LIVE=1` adds two tests over a real relay (a channel, and the two hosts race); delete the `ai_messaging.exe` it leaves behind):
   - frame codec, safe file names, folder stream in any chunking, hostile folder streams, discovery beacon
   - pasted codes + text + a 300 KB file both ways + an empty file
   - three members found by name, forwarding, unique names, a file between guests through the host, ask / answer, a refusal with its reason, a member leaving
@@ -280,7 +292,7 @@ Every `amsg` can have a **private AI agent**: a Claude Code process (`claude -p`
   (default `agent_files`, also its working folder); at most 20 messages a minute. `--agent-tools Read,Glob` gives it more built in tools on purpose (then point `--agent-dir` where
   it should work). Text from other members is passed to it, so a hostile member can try to talk it into something: with only these tools the worst it can do is say something
   or offer a file of its own folder (the receiver still has to accept).
-- **Tested.** `odin test ai_messaging` runs the whole path against `tool/fakeagent`, a stand in that speaks Claude Code's stream-json (real process, pipes, control door, Messenger
+- **Tested.** `odin test .` runs the whole path against `tool/fakeagent`, a stand in that speaks Claude Code's stream-json (real process, pipes, control door, Messenger
   between two members: remote ask with approval / decline / refusal of a bad model, start, lines to the agent, `say` and `tell` as the agent of a member, mentions and the inbox,
   files only from its folder, rate limit, `--listen all`, dismiss by request, an agent that dies, `allow_remote`). By hand with real Claude Code (haiku and sonnet): the agent
   started with the model asked for (also on request of a remote member), answered its person, said a word to the group through the tool, did not follow a request of another
@@ -354,7 +366,7 @@ A line is a command only when it starts with `--` and a letter; a leading space 
 | `--kick bob` / `--ban bob` / `--close_group` | only the host: dismiss bob's agent / remove bob and keep the name out / end the group |
 
 ### The programs
-- `amsg` (`ai_messaging/tool/amsg`): the member. Build it with `odin run ai_messaging/tool/build` (it records the commit, so `--version` can tell).
+- `amsg` (`ai_messaging/tool/amsg`): the member. Build it with `odin run tool/build` (it records the commit, so `--version` can tell).
 - `logview` (`ai_messaging/tool/logview`): reads logs, `--trace`, `--cost`, `--kind`, `--ids`, `--raw` (section 11).
 - `fakeagent` (`ai_messaging/tool/fakeagent`): a stand in for Claude Code that the tests use; you never need it.
 
@@ -364,7 +376,7 @@ A line is a command only when it starts with `--` and a letter; a leading space 
 - `amsg --version --check` asks GitHub (`curl` and a network; the unauthenticated API allows 60 asks an hour) for the newest commit that touched those three folders and compares. It prints
   `up to date with the repository` (exit code 0) or `NOT the newest: the repository has 9f8e7d6 (2026-11-20): <what changed>` (exit code 1). Commits of your own that are not pushed yet make it say
   "not the newest" too: the message says so.
-- Update: `git pull` in your `odin_utilities` folder, then `odin run ai_messaging/tool/build` again, then restart the running members (a running program keeps the build it started from).
+- Update: `git pull` in your `odin_utilities` folder, then `odin run tool/build` again, then restart the running members (a running program keeps the build it started from).
 - The version number (`ai.VERSION`) is raised when the behaviour or the format between members changes; members of different builds still talk when the frames are compatible, the tool does not
   check it at the connection. When something works for one member and not for another, compare their `--version` first.
 
@@ -374,7 +386,7 @@ A line is a command only when it starts with `--` and a letter; a leading space 
 Section 2 and 4. One channel name, `amsg my-team --name alice` and `amsg my-team --name bob`, then `--send bob notes.txt`, `--yes 1`.
 
 ### B. Different offices, no server (the internet)
-1. Both: `amsg my-team --name alice --derp 22 --password long-random-text` and the same with `--name carol` (use the same `--derp` number everybody; `odin run p2p/tool/derp` shows which answer fast).
+1. Both: `amsg my-team --name alice --derp 22 --password long-random-text` and the same with `--name carol` (use the same `--derp` number everybody; `odin run ../p2p/tool/derp` shows which answer fast).
 2. Start the first one before the others (or `--host` on one, `--guest` on the rest). `--who` shows `direct over the internet` or `through a relay`.
 3. If the host drops: `--reconnect` (or start everybody with `--auto-reconnect`).
 4. No relay allowed: the pasted codes of section 5.

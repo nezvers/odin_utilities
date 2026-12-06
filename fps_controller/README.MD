@@ -1,5 +1,16 @@
 ﻿# FPS Controller
 
+## Build and run
+
+Run from this folder (`cd fps_controller`); the commands for checking the whole repository are in the root [README](../README.md).
+
+```sh
+odin test . -strict-style -vet            # tests
+odin run demo_raylib                      # demo on raylib
+odin run demo_karl2d                      # the same demos on Karl2D (needs the Karl2D fork next to the libraries)
+odin test demo_common -strict-style -vet  # demo scripts, headless
+```
+
 First person movement and camera animation: strafe jumping, boomer shooter velocity, head bob, lean and recoil. Framework agnostic: the library reads no
 device and draws nothing, it moves a `Player` and gives a `View` (position, target, up, field of view) for any renderer.
 
@@ -17,7 +28,7 @@ fps.PlayerView(&player, &view)
 - Based on the raylib example `core_3d_camera_fps.c`.
 
 ## Files
-- `fps_controller.odin` - the player, the movement and the camera animation. Tests: `odin test fps_controller -strict-style -vet`.
+- `fps_controller.odin` - the player, the movement and the camera animation. Tests: `odin test . -strict-style -vet`.
 - `box3d/mover_box3d.odin` - glue for Box3D (`vendor:box3d`): the player as a capsule mover. Every frame it gathers collision planes (`World_CollideMover`),
   solves them (`SolvePlanes`), casts the move (`World_CastMover`), clips the velocity (`ClipVector`) and pushes the dynamic bodies it touches.
   Ported from the Box2D `GeometricMover` sample. Physics only, no drawing.

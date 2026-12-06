@@ -1,5 +1,13 @@
 # Serial
 
+## Build and run
+
+Run from this folder (`cd serial`); the commands for checking the whole repository are in the root [README](../README.md).
+
+```sh
+odin test . -strict-style -vet  # tests
+```
+
 Binary files for level editors and saves. A small writer and reader, chunks, and a file frame. Builds for js_wasm32 (the tests are in `serial_test.odin`).
 
 ```

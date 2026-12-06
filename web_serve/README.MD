@@ -1,5 +1,14 @@
 # Web serve
 
+## Build and run
+
+Run from this folder (`cd web_serve`); the commands for checking the whole repository are in the root [README](../README.md).
+
+```sh
+odin test . -strict-style -vet                              # tests
+odin run tool -- ../web_build/demo_karl2d/game/bin/web --open
+```
+
 A small static file server to try a web build (see `web_build`) in a browser. A browser refuses wasm from `file://`, so `bin/web` has to be served.
 
 - GET and HEAD, content types by extension (`application/wasm` for wasm), a folder gets its `index.html`.
@@ -17,15 +26,15 @@ web_serve.ServerRun(&server)                                    // or call Serve
 
 ## Tool
 ```
-odin run web_serve/tool -- web_build/demo_karl2d/game/bin/web --open
+odin run tool -- ../web_build/demo_karl2d/game/bin/web --open
 ```
 `--port N` (default 8000), `--open` opens the browser, `--isolated` sends COOP/COEP, `--any` listens on every interface so a phone on the same network can open the page.
 Build and serve the web_build demo:
 ```
-odin run web_build/demo_karl2d/build_web -- -o:size      (from web_build/)
-odin run web_serve/tool -- web_build/demo_karl2d/game/bin/web --open
+odin run ../web_build/demo_karl2d/build_web -- -o:size      (from ../web_build/)
+odin run tool -- ../web_build/demo_karl2d/game/bin/web --open
 ```
 
 ## Tests
-`odin test web_serve -strict-style -vet`. The tests use real sockets on the loopback address with a free port: files and folders, a wasm larger than one chunk byte for byte,
+`odin test . -strict-style -vet`. The tests use real sockets on the loopback address with a free port: files and folders, a wasm larger than one chunk byte for byte,
 404/403/405/400, HEAD, an idle connection next to a normal one, isolation headers.

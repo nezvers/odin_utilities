@@ -1,5 +1,20 @@
 # font
 
+## Build and run
+
+Run from this folder (`cd font`); the commands for checking the whole repository are in the root [README](../README.md).
+
+```sh
+odin test . -strict-style -vet                                                                  # tests
+odin run demo_raylib                                                                            # demo on raylib
+odin run demo_karl2d                                                                            # the same demos on Karl2D (needs the Karl2D fork next to the libraries)
+odin run tool/bake -- font.ttf out.atlas [--method scanline] [--range 32 126] [--text "words"]
+odin run tool/measure_bench -o:speed
+odin run tool/preview
+odin run tool/preview_karl2d
+odin test demo_common -strict-style -vet                                                        # demo scripts, headless
+```
+
 Vector fonts drawn from their outlines at any size. Two GPU methods that you pick per atlas, and an exact CPU rasterizer that is also the reference the GPU methods are tested against.
 
 | Method | Idea | Cost |
@@ -25,7 +40,7 @@ font/
 ├── glue_raylib/       font_raylib: Renderer (shader + float texture), DrawText
 ├── glue_karl2d/       font_karl2d: Renderer, DrawText (the WebGL backend is not supported)
 ├── demo_common/       the demo `font`: both methods side by side at six sizes, scaled with the keys; text.odin is the hook for the framework
-├── demo_raylib/, demo_karl2d/   `odin run font/demo_raylib`, `odin run font/demo_karl2d` (from odin_utilities)
+├── demo_raylib/, demo_karl2d/   `odin run demo_raylib`, `odin run demo_karl2d`
 └── tool/preview/, tool/preview_karl2d/   a window with both methods, `-- --shot out.png` saves a picture and exits
 ```
 
@@ -57,7 +72,7 @@ font_raylib.DrawText(&renderer, "Hello", {20, 100}, 32, rl.WHITE)    // the base
 - **Batch:** `renderer.deferred = true` (or `RendererBegin` ... `RendererEnd`) makes `DrawText` and `DrawRich` only collect; `RendererFlush` draws everything in one call. Text of any number of colors shares the batch (palette). A program that draws other things in between flushes first, so the order stays right: the `ui` glue does it for you (a shape, a clip or the end of `UiRender` flushes the text).
 - **One draw of your own list:** `font.TextQuads(...)` and `font.RichDraw(...)` write plain vertices into your array; `RendererDraw(&renderer, vertices[:count])` draws that list with one call. Build it once and draw it every frame, or build many strings into one list and draw them together.
 - **Retained mesh:** `TextMeshCreate(&renderer, vertices)` / `TextMeshDraw(&renderer, mesh, offset)` / `TextMeshDestroy`. On raylib this is a real vertex buffer of the GPU (one draw call, no work for the CPU per frame, and the mesh moves with an offset); Karl2D has no vertex buffers of its own, so there a mesh is your list replayed through its batch (the same calls, so a program runs on both).
-- **Baking from your side:** `AtlasBakeRange`, `AtlasReserveText`, `AtlasBakeAll` fill the atlas before the first frame, `AtlasWrite` / `AtlasRead` keep and restore it (a file, an embedded asset; the font is still needed for the layout), `AtlasClear` starts again. `odin run font/tool/bake -- font.ttf out.atlas [--method scanline] [--range 32 126] [--text "words"]` makes a file, `TextSystemUsePrebaked(&system, bytes)` loads it.
+- **Baking from your side:** `AtlasBakeRange`, `AtlasReserveText`, `AtlasBakeAll` fill the atlas before the first frame, `AtlasWrite` / `AtlasRead` keep and restore it (a file, an embedded asset; the font is still needed for the layout), `AtlasClear` starts again. `odin run tool/bake -- font.ttf out.atlas [--method scanline] [--range 32 126] [--text "words"]` makes a file, `TextSystemUsePrebaked(&system, bytes)` loads it.
 
 ## Bold and italic: families
 An atlas holds up to four faces that share its texture, palette and batch: `AtlasInit` takes the regular font and `AtlasAddFace(&atlas, 1, &bold_font, slots)` (1 bold, 2 italic, 3 bold italic) adds the others, so a text that mixes them is still one draw call. Plain text picks a face with `TextOptions.face`; rich text (`[b]`, `[i]`) picks it from the style, with `RichLayout(&rich, &atlas.faces, size)` measuring every glyph with the metrics of its own face. A face that is not in the family is made from the regular one: bold is the glyph struck twice, italic a slant, and a bold italic uses the bold or the italic face for half of it. A character that a face lacks but the regular face has is drawn with the regular face. `TextSystemAddFace(&system, 1, bytes)` does it for a `TextSystem`; `AtlasWrite` / `AtlasRead` keep every face. The demo `rich` uses JetBrains Mono (OFL, `assets/fonts/jetbrains_mono`) in all four faces.
@@ -79,12 +94,12 @@ Tags: `[b] [i] [u] [s]`, `[color=#rrggbb|name]`, `[bgcolor=..]`, `[size=28]`, `[
 `font_raylib.TextSystem` / `font_karl2d.TextSystem` bundle the face, an atlas, a renderer and their memory (`TextSystemInit(&system, bytes, .SLUG)`, the allocator is yours) and place text by a **box**: `TextSystemDraw(&system, text, top_left, line_height, color)` and `TextSystemMeasure(&system, text, line_height)`, where the size is the height of the line (`font.TextBox` gives the pixels to the em and the baseline for it). The `ui` library uses it through `PainterUseVectorText`; `demo_kit` can run every demo with it (`-define:DEMO_VECTOR_TEXT=slug`).
 
 ## What is tested
-`odin test font` (31 tests): the parser against stb_truetype, which it is a port of (every glyph of the fonts in `assets/fonts` gives the same curves to the last bit, the same advance and box, every character the same glyph, the pairs the same kerning; `FONT_TEST_FILES=a.otf;b.ttc` compares more files, 38 fonts of 25 files were: CFF, CID keyed CFF, collections, symbol fonts), bytes that are not a font and cut or damaged files (nothing is read outside of the bytes), the outline against the bitmap of stb_truetype and against a grid of points on the flattened curves, the data of each method read back by its CPU model against the exact coverage (Slug: mean difference under 4 of 255; the Scanline Sweeper: under 0.5, also at 7 pixels where a pixel reaches over two stripes), the atlas (baked once, dirty rows, full), the layout. `odin test font/demo_common` plays the script of the demo headless; the screenshots of both frameworks are in `demo_common/captures` (`odin run demo_kit/tool/captures -- font`, `-- --karl2d font`).
+`odin test .` (31 tests): the parser against stb_truetype, which it is a port of (every glyph of the fonts in `assets/fonts` gives the same curves to the last bit, the same advance and box, every character the same glyph, the pairs the same kerning; `FONT_TEST_FILES=a.otf;b.ttc` compares more files, 38 fonts of 25 files were: CFF, CID keyed CFF, collections, symbol fonts), bytes that are not a font and cut or damaged files (nothing is read outside of the bytes), the outline against the bitmap of stb_truetype and against a grid of points on the flattened curves, the data of each method read back by its CPU model against the exact coverage (Slug: mean difference under 4 of 255; the Scanline Sweeper: under 0.5, also at 7 pixels where a pixel reaches over two stripes), the atlas (baked once, dirty rows, full), the layout. `odin test demo_common` plays the script of the demo headless; the screenshots of both frameworks are in `demo_common/captures` (`odin run ../demo_kit/tool/captures -- font`, `-- --karl2d font`).
 
 ## Speed of measuring text
 `TextMeasure` of ASCII text is about 1 ns a character (Inter and Fira Code, 13 px; 70 before the tables), 3 with a wrap width: `FontInit` fills the glyph and the advance of the 128 ASCII characters and the kerning of
 their pairs is a table of 128 x 128 numbers made a row at a time on first use (34 KB per `Font`, so a `TextSystem` is 500 KB and `ui_raylib.Fonts` 300 KB: keep them on the heap or global, not on the stack; `FontKerningWarm` fills the table, for a Font that several threads measure). The same tables serve
-`TextQuads` and `AtlasReserveText`. Bad UTF-8 is one missing glyph per bad part (`simd_utils.Utf8Next`, the maximal subpart rule of the standard). `odin run font/tool/measure_bench -o:speed`
+`TextQuads` and `AtlasReserveText`. Bad UTF-8 is one missing glyph per bad part (`simd_utils.Utf8Next`, the maximal subpart rule of the standard). `odin run tool/measure_bench -o:speed`
 prints the numbers and what the plain procedures cost one by one.
 
 ## Credits and licenses

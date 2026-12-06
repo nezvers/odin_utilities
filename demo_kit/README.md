@@ -1,5 +1,14 @@
 # Demo kit
 
+## Build and run
+
+Run from this folder (`cd demo_kit`); the commands for checking the whole repository are in the root [README](../README.md).
+
+```sh
+odin test . -strict-style -vet  # tests
+odin run tool/captures
+```
+
 What every library demo is built on. A demo is written once (in the `demo_common/` of its library) against a small backend, and runs on raylib, on Karl2D
 and headless. The kit also plays simulated user input into a demo and checks what it did, so a demo is a runtime test as well.
 
@@ -48,8 +57,8 @@ A step that takes time holds the steps behind it, the others happen in the same 
 The constructors are `contextless`, so a script can be a global.
 Keep the positions a script clicks fixed numbers (not relative to the window size or to the width of a text): the same script runs on a headless 1280 x 720 screen and in real windows. A widget that has a label is found by the rectangle you gave it, aim at the inner part of its bar.
 
-- `odin test <lib>/demo_common` : the scripts run headless (`kit.TestDemo`), a failed check fails the test with its message and frame.
-- `odin run <lib>/demo_raylib -define:DEMO_TEST=true` : the same scripts in the window, you see the simulated input, the exit code is 1 on a failure. On Windows the test window takes neither the focus nor clicks (the focus goes back to the window you had), so you can keep working while it runs.
+- `odin test <lib>/demo_common` (from odin_utilities; inside a library `odin test demo_common`) : the scripts run headless (`kit.TestDemo`), a failed check fails the test with its message and frame.
+- `odin run <lib>/demo_raylib -define:DEMO_TEST=true` (inside a library `odin run demo_raylib -define:DEMO_TEST=true`) : the same scripts in the window, you see the simulated input, the exit code is 1 on a failure. On Windows the test window takes neither the focus nor clicks (the focus goes back to the window you had), so you can keep working while it runs.
 - A demo without a script is a smoke test: it runs 60 frames (init, update, draw, finit).
 - The `Report` says how many checks ran and failed, the frames and the draw calls.
 
@@ -67,7 +76,7 @@ Keep the positions a script clicks fixed numbers (not relative to the window siz
 - No golden image yet: the frame is written as the golden (look at it, commit it). Otherwise a pixel differs above `-define:DEMO_CAPTURE_TOLERANCE=8`
   per channel, and the step fails when more than 0.2 percent of the pixels differ; the frame is saved as `<name>.actual.png` (git ignored) next to the golden.
 - `-define:DEMO_CAPTURE_UPDATE=true` replaces the golden images with the current frames (all of them: restore the files that did not change before committing).
-- **`odin run demo_kit/tool/captures`** (from odin_utilities) runs the screenshot tests of every library that has `Capture` steps, in a window, and prints one line per library
+- **`odin run tool/captures`** runs the screenshot tests of every library that has `Capture` steps, in a window, and prints one line per library
   (`ui  raylib  12 compared, 0 new, 0 failed`, then a line per changed picture with the pixel count and the path of the `.actual.png`). `-- ui reports` limits it to those libraries, `-- --karl2d` runs the
   Karl2D demos too (their pictures are separate), `-- --update ui` replaces the stored pictures of a library. Exit code 0: every picture is as stored. 1: a picture changed or a demo failed. 2: pictures that
   did not exist were stored (a missing golden passes by itself, so it is reported until someone has looked at it: `-- --allow-new` says that is fine). Nothing runs it automatically: run it before committing a
@@ -83,7 +92,7 @@ Keep the positions a script clicks fixed numbers (not relative to the window siz
 - Karl2D reads the screen back through the 3D layer of the fork, so `DEMO_CAPTURE` makes `Run` start Karl2D with `depth_test`.
 - `CaptureFrame` (pixels of the frame), `PngWrite`/`PngRead` (the writer compresses flat areas, a ui frame is about 50 KB) and `ImageDifference` are plain procs for your own checks.
 
-**The log of a run.** A failed check says one line; with the log on the whole run is written, one line for each event: the steps of the script as they start, the input that came of them (a position, a button, a key, a character, the wheel), the checks and the captures with their result and how many frames and seconds after the last input they were made (the reaction time), the notes a demo writes with `kit.LogNote(ctx, "selected node %d", i)`, and optionally a line for every frame. `[frame 15  t= 0.2500s  + 35.80 ms]`: the frame and the time are the simulated ones (a log of the same run is the same text, so two runs can be compared with a diff), the `+ ms` is the wall clock (what the run really took). Without a change of code: `DEMO_LOG=stdout|stderr|run.log` and `DEMO_LOG_KINDS=input,reaction,frame|all` in the environment (`DEMO_LOG=run.log odin test ui/demo_common`, or a demo executable with `-define:DEMO_TEST=true`), the same names as `-define:DEMO_LOG=...` / `-define:DEMO_LOG_KINDS=...`; the default kinds are input and reaction, `input` alone is the trace of the input simulator. In code: `kit.LogOpen(&log, "run.log", {.INPUT})` + `kit.TestDemo(demo, backend, log = &log)`, `kit.LogToBuffer` for a log in memory (a browser build, a test). See `log.odin`.
+**The log of a run.** A failed check says one line; with the log on the whole run is written, one line for each event: the steps of the script as they start, the input that came of them (a position, a button, a key, a character, the wheel), the checks and the captures with their result and how many frames and seconds after the last input they were made (the reaction time), the notes a demo writes with `kit.LogNote(ctx, "selected node %d", i)`, and optionally a line for every frame. `[frame 15  t= 0.2500s  + 35.80 ms]`: the frame and the time are the simulated ones (a log of the same run is the same text, so two runs can be compared with a diff), the `+ ms` is the wall clock (what the run really took). Without a change of code: `DEMO_LOG=stdout|stderr|run.log` and `DEMO_LOG_KINDS=input,reaction,frame|all` in the environment (`DEMO_LOG=run.log odin test ../ui/demo_common`, or a demo executable with `-define:DEMO_TEST=true`), the same names as `-define:DEMO_LOG=...` / `-define:DEMO_LOG_KINDS=...`; the default kinds are input and reaction, `input` alone is the trace of the input simulator. In code: `kit.LogOpen(&log, "run.log", {.INPUT})` + `kit.TestDemo(demo, backend, log = &log)`, `kit.LogToBuffer` for a log in memory (a browser build, a test). See `log.odin`.
 
 **Masking frames.** A whole picture is allowed to differ in 0.2 percent of its pixels (`CAPTURE_MAX_BAD`), which hides a change that is small: the corner of a node, the outline of a window, a line a pixel wide (the title band that covered the outline of a graph node differed in 452 pixels, 0.05 percent, and every picture passed). `kit.CaptureIn("name", {{x, y, w, h}, ...})` (up to `CAPTURE_FRAMES`, 4, frames) and `kit.CaptureAt("name", &frame)` (one frame that a `Check` set from the last frame, like `ClickAt`) mask the picture: only the pixels inside of the frames are stored and compared, and not one of them may differ by more than the tolerance. Anything else on the screen (a clock, a log that scrolls) is out of it. The golden image is the frames' pixels on a clear picture, the `.actual.png` is the whole frame. Used by the `graph` demo (`graph_node_selected_top`).
 
@@ -91,11 +100,10 @@ The kit and `glue_karl2d` build for `js_wasm32` too (`capture_js.odin` and `exit
 
 A new framework is one more backend: fill the `Backend` table (see `glue_raylib/raylib.odin`; `capture` may stay nil).
 
-`odin test demo_kit -strict-style -vet`
 
 - In a scripted test (`-define:DEMO_TEST=true`) Escape does not close the window (`Runner.escape_exits` is off): a script can press Escape as input for the demo, like a dialog that closes with it. Outside of a test Escape ends the demo as before.
 
-- `-define:DEMO_VECTOR_TEXT=slug` (or `scanline`) on a demo program: the text of the kit is drawn from the outlines of Fira Code by the font library (`odin_utilities/font`) instead of by the framework (the glues set `kit.DrawText` and `MeasureText` to a `TextSystem`). The pictures of such a run go to `captures/<backend>_<method>` (`raylib_slug`, `karl2d_scanline`...); `odin run demo_kit/tool/captures -- --vector-text slug [--karl2d] [library...]` runs them.
+- `-define:DEMO_VECTOR_TEXT=slug` (or `scanline`) on a demo program: the text of the kit is drawn from the outlines of Fira Code by the font library (`odin_utilities/font`) instead of by the framework (the glues set `kit.DrawText` and `MeasureText` to a `TextSystem`). The pictures of such a run go to `captures/<backend>_<method>` (`raylib_slug`, `karl2d_scanline`...); `odin run tool/captures -- --vector-text slug [--karl2d] [library...]` runs them.
 
 **Held keys repeat**: `Input.keys_repeat` is `keys_pressed` plus the keys that repeat while held (after `KEY_REPEAT_DELAY` 0.4 s, every `KEY_REPEAT_INTERVAL` 0.04 s), made by `InputRepeat` in the runner after the scripted input, for every backend and for scripts (`kit.Hold`). A text field or a list reads it (`KeyRepeated`); a game reads `keys_down` / `keys_pressed`, which never repeat.
 

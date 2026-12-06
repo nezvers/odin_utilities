@@ -1,5 +1,19 @@
 # p2p
 
+## Build and run
+
+Run from this folder (`cd p2p`); the commands for checking the whole repository are in the root [README](../README.md).
+
+```sh
+odin test . -strict-style -vet                          # tests
+odin run tool/chat -- host Ann --derp
+odin run tool/derp
+odin run tool/multi -- 4
+odin run tool/portmap
+odin run tool/probe
+odin run tool/turn -- host:port user pass --relay-test
+```
+
 Connect two (up to eight) programs over the internet with **no server of your own, no account and no port forwarding**: one person
 copies a short code, the other pastes it, the answer goes back the same way. Then the programs talk over UDP: unreliable messages
 and reliable ordered ones (resent until acknowledged, only the lost ones).
@@ -122,8 +136,8 @@ exchange WireGuard public keys over the live Link, the Link closes and WireGuard
   switch, the second Link connects on loopback, the chat flows). Not verified on this machine: the installer and the real tunnel (they need administrator rights).
 
 ## DERP relay (free, `chat --derp`)
-- `odin run p2p/tool/derp`: tries all 28 relays at once. From the development network 27 answered (70 ms to the nearest, the farthest 1.8 s).
-- `odin run p2p/tool/chat -- host Ann --derp` picks the fastest relay (or `--derp N`), the code names it. `join Bob` with that code connects to the same
+- `odin run tool/derp`: tries all 28 relays at once. From the development network 27 answered (70 ms to the nearest, the farthest 1.8 s).
+- `odin run tool/chat -- host Ann --derp` picks the fastest relay (or `--derp N`), the code names it. `join Bob` with that code connects to the same
   relay by itself and the reply goes through it: no reply code to send back. `--derp-only` offers no addresses (everything through the relay, for testing or
   privacy), `--short` makes the host code without addresses, `--no-derp` ignores the relay in a code.
 - In a program: `LinkDerpBegin(link, server, now)` before the gathering is done (`LinkGathered` waits up to 10 s), then `LinkMakeInvite(link, short = true)` for a
@@ -135,7 +149,7 @@ exchange WireGuard public keys over the live Link, the Link closes and WireGuard
 - Verified: the TLS client against the RFC 8448 trace (every secret, the encrypted flight, our Finished record byte for byte), the NaCl box against the derpnet
   C code, the frames, the whole Link in the simulation (all 36 NAT pairs connect through the fake relay, upgrade to direct, 150 messages over 20% loss, a relay
   that is down, forged signals), and live: two clients through the real relay, interop in BOTH directions with the derpnet C example, `chat selftest --derp-only
-  --short` (200 messages each way over 20% loss through Warsaw), two `chat` processes with one code. `P2P_LIVE=1 odin test p2p` also runs a live relay test.
+  --short` (200 messages each way over 20% loss through Warsaw), two `chat` processes with one code. `P2P_LIVE=1 odin test .` also runs a live relay test.
 - Limits: relays are run by Tailscale for their own service and may change or limit use at any time; this is for connecting people, not for bulk transfer.
   The TLS to the relay checks its certificate (section "Certificate checking"); a relay still sees who talks to whom and how much, and the packets are sealed end to end
   on top of it.
@@ -150,8 +164,8 @@ Nothing here depends on one company: the relay is one candidate path among other
   silence), then slower, up to one try every 30 s, and never gives up. A short outage costs a pause: the reliable channel resends what was lost, in order
   (tested: the relay gone for 4 s in the middle of 200 messages, nothing lost, doubled or reordered). A relay that was down from the start is retried too, and codes
   made after it came up carry it. Gathering never waits for a dead relay longer than 10 s.
-- **Find out what is wrong:** `odin run p2p/tool/derp -- diagnose` checks the internet first (so a dead network is not mistaken for a dead relay), probes the relays,
-  gives a verdict with the reason, fetches the current list from Tailscale and lists what to do. `odin run p2p/tool/derp -- map derpmap.txt` fetches the live list
+- **Find out what is wrong:** `odin run tool/derp -- diagnose` checks the internet first (so a dead network is not mistaken for a dead relay), probes the relays,
+  gives a verdict with the reason, fetches the current list from Tailscale and lists what to do. `odin run tool/derp -- map derpmap.txt` fetches the live list
   (about 95 servers in 28 regions on 2026-11-17, several per region) with our own HTTPS client and saves it; `probe derpmap.txt` (or `probe name1 name2`) tests those.
 - **Use any relay by name:** `chat --derp-host derp.example.com[:port]`, `LinkDerpBeginHost(link, "name", now)`, `amsg <channel> --derp-host name`. The code carries the
   name (invite format 4: server number 255 + name, up to 48 characters), so the other side needs nothing else. Names from the list that `map` fetched work, so a
@@ -255,18 +269,18 @@ CertificateVerify signature (ECDSA P-256 / P-384, RSA-PSS, Ed25519) that it hold
 
 ## Tests
 ```
-odin test p2p -strict-style -vet                 # 64 tests: codes, STUN/TURN/PCP/NAT-PMP/UPnP parsing against independent values and fake routers,
+odin test . -strict-style -vet                 # 64 tests: codes, STUN/TURN/PCP/NAT-PMP/UPnP parsing against independent values and fake routers,
                                                  # 36 NAT pairs, NAT measurement, relay and renewal, IPv6, loss, failure timeouts
-odin run p2p/tool/chat -- selftest [--upnp]      # both ends in one process, real STUN servers, real LAN addresses, 20% loss
-odin run p2p/tool/chat -- host Ann               # computer 1 (flags: --upnp --turn host:port user pass --relay-only --no-ipv6 --find-relay --wireguard)
-odin run p2p/tool/chat -- join Bob               # computer 2, on another network for the real NAT test
-odin test p2p/wireguard -strict-style -vet       # 4 tests: keys, config, package manager choice
-odin run p2p/tool/multi -- 4                    # host + 3 guests as separate processes on this computer: codes passed automatically, merged log, PASS/FAIL (2..8)
-odin run p2p/tool/derp                           # which public DERP relays answer from here; pair / listen / send modes
-odin run p2p/tool/chat -- selftest --derp-only --short   # both ends in one process through a real DERP relay
-odin run p2p/tool/probe                          # which free STUN / TURN servers work from here, and what this NAT does
-odin run p2p/tool/portmap                        # can this router forward a port (opens one, shows it, removes it)
-odin run p2p/tool/turn -- host:port user pass --relay-test
+odin run tool/chat -- selftest [--upnp]      # both ends in one process, real STUN servers, real LAN addresses, 20% loss
+odin run tool/chat -- host Ann               # computer 1 (flags: --upnp --turn host:port user pass --relay-only --no-ipv6 --find-relay --wireguard)
+odin run tool/chat -- join Bob               # computer 2, on another network for the real NAT test
+odin test wireguard -strict-style -vet       # 4 tests: keys, config, package manager choice
+odin run tool/multi -- 4                    # host + 3 guests as separate processes on this computer: codes passed automatically, merged log, PASS/FAIL (2..8)
+odin run tool/derp                           # which public DERP relays answer from here; pair / listen / send modes
+odin run tool/chat -- selftest --derp-only --short   # both ends in one process through a real DERP relay
+odin run tool/probe                          # which free STUN / TURN servers work from here, and what this NAT does
+odin run tool/portmap                        # can this router forward a port (opens one, shows it, removes it)
+odin run tool/turn -- host:port user pass --relay-test
 ```
 Two programs on one computer or one router prove the code path but not a real NAT crossing (the packets take the LAN route). For the real thing run
 `host` and `join` on two networks (a phone hotspot is enough for one of them).

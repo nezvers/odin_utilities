@@ -1,5 +1,14 @@
 # godot_spacetimedb
 
+## Build and run
+
+Run from this folder.
+
+```sh
+odin build . -build-mode:dll -out:<project>/bin/godot_spacetimedb.dll  # the extension (.so on Linux, .dylib on macOS)
+odin test godot_test -strict-style -vet                                # needs Godot 4.4 in PATH and a SpacetimeDB server
+```
+
 A Godot 4 GDExtension written in Odin (a sub library of `odin_utilities/gdextension`) that connects a game to a SpacetimeDB database (`odin_utilities/spacetimedb`). GDScript gets a class, `SpacetimeDBClient`, that it polls from `_process` (or its Node flavour `SpacetimeDBClientNode` that polls itself and emits signals): no thread, no callback from the network into Godot.
 
 ```gdscript
@@ -44,8 +53,8 @@ client.subscribe("SELECT * FROM person")
 Signals: `connected(identity)`, `row_inserted(table, row)`, `row_deleted(table, row)` (an update is a delete and an insert of the same key), `subscribed(request)`, `reducer_result(request, ok, error)`, `subscription_error(text)`, `disconnected(text)`, `reconnected` (the rows of the subscriptions come again: clear what you keep).
 
 ## Build and test
-- `odin build gdextension/godot_spacetimedb -build-mode:dll -out:<project>/bin/godot_spacetimedb.dll` (Linux `.so`, macOS `.dylib`), and a `.gdextension` file next to it: `test_project/spacetimedb.gdextension` is the model (`entry_symbol = "spacetimedb_entry"`, Godot 4.4 or newer).
-- `odin test gdextension/godot_spacetimedb/godot_test -strict-style -vet` builds the extension, starts a SpacetimeDB server with the Odin test module and runs `test_project/test.gd` in headless Godot (`godot` in PATH; skipped without it or without `odin run spacetimedb/tool/setup`).
+- `odin build . -build-mode:dll -out:<project>/bin/godot_spacetimedb.dll` (Linux `.so`, macOS `.dylib`), and a `.gdextension` file next to it: `test_project/spacetimedb.gdextension` is the model (`entry_symbol = "spacetimedb_entry"`, Godot 4.4 or newer).
+- `odin test godot_test -strict-style -vet` builds the extension, starts a SpacetimeDB server with the Odin test module and runs `test_project/test.gd` in headless Godot (`godot` in PATH; skipped without it or without `odin run spacetimedb/tool/setup`).
 - `godot --headless --dump-extension-api --dump-gdextension-interface` writes the interface header (`gdextension.odin` follows it; keep the dump in `godot_api/`, git ignored).
 
 ## Host and join for any game (`SpacetimeDBLobby`)
@@ -91,6 +100,6 @@ func _process(delta):
 
 `ArenaClient` has the lobby methods above (`phase()` 0 idle, 1 connecting, 2 playing, 3 failed; `game_phase()` 0 closed ... 3 playing, 4 lost; `waiting_ms()`).
 
-Two windows on one computer or two computers: `godot --path gdextension/godot_spacetimedb/arena_project -- host` prints the invite, `... -- join <code>` joins (and prints the reply when the host used no relay: paste it in the host window); `--relay`, `--internet`, `--port=N`. `solo` plays alone. The project needs the built library in `arena_project/bin` (`odin build gdextension/godot_spacetimedb -build-mode:dll -out:gdextension/godot_spacetimedb/arena_project/bin/godot_spacetimedb.dll`) and `odin run spacetimedb/tool/setup` for the server and the modules. The tests (`godot_test`) play host and guest in one headless process, once with the arena and once with the `basic` module through the generic classes.
+Two windows on one computer or two computers: `godot --path arena_project -- host` prints the invite, `... -- join <code>` joins (and prints the reply when the host used no relay: paste it in the host window); `--relay`, `--internet`, `--port=N`. `solo` plays alone. The project needs the built library in `arena_project/bin` (`odin build . -build-mode:dll -out:gdextension/godot_spacetimedb/arena_project/bin/godot_spacetimedb.dll`) and `odin run spacetimedb/tool/setup` for the server and the modules. The tests (`godot_test`) play host and guest in one headless process, once with the arena and once with the `basic` module through the generic classes.
 
 Limits and the list of what comes next: TODO.md.

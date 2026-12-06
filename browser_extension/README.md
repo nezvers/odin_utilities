@@ -1,5 +1,18 @@
 # browser_extension
 
+## Build and run
+
+Run from this folder (`cd browser_extension`); the commands for checking the whole repository are in the root [README](../README.md).
+
+```sh
+odin test . -strict-style -vet       # tests
+odin run demo/build/extension
+odin run demo/tool -- all
+odin run youtube_shorts/host_raylib
+odin run youtube_shorts/native_host
+odin run youtube_shorts/tool
+```
+
 Browser extensions whose logic is Odin, compiled to wasm (`js_wasm32`). One source package builds for **Chrome, Opera, Edge** (Chromium, Manifest V3, background service worker) and **Firefox** (Manifest V3, background event page). A build tool writes the unpacked extensions and the store packages, and can start a browser with the extension already loaded.
 
 ```
@@ -62,7 +75,7 @@ extension.ExtensionInstall(config, .FIREFOX)           // optional, starts the b
 ```
 
 ## Build
-Needs only `odin` in PATH. From `odin_utilities/browser_extension`:
+Needs only `odin` in PATH. From this folder:
 
 ```
 odin run demo/tool -- all                 # everything, or: chrome | opera | edge | firefox
