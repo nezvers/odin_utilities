@@ -1,5 +1,6 @@
 // The NTSC effect without a host, on a picture or an image sequence:
 //   odin run openfx/example_ntsc/tool/ntsc_png -o:speed -- input output.png [options]      odin run ... -- --list
+// A video as input (.mp4 .mov .mkv .webm .avi .m4v .gif) and a video file as output: the frames are cut and encoded with ffmpeg, which is downloaded once when it is not installed (video.odin).
 // input is a PNG file, a folder of PNG files (frames in the order of their names) or a PNG strip cut into frames with --strip N.
 // A single picture with --frames N repeats it (the noise follows the frame number, so a still becomes a moving picture).
 // Keyframes, datamosh, added motion and lost blocks that show the last picture need frames to replay: give a folder or a strip (a single picture has no motion to carry),
@@ -19,6 +20,8 @@
 //   --save-preset file.json   write the final settings as a preset of ntsc-rs
 //   --fps N            the rate of the frames, for a keyframe interval in seconds (default 24)
 //   --threads N        threads for the effect (default: all cores; the picture is the same for any number)
+//   --crf N            quality of the video encode, 0 best to 51 worst (default 18)
+//   --keep-frames      keep the folders of frames of a video job (next to the output: <output>.frames and <output>.frames.out)
 //   --resample nearest|linear   how both resizes sample (default nearest: hard pixels stay hard)
 //
 // It shows that the effect core (`EffectRun`) has no OpenFX in it: any front end feeds it rows of float RGBA and takes rows back.
@@ -36,13 +39,15 @@ import "core:testing"
 import "core:thread"
 import ntsc "../.."
 
-USAGE :: "usage: ntsc_png input output.png [--frames N] [--strip N] [--scale-in S] [--scale-out S] [--resample nearest|linear] [--background RRGGBB] [--fps N] [--threads N] [--preset file.json] [--save-preset file.json] [--set name=value]...   |   ntsc_png --list"
+USAGE :: "usage: ntsc_png input output.png [--frames N] [--strip N] [--scale-in S] [--scale-out S] [--resample nearest|linear] [--background RRGGBB] [--fps N] [--crf N] [--keep-frames] [--threads N] [--preset file.json] [--save-preset file.json] [--set name=value]...   |   ntsc_png --list"
 
 Options :: struct {
     frames, strip, threads, fps: int,
     scale_in, scale_out: f64,
     linear: bool,
     save_preset: string,
+    crf: int,
+    keep_frames: bool,
     flatten: bool,
     background: [3]f32,
     values: ntsc.ControlValues,
@@ -62,13 +67,17 @@ main :: proc() {
         return
     }
     if len(os.args) < 3 { fmt.eprintln(USAGE); os.exit(2) }
-    options: Options = {frames = 1, threads = os.get_processor_core_count(), fps = 24, scale_in = 1, scale_out = 1, values = ntsc.ControlDefaults()}
+    options: Options = {frames = 1, threads = os.get_processor_core_count(), fps = 24, crf = 18, scale_in = 1, scale_out = 1, values = ntsc.ControlDefaults()}
     parseOptions(&options)
     if options.save_preset != "" {
         builder: strings.Builder
         strings.builder_init(&builder, context.temp_allocator)
         ntsc.PresetWrite(options.values, &builder)
         if err := os.write_entire_file(options.save_preset, transmute([]u8)strings.to_string(builder)); err != nil { fmt.eprintfln("cannot write %s", options.save_preset); os.exit(1) }
+    }
+    if IsVideoPath(os.args[1]) {
+        RenderVideo(os.args[1], os.args[2], options, options.crf, options.keep_frames)
+        return
     }
     Render(os.args[1], os.args[2], options)
 }
@@ -255,6 +264,8 @@ parseOptions :: proc(options: ^Options) {
             i += 1
             if i >= len(os.args) { fmt.eprintln(USAGE); os.exit(2) }
             options.save_preset = os.args[i]
+        case "--crf": options.crf = clamp(int(number(&i)), 0, 51)
+        case "--keep-frames": options.keep_frames = true
         case "--strip": options.strip = int(number(&i))
         case "--scale-in": options.scale_in = number(&i)
         case "--scale-out": options.scale_out = number(&i)
