@@ -179,17 +179,24 @@ FfprobeOf :: proc(ffmpeg: string) -> string {
     return fmt.tprintf("%s%s", ffmpeg[:slash + 1], name)
 }
 
-// The arguments that encode the frames (and the sound of the input) as the file `output`, by its suffix
+// The arguments that encode the frames of PNG files (and the sound of the input) as the file `output`, by its suffix
 EncodeArguments :: proc(ffmpeg, frames_pattern, input, output: string, fps: f64, crf: int, allocator := context.temp_allocator) -> []string {
+    return EncodeArgumentsFrom(ffmpeg, {"-framerate", fmt.aprintf("%v", fps, allocator = allocator), "-i", frames_pattern}, input, output, crf, allocator)
+}
+
+// The same for any picture input: `video_input` holds the arguments that say where the pictures come from (`-f rawvideo -pix_fmt rgba -s 640x480 -framerate 25 -i pipe:0` for frames written to the
+// standard input). The sound is taken from `input`.
+EncodeArgumentsFrom :: proc(ffmpeg: string, video_input: []string, input, output: string, crf: int, allocator := context.temp_allocator) -> []string {
     args: [dynamic]string
     args.allocator = allocator
-    append(&args, ffmpeg, "-y", "-v", "error", "-framerate", fmt.aprintf("%v", fps, allocator = allocator), "-i", frames_pattern)
+    append(&args, ffmpeg, "-y", "-v", "error")
+    append(&args, ..video_input)
     lower: string = strings.to_lower(output, allocator)
     if strings.has_suffix(lower, ".gif") {
         append(&args, output)
         return args[:]
     }
-    // the sound (when there is one) is taken from the input; yuv420p needs even sizes, the PNG frames may be odd
+    // the sound (when there is one) is taken from the input; yuv420p needs even sizes, the frames may be odd
     append(&args, "-i", input, "-map", "0:v:0", "-map", "1:a:0?", "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2")
     if strings.has_suffix(lower, ".webm") {
         append(&args, "-c:v", "libvpx-vp9", "-crf", fmt.aprintf("%d", crf + 12, allocator = allocator), "-b:v", "0", "-c:a", "libopus")
@@ -198,6 +205,42 @@ EncodeArguments :: proc(ffmpeg, frames_pattern, input, output: string, fps: f64,
     }
     append(&args, "-shortest", output)
     return args[:]
+}
+
+// A pipe of `os.pipe` can be inherited by every child on Windows, both ends: the end that stays with us must not go into the child that gets the other end, or the child never sees the end of
+// its input (the pipe stays open through its own copy). Call it for the end this program keeps, before starting the child.
+PipeKeepOurEnd :: proc(end: ^os.File) {
+    when ODIN_OS == .Windows { pipeNotInherited(end) }
+}
+
+// What ffprobe says about the first video stream: the size, the rate and the number of packets (about the number of frames). A zero is a value that was not given.
+VideoInfo :: struct {
+    width, height: int,
+    fps: f64,
+    frames: int,
+}
+
+FfprobeVideo :: proc(ffmpeg, path: string) -> (info: VideoInfo, ok: bool) {
+    state, out, _, error := os.process_exec({command = {FfprobeOf(ffmpeg), "-v", "error", "-count_packets", "-select_streams", "v:0", "-show_entries", "stream=width,height,r_frame_rate,nb_read_packets", "-of", "default=nw=1", path}}, context.temp_allocator)
+    if error != nil || state.exit_code != 0 { return {}, false }
+    return ParseVideoInfo(string(out))
+}
+
+// The `key=value` lines of ffprobe
+ParseVideoInfo :: proc(text: string) -> (info: VideoInfo, ok: bool) {
+    rest: string = text
+    for line in strings.split_lines_iterator(&rest) {
+        equals: int = strings.index_byte(line, '=')
+        if equals < 0 { continue }
+        key, value: string = line[:equals], strings.trim_space(line[equals + 1:])
+        switch key {
+        case "width": info.width, _ = strconv.parse_int(value)
+        case "height": info.height, _ = strconv.parse_int(value)
+        case "r_frame_rate": info.fps = ParseFrameRate(value)
+        case "nb_read_packets": info.frames, _ = strconv.parse_int(value)
+        }
+    }
+    return info, info.width > 0 && info.height > 0
 }
 
 @(private)
@@ -277,4 +320,12 @@ test_the_encoder_arguments_follow_the_suffix :: proc(t: ^testing.T) {
 slice_has :: proc(items: []string, wanted: string) -> bool {
     for item in items { if item == wanted { return true } }
     return false
+}
+
+@(test)
+test_the_lines_of_ffprobe_are_read :: proc(t: ^testing.T) {
+    info, ok := ParseVideoInfo("width=1280\nheight=720\nr_frame_rate=30000/1001\nnb_read_packets=240\n")
+    testing.expect(t, ok && info.width == 1280 && info.height == 720 && info.frames == 240 && abs(info.fps - 29.97) < 0.01)
+    _, bad := ParseVideoInfo("nothing here")
+    testing.expect(t, !bad)
 }

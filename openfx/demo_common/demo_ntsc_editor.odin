@@ -24,9 +24,7 @@ import "core:sync"
 import "core:thread"
 import "core:time"
 import "core:encoding/json"
-import "base:runtime"
 import "core:os"
-import "core:slice"
 import "../../ffmpeg_setup"
 import fb "../../file_browser"
 import kit "../../demo_kit"
@@ -763,58 +761,77 @@ editorVideoRun :: proc(s: ^EditorState) {
         videoError(v, "no ffmpeg (%v): install it or set FFMPEG to its path", ffmpeg_error)
         return
     }
-    work: string = fmt.tprintf("%s.frames", output)
-    out_work: string = fmt.tprintf("%s.out", work)
-    defer { os.remove_all(work); os.remove_all(out_work) }
-    os.remove_all(work)
-    os.remove_all(out_work)
-    if os.make_directory_all(work) != nil || os.make_directory_all(out_work) != nil {
-        videoError(v, "cannot make the folder %s", work)
-        return
-    }
-    fps: f64 = 24
-    probe, probe_out, _, probe_error := os.process_exec({command = {ffmpeg_setup.FfprobeOf(ffmpeg.path), "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=r_frame_rate", "-of", "csv=p=0", input}}, context.temp_allocator)
-    if probe_error == nil && probe.exit_code == 0 { if rate := ffmpeg_setup.ParseFrameRate(string(probe_out)); rate > 0 { fps = rate } }
-
-    sync.atomic_store(&v.stage, 1)
-    cut, _, cut_err, cut_error := os.process_exec({command = {ffmpeg.path, "-y", "-v", "error", "-i", input, "-an", "-sn", "-fps_mode", "passthrough", fmt.tprintf("%s/%%06d.png", work)}}, context.temp_allocator)
-    if cut_error != nil || cut.exit_code != 0 {
-        videoError(v, "cutting the video failed: %s", strings.trim_space(string(cut_err)))
-        return
-    }
-    files, list_error := os.read_all_directory_by_path(work, context.temp_allocator)
-    if list_error != nil || len(files) == 0 {
-        videoError(v, "the video has no frames")
-        return
-    }
-    names: [dynamic]string
-    names.allocator = context.temp_allocator
-    for file in files { if strings.has_suffix(file.name, ".png") { append(&names, strings.clone(file.name, context.temp_allocator)) } }
-    slice.sort(names[:])
-    sync.atomic_store(&v.frames, len(names))
+    info, probed := ffmpeg_setup.FfprobeVideo(ffmpeg.path, input)
+    if !probed { videoError(v, "ffprobe cannot read %s", input); return }
+    fps: f64 = info.fps if info.fps > 0 else 24
+    // a picture that does not fit the buffers is averaged down by a whole number, as an opened picture is (ffmpeg does it here)
+    factor: int = 1
+    for info.width / factor > EDITOR_MAX_WIDTH || info.height / factor > EDITOR_MAX_HEIGHT { factor += 1 }
+    width, height: int = max(info.width / factor, 8), max(info.height / factor, 8)
+    sync.atomic_store(&v.frames, info.frames)
     sync.atomic_store(&v.stage, 2)
-    for name, k in names {
-        runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()                         // the file bytes and strings of a frame are freed at its end
-        if sync.atomic_load(&v.cancel) { videoError(v, "cancelled"); return }
-        sync.atomic_store(&v.frame, k)
-        bytes, read_error := os.read_entire_file(fmt.tprintf("%s/%s", work, name), context.temp_allocator)
-        if read_error != nil || !editorDecodePicture(s, bytes, name) {
-            videoError(v, "frame %s cannot be read", name)
-            return
+
+    // streamed: ffmpeg decodes into a pipe, a frame at a time goes through the chain, the next ffmpeg takes the result from a pipe and encodes it: no frame is kept on disk
+    log_path: string = fmt.tprintf("%s.log", output)
+    log, log_error := os.create(log_path)
+    if log_error != nil { videoError(v, "cannot write %s", log_path); return }
+    defer { os.close(log); os.remove(log_path) }
+    decode_read, decode_write, pipe_error := os.pipe()
+    if pipe_error != nil { videoError(v, "no pipe"); return }
+    encode_read, encode_write, pipe_error2 := os.pipe()
+    if pipe_error2 != nil { videoError(v, "no pipe"); return }
+    ffmpeg_setup.PipeKeepOurEnd(decode_read)         // a child must not hold the end we read or write: it would never see the end of its pipe
+    ffmpeg_setup.PipeKeepOurEnd(encode_write)
+    decode_command: [dynamic]string
+    decode_command.allocator = context.temp_allocator
+    append(&decode_command, ffmpeg.path, "-v", "error", "-i", input, "-an", "-sn")
+    if factor > 1 { append(&decode_command, "-vf", fmt.tprintf("scale=%d:%d:flags=area", width, height)) }
+    append(&decode_command, "-f", "rawvideo", "-pix_fmt", "rgba", "-")
+    decoder, decoder_error := os.process_start({command = decode_command[:], stdout = decode_write, stderr = log})
+    os.close(decode_write)
+    if decoder_error != nil { videoError(v, "cannot start ffmpeg"); return }
+    raw: []string = {"-f", "rawvideo", "-pix_fmt", "rgba", "-s", fmt.tprintf("%dx%d", width, height), "-framerate", fmt.tprintf("%v", fps), "-i", "pipe:0"}
+    encoder, encoder_error := os.process_start({command = ffmpeg_setup.EncodeArgumentsFrom(ffmpeg.path, raw, input, output, v.crf), stdin = encode_read, stderr = log})
+    os.close(encode_read)
+    if encoder_error != nil { os.close(decode_read); os.close(encode_write); _ = os.process_kill(decoder); _, _ = os.process_wait(decoder); videoError(v, "cannot start the encoder"); return }
+
+    frame_bytes: int = width * height * 4
+    s.width, s.height = width, height
+    buffer: []u8 = make([]u8, frame_bytes)
+    defer delete(buffer)
+    frames: int
+    failed: bool
+    for {
+        if sync.atomic_load(&v.cancel) { videoError(v, "cancelled"); failed = true; break }
+        got: int
+        for got < frame_bytes {
+            n, read_error := os.read(decode_read, buffer[got:])
+            if n <= 0 || read_error != nil { break }
+            got += n
         }
-        s.frame = k
+        if got < frame_bytes { break }                      // the end of the video
+        for k in 0 ..< frame_bytes { s.source[k] = f32(buffer[k]) / 255 }
+        for k := 3; k < frame_bytes; k += 4 { s.source[k] = 1 }
+        s.frame = frames
         job: EditorJob = editorJobMake(s)
         editorRunJob(s, &job)
-        if ofx.OfxFailed(job.failed) { videoError(v, "the render of %s failed on frame %d (status %d)", string(job.failed_label[:job.failed_length]), k, int(job.failed)); return }
-        if !editorEncodeNow(s) { videoError(v, "frame %d cannot be encoded", k); return }
-        if os.write_entire_file(fmt.tprintf("%s/%06d.png", out_work, k + 1), s.saved[:]) != nil { videoError(v, "cannot write a frame into %s", out_work); return }
+        if ofx.OfxFailed(job.failed) { videoError(v, "the render of %s failed on frame %d", string(job.failed_label[:job.failed_length]), frames); failed = true; break }
+        if _, write_error := os.write(encode_write, s.pixels[:frame_bytes]); write_error != nil { videoError(v, "the encoder stopped (see %s)", log_path); failed = true; break }
+        frames += 1
+        sync.atomic_store(&v.frame, frames)
     }
-    sync.atomic_store(&v.frame, len(names))
+    os.close(decode_read)
+    os.close(encode_write)
+    if failed { _ = os.process_kill(decoder); _ = os.process_kill(encoder) }
     sync.atomic_store(&v.stage, 3)
-    args: []string = ffmpeg_setup.EncodeArguments(ffmpeg.path, fmt.tprintf("%s/%%06d.png", out_work), input, output, fps, v.crf)
-    encode, _, encode_err, encode_error := os.process_exec({command = args}, context.temp_allocator)
-    if encode_error != nil || encode.exit_code != 0 {
-        videoError(v, "encoding failed: %s", strings.trim_space(string(encode_err)))
+    decoded, _ := os.process_wait(decoder)
+    encoded, _ := os.process_wait(encoder)
+    if failed { return }
+    if frames == 0 { videoError(v, "the video has no frames"); return }
+    if encoded.exit_code != 0 || decoded.exit_code != 0 {
+        os.flush(log)
+        text, _ := os.read_entire_file(log_path, context.temp_allocator)
+        videoError(v, "ffmpeg failed: %s", strings.trim_space(string(text)))
         return
     }
     v.ok = true
