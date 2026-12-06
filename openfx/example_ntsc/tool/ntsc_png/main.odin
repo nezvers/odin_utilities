@@ -36,7 +36,6 @@ import "core:slice"
 import "core:strconv"
 import "core:strings"
 import "core:testing"
-import "core:thread"
 import ntsc "../.."
 import "../../../../ffmpeg_setup"
 
@@ -84,7 +83,12 @@ main :: proc() {
 }
 
 // Every frame of the input through the effect, written next to `output`; returns how many files were written
+// the threads of the effect stay for the whole run (a stage a frame used to make and join them)
+pool: ntsc.Pool
+
 Render :: proc(input, output: string, options: Options) -> (written: int) {
+    ntsc.PoolInit(&pool, options.threads)
+    defer ntsc.PoolDestroy(&pool)
     source: Source = sourceOpen(input, options)
     frames: int = source.count if source.count > 1 else options.frames
     width, height: int = scaledSize(source.width, source.height, options.scale_in)
@@ -150,30 +154,30 @@ Render :: proc(input, output: string, options: Options) -> (written: int) {
         }
         workspace.sensed = false
         if interlaced && frame > 0 {
-            weaveFields(&workspace, spare, &replay, frame, camera, {parts = options.threads, run = runParts})
+            weaveFields(&workspace, spare, &replay, frame, camera, ntsc.PoolRunner(&pool))
             if !mosh { workspace.previous = {} }
         }
         if mosh {
             planes: ntsc.MoshPlanes = workspace.mosh
             frame_mul: int = 2 if field == .INTERLEAVED_UPPER || field == .INTERLEAVED_LOWER else 1
-            if ntsc.MoshReplay(comp, interval, frame, width, height, &planes, workspace.scratch, workspace.previous, u64(u32(settings.random_seed)), frame_mul, moshFrame, &replay, {parts = options.threads, run = runParts}) {
+            if ntsc.MoshReplay(comp, interval, frame, width, height, &planes, workspace.scratch, workspace.previous, u64(u32(settings.random_seed)), frame_mul, moshFrame, &replay, ntsc.PoolRunner(&pool)) {
                 workspace.mosh = planes
                 workspace.mosh.active = true
             }
         }
         settings.compression.key_frame = ntsc.MoshIsKeyFrame(interval, frame)
         if capture.wanted {
-            ntsc.CaptureFromYiq({workspace.y, workspace.i, workspace.q}, width, height, {small.y, small.i, small.q}, capture.width, capture.height, workspace.scratch, capture.aliasing, capture.one_chip, capture.one_field, {parts = options.threads, run = runParts})
+            ntsc.CaptureFromYiq({workspace.y, workspace.i, workspace.q}, width, height, {small.y, small.i, small.q}, capture.width, capture.height, workspace.scratch, capture.aliasing, capture.one_chip, capture.one_field, ntsc.PoolRunner(&pool))
             if mosh {
                 planes: ntsc.MoshPlanes = small.mosh
-                if ntsc.MoshReplay(comp, interval, frame, capture.width, capture.height, &planes, small.scratch, small.previous, u64(u32(settings.random_seed)), 1, moshFrame, &replay, {parts = options.threads, run = runParts}) {
+                if ntsc.MoshReplay(comp, interval, frame, capture.width, capture.height, &planes, small.scratch, small.previous, u64(u32(settings.random_seed)), 1, moshFrame, &replay, ntsc.PoolRunner(&pool)) {
                     small.mosh = planes
                     small.mosh.active = true
                 }
             }
-            ntsc.EffectRunCaptured(&workspace, &small, &settings, field, frame, {1, 1}, {parts = options.threads, run = runParts})
+            ntsc.EffectRunCaptured(&workspace, &small, &settings, field, frame, {1, 1}, ntsc.PoolRunner(&pool))
         } else {
-        ntsc.EffectRun(&workspace, &settings, field, frame, {1, 1}, {parts = options.threads, run = runParts})
+        ntsc.EffectRun(&workspace, &settings, field, frame, {1, 1}, ntsc.PoolRunner(&pool))
         }
         for y in 0 ..< height {
             ntsc.FieldStoreRow(&workspace, y, rgba)
@@ -307,35 +311,6 @@ decompose :: proc(pixels: [][4]u8, alphas: []u8, options: Options) {
         alpha: f32 = f32(alphas[i]) / 255
         for k in 0 ..< 3 { pixel[k] = u8(clamp(f32(pixel[k]) / alpha + 0.5, 0, 255)) if alpha > 0 else 0 }
         pixel.a = alphas[i]
-    }
-}
-
-Task :: struct {
-    body: proc(part, parts: int, arg: rawptr),
-    arg: rawptr,
-    part, parts: int,
-}
-
-taskRun :: proc(t: ^thread.Thread) {
-    task: ^Task = cast(^Task)t.data
-    task.body(task.part, task.parts, task.arg)
-}
-
-// The bands of rows of a stage at the same time: the first on this thread, the others on new ones (the effect gives the same picture for any number of parts)
-runParts :: proc(user: rawptr, parts: int, body: proc(part, parts: int, arg: rawptr), arg: rawptr) {
-    tasks: [64]Task
-    workers: [64]^thread.Thread
-    count: int = min(parts, len(tasks))
-    for part in 0 ..< count { tasks[part] = {body, arg, part, count} }
-    for part in 1 ..< count {
-        workers[part] = thread.create(taskRun)
-        workers[part].data = &tasks[part]
-        thread.start(workers[part])
-    }
-    body(0, count, arg)
-    for part in 1 ..< count {
-        thread.join(workers[part])
-        thread.destroy(workers[part])
     }
 }
 

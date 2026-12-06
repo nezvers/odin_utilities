@@ -63,10 +63,12 @@ mark :: proc(user: rawptr, stage: string) {
 }
 
 // One frame: the picture is loaded, the effect runs, the picture is written back; returns a hash of the output
-frame :: proc(workspace: ^ntsc.Workspace, settings: ^ntsc.Settings, source, output: []f32, number: int, parts: int, marks: ^Marks = nil) -> u32 {
+frame :: proc(workspace: ^ntsc.Workspace, settings: ^ntsc.Settings, source, output: []f32, number: int, parts: int, marks: ^Marks = nil, pool: ^ntsc.Pool = nil) -> u32 {
     width, height: int = workspace.width, workspace.height
     for y in 0 ..< height { ntsc.FieldLoadRow(workspace, .BOTH, y, source[y * width * 4:(y + 1) * width * 4]) }
-    ntsc.EffectRun(workspace, settings, .BOTH, number, {1, 1}, {user = marks, parts = parts, run = run, mark = mark if marks != nil else nil})
+    runner: ntsc.Runner = {user = marks, parts = parts, run = run, mark = mark if marks != nil else nil}
+    if pool != nil { runner = ntsc.PoolRunner(pool) }
+    ntsc.EffectRun(workspace, settings, .BOTH, number, {1, 1}, runner)
     for y in 0 ..< height { ntsc.FieldStoreRow(workspace, y, output[y * width * 4:(y + 1) * width * 4]) }
     return hash.crc32(slice.to_bytes(output))
 }
@@ -90,6 +92,29 @@ main :: proc() {
         source[i], source[i + 1], source[i + 2], source[i + 3] = f32(x) / f32(width), f32(y) / f32(height), f32((x / 16 + y / 16) & 1), 1
     } }
     workspace: ntsc.Workspace = ntsc.WorkspaceMake(storage, width, height)
+
+    // threads made for every stage against a pool that stays (the defaults, the box filter): what a program that renders many frames should use
+    fmt.println("\nthreads made per stage against a pool of threads that stay (the defaults, ms a frame)")
+    for parts := 2; parts <= max(cores, 2); parts *= 2 {
+        settings: ntsc.Settings = ntsc.SettingsDefault()
+        pool: ntsc.Pool
+        ntsc.PoolInit(&pool, parts)
+        spawn, kept: [dynamic]f64
+        defer delete(spawn); defer delete(kept)
+        same: bool = true
+        for number in 0 ..< frames + 1 {
+            start: time.Tick = time.tick_now()
+            a: u32 = frame(&workspace, &settings, source, output, 3, parts)
+            if number > 0 { append(&spawn, time.duration_milliseconds(time.tick_since(start))) }
+            start = time.tick_now()
+            b: u32 = frame(&workspace, &settings, source, output, 3, parts, nil, &pool)
+            if number > 0 { append(&kept, time.duration_milliseconds(time.tick_since(start))) }
+            same &&= a == b
+        }
+        ntsc.PoolDestroy(&pool)
+        slice.sort(spawn[:]); slice.sort(kept[:])
+        fmt.printfln("  %2d parts: %6.1f ms made per stage, %6.1f ms pool  %s", parts, spawn[len(spawn) / 2], kept[len(kept) / 2], "same picture" if same else "DIFFERENT PICTURE")
+    }
 
     for mode in ntsc.ChromaDemodulation {
         settings: ntsc.Settings = ntsc.SettingsDefault()
