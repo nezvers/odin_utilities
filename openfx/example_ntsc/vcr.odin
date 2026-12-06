@@ -178,12 +178,36 @@ vcrRow :: proc(vcr: Vcr, frame, row, total: int) -> (r: VcrRow) {
     return
 }
 
+VCR_BANDWIDTH_SIGMA := [4]f32{0.0015, 0.0056, 0.0066, 0.0075}      // of the width, by generation
+
+// Half width of the running mean whose three passes blur with `sigma` (samples); 0 when the blur is under a third of a sample
+vcrBoxReach :: proc(sigma: f32) -> int {
+    return min(int((math.sqrt(4 * sigma * sigma + 1) - 1) * 0.5 + 0.5), 31)
+}
+
+// `dst` = the mean of `src` over `reach` samples each side (the edge sample repeats)
+vcrBoxPass :: proc(dst, src: []f32, reach: int) {
+    n: int = len(src)
+    sum: f32 = f32(reach + 1) * src[0]
+    for k in 1 ..< reach + 1 { sum += src[min(k, n - 1)] }
+    scale: f32 = 1 / f32(2 * reach + 1)
+    for x in 0 ..< n {
+        dst[x] = sum * scale
+        sum += src[min(x + reach + 1, n - 1)] - src[max(x - reach, 0)]
+    }
+}
+
 // The tape and the heads on one row: softness, noise, sparkles, streaks, scratches, mold, then the shift
 passVcrRows :: proc(ctx: ^Context, rows: ^Rows, vcr: Vcr, total: int) {
     width: int = rows.width
     if width < 4 { return }
     speed_loss: f32 = VCR_SPEED_LOSS[vcr.speed]
-    soft: f32 = clamp(0.25 * f32(vcr.generation) + 0.35 * vcr.wear + speed_loss, 0, 0.8)
+    soft: f32 = clamp(0.35 * vcr.wear + speed_loss, 0, 0.8)
+    // the bandwidth of the tape against NTSCRT (fitted on a photo at 135, 270 and 540 wide): the blur is a share of the width, a copy of a copy loses more
+    sigma_share: f32 = VCR_BANDWIDTH_SIGMA[clamp(vcr.generation, 0, 3)]
+    blur: f32 = sigma_share * f32(width)
+    reach: int = vcrBoxReach(blur)
+    narrow: f32 = clamp(blur * blur * 0.5, 0, 0.33) if reach == 0 else 0           // under a sample and a half the three tap kernel (1 - 2a, a on each side) has the variance
     chroma_blur: int = 1 + int(f32(vcr.generation) * 3 + vcr.vaseline * 10 + vcr.wear * 2 + speed_loss * 8)
     base_noise: f32 = 0.012 * (f32(vcr.generation) + 1.5 * vcr.wear + 3 * speed_loss) + 0.07 * vcr.vaseline
     scratch_rows: int = int(math.ceil(vcr.scratches * 8))
@@ -196,6 +220,17 @@ passVcrRows :: proc(ctx: ^Context, rows: ^Rows, vcr: Vcr, total: int) {
         i: []f32 = rows.i[row * width:(row + 1) * width]
         q: []f32 = rows.q[row * width:(row + 1) * width]
         line: []f32 = rows.scratch[row * width:(row + 1) * width]
+        if reach > 0 {
+            // three running means of the same width are close to a Gaussian and cost the same at any width
+            copy(line, y)
+            vcrBoxPass(y, line, reach)
+            vcrBoxPass(line, y, reach)
+            vcrBoxPass(y, line, reach)
+        }
+        if narrow > 0.01 {
+            copy(line, y)
+            for x in 0 ..< width { y[x] = line[x] + narrow * (line[max(x - 1, 0)] + line[min(x + 1, width - 1)] - 2 * line[x]) }
+        }
         if soft > 0 {
             copy(line, y)
             for x in 0 ..< width { y[x] = line[x] + soft * ((line[max(x - 1, 0)] + 2 * line[x] + line[min(x + 1, width - 1)]) * 0.25 - line[x]) }
