@@ -377,7 +377,11 @@ drawConnected :: proc(ctx: ^kit.Context, top: f32) {
         scratch2: [64]u8
         udp: string = fake_lan.PortsFormat(profile.udp[:profile.udp_count], scratch2[:])
         kit.Label(ctx, {X0, y}, fmt.tprintf("%s   UDP %s", text, udp if udp != "" else "none"), kit.DARK_BLUE)
-        y += 26
+        // the first port, as games that take an address and a port want it
+        first: u16 = profile.tcp[0] if profile.tcp_count > 0 else profile.udp[0] if profile.udp_count > 0 else 0
+        copy_text: string = fmt.tprintf("127.0.0.1:%d", first) if first != 0 else "127.0.0.1"
+        if kit.Button(ctx, {X0 + 560, y - 6, 220, 26}, fmt.tprintf("Copy %s", copy_text)) { kit.ClipboardSet(ctx, copy_text) }
+        y += 30
     }
     kit.Label(ctx, {X0, y}, "Members of the room", kit.DARK_GRAY)
     y += 22
