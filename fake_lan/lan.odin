@@ -443,8 +443,8 @@ capturePump :: proc(lan: ^FakeLan, link: ^p2p.Link, now_ms: i64) {
             if isEmitPort(u16(from.port)) { continue }          // our own guest's copy of an announcement, on this same computer
             datagram[0] = byte(MsgKind.ANNOUNCE)
             datagram[1] = byte(index)
-            if .TCP_PORT_IN_TEXT in lan.profile.announce[index].flags {
-                if port, found := announcedPort(datagram[2:2 + length]); found { dynamicAdd(lan, port) }
+            if lan.profile.announce[index].flags != {} {
+                if port, found := announcedPort(datagram[2:2 + length], lan.profile.announce[index].flags); found { dynamicAdd(lan, port) }
             }
             p2p.LinkBroadcast(link, datagram[:2 + length], false, now_ms)
             lan.stats.announces += 1
@@ -470,8 +470,14 @@ dynamicAdd :: proc(lan: ^FakeLan, port: u16) -> bool {
     return true
 }
 
-// The TCP port inside a Minecraft announcement: `[MOTD]text[/MOTD][AD]25565[/AD]`
-announcedPort :: proc(text: []byte) -> (port: u16, ok: bool) {
+// The TCP port an announcement names: Minecraft `[MOTD]text[/MOTD][AD]25565[/AD]`, Terraria the number after its magic
+announcedPort :: proc(data: []byte, flags: bit_set[ProfileFlag; u8]) -> (port: u16, ok: bool) {
+    if .TCP_PORT_TERRARIA in flags {
+        if len(data) < 8 || data[0] != 0xf2 || data[1] != 0x03 || data[2] != 0 || data[3] != 0 { return 0, false }
+        number: int = int(data[4]) | int(data[5]) << 8 | int(data[6]) << 16 | int(data[7]) << 24
+        return u16(number), number > 0 && number < 65536
+    }
+    text: []byte = data
     open: string = "[AD]"
     shut: string = "[/AD]"
     s: string = string(text)
@@ -635,8 +641,8 @@ guestAnnounce :: proc(lan: ^FakeLan, index: int, payload: []byte) {
     if announce.group != {} { target = net.IP4_Address(announce.group) }
     net.send_udp(lan.emit, payload, {target, int(announce.port) + lan.port_shift})
     lan.stats.announces += 1
-    if .TCP_PORT_IN_TEXT in announce.flags {
-        if port, found := announcedPort(payload); found { guestListenTcp(lan, port) }
+    if announce.flags != {} {
+        if port, found := announcedPort(payload, announce.flags); found { guestListenTcp(lan, port) }
     }
 }
 
@@ -1004,4 +1010,23 @@ test_two_guests_reach_one_game_and_get_their_own_answers :: proc(t: ^testing.T) 
         if came[0] && came[1] { break }
     }
     testing.expect(t, came[0] && came[1], "both guests saw the announcement")
+}
+
+@(test)
+test_the_tcp_port_is_read_from_a_terraria_beacon_and_a_minecraft_text :: proc(t: ^testing.T) {
+    // the first bytes of a real Terraria beacon (2026-12-06): magic, 7777, the world name
+    terraria: []byte = {0xf2, 0x03, 0x00, 0x00, 0x61, 0x1e, 0x00, 0x00, 0x19, 'D', 'e', 'r', 'a'}
+    port, ok := announcedPort(terraria, {.TCP_PORT_TERRARIA})
+    testing.expect(t, ok)
+    testing.expect_value(t, port, 7777)
+    _, wrong_magic := announcedPort({0xf3, 0x03, 0x00, 0x00, 0x61, 0x1e, 0x00, 0x00}, {.TCP_PORT_TERRARIA})
+    testing.expect(t, !wrong_magic)
+    _, too_short := announcedPort({0xf2, 0x03, 0x00}, {.TCP_PORT_TERRARIA})
+    testing.expect(t, !too_short)
+    minecraft: string = "[MOTD]a world[/MOTD][AD]25565[/AD]"
+    port, ok = announcedPort(transmute([]byte)minecraft, {.TCP_PORT_IN_TEXT})
+    testing.expect(t, ok)
+    testing.expect_value(t, port, 25565)
+    profile, parsed := ProfileParse("t7777 a8888!tr", "terraria")
+    testing.expect(t, parsed && .TCP_PORT_TERRARIA in profile.announce[0].flags)
 }
