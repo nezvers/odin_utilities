@@ -533,9 +533,52 @@ signalField :: proc(runner: Runner, band: ^Band, settings: ^Settings, ctx: ^Cont
     runBand(runner, band, .OUTPUT)
 }
 
+// The CRT stages on the rows of `band`
+@(private="file")
+crtField :: proc(runner: Runner, band: ^Band, settings: ^Settings) {
+        runBand(runner, band, .CRT_LINEAR)
+        if settings.crt.glow > 0 && settings.crt.glow_radius > 0 && !settings.crt.glow_late {
+            for plane in 0 ..< 3 {
+                band.plane = plane
+                runBand(runner, band, .CRT_GLOW_COLUMNS)
+                runBand(runner, band, .CRT_GLOW_ROWS)
+            }
+        }
+        if settings.crt.beam == .TWO_LINES {
+            for plane in 0 ..< 3 {
+                band.plane = plane
+                runBand(runner, band, .CRT_SCAN_LINES)
+                runBand(runner, band, .RES_STORE)
+            }
+        } else {
+            runBand(runner, band, .CRT_SCAN)
+        }
+        if settings.crt.curvature {
+            for plane in 0 ..< 3 {
+                band.plane = plane
+                runBand(runner, band, .CRT_WARP)
+                runBand(runner, band, .RES_STORE)
+            }
+        }
+        if settings.crt.glow_late && settings.crt.glow > 0 && settings.crt.glow_radius > 0 {
+            runBand(runner, band, .CRT_MASK)
+            for plane in 0 ..< 3 {
+                band.plane = plane
+                runBand(runner, band, .CRT_GLOW_COLUMNS)
+                runBand(runner, band, .CRT_GLOW_ROWS)
+            }
+        }
+        runBand(runner, band, .CRT_FINISH)
+}
+
 EffectField :: proc(ctx: ^Context, settings: ^Settings, rows: ^Rows, runner: Runner = {}) {
     mode: ChromaDemodulation = DemodulationResolve(rows.count, rows.width, settings.chroma_demodulation)
     band: Band = {ctx = ctx, settings = settings, rows = rows, demodulation = mode}
+    if ctx.phase == .CRT {
+        if settings.crt.enabled { crtField(runner, &band, settings) }
+        mark(runner, "end")
+        return
+    }
     if settings.camera.enabled && ctx.phase != .ANALOG {
         // the sensor reads the picture first and the camera's electronics work on what it read, its grain included
         if settings.camera.sensor != .THREE_CHIPS && !ctx.sensed { mark(runner, "camera sensor"); passCameraSensor(rows, settings.camera.sensor, runner) }
@@ -590,41 +633,7 @@ EffectField :: proc(ctx: ^Context, settings: ^Settings, rows: ^Rows, runner: Run
         mark(runner, "tv roll")
         passTvRoll(ctx, rows, settings.tv)
     }
-    if settings.crt.enabled {
-        runBand(runner, &band, .CRT_LINEAR)
-        if settings.crt.glow > 0 && settings.crt.glow_radius > 0 && !settings.crt.glow_late {
-            for plane in 0 ..< 3 {
-                band.plane = plane
-                runBand(runner, &band, .CRT_GLOW_COLUMNS)
-                runBand(runner, &band, .CRT_GLOW_ROWS)
-            }
-        }
-        if settings.crt.beam == .TWO_LINES {
-            for plane in 0 ..< 3 {
-                band.plane = plane
-                runBand(runner, &band, .CRT_SCAN_LINES)
-                runBand(runner, &band, .RES_STORE)
-            }
-        } else {
-            runBand(runner, &band, .CRT_SCAN)
-        }
-        if settings.crt.curvature {
-            for plane in 0 ..< 3 {
-                band.plane = plane
-                runBand(runner, &band, .CRT_WARP)
-                runBand(runner, &band, .RES_STORE)
-            }
-        }
-        if settings.crt.glow_late && settings.crt.glow > 0 && settings.crt.glow_radius > 0 {
-            runBand(runner, &band, .CRT_MASK)
-            for plane in 0 ..< 3 {
-                band.plane = plane
-                runBand(runner, &band, .CRT_GLOW_COLUMNS)
-                runBand(runner, &band, .CRT_GLOW_ROWS)
-            }
-        }
-        runBand(runner, &band, .CRT_FINISH)
-    }
+    if settings.crt.enabled && ctx.phase != .FIELD { crtField(runner, &band, settings) }
     mark(runner, "end")
 }
 
@@ -647,15 +656,24 @@ EffectRun :: proc(workspace: ^Workspace, settings: ^Settings, field: Field, fram
         if first.count > 0 {
             ctx: Context = ContextMake(settings, height, first_frame, scale_factor)
             ctx.capture = frame
+            ctx.phase = .FIELD
             EffectField(&ctx, settings, &first, runner)
         }
         if second.count > 0 {
             ctx: Context = ContextMake(settings, height, second_frame, scale_factor)
             ctx.capture = frame
+            ctx.phase = .FIELD
             EffectField(&ctx, settings, &second, runner)
         }
     }
     FieldExpand(workspace, field)
+    if (field == .INTERLEAVED_UPPER || field == .INTERLEAVED_LOWER) && settings.crt.enabled {
+        // a CRT shows the frame, both fields at once: the scanlines are those of the whole picture
+        ctx: Context = ContextMake(settings, height, frame, scale_factor)
+        ctx.phase = .CRT
+        rows: Rows = WorkspaceRows(workspace, 0, height)
+        EffectField(&ctx, settings, &rows, runner)
+    }
 }
 
 // The effect in two phases (capture.odin): the camera and the compression on `small` (the capture picture, loaded by `CaptureFromYiq`, with the planes of the frame before and of the replay of

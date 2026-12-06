@@ -79,6 +79,10 @@ CRT_LOOKS :: [?]CrtLook{
     {input_gamma = 1.522, output_gamma = 1.849, boost = 1.014, scan_min = 0.525, scan_max = 1.469, scan_shape = 1.0, scan_phase = 0.125, glow = 0, glow_radius = 0.01, mask = .PAIR, mask_dark = 0.823, mask_light = 1.29},      // crt_aperture
     {input_gamma = 1.479, output_gamma = 1.803, boost = 0.8, scan_min = 0.4, scan_max = 1.639, scan_shape = 0.8, scan_phase = -0.008, glow = 0.164, glow_radius = 0.006, mask = .COUPLED, triad = {2.76, 0.255, 0.108, 0.648, 2.744, 0.616, 0.098, 0.287, 2.771}, bloom = 0.866, bloom_sigma = 1.872, glow_late = true},      // crt_royale
     {input_gamma = 2.0537, output_gamma = 2.1341, boost = 1.283, scan_min = 0.526, scan_max = 1.5052, scan_shape = 1.0, scan_phase = -0.007, glow = 0, glow_radius = 0.01, mask = .PAIR, mask_dark = 0.7107, mask_light = 1.7177, lut = true},      // crt_hyllian
+    // the next three are the shaders as the NTSCRT app draws them (its default parameters, not those of the .slangp files), fitted to renders of its command line at 1280 x 960 from 320 x 240 (CRT_REFERENCE.md)
+    {input_gamma = 2.1524, output_gamma = 2.1571, boost = 1.5514, scan_min = 0.5238, scan_max = 1.258, scan_shape = 0.8, scan_phase = 0, glow = 0.1939, glow_radius = 0.0025, mask = .NONE, mask_dark = 0.7, mask_light = 1.0, glow_late = true},      // NTSCRT glow_gauss
+    {input_gamma = 1.9979, output_gamma = 2.1628, boost = 1.3003, scan_min = 0.4942, scan_max = 1.2905, scan_shape = 0.8, scan_phase = 0, glow = 0.3496, glow_radius = 0.00175, mask = .NONE, mask_dark = 0.7, mask_light = 1.0, glow_late = true},      // NTSCRT glow_lanczos
+    {input_gamma = 1.622, output_gamma = 1.849, boost = 1.014, scan_min = 0.5125, scan_max = 1.469, scan_shape = 1.0, scan_phase = 0.0875, glow = 0.0625, glow_radius = 0.00175, mask = .COUPLED, triad = {1.5, 0.5, 0.5, 0.5, 1.5, 0.5, 0.5, 0.5, 1.5}},      // NTSCRT aperture
 }
 
 crtLookApply :: proc(crt: ^Crt, look: int) {
