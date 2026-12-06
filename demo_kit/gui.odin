@@ -7,6 +7,7 @@ package demo_kit
 //     kit.Toggle(ctx, {10, 40, 120, 24}, "Debug", &debug)
 //     kit.Slider(ctx, {10, 70, 200, 20}, "Speed", &speed, 0, 10)
 //     kit.Spinner(ctx, {10, 100, 200, 24}, "Gravity", &gravity, 1, 1, 1000)
+//     kit.Dropdown(ctx, {10, 130, 200, 24}, names, &choice, &choice_open)      (call it last in draw, its list is drawn over the widgets called before)
 //
 // A widget under the kit's demo menu (ctx.ui_hover) does not react. A mouse press that began on a widget belongs to it until it is let go.
 //
@@ -81,7 +82,25 @@ guiRegister :: proc(ctx: ^Context, rect: Rect) -> bool {
 }
 
 @(private="file")
+gui_block: Rect                 // the open list of a Dropdown (drawn in the last frame): the widgets under it do not react to the mouse
+@(private="file")
+gui_block_next: Rect            // the list that is open in this frame, it blocks from the next frame on
+@(private="file")
+gui_block_frame: int = -1
+
+// The first call of a frame makes the list that was open in the last frame the blocking one
+@(private="file")
+guiBlockFrame :: proc(ctx: ^Context) {
+    if ctx.frame != gui_block_frame {
+        gui_block_frame = ctx.frame
+        gui_block, gui_block_next = gui_block_next, {}
+    }
+}
+
+@(private="file")
 guiHovered :: proc(ctx: ^Context, rect: Rect) -> bool {
+    guiBlockFrame(ctx)
+    if gui_block != {} && PointInRect(ctx.input.mouse_position, gui_block) { return false }
     return !ctx.ui_hover && PointInRect(ctx.input.mouse_position, rect)
 }
 
@@ -108,6 +127,52 @@ Toggle :: proc(ctx: ^Context, rect: Rect, text: string, value: ^bool) -> bool {
         return true
     }
     return false
+}
+
+// A button that shows `items[selected^]` and opens the list of `items` under it. `open` is the caller's (like the `focused` of a TextField). A click on an item chooses it and closes the list, a click
+// anywhere else or Escape closes it; with the keyboard focus (Tab) Enter opens and closes, Up and Down choose while it is open. True when the choice changed. The list is drawn over what was drawn before, so
+// call Dropdown last in draw; while it is open the widgets called before it in the next frames ignore the mouse over the list. It does not move up when the list does not fit under the button.
+Dropdown :: proc(ctx: ^Context, rect: Rect, items: []string, selected: ^int, open: ^bool) -> (changed: bool) {
+    assert(len(items) > 0)
+    guiBlockFrame(ctx)
+    selected^ = clamp(selected^, 0, len(items) - 1)
+    pressed: bool = MousePressed(&ctx.input) && !ctx.ui_hover
+    hovered: bool = !ctx.ui_hover && PointInRect(ctx.input.mouse_position, rect)
+    focused: bool = guiRegister(ctx, rect)
+    DrawRect(ctx, rect, GUI_PRESSED if open^ else GUI_HOVER if hovered else GUI_BACKGROUND)
+    DrawRectOutline(ctx, rect, 2 if focused else 1, DARK_BLUE if focused else GUI_BORDER)
+    DrawTextCentered(ctx, items[selected^], {rect.x + rect.z * 0.5, rect.y + rect.w * 0.5}, GUI_TEXT_SIZE, BLACK)
+    DrawText(ctx, "v", {rect.x + rect.z - 18, rect.y + (rect.w - GUI_TEXT_SIZE) * 0.5}, GUI_TEXT_SIZE, BLACK)
+    list: Rect = {rect.x, rect.y + rect.w, rect.z, rect.w * f32(len(items))}
+    in_list: bool = !ctx.ui_hover && PointInRect(ctx.input.mouse_position, list)
+    opened_now: bool
+    if (hovered && pressed) || (focused && gui_activate) {
+        open^ = !open^
+        opened_now = open^
+    }
+    if !open^ { return }
+    for item, index in items {
+        item_rect: Rect = {list.x, list.y + rect.w * f32(index), list.z, rect.w}
+        over: bool = in_list && PointInRect(ctx.input.mouse_position, item_rect)
+        DrawRect(ctx, item_rect, GUI_PRESSED if index == selected^ else GUI_HOVER if over else GUI_BACKGROUND)
+        DrawRectOutline(ctx, item_rect, 1, GUI_BORDER)
+        DrawTextCentered(ctx, item, {item_rect.x + item_rect.z * 0.5, item_rect.y + item_rect.w * 0.5}, GUI_TEXT_SIZE, BLACK)
+        if over && pressed && !opened_now {
+            changed = index != selected^
+            selected^ = index
+            open^ = false
+        }
+    }
+    if pressed && !in_list && !hovered { open^ = false }                       // a click anywhere else closes it
+    if KeyPressed(&ctx.input, .ESCAPE) { open^ = false }
+    if focused {
+        before: int = selected^
+        if KeyRepeated(&ctx.input, .UP) { selected^ = max(selected^ - 1, 0) }
+        if KeyRepeated(&ctx.input, .DOWN) { selected^ = min(selected^ + 1, len(items) - 1) }
+        changed ||= selected^ != before
+    }
+    if open^ { gui_block_next = list }
+    return
 }
 
 // A bar with a handle, dragged with the mouse. The label is on the left of the bar, the value inside. True while it changes.
