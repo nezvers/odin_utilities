@@ -157,6 +157,12 @@ presetSelect :: proc(index: int) {
     }
 }
 
+// The how-to of a preset is shown while the fields are still the preset's
+f_howto_shown :: proc() -> bool {
+    profile, _ := chosenProfile()
+    return fake_lan.ProfileName(&profile) == fake_lan.ProfileBuiltinName(preset)
+}
+
 Problem :: enum { TCP, UDP, ANNOUNCE, GROUP, NOTHING }
 
 // The profile of the fields, named after the preset while it is still the preset's, and what is wrong with a field
@@ -297,6 +303,10 @@ draw :: proc(ctx: ^kit.Context) {
         if kit.Button(ctx, {X0, y, 200, 32}, "Host LAN") && problems == {} && begin() { stage = .HOST_GATHER }
         if kit.Button(ctx, {X0 + 220, y, 200, 32}, "Join LAN") { stage = .GUEST_INPUT; message = "" }
         if .NOTHING in problems { kit.Label(ctx, {X0 + 440, y + 8}, "nothing to forward: fill in a port or the announcement", kit.RED) }
+        if f_howto_shown() {
+            kit.Label(ctx, {X0, y + 50}, fake_lan.ProfileBuiltinHowto(preset), kit.DARK_BLUE)
+            kit.Label(ctx, {X0, y + 72}, "Not tried against the real game yet: when it does not connect, change the fields above.", kit.DARK_GRAY)
+        }
         // last: the list is drawn over the widgets above it
         names: [fake_lan.PROFILE_BUILTIN_COUNT]string
         for index in 0 ..< fake_lan.PROFILE_BUILTIN_COUNT { names[index] = fake_lan.ProfileBuiltinName(index) }
