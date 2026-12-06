@@ -449,9 +449,22 @@ draw :: proc(ctx: ^kit.Context) {
 drawPeers :: proc(ctx: ^kit.Context, top: f32) -> f32 {
     y: f32 = top
     if link == nil { return y }
+    // members in the order shown (you first): the same name twice gets numbers, so two people who kept "player" can be told apart
+    names: [p2p.MAX_PEERS + 1]string
+    names[0] = nameText()
+    count: int = 1
+    for peer in 0 ..< p2p.MAX_PEERS {
+        if link.peers[peer].state == .EMPTY { continue }
+        names[count] = p2p.LinkPeerName(link, peer)
+        count += 1
+    }
+    shown: int = 1
     for peer in 0 ..< p2p.MAX_PEERS {
         state: p2p.PeerState = link.peers[peer].state
         if state == .EMPTY { continue }
+        label: [p2p.NAME_MAX + 8]u8
+        name: string = fake_lan.NameUnique(names[:count], shown, label[:])
+        shown += 1
         role: string = "a guest" if lan.role == .HOST else "the host"
         status: string
         color: kit.Color = kit.BLACK
@@ -467,7 +480,7 @@ drawPeers :: proc(ctx: ^kit.Context, top: f32) -> f32 {
         case:
             status = fmt.tprintf("%v", state)
         }
-        kit.Label(ctx, {X0 + 10, y}, fmt.tprintf("%s   (%s, %s)", p2p.LinkPeerName(link, peer), role, status), color)
+        kit.Label(ctx, {X0 + 10, y}, fmt.tprintf("%s   (%s, %s)", name, role, status), color)
         y += 22
     }
     return y
