@@ -3,6 +3,7 @@
 //
 //   host:  odin run tool/check -- host [--guests 2] [--no-relay] [--relay-only]       prints "CODE: ..." and waits for the guests (the same code serves all of them)
 //   guest: odin run tool/check -- join <code or @file> [--shift 1000] [--no-relay]
+//   sniff: odin run tool/check -- sniff 8888 4445 224.0.2.60@4445 ...     prints every datagram that arrives on those UDP ports (broadcast or a multicast group), to learn what a game announces
 //
 // The exit code is 0 when the guest got the TCP answer, the UDP answer and the announcement (the host: when it served TCP and UDP). `--shift` moves the guest's ports up (the host's
 // stand in servers hold the game's ports on the same computer); `--relay-only` makes the host's code carry only the relay, so the traffic cannot take a direct path.
@@ -39,6 +40,8 @@ main :: proc() {
     switch args[0] {
     case "host":
         options.host = true
+    case "sniff":
+        os.exit(sniff(args[1:]))
     case "join":
         if len(args) < 2 { usage() }
         options.code = args[1]
@@ -67,8 +70,47 @@ main :: proc() {
     os.exit(runHost(options) if options.host else runGuest(options))
 }
 
+// Listens on UDP ports (`4445`, or `group@port` to join a multicast group) and prints the sender and the first bytes of each datagram: what a game announces, for a preset
+sniff :: proc(specs: []string) -> int {
+    if len(specs) == 0 { usage() }
+    sockets: [dynamic]net.UDP_Socket
+    ports: [dynamic]int
+    for spec in specs {
+        group: [4]u8
+        text: string = spec
+        if at := strings.index_byte(spec, '@'); at >= 0 {
+            address, parsed := fake_lan.Ip4Parse(spec[:at])
+            if !parsed { fmt.eprintln("not an address:", spec[:at]); return 2 }
+            group, text = address, spec[at + 1:]
+        }
+        port, port_ok := strconv.parse_int(text)
+        if !port_ok || port < 1 || port > 65535 { fmt.eprintln("not a port:", text); return 2 }
+        socket, opened := fake_lan.UdpOpen(u16(port), group)
+        if !opened { fmt.eprintln("cannot listen on UDP", port, "(in use, or the group cannot be joined)"); continue }
+        append(&sockets, socket)
+        append(&ports, port)
+        fmt.printfln("listening on UDP %d%s", port, " (multicast group)" if group != {} else "")
+    }
+    buffer: [2048]byte
+    for {
+        for socket, i in sockets {
+            n, from, error := net.recv_udp(socket, buffer[:])
+            if error != nil || n <= 0 { continue }
+            fmt.printfln("port %d from %v: %d bytes", ports[i], net.endpoint_to_string(from, context.temp_allocator), n)
+            shown: int = min(n, 96)
+            hex: [96 * 3]u8
+            for k in 0 ..< shown { _ = fmt.bprintf(hex[k * 3:k * 3 + 3], "%02x ", buffer[k]) }
+            fmt.printfln("  hex   %s", string(hex[:shown * 3]))
+            text: [96]u8
+            for k in 0 ..< shown { text[k] = buffer[k] if buffer[k] >= 32 && buffer[k] < 127 else '.' }
+            fmt.printfln("  ascii %s", string(text[:shown]))
+        }
+        time.sleep(2 * time.Millisecond)
+    }
+}
+
 usage :: proc() {
-    fmt.eprintln("usage: check host [--guests N] [--no-relay] [--relay-only]   |   check join <code|@file> [--shift N] [--no-relay]")
+    fmt.eprintln("usage: check host [--guests N] [--no-relay] [--relay-only]   |   check join <code|@file> [--shift N] [--no-relay]   |   check sniff <port | group@port> ...")
     os.exit(2)
 }
 
