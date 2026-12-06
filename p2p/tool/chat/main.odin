@@ -248,6 +248,7 @@ Chat :: proc(is_host: bool, name: string, config: p2p.LinkConfig, use_stun: bool
     buffer: [p2p.MAX_PAYLOAD]byte
     for {
         now: i64 = p2p.LinkNow()
+        p2p.LinkProbeSet(link, p2p.PROBE_DEFAULT_MS)      // for /stats
         p2p.LinkUpdate(link, now)
         link = TunnelUpdate(link, is_host, now)
         if has_pending && link.derp.state != .CONNECTING {
@@ -337,8 +338,10 @@ Chat :: proc(is_host: bool, name: string, config: p2p.LinkConfig, use_stun: bool
                 if link.role != .NONE {
                     code = ShowCode(link, code_text[:], "Your code:")
                 }
+            case line == "/stats":
+                PrintStats(link, now)
             case strings.has_prefix(line, "/"):
-                fmt.println("commands: /code  /quit")
+                fmt.println("commands: /code  /stats  /quit")
             case:
                 invite, is_code := p2p.InviteDecode(line)
                 if is_code {
@@ -517,4 +520,18 @@ PopLine :: proc(out: []byte) -> (length: int, ok: bool) {
     lines.head = (lines.head + 1) % LINE_QUEUE
     lines.count -= 1
     return length, true
+}
+
+// Ping and health of every connected member, like the party card of the reference project ("42ms 98%"), then the details
+PrintStats :: proc(link: ^p2p.Link, now: i64) {
+    found: bool
+    for peer in 0 ..< p2p.MAX_PEERS {
+        if link.peers[peer].state != .CONNECTED { continue }
+        found = true
+        stats: p2p.PeerStats = p2p.LinkPeerStats(link, peer, now)
+        ping: string = "--ms" if stats.rtt_ms < 0 else fmt.tprintf("%dms", int(stats.rtt_ms + 0.5))
+        health: string = "--" if stats.loss_round < 0 else fmt.tprintf("%d%%", int((1 - stats.loss_round) * 100 + 0.5))
+        fmt.printfln("%s: %s %s  jitter %.0f ms, loss out %.0f%% in %.0f%%, resent %d, %s", p2p.LinkPeerName(link, peer), ping, health, stats.jitter_ms, stats.loss_out * 100, stats.loss_in * 100, stats.resent, "relayed" if stats.via_relay else "direct")
+    }
+    if !found { fmt.println("nobody is connected") }
 }
