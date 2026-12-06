@@ -584,9 +584,47 @@ crtField :: proc(runner: Runner, band: ^Band, settings: ^Settings) {
         runBand(runner, band, .CRT_FINISH)
 }
 
+// The stages after the signal that look at the picture as a whole frame (NTSCRT weaves the fields first): the resolution (its texels are rows of the frame, not of a field), the tape and the TV.
+// With interleaved fields they run once on the woven frame (Phase POST), otherwise right after the signal.
+@(private="file")
+wholeFrameField :: proc(runner: Runner, band: ^Band, settings: ^Settings, ctx: ^Context) {
+    rows: ^Rows = band.rows
+    if settings.resolution.enabled {
+        aliasing: bool = AliasWanted(settings.resolution) && band.rows.alias[0] != nil
+        if aliasing { runBand(runner, band, .ALIAS_SAVE) }
+        runBand(runner, band, .RES_COLUMNS)
+        for plane in 0 ..< 3 {
+            band.plane = plane
+            runBand(runner, band, .RES_ROWS)
+            runBand(runner, band, .RES_STORE)
+        }
+        if aliasing { runBand(runner, band, .ALIAS_BLEND) }
+    }
+    if settings.vcr.enabled {
+        runBand(runner, band, .VCR_ROWS)
+        if settings.vcr.flaws > 0 {
+            for plane in 0 ..< 3 {
+                band.plane = plane
+                runBand(runner, band, .VCR_DROPOUTS)
+                runBand(runner, band, .RES_STORE)
+            }
+        }
+    }
+    if settings.tv.enabled {
+        runBand(runner, band, .TV_SHIFT)
+        mark(runner, "tv roll")
+        passTvRoll(ctx, rows, settings.tv)
+    }
+}
+
 EffectField :: proc(ctx: ^Context, settings: ^Settings, rows: ^Rows, runner: Runner = {}) {
     mode: ChromaDemodulation = DemodulationResolve(rows.count, rows.width, settings.chroma_demodulation)
     band: Band = {ctx = ctx, settings = settings, rows = rows, demodulation = mode}
+    if ctx.phase == .POST {
+        wholeFrameField(runner, &band, settings, ctx)
+        mark(runner, "end")
+        return
+    }
     if ctx.phase == .CRT {
         if settings.crt.enabled { crtField(runner, &band, settings) }
         mark(runner, "end")
@@ -620,32 +658,7 @@ EffectField :: proc(ctx: ^Context, settings: ^Settings, rows: ^Rows, runner: Run
         return
     }
     if settings.signal { signalField(runner, &band, settings, ctx, rows) }
-    if settings.resolution.enabled {
-        aliasing: bool = AliasWanted(settings.resolution) && band.rows.alias[0] != nil
-        if aliasing { runBand(runner, &band, .ALIAS_SAVE) }
-        runBand(runner, &band, .RES_COLUMNS)
-        for plane in 0 ..< 3 {
-            band.plane = plane
-            runBand(runner, &band, .RES_ROWS)
-            runBand(runner, &band, .RES_STORE)
-        }
-        if aliasing { runBand(runner, &band, .ALIAS_BLEND) }
-    }
-    if settings.vcr.enabled {
-        runBand(runner, &band, .VCR_ROWS)
-        if settings.vcr.flaws > 0 {
-            for plane in 0 ..< 3 {
-                band.plane = plane
-                runBand(runner, &band, .VCR_DROPOUTS)
-                runBand(runner, &band, .RES_STORE)
-            }
-        }
-    }
-    if settings.tv.enabled {
-        runBand(runner, &band, .TV_SHIFT)
-        mark(runner, "tv roll")
-        passTvRoll(ctx, rows, settings.tv)
-    }
+    if ctx.phase != .FIELD { wholeFrameField(runner, &band, settings, ctx) }
     if settings.crt.enabled && ctx.phase != .FIELD { crtField(runner, &band, settings) }
     mark(runner, "end")
 }
@@ -680,12 +693,19 @@ EffectRun :: proc(workspace: ^Workspace, settings: ^Settings, field: Field, fram
         }
     }
     FieldExpand(workspace, field)
-    if (field == .INTERLEAVED_UPPER || field == .INTERLEAVED_LOWER) && settings.crt.enabled {
-        // a CRT shows the frame, both fields at once: the scanlines are those of the whole picture
-        ctx: Context = ContextMake(settings, height, frame, scale_factor)
-        ctx.phase = .CRT
+    if field == .INTERLEAVED_UPPER || field == .INTERLEAVED_LOWER {
+        // the stages that see the whole frame, both fields at once: the resolution, the tape and the TV, then a CRT whose scanlines are those of the whole picture
         rows: Rows = WorkspaceRows(workspace, 0, height)
-        EffectField(&ctx, settings, &rows, runner)
+        if settings.resolution.enabled || settings.vcr.enabled || settings.tv.enabled {
+            ctx: Context = ContextMake(settings, height, frame, scale_factor)
+            ctx.phase = .POST
+            EffectField(&ctx, settings, &rows, runner)
+        }
+        if settings.crt.enabled {
+            ctx: Context = ContextMake(settings, height, frame, scale_factor)
+            ctx.phase = .CRT
+            EffectField(&ctx, settings, &rows, runner)
+        }
     }
 }
 
@@ -895,6 +915,32 @@ test_bands_of_rows_give_the_picture_of_one_thread_for_every_filter_and_number_of
                 got: [width * height]f32 = render(&settings, field, {run = reverseRun, parts = parts})
                 testing.expectf(t, got == expected, "%v %v with %d parts differs from one", use, mode, parts)
             }
+        }
+    }
+}
+
+@(test)
+test_the_resolution_of_interleaved_fields_works_on_the_woven_frame :: proc(t: ^testing.T) {
+    width, height :: 32, 32
+    settings: Settings = SettingsDefault()
+    settings.signal = false
+    settings.use_field = .INTERLEAVED_UPPER
+    settings.resolution = {enabled = true, width = 8, method = .NEAREST}        // blocks of 4 x 4 pixels
+    storage: [4 * width * height]f32
+    workspace: Workspace = WorkspaceMake(storage[:], width, height)
+    row: [width * 4]f32
+    for y in 0 ..< height {
+        for x in 0 ..< width { row[4 * x], row[4 * x + 1], row[4 * x + 2], row[4 * x + 3] = f32(y) / height, 0.5, 0.5, 1 }
+        FieldLoadRow(&workspace, .INTERLEAVED_UPPER, y, row[:])
+    }
+    EffectRun(&workspace, &settings, .INTERLEAVED_UPPER, 0, {1, 1})
+    first, second: [width * 4]f32
+    // the four rows of a block of the frame are the same row of the picture: with fields done one at a time two rows of a block came from one field and two from the other
+    for block in 0 ..< height / 4 {
+        FieldStoreRow(&workspace, block * 4, first[:])
+        for k in 1 ..< 4 {
+            FieldStoreRow(&workspace, block * 4 + k, second[:])
+            testing.expectf(t, abs(first[0] - second[0]) < 1e-4, "row %d of block %d is not the row of the block", k, block)
         }
     }
 }
