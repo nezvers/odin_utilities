@@ -16,6 +16,7 @@ LEARN_IGNORED :: [?]u16{67, 68, 137, 138, 1900, 3702, 5353, 5355}
 
 Heard :: struct {
     port: u16,
+    group: [4]u8,                   // the multicast group it came to (all zero: a broadcast)
     count: int,                     // datagrams seen on that port
     length: int,                    // bytes of the first one
     from: [4]u8,                    // its sender
@@ -26,6 +27,7 @@ Heard :: struct {
 Learn :: struct {
     sockets: [LEARN_PORTS_MAX]net.UDP_Socket,
     ports: [LEARN_PORTS_MAX]u16,
+    groups: [LEARN_PORTS_MAX][4]u8,         // the group a socket joined (all zero: none)
     count: int,                     // sockets open
     heard: [LEARN_HEARD_MAX]Heard,
     heard_count: int,
@@ -52,6 +54,17 @@ LearnAddRange :: proc(learn: ^Learn, first, last: int) -> int {
     return learn.count
 }
 
+// A multicast group to listen on too (a game that announces to a group, Minecraft Java: 224.0.2.60 port 4445)
+LearnAddGroup :: proc(learn: ^Learn, group: [4]u8, port: u16) -> bool {
+    if learn.count >= LEARN_PORTS_MAX { return false }
+    socket, ok := UdpOpen(port, group)
+    if !ok { return false }
+    learn.active = true
+    learn.sockets[learn.count], learn.ports[learn.count], learn.groups[learn.count] = socket, port, group
+    learn.count += 1
+    return true
+}
+
 learnIgnored :: proc(port: u16) -> bool {
     ignored: [len(LEARN_IGNORED)]u16 = LEARN_IGNORED
     for known in ignored { if known == port { return true } }
@@ -66,19 +79,19 @@ LearnUpdate :: proc(learn: ^Learn) {
         for _ in 0 ..< 4 {
             length, from, error := net.recv_udp(learn.sockets[i], buffer[:])
             if error != nil || length <= 0 { break }
-            learnNote(learn, learn.ports[i], buffer[:length], from)
+            learnNote(learn, learn.ports[i], learn.groups[i], buffer[:length], from)
         }
     }
 }
 
 @(private="file")
-learnNote :: proc(learn: ^Learn, port: u16, data: []byte, from: net.Endpoint) {
+learnNote :: proc(learn: ^Learn, port: u16, group: [4]u8, data: []byte, from: net.Endpoint) {
     for &entry in learn.heard[:learn.heard_count] {
-        if entry.port == port { entry.count += 1; return }
+        if entry.port == port && entry.group == group { entry.count += 1; return }
     }
     if learn.heard_count >= LEARN_HEARD_MAX { return }
     entry: ^Heard = &learn.heard[learn.heard_count]
-    entry^ = {port = port, count = 1, length = len(data)}
+    entry^ = {port = port, group = group, count = 1, length = len(data)}
     if address, is_v4 := from.address.(net.IP4_Address); is_v4 { entry.from = ([4]u8)(address) }
     entry.sample_length = copy(entry.sample[:], data)
     learn.heard_count += 1
@@ -134,6 +147,18 @@ test_learn_hears_a_broadcast_on_one_of_the_ports :: proc(t: ^testing.T) {
         text: [LEARN_SAMPLE]u8
         testing.expect_value(t, LearnSampleText(&learn.heard[0], text[:]), "game here")
     }
+    // a multicast group: what arrives on its port is marked with the group
+    LearnEnd(learn)
+    learn.heard_count = 0
+    testing.expect(t, LearnAddGroup(learn, {224, 0, 2, 60}, 47770))
+    net.send_udp(sender, transmute([]byte)ad, {net.IP4_Loopback, 47770})
+    for _ in 0 ..< 50 {
+        LearnUpdate(learn)
+        if learn.heard_count > 0 { break }
+        for _ in 0 ..< 1_000_000 {}
+    }
+    testing.expect_value(t, learn.heard_count, 1)
+    if learn.heard_count == 1 { testing.expect_value(t, learn.heard[0].group, [4]u8{224, 0, 2, 60}) }
     // the way a heard datagram names a TCP port
     terraria: Heard
     terraria.sample_length = copy(terraria.sample[:], []u8{0xf2, 0x03, 0, 0, 0x61, 0x1e, 0, 0})
