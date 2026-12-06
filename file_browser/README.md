@@ -15,6 +15,7 @@ result := file_browser.UiFileBrowser(ctx, &browser)         // draws the dialog 
 if result.kind == .OPENED { /* result.path, result.data (the bytes, in your buffer) */ }
 
 // from a button
+file_browser.FileBrowserOpenPath(&browser, filters)                              // only the path of the chosen file (result.path), nothing is read: for a video that another program opens
 file_browser.FileBrowserOpen(&browser, buffer[:], filters)                     // filters: {name = "Pictures", extensions = {"png", "jpg"}}
 file_browser.FileBrowserSave(&browser, bytes, "picture.png", filters)
 ```

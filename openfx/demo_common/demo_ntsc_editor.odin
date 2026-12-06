@@ -24,6 +24,10 @@ import "core:sync"
 import "core:thread"
 import "core:time"
 import "core:encoding/json"
+import "base:runtime"
+import "core:os"
+import "core:slice"
+import "../../ffmpeg_setup"
 import fb "../../file_browser"
 import kit "../../demo_kit"
 import ofx ".."
@@ -165,7 +169,20 @@ EditorWorker :: struct {
     working: bool,
     done:    bool,
     quit:    bool,
+    video:   bool,                          // the job is a video (editorVideoRun), not a picture
     job:     EditorJob,
+}
+
+// A video job: the file, what the worker is at (the window shows it in a progress dialog) and how it ended
+EditorVideo :: struct {
+    input, output: [fb.PATH_MAX]u8,
+    input_length, output_length: int,
+    stage: int,                             // 0 preparing (ffmpeg may be downloaded), 1 cutting into frames, 2 rendering, 3 encoding
+    frame, frames: int,                     // the frame being rendered and how many there are
+    cancel: bool,
+    ok: bool,
+    error: [200]u8,
+    error_length: int,
 }
 
 EDITOR_SLOTS   :: 4                         // plug-ins loaded at the same time
@@ -187,6 +204,7 @@ EDITOR_OPTIONS :: 8
 EditorRequest :: enum {
     NONE,
     OPEN_PICTURE,
+    OPEN_VIDEO,
     SAVE_PICTURE,
     OPEN_PRESET,
     SAVE_PRESET,
@@ -224,6 +242,7 @@ EditorState :: struct {
     renders: int,
     render_ms: f32,
     worker: EditorWorker,
+    video: EditorVideo,
     load_id: ui.Id,
     slider_id: ui.Id,                               // the last double slider declared (a script drags it)
     slider_index: int,
@@ -502,6 +521,13 @@ editorUploadSource :: proc(ctx: ^kit.Context, s: ^EditorState) {
 // A picture file: decoded to 8 bit RGBA, averaged down by a whole number until it fits the buffers
 editorLoadPicture :: proc(ctx: ^kit.Context, s: ^EditorState, bytes: []u8, name: string) -> bool {
     editorWait(s)
+    if !editorDecodePicture(s, bytes, name) { return false }
+    editorUploadSource(ctx, s)
+    return true
+}
+
+// The same without the texture, for the worker that renders a video: the picture becomes the source of the chain
+editorDecodePicture :: proc(s: ^EditorState, bytes: []u8, name: string) -> bool {
     decoded, error := image.load_from_bytes(bytes, {.alpha_add_if_missing})
     if error != nil {
         editorSay("%s cannot be decoded: %v", name, error)
@@ -539,7 +565,6 @@ editorLoadPicture :: proc(ctx: ^kit.Context, s: ^EditorState, bytes: []u8, name:
     s.card = false
     s.picture_name_length = copy(s.picture_name[:], name)
     s.notice_length = 0
-    editorUploadSource(ctx, s)
     return true
 }
 
@@ -650,23 +675,25 @@ editorRender :: proc(ctx: ^kit.Context, s: ^EditorState) {
 // can be freed on the other
 editorWorkerMain :: proc(t: ^thread.Thread) {
     s: ^EditorState = cast(^EditorState)t.data
+    ofx.OfxMockThreadsStats()                   // the first call of a thread resets its settings: it comes before them
     ofx.OfxMockMemoryUseHeap(true)
     ofx.OfxMockThreadsParallel(true)
     for {
         sync.sema_wait(&s.worker.request)
         if sync.atomic_load(&s.worker.quit) { break }
-        editorRunJob(s, &s.worker.job)
+        if s.worker.video { editorVideoRun(s) } else { editorRunJob(s, &s.worker.job) }
         sync.atomic_store(&s.worker.done, true)
     }
 }
 
-editorSubmit :: proc(s: ^EditorState) {
+editorSubmit :: proc(s: ^EditorState, video: bool = false) {
     if s.worker.thread == nil {
         s.worker.thread = thread.create(editorWorkerMain)
         s.worker.thread.data = s
         thread.start(s.worker.thread)
     }
     s.worker.job = editorJobMake(s)
+    s.worker.video = video
     sync.atomic_store(&s.worker.done, false)
     s.worker.working = true
     sync.sema_post(&s.worker.request)
@@ -676,7 +703,7 @@ editorSubmit :: proc(s: ^EditorState) {
 editorPoll :: proc(ctx: ^kit.Context, s: ^EditorState) {
     if s.worker.working && sync.atomic_load(&s.worker.done) {
         s.worker.working = false
-        editorFinish(ctx, s, &s.worker.job)
+        if s.worker.video { editorVideoFinish(ctx, s) } else { editorFinish(ctx, s, &s.worker.job) }
     }
 }
 
@@ -701,6 +728,105 @@ editorUpdate :: proc(ctx: ^kit.Context, s: ^EditorState, async: bool = false) {
     editorWait(s)
     if s.play { s.frame += 1 }
     if s.result_texture == kit.TEXTURE_NONE || editorKey(s) != s.rendered_key { editorRender(ctx, s) }
+}
+
+// ------------------------------------------------------------------------------------------------------------------------
+// Video: the chain on every frame of a video file, with ffmpeg (found or downloaded once by ffmpeg_setup)
+
+// The video `path` goes through the chain into `<name>_ntsc.mp4` beside it, on the worker (the window shows a progress dialog and the chain is not touched meanwhile)
+editorVideoStart :: proc(s: ^EditorState, path: string) {
+    editorWait(s)
+    v: ^EditorVideo = &s.video
+    dot: int = strings.last_index_byte(path, '.')
+    stem: string = path[:dot] if dot > 0 else path
+    v.input_length = copy(v.input[:], path)
+    v.output_length = copy(v.output[:], fmt.tprintf("%s_ntsc.mp4", stem))
+    v.stage, v.frame, v.frames, v.cancel, v.ok, v.error_length = 0, 0, 0, false, false, 0
+    editorSubmit(s, true)
+}
+
+videoError :: proc(v: ^EditorVideo, format: string, args: ..any) {
+    v.error_length = len(fmt.bprintf(v.error[:], format, ..args))
+}
+
+editorVideoRun :: proc(s: ^EditorState) {
+    v: ^EditorVideo = &s.video
+    input: string = string(v.input[:v.input_length])
+    output: string = string(v.output[:v.output_length])
+    frame_before: int = s.frame
+    defer s.frame = frame_before
+    ffmpeg, ffmpeg_error := ffmpeg_setup.FfmpegEnsure("", context.temp_allocator)
+    if ffmpeg_error != .NONE {
+        videoError(v, "no ffmpeg (%v): install it or set FFMPEG to its path", ffmpeg_error)
+        return
+    }
+    work: string = fmt.tprintf("%s.frames", output)
+    out_work: string = fmt.tprintf("%s.out", work)
+    defer { os.remove_all(work); os.remove_all(out_work) }
+    os.remove_all(work)
+    os.remove_all(out_work)
+    if os.make_directory_all(work) != nil || os.make_directory_all(out_work) != nil {
+        videoError(v, "cannot make the folder %s", work)
+        return
+    }
+    fps: f64 = 24
+    probe, probe_out, _, probe_error := os.process_exec({command = {ffmpeg_setup.FfprobeOf(ffmpeg.path), "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=r_frame_rate", "-of", "csv=p=0", input}}, context.temp_allocator)
+    if probe_error == nil && probe.exit_code == 0 { if rate := ffmpeg_setup.ParseFrameRate(string(probe_out)); rate > 0 { fps = rate } }
+
+    sync.atomic_store(&v.stage, 1)
+    cut, _, cut_err, cut_error := os.process_exec({command = {ffmpeg.path, "-y", "-v", "error", "-i", input, "-an", "-sn", "-fps_mode", "passthrough", fmt.tprintf("%s/%%06d.png", work)}}, context.temp_allocator)
+    if cut_error != nil || cut.exit_code != 0 {
+        videoError(v, "cutting the video failed: %s", strings.trim_space(string(cut_err)))
+        return
+    }
+    files, list_error := os.read_all_directory_by_path(work, context.temp_allocator)
+    if list_error != nil || len(files) == 0 {
+        videoError(v, "the video has no frames")
+        return
+    }
+    names: [dynamic]string
+    names.allocator = context.temp_allocator
+    for file in files { if strings.has_suffix(file.name, ".png") { append(&names, strings.clone(file.name, context.temp_allocator)) } }
+    slice.sort(names[:])
+    sync.atomic_store(&v.frames, len(names))
+    sync.atomic_store(&v.stage, 2)
+    for name, k in names {
+        runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()                         // the file bytes and strings of a frame are freed at its end
+        if sync.atomic_load(&v.cancel) { videoError(v, "cancelled"); return }
+        sync.atomic_store(&v.frame, k)
+        bytes, read_error := os.read_entire_file(fmt.tprintf("%s/%s", work, name), context.temp_allocator)
+        if read_error != nil || !editorDecodePicture(s, bytes, name) {
+            videoError(v, "frame %s cannot be read", name)
+            return
+        }
+        s.frame = k
+        job: EditorJob = editorJobMake(s)
+        editorRunJob(s, &job)
+        if ofx.OfxFailed(job.failed) { videoError(v, "the render of %s failed on frame %d (status %d)", string(job.failed_label[:job.failed_length]), k, int(job.failed)); return }
+        if !editorEncodeNow(s) { videoError(v, "frame %d cannot be encoded", k); return }
+        if os.write_entire_file(fmt.tprintf("%s/%06d.png", out_work, k + 1), s.saved[:]) != nil { videoError(v, "cannot write a frame into %s", out_work); return }
+    }
+    sync.atomic_store(&v.frame, len(names))
+    sync.atomic_store(&v.stage, 3)
+    args: []string = ffmpeg_setup.EncodeArguments(ffmpeg.path, fmt.tprintf("%s/%%06d.png", out_work), input, output, fps, 18)
+    encode, _, encode_err, encode_error := os.process_exec({command = args}, context.temp_allocator)
+    if encode_error != nil || encode.exit_code != 0 {
+        videoError(v, "encoding failed: %s", strings.trim_space(string(encode_err)))
+        return
+    }
+    v.ok = true
+}
+
+// The worker is done: say how it ended; the picture shown is the last frame, so the source is uploaded again
+editorVideoFinish :: proc(ctx: ^kit.Context, s: ^EditorState) {
+    s.worker.video = false
+    v: ^EditorVideo = &s.video
+    if v.ok {
+        editorStatus("video written: %s", string(v.output[:v.output_length]))
+    } else {
+        editorStatus("video failed: %s", string(v.error[:v.error_length]))
+    }
+    editorUploadSource(ctx, s)
 }
 
 // ------------------------------------------------------------------------------------------------------------------------
@@ -977,6 +1103,7 @@ editorApplyChain :: proc(s: ^EditorState, text: string) -> int {
 // The controls
 
 EDITOR_PICTURE_FILTERS := [?]fb.Filter{{name = "Pictures", extensions = {"png", "jpg", "jpeg", "bmp"}}}
+EDITOR_VIDEO_FILTERS := [?]fb.Filter{{name = "Videos", extensions = {"mp4", "mov", "mkv", "webm", "avi", "m4v", "gif"}}}
 EDITOR_PNG_FILTERS := [?]fb.Filter{{name = "PNG", extensions = {"png"}}}
 EDITOR_PLUGIN_FILTERS := [?]fb.Filter{{name = "OFX plug-ins", extensions = {"ofx"}}}
 EDITOR_PRESET_FILTERS := [?]fb.Filter{{name = "Presets", extensions = {"json"}}}
@@ -1109,6 +1236,7 @@ editorDraw :: proc(ctx: ^kit.Context) {
         if ui.UiColumn(c, {gap = 8, size = {ui.Grow(), ui.Grow()}}) {
             if ui.UiRow(c, {gap = 8, size = {ui.Grow(), {}}}) {
                 if ui.UiButton(c, "Open picture...##open_picture", {}, busy) { editorRequest(s, .OPEN_PICTURE) }
+                if ui.UiButton(c, "Render video...##open_video", {}, busy || s.worker.working) { editorRequest(s, .OPEN_VIDEO) }
                 if ui.UiButton(c, "Save picture...##save_picture", {}, busy || s.result_texture == kit.TEXTURE_NONE) { editorRequest(s, .SAVE_PICTURE) }
                 if ui.UiButton(c, "Test card##card", {}, busy) {
                     editorMakeCard(s)
@@ -1171,9 +1299,20 @@ editorDraw :: proc(ctx: ^kit.Context) {
             }
         }
     }
+    if s.worker.working && s.worker.video {
+        open: bool = true
+        v: ^EditorVideo = &s.video
+        stages: [4]string = {"Getting ready (ffmpeg is downloaded the first time)...", "Cutting the video into frames...", "Rendering frames", "Encoding the video..."}
+        text: string = stages[clamp(sync.atomic_load(&v.stage), 0, 3)]
+        frames: int = sync.atomic_load(&v.frames)
+        if sync.atomic_load(&v.stage) == 2 { text = fmt.tprintf("%s: %d of %d", text, sync.atomic_load(&v.frame), frames) }
+        fraction: f32 = f32(sync.atomic_load(&v.frame)) / f32(max(frames, 1)) if sync.atomic_load(&v.stage) == 2 else 0
+        if ui.UiProgressDialog(c, "Rendering video##video_progress", &open, text, fraction) { sync.atomic_store(&v.cancel, true) }
+    }
     result: fb.Result = fb.UiFileBrowser(c, browser)
     if result.kind == .OPENED {
         #partial switch s.request {
+        case .OPEN_VIDEO: editorVideoStart(s, result.path)
         case .OPEN_PICTURE:
             name: string = fb.PathFileName(result.path)
             editorLoadPicture(ctx, s, s.file_bytes[:len(result.data)], name)
@@ -1200,6 +1339,7 @@ editorRequest :: proc(s: ^EditorState, request: EditorRequest) {
     switch request {
     case .NONE:
     case .OPEN_PICTURE: fb.FileBrowserOpen(&s.browser, s.file_bytes[:], EDITOR_PICTURE_FILTERS[:])
+    case .OPEN_VIDEO: fb.FileBrowserOpenPath(&s.browser, EDITOR_VIDEO_FILTERS[:])
     case .OPEN_PRESET: fb.FileBrowserOpen(&s.browser, s.preset_text[:], EDITOR_PRESET_FILTERS[:])
     case .OPEN_CHAIN: fb.FileBrowserOpen(&s.browser, s.preset_text[:], EDITOR_PRESET_FILTERS[:])
     case .SAVE_CHAIN: fb.FileBrowserSave(&s.browser, transmute([]u8)editorChainText(s), "ntsc_chain.json", EDITOR_PRESET_FILTERS[:])
@@ -1213,6 +1353,11 @@ editorRequest :: proc(s: ^EditorState, request: EditorRequest) {
 // The result as PNG bytes, in `saved`
 editorEncode :: proc(s: ^EditorState) -> bool {
     editorWait(s)
+    return editorEncodeNow(s)
+}
+
+// The same for the worker (the picture of the last render is in `output`)
+editorEncodeNow :: proc(s: ^EditorState) -> bool {
     count: int = s.width * s.height * 4
     editorToBytes(s.output, s.pixels, count)
     img: image.Image = {width = s.width, height = s.height, channels = 4, depth = 8}
@@ -1618,4 +1763,21 @@ editorScript: []kit.Step = {
     kit.Wait(3),
     kit.WaitUntil(editorSettled, "the dragged value is rendered", 60),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return editor.slot.values[editor.slider_index][0] != editorDragBefore }, "a drag on the slider changed the value"),
+    // a video through the chain: a clip made by ffmpeg, the frames rendered by the worker, the result encoded (skipped when ffmpeg is not installed: a test never downloads it)
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        ffmpeg, found := ffmpeg_setup.FfmpegFind("", context.temp_allocator)
+        if !found { return true }
+        folder: string = "ntsc_editor_video_test"
+        os.remove_all(folder)
+        defer os.remove_all(folder)
+        if os.make_directory_all(folder) != nil { return false }
+        clip: string = fmt.tprintf("%s/clip.mp4", folder)
+        made, _, _, made_error := os.process_exec({command = {ffmpeg.path, "-y", "-v", "error", "-f", "lavfi", "-i", "testsrc=duration=0.5:size=160x120:rate=10", "-pix_fmt", "yuv420p", clip}}, context.temp_allocator)
+        if made_error != nil || made.exit_code != 0 { return false }
+        s: ^EditorState = editor
+        editorVideoStart(s, clip)
+        editorWait(s)
+        counted, count, _, count_error := os.process_exec({command = {ffmpeg_setup.FfprobeOf(ffmpeg.path), "-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", fmt.tprintf("%s/clip_ntsc.mp4", folder)}}, context.temp_allocator)
+        return s.video.ok && s.video.frames == 5 && count_error == nil && counted.exit_code == 0 && strings.trim_space(string(count)) == "5"
+    }, "a video is cut, rendered through the chain frame by frame and encoded again (5 frames)"),
 }

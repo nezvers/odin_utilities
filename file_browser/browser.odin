@@ -84,6 +84,7 @@ FileBrowser :: struct {
     confirm: bool,                      // the replace question is open
 
     destination: []u8,                  // OPEN: where the bytes go
+    path_only: bool,                    // OPEN: the path is the answer, no bytes are read (a file too big for any buffer: a video handed to another program)
     source: []u8,                       // SAVE: what is written
     transferred: int,                   // bytes of the last open or save
 
@@ -116,6 +117,19 @@ FileBrowserSetDrive :: proc(browser: ^FileBrowser, index: int) -> bool {
 
 // ------------------------------------------------------------------------------------------------------------------------
 // Requests
+
+// Choose a file and get its path, without reading it: `result.path` of the OPENED result is the answer and `result.data` is empty. For files that no buffer of the program could hold (a video that
+// ffmpeg reads itself). Needs a file system with paths: a browser page (the native chooser of the web) has none and fails with `.FAILED`.
+FileBrowserOpenPath :: proc(browser: ^FileBrowser, filters: []Filter = {}) {
+    start(browser, .OPEN, filters)
+    browser.path_only = true
+    if IoNative(&browser.io) {
+        fail(browser, .FAILED, "a path needs a file system")
+        browser.state = .FAILED
+        return
+    }
+    begin(browser)
+}
 
 // Choose a file to read into `destination`. The result arrives from `FileBrowserUpdate` (the dialog calls it every frame).
 FileBrowserOpen :: proc(browser: ^FileBrowser, destination: []u8, filters: []Filter = {}) {
@@ -264,10 +278,14 @@ FileBrowserChoose :: proc(browser: ^FileBrowser) {
             fail(browser, .NOT_FOUND, name)
             return
         }
-        count, err := browser.io.read(browser.io.user, joined, browser.destination)
-        if err != .NONE {
-            fail(browser, err, name)
-            return
+        count: int
+        if !browser.path_only {
+            err: Error
+            count, err = browser.io.read(browser.io.user, joined, browser.destination)
+            if err != .NONE {
+                fail(browser, err, name)
+                return
+            }
         }
         browser.transferred = count
         copyPath(browser, joined)
@@ -359,6 +377,7 @@ start :: proc(browser: ^FileBrowser, mode: Mode, filters: []Filter) {
     browser.event = {}
     browser.file_name_length = 0
     browser.destination, browser.source = nil, nil
+    browser.path_only = false
 }
 
 // The dialog opens in the remembered directory; one that is gone is replaced by the nearest parent that exists, then by the start of the Io
