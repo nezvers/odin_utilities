@@ -144,7 +144,18 @@ workPlane :: proc(rows: Rows, plane: int) -> []f32 {
     return rows.q
 }
 
-// The columns: every row of the three planes taken down to `dw` texels and drawn back as blocks of the picture's width
+// The texels a pixel covers when `n_dst` texels are drawn over `n_out` pixels: the engine scales the small picture to the output by the area each output pixel takes from it (a whole texel when
+// the ratio is a whole number, so blocks stay crisp, otherwise the two texels it overlaps by their shares: no uneven 1 and 2 pixel blocks). Returns the first texel and the second one (equal when
+// only one) with the weight of the second.
+texelSpan :: proc(pos, n_dst, n_out: int) -> (first, second: int, weight: f32) {
+    from, to: f32 = f32(pos) * f32(n_dst) / f32(n_out), f32(pos + 1) * f32(n_dst) / f32(n_out)
+    first = clamp(int(math.floor(from + 1e-4)), 0, n_dst - 1)
+    second = clamp(int(math.ceil(to - 1e-4)) - 1, first, n_dst - 1)
+    if second == first { return first, first, 0 }
+    return first, second, clamp((to - f32(second)) / (to - from), 0, 1)
+}
+
+// The columns: every row of the three planes taken down to `dw` texels and drawn back over the picture's width
 passResolutionColumns :: proc(rows: ^Rows, res: Resolution) {
     width: int = rows.width
     dw, _ := resolutionSize(res, width, rows.count)
@@ -155,12 +166,11 @@ passResolutionColumns :: proc(rows: ^Rows, res: Resolution) {
             line: []f32 = data[row * width:(row + 1) * width]
             copy_of: []f32 = rows.scratch[row * width:(row + 1) * width]
             copy(copy_of, line)
-            last: int = -1
-            value: f32
-            for x in 0 ..< width {
-                texel: int = min(int((f32(x) + 0.5) * f32(dw) / f32(width)), dw - 1)
-                if texel != last { value = resampleAt(copy_of, 0, 1, width, texel, dw, res.method); last = texel }
-                line[x] = value
+            for t in 0 ..< dw { line[t] = resampleAt(copy_of, 0, 1, width, t, dw, res.method) }          // the texels in the first dw places
+            // from the last pixel down: a pixel only reads texels at or before its own place (dw < width), which are not overwritten yet
+            for x := width - 1; x >= 0; x -= 1 {
+                first, second, weight := texelSpan(x, dw, width)
+                line[x] = line[first] if second == first else line[first] * (1 - weight) + line[second] * weight
             }
         }
     }
@@ -227,27 +237,34 @@ passAliasBlend :: proc(whole: Rows, rows: ^Rows, res: Resolution, one_chip: bool
     }
 }
 
-// The rows of one plane into the scratch of the band: the texel of a row is taken from the whole plane (`whole`), the result is stored by `passResolutionStore`
+// The rows of one plane into the scratch of the band: the texel rows a row covers are taken from the whole plane (`whole`), the result is stored by `passResolutionStore`
 passResolutionRowsCompute :: proc(whole: Rows, rows: ^Rows, res: Resolution, plane: int) {
     width, count: int = rows.width, whole.count
     _, dh := resolutionSize(res, width, count)
     source: []f32 = workPlane(whole, plane)
-    last_texel: int = -1
+    last_texel: int = -1                    // the texel of the row before when that row was exactly one texel
     for row in 0 ..< rows.count {
         at: int = rows.first + row
-        texel: int = min(int((f32(at) + 0.5) * f32(dh) / f32(count)), dh - 1)
         out: []f32 = rows.scratch[row * width:(row + 1) * width]
         if dh >= count {
             copy(out, source[at * width:(at + 1) * width])
-        } else if texel == last_texel {
+            continue
+        }
+        first, second, weight := texelSpan(at, dh, count)
+        if second == first && first == last_texel {
             copy(out, rows.scratch[(row - 1) * width:row * width])          // the rows of one texel are the same
-        } else {
-            for x0 := 0; x0 < width; x0 += RESAMPLE_TILE {
-                n: int = min(RESAMPLE_TILE, width - x0)
-                resampleTile(source, x0, n, width, count, texel, dh, res.method, out[x0:x0 + n])
+            continue
+        }
+        for x0 := 0; x0 < width; x0 += RESAMPLE_TILE {
+            n: int = min(RESAMPLE_TILE, width - x0)
+            resampleTile(source, x0, n, width, count, first, dh, res.method, out[x0:x0 + n])
+            if second != first {
+                other: [RESAMPLE_TILE]f32
+                resampleTile(source, x0, n, width, count, second, dh, res.method, other[:n])
+                for i in 0 ..< n { out[x0 + i] = out[x0 + i] * (1 - weight) + other[i] * weight }
             }
         }
-        last_texel = texel
+        last_texel = first if second == first else -1
     }
 }
 
@@ -352,4 +369,23 @@ test_aliasing_samples_points_and_pulls_the_colours_apart :: proc(t: ^testing.T) 
     testing.expectf(t, flat < 1e-5, "area sampling of grey stripes stays grey: %v", flat)
     testing.expectf(t, moire > 0.01, "points read a third of a texel apart leave false colour: %v", moire)
     testing.expectf(t, one < 1e-5, "a one chip sensor reads the three at one place: %v", one)
+}
+
+@(test)
+test_the_texels_are_drawn_by_the_area_they_cover :: proc(t: ^testing.T) {
+    for pos in 0 ..< 8 {                                                         // a whole ratio: one texel a pixel, blocks stay crisp
+        first, second, _ := texelSpan(pos, 2, 8)
+        testing.expect_value(t, first, pos / 4)
+        testing.expect_value(t, second, first)
+    }
+    first, second, weight := texelSpan(2, 4, 5)                                  // 4 texels over 5 pixels: pixel 2 covers 1.6 .. 2.4
+    testing.expect_value(t, first, 1)
+    testing.expect_value(t, second, 2)
+    testing.expect(t, abs(weight - 0.5) < 1e-5, "half of the pixel lies in each texel")
+    width :: 10
+    storage: [4 * width]f32
+    rows: Rows = {width = width, count = 1, y = storage[0:width], i = storage[width:2 * width], q = storage[2 * width:3 * width], scratch = storage[3 * width:4 * width]}
+    for x in 0 ..< width { rows.y[x] = f32(x % 2) }                              // 1 0 1 0 ...
+    passResolutionColumns(&rows, Resolution{enabled = true, width = 5, method = .AREA})
+    for x in 0 ..< width { testing.expectf(t, abs(rows.y[x] - 0.5) < 1e-5, "x %d: %v", x, rows.y[x]) }       // five texels of 0.5, each drawn over two pixels
 }
