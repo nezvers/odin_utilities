@@ -6,6 +6,7 @@ package ffmpeg_setup
 import "core:crypto/sha2"
 import "core:fmt"
 import "core:os"
+import "core:strconv"
 import "core:strings"
 import "core:testing"
 
@@ -146,6 +147,59 @@ FileSha256 :: proc(path: string, allocator := context.allocator) -> (hex: string
     return strings.to_string(builder), true
 }
 
+// --- video files: names, frame rate, the encoder arguments (shared by the programs that cut a video into frames and put the result together) ---
+
+VIDEO_SUFFIXES :: [?]string{".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v", ".gif"}
+
+// Is this a file that ffmpeg should open (by its name)
+IsVideoPath :: proc(path: string) -> bool {
+    lower: string = strings.to_lower(path, context.temp_allocator)
+    for suffix in VIDEO_SUFFIXES { if strings.has_suffix(lower, suffix) { return true } }
+    return false
+}
+
+// "30000/1001" or "25" as frames per second, 0 when it is neither
+ParseFrameRate :: proc(text: string) -> f64 {
+    trimmed: string = strings.trim_space(text)
+    if slash := strings.index_byte(trimmed, '/'); slash > 0 {
+        top, top_ok := strconv.parse_f64(trimmed[:slash])
+        bottom, bottom_ok := strconv.parse_f64(trimmed[slash + 1:])
+        return top / bottom if top_ok && bottom_ok && bottom > 0 else 0
+    }
+    value, ok := strconv.parse_f64(trimmed)
+    return value if ok else 0
+}
+
+// ffprobe sits beside ffmpeg (the same folder, or in PATH when ffmpeg is)
+FfprobeOf :: proc(ffmpeg: string) -> string {
+    if ffmpeg == "ffmpeg" { return "ffprobe" }
+    name: string = "ffprobe.exe" when ODIN_OS == .Windows else "ffprobe"
+    slash: int = max(strings.last_index_byte(ffmpeg, '/'), strings.last_index_byte(ffmpeg, '\\'))
+    if slash < 0 { return name }
+    return fmt.tprintf("%s%s", ffmpeg[:slash + 1], name)
+}
+
+// The arguments that encode the frames (and the sound of the input) as the file `output`, by its suffix
+EncodeArguments :: proc(ffmpeg, frames_pattern, input, output: string, fps: f64, crf: int, allocator := context.temp_allocator) -> []string {
+    args: [dynamic]string
+    args.allocator = allocator
+    append(&args, ffmpeg, "-y", "-v", "error", "-framerate", fmt.aprintf("%v", fps, allocator = allocator), "-i", frames_pattern)
+    lower: string = strings.to_lower(output, allocator)
+    if strings.has_suffix(lower, ".gif") {
+        append(&args, output)
+        return args[:]
+    }
+    // the sound (when there is one) is taken from the input; yuv420p needs even sizes, the PNG frames may be odd
+    append(&args, "-i", input, "-map", "0:v:0", "-map", "1:a:0?", "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2")
+    if strings.has_suffix(lower, ".webm") {
+        append(&args, "-c:v", "libvpx-vp9", "-crf", fmt.aprintf("%d", crf + 12, allocator = allocator), "-b:v", "0", "-c:a", "libopus")
+    } else {
+        append(&args, "-c:v", "libx264", "-crf", fmt.aprintf("%d", crf, allocator = allocator), "-pix_fmt", "yuv420p", "-c:a", "aac")
+    }
+    append(&args, "-shortest", output)
+    return args[:]
+}
+
 @(private)
 download :: proc(url, to: string) -> bool {
     // -f: an HTTP error is a failure, -L: GitHub redirects, retry: a flaky connection
@@ -198,4 +252,29 @@ test_a_missing_ffmpeg_is_downloaded_checked_and_started :: proc(t: ^testing.T) {
         again, found := FfmpegFind(dir, context.temp_allocator)
         testing.expect(t, found && again.path != "")
     }
+}
+
+@(test)
+test_video_names_and_frame_rates_are_told_apart :: proc(t: ^testing.T) {
+    testing.expect(t, IsVideoPath("clip.MP4") && IsVideoPath("a/b.webm") && !IsVideoPath("frame.png") && !IsVideoPath("folder"))
+    testing.expect(t, abs(ParseFrameRate("30000/1001\n") - 29.97) < 0.01)
+    testing.expect_value(t, ParseFrameRate("25"), 25)
+    testing.expect_value(t, ParseFrameRate("0/0"), 0)
+    testing.expect_value(t, ParseFrameRate("N/A"), 0)
+}
+
+@(test)
+test_the_encoder_arguments_follow_the_suffix :: proc(t: ^testing.T) {
+    mp4: []string = EncodeArguments("ffmpeg", "f_%04d.png", "in.mp4", "out.mp4", 25, 18)
+    testing.expect(t, slice_has(mp4, "libx264") && slice_has(mp4, "1:a:0?") && mp4[len(mp4) - 1] == "out.mp4")
+    gif: []string = EncodeArguments("ffmpeg", "f_%04d.png", "in.mp4", "out.gif", 25, 18)
+    testing.expect(t, !slice_has(gif, "libx264") && !slice_has(gif, "1:a:0?") && gif[len(gif) - 1] == "out.gif")
+    testing.expect_value(t, FfprobeOf("ffmpeg"), "ffprobe")
+    testing.expect(t, strings.has_prefix(FfprobeOf("C:/cache/bin/ffmpeg.exe"), "C:/cache/bin/ffprobe"))
+}
+
+@(private = "file")
+slice_has :: proc(items: []string, wanted: string) -> bool {
+    for item in items { if item == wanted { return true } }
+    return false
 }

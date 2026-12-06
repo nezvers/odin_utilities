@@ -38,6 +38,7 @@ import "core:strings"
 import "core:testing"
 import "core:thread"
 import ntsc "../.."
+import "../../../../ffmpeg_setup"
 
 USAGE :: "usage: ntsc_png input output.png [--frames N] [--strip N] [--scale-in S] [--scale-out S] [--resample nearest|linear] [--background RRGGBB] [--fps N] [--crf N] [--keep-frames] [--threads N] [--preset file.json] [--save-preset file.json] [--set name=value]...   |   ntsc_png --list"
 
@@ -75,7 +76,7 @@ main :: proc() {
         ntsc.PresetWrite(options.values, &builder)
         if err := os.write_entire_file(options.save_preset, transmute([]u8)strings.to_string(builder)); err != nil { fmt.eprintfln("cannot write %s", options.save_preset); os.exit(1) }
     }
-    if IsVideoPath(os.args[1]) {
+    if ffmpeg_setup.IsVideoPath(os.args[1]) {
         RenderVideo(os.args[1], os.args[2], options, options.crf, options.keep_frames)
         return
     }
