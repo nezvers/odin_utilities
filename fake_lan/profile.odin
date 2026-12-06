@@ -236,6 +236,25 @@ Ip4Format :: proc(address: [4]u8, out: []u8) -> string {
     return fmt.bprintf(out, "%d.%d.%d.%d", address[0], address[1], address[2], address[3])
 }
 
+// The name of member `index` as the room shows it: when an earlier member has the same name it gets " (2)", " (3)" ... so two people who both kept the default name can be told apart.
+// Only the label differs, the name the game or the Link sees is not changed. Names are compared as written.
+NameUnique :: proc(names: []string, index: int, out: []u8) -> string {
+    same: int = 1
+    for i in 0 ..< index { if names[i] == names[index] { same += 1 } }
+    if same == 1 { return names[index] }
+    return fmt.bprintf(out, "%s (%d)", names[index], same)
+}
+
+@(test)
+test_equal_member_names_are_numbered :: proc(t: ^testing.T) {
+    names: []string = {"player", "ann", "player", "player"}
+    out: [64]u8
+    testing.expect_value(t, NameUnique(names, 0, out[:]), "player")
+    testing.expect_value(t, NameUnique(names, 1, out[:]), "ann")
+    testing.expect_value(t, NameUnique(names, 2, out[:]), "player (2)")
+    testing.expect_value(t, NameUnique(names, 3, out[:]), "player (3)")
+}
+
 @(test)
 test_port_lists_for_text_fields_parse_and_format :: proc(t: ^testing.T) {
     ports: [PORTS_MAX]u16
