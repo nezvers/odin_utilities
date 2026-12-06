@@ -160,6 +160,17 @@ passResolutionColumns :: proc(rows: ^Rows, res: Resolution) {
     width: int = rows.width
     dw, _ := resolutionSize(res, width, rows.count)
     if dw >= width { return }
+    // the texels a pixel covers depend on the column only: made once for all rows and planes of the band
+    RESOLUTION_SPAN_MAX :: 8192
+    first, second: [RESOLUTION_SPAN_MAX]i32
+    weight: [RESOLUTION_SPAN_MAX]f32
+    tabled: bool = width <= RESOLUTION_SPAN_MAX
+    if tabled {
+        for x in 0 ..< width {
+            f, s, w := texelSpan(x, dw, width)
+            first[x], second[x], weight[x] = i32(f), i32(s), w
+        }
+    }
     for plane in 0 ..< 3 {
         data: []f32 = workPlane(rows^, plane)
         for row in 0 ..< rows.count {
@@ -169,8 +180,10 @@ passResolutionColumns :: proc(rows: ^Rows, res: Resolution) {
             for t in 0 ..< dw { line[t] = resampleAt(copy_of, 0, 1, width, t, dw, res.method) }          // the texels in the first dw places
             // from the last pixel down: a pixel only reads texels at or before its own place (dw < width), which are not overwritten yet
             for x := width - 1; x >= 0; x -= 1 {
-                first, second, weight := texelSpan(x, dw, width)
-                line[x] = line[first] if second == first else line[first] * (1 - weight) + line[second] * weight
+                f, s: int
+                w: f32
+                if tabled { f, s, w = int(first[x]), int(second[x]), weight[x] } else { f, s, w = texelSpan(x, dw, width) }
+                line[x] = line[f] if s == f else line[f] * (1 - w) + line[s] * w
             }
         }
     }
