@@ -17,7 +17,8 @@ Phase :: enum u8 {
     ALL,
     CAPTURE,        // the camera and the compression, on the capture picture
     ANALOG,         // everything else, on the picture
-    FIELD,          // one field of an interleaved frame: everything but the CRT, which draws the whole frame afterwards
+    FIELD,          // one field of an interleaved frame: the signal, the camera and the compression; the rest sees the whole frame afterwards
+    POST,           // the resolution, the tape and the TV on the whole woven frame (after the fields)
     CRT,            // the CRT alone, on the whole frame in the order of the picture
 }
 
