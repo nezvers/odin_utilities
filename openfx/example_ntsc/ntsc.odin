@@ -561,6 +561,8 @@ render :: proc(effect: ofx.OfxImageEffectHandle, in_args: ofx.OfxPropertySetHand
     // keyframes: the errors of the decoder that persist (a thrown away keyframe, added motion, lost blocks) are found again from the last keyframe it received
     comp: Compression = settings.compression
     interval: int = MoshInterval(comp.keyframes, sourceRate(effect))
+    // a keyframe arrives whole (NTSCRT: "streams protect them"): the frame that opens a group of pictures loses no block, the first one of a clip included
+    settings.compression.key_frame = MoshIsKeyFrame(interval, frame)
     wants_mosh: bool = moshWanted(comp, interval)
     // the bitrate limit: the frames since the keyframe borrow from the buffer and pay it back (skipped frames show the last one sent)
     settings.compression.buffer_frames = comp.buffer * f32(sourceRate(effect))

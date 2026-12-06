@@ -54,6 +54,7 @@ Compression :: struct {
     pattern: LossPattern,
     concealment: Concealment,
     bit_errors: f32,
+    key_frame: bool,                // this frame is a keyframe of the stream: it arrives whole, so no block of it is lost (set by the plug-in from the frame number, not a control)
     keyframes: f32,                 // seconds between keyframes (0: every frame is coded alone); acts through MoshReplay, which the plug-in runs
     datamosh: f32,                  // the chance that a keyframe is thrown away
     motion: MoshMotion,             // motion the decoder is told about that never happened
