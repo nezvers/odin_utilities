@@ -1,0 +1,54 @@
+# Builds the GDExtension template where the development machine (Windows x64) cannot and loads it in a real headless Godot: Linux x64 and arm64, macOS arm64.
+# `odin test gdextension/template/template_test` builds the library with tool/build, imports the project and runs test.gd, a scene and a hot reload in Godot; it skips without `godot` in PATH,
+# so the Godot download is what makes it a real test.
+name: gdextension other platforms
+
+on:
+  push:
+    paths:
+      - "gdextension/**"
+      - ".github/workflows/gdextension_other_platforms.yml"
+  pull_request:
+    paths:
+      - "gdextension/**"
+  workflow_dispatch:
+
+env:
+  GODOT_VERSION: 4.7.2-stable
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            godot: linux.x86_64
+          - os: ubuntu-24.04-arm
+            godot: linux.arm64
+          - os: macos-latest
+            godot: macos.universal
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: laytan/setup-odin@v2
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Get Godot
+        shell: bash
+        run: |
+          mkdir -p "$HOME/godot"
+          curl -fsSL -o godot.zip "https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}/Godot_v${GODOT_VERSION}_${{ matrix.godot }}.zip"
+          unzip -q godot.zip -d "$HOME/godot"
+          if [ -d "$HOME/godot/Godot.app" ]; then
+            ln -s "$HOME/godot/Godot.app/Contents/MacOS/Godot" "$HOME/godot/godot"
+          else
+            ln -s "$(ls "$HOME"/godot/Godot_v* | head -1)" "$HOME/godot/godot"
+            chmod +x "$HOME"/godot/Godot_v*
+          fi
+          echo "$HOME/godot" >> "$GITHUB_PATH"
+      - name: Godot runs
+        run: godot --headless --version
+      - name: Test the template
+        run: odin test gdextension/template/template_test -strict-style -vet -define:ODIN_TEST_THREADS=1
