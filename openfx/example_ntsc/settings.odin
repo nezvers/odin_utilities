@@ -260,6 +260,7 @@ Control :: enum {
     CRT_OUTPUT_GAMMA,
     CRT_BOOST,
     CRT_LINES,
+    CRT_COLUMNS,
     CRT_SCAN_MIN,
     CRT_SCAN_MAX,
     CRT_SCAN_SHAPE,
@@ -528,6 +529,7 @@ CONTROLS := [Control]ControlInfo{
     .CRT_OUTPUT_GAMMA = {"crt_output_gamma", "Output gamma", "The gamma of the display", .DOUBLE, 1, 3, 2.2, false, nil, "crt"},
     .CRT_BOOST = {"crt_boost", "Boost", "Gain of the picture after the scanlines and the mask darkened it", .DOUBLE, 0.5, 3, 1.1, false, nil, "crt"},
     .CRT_LINES = {"crt_lines", "Scanlines", "Lines of the picture; 0 is the rows of the Low resolution picture, or all rows (then the beam leaves no gaps)", .INT, 0, 1024, 0, false, nil, "crt"},
+    .CRT_COLUMNS = {"crt_columns", "Source columns", "Columns of the picture the CRT reads, each drawn as a soft spot (the shader samples a texture of the source's size at the output size); 0 is the width of the Low resolution picture, or all columns", .INT, 0, 4096, 0, false, nil, "crt"},
     .CRT_SCAN_MIN = {"crt_scan_min", "Beam size, dark", "How wide the beam is on a dark picture: smaller leaves wider gaps", .DOUBLE, 0.1, 2, 0.5, false, nil, "crt"},
     .CRT_SCAN_MAX = {"crt_scan_max", "Beam size, bright", "How wide the beam is on a bright picture", .DOUBLE, 0.2, 3, 1.5, false, nil, "crt"},
     .CRT_SCAN_SHAPE = {"crt_scan_shape", "Beam shape", "1 is a Gaussian beam, more is flatter with sharper edges", .DOUBLE, 0.5, 4, 1, false, nil, "crt"},
@@ -705,7 +707,7 @@ SettingsFromValues :: proc(values: ControlValues) -> (settings: Settings) {
     }
     settings.crt = {
         enabled = flag(values, .CRT), input_gamma = real(values, .CRT_INPUT_GAMMA), output_gamma = real(values, .CRT_OUTPUT_GAMMA), boost = real(values, .CRT_BOOST),
-        lines = whole(values, .CRT_LINES), scan_min = real(values, .CRT_SCAN_MIN), scan_max = real(values, .CRT_SCAN_MAX), scan_shape = real(values, .CRT_SCAN_SHAPE), beam = CrtBeam(whole(values, .CRT_BEAM)), scan_phase = real(values, .CRT_SCAN_PHASE),
+        lines = whole(values, .CRT_LINES), columns = whole(values, .CRT_COLUMNS), scan_min = real(values, .CRT_SCAN_MIN), scan_max = real(values, .CRT_SCAN_MAX), scan_shape = real(values, .CRT_SCAN_SHAPE), beam = CrtBeam(whole(values, .CRT_BEAM)), scan_phase = real(values, .CRT_SCAN_PHASE),
         glow = real(values, .CRT_GLOW), glow_radius = real(values, .CRT_GLOW_RADIUS), mask = CrtMask(whole(values, .CRT_MASK)), mask_dark = real(values, .CRT_MASK_DARK),
         mask_light = real(values, .CRT_MASK_LIGHT), mask_size = whole(values, .CRT_MASK_SIZE), bloom = real(values, .CRT_BLOOM), bloom_sigma = real(values, .CRT_BLOOM_SIGMA), tint = [9]f32{real(values, .CRT_MATRIX_RR), real(values, .CRT_MATRIX_RG), real(values, .CRT_MATRIX_RB), real(values, .CRT_MATRIX_GR), real(values, .CRT_MATRIX_GG), real(values, .CRT_MATRIX_GB), real(values, .CRT_MATRIX_BR), real(values, .CRT_MATRIX_BG), real(values, .CRT_MATRIX_BB)}, triad = [9]f32{real(values, .CRT_TRIAD_RR), real(values, .CRT_TRIAD_RG), real(values, .CRT_TRIAD_RB), real(values, .CRT_TRIAD_GR), real(values, .CRT_TRIAD_GG), real(values, .CRT_TRIAD_GB), real(values, .CRT_TRIAD_BR), real(values, .CRT_TRIAD_BG), real(values, .CRT_TRIAD_BB)}, curvature = flag(values, .CRT_CURVATURE), warp_x = real(values, .CRT_WARP_X),
         warp_y = real(values, .CRT_WARP_Y), corner_size = real(values, .CRT_CORNER_SIZE), corner_smooth = real(values, .CRT_CORNER_SMOOTH), noise = real(values, .CRT_NOISE), fast = flag(values, .CRT_FAST), glow_late = flag(values, .CRT_GLOW_LATE), lut = flag(values, .CRT_LUT), fast_glow = flag(values, .CRT_FAST_GLOW), anti_alias = flag(values, .CRT_ANTI_ALIAS),
