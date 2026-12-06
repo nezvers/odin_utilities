@@ -35,6 +35,7 @@ import "core:os"
 import "core:slice"
 import "core:strconv"
 import "core:strings"
+import "core:sync"
 import "core:testing"
 import ntsc "../.."
 import "../../../../ffmpeg_setup"
@@ -51,6 +52,8 @@ Options :: struct {
     flatten: bool,
     background: [3]f32,
     values: ntsc.ControlValues,
+    stream: Source,                 // set by the video route: the frames come from a decoder (see `Source.pipe`)
+    sink: ^os.File,                 // set by the video route: the frames go to this pipe (an encoder) instead of PNG files
 }
 
 // Where the frames come from: files, or crops of one strip
@@ -59,6 +62,9 @@ Source :: struct {
     strip: ^image.Image,        // a strip: one decoded picture
     count: int,
     width, height: int,         // of one frame
+    pipe: ^os.File,             // a stream: raw RGBA frames from a decoder, kept in `ring` as far back as a replay reaches
+    ring: [][][4]u8,
+    next: int,                  // frames read from the pipe so far
 }
 
 main :: proc() {
@@ -85,12 +91,15 @@ main :: proc() {
 // Every frame of the input through the effect, written next to `output`; returns how many files were written
 // the threads of the effect stay for the whole run (a stage a frame used to make and join them)
 pool: ntsc.Pool
+render_lock: sync.Mutex         // one Render at a time: the pool is global (tests run in parallel threads)
 
 Render :: proc(input, output: string, options: Options) -> (written: int) {
+    sync.mutex_guard(&render_lock)
     ntsc.PoolInit(&pool, options.threads)
     defer ntsc.PoolDestroy(&pool)
-    source: Source = sourceOpen(input, options)
+    source: Source = options.stream if options.stream.pipe != nil else sourceOpen(input, options)
     frames: int = source.count if source.count > 1 else options.frames
+    if source.pipe != nil { frames = max(int) }
     width, height: int = scaledSize(source.width, source.height, options.scale_in)
     out_width, out_height: int = scaledSize(width, height, options.scale_out)
 
@@ -142,6 +151,7 @@ Render :: proc(input, output: string, options: Options) -> (written: int) {
     defer delete(final)
 
     for frame in 0 ..< frames {
+        if source.pipe != nil && !streamAdvance(&source, frame) { break }
         sourceFrame(&source, frame, frame_pixels)
         resize(frame_pixels, source.width, source.height, scaled, width, height, options.linear)
         for pixel, i in scaled { alphas[i] = pixel.a }
@@ -157,7 +167,7 @@ Render :: proc(input, output: string, options: Options) -> (written: int) {
             weaveFields(&workspace, spare, &replay, frame, camera, ntsc.PoolRunner(&pool))
             if !mosh { workspace.previous = {} }
         }
-        if mosh {
+        if mosh && !capture.wanted {                // with a capture the replay below works on the small picture; the full one has no planes for it
             planes: ntsc.MoshPlanes = workspace.mosh
             frame_mul: int = 2 if field == .INTERLEAVED_UPPER || field == .INTERLEAVED_LOWER else 1
             if ntsc.MoshReplay(comp, interval, frame, width, height, &planes, workspace.scratch, workspace.previous, u64(u32(settings.random_seed)), frame_mul, moshFrame, &replay, ntsc.PoolRunner(&pool)) {
@@ -185,6 +195,12 @@ Render :: proc(input, output: string, options: Options) -> (written: int) {
         }
         decompose(scaled, alphas, options)
         resize(scaled, width, height, final, out_width, out_height, options.linear)
+        if options.sink != nil {
+            // the encoder may end first (the sound of the input is shorter than the decoded frames by a frame): the caller reads its exit code
+            if _, write_error := os.write(options.sink, slice.reinterpret([]u8, final)); write_error != nil { break }
+            written += 1
+            continue
+        }
         path: string = output
         if frames > 1 { path = fmt.tprintf("%s_%04d.png", strings.trim_suffix(output, ".png"), frame + 1) }
         // the standard helper that wraps pixels in an Image does not compile in this Odin version: the Image is made by hand and borrows the buffer
@@ -228,7 +244,8 @@ weaveFields :: proc(workspace: ^ntsc.Workspace, room: [3][]f32, replay: ^MoshFra
 
 moshFrame :: proc(user: rawptr, frame: int, into: [3][]f32) -> bool {
     replay: ^MoshFrames = cast(^MoshFrames)user
-    if frame < 0 || (replay.source.count > 1 && frame >= replay.source.count) { return false }
+    if frame < 0 || (replay.source.pipe == nil && replay.source.count > 1 && frame >= replay.source.count) { return false }
+    if replay.source.pipe != nil && (frame >= replay.source.next || frame < replay.source.next - len(replay.source.ring)) { return false }
     sourceFrame(replay.source, frame, replay.pixels)
     resize(replay.pixels, replay.source.width, replay.source.height, replay.scaled, replay.width, replay.height, replay.options.linear)
     compose(replay.scaled, replay.options)
@@ -347,6 +364,10 @@ sourceOpen :: proc(path: string, options: Options) -> (source: Source) {
 
 // RGBA bytes of one frame
 sourceFrame :: proc(source: ^Source, index: int, pixels: [][4]u8) {
+    if source.pipe != nil {
+        copy(pixels, source.ring[index % len(source.ring)])
+        return
+    }
     if len(source.files) > 0 {
         picture: ^image.Image = load(source.files[index])
         defer image.destroy(picture)
@@ -362,6 +383,31 @@ sourceFrame :: proc(source: ^Source, index: int, pixels: [][4]u8) {
     all: [][4]u8 = slice.reinterpret([][4]u8, source.strip.pixels[:])
     left: int = (index % source.count) * source.width
     for y in 0 ..< source.height { copy(pixels[y * source.width:(y + 1) * source.width], all[y * strip_width + left:][:source.width]) }
+}
+
+// Read frames from the pipe until `frame` is in the ring; false at the end of the video
+streamAdvance :: proc(source: ^Source, frame: int) -> bool {
+    for source.next <= frame {
+        bytes: []u8 = slice.reinterpret([]u8, source.ring[source.next % len(source.ring)])
+        got: int
+        for got < len(bytes) {
+            n, read_error := os.read(source.pipe, bytes[got:])
+            if n <= 0 || read_error != nil { return false }
+            got += n
+        }
+        source.next += 1
+    }
+    return true
+}
+
+// How many frames a replay reaches back: the frames since the last keyframe when the decoder errors persist (datamosh, lost blocks, motion), the one before for woven fields, else the frame itself
+replayDepth :: proc(options: Options) -> int {
+    settings: ntsc.Settings = ntsc.SettingsFromValues(options.values)
+    comp: ntsc.Compression = settings.compression
+    interval: int = ntsc.MoshInterval(comp.keyframes, f64(options.fps))
+    mosh: bool = comp.enabled && interval > 0 && (comp.datamosh > 0 || (comp.motion != .NONE && comp.motion_speed != 0) || (comp.loss > 0 && comp.concealment == .LAST_PICTURE))
+    if mosh { return interval + 2 }
+    return 2
 }
 
 load :: proc(path: string) -> ^image.Image {
@@ -484,3 +530,38 @@ test_a_strip_becomes_a_sequence_of_scaled_pictures :: proc(t: ^testing.T) {
     }
     _ = os.remove(input_path)
 }
+
+@(test)
+test_a_streamed_video_goes_through_a_ring_and_out_to_the_encoder :: proc(t: ^testing.T) {
+    // frames come through a pipe (a decoder), go out to another (an encoder): no file, the ring holds the two frames a replay can reach
+    in_read, in_write, in_error := os.pipe()
+    out_read, out_write, out_error := os.pipe()
+    testing.expect(t, in_error == nil && out_error == nil)
+    FRAME_WIDTH, FRAME_HEIGHT :: 8, 4
+    frame: [FRAME_WIDTH * FRAME_HEIGHT][4]u8
+    for index in 0 ..< 3 {
+        for &pixel, k in frame { pixel = {u8(40 + index * 60), u8(k * 7), 90, 255} }
+        _, write_error := os.write(in_write, slice.reinterpret([]u8, frame[:]))
+        testing.expect(t, write_error == nil)
+    }
+    os.close(in_write)
+    options: Options = {frames = 1, threads = 2, fps = 24, scale_in = 1, scale_out = 1, values = ntsc.ControlDefaults()}
+    options.stream = Source{pipe = in_read, width = FRAME_WIDTH, height = FRAME_HEIGHT, count = 3}
+    options.stream.ring = make([][][4]u8, 2)
+    for &slot in options.stream.ring { slot = make([][4]u8, FRAME_WIDTH * FRAME_HEIGHT) }
+    defer { for slot in options.stream.ring { delete(slot) }; delete(options.stream.ring) }
+    options.sink = out_write
+    testing.expect_value(t, Render("", "", options), 3)
+    os.close(out_write)
+    got: [4 * FRAME_WIDTH * FRAME_HEIGHT * 4]u8
+    total: int
+    for {
+        n, read_error := os.read(out_read, got[total:])
+        if n <= 0 || read_error != nil { break }
+        total += n
+    }
+    os.close(out_read)
+    os.close(in_read)
+    testing.expect_value(t, total, 3 * FRAME_WIDTH * FRAME_HEIGHT * 4)
+}
+
