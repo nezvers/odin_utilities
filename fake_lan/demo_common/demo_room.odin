@@ -201,7 +201,8 @@ draw :: proc(ctx: ^kit.Context) {
         y += 36
         kit.Label(ctx, {X0 + 140, y}, "t = TCP port, u = UDP port (a-b is a range), a = the game's announcement that finds LAN games", kit.DARK_GRAY)
         kit.Label(ctx, {X0 + 140, y + 20}, "The host's ports are opened on every guest's computer; the host picks them for the room.", kit.DARK_GRAY)
-        y += 56
+        kit.Label(ctx, {X0 + 140, y + 40}, "a4445@224.0.2.60 = sent to that multicast group, !mc = the announcement names the TCP port (Minecraft)", kit.DARK_GRAY)
+        y += 76
         _, valid := chosenProfile()
         if kit.Button(ctx, {X0, y, 200, 32}, "Host LAN") && valid && begin() { stage = .HOST_GATHER }
         if kit.Button(ctx, {X0 + 220, y, 200, 32}, "Join LAN") { stage = .GUEST_INPUT; message = "" }
@@ -285,15 +286,20 @@ drawConnected :: proc(ctx: ^kit.Context, top: f32) {
 }
 
 // What the script clicks: the places of the widgets of the start page
-HOST_BUTTON :: kit.Vec2{X0 + 100, 226}
-JOIN_BUTTON :: kit.Vec2{X0 + 320, 226}
+HOST_BUTTON :: kit.Vec2{X0 + 100, 246}
+JOIN_BUTTON :: kit.Vec2{X0 + 320, 246}
 PRESET_BUTTON :: kit.Vec2{X0 + 340, 94}
 PRESET_TERRARIA :: kit.Vec2{X0 + 340, PRESET_LIST_Y + 4 * 26 + 13}
 
 script: []kit.Step = {
     kit.Wait(3),
+    kit.Capture("start"),
     kit.Click(PRESET_BUTTON),
+    kit.Wait(1),
+    kit.Capture("presets"),
     kit.Click(PRESET_TERRARIA),
+    kit.Wait(1),
+    kit.Capture("terraria"),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         profile, ok := chosenProfile()
         return ok && !dropdown_open && fake_lan.ProfileName(&profile) == "Terraria (LAN game list)" && fake_lan.ProfileHasTcp(&profile, 7777) && profile.announce[0].port == 8888
