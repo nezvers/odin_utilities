@@ -154,9 +154,19 @@ startLink :: proc(options: Options, relay_server: int) -> ^p2p.Link {
         p2p.LinkUpdate(link, p2p.LinkNow())
         time.sleep(10 * time.Millisecond)
     }
+    p2p.LinkProbeSet(link, p2p.PROBE_DEFAULT_MS)          // ping and loss for the result lines
     fmt.printfln("gathered: %d candidates, nat %v / %v, relay %v", link.candidate_count, link.nat_mapping, link.nat_filtering, link.derp.state)
     if link.derp.failure != "" { fmt.printfln("relay failure: %s", link.derp.failure) }
     return link
+}
+
+// Ping and loss of every connected peer as one line each
+printStats :: proc(link: ^p2p.Link, who: string) {
+    for peer in 0 ..< p2p.MAX_PEERS {
+        if link.peers[peer].state != .CONNECTED { continue }
+        stats: p2p.PeerStats = p2p.LinkPeerStats(link, peer, p2p.LinkNow())
+        fmt.printfln("%s link to %s: ping %.0f ms (reliable %.0f ms) jitter %.0f ms, loss out %.1f%% in %.1f%% round %.1f%% (%d probes), resent %d, %s", who, p2p.LinkPeerName(link, peer), stats.rtt_ms, stats.reliable_rtt_ms, stats.jitter_ms, stats.loss_out * 100, stats.loss_in * 100, stats.loss_round * 100, stats.probes, stats.resent, "relayed" if stats.via_relay else "direct")
+    }
 }
 
 pump :: proc(link: ^p2p.Link, lan: ^fake_lan.FakeLan, host: bool) {
@@ -179,6 +189,19 @@ pump :: proc(link: ^p2p.Link, lan: ^fake_lan.FakeLan, host: bool) {
         }
     }
     fake_lan.LanUpdate(lan, link, now)
+}
+
+// The stand in game's UDP server: "ping<rest>" is answered with "pong<rest>". Returns how many it answered.
+echoUdp :: proc(udp: net.UDP_Socket) -> (answered: int) {
+    buffer: [128]byte
+    for _ in 0 ..< 64 {
+        n, from, error := net.recv_udp(udp, buffer[:])
+        if error != nil || n < 4 || string(buffer[:4]) != "ping" { break }
+        copy(buffer[:4], "pong")
+        net.send_udp(udp, buffer[:n], from)
+        answered += 1
+    }
+    return
 }
 
 anyConnected :: proc(link: ^p2p.Link) -> bool {
@@ -235,19 +258,17 @@ runHost :: proc(options: Options) -> int {
                 fmt.printfln("tcp served: %d bytes", n)
             }
         }
-        if n, from, error := net.recv_udp(udp, buffer[:]); error == nil && n > 0 {
-            pong: string = "pong"
-            net.send_udp(udp, transmute([]byte)pong, from)
-            udp_done += 1
-            fmt.printfln("udp served")
-        }
+        if echoUdp(udp) > 0 && udp_done == 0 { udp_done = 1; fmt.printfln("udp served") }
         if tcp_done >= options.guests && udp_done >= options.guests {
             // the guest still waits for the announcement: stay until it has left (it ends when it has everything) or 30 s
             until: i64 = p2p.LinkNow() + 30000
+            last_print: i64 = p2p.LinkNow()
             for p2p.LinkNow() < until && anyConnected(link) {
                 pump(link, lan, true)
+                if p2p.LinkNow() - last_print >= 4000 { last_print = p2p.LinkNow(); printStats(link, "host") }
+                _ = echoUdp(udp)
                 advertise(advertiser, &last_advert)
-                time.sleep(10 * time.Millisecond)
+                time.sleep(time.Millisecond)
             }
             fmt.printfln("RESULT PASS: served tcp %d udp %d, announcements forwarded %d", tcp_done, udp_done, lan.stats.announces)
             return 0
@@ -256,6 +277,41 @@ runHost :: proc(options: Options) -> int {
     }
     fmt.printfln("RESULT FAIL: served tcp %d udp %d", tcp_done, udp_done)
     return 1
+}
+
+// 50 pings a second for ten seconds: "ping" + sequence number (u32) + padding to 64 bytes, answered with "pong" + the same
+echoStream :: proc(link: ^p2p.Link, lan: ^fake_lan.FakeLan, socket: net.UDP_Socket, shift: int) {
+    SECONDS :: 10
+    sent_at: [1024]i64
+    sent, got: int
+    sum_ms, max_ms: f32
+    started: i64 = p2p.LinkNow()
+    next_ms: i64 = started
+    buffer: [128]byte
+    for p2p.LinkNow() - started < SECONDS * 1000 + 1500 {
+        pump(link, lan, false)
+        now: i64 = p2p.LinkNow()
+        if now >= next_ms && now - started < SECONDS * 1000 {
+            next_ms += 20
+            packet: [64]byte
+            copy(packet[:4], "ping")
+            packet[4], packet[5], packet[6], packet[7] = byte(sent >> 24), byte(sent >> 16), byte(sent >> 8), byte(sent)
+            sent_at[sent % len(sent_at)] = now
+            sent += 1
+            net.send_udp(socket, packet[:], {net.IP4_Loopback, UDP_PORT + shift})
+        }
+        for {
+            n, _, error := net.recv_udp(socket, buffer[:])
+            if error != nil || n < 8 || string(buffer[:4]) != "pong" { break }
+            seq: int = int(buffer[4]) << 24 | int(buffer[5]) << 16 | int(buffer[6]) << 8 | int(buffer[7])
+            rtt: f32 = f32(now - sent_at[seq % len(sent_at)])
+            got += 1
+            sum_ms += rtt
+            max_ms = max(max_ms, rtt)
+        }
+        time.sleep(time.Millisecond)
+    }
+    fmt.printfln("udp stream: sent %d, answered %d, lost %.1f%%, round trip mean %.0f ms max %.0f ms", sent, got, 100 * (1 - f32(got) / f32(max(sent, 1))), sum_ms / f32(max(got, 1)), max_ms)
 }
 
 runGuest :: proc(options: Options) -> int {
@@ -311,6 +367,11 @@ runGuest :: proc(options: Options) -> int {
         time.sleep(time.Millisecond)
     }
     _ = sent_udp
+    // a stream of UDP pings through the fake LAN for ten seconds, as a game would send its state: how many come back and how long it takes. The probes of the link run meanwhile.
+    if tcp_ok && udp_ok && announce_seen {
+        echoStream(link, lan, udp_client, options.shift)
+        printStats(link, "guest")
+    }
     path: string = "relayed" if link.peers[0].via_relay else "direct"
     if tcp_ok && udp_ok && announce_seen {
         fmt.printfln("RESULT PASS: tcp, udp and the announcement came through (%s)", path)

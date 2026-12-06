@@ -81,6 +81,7 @@ Stats :: struct {
     udp_up, udp_down: int,                  // datagrams
     announces: int,
     dropped: int,                           // data that could not be carried (too big, no room)
+    window_full: int,                       // times the reliable window of a peer was full when TCP data wanted to go (the game slows down; a lossy or slow link makes it grow)
 }
 
 FakeLan :: struct {
@@ -334,7 +335,10 @@ tcpPump :: proc(lan: ^FakeLan, link: ^p2p.Link, peer: int, now_ms: i64) {
             message[0] = byte(MsgKind.TCP_DATA)
             wirePut16(message[1:], conn.id)
             copy(message[3:], conn.pending[:conn.pending_length])
-            if !p2p.LinkSend(link, peer, message[:3 + conn.pending_length], true, now_ms) { break }     // the window is full: the game's data waits, the socket fills up and the game slows down
+            if !p2p.LinkSend(link, peer, message[:3 + conn.pending_length], true, now_ms) {     // the window is full: the game's data waits, the socket fills up and the game slows down
+                lan.stats.window_full += 1
+                break
+            }
             if lan.role == .GUEST { lan.stats.tcp_bytes_up += conn.pending_length } else { lan.stats.tcp_bytes_down += conn.pending_length }
             conn.pending_length = 0
         }

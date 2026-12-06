@@ -6,6 +6,7 @@ What is not obvious from the code of this library. The rules that hold for every
 - `stun.odin`: RFC 5389 + CHANGE-REQUEST, pure.
 - `code.odin` `Invite`: candidates incl. one IPv6, NAT facts; text = Crockford base32 + crc32 over a `serial` Writer. `Invite.secret` seals every packet (`PeerSeal/PeerOpen` in link.odin, replay window).
 - `link.odin` `Link`: IPv4+IPv6 sockets or a `Transport`, STUN gathering, NAT mapping/filtering measurement, hole punching, port guessing for symmetric NATs, selective repeat reliable channel, events, inbox. Fixed capacities, ~320 KB, heap or global; `now_ms` is a parameter.
+- `netstats.odin`: ping, jitter and packet loss per peer (`LinkProbeSet`, `LinkPeerStats`), modelled on NetStats.gd of references/variant-ZombieShooter: numbered PROBE every 100 ms, 3 s window, 0.5 s grace. Loss in comes free from the gaps in the nonce counters, loss out from the packet count the probe answer carries. Always answers probes; sends them only when switched on. Test `LinkStatsMeasureLossBothWaysTest` (`drop_percent`).
 - `portmap.odin`: PCP, NAT-PMP, UPnP IGD, blocking and time bounded.
 
 ## Relays
