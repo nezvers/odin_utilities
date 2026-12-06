@@ -718,7 +718,7 @@ GOLDEN_FILES :: [?]string{"file_browser/demo_web/golden/inverted.png", "sound_ef
 
 // The libraries whose window captures (`kit.Capture` steps, stored in `<lib>/demo_common/captures/{raylib,karl2d}`) are part of the golden check; the window tests of
 // `demo_kit/tool/captures` open a window on the display of demo_kit/monitor.txt, as they always do
-CAPTURE_LIBRARIES :: [?]string{"ui", "file_browser", "openfx"}
+CAPTURE_LIBRARIES :: [?]string{"ui", "file_browser", "openfx", "fake_lan"}
 
 // Run the capture tool for those libraries on raylib and Karl2D: false when a picture changed, is new or a program failed (the lines say which; the current frame is
 // saved as `<name>.actual.png`, git ignored, removed again here). `update` writes the current frames as the stored pictures instead.
