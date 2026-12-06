@@ -12,6 +12,7 @@
 //                    the code then names the relay, the guest's reply goes through it and the connection works even when both sides are
 //                    behind strict NATs)  --derp-only (offer no addresses, everything through the relay)  --short (host code without
 //                    addresses)  --no-derp (a guest ignores the relay in a code)
+//        --stats (print ping, health and loss of every member every 5 s, like /stats)
 //        --find-relay (look for TURN relays that answer from this network and offer to use one you have an account for)
 //        --wireguard [--yes] (optional encrypted tunnel: says what it does, installs WireGuard when missing, then the chat runs inside it)
 // In the chat: a line is sent to everybody; /code shows and copies the code again, /quit leaves.
@@ -61,6 +62,7 @@ LineQueue :: struct {
 }
 
 lines: LineQueue
+stats_every: bool                   // --stats
 
 main :: proc() {
     mode: string
@@ -86,6 +88,8 @@ main :: proc() {
             config.relay_only = true
         case "--find-relay":
             find_relay = true
+        case "--stats":
+            stats_every = true
         case "--wireguard":
             use_wireguard = true
         case "--wireguard-dry":
@@ -246,9 +250,14 @@ Chat :: proc(is_host: bool, name: string, config: p2p.LinkConfig, use_stun: bool
     pending_invite: p2p.Invite                   // a guest that waits for its relay connection before it joins
     has_pending: bool
     buffer: [p2p.MAX_PAYLOAD]byte
+    stats_printed: i64 = p2p.LinkNow()
     for {
         now: i64 = p2p.LinkNow()
         p2p.LinkProbeSet(link, p2p.PROBE_DEFAULT_MS)      // for /stats
+        if stats_every && now - stats_printed >= STATS_PRINT_MS {
+            stats_printed = now
+            PrintStats(link, now, true)
+        }
         p2p.LinkUpdate(link, now)
         link = TunnelUpdate(link, is_host, now)
         if has_pending && link.derp.state != .CONNECTING {
@@ -523,7 +532,9 @@ PopLine :: proc(out: []byte) -> (length: int, ok: bool) {
 }
 
 // Ping and health of every connected member, like the party card of the reference project ("42ms 98%"), then the details
-PrintStats :: proc(link: ^p2p.Link, now: i64) {
+STATS_PRINT_MS :: 5000
+
+PrintStats :: proc(link: ^p2p.Link, now: i64, quiet_when_empty: bool = false) {
     found: bool
     for peer in 0 ..< p2p.MAX_PEERS {
         if link.peers[peer].state != .CONNECTED { continue }
@@ -533,5 +544,5 @@ PrintStats :: proc(link: ^p2p.Link, now: i64) {
         health: string = "--" if stats.loss_round < 0 else fmt.tprintf("%d%%", int((1 - stats.loss_round) * 100 + 0.5))
         fmt.printfln("%s: %s %s  jitter %.0f ms, loss out %.0f%% in %.0f%%, resent %d, %s", p2p.LinkPeerName(link, peer), ping, health, stats.jitter_ms, stats.loss_out * 100, stats.loss_in * 100, stats.resent, "relayed" if stats.via_relay else "direct")
     }
-    if !found { fmt.println("nobody is connected") }
+    if !found && !quiet_when_empty { fmt.println("nobody is connected") }
 }
