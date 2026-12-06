@@ -33,16 +33,18 @@ Stage :: enum {
 
 X0 :: 190                           // the kit's menu takes the left side
 FIELD_W :: 560
+PRESET_LIST_Y :: 80                 // the open preset list
 EXIT_BUTTON :: kit.Rect{X0, 480, 160, 28}     // where every page ends it
 CODE_LINE :: 56                     // characters of a code per drawn line
 
 link: ^p2p.Link
 lan: ^fake_lan.FakeLan
 stage: Stage
-profile_index: int                  // fake_lan.PROFILE_BUILTIN_COUNT = the custom entry
-custom: [120]u8
-custom_length: int
-custom_focus: bool
+preset: int                         // the built in profile the ports text came from
+ports: [120]u8                      // what the game uses, as fake_lan.ProfileParse reads it: filled by a preset, free to edit
+ports_length: int
+ports_focus: bool
+dropdown_open: bool
 name_buffer: [p2p.NAME_MAX]u8
 name_length: int
 name_focus: bool
@@ -60,6 +62,7 @@ init :: proc(ctx: ^kit.Context) {
     use_stun = ctx.log == nil       // a test run stays off the internet
     copy(name_buffer[:], "player")
     name_length = len("player")
+    presetSelect(0)
     lan = new(fake_lan.FakeLan)
     stage = .START
     message = ""
@@ -104,9 +107,19 @@ begin :: proc() -> bool {
     return true
 }
 
+// A preset fills the ports text; the text may be changed afterwards
+presetSelect :: proc(index: int) {
+    preset = index
+    spec: string = fake_lan.ProfileBuiltinSpec(index)
+    copy(ports[:], spec)
+    ports_length = len(spec)
+}
+
+// The profile of the ports text, named after the preset while the text is still the preset's
 chosenProfile :: proc() -> (profile: fake_lan.Profile, ok: bool) {
-    if profile_index < fake_lan.PROFILE_BUILTIN_COUNT { return fake_lan.ProfileBuiltin(profile_index), true }
-    return fake_lan.ProfileParse(string(custom[:custom_length]), "custom")
+    text: string = string(ports[:ports_length])
+    name: string = fake_lan.ProfileBuiltinName(preset) if text == fake_lan.ProfileBuiltinSpec(preset) else "Custom ports"
+    return fake_lan.ProfileParse(text, name)
 }
 
 update :: proc(ctx: ^kit.Context) {
@@ -167,25 +180,32 @@ draw :: proc(ctx: ^kit.Context) {
     y: f32 = 44
     switch stage {
     case .START:
-        kit.Label(ctx, {X0, y}, "Your name")
-        kit.TextField(ctx, {X0 + 100, y - 4, 200, 26}, name_buffer[:], &name_length, &name_focus, "player")
+        if dropdown_open {
+            kit.Label(ctx, {X0, y}, "Game preset: it fills in the ports below")
+            for index in 0 ..< fake_lan.PROFILE_BUILTIN_COUNT {
+                if kit.Button(ctx, {X0 + 140, PRESET_LIST_Y + f32(index) * 26, 400, 26}, fake_lan.ProfileBuiltinName(index)) {
+                    presetSelect(index)
+                    dropdown_open = false
+                }
+            }
+            break
+        }
+        kit.Label(ctx, {X0, y + 4}, "LAN user name")
+        kit.TextField(ctx, {X0 + 140, y - 2, 220, 26}, name_buffer[:], &name_length, &name_focus, "player")
         y += 40
-        kit.Label(ctx, {X0, y}, "The game (the host picks it, the guest gets it):")
-        y += 26
-        for index in 0 ..< fake_lan.PROFILE_BUILTIN_COUNT + 1 {
-            label: string = "Custom ports" if index == fake_lan.PROFILE_BUILTIN_COUNT else fake_lan.ProfileBuiltinName(index)
-            selected: bool = profile_index == index
-            if kit.Toggle(ctx, {X0, y, 300, 24}, label, &selected) { profile_index = index }
-            y += 28
-        }
-        if profile_index == fake_lan.PROFILE_BUILTIN_COUNT {
-            kit.TextField(ctx, {X0 + 310, y - 28, 250, 24}, custom[:], &custom_length, &custom_focus, "t25565 u27015-27020")
-        }
-        y += 14
+        kit.Label(ctx, {X0, y + 6}, "Game preset")
+        if kit.Button(ctx, {X0 + 140, y - 2, 400, 28}, fmt.tprintf("%s   v", fake_lan.ProfileBuiltinName(preset))) { dropdown_open = true }
+        y += 38
+        kit.Label(ctx, {X0, y + 6}, "Ports")
+        kit.TextField(ctx, {X0 + 140, y - 2, 400, 28}, ports[:], &ports_length, &ports_focus, "t7777 u27015-27020 a4445")
+        y += 36
+        kit.Label(ctx, {X0 + 140, y}, "t = TCP port, u = UDP port (a-b is a range), a = the game's announcement that finds LAN games", kit.DARK_GRAY)
+        kit.Label(ctx, {X0 + 140, y + 20}, "The host's ports are opened on every guest's computer; the host picks them for the room.", kit.DARK_GRAY)
+        y += 56
         _, valid := chosenProfile()
-        if kit.Button(ctx, {X0, y, 200, 32}, "Host a room") && valid && begin() { stage = .HOST_GATHER }
-        if kit.Button(ctx, {X0 + 220, y, 200, 32}, "Join a room") { stage = .GUEST_INPUT; message = "" }
-        if !valid { kit.Label(ctx, {X0 + 440, y + 8}, "custom ports: t7777 u27015-27020 a4445", kit.RED) }
+        if kit.Button(ctx, {X0, y, 200, 32}, "Host LAN") && valid && begin() { stage = .HOST_GATHER }
+        if kit.Button(ctx, {X0 + 220, y, 200, 32}, "Join LAN") { stage = .GUEST_INPUT; message = "" }
+        if !valid { kit.Label(ctx, {X0 + 440, y + 8}, "the ports text is not understood", kit.RED) }
     case .HOST_GATHER, .GUEST_GATHER:
         kit.Label(ctx, {X0, y}, "Looking for your network addresses...")
         if kit.Button(ctx, EXIT_BUTTON, "Cancel") { stop() }
@@ -265,16 +285,24 @@ drawConnected :: proc(ctx: ^kit.Context, top: f32) {
 }
 
 // What the script clicks: the places of the widgets of the start page
-HOST_BUTTON :: kit.Vec2{X0 + 100, 44 + 40 + 26 + 8 * 28 + 14 + 16}
-JOIN_BUTTON :: kit.Vec2{X0 + 320, 44 + 40 + 26 + 8 * 28 + 14 + 16}
+HOST_BUTTON :: kit.Vec2{X0 + 100, 226}
+JOIN_BUTTON :: kit.Vec2{X0 + 320, 226}
+PRESET_BUTTON :: kit.Vec2{X0 + 340, 94}
+PRESET_TERRARIA :: kit.Vec2{X0 + 340, PRESET_LIST_Y + 4 * 26 + 13}
 
 script: []kit.Step = {
     kit.Wait(3),
+    kit.Click(PRESET_BUTTON),
+    kit.Click(PRESET_TERRARIA),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        profile, ok := chosenProfile()
+        return ok && !dropdown_open && fake_lan.ProfileName(&profile) == "Terraria (LAN game list)" && fake_lan.ProfileHasTcp(&profile, 7777) && profile.announce[0].port == 8888
+    }, "the Terraria preset fills in its ports and the LAN game list announcement"),
     kit.Click(HOST_BUTTON),
     kit.WaitUntil(proc(ctx: ^kit.Context) -> bool { return stage == .HOST_CODE }, "the invite code appears"),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         invite, ok := p2p.InviteDecode(code)
-        return ok && invite.kind == .INVITE && lan.role == .HOST && lan.profile.announce_count > 0
+        return ok && invite.kind == .INVITE && lan.role == .HOST && lan.profile.announce_count > 0 && fake_lan.ProfileHasTcp(&lan.profile, 7777)
     }, "the code of the room can be read back and names the host"),
     kit.Wait(2),
     kit.Click({X0 + 80, 494}),      // Cancel

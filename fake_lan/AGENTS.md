@@ -7,4 +7,5 @@ Rules and commands for every library: [../AGENTS.md](../AGENTS.md). User descrip
 - The host allows only profile ports (plus the TCP port a Minecraft announcement names, `learned`). Messages are `p2p.MAX_PAYLOAD`; TCP chunks flow control comes from the Link window (`LinkSend` false = keep the data in `pending`).
 - Loop guard: the guest's emit socket ports (`emit_ports`) are ignored by the host capture and the guest listeners (host and guest on one computer). `port_shift` lets a test run both roles on one machine.
 - Tests need free ports 47731..47733 and 48731..48733 (fixed, no other package may use them).
+- Presets (`BUILTIN_SOURCES`) are only text: the demo copies one into an editable ports field and parses that (`ProfileParse`). Terraria's LAN list is UDP broadcast on 8888 (`a8888`), not tried against the game here.
 - The demo (`demo_common/demo_room.odin`) exchanges codes by hand like p2p/tool/chat; its script stays off the internet (`ctx.log != nil`: no STUN, loopback candidates).

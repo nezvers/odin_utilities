@@ -45,7 +45,7 @@ BUILTIN_SOURCES :: [?]BuiltinSource{
     {"Warcraft III / StarCraft LAN", "t6112 u6112"},
     {"Source games (L4D2, CS, TF2)", "t27015 u27015-27020"},
     {"Quake / Doom engines", "u26000 u27910 u27960 u5029"},
-    {"Terraria (direct IP)", "t7777"},
+    {"Terraria (LAN game list)", "t7777 a8888"},
     {"Valheim (direct IP)", "u2456-2458"},
     {"Don't Starve Together", "u10999"},
 }
@@ -119,6 +119,13 @@ ProfileBuiltin :: proc(index: int) -> Profile {
     profile, ok := ProfileParse(sources[index].spec, sources[index].name)
     assert(ok, "a built in profile must parse")
     return profile
+}
+
+// The words of a built in profile (what the demo shows and lets the user change)
+ProfileBuiltinSpec :: proc(index: int) -> string {
+    sources: [PROFILE_BUILTIN_COUNT]BuiltinSource = BUILTIN_SOURCES
+    assert(index >= 0 && index < PROFILE_BUILTIN_COUNT)
+    return sources[index].spec
 }
 
 // The name of a built in profile without parsing it
