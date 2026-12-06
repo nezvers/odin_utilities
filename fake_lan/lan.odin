@@ -652,6 +652,11 @@ TEST_UDP :: 47732
 TEST_ANNOUNCE :: 47733
 @(private="file")
 TEST_SHIFT :: 1000
+// the test with several guests runs at the same time as the one above: ports of its own
+@(private="file")
+MANY_TCP :: 47741
+@(private="file")
+MANY_ANNOUNCE :: 47743
 
 @(private="file")
 testConnect :: proc(t: ^testing.T, host: ^p2p.Link, guest: ^p2p.Link, now: ^i64) -> bool {
@@ -837,4 +842,166 @@ test_a_game_is_reached_through_the_fake_lan :: proc(t: ^testing.T) {
     }, &state), "the announcement came out on the guest's network")
     testing.expect_value(t, string(state.buffer[:state.got]), advert)
     testing.expect(t, host_lan.stats.announces >= 1 && guest_lan.stats.announces >= 1)
+}
+
+// Several guests: every guest has its own connections on the host's side, the answers go back to the guest that asked, and an announcement reaches all of them
+@(private="file")
+testPumpMany :: proc(host: ^p2p.Link, guests: []^p2p.Link, host_lan: ^FakeLan, guest_lans: []^FakeLan, now: ^i64) {
+    now^ += 10
+    p2p.LinkUpdate(host, now^)
+    for guest in guests { p2p.LinkUpdate(guest, now^) }
+    for {
+        event, ok := p2p.LinkPollEvent(host)
+        if !ok { break }
+        if event.kind == .PEER_CONNECTED { LanPeerConnected(host_lan, host, event.peer, now^) }
+    }
+    for guest in guests { for { _, ok := p2p.LinkPollEvent(guest); if !ok { break } } }
+    LanUpdate(host_lan, host, now^)
+    for guest_lan, i in guest_lans { LanUpdate(guest_lan, guests[i], now^) }
+    time.sleep(time.Millisecond)
+}
+
+@(test)
+test_two_guests_reach_one_game_and_get_their_own_answers :: proc(t: ^testing.T) {
+    GUESTS :: 2
+    host: ^p2p.Link = new(p2p.Link)
+    host_lan: ^FakeLan = new(FakeLan)
+    guests: [GUESTS]^p2p.Link
+    guest_lans: [GUESTS]^FakeLan
+    for i in 0 ..< GUESTS { guests[i], guest_lans[i] = new(p2p.Link), new(FakeLan) }
+    defer { free(host); free(host_lan); for i in 0 ..< GUESTS { free(guests[i]); free(guest_lans[i]) } }
+    config: p2p.LinkConfig = {include_loopback = true, no_ipv6 = true}
+    testing.expect(t, p2p.LinkInit(host, config))
+    defer p2p.LinkClose(host)
+    for guest in guests { testing.expect(t, p2p.LinkInit(guest, config)) }
+    defer { for guest in guests { p2p.LinkClose(guest) } }
+    now: i64 = 1000
+    p2p.LinkGatherBegin(host, nil, now)
+    for guest in guests { p2p.LinkGatherBegin(guest, nil, now) }
+    for _ in 0 ..< 4 {
+        now += 10
+        p2p.LinkUpdate(host, now)
+        for guest in guests { p2p.LinkUpdate(guest, now) }
+        time.sleep(time.Millisecond)
+    }
+    p2p.LinkHost(host, "Room owner")
+    text: [p2p.CODE_TEXT_MAX]byte
+    invite_text, _ := p2p.InviteEncode(p2p.LinkMakeInvite(host), text[:])
+    invite, invite_ok := p2p.InviteDecode(invite_text)
+    testing.expect(t, invite_ok)
+    // the same invite code serves every guest
+    for guest in guests {
+        testing.expect(t, p2p.LinkJoin(guest, invite, "Friend", now))
+        reply_text: [p2p.CODE_TEXT_MAX]byte
+        reply_code, _ := p2p.InviteEncode(p2p.LinkMakeInvite(guest), reply_text[:])
+        reply, _ := p2p.InviteDecode(reply_code)
+        _, accepted := p2p.LinkAcceptReply(host, reply, now)
+        testing.expect(t, accepted)
+    }
+
+    server, listen_error := net.listen_tcp({net.IP4_Loopback, MANY_TCP})
+    testing.expect(t, listen_error == nil)
+    if listen_error != nil { return }
+    defer net.close(server)
+    _ = net.set_blocking(server, false)
+    profile, _ := ProfileParse("t47741 a47743", "test game")
+    testing.expect(t, LanHost(host_lan, profile))
+    defer LanClose(host_lan)
+    for guest_lan, i in guest_lans {
+        LanGuest(guest_lan)
+        guest_lan.port_shift = TEST_SHIFT + i * 100       // two guests on one computer need ports of their own
+    }
+    defer { for guest_lan in guest_lans { LanClose(guest_lan) } }
+    ready: bool
+    for _ in 0 ..< 300 {
+        testPumpMany(host, guests[:], host_lan, guest_lans[:], &now)
+        ready = LanReady(guest_lans[0]) && LanReady(guest_lans[1])
+        if ready { break }
+    }
+    testing.expect(t, ready, "the profile reached both guests")
+    if !ready { return }
+
+    clients: [GUESTS]net.TCP_Socket
+    for i in 0 ..< GUESTS {
+        client, dial_error := net.dial_tcp_from_endpoint({net.IP4_Loopback, MANY_TCP + TEST_SHIFT + i * 100})
+        testing.expect(t, dial_error == nil)
+        if dial_error != nil { return }
+        _ = net.set_blocking(client, false)
+        clients[i] = client
+    }
+    defer { for client in clients { net.close(client) } }
+    greetings: [GUESTS]string = {"from guest zero", "from guest one"}
+    for i in 0 ..< GUESTS { _, _ = net.send_tcp(clients[i], transmute([]byte)greetings[i]) }
+    // the game's server accepts both and answers each connection with what it heard, in upper case
+    served: [GUESTS]net.TCP_Socket
+    heard: [GUESTS][64]byte
+    heard_length: [GUESTS]int
+    served_count: int
+    for _ in 0 ..< 400 {
+        testPumpMany(host, guests[:], host_lan, guest_lans[:], &now)
+        connection, _, accept_error := net.accept_tcp(server)
+        if accept_error == nil && served_count < GUESTS { _ = net.set_blocking(connection, false); served[served_count] = connection; served_count += 1 }
+        done: bool = served_count == GUESTS
+        for i in 0 ..< served_count {
+            n, _ := net.recv_tcp(served[i], heard[i][heard_length[i]:])
+            heard_length[i] += max(n, 0)
+            if heard_length[i] < len(greetings[0]) - 1 { done = false }
+        }
+        if done { break }
+    }
+    defer { for connection in served { if connection != {} { net.close(connection) } } }
+    testing.expect_value(t, served_count, GUESTS)
+    if served_count != GUESTS { return }
+    heard_ok: [GUESTS]bool
+    for i in 0 ..< GUESTS {
+        text: string = string(heard[i][:heard_length[i]])
+        for k in 0 ..< GUESTS { if text == greetings[k] { heard_ok[k] = true } }
+        // the answer goes back through the connection it came from: each client must get its own greeting back
+        reply: [64]byte
+        for k in 0 ..< len(text) { reply[k] = text[k] - 32 if text[k] >= 'a' && text[k] <= 'z' else text[k] }
+        _, _ = net.send_tcp(served[i], reply[:len(text)])
+    }
+    testing.expect(t, heard_ok[0] && heard_ok[1], "the server heard each guest's own words")
+    got: [GUESTS][64]byte
+    got_length: [GUESTS]int
+    for _ in 0 ..< 400 {
+        testPumpMany(host, guests[:], host_lan, guest_lans[:], &now)
+        done: bool = true
+        for i in 0 ..< GUESTS {
+            n, _ := net.recv_tcp(clients[i], got[i][got_length[i]:])
+            got_length[i] += max(n, 0)
+            if got_length[i] < len(greetings[i]) { done = false }
+        }
+        if done { break }
+    }
+    for i in 0 ..< GUESTS {
+        upper: [64]byte
+        for k in 0 ..< len(greetings[i]) { c: byte = greetings[i][k]; upper[k] = c - 32 if c >= 'a' && c <= 'z' else c }
+        testing.expect_value(t, string(got[i][:got_length[i]]), string(upper[:len(greetings[i])]))
+    }
+
+    // an announcement caught by the host comes out on both guests' networks
+    listeners: [GUESTS]net.UDP_Socket
+    for i in 0 ..< GUESTS {
+        listener, listener_ok := UdpOpen(u16(MANY_ANNOUNCE + TEST_SHIFT + i * 100))
+        testing.expect(t, listener_ok)
+        listeners[i] = listener
+    }
+    defer { for listener in listeners { net.close(listener) } }
+    advertiser, advertiser_ok := UdpOpen(0)
+    testing.expect(t, advertiser_ok)
+    defer net.close(advertiser)
+    advert: string = "game here"
+    net.send_udp(advertiser, transmute([]byte)advert, {net.IP4_Loopback, MANY_ANNOUNCE})
+    came: [GUESTS]bool
+    for _ in 0 ..< 300 {
+        testPumpMany(host, guests[:], host_lan, guest_lans[:], &now)
+        buffer: [64]byte
+        for i in 0 ..< GUESTS {
+            n, _, error := net.recv_udp(listeners[i], buffer[:])
+            if error == nil && string(buffer[:n]) == advert { came[i] = true }
+        }
+        if came[0] && came[1] { break }
+    }
+    testing.expect(t, came[0] && came[1], "both guests saw the announcement")
 }

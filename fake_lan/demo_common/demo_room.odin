@@ -34,7 +34,8 @@ Stage :: enum {
 
 X0 :: 190                           // the kit's menu takes the left side
 FIELD_W :: 560
-EXIT_BUTTON :: kit.Rect{X0, 480, 160, 28}     // where every page ends it
+EXIT_BUTTON :: kit.Rect{X0, 480, 160, 28}
+DEBUG_BUTTON :: kit.Rect{X0 + 180, 480, 200, 28}     // where every page ends it
 CODE_LINE :: 56                     // characters of a code per drawn line
 
 link: ^p2p.Link
@@ -67,7 +68,9 @@ paste_focus: bool
 code_buffer: [p2p.CODE_TEXT_MAX]u8
 code: string
 pending: p2p.Invite                 // the invite of the host, joined when our addresses are known
-message: string
+message: string                     // the last thing to tell the user, a view of message_buffer
+message_buffer: [200]u8
+message_error: bool                 // red and with the debug text on offer
 use_stun: bool
 now_ms: i64
 
@@ -102,6 +105,56 @@ stop :: proc() {
     paste_length = 0
 }
 
+// Tell the user something. It also goes into the log of the engine so the debug text has the whole story. An error is red and the debug text can be copied.
+report :: proc(is_error: bool, format: string, args: ..any) {
+    text: string = fmt.bprintf(message_buffer[:], format, ..args)
+    message, message_error = text, is_error
+    fake_lan.LanLog(lan, "%s%s", "ERROR: " if is_error else "", text)
+}
+
+// Everything a bug report needs, as text: state of the demo, of the link and the peers, the numbers of the engine and its log from the oldest line
+debugText :: proc() -> string {
+    builder: strings.Builder
+    strings.builder_init(&builder, context.temp_allocator)
+    fmt.sbprintfln(&builder, "fake_lan demo debug, stage %v, preset %d", stage, preset)
+    profile, problems := chosenProfile()
+    fmt.sbprintfln(&builder, "fields: tcp [%s] udp [%s] announce %v [%s] multicast %v [%s] names tcp port %v, problems %v, tcp ports %d udp ports %d", fieldText(&f_tcp), fieldText(&f_udp), announce_on, fieldText(&f_announce), multicast_on, fieldText(&f_group), names_tcp, problems, profile.tcp_count, profile.udp_count)
+    fmt.sbprintfln(&builder, "engine: role %v has profile %v, profile name %s", lan.role, lan.has_profile, fake_lan.ProfileName(&lan.profile))
+    if link != nil {
+        fmt.sbprintfln(&builder, "link: role %v, nat mapping %v filtering %v, candidates %d, stun %v", link.role, link.nat_mapping, link.nat_filtering, link.candidate_count, use_stun)
+        for peer in 0 ..< p2p.MAX_PEERS {
+            state: p2p.PeerState = link.peers[peer].state
+            if state == .EMPTY { continue }
+            fmt.sbprintfln(&builder, "peer %d %s: %v, %s", peer, p2p.LinkPeerName(link, peer), state, "relayed" if link.peers[peer].via_relay else "direct")
+        }
+    } else {
+        fmt.sbprintln(&builder, "link: none")
+    }
+    stats: fake_lan.Stats = lan.stats
+    fmt.sbprintfln(&builder, "stats: tcp %d connections up %d down %d bytes, udp up %d down %d, announcements %d, dropped %d", stats.tcp_connections, stats.tcp_bytes_up, stats.tcp_bytes_down, stats.udp_up, stats.udp_down, stats.announces, stats.dropped)
+    if message != "" { fmt.sbprintfln(&builder, "message: %s", message) }
+    fmt.sbprintln(&builder, "log, oldest first:")
+    count: int = min(lan.log_count, fake_lan.LOG_LINES)
+    for age := count - 1; age >= 0; age -= 1 {
+        line, _ := fake_lan.LanLogLine(lan, age)
+        fmt.sbprintfln(&builder, "  %s", line)
+    }
+    return strings.to_string(builder)
+}
+
+// The accepted reply of a guest, pasted by the host (the first guest and every later one)
+acceptPasted :: proc() {
+    reply, ok := p2p.InviteDecode(string(paste[:paste_length]))
+    if !ok || reply.kind != .REPLY {
+        report(true, "that is not a reply code")
+    } else if peer, added := p2p.LinkAcceptReply(link, reply, now_ms); added {
+        report(false, "connecting %s...", p2p.LinkPeerName(link, peer))
+    } else {
+        report(true, "that reply does not belong to this room, or the room is full (%d guests at most)", p2p.MAX_PEERS)
+    }
+    paste_length = 0
+}
+
 // The name the guests see for the room
 roomText :: proc() -> string {
     text: string = strings.trim_space(string(room[:room_length]))
@@ -118,7 +171,7 @@ begin :: proc() -> bool {
     if !p2p.LinkInit(link, {include_loopback = !use_stun}) {
         free(link)
         link = nil
-        message = "cannot open a UDP socket"
+        report(true, "cannot open a UDP socket")
         return false
     }
     servers: [p2p.STUN_MAX_SERVERS]net.Endpoint
@@ -220,10 +273,10 @@ update :: proc(ctx: ^kit.Context) {
             fake_lan.LanPeerConnected(lan, link, event.peer, now_ms)
             stage = .CONNECTED
         case .PEER_FAILED:
-            message = fmt.tprintf("could not reach %s (a firewall or a strict router; try the other way round)", p2p.LinkPeerName(link, event.peer))
+            report(true, "could not reach %s (a firewall or a strict router; try the other way round)", p2p.LinkPeerName(link, event.peer))
         case .PEER_LOST:
             fake_lan.LanPeerLost(lan, event.peer)
-            message = fmt.tprintf("%s left", p2p.LinkPeerName(link, event.peer))
+            report(false, "%s left", p2p.LinkPeerName(link, event.peer))
             if lan.role == .GUEST { stage = .GUEST_CODE }
         }
     }
@@ -246,7 +299,7 @@ update :: proc(ctx: ^kit.Context) {
                 code, _ = p2p.InviteEncode(p2p.LinkMakeInvite(link), code_buffer[:])
                 stage = .GUEST_CODE
             } else {
-                message = "that is not an invite code"
+                report(true, "that is not an invite code")
                 stop()
             }
         }
@@ -301,7 +354,7 @@ draw :: proc(ctx: ^kit.Context) {
         hint(ctx, y - 6, "the announcement says where the game listens (Minecraft)")
         y += 52
         if kit.Button(ctx, {X0, y, 200, 32}, "Host LAN") && problems == {} && begin() { stage = .HOST_GATHER }
-        if kit.Button(ctx, {X0 + 220, y, 200, 32}, "Join LAN") { stage = .GUEST_INPUT; message = "" }
+        if kit.Button(ctx, {X0 + 220, y, 200, 32}, "Join LAN") { stage, message, message_error = .GUEST_INPUT, "", false }
         if .NOTHING in problems { kit.Label(ctx, {X0 + 440, y + 8}, "nothing to forward: fill in a port or the announcement", kit.RED) }
         if f_howto_shown() {
             kit.Label(ctx, {X0, y + 50}, fake_lan.ProfileBuiltinHowto(preset), kit.DARK_BLUE)
@@ -328,9 +381,7 @@ draw :: proc(ctx: ^kit.Context) {
         kit.TextField(ctx, {X0, y, FIELD_W, 28}, paste[:], &paste_length, &paste_focus, "reply code")
         y += 38
         if kit.Button(ctx, {X0, y, 140, 28}, "Accept reply") {
-            reply, ok := p2p.InviteDecode(string(paste[:paste_length]))
-            if !ok { message = "that is not a code" } else if _, added := p2p.LinkAcceptReply(link, reply, now_ms); added { message = "connecting..." } else { message = "that reply does not belong to this room" }
-            paste_length = 0
+            acceptPasted()
         }
         if kit.Button(ctx, EXIT_BUTTON, "Cancel") { stop() }
     case .GUEST_INPUT:
@@ -341,9 +392,9 @@ draw :: proc(ctx: ^kit.Context) {
         if kit.Button(ctx, {X0, y, 140, 28}, "Join") {
             invite, ok := p2p.InviteDecode(string(paste[:paste_length]))
             if !ok || invite.kind != .INVITE {
-                message = "that is not an invite code"
+                report(true, "that is not an invite code")
             } else if begin() {
-                pending, message, stage = invite, "", .GUEST_GATHER
+                pending, message, message_error, stage = invite, "", false, .GUEST_GATHER
             }
         }
         if kit.Button(ctx, EXIT_BUTTON, "Back") { stop() }
@@ -356,7 +407,16 @@ draw :: proc(ctx: ^kit.Context) {
     case .CONNECTED:
         drawConnected(ctx, y)
     }
-    if message != "" { kit.Label(ctx, {X0, 520}, message, kit.RED) }
+    if message != "" { kit.Label(ctx, {X0, 520}, message, kit.RED if message_error else kit.DARK_GRAY) }
+    if message_error || lan.log_count > 0 {
+        if kit.Button(ctx, DEBUG_BUTTON, "Copy debug info") { kit.ClipboardSet(ctx, debugText()) }
+        if message_error {
+            for age in 0 ..< min(lan.log_count, 3) {
+                line, _ := fake_lan.LanLogLine(lan, age)
+                kit.Label(ctx, {X0, 544 + f32(age) * 18}, line, kit.DARK_GRAY)
+            }
+        }
+    }
 }
 
 drawConnected :: proc(ctx: ^kit.Context, top: f32) {
@@ -396,6 +456,14 @@ drawConnected :: proc(ctx: ^kit.Context, top: f32) {
         y += 22
     }
     y += 10
+    if lan.role == .HOST {
+        // the same invite code serves every guest: each one sends back a reply of its own
+        right: f32 = X0 + 520
+        kit.Label(ctx, {right, top + 30}, "Add another guest (up to 8 in the room)", kit.DARK_GRAY)
+        if kit.Button(ctx, {right, top + 54, 200, 26}, "Copy invite code") { kit.ClipboardSet(ctx, code) }
+        kit.TextField(ctx, {right, top + 88, 400, 28}, paste[:], &paste_length, &paste_focus, "reply code of the guest")
+        if kit.Button(ctx, {right + 410, top + 88, 140, 28}, "Accept reply") { acceptPasted() }
+    }
     stats: fake_lan.Stats = lan.stats
     kit.Label(ctx, {X0, y}, fmt.tprintf("TCP connections %d   up %d B   down %d B", stats.tcp_connections, stats.tcp_bytes_up, stats.tcp_bytes_down))
     kit.Label(ctx, {X0, y + 22}, fmt.tprintf("UDP datagrams  up %d   down %d     announcements %d     dropped %d", stats.udp_up, stats.udp_down, stats.announces, stats.dropped))
@@ -445,6 +513,12 @@ script: []kit.Step = {
     kit.Type("not-a-code"),
     kit.Click({X0 + 70, 122}),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return stage == .GUEST_INPUT && message == "that is not an invite code" }, "a wrong code is refused"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        text: string = debugText()
+        return message_error && strings.contains(text, "ERROR: that is not an invite code") && strings.contains(text, "stage GUEST_INPUT") && strings.contains(text, "tcp [7777]")
+    }, "the debug text names the error, the stage and the fields"),
+    kit.Capture("error"),
+    kit.Wait(1),
     // The page of a guest that is in a room, with no network: the state a joined guest has, set by hand
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         presetSelect(4)
@@ -455,5 +529,14 @@ script: []kit.Step = {
     }, "a guest page can be shown without a network"),
     kit.Wait(2),
     kit.Capture("guest_room"),
+    kit.Wait(1),
+    // and the host's page, where more guests are added with the same invite code
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        lan.role = .HOST
+        message, message_error = "", false
+        return true
+    }, "a host page can be shown without a network"),
+    kit.Wait(2),
+    kit.Capture("host_room"),
     kit.Wait(1),
 }
