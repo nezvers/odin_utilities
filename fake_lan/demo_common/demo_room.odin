@@ -30,6 +30,7 @@ Stage :: enum {
     GUEST_GATHER,
     GUEST_CODE,                     // the reply is shown, the host adds it
     CONNECTED,
+    LEARN,                          // listening for the announcement of a game that runs on this computer
 }
 
 X0 :: 190                           // the kit's menu takes the left side
@@ -42,6 +43,9 @@ CODE_LINE :: 56                     // characters of a code per drawn line
 
 link: ^p2p.Link
 lan: ^fake_lan.FakeLan
+learner: ^fake_lan.Learn
+learn_started: i64
+learn_opened: int
 stage: Stage
 preset: int                         // the built in profile the ports text came from
 dropdown_open: bool
@@ -87,18 +91,22 @@ init :: proc(ctx: ^kit.Context) {
     copy(room[:], "LAN room")
     room_length = len("LAN room")
     lan = new(fake_lan.FakeLan)
+    learner = new(fake_lan.Learn)
     stage = .START
     message = ""
 }
 
 finit :: proc(ctx: ^kit.Context) {
     stop()
+    fake_lan.LearnEnd(learner)
+    free(learner)
     free(lan)
     lan = nil
 }
 
 // Closes the link and the engine, back to the start
 stop :: proc() {
+    fake_lan.LearnEnd(learner)
     if link != nil {
         fake_lan.LanClose(lan)
         p2p.LinkClose(link)
@@ -140,6 +148,7 @@ debugText :: proc() -> string {
     }
     stats: fake_lan.Stats = lan.stats
     fmt.sbprintfln(&builder, "stats: tcp %d connections up %d down %d bytes, udp up %d down %d, announcements %d, dropped %d", stats.tcp_connections, stats.tcp_bytes_up, stats.tcp_bytes_down, stats.udp_up, stats.udp_down, stats.announces, stats.dropped)
+    if learner.heard_count > 0 || learner.active { fmt.sbprintfln(&builder, "learn: %d ports open, %d heard", learner.count, learner.heard_count) }
     if message != "" { fmt.sbprintfln(&builder, "message: %s", message) }
     fmt.sbprintln(&builder, "log, oldest first:")
     count: int = min(lan.log_count, fake_lan.LOG_LINES)
@@ -271,7 +280,47 @@ fieldDraw :: proc(ctx: ^kit.Context, rect: kit.Rect, field: ^Field, enabled: boo
     kit.DrawText(ctx, string(field.text[:field.length]), {rect.x + 6, rect.y + (rect.w - 16) * 0.5}, 16, kit.GRAY)
 }
 
+// The fake LAN address of the host as a guest uses it: every guest's computer answers for the host on its own loopback address
+HOST_ADDRESS :: "127.0.0.1"
+
+LEARN_MS :: 30000
+
+learnStart :: proc() {
+    learn_opened = fake_lan.LearnBegin(learner, 1024, 9999)
+    // Minecraft Bedrock, the Source and Quake families and a few high ranges
+    learn_opened = fake_lan.LearnAddRange(learner, 19132, 19133)
+    learn_opened = fake_lan.LearnAddRange(learner, 25000, 27999)
+    learn_started = p2p.LinkNow()
+    stage = .LEARN
+    fake_lan.LanLog(lan, "learning: %d UDP ports open", learn_opened)
+}
+
+learnStop :: proc() {
+    fake_lan.LearnEnd(learner)
+    if stage == .LEARN { stage = .START }
+}
+
+// The heard announcement becomes the announcement fields
+// Which heard entry is on that port (-1: none)
+learnFind :: proc(port: u16) -> int {
+    for entry, index in learner.heard[:learner.heard_count] { if entry.port == port { return index } }
+    return -1
+}
+
+learnUse :: proc(index: int) {
+    if index < 0 || index >= learner.heard_count { return }
+    entry: fake_lan.Heard = learner.heard[index]
+    fieldSet(&f_announce, fmt.tprintf("%d", entry.port))
+    announce_on, multicast_on, names_tcp = true, false, false
+    fake_lan.LanLog(lan, "learned: announcement on UDP %d (%d datagrams, %d bytes)", entry.port, entry.count, entry.length)
+    learnStop()
+}
+
 update :: proc(ctx: ^kit.Context) {
+    if stage == .LEARN && learner.active {
+        fake_lan.LearnUpdate(learner)
+        if p2p.LinkNow() - learn_started >= LEARN_MS { fake_lan.LearnEnd(learner) }      // the list stays
+    }
     if link == nil { return }
     now_ms = p2p.LinkNow()
     p2p.LinkUpdate(link, now_ms)
@@ -364,6 +413,7 @@ draw :: proc(ctx: ^kit.Context) {
         y += 38
         kit.Toggle(ctx, {X0, y - 2, 132, 28}, "Announcement", &announce_on)
         fieldDraw(ctx, {X0 + 140, y - 2, 120, 28}, &f_announce, announce_on, "port")
+        if kit.Button(ctx, {X0 + 270, y - 2, 170, 28}, "Learn from game") { learnStart() }
         if .ANNOUNCE in problems { bad(ctx, y, "a UDP port number") } else { hint(ctx, y, "UDP port the game announces itself on (finds LAN games)") }
         y += 38
         kit.Toggle(ctx, {X0, y - 2, 132, 28}, "Multicast group", &multicast_on)
@@ -432,6 +482,8 @@ draw :: proc(ctx: ^kit.Context) {
         if kit.Button(ctx, EXIT_BUTTON, "Cancel") { stop() }
     case .CONNECTED:
         drawConnected(ctx, y)
+    case .LEARN:
+        drawLearn(ctx, y)
     }
     if message != "" { kit.Label(ctx, {X0, 520}, message, kit.RED if message_error else kit.DARK_GRAY) }
     if message_error || lan.log_count > 0 {
@@ -443,6 +495,31 @@ draw :: proc(ctx: ^kit.Context) {
             }
         }
     }
+}
+
+// The page that listens for the announcement of a game: start the game as the host while it runs
+drawLearn :: proc(ctx: ^kit.Context, top: f32) {
+    y: f32 = top
+    left: f32 = max(0, f32(LEARN_MS - (p2p.LinkNow() - learn_started)) / 1000) if learner.active else 0
+    kit.Label(ctx, {X0, y}, "Start your game now as the host (for example Terraria: Multiplayer, Host & Play, or Minecraft: Open to LAN).")
+    y += 24
+    if learner.active {
+        kit.Label(ctx, {X0, y}, fmt.tprintf("Listening on %d UDP ports (1024-9999, 19132-19133, 25000-27999) for broadcasts, about %d s left", learner.count, (int(left) + 9) / 10 * 10), kit.DARK_GRAY)
+    } else {
+        kit.Label(ctx, {X0, y}, "Done listening.", kit.DARK_GRAY)
+    }
+    y += 34
+    for &entry, index in learner.heard[:learner.heard_count] {
+        if kit.Button(ctx, {X0, y, 70, 26}, "Use") { learnUse(index) }
+        text: [fake_lan.LEARN_SAMPLE]u8
+        kit.Label(ctx, {X0 + 84, y + 4}, fmt.tprintf("UDP %d   %d datagrams   from %d.%d.%d.%d   %d bytes   %s", entry.port, entry.count, entry.from[0], entry.from[1], entry.from[2], entry.from[3], entry.length, fake_lan.LearnSampleText(&entry, text[:])))
+        y += 32
+    }
+    if learner.heard_count == 0 {
+        kit.Label(ctx, {X0, y}, "Nothing heard yet." if learner.active else "Nothing heard: is the game hosting? A game that announces by multicast (Minecraft) or on a port outside these ranges is not found.", kit.DARK_GRAY if learner.active else kit.RED)
+    }
+    if !learner.active && kit.Button(ctx, {X0 + 180, 480, 160, 28}, "Listen again") { learnStart() }
+    if kit.Button(ctx, EXIT_BUTTON, "Back") { learnStop() }
 }
 
 // The other members one line each, also the ones that are still joining or could not be reached
@@ -481,6 +558,11 @@ drawPeers :: proc(ctx: ^kit.Context, top: f32) -> f32 {
             status = fmt.tprintf("%v", state)
         }
         kit.Label(ctx, {X0 + 10, y}, fmt.tprintf("%s   (%s, %s)", name, role, status), color)
+        // the host answers on every guest's computer at the loopback address: a game takes it as the server address
+        if lan.role == .GUEST && state == .CONNECTED {
+            kit.Label(ctx, {X0 + 380, y}, "server IP " + HOST_ADDRESS, kit.DARK_BLUE)
+            if kit.Button(ctx, {X0 + 560, y - 4, 130, 24}, "Copy IP") { kit.ClipboardSet(ctx, HOST_ADDRESS) }
+        }
         y += 22
     }
     return y
@@ -513,6 +595,10 @@ drawConnected :: proc(ctx: ^kit.Context, top: f32) {
     kit.Label(ctx, {X0, y}, "Members of the room", kit.DARK_GRAY)
     y += 22
     kit.Label(ctx, {X0 + 10, y}, fmt.tprintf("%s   (you, %s)", nameText(), "the host" if lan.role == .HOST else "a guest"))
+    if lan.role == .HOST {
+        kit.Label(ctx, {X0 + 230, y}, "your guests use " + HOST_ADDRESS, kit.DARK_BLUE)
+        if kit.Button(ctx, {X0 + 440, y - 4, 120, 24}, "Copy IP") { kit.ClipboardSet(ctx, HOST_ADDRESS) }
+    }
     y += 22
     y = drawPeers(ctx, y)
     y += 10
@@ -541,6 +627,7 @@ drawConnected :: proc(ctx: ^kit.Context, top: f32) {
 HOST_BUTTON :: kit.Vec2{X0 + 100, 374}
 JOIN_BUTTON :: kit.Vec2{X0 + 320, 374}
 PRESET_BUTTON :: kit.Vec2{X0 + 340, 134}
+LEARN_BUTTON :: kit.Vec2{X0 + 355, 246}
 PRESET_TERRARIA :: kit.Vec2{X0 + 340, 146 + 4 * 28 + 14}      // the fifth entry of the list under the button
 
 script: []kit.Step = {
@@ -558,8 +645,27 @@ script: []kit.Step = {
     kit.Capture("terraria"),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         profile, problems := chosenProfile()
-        return problems == {} && !dropdown_open && fake_lan.ProfileName(&profile) == "Terraria (Join via IP)" && fake_lan.ProfileHasTcp(&profile, 7777) && profile.announce_count == 0 && !announce_on && fieldText(&f_tcp) == "7777"
-    }, "the Terraria preset fills in its TCP port and no announcement"),
+        return problems == {} && !dropdown_open && fake_lan.ProfileName(&profile) == "Terraria (LAN list + Join via IP)" && fake_lan.ProfileHasTcp(&profile, 7777) && profile.announce[0].port == 8888 && !multicast_on && announce_on && fieldText(&f_tcp) == "7777"
+    }, "the Terraria preset fills in its TCP port and the announcement port"),
+    // learn the announcement of a game: a broadcast arrives on a port nobody listed
+    kit.Click(LEARN_BUTTON),
+    kit.WaitUntil(proc(ctx: ^kit.Context) -> bool { return stage == .LEARN && learner.count > 5000 }, "the learning page listens on thousands of UDP ports"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        sender, ok := fake_lan.UdpOpen(0)
+        if !ok { return false }
+        defer net.close(sender)
+        ad: string = "game here"
+        net.send_udp(sender, transmute([]byte)ad, {net.IP4_Loopback, 8899})
+        return true
+    }, "a game announces on UDP 8899"),
+    kit.WaitUntil(proc(ctx: ^kit.Context) -> bool { return learnFind(8899) >= 0 }, "the announcement is heard"),
+    kit.Wait(1),
+    kit.Capture("learn"),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        learnUse(learnFind(8899))
+        return stage == .START && fieldText(&f_announce) == "8899" && announce_on && !multicast_on && !learner.active
+    }, "using the heard port fills the announcement field and ends the listening"),
     kit.Click(HOST_BUTTON),
     kit.WaitUntil(proc(ctx: ^kit.Context) -> bool { return stage == .HOST_CODE }, "the invite code appears"),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
@@ -586,7 +692,7 @@ script: []kit.Step = {
         presetSelect(4)
         profile, _ := chosenProfile()
         lan.role, lan.profile, lan.has_profile = .GUEST, profile, true
-        stage, message = .CONNECTED, ""
+        stage, message, message_error = .CONNECTED, "", false
         return true
     }, "a guest page can be shown without a network"),
     kit.Wait(2),

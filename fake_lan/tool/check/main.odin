@@ -42,6 +42,8 @@ main :: proc() {
         options.host = true
     case "sniff":
         os.exit(sniff(args[1:]))
+    case "learn":
+        os.exit(learnPorts(args[1:]))
     case "join":
         if len(args) < 2 { usage() }
         options.code = args[1]
@@ -68,6 +70,27 @@ main :: proc() {
         }
     }
     os.exit(runHost(options) if options.host else runGuest(options))
+}
+
+// The demo's "learn from game" without the window: listens on a range of UDP ports for 30 s and lists where a broadcast arrived (start the game as the host meanwhile)
+learnPorts :: proc(args: []string) -> int {
+    first, last: int = 1024, 9999
+    if len(args) >= 2 { first, _ = strconv.parse_int(args[0]); last, _ = strconv.parse_int(args[1]) }
+    learn: ^fake_lan.Learn = new(fake_lan.Learn)
+    started: time.Tick = time.tick_now()
+    opened: int = fake_lan.LearnBegin(learn, first, last)
+    fmt.printfln("listening on %d UDP ports (%d..%d), opened in %v; start the game as the host now", opened, first, last, time.tick_since(started))
+    for time.duration_seconds(time.tick_since(started)) < 30 {
+        fake_lan.LearnUpdate(learn)
+        time.sleep(20 * time.Millisecond)
+    }
+    for &entry in learn.heard[:learn.heard_count] {
+        text: [fake_lan.LEARN_SAMPLE]u8
+        fmt.printfln("UDP %d: %d datagrams, first %d bytes from %d.%d.%d.%d: %s", entry.port, entry.count, entry.length, entry.from[0], entry.from[1], entry.from[2], entry.from[3], fake_lan.LearnSampleText(&entry, text[:]))
+    }
+    if learn.heard_count == 0 { fmt.println("nothing heard") }
+    fake_lan.LearnEnd(learn)
+    return 0
 }
 
 // Listens on UDP ports (`4445`, or `group@port` to join a multicast group) and prints the sender and the first bytes of each datagram: what a game announces, for a preset

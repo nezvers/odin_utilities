@@ -1,0 +1,131 @@
+package fake_lan
+
+import "core:net"
+import "core:testing"
+
+// Learn what a game announces: listens on a range of UDP ports for broadcasts (the game is started on this computer as the host, its LAN announcement goes to the broadcast address on a port
+// nobody wrote down) and lists the ports where something arrived. One socket per port, all non blocking and polled by `LearnUpdate`, so it runs for a few seconds and is closed again.
+// Not for a multicast announcement (the group has to be known to join it) and not for what other programs say on the network all the time (see `LEARN_IGNORED`).
+
+LEARN_PORTS_MAX :: 16000
+LEARN_HEARD_MAX :: 8
+LEARN_SAMPLE :: 24
+
+// What every network says anyway: NetBIOS, DHCP, mDNS, SSDP, WS-Discovery, LLMNR
+LEARN_IGNORED :: [?]u16{67, 68, 137, 138, 1900, 3702, 5353, 5355}
+
+Heard :: struct {
+    port: u16,
+    count: int,                     // datagrams seen on that port
+    length: int,                    // bytes of the first one
+    from: [4]u8,                    // its sender
+    sample: [LEARN_SAMPLE]u8,       // the first bytes of it
+    sample_length: int,
+}
+
+Learn :: struct {
+    sockets: [LEARN_PORTS_MAX]net.UDP_Socket,
+    ports: [LEARN_PORTS_MAX]u16,
+    count: int,                     // sockets open
+    heard: [LEARN_HEARD_MAX]Heard,
+    heard_count: int,
+    active: bool,
+}
+
+// Opens a socket on every port from `first` to `last` (ports that are taken exclusively by another program are left out). Returns how many were opened.
+LearnBegin :: proc(learn: ^Learn, first, last: int) -> int {
+    LearnEnd(learn)
+    return LearnAddRange(learn, first, last)
+}
+
+// More ports to listen on (a second range)
+LearnAddRange :: proc(learn: ^Learn, first, last: int) -> int {
+    learn.active = true
+    for port in max(first, 1) ..= min(last, 65535) {
+        if learn.count >= LEARN_PORTS_MAX { break }
+        if learnIgnored(u16(port)) { continue }
+        socket, ok := UdpOpen(u16(port))
+        if !ok { continue }
+        learn.sockets[learn.count], learn.ports[learn.count] = socket, u16(port)
+        learn.count += 1
+    }
+    return learn.count
+}
+
+learnIgnored :: proc(port: u16) -> bool {
+    ignored: [len(LEARN_IGNORED)]u16 = LEARN_IGNORED
+    for known in ignored { if known == port { return true } }
+    return false
+}
+
+// Reads what arrived (call every frame or every few frames)
+LearnUpdate :: proc(learn: ^Learn) {
+    if !learn.active { return }
+    buffer: [1500]byte
+    for i in 0 ..< learn.count {
+        for _ in 0 ..< 4 {
+            length, from, error := net.recv_udp(learn.sockets[i], buffer[:])
+            if error != nil || length <= 0 { break }
+            learnNote(learn, learn.ports[i], buffer[:length], from)
+        }
+    }
+}
+
+@(private="file")
+learnNote :: proc(learn: ^Learn, port: u16, data: []byte, from: net.Endpoint) {
+    for &entry in learn.heard[:learn.heard_count] {
+        if entry.port == port { entry.count += 1; return }
+    }
+    if learn.heard_count >= LEARN_HEARD_MAX { return }
+    entry: ^Heard = &learn.heard[learn.heard_count]
+    entry^ = {port = port, count = 1, length = len(data)}
+    if address, is_v4 := from.address.(net.IP4_Address); is_v4 { entry.from = ([4]u8)(address) }
+    entry.sample_length = copy(entry.sample[:], data)
+    learn.heard_count += 1
+}
+
+LearnEnd :: proc(learn: ^Learn) {
+    for i in 0 ..< learn.count { net.close(learn.sockets[i]) }
+    learn.count = 0
+    learn.active = false
+}
+
+// The first bytes of a heard datagram as text, unprintable bytes as dots
+LearnSampleText :: proc(entry: ^Heard, out: []u8) -> string {
+    n: int = min(entry.sample_length, len(out))
+    for k in 0 ..< n {
+        c: u8 = entry.sample[k]
+        out[k] = c if c >= 32 && c < 127 else '.'
+    }
+    return string(out[:n])
+}
+
+@(test)
+test_learn_hears_a_broadcast_on_one_of_the_ports :: proc(t: ^testing.T) {
+    learn: ^Learn = new(Learn)
+    defer { LearnEnd(learn); free(learn) }
+    opened: int = LearnBegin(learn, 47760, 47769)
+    testing.expect(t, opened >= 8, "most of the ports of the range are open")
+    sender, sender_ok := UdpOpen(0)
+    testing.expect(t, sender_ok)
+    if !sender_ok { return }
+    defer net.close(sender)
+    ad: string = "game here"
+    net.send_udp(sender, transmute([]byte)ad, {net.IP4_Loopback, 47765})
+    net.send_udp(sender, transmute([]byte)ad, {net.IP4_Loopback, 47765})
+    for _ in 0 ..< 50 {
+        LearnUpdate(learn)
+        if learn.heard_count > 0 && learn.heard[0].count >= 2 { break }
+        for _ in 0 ..< 1_000_000 {}
+    }
+    testing.expect_value(t, learn.heard_count, 1)
+    if learn.heard_count == 1 {
+        testing.expect_value(t, learn.heard[0].port, 47765)
+        testing.expect_value(t, learn.heard[0].length, 9)
+        text: [LEARN_SAMPLE]u8
+        testing.expect_value(t, LearnSampleText(&learn.heard[0], text[:]), "game here")
+    }
+    // ignored ports are never opened
+    LearnEnd(learn)
+    testing.expect_value(t, LearnBegin(learn, 137, 138), 0)
+}
