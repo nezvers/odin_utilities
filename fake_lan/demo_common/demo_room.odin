@@ -6,6 +6,7 @@ package demo_common
 
 import "core:fmt"
 import "core:net"
+import "core:strconv"
 import "core:strings"
 import kit "../../demo_kit"
 import p2p "../../p2p"
@@ -40,10 +41,20 @@ link: ^p2p.Link
 lan: ^fake_lan.FakeLan
 stage: Stage
 preset: int                         // the built in profile the ports text came from
-ports: [120]u8                      // what the game uses, as fake_lan.ProfileParse reads it: filled by a preset, free to edit
-ports_length: int
-ports_focus: bool
 dropdown_open: bool
+
+// One text field: the characters and where the keyboard goes
+Field :: struct {
+    text: [64]u8,
+    length: int,
+    focus: bool,
+}
+
+// What the game uses, one field each: a preset fills all of them, they stay free to edit. An optional part has an enable toggle (its field keeps its text while it is off).
+f_tcp, f_udp, f_announce, f_group: Field
+announce_on: bool                   // the game announces itself (the LAN game list)
+multicast_on: bool                  // ... to a multicast group, else by broadcast
+names_tcp: bool                     // ... and the announcement says which TCP port the game listens on (Minecraft)
 name_buffer: [p2p.NAME_MAX]u8
 name_length: int
 name_focus: bool
@@ -117,19 +128,78 @@ begin :: proc() -> bool {
     return true
 }
 
-// A preset fills the ports text; the text may be changed afterwards
-presetSelect :: proc(index: int) {
-    preset = index
-    spec: string = fake_lan.ProfileBuiltinSpec(index)
-    copy(ports[:], spec)
-    ports_length = len(spec)
+fieldSet :: proc(field: ^Field, text: string) {
+    field.length = min(len(text), len(field.text))
+    copy(field.text[:], text[:field.length])
 }
 
-// The profile of the ports text, named after the preset while the text is still the preset's
-chosenProfile :: proc() -> (profile: fake_lan.Profile, ok: bool) {
-    text: string = string(ports[:ports_length])
-    name: string = fake_lan.ProfileBuiltinName(preset) if text == fake_lan.ProfileBuiltinSpec(preset) else "Custom ports"
-    return fake_lan.ProfileParse(text, name)
+fieldText :: proc(field: ^Field) -> string {
+    return strings.trim_space(string(field.text[:field.length]))
+}
+
+// A preset fills every field (and the toggles) from its profile
+presetSelect :: proc(index: int) {
+    preset = index
+    profile: fake_lan.Profile = fake_lan.ProfileBuiltin(index)
+    scratch: [64]u8
+    fieldSet(&f_tcp, fake_lan.PortsFormat(profile.tcp[:profile.tcp_count], scratch[:]))
+    fieldSet(&f_udp, fake_lan.PortsFormat(profile.udp[:profile.udp_count], scratch[:]))
+    announce_on = profile.announce_count > 0
+    multicast_on, names_tcp = false, false
+    fieldSet(&f_announce, "")
+    fieldSet(&f_group, "")
+    if announce_on {
+        announce: fake_lan.Announce = profile.announce[0]
+        fieldSet(&f_announce, fmt.bprintf(scratch[:], "%d", announce.port))
+        multicast_on = announce.group != {}
+        if multicast_on { fieldSet(&f_group, fake_lan.Ip4Format(announce.group, scratch[:])) }
+        names_tcp = .TCP_PORT_IN_TEXT in announce.flags
+    }
+}
+
+Problem :: enum { TCP, UDP, ANNOUNCE, GROUP, NOTHING }
+
+// The profile of the fields, named after the preset while it is still the preset's, and what is wrong with a field
+chosenProfile :: proc() -> (profile: fake_lan.Profile, problems: bit_set[Problem]) {
+    ok: bool
+    profile.tcp_count, ok = fake_lan.PortsParse(fieldText(&f_tcp), profile.tcp[:])
+    if !ok { problems += {.TCP} }
+    profile.udp_count, ok = fake_lan.PortsParse(fieldText(&f_udp), profile.udp[:])
+    if !ok { problems += {.UDP} }
+    if announce_on {
+        announce: fake_lan.Announce
+        number, parsed := strconv.parse_int(fieldText(&f_announce))
+        if !parsed || number < 1 || number > 65535 { problems += {.ANNOUNCE} } else { announce.port = u16(number) }
+        if multicast_on {
+            group, group_ok := fake_lan.Ip4Parse(fieldText(&f_group))
+            if !group_ok { problems += {.GROUP} } else { announce.group = group }
+        }
+        if names_tcp { announce.flags = {.TCP_PORT_IN_TEXT} }
+        profile.announce[0], profile.announce_count = announce, 1
+    }
+    if profile.tcp_count + profile.udp_count + profile.announce_count == 0 { problems += {.NOTHING} }
+    builtin: fake_lan.Profile = fake_lan.ProfileBuiltin(preset)
+    named: fake_lan.Profile = profile
+    named.name, named.name_length = builtin.name, builtin.name_length
+    custom: string = "Custom ports"
+    if named != builtin {
+        profile.name_length = len(custom)
+        copy(profile.name[:], custom)
+    } else {
+        profile.name, profile.name_length = builtin.name, builtin.name_length
+    }
+    return
+}
+
+// A field that is used or, when its toggle is off, shown as it is but grey and not editable
+fieldDraw :: proc(ctx: ^kit.Context, rect: kit.Rect, field: ^Field, enabled: bool, placeholder: string) {
+    if enabled {
+        kit.TextField(ctx, rect, field.text[:], &field.length, &field.focus, placeholder)
+        return
+    }
+    kit.DrawRect(ctx, rect, kit.LIGHT_GRAY)
+    kit.DrawRectOutline(ctx, rect, 1, kit.GRAY)
+    kit.DrawText(ctx, string(field.text[:field.length]), {rect.x + 6, rect.y + (rect.w - 16) * 0.5}, 16, kit.GRAY)
 }
 
 update :: proc(ctx: ^kit.Context) {
@@ -202,17 +272,31 @@ draw :: proc(ctx: ^kit.Context) {
         kit.Label(ctx, {X0, y + 6}, "Game preset")
         preset_rect: kit.Rect = {X0 + 140, y - 2, 400, 28}
         y += 38
-        kit.Label(ctx, {X0, y + 6}, "Ports")
-        kit.TextField(ctx, {X0 + 140, y - 2, 400, 28}, ports[:], &ports_length, &ports_focus, "t7777 u27015-27020 a4445")
-        y += 36
-        kit.Label(ctx, {X0 + 140, y}, "t = TCP port, u = UDP port (a-b is a range), a = the game's announcement that finds LAN games", kit.DARK_GRAY)
-        kit.Label(ctx, {X0 + 140, y + 20}, "The host's ports are opened on every guest's computer; the host picks them for the room.", kit.DARK_GRAY)
-        kit.Label(ctx, {X0 + 140, y + 40}, "a4445@224.0.2.60 = sent to that multicast group, !mc = the announcement names the TCP port (Minecraft)", kit.DARK_GRAY)
-        y += 76
-        _, valid := chosenProfile()
-        if kit.Button(ctx, {X0, y, 200, 32}, "Host LAN") && valid && begin() { stage = .HOST_GATHER }
+        _, problems := chosenProfile()
+        bad :: proc(ctx: ^kit.Context, y: f32, text: string) { kit.Label(ctx, {X0 + 450, y + 6}, text, kit.RED) }
+        hint :: proc(ctx: ^kit.Context, y: f32, text: string) { kit.Label(ctx, {X0 + 450, y + 6}, text, kit.DARK_GRAY) }
+        kit.Label(ctx, {X0, y + 6}, "TCP ports")
+        fieldDraw(ctx, {X0 + 140, y - 2, 300, 28}, &f_tcp, true, "none")
+        if .TCP in problems { bad(ctx, y, "numbers like 7777 or 7000-7010") } else { hint(ctx, y, "the game's server ports, e.g. 7777") }
+        y += 38
+        kit.Label(ctx, {X0, y + 6}, "UDP ports")
+        fieldDraw(ctx, {X0 + 140, y - 2, 300, 28}, &f_udp, true, "none")
+        if .UDP in problems { bad(ctx, y, "numbers like 27015 or 27015-27020") } else { hint(ctx, y, "e.g. 27015-27020") }
+        y += 38
+        kit.Toggle(ctx, {X0, y - 2, 132, 28}, "Announcement", &announce_on)
+        fieldDraw(ctx, {X0 + 140, y - 2, 120, 28}, &f_announce, announce_on, "port")
+        if .ANNOUNCE in problems { bad(ctx, y, "a UDP port number") } else { hint(ctx, y, "UDP port the game announces itself on (finds LAN games)") }
+        y += 38
+        kit.Toggle(ctx, {X0, y - 2, 132, 28}, "Multicast group", &multicast_on)
+        fieldDraw(ctx, {X0 + 140, y - 2, 160, 28}, &f_group, announce_on && multicast_on, "224.0.2.60")
+        if .GROUP in problems { bad(ctx, y, "four numbers like 224.0.2.60") } else { hint(ctx, y, "the group it is sent to" if multicast_on else "off: sent as a broadcast to the whole network") }
+        y += 38
+        kit.Toggle(ctx, {X0, y - 2, 132, 28}, "Names TCP port", &names_tcp)
+        hint(ctx, y - 6, "the announcement says where the game listens (Minecraft)")
+        y += 52
+        if kit.Button(ctx, {X0, y, 200, 32}, "Host LAN") && problems == {} && begin() { stage = .HOST_GATHER }
         if kit.Button(ctx, {X0 + 220, y, 200, 32}, "Join LAN") { stage = .GUEST_INPUT; message = "" }
-        if !valid { kit.Label(ctx, {X0 + 440, y + 8}, "the ports text is not understood", kit.RED) }
+        if .NOTHING in problems { kit.Label(ctx, {X0 + 440, y + 8}, "nothing to forward: fill in a port or the announcement", kit.RED) }
         // last: the list is drawn over the widgets above it
         names: [fake_lan.PROFILE_BUILTIN_COUNT]string
         for index in 0 ..< fake_lan.PROFILE_BUILTIN_COUNT { names[index] = fake_lan.ProfileBuiltinName(index) }
@@ -302,23 +386,25 @@ drawConnected :: proc(ctx: ^kit.Context, top: f32) {
 }
 
 // What the script clicks: the places of the widgets of the start page
-HOST_BUTTON :: kit.Vec2{X0 + 100, 284}
-JOIN_BUTTON :: kit.Vec2{X0 + 320, 284}
+HOST_BUTTON :: kit.Vec2{X0 + 100, 374}
+JOIN_BUTTON :: kit.Vec2{X0 + 320, 374}
 PRESET_BUTTON :: kit.Vec2{X0 + 340, 134}
 PRESET_TERRARIA :: kit.Vec2{X0 + 340, 146 + 4 * 28 + 14}      // the fifth entry of the list under the button
 
 script: []kit.Step = {
     kit.Wait(3),
     kit.Capture("start"),
+    kit.Wait(1),
     kit.Click(PRESET_BUTTON),
     kit.Wait(1),
     kit.Capture("presets"),
+    kit.Wait(1),
     kit.Click(PRESET_TERRARIA),
     kit.Wait(1),
     kit.Capture("terraria"),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
-        profile, ok := chosenProfile()
-        return ok && !dropdown_open && fake_lan.ProfileName(&profile) == "Terraria (LAN game list)" && fake_lan.ProfileHasTcp(&profile, 7777) && profile.announce[0].port == 8888
+        profile, problems := chosenProfile()
+        return problems == {} && !dropdown_open && fake_lan.ProfileName(&profile) == "Terraria (LAN game list)" && fake_lan.ProfileHasTcp(&profile, 7777) && profile.announce[0].port == 8888 && !multicast_on && announce_on && fieldText(&f_tcp) == "7777"
     }, "the Terraria preset fills in its ports and the LAN game list announcement"),
     kit.Click(HOST_BUTTON),
     kit.WaitUntil(proc(ctx: ^kit.Context) -> bool { return stage == .HOST_CODE }, "the invite code appears"),
