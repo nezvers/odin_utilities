@@ -370,6 +370,15 @@ drawConnected :: proc(ctx: ^kit.Context, top: f32) {
         kit.Label(ctx, {X0, y}, "Connected, waiting for the room's settings...")
     }
     y += 30
+    if lan.role == .GUEST && fake_lan.LanReady(lan) {
+        scratch: [64]u8
+        tcp: string = fake_lan.PortsFormat(profile.tcp[:profile.tcp_count], scratch[:])
+        text: string = fmt.tprintf("Direct connect: 127.0.0.1   TCP %s", tcp if tcp != "" else "none")
+        scratch2: [64]u8
+        udp: string = fake_lan.PortsFormat(profile.udp[:profile.udp_count], scratch2[:])
+        kit.Label(ctx, {X0, y}, fmt.tprintf("%s   UDP %s", text, udp if udp != "" else "none"), kit.DARK_BLUE)
+        y += 26
+    }
     kit.Label(ctx, {X0, y}, "Members of the room", kit.DARK_GRAY)
     y += 22
     kit.Label(ctx, {X0 + 10, y}, fmt.tprintf("%s   (you, %s)", nameText(), "the host" if lan.role == .HOST else "a guest"))
