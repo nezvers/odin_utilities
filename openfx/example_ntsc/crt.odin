@@ -22,6 +22,7 @@ CrtMask :: enum u8 {
     COUPLED,        // stripes with a gain of their own for every channel of every pixel column of the triad (`triad`)
     PAIR,           // two pixel columns: magenta (red and blue lit), green (green lit); the mask of crt-aperture and crt-hyllian at the output resolution
     ALTERNATE,      // red lit on the even pixel columns, blue on the odd ones, green never: the mask of crtsim at the output resolution (its mask picture tiles a source pixel)
+    COUPLED_PAIR,   // the coupled triad over two pixel columns: the gains of the first two rows of the table (what the NTSCRT engine draws for crt-aperture: red and blue swap, green stays)
 }
 
 CrtBeam :: enum u8 {
@@ -85,7 +86,7 @@ CRT_LOOKS :: [?]CrtLook{
     // the next three are the shaders as the NTSCRT app draws them (its default parameters, not those of the .slangp files), fitted to renders of its command line at 1280 x 960 from 320 x 240 (CRT_REFERENCE.md)
     {input_gamma = 2.1524, output_gamma = 2.1571, boost = 1.5514, scan_min = 0.5238, scan_max = 1.258, scan_shape = 0.8, scan_phase = 0, glow = 0.1939, glow_radius = 0.0025, mask = .NONE, mask_dark = 0.7, mask_light = 1.0, glow_late = true},      // NTSCRT glow_gauss
     {input_gamma = 1.9979, output_gamma = 2.1628, boost = 1.3003, scan_min = 0.4942, scan_max = 1.2905, scan_shape = 0.8, scan_phase = 0, glow = 0.3496, glow_radius = 0.00175, mask = .NONE, mask_dark = 0.7, mask_light = 1.0, glow_late = true},      // NTSCRT glow_lanczos
-    {input_gamma = 2.6, output_gamma = 2.4, boost = 1.75, scan_min = 0.95, scan_max = 1.825, scan_shape = 0.6, scan_phase = 0.05, glow = 0.14, glow_radius = 0.001, mask = .COUPLED, triad = {0.7625, 0.775, 0.7125, 0.775, 0.7625, 0.7125, 0.775, 0.775, 0.7}, smooth = true},      // NTSCRT aperture: the shader's smoothstep beam, fitted
+    {input_gamma = 2.9, output_gamma = 2.4, boost = 1.45, scan_min = 1.175, scan_max = 2.0, scan_shape = 0.65, scan_phase = 0.1, glow = 0.215, glow_radius = 0.001, mask = .COUPLED_PAIR, triad = {1.015, 0.75, 0.735, 0.735, 0.75, 0.8275, 1, 1, 1}, smooth = true},      // NTSCRT aperture: the smoothstep beam and the red / blue swapping mask of the engine, fitted at 320 and 1280
 }
 
 crtLookApply :: proc(crt: ^Crt, look: int) {
@@ -489,8 +490,8 @@ passCrtScanlinesTwoLines :: proc(whole: Rows, rows: ^Rows, crt: Crt, lines: int,
 // The beam: every row is weighed by its distance to the middle of the scanline it belongs to; the beam is wider where the colour is bright
 passCrtScanlines :: proc(rows: ^Rows, crt: Crt, lines, total: int) {
     width: int = rows.width
-    period: f32 = f32(total) / f32(max(lines, 1))
-    if period <= 1.0001 { return }
+    period: f32 = max(f32(total) / f32(max(lines, 1)), 1)
+    if period <= 1.0001 && crt.beam != .SMOOTH { return }       // the smoothstep beam also weighs a picture with a line to every row (its weight is not 1 at the middle)
     beam: [CRT_BEAM_TABLE + 1]f32
     beam_d: f32 = -1
     for row in 0 ..< rows.count {
@@ -610,6 +611,7 @@ crtMaskGain :: proc(crt: Crt, x, y, channel: int) -> f32 {
     case .NONE: return 1
     case .ALTERNATE: return crt.mask_light if (channel == 0 && column % 2 == 0) || (channel == 2 && column % 2 == 1) else crt.mask_dark
     case .PAIR: return crt.mask_light if (column % 2 == 0) == (channel != 1) else crt.mask_dark
+    case .COUPLED_PAIR: return crt.triad[3 * (column % 2) + channel]
     case .COUPLED: return crt.triad[3 * (column % 3) + channel]
     case .GRILLE:
     case .SLOT:
