@@ -1,0 +1,7 @@
+.godot/
+bin/
+override.cfg
+out/
+*.lib
+*.exp
+*.pdb
