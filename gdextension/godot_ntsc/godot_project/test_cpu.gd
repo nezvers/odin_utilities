@@ -58,6 +58,32 @@ func _init() -> void:
 	look.use_camera = true
 	look.overrides = {}
 
+	# the inspector: a row for every control, showing the look, saving only what was changed
+	look.look_path = "res://looks/dirty_vcr.json"
+	var rows: Array = look.get_property_list().filter(func(p): return str(p.name).begins_with("controls/"))
+	check(rows.size() == look.control_list().size(), "a row for every control")
+	check(rows.all(func(p): return p.usage == PROPERTY_USAGE_EDITOR), "shown, not saved")
+	check(rows.all(func(p): return look.get(p.name) != null and typeof(look.get(p.name)) == p.type), "each has a value of its type")
+	var codec_row: Array = rows.filter(func(p): return p.name == "controls/compression/compression_codec")
+	check(codec_row[0].hint == PROPERTY_HINT_ENUM and codec_row[0].hint_string.split(",").size() == 2, "a choice names its options")
+	var wear: float = look.get("controls/vcr/vcr_wear")
+	check(is_equal_approx(wear, look.processor().get_control("vcr_wear")) and look.get("controls/vcr/vcr_deck") == true, "the values of the look")
+	look.set("controls/vcr/vcr_wear", 0.9)
+	check(look.overrides == {"vcr_wear": 0.9} and is_equal_approx(look.processor().get_control("vcr_wear"), 0.9), "a change is an override")
+	check(look.property_can_revert("controls/vcr/vcr_wear") and is_equal_approx(look.property_get_revert("controls/vcr/vcr_wear"), wear), "reverting goes to the look")
+	look.set("controls/vcr/vcr_deck", false)
+	check(not look.processor().has_stage("vcr"), "a switch switches")
+	check(ResourceSaver.save(look, "user://look_test.tres") == OK, "saved")
+	var saved := FileAccess.get_file_as_string("user://look_test.tres")
+	check(saved.contains("vcr_wear") and not saved.contains("controls/"), "the file holds the overrides only")
+	var back: Resource = ResourceLoader.load("user://look_test.tres", "", ResourceLoader.CACHE_MODE_IGNORE)
+	check(back.get("controls/vcr/vcr_deck") == false and is_equal_approx(back.get("controls/vcr/vcr_wear"), 0.9), "and gets them back")
+	DirAccess.remove_absolute("user://look_test.tres")
+	look.set("controls/vcr/vcr_wear", wear)
+	check(look.overrides == {"vcr_deck": 0.0}, "the value of the look is no override")
+	look.reset_controls.call()
+	check(look.overrides.is_empty() and look.get("controls/vcr/vcr_deck") == true, "reset")
+
 	var start := Time.get_ticks_usec()
 	for k in 60:
 		look.gpu_data(Vector2i(1280, 720), k)
