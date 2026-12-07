@@ -4,7 +4,7 @@
 // (NTSC_CAMERA and NTSC_COMPRESSION are passes of their own in the compositor: ntsc_camera.gdshaderinc, ntsc_codec.gdshaderinc.)
 //
 // p0: low resolution columns, rows, frame, cassette
-// p1: colour streaks of the tape, 0, luma noise, chroma noise
+// p1: colour streaks of the tape, the mean of the mask when the glow comes after the beam and the mask (0: it comes before them), luma noise, chroma noise
 // p2: cells of the luma noise across the picture, Q leaking into I, snow, I leaking into Q (the chain turns the hue)
 // p3: tape blur (share of the width), scanline shape, 1 for the one line smooth beam, cells of the colour noise
 // p4: input gamma, output gamma, boost, scanlines
@@ -294,11 +294,40 @@ vec3 ntsc_effect(vec2 uv, vec2 size) {
     }
     float lines = max(p[4].w, 1.0);
     vec3 gamma = vec3(p[4].x);
+    // the glow: the light around, four samples. As the exact effect: before the beam it joins the light of the scanlines (which the beam and the mask then take their part of), a late one
+    // is the glow of the finished picture, so it is added after them, as strong as they leave the light on average
+    vec3 around = vec3(0.0);
+    float shine = 0.0;
+#ifdef NTSC_GLOW
+    shine = p[7].x;
+    vec2 away = vec2(p[7].y * 1.5, p[7].y * 1.5 * size.x / size.y);
+#ifdef NTSC_LINES
+    // from the scanlines, so the glow has the colours the signal and the tape left (the television is in them already)
+    if (shine > 0.0) {
+        float rows_ = float(textureSize(ntsc_lines, 0).y);
+        float row_ = (glass.y * lines + 1.0) / rows_;
+        float down = away.y * lines / rows_;
+        around = 0.25 * (pow(textureLod(ntsc_lines, vec2(glass.x + away.x, row_), 0.0).rgb, gamma) + pow(textureLod(ntsc_lines, vec2(glass.x - away.x, row_), 0.0).rgb, gamma)
+                + pow(textureLod(ntsc_lines, vec2(glass.x, row_ + down), 0.0).rgb, gamma) + pow(textureLod(ntsc_lines, vec2(glass.x, row_ - down), 0.0).rgb, gamma));
+    }
+#else
+    vec2 lit = glass;
+#ifdef NTSC_TV
+    vec4 set_row;
+    shine *= ntsc_tv(lit, set_row) ? set_row.y : 0.0;
+#endif
+    if (shine > 0.0) {
+        around = 0.25 * (pow(NTSC_FETCH(ntsc_snap(lit + vec2(away.x, 0.0))), gamma) + pow(NTSC_FETCH(ntsc_snap(lit - vec2(away.x, 0.0))), gamma)
+                + pow(NTSC_FETCH(ntsc_snap(lit + vec2(0.0, away.y))), gamma) + pow(NTSC_FETCH(ntsc_snap(lit - vec2(0.0, away.y))), gamma));
+    }
+#endif
+#endif
+    vec3 early = p[1].y > 0.0 ? vec3(0.0) : shine * around;
     vec3 sum = vec3(0.0);
     if (p[3].z > 0.5) {
         // one line: a smoothstep beam whose width follows the colour, averaged over the height of the pixel (its mean is a half whatever the width)
         float v = glass.y * lines - p[8].z;
-        vec3 color = pow(ntsc_scanline(glass.x, floor(v), p[8].z, lines, 1.0 / size.x), gamma);
+        vec3 color = pow(ntsc_scanline(glass.x, floor(v), p[8].z, lines, 1.0 / size.x), gamma) + early;
         vec3 wide = max(vec3(p[5].x) + (p[5].y - p[5].x) * pow(color, vec3(1.0 / max(p[3].y, 0.05))), vec3(0.05));
         for (int s = 0; s < 4; s++) {
             float d = abs(fract(v + ((float(s) + 0.5) / 4.0 - 0.5) * lines / size.y) - 0.5);
@@ -309,8 +338,8 @@ vec3 ntsc_effect(vec2 uv, vec2 size) {
         float v = glass.y * lines - 0.5 - p[8].z;
         float first = floor(v);
         float fp = v - first;
-        vec3 c0 = pow(ntsc_scanline(glass.x, clamp(first, 0.0, lines - 1.0), 0.0, lines, 1.0 / size.x), gamma);
-        vec3 c1 = pow(ntsc_scanline(glass.x, clamp(first + 1.0, 0.0, lines - 1.0), 0.0, lines, 1.0 / size.x), gamma);
+        vec3 c0 = pow(ntsc_scanline(glass.x, clamp(first, 0.0, lines - 1.0), 0.0, lines, 1.0 / size.x), gamma) + early;
+        vec3 c1 = pow(ntsc_scanline(glass.x, clamp(first + 1.0, 0.0, lines - 1.0), 0.0, lines, 1.0 / size.x), gamma) + early;
         float low = p[5].x * 1.44;
         float high = p[5].y / 1.5;
         vec3 width0 = vec3(low) + (high - low) * c0;
@@ -320,27 +349,25 @@ vec3 ntsc_effect(vec2 uv, vec2 size) {
         for (int s = 0; s < 4; s++) {
             float place = fp + ((float(s) + 0.5) / 4.0 - 0.5) * lines / size.y;
             for (int k = 0; k < 3; k++) {
-                float w0 = ntsc_beam(0.56 * abs(place) / (width0[k] * width0[k] + 0.0000001));
-                float w1 = ntsc_beam(0.56 * abs(1.0 - place) / (width1[k] * width1[k] + 0.0000001));
+                // a place past one of the two lines has that line and the next one beyond it nearest (their colour is taken as the other's): without this the light of such places is lost
+                float d0 = place > 1.0 ? 2.0 - place : abs(place);
+                float d1 = place < 0.0 ? 1.0 + place : abs(1.0 - place);
+                float w0 = ntsc_beam(0.56 * d0 / (width0[k] * width0[k] + 0.0000001));
+                float w1 = ntsc_beam(0.56 * d1 / (width1[k] * width1[k] + 0.0000001));
                 sum[k] += 0.25 * (c0[k] * w0 + c1[k] * w1);
             }
         }
     }
     sum *= ntsc_mask(uv * size, size.x);
-#ifdef NTSC_GLOW
-    vec2 lit = glass;
-    float shine = p[7].x;
-#ifdef NTSC_TV
-    vec4 set_row;
-    shine *= ntsc_tv(lit, set_row) ? set_row.y : 0.0;
-#endif
-    if (shine > 0.0) {
-        vec2 away = vec2(p[7].y * 1.5, p[7].y * 1.5 * size.x / size.y);
-        vec3 around = pow(NTSC_FETCH(ntsc_snap(lit + vec2(away.x, 0.0))), gamma) + pow(NTSC_FETCH(ntsc_snap(lit - vec2(away.x, 0.0))), gamma)
-                + pow(NTSC_FETCH(ntsc_snap(lit + vec2(0.0, away.y))), gamma) + pow(NTSC_FETCH(ntsc_snap(lit - vec2(0.0, away.y))), gamma);
-        sum += shine * 0.25 * around;
+    if (p[1].y > 0.0) {
+        // the mean over a scanline of what a beam lets through: half for the one line beam, for the two line one it grows with the square of its width
+        vec3 through = vec3(0.5);
+        if (p[3].z <= 0.5) {
+            vec3 width = vec3(p[5].x * 1.44) + (p[5].y / 1.5 - p[5].x * 1.44) * around;
+            through = (p[3].y < 1.0 ? 0.893 : 0.791) * width * width;
+        }
+        sum += shine * around * through * p[1].y;
     }
-#endif
     sum *= p[4].z * edge;
     return clamp(pow(max(sum, vec3(0.0)), vec3(1.0 / p[4].y)), vec3(0.0), vec3(1.0));
 #else

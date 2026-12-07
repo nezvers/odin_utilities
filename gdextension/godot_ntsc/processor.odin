@@ -307,8 +307,28 @@ ProcessorGpuParameters :: proc(processor: ^Processor, width, height, frame: int,
     p[16], p[17], p[18], p[19] = crt.input_gamma, crt.output_gamma, crt.boost, f32(clamp(lines, 1, height))
     p[20], p[21], p[22], p[23] = crt.scan_min, crt.scan_max, f32(int(crt.mask)), crt.mask_dark
     p[24] = crt.mask_light
+    p[13] = crt.scan_shape          // of the tube's style when one is chosen, not of the control
     if crt.curvature { p[25], p[26], p[27] = crt.warp_x, crt.warp_y, crt.corner_size }
     p[28], p[29], p[30], p[31] = crt.glow, crt.glow_radius, crt.corner_smooth, f32(max(crt.mask_size, 1))
+    // p1.y: a late glow is the glow of the masked picture, so the shader needs how much light the mask leaves on average
+    if crt.glow_late { p[5] = maskMean(crt, width) }
+}
+
+// The mean gain of the phosphor mask over the screen (its patterns repeat within 24 x 24 pixels of a phosphor)
+@(private="file")
+maskMean :: proc(crt: ntsc.Crt, width: int) -> f32 {
+    sum: f32
+    count: int
+    for y in 0 ..< 24 * max(crt.mask_size, 1) {
+        row := ntsc.crtMaskRowMake(crt, y, width)
+        for x in 0 ..< row.period {
+            for channel in 0 ..< 3 {
+                sum += row.gain[x][channel]
+                count += 1
+            }
+        }
+    }
+    return sum / f32(max(count, 1))
 }
 
 // The rows of a frame for a shader: `rows * TABLE_ROW_FLOATS` numbers, the tape (ntsc.VcrGpuRows) then the television (ntsc.TvGpuRows) of each
