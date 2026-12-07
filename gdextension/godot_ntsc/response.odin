@@ -25,13 +25,72 @@ probeSettings :: proc(settings: ^ntsc.Settings, height: int) -> (probe: ntsc.Set
     probe.snow_intensity, probe.chroma_phase_noise, probe.chroma_phase_error = 0, 0, 0
     probe.chroma_delay_vertical = 0
     probe.vhs.edge_wave, probe.vhs.chroma_loss, probe.chroma_vert_blend = false, 0, false
-    probe.rf.enabled, probe.tv.enabled, probe.resolution.enabled, probe.crt.enabled = false, false, false, false
+    probe.tv.enabled, probe.resolution.enabled, probe.crt.enabled = false, false, false
+    // of the aerial: the colour knob, smear, softness and edge crawl filter along a row; the ghost is measured on its own (SignalGhost) and the mistuning wanders
+    probe.rf.ghost, probe.rf.offset = 0, 0
     probe.camera.enabled, probe.compression.enabled, probe.vcr.enabled = false, false, false
     // the widths of the filters follow the height of the picture, which the probe does not have
     size: f32 = f32(height) / 480 if settings.scale.enabled && settings.scale.with_video_size else 1
     across: f32 = settings.scale.horizontal if settings.scale.enabled else 1
     probe.scale = {enabled = true, horizontal = across * size, vertical = 1}
     return
+}
+
+// The reflection of a badly aimed aerial (rf.odin), as one more sample for a shader: what it adds to the response of the filters. It arrives `offset` samples later, adds `luma` of the brightness
+// and turns and scales the colour by `color` (I from I, I from Q, Q from I, Q from Q). `direct` is what is left of the picture itself. `ok` is false without a ghost.
+Ghost :: struct {
+    offset, luma, direct: f32,
+    color: [4]f32,
+}
+
+SignalGhost :: proc(settings: ^ntsc.Settings, height: int) -> (ghost: Ghost, ok: bool) {
+    ghost.direct = 1
+    if !settings.signal || !settings.rf.enabled || settings.rf.ghost <= 0 { return }
+    clean: ntsc.Settings = probeSettings(settings, height)
+    mirrored: ntsc.Settings = clean
+    mirrored.rf.ghost = settings.rf.ghost
+    ghost.direct = 1 / (1 + settings.rf.ghost)
+    storage: [4 * PROBE_WIDTH * PROBE_ROWS]f32
+    // out[plane] of a spike in `kind`, summed over the four phases of the carrier: with the reflection minus the direct picture
+    sums: [3][3]f32
+    arrives: Response           // the brightness that comes again, against the place of the spike
+    for kind in 0 ..< 3 {
+        for shift in 0 ..< 4 {
+            difference: [3][PROBE_WIDTH]f32
+            for pass in 0 ..< 4 {
+                spike: f32 = 0.1 if pass % 2 == 1 else 0
+                workspace: ntsc.Workspace = ntsc.WorkspaceMake(storage[:], PROBE_WIDTH, PROBE_ROWS)
+                for &v in workspace.y { v = 0.5 }
+                for &v in workspace.i { v = 0.1 }
+                for &v in workspace.q { v = 0 }
+                planes: [3][]f32 = {workspace.y, workspace.i, workspace.q}
+                for row in 0 ..< PROBE_ROWS { planes[kind][row * PROBE_WIDTH + PROBE_AT + shift] += spike }
+                ntsc.EffectRun(&workspace, &clean if pass < 2 else &mirrored, .BOTH, 0, {1, 1})
+                // (with the ghost, spike - flat) - direct * (without it, spike - flat)
+                share: f32 = (1 if pass % 2 == 1 else -1) * (1 if pass >= 2 else -ghost.direct)
+                base: int = (PROBE_ROWS / 2) * PROBE_WIDTH
+                for plane, n in planes {
+                    for x in 0 ..< PROBE_WIDTH { difference[n][x] += share * plane[base + x] / 0.1 / 4 }
+                }
+            }
+            // the samples near the edges hold what the filters do there
+            for x in PROBE_AT - RESPONSE_BEFORE ..< PROBE_AT + RESPONSE_LENGTH - RESPONSE_BEFORE {
+                for n in 0 ..< 3 { sums[kind][n] += difference[n][x] }
+                at: int = x - PROBE_AT - shift + RESPONSE_BEFORE
+                if kind == 0 && at >= 0 && at < RESPONSE_LENGTH { arrives[at] += difference[0][x] / 4 }
+            }
+        }
+    }
+    // one sample for the shader: where the most of it arrives (the middle of the whole would be pulled late by the ringing behind it), between samples by the parabola through three
+    peak: int = 1
+    for k in 1 ..< RESPONSE_LENGTH - 1 { if arrives[k] > arrives[peak] { peak = k } }
+    if arrives[peak] <= 0 { return }
+    a, b, c: f32 = arrives[peak - 1], arrives[peak], arrives[peak + 1]
+    bend: f32 = a - 2 * b + c
+    ghost.offset = f32(peak - RESPONSE_BEFORE) + (0.5 * (a - c) / bend if bend < 0 else 0)
+    ghost.luma = sums[0][0]
+    ghost.color = {sums[1][1], sums[2][1], sums[1][2], sums[2][2]}
+    return ghost, true
 }
 
 // How much the noises of the signal move a flat grey picture, as standard deviations, measured the same way: the composite noise goes through the demodulation and every filter after it.
@@ -195,4 +254,19 @@ test_the_taps_of_the_signal_give_the_picture_of_the_filters_on_a_step :: proc(t:
         most = max(most, abs(exact - sampled))
     }
     testing.expectf(t, most < 0.08, "at most %v of the step apart", most)
+}
+
+@(test)
+test_the_ghost_is_measured_where_the_filters_put_it :: proc(t: ^testing.T) {
+    settings: ntsc.Settings = ntsc.SettingsDefault()
+    settings.signal = true
+    _, none := SignalGhost(&settings, 480)
+    testing.expect(t, !none, "no aerial, no ghost")
+    settings.rf.enabled, settings.rf.ghost, settings.rf.ghost_delay, settings.rf.color = true, 0.5, 12, 1
+    ghost, ok := SignalGhost(&settings, 480)
+    testing.expect(t, ok)
+    testing.expectf(t, abs(ghost.direct - 1 / 1.5) < 1e-5 && ghost.offset >= 12 && ghost.offset < 17, "the delay plus that of the filters: %v", ghost)
+    testing.expectf(t, ghost.luma > 0.2 && ghost.luma < 0.45, "a third of the brightness comes again: %v", ghost.luma)
+    // twelve samples are three turns of the colour carrier: the ghost has the colour of the picture, a third of what the filters make of it (about 1.7 times)
+    testing.expectf(t, ghost.color[0] > 0.35 && ghost.color[0] < 1 && abs(ghost.color[1]) < 0.2, "%v", ghost.color)
 }

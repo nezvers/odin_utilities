@@ -269,6 +269,11 @@ quantStep :: proc(table: ^[64]f32, quality: f32, u, v, n: int, coarseness: f32 =
     return max(1, math.round(base * scale))
 }
 
+// The steps of the quantiser of a coefficient, for the luma and the colour, as the first coding rounds with them
+compSteps :: proc(comp: Compression, u, v: int) -> (luma, chroma: f32) {
+    return quantStep(&LUMA_TABLE, comp.quality, u, v, comp.block, comp.coarseness), quantStep(&CHROMA_TABLE, comp.quality, u, v, comp.block, comp.coarseness)
+}
+
 // One plane through the block transform: the blocks of the grid that start at (ox, oy), `cw` x `ch` pixels to a sample, are averaged to samples, transformed, rounded, rebuilt and written back
 // to every pixel of their sample. The rows of the band are [first, first + count) of the field, which the grid lines lie between.
 @(private="file")
@@ -538,6 +543,11 @@ deblockThreshold :: proc(comp: Compression) -> f32 {
     return comp.deblocking * (4 + 0.9 * inter) / 255
 }
 
+// The same for a renderer that deblocks on its own
+compDeblockThreshold :: proc(comp: Compression) -> f32 {
+    return deblockThreshold(comp)
+}
+
 // Across the columns: the pixels at both sides of every block edge of a row move towards each other (not when the step is a real edge)
 passCompDeblockColumns :: proc(rows: ^Rows, comp: Compression, pass: int) {
     if comp.deblocking <= 0 { return }
@@ -741,6 +751,11 @@ video1Threshold :: proc(quality, squeeze: f32) -> f32 {
     return root * root * squeeze * squeeze
 }
 
+// The squared error a block of the picture may carry
+video1Limit :: proc(comp: Compression) -> f32 {
+    return video1Threshold(comp.quality, comp.coarseness if comp.coarseness > 0 else 1) * VIDEO1_BLOCKS_PER_LIMIT
+}
+
 // 5 bits a channel
 @(private="file")
 video1Q555 :: proc(v: f32) -> f32 { return math.round(clamp(v, 0, 255) * 31 / 255) * 255 / 31 }
@@ -829,8 +844,7 @@ passCompVideo1 :: proc(rows: ^Rows, comp: Compression, pass: int) {
     width: int = rows.width
     a, b: int = rows.first, rows.first + rows.count
     ox, oy: int = compOffset(comp, pass)
-    squeeze: f32 = comp.coarseness if comp.coarseness > 0 else 1
-    limit: f32 = video1Threshold(comp.quality, squeeze) * VIDEO1_BLOCKS_PER_LIMIT
+    limit: f32 = video1Limit(comp)
     source: [16]Colour
     for my := floorDiv(a - oy, 4); ; my += 1 {
         ty: int = oy + my * 4

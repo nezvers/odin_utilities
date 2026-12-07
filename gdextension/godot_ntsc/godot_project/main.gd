@@ -1,14 +1,19 @@
 extends Node3D
 ## The demo: a turning 3D scene, shown through the effect in each of the ways the addon offers.
-## M way (compositor, screen shader, CPU photo, off) - L next look - 1..5 stages (signal, tape, resolution, crt, glow) - P save a CPU picture.
+## M way (compositor, screen shader, CPU photo, off) - L next look - 1..7 stages (signal, tape, resolution, crt, glow, tv, compression)
+## T television faults and C a video codec added to the look - P save a CPU picture.
 
 const LOOKS := ["clean_crt", "mild_vhs", "medium_vhs", "dirty_vcr", "crt_aperture_mask"]
 const WAYS := ["compositor (3D only, the text stays sharp)", "screen shader (everything below it)", "CPU, exact (a still of the screen)", "off"]
-const STAGES := ["use_signal", "use_tape", "use_resolution", "use_crt", "use_glow"]
+const STAGES := ["use_signal", "use_tape", "use_resolution", "use_crt", "use_glow", "use_tv", "use_compression"]
+const TV_FAULTS := {"tv": 1, "tv_roll": 0.25, "tv_slide": 0.25, "tv_bend": 0.4, "tv_hum": 0.4, "tv_tear": 0.3}
+const CODEC := {"compression": 1, "compression_quality": 0.25, "compression_loss": 0.15, "resolution": 1, "resolution_width": 320}
 
 var look := NtscLook.new()
 var way := 0
 var look_index := 1
+var _faults := false
+var _codec := false
 
 var _effect := NtscCompositorEffect.new()
 var _screen := NtscScreen.new()
@@ -74,6 +79,7 @@ func _process(delta: float) -> void:
 	for k in _spinning.size():
 		_spinning[k].rotate(Vector3(0.3, 1.0, 0.1).normalized(), delta * (0.5 + 0.2 * k))
 	var text := "M: %s\nL: %s\n" % [WAYS[way], LOOKS[look_index]]
+	text += "T: television faults %s   C: video codec %s%s\n" % ["on" if _faults else "off", "on" if _codec else "off", " (not drawn by the screen shader)" if _codec and way == 1 else ""]
 	for k in STAGES.size():
 		text += "%d: %s %s   " % [k + 1, STAGES[k].trim_prefix("use_"), "on" if look.get(STAGES[k]) else "OFF"]
 	text += "\nstages in the shader: %s" % " ".join(look.stage_defines()).replace("NTSC_", "").to_lower()
@@ -114,7 +120,19 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		look_index = (look_index + 1) % LOOKS.size()
 		look.look_path = "res://looks/%s.json" % LOOKS[look_index]
 		_show_way()
-	elif key.keycode >= KEY_1 and key.keycode <= KEY_5:
+	elif key.keycode == KEY_T or key.keycode == KEY_C:
+		if key.keycode == KEY_T:
+			_faults = not _faults
+		else:
+			_codec = not _codec
+		var added := {}
+		if _faults:
+			added.merge(TV_FAULTS)
+		if _codec:
+			added.merge(CODEC)
+		look.overrides = added
+		_show_way()
+	elif key.keycode >= KEY_1 and key.keycode <= KEY_7:
 		var stage: String = STAGES[key.keycode - KEY_1]
 		look.set(stage, not look.get(stage))
 		_show_way()

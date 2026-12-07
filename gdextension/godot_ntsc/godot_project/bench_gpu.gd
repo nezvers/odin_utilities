@@ -5,7 +5,9 @@ extends Node
 ## The GPU clock is printed next to each result: a light load lets the GPU run slowly, which makes the milliseconds larger.
 
 const SIZES := [Vector2i(1920, 1080), Vector2i(3840, 2160)]
-const STAGES := ["use_signal", "use_tape", "use_resolution", "use_crt", "use_glow"]
+const STAGES := ["use_signal", "use_tape", "use_resolution", "use_crt", "use_glow", "use_tv", "use_compression"]
+## what a set adds to the controls (the codec works on the small picture of the downscale when there is one, else on at most 1280 across)
+const CODEC := {"compression": 1, "compression_quality": 0.25, "compression_loss": 0.15}
 const SETS := [
 	["signal", ["use_signal"]],
 	["tape", ["use_tape"]],
@@ -13,7 +15,11 @@ const SETS := [
 	["crt", ["use_crt"]],
 	["crt + glow", ["use_crt", "use_glow"]],
 	["signal + tape", ["use_signal", "use_tape"]],
-	["everything", ["use_signal", "use_tape", "use_resolution", "use_crt", "use_glow"]],
+	["tv", ["use_tv"]],
+	["compression at 1280", ["use_compression"], CODEC],
+	["compression at 320", ["use_compression", "use_resolution"], {"compression": 1, "compression_quality": 0.25, "compression_loss": 0.15, "resolution_width": 320}],
+	["block colours 1280", ["use_compression"], {"compression": 1, "compression_codec": 1}],
+	["everything", ["use_signal", "use_tape", "use_resolution", "use_crt", "use_glow", "use_tv"]],
 ]
 const LOOKS := ["clean_crt", "crt_aperture_mask", "mild_vhs", "medium_vhs", "dirty_vcr"]
 const WARM_UP := 40
@@ -121,8 +127,11 @@ func _run() -> void:
 		_screen.size = Vector2(size)
 		print("--- %d x %d: single stages (the controls of dirty_vcr)" % [size.x, size.y])
 		_look.look_path = "res://looks/dirty_vcr.json"
-		_look.overrides = {"resolution": 1, "crt_glow": 0.3}
 		for entry in SETS:
+			var overrides := {"resolution": 1, "crt_glow": 0.3, "tv": 1, "tv_hum": 0.3, "tv_slide": 0.2}
+			if entry.size() > 2:
+				overrides.merge(entry[2], true)
+			_look.overrides = overrides
 			for stage in STAGES:
 				_look.set(stage, entry[1].has(stage))
 			await _measure(entry[0])
