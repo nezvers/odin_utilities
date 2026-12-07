@@ -25,9 +25,20 @@ STAGES :: [?]Stage{
 }
 
 // Numbers of the shaders, the order of `p[]` in addons/ntsc/shaders/ntsc_core.gdshaderinc (vec4 each)
-GPU_PARAMETER_FLOATS :: 11 * 4
+GPU_PARAMETER_FLOATS :: 23 * 4
+LUMA_TAPS :: 12
+CHROMA_TAPS :: 6
 
 MAX_SIZE :: 4096            // pixels a side that `ProcessorProcess` takes
+
+SIGNAL_SIZES :: 4
+
+// The measurements of the signal for one size of picture
+ShaderSignal :: struct {
+    size: [2]int,                                   // {0, 0}: empty
+    taps: [(LUMA_TAPS / 2 + CHROMA_TAPS) * 4]f32,
+    noise_luma, noise_color, noise_cells: f32,      // amplitudes of the shader's noise and cells of its luma noise across the picture
+}
 
 Processor :: struct {
     values: ntsc.ControlValues,
@@ -36,6 +47,9 @@ Processor :: struct {
     threads: int,
     pool: ntsc.Pool,
     pool_made: bool,
+    // what the signal does, for the shaders, at the sizes asked for lately (a screen effect and a television in the world can share a look): measured again when the settings change
+    signals: [SIGNAL_SIZES]ShaderSignal,
+    signal_next: int,
     // buffers of the CPU path, remade only when the size changes
     width, height: int,
     capture: ntsc.CaptureSpec,
@@ -63,6 +77,51 @@ ProcessorSetThreads :: proc(processor: ^Processor, threads: int) {
     if processor.pool_made { ntsc.PoolDestroy(&processor.pool) }
     processor.pool_made = false
     processor.threads = wanted
+}
+
+@(private="file")
+processorSignal :: proc(processor: ^Processor, width, height: int) -> ^ShaderSignal {
+    for &known in processor.signals {
+        if known.size == {width, height} { return &known }
+    }
+    signal: ^ShaderSignal = &processor.signals[processor.signal_next]
+    processor.signal_next = (processor.signal_next + 1) % SIGNAL_SIZES
+    s: ^ntsc.Settings = ProcessorSettings(processor)
+    luma, i, q: Response
+    SignalResponse(s, height, &luma, &i, &q)
+    // the bandwidth of the deck of NTSCRT, when it is on, is in the same taps: a Gaussian along the row
+    if s.vcr.enabled {
+        sigma: f32 = ntsc.VCR_BANDWIDTH_SIGMA[clamp(s.vcr.generation, 0, 3)] * f32(width)
+        if sigma > 0.3 {
+            kernel: [33]f32
+            sum: f32
+            reach: int = min(int(2.5 * sigma + 0.5), 16)
+            for k in -reach ..= reach {
+                kernel[k + 16] = math.exp(-0.5 * f32(k * k) / (sigma * sigma))
+                sum += kernel[k + 16]
+            }
+            narrow: Response = luma
+            for &v, at in luma {
+                v = 0
+                for k in -reach ..= reach { v += narrow[clamp(at + k, 0, RESPONSE_LENGTH - 1)] * kernel[k + 16] / sum }
+            }
+        }
+    }
+    offsets, weights: [LUMA_TAPS]f32
+    ResponseTaps({&luma}, offsets[:], {weights[:]})
+    for t in 0 ..< LUMA_TAPS { signal.taps[2 * t], signal.taps[2 * t + 1] = offsets[t], weights[t] }
+    places, of_i, of_q: [CHROMA_TAPS]f32
+    ResponseTaps({&i, &q}, places[:], {of_i[:], of_q[:]})
+    for t in 0 ..< CHROMA_TAPS {
+        v: []f32 = signal.taps[2 * LUMA_TAPS + 4 * t:][:4]
+        v[0], v[1], v[2], v[3] = places[t], of_i[t], of_q[t], 0
+    }
+    // the smooth noise of the shader has a standard deviation of 0.248 of its amplitude; its cells grow with the correlation, never to a whole pixel (every sample would sit at the same place of a cell)
+    luma_std, color_std, alike := SignalNoise(s, height)
+    signal.noise_luma, signal.noise_color = luma_std / 0.248, color_std / 0.248
+    signal.noise_cells = f32(width) / (1.37 + 2 * alike)
+    signal.size = {width, height}
+    return signal
 }
 
 // The threads are made at the first use and kept
@@ -125,6 +184,7 @@ ProcessorSettings :: proc(processor: ^Processor) -> ^ntsc.Settings {
     if processor.dirty {
         processor.settings = ntsc.SettingsFromValues(processor.values)
         processor.dirty = false
+        processor.signals = {}
     }
     return &processor.settings
 }
@@ -192,31 +252,8 @@ ProcessorGpuParameters :: proc(processor: ^Processor, width, height, frame: int,
         p[0], p[1] = f32(dw), f32(dh)
     }
     p[2], p[3] = f32(frame), f32(s.random_seed)
-    // p1, p2: the signal. The chroma is band limited by the composite signal and much further by a tape
-    chroma_blur: f32 = 0.0025
-    luma_blur: f32 = 0
-    if s.chroma_lowpass_in != .NONE || s.chroma_lowpass_out != .NONE { chroma_blur = 0.006 }
-    if s.vhs.enabled {
-        switch s.vhs.tape_speed {
-        case .NONE:
-        case .SP: chroma_blur, luma_blur = 0.011, 0.0016
-        case .LP: chroma_blur, luma_blur = 0.013, 0.0022
-        case .EP: chroma_blur, luma_blur = 0.016, 0.0028
-        }
-    }
-    p[4] = chroma_blur
-    p[5] = s.chroma_delay_horizontal / 640
-    // the noise of the CPU is fractal noise times a quarter of the intensity: 0.4 of the intensity as the span of the shader's smooth noise gives the same deviation
-    // (composite noise is in the signal before it is taken apart: it ends up in the brightness and, half as much, in the colour)
-    composite: f32 = s.composite_noise.intensity if s.composite_noise.enabled else 0
-    // the sharpening of a tape raises the noise that is already in the signal with the detail
-    raised: f32 = 1 + (s.vhs.sharpen_intensity if s.vhs.enabled && s.vhs.sharpen else 0) * 1.5
-    p[6] = 0.4 * ((s.luma_noise.intensity if s.luma_noise.enabled else 0) + composite * raised)
-    p[7] = 0.4 * ((s.chroma_noise.intensity if s.chroma_noise.enabled else 0) + 0.5 * composite * raised)
-    p[8] = s.composite_sharpening + (0.5 * s.vhs.sharpen_intensity if s.vhs.enabled && s.vhs.sharpen else 0)
-    p[9] = 0.012 if s.chroma_demodulation == .BOX || s.chroma_demodulation == .NOTCH else 0.004           // dot crawl: what a weak filter leaves of the carrier
+    // p1, p2: noise of the signal (its filters are p11 on)
     p[10] = s.snow_intensity
-    p[11] = luma_blur
     // p3: the tape
     if s.vcr.enabled {
         p[12] = ntsc.VCR_BANDWIDTH_SIGMA[clamp(s.vcr.generation, 0, 3)]
@@ -225,6 +262,7 @@ ProcessorGpuParameters :: proc(processor: ^Processor, width, height, frame: int,
     p[15] = max(640 * s.chroma_noise.frequency, 4)           // cells of the colour noise across the picture
     // p8: the hue of every line jitters, and all of them are turned a little; where the beam of a scanline sits
     p[32], p[33], p[34] = s.chroma_phase_noise, s.chroma_phase_error, s.crt.scan_phase
+    if s.chroma_vert_blend { p[32] *= 0.707 }      // two rows with their own jitter, averaged
     // p9, p10: the rows that a tape moves in the signal stage of ntsc-rs (not the deck of NTSCRT): edge wave, head switching, tracking noise
     if s.vhs.enabled && s.vhs.edge_wave {
         p[36], p[37], p[38] = s.vhs.edge_wave_intensity / 640, s.vhs.edge_wave_frequency, s.vhs.edge_wave_speed
@@ -234,6 +272,20 @@ ProcessorGpuParameters :: proc(processor: ^Processor, width, height, frame: int,
     }
     if s.tracking_noise.enabled {
         p[41], p[42], p[43] = f32(s.tracking_noise.height) / 480, s.tracking_noise.wave_intensity / 640, s.tracking_noise.noise_intensity
+    }
+    // p11 .. p16: the luma, two samples a vector (offset in samples, weight); p17 .. p22: the colour, one a vector (offset, weight of I, weight of Q)
+    if s.signal {
+        signal: ^ShaderSignal = processorSignal(processor, width, height)
+        copy(p[44:], signal.taps[:])
+        p[6], p[7], p[8] = signal.noise_luma, signal.noise_color, signal.noise_cells
+        // the low resolution picture is made of the signal: a method that averages a block takes noise and jitter with it, nearest keeps them (the shader reads them once a block)
+        if s.resolution.enabled && s.resolution.method != .NEAREST && s.resolution.method != .NEAREST_AA {
+            wide, tall: f32 = f32(width) / max(p[0], 1), f32(height) / max(p[1], 1)
+            rows: f32 = 1 / math.sqrt(max(tall, 1))
+            p[6] *= rows / math.sqrt(max(wide / (f32(width) / signal.noise_cells), 1))
+            p[7] *= rows
+            p[32] *= rows
+        }
     }
     // p4 .. p7: the tube
     crt: ntsc.Crt = s.crt
@@ -339,4 +391,20 @@ test_an_ntscrt_look_loads :: proc(t: ^testing.T) {
     testing.expect_value(t, ProcessorLoadLook(&processor, "not json"), -1)
     builder: strings.Builder = strings.builder_make(context.temp_allocator)
     testing.expect(t, strings.has_prefix(ControlLine(.VCR_DECK, &builder), "vcr_deck|VCR deck|"))
+}
+
+@(test)
+test_the_shader_numbers_of_the_signal_are_kept_for_several_sizes_and_forgotten_when_a_control_changes :: proc(t: ^testing.T) {
+    processor: ^Processor = new(Processor)
+    defer free(processor)
+    ProcessorInit(processor, 1)
+    defer ProcessorDestroy(processor)
+    first, second, again: [GPU_PARAMETER_FLOATS]f32
+    ProcessorGpuParameters(processor, 640, 480, 0, first[:])
+    ProcessorGpuParameters(processor, 1920, 1080, 0, second[:])
+    ProcessorGpuParameters(processor, 640, 480, 0, again[:])
+    testing.expect(t, first == again && processor.signal_next == 2, "each size is measured once")
+    testing.expect(t, ProcessorSet(processor, "composite_sharpening", 1.5))
+    ProcessorGpuParameters(processor, 640, 480, 0, again[:])
+    testing.expect(t, first != again, "a changed control is measured again")
 }

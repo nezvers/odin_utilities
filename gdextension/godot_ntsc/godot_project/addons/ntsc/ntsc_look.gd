@@ -113,7 +113,8 @@ func current_frame() -> int:
 	return frame + int(Time.get_ticks_msec() * 0.001 * frames_per_second)
 
 
-## [shader parameters (44 floats), tape table bytes (3 x rows, RGBA float)] for a picture of `size` pixels. Safe from the render thread.
+## [shader parameters (92 floats), tape table bytes (3 x rows, RGBA float)] for a picture of `size` pixels. Safe from the render thread.
+## The first call after a control, the look or the size changed measures the signal filters (about 1 ms); after that it costs next to nothing.
 func gpu_data(size: Vector2i, at_frame: int) -> Array:
 	_lock.lock()
 	var p := processor()

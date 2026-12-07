@@ -1,11 +1,12 @@
 # godot_ntsc: what is left
 
 - [ ] (medium) GPU versions of the TV stage (hold, ghosting) and compression; today they are CPU only
-- [ ] (medium) Signal stage of the shaders closer to the CPU: chroma noise of the medium and heavy looks is weaker, colour fringes are softer
+- [x] Signal stage of the shaders closer to the CPU: filters and noise measured from the CPU chain
+- [ ] (low) Signal stage leftovers: snow, tracking noise, head switch and edge wave are hand fits; chroma delay downwards, chroma loss of whole lines and comb filters across rows are not drawn
 - [x] GPU cost at 1080p and 4K on an RTX 2070 SUPER (`bench_gpu.tscn`, tables in README)
 - [x] The tape table: from 1.8 ms to 0.25..0.3 ms of CPU a frame (skip of a sticky tape that does not grip, rows shared over 4 threads), the same table bit for bit
 - [ ] (low) A sticky tape that grips still sums some 75 lines for every row (2.3 ms on one thread, 0.6 on four): make each line's error once
-- [ ] (low) CRT with signal or tape runs the source twice a pixel: a pass of its own for the source would be cheaper at 4K
+- [ ] (low) CRT with signal or tape runs the source twice a pixel (18 samples each time for the signal): a pass of its own for the source would be cheaper at 4K
 - [ ] (low) Measure on a weaker GPU
 - [ ] (low) An editor inspector that lists the controls of a look (today: `overrides` by name)
 - [ ] (low) `process_image` on a thread, so a photo mode does not stop the frame
