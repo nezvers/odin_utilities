@@ -141,8 +141,9 @@ SignalNoise :: proc(settings: ^ntsc.Settings, height: int) -> (luma, color, luma
 }
 
 // `luma[k]`, `i[k]`, `q[k]`: how much of a spike arrives `k - RESPONSE_BEFORE` samples to its right, in a picture of `height` lines. A sample is a pixel of that picture.
-// I and Q apart: NTSC gives them different bandwidths. What leaks from one into another is left out.
-SignalResponse :: proc(settings: ^ntsc.Settings, height: int, luma, i, q: ^Response) {
+// I and Q apart: NTSC gives them different bandwidths. What leaks from one into the other (the chain turns the hue a little) is returned as one share of the whole filtered colour:
+// I gets `i_from_q` of the filtered Q added, Q gets `q_from_i` of the filtered I.
+SignalResponse :: proc(settings: ^ntsc.Settings, height: int, luma, i, q: ^Response) -> (i_from_q, q_from_i: f32) {
     probe: ntsc.Settings = probeSettings(settings, height)
 
     storage: [4 * PROBE_WIDTH * PROBE_ROWS]f32
@@ -172,9 +173,17 @@ SignalResponse :: proc(settings: ^ntsc.Settings, height: int, luma, i, q: ^Respo
             for &v, k in responses[kind - 1] {
                 x: int = PROBE_AT + shift + k - RESPONSE_BEFORE
                 v += (out[base + x] - before[x]) / SPIKE / 4
+                if kind == 2 { q_from_i += (planes[2][base + x] - flat[2 * PROBE_WIDTH + x]) / SPIKE / 4 }
+                if kind == 3 { i_from_q += (planes[1][base + x] - flat[PROBE_WIDTH + x]) / SPIKE / 4 }
             }
         }
     }
+    whole_i, whole_q: f32
+    for v in i { whole_i += v }
+    for v in q { whole_q += v }
+    i_from_q = i_from_q / whole_q if abs(whole_q) > 0.1 else 0
+    q_from_i = q_from_i / whole_i if abs(whole_i) > 0.1 else 0
+    return
 }
 
 // A response as a few samples for a shader: the part that holds all but 2% at each end is cut into pieces, one sample a piece, narrower where the response is strong (half of a piece's share
@@ -269,4 +278,41 @@ test_the_ghost_is_measured_where_the_filters_put_it :: proc(t: ^testing.T) {
     testing.expectf(t, ghost.luma > 0.2 && ghost.luma < 0.45, "a third of the brightness comes again: %v", ghost.luma)
     // twelve samples are three turns of the colour carrier: the ghost has the colour of the picture, a third of what the filters make of it (about 1.7 times)
     testing.expectf(t, ghost.color[0] > 0.35 && ghost.color[0] < 1 && abs(ghost.color[1]) < 0.2, "%v", ghost.color)
+}
+
+@(test)
+test_the_filters_and_the_leak_give_the_colour_of_a_flat_picture :: proc(t: ^testing.T) {
+    settings: ntsc.Settings = ntsc.SettingsDefault()
+    settings.signal = true
+    values: ntsc.ControlValues = ntsc.ControlDefaults()
+    _, read := ntsc.PresetRead(#load("../../openfx/example_ntsc/presets/ntscrt/dirty_vcr.json", string), &values)
+    testing.expect(t, read)
+    settings = ntsc.SettingsFromValues(values)
+    luma, i, q: Response
+    i_from_q, q_from_i := SignalResponse(&settings, 480, &luma, &i, &q)
+    testing.expectf(t, abs(q_from_i) > 0.03, "this look turns the hue: %v %v", i_from_q, q_from_i)
+    whole_i, whole_q: f32
+    for v in i { whole_i += v }
+    for v in q { whole_q += v }
+    // a flat colour through the filters themselves
+    probe: ntsc.Settings = probeSettings(&settings, 480)
+    storage: []f32 = make([]f32, 4 * PROBE_WIDTH * PROBE_ROWS, context.temp_allocator)
+    IN_I, IN_Q :: 0.08, -0.06
+    out: [2][2]f32
+    for pass in 0 ..< 2 {
+        workspace: ntsc.Workspace = ntsc.WorkspaceMake(storage, PROBE_WIDTH, PROBE_ROWS)
+        for &v in workspace.y { v = 0.5 }
+        for &v in workspace.i { v = 0.1 + (IN_I if pass == 1 else 0) }
+        for &v in workspace.q { v = IN_Q if pass == 1 else 0 }
+        ntsc.EffectRun(&workspace, &probe, .BOTH, 0, {1, 1})
+        base: int = (PROBE_ROWS / 2) * PROBE_WIDTH
+        for x in PROBE_AT ..< PROBE_AT + 16 {
+            out[pass][0] += workspace.i[base + x] / 16
+            out[pass][1] += workspace.q[base + x] / 16
+        }
+    }
+    filtered_i, filtered_q: f32 = whole_i * IN_I, whole_q * IN_Q
+    got: [2]f32 = out[1] - out[0]
+    said: [2]f32 = {filtered_i + i_from_q * filtered_q, filtered_q + q_from_i * filtered_i}
+    testing.expectf(t, abs(got.x - said.x) < 0.006 && abs(got.y - said.y) < 0.006, "the filters give %v, the numbers %v", got, said)
 }

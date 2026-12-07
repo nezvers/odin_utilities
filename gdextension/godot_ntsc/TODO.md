@@ -6,6 +6,9 @@
 - [x] The camera stage on the GPU (compositor only)
 - [ ] (low) Camera left out on the GPU: the colour mosaic and grain of a one chip sensor (minidv_tape), woven and blended interlaced fields
 - [x] Signal stage of the shaders closer to the CPU: filters and noise measured from the CPU chain
+- [x] Dirty VCR "20 off": nearly all noise on other pixels (floor 19); the tape's grain and blur and the signal's hue turn fixed on the way
+- [ ] (low) Saturated colours: signal + CRT on the test chart is 6.9 from the exact picture after a blur, the two exact pictures 1.7 (a photograph: 3.2 and 1.4); not looked into
+- [ ] (low) Without the signal stage the deck's colour blur of slow speeds and copies is not drawn
 - [ ] (low) Signal stage leftovers: snow, tracking noise, head switch and edge wave are hand fits; chroma delay downwards, chroma loss of whole lines and comb filters across rows are not drawn
 - [x] GPU cost at 1080p and 4K on an RTX 2070 SUPER (`bench_gpu.tscn`, tables in README)
 - [x] The tape table: from 1.8 ms to 0.25..0.3 ms of CPU a frame (skip of a sticky tape that does not grip, rows shared over 4 threads), the same table bit for bit

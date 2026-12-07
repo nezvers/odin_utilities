@@ -139,6 +139,16 @@ vcrBoxPass :: proc(dst, src: []f32, reach: int) {
     }
 }
 
+// How far the deck spreads the brightness along a row (the variance in samples squared of its blurs together, as `passVcrRows` applies them): for a renderer with filters of its own
+VcrLumaSpread :: proc(vcr: Vcr, width: int) -> f32 {
+    blur: f32 = VCR_BANDWIDTH_SIGMA[clamp(vcr.generation, 0, 3)] * f32(width)
+    reach: int = vcrBoxReach(blur)
+    narrow: f32 = clamp(blur * blur * 0.5, 0, 0.33) if reach == 0 else 0
+    // three running means of 2 reach + 1 samples, else the three taps; then the softness of a slow tape (1 2 1)
+    spread: f32 = f32(reach * (reach + 1)) if reach > 0 else (2 * narrow if narrow > 0.01 else 0)
+    return spread + 0.5 * clamp(VCR_SPEED_LOSS[vcr.speed], 0, 0.8)
+}
+
 // The tape and the heads on one row: softness, noise, scratches, mold, then the shift
 // Noise on a coarse grid: independent values every `spacing` samples with straight lines between them, so neighbours go together. Adds `amplitude * (a [+ b]) ` to the line, the second
 // generator being the line above (a colour comb averages two lines: half of the noise is shared with the neighbour). `amplitude` scales a draw of u + u - 1 (standard deviation 0.408).
@@ -630,3 +640,27 @@ test_a_weak_signal_clicks_and_a_good_one_does_not :: proc(t: ^testing.T) {
     testing.expectf(t, changed > 5 && changed < 60, "three dashes: %d samples", changed)
 }
 
+
+@(test)
+test_the_spread_of_the_deck_is_that_of_its_pass :: proc(t: ^testing.T) {
+    width, count :: 640, 200
+    storage: []f32 = make([]f32, 4 * width * count, context.temp_allocator)
+    for generation in 0 ..< 3 {
+        for &v in storage { v = 0 }
+        plane: int = width * count
+        rows: Rows = {width = width, count = count, y = storage[0:plane], i = storage[plane:2 * plane], q = storage[2 * plane:3 * plane], scratch = storage[3 * plane:4 * plane]}
+        for row in 0 ..< count { rows.y[row * width + 320] = 20 }       // a spike far above the grain
+        vcr: Vcr = {enabled = true, seed = 1, generation = generation}
+        ctx: Context = {horizontal_scale = 1}
+        passVcrRows(&ctx, &rows, vcr, count)
+        sum, centre, spread: f32
+        response: [41]f32
+        for row in 0 ..< count { for k in -20 ..= 20 { response[k + 20] += rows.y[row * width + 320 + k] } }
+        for v, k in response { sum += v; centre += v * f32(k - 20) }
+        centre /= sum
+        for v, k in response { spread += v * (f32(k - 20) - centre) * (f32(k - 20) - centre) }
+        spread /= sum
+        expected: f32 = VcrLumaSpread(vcr, width)
+        testing.expectf(t, abs(spread - expected) < 0.15 * expected + 0.3, "generation %d: measured %v, said %v", generation, spread, expected)
+    }
+}
