@@ -87,8 +87,42 @@ DrawPianoRoll :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
         }
     }
 
-    // the velocities
-    if areas.lane.w > 0 {
+    // the controller lane: every point holds its value until the next one
+    if areas.lane.w > 0 && view.controls != nil {
+        lane: ui.Rect = areas.lane
+        controls: ^ui.PianoControls = view.controls
+        painter.fill_rect(painter, lane, theme.panel)
+        painter.fill_rect(painter, {lane.x, lane.y, lane.z, 1}, theme.border)
+        if controls.centre { painter.fill_rect(painter, {lane.x, lane.y + lane.w * 0.5, lane.z, 1}, {theme.border.r, theme.border.g, theme.border.b, 160}) }
+        height: f32 = lane.w - 8
+        for i in 0 ..< controls.count {
+            point: ui.PianoControlPoint = controls.points[i]
+            x: f32 = ui.PianoRollBeatX(view, areas, point.beat)
+            end: f32 = ui.PianoRollBeatX(view, areas, controls.points[i + 1].beat if i + 1 < controls.count else (controls.limit if controls.limit > 0 else point.beat + 1))
+            if end < lane.x || x > lane.x + lane.z { continue }
+            top: f32 = lane.y + lane.w - 4 - height * point.value
+            left: f32 = max(x, lane.x)
+            right: f32 = min(end, lane.x + lane.z)
+            painter.fill_rect(painter, {left, top, max(right - left, 1), 2}, theme.accent)
+            painter.fill_rect(painter, {left, top, max(right - left, 1), lane.y + lane.w - 4 - top}, {theme.accent.r, theme.accent.g, theme.accent.b, 40})
+            if point.selected {
+                Disc(painter, {x, top}, 5, theme.text)
+                Disc(painter, {x, top}, 3, theme.accent)
+            } else {
+                Disc(painter, {x, top}, 3, theme.accent)
+            }
+        }
+        if view.select_box.z > 0 || view.select_box.w > 0 {
+            box: ui.Rect = view.select_box
+            painter.fill_rect(painter, box, {theme.accent.r, theme.accent.g, theme.accent.b, 40})
+            painter.fill_rect(painter, {box.x, box.y, box.z, 1}, theme.accent)
+            painter.fill_rect(painter, {box.x, box.y + box.w - 1, box.z, 1}, theme.accent)
+            painter.fill_rect(painter, {box.x, box.y, 1, box.w}, theme.accent)
+            painter.fill_rect(painter, {box.x + box.z - 1, box.y, 1, box.w}, theme.accent)
+        }
+        painter.draw_text(painter, controls.label, {lane.x + 6, lane.y + 3}, info.font_size * 0.85, theme.text_dim)
+    } else if areas.lane.w > 0 {
+        // the velocities
         lane: ui.Rect = areas.lane
         painter.fill_rect(painter, lane, theme.panel)
         painter.fill_rect(painter, {lane.x, lane.y, lane.z, 1}, theme.border)
