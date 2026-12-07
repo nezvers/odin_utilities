@@ -236,7 +236,8 @@ draw :: proc(ctx: ^kit.Context) {
                 clipboard: [p2p.CODE_TEXT_MAX + 256]byte
                 pasted: string = kit.ClipboardGet(ctx, clipboard[:])
                 if pasted == "" {
-                    say("nothing to paste: Linux needs wl-clipboard, xclip or xsel" if ODIN_OS == .Linux else "nothing to paste")
+                    // an empty clipboard, a copied picture and a missing tool all look the same from here: name the likely one first
+                    say("no text to paste: copy the host's code first (Linux also needs wl-clipboard, xclip or xsel)" if ODIN_OS == .Linux else "no text to paste: copy the host's code first")
                 } else {
                     join(pasted)
                 }
