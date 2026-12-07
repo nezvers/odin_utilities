@@ -1,0 +1,127 @@
+#+build !js
+package demo_common
+
+import "core:net"
+import "core:testing"
+import kit "../../demo_kit"
+import p2p ".."
+
+// Every demo of the library with simulated input and its checks, without a window
+@(test)
+test_demos_run_their_scripts :: proc(t: ^testing.T) {
+    state: kit.HeadlessState
+    backend: kit.Backend
+    kit.HeadlessInit(&backend, &state)
+    for demo in demos {
+        report: kit.Report = kit.TestDemo(demo, &backend)
+        for failure in report.failures[:min(report.failed, kit.MAX_FAILURES)] {
+            testing.expectf(t, false, "%s, frame %d: %s", demo.name, failure.frame, failure.message)
+        }
+        testing.expectf(t, report.finished, "%s: the script did not reach its end", demo.name)
+        testing.expectf(t, report.draw_calls > 0, "%s: nothing was drawn", demo.name)
+    }
+}
+
+// A line between two links with delay and loss, on simulated time.
+Datagram :: struct {
+    arrives_ms: i64,
+    length: int,
+    data: [1400]byte,
+}
+
+End :: struct {
+    line: ^Line,
+    other: ^End,
+    endpoint: net.Endpoint,
+    queue: [256]Datagram,
+    count: int,
+}
+
+Line :: struct {
+    now: i64,
+    delay_ms, loss_percent: int,
+    state: u32,
+    ends: [2]End,
+}
+
+line_send :: proc(user: rawptr, to: net.Endpoint, data: []byte) {
+    from: ^End = cast(^End)user
+    line: ^Line = from.line
+    line.state = line.state * 1664525 + 1013904223
+    if to != from.other.endpoint || int(line.state >> 16) % 100 < line.loss_percent || from.other.count >= len(from.other.queue) { return }
+    slot: ^Datagram = &from.other.queue[from.other.count]
+    from.other.count += 1
+    slot.arrives_ms = line.now + i64(line.delay_ms + int(line.state >> 8) % 20)
+    slot.length = copy(slot.data[:], data)
+}
+
+line_receive :: proc(user: rawptr, buffer: []byte) -> (length: int, from: net.Endpoint, ok: bool) {
+    end: ^End = cast(^End)user
+    for i in 0 ..< end.count {
+        if end.queue[i].arrives_ms > end.line.now { continue }
+        length = copy(buffer, end.queue[i].data[:end.queue[i].length])
+        end.count -= 1
+        end.queue[i] = end.queue[end.count]
+        return length, end.other.endpoint, true
+    }
+    return
+}
+
+@(test)
+test_a_guest_agrees_with_the_host_over_a_bad_line :: proc(t: ^testing.T) {
+    line: ^Line = new(Line)
+    defer free(line)
+    line.delay_ms = 80
+    host_link, guest_link: ^p2p.Link = new(p2p.Link), new(p2p.Link)
+    defer { free(host_link); free(guest_link) }
+    links: [2]^p2p.Link = {host_link, guest_link}
+    for &end, i in line.ends {
+        end.line = line
+        end.endpoint = {address = net.IP4_Address{10, 0, 0, u8(i + 1)}, port = 4000 + i}
+        end.other = &line.ends[1 - i]
+        p2p.LinkInitTransport(links[i], {user = &end, send = line_send, receive = line_receive}, 4000 + i)
+        p2p.LinkAddCandidate(links[i], end.endpoint)
+    }
+    p2p.LinkHost(host_link, "host")
+    testing.expect(t, p2p.LinkJoin(guest_link, p2p.LinkMakeInvite(host_link), "guest", line.now))
+    _, accepted := p2p.LinkAcceptReply(host_link, p2p.LinkMakeInvite(guest_link), line.now)
+    testing.expect(t, accepted)
+
+    hosting, joined: ^Session = new(Session), new(Session)
+    defer { free(hosting); free(joined) }
+    session_start(hosting, .HOST, host_link, 7)
+    session_start(joined, .GUEST, guest_link, 1)
+
+    step :: proc(line: ^Line, host_link, guest_link: ^p2p.Link, hosting, joined: ^Session, buttons: Buttons, frames: int) {
+        for _ in 0 ..< frames {
+            line.now += 16
+            p2p.LinkUpdate(host_link, line.now)
+            p2p.LinkUpdate(guest_link, line.now)
+            session_update(hosting, {}, 1.0 / TICK, line.now)
+            session_update(joined, buttons, 1.0 / TICK, line.now)
+        }
+    }
+    step(line, host_link, guest_link, hosting, joined, {}, 120)
+    testing.expect_value(t, joined.me, 1)
+    start: [2]f32 = joined.predicted
+
+    line.loss_percent = 10
+    // the guest's own square moves in the very tick the key goes down, long before the host can have heard of it
+    step(line, host_link, guest_link, hosting, joined, RIGHT, 1)
+    testing.expect(t, joined.predicted.x > start.x)
+    worst: f32
+    for buttons in ([]Buttons{RIGHT, DOWN, LEFT, UP, RIGHT}) {
+        for _ in 0 ..< 30 {
+            step(line, host_link, guest_link, hosting, joined, buttons, 1)
+            worst = max(worst, joined.correction)
+        }
+    }
+    step(line, host_link, guest_link, hosting, joined, {}, 120)
+
+    // no lost button: the host has the square exactly where the guest shows it, and no snapshot ever had to move it
+    testing.expect_value(t, joined.predicted, hosting.match.players[1].position)
+    testing.expectf(t, worst < 0.01, "a snapshot moved the square by %.2f", worst)
+    testing.expect_value(t, session_position(joined, 0), hosting.match.players[0].position)
+    testing.expect_value(t, joined.match.players[1].score, hosting.match.players[1].score)
+    testing.expect(t, joined.snapshots > 100)
+}

@@ -6,6 +6,8 @@ Run from this folder (`cd p2p`); the commands for checking the whole repository 
 
 ```sh
 odin test . -strict-style -vet                          # tests
+odin run demo_karl2d                                    # the sample game (also demo_raylib); `-- <code or link>` joins at once
+odin run demo_karl2d/build_web -- --serve               # its web version on http://127.0.0.1:8000/
 odin run tool/bench -o:speed                            # message delay and throughput on a simulated line
 odin run tool/chat -- host Ann --derp
 odin run tool/derp
@@ -33,6 +35,20 @@ every frame: LinkUpdate, LinkPollEvent, LinkReceive, LinkSend      (same on both
 
 The code is about 110 characters (`0C0H2-PT5R4-4DVAC-...`; it carries the session secret, see "Encryption of the Link"), Crockford base32 with a crc: case free, dashes and spaces ignored, a typo or a half
 copied code is refused before any packet is sent. The host can paste more replies at any time (up to `MAX_PEERS` = 8).
+
+## Sample game: coin grab
+Squares in an arena grab coins, on a desktop and in a web page, together (`demo_common/`, shown with Karl2D or raylib).
+**Host a game** gives a code (a page: its own address becomes the link, also copied); others **join** with it (desktop: copy the code or link and press the button; browser: open the link).
+`Play alone` needs no network. The panel shows ping, route (local, direct, relay) and how far the host had to correct your square.
+
+What it does, and what a game of yours can take from it (`session.odin`):
+- the host is the referee: it moves everybody and sends 30 snapshots a second, unreliable, since the next one replaces a lost one;
+- a guest moves its own square at once (prediction) and replays its newer inputs on top of each snapshot, so a key press shows without waiting for the network;
+- inputs are unreliable too, each message repeating the last 12 ticks, so a lost one costs nothing and nothing waits for a resend;
+- the others are drawn 100 ms in the past, between two snapshots, so they move smoothly.
+
+To put it on a site: `odin run demo_karl2d/build_web` and upload `demo_karl2d/web/bin/web`; `-define:RELAY=N` (through `--relay N`) picks a relay near your players.
+`--play` tests it for real, with a headless browser and a live relay.
 
 ## How it gets through, in the order it is tried (all at once, the first answer wins)
 1. **Local network address**: two computers on one router connect directly.

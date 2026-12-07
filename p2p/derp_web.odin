@@ -15,6 +15,13 @@ foreign p2p_web {
     p2p_ws_receive :: proc(socket: i32, buffer: []u8) -> i32 ---    // bytes of the stream copied, 0: nothing waiting
     p2p_ws_close :: proc(socket: i32) ---
     p2p_page_code :: proc(buffer: []u8) -> i32 ---                  // the part of the address after '#'
+    p2p_page_share :: proc(code: string) ---
+}
+
+// Puts `code` after the '#' of the page's address, so the address is the link to give to others, and tries to copy that link (a browser
+// allows copying only shortly after a click). An empty code takes it out again.
+PageShare :: proc(code: string) {
+    p2p_page_share(code)
 }
 
 // The code a shared link carries ("https://your.game/#<code>"): the host gives such a link, the page that opens it joins. Empty when there is none.
