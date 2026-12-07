@@ -459,6 +459,8 @@ passCrtScanlinesTwoLines :: proc(whole: Rows, rows: ^Rows, crt: Crt, lines: int,
     // The engine draws the shader at CRT_INTERNAL_WIDTH and averages down: a row is the mean of the internal rows it covers (about 1.5 of them at 1280 wide, 6 at 320), which also keeps the
     // brightness of a picture with a line to every row (a single sample at the middle of a row would see the peak of the beam only)
     samples: int = clamp(int(math.round(f32(CRT_INTERNAL_WIDTH) * 0.75 / f32(max(total, 1)))), 1, 8)
+    // lines under two rows tall need several samples whatever the size: one at the middle of a row sits on the peak of the beam and the picture comes out a third too bright
+    if period < 2 { samples = max(samples, 4) }
     table: [CRT_LINE_WEIGHTS + 1]f32
     soft: bool = crt.scan_shape < 1
     for k in 0 ..= CRT_LINE_WEIGHTS {
@@ -1203,3 +1205,21 @@ test_the_supersampled_stripes_average_the_internal_pixels_a_pixel_covers :: proc
     testing.expect(t, wide.gain[crtMaskIndex(wide, 0)][0] > wide.gain[crtMaskIndex(wide, 1)][0], "red is lit on the first pixel of three")
     testing.expect_value(t, crtMaskIndex(wide, 3), crtMaskIndex(wide, 0))
 }
+
+@(test)
+test_a_line_to_a_row_is_as_bright_at_any_height :: proc(t: ^testing.T) {
+    context.allocator = context.temp_allocator
+    crt: Crt = SettingsDefault().crt
+    width :: 2
+    level: [2]f32
+    for count, k in ([2]int{426, 1706}) {
+        storage: []f32 = make([]f32, 4 * width * count)
+        workspace: Workspace = WorkspaceMake(storage, width, count)
+        for &value in workspace.y { value = 0.5 }
+        whole: Rows = WorkspaceRows(&workspace, 0, count)
+        passCrtScanlinesTwoLines(whole, &whole, crt, count, 0)
+        level[k] = workspace.scratch[count / 2 * width]
+    }
+    testing.expectf(t, abs(level[0] - level[1]) < 0.02 * level[0], "a short and a tall picture: %v and %v", level[0], level[1])
+}
+

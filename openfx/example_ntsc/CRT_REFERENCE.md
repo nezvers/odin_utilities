@@ -264,3 +264,13 @@ standard deviation 4.2 / 9.3 / 17.1 there and 4.4 / 9.9 / 17.4 here at 0.2, 0.5,
 Still different: the servo is not modelled (edge damage at 1 and sticky at 1 mistrack in NTSCRT). Cost: under 1 ms a frame of 720 x 480 with all of them on.
 The 46 looks on three photos: 20.02 / 14.99 / 18.10 -> 19.97 / 14.95 / 18.01.
 
+## A large photo at several sizes, head dirt (2026-12-07)
+
+The 46 looks on `DSC_1529.JPG` at 320, 640, 1280 and 1920 wide. Three faults, none of them the tape blur:
+- The low resolution picture must have an even number of rows (`DownscaleSpec::for_width`): at 1920 x 1280 we drew 171 scanlines against 170, which put the two patterns out of step down the picture.
+- Without a Downscale a picture of 1280 rows or more got one sample a row of the two line beam, always its peak: 164 against 124 on a grey of 128. Lines under two rows now take four samples.
+- Head dirt is a gap of up to 0.5 um between head and tape (`baseline_dirt_at`), and its loss adds to the wear's in dB before it becomes grain: wear 0.4 with dirt 0.4 has a standard deviation of 35 there, 8.5 and 3.2
+  alone. Ported (1.1 x the dB, fitted): 34 here. Creases, scratches and the rest add to that same base.
+
+Mean difference at 320 / 640 / 1280 / 1920: 15.0 / 13.8 / 13.4 / 19.6 before the first two, 14.5 / 12.2 / 10.8 / 10.8 after. The dirty VCR looks measure worse pixel by pixel with the grain on (two independent noises) though they look much closer.
+
