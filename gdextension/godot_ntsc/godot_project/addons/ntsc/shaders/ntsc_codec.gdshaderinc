@@ -1,13 +1,12 @@
 // The block codec of the effect (openfx/example_ntsc compression.odin, video1.odin) as compute passes of the compositor, with the same arithmetic. The compositor builds one shader for each of
-// CODEC_BLOCKS (the DCT blocks), CODEC_COLORS (block colours, Video 1), CODEC_UPSAMPLE (the colour interpolated back), CODEC_DEBLOCK and
-// CODEC_SHRINK (the small picture the codec works on when the look downscales). Pictures are encoded RGB, left unclamped between passes.
+// CODEC_BLOCKS (the DCT blocks), CODEC_COLORS (block colours, Video 1), CODEC_UPSAMPLE (the colour interpolated back) and CODEC_DEBLOCK.
+// It works on the small capture picture when the look downscales (ntsc_camera.gdshaderinc makes it). Pictures are encoded RGB, left unclamped between passes.
 // `c` is the data of ProcessorCompression (its layout: ntsc.CompGpuData).
 
 layout(set = 0, binding = 0) uniform sampler2D source_texture;
 layout(rgba16f, set = 0, binding = 1) uniform restrict writeonly image2D target_image;
-#ifndef CODEC_SHRINK
 layout(set = 0, binding = 2, std430) restrict readonly buffer Codec { float c[]; };
-#endif
+// `axis`: of the deblocking; for the blocks: 1 when the texture written to still holds the picture of the frame before
 layout(push_constant, std430) uniform Push { vec2 size; float coding; float axis; } push;
 
 #ifdef CODEC_COLORS
@@ -57,14 +56,14 @@ void codec_store(ivec2 pixel, vec3 yiq) {
 		float lost = c[64 + 3 * n * n + block.y * cols + block.x];
 		if (lost > 0.0) {
 			int shows = int(c[8]);
-			if (shows == 0) {
+			if (shows == 0 && push.axis > 0.5) {
 				return; // the picture before is still there
 			}
 			if (shows == 1) {
 				yiq = vec3(0.5, 0.0, 0.0);
 			} else if (shows == 2) {
 				yiq = vec3(c[12], c[13], c[14]);
-			} else {
+			} else if (shows == 3) {
 				// the row above the run of lost blocks carried down (taken before the coding)
 				int top = int(lost) - 1;
 				if (top > 0) {
@@ -319,25 +318,6 @@ void main() {
 	vec2 top = mix(codec_pick(low).yz, codec_pick(ivec2(high.x, low.y)).yz, share.x);
 	vec2 bottom = mix(codec_pick(ivec2(low.x, high.y)).yz, codec_pick(high).yz, share.x);
 	imageStore(target_image, pixel, vec4(codec_rgb(vec3(codec_pick(pixel).x, mix(top, bottom, share.y))), 1.0));
-}
-#endif
-
-#ifdef CODEC_SHRINK
-// the average of what a pixel of the small picture covers; `push.size` is the small one (the exact effect uses a sharper Lanczos filter)
-void main() {
-	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
-	if (pixel.x >= int(push.size.x) || pixel.y >= int(push.size.y)) {
-		return;
-	}
-	vec2 ratio = vec2(textureSize(source_texture, 0)) / push.size;
-	ivec2 taps = clamp(ivec2(ceil(ratio / 2.0 - 0.01)), ivec2(1), ivec2(6));
-	vec3 sum = vec3(0.0);
-	for (int y = 0; y < taps.y; y++) {
-		for (int x = 0; x < taps.x; x++) {
-			sum += textureLod(source_texture, (vec2(pixel) + (vec2(x, y) + 0.5) / vec2(taps)) / push.size, 0.0).rgb;
-		}
-	}
-	imageStore(target_image, pixel, vec4(sum / float(taps.x * taps.y), 1.0));
 }
 #endif
 

@@ -6,8 +6,8 @@ import "core:strings"
 import "core:testing"
 import ntsc "../../openfx/example_ntsc"
 
-// The parts of the effect, each with a switch of its own. `gpu`: the shaders of the addon draw it too (the others run only in `ProcessorProcess`; of rf the shaders draw the ghost alone, of the
-// compression only the compositor draws the codec).
+// The parts of the effect, each with a switch of its own. `gpu`: the shaders of the addon draw it too (the others run only in `ProcessorProcess`; of rf the shaders draw the ghost alone, of camera and
+// compression only the compositor draws them).
 Stage :: struct {
     name: string,
     control: ntsc.Control,
@@ -21,7 +21,7 @@ STAGES :: [?]Stage{
     {"crt", .CRT, true},
     {"rf", .RF, false},
     {"tv", .TV, true},
-    {"camera", .CAMERA, false},
+    {"camera", .CAMERA, true},
     {"compression", .COMPRESSION, true},
 }
 
@@ -314,6 +314,11 @@ ProcessorTapeRows :: proc(processor: ^Processor, rows, frame: int, out: []f32) {
     if settings.vcr.enabled && processor.threads > 1 { runner = processorRunner(processor) }
     ntsc.VcrGpuRows(settings.vcr, frame, rows, out, runner, TABLE_ROW_FLOATS)
     ntsc.TvGpuRows(settings, frame, rows, rows, out[ntsc.VCR_GPU_ROW_FLOATS:], TABLE_ROW_FLOATS)
+}
+
+// The capture of a frame for the compositor (ntsc.CaptureGpuData): false when the look has neither camera nor codec
+ProcessorCapture :: proc(processor: ^Processor, width, height, frame: int, source_rate: f32, out: []f32) -> bool {
+    return ntsc.CaptureGpuData(ProcessorSettings(processor), width, height, frame, source_rate, out)
 }
 
 // The numbers `ProcessorCompression` writes for a picture of this size, 0 when the look has no codec

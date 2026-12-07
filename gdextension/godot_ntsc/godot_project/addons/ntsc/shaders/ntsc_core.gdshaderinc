@@ -1,7 +1,7 @@
 // The real time version of the effect, written once for both front ends (a compute shader of the compositor and a canvas_item shader). It uses only what both languages understand.
 // The front end gives: `p[25]` (vec4, ProcessorGpuParameters), the sampler `tape_table` (4 texels a row: 3 of the tape, 1 of the television, ProcessorTapeRows) and the macro NTSC_FETCH(uv): the picture there, sRGB.
 // Stages are compiled in by NTSC_SIGNAL, NTSC_TAPE, NTSC_TV, NTSC_RESOLUTION, NTSC_CRT and NTSC_GLOW: a stage that is off costs nothing.
-// (NTSC_COMPRESSION is the codec, passes of their own in the compositor: ntsc_codec.gdshaderinc.)
+// (NTSC_CAMERA and NTSC_COMPRESSION are passes of their own in the compositor: ntsc_camera.gdshaderinc, ntsc_codec.gdshaderinc.)
 //
 // p0: low resolution columns, rows, frame, cassette
 // p1: 0, 0, luma noise, chroma noise

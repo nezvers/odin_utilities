@@ -5,7 +5,7 @@ extends ColorRect
 ## - over a game (2D or 3D, UI included when this is on top of it): put it last, in a CanvasLayer, covering the screen; it reads what is behind it.
 ## - on a picture of its own (`source`): a video, a SubViewport texture, a television inside the world (render this in a SubViewport and give that to a material).
 ## Works with the Compatibility renderer too, where the compositor does not.
-## Compression is not drawn here (its block transform needs compute passes): use the compositor or `process_image` for it.
+## The camera and compression are not drawn here (they need compute passes): use the compositor or `process_image` for them.
 
 @export var look: NtscLook:
 	set(value):

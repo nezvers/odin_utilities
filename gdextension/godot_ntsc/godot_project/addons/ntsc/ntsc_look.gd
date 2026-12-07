@@ -30,6 +30,11 @@ extends Resource
 	set(value):
 		use_tv = value
 		_changed()
+## The camera that filmed the picture: exposure, colour, grain, noise reduction, sharpening, a slow frame rate. Drawn by the compositor only (and `process_image`).
+@export var use_camera: bool = true:
+	set(value):
+		use_camera = value
+		_changed()
 ## The video codec: blocks, subsampled colour, lost data. Drawn by the compositor only (and `process_image`).
 @export var use_compression: bool = true:
 	set(value):
@@ -91,6 +96,8 @@ func processor() -> Object:
 			_processor.set_stage("vcr", false)
 		if not use_tv:
 			_processor.set_stage("tv", false)
+		if not use_camera:
+			_processor.set_stage("camera", false)
 		if not use_compression:
 			_processor.set_stage("compression", false)
 		if not use_resolution:
@@ -112,6 +119,8 @@ func stage_defines() -> PackedStringArray:
 			defines.append("NTSC_TAPE")
 		if p.has_stage("tv"):
 			defines.append("NTSC_TV")
+		if p.has_stage("camera"):
+			defines.append("NTSC_CAMERA")
 		if p.has_stage("compression"):
 			defines.append("NTSC_COMPRESSION")
 		if p.has_stage("resolution"):
@@ -143,6 +152,17 @@ func gpu_data(size: Vector2i, at_frame: int) -> Array:
 		parameters[13] = scan_shape
 		var table: PackedFloat32Array = p.tape_rows(tape_rows, at_frame)
 		out = [parameters, table.to_byte_array()]
+	_lock.unlock()
+	return out
+
+
+## The data of the capture passes (ntsc_camera.gdshaderinc) for a picture of `size` pixels; empty without camera and compression. Safe from the render thread.
+func capture_data(size: Vector2i, at_frame: int) -> PackedFloat32Array:
+	_lock.lock()
+	var p := processor()
+	var out := PackedFloat32Array()
+	if p != null:
+		out = p.capture_data(size.x, size.y, at_frame, frames_per_second)
 	_lock.unlock()
 	return out
 

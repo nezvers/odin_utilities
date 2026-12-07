@@ -196,6 +196,49 @@ CompGpuData :: proc(comp: Compression, frame, width, height: int, out: []f32) {
     }
 }
 
+// The capture of a frame for a renderer that draws it itself: the small picture the camera and the codec work on (capture.odin) and the numbers of the camera (camera.odin). CAPTURE_GPU_FLOATS:
+//   [0] [1] width and height of the small picture   [2] 1: the camera is on   [3] [4] aliasing: share and detail boost of the point samples   [5] one chip sensor   [6] one field only
+//   [7] the source frame the camera holds (a camera slower than the source takes a new one less often)   [8] noise  [9] low light  [10] noise reduction  [11] smear  [12] CCD response
+//   [13] white balance  [14] tint  [15] saturation  [16] sharpening  [17] width of its halo in pixels  [18] the frame (moves the grain)   [19] 1: the camera is slower than the source (the renderer keeps its picture while [7] stays)
+// Left out: the one chip sensor's colour mosaic and weaving or blending of interlaced fields.
+CAPTURE_GPU_FLOATS :: 20
+
+// False when neither camera nor codec is on. `source_rate` is the frames a second of what is filmed.
+CaptureGpuData :: proc(settings: ^Settings, width, height, frame: int, source_rate: f32, out: []f32) -> bool {
+    assert(len(out) >= CAPTURE_GPU_FLOATS)
+    camera: Camera = settings.camera
+    if !(camera.enabled || settings.compression.enabled) { return false }
+    spec: CaptureSpec = CaptureSpecMake(settings, width, height)
+    for &v in out[:CAPTURE_GPU_FLOATS] { v = 0 }
+    out[0], out[1] = f32(spec.width), f32(spec.height)
+    out[2] = 1 if camera.enabled else 0
+    if spec.wanted {
+        if spec.aliasing > 0 { out[3], out[4] = aliasShare(spec.aliasing) }
+        out[5] = 1 if spec.one_chip else 0
+        out[6] = 1 if spec.one_field else 0
+    }
+    out[7] = f32(FrameHoldTime(f64(frame), f64(camera.frame_rate) if camera.enabled else 0, f64(source_rate)))
+    if camera.enabled && camera.frame_rate > 0 && camera.frame_rate < source_rate { out[19] = 1 }
+    ctx: Context = ContextMake(settings, height, frame, {1, 1})
+    if spec.wanted { ctx.horizontal_scale = 1 }       // the widths of the camera are in pixels of the capture picture (EffectRunCaptured)
+    out[8], out[9], out[10], out[11], out[12] = camera.noise, camera.low_light, camera.reduction, camera.smear, camera.response
+    out[13], out[14], out[15], out[16] = camera.white_balance, camera.tint, camera.saturation, camera.sharpen
+    out[17], out[18] = cameraHalo(&ctx, camera), f32(frame)
+    return true
+}
+
+@(test)
+test_the_capture_data_has_the_small_picture_and_holds_the_frames_of_a_slow_camera :: proc(t: ^testing.T) {
+    settings: Settings = SettingsDefault()
+    data: [CAPTURE_GPU_FLOATS]f32
+    testing.expect(t, !CaptureGpuData(&settings, 1920, 1080, 7, 30, data[:]), "neither camera nor codec")
+    settings.camera.enabled, settings.camera.frame_rate = true, 10
+    settings.resolution.enabled, settings.resolution.width, settings.resolution.aliasing = true, 320, 1
+    testing.expect(t, CaptureGpuData(&settings, 1920, 1080, 7, 30, data[:]))
+    testing.expect(t, data[0] == 320 && data[1] == 180 && data[2] == 1 && data[3] == 1 && data[4] == 1.5)
+    testing.expect(t, data[7] == 6 && data[19] == 1)        // ten pictures a second of thirty: frame 7 shows the one taken at 6
+}
+
 @(test)
 test_the_tv_table_moves_the_rows_the_way_the_tv_pass_does :: proc(t: ^testing.T) {
     width, rows :: 64, 96

@@ -6,7 +6,7 @@ extends CompositorEffect
 ##
 ## Two compute passes: the 3D picture is encoded once into a texture of its own, then the effect (built with only the stages the look has on) reads that and writes the 3D picture.
 ## Encoding at every sample of the effect instead costs about half as much again.
-## With compression on, the passes of the codec (ntsc_codec.gdshaderinc) run between the two, on the small picture when the look downscales.
+## With a camera or compression on, their passes run between the two (ntsc_camera.gdshaderinc, ntsc_codec.gdshaderinc), on the small capture picture when the look downscales.
 
 @export var look: NtscLook
 
@@ -16,6 +16,8 @@ var failed: bool = false
 
 const CORE := "res://addons/ntsc/shaders/ntsc_core.gdshaderinc"
 const CODEC := "res://addons/ntsc/shaders/ntsc_codec.gdshaderinc"
+const CAMERA := "res://addons/ntsc/shaders/ntsc_camera.gdshaderinc"
+const METER_WORDS := 272        # of the meter buffer before its two numbers a column
 const STAMP_BEFORE := "ntsc_before"
 const STAMP_AFTER := "ntsc_after"
 
@@ -29,6 +31,10 @@ var _variants := {}             # defines -> [shader, pipeline]
 var _encode: Array = []         # [shader, pipeline]
 var _codec_data: RID
 var _codec_bytes := 0
+var _capture_data: RID
+var _meter: RID
+var _meter_bytes := 0
+var _held := {}                  # view -> [source frame, texture] of the capture picture a slow camera holds
 
 
 func _init() -> void:
@@ -44,7 +50,7 @@ func _notification(what: int) -> void:
 			_device.free_rid(entry[0])
 	if not _encode.is_empty():
 		_device.free_rid(_encode[0])
-	for rid in [_sampler, _nearest, _parameters, _table, _codec_data]:
+	for rid in [_sampler, _nearest, _parameters, _table, _codec_data, _capture_data, _meter]:
 		if rid.is_valid():
 			_device.free_rid(rid)
 
@@ -171,11 +177,64 @@ func _dispatch(pipeline: Array, uniforms: Array[RDUniform], size: Vector2i, grou
 	_device.compute_list_end()
 
 
-func _codec_pipeline(kind: String) -> Array:
-	var key := "codec " + kind
+## a shader of one of the includes of passes, built the first time
+func _pass_pipeline(include: String, kind: String) -> Array:
+	var key := include + " " + kind
 	if not _variants.has(key):
-		_variants[key] = _compile("#version 450\n#define %s\n" % kind + (load(CODEC) as ShaderInclude).code)
+		_variants[key] = _compile("#version 450\n#define %s\n" % kind + (load(include) as ShaderInclude).code)
 	return _variants[key]
+
+
+func _storage(binding: int, buffer: RID) -> RDUniform:
+	var uniform := RDUniform.new()
+	uniform.uniform_type = RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER
+	uniform.binding = binding
+	uniform.add_id(buffer)
+	return uniform
+
+
+func _upload_capture(data: PackedFloat32Array, width: int) -> void:
+	var bytes := data.to_byte_array()
+	if not _capture_data.is_valid():
+		_capture_data = _device.storage_buffer_create(bytes.size(), bytes)
+	else:
+		_device.buffer_update(_capture_data, 0, bytes.size(), bytes)
+	var wanted := (METER_WORDS + 2 * width) * 4
+	if wanted > _meter_bytes:
+		if _meter.is_valid():
+			_device.free_rid(_meter)
+		_meter = _device.storage_buffer_create(wanted)
+		_meter_bytes = wanted
+
+
+## The camera's passes on `input`, between the two textures of `pool`. Returns the texture that holds the picture after it.
+func _run_camera(data: PackedFloat32Array, input: RID, pool: Array[RID], size: Vector2i) -> RID:
+	var meter := _pass_pipeline(CAMERA, "CAMERA_METER")
+	var solve := _pass_pipeline(CAMERA, "CAMERA_SOLVE")
+	var kinds := ["CAMERA_PIXELS"]
+	if data[10] > 0.0:
+		kinds.append("CAMERA_REDUCE")
+	if data[16] > 0.0:
+		kinds.append("CAMERA_BLUR")
+	kinds.append("CAMERA_FINISH")
+	if meter.is_empty() or solve.is_empty():
+		return input
+	_device.buffer_clear(_meter, 0, _meter_bytes)
+	_dispatch(meter, [_sampled(0, _nearest, input), _storage(2, _capture_data), _storage(3, _meter)], size)
+	_dispatch(solve, [_storage(2, _capture_data), _storage(3, _meter)], size, Vector2i.ONE)
+	var current := input
+	var next := 0
+	for kind: String in kinds:
+		var pipeline := _pass_pipeline(CAMERA, kind)
+		if pipeline.is_empty():
+			return input
+		var uniforms: Array[RDUniform] = [_sampled(0, _nearest, current), _image(1, pool[next]), _storage(2, _capture_data)]
+		if kind == "CAMERA_PIXELS":
+			uniforms.append(_storage(3, _meter))
+		_dispatch(pipeline, uniforms, size)
+		current = pool[next]
+		next = 1 - next
+	return current
 
 
 func _upload_codec(data: PackedFloat32Array) -> void:
@@ -189,34 +248,33 @@ func _upload_codec(data: PackedFloat32Array) -> void:
 		_device.buffer_update(_codec_data, 0, bytes.size(), bytes)
 
 
-## The passes of the codec from `pictures[0]` on, back and forth between the two textures. Returns the index of the one that holds the result.
-func _run_codec(data: PackedFloat32Array, pictures: Array[RID], size: Vector2i) -> int:
+## The passes of the codec on `input`, between the two textures of `pool`. Returns the texture that holds the picture after it.
+## `previous`: the textures still hold the frame before, which a lost block may then keep showing.
+func _run_codec(data: PackedFloat32Array, input: RID, pool: Array[RID], size: Vector2i, previous: bool) -> RID:
 	var colors := data[0] > 0.5
-	var blocks := _codec_pipeline("CODEC_COLORS" if colors else "CODEC_BLOCKS")
-	var upsample := _codec_pipeline("CODEC_UPSAMPLE") if data[5] > 0.5 else []
-	var deblock := _codec_pipeline("CODEC_DEBLOCK") if data[7] > 0.0 else []
+	var blocks := _pass_pipeline(CODEC, "CODEC_COLORS" if colors else "CODEC_BLOCKS")
+	var upsample := _pass_pipeline(CODEC, "CODEC_UPSAMPLE") if data[5] > 0.5 else []
+	var deblock := _pass_pipeline(CODEC, "CODEC_DEBLOCK") if data[7] > 0.0 else []
 	if blocks.is_empty():
-		return 0
-	var buffer := RDUniform.new()
-	buffer.uniform_type = RenderingDevice.UNIFORM_TYPE_STORAGE_BUFFER
-	buffer.binding = 2
-	buffer.add_id(_codec_data)
-	var at := 0
+		return input
+	var buffer := _storage(2, _codec_data)
+	var current := input
+	var next := 0
 	var period := Vector2i(int(data[1] * data[2]), int(data[1] * data[3]))
 	for coding in int(data[4]):
 		var offset := Vector2i(int(data[16 + 2 * coding]), int(data[17 + 2 * coding]))
 		var first := Vector2i(offset.x - period.x if offset.x > 0 else 0, offset.y - period.y if offset.y > 0 else 0)
-		var groups := (size - first + period - Vector2i.ONE) / period
-		_dispatch(blocks, [_sampled(0, _nearest, pictures[at]), _image(1, pictures[1 - at]), buffer], size, groups, Vector2(coding, 0))
-		at = 1 - at
+		var passes := [[blocks, (size - first + period - Vector2i.ONE) / period, 1 if previous else 0]]
 		if not upsample.is_empty():
-			_dispatch(upsample, [_sampled(0, _nearest, pictures[at]), _image(1, pictures[1 - at]), buffer], size, Vector2i.ZERO, Vector2(coding, 0))
-			at = 1 - at
+			passes.append([upsample, Vector2i.ZERO, 0])
 		if not deblock.is_empty():
-			for axis in 2:
-				_dispatch(deblock, [_sampled(0, _nearest, pictures[at]), _image(1, pictures[1 - at]), buffer], size, Vector2i.ZERO, Vector2(coding, axis))
-				at = 1 - at
-	return at
+			passes.append([deblock, Vector2i.ZERO, 0])
+			passes.append([deblock, Vector2i.ZERO, 1])
+		for entry in passes:
+			_dispatch(entry[0], [_sampled(0, _nearest, current), _image(1, pool[next]), buffer], size, entry[1], Vector2(coding, entry[2]))
+			current = pool[next]
+			next = 1 - next
+	return current
 
 
 func _read_timestamps() -> void:
@@ -230,6 +288,11 @@ func _read_timestamps() -> void:
 			after = k
 	if before >= 0 and after >= 0:
 		gpu_milliseconds = (_device.get_captured_timestamp_gpu_time(after) - _device.get_captured_timestamp_gpu_time(before)) / 1000000.0
+
+
+func _slices(buffers: RenderSceneBuffersRD, first: StringName, second: StringName) -> Array[RID]:
+	var pool: Array[RID] = [buffers.get_texture_slice(&"ntsc", first, 0, 0, 1, 1), buffers.get_texture_slice(&"ntsc", second, 0, 0, 1, 1)]
+	return pool
 
 
 func _render_callback(_type: int, render_data: RenderData) -> void:
@@ -253,19 +316,30 @@ func _render_callback(_type: int, render_data: RenderData) -> void:
 		return
 	_read_timestamps()
 	_prepare(look.tape_rows, data[1], (data[0] as PackedFloat32Array).to_byte_array())
+	var capture := look.capture_data(size, at_frame) if defines.has("NTSC_CAMERA") or defines.has("NTSC_COMPRESSION") else PackedFloat32Array()
 	var sizes := {&"encoded": size}
 	var small := size
+	var holding := false
+	if not capture.is_empty():
+		small = Vector2i(int(capture[0]), int(capture[1]))
+		_upload_capture(capture, small.x)
+		# a camera slower than the source takes a new picture less often: its capture picture is kept until then
+		holding = look.animate and capture[19] > 0.5
+		if small != size or holding:
+			sizes[&"shrunk"] = small
+		if capture[2] > 0.5:
+			sizes[&"camera_a"] = small
+			sizes[&"camera_b"] = small
 	if not codec.is_empty():
 		_upload_codec(codec)
-		small = Vector2i(int(codec[58]), int(codec[59]))
-		sizes[&"coded"] = small
-		if small != size:
-			sizes[&"shrunk"] = small
+		sizes[&"coded_a"] = small
+		sizes[&"coded_b"] = small
 	for texture_name: StringName in sizes:
 		if buffers.has_texture(&"ntsc", texture_name):
 			var made := buffers.get_texture_format(&"ntsc", texture_name)
 			if Vector2i(made.width, made.height) != sizes[texture_name]:
 				buffers.clear_context(&"ntsc")
+	var previous := buffers.has_texture(&"ntsc", &"coded_a")
 	for texture_name: StringName in sizes:
 		buffers.create_texture(&"ntsc", texture_name, RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT,
 			RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice.TEXTURE_USAGE_STORAGE_BIT, RenderingDevice.TEXTURE_SAMPLES_1, sizes[texture_name], 1, 1, true, false)
@@ -279,15 +353,20 @@ func _render_callback(_type: int, render_data: RenderData) -> void:
 		parameters.add_id(_parameters)
 		_dispatch(encode, [_sampled(0, _nearest, color), _image(1, encoded)], size)
 		var result := encoded
+		if not capture.is_empty():
+			if sizes.has(&"shrunk"):
+				var shrunk := buffers.get_texture_slice(&"ntsc", &"shrunk", 0, 0, 1, 1)
+				var held := [int(capture[7]), shrunk]
+				if not holding or _held.get(view, []) != held:
+					var shrink := _pass_pipeline(CAMERA, "CAPTURE_SHRINK")
+					if not shrink.is_empty():
+						_dispatch(shrink, [_sampled(0, _sampler, encoded), _image(1, shrunk), _storage(2, _capture_data)], small)
+						_held[view] = held
+				result = shrunk
+			if capture[2] > 0.5:
+				result = _run_camera(capture, result, _slices(buffers, &"camera_a", &"camera_b"), small)
 		if not codec.is_empty():
-			var first := encoded
-			if small != size:
-				first = buffers.get_texture_slice(&"ntsc", &"shrunk", 0, 0, 1, 1)
-				var shrink := _codec_pipeline("CODEC_SHRINK")
-				if not shrink.is_empty():
-					_dispatch(shrink, [_sampled(0, _sampler, encoded), _image(1, first)], small)
-			var pictures: Array[RID] = [first, buffers.get_texture_slice(&"ntsc", &"coded", 0, 0, 1, 1)]
-			result = pictures[_run_codec(codec, pictures, small)]
+			result = _run_codec(codec, result, _slices(buffers, &"coded_a", &"coded_b"), small, previous)
 		# a small picture is drawn with hard pixels, as the exact effect expands it
 		_dispatch(pipeline, [_sampled(0, _sampler if small == size else _nearest, result), _image(1, color), _sampled(2, _nearest, _table), parameters], size)
 	_device.capture_timestamp(STAMP_AFTER)

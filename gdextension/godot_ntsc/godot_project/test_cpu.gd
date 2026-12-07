@@ -47,6 +47,17 @@ func _init() -> void:
 	look.use_compression = true
 	look.overrides = {}
 
+	check(look.capture_data(Vector2i(640, 480), 7).is_empty(), "no capture data without camera and codec")
+	look.frames_per_second = 30.0
+	look.overrides = {"camera": 1, "camera_frame_rate": 10}
+	var capture: PackedFloat32Array = look.capture_data(Vector2i(640, 480), 7)
+	check(capture.size() == 20 and capture[7] == 6.0 and capture[19] == 1.0, "a slow camera holds the frame it took")
+	check(look.stage_defines().has("NTSC_CAMERA"), "and its stage")
+	look.use_camera = false
+	check(look.capture_data(Vector2i(640, 480), 7).is_empty(), "which can be switched off")
+	look.use_camera = true
+	look.overrides = {}
+
 	var start := Time.get_ticks_usec()
 	for k in 60:
 		look.gpu_data(Vector2i(1280, 720), k)
