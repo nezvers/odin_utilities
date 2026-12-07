@@ -3,6 +3,7 @@
 package openfx
 
 import "core:c"
+import "core:testing"
 
 OfxMockClipImage :: struct {
     clip:       ^OfxMockSet,
@@ -69,7 +70,8 @@ mockClipRegionOfDefinition :: proc "c" (clip: OfxImageClipHandle, time: OfxTime,
     return OFX_STAT_FAILED
 }
 
-// The image is a new property set, taken from the end of the sets of the mock and given back by clipReleaseImage (in reverse order).
+// The image is a new property set, taken from the end of the sets of the mock and given back by clipReleaseImage. A host takes releases in any order: a set below the end is marked and
+// goes when everything above it has gone (releasing in another order used to lose the set for good, and after some renders no image could be had).
 @(private="package")
 mockClipGetImage :: proc "c" (clip: OfxImageClipHandle, time: OfxTime, region: ^OfxRectD, imageHandle: ^OfxPropertySetHandle) -> OfxStatus {
     set: ^OfxMockSet = cast(^OfxMockSet)clip
@@ -99,7 +101,8 @@ mockClipReleaseImage :: proc "c" (imageHandle: OfxPropertySetHandle) -> OfxStatu
     props: ^OfxMockSet = cast(^OfxMockSet)imageHandle
     if props == nil { return OFX_STAT_ERR_BAD_HANDLE }
     mock: ^OfxMockHost = props.owner
-    if props == &mock.sets[mock.sets_used - 1] { mock.sets_used -= 1 }
+    props.released = true
+    for mock.sets_used > 0 && mock.sets[mock.sets_used - 1].released { mock.sets_used -= 1 }
     return OFX_STAT_OK
 }
 
@@ -107,3 +110,19 @@ mockClipReleaseImage :: proc "c" (imageHandle: OfxPropertySetHandle) -> OfxStatu
 mockAbort :: proc "c" (imageEffect: OfxImageEffectHandle) -> c.int {
     return 0
 }
+
+@(test)
+test_images_released_in_any_order_are_all_given_back :: proc(t: ^testing.T) {
+    mock: ^OfxMockHost = new(OfxMockHost)
+    defer free(mock)
+    OfxMockHostInit(mock)
+    first: int = mock.sets_used
+    held: [3]^OfxMockSet
+    for round in 0 ..< 100 {
+        for &set in held { set = mockNewSet(mock) }
+        order: [3]int = {round % 3, (round + 1) % 3, (round + 2) % 3}
+        for k in order { _ = mockClipReleaseImage(OfxPropertySetHandle(held[k])) }
+        testing.expect_value(t, mock.sets_used, first)
+    }
+}
+

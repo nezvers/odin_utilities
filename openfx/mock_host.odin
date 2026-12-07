@@ -32,6 +32,7 @@ OfxMockSet :: struct {
     used:  int,
     name:  cstring,                 // the name of a clip, for the sets made by clipDefine
     owner: ^OfxMockHost,            // the mock the set belongs to, so a handle leads back to it
+    released: bool,                 // an image set given back while a later one was still out
 }
 
 OfxMockHost :: struct {
