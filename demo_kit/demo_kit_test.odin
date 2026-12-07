@@ -91,6 +91,8 @@ toy_demo :: proc() -> Demo {
 
 @(test)
 test_a_script_plays_into_the_input_and_checks_pass :: proc(t: ^testing.T) {
+    sync.mutex_lock(&keys_lock)
+    defer sync.mutex_unlock(&keys_lock)
     sync.mutex_guard(&toy_lock)
     state: HeadlessState
     backend: Backend
@@ -109,6 +111,8 @@ test_a_script_plays_into_the_input_and_checks_pass :: proc(t: ^testing.T) {
 
 @(test)
 test_a_failing_check_is_reported_with_its_message :: proc(t: ^testing.T) {
+    sync.mutex_lock(&keys_lock)
+    defer sync.mutex_unlock(&keys_lock)
     state: HeadlessState
     backend: Backend
     HeadlessInit(&backend, &state)
@@ -125,6 +129,8 @@ test_a_failing_check_is_reported_with_its_message :: proc(t: ^testing.T) {
 
 @(test)
 test_a_demo_without_a_script_is_a_smoke_test :: proc(t: ^testing.T) {
+    sync.mutex_lock(&keys_lock)
+    defer sync.mutex_unlock(&keys_lock)
     sync.mutex_guard(&toy_lock)
     state: HeadlessState
     backend: Backend
@@ -137,6 +143,8 @@ test_a_demo_without_a_script_is_a_smoke_test :: proc(t: ^testing.T) {
 
 @(test)
 test_a_script_that_never_ends_is_stopped :: proc(t: ^testing.T) {
+    sync.mutex_lock(&keys_lock)
+    defer sync.mutex_unlock(&keys_lock)
     state: HeadlessState
     backend: Backend
     HeadlessInit(&backend, &state)
@@ -147,6 +155,8 @@ test_a_script_that_never_ends_is_stopped :: proc(t: ^testing.T) {
 
 @(test)
 test_the_menu_switches_demos_by_click :: proc(t: ^testing.T) {
+    sync.mutex_lock(&keys_lock)
+    defer sync.mutex_unlock(&keys_lock)
     sync.mutex_guard(&toy_lock)
     state: HeadlessState
     backend: Backend
@@ -169,6 +179,8 @@ test_the_menu_switches_demos_by_click :: proc(t: ^testing.T) {
 
 @(test)
 test_the_menu_is_a_dropdown_that_opens_selects_and_closes :: proc(t: ^testing.T) {
+    sync.mutex_lock(&keys_lock)
+    defer sync.mutex_unlock(&keys_lock)
     sync.mutex_guard(&toy_lock)
     state: HeadlessState
     backend: Backend
@@ -331,6 +343,8 @@ test_a_mask_keeps_the_pixels_inside_of_the_frames_and_clears_the_rest :: proc(t:
 
 @(test)
 test_the_log_of_a_run_has_the_steps_the_input_and_the_reactions_with_their_timing :: proc(t: ^testing.T) {
+    sync.mutex_lock(&keys_lock)
+    defer sync.mutex_unlock(&keys_lock)
     state: HeadlessState
     backend: Backend
     HeadlessInit(&backend, &state)
@@ -393,6 +407,8 @@ test_the_log_of_a_run_has_the_steps_the_input_and_the_reactions_with_their_timin
 
 @(test)
 test_the_log_goes_to_a_file_with_the_wall_clock_in_every_line :: proc(t: ^testing.T) {
+    sync.mutex_lock(&keys_lock)
+    defer sync.mutex_unlock(&keys_lock)
     state: HeadlessState
     backend: Backend
     HeadlessInit(&backend, &state)
@@ -463,6 +479,8 @@ field_demo: Demo = {
 
 @(test)
 test_a_text_field_takes_typing_and_pastes :: proc(t: ^testing.T) {
+    sync.mutex_lock(&keys_lock)
+    defer sync.mutex_unlock(&keys_lock)
     sync.mutex_lock(&field_lock)
     defer sync.mutex_unlock(&field_lock)
     state: HeadlessState
@@ -487,6 +505,7 @@ Keys :: struct {
 }
 @(private = "file")
 keys: Keys
+// Every test that runs a demo or steps a runner takes this: the gui keeps its state (focus, blocked mouse) in globals, and tests run at the same time
 keys_lock: sync.Mutex
 
 @(private = "file")
@@ -555,6 +574,37 @@ test_the_gui_widgets_take_tab_space_enter_and_arrows :: proc(t: ^testing.T) {
 menu_demo_a: Demo = {name = "a", draw = proc(ctx: ^Context) { Button(ctx, {20, 20, 100, 28}, "A") }}
 @(private = "file")
 menu_demo_b: Demo = {name = "b", draw = proc(ctx: ^Context) { Button(ctx, {20, 20, 100, 28}, "B") }}
+
+@(test)
+test_a_small_window_shows_the_demo_shrunk_with_the_mouse_mapped_back :: proc(t: ^testing.T) {
+    sync.mutex_lock(&keys_lock)
+    defer sync.mutex_unlock(&keys_lock)
+    fit: Rect = {174, 0, 1100, 620}
+    _, needed := FitView(fit, {1280, 720})
+    testing.expect(t, !needed, "a window that holds everything is left alone")
+    _, needed = FitView({}, {100, 100})
+    testing.expect(t, !needed, "a demo without `fit` is never shrunk")
+    view, shrunk := FitView(fit, {550, 1000})
+    testing.expect(t, shrunk)
+    testing.expect_value(t, view.zoom, 0.5)
+    testing.expect_value(t, view.target, Vec2{174, 0})
+    view, shrunk = FitView(fit, {1200, 800})
+    testing.expect(t, shrunk && view.zoom == 1, "wide enough without the left margin: only moved, never magnified")
+
+    // a click in the window arrives where the thing is in the demo
+    @(static) seen_mouse, seen_screen: Vec2
+    demos: [1]Demo = {{name = "fit", fit = fit, update = proc(ctx: ^Context) { seen_mouse, seen_screen = ctx.input.mouse_position, ctx.screen }}}
+    state: HeadlessState
+    backend: Backend
+    HeadlessInit(&backend, &state, {550, 1000})
+    runner: Runner
+    RunnerInit(&runner, demos[:], &backend)
+    runner.ctx.input.mouse_position = {100, 50}
+    RunnerStep(&runner)
+    testing.expect_value(t, seen_mouse, Vec2{374, 100})
+    testing.expect_value(t, seen_screen, Vec2{1274, 2000})
+    testing.expect_value(t, runner.ctx.input.mouse_position, Vec2{100, 50})
+}
 
 @(test)
 test_the_demo_menu_keys_wait_while_a_widget_has_the_focus :: proc(t: ^testing.T) {
@@ -682,6 +732,8 @@ until_start: time.Tick            // when the condition that never comes was loo
 
 @(test)
 test_wait_until_goes_on_when_the_condition_is_true_and_reports_when_it_is_not :: proc(t: ^testing.T) {
+    sync.mutex_lock(&keys_lock)
+    defer sync.mutex_unlock(&keys_lock)
     sync.mutex_guard(&toy_lock)
     state: HeadlessState
     backend: Backend
@@ -714,6 +766,8 @@ other_clock_done: bool
 
 @(test)
 test_wait_until_waits_for_something_that_happens_on_another_clock :: proc(t: ^testing.T) {
+    sync.mutex_lock(&keys_lock)
+    defer sync.mutex_unlock(&keys_lock)
     sync.mutex_guard(&toy_lock)
     state: HeadlessState
     backend: Backend

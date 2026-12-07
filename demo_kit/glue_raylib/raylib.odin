@@ -44,6 +44,8 @@ State :: struct {
     sized: [MAX_FONTS][SIZED_FONTS]SizedFont,
     sized_count: [MAX_FONTS]int,
     last_mouse: kit.Vec2,
+    zoom: f32,                      // of the camera in use, 0 without one: text is made for the size it ends up at
+    view_target: kit.Vec2,          // and what it looks at, to put glyphs on whole screen pixels
     default_font: kit.Font,         // Fira Code (assets/fonts): the font of every text that does not ask for another one
     vector_text: font_raylib.TextSystem,    // the text drawn from the outlines of the font (-define:DEMO_VECTOR_TEXT)
 }
@@ -106,7 +108,10 @@ Init :: proc(backend: ^kit.Backend, state: ^State) {
             rl.DrawRectangleRec(transmute(rl.Rectangle)rect, rl.Color(color))
         },
         draw_rect_outline = proc(backend: ^kit.Backend, rect: kit.Rect, thickness: f32, color: kit.Color) {
-            rl.DrawRectangleLinesEx(transmute(rl.Rectangle)rect, thickness, rl.Color(color))
+            // under a camera that shrinks a line still has to be a screen pixel wide, or parts of it vanish
+            zoom: f32 = (cast(^State)backend.state).zoom
+            width: f32 = max(thickness, 1 / zoom) if zoom > 0 && zoom < 1 else thickness
+            rl.DrawRectangleLinesEx(transmute(rl.Rectangle)rect, width, rl.Color(color))
         },
         draw_line = proc(backend: ^kit.Backend, from: kit.Vec2, to: kit.Vec2, thickness: f32, color: kit.Color) {
             rl.DrawLineEx(from, to, thickness, rl.Color(color))
@@ -205,9 +210,14 @@ Init :: proc(backend: ^kit.Backend, state: ^State) {
             if captured { rl.DisableCursor() } else { rl.EnableCursor() }
         },
         camera_begin = proc(backend: ^kit.Backend, camera: kit.Camera) {
+            state: ^State = cast(^State)backend.state
+            state.zoom, state.view_target = camera.zoom if camera.rotation == 0 else 0, camera.target - camera.offset / max(camera.zoom, 0.0001)
             rl.BeginMode2D({offset = camera.offset, target = camera.target, rotation = camera.rotation, zoom = camera.zoom})
         },
-        camera_end = proc(backend: ^kit.Backend) { rl.EndMode2D() },
+        camera_end = proc(backend: ^kit.Backend) {
+            (cast(^State)backend.state).zoom = 0
+            rl.EndMode2D()
+        },
         clip_begin = proc(backend: ^kit.Backend, rect: kit.Rect) {
             rl.BeginScissorMode(i32(rect.x), i32(rect.y), i32(rect.z), i32(rect.w))
         },
@@ -395,7 +405,10 @@ measureText :: proc(state: ^State, font_id: kit.Font, text: string, size: f32) -
 @(private)
 drawText :: proc(state: ^State, font_id: kit.Font, text: string, position: kit.Vec2, size: f32, color: kit.Color) {
     id: kit.Font = font_id if font_id != kit.FONT_DEFAULT else state.default_font
-    sized, ok := sizedFace(state, id, size)
+    // under a camera that shrinks, the glyphs are made at the size they are seen at (a bigger one scaled down loses strokes)
+    shrunk: bool = state.zoom > 0 && state.zoom < 1
+    seen: f32 = size * state.zoom if shrunk else size
+    sized, ok := sizedFace(state, id, seen)
     if !ok {
         buffer: [TEXT_BUFFER_SIZE]u8
         rl.DrawTextEx(face(state, font_id), cstringInto(&buffer, text), position, size, 0, rl.Color(color))
@@ -407,7 +420,14 @@ drawText :: proc(state: ^State, font_id: kit.Font, text: string, position: kit.V
     for character in text {
         if character < 32 { continue }
         // a whole pixel for the glyph, the exact advance for the pen: the glyph is sharp and the spacing does not drift
-        rl.DrawTextCodepoint(sized, character, {math.round(x), math.round(position.y)}, size, rl.Color(color))
+        place: kit.Vec2 = {math.round(x), math.round(position.y)}
+        drawn: f32 = size
+        if shrunk {
+            // one pixel of the glyph on one pixel of the screen
+            place = {math.round((x - state.view_target.x) * state.zoom), math.round((position.y - state.view_target.y) * state.zoom)} / state.zoom + state.view_target
+            drawn = f32(sized.baseSize) / state.zoom
+        }
+        rl.DrawTextCodepoint(sized, character, place, drawn, rl.Color(color))
         x += font.FontAdvance(source, font.FontGlyph(source, character)) * em
     }
 }
