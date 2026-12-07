@@ -246,9 +246,32 @@ LinkDerpBeginInvite :: proc(link: ^Link, invite: Invite, now_ms: i64) -> bool {
         return false
     }
     if invite.derp_server == DERP_CUSTOM {
-        return LinkDerpBeginHost(link, host, now_ms)
+        return RelayNameOk(host) && LinkDerpBeginHost(link, host, now_ms)
     }
     return LinkDerpBegin(link, int(invite.derp_server), now_ms)
+}
+
+// "name" or "name:port", nothing else. A code can come from anybody, and a page opens what it names as soon as it joins: no other
+// scheme than the secure one, no path, no query.
+RelayNameOk :: proc(host: string) -> bool {
+    port: bool
+    for c, i in transmute([]byte)host {
+        switch c {
+        case 'a' ..= 'z', 'A' ..= 'Z', '.', '-':
+            if port {
+                return false
+            }
+        case '0' ..= '9':
+        case ':':
+            if port || i == 0 || i == len(host) - 1 {
+                return false
+            }
+            port = true
+        case:
+            return false
+        }
+    }
+    return len(host) > 0
 }
 
 LinkDerpClose :: proc(link: ^Link) {
@@ -427,7 +450,7 @@ LinkDerpDispatch :: proc(link: ^Link, from: BoxKey, data: []byte, now_ms: i64) {
     // the rendezvous of a channel happens before there is a session, so these carry no tag
     #partial switch PacketKind(data[1]) {
     case .WHO:
-        if link.role == .HOST && link.derp.state == .READY && LinkPeerCount(link) < MAX_PEERS {
+        if link.config.discoverable && link.role == .HOST && link.derp.state == .READY && LinkPeerCount(link) < MAX_PEERS {
             invite: Invite = LinkMakeInvite(link, true)
             LinkSendRendezvous(link, from, .HERE, &invite)
         }
@@ -511,7 +534,7 @@ LinkHandleSignal :: proc(link: ^Link, from: BoxKey, data: []byte, now_ms: i64) {
         _ = slot
     case link.role == .GUEST && invite.kind == .INVITE:
         peer: ^Peer = &link.peers[0]
-        if peer.state != .EMPTY && peer.id == invite.id {
+        if peer.state != .EMPTY && peer.id == invite.id && (!peer.has_derp || peer.derp_key == from) {
             PeerMerge(link, 0, invite)
         }
     }

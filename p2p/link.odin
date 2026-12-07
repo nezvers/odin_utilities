@@ -164,6 +164,9 @@ LinkConfig :: struct {
     // A second secret that is NOT in the code (zero = none): packets open only for who has the code AND this. The code is carried around
     // by people and programs, so a program that must keep out whoever got hold of it puts a password's key here.
     key: [32]byte,
+    // The host of a named channel (DerpChannelKey): it hands its code, secret and all, to whoever asks for it at the relay. Never set
+    // it for a host whose code is passed around by people: the relay itself could ask.
+    discoverable: bool,
     // Offer only the DERP relay (no addresses): everything goes through it. For privacy and for testing the relay end to end.
     derp_only: bool,
     pack: bool,                     // LinkSend only collects; LinkFlush (call it after the sends of a frame) puts them into as few datagrams as fit. LinkUpdate flushes too, a frame later.
@@ -888,7 +891,8 @@ LinkPeerCount :: proc(link: ^Link) -> (count: int) {
 
 @(private)
 LinkPushEvent :: proc(link: ^Link, event: LinkEvent) {
-    if link.event_count >= EVENTS {
+    // a peer can cause as many of these as it likes: half the room stays for what else there is to tell
+    if link.event_count >= EVENTS || event.kind == .BIG_REFUSED && link.event_count >= EVENTS / 2 {
         return
     }
     link.events[(link.event_head + link.event_count) % EVENTS] = event
