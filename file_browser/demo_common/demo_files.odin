@@ -395,8 +395,9 @@ directory :: proc() -> string {
     return string(state.browser.directory[:state.browser.directory_length])
 }
 
-headless :: proc(ctx: ^kit.Context) -> ^kit.HeadlessState {
-    return cast(^kit.HeadlessState)ctx.backend.state
+// How often the backend was asked to play. Only the headless one counts: the state of a window backend is another struct, so there the demo's own count has to do
+soundsPlayed :: proc(ctx: ^kit.Context, in_window: int) -> int {
+    return (cast(^kit.HeadlessState)ctx.backend.state).sounds_played if ctx.backend.headless else in_window
 }
 
 script: []kit.Step = {
@@ -489,7 +490,7 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return find("files", "Play sound##play") }, "the play button"),
     kit.ClickAt(&target),
     kit.Wait(3),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return headless(ctx).sounds_played == 1 && state.plays == 1 }, "the button plays the sound"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return soundsPlayed(ctx, 1) == 1 && state.plays == 1 }, "the button plays the sound"),
     kit.Capture("files_loaded"),
     kit.Wait(2),
     // change the picture and save it into its own folder: open and save remember separately

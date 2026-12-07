@@ -7,6 +7,10 @@ What is not obvious from the code of this library. The rules that hold for every
 - Texture tables of the backends have 63 slots and hand them out with `TextureSlotTake`: an unloaded slot is used again. A demo that makes a texture per change relies on it (without reuse the pictures stopped after 63 renders, in every demo until restart).
 - The raylib backend draws text from glyphs made at the drawn size with the exact advances of the font file (`sizedFace`, `drawText`, `measureText` in `glue_raylib`), as Karl2D dynamic fonts do. Do not go back to `DrawTextEx` on a scaled atlas (blurred letters, pictures differing from Karl2D). `FontLoad` bytes must outlive the font. `ui/glue_raylib` does the same for `Fonts` (cache in the struct).
 
+## Small windows
+- `Demo.fit` (a rect of the 1280 x 720 picture that has to stay visible): a smaller window (tiling window managers) gets the demo shrunk through a camera, the mouse mapped back; a script's positions stay the demo's. Only for a demo that draws no camera or clip of its own (the camera would be replaced, a clip is in window pixels).
+- Under a camera that zooms out without turning, both glues make text at its final size (raylib: a sized face on whole screen pixels; Karl2D: drawn on the screen) and keep outlines a screen pixel wide: scaled down glyphs lost strokes and 1 px borders vanished.
+
 ## Scripted runtime tests
 - A demo's `script` is a `[]kit.Step` (Wait, Tap, Hold, Click, Drag, MoveTo, Scroll, LookBy, Type, Check(proc, message)); a Player turns it into input. Constructors are contextless so a script can be a global.
 - `odin test <lib>/demo_common` runs it headless; `odin run <lib>/demo_raylib -define:DEMO_TEST=true` plays it in the window (exit 1 on a failed check). No script = 60 frame smoke test.
