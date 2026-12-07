@@ -337,11 +337,11 @@ ProcessorCompression :: proc(processor: ^Processor, width, height, frame: int, o
     ntsc.CompGpuData(settings.compression, frame, cw, ch, out)
 }
 
-// One line a control, for a host that builds its own controls: "name|label|group|kind|min|max|default"
+// One line a control, for a host that builds its own controls: "name|label|group|kind|min|max|default|logarithmic|options". The kind is int, float, bool or choice; the options of a choice are
+// separated by ';' (their names may have commas), its value is the number of the option.
 ControlLine :: proc(control: ntsc.Control, builder: ^strings.Builder) -> string {
     info: ntsc.ControlInfo = ntsc.CONTROLS[control]
-    kinds: [ntsc.ControlKind]string
-    for &name, kind in kinds { name = "int" if kind != .DOUBLE else "float" }
+    kinds: [ntsc.ControlKind]string = {.INT = "int", .DOUBLE = "float", .BOOL = "bool", .CHOICE = "choice"}
     strings.builder_reset(builder)
     strings.write_string(builder, string(info.name))
     strings.write_byte(builder, '|')
@@ -353,6 +353,13 @@ ControlLine :: proc(control: ntsc.Control, builder: ^strings.Builder) -> string 
     for value in ([3]f64{info.min, info.max, info.default}) {
         strings.write_byte(builder, '|')
         strings.write_f64(builder, value, 'g')
+    }
+    strings.write_string(builder, "|1|" if info.logarithmic else "|0|")
+    options: ntsc.Options = info.options
+    for option, k in options {
+        if option == nil { break }
+        if k > 0 { strings.write_byte(builder, ';') }
+        strings.write_string(builder, string(option))
     }
     return strings.to_string(builder^)
 }
@@ -421,6 +428,13 @@ test_an_ntscrt_look_loads :: proc(t: ^testing.T) {
     testing.expect_value(t, ProcessorLoadLook(&processor, "not json"), -1)
     builder: strings.Builder = strings.builder_make(context.temp_allocator)
     testing.expect(t, strings.has_prefix(ControlLine(.VCR_DECK, &builder), "vcr_deck|VCR deck|"))
+    // an inspector splits the lines: nine parts each, and a choice names all its options
+    for control in ntsc.Control {
+        line: string = ControlLine(control, &builder)
+        testing.expectf(t, strings.count(line, "|") == 8, "%s", line)
+        info: ntsc.ControlInfo = ntsc.CONTROLS[control]
+        if info.kind == .CHOICE { testing.expectf(t, strings.count(line, ";") == int(info.max), "%s", line) }
+    }
 }
 
 @(test)

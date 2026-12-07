@@ -34,7 +34,7 @@ processor_methods := [?]ge.Method{
     {"has_stage", {.STRING}, .BOOL, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
         return ge.ValueBool(ProcessorStageOn(processorOf(instance), string(a[0].text)))
     }},
-    // the controls, a line each: "name|label|group|kind|min|max|default"
+    // the controls, a line each (ControlLine)
     {"control_list", {}, .PACKED_STRINGS, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
         items: []ge.Value = make([]ge.Value, len(ntsc.Control), context.temp_allocator)
         builder: strings.Builder = strings.builder_make(context.temp_allocator)

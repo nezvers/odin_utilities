@@ -12,7 +12,9 @@
 - [ ] (low) A sticky tape that grips still sums some 75 lines for every row (2.3 ms on one thread, 0.6 on four): make each line's error once
 - [ ] (low) CRT with signal or tape runs the source twice a pixel (18 samples each time for the signal): a pass of its own for the source would be cheaper at 4K
 - [ ] (low) Measure on a weaker GPU
-- [ ] (low) An editor inspector that lists the controls of a look (today: `overrides` by name)
+- [x] An editor inspector that lists the controls of a look
+- [ ] (later) Look at it by eye, waiting for the user: the three camera looks moving in the demo (frame rate hold, lost blocks) and the control list in the editor
+- [ ] (low) The control list shows control ids as names and no tooltips (the labels and hints of the effect would need an EditorInspectorPlugin)
 - [ ] (low) `process_image` on a thread, so a photo mode does not stop the frame
 - [ ] (low) Build and try on Linux and macOS
 - [ ] (later) Web export (the extension would have to be built for wasm)
