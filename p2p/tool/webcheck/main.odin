@@ -1,6 +1,8 @@
 // Proves that a web page and a desktop program play together: builds demo_web, opens it in a headless browser and connects with it, twice: the page hosts
-// and this program joins, then this program hosts and a page that opens its link joins. Messages and a large one go from here and the page echoes them. Both
-// ends go through a public relay, so it needs the internet.
+// and this program joins, then this program hosts and a page that opens its link joins. They meet through a public relay (it needs the internet) and must
+// move to a direct WebRTC channel; then messages and a large one go from here and the page echoes them.
+//
+//   --relay-only      the desktop side has no WebRTC (LinkConfig.no_webrtc): measure the way through the relay
 //
 //   odin run tool/webcheck                      (from p2p; Chrome, Edge or Firefox)
 //   odin run tool/webcheck -- --browser edge    --relay 8
@@ -17,6 +19,7 @@ import "core:sync"
 import "core:thread"
 import "core:time"
 import p2p "../.."
+import "../../webrtc"
 import browser_drive "../../../browser_drive"
 import web_build "../../../web_build"
 import web_serve "../../../web_serve"
@@ -34,9 +37,12 @@ main :: proc() {
     _ = os.set_working_directory(#directory + "../../..")
     wanted: Maybe(browser_drive.Browser)
     relay: int = 4
+    relay_only: bool
     for i := 1; i < len(os.args); i += 1 {
         value: string = os.args[i + 1] if i + 1 < len(os.args) else ""
         switch os.args[i] {
+        case "--relay-only":
+            relay_only = true
         case "--browser":
             switch value {
             case "chrome": wanted = .CHROME
@@ -49,14 +55,14 @@ main :: proc() {
             i += 1
         }
     }
-    result: int = run(wanted, relay, page_joins = false)
+    result: int = run(wanted, relay, relay_only, page_joins = false)
     if result == 0 {
-        result = run(wanted, relay, page_joins = true)
+        result = run(wanted, relay, relay_only, page_joins = true)
     }
     os.exit(result)
 }
 
-run :: proc(wanted: Maybe(browser_drive.Browser), relay: int, page_joins: bool) -> int {
+run :: proc(wanted: Maybe(browser_drive.Browser), relay: int, relay_only, page_joins: bool) -> int {
     chosen, found := wanted.?
     if !found {
         chosen, found = web_build.WebBuildBrowserPick()
@@ -102,7 +108,7 @@ run :: proc(wanted: Maybe(browser_drive.Browser), relay: int, page_joins: bool) 
     page: string = fmt.tprintf("http://127.0.0.1:%d/", server.server.port)
     link: ^p2p.Link = new(p2p.Link)
     defer p2p.LinkClose(link)
-    if !p2p.LinkInit(link) {
+    if !p2p.LinkInit(link, {no_webrtc = relay_only}) {
         return 1
     }
     invite: p2p.Invite
@@ -147,7 +153,7 @@ run :: proc(wanted: Maybe(browser_drive.Browser), relay: int, page_joins: bool) 
         fmt.printfln("--- %s hosts on %s, this program joins", browser_drive.BrowserName(chosen), p2p.InviteDerpHost(&invite))
         p2p.LinkGatherBegin(link, nil, p2p.LinkNow())
     }
-    joined, connected, sent_big, big_back: bool
+    joined, connected, direct, sent_big, big_back: bool
     sent, reliable_back, unreliable_back: int
     round_trips: [dynamic]f64
     big: []byte = make([]byte, BIG_SIZE)
@@ -180,8 +186,13 @@ run :: proc(wanted: Maybe(browser_drive.Browser), relay: int, page_joins: bool) 
                 big_ms = time.duration_milliseconds(time.tick_since(big_started))
             }
         }
-        // pings: every other one reliable, 50 a second
-        if connected && sent < PINGS && time.tick_since(next_send) >= 20 * time.Millisecond {
+        path: p2p.PeerPath = p2p.LinkPeerPath(link, 0)
+        if connected && !direct && (path == .LAN || path == .DIRECT) {
+            direct = true
+            fmt.printfln("direct after %.1f s", time.duration_seconds(time.tick_since(started)))
+        }
+        // pings: every other one reliable, 50 a second; on the path that is going to be used
+        if connected && (direct || relay_only || time.tick_since(started) > 15 * time.Second) && sent < PINGS && time.tick_since(next_send) >= 20 * time.Millisecond {
             message: [9]byte
             reliable: bool = sent % 2 == 0
             message[0] = 'r' if reliable else 'u'
@@ -227,17 +238,29 @@ run :: proc(wanted: Maybe(browser_drive.Browser), relay: int, page_joins: bool) 
         browser_drive.DriverWait(driver, 1000)
         fmt.println("never connected. The page said:", browser_drive.DriverLog(driver), browser_drive.DriverConsoleErrors(driver))
     }
+    path: p2p.PeerPath = p2p.LinkPeerPath(link, 0)
+    if !relay_only && path != .LAN && path != .DIRECT {
+        fmt.println("peer state:", link.peers[0].state, "rtc handle", link.rtc.peers[0].handle)
+        // how far did it get?
+        for place in link.rtc.native {
+            if place != nil {
+                rtc: ^webrtc.WebRtc = cast(^webrtc.WebRtc)place
+                fmt.printfln("webrtc: %v %q, address found %v (nominated %v), DTLS %v, SCTP %v", rtc.state, rtc.failure, rtc.has_remote, rtc.nominated, rtc.dtls.phase, rtc.sctp.phase)
+            }
+        }
+        fmt.println("the page said:", browser_drive.DriverLog(driver))
+    }
     slice.sort(round_trips[:])
     fmt.printfln("reliable %d/%d came back, unreliable %d/%d", reliable_back, PINGS / 2, unreliable_back, PINGS / 2)
     if len(round_trips) > 0 {
-        fmt.printfln("round trip through relay and page: median %.0f ms, p95 %.0f ms (the page reads once a frame)", round_trips[len(round_trips) / 2], round_trips[len(round_trips) * 95 / 100])
+        fmt.printfln("path %v; round trip there and through the page: median %.0f ms, p95 %.0f ms (the page reads once a frame)", path, round_trips[len(round_trips) / 2], round_trips[len(round_trips) * 95 / 100])
     }
     fmt.printfln("%d bytes there and back: %v (%.0f ms)", BIG_SIZE, big_back, big_ms)
     if errors := browser_drive.DriverConsoleErrors(driver); errors != "" {
         fmt.println("console errors:", errors)
         return 1
     }
-    passed: bool = reliable_back == PINGS / 2 && unreliable_back >= PINGS * 4 / 10 && big_back
+    passed: bool = (relay_only || path == .LAN || path == .DIRECT) && reliable_back == PINGS / 2 && unreliable_back >= PINGS * 4 / 10 && big_back
     fmt.println("RESULT", "PASS" if passed else "FAIL")
     return 0 if passed else 1
 }

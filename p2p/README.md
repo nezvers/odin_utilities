@@ -48,7 +48,7 @@ What it does, and what a game of yours can take from it (`session.odin`):
 - the others are drawn 100 ms in the past, between two snapshots, so they move smoothly.
 
 To put it on a site: `odin run demo_karl2d/build_web` and upload `demo_karl2d/web/bin/web`; `-define:RELAY=N` (through `--relay N`) picks a relay near your players.
-Two web pages leave the relay for a direct channel by themselves.
+Web players leave the relay for a direct channel by themselves.
 `--play` tests it for real, with headless browsers and a live relay.
 
 ## How it gets through, in the order it is tried (all at once, the first answer wins)
@@ -130,9 +130,10 @@ alive ones with the page where their free tier is made, and lets you type `host:
 The library builds for `js_wasm32`, and a page plays with desktop programs: same `Link`, same messages, lanes, large messages and encryption. **Nothing changes between desktop programs**,
 they still connect directly over UDP.
 
-A browser has no UDP, so a page meets the others through a DERP relay over a WebSocket (Tailscale's relays take that from any page). **Two pages then move to a direct WebRTC data
-channel**; a page and a desktop program stay on the relay (the desktop build has no WebRTC). The desktop side needs `LinkDerpBegin`, as for any relayed connection. Nothing to do for
-the direct channel: `LinkInit` of a page sets it up, and `LinkPeerPath` says `.DIRECT` once it carries the connection (`.RELAY` before, usually for 1 to 3 s). Setting up the page:
+A browser has no UDP, so a page meets the others through a DERP relay over a WebSocket (Tailscale's relays take that from any page). **Then it moves to a direct WebRTC data
+channel, with another page and with a desktop program** (the desktop side answers with a small WebRTC of its own, `webrtc/`, over the socket the `Link` already has). The desktop side
+needs `LinkDerpBegin`, as for any relayed connection, and `LinkResolveStun` + `LinkGatherBegin` with the STUN servers to be reachable from the internet. Nothing else to do for
+the direct channel: `LinkInit` sets it up, and `LinkPeerPath` says `.DIRECT` once it carries the connection (`.RELAY` before, usually for 1 to 3 s). Setting up the page:
 - copy `p2p.js` next to `index.html`, load it before `odin.js`, merge `p2pJsImports` into the wasm imports and call `setP2pWasmMemory(exports.memory)` (with `web_build`:
   `copy_files`, `scripts`, `imports_js`, `start_js`, see `tool/webcheck`);
 - `LinkInit`, `LinkDerpBegin` (or `LinkDerpBeginInvite` with a code), `LinkGatherBegin(link, nil, now)`, then `LinkUpdate` every frame and the same calls as on a desktop;
@@ -140,11 +141,12 @@ the direct channel: `LinkInit` of a page sets it up, and `LinkPeerPath` says `.D
 
 What to expect:
 - Measured here through the Frankfurt relay, browser to desktop and back: median 86 ms round trip, p95 about 95 ms (Chrome, Edge, Firefox). It depends on how far both are from the relay.
+- Page and desktop program on one computer, direct: median round trip 9 to 11 ms, 100 KB there and back in 170 ms (relay: about 85 ms and 800 ms; Chrome, Edge, Firefox).
 - Two pages on one computer (Chrome, Edge, Firefox in any pair): direct after the first seconds, ping 16 to 33 ms instead of about 80 ms, most of it the frames both wait for.
   Over the internet the ping is that of the line between the two.
-- The direct channel needs the two NATs to let it through (there is no WebRTC TURN server): where they do not, the pages stay on the relay and everything works as before.
+- The direct channel needs the two NATs to let it through (there is no WebRTC TURN server): where they do not, the players stay on the relay and everything works as before.
   A channel that dies or goes quiet for 3 s hands the connection back to the relay, so the relay connection is kept.
-- **A direct channel shows each player the other's public IP address**, as any direct connection does. `LinkConfig.no_webrtc` keeps a page on the relay, which hides it.
+- **A direct channel shows each player the other's public IP address**, as any direct connection does. `LinkConfig.no_webrtc` keeps a page or program on the relay, which hides it (`relay_only` and `derp_only` do too).
 - On the relay, a WebSocket is a TCP stream: a packet lost on the way delays everything behind it, unreliable messages and lanes included. The direct channel is unordered and
   never resends (the `Link` does that), like UDP.
 - A browser stops running a hidden tab's frames. `LinkUpdate` then stops too, and after 8 s the others report the page as lost.
