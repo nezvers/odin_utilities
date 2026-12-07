@@ -63,7 +63,11 @@ All of them can also be set up in the inspector. In your own project copy `addon
 | RF aerial | (part of the signal) | partly | the ghost, the colour knob, smear, softness and edge crawl. Mistuning only in `process_image` |
 | Camera | `use_camera` | compositor only | auto exposure and CCD response, white balance, flare, vertical smear, sensor grain, noise reduction, sharpening, aliasing of the downscale, a slow frame rate. Left out: the colour mosaic of a one chip sensor and woven or blended interlaced fields |
 
-Single controls are changed with `look.overrides = {"vcr_wear": 0.4}`; `look.control_list()` names them all. Keyframed animation and datamosh are not applied by any of these ways.
+## Changing controls
+
+Select an `NtscLook` in the inspector: **Controls** lists every control of the effect, a section for each part, as a slider, checkbox or list of choices. A row shows what the look says. A change is kept in `overrides` (only that is saved with the resource), the revert arrow of a row takes it out again, and **Reset controls** takes out all. A part the look does not have is switched on with its own checkbox (the first of its section); a stage switch that is off still wins.
+
+From code: `look.overrides = {"vcr_wear": 0.4}`, or one at a time `look.set("controls/vcr/vcr_wear", 0.4)`. `look.control_list()` names them all. Keyframed animation and datamosh are not applied by any of these ways.
 
 ## What it costs
 

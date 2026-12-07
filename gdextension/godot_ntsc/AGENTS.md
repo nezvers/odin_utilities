@@ -8,6 +8,11 @@ A sub library of `gdextension` (see ../AGENTS.md); the effect itself is `openfx/
 - `godot_project/addons/ntsc/`: `ntsc_look.gd` (look + stage switches), `ntsc_screen.gd`, `ntsc_compositor_effect.gd`, `shaders/ntsc_core.gdshaderinc` (all picture math, shared by both).
 - The shader side is GDScript and GLSL because `gdextension` has no virtuals with arguments and no RID kind, which a `CompositorEffect` in Odin would need.
 
+## Inspector
+- `NtscLook` makes the rows itself (`_get_property_list` from `control_list()`, whose line format is `ControlLine`): `controls/<group>/<name>`, usage EDITOR only, so `overrides` stays the one saved thing. A row set back to the look's value erases the override.
+- `notify_property_list_changed` only on a new look or reset: calling it while a value is set would rebuild the inspector under a dragged slider.
+- To test the editor itself: a temporary `EditorPlugin` in a headless editor (`--headless --editor`), enabled in `project.godot` for the run: it can `inspect_object`, walk to the `EditorProperty` rows and use the editor's undo. `test_cpu.gd` covers the rest.
+
 ## Camera and capture
 - `ntsc_camera.gdshaderinc` is compute only: the shrink to the capture picture (with the aliasing point samples, also used by the codec alone), the meter (atomics into a storage buffer), one group that solves exposure, flare, noise and smear, then pixels, reduction and detail circuit. The numbers come from `ntsc.CaptureGpuData` (`openfx/example_ntsc/gpu_rows.odin`); the shader repeats the constants of `camera.odin`: change both.
 - Order as the exact effect: shrink, camera, codec, all on the capture picture, then the full size shader.

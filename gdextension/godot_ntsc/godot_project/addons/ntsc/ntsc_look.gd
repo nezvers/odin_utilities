@@ -4,17 +4,24 @@ extends Resource
 ## A look of the NTSC effect and which parts of it to draw. Every way of using the effect (compositor, screen shader, CPU) takes one.
 ##
 ## A stage runs when the look has it AND its switch here is on, so one look can be made cheaper without editing it.
+##
+## The inspector lists every control of the effect under "Controls", a section for each part. It shows the value of the look; what you change goes into `overrides`
+## (only that is saved) and the revert arrow takes it out again. The same names work from code: `look.set("controls/vcr/vcr_wear", 0.4)`.
 
 ## A preset of ntsc-rs or a look of NTSCRT (JSON). Empty: the defaults of the effect.
 @export_file("*.json") var look_path: String = "":
 	set(value):
 		look_path = value
+		_look_values = {}
 		_changed()
+		notify_property_list_changed()   # the inspector shows the values of the new look
 ## Control name -> value, applied over the look ("vcr_wear": 0.4). `NtscLook.control_list()` names them all.
 @export var overrides: Dictionary = {}:
 	set(value):
 		overrides = value
 		_changed()
+## Back to the look as it is: empties `overrides`.
+@export_tool_button("Reset controls") var reset_controls: Callable = _reset_controls
 
 @export_group("Stages")
 @export var use_signal: bool = true:
@@ -62,6 +69,10 @@ extends Resource
 ## Rows of the tape table: how finely the damage is placed. 480 is a television picture.
 @export_range(60, 960) var tape_rows: int = 480
 
+const CONTROLS_PREFIX := "controls/"
+
+static var _controls: Array = []   # of every control, in the order of the groups: {name, property, type, hint, hint_string, default}
+var _look_values := {}             # control name -> the value the look itself gives it
 var _processor: Object
 var _lock := Mutex.new()
 var _dirty := true
@@ -196,7 +207,106 @@ func process_image(image: Image, at_frame: int = 0, threads: int = 4) -> Image:
 	return out
 
 
-## One line a control: "name|label|group|kind|min|max|default".
+## One line a control: "name|label|group|kind|min|max|default|logarithmic|options" (options of a choice separated by ';').
 func control_list() -> PackedStringArray:
 	var p := processor()
 	return p.control_list() if p != null else PackedStringArray()
+
+
+func _reset_controls() -> void:
+	overrides = {}
+	notify_property_list_changed()
+
+
+static func _control_table() -> Array:
+	if not _controls.is_empty() or not ClassDB.class_exists(&"NtscProcessor"):
+		return _controls
+	var lister: Object = ClassDB.instantiate(&"NtscProcessor")
+	var groups := {}   # group -> its controls, so a section of the inspector is in one piece
+	for line: String in lister.control_list():
+		var part := line.split("|")
+		var group := part[2] if part[2] != "" else "general"
+		var control := {"name": part[0], "property": CONTROLS_PREFIX + group + "/" + part[0], "type": TYPE_FLOAT, "hint": PROPERTY_HINT_RANGE, "hint_string": "", "default": part[6].to_float()}
+		match part[3]:
+			"bool":
+				control.type = TYPE_BOOL
+				control.hint = PROPERTY_HINT_NONE
+			"choice":
+				control.type = TYPE_INT
+				control.hint = PROPERTY_HINT_ENUM
+				control.hint_string = part[8].replace(",", " /").replace(";", ",")
+			"int":
+				control.type = TYPE_INT
+				control.hint_string = "%d,%d,1" % [part[4].to_float(), part[5].to_float()]
+			_:
+				control.hint_string = "%s,%s,0.001%s" % [part[4], part[5], ",exp" if part[7] == "1" else ""]
+		if not groups.has(group):
+			groups[group] = []
+		groups[group].append(control)
+	for group in groups:
+		_controls.append_array(groups[group])
+	return _controls
+
+
+## The value the look gives a control (not what `overrides` or the stage switches make of it).
+func _look_value(control_name: String) -> float:
+	if _look_values.is_empty():
+		var reader: Object = ClassDB.instantiate(&"NtscProcessor")
+		if look_path != "":
+			reader.load_look(FileAccess.get_file_as_string(look_path))
+		for control in _control_table():
+			_look_values[control.name] = reader.get_control(control.name)
+	return _look_values.get(control_name, 0.0)
+
+
+static func _as_type(value: float, type: int) -> Variant:
+	if type == TYPE_BOOL:
+		return value >= 0.5
+	return roundi(value) if type == TYPE_INT else value
+
+
+## The control of an inspector property, empty when it is none.
+static func _control_of(property: StringName) -> Dictionary:
+	if not str(property).begins_with(CONTROLS_PREFIX):
+		return {}
+	for control in _control_table():
+		if control.property == str(property):
+			return control
+	return {}
+
+
+func _get_property_list() -> Array[Dictionary]:
+	var list: Array[Dictionary] = []
+	for control in _control_table():
+		# shown, not saved: `overrides` holds what was changed
+		list.append({"name": control.property, "type": control.type, "hint": control.hint, "hint_string": control.hint_string, "usage": PROPERTY_USAGE_EDITOR})
+	return list
+
+
+func _get(property: StringName) -> Variant:
+	var control := _control_of(property)
+	if control.is_empty():
+		return null
+	return _as_type(float(overrides.get(control.name, _look_value(control.name))), control.type)
+
+
+func _set(property: StringName, value: Variant) -> bool:
+	var control := _control_of(property)
+	if control.is_empty():
+		return false
+	var changed := overrides.duplicate()
+	if is_equal_approx(float(value), _look_value(control.name)):
+		changed.erase(control.name)   # what the revert arrow does
+	else:
+		changed[control.name] = float(value)
+	overrides = changed
+	return true
+
+
+func _property_can_revert(property: StringName) -> bool:
+	return not _control_of(property).is_empty()
+
+
+func _property_get_revert(property: StringName) -> Variant:
+	var control := _control_of(property)
+	return null if control.is_empty() else _as_type(_look_value(control.name), control.type)
