@@ -379,9 +379,25 @@ vcrDeckUniform :: proc(seed, purpose: u64, a: i64) -> f64 {
 }
 
 // The extra stretch of the tape at `x` mm
+// How likely a stretch of 10 mm of tape grips
+@(private="file")
+vcrStickyChance :: proc(stickiness: f64) -> f64 {
+    return min(math.pow(stickiness, 1.6), 1)
+}
+
+// Whether `VcrStickyStrain` can be anything but zero between `from` and `to`: it looks at the stretch of a place and the one before it
+@(private="file")
+vcrStickyGrips :: proc(seed: u64, stickiness, from, to: f64) -> bool {
+    chance: f64 = vcrStickyChance(stickiness)
+    for k in i64(math.floor(from / 10)) - 1 ..= i64(math.floor(to / 10)) {
+        if vcrDeckUniform(seed, 101, k) < chance { return true }
+    }
+    return false
+}
+
 VcrStickyStrain :: proc(seed: u64, stickiness, x: f64) -> (strain: f64) {
     if stickiness <= 0 { return }
-    chance: f64 = min(math.pow(stickiness, 1.6), 1)
+    chance: f64 = vcrStickyChance(stickiness)
     stretch: i64 = i64(math.floor(x / 10))
     for k in stretch - 1 ..= stretch {
         if vcrDeckUniform(seed, 101, k) >= chance { continue }
@@ -408,6 +424,10 @@ VcrStickyShift :: proc(vcr: Vcr, frame, row, total: int) -> f32 {
     stickiness: f64 = min(f64(vcr.sticky) + 0.25 * f64(vcr.mold), 1)
     if stickiness <= 0 || total <= 0 { return 0 }
     seed: u64 = u64(u32(i64(vcr.seed) * 7919 + 17))
+    // Most fields pass no tape that grips (a little mold is enough to make a tape "sticky" and almost never grip): then every error below is zero, and the sum over some 75 lines a row can be skipped.
+    // A field reads the tape from `field * advance` to `(field + 1) * advance`.
+    passed: f64 = f64(frame * 2 + VCR_FIELD_AT_ZERO) * VCR_TAPE_ADVANCE / f64(int(vcr.speed) + 1)
+    if !vcrStickyGrips(seed, stickiness, passed, passed + VCR_TAPE_ADVANCE / f64(int(vcr.speed) + 1)) { return 0 }
     blanking: int = max(int(f64(total) * 20 / 242.5 + 0.5), 12)
     advance: f64 = VCR_TAPE_ADVANCE / f64(int(vcr.speed) + 1)
     field: f64 = f64(frame * 2 + VCR_FIELD_AT_ZERO)
