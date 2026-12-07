@@ -13,7 +13,8 @@
 - [x] GPU cost at 1080p and 4K on an RTX 2070 SUPER (`bench_gpu.tscn`, tables in README)
 - [x] The tape table: from 1.8 ms to 0.25..0.3 ms of CPU a frame (skip of a sticky tape that does not grip, rows shared over 4 threads), the same table bit for bit
 - [ ] (low) A sticky tape that grips still sums some 75 lines for every row (2.3 ms on one thread, 0.6 on four): make each line's error once
-- [ ] (low) CRT with signal or tape runs the source twice a pixel (18 samples each time for the signal): a pass of its own for the source would be cheaper at 4K
+- [x] CRT with signal or tape worked the source out twice a pixel: a pass of its own for the scanlines (compositor)
+- [ ] (low) The screen shader still does that (it would need a viewport of its own for the scanlines)
 - [ ] (low) Measure on a weaker GPU
 - [x] An editor inspector that lists the controls of a look
 - [ ] (later) Look at it by eye, waiting for the user: the three camera looks moving in the demo (frame rate hold, lost blocks) and the control list in the editor

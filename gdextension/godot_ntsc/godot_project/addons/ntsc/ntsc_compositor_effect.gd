@@ -6,6 +6,7 @@ extends CompositorEffect
 ##
 ## Two compute passes: the 3D picture is encoded once into a texture of its own, then the effect (built with only the stages the look has on) reads that and writes the 3D picture.
 ## Encoding at every sample of the effect instead costs about half as much again.
+## With the CRT and the signal or the tape, a pass between them works out every scanline once (the CRT would do that work twice for every pixel).
 ## With a camera or compression on, their passes run between the two (ntsc_camera.gdshaderinc, ntsc_codec.gdshaderinc), on the small capture picture when the look downscales.
 
 @export var look: NtscLook
@@ -13,6 +14,8 @@ extends CompositorEffect
 ## Milliseconds the GPU needed for the effect in the last frame it was measured.
 var gpu_milliseconds: float = 0.0
 var failed: bool = false
+## Off, the CRT works out its scanlines for every pixel again: only to compare the two.
+var share_scanlines: bool = true
 
 const CORE := "res://addons/ntsc/shaders/ntsc_core.gdshaderinc"
 const CODEC := "res://addons/ntsc/shaders/ntsc_codec.gdshaderinc"
@@ -68,8 +71,9 @@ func _compile(code: String) -> Array:
 	return [shader, _device.compute_pipeline_create(shader)]
 
 
-func _variant(defines: PackedStringArray) -> Array:
-	var key := ",".join(defines)
+## `lines`: "" the effect in one, "make" the pass that works out the scanlines, "read" the effect that reads them
+func _variant(defines: PackedStringArray, lines := "") -> Array:
+	var key := ",".join(defines) + lines
 	if _variants.has(key):
 		return _variants[key]
 	var code := "#version 450\n"
@@ -88,8 +92,24 @@ vec3 ntsc_decode(vec3 c) {
 }
 #define NTSC_FETCH(at) textureLod(source_texture, at, 0.0).rgb
 """
+	if lines == "read":
+		code += "#define NTSC_LINES\nlayout(set = 0, binding = 4) uniform sampler2D ntsc_lines;\n"
 	code += (load(CORE) as ShaderInclude).code
-	code += """
+	if lines == "make":
+		# push.size: the width of the picture and the scanlines with one above and one below
+		code += """
+void main() {
+	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+	if (pixel.x >= int(push.size.x) || pixel.y >= int(push.size.y)) {
+		return;
+	}
+	float offset = p[3].z > 0.5 ? p[8].z : 0.0;
+	vec2 uv = vec2((float(pixel.x) + 0.5) / push.size.x, (float(pixel.y) - 0.5 + offset) / max(p[4].w, 1.0));
+	imageStore(target_image, pixel, vec4(ntsc_source(uv, 1.0 / push.size.x), 1.0));
+}
+"""
+	else:
+		code += """
 void main() {
 	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
 	if (pixel.x >= int(push.size.x) || pixel.y >= int(push.size.y)) {
@@ -307,12 +327,14 @@ func _render_callback(_type: int, render_data: RenderData) -> void:
 	var defines := look.stage_defines()
 	if defines.is_empty():
 		return
-	var pipeline := _variant(defines)
+	var once := share_scanlines and defines.has("NTSC_CRT") and (defines.has("NTSC_SIGNAL") or defines.has("NTSC_TAPE"))
+	var pipeline := _variant(defines, "read" if once else "")
+	var make_lines := _variant(defines, "make") if once else []
 	var encode := _encode_pipeline()
 	var at_frame := look.current_frame()
 	var data := look.gpu_data(size, at_frame)
 	var codec := look.compression_data(size, at_frame) if defines.has("NTSC_COMPRESSION") else PackedFloat32Array()
-	if pipeline.is_empty() or encode.is_empty() or data.is_empty():
+	if pipeline.is_empty() or encode.is_empty() or data.is_empty() or (once and make_lines.is_empty()):
 		return
 	_read_timestamps()
 	_prepare(look.tape_rows, data[1], (data[0] as PackedFloat32Array).to_byte_array())
@@ -320,6 +342,10 @@ func _render_callback(_type: int, render_data: RenderData) -> void:
 	var sizes := {&"encoded": size}
 	var small := size
 	var holding := false
+	# the scanlines of the CRT, at the width of the picture
+	var lines := Vector2i(size.x, int((data[0] as PackedFloat32Array)[19]) + 2)
+	if once:
+		sizes[&"scanlines"] = lines
 	if not capture.is_empty():
 		small = Vector2i(int(capture[0]), int(capture[1]))
 		_upload_capture(capture, small.x)
@@ -368,5 +394,11 @@ func _render_callback(_type: int, render_data: RenderData) -> void:
 		if not codec.is_empty():
 			result = _run_codec(codec, result, _slices(buffers, &"coded_a", &"coded_b"), small, previous)
 		# a small picture is drawn with hard pixels, as the exact effect expands it
-		_dispatch(pipeline, [_sampled(0, _sampler if small == size else _nearest, result), _image(1, color), _sampled(2, _nearest, _table), parameters], size)
+		var uniforms: Array[RDUniform] = [_sampled(0, _sampler if small == size else _nearest, result), _sampled(2, _nearest, _table), parameters]
+		if once:
+			var scanlines := buffers.get_texture_slice(&"ntsc", &"scanlines", 0, 0, 1, 1)
+			_dispatch(make_lines, uniforms + ([_image(1, scanlines)] as Array[RDUniform]), lines)
+			uniforms.append(_sampled(4, _sampler, scanlines))
+		uniforms.append(_image(1, color))
+		_dispatch(pipeline, uniforms, size)
 	_device.capture_timestamp(STAMP_AFTER)
