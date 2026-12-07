@@ -215,6 +215,40 @@ vcrSignalLoss :: proc(vcr: Vcr, frame: int) -> (std, chroma, base_db: f32) {
     return
 }
 
+// The demodulator loses the carrier for a moment: short black and white dashes. How many follows the loss of the signal in dB: against NTSCRT none under 21 dB, hundreds a picture at 24, thousands
+// from 28 on. This is the loss the whole picture has: wear a little less than its grain says, the gap of the dirt on the head, and a little for the debris that a shedding tape leaves.
+VcrClickBase :: proc(vcr: Vcr, frame: int) -> f32 {
+    wear: f32 = vcrTenths(VCR_WEAR_GRAIN, vcr.wear) * VCR_WEAR_SPEED[int(vcr.speed)]
+    shed: f32 = clamp(vcr.wear + vcr.mold + vcr.flaws + vcr.sticky * vcr.sticky * 4, 0, 1)
+    return 0.9 * vcrGrainLoss(wear) + VCR_DB_PER_MICROMETER * VcrHeadDirtGap(vcr, frame) + 2.5 * vcr.dirt_buildup * shed
+}
+
+VCR_CLICK_DB: [6]f32 = {21.5, 23, 24.5, 26, 28.5, 32}
+VCR_CLICK_COUNT: [6]f32 = {0, 30, 300, 1100, 3800, 6000}
+
+// Dashes a picture for a row that has lost `row_db` more (a film, a fold), which counts as far as the signal is already weak: the damage alone is drawn by VcrDamageRow
+VcrClicks :: proc(base_db, row_db: f32) -> f32 {
+    db: f32 = base_db + row_db * clamp(base_db / 15, 0, 1)
+    if db <= VCR_CLICK_DB[0] { return 0 }
+    for k in 1 ..< len(VCR_CLICK_DB) {
+        if db <= VCR_CLICK_DB[k] { return VCR_CLICK_COUNT[k - 1] + (VCR_CLICK_COUNT[k] - VCR_CLICK_COUNT[k - 1]) * (db - VCR_CLICK_DB[k - 1]) / (VCR_CLICK_DB[k] - VCR_CLICK_DB[k - 1]) }
+    }
+    return VCR_CLICK_COUNT[len(VCR_CLICK_COUNT) - 1]
+}
+
+// `expected` dashes on this row, three black for each white, about a sixtieth of the width long
+VcrClickRow :: proc(y: []f32, expected: f32, rng: ^Rng) {
+    if expected <= 0 { return }
+    width: int = len(y)
+    count: int = int(expected + RngFloat(rng))
+    for _ in 0 ..< count {
+        start: int = int(RngFloat(rng) * f32(width))
+        length: int = max(int((0.5 + RngFloat(rng)) * 0.016 * f32(width)), 1)
+        level: f32 = 1 if RngFloat(rng) < 0.28 else 0
+        for x in start ..< min(start + length, width) { y[x] = level }
+    }
+}
+
 // µm of dirt between head and tape (NTSCRT `baseline_dirt_at`): half a micrometer at full, one head dirtier than the other, and the layer shifts as the tape drags over it
 VcrHeadDirtGap :: proc(vcr: Vcr, frame: int) -> f32 {
     if vcr.head_dirt <= 0 { return 0 }
@@ -271,6 +305,7 @@ passVcrRows :: proc(ctx: ^Context, rows: ^Rows, vcr: Vcr, total: int) {
     chroma_grain: f32 = VCR_CHROMA_GRAIN * VCR_CHROMA_SPEED[int(vcr.speed)] * signal_chroma
     color_killer: f32 = 1 - clamp((abs(vcr.tracking) * VCR_TRACKING_SPEED[int(vcr.speed)] - 0.8) * 5, 0, 1)
     track: VcrTrack = VcrTrackFor(vcr, ctx.frame)
+    click_db: f32 = VcrClickBase(vcr, ctx.frame)
     damage: VcrRipple = VcrRippleFor(1, width)       // a ripple of one step of 255: the damage scales it by its loss
     for row in 0 ..< rows.count {
         at_row: int = rows.first + row
@@ -331,7 +366,9 @@ passVcrRows :: proc(ctx: ^Context, rows: ^Rows, vcr: Vcr, total: int) {
             q[x] *= effects.chroma_gain * color_killer
         }
         hurt: Rng = RngMix(RngForPass(ctx, .VCR), u64(at_row) + 40000)
-        VcrDamageRow(&track, y, i, q, line, at_row, total, base_db, damage, &hurt)
+        row_db: f32 = VcrDamageRow(&track, y, i, q, line, at_row, total, base_db, damage, &hurt)
+        click: Rng = RngMix(RngForPass(ctx, .VCR), u64(at_row) + 50000)
+        VcrClickRow(y, VcrClicks(click_db, row_db) / f32(total), &click)
         if effects.shift != 0 {
             shift: f32 = effects.shift * f32(width)
             whole: f32 = math.floor(shift)
@@ -573,5 +610,23 @@ test_dirt_on_the_head_and_wear_of_the_tape_multiply :: proc(t: ^testing.T) {
     vcr.head_dirt = 0.4
     both, _, db := vcrSignalLoss(vcr, 0)
     testing.expectf(t, dirt > 1 && dirt < 5 && both > 2 * math.sqrt(wear * wear + dirt * dirt) * 0.8 && db > 20, "dirt %v, wear %v, both %v (%v dB)", dirt, wear, both, db)
+}
+
+@(test)
+test_a_weak_signal_clicks_and_a_good_one_does_not :: proc(t: ^testing.T) {
+    vcr: Vcr = {enabled = true, wear = 0.6}
+    testing.expect_value(t, VcrClicks(VcrClickBase(vcr, 0), 0), 0)
+    vcr.head_dirt = 0.8
+    clicks: f32 = VcrClicks(VcrClickBase(vcr, 0), 0)
+    testing.expectf(t, clicks > 100 && clicks <= 6000, "a worn tape on a dirty head: %v dashes", clicks)
+    testing.expect_value(t, VcrClicks(0, 40), 0)           // damage on a good signal is drawn as damage, not as clicks
+    testing.expect(t, VcrClicks(18, 8) > VcrClicks(18, 0), "a film over a weak signal clicks")
+    line: [640]f32
+    for &value in line { value = 0.5 }
+    rng: Rng
+    VcrClickRow(line[:], 3, &rng)
+    changed: int
+    for value in line { if value != 0.5 { changed += 1; testing.expect(t, value == 0 || value == 1) } }
+    testing.expectf(t, changed > 5 && changed < 60, "three dashes: %d samples", changed)
 }
 
