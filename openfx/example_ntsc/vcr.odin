@@ -241,19 +241,64 @@ VCR_LUMA_GRAIN :: 0.0123
 VCR_LUMA_GRAIN_SHARE :: 0.004
 VCR_CHROMA_GRAIN :: 0.028
 VCR_CHROMA_GRAIN_SHARE :: 0.021
+VCR_CHROMA_SPEED: [3]f32 = {1, 1.17, 1.32}      // the colour grain of the slower speeds (Cb 2.6 / 3.1 / 3.4)
+// The grain of a copied tape by generation (standard deviation on a flat grey 1.3 / 1.5 / 1.7 of 255 against 1.04 of an original)
+VCR_GENERATION_NOISE: [4]f32 = {0, 0.0076, 0.0101, 0.0135}
+
+// Wear. NTSCRT weakens the FM carrier (to -18 dB) and the head's noise comes through the demodulator: measured on a flat grey, a band pass ripple along the row, independent from row to row,
+// 1.15% of the width long (correlations at 320 to 1920 wide are those of a resonator with a pole radius of 0.82 at 640), the same at any tape generation, stronger at the slow speeds.
+// The standard deviation (of 255) by tenths of the knob:
+VCR_WEAR_GRAIN: [11]f32 = {0, 0.9, 2.4, 4.9, 8.4, 12.25, 16.4, 19.9, 23.2, 26.3, 29.3}
+VCR_WEAR_SPEED: [3]f32 = {1, 1.22, 1.38}
+VCR_WEAR_PERIOD :: 0.0115       // of the width
+VCR_WEAR_RADIUS :: 0.82         // per sample at 640 wide
+
+VcrWearGrain :: struct {
+    a1, a2, innovation: f32,        // y = a1 y1 + a2 y2 + innovation * (u + u - 1)
+    warmup: int,
+}
+
+// The resonator for a width; zero innovation when there is no wear
+VcrWearGrainFor :: proc(wear: f32, speed, width: int) -> (grain: VcrWearGrain) {
+    at: f32 = clamp(wear, 0, 1) * 10
+    k: int = min(int(at), 9)
+    std: f32 = (VCR_WEAR_GRAIN[k] + (VCR_WEAR_GRAIN[k + 1] - VCR_WEAR_GRAIN[k]) * (at - f32(k))) / 255 * VCR_WEAR_SPEED[clamp(speed, 0, 2)]
+    if std <= 0 || width < 4 { return }
+    radius: f32 = math.pow(f32(VCR_WEAR_RADIUS), 640 / f32(width))
+    angle: f32 = min(math.TAU / (VCR_WEAR_PERIOD * f32(width)), 0.9 * math.PI)
+    grain.a1, grain.a2 = 2 * radius * math.cos(angle), -radius * radius
+    // the variance of the output for innovations of variance 1; u + u - 1 has 1/6
+    gain: f32 = (1 - grain.a2) / ((1 + grain.a2) * ((1 - grain.a2) * (1 - grain.a2) - grain.a1 * grain.a1))
+    grain.innovation = std / math.sqrt(gain / 6)
+    grain.warmup = min(int(4 / max(1 - radius, 0.01)), 128)
+    return
+}
+
+vcrWearGrainAdd :: proc(line: []f32, grain: VcrWearGrain, rng: ^Rng) {
+    if grain.innovation <= 0 { return }
+    y1, y2: f32
+    for x in -grain.warmup ..< len(line) {
+        value: f32 = grain.a1 * y1 + grain.a2 * y2 + grain.innovation * (RngFloat(rng) + RngFloat(rng) - 1)
+        y1, y2 = value, y1
+        if x >= 0 { line[x] += value }
+    }
+}
 
 passVcrRows :: proc(ctx: ^Context, rows: ^Rows, vcr: Vcr, total: int) {
     width: int = rows.width
     if width < 4 { return }
     speed_loss: f32 = VCR_SPEED_LOSS[vcr.speed]
-    soft: f32 = clamp(0.35 * vcr.wear + speed_loss, 0, 0.8)
+    soft: f32 = clamp(speed_loss, 0, 0.8)          // wear does not soften: an edge through NTSCRT is the same at any wear
     // the bandwidth of the tape against NTSCRT (fitted on a photo at 135, 270 and 540 wide): the blur is a share of the width, a copy of a copy loses more
     sigma_share: f32 = VCR_BANDWIDTH_SIGMA[clamp(vcr.generation, 0, 3)]
     blur: f32 = sigma_share * f32(width)
     reach: int = vcrBoxReach(blur)
     narrow: f32 = clamp(blur * blur * 0.5, 0, 0.33) if reach == 0 else 0           // under a sample and a half the three tap kernel (1 - 2a, a on each side) has the variance
-    chroma_blur: int = 1 + int(f32(vcr.generation) * 3 + vcr.vaseline * 10 + vcr.wear * 2 + speed_loss * 8)
-    base_noise: f32 = 0.012 * (f32(vcr.generation) + 1.5 * vcr.wear + 3 * speed_loss) + 0.07 * vcr.vaseline
+    chroma_blur: int = 1 + int(f32(vcr.generation) * 3 + vcr.vaseline * 10 + speed_loss * 8)
+    base_noise: f32 = VCR_GENERATION_NOISE[clamp(vcr.generation, 0, 3)] + 0.036 * speed_loss + 0.07 * vcr.vaseline
+    wear_grain: VcrWearGrain = VcrWearGrainFor(vcr.wear, int(vcr.speed), width)
+    // wear takes a little off the colour grain of the deck (Cb 2.1 against 2.6 from a knob of 0.2 on)
+    chroma_grain: f32 = VCR_CHROMA_GRAIN * VCR_CHROMA_SPEED[int(vcr.speed)] * (1 - 0.21 * clamp(vcr.wear * 5, 0, 1))
     scratch_rows: int = int(math.ceil(vcr.scratches * 8))
     blobs: int = 0 if vcr.mold <= 0 else 1 + int(vcr.mold * 8)
     for row in 0 ..< rows.count {
@@ -298,8 +343,10 @@ passVcrRows :: proc(ctx: ^Context, rows: ^Rows, vcr: Vcr, total: int) {
         for plane, k in ([2][]f32{i, q}) {
             own: Rng = RngMix(RngForPass(ctx, .VCR), u64(at_row * 2 + k) + 20000)
             above: Rng = RngMix(RngForPass(ctx, .VCR), u64(at_row * 2 + k - 2) + 20000)
-            vcrGrain(plane, VCR_CHROMA_GRAIN_SHARE * f32(width), VCR_CHROMA_GRAIN, &own, &above)
+            vcrGrain(plane, VCR_CHROMA_GRAIN_SHARE * f32(width), chroma_grain, &own, &above)
         }
+        worn: Rng = RngMix(RngForPass(ctx, .VCR), u64(at_row) + 30000)
+        vcrWearGrainAdd(y, wear_grain, &worn)
         sigma: f32 = base_noise + effects.noise
         for x in 0 ..< width {
             if sigma > 0 {
@@ -307,7 +354,6 @@ passVcrRows :: proc(ctx: ^Context, rows: ^Rows, vcr: Vcr, total: int) {
                 i[x] += 0.2 * sigma * (RngFloat(&rng) + RngFloat(&rng) - 1)
                 q[x] += 0.2 * sigma * (RngFloat(&rng) + RngFloat(&rng) - 1)
             }
-            if vcr.wear > 0 && RngFloat(&rng) < vcr.wear * 0.0015 { y[x] = 1 if RngFloat(&rng) < 0.5 else 0 }   // sparkles where the signal sinks to the FM threshold
             y[x] *= effects.luma_gain
             i[x] *= effects.chroma_gain
             q[x] *= effects.chroma_gain
@@ -376,9 +422,12 @@ passVcrDropouts :: proc(ctx: ^Context, whole: Rows, rows: ^Rows, vcr: Vcr, plane
         at_row: int = rows.first + row
         at: f32 = (f32(at_row) + 0.5) / f32(total)
         copy(rows.scratch[row * width:(row + 1) * width], data[at_row * width:(at_row + 1) * width])
-        if vcr.flaws <= 0 { continue }
+        // worn coating flakes too: the dropouts of NTSCRT at a wear of 0.2 to 0.6 are those of about a third as much on the flaws knob
+        wear_flaws: f32 = max(0.34 * vcr.wear - 0.015, 0)
+        flaws: f32 = math.sqrt(vcr.flaws * vcr.flaws + wear_flaws * wear_flaws)
+        if flaws <= 0 { continue }
         rng: Rng = RngMix(RngForPass(ctx, .VCR), u64(at_row) + 5000)
-        chance: f32 = vcr.flaws * vcr.flaws * 0.22 * (1 + 3 * math.pow(1 - at, 3)) * (1 if vcr.compensation else 2.5)
+        chance: f32 = flaws * flaws * 0.22 * (1 + 3 * math.pow(1 - at, 3)) * (1 if vcr.compensation else 2.5)
         if RngFloat(&rng) >= chance { continue }
         start: int = int(RngFloat(&rng) * f32(width))
         share: f32 = 0.01 + 0.06 * RngFloat(&rng) if vcr.compensation else 0.5 + 0.5 * RngFloat(&rng)
@@ -508,3 +557,58 @@ test_a_picture_through_the_deck_is_the_same_in_bands_as_in_one_run :: proc(t: ^t
     for k in 0 ..< 3 * plane { if whole_storage[k] != part_storage[k] { same = false } }
     testing.expect(t, same, "every row is decided by its own place and the frame")
 }
+
+@(test)
+test_the_grain_of_a_worn_tape_has_the_measured_strength_and_ripple_at_any_width :: proc(t: ^testing.T) {
+    testing.expect_value(t, VcrWearGrainFor(0, 0, 640).innovation, 0)
+    for width in ([?]int{320, 640, 1920}) {
+        grain: VcrWearGrain = VcrWearGrainFor(0.5, 0, width)
+        rng: Rng = {3}
+        line: [1920]f32
+        sum, squares, neighbours, count: f64
+        for _ in 0 ..< 200 {
+            line = {}
+            vcrWearGrainAdd(line[:width], grain, &rng)
+            for x in 1 ..< width {
+                v: f64 = f64(line[x])
+                sum, squares, neighbours, count = sum + v, squares + v * v, neighbours + v * f64(line[x - 1]), count + 1
+            }
+        }
+        std: f64 = math.sqrt(squares / count) * 255
+        testing.expectf(t, abs(std - 12.25) < 0.6, "standard deviation at %d wide: %.2f", width, std)
+        // NTSCRT: neighbours go against nothing at 320 (0.00), together at 640 (0.64) and 1920 (0.94)
+        expected: f64 = -0.1 if width == 320 else 0.64 if width == 640 else 0.95
+        testing.expectf(t, abs(neighbours / squares - expected) < 0.08, "neighbour correlation at %d wide: %.2f", width, neighbours / squares)
+        testing.expectf(t, abs(sum / count) * 255 < 0.5, "no shift of the level at %d wide", width)
+    }
+}
+
+@(test)
+test_a_worn_tape_has_dropouts_with_no_flaws_set :: proc(t: ^testing.T) {
+    WIDTH, HEIGHT :: 160, 240
+    values: ControlValues = ControlDefaults()
+    PresetRead(`{"version": 4, "glitch": {"enabled": true, "values": {"vcr": 1, "tape_wear": 0.6}}}`, &values)
+    source: []f32 = make([]f32, WIDTH * HEIGHT * 4)
+    result: []f32 = make([]f32, WIDTH * HEIGHT * 4)
+    defer delete(source)
+    defer delete(result)
+    for i in 0 ..< len(source) { source[i] = 0.5 }
+    settings: Settings = SettingsFromValues(values)
+    storage: []f32 = make([]f32, WorkspaceFloats(WIDTH, HEIGHT, false, false, true))
+    defer delete(storage)
+    rows: int
+    for frame in 0 ..< 8 {
+        workspace: Workspace = WorkspaceMake(storage, WIDTH, HEIGHT, true)
+        field: Field = FieldOf(settings.use_field, frame)
+        for y in 0 ..< HEIGHT { FieldLoadRow(&workspace, field, y, source[y * WIDTH * 4:(y + 1) * WIDTH * 4]) }
+        EffectRun(&workspace, &settings, field, frame, {1, 1})
+        for y in 0 ..< HEIGHT { FieldStoreRow(&workspace, y, result[y * WIDTH * 4:(y + 1) * WIDTH * 4]) }
+        for y in 0 ..< HEIGHT {
+            strong: int
+            for x in 0 ..< WIDTH { if abs(result[(y * WIDTH + x) * 4 + 1] - 0.5) > 0.42 { strong += 1 } }
+            if strong >= 2 { rows += 1 }
+        }
+    }
+    testing.expectf(t, rows > 0, "no dropout in eight frames of a worn tape")
+}
+

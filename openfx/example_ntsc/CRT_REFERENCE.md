@@ -226,3 +226,15 @@ Flat grey (or one flat colour), one stage on, many seeds; compared are standard 
 - `tape_mold` is close (13.3 against 14.0); a new tape matches.
 Used by the 46 looks: scratches and creases 10, wear and edge damage 9, head wear 8 (up to 0.28), mold 7, tracking 3 (up to 0.11), sticky and vaseline 2.
 
+## Tape wear (2026-12-07)
+
+NTSCRT weakens the FM carrier with wear (the knob follows a curve to -18.5 dB) and the head noise comes through the demodulator. Measured on a flat grey and fitted instead of simulated (`VcrWearGrainFor`):
+a band pass ripple along each row, none from row to row, 1.15% of the width long (a two pole resonator, radius 0.82 per sample at 640, matches the correlations at 320 to 1920 wide); standard deviation by the knob
+0.9 / 2.4 / 4.9 / 8.4 / 12.3 / 16.4 / 23.2 / 29.3 at 0.1 to 0.6, 0.8, 1; x1.22 at LP and x1.38 at EP; the same at any generation. Ours is within 0.05 of it. Wear does not soften the picture (an edge is unchanged),
+takes a little off the colour grain, and flakes the coating: dropouts as of about 0.34 x wear on the flaws knob (rows per frame at 0.2 / 0.4 / 0.6: 0.3 / 2.1 / 5.5 there, 1 / 3 / 5 ours).
+The grain of copied tapes (generation 1 to 3) was about twice NTSCRT's and is now fitted too, and the colour grain rises at the slow speeds.
+
+**Old looks:** before look version 3 Wear, Oxide flaws, Scratches and Edge damage ran on straight lines; NTSCRT moves such values onto its curves when it reads them (`GlitchSettings::upgraded`) and so does `PresetRead`
+now. A look with a `glitch` block and no `digital` one also has its version read now (it counted as version 2 before). `dirty_vcr`'s wear of 0.57 is 0.22 today.
+The looks that use wear came closer on three photos (`90s_vhs_bootleg` 25.2 -> 23.1, 23.3 -> 21.0, 25.0 -> 22.7), none further.
+

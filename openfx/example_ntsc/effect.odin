@@ -604,7 +604,7 @@ wholeFrameField :: proc(runner: Runner, band: ^Band, settings: ^Settings, ctx: ^
     }
     if settings.vcr.enabled {
         runBand(runner, band, .VCR_ROWS)
-        if settings.vcr.flaws > 0 {
+        if settings.vcr.flaws > 0 || settings.vcr.wear > 0 {         // a worn tape flakes too
             for plane in 0 ..< 3 {
                 band.plane = plane
                 runBand(runner, band, .VCR_DROPOUTS)

@@ -111,6 +111,27 @@ presetNumber :: proc(value: json.Value) -> (number: f64, ok: bool) {
     return
 }
 
+// Before version 3 a look of NTSCRT had Wear, Oxide flaws, Scratches and Edge damage on straight lines above half; since then each slider follows a measured curve. An old setting becomes
+// the position that damages the tape the same (`GlitchSettings::upgraded`: `amount_in_027`, then the inverse of the curve of 0.28, `knob_in_028`).
+@(private="file")
+presetTapeKnobBeforeCurves :: proc(control: Control, knob: f64) -> f64 {
+    curve: [11]f64
+    gain: f64
+    #partial switch control {
+    case .VCR_WEAR: curve, gain = {0, 0.259, 0.648, 0.955, 1.202, 1.391, 1.540, 1.640, 1.724, 1.785, 1.850}, 0.85
+    case .VCR_FLAWS: curve, gain = {0, 0.195, 0.473, 0.754, 0.931, 1.120, 1.322, 1.607, 2.124, 2.480, 3.0}, 2
+    case .VCR_SCRATCHES: curve, gain = {0, 0.759, 1.281, 1.822, 2.073, 2.289, 2.516, 2.777, 3.069, 3.430, 4.0}, 3
+    case .VCR_EDGE_DAMAGE: curve, gain = {0, 0.703, 0.743, 0.800, 0.888, 0.934, 0.987, 1.056, 1.190, 1.329, 1.45}, 0.45
+    case: return knob
+    }
+    k: f64 = clamp(knob, 0, 1)
+    amount: f64 = min(k if k <= 0.5 else k + gain * (k - 0.5) / 0.5, curve[10])
+    for i in 0 ..< 10 {
+        if amount <= curve[i + 1] { return (f64(i) + (amount - curve[i]) / (curve[i + 1] - curve[i])) / 10 }
+    }
+    return 1
+}
+
 // Quality as the looks of NTSCRT before its version 0.19 (look version 1) stored it: the JPEG quality scale (2 + 93 u), as the slider value that gives the same quantiser today
 // (`DigitalCodec::quality_from_jpeg_scale`). Without this a version 1 look is read as a far coarser picture than it was made for (the grey, blotchy webcam).
 PresetQualityFromJpegScale :: proc(old: f64) -> f64 {
@@ -157,7 +178,7 @@ PresetRead :: proc(text: string, values: ^ControlValues, allocator := context.te
     presetStartOfTimeline(object)
     // the version of a look file: NTSCRT keeps old files readable by converting what changed meaning since (a file of ntsc-rs has no version that matters here)
     version: f64 = 2
-    if number, has := presetNumber(root.(json.Object)["version"]); has && root.(json.Object)["digital"] != nil { version = number }
+    if number, has := presetNumber(root.(json.Object)["version"]); has && (root.(json.Object)["digital"] != nil || root.(json.Object)["glitch"] != nil) { version = number }
     // NTSCRT looks keep the settings of the NTSC stage one level down
     if stage, has_stage := object["ntsc"].(json.Object); has_stage {
         if settings, has_settings := stage["settings"].(json.Object); has_settings { object = settings }
@@ -285,6 +306,7 @@ PresetRead :: proc(text: string, values: ^ControlValues, allocator := context.te
         if !is_number { continue }
         if control == .RF_GHOST_DELAY { number *= PRESET_SAMPLES_PER_MICROSECOND }
         // before version 4 the knob was the tension itself; above half it now goes four times as far, so an older setting becomes the position that gives the same tension
+        if version < 3 { number = presetTapeKnobBeforeCurves(control, number) }
         if control == .VCR_BACK_TENSION && version < 4 && abs(number) > 0.5 { number = (1 if number > 0 else -1) * (min(abs(number), 1) + 3) / 7 }
         values[control] = ControlClamp(control, number)
         named += 1
@@ -315,7 +337,7 @@ PresetWrite :: proc(values: ControlValues, builder: ^strings.Builder) {
 
 @(test)
 test_a_look_with_a_tape_sets_the_deck_and_old_ids_become_the_knobs_that_replaced_them :: proc(t: ^testing.T) {
-    deck: string = `{"glitch": {"enabled": true, "values": {"vcr": 1, "tape_wear": 0.5, "head_switch": 4, "tape_speed": 2, "crinkle": 0.5, "tracking": 0.5}}}`
+    deck: string = `{"version": 3, "glitch": {"enabled": true, "values": {"vcr": 1, "tape_wear": 0.5, "head_switch": 4, "tape_speed": 2, "crinkle": 0.5, "tracking": 0.5}}}`
     values: ControlValues = ControlDefaults()
     _, ok := PresetRead(deck, &values)
     testing.expect(t, ok)
@@ -546,3 +568,17 @@ test_a_look_of_version_1_has_its_quality_on_the_jpeg_scale_and_its_exposure_beco
     testing.expect_value(t, PresetQualityFromJpegScale(1), 1)
     testing.expect_value(t, PresetQualityFromJpegScale(0), 0)
 }
+
+@(test)
+test_the_tape_knobs_of_an_old_look_move_onto_the_curves :: proc(t: ^testing.T) {
+    values: ControlValues = ControlDefaults()
+    PresetRead(`{"version": 2, "glitch": {"enabled": true, "values": {"vcr": 1, "tape_wear": 0.5757, "tape_scratches": 0.3, "head_wear": 0.3}}}`, &values)
+    // 0.5757 was an amount of 0.704, which the curve of today has at 0.22; head wear has no curve
+    testing.expectf(t, abs(values[.VCR_WEAR] - 0.2144) < 0.005, "wear: %v", values[.VCR_WEAR])
+    testing.expectf(t, abs(values[.VCR_SCRATCHES] - 0.3 / 0.759 * 0.1) < 0.001, "scratches: %v", values[.VCR_SCRATCHES])
+    testing.expect_value(t, values[.VCR_HEAD_WEAR], 0.3)
+    values = ControlDefaults()
+    PresetRead(`{"version": 3, "glitch": {"enabled": true, "values": {"vcr": 1, "tape_wear": 0.5757}}}`, &values)
+    testing.expect_value(t, values[.VCR_WEAR], 0.5757)
+}
+
