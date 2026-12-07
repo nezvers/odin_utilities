@@ -14,7 +14,7 @@ import "core:net"
 import "core:testing"
 import serial "../serial"
 
-INVITE_VERSION :: u8(6)            // also stands for the packet format of the link: 6 has a 64 message window
+INVITE_VERSION :: u8(7)            // also stands for the packet format of the link
 NAME_MAX :: 24
 SECRET_SIZE :: 16                   // the key material of a session: only an INVITE carries it
 MAX_CANDIDATES :: 6
