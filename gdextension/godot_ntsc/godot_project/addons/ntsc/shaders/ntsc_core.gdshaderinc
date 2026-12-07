@@ -265,6 +265,18 @@ vec3 ntsc_mask(vec2 pixel, float width) {
 }
 #endif
 
+#ifdef NTSC_CRT
+// The picture on scanline `k`, which sits `offset` of a line below the middle of its place. NTSC_LINES: a pass of the compositor has worked the lines out into `ntsc_lines`
+// (a row of that texture is a line, the first one line -1), so a line is done once and not for every pixel row it lights.
+vec3 ntsc_scanline(float x, float k, float offset, float lines, float pixel) {
+#ifdef NTSC_LINES
+    return textureLod(ntsc_lines, vec2(x, (k + 1.5) / float(textureSize(ntsc_lines, 0).y)), 0.0).rgb;
+#else
+    return ntsc_source(vec2(x, (k + 0.5 + offset) / lines), pixel);
+#endif
+}
+#endif
+
 // The whole effect for the pixel at uv of a picture of `size` pixels
 vec3 ntsc_effect(vec2 uv, vec2 size) {
 #ifdef NTSC_CRT
@@ -286,8 +298,7 @@ vec3 ntsc_effect(vec2 uv, vec2 size) {
     if (p[3].z > 0.5) {
         // one line: a smoothstep beam whose width follows the colour, averaged over the height of the pixel (its mean is a half whatever the width)
         float v = glass.y * lines - p[8].z;
-        float middle = (floor(v) + 0.5 + p[8].z) / lines;
-        vec3 color = pow(ntsc_source(vec2(glass.x, middle), 1.0 / size.x), gamma);
+        vec3 color = pow(ntsc_scanline(glass.x, floor(v), p[8].z, lines, 1.0 / size.x), gamma);
         vec3 wide = max(vec3(p[5].x) + (p[5].y - p[5].x) * pow(color, vec3(1.0 / max(p[3].y, 0.05))), vec3(0.05));
         for (int s = 0; s < 4; s++) {
             float d = abs(fract(v + ((float(s) + 0.5) / 4.0 - 0.5) * lines / size.y) - 0.5);
@@ -298,10 +309,8 @@ vec3 ntsc_effect(vec2 uv, vec2 size) {
         float v = glass.y * lines - 0.5 - p[8].z;
         float first = floor(v);
         float fp = v - first;
-        float y0 = (clamp(first, 0.0, lines - 1.0) + 0.5) / lines;
-        float y1 = (clamp(first + 1.0, 0.0, lines - 1.0) + 0.5) / lines;
-        vec3 c0 = pow(ntsc_source(vec2(glass.x, y0), 1.0 / size.x), gamma);
-        vec3 c1 = pow(ntsc_source(vec2(glass.x, y1), 1.0 / size.x), gamma);
+        vec3 c0 = pow(ntsc_scanline(glass.x, clamp(first, 0.0, lines - 1.0), 0.0, lines, 1.0 / size.x), gamma);
+        vec3 c1 = pow(ntsc_scanline(glass.x, clamp(first + 1.0, 0.0, lines - 1.0), 0.0, lines, 1.0 / size.x), gamma);
         float low = p[5].x * 1.44;
         float high = p[5].y / 1.5;
         vec3 width0 = vec3(low) + (high - low) * c0;

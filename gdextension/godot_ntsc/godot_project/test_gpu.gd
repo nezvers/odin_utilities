@@ -239,6 +239,24 @@ func _run(picture: Image) -> void:
 	_screen.visible = false
 	_look.overrides = {}
 
+	# the scanlines worked out once give the picture of working them out for every pixel: to the last level on a flat tube, nearly on a curved one (a pixel row reads between two columns)
+	if _compositing:
+		for part in [["flat", "dirty_vcr", {}, 0.05], ["one_line_beam", "crt_aperture_mask", {}, 0.05], ["small_picture", "medium_vhs", {}, 0.05], ["curved", "dirty_vcr", {"crt_curvature": 1}, 4.0]]:
+			_look.look_path = "res://looks/%s.json" % part[1]
+			_look.overrides = part[2]
+			_effect.enabled = true
+			var once := await _grab()
+			_effect.share_scanlines = false
+			var each := await _grab()
+			_effect.share_scanlines = true
+			once.save_png(_out + "lines_" + part[0] + ".png")
+			each.save_png(_out + "lines_" + part[0] + "_each.png")
+			print("%-20s scanlines once against for every pixel: %.3f (%s)" % [part[0], _difference(once, each), " ".join(_look.stage_defines()).replace("NTSC_", "").to_lower()])
+			check(_difference(once, each) < part[3], "%s: the scanlines made once are the same picture" % part[0])
+			check(_difference(once, plain) > 3.0, "%s: and the effect is there" % part[0])
+		_effect.enabled = false
+		_look.overrides = {}
+
 	# a picture of its own instead of what is behind: the same result
 	_look.look_path = "res://looks/mild_vhs.json"
 	_screen.visible = true
