@@ -1353,7 +1353,10 @@ LinkHandleDatagram :: proc(link: ^Link, from: net.Endpoint, data: []byte, now_ms
             LinkHandleAck(peer, GetU16BE(body[0:]), u64(GetU32BE(body[2:])) << 32 | u64(GetU32BE(body[6:])), now_ms)
         }
     case .RTC:
-        LinkRtcSignal(link, peer_index, body, now_ms)
+        // descriptions travel by the relay; one from the channel itself could close that channel while it is being read
+        if _, through_channel := RtcEndpointSlot(from); !through_channel {
+            LinkRtcSignal(link, peer_index, body, now_ms)
+        }
     case .PROBE:
         PeerProbeReceived(link, peer, body)
     case .PROBE_ACK:

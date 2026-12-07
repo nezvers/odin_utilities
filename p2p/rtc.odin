@@ -19,6 +19,7 @@ RTC_TIMEOUT_MS :: 15000             // an attempt that has no open channel by th
 RTC_RETRY_MS :: 10000
 RTC_ATTEMPTS :: 3                   // in a row without success; an open channel starts the count again
 RTC_ASKS :: 5                       // how often a side that only answers asks for an offer
+RTC_ACCEPT_MS :: 5000               // an answering side takes a new attempt of a peer this long after the last one at the soonest
 RTC_SILENCE_MS :: 3000              // the keepalive comes every second: this quiet, the channel is not carrying
 
 RtcState :: enum {
@@ -56,6 +57,7 @@ RtcPeer :: struct {
     started_ms: i64,
     sent_ms: i64,
     ended_ms: i64,
+    accepted_ms: i64,               // when we last answered an offer of this peer, 0: never
     rx_ms: i64,                     // last datagram through the channel
     local: [RTC_SDP_MAX]byte,
     local_length: int,
@@ -195,6 +197,10 @@ LinkRtcSignal :: proc(link: ^Link, slot: int, body: []byte, now_ms: i64) {
             return
         }
         if rtc.peer_id != peer.id || generation != rtc.generation {
+            // each one makes keys and sends packets where the offer says: the offer is repeated, so a real one only waits
+            if rtc.peer_id == peer.id && rtc.accepted_ms != 0 && now_ms - rtc.accepted_ms < RTC_ACCEPT_MS {
+                return
+            }
             // a new attempt of the other side: ours for an older one is worth nothing now
             RtcFallBack(link, slot)
             RtcEnd(link, slot, now_ms)
@@ -217,6 +223,7 @@ LinkRtcSignal :: proc(link: ^Link, slot: int, body: []byte, now_ms: i64) {
     } else {
         rtc.handle = driver.open(driver.user, rtc.remote[:rtc.remote_length])
         rtc.started_ms, rtc.sent_ms, rtc.rx_ms = now_ms, now_ms - RTC_SIGNAL_MS, now_ms
+        rtc.accepted_ms = max(now_ms, 1)
     }
 }
 
@@ -234,7 +241,7 @@ LinkRtcUpdate :: proc(link: ^Link, now_ms: i64) {
             // gone, or the slot has another peer now
             if rtc.handle != 0 || rtc.peer_id != 0 {
                 RtcEnd(link, slot, now_ms)
-                rtc.peer_id, rtc.attempts, rtc.generation, rtc.ended_ms = 0, 0, 0, 0
+                rtc.peer_id, rtc.attempts, rtc.generation, rtc.ended_ms, rtc.accepted_ms = 0, 0, 0, 0, 0
                 rtc.asked, rtc.asks = false, 0
             }
             if peer.state != .CONNECTED {
@@ -265,8 +272,12 @@ LinkRtcUpdate :: proc(link: ^Link, now_ms: i64) {
         if driver.update != nil {
             driver.update(driver.user, rtc.handle)
         }
+        handle: i32 = rtc.handle
         for _ in 0 ..< DATAGRAMS_PER_UPDATE {
-            length: int = driver.receive(driver.user, rtc.handle, buffer[:])
+            if rtc.handle != handle {
+                break               // what was read ended this attempt
+            }
+            length: int = driver.receive(driver.user, handle, buffer[:])
             if length <= 0 {
                 break
             }
@@ -278,7 +289,7 @@ LinkRtcUpdate :: proc(link: ^Link, now_ms: i64) {
                 break
             }
         }
-        if peer.state != .CONNECTED {
+        if peer.state != .CONNECTED || rtc.handle != handle {
             continue
         }
 

@@ -63,6 +63,9 @@ StunHandle :: proc(rtc: ^WebRtc, from: net.Endpoint, data: []byte) -> bool {
         if integrity_at < 0 || !StunVerify(data, integrity_at, rtc.password[:]) {
             return true
         }
+        if StunReplayed(rtc, data[8:20], from) {
+            return true
+        }
         StunValidate(rtc, from)
         // the address the page nominates is the one it listens on; before that any checked one will do
         if use_candidate || !rtc.nominated {
@@ -86,12 +89,38 @@ StunHandle :: proc(rtc: ^WebRtc, from: net.Endpoint, data: []byte) -> bool {
     return false
 }
 
+// The signature does not cover the address, so someone who sees a check can send it again from another one. The page repeats a check from
+// where it sent it first; the same check from elsewhere is a copy.
+@(private)
+StunReplayed :: proc(rtc: ^WebRtc, transaction: []byte, from: net.Endpoint) -> bool {
+    for &seen in rtc.seen[:min(rtc.seen_count, SEEN_CHECKS)] {
+        if string(seen.transaction[:]) == string(transaction) {
+            return seen.from != from
+        }
+    }
+    slot: ^SeenCheck = &rtc.seen[rtc.seen_count % SEEN_CHECKS]
+    copy(slot.transaction[:], transaction)
+    slot.from = from
+    rtc.seen_count += 1
+    return false
+}
+
+// When all places are taken the oldest goes, but never the one we are sending to
 @(private)
 StunValidate :: proc(rtc: ^WebRtc, from: net.Endpoint) {
-    if !is_validated(rtc, from) && rtc.validated_count < VALIDATED {
+    if is_validated(rtc, from) {
+        return
+    }
+    if rtc.validated_count < VALIDATED {
         rtc.validated[rtc.validated_count] = from
         rtc.validated_count += 1
+        return
     }
+    if rtc.has_remote && rtc.validated[rtc.validated_next] == rtc.remote {
+        rtc.validated_next = (rtc.validated_next + 1) % VALIDATED
+    }
+    rtc.validated[rtc.validated_next] = from
+    rtc.validated_next = (rtc.validated_next + 1) % VALIDATED
 }
 
 // The signature covers the message up to the attribute, with the length in the header ending right after it

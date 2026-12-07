@@ -36,7 +36,12 @@ RtcNativeDriver :: proc(link: ^Link) -> RtcDriver {
                 }
                 rtc: ^webrtc.WebRtc = new(webrtc.WebRtc, runtime.heap_allocator())
                 output: webrtc.Output = {user = link, send = proc(user: rawptr, to: net.Endpoint, data: []byte) {
-                    LinkSendRaw(cast(^Link)user, to, data)
+                    // the addresses come from the other side: never one of the made up ones that stand for a relay or a channel
+                    _, relay := DerpEndpointSlot(to)
+                    _, channel := RtcEndpointSlot(to)
+                    if !relay && !channel {
+                        LinkSendRaw(cast(^Link)user, to, data)
+                    }
                 }}
                 if !webrtc.WebRtcInit(rtc, offer, addresses[:count], output, LinkNow()) {
                     free(rtc, runtime.heap_allocator())
