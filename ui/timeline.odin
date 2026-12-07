@@ -77,6 +77,7 @@ TimelineClip :: struct {
     drag_track: int,
     body: ClipBody,             // what the clip shows inside of itself (clip_body.odin)
     muted: bool,                // the header button "M": the program does not play the clip
+    locked: bool,               // the person cannot move, trim, change or remove it (it can be selected and copied, a copy is locked too); the program still can
     fadeable: bool,             // the clip has fade handles at its top corners (an audio clip: the program sets it)
     fade_in: f64,               // the fades in the units of the timeline, from the start and from the end of the clip; drag the handles
     fade_out: f64,
@@ -197,6 +198,7 @@ TimelineCopyEntry :: struct {
     color: Color,
     user: rawptr,
     muted: bool,
+    locked: bool,
     gain_db: f32,
     fadeable: bool,
     fade_in: f64,
@@ -549,7 +551,7 @@ TimelineCopy :: proc(timeline: ^Timeline) -> int {
     for clip, handle in hm.iterate(&it) {
         if !clip.selected || timeline.copy_count >= len(timeline.copies) { continue }
         entry: ^TimelineCopyEntry = &timeline.copies[timeline.copy_count]
-        entry^ = {source = handle, track_offset = TimelineTrackIndex(timeline, clip.track) - top, start_offset = clip.start - earliest, length = clip.length, color = clip.color, user = clip.user, muted = clip.muted, gain_db = clip.gain_db, fadeable = clip.fadeable, fade_in = clip.fade_in, fade_out = clip.fade_out, fade_in_shape = clip.fade_in_shape, fade_out_shape = clip.fade_out_shape}
+        entry^ = {source = handle, track_offset = TimelineTrackIndex(timeline, clip.track) - top, start_offset = clip.start - earliest, length = clip.length, color = clip.color, user = clip.user, muted = clip.muted, locked = clip.locked, gain_db = clip.gain_db, fadeable = clip.fadeable, fade_in = clip.fade_in, fade_out = clip.fade_out, fade_in_shape = clip.fade_in_shape, fade_out_shape = clip.fade_out_shape}
         entry.name, entry.name_length = clip.name, clip.name_length
         timeline.copy_count += 1
     }
@@ -573,7 +575,7 @@ TimelinePaste :: proc(timeline: ^Timeline, time: f64, track: int = -1, linked: b
         owner: ^TimelineTrack = TimelineTrackGet(timeline, target)
         if owner == nil || owner.kind != .CLIPS || entry.length < timeline.rules.min_length { continue }
         if timeline.rules.can_place != nil && !timeline.rules.can_place(timeline, nil, target, start, entry.length, timeline.rules.user) { continue }
-        clip: TimelineClip = {track = target, start = start, length = entry.length, user = entry.user, color = entry.color, muted = entry.muted, gain_db = entry.gain_db, fadeable = entry.fadeable, fade_in = entry.fade_in, fade_out = entry.fade_out, fade_in_shape = entry.fade_in_shape, fade_out_shape = entry.fade_out_shape}
+        clip: TimelineClip = {track = target, start = start, length = entry.length, user = entry.user, color = entry.color, muted = entry.muted, locked = entry.locked, gain_db = entry.gain_db, fadeable = entry.fadeable, fade_in = entry.fade_in, fade_out = entry.fade_out, fade_in_shape = entry.fade_in_shape, fade_out_shape = entry.fade_out_shape}
         clip.name, clip.name_length = entry.name, entry.name_length
         handle, ok := hm.add(&timeline.clips, clip)
         if !ok { break }
@@ -707,7 +709,7 @@ TimelineClipsStretch :: proc(timeline: ^Timeline, anchor: f64, scale: f64) -> (m
     factor: f64 = max(scale, 0)
     it := hm.iterator_make(&timeline.clips)
     for clip, handle in hm.iterate(&it) {
-        if !clip.selected { continue }
+        if !clip.selected || clip.locked { continue }
         // the stretch is made from the snapshot, but a clip that could not be there keeps its last good place: nothing here asks for another one
         if TimelineClipPlace(timeline, handle, clip.track, max(anchor + (clip.drag_start - anchor) * factor, 0), clip.drag_length * factor) { moved += 1 }
     }

@@ -175,7 +175,7 @@ timelineLinkedCopies :: proc(timeline: ^Timeline) {
     count: int
     it := hm.iterator_make(&timeline.clips)
     for other, handle in hm.iterate(&it) {
-        if other.selected && count < len(sources) {
+        if other.selected && !other.locked && count < len(sources) {
             sources[count] = handle
             count += 1
         }
@@ -437,6 +437,7 @@ timelinePick :: proc(timeline: ^Timeline, view: ^TimelineView, style: ^TimelineS
         found = handle
         best_selected = clip.selected
         zone = .BODY
+        if clip.locked { continue }     // no edges, buttons or handles: a press anywhere only selects
         if rect.z >= style.edge * 3 {
             if point.x - rect.x <= style.edge { zone = .LEFT_EDGE }
             if rect.x + rect.z - point.x <= style.edge { zone = .RIGHT_EDGE }
@@ -661,12 +662,12 @@ UiTimeline :: proc(ctx: ^Context, name: string, timeline: ^Timeline, view: ^Time
             }
         case view.hover_clip != {}:
             clip: ^TimelineClip = TimelineClipGet(timeline, view.hover_clip)
-            locked: bool = TimelineTrackGet(timeline, clip.track).flags >= {.LOCKED}
+            locked: bool = clip.locked || TimelineTrackGet(timeline, clip.track).flags >= {.LOCKED}
             if shift && zone == .BODY && clip.selected && !locked {
                 view.link_pending, view.link_toggle = true, true    // decided at the release or at the first move
             } else if shift {
                 clip.selected = !clip.selected
-                view.link_pending = clip.selected && zone == .BODY
+                view.link_pending = clip.selected && zone == .BODY && !locked
             } else if !clip.selected {
                 TimelineSelectClear(timeline)
                 clip.selected = true
@@ -692,7 +693,7 @@ UiTimeline :: proc(ctx: ^Context, name: string, timeline: ^Timeline, view: ^Time
                     count: int
                     clips := hm.iterator_make(&timeline.clips)
                     for other, _ in hm.iterate(&clips) {
-                        if other.selected { first, last, count = min(first, other.start), max(last, other.start + other.length), count + 1 }
+                        if other.selected && !other.locked { first, last, count = min(first, other.start), max(last, other.start + other.length), count + 1 }
                     }
                     if count >= 2 && last > first {
                         view.gesture = .STRETCH_CLIPS
@@ -873,7 +874,7 @@ UiTimeline :: proc(ctx: ^Context, name: string, timeline: ^Timeline, view: ^Time
                     earliest: f64 = f64(INFINITE)
                     it := hm.iterator_make(&timeline.clips)
                     for other, _ in hm.iterate(&it) {
-                        if other.selected { earliest = min(earliest, other.drag_start) }
+                        if other.selected && !other.locked { earliest = min(earliest, other.drag_start) }
                     }
                     shift_time = max(shift_time, -earliest)
                     track_shift: int = (row - view.grab_track) if row >= 0 else 0
@@ -883,7 +884,7 @@ UiTimeline :: proc(ctx: ^Context, name: string, timeline: ^Timeline, view: ^Time
                     }
                     it = hm.iterator_make(&timeline.clips)
                     for other, handle in hm.iterate(&it) {
-                        if !other.selected { continue }
+                        if !other.selected || other.locked { continue }
                         target: int = clamp(other.drag_track + track_shift, 0, timeline.track_count - 1)
                         destination: TrackHandle = timeline.order[target]
                         if TimelineTrackGet(timeline, destination).flags >= {.LOCKED} { destination = other.track }
@@ -966,7 +967,7 @@ UiTimeline :: proc(ctx: ^Context, name: string, timeline: ^Timeline, view: ^Time
             removed = false
             it := hm.iterator_make(&timeline.clips)
             for clip, handle in hm.iterate(&it) {
-                if clip.selected {
+                if clip.selected && !clip.locked {
                     TimelineClipRemove(timeline, handle)
                     removed = true
                     break
@@ -1000,7 +1001,7 @@ UiTimeline :: proc(ctx: ^Context, name: string, timeline: ^Timeline, view: ^Time
                 removed = false
                 it := hm.iterator_make(&timeline.clips)
                 for clip, handle in hm.iterate(&it) {
-                    if clip.selected {
+                    if clip.selected && !clip.locked {
                         TimelineClipRemove(timeline, handle)
                         removed = true
                         break
@@ -1115,13 +1116,14 @@ TimelineDraw :: proc(ctx: ^Context, info: ^DrawInfo) {
                 if view.hover_clip == handle { draw.flags += {.HOVERED} }
                 if view.gesture_clip == handle && view.gesture != .NONE { draw.flags += {.PRESSED} }
                 if .MUTED in track.flags { draw.flags += {.DISABLED} }
-                draw.muted, draw.gain_db = clip.muted, clip.gain_db
+                draw.muted, draw.gain_db, draw.locked = clip.muted, clip.gain_db, clip.locked
                 draw.header_mute, draw.header_knob, draw.header = TimelineClipHeader(rect, style.edge, clip.fadeable)
                 if clip.fadeable {
                     draw.fadeable, draw.fade_in, draw.fade_out = true, clip.fade_in, clip.fade_out
                     draw.fade_in_shape, draw.fade_out_shape = clip.fade_in_shape, clip.fade_out_shape
                     draw.fade_in_handle, draw.fade_out_handle, draw.fade_handles = TimelineClipFadeHandles(rect, timelineFadePixels(view, clip, clip.fade_in, false), timelineFadePixels(view, clip, clip.fade_out, true))
                 }
+                if clip.locked { draw.header, draw.fade_handles = false, false }
                 if view.hover_clip == handle { draw.hover_zone = view.hover_zone }
                 style.draw_clip(ctx, &draw)
             }
