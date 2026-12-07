@@ -8443,3 +8443,115 @@ test_a_combo_box_that_reports_the_same_option_does_so_for_enter_and_a_click_only
     testing.expect_value(t, harness.ctx.problems, Problems{})
 }
 
+// A stroke in the controller lane puts a point on every snap step it passes (the value in a straight line between the places), a Shift stroke wipes them
+@(test)
+test_a_stroke_in_the_controller_lane_sets_and_wipes_points :: proc(t: ^testing.T) {
+    roll: PianoRoll
+    storage: [64]PianoControlPoint
+    controls: PianoControls = {points = storage[:], limit = 8}
+    view: PianoRollView = {zoom = 40, snap = 0.25, controls = &controls, roll = &roll}
+    areas: PianoAreas = PianoRollAreas(&view, {0, 0, 600, 320})
+    low: f32 = areas.lane.y + areas.lane.w - 4                 // the bottom of the lane is the value 0
+    high: f32 = areas.lane.y + 4
+    view.gesture = .CONTROL
+    view.control_beat = -1
+    pianoStroke(&view, areas, {areas.grid.x + 40, low})        // beat 1, value 0
+    pianoStroke(&view, areas, {areas.grid.x + 80, high})       // beat 2, value 1
+    testing.expect_value(t, controls.count, 5)
+    testing.expect(t, controls.points[0].beat == 1 && controls.points[0].value == 0 && controls.points[4].beat == 2 && controls.points[4].value == 1, "from the first place to the last")
+    testing.expect(t, abs(controls.points[2].value - 0.5) < 1e-6, "in a straight line")
+    testing.expect(t, roll.serial > 0)
+    view.control_beat = -1
+    pianoStroke(&view, areas, {areas.grid.x + 600, high})      // far to the right: held back at the end of the clip, one step before it
+    testing.expect(t, controls.points[controls.count - 1].beat == 7.75)
+    view.gesture, view.control_beat = .CONTROL_ERASE, -1
+    pianoStroke(&view, areas, {areas.grid.x + 40, low})
+    pianoStroke(&view, areas, {areas.grid.x + 80, low})
+    testing.expect(t, controls.count == 1 && controls.points[0].beat == 7.75, "the points between the places are wiped")
+    // a line (Ctrl): laid from the press to the pointer over what was there, and moving the pointer takes the earlier line back
+    backup: [64]PianoControlPoint
+    controls.backup = backup[:]
+    controls.count = 0
+    PianoControlSet(&controls, 0.5, 0.2)
+    PianoControlSet(&controls, 4, 0.9)
+    controls.backup_count = controls.count
+    copy(controls.backup[:controls.count], controls.points[:controls.count])
+    view.gesture, view.control_beat, view.control_value = .CONTROL_LINE, 1, 0
+    pianoStroke(&view, areas, {areas.grid.x + 200, high})      // beat 5, value 1
+    testing.expect(t, controls.count == 18 && controls.points[0].beat == 0.5 && controls.points[1].beat == 1 && controls.points[17].beat == 5, "the point inside of the line went, the one outside stayed")
+    testing.expect(t, abs(controls.points[9].value - 0.5) < 1e-6, "a straight line")
+    pianoStroke(&view, areas, {areas.grid.x + 80, high})       // shorter: beat 2
+    testing.expect(t, controls.count == 7 && controls.points[6].beat == 4 && controls.points[6].value == 0.9, "the part of the first line past the pointer is gone, the old point is back")
+    controls.count = 0
+    testing.expect(t, PianoControlSet(&controls, 3, 0.5) && controls.points[0].beat == 3, "an insert keeps the order")
+    testing.expect(t, !PianoControlSet(&controls, 3, 0.5), "the same value again is no change")
+}
+
+// Alt in the controller lane: a box selects points, dragging a selected point moves all selected ones in time (on the grid) and in value, Delete wipes them
+@(test)
+test_selected_points_of_the_controller_lane_move_and_go :: proc(t: ^testing.T) {
+    roll: PianoRoll
+    storage, backup: [32]PianoControlPoint
+    controls: PianoControls = {points = storage[:], backup = backup[:], limit = 8}
+    view: PianoRollView = {zoom = 40, snap = 0.25, controls = &controls, roll = &roll}
+    areas: PianoAreas = PianoRollAreas(&view, {0, 0, 600, 320})
+    PianoControlSet(&controls, 1, 0.2)
+    PianoControlSet(&controls, 2, 0.4)
+    PianoControlSet(&controls, 3, 0.6)
+    PianoControlSet(&controls, 4, 0.8)
+    testing.expect_value(t, pianoControlAt(&controls, &view, areas, {PianoRollBeatX(&view, areas, 2), pianoControlY(areas, 0.4) + 3}), 1)
+    testing.expect_value(t, pianoControlAt(&controls, &view, areas, {PianoRollBeatX(&view, areas, 2) + 20, pianoControlY(areas, 0.4)}), -1)
+    // a box over beats 1.5 .. 3.5 selects the two in the middle
+    view.gesture, view.press = .CONTROL_SELECT, {PianoRollBeatX(&view, areas, 1.5), areas.lane.y}
+    controls.backup_count = controls.count
+    copy(controls.backup[:controls.count], controls.points[:controls.count])
+    pianoStroke(&view, areas, {PianoRollBeatX(&view, areas, 3.5), areas.lane.y + areas.lane.w})
+    testing.expect(t, !controls.points[0].selected && controls.points[1].selected && controls.points[2].selected && !controls.points[3].selected)
+    testing.expect_value(t, PianoControlSelectedCount(&controls), 2)
+    // drag them half a beat later and up: the grid and the room (the last point of the lane is beat 7.75) decide how far
+    view.gesture, view.press = .CONTROL_MOVE, {PianoRollBeatX(&view, areas, 2), pianoControlY(areas, 0.4)}
+    controls.backup_count = controls.count
+    copy(controls.backup[:controls.count], controls.points[:controls.count])
+    pianoStroke(&view, areas, {PianoRollBeatX(&view, areas, 2.5) + 2, pianoControlY(areas, 0.4) - 0.1 * (areas.lane.w - 8)})
+    testing.expect(t, controls.count == 4 && controls.points[1].beat == 2.5 && controls.points[2].beat == 3.5, "later by half a beat on the grid")
+    testing.expect(t, abs(controls.points[1].value - 0.5) < 1e-5 && abs(controls.points[2].value - 0.7) < 1e-5, "up by a tenth")
+    pianoStroke(&view, areas, {PianoRollBeatX(&view, areas, 3) + 2, view.press.y})       // a whole beat: the second one lands on the point at beat 4, which gives way
+    testing.expect(t, controls.count == 3 && controls.points[0].beat == 1 && controls.points[1].beat == 3 && controls.points[2].beat == 4 && controls.points[2].selected, "an unselected point under a moved one is replaced")
+    pianoStroke(&view, areas, {PianoRollBeatX(&view, areas, 2), view.press.y})           // back to where it began: nothing moved
+    testing.expect(t, controls.count == 4 && controls.points[1].beat == 2 && controls.points[3].value == 0.8)
+    testing.expect(t, PianoControlDeleteSelected(&controls) && controls.count == 2 && controls.points[0].beat == 1 && controls.points[1].beat == 4)
+}
+
+// The compact track header has a "Route" button when the program gives it a flag to set
+@(test)
+test_the_route_button_of_a_track_header_sets_the_flag_of_the_program :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    harnessInit(harness)
+    defer free(harness)
+    c: ^Context = &harness.ctx
+    volume, pan: f32
+    mute, solo, arm, asked: bool
+    declare :: proc(harness: ^Harness, input: Input, volume, pan: ^f32, mute, solo, arm, asked: ^bool, with_button: bool) {
+        frame(harness, input)
+        UiTrackHeader(&harness.ctx, "Track", {name = "Track", volume = volume, pan = pan, mute = mute, solo = solo, arm = arm, compact = true, route = asked if with_button else nil}, {Fixed(260), {}})
+        UiEnd(&harness.ctx)
+        UiRender(&harness.ctx)
+    }
+    button :: proc(c: ^Context) -> (Vec2, bool) {
+        for element in c.elements[:c.element_count] {
+            if element.decl.draw.name == "Route" { return {element.rect[0] + element.rect[2] * 0.5, element.rect[1] + element.rect[3] * 0.5}, true }
+        }
+        return {}, false
+    }
+    declare(harness, {}, &volume, &pan, &mute, &solo, &arm, &asked, false)
+    _, found := button(c)
+    testing.expect(t, !found, "no flag, no button")
+    declare(harness, {}, &volume, &pan, &mute, &solo, &arm, &asked, true)
+    declare(harness, {}, &volume, &pan, &mute, &solo, &arm, &asked, true)
+    at, shown := button(c)
+    if !testing.expect(t, shown) { return }
+    declare(harness, pointerAt(at), &volume, &pan, &mute, &solo, &arm, &asked, true)
+    declare(harness, pointerAt(at, true, true), &volume, &pan, &mute, &solo, &arm, &asked, true)
+    declare(harness, pointerAt(at, false, false, true), &volume, &pan, &mute, &solo, &arm, &asked, true)
+    testing.expect(t, asked, "a click sets the flag")
+}

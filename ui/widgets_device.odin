@@ -108,6 +108,7 @@ TrackHeader :: struct {
     pan: ^f32,                          // -1 .. 1 (nil: no bar)
     inputs: []string,
     input: ^int,
+    route: ^bool,                       // the "Route" button (compact header: beside the pan bar): set to true when it is pressed, the caller opens its popup (nil: no button)
     fold: ^bool,                        // a group: the chevron that folds its tracks (nil: none)
     compact: bool,                      // two rows (name and switches above, fader and pan below) for a header that is narrow and low: nothing is left out
 }
@@ -174,6 +175,7 @@ uiTrackHeaderCompact :: proc(ctx: ^Context, header: TrackHeader, changed: ^bool)
         if bottom := UiRow(ctx, {size = {Grow(), row}, gap = 6, align = {y = .CENTER}, exact = true}); bottom {
             if header.volume != nil { changed^ = UiValueBar(ctx, "##volume", header.volume, {minimum = -60, maximum = 6, default_value = 0, format = "%+.1f dB", snap = 0.1}, {Grow(), row}) || changed^ }
             if header.pan != nil { changed^ = UiValueBar(ctx, "##pan", header.pan, ValueBarPan(), {Fixed(60), row}) || changed^ }
+            if header.route != nil && UiButton(ctx, "Route##route", size = {Fixed(metrics.control_height * 1.8), row}) { header.route^ = true }
         }
     }
 }

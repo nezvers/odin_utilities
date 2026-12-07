@@ -14,7 +14,7 @@ package ui
 // pitches, Shift + wheel the time, Ctrl + wheel zooms the time around the pointer, Alt + wheel the height of the rows. Delete removes the selected notes, select all selects them.
 //
 // Limits: notes do not collide (they may overlap, and the same pitch may start twice at one time); no box selection, no cut, copy and paste, no undo (`roll.serial` grows with every
-// change for a program that keeps its own history); one velocity lane (no controllers, bend or pressure); a drag of several notes is limited by the one that reaches the edge first;
+// change for a program that keeps its own history); the lane under the grid shows the velocities or one controller (`view.controls`), held steps only (no curves, no several lanes at once); a drag of several notes is limited by the one that reaches the edge first;
 // the keys do not scroll apart from the rows; no triplets or swing grids (a snap is a plain step in beats); events are told when a gesture ends, the data changes while it goes on.
 
 import "core:math"
@@ -52,6 +52,7 @@ PianoEventKind :: enum u8 {
     PREVIEW_ON,                         // a key was pressed: play `pitch`
     PREVIEW_OFF,                        // the key was let go (or the drag went to another key): stop `pitch`
     SEEK,                               // the ruler was pressed: `beat`
+    CONTROLS,                           // a stroke in the controller lane ended: `view.controls` has the new points
 }
 
 PianoEvent :: struct {
@@ -84,6 +85,58 @@ PianoGesture :: enum u8 {
     VELOCITY,
     SEEK,
     KEY,
+    CONTROL,                            // drawing in the controller lane
+    CONTROL_ERASE,                      // wiping the points of the controller lane (Shift)
+    CONTROL_MOVE,                       // dragging the selected points of the controller lane (Alt on a point)
+    CONTROL_SELECT,                     // a box over the points of the controller lane (Alt on an empty place)
+    CONTROL_LINE,                       // a straight line from where the press was to the pointer (Ctrl), the points it replaces come back when the pointer moves
+}
+
+// A controller lane in place of the lane of velocities (`PianoRollView.controls` set): points of one controller over time, value 0 .. 1 (the program maps it to the range of the
+// controller), sorted by beat. The program owns the storage. Drawing sets the value at every snap step the pointer passes, Shift wipes the points it passes.
+PianoControlPoint :: struct {
+    beat: f64,
+    value: f32,
+    selected: bool,
+}
+
+PianoControls :: struct {
+    points: []PianoControlPoint,
+    count: int,
+    label: string,                      // what the lane shows ("Pitch bend")
+    centre: bool,                       // a line in the middle (a bend, a pan)
+    limit: f64,                         // beats: no point at or after it (the length of the clip); 0: no limit
+    full: bool,                         // the storage was full: a point was not kept
+    backup: []PianoControlPoint,        // the program's room for the points as they were when a line began (as large as `points`; without it there is no line)
+    backup_count: int,
+}
+
+// Sets the value at `beat` (a point there is changed, else one is inserted in order). False when the storage is full.
+PianoControlSet :: proc(controls: ^PianoControls, beat: f64, value: f32) -> bool {
+    at: int = 0
+    for at < controls.count && controls.points[at].beat < beat - 1e-9 { at += 1 }
+    if at < controls.count && abs(controls.points[at].beat - beat) <= 1e-9 {
+        if controls.points[at].value == value { return false }
+        controls.points[at].value = value
+        return true
+    }
+    if controls.count == len(controls.points) { controls.full = true; return false }
+    for i := controls.count; i > at; i -= 1 { controls.points[i] = controls.points[i - 1] }
+    controls.points[at] = {beat = beat, value = value}
+    controls.count += 1
+    return true
+}
+
+// Removes the points from `low` to `high` beats (both ends included, with a little room for the rounding). Returns how many went.
+PianoControlErase :: proc(controls: ^PianoControls, low, high: f64) -> (removed: int) {
+    kept: int
+    for i in 0 ..< controls.count {
+        if controls.points[i].beat >= low - 1e-9 && controls.points[i].beat <= high + 1e-9 { removed += 1; continue }
+        controls.points[kept] = controls.points[i]
+        kept += 1
+    }
+    controls.count = kept
+    return
 }
 
 PianoRollView :: struct {
@@ -99,6 +152,10 @@ PianoRollView :: struct {
     playhead: f64,                      // beats, shown when `show_playhead`
     show_playhead: bool,
     no_lane: bool,                      // hide the lane of velocities
+    controls: ^PianoControls,           // not nil: the lane under the grid is the controller lane of these points instead of the velocities
+    control_beat: f64,                  // the last place a stroke touched
+    control_value: f32,
+    select_box: Rect,                   // the box that selects points of the controller lane while it is dragged (zero size: none)
     // set by the widget
     roll: ^PianoRoll,                   // what the style draws
     rect: Rect,
@@ -297,7 +354,15 @@ UiPianoRoll :: proc(ctx: ^Context, name: string, roll: ^PianoRoll, view: ^PianoR
     if view.gesture != .NONE && !interaction.pressed { pianoEnd(roll, view) }     // the button went up where the widget did not see it
 
     if ctx.focus == id && ctx.disabled_depth == 0 && view.gesture == .NONE {
-        if .DELETE in ctx.input.keys || .BACKSPACE in ctx.input.keys { PianoRollDeleteSelected(roll) }
+        if .DELETE in ctx.input.keys || .BACKSPACE in ctx.input.keys {
+            if view.controls != nil && PianoControlSelectedCount(view.controls) > 0 {
+                PianoControlDeleteSelected(view.controls)
+                roll.serial += 1
+                pianoTell(roll, {kind = .CONTROLS})
+            } else {
+                PianoRollDeleteSelected(roll)
+            }
+        }
         if .SELECT_ALL in ctx.input.actions {
             PianoRollSelectAll(roll)
             pianoTell(roll, {kind = .SELECTION})
@@ -392,6 +457,43 @@ pianoPress :: proc(ctx: ^Context, roll: ^PianoRoll, view: ^PianoRollView, areas:
             PianoRollSelectAll(roll, false)
             pianoTell(roll, {kind = .SELECTION})
         }
+    } else if pianoPointIn(areas.lane, mouse) && view.controls != nil {
+        controls: ^PianoControls = view.controls
+        usable: bool = len(controls.backup) >= controls.count
+        if .ALT in ctx.input.modifiers && usable {
+            // Alt: pick points (on one: it and the selection move; on an empty place: a box that selects)
+            found: int = pianoControlAt(controls, view, areas, mouse)
+            controls.backup_count = controls.count
+            if found >= 0 {
+                if shift && controls.points[found].selected {
+                    controls.points[found].selected = false
+                    roll.serial += 1
+                    return
+                }
+                if !controls.points[found].selected && !shift { for i in 0 ..< controls.count { controls.points[i].selected = false } }
+                controls.points[found].selected = true
+                copy(controls.backup[:controls.count], controls.points[:controls.count])
+                pianoStartGesture(view, .CONTROL_MOVE, found, mouse)
+            } else {
+                copy(controls.backup[:controls.count], controls.points[:controls.count])
+                pianoStartGesture(view, .CONTROL_SELECT, 1 if shift else 0, mouse)
+            }
+            roll.serial += 1
+            return
+        }
+        for i in 0 ..< controls.count { controls.points[i].selected = false }
+        line: bool = .CTRL in ctx.input.modifiers && len(controls.backup) >= controls.count
+        pianoStartGesture(view, .CONTROL_LINE if line else (.CONTROL_ERASE if shift else .CONTROL), -1, mouse)
+        view.control_beat = -1
+        if line {
+            // the line starts where the press is
+            step: f64 = view.snap if view.snap > 0 else 1.0 / 16
+            view.control_beat = clamp(math.round(PianoRollBeatAt(view, areas, mouse.x) / step) * step, 0, max((controls.limit if controls.limit > 0 else 1e9) - step, 0))
+            view.control_value = clamp((areas.lane.y + areas.lane.w - 4 - mouse.y) / max(areas.lane.w - 8, 1), 0, 1)
+            controls.backup_count = controls.count
+            copy(controls.backup[:controls.count], controls.points[:controls.count])
+        }
+        pianoStroke(view, areas, mouse)
     } else if pianoPointIn(areas.lane, mouse) {
         // the stem that is nearest in time, within a few pixels
         best: int = -1
@@ -408,6 +510,139 @@ pianoPress :: proc(ctx: ^Context, roll: ^PianoRoll, view: ^PianoRollView, areas:
             pianoVelocity(roll, view, areas, mouse)
         }
     }
+}
+
+// Points on every snap step from one place to the other, the value in a straight line between them. True when anything changed.
+@(private)
+pianoLine :: proc(controls: ^PianoControls, step, from_beat, from_value, beat: f64, value: f32) -> (changed: bool) {
+    low, high: f64 = min(from_beat, beat), max(from_beat, beat)
+    count: int = int(math.round((high - low) / step))
+    for k in 0 ..= count {
+        at: f64 = low + f64(k) * step
+        fraction: f64 = 1 if high == low else (at - from_beat) / (beat - from_beat)
+        if PianoControlSet(controls, at, f32(from_value + (f64(value) - from_value) * fraction)) { changed = true }
+    }
+    return
+}
+
+// The height of a value in the lane, and the point under the pointer (-1: none)
+@(private)
+pianoControlY :: proc(areas: PianoAreas, value: f32) -> f32 {
+    return areas.lane.y + areas.lane.w - 4 - (areas.lane.w - 8) * value
+}
+
+@(private)
+pianoControlAt :: proc(controls: ^PianoControls, view: ^PianoRollView, areas: PianoAreas, mouse: Vec2) -> (found: int) {
+    found = -1
+    best: f32 = 1e9
+    for i in 0 ..< controls.count {
+        dx: f32 = PianoRollBeatX(view, areas, controls.points[i].beat) - mouse.x
+        dy: f32 = pianoControlY(areas, controls.points[i].value) - mouse.y
+        if abs(dx) <= 6 && abs(dy) <= 8 && dx * dx + dy * dy < best {
+            best, found = dx * dx + dy * dy, i
+        }
+    }
+    return
+}
+
+// The selected points of the lane wiped (Delete). True when there were any.
+PianoControlDeleteSelected :: proc(controls: ^PianoControls) -> bool {
+    kept: int
+    for i in 0 ..< controls.count {
+        if controls.points[i].selected { continue }
+        controls.points[kept] = controls.points[i]
+        kept += 1
+    }
+    removed: bool = kept != controls.count
+    controls.count = kept
+    return removed
+}
+
+PianoControlSelectedCount :: proc(controls: ^PianoControls) -> (count: int) {
+    for i in 0 ..< controls.count { if controls.points[i].selected { count += 1 } }
+    return
+}
+
+// The stroke of the pointer in the controller lane up to `mouse`: a point at every snap step from the last place, or the points wiped, or (Ctrl) one straight line from where the press was
+@(private)
+pianoStroke :: proc(view: ^PianoRollView, areas: PianoAreas, mouse: Vec2) {
+    controls: ^PianoControls = view.controls
+    if controls == nil { return }
+    step: f64 = view.snap if view.snap > 0 else 1.0 / 16
+    top: f64 = controls.limit if controls.limit > 0 else 1e9
+    beat: f64 = clamp(math.round(PianoRollBeatAt(view, areas, mouse.x) / step) * step, 0, max(top - step, 0))
+    value: f32 = clamp((areas.lane.y + areas.lane.w - 4 - mouse.y) / max(areas.lane.w - 8, 1), 0, 1)
+    if view.gesture == .CONTROL_SELECT {
+        low: Vec2 = {min(view.press.x, mouse.x), min(view.press.y, mouse.y)}
+        high: Vec2 = {max(view.press.x, mouse.x), max(view.press.y, mouse.y)}
+        view.select_box = {low.x, low.y, high.x - low.x, high.y - low.y}
+        for i in 0 ..< controls.count {
+            x: f32 = PianoRollBeatX(view, areas, controls.points[i].beat)
+            y: f32 = pianoControlY(areas, controls.points[i].value)
+            inside: bool = x >= low.x && x <= high.x && y >= low.y && y <= high.y
+            controls.points[i].selected = inside || (controls.backup_count == controls.count && controls.backup[i].selected && view.grab == 1)     // grab 1: Shift keeps the earlier selection
+        }
+        view.roll.serial += 1
+        return
+    }
+    if view.gesture == .CONTROL_MOVE {
+        // from the points as they were at the press: the selected ones shifted in time (on the grid) and in value, the others where they were, an unselected point under a moved one gives way
+        controls.count = controls.backup_count
+        copy(controls.points[:controls.count], controls.backup[:controls.count])
+        low_beat, high_beat: f64 = 1e9, -1e9
+        low_value, high_value: f32 = 1, 0
+        for i in 0 ..< controls.count {
+            if !controls.points[i].selected { continue }
+            low_beat, high_beat = min(low_beat, controls.points[i].beat), max(high_beat, controls.points[i].beat)
+            low_value, high_value = min(low_value, controls.points[i].value), max(high_value, controls.points[i].value)
+        }
+        if low_beat > high_beat { return }
+        shift_beats: f64 = clamp(math.round(f64(mouse.x - view.press.x) / f64(PianoRollZoom(view)) / step) * step, -low_beat, max(top - step, 0) - high_beat)
+        shift_value: f32 = clamp((view.press.y - mouse.y) / max(areas.lane.w - 8, 1), -low_value, 1 - high_value)
+        view.applied_beats = abs(shift_beats) + f64(abs(shift_value))
+        kept: int
+        for i in 0 ..< controls.count {
+            if controls.points[i].selected { continue }
+            gives_way: bool
+            for j in 0 ..< controls.count {
+                if controls.points[j].selected && abs(controls.points[j].beat + shift_beats - controls.points[i].beat) <= 1e-9 { gives_way = true }
+            }
+            if gives_way { continue }
+            controls.points[kept] = controls.points[i]
+            kept += 1
+        }
+        for i in 0 ..< controls.backup_count {
+            if !controls.backup[i].selected { continue }
+            if kept == len(controls.points) { controls.full = true; break }
+            controls.points[kept] = {beat = controls.backup[i].beat + shift_beats, value = controls.backup[i].value + shift_value, selected = true}
+            kept += 1
+        }
+        controls.count = kept
+        for i in 1 ..< controls.count {      // in order again (insertion sort, the two groups are each in order)
+            for j := i; j > 0 && controls.points[j].beat < controls.points[j - 1].beat; j -= 1 { controls.points[j], controls.points[j - 1] = controls.points[j - 1], controls.points[j] }
+        }
+        view.roll.serial += 1
+        return
+    }
+    if view.gesture == .CONTROL_LINE {
+        // what the line replaced comes back, then the line is laid from the press to here
+        controls.count = controls.backup_count
+        copy(controls.points[:controls.count], controls.backup[:controls.count])
+        PianoControlErase(controls, min(view.control_beat, beat), max(view.control_beat, beat))
+        pianoLine(controls, step, view.control_beat, f64(view.control_value), beat, value)
+        view.roll.serial += 1
+        return
+    }
+    from_beat, from_value: f64 = beat, f64(value)
+    if view.control_beat >= 0 { from_beat, from_value = view.control_beat, f64(view.control_value) }
+    changed: bool
+    if view.gesture == .CONTROL_ERASE {
+        changed = PianoControlErase(controls, min(from_beat, beat), max(from_beat, beat)) > 0
+    } else {
+        changed = pianoLine(controls, step, from_beat, from_value, beat, value)
+    }
+    view.control_beat, view.control_value = beat, value
+    if changed { view.roll.serial += 1 }
 }
 
 @(private)
@@ -458,6 +693,8 @@ pianoDrag :: proc(roll: ^PianoRoll, view: ^PianoRollView, areas: PianoAreas, mou
         }
     case .VELOCITY:
         pianoVelocity(roll, view, areas, mouse)
+    case .CONTROL, .CONTROL_ERASE, .CONTROL_LINE, .CONTROL_MOVE, .CONTROL_SELECT:
+        pianoStroke(view, areas, mouse)
     case .SEEK:
         view.playhead = max(PianoRollSnap(view, PianoRollBeatAt(view, areas, mouse.x)), 0)
     case .KEY:
@@ -491,6 +728,12 @@ pianoEnd :: proc(roll: ^PianoRoll, view: ^PianoRollView) {
     case .KEY:
         pianoTell(roll, {kind = .PREVIEW_OFF, pitch = view.key_down})
         view.key_down = -1
+    case .CONTROL, .CONTROL_ERASE, .CONTROL_LINE:
+        pianoTell(roll, {kind = .CONTROLS})
+    case .CONTROL_MOVE:
+        if view.applied_beats != 0 { pianoTell(roll, {kind = .CONTROLS}) }
+    case .CONTROL_SELECT:
+        view.select_box = {}
     }
     view.grab = -1
 }
