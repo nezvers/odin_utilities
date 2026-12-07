@@ -6,7 +6,10 @@ Tick an item when it is done and verified (tests pass, committed). Measurements 
 ## NTSC plug-in against NTSCRT
 - [x] (high) Head switch band and dropout shape on the tape.
 - [x] (medium) Colour through the tape: NTSCRT keeps it, ours loses chroma with the grain.
-- [ ] (medium) Compare the noisy stages (signal, tape) by their statistics instead of pixel position: the random generators differ.
+- [x] (medium) Compare the noisy stages (signal, tape) by their statistics instead of pixel position: the random generators differ. The signal matches; the tape findings are the next three items.
+- [ ] (high) Tape wear: grain over the whole picture and dashed dropouts, ours only dots.
+- [ ] (medium) Head wear (ours a black band, NTSCRT a modest grain) and tracking offset (noise over the whole picture, ours only the edges).
+- [ ] (medium) Creases, scratches, edge damage, vaseline and sticky shed: compare over sequences (events move with the tape), then fit.
 - [ ] (medium) Run the 46 look comparison on a large photo at several output sizes: the tape blur (`VCR_BANDWIDTH_SIGMA`) was fitted at 135 to 540 wide.
 - [ ] (low) The aperture shader's glow after the beam (`saturate(blur - scanlined colour)^2 * halation`, needs a saved copy of the blurred picture). A design decision of the user first.
 

@@ -209,3 +209,20 @@ Measured with the tape alone on a photo at 640 and 320 wide. Head switching: NTS
 ## Colour through the tape (2026-12-07)
 
 The tape alone, knob by knob, on a photo: NTSCRT keeps the colour with a dirty or worn head (its colour gain control), ours cut it (head dirt 1: mean chroma 2.8 against 6.6), so head dirt no longer touches the colour and head wear and edge damage take little. A flat grey showed what the deck adds even to a new tape, which ours did not: a fine luma grain (standard deviation 1.0 of 255) and colour streaks (Cb 2.7, Cr 1.9, i.e. equal on I and Q; correlated over about 2% of the width and by half with the line above, at 320, 640 and 960 wide). Both are drawn now (`vcrGrain`, `VCR_*_GRAIN`); standard deviation and correlations match to a few percent. The other noise puts less on the colour (0.2 of the luma, was 0.5). 46 looks on one photo: 5.04 -> 5.03 (the mean difference of small pictures hardly sees grain).
+
+## Noisy stages by their statistics (2026-12-07)
+
+Flat grey (or one flat colour), one stage on, many seeds; compared are standard deviation, correlation 2 and 8 pixels along a row and one row down, and the share of strong pixels, not pixel positions.
+
+**Signal stage: matches** at 320, 640 and 960 wide: composite, luma and chroma noise, chroma phase noise, both output low-passes with both filter types, tracking noise, and snow (eight to 128 seeds; one frame of snow at a low setting says nothing, it is about one speckle). A flat colour with nothing on comes out one level low in one channel in NTSCRT and exact in ours; ours stays.
+
+**A pitfall of this method:** a hand written look that leaves keys out is not the same in both programs. NTSCRT takes ntsc-rs's defaults (vertical chroma blend on, Butterworth filter), ours the plug-in's (blend off, constant K): a first pass showed colour noise 1.4 times too strong and a weak output low-pass that were only that. Compare with a full look (every key of one of `presets/ntscrt`); the 46 looks are all full.
+
+**Tape: several controls differ** (knob 0.6, tape only, 640 wide; standard deviation of luma / chroma, NTSCRT against ours):
+- `tape_wear` 16.6 / 2.1 against 4.0 / 2.7: NTSCRT lays grain over the whole picture and a few dashed dropouts, ours only draws dots.
+- `head_wear` 4.8 / 3.4 against 19.0 / 3.1: NTSCRT a modest grain, ours a black band.
+- `tracking_offset` 10.7 / 16.5 against 3.1 / 2.7: NTSCRT covers the whole picture with colour and luma noise, ours only the edges.
+- `tape_vaseline`, `tape_creases`, `tape_sticky`, `tape_scratches`, `tape_edge_damage` differ too, but their events move with the tape and `ntsc_png` has no way to choose the time of one still, so their numbers need sequences before a fit. Seen in stills: vaseline breaks a band into bars of noise in NTSCRT, ours only adds grain.
+- `tape_mold` is close (13.3 against 14.0); a new tape matches.
+Used by the 46 looks: scratches and creases 10, wear and edge damage 9, head wear 8 (up to 0.28), mold 7, tracking 3 (up to 0.11), sticky and vaseline 2.
+
