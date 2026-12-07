@@ -11,17 +11,17 @@ import "core:testing"
 //   [8] share of the colour the damage leaves     [9] black and white dashes expected on this row               [10] 0                      [11] strength of the broad blobs (a damaged stretch of a weak signal)
 VCR_GPU_ROW_FLOATS :: 12
 
-// `out` holds `rows * VCR_GPU_ROW_FLOATS` numbers. With the deck switched off every row is left alone.
+// `out` holds `rows * stride` numbers, a row at every `stride`. With the deck switched off every row is left alone.
 // A row does not depend on another: a `runner` shares them over threads, with the same table for any number of them.
-VcrGpuRows :: proc(vcr: Vcr, frame, rows: int, out: []f32, runner: Runner = {}) {
-    assert(rows > 0 && len(out) >= rows * VCR_GPU_ROW_FLOATS, "the table is too small for the rows")
+VcrGpuRows :: proc(vcr: Vcr, frame, rows: int, out: []f32, runner: Runner = {}, stride: int = VCR_GPU_ROW_FLOATS) {
+    assert(rows > 0 && stride >= VCR_GPU_ROW_FLOATS && len(out) >= rows * stride, "the table is too small for the rows")
     for row in 0 ..< rows {
-        o: []f32 = out[row * VCR_GPU_ROW_FLOATS:][:VCR_GPU_ROW_FLOATS]
+        o: []f32 = out[row * stride:][:VCR_GPU_ROW_FLOATS]
         for &value in o { value = 0 }
         o[2], o[3], o[8] = 1, 1, 1
     }
     if !vcr.enabled { return }
-    job: vcrGpuJob = {vcr = vcr, frame = frame, rows = rows, out = out}
+    job: vcrGpuJob = {vcr = vcr, frame = frame, rows = rows, stride = stride, out = out}
     job.signal_std, _, job.base_db = vcrSignalLoss(vcr, frame)
     job.click_db = VcrClickBase(vcr, frame)
     job.track = VcrTrackFor(vcr, frame)
@@ -36,7 +36,7 @@ VcrGpuRows :: proc(vcr: Vcr, frame, rows: int, out: []f32, runner: Runner = {}) 
 @(private="file")
 vcrGpuJob :: struct {
     vcr: Vcr,
-    frame, rows: int,
+    frame, rows, stride: int,
     out: []f32,
     signal_std, base_db, click_db: f32,
     track: VcrTrack,
@@ -53,7 +53,7 @@ vcrGpuBand :: proc(part, parts: int, arg: rawptr) {
     already: f32 = vcrLossGrain(job.base_db)
     weak: f32 = clamp((job.base_db - 6) / 12, 0, 1)
     for row in rows * part / parts ..< rows * (part + 1) / parts {
-        o: []f32 = job.out[row * VCR_GPU_ROW_FLOATS:][:VCR_GPU_ROW_FLOATS]
+        o: []f32 = job.out[row * job.stride:][:VCR_GPU_ROW_FLOATS]
         effects: VcrRow = vcrRow(vcr, frame, row, rows)
         effects.shift += VcrFoldShift(&job.track, row, rows) + VcrStickyShift(vcr, frame, row, rows)
         // the noise of `sigma * (r1 + r2 - 1)` has a standard deviation of 0.408 sigma
@@ -80,6 +80,182 @@ vcrGpuBand :: proc(part, parts: int, arg: rawptr) {
         o[9] = VcrClicks(job.click_db, row_db) / f32(rows)
         o[11] = 0.55 * weak * clamp((worst_db - 10) / 14, 0, 1)      // as `VcrDamageRow`
     }
+}
+
+// What the television does to every row of one frame (tv.odin), for a renderer that draws the picture itself. Four floats a row of the OUTPUT:
+//   [0] shift to the right (share of the width)   [1] luma gain, below 0 on the blanking bar of a rolling picture   [2] turn of the colour (turns)
+//   [3] how far the picture has rolled (share of the height): the row shows what is that much above it, wrapping
+// The approximation shows black beside a shifted row, the simulation wraps it (`Tv.simulate`). `height` is the rows of the picture the shader draws.
+TV_GPU_ROW_FLOATS :: 4
+
+TvGpuRows :: proc(settings: ^Settings, frame, height, rows: int, out: []f32, stride: int = TV_GPU_ROW_FLOATS) {
+    assert(rows > 0 && stride >= TV_GPU_ROW_FLOATS && len(out) >= (rows - 1) * stride + TV_GPU_ROW_FLOATS, "the table is too small for the rows")
+    for row in 0 ..< rows {
+        o: []f32 = out[row * stride:][:TV_GPU_ROW_FLOATS]
+        o[0], o[1], o[2], o[3] = 0, 1, 0, 0
+    }
+    tv: Tv = settings.tv
+    if !tv.enabled { return }
+    // the shifts of tv.odin are in samples: a width to measure them in
+    WIDTH :: 1024
+    ctx: Context = ContextMake(settings, height, frame, {1, 1})
+    event: TvEvent = tvTearEvent(&ctx, tv, rows, WIDTH)
+    offset: int = tvRollOffset(&ctx, tv, rows)
+    // the row of the picture before the roll that output row 0 shows: the loop of the simulation is run from the top of the picture, so the rows are written where the roll takes them
+    sim: TvSim = tvSimParams(tv, rows)
+    loop: TvLoop
+    if tv.simulate { loop = tvSimStart(&ctx, tv, sim, 0, rows, WIDTH, event) }
+    for row in 0 ..< rows {
+        shift, gain, turns: f32
+        if tv.simulate {
+            shift, gain = loop.theta * WIDTH, 1
+            if tv.hum > 0 { gain += tv.hum_level * tv.hum * tvHumWave(&ctx, tv, f32(row) / f32(rows)) }
+            if loop.wild {
+                rng: Rng = RngMix(RngForPass(&ctx, .TV_TEAR), u64(row) + 1000)
+                turns = (RngFloat(&rng) - 0.5) * 2
+            }
+            tvSimStep(&ctx, tv, sim, &loop, row, rows, WIDTH, event)
+        } else {
+            shift, gain, turns = tvRowShift(&ctx, tv, row, rows, WIDTH, event)
+        }
+        o: []f32 = out[(row + offset) % rows * stride:][:TV_GPU_ROW_FLOATS]
+        o[0], o[1], o[2], o[3] = shift / WIDTH, max(gain, 0), turns, f32(offset) / f32(rows)
+    }
+    if offset == 0 { return }
+    bar: int = max(int(tv.bar * f32(rows) + 0.5), 1)
+    for k in 0 ..< bar { out[(offset + k - bar / 2 + rows) % rows * stride + 1] = -1 }
+}
+
+// The block codec for a shader (compression.odin). A header of COMP_GPU_HEADER floats:
+//   [0] codec (0 DCT, 1 block colours)   [1] block n   [2] [3] pixels to a colour sample, across and down   [4] codings (1 + generations)   [5] 1: the colour is interpolated back
+//   [6] threshold and [7] strength of the deblocking   [8] concealment of lost blocks   [9] lost blocks across (0: nothing is lost)   [10] side of a lost block in pixels
+//   [11] error limit of the block colours   [12 .. 14] the green of a lost block (YIQ)   [16 + 2k, 17 + 2k] where the grid of coding k starts (pixels)
+//   [58] [59] width and height of the picture the data is for
+// then the basis of the transform (t[u][x] at u * n + x), the quantiser steps of the luma and of the colour (v * n + u), and one number for every block that can be lost, row by row:
+// 0 it arrived, else 1 + the first row of the run of lost blocks above it (for the stretched concealment).
+// Left out: the bitrate limits, bit errors and what needs earlier frames (keyframes, datamosh).
+COMP_GPU_HEADER :: 64
+COMP_GPU_PASSES :: 21
+
+// The numbers `CompGpuData` writes for a picture of this size
+CompGpuFloats :: proc(comp: Compression, width, height: int) -> int {
+    cols, rows := compGpuLostSize(comp, width, height)
+    return COMP_GPU_HEADER + 3 * comp.block * comp.block + cols * rows
+}
+
+@(private="file")
+compGpuLostSize :: proc(comp: Compression, width, height: int) -> (cols, rows: int) {
+    size: int = errorBlock(comp)
+    cols, rows = (width + size - 1) / size, (height + size - 1) / size
+    if comp.loss <= 0 || cols > COMP_MB_COLS_MAX { return 0, 0 }
+    return
+}
+
+CompGpuData :: proc(comp: Compression, frame, width, height: int, out: []f32) {
+    assert(width > 0 && height > 0 && len(out) >= CompGpuFloats(comp, width, height), "the data does not fit")
+    n: int = comp.block
+    cw, ch: int = compCell(comp.chroma)
+    for &v in out[:COMP_GPU_HEADER] { v = 0 }
+    out[0] = 1 if comp.codec == .BLOCK_COLORS else 0
+    out[1], out[2], out[3] = f32(n), f32(cw), f32(ch)
+    passes: int = clamp(comp.generations + 1, 1, COMP_GPU_PASSES)
+    out[4] = f32(passes)
+    out[5] = 1 if comp.chroma != .FULL && comp.smooth else 0
+    out[6], out[7] = compDeblockThreshold(comp), comp.deblocking
+    out[8] = f32(int(comp.concealment))
+    cols, rows := compGpuLostSize(comp, width, height)
+    out[9], out[10] = f32(cols), f32(errorBlock(comp))
+    out[11] = video1Limit(comp)
+    out[12], out[13], out[14] = RgbToYiq(0, 0.53, 0)
+    out[58], out[59] = f32(width), f32(height)
+    for pass in 0 ..< passes {
+        ox, oy: int = compOffset(comp, pass)
+        out[16 + 2 * pass], out[17 + 2 * pass] = f32(ox), f32(oy)
+    }
+    table: DctTable = dctTable(n)
+    basis: []f32 = out[COMP_GPU_HEADER:][:n * n]
+    luma: []f32 = out[COMP_GPU_HEADER + n * n:][:n * n]
+    chroma: []f32 = out[COMP_GPU_HEADER + 2 * n * n:][:n * n]
+    for v in 0 ..< n {
+        for u in 0 ..< n {
+            basis[v * n + u] = table.t[v][u]
+            luma[v * n + u], chroma[v * n + u] = compSteps(comp, u, v)
+        }
+    }
+    lost_map: []f32 = out[COMP_GPU_HEADER + 3 * n * n:][:cols * rows]
+    lost: [COMP_MB_COLS_MAX]bool
+    top: [COMP_MB_COLS_MAX]i32
+    for my in 0 ..< rows {
+        line: []f32 = lost_map[my * cols:][:cols]
+        for &v in line { v = 0 }
+        if !compLostRow(comp, frame, cols, rows, my, lost[:]) { continue }
+        if comp.concealment == .STRETCHED { stretchTops(comp, frame, cols, rows, my, lost[:], top[:]) }
+        for &v, x in line {
+            if lost[x] { v = 1 + (f32(top[x]) if comp.concealment == .STRETCHED else f32(my)) }
+        }
+    }
+}
+
+@(test)
+test_the_tv_table_moves_the_rows_the_way_the_tv_pass_does :: proc(t: ^testing.T) {
+    width, rows :: 64, 96
+    for simulate in ([2]bool{false, true}) {
+        settings: Settings = SettingsDefault()
+        settings.tv.enabled, settings.tv.simulate = true, simulate
+        settings.tv.roll, settings.tv.slide, settings.tv.bend, settings.tv.hum = 0.8, 0.3, 0.5, 0.4
+        frame :: 7
+        storage: [4 * width * rows]f32
+        picture: Rows = {width = width, count = rows, y = storage[0:width * rows], i = storage[width * rows:2 * width * rows], q = storage[2 * width * rows:3 * width * rows], scratch = storage[3 * width * rows:]}
+        // a ramp down the picture: after the roll a row says where it came from
+        for row in 0 ..< rows { for x in 0 ..< width { picture.y[row * width + x] = 0.2 + 0.6 * f32(row) / rows } }
+        ctx: Context = ContextMake(&settings, rows, frame, {1, 1})
+        passTvShift(&ctx, &picture, settings.tv, rows)
+        passTvRoll(&ctx, &picture, settings.tv)
+        table: [rows * TV_GPU_ROW_FLOATS]f32
+        TvGpuRows(&settings, frame, rows, rows, table[:])
+        testing.expect(t, table[3] > 0, "the picture rolls")
+        bars: int
+        for row in 0 ..< rows {
+            o: []f32 = table[row * TV_GPU_ROW_FLOATS:][:TV_GPU_ROW_FLOATS]
+            got: f32 = picture.y[row * width + width / 2]
+            if o[1] < 0 {
+                bars += 1
+                testing.expect_value(t, got, f32(0))
+                continue
+            }
+            from: int = (row + rows - int(o[3] * rows + 0.5)) % rows
+            wanted: f32 = (0.2 + 0.6 * f32(from) / rows) * o[1]
+            testing.expectf(t, abs(got - wanted) < 1e-4, "row %d (%v): %v, the table says %v", row, simulate, got, wanted)
+        }
+        testing.expectf(t, bars >= 5, "the blanking bar: %d rows", bars)
+    }
+}
+
+@(test)
+test_the_codec_data_marks_the_blocks_the_loss_pass_loses :: proc(t: ^testing.T) {
+    width, height :: 160, 128
+    comp: Compression = SettingsDefault().compression
+    comp.enabled, comp.block, comp.chroma, comp.loss, comp.concealment = true, 8, .FULL, 0.6, .GRAY
+    storage: []f32 = make([]f32, 4 * width * height, context.temp_allocator)
+    picture: Rows = {width = width, count = height, y = storage[0:width * height], i = storage[width * height:2 * width * height], q = storage[2 * width * height:3 * width * height], scratch = storage[3 * width * height:]}
+    data: [COMP_GPU_HEADER + 3 * 64 + 10 * 8]f32
+    testing.expect_value(t, CompGpuFloats(comp, width, height), len(data))
+    ctx: Context = {frame = 3, capture = 3}
+    for &v in picture.y { v = 0.9 }
+    passCompLoss(&ctx, picture, &picture, comp, 0)
+    CompGpuData(comp, 3, width, height, data[:])
+    lost: int
+    for my in 0 ..< 8 {
+        for mx in 0 ..< 10 {
+            marked: bool = data[COMP_GPU_HEADER + 3 * 64 + my * 10 + mx] > 0
+            gray: bool = picture.scratch[my * 16 * width + mx * 16] != 0.9
+            testing.expectf(t, marked == gray, "block %d %d", mx, my)
+            if marked { lost += 1 }
+        }
+    }
+    testing.expect(t, lost > 0)
+    testing.expect_value(t, data[1], f32(8))
+    testing.expect_value(t, data[COMP_GPU_HEADER + 64], max(1, math.round(16 * compTableScale(comp.quality))))
 }
 
 @(test)

@@ -8,7 +8,14 @@ A sub library of `gdextension` (see ../AGENTS.md); the effect itself is `openfx/
 - `godot_project/addons/ntsc/`: `ntsc_look.gd` (look + stage switches), `ntsc_screen.gd`, `ntsc_compositor_effect.gd`, `shaders/ntsc_core.gdshaderinc` (all picture math, shared by both).
 - The shader side is GDScript and GLSL because `gdextension` has no virtuals with arguments and no RID kind, which a `CompositorEffect` in Odin would need.
 
-## The parameter block `p[23]`
+## TV and codec
+- Both are computed from the CPU code (`ntsc.TvGpuRows`, `ntsc.CompGpuData` in `openfx/example_ntsc/gpu_rows.odin`, each tested against the exact pass): change the effect and these follow. The row table is `TABLE_ROW_FLOATS`: 3 texels of the tape, 1 of the TV.
+- Everything that samples the picture has to go through `ntsc_tv` (the glow forgot once: a second, unrolled picture).
+- `ntsc_codec.gdshaderinc` is compute only (one macroblock a group, 12 KB of shared memory). It works on the capture picture (`ntsc.CaptureSize`: the downscale's, else at most 1280 across), like the exact effect. "Last picture" loss is a block that is not written, so the texture keeps the frame before.
+- `test_gpu.tscn` compares each of these alone with the exact picture (limits near zero): a failure there is a real difference, not grain. Its rounding is sensitive: the codec rounds its input to 8 bits as the CPU's input is.
+- The ghost is one sample, measured by `SignalGhost` at the PEAK of what arrives (the centre of the absolute response was 2 samples late). Colour knob, smear, softness and crawl of the aerial are in the filter taps.
+
+## The parameter block `p[25]`
 Written by `ProcessorGpuParameters`, read by the include; the include's header lists it. `p[3].y` (scanline shape) is written by `NtscLook.gpu_data`. A new number means: `GPU_PARAMETER_FLOATS`, the size in the include comment, the compositor's UBO, `ntsc_screen.gd` (declaration and loop), `test_cpu.gd`.
 
 ## Gotchas

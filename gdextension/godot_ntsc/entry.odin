@@ -58,12 +58,20 @@ processor_methods := [?]ge.Method{
         ProcessorGpuParameters(processorOf(instance), max(int(a[0].number), 1), max(int(a[1].number), 1), int(a[2].number), p)
         return {kind = .PACKED_FLOAT32S, floats32 = p}
     }},
-    // rows, frame -> 12 floats a row (three RGBA texels)
+    // rows, frame -> 16 floats a row (four RGBA texels: three of the tape, one of the television)
     {"tape_rows", {.INT, .INT}, .PACKED_FLOAT32S, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
         rows: int = clamp(int(a[0].number), 1, MAX_SIZE)
-        table: []f32 = make([]f32, rows * ntsc.VCR_GPU_ROW_FLOATS, context.temp_allocator)
+        table: []f32 = make([]f32, rows * TABLE_ROW_FLOATS, context.temp_allocator)
         ProcessorTapeRows(processorOf(instance), rows, int(a[1].number), table)
         return {kind = .PACKED_FLOAT32S, floats32 = table}
+    }},
+    // width, height, frame -> the data of the compute passes of the codec, empty without compression
+    {"compression_data", {.INT, .INT, .INT}, .PACKED_FLOAT32S, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
+        processor: ^Processor = processorOf(instance)
+        width, height: int = clamp(int(a[0].number), 0, MAX_SIZE), clamp(int(a[1].number), 0, MAX_SIZE)
+        data: []f32 = make([]f32, ProcessorCompressionFloats(processor, width, height), context.temp_allocator)
+        if len(data) > 0 { ProcessorCompression(processor, width, height, int(a[2].number), data) }
+        return {kind = .PACKED_FLOAT32S, floats32 = data}
     }},
 }
 

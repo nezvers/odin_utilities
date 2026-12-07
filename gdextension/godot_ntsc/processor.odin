@@ -6,7 +6,8 @@ import "core:strings"
 import "core:testing"
 import ntsc "../../openfx/example_ntsc"
 
-// The parts of the effect, each with a switch of its own. `gpu`: the shaders of the addon draw it too (the others run only in `ProcessorProcess`).
+// The parts of the effect, each with a switch of its own. `gpu`: the shaders of the addon draw it too (the others run only in `ProcessorProcess`; of rf the shaders draw the ghost alone, of the
+// compression only the compositor draws the codec).
 Stage :: struct {
     name: string,
     control: ntsc.Control,
@@ -19,13 +20,14 @@ STAGES :: [?]Stage{
     {"resolution", .RESOLUTION, true},
     {"crt", .CRT, true},
     {"rf", .RF, false},
-    {"tv", .TV, false},
+    {"tv", .TV, true},
     {"camera", .CAMERA, false},
-    {"compression", .COMPRESSION, false},
+    {"compression", .COMPRESSION, true},
 }
 
 // Numbers of the shaders, the order of `p[]` in addons/ntsc/shaders/ntsc_core.gdshaderinc (vec4 each)
-GPU_PARAMETER_FLOATS :: 23 * 4
+GPU_PARAMETER_FLOATS :: 25 * 4
+TABLE_ROW_FLOATS :: ntsc.VCR_GPU_ROW_FLOATS + ntsc.TV_GPU_ROW_FLOATS     // the tape, then the television: four texels a row
 LUMA_TAPS :: 12
 CHROMA_TAPS :: 6
 
@@ -38,6 +40,7 @@ ShaderSignal :: struct {
     size: [2]int,                                   // {0, 0}: empty
     taps: [(LUMA_TAPS / 2 + CHROMA_TAPS) * 4]f32,
     noise_luma, noise_color, noise_cells: f32,      // amplitudes of the shader's noise and cells of its luma noise across the picture
+    ghost: Ghost,
 }
 
 Processor :: struct {
@@ -120,6 +123,7 @@ processorSignal :: proc(processor: ^Processor, width, height: int) -> ^ShaderSig
     luma_std, color_std, alike := SignalNoise(s, height)
     signal.noise_luma, signal.noise_color = luma_std / 0.248, color_std / 0.248
     signal.noise_cells = f32(width) / (1.37 + 2 * alike)
+    signal.ghost, _ = SignalGhost(s, height)
     signal.size = {width, height}
     return signal
 }
@@ -263,6 +267,7 @@ ProcessorGpuParameters :: proc(processor: ^Processor, width, height, frame: int,
     // p8: the hue of every line jitters, and all of them are turned a little; where the beam of a scanline sits
     p[32], p[33], p[34] = s.chroma_phase_noise, s.chroma_phase_error, s.crt.scan_phase
     if s.chroma_vert_blend { p[32] *= 0.707 }      // two rows with their own jitter, averaged
+    if s.tv.enabled && s.tv.simulate { p[35] = 1 }       // p8.w: a shifted row wraps around (else black comes in)
     // p9, p10: the rows that a tape moves in the signal stage of ntsc-rs (not the deck of NTSCRT): edge wave, head switching, tracking noise
     if s.vhs.enabled && s.vhs.edge_wave {
         p[36], p[37], p[38] = s.vhs.edge_wave_intensity / 640, s.vhs.edge_wave_frequency, s.vhs.edge_wave_speed
@@ -276,7 +281,10 @@ ProcessorGpuParameters :: proc(processor: ^Processor, width, height, frame: int,
     // p11 .. p16: the luma, two samples a vector (offset in samples, weight); p17 .. p22: the colour, one a vector (offset, weight of I, weight of Q)
     if s.signal {
         signal: ^ShaderSignal = processorSignal(processor, width, height)
-        copy(p[44:], signal.taps[:])
+        copy(p[44:92], signal.taps[:])
+        // p23, p24: the ghost of the aerial
+        p[92], p[93], p[94] = signal.ghost.offset, signal.ghost.luma, signal.ghost.direct
+        copy(p[96:100], signal.ghost.color[:])
         p[6], p[7], p[8] = signal.noise_luma, signal.noise_color, signal.noise_cells
         // the low resolution picture is made of the signal: a method that averages a block takes noise and jitter with it, nearest keeps them (the shader reads them once a block)
         if s.resolution.enabled && s.resolution.method != .NEAREST && s.resolution.method != .NEAREST_AA {
@@ -298,13 +306,30 @@ ProcessorGpuParameters :: proc(processor: ^Processor, width, height, frame: int,
     p[28], p[29], p[30], p[31] = crt.glow, crt.glow_radius, crt.corner_smooth, f32(max(crt.mask_size, 1))
 }
 
-// The tape of a frame for a shader: `rows * ntsc.VCR_GPU_ROW_FLOATS` numbers (ntsc.VcrGpuRows)
+// The rows of a frame for a shader: `rows * TABLE_ROW_FLOATS` numbers, the tape (ntsc.VcrGpuRows) then the television (ntsc.TvGpuRows) of each
 ProcessorTapeRows :: proc(processor: ^Processor, rows, frame: int, out: []f32) {
-    vcr: ntsc.Vcr = ProcessorSettings(processor).vcr
+    settings: ^ntsc.Settings = ProcessorSettings(processor)
     runner: ntsc.Runner
     // the table is made every frame of a game: shared over the threads. A deck that is off needs none.
-    if vcr.enabled && processor.threads > 1 { runner = processorRunner(processor) }
-    ntsc.VcrGpuRows(vcr, frame, rows, out, runner)
+    if settings.vcr.enabled && processor.threads > 1 { runner = processorRunner(processor) }
+    ntsc.VcrGpuRows(settings.vcr, frame, rows, out, runner, TABLE_ROW_FLOATS)
+    ntsc.TvGpuRows(settings, frame, rows, rows, out[ntsc.VCR_GPU_ROW_FLOATS:], TABLE_ROW_FLOATS)
+}
+
+// The numbers `ProcessorCompression` writes for a picture of this size, 0 when the look has no codec
+ProcessorCompressionFloats :: proc(processor: ^Processor, width, height: int) -> int {
+    settings: ^ntsc.Settings = ProcessorSettings(processor)
+    if !settings.compression.enabled || width <= 0 || height <= 0 { return 0 }
+    cw, ch, _ := ntsc.CaptureSize(settings, width, height)
+    return ntsc.CompGpuFloats(settings.compression, cw, ch)
+}
+
+// The codec of a frame for the compute shaders of the compositor (ntsc.CompGpuData). As in the exact effect, the codec works on the small picture of the downscale (ntsc.CaptureSize), whose size
+// is in the data.
+ProcessorCompression :: proc(processor: ^Processor, width, height, frame: int, out: []f32) {
+    settings: ^ntsc.Settings = ProcessorSettings(processor)
+    cw, ch, _ := ntsc.CaptureSize(settings, width, height)
+    ntsc.CompGpuData(settings.compression, frame, cw, ch, out)
 }
 
 // One line a control, for a host that builds its own controls: "name|label|group|kind|min|max|default"
@@ -407,4 +432,17 @@ test_the_shader_numbers_of_the_signal_are_kept_for_several_sizes_and_forgotten_w
     testing.expect(t, ProcessorSet(processor, "composite_sharpening", 1.5))
     ProcessorGpuParameters(processor, 640, 480, 0, again[:])
     testing.expect(t, first != again, "a changed control is measured again")
+}
+
+@(test)
+test_the_codec_works_on_the_small_picture_of_the_downscale :: proc(t: ^testing.T) {
+    processor: ^Processor = new(Processor)
+    defer free(processor)
+    ProcessorInit(processor, 1)
+    defer ProcessorDestroy(processor)
+    testing.expect_value(t, ProcessorCompressionFloats(processor, 640, 480), 0)
+    testing.expect(t, ProcessorStageSet(processor, "compression", true) && ProcessorStageSet(processor, "resolution", true) && ProcessorSet(processor, "resolution_width", 320))
+    data: []f32 = make([]f32, ProcessorCompressionFloats(processor, 1280, 960), context.temp_allocator)
+    ProcessorCompression(processor, 1280, 960, 3, data)
+    testing.expect(t, data[58] == 320 && data[59] == 240, "the capture picture")
 }

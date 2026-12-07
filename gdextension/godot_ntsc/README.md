@@ -6,7 +6,7 @@ Run from this folder (Godot 4.4 or newer as `godot` in PATH).
 
 ```sh
 odin run ../tool/build -- . godot_project --name ntsc --release --import   # the extension
-godot --path godot_project                                                 # the demo
+godot --path godot_project                                                 # the demo (keys on screen; T: TV faults, C: video codec)
 odin test . -strict-style -vet                                             # the processor, without Godot
 odin test godot_test -strict-style -vet                                    # builds and runs it in a headless Godot
 godot --path godot_project test_gpu.tscn -- out                            # the shaders against the CPU picture (opens a window)
@@ -55,10 +55,13 @@ All of them can also be set up in the inspector. In your own project copy `addon
 |---|---|---|---|
 | Signal | `use_signal` | yes | the filters of the signal (blur, ringing, colour strength, bleed and delay: measured from the exact effect), noise, snow, edge wave, head switch, tracking noise |
 | Tape | `use_tape` | yes | the NTSCRT deck: damage, shifted rows, grain, dashes. Which rows are hit is computed on the CPU by the same code as the exact effect |
+| TV | `use_tv` | yes | vertical and horizontal hold (both models), flagging, hum bars, tearing: the rows are computed on the CPU by the same code as the exact effect |
+| Compression | `use_compression` | compositor only | the block codec (DCT blocks of 4, 8 or 16, or the block colours of Video 1), subsampled colour, deblocking, generations, lost blocks. Left out: bitrate limits, bit errors, keyframes and datamosh |
 | Resolution | `use_resolution` | yes | square pixels of a small picture |
 | CRT | `use_crt` | yes | scanlines, mask, curvature |
 | Glow | `use_glow` | yes | four more samples a pixel |
-| RF, TV, camera, compression | (the controls of the look) | **no** | only in `process_image` |
+| RF aerial | (part of the signal) | partly | the ghost, the colour knob, smear, softness and edge crawl. Mistuning only in `process_image` |
+| Camera | (the controls of the look) | **no** | only in `process_image` |
 
 Single controls are changed with `look.overrides = {"vcr_wear": 0.4}`; `look.control_list()` names them all. Keyframed animation and datamosh are not applied by any of these ways.
 
@@ -68,32 +71,38 @@ Measured on a Ryzen 9 9950X with an RTX 2070 SUPER (GPU at 1.7 to 2.0 GHz), medi
 
 | Look | Compositor 1080p | Compositor 4K | Screen shader 1080p | Screen shader 4K |
 |---|---|---|---|---|
-| clean_crt | 0.25 | 1.1 | 0.24 | 1.1 |
-| crt_aperture_mask | 0.38 | 1.7 | 0.33 | 1.6 |
-| mild_vhs | 0.48 | 2.2 | 0.44 | 2.0 |
-| medium_vhs | 0.52 | 2.3 | 0.47 | 2.3 |
-| dirty_vcr | 0.69 | 3.5 | 0.56 | 2.8 |
+| clean_crt | 0.25 | 1.0 | 0.23 | 1.0 |
+| crt_aperture_mask | 0.41 | 1.7 | 0.35 | 1.5 |
+| mild_vhs | 0.48 | 2.1 | 0.45 | 2.1 |
+| medium_vhs | 0.52 | 2.5 | 0.48 | 2.3 |
+| dirty_vcr | 0.72 | 3.6 | 0.60 | 3.0 |
 
 | One stage (controls of dirty_vcr), compositor | 1080p | 4K |
 |---|---|---|
-| resolution | 0.09 | 0.35 |
-| tape | 0.16 | 0.62 |
-| crt | 0.19 | 0.76 |
+| resolution | 0.09 | 0.34 |
+| tape | 0.17 | 0.62 |
+| crt | 0.19 | 0.75 |
 | crt + glow | 0.23 | 0.93 |
-| signal | 0.33 | 1.2 |
-| signal + tape | 0.34 | 1.6 |
-| everything | 0.67 | 2.8 |
+| signal | 0.36 | 1.2 |
+| signal + tape | 0.34 | 1.5 |
+| tv | 0.13 | 0.50 |
+| compression, downscaled to 320 | 0.21 | 0.79 |
+| compression, no downscale (works at 1280 across) | 0.49 | 0.92 |
+| compression, block colours, no downscale | 0.88 | 1.3 |
+| everything but compression | 0.68 | 3.1 |
 
 Signal and tape get dearer when the CRT stage is on: its beam takes the picture of two scanlines, so their work runs twice for every pixel.
 
 - A GPU that has little else to do runs at a lower clock and then shows larger milliseconds (this one idles at 300 MHz).
-- CPU, every frame of the compositor or screen shader: **0.25 to 0.3 ms with the tape stage on** (its table of damaged rows, made on 4 threads; 0.8 to 0.9 ms on one), 0.003 ms with it off. A tape that often sticks (`vcr_sticky` high) takes about 0.6 ms. A lower `NtscLook.tape_rows` makes the table cheaper.
+- CPU, every frame of the compositor or screen shader: **0.25 to 0.3 ms with the tape stage on** (its table of damaged rows, made on 4 threads; 0.8 to 0.9 ms on one), 0.005 ms with it off (the TV's rows and the codec's numbers cost microseconds). A tape that often sticks (`vcr_sticky` high) takes about 0.6 ms. A lower `NtscLook.tape_rows` makes the table cheaper.
 - The signal stage also measures its filters on the CPU, once for each picture size after the look or a control changed: 0.6 to 1.2 ms. A control animated every frame pays it every frame.
 - Exact CPU effect, 4 threads: 9 to 16 ms at 640x480, 27 to 44 ms at 1280x720, 58 to 105 ms at 1920x1080. It is for stills and baking, not for every frame of a game.
 
 ## How close the shaders are
 
-The shaders are written to look like the effect, not to equal it. On a photograph the mean difference to the exact picture (of 255) was 3 for a clean tube, 4 for mild VHS, 10 for the aperture mask look and 12 for medium VHS. For the dirty VCR look it was 20: the damage is in the same places, but the grain differs (a pixel by pixel number punishes that) and its TV stage is missing. Use `process_image` when it has to be exact.
+The TV and the codec use the arithmetic of the exact effect: alone, they were within 1.1 (of 255) of the exact picture on a test chart and a photograph, the TV within 0.25. Two things differ for the codec: a downscaled picture is made with a simple average (the exact effect uses a sharper filter), and without a downscale an interlaced look (`use_field` 4 or 5, the default) codes each field alone there but the whole picture here. The ghost is one sample, so it is sharper than the real one.
+
+The rest of the shaders is written to look like the effect, not to equal it. On a photograph the mean difference to the exact picture (of 255) was 3 for a clean tube, 4 for mild VHS, 10 for the aperture mask look and 12 for medium VHS. For the dirty VCR look it was 20: the damage is in the same places, but the grain differs (a pixel by pixel number punishes that). Use `process_image` when it has to be exact.
 
 The filters of the signal are not tuned by hand: the processor sends a spike through the CPU filters of the look and gives the shaders what comes out, so any preset's blur, ringing, colour strength and delays are followed. Noise strength is measured the same way.
 

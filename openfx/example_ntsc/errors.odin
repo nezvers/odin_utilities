@@ -188,7 +188,6 @@ concealed :: proc(comp: Compression, plane: int) -> f32 {
 }
 
 // For the stretched concealment: the top of the run of lost blocks that reaches down to each lost block of the row `my` (a block whose block above is lost carries on the stretch from the run's top)
-@(private="file")
 stretchTops :: proc(comp: Compression, frame, cols, rows, my: int, lost: []bool, top: []i32) {
     alive, scan: [COMP_MB_COLS_MAX]bool
     for x in 0 ..< cols { top[x], alive[x] = i32(my), lost[x] }

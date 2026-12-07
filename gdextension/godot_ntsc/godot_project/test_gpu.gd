@@ -138,6 +138,59 @@ func _run(picture: Image) -> void:
 			check(_difference(composited, shaded) < 8.0, "%s: both front ends agree (%.1f)" % [look_name, _difference(composited, shaded)])
 		check(not _effect.failed, look_name + ": the compute shader compiles")
 
+	# the television, the ghost and the codec alone against the exact picture: the same arithmetic, so close
+	var only := {"ntsc_signal": 0, "use_field": 3}
+	var parts := [
+		["tv", {"tv": 1, "tv_roll": 0.8, "tv_slide": 0.3, "tv_bend": 0.5, "tv_hum": 0.4}, 3.0, false],
+		["tv_torn", {"tv": 1, "tv_slide": -0.9, "tv_tear": 1.0}, 8.0, false],
+		["tv_circuits", {"tv": 1, "tv_model": 1, "tv_slide": 0.5, "tv_bend": 0.8, "tv_hum": 0.5}, 4.0, false],
+		["blocks", {"compression": 1, "compression_quality": 0.3, "compression_chroma": 2}, 1.5, true],
+		["blocks_4_dv_blocky", {"compression": 1, "compression_quality": 0.4, "compression_block": 0, "compression_chroma": 3, "compression_upsampling": 1}, 1.5, true],
+		["blocks_16_deblocked", {"compression": 1, "compression_quality": 0.2, "compression_block": 2, "compression_deblocking": 1.0}, 1.5, true],
+		["generations", {"compression": 1, "compression_quality": 0.5, "compression_generations": 4}, 2.0, true],
+		["lost_gray", {"compression": 1, "compression_loss": 0.6, "compression_concealment": 1}, 1.5, true],
+		["lost_stretched", {"compression": 1, "compression_loss": 0.6, "compression_loss_pattern": 2, "compression_concealment": 3}, 3.0, true],
+		["block_colours", {"compression": 1, "compression_codec": 1, "compression_quality": 0.5}, 2.0, true],
+		["downscaled", {"compression": 1, "compression_quality": 0.2, "resolution": 1, "resolution_width": 320}, 4.0, true],
+	]
+	_look.look_path = ""
+	for part in parts:
+		var wanted: Dictionary = only.duplicate()
+		wanted.merge(part[1])
+		_look.overrides = wanted
+		var exact := _look.process_image(plain, _look.frame)
+		exact.save_png(_out + part[0] + "_cpu.png")
+		var untouched := _difference(plain, exact)
+		_effect.enabled = _compositing
+		_screen.visible = false
+		var composited := await _grab()
+		composited.save_png(_out + part[0] + "_compositor.png")
+		_effect.enabled = false
+		_screen.visible = true
+		var shaded := await _grab()
+		_screen.visible = false
+		var against := _difference(composited, exact)
+		print("%-20s to the CPU picture: compositor %5.2f screen %5.2f untouched %5.2f" % [part[0], against, _difference(shaded, exact), untouched])
+		if _compositing:
+			check(against < part[2], "%s: the compositor is the exact picture (%.2f)" % [part[0], against])
+		if not part[3]:
+			check(_difference(shaded, exact) < part[2], "%s: the screen shader too" % part[0])
+	_look.overrides = {"rf": 1, "rf_ghost": 0.6, "rf_ghost_delay": 30, "composite_noise": 0, "luma_noise": 0, "chroma_noise": 0, "use_field": 3}
+	var ghosted := _look.process_image(plain, _look.frame)
+	_effect.enabled = _compositing
+	_screen.visible = not _compositing
+	var with_ghost := await _grab()
+	ghosted.save_png(_out + "ghost_cpu.png")
+	with_ghost.save_png(_out + "ghost_gpu.png")
+	_look.overrides = {"composite_noise": 0, "luma_noise": 0, "chroma_noise": 0, "use_field": 3}
+	var clean := _look.process_image(plain, _look.frame)
+	var without_ghost := await _grab()
+	print("%-20s to the CPU picture: %5.2f, without the ghost drawn %5.2f; signal alone %5.2f" % ["ghost", _difference(with_ghost, ghosted), _difference(without_ghost, ghosted), _difference(without_ghost, clean)])
+	check(_difference(with_ghost, ghosted) < _difference(without_ghost, ghosted) * 0.7, "the ghost brings the picture closer")
+	_effect.enabled = false
+	_screen.visible = false
+	_look.overrides = {}
+
 	# a picture of its own instead of what is behind: the same result
 	_look.look_path = "res://looks/mild_vhs.json"
 	_screen.visible = true
@@ -150,13 +203,15 @@ func _run(picture: Image) -> void:
 
 	# every set of stages has to compile and bind, in both front ends (a missing one is an error in the log)
 	_look.look_path = "res://looks/dirty_vcr.json"
-	_look.overrides = {"resolution": 1, "crt_glow": 0.3}
-	for bits in 32:
+	_look.overrides = {"resolution": 1, "crt_glow": 0.3, "tv": 1, "tv_hum": 0.3, "compression": 1}
+	for bits in 128:
 		_look.use_signal = bits & 1 != 0
 		_look.use_tape = bits & 2 != 0
 		_look.use_resolution = bits & 4 != 0
 		_look.use_crt = bits & 8 != 0
 		_look.use_glow = bits & 16 != 0
+		_look.use_tv = bits & 32 != 0
+		_look.use_compression = bits & 64 != 0
 		_screen.visible = true
 		_effect.enabled = false
 		await RenderingServer.frame_post_draw
@@ -172,6 +227,8 @@ func _run(picture: Image) -> void:
 	_look.use_tape = false
 	_look.use_resolution = false
 	_look.use_crt = false
+	_look.use_tv = false
+	_look.use_compression = false
 	check(_look.stage_defines().is_empty(), "no stages left")
 	_effect.enabled = _compositing
 	_screen.visible = true

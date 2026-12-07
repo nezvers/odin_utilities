@@ -25,6 +25,16 @@ extends Resource
 	set(value):
 		use_tape = value
 		_changed()
+## The television: vertical and horizontal hold, flagging, hum bars, tearing.
+@export var use_tv: bool = true:
+	set(value):
+		use_tv = value
+		_changed()
+## The video codec: blocks, subsampled colour, lost data. Drawn by the compositor only (and `process_image`).
+@export var use_compression: bool = true:
+	set(value):
+		use_compression = value
+		_changed()
 @export var use_resolution: bool = true:
 	set(value):
 		use_resolution = value
@@ -79,6 +89,10 @@ func processor() -> Object:
 			_processor.set_stage("signal", false)
 		if not use_tape:
 			_processor.set_stage("vcr", false)
+		if not use_tv:
+			_processor.set_stage("tv", false)
+		if not use_compression:
+			_processor.set_stage("compression", false)
 		if not use_resolution:
 			_processor.set_stage("resolution", false)
 		if not use_crt:
@@ -96,6 +110,10 @@ func stage_defines() -> PackedStringArray:
 			defines.append("NTSC_SIGNAL")
 		if p.has_stage("vcr"):
 			defines.append("NTSC_TAPE")
+		if p.has_stage("tv"):
+			defines.append("NTSC_TV")
+		if p.has_stage("compression"):
+			defines.append("NTSC_COMPRESSION")
 		if p.has_stage("resolution"):
 			defines.append("NTSC_RESOLUTION")
 		if p.has_stage("crt"):
@@ -113,7 +131,7 @@ func current_frame() -> int:
 	return frame + int(Time.get_ticks_msec() * 0.001 * frames_per_second)
 
 
-## [shader parameters (92 floats), tape table bytes (3 x rows, RGBA float)] for a picture of `size` pixels. Safe from the render thread.
+## [shader parameters (100 floats), row table bytes (4 x rows, RGBA float: tape and television)] for a picture of `size` pixels. Safe from the render thread.
 ## The first call after a control, the look or the size changed measures the signal filters (about 1 ms); after that it costs next to nothing.
 func gpu_data(size: Vector2i, at_frame: int) -> Array:
 	_lock.lock()
@@ -125,6 +143,17 @@ func gpu_data(size: Vector2i, at_frame: int) -> Array:
 		parameters[13] = scan_shape
 		var table: PackedFloat32Array = p.tape_rows(tape_rows, at_frame)
 		out = [parameters, table.to_byte_array()]
+	_lock.unlock()
+	return out
+
+
+## The data of the codec's compute passes for a picture of `size` pixels (ntsc_codec.gdshaderinc); empty without compression. Safe from the render thread.
+func compression_data(size: Vector2i, at_frame: int) -> PackedFloat32Array:
+	_lock.lock()
+	var p := processor()
+	var out := PackedFloat32Array()
+	if p != null:
+		out = p.compression_data(size.x, size.y, at_frame)
 	_lock.unlock()
 	return out
 
