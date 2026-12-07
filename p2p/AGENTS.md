@@ -5,9 +5,15 @@ What is not obvious from the code of this library. The rules that hold for every
 ## Connection core (serverless, pasted codes)
 - `stun.odin`: RFC 5389 + CHANGE-REQUEST, pure.
 - `code.odin` `Invite`: candidates incl. one IPv6, NAT facts; text = Crockford base32 + crc32 over a `serial` Writer. `Invite.secret` seals every packet (`PeerSeal/PeerOpen` in link.odin, replay window).
-- `link.odin` `Link`: IPv4+IPv6 sockets or a `Transport`, STUN gathering, NAT mapping/filtering measurement, hole punching, port guessing for symmetric NATs, selective repeat reliable channel, events, inbox. Fixed capacities, ~320 KB, heap or global; `now_ms` is a parameter.
+- `link.odin` `Link`: IPv4+IPv6 sockets or a `Transport`, STUN gathering, NAT mapping/filtering measurement, hole punching, port guessing for symmetric NATs, selective repeat reliable channel, events, inbox. Fixed capacities, ~1.1 MB, heap or global (never build one by value: `link^ = {...}` overflows the stack, see `LinkClear`); `now_ms` is a parameter.
 - `netstats.odin`: ping, jitter and packet loss per peer (`LinkProbeSet`, `LinkPeerStats`), modelled on NetStats.gd of references/variant-ZombieShooter: numbered PROBE every 100 ms, 3 s window, 0.5 s grace. Loss in comes free from the gaps in the nonce counters, loss out from the packet count the probe answer carries. Always answers probes; sends them only when switched on. Test `LinkStatsMeasureLossBothWaysTest` (`drop_percent`).
 - `portmap.odin`: PCP, NAT-PMP, UPnP IGD, blocking and time bounded.
+
+## Reliable channel speed
+- Why a loss repairs quickly (README "Reliable channel"): copies of unacknowledged small messages ride with new ones (`DATA_REPEATED`), resend on a gap judged by send order (`send_order`/`acked_order`), timer rtt + 4 var; unacknowledged bytes limited by delay, not by loss (`PeerFlightAdjust`). Ideas checked against `references/GameNetworkingSockets` (clone, git ignored): it NACKs gaps, has no message window, and ships a fixed send rate; its 3x ping + 60 ms timer is slower than ours.
+- Measure a change with `odin run p2p/tool/bench` (simulated line and time, same numbers every run): game like delays, then bulk throughput and waste on a limited line.
+- Not done: several messages in one datagram, messages over `MAX_PAYLOAD`, independent reliable lanes, a browser build (no raw UDP there).
+- `code.odin` `INVITE_VERSION` also stands for the packet format: raise it when packets change, so old and new programs refuse each other instead of failing silently.
 
 ## Relays
 - `turn.odin`: TURN client, long term credentials, non blocking from `LinkUpdate`.
