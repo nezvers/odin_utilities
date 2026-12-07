@@ -83,6 +83,10 @@ Dtls :: struct {
     has_certificate: bool,
     extended_master: bool,
     certificate_requested: bool,
+    server_stage: u8,           // the kind of the server's last message: they come in one order
+    read_top: u64,              // the highest record number opened
+    read_seen: u64,             // bit n: read_top - n was opened
+    read_any: bool,
     master: [48]byte,
     write_key, read_key: [16]byte,
     write_salt, read_salt: [4]byte,
@@ -228,6 +232,10 @@ DtlsDatagram :: proc(rtc: ^WebRtc, data: []byte) {
                 continue
             }
             size: int = length - GCM_EXPLICIT - GCM_TAG
+            number: u64 = u64(get_u16(header[5:])) << 32 | u64(get_u32(header[7:]))
+            if dtls.read_any && number <= dtls.read_top && (dtls.read_top - number >= 64 || dtls.read_seen >> (dtls.read_top - number) & 1 != 0) {
+                continue        // a copy, or too old to know (RFC 6347, 4.1.2.6)
+            }
             nonce: [12]byte
             copy(nonce[:4], dtls.read_salt[:])
             copy(nonce[4:], payload[:GCM_EXPLICIT])
@@ -242,6 +250,13 @@ DtlsDatagram :: proc(rtc: ^WebRtc, data: []byte) {
                 continue
             }
             payload = plain[:size]
+            // only a record that proved genuine moves the window
+            if !dtls.read_any || number > dtls.read_top {
+                step: u64 = number - dtls.read_top if dtls.read_any else 64
+                dtls.read_seen = dtls.read_seen << step if step < 64 else 0
+                dtls.read_top, dtls.read_any = number, true
+            }
+            dtls.read_seen |= 1 << (dtls.read_top - number)
         } else if epoch != 0 || dtls.phase == .CONNECTED && kind != RECORD_HANDSHAKE {
             continue            // nothing unencrypted counts once connected
         }
@@ -253,8 +268,8 @@ DtlsDatagram :: proc(rtc: ^WebRtc, data: []byte) {
                 SctpPacket(rtc, payload)
             }
         case RECORD_ALERT:
-            // close_notify, or anything fatal
-            if len(payload) >= 2 && (payload[0] == 2 || payload[1] == 0) {
+            // close_notify, or anything fatal. Not unencrypted: anybody could have sent that, and a handshake that really failed times out
+            if epoch == 1 && len(payload) >= 2 && (payload[0] == 2 || payload[1] == 0) {
                 fail(rtc, "the other side closed or refused the DTLS connection")
             }
         }
@@ -357,6 +372,11 @@ DtlsMessage :: proc(rtc: ^WebRtc, kind: u8, sequence: u16, body: []byte) {
     if dtls.phase != .HELLO_SENT || !DtlsTranscript(dtls, kind, sequence, body) {
         return
     }
+    if !DtlsInTurn(dtls.server_stage, kind) {
+        fail(rtc, "a DTLS message out of its turn")
+        return
+    }
+    dtls.server_stage = kind
     ok: bool = true
     switch kind {
     case HANDSHAKE_SERVER_HELLO:
@@ -373,6 +393,19 @@ DtlsMessage :: proc(rtc: ^WebRtc, kind: u8, sequence: u16, body: []byte) {
     if !ok {
         fail(rtc, "the DTLS handshake of the other side is not acceptable")
     }
+}
+
+// ServerHello, Certificate, ServerKeyExchange, perhaps CertificateRequest, ServerHelloDone
+@(private)
+DtlsInTurn :: proc(last, kind: u8) -> bool {
+    switch kind {
+    case HANDSHAKE_SERVER_HELLO: return last == 0
+    case HANDSHAKE_CERTIFICATE: return last == HANDSHAKE_SERVER_HELLO
+    case HANDSHAKE_KEY_EXCHANGE: return last == HANDSHAKE_CERTIFICATE
+    case HANDSHAKE_CERTIFICATE_REQUEST: return last == HANDSHAKE_KEY_EXCHANGE
+    case HANDSHAKE_HELLO_DONE: return last == HANDSHAKE_KEY_EXCHANGE || last == HANDSHAKE_CERTIFICATE_REQUEST
+    }
+    return false
 }
 
 @(private)
@@ -406,6 +439,7 @@ DtlsClientHello :: proc(rtc: ^WebRtc) {
     // a hello that a cookie was asked for does not count: the signed transcript starts again with this one
     dtls.transcript_length = 0
     dtls.flight_length = 0
+    dtls.server_stage = 0
     DtlsFlightHandshake(dtls, HANDSHAKE_CLIENT_HELLO, 0, body[:length])
     dtls.phase = .HELLO_SENT
     dtls.resend_after = RESEND_MS

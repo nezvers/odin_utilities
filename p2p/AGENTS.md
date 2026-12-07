@@ -27,7 +27,8 @@ What is not obvious from the code of this library. The rules that hold for every
 - `webrtc/` parses input of the network: keep every length checked (`RandomInputTest`). Tests there are offline; the real test is `odin run tool/webcheck [-- --browser edge|firefox]`, which requires a direct path.
 - Reviewed 2026-12-07; rules that keep it safe: `.RTC` is not taken from a channel; an answering side takes a new attempt every `RTC_ACCEPT_MS` at most; candidates are few, unique and never loopback, multicast or the made up relay/channel addresses; a STUN check copied to another address is ignored; one SCTP control answer per packet.
 - Page and shared code, reviewed 2026-12-08: only a `discoverable` host answers `WHO` (its answer holds the secret); a relay named in a code is `RelayNameOk`; `int` is 32 bits on wasm, so index with unsigned values from the network; the page's WebSocket queue is bounded.
-- Known and left: joining by link connects without asking (shows the IP to the link's maker); no DTLS replay window, unencrypted alerts end a handshake, handshake message order is not enforced, COOKIE_ECHO is not checked (each needs an on-path attacker or the authenticated peer). Members of one session can derive each other's pair keys, so a channel does not prove which member is at the other end.
+- Also held: DTLS replay window, unencrypted alerts ignored, the server's handshake messages only in their order, SCTP set up only by our cookie. The sample asks before a link joins.
+- Known and left: members of one session can derive each other's pair keys, so a channel does not prove which member is at the other end.
 - `LinkClose` sends the goodbyes before it closes the relay and channels (it did not, and relayed peers waited 8 s).
 - Changes here: `odin run p2p/demo_karl2d/build_web -- --play [--browser a --guest b]` is the test with real browsers.
 

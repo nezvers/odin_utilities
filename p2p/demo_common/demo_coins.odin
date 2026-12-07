@@ -17,6 +17,7 @@ JoinCode: string
 
 Screen :: enum {
     MENU,
+    INVITED,                    // a page opened by a link: nothing is connected until the person says so
     CONNECTING,
     PLAYING,
 }
@@ -41,6 +42,8 @@ Game :: struct {
     hosting: bool,
     announced: bool,                    // the host has its code, or the guest asked to join
     invite: p2p.Invite,                 // guest: the host's
+    pending: [p2p.CODE_TEXT_MAX]byte,   // of the link, until the person joins
+    pending_length: int,
     code: [p2p.CODE_TEXT_MAX]byte,
     code_length: int,
     notice: [200]byte,
@@ -76,10 +79,16 @@ init :: proc(ctx: ^kit.Context) {
     game = {link = link}
     text: [p2p.CODE_TEXT_MAX]byte
     if code := p2p.PageCode(text[:]); code != "" {
-        join(code)
+        invited(code)
     } else if JoinCode != "" {
         join(JoinCode)
     }
+}
+
+// Whoever made a link must not learn who opens it just by sending it: joining shows our address to the other players.
+invited :: proc(code: string) {
+    game.pending_length = copy(game.pending[:], code)
+    game.screen = .INVITED
 }
 
 finit :: proc(ctx: ^kit.Context) {
@@ -253,6 +262,14 @@ draw :: proc(ctx: ^kit.Context) {
         if kit.Button(ctx, SOLO_BUTTON, "Play alone") { solo() }
         kit.Label(ctx, {440, 460}, "Move with WASD or the arrow keys.")
         if notice != "" { kit.Label(ctx, {440, 492}, notice, {200, 40, 40, 255}) }
+    case .INVITED:
+        kit.Label(ctx, {440, 220}, "You have a link to somebody's game.")
+        kit.Label(ctx, {440, 250}, "Players who join can see each other's IP address.")
+        if kit.Button(ctx, JOIN_BUTTON, "Join this game") {
+            game.screen = .MENU
+            join(string(game.pending[:game.pending_length]))
+        }
+        if kit.Button(ctx, SOLO_BUTTON, "Not now") { leave() }
     case .CONNECTING:
         kit.Label(ctx, {440, 300}, "Connecting to the host..." if !game.hosting else "Making your game...")
         if kit.Button(ctx, SOLO_BUTTON, "Cancel") { leave() }

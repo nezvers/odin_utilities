@@ -38,7 +38,7 @@ copied code is refused before any packet is sent. The host can paste more replie
 
 ## Sample game: coin grab
 Squares in an arena grab coins, on a desktop and in a web page, together (`demo_common/`, shown with Karl2D or raylib).
-**Host a game** gives a code (a page: its own address becomes the link, also copied); others **join** with it (desktop: copy the code or link and press the button, which on Linux with Karl2D needs `wl-clipboard`, `xclip` or `xsel`; browser: open the link).
+**Host a game** gives a code (a page: its own address becomes the link, also copied); others **join** with it (desktop: copy the code or link and press the button, which on Linux with Karl2D needs `wl-clipboard`, `xclip` or `xsel`; browser: open the link and press **Join this game**; nothing connects before that).
 `Play alone` needs no network. The panel shows ping, route (local, direct, relay) and how far the host had to correct your square.
 
 What it does, and what a game of yours can take from it (`session.odin`):
@@ -148,7 +148,7 @@ What to expect:
 - The direct channel needs the two NATs to let it through (there is no WebRTC TURN server): where they do not, the players stay on the relay and everything works as before.
   A channel that dies or goes quiet for 3 s hands the connection back to the relay, so the relay connection is kept.
 - **A direct channel shows each player the other's public IP address**, as any direct connection does. `LinkConfig.no_webrtc` keeps a page or program on the relay, which hides it (`relay_only` and `derp_only` do too).
-  A game that joins as soon as a link is opened (the sample does) does this without asking: whoever made the link learns the address of whoever opens it. Ask first in a game where that matters.
+  A game that joins as soon as a link is opened would do this without asking: whoever made the link learns the address of whoever opens it. The sample asks first; do the same.
 - On the relay, a WebSocket is a TCP stream: a packet lost on the way delays everything behind it, unreliable messages and lanes included. The direct channel is unordered and
   never resends (the `Link` does that), like UDP.
 - A browser stops running a hidden tab's frames. `LinkUpdate` then stops too, and after 8 s the others report the page as lost.
