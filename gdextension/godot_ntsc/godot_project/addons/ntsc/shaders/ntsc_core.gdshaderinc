@@ -1,0 +1,271 @@
+// The real time version of the effect, written once for both front ends (a compute shader of the compositor and a canvas_item shader). It uses only what both languages understand.
+// The front end gives: `p[11]` (vec4, ProcessorGpuParameters), the sampler `tape_table` (3 texels a row, ProcessorTapeRows) and the macro NTSC_FETCH(uv): the picture there, sRGB.
+// Stages are compiled in by NTSC_SIGNAL, NTSC_TAPE, NTSC_RESOLUTION, NTSC_CRT and NTSC_GLOW: a stage that is off costs nothing.
+//
+// p0: low resolution columns, rows, frame, cassette
+// p1: chroma blur, chroma delay (shares of the width), luma noise, chroma noise
+// p2: sharpening, dot crawl, snow, luma blur
+// p3: tape blur (share of the width), scanline shape, 1 for the one line smooth beam, cells of the colour noise
+// p4: input gamma, output gamma, boost, scanlines
+// p5: beam size dark, bright, mask kind, mask dark
+// p6: mask light, warp x, warp y, corner size
+// p7: glow, glow radius (share of the width), corner sharpness, mask pixel size
+// p8: hue jitter of a line, hue error (turns), position of the beam in its scanline, 0
+// p9: edge wave (share of the width), its frequency, its speed, rows of the head switch (share of the height)
+// p10: shift of the head switch, rows of the tracking noise, its wave, its noise
+
+float ntsc_hash(float a, float b, float c) {
+    uvec3 v = uvec3(uint(int(a) + 32768), uint(int(b) + 32768), uint(int(c) + 32768));
+    v = v * 1664525u + 1013904223u;
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    v ^= v >> uvec3(16u);
+    v.x += v.y * v.z;
+    return float(v.x >> 8u) / 16777216.0;
+}
+
+// a smooth noise along x, one of its own for every `row` and `layer`: 0 .. 1
+float ntsc_noise(float x, float row, float layer) {
+    float cell = floor(x);
+    float f = x - cell;
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(ntsc_hash(cell, row, layer), ntsc_hash(cell + 1.0, row, layer), f);
+}
+
+vec3 ntsc_yiq(vec3 c) {
+    return vec3(dot(c, vec3(0.299, 0.587, 0.114)), dot(c, vec3(0.5959, -0.2746, -0.3213)), dot(c, vec3(0.2115, -0.5227, 0.3112)));
+}
+
+vec3 ntsc_rgb(vec3 y) {
+    return vec3(y.x + 0.956 * y.y + 0.619 * y.z, y.x - 0.272 * y.y - 0.647 * y.z, y.x - 1.106 * y.y + 1.703 * y.z);
+}
+
+vec2 ntsc_snap(vec2 uv) {
+#ifdef NTSC_RESOLUTION
+    if (p[0].x > 0.0) {
+        return (floor(uv * p[0].xy) + 0.5) / p[0].xy;
+    }
+#endif
+    return uv;
+}
+
+vec3 ntsc_pick(vec2 uv) {
+    return ntsc_yiq(NTSC_FETCH(ntsc_snap(clamp(uv, vec2(0.0), vec2(1.0)))));
+}
+
+// The picture at uv after the signal and the tape
+vec3 ntsc_source(vec2 uv) {
+#ifdef NTSC_TAPE
+    int rows = textureSize(tape_table, 0).y;
+    int row = clamp(int(uv.y * float(rows)), 0, rows - 1);
+    vec4 t0 = texelFetch(tape_table, ivec2(0, row), 0);
+    vec4 t1 = texelFetch(tape_table, ivec2(1, row), 0);
+    vec4 t2 = texelFetch(tape_table, ivec2(2, row), 0);
+    uv.x -= t0.x;
+    if (uv.x < 0.0 || uv.x > 1.0) {
+        return vec3(0.0);
+    }
+    float line = float(row);
+#else
+    float line = floor(uv.y * 480.0);
+#endif
+    float frame = p[0].z + p[0].w * 7.0;
+    float tracking = 0.0;
+#ifdef NTSC_SIGNAL
+    // whole rows moved sideways: the edge wave of a tape, the bottom lines that the head switch and the tracking pull away
+    float below = 1.0 - uv.y;
+    if (p[9].x > 0.0) {
+        float along = line * p[9].y + p[0].z * p[9].z * 0.1;
+        uv.x -= p[9].x * 2.0 * (ntsc_noise(along, 5.0, p[0].w) - 0.5);
+    }
+    if (below < p[9].w) {
+        float depth = 1.0 - below / p[9].w;
+        uv.x -= p[10].x * depth * depth;
+    }
+    if (below < p[10].y) {
+        tracking = 1.0 - below / p[10].y;
+        uv.x -= p[10].z * tracking * sin(line * 0.35 + p[0].z * 1.7);
+    }
+#endif
+    vec3 yiq = ntsc_pick(uv);
+#ifdef NTSC_SIGNAL
+    // luma: soft by the tape, then the peaking of a composite decoder
+    float soft = max(p[2].w, p[3].x);
+    float reach = max(soft, 0.0025);
+    float left = ntsc_pick(uv - vec2(reach, 0.0)).x;
+    float right = ntsc_pick(uv + vec2(reach, 0.0)).x;
+    if (soft > 0.0) {
+        yiq.x = mix(yiq.x, (left + 2.0 * yiq.x + right) * 0.25, clamp(soft / 0.0025, 0.0, 1.0));
+    }
+    yiq.x += p[2].x * 0.25 * (yiq.x - 0.5 * (left + right));
+    // chroma: five samples over its blur, late by its delay
+    vec2 color = vec2(0.0);
+    for (int k = -2; k <= 2; k++) {
+        float weight = 3.0 - abs(float(k));
+        color += weight * ntsc_pick(uv + vec2(float(k) * p[1].x * 0.5 - p[1].y, 0.0)).yz;
+    }
+    yiq.yz = color / 9.0;
+    // what is left of the colour carrier in the luma: dots that crawl on coloured areas
+    float carrier = floor(uv.x * 640.0) * 1.5707963 + (line + p[0].z) * 3.1415927;
+    yiq.x += p[2].y * 8.0 * length(yiq.yz) * cos(carrier);
+    float grain = ntsc_noise(uv.x * 320.0, line, frame) - 0.5;
+    yiq.x += (p[1].z + p[10].w * tracking) * grain;
+    yiq.y += p[1].w * (ntsc_noise(uv.x * p[3].w, line, frame + 31.0) - 0.5);
+    yiq.z += p[1].w * (ntsc_noise(uv.x * p[3].w, line, frame + 67.0) - 0.5);
+    float turn = 6.2831853 * (p[8].y + p[8].x * 2.0 * (ntsc_hash(line, frame, 91.0) - 0.5));
+    yiq.yz = vec2(yiq.y * cos(turn) - yiq.z * sin(turn), yiq.y * sin(turn) + yiq.z * cos(turn));
+    if (p[2].z > 0.0 && ntsc_hash(floor(uv.x * 160.0), line, frame + 101.0) < p[2].z * 0.002) {
+        yiq.x = 1.0;
+        yiq.yz = vec2(0.0);
+    }
+#elif defined(NTSC_TAPE)
+    if (p[3].x > 0.0) {
+        yiq.x = (ntsc_pick(uv - vec2(p[3].x, 0.0)).x + 2.0 * yiq.x + ntsc_pick(uv + vec2(p[3].x, 0.0)).x) * 0.25;
+    }
+#endif
+#ifdef NTSC_TAPE
+    yiq.x *= t0.z;
+    yiq.yz *= t0.w * t2.x;
+    // the damage of the four quarters of the row, joined smoothly
+    float at = clamp(uv.x * 4.0 - 0.5, 0.0, 3.0);
+    int quarter = min(int(at), 2);
+    float extra = mix(t1[quarter], t1[quarter + 1], at - float(quarter));
+    float deviation = sqrt(t0.y * t0.y + extra * extra);
+    // the grain of a tape is a ripple about 1.15 % of the width long, not white noise
+    float x = uv.x * 174.0;
+    float ripple = ntsc_noise(x, line, frame + 7.0) - ntsc_noise(x + 0.5, line, frame + 13.0);
+    yiq.x += deviation * 2.85 * ripple;
+    if (t2.w > 0.0) {
+        // a damaged stretch of a weak signal: broad blobs, one pattern over the rows
+        float band = float(row) / float(rows) * 40.0;
+        float blob = mix(ntsc_noise(uv.x * 12.0, floor(band), frame), ntsc_noise(uv.x * 12.0, floor(band) + 1.0, frame), fract(band));
+        yiq.x += t2.w * clamp(3.0 * blob - 1.5, -1.0, 1.0);
+    }
+    // the demodulator loses the carrier: short black and white dashes
+    float cell = floor(uv.x * 62.0 + ntsc_hash(line, frame, 3.0));
+    if (ntsc_hash(cell, line, frame + 17.0) < t2.y / 62.0) {
+        yiq = vec3(ntsc_hash(cell, line, frame + 19.0) < 0.28 ? 1.0 : 0.0, 0.0, 0.0);
+    }
+#endif
+    return clamp(ntsc_rgb(yiq), vec3(0.0), vec3(1.0));
+}
+
+#ifdef NTSC_CRT
+// the two line beam of the CRT looks: how much of a line reaches a row `d` away
+float ntsc_beam(float d) {
+    if (p[3].y < 1.0) {
+        float s = clamp(d / 0.5, 0.0, 1.0);
+        return 1.0 - s * s * (3.0 - 2.0 * s);
+    }
+    return exp(-16.0 * d * d);
+}
+
+vec3 ntsc_mask(vec2 pixel, float width) {
+    int kind = int(p[5].z);
+    float dark = p[5].w;
+    float light = p[6].x;
+    int size = max(int(p[7].w), 1);
+    int column = int(pixel.x) / size;
+    if (kind == 0) {
+        return vec3(1.0);
+    }
+    if (kind == 8) {
+        // stripes one internal pixel wide (1920 across the picture), averaged over the output pixel
+        float from = floor(pixel.x) * 1920.0 / width;
+        float span = 1920.0 / width;
+        vec3 share;
+        for (int c = 0; c < 3; c++) {
+            float low = floor(from / 3.0) + clamp(mod(from, 3.0) - float(c), 0.0, 1.0);
+            float high = floor((from + span) / 3.0) + clamp(mod(from + span, 3.0) - float(c), 0.0, 1.0);
+            share[c] = (high - low) / span;
+        }
+        return mix(vec3(dark), vec3(light), share);
+    }
+    if (kind == 5) {
+        return column % 2 == 0 ? vec3(light, dark, light) : vec3(dark, light, dark);
+    }
+    if (kind == 6) {
+        return column % 2 == 0 ? vec3(light, dark, dark) : vec3(dark, dark, light);
+    }
+    if (kind == 2) {
+        if (int(pixel.y) % (4 * size) >= 3 * size) {
+            return vec3(dark);
+        }
+        column += ((int(pixel.y) / (4 * size)) % 2) * 2;
+    }
+    if (kind == 3) {
+        column += ((int(pixel.y) / size) % 2) * 2;
+    }
+    int lit = column % 3;
+    return vec3(lit == 0 ? light : dark, lit == 1 ? light : dark, lit == 2 ? light : dark);
+}
+#endif
+
+// The whole effect for the pixel at uv of a picture of `size` pixels
+vec3 ntsc_effect(vec2 uv, vec2 size) {
+#ifdef NTSC_CRT
+    vec2 glass = uv;
+    float edge = 1.0;
+    if (p[6].y != 0.0 || p[6].z != 0.0) {
+        vec2 c = uv * 2.0 - 1.0;
+        vec2 bent = vec2(c.x * (1.0 + c.y * c.y * p[6].y) / (1.0 + p[6].y), c.y * (1.0 + c.x * c.x * p[6].z) / (1.0 + p[6].z));
+        glass = (bent + 1.0) * 0.5;
+        vec2 q = max(abs(c) - vec2(1.0 - p[6].w), vec2(0.0));
+        edge = clamp((p[6].w - length(q)) * p[7].z, 0.0, 1.0);
+        if (glass.x < 0.0 || glass.x > 1.0 || glass.y < 0.0 || glass.y > 1.0) {
+            return vec3(0.0);
+        }
+    }
+    float lines = max(p[4].w, 1.0);
+    vec3 gamma = vec3(p[4].x);
+    vec3 sum = vec3(0.0);
+    if (p[3].z > 0.5) {
+        // one line: a smoothstep beam whose width follows the colour, averaged over the height of the pixel (its mean is a half whatever the width)
+        float v = glass.y * lines - p[8].z;
+        float middle = (floor(v) + 0.5 + p[8].z) / lines;
+        vec3 color = pow(ntsc_source(vec2(glass.x, middle)), gamma);
+        vec3 wide = max(vec3(p[5].x) + (p[5].y - p[5].x) * pow(color, vec3(1.0 / max(p[3].y, 0.05))), vec3(0.05));
+        for (int s = 0; s < 4; s++) {
+            float d = abs(fract(v + ((float(s) + 0.5) / 4.0 - 0.5) * lines / size.y) - 0.5);
+            vec3 t = clamp(vec3(1.0) - 2.0 * d / wide, vec3(0.0), vec3(1.0));
+            sum += 0.25 * color * t * t * (vec3(3.0) - 2.0 * t) / wide;
+        }
+    } else {
+        float v = glass.y * lines - 0.5 - p[8].z;
+        float first = floor(v);
+        float fp = v - first;
+        float y0 = (clamp(first, 0.0, lines - 1.0) + 0.5) / lines;
+        float y1 = (clamp(first + 1.0, 0.0, lines - 1.0) + 0.5) / lines;
+        vec3 c0 = pow(ntsc_source(vec2(glass.x, y0)), gamma);
+        vec3 c1 = pow(ntsc_source(vec2(glass.x, y1)), gamma);
+        float low = p[5].x * 1.44;
+        float high = p[5].y / 1.5;
+        vec3 width0 = vec3(low) + (high - low) * c0;
+        vec3 width1 = vec3(low) + (high - low) * c1;
+        // the beam averaged over the height of the pixel (two places): lines near one pixel tall keep their brightness
+        // (the distance is not clamped: with a line to every pixel row the middle of the row sits on the peak, and clamping there made the picture a third too bright)
+        for (int s = 0; s < 4; s++) {
+            float place = fp + ((float(s) + 0.5) / 4.0 - 0.5) * lines / size.y;
+            for (int k = 0; k < 3; k++) {
+                float w0 = ntsc_beam(0.56 * abs(place) / (width0[k] * width0[k] + 0.0000001));
+                float w1 = ntsc_beam(0.56 * abs(1.0 - place) / (width1[k] * width1[k] + 0.0000001));
+                sum[k] += 0.25 * (c0[k] * w0 + c1[k] * w1);
+            }
+        }
+    }
+    sum *= ntsc_mask(uv * size, size.x);
+#ifdef NTSC_GLOW
+    if (p[7].x > 0.0) {
+        vec2 away = vec2(p[7].y * 1.5, p[7].y * 1.5 * size.x / size.y);
+        vec3 around = pow(NTSC_FETCH(ntsc_snap(glass + vec2(away.x, 0.0))), gamma) + pow(NTSC_FETCH(ntsc_snap(glass - vec2(away.x, 0.0))), gamma)
+                + pow(NTSC_FETCH(ntsc_snap(glass + vec2(0.0, away.y))), gamma) + pow(NTSC_FETCH(ntsc_snap(glass - vec2(0.0, away.y))), gamma);
+        sum += p[7].x * 0.25 * around;
+    }
+#endif
+    sum *= p[4].z * edge;
+    return clamp(pow(max(sum, vec3(0.0)), vec3(1.0 / p[4].y)), vec3(0.0), vec3(1.0));
+#else
+    return ntsc_source(uv);
+#endif
+}

@@ -1,0 +1,14 @@
+[configuration]
+entry_symbol = "godot_ntsc_entry"
+compatibility_minimum = "4.4"
+reloadable = true
+
+[libraries]
+windows.debug.x86_64 = "res://bin/ntsc.dll"
+windows.release.x86_64 = "res://bin/ntsc.dll"
+linux.debug.x86_64 = "res://bin/libntsc.so"
+linux.release.x86_64 = "res://bin/libntsc.so"
+linux.debug.arm64 = "res://bin/libntsc.so"
+linux.release.arm64 = "res://bin/libntsc.so"
+macos.debug = "res://bin/libntsc.dylib"
+macos.release = "res://bin/libntsc.dylib"

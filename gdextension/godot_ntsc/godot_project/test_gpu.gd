@@ -1,0 +1,181 @@
+extends Node3D
+## Needs a window (a rendering device): `godot --path . test_gpu.tscn -- <out folder> [picture.png]`.
+## (add `--rendering-method gl_compatibility` before the scene to test the screen shader there; the compositor is then left out)
+## Draws a still through the compositor and through the screen shader, compares both with the exact CPU picture and with the untouched one, and saves them.
+
+const LOOKS := ["clean_crt", "crt_aperture_mask", "mild_vhs", "medium_vhs", "dirty_vcr"]
+const SIZE := Vector2i(640, 480)
+
+var _failures := 0
+var _look := NtscLook.new()
+var _effect := NtscCompositorEffect.new()
+var _screen := NtscScreen.new()
+var _out := "user://"
+var _compositing := RenderingServer.get_rendering_device() != null
+
+
+func check(ok: bool, what: String) -> void:
+	if not ok:
+		_failures += 1
+		print("FAIL: ", what)
+
+
+func _test_picture() -> Image:
+	var image := Image.create(SIZE.x, SIZE.y, false, Image.FORMAT_RGBA8)
+	var bars := [Color(0.75, 0.75, 0.75), Color(0.75, 0.75, 0), Color(0, 0.75, 0.75), Color(0, 0.75, 0), Color(0.75, 0, 0.75), Color(0.75, 0, 0), Color(0, 0, 0.75)]
+	for y in SIZE.y:
+		for x in SIZE.x:
+			var color: Color = bars[x * bars.size() / SIZE.x]
+			if y > SIZE.y * 2 / 3:
+				color = Color(float(x) / SIZE.x, float(x) / SIZE.x, float(x) / SIZE.x)
+			elif y > SIZE.y / 2:
+				color = Color.WHITE if (x / 8 + y / 8) % 2 == 0 else Color(0.1, 0.1, 0.1)
+			image.set_pixel(x, y, color)
+	return image
+
+
+func _ready() -> void:
+	var arguments := OS.get_cmdline_user_args()
+	if arguments.size() > 0:
+		_out = arguments[0].path_join("")
+		DirAccess.make_dir_recursive_absolute(_out)
+	var picture := _test_picture()
+	if arguments.size() > 1:
+		picture = Image.load_from_file(arguments[1])
+		picture.convert(Image.FORMAT_RGBA8)
+		picture.resize(SIZE.x, SIZE.y, Image.INTERPOLATE_LANCZOS)
+	get_window().size = SIZE
+
+	# an unshaded quad that fills an orthographic camera: the 3D picture is the still, pixel for pixel
+	var camera := Camera3D.new()
+	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	camera.size = 3.0
+	camera.position = Vector3(0, 0, 2)
+	add_child(camera)
+	var quad := MeshInstance3D.new()
+	var mesh := QuadMesh.new()
+	mesh.size = Vector2(4, 3)
+	quad.mesh = mesh
+	var material := StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.albedo_texture = ImageTexture.create_from_image(picture)
+	material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
+	quad.material_override = material
+	add_child(quad)
+	var world := WorldEnvironment.new()
+	world.environment = Environment.new()
+	var compositor := Compositor.new()
+	compositor.compositor_effects = [_effect]
+	world.compositor = compositor
+	add_child(world)
+	var layer := CanvasLayer.new()
+	add_child(layer)
+	_screen.position = Vector2.ZERO
+	_screen.size = Vector2(SIZE)
+	layer.add_child(_screen)
+
+	_look.animate = false
+	_look.frame = 20
+	_effect.look = _look
+	_screen.look = _look
+	_run(picture)
+
+
+func _grab() -> Image:
+	for k in 4:
+		await RenderingServer.frame_post_draw
+	var image := get_viewport().get_texture().get_image()
+	image.convert(Image.FORMAT_RGBA8)
+	return image
+
+
+func _difference(a: Image, b: Image) -> float:
+	var x := a.get_data()
+	var y := b.get_data()
+	if x.size() != y.size():
+		return 999.0
+	var sum := 0.0
+	var count := 0
+	for k in range(0, x.size(), 4):
+		sum += absi(x[k] - y[k]) + absi(x[k + 1] - y[k + 1]) + absi(x[k + 2] - y[k + 2])
+		count += 3
+	return sum / count
+
+
+func _run(picture: Image) -> void:
+	_effect.enabled = false
+	_screen.visible = false
+	var plain := await _grab()
+	plain.save_png(_out + "plain.png")
+	check(_difference(plain, picture) < 6.0, "the scene shows the still (difference %.1f)" % _difference(plain, picture))
+
+	for look_name in LOOKS:
+		_look.look_path = "res://looks/%s.json" % look_name
+		var exact := _look.process_image(plain, _look.frame)
+		exact.save_png(_out + look_name + "_cpu.png")
+		_effect.enabled = _compositing
+		_screen.visible = false
+		var composited := await _grab()
+		for k in 12:
+			await RenderingServer.frame_post_draw
+		var milliseconds := _effect.gpu_milliseconds
+		composited.save_png(_out + look_name + "_compositor.png")
+		_effect.enabled = false
+		_screen.visible = true
+		var shaded := await _grab()
+		shaded.save_png(_out + look_name + "_screen.png")
+		_screen.visible = false
+		var untouched := _difference(plain, exact)
+		print("%-18s stages %-40s | to the CPU picture: compositor %5.1f screen %5.1f untouched %5.1f | compositor GPU %.3f ms" % [
+			look_name, " ".join(_look.stage_defines()).replace("NTSC_", "").to_lower(), _difference(composited, exact), _difference(shaded, exact), untouched, milliseconds])
+		for stage in ["rf", "tv", "camera", "compression"]:
+			if _look.processor().has_stage(stage):
+				print("    (only in the CPU picture: %s)" % stage)
+		if _compositing:
+			check(_difference(composited, plain) > 1.0, look_name + ": the compositor changes the picture")
+		check(_difference(shaded, plain) > 1.0, look_name + ": the screen shader changes the picture")
+		if _compositing:
+			check(_difference(composited, shaded) < 8.0, "%s: both front ends agree (%.1f)" % [look_name, _difference(composited, shaded)])
+		check(not _effect.failed, look_name + ": the compute shader compiles")
+
+	# a picture of its own instead of what is behind: the same result
+	_look.look_path = "res://looks/mild_vhs.json"
+	_screen.visible = true
+	var behind := await _grab()
+	_screen.source = ImageTexture.create_from_image(plain)
+	var own := await _grab()
+	own.save_png(_out + "source.png")
+	check(_difference(own, behind) < 3.0, "a source texture gives the picture of the screen mode (%.1f)" % _difference(own, behind))
+	_screen.source = null
+
+	# every set of stages has to compile and bind, in both front ends (a missing one is an error in the log)
+	_look.look_path = "res://looks/dirty_vcr.json"
+	_look.overrides = {"resolution": 1, "crt_glow": 0.3}
+	for bits in 32:
+		_look.use_signal = bits & 1 != 0
+		_look.use_tape = bits & 2 != 0
+		_look.use_resolution = bits & 4 != 0
+		_look.use_crt = bits & 8 != 0
+		_look.use_glow = bits & 16 != 0
+		_screen.visible = true
+		_effect.enabled = false
+		await RenderingServer.frame_post_draw
+		_screen.visible = false
+		_effect.enabled = _compositing
+		await RenderingServer.frame_post_draw
+		await RenderingServer.frame_post_draw
+		check(not _effect.failed, "stages %d compile" % bits)
+	_look.overrides = {}
+
+	# every stage off: nothing runs and nothing changes
+	_look.use_signal = false
+	_look.use_tape = false
+	_look.use_resolution = false
+	_look.use_crt = false
+	check(_look.stage_defines().is_empty(), "no stages left")
+	_effect.enabled = _compositing
+	_screen.visible = true
+	check(_difference(await _grab(), plain) < 0.5, "with every stage off the picture is untouched")
+
+	print("PASS" if _failures == 0 else "FAILED %d" % _failures)
+	get_tree().quit(0 if _failures == 0 else 1)
