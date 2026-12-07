@@ -8,6 +8,7 @@ import "core:fmt"
 import "core:net"
 import "core:strconv"
 import "core:strings"
+import "core:sync"
 import kit "../../demo_kit"
 import p2p "../../p2p"
 import fake_lan ".."
@@ -42,6 +43,7 @@ RELAY_SERVER :: 4                   // the relay the host starts with (a relay t
 MAX_RETRIES :: 30                  // 30 rounds of 20 s: ten minutes to carry a code across
 CODE_LINE :: 56                     // characters of a code per drawn line
 
+net_thread: NetThread               // carries the traffic between the frames; its mutex guards the link, the engine and the page's state
 link: ^p2p.Link
 lan: ^fake_lan.FakeLan
 learner: ^fake_lan.Learn
@@ -98,9 +100,12 @@ init :: proc(ctx: ^kit.Context) {
     learner = new(fake_lan.Learn)
     stage = .START
     message = ""
+    // a test run steps the network from its frames only, so that its checks see a state that holds still
+    if ctx.log == nil { net_thread_start(&net_thread, netStep) }
 }
 
 finit :: proc(ctx: ^kit.Context) {
+    net_thread_stop(&net_thread)
     stop()
     fake_lan.LearnEnd(learner)
     free(learner)
@@ -349,11 +354,17 @@ STATS_LOG_MS :: 3000
 PROBE_MS :: 100                     // one probe per member every 100 ms: about 600 bytes a second
 
 update :: proc(ctx: ^kit.Context) {
+    sync.guard(&net_thread.mutex)
     if stage == .LEARN && learner.active {
         fake_lan.LearnUpdate(learner)
         if learn_only_port != 0 { learnKeepOnly(learn_only_port) }
         if p2p.LinkNow() - learn_started >= LEARN_MS { fake_lan.LearnEnd(learner) }      // the list stays
     }
+    netStep()
+}
+
+// Everything that moves traffic: the link, its events and the engine. The network thread calls it about every millisecond, and each frame once.
+netStep :: proc() {
     if link == nil { return }
     now_ms = p2p.LinkNow()
     p2p.LinkProbeSet(link, PROBE_MS if net_debug else 0)
@@ -429,6 +440,7 @@ drawCode :: proc(ctx: ^kit.Context, y: f32) -> f32 {
 }
 
 draw :: proc(ctx: ^kit.Context) {
+    sync.guard(&net_thread.mutex)
     kit.Label(ctx, {X0, 14}, "Fake LAN room: play LAN games over the internet", kit.BLACK)
     y: f32 = 44
     switch stage {
