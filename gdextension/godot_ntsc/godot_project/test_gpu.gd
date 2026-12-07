@@ -155,6 +155,13 @@ func _run(picture: Image) -> void:
 		["lost_stretched", {"compression": 1, "compression_loss": 0.6, "compression_loss_pattern": 2, "compression_concealment": 3}, 3.0, true],
 		["block_colours", {"compression": 1, "compression_codec": 1, "compression_quality": 0.5}, 2.0, true],
 		["downscaled", {"compression": 1, "compression_quality": 0.2, "resolution": 1, "resolution_width": 320}, 4.0, true],
+		["fixed_bitrate", {"compression": 1, "compression_quality": 0.5, "compression_fixed_bitrate": 1.0, "compression_deblocking": 0.6}, 2.0, true],
+		["bitrate_limit", {"compression": 1, "compression_quality": 0.9, "compression_bitrate": 0.5}, 2.0, true],
+		# at 0.4 the test chart needs steps between the finest and the coarsest (the search), at 0.85 even the coarsest does not fit
+		["bitrate_middle", {"compression": 1, "compression_quality": 0.9, "compression_bitrate": 0.4}, 2.0, true],
+		["bitrate_starved", {"compression": 1, "compression_quality": 0.9, "compression_bitrate": 0.85, "compression_deblocking": 1.0}, 2.0, true],
+		["both_limits", {"compression": 1, "compression_quality": 0.8, "compression_fixed_bitrate": 0.5, "compression_bitrate": 0.4, "compression_block": 2}, 2.0, true],
+		["colours_fixed_bitrate", {"compression": 1, "compression_codec": 1, "compression_quality": 0.6, "compression_fixed_bitrate": 1.0}, 2.5, true],
 	]
 	_look.look_path = ""
 	for part in parts:
