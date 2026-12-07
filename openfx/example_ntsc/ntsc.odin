@@ -598,7 +598,7 @@ render :: proc(effect: ofx.OfxImageEffectHandle, in_args: ofx.OfxPropertySetHand
     settings.compression.key_frame = MoshIsKeyFrame(interval, frame)
     wants_mosh: bool = moshWanted(comp, interval)
     // the bitrate limit: the frames since the keyframe borrow from the buffer and pay it back (skipped frames show the last one sent)
-    settings.compression.buffer_frames = comp.buffer * f32(sourceRate(effect))
+    settings.compression.buffer_frames = rateBufferFrames(comp.buffer, f32(sourceRate(effect)), interval)
     wants_rate: bool = rateWanted(comp, interval)
     wants_video: bool = videoWanted(comp, interval)
     // the camera and the codec work on the capture picture when it is smaller (NTSCRT): one pass over the picture before the analog stages, the caches of the replays at full size are not used then
