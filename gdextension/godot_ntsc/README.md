@@ -2,15 +2,15 @@
 
 ## Build and run
 
-Run from this folder (Godot 4.4 or newer as `godot` in PATH).
+Run from this folder (Godot 4.4 or newer as `godot` in PATH). The two GPU scenes open a window and run only through `window_test`, which puts it on the display named in `demo_kit/monitor.txt` (or `--monitor <name>`) without taking the focus.
 
 ```sh
 odin run ../tool/build -- . godot_project --name ntsc --release --import   # the extension
 godot --path godot_project                                                 # the demo (keys on screen; T: TV faults, C: video codec, L: next look, 1..8: stages)
 odin test . -strict-style -vet                                             # the processor, without Godot
 odin test godot_test -strict-style -vet                                    # builds and runs it in a headless Godot
-godot --path godot_project test_gpu.tscn -- out                            # the shaders against the CPU picture (opens a window; also with --rendering-method mobile or gl_compatibility)
-godot --path godot_project bench_gpu.tscn                                  # GPU cost at 1080p and 4K (opens a window)
+odin run ../tool/window_test -- godot_project test_gpu.tscn -- ../out/     # the shaders against the CPU picture (also --renderer mobile or gl_compatibility before the --)
+odin run ../tool/window_test -- godot_project bench_gpu.tscn --viewport 480x270     # GPU cost at 1080p and 4K
 ```
 
 The NTSC / VHS / CRT effect of `openfx/example_ntsc` (our Odin translation of ntsc-rs and NTSCRT) for Godot. It reads the same JSON presets and looks.
@@ -84,7 +84,7 @@ Measured on a Ryzen 9 9950X with an RTX 2070 SUPER (GPU at 1.7 to 2.0 GHz), medi
 | dirty_vcr | 0.58 | 2.8 | 0.80 | 3.8 |
 | cheap_camcorder | 0.32 | 0.80 | not drawn | not drawn |
 | webcam_glitchy_dataloss | 0.25 | 0.65 | not drawn | not drawn |
-| glitchy_block_video | 0.30 | 0.70 | not drawn | not drawn |
+| glitchy_block_video | 0.24 | 0.64 | not drawn | not drawn |
 
 | One stage (controls of dirty_vcr), compositor | 1080p | 4K |
 |---|---|---|
@@ -100,7 +100,7 @@ Measured on a Ryzen 9 9950X with an RTX 2070 SUPER (GPU at 1.7 to 2.0 GHz), medi
 | compression, no downscale (works at 1280 across) | 0.50 | 0.95 |
 | compression with a fixed bitrate, no downscale | 0.52 | 1.0 |
 | compression with a bitrate limit, no downscale | 0.95 | 1.5 |
-| compression, block colours, no downscale | 0.88 | 1.3 |
+| compression, block colours, no downscale | 0.21 | 0.65 |
 | camera, downscaled to 320 | 0.20 | 0.58 |
 | camera, no downscale (works at 1280 across) | 0.90 | 1.3 |
 | everything but camera and compression | 0.37 | 1.5 |
