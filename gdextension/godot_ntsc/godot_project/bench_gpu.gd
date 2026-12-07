@@ -144,6 +144,7 @@ func _run() -> void:
 		for look_name in LOOKS:
 			_look.look_path = "res://looks/%s.json" % look_name
 			await _measure(look_name)
+		_look.look_path = "res://looks/dirty_vcr.json"
 		var start := Time.get_ticks_usec()
 		for k in 100:
 			_look.gpu_data(size, k)

@@ -224,6 +224,16 @@ func _run(picture: Image) -> void:
 	var clean := _look.process_image(plain, _look.frame)
 	var without_ghost := await _grab()
 	print("%-20s to the CPU picture: %5.2f, without the ghost drawn %5.2f; signal alone %5.2f" % ["ghost", _difference(with_ghost, ghosted), _difference(without_ghost, ghosted), _difference(without_ghost, clean)])
+	if _compositing:
+		# without the colour that leaks from I into Q (the chain turns the hue) the chart was 5.7
+		check(_difference(without_ghost, clean) < 5.0, "the filters of the signal, hue included")
+	# the deck alone: its grain and damage as strong as the exact effect's (the pattern is another)
+	_look.look_path = "res://looks/dirty_vcr.json"
+	_look.overrides = {"ntsc_signal": 0, "tv": 0, "crt": 0}
+	var deck := _look.process_image(plain, _look.frame)
+	var drawn := await _grab()
+	print("%-20s distance from the clean picture: exact %5.2f, shaders %5.2f" % ["tape", _difference(deck, plain), _difference(drawn, plain)])
+	check(absf(_difference(drawn, plain) / _difference(deck, plain) - 1.0) < 0.12, "the grain of the tape is as strong")
 	check(_difference(with_ghost, ghosted) < _difference(without_ghost, ghosted) * 0.7, "the ghost brings the picture closer")
 	_effect.enabled = false
 	_screen.visible = false

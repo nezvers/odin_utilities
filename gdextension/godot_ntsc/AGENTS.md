@@ -13,6 +13,12 @@ A sub library of `gdextension` (see ../AGENTS.md); the effect itself is `openfx/
 - `notify_property_list_changed` only on a new look or reset: calling it while a value is set would rebuild the inspector under a dragged slider.
 - To test the editor itself: a temporary `EditorPlugin` in a headless editor (`--headless --editor`), enabled in `project.godot` for the run: it can `inspect_object`, walk to the `EditorProperty` rows and use the editor's undo. `test_cpu.gd` covers the rest.
 
+## How to judge noisy looks
+- A per pixel difference cannot go under the effect's own noise: render the exact picture twice with another `random_seed` and compare with that floor (dirty_vcr on the test photo: shaders 19.7, floor 19.3). Judge strength on flat patches and structure after a blur.
+- Noise made of cells needs a phase of its own on every row, or the cells stand over each other and show as columns (60 % modulation at the ripple's period without it).
+- The tape's grain follows `passVcrRows` part by part (row table: [1] ripple, [10] per pixel; `p[1].x` colour streaks, `ntsc.VcrColorGrain`); its blur is `ntsc.VcrLumaSpread` (the three box passes spread twice as far as the nominal Gaussian).
+- The signal chain turns the hue (dirty_vcr about 8 degrees): `SignalResponse` returns what leaks between I and Q, `p[2].y` and `p[2].w`.
+
 ## Camera and capture
 - `ntsc_camera.gdshaderinc` is compute only: the shrink to the capture picture (with the aliasing point samples, also used by the codec alone), the meter (atomics into a storage buffer), one group that solves exposure, flare, noise and smear, then pixels, reduction and detail circuit. The numbers come from `ntsc.CaptureGpuData` (`openfx/example_ntsc/gpu_rows.odin`); the shader repeats the constants of `camera.odin`: change both.
 - Order as the exact effect: shrink, camera, codec, all on the capture picture, then the full size shader.
