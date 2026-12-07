@@ -364,6 +364,50 @@ MessengerPasswordTest :: proc(t: ^testing.T) {
     testing.expect_value(t, host.joined, 1)
 }
 
+// A pasted code is not enough for a channel with a password: it holds the session secret, and whoever has it could otherwise join under
+// any name, also one that --remote trusts.
+@(test)
+MessengerCodeNeedsPasswordTest :: proc(t: ^testing.T) {
+    host: ^Node = NodeOpen({channel = "code-password", name = "host", role = .HOST, password = "correct horse"})
+    friend: ^Node = NodeOpen({channel = "code-password", name = "friend", role = .GUEST, password = "correct horse"})
+    nobody: ^Node = NodeOpen({channel = "code-password", name = "nobody", role = .GUEST})
+    wrong: ^Node = NodeOpen({channel = "code-password", name = "wrong", role = .GUEST, password = "battery staple"})
+    testing.expect(t, host != nil && friend != nil && nobody != nil && wrong != nil)
+    defer NodeClose(host)
+    defer NodeClose(friend)
+    defer NodeClose(nobody)
+    defer NodeClose(wrong)
+    nodes: []^Node = {host, friend, nobody, wrong}
+    ready := proc(nodes: []^Node) -> bool {
+        return nodes[0].m.phase == .RUNNING && nodes[1].m.phase == .SEARCHING && nodes[2].m.phase == .SEARCHING && nodes[3].m.phase == .SEARCHING
+    }
+    testing.expect(t, PumpUntil(nodes, ready))
+
+    // every guest gets the host's code, and the host gets every reply: the most a person carrying codes can do
+    invite_buffer: [1024]byte
+    invite: string = MessengerCode(host.m, invite_buffer[:])
+    for guest in nodes[1:] {
+        used, _ := MessengerUseCode(guest.m, invite, p2p.LinkNow())
+        testing.expect(t, used)
+        reply_buffer: [1024]byte
+        accepted, _ := MessengerUseCode(host.m, MessengerCode(guest.m, reply_buffer[:]), p2p.LinkNow())
+        testing.expect(t, accepted)
+    }
+    connected := proc(nodes: []^Node) -> bool {
+        return nodes[1].connected && nodes[0].joined == 1
+    }
+    testing.expect(t, PumpUntil(nodes, connected))
+    for deadline := wait_for.DeadlineStart(3); !wait_for.DeadlineExpired(&deadline); {
+        for node in nodes {
+            NodeUpdate(node)
+        }
+        time.sleep(time.Millisecond)
+    }
+    testing.expect(t, !nobody.connected)
+    testing.expect(t, !wrong.connected)
+    testing.expect_value(t, host.joined, 1)
+}
+
 // A whole project folder from one member to another (and from a guest to a guest through the host): hidden files, empty folders and
 // exclusions survive, it arrives as one new folder named like the source, a second send does not overwrite it.
 @(test)

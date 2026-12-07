@@ -380,10 +380,12 @@ ShowCode :: proc(m: ^ai.Messenger, title: string) {
         Info("no code yet (still looking for a host, or finding addresses)")
         return
     }
+    // the code alone does not open a channel with a password: say so where it is copied from
+    note: string = title if m.config.password == "" else fmt.tprintf("%s; the other side needs the same --password", title)
     if json_mode {
-        fmt.printfln(`{{"event":"code","code":%s,"note":%s}}`, Json(code), Json(title))
+        fmt.printfln(`{{"event":"code","code":%s,"note":%s}}`, Json(code), Json(note))
     } else {
-        fmt.printfln("* %s:", title)
+        fmt.printfln("* %s:", note)
         fmt.printfln("CODE: %s", code)
     }
 }

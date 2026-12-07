@@ -4,7 +4,7 @@ What is not obvious from the code of this library. The rules that hold for every
 
 ## Connection core (serverless, pasted codes)
 - `stun.odin`: RFC 5389 + CHANGE-REQUEST, pure.
-- `code.odin` `Invite`: candidates incl. one IPv6, NAT facts; text = Crockford base32 + crc32 over a `serial` Writer. `Invite.secret` seals every packet (`PeerSeal/PeerOpen` in link.odin, replay window).
+- `code.odin` `Invite`: candidates incl. one IPv6, NAT facts; text = Crockford base32 + crc32 over a `serial` Writer. `Invite.secret` seals every packet (`PeerSeal/PeerOpen` in link.odin, replay window). Whoever has the code can join unless `LinkConfig.key` is set (a secret outside the code, mixed into the pair keys).
 - `link.odin` `Link`: IPv4+IPv6 sockets or a `Transport`, STUN gathering, NAT mapping/filtering measurement, hole punching, port guessing for symmetric NATs, selective repeat reliable channel, events, inbox. Fixed capacities, ~1.1 MB, heap or global (never build one by value: `link^ = {...}` overflows the stack, see `LinkClear`); `now_ms` is a parameter.
 - `netstats.odin`: ping, jitter and packet loss per peer (`LinkProbeSet`, `LinkPeerStats`), modelled on NetStats.gd of references/variant-ZombieShooter: numbered PROBE every 100 ms, 3 s window, 0.5 s grace. Loss in comes free from the gaps in the nonce counters, loss out from the packet count the probe answer carries. Always answers probes; sends them only when switched on. Test `LinkStatsMeasureLossBothWaysTest` (`drop_percent`).
 - `portmap.odin`: PCP, NAT-PMP, UPnP IGD, blocking and time bounded.

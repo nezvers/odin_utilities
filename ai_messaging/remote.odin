@@ -6,7 +6,8 @@
 // `--remote_disable [bob]` takes it back, and bob is told. What keeps this from being a hole:
 //   - only the person of the device grants it, to one named member at a time; the grant belongs to the member id, so it ends when he leaves, and
 //     a member that arrives later with the same name gets nothing (the exception is `--remote NAME` on the command line, for a device without
-//     a keyboard: that name is trusted whenever it joins, so the channel needs a password then, see tool/amsg);
+//     a keyboard: that name is trusted whenever it joins, so the channel needs a password then, see tool/amsg; a pasted code without the password
+//     does not get in);
 //   - who sent a frame is checked by the host of the channel (a guest cannot speak as another), and the device checks the grant on every command;
 //   - one command at a time, killed after a time limit or when its output grows too large, one line, no control characters, run in a private
 //     folder, with no input (stdin is closed), and every command is shown on the device's screen before it runs;

@@ -161,6 +161,9 @@ LinkConfig :: struct {
     // DERP relay identity: random unless set (a fixed key makes a fixed address there, which is what a rendezvous by name needs).
     derp_private: BoxKey,
     derp_private_set: bool,
+    // A second secret that is NOT in the code (zero = none): packets open only for who has the code AND this. The code is carried around
+    // by people and programs, so a program that must keep out whoever got hold of it puts a password's key here.
+    key: [32]byte,
     // Offer only the DERP relay (no addresses): everything goes through it. For privacy and for testing the relay end to end.
     derp_only: bool,
     pack: bool,                     // LinkSend only collects; LinkFlush (call it after the sends of a frame) puts them into as few datagrams as fit. LinkUpdate flushes too, a frame later.
@@ -1043,6 +1046,9 @@ PeerKeyMake :: proc(link: ^Link, peer: ^Peer) {
     sha2.init_256(&context_256)
     sha2.update(&context_256, transmute([]byte)string("p2p-link-v1:"))
     sha2.update(&context_256, link.secret[:])
+    if link.config.key != {} {
+        sha2.update(&context_256, link.config.key[:])        // without one the keys are what they always were
+    }
     ids: [8]byte
     PutU32BE(ids[0:], low)
     PutU32BE(ids[4:], high)
