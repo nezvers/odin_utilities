@@ -12,7 +12,8 @@ What is not obvious from the code of this library. The rules that hold for every
 ## Reliable channel speed
 - Why a loss repairs quickly (README "Reliable channel"): copies of unacknowledged small messages ride with new ones (`DATA_REPEATED`), resend on a gap judged by send order (`send_order`/`acked_order`), timer rtt + 4 var; unacknowledged bytes limited by delay, not by loss (`PeerFlightAdjust`). Ideas checked against `references/GameNetworkingSockets` (clone, git ignored): it NACKs gaps, has no message window, and ships a fixed send rate; its 3x ping + 60 ms timer is slower than ours.
 - Measure a change with `odin run p2p/tool/bench` (simulated line and time, same numbers every run): game like delays, then bulk throughput and waste on a limited line.
-- Not done: several messages in one datagram, messages over `MAX_PAYLOAD`, independent reliable lanes, a browser build (no raw UDP there).
+- Lanes share one window and sequence space: the wire carries no lane number, only `after` (distance to the previous message of the same lane, bits 6 and 7 mark pieces of a large message, `big.odin`). `recv_next` passes only delivered messages, so a full inbox or a missing message of a lane never reorders it. `LinkConfig.pack` queues in the window (`send_unsent`) until `PeerFlush`.
+- Not done: a browser build (no raw UDP there).
 - `code.odin` `INVITE_VERSION` also stands for the packet format: raise it when packets change, so old and new programs refuse each other instead of failing silently.
 
 ## Relays

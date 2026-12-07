@@ -23,13 +23,20 @@ import "core:crypto"
 import "core:crypto/sha2"
 import "core:mem"
 import "core:net"
+import "core:slice"
 import "core:testing"
 import "core:time"
 
 MAX_PEERS :: 8
 MAX_PAYLOAD :: 1000                 // bytes of one message, keeps a datagram under the usual 1200 byte safe size
 WINDOW :: 64                        // reliable messages in flight per peer, a power of two (sequence numbers wrap on it), at most 64 (the acknowledgement mask)
-PACKET_EXTRA :: 2 + 2 + 8           // the most a kind puts before its message: sequence, acknowledgement, mask
+ACK_SIZE :: 2 + 8                   // next sequence expected, mask of the ones that arrived ahead of it
+PACKET_EXTRA :: 2 + ACK_SIZE + 1    // the most a kind puts before its message: sequence, acknowledgement, `after`
+ENTRY_HEADER :: 2 + 1 + 2           // before each message of DATA_REPEATED: sequence, `after`, length
+LANES :: 4                          // reliable messages stay in order within a lane only: a loss in one does not hold back the others
+FIRST_LANE_SLOTS :: 16              // of the window, kept free for lane 0 (the game), so bulk data on another lane cannot take it all ...
+FIRST_LANE_BYTES :: 4 * 1024        // ... and this much above the limit of unacknowledged bytes
+AFTER_MASK :: u8(0x3F)              // `after`: how many sequences back the previous message of the same lane is, 0 = nothing to wait for
 REPEAT_MESSAGES :: 2                // a new reliable message also carries up to this many older ones that are not acknowledged yet ...
 REPEAT_BYTES :: 300                 // ... when all of them together stay this small: a lost packet is then covered by the next one, with no resend to wait for
 FLIGHT_START :: 16 * 1024           // reliable bytes that may be unacknowledged at first: bulk data must not pile up in the buffer of a slow line ...
@@ -60,7 +67,7 @@ PacketKind :: enum u8 {
     PUNCH = 1,                      // "I am here"
     PUNCH_ACK,                      // answer to a PUNCH
     DATA,                           // unreliable message
-    DATA_RELIABLE,                  // seq u16, ack u16, mask u64, message
+    DATA_RELIABLE,                  // seq u16, ack u16, mask u64, after u8, message
     ACK,                            // ack u16, mask u64 (also the keepalive)
     CLOSE,
     SIGNAL,                         // an invite sent through the DERP relay (see derp_link.odin)
@@ -68,7 +75,8 @@ PacketKind :: enum u8 {
     HERE,                           // the host's answer: its short invite
     PROBE,                          // seq u32: a ping for the statistics (netstats.odin)
     PROBE_ACK,                      // seq u32, packets opened u32
-    DATA_REPEATED,                  // ack u16, mask u64, then reliable messages, each: seq u16, length u16, bytes
+    DATA_REPEATED,                  // ack u16, mask u64, then reliable messages, each: seq u16, after u8, length u16, bytes
+    DATA_PACKED,                    // unreliable messages, each: length u16, bytes
 }
 
 // How the NAT chooses the public port of a socket (RFC 4787 mapping behavior), measured by asking several STUN servers.
@@ -126,6 +134,9 @@ LinkEventKind :: enum {
     DERP_SWITCHED,                  // the relay stayed down and the link moved to another one (link.derp.server): codes made before name the old one
     DERP_LOST,                      // a working relay connection ended: it is reconnected by itself (DERP_READY comes again)
     DERP_HOST_FOUND,                // LinkDerpFind got an answer: link.derp.found is the host's invite, LinkJoin it
+    BIG_RECEIVED,                   // a large message is complete, see big.odin
+    BIG_SENT,                       // the large message given to LinkBigSend has arrived
+    BIG_REFUSED,                    // one arrived that did not fit the buffer of LinkBigReceiveInto
 }
 
 LinkEvent :: struct {
@@ -152,6 +163,7 @@ LinkConfig :: struct {
     derp_private_set: bool,
     // Offer only the DERP relay (no addresses): everything goes through it. For privacy and for testing the relay end to end.
     derp_only: bool,
+    pack: bool,                     // LinkSend only collects; LinkFlush (call it after the sends of a frame) puts them into as few datagrams as fit. LinkUpdate flushes too, a frame later.
     no_repeat: bool,                // do not send copies of unacknowledged reliable messages along with new ones (see REPEAT_MESSAGES): less traffic, a loss costs a round trip
     derp_no_failover: bool,         // stay on the relay that was chosen however long it is down (a relay in the list is otherwise replaced after DERP_FAILOVER_MS)
 }
@@ -199,6 +211,12 @@ Peer :: struct {
     send_progress_ms: i64,          // last time an acknowledgement told something new
     send_length: [WINDOW]u16,
     send_data: [WINDOW][MAX_PAYLOAD]byte,
+    send_after: [WINDOW]u8,         // see AFTER_MASK, PIECE
+    send_unsent: int,               // the newest messages of the window that have not gone out yet (LinkConfig.pack)
+    pack_data: [MAX_PAYLOAD]byte,   // unreliable messages waiting to go out together: length u16, bytes, ...
+    pack_length: int,
+    big: BigState,
+    lane_last: [LANES]u32,          // 1 + the sequence of the newest message of each lane, 0 = none yet
     send_acked: [WINDOW]bool,       // the peer has this one already but an older one is still missing
     send_last_ms: [WINDOW]i64,      // last (re)send
     send_attempts: [WINDOW]u8,      // resends so far; 0 means the round trip of its acknowledgement is a clean sample
@@ -212,7 +230,9 @@ Peer :: struct {
     flight_full: bool,              // the limit refused a message since it was last looked at
     flight_checked_ms: i64,
     recv_next: u16,                 // sequence expected from the peer: everything before it was delivered
-    recv_have: [WINDOW]bool,        // arrived ahead of recv_next, waiting for the missing ones before it
+    recv_have: [WINDOW]bool,        // arrived at or ahead of recv_next
+    recv_done: [WINDOW]bool,        // and already handed over, because nothing of its lane was missing before it
+    recv_after: [WINDOW]u8,
     recv_length: [WINDOW]u16,
     recv_data: [WINDOW][MAX_PAYLOAD]byte,
     ack_due: bool,
@@ -275,6 +295,7 @@ Link :: struct {
     filter_phase_ms: i64,
 
     peers: [MAX_PEERS]Peer,
+    big_into: [MAX_PEERS][]byte,    // see LinkBigReceiveInto
     inbox: [INBOX]Message,
     inbox_head: int,
     inbox_count: int,
@@ -903,7 +924,8 @@ SessionTag :: proc(session: u64) -> u32 {
 @(private)
 PeerStart :: proc(link: ^Link, slot: int, invite: Invite, now_ms: i64) {
     peer: ^Peer = &link.peers[slot]
-    peer^ = {state = .PUNCHING, id = invite.id, name = invite.name, name_len = invite.name_len, flight_limit = FLIGHT_START}
+    mem.zero_item(peer)         // not `peer^ = {...}`: that would build the whole peer on the stack first
+    peer.state, peer.id, peer.name, peer.name_len, peer.flight_limit = .PUNCHING, invite.id, invite.name, invite.name_len, FLIGHT_START
     peer.candidates = invite.candidates
     peer.candidate_count = invite.candidate_count
     peer.nat_mapping = invite.nat_mapping
@@ -1021,10 +1043,11 @@ LinkReceive :: proc(link: ^Link, buffer: []byte) -> (peer: int, length: int, ok:
     return peer, length, true
 }
 
-// Queues a message for a connected peer. Reliable ones arrive once, in order, even over a lossy link; false means the
+// Queues a message for a connected peer. Reliable ones arrive once, in the order they were sent on their `lane` (0 .. LANES - 1),
+// even over a lossy link; put bulk data on another lane than the game's lane 0. False means the
 // window is full (the peer is too slow or gone), try again later. Unreliable ones are sent once and may never arrive.
-LinkSend :: proc(link: ^Link, peer_index: int, data: []byte, reliable: bool, now_ms: i64) -> bool {
-    if peer_index < 0 || peer_index >= MAX_PEERS || len(data) > MAX_PAYLOAD {
+LinkSend :: proc(link: ^Link, peer_index: int, data: []byte, reliable: bool, now_ms: i64, lane: int = 0) -> bool {
+    if peer_index < 0 || peer_index >= MAX_PEERS || len(data) > MAX_PAYLOAD || lane < 0 || lane >= LANES {
         return false
     }
     peer: ^Peer = &link.peers[peer_index]
@@ -1032,38 +1055,93 @@ LinkSend :: proc(link: ^Link, peer_index: int, data: []byte, reliable: bool, now
         return false
     }
     peer.tx_ms = now_ms
-    if !reliable {
+    if reliable {
+        return PeerQueueReliable(link, peer, nil, data, 0, lane, now_ms)
+    }
+    if !link.config.pack || 2 + len(data) > len(peer.pack_data) {
+        PeerFlushUnreliable(link, peer)         // keeps the order of sending
         LinkSendPacket(link, peer, peer.endpoint, .DATA, data, nil, peer.via_relay)
         peer.tx_packets += 1
         return true
     }
-    if peer.send_count >= WINDOW {
+    if peer.pack_length + 2 + len(data) > len(peer.pack_data) {
+        PeerFlushUnreliable(link, peer)
+    }
+    PutU16BE(peer.pack_data[peer.pack_length:], u16(len(data)))
+    peer.pack_length += 2
+    peer.pack_length += copy(peer.pack_data[peer.pack_length:], data)
+    return true
+}
+
+// Puts a message (`head` then `data`) into the window and, unless the link packs, sends it. False: no room now.
+@(private)
+PeerQueueReliable :: proc(link: ^Link, peer: ^Peer, head: []byte, data: []byte, flags: u8, lane: int, now_ms: i64) -> bool {
+    length: int = len(head) + len(data)
+    if peer.send_count >= (WINDOW if lane == 0 else WINDOW - FIRST_LANE_SLOTS) {
         return false
     }
-    if peer.send_count > 0 && peer.flight_bytes + len(data) > peer.flight_limit {
+    if peer.send_count > 0 && peer.flight_bytes + length > peer.flight_limit + (FIRST_LANE_BYTES if lane == 0 else 0) {
         peer.flight_full = true
         return false
     }
-    peer.flight_bytes += len(data)
+    peer.flight_bytes += length
     slot: int = int(peer.send_next) % WINDOW
-    peer.send_length[slot] = u16(len(data))
-    copy(peer.send_data[slot][:len(data)], data)
+    peer.send_length[slot] = u16(length)
+    copy(peer.send_data[slot][:], head)
+    copy(peer.send_data[slot][len(head):], data)
+    peer.send_after[slot] = flags
+    if peer.lane_last[lane] != 0 {
+        previous: u16 = u16(peer.lane_last[lane] - 1)
+        if int(previous - peer.send_base) < peer.send_count {
+            peer.send_after[slot] |= u8(peer.send_next - previous)
+        }
+    }
+    peer.lane_last[lane] = u32(peer.send_next) + 1
     peer.send_acked[slot] = false
     peer.send_last_ms[slot] = now_ms
     peer.send_attempts[slot] = 0
     if peer.send_count == 0 {
         peer.send_progress_ms = now_ms
     }
-    LinkSendFresh(link, peer, slot)
     peer.send_next += 1
     peer.send_count += 1
+    peer.send_unsent += 1
+    peer.tx_ms = now_ms
+    if !link.config.pack {
+        PeerFlushReliable(link, peer, now_ms)
+    }
     return true
 }
 
+// Sends what LinkSend collected (LinkConfig.pack). Call it once after the sends of a frame.
+LinkFlush :: proc(link: ^Link, now_ms: i64) {
+    for &peer in link.peers {
+        if peer.state == .CONNECTED {
+            PeerFlush(link, &peer, now_ms)
+        }
+    }
+}
+
+@(private)
+PeerFlush :: proc(link: ^Link, peer: ^Peer, now_ms: i64) {
+    PeerFlushUnreliable(link, peer)
+    PeerFlushReliable(link, peer, now_ms)
+}
+
+@(private)
+PeerFlushUnreliable :: proc(link: ^Link, peer: ^Peer) {
+    if peer.pack_length == 0 {
+        return
+    }
+    LinkSendPacket(link, peer, peer.endpoint, .DATA_PACKED, peer.pack_data[:peer.pack_length], nil, peer.via_relay)
+    peer.pack_length = 0
+    peer.tx_packets += 1
+}
+
 // Sends the message to every connected peer (a host relaying chat). Returns how many accepted it.
-LinkBroadcast :: proc(link: ^Link, data: []byte, reliable: bool, now_ms: i64, except: int = -1) -> (count: int) {
+LinkBroadcast :: proc(link: ^Link, data: []byte, reliable: bool, now_ms: i64, except: int = -1, lane: int = 0) -> (count: int) {
     for i in 0 ..< MAX_PEERS {
-        if i != except && LinkSend(link, i, data, reliable, now_ms) {
+        if i != except && LinkSend(link, i, data, reliable, now_ms, lane) {
             count += 1
         }
     }
@@ -1073,6 +1151,7 @@ LinkBroadcast :: proc(link: ^Link, data: []byte, reliable: bool, now_ms: i64, ex
 LinkDisconnect :: proc(link: ^Link, peer_index: int) {
     peer: ^Peer = &link.peers[peer_index]
     if peer.state == .CONNECTED {
+        PeerFlush(link, peer, LinkNow())
         LinkSendPacket(link, peer, peer.endpoint, .CLOSE, nil, nil, peer.via_relay)
     }
     peer.state = .EMPTY
@@ -1198,60 +1277,89 @@ LinkSendReliable :: proc(link: ^Link, peer: ^Peer, sequence: u16, slot: int) {
     extra: [PACKET_EXTRA]byte
     PutU16BE(extra[0:], sequence)
     PutAck(extra[2:], peer)
+    extra[2 + ACK_SIZE] = peer.send_after[slot]
     peer.send_order[slot] = peer.send_counter
     LinkSendPacket(link, peer, peer.endpoint, .DATA_RELIABLE, peer.send_data[slot][:peer.send_length[slot]], extra[:], peer.via_relay)
     peer.tx_packets += 1
     peer.ack_due = false
 }
 
-// The first sending of the message at send_next. Copies of the newest older messages that are still unacknowledged ride along while the whole stays small. They do not count as resends: their
-// timers and their order stay those of their own sending.
+// The first sending of the messages not sent yet: as many per datagram as fit. When the last datagram stays small, copies of the newest older messages that are still unacknowledged
+// ride along. Copies do not count as resends: their timers and their order stay those of their own sending.
 @(private)
-LinkSendFresh :: proc(link: ^Link, peer: ^Peer, slot: int) {
-    older: [REPEAT_MESSAGES]u16
-    count: int
-    size: int = 4 + int(peer.send_length[slot])
-    for k in 1 ..= peer.send_count {
-        if link.config.no_repeat || count == REPEAT_MESSAGES {
-            break
-        }
-        sequence: u16 = peer.send_next - u16(k)
-        other: int = int(sequence) % WINDOW
-        if peer.send_acked[other] {
-            continue
-        }
-        if size + 4 + int(peer.send_length[other]) > REPEAT_BYTES {
-            break
-        }
-        size += 4 + int(peer.send_length[other])
-        older[count] = sequence
-        count += 1
-    }
-    if count == 0 {
-        LinkSendReliable(link, peer, peer.send_next, slot)
+PeerFlushReliable :: proc(link: ^Link, peer: ^Peer, now_ms: i64) {
+    if peer.send_unsent == 0 {
         return
     }
-    entries: [REPEAT_BYTES]byte
-    length: int
-    for k in 0 ..= count {
-        sequence: u16 = peer.send_next if k == 0 else older[k - 1]
-        at: int = int(sequence) % WINDOW
-        PutU16BE(entries[length:], sequence)
-        PutU16BE(entries[length + 2:], peer.send_length[at])
-        length += 4
-        length += copy(entries[length:], peer.send_data[at][:peer.send_length[at]])
+    entries: [MAX_PAYLOAD + PACKET_EXTRA - ACK_SIZE]byte
+    length, count: int
+    first: u16 = peer.send_next - u16(peer.send_unsent)
+    only: u16                   // the message, when there is just one
+    for k in 0 ..< peer.send_unsent {
+        sequence: u16 = first + u16(k)
+        slot: int = int(sequence) % WINDOW
+        peer.send_last_ms[slot] = now_ms
+        size: int = ENTRY_HEADER + int(peer.send_length[slot])
+        if count > 0 && length + size > len(entries) {
+            PeerSendEntries(link, peer, entries[:length], count, only)
+            length, count = 0, 0
+        }
+        if size > len(entries) {
+            LinkSendReliable(link, peer, sequence, slot)
+            continue
+        }
+        peer.send_order[slot] = peer.send_counter
+        length += PeerPutEntry(peer, sequence, entries[length:])
+        count += 1
+        only = sequence
     }
-    extra: [PACKET_EXTRA - 2]byte
+    if count > 0 {
+        copies: int
+        for k in 1 ..= int(first - peer.send_base) {
+            if link.config.no_repeat || copies == REPEAT_MESSAGES {
+                break
+            }
+            sequence: u16 = first - u16(k)
+            slot: int = int(sequence) % WINDOW
+            if peer.send_acked[slot] {
+                continue
+            }
+            if length + ENTRY_HEADER + int(peer.send_length[slot]) > REPEAT_BYTES {
+                break
+            }
+            length += PeerPutEntry(peer, sequence, entries[length:])
+            copies += 1
+        }
+        PeerSendEntries(link, peer, entries[:length], count + copies, only)
+    }
+    peer.send_unsent = 0
+}
+
+@(private)
+PeerSendEntries :: proc(link: ^Link, peer: ^Peer, entries: []byte, count: int, only: u16) {
+    if count == 1 {
+        LinkSendReliable(link, peer, only, int(only) % WINDOW)
+        return
+    }
+    extra: [ACK_SIZE]byte
     PutAck(extra[:], peer)
-    peer.send_order[slot] = peer.send_counter
-    LinkSendPacket(link, peer, peer.endpoint, .DATA_REPEATED, entries[:length], extra[:], peer.via_relay)
+    LinkSendPacket(link, peer, peer.endpoint, .DATA_REPEATED, entries, extra[:], peer.via_relay)
     peer.tx_packets += 1
     peer.ack_due = false
 }
 
 @(private)
+PeerPutEntry :: proc(peer: ^Peer, sequence: u16, buffer: []byte) -> int {
+    at: int = int(sequence) % WINDOW
+    PutU16BE(buffer[0:], sequence)
+    buffer[2] = peer.send_after[at]
+    PutU16BE(buffer[3:], peer.send_length[at])
+    return ENTRY_HEADER + copy(buffer[ENTRY_HEADER:], peer.send_data[at][:peer.send_length[at]])
+}
+
+@(private)
 LinkSendAck :: proc(link: ^Link, peer: ^Peer, now_ms: i64) {
-    extra: [PACKET_EXTRA - 2]byte
+    extra: [ACK_SIZE]byte
     PutAck(extra[:], peer)
     LinkSendPacket(link, peer, peer.endpoint, .ACK, nil, extra[:], peer.via_relay)
     peer.ack_due = false
@@ -1330,28 +1438,38 @@ LinkHandleDatagram :: proc(link: ^Link, from: net.Endpoint, data: []byte, now_ms
     #partial switch kind {
     case .DATA:
         LinkInboxPush(link, peer_index, body)
+    case .DATA_PACKED:
+        packed: []byte = body
+        for len(packed) >= 2 {
+            length: int = int(GetU16BE(packed))
+            if length > len(packed) - 2 {
+                break
+            }
+            LinkInboxPush(link, peer_index, packed[2:2 + length])
+            packed = packed[2 + length:]
+        }
     case .DATA_RELIABLE:
         if len(body) < PACKET_EXTRA {
             return
         }
         LinkHandleAck(peer, GetU16BE(body[2:]), u64(GetU32BE(body[4:])) << 32 | u64(GetU32BE(body[8:])), now_ms)
-        LinkReceiveReliable(link, peer_index, peer, GetU16BE(body[0:]), body[PACKET_EXTRA:])
+        LinkReceiveReliable(link, peer_index, peer, GetU16BE(body[0:]), body[2 + ACK_SIZE], body[PACKET_EXTRA:])
     case .DATA_REPEATED:
-        if len(body) < PACKET_EXTRA - 2 {
+        if len(body) < ACK_SIZE {
             return
         }
         LinkHandleAck(peer, GetU16BE(body[0:]), u64(GetU32BE(body[2:])) << 32 | u64(GetU32BE(body[6:])), now_ms)
-        rest: []byte = body[PACKET_EXTRA - 2:]
-        for len(rest) >= 4 {
-            length: int = int(GetU16BE(rest[2:]))
-            if length > len(rest) - 4 {
+        rest: []byte = body[ACK_SIZE:]
+        for len(rest) >= ENTRY_HEADER {
+            length: int = int(GetU16BE(rest[3:]))
+            if length > len(rest) - ENTRY_HEADER {
                 break
             }
-            LinkReceiveReliable(link, peer_index, peer, GetU16BE(rest[0:]), rest[4:4 + length])
-            rest = rest[4 + length:]
+            LinkReceiveReliable(link, peer_index, peer, GetU16BE(rest[0:]), rest[2], rest[ENTRY_HEADER:ENTRY_HEADER + length])
+            rest = rest[ENTRY_HEADER + length:]
         }
     case .ACK:
-        if len(body) >= PACKET_EXTRA - 2 {
+        if len(body) >= ACK_SIZE {
             LinkHandleAck(peer, GetU16BE(body[0:]), u64(GetU32BE(body[2:])) << 32 | u64(GetU32BE(body[6:])), now_ms)
         }
     case .PROBE:
@@ -1379,7 +1497,7 @@ LinkInboxPush :: proc(link: ^Link, peer_index: int, data: []byte) {
 // A reliable message: kept until its turn, then delivered in order. Anything outside the window is a duplicate of something
 // delivered long ago (or garbage) and only gets the acknowledgement again, which tells the sender where we are.
 @(private)
-LinkReceiveReliable :: proc(link: ^Link, peer_index: int, peer: ^Peer, sequence: u16, message: []byte) {
+LinkReceiveReliable :: proc(link: ^Link, peer_index: int, peer: ^Peer, sequence: u16, after: u8, message: []byte) {
     peer.ack_due = true
     if int(sequence - peer.recv_next) >= WINDOW || len(message) > MAX_PAYLOAD {
         return
@@ -1387,23 +1505,49 @@ LinkReceiveReliable :: proc(link: ^Link, peer_index: int, peer: ^Peer, sequence:
     slot: int = int(sequence) % WINDOW
     if !peer.recv_have[slot] {
         peer.recv_have[slot] = true
+        peer.recv_done[slot] = false
+        peer.recv_after[slot] = after
         peer.recv_length[slot] = u16(len(message))
         copy(peer.recv_data[slot][:len(message)], message)
     }
     PeerDeliver(link, peer_index, peer)
 }
 
-// Hands over the buffered messages whose turn has come. A full inbox leaves the rest buffered (and acknowledged); LinkUpdate calls this
-// again, so they follow as soon as the program has read.
+// Hands over the buffered messages whose turn has come: those whose predecessor on the same lane was handed over. A full inbox leaves
+// the rest buffered (and acknowledged); LinkUpdate calls this again, so they follow as soon as the program has read.
 @(private)
 PeerDeliver :: proc(link: ^Link, peer_index: int, peer: ^Peer) {
+    // in sequence order, so a chain of one lane resolves in one pass
+    for k in 0 ..< WINDOW {
+        sequence: u16 = peer.recv_next + u16(k)
+        slot: int = int(sequence) % WINDOW
+        if !peer.recv_have[slot] || peer.recv_done[slot] {
+            continue
+        }
+        after: u16 = u16(peer.recv_after[slot] & AFTER_MASK)
+        if after != 0 {
+            previous: u16 = sequence - after
+            // before recv_next it was handed over long ago
+            if int(previous - peer.recv_next) < WINDOW && !peer.recv_done[int(previous) % WINDOW] {
+                continue
+            }
+        }
+        if peer.recv_after[slot] & PIECE != 0 {
+            PeerBigPiece(link, peer_index, peer, peer.recv_after[slot], peer.recv_data[slot][:peer.recv_length[slot]])
+        } else if link.inbox_count >= INBOX {
+            continue            // pieces behind it need no room in the inbox
+        } else {
+            LinkInboxPush(link, peer_index, peer.recv_data[slot][:peer.recv_length[slot]])
+        }
+        peer.recv_done[slot] = true
+    }
     for {
         next: int = int(peer.recv_next) % WINDOW
-        if !peer.recv_have[next] || link.inbox_count >= INBOX {
+        if !peer.recv_have[next] || !peer.recv_done[next] {
             break
         }
-        LinkInboxPush(link, peer_index, peer.recv_data[next][:peer.recv_length[next]])
         peer.recv_have[next] = false
+        peer.recv_done[next] = false
         peer.recv_next += 1
         peer.ack_due = true
     }
@@ -1624,6 +1768,8 @@ LinkUpdatePeer :: proc(link: ^Link, index: int, peer: ^Peer, now_ms: i64) {
         return
     }
     PeerDeliver(link, index, peer)
+    PeerBigPump(link, index, peer, now_ms)
+    PeerFlush(link, peer, now_ms)
     // only the messages that are still missing, each on its own timer: one loss does not cost the others a resend
     for k in 0 ..< peer.send_count {
         slot: int = int(peer.send_base + u16(k)) % WINDOW
@@ -1983,6 +2129,143 @@ LinkLostMessageIsRepeatedTest :: proc(t: ^testing.T) {
         testing.expect_value(t, string(buffer[:length]), expected)
     }
     testing.expect(t, host.peers[0].resent >= 1)
+}
+
+@(test)
+LinkLanesDoNotBlockEachOtherTest :: proc(t: ^testing.T) {
+    host := new(Link)
+    defer free(host)
+    guest := new(Link)
+    defer free(guest)
+    testing.expect(t, LinkInit(host, {include_loopback = true}))
+    testing.expect(t, LinkInit(guest, {include_loopback = true}))
+    defer LinkClose(host)
+    defer LinkClose(guest)
+    now: i64
+    if !TestConnect(t, host, guest, &now) {
+        return
+    }
+    host.config.no_repeat = true
+    buffer: [MAX_PAYLOAD]byte
+
+    guest.drop_percent = 100
+    testing.expect(t, LinkSend(host, 0, transmute([]byte)string("file 1"), true, now, 1))
+    time.sleep(time.Millisecond)
+    LinkUpdate(guest, now)
+    guest.drop_percent = 0
+    testing.expect(t, LinkSend(host, 0, transmute([]byte)string("file 2"), true, now, 1))
+    testing.expect(t, LinkSend(host, 0, transmute([]byte)string("jump"), true, now, 0))
+    testing.expect(t, LinkSend(host, 0, transmute([]byte)string("shoot"), true, now, 0))
+    time.sleep(time.Millisecond)
+    LinkUpdate(guest, now)
+    // lane 0 is not held back by the loss on lane 1, lane 1 keeps its order
+    for expected in ([]string{"jump", "shoot"}) {
+        _, length, ok := LinkReceive(guest, buffer[:])
+        testing.expect(t, ok)
+        testing.expect_value(t, string(buffer[:length]), expected)
+    }
+    _, _, early := LinkReceive(guest, buffer[:])
+    testing.expect(t, !early)
+    TestPump(host, guest, &now, 30)
+    for expected in ([]string{"file 1", "file 2"}) {
+        _, length, ok := LinkReceive(guest, buffer[:])
+        testing.expect(t, ok)
+        testing.expect_value(t, string(buffer[:length]), expected)
+    }
+    _, _, extra := LinkReceive(guest, buffer[:])
+    testing.expect(t, !extra)
+
+    // bulk data cannot take the whole window: lane 0 still has room
+    sent: int
+    for LinkSend(host, 0, transmute([]byte)string("x"), true, now, 1) {
+        sent += 1
+    }
+    testing.expect_value(t, sent, WINDOW - FIRST_LANE_SLOTS)
+    testing.expect(t, LinkSend(host, 0, transmute([]byte)string("y"), true, now, 0))
+}
+
+@(test)
+LinkPackAndBigMessageTest :: proc(t: ^testing.T) {
+    host := new(Link)
+    defer free(host)
+    guest := new(Link)
+    defer free(guest)
+    testing.expect(t, LinkInit(host, {include_loopback = true, pack = true}))
+    testing.expect(t, LinkInit(guest, {include_loopback = true}))
+    defer LinkClose(host)
+    defer LinkClose(guest)
+    now: i64
+    if !TestConnect(t, host, guest, &now) {
+        return
+    }
+    TestPump(host, guest, &now, 20)
+    buffer: [MAX_PAYLOAD]byte
+    // six messages, two datagrams: one for the reliable ones, one for the unreliable ones
+    before: u64 = host.peers[0].tx_packets
+    for text in ([]string{"a", "bb", "ccc"}) {
+        testing.expect(t, LinkSend(host, 0, transmute([]byte)text, false, now))
+        testing.expect(t, LinkSend(host, 0, transmute([]byte)text, true, now))
+    }
+    testing.expect_value(t, host.peers[0].tx_packets, before)
+    LinkFlush(host, now)
+    testing.expect_value(t, host.peers[0].tx_packets, before + 2)
+    time.sleep(time.Millisecond)
+    LinkUpdate(guest, now)
+    for expected in ([]string{"a", "bb", "ccc", "a", "bb", "ccc"}) {
+        _, length, ok := LinkReceive(guest, buffer[:])
+        testing.expect(t, ok)
+        testing.expect_value(t, string(buffer[:length]), expected)
+    }
+
+    // 100 000 bytes over a link that loses every tenth datagram, with game messages passing meanwhile
+    sent := make([]byte, 100_000)
+    defer delete(sent)
+    into := make([]byte, 100_000)
+    defer delete(into)
+    for &value, i in sent {
+        value = u8(i * 7 + i >> 8)
+    }
+    LinkBigReceiveInto(guest, 0, into)
+    host.drop_percent, guest.drop_percent = 10, 10
+    testing.expect(t, LinkBigSend(host, 0, sent))
+    testing.expect(t, !LinkBigSend(host, 0, sent))
+    received, done: bool
+    messages: int
+    for step in 0 ..< 2000 {
+        if step < 20 {
+            LinkSend(host, 0, transmute([]byte)string("tick"), true, now)
+        }
+        TestPump(host, guest, &now, 1)
+        for {
+            _, length, ok := LinkReceive(guest, buffer[:])
+            if !ok {
+                break
+            }
+            testing.expect_value(t, string(buffer[:length]), "tick")
+            messages += 1
+        }
+        for {
+            event, ok := LinkPollEvent(guest)
+            if !ok {
+                break
+            }
+            received |= event.kind == .BIG_RECEIVED
+        }
+        for {
+            event, ok := LinkPollEvent(host)
+            if !ok {
+                break
+            }
+            done |= event.kind == .BIG_SENT
+        }
+        if received && done && messages == 20 {
+            break
+        }
+    }
+    testing.expect(t, received)
+    testing.expect(t, done)
+    testing.expect_value(t, messages, 20)
+    testing.expect(t, slice.equal(LinkBigReceived(guest, 0), sent))
 }
 
 @(test)

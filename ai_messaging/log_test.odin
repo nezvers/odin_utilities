@@ -141,6 +141,10 @@ LogTraceTest :: proc(t: ^testing.T) {
     testing.expect(t, Until(both, proc(nodes: []^Node) -> bool {
         return len(nodes[0].texts) > 0
     }))
+    // the turn that sent "pong" is logged as ended only when the agent says so, which can be after bob has already answered
+    testing.expect(t, Until(both, proc(nodes: []^Node) -> bool {
+        return !AgentBusy(&nodes[0].session.agent)
+    }))
     Pump(both, 300)
     for node in nodes {
         SessionClose(node.session, p2p.LinkNow())

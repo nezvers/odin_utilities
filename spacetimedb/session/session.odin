@@ -291,7 +291,7 @@ linkEvents :: proc(link: ^p2p.Link, notice: []u8, notice_length: ^int, guest: bo
             peer_failed = true
         case .DERP_HOST_FOUND:
             host_found = true
-        case .GATHERED, .NAT_MEASURED, .RELAY_READY, .RELAY_FAILED, .DERP_READY:
+        case .GATHERED, .NAT_MEASURED, .RELAY_READY, .RELAY_FAILED, .DERP_READY, .BIG_RECEIVED, .BIG_SENT, .BIG_REFUSED:       // the session sends no large messages
         }
     }
     return
