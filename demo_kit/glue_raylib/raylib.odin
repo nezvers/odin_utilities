@@ -28,6 +28,7 @@ SizedFont :: struct {
 State :: struct {
     textures: [MAX_TEXTURES]rl.Texture2D,
     texture_count: u32,
+    texture_used: [MAX_TEXTURES]bool,
     sounds: [MAX_SOUNDS]rl.Sound,
     sound_count: u32,
     fonts: [MAX_FONTS]rl.Font,
@@ -165,17 +166,18 @@ Init :: proc(backend: ^kit.Backend, state: ^State) {
         texture_load = textureLoad,
         texture_from_pixels = proc(backend: ^kit.Backend, width: int, height: int, rgba: []u8) -> kit.Texture {
             state: ^State = cast(^State)backend.state
-            if state.texture_count + 1 >= MAX_TEXTURES { return kit.TEXTURE_NONE }
+            slot: u32 = kit.TextureSlotTake(state.texture_used[:], &state.texture_count)
+            if slot == 0 { return kit.TEXTURE_NONE }
             image: rl.Image = {data = raw_data(rgba), width = i32(width), height = i32(height), mipmaps = 1, format = .UNCOMPRESSED_R8G8B8A8}
-            state.texture_count += 1
-            state.textures[state.texture_count] = rl.LoadTextureFromImage(image)     // copies the pixels to the GPU
-            return kit.Texture(state.texture_count)
+            state.textures[slot] = rl.LoadTextureFromImage(image)     // copies the pixels to the GPU
+            return kit.Texture(slot)
         },
         texture_unload = proc(backend: ^kit.Backend, texture: kit.Texture) {
             state: ^State = cast(^State)backend.state
             if u32(texture) == 0 || u32(texture) > state.texture_count { return }
             rl.UnloadTexture(state.textures[texture])
             state.textures[texture] = {}
+            state.texture_used[texture] = false
         },
         texture_size = proc(backend: ^kit.Backend, texture: kit.Texture) -> kit.Vec2 {
             state: ^State = cast(^State)backend.state
@@ -444,13 +446,13 @@ fontLoad :: proc(backend: ^kit.Backend, bytes: []u8, size: f32, glyph_count: int
 @(private)
 textureLoad :: proc(backend: ^kit.Backend, bytes: []u8) -> kit.Texture {
     state: ^State = cast(^State)backend.state
-    if state.texture_count + 1 >= MAX_TEXTURES { return kit.TEXTURE_NONE }
     image: rl.Image = rl.LoadImageFromMemory(fileType(bytes), raw_data(bytes), i32(len(bytes)))
     if image.data == nil { return kit.TEXTURE_NONE }
     defer rl.UnloadImage(image)
-    state.texture_count += 1
-    state.textures[state.texture_count] = rl.LoadTextureFromImage(image)
-    return kit.Texture(state.texture_count)
+    slot: u32 = kit.TextureSlotTake(state.texture_used[:], &state.texture_count)
+    if slot == 0 { return kit.TEXTURE_NONE }
+    state.textures[slot] = rl.LoadTextureFromImage(image)
+    return kit.Texture(slot)
 }
 
 @(private)
