@@ -10,6 +10,7 @@ godot --path godot_project                                                 # the
 odin test . -strict-style -vet                                             # the processor, without Godot
 odin test godot_test -strict-style -vet                                    # builds and runs it in a headless Godot
 godot --path godot_project test_gpu.tscn -- out                            # the shaders against the CPU picture (opens a window)
+godot --path godot_project bench_gpu.tscn                                  # GPU cost at 1080p and 4K (opens a window)
 ```
 
 The NTSC / VHS / CRT effect of `openfx/example_ntsc` (our Odin translation of ntsc-rs and NTSCRT) for Godot. It reads the same JSON presets and looks.
@@ -63,10 +64,30 @@ Single controls are changed with `look.overrides = {"vcr_wear": 0.4}`; `look.con
 
 ## What it costs
 
-Measured on a Ryzen 9 9950X with an RTX 2070 SUPER.
+Measured on a Ryzen 9 9950X with an RTX 2070 SUPER (GPU at 1.7 to 2.0 GHz), median of 160 frames, `bench_gpu.tscn`. Milliseconds the effect adds to a frame; a frame at 60 fps has 16.7.
 
-- GPU, compositor at 640x480: 0.06 to 2 ms a frame, depending on the stages (`effect.gpu_milliseconds` shows yours).
-- CPU, for every frame of the compositor or screen shader: about 1.8 ms (the tape table and the numbers of the look).
+| Look | Compositor 1080p | Compositor 4K | Screen shader 1080p | Screen shader 4K |
+|---|---|---|---|---|
+| clean_crt | 0.30 | 1.3 | 0.23 | 0.94 |
+| crt_aperture_mask | 0.50 | 2.0 | 0.33 | 1.5 |
+| mild_vhs | 0.58 | 2.7 | 0.40 | 1.8 |
+| medium_vhs | 0.63 | 2.8 | 0.43 | 1.9 |
+| dirty_vcr | 0.69 | 3.3 | 0.48 | 2.4 |
+
+| One stage (controls of dirty_vcr), compositor | 1080p | 4K |
+|---|---|---|
+| resolution | 0.10 | 0.36 |
+| tape | 0.16 | 0.61 |
+| crt | 0.20 | 0.78 |
+| signal | 0.23 | 0.86 |
+| crt + glow | 0.28 | 1.1 |
+| signal + tape | 0.26 | 1.0 |
+| everything | 0.90 | 3.1 |
+
+Signal and tape get dearer when the CRT stage is on: its beam takes the picture of two scanlines, so their work runs twice for every pixel.
+
+- A GPU that has little else to do runs at a lower clock and then shows larger milliseconds (this one idles at 300 MHz).
+- CPU, every frame of the compositor or screen shader: **1.8 ms with the tape stage on** (its table of damaged rows), 0.003 ms with it off. A lower `NtscLook.tape_rows` makes the table cheaper.
 - Exact CPU effect, 4 threads: 9 to 16 ms at 640x480, 27 to 44 ms at 1280x720, 58 to 105 ms at 1920x1080. It is for stills and baking, not for every frame of a game.
 
 ## How close the shaders are
