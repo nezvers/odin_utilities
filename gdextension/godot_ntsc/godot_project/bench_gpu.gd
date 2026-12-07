@@ -5,7 +5,7 @@ extends Node
 ## The GPU clock is printed next to each result: a light load lets the GPU run slowly, which makes the milliseconds larger.
 
 const SIZES := [Vector2i(1920, 1080), Vector2i(3840, 2160)]
-const STAGES := ["use_signal", "use_tape", "use_resolution", "use_crt", "use_glow", "use_tv", "use_compression"]
+const STAGES := ["use_signal", "use_tape", "use_resolution", "use_crt", "use_glow", "use_tv", "use_compression", "use_camera"]
 ## what a set adds to the controls (the codec works on the small picture of the downscale when there is one, else on at most 1280 across)
 const CODEC := {"compression": 1, "compression_quality": 0.25, "compression_loss": 0.15}
 const SETS := [
@@ -19,9 +19,11 @@ const SETS := [
 	["compression at 1280", ["use_compression"], CODEC],
 	["compression at 320", ["use_compression", "use_resolution"], {"compression": 1, "compression_quality": 0.25, "compression_loss": 0.15, "resolution_width": 320}],
 	["block colours 1280", ["use_compression"], {"compression": 1, "compression_codec": 1}],
+	["camera at 1280", ["use_camera"], {"camera": 1, "camera_reduction": 0.5, "camera_sharpen": 0.8, "camera_response": 0.6, "camera_noise": 0.3}],
+	["camera at 320", ["use_camera", "use_resolution"], {"camera": 1, "camera_reduction": 0.5, "camera_sharpen": 0.8, "camera_response": 0.6, "camera_noise": 0.3, "resolution_width": 320, "resolution_aliasing": 0.8}],
 	["everything", ["use_signal", "use_tape", "use_resolution", "use_crt", "use_glow", "use_tv"]],
 ]
-const LOOKS := ["clean_crt", "crt_aperture_mask", "mild_vhs", "medium_vhs", "dirty_vcr"]
+const LOOKS := ["clean_crt", "crt_aperture_mask", "mild_vhs", "medium_vhs", "dirty_vcr", "cheap_camcorder", "webcam_glitchy_dataloss", "glitchy_block_video"]
 const WARM_UP := 40
 const FRAMES := 160
 

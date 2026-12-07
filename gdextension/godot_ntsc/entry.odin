@@ -65,6 +65,13 @@ processor_methods := [?]ge.Method{
         ProcessorTapeRows(processorOf(instance), rows, int(a[1].number), table)
         return {kind = .PACKED_FLOAT32S, floats32 = table}
     }},
+    // width, height, frame, source frames a second -> the capture picture and the camera, empty without camera and compression
+    {"capture_data", {.INT, .INT, .INT, .FLOAT}, .PACKED_FLOAT32S, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
+        width, height: int = clamp(int(a[0].number), 1, MAX_SIZE), clamp(int(a[1].number), 1, MAX_SIZE)
+        data: []f32 = make([]f32, ntsc.CAPTURE_GPU_FLOATS, context.temp_allocator)
+        if !ProcessorCapture(processorOf(instance), width, height, int(a[2].number), f32(a[3].real[0]), data) { data = {} }
+        return {kind = .PACKED_FLOAT32S, floats32 = data}
+    }},
     // width, height, frame -> the data of the compute passes of the codec, empty without compression
     {"compression_data", {.INT, .INT, .INT}, .PACKED_FLOAT32S, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
         processor: ^Processor = processorOf(instance)

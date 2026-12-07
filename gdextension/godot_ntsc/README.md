@@ -6,7 +6,7 @@ Run from this folder (Godot 4.4 or newer as `godot` in PATH).
 
 ```sh
 odin run ../tool/build -- . godot_project --name ntsc --release --import   # the extension
-godot --path godot_project                                                 # the demo (keys on screen; T: TV faults, C: video codec)
+godot --path godot_project                                                 # the demo (keys on screen; T: TV faults, C: video codec, L: next look, 1..8: stages)
 odin test . -strict-style -vet                                             # the processor, without Godot
 odin test godot_test -strict-style -vet                                    # builds and runs it in a headless Godot
 godot --path godot_project test_gpu.tscn -- out                            # the shaders against the CPU picture (opens a window)
@@ -61,7 +61,7 @@ All of them can also be set up in the inspector. In your own project copy `addon
 | CRT | `use_crt` | yes | scanlines, mask, curvature |
 | Glow | `use_glow` | yes | four more samples a pixel |
 | RF aerial | (part of the signal) | partly | the ghost, the colour knob, smear, softness and edge crawl. Mistuning only in `process_image` |
-| Camera | (the controls of the look) | **no** | only in `process_image` |
+| Camera | `use_camera` | compositor only | auto exposure and CCD response, white balance, flare, vertical smear, sensor grain, noise reduction, sharpening, aliasing of the downscale, a slow frame rate. Left out: the colour mosaic of a one chip sensor and woven or blended interlaced fields |
 
 Single controls are changed with `look.overrides = {"vcr_wear": 0.4}`; `look.control_list()` names them all. Keyframed animation and datamosh are not applied by any of these ways.
 
@@ -75,7 +75,10 @@ Measured on a Ryzen 9 9950X with an RTX 2070 SUPER (GPU at 1.7 to 2.0 GHz), medi
 | crt_aperture_mask | 0.41 | 1.7 | 0.35 | 1.5 |
 | mild_vhs | 0.48 | 2.1 | 0.45 | 2.1 |
 | medium_vhs | 0.52 | 2.5 | 0.48 | 2.3 |
-| dirty_vcr | 0.72 | 3.6 | 0.60 | 3.0 |
+| dirty_vcr | 0.74 | 3.6 | 0.62 | 2.9 |
+| cheap_camcorder | 0.32 | 0.77 | not drawn | not drawn |
+| webcam_glitchy_dataloss | 0.27 | 0.77 | not drawn | not drawn |
+| glitchy_block_video | 0.33 | 0.81 | not drawn | not drawn |
 
 | One stage (controls of dirty_vcr), compositor | 1080p | 4K |
 |---|---|---|
@@ -88,19 +91,23 @@ Measured on a Ryzen 9 9950X with an RTX 2070 SUPER (GPU at 1.7 to 2.0 GHz), medi
 | tv | 0.13 | 0.50 |
 | compression, downscaled to 320 | 0.21 | 0.79 |
 | compression, no downscale (works at 1280 across) | 0.49 | 0.92 |
-| compression, block colours, no downscale | 0.88 | 1.3 |
-| everything but compression | 0.68 | 3.1 |
+| compression, block colours, no downscale | 1.0 | 1.4 |
+| camera, downscaled to 320 | 0.24 | 0.72 |
+| camera, no downscale (works at 1280 across) | 0.91 | 1.3 |
+| everything but camera and compression | 0.68 | 3.1 |
 
 Signal and tape get dearer when the CRT stage is on: its beam takes the picture of two scanlines, so their work runs twice for every pixel.
 
 - A GPU that has little else to do runs at a lower clock and then shows larger milliseconds (this one idles at 300 MHz).
-- CPU, every frame of the compositor or screen shader: **0.25 to 0.3 ms with the tape stage on** (its table of damaged rows, made on 4 threads; 0.8 to 0.9 ms on one), 0.005 ms with it off (the TV's rows and the codec's numbers cost microseconds). A tape that often sticks (`vcr_sticky` high) takes about 0.6 ms. A lower `NtscLook.tape_rows` makes the table cheaper.
+- CPU, every frame of the compositor or screen shader: **0.25 to 0.3 ms with the tape stage on** (its table of damaged rows, made on 4 threads; 0.8 to 0.9 ms on one), 0.005 ms with it off (the TV's rows and the numbers of camera and codec cost microseconds). A tape that often sticks (`vcr_sticky` high) takes about 0.6 ms. A lower `NtscLook.tape_rows` makes the table cheaper.
 - The signal stage also measures its filters on the CPU, once for each picture size after the look or a control changed: 0.6 to 1.2 ms. A control animated every frame pays it every frame.
 - Exact CPU effect, 4 threads: 9 to 16 ms at 640x480, 27 to 44 ms at 1280x720, 58 to 105 ms at 1920x1080. It is for stills and baking, not for every frame of a game.
 
 ## How close the shaders are
 
 The TV and the codec use the arithmetic of the exact effect: alone, they were within 1.1 (of 255) of the exact picture on a test chart and a photograph, the TV within 0.25. Two things differ for the codec: a downscaled picture is made with a simple average (the exact effect uses a sharper filter), and without a downscale an interlaced look (`use_field` 4 or 5, the default) codes each field alone there but the whole picture here. The ghost is one sample, so it is sharper than the real one.
+
+The camera alone was within 0.35 of the exact picture (without grain; its grain is a different pattern of the same strength, within 1%). The three looks made of camera, codec and downscale (cheap_camcorder, webcam_glitchy_dataloss, glitchy_block_video) were 2.4 to 5.6 from the exact picture on both test pictures.
 
 The rest of the shaders is written to look like the effect, not to equal it. On a photograph the mean difference to the exact picture (of 255) was 3 for a clean tube, 4 for mild VHS, 10 for the aperture mask look and 12 for medium VHS. For the dirty VCR look it was 20: the damage is in the same places, but the grain differs (a pixel by pixel number punishes that). Use `process_image` when it has to be exact.
 
