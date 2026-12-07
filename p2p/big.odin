@@ -101,9 +101,10 @@ PeerBigPiece :: proc(link: ^Link, index: int, peer: ^Peer, flags: u8, piece: []b
         if len(data) < 4 {
             return
         }
-        state.in_total = int(GetU32BE(data))
+        total: u32 = GetU32BE(data)
+        state.in_total = int(min(total, u32(max(i32))))       // int is 32 bits in a page
         state.in_have = 0
-        state.in_refused = state.in_total > len(link.big_into[index])
+        state.in_refused = u64(total) > u64(len(link.big_into[index]))
         data = data[4:]
         if state.in_refused {
             LinkPushEvent(link, {kind = .BIG_REFUSED, peer = index})

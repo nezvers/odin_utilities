@@ -190,6 +190,7 @@ derpBegin :: proc(link: ^p2p.Link, host: ^Host) -> bool {
     room: string = host.options.room if host.options.room != "" else randomRoom()
     private, _ := p2p.DerpChannelKey(room)
     link.config.derp_private, link.config.derp_private_set = private, true
+    link.config.discoverable = true                 // a room is found by its name
     host.room_length = copy(host.room[:], fmt.tprintf("%s-%d", room, server))
     p2p.LinkDerpBegin(link, server, p2p.LinkNow())
     return true

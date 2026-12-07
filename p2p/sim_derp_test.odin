@@ -417,6 +417,7 @@ SimDerpChannelTest :: proc(t: ^testing.T) {
         LinkUpdate(c, now)
     }
     testing.expect_value(t, a.derp.public, public)
+    a.config.discoverable = true
     LinkHost(a, "host")
 
     other_private, other_public: BoxKey = DerpChannelKey("another-team")
@@ -629,4 +630,72 @@ DerpFailoverOrderTest :: proc(t: ^testing.T) {
     }
     path: DerpPath = {server = DERP_CUSTOM, primary = DERP_CUSTOM, no_failover = true}
     testing.expect(t, path.no_failover)
+}
+
+// "Who hosts here?" is for named channels. An ordinary host does not answer: the answer is its code, secret and all, and the relay (or
+// anybody who learnt the host's key there) could ask for it.
+@(test)
+SimDerpOnlyChannelsAnswerWhoTest :: proc(t: ^testing.T) {
+    pair: ^RtcPair = rtc_pair(t, false, false)
+    defer rtc_pair_free(pair)
+    stranger: ^Link = SimLink(SimAddHost(pair.sim, SimAddNat(pair.sim, SimConfigOf(.FULL_CONE))))
+    defer free(stranger)
+    SimDerpAttach((^SimHost)(stranger.transport.user), stranger, 9, pair.now)
+    LinkDerpFind(stranger, pair.a.derp.public, pair.now)
+    for _ in 0 ..< 400 {
+        SimPump(pair.a, pair.b, &pair.now, 1)
+        LinkUpdate(stranger, pair.now)
+    }
+    testing.expect_value(t, stranger.derp.find, true)
+    testing.expect_value(t, stranger.derp.found.secret, [SECRET_SIZE]byte{})
+}
+
+// What completes a guest's picture of its host is taken from the host's key at the relay only
+@(test)
+SimDerpSignalOnlyFromTheHostTest :: proc(t: ^testing.T) {
+    pair: ^RtcPair = rtc_pair(t, false, false)
+    defer rtc_pair_free(pair)
+    stranger: BoxKey = {0 = 99}
+    invite: Invite = LinkMakeInvite(pair.a)
+    invite.derp_key = stranger
+    forged: net.Endpoint = {address = net.IP4_Address{198, 51, 100, 1}, port = 7}
+    invite.candidates[0], invite.candidate_count = forged, 1
+    data: [PACKET_HEADER + CODE_BINARY_MAX]byte
+    data[0], data[1] = PACKET_MAGIC, u8(PacketKind.SIGNAL)
+    PutU32BE(data[2:], pair.b.tag)
+    length: int = InviteToBinary(invite, data[PACKET_HEADER:])
+    LinkHandleSignal(pair.b, stranger, data[:PACKET_HEADER + length], pair.now)
+    peer: ^Peer = &pair.b.peers[0]
+    testing.expect(t, peer.derp_key != stranger)
+    for candidate in peer.candidates[:peer.candidate_count] {
+        testing.expect(t, candidate != forged)
+    }
+}
+
+// A code names a relay by its name; it does not get to choose the address a program or a page opens
+@(test)
+InviteRelayNameTest :: proc(t: ^testing.T) {
+    for good in ([?]string{"derp4f.tailscale.com", "relay.example.org:8443", "a-b.example"}) {
+        testing.expectf(t, RelayNameOk(good), "%s", good)
+    }
+    for bad in ([?]string{"", "ws://127.0.0.1:80", "wss://x.example", "x.example/path", "x.example?q=1&", "user@x.example", "x example", "x.example#y", "[::1]"}) {
+        testing.expectf(t, !RelayNameOk(bad), "%s", bad)
+    }
+}
+
+// A flood of messages that are too large must not push out the news of who joined and left
+@(test)
+RefusedMessagesLeaveRoomForEventsTest :: proc(t: ^testing.T) {
+    link: ^Link = new(Link)
+    defer free(link)
+    for _ in 0 ..< EVENTS * 2 {
+        LinkPushEvent(link, {kind = .BIG_REFUSED})
+    }
+    LinkPushEvent(link, {kind = .PEER_LOST})
+    lost: bool
+    for {
+        event := LinkPollEvent(link) or_break
+        lost ||= event.kind == .PEER_LOST
+    }
+    testing.expect(t, lost)
 }

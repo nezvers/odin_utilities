@@ -196,11 +196,12 @@ LinkRtcSignal :: proc(link: ^Link, slot: int, body: []byte, now_ms: i64) {
         if kind != .OFFER {
             return
         }
+        // each attempt makes keys and sends packets where the offer says, also one made from the same offer as the last: the offer is
+        // repeated, so a real one only waits
+        if rtc.peer_id == peer.id && rtc.accepted_ms != 0 && now_ms - rtc.accepted_ms < RTC_ACCEPT_MS {
+            return
+        }
         if rtc.peer_id != peer.id || generation != rtc.generation {
-            // each one makes keys and sends packets where the offer says: the offer is repeated, so a real one only waits
-            if rtc.peer_id == peer.id && rtc.accepted_ms != 0 && now_ms - rtc.accepted_ms < RTC_ACCEPT_MS {
-                return
-            }
             // a new attempt of the other side: ours for an older one is worth nothing now
             RtcFallBack(link, slot)
             RtcEnd(link, slot, now_ms)

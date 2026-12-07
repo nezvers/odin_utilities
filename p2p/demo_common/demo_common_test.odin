@@ -1,10 +1,12 @@
 #+build !js
 package demo_common
 
+import "core:math"
 import "core:net"
 import "core:testing"
 import kit "../../demo_kit"
 import p2p ".."
+import serial "../../serial"
 
 // Every demo of the library with simulated input and its checks, without a window
 @(test)
@@ -137,4 +139,52 @@ test_a_guest_agrees_with_the_host_over_a_bad_line :: proc(t: ^testing.T) {
     waiting: u32 = hosting.remotes[0].newest - hosting.remotes[0].applied
     testing.expectf(t, waiting <= 1, "%d inputs still wait at the host five seconds later", waiting)
     testing.expectf(t, worst < 0.01, "catching up moved the square by %.2f", worst)
+}
+
+// What a guest or a host sends is not trusted: no message may hang, hurry or poison the other end.
+@(test)
+test_messages_of_the_other_side_are_checked :: proc(t: ^testing.T) {
+    remote: ^Remote = new(Remote)
+    defer free(remote)
+    last: []byte = {0xFF, 0xFF, 0xFF, 0xFF, 0}      // the newest tick of all, no buttons: counting up to it never ended
+    reader: serial.Reader
+    serial.ReaderInit(&reader, last)
+    input_read(remote, &reader)
+    testing.expect_value(t, remote.newest, u32(0))
+
+    // a guest that sends its ticks twice as fast as time runs does not move twice as fast
+    session: ^Session = new(Session)
+    defer free(session)
+    session_start(session, .HOST, nil, 1)
+    match_join(&session.match, 1)
+    start: [2]f32 = session.match.players[1].position
+    TICKS :: 300
+    for tick in 1 ..= TICKS {
+        remote.newest = u32(tick * 2)
+        for &buttons in remote.buttons { buttons = LEFT if (tick / 30) % 2 == 0 else RIGHT }
+        remote_move(remote, &session.match.players[1])
+    }
+    testing.expect(t, remote.applied <= TICKS + BURST)
+    _ = start
+
+    // numbers that are not places in the arena
+    guest: ^Session = new(Session)
+    defer free(guest)
+    session_start(guest, .GUEST, nil, 1)
+    for bad in ([?]f32{math.nan_f32(), math.inf_f32(1), -1e30, ARENA.x * 2}) {
+        buffer: [512]byte
+        writer: serial.Writer
+        serial.WriterInit(&writer, buffer[:])
+        serial.WriteU32(&writer, 10)
+        serial.WriteU8(&writer, 1)
+        serial.WriteU32(&writer, 0)
+        for _ in 0 ..< COINS { serial.WriteF32(&writer, 10); serial.WriteF32(&writer, 10) }
+        serial.WriteU16(&writer, 2)
+        serial.WriteF32(&writer, bad)
+        serial.WriteF32(&writer, 10)
+        serial.WriteU16(&writer, 0)
+        serial.ReaderInit(&reader, serial.WriterBytes(&writer))
+        snapshot_read(guest, &reader)
+        testing.expect_value(t, guest.snapshots, 0)
+    }
 }

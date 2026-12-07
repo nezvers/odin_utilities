@@ -52,6 +52,8 @@ Derp :: struct {
     received: u64,
 }
 
+DERP_FRAMES_PER_POLL :: 64
+
 // Starts connecting; DerpGetState says how far it is. `host` is a name ("derp4f.tailscale.com") or a whole address ("ws://127.0.0.1:8000").
 DerpBegin :: proc(derp: ^Derp, host: string, private: BoxKey, detached: bool = false) {
     derp^ = {private = private, public = BoxPublicKey(private), state = .CONNECTING, started_ms = DerpNow()}
@@ -220,7 +222,7 @@ DerpPoll :: proc(derp: ^Derp, out: []byte) -> (packet: DerpPacket, ok: bool, clo
         }
         p2p_ws_send(derp.socket, ping[:])
     }
-    for {
+    for _ in 0 ..< DERP_FRAMES_PER_POLL {      // frames that give nothing (junk costs a key agreement each) must not hold the frame
         socket_state: i32 = p2p_ws_state(derp.socket)
         kind, body, got := DerpWebFrame(derp)
         if !got {
@@ -248,4 +250,5 @@ DerpPoll :: proc(derp: ^Derp, out: []byte) -> (packet: DerpPacket, ok: bool, clo
         }
         // KeepAlive, PeerGone, Health, Pong and unknown frames need nothing
     }
+    return {}, false, false
 }
