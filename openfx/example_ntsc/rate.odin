@@ -7,6 +7,17 @@ import "core:testing"
 // starved stream). This is found by walking the frames since the keyframe, which is why it needs a keyframe interval: the bits of a frame are counted from the difference of the source frames,
 // a little cheaper than what the effect later codes (the picture after the signal chain), and the walk gives the debt (`fill`) and the frame the decoder shows.
 
+// The buffer in frames. With every frame coded on its own (no keyframe interval) each gets exactly its share and there is nothing to borrow from (as NTSCRT, and as DV).
+rateBufferFrames :: proc(seconds, rate: f32, interval: int) -> f32 {
+    return seconds * rate if interval > 0 else 0
+}
+
+@(test)
+testRateBufferNeedsKeyframes :: proc(t: ^testing.T) {
+    testing.expect_value(t, rateBufferFrames(1, 30, 0), 0)
+    testing.expect_value(t, rateBufferFrames(0.5, 30, 60), 15)
+}
+
 RateJob :: struct {
     comp: Compression,
     width, count: int,
