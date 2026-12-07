@@ -42,6 +42,13 @@ VcrScratchAmount :: proc(knob: f32) -> f32 {
     return curve[k] + (curve[k + 1] - curve[k]) * (at - f32(k))
 }
 
+VcrEdgeAmount :: proc(knob: f32) -> f32 {
+    curve: [11]f32 = {0, 0.703, 0.743, 0.800, 0.888, 0.934, 0.987, 1.056, 1.190, 1.329, 1.45}
+    at: f32 = clamp(knob, 0, 1) * 10
+    k: int = min(int(at), 9)
+    return curve[k] + (curve[k + 1] - curve[k]) * (at - f32(k))
+}
+
 VcrCreaseAmount :: proc(knob: f32) -> f32 {
     k: f32 = clamp(knob, 0, 1)
     return k if k <= 0.5 else k + 4 * (k - 0.5) / 0.5
@@ -65,6 +72,19 @@ vcrTapeNoise :: proc(s, k: u32, x, size: f64) -> f32 {
     return a + (b - a) * f * f * (3 - 2 * f)
 }
 
+vcrTapeNoise2 :: proc(s, k: u32, x, size: f64, y: f32) -> f32 {
+    cell: f64 = math.floor(x / size)
+    f: f32 = f32(x / size - cell)
+    row: f32 = math.floor(y)
+    g: f32 = y - row
+    i, j: i32 = i32(cell), i32(row)
+    a, b: f32 = VcrTapeUni(s, k, i, j), VcrTapeUni(s, k, i + 1, j)
+    c, d: f32 = VcrTapeUni(s, k, i, j + 1), VcrTapeUni(s, k, i + 1, j + 1)
+    u, v: f32 = f * f * (3 - 2 * f), g * g * (3 - 2 * g)
+    low, high: f32 = a + (b - a) * u, c + (d - c) * u
+    return low + (high - low) * v
+}
+
 vcrSmoothstep :: proc(from, to, x: f32) -> f32 {
     t: f32 = clamp((x - from) / (to - from), 0, 1)
     return t * t * (3 - 2 * t)
@@ -81,8 +101,9 @@ VcrFold :: struct {
 VcrTrack :: struct {
     seed: u32,
     start: f64,                 // mm along the tape
-    scratches, creases: f32,    // amounts, not knobs
+    scratches, creases, edge, mold, vaseline: f32,      // amounts, not knobs
     head_width: f64,            // mm: 58 µm at SP, the narrow heads of 26 µm at the slow speeds
+    grease: f32,                // µm of film on the head
     folds: [VCR_FOLDS]VcrFold,
     fold_count: int,
 }
@@ -92,7 +113,10 @@ VcrTrackFor :: proc(vcr: Vcr, frame: int) -> (track: VcrTrack) {
     track.start = f64(frame * 2 + VCR_FIELD_AT_ZERO) * VCR_TAPE_ADVANCE / f64(int(vcr.speed) + 1)
     track.scratches = VcrScratchAmount(vcr.scratches)
     track.creases = VcrCreaseAmount(vcr.creases)
+    track.edge = VcrEdgeAmount(vcr.edge_damage)
+    track.mold, track.vaseline = clamp(vcr.mold, 0, 1), clamp(vcr.vaseline, 0, 1)
     track.head_width = 0.058 if vcr.speed == .SP else 0.026
+    if track.vaseline > 0 { track.grease = vcrGrease(track.seed, frame * 2 + VCR_FIELD_AT_ZERO, int(vcr.speed), track.vaseline) }
     if track.creases <= 0 { return }
     c, sn: f64 = math.cos(f64(VCR_TRACK_ANGLE)), math.sin(f64(VCR_TRACK_ANGLE))
     first: int = int(math.floor(track.start / 40)) - 1
@@ -119,15 +143,48 @@ VcrTrackFor :: proc(vcr: Vcr, frame: int) -> (track: VcrTrack) {
     return
 }
 
+// A greasy film over parts of stretches of 60 mm, in streaks (µm)
+vcrFilm :: proc(s: u32, x: f64, y, vaseline: f32) -> f32 {
+    stretch: f64 = math.floor(x / 60)
+    sx: i32 = i32(stretch)
+    fx: f32 = f32(x / 60 - stretch)
+    if VcrTapeUni(s, 71, sx, 0) >= 0.2 + 0.8 * vaseline { return 0 }
+    a: f32 = 0.4 * VcrTapeUni(s, 72, sx, 0)
+    b: f32 = 0.6 + 0.4 * VcrTapeUni(s, 73, sx, 0)
+    taper: f32 = vcrSmoothstep(a, a + 0.05, fx) * vcrSmoothstep(b, b - 0.05, fx)
+    if taper <= 0 { return 0 }
+    return vaseline * 1.8 * (0.25 + 0.75 * math.pow(vcrTapeNoise2(s, 74, x, 8, y * 5), 1.5)) * taper
+}
+
+// What the head of `field` carries: it takes the film up fast (a fifth of the difference each turn) and wipes it off slowly (`deck.rs`, `step`). Found again from the last 300 turns of this head,
+// so a frame does not depend on the frames rendered before it.
+vcrGrease :: proc(s: u32, field, speed: int, vaseline: f32) -> (grease: f32) {
+    for g := max(field - 600, field & 1); g <= field; g += 2 {
+        start: f64 = f64(g) * VCR_TAPE_ADVANCE / f64(speed + 1)
+        film: f32
+        for k in 0 ..< 12 {
+            along: f64 = (f64(k) + 0.5) / 12 * VCR_TRACK_LENGTH
+            film += vcrFilm(s, start + along * math.cos(f64(VCR_TRACK_ANGLE)), f32(VCR_TRACK_START + along * math.sin(f64(VCR_TRACK_ANGLE))), vaseline)
+        }
+        film /= 12
+        grease += (film - grease) * (0.2 if film > grease else 0.003)
+    }
+    return
+}
+
 // The loss (dB) of what the head reads at `along` mm of the track: it is as wide as the track, so a scratch narrower than that takes only a part (four places across it, as NTSCRT does)
 VcrTrackLoss :: proc(track: ^VcrTrack, along: f64) -> f32 {
-    if track.scratches <= 0 && track.creases <= 0 { return 0 }
+    if !VcrTrackDamaged(track) { return 0 }
     amplitude: f32
     for k in 0 ..< 4 { amplitude += math.pow(f32(10), -vcrPointLoss(track, along, (f64(k) - 1.5) * 0.25 * track.head_width) / 20) }
     return max(-20 * math.log10(max(amplitude * 0.25, 0.001)), 0)
 }
 
-// The loss (dB) at one point of the tape, `across` mm off the middle of the track: creases and scratches
+VcrTrackDamaged :: proc(track: ^VcrTrack) -> bool {
+    return track.scratches > 0 || track.creases > 0 || track.edge > 0 || track.mold > 0 || track.vaseline > 0
+}
+
+// The loss (dB) at one point of the tape, `across` mm off the middle of the track
 @(private="file")
 vcrPointLoss :: proc(track: ^VcrTrack, along, across: f64) -> f32 {
     s: u32 = track.seed
@@ -185,6 +242,51 @@ vcrPointLoss :: proc(track: ^VcrTrack, along, across: f64) -> f32 {
             output *= 1 - 0.3 * profile * reach
         }
     }
+    if track.edge > 0 {
+        // the edges of the tape crinkle over stretches of it: up to a few millimeters from either side
+        for side in 0 ..< 2 {
+            k: u32 = u32(51 + side * 4)
+            yy: f32 = y if side == 0 else VCR_TAPE_WIDTH - y
+            damaged: f32 = vcrSmoothstep(track.edge * 0.85, track.edge * 0.85 - 0.1, vcrTapeNoise(s, k, x, 60))
+            if damaged <= 0 { continue }
+            reach: f32 = 0.3 + 1.9 * track.edge * (0.5 + 0.5 * vcrTapeNoise(s, k + 1, x, 20))
+            if yy >= reach { continue }
+            crinkle: f32 = vcrTapeNoise(s, k + 2, x, 1.2)
+            lift += damaged * track.edge * (1 + 2.5 * crinkle * crinkle) * math.pow(1 - yy / reach, 0.7)
+        }
+    }
+    if track.mold > 0 {
+        // colonies of mold in cells of 4 mm, more near the edges: ragged round patches that hold the tape off and have eaten some of the coating
+        cx: i32 = i32(math.floor(x / 4))
+        cy: i32 = i32(math.floor(y / 4))
+        for j in i32(-1) ..= 1 {
+            for i in i32(-1) ..= 1 {
+                ci, cj: i32 = cx + i, cy + j
+                center: f32 = (f32(cj) + VcrTapeUni(s, 63, ci, cj)) * 4
+                if center <= -1 || center >= VCR_TAPE_WIDTH + 1 { continue }
+                edge_near: f32 = 1 - min(min(abs(center), abs(VCR_TAPE_WIDTH - center)) / 6.3, 1)
+                if VcrTapeUni(s, 61, ci, cj) >= min(track.mold * (0.3 + 1.3 * edge_near), 0.95) { continue }
+                ddx: f32 = f32((f64(ci) + f64(VcrTapeUni(s, 62, ci, cj))) * 4 - x)
+                ddy: f32 = center - y
+                d: f32 = math.sqrt(ddx * ddx + ddy * ddy)
+                big: f32 = (0.35 + 2 * math.pow(VcrTapeUni(s, 64, ci, cj), 1.3)) * (0.6 + 0.4 * track.mold)
+                if d >= big * 1.4 { continue }
+                turn: f32 = (math.atan2(ddy, ddx) / math.TAU + 0.5) * 6
+                ti: i32 = i32(math.floor(turn))
+                a0: f32 = VcrTapeUni(s, 65, ci * 7 + ti % 6, cj)
+                a1: f32 = VcrTapeUni(s, 65, ci * 7 + (ti + 1) % 6, cj)
+                part: f32 = turn - f32(ti)
+                radius: f32 = big * (0.7 + 0.6 * (a0 + (a1 - a0) * part * part * (3 - 2 * part)))
+                density: f32 = 1 - vcrSmoothstep(radius * 0.35, radius, d)
+                if density <= 0 { continue }
+                density *= 0.55 + 0.45 * vcrTapeNoise2(s, 66, x, 0.3, y * 3.3)
+                lift += density * (0.5 + 2.5 * track.mold)
+                output *= 1 - 0.55 * density
+            }
+        }
+    }
+    // vaseline: the film on the tape here, or what the head still carries of it
+    if track.vaseline > 0 { lift += max(vcrFilm(s, x, y, track.vaseline), track.grease) }
     return VCR_DB_PER_MICROMETER * lift - 20 * math.log10(max(output, 0.01))
 }
 
@@ -210,7 +312,7 @@ VcrFoldShift :: proc(track: ^VcrTrack, row, total: int) -> (shift: f32) {
 
 // The grain and the specks of the damage on one row (the colour goes where much of the signal is lost). `ripple` has a standard deviation of 1 (of 255); `line` is scratch of the row's length.
 VcrDamageRow :: proc(track: ^VcrTrack, y, i, q, line: []f32, row, total: int, ripple: VcrRipple, rng: ^Rng) {
-    if track.scratches <= 0 && track.fold_count == 0 && track.creases <= 0 { return }
+    if !VcrTrackDamaged(track) { return }
     width: int = len(y)
     start: f64 = VcrAlong(row, total)
     loss: [VCR_SEGMENTS]f32
@@ -234,7 +336,7 @@ VcrDamageRow :: proc(track: ^VcrTrack, y, i, q, line: []f32, row, total: int, ri
         // past about 28 dB the demodulator loses the carrier for stretches: black (more often) or white
         broken: bool = RngFloat(rng) < clamp((db - 28) / 40, 0, 0.6) * (1 - clamp((db - 34) / 12, 0, 0.9))
         white: bool = RngFloat(rng) < 0.35
-        color: f32 = 1 - clamp((db - 20) / 12, 0, 1)
+        color: f32 = 1 - clamp((db - 28) / 20, 0, 1)      // the colour carrier is low: it outlasts the luma
         for ; x < end; x += 1 {
             y[x] += grain * line[x]
             i[x] *= color
@@ -242,6 +344,71 @@ VcrDamageRow :: proc(track: ^VcrTrack, y, i, q, line: []f32, row, total: int, ri
             if broken { y[x] = 1 if white else 0 }
         }
     }
+}
+
+// Sticky shed (`transport::sticky`): gummy patches along the tape, at most one to 10 mm of it. While a patch holds, the tape stretches more and more (the strain), then it tears loose and rings.
+// Mold is a little tacky too.
+vcrMix :: proc(value: u64) -> u64 {
+    z: u64 = value + 0x9E3779B97F4A7C15
+    z = (z ~ (z >> 30)) * 0xBF58476D1CE4E5B9
+    z = (z ~ (z >> 27)) * 0x94D049BB133111EB
+    return z ~ (z >> 31)
+}
+
+vcrDeckUniform :: proc(seed, purpose: u64, a: i64) -> f64 {
+    return f64(vcrMix(seed ~ vcrMix(purpose ~ vcrMix(u64(a) ~ vcrMix(0)))) >> 11) * (1.0 / 9007199254740992.0)
+}
+
+// The extra stretch of the tape at `x` mm
+VcrStickyStrain :: proc(seed: u64, stickiness, x: f64) -> (strain: f64) {
+    if stickiness <= 0 { return }
+    chance: f64 = min(math.pow(stickiness, 1.6), 1)
+    stretch: i64 = i64(math.floor(x / 10))
+    for k in stretch - 1 ..= stretch {
+        if vcrDeckUniform(seed, 101, k) >= chance { continue }
+        length: f64 = (2 + 7 * vcrDeckUniform(seed, 102, k)) * (0.5 + 0.5 * stickiness)
+        start: f64 = (f64(k) + 0.9 * vcrDeckUniform(seed, 103, k)) * 10
+        grip: f64 = (0.35 + 0.65 * stickiness) * (0.5 + 0.5 * vcrDeckUniform(seed, 104, k))
+        if x < start { continue }
+        if x < start + length {
+            q: f64 = (x - start) / length
+            strain += 2.2e-3 * grip * q * q
+        } else {
+            d: f64 = x - start - length
+            if d >= 4 { continue }
+            fall: f64 = 1 - min(d / 0.025, 1)
+            ring: f64 = -0.35 * (1 - fall) * math.exp(-d / 0.5) * math.cos(math.TAU * d / 0.8)
+            strain += 2.2e-3 * grip * (fall * fall * (3 - 2 * fall) + ring)
+        }
+    }
+    return
+}
+
+// The sideways shift of a row (of the width) from the stretch of a sticky tape: the time error grows along the field, the television follows with the same lag as after the head switch
+VcrStickyShift :: proc(vcr: Vcr, frame, row, total: int) -> f32 {
+    stickiness: f64 = min(f64(vcr.sticky) + 0.25 * f64(vcr.mold), 1)
+    if stickiness <= 0 || total <= 0 { return 0 }
+    seed: u64 = u64(u32(i64(vcr.seed) * 7919 + 17))
+    blanking: int = max(int(f64(total) * 20 / 242.5 + 0.5), 12)
+    advance: f64 = VCR_TAPE_ADVANCE / f64(int(vcr.speed) + 1)
+    field: f64 = f64(frame * 2 + VCR_FIELD_AT_ZERO)
+    // the time error (µs) of a line of the field
+    error :: proc(seed: u64, stickiness, field, advance: f64, line, lines: int) -> f64 {
+        if line < 0 { return 0 }
+        share: f64 = f64(line) / f64(lines)
+        return VcrStickyStrain(seed, stickiness, (field + share) * advance) * share * 262.5 * 63.556
+    }
+    tau: f64 = 0.031 * f64(total)
+    line: int = row + blanking
+    lines: int = total + blanking
+    shift: f64
+    after: f64 = error(seed, stickiness, field, advance, line, lines)
+    for back in 0 ..< min(int(5 * tau) + 1, line + 1) {
+        before: f64 = error(seed, stickiness, field, advance, line - back - 1, lines)
+        shift += (after - before) * math.exp(-f64(back) / tau)
+        after = before
+    }
+    return f32(shift / VCR_ACTIVE_MICROSECONDS)
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -284,3 +451,28 @@ test_a_new_tape_loses_nothing_and_damage_grows_with_the_knobs :: proc(t: ^testin
     }
     testing.expectf(t, damaged[1] > damaged[0] && damaged[0] > 0, "rows damaged by scratches: %v", damaged)
 }
+
+@(test)
+test_edges_mold_and_vaseline_lose_signal_and_a_sticky_tape_skews :: proc(t: ^testing.T) {
+    for kind in 0 ..< 3 {
+        vcr: Vcr = {enabled = true, seed = 4}
+        switch kind {
+        case 0: vcr.edge_damage = 0.8
+        case 1: vcr.mold = 0.8
+        case 2: vcr.vaseline = 0.8
+        }
+        damaged: int
+        for frame in 0 ..< 40 {
+            track: VcrTrack = VcrTrackFor(vcr, frame * 3)
+            for row in 0 ..< 240 { if VcrTrackLoss(&track, VcrAlong(row, 240)) > 6 { damaged += 1 } }
+        }
+        testing.expectf(t, damaged > 0 && (damaged < 40 * 240 || kind == 2), "kind %d: %d rows damaged", kind, damaged)       // grease stays on the head: every row can be
+    }
+    vcr: Vcr = {enabled = true, seed = 4}
+    testing.expect_value(t, VcrStickyShift(vcr, 0, 100, 240), 0)
+    vcr.sticky = 1
+    most: f32
+    for frame in 0 ..< 60 { for row in 0 ..< 240 { most = max(most, abs(VcrStickyShift(vcr, frame, row, 240))) } }
+    testing.expectf(t, most > 0.01 && most < 0.5, "the largest shift of a sticky tape: %v of the width", most)
+}
+

@@ -251,8 +251,16 @@ The 46 look average does not move: the looks use head wear up to 0.28 and tracki
 Ported rather than fitted: where the damage sits on the tape is NTSCRT's arithmetic (`vcr_tape.odin`: the hash `uni`, the folds a field's track crosses, the scratch lanes, four places across the head's width).
 NTSCRT shows field `time * 59.94 + 118` for a still at `time`; our frame is two fields. A row is `(row + blanking) / (rows + blanking)` of the track, blanking = rows * 20 / 242.5. Checked with
 `ntsc_png --start FRAME` (new) against `ntscrt-cli --time`: the bands of crease and scratch 0.5 are on the same rows, mostly exactly, at 240 and 480 rows and at SP and EP.
-What a loss in dB looks like is fitted: the ripple of the wear measurements at that loss, black and white specks past 28 dB, less than the dB says past 34, colour gone from 20 to 32 dB; a fold shortens the track and
+What a loss in dB looks like is fitted: the ripple of the wear measurements at that loss, black and white specks past 28 dB, less than the dB says past 34, colour gone from 28 to 48 dB; a fold shortens the track and
 what follows jumps left. Standard deviation on a flat grey, NTSCRT against ours: creases 3.7 / 3.8 at 0.5 and 10.0 / 9.6 at 1, scratches 5.9 / 6.1 and 12.7 / 13.2 (24 stills each).
 Still different: the engine changes hue and brightness in the rows after a deep fold (its colour phase is thrown), and scratches hit a few more rows faintly in ours (26 against 21 at 0.5).
 The 46 looks on three photos: 20.07 / 15.04 / 18.13 -> 20.02 / 14.99 / 18.10.
+
+## Edge damage, mold, vaseline and sticky shed (2026-12-07)
+
+Ported into the same track loss: edge damage and mold from `tape_at`, vaseline as its film plus the grease the head carries (`deck.rs`: up a fifth of the difference each turn of the head, down 0.003; found again from the last
+300 turns so a frame stands alone), sticky shed as the strain of `transport::sticky` turned into a sideways shift with the lag of the television. Against the CLI at the same moments (24 stills): mold is on the same rows,
+standard deviation 4.2 / 9.3 / 17.1 there and 4.4 / 9.9 / 17.4 here at 0.2, 0.5, 1; vaseline 1.4 / 12.8 / 52.8 and 1.6 / 11.2 / 44.1; edge damage up to 0.5 shows nearly nothing in both.
+Still different: the servo is not modelled (edge damage at 1 and sticky at 1 mistrack in NTSCRT). Cost: under 1 ms a frame of 720 x 480 with all of them on.
+The 46 looks on three photos: 20.02 / 14.99 / 18.10 -> 19.97 / 14.95 / 18.01.
 
