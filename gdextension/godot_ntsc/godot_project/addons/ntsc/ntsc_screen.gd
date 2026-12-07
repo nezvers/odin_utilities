@@ -5,6 +5,7 @@ extends ColorRect
 ## - over a game (2D or 3D, UI included when this is on top of it): put it last, in a CanvasLayer, covering the screen; it reads what is behind it.
 ## - on a picture of its own (`source`): a video, a SubViewport texture, a television inside the world (render this in a SubViewport and give that to a material).
 ## Works with the Compatibility renderer too, where the compositor does not.
+## Compression is not drawn here (its block transform needs compute passes): use the compositor or `process_image` for it.
 
 @export var look: NtscLook:
 	set(value):
@@ -43,7 +44,7 @@ func _rebuild() -> void:
 	var code := "shader_type canvas_item;\nrender_mode unshaded;\n"
 	for define in look.stage_defines():
 		code += "#define %s\n" % define
-	code += "uniform vec4 p[23];\nuniform sampler2D tape_table : filter_nearest;\n"
+	code += "uniform vec4 p[25];\nuniform sampler2D tape_table : filter_nearest;\n"
 	if source == null:
 		code += "uniform sampler2D source_texture : hint_screen_texture, filter_linear;\n"
 		code += "#define NTSC_FETCH(at) textureLod(source_texture, at, 0.0).rgb\n"
@@ -80,7 +81,7 @@ func _update() -> void:
 	var data := look.gpu_data(target, look.current_frame())
 	if data.is_empty():
 		return
-	var image := Image.create_from_data(3, look.tape_rows, false, Image.FORMAT_RGBAF, data[1])
+	var image := Image.create_from_data(4, look.tape_rows, false, Image.FORMAT_RGBAF, data[1])
 	if _table == null or _table_rows != look.tape_rows:
 		_table = ImageTexture.create_from_image(image)
 		_table_rows = look.tape_rows
@@ -88,7 +89,7 @@ func _update() -> void:
 		_table.update(image)
 	var parameters: PackedFloat32Array = data[0]
 	var vectors: Array[Vector4] = []
-	for k in 23:
+	for k in 25:
 		vectors.append(Vector4(parameters[k * 4], parameters[k * 4 + 1], parameters[k * 4 + 2], parameters[k * 4 + 3]))
 	material.set_shader_parameter("p", vectors)
 	material.set_shader_parameter("tape_table", _table)

@@ -1,6 +1,9 @@
 # godot_ntsc: what is left
 
-- [ ] (medium) GPU versions of the TV stage (hold, ghosting) and compression; today they are CPU only
+- [x] GPU versions of the TV stage, the ghost of the aerial and the compression codec (codec: compositor only)
+- [ ] (low) Compression left out on the GPU: bitrate limit and fixed bitrate (2 NTSCRT looks use it), bit errors, keyframes; Video 1 costs 0.9 ms at 1280 because every pixel works out its block (share it in the group)
+- [ ] (low) Compression in the screen shader and Compatibility renderer (needs passes through viewports)
+- [ ] (medium) The camera stage on the GPU: every NTSCRT look with compression also has it, so those looks are still half CPU only
 - [x] Signal stage of the shaders closer to the CPU: filters and noise measured from the CPU chain
 - [ ] (low) Signal stage leftovers: snow, tracking noise, head switch and edge wave are hand fits; chroma delay downwards, chroma loss of whole lines and comb filters across rows are not drawn
 - [x] GPU cost at 1080p and 4K on an RTX 2070 SUPER (`bench_gpu.tscn`, tables in README)

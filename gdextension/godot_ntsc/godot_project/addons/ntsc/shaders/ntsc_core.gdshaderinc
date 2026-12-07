@@ -1,6 +1,7 @@
 // The real time version of the effect, written once for both front ends (a compute shader of the compositor and a canvas_item shader). It uses only what both languages understand.
-// The front end gives: `p[23]` (vec4, ProcessorGpuParameters), the sampler `tape_table` (3 texels a row, ProcessorTapeRows) and the macro NTSC_FETCH(uv): the picture there, sRGB.
-// Stages are compiled in by NTSC_SIGNAL, NTSC_TAPE, NTSC_RESOLUTION, NTSC_CRT and NTSC_GLOW: a stage that is off costs nothing.
+// The front end gives: `p[25]` (vec4, ProcessorGpuParameters), the sampler `tape_table` (4 texels a row: 3 of the tape, 1 of the television, ProcessorTapeRows) and the macro NTSC_FETCH(uv): the picture there, sRGB.
+// Stages are compiled in by NTSC_SIGNAL, NTSC_TAPE, NTSC_TV, NTSC_RESOLUTION, NTSC_CRT and NTSC_GLOW: a stage that is off costs nothing.
+// (NTSC_COMPRESSION is the codec, passes of their own in the compositor: ntsc_codec.gdshaderinc.)
 //
 // p0: low resolution columns, rows, frame, cassette
 // p1: 0, 0, luma noise, chroma noise
@@ -10,11 +11,13 @@
 // p5: beam size dark, bright, mask kind, mask dark
 // p6: mask light, warp x, warp y, corner size
 // p7: glow, glow radius (share of the width), corner sharpness, mask pixel size
-// p8: hue jitter of a line, hue error (turns), position of the beam in its scanline, 0
+// p8: hue jitter of a line, hue error (turns), position of the beam in its scanline, 1: a row the television shifts wraps around
 // p9: edge wave (share of the width), its frequency, its speed, rows of the head switch (share of the height)
 // p10: shift of the head switch, rows of the tracking noise, its wave, its noise
 // p11 .. p16: the filters of the signal on the luma, two samples a vector (pixels to the left, weight)
 // p17 .. p22: the same for the colour, one sample a vector (pixels to the left, weight of I, weight of Q)
+// p23: the ghost of the aerial: pixels to the left, its share of the luma, what is left of the picture itself (1: no ghost)
+// p24: the ghost's colour: I from I, I from Q, Q from I, Q from Q
 
 float ntsc_hash(float a, float b, float c) {
     uvec3 v = uvec3(uint(int(a) + 32768), uint(int(b) + 32768), uint(int(c) + 32768));
@@ -61,8 +64,33 @@ vec3 ntsc_read(vec2 uv) {
     return ntsc_yiq(NTSC_FETCH(clamp(uv, vec2(0.0), vec2(1.0))));
 }
 
-// The picture at uv after the signal and the tape
+#ifdef NTSC_TV
+// The television is last: where in the picture the light that arrives at uv comes from, false where none does. `tv` gets the row's numbers (gain, turn of the colour).
+bool ntsc_tv(inout vec2 uv, out vec4 tv) {
+    int rows = textureSize(tape_table, 0).y;
+    tv = texelFetch(tape_table, ivec2(3, clamp(int(uv.y * float(rows)), 0, rows - 1)), 0);
+    if (tv.y < 0.0) {
+        return false;
+    }
+    if (tv.w > 0.0) {
+        uv.y = fract(uv.y - tv.w);
+    }
+    uv.x -= tv.x;
+    if (p[8].w > 0.5) {
+        uv.x = fract(uv.x);
+    }
+    return uv.x >= 0.0 && uv.x <= 1.0;
+}
+#endif
+
+// The picture at uv after the signal, the tape and the television
 vec3 ntsc_source(vec2 uv, float pixel) {
+#ifdef NTSC_TV
+    vec4 tv;
+    if (!ntsc_tv(uv, tv)) {
+        return vec3(0.0);
+    }
+#endif
 #ifdef NTSC_TAPE
     int rows = textureSize(tape_table, 0).y;
     int row = clamp(int(uv.y * float(rows)), 0, rows - 1);
@@ -116,6 +144,13 @@ vec3 ntsc_source(vec2 uv, float pixel) {
             yiq.yz += color.yz * ntsc_read(uv - vec2(color.x * pixel, 0.0)).yz;
         }
     }
+    if (p[23].z < 1.0) {
+        // nothing arrived before the picture starts
+        float from = uv.x - p[23].x * pixel;
+        vec3 ghost = from < 0.0 ? vec3(0.0) : ntsc_read(vec2(from, uv.y));
+        yiq.x = yiq.x * p[23].z + p[23].y * ghost.x;
+        yiq.yz = yiq.yz * p[23].z + vec2(dot(p[24].xy, ghost.yz), dot(p[24].zw, ghost.yz));
+    }
     float grain = ntsc_noise(uv.x * p[2].x, line, frame) - 0.5;
     yiq.x += (p[1].z + p[10].w * tracking) * grain;
     yiq.y += p[1].w * (ntsc_noise(uv.x * p[3].w, line, frame + 31.0) - 0.5);
@@ -156,6 +191,13 @@ vec3 ntsc_source(vec2 uv, float pixel) {
     float cell = floor(uv.x * 62.0 + ntsc_hash(line, frame, 3.0));
     if (ntsc_hash(cell, line, frame + 17.0) < t2.y / 62.0) {
         yiq = vec3(ntsc_hash(cell, line, frame + 19.0) < 0.28 ? 1.0 : 0.0, 0.0, 0.0);
+    }
+#endif
+#ifdef NTSC_TV
+    yiq.x *= tv.y;
+    if (tv.z != 0.0) {
+        float lost = 6.2831853 * tv.z;
+        yiq.yz = vec2(yiq.y * cos(lost) - yiq.z * sin(lost), yiq.y * sin(lost) + yiq.z * cos(lost));
     }
 #endif
     return clamp(ntsc_rgb(yiq), vec3(0.0), vec3(1.0));
@@ -266,11 +308,17 @@ vec3 ntsc_effect(vec2 uv, vec2 size) {
     }
     sum *= ntsc_mask(uv * size, size.x);
 #ifdef NTSC_GLOW
-    if (p[7].x > 0.0) {
+    vec2 lit = glass;
+    float shine = p[7].x;
+#ifdef NTSC_TV
+    vec4 set_row;
+    shine *= ntsc_tv(lit, set_row) ? set_row.y : 0.0;
+#endif
+    if (shine > 0.0) {
         vec2 away = vec2(p[7].y * 1.5, p[7].y * 1.5 * size.x / size.y);
-        vec3 around = pow(NTSC_FETCH(ntsc_snap(glass + vec2(away.x, 0.0))), gamma) + pow(NTSC_FETCH(ntsc_snap(glass - vec2(away.x, 0.0))), gamma)
-                + pow(NTSC_FETCH(ntsc_snap(glass + vec2(0.0, away.y))), gamma) + pow(NTSC_FETCH(ntsc_snap(glass - vec2(0.0, away.y))), gamma);
-        sum += p[7].x * 0.25 * around;
+        vec3 around = pow(NTSC_FETCH(ntsc_snap(lit + vec2(away.x, 0.0))), gamma) + pow(NTSC_FETCH(ntsc_snap(lit - vec2(away.x, 0.0))), gamma)
+                + pow(NTSC_FETCH(ntsc_snap(lit + vec2(0.0, away.y))), gamma) + pow(NTSC_FETCH(ntsc_snap(lit - vec2(0.0, away.y))), gamma);
+        sum += shine * 0.25 * around;
     }
 #endif
     sum *= p[4].z * edge;

@@ -34,8 +34,18 @@ func _init() -> void:
 	check(look.processor().process(PackedByteArray([1, 2, 3]), 320, 240, 0).is_empty(), "a wrong size is refused")
 
 	var data: Array = look.gpu_data(Vector2i(640, 480), 5)
-	check((data[0] as PackedFloat32Array).size() == 92, "92 shader numbers")
-	check((data[1] as PackedByteArray).size() == look.tape_rows * 12 * 4, "a tape table of three texels a row")
+	check((data[0] as PackedFloat32Array).size() == 100, "100 shader numbers")
+	check((data[1] as PackedByteArray).size() == look.tape_rows * 16 * 4, "a row table of four texels a row")
+
+	check(look.compression_data(Vector2i(640, 480), 5).is_empty(), "no codec data without compression")
+	look.overrides = {"compression": 1, "compression_block": 1}
+	var codec: PackedFloat32Array = look.compression_data(Vector2i(640, 480), 5)
+	check(codec.size() >= 64 + 3 * 64 and codec[1] == 8.0, "codec data with it")
+	check(look.stage_defines().has("NTSC_COMPRESSION"), "and its stage")
+	look.use_compression = false
+	check(look.compression_data(Vector2i(640, 480), 5).is_empty(), "which can be switched off")
+	look.use_compression = true
+	look.overrides = {}
 
 	var start := Time.get_ticks_usec()
 	for k in 60:

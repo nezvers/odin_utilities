@@ -1,0 +1,393 @@
+// The block codec of the effect (openfx/example_ntsc compression.odin, video1.odin) as compute passes of the compositor, with the same arithmetic. The compositor builds one shader for each of
+// CODEC_BLOCKS (the DCT blocks), CODEC_COLORS (block colours, Video 1), CODEC_UPSAMPLE (the colour interpolated back), CODEC_DEBLOCK and
+// CODEC_SHRINK (the small picture the codec works on when the look downscales). Pictures are encoded RGB, left unclamped between passes.
+// `c` is the data of ProcessorCompression (its layout: ntsc.CompGpuData).
+
+layout(set = 0, binding = 0) uniform sampler2D source_texture;
+layout(rgba16f, set = 0, binding = 1) uniform restrict writeonly image2D target_image;
+#ifndef CODEC_SHRINK
+layout(set = 0, binding = 2, std430) restrict readonly buffer Codec { float c[]; };
+#endif
+layout(push_constant, std430) uniform Push { vec2 size; float coding; float axis; } push;
+
+#ifdef CODEC_COLORS
+layout(local_size_x = 4, local_size_y = 4, local_size_z = 1) in;
+#else
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+#endif
+
+vec3 codec_yiq(vec3 v) {
+	return vec3(dot(v, vec3(0.299, 0.587, 0.114)), dot(v, vec3(0.5959, -0.2746, -0.3213)), dot(v, vec3(0.2115, -0.5227, 0.3112)));
+}
+
+vec3 codec_rgb(vec3 y) {
+	return vec3(y.x + 0.956 * y.y + 0.619 * y.z, y.x - 0.272 * y.y - 0.647 * y.z, y.x - 1.106 * y.y + 1.703 * y.z);
+}
+
+vec3 codec_pick(ivec2 at) {
+	vec3 rgb = texelFetch(source_texture, clamp(at, ivec2(0), ivec2(push.size) - 1), 0).rgb;
+#if defined(CODEC_BLOCKS) || defined(CODEC_COLORS)
+	// the codec is fed 8 bit pictures, as the exact effect is: a flat colour can sit on a rounding of the quantiser
+	if (push.coding == 0.0) {
+		rgb = floor(rgb * 255.0 + 0.5) / 255.0;
+	}
+#endif
+	return codec_yiq(rgb);
+}
+
+float codec_round(float v) {
+	return sign(v) * floor(abs(v) + 0.5);
+}
+
+#if defined(CODEC_BLOCKS) || defined(CODEC_COLORS)
+// where the first block of the grid of this coding starts: at or left of the picture
+ivec2 codec_first(ivec2 period) {
+	int k = 16 + 2 * int(push.coding);
+	ivec2 offset = ivec2(int(c[k]), int(c[k + 1]));
+	return ivec2(offset.x > 0 ? offset.x - period.x : 0, offset.y > 0 ? offset.y - period.y : 0);
+}
+
+// A pixel of the decoded picture, unless its block of the stream was lost (in the first coding)
+void codec_store(ivec2 pixel, vec3 yiq) {
+	int cols = int(c[9]);
+	if (cols > 0 && push.coding == 0.0) {
+		int side = int(c[10]);
+		int n = int(c[1]);
+		ivec2 block = pixel / side;
+		float lost = c[64 + 3 * n * n + block.y * cols + block.x];
+		if (lost > 0.0) {
+			int shows = int(c[8]);
+			if (shows == 0) {
+				return; // the picture before is still there
+			}
+			if (shows == 1) {
+				yiq = vec3(0.5, 0.0, 0.0);
+			} else if (shows == 2) {
+				yiq = vec3(c[12], c[13], c[14]);
+			} else {
+				// the row above the run of lost blocks carried down (taken before the coding)
+				int top = int(lost) - 1;
+				if (top > 0) {
+					yiq = codec_pick(ivec2(pixel.x, top * side - 1));
+				} else if (block.y > 0) {
+					yiq = codec_pick(ivec2(pixel.x, side - 1));
+				}
+			}
+		}
+	}
+	imageStore(target_image, pixel, vec4(codec_rgb(yiq), 1.0));
+}
+#endif
+
+#ifdef CODEC_BLOCKS
+// one group is a macroblock: the luma blocks of one colour sample's size and a block for each colour (at most 4 + 2 blocks of 16 x 16)
+shared float first[1536];
+shared float second[1536];
+
+void codec_wait() {
+	memoryBarrierShared();
+	barrier();
+}
+
+void main() {
+	int n = int(c[1]);
+	ivec2 cell = ivec2(int(c[2]), int(c[3]));
+	ivec2 period = n * cell;
+	ivec2 origin = codec_first(period) + ivec2(gl_WorkGroupID.xy) * period;
+	int lumas = cell.x * cell.y;
+	int area = n * n;
+	int count = (lumas + 2) * area;
+	int me = int(gl_LocalInvocationIndex);
+	// the samples, in code values around the middle grey
+	for (int e = me; e < count; e += 64) {
+		int j = e / area;
+		ivec2 s = ivec2(e % n, (e % area) / n);
+		if (j < lumas) {
+			first[e] = (codec_pick(origin + ivec2(j % cell.x, j / cell.x) * n + s).x - 0.5) * 255.0;
+		} else {
+			float sum = 0.0;
+			for (int y = 0; y < cell.y; y++) {
+				for (int x = 0; x < cell.x; x++) {
+					vec3 yiq = codec_pick(origin + s * cell + ivec2(x, y));
+					sum += j == lumas ? yiq.y : yiq.z;
+				}
+			}
+			first[e] = sum / float(cell.x * cell.y) * 255.0;
+		}
+	}
+	codec_wait();
+	// the transform along the rows, then down the columns with the quantiser
+	for (int e = me; e < count; e += 64) {
+		int u = e % n;
+		int row = e - u;
+		float sum = 0.0;
+		for (int x = 0; x < n; x++) {
+			sum += c[64 + u * n + x] * first[row + x];
+		}
+		second[e] = sum;
+	}
+	codec_wait();
+	for (int e = me; e < count; e += 64) {
+		int k = e % area;
+		int block = e - k;
+		int u = k % n;
+		int v = k / n;
+		float sum = 0.0;
+		for (int y = 0; y < n; y++) {
+			sum += c[64 + v * n + y] * second[block + y * n + u];
+		}
+		float quant = c[64 + (block / area < lumas ? area : 2 * area) + k];
+		first[e] = codec_round(sum / quant) * quant;
+	}
+	codec_wait();
+	// and back
+	for (int e = me; e < count; e += 64) {
+		int k = e % area;
+		int block = e - k;
+		int u = k % n;
+		int y = k / n;
+		float sum = 0.0;
+		for (int v = 0; v < n; v++) {
+			sum += c[64 + v * n + y] * first[block + v * n + u];
+		}
+		second[e] = sum;
+	}
+	codec_wait();
+	for (int e = me; e < count; e += 64) {
+		int x = e % n;
+		int row = e - x;
+		float sum = 0.0;
+		for (int u = 0; u < n; u++) {
+			sum += c[64 + u * n + x] * second[row + u];
+		}
+		first[e] = sum;
+	}
+	codec_wait();
+	for (int e = me; e < period.x * period.y; e += 64) {
+		ivec2 p = ivec2(e % period.x, e / period.x);
+		ivec2 pixel = origin + p;
+		if (pixel.x < 0 || pixel.y < 0 || pixel.x >= int(push.size.x) || pixel.y >= int(push.size.y)) {
+			continue;
+		}
+		ivec2 luma = p / n;
+		int chroma = (p.y / cell.y) * n + p.x / cell.x;
+		vec3 yiq = vec3(first[(luma.y * cell.x + luma.x) * area + (p.y % n) * n + p.x % n] / 255.0 + 0.5, first[lumas * area + chroma] / 255.0, first[(lumas + 1) * area + chroma] / 255.0);
+		codec_store(pixel, yiq);
+	}
+}
+#endif
+
+#ifdef CODEC_COLORS
+// 4 x 4 pixels become one, two or eight colours of 5 bits a channel; every pixel works its block out for itself
+vec3 pixels[16];
+
+vec3 codec_555(vec3 v) {
+	return floor(clamp(v, 0.0, 255.0) * 31.0 / 255.0 + 0.5) * 255.0 / 31.0;
+}
+
+float codec_distance(vec3 a, vec3 b) {
+	vec3 d = a - b;
+	return dot(d, d);
+}
+
+// two colours for the pixels of `members` (bits): split at the mean brightness, then every pixel moves to the nearer one. Returns the squared error, `mine` the colour of pixel `me`.
+float codec_two(int members, int me, inout vec3 mine) {
+	float mean = 0.0;
+	int count = 0;
+	for (int k = 0; k < 16; k++) {
+		if ((members & (1 << k)) != 0) {
+			mean += dot(pixels[k], vec3(0.299, 0.587, 0.114));
+			count++;
+		}
+	}
+	mean /= float(count);
+	int high = 0;
+	for (int k = 0; k < 16; k++) {
+		if ((members & (1 << k)) != 0 && dot(pixels[k], vec3(0.299, 0.587, 0.114)) > mean) {
+			high |= 1 << k;
+		}
+	}
+	vec3 a = vec3(0.0);
+	vec3 b = vec3(0.0);
+	for (int turn = 0; turn < 2; turn++) {
+		vec3 sum_a = vec3(0.0);
+		vec3 sum_b = vec3(0.0);
+		float na = 0.0;
+		float nb = 0.0;
+		for (int k = 0; k < 16; k++) {
+			if ((members & (1 << k)) == 0) {
+				continue;
+			}
+			if ((high & (1 << k)) != 0) {
+				sum_b += pixels[k];
+				nb += 1.0;
+			} else {
+				sum_a += pixels[k];
+				na += 1.0;
+			}
+		}
+		if (na == 0.0 || nb == 0.0) {
+			if (turn == 1) {
+				break;
+			}
+			// all one brightness: one colour
+			vec3 one = codec_555((sum_a + sum_b) / float(count));
+			float error = 0.0;
+			for (int k = 0; k < 16; k++) {
+				if ((members & (1 << k)) != 0) {
+					error += codec_distance(pixels[k], one);
+				}
+			}
+			if ((members & (1 << me)) != 0) {
+				mine = one;
+			}
+			return error;
+		}
+		a = sum_a / na;
+		b = sum_b / nb;
+		high = 0;
+		for (int k = 0; k < 16; k++) {
+			if (codec_distance(pixels[k], b) < codec_distance(pixels[k], a)) {
+				high |= 1 << k;
+			}
+		}
+	}
+	vec3 qa = codec_555(a);
+	vec3 qb = codec_555(b);
+	float error = 0.0;
+	for (int k = 0; k < 16; k++) {
+		if ((members & (1 << k)) == 0) {
+			continue;
+		}
+		vec3 chosen = codec_distance(pixels[k], qb) < codec_distance(pixels[k], qa) ? qb : qa;
+		error += codec_distance(pixels[k], chosen);
+		if (k == me) {
+			mine = chosen;
+		}
+	}
+	return error;
+}
+
+void main() {
+	ivec2 origin = codec_first(ivec2(4)) + ivec2(gl_WorkGroupID.xy) * 4;
+	int me = int(gl_LocalInvocationIndex);
+	ivec2 pixel = origin + ivec2(me % 4, me / 4);
+	if (pixel.x < 0 || pixel.y < 0 || pixel.x >= int(push.size.x) || pixel.y >= int(push.size.y)) {
+		return;
+	}
+	vec3 sum = vec3(0.0);
+	for (int k = 0; k < 16; k++) {
+		pixels[k] = codec_rgb(codec_pick(origin + ivec2(k % 4, k / 4))) * 255.0;
+		sum += pixels[k];
+	}
+	float limit = c[11];
+	vec3 fill = codec_555(sum / 16.0);
+	float fill_error = 0.0;
+	for (int k = 0; k < 16; k++) {
+		fill_error += codec_distance(pixels[k], fill);
+	}
+	vec3 coded = fill;
+	if (fill_error > limit) {
+		vec3 two = pixels[me];
+		float two_error = codec_two(0xFFFF, me, two);
+		vec3 eight = pixels[me];
+		float eight_error = codec_two(0x0033, me, eight) + codec_two(0x00CC, me, eight) + codec_two(0x3300, me, eight) + codec_two(0xCC00, me, eight);
+		float good = max(limit, eight_error * 1.05 + 0.001);
+		if (fill_error > good) {
+			coded = two_error <= good ? two : eight;
+		}
+	}
+	codec_store(pixel, codec_yiq(coded / 255.0));
+}
+#endif
+
+#ifdef CODEC_UPSAMPLE
+// the colour put back from its samples by interpolation (a sample's value is in all of its pixels)
+void main() {
+	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+	ivec2 size = ivec2(push.size);
+	if (pixel.x >= size.x || pixel.y >= size.y) {
+		return;
+	}
+	ivec2 cell = ivec2(int(c[2]), int(c[3]));
+	vec2 f = (vec2(pixel) + 0.5) / vec2(cell) - 0.5;
+	ivec2 base = ivec2(floor(f));
+	vec2 share = f - vec2(base);
+	ivec2 most = (size - 1) / cell;
+	ivec2 low = clamp(base, ivec2(0), most) * cell;
+	ivec2 high = clamp(base + 1, ivec2(0), most) * cell;
+	vec2 top = mix(codec_pick(low).yz, codec_pick(ivec2(high.x, low.y)).yz, share.x);
+	vec2 bottom = mix(codec_pick(ivec2(low.x, high.y)).yz, codec_pick(high).yz, share.x);
+	imageStore(target_image, pixel, vec4(codec_rgb(vec3(codec_pick(pixel).x, mix(top, bottom, share.y))), 1.0));
+}
+#endif
+
+#ifdef CODEC_SHRINK
+// the average of what a pixel of the small picture covers; `push.size` is the small one (the exact effect uses a sharper Lanczos filter)
+void main() {
+	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+	if (pixel.x >= int(push.size.x) || pixel.y >= int(push.size.y)) {
+		return;
+	}
+	vec2 ratio = vec2(textureSize(source_texture, 0)) / push.size;
+	ivec2 taps = clamp(ivec2(ceil(ratio / 2.0 - 0.01)), ivec2(1), ivec2(6));
+	vec3 sum = vec3(0.0);
+	for (int y = 0; y < taps.y; y++) {
+		for (int x = 0; x < taps.x; x++) {
+			sum += textureLod(source_texture, (vec2(pixel) + (vec2(x, y) + 0.5) / vec2(taps)) / push.size, 0.0).rgb;
+		}
+	}
+	imageStore(target_image, pixel, vec4(sum / float(taps.x * taps.y), 1.0));
+}
+#endif
+
+#ifdef CODEC_DEBLOCK
+// the two pixels at each side of a block edge move towards each other when the step is the quantiser's and not the picture's; `push.axis` 0 across the columns, 1 across the rows
+vec3 codec_edge(ivec2 pixel, int plane) {
+	int axis = int(push.axis);
+	int period = int(c[1]) * (plane > 0 ? int(c[2 + axis]) : 1);
+	int offset = int(c[16 + 2 * int(push.coding) + axis]);
+	int at = axis == 0 ? pixel.x : pixel.y;
+	int length_ = int(axis == 0 ? push.size.x : push.size.y);
+	int phase = ((at - offset) % period + period) % period;
+	int edge = -1;
+	float share = 0.0;
+	if (phase == 0) {
+		edge = at;
+		share = -0.375;
+	} else if (phase == 1) {
+		edge = at - 1;
+		share = -0.125;
+	} else if (phase == period - 1) {
+		edge = at + 1;
+		share = 0.375;
+	} else if (phase == period - 2) {
+		edge = at + 2;
+		share = 0.125;
+	}
+	if (period < 4 || edge < 2 || edge + 1 >= length_) {
+		return vec3(0.0);
+	}
+	ivec2 step_ = axis == 0 ? ivec2(1, 0) : ivec2(0, 1);
+	ivec2 q = pixel + step_ * (edge - at);
+	vec3 p1 = codec_pick(q - 2 * step_);
+	vec3 p0 = codec_pick(q - step_);
+	vec3 q0 = codec_pick(q);
+	vec3 q1 = codec_pick(q + step_);
+	vec3 delta = q0 - p0;
+	float threshold = c[6];
+	vec3 smooth_ = vec3(lessThan(abs(delta), vec3(threshold))) * vec3(lessThan(abs(p1 - p0), vec3(threshold / 2.0))) * vec3(lessThan(abs(q1 - q0), vec3(threshold / 2.0)));
+	return delta * smooth_ * share * c[7];
+}
+
+void main() {
+	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+	if (pixel.x >= int(push.size.x) || pixel.y >= int(push.size.y)) {
+		return;
+	}
+	vec3 yiq = codec_pick(pixel);
+	vec3 luma = codec_edge(pixel, 0);
+	vec3 chroma = codec_edge(pixel, 1);
+	imageStore(target_image, pixel, vec4(codec_rgb(yiq + vec3(luma.x, chroma.yz)), 1.0));
+}
+#endif
