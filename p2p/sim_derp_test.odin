@@ -298,6 +298,48 @@ SimDerpDownTest :: proc(t: ^testing.T) {
     testing.expect_value(t, invite.derp_server, u8(0))
 }
 
+// One refused connection is nothing: the first connection is tried again while the program still sees "connecting". Only when every
+// attempt fails is it reported, still well within the time LinkGathered waits.
+@(test)
+SimDerpFirstConnectionRetriesTest :: proc(t: ^testing.T) {
+    for recovers in ([?]bool{true, false}) {
+        sim: ^Sim = new(Sim)
+        defer free(sim)
+        SimInit(sim)
+        a: ^Link = SimLink(SimAddHost(sim, SimAddNat(sim, SimConfigOf(.FULL_CONE))))
+        defer free(a)
+        now: i64
+        SimDerpAttach((^SimHost)(a.transport.user), a, 1, now)
+        sim.derp_down = true
+        LinkGatherBegin(a, nil, now)
+        failed_at: i64
+        for now < 5000 {
+            if recovers && now == 300 {
+                sim.derp_down = false
+            }
+            now += 10
+            sim.now_ms = now
+            LinkUpdate(a, now)
+            for {
+                event := LinkPollEvent(a) or_break
+                if event.kind == .DERP_FAILED && failed_at == 0 {
+                    failed_at = now
+                }
+            }
+            if now < 1500 && !recovers {
+                testing.expect(t, !LinkGathered(a))
+            }
+        }
+        testing.expect(t, LinkGathered(a))
+        if recovers {
+            testing.expect_value(t, failed_at, i64(0))
+            testing.expect_value(t, a.derp.state, DerpPathState.READY)
+        } else {
+            testing.expectf(t, failed_at >= 1500 && failed_at < 2000, "reported at %d ms", failed_at)
+        }
+    }
+}
+
 // A SIGNAL packet is accepted only for the right session and only from the key it names.
 @(test)
 SimDerpSignalSecurityTest :: proc(t: ^testing.T) {

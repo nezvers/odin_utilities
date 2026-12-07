@@ -20,6 +20,7 @@ import "core:net"
 
 DERP_UPGRADE_MS :: 2500                  // a connection through a relay tries the direct path this often
 DERP_CONNECT_GIVE_UP_MS :: 10000         // LinkGathered does not wait longer than this for the relay
+DERP_FIRST_ATTEMPTS :: 3                 // a first connection is tried this often before it counts as failed: one refusal is common
 DERP_SIGNAL_MS :: 1000
 DERP_CUSTOM :: 255                       // invite.derp_server for a relay that is not in DERP_SERVERS (its name travels in the code)
 DERP_HOST_MAX :: 48
@@ -56,6 +57,7 @@ DerpPath :: struct {
     reconnecting: bool,                  // the current attempt is a reconnect, not the first connection
     attempt: int,
     next_ms: i64,
+    first_failures: int,                 // of the first connection, before it is reported
     lost_ms: i64,                        // when the connection was lost, for reports
     failure_kind: DerpFailure,
     private: BoxKey,
@@ -313,6 +315,17 @@ LinkDerpUpdate :: proc(link: ^Link, now_ms: i64) {
         return
     }
     if derp.state == .CONNECTING {
+        // between two attempts of the first connection: still "connecting", so LinkGathered and the program go on waiting
+        if derp.next_ms != 0 && !derp.reconnecting {
+            if now_ms - derp.begin_ms < DERP_CONNECT_GIVE_UP_MS {
+                if now_ms >= derp.next_ms {
+                    derp.next_ms = 0
+                    derp.failure = ""
+                    derp.restart(derp)
+                }
+                return
+            }
+        }
         status: DerpPathState = derp.status(derp.user)
         if status == .CONNECTING && now_ms - derp.begin_ms >= DERP_CONNECT_GIVE_UP_MS {
             status = .FAILED
@@ -335,6 +348,11 @@ LinkDerpUpdate :: proc(link: ^Link, now_ms: i64) {
             derp.down_ms = 0
             LinkPushEvent(link, {kind = .DERP_READY})
         } else if status == .FAILED {
+            if !derp.reconnecting && derp.restart != nil && derp.first_failures < DERP_FIRST_ATTEMPTS - 1 && now_ms - derp.begin_ms < DERP_CONNECT_GIVE_UP_MS {
+                derp.next_ms = now_ms + i64(500) << uint(derp.first_failures)      // 0.5 s, then 1 s
+                derp.first_failures += 1
+                return
+            }
             if derp.down_ms == 0 {
                 derp.down_ms = derp.begin_ms
             }

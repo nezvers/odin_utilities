@@ -32,7 +32,7 @@ What is not obvious from the code of this library. The rules that hold for every
 
 ## Relays
 - `turn.odin`: TURN client, long term credentials, non blocking from `LinkUpdate`.
-- `derp.odin` + `derp_link.odin`: free Tailscale DERP relays; failure kinds + advice, reconnect with backoff, custom relay by name in invites, SIGNAL packets so the guest reply needs no pasting, direct-path upgrade. `LinkPeerRetry` restarts a failed guest peer (a reply code carried by hand takes longer than the 20 s punch timeout). A relay that stays down is replaced along `DERP_FALLBACK`. `tool/derp diagnose|map`.
+- `derp.odin` + `derp_link.odin`: free Tailscale DERP relays; failure kinds + advice, three attempts for a first connection (state stays `.CONNECTING`), reconnect with backoff, custom relay by name in invites, SIGNAL packets so the guest reply needs no pasting, direct-path upgrade. `LinkPeerRetry` restarts a failed guest peer (a reply code carried by hand takes longer than the 20 s punch timeout). A relay that stays down is replaced along `DERP_FALLBACK`. `tool/derp diagnose|map`.
 - `nacl.odin`: box, verified against the derpnet C code (`references/derpnet`).
 - `relay_find.odin` `RelayFind`: which TURN servers answer from here (unauthenticated Allocate), candidates with free-tier sign-up links.
 - `channel_probe.odin`: is another member the host of a relay channel too.
