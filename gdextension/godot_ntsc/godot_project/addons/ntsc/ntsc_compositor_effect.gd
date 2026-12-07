@@ -6,10 +6,15 @@ extends CompositorEffect
 ##
 ## Two compute passes: the 3D picture is encoded once into a texture of its own, then the effect (built with only the stages the look has on) reads that and writes the 3D picture.
 ## Encoding at every sample of the effect instead costs about half as much again.
+## On the Mobile renderer the colour buffer cannot be written by compute: the result goes into a texture of its own and a triangle over the screen draws it there.
 ## With the CRT and the signal or the tape, a pass between them works out every scanline once (the CRT would do that work twice for every pixel).
 ## With a camera or compression on, their passes run between the two (ntsc_camera.gdshaderinc, ntsc_codec.gdshaderinc), on the small capture picture when the look downscales.
 
 @export var look: NtscLook
+
+# Mobile: the colour buffer takes no compute writes, the result goes there by a draw. [shader, framebuffer format -> pipeline]
+var _copy_shader: RID
+var _copies := {}
 
 ## Milliseconds the GPU needed for the effect in the last frame it was measured.
 var gpu_milliseconds: float = 0.0
@@ -53,6 +58,8 @@ func _notification(what: int) -> void:
 			_device.free_rid(entry[0])
 	if not _encode.is_empty():
 		_device.free_rid(_encode[0])
+	if _copy_shader.is_valid():
+		_device.free_rid(_copy_shader)   # its pipelines go with it
 	for rid in [_sampler, _nearest, _parameters, _table, _codec_data, _capture_data, _meter]:
 		if rid.is_valid():
 			_device.free_rid(rid)
@@ -135,12 +142,53 @@ void main() {
 	if (pixel.x >= int(push.size.x) || pixel.y >= int(push.size.y)) {
 		return;
 	}
-	vec3 c = clamp(texelFetch(source_texture, pixel, 0).rgb, vec3(0.0), vec3(1.0));
+	// push.unused.x: what the numbers of the colour buffer stand for (Mobile stores half the light)
+	vec3 c = clamp(texelFetch(source_texture, pixel, 0).rgb * push.unused.x, vec3(0.0), vec3(1.0));
 	c = mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c));
 	imageStore(target_image, pixel, vec4(c, 1.0));
 }
 """)
 	return _encode
+
+
+## Draws `result` (linear light) into the colour buffer, divided by what its numbers stand for.
+func _draw_into(color: RID, result: RID, multiplier: float) -> void:
+	if not _copy_shader.is_valid():
+		var source := RDShaderSource.new()
+		source.language = RenderingDevice.SHADER_LANGUAGE_GLSL
+		source.source_vertex = """#version 450
+void main() {
+	gl_Position = vec4(vec2((gl_VertexIndex << 1) & 2, gl_VertexIndex & 2) * 2.0 - 1.0, 0.0, 1.0);
+}
+"""
+		source.source_fragment = """#version 450
+layout(set = 0, binding = 0) uniform sampler2D result_texture;
+layout(push_constant, std430) uniform Push { vec4 scale; } push;
+layout(location = 0) out vec4 color;
+void main() {
+	color = vec4(texelFetch(result_texture, ivec2(gl_FragCoord.xy), 0).rgb * push.scale.x, 1.0);
+}
+"""
+		var spirv := _device.shader_compile_spirv_from_source(source)
+		if spirv.compile_error_vertex != "" or spirv.compile_error_fragment != "":
+			push_error("NtscCompositorEffect: " + spirv.compile_error_vertex + spirv.compile_error_fragment)
+			failed = true
+			return
+		_copy_shader = _device.shader_create_from_spirv(spirv)
+	var framebuffer := FramebufferCacheRD.get_cache_multipass([color], [], 1)
+	var format := _device.framebuffer_get_format(framebuffer)
+	if not _copies.has(format):
+		var blend := RDPipelineColorBlendState.new()
+		blend.attachments = [RDPipelineColorBlendStateAttachment.new()]
+		_copies[format] = _device.render_pipeline_create(_copy_shader, format, RenderingDevice.INVALID_FORMAT_ID, RenderingDevice.RENDER_PRIMITIVE_TRIANGLES,
+			RDPipelineRasterizationState.new(), RDPipelineMultisampleState.new(), RDPipelineDepthStencilState.new(), blend)
+	var push := PackedFloat32Array([1.0 / multiplier, 0.0, 0.0, 0.0]).to_byte_array()
+	var list := _device.draw_list_begin(framebuffer)
+	_device.draw_list_bind_render_pipeline(list, _copies[format])
+	_device.draw_list_bind_uniform_set(list, UniformSetCacheRD.get_cache(_copy_shader, 0, [_sampled(0, _nearest, result)]), 0)
+	_device.draw_list_set_push_constant(list, push, push.size())
+	_device.draw_list_draw(list, false, 1, 3)
+	_device.draw_list_end()
 
 
 func _sampled(binding: int, sampler: RID, texture: RID) -> RDUniform:
@@ -336,10 +384,16 @@ func _render_callback(_type: int, render_data: RenderData) -> void:
 	var codec := look.compression_data(size, at_frame) if defines.has("NTSC_COMPRESSION") else PackedFloat32Array()
 	if pipeline.is_empty() or encode.is_empty() or data.is_empty() or (once and make_lines.is_empty()):
 		return
+	# what the colour buffer can do: written by compute (Forward+) or only drawn into, and holding half the light in 10 bits (Mobile)
+	var buffer_format := _device.texture_get_format(buffers.get_color_layer(0))
+	var drawn := buffer_format.usage_bits & RenderingDevice.TEXTURE_USAGE_STORAGE_BIT == 0
+	var multiplier := 2.0 if buffer_format.format == RenderingDevice.DATA_FORMAT_A2B10G10R10_UNORM_PACK32 else 1.0
 	_read_timestamps()
 	_prepare(look.tape_rows, data[1], (data[0] as PackedFloat32Array).to_byte_array())
 	var capture := look.capture_data(size, at_frame) if defines.has("NTSC_CAMERA") or defines.has("NTSC_COMPRESSION") else PackedFloat32Array()
 	var sizes := {&"encoded": size}
+	if drawn:
+		sizes[&"result"] = size
 	var small := size
 	var holding := false
 	# the scanlines of the CRT, at the width of the picture
@@ -377,7 +431,7 @@ func _render_callback(_type: int, render_data: RenderData) -> void:
 		parameters.uniform_type = RenderingDevice.UNIFORM_TYPE_UNIFORM_BUFFER
 		parameters.binding = 3
 		parameters.add_id(_parameters)
-		_dispatch(encode, [_sampled(0, _nearest, color), _image(1, encoded)], size)
+		_dispatch(encode, [_sampled(0, _nearest, color), _image(1, encoded)], size, Vector2i.ZERO, Vector2(multiplier, 0.0))
 		var result := encoded
 		if not capture.is_empty():
 			if sizes.has(&"shrunk"):
@@ -399,6 +453,9 @@ func _render_callback(_type: int, render_data: RenderData) -> void:
 			var scanlines := buffers.get_texture_slice(&"ntsc", &"scanlines", 0, 0, 1, 1)
 			_dispatch(make_lines, uniforms + ([_image(1, scanlines)] as Array[RDUniform]), lines)
 			uniforms.append(_sampled(4, _sampler, scanlines))
-		uniforms.append(_image(1, color))
+		var target := buffers.get_texture_slice(&"ntsc", &"result", 0, 0, 1, 1) if drawn else color
+		uniforms.append(_image(1, target))
 		_dispatch(pipeline, uniforms, size)
+		if drawn:
+			_draw_into(color, target, multiplier)
 	_device.capture_timestamp(STAMP_AFTER)
