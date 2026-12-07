@@ -124,4 +124,17 @@ test_a_guest_agrees_with_the_host_over_a_bad_line :: proc(t: ^testing.T) {
     testing.expect_value(t, session_position(joined, 0), hosting.match.players[0].position)
     testing.expect_value(t, joined.match.players[1].score, hosting.match.players[1].score)
     testing.expect(t, joined.snapshots > 100)
+
+    // a hiccup leaves inputs waiting at the host (here: the guest runs four ticks at once); they must not stay a lag for the rest of the match
+    line.loss_percent = 0
+    session_update(joined, RIGHT, 4.0 / TICK, line.now)
+    step(line, host_link, guest_link, hosting, joined, RIGHT, 20)
+    worst = 0
+    for _ in 0 ..< 300 {
+        step(line, host_link, guest_link, hosting, joined, {}, 1)
+        worst = max(worst, joined.correction)
+    }
+    waiting: u32 = hosting.remotes[0].newest - hosting.remotes[0].applied
+    testing.expectf(t, waiting <= 1, "%d inputs still wait at the host five seconds later", waiting)
+    testing.expectf(t, worst < 0.01, "catching up moved the square by %.2f", worst)
 }

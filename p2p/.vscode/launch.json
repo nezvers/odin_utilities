@@ -142,6 +142,26 @@
             }
         },
         {
+            "name": "Run coinbot host",
+            "request": "launch",
+            "preLaunchTask": "Build Coinbot",
+            "args": ["--host"],
+            "cwd": "${workspaceFolder}",
+
+            // Default for Linux
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/${config:project_name}_coinbot.exe",
+
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_coinbot.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_coinbot.bin"
+            }
+        },
+        {
             "name": "Run chat host",
             "request": "launch",
             "preLaunchTask": "Build Chat",

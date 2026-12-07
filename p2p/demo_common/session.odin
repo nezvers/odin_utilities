@@ -14,6 +14,7 @@ INPUT_REPEAT :: 12              // buttons of the last ticks in every message: 2
 INPUT_KEPT :: 128               // a guest remembers this many ticks to replay (2 s of round trip)
 SNAPSHOT_EVERY :: 2             // ticks: 30 a second
 HISTORY :: 32                   // snapshots kept for the others to be drawn from
+DRAIN_TICKS :: 30               // host: inputs that waited this long without the queue ever emptying are lag, not a buffer
 BEHIND :: f32(6)                // ticks the others are drawn in the past: three snapshots, so a late one does not stop them
 
 MESSAGE_INPUT :: u8('I')        // newest tick u32, count u8, buttons of the ticks ending there (oldest first)
@@ -36,6 +37,8 @@ Remote :: struct {
     buttons: [INPUT_KEPT]Buttons,       // by tick % INPUT_KEPT
     applied: u32,                       // the last tick of its that moved it
     newest: u32,                        // the last it sent
+    low: u32,                           // the shortest the queue of its inputs was lately
+    watched: u32,                       // ticks `low` has been looked for
 }
 
 Session :: struct {
@@ -128,10 +131,18 @@ host_tick :: proc(session: ^Session, buttons: Buttons, now_ms: i64) {
             if !player.present {
                 match_join(&session.match, index)
             }
-            // one input a tick as the guest made them; two when they have piled up (a burst after a hiccup)
+            // one input a tick as the guest made them; two when they have piled up (a burst after a hiccup), and once in a while when a
+            // short queue never emptied: each tick left waiting there is 17 ms more before a key of the guest does anything
             remote: ^Remote = &session.remotes[i]
-            waiting: int = int(remote.newest) - int(remote.applied)
-            for _ in 0 ..< (2 if waiting > 4 else 1) {
+            waiting: u32 = remote.newest - remote.applied
+            remote.low = waiting if remote.watched == 0 else min(remote.low, waiting)
+            remote.watched += 1
+            drain: bool
+            if remote.watched >= DRAIN_TICKS {
+                drain = remote.low > 1
+                remote.watched = 0
+            }
+            for _ in 0 ..< (2 if waiting > 4 || drain else 1) {
                 if remote.applied >= remote.newest { break }
                 remote.applied += 1
                 player.position = move(player.position, remote.buttons[remote.applied % INPUT_KEPT])

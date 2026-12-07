@@ -50,6 +50,7 @@ What it does, and what a game of yours can take from it (`session.odin`):
 To put it on a site: `odin run demo_karl2d/build_web` and upload `demo_karl2d/web/bin/web`; `-define:RELAY=N` (through `--relay N`) picks a relay near your players.
 Web players leave the relay for a direct channel by themselves.
 `--play` tests it for real, with headless browsers and a live relay.
+To try two computers without anybody at the keys, `odin run tool/coinbot -- --host` on one and `-- --join <code>` on the other play a match with bots and print ping, loss and corrections.
 
 ## How it gets through, in the order it is tried (all at once, the first answer wins)
 1. **Local network address**: two computers on one router connect directly.

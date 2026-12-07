@@ -88,6 +88,18 @@
             }
         },
         {
+            "label": "Build Coinbot",
+            "type": "shell",
+            "command": "odin build tool/coinbot -strict-style -vet -out:${config:project_name}_coinbot.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build tool/coinbot -strict-style -vet -out:${config:project_name}_coinbot.bin -debug"
+            },
+            "osx": {
+                "command": "odin build tool/coinbot -strict-style -vet -out:${config:project_name}_coinbot.bin -debug"
+            }
+        },
+        {
             "label": "Build Chat",
             "type": "shell",
             "command": "odin build tool/chat -strict-style -vet -out:${config:project_name}_chat.exe -debug",
