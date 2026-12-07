@@ -29,7 +29,8 @@ UiMatchText :: proc(text: string, filter: string) -> bool {
 }
 
 // `selected` is an index of `options`, true in the frame it changed. The box looks like the one of UiDropdown.
-UiCombo :: proc(ctx: ^Context, name: string, options: []string, selected: ^int, size: Size = {}, max_rows: int = 8, disabled: bool = false) -> (changed: bool) {
+// `report_same`: taking the option that is chosen already is true too, for a list whose entries do something when taken (load the preset again).
+UiCombo :: proc(ctx: ^Context, name: string, options: []string, selected: ^int, size: Size = {}, max_rows: int = 8, disabled: bool = false, report_same: bool = false) -> (changed: bool) {
     id: Id = UiId(ctx, name)
     state: ^WidgetState = stateGet(ctx, id)
     interaction: Interaction = widgetBehavior(ctx, id, disabled)
@@ -120,7 +121,7 @@ UiCombo :: proc(ctx: ^Context, name: string, options: []string, selected: ^int, 
 
     if submitted && len(matches) > 0 {
         chosen: int = matches[state.cursor]
-        if selected^ != chosen { changed = true }
+        if selected^ != chosen || report_same { changed = true }
         selected^ = chosen
         state.open = false
         ctx.focus = id
@@ -132,7 +133,7 @@ UiCombo :: proc(ctx: ^Context, name: string, options: []string, selected: ^int, 
         item: Interaction = widgetBehavior(ctx, item_id)
         if item.hovered { over_popup = true }
         if item.clicked && state.open {
-            if selected^ != i { changed = true }
+            if selected^ != i || report_same { changed = true }
             selected^ = i
             state.open = false
             ctx.focus = id
