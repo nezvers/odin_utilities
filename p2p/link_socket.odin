@@ -35,6 +35,10 @@ LinkInit :: proc(link: ^Link, config: LinkConfig = {}) -> bool {
     for link.id == 0 {
         crypto.rand_bytes((cast([^]byte)&link.id)[:size_of(link.id)])
     }
+    // a program that hides its addresses has no direct channel
+    if !config.no_webrtc && !config.relay_only && !config.derp_only {
+        LinkRtcDriver(link, RtcNativeDriver(link))
+    }
     return true
 }
 

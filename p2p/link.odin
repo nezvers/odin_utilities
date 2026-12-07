@@ -153,7 +153,7 @@ LinkConfig :: struct {
     // Put only the TURN relayed address in the code (once the relay is ready): the peer never learns this computer's own
     // addresses, and the whole conversation goes through the relay. For privacy, and for testing a relay end to end.
     relay_only: bool,
-    no_webrtc: bool,                // a page: stay on the relay, peers never learn each other's addresses
+    no_webrtc: bool,                // no direct channel with web pages: they stay on the relay and never learn our address
     no_ipv6: bool,                  // do not open the IPv6 socket
     // An IPv6 address to offer instead of the one found on the network cards (simulated network, tests).
     local_v6: net.IP6_Address,
@@ -308,7 +308,7 @@ Link :: struct {
     drop_percent: int,
     drop_state: u32,
     probe_interval_ms: int,         // 0: no probes are sent, see LinkProbeSet
-    datagram: [PACKET_HEADER + PACKET_CRYPTO + PACKET_EXTRA + MAX_PAYLOAD + TURN_OVERHEAD + 16]byte,
+    datagram: [max(PACKET_HEADER + PACKET_CRYPTO + PACKET_EXTRA + MAX_PAYLOAD + TURN_OVERHEAD + 16, 1500)]byte,
 }
 
 // Milliseconds on a monotonic clock, what LinkUpdate wants.
@@ -1549,6 +1549,9 @@ LinkUpdate :: proc(link: ^Link, now_ms: i64) {
             break
         }
         data: []byte = link.datagram[:length]
+        if LinkRtcRaw(link, from, data) {
+            continue                // a WebRTC connection with a page (rtc_native.odin)
+        }
         if link.turn.phase != .OFF && from == link.turn.server {
             inner, peer_from, is_data := TurnReceive(link, data, now_ms)
             if is_data && !LinkDropped(link) {

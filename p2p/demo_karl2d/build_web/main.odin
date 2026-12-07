@@ -3,7 +3,7 @@
 //   odin run demo_karl2d/build_web                  build (from p2p; works from any folder)
 //   odin run demo_karl2d/build_web -- --serve       build, then serve it on http://127.0.0.1:8000/ until stopped
 //   odin run demo_karl2d/build_web -- --check       build, load it in a headless browser and report console errors (no network)
-//   odin run demo_karl2d/build_web -- --play        build, then both directions through a public relay (internet): host here without a window, a headless
+//   odin run demo_karl2d/build_web -- --play        build, then both directions, meeting at a public relay (internet) and going direct: host here without a window, a headless
 //                                                   page joins by its link, a key held in the page moves its square here; then "Host a game" is clicked
 //                                                   in a page and the game's own join code connects from here with the link the page made; two pages, which
 //                                                   must leave the relay for a direct WebRTC channel; last, two desktop ends must not take the relay
@@ -208,7 +208,7 @@ play_check :: proc(output: string, wanted: Maybe(browser_drive.Browser), relay: 
     if errors != "" {
         fmt.println("console errors:", errors)
     }
-    passed: bool = errors == "" && after.x - before.x > demo_common.SPEED / 2 && session.tick > 100
+    passed: bool = errors == "" && after.x - before.x > demo_common.SPEED / 2 && session.tick > 100 && p2p.LinkPeerPath(link, 0) != .RELAY
     fmt.println("RESULT", "PASS" if passed else "FAIL")
     return 0 if passed else 1
 }
@@ -248,19 +248,20 @@ play_hosted_by_the_page :: proc(output: string, wanted: Maybe(browser_drive.Brow
     demo_common.join(link_text)
     defer demo_common.leave()
     start: time.Tick = time.tick_now()
-    for time.tick_since(start) < 30 * time.Second && demo_common.game.session.snapshots < 90 {
+    for time.tick_since(start) < 30 * time.Second && demo_common.game.session.snapshots < 150 {
         demo_common.update(&ctx)
         free_all(context.temp_allocator)
         browser_drive.DriverWait(driver, 14)
     }
     snapshots: int = demo_common.game.session.snapshots
-    fmt.printfln("%s hosts after a click; joined from here with its link: player %d, %d snapshots, notice %q", browser_drive.BrowserName(chosen), demo_common.game.session.me, snapshots,
-        string(demo_common.game.notice[:demo_common.game.notice_length]))
+    path: p2p.PeerPath = p2p.LinkPeerPath(demo_common.game.link, 0)
+    fmt.printfln("%s hosts after a click; joined from here with its link: player %d, %d snapshots, path %v, notice %q", browser_drive.BrowserName(chosen), demo_common.game.session.me, snapshots,
+        path, string(demo_common.game.notice[:demo_common.game.notice_length]))
     errors: string = browser_drive.DriverConsoleErrors(driver)
     if errors != "" {
         fmt.println("console errors:", errors)
     }
-    passed: bool = errors == "" && demo_common.game.session.me == 1 && snapshots >= 90
+    passed: bool = errors == "" && demo_common.game.session.me == 1 && snapshots >= 90 && path != .RELAY
     fmt.println("RESULT", "PASS" if passed else "FAIL")
     return 0 if passed else 1
 }

@@ -20,15 +20,17 @@ What is not obvious from the code of this library. The rules that hold for every
 - Tests are in `<file>_test.odin` with `#+build !js` (core:testing does not build for js), not at the bottom of the files. `web_build_test.odin` checks the web build; `odin run p2p/tool/webcheck [-- --browser edge|firefox]` runs a real page against a native program through a live relay, in both directions (run it after touching derp_*, p2p.js or link_web).
 - A library proc never calls `free_all(context.temp_allocator)`: `LinkUpdate` did while listing the network cards and destroyed the caller's strings (use `runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD`).
 
-## Direct channel of two pages (WebRTC)
+## Direct channel with web pages (WebRTC)
 - `rtc.odin` (shared): offer/answer as `.RTC` packets over the relay (the side with the lower id offers, whole descriptions, no trickle), then the channel is a made up endpoint (`RtcEndpoint`) with `relay = false`, so the upgrade and path logic of link.odin applies unchanged. Fallback to the relay on closed or 3 s silent. `rtc_web.odin` + `p2p.js` are the driver; `rtc_test.odin` runs it all with a fake one.
-- Native programs have no driver and ignore `.RTC` (that is why `INVITE_VERSION` was not raised). A native WebRTC would need DTLS and SCTP.
+- Desktop: `rtc_native.odin` drives `webrtc/` (own package, no sockets: ICE-lite, DTLS 1.2 client, SCTP for one unordered never resent channel; answers only, so it sends `RtcSignal.ASK` when its id would make it wait). It shares the UDP socket: first byte < 64 is offered to it (STUN by user name, DTLS only from addresses that signed a check). Not installed with `no_webrtc`, `relay_only`, `derp_only` or on a `Transport`. Older builds ignore `.RTC`/`ASK`, so `INVITE_VERSION` was not raised.
+- A browser's datagrams are larger than ours (up to ~1250 bytes): `link.datagram` is at least 1500 (a smaller buffer lost them silently on Windows).
+- `webrtc/` parses input of the network: keep every length checked (`RandomInputTest`). Tests there are offline; the real test is `odin run tool/webcheck [-- --browser edge|firefox]`, which requires a direct path.
 - `LinkClose` sends the goodbyes before it closes the relay and channels (it did not, and relayed peers waited 8 s).
 - Changes here: `odin run p2p/demo_karl2d/build_web -- --play [--browser a --guest b]` is the test with real browsers.
 
 ## Sample game
 - `demo_common/`: `match.odin` (rules, no network; `move` runs on both ends and must stay one arithmetic), `session.odin` (host authoritative netcode, prediction, interpolation), `demo_coins.odin` (screens and connecting). The headless test runs a host and a guest over a lossy, delayed line and requires zero corrections; the script plays solo.
-- `demo_karl2d/web` is the page (join by `#code`), `demo_karl2d/build_web` builds it: `--check` (page starts, offline; part of `tool/test --browser`), `--play` (internet: page joins a headless host and a held key moves it; a page hosts after a click and the game's join connects; two pages must reach route DIRECT; two desktop ends must not use the relay). Run `--play` after changing the game, p2p.js or the relay code.
+- `demo_karl2d/web` is the page (join by `#code`), `demo_karl2d/build_web` builds it: `--check` (page starts, offline; part of `tool/test --browser`), `--play` (internet: page joins a headless host and a held key moves it; a page hosts after a click and the game's join connects; page and desktop and two pages must leave the relay; two desktop ends must not use the relay). Run `--play` after changing the game, p2p.js or the relay code.
 
 ## Relays
 - `turn.odin`: TURN client, long term credentials, non blocking from `LinkUpdate`.
