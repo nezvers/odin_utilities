@@ -63,6 +63,8 @@ All of them can also be set up in the inspector. In your own project copy `addon
 | RF aerial | (part of the signal) | partly | the ghost, the colour knob, smear, softness and edge crawl. Mistuning only in `process_image` |
 | Camera | `use_camera` | compositor only | auto exposure and CCD response, white balance, flare, vertical smear, sensor grain, noise reduction, sharpening, aliasing of the downscale, a slow frame rate. Left out: the colour mosaic of a one chip sensor and woven or blended interlaced fields |
 
+`NtscLook.sharp_capture` (off by default, compositor only) chooses how the picture is shrunk for the camera and the codec. Off: an average of what each pixel covers. On: the Lanczos filter of the exact effect, crisper detail in a downscaled picture at about 0.2 ms more at 1080p and 0.7 ms at 4K for a camera that takes every frame (cheap_camcorder).
+
 ## Changing controls
 
 Select an `NtscLook` in the inspector: **Controls** lists every control of the effect, a section for each part, as a slider, checkbox or list of choices. A row shows what the look says. A change is kept in `overrides` (only that is saved with the resource), the revert arrow of a row takes it out again, and **Reset controls** takes out all. A part the look does not have is switched on with its own checkbox (the first of its section); a stage switch that is off still wins.
@@ -94,6 +96,7 @@ Measured on a Ryzen 9 9950X with an RTX 2070 SUPER (GPU at 1.7 to 2.0 GHz), medi
 | signal + tape | 0.35 | 1.8 |
 | tv | 0.13 | 0.55 |
 | compression, downscaled to 320 | 0.21 | 0.79 |
+| cheap_camcorder with `sharp_capture` | 0.52 | 1.45 |
 | compression, no downscale (works at 1280 across) | 0.50 | 0.95 |
 | compression with a fixed bitrate, no downscale | 0.52 | 1.0 |
 | compression with a bitrate limit, no downscale | 0.95 | 1.5 |
@@ -111,7 +114,7 @@ With the CRT on, the compositor works out the signal and the tape once for each 
 
 ## How close the shaders are
 
-The TV and the codec use the arithmetic of the exact effect: alone, they were within 1.1 (of 255) of the exact picture on a test chart and a photograph (fixed bitrate and bitrate limit within 0.6), the TV within 0.25. Two things differ for the codec: a downscaled picture is made with a simple average (the exact effect uses a sharper filter), and without a downscale an interlaced look (`use_field` 4 or 5, the default) codes each field alone there but the whole picture here. The ghost is one sample, so it is sharper than the real one.
+The TV and the codec use the arithmetic of the exact effect: alone, they were within 1.1 (of 255) of the exact picture on a test chart and a photograph (fixed bitrate and bitrate limit within 0.6), the TV within 0.25. Two things differ for the codec: a downscaled picture is made with a simple average unless `sharp_capture` is on (at a fine quality 320 wide was 2.8 from the exact picture on the chart and 1.1 on a photograph, with it 0.35 and 0.43), and without a downscale an interlaced look (`use_field` 4 or 5, the default) codes each field alone there but the whole picture here. The ghost is one sample, so it is sharper than the real one.
 
 The camera alone was within 0.35 of the exact picture (without grain; its grain is a different pattern of the same strength, within 1%). The three looks made of camera, codec and downscale (cheap_camcorder, webcam_glitchy_dataloss, glitchy_block_video) were 2.4 to 5.6 from the exact picture on both test pictures.
 
