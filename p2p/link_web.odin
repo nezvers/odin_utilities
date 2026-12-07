@@ -1,8 +1,9 @@
 #+build js
 package p2p
 
-// A browser has no UDP sockets: a Link there reaches its peers only through a relay (LinkDerpBegin, derp_web.odin). The protocol,
-// the encryption and the reliable channel are the same code as everywhere else, so a browser and a desktop program play together.
+// A browser has no UDP sockets: a Link there meets its peers through a relay (LinkDerpBegin, derp_web.odin), and two pages then move to
+// a direct WebRTC channel (rtc.odin). The protocol, the encryption and the reliable channel are the same code as everywhere else, so a
+// browser and a desktop program play together (over the relay: a desktop program has no WebRTC here).
 
 import "core:crypto"
 import "core:net"
@@ -15,6 +16,9 @@ LinkInit :: proc(link: ^Link, config: LinkConfig = {}) -> bool {
     LinkClear(link)
     link.config = config
     link.open = true
+    if !config.no_webrtc {
+        LinkRtcDriver(link, RtcWebDriver())
+    }
     for link.id == 0 {
         crypto.rand_bytes((cast([^]byte)&link.id)[:size_of(link.id)])
     }
