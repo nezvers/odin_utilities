@@ -160,12 +160,17 @@ startLink :: proc(options: Options, relay_server: int) -> ^p2p.Link {
     return link
 }
 
+// A figure that was not measured is -1 (no answered probe, too little traffic)
+figure :: proc(value: f32, scale: f32, unit: string) -> string {
+    return "--" if value < 0 else fmt.tprintf("%.1f%s", value * scale, unit)
+}
+
 // Ping and loss of every connected peer as one line each
 printStats :: proc(link: ^p2p.Link, who: string) {
     for peer in 0 ..< p2p.MAX_PEERS {
         if link.peers[peer].state != .CONNECTED { continue }
         stats: p2p.PeerStats = p2p.LinkPeerStats(link, peer, p2p.LinkNow())
-        fmt.printfln("%s link to %s: ping %.0f ms (reliable %.0f ms) jitter %.0f ms, loss out %.1f%% in %.1f%% round %.1f%% (%d probes), resent %d, %s", who, p2p.LinkPeerName(link, peer), stats.rtt_ms, stats.reliable_rtt_ms, stats.jitter_ms, stats.loss_out * 100, stats.loss_in * 100, stats.loss_round * 100, stats.probes, stats.resent, "relayed" if stats.via_relay else "direct")
+        fmt.printfln("%s link to %s: ping %s (reliable %.0f ms) jitter %s, loss out %s in %s round %s (%d probes), resent %d, %s", who, p2p.LinkPeerName(link, peer), figure(stats.rtt_ms, 1, " ms"), stats.reliable_rtt_ms, figure(stats.jitter_ms, 1, " ms"), figure(stats.loss_out, 100, "%"), figure(stats.loss_in, 100, "%"), figure(stats.loss_round, 100, "%"), stats.probes, stats.resent, "relayed" if stats.via_relay else "direct")
     }
 }
 
