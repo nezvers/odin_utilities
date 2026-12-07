@@ -13,6 +13,10 @@ A sub library of `gdextension` (see ../AGENTS.md); the effect itself is `openfx/
 - `notify_property_list_changed` only on a new look or reset: calling it while a value is set would rebuild the inspector under a dragged slider.
 - To test the editor itself: a temporary `EditorPlugin` in a headless editor (`--headless --editor`), enabled in `project.godot` for the run: it can `inspect_object`, walk to the `EditorProperty` rows and use the editor's undo. `test_cpu.gd` covers the rest.
 
+## Mobile renderer
+- Its colour buffer has no storage usage (compute cannot write it) and is 10 bit holding HALF the light: the effect writes a `result` texture and a triangle draws it (`_draw_into`), the multiplier of 2 undone in the encode pass. It did nothing on Mobile until 2026-12-07 because only Forward+ and Compatibility were tested.
+- After touching the compositor run `test_gpu.tscn` all three ways: default, `--rendering-method mobile`, `--rendering-method gl_compatibility`.
+
 ## Scanlines once
 - With `NTSC_CRT` and signal or tape the compositor runs `ntsc_source` in a pass of its own over (picture width) x (scanlines + 2) and the CRT reads it (`NTSC_LINES`, `ntsc_scanline`). The CRT must reach the picture only through `ntsc_scanline`; row `k + 1` is line `k`, offset by the one line beam's phase.
 - `NtscCompositorEffect.share_scanlines` off is the old way: `test_gpu.gd` compares the two, `bench_gpu.gd` times them. The screen shader (one fragment pass) has no such pass.
