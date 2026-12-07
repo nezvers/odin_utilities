@@ -109,8 +109,15 @@ vcrRow :: proc(vcr: Vcr, frame, row, total: int) -> (r: VcrRow) {
         r.shift += vcr.flutter * 0.012 * (math.sin(2 * math.PI * (at * 1.3 + f32(frame) * 0.11)) + 0.5 * math.sin(2 * math.PI * (at * 3.1 - f32(frame) * 0.23)))
     }
     if vcr.head_switch > 0 {
-        bottom: int = max(int(f32(total) * 0.025), 1)
-        if row >= total - bottom { r.shift += vcr.head_switch / VCR_ACTIVE_MICROSECONDS }
+        // measured against NTSCRT at 640 and 320 wide: the last 1.4% of the rows jump to the left by about 0.93 of the knob's microseconds (the mean of six fields), the TV's AFC pulling the jump back as the rows go by,
+        // and what is left of it bends the top of the next picture a little to the right. The jump differs by about 15% from field to field.
+        bottom: int = max(int(f32(total) * 0.0141 + 0.5), 1)
+        wobble: f32 = 1 + 0.52 * (vcrUnit(seed, 700, frame, 0) - 0.5)
+        if row >= total - bottom {
+            passed: f32 = f32(row - (total - bottom)) / f32(total)
+            r.shift -= 0.93 * vcr.head_switch / VCR_ACTIVE_MICROSECONDS * wobble * math.exp(-passed / 0.031)
+        }
+        r.shift += 0.00085 * vcr.head_switch * wobble * math.exp(-at / 0.04)
     }
     if vcr.edge_damage > 0 {
         edge: f32 = min(at, 1 - at)
@@ -319,32 +326,43 @@ passVcrRows :: proc(ctx: ^Context, rows: ^Rows, vcr: Vcr, total: int) {
     }
 }
 
-// The oxide flaws of one plane into the scratch: short dropouts, somewhere new every field, more of them at the top; the deck fills each from the line above, or it is a black or white streak
-// (with a spark at its start). `whole` is read for the line above.
+// The oxide flaws of one plane into the scratch: short dropouts, somewhere new every field, more of them at the top. Measured against NTSCRT (640 wide, dropouts 0.2, 0.43, 0.8, the deck's
+// compensator on and off): with compensation the deck fills a dropout from the line above and what shows is the spark at its start, a few broken black and white specks; without it a flaw
+// leaves a long dashed streak (about a sixth of its pixels black or white) and shows on more rows. The number of flaws grows with the square of the knob. `whole` is read for the line above.
+// The draws depend on the row only, so the three planes break in the same places.
 passVcrDropouts :: proc(ctx: ^Context, whole: Rows, rows: ^Rows, vcr: Vcr, plane: int) {
     width: int = rows.width
     total: int = whole.count
     data: []f32 = workPlane(whole, plane)
     speed: f32 = VCR_SPEED_FACTOR[vcr.speed]
+    speck: int = max(int(f32(width) * 0.012), 1)
     for row in 0 ..< rows.count {
         at_row: int = rows.first + row
         at: f32 = (f32(at_row) + 0.5) / f32(total)
         copy(rows.scratch[row * width:(row + 1) * width], data[at_row * width:(at_row + 1) * width])
         if vcr.flaws <= 0 { continue }
         rng: Rng = RngMix(RngForPass(ctx, .VCR), u64(at_row) + 5000)
-        chance: f32 = vcr.flaws * 0.12 * (1 + 3 * math.pow(1 - at, 3))
+        chance: f32 = vcr.flaws * vcr.flaws * 0.22 * (1 + 3 * math.pow(1 - at, 3)) * (1 if vcr.compensation else 2.5)
         if RngFloat(&rng) >= chance { continue }
         start: int = int(RngFloat(&rng) * f32(width))
-        length: int = max(int((0.01 + 0.06 * RngFloat(&rng)) * f32(width) * speed), 2)
-        white: bool = RngFloat(&rng) < 0.5
+        share: f32 = 0.01 + 0.06 * RngFloat(&rng) if vcr.compensation else 0.5 + 0.5 * RngFloat(&rng)
+        if !vcr.compensation { start = int(f32(start) * max(1 - share, 0)) }     // a long streak starts where it fits
+        length: int = max(int(share * f32(width) * speed), 2)
+        spark: int = max(int(f32(width) * 0.017), 2)
         above: int = max(at_row - 1, 0)
-        for x in start ..< min(start + length, width) {
-            if vcr.compensation {
-                rows.scratch[row * width + x] = data[above * width + x]
-            } else if plane == 0 {
-                rows.scratch[row * width + x] = 1 if white || x < start + 2 else 0
-            } else {
-                rows.scratch[row * width + x] = 0
+        x: int = start
+        for x < min(start + length, width) {
+            // one speck: black, white or left as the deck made it
+            end: int = min(x + 1 + int(RngFloat(&rng) * f32(speck)), min(start + length, width))
+            draw: f32 = RngFloat(&rng)
+            broken: bool = draw < 0.17 if !vcr.compensation else x < start + spark && draw < 0.5
+            white: bool = RngFloat(&rng) < 0.5
+            for ; x < end; x += 1 {
+                if broken {
+                    rows.scratch[row * width + x] = 1 if plane == 0 && white else 0
+                } else if vcr.compensation {
+                    rows.scratch[row * width + x] = data[above * width + x]
+                }
             }
         }
     }
@@ -388,7 +406,8 @@ test_the_deck_puts_noise_where_the_tape_is_damaged_and_the_two_heads_take_turns 
     testing.expect(t, abs(vcrRow(vcr, 0, 60, total).shift) < 0.001, "up to half the knob it is the tension and the lean waits")
     vcr = vcrDefault()
     vcr.head_switch = 8
-    testing.expect(t, vcrRow(vcr, 0, total - 1, total).shift > 0.1 && vcrRow(vcr, 0, 10, total).shift == 0, "the bottom lines jump with the head switch")
+    testing.expect(t, vcrRow(vcr, 0, total - 1, total).shift < -0.08 && vcrRow(vcr, 0, 60, total).shift < 0.001, "the bottom lines jump to the left with the head switch")
+    testing.expect(t, vcrRow(vcr, 0, 0, total).shift > 0.004, "and the top of the picture bends back to the right")
 }
 
 @(test)
@@ -417,8 +436,9 @@ test_the_rows_of_the_tape_soften_the_picture_and_a_dropout_is_filled_from_the_li
         passVcrDropouts(&ctx, whole, &rows, vcr, 0)
         for row in 1 ..< count {
             for x in 0 ..< width {
-                if rows.scratch[row * width + x] != rows.y[row * width + x] {
-                    testing.expect_value(t, rows.scratch[row * width + x], rows.y[(row - 1) * width + x])
+                value: f32 = rows.scratch[row * width + x]
+                if value != rows.y[row * width + x] && value != 0 && value != 1 {    // 0 and 1: the specks of the spark
+                    testing.expect_value(t, value, rows.y[(row - 1) * width + x])
                     found = true
                 }
             }
