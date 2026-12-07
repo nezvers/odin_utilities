@@ -622,13 +622,14 @@ render :: proc(effect: ofx.OfxImageEffectHandle, in_args: ofx.OfxPropertySetHand
     // interlaced cameras: the odd lines come from the frame before
     fields: CameraFields = settings.camera.fields if settings.camera.enabled else .PROGRESSIVE
     before: ofx.OfxImage = source
+    before_fetched: bool                // not by comparing the pixels: a host may hand out the same buffer for another time (a still picture), the image is ours to give back all the same
     if fields == .WOVEN || fields == .BLENDED {
         earlier, earlier_status := ofx.OfxImageFetch(effects, properties, effect, ofx.OFX_IMAGE_EFFECT_SIMPLE_SOURCE_CLIP_NAME, source_time - 1)
         if !ofx.OfxFailed(earlier_status) {
-            if earlier.depth == source.depth && earlier.components == source.components { before = earlier } else { ofx.OfxImageRelease(effects, earlier) }
+            if earlier.depth == source.depth && earlier.components == source.components { before, before_fetched = earlier, true } else { ofx.OfxImageRelease(effects, earlier) }
         }
     }
-    defer if before.data != source.data { ofx.OfxImageRelease(effects, before) }
+    defer if before_fetched { ofx.OfxImageRelease(effects, before) }
     job^ = {workspace = workspace, source = source, output = output, window = window, field = Field.BOTH if capture.wanted else field, host_field = ofx.OfxFieldToRender(properties, in_args), before = before, fields = fields}
     sense_first = sense_first && before.data != source.data
     loadSource(job, settings.camera, sense_first)
