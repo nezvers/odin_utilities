@@ -640,6 +640,17 @@ test_the_ntsc_plugin_describes_its_controls_and_renders_a_repeatable_picture :: 
         testing.expect_value(t, first[y][x][3], f32(1))
     } }
     testing.expect(t, changed, "the effect changes the picture")
+    // an interlaced camera also takes the frame before; a host with one still picture hands out the same pixels for it. Every image has to be given back all the same: a host has a limit
+    // (the editor stopped rendering for good after a handful of renders of such a look).
+    sets_before: int = mock.sets_used
+    OfxMockParamSetInts(&mock, "camera", 1)
+    for fields in ([2]c.int{2, 3}) {                                    // woven, blended
+        OfxMockParamSetInts(&mock, "camera_fields", fields)
+        for _ in 0 ..< 20 { _ = render(t, &mock, plugin, effect, &render_args, &source_pixels) }
+    }
+    testing.expect_value(t, mock.sets_used, sets_before)
+    OfxMockParamSetInts(&mock, "camera", 0)
+    OfxMockParamSetInts(&mock, "camera_fields", 0)
     // half float clips: the same picture as float clips of the same values, up to the precision of a half
     half_in: [height][width][4]f16
     half_out: [height][width][4]f16
