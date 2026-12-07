@@ -1,6 +1,7 @@
 package fake_lan
 
 import "core:net"
+import "core:time"
 
 // Non blocking sockets of the kind a LAN game uses. Everything is non blocking: the engine is pumped from a frame loop.
 
@@ -24,6 +25,20 @@ UdpOpen :: proc(port: u16, group: [4]u8 = {}) -> (socket: net.UDP_Socket, ok: bo
         return {}, false
     }
     return made, true
+}
+
+// Whether this computer receives its own broadcasts. A firewall that drops incoming traffic (ufw, on by default on some Linux systems) drops them too, so a game next to us would not hear what we
+// send. Waits up to 50 ms, only on a computer that does not receive it; a computer without a network says no as well.
+BroadcastHeard :: proc() -> bool {
+    probe, ok := UdpOpen(0)
+    if !ok { return true }
+    defer net.close(probe)
+    if net.set_blocking(probe, true) != nil || net.set_option(probe, .Receive_Timeout, 50 * time.Millisecond) != nil { return true }
+    word: string = "fake_lan probe"
+    if _, error := net.send_udp(probe, transmute([]byte)word, {net.IP4_Address{255, 255, 255, 255}, int(UdpPort(probe))}); error != nil { return false }
+    buffer: [32]byte
+    n, _, error := net.recv_udp(probe, buffer[:])
+    return error == nil && string(buffer[:n]) == word
 }
 
 UdpPort :: proc(socket: net.UDP_Socket) -> u16 {

@@ -95,6 +95,7 @@ FakeLan :: struct {
     port_shift: int,                        // guest: listens (and announces) on the game's port plus this; the host's game still gets the game's own port. For one computer playing both roles (tests, debugging)
     emit: net.UDP_Socket,                   // guest: sends the announcements again
     emit_open: bool,
+    broadcast_blocked: bool,                // this computer does not receive its own broadcasts (a firewall): the guest also delivers announcements to the local addresses
     learned: [DYNAMIC_MAX]u16,              // TCP ports the announcements named (host: allowed, guest: listening)
     learned_count: int,
     stats: Stats,
@@ -130,6 +131,12 @@ LanHost :: proc(lan: ^FakeLan, profile: Profile) -> bool {
         socket, ok := UdpOpen(announce.port, announce.group)
         lan.captures[i] = {socket, ok}
         if !ok { LanLog(lan, "cannot listen for announcements on UDP %d (in use?)", announce.port) }
+    }
+    if lan.profile.announce_count > 0 && !BroadcastHeard() {
+        // the host's capture is on the receiving end of the same firewall, only the user can open it
+        lan.broadcast_blocked = true
+        LanLog(lan, "a firewall drops this computer's own broadcasts")
+        LanLog(lan, "if guests see no game: ufw allow %d/udp", lan.profile.announce[0].port)
     }
     return true
 }
@@ -517,6 +524,8 @@ guestApply :: proc(lan: ^FakeLan, profile: Profile) {
         lan.emit, lan.emit_open = UdpOpen(0)
         if lan.emit_open { emitPortAdd(UdpPort(lan.emit)) }
     }
+    lan.broadcast_blocked = lan.profile.announce_count > 0 && !BroadcastHeard()
+    if lan.broadcast_blocked { LanLog(lan, "firewall: announcements go to local addresses too") }
 }
 
 @(private)
@@ -643,10 +652,17 @@ guestAnnounce :: proc(lan: ^FakeLan, index: int, payload: []byte) {
     announce: Announce = lan.profile.announce[index]
     target: net.IP4_Address = {255, 255, 255, 255}
     if announce.group != {} { target = net.IP4_Address(announce.group) }
-    net.send_udp(lan.emit, payload, {target, int(announce.port) + lan.port_shift})
+    port: int = int(announce.port) + lan.port_shift
+    net.send_udp(lan.emit, payload, {target, port})
+    if lan.broadcast_blocked {
+        // the copy above never reaches the game on this computer. The loopback is let through: its broadcast address reaches every listener of the port; a multicast sent over the
+        // loopback does not arrive (measured), a plain datagram does
+        local: net.IP4_Address = {127, 255, 255, 255} if announce.group == {} else net.IP4_Loopback
+        net.send_udp(lan.emit, payload, {local, port})
+    }
     lan.stats.announces += 1
     if announce.flags != {} {
-        if port, found := announcedPort(payload, announce.flags); found { guestListenTcp(lan, port) }
+        if named, found := announcedPort(payload, announce.flags); found { guestListenTcp(lan, named) }
     }
 }
 
