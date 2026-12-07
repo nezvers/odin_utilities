@@ -38,7 +38,7 @@ copied code is refused before any packet is sent. The host can paste more replie
 
 ## Sample game: coin grab
 Squares in an arena grab coins, on a desktop and in a web page, together (`demo_common/`, shown with Karl2D or raylib).
-**Host a game** gives a code (a page: its own address becomes the link, also copied); others **join** with it (desktop: copy the code or link and press the button; browser: open the link).
+**Host a game** gives a code (a page: its own address becomes the link, also copied); others **join** with it (desktop: copy the code or link and press the button, which on Linux with Karl2D needs `wl-clipboard`, `xclip` or `xsel`; browser: open the link).
 `Play alone` needs no network. The panel shows ping, route (local, direct, relay) and how far the host had to correct your square.
 
 What it does, and what a game of yours can take from it (`session.odin`):

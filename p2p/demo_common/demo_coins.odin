@@ -234,7 +234,12 @@ draw :: proc(ctx: ^kit.Context) {
         when !WEB {
             if kit.Button(ctx, JOIN_BUTTON, "Join with the copied code or link") {
                 clipboard: [p2p.CODE_TEXT_MAX + 256]byte
-                join(kit.ClipboardGet(ctx, clipboard[:]))
+                pasted: string = kit.ClipboardGet(ctx, clipboard[:])
+                if pasted == "" {
+                    say("nothing to paste: Linux needs wl-clipboard, xclip or xsel" if ODIN_OS == .Linux else "nothing to paste")
+                } else {
+                    join(pasted)
+                }
             }
         } else {
             kit.Label(ctx, {JOIN_BUTTON.x, JOIN_BUTTON.y + 18}, "To join, open the link the host sends you.")
