@@ -162,16 +162,18 @@ network :: proc() {
     p2p.LinkUpdate(link, now)
     if !game.announced && p2p.LinkGathered(link) {
         game.announced = true
+        // the library has tried a few times by now; a game is made and joined through the relay, so there is nothing without it
+        if link.derp.state != .READY {
+            say(fmt.tprintf("the relay cannot be reached: %s", link.derp.failure))
+            leave()
+            return
+        }
         if !game.hosting {
             if !p2p.LinkJoin(link, game.invite, "guest", now) {
                 say("this code cannot be joined")
                 leave()
                 return
             }
-        } else if link.derp.state != .READY {
-            say(fmt.tprintf("the relay cannot be reached: %s", link.derp.failure))
-            leave()
-            return
         } else {
             p2p.LinkHost(link, "host")
             code, ok := p2p.InviteEncode(p2p.LinkMakeInvite(link), game.code[:])

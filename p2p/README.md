@@ -204,6 +204,7 @@ Nothing here depends on one company: the relay is one candidate path among other
   and `link.derp.failure_kind` classifies it: `NO_NETWORK` (no DNS / TCP), `TLS`, `TIMEOUT`, `NOT_DERP` (it answered, but not DERP: it moved, an error page, the protocol
   changed; the HTTP status is reported), `REFUSED` (DERP, but it will not take this client: for example it now only accepts its own network's devices), `CLOSED`.
   `DerpAdvice(kind)` returns the sentence to show the person: what it means and what to do. The chat and amsg print it.
+- **A first connection is tried three times** (0.5 s and 1 s apart, within the 10 s `LinkGathered` waits) before `DERP_FAILED`: a single refused connection is not rare.
 - **It reconnects by itself**, same identity, no program action needed: tries every 0.5 s at first (peers talking through the relay give up after 6 to 8 s of
   silence), then slower, up to one try every 30 s, and never gives up. A short outage costs a pause: the reliable channel resends what was lost, in order
   (tested: the relay gone for 4 s in the middle of 200 messages, nothing lost, doubled or reordered). A relay that was down from the start is retried too, and codes
