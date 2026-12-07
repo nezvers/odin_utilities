@@ -5,9 +5,9 @@ package ntsc
 // frame renders without the ones before it, in bands, on any number of threads; the knobs have the ids and meaning of NTSCRT, the shapes and numbers are ours, and so is what moves from field
 // to field: creases sweep up the picture a little each frame, the two heads take turns field by field (one can be clogged while the other is clear), flaws are somewhere new every field.
 //
-// The tape: wear, generation, speed and vaseline soften the picture, take the colour with them and add noise; oxide flaws are short dropouts (the deck fills them from the line above, or they are
-// black and white streaks), scratches and creases are where NTSCRT's tape has them (vcr_tape.odin): thin lines of lost signal, folds that climb the picture with a timing jump, edge damage and mold lift the tape off
-// the heads, sticky shed makes the top of a patch lean and ends in a lurch. The deck: head wear weakens the signal (a rippling grain), dirt clogs a head (every other field),
+// The tape: wear adds grain, generation and speed soften the picture; oxide flaws are short dropouts (the deck fills them from the line above, or they are
+// black and white streaks), scratches and creases are where NTSCRT's tape has them (vcr_tape.odin): thin lines of lost signal, folds that climb the picture with a timing jump, edge damage, mold and vaseline lose signal
+// where NTSCRT's tape has them too, and sticky shed drags the tape: the picture skews and then lurches. The deck: head wear weakens the signal (a rippling grain), dirt clogs a head (every other field),
 // head mismatch makes the two heads read differently, head switching jumps the bottom lines, back tension skews or sways the top, flutter bows the picture, tracking drowns the picture in grain and colour noise, search puts noise bars in
 // the picture.
 //
@@ -62,19 +62,6 @@ vcrRow :: proc(vcr: Vcr, frame, row, total: int) -> (r: VcrRow) {
     head: int = frame & 1
     speed: f32 = VCR_SPEED_FACTOR[vcr.speed]
     seed: int = vcr.seed
-    if vcr.sticky > 0 {
-        epoch: int = frame / 10
-        if vcrUnit(seed, 200, epoch, 0) < vcr.sticky * 0.6 {
-            start: f32 = vcrUnit(seed, 201, epoch, 0) * 0.8
-            length: f32 = 0.1 + 0.15 * vcr.sticky
-            if at >= start && at <= start + length {
-                local: f32 = (at - start) / length
-                r.shift += vcr.sticky * 0.05 * (1 - local) + 0.004 * vcr.sticky * math.sin(at * 300 + f32(frame) * 2)
-                r.noise += 0.05 * vcr.sticky * (1 - local)
-                if local > 0.95 { r.shift -= vcr.sticky * 0.08 }                    // it tears loose with a sideways lurch
-            }
-        }
-    }
     if vcr.back_tension != 0 {
         // the knob as NTSCRT reads it: up to half it is the tension, above half it goes four times as far (a tape pulled tight leans the whole picture, measured at 320 wide:
         // a constant shift of 0.0078 of the width for each unit of tension above half, and a hook at the top that is a little more)
@@ -103,14 +90,6 @@ vcrRow :: proc(vcr: Vcr, frame, row, total: int) -> (r: VcrRow) {
             r.shift -= 0.93 * vcr.head_switch / VCR_ACTIVE_MICROSECONDS * wobble * math.exp(-passed / 0.031)
         }
         r.shift += 0.00085 * vcr.head_switch * wobble * math.exp(-at / 0.04)
-    }
-    if vcr.edge_damage > 0 {
-        edge: f32 = min(at, 1 - at)
-        if edge < 0.08 {
-            t: f32 = 1 - edge / 0.08
-            r.noise += vcr.edge_damage * 0.3 * t
-            r.chroma_gain *= 1 - 0.2 * vcr.edge_damage * t
-        }
     }
     if vcr.head_dirt > 0 {
         // debris already on the head holds it off the tape a little: a grain that grows as the cube of the knob (against NTSCRT: 0.66 is a trace, 1 is noisy and worse as the tape drags over it),
@@ -278,19 +257,18 @@ passVcrRows :: proc(ctx: ^Context, rows: ^Rows, vcr: Vcr, total: int) {
     blur: f32 = sigma_share * f32(width)
     reach: int = vcrBoxReach(blur)
     narrow: f32 = clamp(blur * blur * 0.5, 0, 0.33) if reach == 0 else 0           // under a sample and a half the three tap kernel (1 - 2a, a on each side) has the variance
-    chroma_blur: int = 1 + int(f32(vcr.generation) * 3 + vcr.vaseline * 10 + speed_loss * 8)
-    base_noise: f32 = VCR_GENERATION_NOISE[clamp(vcr.generation, 0, 3)] + 0.036 * speed_loss + 0.07 * vcr.vaseline
+    chroma_blur: int = 1 + int(f32(vcr.generation) * 3 + speed_loss * 8)
+    base_noise: f32 = VCR_GENERATION_NOISE[clamp(vcr.generation, 0, 3)] + 0.036 * speed_loss
     signal_std, signal_chroma := vcrSignalLoss(vcr, ctx.frame)
     ripple: VcrRipple = VcrRippleFor(signal_std, width)
     chroma_grain: f32 = VCR_CHROMA_GRAIN * VCR_CHROMA_SPEED[int(vcr.speed)] * signal_chroma
     color_killer: f32 = 1 - clamp((abs(vcr.tracking) * VCR_TRACKING_SPEED[int(vcr.speed)] - 0.8) * 5, 0, 1)
     track: VcrTrack = VcrTrackFor(vcr, ctx.frame)
     damage: VcrRipple = VcrRippleFor(1, width)       // a ripple of one step of 255: the damage scales it by its loss
-    blobs: int = 0 if vcr.mold <= 0 else 1 + int(vcr.mold * 8)
     for row in 0 ..< rows.count {
         at_row: int = rows.first + row
         effects: VcrRow = vcrRow(vcr, ctx.frame, at_row, total)
-        effects.shift += VcrFoldShift(&track, at_row, total)
+        effects.shift += VcrFoldShift(&track, at_row, total) + VcrStickyShift(vcr, ctx.frame, at_row, total)
         rng: Rng = RngMix(RngForPass(ctx, .VCR), u64(at_row))
         y: []f32 = rows.y[row * width:(row + 1) * width]
         i: []f32 = rows.i[row * width:(row + 1) * width]
@@ -347,22 +325,6 @@ passVcrRows :: proc(ctx: ^Context, rows: ^Rows, vcr: Vcr, total: int) {
         }
         hurt: Rng = RngMix(RngForPass(ctx, .VCR), u64(at_row) + 40000)
         VcrDamageRow(&track, y, i, q, line, at_row, total, damage, &hurt)
-        for k in 0 ..< blobs {
-            // colonies of mold, thickest near the edges of the picture (where the tape is wound): a dark blotch with noise
-            ey: f32 = vcrUnit(vcr.seed, 700, k, 0)
-            cy: f32 = (0.5 - 0.5 * math.pow(abs(ey * 2 - 1), 0.5) * math.sign(ey * 2 - 1)) * f32(total)
-            cx: f32 = vcrUnit(vcr.seed, 701, k, 0) * f32(width)
-            radius: f32 = (0.02 + 0.04 * vcrUnit(vcr.seed, 702, k, 0)) * f32(total) * (0.5 + vcr.mold)
-            dy: f32 = f32(at_row) - cy
-            if abs(dy) < radius {
-                half_chord: f32 = math.sqrt(radius * radius - dy * dy) * 1.5
-                for x in max(int(cx - half_chord), 0) ..< min(int(cx + half_chord) + 1, width) {
-                    y[x] = y[x] * 0.45 + 0.2 * (RngFloat(&rng) - 0.5)
-                    i[x] *= 0.4
-                    q[x] *= 0.4
-                }
-            }
-        }
         if effects.shift != 0 {
             shift: f32 = effects.shift * f32(width)
             whole: f32 = math.floor(shift)
