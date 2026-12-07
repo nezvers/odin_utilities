@@ -1,0 +1,50 @@
+{
+    "version": "2.0.0",
+    "command": "",
+    "args": [],
+    "tasks": [
+        {
+            "label": "Build Extension",
+            "type": "shell",
+            "command": "odin run ../tool/build -- . godot_project --name ${config:project_name} --release --import",
+            "group": "build"
+        },
+        {
+            "label": "Open In Godot",
+            "type": "shell",
+            "command": "godot --path godot_project",
+            "group": "none",
+            "dependsOn": "Build Extension"
+        },
+        {
+            "label": "Check",
+            "type": "shell",
+            "command": "odin check . -strict-style -vet -no-entry-point",
+            "group": "build"
+        },
+        {
+            "label": "Build Tests",
+            "type": "shell",
+            "command": "odin build . -build-mode:test -strict-style -vet -debug -out:${config:project_name}_test.exe",
+            "group": "build",
+            "linux": {
+                "command": "odin build . -build-mode:test -strict-style -vet -debug -out:${config:project_name}_test.bin"
+            },
+            "osx": {
+                "command": "odin build . -build-mode:test -strict-style -vet -debug -out:${config:project_name}_test.bin"
+            }
+        },
+        {
+            "label": "Test",
+            "type": "shell",
+            "command": "odin test . -strict-style -vet",
+            "group": "test"
+        },
+        {
+            "label": "Test In Godot",
+            "type": "shell",
+            "command": "odin test godot_test -strict-style -vet",
+            "group": "test"
+        }
+    ]
+}
