@@ -3,14 +3,20 @@ package demo_common
 
 import "core:math"
 import "core:net"
+import "core:sync"
 import "core:testing"
 import kit "../../demo_kit"
 import p2p ".."
 import serial "../../serial"
 
+// The scripts play the one game of the program, and tests run side by side
+@(private="file")
+one_game: sync.Mutex
+
 // Every demo of the library with simulated input and its checks, without a window
 @(test)
 test_demos_run_their_scripts :: proc(t: ^testing.T) {
+    sync.guard(&one_game)
     state: kit.HeadlessState
     backend: kit.Backend
     kit.HeadlessInit(&backend, &state)
@@ -21,6 +27,41 @@ test_demos_run_their_scripts :: proc(t: ^testing.T) {
         }
         testing.expectf(t, report.finished, "%s: the script did not reach its end", demo.name)
         testing.expectf(t, report.draw_calls > 0, "%s: nothing was drawn", demo.name)
+    }
+}
+
+// A page opened by a link waits for the person: no socket before "Join", and "Not now" goes to the menu
+@(test)
+test_a_link_asks_before_it_joins :: proc(t: ^testing.T) {
+    sync.guard(&one_game)
+    state: kit.HeadlessState
+    backend: kit.Backend
+    kit.HeadlessInit(&backend, &state)
+    demo: kit.Demo = demo_coins
+    demo.init = proc(ctx: ^kit.Context) {
+        init(ctx)
+        invited("not a code")
+    }
+    demo.script = {
+        kit.Wait(3),
+        kit.Check(proc(ctx: ^kit.Context) -> bool { return game.screen == .INVITED && (game.link == nil || !game.link.open) }, "asks first"),
+        kit.Click({640, 400}),          // not now
+        kit.Wait(2),
+        kit.Check(proc(ctx: ^kit.Context) -> bool { return game.screen == .MENU && game.notice_length == 0 }, "not now: the menu"),
+    }
+    join_it: kit.Demo = demo
+    join_it.script = {
+        kit.Wait(3),
+        kit.Click({640, 324}),          // join
+        kit.Wait(2),
+        kit.Check(proc(ctx: ^kit.Context) -> bool { return game.screen == .MENU && game.notice_length > 0 }, "join tries the code"),
+    }
+    for run in ([?]kit.Demo{demo, join_it}) {
+        report: kit.Report = kit.TestDemo(run, &backend)
+        for failure in report.failures[:min(report.failed, kit.MAX_FAILURES)] {
+            testing.expectf(t, false, "frame %d: %s", failure.frame, failure.message)
+        }
+        testing.expect(t, report.finished)
     }
 }
 

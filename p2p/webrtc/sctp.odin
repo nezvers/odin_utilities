@@ -280,14 +280,17 @@ SctpPacket :: proc(rtc: ^WebRtc, packet: []byte) {
             sctp.phase, sctp.timer_ms = .COOKIE_ECHOED, rtc.now_ms
             SctpSendChunk(rtc, sctp.peer_tag, CHUNK_COOKIE_ECHO, 0, sctp.cookie[:sctp.cookie_length])
         case CHUNK_COOKIE_ECHO:
-            if replied {
+            // the cookie of our INIT ACK; a repeated one is answered again, its ACK may have been lost
+            if len(body) != 4 || get_u32(body) != sctp.tag || replied {
                 continue
             }
             replied = true
             SctpEstablished(rtc)
             SctpSendChunk(rtc, sctp.peer_tag, CHUNK_COOKIE_ACK, 0, nil)
         case CHUNK_COOKIE_ACK:
-            SctpEstablished(rtc)
+            if sctp.phase == .COOKIE_ECHOED {
+                SctpEstablished(rtc)
+            }
         case CHUNK_DATA:
             if len(body) > 12 && sctp.phase == .ESTABLISHED {
                 SctpData(rtc, flags, body)

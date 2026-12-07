@@ -182,6 +182,14 @@ play_check :: proc(output: string, wanted: Maybe(browser_drive.Browser), relay: 
             browser_drive.DriverWait(driver, 2)
         }
     }
+    // the link alone must not connect: the person is asked first
+    browser_drive.DriverWaitUntil(driver, "window.odinStarted === true", 15000)
+    run(session, driver, 5, true)
+    if session.match.players[1].present {
+        fmt.println("the page joined without being asked to")
+        return 1
+    }
+    accept_invite(driver)
     run(session, driver, 30, true)
     if !session.match.players[1].present {
         browser_drive.DriverWait(driver, 500)
@@ -211,6 +219,12 @@ play_check :: proc(output: string, wanted: Maybe(browser_drive.Browser), relay: 
     passed: bool = errors == "" && after.x - before.x > demo_common.SPEED / 2 && session.tick > 100 && p2p.LinkPeerPath(link, 0) != .RELAY
     fmt.println("RESULT", "PASS" if passed else "FAIL")
     return 0 if passed else 1
+}
+
+// A click on "Join this game" in a page that was opened by a link
+accept_invite :: proc(driver: ^browser_drive.Driver) {
+    button: kit.Rect = demo_common.JOIN_BUTTON
+    browser_drive.DriverClick(driver, f64(button.x + button.z / 2), f64(button.y + button.w / 2))
 }
 
 // The page hosts (a real click on its button); this program joins with demo_common's own join and update, as the desktop game does.
@@ -299,6 +313,9 @@ play_pages :: proc(output: string, wanted, guest: Maybe(browser_drive.Browser)) 
     }
     link_text, _ := browser_drive.DriverEvaluate(hosting, "location.href")
     if browser_drive.DriverNavigate(joining, link_text) != .NONE { return 1 }
+    browser_drive.DriverWaitUntil(joining, "window.odinStarted === true", 15000)
+    browser_drive.DriverWait(joining, 500)
+    accept_invite(joining)
 
     start: time.Tick = time.tick_now()
     direct: bool
