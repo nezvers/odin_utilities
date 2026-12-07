@@ -238,3 +238,11 @@ The grain of copied tapes (generation 1 to 3) was about twice NTSCRT's and is no
 now. A look with a `glitch` block and no `digital` one also has its version read now (it counted as version 2 before). `dirty_vcr`'s wear of 0.57 is 0.22 today.
 The looks that use wear came closer on three photos (`90s_vhs_bootleg` 25.2 -> 23.1, 23.3 -> 21.0, 25.0 -> 22.7), none further.
 
+## Head wear and tracking offset (2026-12-07)
+
+Both weaken the signal and give the ripple of tape wear (same correlations), with more colour noise (`vcrSignalLoss`, tables in vcr.odin; the variances add). Neither has bands or streaks: ours drew a black band for head wear
+and noise at the edges for tracking, both gone. Head wear: added luma grain 1 / 2.2 / 4.4 / 8.1 / 13.7 (of 255) at 0.2 to 1, 0.72 to 1.3 of it from frame to frame, colour grain up to 1.75 times, x1.22 / x1.38 at LP / EP.
+Tracking, the same to both sides: 1.2 / 3 / 9.5 / 23 / 41 at 0.2, 0.4, 0.6, 0.7, 0.8 and colour grain up to 8.7 times; the colour killer takes the colour from 0.8 to 1; LP behaves as 1.28 times the offset, EP as 0.9.
+Against the CLI (mean of eight frames, luma and Cb) within a few percent to 0.7; head wear from 0.7 on has now and then a frame in NTSCRT that drowns (about one in fourteen), which ours does not draw.
+The 46 look average does not move: the looks use head wear up to 0.28 and tracking up to 0.11, a change of grain of under one level.
+
