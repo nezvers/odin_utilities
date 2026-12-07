@@ -18,11 +18,11 @@ A sub library of `gdextension` (see ../AGENTS.md); the effect itself is `openfx/
 - After touching the compositor run `test_gpu.tscn` all three ways: default, `--rendering-method mobile`, `--rendering-method gl_compatibility`.
 
 ## Scanlines once
-- With `NTSC_CRT` and signal or tape the compositor runs `ntsc_source` in a pass of its own over (picture width) x (scanlines + 2) and the CRT reads it (`NTSC_LINES`, `ntsc_scanline`). The CRT must reach the picture only through `ntsc_scanline`; row `k + 1` is line `k`, offset by the one line beam's phase.
+- With `NTSC_CRT` and signal or tape the compositor runs `ntsc_source` in a pass of its own over (picture width) x (scanlines + 2) and the CRT reads it (`NTSC_LINES`, `ntsc_scanline`). The CRT must reach the picture only through `ntsc_scanline` (the glow reads `ntsc_lines` itself); row `k + 1` is line `k`, offset by the one line beam's phase.
 - `NtscCompositorEffect.share_scanlines` off is the old way: `test_gpu.gd` compares the two, `bench_gpu.gd` times them. The screen shader (one fragment pass) has no such pass.
 
 ## How to judge noisy looks
-- A per pixel difference cannot go under the effect's own noise: render the exact picture twice with another `random_seed` and compare with that floor (dirty_vcr on the test photo: shaders 19.7, floor 19.3). Judge strength on flat patches and structure after a blur.
+- A per pixel difference cannot go under the effect's own noise: render the exact picture twice with another `random_seed` and compare with that floor (dirty_vcr on the test photo: shaders 20.7, floor 19.3). Judge strength on flat patches and structure after a blur.
 - Noise made of cells needs a phase of its own on every row, or the cells stand over each other and show as columns (60 % modulation at the ripple's period without it).
 - The tape's grain follows `passVcrRows` part by part (row table: [1] ripple, [10] per pixel; `p[1].x` colour streaks, `ntsc.VcrColorGrain`); its blur is `ntsc.VcrLumaSpread` (the three box passes spread twice as far as the nominal Gaussian).
 - The signal chain turns the hue (dirty_vcr about 8 degrees): `SignalResponse` returns what leaks between I and Q, `p[2].y` and `p[2].w`.
@@ -46,13 +46,15 @@ A sub library of `gdextension` (see ../AGENTS.md); the effect itself is `openfx/
 - The ghost is one sample, measured by `SignalGhost` at the PEAK of what arrives (the centre of the absolute response was 2 samples late). Colour knob, smear, softness and crawl of the aerial are in the filter taps.
 
 ## The parameter block `p[25]`
-Written by `ProcessorGpuParameters`, read by the include; the include's header lists it. `p[3].y` (scanline shape) is written by `NtscLook.gpu_data`. A new number means: `GPU_PARAMETER_FLOATS`, the size in the include comment, the compositor's UBO, `ntsc_screen.gd` (declaration and loop), `test_cpu.gd`.
+Written by `ProcessorGpuParameters`, read by the include; the include's header lists it. A new number means: `GPU_PARAMETER_FLOATS`, the size in the include comment, the compositor's UBO, `ntsc_screen.gd` (declaration and loop), `test_cpu.gd`.
 
 ## Gotchas
 - A stage is a `#define`; both front ends build their shader at run time from `NtscLook.stage_defines()`. `test_gpu.gd` goes through all 256 sets: run it after touching the include.
 - The filters and noise levels of the signal come from `response.odin`; the sizes of the colour noise, the tracking noise and the row shifts are fits against the CPU picture. To compare a property, render signal only (`use_tape/use_resolution/use_crt` off, `"tv": 0`) both ways on a chart and measure; a whole picture difference hides which part is wrong.
 - The CPU makes the low resolution picture OUT of the signal: the shader reads the signal's samples without the grid (`ntsc_read`) around the centre of a low resolution pixel.
 - The compositor encodes the 3D picture once in a pass of its own: encoding in `NTSC_FETCH` cost about half as much again. Compare with `test_gpu.tscn -- out [picture.png]` (it prints the mean difference and saves the pictures); for noisy looks look at the pictures, the number punishes any grain.
+- The tube is compared alone in `test_gpu.gd` (limits 4 and 5; 8 and 10 before 2026-12-07). A late glow (`glow_late`, the glow_gauss looks) is added after beam and mask, scaled by what they let through (`p[1].y` is the mask's mean, 0 for an early glow). The two line beam wraps a place past its two lines to the next one, or its light is lost (6 levels darker).
+- With `NTSC_LINES` the glow reads `ntsc_lines`, else the untreated source: the two ways agree only without glow.
 - The CRT beam must not clamp the distance to its scanline: with one line to each pixel row the picture got a third too bright.
 - `test_gpu.tscn` and `bench_gpu.tscn` need a window and run ONLY through `gdextension/tool/window_test` (from odin_utilities): visual testing happens on the chosen display (`demo_kit/monitor.txt`). `test_display.gd` makes a scene refuse otherwise; a new windowed scene calls it first. `--renderer gl_compatibility` tests the screen shader there.
 - `bench_gpu.tscn` gives the costs in README (`--viewport 480x270`; it draws into a SubViewport, so the window and display size do not matter). Run it after touching the include and update the tables when they move.

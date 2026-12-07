@@ -164,8 +164,6 @@ func gpu_data(size: Vector2i, at_frame: int) -> Array:
 	var out: Array = []
 	if p != null:
 		var parameters: PackedFloat32Array = p.gpu_parameters(size.x, size.y, at_frame)
-		var scan_shape: float = p.get_control("crt_scan_shape")
-		parameters[13] = scan_shape
 		var table: PackedFloat32Array = p.tape_rows(tape_rows, at_frame)
 		out = [parameters, table.to_byte_array()]
 	_lock.unlock()

@@ -11,7 +11,8 @@
 - [ ] (low) Camera left out on the GPU: the colour mosaic and grain of a one chip sensor (minidv_tape), woven and blended interlaced fields
 - [x] Signal stage of the shaders closer to the CPU: filters and noise measured from the CPU chain
 - [x] Dirty VCR "20 off": nearly all noise on other pixels (floor 19); the tape's grain and blur and the signal's hue turn fixed on the way
-- [ ] (low) Saturated colours: signal + CRT on the test chart is 6.9 from the exact picture after a blur, the two exact pictures 1.7 (a photograph: 3.2 and 1.4); not looked into
+- [x] Signal + CRT on the test chart was far from the exact picture: not the colours but the tube (glow added in the wrong place and without the signal's colours, light of the two line beam lost, the beam shape of the control instead of the tube style's)
+- [ ] (low) What is left on that chart is fine detail (8 pixel checker rows) and noise: signal + CRT 3.4 to 5.0 blurred against 1.5 to 3.6 for two exact pictures; medium_vhs on the photograph went from 5.2 to 5.5 blurred with the tube fixes
 - [ ] (low) Without the signal stage the deck's colour blur of slow speeds and copies is not drawn
 - [ ] (low) Signal stage leftovers: snow, tracking noise, head switch and edge wave are hand fits; chroma delay downwards, chroma loss of whole lines and comb filters across rows are not drawn
 - [x] GPU cost at 1080p and 4K on an RTX 2070 SUPER (`bench_gpu.tscn`, tables in README)
