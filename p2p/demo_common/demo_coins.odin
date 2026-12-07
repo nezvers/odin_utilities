@@ -136,6 +136,11 @@ join :: proc(text: string) {
         say("that is not a host's code (or it is of another version)")
         return
     }
+    // joining starts at once when a link is opened, and this game only ever hosts on the listed relays
+    if invite.derp_server == p2p.DERP_CUSTOM {
+        say("that code names a relay of its own, which this game does not use")
+        return
+    }
     say("")
     if !open_link() { return }
     game.hosting = false

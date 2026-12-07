@@ -101,7 +101,7 @@ PeerProbeReceived :: proc(link: ^Link, peer: ^Peer, body: []byte) {
 PeerProbeAnswered :: proc(peer: ^Peer, body: []byte, now_ms: i64) {
     if len(body) < 8 { return }
     seq: u32 = GetU32BE(body[0:])
-    slot: ^Probe = &peer.meter.probes[int(seq) % PROBE_RING]
+    slot: ^Probe = &peer.meter.probes[seq % PROBE_RING]       // unsigned: int is 32 bits in a page
     if !slot.used || slot.seq != seq || slot.answered { return }
     slot.answered = true
     slot.rtt_ms = f32(now_ms - slot.sent_ms)

@@ -16,6 +16,8 @@ function setP2pWasmMemory(memory) {
 
 const P2P_ICE_WAIT_MS = 2000;        // a description is sent whole: after this it goes with the candidates gathered so far
 const P2P_RTC_QUEUE = 256;           // datagrams kept for the program, more are dropped as a full socket would
+const P2P_RTC_MESSAGE = 2048;	// larger than anything a link sends
+const P2P_WS_QUEUE_BYTES = 4 * 1024 * 1024;
 
 const p2pChannels = new Map();
 let p2pNextChannel = 1;
@@ -43,7 +45,13 @@ const p2pJsImports = {
 			}
 		},
 		p2p_page_code: function (pointer, capacity) {
-			const code = new TextEncoder().encode(decodeURIComponent(location.hash.slice(1)));
+			let text = location.hash.slice(1);
+			try {
+				text = decodeURIComponent(text);
+			} catch (error) {
+				// a link with a stray "%": not a code, but no reason to stop the page
+			}
+			const code = new TextEncoder().encode(text);
 			const length = Math.min(code.length, capacity);
 			p2pBytes(pointer, length).set(code.subarray(0, length));
 			return length;
@@ -66,7 +74,7 @@ const p2pJsImports = {
 			}
 			const connection = entry.connection;
 			entry.channel.onmessage = (event) => {
-				if (event.data instanceof ArrayBuffer && entry.queue.length < P2P_RTC_QUEUE) {
+				if (event.data instanceof ArrayBuffer && event.data.byteLength <= P2P_RTC_MESSAGE && entry.queue.length < P2P_RTC_QUEUE) {
 					entry.queue.push(new Uint8Array(event.data));
 				}
 			};
@@ -154,10 +162,19 @@ const p2pJsImports = {
 				return 0;
 			}
 			socket.binaryType = "arraybuffer";
-			const entry = { socket: socket, queue: [], offset: 0 };
+			const entry = { socket: socket, queue: [], offset: 0, bytes: 0 };
 			socket.onmessage = (event) => {
 				if (event.data instanceof ArrayBuffer && event.data.byteLength > 0) {
 					entry.queue.push(new Uint8Array(event.data));
+					entry.bytes += event.data.byteLength;
+					// a hidden tab stops reading: the stream cannot lose a piece, so give the connection up (it is made again)
+					if (entry.bytes > P2P_WS_QUEUE_BYTES) {
+						entry.queue = [];
+						entry.offset = 0;
+						entry.bytes = 0;
+						socket.onmessage = null;
+						socket.close();
+					}
 				}
 			};
 			const id = p2pNextSocket++;
@@ -196,6 +213,7 @@ const p2pJsImports = {
 				copied += count;
 				entry.offset += count;
 				if (entry.offset === head.length) {
+					entry.bytes -= head.length;
 					entry.queue.shift();
 					entry.offset = 0;
 				}

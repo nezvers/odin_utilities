@@ -148,6 +148,7 @@ What to expect:
 - The direct channel needs the two NATs to let it through (there is no WebRTC TURN server): where they do not, the players stay on the relay and everything works as before.
   A channel that dies or goes quiet for 3 s hands the connection back to the relay, so the relay connection is kept.
 - **A direct channel shows each player the other's public IP address**, as any direct connection does. `LinkConfig.no_webrtc` keeps a page or program on the relay, which hides it (`relay_only` and `derp_only` do too).
+  A game that joins as soon as a link is opened (the sample does) does this without asking: whoever made the link learns the address of whoever opens it. Ask first in a game where that matters.
 - On the relay, a WebSocket is a TCP stream: a packet lost on the way delays everything behind it, unreliable messages and lanes included. The direct channel is unordered and
   never resends (the `Link` does that), like UDP.
 - A browser stops running a hidden tab's frames. `LinkUpdate` then stops too, and after 8 s the others report the page as lost.
@@ -215,6 +216,7 @@ Nothing here depends on one company: the relay is one candidate path among other
 - **Find out what is wrong:** `odin run tool/derp -- diagnose` checks the internet first (so a dead network is not mistaken for a dead relay), probes the relays,
   gives a verdict with the reason, fetches the current list from Tailscale and lists what to do. `odin run tool/derp -- map derpmap.txt` fetches the live list
   (about 95 servers in 28 regions on 2026-11-17, several per region) with our own HTTPS client and saves it; `probe derpmap.txt` (or `probe name1 name2`) tests those.
+- A channel by name needs its host to answer whoever asks: set `LinkConfig.discoverable` for that host only. A code that names a relay of its own may only give `name[:port]`.
 - **Use any relay by name:** `chat --derp-host derp.example.com[:port]`, `LinkDerpBeginHost(link, "name", now)`, `amsg <channel> --derp-host name`. The code carries the
   name (invite format 4: server number 255 + name, up to 48 characters), so the other side needs nothing else. Names from the list that `map` fetched work, so a
   renamed or moved Tailscale relay is a one word change, and a server that does not use fast start (it answers `101 Switching Protocols` first) is understood.

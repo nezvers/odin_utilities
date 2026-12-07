@@ -267,3 +267,21 @@ RtcLimitsNewAttemptsTest :: proc(t: ^testing.T) {
     }
     testing.expect_value(t, pair.fake[answerer].opened, opened + 1)
 }
+
+// The same offer again, after the attempt it made has failed, is a new attempt too and waits its turn
+@(test)
+RtcLimitsRepeatedOffersTest :: proc(t: ^testing.T) {
+    pair: ^RtcPair = rtc_pair(t, true, true)
+    defer rtc_pair_free(pair)
+    SimPump(pair.a, pair.b, &pair.now, 800)
+    answerer: int = 0 if pair.a.id > pair.b.id else 1
+    links: [2]^Link = {pair.a, pair.b}
+    pair.fake[answerer].broken = true
+    opened: int = pair.fake[answerer].opened
+    generation: u8 = links[answerer].rtc.peers[0].generation + 1
+    for _ in 0 ..< 30 {
+        rtc_offer(pair, links[1 - answerer], DerpEndpoint(0), generation, true)
+        SimPump(pair.a, pair.b, &pair.now, 4)
+    }
+    testing.expect_value(t, pair.fake[answerer].opened, opened + 1)
+}

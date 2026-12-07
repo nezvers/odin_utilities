@@ -295,6 +295,7 @@ MessengerOpen :: proc(m: ^Messenger, config: MessengerConfig, now_ms: i64) -> bo
         if config.role == .HOST {
             link_config.derp_private = m.channel_private          // the host IS the channel key at the relay
             link_config.derp_private_set = true
+            link_config.discoverable = true                       // that is what a channel by name is
         }
     }
     if !p2p.LinkInit(&m.link, link_config) {
@@ -615,6 +616,7 @@ Search :: proc(m: ^Messenger, now_ms: i64) {
             p2p.LinkDerpClose(&m.link)
             m.link.config.derp_private = m.channel_private
             m.link.config.derp_private_set = true
+            m.link.config.discoverable = true
             m.derp_finding = false
             if DerpStart(m, now_ms) {
                 m.phase = .HOSTING_WAIT

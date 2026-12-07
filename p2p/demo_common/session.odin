@@ -15,6 +15,7 @@ INPUT_KEPT :: 128               // a guest remembers this many ticks to replay (
 SNAPSHOT_EVERY :: 2             // ticks: 30 a second
 HISTORY :: 32                   // snapshots kept for the others to be drawn from
 DRAIN_TICKS :: 30               // host: inputs that waited this long without the queue ever emptying are lag, not a buffer
+BURST :: 16                     // host: how many ticks of a guest may be made up at once; over time it moves one a tick, however fast it sends
 BEHIND :: f32(6)                // ticks the others are drawn in the past: three snapshots, so a late one does not stop them
 
 MESSAGE_INPUT :: u8('I')        // newest tick u32, count u8, buttons of the ticks ending there (oldest first)
@@ -39,6 +40,7 @@ Remote :: struct {
     newest: u32,                        // the last it sent
     low: u32,                           // the shortest the queue of its inputs was lately
     watched: u32,                       // ticks `low` has been looked for
+    ahead: u32,                         // inputs applied beyond one a tick lately, at most BURST
 }
 
 Session :: struct {
@@ -131,22 +133,7 @@ host_tick :: proc(session: ^Session, buttons: Buttons, now_ms: i64) {
             if !player.present {
                 match_join(&session.match, index)
             }
-            // one input a tick as the guest made them; two when they have piled up (a burst after a hiccup), and once in a while when a
-            // short queue never emptied: each tick left waiting there is 17 ms more before a key of the guest does anything
-            remote: ^Remote = &session.remotes[i]
-            waiting: u32 = remote.newest - remote.applied
-            remote.low = waiting if remote.watched == 0 else min(remote.low, waiting)
-            remote.watched += 1
-            drain: bool
-            if remote.watched >= DRAIN_TICKS {
-                drain = remote.low > 1
-                remote.watched = 0
-            }
-            for _ in 0 ..< (2 if waiting > 4 || drain else 1) {
-                if remote.applied >= remote.newest { break }
-                remote.applied += 1
-                player.position = move(player.position, remote.buttons[remote.applied % INPUT_KEPT])
-            }
+            remote_move(&session.remotes[i], player)
         }
     }
     match_collect(&session.match)
@@ -156,6 +143,28 @@ host_tick :: proc(session: ^Session, buttons: Buttons, now_ms: i64) {
             buffer: [p2p.MAX_PAYLOAD]byte
             p2p.LinkSend(session.link, i, snapshot_write(session, i, buffer[:]), false, now_ms)
         }
+    }
+}
+
+// One host tick of one guest.
+@(private)
+remote_move :: proc(remote: ^Remote, player: ^Player) {
+    remote.ahead -= min(remote.ahead, 1)        // a tick of time has passed
+    // one input a tick as the guest made them; two when they have piled up (a burst after a hiccup), and once in a while when a
+    // short queue never emptied: each tick left waiting there is 17 ms more before a key of the guest does anything
+    waiting: u32 = remote.newest - remote.applied
+    remote.low = waiting if remote.watched == 0 else min(remote.low, waiting)
+    remote.watched += 1
+    drain: bool
+    if remote.watched >= DRAIN_TICKS {
+        drain = remote.low > 1
+        remote.watched = 0
+    }
+    for _ in 0 ..< (2 if waiting > 4 || drain else 1) {
+        if remote.applied >= remote.newest || remote.ahead >= BURST { break }
+        remote.ahead += 1
+        remote.applied += 1
+        player.position = move(player.position, remote.buttons[remote.applied % INPUT_KEPT])
     }
 }
 
@@ -225,9 +234,10 @@ session_receive :: proc(session: ^Session) {
 input_read :: proc(remote: ^Remote, reader: ^serial.Reader) {
     newest: u32 = serial.ReadU32(reader)
     count: u32 = u32(serial.ReadU8(reader))
-    if !serial.ReaderOk(reader) || count > INPUT_REPEAT || count > newest || newest <= remote.newest { return }
+    if !serial.ReaderOk(reader) || count == 0 || count > INPUT_REPEAT || count > newest || newest <= remote.newest { return }
     first: u32 = newest - count + 1
-    for tick := first; tick <= newest; tick += 1 {
+    for offset in 0 ..< count {                 // not `tick <= newest`: that never ends for the largest tick
+        tick: u32 = first + offset
         buttons: Buttons = Buttons(serial.ReadU8(reader))
         if tick > remote.newest && serial.ReaderOk(reader) {
             remote.buttons[tick % INPUT_KEPT] = buttons
@@ -239,6 +249,12 @@ input_read :: proc(remote: ^Remote, reader: ^serial.Reader) {
         remote.applied = first - 1
     }
     remote.newest = newest
+}
+
+// A place a square or a coin can be: not outside the arena, and not "not a number" (which every comparison refuses).
+@(private)
+in_arena :: proc(position: [2]f32) -> bool {
+    return position.x >= 0 && position.x <= ARENA.x && position.y >= 0 && position.y <= ARENA.y
 }
 
 @(private)
@@ -259,6 +275,13 @@ snapshot_read :: proc(session: ^Session, reader: ^serial.Reader) {
         player.position.x = serial.ReadF32(reader)
         player.position.y = serial.ReadF32(reader)
         player.score = serial.ReadU16(reader)
+    }
+    // a host is another person's program: its numbers go into prediction and drawing
+    for coin in coins {
+        if !in_arena(coin) { return }
+    }
+    for player in snapshot.players {
+        if player.present && !in_arena(player.position) { return }
     }
     // unreliable: it can be damaged in shape by an old version, or arrive after a newer one
     if !serial.ReaderOk(reader) || me < 1 || me >= MAX_PLAYERS || !snapshot.players[me].present || snapshot.tick <= session.newest { return }
