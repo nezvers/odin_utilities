@@ -1,5 +1,6 @@
 extends Node
-## What the effect costs on the GPU: `godot --path . bench_gpu.tscn [-- picture.png]` (needs a window and Forward+ or Mobile).
+## What the effect costs on the GPU (needs a window and Forward+ or Mobile), from odin_utilities:
+## `odin run gdextension/tool/window_test -- gdextension/godot_ntsc/godot_project bench_gpu.tscn --viewport 480x270 [-- picture.png]`
 ## The picture is drawn into a SubViewport of the measured size, so it does not depend on the display. Every number is the median of many frames.
 ## "compositor" and "screen": the render time of the viewport with that front end minus without it, so the two compare. "stamps": only the two passes of the compositor, from its own time stamps.
 ## The GPU clock is printed next to each result: a light load lets the GPU run slowly, which makes the milliseconds larger.
@@ -37,6 +38,9 @@ var _viewport := SubViewport.new()
 
 
 func _ready() -> void:
+	if not preload("res://test_display.gd").allowed():
+		get_tree().quit(1)
+		return
 	if RenderingServer.get_rendering_device() == null:
 		print("no rendering device: use the Forward+ or Mobile renderer")
 		get_tree().quit(1)
