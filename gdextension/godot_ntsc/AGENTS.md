@@ -15,4 +15,5 @@ Written by `ProcessorGpuParameters`, read by the include; the include's header l
 - The mapping of the signal stage's controls to the shader is a fit against the CPU picture, not a derivation. Compare with `test_gpu.tscn -- out [picture.png]` (it prints the mean difference and saves the pictures); for noisy looks look at the pictures, the number punishes any grain.
 - The CRT beam must not clamp the distance to its scanline: with one line to each pixel row the picture got a third too bright.
 - `test_gpu.tscn` needs a window. Run it passive and on the second display: write `godot_project/override.cfg` with `[display]` / `window/size/no_focus=true`, pass `--position X,Y`, delete the file after. `--rendering-method gl_compatibility` tests the screen shader there.
+- `bench_gpu.tscn` gives the costs in README (run it the same passive way; it draws into a SubViewport, so the window and display size do not matter). Run it after touching the include and update the tables when they move.
 - A script error in a `--script` run leaves Godot running: always give `--quit-after`.

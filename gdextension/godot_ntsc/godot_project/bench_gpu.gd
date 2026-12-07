@@ -1,0 +1,146 @@
+extends Node
+## What the effect costs on the GPU: `godot --path . bench_gpu.tscn [-- picture.png]` (needs a window and Forward+ or Mobile).
+## The picture is drawn into a SubViewport of the measured size, so it does not depend on the display. Every number is the median of many frames.
+## "compositor" and "screen": the render time of the viewport with that front end minus without it, so the two compare. "stamps": only the two passes of the compositor, from its own time stamps.
+## The GPU clock is printed next to each result: a light load lets the GPU run slowly, which makes the milliseconds larger.
+
+const SIZES := [Vector2i(1920, 1080), Vector2i(3840, 2160)]
+const STAGES := ["use_signal", "use_tape", "use_resolution", "use_crt", "use_glow"]
+const SETS := [
+	["signal", ["use_signal"]],
+	["tape", ["use_tape"]],
+	["resolution", ["use_resolution"]],
+	["crt", ["use_crt"]],
+	["crt + glow", ["use_crt", "use_glow"]],
+	["signal + tape", ["use_signal", "use_tape"]],
+	["everything", ["use_signal", "use_tape", "use_resolution", "use_crt", "use_glow"]],
+]
+const LOOKS := ["clean_crt", "crt_aperture_mask", "mild_vhs", "medium_vhs", "dirty_vcr"]
+const WARM_UP := 40
+const FRAMES := 160
+
+var _look := NtscLook.new()
+var _effect := NtscCompositorEffect.new()
+var _screen := NtscScreen.new()
+var _viewport := SubViewport.new()
+
+
+func _ready() -> void:
+	if RenderingServer.get_rendering_device() == null:
+		print("no rendering device: use the Forward+ or Mobile renderer")
+		get_tree().quit(1)
+		return
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	Engine.max_fps = 0
+	_build_viewport()
+	_run()
+
+
+func _build_viewport() -> void:
+	var picture: Image
+	var arguments := OS.get_cmdline_user_args()
+	if arguments.size() > 0:
+		picture = Image.load_from_file(arguments[0])
+	else:
+		var noise := FastNoiseLite.new()
+		noise.frequency = 0.02
+		picture = noise.get_image(960, 540)
+	picture.convert(Image.FORMAT_RGBA8)
+	_viewport.own_world_3d = true
+	_viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+	add_child(_viewport)
+	var camera := Camera3D.new()
+	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	camera.size = 3.0
+	camera.position = Vector3(0, 0, 2)
+	_viewport.add_child(camera)
+	var quad := MeshInstance3D.new()
+	var mesh := QuadMesh.new()
+	mesh.size = Vector2(3.0 * 16.0 / 9.0, 3.0)
+	quad.mesh = mesh
+	var material := StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.albedo_texture = ImageTexture.create_from_image(picture)
+	quad.material_override = material
+	_viewport.add_child(quad)
+	var world := WorldEnvironment.new()
+	world.environment = Environment.new()
+	var compositor := Compositor.new()
+	compositor.compositor_effects = [_effect]
+	world.compositor = compositor
+	_viewport.add_child(world)
+	var layer := CanvasLayer.new()
+	_viewport.add_child(layer)
+	layer.add_child(_screen)
+	_effect.look = _look
+	_screen.look = _look
+	RenderingServer.viewport_set_measure_render_time(_viewport.get_viewport_rid(), true)
+
+
+## [median, 90th percentile]
+func _middle(values: Array[float]) -> Array:
+	values.sort()
+	return [values[values.size() / 2], values[values.size() * 9 / 10]]
+
+
+func _clock() -> String:
+	var output: Array = []
+	if OS.execute("nvidia-smi", ["--query-gpu=clocks.gr", "--format=csv,noheader"], output) != 0:
+		return "?"
+	return str(output[0]).strip_edges()
+
+
+## [viewport median, viewport 90th, effect median, effect 90th, clock]
+func _sample(compositing: bool, screening: bool) -> Array:
+	_effect.enabled = compositing
+	_screen.visible = screening
+	for k in WARM_UP:
+		await RenderingServer.frame_post_draw
+	var whole: Array[float] = []
+	var own: Array[float] = []
+	for k in FRAMES:
+		await RenderingServer.frame_post_draw
+		whole.append(RenderingServer.viewport_get_measured_render_time_gpu(_viewport.get_viewport_rid()))
+		own.append(_effect.gpu_milliseconds)
+	return _middle(whole) + _middle(own) + [_clock()]
+
+
+func _measure(title: String) -> void:
+	var off := await _sample(false, false)
+	var composited := await _sample(true, false)
+	var screened := await _sample(false, true)
+	print("%-18s | compositor %5.2f ms (stamps %5.2f, 90%% %5.2f) %9s | screen %5.2f ms %9s" % [
+		title, composited[0] - off[0], composited[2], composited[3], composited[4], screened[0] - off[0], screened[4]])
+
+
+func _run() -> void:
+	print("GPU: ", RenderingServer.get_video_adapter_name())
+	_look.animate = true
+	for size in SIZES:
+		_viewport.size = size
+		_screen.size = Vector2(size)
+		print("--- %d x %d: single stages (the controls of dirty_vcr)" % [size.x, size.y])
+		_look.look_path = "res://looks/dirty_vcr.json"
+		_look.overrides = {"resolution": 1, "crt_glow": 0.3}
+		for entry in SETS:
+			for stage in STAGES:
+				_look.set(stage, entry[1].has(stage))
+			await _measure(entry[0])
+		print("--- %d x %d: the looks" % [size.x, size.y])
+		_look.overrides = {}
+		for stage in STAGES:
+			_look.set(stage, true)
+		for look_name in LOOKS:
+			_look.look_path = "res://looks/%s.json" % look_name
+			await _measure(look_name)
+		var start := Time.get_ticks_usec()
+		for k in 100:
+			_look.gpu_data(size, k)
+		print("CPU for the shader data, a frame (dirty_vcr, tape on): %.2f ms" % ((Time.get_ticks_usec() - start) / 100000.0))
+		_look.use_tape = false
+		start = Time.get_ticks_usec()
+		for k in 100:
+			_look.gpu_data(size, k)
+		print("CPU for the shader data, a frame (tape off): %.3f ms" % ((Time.get_ticks_usec() - start) / 100000.0))
+		_look.use_tape = true
+	get_tree().quit(1 if _effect.failed else 0)
