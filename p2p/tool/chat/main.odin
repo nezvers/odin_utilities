@@ -284,6 +284,7 @@ Chat :: proc(is_host: bool, name: string, config: p2p.LinkConfig, use_stun: bool
                 fmt.printfln("  %s", p2p.DerpAdvice(link.derp.failure_kind))
                 fmt.println("  It keeps trying in the background; codes made now have no relay in them. `odin run p2p/tool/derp -- diagnose` tells more.")
             case .DERP_HOST_FOUND:                        // channel rendezvous is for programs (ai_messaging), not this chat
+            case .BIG_RECEIVED, .BIG_SENT, .BIG_REFUSED:  // the chat sends no large messages
             case .DERP_LOST:
                 fmt.printfln("The DERP relay connection was lost (%s): reconnecting by itself.", link.derp.failure)
             case .DERP_SWITCHED:

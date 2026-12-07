@@ -224,6 +224,23 @@ Delay of a message in ms on a simulated line (`odin run tool/bench`: a 100 byte 
 | 40 ms, 10% | 64 | 136 | 216 |
 | 100 ms, 2% | 120 | 128 | 136 |
 
+### Lanes
+`LinkSend(link, peer, data, true, now, lane)` with `lane` 0 to 3: messages arrive in the order of sending **within their lane**. A lost message holds back only later ones of its lane.
+Keep the game on lane 0 and put bulk data elsewhere: lanes other than 0 may fill only 48 of the 64 slots, and lane 0 may go 4 KB past the limit of unacknowledged bytes.
+
+### Several messages in one datagram
+Every datagram costs about 60 bytes of headers and encryption. With `LinkConfig.pack` set, `LinkSend` only collects and `LinkFlush(link, now)`, called after the sends of a frame, sends
+them in as few datagrams as fit, reliable and unreliable ones separately. Without `LinkFlush` they leave at the next `LinkUpdate`, which is a frame of delay.
+
+### Large messages (a level, a saved game)
+```odin
+p2p.LinkBigReceiveInto(link, peer, buffer)      // receiver, before it is sent: where it goes
+p2p.LinkBigSend(link, peer, data)               // sender: keep `data` unchanged until BIG_SENT
+// receiver, on the BIG_RECEIVED event:           p2p.LinkBigReceived(link, peer), read it before the next LinkUpdate
+```
+Cut into reliable pieces on lane 1, one at a time per peer and direction; `LinkBigProgress` for a bar. One that does not fit the buffer is dropped (`BIG_REFUSED` on the receiver; the
+sender still sees `BIG_SENT`).
+
 Send often and call `LinkUpdate` every frame: a longer frame adds to every one of these figures. For inputs and positions that are stale after a frame, use unreliable messages and repeat
 the last few inputs inside each one.
 
