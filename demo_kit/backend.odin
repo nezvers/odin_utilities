@@ -196,6 +196,21 @@ DrawTextFont :: proc(ctx: ^Context, font: Font, text: string, position: Vec2, si
     ctx.backend.draw_text_font(ctx.backend, font, text, position, size, color)
 }
 
+// For backends: a slot of their texture table for a new texture, a freed one first, else the next one never used; 0 (TEXTURE_NONE) when the table is full. Index 0 is never handed out.
+// A backend that counted up and never reused ran out after 63 textures: a demo that makes one per render stopped showing pictures for the rest of the run, in every demo.
+TextureSlotTake :: proc(used: []bool, count: ^u32) -> u32 {
+    for i in 1 ..= count^ {
+        if !used[i] {
+            used[i] = true
+            return i
+        }
+    }
+    if int(count^) + 1 >= len(used) { return 0 }
+    count^ += 1
+    used[count^] = true
+    return count^
+}
+
 TextureLoad :: proc(ctx: ^Context, bytes: []u8) -> Texture {
     return ctx.backend.texture_load(ctx.backend, bytes)
 }
