@@ -8,10 +8,16 @@ A sub library of `gdextension` (see ../AGENTS.md); the effect itself is `openfx/
 - `godot_project/addons/ntsc/`: `ntsc_look.gd` (look + stage switches), `ntsc_screen.gd`, `ntsc_compositor_effect.gd`, `shaders/ntsc_core.gdshaderinc` (all picture math, shared by both).
 - The shader side is GDScript and GLSL because `gdextension` has no virtuals with arguments and no RID kind, which a `CompositorEffect` in Odin would need.
 
+## Camera and capture
+- `ntsc_camera.gdshaderinc` is compute only: the shrink to the capture picture (with the aliasing point samples, also used by the codec alone), the meter (atomics into a storage buffer), one group that solves exposure, flare, noise and smear, then pixels, reduction and detail circuit. The numbers come from `ntsc.CaptureGpuData` (`openfx/example_ntsc/gpu_rows.odin`); the shader repeats the constants of `camera.odin`: change both.
+- Order as the exact effect: shrink, camera, codec, all on the capture picture, then the full size shader.
+- A camera slower than the source keeps its capture picture (`shrunk`, allocated even at full size then) until `[7]` changes.
+- A pass declares only the bindings it uses: Godot refuses a uniform set that does not cover every declared one.
+
 ## TV and codec
 - Both are computed from the CPU code (`ntsc.TvGpuRows`, `ntsc.CompGpuData` in `openfx/example_ntsc/gpu_rows.odin`, each tested against the exact pass): change the effect and these follow. The row table is `TABLE_ROW_FLOATS`: 3 texels of the tape, 1 of the TV.
 - Everything that samples the picture has to go through `ntsc_tv` (the glow forgot once: a second, unrolled picture).
-- `ntsc_codec.gdshaderinc` is compute only (one macroblock a group, 12 KB of shared memory). It works on the capture picture (`ntsc.CaptureSize`: the downscale's, else at most 1280 across), like the exact effect. "Last picture" loss is a block that is not written, so the texture keeps the frame before.
+- `ntsc_codec.gdshaderinc` is compute only (one macroblock a group, 12 KB of shared memory). It works on the capture picture (`ntsc.CaptureSize`: the downscale's, else at most 1280 across), like the exact effect. "Last picture" loss is a block that is not written, so the texture keeps the frame before (not on the first frame of a texture: `push.axis`; a look that lost many blocks read as 16 off the exact picture until then).
 - `test_gpu.tscn` compares each of these alone with the exact picture (limits near zero): a failure there is a real difference, not grain. Its rounding is sensitive: the codec rounds its input to 8 bits as the CPU's input is.
 - The ghost is one sample, measured by `SignalGhost` at the PEAK of what arrives (the centre of the absolute response was 2 samples late). Colour knob, smear, softness and crawl of the aerial are in the filter taps.
 
@@ -19,7 +25,7 @@ A sub library of `gdextension` (see ../AGENTS.md); the effect itself is `openfx/
 Written by `ProcessorGpuParameters`, read by the include; the include's header lists it. `p[3].y` (scanline shape) is written by `NtscLook.gpu_data`. A new number means: `GPU_PARAMETER_FLOATS`, the size in the include comment, the compositor's UBO, `ntsc_screen.gd` (declaration and loop), `test_cpu.gd`.
 
 ## Gotchas
-- A stage is a `#define`; both front ends build their shader at run time from `NtscLook.stage_defines()`. `test_gpu.gd` goes through all 32 sets: run it after touching the include.
+- A stage is a `#define`; both front ends build their shader at run time from `NtscLook.stage_defines()`. `test_gpu.gd` goes through all 256 sets: run it after touching the include.
 - The filters and noise levels of the signal come from `response.odin`; the sizes of the colour noise, the tracking noise and the row shifts are fits against the CPU picture. To compare a property, render signal only (`use_tape/use_resolution/use_crt` off, `"tv": 0`) both ways on a chart and measure; a whole picture difference hides which part is wrong.
 - The CPU makes the low resolution picture OUT of the signal: the shader reads the signal's samples without the grid (`ntsc_read`) around the centre of a low resolution pixel.
 - The compositor encodes the 3D picture once in a pass of its own: encoding in `NTSC_FETCH` cost about half as much again. Compare with `test_gpu.tscn -- out [picture.png]` (it prints the mean difference and saves the pictures); for noisy looks look at the pictures, the number punishes any grain.
