@@ -7,6 +7,7 @@ import "core:fmt"
 import "../../../karl2d"
 import kit "../../../demo_kit"
 import kit_karl2d "../../../demo_kit/glue_karl2d"
+import p2p "../.."
 import demo_common "../../demo_common"
 
 runner: kit.Runner
@@ -26,7 +27,10 @@ step :: proc() -> bool {
     // a line in the console now and then: what build_web --play (and a curious player) can see
     if snapshots := demo_common.game.session.snapshots; snapshots >= said + 60 {
         said = snapshots
-        fmt.printfln("coins: playing as player %d, snapshots %d, correction %.2f", demo_common.game.session.me, snapshots, demo_common.game.session.correction)
+        link: ^p2p.Link = demo_common.game.link
+        stats: p2p.PeerStats = p2p.LinkPeerStats(link, 0, p2p.LinkNow())
+        fmt.printfln("coins: playing as player %d, snapshots %d, correction %.2f, route %v, ping %.0f", demo_common.game.session.me, snapshots, demo_common.game.session.correction,
+            p2p.LinkPeerPath(link, 0), stats.rtt_ms)
     }
     return running
 }

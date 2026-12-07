@@ -75,6 +75,7 @@ PacketKind :: enum u8 {
     PROBE_ACK,                      // seq u32, packets opened u32
     DATA_REPEATED,                  // ack u16, mask u64, then reliable messages, each: seq u16, after u8, length u16, bytes
     DATA_PACKED,                    // unreliable messages, each: length u16, bytes
+    RTC,                            // a piece of a direct channel's description, through the relay (rtc.odin); ignored without a driver
 }
 
 // How the NAT chooses the public port of a socket (RFC 4787 mapping behavior), measured by asking several STUN servers.
@@ -152,6 +153,7 @@ LinkConfig :: struct {
     // Put only the TURN relayed address in the code (once the relay is ready): the peer never learns this computer's own
     // addresses, and the whole conversation goes through the relay. For privacy, and for testing a relay end to end.
     relay_only: bool,
+    no_webrtc: bool,                // a page: stay on the relay, peers never learn each other's addresses
     no_ipv6: bool,                  // do not open the IPv6 socket
     // An IPv6 address to offer instead of the one found on the network cards (simulated network, tests).
     local_v6: net.IP6_Address,
@@ -286,6 +288,7 @@ Link :: struct {
     portmap: ^PortMapState,         // set by LinkPortMap, given back by LinkClose
     turn: TurnClient,               // see LinkTurnBegin
     derp: DerpPath,                 // see LinkDerpBegin
+    rtc: Rtc,                       // direct channels beside the relay, rtc.odin
     filter_state: FilterState,
     filter_server: int,
     filter_txid: StunTxId,
@@ -337,14 +340,23 @@ LinkClear :: proc(link: ^Link) {
 }
 
 LinkClose :: proc(link: ^Link) {
+    // the goodbyes first: closing the relay or a channel takes the way they travel with it
+    if link.open {
+        for &peer, slot in link.peers {
+            if peer.state != .CONNECTED {
+                continue
+            }
+            LinkSendPacket(link, &peer, peer.endpoint, .CLOSE, nil, nil, peer.via_relay)
+            // the channel drops what it has not sent when it closes, so it is said through the relay too
+            if peer.has_derp && peer.endpoint == RtcEndpoint(slot) {
+                LinkSendPacket(link, &peer, DerpEndpoint(slot), .CLOSE, nil, nil, true)
+            }
+        }
+    }
+    LinkRtcClose(link)
     LinkDerpClose(link)
     if !link.open {
         return
-    }
-    for &peer in link.peers {
-        if peer.state == .CONNECTED {
-            LinkSendPacket(link, &peer, peer.endpoint, .CLOSE, nil, nil, peer.via_relay)
-        }
     }
     LinkPlatformClose(link)
     link.open = false
@@ -354,6 +366,10 @@ LinkClose :: proc(link: ^Link) {
 LinkSendRaw :: proc(link: ^Link, to: net.Endpoint, data: []byte) {
     if slot, is_derp := DerpEndpointSlot(to); is_derp {
         LinkDerpSend(link, slot, data)
+        return
+    }
+    if slot, is_rtc := RtcEndpointSlot(to); is_rtc {
+        LinkRtcSend(link, slot, data)
         return
     }
     if link.transport.send != nil {
@@ -828,6 +844,9 @@ LinkPeerPath :: proc(link: ^Link, peer: int) -> PeerPath {
     }
     if link.peers[peer].via_relay {
         return .RELAY
+    }
+    if _, is_rtc := RtcEndpointSlot(link.peers[peer].endpoint); is_rtc {
+        return .DIRECT      // its addresses are the browser's business
     }
     return .LAN if IsLanAddress(link.peers[peer].endpoint.address) else .DIRECT
 }
@@ -1327,6 +1346,8 @@ LinkHandleDatagram :: proc(link: ^Link, from: net.Endpoint, data: []byte, now_ms
         if len(body) >= ACK_SIZE {
             LinkHandleAck(peer, GetU16BE(body[0:]), u64(GetU32BE(body[2:])) << 32 | u64(GetU32BE(body[6:])), now_ms)
         }
+    case .RTC:
+        LinkRtcSignal(link, peer_index, body, now_ms)
     case .PROBE:
         PeerProbeReceived(link, peer, body)
     case .PROBE_ACK:
@@ -1548,6 +1569,7 @@ LinkUpdate :: proc(link: ^Link, now_ms: i64) {
     LinkFilterUpdate(link, now_ms)
     TurnUpdate(link, now_ms)
     LinkDerpUpdate(link, now_ms)
+    LinkRtcUpdate(link, now_ms)
     if link.gather == .RUNNING {
         if now_ms - link.gather_start_ms >= GATHER_TIMEOUT_MS {
             LinkGatherFinish(link, now_ms)
