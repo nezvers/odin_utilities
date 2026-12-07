@@ -41,6 +41,7 @@ ShaderSignal :: struct {
     taps: [(LUMA_TAPS / 2 + CHROMA_TAPS) * 4]f32,
     noise_luma, noise_color, noise_cells: f32,      // amplitudes of the shader's noise and cells of its luma noise across the picture
     ghost: Ghost,
+    leak: [2]f32,                                   // of the filtered colour: Q into I, I into Q
 }
 
 Processor :: struct {
@@ -91,10 +92,10 @@ processorSignal :: proc(processor: ^Processor, width, height: int) -> ^ShaderSig
     processor.signal_next = (processor.signal_next + 1) % SIGNAL_SIZES
     s: ^ntsc.Settings = ProcessorSettings(processor)
     luma, i, q: Response
-    SignalResponse(s, height, &luma, &i, &q)
-    // the bandwidth of the deck of NTSCRT, when it is on, is in the same taps: a Gaussian along the row
+    signal.leak.x, signal.leak.y = SignalResponse(s, height, &luma, &i, &q)
+    // the blur of the deck of NTSCRT, when it is on, is in the same taps: a Gaussian along the row with the spread of its filters
     if s.vcr.enabled {
-        sigma: f32 = ntsc.VCR_BANDWIDTH_SIGMA[clamp(s.vcr.generation, 0, 3)] * f32(width)
+        sigma: f32 = math.sqrt(ntsc.VcrLumaSpread(s.vcr, width))
         if sigma > 0.3 {
             kernel: [33]f32
             sum: f32
@@ -260,7 +261,10 @@ ProcessorGpuParameters :: proc(processor: ^Processor, width, height, frame: int,
     p[10] = s.snow_intensity
     // p3: the tape
     if s.vcr.enabled {
-        p[12] = ntsc.VCR_BANDWIDTH_SIGMA[clamp(s.vcr.generation, 0, 3)]
+        // without the signal's taps the shader blurs with three samples (1 2 1) this far apart: their spread is half the distance squared
+        p[12] = math.sqrt(2 * ntsc.VcrLumaSpread(s.vcr, width)) / f32(width)
+        // 0.2487 is the standard deviation of the smooth noise of the shaders, added for two rows
+        p[4] = ntsc.VcrColorGrain(s.vcr, frame) / 0.2487
     }
     p[14] = 1 if s.crt.beam == .SMOOTH else 0
     p[15] = max(640 * s.chroma_noise.frequency, 4)           // cells of the colour noise across the picture
@@ -286,6 +290,7 @@ ProcessorGpuParameters :: proc(processor: ^Processor, width, height, frame: int,
         p[92], p[93], p[94] = signal.ghost.offset, signal.ghost.luma, signal.ghost.direct
         copy(p[96:100], signal.ghost.color[:])
         p[6], p[7], p[8] = signal.noise_luma, signal.noise_color, signal.noise_cells
+        p[9], p[11] = signal.leak.x, signal.leak.y
         // the low resolution picture is made of the signal: a method that averages a block takes noise and jitter with it, nearest keeps them (the shader reads them once a block)
         if s.resolution.enabled && s.resolution.method != .NEAREST && s.resolution.method != .NEAREST_AA {
             wide, tall: f32 = f32(width) / max(p[0], 1), f32(height) / max(p[1], 1)

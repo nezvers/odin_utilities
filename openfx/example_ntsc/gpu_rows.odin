@@ -6,10 +6,18 @@ import "core:math"
 import "core:testing"
 
 // Floats a row, three texels of four:
-//   [0] shift to the right (share of the width)   [1] grain of the whole row (standard deviation, 1 is white)   [2] luma gain      [3] colour gain
+//   [0] shift to the right (share of the width)   [1] rippling grain of the whole row (standard deviation, 1 is white)   [2] luma gain      [3] colour gain
 //   [4 .. 7] extra grain of the damage in each quarter of the row (standard deviation)
-//   [8] share of the colour the damage leaves     [9] black and white dashes expected on this row               [10] 0                      [11] strength of the broad blobs (a damaged stretch of a weak signal)
+//   [8] share of the colour the damage leaves     [9] black and white dashes expected on this row               [10] grain of every pixel (standard deviation)   [11] strength of the broad blobs (a damaged stretch of a weak signal)
 VCR_GPU_ROW_FLOATS :: 12
+
+// The slow streaks of colour noise of the deck on a frame (standard deviation on I and on Q, 1 is white): about 2% of the width long, shared by half with the row above
+VcrColorGrain :: proc(vcr: Vcr, frame: int) -> f32 {
+    if !vcr.enabled { return 0 }
+    _, signal_chroma, _ := vcrSignalLoss(vcr, frame)
+    // a draw of u + u - 1 has 0.408, straight lines between the draws keep 0.816 of it
+    return 0.408 * 0.816 * VCR_CHROMA_GRAIN * VCR_CHROMA_SPEED[int(vcr.speed)] * signal_chroma
+}
 
 // `out` holds `rows * stride` numbers, a row at every `stride`. With the deck switched off every row is left alone.
 // A row does not depend on another: a `runner` shares them over threads, with the same table for any number of them.
@@ -58,9 +66,10 @@ vcrGpuBand :: proc(part, parts: int, arg: rawptr) {
         effects.shift += VcrFoldShift(&job.track, row, rows) + VcrStickyShift(vcr, frame, row, rows)
         // the noise of `sigma * (r1 + r2 - 1)` has a standard deviation of 0.408 sigma
         flat: f32 = 0.408 * (base_noise + effects.noise)
-        ripple: f32 = job.signal_std / 255
+        fine: f32 = 0.408 * 0.816 * VCR_LUMA_GRAIN
         o[0] = effects.shift
-        o[1] = math.sqrt(flat * flat + ripple * ripple)
+        o[1] = job.signal_std / 255
+        o[10] = math.sqrt(flat * flat + fine * fine)
         o[2], o[3] = effects.luma_gain, effects.chroma_gain * color_killer
         row_db, worst_db: f32
         if VcrTrackDamaged(&job.track) {
@@ -313,7 +322,7 @@ test_the_row_table_leaves_a_deck_that_is_off_alone_and_marks_a_damaged_tape :: p
         VcrGpuRows(vcr, frame, rows, table[:])
         for row in 0 ..< rows {
             o: []f32 = table[row * VCR_GPU_ROW_FLOATS:][:VCR_GPU_ROW_FLOATS]
-            testing.expect(t, o[1] > 0, "a worn tape has grain on every row")
+            testing.expect(t, o[1] > 0 && o[10] > 0, "a worn tape has grain on every row")
             if o[4] + o[5] + o[6] + o[7] > 0 { damaged += 1 }
             if abs(o[0]) > 0.01 { shifted += 1 }
         }

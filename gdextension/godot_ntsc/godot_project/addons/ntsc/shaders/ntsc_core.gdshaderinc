@@ -4,8 +4,8 @@
 // (NTSC_CAMERA and NTSC_COMPRESSION are passes of their own in the compositor: ntsc_camera.gdshaderinc, ntsc_codec.gdshaderinc.)
 //
 // p0: low resolution columns, rows, frame, cassette
-// p1: 0, 0, luma noise, chroma noise
-// p2: cells of the luma noise across the picture, 0, snow, 0
+// p1: colour streaks of the tape, 0, luma noise, chroma noise
+// p2: cells of the luma noise across the picture, Q leaking into I, snow, I leaking into Q (the chain turns the hue)
 // p3: tape blur (share of the width), scanline shape, 1 for the one line smooth beam, cells of the colour noise
 // p4: input gamma, output gamma, boost, scanlines
 // p5: beam size dark, bright, mask kind, mask dark
@@ -144,6 +144,7 @@ vec3 ntsc_source(vec2 uv, float pixel) {
             yiq.yz += color.yz * ntsc_read(uv - vec2(color.x * pixel, 0.0)).yz;
         }
     }
+    yiq.yz += vec2(p[2].y * yiq.z, p[2].w * yiq.y);
     if (p[23].z < 1.0) {
         // nothing arrived before the picture starts
         float from = uv.x - p[23].x * pixel;
@@ -170,17 +171,27 @@ vec3 ntsc_source(vec2 uv, float pixel) {
 #endif
 #endif
 #ifdef NTSC_TAPE
+    // what the deck adds, as it does: grain of every pixel, a ripple along the row, slow streaks of colour noise shared by two rows
+    float column = floor(uv.x / pixel);
+    float speck = (ntsc_hash(column, line, frame + 41.0) - 0.5) * 3.464 * t2.z;
+    // the ripple: one smooth noise minus itself half a cell on, 192 cells across (fitted to the resonator of the deck)
+    // (each row starts at a phase of its own: the cells of one row must not stand over those of the next, or they show as columns)
+    float x = uv.x * 192.0 + ntsc_hash(line, frame, 61.0) * 8.0;
+    float ripple = ntsc_noise(x, line, frame + 7.0) - ntsc_noise(x + 0.5, line, frame + 7.0);
+    yiq.x += speck + t0.y * 4.88 * ripple;
+    float streak = uv.x * 47.6 + ntsc_hash(line, frame, 67.0) * 8.0;
+    yiq.y += p[1].x * (ntsc_noise(streak, line, frame + 43.0) + ntsc_noise(streak, line - 1.0, frame + 43.0) - 1.0) * 0.7071;
+    yiq.z += p[1].x * (ntsc_noise(streak, line, frame + 47.0) + ntsc_noise(streak, line - 1.0, frame + 47.0) - 1.0) * 0.7071;
+    yiq.yz += 0.2 * t2.z * 3.464 * (vec2(ntsc_hash(column, line, frame + 53.0), ntsc_hash(column, line, frame + 59.0)) - 0.5);
     yiq.x *= t0.z;
     yiq.yz *= t0.w * t2.x;
     // the damage of the four quarters of the row, joined smoothly
     float at = clamp(uv.x * 4.0 - 0.5, 0.0, 3.0);
     int quarter = min(int(at), 2);
     float extra = mix(t1[quarter], t1[quarter + 1], at - float(quarter));
-    float deviation = sqrt(t0.y * t0.y + extra * extra);
-    // the grain of a tape is a ripple about 1.15 % of the width long, not white noise
-    float x = uv.x * 174.0;
-    float ripple = ntsc_noise(x, line, frame + 7.0) - ntsc_noise(x + 0.5, line, frame + 13.0);
-    yiq.x += deviation * 2.85 * ripple;
+    if (extra > 0.0) {
+        yiq.x += extra * 4.88 * (ntsc_noise(x, line, frame + 13.0) - ntsc_noise(x + 0.5, line, frame + 13.0));
+    }
     if (t2.w > 0.0) {
         // a damaged stretch of a weak signal: broad blobs, one pattern over the rows
         float band = float(row) / float(rows) * 40.0;
