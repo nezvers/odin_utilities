@@ -1,0 +1,185 @@
+// Plays the sample game "coin grab" without a window: the game's own connecting, ticks and netcode, with the keys pressed by a bot that
+// goes for the nearest coin. For playing one computer against another (or two terminals of one) and reading what the network did.
+//
+//   odin run tool/coinbot -- --host [--seconds 60]      prints the code, waits for a guest, plays        (from p2p)
+//   odin run tool/coinbot -- --join <code> [--seconds 60]
+//
+// A guest can also be a person: start the game itself with the printed code. Exit code 0: a match was played to the end.
+package main
+
+import "core:fmt"
+import "core:os"
+import "core:strconv"
+import "core:time"
+import p2p "../.."
+import demo_common "../../demo_common"
+
+WAIT_SECONDS :: 90              // for the other side to show up
+REPORT_EVERY :: 10              // seconds
+
+Measured :: struct {
+    ping_sum, ping_worst: f32,
+    ping_count: int,
+    corrected: int,             // snapshots that moved the guest's own square
+    correction_worst: f32,
+    quiet_worst: f64,           // the longest a guest went without a snapshot, seconds
+    waiting_sum, waiting_count: int,        // host: inputs of the guest received and not applied yet, sampled once a loop (ticks)
+}
+
+main :: proc() {
+    hosting: bool
+    code: string
+    seconds: int = 60
+    for i := 1; i < len(os.args); i += 1 {
+        value: string = os.args[i + 1] if i + 1 < len(os.args) else ""
+        switch os.args[i] {
+        case "--host": hosting = true
+        case "--join":
+            code = value
+            i += 1
+        case "--seconds":
+            seconds = strconv.parse_int(value) or_else seconds
+            i += 1
+        case:
+            fmt.eprintln("unknown argument", os.args[i])
+            os.exit(2)
+        }
+    }
+    if hosting == (code != "") {
+        fmt.eprintln("one of --host or --join <code>")
+        os.exit(2)
+    }
+    os.exit(play(hosting, code, f64(seconds)))
+}
+
+// the keys that bring `from` to the nearest coin
+steer :: proc(from: [2]f32, coins: [][2]f32) -> (buttons: demo_common.Buttons) {
+    nearest: [2]f32
+    best: f32 = max(f32)
+    for coin in coins {
+        away: [2]f32 = coin - from
+        distance: f32 = away.x * away.x + away.y * away.y
+        if distance < best {
+            best, nearest = distance, coin
+        }
+    }
+    DEAD :: f32(4)              // closer than a tick's step on an axis: do not jitter around it
+    if nearest.x > from.x + DEAD { buttons |= demo_common.RIGHT }
+    if nearest.x < from.x - DEAD { buttons |= demo_common.LEFT }
+    if nearest.y > from.y + DEAD { buttons |= demo_common.DOWN }
+    if nearest.y < from.y - DEAD { buttons |= demo_common.UP }
+    return
+}
+
+play :: proc(hosting: bool, code: string, seconds: f64) -> int {
+    if hosting {
+        demo_common.host()
+    } else {
+        demo_common.join(code)
+    }
+    defer demo_common.leave()
+    game := &demo_common.game
+    session: ^demo_common.Session = &game.session
+
+    opened: time.Tick = time.tick_now()
+    last: time.Tick = opened
+    began, heard: time.Tick
+    started, printed: bool
+    measured: Measured
+    snapshots: int
+    scores: [demo_common.MAX_PLAYERS]u16
+    next_report: f64 = REPORT_EVERY
+    for {
+        demo_common.network()
+        if game.screen == .MENU {
+            break                                   // the notice says why
+        }
+        now: time.Tick = time.tick_now()
+        delta: f32 = f32(time.duration_seconds(time.tick_diff(last, now)))
+        last = now
+        if hosting && !printed && game.code_length > 0 {
+            printed = true
+            fmt.println("CODE:", string(game.code[:game.code_length]))
+            os.flush(os.stdout)
+        }
+        buttons: demo_common.Buttons
+        if started && session.me >= 0 {
+            from: [2]f32 = session.match.players[session.me].position if hosting else session.predicted
+            buttons = steer(from, session.match.coins[:])
+        }
+        if game.screen == .PLAYING {
+            demo_common.session_update(session, buttons, delta, p2p.LinkNow())
+        }
+
+        there: bool = game.screen == .PLAYING && (session.match.players[1].present if hosting else session.me >= 0)
+        if there && !started {
+            started, began, heard = true, now, now
+            fmt.printfln("playing as player %d after %.1f s", session.me, time.duration_seconds(time.tick_diff(opened, now)))
+        }
+        if !started {
+            if time.duration_seconds(time.tick_diff(opened, now)) > WAIT_SECONDS {
+                fmt.println("nobody came")
+                return 1
+            }
+        } else {
+            elapsed: f64 = time.duration_seconds(time.tick_diff(began, now))
+            if hosting && !there {
+                fmt.printfln("the guest left after %.0f s", elapsed)
+                break
+            }
+            if hosting {
+                remote: ^demo_common.Remote = &session.remotes[0]
+                measured.waiting_sum += int(remote.newest) - int(remote.applied)
+                measured.waiting_count += 1
+            }
+            // the others' last seen scores stay for the summary after they leave
+            for player, i in session.match.players {
+                if player.present { scores[i] = player.score }
+            }
+            if session.snapshots != snapshots {
+                snapshots = session.snapshots
+                measured.quiet_worst = max(measured.quiet_worst, time.duration_seconds(time.tick_diff(heard, now)))
+                heard = now
+                if session.correction > 0.5 {
+                    measured.corrected += 1
+                    measured.correction_worst = max(measured.correction_worst, session.correction)
+                }
+            }
+            if elapsed >= next_report {
+                next_report += REPORT_EVERY
+                stats: p2p.PeerStats = p2p.LinkPeerStats(game.link, 0, p2p.LinkNow())
+                if stats.rtt_ms >= 0 {
+                    measured.ping_sum += f32(stats.rtt_ms)
+                    measured.ping_worst = max(measured.ping_worst, f32(stats.rtt_ms))
+                    measured.ping_count += 1
+                }
+                fmt.printfln("%3.0f s: coins %d : %d, ping %.0f ms, loss %.1f%% in %.1f%% out, path %v", elapsed, scores[0], scores[1], stats.rtt_ms,
+                    stats.loss_in * 100, stats.loss_out * 100, p2p.LinkPeerPath(game.link, 0))
+                os.flush(os.stdout)
+            }
+            // the guest ends the match; the host stays a little longer so that it is the one told
+            if elapsed >= seconds + (10 if hosting else 0) {
+                break
+            }
+        }
+        free_all(context.temp_allocator)
+        time.sleep(time.Millisecond)
+    }
+    if notice := string(game.notice[:game.notice_length]); notice != "" {
+        fmt.println("notice:", notice)
+    }
+    if !started {
+        return 1
+    }
+    elapsed: f64 = time.duration_seconds(time.tick_diff(began, last))
+    fmt.printfln("RESULT coins host %d : guest %d in %.0f s, ping mean %.0f worst %.0f ms", scores[0], scores[1], elapsed,
+        measured.ping_sum / f32(max(measured.ping_count, 1)), measured.ping_worst)
+    if hosting {
+        waiting: f32 = f32(measured.waiting_sum) / f32(max(measured.waiting_count, 1))
+        fmt.printfln("RESULT the guest's keys wait %.1f ticks (%.0f ms) at the host before they move it", waiting, waiting * 1000 / demo_common.TICK)
+    } else {
+        fmt.printfln("RESULT %d snapshots (%.1f a second), longest gap %.0f ms, own square corrected %d times (worst %.1f units)", snapshots,
+            f64(snapshots) / elapsed, measured.quiet_worst * 1000, measured.corrected, measured.correction_worst)
+    }
+    return 0 if elapsed >= min(seconds, 5) else 1
+}
