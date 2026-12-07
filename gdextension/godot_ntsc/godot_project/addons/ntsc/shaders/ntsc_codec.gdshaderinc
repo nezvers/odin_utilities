@@ -17,9 +17,7 @@ layout(set = 0, binding = 3, std430) restrict buffer Rate { uint detail; uint bi
 #endif
 layout(push_constant, std430) uniform Push { vec2 size; float coding; float axis; } push;
 
-#if defined(CODEC_COLORS)
-layout(local_size_x = 4, local_size_y = 4, local_size_z = 1) in;
-#elif defined(CODEC_SOLVE)
+#if defined(CODEC_SOLVE)
 layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
 #else
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
@@ -228,8 +226,20 @@ void main() {
 #endif
 
 #ifdef CODEC_COLORS
-// 4 x 4 pixels become one, two or eight colours of 5 bits a channel; every pixel works its block out for itself
+// 4 x 4 pixels become one, two or eight colours of 5 bits a channel. A group is 2 x 2 blocks: each block's 16 invocations share the work on it, once.
+shared vec3 loaded[64];
+shared vec3 fills[4];
+shared float fill_errors[4];
+shared vec3 twos[64];
+shared vec3 eights[64];
+shared float two_errors[4];
+shared float eight_errors[16]; // of the four quarters of each block
 vec3 pixels[16];
+
+void codec_wait() {
+	memoryBarrierShared();
+	barrier();
+}
 
 vec3 codec_555(vec3 v) {
 	return floor(clamp(v, 0.0, 255.0) * 31.0 / 255.0 + 0.5) * 255.0 / 31.0;
@@ -240,8 +250,8 @@ float codec_distance(vec3 a, vec3 b) {
 	return dot(d, d);
 }
 
-// two colours for the pixels of `members` (bits): split at the mean brightness, then every pixel moves to the nearer one. Returns the squared error, `mine` the colour of pixel `me`.
-float codec_two(int members, int me, inout vec3 mine) {
+// two colours for the pixels of `members` (bits): split at the mean brightness, then every pixel moves to the nearer one. Returns the squared error, `chosen` the colour of each member.
+float codec_two(int members, out vec3 chosen[16]) {
 	float mean = 0.0;
 	int count = 0;
 	for (int k = 0; k < 16; k++) {
@@ -288,8 +298,8 @@ float codec_two(int members, int me, inout vec3 mine) {
 					error += codec_distance(pixels[k], one);
 				}
 			}
-			if ((members & (1 << me)) != 0) {
-				mine = one;
+			for (int k = 0; k < 16; k++) {
+				chosen[k] = one;
 			}
 			return error;
 		}
@@ -309,42 +319,75 @@ float codec_two(int members, int me, inout vec3 mine) {
 		if ((members & (1 << k)) == 0) {
 			continue;
 		}
-		vec3 chosen = codec_distance(pixels[k], qb) < codec_distance(pixels[k], qa) ? qb : qa;
-		error += codec_distance(pixels[k], chosen);
-		if (k == me) {
-			mine = chosen;
-		}
+		chosen[k] = codec_distance(pixels[k], qb) < codec_distance(pixels[k], qa) ? qb : qa;
+		error += codec_distance(pixels[k], chosen[k]);
 	}
 	return error;
 }
 
 void main() {
-	ivec2 origin = codec_first(ivec2(4)) + ivec2(gl_WorkGroupID.xy) * 4;
-	int me = int(gl_LocalInvocationIndex);
-	ivec2 pixel = origin + ivec2(me % 4, me / 4);
+	ivec2 local = ivec2(gl_LocalInvocationID.xy);
+	ivec2 within = local % 4;
+	ivec2 which = local / 4;
+	int block = which.y * 2 + which.x;
+	int me = within.y * 4 + within.x;
+	ivec2 origin = codec_first(ivec2(4)) + ivec2(gl_WorkGroupID.xy) * 8 + which * 4;
+	loaded[block * 16 + me] = codec_rgb(codec_pick(origin + within)) * 255.0;
+	codec_wait();
+	float limit = c[11] * coarse * coarse;
+	if (me < 5) {
+		for (int k = 0; k < 16; k++) {
+			pixels[k] = loaded[block * 16 + k];
+		}
+	}
+	// one colour for the whole block
+	if (me == 0) {
+		vec3 sum = vec3(0.0);
+		for (int k = 0; k < 16; k++) {
+			sum += pixels[k];
+		}
+		vec3 fill = codec_555(sum / 16.0);
+		float error = 0.0;
+		for (int k = 0; k < 16; k++) {
+			error += codec_distance(pixels[k], fill);
+		}
+		fills[block] = fill;
+		fill_errors[block] = error;
+	}
+	codec_wait();
+	// when that is not close enough: two colours (the first of the block), and two for each quarter (the four after it)
+	if (me < 5 && fill_errors[block] > limit) {
+		int members = me == 0 ? 0xFFFF : (me == 1 ? 0x0033 : (me == 2 ? 0x00CC : (me == 3 ? 0x3300 : 0xCC00)));
+		vec3 chosen[16];
+		float error = codec_two(members, chosen);
+		for (int k = 0; k < 16; k++) {
+			if ((members & (1 << k)) == 0) {
+				continue;
+			}
+			if (me == 0) {
+				twos[block * 16 + k] = chosen[k];
+			} else {
+				eights[block * 16 + k] = chosen[k];
+			}
+		}
+		if (me == 0) {
+			two_errors[block] = error;
+		} else {
+			eight_errors[block * 4 + me - 1] = error;
+		}
+	}
+	codec_wait();
+	ivec2 pixel = origin + within;
 	if (pixel.x < 0 || pixel.y < 0 || pixel.x >= int(push.size.x) || pixel.y >= int(push.size.y)) {
 		return;
 	}
-	vec3 sum = vec3(0.0);
-	for (int k = 0; k < 16; k++) {
-		pixels[k] = codec_rgb(codec_pick(origin + ivec2(k % 4, k / 4))) * 255.0;
-		sum += pixels[k];
-	}
-	float limit = c[11] * coarse * coarse;
-	vec3 fill = codec_555(sum / 16.0);
-	float fill_error = 0.0;
-	for (int k = 0; k < 16; k++) {
-		fill_error += codec_distance(pixels[k], fill);
-	}
-	vec3 coded = fill;
+	vec3 coded = fills[block];
+	float fill_error = fill_errors[block];
 	if (fill_error > limit) {
-		vec3 two = pixels[me];
-		float two_error = codec_two(0xFFFF, me, two);
-		vec3 eight = pixels[me];
-		float eight_error = codec_two(0x0033, me, eight) + codec_two(0x00CC, me, eight) + codec_two(0x3300, me, eight) + codec_two(0xCC00, me, eight);
+		float eight_error = eight_errors[block * 4] + eight_errors[block * 4 + 1] + eight_errors[block * 4 + 2] + eight_errors[block * 4 + 3];
 		float good = max(limit, eight_error * 1.05 + 0.001);
 		if (fill_error > good) {
-			coded = two_error <= good ? two : eight;
+			coded = two_errors[block] <= good ? twos[block * 16 + me] : eights[block * 16 + me];
 		}
 	}
 	codec_store(pixel, codec_yiq(coded / 255.0));

@@ -384,7 +384,9 @@ func _run_codec(data: PackedFloat32Array, input: RID, pool: Array[RID], size: Ve
 	for coding in int(data[4]):
 		var offset := Vector2i(int(data[16 + 2 * coding]), int(data[17 + 2 * coding]))
 		var first := Vector2i(offset.x - period.x if offset.x > 0 else 0, offset.y - period.y if offset.y > 0 else 0)
-		var passes := [[blocks, (size - first + period - Vector2i.ONE) / period, 1 if previous else 0]]
+		# a group codes a macroblock, of the block colours 2 x 2 blocks
+		var group := period * 2 if colors else period
+		var passes := [[blocks, (size - first + group - Vector2i.ONE) / group, 1 if previous else 0]]
 		if not upsample.is_empty():
 			passes.append([upsample, Vector2i.ZERO, 0])
 		if not deblock.is_empty():
