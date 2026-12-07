@@ -20,6 +20,7 @@ demo_room: kit.Demo = {
     update = update,
     draw = draw,
     script = script,
+    fit = {X0 - 16, 0, 1100, 620},     // from the left edge of the pages to the right column of the host's room
 }
 
 Stage :: enum {

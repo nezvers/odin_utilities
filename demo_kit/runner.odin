@@ -20,6 +20,7 @@ Demo :: struct {
     update: proc(ctx: ^Context),
     draw: proc(ctx: ^Context),
     script: []Step,             // what a test plays into the input, and the checks that say it is right
+    fit: Rect,                  // optional: the part of the picture that has to stay visible. In a smaller window (a tiling window manager) the demo is drawn shrunk to fit and the mouse mapped back
 }
 
 MENU_WIDTH :: 170
@@ -76,10 +77,28 @@ RunnerStep :: proc(runner: ^Runner) -> bool {
     if !runner.started { runnerStartDemo(runner) }
     demo: ^Demo = &runner.demos[runner.current]
 
+    // the demo sees its own coordinates, the menu those of the window
+    view, shrunk := FitView(demo.fit, ctx.screen)
+    window_input: Input = ctx.input
+    window_screen: Vec2 = ctx.screen
+    if shrunk {
+        // a script says where it points in the coordinates of the demo already
+        if !runner.playing {
+            ctx.input.mouse_position = ctx.input.mouse_position / view.zoom + view.target
+            ctx.input.mouse_delta /= view.zoom
+        }
+        ctx.screen = ctx.screen / view.zoom + view.target
+    }
+
     if demo.update != nil { demo.update(ctx) }
 
     backend.clear(backend, ctx.background)
+    if shrunk { backend.camera_begin(backend, view) }
     if demo.draw != nil { demo.draw(ctx) }
+    if shrunk {
+        backend.camera_end(backend)
+        ctx.input.mouse_position, ctx.input.mouse_delta, ctx.screen = window_input.mouse_position, window_input.mouse_delta, window_screen
+    }
     if runner.show_menu { runnerMenuDraw(runner) }
     if runner.playing { Logf(runner.player.log, ctx, .FRAME, "drew %d calls so far, delta %.4f s", backend.stats.draw_calls, ctx.delta_time) }
     if runner.playing && runner.player.capture_name != "" { runnerCapture(runner) }
@@ -87,6 +106,16 @@ RunnerStep :: proc(runner: ^Runner) -> bool {
     backend.stats.frames += 1
     ctx.frame += 1
     return true
+}
+
+// The camera that shows `fit` in a window of `screen` pixels. Not needed (false) without `fit` or when the window holds all of it where it is drawn. It never magnifies.
+FitView :: proc(fit: Rect, screen: Vec2) -> (view: Camera, needed: bool) {
+    view = {zoom = 1}
+    if fit.z <= 0 || fit.w <= 0 || screen.x <= 0 || screen.y <= 0 { return view, false }
+    if screen.x >= fit.x + fit.z && screen.y >= fit.y + fit.w { return view, false }
+    view.target = {fit.x, fit.y}
+    view.zoom = min(1, screen.x / fit.z, screen.y / fit.w)
+    return view, true
 }
 
 // Switch demos: the old one gets its finit, the new one its init at the next frame

@@ -26,6 +26,8 @@ demo_kit/
 ```
 
 ## A demo
+A demo can set `fit = {x, y, width, height}`, the part of its 1280 x 720 picture that has to stay visible: in a smaller window (a tiling window manager) it is drawn shrunk to fit and the mouse mapped back. For demos without a camera or clip of their own.
+
 ```odin
 demo: kit.Demo = {name = "loop", init = init, update = update, draw = draw, script = script}
 

@@ -6,6 +6,7 @@ package demo_kit_karl2d
 //
 // Karl2D has to be next to the other libraries (odin_utilities/karl2d, a junction to the fork).
 
+import "core:math"
 import "base:runtime"
 import "../../karl2d"
 import kit ".."
@@ -19,6 +20,8 @@ MAX_SOUNDS :: 64
 MAX_FONTS :: 16
 
 State :: struct {
+    camera: karl2d.Camera,          // the one in use
+    shrinking: bool,                // it zooms out without turning: text and lines are made for the size they end up at
     textures: [MAX_TEXTURES]karl2d.Texture,
     texture_count: u32,
     texture_used: [MAX_TEXTURES]bool,
@@ -97,7 +100,9 @@ Init :: proc(backend: ^kit.Backend, state: ^State) {
             karl2d.draw_rect(transmute(karl2d.Rect)rect, color)
         },
         draw_rect_outline = proc(backend: ^kit.Backend, rect: kit.Rect, thickness: f32, color: kit.Color) {
-            karl2d.draw_rect_outline(transmute(karl2d.Rect)rect, thickness, color)
+            // under a camera that shrinks a line still has to be a screen pixel wide, or parts of it vanish
+            state: ^State = cast(^State)backend.state
+            karl2d.draw_rect_outline(transmute(karl2d.Rect)rect, max(thickness, 1 / state.camera.zoom) if state.shrinking else thickness, color)
         },
         draw_line = proc(backend: ^kit.Backend, from: kit.Vec2, to: kit.Vec2, thickness: f32, color: kit.Color) {
             karl2d.draw_line(from, to, thickness, color)
@@ -119,7 +124,7 @@ Init :: proc(backend: ^kit.Backend, state: ^State) {
             when kit.DEMO_VECTOR_TEXT != "" {
                 font_karl2d.TextSystemDraw(&state.vector_text, text, position, size, color)
             } else {
-                karl2d.draw_text(text, position, size, color, state.default_font)
+                drawText(state, text, position, size, color, state.default_font)
             }
         },
         measure_text = proc(backend: ^kit.Backend, text: string, size: f32) -> kit.Vec2 {
@@ -172,7 +177,7 @@ Init :: proc(backend: ^kit.Backend, state: ^State) {
             }
             face: karl2d.Font = state.default_font
             if u32(font) != 0 && u32(font) <= state.font_count { face = state.fonts[font] }
-            karl2d.draw_text(text, position, size, color, face)
+            drawText(state, text, position, size, color, face)
         },
         texture_load = proc(backend: ^kit.Backend, bytes: []u8) -> kit.Texture {
             state: ^State = cast(^State)backend.state
@@ -225,9 +230,15 @@ Init :: proc(backend: ^kit.Backend, state: ^State) {
             karl2d.set_cursor_hidden(captured)
         },
         camera_begin = proc(backend: ^kit.Backend, camera: kit.Camera) {
-            karl2d.set_camera(karl2d.Camera{target = camera.target, offset = camera.offset, rotation = camera.rotation * (3.14159265 / 180), zoom = camera.zoom})
+            state: ^State = cast(^State)backend.state
+            state.camera = {target = camera.target, offset = camera.offset, rotation = camera.rotation * (3.14159265 / 180), zoom = camera.zoom}
+            state.shrinking = camera.zoom > 0 && camera.zoom < 1 && camera.rotation == 0
+            karl2d.set_camera(state.camera)
         },
-        camera_end = proc(backend: ^kit.Backend) { karl2d.set_camera(nil) },
+        camera_end = proc(backend: ^kit.Backend) {
+            (cast(^State)backend.state).shrinking = false
+            karl2d.set_camera(nil)
+        },
         clip_begin = proc(backend: ^kit.Backend, rect: kit.Rect) { karl2d.set_scissor_rect(transmute(karl2d.Rect)rect) },
         clip_end = proc(backend: ^kit.Backend) { karl2d.set_scissor_rect(nil) },
         capture = proc(backend: ^kit.Backend, allocator: runtime.Allocator) -> (rgba: []u8, width: int, height: int) {
@@ -319,4 +330,17 @@ keys: [kit.Key]karl2d.Keyboard_Key = {
     .COMMA = .Comma, .PERIOD = .Period, .MINUS = .Minus, .EQUAL = .Equal, .SLASH = .Slash,
     .LEFT_BRACKET = .Left_Bracket, .RIGHT_BRACKET = .Right_Bracket,
     .F1 = .F1, .F2 = .F2, .F3 = .F3, .F4 = .F4, .F5 = .F5, .F6 = .F6, .F7 = .F7, .F8 = .F8, .F9 = .F9, .F10 = .F10, .F11 = .F11, .F12 = .F12,
+}
+
+// Text under a camera that shrinks is drawn on the screen at its final size: glyphs scaled down lose strokes
+@(private="file")
+drawText :: proc(state: ^State, text: string, position: kit.Vec2, size: f32, color: kit.Color, face: karl2d.Font) {
+    if !state.shrinking {
+        karl2d.draw_text(text, position, size, color, face)
+        return
+    }
+    place: kit.Vec2 = karl2d.camera_to_screen(position, state.camera)
+    karl2d.set_camera(nil)
+    karl2d.draw_text(text, {math.round(place.x), math.round(place.y)}, math.round(size * state.camera.zoom), color, face)
+    karl2d.set_camera(state.camera)
 }
