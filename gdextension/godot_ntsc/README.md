@@ -87,7 +87,7 @@ Measured on a Ryzen 9 9950X with an RTX 2070 SUPER (GPU at 1.7 to 2.0 GHz), medi
 Signal and tape get dearer when the CRT stage is on: its beam takes the picture of two scanlines, so their work runs twice for every pixel.
 
 - A GPU that has little else to do runs at a lower clock and then shows larger milliseconds (this one idles at 300 MHz).
-- CPU, every frame of the compositor or screen shader: **1.8 ms with the tape stage on** (its table of damaged rows), 0.003 ms with it off. A lower `NtscLook.tape_rows` makes the table cheaper.
+- CPU, every frame of the compositor or screen shader: **0.25 to 0.3 ms with the tape stage on** (its table of damaged rows, made on 4 threads; 0.8 to 0.9 ms on one), 0.003 ms with it off. A tape that often sticks (`vcr_sticky` high) takes about 0.6 ms. A lower `NtscLook.tape_rows` makes the table cheaper.
 - Exact CPU effect, 4 threads: 9 to 16 ms at 640x480, 27 to 44 ms at 1280x720, 58 to 105 ms at 1920x1080. It is for stills and baking, not for every frame of a game.
 
 ## How close the shaders are
