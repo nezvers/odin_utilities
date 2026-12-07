@@ -1,16 +1,26 @@
 // The block codec of the effect (openfx/example_ntsc compression.odin, video1.odin) as compute passes of the compositor, with the same arithmetic. The compositor builds one shader for each of
 // CODEC_BLOCKS (the DCT blocks), CODEC_COLORS (block colours, Video 1), CODEC_UPSAMPLE (the colour interpolated back) and CODEC_DEBLOCK.
+// For a fixed bitrate or a bitrate limit three passes run before the coding: CODEC_DETAIL (how much there is to code), CODEC_COUNT (with CODEC_BLOCKS: the sizes of the transformed values,
+// only for the limit) and CODEC_SOLVE (one group: how much coarser the steps get).
 // It works on the small capture picture when the look downscales (ntsc_camera.gdshaderinc makes it). Pictures are encoded RGB, left unclamped between passes.
 // `c` is the data of ProcessorCompression (its layout: ntsc.CompGpuData).
 
 layout(set = 0, binding = 0) uniform sampler2D source_texture;
+#if !defined(CODEC_DETAIL) && !defined(CODEC_COUNT) && !defined(CODEC_SOLVE)
 layout(rgba16f, set = 0, binding = 1) uniform restrict writeonly image2D target_image;
+#endif
 layout(set = 0, binding = 2, std430) restrict readonly buffer Codec { float c[]; };
 // `axis`: of the deblocking; for the blocks: 1 when the texture written to still holds the picture of the frame before
+#if !defined(CODEC_UPSAMPLE)
+// the detail of the picture in quarters of a code value, the transformed values by their size against their step, and what the steps are multiplied by
+layout(set = 0, binding = 3, std430) restrict buffer Rate { uint detail; uint bins[224]; float coarse; };
+#endif
 layout(push_constant, std430) uniform Push { vec2 size; float coding; float axis; } push;
 
-#ifdef CODEC_COLORS
+#if defined(CODEC_COLORS)
 layout(local_size_x = 4, local_size_y = 4, local_size_z = 1) in;
+#elif defined(CODEC_SOLVE)
+layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
 #else
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 #endif
@@ -25,7 +35,7 @@ vec3 codec_rgb(vec3 y) {
 
 vec3 codec_pick(ivec2 at) {
 	vec3 rgb = texelFetch(source_texture, clamp(at, ivec2(0), ivec2(push.size) - 1), 0).rgb;
-#if defined(CODEC_BLOCKS) || defined(CODEC_COLORS)
+#if defined(CODEC_BLOCKS) || defined(CODEC_COLORS) || defined(CODEC_DETAIL)
 	// the codec is fed 8 bit pictures, as the exact effect is: a flat colour can sit on a rounding of the quantiser
 	if (push.coding == 0.0) {
 		rgb = floor(rgb * 255.0 + 0.5) / 255.0;
@@ -46,6 +56,7 @@ ivec2 codec_first(ivec2 period) {
 	return ivec2(offset.x > 0 ? offset.x - period.x : 0, offset.y > 0 ? offset.y - period.y : 0);
 }
 
+#ifndef CODEC_COUNT
 // A pixel of the decoded picture, unless its block of the stream was lost (in the first coding)
 void codec_store(ivec2 pixel, vec3 yiq) {
 	int cols = int(c[9]);
@@ -77,11 +88,15 @@ void codec_store(ivec2 pixel, vec3 yiq) {
 	imageStore(target_image, pixel, vec4(codec_rgb(yiq), 1.0));
 }
 #endif
+#endif
 
 #ifdef CODEC_BLOCKS
 // one group is a macroblock: the luma blocks of one colour sample's size and a block for each colour (at most 4 + 2 blocks of 16 x 16)
 shared float first[1536];
 shared float second[1536];
+#ifdef CODEC_COUNT
+shared uint counted[224];
+#endif
 
 void codec_wait() {
 	memoryBarrierShared();
@@ -126,6 +141,41 @@ void main() {
 		second[e] = sum;
 	}
 	codec_wait();
+#ifdef CODEC_COUNT
+	// how large every value is against its step: 16 bins an octave from 1/8 up, as compCount does
+	for (int e = me; e < 224; e += 64) {
+		counted[e] = 0u;
+	}
+	codec_wait();
+	for (int e = me; e < count; e += 64) {
+		int k = e % area;
+		int j = e / area;
+		int u = k % n;
+		int v = k / n;
+		// a luma block of the macroblock that is outside of the picture is not coded
+		if (j < lumas) {
+			ivec2 at = origin + ivec2(j % cell.x, j / cell.x) * n;
+			if (any(greaterThanEqual(at, ivec2(push.size))) || any(lessThanEqual(at + n, ivec2(0)))) {
+				continue;
+			}
+		}
+		float sum = 0.0;
+		for (int y = 0; y < n; y++) {
+			sum += c[64 + v * n + y] * second[e - k + y * n + u];
+		}
+		float ratio = abs(sum) / max(1.0, floor(c[64 + (j < lumas ? area : 2 * area) + k] + 0.5));
+		if (ratio >= 0.125) {
+			uint bits = floatBitsToUint(ratio);
+			atomicAdd(counted[min((int(bits >> 23) - 124) * 16 + int((bits >> 19) & 15u), 223)], 1u);
+		}
+	}
+	codec_wait();
+	for (int e = me; e < 224; e += 64) {
+		if (counted[e] > 0u) {
+			atomicAdd(bins[e], counted[e]);
+		}
+	}
+#else
 	for (int e = me; e < count; e += 64) {
 		int k = e % area;
 		int block = e - k;
@@ -135,7 +185,7 @@ void main() {
 		for (int y = 0; y < n; y++) {
 			sum += c[64 + v * n + y] * second[block + y * n + u];
 		}
-		float quant = c[64 + (block / area < lumas ? area : 2 * area) + k];
+		float quant = max(1.0, floor(c[64 + (block / area < lumas ? area : 2 * area) + k] * coarse + 0.5));
 		first[e] = codec_round(sum / quant) * quant;
 	}
 	codec_wait();
@@ -173,6 +223,7 @@ void main() {
 		vec3 yiq = vec3(first[(luma.y * cell.x + luma.x) * area + (p.y % n) * n + p.x % n] / 255.0 + 0.5, first[lumas * area + chroma] / 255.0, first[(lumas + 1) * area + chroma] / 255.0);
 		codec_store(pixel, yiq);
 	}
+#endif
 }
 #endif
 
@@ -279,7 +330,7 @@ void main() {
 		pixels[k] = codec_rgb(codec_pick(origin + ivec2(k % 4, k / 4))) * 255.0;
 		sum += pixels[k];
 	}
-	float limit = c[11];
+	float limit = c[11] * coarse * coarse;
 	vec3 fill = codec_555(sum / 16.0);
 	float fill_error = 0.0;
 	for (int k = 0; k < 16; k++) {
@@ -355,7 +406,11 @@ vec3 codec_edge(ivec2 pixel, int plane) {
 	vec3 q0 = codec_pick(q);
 	vec3 q1 = codec_pick(q + step_);
 	vec3 delta = q0 - p0;
+	// a rate controlled picture has coarser (or finer) steps, and its filter follows them
 	float threshold = c[6];
+	if (c[60] > 0.0 || c[61] > 0.0) {
+		threshold = c[7] * (4.0 + 0.9 * max(1.0, 16.0 * c[63] * coarse * sqrt(c[1] / 8.0))) / 255.0;
+	}
 	vec3 smooth_ = vec3(lessThan(abs(delta), vec3(threshold))) * vec3(lessThan(abs(p1 - p0), vec3(threshold / 2.0))) * vec3(lessThan(abs(q1 - q0), vec3(threshold / 2.0)));
 	return delta * smooth_ * share * c[7];
 }
@@ -369,5 +424,77 @@ void main() {
 	vec3 luma = codec_edge(pixel, 0);
 	vec3 chroma = codec_edge(pixel, 1);
 	imageStore(target_image, pixel, vec4(codec_rgb(yiq + vec3(luma.x, chroma.yz)), 1.0));
+}
+#endif
+
+#ifdef CODEC_DETAIL
+// the gradient of the luma, right and down (compDetail), summed a group at a time
+shared uint group_detail;
+
+void main() {
+	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+	ivec2 size = ivec2(push.size);
+	if (gl_LocalInvocationIndex == 0u) {
+		group_detail = 0u;
+	}
+	memoryBarrierShared();
+	barrier();
+	if (pixel.x < size.x - 1 && pixel.y < size.y) {
+		float here = codec_pick(pixel).x;
+		float gradient = abs(codec_pick(pixel + ivec2(1, 0)).x - here) + abs(codec_pick(pixel + ivec2(0, 1)).x - here);
+		atomicAdd(group_detail, uint(gradient * 255.0 * 4.0 + 0.5));
+	}
+	memoryBarrierShared();
+	barrier();
+	if (gl_LocalInvocationIndex == 0u) {
+		atomicAdd(detail, group_detail);
+	}
+}
+#endif
+
+#ifdef CODEC_SOLVE
+// the bits the counted values take with the steps multiplied by `by` (compBits)
+float codec_bits(float by) {
+	float total = 0.0;
+	for (int bin = 0; bin < 224; bin++) {
+		if (bins[bin] == 0u) {
+			continue;
+		}
+		float ratio = exp2(float(bin / 16 - 3)) * (1.0 + (float(bin % 16) + 0.5) / 16.0);
+		int level = int(ratio / by + 0.5);
+		if (level > 0) {
+			total += float(bins[bin]) * float(2 + 2 * (findMSB(level) + 1));
+		}
+	}
+	return total;
+}
+
+void main() {
+	// compSqueeze, then compFit
+	float finest = 1.0;
+	if (c[60] > 0.0) {
+		float mean = float(detail) / 4.0 / (push.size.x * push.size.y);
+		finest = clamp(pow(max(0.05, mean / 14.0), c[60]), 0.5, 6.0);
+	}
+	float found = finest;
+	float budget = c[61];
+	if (budget > 0.0 && codec_bits(finest) > budget) {
+		float coarsest = max(c[62], finest);
+		found = coarsest;
+		if (codec_bits(coarsest) <= budget) {
+			float low = log(finest);
+			float high = log(coarsest);
+			for (int turn = 0; turn < 10; turn++) {
+				float middle = (low + high) * 0.5;
+				if (codec_bits(exp(middle)) <= budget) {
+					high = middle;
+					found = exp(middle);
+				} else {
+					low = middle;
+				}
+			}
+		}
+	}
+	coarse = found;
 }
 #endif

@@ -252,6 +252,12 @@ COMP_COARSEST_SCALE :: 8
 // (n / 8) ^ 0.5, so that the damage at one quality is about the same for every block size, times the scale, rounded, at least 1. `coarseness` multiplies the scale before it is rounded.
 @(private="file")
 quantStep :: proc(table: ^[64]f32, quality: f32, u, v, n: int, coarseness: f32 = 1) -> f32 {
+    return max(1, math.round(quantRaw(table, quality, u, v, n, coarseness)))
+}
+
+// The step before it is rounded
+@(private="file")
+quantRaw :: proc(table: ^[64]f32, quality: f32, u, v, n: int, coarseness: f32) -> f32 {
     scale: f32 = compTableScale(quality) * (coarseness if coarseness > 0 else 1)
     base: f32
     if n == 8 {
@@ -266,12 +272,17 @@ quantStep :: proc(table: ^[64]f32, quality: f32, u, v, n: int, coarseness: f32 =
         bottom: f32 = table[v1 * 8 + u0] + (table[v1 * 8 + u1] - table[v1 * 8 + u0]) * tu
         base = (top + (bottom - top) * tv) * gain
     }
-    return max(1, math.round(base * scale))
+    return base * scale
 }
 
 // The steps of the quantiser of a coefficient, for the luma and the colour, as the first coding rounds with them
 compSteps :: proc(comp: Compression, u, v: int) -> (luma, chroma: f32) {
     return quantStep(&LUMA_TABLE, comp.quality, u, v, comp.block, comp.coarseness), quantStep(&CHROMA_TABLE, comp.quality, u, v, comp.block, comp.coarseness)
+}
+
+// The steps before rounding, at no coarseness: for a renderer that finds the coarseness itself and then rounds
+compRawSteps :: proc(comp: Compression, u, v: int) -> (luma, chroma: f32) {
+    return quantRaw(&LUMA_TABLE, comp.quality, u, v, comp.block, 1), quantRaw(&CHROMA_TABLE, comp.quality, u, v, comp.block, 1)
 }
 
 // One plane through the block transform: the blocks of the grid that start at (ox, oy), `cw` x `ch` pixels to a sample, are averaged to samples, transformed, rounded, rebuilt and written back

@@ -38,6 +38,8 @@ A sub library of `gdextension` (see ../AGENTS.md); the effect itself is `openfx/
 - Everything that samples the picture has to go through `ntsc_tv` (the glow forgot once: a second, unrolled picture).
 - `ntsc_codec.gdshaderinc` is compute only (one macroblock a group, 12 KB of shared memory). It works on the capture picture (`ntsc.CaptureSize`: the downscale's, else at most 1280 across), like the exact effect. "Last picture" loss is a block that is not written, so the texture keeps the frame before (not on the first frame of a texture: `push.axis`; a look that lost many blocks read as 16 off the exact picture until then).
 - `test_gpu.tscn` compares each of these alone with the exact picture (limits near zero): a failure there is a real difference, not grain. Its rounding is sensitive: the codec rounds its input to 8 bits as the CPU's input is.
+- Rate control: `CompGpuData` [60..63] and unrounded steps; `CODEC_DETAIL` (compDetail), `CODEC_COUNT` (compCount), `CODEC_SOLVE` (compSqueeze + compFit) leave the factor in the rate buffer, which every coding and the deblocking read (1 without rate control). The shader repeats the constants of `compression.odin` (typical detail 14, bins, level bits): change both. The test chart reaches the coarsest from a limit of 0.5, so the case at 0.4 is the one that tests the search.
+- A downscaled picture is about 4.5 off the exact one with any codec setting (the shrink is a simple average): test codec arithmetic without a downscale.
 - The ghost is one sample, measured by `SignalGhost` at the PEAK of what arrives (the centre of the absolute response was 2 samples late). Colour knob, smear, softness and crawl of the aerial are in the filter taps.
 
 ## The parameter block `p[25]`

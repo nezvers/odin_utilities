@@ -56,7 +56,7 @@ All of them can also be set up in the inspector. In your own project copy `addon
 | Signal | `use_signal` | yes | the filters of the signal (blur, ringing, colour strength, bleed and delay: measured from the exact effect), noise, snow, edge wave, head switch, tracking noise |
 | Tape | `use_tape` | yes | the NTSCRT deck: blur, damage, shifted rows, its grain (per pixel, ripple, colour streaks), dashes. Which rows are hit is computed on the CPU by the same code as the exact effect |
 | TV | `use_tv` | yes | vertical and horizontal hold (both models), flagging, hum bars, tearing: the rows are computed on the CPU by the same code as the exact effect |
-| Compression | `use_compression` | compositor only | the block codec (DCT blocks of 4, 8 or 16, or the block colours of Video 1), subsampled colour, deblocking, generations, lost blocks. Left out: bitrate limits, bit errors, keyframes and datamosh |
+| Compression | `use_compression` | compositor only | the block codec (DCT blocks of 4, 8 or 16, or the block colours of Video 1), subsampled colour, deblocking, generations, lost blocks, fixed bitrate and bitrate limit. Left out: bit errors, keyframes and datamosh (every frame is coded on its own, so the limit gives each its share and the Buffer is idle) |
 | Resolution | `use_resolution` | yes | square pixels of a small picture |
 | CRT | `use_crt` | yes | scanlines, mask, curvature |
 | Glow | `use_glow` | yes | four more samples a pixel |
@@ -95,6 +95,8 @@ Measured on a Ryzen 9 9950X with an RTX 2070 SUPER (GPU at 1.7 to 2.0 GHz), medi
 | tv | 0.13 | 0.55 |
 | compression, downscaled to 320 | 0.21 | 0.79 |
 | compression, no downscale (works at 1280 across) | 0.50 | 0.95 |
+| compression with a fixed bitrate, no downscale | 0.52 | 1.0 |
+| compression with a bitrate limit, no downscale | 0.95 | 1.5 |
 | compression, block colours, no downscale | 0.88 | 1.3 |
 | camera, downscaled to 320 | 0.20 | 0.58 |
 | camera, no downscale (works at 1280 across) | 0.90 | 1.3 |
@@ -109,7 +111,7 @@ With the CRT on, the compositor works out the signal and the tape once for each 
 
 ## How close the shaders are
 
-The TV and the codec use the arithmetic of the exact effect: alone, they were within 1.1 (of 255) of the exact picture on a test chart and a photograph, the TV within 0.25. Two things differ for the codec: a downscaled picture is made with a simple average (the exact effect uses a sharper filter), and without a downscale an interlaced look (`use_field` 4 or 5, the default) codes each field alone there but the whole picture here. The ghost is one sample, so it is sharper than the real one.
+The TV and the codec use the arithmetic of the exact effect: alone, they were within 1.1 (of 255) of the exact picture on a test chart and a photograph (fixed bitrate and bitrate limit within 0.6), the TV within 0.25. Two things differ for the codec: a downscaled picture is made with a simple average (the exact effect uses a sharper filter), and without a downscale an interlaced look (`use_field` 4 or 5, the default) codes each field alone there but the whole picture here. The ghost is one sample, so it is sharper than the real one.
 
 The camera alone was within 0.35 of the exact picture (without grain; its grain is a different pattern of the same strength, within 1%). The three looks made of camera, codec and downscale (cheap_camcorder, webcam_glitchy_dataloss, glitchy_block_video) were 2.4 to 5.6 from the exact picture on both test pictures.
 

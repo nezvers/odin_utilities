@@ -140,9 +140,11 @@ TvGpuRows :: proc(settings: ^Settings, frame, height, rows: int, out: []f32, str
 //   [6] threshold and [7] strength of the deblocking   [8] concealment of lost blocks   [9] lost blocks across (0: nothing is lost)   [10] side of a lost block in pixels
 //   [11] error limit of the block colours   [12 .. 14] the green of a lost block (YIQ)   [16 + 2k, 17 + 2k] where the grid of coding k starts (pixels)
 //   [58] [59] width and height of the picture the data is for
+//   [60] strictness of the fixed bitrate (0 off)   [61] the bits a frame may take (0: no limit)   [62] the coarsest the limit may go   [63] the table scale of the quality
+// With [60] or [61] set the renderer measures the picture, finds how much coarser (or finer) the steps get and rounds them itself: they are sent unrounded.
 // then the basis of the transform (t[u][x] at u * n + x), the quantiser steps of the luma and of the colour (v * n + u), and one number for every block that can be lost, row by row:
 // 0 it arrived, else 1 + the first row of the run of lost blocks above it (for the stretched concealment).
-// Left out: the bitrate limits, bit errors and what needs earlier frames (keyframes, datamosh).
+// Left out: bit errors and what needs earlier frames (keyframes, datamosh). Every frame is coded on its own, so the limit gives it exactly its share (the buffer is idle).
 COMP_GPU_HEADER :: 64
 COMP_GPU_PASSES :: 21
 
@@ -177,6 +179,12 @@ CompGpuData :: proc(comp: Compression, frame, width, height: int, out: []f32) {
     out[11] = video1Limit(comp)
     out[12], out[13], out[14] = RgbToYiq(0, 0.53, 0)
     out[58], out[59] = f32(width), f32(height)
+    // the block colours count no bits: only the fixed bitrate works on them
+    out[60] = comp.strictness
+    out[61] = f32(compBitsPerPixel(comp.bitrate) * f64(width * height)) if comp.codec != .BLOCK_COLORS else 0
+    out[62] = compCoarsest(comp)
+    out[63] = compTableScale(comp.quality)
+    rate_controlled: bool = out[60] > 0 || out[61] > 0
     for pass in 0 ..< passes {
         ox, oy: int = compOffset(comp, pass)
         out[16 + 2 * pass], out[17 + 2 * pass] = f32(ox), f32(oy)
@@ -188,7 +196,7 @@ CompGpuData :: proc(comp: Compression, frame, width, height: int, out: []f32) {
     for v in 0 ..< n {
         for u in 0 ..< n {
             basis[v * n + u] = table.t[v][u]
-            luma[v * n + u], chroma[v * n + u] = compSteps(comp, u, v)
+            if rate_controlled { luma[v * n + u], chroma[v * n + u] = compRawSteps(comp, u, v) } else { luma[v * n + u], chroma[v * n + u] = compSteps(comp, u, v) }
         }
     }
     lost_map: []f32 = out[COMP_GPU_HEADER + 3 * n * n:][:cols * rows]
@@ -308,6 +316,25 @@ test_the_codec_data_marks_the_blocks_the_loss_pass_loses :: proc(t: ^testing.T) 
     testing.expect(t, lost > 0)
     testing.expect_value(t, data[1], f32(8))
     testing.expect_value(t, data[COMP_GPU_HEADER + 64], max(1, math.round(16 * compTableScale(comp.quality))))
+}
+
+@(test)
+test_the_codec_data_says_what_the_rate_control_may_spend :: proc(t: ^testing.T) {
+    width, height :: 160, 128
+    comp: Compression = SettingsDefault().compression
+    comp.enabled, comp.quality, comp.block, comp.loss = true, 0.5, 8, 0
+    data: [COMP_GPU_HEADER + 3 * 64]f32
+    CompGpuData(comp, 0, width, height, data[:])
+    testing.expect(t, data[60] == 0 && data[61] == 0, "no rate control")
+    rounded: f32 = data[COMP_GPU_HEADER + 64]
+    comp.bitrate = 0.5
+    CompGpuData(comp, 0, width, height, data[:])
+    testing.expect_value(t, data[61], f32(compBitsPerPixel(0.5) * f64(width * height)))
+    testing.expect_value(t, max(1, math.round(data[COMP_GPU_HEADER + 64])), rounded)
+    testing.expect(t, data[COMP_GPU_HEADER + 64] != rounded, "unrounded")
+    comp.codec, comp.strictness = .BLOCK_COLORS, 0.4
+    CompGpuData(comp, 0, width, height, data[:])
+    testing.expect(t, data[60] == 0.4 && data[61] == 0, "the block colours count no bits")
 }
 
 @(test)

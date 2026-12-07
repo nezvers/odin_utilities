@@ -39,6 +39,8 @@ var _variants := {}             # defines -> [shader, pipeline]
 var _encode: Array = []         # [shader, pipeline]
 var _codec_data: RID
 var _codec_bytes := 0
+var _rate: RID
+const RATE_WORDS := 226          # of the codec's rate control: the detail, the 224 bins, what the steps are multiplied by
 var _capture_data: RID
 var _meter: RID
 var _meter_bytes := 0
@@ -60,7 +62,7 @@ func _notification(what: int) -> void:
 		_device.free_rid(_encode[0])
 	if _copy_shader.is_valid():
 		_device.free_rid(_copy_shader)   # its pipelines go with it
-	for rid in [_sampler, _nearest, _parameters, _table, _codec_data, _capture_data, _meter]:
+	for rid in [_sampler, _nearest, _parameters, _table, _codec_data, _rate, _capture_data, _meter]:
 		if rid.is_valid():
 			_device.free_rid(rid)
 
@@ -316,6 +318,35 @@ func _upload_codec(data: PackedFloat32Array) -> void:
 		_device.buffer_update(_codec_data, 0, bytes.size(), bytes)
 
 
+## How much the steps of the codec are multiplied by for this picture: 1, or what a fixed bitrate and the bitrate limit make of it (left in the rate buffer).
+func _find_coarseness(data: PackedFloat32Array, input: RID, size: Vector2i, period: Vector2i) -> void:
+	var words := PackedByteArray()
+	words.resize(RATE_WORDS * 4)
+	words.encode_float((RATE_WORDS - 1) * 4, 1.0)
+	if not _rate.is_valid():
+		_rate = _device.storage_buffer_create(words.size(), words)
+	else:
+		_device.buffer_update(_rate, 0, words.size(), words)
+	if data[60] <= 0.0 and data[61] <= 0.0:
+		return
+	var source := _sampled(0, _nearest, input)
+	var buffer := _storage(2, _codec_data)
+	var rate := _storage(3, _rate)
+	var solve := _pass_pipeline(CODEC, "CODEC_SOLVE")
+	var detail := _pass_pipeline(CODEC, "CODEC_DETAIL") if data[60] > 0.0 else []
+	var count := _pass_pipeline(CODEC, "CODEC_BLOCKS\n#define CODEC_COUNT") if data[61] > 0.0 else []
+	if solve.is_empty():
+		return
+	if not detail.is_empty():
+		_dispatch(detail, [source, buffer, rate], size)
+	if not count.is_empty():
+		# the grid of the first coding
+		var offset := Vector2i(int(data[16]), int(data[17]))
+		var first := Vector2i(offset.x - period.x if offset.x > 0 else 0, offset.y - period.y if offset.y > 0 else 0)
+		_dispatch(count, [source, buffer, rate], size, (size - first + period - Vector2i.ONE) / period)
+	_dispatch(solve, [source, buffer, rate], size, Vector2i.ONE)
+
+
 ## The passes of the codec on `input`, between the two textures of `pool`. Returns the texture that holds the picture after it.
 ## `previous`: the textures still hold the frame before, which a lost block may then keep showing.
 func _run_codec(data: PackedFloat32Array, input: RID, pool: Array[RID], size: Vector2i, previous: bool) -> RID:
@@ -329,6 +360,8 @@ func _run_codec(data: PackedFloat32Array, input: RID, pool: Array[RID], size: Ve
 	var current := input
 	var next := 0
 	var period := Vector2i(int(data[1] * data[2]), int(data[1] * data[3]))
+	_find_coarseness(data, input, size, period)   # makes the rate buffer
+	var rate := _storage(3, _rate)
 	for coding in int(data[4]):
 		var offset := Vector2i(int(data[16 + 2 * coding]), int(data[17 + 2 * coding]))
 		var first := Vector2i(offset.x - period.x if offset.x > 0 else 0, offset.y - period.y if offset.y > 0 else 0)
@@ -339,7 +372,10 @@ func _run_codec(data: PackedFloat32Array, input: RID, pool: Array[RID], size: Ve
 			passes.append([deblock, Vector2i.ZERO, 0])
 			passes.append([deblock, Vector2i.ZERO, 1])
 		for entry in passes:
-			_dispatch(entry[0], [_sampled(0, _nearest, current), _image(1, pool[next]), buffer], size, entry[1], Vector2(coding, entry[2]))
+			var uniforms: Array[RDUniform] = [_sampled(0, _nearest, current), _image(1, pool[next]), buffer]
+			if entry[0] != upsample:
+				uniforms.append(rate)
+			_dispatch(entry[0], uniforms, size, entry[1], Vector2(coding, entry[2]))
 			current = pool[next]
 			next = 1 - next
 	return current
