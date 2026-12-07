@@ -254,11 +254,35 @@ func _run(picture: Image) -> void:
 	_screen.visible = false
 	_look.overrides = {}
 
-	# the scanlines worked out once give the picture of working them out for every pixel: to the last level on a flat tube, nearly on a curved one (a pixel row reads between two columns)
+	# the tube alone: the beam, the mask and the glow are as bright as the exact ones and fall in the same places
+	_look.use_signal = false
+	_look.use_tape = false
+	_look.use_resolution = false
+	for part in [["clean_crt", 4.0], ["crt_aperture_mask", 5.0]]:
+		_look.look_path = "res://looks/%s.json" % part[0]
+		_look.overrides = {"ntsc_signal": 0, "tv": 0}
+		var exact := _look.process_image(plain, _look.frame)
+		_effect.enabled = _compositing
+		_screen.visible = not _compositing
+		var drawn_tube := await _grab()
+		exact.save_png(_out + "tube_" + part[0] + "_cpu.png")
+		drawn_tube.save_png(_out + "tube_" + part[0] + "_gpu.png")
+		print("%-20s tube alone to the CPU picture: %5.2f" % [part[0], _difference(drawn_tube, exact)])
+		check(_difference(drawn_tube, exact) < part[1], "%s: the tube is close to the exact one (%.2f)" % [part[0], _difference(drawn_tube, exact)])
+	_look.use_signal = true
+	_look.use_tape = true
+	_look.use_resolution = true
+	_effect.enabled = false
+	_screen.visible = false
+	_look.overrides = {}
+
+	# the scanlines worked out once give the picture of working them out for every pixel: to the last level on a flat tube, nearly on a curved one (a pixel row reads between two columns).
+	# Without the glow: made once, it takes the light around from the finished scanlines, for every pixel from the source (the signal would run four times more)
 	if _compositing:
 		for part in [["flat", "dirty_vcr", {}, 0.05], ["one_line_beam", "crt_aperture_mask", {}, 0.05], ["small_picture", "medium_vhs", {}, 0.05], ["curved", "dirty_vcr", {"crt_curvature": 1}, 4.0]]:
 			_look.look_path = "res://looks/%s.json" % part[1]
 			_look.overrides = part[2]
+			_look.use_glow = false
 			_effect.enabled = true
 			var once := await _grab()
 			_effect.share_scanlines = false
@@ -269,6 +293,7 @@ func _run(picture: Image) -> void:
 			print("%-20s scanlines once against for every pixel: %.3f (%s)" % [part[0], _difference(once, each), " ".join(_look.stage_defines()).replace("NTSC_", "").to_lower()])
 			check(_difference(once, each) < part[3], "%s: the scanlines made once are the same picture" % part[0])
 			check(_difference(once, plain) > 3.0, "%s: and the effect is there" % part[0])
+		_look.use_glow = true
 		_effect.enabled = false
 		_look.overrides = {}
 
