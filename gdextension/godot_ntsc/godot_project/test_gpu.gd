@@ -155,6 +155,9 @@ func _run(picture: Image) -> void:
 		["lost_stretched", {"compression": 1, "compression_loss": 0.6, "compression_loss_pattern": 2, "compression_concealment": 3}, 3.0, true],
 		["block_colours", {"compression": 1, "compression_codec": 1, "compression_quality": 0.5}, 2.0, true],
 		["downscaled", {"compression": 1, "compression_quality": 0.2, "resolution": 1, "resolution_width": 320}, 4.0, true],
+		# a fine codec keeps what the shrink made: the case that tells the two ways of shrinking apart
+		["downscaled_fine", {"compression": 1, "compression_quality": 0.9, "resolution": 1, "resolution_width": 320}, 6.0, true],
+		["downscaled_sharp", {"compression": 1, "compression_quality": 0.9, "resolution": 1, "resolution_width": 320}, 1.5, true],
 		["fixed_bitrate", {"compression": 1, "compression_quality": 0.5, "compression_fixed_bitrate": 1.0, "compression_deblocking": 0.6}, 2.0, true],
 		["bitrate_limit", {"compression": 1, "compression_quality": 0.9, "compression_bitrate": 0.5}, 2.0, true],
 		# at 0.4 the test chart needs steps between the finest and the coarsest (the search), at 0.85 even the coarsest does not fit
@@ -168,6 +171,7 @@ func _run(picture: Image) -> void:
 		var wanted: Dictionary = only.duplicate()
 		wanted.merge(part[1])
 		_look.overrides = wanted
+		_look.sharp_capture = part[0] == "downscaled_sharp"
 		var exact := _look.process_image(plain, _look.frame)
 		exact.save_png(_out + part[0] + "_cpu.png")
 		var untouched := _difference(plain, exact)
@@ -185,6 +189,7 @@ func _run(picture: Image) -> void:
 			check(against < part[2], "%s: the compositor is the exact picture (%.2f)" % [part[0], against])
 		if not part[3]:
 			check(_difference(shaded, exact) < part[2], "%s: the screen shader too" % part[0])
+	_look.sharp_capture = false
 	# the camera, without its grain (that only matches in strength): at the picture's own size and on the capture picture
 	var camera_parts := [
 		["camera_exposure", {"camera": 1, "camera_response": 0.8, "camera_white_balance": 0.4, "camera_tint": -0.3, "camera_saturation": 1.4}, 1.5],

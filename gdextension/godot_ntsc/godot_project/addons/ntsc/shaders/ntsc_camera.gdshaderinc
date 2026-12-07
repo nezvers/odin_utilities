@@ -1,5 +1,5 @@
 // The capture of the effect as compute passes of the compositor: the small picture the camera and the codec work on (openfx/example_ntsc capture.odin) and the camera (camera.odin), with the
-// same arithmetic. The compositor builds one shader for each of CAPTURE_SHRINK, CAMERA_METER (statistics of the whole picture), CAMERA_SOLVE (the exposure, flare and streaks from them),
+// same arithmetic. The compositor builds one shader for each of CAPTURE_SHRINK (or, sharper and dearer, CAPTURE_ROWS and CAPTURE_COLUMNS), CAMERA_METER (statistics of the whole picture), CAMERA_SOLVE (the exposure, flare and streaks from them),
 // CAMERA_PIXELS, CAMERA_REDUCE (noise reduction), CAMERA_BLUR (the rows of the detail circuit's blur, into alpha) and CAMERA_FINISH (its columns, levels and saturation).
 // `c` is the data of ProcessorCapture (its layout: ntsc.CaptureGpuData). Pictures are encoded RGB.
 
@@ -18,8 +18,20 @@ layout(set = 0, binding = 3, std430) restrict buffer Meter { uint m[]; };
 #endif
 layout(push_constant, std430) uniform Push { vec2 size; vec2 unused; } push;
 
-#ifdef CAMERA_SOLVE
+#ifdef CAPTURE_COLUMNS
+layout(set = 0, binding = 4) uniform sampler2D full_texture; // the picture before any scaling: the aliasing takes points of it
+#define CAPTURE_FULL full_texture
+#else
+#define CAPTURE_FULL source_texture
+#endif
+
+#if defined(CAMERA_SOLVE)
 layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
+#elif defined(CAPTURE_ROWS)
+// a group is a piece of one output row (or column, below): its pixels share the weights
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+#elif defined(CAPTURE_COLUMNS)
+layout(local_size_x = 1, local_size_y = 64, local_size_z = 1) in;
 #else
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 #endif
@@ -49,22 +61,47 @@ float camera_srgb(float light) {
 	return (l <= 0.0031308 ? l * 12.92 : 1.055 * pow(l, 1.0 / 2.4) - 0.055) * 255.0;
 }
 
-#ifdef CAPTURE_SHRINK
-// the average of what a pixel of the small picture covers (the exact effect uses a sharper Lanczos filter), then the aliasing of a sensor that takes points instead of areas
+#if defined(CAPTURE_SHRINK) || defined(CAPTURE_COLUMNS)
+// the aliasing of a sensor that takes points instead of areas, red and blue a third of a pixel off green unless it has one chip
+vec3 capture_fetch_full(ivec2 at) {
+	return texelFetch(CAPTURE_FULL, clamp(at, ivec2(0), textureSize(CAPTURE_FULL, 0) - 1), 0).rgb;
+}
+
 vec3 camera_point(ivec2 at, float boost) {
-	vec3 v = camera_fetch(at);
+	vec3 v = capture_fetch_full(at);
 	if (!(boost > 0.0)) {
 		return v;
 	}
 	vec3 sum = vec3(0.0);
 	for (int y = -1; y <= 1; y++) {
 		for (int x = -1; x <= 1; x++) {
-			sum += camera_fetch(at + ivec2(x, y));
+			sum += capture_fetch_full(at + ivec2(x, y));
 		}
 	}
 	return clamp(v + boost * (v - sum / 9.0), 0.0, 1.0);
 }
 
+vec3 capture_alias(vec3 value, ivec2 made, ivec2 full) {
+	if (!(c[3] > 0.0)) {
+		return value;
+	}
+	vec2 ratio = vec2(full) / push.size;
+	float centre = (float(made.x) + 0.5) * ratio.x;
+	int row = min(full.y - 1, int((float(made.y) + 0.5) * ratio.y));
+	int green = min(full.x - 1, int(centre));
+	int red = green;
+	int blue = green;
+	if (c[5] < 0.5) {
+		red = clamp(int(centre - ratio.x / 3.0), 0, full.x - 1);
+		blue = min(full.x - 1, int(centre + ratio.x / 3.0));
+	}
+	vec3 taken = vec3(camera_point(ivec2(red, row), c[4]).r, camera_point(ivec2(green, row), c[4]).g, camera_point(ivec2(blue, row), c[4]).b);
+	return mix(value, taken, c[3]);
+}
+#endif
+
+#ifdef CAPTURE_SHRINK
+// the average of what a pixel of the small picture covers (the quick way; CAPTURE_ROWS and CAPTURE_COLUMNS are the exact effect's sharper filter)
 void main() {
 	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
 	if (pixel.x >= int(push.size.x) || pixel.y >= int(push.size.y)) {
@@ -84,19 +121,87 @@ void main() {
 		}
 	}
 	vec3 value = clamp(sum / float(taps.x * taps.y), 0.0, 1.0);
-	if (c[3] > 0.0) {
-		float centre = (float(made.x) + 0.5) * ratio.x;
-		int row = min(full.y - 1, int((float(made.y) + 0.5) * ratio.y));
-		int green = min(full.x - 1, int(centre));
-		int red = green;
-		int blue = green;
-		if (c[5] < 0.5) {
-			red = clamp(int(centre - ratio.x / 3.0), 0, full.x - 1);
-			blue = min(full.x - 1, int(centre + ratio.x / 3.0));
-		}
-		vec3 taken = vec3(camera_point(ivec2(red, row), c[4]).r, camera_point(ivec2(green, row), c[4]).g, camera_point(ivec2(blue, row), c[4]).b);
-		value = mix(value, taken, c[3]);
+	value = capture_alias(value, made, full);
+	imageStore(target_image, pixel, vec4(value, 1.0));
+}
+#endif
+
+#if defined(CAPTURE_ROWS) || defined(CAPTURE_COLUMNS)
+// captureTaps: a Lanczos kernel of 5 lobes, widened by the reduction so that it averages over what an output sample covers. CAPTURE_ROWS scales down the columns first (width x small height),
+// CAPTURE_COLUMNS then along the rows, as the exact effect does.
+#define CAPTURE_TAPS 1032
+shared float weights[CAPTURE_TAPS];
+shared int first_tap;
+shared int tap_count;
+
+float capture_lanczos(float x) {
+	if (abs(x) >= 5.0) {
+		return 0.0;
 	}
+	if (abs(x) < 1e-4) {
+		return 1.0;
+	}
+	float p = 3.14159265 * x;
+	return sin(p) / p * (sin(p / 5.0) / (p / 5.0));
+}
+
+// the weights of output sample `i` of `outputs` taken from `inputs`, made by the first of the group
+void capture_taps(int i, int inputs, int outputs) {
+	if (gl_LocalInvocationIndex == 0u) {
+		float ratio = float(inputs) / float(outputs);
+		float scale = max(1.0, ratio);
+		float centre = (float(i) + 0.5) * ratio - 0.5;
+		first_tap = int(ceil(centre - 5.0 * scale));
+		tap_count = min(int(floor(centre + 5.0 * scale)) - first_tap + 1, CAPTURE_TAPS);
+		float sum = 0.0;
+		for (int k = 0; k < tap_count; k++) {
+			weights[k] = capture_lanczos((float(first_tap + k) - centre) / scale);
+			sum += weights[k];
+		}
+		for (int k = 0; k < tap_count; k++) {
+			weights[k] /= sum;
+		}
+	}
+	memoryBarrierShared();
+	barrier();
+}
+#endif
+
+#ifdef CAPTURE_ROWS
+// push.size: the width of the picture and the height of the small one
+void main() {
+	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+	capture_taps(int(gl_WorkGroupID.y), textureSize(source_texture, 0).y, int(push.size.y));
+	if (pixel.x >= int(push.size.x)) {
+		return;
+	}
+	vec3 sum = vec3(0.0);
+	for (int k = 0; k < tap_count; k++) {
+		sum += weights[k] * camera_fetch(ivec2(pixel.x, first_tap + k));
+	}
+	imageStore(target_image, pixel, vec4(sum, 1.0));
+}
+#endif
+
+#ifdef CAPTURE_COLUMNS
+// then the aliasing of a sensor that takes points instead of areas
+void main() {
+	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+	ivec2 full = textureSize(full_texture, 0);
+	capture_taps(int(gl_WorkGroupID.x), full.x, int(push.size.x));
+	if (pixel.y >= int(push.size.y)) {
+		return;
+	}
+	ivec2 made = pixel;
+	if (c[6] > 0.5) {
+		made.y -= made.y & 1; // one field of an interlaced camera: the even lines, each twice
+	}
+	vec3 sum = vec3(0.0);
+	for (int k = 0; k < tap_count; k++) {
+		sum += weights[k] * camera_fetch(ivec2(first_tap + k, made.y));
+	}
+	vec3 value = clamp(sum, 0.0, 1.0);
+	value = capture_alias(value, made, full);
 	imageStore(target_image, pixel, vec4(value, 1.0));
 }
 #endif
