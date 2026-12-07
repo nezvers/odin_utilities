@@ -32,6 +32,12 @@
             "group": "none"
         },
         {
+            "label": "GPU Test On The Test Display",
+            "type": "shell",
+            "command": "odin run tool/window_test -- godot_ntsc/godot_project test_gpu.tscn -- ${workspaceFolder}/godot_api/gpu_",
+            "group": "test"
+        },
+        {
             "label": "Test Example",
             "type": "shell",
             "command": "odin test godot_spacetimedb/godot_test -strict-style -vet",

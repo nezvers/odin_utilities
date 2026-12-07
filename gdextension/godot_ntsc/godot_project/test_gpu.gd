@@ -1,6 +1,6 @@
 extends Node3D
-## Needs a window (a rendering device): `godot --path . test_gpu.tscn -- <out folder> [picture.png]`.
-## (add `--rendering-method gl_compatibility` before the scene to test the screen shader there; the compositor is then left out)
+## Needs a window (a rendering device), from odin_utilities: `odin run gdextension/tool/window_test -- gdextension/godot_ntsc/godot_project test_gpu.tscn -- <out folder> [picture.png]`
+## (`--renderer mobile` or `--renderer gl_compatibility` before the `--` tests those; with Compatibility the compositor is left out)
 ## Draws a still through the compositor and through the screen shader, compares both with the exact CPU picture and with the untouched one, and saves them.
 
 const LOOKS := ["clean_crt", "crt_aperture_mask", "mild_vhs", "medium_vhs", "dirty_vcr", "cheap_camcorder", "webcam_glitchy_dataloss", "glitchy_block_video"]
@@ -35,6 +35,9 @@ func _test_picture() -> Image:
 
 
 func _ready() -> void:
+	if not preload("res://test_display.gd").allowed():
+		get_tree().quit(1)
+		return
 	var arguments := OS.get_cmdline_user_args()
 	if arguments.size() > 0:
 		_out = arguments[0].path_join("")
