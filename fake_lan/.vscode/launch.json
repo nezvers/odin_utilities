@@ -120,6 +120,26 @@
                 "type": "lldb",
                 "program": "${workspaceFolder}/${config:project_name}_tool_check.bin"
             }
+        },
+        {
+            "name": "Run speed",
+            "request": "launch",
+            "preLaunchTask": "Build Speed",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+
+            // Default for Linux
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/${config:project_name}_tool_speed.exe",
+
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_tool_speed.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_tool_speed.bin"
+            }
         }
     ]
 }

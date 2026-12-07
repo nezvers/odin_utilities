@@ -8,6 +8,8 @@ import p2p "../p2p"
 //   TCP_OPEN  guest to host, reliable   [id u16][port u16]   a game client connected to a forwarded TCP port
 //   TCP_DATA  both ways,     reliable   [id u16][bytes]
 //   TCP_CLOSE both ways,     reliable   [id u16]
+//   TCP_TOOK  both ways,     reliable   [id u16][bytes u32]  our game took that many more bytes of the connection. Id 0: "I report this, so wait for my reports" (an older
+//                                       build ignores the kind and sends none: nobody waits for it)
 //   UDP       both ways,     unreliable [id u16][port u16][bytes]   one datagram of a game (a session is a client of the guest and a socket of the host)
 //   ANNOUNCE  host to guest, unreliable [index u8][bytes]           an announcement the host's game made, sent again on the network of the guest
 
@@ -18,6 +20,7 @@ MsgKind :: enum u8 {
     TCP_CLOSE,
     UDP,
     ANNOUNCE,
+    TCP_TOOK,
 }
 
 MESSAGE_HEADER :: 5                 // kind, id, port: the longest header

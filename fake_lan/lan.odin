@@ -16,13 +16,14 @@ import p2p "../p2p"
 //
 // Limits: the guests reach the host, not each other; a game that puts the host's address inside its packets, or finds the server in another way than the profile lists, is not served;
 // a guest's computer must have the profile's ports free. One thread: LanUpdate is called from the frame loop right after p2p.LinkUpdate and polls everything, nothing blocks but the connect to
-// the game on the loopback. Fixed storage (about 1.3 MB, `new(FakeLan)`), no allocation while it runs.
+// the game on the loopback. Fixed storage (about 9.5 MB, `new(FakeLan)`), no allocation while it runs.
 
 TCP_CONNS :: 16                     // game connections per guest
 UDP_SESSIONS :: 16                  // game clients per guest
 LISTENERS :: 24                     // TCP ports a guest listens on: the profile's and the ones announcements name
 DYNAMIC_MAX :: 4
-OUT_MAX :: 8192                     // bytes for the game when it takes data slower than the link brings it (over that the connection is dropped)
+TCP_AHEAD :: 64 * 1024              // bytes of a connection that may be on the way to the other game and not taken by it yet: the sender waits then, and the receiver can hold them all
+TOOK_REPORT :: TCP_AHEAD / 4        // what a game took is reported in steps of this: few messages, and the sender never waits for the last step
 UDP_IDLE_MS :: 60_000
 RECV_PER_UPDATE :: 32               // datagrams or chunks read from one socket in one update
 LOG_LINES :: 12
@@ -39,8 +40,10 @@ TcpConn :: struct {
     socket: net.TCP_Socket,
     pending: [CHUNK]byte,           // read from the game, the link had no room for it yet
     pending_length: int,
-    out: [OUT_MAX]byte,             // from the link, the game did not take it yet
+    out: ^[TCP_AHEAD]byte,          // from the link, the game did not take it yet (`FakeLan.held`)
     out_length: int,
+    ahead: int,                     // sent and not reported as taken by the other side
+    taken: int,                     // taken by our game and not reported yet
     closing: bool,                  // the other side closed: closed here when `out` is empty
 }
 
@@ -56,6 +59,7 @@ Side :: struct {
     tcp: [TCP_CONNS]TcpConn,
     udp: [UDP_SESSIONS]UdpSession,
     next_id: u16,
+    waits: bool,                    // the other side reports what its game takes
 }
 
 TcpListener :: struct {
@@ -89,6 +93,7 @@ FakeLan :: struct {
     profile: Profile,
     has_profile: bool,
     sides: [p2p.MAX_PEERS]Side,             // host: one per guest; guest: [0] is the host
+    held: [p2p.MAX_PEERS][TCP_CONNS][TCP_AHEAD]byte,        // by side and connection, apart so that a `TcpConn` stays small
     tcp_listeners: [LISTENERS]TcpListener,
     udp_listeners: [PORTS_MAX]UdpListener,
     captures: [ANNOUNCE_MAX]Capture,        // host
@@ -153,6 +158,7 @@ LanPeerConnected :: proc(lan: ^FakeLan, link: ^p2p.Link, peer: int, now_ms: i64)
     message: [p2p.MAX_PAYLOAD]byte
     length: int = ProfileEncode(&lan.profile, message[:])
     p2p.LinkSend(link, peer, message[:length], true, now_ms)
+    tookSend(link, peer, 0, 0, now_ms)
     LanLog(lan, "%s joined", p2p.LinkPeerName(link, peer))
 }
 
@@ -238,6 +244,17 @@ lanHandle :: proc(lan: ^FakeLan, link: ^p2p.Link, peer: int, data: []byte, now_m
         if len(body) < 2 { return }
         conn: ^TcpConn = tcpFind(&lan.sides[peer], wireGet16(body))
         if conn != nil { conn.closing = true }
+    case .TCP_TOOK:
+        if len(body) < 6 { return }
+        side: ^Side = &lan.sides[peer if lan.role == .HOST else 0]
+        id: u16 = wireGet16(body)
+        if id == 0 {
+            // the guest answers the host's hello, once
+            if lan.role == .GUEST && !side.waits { tookSend(link, peer, 0, 0, now_ms) }
+            side.waits = true
+        } else if conn := tcpFind(side, id); conn != nil {
+            conn.ahead = max(conn.ahead - (int(wireGet16(body[2:])) << 16 | int(wireGet16(body[4:]))), 0)
+        }
     case .UDP:
         if len(body) < 4 { return }
         if lan.role == .HOST { hostUdp(lan, peer, wireGet16(body), wireGet16(body[2:]), body[4:], now_ms) } else { guestUdp(lan, wireGet16(body), body[4:]) }
@@ -258,9 +275,18 @@ tcpFind :: proc(side: ^Side, id: u16) -> ^TcpConn {
 }
 
 @(private)
-tcpFree :: proc(side: ^Side) -> ^TcpConn {
-    for &conn in side.tcp { if conn.id == 0 { return &conn } }
-    return nil
+tcpFree :: proc(side: ^Side) -> (conn: ^TcpConn, index: int) {
+    for &free, i in side.tcp { if free.id == 0 { return &free, i } }
+    return nil, 0
+}
+
+@(private)
+tookSend :: proc(link: ^p2p.Link, peer: int, id: u16, count: int, now_ms: i64) -> bool {
+    message: [7]byte = {byte(MsgKind.TCP_TOOK), 0, 0, 0, 0, 0, 0}
+    wirePut16(message[1:], id)
+    wirePut16(message[3:], u16(count >> 16))
+    wirePut16(message[5:], u16(count))
+    return p2p.LinkSend(link, peer, message[:], true, now_ms)
 }
 
 @(private)
@@ -280,6 +306,7 @@ sideClear :: proc(side: ^Side) {
         if session.id != 0 && session.socket != {} { net.close(session.socket) }
         session.id = 0
     }
+    side.waits = false
 }
 
 // Ends a connection here; `tell` sends the other side a TCP_CLOSE
@@ -291,7 +318,7 @@ connClose :: proc(link: ^p2p.Link, conn: ^TcpConn, peer: int, now_ms: i64, tell:
         p2p.LinkSend(link, peer, message[:], true, now_ms)
     }
     net.close(conn.socket)
-    conn.id, conn.pending_length, conn.out_length, conn.closing = 0, 0, 0, false
+    conn^ = {}
 }
 
 // Bytes for the game: straight to its socket, what it does not take waits in `out`. False when even that is full.
@@ -302,8 +329,9 @@ connWrite :: proc(conn: ^TcpConn, data: []byte) -> bool {
         written, error := net.send_tcp(conn.socket, rest)
         if error != nil && error != .Would_Block { return false }
         rest = rest[written:]
+        conn.taken += written
     }
-    if conn.out_length + len(rest) > OUT_MAX { return false }
+    if conn.out_length + len(rest) > TCP_AHEAD { return false }      // a side that waits for our reports never gets here
     copy(conn.out[conn.out_length:], rest)
     conn.out_length += len(rest)
     return true
@@ -323,12 +351,15 @@ tcpPump :: proc(lan: ^FakeLan, link: ^p2p.Link, peer: int, now_ms: i64) {
             }
             copy(conn.out[:], conn.out[written:conn.out_length])
             conn.out_length -= written
+            conn.taken += written
         }
         if conn.closing {
             if conn.out_length == 0 { connClose(link, &conn, peer, now_ms, false) }
             continue
         }
+        if side.waits && conn.taken >= TOOK_REPORT && tookSend(link, peer, conn.id, conn.taken, now_ms) { conn.taken = 0 }
         for _ in 0 ..< RECV_PER_UPDATE {
+            if side.waits && conn.ahead + CHUNK > TCP_AHEAD { break }       // the other game is behind: ours slows down
             if conn.pending_length == 0 {
                 got, error := net.recv_tcp(conn.socket, conn.pending[:])
                 if error == .Would_Block { break }
@@ -347,6 +378,7 @@ tcpPump :: proc(lan: ^FakeLan, link: ^p2p.Link, peer: int, now_ms: i64) {
                 break
             }
             if lan.role == .GUEST { lan.stats.tcp_bytes_up += conn.pending_length } else { lan.stats.tcp_bytes_down += conn.pending_length }
+            conn.ahead += conn.pending_length
             conn.pending_length = 0
         }
     }
@@ -371,7 +403,7 @@ hostOpen :: proc(lan: ^FakeLan, link: ^p2p.Link, peer: int, id, port: u16, now_m
         wirePut16(message[1:], id)
         p2p.LinkSend(link, peer, message[:], true, now_ms)
     }
-    conn: ^TcpConn = tcpFree(side)
+    conn, index := tcpFree(side)
     if !hostAllows(lan, port) || conn == nil || tcpFind(side, id) != nil {
         LanLog(lan, "refused a connection to TCP %d", port)
         reply(link, peer, id, now_ms)
@@ -383,7 +415,7 @@ hostOpen :: proc(lan: ^FakeLan, link: ^p2p.Link, peer: int, id, port: u16, now_m
         reply(link, peer, id, now_ms)
         return
     }
-    conn^ = {id = id, socket = socket}
+    conn^ = {id = id, socket = socket, out = &lan.held[peer][index]}
     lan.stats.tcp_connections += 1
 }
 
@@ -576,7 +608,7 @@ guestAccept :: proc(lan: ^FakeLan, link: ^p2p.Link, now_ms: i64) {
         for _ in 0 ..< 4 {
             client, _, error := net.accept_tcp(listener.socket)
             if error != nil { break }
-            conn: ^TcpConn = tcpFree(side)
+            conn, index := tcpFree(side)
             if conn == nil || net.set_blocking(client, false) != nil {
                 net.close(client)
                 lan.stats.dropped += 1
@@ -592,7 +624,7 @@ guestAccept :: proc(lan: ^FakeLan, link: ^p2p.Link, now_ms: i64) {
                 lan.stats.dropped += 1
                 continue
             }
-            conn^ = {id = id, socket = client}
+            conn^ = {id = id, socket = client, out = &lan.held[0][index]}
             lan.stats.tcp_connections += 1
         }
     }
@@ -1049,4 +1081,81 @@ test_the_tcp_port_is_read_from_a_terraria_beacon_and_a_minecraft_text :: proc(t:
     testing.expect_value(t, port, 25565)
     profile, parsed := ProfileParse("t7777 a8888!tr", "terraria")
     testing.expect(t, parsed && .TCP_PORT_TERRARIA in profile.announce[0].flags)
+}
+
+// A game that stops reading (it is loading) keeps its connection: the other side waits, and every byte arrives once it reads again
+@(test)
+test_a_game_that_stops_reading_keeps_its_connection :: proc(t: ^testing.T) {
+    STALL_TCP :: 47761
+    TOTAL :: 6 * 1024 * 1024                // more than the buffers of the sockets and of the engine hold together
+    host: ^p2p.Link = new(p2p.Link)
+    guest: ^p2p.Link = new(p2p.Link)
+    host_lan: ^FakeLan = new(FakeLan)
+    guest_lan: ^FakeLan = new(FakeLan)
+    defer { free(host); free(guest); free(host_lan); free(guest_lan) }
+    config: p2p.LinkConfig = {include_loopback = true, no_ipv6 = true}
+    testing.expect(t, p2p.LinkInit(host, config) && p2p.LinkInit(guest, config))
+    defer { p2p.LinkClose(host); p2p.LinkClose(guest) }
+    now: i64 = 1000
+    if !testConnect(t, host, guest, &now) { return }
+    server, listen_error := net.listen_tcp({net.IP4_Loopback, STALL_TCP})
+    testing.expect(t, listen_error == nil)
+    defer net.close(server)
+    _ = net.set_blocking(server, false)
+    profile, parsed := ProfileParse("t47761")
+    testing.expect(t, parsed && LanHost(host_lan, profile))
+    defer LanClose(host_lan)
+    LanGuest(guest_lan)
+    guest_lan.port_shift = TEST_SHIFT
+    defer LanClose(guest_lan)
+    LanPeerConnected(host_lan, host, 0, now)
+    for _ in 0 ..< 300 {
+        testPump(host, guest, host_lan, guest_lan, &now)
+        if LanReady(guest_lan) { break }
+    }
+    client, dial_error := net.dial_tcp_from_endpoint({net.IP4_Loopback, STALL_TCP + TEST_SHIFT})
+    testing.expect(t, dial_error == nil)
+    if dial_error != nil { return }
+    defer net.close(client)
+    _ = net.set_blocking(client, false)
+    served: net.TCP_Socket
+    for _ in 0 ..< 300 {
+        testPump(host, guest, host_lan, guest_lan, &now)
+        if connection, _, error := net.accept_tcp(server); error == nil { served = connection; break }
+    }
+    testing.expect(t, served != {})
+    if served == {} { return }
+    defer net.close(served)
+    _ = net.set_blocking(served, false)
+
+    sent, got, wrong: int
+    broken: bool
+    chunk: [8192]byte
+    send_some :: proc(served: net.TCP_Socket, chunk: []byte, sent: ^int) {
+        for &value, i in chunk { value = byte((sent^ + i) % 251) }
+        n, _ := net.send_tcp(served, chunk[:min(len(chunk), TOTAL - sent^)])
+        sent^ += n
+    }
+    // nobody reads
+    for _ in 0 ..< 600 {
+        if sent < TOTAL { send_some(served, chunk[:], &sent) }
+        testPump(host, guest, host_lan, guest_lan, &now)
+    }
+    testing.expect_value(t, guest_lan.stats.dropped, 0)
+    // now the game reads again
+    for step := 0; step < 8000 && got < TOTAL && !broken; step += 1 {
+        if sent < TOTAL { send_some(served, chunk[:], &sent) }
+        testPump(host, guest, host_lan, guest_lan, &now)
+        sink: [65536]byte
+        for {
+            n, error := net.recv_tcp(client, sink[:])
+            if error == .Would_Block { break }
+            if error != nil || n == 0 { broken = true; break }
+            for value, i in sink[:n] { if value != byte((got + i) % 251) { wrong += 1 } }
+            got += n
+        }
+    }
+    testing.expect(t, !broken, "the connection stayed")
+    testing.expect_value(t, got, TOTAL)
+    testing.expect_value(t, wrong, 0)
 }
