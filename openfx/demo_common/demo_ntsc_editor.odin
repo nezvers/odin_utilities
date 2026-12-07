@@ -1791,6 +1791,20 @@ editorScript: []kit.Step = {
     kit.Wait(3),
     kit.WaitUntil(editorSettled, "the dragged value is rendered", 60),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return editor.slot.values[editor.slider_index][0] != editorDragBefore }, "a drag on the slider changed the value"),
+    // a long scrub of a control makes a picture per step: a texture slot that is not given back ran out after 63 of them and no demo showed a new picture again
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        s: ^EditorState = editor
+        frame: int = s.frame
+        ok: bool = true
+        for _ in 0 ..< 3 * kit.HEADLESS_TEXTURES {
+            s.frame += 1                                    // a new key, as a new slider value is
+            editorRender(ctx, s)
+            ok = ok && s.result_texture != kit.TEXTURE_NONE && kit.TextureSize(ctx, s.result_texture) == kit.Vec2{f32(s.width), f32(s.height)}
+        }
+        s.frame = frame                                     // the pictures taken at the end show the frame they had
+        editorRender(ctx, s)
+        return ok
+    }, "after many renders in a row there is still a picture of the new result"),
     // a video through the chain: a clip made by ffmpeg, the frames rendered by the worker, the result encoded (skipped when ffmpeg is not installed: a test never downloads it)
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         ffmpeg, found := ffmpeg_setup.FfmpegFind("", context.temp_allocator)
