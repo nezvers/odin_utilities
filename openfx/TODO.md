@@ -12,7 +12,8 @@ Tick an item when it is done and verified (tests pass, committed). Measurements 
 - [x] (medium) Creases and scratches: NTSCRT's placement on the tape ported (`vcr_tape.odin`), same rows at the same moments.
 - [x] (medium) Edge damage, mold, vaseline and sticky shed: ported the same way (`vcr_tape.odin`).
 - [ ] (low) The servo: high edge damage cuts the control track and a held sticky patch slips the capstan, both give mistracking in NTSCRT (edge damage 1: 162 rows hit there, 35 here); a stateful model.
-- [ ] (medium) Run the 46 look comparison on a large photo at several output sizes: the tape blur (`VCR_BANDWIDTH_SIGMA`) was fitted at 135 to 540 wide.
+- [x] (medium) The 46 looks on a large photo at 320, 640, 1280, 1920 wide (2026-12-07): even scanline count, tall pictures too bright without a Downscale, dirt on the heads multiplies with wear.
+- [ ] (medium) Dirty VCR looks still differ: NTSCRT has deeper blacks, more black and white breaks and a noisier bottom band (mistracking from the debris, the deck's state).
 - [ ] (low) The aperture shader's glow after the beam (`saturate(blur - scanlined colour)^2 * halation`, needs a saved copy of the blurred picture). A design decision of the user first.
 - [ ] (low) Tracking past 0.8: NTSCRT tears the picture apart (lines shifted far, black bars, no sync); ours only grain without colour. No look goes past 0.11.
 

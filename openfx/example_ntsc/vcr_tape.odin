@@ -26,6 +26,15 @@ VCR_FOLDS :: 8
 VCR_LOSS_DB: [12]f32 = {0, 3.6, 8.9, 13.2, 16.6, 19.2, 21.3, 22.6, 23.8, 24.6, 25.5, 34}
 VCR_LOSS_GRAIN: [12]f32 = {0, 0.9, 2.4, 4.9, 8.4, 12.25, 16.4, 19.9, 23.2, 26.3, 29.3, 60}
 
+// The loss (dB) that shows as a grain of `grain`: the table read the other way
+vcrGrainLoss :: proc(grain: f32) -> f32 {
+    if grain <= 0 { return 0 }
+    for k in 1 ..< len(VCR_LOSS_GRAIN) {
+        if grain <= VCR_LOSS_GRAIN[k] { return VCR_LOSS_DB[k - 1] + (VCR_LOSS_DB[k] - VCR_LOSS_DB[k - 1]) * (grain - VCR_LOSS_GRAIN[k - 1]) / (VCR_LOSS_GRAIN[k] - VCR_LOSS_GRAIN[k - 1]) }
+    }
+    return VCR_LOSS_DB[len(VCR_LOSS_DB) - 1]
+}
+
 vcrLossGrain :: proc(db: f32) -> f32 {
     if db <= 0 { return 0 }
     for k in 1 ..< len(VCR_LOSS_DB) {
@@ -311,7 +320,7 @@ VcrFoldShift :: proc(track: ^VcrTrack, row, total: int) -> (shift: f32) {
 }
 
 // The grain and the specks of the damage on one row (the colour goes where much of the signal is lost). `ripple` has a standard deviation of 1 (of 255); `line` is scratch of the row's length.
-VcrDamageRow :: proc(track: ^VcrTrack, y, i, q, line: []f32, row, total: int, ripple: VcrRipple, rng: ^Rng) {
+VcrDamageRow :: proc(track: ^VcrTrack, y, i, q, line: []f32, row, total: int, base_db: f32, ripple: VcrRipple, rng: ^Rng) {
     if !VcrTrackDamaged(track) { return }
     width: int = len(y)
     start: f64 = VcrAlong(row, total)
@@ -325,6 +334,7 @@ VcrDamageRow :: proc(track: ^VcrTrack, y, i, q, line: []f32, row, total: int, ri
     for x in 0 ..< width { line[x] = 0 }
     vcrRippleAdd(line[:width], ripple, rng)
     speck: int = max(width / 90, 1)
+    already: f32 = vcrLossGrain(base_db)     // the grain the whole row has: only what the damage adds to it is drawn here
     x: int = 0
     for x < width {
         end: int = min(x + 1 + int(RngFloat(rng) * f32(speck)), width)
@@ -332,7 +342,8 @@ VcrDamageRow :: proc(track: ^VcrTrack, y, i, q, line: []f32, row, total: int, ri
         k: int = min(int(at), VCR_SEGMENTS - 2)
         db: f32 = loss[k] + (loss[k + 1] - loss[k]) * (at - f32(k))
         // deep losses (a fold takes 40 dB and more, a scratch seldom over 34) show less than their dB would say: the demodulator holds on to what it had
-        grain: f32 = vcrLossGrain(db) * (1 - clamp((db - 34) / 30, 0, 0.6))
+        full: f32 = vcrLossGrain(base_db + db) * (1 - clamp((db - 34) / 30, 0, 0.6))
+        grain: f32 = math.sqrt(max(full * full - already * already, 0))
         // past about 28 dB the demodulator loses the carrier for stretches: black (more often) or white
         broken: bool = RngFloat(rng) < clamp((db - 28) / 40, 0, 0.6) * (1 - clamp((db - 34) / 12, 0, 0.9))
         white: bool = RngFloat(rng) < 0.35

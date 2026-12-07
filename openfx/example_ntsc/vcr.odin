@@ -91,14 +91,6 @@ vcrRow :: proc(vcr: Vcr, frame, row, total: int) -> (r: VcrRow) {
         }
         r.shift += 0.00085 * vcr.head_switch * wobble * math.exp(-at / 0.04)
     }
-    if vcr.head_dirt > 0 {
-        // debris already on the head holds it off the tape a little: a grain that grows as the cube of the knob (against NTSCRT: 0.66 is a trace, 1 is noisy and worse as the tape drags over it),
-        // each head with its own amount so one picture is worse than the other
-        own: f32 = vcr.head_dirt * (0.8 + 0.4 * vcrUnit(seed, 410 + head, 0, 0))
-        drag: f32 = 1 + min(f32(frame) * 0.04, 1.5)
-        dirt: f32 = own * own * own * drag
-        r.noise += 0.06 * dirt
-    }
     if vcr.dirt_buildup > 0 {
         // what the tape sheds collects on the head: a clog of a few fields, rare on a clean tape and likely when the tape sheds (mold, wear, flaws, sticky shed)
         shed: f32 = vcr.wear + vcr.mold + vcr.flaws + vcr.sticky * vcr.sticky * 4
@@ -207,16 +199,31 @@ vcrTenths :: proc(table: [11]f32, knob: f32) -> f32 {
 }
 
 // The ripple of one frame: what wear, head wear and tracking add to the luma grain (their variances), and what they do to the colour grain
-vcrSignalLoss :: proc(vcr: Vcr, frame: int) -> (std, chroma: f32) {
+// `base_db` is what the whole picture has lost before any damage of the tape is added to it (wear and dirt).
+vcrSignalLoss :: proc(vcr: Vcr, frame: int) -> (std, chroma, base_db: f32) {
     speed: int = int(vcr.speed)
     wear: f32 = vcrTenths(VCR_WEAR_GRAIN, vcr.wear) * VCR_WEAR_SPEED[speed]
     head: f32 = vcrTenths(VCR_HEAD_GRAIN, vcr.head_wear) * VCR_WEAR_SPEED[speed] * (0.72 + 0.58 * vcrUnit(vcr.seed, 320, frame, 0))
     offset: f32 = abs(vcr.tracking) * VCR_TRACKING_SPEED[speed]
     tracking: f32 = vcrTenths(VCR_TRACKING_GRAIN, offset)
-    std = math.sqrt(wear * wear + head * head + tracking * tracking)
+    // dirt on a head is a gap between it and the tape, and losses add in dB: a worn tape on a dirty head is far worse than the two side by side
+    base_db = vcrGrainLoss(wear) + 1.1 * VCR_DB_PER_MICROMETER * VcrHeadDirtGap(vcr, frame)       // 1.1: fitted, dirt and wear together
+    worn: f32 = vcrLossGrain(base_db)
+    std = math.sqrt(worn * worn + head * head + tracking * tracking)
     // wear takes a little off the colour grain of the deck (Cb 2.1 against 2.6 from a knob of 0.2 on)
-    chroma = (1 - 0.21 * clamp(vcr.wear * 5, 0, 1)) * vcrTenths(VCR_HEAD_CHROMA, vcr.head_wear) * vcrTenths(VCR_TRACKING_CHROMA, offset)
+    chroma = (1 - 0.21 * clamp(vcr.wear * 5, 0, 1)) * vcrTenths(VCR_HEAD_CHROMA, vcr.head_wear) * vcrTenths(VCR_TRACKING_CHROMA, offset) * (1 + 0.25 * vcr.head_dirt * vcr.head_dirt)
     return
+}
+
+// µm of dirt between head and tape (NTSCRT `baseline_dirt_at`): half a micrometer at full, one head dirtier than the other, and the layer shifts as the tape drags over it
+VcrHeadDirtGap :: proc(vcr: Vcr, frame: int) -> f32 {
+    if vcr.head_dirt <= 0 { return 0 }
+    seed: u32 = u32(i64(vcr.seed) * 7919 + 17)
+    head: u32 = u32(frame & 1)
+    share: f32 = 1.2 if head == 0 else 0.5 + 0.8 * VcrTapeUni(seed, 90, 1, 0)
+    field: f64 = f64(frame * 2 + VCR_FIELD_AT_ZERO)
+    shifted: f32 = 1 + 0.15 * (2 * vcrTapeNoise(seed, 98 + head, field, 90) - 1) + 0.06 * (2 * vcrTapeNoise(seed, 100 + head, field, 16) - 1)
+    return clamp(vcr.head_dirt, 0, 1) * 0.5 * share * shifted
 }
 
 VcrRipple :: struct {
@@ -259,7 +266,7 @@ passVcrRows :: proc(ctx: ^Context, rows: ^Rows, vcr: Vcr, total: int) {
     narrow: f32 = clamp(blur * blur * 0.5, 0, 0.33) if reach == 0 else 0           // under a sample and a half the three tap kernel (1 - 2a, a on each side) has the variance
     chroma_blur: int = 1 + int(f32(vcr.generation) * 3 + speed_loss * 8)
     base_noise: f32 = VCR_GENERATION_NOISE[clamp(vcr.generation, 0, 3)] + 0.036 * speed_loss
-    signal_std, signal_chroma := vcrSignalLoss(vcr, ctx.frame)
+    signal_std, signal_chroma, base_db := vcrSignalLoss(vcr, ctx.frame)
     ripple: VcrRipple = VcrRippleFor(signal_std, width)
     chroma_grain: f32 = VCR_CHROMA_GRAIN * VCR_CHROMA_SPEED[int(vcr.speed)] * signal_chroma
     color_killer: f32 = 1 - clamp((abs(vcr.tracking) * VCR_TRACKING_SPEED[int(vcr.speed)] - 0.8) * 5, 0, 1)
@@ -324,7 +331,7 @@ passVcrRows :: proc(ctx: ^Context, rows: ^Rows, vcr: Vcr, total: int) {
             q[x] *= effects.chroma_gain * color_killer
         }
         hurt: Rng = RngMix(RngForPass(ctx, .VCR), u64(at_row) + 40000)
-        VcrDamageRow(&track, y, i, q, line, at_row, total, damage, &hurt)
+        VcrDamageRow(&track, y, i, q, line, at_row, total, base_db, damage, &hurt)
         if effects.shift != 0 {
             shift: f32 = effects.shift * f32(width)
             whole: f32 = math.floor(shift)
@@ -402,13 +409,6 @@ test_the_deck_puts_noise_where_the_tape_is_damaged_and_the_two_heads_take_turns 
     total :: 100
     clean: VcrRow = vcrRow(vcr, 5, 40, total)
     testing.expect(t, clean.noise == 0 && clean.shift == 0 && clean.chroma_gain == 1 && clean.luma_gain == 1, "a good tape and deck leave every row alone")
-    vcr.head_dirt = 1
-    // debris holds a head off the tape a little (a grain, not a failed picture), each head with its own amount, and it gets worse as the tape drags over it
-    grain: [2]f32 = {vcrRow(vcr, 0, 50, total).noise, vcrRow(vcr, 1, 50, total).noise}
-    testing.expect(t, grain[0] > 0.01 && grain[0] < 0.12 && grain[0] != grain[1], "a dirty head grains the picture, the two heads differently")
-    testing.expect(t, vcrRow(vcr, 80, 50, total).noise > grain[0], "dirt grows as the tape drags")
-    vcr.head_dirt = 0.4
-    testing.expect(t, vcrRow(vcr, 0, 50, total).noise < grain[0] * 0.2, "a little dirt is a trace")
     vcr = vcrDefault()
     vcr.back_tension = 1
     testing.expect(t, vcrRow(vcr, 0, 0, total).shift > vcrRow(vcr, 0, 60, total).shift + 0.005, "a tight tape hooks the top of the picture")
@@ -541,26 +541,37 @@ test_a_worn_tape_has_dropouts_with_no_flaws_set :: proc(t: ^testing.T) {
 @(test)
 test_head_wear_and_tracking_weaken_the_signal_by_the_measured_amounts :: proc(t: ^testing.T) {
     vcr: Vcr = {enabled = true}
-    std, chroma := vcrSignalLoss(vcr, 0)
+    std, chroma, _ := vcrSignalLoss(vcr, 0)
     testing.expect_value(t, std, 0)
     testing.expect_value(t, chroma, 1)
     // head wear: 4.38 of 255 at 0.6 in the mean over frames
     vcr.head_wear = 0.6
     sum: f32
     for frame in 0 ..< 400 {
-        one, _ := vcrSignalLoss(vcr, frame)
+        one, _, _ := vcrSignalLoss(vcr, frame)
         sum += one
     }
     testing.expectf(t, abs(sum / 400 - 4.38) < 0.2, "mean grain of head wear: %v", sum / 400)
     // tracking: the same to both sides, stronger at LP
     vcr = {enabled = true, tracking = 0.6}
-    right, right_chroma := vcrSignalLoss(vcr, 3)
+    right, right_chroma, _ := vcrSignalLoss(vcr, 3)
     vcr.tracking = -0.6
-    left, _ := vcrSignalLoss(vcr, 3)
+    left, _, _ := vcrSignalLoss(vcr, 3)
     testing.expect_value(t, left, right)
     testing.expectf(t, abs(right - 9.45) < 0.01 && abs(right_chroma - 5.89) < 0.01, "tracking 0.6: %v and %v", right, right_chroma)
     vcr.speed = .LP
-    slow, _ := vcrSignalLoss(vcr, 3)
+    slow, _, _ := vcrSignalLoss(vcr, 3)
     testing.expect(t, slow > 2 * right)
+}
+
+@(test)
+test_dirt_on_the_head_and_wear_of_the_tape_multiply :: proc(t: ^testing.T) {
+    vcr: Vcr = {enabled = true, head_dirt = 0.4}
+    dirt, _, _ := vcrSignalLoss(vcr, 0)
+    vcr.head_dirt, vcr.wear = 0, 0.4
+    wear, _, _ := vcrSignalLoss(vcr, 0)
+    vcr.head_dirt = 0.4
+    both, _, db := vcrSignalLoss(vcr, 0)
+    testing.expectf(t, dirt > 1 && dirt < 5 && both > 2 * math.sqrt(wear * wear + dirt * dirt) * 0.8 && db > 20, "dirt %v, wear %v, both %v (%v dB)", dirt, wear, both, db)
 }
 
