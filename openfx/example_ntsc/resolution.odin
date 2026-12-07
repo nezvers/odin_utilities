@@ -128,10 +128,11 @@ sinc :: proc(x: f32) -> f32 {
     return math.sin(p) / p
 }
 
-// The target size for a picture of `width` x `count` rows: the width asked for (never more than the picture has), the rows in the same shape (at least 2)
+// The target size for a picture of `width` x `count` rows: the width asked for (never more than the picture has), the rows in the same shape, an even number of them as NTSCRT takes (an odd one
+// would draw one scanline more than it does, and the two patterns drift apart down the picture)
 resolutionSize :: proc(res: Resolution, width, count: int) -> (dw, dh: int) {
     dw = clamp(res.width, 2, max(width, 2))
-    dh = clamp(int(math.round(f32(count) * f32(dw) / f32(max(width, 1)))), 2, max(count, 2))
+    dh = clamp(2 * int(math.round(f32(count) * f32(dw) / f32(max(width, 1)) / 2)), 2, max(count, 2))
     return
 }
 
@@ -402,3 +403,14 @@ test_the_texels_are_drawn_by_the_area_they_cover :: proc(t: ^testing.T) {
     passResolutionColumns(&rows, Resolution{enabled = true, width = 5, method = .AREA})
     for x in 0 ..< width { testing.expectf(t, abs(rows.y[x] - 0.5) < 1e-5, "x %d: %v", x, rows.y[x]) }       // five texels of 0.5, each drawn over two pixels
 }
+
+@(test)
+test_the_low_resolution_picture_has_an_even_number_of_rows :: proc(t: ^testing.T) {
+    res: Resolution = {width = 256}
+    for size in ([3][2]int{{640, 426}, {1280, 852}, {1920, 1280}}) {
+        dw, dh := resolutionSize(res, size.x, size.y)
+        testing.expect_value(t, dw, 256)
+        testing.expect_value(t, dh, 170)
+    }
+}
+
