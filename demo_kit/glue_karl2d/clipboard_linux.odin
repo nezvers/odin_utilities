@@ -70,7 +70,6 @@ clipboardRead :: proc(command: []string, buffer: []u8) -> (count: int, ran: bool
         state, _ = os.process_wait(process, 100 * time.Millisecond)
         complete = false
     }
-    _ = os.process_close(process)
     if !complete || state.exit_code != 0 { count = 0 }
     return
 }
@@ -92,7 +91,6 @@ clipboardWrite :: proc(command: []string, text: string) -> bool {
         _ = os.process_kill(process)
         _, _ = os.process_wait(process, 100 * time.Millisecond)
     }
-    _ = os.process_close(process)
     return wait_error == nil && state.exited && state.exit_code == 0
 }
 
