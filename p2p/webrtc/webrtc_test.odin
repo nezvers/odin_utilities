@@ -4,6 +4,7 @@ package webrtc
 // What can be checked without a browser: the known answers, the descriptions, and that no bytes of a stranger can make a parser fall
 // over. The connection itself is tested against real browsers: `odin run tool/webcheck` in p2p.
 
+import "core:fmt"
 import "core:math/rand"
 import "core:net"
 import "core:strings"
@@ -159,4 +160,95 @@ FragmentsTest :: proc(t: ^testing.T) {
     testing.expect_value(t, string(buffer[:length]), "one two three")
     testing.expect_value(t, WebRtcReceive(rtc, buffer[:]), 0)
     testing.expect_value(t, rtc.sctp.received, u32(102))
+}
+
+// The addresses in an offer are where our checks go: not the same one over and over, and none that cannot be a page elsewhere
+@(test)
+CandidatesAreFilteredTest :: proc(t: ^testing.T) {
+    rtc: ^WebRtc = new(WebRtc)
+    defer free(rtc)
+    builder: strings.Builder
+    defer strings.builder_destroy(&builder)
+    strings.write_string(&builder, OFFER)
+    line :: proc(builder: ^strings.Builder, address: string, port: int) {
+        fmt.sbprintf(builder, "a=candidate:3 1 udp 1 %s %d typ host\r\n", address, port)
+    }
+    for address in ([?]string{"127.0.0.1", "0.0.0.0", "224.0.0.1", "255.255.255.255", "::1", "::", "ff02::1", "::ffff:127.0.0.1"}) {
+        line(&builder, address, 9000)
+    }
+    for _ in 0 ..< 5 {
+        line(&builder, "203.0.113.7", 46154)
+    }
+    line(&builder, "192.168.1.20", 5000)        // the same network is fine
+    offer: string = strings.to_string(builder)
+    testing.expect(t, WebRtcInit(rtc, transmute([]byte)offer, nil, {}, 0))
+    testing.expect_value(t, rtc.candidate_count, 2)
+    for i in 0 ..< 40 {
+        line(&builder, "198.51.100.9", 1000 + i)
+    }
+    offer = strings.to_string(builder)
+    testing.expect(t, WebRtcInit(rtc, transmute([]byte)offer, nil, {}, 0))
+    testing.expect_value(t, rtc.candidate_count, CANDIDATES)
+    testing.expect(t, CANDIDATES <= 8)
+
+    // a user name goes into every check: a long one is not an offer of a browser
+    long, _ := strings.replace(OFFER, "a=ice-ufrag:abcd", fmt.tprintf("a=ice-ufrag:%s", strings.repeat("u", 200, context.temp_allocator)), 1, context.temp_allocator)
+    testing.expect(t, !WebRtcInit(rtc, transmute([]byte)long, nil, {}, 0))
+}
+
+// A signed check as the page makes it
+check_of :: proc(rtc: ^WebRtc, buffer: []byte, transaction: u8) -> []byte {
+    put_u16(buffer[0:], STUN_REQUEST)
+    put_u32(buffer[4:], STUN_COOKIE)
+    buffer[8] = transaction
+    length: int = STUN_HEADER
+    username: [13]byte
+    copy(username[:], rtc.ufrag[:])
+    copy(username[8:], ":abcd")
+    StunAttribute(buffer, &length, ATTRIBUTE_USERNAME, username[:])
+    StunAttribute(buffer, &length, ATTRIBUTE_USE_CANDIDATE, nil)
+    StunFinish(buffer, &length, rtc.password[:])
+    return buffer[:length]
+}
+
+// The signature does not cover where a check came from: one seen on the way and sent again from elsewhere must not move us there
+@(test)
+ReplayedCheckDoesNotMoveUsTest :: proc(t: ^testing.T) {
+    rtc: ^WebRtc = new(WebRtc)
+    defer free(rtc)
+    offer: string = OFFER
+    testing.expect(t, WebRtcInit(rtc, transmute([]byte)offer, nil, {send = proc(user: rawptr, to: net.Endpoint, data: []byte) {}}, 0))
+    at :: proc(host: u8) -> net.Endpoint { return {address = net.IP4_Address{203, 0, 113, host}, port = 1000} }
+    buffer: [128]byte
+    WebRtcDatagram(rtc, at(1), check_of(rtc, buffer[:], 1), 0)
+    WebRtcDatagram(rtc, at(2), check_of(rtc, buffer[:], 1), 0)
+    testing.expect_value(t, rtc.remote, at(1))
+    testing.expect(t, !is_validated(rtc, at(2)))
+
+    // a page that really moves signs a new check; however often it does, the newest address counts
+    for host in u8(10) ..< 30 {
+        WebRtcDatagram(rtc, at(host), check_of(rtc, buffer[:], host), 0)
+        testing.expect_value(t, rtc.remote, at(host))
+        testing.expect(t, is_validated(rtc, at(host)))
+    }
+}
+
+// One datagram full of questions gets one answer
+@(test)
+OneAnswerAPacketTest :: proc(t: ^testing.T) {
+    rtc: ^WebRtc = new(WebRtc)
+    defer free(rtc)
+    sent: int
+    rtc.output = {user = &sent, send = proc(user: rawptr, to: net.Endpoint, data: []byte) { (cast(^int)user)^ += 1 }}
+    rtc.has_remote, rtc.state, rtc.dtls.phase = true, .OPEN, .CONNECTED
+    rtc.sctp.phase, rtc.sctp.tag = .ESTABLISHED, 7
+    packet: [SCTP_HEADER + 40 * 8]byte
+    put_u32(packet[4:], 7)
+    for i in 0 ..< 40 {
+        at: int = SCTP_HEADER + i * 8
+        packet[at] = CHUNK_HEARTBEAT
+        put_u16(packet[at + 2:], 8)
+    }
+    SctpPacket(rtc, packet[:])
+    testing.expect_value(t, sent, 1)
 }
