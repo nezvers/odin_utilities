@@ -254,7 +254,7 @@ LinkSendRelayed :: proc(link: ^Link, to: net.Endpoint, data: []byte) {
     if link.turn.phase != .READY || len(data) > MAX_PAYLOAD + PACKET_HEADER + PACKET_CRYPTO + 8 {
         return
     }
-    buffer: [PACKET_HEADER + PACKET_CRYPTO + 8 + MAX_PAYLOAD + TURN_OVERHEAD]byte
+    buffer: [PACKET_HEADER + PACKET_CRYPTO + PACKET_EXTRA + MAX_PAYLOAD + TURN_OVERHEAD]byte
     txid: StunTxId
     crypto.rand_bytes(txid[:])
     offset: int = StunBegin(buffer[:], TURN_SEND_INDICATION, txid)

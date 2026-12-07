@@ -6,6 +6,7 @@ Run from this folder (`cd p2p`); the commands for checking the whole repository 
 
 ```sh
 odin test . -strict-style -vet                          # tests
+odin run tool/bench -o:speed                            # message delay and throughput on a simulated line
 odin run tool/chat -- host Ann --derp
 odin run tool/derp
 odin run tool/multi -- 4
@@ -80,7 +81,7 @@ copied code is refused before any packet is sent. The host can paste more replie
 
 ## Use
 ```odin
-link: ^p2p.Link = new(p2p.Link)               // ~320 KB of fixed storage (8 peers x two 16 KB windows, inbox, relay state): place it once
+link: ^p2p.Link = new(p2p.Link)               // ~1.1 MB of fixed storage (8 peers x two 64 KB windows, inbox, relay state): place it once
 p2p.LinkInit(link)                            // opens the IPv4 socket and, when the computer has it, the IPv6 one
 servers: [p2p.STUN_MAX_SERVERS]net.Endpoint
 count: int = p2p.LinkResolveStun(servers[:])    // blocking DNS, do it at start
@@ -202,10 +203,29 @@ Nothing here depends on one company: the relay is one candidate path among other
   between "moved" and "changed protocol"). A relay that demands something this client does not have (a client certificate, a login) is not usable.
 
 ## Reliable channel
-Selective repeat over a window of 16: the receiver keeps messages that arrive early and reports exactly which ones it has (next expected
-sequence + a bit mask), the sender resends only the missing ones on a timer of 2x the measured round trip (doubling per resend). Messages
-come out of `LinkReceive` once and in order; a peer that acknowledges nothing for 6 s is lost. 200 messages each way over 20% random loss
-arrive in order in about 2 s.
+Selective repeat over a window of 64 messages. The receiver keeps messages that arrive early and says exactly which ones it has (next expected sequence + a 64 bit mask), on every
+reliable message it sends back and in an ACK of its own at the next `LinkUpdate`. Messages come out of `LinkReceive` once and in order; a peer that acknowledges nothing for 6 s is lost.
+
+How a loss is repaired, fastest first:
+1. **Copies**: a new message also carries the two before it that are not acknowledged yet, while all three stay within 300 bytes. A lost packet is covered by the next one. Costs traffic
+   (a third to a half more at 60 messages a second); `LinkConfig.no_repeat` turns it off.
+2. **Gap**: a message sent before one that was already acknowledged, and older than a round trip, is resent at once.
+3. **Timer**: the round trip plus four times its variation (for the last messages of a burst, where nothing later tells more), doubling from the second resend.
+
+Bulk data: at most 16 KB is unacknowledged at first, between 4 and 64 KB later. It shrinks while the round trip is well above the best one seen (a queue is building on the line) and grows
+while it holds the sender back; `LinkSend` returns false at the limit as it does for a full window.
+
+Delay of a message in ms on a simulated line (`odin run tool/bench`: a 100 byte reliable message every 16 ms each way, 1 in 100 is slower than the p99 column):
+
+| one way, loss | median | p95 | p99 |
+|---|---|---|---|
+| 40 ms, 0% | 56 | 64 | 64 |
+| 40 ms, 5% | 56 | 72 | 112 |
+| 40 ms, 10% | 64 | 136 | 216 |
+| 100 ms, 2% | 120 | 128 | 136 |
+
+Send often and call `LinkUpdate` every frame: a longer frame adds to every one of these figures. For inputs and positions that are stale after a frame, use unreliable messages and repeat
+the last few inputs inside each one.
 
 ## Ping and packet loss (`LinkProbeSet`, `LinkPeerStats`)
 `LinkProbeSet(link, PROBE_DEFAULT_MS)` makes the link send a small numbered probe to every peer every 100 ms (the other side always answers). `LinkPeerStats(link, peer, now_ms)` then gives, over the last 3 seconds: `rtt_ms` and `jitter_ms` of the answered probes, `loss_round` (probes without an answer, either direction), `loss_out` (our packets that never arrived, from the packet count the answer carries) and `loss_in` (the peer's packets that never arrived, from the gaps in the packet counters: needs no probe). -1 means not known yet. Also the reliable channel's own round trip, resends and window use. Method from the Godot project this grew out of (NetStats.gd); thresholds used by the fake_lan panel: green under 5 percent, yellow under 20, red above. About 600 bytes a second per peer.
