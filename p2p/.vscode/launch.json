@@ -2,6 +2,26 @@
     "version": "0.2.0",
     "configurations": [
         {
+            "name": "Run webcheck",
+            "request": "launch",
+            "preLaunchTask": "Build Webcheck",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+
+            // Default for Linux
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/${config:project_name}_tool_webcheck.exe",
+
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_tool_webcheck.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_tool_webcheck.bin"
+            }
+        },
+        {
             "name": "Run bench",
             "request": "launch",
             "preLaunchTask": "Build Bench",

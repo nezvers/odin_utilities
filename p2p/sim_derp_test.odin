@@ -1,3 +1,4 @@
+#+build !js
 package p2p
 
 // The DERP relay in the simulation: a switchboard that hands a packet to the host that registered the destination key. Links use it

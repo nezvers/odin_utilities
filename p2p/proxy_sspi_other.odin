@@ -1,5 +1,6 @@
 #+build !windows
 #+build !js
+#+build !js
 package p2p
 
 // Only Windows has SSPI (the login of the user for a proxy that asks for Negotiate / Kerberos / NTLM). Elsewhere NTLM works with a user name
