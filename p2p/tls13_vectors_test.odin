@@ -1,3 +1,4 @@
+#+build !js
 // Values from RFC 8448 section 3 ("Simple 1-RTT Handshake"): an independent trace of a TLS 1.3 handshake with TLS_AES_128_GCM_SHA256 and
 // X25519, published with every secret. The tests feed the recorded messages through this implementation and compare each result.
 package p2p

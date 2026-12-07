@@ -373,7 +373,7 @@ crossCheck :: proc(dir: string, package_found: ^Package) -> CrossResult {
 Timing :: struct { dir: string, seconds: f64 }
 
 // Tests that start a server use a fixed port of their own (3100..3299): two files with the same one fail when their packages run side by side (--jobs).
-// Looks at the tracked .odin and .gd files; a port twice in one file is fine.
+// Looks at the tracked .odin and .gd files; a port twice in one file is fine, and `x.odin` with its `x_test.odin` counts as one file.
 portClashes :: proc() -> bool {
     state, stdout, _, error := os.process_exec({command = {"git", "grep", "-noE", `port ?= ?3[12][0-9]{2}|"3[12][0-9]{2}"|[ (,]3[12][0-9]{2}\)`, "--", "*.odin", "*.gd"}}, context.temp_allocator)
     if error != nil || state.exit_code > 1 { return false }
@@ -389,7 +389,9 @@ portClashes :: proc() -> bool {
         if digits == "" { continue }
         if digits not_in files { files[digits] = make([dynamic]string, context.temp_allocator) }
         list: ^[dynamic]string = &files[digits]
-        if !slice.contains(list[:], parts[0]) { append(list, parts[0]) }
+        file: string = parts[0]
+        if strings.has_suffix(file, "_test.odin") { file = fmt.tprintf("%s.odin", strings.trim_suffix(file, "_test.odin")) }
+        if !slice.contains(list[:], file) { append(list, file) }
     }
     clashed: bool
     for port, list in files {

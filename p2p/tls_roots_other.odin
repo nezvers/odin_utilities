@@ -1,5 +1,6 @@
 #+build !windows
 #+build !js
+#+build !js
 package p2p
 
 // Linux and macOS read the PEM bundle of the system (tls_verify.odin), there is no store to enumerate here.

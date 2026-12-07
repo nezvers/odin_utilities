@@ -1,3 +1,4 @@
+#+build !js
 package p2p
 
 // A simulated internet for the tests: no sockets, no real time. Links talk through `Transport` procs into this file, which

@@ -13,6 +13,7 @@ odin run tool/multi -- 4
 odin run tool/portmap
 odin run tool/probe
 odin run tool/turn -- host:port user pass --relay-test
+odin run tool/webcheck                                  # a web page and this program play together (internet, a browser)
 ```
 
 Connect two (up to eight) programs over the internet with **no server of your own, no account and no port forwarding**: one person
@@ -107,6 +108,24 @@ Memory: no allocation after the `Link` exists (the interface lists read at setup
 `RelayFind` sends one credential-less Allocate request to the known TURN servers and reports who answers. `chat host|join --find-relay` prints the
 alive ones with the page where their free tier is made, and lets you type `host:port username password` for one you have an account at (the same as
 `--turn`). An alive relay answers `401` and wants a login; a server that allocates without one would be listed as OPEN (none was found).
+
+## In a browser
+The library builds for `js_wasm32`, and a page plays with desktop programs: same `Link`, same messages, lanes, large messages and encryption. **Nothing changes between desktop programs**,
+they still connect directly over UDP.
+
+A browser has no UDP, so everything a page sends goes through a DERP relay over a WebSocket (Tailscale's relays take that from any page). The desktop side needs `LinkDerpBegin`, as for
+any relayed connection. Setting up the page:
+- copy `p2p.js` next to `index.html`, load it before `odin.js`, merge `p2pJsImports` into the wasm imports and call `setP2pWasmMemory(exports.memory)` (with `web_build`:
+  `copy_files`, `scripts`, `imports_js`, `start_js`, see `tool/webcheck`);
+- `LinkInit`, `LinkDerpBegin` (or `LinkDerpBeginInvite` with a code), `LinkGatherBegin(link, nil, now)`, then `LinkUpdate` every frame and the same calls as on a desktop;
+- `PageCode(buffer)` returns what follows `#` in the page's address, so a host can simply share `https://your.game/#<code>`. `demo_web/game` does exactly this.
+
+What to expect:
+- Measured here through the Frankfurt relay, browser to desktop and back: median 86 ms round trip, p95 about 95 ms (Chrome, Edge, Firefox). It depends on how far both are from the relay.
+  Two pages also go through the relay; there is no direct browser to browser path (WebRTC) yet.
+- A WebSocket is a TCP stream: a packet lost on the way delays everything behind it, unreliable messages and lanes included.
+- A browser stops running a hidden tab's frames. `LinkUpdate` then stops too, and after 8 s the others report the page as lost.
+- The relays are Tailscale's own service, offered to its users: no promise they stay open to your game. For a published game run your own (`derper`) and use `LinkDerpBeginHost`.
 
 ## Encryption of the Link
 Every packet after the 10 byte header is sealed (XSalsa20-Poly1305, the NaCl code that DERP uses, `nacl.odin`), on every route: direct, through a DERP relay, through TURN.

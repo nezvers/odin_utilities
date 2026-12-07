@@ -17,7 +17,6 @@ package p2p
 
 import "core:crypto/sha2"
 import "core:net"
-import "core:sync"
 
 DERP_UPGRADE_MS :: 2500                  // a connection through a relay tries the direct path this often
 DERP_CONNECT_GIVE_UP_MS :: 10000         // LinkGathered does not wait longer than this for the relay
@@ -190,7 +189,7 @@ DerpPathStatusReal :: proc(user: rawptr) -> DerpPathState {
 DerpPathRestartReal :: proc(path: ^DerpPath) {
     old: ^Derp = path.real
     if DerpGetState(old) == .CONNECTING {
-        sync.atomic_store(&old.abandoned, true)         // leaks its memory, only in the case of a relay that hangs
+        DerpAbandon(old)
     } else {
         DerpClose(old)
         free(old)
@@ -253,7 +252,7 @@ LinkDerpBeginInvite :: proc(link: ^Link, invite: Invite, now_ms: i64) -> bool {
 LinkDerpClose :: proc(link: ^Link) {
     if link.derp.real != nil {
         if DerpGetState(link.derp.real) == .CONNECTING {
-            sync.atomic_store(&link.derp.real.abandoned, true)       // do not wait for a connect that hangs: it closes itself
+            DerpAbandon(link.derp.real)
         } else {
             DerpClose(link.derp.real)
             free(link.derp.real)
