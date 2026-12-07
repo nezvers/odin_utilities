@@ -274,3 +274,11 @@ The 46 looks on `DSC_1529.JPG` at 320, 640, 1280 and 1920 wide. Three faults, no
 
 Mean difference at 320 / 640 / 1280 / 1920: 15.0 / 13.8 / 13.4 / 19.6 before the first two, 14.5 / 12.2 / 10.8 / 10.8 after. The dirty VCR looks measure worse pixel by pixel with the grain on (two independent noises) though they look much closer.
 
+## Dashes and blobs of a weak signal (2026-12-07)
+
+A look file of version 2 has its tape knobs converted by both programs (wear 0.57 becomes 0.21): measure single controls with `"version": 4`.
+- Short black and white dashes (about 1.6 % of the width) follow the loss in dB: 0.9 x wear's + the dirt gap's + 2.5 x build-up x shedding, plus the row's own loss (a film, a fold) as far as the signal is already weak.
+  Counts of dashes on a flat grey at 640, NTSCRT / ours: wear 0.4 + dirt 0.4: 284 / 267; 0.4 + 0.6: 3178 / 2759; 0.6 + 0.4: 3035 / 2588; wear 1 + build-up 0.5: 148 / 192; + 1: 746 / 614. Dirt 1 alone is the outlier: 19 / 218.
+- Damaged bands on a weak signal have broad blobs of black and white, one smooth pattern over the rows. Without wear or dirt creases and scratches measure as before.
+- The dirty VCR look: 348 dashes there, 155 here. Not modelled: the ragged left edge and the black bar at the bottom (sync and tracking, the deck's state).
+

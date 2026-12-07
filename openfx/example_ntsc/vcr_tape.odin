@@ -320,7 +320,7 @@ VcrFoldShift :: proc(track: ^VcrTrack, row, total: int) -> (shift: f32) {
 }
 
 // The grain and the specks of the damage on one row (the colour goes where much of the signal is lost). `ripple` has a standard deviation of 1 (of 255); `line` is scratch of the row's length.
-VcrDamageRow :: proc(track: ^VcrTrack, y, i, q, line: []f32, row, total: int, base_db: f32, ripple: VcrRipple, rng: ^Rng) {
+VcrDamageRow :: proc(track: ^VcrTrack, y, i, q, line: []f32, row, total: int, base_db: f32, ripple: VcrRipple, rng: ^Rng) -> (row_db: f32) {
     if !VcrTrackDamaged(track) { return }
     width: int = len(y)
     start: f64 = VcrAlong(row, total)
@@ -329,12 +329,17 @@ VcrDamageRow :: proc(track: ^VcrTrack, y, i, q, line: []f32, row, total: int, ba
     for k in 0 ..< VCR_SEGMENTS {
         loss[k] = VcrTrackLoss(track, start + (f64(k) + 0.5) / VCR_SEGMENTS * VCR_LINE_LENGTH)
         worst = max(worst, loss[k])
+        row_db += min(loss[k], 20) / VCR_SEGMENTS
     }
     if worst < 1 { return }
     for x in 0 ..< width { line[x] = 0 }
     vcrRippleAdd(line[:width], ripple, rng)
     speck: int = max(width / 90, 1)
     already: f32 = vcrLossGrain(base_db)     // the grain the whole row has: only what the damage adds to it is drawn here
+    // a damaged stretch of an already weak signal: the demodulator wanders, broad blobs of black and white over the grain
+    // (one pattern over the rows of the field, so a blob is as tall as the band it is in)
+    blob_row: f32 = f32(row) / f32(total) * 40
+    weak: f32 = clamp((base_db - 6) / 12, 0, 1)
     x: int = 0
     for x < width {
         end: int = min(x + 1 + int(RngFloat(rng) * f32(speck)), width)
@@ -348,13 +353,16 @@ VcrDamageRow :: proc(track: ^VcrTrack, y, i, q, line: []f32, row, total: int, ba
         broken: bool = RngFloat(rng) < clamp((db - 28) / 40, 0, 0.6) * (1 - clamp((db - 34) / 12, 0, 0.9))
         white: bool = RngFloat(rng) < 0.35
         color: f32 = 1 - clamp((db - 28) / 20, 0, 1)      // the colour carrier is low: it outlasts the luma
+        blob: f32 = 0.55 * weak * clamp((db - 10) / 14, 0, 1)
         for ; x < end; x += 1 {
             y[x] += grain * line[x]
+            if blob > 0 { y[x] += blob * clamp(3 * vcrTapeNoise2(track.seed, 120, track.start + f64(x) / f64(width) * 12, 1, blob_row) - 1.5, -1, 1) }
             i[x] *= color
             q[x] *= color
             if broken { y[x] = 1 if white else 0 }
         }
     }
+    return
 }
 
 // Sticky shed (`transport::sticky`): gummy patches along the tape, at most one to 10 mm of it. While a patch holds, the tape stretches more and more (the strain), then it tears loose and rings.
