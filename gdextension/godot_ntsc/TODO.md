@@ -1,7 +1,8 @@
 # godot_ntsc: what is left
 
 - [x] GPU versions of the TV stage, the ghost of the aerial and the compression codec (codec: compositor only)
-- [ ] (low) Compression left out on the GPU: bitrate limit and fixed bitrate (2 NTSCRT looks use it), bit errors, keyframes; Video 1 costs 0.9 ms at 1280 because every pixel works out its block (share it in the group)
+- [x] Fixed bitrate and bitrate limit on the GPU
+- [ ] (low) Compression left out on the GPU: bit errors, keyframes (and with them the buffer of the limit); Video 1 costs 0.9 ms at 1280 because every pixel works out its block (share it in the group)
 - [ ] (low) Camera and compression in the screen shader and Compatibility renderer (needs passes through viewports)
 - [x] The camera stage on the GPU (compositor only)
 - [ ] (low) Camera left out on the GPU: the colour mosaic and grain of a one chip sensor (minidv_tape), woven and blended interlaced fields
