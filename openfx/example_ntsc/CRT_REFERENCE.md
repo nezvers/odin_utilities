@@ -246,3 +246,13 @@ Tracking, the same to both sides: 1.2 / 3 / 9.5 / 23 / 41 at 0.2, 0.4, 0.6, 0.7,
 Against the CLI (mean of eight frames, luma and Cb) within a few percent to 0.7; head wear from 0.7 on has now and then a frame in NTSCRT that drowns (about one in fourteen), which ours does not draw.
 The 46 look average does not move: the looks use head wear up to 0.28 and tracking up to 0.11, a change of grain of under one level.
 
+## Creases and scratches (2026-12-07)
+
+Ported rather than fitted: where the damage sits on the tape is NTSCRT's arithmetic (`vcr_tape.odin`: the hash `uni`, the folds a field's track crosses, the scratch lanes, four places across the head's width).
+NTSCRT shows field `time * 59.94 + 118` for a still at `time`; our frame is two fields. A row is `(row + blanking) / (rows + blanking)` of the track, blanking = rows * 20 / 242.5. Checked with
+`ntsc_png --start FRAME` (new) against `ntscrt-cli --time`: the bands of crease and scratch 0.5 are on the same rows, mostly exactly, at 240 and 480 rows and at SP and EP.
+What a loss in dB looks like is fitted: the ripple of the wear measurements at that loss, black and white specks past 28 dB, less than the dB says past 34, colour gone from 20 to 32 dB; a fold shortens the track and
+what follows jumps left. Standard deviation on a flat grey, NTSCRT against ours: creases 3.7 / 3.8 at 0.5 and 10.0 / 9.6 at 1, scratches 5.9 / 6.1 and 12.7 / 13.2 (24 stills each).
+Still different: the engine changes hue and brightness in the rows after a deep fold (its colour phase is thrown), and scratches hit a few more rows faintly in ours (26 against 21 at 0.5).
+The 46 looks on three photos: 20.07 / 15.04 / 18.13 -> 20.02 / 14.99 / 18.10.
+

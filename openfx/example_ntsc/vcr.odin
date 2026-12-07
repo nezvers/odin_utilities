@@ -6,7 +6,7 @@ package ntsc
 // to field: creases sweep up the picture a little each frame, the two heads take turns field by field (one can be clogged while the other is clear), flaws are somewhere new every field.
 //
 // The tape: wear, generation, speed and vaseline soften the picture, take the colour with them and add noise; oxide flaws are short dropouts (the deck fills them from the line above, or they are
-// black and white streaks), scratches are thin sparkling lines at the same height every field, creases are bands of noise that sweep up with a timing jump, edge damage and mold lift the tape off
+// black and white streaks), scratches and creases are where NTSCRT's tape has them (vcr_tape.odin): thin lines of lost signal, folds that climb the picture with a timing jump, edge damage and mold lift the tape off
 // the heads, sticky shed makes the top of a patch lean and ends in a lurch. The deck: head wear weakens the signal (a rippling grain), dirt clogs a head (every other field),
 // head mismatch makes the two heads read differently, head switching jumps the bottom lines, back tension skews or sways the top, flutter bows the picture, tracking drowns the picture in grain and colour noise, search puts noise bars in
 // the picture.
@@ -62,21 +62,6 @@ vcrRow :: proc(vcr: Vcr, frame, row, total: int) -> (r: VcrRow) {
     head: int = frame & 1
     speed: f32 = VCR_SPEED_FACTOR[vcr.speed]
     seed: int = vcr.seed
-    if vcr.creases > 0 {
-        // folds across the tape: the heads reach each a little earlier every field, so it sweeps up the picture
-        for k in 0 ..< 1 + int(vcr.creases * 3) {
-            position: f32 = vcrUnit(seed, 100, k, 0) - f32(frame) * 0.011 * (1 + 0.3 * f32(k))
-            position -= math.floor(position)
-            half: f32 = 0.015 + 0.02 * vcr.creases
-            d: f32 = abs(at - position)
-            if d < half {
-                tri: f32 = 1 - d / half
-                r.noise += 0.25 * vcr.creases * tri
-                r.shift -= 0.025 * vcr.creases * tri
-                r.chroma_gain *= 1 - 0.5 * tri
-            }
-        }
-    }
     if vcr.sticky > 0 {
         epoch: int = frame / 10
         if vcrUnit(seed, 200, epoch, 0) < vcr.sticky * 0.6 {
@@ -299,11 +284,13 @@ passVcrRows :: proc(ctx: ^Context, rows: ^Rows, vcr: Vcr, total: int) {
     ripple: VcrRipple = VcrRippleFor(signal_std, width)
     chroma_grain: f32 = VCR_CHROMA_GRAIN * VCR_CHROMA_SPEED[int(vcr.speed)] * signal_chroma
     color_killer: f32 = 1 - clamp((abs(vcr.tracking) * VCR_TRACKING_SPEED[int(vcr.speed)] - 0.8) * 5, 0, 1)
-    scratch_rows: int = int(math.ceil(vcr.scratches * 8))
+    track: VcrTrack = VcrTrackFor(vcr, ctx.frame)
+    damage: VcrRipple = VcrRippleFor(1, width)       // a ripple of one step of 255: the damage scales it by its loss
     blobs: int = 0 if vcr.mold <= 0 else 1 + int(vcr.mold * 8)
     for row in 0 ..< rows.count {
         at_row: int = rows.first + row
         effects: VcrRow = vcrRow(vcr, ctx.frame, at_row, total)
+        effects.shift += VcrFoldShift(&track, at_row, total)
         rng: Rng = RngMix(RngForPass(ctx, .VCR), u64(at_row))
         y: []f32 = rows.y[row * width:(row + 1) * width]
         i: []f32 = rows.i[row * width:(row + 1) * width]
@@ -358,12 +345,8 @@ passVcrRows :: proc(ctx: ^Context, rows: ^Rows, vcr: Vcr, total: int) {
             i[x] *= effects.chroma_gain * color_killer
             q[x] *= effects.chroma_gain * color_killer
         }
-        for k in 0 ..< scratch_rows {
-            if at_row == int(vcrUnit(vcr.seed, 500, k, 0) * f32(total)) {
-                // a lengthwise scratch: a thin sparkling line at the same height every field
-                for x in 0 ..< width { if RngFloat(&rng) < 0.55 { y[x] = clamp(y[x] + (0.5 if RngFloat(&rng) < 0.7 else -0.5), 0, 1) } }
-            }
-        }
+        hurt: Rng = RngMix(RngForPass(ctx, .VCR), u64(at_row) + 40000)
+        VcrDamageRow(&track, y, i, q, line, at_row, total, damage, &hurt)
         for k in 0 ..< blobs {
             // colonies of mold, thickest near the edges of the picture (where the tape is wound): a dark blotch with noise
             ey: f32 = vcrUnit(vcr.seed, 700, k, 0)
@@ -457,15 +440,6 @@ test_the_deck_puts_noise_where_the_tape_is_damaged_and_the_two_heads_take_turns 
     total :: 100
     clean: VcrRow = vcrRow(vcr, 5, 40, total)
     testing.expect(t, clean.noise == 0 && clean.shift == 0 && clean.chroma_gain == 1 && clean.luma_gain == 1, "a good tape and deck leave every row alone")
-    vcr.creases = 1
-    seen: f32
-    for row in 0 ..< total { seen = max(seen, vcrRow(vcr, 5, row, total).noise) }
-    testing.expect(t, seen > 0.1, "a crease is a band of noise")
-    // it sweeps: the band is not at the same rows 55 fields later
-    first, second: int = -1, -1
-    for row in 0 ..< total { if first < 0 && vcrRow(vcr, 5, row, total).noise > 0.1 { first = row }; if second < 0 && vcrRow(vcr, 60, row, total).noise > 0.1 { second = row } }
-    testing.expect(t, first != second, "the crease has moved")
-    vcr = vcrDefault()
     vcr.head_dirt = 1
     // debris holds a head off the tape a little (a grain, not a failed picture), each head with its own amount, and it gets worse as the tape drags over it
     grain: [2]f32 = {vcrRow(vcr, 0, 50, total).noise, vcrRow(vcr, 1, 50, total).noise}
