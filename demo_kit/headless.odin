@@ -10,6 +10,7 @@ HeadlessState :: struct {
     screen: Vec2,
     texture_sizes: [HEADLESS_TEXTURES]Vec2,     // read from the png header, the pixels are never decoded
     texture_count: u32,
+    texture_used: [HEADLESS_TEXTURES]bool,
     sounds_played: int,
     sounds_loaded: u32,
     fonts_loaded: u32,
@@ -47,12 +48,17 @@ HeadlessInit :: proc(backend: ^Backend, state: ^HeadlessState, screen: Vec2 = HE
         texture_load = headlessTextureLoad,
         texture_from_pixels = proc(backend: ^Backend, width: int, height: int, rgba: []u8) -> Texture {
             state: ^HeadlessState = cast(^HeadlessState)backend.state
-            if state.texture_count + 1 >= HEADLESS_TEXTURES { return TEXTURE_NONE }
-            state.texture_count += 1
-            state.texture_sizes[state.texture_count] = {f32(width), f32(height)}
-            return Texture(state.texture_count)
+            slot: u32 = TextureSlotTake(state.texture_used[:], &state.texture_count)
+            if slot == 0 { return TEXTURE_NONE }
+            state.texture_sizes[slot] = {f32(width), f32(height)}
+            return Texture(slot)
         },
-        texture_unload = proc(backend: ^Backend, texture: Texture) {},
+        texture_unload = proc(backend: ^Backend, texture: Texture) {
+            state: ^HeadlessState = cast(^HeadlessState)backend.state
+            if texture == TEXTURE_NONE || u32(texture) > state.texture_count { return }
+            state.texture_used[texture] = false
+            state.texture_sizes[texture] = {}
+        },
         texture_size = headlessTextureSize,
         texture_draw = proc(backend: ^Backend, texture: Texture, source: Rect, destination: Rect, origin: Vec2, rotation: f32, tint: Color) {},
         mouse_capture = proc(backend: ^Backend, captured: bool) {},
@@ -81,16 +87,16 @@ headlessBeginFrame :: proc(backend: ^Backend, input: ^Input) -> (running: bool, 
 @(private)
 headlessTextureLoad :: proc(backend: ^Backend, bytes: []u8) -> Texture {
     state: ^HeadlessState = cast(^HeadlessState)backend.state
-    if state.texture_count + 1 >= HEADLESS_TEXTURES { return TEXTURE_NONE }
-    state.texture_count += 1
+    slot: u32 = TextureSlotTake(state.texture_used[:], &state.texture_count)
+    if slot == 0 { return TEXTURE_NONE }
     size: Vec2 = {64, 64}
     // png: 8 bytes of signature, then the IHDR chunk, its width and height are big endian u32 at 16 and 20
     if len(bytes) >= 24 && bytes[1] == 'P' && bytes[2] == 'N' && bytes[3] == 'G' {
         size.x = f32(u32(bytes[16]) << 24 | u32(bytes[17]) << 16 | u32(bytes[18]) << 8 | u32(bytes[19]))
         size.y = f32(u32(bytes[20]) << 24 | u32(bytes[21]) << 16 | u32(bytes[22]) << 8 | u32(bytes[23]))
     }
-    state.texture_sizes[state.texture_count] = size
-    return Texture(state.texture_count)
+    state.texture_sizes[slot] = size
+    return Texture(slot)
 }
 
 @(private)

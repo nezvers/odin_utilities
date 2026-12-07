@@ -21,6 +21,7 @@ MAX_FONTS :: 16
 State :: struct {
     textures: [MAX_TEXTURES]karl2d.Texture,
     texture_count: u32,
+    texture_used: [MAX_TEXTURES]bool,
     sounds: [MAX_SOUNDS]karl2d.Audio_Clip,
     sound_count: u32,
     fonts: [MAX_FONTS]karl2d.Font,
@@ -175,28 +176,36 @@ Init :: proc(backend: ^kit.Backend, state: ^State) {
         },
         texture_load = proc(backend: ^kit.Backend, bytes: []u8) -> kit.Texture {
             state: ^State = cast(^State)backend.state
-            if state.texture_count + 1 >= MAX_TEXTURES { return kit.TEXTURE_NONE }
             texture, ok := karl2d.load_texture_from_bytes(bytes)
             if !ok { return kit.TEXTURE_NONE }
-            state.texture_count += 1
-            state.textures[state.texture_count] = texture
-            return kit.Texture(state.texture_count)
+            slot: u32 = kit.TextureSlotTake(state.texture_used[:], &state.texture_count)
+            if slot == 0 {
+                karl2d.destroy_texture(texture)
+                return kit.TEXTURE_NONE
+            }
+            state.textures[slot] = texture
+            return kit.Texture(slot)
         },
         texture_from_pixels = proc(backend: ^kit.Backend, width: int, height: int, rgba: []u8) -> kit.Texture {
             state: ^State = cast(^State)backend.state
-            if state.texture_count + 1 >= MAX_TEXTURES { return kit.TEXTURE_NONE }
             texture, ok := karl2d.create_texture(width, height, .RGBA_8_Norm)
             if !ok { return kit.TEXTURE_NONE }
             karl2d.update_texture(texture, rgba, {0, 0, f32(width), f32(height)})
-            state.texture_count += 1
-            state.textures[state.texture_count] = texture
-            return kit.Texture(state.texture_count)
+            slot: u32 = kit.TextureSlotTake(state.texture_used[:], &state.texture_count)
+            if slot == 0 {
+                karl2d.destroy_texture(texture)
+                return kit.TEXTURE_NONE
+            }
+            state.textures[slot] = texture
+            return kit.Texture(slot)
         },
         texture_unload = proc(backend: ^kit.Backend, texture: kit.Texture) {
             state: ^State = cast(^State)backend.state
             if u32(texture) == 0 || u32(texture) > state.texture_count { return }
+            if !state.texture_used[texture] { return }
             karl2d.destroy_texture(state.textures[texture])
             state.textures[texture] = {}
+            state.texture_used[texture] = false
         },
         texture_size = proc(backend: ^kit.Backend, texture: kit.Texture) -> kit.Vec2 {
             state: ^State = cast(^State)backend.state

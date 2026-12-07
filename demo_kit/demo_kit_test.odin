@@ -795,3 +795,21 @@ test_a_dropdown_opens_chooses_and_blocks_what_is_under_its_list :: proc(t: ^test
     }
     testing.expect(t, report.finished)
 }
+
+@(test)
+test_unloaded_textures_make_room_for_new_ones :: proc(t: ^testing.T) {
+    backend: Backend
+    state: ^HeadlessState = new(HeadlessState)
+    defer free(state)
+    HeadlessInit(&backend, state)
+    pixels: [4]u8
+    kept: Texture = backend.texture_from_pixels(&backend, 1, 1, pixels[:])
+    last: Texture
+    for _ in 0 ..< 10 * HEADLESS_TEXTURES {       // a demo that makes a new picture per render
+        next: Texture = backend.texture_from_pixels(&backend, 2, 3, pixels[:])
+        testing.expect(t, next != TEXTURE_NONE && next != kept)
+        if next == TEXTURE_NONE { return }
+        if last != TEXTURE_NONE { backend.texture_unload(&backend, last) }
+        last = next
+    }
+}
