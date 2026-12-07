@@ -2,6 +2,9 @@
 // and this program joins, then this program hosts and a page that opens its link joins. They meet through a public relay (it needs the internet) and must
 // move to a direct WebRTC channel; then messages and a large one go from here and the page echoes them.
 //
+//   Two machines: `--page` on one opens a hosting page, prints its code and keeps it open for 90 s; `--join <code>` on the other is the
+//   desktop half alone (no browser there). The code holds no '#', quote it anyway.
+//
 //   --relay-only      the desktop side has no WebRTC (LinkConfig.no_webrtc): measure the way through the relay
 //
 //   odin run tool/webcheck                      (from p2p; Chrome, Edge or Firefox)
@@ -11,6 +14,7 @@
 package main
 
 import "core:fmt"
+import "core:net"
 import "core:os"
 import "core:slice"
 import "core:strconv"
@@ -37,10 +41,16 @@ main :: proc() {
     _ = os.set_working_directory(#directory + "../../..")
     wanted: Maybe(browser_drive.Browser)
     relay: int = 4
-    relay_only: bool
+    relay_only, page_only: bool
+    remote: string
     for i := 1; i < len(os.args); i += 1 {
         value: string = os.args[i + 1] if i + 1 < len(os.args) else ""
         switch os.args[i] {
+        case "--page":
+            page_only = true
+        case "--join":
+            remote = value
+            i += 1
         case "--relay-only":
             relay_only = true
         case "--browser":
@@ -55,6 +65,9 @@ main :: proc() {
             i += 1
         }
     }
+    if page_only || remote != "" {
+        os.exit(run(wanted, relay, relay_only, page_joins = false, page_only = page_only, remote = remote))
+    }
     result: int = run(wanted, relay, relay_only, page_joins = false)
     if result == 0 {
         result = run(wanted, relay, relay_only, page_joins = true)
@@ -62,12 +75,13 @@ main :: proc() {
     os.exit(result)
 }
 
-run :: proc(wanted: Maybe(browser_drive.Browser), relay: int, relay_only, page_joins: bool) -> int {
+run :: proc(wanted: Maybe(browser_drive.Browser), relay: int, relay_only, page_joins: bool, page_only: bool = false, remote: string = "") -> int {
+    browser: bool = remote == ""
     chosen, found := wanted.?
     if !found {
         chosen, found = web_build.WebBuildBrowserPick()
     }
-    if !found || len(browser_drive.BrowserFind(chosen)) == 0 {
+    if browser && (!found || len(browser_drive.BrowserFind(chosen)) == 0) {
         fmt.println("no Chrome, Edge or Firefox found")
         return 3
     }
@@ -81,7 +95,7 @@ run :: proc(wanted: Maybe(browser_drive.Browser), relay: int, relay_only, page_j
         start_js = "setP2pWasmMemory(exports.memory);",
         odin_arguments = {fmt.tprintf("-define:RELAY=%d", relay), "-o:speed"},
     }
-    if !web_build.WebBuild(config) {
+    if browser && !web_build.WebBuild(config) {
         return 1
     }
 
@@ -100,11 +114,15 @@ run :: proc(wanted: Maybe(browser_drive.Browser), relay: int, relay_only, page_j
     }
 
     driver: ^browser_drive.Driver = new(browser_drive.Driver)
-    if error := browser_drive.DriverStart(driver, {browser = chosen}); error != .NONE {
-        fmt.println("the browser did not start:", error, browser_drive.DriverLastError(driver))
-        return 1
+    if browser {
+        if error := browser_drive.DriverStart(driver, {browser = chosen}); error != .NONE {
+            fmt.println("the browser did not start:", error, browser_drive.DriverLastError(driver))
+            return 1
+        }
     }
-    defer browser_drive.DriverStop(driver)
+    defer if browser {
+        browser_drive.DriverStop(driver)
+    }
     page: string = fmt.tprintf("http://127.0.0.1:%d/", server.server.port)
     link: ^p2p.Link = new(p2p.Link)
     defer p2p.LinkClose(link)
@@ -134,15 +152,25 @@ run :: proc(wanted: Maybe(browser_drive.Browser), relay: int, relay_only, page_j
             return 1
         }
     } else {
-        browser_drive.DriverNavigate(driver, page)
-        if browser_drive.DriverWaitForLog(driver, "CODE: ", 30000) != .NONE {
-            fmt.println("the page printed no code. Console:", browser_drive.DriverLog(driver), browser_drive.DriverConsoleErrors(driver))
-            return 1
+        code: string = remote
+        if browser {
+            browser_drive.DriverNavigate(driver, page)
+            if browser_drive.DriverWaitForLog(driver, "CODE: ", 30000) != .NONE {
+                fmt.println("the page printed no code. Console:", browser_drive.DriverLog(driver), browser_drive.DriverConsoleErrors(driver))
+                return 1
+            }
+            log: string = browser_drive.DriverLog(driver)
+            code = log[strings.index(log, "CODE: ") + len("CODE: "):]
+            if end := strings.index_any(code, "\r\n \""); end >= 0 {
+                code = code[:end]
+            }
         }
-        log: string = browser_drive.DriverLog(driver)
-        code: string = log[strings.index(log, "CODE: ") + len("CODE: "):]
-        if end := strings.index_any(code, "\r\n \""); end >= 0 {
-            code = code[:end]
+        if page_only {
+            fmt.println("CODE:", code)
+            os.flush(os.stdout)
+            browser_drive.DriverWait(driver, 90000)
+            fmt.println(browser_drive.DriverLog(driver), browser_drive.DriverConsoleErrors(driver))
+            return 0
         }
         parsed: bool
         invite, parsed = p2p.InviteDecode(code)
@@ -150,8 +178,11 @@ run :: proc(wanted: Maybe(browser_drive.Browser), relay: int, relay_only, page_j
             fmt.println("the page has no relay, or printed something else:", code)
             return 1
         }
-        fmt.printfln("--- %s hosts on %s, this program joins", browser_drive.BrowserName(chosen), p2p.InviteDerpHost(&invite))
-        p2p.LinkGatherBegin(link, nil, p2p.LinkNow())
+        fmt.printfln("--- %s hosts on %s, this program joins", browser_drive.BrowserName(chosen) if browser else "a page elsewhere", p2p.InviteDerpHost(&invite))
+        // from another network the public address is needed too
+        servers: [p2p.STUN_MAX_SERVERS]net.Endpoint
+        count: int = 0 if browser else p2p.LinkResolveStun(servers[:])
+        p2p.LinkGatherBegin(link, servers[:count], p2p.LinkNow())
     }
     joined, connected, direct, sent_big, big_back: bool
     sent, reliable_back, unreliable_back: int
@@ -234,7 +265,7 @@ run :: proc(wanted: Maybe(browser_drive.Browser), relay: int, relay_only, page_j
         }
         time.sleep(time.Millisecond)
     }
-    if !connected {
+    if !connected && browser {
         browser_drive.DriverWait(driver, 1000)
         fmt.println("never connected. The page said:", browser_drive.DriverLog(driver), browser_drive.DriverConsoleErrors(driver))
     }
@@ -248,7 +279,9 @@ run :: proc(wanted: Maybe(browser_drive.Browser), relay: int, relay_only, page_j
                 fmt.printfln("webrtc: %v %q, address found %v (nominated %v), DTLS %v, SCTP %v", rtc.state, rtc.failure, rtc.has_remote, rtc.nominated, rtc.dtls.phase, rtc.sctp.phase)
             }
         }
-        fmt.println("the page said:", browser_drive.DriverLog(driver))
+        if browser {
+            fmt.println("the page said:", browser_drive.DriverLog(driver))
+        }
     }
     slice.sort(round_trips[:])
     fmt.printfln("reliable %d/%d came back, unreliable %d/%d", reliable_back, PINGS / 2, unreliable_back, PINGS / 2)
@@ -256,7 +289,7 @@ run :: proc(wanted: Maybe(browser_drive.Browser), relay: int, relay_only, page_j
         fmt.printfln("path %v; round trip there and through the page: median %.0f ms, p95 %.0f ms (the page reads once a frame)", path, round_trips[len(round_trips) / 2], round_trips[len(round_trips) * 95 / 100])
     }
     fmt.printfln("%d bytes there and back: %v (%.0f ms)", BIG_SIZE, big_back, big_ms)
-    if errors := browser_drive.DriverConsoleErrors(driver); errors != "" {
+    if errors := browser_drive.DriverConsoleErrors(driver) if browser else ""; errors != "" {
         fmt.println("console errors:", errors)
         return 1
     }
