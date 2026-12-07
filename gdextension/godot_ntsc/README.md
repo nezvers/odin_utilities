@@ -75,32 +75,32 @@ Measured on a Ryzen 9 9950X with an RTX 2070 SUPER (GPU at 1.7 to 2.0 GHz), medi
 
 | Look | Compositor 1080p | Compositor 4K | Screen shader 1080p | Screen shader 4K |
 |---|---|---|---|---|
-| clean_crt | 0.25 | 1.0 | 0.23 | 1.0 |
-| crt_aperture_mask | 0.47 | 2.2 | 0.43 | 2.0 |
-| mild_vhs | 0.48 | 2.1 | 0.45 | 2.1 |
-| medium_vhs | 0.52 | 2.5 | 0.48 | 2.3 |
-| dirty_vcr | 0.86 | 4.0 | 0.80 | 3.7 |
-| cheap_camcorder | 0.32 | 0.77 | not drawn | not drawn |
-| webcam_glitchy_dataloss | 0.27 | 0.77 | not drawn | not drawn |
-| glitchy_block_video | 0.33 | 0.81 | not drawn | not drawn |
+| clean_crt | 0.25 | 1.1 | 0.23 | 1.0 |
+| crt_aperture_mask | 0.32 | 1.1 | 0.43 | 2.0 |
+| mild_vhs | 0.29 | 1.2 | 0.46 | 2.1 |
+| medium_vhs | 0.29 | 1.2 | 0.49 | 2.3 |
+| dirty_vcr | 0.58 | 2.8 | 0.80 | 3.8 |
+| cheap_camcorder | 0.32 | 0.80 | not drawn | not drawn |
+| webcam_glitchy_dataloss | 0.25 | 0.65 | not drawn | not drawn |
+| glitchy_block_video | 0.30 | 0.70 | not drawn | not drawn |
 
 | One stage (controls of dirty_vcr), compositor | 1080p | 4K |
 |---|---|---|
-| resolution | 0.09 | 0.34 |
-| tape | 0.21 | 0.82 |
-| crt | 0.19 | 0.75 |
-| crt + glow | 0.23 | 0.93 |
-| signal | 0.35 | 1.2 |
-| signal + tape | 0.35 | 1.7 |
-| tv | 0.13 | 0.50 |
+| resolution | 0.09 | 0.35 |
+| tape | 0.21 | 0.85 |
+| crt | 0.19 | 0.80 |
+| crt + glow | 0.23 | 1.0 |
+| signal | 0.30 | 1.2 |
+| signal + tape | 0.35 | 1.8 |
+| tv | 0.13 | 0.55 |
 | compression, downscaled to 320 | 0.21 | 0.79 |
-| compression, no downscale (works at 1280 across) | 0.49 | 0.92 |
-| compression, block colours, no downscale | 1.0 | 1.4 |
-| camera, downscaled to 320 | 0.24 | 0.72 |
-| camera, no downscale (works at 1280 across) | 0.91 | 1.3 |
-| everything but camera and compression | 0.83 | 4.2 |
+| compression, no downscale (works at 1280 across) | 0.50 | 0.95 |
+| compression, block colours, no downscale | 0.88 | 1.3 |
+| camera, downscaled to 320 | 0.20 | 0.58 |
+| camera, no downscale (works at 1280 across) | 0.90 | 1.3 |
+| everything but camera and compression | 0.37 | 1.5 |
 
-Signal and tape get dearer when the CRT stage is on: its beam takes the picture of two scanlines, so their work runs twice for every pixel.
+With the CRT on, the compositor works out the signal and the tape once for each scanline (at the full width) and not for every pixel it lights: about half the cost of the VHS looks, the same picture (within 0.03 of 255 on a flat tube, about 1 on a curved one). So the CRT with them can cost less than they do alone. The screen shader cannot do that and pays for every pixel twice.
 
 - A GPU that has little else to do runs at a lower clock and then shows larger milliseconds (this one idles at 300 MHz).
 - CPU, every frame of the compositor or screen shader: **0.25 to 0.3 ms with the tape stage on** (its table of damaged rows, made on 4 threads; 0.8 to 0.9 ms on one), 0.005 ms with it off (the TV's rows and the numbers of camera and codec cost microseconds). A tape that often sticks (`vcr_sticky` high) takes about 0.6 ms. A lower `NtscLook.tape_rows` makes the table cheaper.

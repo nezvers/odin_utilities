@@ -121,6 +121,17 @@ func _measure(title: String) -> void:
 		title, composited[0] - off[0], composited[2], composited[3], composited[4], screened[0] - off[0], screened[4]])
 
 
+## the cost of the CRT's scanlines worked out once against for every pixel
+func _compare_scanlines(look_name: String) -> void:
+	_look.look_path = "res://looks/%s.json" % look_name
+	var off := await _sample(false, false)
+	var once := await _sample(true, false)
+	_effect.share_scanlines = false
+	var each := await _sample(true, false)
+	_effect.share_scanlines = true
+	print("%-24s | lines once %5.2f ms | for every pixel %5.2f ms" % [look_name, once[0] - off[0], each[0] - off[0]])
+
+
 func _run() -> void:
 	print("GPU: ", RenderingServer.get_video_adapter_name())
 	_look.animate = true
@@ -144,6 +155,9 @@ func _run() -> void:
 		for look_name in LOOKS:
 			_look.look_path = "res://looks/%s.json" % look_name
 			await _measure(look_name)
+		print("--- %d x %d: the scanlines of the CRT" % [size.x, size.y])
+		for look_name in ["crt_aperture_mask", "mild_vhs", "medium_vhs", "dirty_vcr"]:
+			await _compare_scanlines(look_name)
 		_look.look_path = "res://looks/dirty_vcr.json"
 		var start := Time.get_ticks_usec()
 		for k in 100:

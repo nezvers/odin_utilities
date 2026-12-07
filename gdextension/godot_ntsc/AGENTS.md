@@ -13,6 +13,10 @@ A sub library of `gdextension` (see ../AGENTS.md); the effect itself is `openfx/
 - `notify_property_list_changed` only on a new look or reset: calling it while a value is set would rebuild the inspector under a dragged slider.
 - To test the editor itself: a temporary `EditorPlugin` in a headless editor (`--headless --editor`), enabled in `project.godot` for the run: it can `inspect_object`, walk to the `EditorProperty` rows and use the editor's undo. `test_cpu.gd` covers the rest.
 
+## Scanlines once
+- With `NTSC_CRT` and signal or tape the compositor runs `ntsc_source` in a pass of its own over (picture width) x (scanlines + 2) and the CRT reads it (`NTSC_LINES`, `ntsc_scanline`). The CRT must reach the picture only through `ntsc_scanline`; row `k + 1` is line `k`, offset by the one line beam's phase.
+- `NtscCompositorEffect.share_scanlines` off is the old way: `test_gpu.gd` compares the two, `bench_gpu.gd` times them. The screen shader (one fragment pass) has no such pass.
+
 ## How to judge noisy looks
 - A per pixel difference cannot go under the effect's own noise: render the exact picture twice with another `random_seed` and compare with that floor (dirty_vcr on the test photo: shaders 19.7, floor 19.3). Judge strength on flat patches and structure after a blur.
 - Noise made of cells needs a phase of its own on every row, or the cells stand over each other and show as columns (60 % modulation at the ripple's period without it).
