@@ -124,7 +124,7 @@ vcrRow :: proc(vcr: Vcr, frame, row, total: int) -> (r: VcrRow) {
         if edge < 0.08 {
             t: f32 = 1 - edge / 0.08
             r.noise += vcr.edge_damage * 0.3 * t
-            r.chroma_gain *= 1 - 0.7 * vcr.edge_damage * t
+            r.chroma_gain *= 1 - 0.2 * vcr.edge_damage * t
         }
     }
     if vcr.head_wear > 0 {
@@ -136,7 +136,7 @@ vcrRow :: proc(vcr: Vcr, frame, row, total: int) -> (r: VcrRow) {
             if d < width {
                 ends: f32 = 1 + 2 * math.pow(abs(at - 0.5) * 2, 2)
                 r.noise += vcr.head_wear * 0.25 * ends * (1 - d / width)
-                r.chroma_gain *= 1 - 0.3 * vcr.head_wear
+                r.chroma_gain *= 1 - 0.1 * vcr.head_wear
             }
         }
     }
@@ -147,7 +147,6 @@ vcrRow :: proc(vcr: Vcr, frame, row, total: int) -> (r: VcrRow) {
         drag: f32 = 1 + min(f32(frame) * 0.04, 1.5)
         dirt: f32 = own * own * own * drag
         r.noise += 0.06 * dirt
-        r.chroma_gain *= max(1 - 0.6 * dirt, 0.2)
     }
     if vcr.dirt_buildup > 0 {
         // what the tape sheds collects on the head: a clog of a few fields, rare on a clean tape and likely when the tape sheds (mold, wear, flaws, sticky shed)
@@ -213,6 +212,36 @@ vcrBoxPass :: proc(dst, src: []f32, reach: int) {
 }
 
 // The tape and the heads on one row: softness, noise, sparkles, streaks, scratches, mold, then the shift
+// Noise on a coarse grid: independent values every `spacing` samples with straight lines between them, so neighbours go together. Adds `amplitude * (a [+ b]) ` to the line, the second
+// generator being the line above (a colour comb averages two lines: half of the noise is shared with the neighbour). `amplitude` scales a draw of u + u - 1 (standard deviation 0.408).
+@(private="file")
+vcrGrain :: proc(line: []f32, spacing, amplitude: f32, own: ^Rng, above: ^Rng = nil) {
+    node :: proc(own, above: ^Rng) -> f32 {
+        value: f32 = RngFloat(own) + RngFloat(own) - 1
+        if above != nil { value = (value + RngFloat(above) + RngFloat(above) - 1) * 0.70710678 }
+        return value
+    }
+    step: f32 = 1 / max(spacing, 1)
+    at: f32
+    left: f32 = node(own, above)
+    right: f32 = node(own, above)
+    for x in 0 ..< len(line) {
+        line[x] += amplitude * (left + (right - left) * at)
+        at += step
+        for at >= 1 {
+            at -= 1
+            left, right = right, node(own, above)
+        }
+    }
+}
+
+// What a deck adds to a tape that is new, against NTSCRT on a flat grey (320, 640 and 960 wide): a fine grain on the luma (standard deviation 1 of 255) and slow streaks of colour noise
+// (2.7 in Cb, 1.9 in Cr: the same on I and Q), about 2% of the width long and shared by half with the line above.
+VCR_LUMA_GRAIN :: 0.0123
+VCR_LUMA_GRAIN_SHARE :: 0.004
+VCR_CHROMA_GRAIN :: 0.028
+VCR_CHROMA_GRAIN_SHARE :: 0.021
+
 passVcrRows :: proc(ctx: ^Context, rows: ^Rows, vcr: Vcr, total: int) {
     width: int = rows.width
     if width < 4 { return }
@@ -264,12 +293,19 @@ passVcrRows :: proc(ctx: ^Context, rows: ^Rows, vcr: Vcr, total: int) {
                 }
             }
         }
+        grain: Rng = RngMix(RngForPass(ctx, .VCR), u64(at_row) + 9000)
+        vcrGrain(y, VCR_LUMA_GRAIN_SHARE * f32(width), VCR_LUMA_GRAIN, &grain)
+        for plane, k in ([2][]f32{i, q}) {
+            own: Rng = RngMix(RngForPass(ctx, .VCR), u64(at_row * 2 + k) + 20000)
+            above: Rng = RngMix(RngForPass(ctx, .VCR), u64(at_row * 2 + k - 2) + 20000)
+            vcrGrain(plane, VCR_CHROMA_GRAIN_SHARE * f32(width), VCR_CHROMA_GRAIN, &own, &above)
+        }
         sigma: f32 = base_noise + effects.noise
         for x in 0 ..< width {
             if sigma > 0 {
                 y[x] += sigma * (RngFloat(&rng) + RngFloat(&rng) - 1)
-                i[x] += 0.5 * sigma * (RngFloat(&rng) + RngFloat(&rng) - 1)
-                q[x] += 0.5 * sigma * (RngFloat(&rng) + RngFloat(&rng) - 1)
+                i[x] += 0.2 * sigma * (RngFloat(&rng) + RngFloat(&rng) - 1)
+                q[x] += 0.2 * sigma * (RngFloat(&rng) + RngFloat(&rng) - 1)
             }
             if vcr.wear > 0 && RngFloat(&rng) < vcr.wear * 0.0015 { y[x] = 1 if RngFloat(&rng) < 0.5 else 0 }   // sparkles where the signal sinks to the FM threshold
             y[x] *= effects.luma_gain
@@ -421,7 +457,7 @@ test_the_rows_of_the_tape_soften_the_picture_and_a_dropout_is_filled_from_the_li
     vcr: Vcr = vcrDefault()
     vcr.enabled, vcr.wear = true, 0                                              // nothing set: the rows stay
     passVcrRows(&ctx, &rows, vcr, count)
-    testing.expect_value(t, rows.y[31], f32(0.2))
+    testing.expect(t, abs(rows.y[31] - 0.2) < 0.02, "only the grain of the deck")
     vcr.generation = 3
     passVcrRows(&ctx, &rows, vcr, count)
     testing.expect(t, rows.y[31] > 0.2 || rows.y[32] < 0.8, "a third generation copy is softer at the edge")
