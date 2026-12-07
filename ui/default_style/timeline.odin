@@ -40,6 +40,11 @@ DrawClip :: proc(ctx: ^ui.Context, clip: ^ui.ClipDraw) {
     painter: ^Painter = painterOf(ctx)
     theme: ^Theme = &painter.theme
     base: ui.Color = clip.color if clip.color.a > 0 else GraphTypeColor(u32(clip.track_index))
+    if clip.locked {
+        // most of the colour goes, a hint stays so the track is still told
+        grey: u8 = u8((u32(base.r) * 77 + u32(base.g) * 150 + u32(base.b) * 29) >> 8)
+        base = ui.ColorLerp(base, ui.Color{grey, grey, grey, base.a}, 0.85)
+    }
     body: ui.Color = ui.ColorLerp(theme.track, base, 0.55)
     if .HOVERED in clip.flags || .PRESSED in clip.flags { body = ui.ColorLerp(body, ui.Color{255, 255, 255, 255}, 0.12) }
     if .DISABLED in clip.flags || clip.muted { body = ui.ColorLerp(body, theme.track, 0.6) }
@@ -47,6 +52,10 @@ DrawClip :: proc(ctx: ^ui.Context, clip: ^ui.ClipDraw) {
     FillRoundedBorder(painter, clip.rect, 0.12, body, border, 2 if .SELECTED in clip.flags else 1, 5)
     size: f32 = ctx.style.metrics.font_size * 0.9
     text_x: f32 = max(clip.rect.x, clip.visible.x) + 6
+    if clip.locked && clip.rect.x + clip.rect.z - text_x >= size + 2 {
+        clipLock(painter, {text_x - 2, clip.rect.y + 3, size, size}, theme.text)
+        text_x += size + 2
+    }
     room: f32 = min(clip.rect.x + clip.rect.z, clip.visible.x + clip.visible.z) - text_x - 4
     if clip.header { room = min(room, clip.header_mute.x - text_x - 4) }
     shown: string = clip.name
@@ -60,7 +69,7 @@ DrawClip :: proc(ctx: ^ui.Context, clip: ^ui.ClipDraw) {
     clipBody(ctx, painter, clip, base)
     if clip.fadeable { clipFades(painter, clip) }
     if clip.header { clipHeader(ctx, painter, clip, size) }
-    if .HOVERED in clip.flags || .PRESSED in clip.flags {
+    if !clip.locked && (.HOVERED in clip.flags || .PRESSED in clip.flags) {
         grip: ui.Color = {255, 255, 255, 90}
         if clip.rect.z > 24 {
             painter.fill_rect(painter, {clip.rect.x + 2, clip.rect.y + clip.rect.w * 0.3, 2, clip.rect.w * 0.4}, grip)
@@ -266,6 +275,19 @@ segmentsRuler :: proc(ctx: ^ui.Context, painter: ^Painter, ruler: ^ui.RulerDraw,
             }
         }
     }
+}
+
+// The padlock of a locked clip: the Lucide picture, or two rectangles and a shackle where a painter has no icons
+clipLock :: proc(painter: ^Painter, area: ui.Rect, color: ui.Color) {
+    if painter.draw_icon != nil {
+        IconAt(painter, .LOCK, {area.x + area.z * 0.5, area.y + area.w * 0.5}, area.z, color)
+        return
+    }
+    unit: f32 = area.z / 12
+    painter.fill_rect(painter, {area.x + 2 * unit, area.y + 5 * unit, 8 * unit, 6 * unit}, color)
+    painter.fill_rect(painter, {area.x + 3 * unit, area.y + unit, unit, 4 * unit}, color)
+    painter.fill_rect(painter, {area.x + 8 * unit, area.y + unit, unit, 4 * unit}, color)
+    painter.fill_rect(painter, {area.x + 3 * unit, area.y + unit, 6 * unit, unit}, color)
 }
 
 // The buttons of a clip header: "M" (lit while the clip is muted) and the volume knob, from silence at the lower left to the boost at the lower right

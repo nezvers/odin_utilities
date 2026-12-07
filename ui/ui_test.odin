@@ -2596,6 +2596,48 @@ test_the_edges_of_a_clip_resize_it_and_the_playhead_follows_the_ruler :: proc(t:
 }
 
 @(test)
+test_a_locked_clip_is_selected_and_copied_but_the_pointer_and_the_keys_leave_it :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    timeline, view, first, _, clip := timelineSetup(harness)
+    defer { free(timeline); free(view); free(harness) }
+    TimelineClipGet(timeline, clip).locked = true
+    unmoved :: proc(t: ^testing.T, timeline: ^Timeline, clip: ClipHandle, track: TrackHandle, what: string) {
+        held: ^TimelineClip = TimelineClipGet(timeline, clip)
+        testing.expectf(t, held != nil && held.start == 1 && held.length == 2 && held.track == track && !held.muted && held.gain_db == 0, "%s changed the locked clip", what)
+    }
+    timelineDrag(harness, timeline, view, {200, 40}, {300, 88})
+    unmoved(t, timeline, clip, first, "a drag of the body")
+    testing.expect(t, TimelineClipGet(timeline, clip).selected, "a press still selects it")
+    timelineDrag(harness, timeline, view, {297, 40}, {397, 40})
+    unmoved(t, timeline, clip, first, "a drag of the right edge")
+    timelineDrag(harness, timeline, view, {103, 40}, {153, 40})
+    unmoved(t, timeline, clip, first, "a drag of the left edge")
+    timelineDrag(harness, timeline, view, {200, 40}, {300, 40}, {.SHIFT})
+    unmoved(t, timeline, clip, first, "a Shift drag")
+    testing.expect_value(t, TimelineTrackGet(timeline, first).clip_count, 1)
+    TimelineClipSelect(timeline, clip)
+    TimelineClipsSnapshot(timeline)
+    testing.expect_value(t, TimelineClipsStretch(timeline, 0, 2), 0)
+    erase: Input = pointerAt({200, 40})
+    erase.keys = {.DELETE}
+    timelineFrame(harness, timeline, view, erase)
+    unmoved(t, timeline, clip, first, "Delete")
+    // a copy is locked too
+    testing.expect_value(t, TimelineCopy(timeline), 1)
+    testing.expect_value(t, TimelinePaste(timeline, 3), 1)
+    copies: [4]ClipHandle
+    testing.expect_value(t, TimelineTrackClips(timeline, first, copies[:]), 2)
+    testing.expect(t, TimelineClipGet(timeline, copies[1]).locked)
+    // an unlocked clip dragged with it goes alone
+    TimelineClipGet(timeline, copies[1]).locked = false
+    TimelineClipSelect(timeline, clip)
+    TimelineClipSelect(timeline, copies[1])
+    timelineDrag(harness, timeline, view, {350, 40}, {350, 88})
+    testing.expect_value(t, TimelineClipGet(timeline, copies[1]).track != first, true)
+    unmoved(t, timeline, clip, first, "a drag of another selected clip")
+}
+
+@(test)
 test_the_wheel_zooms_around_the_pointer_and_an_empty_lane_pans :: proc(t: ^testing.T) {
     harness: ^Harness = new(Harness)
     timeline, view, _, _, _ := timelineSetup(harness)

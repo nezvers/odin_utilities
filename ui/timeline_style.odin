@@ -68,6 +68,7 @@ ClipDraw :: struct {
     flags: Flags,               // SELECTED, HOVERED, PRESSED: it is being dragged or resized, DISABLED: its track is muted
     body: ^ClipBody,            // the content to draw inside (kind NONE: nothing); alive for the frame
     muted: bool,                // the clip does not play: drawn dim, its "M" lit
+    locked: bool,               // the clip cannot be changed: drawn without colour, with a lock; no header, handles or grips
     gain_db: f32,               // the knob of the header
     header: bool,               // the clip is big enough for the header buttons below (TimelineClipHeader)
     header_mute, header_knob: Rect,
