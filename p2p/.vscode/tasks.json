@@ -4,6 +4,18 @@
     "args": [],
     "tasks": [
         {
+            "label": "Build Webcheck",
+            "type": "shell",
+            "command": "odin build tool/webcheck -strict-style -vet -out:${config:project_name}_tool_webcheck.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build tool/webcheck -strict-style -vet -out:${config:project_name}_tool_webcheck.bin -debug"
+            },
+            "osx": {
+                "command": "odin build tool/webcheck -strict-style -vet -out:${config:project_name}_tool_webcheck.bin -debug"
+            }
+        },
+        {
             "label": "Build Bench",
             "type": "shell",
             "command": "odin build tool/bench -strict-style -vet -out:${config:project_name}_tool_bench.exe -debug",

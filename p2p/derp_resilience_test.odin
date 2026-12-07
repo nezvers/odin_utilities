@@ -1,3 +1,4 @@
+#+build !js
 package p2p
 
 import "core:testing"

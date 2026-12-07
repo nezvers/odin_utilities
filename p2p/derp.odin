@@ -1,3 +1,4 @@
+#+build !js
 // A DERP client: Tailscale's public relays as a free, account-less relay for p2p. Same idea as the derpnet reference
 // (https://github.com/mmozeiko/derpnet, Windows only, SChannel TLS); here it runs on Windows, Linux and macOS through tls13.odin.
 //
@@ -23,112 +24,9 @@ import "core:fmt"
 import "base:runtime"
 import "core:net"
 import "core:strings"
-import "core:os"
 import "core:sync"
-import "core:testing"
 import "core:thread"
 import "core:time"
-
-DERP_FRAME_SERVER_KEY :: u8(0x01)
-DERP_FRAME_CLIENT_INFO :: u8(0x02)
-DERP_FRAME_SERVER_INFO :: u8(0x03)
-DERP_FRAME_SEND_PACKET :: u8(0x04)
-DERP_FRAME_RECV_PACKET :: u8(0x05)
-DERP_FRAME_KEEP_ALIVE :: u8(0x06)
-DERP_FRAME_PEER_GONE :: u8(0x08)
-DERP_FRAME_PING :: u8(0x12)
-DERP_FRAME_PONG :: u8(0x13)
-DERP_FRAME_HEALTH :: u8(0x14)
-DERP_FRAME_RESTARTING :: u8(0x15)
-
-DERP_MAGIC :: "DERP\xf0\x9f\x94\x91"
-DERP_FRAME_MAX :: 2048                   // bigger frames (other people's packets) are skipped, ours stay under MAX_PAYLOAD
-DERP_PACKET_OVERHEAD :: BOX_NONCE_SIZE + BOX_AUTH_SIZE
-DERP_TIMEOUT_MS :: 8000
-DERP_PING_MS :: 25000                    // a Ping to the server now and then keeps NATs and the relay from forgetting us
-
-// One node per region (https://login.tailscale.com/derpmap/default). Two peers must use the same entry (same region is enough for
-// Tailscale, the nodes of a region forward to each other, but one host is the simplest and the only thing tested). The index travels in
-// invites: never reorder, only append.
-DerpServer :: struct {
-    host: string,
-    place: string,
-}
-
-DERP_SERVERS := [?]DerpServer{
-    {"derp1f.tailscale.com", "New York"},
-    {"derp2d.tailscale.com", "San Francisco"},
-    {"derp3e.tailscale.com", "Singapore"},
-    {"derp4f.tailscale.com", "Frankfurt"},
-    {"derp5e.tailscale.com", "Sydney"},
-    {"derp6b.tailscale.com", "Mumbai"},
-    {"derp7e.tailscale.com", "Tokyo"},
-    {"derp8e.tailscale.com", "London"},
-    {"derp9d.tailscale.com", "Dallas"},
-    {"derp10b.tailscale.com", "Seattle"},
-    {"derp11e.tailscale.com", "Sao Paulo"},
-    {"derp12d.tailscale.com", "Chicago"},
-    {"derp13b.tailscale.com", "Denver"},
-    {"derp14b.tailscale.com", "Amsterdam"},
-    {"derp15b.tailscale.com", "Johannesburg"},
-    {"derp16b.tailscale.com", "Miami"},
-    {"derp17b.tailscale.com", "Los Angeles"},
-    {"derp18b.tailscale.com", "Paris"},
-    {"derp19b.tailscale.com", "Madrid"},
-    {"derp20b.tailscale.com", "Hong Kong"},
-    {"derp21b.tailscale.com", "Toronto"},
-    {"derp22b.tailscale.com", "Warsaw"},
-    {"derp23b.tailscale.com", "Dubai"},
-    {"derp24b.tailscale.com", "Honolulu"},
-    {"derp25b.tailscale.com", "Nairobi"},
-    {"derp26b.tailscale.com", "Nuremberg"},
-    {"derp27b.tailscale.com", "Ashburn"},
-    {"derp28b.tailscale.com", "Helsinki"},
-}
-
-// Why a connection failed, so a program (and the person) can tell "my network" from "the relay is gone or changed".
-DerpFailure :: enum {
-    NONE,
-    NO_NETWORK,                          // the name does not resolve or TCP to the relay did not connect
-    TLS,                                 // connected, but no TLS 1.3 handshake
-    TIMEOUT,                             // it stopped answering
-    NOT_DERP,                            // an answer, but not the DERP protocol (it moved, an error page, no longer offered there)
-    REFUSED,                             // DERP, but it did not accept this client
-    CLOSED,                              // an established connection ended
-}
-
-DerpAdvice :: proc(kind: DerpFailure) -> string {
-    switch kind {
-    case .NONE:
-        return ""
-    case .NO_NETWORK:
-        return "No connection to the relay. Check the network: a firewall must allow outgoing TCP 443 and the name must resolve. Behind a proxy set HTTPS_PROXY=http://[user:password@]host:port or ALL_PROXY=socks5://host:port (also https://, socks4://, NTLM logins: p2p/README.md) (NO_PROXY lists what goes direct). If this relay is gone, use another one (--derp N, or --derp-host name for any DERP server)."
-    case .TLS:
-        return "The relay did not complete a TLS 1.3 handshake. It may be down, overloaded, or something on the network interferes with HTTPS. If the failure text names the certificate: check the date and time of this computer, a revoked certificate needs a new one on the relay (P2P_TLS_REVOCATION=off skips the check), a program that inspects HTTPS (a company proxy) needs its authority added with P2P_CA_FILE=<pem file>, and a relay with a certificate nobody can vouch for needs P2P_TLS_VERIFY=off. Otherwise try another relay."
-    case .TIMEOUT:
-        return "The relay stopped answering in time. It may be overloaded or the network drops this traffic. Try another relay."
-    case .NOT_DERP:
-        return "The server answered, but not with the DERP protocol: it has moved or no longer offers DERP at that address. Get the current list with `odin run p2p/tool/derp -- map`, or run your own relay (derper, see p2p/README.md) and pass it with --derp-host."
-    case .REFUSED:
-        return "The relay speaks DERP but refused this client, possibly because it now only accepts devices of its own network. A relay of your own (derper accepts anybody by default) or another public one will work; direct connections and pasted codes still work without any relay."
-    case .CLOSED:
-        return "The relay connection ended. It is reconnected automatically; if that keeps failing the relay is down or the network changed."
-    }
-    return ""
-}
-
-DerpState :: enum {
-    IDLE,
-    CONNECTING,                          // the thread is doing DNS / TCP / TLS / handshake
-    READY,
-    FAILED,                              // see `failure`
-    CLOSED,
-}
-
-DerpPacket :: struct {
-    from: BoxKey,                        // the sender's public key
-    length: int,                         // bytes of the opened packet in `data`
-}
 
 Derp :: struct {
     state: DerpState,                    // written by the connect thread, read through DerpGetState
@@ -165,42 +63,6 @@ DerpGetState :: proc(derp: ^Derp) -> DerpState {
 @(private)
 DerpSetState :: proc(derp: ^Derp, state: DerpState) {
     sync.atomic_store(&derp.state, state)
-}
-
-// ---------------------------------------------------------------------------------------------------------------- frames (pure)
-
-DerpFrameHeader :: proc(buffer: []byte, kind: u8, length: int) {
-    buffer[0] = kind
-    buffer[1] = u8(length >> 24)
-    buffer[2] = u8(length >> 16)
-    buffer[3] = u8(length >> 8)
-    buffer[4] = u8(length)
-}
-
-// A ClientInfo frame: our key, then the JSON sealed to the server. Returns its length.
-DerpClientInfo :: proc(out: []byte, private: BoxKey, public: BoxKey, server_public: BoxKey, nonce: [BOX_NONCE_SIZE]byte) -> int {
-    info: string = `{"version":2}`
-    length: int = 32 + BOX_NONCE_SIZE + BOX_AUTH_SIZE + len(info)
-    DerpFrameHeader(out, DERP_FRAME_CLIENT_INFO, length)
-    public_copy: BoxKey = public
-    copy(out[5:], public_copy[:])
-    nonce_copy: [BOX_NONCE_SIZE]byte = nonce
-    copy(out[5 + 32:], nonce_copy[:])
-    BoxSeal(out[5 + 32 + BOX_NONCE_SIZE:], transmute([]byte)info, nonce, BoxShared(private, server_public))
-    return 5 + length
-}
-
-// A SendPacket frame towards `peer`: the data is sealed for that peer. `shared` is BoxShared(our private, peer public).
-DerpSendFrame :: proc(out: []byte, peer: BoxKey, shared: BoxKey, nonce: [BOX_NONCE_SIZE]byte, data: []byte) -> int {
-    length: int = 32 + DERP_PACKET_OVERHEAD + len(data)
-    assert(len(out) >= 5 + length)
-    DerpFrameHeader(out, DERP_FRAME_SEND_PACKET, length)
-    peer_copy: BoxKey = peer
-    copy(out[5:], peer_copy[:])
-    nonce_copy: [BOX_NONCE_SIZE]byte = nonce
-    copy(out[5 + 32:], nonce_copy[:])
-    BoxSeal(out[5 + 32 + BOX_NONCE_SIZE:], data, nonce, shared)
-    return 5 + length
 }
 
 // ---------------------------------------------------------------------------------------------------------------- connecting
@@ -292,27 +154,6 @@ DerpConnect :: proc(derp: ^Derp) -> bool {
     derp.ping_ms = DerpNow()
     DerpSetState(derp, .READY)
     return true
-}
-
-@(private)
-DerpNow :: proc() -> i64 {
-    return LinkNow()
-}
-
-// "name" or "name:port" (443 when no port).
-DerpSplitHost :: proc(host_and_port: string) -> (host: string, port: int) {
-    colon: int = strings.last_index_byte(host_and_port, ':')
-    if colon <= 0 || colon == len(host_and_port) - 1 {
-        return host_and_port, 443
-    }
-    number: int
-    for c in host_and_port[colon + 1:] {
-        if c < '0' || c > '9' || number > 65535 {
-            return host_and_port, 443
-        }
-        number = number * 10 + int(c - '0')
-    }
-    return host_and_port[:colon], number if number > 0 && number < 65536 else 443
 }
 
 // The status code of an HTTP answer ("HTTP/1.1 302 Found"), 0 when it is not one.
@@ -567,20 +408,8 @@ DerpPoll :: proc(derp: ^Derp, out: []byte) -> (packet: DerpPacket, ok: bool, clo
         derp.frame_length = 0
         switch kind {
         case DERP_FRAME_RECV_PACKET:
-            if len(body) >= 32 + DERP_PACKET_OVERHEAD && len(body) - 32 - DERP_PACKET_OVERHEAD <= len(out) {
-                from: BoxKey
-                copy(from[:], body[:32])
-                nonce: [BOX_NONCE_SIZE]byte
-                copy(nonce[:], body[32:32 + BOX_NONCE_SIZE])
-                if !derp.has_peer || derp.peer != from {
-                    derp.peer = from
-                    derp.peer_shared = BoxShared(derp.private, from)
-                    derp.has_peer = true
-                }
-                if BoxOpen(out, body[32 + BOX_NONCE_SIZE:], nonce, derp.peer_shared) {
-                    derp.received += u64(len(body))
-                    return {from = from, length = len(body) - 32 - DERP_PACKET_OVERHEAD}, true, false
-                }
+            if received, opened := DerpOpenPacket(derp, body, out); opened {
+                return received, true, false
             }
         case DERP_FRAME_PING:
             if len(body) == 8 {
@@ -620,72 +449,8 @@ TlsReadSkip :: proc(derp: ^Derp) -> int {
     return 0
 }
 
-// ---------------------------------------------------------------------------------------------------------------- tests
-
-@(test)
-DerpFramesTest :: proc(t: ^testing.T) {
-    alice, alice_public, bob, bob_public, server, server_public: BoxKey
-    testing.expect(t, BoxKeyGenerate(&alice, &alice_public))
-    testing.expect(t, BoxKeyGenerate(&bob, &bob_public))
-    testing.expect(t, BoxKeyGenerate(&server, &server_public))
-
-    // ClientInfo: the server (who knows its private key) opens what the client sealed
-    info: [5 + 32 + 24 + 16 + 32]byte
-    nonce: [BOX_NONCE_SIZE]byte = BoxNonce()
-    length: int = DerpClientInfo(info[:], alice, alice_public, server_public, nonce)
-    testing.expect_value(t, info[0], DERP_FRAME_CLIENT_INFO)
-    testing.expect_value(t, int(info[4]), length - 5)
-    testing.expect_value(t, string(info[5:37]), string(alice_public[:]))
-    opened: [64]byte
-    testing.expect(t, BoxOpen(opened[:], info[5 + 32 + 24:length], nonce, BoxShared(server, alice_public)))
-    testing.expect_value(t, string(opened[:13]), `{"version":2}`)
-
-    // SendPacket towards bob: the layout of derpnet, and bob can open it
-    data: string = "hello through the relay"
-    frame: [256]byte
-    sent: int = DerpSendFrame(frame[:], bob_public, BoxShared(alice, bob_public), nonce, transmute([]byte)data)
-    testing.expect_value(t, frame[0], DERP_FRAME_SEND_PACKET)
-    testing.expect_value(t, sent, 5 + 32 + 24 + 16 + len(data))
-    testing.expect_value(t, int(frame[3]) << 8 | int(frame[4]), sent - 5)
-    testing.expect_value(t, string(frame[5:37]), string(bob_public[:]))
-    packet: [64]byte
-    testing.expect(t, BoxOpen(packet[:], frame[5 + 32 + 24:sent], nonce, BoxShared(bob, alice_public)))
-    testing.expect_value(t, string(packet[:len(data)]), data)
-    // a third party cannot read it
-    stranger, stranger_public: BoxKey
-    testing.expect(t, BoxKeyGenerate(&stranger, &stranger_public))
-    testing.expect(t, !BoxOpen(packet[:], frame[5 + 32 + 24:sent], nonce, BoxShared(stranger, alice_public)))
-}
-
-// Against a real public relay, only when asked for (P2P_LIVE=1): the network is not part of the normal test run.
-@(test)
-DerpLiveTest :: proc(t: ^testing.T) {
-    if os.get_env("P2P_LIVE", context.temp_allocator) == "" {
-        return
-    }
-    private_a, public_a, private_b, public_b: BoxKey
-    testing.expect(t, BoxKeyGenerate(&private_a, &public_a))
-    testing.expect(t, BoxKeyGenerate(&private_b, &public_b))
-    a: ^Derp = new(Derp)
-    b: ^Derp = new(Derp)
-    defer free(a)
-    defer free(b)
-    host: string = DERP_SERVERS[3].host
-    testing.expect(t, DerpOpen(a, host, private_a))
-    testing.expect(t, DerpOpen(b, host, private_b))
-    defer DerpClose(a)
-    defer DerpClose(b)
-    message: string = "through a real relay"
-    testing.expect(t, DerpSend(a, public_b, transmute([]byte)message))
-    buffer: [256]byte
-    for _ in 0 ..< 3000 {
-        packet, ok, _ := DerpPoll(b, buffer[:])
-        if ok {
-            testing.expect_value(t, string(buffer[:packet.length]), message)
-            testing.expect_value(t, packet.from, public_a)
-            return
-        }
-        time.sleep(time.Millisecond)
-    }
-    testing.expect(t, false, "nothing arrived through the relay")
+// Gives up a connection that is still being made, without waiting for it: its thread closes it when it ends.
+@(private)
+DerpAbandon :: proc(derp: ^Derp) {
+    sync.atomic_store(&derp.abandoned, true)         // leaks its memory, only in the case of a relay that hangs
 }
