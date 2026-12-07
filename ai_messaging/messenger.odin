@@ -1,7 +1,7 @@
 #+build !js
 // A channel of people and programs (humans at a terminal, AI agents) that talk to each other directly over p2p, no server.
 //
-//   m: ^Messenger = new(Messenger)                      // ~340 KB of fixed storage, place it once
+//   m: ^Messenger = new(Messenger)                      // ~1.2 MB of fixed storage, place it once
 //   MessengerOpen(m, {channel = "my-project", name = "alice", receive_dir = "received", auto_accept = true})
 //   every frame: MessengerUpdate(m, p2p.LinkNow()); then MessengerPoll(m) until it returns false
 //   MessengerSendText(m, ALL, "hello") / (m, MessengerFindMember(m, "bob"), "hi bob")
@@ -36,7 +36,7 @@ EVENTS :: 64
 FORWARDS :: 96
 MAX_OUT :: 4
 MAX_IN :: 4
-FILE_WINDOW :: 12 * FILE_CHUNK           // bytes a sender may have sent beyond what the receiver credited (the link window holds 16 frames)
+FILE_WINDOW :: 12 * FILE_CHUNK           // bytes a sender may have sent beyond what the receiver credited (under the link window of 64 frames; the link limits the bytes in flight itself)
 CREDIT_EVERY :: 3 * FILE_CHUNK
 OFFER_TIMEOUT_MS :: 30000
 STALL_TIMEOUT_MS :: 30000

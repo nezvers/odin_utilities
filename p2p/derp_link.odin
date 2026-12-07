@@ -390,7 +390,7 @@ LinkDerpUpdate :: proc(link: ^Link, now_ms: i64) {
         derp.find_ms = now_ms
         LinkSendRendezvous(link, derp.find_key, .WHO, nil)
     }
-    buffer: [PACKET_HEADER + PACKET_CRYPTO + 8 + MAX_PAYLOAD + 64]byte
+    buffer: [PACKET_HEADER + PACKET_CRYPTO + PACKET_EXTRA + MAX_PAYLOAD + 64]byte
     for _ in 0 ..< DATAGRAMS_PER_UPDATE {
         from, length, ok := derp.poll(derp.user, buffer[:])
         if !ok {

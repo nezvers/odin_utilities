@@ -4,6 +4,18 @@
     "args": [],
     "tasks": [
         {
+            "label": "Build Bench",
+            "type": "shell",
+            "command": "odin build tool/bench -strict-style -vet -out:${config:project_name}_tool_bench.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build tool/bench -strict-style -vet -out:${config:project_name}_tool_bench.bin -debug"
+            },
+            "osx": {
+                "command": "odin build tool/bench -strict-style -vet -out:${config:project_name}_tool_bench.bin -debug"
+            }
+        },
+        {
             "label": "Build Chat",
             "type": "shell",
             "command": "odin build tool/chat -strict-style -vet -out:${config:project_name}_chat.exe -debug",
