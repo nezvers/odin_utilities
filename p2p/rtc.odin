@@ -4,7 +4,10 @@ package p2p
 // through the relay as always; then they swap the channel's descriptions (offer, answer) as sealed packets over it, and the open
 // channel is one more direct path: a punch through it is answered through it, and the connection moves there like to a UDP path.
 // A channel that closes or goes quiet gives the connection back to the relay. The channel itself sits behind the procs of RtcDriver,
-// so all of this runs in the desktop tests with a fake one. A desktop program has no driver and ignores the offers: it stays on the relay.
+// so all of this runs in the desktop tests with a fake one.
+//
+// A desktop program's channel (rtc_native.odin) only answers. The side with the lower id offers; when that is a side that cannot, it
+// ASKs the other to. Two desktop programs ask each other in vain, and have no use for it: they have UDP.
 
 import "core:net"
 
@@ -15,6 +18,7 @@ RTC_SIGNAL_MS :: 1000               // the description is sent again this often 
 RTC_TIMEOUT_MS :: 15000             // an attempt that has no open channel by then is given up
 RTC_RETRY_MS :: 10000
 RTC_ATTEMPTS :: 3                   // in a row without success; an open channel starts the count again
+RTC_ASKS :: 5                       // how often a side that only answers asks for an offer
 RTC_SILENCE_MS :: 3000              // the keepalive comes every second: this quiet, the channel is not carrying
 
 RtcState :: enum {
@@ -26,6 +30,8 @@ RtcState :: enum {
 // The channel underneath. A `handle` is one connection attempt; 0 is none.
 RtcDriver :: struct {
     user: rawptr,
+    answers_only: bool,                                             // it cannot make an offer
+    update: proc(user: rawptr, handle: i32),                        // optional: every LinkUpdate
     open: proc(user: rawptr, offer: []byte) -> i32,                 // an empty offer: make one; else answer it. 0: cannot
     local: proc(user: rawptr, handle: i32, buffer: []byte) -> int,  // our description once it is complete, 0: not yet
     answer: proc(user: rawptr, handle: i32, description: []byte),   // the answer to our offer
@@ -39,6 +45,7 @@ RtcDriver :: struct {
 RtcSignal :: enum u8 {
     OFFER = 1,
     ANSWER,
+    ASK,                            // "make me an offer" (the one byte it carries means nothing)
 }
 
 RtcPeer :: struct {
@@ -57,11 +64,14 @@ RtcPeer :: struct {
     remote_pieces: u8,              // bit per piece that has arrived
     remote_count: u8,
     answered: bool,                 // the side that offers has handed the answer to its driver
+    asked: bool,                    // the other side cannot offer and asked us to
+    asks: int,
 }
 
 Rtc :: struct {
     driver: RtcDriver,
     peers: [MAX_PEERS]RtcPeer,
+    native: [MAX_PEERS]rawptr,      // the connections of a desktop program (rtc_native.odin), by handle
 }
 
 // Gives a link a way to open direct channels. LinkInit of a page does it (LinkConfig.no_webrtc keeps it from doing so).
@@ -144,6 +154,14 @@ RtcSendDescription :: proc(link: ^Link, slot: int, kind: RtcSignal) {
     }
 }
 
+// Does this side make the offer for the peer?
+@(private)
+RtcOffers :: proc(link: ^Link, slot: int) -> bool {
+    peer: ^Peer = &link.peers[slot]
+    rtc: ^RtcPeer = &link.rtc.peers[slot]
+    return !link.rtc.driver.answers_only && (link.id < peer.id || rtc.asked && rtc.peer_id == peer.id)
+}
+
 // A piece of the other side's description.
 @(private)
 LinkRtcSignal :: proc(link: ^Link, slot: int, body: []byte, now_ms: i64) {
@@ -156,7 +174,14 @@ LinkRtcSignal :: proc(link: ^Link, slot: int, body: []byte, now_ms: i64) {
     kind: RtcSignal = RtcSignal(body[0])
     generation, piece, pieces := body[1], int(body[2]), int(body[3])
     length: int = int(GetU16BE(body[4:]))
-    offers: bool = link.id < peer.id
+    if kind == .ASK {
+        // from a side that only answers; the higher id of the two would not have offered by itself
+        if !driver.answers_only && link.id > peer.id && (rtc.peer_id != peer.id || !rtc.asked) {
+            rtc.peer_id, rtc.asked = peer.id, true
+        }
+        return
+    }
+    offers: bool = RtcOffers(link, slot)
     if length > RTC_SDP_MAX || pieces == 0 || pieces != (length + RTC_PIECE - 1) / RTC_PIECE || piece >= pieces ||
        len(body) - RTC_HEADER != min(length - piece * RTC_PIECE, RTC_PIECE) {
         return
@@ -210,13 +235,22 @@ LinkRtcUpdate :: proc(link: ^Link, now_ms: i64) {
             if rtc.handle != 0 || rtc.peer_id != 0 {
                 RtcEnd(link, slot, now_ms)
                 rtc.peer_id, rtc.attempts, rtc.generation, rtc.ended_ms = 0, 0, 0, 0
+                rtc.asked, rtc.asks = false, 0
             }
             if peer.state != .CONNECTED {
                 continue
             }
         }
-        offers: bool = link.id < peer.id
+        offers: bool = RtcOffers(link, slot)
         if rtc.handle == 0 {
+            if driver.answers_only && link.id < peer.id && peer.via_relay && peer.has_derp && link.derp.state == .READY && rtc.asks < RTC_ASKS &&
+               (rtc.asks == 0 || now_ms - rtc.sent_ms >= RTC_SIGNAL_MS) {
+                rtc.peer_id = peer.id
+                rtc.sent_ms = now_ms
+                rtc.asks += 1
+                ask: [RTC_HEADER + 1]byte = {u8(RtcSignal.ASK), 0, 0, 1, 0, 1, 0}
+                LinkSendPacket(link, peer, DerpEndpoint(slot), .RTC, ask[:], nil, true)
+            }
             if offers && peer.via_relay && peer.has_derp && link.derp.state == .READY && rtc.attempts < RTC_ATTEMPTS &&
                (rtc.ended_ms == 0 || now_ms - rtc.ended_ms >= RTC_RETRY_MS) {
                 rtc.peer_id = peer.id
@@ -228,6 +262,9 @@ LinkRtcUpdate :: proc(link: ^Link, now_ms: i64) {
             continue
         }
 
+        if driver.update != nil {
+            driver.update(driver.user, rtc.handle)
+        }
         for _ in 0 ..< DATAGRAMS_PER_UPDATE {
             length: int = driver.receive(driver.user, rtc.handle, buffer[:])
             if length <= 0 {

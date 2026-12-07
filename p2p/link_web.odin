@@ -30,6 +30,11 @@ LinkResolveStun :: proc(servers: []net.Endpoint) -> int {
 }
 
 @(private)
+LinkRtcRaw :: proc(link: ^Link, from: net.Endpoint, data: []byte) -> bool {
+    return false
+}
+
+@(private)
 LinkPlatformClose :: proc(link: ^Link) {}
 
 @(private)
