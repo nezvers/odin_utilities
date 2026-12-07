@@ -8362,3 +8362,42 @@ test_a_compact_track_header_keeps_its_fader_and_pan_inside_a_narrow_low_header :
         testing.expectf(t, rect.x >= outer.x && rect.x + rect.z <= outer.x + outer.z + 0.5 && rect.y >= outer.y && rect.y + rect.w <= outer.y + outer.w + 0.5, "%s lies inside the header: %v in %v", name, rect, outer)
     }
 }
+
+@(test)
+test_a_combo_box_that_reports_the_same_option_does_so_for_enter_and_a_click_only_when_asked :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    options: []string = {"Alpha", "Beta", "Gamma"}
+    selected: int = 1
+    combo :: proc(harness: ^Harness, options: []string, selected: ^int, report_same: bool, input: Input) -> bool {
+        frame(harness, input)
+        changed: bool = UiCombo(&harness.ctx, "Greek", options, selected, {Fixed(150), {}}, 4, report_same = report_same)
+        UiEnd(&harness.ctx)
+        return changed
+    }
+    for report_same in ([?]bool{false, true}) {
+        away: Input = pointerAt({-50, -50})
+        enter: Input = away
+        enter.keys = {.ENTER}
+        open :: proc(harness: ^Harness, options: []string, selected: ^int, report_same: bool) -> (changed: bool) {
+            for _ in 0 ..< 2 { changed |= combo(harness, options, selected, report_same, pointerAt({20, 10})) }
+            changed |= combo(harness, options, selected, report_same, pointerAt({20, 10}, true, true))
+            changed |= combo(harness, options, selected, report_same, pointerAt({20, 10}, false, false, true))
+            changed |= combo(harness, options, selected, report_same, pointerAt({-50, -50}))
+            return
+        }
+        testing.expect(t, !open(harness, options, &selected, report_same), "opening takes nothing")
+        // the highlighted option is the chosen one
+        testing.expect_value(t, combo(harness, options, &selected, report_same, enter), report_same)
+        testing.expect_value(t, selected, 1)
+        testing.expect(t, !combo(harness, options, &selected, report_same, away), "one frame only")
+        open(harness, options, &selected, report_same)
+        cancel: Input = away
+        cancel.actions = {.CANCEL}
+        testing.expect(t, !combo(harness, options, &selected, report_same, cancel), "escape takes nothing")
+        combo(harness, options, &selected, report_same, away)
+    }
+    testing.expect_value(t, harness.ctx.problems, Problems{})
+}
+
