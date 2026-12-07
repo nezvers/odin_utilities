@@ -1,0 +1,198 @@
+package godot_ntsc
+
+// What the signal chain does along a row, measured: the CPU filters (all linear) are fed a spike, and what comes out is what the shaders have to do. So any preset is followed without a table of
+// constants: the input filters, the pre-emphasis (which makes the colour stronger or weaker), the demodulation, the smear, the ringing and the bandwidth and delays of a tape.
+
+import ntsc "../../openfx/example_ntsc"
+import "core:math"
+import "core:testing"
+
+RESPONSE_BEFORE :: 64           // samples of the picture before the spike that are kept
+RESPONSE_LENGTH :: 256
+@(private="file") PROBE_WIDTH :: 512
+@(private="file") PROBE_ROWS :: 8
+@(private="file") PROBE_AT :: 128
+
+Response :: [RESPONSE_LENGTH]f32
+
+// The settings of the chain with only what filters along a row: everything that is random, moves rows or is another stage is off
+@(private="file")
+probeSettings :: proc(settings: ^ntsc.Settings, height: int) -> (probe: ntsc.Settings) {
+    probe = settings^
+    probe.signal = true
+    probe.head_switching.enabled, probe.tracking_noise.enabled = false, false
+    probe.composite_noise.enabled, probe.luma_noise.enabled, probe.chroma_noise.enabled = false, false, false
+    probe.snow_intensity, probe.chroma_phase_noise, probe.chroma_phase_error = 0, 0, 0
+    probe.chroma_delay_vertical = 0
+    probe.vhs.edge_wave, probe.vhs.chroma_loss, probe.chroma_vert_blend = false, 0, false
+    probe.rf.enabled, probe.tv.enabled, probe.resolution.enabled, probe.crt.enabled = false, false, false, false
+    probe.camera.enabled, probe.compression.enabled, probe.vcr.enabled = false, false, false
+    // the widths of the filters follow the height of the picture, which the probe does not have
+    size: f32 = f32(height) / 480 if settings.scale.enabled && settings.scale.with_video_size else 1
+    across: f32 = settings.scale.horizontal if settings.scale.enabled else 1
+    probe.scale = {enabled = true, horizontal = across * size, vertical = 1}
+    return
+}
+
+// How much the noises of the signal move a flat grey picture, as standard deviations, measured the same way: the composite noise goes through the demodulation and every filter after it.
+// `luma_alike` is the correlation of neighbours along a row (0: single pixels, near 1: broad grain). Jitter of the hue, snow and the tracking noise are not in it.
+SignalNoise :: proc(settings: ^ntsc.Settings, height: int) -> (luma, color, luma_alike: f32) {
+    quiet: ntsc.Settings = probeSettings(settings, height)
+    // a colour row averaged with the one before it (inside its field) keeps less of the noise
+    quiet.chroma_vert_blend = settings.chroma_vert_blend
+    noisy: ntsc.Settings = quiet
+    noisy.composite_noise, noisy.luma_noise, noisy.chroma_noise = settings.composite_noise, settings.luma_noise, settings.chroma_noise
+    storage: [4 * PROBE_WIDTH * PROBE_ROWS]f32
+    flat: [3][PROBE_WIDTH * PROBE_ROWS]f32
+    sum: [3]f32
+    next, count: f32
+    // three fields, so the numbers do not hang on one throw of the noise
+    for frame in 0 ..< 3 {
+        for pass in 0 ..< 2 {
+            workspace: ntsc.Workspace = ntsc.WorkspaceMake(storage[:], PROBE_WIDTH, PROBE_ROWS)
+            for &v in workspace.y { v = 0.5 }
+            for &v in workspace.i { v = 0 }
+            for &v in workspace.q { v = 0 }
+            ntsc.EffectRun(&workspace, &quiet if pass == 0 else &noisy, .BOTH, frame, {1, 1})
+            planes: [3][]f32 = {workspace.y, workspace.i, workspace.q}
+            if pass == 0 {
+                for plane, n in planes { copy(flat[n][:], plane) }
+                continue
+            }
+            for plane, n in planes {
+                for row in 1 ..< PROBE_ROWS {       // the first row has none before it
+                    for x in PROBE_AT ..< PROBE_WIDTH - PROBE_AT {
+                        at: int = row * PROBE_WIDTH + x
+                        d: f32 = plane[at] - flat[n][at]
+                        sum[n] += d * d
+                        if n == 0 {
+                            next += d * (plane[at + 1] - flat[n][at + 1])
+                            count += 1
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if count == 0 { return }
+    luma = math.sqrt(sum[0] / count)
+    color = math.sqrt((sum[1] + sum[2]) / (2 * count))
+    if sum[0] > 0 { luma_alike = clamp(next / sum[0], 0, 1) }
+    return
+}
+
+// `luma[k]`, `i[k]`, `q[k]`: how much of a spike arrives `k - RESPONSE_BEFORE` samples to its right, in a picture of `height` lines. A sample is a pixel of that picture.
+// I and Q apart: NTSC gives them different bandwidths. What leaks from one into another is left out.
+SignalResponse :: proc(settings: ^ntsc.Settings, height: int, luma, i, q: ^Response) {
+    probe: ntsc.Settings = probeSettings(settings, height)
+
+    storage: [4 * PROBE_WIDTH * PROBE_ROWS]f32
+    flat: [PROBE_WIDTH * 3]f32
+    // 0: nothing, then a spike in Y, I and Q, each at four places (the colour carrier repeats every four samples)
+    SPIKE :: 0.1
+    luma^, i^, q^ = {}, {}, {}
+    responses: [3]^Response = {luma, i, q}
+    for kind in 0 ..< 4 {
+        for shift in 0 ..< 4 {
+            workspace: ntsc.Workspace = ntsc.WorkspaceMake(storage[:], PROBE_WIDTH, PROBE_ROWS)
+            for &v in workspace.y { v = 0.5 }
+            for &v in workspace.i { v = 0.1 }
+            for &v in workspace.q { v = 0 }
+            planes: [3][]f32 = {workspace.y, workspace.i, workspace.q}
+            if kind > 0 {
+                for row in 0 ..< PROBE_ROWS { planes[kind - 1][row * PROBE_WIDTH + PROBE_AT + shift] += SPIKE }
+            }
+            ntsc.EffectRun(&workspace, &probe, .BOTH, 0, {1, 1})
+            base: int = (PROBE_ROWS / 2) * PROBE_WIDTH
+            if kind == 0 {
+                for plane, n in planes { copy(flat[n * PROBE_WIDTH:][:PROBE_WIDTH], plane[base:][:PROBE_WIDTH]) }
+                break
+            }
+            out: []f32 = planes[kind - 1]
+            before: []f32 = flat[(kind - 1) * PROBE_WIDTH:][:PROBE_WIDTH]
+            for &v, k in responses[kind - 1] {
+                x: int = PROBE_AT + shift + k - RESPONSE_BEFORE
+                v += (out[base + x] - before[x]) / SPIKE / 4
+            }
+        }
+    }
+}
+
+// A response as a few samples for a shader: the part that holds all but 2% at each end is cut into pieces, one sample a piece, narrower where the response is strong (half of a piece's share
+// is its width, half what it holds: with 12 pieces a step stays within 0.07 of the filters, with equal widths within 0.17). `offsets[t]` is where to read (samples to the LEFT of the
+// pixel, a spike arrives that much to its right) and `weights[n][t]` what to take of it for `responses[n]` (which share the places). The sum of each response is kept.
+ResponseTaps :: proc(responses: []^Response, offsets: []f32, weights: [][]f32) {
+    taps: int = len(offsets)
+    size: Response
+    total: f32
+    for r in responses {
+        for v, k in r { size[k] += abs(v); total += abs(v) }
+    }
+    for &v in offsets { v = 0 }
+    for w in weights { for &v in w { v = 0 } }
+    if total <= 0 { return }
+    first, last: int
+    passed: f32
+    for v, k in size {
+        if passed + v >= 0.02 * total && passed <= 0.02 * total { first = k }
+        if passed < 0.98 * total { last = k }
+        passed += v
+    }
+    count: int = min(taps, last - first + 1)
+    samples: int = last - first + 1
+    held: f32
+    for k in first ..= last { held += size[k] }
+    // `passed_at[k]`: the share of the whole that lies left of sample k
+    passed_at: [RESPONSE_LENGTH + 1]f32
+    for k in first ..= last { passed_at[k + 1] = passed_at[k] + 0.5 * size[k] / held + 0.5 / f32(samples) }
+    low: f32 = f32(first) - 0.5
+    at: int = first
+    for t in 0 ..< count {
+        high: f32 = f32(last) + 0.5
+        if count == samples {
+            high = low + 1
+        } else if t < count - 1 {
+            target: f32 = f32(t + 1) / f32(count)
+            for at < last && passed_at[at + 1] < target { at += 1 }
+            high = f32(at) - 0.5 + clamp((target - passed_at[at]) / (passed_at[at + 1] - passed_at[at]), 0, 1)
+        }
+        place, mass: f32
+        for k in int(low + 0.5) ..= min(int(high + 0.5), RESPONSE_LENGTH - 1) {
+            share: f32 = max(min(high, f32(k) + 0.5) - max(low, f32(k) - 0.5), 0)
+            for r, n in responses { weights[n][t] += r[k] * share }
+            place += size[k] * share * f32(k)
+            mass += size[k] * share
+        }
+        offsets[t] = (place / mass if mass > 0 else (low + high) / 2) - RESPONSE_BEFORE
+        low = high
+    }
+    for r, n in responses {
+        whole, kept: f32
+        for v in r { whole += v }
+        for v in weights[n] { kept += v }
+        if abs(kept) > 1e-3 {
+            for &v in weights[n] { v *= whole / kept }
+        }
+    }
+}
+
+@(test)
+test_the_taps_of_the_signal_give_the_picture_of_the_filters_on_a_step :: proc(t: ^testing.T) {
+    settings: ntsc.Settings = ntsc.SettingsDefault()
+    luma, i, q: Response
+    SignalResponse(&settings, 480, &luma, &i, &q)
+    offsets, weights: [12]f32
+    ResponseTaps({&luma}, offsets[:], {weights[:]})
+    // a step through the response and through the taps (read between samples as a texture is)
+    step :: proc(x: f32) -> f32 { return clamp(x + 0.5, 0, 1) }
+    sum, most: f32
+    for v in weights { sum += v }
+    testing.expectf(t, abs(sum - 1) < 0.02, "the filters keep the level: %v", sum)
+    for x in -20 ..= 40 {
+        exact, sampled: f32
+        for v, k in luma { exact += v * step(f32(x - (k - RESPONSE_BEFORE))) }
+        for w, n in weights { sampled += w * step(f32(x) - offsets[n]) }
+        most = max(most, abs(exact - sampled))
+    }
+    testing.expectf(t, most < 0.08, "at most %v of the step apart", most)
+}

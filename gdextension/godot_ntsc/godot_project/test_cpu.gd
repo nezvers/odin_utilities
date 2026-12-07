@@ -34,7 +34,7 @@ func _init() -> void:
 	check(look.processor().process(PackedByteArray([1, 2, 3]), 320, 240, 0).is_empty(), "a wrong size is refused")
 
 	var data: Array = look.gpu_data(Vector2i(640, 480), 5)
-	check((data[0] as PackedFloat32Array).size() == 44, "44 shader numbers")
+	check((data[0] as PackedFloat32Array).size() == 92, "92 shader numbers")
 	check((data[1] as PackedByteArray).size() == look.tape_rows * 12 * 4, "a tape table of three texels a row")
 
 	var start := Time.get_ticks_usec()
