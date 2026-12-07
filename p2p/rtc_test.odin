@@ -4,6 +4,7 @@ package p2p
 // The direct channel with a fake driver: two links that only know the relay of the simulation (as two pages do) open a channel through
 // it, move onto it, and come back when it dies.
 
+import "core:net"
 import "core:testing"
 
 FakeRtc :: struct {
@@ -225,4 +226,44 @@ RtcLeavingIsHeardAtOnceTest :: proc(t: ^testing.T) {
         }
         testing.expect_value(t, pair.b.peers[0].state, PeerState.LOST)
     }
+}
+
+// An offer, as the other side of `slot` 0 would seal it: one piece of one byte, enough to start (and here fail) an attempt.
+rtc_offer :: proc(pair: ^RtcPair, from: ^Link, to: net.Endpoint, generation: u8, relay: bool) {
+    body: [RTC_HEADER + 1]byte = {u8(RtcSignal.OFFER), generation, 0, 1, 0, 1, 'x'}
+    LinkSendPacket(from, &from.peers[0], to, .RTC, body[:], nil, relay)
+}
+
+// A description that comes through the channel itself could close that channel while it is being read; they only ever travel by the relay,
+// so one from the channel is not looked at. (With the desktop's driver it ended the program.)
+@(test)
+RtcIgnoresDescriptionsFromTheChannelTest :: proc(t: ^testing.T) {
+    pair: ^RtcPair = rtc_pair(t, true, true)
+    defer rtc_pair_free(pair)
+    SimPump(pair.a, pair.b, &pair.now, 800)
+    testing.expect_value(t, LinkPeerPath(pair.a, 0), PeerPath.DIRECT)
+    answerer: int = 0 if pair.a.id > pair.b.id else 1
+    links: [2]^Link = {pair.a, pair.b}
+    opened, handle := pair.fake[answerer].opened, pair.fake[answerer].handle
+    rtc_offer(pair, links[1 - answerer], RtcEndpoint(0), links[answerer].rtc.peers[0].generation + 1, false)
+    SimPump(pair.a, pair.b, &pair.now, 5)
+    testing.expect_value(t, pair.fake[answerer].opened, opened)
+    testing.expect_value(t, pair.fake[answerer].handle, handle)
+}
+
+// Every new attempt costs keys and sends packets to addresses the other side names: a peer cannot ask for them one after another.
+@(test)
+RtcLimitsNewAttemptsTest :: proc(t: ^testing.T) {
+    pair: ^RtcPair = rtc_pair(t, true, true)
+    defer rtc_pair_free(pair)
+    SimPump(pair.a, pair.b, &pair.now, 800)
+    answerer: int = 0 if pair.a.id > pair.b.id else 1
+    links: [2]^Link = {pair.a, pair.b}
+    opened: int = pair.fake[answerer].opened
+    generation: u8 = links[answerer].rtc.peers[0].generation
+    for i in 1 ..= 10 {
+        rtc_offer(pair, links[1 - answerer], DerpEndpoint(0), generation + u8(i), true)
+        SimPump(pair.a, pair.b, &pair.now, 10)
+    }
+    testing.expect_value(t, pair.fake[answerer].opened, opened + 1)
 }

@@ -9,6 +9,7 @@
 //   it carries the password and the certificate fingerprint of each side, which is all the trust there is.
 package webrtc
 
+import "base:runtime"
 import "core:crypto"
 import "core:net"
 import "core:strconv"
@@ -18,8 +19,10 @@ SDP_MAX :: 4096
 DATAGRAM_MAX :: 1200
 MESSAGE_MAX :: 1200             // the longest message taken or sent
 INBOX :: 64
-CANDIDATES :: 16
+CANDIDATES :: 8
 VALIDATED :: 8
+SEEN_CHECKS :: 32               // checks remembered, so that a copy of one does not work from another address
+ICE_TEXT_MAX :: 64              // user name and password of an offer (browsers use 4 to 32); they go into every check
 CHECK_MS :: 500                 // our connectivity checks, which open the way through our own router
 CHECKS :: 30
 
@@ -34,6 +37,11 @@ Output :: struct {
     send: proc(user: rawptr, to: net.Endpoint, data: []byte),
 }
 
+SeenCheck :: struct {
+    transaction: [12]byte,
+    from: net.Endpoint,
+}
+
 // About 200 KB: allocate it, do not put it on the stack.
 WebRtc :: struct {
     output: Output,
@@ -41,15 +49,18 @@ WebRtc :: struct {
     failure: string,            // why it closed
     ufrag: [8]byte,
     password: [24]byte,
-    remote_ufrag: [256]byte,
+    remote_ufrag: [ICE_TEXT_MAX]byte,
     remote_ufrag_length: int,
-    remote_password: [256]byte,
+    remote_password: [ICE_TEXT_MAX]byte,
     remote_password_length: int,
     fingerprint: [32]byte,      // SHA-256 of the page's certificate, from its offer
     candidates: [CANDIDATES]net.Endpoint,
     candidate_count: int,
     validated: [VALIDATED]net.Endpoint,     // addresses that proved to know the password: only their datagrams are read further
     validated_count: int,
+    validated_next: int,        // the next one to give up when all places are taken
+    seen: [SEEN_CHECKS]SeenCheck,
+    seen_count: int,
     remote: net.Endpoint,       // where we send to
     has_remote: bool,
     nominated: bool,
@@ -212,10 +223,10 @@ SdpParseOffer :: proc(rtc: ^WebRtc, offer: string, mid: ^string) -> bool {
     mid^ = "0"
     for line in strings.split_lines_iterator(&rest) {
         data_channel ||= strings.has_prefix(line, "m=application ") && strings.contains(line, "webrtc-datachannel")
-        if value, ok := after(line, "a=ice-ufrag:"); ok {
+        if value, ok := after(line, "a=ice-ufrag:"); ok && len(value) <= ICE_TEXT_MAX {
             rtc.remote_ufrag_length = copy(rtc.remote_ufrag[:], value)
         }
-        if value, ok := after(line, "a=ice-pwd:"); ok {
+        if value, ok := after(line, "a=ice-pwd:"); ok && len(value) <= ICE_TEXT_MAX {
             rtc.remote_password_length = copy(rtc.remote_password[:], value)
         }
         if value, ok := after(line, "a=mid:"); ok && len(value) <= 32 {
@@ -248,11 +259,29 @@ SdpCandidate :: proc(rtc: ^WebRtc, line: string) {
     // a page hides its local addresses behind "name.local": those are skipped, the page's own checks reach us anyway
     address: net.Address = net.parse_address(fields[4])
     port, port_ok := strconv.parse_int(fields[5], 10)
-    if address == nil || !port_ok || port <= 0 || port > 65535 {
+    if address == nil || !port_ok || port <= 0 || port > 65535 || !candidate_address(address) {
         return
+    }
+    for known in rtc.candidates[:rtc.candidate_count] {
+        if known.address == address && known.port == port {
+            return              // twice in the list would be twice the packets there
+        }
     }
     rtc.candidates[rtc.candidate_count] = {address = address, port = port}
     rtc.candidate_count += 1
+}
+
+// Could a page on another computer be there? Not this computer itself, a group of computers or nowhere.
+@(private)
+candidate_address :: proc(address: net.Address) -> bool {
+    switch a in address {
+    case net.IP4_Address:
+        return a[0] != 0 && a[0] != 127 && a[0] < 224
+    case net.IP6_Address:
+        // zero in the first five groups: unspecified, loopback and the IPv4 addresses in IPv6 clothes
+        return u16(a[0]) < 0xff00 && (a[0] != 0 || a[1] != 0 || a[2] != 0 || a[3] != 0 || a[4] != 0)
+    }
+    return false
 }
 
 @(private)
@@ -281,6 +310,7 @@ parse_fingerprint :: proc(text: string, out: []byte) -> bool {
 
 @(private)
 SdpAnswer :: proc(rtc: ^WebRtc, mid: string, addresses: []net.Endpoint) {
+    runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
     builder: strings.Builder = strings.builder_from_bytes(rtc.answer[:])
     session: [8]byte
     crypto.rand_bytes(session[:])

@@ -165,6 +165,10 @@ SctpUpdate :: proc(rtc: ^WebRtc) {
 SctpForward :: proc(rtc: ^WebRtc) {
     sctp: ^Sctp = &rtc.sctp
     point: u32 = sctp.acked
+    // older than the window is given up anyway: do not walk there from the start when the other side never acknowledges
+    if sctp.next_tsn - 1 - point > SCTP_WINDOW && tsn_after(sctp.next_tsn - 1, point) {
+        point = sctp.next_tsn - 1 - SCTP_WINDOW
+    }
     for tsn_after(sctp.next_tsn - 1, point) {
         next: u32 = point + 1
         if rtc.now_ms - sctp.sent_ms[next % SCTP_WINDOW] < SCTP_ABANDON_MS && sctp.next_tsn - next <= SCTP_WINDOW {
@@ -226,6 +230,7 @@ SctpPacket :: proc(rtc: ^WebRtc, packet: []byte) {
     // DTLS has proven that the packet is whole and from the page: the checksum and the ports tell nothing new
     tag: u32 = get_u32(packet[4:])
     rest: []byte = packet[SCTP_HEADER:]
+    replied: bool                   // one answer a packet: a datagram full of small questions must not become hundreds of datagrams
     for len(rest) >= 4 && rtc.state != .CLOSED {
         kind: u8 = rest[0]
         flags: u8 = rest[1]
@@ -240,9 +245,10 @@ SctpPacket :: proc(rtc: ^WebRtc, packet: []byte) {
         }
         switch kind {
         case CHUNK_INIT:
-            if len(body) < 16 || get_u32(body) == 0 || sctp.phase == .ESTABLISHED {
+            if len(body) < 16 || get_u32(body) == 0 || sctp.phase == .ESTABLISHED || replied {
                 continue
             }
+            replied = true
             SctpPeer(sctp, body)
             // the answer carries a "cookie" that comes back to us; we keep the state ourselves, so it can be anything
             answer: [64]byte
@@ -274,6 +280,10 @@ SctpPacket :: proc(rtc: ^WebRtc, packet: []byte) {
             sctp.phase, sctp.timer_ms = .COOKIE_ECHOED, rtc.now_ms
             SctpSendChunk(rtc, sctp.peer_tag, CHUNK_COOKIE_ECHO, 0, sctp.cookie[:sctp.cookie_length])
         case CHUNK_COOKIE_ECHO:
+            if replied {
+                continue
+            }
+            replied = true
             SctpEstablished(rtc)
             SctpSendChunk(rtc, sctp.peer_tag, CHUNK_COOKIE_ACK, 0, nil)
         case CHUNK_COOKIE_ACK:
@@ -292,7 +302,8 @@ SctpPacket :: proc(rtc: ^WebRtc, packet: []byte) {
                 sctp.sack_due = true
             }
         case CHUNK_HEARTBEAT:
-            if len(body) <= MESSAGE_MAX {
+            if len(body) <= MESSAGE_MAX && !replied {
+                replied = true
                 SctpSendChunk(rtc, sctp.peer_tag, CHUNK_HEARTBEAT_ACK, 0, body)
             }
         case CHUNK_SHUTDOWN:
