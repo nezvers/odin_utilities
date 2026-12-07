@@ -40,9 +40,10 @@ import "core:testing"
 import ntsc "../.."
 import "../../../../ffmpeg_setup"
 
-USAGE :: "usage: ntsc_png input output.png [--frames N] [--strip N] [--scale-in S] [--scale-out S] [--resample nearest|linear] [--background RRGGBB] [--fps N] [--crf N] [--keep-frames] [--threads N] [--preset file.json] [--save-preset file.json] [--set name=value]...   |   ntsc_png --list"
+USAGE :: "usage: ntsc_png input output.png [--frames N] [--start FRAME] [--strip N] [--scale-in S] [--scale-out S] [--resample nearest|linear] [--background RRGGBB] [--fps N] [--crf N] [--keep-frames] [--threads N] [--preset file.json] [--save-preset file.json] [--set name=value]...   |   ntsc_png --list"
 
 Options :: struct {
+    start: int,                 // the number of the first frame: the noise and the places on the tape are those of this moment
     frames, strip, threads, fps: int,
     scale_in, scale_out: f64,
     linear: bool,
@@ -159,7 +160,8 @@ Render :: proc(input, output: string, options: Options) -> (written: int) {
         resize(frame_pixels, source.width, source.height, scaled, width, height, options.linear)
         for pixel, i in scaled { alphas[i] = pixel.a }
         compose(scaled, options)
-        field: ntsc.Field = ntsc.FieldOf(settings.use_field, frame)
+        moment: int = options.start + frame
+        field: ntsc.Field = ntsc.FieldOf(settings.use_field, moment)
         if capture.wanted && interleaved { field = .BOTH }
         for y in 0 ..< height {
             for x in 0 ..< width { for k in 0 ..< 4 { rgba[x * 4 + k] = f32(scaled[y * width + x][k]) / 255 } }
@@ -188,9 +190,9 @@ Render :: proc(input, output: string, options: Options) -> (written: int) {
                     small.mosh.active = true
                 }
             }
-            ntsc.EffectRunCaptured(&workspace, &small, &settings, field, frame, {1, 1}, ntsc.PoolRunner(&pool))
+            ntsc.EffectRunCaptured(&workspace, &small, &settings, field, moment, {1, 1}, ntsc.PoolRunner(&pool))
         } else {
-        ntsc.EffectRun(&workspace, &settings, field, frame, {1, 1}, ntsc.PoolRunner(&pool))
+        ntsc.EffectRun(&workspace, &settings, field, moment, {1, 1}, ntsc.PoolRunner(&pool))
         }
         for y in 0 ..< height {
             ntsc.FieldStoreRow(&workspace, y, rgba)
@@ -278,6 +280,7 @@ parseOptions :: proc(options: ^Options) {
     for i := 3; i < len(os.args); i += 1 {
         switch os.args[i] {
         case "--frames": options.frames = max(int(number(&i)), 1)
+        case "--start": options.start = int(number(&i))
         case "--fps": options.fps = max(int(number(&i)), 1)
         case "--threads": options.threads = max(int(number(&i)), 1)
         case "--preset":
