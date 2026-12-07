@@ -65,6 +65,16 @@ ProcessorSetThreads :: proc(processor: ^Processor, threads: int) {
     processor.threads = wanted
 }
 
+// The threads are made at the first use and kept
+@(private="file")
+processorRunner :: proc(processor: ^Processor) -> ntsc.Runner {
+    if !processor.pool_made {
+        ntsc.PoolInit(&processor.pool, processor.threads)
+        processor.pool_made = true
+    }
+    return ntsc.PoolRunner(&processor.pool)
+}
+
 ControlFind :: proc(name: string) -> (control: ntsc.Control, found: bool) {
     for info, candidate in ntsc.CONTROLS {
         if string(info.name) == name { return candidate, true }
@@ -124,10 +134,7 @@ ProcessorSettings :: proc(processor: ^Processor) -> ^ntsc.Settings {
 ProcessorProcess :: proc(processor: ^Processor, rgba: []u8, width, height, frame: int) -> bool {
     if width < 8 || height < 8 || width > MAX_SIZE || height > MAX_SIZE || len(rgba) != width * height * 4 || frame < 0 { return false }
     settings: ^ntsc.Settings = ProcessorSettings(processor)
-    if !processor.pool_made {
-        ntsc.PoolInit(&processor.pool, processor.threads)
-        processor.pool_made = true
-    }
+    runner: ntsc.Runner = processorRunner(processor)
     // the planes are made once for a size and a kind of capture
     capture: ntsc.CaptureSpec = ntsc.CaptureSpecMake(settings, width, height)
     alias: bool = ntsc.AliasWanted(settings.resolution) && !capture.wanted
@@ -155,7 +162,6 @@ ProcessorProcess :: proc(processor: ^Processor, rgba: []u8, width, height, frame
         for &value, k in processor.row { value = f32(source[k]) / 255 }
         ntsc.FieldLoadRow(workspace, ntsc.Field.BOTH if capture.wanted else field, y, processor.row)
     }
-    runner: ntsc.Runner = ntsc.PoolRunner(&processor.pool)
     if capture.wanted {
         small: ^ntsc.Workspace = &processor.small
         ntsc.CaptureFromYiq({workspace.y, workspace.i, workspace.q}, width, height, {small.y, small.i, small.q}, capture.width, capture.height, workspace.scratch, capture.aliasing, capture.one_chip, capture.one_field, runner)
@@ -242,7 +248,11 @@ ProcessorGpuParameters :: proc(processor: ^Processor, width, height, frame: int,
 
 // The tape of a frame for a shader: `rows * ntsc.VCR_GPU_ROW_FLOATS` numbers (ntsc.VcrGpuRows)
 ProcessorTapeRows :: proc(processor: ^Processor, rows, frame: int, out: []f32) {
-    ntsc.VcrGpuRows(ProcessorSettings(processor).vcr, frame, rows, out)
+    vcr: ntsc.Vcr = ProcessorSettings(processor).vcr
+    runner: ntsc.Runner
+    // the table is made every frame of a game: shared over the threads. A deck that is off needs none.
+    if vcr.enabled && processor.threads > 1 { runner = processorRunner(processor) }
+    ntsc.VcrGpuRows(vcr, frame, rows, out, runner)
 }
 
 // One line a control, for a host that builds its own controls: "name|label|group|kind|min|max|default"
