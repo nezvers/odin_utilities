@@ -277,6 +277,25 @@ func _upload_capture(data: PackedFloat32Array, width: int) -> void:
 		_meter_bytes = wanted
 
 
+## The capture picture: an average of what each of its pixels covers, or with `sharp_capture` the Lanczos filter of the exact effect (down the columns, then along the rows).
+func _shrink(buffers: RenderSceneBuffersRD, encoded: RID, shrunk: RID, size: Vector2i, small: Vector2i) -> bool:
+	var data := _storage(2, _capture_data)
+	if not look.sharp_capture or small == size:
+		var average := _pass_pipeline(CAMERA, "CAPTURE_SHRINK")
+		if average.is_empty():
+			return false
+		_dispatch(average, [_sampled(0, _sampler, encoded), _image(1, shrunk), data], small)
+		return true
+	var down := _pass_pipeline(CAMERA, "CAPTURE_ROWS")
+	var along := _pass_pipeline(CAMERA, "CAPTURE_COLUMNS")
+	if down.is_empty() or along.is_empty():
+		return false
+	var rows := buffers.get_texture_slice(&"ntsc", &"rows", 0, 0, 1, 1)
+	_dispatch(down, [_sampled(0, _nearest, encoded), _image(1, rows), data], Vector2i(size.x, small.y), Vector2i((size.x + 63) / 64, small.y))
+	_dispatch(along, [_sampled(0, _nearest, rows), _image(1, shrunk), data, _sampled(4, _nearest, encoded)], small, Vector2i(small.x, (small.y + 63) / 64))
+	return true
+
+
 ## The camera's passes on `input`, between the two textures of `pool`. Returns the texture that holds the picture after it.
 func _run_camera(data: PackedFloat32Array, input: RID, pool: Array[RID], size: Vector2i) -> RID:
 	var meter := _pass_pipeline(CAMERA, "CAMERA_METER")
@@ -443,6 +462,8 @@ func _render_callback(_type: int, render_data: RenderData) -> void:
 		holding = look.animate and capture[19] > 0.5
 		if small != size or holding:
 			sizes[&"shrunk"] = small
+		if look.sharp_capture and small != size:
+			sizes[&"rows"] = Vector2i(size.x, small.y)
 		if capture[2] > 0.5:
 			sizes[&"camera_a"] = small
 			sizes[&"camera_b"] = small
@@ -474,9 +495,7 @@ func _render_callback(_type: int, render_data: RenderData) -> void:
 				var shrunk := buffers.get_texture_slice(&"ntsc", &"shrunk", 0, 0, 1, 1)
 				var held := [int(capture[7]), shrunk]
 				if not holding or _held.get(view, []) != held:
-					var shrink := _pass_pipeline(CAMERA, "CAPTURE_SHRINK")
-					if not shrink.is_empty():
-						_dispatch(shrink, [_sampled(0, _sampler, encoded), _image(1, shrunk), _storage(2, _capture_data)], small)
+					if _shrink(buffers, encoded, shrunk, size, small):
 						_held[view] = held
 				result = shrunk
 			if capture[2] > 0.5:

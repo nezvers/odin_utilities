@@ -42,6 +42,11 @@ extends Resource
 	set(value):
 		use_camera = value
 		_changed()
+## How the compositor shrinks the picture for the camera and the codec: off, an average of what each pixel covers; on, the sharper filter of the exact effect, which costs more (README).
+@export var sharp_capture: bool = false:
+	set(value):
+		sharp_capture = value
+		_changed()
 ## The video codec: blocks, subsampled colour, lost data. Drawn by the compositor only (and `process_image`).
 @export var use_compression: bool = true:
 	set(value):

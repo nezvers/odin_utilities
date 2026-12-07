@@ -158,6 +158,12 @@ func _run() -> void:
 		for look_name in LOOKS:
 			_look.look_path = "res://looks/%s.json" % look_name
 			await _measure(look_name)
+		print("--- %d x %d: the looks made of the camera and the codec, shrunk sharply" % [size.x, size.y])
+		_look.sharp_capture = true
+		for look_name in ["cheap_camcorder", "webcam_glitchy_dataloss", "glitchy_block_video"]:
+			_look.look_path = "res://looks/%s.json" % look_name
+			await _measure(look_name)
+		_look.sharp_capture = false
 		print("--- %d x %d: the scanlines of the CRT" % [size.x, size.y])
 		for look_name in ["crt_aperture_mask", "mild_vhs", "medium_vhs", "dirty_vcr"]:
 			await _compare_scanlines(look_name)
