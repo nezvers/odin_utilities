@@ -1,4 +1,4 @@
-// The JavaScript side of p2p/derp_web.odin: the WebSocket to a relay.
+// The JavaScript side of p2p/derp_web.odin (the WebSocket to a relay) and p2p/rtc_web.odin (the WebRTC channel between two pages).
 //
 //   <script src="p2p.js"></script>                   before odin.js
 //   imports = { ...imports, ...p2pJsImports }
@@ -12,6 +12,17 @@ let p2pMemory = null;
 
 function setP2pWasmMemory(memory) {
 	p2pMemory = memory;
+}
+
+const P2P_ICE_WAIT_MS = 2000;        // a description is sent whole: after this it goes with the candidates gathered so far
+const P2P_RTC_QUEUE = 256;           // datagrams kept for the program, more are dropped as a full socket would
+
+const p2pChannels = new Map();
+let p2pNextChannel = 1;
+
+function p2pText(pointer, length) {
+	// a copy: TextDecoder does not take a view of memory that can grow
+	return new TextDecoder("utf-8").decode(p2pBytes(pointer, length).slice());
 }
 
 const p2pSockets = new Map();
@@ -36,6 +47,102 @@ const p2pJsImports = {
 			const length = Math.min(code.length, capacity);
 			p2pBytes(pointer, length).set(code.subarray(0, length));
 			return length;
+		},
+		p2p_rtc_open: function (offerPointer, offerLength, serversPointer, serversLength) {
+			if (typeof RTCPeerConnection === "undefined") {
+				return 0;
+			}
+			const offer = p2pText(offerPointer, offerLength);
+			const urls = p2pText(serversPointer, serversLength).split(" ").filter((s) => s).map((s) => "stun:" + s);
+			let entry;
+			try {
+				const connection = new RTCPeerConnection({ iceServers: urls.length > 0 ? [{ urls: urls }] : [] });
+				const channel = connection.createDataChannel("p2p", { negotiated: true, id: 0, ordered: false, maxRetransmits: 0 });
+				channel.binaryType = "arraybuffer";
+				entry = { connection: connection, channel: channel, queue: [], local: null, failed: false };
+			} catch (error) {
+				console.warn("p2p: " + error);
+				return 0;
+			}
+			const connection = entry.connection;
+			entry.channel.onmessage = (event) => {
+				if (event.data instanceof ArrayBuffer && entry.queue.length < P2P_RTC_QUEUE) {
+					entry.queue.push(new Uint8Array(event.data));
+				}
+			};
+			const publish = () => {
+				if (!entry.local && connection.localDescription) {
+					entry.local = new TextEncoder().encode(connection.localDescription.sdp);
+				}
+			};
+			connection.onicegatheringstatechange = () => {
+				if (connection.iceGatheringState === "complete") {
+					publish();
+				}
+			};
+			const described = offer
+				? connection.setRemoteDescription({ type: "offer", sdp: offer }).then(() => connection.createAnswer())
+				: connection.createOffer();
+			described
+				.then((description) => connection.setLocalDescription(description))
+				.then(() => setTimeout(publish, P2P_ICE_WAIT_MS))
+				.catch((error) => {
+					console.warn("p2p: " + error);
+					entry.failed = true;
+				});
+			const id = p2pNextChannel++;
+			p2pChannels.set(id, entry);
+			return id;
+		},
+		p2p_rtc_local: function (id, pointer, capacity) {
+			const entry = p2pChannels.get(id);
+			if (!entry || !entry.local || entry.local.length > capacity) {
+				return 0;
+			}
+			p2pBytes(pointer, entry.local.length).set(entry.local);
+			return entry.local.length;
+		},
+		p2p_rtc_answer: function (id, pointer, length) {
+			const entry = p2pChannels.get(id);
+			if (entry) {
+				entry.connection.setRemoteDescription({ type: "answer", sdp: p2pText(pointer, length) }).catch((error) => {
+					console.warn("p2p: " + error);
+					entry.failed = true;
+				});
+			}
+		},
+		p2p_rtc_state: function (id) {
+			const entry = p2pChannels.get(id);
+			if (!entry || entry.failed || entry.channel.readyState === "closing" || entry.channel.readyState === "closed" ||
+				entry.connection.connectionState === "failed" || entry.connection.connectionState === "closed") {
+				return 2;
+			}
+			return entry.channel.readyState === "open" ? 1 : 0;
+		},
+		p2p_rtc_send: function (id, pointer, length) {
+			const entry = p2pChannels.get(id);
+			if (entry && entry.channel.readyState === "open" && entry.channel.bufferedAmount < P2P_SEND_LIMIT) {
+				entry.channel.send(p2pBytes(pointer, length).slice());
+			}
+		},
+		p2p_rtc_receive: function (id, pointer, capacity) {
+			const entry = p2pChannels.get(id);
+			while (entry && entry.queue.length > 0) {
+				const message = entry.queue.shift();
+				if (message.length > 0 && message.length <= capacity) {
+					p2pBytes(pointer, message.length).set(message);
+					return message.length;
+				}
+			}
+			return 0;
+		},
+		p2p_rtc_close: function (id) {
+			const entry = p2pChannels.get(id);
+			if (entry) {
+				p2pChannels.delete(id);
+				// a moment, so that what was just sent still leaves
+				setTimeout(() => entry.connection.close(), 200);
+			}
 		},
 		p2p_ws_open: function (urlPointer, urlLength) {
 			const url = new TextDecoder("utf-8").decode(p2pBytes(urlPointer, urlLength));

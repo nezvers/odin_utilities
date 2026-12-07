@@ -5,9 +5,9 @@
 //   odin run demo_karl2d/build_web -- --check       build, load it in a headless browser and report console errors (no network)
 //   odin run demo_karl2d/build_web -- --play        build, then both directions through a public relay (internet): host here without a window, a headless
 //                                                   page joins by its link, a key held in the page moves its square here; then "Host a game" is clicked
-//                                                   in a page and the game's own join code connects from here with the link the page made; last, two desktop
-//                                                   ends connect and must not take the relay
-//   --browser chrome|edge|firefox   --relay N   --picture <file.png> (with --play)   --no-build
+//                                                   in a page and the game's own join code connects from here with the link the page made; two pages, which
+//                                                   must leave the relay for a direct WebRTC channel; last, two desktop ends must not take the relay
+//   --browser chrome|edge|firefox   --guest chrome|edge|firefox (the second page, default the same)   --relay N   --picture <file.png> (with --play)   --no-build
 //
 // Exit code 0: fine. 1: failed. 3: no browser.
 package main
@@ -16,6 +16,7 @@ import "core:fmt"
 import "core:net"
 import "core:os"
 import "core:strconv"
+import "core:strings"
 import "core:sync"
 import "core:thread"
 import "core:time"
@@ -36,7 +37,7 @@ Server :: struct {
 main :: proc() {
     _ = os.set_working_directory(#directory + "../../..")
     serve, check, play, no_build: bool
-    wanted: Maybe(browser_drive.Browser)
+    wanted, guest: Maybe(browser_drive.Browser)
     relay: int = demo_common.RELAY
     picture: string
     for i := 1; i < len(os.args); i += 1 {
@@ -52,11 +53,12 @@ main :: proc() {
         case "--picture":
             picture, _ = os.get_absolute_path(value, context.allocator)
             i += 1
-        case "--browser":
+        case "--browser", "--guest":
+            chosen: ^Maybe(browser_drive.Browser) = &wanted if os.args[i] == "--browser" else &guest
             switch value {
-            case "chrome": wanted = .CHROME
-            case "edge": wanted = .EDGE
-            case "firefox": wanted = .FIREFOX
+            case "chrome": chosen^ = .CHROME
+            case "edge": chosen^ = .EDGE
+            case "firefox": chosen^ = .FIREFOX
             }
             i += 1
         case:
@@ -89,6 +91,9 @@ main :: proc() {
         result: int = play_check(output, wanted, relay, picture)
         if result == 0 {
             result = play_hosted_by_the_page(output, wanted)
+        }
+        if result == 0 {
+            result = play_pages(output, wanted, guest)
         }
         if result == 0 {
             result = play_desktops()
@@ -256,6 +261,61 @@ play_hosted_by_the_page :: proc(output: string, wanted: Maybe(browser_drive.Brow
         fmt.println("console errors:", errors)
     }
     passed: bool = errors == "" && demo_common.game.session.me == 1 && snapshots >= 90
+    fmt.println("RESULT", "PASS" if passed else "FAIL")
+    return 0 if passed else 1
+}
+
+// Two pages, each in its own browser: they meet through the relay and must move to a WebRTC channel between them.
+play_pages :: proc(output: string, wanted, guest: Maybe(browser_drive.Browser)) -> int {
+    chosen, found := wanted.?
+    if !found {
+        chosen, found = web_build.WebBuildBrowserPick()
+    }
+    second: browser_drive.Browser = guest.? or_else chosen
+    server: ^Server = new(Server)
+    if !found || !web_serve.ServerInit(&server.server, {directory = output, port = 0}) { return 1 }
+    runner: ^thread.Thread = thread.create_and_start_with_poly_data(server, proc(server: ^Server) {
+        web_serve.ServerRun(&server.server, &server.stop)
+    })
+    defer {
+        sync.atomic_store(&server.stop, true)
+        thread.join(runner)
+        web_serve.ServerShutdown(&server.server)
+    }
+    hosting, joining: ^browser_drive.Driver = new(browser_drive.Driver), new(browser_drive.Driver)
+    if browser_drive.DriverStart(hosting, {browser = chosen}) != .NONE { return 1 }
+    defer browser_drive.DriverStop(hosting)
+    if browser_drive.DriverStart(joining, {browser = second}) != .NONE { return 1 }
+    defer browser_drive.DriverStop(joining)
+    if browser_drive.DriverNavigate(hosting, fmt.tprintf("http://127.0.0.1:%d/", server.server.port)) != .NONE { return 1 }
+    browser_drive.DriverWaitUntil(hosting, "window.odinStarted === true", 15000)
+    browser_drive.DriverWait(hosting, 500)
+    host_button: kit.Rect = demo_common.HOST_BUTTON
+    browser_drive.DriverClick(hosting, f64(host_button.x + host_button.z / 2), f64(host_button.y + host_button.w / 2))
+    if browser_drive.DriverWaitUntil(hosting, "location.hash.length > 50", 20000) != .NONE {
+        fmt.println("the page made no link:", browser_drive.DriverConsoleErrors(hosting))
+        return 1
+    }
+    link_text, _ := browser_drive.DriverEvaluate(hosting, "location.href")
+    if browser_drive.DriverNavigate(joining, link_text) != .NONE { return 1 }
+
+    start: time.Tick = time.tick_now()
+    direct: bool
+    for !direct && time.tick_since(start) < 30 * time.Second {
+        browser_drive.DriverWait(joining, 500)
+        direct = strings.contains(browser_drive.DriverLog(joining), "route DIRECT")
+    }
+    // and it keeps going there
+    browser_drive.DriverWait(joining, 8000)
+    log: string = strings.trim_space(browser_drive.DriverLog(joining))
+    lines: []string = strings.split_lines(log, context.temp_allocator)
+    last: string = lines[len(lines) - 1]
+    fmt.printfln("%s hosts, %s joins; last line of the guest: %s", browser_drive.BrowserName(chosen), browser_drive.BrowserName(second), last)
+    errors: string = fmt.tprintf("%s%s", browser_drive.DriverConsoleErrors(hosting), browser_drive.DriverConsoleErrors(joining))
+    if errors != "" {
+        fmt.println("console errors:", errors)
+    }
+    passed: bool = errors == "" && direct && strings.contains(last, "route DIRECT")
     fmt.println("RESULT", "PASS" if passed else "FAIL")
     return 0 if passed else 1
 }

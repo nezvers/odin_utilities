@@ -13,7 +13,6 @@ What is not obvious from the code of this library. The rules that hold for every
 - Why a loss repairs quickly (README "Reliable channel"): copies of unacknowledged small messages ride with new ones (`DATA_REPEATED`), resend on a gap judged by send order (`send_order`/`acked_order`), timer rtt + 4 var; unacknowledged bytes limited by delay, not by loss (`PeerFlightAdjust`). Ideas checked against `references/GameNetworkingSockets` (clone, git ignored): it NACKs gaps, has no message window, and ships a fixed send rate; its 3x ping + 60 ms timer is slower than ours.
 - Measure a change with `odin run p2p/tool/bench` (simulated line and time, same numbers every run): game like delays, then bulk throughput and waste on a limited line.
 - Lanes share one window and sequence space: the wire carries no lane number, only `after` (distance to the previous message of the same lane, bits 6 and 7 mark pieces of a large message, `big.odin`). `recv_next` passes only delivered messages, so a full inbox or a missing message of a lane never reorders it. `LinkConfig.pack` queues in the window (`send_unsent`) until `PeerFlush`.
-- Not done: a direct path for browsers (WebRTC data channels).
 - `code.odin` `INVITE_VERSION` also stands for the packet format: raise it when packets change, so old and new programs refuse each other instead of failing silently.
 
 ## Web
@@ -21,9 +20,15 @@ What is not obvious from the code of this library. The rules that hold for every
 - Tests are in `<file>_test.odin` with `#+build !js` (core:testing does not build for js), not at the bottom of the files. `web_build_test.odin` checks the web build; `odin run p2p/tool/webcheck [-- --browser edge|firefox]` runs a real page against a native program through a live relay, in both directions (run it after touching derp_*, p2p.js or link_web).
 - A library proc never calls `free_all(context.temp_allocator)`: `LinkUpdate` did while listing the network cards and destroyed the caller's strings (use `runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD`).
 
+## Direct channel of two pages (WebRTC)
+- `rtc.odin` (shared): offer/answer as `.RTC` packets over the relay (the side with the lower id offers, whole descriptions, no trickle), then the channel is a made up endpoint (`RtcEndpoint`) with `relay = false`, so the upgrade and path logic of link.odin applies unchanged. Fallback to the relay on closed or 3 s silent. `rtc_web.odin` + `p2p.js` are the driver; `rtc_test.odin` runs it all with a fake one.
+- Native programs have no driver and ignore `.RTC` (that is why `INVITE_VERSION` was not raised). A native WebRTC would need DTLS and SCTP.
+- `LinkClose` sends the goodbyes before it closes the relay and channels (it did not, and relayed peers waited 8 s).
+- Changes here: `odin run p2p/demo_karl2d/build_web -- --play [--browser a --guest b]` is the test with real browsers.
+
 ## Sample game
 - `demo_common/`: `match.odin` (rules, no network; `move` runs on both ends and must stay one arithmetic), `session.odin` (host authoritative netcode, prediction, interpolation), `demo_coins.odin` (screens and connecting). The headless test runs a host and a guest over a lossy, delayed line and requires zero corrections; the script plays solo.
-- `demo_karl2d/web` is the page (join by `#code`), `demo_karl2d/build_web` builds it: `--check` (page starts, offline; part of `tool/test --browser`), `--play` (internet: page joins a headless host and a held key moves it; a page hosts after a click and the game's join connects; two desktop ends must not use the relay). Run `--play` after changing the game, p2p.js or the relay code.
+- `demo_karl2d/web` is the page (join by `#code`), `demo_karl2d/build_web` builds it: `--check` (page starts, offline; part of `tool/test --browser`), `--play` (internet: page joins a headless host and a held key moves it; a page hosts after a click and the game's join connects; two pages must reach route DIRECT; two desktop ends must not use the relay). Run `--play` after changing the game, p2p.js or the relay code.
 
 ## Relays
 - `turn.odin`: TURN client, long term credentials, non blocking from `LinkUpdate`.
