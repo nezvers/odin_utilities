@@ -1,4 +1,5 @@
 #+build !windows
+#+build !linux
 package demo_kit_karl2d
 
 // No system clipboard for the Karl2D backend here: the kit keeps a copy inside of the program.
