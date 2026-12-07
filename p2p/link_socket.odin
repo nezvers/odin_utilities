@@ -101,6 +101,8 @@ LinkPortMap :: proc(link: ^Link, state: ^PortMapState, now_ms: i64, timeout_ms: 
 }
 
 // Only a page has an address to carry a code (derp_web.odin).
+PageShare :: proc(code: string) {}
+
 PageCode :: proc(buffer: []byte) -> string {
     return ""
 }

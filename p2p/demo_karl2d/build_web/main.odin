@@ -1,0 +1,303 @@
+// Builds the web version of the sample game into demo_karl2d/web/bin/web.
+//
+//   odin run demo_karl2d/build_web                  build (from p2p; works from any folder)
+//   odin run demo_karl2d/build_web -- --serve       build, then serve it on http://127.0.0.1:8000/ until stopped
+//   odin run demo_karl2d/build_web -- --check       build, load it in a headless browser and report console errors (no network)
+//   odin run demo_karl2d/build_web -- --play        build, then both directions through a public relay (internet): host here without a window, a headless
+//                                                   page joins by its link, a key held in the page moves its square here; then "Host a game" is clicked
+//                                                   in a page and the game's own join code connects from here with the link the page made; last, two desktop
+//                                                   ends connect and must not take the relay
+//   --browser chrome|edge|firefox   --relay N   --picture <file.png> (with --play)   --no-build
+//
+// Exit code 0: fine. 1: failed. 3: no browser.
+package main
+
+import "core:fmt"
+import "core:net"
+import "core:os"
+import "core:strconv"
+import "core:sync"
+import "core:thread"
+import "core:time"
+import p2p "../.."
+import demo_common "../../demo_common"
+import browser_drive "../../../browser_drive"
+import kit "../../../demo_kit"
+import web_build "../../../web_build"
+import web_serve "../../../web_serve"
+
+SOURCE :: "p2p/demo_karl2d/web"
+
+Server :: struct {
+    server: web_serve.Server,
+    stop: bool,
+}
+
+main :: proc() {
+    _ = os.set_working_directory(#directory + "../../..")
+    serve, check, play, no_build: bool
+    wanted: Maybe(browser_drive.Browser)
+    relay: int = demo_common.RELAY
+    picture: string
+    for i := 1; i < len(os.args); i += 1 {
+        value: string = os.args[i + 1] if i + 1 < len(os.args) else ""
+        switch os.args[i] {
+        case "--serve": serve = true
+        case "--check": check = true
+        case "--play": play = true
+        case "--no-build": no_build = true
+        case "--relay":
+            relay = strconv.parse_int(value) or_else relay
+            i += 1
+        case "--picture":
+            picture, _ = os.get_absolute_path(value, context.allocator)
+            i += 1
+        case "--browser":
+            switch value {
+            case "chrome": wanted = .CHROME
+            case "edge": wanted = .EDGE
+            case "firefox": wanted = .FIREFOX
+            }
+            i += 1
+        case:
+            fmt.eprintln("unknown argument", os.args[i])
+            os.exit(1)
+        }
+    }
+
+    config: web_build.WebBuildConfig = {
+        source_directory = SOURCE,
+        title = "Coin grab",
+        copy_files = {"p2p/p2p.js", "karl2d/audio_backend_web_audio.js", "karl2d/audio_backend_web_audio_processor.js"},
+        scripts = {"p2p.js", "audio_backend_web_audio.js"},
+        imports_js = "{ ...p2pJsImports, ...karl2dAudioJsImports }",
+        start_js = "setP2pWasmMemory(exports.memory); setKarl2dAudioWasmMemory(exports.memory);",
+        odin_arguments = {fmt.tprintf("-define:RELAY=%d", relay), "-o:speed"},
+    }
+    if !no_build && !web_build.WebBuild(config) {
+        os.exit(1)
+    }
+    output: string = web_build.WebBuildGetPaths(config, context.allocator).output_directory
+    fmt.println("the page is in", output)
+    if check {
+        result: web_build.WebBuildCheckResult = web_build.WebBuildCheck(config, wanted, min_colors = 4)
+        fmt.printfln("page check: %v %s", result.status, result.message)
+        if result.status == .NO_BROWSER { os.exit(3) }
+        if result.status != .PASSED { os.exit(1) }
+    }
+    if play {
+        result: int = play_check(output, wanted, relay, picture)
+        if result == 0 {
+            result = play_hosted_by_the_page(output, wanted)
+        }
+        if result == 0 {
+            result = play_desktops()
+        }
+        os.exit(result)
+    }
+    if serve {
+        server: ^Server = new(Server)
+        if !web_serve.ServerInit(&server.server, {directory = output, port = 8000}) {
+            fmt.eprintln("port 8000 is taken")
+            os.exit(1)
+        }
+        fmt.printfln("open http://127.0.0.1:%d/   (join a game: add #<code>)", server.server.port)
+        web_serve.ServerRun(&server.server, &server.stop)
+    }
+}
+
+play_check :: proc(output: string, wanted: Maybe(browser_drive.Browser), relay: int, picture: string) -> int {
+    chosen, found := wanted.?
+    if !found {
+        chosen, found = web_build.WebBuildBrowserPick()
+    }
+    if !found || len(browser_drive.BrowserFind(chosen)) == 0 {
+        fmt.println("no Chrome, Edge or Firefox found")
+        return 3
+    }
+
+    // the host: the game's own code without a window
+    link: ^p2p.Link = new(p2p.Link)
+    defer p2p.LinkClose(link)
+    if !p2p.LinkInit(link) { return 1 }
+    p2p.LinkProbeSet(link, p2p.PROBE_DEFAULT_MS)
+    p2p.LinkDerpBegin(link, relay, p2p.LinkNow())
+    p2p.LinkGatherBegin(link, nil, p2p.LinkNow())
+    began: time.Tick = time.tick_now()
+    for !p2p.LinkGathered(link) && time.tick_since(began) < 15 * time.Second {
+        p2p.LinkUpdate(link, p2p.LinkNow())
+        time.sleep(time.Millisecond)
+    }
+    if link.derp.state != .READY {
+        fmt.println("could not reach the relay:", link.derp.failure)
+        return 1
+    }
+    p2p.LinkHost(link, "host")
+    text: [p2p.CODE_TEXT_MAX]byte
+    code, _ := p2p.InviteEncode(p2p.LinkMakeInvite(link), text[:])
+    session: ^demo_common.Session = new(demo_common.Session)
+    demo_common.session_start(session, .HOST, link, 99)
+
+    server: ^Server = new(Server)
+    if !web_serve.ServerInit(&server.server, {directory = output, port = 0}) { return 1 }
+    runner: ^thread.Thread = thread.create_and_start_with_poly_data(server, proc(server: ^Server) {
+        web_serve.ServerRun(&server.server, &server.stop)
+    })
+    defer {
+        sync.atomic_store(&server.stop, true)
+        thread.join(runner)
+        web_serve.ServerShutdown(&server.server)
+    }
+    driver: ^browser_drive.Driver = new(browser_drive.Driver)
+    if error := browser_drive.DriverStart(driver, {browser = chosen}); error != .NONE {
+        fmt.println("the browser did not start:", error, browser_drive.DriverLastError(driver))
+        return 1
+    }
+    defer browser_drive.DriverStop(driver)
+    url: string = fmt.aprintf("http://127.0.0.1:%d/#%s", server.server.port, code)
+    if error := browser_drive.DriverNavigate(driver, url); error != .NONE {
+        fmt.println("the page did not load:", error, browser_drive.DriverLastError(driver))
+        return 1
+    }
+
+    // run the host for `seconds`, or until the guest is there
+    run :: proc(session: ^demo_common.Session, driver: ^browser_drive.Driver, seconds: f64, until_joined: bool) {
+        start: time.Tick = time.tick_now()
+        last: time.Tick = start
+        for time.duration_seconds(time.tick_since(start)) < seconds {
+            now: i64 = p2p.LinkNow()
+            p2p.LinkUpdate(session.link, now)
+            delta: f32 = f32(time.duration_seconds(time.tick_since(last)))
+            last = time.tick_now()
+            demo_common.session_update(session, {}, delta, now)
+            for {
+                p2p.LinkPollEvent(session.link) or_break
+            }
+            if until_joined && session.match.players[1].present { return }
+            browser_drive.DriverWait(driver, 2)
+        }
+    }
+    run(session, driver, 30, true)
+    if !session.match.players[1].present {
+        browser_drive.DriverWait(driver, 500)
+        fmt.println("the page never joined:", browser_drive.DriverLog(driver), browser_drive.DriverConsoleErrors(driver))
+        return 1
+    }
+    run(session, driver, 3, false)
+    before: [2]f32 = session.match.players[1].position
+    key :: `window.dispatchEvent(new KeyboardEvent('%s', {{code: 'KeyD', key: 'd'}}))`
+    browser_drive.DriverEvaluate(driver, fmt.tprintf(key, "keydown"))
+    run(session, driver, 1, false)
+    browser_drive.DriverEvaluate(driver, fmt.tprintf(key, "keyup"))
+    if picture != "" {
+        browser_drive.DriverScreenshot(driver, picture)
+    }
+    run(session, driver, 2, false)
+    after: [2]f32 = session.match.players[1].position
+    stats: p2p.PeerStats = p2p.LinkPeerStats(link, 0, p2p.LinkNow())
+    fmt.printfln("%s joined by link; holding D moved its square %.0f units here; ping %.0f ms, %s", browser_drive.BrowserName(chosen), after.x - before.x, stats.rtt_ms,
+        "relay" if p2p.LinkPeerPath(link, 0) == .RELAY else "direct")
+    log: string = browser_drive.DriverLog(driver)
+    fmt.println(log)
+    errors: string = browser_drive.DriverConsoleErrors(driver)
+    if errors != "" {
+        fmt.println("console errors:", errors)
+    }
+    passed: bool = errors == "" && after.x - before.x > demo_common.SPEED / 2 && session.tick > 100
+    fmt.println("RESULT", "PASS" if passed else "FAIL")
+    return 0 if passed else 1
+}
+
+// The page hosts (a real click on its button); this program joins with demo_common's own join and update, as the desktop game does.
+play_hosted_by_the_page :: proc(output: string, wanted: Maybe(browser_drive.Browser)) -> int {
+    chosen, found := wanted.?
+    if !found {
+        chosen, found = web_build.WebBuildBrowserPick()
+    }
+    server: ^Server = new(Server)
+    if !found || !web_serve.ServerInit(&server.server, {directory = output, port = 0}) { return 1 }
+    runner: ^thread.Thread = thread.create_and_start_with_poly_data(server, proc(server: ^Server) {
+        web_serve.ServerRun(&server.server, &server.stop)
+    })
+    defer {
+        sync.atomic_store(&server.stop, true)
+        thread.join(runner)
+        web_serve.ServerShutdown(&server.server)
+    }
+    driver: ^browser_drive.Driver = new(browser_drive.Driver)
+    if browser_drive.DriverStart(driver, {browser = chosen}) != .NONE { return 1 }
+    defer browser_drive.DriverStop(driver)
+    if browser_drive.DriverNavigate(driver, fmt.tprintf("http://127.0.0.1:%d/", server.server.port)) != .NONE { return 1 }
+    browser_drive.DriverWaitUntil(driver, "window.odinStarted === true", 15000)
+    browser_drive.DriverWait(driver, 500)
+    host_button: kit.Rect = demo_common.HOST_BUTTON
+    browser_drive.DriverClick(driver, f64(host_button.x + host_button.z / 2), f64(host_button.y + host_button.w / 2))
+    if browser_drive.DriverWaitUntil(driver, "location.hash.length > 50", 20000) != .NONE {
+        browser_drive.DriverWait(driver, 500)
+        fmt.println("the page made no link:", browser_drive.DriverLog(driver), browser_drive.DriverConsoleErrors(driver))
+        return 1
+    }
+    link_text, _ := browser_drive.DriverEvaluate(driver, "location.href")
+
+    ctx: kit.Context = {delta_time = 1.0 / 60}
+    demo_common.join(link_text)
+    defer demo_common.leave()
+    start: time.Tick = time.tick_now()
+    for time.tick_since(start) < 30 * time.Second && demo_common.game.session.snapshots < 90 {
+        demo_common.update(&ctx)
+        free_all(context.temp_allocator)
+        browser_drive.DriverWait(driver, 14)
+    }
+    snapshots: int = demo_common.game.session.snapshots
+    fmt.printfln("%s hosts after a click; joined from here with its link: player %d, %d snapshots, notice %q", browser_drive.BrowserName(chosen), demo_common.game.session.me, snapshots,
+        string(demo_common.game.notice[:demo_common.game.notice_length]))
+    errors: string = browser_drive.DriverConsoleErrors(driver)
+    if errors != "" {
+        fmt.println("console errors:", errors)
+    }
+    passed: bool = errors == "" && demo_common.game.session.me == 1 && snapshots >= 90
+    fmt.println("RESULT", "PASS" if passed else "FAIL")
+    return 0 if passed else 1
+}
+
+// Two desktop ends, the host through the game's own host(): they must find a direct path, a relay is only for browsers and hopeless networks.
+play_desktops :: proc() -> int {
+    ctx: kit.Context = {delta_time = 1.0 / 60}
+    demo_common.host()
+    defer demo_common.leave()
+    start: time.Tick = time.tick_now()
+    for time.tick_since(start) < 20 * time.Second && demo_common.game.code_length == 0 {
+        demo_common.update(&ctx)
+        time.sleep(time.Millisecond)
+    }
+    invite, ok := p2p.InviteDecode(string(demo_common.game.code[:demo_common.game.code_length]))
+    link: ^p2p.Link = new(p2p.Link)
+    defer p2p.LinkClose(link)
+    if !ok || !p2p.LinkInit(link) || !p2p.LinkDerpBeginInvite(link, invite, p2p.LinkNow()) {
+        fmt.println("the desktop host made no code")
+        return 1
+    }
+    servers: [p2p.STUN_MAX_SERVERS]net.Endpoint
+    count: int = p2p.LinkResolveStun(servers[:])
+    p2p.LinkGatherBegin(link, servers[:count], p2p.LinkNow())
+    guest: ^demo_common.Session = new(demo_common.Session)
+    demo_common.session_start(guest, .GUEST, link, 1)
+    joined: bool
+    start = time.tick_now()
+    for time.tick_since(start) < 30 * time.Second && guest.snapshots < 90 {
+        demo_common.update(&ctx)
+        now: i64 = p2p.LinkNow()
+        p2p.LinkUpdate(link, now)
+        if !joined && p2p.LinkGathered(link) {
+            joined = p2p.LinkJoin(link, invite, "guest", now)
+        }
+        demo_common.session_update(guest, {}, 1.0 / 60, now)
+        free_all(context.temp_allocator)
+        time.sleep(16 * time.Millisecond)
+    }
+    path: p2p.PeerPath = p2p.LinkPeerPath(link, 0)
+    fmt.printfln("two desktop ends: %d snapshots, path %v", guest.snapshots, path)
+    passed: bool = guest.snapshots >= 90 && (path == .LAN || path == .DIRECT)
+    fmt.println("RESULT", "PASS" if passed else "FAIL")
+    return 0 if passed else 1
+}

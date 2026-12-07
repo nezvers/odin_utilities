@@ -24,6 +24,13 @@ function p2pBytes(pointer, length) {
 
 const p2pJsImports = {
 	p2p_web: {
+		p2p_page_share: function (pointer, length) {
+			const code = new TextDecoder("utf-8").decode(p2pBytes(pointer, length));
+			history.replaceState(null, "", location.pathname + location.search + (code ? "#" + code : ""));
+			if (code && navigator.clipboard) {
+				navigator.clipboard.writeText(location.href).catch(() => {});
+			}
+		},
 		p2p_page_code: function (pointer, capacity) {
 			const code = new TextEncoder().encode(decodeURIComponent(location.hash.slice(1)));
 			const length = Math.min(code.length, capacity);
