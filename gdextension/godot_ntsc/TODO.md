@@ -2,8 +2,10 @@
 
 - [x] GPU versions of the TV stage, the ghost of the aerial and the compression codec (codec: compositor only)
 - [x] Fixed bitrate and bitrate limit on the GPU
+- [x] Block colours: each block worked out once by its group (1.07 to 0.21 ms at 1080p)
+- [x] The GPU scenes run on the chosen display only (`gdextension/tool/window_test`)
 - [x] The sharp shrink of the exact effect as a switch (`sharp_capture`)
-- [ ] (low) Compression left out on the GPU: bit errors, keyframes (and with them the buffer of the limit); Video 1 costs 0.9 ms at 1280 because every pixel works out its block (share it in the group)
+- [ ] (low) Compression left out on the GPU: bit errors, keyframes (and with them the buffer of the limit)
 - [ ] (low) Camera and compression in the screen shader and Compatibility renderer (needs passes through viewports)
 - [x] The camera stage on the GPU (compositor only)
 - [ ] (low) Camera left out on the GPU: the colour mosaic and grain of a one chip sensor (minidv_tape), woven and blended interlaced fields
