@@ -1,6 +1,6 @@
 # p2p: notes for agents
 
-What is not obvious from the code of this library. The rules that hold for every library, the commands and the map of the libraries are in [../AGENTS.md](../AGENTS.md); the user facing description is in README.md (limits and measured free servers are there). Builds for js too (section "Web"). No demo_kit demo: it needs a real network and two programs.
+What is not obvious from the code of this library. The rules that hold for every library, the commands and the map of the libraries are in [../AGENTS.md](../AGENTS.md); the user facing description is in README.md (limits and measured free servers are there). Builds for js too (section "Web"). The demo_kit demo is the sample game "coin grab" (section "Sample game").
 
 ## Connection core (serverless, pasted codes)
 - `stun.odin`: RFC 5389 + CHANGE-REQUEST, pure.
@@ -20,6 +20,10 @@ What is not obvious from the code of this library. The rules that hold for every
 - Shared by every target: the Link (link, big, netstats, code, stun, turn, nacl, derp_proto, derp_link). Desktop only (`#+build !js`): link_socket, derp (TCP + TLS + threads), portmap, proxy*, tls*, relay_find, channel_probe. Browser only: link_web, derp_web + `p2p.js`. A new proc that both sides of the split call (`Derp*`, `LinkSocket*`, `LinkPlatformClose`) needs both versions.
 - Tests are in `<file>_test.odin` with `#+build !js` (core:testing does not build for js), not at the bottom of the files. `web_build_test.odin` checks the web build; `odin run p2p/tool/webcheck [-- --browser edge|firefox]` runs a real page against a native program through a live relay, in both directions (run it after touching derp_*, p2p.js or link_web).
 - A library proc never calls `free_all(context.temp_allocator)`: `LinkUpdate` did while listing the network cards and destroyed the caller's strings (use `runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD`).
+
+## Sample game
+- `demo_common/`: `match.odin` (rules, no network; `move` runs on both ends and must stay one arithmetic), `session.odin` (host authoritative netcode, prediction, interpolation), `demo_coins.odin` (screens and connecting). The headless test runs a host and a guest over a lossy, delayed line and requires zero corrections; the script plays solo.
+- `demo_karl2d/web` is the page (join by `#code`), `demo_karl2d/build_web` builds it: `--check` (page starts, offline; part of `tool/test --browser`), `--play` (internet: page joins a headless host and a held key moves it; a page hosts after a click and the game's join connects; two desktop ends must not use the relay). Run `--play` after changing the game, p2p.js or the relay code.
 
 ## Relays
 - `turn.odin`: TURN client, long term credentials, non blocking from `LinkUpdate`.

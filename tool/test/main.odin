@@ -840,6 +840,8 @@ BROWSER_CHECKS := [?]BrowserCheck{
     {"sound_effects chrome", {"odin", "run", "sound_effects/demo_web/build_web", "--", "--no-build", "--drive", "chrome"}, "", {"sound_effects", "demo_kit", "web_build", "web_serve", "browser_drive", "simd", "font"}},
     {"sound_effects firefox", {"odin", "run", "sound_effects/demo_web/build_web", "--", "--no-build", "--drive", "firefox"}, "", {"sound_effects", "demo_kit", "web_build", "web_serve", "browser_drive", "simd", "font"}},
     {"web_build page", {"odin", "run", "demo_karl2d/build_web", "--", "--check"}, "web_build", {"web_build", "web_serve", "simd", "font", "demo_kit"}},
+    // the sample game of p2p: the page starts and draws its menu (its `--play` needs the internet and is run by hand)
+    {"p2p page", {"odin", "run", "p2p/demo_karl2d/build_web", "--", "--check"}, "", {"p2p", "demo_kit", "web_build", "web_serve", "serial"}},
     // the options page of the youtube_shorts extension, loaded as an extension page of Chrome (Extensions.loadUnpacked) and of Edge; the first builds the extension, so it takes a while
     {"youtube_shorts options", {"odin", "run", "youtube_shorts/tool", "--", "chrome", "--drive", "chrome"}, "browser_extension", {"browser_extension", "browser_drive", "web_build", "web_serve", "demo_kit", "simd", "font"}},
     // the content script on a mock short (served from 127.0.0.1, the Odin background answers it): Chrome and Edge, they use the build of the check above
