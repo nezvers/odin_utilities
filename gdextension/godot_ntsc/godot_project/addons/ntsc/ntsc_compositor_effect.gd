@@ -4,7 +4,8 @@ extends CompositorEffect
 ## The effect in the compositor of a 3D camera (Forward+ and Mobile renderers): add it to the Compositor of a WorldEnvironment or a Camera3D.
 ## It treats the 3D picture only, so the 2D UI on top stays clean. It runs before tonemapping: with another tonemapper than Linear the tonemapper acts on the effect's result.
 ##
-## One compute pass (and a copy back), built with only the stages the look has on.
+## Two compute passes: the 3D picture is encoded once into a texture of its own, then the effect (built with only the stages the look has on) reads that and writes the 3D picture.
+## Encoding at every sample of the effect instead costs about half as much again.
 
 @export var look: NtscLook
 
@@ -23,7 +24,7 @@ var _parameters: RID
 var _table: RID
 var _table_rows := 0
 var _variants := {}             # defines -> [shader, pipeline]
-var _copy: Array = []           # [shader, pipeline]
+var _encode: Array = []         # [shader, pipeline]
 
 
 func _init() -> void:
@@ -37,8 +38,8 @@ func _notification(what: int) -> void:
 	for entry in _variants.values():
 		if not entry.is_empty():
 			_device.free_rid(entry[0])
-	if not _copy.is_empty():
-		_device.free_rid(_copy[0])
+	if not _encode.is_empty():
+		_device.free_rid(_encode[0])
 	for rid in [_sampler, _nearest, _parameters, _table]:
 		if rid.is_valid():
 			_device.free_rid(rid)
@@ -69,17 +70,13 @@ layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 layout(set = 0, binding = 0) uniform sampler2D source_texture;
 layout(rgba16f, set = 0, binding = 1) uniform restrict writeonly image2D target_image;
 layout(set = 0, binding = 2) uniform sampler2D tape_table;
-layout(set = 0, binding = 3, std140) uniform Parameters { vec4 p[11]; };
+layout(set = 0, binding = 3, std140) uniform Parameters { vec4 p[23]; };
 layout(push_constant, std430) uniform Push { vec2 size; vec2 unused; } push;
-// the colour buffer of the 3D renderer is linear light, the effect works on the encoded picture
-vec3 ntsc_encode(vec3 c) {
-	c = clamp(c, vec3(0.0), vec3(1.0));
-	return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c));
-}
+// the colour buffer of the 3D renderer is linear light, the effect works on the encoded picture: the first pass made it
 vec3 ntsc_decode(vec3 c) {
 	return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c));
 }
-#define NTSC_FETCH(at) ntsc_encode(textureLod(source_texture, at, 0.0).rgb)
+#define NTSC_FETCH(at) textureLod(source_texture, at, 0.0).rgb
 """
 	code += (load(CORE) as ShaderInclude).code
 	code += """
@@ -96,9 +93,9 @@ void main() {
 	return _variants[key]
 
 
-func _copy_pipeline() -> Array:
-	if _copy.is_empty():
-		_copy = _compile("""#version 450
+func _encode_pipeline() -> Array:
+	if _encode.is_empty():
+		_encode = _compile("""#version 450
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 layout(set = 0, binding = 0) uniform sampler2D source_texture;
 layout(rgba16f, set = 0, binding = 1) uniform restrict writeonly image2D target_image;
@@ -108,10 +105,12 @@ void main() {
 	if (pixel.x >= int(push.size.x) || pixel.y >= int(push.size.y)) {
 		return;
 	}
-	imageStore(target_image, pixel, texelFetch(source_texture, pixel, 0));
+	vec3 c = clamp(texelFetch(source_texture, pixel, 0).rgb, vec3(0.0), vec3(1.0));
+	c = mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c));
+	imageStore(target_image, pixel, vec4(c, 1.0));
 }
 """)
-	return _copy
+	return _encode
 
 
 func _sampled(binding: int, sampler: RID, texture: RID) -> RDUniform:
@@ -191,22 +190,22 @@ func _render_callback(_type: int, render_data: RenderData) -> void:
 	if defines.is_empty():
 		return
 	var pipeline := _variant(defines)
-	var copy := _copy_pipeline()
+	var encode := _encode_pipeline()
 	var data := look.gpu_data(size, look.current_frame())
-	if pipeline.is_empty() or copy.is_empty() or data.is_empty():
+	if pipeline.is_empty() or encode.is_empty() or data.is_empty():
 		return
 	_read_timestamps()
 	_prepare(look.tape_rows, data[1], (data[0] as PackedFloat32Array).to_byte_array())
-	buffers.create_texture(&"ntsc", &"result", RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT,
+	buffers.create_texture(&"ntsc", &"encoded", RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT,
 		RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice.TEXTURE_USAGE_STORAGE_BIT, RenderingDevice.TEXTURE_SAMPLES_1, size, 1, 1, true, false)
 	_device.capture_timestamp(STAMP_BEFORE)
 	for view in buffers.get_view_count():
 		var color := buffers.get_color_layer(view)
-		var result := buffers.get_texture_slice(&"ntsc", &"result", 0, 0, 1, 1)
+		var encoded := buffers.get_texture_slice(&"ntsc", &"encoded", 0, 0, 1, 1)
 		var parameters := RDUniform.new()
 		parameters.uniform_type = RenderingDevice.UNIFORM_TYPE_UNIFORM_BUFFER
 		parameters.binding = 3
 		parameters.add_id(_parameters)
-		_dispatch(pipeline, [_sampled(0, _sampler, color), _image(1, result), _sampled(2, _nearest, _table), parameters], size)
-		_dispatch(copy, [_sampled(0, _nearest, result), _image(1, color)], size)
+		_dispatch(encode, [_sampled(0, _nearest, color), _image(1, encoded)], size)
+		_dispatch(pipeline, [_sampled(0, _sampler, encoded), _image(1, color), _sampled(2, _nearest, _table), parameters], size)
 	_device.capture_timestamp(STAMP_AFTER)

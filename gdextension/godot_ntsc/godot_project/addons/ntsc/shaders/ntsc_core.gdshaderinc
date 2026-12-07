@@ -1,10 +1,10 @@
 // The real time version of the effect, written once for both front ends (a compute shader of the compositor and a canvas_item shader). It uses only what both languages understand.
-// The front end gives: `p[11]` (vec4, ProcessorGpuParameters), the sampler `tape_table` (3 texels a row, ProcessorTapeRows) and the macro NTSC_FETCH(uv): the picture there, sRGB.
+// The front end gives: `p[23]` (vec4, ProcessorGpuParameters), the sampler `tape_table` (3 texels a row, ProcessorTapeRows) and the macro NTSC_FETCH(uv): the picture there, sRGB.
 // Stages are compiled in by NTSC_SIGNAL, NTSC_TAPE, NTSC_RESOLUTION, NTSC_CRT and NTSC_GLOW: a stage that is off costs nothing.
 //
 // p0: low resolution columns, rows, frame, cassette
-// p1: chroma blur, chroma delay (shares of the width), luma noise, chroma noise
-// p2: sharpening, dot crawl, snow, luma blur
+// p1: 0, 0, luma noise, chroma noise
+// p2: cells of the luma noise across the picture, 0, snow, 0
 // p3: tape blur (share of the width), scanline shape, 1 for the one line smooth beam, cells of the colour noise
 // p4: input gamma, output gamma, boost, scanlines
 // p5: beam size dark, bright, mask kind, mask dark
@@ -13,6 +13,8 @@
 // p8: hue jitter of a line, hue error (turns), position of the beam in its scanline, 0
 // p9: edge wave (share of the width), its frequency, its speed, rows of the head switch (share of the height)
 // p10: shift of the head switch, rows of the tracking noise, its wave, its noise
+// p11 .. p16: the filters of the signal on the luma, two samples a vector (pixels to the left, weight)
+// p17 .. p22: the same for the colour, one sample a vector (pixels to the left, weight of I, weight of Q)
 
 float ntsc_hash(float a, float b, float c) {
     uvec3 v = uvec3(uint(int(a) + 32768), uint(int(b) + 32768), uint(int(c) + 32768));
@@ -54,8 +56,13 @@ vec3 ntsc_pick(vec2 uv) {
     return ntsc_yiq(NTSC_FETCH(ntsc_snap(clamp(uv, vec2(0.0), vec2(1.0)))));
 }
 
+// without the low resolution grid, for the samples of the signal's filters
+vec3 ntsc_read(vec2 uv) {
+    return ntsc_yiq(NTSC_FETCH(clamp(uv, vec2(0.0), vec2(1.0))));
+}
+
 // The picture at uv after the signal and the tape
-vec3 ntsc_source(vec2 uv) {
+vec3 ntsc_source(vec2 uv, float pixel) {
 #ifdef NTSC_TAPE
     int rows = textureSize(tape_table, 0).y;
     int row = clamp(int(uv.y * float(rows)), 0, rows - 1);
@@ -67,7 +74,12 @@ vec3 ntsc_source(vec2 uv) {
         return vec3(0.0);
     }
     float line = float(row);
-#else
+#endif
+#ifdef NTSC_SIGNAL
+    // the CPU makes the low resolution picture out of the signal: here the signal is worked out at the centre of each of its pixels
+    uv = ntsc_snap(uv);
+#endif
+#ifndef NTSC_TAPE
     float line = floor(uv.y * 480.0);
 #endif
     float frame = p[0].z + p[0].w * 7.0;
@@ -88,28 +100,23 @@ vec3 ntsc_source(vec2 uv) {
         uv.x -= p[10].z * tracking * sin(line * 0.35 + p[0].z * 1.7);
     }
 #endif
-    vec3 yiq = ntsc_pick(uv);
 #ifdef NTSC_SIGNAL
-    // luma: soft by the tape, then the peaking of a composite decoder
-    float soft = max(p[2].w, p[3].x);
-    float reach = max(soft, 0.0025);
-    float left = ntsc_pick(uv - vec2(reach, 0.0)).x;
-    float right = ntsc_pick(uv + vec2(reach, 0.0)).x;
-    if (soft > 0.0) {
-        yiq.x = mix(yiq.x, (left + 2.0 * yiq.x + right) * 0.25, clamp(soft / 0.0025, 0.0, 1.0));
+    // what the filters of the signal do along the row: the same weights the CPU filters give a spike
+    vec3 yiq = vec3(0.0);
+    for (int k = 0; k < 6; k++) {
+        vec4 two = p[11 + k];
+        if (two.y != 0.0) {
+            yiq.x += two.y * ntsc_read(uv - vec2(two.x * pixel, 0.0)).x;
+        }
+        if (two.w != 0.0) {
+            yiq.x += two.w * ntsc_read(uv - vec2(two.z * pixel, 0.0)).x;
+        }
+        vec4 color = p[17 + k];
+        if (color.y != 0.0 || color.z != 0.0) {
+            yiq.yz += color.yz * ntsc_read(uv - vec2(color.x * pixel, 0.0)).yz;
+        }
     }
-    yiq.x += p[2].x * 0.25 * (yiq.x - 0.5 * (left + right));
-    // chroma: five samples over its blur, late by its delay
-    vec2 color = vec2(0.0);
-    for (int k = -2; k <= 2; k++) {
-        float weight = 3.0 - abs(float(k));
-        color += weight * ntsc_pick(uv + vec2(float(k) * p[1].x * 0.5 - p[1].y, 0.0)).yz;
-    }
-    yiq.yz = color / 9.0;
-    // what is left of the colour carrier in the luma: dots that crawl on coloured areas
-    float carrier = floor(uv.x * 640.0) * 1.5707963 + (line + p[0].z) * 3.1415927;
-    yiq.x += p[2].y * 8.0 * length(yiq.yz) * cos(carrier);
-    float grain = ntsc_noise(uv.x * 320.0, line, frame) - 0.5;
+    float grain = ntsc_noise(uv.x * p[2].x, line, frame) - 0.5;
     yiq.x += (p[1].z + p[10].w * tracking) * grain;
     yiq.y += p[1].w * (ntsc_noise(uv.x * p[3].w, line, frame + 31.0) - 0.5);
     yiq.z += p[1].w * (ntsc_noise(uv.x * p[3].w, line, frame + 67.0) - 0.5);
@@ -119,10 +126,13 @@ vec3 ntsc_source(vec2 uv) {
         yiq.x = 1.0;
         yiq.yz = vec2(0.0);
     }
-#elif defined(NTSC_TAPE)
+#else
+    vec3 yiq = ntsc_pick(uv);
+#ifdef NTSC_TAPE
     if (p[3].x > 0.0) {
         yiq.x = (ntsc_pick(uv - vec2(p[3].x, 0.0)).x + 2.0 * yiq.x + ntsc_pick(uv + vec2(p[3].x, 0.0)).x) * 0.25;
     }
+#endif
 #endif
 #ifdef NTSC_TAPE
     yiq.x *= t0.z;
@@ -224,7 +234,7 @@ vec3 ntsc_effect(vec2 uv, vec2 size) {
         // one line: a smoothstep beam whose width follows the colour, averaged over the height of the pixel (its mean is a half whatever the width)
         float v = glass.y * lines - p[8].z;
         float middle = (floor(v) + 0.5 + p[8].z) / lines;
-        vec3 color = pow(ntsc_source(vec2(glass.x, middle)), gamma);
+        vec3 color = pow(ntsc_source(vec2(glass.x, middle), 1.0 / size.x), gamma);
         vec3 wide = max(vec3(p[5].x) + (p[5].y - p[5].x) * pow(color, vec3(1.0 / max(p[3].y, 0.05))), vec3(0.05));
         for (int s = 0; s < 4; s++) {
             float d = abs(fract(v + ((float(s) + 0.5) / 4.0 - 0.5) * lines / size.y) - 0.5);
@@ -237,8 +247,8 @@ vec3 ntsc_effect(vec2 uv, vec2 size) {
         float fp = v - first;
         float y0 = (clamp(first, 0.0, lines - 1.0) + 0.5) / lines;
         float y1 = (clamp(first + 1.0, 0.0, lines - 1.0) + 0.5) / lines;
-        vec3 c0 = pow(ntsc_source(vec2(glass.x, y0)), gamma);
-        vec3 c1 = pow(ntsc_source(vec2(glass.x, y1)), gamma);
+        vec3 c0 = pow(ntsc_source(vec2(glass.x, y0), 1.0 / size.x), gamma);
+        vec3 c1 = pow(ntsc_source(vec2(glass.x, y1), 1.0 / size.x), gamma);
         float low = p[5].x * 1.44;
         float high = p[5].y / 1.5;
         vec3 width0 = vec3(low) + (high - low) * c0;
@@ -266,6 +276,6 @@ vec3 ntsc_effect(vec2 uv, vec2 size) {
     sum *= p[4].z * edge;
     return clamp(pow(max(sum, vec3(0.0)), vec3(1.0 / p[4].y)), vec3(0.0), vec3(1.0));
 #else
-    return ntsc_source(uv);
+    return ntsc_source(uv, 1.0 / size.x);
 #endif
 }
