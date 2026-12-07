@@ -105,7 +105,8 @@ tested, see section 11.
   member before the others (or force `--host` / `--guest`). `--derp-only` sends everything through the relay. The relay is Tailscale's free public service (no
   account), it may change or limit use. Without a password the channel name is the only secret: anybody who knows (or guesses) it can join. Add `--password
   long-random-text` (or the environment variable `AMSG_PASSWORD`, which stays out of the process list) to every member: then the key at the relay, the discovery hash and
-  the discovery packets are made from the name AND the password, so a stranger cannot find, join or hijack the channel by guessing its name.
+  the discovery packets are made from the name AND the password, so a stranger cannot find, join or hijack the channel by guessing its name. A pasted code is not enough
+  either: the packets are sealed with a key made from the code AND the password. Without a password, whoever gets a code can join.
 - If the relays are down or changed: the tool says why and what to do, and the relay reconnects by itself. `--derp-host name` uses any DERP server (your own, or a
   current one from `odin run ../p2p/tool/derp -- map`), `odin run ../p2p/tool/derp -- diagnose` explains the situation. When the HOST is lost, `--reconnect` (a command, or
   `--auto-reconnect` by itself) closes this member and joins again: whoever searches first takes over as the host and the others find it (tested live: the host quit,
@@ -186,8 +187,9 @@ ai.MessengerCode(m, buffer[:])  /  ai.MessengerUseCode(m, text, p2p.LinkNow())  
 - A symbolic link already inside the receive folder that points outside is followed by the operating system.
 - No compression, so a huge folder takes as long as its size; throughput is one window per round trip (fine on a LAN, roughly 300 KB/s at 50 ms).
 - The host is the single point of failure (no host migration). One channel per `Messenger`.
-- Sealed end to end on every path (session secret from the code); a relay or an observer learns who talks to whom and how much. Without `--password` the channel name is the only
-  secret that finds a channel. If the relay of the channel stays down members move to the same next relay by themselves (`p2p/README.md`); that assumes they all see the same
+- Sealed end to end on every path (session secret from the code, plus the password when there is one); a relay or an observer learns who talks to whom and how much. Without
+  `--password` the channel name is the only secret that finds a channel and a code is enough to join. The password is stretched with Argon2id before use, which makes guessing slow
+  but does not save a short one: use a long random text. If the relay of the channel stays down members move to the same next relay by themselves (`p2p/README.md`); that assumes they all see the same
   relays as down. Windows and Linux are tested, macOS is not.
 
 ## 11. Agents (Claude Code) in a terminal session
@@ -400,7 +402,8 @@ Section 2 and 4. One channel name, `amsg my-team --name alice` and `amsg my-team
 
 ### D. An agent controls a PC remotely
 The PC (the device) runs amsg without a keyboard; the person who controls it uses their own terminal and, usually, their own agent.
-1. Pick a channel name and a long password. The password is required: it is what stops a stranger from taking the name that is trusted.
+1. Pick a channel name and a long password. The password is required: it is what stops a stranger from taking the name that is trusted, also one who got hold of a code.
+   Builds from before 2026-12-07 let a code in without it: update every member.
 2. On the PC: `amsg home --name pc --headless --password "long random text" --remote me --derp 22 --log C:\amsg-logs`
    - `--remote me` means: the member called `me` may control this PC whenever it joins (that is why the password is needed).
    - Add `--agent haiku --agent-tools Read,Glob --agent-dir C:\work` if the PC should also have an agent that takes orders (`[remote me] ...` arrive with the authority of the person).

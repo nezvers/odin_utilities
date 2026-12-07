@@ -24,6 +24,7 @@ package ai_messaging
 
 import "base:runtime"
 import "core:crypto"
+import "core:crypto/argon2id"
 import "core:crypto/sha2"
 import "core:fmt"
 import "core:net"
@@ -59,8 +60,8 @@ MessengerConfig :: struct {
     channel: string,
     // Optional: makes the channel private. The name alone finds a channel, so anybody who guesses "test" could join, listen to the beacon
     // or take the place of the host at the relay. With a password, everything that finds the channel (the relay key, the beacon hash, the
-    // beacon contents) is made from name AND password, so a stranger cannot find it, join it, or read the session secret. Use a long
-    // random one; every member needs the same. It is only for finding: the session itself is protected by the secret in the invite.
+    // beacon contents) is made from name AND password, and so are the keys of the packets: a code alone does not get anybody in, which is
+    // what `--remote NAME` relies on. Use a long random one; every member needs the same.
     password: string,
     name: string,
     role: Role,
@@ -242,6 +243,8 @@ Messenger :: struct {
     join_ms: i64,
     stun: [p2p.STUN_MAX_SERVERS]net.Endpoint,
     stun_count: int,
+    password_key: [32]byte,              // the password after the slow hash (zero = no password), and the same as text
+    password_key_text: [64]byte,
     channel_private: p2p.BoxKey,         // the channel's identity at the relay (derived from its name)
     channel_public: p2p.BoxKey,
     derp_finding: bool,
@@ -281,6 +284,12 @@ MessengerOpen :: proc(m: ^Messenger, config: MessengerConfig, now_ms: i64) -> bo
     }
     link_config: p2p.LinkConfig = config.link
     link_config.include_loopback = true      // agents on one computer reach each other through 127.0.0.1
+    if m.config.password != "" {
+        if !PasswordStretch(m) {
+            return false
+        }
+        link_config.key = m.password_key
+    }
     if config.derp_server != 0 {
         m.channel_private, m.channel_public = p2p.DerpChannelKey(ChannelId(m))
         if config.role == .HOST {
@@ -302,6 +311,31 @@ MessengerOpen :: proc(m: ^Messenger, config: MessengerConfig, now_ms: i64) -> bo
     return true
 }
 
+// The relay sees a key made from the password and a holder of the code sees packets sealed with one, so both could try passwords
+// against them: the slow hash (Argon2id, once per open, 19 MiB for that moment) makes every try expensive.
+@(private)
+PasswordStretch :: proc(m: ^Messenger) -> bool {
+    salt: [128]byte
+    length: int = copy(salt[:], "amsg-password-v1:")
+    length += copy(salt[length:], m.config.channel)
+    parameters: argon2id.Parameters = argon2id.PARAMS_OWASP
+    if argon2id.derive(&parameters, transmute([]byte)m.config.password, salt[:length], m.password_key[:], allocator = runtime.heap_allocator()) != nil {
+        return false
+    }
+    HEX := "0123456789abcdef"
+    for value, i in m.password_key {
+        m.password_key_text[i * 2] = HEX[value >> 4]
+        m.password_key_text[i * 2 + 1] = HEX[value & 15]
+    }
+    return true
+}
+
+// "" without a password: what stands for it wherever the channel is looked for.
+@(private)
+PasswordKeyText :: proc(m: ^Messenger) -> string {
+    return "" if m.config.password == "" else string(m.password_key_text[:])
+}
+
 // What the relay key is made from: the name, and the password when there is one.
 @(private)
 ChannelId :: proc(m: ^Messenger) -> string {
@@ -311,7 +345,7 @@ ChannelId :: proc(m: ^Messenger) -> string {
     length: int = copy(m.channel_id_buffer[:], m.config.channel)
     m.channel_id_buffer[length] = 0x1f
     length += 1
-    length += copy(m.channel_id_buffer[length:], m.config.password)
+    length += copy(m.channel_id_buffer[length:], PasswordKeyText(m))
     return string(m.channel_id_buffer[:length])
 }
 
@@ -525,7 +559,7 @@ Start :: proc(m: ^Messenger, now_ms: i64) {
         return
     }
     if m.config.lan {
-        m.beacon_up = BeaconOpen(&m.beacon, m.config.channel, false, m.config.password)
+        m.beacon_up = BeaconOpen(&m.beacon, m.config.channel, false, PasswordKeyText(m))
     }
     m.phase = .SEARCHING
     m.search_start_ms = now_ms
@@ -549,7 +583,7 @@ BecomeHost :: proc(m: ^Messenger, now_ms: i64) {
     m.self_id = HOST_ID
     MemberSet(m, HOST_ID, m.config.name)
     if m.config.lan {
-        m.beacon_up = BeaconOpen(&m.beacon, m.config.channel, true, m.config.password)
+        m.beacon_up = BeaconOpen(&m.beacon, m.config.channel, true, PasswordKeyText(m))
         if !m.beacon_up {
             EventPush(m, .ERROR, 0, "no free discovery port: others have to paste the code")
         }
@@ -732,7 +766,7 @@ LinkEvents :: proc(m: ^Messenger, now_ms: i64) {
             }
         case .PEER_FAILED:
             if !m.is_host {
-                EventPush(m, .ERROR, HOST_ID, "could not reach the host (is it still running? firewall? same network?)")
+                EventPush(m, .ERROR, HOST_ID, "could not reach the host (is it still running? the same --password? firewall? same network?)")
             }
         case .PEER_LOST:
             if m.is_host {

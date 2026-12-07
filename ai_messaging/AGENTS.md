@@ -9,6 +9,8 @@ Channel of humans and agents over p2p, no server.
 - `discovery.odin`: LAN beacon, channel hash, ports 47500..47563; over the internet `derp_server` in the config finds the host by channel name through a DERP relay (p2p `DerpChannelKey`, `LinkDerpFind`).
 - `messenger.odin` `Messenger`: star topology, roster, text, files with credit window and sha256, forwarding by the host; ~340 KB, heap. Strings in a config are copied into it (never keep a caller's temp string by reference).
 
+- A password is stretched (Argon2id) into `password_key`, which replaces it in the relay key and beacon, and goes into `p2p.LinkConfig.key`: a pasted code alone cannot join (`--remote NAME` depends on this). Members with and without that change cannot connect on a channel with a password.
+
 ## Agent side
 - `agent.odin`: a `claude -p` stream-json process, no built in tools. `control.odin`: localhost door + token. `mcp.odin`: the channel as MCP tools (`amsg --mcp-bridge`).
 - `session.odin`: routing, remote spawn/dismiss with approval, inbox, mentions, trust mode (ask / members / a list), host orders `--kick/--ban/--close_group`, idle reports `--subscribe_idle`, spawn notices `--subscribe_spawned`.
