@@ -68,6 +68,7 @@ announce_on: bool                   // the game announces itself (the LAN game l
 multicast_on: bool                  // ... to a multicast group, else by broadcast
 names_tcp: bool                     // ... and the announcement says which TCP port the game listens on, as text (Minecraft)
 names_terraria: bool                // ... or as a number after the magic of the packet (Terraria)
+rewrite_ip: bool                    // the game sends its server's address: the host replaces it
 name_buffer: [p2p.NAME_MAX]u8
 name_length: int
 name_focus: bool
@@ -141,7 +142,7 @@ debugText :: proc() -> string {
     strings.builder_init(&builder, context.temp_allocator)
     fmt.sbprintfln(&builder, "fake_lan demo debug, stage %v, preset %d", stage, preset)
     profile, problems := chosenProfile()
-    fmt.sbprintfln(&builder, "fields: tcp [%s] udp [%s] announce %v [%s] multicast %v [%s] names tcp port %v terraria %v, problems %v, tcp ports %d udp ports %d", fieldText(&f_tcp), fieldText(&f_udp), announce_on, fieldText(&f_announce), multicast_on, fieldText(&f_group), names_tcp, names_terraria, problems, profile.tcp_count, profile.udp_count)
+    fmt.sbprintfln(&builder, "fields: tcp [%s] udp [%s] announce %v [%s] multicast %v [%s] names tcp port %v terraria %v rewrite ip %v, problems %v, tcp ports %d udp ports %d", fieldText(&f_tcp), fieldText(&f_udp), announce_on, fieldText(&f_announce), multicast_on, fieldText(&f_group), names_tcp, names_terraria, rewrite_ip, problems, profile.tcp_count, profile.udp_count)
     fmt.sbprintfln(&builder, "engine: role %v has profile %v, profile name %s", lan.role, lan.has_profile, fake_lan.ProfileName(&lan.profile))
     if link != nil {
         fmt.sbprintfln(&builder, "link: role %v, nat mapping %v filtering %v, candidates %d, stun %v, relay wanted %v, relay state %v server %d", link.role, link.nat_mapping, link.nat_filtering, link.candidate_count, use_stun, use_relay, link.derp.state, link.derp.server)
@@ -229,6 +230,7 @@ presetSelect :: proc(index: int) {
     fieldSet(&f_udp, fake_lan.PortsFormat(profile.udp[:profile.udp_count], scratch[:]))
     announce_on = profile.announce_count > 0
     multicast_on, names_tcp, names_terraria = false, false, false
+    rewrite_ip = profile.rewrite_ip
     fieldSet(&f_announce, "")
     fieldSet(&f_group, "")
     if announce_on {
@@ -269,6 +271,7 @@ chosenProfile :: proc() -> (profile: fake_lan.Profile, problems: bit_set[Problem
         profile.announce[0], profile.announce_count = announce, 1
     }
     if profile.tcp_count + profile.udp_count + profile.announce_count == 0 { problems += {.NOTHING} }
+    profile.rewrite_ip = rewrite_ip
     builtin: fake_lan.Profile = fake_lan.ProfileBuiltin(preset)
     named: fake_lan.Profile = profile
     named.name, named.name_length = builtin.name, builtin.name_length
@@ -480,6 +483,7 @@ draw :: proc(ctx: ^kit.Context) {
         y += 38
         kit.Toggle(ctx, {X0, y - 2, 132, 28}, "Names TCP port", &names_tcp)
         kit.Toggle(ctx, {X0 + 140, y - 2, 190, 28}, "Port in Terraria packet", &names_terraria)
+        kit.Toggle(ctx, {X0 + 336, y - 2, 108, 28}, "Rewrite IP", &rewrite_ip)
         hint(ctx, y - 6, "the announcement says where the game listens (Minecraft text, Terraria number)")
         y += 52
         if kit.Button(ctx, {X0, y, 200, 32}, "Host LAN") && problems == {} && begin(RELAY_SERVER if use_relay else 0) { stage = .HOST_GATHER }
