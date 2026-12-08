@@ -88,6 +88,8 @@ ask_since: i64
 lend_names: [dynamic]string
 control_names: [dynamic]string
 launch: ai.Launch                        // the settings the program was started with, for --get-config
+writing: bool                            // an answer that is still being written is on the screen
+line_open: bool                          // and the cursor is in the middle of its line
 
 ASK_WAIT_MS :: 120000                    // how long --ask waits for the agent to be there
 paste_trigger: ai.PromptTrigger          // a prompt is being pasted: every line is part of it until --end
@@ -606,8 +608,17 @@ Detail :: proc(text: string) {
     }
 }
 
+// Before anything else is printed: the line of an answer that is being written is ended. What comes of it later starts a new one.
+EndWriting :: proc() {
+    if line_open {
+        fmt.println()
+    }
+    writing, line_open = false, false
+}
+
 // Something the tool says (not a message from a member).
 Info :: proc(text: string) {
+    EndWriting()
     if json_mode {
         fmt.printfln(`{{"event":"info","text":%s}}`, Json(text))
     } else {
@@ -624,6 +635,7 @@ ShowCode :: proc(m: ^ai.Messenger, title: string) {
     }
     // the code alone does not open a channel with a password: say so where it is copied from
     note: string = title if m.config.password == "" else fmt.tprintf("%s; the other side needs the same --password", title)
+    EndWriting()
     if json_mode {
         fmt.printfln(`{{"event":"code","code":%s,"note":%s}}`, Json(code), Json(note))
     } else {
@@ -653,6 +665,10 @@ ShowEvent :: proc(m: ^ai.Messenger, event: ^ai.Event) {
                 return
             }
         }
+    }
+    #partial switch event.kind {
+    case .TEXT, .FILE_OFFERED, .FILE_PROGRESS, .FILE_DONE, .CONNECTED, .MEMBER_JOINED, .MEMBER_LEFT, .ERROR:
+        EndWriting()
     }
     switch event.kind {
     case .NONE:
@@ -879,6 +895,9 @@ PasteLine :: proc(raw: string) {
 }
 
 Command :: proc(m: ^ai.Messenger, raw: string, now: i64) {
+    if IsToolCommand(strings.trim_space(raw)) {
+        EndWriting()                                  // what a command prints starts on a line of its own
+    }
     if pasting {
         PasteLine(raw)
         return
@@ -1213,8 +1232,10 @@ ShowSession :: proc(out: ^ai.SessionOut) {
         case .INFO, .NOTE:
             Info(text)
             return
-        case .REPLY:
-            kind = "agent_text"
+        case .REPLY, .WRITTEN:
+            kind = "agent_text"                          // the whole answer, also after its fragments
+        case .PARTIAL:
+            kind = "agent_partial"
         case .TOOL:
             kind = "agent_tool"
         case .SAID:
@@ -1226,7 +1247,25 @@ ShowSession :: proc(out: ^ai.SessionOut) {
     if !verbose && (out.kind == .NOTE || out.kind == .TOOL || out.kind == .SAID) {
         return
     }
+    #partial switch out.kind {
+    case .PARTIAL:
+        if text == "" {
+            return
+        }
+        if !writing {
+            fmt.print("<agent> ")
+            writing = true
+        }
+        fmt.print(text)
+        line_open = text[len(text) - 1] != '\n'
+        return
+    case .WRITTEN:
+        EndWriting()                                     // it is on the screen
+        return
+    }
+    EndWriting()
     switch out.kind {
+    case .PARTIAL, .WRITTEN:
     case .INFO, .NOTE:
         fmt.printfln("* %s", text)
     case .REPLY:

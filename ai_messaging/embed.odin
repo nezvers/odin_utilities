@@ -50,6 +50,7 @@ EmbedType :: enum u8 {
     RESULT,                              // its result (`job`)
     DONE,                                // the turn is over (`job` 1: it failed, the text says why)
     END,                                 // either side: the session is over, and why
+    PARTIAL,                             // the lender: a fragment of the answer that is being written (new types go at the end)
 }
 
 EmbedAllow :: enum {
@@ -113,6 +114,7 @@ Embed :: struct {
     names: [EMBED_NAMES][NAME_MAX]byte,  // members that are lent an agent without a question
     name_lengths: [EMBED_NAMES]int,
     name_count: int,
+    stream_broken: bool,                 // a fragment of the text being written did not fit in the queue
     held: bool,                          // a tool call of the agent waits for its result
     held_socket: net.TCP_Socket,
     held_since_ms: i64,
@@ -334,7 +336,11 @@ EmbedMessage :: proc(s: ^Session, from: u8, type: EmbedType, job: u32, message: 
         }
     case .REPLY:
         if borrowed {
-            SessionNote(s, .REPLY, RemoteClean(message))
+            SessionNote(s, .WRITTEN if job == 1 else .REPLY, RemoteClean(message))
+        }
+    case .PARTIAL:
+        if borrowed {
+            SessionNote(s, .PARTIAL, RemoteClean(message))
         }
     case .JOB:
         if borrowed && e.borrow == .ACTIVE {
@@ -1192,6 +1198,45 @@ EmbedPairClose :: proc(pair: ^EmbedPair) {
     delete(pair.folder)
     delete(pair.here)
     delete(pair.there)
+}
+
+// An answer reaches the borrower while it is written: fragments, then the whole text marked as shown.
+@(test)
+EmbedStreamTest :: proc(t: ^testing.T) {
+    pair: EmbedPair
+    defer EmbedPairClose(&pair)
+    if !EmbedPairOpen(t, &pair, "stream", {}, {lend_names = "alice"}) {
+        return
+    }
+    nodes: []^Node = pair.nodes[:]
+    alice := pair.nodes[0]
+    message, ok := EmbedStart(alice.session, "pc", "", p2p.LinkNow())
+    testing.expect(t, ok, message)
+    testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
+        return nodes[0].session.embed.borrow == .ACTIVE
+    }))
+    testing.expect(t, SessionLine(alice.session, "stream:one two three\nfour five six seven eight", p2p.LinkNow()))
+    testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
+        return nodes[0].session.embed.turns == 1
+    }))
+    streamed: strings.Builder = strings.builder_make(context.temp_allocator)
+    first_partial, written: int = -1, -1
+    for note, i in alice.notes {
+        if strings.has_prefix(note, "PARTIAL: ") {
+            if first_partial < 0 {
+                first_partial = i
+            }
+            strings.write_string(&streamed, note[len("PARTIAL: "):])
+        }
+        if note == "WRITTEN: one two three\nfour five six seven eight" {
+            written = i
+        }
+        testing.expectf(t, !strings.has_prefix(note, "REPLY: one"), "shown twice: %s", note)
+    }
+    testing.expect_value(t, strings.to_string(streamed), "one two three\nfour five six seven eight")
+    testing.expectf(t, first_partial >= 0 && written > first_partial, "%d %d", first_partial, written)
+    // a text that was not streamed (the echo before it) is shown as before
+    testing.expect(t, NoteHasWrapped(alice, "echo: [alice] stream:"))
 }
 
 @(test)

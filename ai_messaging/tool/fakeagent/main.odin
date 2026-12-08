@@ -4,6 +4,7 @@
 //   init line first: {"type":"system","subtype":"init","model":<--model, or "fake-default">}
 //   for every user message: an assistant text "echo: <content>" and a result line; when the text after "] " starts with a command it also acts
 //   on the channel the way the agent's MCP server would (the control door named in the --mcp-config file):
+//     stream:<text> (the text in fragments of 4 bytes, ASCII, then whole)
 //     say:<text>   tell:<name>:<text>   send:<name>:<path>   inbox   who   prompt (prints the system prompt file)   die (exits)
 //     then it prints the answer of the door as a second assistant text
 // The end of its input ends it.
@@ -134,6 +135,15 @@ Handle :: proc(line: string, address: string, token: string, prompt_path: string
         Say("let me look at it")
         Print(`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"mcp__amsg__who","input":{}}]}}`)
         Say("REPORT: all done")
+    case strings.has_prefix(command, "stream:"):
+        // as Claude Code with --include-partial-messages: the fragments, then the whole block, then its end
+        text: string = command[7:]
+        Print(`{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}}`)
+        for at := 0; at < len(text); at += 4 {
+            Print(fmt.tprintf(`{{"type":"stream_event","event":{{"type":"content_block_delta","index":0,"delta":{{"type":"text_delta","text":%s}}}}}}`, ai.JsonQuote(text[at:min(at + 4, len(text))])))
+        }
+        Say(text)
+        Print(`{"type":"stream_event","event":{"type":"content_block_stop","index":0}}`)
     case command == "long":
         Say(strings.repeat("long report text ", 400, context.temp_allocator))
     case command == "die":
