@@ -22,7 +22,7 @@ HelpUser :: proc() -> string {
   amsg --version [--check]      which build this is (version, commit, date); --check asks GitHub if it is the newest (exit code 0: up to date)
   amsg <channel> [--name N] [--dir received] [--auto-accept] [--host | --guest] [--no-lan] [--stun] [--max-mb N] [--json] [--verbose] [--password P]
                  [--exclude name]... [--include-git] [--keep-exec] [--derp [N] | --derp-host name] [--derp-only] [--auto-reconnect]
-                 [--agent [model]] [--agent-model M] [--agent-cmd claude] [--agent-tools Read,Glob] [--agent-dir agent_files]
+                 [--agent [model]] [--agent-model M] [--agent-cmd claude] [--agent-tools Read,Glob] [--agent-allow ask|all] [--agent-dir agent_files]
                  [--listen mentions|all|none] [--agent-trust ask|members|name,name] [--allow-remote-agent]
                  [--prompts file] [--prompt trigger=text|@file]...
                  [--embed member [model] [--embed-allow ask|read|edit|all] [--embed-dir folder] [--ask "task"]]
@@ -49,6 +49,8 @@ Your agent (Claude Code, one per terminal, private to you):
 An agent of another device that works HERE (it runs there, on their account; its commands and files are yours):
   --embed pc [model]            ask for it; what you type goes to it, --dismiss ends it    (at start: --embed pc [--ask "one task"])
   --yes tool / --no tool        answer when it wants to run or change something
+  --yes tool / --no tool          your own agent (--agent-tools) asks before commands and changes: answer it
+  --agent-allow ask|all           ask (default), or let its tools run without a question
   --embed-allow ask|read|edit|all   what it may do without asking (default ask; at start also --embed-dir folder)
   at start, on the lender: --lend alice (lent without asking; needs a password), else --yes agent when they ask
   --owner-password P (AMSG_OWNER_PASSWORD) and --control pc: a device with an owner password gives nothing without it

@@ -191,7 +191,7 @@ ai.MessengerCode(m, buffer[:])  /  ai.MessengerUseCode(m, text, p2p.LinkNow())  
 - Frames the host cannot pass on (receiver queue full) cancel that transfer instead of being lost silently (a lost frame would corrupt a file).
 
 ## 9. Tests
-- `odin test . -strict-style -vet` (64 tests, about 15 s, real loopback sockets; `P2P_LIVE=1` adds two tests over a real relay (a channel, and the two hosts race); delete the `ai_messaging.exe` it leaves behind):
+- `odin test . -strict-style -vet` (65 tests, about 15 s, real loopback sockets; `P2P_LIVE=1` adds two tests over a real relay (a channel, and the two hosts race); delete the `ai_messaging.exe` it leaves behind):
   - frame codec, safe file names, folder stream in any chunking, hostile folder streams, discovery beacon
   - pasted codes + text + a 300 KB file both ways + an empty file
   - three members found by name, forwarding, unique names, a file between guests through the host, ask / answer, a refusal with its reason, a member leaving
@@ -249,7 +249,7 @@ Every `amsg` can have a **private AI agent**: a Claude Code process (`claude -p`
   (and those of his agent) reach it as `[remote bob] ...`, with the authority of the person, only while the access lasts (a group message never carries it). `--remote_disable bob` (or
   without a name: everybody) takes it back, stops a running command, and bob is told (`alice took back your remote control`); the same notice comes when the program ends or the member
   leaves. `--who` marks both directions (`controls this device`, `you control their device`; `controls_this_device` / `you_control` in `--json`).
-  - A device without a keyboard: `amsg <channel> --headless --password P --remote bob [--remote carol] [--agent haiku --agent-tools ...] [--remote-dir folder] [--remote-timeout 60]`.
+  - A device without a keyboard: `amsg <channel> --headless --password P --remote bob [--remote carol] [--agent haiku --agent-tools ... --agent-allow all] [--remote-dir folder] [--remote-timeout 60]`.
     `--headless` does not read the standard input (the program runs until it is closed, by `--close_group` of the host or by killing it). `--remote NAME` on the command line trusts that
     name whenever it joins, so the channel must have a password (the program refuses to start without one); at the keyboard `--remote bob` is for the member that is there now and ends when he leaves.
   - What bounds it: only the person of the device grants it, one named member at a time; the host of the channel checks who sent every frame and the device checks the grant on every command
@@ -411,6 +411,7 @@ and could try passwords against them offline: use a long random one. A typed `--
 | `--agent-model M` | the model a later `--spawn` without one uses |
 | `--agent-cmd path` | the `claude` program when it is not in the PATH |
 | `--agent-tools Read,Glob` | give the agent more built in Claude Code tools than its channel tools (on purpose; then set `--agent-dir`). `Bash` also asks for `PowerShell` on Windows |
+| `--agent-allow ask\|all` | `ask` (default): your agent asks before commands and changes (and before reading outside its folder), answered with `--yes tool` / `--no tool`; no answer in 10 minutes is a no. `all`: no questions. With no keyboard (`--headless`, `--ask`) `ask` refuses, so a headless device that should act needs `all`. A rule such as `Bash(git:*)` in `--agent-tools` is allowed without a question |
 | `--agent-dir DIR` | the agent's working folder, and the only folder its `send` tool sends from (default `agent_files`) |
 | `--agent-trust ask|members|a,b` | how far the agent believes what other members write (section 11) |
 | `--listen mentions|all|none` | what the channel passes to the agent without being asked (default `mentions`) |
@@ -501,7 +502,7 @@ The PC (the device) runs amsg without a keyboard; the person who controls it use
    Builds from before 2026-12-07 let a code in without it: update every member.
 2. On the PC: `amsg home --name pc --headless --password "long random text" --remote me --derp 22 --log C:\amsg-logs`
    - `--remote me` means: the member called `me` may control this PC whenever it joins (that is why the password is needed).
-   - Add `--agent haiku --agent-tools Read,Glob --agent-dir C:\work` if the PC should also have an agent that takes orders (`[remote me] ...` arrive with the authority of the person).
+   - Add `--agent haiku --agent-tools Read,Glob --agent-dir C:\work --agent-allow all` if the PC should also have an agent that takes orders (`[remote me] ...` arrive with the authority of the person).
    - Put it in a scheduled task or a service so it comes back after a restart, with `--auto-reconnect` so it rejoins when the host disappears.
    - `--remote-dir folder` is where commands run (a private folder by default), `--remote-timeout 120` raises the limit of 60 s per command.
 3. On your laptop: `amsg home --name me --password "long random text" --derp 22 --agent sonnet`

@@ -63,6 +63,8 @@ SessionConfig :: struct {
     agent_command: string,               // Claude Code: "claude" or a path
     agent_model: string,                 // used when a spawn names none
     agent_tools: string,                 // built in tools to give the agent besides the channel ("Read,Glob"), "" = none
+    agent_allow_all: bool,               // its tools run without a question (permission.odin)
+    nobody_to_ask: bool,                 // no keyboard: what would need a yes is refused
     agent_dir: string,                   // its working folder: the only place it can send files from (made when needed)
     allow_remote: bool,                  // requests from other members are done without asking this person
     listen: ListenMode,
@@ -119,6 +121,7 @@ PendingRequest :: struct {
 }
 
 Session :: struct {
+    permission: Permission,              // a call of your own agent that waits for your yes (permission.odin)
     m: ^Messenger,
     config: SessionConfig,
     prompts: Prompts,                    // texts of the person put in front of what happens (prompts.odin)
@@ -500,7 +503,7 @@ SessionStartAgent :: proc(s: ^Session, chosen: string, prompt: string, embedded:
     prompt_path: string = fmt.tprintf("%s/prompt.txt", folder)
     mcp: string = fmt.tprintf(
         `{{"mcpServers":{{"amsg":{{"command":%s,"args":["--mcp-bridge"],"env":{{"AMSG_CONTROL":"127.0.0.1:%d","AMSG_TOKEN":%s,"AMSG_TOOLS":"%s"}}}}}}}}`,
-        JsonQuote(program), s.control.port, JsonQuote(ControlToken(&s.control)), "embed" if embedded else "channel")
+        JsonQuote(program), s.control.port, JsonQuote(ControlToken(&s.control)), "embed" if embedded else ("ask" if s.config.agent_tools != "" else "channel"))
     if os.write_entire_file(config_path, mcp) != nil || os.write_entire_file(prompt_path, prompt) != nil {
         os.remove_all(folder)
         delete(folder)
@@ -510,6 +513,7 @@ SessionStartAgent :: proc(s: ^Session, chosen: string, prompt: string, embedded:
         command = s.config.agent_command,
         model = chosen,
         tools = "" if embedded else s.config.agent_tools,
+        ask = !embedded && s.config.agent_tools != "",
         partial = true,                                  // whoever it answers, here or the borrower, reads along while it writes
         working_dir = folder if embedded else s.config.agent_dir,
         mcp_config = config_path,
@@ -542,6 +546,7 @@ SessionDismiss :: proc(s: ^Session, now_ms: i64) -> (message: string, ok: bool) 
         return "you have no agent running", false
     }
     AgentStop(&s.agent)
+    PermissionUpdate(s, now_ms)                          // a question of its goes with it
     if s.folder != "" {
         os.remove_all(s.folder)
         delete(s.folder)
@@ -1167,11 +1172,16 @@ SessionUpdate :: proc(s: ^Session, now_ms: i64) {
     RemoteUpdate(s, now_ms)
     EmbedUpdate(s, now_ms)
     LogTick(&s.log, now_ms)
+    PermissionUpdate(s, now_ms)
     // what the agent's tools ask for
     request: ControlRequest
     for ControlPoll(&s.control, &request) {
         if s.embed.lend == .ACTIVE && (request.command == "shell" || request.command == "read" || request.command == "write" || request.command == "edit" || request.command == "list" || request.command == "search") {
             EmbedTool(s, &request, now_ms)               // answered when the borrower's result comes
+            continue
+        }
+        if request.command == "approve" && s.embed.lend == .NONE {
+            PermissionAsk(s, &request, now_ms)           // answered when the person says
             continue
         }
         reply: string = SessionControl(s, request.command, request.args, now_ms)

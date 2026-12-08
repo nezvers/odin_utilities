@@ -3,7 +3,7 @@
 //
 //   amsg <channel> [--name N] [--dir received] [--auto-accept] [--host | --guest] [--no-lan] [--stun] [--max-mb N]
 //                  [--json] [--exclude name]... [--include-git] [--keep-exec] [--derp [N]] [--derp-host name] [--derp-only] [--auto-reconnect]
-//                  [--agent [model]] [--agent-model M] [--agent-cmd claude] [--agent-tools Read,Glob] [--agent-dir agent_files]
+//                  [--agent [model]] [--agent-model M] [--agent-cmd claude] [--agent-tools Read,Glob] [--agent-allow ask|all] [--agent-dir agent_files]
 //                  [--listen mentions|all|none] [--agent-trust ask|members|name,name] [--allow-remote-agent]
 //
 // The first one to open a channel hosts it; the others find it by the channel name on the same computer or network. Over the
@@ -276,6 +276,14 @@ main :: proc() {
                 i += 1
                 embed_model = arguments[i]
             }
+        case "--agent-allow":
+            i += 1
+            word: string = arguments[i] if i < len(arguments) else ""
+            if word != "ask" && word != "all" {
+                fmt.eprintln("--agent-allow needs ask or all")
+                os.exit(2)
+            }
+            session_config.agent_allow_all = word == "all"
         case "--embed-allow":
             i += 1
             allow, allow_ok := ai.EmbedAllowFromText(arguments[i] if i < len(arguments) else "")
@@ -417,6 +425,7 @@ main :: proc() {
     }
 
     session_config.excludes = excludes[:exclude_count]
+    session_config.nobody_to_ask = headless              // --ask and --headless read no keyboard
     program, program_error := os.get_executable_path(context.allocator)
     folder, folder_error := os.get_working_directory(context.allocator)
     launch = {
@@ -1026,13 +1035,19 @@ Command :: proc(m: ^ai.Messenger, raw: string, now: i64) {
             Info("usage: --listen mentions|all|none")
         }
     case line == "--yes tool" || line == "--no tool":
-        if !ai.EmbedAnswer(session, line == "--yes tool", now) {
+        if !ai.SessionToolAnswer(session, line == "--yes tool", now) {
             Info("no call of the agent is waiting")
         }
     case line == "--embed" || strings.has_prefix(line, "--embed "):
         words: []string = strings.fields(line[len("--embed"):], context.temp_allocator)
         message, _ := ai.EmbedStart(session, words[0] if len(words) > 0 else "", words[1] if len(words) > 1 else "", now)
         Info(message)
+    case line == "--agent-allow" || strings.has_prefix(line, "--agent-allow "):
+        word: string = strings.trim_space(line[len("--agent-allow"):])
+        if word == "ask" || word == "all" {
+            session.config.agent_allow_all = word == "all"
+        }
+        Info(fmt.tprintf("your own agent's tools %s", "run without a question" if session.config.agent_allow_all else "ask before commands and changes"))
     case line == "--embed-allow" || strings.has_prefix(line, "--embed-allow "):
         allow, allow_ok := ai.EmbedAllowFromText(line[len("--embed-allow"):])
         if allow_ok {
