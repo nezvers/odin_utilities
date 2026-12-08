@@ -3,12 +3,15 @@
 //   odin run demo_kit/tool/web -- tilemap tween [--check] [--browser chrome|edge|firefox] [odin arguments such as -o:size]
 //   odin run demo_kit/tool/web -- --all --check
 //   odin run demo_kit/tool/web -- --list
+//   odin run demo_kit/tool/web -- --all --scripts      (plays the input script of every demo in its page and fails on a failed check)
 //   odin run demo_kit/tool/web -- --all --pictures web_demos/pictures      (checks, and saves <folder>/<library>.png of each page to look at)
 //
 // The desktop demo (demo_karl2d) runs its own loop, which a page cannot: this writes the small package with init, step and shutdown that web_build
 // needs into web_demos/<library>/ (git ignored) and builds it; the page is web_demos/<library>/bin/web, serve it with `odin run web_serve/tool -- <that folder> --open`.
 // --check loads it in a headless browser and fails when it draws nothing or writes errors to its console: that finds what a build does not (a missing
 // import of the wasm module, a file the demo reads). It proves the first screen only, no input is sent.
+// --scripts builds with -define:DEMO_TEST=true: the page plays the scripts of its demos (simulated input, the same steps and checks as on the
+// desktop; no pictures are compared) and prints the report, which is read back from the console. A page built this way is for the test, not to play.
 // What the desktop main sets up before it runs (drawing code a demo is given, an input adapter) is taken over: the other files of demo_karl2d are
 // copied next to the host and the lines of main that assign to demo_common go into init. A library whose page needs JavaScript of its own is in `SCRIPTS`.
 // A library with a page of its own (<library>/demo_web) has more there (its own scripts and checks); the page made here is the plain demo.
@@ -18,7 +21,9 @@ package main
 import "core:fmt"
 import "core:os"
 import "core:slice"
+import "core:strconv"
 import "core:strings"
+import kit "../.."
 import browser_drive "../../../browser_drive"
 import web_build "../../../web_build"
 
@@ -27,13 +32,16 @@ OUTPUT :: "web_demos"
 WEB_LIST :: "tool/test/web_packages.txt"
 // a page that started and drew nothing has one color
 DRAWN_COLORS :: 4
+// time a page gets to play its scripts, and how many frames of them it plays each time the browser asks for a frame
+SCRIPTS_MS :: 240_000
+SCRIPT_STEPS :: 4
 
 main :: proc() {
     // the paths are relative to odin_utilities
     _ = os.set_working_directory(#directory + "../../..")
     libraries: [dynamic]string
     odin_arguments: [dynamic]string
-    all, list, check: bool
+    all, list, check, scripts: bool
     browser: Maybe(browser_drive.Browser)
     pictures: string
     arguments: []string = os.args[1:]
@@ -42,6 +50,7 @@ main :: proc() {
         case "--all": all = true
         case "--list": list = true
         case "--check": check = true
+        case "--scripts": scripts, check = true, true
         case "--pictures":
             i += 1
             if i >= len(arguments) { fail("--pictures needs a folder") }
@@ -61,6 +70,11 @@ main :: proc() {
                 append(&libraries, strings.trim_suffix(strings.trim_right(arguments[i], "/\\"), "/demo_common"))
             }
         }
+    }
+
+    if scripts {
+        if pictures != "" { fail("--pictures shows the first screen of a page: not with --scripts, whose page plays on") }
+        append(&odin_arguments, "-define:DEMO_TEST=true")
     }
 
     available: []string = webDemos()
@@ -95,12 +109,17 @@ main :: proc() {
         }
         // writing a "golden" is how web_build saves what the page shows; nothing is compared
         picture: string = "" if pictures == "" else fmt.tprintf("%s/%s.png", pictures, config.source_directory[len(OUTPUT) + 1:])
-        result: web_build.WebBuildCheckResult = web_build.WebBuildCheck(config, browser = browser, min_colors = DRAWN_COLORS, golden = picture, update_golden = picture != "")
-        switch result.status {
-        case .PASSED: fmt.printfln("ok   %-20s page starts and draws (%s)", library, result.browser)
-        case .NO_BROWSER: fmt.printfln("skip %-20s %s", library, result.message); unchecked += 1
-        case .FAILED, .NOT_RUN: fmt.printfln("FAIL %-20s %s", library, result.message); failures += 1
+        result: web_build.WebBuildCheckResult = web_build.WebBuildCheck(config, browser = browser, min_colors = DRAWN_COLORS, golden = picture, update_golden = picture != "", until_log = kit.TEST_QUEUE_DONE if scripts else "", until_ms = SCRIPTS_MS)
+        passed: bool = result.status == .PASSED && (!scripts || scriptsPassed(result.log))
+        switch {
+        case result.status == .NO_BROWSER: fmt.printfln("skip %-20s %s", library, result.message); unchecked += 1
+        case passed && scripts: fmt.printfln("ok   %-20s scripts passed: %s", library, checksText(result.log))
+        case passed: fmt.printfln("ok   %-20s page starts and draws (%s)", library, result.browser)
+        case:
+            fmt.printfln("FAIL %-20s %s", library, result.message if result.status != .PASSED else "a script failed")
+            failures += 1
         }
+        if !passed && scripts { printReport(result.log) }
         free_all(context.temp_allocator)
     }
     if failures > 0 {
@@ -109,6 +128,40 @@ main :: proc() {
     }
     if unchecked > 0 { os.exit(3) }
     if !check { fmt.printfln("serve one with: odin run web_serve/tool -- %s/<library>/bin/web --open", OUTPUT) }
+}
+
+// The line a TestQueue ends with names how many demos failed
+scriptsPassed :: proc(log: string) -> bool {
+    at: int = strings.index(log, kit.TEST_QUEUE_DONE)
+    if at < 0 { return false }
+    line: string = log[at:]
+    if end := strings.index_byte(line, '\n'); end >= 0 { line = line[:end] }
+    return strings.has_suffix(strings.trim_space(line), ", 0 failed")
+}
+
+// "3 demos, 41 checks, 1234 frames", from the report lines of the page
+checksText :: proc(log: string) -> string {
+    demos, checks, frames: int
+    text: string = log
+    for line in strings.split_lines_iterator(&text) {
+        if !strings.contains(line, " checks, ") { continue }
+        demos += 1
+        fields: []string = strings.fields(line, context.temp_allocator)
+        for field, i in fields {
+            if i == 0 { continue }
+            value, _ := strconv.parse_int(fields[i - 1])
+            if field == "checks," { checks += value }
+            if field == "frames," { frames += value }
+        }
+    }
+    return fmt.tprintf("%d demos, %d checks, %d frames", demos, checks, frames)
+}
+
+printReport :: proc(log: string) {
+    text: string = log
+    for line in strings.split_lines_iterator(&text) {
+        if strings.contains(line, "[DEMO TEST]") { fmt.printfln("     %s", strings.trim_space(line)) }
+    }
 }
 
 fail :: proc(message: string) {
@@ -158,20 +211,29 @@ import demo_common "../../%[0]s/demo_common"
 runner: kit.Runner
 backend: kit.Backend
 state: kit_karl2d.State
+queue: kit.TestQueue       // the scripts, when the page is built to play them
 
 init :: proc() {{
 %[1]s    karl2d.init(1280, 720, "%[0]s", options = {{window_mode = .Windowed_Resizable%[2]s}})
     kit_karl2d.Init(&backend, &state)
-    kit.RunnerInit(&runner, demo_common.demos[:], &backend)
-    runner.escape_exits = false
+    when !kit.DEMO_TEST {{
+        kit.RunnerInit(&runner, demo_common.demos[:], &backend)
+        runner.escape_exits = false
+    }}
 }}
 
 step :: proc() -> bool {{
-    return kit.RunnerStep(&runner)
+    defer free_all(context.temp_allocator)
+    when kit.DEMO_TEST {{
+        kit.TestQueueStep(&queue, demo_common.demos[:], &backend, %[3]d)
+        return true
+    }} else {{
+        return kit.RunnerStep(&runner)
+    }}
 }}
 
 shutdown :: proc() {{
-    kit.RunnerShutdown(&runner)
+    when !kit.DEMO_TEST {{ kit.RunnerShutdown(&runner) }}
 }}
 `
 
@@ -234,7 +296,7 @@ hostWrite :: proc(library: string, odin_arguments: []string) -> web_build.WebBui
     }
     setup, options := desktopSetup(library)
     desktopFiles(library, directory)
-    source: string = fmt.aprintf(HOST, library, setup, options)
+    source: string = fmt.aprintf(HOST, library, setup, options, SCRIPT_STEPS)
     if err := os.write_entire_file(fmt.tprintf("%s/host.odin", directory), transmute([]u8)source); err != nil { fail(fmt.tprintf("cannot write the host of %s: %v", library, err)) }
     // the sound of Karl2D needs its two scripts, also for a demo that plays nothing: the module imports them
     copy_files: [dynamic]string
