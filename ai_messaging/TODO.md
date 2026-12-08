@@ -10,3 +10,4 @@
 - [x] (medium) `--embed` list and search run on a thread and leave out what `.gitignore` names.
 - [x] (medium) amsg that is force killed no longer leaves its `claude` process running on Windows: the agent had inherited the write end of its own input.
 - [x] (high) A command run for another member is stopped with everything it started (timeout, end of session, amsg force killed). A program that leaves its process group (`setsid`) escapes on Linux and macOS.
+- [ ] (medium) Two session tests missed a 10 s wait once on GitHub and passed on the rerun (run 48114437416, cause unknown): `EmbedSessionTest` on Windows (the answer of a list call came late), `ModerationTest` on macOS (the ban step). Not seen in 24 runs under full load on Windows and 11 on Linux; make the failing wait say which of its conditions was false.
