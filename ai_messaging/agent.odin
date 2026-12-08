@@ -48,6 +48,8 @@ AgentEventKind :: enum {
     TOOL_ERROR,                          // a tool call was refused or failed: text says why
     DONE,                                // the turn is over; `cost` is its price in US dollars; is_error + text when it went wrong
     ENDED,                               // the process is gone (text says how)
+    ACTION,                              // a call of one of Claude Code's own tools, as lines for the person (tool_view.odin)
+    OUTPUT,                              // the start of what such a call gave back
 }
 
 AgentEvent :: struct {
@@ -90,6 +92,7 @@ Agent :: struct {
     sent: int,                           // messages given to it
     done: int,                           // turns it finished
     history_replay: bool,                // after a typed /compact: the messages it keeps are sent again until the turn ends
+    channel_call: bool,                  // the last tool call was one of the channel (its result is not shown); calls made together share it
     block_streamed: bool,                // the reader thread's: fragments of the current text block were passed on
 }
 
@@ -383,7 +386,14 @@ AgentLine :: proc(agent: ^Agent, line: []byte) {
                         input_text = string(encoded)
                     }
                 }
-                AgentPush(agent, .TOOL, fmt.tprintf("%s %s", name, input_text[:min(len(input_text), 300)]))
+                // the channel's own tools show what they did by themselves (and a lent agent's calls show where they run)
+                agent.channel_call = strings.has_prefix(name, "mcp__amsg__")
+                if agent.channel_call {
+                    AgentPush(agent, .TOOL, fmt.tprintf("%s %s", name, input_text[:min(len(input_text), 300)]))
+                } else {
+                    arguments, _ := part["input"].(json.Object)
+                    AgentPush(agent, .ACTION, ViewCall(name, arguments))
+                }
             }
         }
     case "user":
@@ -405,8 +415,18 @@ AgentLine :: proc(agent: ^Agent, line: []byte) {
             part, _ := block.(json.Object)
             block_kind, _ := part["type"].(json.String)
             is_error, _ := part["is_error"].(json.Boolean)
-            if block_kind == "tool_result" && is_error {
-                text, _ := part["content"].(json.String)
+            if block_kind != "tool_result" {
+                continue
+            }
+            // the result is a text, or a list of blocks of it
+            text, _ := part["content"].(json.String)
+            if pieces, listed := part["content"].(json.Array); listed && len(pieces) > 0 {
+                first, _ := pieces[0].(json.Object)
+                text, _ = first["text"].(json.String)
+            }
+            if !agent.channel_call {
+                AgentPush(agent, .OUTPUT, ViewLines(text, "", VIEW_LINES), is_error)
+            } else if is_error {
                 AgentPush(agent, .TOOL_ERROR, text)
             }
         }

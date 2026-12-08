@@ -656,6 +656,7 @@ EmbedReply :: proc(s: ^Session, job: u32, text: string) {
     if len(result) > EMBED_MAX {
         result = result[:EMBED_MAX]
     }
+    SessionNote(s, .OUTPUT, ViewLines(text, "", VIEW_LINES))
     EmbedPost(s, s.embed.host, .RESULT, job, result)
 }
 
@@ -717,8 +718,14 @@ EmbedExecute :: proc(s: ^Session, job: u32, message: string, now_ms: i64) {
     fields, _ := EmbedFields(message)
     tool: string = fields[0]
     described: string = EmbedDescribe(message)
-    looking: bool = tool == "read" || tool == "list" || tool == "search"
-    SessionNote(s, .NOTE if looking else .INFO, fmt.tprintf("agent: %s", described))
+    change: string
+    switch tool {
+    case "edit":
+        change = ViewChange(fields[2], fields[3])
+    case "write":
+        change = ViewLines(fields[2], "+ ", VIEW_CHANGE)
+    }
+    SessionNote(s, .ACTION, fmt.tprintf("agent: %s%s%s", described, "\n" if change != "" else "", change))
     LogRecord(&s.log, now_ms, "r", fmt.tprintf("%d", e.host), fmt.tprintf("%d", job), described)
     full, _ := PathInside(e.folder, fields[1])
     switch tool {

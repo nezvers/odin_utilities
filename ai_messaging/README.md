@@ -191,7 +191,7 @@ ai.MessengerCode(m, buffer[:])  /  ai.MessengerUseCode(m, text, p2p.LinkNow())  
 - Frames the host cannot pass on (receiver queue full) cancel that transfer instead of being lost silently (a lost frame would corrupt a file).
 
 ## 9. Tests
-- `odin test . -strict-style -vet` (62 tests, about 15 s, real loopback sockets; `P2P_LIVE=1` adds two tests over a real relay (a channel, and the two hosts race); delete the `ai_messaging.exe` it leaves behind):
+- `odin test . -strict-style -vet` (63 tests, about 15 s, real loopback sockets; `P2P_LIVE=1` adds two tests over a real relay (a channel, and the two hosts race); delete the `ai_messaging.exe` it leaves behind):
   - frame codec, safe file names, folder stream in any chunking, hostile folder streams, discovery beacon
   - pasted codes + text + a 300 KB file both ways + an empty file
   - three members found by name, forwarding, unique names, a file between guests through the host, ask / answer, a refusal with its reason, a member leaving
@@ -213,7 +213,7 @@ ai.MessengerCode(m, buffer[:])  /  ai.MessengerUseCode(m, text, p2p.LinkNow())  
 ## 11. Agents (Claude Code) in a terminal session
 Every `amsg` can have a **private AI agent**: a Claude Code process (`claude -p`, kept open, stream-json) that works for the person at that keyboard. Without one `amsg` is the plain chat.
 - **Start and end.** `amsg my-team --agent [model]` starts it with the session, or later `--spawn [model]`; `--dismiss` ends it. A member joins without an agent by default.
-  `--agents` shows yours (model, working or waiting, what it hears, cost so far) and who else has one (`--who` marks them too). Its answer shows while it is written (in `--json`: `agent_partial` events, then the whole text as `agent_text`).
+  `--agents` shows yours (model, working or waiting, what it hears, cost so far) and who else has one (`--who` marks them too). Its answer shows while it is written (in `--json`: `agent_partial` events, then the whole text as `agent_text`). A tool call shows what it does (the command or file, the lines that change) and the first lines of what came back (`agent_action`, `agent_output`); with a borrowed agent too, on the computer where it works.
 - **Which model.** `--agent haiku`, `--agent-model sonnet` (the default for a `--spawn` without one), `--spawn opus`, or a full id (`--spawn claude-opus-5-5`). It goes to Claude Code as
   `--model`; only letters, digits and `. _ : - [ ]` are accepted. `--agent-cmd` gives the path of `claude` when it is not in the PATH.
 - **Slash commands.** A line you type that starts with `/` goes to your agent untouched, so Claude Code's own commands work (`/context`, `/compact`, `/clear`, ...; the answer comes

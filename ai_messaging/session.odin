@@ -89,6 +89,8 @@ SessionOutKind :: enum {
     SAID,                                // what the agent sent to the channel ("to everybody: ...", "to bob: ...")
     PARTIAL,                             // a fragment of an answer that is still being written: shown as it comes, without a line end
     WRITTEN,                             // the whole of an answer whose fragments were shown: it ends their line
+    ACTION,                              // what a tool call of the agent does: a command, a file, the lines that change
+    OUTPUT,                              // the start of what it gave back
 }
 
 SessionOut :: struct {
@@ -1194,7 +1196,9 @@ SessionUpdate :: proc(s: ^Session, now_ms: i64) {
             case .DONE:
                 // AgentPoll counted the turn already
                 LogRecord(&s.log, now_ms, "d", self_id, fmt.tprintf("%d.%d", s.runs, s.agent.done), fmt.tprintf("%.4f %d %s%s%s", event.cost, (now_ms - s.turn_start_ms) / 1000, "error" if event.is_error else "ok", " " if text != "" else "", text))
-            case .NONE, .READY, .ENDED, .PARTIAL:
+            case .ACTION:
+                LogRecord(&s.log, now_ms, "t", self_id, fmt.tprintf("%d.%d", s.runs, s.agent.done + 1), text)
+            case .NONE, .READY, .ENDED, .PARTIAL, .OUTPUT:
             }
         }
         switch event.kind {
@@ -1241,6 +1245,13 @@ SessionUpdate :: proc(s: ^Session, now_ms: i64) {
             s.turn_text_length = 0                                  // what came before a tool call was only narration
         case .TOOL_ERROR:
             SessionNote(s, .NOTE, fmt.tprintf("a tool of the agent failed: %s", text))
+        case .ACTION:
+            SessionNote(s, .ACTION, text)
+            s.turn_text_length = 0
+        case .OUTPUT:
+            if text != "" {
+                SessionNote(s, .OUTPUT, text)
+            }
         case .DONE:
             s.cost += event.cost
             if event.is_error {
