@@ -713,10 +713,12 @@ TlsRevocationTest :: proc(t: ^testing.T) {
 CrlTestServer :: struct {
     listener: net.TCP_Socket,
     variant: int,
+    ready: sync.Sema,       // the thread runs
 }
 
 CrlTestServe :: proc(data: rawptr) {
     server: ^CrlTestServer = cast(^CrlTestServer)data
+    sync.sema_post(&server.ready)
     client, _, accept_error := net.accept_tcp(server.listener)
     if accept_error != nil {
         return
@@ -762,16 +764,20 @@ CrlFetchTest :: proc(t: ^testing.T) {
         listener, listen_error := net.listen_tcp({address = net.IP4_Loopback, port = 0})
         testing.expect(t, listen_error == nil)
         endpoint, _ := net.bound_endpoint(listener)
-        server: CrlTestServer = {listener, variant}
+        server: CrlTestServer = {listener = listener, variant = variant}
         worker: ^thread.Thread = thread.create_and_start_with_data(&server, CrlTestServe)
+        // the time limit of the fetch is for the answer: a loaded runner took more than all of it to start the thread
+        sync.sema_wait(&server.ready)
+        started: time.Tick = time.tick_now()
         body, body_ok := CrlFetch(fmt.tprintf("http://127.0.0.1:%d/x.crl", endpoint.port))
+        took: time.Duration = time.tick_since(started)
         thread.join(worker)
         thread.destroy(worker)
         net.close(listener)
         if variant == 2 {
             testing.expect(t, !body_ok)
         } else {
-            testing.expectf(t, body_ok && string(body) == string(REVOKE_TEST_CRL), "variant %d", variant)
+            testing.expectf(t, body_ok && string(body) == string(REVOKE_TEST_CRL), "variant %d: ok %v, %d of %d bytes after %v", variant, body_ok, len(body), len(REVOKE_TEST_CRL), took)
         }
         delete(body, runtime.heap_allocator())
     }
