@@ -51,6 +51,7 @@ EmbedType :: enum u8 {
     DONE,                                // the turn is over (`job` 1: it failed, the text says why)
     END,                                 // either side: the session is over, and why
     PARTIAL,                             // the lender: a fragment of the answer that is being written (new types go at the end)
+    BUILD,                               // either side, before BEGIN and ACCEPT: BuildId, so that a difference can be said
 }
 
 EmbedAllow :: enum {
@@ -116,6 +117,9 @@ Embed :: struct {
     name_lengths: [EMBED_NAMES]int,
     name_count: int,
     stream_broken: bool,                 // a fragment of the text being written did not fit in the queue
+    peer_build: [32]byte,                // the build of the other side, as it said (BUILD)
+    peer_build_length: int,
+    peer_build_from: u8,
     held: bool,                          // a tool call of the agent waits for its result
     held_socket: net.TCP_Socket,
     held_since_ms: i64,
@@ -309,6 +313,9 @@ EmbedMessage :: proc(s: ^Session, from: u8, type: EmbedType, job: u32, message: 
     lent: bool = e.lend == .ACTIVE && from == e.guest
     switch type {
     case .NONE:
+    case .BUILD:
+        e.peer_build_from = from
+        e.peer_build_length = copy(e.peer_build[:], RemoteCleanLine(message))
     case .CHALLENGE:
         EmbedAnswerChallenge(s, from, message)
     case .PROOF:
@@ -318,6 +325,7 @@ EmbedMessage :: proc(s: ^Session, from: u8, type: EmbedType, job: u32, message: 
     case .ACCEPT:
         if borrowed && e.borrow == .ASKED {
             e.borrow = .ACTIVE
+            EmbedCompareBuild(s, from)
             SessionNote(s, .NOTE, fmt.tprintf("the agent of %s works here now (%s). %s", MessengerName(s.m, from), RemoteClean(message), EmbedAllowText(e.allow)))
         }
     case .REFUSE:
@@ -481,6 +489,8 @@ EmbedAsk :: proc(s: ^Session, member: u8) {
     name: string = MessengerName(s.m, MessengerSelf(s.m))
     instructions: string = PromptExpand(&s.prompts, .EMBED, name, s.m.config.channel, "")
     request: string = strings.join({string(e.model[:e.model_length]), system, shell, e.folder, instructions, EmbedEnvironment(e.folder)}, "\x00", context.temp_allocator)
+    e.peer_build_length = 0
+    EmbedPost(s, member, .BUILD, 0, BuildId())
     EmbedPost(s, member, .BEGIN, 0, request)
 }
 
@@ -968,6 +978,15 @@ EmbedLendAnswer :: proc(s: ^Session, accept: bool, now_ms: i64) -> bool {
     return true
 }
 
+@(private)
+EmbedCompareBuild :: proc(s: ^Session, member: u8) {
+    e: ^Embed = &s.embed
+    theirs: string = string(e.peer_build[:e.peer_build_length]) if e.peer_build_from == member else ""
+    if warning := BuildWarning(MessengerName(s.m, member), BuildId(), theirs); warning != "" {
+        SessionNote(s, .INFO, warning)
+    }
+}
+
 // What the lent agent is told: where its tools act.
 EmbedPrompt :: proc(person: string, system: string, shell: string, folder: string, instructions: string, environment: string = "") -> string {
     own: string = fmt.tprintf("\n\nStanding instructions of %s:\n%s", person, instructions) if instructions != "" else ""
@@ -1007,6 +1026,8 @@ EmbedLendStart :: proc(s: ^Session, now_ms: i64) {
         return
     }
     e.lend = .ACTIVE
+    EmbedCompareBuild(s, e.guest)
+    EmbedPost(s, e.guest, .BUILD, 0, BuildId())
     EmbedPost(s, e.guest, .ACCEPT, 0, model if model != "" else "the default model")
     SessionNote(s, .INFO, fmt.tprintf("%s borrows an agent (%s): it works on their device and spends your Claude Code usage. --dismiss ends it", name, model if model != "" else "default model"))
     MessengerSendAgentStatus(s.m, ALL, true, model, "lent", now_ms)
