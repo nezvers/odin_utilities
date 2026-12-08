@@ -8,6 +8,7 @@ import "core:testing"
 // Not for a multicast announcement (the group has to be known to join it) and not for what other programs say on the network all the time (see `LEARN_IGNORED`).
 
 LEARN_PORTS_MAX :: 16000
+LEARN_SPARE :: 512                  // sockets given back when the system has no more: for the link, the engine and the rest of the program
 LEARN_HEARD_MAX :: 8
 LEARN_SAMPLE :: 128
 
@@ -32,6 +33,7 @@ Learn :: struct {
     heard: [LEARN_HEARD_MAX]Heard,
     heard_count: int,
     active: bool,
+    full: bool,                     // the system gave no more sockets: not every port asked for is listened on
 }
 
 // Opens a socket on every port from `first` to `last` (ports that are taken exclusively by another program are left out). Returns how many were opened.
@@ -43,11 +45,15 @@ LearnBegin :: proc(learn: ^Learn, first, last: int) -> int {
 // More ports to listen on (a second range)
 LearnAddRange :: proc(learn: ^Learn, first, last: int) -> int {
     learn.active = true
+    socketRaiseLimit(LEARN_PORTS_MAX + LEARN_SPARE)
     for port in max(first, 1) ..= min(last, 65535) {
-        if learn.count >= LEARN_PORTS_MAX { break }
+        if learn.full || learn.count >= LEARN_PORTS_MAX { break }
         if learnIgnored(u16(port)) { continue }
         socket, ok := UdpOpen(u16(port))
-        if !ok { continue }
+        if !ok {
+            learnCheckRoom(learn)           // taken by another program, or no sockets left at all
+            continue
+        }
         learn.sockets[learn.count], learn.ports[learn.count] = socket, u16(port)
         learn.count += 1
     }
@@ -56,13 +62,29 @@ LearnAddRange :: proc(learn: ^Learn, first, last: int) -> int {
 
 // A multicast group to listen on too (a game that announces to a group, Minecraft Java: 224.0.2.60 port 4445)
 LearnAddGroup :: proc(learn: ^Learn, group: [4]u8, port: u16) -> bool {
-    if learn.count >= LEARN_PORTS_MAX { return false }
+    if learn.full || learn.count >= LEARN_PORTS_MAX { return false }
     socket, ok := UdpOpen(port, group)
     if !ok { return false }
     learn.active = true
     learn.sockets[learn.count], learn.ports[learn.count], learn.groups[learn.count] = socket, port, group
     learn.count += 1
     return true
+}
+
+// When not even a socket on any port opens, the system has no more (macOS allows a program about 10000): some are given back, or nothing else could open one
+@(private="file")
+learnCheckRoom :: proc(learn: ^Learn) {
+    probe, ok := UdpOpen(0)
+    if ok {
+        net.close(probe)
+        return
+    }
+    for _ in 0 ..< min(LEARN_SPARE, learn.count) {
+        learn.count -= 1
+        net.close(learn.sockets[learn.count])
+        learn.groups[learn.count] = {}
+    }
+    learn.full = true
 }
 
 learnIgnored :: proc(port: u16) -> bool {
@@ -98,9 +120,12 @@ learnNote :: proc(learn: ^Learn, port: u16, group: [4]u8, data: []byte, from: ne
 }
 
 LearnEnd :: proc(learn: ^Learn) {
-    for i in 0 ..< learn.count { net.close(learn.sockets[i]) }
+    for i in 0 ..< learn.count {
+        net.close(learn.sockets[i])
+        learn.groups[i] = {}
+    }
     learn.count = 0
-    learn.active = false
+    learn.active, learn.full = false, false
 }
 
 // Which way the heard datagram names the game's TCP port, if it does (the flags of an Announce): Minecraft's text or Terraria's number. Empty: it names none we know.
