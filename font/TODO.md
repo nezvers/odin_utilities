@@ -35,3 +35,7 @@ user interface is almost all ASCII, and the ui measures text through here (`ui_d
 - The `compat` flavor falls back to the standard library's `from_utf8` to find the error position: Odin's `core:unicode/utf8` `valid_string` can play that part for the exact position.
 - Its inputs shorter than 64 bytes go to the standard library: a text of a label is shorter than that, so the table path (above), not a vector path, is the one that matters here.
 - ARMv7 and the macros that generate one algorithm per target: the `simd` library's tables and `enable_target_feature` kernels do that job.
+
+## Web
+
+- [ ] (medium) GLSL ES 3.00 shaders for both methods on Karl2D's WebGL backend: `RendererInit` returns false there, so vector text draws nothing in a browser (the `font` demo has no web page; `demo_kit/tool/web` `NOT_PAGES` lists it, take it off with this)

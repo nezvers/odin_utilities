@@ -16,6 +16,18 @@
             }
         },
         {
+            "label": "Build Web",
+            "type": "shell",
+            "command": "odin build tool/web -strict-style -vet -out:${config:project_name}_web.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build tool/web -strict-style -vet -out:${config:project_name}_web.bin -debug"
+            },
+            "osx": {
+                "command": "odin build tool/web -strict-style -vet -out:${config:project_name}_web.bin -debug"
+            }
+        },
+        {
             "label": "Build Tests",
             "type": "shell",
             "command": "odin build . -strict-style -vet -build-mode:test -out:${config:project_name}_test.exe -debug",

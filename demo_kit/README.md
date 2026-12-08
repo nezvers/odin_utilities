@@ -7,7 +7,11 @@ Run from this folder (`cd demo_kit`); the commands for checking the whole reposi
 ```sh
 odin test . -strict-style -vet  # tests
 odin run tool/captures
+odin run tool/web -- tween --check   # a library's demo as a web page; --all, --list, --pictures <folder>
 ```
+
+A page made this way is in `web_demos/<library>/bin/web` of odin_utilities (git ignored); `odin run web_serve/tool -- web_demos/tween/bin/web --open`
+(from odin_utilities) shows it. It needs the Karl2D checkout. In a browser a demo that captures the mouse gets it with a click.
 
 What every library demo is built on. A demo is written once (in the `demo_common/` of its library) against a small backend, and runs on raylib, on Karl2D
 and headless. The kit also plays simulated user input into a demo and checks what it did, so a demo is a runtime test as well.
