@@ -17,6 +17,7 @@ HelpInAgent :: proc() -> bool {
 HelpUser :: proc() -> string {
     return `amsg: a member of a channel of people and AI agents, no server.
 
+  --get-config [sh|powershell]  one line that starts amsg as it is set now, passwords included (typed here, or added to a start line)
   amsg --setup-wizard           a few questions, then the command for each computer (and it can start this one)
   amsg --version [--check]      which build this is (version, commit, date); --check asks GitHub if it is the newest (exit code 0: up to date)
   amsg <channel> [--name N] [--dir received] [--auto-accept] [--host | --guest] [--no-lan] [--stun] [--max-mb N] [--json] [--verbose] [--password P]
@@ -92,7 +93,7 @@ HelpFor :: proc() -> string {
 }
 
 // The words that only a person at the keyboard has. Nothing of the agent side may contain them.
-USER_ONLY_WORDS :: [?]string{"--subscribe_idle", "--unsubscribe_idle", "--subscribe_spawned", "--unsubscribe_spawned", "--remote", "--run ", "--headless", "--kick", "--ban", "--close_group", "--spawn", "--dismiss", "--group_msg", "--group ", "--trust", "--listen", "--prompt", "--embed", "--lend", "--agents", "--allow-remote-agent", "--agent-trust", "--agent-model", "--cmd", "--private", "--yes", "--no ", "--quit", "--send", "--to "}
+USER_ONLY_WORDS :: [?]string{"--subscribe_idle", "--unsubscribe_idle", "--subscribe_spawned", "--unsubscribe_spawned", "--remote", "--run ", "--headless", "--kick", "--ban", "--close_group", "--spawn", "--dismiss", "--group_msg", "--group ", "--trust", "--listen", "--prompt", "--get-config", "--embed", "--lend", "--agents", "--allow-remote-agent", "--agent-trust", "--agent-model", "--cmd", "--private", "--yes", "--no ", "--quit", "--send", "--to "}
 
 @(test)
 HelpSplitTest :: proc(t: ^testing.T) {

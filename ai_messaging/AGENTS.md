@@ -23,11 +23,12 @@ Channel of humans and agents over p2p, no server.
 - `search.odin`: list and search of the borrower's folder, run in the main loop, hence the time, entry and size bounds; never follows a link. A tool that only looks belongs in `EmbedJudge`'s `reading` set, and a path check for a tool is `PathWithin` (a path through a link is outside).
 - `remote.odin` `ShellStart/ShellPoll/ShellKill` is the one way a command is run for another member; passwords are removed from its environment and the agent's (`SecretVariable`).
 - `wizard.odin`: `--setup-wizard`, questions to two command lines, over a read and a say proc. A new flag that changes how a setup is started belongs there and in `WizardTest`, whose answer lists follow the order of the questions.
+- `launch.odin`: `--get-config`, the settings as one shell line with the passwords. **A new start flag must be written by `LaunchArguments`** (and by `LaunchFromSession` when it can change while running), else the printed line silently loses it; the line goes to the person's screen only, never to a note, the log or the agent.
 - `help.odin`: two helps, keyboard commands for people and tools only for the agent, split by `AMSG_AGENT`.
 
 ## Tools and logs
 - `tool/amsg` terminal member; `tool/fakeagent` stands in for Claude Code in tests; `tool/logview` + `log.odin` + `log_read.odin` (per instance log, gzip blocks, global message ids, `--log DIR`); `version.odin` (`amsg --version [--check]`; the commit comes from `odin run ai_messaging/tool/build`, which builds with `-define:AMSG_COMMIT=...`).
 
 ## Tests
-- `odin test ai_messaging -strict-style -vet` (54 tests, ~9 s; `P2P_LIVE=1` adds a live relay test). Tests are at the bottom of the files they test; those of `messenger.odin` use real loopback sockets, those of `session.odin` the fake agent.
+- `odin test ai_messaging -strict-style -vet` (56 tests, ~9 s; `P2P_LIVE=1` adds a live relay test). Tests are at the bottom of the files they test; those of `messenger.odin` use real loopback sockets, those of `session.odin` the fake agent.
 - `odin test <pkg>` leaves `<pkg>.exe` in the working directory: delete it.

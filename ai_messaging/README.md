@@ -35,6 +35,13 @@ tested, see section 11.
 passwords, and prints the line to type on each computer (PowerShell and `sh`). It can start this computer's side right away. It saves nothing: keep the passwords it prints. A relay number of 22
 (Warsaw) is filled in for the internet; change it on both lines if another answers faster.
 
+### The same setup again
+`--get-config` prints one line that starts amsg as it is set now: go to the folder, set `AMSG_PASSWORD` (the channel password) and `AMSG_OWNER_PASSWORD`, and run this very program with its full path and
+arguments. Type it in a running amsg to include what you changed there (trust, listen, `--verbose`, `--embed-allow`, prompts, remote access, the running or borrowed agent), or add it to a start line to
+get that line without opening anything. The line is for PowerShell on Windows and `sh` elsewhere and in Git Bash; `--get-config sh` or `--get-config powershell` chooses. **It holds your passwords in plain
+text**: it is printed on your screen only (not sent, not given to the agent, not logged), and where you keep it is up to you; your shell may also keep it in its history when you run it. A prompt of
+several lines is written as `base64:...`. Not in the line: `--subscribe_idle` and `--subscribe_spawned` (it says so).
+
 ## 2. Quick start (two terminals, same computer or same network)
 - Pick any channel name. Everybody who uses the same name meets in the same channel. Here it is `my-team`.
 - Terminal 1 (the first member hosts the channel):
@@ -184,7 +191,7 @@ ai.MessengerCode(m, buffer[:])  /  ai.MessengerUseCode(m, text, p2p.LinkNow())  
 - Frames the host cannot pass on (receiver queue full) cancel that transfer instead of being lost silently (a lost frame would corrupt a file).
 
 ## 9. Tests
-- `odin test . -strict-style -vet` (54 tests, about 9 s, real loopback sockets; `P2P_LIVE=1` adds two tests over a real relay (a channel, and the two hosts race); delete the `ai_messaging.exe` it leaves behind):
+- `odin test . -strict-style -vet` (56 tests, about 9 s, real loopback sockets; `P2P_LIVE=1` adds two tests over a real relay (a channel, and the two hosts race); delete the `ai_messaging.exe` it leaves behind):
   - frame codec, safe file names, folder stream in any chunking, hostile folder streams, discovery beacon
   - pasted codes + text + a 300 KB file both ways + an empty file
   - three members found by name, forwarding, unique names, a file between guests through the host, ask / answer, a refusal with its reason, a member leaving
@@ -378,6 +385,7 @@ and could try passwords against them offline: use a long random one. A typed `--
 
 | Option | What it does |
 |---|---|
+| `--get-config [sh\|powershell]` | print one line that starts amsg with the same settings and passwords (section 1) |
 | `--setup-wizard` | questions, then the command line for each computer; can start this side (section 1) |
 | `--version` | print the version and the commit this build was made from, then exit. With `--check` it asks GitHub if that is the newest commit (exit code 0: up to date, 1: not, or it could not tell) |
 | `--help`, `-h` | the commands of the keyboard (inside an agent: the agent's tools only). `--agent-help` always prints the agent's |
