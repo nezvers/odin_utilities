@@ -508,7 +508,10 @@ test_transparency_is_flattened_and_comes_back :: proc(t: ^testing.T) {
 // A generated strip of 4 frames (each 6x3, a different grey and a transparent corner) through the whole path: cut, enlarge, effect, shrink, write
 @(test)
 test_a_strip_becomes_a_sequence_of_scaled_pictures :: proc(t: ^testing.T) {
-    folder: string = fmt.tprintf("%s/ntsc_png_test", os.get_env("TEMP", context.temp_allocator))
+    // not the TEMP variable: only Windows has it
+    temp, temp_error := os.temp_dir(context.temp_allocator)
+    testing.expect(t, temp_error == nil)
+    folder: string = fmt.tprintf("%s/ntsc_png_test", temp)
     _ = os.make_directory_all(folder)
     strip: [4 * 6 * 3][4]u8
     for y in 0 ..< 3 { for x in 0 ..< 24 { strip[y * 24 + x] = {u8(40 + x / 6 * 60), u8(40 + x / 6 * 60), u8(40 + x / 6 * 60), 255} } }

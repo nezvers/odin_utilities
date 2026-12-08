@@ -41,20 +41,32 @@ net_thread_stop :: proc(net: ^NetThread) {
 }
 
 @(private="file")
-test_steps: int
+test_gaps: struct {
+    count, short: int,
+    last: time.Tick,
+}
 
-// The steps come far more often than frames would, without anybody calling for them, and none after the stop
+// The steps come on their own, most of them a millisecond or two apart where a frame or a coarse Windows timer would give 15 ms or more, and none after the stop.
+// Counted in steps and not in a fixed time: a loaded computer may take long to start the thread at all (GitHub's Windows: not within 300 ms).
 @(test)
 test_the_net_thread_steps_on_its_own :: proc(t: ^testing.T) {
     net: NetThread
-    net_thread_start(&net, proc() { test_steps += 1 })
-    time.sleep(300 * time.Millisecond)
-    steps: int
-    if sync.guard(&net.mutex) { steps = test_steps }
+    net_thread_start(&net, proc() {
+        now: time.Tick = time.tick_now()
+        if test_gaps.count > 0 && time.tick_diff(test_gaps.last, now) < 8 * time.Millisecond { test_gaps.short += 1 }
+        test_gaps.last = now
+        test_gaps.count += 1
+    })
+    started: time.Tick = time.tick_now()
+    count, short: int
+    for count < 200 && time.tick_since(started) < 20 * time.Second {
+        time.sleep(10 * time.Millisecond)
+        if sync.guard(&net.mutex) { count, short = test_gaps.count, test_gaps.short }
+    }
     net_thread_stop(&net)
-    // 18 would be one a frame at 60 fps; a coarse Windows timer would give about 20
-    testing.expectf(t, steps > 60, "%d steps in 300 ms", steps)
-    after: int = test_steps
+    testing.expectf(t, count >= 200, "%d steps in 20 s", count)
+    testing.expectf(t, short >= 20, "%d of %d gaps under 8 ms", short, count)
+    after: int = test_gaps.count
     time.sleep(20 * time.Millisecond)
-    testing.expect_value(t, test_steps, after)
+    testing.expect_value(t, test_gaps.count, after)
 }
