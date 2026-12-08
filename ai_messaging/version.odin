@@ -35,6 +35,36 @@ VersionText :: proc() -> string {
     return fmt.tprintf("amsg %s, commit %s%s%s", VERSION, COMMIT[:min(len(COMMIT), 7)], " (+ local changes)" if DIRTY else "", built)
 }
 
+// What two programs compare: the commit, "+" with changes that were not committed. "unknown" without tool/build.
+BuildId :: proc() -> string {
+    if COMMIT == "unknown" {
+        return "unknown"
+    }
+    return fmt.tprintf("%s%s", COMMIT[:min(len(COMMIT), 7)], "+" if DIRTY else "")
+}
+
+// What to say when the other side of a borrowed agent runs another build. `theirs` "" = it did not say, so it is older than this check.
+// "" = nothing to say.
+BuildWarning :: proc(name: string, mine: string, theirs: string) -> string {
+    how: string
+    switch {
+    case theirs == "":
+        how = "an older one (it does not tell which)"
+    case theirs == mine:
+        return ""
+    case:
+        how = fmt.tprintf("commit %s", theirs)
+    }
+    return fmt.tprintf("warning: %s runs another build of amsg: %s, here %s. Things may behave differently: build the same one on both (odin run ai_messaging/tool/build)", name, how, mine)
+}
+
+@(test)
+BuildWarningTest :: proc(t: ^testing.T) {
+    testing.expect_value(t, BuildWarning("pc", "abc1234", "abc1234"), "")
+    testing.expect(t, strings.contains(BuildWarning("pc", "abc1234", "def5678"), "pc runs another build of amsg: commit def5678, here abc1234"))
+    testing.expect(t, strings.contains(BuildWarning("pc", "abc1234", ""), "an older one"))
+}
+
 // The newest commit of the repository that touched the folders of the program, from GitHub (needs `curl` and a network: the rate limit of the unauthenticated API is 60 an hour).
 // `sha` is empty and `message` says why when it could not be read.
 VersionLatest :: proc() -> (sha: string, date: string, subject: string, message: string) {

@@ -445,6 +445,10 @@ main :: proc() {
         return
     }
 
+    if ask_text == "" {
+        Info(ai.VersionText())                           // which build is running is the first thing to know when something looks old
+    }
+
     if use_derp && config.derp_server == 0 {
         Detail("looking for the fastest DERP relay (free Tailscale relays, no account)...")
         candidates: [6]int = {4, 8, 1, 14, 22, 2}
