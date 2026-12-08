@@ -59,7 +59,7 @@ WebBuildBrowserPick :: proc() -> (browser: browser_drive.Browser, found: bool) {
 // (an animation) needs a golden of a moment it reaches every time, or none. Fails a page
 // whose picture has fewer colors (a page that started and drew nothing: a resource that did not load is not an error of the console); 0 does not look at the picture. Allocates the message with the temp
 // allocator, and the driver (about 17 MB) for the time of the check.
-WebBuildCheck :: proc(config: WebBuildConfig, browser: Maybe(browser_drive.Browser) = nil, min_colors: int = 0, golden: string = "", update_golden: bool = false, until_log: string = "", until_ms: int = 60000) -> WebBuildCheckResult {
+WebBuildCheck :: proc(config: WebBuildConfig, browser: Maybe(browser_drive.Browser) = nil, min_colors: int = 0, golden: string = "", update_golden: bool = false, until_log: string = "", until_ms: int = 60000, golden_share: f64 = WEB_BUILD_CHECK_GOLDEN_SHARE) -> WebBuildCheckResult {
     chosen, found := browser.?
     if !found { chosen, found = WebBuildBrowserPick() }
     if !found || len(browser_drive.BrowserFind(chosen)) == 0 { return {status = .NO_BROWSER, message = "no Chrome, Edge or Firefox found: the page was not loaded"} }
@@ -133,7 +133,7 @@ WebBuildCheck :: proc(config: WebBuildConfig, browser: Maybe(browser_drive.Brows
             }
         } else {
             ratio, error := browser_drive.DriverPictureDiff(driver, golden)
-            if error != .NONE || ratio > WEB_BUILD_CHECK_GOLDEN_SHARE {
+            if error != .NONE || ratio > golden_share {
                 return {status = .FAILED, browser = name, message = fmt.tprintf("the page does not look like %s: %.4f of the pixels differ (error %v); write a new one when the change is intended", golden, ratio, error)}
             }
         }
