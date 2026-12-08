@@ -42,6 +42,26 @@
             }
         },
         {
+            "name": "Run web (build and check every demo page)",
+            "request": "launch",
+            "preLaunchTask": "Build Web",
+            "args": ["--all", "--check"],
+            "cwd": "${workspaceFolder}/..",
+
+            // Default for Linux
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/${config:project_name}_web.exe",
+
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_web.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_web.bin"
+            }
+        },
+        {
             "name": "Debug Tests",
             "request": "launch",
             "preLaunchTask": "Build Tests",
