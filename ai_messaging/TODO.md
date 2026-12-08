@@ -18,3 +18,4 @@
 - [x] (medium) Command rules like Claude Code's: allow / ask / deny, exact and `*`, read only commands, kept per repository.
 - [ ] (low) Path rules for reading and changing files (`Read(...)`, `Edit(...)` in Claude Code).
 - [ ] (low) A plain "no" interrupts the turn instead of only telling the agent to stop.
+- [ ] (medium) `EmbedSessionTest` on Windows, run 48158447136 (passed when rerun): after `list`, the borrower had run it and the lender no longer waited, but the fake agent never printed `door list:`. Suspect the answer is lost between `ControlReply` and the bridge.
