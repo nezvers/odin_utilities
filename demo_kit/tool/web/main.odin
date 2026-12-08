@@ -38,6 +38,9 @@ DRAWN_COLORS :: 4
 PICTURED :: [?]string{"font", "fps_controller", "reports", "tilemap"}
 GOLDEN_DIRECTORY :: "demo_kit/web_golden"
 GOLDEN_SHARE :: 0.001
+// reports is full of proportional text: a renderer without a graphics card (the Linux runner) puts single letters a pixel beside where the GPU does,
+// measured 0.32 % of the pixels. The pictures are made on a machine with one.
+GOLDEN_SHARE_PROPORTIONAL_TEXT :: 0.005
 // time a page gets to play its scripts, and how many frames of them it plays each time the browser asks for a frame
 SCRIPTS_MS :: 240_000
 SCRIPT_STEPS :: 4
@@ -130,7 +133,7 @@ main :: proc() {
             picture, write_picture = fmt.tprintf("%s/%s.png", GOLDEN_DIRECTORY, flat), update_golden
             if write_picture && !os.exists(GOLDEN_DIRECTORY) && os.make_directory_all(GOLDEN_DIRECTORY) != nil { fail(fmt.tprintf("cannot make %s", GOLDEN_DIRECTORY)) }
         }
-        result: web_build.WebBuildCheckResult = web_build.WebBuildCheck(config, browser = browser, min_colors = DRAWN_COLORS, golden = picture, update_golden = write_picture, golden_share = GOLDEN_SHARE, until_log = kit.TEST_QUEUE_DONE if scripts else "", until_ms = SCRIPTS_MS)
+        result: web_build.WebBuildCheckResult = web_build.WebBuildCheck(config, browser = browser, min_colors = DRAWN_COLORS, golden = picture, update_golden = write_picture, golden_share = GOLDEN_SHARE_PROPORTIONAL_TEXT if library == "reports" else GOLDEN_SHARE, until_log = kit.TEST_QUEUE_DONE if scripts else "", until_ms = SCRIPTS_MS)
         passed: bool = result.status == .PASSED && (!scripts || scriptsPassed(result.log))
         switch {
         case result.status == .NO_BROWSER: fmt.printfln("skip %-20s %s", library, result.message); unchecked += 1
