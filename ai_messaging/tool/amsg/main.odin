@@ -94,6 +94,7 @@ line_open: bool                          // and the cursor is in the middle of i
 ASK_WAIT_MS :: 120000                    // how long --ask waits for the agent to be there
 paste_trigger: ai.PromptTrigger          // a prompt is being pasted: every line is part of it until --end
 pasting: bool
+reply_shown: bool                        // the reply to a pasted code is on the screen: it is not announced a second time
 paste: [ai.PROMPT_TEXT_MAX]byte
 paste_length: int
 paste_overflow: bool
@@ -758,7 +759,7 @@ Loop :: proc(m: ^ai.Messenger, config: ai.MessengerConfig) {
                 Info("cannot reopen the socket")
                 os.exit(1)
             }
-            announced_code = false
+            announced_code, reply_shown = false, false
         }
         ai.MessengerUpdate(m, now)
         for {
@@ -803,7 +804,7 @@ Loop :: proc(m: ^ai.Messenger, config: ai.MessengerConfig) {
             AskStep(m, now)
         }
         // the code is shown once the role is known and again on --code
-        if !announced_code && m.link.role != .NONE {
+        if !announced_code && !reply_shown && m.link.role != .NONE {
             announced_code = true
             // unasked, the code is only printed to those who will paste it (--stun) or want everything
             if verbose || json_mode || config.use_stun {
@@ -1125,6 +1126,7 @@ Command :: proc(m: ^ai.Messenger, raw: string, now: i64) {
         Info(message)
         if ok && !m.is_host {
             ShowCode(m, "send this reply code back to the host")
+            reply_shown = true
         }
     }
 }

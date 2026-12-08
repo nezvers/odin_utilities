@@ -6,6 +6,7 @@ package ai_messaging
 
 import "core:crypto"
 import "core:fmt"
+import "core:os"
 import "core:strings"
 import "core:testing"
 
@@ -15,6 +16,12 @@ WizardPurpose :: enum {
     TALK,                                // messages and files
     AGENT,                               // an AI agent does work
     TERMINAL,                            // the person runs commands on another computer
+}
+
+WizardNetwork :: enum {
+    LAN,                                 // this computer or the same network: the channel name finds them
+    RELAY,                               // over the internet, a relay finds them
+    CODES,                               // over the internet without a relay: a line is sent and pasted each way
 }
 
 Wizard :: struct {
@@ -27,7 +34,8 @@ Wizard :: struct {
     here_is_owner: bool,                 // this computer gives the orders
     agent_at_owner: bool,                // Claude Code runs on the computer that gives the orders
     work_at_owner: bool,                 // its commands and files are on that computer
-    internet: bool,
+    network: WizardNetwork,
+    prompts_file: string,                // "" = none
     channel, owner_name, other_name: string,
     password, owner_password: string,
     model: string,
@@ -68,11 +76,14 @@ WizardRun :: proc(w: ^Wizard) -> bool {
     }
     // one computer alone: an agent that runs and works where its person is
     alone: bool = w.purpose == .AGENT && w.agent_at_owner && w.work_at_owner
-    network: int = WizardChoose(w, "Where is everybody else?", {
-        "this computer or the same network",
-        "somewhere on the internet (a free relay finds them, nothing to paste)",
-    }) or_return
-    w.internet = network == 1
+    if !alone {
+        network: int = WizardChoose(w, "Where is everybody else?", {
+            "this computer or the same network",
+            "somewhere on the internet (a free relay finds them, nothing to paste)",
+            "on the internet without a relay (you send each other one line once; somebody sits at both computers)",
+        }) or_return
+        w.network = WizardNetwork(network)
+    }
 
     random: [3]byte
     crypto.rand_bytes(random[:])
@@ -126,6 +137,9 @@ WizardRun :: proc(w: ^Wizard) -> bool {
             }) or_return
             w.change = may == 1
         }
+        // read where the agent's session is: with the owner, except for an agent that runs and works on the other computer
+        on_other: bool = !w.agent_at_owner && !w.work_at_owner
+        w.prompts_file = WizardPromptsFile(w, on_other == !w.here_is_owner) or_return
     }
     WizardCommands(w)
     WizardReport(w)
@@ -141,16 +155,31 @@ WizardCommands :: proc(w: ^Wizard) {
     other.allocator = context.temp_allocator
     append(&owner, w.channel, "--name", w.owner_name)
     append(&other, w.channel, "--name", w.other_name)
-    if w.internet {
+    switch w.network {
+    case .LAN:
+    case .RELAY:
         append(&owner, "--derp", WIZARD_RELAY)
         append(&other, "--derp", WIZARD_RELAY)
+    case .CODES:
+        // this computer hosts: it prints the first code. --stun puts the public address in the codes.
+        this_is_owner: bool = w.purpose == .TALK || w.here_is_owner
+        append(&owner, "--host" if this_is_owner else "--guest", "--stun")
+        append(&other, "--guest" if this_is_owner else "--host", "--stun")
+    }
+    // a pasted code has to be typed in, and a new start needs new ones
+    unattended: bool = w.network != .CODES
+    headless := proc(list: ^[dynamic]string, unattended: bool) {
+        if unattended {
+            append(list, "--headless")
+        }
     }
     secret: bool = w.owner_password != ""
     needs_other: bool = true
     switch w.purpose {
     case .TALK:
     case .TERMINAL:
-        append(&other, "--headless", "--remote", w.owner_name)
+        headless(&other, unattended)
+        append(&other, "--remote", w.owner_name)
         if secret {
             append(&owner, "--control", w.other_name)
         }
@@ -171,7 +200,8 @@ WizardCommands :: proc(w: ^Wizard) {
             if secret {
                 append(&owner, "--control", w.other_name)
             }
-            append(&other, "--headless", "--remote", w.owner_name)
+            headless(&other, unattended)
+            append(&other, "--remote", w.owner_name)
         case w.work_at_owner:
             append(&owner, "--embed", w.other_name)
             if w.model != "" {
@@ -181,17 +211,22 @@ WizardCommands :: proc(w: ^Wizard) {
                 words: [EmbedAllow]string = {.ASK = "ask", .READ = "read", .EDIT = "edit", .ALL = "all"}
                 append(&owner, "--embed-allow", words[w.allow])
             }
-            append(&other, "--headless", "--lend", w.owner_name)
+            headless(&other, unattended)
+            append(&other, "--lend", w.owner_name)
         case:
             if secret {
                 append(&owner, "--control", w.other_name)
             }
-            append(&other, "--headless", "--remote", w.owner_name)
+            headless(&other, unattended)
+            append(&other, "--remote", w.owner_name)
             model(&other, "--agent", w.model)
             append(&other, "--agent-tools", "Read,Glob,Grep,Edit,Write,Bash" if w.change else "Read,Glob,Grep", "--agent-dir", ".")
         }
-        if w.purpose == .AGENT && !w.agent_at_owner {
+        if !w.agent_at_owner && unattended {
             append(&other, "--auto-reconnect")
+        }
+        if w.prompts_file != "" {
+            append(&other if !w.agent_at_owner && !w.work_at_owner else &owner, "--prompts", w.prompts_file)
         }
     }
     if w.purpose == .TALK || w.here_is_owner {
@@ -216,7 +251,15 @@ WizardReport :: proc(w: ^Wizard) {
         w.say(w.user, titles[i])
         w.say(w.user, fmt.tprintf("  PowerShell:  $env:AMSG_PASSWORD = '%s'%s", w.password, fmt.tprintf("; $env:AMSG_OWNER_PASSWORD = '%s'", w.owner_password) if w.owner_password != "" else ""))
         w.say(w.user, fmt.tprintf("  sh:          export AMSG_PASSWORD='%s'%s", w.password, fmt.tprintf(" AMSG_OWNER_PASSWORD='%s'", w.owner_password) if w.owner_password != "" else ""))
-        w.say(w.user, fmt.tprintf("  amsg %s", strings.join(args, " ", context.temp_allocator)))
+        // the two shells quote differently (a comma is a list to PowerShell): one line when they agree
+        powershell: string = WizardLine(.POWERSHELL, args)
+        sh: string = WizardLine(.SH, args)
+        if powershell == sh {
+            w.say(w.user, fmt.tprintf("  %s", sh))
+        } else {
+            w.say(w.user, fmt.tprintf("  PowerShell:  %s", powershell))
+            w.say(w.user, fmt.tprintf("  sh:          %s", sh))
+        }
     }
     switch {
     case w.purpose == .TALK:
@@ -232,8 +275,49 @@ WizardReport :: proc(w: ^Wizard) {
     case:
         w.say(w.user, fmt.tprintf("Then, at your computer:  --to %s <what to do>   and the agent there answers you.", w.other_name))
     }
-    w.say(w.user, "The first to start hosts the channel. Keep the passwords: this is the only time they are shown.")
+    if w.network == .CODES {
+        w.say(w.user, "The codes, in this order (every new start needs new ones):")
+        w.say(w.user, "  1. Start THIS computer. It prints a line \"CODE: ...\". Send it to the other computer (chat, mail, anything private).")
+        w.say(w.user, "  2. Start the OTHER computer and paste that line into it. It prints a reply \"CODE: ...\".")
+        w.say(w.user, "  3. Send the reply back and paste it here.")
+        w.say(w.user, "Keep the passwords: this is the only time they are shown.")
+    } else {
+        w.say(w.user, "The first to start hosts the channel. Keep the passwords: this is the only time they are shown.")
+    }
     w.say(w.user, "")
+}
+
+@(private = "file")
+WizardLine :: proc(shell: LaunchShell, args: []string) -> string {
+    out: strings.Builder = strings.builder_make(context.temp_allocator)
+    strings.write_string(&out, "amsg")
+    for argument in args {
+        fmt.sbprintf(&out, " %s", ShellQuote(shell, argument))
+    }
+    return strings.to_string(out)
+}
+
+// A prompts file, or "" for none. One that this computer will read is read now, so that a mistake shows here and not at the start.
+@(private = "file")
+WizardPromptsFile :: proc(w: ^Wizard, here: bool) -> (path: string, ok: bool) {
+    for {
+        w.say(w.user, "")
+        w.say(w.user, fmt.tprintf("A prompts file with your own instructions for the agent? Its path on %s computer, or Enter for none:", "this" if here else "the other"))
+        line: string = strings.trim_space(w.read(w.user) or_return)
+        line = strings.trim_space(strings.trim(line, "\"'"))       // a file dragged into a terminal comes quoted
+        if line == "" {
+            return "", true
+        }
+        if here {
+            check: ^Prompts = new(Prompts, context.temp_allocator)
+            message, loaded := PromptsLoadFile(check, line)
+            w.say(w.user, message)
+            if !loaded {
+                continue
+            }
+        }
+        return strings.clone(line, context.temp_allocator), true
+    }
 }
 
 // A numbered choice; Enter takes the first. Returns its index.
@@ -358,7 +442,7 @@ Joined :: proc(args: []string) -> string {
 @(test)
 WizardTest :: proc(t: ^testing.T) {
     // an agent that runs over there and works here, from the owner's chair, over the internet
-    w, said, ok := WizardPlay({"2", "1", "2", "1", "2", "team", "", "", "", "", "secret-owner-1", "2", "2", "1"})
+    w, said, ok := WizardPlay({"2", "1", "2", "1", "2", "team", "", "", "", "", "secret-owner-1", "2", "2", "", "1"})
     testing.expect(t, ok, said)
     testing.expect_value(t, Joined(w.this_args), "team --name alice --derp 22 --embed pc haiku --embed-allow edit")
     testing.expect_value(t, Joined(w.other_args), "team --name pc --derp 22 --headless --lend alice --auto-reconnect")
@@ -368,26 +452,29 @@ WizardTest :: proc(t: ^testing.T) {
     testing.expect(t, w.start)
 
     // the same setup asked from the other chair gives the same two commands, swapped
-    w, said, ok = WizardPlay({"2", "2", "2", "1", "1", "team", "", "", "password-1", "2", "", "1", "2"})
+    w, said, ok = WizardPlay({"2", "2", "2", "1", "1", "team", "", "", "password-1", "2", "", "1", "", "2"})
     testing.expect(t, ok, said)
     testing.expect_value(t, Joined(w.this_args), "team --name pc --headless --lend me --auto-reconnect")
     testing.expect_value(t, Joined(w.other_args), "team --name me --embed pc sonnet")
     testing.expect(t, !w.start)
 
     // one computer: only its own agent, no second command and no question about owner passwords
-    w, said, ok = WizardPlay({"2", "1", "1", "1", "", "solo", "", "", "4", "2"})
+    w, said, ok = WizardPlay({"2", "1", "1", "1", "solo", "", "", "4", "", "2"})
     testing.expect(t, ok, said)
     testing.expect_value(t, Joined(w.this_args), "solo --name alice --agent")
     testing.expect(t, w.other_args == nil)
 
     // an agent that runs and works over there; bad words are asked again
-    w, said, ok = WizardPlay({"2", "1", "2", "2", "1", "two words", "team", "", "alice", "box", "short", "", "2", "1", "2", "2"})
+    w, said, ok = WizardPlay({"2", "1", "2", "2", "1", "two words", "team", "", "alice", "box", "short", "", "2", "1", "2", "/home/box/my prompts.txt", "2"})
     testing.expect(t, ok, said)
     testing.expect_value(t, Joined(w.this_args), "team --name alice")
-    testing.expect_value(t, Joined(w.other_args), "team --name box --headless --remote alice --agent sonnet --agent-tools Read,Glob,Grep,Edit,Write,Bash --agent-dir . --auto-reconnect")
+    testing.expect_value(t, Joined(w.other_args), "team --name box --headless --remote alice --agent sonnet --agent-tools Read,Glob,Grep,Edit,Write,Bash --agent-dir . --auto-reconnect --prompts /home/box/my prompts.txt")
+    // quoted where a shell needs it
+    testing.expect(t, strings.contains(said, "PowerShell:  amsg team --name box --headless --remote alice --agent sonnet --agent-tools 'Read,Glob,Grep,Edit,Write,Bash' --agent-dir . --auto-reconnect --prompts '/home/box/my prompts.txt'"), said)
+    testing.expect(t, strings.contains(said, "sh:          amsg team --name box --headless --remote alice --agent sonnet --agent-tools Read,Glob,Grep,Edit,Write,Bash --agent-dir . --auto-reconnect --prompts '/home/box/my prompts.txt'"), said)
 
     // the owner's agent runs commands over there; a terminal; a chat
-    w, said, ok = WizardPlay({"2", "1", "1", "2", "1", "t", "", "", "", "1", "", "3", "2"})
+    w, said, ok = WizardPlay({"2", "1", "1", "2", "1", "t", "", "", "", "1", "", "3", "", "2"})
     testing.expect(t, ok, said)
     testing.expect_value(t, Joined(w.this_args), "t --name alice --agent opus --control pc")
     testing.expect_value(t, Joined(w.other_args), "t --name pc --headless --remote alice")
@@ -404,6 +491,30 @@ WizardTest :: proc(t: ^testing.T) {
     w, said, ok = WizardPlay({"", "", "", "", "", "", "2"})
     testing.expect(t, ok, said)
     testing.expectf(t, strings.has_prefix(w.channel, "amsg-") && len(w.channel) == 11 && WizardWordValid(w.channel), "%q", w.channel)
+    // pasted codes: this side hosts, nobody is headless (a code has to be typed in), and the order of the pasting is told
+    w, said, ok = WizardPlay({"2", "1", "2", "1", "3", "team", "", "", "password-1", "2", "", "1", "", "2"})
+    testing.expect(t, ok, said)
+    testing.expect_value(t, Joined(w.this_args), "team --name alice --host --stun --embed pc sonnet")
+    testing.expect_value(t, Joined(w.other_args), "team --name pc --guest --stun --lend alice")
+    testing.expect(t, strings.contains(said, "1. Start THIS computer") && strings.contains(said, "3. Send the reply back"))
+    // asked at the other chair: that one hosts, the owner is the guest
+    w, said, ok = WizardPlay({"3", "2", "3", "t", "", "", "password-1", "2", "2"})
+    testing.expect(t, ok, said)
+    testing.expect_value(t, Joined(w.this_args), "t --name pc --host --stun --remote me")
+    testing.expect_value(t, Joined(w.other_args), "t --name me --guest --stun")
+
+    // a prompts file of this computer is read at once: a wrong path is asked again
+    folder: string = TempFolder("wizard")
+    defer os.remove_all(folder)
+    defer delete(folder)
+    path: string = fmt.tprintf("%s/p.txt", folder)
+    testing.expect_value(t, os.write_entire_file(path, "amsg-prompts 1\n## start\nbe brief\n"), nil)
+    w, said, ok = WizardPlay({"2", "1", "1", "1", "solo", "", "", "", "/no/such/file", fmt.tprintf("\"%s\"", path), "2"})
+    testing.expect(t, ok, said)
+    testing.expect_value(t, w.prompts_file, path)
+    testing.expect_value(t, w.this_args[len(w.this_args) - 1], path)
+    testing.expect(t, strings.contains(said, "cannot read /no/such/file"))
+
     // the input ends: nothing is decided
     _, _, ok = WizardPlay({"2"})
     testing.expect(t, !ok)
