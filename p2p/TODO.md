@@ -2,6 +2,10 @@
 
 Tick an item when it is done and verified (tests pass, committed).
 
+## Next
+- [ ] (medium) `TestRouterUdp` (portmap.odin) failed once on the Windows runner of GitHub (scheduled `all_packages.yml`, 2026-12-07): NAT-PMP got no answer from the stand in router. Find why before it keeps the weekly run red.
+- [ ] (low) A larger send window: at most 64 KB are unacknowledged, so a download runs at about 3 MB/s at 20 ms ping and 0.7 MB/s at 80 ms (`odin run tool/speed` in fake_lan). It changes the packet format (`INVITE_VERSION`).
+
 ## Low priority
 - [ ] Test the Kerberos login (the Negotiate scheme of an HTTP proxy, `proxy_sspi_windows.odin`) against a real Kerberos realm. Until then only the NTLM fallback was exercised (the computer
       the tests run on is not in a domain, so SSPI picks NTLM). A free way, scripted:
