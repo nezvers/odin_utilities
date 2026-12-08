@@ -1242,6 +1242,10 @@ ShowSession :: proc(out: ^ai.SessionOut) {
             kind = "agent_tool"
         case .SAID:
             kind = "agent_said"
+        case .ACTION:
+            kind = "agent_action"
+        case .OUTPUT:
+            kind = "agent_output"
         }
         fmt.printfln(`{{"event":"%s","text":%s}}`, kind, Json(text))
         return
@@ -1276,6 +1280,13 @@ ShowSession :: proc(out: ^ai.SessionOut) {
         fmt.printfln("* agent uses %s", text)
     case .SAID:
         fmt.printfln("* agent says %s", text)
+    case .ACTION:
+        fmt.printfln("* %s", text)
+    case .OUTPUT:
+        rest: string = text
+        for line in strings.split_lines_iterator(&rest) {
+            fmt.printfln("    %s", line)
+        }
     }
 }
 
