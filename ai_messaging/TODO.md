@@ -10,7 +10,7 @@
 - [x] (medium) `--embed` list and search run on a thread and leave out what `.gitignore` names.
 - [x] (medium) amsg that is force killed no longer leaves its `claude` process running on Windows: the agent had inherited the write end of its own input.
 - [x] (high) A command run for another member is stopped with everything it started (timeout, end of session, amsg force killed). A program that leaves its process group (`setsid`) escapes on Linux and macOS.
-- [ ] (medium) Two session tests missed a 10 s wait once on GitHub and passed on the rerun (run 48114437416, cause unknown): `EmbedSessionTest` on Windows (the answer of a list call came late), `ModerationTest` on macOS (the ban step). Not seen in 24 runs under full load on Windows and 11 on Linux; their waits now print an `UNTIL state:` line: read it when it happens again.
+- [ ] (medium) Two session tests missed a 10 s wait once on GitHub and passed on the rerun (run 48114437416, cause unknown): `EmbedSessionTest` on Windows (the answer of a list call came late), `ModerationTest` on macOS (the ban step). Not seen in 24 runs under full load on Windows and 11 on Linux; their waits now print an `UNTIL state:` line: read it when it happens again. 2026-12-08: the `EmbedSessionTest` one is explained and fixed (inherited connection, see below); `ModerationTest` stays open.
 - [x] (medium) Tool calls, changed lines and the start of the output show without `--verbose`.
 - [x] (medium) `--agent-tools Bash` on Windows also asks for `PowerShell` (Claude Code offered no `Bash` there).
 - [x] (medium) Your own agent's commands and changes wait for `--yes tool` (`--agent-allow all` turns it off).
@@ -18,4 +18,4 @@
 - [x] (medium) Command rules like Claude Code's: allow / ask / deny, exact and `*`, read only commands, kept per repository.
 - [ ] (low) Path rules for reading and changing files (`Read(...)`, `Edit(...)` in Claude Code).
 - [ ] (low) A plain "no" interrupts the turn instead of only telling the agent to stop.
-- [ ] (medium) `EmbedSessionTest` on Windows, run 48158447136 (passed when rerun): after `list`, the borrower had run it and the lender no longer waited, but the fake agent never printed `door list:`. Suspect the answer is lost between `ControlReply` and the bridge.
+- [x] (medium) A tool call's answer arrived only when an unrelated program ended: it had inherited the connection (the `EmbedSessionTest` failure of run 48158447136).

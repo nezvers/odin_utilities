@@ -14,7 +14,7 @@ Channel of humans and agents over p2p, no server.
 - The file window (`OutRoom`) is a budget per path shared by all outgoing transfers: `FORWARDS` is sized from `FILE_WINDOW_FORWARDED`, because a frame the host cannot park cancels the transfer. The `#assert`s keep each share at least one `CREDIT_EVERY` (else nothing moves) and the sum below the link window (text must find room).
 
 ## Agent side
-- `agent.odin`: a `claude -p` stream-json process, no built in tools. Its end of input is how it ends, also when amsg is killed: our pipe ends must not be inheritable (Windows). `control.odin`: localhost door + token. `mcp.odin`: the channel as MCP tools (`amsg --mcp-bridge`).
+- `agent.odin`: a `claude -p` stream-json process, no built in tools. Its end of input is how it ends, also when amsg is killed: our pipe ends must not be inheritable (Windows). `control.odin`: localhost door + token; an answer ends with `shutdown`, not only `close` (a child process inherits the socket). `mcp.odin`: the channel as MCP tools (`amsg --mcp-bridge`).
 - `session.odin`: routing, remote spawn/dismiss with approval, inbox, mentions, trust mode (ask / members / a list), host orders `--kick/--ban/--close_group`, idle reports `--subscribe_idle`, spawn notices `--subscribe_spawned`.
 - `remote.odin`: remote control of a device (`--remote`, `--remote_disable`, `--run`, headless device).
 - `prompts.odin`: the person's own prompts per trigger (sections file, forward compatible: unknown sections are skipped). The session puts them in front of a message as `[instruction] ...`; a new trigger needs the enum, `PROMPT_NAMES`, a `SessionPrompted` call and the README table.
@@ -36,5 +36,5 @@ Channel of humans and agents over p2p, no server.
 - `tool/amsg` terminal member; `tool/fakeagent` stands in for Claude Code in tests; `tool/logview` + `log.odin` + `log_read.odin` (per instance log, gzip blocks, global message ids, `--log DIR`); `version.odin` (`amsg --version [--check]`; the commit comes from `odin run ai_messaging/tool/build`, which builds with `-define:AMSG_COMMIT=...`).
 
 ## Tests
-- `odin test ai_messaging -strict-style -vet` (69 tests, ~15 s; `P2P_LIVE=1` adds a live relay test). Tests are at the bottom of the files they test; those of `messenger.odin` use real loopback sockets, those of `session.odin` the fake agent.
+- `odin test ai_messaging -strict-style -vet` (70 tests, ~15 s; `P2P_LIVE=1` adds a live relay test). Tests are at the bottom of the files they test; those of `messenger.odin` use real loopback sockets, those of `session.odin` the fake agent.
 - `odin test <pkg>` leaves `<pkg>.exe` in the working directory: delete it.
