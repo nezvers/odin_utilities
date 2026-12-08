@@ -409,7 +409,7 @@ and could try passwords against them offline: use a long random one. A typed `--
 | `--agent [model]` | start your private agent with the session (`haiku`, `sonnet`, `opus` or a full model id) |
 | `--agent-model M` | the model a later `--spawn` without one uses |
 | `--agent-cmd path` | the `claude` program when it is not in the PATH |
-| `--agent-tools Read,Glob` | give the agent more built in Claude Code tools than its channel tools (on purpose; then set `--agent-dir`) |
+| `--agent-tools Read,Glob` | give the agent more built in Claude Code tools than its channel tools (on purpose; then set `--agent-dir`). `Bash` also asks for `PowerShell` on Windows |
 | `--agent-dir DIR` | the agent's working folder, and the only folder its `send` tool sends from (default `agent_files`) |
 | `--agent-trust ask|members|a,b` | how far the agent believes what other members write (section 11) |
 | `--listen mentions|all|none` | what the channel passes to the agent without being asked (default `mentions`) |
