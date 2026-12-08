@@ -912,6 +912,11 @@ Command :: proc(m: ^ai.Messenger, raw: string, now: i64) {
         PasteLine(raw)
         return
     }
+    // an open question of an agent is answered by the next line (a message starts with a space, commands still work)
+    if ai.QuestionAnswer(session, strings.trim_right_space(raw), now) {
+        EndWriting()
+        return
+    }
     if strings.has_prefix(raw, " ") {
         Plain(m, raw[1:], now)                        // the escape: a leading space makes any line a plain message
         return
@@ -1033,6 +1038,15 @@ Command :: proc(m: ^ai.Messenger, raw: string, now: i64) {
             Info(fmt.tprintf("your agent now hears: %s", strings.to_lower(strings.trim_space(line[len("--listen "):]), context.temp_allocator)))
         } else {
             Info("usage: --listen mentions|all|none")
+        }
+    case line == "--allowed":
+        Info(ai.RulesText(&session.rules))
+    case line == "--forget" || strings.has_prefix(line, "--forget "):
+        what: string = strings.trim_space(line[len("--forget"):])
+        if !ai.RulesForget(&session.rules, what) {
+            Info("usage: --forget <rule as --allowed shows it>|changes|all")
+        } else {
+            Info(ai.RulesText(&session.rules))
         }
     case line == "--yes tool" || line == "--no tool":
         if !ai.SessionToolAnswer(session, line == "--yes tool", now) {

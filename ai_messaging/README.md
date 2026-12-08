@@ -18,6 +18,22 @@ It is a layer over `p2p` (hole punching, reliable channel) and `serial` (message
 Status: the channel, the files, the terminal tool `amsg` and a private Claude Code agent per terminal (start, dismiss, ask a remote member to do the same, which model) work and are
 tested, see section 11.
 
+## Answering an agent's question
+
+Before a command or a change, amsg shows all of it and takes the next line as the answer (your own agent and a borrowed one alike):
+
+| You type | Effect |
+|---|---|
+| `1` (or `y`, `yes`, `--yes tool`) | yes, this once |
+| `2` | yes, and no more questions for what the line names: the programs of the command, or changes in the working folder |
+| `2 odin version, odin root` | your own rules: a rule covers a command that starts with these words |
+| `3` (or `n`, `no`, `--no tool`) | no |
+| any other text | no, and the text goes to the agent as the reason |
+
+A line starting with a space is still a message, `--` and `/` commands still work, an empty line does nothing. `--allowed` lists the rules, `--forget <rule>|changes|all` removes them; they end with the program.
+
+Limits of the rules: joined commands (`&`, `|`, `;`, lines) pass only when every part is covered; a command with redirection, substitution or variables always asks. A rule looks at the first words only: `odin` also covers `odin run`, which runs any program, and a covered program may write files or reach outside the folder through its arguments.
+
 ## 1. Setup
 - Needs the Odin compiler on your PATH (`odin version` prints something).
 - Build the tool once, from the `odin_utilities` folder: `odin run tool/build` (`amsg.exe` on Windows, `amsg` on Linux and macOS (not tested yet); `-- --out PATH` puts it somewhere else).
@@ -191,7 +207,7 @@ ai.MessengerCode(m, buffer[:])  /  ai.MessengerUseCode(m, text, p2p.LinkNow())  
 - Frames the host cannot pass on (receiver queue full) cancel that transfer instead of being lost silently (a lost frame would corrupt a file).
 
 ## 9. Tests
-- `odin test . -strict-style -vet` (65 tests, about 15 s, real loopback sockets; `P2P_LIVE=1` adds two tests over a real relay (a channel, and the two hosts race); delete the `ai_messaging.exe` it leaves behind):
+- `odin test . -strict-style -vet` (66 tests, about 15 s, real loopback sockets; `P2P_LIVE=1` adds two tests over a real relay (a channel, and the two hosts race); delete the `ai_messaging.exe` it leaves behind):
   - frame codec, safe file names, folder stream in any chunking, hostile folder streams, discovery beacon
   - pasted codes + text + a 300 KB file both ways + an empty file
   - three members found by name, forwarding, unique names, a file between guests through the host, ask / answer, a refusal with its reason, a member leaving
