@@ -6,6 +6,7 @@ package spacetimedb
 
 import "core:fmt"
 import "core:strings"
+import "core:testing"
 
 // The value of the string `key` in a JSON text (the first object that has it): `ok` false when there is none. No unescaping: the values of these answers (identities, tokens, names, ops)
 // have no escapes.
@@ -110,3 +111,21 @@ IdentityPublicKey :: proc(endpoint: Endpoint, response: []u8) -> (pem: string, o
     return string(result.body), true
 }
 
+// ============================================================ tests
+
+@(test)
+test_a_json_string_is_found_by_its_key :: proc(t: ^testing.T) {
+    json: string = `{"identity": "abc", "token":"x.y.z", "n": 3}`
+    value, ok := JsonString(json, "token")
+    testing.expect(t, ok && value == "x.y.z")
+    value, ok = JsonString(json, "identity")
+    testing.expect(t, ok && value == "abc")
+    _, missing := JsonString(json, "n")
+    testing.expect(t, !missing, "a number is not a string")
+    _, absent := JsonString(json, "other")
+    testing.expect(t, !absent)
+    value, ok = JsonString(`{"Success":{"database_identity":"d1","op":"created"}}`, "op")
+    testing.expect(t, ok && value == "created")
+}
+
+// ---- a session of our own: the server, a module, two clients ---------------------------------------------------------------------------------------------------------

@@ -22,6 +22,7 @@ import "core:time"
 import st ".."
 import "../../p2p"
 import "../tunnel"
+import "core:testing"
 
 SERVER_PORT :: 3000
 
@@ -560,4 +561,15 @@ SetIdle :: proc(guest: ^Guest, host: ^Host = nil) {
 ClearIdle :: proc() {
     st.StreamIdle = nil
     st.StreamIdleUser = nil
+}
+
+// ============================================================ tests
+
+// The stages of a connection give a slower device more time
+@(test)
+test_the_stage_times_follow_the_time_scale :: proc(t: ^testing.T) {
+    testing.expect_value(t, stageMsFor(STAGE_GATHER_MS, 1), 5000)
+    testing.expect_value(t, stageMsFor(STAGE_RELAY_MS, 3), 24000)
+    testing.expect_value(t, stageMsFor(STAGE_FIND_MS, 0.5), 15000)
+    testing.expect_value(t, stageMs(STAGE_GATHER_MS), stageMsFor(STAGE_GATHER_MS, st.TimeScale))
 }

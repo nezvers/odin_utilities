@@ -1,3 +1,4 @@
+#+build !js
 package grid_collision_map
 
 import "core:testing"
