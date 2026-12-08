@@ -31,8 +31,8 @@ tested, see section 11.
 - One executable does everything; there is nothing to install next to it.
 
 ### Not sure how to start it?
-`amsg --setup-wizard` asks what it is for (talk, an agent, a terminal on another computer), which computer you are at, where Claude Code runs and where it works, same network or internet, then names and
-passwords, and prints the line to type on each computer (PowerShell and `sh`). It can start this computer's side right away. It saves nothing: keep the passwords it prints. A relay number of 22
+`amsg --setup-wizard` asks what it is for (talk, an agent, a terminal on another computer), which computer you are at, where Claude Code runs and where it works, same network, relay or pasted codes, then names and
+passwords, for an agent also a prompts file (section 11; one on this computer is read at once, so a mistake shows there), and prints the line to type on each computer (PowerShell and `sh`). It can start this computer's side right away. It saves nothing: keep the passwords it prints. A relay number of 22
 (Warsaw) is filled in for the internet; change it on both lines if another answers faster.
 
 ### The same setup again

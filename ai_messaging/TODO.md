@@ -5,6 +5,7 @@
 - [x] (medium) `--embed` shows the answer while the agent writes it.
 - [ ] (low) Your own agent (`--agent`) still shows each part when it is finished: stream it the same way.
 - [x] (medium) `--embed`: `list_files` and `search_files`, free in the folder, so that looking around needs no shell command.
-- [ ] (low) The wizard does not offer pasted codes (no relay, another network), nor a prompts file.
+- [x] (low) The wizard offers pasted codes (no relay, another network) and a prompts file.
 - [ ] (later) Try `--setup-wizard` and the quiet output by hand and say what is missing.
 - [x] (medium) `--embed` list and search run on a thread and leave out what `.gitignore` names.
+- [ ] (medium) amsg that is force killed (Task Manager, `Stop-Process`) leaves its `claude` process running on Windows (seen after tests, hours later): end the agent with the program (a job object), and look at Linux.

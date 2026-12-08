@@ -459,7 +459,7 @@ MessengerUseCode :: proc(m: ^Messenger, text: string, now_ms: i64) -> (ok: bool,
         p2p.LinkJoin(&m.link, invite, m.config.name, now_ms)
         m.joined = true
         m.phase = .RUNNING
-        return true, "joined, connecting... send your reply code (MessengerCode) back to the host"
+        return true, "joined, connecting... send your reply code back to the host"
     }
     return false, "that code is not the kind needed now"
 }
