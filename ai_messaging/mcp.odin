@@ -39,6 +39,8 @@ MCP_TOOLS :: `[` +
 MCP_EMBED_TOOLS :: `[` +
     `{"name":"shell","description":"Run a command (or a short script) on the person's computer, in the working folder. 2 minutes at most; the exit code and the end of the output come back. The person may be asked to approve it.","inputSchema":{"type":"object","properties":{"command":{"type":"string"}},"required":["command"]}},` +
     `{"name":"read_file","description":"Read a text file of the person's computer, with line numbers. A relative path is relative to the working folder.","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"offset":{"type":"integer","description":"First line, from 1."},"limit":{"type":"integer","description":"How many lines."}},"required":["path"]}},` +
+    `{"name":"list_files","description":"What is in a folder of the person's computer; with a pattern, every file below it that fits (* in a name, ** across folders). Links are not followed; .git, node_modules and __pycache__ are left out.","inputSchema":{"type":"object","properties":{"path":{"type":"string","description":"A folder (default: the working folder)."},"pattern":{"type":"string","description":"For example *.odin or src/**/*.md"}}}},` +
+    `{"name":"search_files","description":"Find the lines that match a regular expression in a file, or in the files below a folder, as path:line: text.","inputSchema":{"type":"object","properties":{"regex":{"type":"string"},"path":{"type":"string","description":"A file or folder (default: the working folder)."},"pattern":{"type":"string","description":"Only files that fit, for example *.odin"},"ignore_case":{"type":"boolean"}},"required":["regex"]}},` +
     `{"name":"write_file","description":"Write a file on the person's computer, at most 15000 bytes in one call; for more, call again with append true.","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"},"append":{"type":"boolean"}},"required":["path","content"]}},` +
     `{"name":"edit_file","description":"Replace one place in a file of the person's computer: old_text must occur exactly once.","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"old_text":{"type":"string"},"new_text":{"type":"string"}},"required":["path","old_text","new_text"]}}` +
     `]`
@@ -116,6 +118,16 @@ McpToolRequest :: proc(name: string, arguments: json.Object) -> (command: string
         return "shell", run_command, has_run && run_command != "" && clean(run_command)
     case "read_file":
         return "read", strings.join({path, number(arguments["offset"]), number(arguments["limit"])}, "\x00", context.temp_allocator), has_path && path != "" && clean(path)
+    case "list_files":
+        pattern, _ := arguments["pattern"].(json.String)
+        folder: string = path if path != "" else "."
+        return "list", strings.join({folder, pattern}, "\x00", context.temp_allocator), clean(folder, pattern)
+    case "search_files":
+        expression, has_expression := arguments["regex"].(json.String)
+        pattern, _ := arguments["pattern"].(json.String)
+        ignore_case, _ := arguments["ignore_case"].(json.Boolean)
+        where_: string = path if path != "" else "."
+        return "search", strings.join({where_, expression, pattern, "true" if ignore_case else "false"}, "\x00", context.temp_allocator), has_expression && expression != "" && clean(where_, expression, pattern)
     case "write_file":
         content, has_content := arguments["content"].(json.String)
         appending, _ := arguments["append"].(json.Boolean)
@@ -291,7 +303,7 @@ McpEmbedTest :: proc(t: ^testing.T) {
     root, _ := value.(json.Object)
     result, _ := root["result"].(json.Object)
     tools, _ := result["tools"].(json.Array)
-    testing.expect_value(t, len(tools), 4)
+    testing.expect_value(t, len(tools), 6)
     for line in ([?]string{
         `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"shell","arguments":{"command":"dir"}}}`,
         `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"read_file","arguments":{"path":"a","offset":3}}}`,
@@ -302,7 +314,17 @@ McpEmbedTest :: proc(t: ^testing.T) {
         McpHandle(transmute([]byte)line, McpTestCall, &log, MCP_EMBED_TOOLS)
     }
     testing.expect_value(t, len(log), 4)                      // the one with a NUL is refused
-    if len(log) == 4 {
+    for line in ([?]string{
+        `{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"list_files","arguments":{}}}`,
+        `{"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"search_files","arguments":{"regex":"x+","pattern":"*.md","ignore_case":true}}}`,
+        `{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"search_files","arguments":{"path":"a"}}}`,
+    }) {
+        McpHandle(transmute([]byte)line, McpTestCall, &log, MCP_EMBED_TOOLS)
+    }
+    testing.expect_value(t, len(log), 6)                      // a search without an expression is refused
+    if len(log) == 6 {
+        testing.expect_value(t, log[4], "list|.\x00")
+        testing.expect_value(t, log[5], "search|.\x00x+\x00*.md\x00true")
         testing.expect_value(t, log[0], "shell|dir")
         testing.expect_value(t, log[1], "read|a\x003\x00")
         testing.expect_value(t, log[2], "write|a\x00b\x00false")

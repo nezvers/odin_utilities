@@ -1136,7 +1136,7 @@ SessionUpdate :: proc(s: ^Session, now_ms: i64) {
     // what the agent's tools ask for
     request: ControlRequest
     for ControlPoll(&s.control, &request) {
-        if s.embed.lend == .ACTIVE && (request.command == "shell" || request.command == "read" || request.command == "write" || request.command == "edit") {
+        if s.embed.lend == .ACTIVE && (request.command == "shell" || request.command == "read" || request.command == "write" || request.command == "edit" || request.command == "list" || request.command == "search") {
             EmbedTool(s, &request, now_ms)               // answered when the borrower's result comes
             continue
         }

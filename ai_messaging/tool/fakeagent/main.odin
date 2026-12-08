@@ -104,6 +104,16 @@ Handle :: proc(line: string, address: string, token: string, prompt_path: string
         Door(address, token, "shell", command[6:])
     case strings.has_prefix(command, "read:"):
         Door(address, token, "read", fmt.tprintf("%s\x00\x00", command[5:]))
+    case strings.has_prefix(command, "list:"):
+        parts: []string = strings.split_n(command[5:], ":", 2, context.temp_allocator)
+        if len(parts) == 2 {
+            Door(address, token, "list", fmt.tprintf("%s\x00%s", parts[0], parts[1]))
+        }
+    case strings.has_prefix(command, "search:"):
+        parts: []string = strings.split_n(command[7:], ":", 2, context.temp_allocator)
+        if len(parts) == 2 {
+            Door(address, token, "search", fmt.tprintf("%s\x00%s\x00\x00false", parts[0], parts[1]))
+        }
     case strings.has_prefix(command, "write:"):
         parts: []string = strings.split_n(command[6:], ":", 2, context.temp_allocator)
         if len(parts) == 2 {
