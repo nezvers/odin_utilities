@@ -1,0 +1,612 @@
+#+build !js
+// Command rules that behave like Claude Code's permission rules (code.claude.com/docs/en/permissions, read 2026-12-08): allow, ask and deny,
+// deny first; a rule without `*` is one exact command, `*` is any text, a trailing " *" also matches the bare command, ":*" is the same;
+// joined commands pass only when every part does; read only commands run unasked; command rules are kept per repository. The file is amsg's
+// own, in the person's settings folder: never in the repository, which others can write, nor in Claude Code's settings.
+package ai_messaging
+
+import "core:fmt"
+import "core:os"
+import "core:strings"
+import "core:testing"
+
+RULES_MAX :: 64
+RULE_TEXT_MAX :: 200
+RULES_FILE_MAX :: 64 * 1024
+RULE_SAVE_MOST :: 5                      // rules one answer adds for a joined command, as Claude Code
+
+RuleVerb :: enum {
+    DENY,                                // refused in every mode
+    ASK,                                 // asked in every mode
+    ALLOW,
+}
+
+RuleVerdict :: enum {
+    NONE,                                // no rule says: the mode decides
+    DENY,
+    ASK,
+    ALLOW,
+}
+
+Rule :: struct {
+    verb: RuleVerb,
+    text: [RULE_TEXT_MAX]byte,
+    length: int,
+}
+
+AllowRules :: struct {
+    list: [RULES_MAX]Rule,
+    count: int,
+    changes: bool,                       // files of the working folder change without a question, until the program ends
+    file_data: [600]byte,
+    file_length: int,                    // 0: nothing is kept
+    root_data: [600]byte,                // the repository (else the folder) the rules in `list` belong to
+    root_length: int,
+}
+
+RuleText :: proc(rule: ^Rule) -> string {
+    return string(rule.text[:rule.length])
+}
+
+// `*` is any text, also none; everything else stands for itself.
+@(private = "file")
+Wildcard :: proc(pattern: string, text: string, fold: bool) -> bool {
+    p, t: int
+    star: int = -1
+    mark: int
+    lower :: proc(c: u8, fold: bool) -> u8 {
+        return c + 32 if fold && c >= 'A' && c <= 'Z' else c
+    }
+    for t < len(text) {
+        if p < len(pattern) && pattern[p] == '*' {
+            star, mark = p, t
+            p += 1
+        } else if p < len(pattern) && lower(pattern[p], fold) == lower(text[t], fold) {
+            p += 1
+            t += 1
+        } else if star >= 0 {
+            mark += 1
+            p, t = star + 1, mark
+        } else {
+            return false
+        }
+    }
+    for p < len(pattern) && pattern[p] == '*' {
+        p += 1
+    }
+    return p == len(pattern)
+}
+
+// Does `rule` match one command? Without case on Windows, as Claude Code does for PowerShell.
+RuleMatches :: proc(rule: string, command: string) -> bool {
+    pattern: string = rule
+    if strings.has_suffix(pattern, ":*") {
+        pattern = fmt.tprintf("%s *", pattern[:len(pattern) - 2])
+    }
+    fold: bool = ODIN_OS == .Windows
+    if strings.has_suffix(pattern, " *") && strings.count(pattern, "*") == 1 && Wildcard(pattern[:len(pattern) - 2], command, fold) {
+        return true
+    }
+    return Wildcard(pattern, command, fold)
+}
+
+// The first word and what follows it.
+@(private = "file")
+FirstWord :: proc(command: string) -> (word: string, rest: string) {
+    space: int = strings.index_any(command, " \t")
+    if space < 0 {
+        return command, ""
+    }
+    return command[:space], strings.trim_left_space(command[space:])
+}
+
+// Without the wrappers Claude Code looks through; `assignments` also drops leading NAME=value (for deny and ask only: an allow rule must
+// not match past them).
+@(private = "file")
+Unwrapped :: proc(command: string, assignments: bool) -> string {
+    left: string = command
+    for {
+        word, rest := FirstWord(left)
+        if rest == "" {
+            return left
+        }
+        switch word {
+        case "timeout", "time", "nice", "nohup", "stdbuf", "command", "builtin", "noglob":
+            for {
+                next, after := FirstWord(rest)               // its flags and the time of `timeout`
+                if after == "" || !(strings.has_prefix(next, "-") || (word == "timeout" && next[0] >= '0' && next[0] <= '9')) {
+                    break
+                }
+                rest = after
+            }
+        case "xargs":
+            if strings.has_prefix(rest, "-") {
+                return left
+            }
+        case:
+            if !assignments || strings.index_byte(word, '=') <= 0 {
+                return left
+            }
+        }
+        left = rest
+    }
+}
+
+// The common aliases, so that a deny or ask rule for the cmdlet or the command also holds for them.
+@(private = "file")
+Canonical :: proc(command: string) -> string {
+    when ODIN_OS == .Windows {
+        word, rest := FirstWord(command)
+        name: string
+        switch strings.to_lower(word, context.temp_allocator) {
+        case "gci", "ls", "dir":
+            name = "Get-ChildItem"
+        case "cat", "gc", "type":
+            name = "Get-Content"
+        case "rm", "del", "ri", "erase", "rd", "rmdir":
+            name = "Remove-Item"
+        case:
+            return command
+        }
+        return name if rest == "" else fmt.tprintf("%s %s", name, rest)
+    } else {
+        return command
+    }
+}
+
+// Deny and ask look at everything that can start a command, nested ones too: too many parts is better than one that hides.
+@(private = "file")
+LoosePartsHit :: proc(rules: ^AllowRules, verb: RuleVerb, command: string) -> bool {
+    rest: string = command
+    for rest != "" {
+        cut: int = strings.index_any(rest, "&|;\r\n()`{}")
+        part: string = strings.trim_space(rest if cut < 0 else rest[:cut])
+        rest = "" if cut < 0 else rest[cut + 1:]
+        part = strings.trim_suffix(part, "$")
+        if part == "" {
+            continue
+        }
+        bare: string = Unwrapped(part, true)
+        for i in 0 ..< rules.count {
+            rule: ^Rule = &rules.list[i]
+            if rule.verb == verb && (RuleMatches(RuleText(rule), bare) || RuleMatches(RuleText(rule), part) || RuleMatches(Canonical(RuleText(rule)), Canonical(bare))) {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+// The joined commands of `command` for allowing, and what its output is redirected to. False: it holds something that can run more than its
+// words say (substitution, variables, escapes, blocks, input from a file), so no rule covers it.
+CommandParts :: proc(command: string) -> (parts: []string, targets: []string, plain: bool) {
+    odd: string = "`$(){}^%!@<\x00" if ODIN_OS == .Windows else "`$(){}^%!@<\x00\\"
+    // what only moves one stream into another, or throws it away, is not a file
+    text: string = command
+    for harmless in ([]string{"2>&1", "1>&2", "2>/dev/null", ">/dev/null", "2>nul", ">nul", "2>$null"}) {
+        text, _ = strings.replace_all(text, harmless, " ", context.temp_allocator)
+    }
+    if text == "" || strings.contains_any(text, odd) {
+        return
+    }
+    list, files: [dynamic]string
+    list.allocator, files.allocator = context.temp_allocator, context.temp_allocator
+    rest: string = text
+    for rest != "" {
+        cut: int = strings.index_any(rest, "&|;\r\n")
+        part: string = strings.trim_space(rest if cut < 0 else rest[:cut])
+        rest = "" if cut < 0 else rest[cut + 1:]
+        if arrow := strings.index_byte(part, '>'); arrow >= 0 {
+            target: string = strings.trim_space(strings.trim_left(part[arrow:], ">"))
+            if target == "" || strings.contains_any(target, "> *?\"'") {
+                return
+            }
+            append(&files, target)
+            part = strings.trim_space(strings.trim_right(part[:arrow], "12"))
+        }
+        if part != "" {
+            append(&list, part)
+        }
+    }
+    return list[:], files[:], len(list) > 0
+}
+
+// A word of a command that names something inside the folder: relative, no way up, no link out of it.
+@(private = "file")
+InsideArgument :: proc(folder: string, word: string) -> bool {
+    name: string = strings.trim(word, "\"'")
+    if name == "" {
+        return true
+    }
+    if name[0] == '/' || name[0] == '\\' || name[0] == '~' || strings.contains(name, "..") || strings.contains_rune(name, ':') {
+        return false
+    }
+    return strings.contains_any(name, "*?") || !PathThroughLink(folder, name)
+}
+
+// Commands that only look (Claude Code runs them unasked), here only on what is in the folder.
+ReadOnlyCommand :: proc(folder: string, command: string) -> bool {
+    word, rest := FirstWord(command)
+    name: string = strings.to_lower(word, context.temp_allocator) if ODIN_OS == .Windows else word
+    switch name {
+    case "echo", "pwd", "cd", "which", "where", "ls", "cat", "head", "tail", "grep", "wc", "diff", "stat", "du", "find", "git":
+    case "dir", "type", "findstr", "get-content", "get-childitem", "get-location":
+        if ODIN_OS != .Windows {
+            return false
+        }
+    case:
+        return false
+    }
+    if name == "echo" {
+        return true
+    }
+    if name == "git" {
+        sub, _ := FirstWord(rest)
+        if sub != "status" && sub != "log" && sub != "diff" && sub != "show" {
+            return false
+        }
+    }
+    if (name == "which" || name == "where") && strings.contains(rest, "-") {
+        return false
+    }
+    arguments: string = rest
+    for argument in strings.fields_iterator(&arguments) {
+        if strings.has_prefix(argument, "--output") || strings.has_prefix(argument, "--ext-diff") || strings.has_prefix(argument, "--no-index") {
+            return false
+        }
+        if name == "find" && (strings.has_prefix(argument, "-exec") || strings.has_prefix(argument, "-ok") || argument == "-delete" || strings.has_prefix(argument, "-fprint") || strings.has_prefix(argument, "-files0") || argument == "-L") {
+            return false
+        }
+        if (name == "find" || name == "git") && strings.contains_any(argument, "*?") && argument[0] != '"' && argument[0] != '\'' {
+            return false
+        }
+        if ODIN_OS == .Windows && len(argument) <= 3 && argument[0] == '/' && (name == "dir" || name == "findstr" || name == "where") {
+            continue                                            // the flags of Windows' own commands
+        }
+        // "--file=/etc/x" and "-f/etc/x" name a file too
+        value: string = argument
+        if argument[0] == '-' {
+            equals: int = strings.index_byte(argument, '=')
+            slash: int = strings.index_any(argument, "/\\~")
+            value = argument[equals + 1:] if equals >= 0 else (argument[slash:] if slash >= 0 else "")
+        }
+        if !InsideArgument(folder, value) {
+            return false
+        }
+    }
+    return true
+}
+
+// These ask every time unless a rule names the exact command; removing the top of a disk or the home folder always asks.
+@(private = "file")
+AsksEveryTime :: proc(part: string) -> (always: bool, even_exact: bool) {
+    word, rest := FirstWord(Unwrapped(part, true))
+    switch word {
+    case "watch", "setsid", "ionice", "flock":
+        return true, false
+    case "find":
+        return strings.contains(rest, "-exec") || strings.contains(rest, "-delete") || strings.contains(rest, "-fprint"), false
+    case "rm", "rmdir", "del", "rd", "Remove-Item":
+        arguments: string = rest
+        for argument in strings.fields_iterator(&arguments) {
+            name: string = strings.trim_right(strings.trim(argument, "\"'"), "/\\*")
+            if argument[0] != '-' && (name == "" || name == "~" || (len(name) == 2 && name[1] == ':')) {
+                return true, true
+            }
+        }
+    }
+    return
+}
+
+@(private = "file")
+PartAllowed :: proc(rules: ^AllowRules, folder: string, part: string) -> bool {
+    always, even_exact := AsksEveryTime(part)
+    if even_exact {
+        return false
+    }
+    bare: string = Unwrapped(part, false)
+    if !always && ReadOnlyCommand(folder, bare) {
+        return true
+    }
+    for i in 0 ..< rules.count {
+        rule: ^Rule = &rules.list[i]
+        text: string = RuleText(rule)
+        if rule.verb != .ALLOW || (always && strings.contains_rune(text, '*')) {
+            continue
+        }
+        if RuleMatches(text, part) || RuleMatches(text, bare) {
+            return true
+        }
+    }
+    return false
+}
+
+// The parts of a command that nothing allows (temp allocator). `plain` false: no rule can allow it.
+Uncovered :: proc(rules: ^AllowRules, folder: string, command: string) -> (left: []string, plain: bool) {
+    parts, targets: []string
+    parts, targets, plain = CommandParts(command)
+    list: [dynamic]string
+    list.allocator = context.temp_allocator
+    for part in parts {
+        if !PartAllowed(rules, folder, part) {
+            append(&list, part)
+        }
+    }
+    // writing into a file is a change: allowed where changes are
+    for target in targets {
+        if !rules.changes || !InsideArgument(folder, target) {
+            append(&list, fmt.tprintf("> %s", target))
+        }
+    }
+    return list[:], plain
+}
+
+// What the rules say. `subject` is the whole command, or the path of a changed file in the folder.
+RulesJudge :: proc(rules: ^AllowRules, folder: string, kind: QuestionKind, subject: string) -> RuleVerdict {
+    switch kind {
+    case .OTHER:
+    case .CHANGE:
+        return .ALLOW if rules.changes else .NONE
+    case .RUN:
+        if LoosePartsHit(rules, .DENY, subject) {
+            return .DENY
+        }
+        if LoosePartsHit(rules, .ASK, subject) {
+            return .ASK
+        }
+        if subject == "" || len(subject) > PERMISSION_TEXT_MAX - 100 {      // what cannot be shown whole is not allowed by a rule
+            return .NONE
+        }
+        left, plain := Uncovered(rules, folder, subject)
+        if plain && len(left) == 0 {
+            return .ALLOW
+        }
+    }
+    return .NONE
+}
+
+// What option 2 adds when nothing is typed after it, one rule per part, separated by ", ". "" = no option 2.
+RuleSuggestion :: proc(rules: ^AllowRules, folder: string, kind: QuestionKind, subject: string) -> string {
+    if kind != .RUN {
+        return "changes in this folder (until you quit)" if kind == .CHANGE else ""
+    }
+    left, plain := Uncovered(rules, folder, subject)
+    if !plain || len(subject) > PERMISSION_TEXT_MAX - 100 || LoosePartsHit(rules, .ASK, subject) {
+        return ""
+    }
+    words: [dynamic]string
+    words.allocator = context.temp_allocator
+    next: for part in left {
+        always, _ := AsksEveryTime(part)
+        if always || part[0] == '>' {
+            return ""
+        }
+        word, rest := FirstWord(Unwrapped(part, false))
+        second, _ := FirstWord(rest)
+        plain_word: bool = second != "" && second[0] != '-'
+        for c in second {
+            plain_word = plain_word && ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '-' || c == '_')
+        }
+        rule: string = fmt.tprintf("%s %s *", word, second) if plain_word else fmt.tprintf("%s *", word)
+        for have in words {
+            if have == rule {
+                continue next
+            }
+        }
+        if len(words) == RULE_SAVE_MOST {
+            break
+        }
+        append(&words, rule)
+    }
+    return strings.join(words[:], ", ", context.temp_allocator)
+}
+
+// Rules separated by commas. False: one is too long or there is no room.
+RulesAdd :: proc(rules: ^AllowRules, list: string, verb: RuleVerb = .ALLOW) -> bool {
+    rest: string = list
+    next: for word in strings.split_iterator(&rest, ",") {
+        text: string = strings.trim_space(word)
+        if text == "" {
+            continue
+        }
+        for i in 0 ..< rules.count {
+            if rules.list[i].verb == verb && RuleText(&rules.list[i]) == text {
+                continue next
+            }
+        }
+        if rules.count == RULES_MAX || len(text) > RULE_TEXT_MAX || strings.contains_any(text, "\t\r\n") {
+            return false
+        }
+        rules.list[rules.count] = {verb = verb, length = len(text)}
+        copy(rules.list[rules.count].text[:], text)
+        rules.count += 1
+    }
+    RulesSave(rules)
+    return true
+}
+
+// `--forget <rule|changes|all>`. False: there is no such rule.
+RulesForget :: proc(rules: ^AllowRules, what: string) -> bool {
+    found: bool
+    if what == "changes" || what == "all" {
+        found = rules.changes
+        rules.changes = false
+    }
+    for i: int = rules.count - 1; i >= 0; i -= 1 {
+        if what == "all" || RuleText(&rules.list[i]) == what {
+            rules.count -= 1
+            rules.list[i] = rules.list[rules.count]
+            found = true
+        }
+    }
+    if found {
+        RulesSave(rules)
+    }
+    return found || what == "all"
+}
+
+// `--allowed` (temp allocator).
+RulesText :: proc(rules: ^AllowRules) -> string {
+    out: strings.Builder = strings.builder_make(context.temp_allocator)
+    strings.write_string(&out, "rules:")
+    names: [RuleVerb]string = {.DENY = "never", .ASK = "always ask", .ALLOW = "allowed"}
+    for verb in RuleVerb {
+        for i in 0 ..< rules.count {
+            if rules.list[i].verb == verb {
+                fmt.sbprintf(&out, "\n  %s: %s", names[verb], RuleText(&rules.list[i]))
+            }
+        }
+    }
+    if rules.changes {
+        strings.write_string(&out, "\n  allowed until you quit: changes in the working folder")
+    }
+    if rules.count == 0 && !rules.changes {
+        strings.write_string(&out, " none")
+    } else if rules.file_length > 0 && rules.root_length > 0 {
+        fmt.sbprintf(&out, "\n  command rules are kept for %s in %s (--forget <rule>, changes or all)", string(rules.root_data[:rules.root_length]), string(rules.file_data[:rules.file_length]))
+    }
+    return strings.to_string(out)
+}
+
+// Where the rules are kept ("" = nowhere).
+RulesKeepIn :: proc(rules: ^AllowRules, file: string) {
+    rules.file_length = copy(rules.file_data[:], file) if len(file) <= len(rules.file_data) else 0
+}
+
+// The rules of the repository `folder` is in (else of the folder itself) become the current ones.
+RulesUse :: proc(rules: ^AllowRules, folder: string) {
+    root: string = folder
+    at: string = folder
+    for at != "" {
+        if os.exists(fmt.tprintf("%s/.git", at)) {
+            root = at
+            break
+        }
+        slash: int = max(strings.last_index_byte(at, '/'), strings.last_index_byte(at, '\\'))
+        at = at[:slash] if slash > 0 else ""
+    }
+    if len(root) > len(rules.root_data) || root == string(rules.root_data[:rules.root_length]) {
+        return
+    }
+    if rules.root_length > 0 {
+        rules.count, rules.changes = 0, false
+    }
+    rules.root_length = copy(rules.root_data[:], root)
+    if rules.file_length == 0 {
+        return
+    }
+    data, error := os.read_entire_file(string(rules.file_data[:rules.file_length]), context.temp_allocator)
+    if error != nil || len(data) > RULES_FILE_MAX {
+        return
+    }
+    rest: string = string(data)
+    for line in strings.split_lines_iterator(&rest) {
+        fields: []string = strings.split_n(line, "\t", 3, context.temp_allocator)
+        if len(fields) != 3 || fields[1] != root || fields[2] == "" || len(fields[2]) > RULE_TEXT_MAX || rules.count == RULES_MAX {
+            continue
+        }
+        verb: RuleVerb = .DENY if fields[0] == "deny" else (.ASK if fields[0] == "ask" else .ALLOW)
+        if fields[0] == "deny" || fields[0] == "ask" || fields[0] == "allow" {
+            rules.list[rules.count] = {verb = verb, length = len(fields[2])}
+            copy(rules.list[rules.count].text[:], fields[2])
+            rules.count += 1
+        }
+    }
+}
+
+// Writes this repository's rules again and leaves the other repositories' lines.
+RulesSave :: proc(rules: ^AllowRules) {
+    if rules.file_length == 0 || rules.root_length == 0 {
+        return
+    }
+    file: string = string(rules.file_data[:rules.file_length])
+    root: string = string(rules.root_data[:rules.root_length])
+    out: strings.Builder = strings.builder_make(context.temp_allocator)
+    if data, error := os.read_entire_file(file, context.temp_allocator); error == nil {
+        rest: string = string(data)
+        for line in strings.split_lines_iterator(&rest) {
+            fields: []string = strings.split_n(line, "\t", 3, context.temp_allocator)
+            if len(fields) == 3 && fields[1] != root {
+                fmt.sbprintf(&out, "%s\n", line)
+            }
+        }
+    }
+    names: [RuleVerb]string = {.DENY = "deny", .ASK = "ask", .ALLOW = "allow"}
+    for i in 0 ..< rules.count {
+        fmt.sbprintf(&out, "%s\t%s\t%s\n", names[rules.list[i].verb], root, RuleText(&rules.list[i]))
+    }
+    slash: int = max(strings.last_index_byte(file, '/'), strings.last_index_byte(file, '\\'))
+    if slash > 0 && !os.exists(file[:slash]) {
+        os.make_directory_all(file[:slash])
+    }
+    _ = os.write_entire_file(file, strings.to_string(out))
+}
+
+@(test)
+RuleMatchTest :: proc(t: ^testing.T) {
+    testing.expect(t, RuleMatches("npm run build", "npm run build") && !RuleMatches("npm run build", "npm run build --watch"))
+    testing.expect(t, RuleMatches("npm run *", "npm run test --watch"))
+    testing.expect(t, RuleMatches("ls *", "ls") && RuleMatches("ls:*", "ls -a") && !RuleMatches("ls *", "lsof") && RuleMatches("ls*", "lsof"))
+    testing.expect(t, !RuleMatches("* --help *", "npm --help"))
+    testing.expect(t, RuleMatches("git * main", "git push origin main"))
+}
+
+@(test)
+RulesJudgeTest :: proc(t: ^testing.T) {
+    rules: ^AllowRules = new(AllowRules, context.temp_allocator)
+    judge :: proc(rules: ^AllowRules, command: string) -> RuleVerdict {
+        return RulesJudge(rules, ".", .RUN, command)
+    }
+    command: string = "make build && odin version"
+    testing.expect_value(t, RuleSuggestion(rules, ".", .RUN, command), "make build *, odin version *")
+    testing.expect(t, RulesAdd(rules, "odin version"))
+    testing.expect_value(t, judge(rules, command), RuleVerdict.NONE)
+    testing.expect(t, RulesAdd(rules, "make *"))
+    testing.expect_value(t, judge(rules, command), RuleVerdict.ALLOW)
+    testing.expect_value(t, judge(rules, "timeout 5 make x 2>&1"), RuleVerdict.ALLOW)
+    testing.expect_value(t, judge(rules, "A=1 make x"), RuleVerdict.NONE)
+    // deny comes first, also nested and behind assignments; ask over allow
+    testing.expect(t, RulesAdd(rules, "git push *", .DENY) && RulesAdd(rules, "make deploy", .ASK))
+    for hidden in ([]string{"git push", "make x; git push -f", "FOO=1 git push", "echo $(git push)", "timeout 3 git push"}) {
+        testing.expectf(t, judge(rules, hidden) == .DENY, "not denied: %s", hidden)
+    }
+    testing.expect_value(t, judge(rules, "make deploy"), RuleVerdict.ASK)
+    // only looking, and only here
+    for safe in ([]string{"git status", "git log --oneline | head -5", "ls src", "grep -n x a.txt", "echo hi"}) {
+        testing.expectf(t, judge(rules, safe) == .ALLOW, "asks: %s", safe)
+    }
+    for unsafe in ([]string{"cat /etc/passwd", "cat ../x", "cat ~/x", "grep --file=/etc/x a", "find . -delete", "git diff --output=x", "git commit", "ls $(x)", "echo a > f", "make x > ../f", "rm -rf /"}) {
+        testing.expectf(t, judge(rules, unsafe) != .ALLOW, "allowed: %s", unsafe)
+    }
+    testing.expect(t, RulesAdd(rules, "rm *"))
+    testing.expect_value(t, judge(rules, "rm -rf /"), RuleVerdict.NONE)
+    testing.expect_value(t, RuleSuggestion(rules, ".", .RUN, "watch make"), "")
+    rules.changes = true
+    testing.expect_value(t, judge(rules, "echo a > f"), RuleVerdict.ALLOW)
+}
+
+@(test)
+RulesKeptTest :: proc(t: ^testing.T) {
+    folder: string = TempFolder("rules")
+    defer os.remove_all(folder)
+    defer delete(folder)
+    file: string = fmt.tprintf("%s/settings/permissions.txt", folder)
+    for name in ([]string{"one/.git", "one/deep", "two/.git"}) {
+        testing.expect(t, os.make_directory_all(fmt.tprintf("%s/%s", folder, name)) == nil)
+    }
+    rules: ^AllowRules = new(AllowRules, context.temp_allocator)
+    RulesKeepIn(rules, file)
+    RulesUse(rules, fmt.tprintf("%s/one/deep", folder))
+    testing.expect(t, RulesAdd(rules, "make *") && RulesAdd(rules, "git push *", .DENY))
+    rules.changes = true
+    RulesUse(rules, fmt.tprintf("%s/two", folder))
+    testing.expect(t, rules.count == 0 && !rules.changes)
+    testing.expect(t, RulesAdd(rules, "odin *"))
+    again: ^AllowRules = new(AllowRules, context.temp_allocator)
+    RulesKeepIn(again, file)
+    RulesUse(again, fmt.tprintf("%s/one", folder))
+    testing.expect(t, again.count == 2 && !again.changes)        // edits are not kept
+    testing.expect(t, RulesForget(again, "all") && !RulesForget(again, "make *"))
+    left, _ := os.read_entire_file(file, context.temp_allocator)
+    testing.expect(t, strings.contains(string(left), "odin *") && !strings.contains(string(left), "make *"), string(left))
+}

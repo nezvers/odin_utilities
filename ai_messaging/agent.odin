@@ -74,6 +74,7 @@ AgentConfig :: struct {
     prompt_file: string,                 // file with the text appended to the system prompt: who it is, what the channel is
     log_file: string,                    // stderr of Claude Code goes here ("" = nowhere)
     partial: bool,                       // also the text while it is being written (PARTIAL events)
+    denied: string,                      // rules Claude Code refuses by itself, "Bash(git push *),..." ("" = none)
     ask: bool,                           // Claude Code asks the channel program before what it would ask a person (permission.odin)
 }
 
@@ -170,6 +171,9 @@ AgentCommand :: proc(config: AgentConfig, allocator := context.temp_allocator) -
     append(&command, fmt.aprintf("--tools=%s", tools, allocator = allocator))
     allowed: string = "mcp__amsg" if ahead == "" else fmt.aprintf("mcp__amsg,%s", ahead, allocator = allocator)
     append(&command, "--allowedTools", allowed)
+    if config.denied != "" {
+        append(&command, "--disallowedTools", config.denied)
+    }
     if config.prompt_file != "" {
         append(&command, "--append-system-prompt-file", config.prompt_file)
     }

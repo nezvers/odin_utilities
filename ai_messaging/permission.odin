@@ -13,14 +13,17 @@ import "core:testing"
 
 PERMISSION_WAIT_MS :: 10 * 60 * 1000     // an unanswered question is a no
 PERMISSION_TEXT_MAX :: 1700
+PERMISSION_SUBJECT_MAX :: 16000          // the rules see all of a command, also what is too long to show
 
 Permission :: struct {
     active: bool,
     socket: net.TCP_Socket,              // the tool call that waits
     since_ms: i64,
     kind: QuestionKind,                  // what the rules of question.odin look at
-    subject: [PERMISSION_TEXT_MAX]byte,
+    subject: [PERMISSION_SUBJECT_MAX]byte,
     subject_length: int,
+    folder: [600]byte,                   // the agent's
+    folder_length: int,
 }
 
 // What the agent wants, in full where it fits: what is approved must be what was read (temp allocator).
@@ -57,7 +60,7 @@ PermissionRequest :: proc(name: string, input: json.Object) -> string {
         kind = .CHANGE
         subject, _ = input["file_path"].(json.String)
     }
-    if len(subject) > PERMISSION_TEXT_MAX || strings.contains_rune(subject, 0) {
+    if len(subject) > PERMISSION_SUBJECT_MAX || strings.contains_rune(subject, 0) {
         kind, subject = .OTHER, ""
     }
     return strings.join({fmt.tprint(int(kind)), subject, PermissionText(name, input)}, "\x00", context.temp_allocator)
@@ -72,19 +75,25 @@ PermissionAsk :: proc(s: ^Session, request: ^ControlRequest, now_ms: i64) {
     }
     kind: QuestionKind = .RUN if fields[0] == "1" else (.CHANGE if fields[0] == "2" else .OTHER)
     subject, what: string = fields[1], fields[2]
+    folder, error := os.get_absolute_path(s.config.agent_dir, context.temp_allocator)
+    if error != nil {
+        folder = s.config.agent_dir
+    }
+    RulesUse(&s.rules, folder)
     if kind == .CHANGE {
         // a rule for changes is for the agent's own folder only
-        folder, error := os.get_absolute_path(s.config.agent_dir, context.temp_allocator)
-        if error != nil {
-            kind = .OTHER
-        } else if _, within := PathWithin(folder, subject); !within {
+        if _, within := PathWithin(folder, subject); !within {
             kind = .OTHER
         }
     }
+    verdict: RuleVerdict = RulesJudge(&s.rules, folder, kind, subject)
     switch {
-    case !s.config.nobody_to_ask && RulesAllow(&s.rules, kind, subject):
+    case verdict == .DENY:
+        ControlReply(request, "refused by a rule of the person (never): do not try it another way")
+        SessionNote(s, .INFO, fmt.tprintf("refused by your rule: %s", what))
+    case verdict == .ALLOW:
         ControlReply(request, "allow")
-    case s.config.agent_allow_all:
+    case s.config.agent_allow_all && verdict != .ASK:
         ControlReply(request, "allow")
     case s.config.nobody_to_ask:
         ControlReply(request, "refused: nobody is at this device to say yes (it would need --agent-allow all)")
@@ -94,7 +103,8 @@ PermissionAsk :: proc(s: ^Session, request: ^ControlRequest, now_ms: i64) {
     case:
         s.permission = {active = true, socket = request.socket, since_ms = now_ms, kind = kind}
         s.permission.subject_length = copy(s.permission.subject[:], subject)
-        SessionNote(s, .INFO, QuestionText(&s.rules, "your agent", kind, subject, what))
+        s.permission.folder_length = copy(s.permission.folder[:], folder)
+        SessionNote(s, .INFO, QuestionText(&s.rules, folder, "your agent", kind, subject, what))
     }
 }
 
@@ -109,7 +119,7 @@ PermissionEnd :: proc(s: ^Session, reply: string) {
 // `--yes tool` / `--no tool`, for your own agent or a borrowed one (embed.odin). False: nothing waits.
 SessionToolAnswer :: proc(s: ^Session, accept: bool, now_ms: i64, reason: string = "") -> bool {
     if s.permission.active {
-        PermissionEnd(s, "allow" if accept else ("the person said no" if reason == "" else fmt.tprintf("the person said no: %s", reason)))
+        PermissionEnd(s, "allow" if accept else ("the person said no. Stop here and wait for what they say." if reason == "" else fmt.tprintf("the person said no: %s", reason)))
         return true
     }
     return EmbedAnswer(s, accept, now_ms, reason)

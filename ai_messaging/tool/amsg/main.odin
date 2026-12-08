@@ -425,6 +425,9 @@ main :: proc() {
     }
 
     session_config.excludes = excludes[:exclude_count]
+    if settings, error := os.user_config_dir(context.allocator); error == nil {
+        session_config.rules_file = fmt.aprintf("%s/amsg/permissions.txt", settings)
+    }
     session_config.nobody_to_ask = headless              // --ask and --headless read no keyboard
     program, program_error := os.get_executable_path(context.allocator)
     folder, folder_error := os.get_working_directory(context.allocator)
@@ -878,6 +881,13 @@ IsToolCommand :: proc(raw: string) -> bool {
     return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
 
+// The rules a command shows and changes: those of the folder an agent works in here.
+UseRules :: proc() {
+    folder: string = session.embed.folder if session.embed.folder != "" else session.config.agent_dir
+    full, error := os.get_absolute_path(folder, context.temp_allocator)
+    ai.RulesUse(&session.rules, full if error == nil else folder)
+}
+
 // A line of a prompt that is being pasted: "--end" sets it, "--abort" forgets it.
 PasteLine :: proc(raw: string) {
     switch strings.trim_space(raw) {
@@ -1040,8 +1050,18 @@ Command :: proc(m: ^ai.Messenger, raw: string, now: i64) {
             Info("usage: --listen mentions|all|none")
         }
     case line == "--allowed":
+        UseRules()
         Info(ai.RulesText(&session.rules))
+    case strings.has_prefix(line, "--allow ") || strings.has_prefix(line, "--never ") || strings.has_prefix(line, "--always-ask "):
+        UseRules()
+        verb: ai.RuleVerb = .ALLOW if strings.has_prefix(line, "--allow ") else (.DENY if strings.has_prefix(line, "--never ") else .ASK)
+        if !ai.RulesAdd(&session.rules, line[strings.index_byte(line, ' ') + 1:], verb) {
+            Info("that rule is too long, or there are too many (--forget)")
+        } else {
+            Info(ai.RulesText(&session.rules))
+        }
     case line == "--forget" || strings.has_prefix(line, "--forget "):
+        UseRules()
         what: string = strings.trim_space(line[len("--forget"):])
         if !ai.RulesForget(&session.rules, what) {
             Info("usage: --forget <rule as --allowed shows it>|changes|all")

@@ -15,3 +15,6 @@
 - [x] (medium) `--agent-tools Bash` on Windows also asks for `PowerShell` (Claude Code offered no `Bash` there).
 - [x] (medium) Your own agent's commands and changes wait for `--yes tool` (`--agent-allow all` turns it off).
 - [x] (medium) Answer an agent with 1/2/3 or a reason; "2" remembers rules for the session.
+- [x] (medium) Command rules like Claude Code's: allow / ask / deny, exact and `*`, read only commands, kept per repository.
+- [ ] (low) Path rules for reading and changing files (`Read(...)`, `Edit(...)` in Claude Code).
+- [ ] (low) A plain "no" interrupts the turn instead of only telling the agent to stop.

@@ -50,7 +50,8 @@ An agent of another device that works HERE (it runs there, on their account; its
   --embed pc [model]            ask for it; what you type goes to it, --dismiss ends it    (at start: --embed pc [--ask "one task"])
   1 / 2 / 3                     answer when it wants to run or change something: yes, yes and don't ask again, no;
                                 "2 odin version" names what not to ask about; any other text is no, with that as the reason
-  --allowed / --forget <rule>   what was allowed with 2, and taking it back
+  --allow R / --never R / --always-ask R    command rules as in Claude Code: "git status" exact, "git push *" all that start so
+  --allowed / --forget <rule>   the rules (kept per repository), and taking one back
   --agent-allow ask|all           ask (default), or let its tools run without a question
   --embed-allow ask|read|edit|all   what it may do without asking (default ask; at start also --embed-dir folder)
   at start, on the lender: --lend alice (lent without asking; needs a password), else --yes agent when they ask
