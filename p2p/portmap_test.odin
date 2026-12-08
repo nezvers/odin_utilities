@@ -1,6 +1,7 @@
 #+build !js
 package p2p
 
+import "base:intrinsics"
 import "core:fmt"
 import "core:net"
 import "core:strconv"
@@ -93,6 +94,11 @@ PortMapTextTest :: proc(t: ^testing.T) {
 // A router on loopback that speaks PCP, then NAT-PMP only, over UDP.
 @(private = "file")
 FakeRouter :: struct {
+    // what it saw, told when the test fails: a runner is not at hand
+    running: bool,
+    received, sent, last_length: int,
+    first_byte: u8,
+    send_error: net.UDP_Send_Error,
     socket: net.UDP_Socket,
     speaks_pcp: bool,
     address: net.IP4_Address,       // the public address it reports
@@ -100,15 +106,27 @@ FakeRouter :: struct {
 }
 
 @(private = "file")
+router_send :: proc(router: ^FakeRouter, reply: []byte, to: net.Endpoint) {
+    if _, error := net.send_udp(router.socket, reply, to); error != nil {
+        router.send_error = error
+    } else {
+        router.sent += 1
+    }
+}
+
+@(private = "file")
 FakeRouterRun :: proc(router: ^FakeRouter) {
     buffer: [128]byte
     start: i64 = LinkNow()
-    for !router.done && LinkNow() - start < 5000 {
+    intrinsics.atomic_store(&router.running, true)
+    for !router.done && LinkNow() - start < 20000 {
         length, from, error := net.recv_udp(router.socket, buffer[:])
         if error != nil || length <= 0 {
             time.sleep(time.Millisecond)
             continue
         }
+        router.received += 1
+        router.last_length, router.first_byte = length, buffer[0]
         reply: [PORTMAP_PCP_SIZE]byte
         switch {
         case buffer[0] == 2 && length >= PORTMAP_PCP_SIZE:
@@ -116,7 +134,7 @@ FakeRouterRun :: proc(router: ^FakeRouter) {
                 // NAT-PMP only: "unsupported version"
                 reply[1] = 0x81
                 reply[3] = 1
-                net.send_udp(router.socket, reply[:8], from)
+                router_send(router, reply[:8], from)
                 continue
             }
             reply[0] = 2
@@ -128,17 +146,17 @@ FakeRouterRun :: proc(router: ^FakeRouter) {
             PutU16BE(reply[42:], GetU16BE(buffer[42:]) + 100)
             reply[54], reply[55] = 0xFF, 0xFF
             copy(reply[56:60], router.address[:])
-            net.send_udp(router.socket, reply[:], from)
+            router_send(router, reply[:], from)
         case buffer[0] == 0 && buffer[1] == 0:
             reply[1] = 128
             copy(reply[8:12], router.address[:])
-            net.send_udp(router.socket, reply[:12], from)
+            router_send(router, reply[:12], from)
         case buffer[0] == 0 && buffer[1] == 1:
             reply[1] = 129
             PutU16BE(reply[8:], GetU16BE(buffer[4:]))
             PutU16BE(reply[10:], GetU16BE(buffer[4:]) + 200)
             PutU32BE(reply[12:], GetU32BE(buffer[8:]))
-            net.send_udp(router.socket, reply[:16], from)
+            router_send(router, reply[:16], from)
         }
     }
 }
@@ -154,10 +172,17 @@ TestRouterUdp :: proc(t: ^testing.T, speaks_pcp: bool, expected: PortMapProtocol
     router: FakeRouter = {socket = socket, speaks_pcp = speaks_pcp, address = {203, 0, 113, 7}}
     worker: ^thread.Thread = thread.create_and_start_with_poly_data(&router, FakeRouterRun)
     defer thread.destroy(worker)
+    // a loaded computer may take seconds to start a thread (GitHub's Windows): not part of what is tested
+    for waited := LinkNow(); !intrinsics.atomic_load(&router.running) && LinkNow() - waited < 10000; {
+        time.sleep(time.Millisecond)
+    }
 
     state: ^PortMapState = new(PortMapState)
     defer free(state)
-    testing.expect(t, PortMapTryUdp(state, endpoint, {192, 168, 1, 20}, 4000, 1500))
+    started: i64 = LinkNow()
+    mapped: bool = PortMapTryUdp(state, endpoint, {192, 168, 1, 20}, 4000, 4000)
+    testing.expectf(t, mapped, "after %d ms: router at %v running %v received %d (last %d bytes, version %d) sent %d send error %v", LinkNow() - started, endpoint,
+        router.running, router.received, router.last_length, router.first_byte, router.sent, router.send_error)
     testing.expect_value(t, state.protocol, expected)
     testing.expect_value(t, state.external, net.Endpoint{address = net.IP4_Address{203, 0, 113, 7}, port = expected_port})
     router.done = true
