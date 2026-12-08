@@ -14,3 +14,4 @@
 - [x] (medium) Tool calls, changed lines and the start of the output show without `--verbose`.
 - [x] (medium) `--agent-tools Bash` on Windows also asks for `PowerShell` (Claude Code offered no `Bash` there).
 - [x] (medium) Your own agent's commands and changes wait for `--yes tool` (`--agent-allow all` turns it off).
+- [x] (medium) Answer an agent with 1/2/3 or a reason; "2" remembers rules for the session.

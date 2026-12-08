@@ -7,6 +7,7 @@ package ai_messaging
 import "core:encoding/json"
 import "core:fmt"
 import "core:net"
+import "core:os"
 import "core:strings"
 import "core:testing"
 
@@ -17,6 +18,9 @@ Permission :: struct {
     active: bool,
     socket: net.TCP_Socket,              // the tool call that waits
     since_ms: i64,
+    kind: QuestionKind,                  // what the rules of question.odin look at
+    subject: [PERMISSION_TEXT_MAX]byte,
+    subject_length: int,
 }
 
 // What the agent wants, in full where it fits: what is approved must be what was read (temp allocator).
@@ -40,19 +44,57 @@ PermissionText :: proc(name: string, input: json.Object) -> string {
     return fmt.tprintf("%s\n(NOT SHOWN: %d more bytes of it)", text[:cut], len(text) - cut)
 }
 
+// What the bridge sends: the kind, what rules look at, what the person reads. A command too long to be shown whole has no subject, so that
+// no rule covers what was not read.
+PermissionRequest :: proc(name: string, input: json.Object) -> string {
+    kind: QuestionKind = .OTHER
+    subject: string
+    switch name {
+    case "Bash", "PowerShell":
+        kind = .RUN
+        subject, _ = input["command"].(json.String)
+    case "Edit", "Write":
+        kind = .CHANGE
+        subject, _ = input["file_path"].(json.String)
+    }
+    if len(subject) > PERMISSION_TEXT_MAX || strings.contains_rune(subject, 0) {
+        kind, subject = .OTHER, ""
+    }
+    return strings.join({fmt.tprint(int(kind)), subject, PermissionText(name, input)}, "\x00", context.temp_allocator)
+}
+
 // A call of the agent asks to be allowed.
 PermissionAsk :: proc(s: ^Session, request: ^ControlRequest, now_ms: i64) {
+    fields: []string = strings.split_n(request.args, "\x00", 3, context.temp_allocator)
+    if len(fields) != 3 {
+        ControlReply(request, "refused: not a question")
+        return
+    }
+    kind: QuestionKind = .RUN if fields[0] == "1" else (.CHANGE if fields[0] == "2" else .OTHER)
+    subject, what: string = fields[1], fields[2]
+    if kind == .CHANGE {
+        // a rule for changes is for the agent's own folder only
+        folder, error := os.get_absolute_path(s.config.agent_dir, context.temp_allocator)
+        if error != nil {
+            kind = .OTHER
+        } else if _, within := PathWithin(folder, subject); !within {
+            kind = .OTHER
+        }
+    }
     switch {
+    case !s.config.nobody_to_ask && RulesAllow(&s.rules, kind, subject):
+        ControlReply(request, "allow")
     case s.config.agent_allow_all:
         ControlReply(request, "allow")
     case s.config.nobody_to_ask:
         ControlReply(request, "refused: nobody is at this device to say yes (it would need --agent-allow all)")
-        SessionNote(s, .INFO, fmt.tprintf("refused, nobody can be asked here (--agent-allow all says yes ahead): %s", request.args))
+        SessionNote(s, .INFO, fmt.tprintf("refused, nobody can be asked here (--agent-allow all says yes ahead): %s", what))
     case s.permission.active:
         ControlReply(request, "refused: another call waits for an answer")
     case:
-        s.permission = {active = true, socket = request.socket, since_ms = now_ms}
-        SessionNote(s, .INFO, fmt.tprintf("your agent wants to %s\n--yes tool or --no tool", request.args))
+        s.permission = {active = true, socket = request.socket, since_ms = now_ms, kind = kind}
+        s.permission.subject_length = copy(s.permission.subject[:], subject)
+        SessionNote(s, .INFO, QuestionText(&s.rules, "your agent", kind, subject, what))
     }
 }
 
@@ -65,12 +107,12 @@ PermissionEnd :: proc(s: ^Session, reply: string) {
 }
 
 // `--yes tool` / `--no tool`, for your own agent or a borrowed one (embed.odin). False: nothing waits.
-SessionToolAnswer :: proc(s: ^Session, accept: bool, now_ms: i64) -> bool {
+SessionToolAnswer :: proc(s: ^Session, accept: bool, now_ms: i64, reason: string = "") -> bool {
     if s.permission.active {
-        PermissionEnd(s, "allow" if accept else "the person said no")
+        PermissionEnd(s, "allow" if accept else ("the person said no" if reason == "" else fmt.tprintf("the person said no: %s", reason)))
         return true
     }
-    return EmbedAnswer(s, accept, now_ms)
+    return EmbedAnswer(s, accept, now_ms, reason)
 }
 
 // Every frame: a question nobody answers, or whose agent is gone, ends as a no.
@@ -96,10 +138,10 @@ PermissionTest :: proc(t: ^testing.T) {
         return "allow" if strings.contains(args, "echo") else "the person said no", true
     }
     allowed, _ := McpHandle(transmute([]byte)string(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"approve","arguments":{"tool_name":"Bash","input":{"command":"echo 1\necho 2","timeout":5000}}}}`), answer, &log)
-    testing.expect_value(t, log[0], "approve: run: echo 1\necho 2")
+    testing.expect_value(t, log[0], "approve: 1\x00echo 1\necho 2\x00run: echo 1\necho 2")
     testing.expect(t, strings.contains(allowed, `\"behavior\":\"allow\"`) && strings.contains(allowed, "5000"), allowed)
     refused, _ := McpHandle(transmute([]byte)string(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"approve","arguments":{"tool_name":"Write","input":{"file_path":"a","content":"x"}}}}`), answer, &log)
-    testing.expect_value(t, log[1], "approve: write a\n+ x")
+    testing.expect_value(t, log[1], "approve: 2\x00a\x00write a\n+ x")
     testing.expect(t, strings.contains(refused, `\"behavior\":\"deny\"`) && strings.contains(refused, "the person said no"), refused)
     value, _ := json.parse_string(`{"command":"x"}`, .JSON, false, context.temp_allocator)
     object: json.Object = value.(json.Object)

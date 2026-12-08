@@ -48,8 +48,9 @@ Your agent (Claude Code, one per terminal, private to you):
   --prompts                     what is set, and the triggers
 An agent of another device that works HERE (it runs there, on their account; its commands and files are yours):
   --embed pc [model]            ask for it; what you type goes to it, --dismiss ends it    (at start: --embed pc [--ask "one task"])
-  --yes tool / --no tool        answer when it wants to run or change something
-  --yes tool / --no tool          your own agent (--agent-tools) asks before commands and changes: answer it
+  1 / 2 / 3                     answer when it wants to run or change something: yes, yes and don't ask again, no;
+                                "2 odin version" names what not to ask about; any other text is no, with that as the reason
+  --allowed / --forget <rule>   what was allowed with 2, and taking it back
   --agent-allow ask|all           ask (default), or let its tools run without a question
   --embed-allow ask|read|edit|all   what it may do without asking (default ask; at start also --embed-dir folder)
   at start, on the lender: --lend alice (lent without asking; needs a password), else --yes agent when they ask

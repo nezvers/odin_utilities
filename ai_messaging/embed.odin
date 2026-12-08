@@ -685,7 +685,14 @@ EmbedOnJob :: proc(s: ^Session, job: u32, message: string, now_ms: i64) {
         return
     }
     _, inside := PathWithin(e.folder, fields[1])
-    switch EmbedJudge(e.allow, tool, inside) {
+    judged: EmbedVerdict = EmbedJudge(e.allow, tool, inside)
+    if judged == .ASK {
+        kind, subject := EmbedKind(e.folder, message)
+        if RulesAllow(&s.rules, kind, subject) {
+            judged = .RUN
+        }
+    }
+    switch judged {
     case .RUN:
         EmbedExecute(s, job, message, now_ms)
     case .REFUSE:
@@ -693,12 +700,22 @@ EmbedOnJob :: proc(s: ^Session, job: u32, message: string, now_ms: i64) {
     case .ASK:
         e.question = {active = true, id = job, since_ms = now_ms}
         e.question.length = copy(e.question.data[:], message)
-        SessionNote(s, .INFO, fmt.tprintf("the agent wants to %s%s   --yes tool or --no tool", EmbedDescribe(message), " (outside the folder)" if tool != "shell" && !inside else ""))
+        kind, subject := EmbedKind(e.folder, message)
+        what: string = fmt.tprintf("%s%s", EmbedDescribe(message), " (outside the folder)" if tool != "shell" && !inside else "")
+        if tool == "edit" {
+            what = fmt.tprintf("%s\n%s", what, ViewChange(fields[2], fields[3]))
+        } else if tool == "write" {
+            what = fmt.tprintf("%s\n%s", what, ViewLines(fields[2], "+ ", VIEW_CHANGE))
+        }
+        if len(what) > PERMISSION_TEXT_MAX {
+            what = fmt.tprintf("%s\n(NOT SHOWN: %d more bytes of it)", what[:PERMISSION_TEXT_MAX], len(what) - PERMISSION_TEXT_MAX)
+        }
+        SessionNote(s, .INFO, QuestionText(&s.rules, "the agent", kind, subject, what))
     }
 }
 
 // The person's answer to a question about a call. False: nothing was waiting.
-EmbedAnswer :: proc(s: ^Session, accept: bool, now_ms: i64) -> bool {
+EmbedAnswer :: proc(s: ^Session, accept: bool, now_ms: i64, reason: string = "") -> bool {
     e: ^Embed = &s.embed
     if !e.question.active {
         return false
@@ -707,9 +724,30 @@ EmbedAnswer :: proc(s: ^Session, accept: bool, now_ms: i64) -> bool {
     if accept {
         EmbedExecute(s, e.question.id, string(e.question.data[:e.question.length]), now_ms)
     } else {
-        EmbedReply(s, e.question.id, "error: the person said no")
+        EmbedReply(s, e.question.id, "error: the person said no" if reason == "" else fmt.tprintf("error: the person said no: %s", reason))
     }
     return true
+}
+
+// What the rules of question.odin look at. A command too long to be shown whole has no subject.
+@(private)
+EmbedKind :: proc(folder: string, message: string) -> (kind: QuestionKind, subject: string) {
+    fields, _ := EmbedFields(message)
+    switch fields[0] {
+    case "shell":
+        if len(fields[1]) <= PERMISSION_TEXT_MAX - 100 {
+            return .RUN, fields[1]
+        }
+    case "write", "edit":
+        if _, within := PathWithin(folder, fields[1]); within {
+            return .CHANGE, fields[1]
+        }
+    }
+    return .OTHER, ""
+}
+
+EmbedQuestion :: proc(s: ^Session) -> (kind: QuestionKind, subject: string) {
+    return EmbedKind(s.embed.folder, string(s.embed.question.data[:s.embed.question.length]))
 }
 
 @(private)
@@ -1327,7 +1365,7 @@ EmbedSessionTest :: proc(t: ^testing.T) {
     testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
         return nodes[0].session.embed.question.active
     }))
-    testing.expect(t, NoteHas(alice, "the agent wants to list .. (outside the folder)"))
+    testing.expect(t, NoteHas(alice, "|  list .. (outside the folder)"))
     testing.expect(t, EmbedAnswer(alice.session, false, p2p.LinkNow()))
     testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
         return nodes[0].session.embed.turns == 5
@@ -1338,7 +1376,7 @@ EmbedSessionTest :: proc(t: ^testing.T) {
     testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
         return nodes[0].session.embed.question.active
     }))
-    testing.expect(t, NoteHas(alice, "the agent wants to write made.txt (9 bytes)"))
+    testing.expect(t, NoteHas(alice, "|  write made.txt (9 bytes)"))
     testing.expect(t, EmbedAnswer(alice.session, false, p2p.LinkNow()))
     testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
         return nodes[0].session.embed.turns == 6

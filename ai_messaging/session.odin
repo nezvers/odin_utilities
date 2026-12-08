@@ -121,6 +121,7 @@ PendingRequest :: struct {
 }
 
 Session :: struct {
+    rules: AllowRules,                   // "don't ask again", until the program ends (question.odin)
     permission: Permission,              // a call of your own agent that waits for your yes (permission.odin)
     m: ^Messenger,
     config: SessionConfig,

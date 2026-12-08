@@ -85,7 +85,7 @@ McpHandle :: proc(line: []byte, call: McpCall, user: rawptr, tools: string = MCP
         if name == "approve" {
             tool, _ := arguments["tool_name"].(json.String)
             input, _ := arguments["input"].(json.Object)
-            reply, reached := call(user, "approve", PermissionText(tool, input))
+            reply, reached := call(user, "approve", PermissionRequest(tool, input))
             encoded, marshal_error := json.marshal(input, {}, context.temp_allocator)
             decision: string = fmt.tprintf(`{{"behavior":"deny","message":%s}}`, JsonQuote(reply))
             if reached && reply == "allow" && marshal_error == nil {
