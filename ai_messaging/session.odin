@@ -133,7 +133,7 @@ Session :: struct {
     watchers: [MAX_WATCHERS]u8,          // members that get the idle reports of MY agent
     watcher_count: int,
     watching: [MAX_MEMBERS]bool,         // members whose idle reports I get (they agreed)
-    asked: [MAX_MEMBERS]bool,            // I asked that member about its agent and wait: its next status is the answer
+    asked: [MAX_MEMBERS]AgentAction,     // what I asked of that member's agent and wait for (.NONE: nothing)
     spawn_watch: bool,                   // `--subscribe_spawned`: my agent is told when an agent of the channel starts or ends (everybody already sees those, no consent needed)
     turn_text: [AGENT_REPORT_MAX]byte,   // what the agent said since its last tool call: the end of its turn
     turn_text_length: int,
@@ -683,7 +683,7 @@ SessionOnEvent :: proc(s: ^Session, event: ^Event, now_ms: i64) {
             s.members[event.member] = {}
             s.watching[event.member] = false
             s.report_in_length[event.member] = 0
-            s.asked[event.member] = false
+            s.asked[event.member] = .NONE
             SessionWatcherRemove(s, event.member)
         }
     case .TEXT:
@@ -722,14 +722,20 @@ SessionOnEvent :: proc(s: ^Session, event: ^Event, now_ms: i64) {
             note: string = EventNote(event)
             if strings.has_prefix(note, "idle reports") {
                 s.watching[event.member] = note == "idle reports on"
+                if s.asked[event.member] == .SUBSCRIBE_IDLE || s.asked[event.member] == .UNSUBSCRIBE_IDLE {
+                    s.asked[event.member] = .NONE
+                }
                 SessionNote(s, .INFO, fmt.tprintf("%s: %s", name, note))
                 return
             }
             if event.ok != was_running {
                 SessionSpawnedTell(s, fmt.tprintf("%s's agent %s%s", name, fmt.tprintf("started (%s)", text if text != "" else "default model") if event.ok else "ended", fmt.tprintf(": %s", note) if !event.ok && note != "" && note != "ended" && note != "dismissed" else ""))
             }
-            kind: SessionOutKind = .INFO if s.asked[event.member] else .NOTE
-            s.asked[event.member] = false
+            kind: SessionOutKind = .NOTE
+            if StatusAnswers(s.asked[event.member], note) {
+                kind = .INFO
+                s.asked[event.member] = .NONE
+            }
             if event.ok {
                 SessionNote(s, kind, fmt.tprintf("%s's agent is running (%s)%s", name, text, fmt.tprintf(": %s", note) if note != "" && note != "started" && note != "running" else ""))
             } else {
@@ -1122,9 +1128,24 @@ SessionAsk :: proc(s: ^Session, member: u8, action: AgentAction, model: string, 
     }
     sent: bool = MessengerSendAgentRequest(s.m, member, action, model, now_ms)
     if sent && int(member) < MAX_MEMBERS {
-        s.asked[member] = true
+        s.asked[member] = action
     }
     return sent
+}
+
+// Is a status with this note the answer to what was asked? A member also tells everybody when its agent starts or ends, and such news can
+// still be on the way when the question leaves: it must not be taken for the answer, which would then be hidden as news itself.
+StatusAnswers :: proc(asked: AgentAction, note: string) -> bool {
+    if asked == .NONE {
+        return false
+    }
+    switch note {
+    case "started", "running", "did not start":
+        return asked == .SPAWN
+    case "dismissed", "ended":
+        return asked == .DISMISS
+    }
+    return true                          // a refusal or "command sent": only ever sent to the one who asked
 }
 
 // ---------------------------------------------------------------------------------------------------------------- the loop
@@ -2440,12 +2461,20 @@ SessionQuietTest :: proc(t: ^testing.T) {
         testing.expectf(t, NoteCount(alice, "NOTE: echo: [amsg] You are online") == run + 1, "run %d", run)
         testing.expect_value(t, NoteCount(alice, "REPLY: echo: [amsg]"), 0)
         testing.expect_value(t, NoteCount(alice, "INFO: your agent is up"), 0)
+        // bob has heard of this start before it ends
+        if run == 0 {
+            testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
+                return NoteCount(nodes[1], "NOTE: alice's agent is running") == 1
+            }))
+        } else {
+            testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
+                return NoteCount(nodes[1], "NOTE: alice's agent is running") == 2
+            }))
+        }
         SessionDismiss(alice.session, p2p.LinkNow())
     }
-    // nobody asked bob's side: it is news. Asked, the same news is the answer.
-    testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
-        return NoteHas(nodes[1], "NOTE: alice's agent is running")
-    }))
+    // nobody asked bob's side: it is news. He asks while the news of the last dismissal is still on its way: that is not the answer, and
+    // the answer that comes after it is still shown.
     testing.expect(t, SessionAsk(bob.session, HOST_ID, .SPAWN, "", p2p.LinkNow()))
     testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
         return nodes[0].session.pending.active
@@ -2455,4 +2484,18 @@ SessionQuietTest :: proc(t: ^testing.T) {
     testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
         return NoteHas(nodes[1], "INFO: alice's agent is not running: declined")
     }))
+    testing.expect(t, !NoteHas(nodes[1], "INFO: alice's agent is not running: dismissed"))
+}
+
+@(test)
+StatusAnswersTest :: proc(t: ^testing.T) {
+    for note in ([?]string{"started", "running", "did not start"}) {
+        testing.expectf(t, StatusAnswers(.SPAWN, note) && !StatusAnswers(.DISMISS, note), "%q", note)
+    }
+    for note in ([?]string{"dismissed", "ended"}) {
+        testing.expectf(t, StatusAnswers(.DISMISS, note) && !StatusAnswers(.SPAWN, note), "%q", note)
+    }
+    for note in ([?]string{"declined", "no answer", "could not do it", "command sent"}) {
+        testing.expectf(t, StatusAnswers(.SPAWN, note) && StatusAnswers(.DISMISS, note) && !StatusAnswers(.NONE, note), "%q", note)
+    }
 }
