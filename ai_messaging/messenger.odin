@@ -2903,12 +2903,14 @@ MessengerForwardStalledTest :: proc(t: ^testing.T) {
     }
     testing.expect(t, PumpUntil(nodes, accepted))
     most: int
-    for _ in 0 ..< 400 {
+    // b is silent for a time, not for a number of turns: a 1 ms sleep can take 16, and after 6 s without an answer the link counts as lost
+    for stalled := time.tick_now(); time.tick_since(stalled) < time.Second; {
         NodeUpdate(host)
         NodeUpdate(a)
         most = max(most, host.m.forward_count)
         time.sleep(time.Millisecond)
     }
+    testing.expect(t, most > 0)                                                  // else nothing was tested
     testing.expect(t, most <= FILE_WINDOW_FORWARDED / FILE_CHUNK + MAX_OUT)     // one sender: its window and the ends of its files
     done := proc(nodes: []^Node) -> bool {
         return len(nodes[1].done) == MAX_OUT && len(nodes[2].done) == MAX_OUT
