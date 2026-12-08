@@ -508,7 +508,7 @@ SessionStartAgent :: proc(s: ^Session, chosen: string, prompt: string, embedded:
         command = s.config.agent_command,
         model = chosen,
         tools = "" if embedded else s.config.agent_tools,
-        partial = embedded,                              // the borrower reads along while it writes
+        partial = true,                                  // whoever it answers, here or the borrower, reads along while it writes
         working_dir = folder if embedded else s.config.agent_dir,
         mcp_config = config_path,
         prompt_file = prompt_path,
@@ -1216,8 +1216,10 @@ SessionUpdate :: proc(s: ^Session, now_ms: i64) {
                 EmbedPost(s, s.embed.guest, .REPLY, 1 if event.streamed && !s.embed.stream_broken else 0, text)
                 s.embed.stream_broken = false
                 SessionNote(s, .NOTE, text)
+            } else if s.intro_done {
+                SessionNote(s, .WRITTEN if event.streamed else .REPLY, text)     // written: its fragments are on the screen
             } else {
-                SessionNote(s, .REPLY if s.intro_done else .NOTE, text)
+                SessionNote(s, .NOTE, text)
             }
             // the end of the turn: what it says after its last tool call
             if s.turn_text_length > 0 && s.turn_text_length < len(s.turn_text) {
@@ -1227,8 +1229,12 @@ SessionUpdate :: proc(s: ^Session, now_ms: i64) {
             s.turn_text_length += copy(s.turn_text[s.turn_text_length:], text)
         case .PARTIAL:
             // one that does not fit in the queue breaks the stream of this text: the whole of it is then sent to be shown
-            if s.embed.lend == .ACTIVE && !s.embed.stream_broken && !EmbedPost(s, s.embed.guest, .PARTIAL, 0, string(event.text[:event.text_length])) {
-                s.embed.stream_broken = true
+            if s.embed.lend == .ACTIVE {
+                if !s.embed.stream_broken && !EmbedPost(s, s.embed.guest, .PARTIAL, 0, string(event.text[:event.text_length])) {
+                    s.embed.stream_broken = true
+                }
+            } else if s.intro_done {
+                SessionNote(s, .PARTIAL, string(event.text[:event.text_length]))
             }
         case .TOOL:
             SessionNote(s, .TOOL, text)
@@ -2522,4 +2528,50 @@ StatusAnswersTest :: proc(t: ^testing.T) {
     for note in ([?]string{"declined", "no answer", "could not do it", "command sent"}) {
         testing.expectf(t, StatusAnswers(.SPAWN, note) && StatusAnswers(.DISMISS, note) && !StatusAnswers(.NONE, note), "%q", note)
     }
+}
+
+@(test)
+SessionOwnStreamTest :: proc(t: ^testing.T) {
+    fake: string = FakeAgent()
+    testing.expect(t, fake != "")
+    if fake == "" {
+        return
+    }
+    random: [4]byte
+    crypto.rand_bytes(random[:])
+    channel: string = fmt.aprintf("ownstream-%x", string(random[:]))
+    defer delete(channel)
+    folder: string = TempFolder("ownstream")
+    defer os.remove_all(folder)
+    defer delete(folder)
+    agent_dir: string = fmt.aprintf("%s/agent", folder)
+    defer delete(agent_dir)
+    alice: ^Node = NodeOpen({channel = channel, name = "alice", role = .HOST, lan = true, receive_dir = folder})
+    testing.expect(t, alice != nil)
+    defer NodeClose(alice)
+    alice.session = new(Session)
+    defer free(alice.session)
+    testing.expect(t, SessionInit(alice.session, alice.m, {agent_command = fake, agent_dir = agent_dir}))
+    defer SessionClose(alice.session, p2p.LinkNow())
+    nodes: []^Node = {alice}
+    testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
+        return MessengerReady(nodes[0].m)
+    }))
+    message, ok := SessionSpawn(alice.session, "", p2p.LinkNow())
+    testing.expect(t, ok, message)
+    testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
+        return nodes[0].session.intro_done
+    }))
+    testing.expect(t, SessionLine(alice.session, "stream:one two three", p2p.LinkNow()))
+    testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
+        return NoteHas(nodes[0], "WRITTEN: one two three")
+    }))
+    streamed: strings.Builder = strings.builder_make(context.temp_allocator)
+    for note in alice.notes {
+        if strings.has_prefix(note, "PARTIAL: ") {
+            strings.write_string(&streamed, note[len("PARTIAL: "):])
+        }
+        testing.expectf(t, !strings.has_prefix(note, "REPLY: one"), "shown twice: %s", note)
+    }
+    testing.expect_value(t, strings.to_string(streamed), "one two three")
 }
