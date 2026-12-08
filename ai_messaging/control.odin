@@ -12,6 +12,7 @@ import "base:runtime"
 import "core:crypto"
 import "core:fmt"
 import "core:net"
+import "core:os"
 import "core:strconv"
 import "core:strings"
 import "core:sync"
@@ -99,8 +100,8 @@ ControlPoll :: proc(server: ^ControlServer, request: ^ControlRequest) -> bool {
     text: string = string(request.data[:request.length])
     first: int = strings.index_byte(text, '\n')
     if first < 0 || text[:first] != string(server.token[:]) {
-        net.send_tcp(client, transmute([]byte)string("denied"))
-        net.close(client)
+        request.socket = client
+        ControlReply(request, "denied")
         return false
     }
     rest: string = text[first + 1:]
@@ -110,8 +111,11 @@ ControlPoll :: proc(server: ^ControlServer, request: ^ControlRequest) -> bool {
     return true
 }
 
+// The caller reads until the answer ends. Closing alone does not end it while a program started meanwhile holds a copy of the connection
+// (handles are inherited), shutting the sending side down does.
 ControlReply :: proc(request: ^ControlRequest, text: string) {
     net.send_tcp(request.socket, transmute([]byte)text)
+    net.shutdown(request.socket, .Send)
     net.close(request.socket)
 }
 
@@ -230,4 +234,31 @@ ControlTest :: proc(t: ^testing.T) {
     // only this computer
     _, remote_ok := ControlCall("192.0.2.1:9999", ControlToken(&server), "say", "x")
     testing.expect(t, !remote_ok)
+}
+
+// A program started while a call waits gets a copy of the connection (every socket is inherited on Windows): the answer must still end.
+@(test)
+ControlReplyEndsTest :: proc(t: ^testing.T) {
+    server: ControlServer
+    testing.expect(t, ControlOpen(&server))
+    defer ControlClose(&server)
+    job: ControlJob = {address = fmt.tprintf("127.0.0.1:%d", server.port), token = ControlToken(&server), command = "who"}
+    worker: ^thread.Thread = thread.create_and_start_with_data(&job, ControlJobRun)
+    defer thread.destroy(worker)
+    request: ^ControlRequest = new(ControlRequest)
+    defer free(request)
+    for !ControlPoll(&server, request) {
+        time.sleep(time.Millisecond)
+    }
+    command: []string = {"cmd", "/c", "ping -n 5 127.0.0.1 >nul"} if ODIN_OS == .Windows else {"sh", "-c", "sleep 4"}
+    child, error := os.process_start({command = command})
+    testing.expect(t, error == nil)
+    started: time.Tick = time.tick_now()
+    ControlReply(request, "the answer")
+    thread.join(worker)
+    waited: time.Duration = time.tick_since(started)
+    testing.expect(t, job.ok && job.response == "the answer")
+    testing.expectf(t, waited < 2 * time.Second, "the caller waited %v for the end of the answer", waited)
+    delete(job.response)
+    _, _ = os.process_wait(child)
 }
