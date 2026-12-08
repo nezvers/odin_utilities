@@ -37,6 +37,7 @@ WebBuildCheckResult :: struct {
     status: WebBuildCheckStatus,
     message: string,        // temp allocator
     browser: string,        // the browser that loaded the page: "chrome", "edge" or "firefox"
+    log: string,            // what the page wrote to its console (its end, see browser_drive.DriverLog), temp allocator
 }
 
 @(private = "file")
@@ -58,7 +59,7 @@ WebBuildBrowserPick :: proc() -> (browser: browser_drive.Browser, found: bool) {
 // (an animation) needs a golden of a moment it reaches every time, or none. Fails a page
 // whose picture has fewer colors (a page that started and drew nothing: a resource that did not load is not an error of the console); 0 does not look at the picture. Allocates the message with the temp
 // allocator, and the driver (about 17 MB) for the time of the check.
-WebBuildCheck :: proc(config: WebBuildConfig, browser: Maybe(browser_drive.Browser) = nil, min_colors: int = 0, golden: string = "", update_golden: bool = false) -> WebBuildCheckResult {
+WebBuildCheck :: proc(config: WebBuildConfig, browser: Maybe(browser_drive.Browser) = nil, min_colors: int = 0, golden: string = "", update_golden: bool = false, until_log: string = "", until_ms: int = 60000) -> WebBuildCheckResult {
     chosen, found := browser.?
     if !found { chosen, found = WebBuildBrowserPick() }
     if !found || len(browser_drive.BrowserFind(chosen)) == 0 { return {status = .NO_BROWSER, message = "no Chrome, Edge or Firefox found: the page was not loaded"} }
@@ -103,7 +104,19 @@ WebBuildCheck :: proc(config: WebBuildConfig, browser: Maybe(browser_drive.Brows
         }
     }
     if started { browser_drive.DriverWait(driver, WEB_BUILD_CHECK_GRACE_MS) }
+    // a page that has work to do says when it is done
+    said: bool = until_log == ""
+    if started && !said {
+        until: time.Time = time.time_add(time.now(), time.Duration(until_ms) * time.Millisecond)
+        for !said && time.diff(time.now(), until) > 0 && len(browser_drive.DriverConsoleErrors(driver)) == 0 {
+            said = browser_drive.DriverWaitForLog(driver, until_log, WEB_BUILD_CHECK_POLL_MS) == .NONE
+        }
+    }
     errors: string = browser_drive.DriverConsoleErrors(driver)
+    page_log: string = strings.clone(browser_drive.DriverLog(driver), context.temp_allocator)
+    if len(errors) == 0 && started && !said {
+        return {status = .FAILED, browser = name, log = page_log, message = fmt.tprintf("the page did not write %q in %d ms", until_log, until_ms)}
+    }
     if len(errors) == 0 && !started {
         return {status = .FAILED, browser = name, message = fmt.tprintf("the page did not start in %d ms (window.odinStarted was never set) and wrote no console error", WEB_BUILD_CHECK_START_MS)}
     }
@@ -125,8 +138,8 @@ WebBuildCheck :: proc(config: WebBuildConfig, browser: Maybe(browser_drive.Brows
             }
         }
     }
-    if len(errors) == 0 { return {status = .PASSED, browser = name} }
-    return {status = .FAILED, browser = name, message = strings.clone(strings.trim_space(errors), context.temp_allocator)}
+    if len(errors) == 0 { return {status = .PASSED, browser = name, log = page_log} }
+    return {status = .FAILED, browser = name, log = page_log, message = strings.clone(strings.trim_space(errors), context.temp_allocator)}
 }
 
 // --- Tests ---

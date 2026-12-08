@@ -23,6 +23,7 @@ What is not obvious from the code of this library. The rules that hold for every
 
 ## Web pages
 - `tool/web` makes a page of any `demo_common` that builds for the web (the list of `tool/test`), writing a host package into the git ignored `web_demos/`. It takes over the desktop setup: other files of `demo_karl2d/` are copied (their `../x` imports re-pointed) and the top level lines of its `main` that assign to `demo_common` go into `init`, so keep such setup one statement per line. A page with JavaScript of its own is in `SCRIPTS`, a demo that cannot be a page in `NOT_PAGES`.
+- `--scripts` builds with `-define:DEMO_TEST=true`: the host steps a `kit.TestQueue` (`TestDemoBegin/Step/End` are `TestDemo` in parts; a page cannot loop), `SCRIPT_STEPS` frames per browser frame, and the tool reads the report back from the console (`web_build.WebBuildCheck` `until_log`). Capture steps are skipped on the web. 2026-12-08: all 26 pages pass; `tool/test` does not run it, run it after a change to the kit, the Karl2D glue or what a demo does on the web.
 - `--check` proves a start and a first drawing without console errors, no more: `font` passed it with no text (no WebGL shaders). Look at `--pictures` after a change to what pages draw.
 - Karl2D glue on the web: `MouseCapture` only records the wish, the next click captures (a browser refuses before one). The real capture has not been seen: a headless Chrome refuses it. (later) try the `fps_controller` page in a real browser.
 

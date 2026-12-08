@@ -42,10 +42,10 @@
             }
         },
         {
-            "name": "Run web (build and check every demo page)",
+            "name": "Run web (every demo script in its page)",
             "request": "launch",
             "preLaunchTask": "Build Web",
-            "args": ["--all", "--check"],
+            "args": ["--all", "--scripts"],
             "cwd": "${workspaceFolder}/..",
 
             // Default for Linux
