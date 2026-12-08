@@ -74,6 +74,7 @@ autostart_model: string
 headless: bool
 remote_names: [dynamic]string
 json_mode: bool
+verbose: bool                            // --verbose: also what happens by itself (joins, statuses, what the agent uses)
 auto_reconnect: bool
 reopen_requested: bool
 excludes: [MAX_EXCLUDES]string
@@ -176,6 +177,8 @@ main :: proc() {
             config.link.derp_only = true
         case "--json":
             json_mode = true
+        case "--verbose":
+            verbose = true
         case "--keep-exec":
             config.keep_executable = true
         case "--include-git":
@@ -319,7 +322,7 @@ main :: proc() {
     }
 
     if use_derp && config.derp_server == 0 {
-        Info("looking for the fastest DERP relay (free Tailscale relays, no account)...")
+        Detail("looking for the fastest DERP relay (free Tailscale relays, no account)...")
         candidates: [6]int = {4, 8, 1, 14, 22, 2}
         config.derp_server = p2p.DerpRace(candidates[:], 6000)
         if config.derp_server == 0 {
@@ -336,7 +339,7 @@ main :: proc() {
         fmt.eprintln("cannot open the UDP socket")
         os.exit(1)
     }
-    Info(fmt.tprintf("channel \"%s\" as %s, finding addresses%s...", config.channel, config.name, " and looking for a host" if config.role != .HOST else ""))
+    Detail(fmt.tprintf("channel \"%s\" as %s, finding addresses%s...", config.channel, config.name, " and looking for a host" if config.role != .HOST else ""))
     session_config.excludes = excludes[:exclude_count]
     session = new(ai.Session)
     if !ai.SessionInit(session, m, session_config) {
@@ -344,7 +347,7 @@ main :: proc() {
     }
     if session_config.log_dir != "" {
         if session.log.enabled {
-            Info(fmt.tprintf("logging to %s", ai.LogPath(&session.log)))
+            Detail(fmt.tprintf("logging to %s", ai.LogPath(&session.log)))
         } else {
             Info(fmt.tprintf("cannot write a log in %s: going on without one", session_config.log_dir))
         }
@@ -387,6 +390,13 @@ Json :: proc(text: string) -> string {
     return strings.to_string(builder)
 }
 
+// What the tool does by itself: nobody asked, so only --verbose (and programs, --json) see it.
+Detail :: proc(text: string) {
+    if verbose || json_mode {
+        Info(text)
+    }
+}
+
 // Something the tool says (not a message from a member).
 Info :: proc(text: string) {
     if json_mode {
@@ -419,6 +429,21 @@ ShowEvent :: proc(m: ^ai.Messenger, event: ^ai.Event) {
     if json_mode {
         ShowEventJson(m, event, text, name)
         return
+    }
+    // quiet: members talk, offer and send; the rest of the channel's life is for --verbose
+    if !verbose {
+        #partial switch event.kind {
+        case .CONNECTED, .MEMBER_JOINED, .MEMBER_LEFT, .FILE_PROGRESS:
+            return
+        case .FILE_OFFERED:
+            if m.config.auto_accept {
+                return                           // nothing to answer: the line that it arrived follows
+            }
+        case .FILE_DONE:
+            if event.ok && !event.incoming {
+                return
+            }
+        }
     }
     switch event.kind {
     case .NONE:
@@ -490,7 +515,7 @@ Loop :: proc(m: ^ai.Messenger, config: ai.MessengerConfig) {
         now: i64 = p2p.LinkNow()
         if m.demoted && reconnect_at == 0 {
             reconnect_at = now + 500
-            Info("another member started hosting this channel at the same moment: joining it as a guest")
+            Detail("another member started hosting this channel at the same moment: joining it as a guest")
         }
         if m.ended && auto_reconnect && reconnect_at == 0 {
             // a little time and a spread, so that not everybody tries to take over the channel at the same instant
@@ -500,7 +525,7 @@ Loop :: proc(m: ^ai.Messenger, config: ai.MessengerConfig) {
         if reopen_requested || reconnect_at != 0 && now >= reconnect_at {
             reopen_requested = false
             reconnect_at = 0
-            Info("reconnecting to the channel...")
+            Detail("reconnecting to the channel...")
             ai.MessengerClose(m)
             if !ai.MessengerOpen(m, config, now) {
                 Info("cannot reopen the socket")
@@ -519,8 +544,12 @@ Loop :: proc(m: ^ai.Messenger, config: ai.MessengerConfig) {
         }
         if autostart_agent && ai.MessengerReady(m) {
             autostart_agent = false
-            message, _ := ai.SessionSpawn(session, autostart_model, now)
-            Info(message)
+            message, spawned := ai.SessionSpawn(session, autostart_model, now)
+            if spawned {
+                Detail(message)
+            } else {
+                Info(message)
+            }
         }
         ai.SessionUpdate(session, now)
         for {
@@ -543,7 +572,10 @@ Loop :: proc(m: ^ai.Messenger, config: ai.MessengerConfig) {
         // the code is shown once the role is known and again on --code
         if !announced_code && m.link.role != .NONE {
             announced_code = true
-            ShowCode(m, "code to paste on another network (the same network finds the channel by its name)")
+            // unasked, the code is only printed to those who will paste it (--stun) or want everything
+            if verbose || json_mode || config.use_stun {
+                ShowCode(m, "code to paste on another network (the same network finds the channel by its name)")
+            }
         }
         input: [MAX_LINE]byte
         length, has_line := PopLine(input[:])
@@ -671,6 +703,9 @@ Command :: proc(m: ^ai.Messenger, raw: string, now: i64) {
             message, _ := ai.SessionSetPrompts(session, rest, false)
             Info(message)
         }
+    case line == "--verbose":
+        verbose = !verbose
+        Info("showing everything" if verbose else "quiet: member messages, questions, answers and failures only")
     case line == "--version":
         Info(ai.VersionText())
     case line == "--help":
@@ -896,7 +931,7 @@ ShowSession :: proc(out: ^ai.SessionOut) {
     if json_mode {
         kind: string
         switch out.kind {
-        case .INFO:
+        case .INFO, .NOTE:
             Info(text)
             return
         case .REPLY:
@@ -909,8 +944,11 @@ ShowSession :: proc(out: ^ai.SessionOut) {
         fmt.printfln(`{{"event":"%s","text":%s}}`, kind, Json(text))
         return
     }
+    if !verbose && (out.kind == .NOTE || out.kind == .TOOL || out.kind == .SAID) {
+        return
+    }
     switch out.kind {
-    case .INFO:
+    case .INFO, .NOTE:
         fmt.printfln("* %s", text)
     case .REPLY:
         fmt.printfln("<agent> %s", text)

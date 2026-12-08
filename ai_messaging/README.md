@@ -34,14 +34,20 @@ tested, see section 11.
 - Pick any channel name. Everybody who uses the same name meets in the same channel. Here it is `my-team`.
 - Terminal 1 (the first member hosts the channel):
   - `amsg my-team --name alice`
-  - It prints `* connected as alice (member 0), hosting`.
+  - It stays silent: amsg is quiet and shows what members say to you, not its own doings. Start with `--verbose` (or type it) to see `* connected as alice (member 0), hosting`.
 - Terminal 2 (finds the host by the channel name, nothing to copy):
   - `amsg my-team --name bob`
-  - Both terminals print `* bob joined` / `* alice joined`.
+  - `--who` shows who is there (with `--verbose` both terminals also print `* bob joined` / `* alice joined`).
 - Type a line and press Enter: everybody in the channel gets it.
   - In terminal 2: `hello alice, the build is green` -> terminal 1 shows `<bob> hello alice, the build is green`.
 - Start order: if two members start at the very same moment both may host. Start the first one, then the others, or force the roles with
   `--host` (one member) and `--guest` (all others).
+
+### What it prints
+Quiet (the default): messages of members (`<bob> ...`, `<bob's agent> ...`), your own agent's answers, offers and requests that wait for your `--yes` / `--no`, answers to what you typed, failures, and
+what others do to this device (remote access, commands they run, orders of the host). Joins and leaves, agent statuses, transfer progress, what your agent uses and says, the code and the
+connection lines come only with `--verbose` (a flag at start, or typed to switch). `--stun` still prints the code, you need it. `--json` is for programs and has every event, as before.
+The examples below that show `*` lines of that second kind assume `--verbose`.
 
 ## 3. Commands you type
 (The short version; section 12 has every command and option in one table, section 14 has scenarios: team of agents, remote control of a PC, drop box, scripts.)
@@ -173,7 +179,7 @@ ai.MessengerCode(m, buffer[:])  /  ai.MessengerUseCode(m, text, p2p.LinkNow())  
 - Frames the host cannot pass on (receiver queue full) cancel that transfer instead of being lost silently (a lost frame would corrupt a file).
 
 ## 9. Tests
-- `odin test . -strict-style -vet` (42 tests, about 9 s, real loopback sockets; `P2P_LIVE=1` adds two tests over a real relay (a channel, and the two hosts race); delete the `ai_messaging.exe` it leaves behind):
+- `odin test . -strict-style -vet` (43 tests, about 9 s, real loopback sockets; `P2P_LIVE=1` adds two tests over a real relay (a channel, and the two hosts race); delete the `ai_messaging.exe` it leaves behind):
   - frame codec, safe file names, folder stream in any chunking, hostile folder streams, discovery beacon
   - pasted codes + text + a 300 KB file both ways + an empty file
   - three members found by name, forwarding, unique names, a file between guests through the host, ask / answer, a refusal with its reason, a member leaving
@@ -346,6 +352,7 @@ far as it is understood. A section is at most 4 KB. These texts spend your Claud
 | `--auto-accept` | accept every offered file or folder without asking (only for members you trust) |
 | `--max-mb N` | the largest transfer you accept, in MB (default 1024; 0 means the default) |
 | `--exclude name` / `--include-git` / `--keep-exec` | what a folder you send leaves out (repeatable, `*.ext` works; `.git`, `node_modules`, `__pycache__`, `.DS_Store` by default), keep `.git`, restore executable bits of received files |
+| `--verbose` | show everything, not only what members say and what needs you (section 2, "What it prints") |
 | `--json` | one JSON object per line instead of text (section 6) |
 | `--no-lan` | do not look for the others by broadcast on this network |
 | `--stun` | put your public address in your code (for pasted codes over the internet) |
@@ -385,6 +392,7 @@ A line is a command only when it starts with `--` and a letter; a leading space 
 | `--reconnect` | leave and join again (a lost host is replaced) |
 | `--version` | the version and the commit of this build |
 | `--help` | this list, short |
+| `--verbose` | switch between quiet and showing everything |
 | `--quit` | leave |
 | `--spawn [model]` / `--dismiss` | start or end your agent |
 | `--spawn bob [model]` / `--dismiss bob` | ask bob to start or end bob's agent (bob decides) |

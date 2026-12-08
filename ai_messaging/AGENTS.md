@@ -18,11 +18,12 @@ Channel of humans and agents over p2p, no server.
 - `session.odin`: routing, remote spawn/dismiss with approval, inbox, mentions, trust mode (ask / members / a list), host orders `--kick/--ban/--close_group`, idle reports `--subscribe_idle`, spawn notices `--subscribe_spawned`.
 - `remote.odin`: remote control of a device (`--remote`, `--remote_disable`, `--run`, headless device).
 - `prompts.odin`: the person's own prompts per trigger (sections file, forward compatible: unknown sections are skipped). The session puts them in front of a message as `[instruction] ...`; a new trigger needs the enum, `PROMPT_NAMES`, a `SessionPrompted` call and the README table.
+- Quiet output: a `SessionNote` is `.INFO` only when the person has to see it (an answer, a question, a failure, what another member does to this device), else `.NOTE` (shown with `--verbose`). The tool decides the same for channel events (`ShowEvent`).
 - `help.odin`: two helps, keyboard commands for people and tools only for the agent, split by `AMSG_AGENT`.
 
 ## Tools and logs
 - `tool/amsg` terminal member; `tool/fakeagent` stands in for Claude Code in tests; `tool/logview` + `log.odin` + `log_read.odin` (per instance log, gzip blocks, global message ids, `--log DIR`); `version.odin` (`amsg --version [--check]`; the commit comes from `odin run ai_messaging/tool/build`, which builds with `-define:AMSG_COMMIT=...`).
 
 ## Tests
-- `odin test ai_messaging -strict-style -vet` (42 tests, ~9 s; `P2P_LIVE=1` adds a live relay test). Tests are at the bottom of the files they test; those of `messenger.odin` use real loopback sockets, those of `session.odin` the fake agent.
+- `odin test ai_messaging -strict-style -vet` (43 tests, ~9 s; `P2P_LIVE=1` adds a live relay test). Tests are at the bottom of the files they test; those of `messenger.odin` use real loopback sockets, those of `session.odin` the fake agent.
 - `odin test <pkg>` leaves `<pkg>.exe` in the working directory: delete it.
