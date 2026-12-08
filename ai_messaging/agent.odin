@@ -123,6 +123,24 @@ AgentBusy :: proc(agent: ^Agent) -> bool {
     return agent.state == .RUNNING && agent.sent > agent.done
 }
 
+// Claude Code on Windows may offer its shell as "PowerShell" only, and drops a "Bash" it does not have without a word: a person who allows
+// "Bash" means commands, so both are asked for there. Only the plain word: "Bash(git:*)" is a limit that must not become a whole shell.
+AgentTools :: proc(tools: string, allocator := context.temp_allocator) -> string {
+    when ODIN_OS == .Windows {
+        bash, powershell: bool
+        rest: string = tools
+        for word in strings.split_iterator(&rest, ",") {
+            name: string = strings.trim_space(word)
+            bash = bash || name == "Bash"
+            powershell = powershell || strings.has_prefix(name, "PowerShell")
+        }
+        if bash && !powershell {
+            return fmt.aprintf("%s,PowerShell", tools, allocator = allocator)
+        }
+    }
+    return tools
+}
+
 // The command line of the agent: everything is decided here.
 AgentCommand :: proc(config: AgentConfig, allocator := context.temp_allocator) -> []string {
     command: [dynamic]string
@@ -130,8 +148,9 @@ AgentCommand :: proc(config: AgentConfig, allocator := context.temp_allocator) -
     append(&command, config.command if config.command != "" else "claude")
     append(&command, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence")
     append(&command, "--setting-sources=", "--strict-mcp-config", "--mcp-config", config.mcp_config)
-    append(&command, fmt.aprintf("--tools=%s", config.tools, allocator = allocator))
-    allowed: string = "mcp__amsg" if config.tools == "" else fmt.aprintf("mcp__amsg,%s", config.tools, allocator = allocator)
+    tools: string = AgentTools(config.tools, allocator)
+    append(&command, fmt.aprintf("--tools=%s", tools, allocator = allocator))
+    allowed: string = "mcp__amsg" if tools == "" else fmt.aprintf("mcp__amsg,%s", tools, allocator = allocator)
     append(&command, "--allowedTools", allowed)
     if config.prompt_file != "" {
         append(&command, "--append-system-prompt-file", config.prompt_file)
@@ -542,6 +561,10 @@ AgentCommandTest :: proc(t: ^testing.T) {
     wider: string = strings.join(AgentCommand({tools = "Read,Glob", mcp_config = "c.json"}), " ", context.temp_allocator)
     testing.expect(t, strings.contains(wider, "--tools=Read,Glob --allowedTools mcp__amsg,Read,Glob"))
     testing.expect(t, !strings.contains(wider, "--model"))
+    shell: string = "Read,Bash,PowerShell" if ODIN_OS == .Windows else "Read,Bash"
+    testing.expect_value(t, AgentTools("Read,Bash"), shell)
+    testing.expect_value(t, AgentTools("Bash(git:*)"), "Bash(git:*)")          // a limited shell stays limited
+    testing.expect_value(t, AgentTools("Bash,PowerShell"), "Bash,PowerShell")
 }
 
 // Lines that Claude Code printed for a real session (shortened), through AgentLine.

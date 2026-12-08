@@ -12,4 +12,4 @@
 - [x] (high) A command run for another member is stopped with everything it started (timeout, end of session, amsg force killed). A program that leaves its process group (`setsid`) escapes on Linux and macOS.
 - [ ] (medium) Two session tests missed a 10 s wait once on GitHub and passed on the rerun (run 48114437416, cause unknown): `EmbedSessionTest` on Windows (the answer of a list call came late), `ModerationTest` on macOS (the ban step). Not seen in 24 runs under full load on Windows and 11 on Linux; their waits now print an `UNTIL state:` line: read it when it happens again.
 - [x] (medium) Tool calls, changed lines and the start of the output show without `--verbose`.
-- [ ] (medium) `--agent-tools Bash` on Windows: Claude Code answered "No such tool available: Bash" (seen 2026-12-08); find the tool name it offers there.
+- [x] (medium) `--agent-tools Bash` on Windows also asks for `PowerShell` (Claude Code offered no `Bash` there).
