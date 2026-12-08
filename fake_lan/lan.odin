@@ -14,7 +14,7 @@ import p2p "../p2p"
 //   Announce   what the host's game broadcasts (or sends to a multicast group) is caught on the host and sent again on the network of every guest, so the game browser of a guest
 //              lists the game; the address it shows is the guest's own, where the listeners above wait
 //
-// Limits: the guests reach the host, not each other; a game that puts the host's address inside its packets, or finds the server in another way than the profile lists, is not served;
+// Limits: the guests reach the host, not each other; a game that puts the host's address inside its packets needs `ip` in its profile (rewrite.odin), one that finds the server in another way than the profile lists is not served;
 // a guest's computer must have the profile's ports free. One thread: LanUpdate is called from the frame loop right after p2p.LinkUpdate and polls everything, nothing blocks but the connect to
 // the game on the loopback. Fixed storage (about 33 MB, `new(FakeLan)`; the system gives only the pages that are used), no allocation while it runs.
 
@@ -86,6 +86,7 @@ Stats :: struct {
     announces: int,
     dropped: int,                           // data that could not be carried (too big, no room)
     window_full: int,                       // times the reliable window of a peer was full when TCP data wanted to go (the game slows down; a lossy or slow link makes it grow)
+    rewritten: int,                 // host: addresses replaced (rewrite.odin)
 }
 
 FakeLan :: struct {
@@ -103,6 +104,7 @@ FakeLan :: struct {
     broadcast_blocked: bool,                // this computer does not receive its own broadcasts (a firewall): the guest also delivers announcements to the local addresses
     learned: [DYNAMIC_MAX]u16,              // TCP ports the announcements named (host: allowed, guest: listening)
     learned_count: int,
+    rewrite: Rewrite,                       // host: its addresses, replaced in what its game sends when the profile asks (rewrite.odin)
     stats: Stats,
     log: [LOG_LINES][LOG_WIDTH]u8,
     log_lengths: [LOG_LINES]int,
@@ -131,6 +133,11 @@ LanLogLine :: proc(lan: ^FakeLan, age: int) -> (line: string, ok: bool) {
 LanHost :: proc(lan: ^FakeLan, profile: Profile) -> bool {
     LanClose(lan)
     lan.role, lan.profile, lan.has_profile = .HOST, profile, true
+    lan.rewrite.count = 0
+    if profile.rewrite_ip {
+        RewriteGather(&lan.rewrite)
+        LanLog(lan, "replacing %d addresses of this computer in what the game sends", lan.rewrite.count)
+    }
     for i in 0 ..< lan.profile.announce_count {
         announce: Announce = lan.profile.announce[i]
         socket, ok := UdpOpen(announce.port, announce.group)
@@ -150,6 +157,7 @@ LanHost :: proc(lan: ^FakeLan, profile: Profile) -> bool {
 LanGuest :: proc(lan: ^FakeLan) {
     LanClose(lan)
     lan.role = .GUEST
+    lan.rewrite.count = 0
 }
 
 // A guest of the room is connected: it gets the profile (call on the PEER_CONNECTED event of the Link)
@@ -368,6 +376,7 @@ tcpPump :: proc(lan: ^FakeLan, link: ^p2p.Link, peer: int, now_ms: i64) {
                     break
                 }
                 conn.pending_length = got
+                if lan.role == .HOST { lan.stats.rewritten += RewriteApply(&lan.rewrite, conn.pending[:got]) }
             }
             message: [p2p.MAX_PAYLOAD]byte
             message[0] = byte(MsgKind.TCP_DATA)
@@ -465,6 +474,7 @@ hostUdpPump :: proc(lan: ^FakeLan, link: ^p2p.Link, peer: int, now_ms: i64) {
         for _ in 0 ..< RECV_PER_UPDATE {
             length, _, error := net.recv_udp(session.socket, datagram[5:])
             if error != nil { break }
+            lan.stats.rewritten += RewriteApply(&lan.rewrite, datagram[5:5 + length])
             datagram[0] = byte(MsgKind.UDP)
             wirePut16(datagram[1:], session.id)
             wirePut16(datagram[3:], session.port)
@@ -484,6 +494,7 @@ capturePump :: proc(lan: ^FakeLan, link: ^p2p.Link, now_ms: i64) {
             length, from, error := net.recv_udp(lan.captures[index].socket, datagram[2:])
             if error != nil { break }
             if isEmitPort(u16(from.port)) { continue }          // our own guest's copy of an announcement, on this same computer
+            lan.stats.rewritten += RewriteApply(&lan.rewrite, datagram[2:2 + length])
             datagram[0] = byte(MsgKind.ANNOUNCE)
             datagram[1] = byte(index)
             if lan.profile.announce[index].flags != {} {
@@ -803,6 +814,8 @@ test_a_game_is_reached_through_the_fake_lan :: proc(t: ^testing.T) {
     profile, parsed := ProfileParse("t47731 u47732 a47733", "test game")
     testing.expect(t, parsed)
     testing.expect(t, LanHost(host_lan, profile))
+    // as if the profile asked for it and this were the host's address: what the game sends changes, what the guest sends does not
+    RewriteAdd(&host_lan.rewrite, {192, 168, 1, 5})
     LanGuest(guest_lan)
     guest_lan.port_shift = TEST_SHIFT
     defer { LanClose(host_lan); LanClose(guest_lan) }
@@ -823,25 +836,25 @@ test_a_game_is_reached_through_the_fake_lan :: proc(t: ^testing.T) {
     }, &state), "the game's server got the connection")
     if state.served == {} { return }
     defer net.close(state.served)
-    greeting: string = "hello host"
+    greeting: string = "hello 192.168.1.5"
     _, _ = net.send_tcp(client, transmute([]byte)greeting)
     testing.expect(t, testUntil(host, guest, host_lan, guest_lan, &now, proc(user: rawptr) -> bool {
         state: ^TestState = cast(^TestState)user
         n, _ := net.recv_tcp(state.served, state.buffer[state.got:])
         state.got += max(n, 0)
-        return state.got >= len("hello host")
+        return state.got >= len("hello 192.168.1.5")
     }, &state), "the server got what the client said")
     testing.expect_value(t, string(state.buffer[:state.got]), greeting)
-    answer: string = "welcome guest"
+    answer: string = "join 192.168.1.5"
     _, _ = net.send_tcp(state.served, transmute([]byte)answer)
     state.got = 0
     testing.expect(t, testUntil(host, guest, host_lan, guest_lan, &now, proc(user: rawptr) -> bool {
         state: ^TestState = cast(^TestState)user
         n, _ := net.recv_tcp(state.client, state.buffer[state.got:])
         state.got += max(n, 0)
-        return state.got >= len("welcome guest")
+        return state.got >= len("join 192.168.1.5")
     }, &state), "the client got the answer")
-    testing.expect_value(t, string(state.buffer[:state.got]), answer)
+    testing.expect_value(t, string(state.buffer[:state.got]), "join 127.100.0.1")
     // a game that does not listen: the connection is closed again, and a port outside the profile is refused
     net.close(state.served)
     state.served = {}
@@ -868,7 +881,7 @@ test_a_game_is_reached_through_the_fake_lan :: proc(t: ^testing.T) {
         return true
     }, &state), "the game's UDP server got the datagram")
     testing.expect_value(t, string(state.buffer[:state.got]), ping)
-    pong: string = "pong"
+    pong: string = "pong 192.168.1.5"
     net.send_udp(udp_server, transmute([]byte)pong, state.from)
     state.got = 0
     testing.expect(t, testUntil(host, guest, host_lan, guest_lan, &now, proc(user: rawptr) -> bool {
@@ -878,7 +891,8 @@ test_a_game_is_reached_through_the_fake_lan :: proc(t: ^testing.T) {
         state.got = n
         return true
     }, &state), "the answer reached the client")
-    testing.expect_value(t, string(state.buffer[:state.got]), pong)
+    testing.expect_value(t, string(state.buffer[:state.got]), "pong 127.100.0.1")
+    testing.expect_value(t, host_lan.stats.rewritten, 2)
 
     // an announcement of the game: caught by the host, sent again by the guest on the guest's network (here to port 47733 + shift)
     listener, listener_ok := UdpOpen(TEST_ANNOUNCE + TEST_SHIFT)

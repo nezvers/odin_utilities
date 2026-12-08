@@ -34,6 +34,7 @@ Profile :: struct {
     udp_count: int,
     announce: [ANNOUNCE_MAX]Announce,
     announce_count: int,
+    rewrite_ip: bool,               // the game puts its server's address in what it sends (rewrite.odin). Only the host acts on it, so it is not sent to guests
 }
 
 BuiltinSource :: struct {
@@ -54,12 +55,16 @@ BUILTIN_SOURCES :: [?]BuiltinSource{
 }
 
 // A profile from a list of words: `t7777` a TCP port, `u27015-27020` UDP ports, `a4445` an announcement caught on UDP 4445 (`a4445@224.0.2.60` to a multicast group, `!mc` (Minecraft text) or `!tr` (Terraria packet) after it:
-// the TCP port is in its text). Words are separated by spaces or commas. False when a word is not understood or a list is full.
+// the TCP port is in its text), `ip` the game sends its server's address. Words are separated by spaces or commas. False when a word is not understood or a list is full.
 ProfileParse :: proc(spec: string, name: string = "") -> (profile: Profile, ok: bool) {
     profile.name_length = min(len(name), PROFILE_NAME_MAX)
     copy(profile.name[:], name[:profile.name_length])
     rest: string = spec
     for word in wordNext(&rest) {
+        if word == "ip" {
+            profile.rewrite_ip = true
+            continue
+        }
         if len(word) < 2 { return {}, false }
         body: string = word[1:]
         switch word[0] {
@@ -290,6 +295,9 @@ test_profiles_parse_ports_ranges_and_announcements :: proc(t: ^testing.T) {
     testing.expect(t, ProfileHasUdp(&profile, 27016) && !ProfileHasUdp(&profile, 27018) && ProfileHasTcp(&profile, 7777))
     testing.expect_value(t, profile.announce[0].group, [4]u8{224, 0, 2, 60})
     testing.expect(t, .TCP_PORT_IN_TEXT in profile.announce[0].flags)
+    testing.expect(t, !profile.rewrite_ip)
+    rewriting, rewriting_ok := ProfileParse("t7777 ip")
+    testing.expect(t, rewriting_ok && rewriting.rewrite_ip)
     for bad in ([]string{"", "x7", "t0", "t70000", "u5-3", "a4445@1.2.3", "a4445!zz", "t12a"}) {
         _, parsed := ProfileParse(bad)
         testing.expectf(t, !parsed, "%q is not a profile", bad)
