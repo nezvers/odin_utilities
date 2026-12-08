@@ -2040,7 +2040,7 @@ RemoteControlTest :: proc(t: ^testing.T) {
         nodes[i] = NodeOpen({channel = channel, name = name, role = .HOST if i == 0 else .GUEST, lan = true, receive_dir = receive})
         testing.expect(t, nodes[i] != nil)
         nodes[i].session = new(Session)
-        testing.expect(t, SessionInit(nodes[i].session, nodes[i].m, {agent_command = fake, agent_dir = agent_dir, remote_timeout_ms = 1500}))
+        testing.expect(t, SessionInit(nodes[i].session, nodes[i].m, {agent_command = fake, agent_dir = agent_dir}))
     }
     device, controller := nodes[0], nodes[1]
     defer {
@@ -2093,12 +2093,15 @@ RemoteControlTest :: proc(t: ^testing.T) {
     } else {
         slow :: "sleep 30"
     }
+    // short only here: a loaded computer (GitHub's Windows runner) can need more than this to start even an echo
+    device.session.config.remote_timeout_ms = 1500
     _, ok = RemoteRun(controller.session, "alice", slow, false, p2p.LinkNow())
     testing.expect(t, ok)
     testing.expect(t, PumpUntil(both, proc(nodes: []^Node) -> bool {
         return NoteHas(nodes[1], "stopped: it ran longer than 1 s")
     }, 6000))
     testing.expect(t, !device.session.remote.job.active)
+    device.session.config.remote_timeout_ms = 0
 
     // output is cleaned of what a terminal would obey
     testing.expect_value(t, RemoteClean("a\x1b[31mred\x07\r\nb\xffc"), "a?[31mred?\nb?c")
