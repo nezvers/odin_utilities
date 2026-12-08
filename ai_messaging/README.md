@@ -30,6 +30,11 @@ tested, see section 11.
 - Allow it through the firewall the first time (Windows asks). Same-computer use needs nothing else.
 - One executable does everything; there is nothing to install next to it.
 
+### Not sure how to start it?
+`amsg --setup-wizard` asks what it is for (talk, an agent, a terminal on another computer), which computer you are at, where Claude Code runs and where it works, same network or internet, then names and
+passwords, and prints the line to type on each computer (PowerShell and `sh`). It can start this computer's side right away. It saves nothing: keep the passwords it prints. A relay number of 22
+(Warsaw) is filled in for the internet; change it on both lines if another answers faster.
+
 ## 2. Quick start (two terminals, same computer or same network)
 - Pick any channel name. Everybody who uses the same name meets in the same channel. Here it is `my-team`.
 - Terminal 1 (the first member hosts the channel):
@@ -179,7 +184,7 @@ ai.MessengerCode(m, buffer[:])  /  ai.MessengerUseCode(m, text, p2p.LinkNow())  
 - Frames the host cannot pass on (receiver queue full) cancel that transfer instead of being lost silently (a lost frame would corrupt a file).
 
 ## 9. Tests
-- `odin test . -strict-style -vet` (49 tests, about 9 s, real loopback sockets; `P2P_LIVE=1` adds two tests over a real relay (a channel, and the two hosts race); delete the `ai_messaging.exe` it leaves behind):
+- `odin test . -strict-style -vet` (50 tests, about 9 s, real loopback sockets; `P2P_LIVE=1` adds two tests over a real relay (a channel, and the two hosts race); delete the `ai_messaging.exe` it leaves behind):
   - frame codec, safe file names, folder stream in any chunking, hostile folder streams, discovery beacon
   - pasted codes + text + a 300 KB file both ways + an empty file
   - three members found by name, forwarding, unique names, a file between guests through the host, ask / answer, a refusal with its reason, a member leaving
@@ -371,6 +376,7 @@ and could try passwords against them offline: use a long random one. A typed `--
 
 | Option | What it does |
 |---|---|
+| `--setup-wizard` | questions, then the command line for each computer; can start this side (section 1) |
 | `--version` | print the version and the commit this build was made from, then exit. With `--check` it asks GitHub if that is the newest commit (exit code 0: up to date, 1: not, or it could not tell) |
 | `--help`, `-h` | the commands of the keyboard (inside an agent: the agent's tools only). `--agent-help` always prints the agent's |
 | `--name N` | your name in the channel (default: `USERNAME` or `USER`, else `member`). The host makes names unique (`bob`, `bob2`) |

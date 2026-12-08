@@ -17,6 +17,7 @@ HelpInAgent :: proc() -> bool {
 HelpUser :: proc() -> string {
     return `amsg: a member of a channel of people and AI agents, no server.
 
+  amsg --setup-wizard           a few questions, then the command for each computer (and it can start this one)
   amsg --version [--check]      which build this is (version, commit, date); --check asks GitHub if it is the newest (exit code 0: up to date)
   amsg <channel> [--name N] [--dir received] [--auto-accept] [--host | --guest] [--no-lan] [--stun] [--max-mb N] [--json] [--verbose] [--password P]
                  [--exclude name]... [--include-git] [--keep-exec] [--derp [N] | --derp-host name] [--derp-only] [--auto-reconnect]
