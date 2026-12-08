@@ -78,6 +78,12 @@ auto_reconnect: bool
 reopen_requested: bool
 excludes: [MAX_EXCLUDES]string
 exclude_count: int
+own_prompts: ^ai.Prompts
+paste_trigger: ai.PromptTrigger          // a prompt is being pasted: every line is part of it until --end
+pasting: bool
+paste: [ai.PROMPT_TEXT_MAX]byte
+paste_length: int
+paste_overflow: bool
 
 main :: proc() {
     if len(os.args) == 2 && os.args[1] == "--mcp-bridge" {
@@ -117,6 +123,8 @@ main :: proc() {
     config.receive_dir = "received"
     include_git: bool
     use_derp: bool
+    own_prompts = new(ai.Prompts)
+    session_config.prompts = own_prompts
     for name in ([?]string{".git", "node_modules", "__pycache__", ".DS_Store"}) {
         excludes[exclude_count] = name
         exclude_count += 1
@@ -205,6 +213,21 @@ main :: proc() {
                 os.exit(2)
             }
             session_config.log_dir = os.args[i]
+        case "--prompts", "--prompt":
+            i += 1
+            value: string = os.args[i] if i < len(os.args) else ""
+            message: string
+            ok: bool
+            if argument == "--prompts" {
+                message, ok = ai.PromptsLoadFile(own_prompts, value)
+            } else {
+                message, ok = ai.PromptsApply(own_prompts, value)
+            }
+            if !ok {
+                fmt.eprintfln("%s: %s", argument, message)
+                os.exit(2)
+            }
+            fmt.eprintln(message)                          // (names the sections a newer file has and this build left out)
         case "--headless":
             headless = true                                  // no keyboard: do not read the standard input, run until closed (remote.odin)
         case "--remote":
@@ -540,7 +563,37 @@ IsToolCommand :: proc(raw: string) -> bool {
     return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
 
+// A line of a prompt that is being pasted: "--end" sets it, "--abort" forgets it.
+PasteLine :: proc(raw: string) {
+    switch strings.trim_space(raw) {
+    case "--abort":
+        pasting = false
+        Info("the paste was dropped")
+        return
+    case "--end":
+        pasting = false
+        if paste_overflow {
+            Info(fmt.tprintf("too long (at most %d bytes): nothing changed", ai.PROMPT_TEXT_MAX))
+            return
+        }
+        names := ai.PROMPT_NAMES
+        message, _ := ai.SessionSetPrompts(session, fmt.tprintf("%s=%s", names[paste_trigger], string(paste[:paste_length]) if paste_length > 0 else "-"), false)
+        Info(message)
+        return
+    }
+    if paste_length + len(raw) + 1 > len(paste) {
+        paste_overflow = true
+        return
+    }
+    paste_length += copy(paste[paste_length:], raw)
+    paste_length += copy(paste[paste_length:], "\n")
+}
+
 Command :: proc(m: ^ai.Messenger, raw: string, now: i64) {
+    if pasting {
+        PasteLine(raw)
+        return
+    }
     if strings.has_prefix(raw, " ") {
         Plain(m, raw[1:], now)                        // the escape: a leading space makes any line a plain message
         return
@@ -599,6 +652,25 @@ Command :: proc(m: ^ai.Messenger, raw: string, now: i64) {
     case line == "--close_group":
         message, _ := ai.SessionCloseGroup(session, now)
         Info(message)
+    case line == "--prompts":
+        for text in strings.split_lines(ai.PromptsSummary(&session.prompts), context.temp_allocator) {
+            Info(text)
+        }
+    case strings.has_prefix(line, "--prompts "):
+        message, _ := ai.SessionSetPrompts(session, line[len("--prompts "):], true)
+        Info(message)
+    case line == "--prompt":
+        Info(fmt.tprintf("usage: --prompt <trigger> <text> | @<file> | - (remove), or --prompt <trigger> alone and paste, ending with --end. Triggers: %s", ai.PromptTriggerList()))
+    case strings.has_prefix(line, "--prompt "):
+        rest: string = strings.trim_space(line[len("--prompt "):])
+        trigger, known := ai.PromptTriggerFromName(rest)
+        if known {
+            paste_trigger, pasting, paste_length, paste_overflow = trigger, true, 0, false
+            Info(fmt.tprintf("paste the prompt \"%s\", then a line --end (--abort drops it)", rest))
+        } else {
+            message, _ := ai.SessionSetPrompts(session, rest, false)
+            Info(message)
+        }
     case line == "--version":
         Info(ai.VersionText())
     case line == "--help":
