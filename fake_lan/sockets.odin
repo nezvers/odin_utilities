@@ -12,6 +12,7 @@ UdpOpen :: proc(port: u16, group: [4]u8 = {}) -> (socket: net.UDP_Socket, ok: bo
     if make_error != nil { return {}, false }
     _ = net.set_option(made, .Reuse_Address, true)
     _ = net.set_option(made, .Broadcast, true)
+    socketShare(made)
     if net.bind(made, {net.IP4_Any, int(port)}) != nil {
         net.close(made)
         return {}, false

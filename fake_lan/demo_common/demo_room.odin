@@ -299,15 +299,18 @@ HOST_ADDRESS :: "127.0.0.1"
 LEARN_MS :: 30000
 
 learnStart :: proc() {
-    learn_opened = fake_lan.LearnBegin(learner, 1024, 9999)
-    // Minecraft Bedrock, the Source and Quake families and a few high ranges
-    learn_opened = fake_lan.LearnAddRange(learner, 19132, 19133)
-    learn_opened = fake_lan.LearnAddRange(learner, 25000, 27999)
-    _ = fake_lan.LearnAddGroup(learner, {224, 0, 2, 60}, 4445)       // Minecraft Java announces to this group
+    // the likeliest first, for a system that has fewer sockets than all of these (macOS): Minecraft Bedrock and the group of Minecraft Java, the Source family,
+    // then everything low, then the rest of the high range
+    learn_opened = fake_lan.LearnBegin(learner, 19132, 19133)
+    _ = fake_lan.LearnAddGroup(learner, {224, 0, 2, 60}, 4445)
+    learn_opened = fake_lan.LearnAddRange(learner, 27000, 27999)
+    learn_opened = fake_lan.LearnAddRange(learner, 1024, 9999)
+    learn_opened = fake_lan.LearnAddRange(learner, 25000, 26999)
     learn_started = p2p.LinkNow()
     learn_only_port = 0
     stage = .LEARN
     fake_lan.LanLog(lan, "learning: listening for announcements")
+    if learner.full { fake_lan.LanLog(lan, "this system allows %d ports only, some are left out", learner.count) }
 }
 
 // Script only: drops what else was heard, so a game announcing itself on this machine's network cannot change a picture

@@ -7,7 +7,8 @@ atlas_packer: font sprite tilemap
 demo_kit: ui reports input
 reports: ui demo_kit
 input: ui demo_kit fps_controller
-p2p: ai_messaging web_serve
+p2p: ai_messaging web_serve fake_lan
+fake_lan: p2p ai_messaging
 ai_messaging: p2p web_serve
 web_serve: web_build p2p browser_extension
 web_build: web_serve browser_extension
