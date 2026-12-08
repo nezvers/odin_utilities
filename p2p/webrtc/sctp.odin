@@ -9,7 +9,7 @@ import "core:crypto"
 
 SCTP_PORT :: 5000
 SCTP_HEADER :: 12
-SCTP_WINDOW :: 256              // how far ahead of the oldest missing chunk we keep track
+SCTP_WINDOW :: 1024             // how far ahead of the oldest missing chunk we keep track
 SCTP_FRAGMENTS :: 24
 SCTP_ABANDON_MS :: 200          // a chunk unacknowledged this long is given up (nothing is sent again, so only the order of news matters)
 SCTP_RESEND_MS :: 500
@@ -118,7 +118,7 @@ SctpSendChunk :: proc(rtc: ^WebRtc, tag: u32, kind, flags: u8, value: []byte, mo
 @(private)
 SctpInitBody :: proc(sctp: ^Sctp, out: []byte) -> int {
     put_u32(out[0:], sctp.tag)
-    put_u32(out[4:], 131072)
+    put_u32(out[4:], 1 << 20)
     put_u16(out[8:], 16)
     put_u16(out[10:], 16)
     put_u32(out[12:], sctp.acked + 1)

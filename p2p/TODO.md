@@ -4,7 +4,7 @@ Tick an item when it is done and verified (tests pass, committed).
 
 ## Next
 - [x] (medium) `TestRouterUdp` (portmap_test.odin) failed on the Windows runner of GitHub: its stand in router runs on a new thread, which a loaded runner does not start in time. The test waits for it now, and says what the router saw if it fails again.
-- [ ] (low) A larger send window: at most 64 KB are unacknowledged, so a download runs at about 3 MB/s at 20 ms ping and 0.7 MB/s at 80 ms (`odin run tool/speed` in fake_lan). It changes the packet format (`INVITE_VERSION`).
+- [x] (low) A larger send window: 256 messages and 256 KB instead of 64 (`INVITE_VERSION` 8). In fake_lan one connection went from 2.8 to 10 MB/s at 20 ms ping and from 0.7 to 2.5 MB/s at 80 ms.
 
 ## Low priority
 - [ ] Test the Kerberos login (the Negotiate scheme of an HTTP proxy, `proxy_sspi_windows.odin`) against a real Kerberos realm. Until then only the NTLM fallback was exercised (the computer

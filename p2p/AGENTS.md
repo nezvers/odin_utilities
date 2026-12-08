@@ -5,14 +5,16 @@ What is not obvious from the code of this library. The rules that hold for every
 ## Connection core (serverless, pasted codes)
 - `stun.odin`: RFC 5389 + CHANGE-REQUEST, pure.
 - `code.odin` `Invite`: candidates incl. one IPv6, NAT facts; text = Crockford base32 + crc32 over a `serial` Writer. `Invite.secret` seals every packet (`PeerSeal/PeerOpen` in link.odin, replay window). Whoever has the code can join unless `LinkConfig.key` is set (a secret outside the code, mixed into the pair keys).
-- `link.odin` `Link`: IPv4+IPv6 sockets or a `Transport`, STUN gathering, NAT mapping/filtering measurement, hole punching, port guessing for symmetric NATs, selective repeat reliable channel, events, inbox. Fixed capacities, ~1.1 MB, heap or global (never build one by value: `link^ = {...}` overflows the stack, see `LinkClear`); `now_ms` is a parameter.
+- `link.odin` `Link`: IPv4+IPv6 sockets or a `Transport`, STUN gathering, NAT mapping/filtering measurement, hole punching, port guessing for symmetric NATs, selective repeat reliable channel, events, inbox. Fixed capacities, ~4.4 MB, heap or global (never build one by value: `link^ = {...}` overflows the stack, see `LinkClear`); `now_ms` is a parameter.
 - `netstats.odin`: ping, jitter and packet loss per peer (`LinkProbeSet`, `LinkPeerStats`), modelled on NetStats.gd of references/variant-ZombieShooter: numbered PROBE every 100 ms, 3 s window, 0.5 s grace. Loss in comes free from the gaps in the nonce counters, loss out from the packet count the probe answer carries. Always answers probes; sends them only when switched on. Test `LinkStatsMeasureLossBothWaysTest` (`drop_percent`).
 - `portmap.odin`: PCP, NAT-PMP, UPnP IGD, blocking and time bounded.
 
 ## Reliable channel speed
 - Why a loss repairs quickly (README "Reliable channel"): copies of unacknowledged small messages ride with new ones (`DATA_REPEATED`), resend on a gap judged by send order (`send_order`/`acked_order`), timer rtt + 4 var; unacknowledged bytes limited by delay, not by loss (`PeerFlightAdjust`). Ideas checked against `references/GameNetworkingSockets` (clone, git ignored): it NACKs gaps, has no message window, and ships a fixed send rate; its 3x ping + 60 ms timer is slower than ours.
+- `WINDOW` is 256. What must stay larger than it or follow it: `REPLAY_BITS` (a narrow replay window dropped reordered packets of a full window and bulk traffic fell below the old one), `INBOX`, `SCTP_WINDOW` and the page's queues in `p2p.js`, `fake_lan.TCP_AHEAD`. The `#assert` keeps it at 512 at most: acknowledgement mask + full message must fit a WebRTC datagram. A relay is held to `FLIGHT_RELAY_MAX`.
+- Never pass or iterate a `Peer` by value (`for peer in link.peers`): it is half a megabyte.
 - Measure a change with `odin run p2p/tool/bench` (simulated line and time, same numbers every run): game like delays, then bulk throughput and waste on a limited line.
-- Lanes share one window and sequence space: the wire carries no lane number, only `after` (distance to the previous message of the same lane, bits 6 and 7 mark pieces of a large message, `big.odin`). `recv_next` passes only delivered messages, so a full inbox or a missing message of a lane never reorders it. `LinkConfig.pack` queues in the window (`send_unsent`) until `PeerFlush`.
+- Lanes share one window and sequence space: the wire carries no lane number, only `after` (u16: distance to the previous message of the same lane, bits 14 and 15 mark pieces of a large message, `big.odin`). `recv_next` passes only delivered messages, so a full inbox or a missing message of a lane never reorders it. `LinkConfig.pack` queues in the window (`send_unsent`) until `PeerFlush`.
 - `code.odin` `INVITE_VERSION` also stands for the packet format: raise it when packets change, so old and new programs refuse each other instead of failing silently.
 
 ## Web
@@ -56,7 +58,7 @@ What is not obvious from the code of this library. The rules that hold for every
 - `odin run p2p/tool/<name>`: `chat`, `probe`, `portmap`, `turn`, `multi`. `multi [n] [chat flags]` starts a host and n-1 guests (up to 8), passes the codes, merges output with timestamps, exit 0/1. chat flags: `--find-relay`, `--wireguard [--yes]`, `--wireguard-dry` (whole key exchange without touching the system, used by tests).
 
 ## Tests
-- `odin test p2p -strict-style -vet` (64 tests, ~3 s; `P2P_LIVE=1` adds a live relay test), `odin test p2p/wireguard -strict-style -vet` (4), `odin check p2p/tool/<name> -strict-style -vet`.
+- `odin test p2p -strict-style -vet` (81 tests, ~3 s; `P2P_LIVE=1` adds a live relay test), `odin test p2p/wireguard -strict-style -vet` (4), `odin check p2p/tool/<name> -strict-style -vet`.
 - `sim_test.odin`: simulated internet (NATs of every mapping/filtering kind, LANs, IPv6 firewalls, STUN with a second address, TURN server); the NAT pair matrix and relay/IPv6 scenarios run there. `sim_derp_test.odin`: fake relay in it. The simulation needs no sleep; real-socket tests sleep 1 ms per pump.
 - `Link` and `PortMapState` are too big for a stack: `new(...)` in tests.
 

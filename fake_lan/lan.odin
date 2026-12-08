@@ -16,13 +16,13 @@ import p2p "../p2p"
 //
 // Limits: the guests reach the host, not each other; a game that puts the host's address inside its packets, or finds the server in another way than the profile lists, is not served;
 // a guest's computer must have the profile's ports free. One thread: LanUpdate is called from the frame loop right after p2p.LinkUpdate and polls everything, nothing blocks but the connect to
-// the game on the loopback. Fixed storage (about 9.5 MB, `new(FakeLan)`), no allocation while it runs.
+// the game on the loopback. Fixed storage (about 33 MB, `new(FakeLan)`; the system gives only the pages that are used), no allocation while it runs.
 
 TCP_CONNS :: 16                     // game connections per guest
 UDP_SESSIONS :: 16                  // game clients per guest
 LISTENERS :: 24                     // TCP ports a guest listens on: the profile's and the ones announcements name
 DYNAMIC_MAX :: 4
-TCP_AHEAD :: 64 * 1024              // bytes of a connection that may be on the way to the other game and not taken by it yet: the sender waits then, and the receiver can hold them all
+TCP_AHEAD :: 256 * 1024             // bytes of a connection that may be on the way to the other game and not taken by it yet: the sender waits then, and the receiver can hold them all
 TOOK_REPORT :: TCP_AHEAD / 4        // what a game took is reported in steps of this: few messages, and the sender never waits for the last step
 UDP_IDLE_MS :: 60_000
 RECV_PER_UPDATE :: 32               // datagrams or chunks read from one socket in one update
@@ -349,7 +349,7 @@ tcpPump :: proc(lan: ^FakeLan, link: ^p2p.Link, peer: int, now_ms: i64) {
                 connClose(link, &conn, peer, now_ms, true)
                 continue
             }
-            copy(conn.out[:], conn.out[written:conn.out_length])
+            if written > 0 { copy(conn.out[:], conn.out[written:conn.out_length]) }       // a game that reads nothing must not cost a move of it all every time
             conn.out_length -= written
             conn.taken += written
         }

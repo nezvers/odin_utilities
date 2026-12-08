@@ -9,9 +9,9 @@ package p2p
 
 BIG_LANE :: 1
 @(private)
-PIECE :: u8(0x40)               // bits of the `after` byte of a reliable message
+PIECE :: u16(0x4000)               // bits of the `after` field of a reliable message
 @(private)
-PIECE_FIRST :: u8(0x80)         // its message starts with the length of the whole (u32)
+PIECE_FIRST :: u16(0x8000)         // its message starts with the length of the whole (u32)
 
 @(private)
 BigState :: struct {
@@ -71,7 +71,7 @@ PeerBigPump :: proc(link: ^Link, index: int, peer: ^Peer, now_ms: i64) {
     for state.out_queued < len(state.out) {
         head: [4]byte
         head_length: int
-        flags: u8 = PIECE
+        flags: u16 = PIECE
         if state.out_queued == 0 {
             PutU32BE(head[:], u32(len(state.out)))
             head_length = 4
@@ -94,7 +94,7 @@ PeerBigPump :: proc(link: ^Link, index: int, peer: ^Peer, now_ms: i64) {
 }
 
 @(private)
-PeerBigPiece :: proc(link: ^Link, index: int, peer: ^Peer, flags: u8, piece: []byte) {
+PeerBigPiece :: proc(link: ^Link, index: int, peer: ^Peer, flags: u16, piece: []byte) {
     state: ^BigState = &peer.big
     data: []byte = piece
     if flags & PIECE_FIRST != 0 {

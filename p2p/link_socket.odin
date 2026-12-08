@@ -12,6 +12,9 @@ LinkInit :: proc(link: ^Link, config: LinkConfig = {}) -> bool {
     LinkClear(link)
     link.config = config
     socket, make_error := net.make_unbound_udp_socket(.IP4)
+    if make_error == nil {
+        LinkSocketBuffers(socket)
+    }
     if make_error != nil {
         return false
     }
@@ -50,6 +53,9 @@ LinkOpenV6 :: proc(link: ^Link) {
         return
     }
     socket, make_error := net.make_unbound_udp_socket(.IP6)
+    if make_error == nil {
+        LinkSocketBuffers(socket)
+    }
     if make_error != nil {
         return
     }
@@ -102,6 +108,13 @@ LinkPortMap :: proc(link: ^Link, state: ^PortMapState, now_ms: i64, timeout_ms: 
     link.nat_last_port = 0
     LinkFilterBegin(link, now_ms)
     return true
+}
+
+// Asked, not required: a system with a lower limit gives what it has
+@(private)
+LinkSocketBuffers :: proc(socket: net.UDP_Socket) {
+    _ = net.set_option(socket, .Receive_Buffer_Size, SOCKET_BUFFER)
+    _ = net.set_option(socket, .Send_Buffer_Size, SOCKET_BUFFER)
 }
 
 // Only a page has an address to carry a code (derp_web.odin).

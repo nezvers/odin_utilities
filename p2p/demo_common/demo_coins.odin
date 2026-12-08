@@ -319,7 +319,7 @@ draw_panel :: proc(ctx: ^kit.Context) {
     case .HOST:
         line(ctx, &y, "you host: others join")
         line(ctx, &y, "with your link" if WEB else "with your code")
-        for peer, i in link.peers {
+        for &peer, i in link.peers {
             if peer.state != .CONNECTED { continue }
             stats: p2p.PeerStats = p2p.LinkPeerStats(link, i, p2p.LinkNow())
             line(ctx, &y, fmt.tprintf("guest %d: %s, %s", i + 1, ping_text(stats), path_text(p2p.LinkPeerPath(link, i))))
