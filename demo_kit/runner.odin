@@ -142,49 +142,114 @@ Run :: proc(runner: ^Runner, demos: []Demo, backend: ^Backend) {
 // ------------------------------------------------------------------------------------------------------------------------
 // Tests: the scripts of the demos, played with simulated input
 
+// A script being played, a frame at a time. It points into itself: it stays where TestDemoBegin was given it.
+TestRun :: struct {
+    runner: Runner,
+    demos: [1]Demo,
+    frames: int,            // frames of the script: the ones spent waiting in a WaitUntil do not count
+    limit: int,
+}
+
 // Play the script of one demo from its init to its end. A demo without a script runs SMOKE_TEST_FRAMES frames. The backend can be
 // a window (you watch it) or headless. `max_frames` stops a script that never ends.
 TestDemo :: proc(demo: Demo, backend: ^Backend, max_frames: int = 36000, log: ^Log = nil) -> Report {
-    demos: [1]Demo = {demo}
-    runner: Runner
+    run: TestRun
     // the log of the call, or the one that the environment asks for (log.odin): every event of the run goes to it
-    environment: Log
+    // not on the stack: the compiler cannot see that the returned report does not point into it
+    environment: ^Log = new(Log)
+    defer free(environment)
     run_log: ^Log = log
-    if run_log == nil && LogFromEnvironment(&environment) { run_log = &environment }
-    RunnerInit(&runner, demos[:], backend)
+    if run_log == nil && LogFromEnvironment(environment) { run_log = environment }
+    TestDemoBegin(&run, demo, backend, max_frames, run_log)
+    for {
+        more, waiting := TestDemoStep(&run)
+        if !more { break }
+        // a script that waits in real time (WaitUntil) gives the computer a moment: a busy loop would burn a core that the thing that is
+        // waited for (a server, a thread) needs
+        if waiting {
+            when ODIN_OS != .JS { time.sleep(500 * time.Microsecond) }
+        }
+    }
+    return TestDemoEnd(&run)
+}
+
+// TestDemo in three parts, for a program that cannot loop (a web page is called once a frame): Begin, Step until it says no more, End.
+TestDemoBegin :: proc(run: ^TestRun, demo: Demo, backend: ^Backend, max_frames: int = 36000, log: ^Log = nil) {
+    run^ = {demos = {demo}, limit = max_frames if len(demo.script) > 0 else SMOKE_TEST_FRAMES}
+    runner: ^Runner = &run.runner
+    RunnerInit(runner, run.demos[:], backend)
     runner.show_menu = false
     runner.fixed_delta = 1.0 / 60.0
     runner.playing = true
     PlayerStart(&runner.player, demo.script)
-    runner.player.log, runner.ctx.log = run_log, run_log
-    Logf(run_log, &runner.ctx, .REACTION, "demo %q starts: %d steps", demo.name, len(demo.script))
+    runner.player.log, runner.ctx.log = log, log
+    Logf(log, &runner.ctx, .REACTION, "demo %q starts: %d steps", demo.name, len(demo.script))
+}
 
-    frames: int = 0
-    limit: int = max_frames if len(demo.script) > 0 else SMOKE_TEST_FRAMES
-    for frames < limit {
-        if len(demo.script) > 0 && PlayerFinished(&runner.player) && frames > 0 { break }
-        waiting: bool = PlayerWaitingUntil(&runner.player)
-        if !RunnerStep(&runner) { break }
-        // a frame of a script that waits in real time (WaitUntil) does not count against `max_frames` (the wait has its own time limit) and gives the computer a moment: a busy loop would burn a core
-        // that the thing that is waited for (a server, a thread) needs
-        if waiting {
-            when ODIN_OS != .JS { time.sleep(500 * time.Microsecond) }
-        } else {
-            frames += 1
-        }
-    }
+// One frame. `more` false: the script is over (or out of frames, or the window was closed). `waiting`: the frame was one of a WaitUntil
+TestDemoStep :: proc(run: ^TestRun) -> (more: bool, waiting: bool) {
+    if run.frames >= run.limit { return }
+    if len(run.demos[0].script) > 0 && PlayerFinished(&run.runner.player) && run.frames > 0 { return }
+    waiting = PlayerWaitingUntil(&run.runner.player)
+    if !RunnerStep(&run.runner) { return }
+    if !waiting { run.frames += 1 }
+    return true, waiting
+}
+
+TestDemoEnd :: proc(run: ^TestRun) -> Report {
+    runner: ^Runner = &run.runner
+    scripted: bool = len(run.demos[0].script) > 0
     // the checks that were left for the last frame
-    if len(demo.script) > 0 && PlayerFinished(&runner.player) {
-        runner.ctx.frame = frames
+    if scripted && PlayerFinished(&runner.player) {
+        runner.ctx.frame = run.frames
         PlayerFrame(&runner.player, &runner.ctx, &runner.ctx.input)
     }
     report: Report = runner.player.report
-    report.finished = len(demo.script) == 0 || PlayerFinished(&runner.player)
-    report.frames = frames
-    report.draw_calls = backend.stats.draw_calls
-    runnerFinishDemo(&runner)
-    Logf(run_log, &runner.ctx, .REACTION, "demo %q ends: %d checks, %d failed, %d frames, %d draw calls%s", demo.name, report.checks, report.failed, report.frames, report.draw_calls, "" if report.finished else ", the script did not finish")
+    report.finished = !scripted || PlayerFinished(&runner.player)
+    report.frames = run.frames
+    report.draw_calls = runner.backend.stats.draw_calls
+    runnerFinishDemo(runner)
+    Logf(runner.player.log, &runner.ctx, .REACTION, "demo %q ends: %d checks, %d failed, %d frames, %d draw calls%s", run.demos[0].name, report.checks, report.failed, report.frames, report.draw_calls, "" if report.finished else ", the script did not finish")
     return report
+}
+
+// The last line a TestQueue prints, followed by the counts
+TEST_QUEUE_DONE :: "[DEMO TEST] done:"
+
+// RunTests for a program that cannot loop: the scripts of every demo, a few frames each call
+TestQueue :: struct {
+    run: TestRun,
+    index: int,
+    running: bool,
+    done: bool,
+    failed: int,        // demos with a failed check or a script that did not finish
+}
+
+// Play at most `steps` frames (fewer when a script waits in real time). Prints the report of each demo as RunTests does and, after the last,
+// one TEST_QUEUE_DONE line. Returns true from then on.
+TestQueueStep :: proc(queue: ^TestQueue, demos: []Demo, backend: ^Backend, steps: int = 1) -> bool {
+    for _ in 0 ..< steps {
+        if queue.done { return true }
+        if !queue.running {
+            if queue.index >= len(demos) {
+                queue.done = true
+                fmt.printfln("%s %d demos, %d failed", TEST_QUEUE_DONE, len(demos), queue.failed)
+                return true
+            }
+            TestDemoBegin(&queue.run, demos[queue.index], backend)
+            queue.running = true
+        }
+        more, waiting := TestDemoStep(&queue.run)
+        if !more {
+            report: Report = TestDemoEnd(&queue.run)
+            PrintReport(demos[queue.index].name, report)
+            if report.failed > 0 || !report.finished { queue.failed += 1 }
+            queue.running = false
+            queue.index += 1
+        }
+        if waiting { break }
+    }
+    return queue.done
 }
 
 // Every demo of a library, one after the other. The sum of the reports, and the first failures with the frame of their demo

@@ -867,3 +867,23 @@ test_unloaded_textures_make_room_for_new_ones :: proc(t: ^testing.T) {
         last = next
     }
 }
+
+@(test)
+test_a_queue_plays_every_demo_a_few_frames_at_a_time :: proc(t: ^testing.T) {
+    state: HeadlessState
+    backend: Backend
+    HeadlessInit(&backend, &state)
+    demos: []Demo = {
+        {name = "passes", script = {Wait(5), Check(proc(ctx: ^Context) -> bool { return true }, "true")}},
+        {name = "smoke"},
+        {name = "fails", script = {Check(proc(ctx: ^Context) -> bool { return false }, "the queue test expects this one to fail")}},
+    }
+    queue: ^TestQueue = new(TestQueue)
+    defer free(queue)
+    calls: int
+    for !TestQueueStep(queue, demos, &backend, 4) && calls < 1000 { calls += 1 }
+    testing.expect_value(t, queue.index, len(demos))
+    testing.expect_value(t, queue.failed, 1)
+    testing.expect(t, calls >= SMOKE_TEST_FRAMES / 4)        // no call played more than it was allowed
+    testing.expect(t, TestQueueStep(queue, demos, &backend))  // done stays done
+}
