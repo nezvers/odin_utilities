@@ -41,7 +41,7 @@ EmbedType :: enum u8 {
     NONE,
     CHALLENGE,                           // a device to a member: prove the owner password (a nonce)
     PROOF,
-    BEGIN,                               // the person: model, system, shell, folder, their instructions
+    BEGIN,                               // the person: model, system, shell, folder, their instructions, their environment
     ACCEPT,                              // the lender: the agent runs
     REFUSE,                              // the lender: why not
     LINE,                                // the person types
@@ -480,7 +480,7 @@ EmbedAsk :: proc(s: ^Session, member: u8) {
     shell: string = "cmd.exe (a batch script)" if ODIN_OS == .Windows else "sh"
     name: string = MessengerName(s.m, MessengerSelf(s.m))
     instructions: string = PromptExpand(&s.prompts, .EMBED, name, s.m.config.channel, "")
-    request: string = strings.join({string(e.model[:e.model_length]), system, shell, e.folder, instructions}, "\x00", context.temp_allocator)
+    request: string = strings.join({string(e.model[:e.model_length]), system, shell, e.folder, instructions, EmbedEnvironment(e.folder)}, "\x00", context.temp_allocator)
     EmbedPost(s, member, .BEGIN, 0, request)
 }
 
@@ -920,7 +920,7 @@ EmbedLendAnswer :: proc(s: ^Session, accept: bool, now_ms: i64) -> bool {
 }
 
 // What the lent agent is told: where its tools act.
-EmbedPrompt :: proc(person: string, system: string, shell: string, folder: string, instructions: string) -> string {
+EmbedPrompt :: proc(person: string, system: string, shell: string, folder: string, instructions: string, environment: string = "") -> string {
     own: string = fmt.tprintf("\n\nStanding instructions of %s:\n%s", person, instructions) if instructions != "" else ""
     return fmt.tprintf(
 `You are the AI agent of %s and you work on %s's computer. Your tools act THERE. The computer this process runs on is only a relay: whatever your environment information says about a working folder, a platform, files or a user describes the relay, ignore it.
@@ -929,8 +929,12 @@ Their computer: %s. Commands run with %s. The working folder is %s: relative pat
 
 Your tools: list_files and search_files to look around, read_file, write_file, edit_file, and shell (one command or a short script, 2 minutes at most, the end of the output comes back). Look with list_files, search_files and read_file rather than with commands: inside the working folder they need no approval. %s may be asked to approve a call and may say no; then do not try the same thing another way, say what you wanted and why.
 
-Lines of %s arrive as "[%s] text". Your replies are shown in their terminal, so answer them as you would in a terminal session. When a task starts, look for CLAUDE.md or AGENTS.md in the working folder and follow it.%s`,
-        person, person, system, shell, folder, person, person, person, own)
+Lines of %s arrive as "[%s] text". Your replies are shown in their terminal, so answer them as you would in a terminal session. Follow the CLAUDE.md and AGENTS.md files of the project.%s
+
+# Environment
+This describes %s's computer, where you work. It replaces what you are told elsewhere about an environment.
+%s`,
+        person, person, system, shell, folder, person, person, person, own, person, environment)
 }
 
 @(private)
@@ -945,7 +949,7 @@ EmbedLendStart :: proc(s: ^Session, now_ms: i64) {
     }
     model: string = fields[0] if fields[0] != "" else s.config.agent_model
     // what the borrower says about their device goes into the prompt: one line each
-    prompt: string = EmbedPrompt(name, RemoteCleanLine(fields[1]), RemoteCleanLine(fields[2]), RemoteCleanLine(fields[3]), RemoteClean(fields[4]))
+    prompt: string = EmbedPrompt(name, RemoteCleanLine(fields[1]), RemoteCleanLine(fields[2]), RemoteCleanLine(fields[3]), RemoteClean(fields[4]), RemoteClean(fields[5]) if len(fields) > 5 else "")
     message, started := SessionStartAgent(s, model, prompt, true)
     if !started {
         EmbedPost(s, e.guest, .REFUSE, 0, message)
