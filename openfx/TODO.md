@@ -4,6 +4,7 @@ Tick an item when it is done and verified (tests pass, committed). Measurements 
 (`references/NTSCRT`) and render with `ntscrt-cli` before changing a stage.
 
 ## NTSC plug-in against NTSCRT
+- [ ] (medium) `example_ntsc/tool/ntsc_png` fails on the Linux and macOS runners of GitHub (`test_a_strip_becomes_a_sequence_of_scaled_pictures`: `png.save_to_file` of the input is not nil; 2026-12-07 and 2026-12-08). It keeps the weekly run red.
 - [x] (high) Head switch band and dropout shape on the tape.
 - [x] (medium) Colour through the tape: NTSCRT keeps it, ours loses chroma with the grain.
 - [x] (medium) Compare the noisy stages (signal, tape) by their statistics instead of pixel position: the random generators differ. The signal matches; the tape findings are the next three items.
