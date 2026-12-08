@@ -77,7 +77,7 @@ LendState :: enum {
 ShellJob :: struct {
     active: bool,
     id: u32,
-    process: os.Process,
+    tree: ShellTree,                     // the shell and what it starts (tree_*.odin)
     started_ms: i64,
 }
 
