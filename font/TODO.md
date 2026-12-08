@@ -38,4 +38,4 @@ user interface is almost all ASCII, and the ui measures text through here (`ui_d
 
 ## Web
 
-- [ ] (medium) GLSL ES 3.00 shaders for both methods on Karl2D's WebGL backend: `RendererInit` returns false there, so vector text draws nothing in a browser (the `font` demo has no web page; `demo_kit/tool/web` `NOT_PAGES` lists it, take it off with this)
+- [x] Vector text on Karl2D's WebGL backend (2026-12-08): the GLSL of OpenGL with the header of GLSL ES 3.00, swapped in when the shader loads (`shaderSource`)

@@ -85,7 +85,6 @@ main :: proc() {
     if all { append(&libraries, ..available) }
     if len(libraries) == 0 { fail("name a library, or --all (--list shows which have a demo for the web)") }
     for library in libraries {
-        if reason := notAPage(library); reason != "" { fail(fmt.tprintf("%s: no page, %s", library, reason)) }
         if !slice.contains(available, library) { fail(fmt.tprintf("%s has no demo that builds for the web (see --list; %s is the list of what does)", library, WEB_LIST)) }
     }
     if !os.exists("karl2d") { fail("the pages need the karl2d checkout in odin_utilities") }
@@ -169,18 +168,6 @@ fail :: proc(message: string) {
     os.exit(1)
 }
 
-notAPage :: proc(library: string) -> string {
-    for entry in NOT_PAGES {
-        if entry[0] == library { return entry[1] }
-    }
-    return ""
-}
-
-// Demos that build for the web and show nothing useful there
-NOT_PAGES :: [?][2]string{
-    {"font", "its vector text renderer has no WebGL shaders"},
-}
-
 // The libraries whose demo_common is on the list of web packages
 webDemos :: proc() -> []string {
     data, err := os.read_entire_file(WEB_LIST, context.allocator)
@@ -191,7 +178,6 @@ webDemos :: proc() -> []string {
         directory: string = strings.trim_space(line)
         if !strings.has_suffix(directory, "/demo_common") { continue }
         library: string = strings.trim_suffix(directory, "/demo_common")
-        if notAPage(library) != "" { continue }
         // some demos are for the desktop only, and the rest of their package still builds for the web
         demos, demos_err := os.read_entire_file(fmt.tprintf("%s/demos.odin", directory), context.temp_allocator)
         if demos_err == nil && !strings.has_prefix(string(demos), "#+build !js") { append(&found, library) }
