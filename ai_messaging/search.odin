@@ -1,7 +1,8 @@
 #+build !js
 // Looking around in a folder for a borrowed agent (embed.odin): list and search, done here by amsg, so that it needs no shell and, inside
-// the working folder, no question. Both are bounded (time, entries, depth, size of the answer) because they run in the loop that also keeps
-// the channel alive, and neither follows a link: a link in the folder must not be a way out of it.
+// the working folder, no question. A call runs on a thread of its own (a large tree takes many seconds, and the channel must stay alive),
+// is bounded in time, entries, depth and size of the answer, leaves out what `.gitignore` files below its start name, and neither follows
+// a link: a link in the folder must not be a way out of it.
 package ai_messaging
 
 import "base:runtime"
@@ -9,20 +10,35 @@ import "core:fmt"
 import "core:os"
 import "core:slice"
 import "core:strings"
+import "core:sync"
 import "core:testing"
 import "core:text/regex"
+import "core:thread"
 import "core:time"
 
-LOOK_MS :: 1500                        // the longest one call looks
+LOOK_MS :: 60000                       // the longest one call looks
 LOOK_DEPTH :: 24
-LOOK_ENTRIES :: 20000                  // files and folders looked at
+LOOK_ENTRIES :: 1000000                // files and folders looked at
 LOOK_FILE_MAX :: 1024 * 1024           // a larger file is not searched
 LOOK_LINE_MAX :: 200                   // of a line that matches
 LOOK_PATTERN_MAX :: 200
 GLOB_MAX :: 128
+IGNORE_RULES :: 512                      // of the .gitignore files of the folders being walked; more are not obeyed (more is shown)
+IGNORE_FILE_MAX :: 64 * 1024
+LOOK_PATH_MAX :: 1024
 
 // Folders that are left out of a walk (unless the walk starts in one): large, and not what is looked for.
 LOOK_SKIPPED :: [?]string{".git", "node_modules", "__pycache__"}
+
+@(private = "file")
+IgnoreRule :: struct {
+    pattern: [GLOB_MAX]byte,
+    length: int,
+    base: int,                           // bytes of the path (from the start of the walk) of the folder whose .gitignore says it
+    anchored: bool,                      // about the path from that folder, else about a name at any depth
+    folders_only: bool,
+    keep: bool,                          // "!": taken back
+}
 
 @(private = "file")
 Walk :: struct {
@@ -32,6 +48,10 @@ Walk :: struct {
     expression: regex.Regular_Expression,
     capture: regex.Capture,
     started: time.Tick,
+    cancel: ^bool,                       // set from another thread: stop
+    rules: []IgnoreRule,
+    rule_count: int,
+    ignored: int,
     entries: int,
     found: int,
     skipped_files: int,                  // binary or too large
@@ -129,6 +149,9 @@ Emit :: proc(w: ^Walk, line: string) {
 
 @(private = "file")
 Spent :: proc(w: ^Walk) -> bool {
+    if w.stopped == "" && w.cancel != nil && sync.atomic_load(w.cancel) {
+        w.stopped = "stopped: the call was given up"
+    }
     if w.stopped == "" && time.tick_since(w.started) > LOOK_MS * time.Millisecond {
         w.stopped = "stopped: too much to look through, narrow the path or the pattern"
     }
@@ -173,6 +196,62 @@ SearchFile :: proc(w: ^Walk, full: string, shown: string) {
     }
 }
 
+// The rules of the folder's .gitignore, if it has one. Not all of git: no [classes] (such a rule fits nothing), and only the files at and
+// below the start of the walk are read.
+@(private = "file")
+IgnoreLoad :: proc(w: ^Walk, full: string, relative: string) {
+    runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+    path: string = fmt.tprintf("%s/.gitignore", full)
+    info, stat_error := os.lstat(path, context.temp_allocator)
+    if stat_error != nil || info.type != .Regular || info.size > IGNORE_FILE_MAX {
+        return
+    }
+    data, read_error := os.read_entire_file(path, context.temp_allocator)
+    if read_error != nil {
+        return
+    }
+    rest: string = string(data)
+    for raw in strings.split_lines_iterator(&rest) {
+        line: string = strings.trim_right_space(raw)
+        if line == "" || line[0] == '#' || w.rule_count >= len(w.rules) {
+            continue
+        }
+        rule: IgnoreRule = {base = 0 if relative == "" else len(relative) + 1}
+        if line[0] == '!' {
+            rule.keep = true
+            line = line[1:]
+        }
+        if strings.has_suffix(line, "/") {
+            rule.folders_only = true
+            line = strings.trim_right(line, "/")
+        }
+        rule.anchored = strings.contains_rune(line, '/')
+        line = strings.trim_prefix(line, "/")
+        if line == "" || len(line) > GLOB_MAX {
+            continue
+        }
+        rule.length = copy(rule.pattern[:], line)
+        w.rules[w.rule_count] = rule
+        w.rule_count += 1
+    }
+}
+
+// The last rule that fits decides, so a deeper file and a later line win.
+@(private = "file")
+Ignored :: proc(w: ^Walk, relative: string, name: string, folder: bool) -> bool {
+    runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+    for i := w.rule_count - 1; i >= 0; i -= 1 {
+        rule: ^IgnoreRule = &w.rules[i]
+        if rule.folders_only && !folder {
+            continue
+        }
+        if GlobMatch(string(rule.pattern[:rule.length]), relative[rule.base:] if rule.anchored else name) {
+            return !rule.keep
+        }
+    }
+    return false
+}
+
 // `prefix` is what is put before the names shown (the path as the agent gave it), `relative` the path from where the walk started.
 @(private = "file")
 WalkFolder :: proc(w: ^Walk, full: string, prefix: string, relative: string, depth: int) {
@@ -181,6 +260,9 @@ WalkFolder :: proc(w: ^Walk, full: string, prefix: string, relative: string, dep
     if error != nil {
         return
     }
+    rules_before: int = w.rule_count
+    defer w.rule_count = rules_before
+    IgnoreLoad(w, full, relative)
     // a folder's own files before what is below it: a walk that is cut off has then seen the near ones
     slice.sort_by(entries, proc(a, b: os.File_Info) -> bool {
         if (a.type == .Directory) != (b.type == .Directory) {
@@ -195,6 +277,10 @@ WalkFolder :: proc(w: ^Walk, full: string, prefix: string, relative: string, dep
             return
         }
         below: string = entry.name if relative == "" else fmt.tprintf("%s/%s", relative, entry.name)
+        if (entry.type == .Directory || entry.type == .Regular) && Ignored(w, below, entry.name, entry.type == .Directory) {
+            w.ignored += 1
+            continue
+        }
         #partial switch entry.type {
         case .Directory:
             skipped := LOOK_SKIPPED
@@ -245,6 +331,9 @@ Finish :: proc(w: ^Walk, nothing: string) -> string {
             fmt.sbprintf(&w.out, "(it was in %s; what comes after it was not looked at)\n", string(w.at[:w.at_length]))
         }
     }
+    if w.ignored > 0 {
+        fmt.sbprintf(&w.out, "(%d files and folders that .gitignore names were left out: give the path of one to look inside)\n", w.ignored)
+    }
     if w.skipped_files > 0 {
         fmt.sbprintf(&w.out, "(%d binary or large files not searched)\n", w.skipped_files)
     }
@@ -255,14 +344,15 @@ Finish :: proc(w: ^Walk, nothing: string) -> string {
 }
 
 // Without a pattern: what is in the folder. With one: every file below it that the pattern fits. `shown` is the path as it was asked for.
-EmbedList :: proc(full: string, shown: string, glob: string) -> string {
+EmbedList :: proc(full: string, shown: string, glob: string, cancel: ^bool = nil) -> string {
     if !os.is_dir(full) {
         return "error: no such folder"
     }
     if len(glob) > GLOB_MAX {
         return "error: the pattern is too long"
     }
-    w: Walk = {glob = glob, started = time.tick_now()}
+    w: Walk = {glob = glob, started = time.tick_now(), cancel = cancel}
+    w.rules = make([]IgnoreRule, IGNORE_RULES, context.temp_allocator)
     w.out = strings.builder_make_len_cap(0, EMBED_OUTPUT_MAX + 256, context.temp_allocator)
     if glob != "" {
         WalkFolder(&w, full, Prefix(shown), "", 0)
@@ -292,7 +382,7 @@ EmbedList :: proc(full: string, shown: string, glob: string) -> string {
 }
 
 // The lines that fit the regular expression, in one file or in every file below a folder (those `glob` fits), as "path:line: text".
-EmbedSearch :: proc(full: string, shown: string, pattern: string, glob: string, ignore_case: bool) -> string {
+EmbedSearch :: proc(full: string, shown: string, pattern: string, glob: string, ignore_case: bool, cancel: ^bool = nil) -> string {
     if pattern == "" || len(pattern) > LOOK_PATTERN_MAX || len(glob) > GLOB_MAX {
         return "error: the pattern is empty or too long"
     }
@@ -303,7 +393,8 @@ EmbedSearch :: proc(full: string, shown: string, pattern: string, glob: string, 
     if expression_error != nil {
         return fmt.tprintf("error: not a regular expression (%v)", expression_error)
     }
-    w: Walk = {glob = glob, searching = true, expression = expression, started = time.tick_now()}
+    w: Walk = {glob = glob, searching = true, expression = expression, started = time.tick_now(), cancel = cancel}
+    w.rules = make([]IgnoreRule, IGNORE_RULES, context.temp_allocator)
     w.capture = regex.preallocate_capture(context.temp_allocator)
     w.out = strings.builder_make_len_cap(0, EMBED_OUTPUT_MAX + 256, context.temp_allocator)
     switch {
@@ -315,6 +406,80 @@ EmbedSearch :: proc(full: string, shown: string, pattern: string, glob: string, 
         return "error: no such file or folder"
     }
     return Finish(&w, "(nothing found)")
+}
+
+// ---------------------------------------------------------------------------------------------------------------- on a thread
+
+// One list or search at a time, with everything it needs and gives back in here (the thread shares nothing else).
+LookJob :: struct {
+    active: bool,
+    id: u32,
+    worker: ^thread.Thread,
+    done: bool,                          // atomic: the result is there
+    cancel: bool,                        // atomic
+    searching: bool,
+    ignore_case: bool,
+    full: [LOOK_PATH_MAX]byte,
+    shown: [LOOK_PATH_MAX]byte,
+    pattern: [LOOK_PATTERN_MAX + 1]byte, // one over: a pattern that is too long is still seen to be
+    glob: [GLOB_MAX + 1]byte,
+    full_length, shown_length, pattern_length, glob_length: int,
+    result: [EMBED_OUTPUT_MAX + 1024]byte,
+    result_length: int,
+}
+
+@(private = "file")
+LookThread :: proc(data: rawptr) {
+    job: ^LookJob = cast(^LookJob)data
+    full: string = string(job.full[:job.full_length])
+    shown: string = string(job.shown[:job.shown_length])
+    glob: string = string(job.glob[:job.glob_length])
+    result: string
+    if job.searching {
+        result = EmbedSearch(full, shown, string(job.pattern[:job.pattern_length]), glob, job.ignore_case, &job.cancel)
+    } else {
+        result = EmbedList(full, shown, glob, &job.cancel)
+    }
+    job.result_length = copy(job.result[:], result)
+    sync.atomic_store(&job.done, true)
+}
+
+// False: a path too long to hand over.
+LookStart :: proc(job: ^LookJob, id: u32, searching: bool, full: string, shown: string, pattern: string, glob: string, ignore_case: bool) -> bool {
+    assert(!job.active)
+    if len(full) > LOOK_PATH_MAX || len(shown) > LOOK_PATH_MAX {
+        return false
+    }
+    job.id, job.searching, job.ignore_case = id, searching, ignore_case
+    job.done, job.cancel = false, false
+    job.full_length = copy(job.full[:], full)
+    job.shown_length = copy(job.shown[:], shown)
+    job.pattern_length = copy(job.pattern[:], pattern)
+    job.glob_length = copy(job.glob[:], glob)
+    job.worker = thread.create_and_start_with_data(job, LookThread)
+    job.active = job.worker != nil
+    return job.active
+}
+
+// The result, once, when it is there. The string is the job's.
+LookPoll :: proc(job: ^LookJob) -> (result: string, done: bool) {
+    if !job.active || !sync.atomic_load(&job.done) {
+        return
+    }
+    LookEnd(job)
+    return string(job.result[:job.result_length]), true
+}
+
+// Gives the call up (it notices at the next file) and takes the thread back.
+LookEnd :: proc(job: ^LookJob) {
+    if !job.active {
+        return
+    }
+    sync.atomic_store(&job.cancel, true)
+    thread.join(job.worker)
+    thread.destroy(job.worker)
+    job.worker = nil
+    job.active = false
 }
 
 // ---------------------------------------------------------------------------------------------------------------- tests
@@ -373,4 +538,52 @@ EmbedListSearchTest :: proc(t: ^testing.T) {
     testing.expect(t, strings.has_prefix(EmbedWrite(fmt.tprintf("%s/long.txt", folder), strings.repeat("match this line please\n", 2000, context.temp_allocator), false), "wrote"))
     long: string = EmbedSearch(folder, ".", "match", "long.txt", false)
     testing.expect(t, len(long) <= EMBED_OUTPUT_MAX + 256 && strings.contains(long, "(the answer is full: narrow the path or the pattern)\n(it was in .; "))
+}
+
+@(test)
+LookIgnoreTest :: proc(t: ^testing.T) {
+    folder: string = TempFolder("ignore")
+    defer os.remove_all(folder)
+    defer delete(folder)
+    files: [][2]string = {
+        {".gitignore", "# built\r\n*.log\n!keep.log\nbuild/\n/top.txt\ndocs/*.tmp\n"},
+        {"a.txt", "needle\n"},
+        {"top.txt", "needle\n"},
+        {"x.log", "needle\n"},
+        {"keep.log", "needle\n"},
+        {"build/out.txt", "needle\n"},
+        {"docs/n.tmp", "needle\n"},
+        {"docs/top.txt", "needle\n"},
+        {"sub/.gitignore", "own.txt\n!deep.log\n"},
+        {"sub/own.txt", "needle\n"},
+        {"sub/deep.log", "needle\n"},
+        {"own.txt", "needle\n"},
+    }
+    for file in files {
+        testing.expect(t, strings.has_prefix(EmbedWrite(fmt.tprintf("%s/%s", folder, file[0]), file[1], false), "wrote"))
+    }
+    listed: string = EmbedList(folder, ".", "**/*.*")
+    testing.expect(t, strings.has_prefix(listed, ".gitignore\na.txt\nkeep.log\nown.txt\ndocs/top.txt\nsub/.gitignore\nsub/deep.log\n(5 files and folders that .gitignore names were left out"), listed)
+    testing.expect(t, strings.has_prefix(EmbedSearch(folder, ".", "needle", "*.log", false), "keep.log:1: needle\nsub/deep.log:1: needle\n"))
+    // asked for by its path, an ignored folder or file is looked into
+    testing.expect_value(t, EmbedSearch(fmt.tprintf("%s/build", folder), "build", "needle", "", false), "build/out.txt:1: needle\n")
+    testing.expect_value(t, EmbedSearch(fmt.tprintf("%s/x.log", folder), "x.log", "needle", "", false), "x.log:1: needle\n")
+
+    // on its thread: the same answer, and a call that is given up says so
+    job: ^LookJob = new(LookJob)
+    defer free(job)
+    testing.expect(t, LookStart(job, 7, true, folder, ".", "needle", "a.txt", false))
+    result: string
+    done: bool
+    for deadline := time.tick_now(); !done && time.tick_since(deadline) < 20 * time.Second; {
+        result, done = LookPoll(job)
+        time.sleep(time.Millisecond)
+    }
+    testing.expect(t, done && !job.active)
+    testing.expect(t, strings.has_prefix(result, "a.txt:1: needle\n"), result)
+    given_up: bool = true
+    testing.expect(t, strings.contains(EmbedSearch(folder, ".", "needle", "", false, &given_up), "stopped: the call was given up"))
+    testing.expect(t, LookStart(job, 8, false, folder, ".", "", "**", false))
+    LookEnd(job)
+    testing.expect(t, !job.active)
 }

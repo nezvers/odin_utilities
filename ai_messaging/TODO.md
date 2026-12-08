@@ -7,4 +7,4 @@
 - [x] (medium) `--embed`: `list_files` and `search_files`, free in the folder, so that looking around needs no shell command.
 - [ ] (low) The wizard does not offer pasted codes (no relay, another network), nor a prompts file.
 - [ ] (later) Try `--setup-wizard` and the quiet output by hand and say what is missing.
-- [ ] (medium) `--embed` list and search stop after 1.5 s (a walk of 46000 files takes 6 to 8 s here): run them in steps between the loop updates, or on a thread, and leave out what `.gitignore` names.
+- [x] (medium) `--embed` list and search run on a thread and leave out what `.gitignore` names.

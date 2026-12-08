@@ -105,6 +105,7 @@ Embed :: struct {
     ended: bool,                         // a session that was asked for is over (a one shot program ends then)
     question: EmbedCall,                 // a tool call that waits for the person
     shell: ShellJob,
+    look: LookJob,                       // a list or search running on its thread (search.odin)
     // the lender's side
     lend: LendState,
     guest: u8,                           // the borrower
@@ -501,6 +502,7 @@ EmbedStop :: proc(s: ^Session, now_ms: i64) -> bool {
 EmbedBorrowOver :: proc(s: ^Session) {
     e: ^Embed = &s.embed
     EmbedShellKill(s)
+    LookEnd(&e.look)
     e.question.active = false
     e.borrow = .NONE
     e.working = false
@@ -660,7 +662,7 @@ EmbedReply :: proc(s: ^Session, job: u32, text: string) {
 @(private)
 EmbedOnJob :: proc(s: ^Session, job: u32, message: string, now_ms: i64) {
     e: ^Embed = &s.embed
-    if e.question.active || e.shell.active {
+    if e.question.active || e.shell.active || e.look.active {
         EmbedReply(s, job, "error: another call is still running")
         return
     }
@@ -732,9 +734,13 @@ EmbedExecute :: proc(s: ^Session, job: u32, message: string, now_ms: i64) {
     case "edit":
         EmbedReply(s, job, EmbedEdit(full, fields[2], fields[3]))
     case "list":
-        EmbedReply(s, job, EmbedList(full, fields[1], fields[2]))
+        if !LookStart(&e.look, job, false, full, fields[1], "", fields[2], false) {
+            EmbedReply(s, job, "error: cannot start the call (a path that long?)")
+        }
     case "search":
-        EmbedReply(s, job, EmbedSearch(full, fields[1], fields[2], fields[3], fields[4] == "true"))
+        if !LookStart(&e.look, job, true, full, fields[1], fields[2], fields[3], fields[4] == "true") {
+            EmbedReply(s, job, "error: cannot start the call (a path that long?)")
+        }
     }
 }
 
@@ -1036,6 +1042,9 @@ EmbedUpdate :: proc(s: ^Session, now_ms: i64) {
         if done, exit_code, text := ShellPoll(s, &e.shell, "embed", s.config.remote_timeout_ms if s.config.remote_timeout_ms > 0 else EMBED_SHELL_MS, EMBED_OUTPUT_MAX, now_ms); done {
             EmbedReply(s, e.shell.id, fmt.tprintf("exit %d\n%s", exit_code, text))
         }
+    }
+    if result, done := LookPoll(&e.look); done {
+        EmbedReply(s, e.look.id, result)
     }
     if e.question.active && now_ms - e.question.since_ms > EMBED_APPROVAL_MS {
         e.question.active = false
