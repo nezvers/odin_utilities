@@ -15,6 +15,7 @@
 // In a text {name} is the person, {channel} the channel, {from} the member that caused the event.
 package ai_messaging
 
+import "core:encoding/base64"
 import "core:fmt"
 import "core:os"
 import "core:strconv"
@@ -45,6 +46,8 @@ PROMPT_NAMES :: [PromptTrigger]string{
     .SYSTEM = "system", .START = "start", .OWNER = "owner", .MESSAGE = "message", .GROUP = "group", .PRIVATE = "private",
     .REMOTE = "remote", .IDLE = "idle", .SPAWNED = "spawned", .JOIN = "join", .LEAVE = "leave", .FILE = "file", .EMBED = "embed",
 }
+
+PROMPT_BASE64 :: "base64:"
 
 Prompts :: struct {
     text: [PromptTrigger][PROMPT_TEXT_MAX]byte,
@@ -195,6 +198,13 @@ PromptsApply :: proc(p: ^Prompts, specification: string) -> (message: string, ok
         value = content
     } else if value == "-" {
         value = ""
+    } else if strings.has_prefix(value, PROMPT_BASE64) {
+        // how --get-config writes a text of several lines into one line
+        data, error := base64.decode(value[len(PROMPT_BASE64):], allocator = context.temp_allocator)
+        if error != nil {
+            return "that is not base64", false
+        }
+        value = string(data)
     }
     if !PromptSet(p, trigger, value) {
         return fmt.tprintf("too long (at most %d bytes)", PROMPT_TEXT_MAX), false

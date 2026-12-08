@@ -87,6 +87,7 @@ ask_sent: bool
 ask_since: i64
 lend_names: [dynamic]string
 control_names: [dynamic]string
+launch: ai.Launch                        // the settings the program was started with, for --get-config
 
 ASK_WAIT_MS :: 120000                    // how long --ask waits for the agent to be there
 paste_trigger: ai.PromptTrigger          // a prompt is being pasted: every line is part of it until --end
@@ -144,6 +145,8 @@ main :: proc() {
     config.receive_dir = "received"
     include_git: bool
     use_derp: bool
+    get_config: bool                                         // print them as one line and end
+    get_config_shell: ai.LaunchShell = DefaultShell()
     own_prompts = new(ai.Prompts)
     session_config.prompts = own_prompts
     for name in ([?]string{".git", "node_modules", "__pycache__", ".DS_Store"}) {
@@ -195,6 +198,14 @@ main :: proc() {
         case "--derp-only":
             use_derp = true
             config.link.derp_only = true
+        case "--get-config":
+            get_config = true
+            if i + 1 < len(arguments) {
+                if shell, shell_ok := ShellFromText(arguments[i + 1]); shell_ok {
+                    get_config_shell = shell
+                    i += 1
+                }
+            }
         case "--json":
             json_mode = true
         case "--verbose":
@@ -402,6 +413,22 @@ main :: proc() {
         }
     }
 
+    session_config.excludes = excludes[:exclude_count]
+    program, program_error := os.get_executable_path(context.allocator)
+    folder, folder_error := os.get_working_directory(context.allocator)
+    launch = {
+        messenger = config, session = session_config, prompts = own_prompts,
+        program = program if program_error == nil else os.args[0], folder = folder if folder_error == nil else ".",
+        json = json_mode, verbose = verbose, auto_reconnect = auto_reconnect, headless = headless && ask_text == "",
+        relay = use_derp, excludes = excludes[:exclude_count],
+        agent = autostart_agent, agent_model = autostart_model, embed_name = embed_name, embed_model = embed_model,
+    }
+    if get_config {
+        // from the command line: only what was given there, nothing is opened
+        PrintConfig(get_config_shell, nil)
+        return
+    }
+
     if use_derp && config.derp_server == 0 {
         Detail("looking for the fastest DERP relay (free Tailscale relays, no account)...")
         candidates: [6]int = {4, 8, 1, 14, 22, 2}
@@ -421,7 +448,7 @@ main :: proc() {
         os.exit(1)
     }
     Detail(fmt.tprintf("channel \"%s\" as %s, finding addresses%s...", config.channel, config.name, " and looking for a host" if config.role != .HOST else ""))
-    session_config.excludes = excludes[:exclude_count]
+    launch.messenger.derp_server = config.derp_server        // the relay that was picked
     session = new(ai.Session)
     if !ai.SessionInit(session, m, session_config) {
         Info("cannot open the local door for the agent: --agent will not work")
@@ -446,6 +473,48 @@ main :: proc() {
     }
     ask_since = p2p.LinkNow()
     Loop(m, config)
+}
+
+// ============================================================ --get-config
+
+// Git Bash on Windows says what it is in MSYSTEM.
+DefaultShell :: proc() -> ai.LaunchShell {
+    when ODIN_OS == .Windows {
+        return .SH if os.get_env("MSYSTEM", context.temp_allocator) != "" else .POWERSHELL
+    } else {
+        return .SH
+    }
+}
+
+ShellFromText :: proc(text: string) -> (shell: ai.LaunchShell, ok: bool) {
+    switch strings.to_lower(text, context.temp_allocator) {
+    case "sh", "bash":
+        return .SH, true
+    case "powershell", "pwsh":
+        return .POWERSHELL, true
+    }
+    return
+}
+
+// To the screen of the person only: it holds the passwords. `running` nil: no session yet.
+PrintConfig :: proc(shell: ai.LaunchShell, running: ^ai.Session) {
+    current: ai.Launch = launch
+    if running != nil {
+        ai.LaunchFromSession(&current, running)
+        current.verbose = verbose
+    }
+    line: string = ai.LaunchLine(&current, shell)
+    left_out: string = ai.LaunchLeftOut(&current, running)
+    if json_mode {
+        fmt.printfln(`{{"event":"config","line":%s,"left_out":%s}}`, Json(line), Json(left_out))
+        return
+    }
+    secret: bool = current.messenger.password != "" || current.session.owner_password != ""
+    Info(fmt.tprintf("one line for %s that starts amsg like this%s:", "PowerShell" if shell == .POWERSHELL else "sh", " (it holds your passwords)" if secret else ""))
+    fmt.println(line)
+    if left_out != "" {
+        Info(fmt.tprintf("not in the line: %s", left_out))
+    }
 }
 
 // ============================================================ --setup-wizard
@@ -894,6 +963,14 @@ Command :: proc(m: ^ai.Messenger, raw: string, now: i64) {
     case line == "--verbose":
         verbose = !verbose
         Info("showing everything" if verbose else "quiet: member messages, questions, answers and failures only")
+    case line == "--get-config" || strings.has_prefix(line, "--get-config "):
+        wanted: string = strings.trim_space(line[len("--get-config"):])
+        shell, shell_ok := ShellFromText(wanted)
+        if wanted != "" && !shell_ok {
+            Info("usage: --get-config [sh|powershell]")
+        } else {
+            PrintConfig(shell if shell_ok else DefaultShell(), session)
+        }
     case line == "--version":
         Info(ai.VersionText())
     case line == "--help":
