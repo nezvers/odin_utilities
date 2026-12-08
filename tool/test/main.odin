@@ -730,10 +730,11 @@ GOLDEN_UPDATES := [?]BrowserCheck{
     {"sound_effects", {"odin", "run", "sound_effects/demo_web/build_web", "--", "--drive", "chrome", "--update-golden"}, "", {}},
     {"web_build demo", {"odin", "run", "demo_karl2d/build_web", "--", "--update-golden"}, "web_build", {}},
     {"youtube_shorts options", {"odin", "run", "youtube_shorts/tool", "--", "edge", "--drive", "edge", "--update-golden"}, "browser_extension", {}},
+    {"demo pages", {"odin", "run", "demo_kit/tool/web", "--", "--update-golden"}, "", {}},
 }
 
 // The stored pictures the updates above write
-GOLDEN_FILES :: [?]string{"file_browser/demo_web/golden/inverted.png", "sound_effects/demo_web/golden/dragged.png", "web_build/demo_karl2d/golden/page.png", "browser_extension/youtube_shorts/golden/options_start.png", "browser_extension/youtube_shorts/golden/options_changed.png"}
+GOLDEN_FILES :: [?]string{"file_browser/demo_web/golden/inverted.png", "sound_effects/demo_web/golden/dragged.png", "web_build/demo_karl2d/golden/page.png", "browser_extension/youtube_shorts/golden/options_start.png", "browser_extension/youtube_shorts/golden/options_changed.png", "demo_kit/web_golden/font.png", "demo_kit/web_golden/fps_controller.png", "demo_kit/web_golden/reports.png", "demo_kit/web_golden/tilemap.png"}
 
 // The libraries whose window captures (`kit.Capture` steps, stored in `<lib>/demo_common/captures/{raylib,karl2d}`) are part of the golden check; the window tests of
 // `demo_kit/tool/captures` open a window on the display of demo_kit/monitor.txt, as they always do
@@ -857,6 +858,8 @@ BROWSER_CHECKS := [?]BrowserCheck{
     {"sound_effects chrome", {"odin", "run", "sound_effects/demo_web/build_web", "--", "--no-build", "--drive", "chrome"}, "", {"sound_effects", "demo_kit", "web_build", "web_serve", "browser_drive", "simd", "font"}},
     {"sound_effects firefox", {"odin", "run", "sound_effects/demo_web/build_web", "--", "--no-build", "--drive", "firefox"}, "", {"sound_effects", "demo_kit", "web_build", "web_serve", "browser_drive", "simd", "font"}},
     {"web_build page", {"odin", "run", "demo_karl2d/build_web", "--", "--check"}, "web_build", {"web_build", "web_serve", "simd", "font", "demo_kit"}},
+    // the first screen of a few demo pages against stored pictures (demo_kit/web_golden)
+    {"demo pages", {"odin", "run", "demo_kit/tool/web", "--", "--goldens"}, "", {"demo_kit", "web_build", "web_serve", "browser_drive", "font", "ui", "tilemap", "fps_controller", "reports", "simd"}},
     // the sample game of p2p: the page starts and draws its menu (its `--play` needs the internet and is run by hand)
     {"p2p page", {"odin", "run", "p2p/demo_karl2d/build_web", "--", "--check"}, "", {"p2p", "demo_kit", "web_build", "web_serve", "serial"}},
     // the options page of the youtube_shorts extension, loaded as an extension page of Chrome (Extensions.loadUnpacked) and of Edge; the first builds the extension, so it takes a while
