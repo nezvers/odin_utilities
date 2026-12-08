@@ -3,7 +3,7 @@
 Tick an item when it is done and verified (tests pass, committed).
 
 ## Next
-- [ ] (medium) `TestRouterUdp` (portmap.odin) failed once on the Windows runner of GitHub (scheduled `all_packages.yml`, 2026-12-07): NAT-PMP got no answer from the stand in router. Find why before it keeps the weekly run red.
+- [ ] (medium) `TestRouterUdp` (portmap.odin) fails on the Windows runner of GitHub (`all_packages.yml`, 2026-12-07 and 2026-12-08, passes here): NAT-PMP and PCP get no answer from the stand in router. It keeps the weekly run red.
 - [ ] (low) A larger send window: at most 64 KB are unacknowledged, so a download runs at about 3 MB/s at 20 ms ping and 0.7 MB/s at 80 ms (`odin run tool/speed` in fake_lan). It changes the packet format (`INVITE_VERSION`).
 
 ## Low priority
