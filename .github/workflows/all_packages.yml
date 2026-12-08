@@ -1,4 +1,4 @@
-# Every package of odin_utilities on Linux, macOS arm64 and Windows (tests and the browser checks of the packages): finds what only one platform compiles or runs.
+# Every package of odin_utilities on Linux, macOS arm64 and Windows (tests and the browser checks of the packages): finds what only one platform compiles or runs. The Linux job also plays the web demo scripts.
 # Weekly (Monday) and manual: the whole run takes minutes, `gh workflow run all_packages.yml`, then `odin run tool/ci -- all_packages.yml --wait --log`.
 name: all packages
 
@@ -59,3 +59,10 @@ jobs:
           else
             odin run tool/test -- --all --jobs 4
           fi
+      # Every demo page plays its input script in a headless Chrome (demo_kit/tool/web). Linux only: the pages are the same wasm on every host.
+      # It runs after a failed test step too, so that one failure does not hide what the pages do.
+      - name: Web demo scripts
+        if: ${{ !cancelled() && runner.os == 'Linux' && inputs.packages == '' }}
+        env:
+          DBUS_SESSION_BUS_ADDRESS: "disabled:"
+        run: odin run demo_kit/tool/web -- --all --scripts
