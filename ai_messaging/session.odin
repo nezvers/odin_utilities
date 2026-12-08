@@ -75,7 +75,8 @@ SessionConfig :: struct {
 }
 
 SessionOutKind :: enum {
-    INFO,                                // a note of the session
+    INFO,                                // a note of the session that the person has to see: an answer, a question, a failure, what others do to this device
+    NOTE,                                // what happens by itself (an agent started, ...): the tool shows it only when asked to be verbose
     REPLY,                               // the agent answers the person
     TOOL,                                // the agent uses a tool of the channel
     SAID,                                // what the agent sent to the channel ("to everybody: ...", "to bob: ...")
@@ -124,6 +125,7 @@ Session :: struct {
     watchers: [MAX_WATCHERS]u8,          // members that get the idle reports of MY agent
     watcher_count: int,
     watching: [MAX_MEMBERS]bool,         // members whose idle reports I get (they agreed)
+    asked: [MAX_MEMBERS]bool,            // I asked that member about its agent and wait: its next status is the answer
     spawn_watch: bool,                   // `--subscribe_spawned`: my agent is told when an agent of the channel starts or ends (everybody already sees those, no consent needed)
     turn_text: [AGENT_REPORT_MAX]byte,   // what the agent said since its last tool call: the end of its turn
     turn_text_length: int,
@@ -202,7 +204,7 @@ SessionClose :: proc(s: ^Session, now_ms: i64) {
 
 @(private)
 SessionNote :: proc(s: ^Session, kind: SessionOutKind, text: string) {
-    if kind == .INFO {
+    if kind == .INFO || kind == .NOTE {
         LogRecord(&s.log, p2p.LinkNow(), "n", "", "", text)
     }
     if s.out_count >= SESSION_OUT {
@@ -473,6 +475,7 @@ SessionSpawn :: proc(s: ^Session, model: string, now_ms: i64) -> (message: strin
     s.ready = false
     s.runs += 1
     s.running_model_length = 0
+    s.intro_done = false
     // the first message: the membership, who is there
     name: string = MessengerName(s.m, MessengerSelf(s.m))
     intro: string = fmt.tprintf("[amsg] You are online in the channel \"%s\" as the agent of %s. Members now: %s. Answer ONLY to %s, in one short line (a normal reply, not the say tool): that you are ready. Do not write to the channel yet.", s.m.config.channel, name, SessionMemberList(s, context.temp_allocator), name)
@@ -634,6 +637,7 @@ SessionOnEvent :: proc(s: ^Session, event: ^Event, now_ms: i64) {
             s.members[event.member] = {}
             s.watching[event.member] = false
             s.report_in_length[event.member] = 0
+            s.asked[event.member] = false
             SessionWatcherRemove(s, event.member)
         }
     case .TEXT:
@@ -678,10 +682,12 @@ SessionOnEvent :: proc(s: ^Session, event: ^Event, now_ms: i64) {
             if event.ok != was_running {
                 SessionSpawnedTell(s, fmt.tprintf("%s's agent %s%s", name, fmt.tprintf("started (%s)", text if text != "" else "default model") if event.ok else "ended", fmt.tprintf(": %s", note) if !event.ok && note != "" && note != "ended" && note != "dismissed" else ""))
             }
+            kind: SessionOutKind = .INFO if s.asked[event.member] else .NOTE
+            s.asked[event.member] = false
             if event.ok {
-                SessionNote(s, .INFO, fmt.tprintf("%s's agent is running (%s)%s", name, text, fmt.tprintf(": %s", note) if note != "" && note != "started" && note != "running" else ""))
+                SessionNote(s, kind, fmt.tprintf("%s's agent is running (%s)%s", name, text, fmt.tprintf(": %s", note) if note != "" && note != "started" && note != "running" else ""))
             } else {
-                SessionNote(s, .INFO, fmt.tprintf("%s's agent is not running%s", name, fmt.tprintf(": %s", note) if note != "" else ""))
+                SessionNote(s, kind, fmt.tprintf("%s's agent is not running%s", name, fmt.tprintf(": %s", note) if note != "" else ""))
             }
             if note != "" && !event.ok || event.ok {
                 InboxAdd(s, fmt.tprintf("* the agent of %s: %s%s", name, "running" if event.ok else "stopped", fmt.tprintf(" (%s)", note) if note != "" else ""))
@@ -985,7 +991,7 @@ SessionSpawnedTell :: proc(s: ^Session, what: string) {
     line: string = fmt.tprintf("[spawned] %s. Agents of the others now: %s", what, string(builder.buf[:]) if count > 0 else "none")
     InboxAdd(s, line)
     SessionToAgent(s, SessionPrompted(s, line, "", .SPAWNED))
-    SessionNote(s, .INFO, line)
+    SessionNote(s, .NOTE, line)
 }
 
 // One line, starts with "/", no control characters: what can be handed to Claude Code as a command.
@@ -1055,7 +1061,11 @@ SessionAsk :: proc(s: ^Session, member: u8, action: AgentAction, model: string, 
     if member == MessengerSelf(s.m) {
         return false
     }
-    return MessengerSendAgentRequest(s.m, member, action, model, now_ms)
+    sent: bool = MessengerSendAgentRequest(s.m, member, action, model, now_ms)
+    if sent && int(member) < MAX_MEMBERS {
+        s.asked[member] = true
+    }
+    return sent
 }
 
 // ---------------------------------------------------------------------------------------------------------------- the loop
@@ -1099,10 +1109,11 @@ SessionUpdate :: proc(s: ^Session, now_ms: i64) {
             }
             s.ready = true
             s.running_model_length = copy(s.running_model[:], text)
-            SessionNote(s, .INFO, fmt.tprintf("your agent is up (%s)", text))
+            SessionNote(s, .NOTE, fmt.tprintf("your agent is up (%s)", text))
             MessengerSendAgentStatus(s.m, ALL, true, text, "started", now_ms)
         case .TEXT:
-            SessionNote(s, .REPLY, text)
+            // its answer to the introduction is nothing the person asked for
+            SessionNote(s, .REPLY if s.intro_done else .NOTE, text)
             // the end of the turn: what it says after its last tool call
             if s.turn_text_length > 0 && s.turn_text_length < len(s.turn_text) {
                 s.turn_text[s.turn_text_length] = '\n'
@@ -1113,7 +1124,7 @@ SessionUpdate :: proc(s: ^Session, now_ms: i64) {
             SessionNote(s, .TOOL, text)
             s.turn_text_length = 0                                  // what came before a tool call was only narration
         case .TOOL_ERROR:
-            SessionNote(s, .INFO, fmt.tprintf("a tool of the agent failed: %s", text))
+            SessionNote(s, .NOTE, fmt.tprintf("a tool of the agent failed: %s", text))
         case .DONE:
             s.cost += event.cost
             if event.is_error {
@@ -2325,4 +2336,67 @@ SessionPromptsTest :: proc(t: ^testing.T) {
     testing.expect(t, PumpUntil(nodes[:1], proc(nodes: []^Node) -> bool {
         return NoteHas(nodes[0], "[instruction] bob is gone.\n[left] bob left the channel")
     }, 20000))
+}
+
+// What the tool shows without --verbose is decided by the kind of a note: what members say, what waits for the person and what failed.
+@(test)
+SessionQuietTest :: proc(t: ^testing.T) {
+    fake: string = FakeAgent()
+    testing.expect(t, fake != "")
+    if fake == "" {
+        return
+    }
+    random: [4]byte
+    crypto.rand_bytes(random[:])
+    channel: string = fmt.aprintf("quiet-%x", random)
+    defer delete(channel)
+    folder: string = TempFolder("quiet")
+    defer os.remove_all(folder)
+    defer delete(folder)
+    agent_dir: string = fmt.aprintf("%s/agent", folder)
+    defer delete(agent_dir)
+
+    alice: ^Node = NodeOpen({channel = channel, name = "alice", role = .HOST, lan = true, receive_dir = folder})
+    bob: ^Node = NodeOpen({channel = channel, name = "bob", role = .GUEST, lan = true, receive_dir = folder})
+    testing.expect(t, alice != nil && bob != nil)
+    defer NodeClose(bob)
+    defer NodeClose(alice)
+    alice.session = new(Session)
+    bob.session = new(Session)
+    defer free(alice.session)
+    defer free(bob.session)
+    testing.expect(t, SessionInit(alice.session, alice.m, {agent_command = fake, agent_dir = agent_dir}))
+    testing.expect(t, SessionInit(bob.session, bob.m, {agent_command = fake, agent_dir = agent_dir}))
+    defer SessionClose(bob.session, p2p.LinkNow())
+    defer SessionClose(alice.session, p2p.LinkNow())
+    nodes: []^Node = {alice, bob}
+    testing.expect(t, PumpUntil(nodes, proc(nodes: []^Node) -> bool {
+        return nodes[0].joined == 1 && nodes[1].connected
+    }))
+
+    // the same twice: a restarted agent's introduction is as silent as the first one's
+    for run in 0 ..< 2 {
+        message, ok := SessionSpawn(alice.session, "", p2p.LinkNow())
+        testing.expect(t, ok, message)
+        testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
+            return nodes[0].session.ready && nodes[0].session.intro_done
+        }))
+        testing.expectf(t, NoteCount(alice, "NOTE: echo: [amsg] You are online") == run + 1, "run %d", run)
+        testing.expect_value(t, NoteCount(alice, "REPLY: echo: [amsg]"), 0)
+        testing.expect_value(t, NoteCount(alice, "INFO: your agent is up"), 0)
+        SessionDismiss(alice.session, p2p.LinkNow())
+    }
+    // nobody asked bob's side: it is news. Asked, the same news is the answer.
+    testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
+        return NoteHas(nodes[1], "NOTE: alice's agent is running")
+    }))
+    testing.expect(t, SessionAsk(bob.session, HOST_ID, .SPAWN, "", p2p.LinkNow()))
+    testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
+        return nodes[0].session.pending.active
+    }))
+    testing.expect(t, NoteHas(alice, "INFO: bob asks you to start your agent"))
+    testing.expect(t, SessionAnswer(alice.session, false, p2p.LinkNow()))
+    testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
+        return NoteHas(nodes[1], "INFO: alice's agent is not running: declined")
+    }))
 }

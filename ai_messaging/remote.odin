@@ -254,7 +254,7 @@ RemoteOnOutput :: proc(s: ^Session, event: ^Event) {
         for cut > 0 && cut < len(rest) && rest[cut] & 0xC0 == 0x80 {
             cut -= 1
         }
-        SessionNote(s, .INFO, rest[:cut])
+        SessionNote(s, .NOTE if s.remote.by_agent[member] else .INFO, rest[:cut])
         rest = rest[cut:]
     }
     InboxAdd(s, result)
@@ -404,7 +404,7 @@ RemoteUpdate :: proc(s: ^Session, now_ms: i64) {
     if stopped != "" {
         text = fmt.tprintf("%s\n%s", strings.trim_right_space(text), stopped)
     }
-    SessionNote(s, .INFO, fmt.tprintf("remote: the command of %s ended (exit %d)", MessengerName(s.m, job.member), exit_code))
+    SessionNote(s, .NOTE, fmt.tprintf("remote: the command of %s ended (exit %d)", MessengerName(s.m, job.member), exit_code))
     LogRecord(&s.log, now_ms, "R", fmt.tprintf("%d", job.member), fmt.tprintf("%d", job.id), fmt.tprintf("exit %d%s", exit_code, fmt.tprintf(" %s", stopped) if stopped != "" else ""))
     MessengerSendRemoteOut(s.m, job.member, job.id, text, exit_code, now_ms)
 }
