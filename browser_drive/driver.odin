@@ -897,7 +897,13 @@ drivePage :: proc(t: ^testing.T, browser: Browser) {
     }
     testing.expectf(t, before == again, "%s: the same page has the same picture hash", name)
     DriverClick(driver, 30, 280)
-    testing.expect_value(t, DriverWaitChanged(driver, before, 700), Error.NONE) // the click itself changes the button (focus, hover): the quiet time has to be longer than the 400 ms of the page
+    changed: Error = DriverWaitChanged(driver, before, 700) // the click itself changes the button (focus, hover): the quiet time has to be longer than the 400 ms of the page
+    if changed != .NONE {
+        // not even the button changed: the click was lost (Firefox on a slow Windows runner), once more
+        DriverClick(driver, 30, 280)
+        changed = DriverWaitChanged(driver, before, 700)
+    }
+    testing.expect_value(t, changed, Error.NONE)
     value, _ = DriverEvaluate(driver, "document.getElementById('box').style.background")
     testing.expectf(t, value == "red", "%s: the page was drawn again when the wait ended: %q", name, value)
 

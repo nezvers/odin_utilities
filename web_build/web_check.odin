@@ -134,7 +134,10 @@ WebBuildCheck :: proc(config: WebBuildConfig, browser: Maybe(browser_drive.Brows
         } else {
             ratio, error := browser_drive.DriverPictureDiff(driver, golden)
             if error != .NONE || ratio > golden_share {
-                return {status = .FAILED, browser = name, message = fmt.tprintf("the page does not look like %s: %.4f of the pixels differ (error %v); write a new one when the change is intended", golden, ratio, error)}
+                // what the page showed, beside the golden (git ignores *.actual.png): on a CI runner it is the only way to see it
+                actual: string = fmt.tprintf("%s.actual.png", strings.trim_suffix(golden, ".png"))
+                _ = browser_drive.DriverScreenshot(driver, actual)
+                return {status = .FAILED, browser = name, message = fmt.tprintf("the page does not look like %s: %.4f of the pixels differ (error %v), see %s; write a new one when the change is intended", golden, ratio, error, actual)}
             }
         }
     }
