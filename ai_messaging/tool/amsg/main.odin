@@ -100,6 +100,17 @@ main :: proc() {
         ai.McpServe()                                  // started by the agent's Claude Code: the channel as tools, nothing else on stdout
         return
     }
+    arguments: []string = os.args
+    // a person's questions and answers; what it decides is then read like a command line
+    for argument in os.args[1:] {
+        if argument == "--setup-wizard" {
+            if ai.HelpInAgent() {
+                break                                    // the refusal below
+            }
+            arguments = SetupWizard()
+            break
+        }
+    }
     // two helps: a person gets the commands of the keyboard, an agent only its tools (help.odin)
     for argument in os.args[1:] {
         switch argument {
@@ -139,18 +150,18 @@ main :: proc() {
         excludes[exclude_count] = name
         exclude_count += 1
     }
-    for i := 1; i < len(os.args); i += 1 {
-        argument: string = os.args[i]
+    for i := 1; i < len(arguments); i += 1 {
+        argument: string = arguments[i]
         switch argument {
         case "--name":
             i += 1
-            config.name = os.args[i] if i < len(os.args) else ""
+            config.name = arguments[i] if i < len(arguments) else ""
         case "--password":
             i += 1
-            config.password = os.args[i] if i < len(os.args) else ""
+            config.password = arguments[i] if i < len(arguments) else ""
         case "--dir":
             i += 1
-            config.receive_dir = os.args[i] if i < len(os.args) else "received"
+            config.receive_dir = arguments[i] if i < len(arguments) else "received"
         case "--auto-accept":
             config.auto_accept = true
         case "--host":
@@ -163,8 +174,8 @@ main :: proc() {
             config.use_stun = true
         case "--derp":
             use_derp = true
-            if i + 1 < len(os.args) {
-                number, is_number := strconv.parse_int(os.args[i + 1])
+            if i + 1 < len(arguments) {
+                number, is_number := strconv.parse_int(arguments[i + 1])
                 if is_number {
                     config.derp_server = number
                     i += 1
@@ -172,13 +183,13 @@ main :: proc() {
             }
         case "--derp-host":
             i += 1
-            if i >= len(os.args) {
+            if i >= len(arguments) {
                 fmt.eprintln("--derp-host needs a name, for example derp.example.com or derp.example.com:8443")
                 os.exit(2)
             }
             use_derp = true
             config.derp_server = p2p.DERP_CUSTOM
-            config.derp_host = os.args[i]
+            config.derp_host = arguments[i]
         case "--auto-reconnect":
             auto_reconnect = true
         case "--derp-only":
@@ -194,40 +205,40 @@ main :: proc() {
             include_git = true
         case "--exclude":
             i += 1
-            if i >= len(os.args) || exclude_count >= MAX_EXCLUDES {
+            if i >= len(arguments) || exclude_count >= MAX_EXCLUDES {
                 fmt.eprintln("--exclude needs a name (or *.ext), at most 28 of them")
                 os.exit(2)
             }
-            excludes[exclude_count] = os.args[i]
+            excludes[exclude_count] = arguments[i]
             exclude_count += 1
         case "--agent":
             autostart_agent = true
-            if i + 1 < len(os.args) && !strings.has_prefix(os.args[i + 1], "--") {
+            if i + 1 < len(arguments) && !strings.has_prefix(arguments[i + 1], "--") {
                 i += 1
-                autostart_model = os.args[i]
+                autostart_model = arguments[i]
             }
         case "--agent-model":
             i += 1
-            session_config.agent_model = os.args[i] if i < len(os.args) else ""
+            session_config.agent_model = arguments[i] if i < len(arguments) else ""
         case "--agent-cmd":
             i += 1
-            session_config.agent_command = os.args[i] if i < len(os.args) else "claude"
+            session_config.agent_command = arguments[i] if i < len(arguments) else "claude"
         case "--agent-tools":
             i += 1
-            session_config.agent_tools = os.args[i] if i < len(os.args) else ""
+            session_config.agent_tools = arguments[i] if i < len(arguments) else ""
         case "--agent-dir":
             i += 1
-            session_config.agent_dir = os.args[i] if i < len(os.args) else "agent_files"
+            session_config.agent_dir = arguments[i] if i < len(arguments) else "agent_files"
         case "--log":
             i += 1
-            if i >= len(os.args) || strings.has_prefix(os.args[i], "--") {
+            if i >= len(arguments) || strings.has_prefix(arguments[i], "--") {
                 fmt.eprintln("--log needs a folder for the log of this instance")
                 os.exit(2)
             }
-            session_config.log_dir = os.args[i]
+            session_config.log_dir = arguments[i]
         case "--prompts", "--prompt":
             i += 1
-            value: string = os.args[i] if i < len(os.args) else ""
+            value: string = arguments[i] if i < len(arguments) else ""
             message: string
             ok: bool
             if argument == "--prompts" {
@@ -242,18 +253,18 @@ main :: proc() {
             fmt.eprintln(message)                          // (names the sections a newer file has and this build left out)
         case "--embed":
             i += 1
-            if i >= len(os.args) || strings.has_prefix(os.args[i], "--") {
+            if i >= len(arguments) || strings.has_prefix(arguments[i], "--") {
                 fmt.eprintln("--embed needs the name of the member whose agent works here")
                 os.exit(2)
             }
-            embed_name = os.args[i]
-            if i + 1 < len(os.args) && !strings.has_prefix(os.args[i + 1], "--") && config.channel != "" {
+            embed_name = arguments[i]
+            if i + 1 < len(arguments) && !strings.has_prefix(arguments[i + 1], "--") && config.channel != "" {
                 i += 1
-                embed_model = os.args[i]
+                embed_model = arguments[i]
             }
         case "--embed-allow":
             i += 1
-            allow, allow_ok := ai.EmbedAllowFromText(os.args[i] if i < len(os.args) else "")
+            allow, allow_ok := ai.EmbedAllowFromText(arguments[i] if i < len(arguments) else "")
             if !allow_ok {
                 fmt.eprintln("--embed-allow needs ask, read, edit or all")
                 os.exit(2)
@@ -261,20 +272,20 @@ main :: proc() {
             session_config.embed_allow = allow
         case "--embed-dir":
             i += 1
-            session_config.embed_dir = os.args[i] if i < len(os.args) else ""
+            session_config.embed_dir = arguments[i] if i < len(arguments) else ""
         case "--lend", "--control":
             i += 1
-            if i >= len(os.args) || strings.has_prefix(os.args[i], "--") {
+            if i >= len(arguments) || strings.has_prefix(arguments[i], "--") {
                 fmt.eprintfln("%s needs the name of a member", argument)
                 os.exit(2)
             }
-            append(&lend_names if argument == "--lend" else &control_names, os.args[i])
+            append(&lend_names if argument == "--lend" else &control_names, arguments[i])
         case "--owner-password":
             i += 1
-            session_config.owner_password = os.args[i] if i < len(os.args) else ""
+            session_config.owner_password = arguments[i] if i < len(arguments) else ""
         case "--ask":
             i += 1
-            ask_text = os.args[i] if i < len(os.args) else ""
+            ask_text = arguments[i] if i < len(arguments) else ""
             if ask_text == "" {
                 fmt.eprintln("--ask needs the line for the agent")
                 os.exit(2)
@@ -283,17 +294,17 @@ main :: proc() {
             headless = true                                  // no keyboard: do not read the standard input, run until closed (remote.odin)
         case "--remote":
             i += 1
-            if i >= len(os.args) || strings.has_prefix(os.args[i], "--") {
+            if i >= len(arguments) || strings.has_prefix(arguments[i], "--") {
                 fmt.eprintln("--remote needs the name of the member that may control this device")
                 os.exit(2)
             }
-            append(&remote_names, os.args[i])
+            append(&remote_names, arguments[i])
         case "--remote-dir":
             i += 1
-            session_config.remote_dir = os.args[i] if i < len(os.args) else ""
+            session_config.remote_dir = arguments[i] if i < len(arguments) else ""
         case "--remote-timeout":
             i += 1
-            seconds, seconds_ok := strconv.parse_int(os.args[i] if i < len(os.args) else "")
+            seconds, seconds_ok := strconv.parse_int(arguments[i] if i < len(arguments) else "")
             if !seconds_ok || seconds < 1 {
                 fmt.eprintln("--remote-timeout needs a number of seconds")
                 os.exit(2)
@@ -303,7 +314,7 @@ main :: proc() {
             session_config.allow_remote = true
         case "--agent-trust":
             i += 1
-            mode, trusted, trust_message, trust_ok := ai.SessionParseTrust(os.args[i] if i < len(os.args) else "")
+            mode, trusted, trust_message, trust_ok := ai.SessionParseTrust(arguments[i] if i < len(arguments) else "")
             if !trust_ok {
                 fmt.eprintln(trust_message)
                 os.exit(2)
@@ -312,7 +323,7 @@ main :: proc() {
             session_config.trusted = strings.clone(trusted)
         case "--listen":
             i += 1
-            mode, mode_ok := ListenFromText(os.args[i] if i < len(os.args) else "")
+            mode, mode_ok := ListenFromText(arguments[i] if i < len(arguments) else "")
             if !mode_ok {
                 fmt.eprintln("--listen needs mentions, all or none")
                 os.exit(2)
@@ -320,7 +331,7 @@ main :: proc() {
             session_config.listen = mode
         case "--max-mb":
             i += 1
-            megabytes, ok := strconv.parse_int(os.args[i] if i < len(os.args) else "")
+            megabytes, ok := strconv.parse_int(arguments[i] if i < len(arguments) else "")
             if !ok || megabytes < 0 {
                 fmt.eprintln("--max-mb needs a number")
                 os.exit(2)
@@ -435,6 +446,56 @@ main :: proc() {
     }
     ask_since = p2p.LinkNow()
     Loop(m, config)
+}
+
+// ============================================================ --setup-wizard
+
+// One line of the keyboard, read byte by byte: nothing after it may be taken, the session reads the rest.
+WizardReadLine :: proc(user: rawptr) -> (line: string, ok: bool) {
+    buffer: [dynamic]byte
+    buffer.allocator = context.temp_allocator
+    one: [1]byte
+    for {
+        count, error := os.read(os.stdin, one[:])
+        if error != nil || count <= 0 {
+            return string(buffer[:]), len(buffer) > 0
+        }
+        if one[0] == '\n' {
+            return strings.trim_right(string(buffer[:]), "\r"), true
+        }
+        append(&buffer, one[0])
+    }
+}
+
+WizardSay :: proc(user: rawptr, text: string) {
+    fmt.println(text)
+}
+
+// Asks, prints what to type on each computer, and returns the arguments of this one when the person wants it started (else the program ends).
+SetupWizard :: proc() -> []string {
+    name: string = os.get_env("USERNAME", context.temp_allocator)
+    if name == "" {
+        name = os.get_env("USER", context.temp_allocator)
+    }
+    wizard: ai.Wizard = {read = WizardReadLine, say = WizardSay, default_name = name}
+    if !ai.WizardRun(&wizard) {
+        fmt.eprintln("the wizard was not finished")
+        os.exit(2)
+    }
+    if !wizard.start {
+        os.exit(0)
+    }
+    // the passwords travel in the environment of this process, as they would if typed there
+    os.set_env("AMSG_PASSWORD", wizard.password)
+    if wizard.owner_password != "" {
+        os.set_env("AMSG_OWNER_PASSWORD", wizard.owner_password)
+    }
+    result: []string = make([]string, len(wizard.this_args) + 1)
+    result[0] = os.args[0]
+    for argument, i in wizard.this_args {
+        result[i + 1] = strings.clone(argument)
+    }
+    return result
 }
 
 // ============================================================ output: text lines or JSON objects
@@ -630,6 +691,9 @@ Loop :: proc(m: ^ai.Messenger, config: ai.MessengerConfig) {
                 Detail(message)
             } else {
                 Info(message)
+                if ask_text != "" {
+                    os.exit(1)                       // there is nobody to ask
+                }
             }
         }
         ai.SessionUpdate(session, now)

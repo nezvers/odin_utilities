@@ -382,7 +382,7 @@ EmbedAnswerChallenge :: proc(s: ^Session, from: u8, message: string) {
     device: string = MessengerName(s.m, from)
     expected: bool = (e.borrow == .ASKED && from == e.host) || EmbedNameIn(&e.devices, &e.device_lengths, e.device_count, device)
     if !expected {
-        SessionNote(s, .NOTE, fmt.tprintf("%s asks for your owner password and you did not name them (--control %s): not answered", device, device))
+        SessionNote(s, .INFO, fmt.tprintf("%s asks for your owner password and you did not name them (--control %s): not answered", device, device))
         return
     }
     nonce, error := hex.decode(transmute([]byte)message, context.temp_allocator)
