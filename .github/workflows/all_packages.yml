@@ -37,14 +37,21 @@ jobs:
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
       # The vendor libraries of Odin that are C sources (not shipped compiled on Linux) and the Karl2D fork the glue packages import.
+      # A run of chosen packages builds only what they use (tool/test --setup); lld is wasm-ld, for web_build.
       - name: Build the vendor libraries
         if: runner.os != 'Windows'          # Odin ships them compiled there
         run: |
+          needs="stb miniaudio box2d lld"
+          if [ -n "${{ inputs.packages }}" ]; then needs="$(odin run tool/test -- --setup ${{ inputs.packages }})"; fi
+          echo "needed: $needs"
+          need() { case " $needs " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
           ODIN_ROOT="$(odin root)"
-          bash "$ODIN_ROOT/vendor/stb/src/build_stb.sh"
-          bash "$ODIN_ROOT/vendor/miniaudio/src/build_miniaudio.sh"
-          bash "$ODIN_ROOT/vendor/box2d/build_box2d.sh"
-          if [ "$RUNNER_OS" = "Linux" ]; then sudo apt-get install -y lld; else brew install lld; fi        # wasm-ld for web_build
+          if need stb; then bash "$ODIN_ROOT/vendor/stb/src/build_stb.sh"; fi
+          if need miniaudio; then bash "$ODIN_ROOT/vendor/miniaudio/src/build_miniaudio.sh"; fi
+          if need box2d; then bash "$ODIN_ROOT/vendor/box2d/build_box2d.sh"; fi
+          if need lld; then
+            if [ "$RUNNER_OS" = "Linux" ]; then sudo apt-get install -y lld; else brew install lld; fi
+          fi
       - name: Get the Karl2D fork
         run: git clone --depth 1 --branch render3d https://github.com/nezvers/karl2d_fork.git karl2d
       - name: Test every package

@@ -22,6 +22,7 @@
 //     odin run tool/test -- --browser       also run the checks that need a browser, when the package they belong to is selected: `simd` runs its SIMD128 text kernels in every installed browser
 //                                           (simd/web_check), and the web demos load their page in it and report console errors (`--check` of file_browser/demo_web and web_build/demo_karl2d:
 //                                           they build first, so it takes a while). A check runs when a package it depends on is selected. Without a browser on the machine it says so and does not fail
+//     odin run tool/test -- --setup ai_messaging   which vendor libraries a machine has to build before testing these packages (setup.odin; the GitHub workflow uses it)
 //     odin run tool/test -- --update-web    write the list of the packages that build for the web again (tool/test/web_packages.txt, see web.odin)
 //
 // Every run also checks the README and .vscode rules of the libraries (docsProblems below), and (not with --cross) that the listed packages among
@@ -56,6 +57,7 @@ Package :: struct {
     dir: string,
     files: [dynamic]string,
     imports: [dynamic]string,            // directories (resolved) of the packages this one imports
+    vendor: [dynamic]string,             // the "vendor:..." libraries it imports
     has_tests: bool,
 }
 
@@ -63,7 +65,7 @@ main :: proc() {
     explicit: [dynamic]string
     since: string
     jobs: int = 0                   // 0: not given: 4 with --all or PARALLEL_FROM packages, else 1
-    all, list, verbose, levels, cross, browser, direct, update_goldens, check_goldens, captures_only, update_web: bool
+    all, list, verbose, levels, cross, browser, direct, update_goldens, check_goldens, captures_only, update_web, setup: bool
     arguments: []string = os.args[1:]
     for i := 0; i < len(arguments); i += 1 {
         switch arguments[i] {
@@ -78,6 +80,7 @@ main :: proc() {
         case "--check-goldens": check_goldens = true
         case "--captures-only": captures_only = true
         case "--update-web": update_web = true
+        case "--setup": setup = true
         case "--jobs":
             i += 1
             if i >= len(arguments) { fail("--jobs needs a number") }
@@ -111,7 +114,7 @@ main :: proc() {
     }
     tracked: [dynamic]string = gitLines({"git", "ls-files", "--", "*.odin"})
     // the rules for READMEs and .vscode files are checked on every run, also when only a README changed
-    docs_bad: bool = !cross && !levels && docsProblems(tracked[:])
+    docs_bad: bool = !cross && !levels && !setup && docsProblems(tracked[:])
     packages: map[string]^Package
     for path in tracked {
         if skipped(path) { continue }
@@ -126,6 +129,14 @@ main :: proc() {
         scanFile(package_found, path)
     }
 
+    if setup {
+        // one line, read by the workflow
+        for dir in explicit {
+            if dir not_in packages { fail(fmt.tprintf("no package %s", dir)) }
+        }
+        fmt.println(setupNeeds(packages, explicit[:]))
+        return
+    }
     if update_web {
         webUpdate(packages)
         return
@@ -274,6 +285,7 @@ scanFile :: proc(package_found: ^Package, path: string) {
         close: int = strings.last_index_byte(trimmed, '"')
         if open < 0 || close <= open { continue }
         target: string = trimmed[open + 1:close]
+        if strings.has_prefix(target, "vendor:") { append(&package_found.vendor, target) }
         if !strings.has_prefix(target, ".") { continue }
         append(&package_found.imports, resolve(package_found.dir, target))
     }
