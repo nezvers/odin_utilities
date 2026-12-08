@@ -3,7 +3,7 @@
 Tick an item when it is done and verified (tests pass, committed).
 
 ## Next
-- [x] (medium) `TestRouterUdp` (portmap_test.odin) failed on the Windows runner of GitHub: its stand in router runs on a new thread, which a loaded runner does not start in time. The test waits for it now, and says what the router saw if it fails again.
+- [x] (medium) `TestRouterUdp` (portmap.odin) failed on the Windows runner of GitHub: its stand in router runs on a new thread, which a loaded runner does not start in time. The test waits for it now, and says what the router saw if it fails again.
 - [x] (low) A larger send window: 256 messages and 256 KB instead of 64 (`INVITE_VERSION` 8). In fake_lan one connection went from 2.8 to 10 MB/s at 20 ms ping and from 0.7 to 2.5 MB/s at 80 ms.
 
 ## Low priority

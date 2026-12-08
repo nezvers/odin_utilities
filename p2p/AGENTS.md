@@ -20,7 +20,7 @@ What is not obvious from the code of this library. The rules that hold for every
 
 ## Web
 - Shared by every target: the Link (link, big, netstats, code, stun, turn, nacl, derp_proto, derp_link). Desktop only (`#+build !js`): link_socket, derp (TCP + TLS + threads), portmap, proxy*, tls*, relay_find, channel_probe. Browser only: link_web, derp_web + `p2p.js`. A new proc that both sides of the split call (`Derp*`, `LinkSocket*`, `LinkPlatformClose`) needs both versions.
-- Tests are in `<file>_test.odin` with `#+build !js` (core:testing does not build for js), not at the bottom of the files. `web_build_test.odin` checks the web build; `odin run p2p/tool/webcheck [-- --browser edge|firefox]` runs a real page against a native program through a live relay, in both directions (run it after touching derp_*, p2p.js or link_web).
+- Tests are at the bottom of the file they test when that file is desktop only (`#+build !js`). Only for files that also build for the web are they in `<file>_test.odin` with `#+build !js` (core:testing does not build for js); `sim_*`, `derp_resilience`, `web_build` and `tls13_vectors` tests belong to no single file. `web_build_test.odin` checks the web build; `odin run p2p/tool/webcheck [-- --browser edge|firefox]` runs a real page against a native program through a live relay, in both directions (run it after touching derp_*, p2p.js or link_web).
 - A library proc never calls `free_all(context.temp_allocator)`: `LinkUpdate` did while listing the network cards and destroyed the caller's strings (use `runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD`).
 
 ## Direct channel with web pages (WebRTC)
