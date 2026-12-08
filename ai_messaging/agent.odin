@@ -89,6 +89,7 @@ Agent :: struct {
     model_length: int,
     sent: int,                           // messages given to it
     done: int,                           // turns it finished
+    history_replay: bool,                // after a typed /compact: the messages it keeps are sent again until the turn ends
     block_streamed: bool,                // the reader thread's: fragments of the current text block were passed on
 }
 
@@ -328,6 +329,12 @@ AgentLine :: proc(agent: ^Agent, line: []byte) {
             model, _ := object["model"].(json.String)
             AgentPush(agent, .READY, model)
         }
+        // (compaction that Claude Code does by itself comes in the middle of a turn: what follows it is new)
+        if subtype == "compact_boundary" {
+            metadata, _ := object["compact_metadata"].(json.Object)
+            trigger, _ := metadata["trigger"].(json.String)
+            agent.history_replay = trigger == "manual"
+        }
     case "stream_event":
         // only with --include-partial-messages: the text of a block comes in fragments, and the whole block follows as "assistant"
         inner, _ := object["event"].(json.Object)
@@ -355,6 +362,9 @@ AgentLine :: proc(agent: ^Agent, line: []byte) {
             }
         }
     case "assistant":
+        if agent.history_replay {
+            return                                       // said before: a terminal does not print it again
+        }
         message, _ := object["message"].(json.Object)
         blocks, _ := message["content"].(json.Array)
         for block in blocks {
@@ -364,6 +374,7 @@ AgentLine :: proc(agent: ^Agent, line: []byte) {
             case "text":
                 text, _ := part["text"].(json.String)
                 AgentPushText(agent, .TEXT, text, agent.block_streamed)
+                agent.block_streamed = false             // said of this block only: the next may come whole, without any event before it
             case "tool_use":
                 name, _ := part["name"].(json.String)
                 input_text: string
@@ -378,6 +389,17 @@ AgentLine :: proc(agent: ^Agent, line: []byte) {
     case "user":
         // a tool result that is an error: usually a call that the permissions refused
         message, _ := object["message"].(json.Object)
+        // what a slash command prints (/compact: "Compacted") comes as a user message in a tag
+        if said, is_text := message["content"].(json.String); is_text {
+            for tag in ([2]string{"local-command-stdout", "local-command-stderr"}) {
+                rest: string = strings.trim_space(said)
+                open_tag: string = fmt.tprintf("<%s>", tag)
+                if strings.has_prefix(rest, open_tag) {
+                    rest = strings.trim_suffix(rest[len(open_tag):], fmt.tprintf("</%s>", tag))
+                    AgentPushText(agent, .TEXT, rest)
+                }
+            }
+        }
         blocks, _ := message["content"].(json.Array)
         for block in blocks {
             part, _ := block.(json.Object)
@@ -388,7 +410,10 @@ AgentLine :: proc(agent: ^Agent, line: []byte) {
                 AgentPush(agent, .TOOL_ERROR, text)
             }
         }
+    case "conversation_reset":
+        AgentPushText(agent, .TEXT, "(conversation cleared)")       // /clear prints nothing: a terminal empties its screen
     case "result":
+        agent.history_replay = false
         failed, _ := object["is_error"].(json.Boolean)
         cost, _ := object["total_cost_usd"].(json.Float)
         result: string
@@ -601,4 +626,42 @@ AgentEndsWithItsInputTest :: proc(t: ^testing.T) {
     os.close(agent.input)
     agent.input = nil
     testing.expect(t, wait(agent, .ENDED), "the agent did not see the end of its input")
+}
+
+// A slash command (/usage) answers with a whole text and no fragments: it is not on the screen yet, whatever was streamed before it.
+@(test)
+AgentWholeTextAfterStreamTest :: proc(t: ^testing.T) {
+    agent: ^Agent = new(Agent)
+    defer free(agent)
+    lines: []string = {
+        `{"type":"stream_event","event":{"type":"content_block_start","index":0}}`,
+        `{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hi"}}}`,
+        `{"type":"assistant","message":{"content":[{"type":"text","text":"Hi"}]}}`,
+        `{"type":"stream_event","event":{"type":"content_block_stop","index":0}}`,
+        `{"type":"result","subtype":"success","is_error":false,"result":"Hi"}`,
+        `{"type":"assistant","message":{"content":[{"type":"text","text":"Current session: 8% used"}]}}`,
+        `{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"manual"}}`,
+        `{"type":"user","message":{"role":"user","content":"This session is being continued"},"isSynthetic":true}`,
+        `{"type":"assistant","message":{"content":[{"type":"text","text":"Current session: 8% used"}]}}`,
+        `{"type":"user","message":{"role":"user","content":"<local-command-stdout>Compacted </local-command-stdout>"},"isReplay":true}`,
+        `{"type":"conversation_reset"}`,
+    }
+    said: [dynamic]string
+    said.allocator = context.temp_allocator
+    for line in lines {
+        AgentLine(agent, transmute([]byte)line)
+    }
+    seen: int
+    for {
+        event, ok := AgentPoll(agent)
+        if !ok {
+            break
+        }
+        if event.kind == .TEXT {
+            testing.expectf(t, event.streamed == (seen == 0), "text %d streamed %v", seen, event.streamed)
+            append(&said, strings.clone(AgentEventText(&event), context.temp_allocator))
+            seen += 1
+        }
+    }
+    testing.expect_value(t, strings.join(said[:], "|", context.temp_allocator), "Hi|Current session: 8% used|Compacted|(conversation cleared)")
 }
