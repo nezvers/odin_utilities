@@ -145,7 +145,6 @@ main :: proc() {
         free_all(context.temp_allocator)
     }
     if failures > 0 {
-        if goldens { fmt.printfln("see what a page shows with: odin run demo_kit/tool/web -- <library> --pictures %s/pictures", OUTPUT) }
         fmt.printfln("FAILED: %d of %d pages", failures, len(libraries))
         os.exit(1)
     }

@@ -71,3 +71,10 @@ jobs:
         env:
           DBUS_SESSION_BUS_ADDRESS: "disabled:"
         run: odin run demo_kit/tool/web -- --goldens
+      - name: Keep the pictures that differ
+        if: ${{ failure() && runner.os == 'Linux' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-pictures-that-differ
+          path: demo_kit/web_golden/*.actual.png
+          if-no-files-found: ignore
