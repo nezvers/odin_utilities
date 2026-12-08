@@ -21,6 +21,11 @@ What is not obvious from the code of this library. The rules that hold for every
 - A test window is passive on Windows (`passive_windows.odin`, called by both glues under `DEMO_TEST`): `PassiveWindowBegin` remembers the focused window before the window opens, `PassiveWindowEnd` sets NOACTIVATE + LAYERED + TRANSPARENT (clicks pass through) and gives the focus back, so a run does not steal the keyboard or mouse of whoever works meanwhile. Input of a test is simulated (the Player clears the real one every frame). Checked by sampling the foreground window during a run: it never changed. Do not remove it; never run window tests in a way that skips it. `MouseCapture` is a no-op under `DEMO_TEST` in both glues (it would lock, hide and move the real cursor). A capture run starts the karl2d 3D layer itself (`r3d_init` in the glue): a 3D demo must not start it again under `DEMO_CAPTURE`.
 - Windows go to the display named by `--monitor`, `DEMO_MONITOR` or the git ignored `demo_kit/monitor.txt`, sized independent of display scaling (Karl2D `disable_auto_scale_hint`, raylib resized after move): goldens are 1280 x 720 on every display.
 
+## Web pages
+- `tool/web` makes a page of any `demo_common` that builds for the web (the list of `tool/test`), writing a host package into the git ignored `web_demos/`. It takes over the desktop setup: other files of `demo_karl2d/` are copied (their `../x` imports re-pointed) and the top level lines of its `main` that assign to `demo_common` go into `init`, so keep such setup one statement per line. A page with JavaScript of its own is in `SCRIPTS`, a demo that cannot be a page in `NOT_PAGES`.
+- `--check` proves a start and a first drawing without console errors, no more: `font` passed it with no text (no WebGL shaders). Look at `--pictures` after a change to what pages draw.
+- Karl2D glue on the web: `MouseCapture` only records the wish, the next click captures (a browser refuses before one). The real capture has not been seen: a headless Chrome refuses it. (later) try the `fps_controller` page in a real browser.
+
 ## Log of a scripted run
 - `log.odin`: `DEMO_LOG=stdout|stderr|<file>`, `DEMO_LOG_KINDS=input,reaction,frame` dump steps, input, checks, captures with timing; `kit.LogNote(ctx, ...)` adds a line from a demo; time in a line is simulated (two runs diff equal).
 

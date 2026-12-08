@@ -43,7 +43,7 @@ import "core:thread"
 import "core:time"
 
 // "templates/": the template of a library has the imports of the place a copy of it goes to, it does not build where it is
-SKIP_PREFIXES :: [?]string{"karl2d/", "references/", "scratch/", "hot_reload_demo/", "templates/"}
+SKIP_PREFIXES :: [?]string{"karl2d/", "references/", "scratch/", "hot_reload_demo/", "templates/", "web_demos/"}
 // Packages whose tests read files by a path from their own folder: they are run there
 OWN_DIRECTORY :: [?]string{"3d_models"}
 MAX_ERROR_LINES :: 12
@@ -423,7 +423,7 @@ portClashes :: proc() -> bool {
 // `odin run <lib>/...` (commands in a library README run from the library folder), and `.vscode/tasks.json` builds every program of the library (a folder with `main :: proc`).
 // Returns true when something is wrong.
 docsProblems :: proc(tracked: []string) -> bool {
-    not_libraries: [8]string = {"karl2d", "templates", "assets", "references", "tool", "scratch", "hot_reload_demo", "sdl3_vulkan"}
+    not_libraries: [9]string = {"karl2d", "templates", "assets", "references", "tool", "scratch", "hot_reload_demo", "sdl3_vulkan", "web_demos"}
     libraries: map[string]bool
     programs: map[string][dynamic]string          // library -> program folders
     for path in tracked {

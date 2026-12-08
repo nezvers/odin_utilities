@@ -60,3 +60,5 @@ providers.local.txt
 /openfx/bundles_natron/
 /openfx/bundles_natron_run/
 /openfx/natron_out/
+# web pages of the demos, written and built by demo_kit/tool/web
+/web_demos/

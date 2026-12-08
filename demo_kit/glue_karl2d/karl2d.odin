@@ -33,6 +33,7 @@ State :: struct {
     default_font: karl2d.Font,      // Fira Code (assets/fonts): the font of every text that does not ask for another one
     vector_text: font_karl2d.TextSystem,    // the text drawn from the outlines of the font (-define:DEMO_VECTOR_TEXT)
     last_mouse: kit.Vec2,
+    capture_wanted: bool,           // web only: the demo wants the mouse, the page gets it with the next click
 }
 
 // `options` is what Karl2D is started with: a demo of the 3D layer of the fork needs depth_test = true
@@ -226,8 +227,15 @@ Init :: proc(backend: ^kit.Backend, state: ^State) {
         clipboard_set = proc(backend: ^kit.Backend, text: string) { systemClipboardSet(text) },
         mouse_capture = proc(backend: ^kit.Backend, captured: bool) {
             when kit.DEMO_TEST { return }
-            karl2d.set_mouse_locked(captured)
-            karl2d.set_cursor_hidden(captured)
+            // a browser lets a page capture the mouse only after a click (asking before that is an error in its console), and
+            // gives it back with Escape; a captured pointer is hidden by the browser itself
+            when ODIN_OS == .JS {
+                (cast(^State)backend.state).capture_wanted = captured
+                if !captured && karl2d.is_mouse_locked() { karl2d.set_mouse_locked(false) }
+            } else {
+                karl2d.set_mouse_locked(captured)
+                karl2d.set_cursor_hidden(captured)
+            }
         },
         camera_begin = proc(backend: ^kit.Backend, camera: kit.Camera) {
             state: ^State = cast(^State)backend.state
@@ -275,6 +283,9 @@ Init :: proc(backend: ^kit.Backend, state: ^State) {
 beginFrame :: proc(backend: ^kit.Backend, input: ^kit.Input) -> (running: bool, delta_time: f32) {
     state: ^State = cast(^State)backend.state
     if !karl2d.update() { return false, 0 }
+    when ODIN_OS == .JS {
+        if state.capture_wanted && !karl2d.is_mouse_locked() && karl2d.mouse_button_went_down(.Left) { karl2d.set_mouse_locked(true) }
+    }
     input^ = {}
     for key in kit.Key {
         karl2d_key: karl2d.Keyboard_Key = keys[key]
