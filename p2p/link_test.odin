@@ -631,3 +631,38 @@ PeerQueueReliableForTest :: proc(link: ^Link, peer: ^Peer, value: int) -> bool {
     word: [2]byte = {u8(value), u8(value >> 8)}
     return PeerQueueReliable(link, peer, nil, word[:], 0, 0, 0)
 }
+
+// The limit of unacknowledged bytes grows only on a new round trip: after a burst of losses every acknowledgement is for a resent message, and
+// the old (healthy) round trip must not let the sender pile onto a line that is already full
+@(test)
+LinkFlightNeedsFreshRoundTripTest :: proc(t: ^testing.T) {
+    peer: ^Peer = new(Peer)
+    defer free(peer)
+    peer.flight_limit, peer.rtt_ms, peer.rtt_best_ms = FLIGHT_START, 100, 100
+    // acknowledgement of a resent message
+    peer.send_count, peer.send_attempts[0], peer.flight_full = 1, 1, true
+    LinkHandleAck(peer, 1, nil, 1000)
+    testing.expect_value(t, peer.flight_limit, FLIGHT_START)
+    // of one sent once: it says how long the round trip is now
+    peer.send_count, peer.send_attempts[1], peer.send_last_ms[1], peer.flight_full = 1, 0, 1900, true
+    LinkHandleAck(peer, 2, nil, 2000)
+    testing.expect_value(t, peer.flight_limit, FLIGHT_START + FLIGHT_START / 4)
+}
+
+// A timer that ran out may mean the round trip grew: the timer stays longer until a message sent once is acknowledged (else every message is
+// resent before its acknowledgement and none can ever be measured)
+@(test)
+LinkResendBacksOffTest :: proc(t: ^testing.T) {
+    peer: ^Peer = new(Peer)
+    defer free(peer)
+    peer.rtt_ms, peer.rtt_var_ms, peer.rtt_best_ms = 100, 0, 100
+    usual: i64 = PeerResendMs(peer, 0)
+    PeerTimedOut(peer, 1000)
+    PeerTimedOut(peer, 1001)        // the rest of the same burst
+    testing.expect_value(t, PeerResendMs(peer, 0), 2 * usual)
+    PeerTimedOut(peer, 2000)
+    testing.expect_value(t, PeerResendMs(peer, 0), 4 * usual)
+    peer.send_count, peer.send_last_ms[0] = 1, 2900
+    LinkHandleAck(peer, 1, nil, 3000)
+    testing.expect(t, PeerResendMs(peer, 0) <= usual * 2 && peer.resend_backoff == 0)
+}
