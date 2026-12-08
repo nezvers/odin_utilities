@@ -6,7 +6,7 @@
 //
 // The program polls, nothing calls into it. What arrives is kept in a queue and read as one stream of bytes (a message of the relay is not always one frame).
 
-const P2P_SEND_LIMIT = 256 * 1024;   // bytes the browser may still hold back before further packets are dropped, as a full network would
+const P2P_SEND_LIMIT = 1024 * 1024;   // bytes the browser may still hold back before further packets are dropped, as a full network would
 
 let p2pMemory = null;
 
@@ -15,7 +15,7 @@ function setP2pWasmMemory(memory) {
 }
 
 const P2P_ICE_WAIT_MS = 2000;        // a description is sent whole: after this it goes with the candidates gathered so far
-const P2P_RTC_QUEUE = 256;           // datagrams kept for the program, more are dropped as a full socket would
+const P2P_RTC_QUEUE = 1024;           // datagrams kept for the program, more are dropped as a full socket would
 const P2P_RTC_MESSAGE = 2048;	// larger than anything a link sends
 const P2P_WS_QUEUE_BYTES = 4 * 1024 * 1024;
 

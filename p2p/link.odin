@@ -27,20 +27,26 @@ import "core:time"
 
 MAX_PEERS :: 8
 MAX_PAYLOAD :: 1000                 // bytes of one message, keeps a datagram under the usual 1200 byte safe size
-WINDOW :: 64                        // reliable messages in flight per peer, a power of two (sequence numbers wrap on it), at most 64 (the acknowledgement mask)
-ACK_SIZE :: 2 + 8                   // next sequence expected, mask of the ones that arrived ahead of it
-PACKET_EXTRA :: 2 + ACK_SIZE + 1    // the most a kind puts before its message: sequence, acknowledgement, `after`
-ENTRY_HEADER :: 2 + 1 + 2           // before each message of DATA_REPEATED: sequence, `after`, length
+WINDOW :: 256                       // reliable messages in flight per peer, a power of two (sequence numbers wrap on it). Each costs a MAX_PAYLOAD buffer per peer in both directions
+MASK_BYTES_MAX :: (WINDOW + 6) / 8  // a bit for each message of the window beyond the next one expected
+ACK_MAX :: 2 + 1 + MASK_BYTES_MAX   // next sequence expected, how many mask bytes follow (none when nothing is missing before something that arrived), the mask
+PACKET_EXTRA :: 2 + ACK_MAX + 2     // the most a kind puts before its message: sequence, acknowledgement, `after`
+ENTRY_HEADER :: 2 + 2 + 2           // before each message of DATA_REPEATED: sequence, `after`, length
 LANES :: 4                          // reliable messages stay in order within a lane only: a loss in one does not hold back the others
 FIRST_LANE_SLOTS :: 16              // of the window, kept free for lane 0 (the game), so bulk data on another lane cannot take it all ...
 FIRST_LANE_BYTES :: 4 * 1024        // ... and this much above the limit of unacknowledged bytes
-AFTER_MASK :: u8(0x3F)              // `after`: how many sequences back the previous message of the same lane is, 0 = nothing to wait for
+AFTER_MASK :: u16(0x3FFF)           // `after`: how many sequences back the previous message of the same lane is, 0 = nothing to wait for
 REPEAT_MESSAGES :: 2                // a new reliable message also carries up to this many older ones that are not acknowledged yet ...
 REPEAT_BYTES :: 300                 // ... when all of them together stay this small: a lost packet is then covered by the next one, with no resend to wait for
 FLIGHT_START :: 16 * 1024           // reliable bytes that may be unacknowledged at first: bulk data must not pile up in the buffer of a slow line ...
 FLIGHT_MIN :: 4 * 1024              // ... it shrinks down to this while the round trip is well above the best one seen (a queue is building) ...
 FLIGHT_MAX :: WINDOW * MAX_PAYLOAD  // ... and grows up to this while it is used and the round trip stays low. Random loss does not shrink it, and a game's small messages stay far below.
-INBOX :: 64                         // received messages waiting for LinkReceive
+FLIGHT_RELAY_MAX :: min(64 * 1024, FLIGHT_MAX)  // through a relay: free servers with short queues, not for bulk data
+INBOX :: WINDOW                     // received messages waiting for LinkReceive: a program that reads once a frame must not become the limit
+REPLAY_BITS :: 4096                 // packet counters remembered behind the newest: a whole window may arrive shuffled, and what is older is refused
+SOCKET_BUFFER :: 2 * 1024 * 1024    // asked of the system for the UDP sockets, as room for a window arriving while the program is busy (a precaution: on loopback 64 KB lost nothing)
+// at most 512: the acknowledgement mask goes in front of a full message, and both must fit in a WebRTC datagram
+#assert(WINDOW >= 64 && WINDOW <= 512 && WINDOW & (WINDOW - 1) == 0)
 EVENTS :: 32
 PACKET_MAGIC :: u8(0xD7)            // STUN messages start with 0x00..0x3F, so the two never get mixed up
 PACKET_HEADER :: 10                 // magic, kind, session tag (u32), id of the sender (u32)
@@ -65,15 +71,15 @@ PacketKind :: enum u8 {
     PUNCH = 1,                      // "I am here"
     PUNCH_ACK,                      // answer to a PUNCH
     DATA,                           // unreliable message
-    DATA_RELIABLE,                  // seq u16, ack u16, mask u64, after u8, message
-    ACK,                            // ack u16, mask u64 (also the keepalive)
+    DATA_RELIABLE,                  // seq u16, acknowledgement (see ACK_MAX), after u16, message
+    ACK,                            // acknowledgement (also the keepalive)
     CLOSE,
     SIGNAL,                         // an invite sent through the DERP relay (see derp_link.odin)
     WHO,                            // "is there a host of this channel?" to the channel key at the relay (no session yet, no tag)
     HERE,                           // the host's answer: its short invite
     PROBE,                          // seq u32: a ping for the statistics (netstats.odin)
     PROBE_ACK,                      // seq u32, packets opened u32
-    DATA_REPEATED,                  // ack u16, mask u64, then reliable messages, each: seq u16, after u8, length u16, bytes
+    DATA_REPEATED,                  // acknowledgement, then reliable messages, each: seq u16, after u16, length u16, bytes
     DATA_PACKED,                    // unreliable messages, each: length u16, bytes
     RTC,                            // a piece of a direct channel's description, through the relay (rtc.odin); ignored without a driver
 }
@@ -217,7 +223,7 @@ Peer :: struct {
     send_progress_ms: i64,          // last time an acknowledgement told something new
     send_length: [WINDOW]u16,
     send_data: [WINDOW][MAX_PAYLOAD]byte,
-    send_after: [WINDOW]u8,         // see AFTER_MASK, PIECE
+    send_after: [WINDOW]u16,        // see AFTER_MASK, PIECE
     send_unsent: int,               // the newest messages of the window that have not gone out yet (LinkConfig.pack)
     pack_data: [MAX_PAYLOAD]byte,   // unreliable messages waiting to go out together: length u16, bytes, ...
     pack_length: int,
@@ -238,7 +244,7 @@ Peer :: struct {
     recv_next: u16,                 // sequence expected from the peer: everything before it was delivered
     recv_have: [WINDOW]bool,        // arrived at or ahead of recv_next
     recv_done: [WINDOW]bool,        // and already handed over, because nothing of its lane was missing before it
-    recv_after: [WINDOW]u8,
+    recv_after: [WINDOW]u16,
     recv_length: [WINDOW]u16,
     recv_data: [WINDOW][MAX_PAYLOAD]byte,
     ack_due: bool,
@@ -249,8 +255,8 @@ Peer :: struct {
 
     key: BoxKey,                    // seals the packets with this peer, see PeerKeyMake
     send_counter: u64,              // next nonce counter, starts at a random value so a restarted peer never repeats a nonce
-    recv_top: u64,                  // the highest counter that opened; recv_seen bit k = counter recv_top - k opened (replay window)
-    recv_seen: u64,
+    recv_top: u64,                  // the highest counter that opened
+    recv_seen: [REPLAY_BITS / 64]u64,       // bit counter % REPLAY_BITS: opened already (replay window, behind recv_top)
     recv_any: bool,
     rejected: u64,                  // packets that did not open: forged, damaged or sealed for another session
     meter: PeerMeter,               // ping and loss figures, see netstats.odin
@@ -752,7 +758,7 @@ LinkAcceptReply :: proc(link: ^Link, reply: Invite, now_ms: i64) -> (peer: int, 
     if free_slot < 0 {
         return
     }
-    link.peers[free_slot] = {}
+    mem.zero_item(&link.peers[free_slot])
     PeerStart(link, free_slot, reply, now_ms)
     return free_slot, true
 }
@@ -879,7 +885,7 @@ LinkRestartPunch :: proc(link: ^Link, now_ms: i64) {
 }
 
 LinkPeerCount :: proc(link: ^Link) -> (count: int) {
-    for peer in link.peers {
+    for &peer in link.peers {
         if peer.state == .CONNECTED {
             count += 1
         }
@@ -956,7 +962,7 @@ LinkSend :: proc(link: ^Link, peer_index: int, data: []byte, reliable: bool, now
 
 // Puts a message (`head` then `data`) into the window and, unless the link packs, sends it. False: no room now.
 @(private)
-PeerQueueReliable :: proc(link: ^Link, peer: ^Peer, head: []byte, data: []byte, flags: u8, lane: int, now_ms: i64) -> bool {
+PeerQueueReliable :: proc(link: ^Link, peer: ^Peer, head: []byte, data: []byte, flags: u16, lane: int, now_ms: i64) -> bool {
     length: int = len(head) + len(data)
     if peer.send_count >= (WINDOW if lane == 0 else WINDOW - FIRST_LANE_SLOTS) {
         return false
@@ -974,7 +980,7 @@ PeerQueueReliable :: proc(link: ^Link, peer: ^Peer, head: []byte, data: []byte, 
     if peer.lane_last[lane] != 0 {
         previous: u16 = u16(peer.lane_last[lane] - 1)
         if int(previous - peer.send_base) < peer.send_count {
-            peer.send_after[slot] |= u8(peer.send_next - previous)
+            peer.send_after[slot] |= u16(peer.send_next - previous)
         }
     }
     peer.lane_last[lane] = u32(peer.send_next) + 1
@@ -1079,7 +1085,7 @@ PeerOpen :: proc(link: ^Link, peer: ^Peer, data: []byte, plain: []byte) -> int {
         return 0
     }
     counter: u64 = u64(GetU32BE(data[PACKET_HEADER:])) << 32 | u64(GetU32BE(data[PACKET_HEADER + 4:]))
-    if peer.recv_any && counter <= peer.recv_top && (peer.recv_top - counter >= 64 || peer.recv_seen >> (peer.recv_top - counter) & 1 != 0) {
+    if peer.recv_any && counter <= peer.recv_top && (peer.recv_top - counter >= REPLAY_BITS || peer.recv_seen[counter % REPLAY_BITS / 64] >> (counter % 64) & 1 != 0) {
         return 0                          // too old, or already seen
     }
     sealed: []byte = data[PACKET_HEADER + 8:]
@@ -1088,17 +1094,21 @@ PeerOpen :: proc(link: ^Link, peer: ^Peer, data: []byte, plain: []byte) -> int {
     }
     peer.meter.opened += 1
     if !peer.recv_any {
+        peer.recv_seen = {}
+        peer.recv_top = counter
         peer.recv_any = true
-        peer.recv_top = counter
-        peer.recv_seen = 1
     } else if counter > peer.recv_top {
-        shift: u64 = counter - peer.recv_top
-        peer.recv_seen = 0 if shift >= 64 else peer.recv_seen << shift
-        peer.recv_seen |= 1
+        if counter - peer.recv_top >= REPLAY_BITS {
+            peer.recv_seen = {}
+        } else {
+            // the places of the counters passed over belonged to ones that have left the window
+            for passed := peer.recv_top + 1; passed < counter; passed += 1 {
+                peer.recv_seen[passed % REPLAY_BITS / 64] &= ~(u64(1) << (passed % 64))
+            }
+        }
         peer.recv_top = counter
-    } else {
-        peer.recv_seen |= 1 << (peer.recv_top - counter)
     }
+    peer.recv_seen[counter % REPLAY_BITS / 64] |= u64(1) << (counter % 64)
     return len(sealed) - BOX_AUTH_SIZE
 }
 
@@ -1138,32 +1148,41 @@ PeerSeal :: proc(link: ^Link, peer: ^Peer, kind: PacketKind, payload: []byte, ex
 
 // Every reliable message and every ACK carries the acknowledgement: the next sequence expected (everything before it arrived)
 // and a bit mask of the ones that arrived ahead of it, so the sender resends only the holes.
+// Writes the acknowledgement into `buffer` (ACK_MAX bytes) and returns its length. Bit k of the mask says that sequence recv_next + 1 + k arrived.
 @(private)
-PeerAckMask :: proc(peer: ^Peer) -> (mask: u64) {
-    for k in 1 ..< WINDOW {
-        if peer.recv_have[int(peer.recv_next + u16(k)) % WINDOW] {
-            mask |= 1 << u32(k - 1)
+PutAck :: proc(buffer: []byte, peer: ^Peer) -> int {
+    PutU16BE(buffer[0:], peer.recv_next)
+    mask: []byte = buffer[3:3 + MASK_BYTES_MAX]
+    mem.zero_slice(mask)
+    count: int
+    for k in 0 ..< WINDOW - 1 {
+        if peer.recv_have[int(peer.recv_next + u16(k + 1)) % WINDOW] {
+            mask[k / 8] |= 1 << u8(k % 8)
+            count = k / 8 + 1
         }
     }
-    return
+    buffer[2] = u8(count)
+    return 3 + int(buffer[2])
 }
 
+// The acknowledgement at the start of `data`: the next sequence expected, the mask and the bytes they took
 @(private)
-PutAck :: proc(buffer: []byte, peer: ^Peer) {
-    mask: u64 = PeerAckMask(peer)
-    PutU16BE(buffer[0:], peer.recv_next)
-    PutU32BE(buffer[2:], u32(mask >> 32))
-    PutU32BE(buffer[6:], u32(mask))
+GetAck :: proc(data: []byte) -> (next: u16, mask: []byte, size: int, ok: bool) {
+    if len(data) < 3 || len(data) < 3 + int(data[2]) {
+        return
+    }
+    size = 3 + int(data[2])
+    return GetU16BE(data), data[3:size], size, true
 }
 
 @(private)
 LinkSendReliable :: proc(link: ^Link, peer: ^Peer, sequence: u16, slot: int) {
     extra: [PACKET_EXTRA]byte
     PutU16BE(extra[0:], sequence)
-    PutAck(extra[2:], peer)
-    extra[2 + ACK_SIZE] = peer.send_after[slot]
+    length: int = 2 + PutAck(extra[2:], peer)
+    PutU16BE(extra[length:], peer.send_after[slot])
     peer.send_order[slot] = peer.send_counter
-    LinkSendPacket(link, peer, peer.endpoint, .DATA_RELIABLE, peer.send_data[slot][:peer.send_length[slot]], extra[:], peer.via_relay)
+    LinkSendPacket(link, peer, peer.endpoint, .DATA_RELIABLE, peer.send_data[slot][:peer.send_length[slot]], extra[:length + 2], peer.via_relay)
     peer.tx_packets += 1
     peer.ack_due = false
 }
@@ -1175,7 +1194,7 @@ PeerFlushReliable :: proc(link: ^Link, peer: ^Peer, now_ms: i64) {
     if peer.send_unsent == 0 {
         return
     }
-    entries: [MAX_PAYLOAD + PACKET_EXTRA - ACK_SIZE]byte
+    entries: [MAX_PAYLOAD + PACKET_EXTRA - ACK_MAX]byte
     length, count: int
     first: u16 = peer.send_next - u16(peer.send_unsent)
     only: u16                   // the message, when there is just one
@@ -1225,9 +1244,9 @@ PeerSendEntries :: proc(link: ^Link, peer: ^Peer, entries: []byte, count: int, o
         LinkSendReliable(link, peer, only, int(only) % WINDOW)
         return
     }
-    extra: [ACK_SIZE]byte
-    PutAck(extra[:], peer)
-    LinkSendPacket(link, peer, peer.endpoint, .DATA_REPEATED, entries, extra[:], peer.via_relay)
+    extra: [ACK_MAX]byte
+    length: int = PutAck(extra[:], peer)
+    LinkSendPacket(link, peer, peer.endpoint, .DATA_REPEATED, entries, extra[:length], peer.via_relay)
     peer.tx_packets += 1
     peer.ack_due = false
 }
@@ -1236,16 +1255,16 @@ PeerSendEntries :: proc(link: ^Link, peer: ^Peer, entries: []byte, count: int, o
 PeerPutEntry :: proc(peer: ^Peer, sequence: u16, buffer: []byte) -> int {
     at: int = int(sequence) % WINDOW
     PutU16BE(buffer[0:], sequence)
-    buffer[2] = peer.send_after[at]
-    PutU16BE(buffer[3:], peer.send_length[at])
+    PutU16BE(buffer[2:], peer.send_after[at])
+    PutU16BE(buffer[4:], peer.send_length[at])
     return ENTRY_HEADER + copy(buffer[ENTRY_HEADER:], peer.send_data[at][:peer.send_length[at]])
 }
 
 @(private)
 LinkSendAck :: proc(link: ^Link, peer: ^Peer, now_ms: i64) {
-    extra: [ACK_SIZE]byte
-    PutAck(extra[:], peer)
-    LinkSendPacket(link, peer, peer.endpoint, .ACK, nil, extra[:], peer.via_relay)
+    extra: [ACK_MAX]byte
+    length: int = PutAck(extra[:], peer)
+    LinkSendPacket(link, peer, peer.endpoint, .ACK, nil, extra[:length], peer.via_relay)
     peer.ack_due = false
     peer.tx_ms = now_ms
 }
@@ -1333,28 +1352,33 @@ LinkHandleDatagram :: proc(link: ^Link, from: net.Endpoint, data: []byte, now_ms
             packed = packed[2 + length:]
         }
     case .DATA_RELIABLE:
-        if len(body) < PACKET_EXTRA {
+        if len(body) < 2 {
             return
         }
-        LinkHandleAck(peer, GetU16BE(body[2:]), u64(GetU32BE(body[4:])) << 32 | u64(GetU32BE(body[8:])), now_ms)
-        LinkReceiveReliable(link, peer_index, peer, GetU16BE(body[0:]), body[2 + ACK_SIZE], body[PACKET_EXTRA:])
+        next, mask, size, ok := GetAck(body[2:])
+        if !ok || len(body) < 2 + size + 2 {
+            return
+        }
+        LinkHandleAck(peer, next, mask, now_ms)
+        LinkReceiveReliable(link, peer_index, peer, GetU16BE(body[0:]), GetU16BE(body[2 + size:]), body[2 + size + 2:])
     case .DATA_REPEATED:
-        if len(body) < ACK_SIZE {
+        next, mask, size, ok := GetAck(body)
+        if !ok {
             return
         }
-        LinkHandleAck(peer, GetU16BE(body[0:]), u64(GetU32BE(body[2:])) << 32 | u64(GetU32BE(body[6:])), now_ms)
-        rest: []byte = body[ACK_SIZE:]
+        LinkHandleAck(peer, next, mask, now_ms)
+        rest: []byte = body[size:]
         for len(rest) >= ENTRY_HEADER {
-            length: int = int(GetU16BE(rest[3:]))
+            length: int = int(GetU16BE(rest[4:]))
             if length > len(rest) - ENTRY_HEADER {
                 break
             }
-            LinkReceiveReliable(link, peer_index, peer, GetU16BE(rest[0:]), rest[2], rest[ENTRY_HEADER:ENTRY_HEADER + length])
+            LinkReceiveReliable(link, peer_index, peer, GetU16BE(rest[0:]), GetU16BE(rest[2:]), rest[ENTRY_HEADER:ENTRY_HEADER + length])
             rest = rest[ENTRY_HEADER + length:]
         }
     case .ACK:
-        if len(body) >= ACK_SIZE {
-            LinkHandleAck(peer, GetU16BE(body[0:]), u64(GetU32BE(body[2:])) << 32 | u64(GetU32BE(body[6:])), now_ms)
+        if next, mask, _, ok := GetAck(body); ok {
+            LinkHandleAck(peer, next, mask, now_ms)
         }
     case .RTC:
         // descriptions travel by the relay; one from the channel itself could close that channel while it is being read
@@ -1386,7 +1410,7 @@ LinkInboxPush :: proc(link: ^Link, peer_index: int, data: []byte) {
 // A reliable message: kept until its turn, then delivered in order. Anything outside the window is a duplicate of something
 // delivered long ago (or garbage) and only gets the acknowledgement again, which tells the sender where we are.
 @(private)
-LinkReceiveReliable :: proc(link: ^Link, peer_index: int, peer: ^Peer, sequence: u16, after: u8, message: []byte) {
+LinkReceiveReliable :: proc(link: ^Link, peer_index: int, peer: ^Peer, sequence: u16, after: u16, message: []byte) {
     peer.ack_due = true
     if int(sequence - peer.recv_next) >= WINDOW || len(message) > MAX_PAYLOAD {
         return
@@ -1413,7 +1437,7 @@ PeerDeliver :: proc(link: ^Link, peer_index: int, peer: ^Peer) {
         if !peer.recv_have[slot] || peer.recv_done[slot] {
             continue
         }
-        after: u16 = u16(peer.recv_after[slot] & AFTER_MASK)
+        after: u16 = peer.recv_after[slot] & AFTER_MASK
         if after != 0 {
             previous: u16 = sequence - after
             // before recv_next it was handed over long ago
@@ -1445,7 +1469,7 @@ PeerDeliver :: proc(link: ^Link, peer_index: int, peer: ^Peer) {
 // `ack` is the next sequence the peer expects (everything before it arrived), bit k of `mask` says that sequence ack + 1 + k
 // arrived too. Round trips are sampled only from messages that were never resent, otherwise it is unknown which copy answered.
 @(private)
-LinkHandleAck :: proc(peer: ^Peer, ack: u16, mask: u64, now_ms: i64) {
+LinkHandleAck :: proc(peer: ^Peer, ack: u16, mask: []byte, now_ms: i64) {
     advance: int = int(ack - peer.send_base)        // u16 wrap around
     if advance > peer.send_count {
         return
@@ -1486,8 +1510,8 @@ LinkHandleAck :: proc(peer: ^Peer, ack: u16, mask: u64, now_ms: i64) {
         peer.send_count -= advance
         progress = true
     }
-    for k in 0 ..< WINDOW - 1 {
-        if mask & (1 << u32(k)) == 0 {
+    for k in 0 ..< min(len(mask) * 8, WINDOW - 1) {
+        if mask[k / 8] & (1 << u8(k % 8)) == 0 {
             continue
         }
         offset: int = int(u16(ack + 1 + u16(k)) - peer.send_base)
@@ -1512,10 +1536,12 @@ PeerFlightAdjust :: proc(peer: ^Peer, now_ms: i64) {
         return
     }
     peer.flight_checked_ms = now_ms
+    top: int = FLIGHT_RELAY_MAX if peer.via_relay else FLIGHT_MAX
+    peer.flight_limit = min(peer.flight_limit, top)      // the path may have moved to a relay
     if peer.rtt_ms > peer.rtt_best_ms + max(peer.rtt_best_ms * 0.5, 40) {
         peer.flight_limit = max(peer.flight_limit * 3 / 4, FLIGHT_MIN)
     } else if peer.flight_full {
-        peer.flight_limit = min(peer.flight_limit + peer.flight_limit / 4, FLIGHT_MAX)
+        peer.flight_limit = min(peer.flight_limit + peer.flight_limit / 4, top)
     }
     peer.flight_full = false
 }
