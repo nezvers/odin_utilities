@@ -173,7 +173,7 @@ ai.MessengerCode(m, buffer[:])  /  ai.MessengerUseCode(m, text, p2p.LinkNow())  
 - Frames the host cannot pass on (receiver queue full) cancel that transfer instead of being lost silently (a lost frame would corrupt a file).
 
 ## 9. Tests
-- `odin test . -strict-style -vet` (39 tests, about 9 s, real loopback sockets; `P2P_LIVE=1` adds two tests over a real relay (a channel, and the two hosts race); delete the `ai_messaging.exe` it leaves behind):
+- `odin test . -strict-style -vet` (42 tests, about 9 s, real loopback sockets; `P2P_LIVE=1` adds two tests over a real relay (a channel, and the two hosts race); delete the `ai_messaging.exe` it leaves behind):
   - frame codec, safe file names, folder stream in any chunking, hostile folder streams, discovery beacon
   - pasted codes + text + a 300 KB file both ways + an empty file
   - three members found by name, forwarding, unique names, a file between guests through the host, ask / answer, a refusal with its reason, a member leaving
@@ -300,6 +300,36 @@ Every `amsg` can have a **private AI agent**: a Claude Code process (`claude -p`
   started with the model asked for (also on request of a remote member), answered its person, said a word to the group through the tool, did not follow a request of another
   member without asking its person, and was dismissed on request. About $0.001 to $0.02 a turn. Not tried: an agent with `--agent-tools`, other providers' CLIs, macOS and Linux.
 
+### Your own prompts for your agent
+You can tell your agent what to do in particular situations (`prompts.odin`). Either one file with a section per trigger:
+
+```
+amsg-prompts 1
+## system
+Answer in one short paragraph.
+## message
+{from} is a colleague. Summarize what they ask before you ask me about it.
+## join
+Say hello to {from} in one line.
+```
+
+loaded with `--prompts file` (at start or typed), or one trigger at a time: `--prompt owner=Be brief`, `--prompt system=@style.md`, `--prompt join -` (remove), and typed alone, `--prompt system`, then paste
+several lines and end with `--end` (`--abort` drops them; a pasted line is cut at 1024 bytes). `--prompts` shows what is set. `{name}` is you, `{channel}` the channel, `{from}` the member that caused it.
+
+| Trigger | When the text is used |
+|---|---|
+| `system` | standing instructions: part of the system prompt (a running agent is told when it changes) |
+| `start` | with the first message, when the agent starts |
+| `owner` | with every line you type to it (not slash commands) |
+| `message` | with every message of another member that reaches it; `group` / `private` add theirs |
+| `remote` | with an order of a member that has remote control of this device |
+| `idle` / `spawned` | with an idle report / the news that an agent started or ended |
+| `join` / `leave` / `file` | a member joined or left, a file arrived. Without a text the agent is not told of these (they wait in its inbox) |
+| `embed` | standing instructions for an agent of another device that works on yours |
+
+Newer and older builds read each other's files: a section a build does not know is left out and named, anything after the trigger name on the `## ` line is ignored, a higher version number is read as
+far as it is understood. A section is at most 4 KB. These texts spend your Claude Code usage like any message.
+
 ## 12. Reference: everything amsg understands
 
 ### On the command line
@@ -329,6 +359,7 @@ Every `amsg` can have a **private AI agent**: a Claude Code process (`claude -p`
 | `--agent-trust ask|members|a,b` | how far the agent believes what other members write (section 11) |
 | `--listen mentions|all|none` | what the channel passes to the agent without being asked (default `mentions`) |
 | `--allow-remote-agent` | say yes to every request of another member (start or end your agent, run a slash command on it): it spends your Claude Code usage |
+| `--prompts file` / `--prompt trigger=text` | your own prompts for your agent, all from one file or one at a time (`=@file` reads one from a file); section 11 |
 | `--log DIR` | write the log of this instance (messages, typed lines, what the agent does, costs) into `DIR`, read it with `logview` (section 11) |
 | `--headless` | no keyboard: the standard input is not read, the program runs until it is closed (by `--close_group` of the host, or by killing it) |
 | `--remote name` | (repeatable) `name` controls this device whenever it joins; needs a password; see section 14, "An agent controls a PC remotely" |
@@ -361,6 +392,7 @@ A line is a command only when it starts with `--` and a letter; a leading space 
 | `--agents` | your agent and the ones of the others (model, working or waiting, cost) |
 | `--listen mentions|all|none` | what the channel passes to your agent |
 | `--trust ask|members|bob,carol` | how far your agent believes other members |
+| `--prompts [file]` / `--prompt trigger [text, @file or -]` | your own prompts: list or load, set or remove one, or paste it (section 11) |
 | `--subscribe_idle bob` / `--unsubscribe_idle bob` | your agent is told, without spending tokens, when bob's agent finishes and goes idle, with its last message |
 | `--subscribe_spawned` / `--unsubscribe_spawned` | your agent is told whenever an agent starts or ends |
 | `--remote bob` / `--remote_disable [bob]` | bob may run commands on THIS device and give orders to its agent / take it back (from everybody without a name) |
