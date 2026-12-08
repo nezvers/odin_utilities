@@ -261,7 +261,9 @@ How a loss is repaired, fastest first:
 3. **Timer**: the round trip plus four times its variation (for the last messages of a burst, where nothing later tells more), doubling from the second resend.
 
 Bulk data: at most 16 KB is unacknowledged at first, between 4 and 256 KB later (64 KB through a relay). It shrinks while the round trip is well above the best one seen (a queue is building on the line) and grows
-while it holds the sender back; `LinkSend` returns false at the limit as it does for a full window.
+while it holds the sender back, but only on a newly measured round trip; `LinkSend` returns false at the limit as it does for a full window. A resend timer that ran out stays longer until a
+round trip is measured again, so a queue on a slow line does not make every message go twice. A small message sent during a download waits: 115 ms median, 185 ms worst on a simulated
+50 kB/s line with 40 ms one way and updates every 5 ms over 30 s.
 
 Delay of a message in ms on a simulated line (`odin run tool/bench`: a 100 byte reliable message every 16 ms each way, 1 in 100 is slower than the p99 column):
 
@@ -362,7 +364,7 @@ CertificateVerify signature (ECDSA P-256 / P-384, RSA-PSS, Ed25519) that it hold
 
 ## Tests
 ```
-odin test . -strict-style -vet                 # 81 tests: codes, STUN/TURN/PCP/NAT-PMP/UPnP parsing against independent values and fake routers,
+odin test . -strict-style -vet                 # 83 tests: codes, STUN/TURN/PCP/NAT-PMP/UPnP parsing against independent values and fake routers,
                                                  # 36 NAT pairs, NAT measurement, relay and renewal, IPv6, loss, failure timeouts
 odin run tool/chat -- selftest [--upnp]      # both ends in one process, real STUN servers, real LAN addresses, 20% loss
 odin run tool/chat -- host Ann               # computer 1 (flags: --upnp --turn host:port user pass --relay-only --no-ipv6 --find-relay --wireguard)

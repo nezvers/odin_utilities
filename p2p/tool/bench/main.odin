@@ -9,8 +9,8 @@ package main
 
 import "core:fmt"
 import "core:mem"
-import "core:net"
 import "core:slice"
+import "core:net"
 import p2p "../.."
 
 IN_FLIGHT :: 4096
@@ -175,7 +175,9 @@ run :: proc(test: Case) -> (result: Result, ok: bool) {
 }
 
 // One side sends full size reliable messages as fast as the Link takes them (a file transfer).
-bulk :: proc(delay_ms, loss_percent, bytes_per_ms: int) {
+SMALL_EVERY_MS :: 500
+
+bulk :: proc(delay_ms, loss_percent, bytes_per_ms: int, update_ms: i64 = 16, size: int = p2p.MAX_PAYLOAD) {
     line_reset(delay_ms, 5)
     a, b: ^p2p.Link = new(p2p.Link), new(p2p.Link)
     defer { free(a); free(b) }
@@ -184,22 +186,39 @@ bulk :: proc(delay_ms, loss_percent, bytes_per_ms: int) {
     for &end in line.ends { end.packets, end.bytes = 0, 0 }
     message, received: [p2p.MAX_PAYLOAD]byte
     delivered: int
+    // a small message (what a chat or a game sends) now and then, on the same lane: how long the download makes it wait
+    SMALL :: 40
+    small: [SMALL]byte
+    delays: [BULK_MS / SMALL_EVERY_MS + 1]int
+    count: int
+    asked_at: i64
+    waiting, queued: bool
     start: i64 = line.now
     for line.now - start < BULK_MS {
         line.now += 1
-        if line.now % 16 != 0 { continue }
+        if line.now % update_ms != 0 { continue }
         p2p.LinkUpdate(a, line.now)
         p2p.LinkUpdate(b, line.now)
         for {
             _, length, got := p2p.LinkReceive(b, received[:])
             if !got { break }
             delivered += length
+            if length == SMALL {
+                delays[count] = int(line.now - asked_at)
+                count += 1
+                waiting = false
+            }
         }
-        for p2p.LinkSend(a, 0, message[:], true, line.now) {}
+        if !waiting && line.now - asked_at >= SMALL_EVERY_MS { asked_at, waiting, queued = line.now, true, false }
+        if waiting && !queued { queued = p2p.LinkSend(a, 0, small[:], true, line.now) }
+        for p2p.LinkSend(a, 0, message[:size], true, line.now) {}
     }
     limit: string = fmt.tprintf("%d kB/s", bytes_per_ms) if bytes_per_ms > 0 else "no limit"
-    fmt.printfln("bulk  %3d ms, %d%% loss, line %-9s | arrived %6.1f kB/s | sent %6.1f kB/s | resent %d%s", delay_ms, loss_percent, limit, f32(delivered) / BULK_MS,
-        f32(line.ends[0].bytes) / BULK_MS, a.peers[0].resent, "" if a.peers[0].state == .CONNECTED else " | CONNECTION LOST")
+    slice.sort(delays[:count])
+    // one still on the way at the end counts too: else a stuck one would not show
+    worst: int = max(delays[count - 1] if count > 0 else 0, int(line.now - asked_at) if waiting else 0)
+    fmt.printfln("bulk  %3d ms, %d%% loss, line %-9s, %4d byte, update %2d ms | arrived %6.1f kB/s | sent %6.1f kB/s | small message %4d ms median, %5d worst | resent %d%s", delay_ms, loss_percent, limit, size, update_ms, f32(delivered) / BULK_MS,
+        f32(line.ends[0].bytes) / BULK_MS, delays[count / 2], worst, a.peers[0].resent, "" if a.peers[0].state == .CONNECTED else " | CONNECTION LOST")
 }
 
 main :: proc() {
@@ -239,4 +258,6 @@ main :: proc() {
     bulk(40, 0, 200)
     bulk(40, 0, 50)
     bulk(100, 2, 200)
+    // a fast program with small chunks on a slow line: where a stale round trip once let the sender bury the line
+    bulk(40, 0, 50, update_ms = 5, size = 830)
 }

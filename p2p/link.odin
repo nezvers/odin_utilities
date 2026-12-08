@@ -237,6 +237,9 @@ Peer :: struct {
     rtt_ms: f32,                    // smoothed round trip, 0 = not measured
     rtt_var_ms: f32,                // and how much it varies
     rtt_best_ms: f32,               // the lowest seen on this path
+    rtt_fresh: bool,                // measured again since the flight limit was last adjusted
+    resend_backoff: u8,             // times the resend timer doubled since the last measurement (see PeerTimedOut)
+    resend_backoff_ms: i64,
     flight_bytes: int,              // reliable bytes sent and not acknowledged
     flight_limit: int,              // see FLIGHT_START
     flight_full: bool,              // the limit refused a message since it was last looked at
@@ -1481,6 +1484,8 @@ LinkHandleAck :: proc(peer: ^Peer, ack: u16, mask: []byte, now_ms: i64) {
             return
         }
         peer.acked_order = max(peer.acked_order, peer.send_order[slot])
+        peer.rtt_fresh = true
+        peer.resend_backoff = 0
         round_trip: f32 = f32(now_ms - peer.send_last_ms[slot])
         peer.rtt_best_ms = round_trip if peer.rtt_best_ms == 0 else min(peer.rtt_best_ms, round_trip)
         if peer.rtt_ms == 0 {
@@ -1540,10 +1545,11 @@ PeerFlightAdjust :: proc(peer: ^Peer, now_ms: i64) {
     peer.flight_limit = min(peer.flight_limit, top)      // the path may have moved to a relay
     if peer.rtt_ms > peer.rtt_best_ms + max(peer.rtt_best_ms * 0.5, 40) {
         peer.flight_limit = max(peer.flight_limit * 3 / 4, FLIGHT_MIN)
-    } else if peer.flight_full {
+    } else if peer.flight_full && peer.rtt_fresh {      // never on an old round trip: after a burst of losses it still looks healthy
         peer.flight_limit = min(peer.flight_limit + peer.flight_limit / 4, top)
     }
     peer.flight_full = false
+    peer.rtt_fresh = false
 }
 
 // A message that was sent before one that has been acknowledged, and is older than a round trip (with a little room for packets that overtake each other), is taken as lost: it is resent without
@@ -1561,7 +1567,18 @@ PeerResendMs :: proc(peer: ^Peer, attempts: u8) -> i64 {
     if peer.rtt_ms > 0 {
         base = clamp(i64(peer.rtt_ms + max(peer.rtt_var_ms * 4, 20)), RESEND_MIN_MS, RESEND_MAX_MS)
     }
-    return min(base << u32(clamp(int(attempts) - 1, 0, 4)), RESEND_MAX_MS)
+    return min(base << u32(clamp(int(attempts) - 1, 0, 4) + int(peer.resend_backoff)), RESEND_MAX_MS)
+}
+
+// A timer ran out. The message may be lost, or the round trip may have grown past the timer (a queue on a slow line): then every message is resent
+// before its acknowledgement, no acknowledgement can be measured and the timer would stay wrong. So it stays longer until one is (Karn's rule).
+// Once a round trip: the messages of one burst time out together.
+@(private)
+PeerTimedOut :: proc(peer: ^Peer, now_ms: i64) {
+    if peer.rtt_ms > 0 && now_ms - peer.resend_backoff_ms >= i64(max(peer.rtt_ms, 20)) {
+        peer.resend_backoff = min(peer.resend_backoff + 1, 2)
+        peer.resend_backoff_ms = now_ms
+    }
 }
 
 // ============================================================ update
@@ -1692,8 +1709,14 @@ LinkUpdatePeer :: proc(link: ^Link, index: int, peer: ^Peer, now_ms: i64) {
     // only the messages that are still missing, each on its own timer: one loss does not cost the others a resend
     for k in 0 ..< peer.send_count {
         slot: int = int(peer.send_base + u16(k)) % WINDOW
-        if peer.send_acked[slot] || now_ms - peer.send_last_ms[slot] < PeerResendMs(peer, peer.send_attempts[slot]) && !PeerSeemsLost(peer, slot, now_ms) {
+        if peer.send_acked[slot] {
             continue
+        }
+        if !PeerSeemsLost(peer, slot, now_ms) {
+            if now_ms - peer.send_last_ms[slot] < PeerResendMs(peer, peer.send_attempts[slot]) {
+                continue
+            }
+            PeerTimedOut(peer, now_ms)
         }
         peer.send_attempts[slot] = min(peer.send_attempts[slot] + 1, 255)
         peer.send_last_ms[slot] = now_ms
