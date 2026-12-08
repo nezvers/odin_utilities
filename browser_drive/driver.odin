@@ -922,7 +922,17 @@ drivePage :: proc(t: ^testing.T, browser: Browser) {
     if no_audio_device {
         fmt.printfln("%s: no audio device on this runner, the audio check is skipped", name)
     } else {
-        testing.expect_value(t, DriverWaitUntil(driver, "window.__driveAudio.length === 1 && window.__driveAudio[0].state === 'running' && window.__driveAudio[0].currentTime > 0", 5000), Error.NONE)
+        runs: string = "window.__driveAudio.length === 1 && window.__driveAudio[0].state === 'running' && window.__driveAudio[0].currentTime > 0"
+        started: Error = DriverWaitUntil(driver, runs, 15000)
+        if started != .NONE {
+            // Chrome on a macOS runner once had nothing running after 5 s. A lost click made no context: only then click again (a second one would be a second context)
+            contexts, _ := DriverEvaluate(driver, "String(window.__driveAudio.length)")
+            if contexts == "0" {
+                DriverClick(driver, 30, 380)
+                started = DriverWaitUntil(driver, runs, 15000)
+            }
+        }
+        testing.expectf(t, started == .NONE, "%s: the audio context of the click runs: %v, contexts %q", name, started, DriverAudio(driver))
         testing.expectf(t, strings.has_prefix(DriverAudio(driver), "running:"), "%s: the audio context is told: %q", name, DriverAudio(driver))
     }
 
