@@ -4,6 +4,7 @@
 //   odin run demo_kit/tool/web -- --all --check
 //   odin run demo_kit/tool/web -- --list
 //   odin run demo_kit/tool/web -- --all --scripts      (plays the input script of every demo in its page and fails on a failed check)
+//   odin run demo_kit/tool/web -- --goldens            (the first screen of the pages of PICTURED has to look as the stored picture; --update-golden writes them)
 //   odin run demo_kit/tool/web -- --all --pictures web_demos/pictures      (checks, and saves <folder>/<library>.png of each page to look at)
 //
 // The desktop demo (demo_karl2d) runs its own loop, which a page cannot: this writes the small package with init, step and shutdown that web_build
@@ -32,6 +33,11 @@ OUTPUT :: "web_demos"
 WEB_LIST :: "tool/test/web_packages.txt"
 // a page that started and drew nothing has one color
 DRAWN_COLORS :: 4
+// Pages whose first screen is stored: it stands still and each draws through something of its own (vector font shaders, textures, the 3D layer,
+// the ui widgets). GOLDEN_SHARE is far under web_build's 1 %: a page can lose all its text and still differ in less than that.
+PICTURED :: [?]string{"font", "fps_controller", "reports", "tilemap"}
+GOLDEN_DIRECTORY :: "demo_kit/web_golden"
+GOLDEN_SHARE :: 0.001
 // time a page gets to play its scripts, and how many frames of them it plays each time the browser asks for a frame
 SCRIPTS_MS :: 240_000
 SCRIPT_STEPS :: 4
@@ -41,7 +47,7 @@ main :: proc() {
     _ = os.set_working_directory(#directory + "../../..")
     libraries: [dynamic]string
     odin_arguments: [dynamic]string
-    all, list, check, scripts: bool
+    all, list, check, scripts, goldens, update_golden: bool
     browser: Maybe(browser_drive.Browser)
     pictures: string
     arguments: []string = os.args[1:]
@@ -51,6 +57,8 @@ main :: proc() {
         case "--list": list = true
         case "--check": check = true
         case "--scripts": scripts, check = true, true
+        case "--goldens": goldens, check = true, true
+        case "--update-golden": goldens, check, update_golden = true, true, true
         case "--pictures":
             i += 1
             if i >= len(arguments) { fail("--pictures needs a folder") }
@@ -75,6 +83,14 @@ main :: proc() {
     if scripts {
         if pictures != "" { fail("--pictures shows the first screen of a page: not with --scripts, whose page plays on") }
         append(&odin_arguments, "-define:DEMO_TEST=true")
+    }
+
+    if goldens {
+        if scripts || pictures != "" { fail("--goldens is the stored picture of a first screen: not with --scripts or --pictures") }
+        if len(libraries) == 0 {
+            pictured: [len(PICTURED)]string = PICTURED
+            append(&libraries, ..pictured[:])
+        }
     }
 
     available: []string = webDemos()
@@ -107,12 +123,19 @@ main :: proc() {
             continue
         }
         // writing a "golden" is how web_build saves what the page shows; nothing is compared
-        picture: string = "" if pictures == "" else fmt.tprintf("%s/%s.png", pictures, config.source_directory[len(OUTPUT) + 1:])
-        result: web_build.WebBuildCheckResult = web_build.WebBuildCheck(config, browser = browser, min_colors = DRAWN_COLORS, golden = picture, update_golden = picture != "", until_log = kit.TEST_QUEUE_DONE if scripts else "", until_ms = SCRIPTS_MS)
+        flat: string = config.source_directory[len(OUTPUT) + 1:]
+        picture: string = "" if pictures == "" else fmt.tprintf("%s/%s.png", pictures, flat)
+        write_picture: bool = picture != ""
+        if goldens {
+            picture, write_picture = fmt.tprintf("%s/%s.png", GOLDEN_DIRECTORY, flat), update_golden
+            if write_picture && !os.exists(GOLDEN_DIRECTORY) && os.make_directory_all(GOLDEN_DIRECTORY) != nil { fail(fmt.tprintf("cannot make %s", GOLDEN_DIRECTORY)) }
+        }
+        result: web_build.WebBuildCheckResult = web_build.WebBuildCheck(config, browser = browser, min_colors = DRAWN_COLORS, golden = picture, update_golden = write_picture, golden_share = GOLDEN_SHARE, until_log = kit.TEST_QUEUE_DONE if scripts else "", until_ms = SCRIPTS_MS)
         passed: bool = result.status == .PASSED && (!scripts || scriptsPassed(result.log))
         switch {
         case result.status == .NO_BROWSER: fmt.printfln("skip %-20s %s", library, result.message); unchecked += 1
         case passed && scripts: fmt.printfln("ok   %-20s scripts passed: %s", library, checksText(result.log))
+        case passed && goldens: fmt.printfln("ok   %-20s %s %s", library, "picture written to" if update_golden else "looks as", picture)
         case passed: fmt.printfln("ok   %-20s page starts and draws (%s)", library, result.browser)
         case:
             fmt.printfln("FAIL %-20s %s", library, result.message if result.status != .PASSED else "a script failed")
@@ -122,10 +145,12 @@ main :: proc() {
         free_all(context.temp_allocator)
     }
     if failures > 0 {
+        if goldens { fmt.printfln("see what a page shows with: odin run demo_kit/tool/web -- <library> --pictures %s/pictures", OUTPUT) }
         fmt.printfln("FAILED: %d of %d pages", failures, len(libraries))
         os.exit(1)
     }
     if unchecked > 0 { os.exit(3) }
+    if goldens { fmt.printfln("%d pages %s", len(libraries), "pictured" if update_golden else "look as stored") }
     if !check { fmt.printfln("serve one with: odin run web_serve/tool -- %s/<library>/bin/web --open", OUTPUT) }
 }
 

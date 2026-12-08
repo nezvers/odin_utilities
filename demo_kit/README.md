@@ -9,6 +9,7 @@ odin test . -strict-style -vet  # tests
 odin run tool/captures
 odin run tool/web -- tween --check   # a library's demo as a web page; --all, --list, --pictures <folder>
 odin run tool/web -- --all --scripts # play the input script of every demo in its web page, about 2 minutes
+odin run tool/web -- --goldens       # a few pages against their stored pictures (web_golden/); --update-golden writes them
 ```
 
 A page made this way is in `web_demos/<library>/bin/web` of odin_utilities (git ignored); `odin run web_serve/tool -- web_demos/tween/bin/web --open`
