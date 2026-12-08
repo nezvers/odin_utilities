@@ -22,8 +22,10 @@
 //     odin run tool/test -- --browser       also run the checks that need a browser, when the package they belong to is selected: `simd` runs its SIMD128 text kernels in every installed browser
 //                                           (simd/web_check), and the web demos load their page in it and report console errors (`--check` of file_browser/demo_web and web_build/demo_karl2d:
 //                                           they build first, so it takes a while). A check runs when a package it depends on is selected. Without a browser on the machine it says so and does not fail
+//     odin run tool/test -- --update-web    write the list of the packages that build for the web again (tool/test/web_packages.txt, see web.odin)
 //
-// Every run also checks the README and .vscode rules of the libraries (docsProblems below).
+// Every run also checks the README and .vscode rules of the libraries (docsProblems below), and (not with --cross) that the listed packages among
+// the selected ones still build for js_wasm32 (web.odin).
 //
 // Run it from odin_utilities. A package is a folder with .odin files; one is tested when it has an @(test) proc. A change in a folder
 // counts for that package and, through the imports (`import x "../ui"`), for every package that uses it, so a change of `ui` also runs
@@ -61,7 +63,7 @@ main :: proc() {
     explicit: [dynamic]string
     since: string
     jobs: int = 0                   // 0: not given: 4 with --all or PARALLEL_FROM packages, else 1
-    all, list, verbose, levels, cross, browser, direct, update_goldens, check_goldens, captures_only: bool
+    all, list, verbose, levels, cross, browser, direct, update_goldens, check_goldens, captures_only, update_web: bool
     arguments: []string = os.args[1:]
     for i := 0; i < len(arguments); i += 1 {
         switch arguments[i] {
@@ -75,6 +77,7 @@ main :: proc() {
         case "--update-goldens": update_goldens = true
         case "--check-goldens": check_goldens = true
         case "--captures-only": captures_only = true
+        case "--update-web": update_web = true
         case "--jobs":
             i += 1
             if i >= len(arguments) { fail("--jobs needs a number") }
@@ -123,14 +126,24 @@ main :: proc() {
         scanFile(package_found, path)
     }
 
+    if update_web {
+        webUpdate(packages)
+        return
+    }
+
     selected: map[string]bool
+    affected: [dynamic]string        // what the web guard looks at: with or without tests
     switch {
     case all:
-        for dir, package_found in packages { if package_found.has_tests || cross { selected[dir] = true } }
+        for dir, package_found in packages {
+            append(&affected, dir)
+            if package_found.has_tests || cross { selected[dir] = true }
+        }
     case len(explicit) > 0:
         for dir in explicit {
             if dir not_in packages { fail(fmt.tprintf("no package %s", dir)) }
             selected[dir] = true
+            append(&affected, dir)
         }
     case:
         changed: map[string]bool = changedPackages(since, packages)
@@ -146,16 +159,19 @@ main :: proc() {
             }
         }
         for dir in changed {
+            if dir in packages { append(&affected, dir) }
             if package_found, found := packages[dir]; found && (package_found.has_tests || cross) { selected[dir] = true }
         }
     }
+
+    web_bad: bool = !cross && !levels && !list && !webGuard(packages, affected[:], all)
 
     order: [dynamic]string
     for dir in selected { append(&order, dir) }
     slice.sort(order[:])
     if len(order) == 0 {
         fmt.println("nothing to test: no changed package has tests")
-        if docs_bad { os.exit(1) }
+        if docs_bad || web_bad { os.exit(1) }
         return
     }
     if list {
@@ -167,6 +183,7 @@ main :: proc() {
     start: time.Tick = time.tick_now()
     if !cross && portClashes() { failures += 1 }
     if docs_bad { failures += 1 }
+    if web_bad { failures += 1 }
     if cross {
         unchecked: int
         for dir in order {
