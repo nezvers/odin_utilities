@@ -336,6 +336,21 @@ test_slider_with_an_empty_format_shows_no_text :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_slider_shows_a_given_text_in_place_of_the_number :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    value: f32 = 0.5
+    frame(harness, pointerAt({-100, -100}))
+    buffer: [8]u8 = {'-', '3', ' ', 'd', 'B', 0, 0, 0}
+    UiSlider(&harness.ctx, "Level", &value, 0, 1, text = string(buffer[:5]))
+    buffer = {}      // the widget keeps its own copy
+    UiEnd(&harness.ctx)
+    UiRender(&harness.ctx)
+    testing.expect_value(t, seen.last[.SLIDER].text, "-3 dB")
+}
+
+@(test)
 test_slider_follows_the_pointer_while_dragged :: proc(t: ^testing.T) {
     harness: ^Harness = new(Harness)
     defer free(harness)
