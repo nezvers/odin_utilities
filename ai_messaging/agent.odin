@@ -74,6 +74,7 @@ AgentConfig :: struct {
     prompt_file: string,                 // file with the text appended to the system prompt: who it is, what the channel is
     log_file: string,                    // stderr of Claude Code goes here ("" = nowhere)
     partial: bool,                       // also the text while it is being written (PARTIAL events)
+    ask: bool,                           // Claude Code asks the channel program before what it would ask a person (permission.odin)
 }
 
 Agent :: struct {
@@ -149,8 +150,25 @@ AgentCommand :: proc(config: AgentConfig, allocator := context.temp_allocator) -
     append(&command, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence")
     append(&command, "--setting-sources=", "--strict-mcp-config", "--mcp-config", config.mcp_config)
     tools: string = AgentTools(config.tools, allocator)
+    ahead: string = tools                                // allowed without a question
+    if config.ask {
+        // "Bash(git:*)" names the tool Bash and is a rule the person wrote: only such rules are allowed ahead
+        names, rules: [dynamic]string
+        names.allocator, rules.allocator = allocator, allocator
+        rest: string = tools
+        for word in strings.split_iterator(&rest, ",") {
+            bracket: int = strings.index_byte(word, '(')
+            append(&names, strings.trim_space(word if bracket < 0 else word[:bracket]))
+            if bracket >= 0 {
+                append(&rules, strings.trim_space(word))
+            }
+        }
+        tools = strings.join(names[:], ",", allocator)
+        ahead = strings.join(rules[:], ",", allocator)
+        append(&command, "--permission-prompt-tool", "mcp__amsg__approve")
+    }
     append(&command, fmt.aprintf("--tools=%s", tools, allocator = allocator))
-    allowed: string = "mcp__amsg" if tools == "" else fmt.aprintf("mcp__amsg,%s", tools, allocator = allocator)
+    allowed: string = "mcp__amsg" if ahead == "" else fmt.aprintf("mcp__amsg,%s", ahead, allocator = allocator)
     append(&command, "--allowedTools", allowed)
     if config.prompt_file != "" {
         append(&command, "--append-system-prompt-file", config.prompt_file)
@@ -561,6 +579,8 @@ AgentCommandTest :: proc(t: ^testing.T) {
     wider: string = strings.join(AgentCommand({tools = "Read,Glob", mcp_config = "c.json"}), " ", context.temp_allocator)
     testing.expect(t, strings.contains(wider, "--tools=Read,Glob --allowedTools mcp__amsg,Read,Glob"))
     testing.expect(t, !strings.contains(wider, "--model"))
+    asking: string = strings.join(AgentCommand({tools = "Read,Edit,Bash(git:*)", mcp_config = "c.json", ask = true}), " ", context.temp_allocator)
+    testing.expect(t, strings.contains(asking, "--permission-prompt-tool mcp__amsg__approve --tools=Read,Edit,Bash --allowedTools mcp__amsg,Bash(git:*)"), asking)
     shell: string = "Read,Bash,PowerShell" if ODIN_OS == .Windows else "Read,Bash"
     testing.expect_value(t, AgentTools("Read,Bash"), shell)
     testing.expect_value(t, AgentTools("Bash(git:*)"), "Bash(git:*)")          // a limited shell stays limited

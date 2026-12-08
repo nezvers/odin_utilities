@@ -221,6 +221,7 @@ WizardCommands :: proc(w: ^Wizard) {
             append(&other, "--remote", w.owner_name)
             model(&other, "--agent", w.model)
             append(&other, "--agent-tools", "Read,Glob,Grep,Edit,Write,Bash" if w.change else "Read,Glob,Grep", "--agent-dir", ".")
+            append(&other, "--agent-allow", "all")                    // no keyboard there to say yes at
         }
         if !w.agent_at_owner && unattended {
             append(&other, "--auto-reconnect")
@@ -468,10 +469,10 @@ WizardTest :: proc(t: ^testing.T) {
     w, said, ok = WizardPlay({"2", "1", "2", "2", "1", "two words", "team", "", "alice", "box", "short", "", "2", "1", "2", "/home/box/my prompts.txt", "2"})
     testing.expect(t, ok, said)
     testing.expect_value(t, Joined(w.this_args), "team --name alice")
-    testing.expect_value(t, Joined(w.other_args), "team --name box --headless --remote alice --agent sonnet --agent-tools Read,Glob,Grep,Edit,Write,Bash --agent-dir . --auto-reconnect --prompts /home/box/my prompts.txt")
+    testing.expect_value(t, Joined(w.other_args), "team --name box --headless --remote alice --agent sonnet --agent-tools Read,Glob,Grep,Edit,Write,Bash --agent-dir . --agent-allow all --auto-reconnect --prompts /home/box/my prompts.txt")
     // quoted where a shell needs it
-    testing.expect(t, strings.contains(said, "PowerShell:  amsg team --name box --headless --remote alice --agent sonnet --agent-tools 'Read,Glob,Grep,Edit,Write,Bash' --agent-dir . --auto-reconnect --prompts '/home/box/my prompts.txt'"), said)
-    testing.expect(t, strings.contains(said, "sh:          amsg team --name box --headless --remote alice --agent sonnet --agent-tools Read,Glob,Grep,Edit,Write,Bash --agent-dir . --auto-reconnect --prompts '/home/box/my prompts.txt'"), said)
+    testing.expect(t, strings.contains(said, "PowerShell:  amsg team --name box --headless --remote alice --agent sonnet --agent-tools 'Read,Glob,Grep,Edit,Write,Bash' --agent-dir . --agent-allow all --auto-reconnect --prompts '/home/box/my prompts.txt'"), said)
+    testing.expect(t, strings.contains(said, "sh:          amsg team --name box --headless --remote alice --agent sonnet --agent-tools Read,Glob,Grep,Edit,Write,Bash --agent-dir . --agent-allow all --auto-reconnect --prompts '/home/box/my prompts.txt'"), said)
 
     // the owner's agent runs commands over there; a terminal; a chat
     w, said, ok = WizardPlay({"2", "1", "1", "2", "1", "t", "", "", "", "1", "", "3", "", "2"})

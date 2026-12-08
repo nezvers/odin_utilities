@@ -21,7 +21,7 @@ import "core:strings"
 import "core:testing"
 import "core:time"
 
-MCP_LINE_MAX :: 64 * 1024
+MCP_LINE_MAX :: 4 * 1024 * 1024         // a permission question carries the whole file the agent wants to write
 
 // What the bridge does with a tool call: `command` and `args` as the control door takes them. `text` is what goes back to the agent.
 McpCall :: proc(user: rawptr, command: string, args: string) -> (text: string, ok: bool)
@@ -45,9 +45,12 @@ MCP_EMBED_TOOLS :: `[` +
     `{"name":"edit_file","description":"Replace one place in a file of the person's computer: old_text must occur exactly once.","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"old_text":{"type":"string"},"new_text":{"type":"string"}},"required":["path","old_text","new_text"]}}` +
     `]`
 
+// Claude Code's permission question (--permission-prompt-tool), listed only when the agent has tools that may need one.
+MCP_APPROVE_TOOL :: `{"name":"approve","description":"Used by Claude Code to ask the person for permission.","inputSchema":{"type":"object","properties":{"tool_name":{"type":"string"},"input":{"type":"object"},"tool_use_id":{"type":"string"}},"required":["tool_name","input"]}}`
+
 // One line of the client (a JSON-RPC message) -> the line to answer with (temp allocator); `answered` false for a notification.
 McpHandle :: proc(line: []byte, call: McpCall, user: rawptr, tools: string = MCP_TOOLS) -> (response: string, answered: bool) {
-    value, parse_error := json.parse(line, .JSON, false, context.temp_allocator)
+    value, parse_error := json.parse(line, .JSON, true, context.temp_allocator)   // whole numbers stay whole: an input is sent back
     if parse_error != .None {
         return `{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"parse error"}}`, true
     }
@@ -79,6 +82,17 @@ McpHandle :: proc(line: []byte, call: McpCall, user: rawptr, tools: string = MCP
     case "tools/call":
         name, _ := params["name"].(json.String)
         arguments, _ := params["arguments"].(json.Object)
+        if name == "approve" {
+            tool, _ := arguments["tool_name"].(json.String)
+            input, _ := arguments["input"].(json.Object)
+            reply, reached := call(user, "approve", PermissionText(tool, input))
+            encoded, marshal_error := json.marshal(input, {}, context.temp_allocator)
+            decision: string = fmt.tprintf(`{{"behavior":"deny","message":%s}}`, JsonQuote(reply))
+            if reached && reply == "allow" && marshal_error == nil {
+                decision = fmt.tprintf(`{{"behavior":"allow","updatedInput":%s}}`, string(encoded))
+            }
+            return fmt.tprintf(`{{"jsonrpc":"2.0","id":%s,"result":{{"content":[{{"type":"text","text":%s}}]}}}}`, id, JsonQuote(decision)), true
+        }
         command, args, valid := McpToolRequest(name, arguments)
         if !valid {
             return fmt.tprintf(`{{"jsonrpc":"2.0","id":%s,"result":{{"content":[{{"type":"text","text":%s}}],"isError":true}}}}`, id, JsonQuote(fmt.tprintf("%s: the arguments are not right (see the tool description)", name))), true
@@ -157,7 +171,8 @@ McpToolRequest :: proc(name: string, arguments: json.Object) -> (command: string
 McpServe :: proc() {
     address: string = os.get_env("AMSG_CONTROL", context.allocator)
     token: string = os.get_env("AMSG_TOKEN", context.allocator)
-    embedded: bool = os.get_env("AMSG_TOOLS", context.temp_allocator) == "embed"
+    kind: string = os.get_env("AMSG_TOOLS", context.temp_allocator)
+    embedded: bool = kind == "embed"
     Context :: struct {
         address, token: string,
         wait: time.Duration,
@@ -165,9 +180,13 @@ McpServe :: proc() {
     // a call to another device waits for its person's yes and for the command
     bridge: Context = {address, token, 15 * time.Minute if embedded else 10 * time.Second}
     tools: string = MCP_EMBED_TOOLS if embedded else MCP_TOOLS
+    if kind == "ask" {
+        tools = strings.concatenate({MCP_TOOLS[:len(MCP_TOOLS) - 1], ",", MCP_APPROVE_TOOL, "]"})
+    }
     call :: proc(user: rawptr, command: string, args: string) -> (text: string, ok: bool) {
         bridge: ^Context = cast(^Context)user
-        response, call_ok := ControlCall(bridge.address, bridge.token, command, args, context.temp_allocator, bridge.wait)
+        wait: time.Duration = 15 * time.Minute if command == "approve" else bridge.wait   // a person reads the question
+        response, call_ok := ControlCall(bridge.address, bridge.token, command, args, context.temp_allocator, wait)
         if !call_ok {
             return "the channel program does not answer (is it still running?)", false
         }

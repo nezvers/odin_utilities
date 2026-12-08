@@ -36,6 +36,7 @@ LaunchFromSession :: proc(l: ^Launch, s: ^Session, allocator := context.temp_all
     l.session.trust = s.config.trust
     l.session.trusted = s.config.trusted
     l.session.embed_allow = s.embed.allow
+    l.session.agent_allow_all = s.config.agent_allow_all
     l.prompts = &s.prompts
     // remote access: the names trusted when they join, and who has it now
     names: [dynamic]string
@@ -152,6 +153,9 @@ LaunchArguments :: proc(l: ^Launch, allocator := context.temp_allocator) -> []st
     value(&out, "--agent-model", s.agent_model)
     value(&out, "--agent-cmd", s.agent_command, "claude")
     value(&out, "--agent-tools", s.agent_tools)
+    if s.agent_allow_all {
+        append(&out, "--agent-allow", "all")
+    }
     value(&out, "--agent-dir", s.agent_dir, "agent_files")
     switch s.listen {
     case .MENTIONS:

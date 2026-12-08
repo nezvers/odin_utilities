@@ -13,3 +13,4 @@
 - [ ] (medium) Two session tests missed a 10 s wait once on GitHub and passed on the rerun (run 48114437416, cause unknown): `EmbedSessionTest` on Windows (the answer of a list call came late), `ModerationTest` on macOS (the ban step). Not seen in 24 runs under full load on Windows and 11 on Linux; their waits now print an `UNTIL state:` line: read it when it happens again.
 - [x] (medium) Tool calls, changed lines and the start of the output show without `--verbose`.
 - [x] (medium) `--agent-tools Bash` on Windows also asks for `PowerShell` (Claude Code offered no `Bash` there).
+- [x] (medium) Your own agent's commands and changes wait for `--yes tool` (`--agent-allow all` turns it off).
