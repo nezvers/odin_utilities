@@ -18,6 +18,7 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:sync"
+@(require) import win32 "core:sys/windows"
 import "core:testing"
 import "core:thread"
 import "core:time"
@@ -165,6 +166,12 @@ AgentStart :: proc(agent: ^Agent, config: AgentConfig) -> (error: string, ok: bo
     }
     if config.log_file != "" {
         agent.log, _ = os.open(config.log_file, {.Write, .Create, .Trunc, .Inheritable})
+    }
+    // Our ends stay ours. Odin makes both ends of a pipe inheritable on Windows: the agent then holds the write end of its own input and
+    // never sees it end when this program is killed, and so would any command started later. (Elsewhere they close at exec.)
+    when ODIN_OS == .Windows {
+        win32.SetHandleInformation(win32.HANDLE(os.fd(stdin_write)), win32.HANDLE_FLAG_INHERIT, 0)
+        win32.SetHandleInformation(win32.HANDLE(os.fd(stdout_read)), win32.HANDLE_FLAG_INHERIT, 0)
     }
     // the environment of the agent is ours plus a mark: a program run in it (amsg, if the agent were given a shell) knows it is not a person
     environment, _ := os.environ(context.temp_allocator)
@@ -562,4 +569,36 @@ JsonQuoteTest :: proc(t: ^testing.T) {
     testing.expect_value(t, JsonQuote("a \"quoted\" \\ line\nnext\ttab"), `"a \"quoted\" \\ line\nnext\ttab"`)
     testing.expect_value(t, JsonQuote("\x01"), `"\u0001"`)
     testing.expect_value(t, JsonQuote("héllo ✓"), `"héllo ✓"`)
+}
+
+// What the death of this program does to the pipes: its end of the agent's input closes, and nothing else. The agent has to notice, else
+// it runs on for hours (it did on Windows, where it had inherited that very end).
+@(test)
+AgentEndsWithItsInputTest :: proc(t: ^testing.T) {
+    fake: string = FakeAgent()
+    testing.expect(t, fake != "")
+    if fake == "" {
+        return
+    }
+    agent: ^Agent = new(Agent)
+    defer free(agent)
+    message, ok := AgentStart(agent, {command = fake, mcp_config = "none"})
+    testing.expect(t, ok, message)
+    if !ok {
+        return
+    }
+    defer AgentStop(agent)
+    wait :: proc(agent: ^Agent, kind: AgentEventKind) -> bool {
+        for start := time.tick_now(); time.tick_since(start) < 10 * time.Second; {
+            if event, polled := AgentPoll(agent); polled && event.kind == kind {
+                return true
+            }
+            time.sleep(time.Millisecond)
+        }
+        return false
+    }
+    testing.expect(t, wait(agent, .READY))
+    os.close(agent.input)
+    agent.input = nil
+    testing.expect(t, wait(agent, .ENDED), "the agent did not see the end of its input")
 }
