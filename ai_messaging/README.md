@@ -165,7 +165,7 @@ ai.MessengerCode(m, buffer[:])  /  ai.MessengerUseCode(m, text, p2p.LinkNow())  
   it joins them as a guest (`m.demoted`; the tool reopens by itself, a program does `MessengerClose` + `MessengerOpen` with `role = .GUEST`). With guests it only reports the split.
   Verified live: two forced hosts, one demoted and joined, a message arrived.
 - Messages (`frame.odin`): `[kind][from][to][body]`, member ids: host 0, guests 1..8, 255 = everybody.
-- Files (`messenger.odin`): offer, accept or reject with a reason, 800 byte chunks over the reliable channel, a credit window of 12 chunks,
+- Files (`messenger.odin`): offer, accept or reject with a reason, 800 byte chunks over the reliable channel, a credit window shared by a sender's transfers (192 chunks to or from the host, 48 from guest to guest, which the host holds while the receiver is slower),
   sha256 of the whole thing at the end, a verdict back to the sender. File names that arrive are reduced to one safe name (no path, no `..`,
   no names Windows refuses), written as `name.part`, renamed when the hash matches, never overwriting.
 - Folders (`bundle.odin`): one stream of records (folder or file, relative path, executable flag, size, then the bytes) and an end mark,
@@ -173,7 +173,7 @@ ai.MessengerCode(m, buffer[:])  /  ai.MessengerUseCode(m, text, p2p.LinkNow())  
 - Frames the host cannot pass on (receiver queue full) cancel that transfer instead of being lost silently (a lost frame would corrupt a file).
 
 ## 9. Tests
-- `odin test . -strict-style -vet` (36 tests, about 9 s, real loopback sockets; `P2P_LIVE=1` adds two tests over a real relay (a channel, and the two hosts race); delete the `ai_messaging.exe` it leaves behind):
+- `odin test . -strict-style -vet` (39 tests, about 9 s, real loopback sockets; `P2P_LIVE=1` adds two tests over a real relay (a channel, and the two hosts race); delete the `ai_messaging.exe` it leaves behind):
   - frame codec, safe file names, folder stream in any chunking, hostile folder streams, discovery beacon
   - pasted codes + text + a 300 KB file both ways + an empty file
   - three members found by name, forwarding, unique names, a file between guests through the host, ask / answer, a refusal with its reason, a member leaving
@@ -185,7 +185,7 @@ ai.MessengerCode(m, buffer[:])  /  ai.MessengerUseCode(m, text, p2p.LinkNow())  
 ## 10. Known limits
 - Resume needs the same name and the same member to send again; a folder whose files changed on the sender in the meantime starts again (the prefix hash differs).
 - A symbolic link already inside the receive folder that points outside is followed by the operating system.
-- No compression, so a huge folder takes as long as its size; throughput is one window per round trip (fine on a LAN, roughly 300 KB/s at 50 ms).
+- No compression, so a huge folder takes as long as its size; throughput is at most one window per round trip. Measured on one computer: 4.5 MB/s to the host and 2.3 MB/s between guests with every member updating each 5 ms; 3.4 and 0.8 MB/s each 20 ms. Guest to guest is slower because its window is smaller and the way twice as long.
 - The host is the single point of failure (no host migration). One channel per `Messenger`.
 - Sealed end to end on every path (session secret from the code, plus the password when there is one); a relay or an observer learns who talks to whom and how much. Without
   `--password` the channel name is the only secret that finds a channel and a code is enough to join. The password is stretched with Argon2id before use, which makes guessing slow

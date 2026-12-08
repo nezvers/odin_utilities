@@ -893,3 +893,88 @@ MessengerFolderResumeTest :: proc(t: ^testing.T) {
     testing.expect(t, sender.done[2].ok)
     testing.expect(t, SameFile(fmt.tprintf("%s/sub/big.bin", source), fmt.tprintf("%s/sub/big.bin", final)))
 }
+
+// How far a sender runs ahead of the credits: far on a direct path, less through the host (which must hold it), shared between the transfers
+@(test)
+MessengerFileWindowTest :: proc(t: ^testing.T) {
+    m: ^Messenger = new(Messenger)
+    defer free(m)
+    filled :: proc(m: ^Messenger, to: u8, count: int) -> (chunks: [MAX_OUT]int) {
+        m.outs = {}
+        for i in 0 ..< count {
+            m.outs[i].state, m.outs[i].to = .SENDING, to
+        }
+        // as TransfersPump does: each takes what it may
+        for &out, i in m.outs[:count] {
+            for OutRoom(m, &out) {
+                out.sent += FILE_CHUNK
+                chunks[i] += 1
+            }
+        }
+        return
+    }
+    testing.expect_value(t, filled(m, HOST_ID, 1)[0], 192)
+    testing.expect_value(t, filled(m, HOST_ID, 2), [MAX_OUT]int{0 = 96, 1 = 96})
+    testing.expect_value(t, filled(m, 2, 1)[0], 48)             // to another guest
+    testing.expect_value(t, filled(m, 2, 4), [MAX_OUT]int{12, 12, 12, 12})
+
+    // a second file starts while the first has used the whole window: it waits for credits, the total stays
+    filled(m, HOST_ID, 1)
+    m.outs[1].state, m.outs[1].to = .SENDING, HOST_ID
+    testing.expect(t, !OutRoom(m, &m.outs[1]))
+    m.outs[0].credited = 96 * FILE_CHUNK
+    testing.expect(t, OutRoom(m, &m.outs[1]))
+}
+
+// Four files to a guest that stops reading for a while: the host parks what it must, drops nothing, and all arrive
+@(test)
+MessengerForwardStalledTest :: proc(t: ^testing.T) {
+    channel: string = "forward-stalled"
+    folder: string = TempFolder("stalled")
+    defer os.remove_all(folder)
+    defer delete(folder)
+    source: string = fmt.tprintf("%s/source.bin", folder)
+    FillTestFile(source, 200_000)
+    host: ^Node = NodeOpen({channel = channel, name = "host", role = .HOST, lan = true})
+    a: ^Node = NodeOpen({channel = channel, name = "a", role = .GUEST, lan = true})
+    b: ^Node = NodeOpen({channel = channel, name = "b", role = .GUEST, lan = true, receive_dir = fmt.tprintf("%s/b_in", folder), auto_accept = true})
+    testing.expect(t, host != nil && a != nil && b != nil)
+    defer { NodeClose(host); NodeClose(a); NodeClose(b) }
+    nodes: []^Node = {host, a, b}
+    joined := proc(nodes: []^Node) -> bool {
+        return nodes[0].joined == 2 && MessengerReady(nodes[1].m) && MessengerReady(nodes[2].m)
+    }
+    if !PumpUntil(nodes, joined) {
+        testing.fail_now(t, "the three did not meet")
+    }
+    to: u8 = MessengerFindMember(a.m, "b")
+    for _ in 0 ..< MAX_OUT {
+        _, started := MessengerSendFile(a.m, to, source, p2p.LinkNow())
+        testing.expect(t, started)
+    }
+    accepted := proc(nodes: []^Node) -> bool {
+        for out in nodes[1].m.outs {
+            if out.state == .OFFERED {
+                return false
+            }
+        }
+        return true
+    }
+    testing.expect(t, PumpUntil(nodes, accepted))
+    most: int
+    for _ in 0 ..< 400 {
+        NodeUpdate(host)
+        NodeUpdate(a)
+        most = max(most, host.m.forward_count)
+        time.sleep(time.Millisecond)
+    }
+    testing.expect(t, most <= FILE_WINDOW_FORWARDED / FILE_CHUNK + MAX_OUT)     // one sender: its window and the ends of its files
+    done := proc(nodes: []^Node) -> bool {
+        return len(nodes[1].done) == MAX_OUT && len(nodes[2].done) == MAX_OUT
+    }
+    testing.expect(t, PumpUntil(nodes, done))
+    for event in a.done {
+        testing.expect(t, event.ok)
+    }
+    testing.expect_value(t, len(host.errors), 0)
+}

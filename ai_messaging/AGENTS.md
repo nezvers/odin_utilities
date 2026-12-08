@@ -7,9 +7,11 @@ Channel of humans and agents over p2p, no server.
 ## Channel
 - `frame.odin`: wire frames over `serial`. `filename.odin`: untrusted file names. `bundle.odin`: a folder as one stream (scan/read on the sender, `BundleFeed` on the receiver, hostile-path limits).
 - `discovery.odin`: LAN beacon, channel hash, ports 47500..47563; over the internet `derp_server` in the config finds the host by channel name through a DERP relay (p2p `DerpChannelKey`, `LinkDerpFind`).
-- `messenger.odin` `Messenger`: star topology, roster, text, files with credit window and sha256, forwarding by the host; ~340 KB, heap. Strings in a config are copied into it (never keep a caller's temp string by reference).
+- `messenger.odin` `Messenger`: star topology, roster, text, files with credit window and sha256, forwarding by the host; ~5 MB (mostly the `p2p.Link`), heap. Strings in a config are copied into it (never keep a caller's temp string by reference).
 
 - A password is stretched (Argon2id) into `password_key`, which replaces it in the relay key and beacon, and goes into `p2p.LinkConfig.key`: a pasted code alone cannot join (`--remote NAME` depends on this). Members with and without that change cannot connect on a channel with a password.
+
+- The file window (`OutRoom`) is a budget per path shared by all outgoing transfers: `FORWARDS` is sized from `FILE_WINDOW_FORWARDED`, because a frame the host cannot park cancels the transfer. The `#assert`s keep each share at least one `CREDIT_EVERY` (else nothing moves) and the sum below the link window (text must find room).
 
 ## Agent side
 - `agent.odin`: a `claude -p` stream-json process, no built in tools. `control.odin`: localhost door + token. `mcp.odin`: the channel as MCP tools (`amsg --mcp-bridge`).
@@ -21,5 +23,5 @@ Channel of humans and agents over p2p, no server.
 - `tool/amsg` terminal member; `tool/fakeagent` stands in for Claude Code in tests; `tool/logview` + `log.odin` + `log_read.odin` (per instance log, gzip blocks, global message ids, `--log DIR`); `version.odin` (`amsg --version [--check]`; the commit comes from `odin run ai_messaging/tool/build`, which builds with `-define:AMSG_COMMIT=...`).
 
 ## Tests
-- `odin test ai_messaging -strict-style -vet` (36 tests, ~9 s; `P2P_LIVE=1` adds a live relay test). `messenger_test.odin` uses real loopback sockets, `session_test.odin` the fake agent.
+- `odin test ai_messaging -strict-style -vet` (39 tests, ~9 s; `P2P_LIVE=1` adds a live relay test). `messenger_test.odin` uses real loopback sockets, `session_test.odin` the fake agent.
 - `odin test <pkg>` leaves `<pkg>.exe` in the working directory: delete it.

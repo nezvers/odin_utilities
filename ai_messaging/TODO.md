@@ -1,3 +1,3 @@
 # ai_messaging: to do
 
-- [ ] (medium) Faster file transfer: a sender may be only 12 chunks of 800 bytes ahead of what the receiver credited (`FILE_WINDOW` in messenger.odin, chosen under the old link window of 64), so about 0.2 MB/s at 40 ms ping by that arithmetic (not measured). The p2p Link now takes 256 messages.
+- [x] (medium) Faster file transfer: 192 chunks ahead to or from the host, 48 from guest to guest, instead of 12. Measured with updates each 5 ms: 1.6 to 4.5 MB/s to the host, 0.8 to 2.3 MB/s between guests.

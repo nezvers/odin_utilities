@@ -34,11 +34,16 @@ import p2p "../p2p"
 import serial "../serial"
 
 EVENTS :: 64
-FORWARDS :: 96
+FORWARDS :: p2p.MAX_PEERS * FILE_WINDOW_FORWARDED / FILE_CHUNK + 96      // every guest may have a window of file chunks parked at the host, and the rest still has room
 MAX_OUT :: 4
 MAX_IN :: 4
-FILE_WINDOW :: 12 * FILE_CHUNK           // bytes a sender may have sent beyond what the receiver credited (under the link window of 64 frames; the link limits the bytes in flight itself)
-CREDIT_EVERY :: 3 * FILE_CHUNK
+// Bytes a sender may have sent beyond what the receivers credited, for all its transfers together (see OutRoom). The link limits the bytes on the
+// way itself; these only have to be enough for it, and below its window of messages so text still finds room.
+FILE_WINDOW :: 192 * FILE_CHUNK          // to the host, or from it
+FILE_WINDOW_FORWARDED :: 48 * FILE_CHUNK // from guest to guest: the host holds it while the receiver is slower, so it is smaller
+CREDIT_EVERY :: 8 * FILE_CHUNK
+#assert((FILE_WINDOW + FILE_WINDOW_FORWARDED) / FILE_CHUNK < p2p.WINDOW)
+#assert(FILE_WINDOW_FORWARDED / MAX_OUT >= CREDIT_EVERY)    // each share reaches the receiver's next credit, else nothing moves
 OFFER_TIMEOUT_MS :: 30000
 STALL_TIMEOUT_MS :: 30000
 SEARCH_MS :: 1500                        // how long a newcomer asks around before it becomes the host (plus up to 700 ms of jitter)
@@ -1403,7 +1408,7 @@ OutReceive :: proc(m: ^Messenger, frame: ^Frame, now_ms: i64) {
     case .FILE_REJECT:
         OutFinish(m, out, false, fmt.tprintf("rejected: %s", serial.ReadString(&frame.body)))
     case .FILE_CREDIT:
-        out.credited = max(out.credited, serial.ReadU64(&frame.body))
+        out.credited = max(out.credited, min(serial.ReadU64(&frame.body), out.sent))    // never past what was sent: the difference is unsigned
     case .FILE_DONE:
         ok: bool = serial.ReadBool(&frame.body)
         message: string = serial.ReadString(&frame.body)
@@ -1819,7 +1824,7 @@ TransfersPump :: proc(m: ^Messenger, now_ms: i64) {
             }
         case .SENDING:
             OutPump(m, &out, now_ms)
-            if out.state == .SENDING && now_ms - out.active_ms > STALL_TIMEOUT_MS && out.sent - out.credited >= FILE_WINDOW {
+            if out.state == .SENDING && now_ms - out.active_ms > STALL_TIMEOUT_MS && out.sent - out.credited >= CREDIT_EVERY {     // a credit is overdue
                 OutFinish(m, &out, false, "the receiver stopped answering")
             }
         case .FINISHING:
@@ -1863,10 +1868,30 @@ OutFill :: proc(m: ^Messenger, out: ^OutTransfer) -> bool {
     return true
 }
 
+// May `out` send another chunk before a credit arrives? The window of its path is shared between the transfers on that path: what the host must
+// hold stays bounded however many files are sent, and a receiver that stops reading takes only its share.
+@(private)
+OutRoom :: proc(m: ^Messenger, out: ^OutTransfer) -> bool {
+    direct: bool = m.is_host || out.to == HOST_ID
+    window: u64 = FILE_WINDOW if direct else FILE_WINDOW_FORWARDED
+    sending: u64
+    on_the_way: u64
+    for &other in m.outs {
+        if (other.state != .SENDING && other.state != .FINISHING) || (m.is_host || other.to == HOST_ID) != direct {
+            continue
+        }
+        on_the_way += other.sent - other.credited
+        if other.state == .SENDING {
+            sending += 1
+        }
+    }
+    return on_the_way < window && out.sent - out.credited < window / max(sending, 1)
+}
+
 // Chunks while the credit window has room and the link takes them.
 @(private)
 OutPump :: proc(m: ^Messenger, out: ^OutTransfer, now_ms: i64) {
-    for out.sent < out.size && out.sent - out.credited < FILE_WINDOW {
+    for out.sent < out.size && OutRoom(m, out) {
         if !OutFill(m, out) {
             OutFinish(m, out, false, "cannot read the file (changed while sending?)")
             return
