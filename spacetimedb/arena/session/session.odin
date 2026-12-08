@@ -12,6 +12,16 @@ package arena_session
 import "core:time"
 import st "../.."
 import base "../../session"
+import "core:fmt"
+import "core:net"
+import "core:os"
+import "core:strings"
+import "core:testing"
+import "core:thread"
+import "../../../wait_for"
+import "../../../p2p"
+import game_lib "../game"
+import schema "../schema"
 
 ARENA_DATABASE :: "arena"
 
@@ -75,4 +85,437 @@ HostStart :: proc(host: ^Host, options: HostOptions) -> bool {
 // The first part: the server (blocking, a second or two), the module, the link; then the stage is GATHERING and `HostUpdate` brings it to READY. False with `host.error` set.
 HostBegin :: proc(host: ^Host, options: HostOptions) -> bool {
     return base.HostBegin(host, arenaOptions(options))
+}
+
+// ============================================================ tests
+
+// The whole chain on one computer: a host (server, module, p2p invite), a guest that joins by the codes and reaches the host's database through the tunnel, and a game client on each side
+// that plays: both see both players and the coins, the guest holds a key and its player moves on the host's screen too. Skipped without the server and the module
+// (`odin run spacetimedb/tool/setup`).
+
+@(private = "file")
+step :: proc(host: ^Host, guest: ^Guest, a: ^game_lib.Game, b: ^game_lib.Game) {
+    HostUpdate(host)
+    GuestUpdate(guest)
+    game_lib.GamePoll(a)
+    game_lib.GamePoll(b)
+    time.sleep(time.Millisecond)
+}
+
+@(test)
+test_two_players_play_through_a_p2p_tunnel :: proc(t: ^testing.T) {
+    if st.FixturePath("arena-odin") == "" || !os.exists(st.ServerCliPath()) {
+        fmt.println("[arena] no server or no arena module: run `odin run spacetimedb/tool/setup` to test the game")
+        return
+    }
+    root: string = "arena_test_host"
+    defer st.ServerRemove(root)
+    host := new(Host)                    // on the heap: SetIdle keeps pointers to them
+    defer free(host)
+    if !HostStart(host, {root = root, port = 3143, loopback = true, name = "Ada"}) {
+        testing.fail_now(t, host.error)
+    }
+    defer HostStop(host)
+
+    // the codes: the guest pastes the invite, the host pastes the reply
+    guest := new(Guest)
+    defer free(guest)
+    testing.expect(t, GuestJoin(guest, HostInvite(host), {loopback = true, name = "Bob"}), guest.error)
+    defer GuestStop(guest)
+    testing.expect(t, HostAcceptReply(host, GuestReply(guest)))
+    for deadline := wait_for.DeadlineStart(10); !wait_for.DeadlineExpired(&deadline); {
+        HostUpdate(host)
+        GuestUpdate(guest)
+        time.sleep(time.Millisecond)
+        if GuestConnected(guest) && HostGuests(host) == 1 { break }
+    }
+    testing.expect(t, GuestConnected(guest) && HostGuests(host) == 1, "the guest is connected to the host")
+    testing.expect(t, GuestStartTunnel(guest))
+    SetIdle(guest, host)
+    defer ClearIdle()
+
+    // a client for each: the host's one connects to its own server, the guest's one to the tunnel
+    host_game := new(game_lib.Game)
+    guest_game := new(game_lib.Game)
+    defer free(host_game)
+    defer free(guest_game)
+    testing.expect(t, game_lib.GameOpen(host_game, host.server.endpoint, "Ada"), host_game.error)
+    testing.expect(t, game_lib.GameOpen(guest_game, GuestEndpoint(guest), "Bob"), guest_game.error)
+    defer game_lib.GameClose(host_game)
+    defer game_lib.GameClose(guest_game)
+
+    ready: bool
+    for deadline := wait_for.DeadlineStart(50); !wait_for.DeadlineExpired(&deadline); {
+        step(host, guest, host_game, guest_game)
+        if host_game.phase == .PLAYING && guest_game.phase == .PLAYING && host_game.player_count == 2 && guest_game.player_count == 2 && host_game.coin_count > 0 && guest_game.coin_count > 0 {
+            ready = true
+            break
+        }
+    }
+    testing.expectf(t, ready, "both clients see two players and the coins: host %v %d players %d coins, guest %v %d players %d coins (%s %s)", host_game.phase, host_game.player_count, host_game.coin_count, guest_game.phase, guest_game.player_count, guest_game.coin_count, host_game.error, guest_game.error)
+    if !ready { return }
+    testing.expect_value(t, host_game.coin_count, 8)
+
+    // Bob holds right: his player moves, on his screen and on Ada's
+    bob_before, found := game_lib.GameMe(guest_game)
+    testing.expect(t, found)
+    start_x: f32 = bob_before.x
+    game_lib.GameInput(guest_game, 1, 0)
+    moved: bool
+    for deadline := wait_for.DeadlineStart(30); !wait_for.DeadlineExpired(&deadline); {
+        step(host, guest, host_game, guest_game)
+        game_lib.GameInput(guest_game, 1, 0)
+        seen: ^schema.Player
+        for i in 0 ..< host_game.player_count {
+            if host_game.players[i].owner == guest_game.connection.identity { seen = &host_game.players[i] }
+        }
+        mine, mine_found := game_lib.GameMe(guest_game)
+        if seen != nil && mine_found && (seen.x > start_x + 30 || start_x > 700) && (mine.x > start_x + 30 || start_x > 700) {
+            moved = true
+            break
+        }
+    }
+    testing.expect(t, moved, "Bob moved right on both screens")
+
+    // Bob leaves: his row goes (the database sees the disconnect)
+    game_lib.GameClose(guest_game)
+    gone: bool
+    for deadline := wait_for.DeadlineStart(30); !wait_for.DeadlineExpired(&deadline); {
+        HostUpdate(host)
+        GuestUpdate(guest)
+        game_lib.GamePoll(host_game)
+        time.sleep(time.Millisecond)
+        if host_game.player_count == 1 {
+            gone = true
+            break
+        }
+    }
+    testing.expect(t, gone, "a player who leaves leaves the field")
+}
+
+// Needs the internet: `ARENA_LIVE=1 odin test spacetimedb/arena/session`. The invite names a free DERP relay and the guest joins with no reply code at all.
+@(test)
+test_a_guest_joins_through_a_derp_relay_without_a_reply_code :: proc(t: ^testing.T) {
+    if os.get_env("ARENA_LIVE", context.temp_allocator) != "1" { return }
+    if st.FixturePath("arena-odin") == "" || !os.exists(st.ServerCliPath()) { return }
+    root: string = "arena_test_derp"
+    defer st.ServerRemove(root)
+    host := new(Host)
+    defer free(host)
+    if !HostStart(host, {root = root, port = 3144, internet = true, derp = true, name = "Ada"}) { testing.fail_now(t, host.error) }
+    defer HostStop(host)
+    guest := new(Guest)
+    defer free(guest)
+    testing.expect(t, GuestJoin(guest, HostInvite(host), {internet = true, name = "Bob"}), guest.error)
+    defer GuestStop(guest)
+    // no HostAcceptReply: the relay carries the answer
+    for deadline := wait_for.DeadlineStart(45); !wait_for.DeadlineExpired(&deadline); {
+        HostUpdate(host)
+        GuestUpdate(guest)
+        time.sleep(10 * time.Millisecond)
+        if GuestConnected(guest) && HostGuests(host) == 1 { break }
+    }
+    testing.expect(t, GuestConnected(guest) && HostGuests(host) == 1, "connected with the one code")
+}
+
+// Needs the internet (`ARENA_LIVE=1`): the host has a room name, the guest types only that name: the relay says who hosts it, the host answers with its invite, they connect. No code at all.
+@(test)
+test_a_guest_joins_a_room_by_its_name :: proc(t: ^testing.T) {
+    if os.get_env("ARENA_LIVE", context.temp_allocator) != "1" { return }
+    if st.FixturePath("arena-odin") == "" || !os.exists(st.ServerCliPath()) { return }
+    root: string = "arena_test_room"
+    defer st.ServerRemove(root)
+    host := new(Host)
+    defer free(host)
+    if !HostStart(host, {root = root, port = 3148, internet = true, derp = true, name = "Ada"}) { testing.fail_now(t, host.error) }
+    defer HostStop(host)
+    room: string = HostRoom(host)
+    testing.expect(t, room != "" && strings.count(room, "-") == 2, "the host has a room name and the number of its relay")
+    guest := new(Guest)
+    defer free(guest)
+    testing.expect(t, GuestBeginRoom(guest, room, {internet = true, name = "Bob"}), guest.error)
+    defer GuestStop(guest)
+    for deadline := wait_for.DeadlineStart(60); !wait_for.DeadlineExpired(&deadline); {
+        HostUpdate(host)
+        GuestUpdate(guest)
+        time.sleep(10 * time.Millisecond)
+        if guest.stage == .CONNECTED || guest.stage == .FAILED { break }
+    }
+    testing.expectf(t, guest.stage == .CONNECTED && HostGuests(host) == 1, "joined by the room name %s: %v %s", room, guest.stage, guest.error)
+    // a room that nobody hosts
+    lonely := new(Guest)
+    defer free(lonely)
+    testing.expect(t, GuestBeginRoom(lonely, "no-such-room-4", {internet = true, name = "Eve"}))
+    defer GuestStop(lonely)
+    _ = lonely
+}
+
+// A player who comes back with the same identity (a signed in person: the identity is the one of the account). The window that was closed leaves its connection open on the server for a while, the
+// new connection joins, and when the server notices that the old one is gone the player must stay: the row belongs to the connection that joined last. (Found by a person who closed the second
+// window of the game and joined again: the new player was deleted by the disconnect of the old connection.)
+@(test)
+test_a_player_who_comes_back_is_not_removed_by_the_old_connection :: proc(t: ^testing.T) {
+    if st.FixturePath("arena-odin") == "" || !os.exists(st.ServerCliPath()) {
+        fmt.println("[arena] no server or no arena module: run `odin run spacetimedb/tool/setup` to test the game")
+        return
+    }
+    root: string = "arena_test_rejoin"
+    defer st.ServerRemove(root)
+    host := new(Host)
+    defer free(host)
+    if !HostStart(host, {root = root, port = 3150, name = "Host"}) { testing.fail_now(t, host.error) }
+    defer HostStop(host)
+
+    // one identity for both connections: a token that the server made
+    response := make([]u8, 4096)
+    defer delete(response)
+    _, token_view, made := st.IdentityCreate(host.server.endpoint, response)
+    testing.expect(t, made)
+    token: string = strings.clone(string(token_view), context.temp_allocator)
+
+    first := new(game_lib.Game)
+    second := new(game_lib.Game)
+    defer free(first)
+    defer free(second)
+    testing.expect(t, game_lib.GameOpen(first, host.server.endpoint, "Ada", token), first.error)
+    for deadline := wait_for.DeadlineStart(30); !wait_for.DeadlineExpired(&deadline); {
+        game_lib.GamePoll(first)
+        time.sleep(time.Millisecond)
+        if _, found := game_lib.GameMe(first); found { break }
+    }
+    _, first_found := game_lib.GameMe(first)
+    testing.expect(t, first_found, "the first connection joined")
+
+    // the person starts the game again while the old window is still connected: the same player, taken over by the new connection
+    testing.expect(t, game_lib.GameOpen(second, host.server.endpoint, "Ada", token), second.error)
+    defer game_lib.GameClose(second)
+    for deadline := wait_for.DeadlineStart(30); !wait_for.DeadlineExpired(&deadline); {
+        game_lib.GamePoll(first)
+        game_lib.GamePoll(second)
+        time.sleep(time.Millisecond)
+        if _, found := game_lib.GameMe(second); found && second.phase == .PLAYING { break }
+    }
+    _, second_found := game_lib.GameMe(second)
+    testing.expect(t, second_found, "the second connection has the player")
+    testing.expect_value(t, second.player_count, 1)                // one player, not two
+
+    // now the old connection goes away (the server runs the disconnect for it): the player stays
+    game_lib.GameClose(first)
+    for deadline := wait_for.DeadlineStart(4.5); !wait_for.DeadlineExpired(&deadline); {
+        game_lib.GamePoll(second)
+        time.sleep(time.Millisecond)
+    }
+    _, still_there := game_lib.GameMe(second)
+    testing.expect(t, still_there, "the player is still on the field after the old connection dropped")
+    testing.expect_value(t, second.player_count, 1)
+
+    // and when the connection that owns the player goes, the player leaves (nothing is left behind)
+    game_lib.GameClose(second)
+    third := new(game_lib.Game)
+    defer free(third)
+    other_response := make([]u8, 4096)
+    defer delete(other_response)
+    _, other_view, other_made := st.IdentityCreate(host.server.endpoint, other_response)
+    testing.expect(t, other_made)
+    testing.expect(t, game_lib.GameOpen(third, host.server.endpoint, "Watcher", strings.clone(string(other_view), context.temp_allocator)), third.error)
+    defer game_lib.GameClose(third)
+    for deadline := wait_for.DeadlineStart(30); !wait_for.DeadlineExpired(&deadline); {
+        game_lib.GamePoll(third)
+        time.sleep(time.Millisecond)
+        if _, found := game_lib.GameMe(third); found && third.phase == .PLAYING { break }
+    }
+    for deadline := wait_for.DeadlineStart(15); !wait_for.DeadlineExpired(&deadline); {
+        game_lib.GamePoll(third)
+        time.sleep(time.Millisecond)
+        if third.player_count == 1 { break }
+    }
+    testing.expect_value(t, third.player_count, 1)                 // only the watcher: the player of the closed connection is gone
+}
+
+// A friend whose game was closed (a crash, the window closed: nothing tells the host) joins the same host again with a new start of the game: new keys, a new reply code, the old peer is still on the host's
+// link. The host must take the new one, and both go on.
+@(test)
+test_a_guest_can_join_again_after_the_first_one_was_closed_without_goodbye :: proc(t: ^testing.T) {
+    if st.FixturePath("arena-odin") == "" || !os.exists(st.ServerCliPath()) {
+        fmt.println("[arena] no server or no arena module: run `odin run spacetimedb/tool/setup` to test the game")
+        return
+    }
+    root: string = "arena_test_again"
+    defer st.ServerRemove(root)
+    host := new(Host)
+    defer free(host)
+    if !HostStart(host, {root = root, port = 3151, loopback = true, name = "Host"}) { testing.fail_now(t, host.error) }
+    defer HostStop(host)
+
+    first := new(Guest)
+    defer free(first)
+    testing.expect(t, GuestJoin(first, HostInvite(host), {loopback = true, name = "Ada"}), first.error)
+    testing.expect(t, HostAcceptReply(host, GuestReply(first)))
+    for deadline := wait_for.DeadlineStart(10); !wait_for.DeadlineExpired(&deadline); {
+        HostUpdate(host)
+        GuestUpdate(first)
+        time.sleep(time.Millisecond)
+        if GuestConnected(first) && HostGuests(host) == 1 { break }
+    }
+    testing.expect(t, GuestConnected(first) && HostGuests(host) == 1, "the first guest is connected")
+    // the first guest is not stopped and not updated any more: its process is gone
+
+    second := new(Guest)
+    defer free(second)
+    defer GuestStop(second)
+    testing.expect(t, GuestJoin(second, HostInvite(host), {loopback = true, name = "Ada"}), second.error)
+    testing.expect(t, HostAcceptReply(host, GuestReply(second)), "the host takes the reply of the new start")
+    for deadline := wait_for.DeadlineStart(30); !wait_for.DeadlineExpired(&deadline); {
+        HostUpdate(host)
+        GuestUpdate(second)
+        time.sleep(time.Millisecond)
+        if GuestConnected(second) { break }
+    }
+    testing.expectf(t, GuestConnected(second), "the second start connects to the host: %v %s", second.stage, second.error)
+    testing.expect(t, GuestStartTunnel(second), "and reaches the database")
+    GuestStop(first)
+}
+
+// The host is another program: it serves the p2p link and the tunnel once per frame of ITS window. How long a guest takes to see the field when that frame is 16 ms (60 fps), 100 ms, 250 ms: measured with the
+// host in a thread of its own, as a second process would be.
+@(private = "file")
+SlowHost :: struct {
+    host: ^Host,
+    game: ^game_lib.Game,
+    interval_ms: int,
+    stop: bool,
+}
+
+@(private = "file")
+slowHostRun :: proc(data: rawptr) {
+    slow: ^SlowHost = cast(^SlowHost)data
+    for !slow.stop {
+        HostUpdate(slow.host)
+        game_lib.GamePoll(slow.game)
+        time.sleep(time.Duration(slow.interval_ms) * time.Millisecond)
+    }
+}
+
+@(test)
+test_how_the_host_frame_rate_changes_the_time_to_the_field :: proc(t: ^testing.T) {
+    if st.FixturePath("arena-odin") == "" || !os.exists(st.ServerCliPath()) {
+        fmt.println("[arena] no server or no arena module: run `odin run spacetimedb/tool/setup` to test the game")
+        return
+    }
+    intervals: [3]int = {16, 100, 250}
+    for interval, round in intervals {
+        root: string = fmt.tprintf("arena_test_pace_%d", round)
+        defer st.ServerRemove(root)
+        host := new(Host)
+        defer free(host)
+        if !HostStart(host, {root = root, port = 3154 + round, loopback = true, name = "Ada"}) { testing.fail_now(t, host.error) }
+        defer HostStop(host)
+        guest := new(Guest)
+        defer free(guest)
+        testing.expect(t, GuestJoin(guest, HostInvite(host), {loopback = true, name = "Bob"}), guest.error)
+        defer GuestStop(guest)
+        testing.expect(t, HostAcceptReply(host, GuestReply(guest)))
+        for deadline := wait_for.DeadlineStart(10); !wait_for.DeadlineExpired(&deadline); {
+            HostUpdate(host)
+            GuestUpdate(guest)
+            time.sleep(time.Millisecond)
+            if GuestConnected(guest) && HostGuests(host) == 1 { break }
+        }
+        host_game := new(game_lib.Game)
+        defer free(host_game)
+        testing.expect(t, game_lib.GameOpen(host_game, host.server.endpoint, "Ada"), host_game.error)
+        defer game_lib.GameClose(host_game)
+        for deadline := wait_for.DeadlineStart(30); !wait_for.DeadlineExpired(&deadline); {
+            HostUpdate(host)
+            game_lib.GamePoll(host_game)
+            time.sleep(time.Millisecond)
+            if host_game.phase == .PLAYING { break }
+        }
+        slow: SlowHost = {host = host, game = host_game, interval_ms = interval}
+        worker := thread.create_and_start_with_data(&slow, slowHostRun)
+        started: time.Tick = time.tick_now()
+        testing.expect(t, GuestStartTunnel(guest))
+        SetIdle(guest, nil)                            // the guest's own link is stepped while it waits in a blocking call, as the program does; the host is another thread
+        defer ClearIdle()
+        guest_game := new(game_lib.Game)
+        defer free(guest_game)
+        testing.expect(t, game_lib.GameOpen(guest_game, GuestEndpoint(guest), "Bob"), guest_game.error)
+        defer game_lib.GameClose(guest_game)
+        opened_ms: f64 = time.duration_milliseconds(time.tick_since(started))
+        testing.expect(t, game_lib.GameWaitingMs(guest_game) > 0, "a game that has no rows yet is waiting")
+        for deadline := wait_for.DeadlineStart(60); !wait_for.DeadlineExpired(&deadline); {
+            GuestUpdate(guest)
+            game_lib.GamePoll(guest_game)
+            time.sleep(2 * time.Millisecond)
+            if guest_game.phase == .PLAYING && guest_game.player_count == 2 && guest_game.coin_count > 0 { break }
+        }
+        ready_ms: f64 = time.duration_milliseconds(time.tick_since(started))
+        slow.stop = true
+        thread.join(worker)
+        thread.destroy(worker)
+        fmt.printfln("[arena timing] the host runs a frame every %3d ms: game connection open after %5.0f ms, the whole field after %5.0f ms", interval, opened_ms, ready_ms)
+        // the guest needs about six frames of the host: the time to the field is a few frames of the host, not seconds more
+        testing.expectf(t, ready_ms < f64(interval) * 14 + 800, "with a host frame of %d ms the field came after %.0f ms", interval, ready_ms)
+        // the game says when it connected and when the first data came, and nothing is awaited any more
+        testing.expect(t, guest_game.greeted_ms > 0 && guest_game.synced_ms >= guest_game.greeted_ms, "the game noted when the server answered and when the first rows came")
+        testing.expect_value(t, game_lib.GameWaitingMs(guest_game), 0)
+    }
+}
+
+// What a pasted text is: the window tells the person before anything starts
+@(test)
+test_a_pasted_text_is_told_apart :: proc(t: ^testing.T) {
+    out, out_plain, out_reply: [p2p.CODE_TEXT_MAX]u8                 // a text lives in its buffer: one for each
+    invite: p2p.Invite = {kind = .INVITE, session = 7, id = 9, derp_server = 4}
+    p2p.InviteSetName(&invite, "Ada")
+    invite_text, invite_ok := p2p.InviteEncode(invite, out[:])
+    testing.expect(t, invite_ok)
+    kind, from, relay := CodeInspect(invite_text)
+    testing.expect_value(t, kind, CodeKind.INVITE)
+    testing.expect_value(t, from, "Ada")
+    testing.expect(t, relay, "an invite with a relay needs no reply")
+
+    plain: p2p.Invite = {kind = .INVITE, session = 7, id = 9}
+    p2p.InviteSetName(&plain, "Bob")
+    testing.expect(t, p2p.InviteAddCandidate(&plain, {address = net.IP4_Loopback, port = 4000}))       // without a relay a code names the addresses to try
+    plain_text, _ := p2p.InviteEncode(plain, out_plain[:])
+    kind, from, relay = CodeInspect(plain_text)
+    testing.expect_value(t, kind, CodeKind.INVITE)
+    testing.expect_value(t, from, "Bob")
+    testing.expect(t, !relay, "no relay: the friend sends a reply back")
+
+    reply: p2p.Invite = {kind = .REPLY, session = 7, id = 11, derp_server = 4}
+    p2p.InviteSetName(&reply, "Eve")
+    reply_text, _ := p2p.InviteEncode(reply, out_reply[:])
+    kind, from, _ = CodeInspect(reply_text)
+    testing.expect_value(t, kind, CodeKind.REPLY)
+    testing.expect_value(t, from, "Eve")
+
+    // the way people paste: spaces and line breaks around it, any case, groups broken over lines
+    kind, _, _ = CodeInspect(strings.concatenate({"  ", invite_text, "\n\n"}, context.temp_allocator))
+    testing.expect_value(t, kind, CodeKind.INVITE)
+    kind, _, _ = CodeInspect(strings.to_lower(invite_text, context.temp_allocator))
+    testing.expect_value(t, kind, CodeKind.INVITE)
+
+    // room names, and things that are neither
+    kind, from, relay = CodeInspect("maple-otter-22")
+    testing.expect_value(t, kind, CodeKind.ROOM)
+    testing.expect_value(t, from, "maple-otter-22")
+    testing.expect(t, relay)
+    for text in ([]string{"", "   ", "\n"}) {
+        kind, _, _ = CodeInspect(text)
+        testing.expectf(t, kind == .EMPTY, "%q is empty", text)
+    }
+    for text in ([]string{"not a code", "hello", "maple-otter", "maple otter 22", "http://example.com/x?y=1", "0000", "XXXXX-XXXXX-XXXXX"}) {
+        kind, _, _ = CodeInspect(text)
+        testing.expectf(t, kind == .NOT_A_CODE, "%q is not a code", text)
+    }
+    // a code with a changed letter is not a code any more (it has a check), and one that was cut is not either
+    changed := make([]u8, len(invite_text), context.temp_allocator)
+    copy(changed, invite_text)
+    changed[len(changed) / 2] = 'Z' if changed[len(changed) / 2] != 'Z' else 'Y'
+    kind, _, _ = CodeInspect(string(changed))
+    testing.expect(t, kind == .NOT_A_CODE, "a code with a changed letter is refused")
+    kind, _, _ = CodeInspect(invite_text[:len(invite_text) / 2])
+    testing.expect_value(t, kind, CodeKind.NOT_A_CODE)
 }

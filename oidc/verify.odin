@@ -13,6 +13,7 @@ import "core:crypto/rsa"
 import "core:encoding/json"
 import "core:mem"
 import "core:time"
+import "core:testing"
 
 MAX_KEYS :: 8
 MAX_MODULUS :: 512              // bytes: up to a 4096 bit RSA key
@@ -197,4 +198,14 @@ VerifyErrorText :: proc(error: VerifyError) -> string {
     case .NONCE: return "the nonce is not the one of this login"
     }
     return ""
+}
+
+// ============================================================ tests
+
+@(test)
+test_the_clock_of_the_library_is_the_clock :: proc(t: ^testing.T) {
+    now: i64 = NowUnix()
+    expected: i64 = time.to_unix_seconds(time.now())
+    testing.expect(t, now >= expected - 2 && now <= expected + 2)
+    testing.expect(t, now > 1_700_000_000, "after 2023")
 }

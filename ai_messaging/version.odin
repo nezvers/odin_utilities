@@ -8,6 +8,7 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:time"
+import "core:testing"
 
 @(private)
 NEWLINE :: u8(10)
@@ -107,4 +108,27 @@ VersionCheck :: proc() -> (up_to_date: bool, text: string) {
         return true, "up to date with the repository"
     }
     return false, fmt.tprintf("NOT the newest: the repository has %s (%s): %s. Update with `git pull` and `odin run ai_messaging/tool/build` (if you have commits that are not pushed yet, yours may be the newer one)", sha[:7], day, subject)
+}
+
+// ============================================================ tests
+
+@(test)
+VersionTextTest :: proc(t: ^testing.T) {
+    line: string = VersionText()
+    testing.expect(t, strings.has_prefix(line, "amsg "), "the line starts with the name")
+    testing.expect(t, strings.contains(line, VERSION), "and has the version")
+    testing.expect(t, strings.contains(line, "commit "), "and says which commit")
+}
+
+@(test)
+VersionJsonFieldTest :: proc(t: ^testing.T) {
+    // the shape of an answer of the commits API: the sha, then the commit with its author, date and message
+    body: string = `[{"sha":"0123456789abcdef0123456789abcdef01234567","commit":{"author":{"name":"x","date":"2026-11-19T10:15:00Z"},"message":"first line\nsecond \"quoted\" line"}}]`
+    testing.expect_value(t, jsonField(body, "\"sha\""), "0123456789abcdef0123456789abcdef01234567")
+    author: int = strings.index(body, "\"author\"")
+    testing.expect_value(t, jsonField(body[author:], "\"date\""), "2026-11-19T10:15:00Z")
+    message: string = jsonField(body, "\"message\"")
+    testing.expect_value(t, firstLine(message), "first line")
+    testing.expect(t, strings.contains(message, "second \"quoted\" line"))
+    testing.expect_value(t, jsonField(body, "\"nothing\""), "")
 }

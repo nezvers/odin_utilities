@@ -11,6 +11,7 @@ import "core:fmt"
 import "core:net"
 import "core:strings"
 import "core:time"
+import "core:testing"
 
 WEBSOCKET_GUID :: "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
@@ -253,4 +254,50 @@ WebSocketReceive :: proc(ws: ^WebSocket, timeout_ms: int) -> (text: string, stat
         }
         ws.incoming_length += count
     }
+}
+
+// ============================================================ tests
+
+// The examples of RFC 6455
+@(test)
+test_the_accept_key_and_the_frames_of_the_rfc :: proc(t: ^testing.T) {
+    buffer: [32]u8
+    testing.expect_value(t, WebSocketAccept("dGhlIHNhbXBsZSBub25jZQ==", buffer[:]), "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
+
+    // a masked "Hello" (5.7): 81 85 37 fa 21 3d 7f 9f 4d 51 58
+    out: [32]u8
+    length: int = FrameEncode(out[:], .TEXT, transmute([]u8)string("Hello"), {0x37, 0xfa, 0x21, 0x3d})
+    expected := [?]u8{0x81, 0x85, 0x37, 0xfa, 0x21, 0x3d, 0x7f, 0x9f, 0x4d, 0x51, 0x58}
+    testing.expect_value(t, length, len(expected))
+    testing.expect(t, string(out[:length]) == string(expected[:]), "the masked frame of the RFC")
+    frame, used, complete := FrameParse(out[:length])
+    testing.expect(t, complete && used == length && frame.fin && frame.opcode == .TEXT && frame.masked, "it parses back")
+    testing.expect_value(t, string(frame.payload), "Hello")
+
+    // an unmasked frame of a server: 81 05 "Hello"; a half frame is not complete
+    server := [?]u8{0x81, 0x05, 'H', 'e', 'l', 'l', 'o'}
+    frame, used, complete = FrameParse(server[:])
+    testing.expect(t, complete && used == 7 && !frame.masked && string(frame.payload) == "Hello")
+    _, _, complete = FrameParse(server[:5])
+    testing.expect(t, !complete, "the payload is not all there")
+    _, _, complete = FrameParse(server[:1])
+    testing.expect(t, !complete, "not even the length")
+}
+
+// The three length forms (7 bit, 16 bit, 64 bit) round trip
+@(test)
+test_frames_of_every_length_form_round_trip :: proc(t: ^testing.T) {
+    for size in ([?]int{0, 1, 125, 126, 300, 65535, 65536, 70000}) {
+        payload: []u8 = make([]u8, size, context.temp_allocator)
+        for i in 0 ..< size { payload[i] = u8(i * 7) }
+        out: []u8 = make([]u8, size + 16, context.temp_allocator)
+        length: int = FrameEncode(out, .BINARY, payload, {1, 2, 3, 4})
+        testing.expectf(t, length > 0, "size %d fits", size)
+        frame, used, complete := FrameParse(out[:length])
+        ok: bool = complete && used == length && len(frame.payload) == size
+        if ok { for i in 0 ..< size { if frame.payload[i] != u8(i * 7) { ok = false } } }
+        testing.expectf(t, ok, "size %d round trips", size)
+    }
+    small: [4]u8
+    testing.expect_value(t, FrameEncode(small[:], .TEXT, transmute([]u8)string("too long"), {}), 0)
 }
