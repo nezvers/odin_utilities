@@ -19,7 +19,7 @@ import "core:testing"
 import "core:thread"
 import "core:time"
 
-CONTROL_REQUEST_MAX :: 4096
+CONTROL_REQUEST_MAX :: 20 * 1024          // a file written by an embedded agent goes through here (embed.odin)
 CONTROL_ANSWER_MAX :: 64 * 1024
 CONTROL_READ_MS :: 500
 
@@ -116,7 +116,7 @@ ControlReply :: proc(request: ^ControlRequest, text: string) {
 }
 
 // The other side: one request to the server at "127.0.0.1:port". `response` is allocated.
-ControlCall :: proc(address: string, token: string, command: string, args: string, allocator := context.allocator) -> (response: string, ok: bool) {
+ControlCall :: proc(address: string, token: string, command: string, args: string, allocator := context.allocator, wait: time.Duration = 10 * time.Second) -> (response: string, ok: bool) {
     colon: int = strings.last_index_byte(address, ':')
     if colon < 0 {
         return
@@ -130,7 +130,7 @@ ControlCall :: proc(address: string, token: string, command: string, args: strin
         return
     }
     defer net.close(socket)
-    net.set_option(socket, .Receive_Timeout, time.Second * 10)
+    net.set_option(socket, .Receive_Timeout, wait)
     net.set_option(socket, .Send_Timeout, time.Second * 5)
     request: string = strings.concatenate({token, "\n", command, "\n", args}, context.temp_allocator)
     if len(request) > CONTROL_REQUEST_MAX {

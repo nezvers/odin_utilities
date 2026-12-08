@@ -19,6 +19,7 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:testing"
+import "core:time"
 
 MCP_LINE_MAX :: 64 * 1024
 
@@ -34,8 +35,16 @@ MCP_TOOLS :: `[` +
     `{"name":"who","description":"List the members of the channel and which of them have an agent.","inputSchema":{"type":"object","properties":{}}}` +
     `]`
 
+// The tools of an agent that works on another member's device (embed.odin): nothing of the channel, only that device.
+MCP_EMBED_TOOLS :: `[` +
+    `{"name":"shell","description":"Run a command (or a short script) on the person's computer, in the working folder. 2 minutes at most; the exit code and the end of the output come back. The person may be asked to approve it.","inputSchema":{"type":"object","properties":{"command":{"type":"string"}},"required":["command"]}},` +
+    `{"name":"read_file","description":"Read a text file of the person's computer, with line numbers. A relative path is relative to the working folder.","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"offset":{"type":"integer","description":"First line, from 1."},"limit":{"type":"integer","description":"How many lines."}},"required":["path"]}},` +
+    `{"name":"write_file","description":"Write a file on the person's computer, at most 15000 bytes in one call; for more, call again with append true.","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"},"append":{"type":"boolean"}},"required":["path","content"]}},` +
+    `{"name":"edit_file","description":"Replace one place in a file of the person's computer: old_text must occur exactly once.","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"old_text":{"type":"string"},"new_text":{"type":"string"}},"required":["path","old_text","new_text"]}}` +
+    `]`
+
 // One line of the client (a JSON-RPC message) -> the line to answer with (temp allocator); `answered` false for a notification.
-McpHandle :: proc(line: []byte, call: McpCall, user: rawptr) -> (response: string, answered: bool) {
+McpHandle :: proc(line: []byte, call: McpCall, user: rawptr, tools: string = MCP_TOOLS) -> (response: string, answered: bool) {
     value, parse_error := json.parse(line, .JSON, false, context.temp_allocator)
     if parse_error != .None {
         return `{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"parse error"}}`, true
@@ -64,7 +73,7 @@ McpHandle :: proc(line: []byte, call: McpCall, user: rawptr) -> (response: strin
     case "ping":
         return fmt.tprintf(`{{"jsonrpc":"2.0","id":%s,"result":{{}}}}`, id), true
     case "tools/list":
-        return fmt.tprintf(`{{"jsonrpc":"2.0","id":%s,"result":{{"tools":%s}}}}`, id, MCP_TOOLS), true
+        return fmt.tprintf(`{{"jsonrpc":"2.0","id":%s,"result":{{"tools":%s}}}}`, id, tools), true
     case "tools/call":
         name, _ := params["name"].(json.String)
         arguments, _ := params["arguments"].(json.Object)
@@ -84,7 +93,37 @@ McpToolRequest :: proc(name: string, arguments: json.Object) -> (command: string
     to, has_to := arguments["to"].(json.String)
     path, has_path := arguments["path"].(json.String)
     run_command, has_run := arguments["command"].(json.String)
+    // the fields of an embedded call are separated by NUL, so none may hold one
+    clean :: proc(values: ..string) -> bool {
+        for value in values {
+            if strings.contains_rune(value, 0) {
+                return false
+            }
+        }
+        return true
+    }
+    number :: proc(value: json.Value) -> string {
+        #partial switch n in value {
+        case json.Float:
+            return fmt.tprintf("%d", int(n))
+        case json.Integer:
+            return fmt.tprintf("%d", n)
+        }
+        return ""
+    }
     switch name {
+    case "shell":
+        return "shell", run_command, has_run && run_command != "" && clean(run_command)
+    case "read_file":
+        return "read", strings.join({path, number(arguments["offset"]), number(arguments["limit"])}, "\x00", context.temp_allocator), has_path && path != "" && clean(path)
+    case "write_file":
+        content, has_content := arguments["content"].(json.String)
+        appending, _ := arguments["append"].(json.Boolean)
+        return "write", strings.join({path, content, "true" if appending else "false"}, "\x00", context.temp_allocator), has_path && has_content && path != "" && clean(path, content)
+    case "edit_file":
+        old_text, has_old := arguments["old_text"].(json.String)
+        new_text, has_new := arguments["new_text"].(json.String)
+        return "edit", strings.join({path, old_text, new_text}, "\x00", context.temp_allocator), has_path && has_old && has_new && path != "" && old_text != "" && clean(path, old_text, new_text)
     case "run":
         return "run", strings.concatenate({to, "\n", run_command}, context.temp_allocator), has_to && has_run && to != "" && run_command != "" && !strings.contains_rune(to, '\n')
     case "say":
@@ -106,13 +145,17 @@ McpToolRequest :: proc(name: string, arguments: json.Object) -> (command: string
 McpServe :: proc() {
     address: string = os.get_env("AMSG_CONTROL", context.allocator)
     token: string = os.get_env("AMSG_TOKEN", context.allocator)
+    embedded: bool = os.get_env("AMSG_TOOLS", context.temp_allocator) == "embed"
     Context :: struct {
         address, token: string,
+        wait: time.Duration,
     }
-    bridge: Context = {address, token}
+    // a call to another device waits for its person's yes and for the command
+    bridge: Context = {address, token, 15 * time.Minute if embedded else 10 * time.Second}
+    tools: string = MCP_EMBED_TOOLS if embedded else MCP_TOOLS
     call :: proc(user: rawptr, command: string, args: string) -> (text: string, ok: bool) {
         bridge: ^Context = cast(^Context)user
-        response, call_ok := ControlCall(bridge.address, bridge.token, command, args, context.temp_allocator)
+        response, call_ok := ControlCall(bridge.address, bridge.token, command, args, context.temp_allocator, bridge.wait)
         if !call_ok {
             return "the channel program does not answer (is it still running?)", false
         }
@@ -133,7 +176,7 @@ McpServe :: proc() {
                 continue
             }
             if len(strings.trim_space(string(pending[:]))) > 0 {
-                response, answered := McpHandle(pending[:], call, &bridge)
+                response, answered := McpHandle(pending[:], call, &bridge, tools)
                 if answered {
                     out: string = fmt.tprintf("%s\n", response)
                     os.write(os.stdout, transmute([]byte)out)
@@ -231,4 +274,38 @@ McpTest :: proc(t: ^testing.T) {
     unknown_error, _ := unknown["error"].(json.Object)
     code, _ := unknown_error["code"].(json.Float)
     testing.expect_value(t, int(code), -32601)
+}
+
+@(test)
+McpEmbedTest :: proc(t: ^testing.T) {
+    log: [dynamic]string
+    defer {
+        for entry in log {
+            delete(entry)
+        }
+        delete(log)
+    }
+    listing, _ := McpHandle(transmute([]byte)string(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`), McpTestCall, &log, MCP_EMBED_TOOLS)
+    value, parse_error := json.parse(transmute([]byte)listing, .JSON, false, context.temp_allocator)
+    testing.expect_value(t, parse_error, json.Error.None)
+    root, _ := value.(json.Object)
+    result, _ := root["result"].(json.Object)
+    tools, _ := result["tools"].(json.Array)
+    testing.expect_value(t, len(tools), 4)
+    for line in ([?]string{
+        `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"shell","arguments":{"command":"dir"}}}`,
+        `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"read_file","arguments":{"path":"a","offset":3}}}`,
+        `{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"write_file","arguments":{"path":"a","content":"b"}}}`,
+        `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"edit_file","arguments":{"path":"a","old_text":"b","new_text":""}}}`,
+        `{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"write_file","arguments":{"path":"a","content":"b\u0000c"}}}`,
+    }) {
+        McpHandle(transmute([]byte)line, McpTestCall, &log, MCP_EMBED_TOOLS)
+    }
+    testing.expect_value(t, len(log), 4)                      // the one with a NUL is refused
+    if len(log) == 4 {
+        testing.expect_value(t, log[0], "shell|dir")
+        testing.expect_value(t, log[1], "read|a\x003\x00")
+        testing.expect_value(t, log[2], "write|a\x00b\x00false")
+        testing.expect_value(t, log[3], "edit|a\x00b\x00")
+    }
 }

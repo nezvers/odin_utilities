@@ -13,6 +13,7 @@ import "core:encoding/json"
 import "core:fmt"
 import "core:os"
 import "core:strings"
+import "core:time"
 import ai "../.."
 
 main :: proc() {
@@ -98,6 +99,16 @@ Handle :: proc(line: string, address: string, token: string, prompt_path: string
         if len(parts) == 2 {
             Door(address, token, "send", fmt.tprintf("%s\n%s", parts[0], parts[1]))
         }
+    // the tools of an agent that works on another device
+    case strings.has_prefix(command, "shell:"):
+        Door(address, token, "shell", command[6:])
+    case strings.has_prefix(command, "read:"):
+        Door(address, token, "read", fmt.tprintf("%s\x00\x00", command[5:]))
+    case strings.has_prefix(command, "write:"):
+        parts: []string = strings.split_n(command[6:], ":", 2, context.temp_allocator)
+        if len(parts) == 2 {
+            Door(address, token, "write", fmt.tprintf("%s\x00%s\x00false", parts[0], parts[1]))
+        }
     case command == "inbox":
         Door(address, token, "inbox", "")
     case command == "who":
@@ -122,6 +133,6 @@ Handle :: proc(line: string, address: string, token: string, prompt_path: string
 }
 
 Door :: proc(address: string, token: string, command: string, args: string) {
-    response, ok := ai.ControlCall(address, token, command, args, context.temp_allocator)
+    response, ok := ai.ControlCall(address, token, command, args, context.temp_allocator, 30 * time.Second)
     Say(fmt.tprintf("door %s: %s", command, response if ok else "no answer"))
 }
