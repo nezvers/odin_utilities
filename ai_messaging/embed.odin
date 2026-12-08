@@ -23,6 +23,7 @@ import "core:net"
 import "core:os"
 import "core:strconv"
 import "core:strings"
+@(require) import "core:sync"                  // only the Windows branch of the link test
 import "core:testing"
 import p2p "../p2p"
 
@@ -559,7 +560,7 @@ EmbedVerdict :: enum {
 
 // What the person's setting says about one call. `inside`: the file is in the folder.
 EmbedJudge :: proc(allow: EmbedAllow, tool: string, inside: bool) -> EmbedVerdict {
-    reading: bool = tool == "read"
+    reading: bool = tool == "read" || tool == "list" || tool == "search"
     changing: bool = tool == "write" || tool == "edit"
     switch allow {
     case .ALL:
@@ -574,8 +575,37 @@ EmbedJudge :: proc(allow: EmbedAllow, tool: string, inside: bool) -> EmbedVerdic
     return .REFUSE
 }
 
+// Is `full` reached through a link below the folder? Such a path counts as outside: the link may lead anywhere. (Where the system resolves
+// links itself, `PathInside` has seen it already; on Windows the path is only text.)
+PathThroughLink :: proc(folder: string, path: string) -> bool {
+    full, _ := PathInside(folder, path)
+    base, error := os.get_absolute_path(folder, context.temp_allocator)
+    if error != nil {
+        return true
+    }
+    for len(full) > len(base) {
+        info, stat_error := os.lstat(full, context.temp_allocator)
+        if stat_error == nil && info.type == .Symlink {
+            return true
+        }
+        slash: int = max(strings.last_index_byte(full, '/'), strings.last_index_byte(full, '\\'))
+        if slash <= 0 {
+            break
+        }
+        full = full[:slash]
+    }
+    return false
+}
+
+// The folder itself or something under it, and not through a link.
+PathWithin :: proc(folder: string, path: string) -> (full: string, within: bool) {
+    full, _ = PathInside(folder, path)
+    _, within = PathInside(folder, fmt.tprintf("%s/x", full))
+    return full, within && !PathThroughLink(folder, path)
+}
+
 @(private)
-EmbedFields :: proc(message: string) -> (fields: [4]string, count: int) {
+EmbedFields :: proc(message: string) -> (fields: [5]string, count: int) {
     rest: string = message
     for count < len(fields) {
         cut: int = strings.index_byte(rest, 0)
@@ -604,6 +634,10 @@ EmbedDescribe :: proc(message: string) -> string {
         return fmt.tprintf("%s %s (%d bytes)", "append to" if fields[3] == "true" else "write", RemoteClean(fields[1]), len(fields[2]))
     case "edit":
         return fmt.tprintf("change %s", RemoteClean(fields[1]))
+    case "list":
+        return fmt.tprintf("list %s%s", RemoteClean(fields[1]), fmt.tprintf(" (%s)", RemoteClean(fields[2])) if fields[2] != "" else "")
+    case "search":
+        return fmt.tprintf("search %s for %s%s", RemoteClean(fields[1]), RemoteClean(fields[2]), fmt.tprintf(" (%s)", RemoteClean(fields[3])) if fields[3] != "" else "")
     }
     return "do something unknown"
 }
@@ -626,11 +660,22 @@ EmbedOnJob :: proc(s: ^Session, job: u32, message: string, now_ms: i64) {
     }
     fields, count := EmbedFields(message)
     tool: string = fields[0]
-    if count < 2 || (tool != "shell" && tool != "read" && tool != "write" && tool != "edit") || (tool == "write" && count < 4) || (tool == "edit" && count < 4) || fields[1] == "" {
+    needed: int
+    switch tool {
+    case "shell", "read":
+        needed = 2
+    case "list":
+        needed = 3
+    case "write", "edit":
+        needed = 4
+    case "search":
+        needed = 5
+    }
+    if needed == 0 || count < needed || fields[1] == "" || (tool == "search" && fields[2] == "") {
         EmbedReply(s, job, "error: not a tool call")
         return
     }
-    _, inside := PathInside(e.folder, fields[1])
+    _, inside := PathWithin(e.folder, fields[1])
     switch EmbedJudge(e.allow, tool, inside) {
     case .RUN:
         EmbedExecute(s, job, message, now_ms)
@@ -664,7 +709,8 @@ EmbedExecute :: proc(s: ^Session, job: u32, message: string, now_ms: i64) {
     fields, _ := EmbedFields(message)
     tool: string = fields[0]
     described: string = EmbedDescribe(message)
-    SessionNote(s, .NOTE if tool == "read" else .INFO, fmt.tprintf("agent: %s", described))
+    looking: bool = tool == "read" || tool == "list" || tool == "search"
+    SessionNote(s, .NOTE if looking else .INFO, fmt.tprintf("agent: %s", described))
     LogRecord(&s.log, now_ms, "r", fmt.tprintf("%d", e.host), fmt.tprintf("%d", job), described)
     full, _ := PathInside(e.folder, fields[1])
     switch tool {
@@ -679,6 +725,10 @@ EmbedExecute :: proc(s: ^Session, job: u32, message: string, now_ms: i64) {
         EmbedReply(s, job, EmbedWrite(full, fields[2], fields[3] == "true"))
     case "edit":
         EmbedReply(s, job, EmbedEdit(full, fields[2], fields[3]))
+    case "list":
+        EmbedReply(s, job, EmbedList(full, fields[1], fields[2]))
+    case "search":
+        EmbedReply(s, job, EmbedSearch(full, fields[1], fields[2], fields[3], fields[4] == "true"))
     }
 }
 
@@ -858,7 +908,7 @@ EmbedPrompt :: proc(person: string, system: string, shell: string, folder: strin
 
 Their computer: %s. Commands run with %s. The working folder is %s: relative paths and commands start there.
 
-Your tools: shell (one command or a short script, 2 minutes at most, the end of the output comes back), read_file, write_file, edit_file. %s may be asked to approve a call and may say no; then do not try the same thing another way, say what you wanted and why.
+Your tools: list_files and search_files to look around, read_file, write_file, edit_file, and shell (one command or a short script, 2 minutes at most, the end of the output comes back). Look with list_files, search_files and read_file rather than with commands: inside the working folder they need no approval. %s may be asked to approve a call and may say no; then do not try the same thing another way, say what you wanted and why.
 
 Lines of %s arrive as "[%s] text". Your replies are shown in their terminal, so answer them as you would in a terminal session. When a task starts, look for CLAUDE.md or AGENTS.md in the working folder and follow it.%s`,
         person, person, system, shell, folder, person, person, person, own)
@@ -1000,11 +1050,12 @@ EmbedUpdate :: proc(s: ^Session, now_ms: i64) {
 
 @(test)
 EmbedJudgeTest :: proc(t: ^testing.T) {
-    for tool in ([?]string{"read", "write", "edit", "shell"}) {
+    for tool in ([?]string{"read", "list", "search", "write", "edit", "shell"}) {
         for inside in ([?]bool{false, true}) {
             testing.expect_value(t, EmbedJudge(.ALL, tool, inside), EmbedVerdict.RUN)
-            testing.expect_value(t, EmbedJudge(.READ, tool, inside), EmbedVerdict.RUN if tool == "read" && inside else EmbedVerdict.REFUSE)
-            testing.expect_value(t, EmbedJudge(.ASK, tool, inside), EmbedVerdict.RUN if tool == "read" && inside else EmbedVerdict.ASK)
+            looking: bool = tool == "read" || tool == "list" || tool == "search"
+            testing.expect_value(t, EmbedJudge(.READ, tool, inside), EmbedVerdict.RUN if looking && inside else EmbedVerdict.REFUSE)
+            testing.expect_value(t, EmbedJudge(.ASK, tool, inside), EmbedVerdict.RUN if looking && inside else EmbedVerdict.ASK)
             testing.expect_value(t, EmbedJudge(.EDIT, tool, inside), EmbedVerdict.RUN if tool != "shell" && inside else EmbedVerdict.ASK)
         }
     }
@@ -1014,6 +1065,43 @@ EmbedJudgeTest :: proc(t: ^testing.T) {
         _, in_folder := PathInside(".", outside)
         testing.expectf(t, !in_folder, "%q", outside)
     }
+}
+
+// A link inside the folder must not be a way out without a question.
+@(test)
+EmbedLinkTest :: proc(t: ^testing.T) {
+    folder: string = TempFolder("embed-link")
+    defer os.remove_all(folder)
+    defer delete(folder)
+    work: string = fmt.tprintf("%s/work", folder)
+    away: string = fmt.tprintf("%s/away", folder)
+    testing.expect(t, strings.has_prefix(EmbedWrite(fmt.tprintf("%s/secret.txt", away), "elsewhere\n", false), "wrote"))
+    testing.expect(t, strings.has_prefix(EmbedWrite(fmt.tprintf("%s/own.txt", work), "mine\n", false), "wrote"))
+    link: string = fmt.tprintf("%s/door", work)
+    when ODIN_OS == .Windows {
+        // a junction needs no special rights, a symbolic link does
+        windows_link, _ := strings.replace_all(link, "/", "\\", context.temp_allocator)
+        windows_away, _ := strings.replace_all(away, "/", "\\", context.temp_allocator)
+        sync.mutex_lock(&agent_spawn_mutex)
+        state, _, _, error := os.process_exec({command = {"cmd", "/c", "mklink", "/J", windows_link, windows_away}}, context.temp_allocator)
+        sync.mutex_unlock(&agent_spawn_mutex)
+        testing.expect(t, error == nil && state.exit_code == 0)
+        defer os.remove(link)                                  // the link itself, before the folders go: never what it points to
+    } else {
+        testing.expect_value(t, os.symlink(away, link), nil)
+        defer os.remove(link)
+    }
+    _, within := PathWithin(work, "own.txt")
+    testing.expect(t, within)
+    _, within = PathWithin(work, ".")
+    testing.expect(t, within)
+    for through in ([?]string{"door", "door/secret.txt", "door/new.txt", ".."}) {
+        _, within = PathWithin(work, through)
+        testing.expectf(t, !within, "%q", through)
+    }
+    testing.expect_value(t, EmbedList(work, ".", "*.txt"), "own.txt\n")
+    testing.expect_value(t, EmbedSearch(work, ".", "elsewhere", "", false), "(nothing found)\n")
+    testing.expect(t, strings.contains(EmbedList(work, ".", ""), "door (a link, not followed)"))
 }
 
 @(test)
@@ -1148,6 +1236,28 @@ EmbedSessionTest :: proc(t: ^testing.T) {
     }))
     testing.expect(t, NoteHasWrapped(alice, "door read: 1\tonly on alice's disk"))
 
+    // listing and searching are free in the folder too; outside it they ask
+    testing.expect(t, SessionLine(alice.session, "list:.:*.txt", p2p.LinkNow()))
+    testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
+        return nodes[0].session.embed.turns == 3
+    }))
+    testing.expect(t, NoteHasWrapped(alice, "door list: hello.txt"))
+    testing.expect(t, SessionLine(alice.session, "search:.:alice's d", p2p.LinkNow()))
+    testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
+        return nodes[0].session.embed.turns == 4
+    }))
+    testing.expect(t, NoteHasWrapped(alice, "door search: hello.txt:1: only on alice's disk"))
+    testing.expect(t, !alice.session.embed.question.active)
+    testing.expect(t, SessionLine(alice.session, "list:..:", p2p.LinkNow()))
+    testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
+        return nodes[0].session.embed.question.active
+    }))
+    testing.expect(t, NoteHas(alice, "the agent wants to list .. (outside the folder)"))
+    testing.expect(t, EmbedAnswer(alice.session, false, p2p.LinkNow()))
+    testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
+        return nodes[0].session.embed.turns == 5
+    }))
+
     // writing asks her: no, then yes
     testing.expect(t, SessionLine(alice.session, "write:made.txt:from afar", p2p.LinkNow()))
     testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
@@ -1156,7 +1266,7 @@ EmbedSessionTest :: proc(t: ^testing.T) {
     testing.expect(t, NoteHas(alice, "the agent wants to write made.txt (9 bytes)"))
     testing.expect(t, EmbedAnswer(alice.session, false, p2p.LinkNow()))
     testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
-        return nodes[0].session.embed.turns == 3
+        return nodes[0].session.embed.turns == 6
     }))
     testing.expect(t, NoteHasWrapped(alice, "door write: error: the person said no"))
     testing.expect(t, !os.exists(fmt.tprintf("%s/made.txt", pair.here)))
@@ -1166,7 +1276,7 @@ EmbedSessionTest :: proc(t: ^testing.T) {
     }))
     testing.expect(t, EmbedAnswer(alice.session, true, p2p.LinkNow()))
     testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
-        return nodes[0].session.embed.turns == 4
+        return nodes[0].session.embed.turns == 7
     }))
     data, error := os.read_entire_file(fmt.tprintf("%s/made.txt", pair.here), context.temp_allocator)
     testing.expect(t, error == nil && string(data) == "from afar")
@@ -1176,7 +1286,7 @@ EmbedSessionTest :: proc(t: ^testing.T) {
     alice.session.embed.allow = .ALL
     testing.expect(t, SessionLine(alice.session, "shell:echo from-embed> by-shell.txt && echo done", p2p.LinkNow()))
     testing.expect(t, PumpUntil(nodes, proc(nodes: []^Node) -> bool {
-        return nodes[0].session.embed.turns == 5
+        return nodes[0].session.embed.turns == 8
     }, 20000))
     testing.expect(t, NoteHasWrapped(alice, "door shell: exit 0"))
     testing.expect(t, os.exists(fmt.tprintf("%s/by-shell.txt", pair.here)))

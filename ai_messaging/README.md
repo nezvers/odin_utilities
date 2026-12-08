@@ -184,7 +184,7 @@ ai.MessengerCode(m, buffer[:])  /  ai.MessengerUseCode(m, text, p2p.LinkNow())  
 - Frames the host cannot pass on (receiver queue full) cancel that transfer instead of being lost silently (a lost frame would corrupt a file).
 
 ## 9. Tests
-- `odin test . -strict-style -vet` (50 tests, about 9 s, real loopback sockets; `P2P_LIVE=1` adds two tests over a real relay (a channel, and the two hosts race); delete the `ai_messaging.exe` it leaves behind):
+- `odin test . -strict-style -vet` (53 tests, about 9 s, real loopback sockets; `P2P_LIVE=1` adds two tests over a real relay (a channel, and the two hosts race); delete the `ai_messaging.exe` it leaves behind):
   - frame codec, safe file names, folder stream in any chunking, hostile folder streams, discovery beacon
   - pasted codes + text + a 300 KB file both ways + an empty file
   - three members found by name, forwarding, unique names, a file between guests through the host, ask / answer, a refusal with its reason, a member leaving
@@ -343,7 +343,7 @@ far as it is understood. A section is at most 4 KB. These texts spend your Claud
 
 ### An agent of another device that works here
 You have no Claude Code (or no login, or no quota) on this computer, another computer of yours has. `--embed` makes the agent that runs THERE work HERE, as if you had started it in this terminal (`embed.odin`):
-what you type goes to it, its answers come back, and the commands it runs and the files it reads, writes and changes are on your computer, in the folder you started in.
+what you type goes to it, its answers come back, and the commands it runs and the files it lists, searches, reads, writes and changes are on your computer, in the folder you started in.
 
 ```sh
 # the computer with Claude Code (the lender)
@@ -353,14 +353,16 @@ amsg my-team --name me --embed pc haiku
 amsg my-team --name me --embed pc --embed-allow all --ask "run the tests and say what failed"      # for a script or another agent: one task, the answer, exit code
 ```
 
-- **What it may do here** (`--embed-allow`, also typed): `ask` (default) reading in the folder is free and everything else asks you (`--yes tool` / `--no tool`, no answer in 10 minutes is a no); `read`
-  only reading in the folder; `edit` files in the folder are free, commands and other places ask; `all` no questions. `--embed-dir` picks another folder. With `--ask` nobody can answer, so a question is a no.
+- **What it may do here** (`--embed-allow`, also typed): `ask` (default) looking in the folder (list, search, read) is free and everything else asks you (`--yes tool` / `--no tool`, no answer in 10 minutes is a no); `read`
+  only looking in the folder; `edit` files in the folder are free, commands and other places ask; `all` no questions. `--embed-dir` picks another folder. With `--ask` nobody can answer, so a question is a no.
 - **The lender** is asked (`--yes agent` / `--no agent`) unless the name is listed with `--lend` (needs the channel password) or `--allow-remote-agent` is given. It spends the lender's Claude Code usage. The
   agent there has none of Claude Code's own tools and runs in an empty private folder: it can only ask your computer. `--dismiss` ends it from either side; it also ends when either program leaves.
+- **Looking around** is done by amsg itself, without a shell: `list_files` (a folder, or every file that fits a pattern such as `src/**/*.odin`) and `search_files` (a regular expression, `path:line: text`). Neither
+  follows a link, both leave out `.git`, `node_modules` and `__pycache__` when they walk, skip binary files and files over 1 MB, and stop after 1.5 s, 20000 entries or about 14000 bytes of answer, saying so.
 - **Limits of a call:** a command is stopped after 2 minutes (`--remote-timeout` on your side) and the last 14000 bytes of its output come back; one write carries about 15000 bytes (more with append);
   a read file is at most 4 MB. One call at a time. Commands run with `cmd.exe` on Windows, `sh` elsewhere. Your Claude Code settings, hooks and permission rules do not apply: `--embed-allow` is the only gate.
 - **Trust:** the lender sees everything the agent reads on your computer, and decides what the agent is. Your side checks every call whatever their program does, but `all` is a shell for them: borrow only
-  from your own computers or people you would give one. The "in the folder" test is on the path text: a link inside the folder that points outside is followed.
+  from your own computers or people you would give one. A path that goes through a link counts as outside the folder, so it asks (or is refused with `read`).
 - Needs both programs from this version on.
 
 ### The owner password
