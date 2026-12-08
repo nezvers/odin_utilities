@@ -63,6 +63,7 @@ SessionConfig :: struct {
     agent_command: string,               // Claude Code: "claude" or a path
     agent_model: string,                 // used when a spawn names none
     agent_tools: string,                 // built in tools to give the agent besides the channel ("Read,Glob"), "" = none
+    rules_file: string,                  // where command rules are kept ("" = they end with the program, rules.odin)
     agent_allow_all: bool,               // its tools run without a question (permission.odin)
     nobody_to_ask: bool,                 // no keyboard: what would need a yes is refused
     agent_dir: string,                   // its working folder: the only place it can send files from (made when needed)
@@ -192,6 +193,8 @@ SessionInit :: proc(s: ^Session, m: ^Messenger, config: SessionConfig) -> bool {
     s.config.remote_dir = Keep(s.strings[6][:], config.remote_dir)
     s.config.log_dir = Keep(s.strings[7][:], config.log_dir)
     s.config.embed_dir = Keep(s.strings[8][:], config.embed_dir)
+    RulesKeepIn(&s.rules, config.rules_file)
+    s.config.rules_file = ""
     EmbedInit(s, config.lend_names, config.control_names, config.owner_password, config.embed_allow)
     s.config.lend_names, s.config.control_names, s.config.owner_password = "", "", ""
     if s.config.log_dir != "" {
@@ -510,7 +513,20 @@ SessionStartAgent :: proc(s: ^Session, chosen: string, prompt: string, embedded:
         delete(folder)
         return "cannot write the files of the agent in the temp folder", false
     }
+    // Claude Code runs some commands without asking us: the person's "never" rules go to it too
+    denied: [dynamic]string
+    denied.allocator = context.temp_allocator
+    if !embedded && s.config.agent_tools != "" {
+        works_in, error := os.get_absolute_path(s.config.agent_dir, context.temp_allocator)
+        RulesUse(&s.rules, works_in if error == nil else s.config.agent_dir)
+        for i in 0 ..< s.rules.count {
+            if rule: string = RuleText(&s.rules.list[i]); s.rules.list[i].verb == .DENY && !strings.contains_any(rule, "(),") {
+                append(&denied, fmt.tprintf("Bash(%s)", rule), fmt.tprintf("PowerShell(%s)", rule))
+            }
+        }
+    }
     start_error, started := AgentStart(&s.agent, {
+        denied = strings.join(denied[:], ",", context.temp_allocator),
         command = s.config.agent_command,
         model = chosen,
         tools = "" if embedded else s.config.agent_tools,

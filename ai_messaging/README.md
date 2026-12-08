@@ -30,9 +30,25 @@ Before a command or a change, amsg shows all of it and takes the next line as th
 | `3` (or `n`, `no`, `--no tool`) | no |
 | any other text | no, and the text goes to the agent as the reason |
 
-A line starting with a space is still a message, `--` and `/` commands still work, an empty line does nothing. `--allowed` lists the rules, `--forget <rule>|changes|all` removes them; they end with the program.
+A line starting with a space is still a message, `--` and `/` commands still work, an empty line does nothing. A plain "no" tells the agent to stop and wait.
 
-Limits of the rules: joined commands (`&`, `|`, `;`, lines) pass only when every part is covered; a command with redirection, substitution or variables always asks. A rule looks at the first words only: `odin` also covers `odin run`, which runs any program, and a covered program may write files or reach outside the folder through its arguments.
+### Command rules (as in Claude Code)
+
+| Command | Effect |
+|---|---|
+| `--allow R` | commands matching `R` run without a question |
+| `--never R` | refused, in every mode, also with `--agent-allow all` / `--embed-allow all` |
+| `--always-ask R` | asked, in every mode |
+| `--allowed`, `--forget <rule>\|changes\|all` | list, remove |
+
+- `git status` is that exact command; `git push *` is every command starting with `git push` (also the bare one); `*` may stand anywhere; `git:*` is `git *`. No case on Windows.
+- Deny is looked at first, then ask, then allow. Joined commands (`&&`, `||`, `;`, `|`, `&`, lines) pass only when every part does; wrappers such as `timeout` and `nohup` are looked through.
+- Commands that only look (`ls`, `cat`, `grep`, `git status|log|diff|show`, `dir`, `type`, `where`, ...) run unasked, here only on files inside the working folder.
+- "Don't ask again" offers one rule per part (`odin version *`), 5 at most. Writing with `>` is a change: it needs "2" for changes. Substitution, variables and the like always ask.
+- Command rules are kept per repository (else per folder) in amsg's own `permissions.txt` in your settings folder (`--allowed` names it), not in the repository and not in Claude Code's settings. "Don't ask again" for changes lasts until you quit.
+- A rule looks at the words of a command, not at what the program then does: `make *` lets a Makefile do anything.
+
+Not copied from Claude Code: rules for file paths (`Read(...)`, `Edit(...)`), the PowerShell parser (only a few aliases, for deny and ask), auto mode and the sandbox. Your own agent is Claude Code itself, which lets its own read only commands and reads in its folder through before amsg is asked; `--never` rules reach it when it starts.
 
 ## 1. Setup
 - Needs the Odin compiler on your PATH (`odin version` prints something).
@@ -207,7 +223,7 @@ ai.MessengerCode(m, buffer[:])  /  ai.MessengerUseCode(m, text, p2p.LinkNow())  
 - Frames the host cannot pass on (receiver queue full) cancel that transfer instead of being lost silently (a lost frame would corrupt a file).
 
 ## 9. Tests
-- `odin test . -strict-style -vet` (66 tests, about 15 s, real loopback sockets; `P2P_LIVE=1` adds two tests over a real relay (a channel, and the two hosts race); delete the `ai_messaging.exe` it leaves behind):
+- `odin test . -strict-style -vet` (69 tests, about 15 s, real loopback sockets; `P2P_LIVE=1` adds two tests over a real relay (a channel, and the two hosts race); delete the `ai_messaging.exe` it leaves behind):
   - frame codec, safe file names, folder stream in any chunking, hostile folder streams, discovery beacon
   - pasted codes + text + a 300 KB file both ways + an empty file
   - three members found by name, forwarding, unique names, a file between guests through the host, ask / answer, a refusal with its reason, a member leaving

@@ -686,10 +686,23 @@ EmbedOnJob :: proc(s: ^Session, job: u32, message: string, now_ms: i64) {
     }
     _, inside := PathWithin(e.folder, fields[1])
     judged: EmbedVerdict = EmbedJudge(e.allow, tool, inside)
-    if judged == .ASK {
+    RulesUse(&s.rules, e.folder)
+    {
         kind, subject := EmbedKind(e.folder, message)
-        if RulesAllow(&s.rules, kind, subject) {
-            judged = .RUN
+        switch RulesJudge(&s.rules, e.folder, kind, subject) {
+        case .NONE:
+        case .DENY:
+            SessionNote(s, .INFO, fmt.tprintf("refused by your rule: %s", EmbedDescribe(message)))
+            EmbedReply(s, job, "error: refused by a rule of the person (never): do not try it another way")
+            return
+        case .ASK:
+            if judged == .RUN {
+                judged = .ASK
+            }
+        case .ALLOW:
+            if judged == .ASK {
+                judged = .RUN
+            }
         }
     }
     switch judged {
@@ -710,7 +723,7 @@ EmbedOnJob :: proc(s: ^Session, job: u32, message: string, now_ms: i64) {
         if len(what) > PERMISSION_TEXT_MAX {
             what = fmt.tprintf("%s\n(NOT SHOWN: %d more bytes of it)", what[:PERMISSION_TEXT_MAX], len(what) - PERMISSION_TEXT_MAX)
         }
-        SessionNote(s, .INFO, QuestionText(&s.rules, "the agent", kind, subject, what))
+        SessionNote(s, .INFO, QuestionText(&s.rules, e.folder, "the agent", kind, subject, what))
     }
 }
 
@@ -724,20 +737,18 @@ EmbedAnswer :: proc(s: ^Session, accept: bool, now_ms: i64, reason: string = "")
     if accept {
         EmbedExecute(s, e.question.id, string(e.question.data[:e.question.length]), now_ms)
     } else {
-        EmbedReply(s, e.question.id, "error: the person said no" if reason == "" else fmt.tprintf("error: the person said no: %s", reason))
+        EmbedReply(s, e.question.id, "error: the person said no. Stop here and wait for what they say." if reason == "" else fmt.tprintf("error: the person said no: %s", reason))
     }
     return true
 }
 
-// What the rules of question.odin look at. A command too long to be shown whole has no subject.
+// What the rules of rules.odin look at: the whole command, or the changed file when it is in the folder.
 @(private)
 EmbedKind :: proc(folder: string, message: string) -> (kind: QuestionKind, subject: string) {
     fields, _ := EmbedFields(message)
     switch fields[0] {
     case "shell":
-        if len(fields[1]) <= PERMISSION_TEXT_MAX - 100 {
-            return .RUN, fields[1]
-        }
+        return .RUN, fields[1]
     case "write", "edit":
         if _, within := PathWithin(folder, fields[1]); within {
             return .CHANGE, fields[1]
