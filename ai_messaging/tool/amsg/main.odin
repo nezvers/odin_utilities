@@ -54,7 +54,8 @@ import "core:time"
 import ai "../.."
 import p2p "../../../p2p"
 
-MAX_LINE :: 1024
+// A typed line goes to an agent whole: room for the longest that a borrowed one takes (ai.EMBED_MAX), less what is put in front of it.
+MAX_LINE :: ai.EMBED_MAX - 1024
 LINE_QUEUE :: 32
 MAX_EXCLUDES :: 32
 
@@ -1391,7 +1392,8 @@ AgentCommand :: proc(m: ^ai.Messenger, line: string, spawn: bool, now: i64) {
 ReadLines :: proc() {
     pending: [MAX_LINE]byte
     count: int
-    chunk: [256]byte
+    @(static) chunk: [MAX_LINE]byte                      // a Windows console takes no longer a line than what is asked for here
+    too_long: bool
     for {
         length, error := os.read(os.stdin, chunk[:])
         if error != nil || length <= 0 {
@@ -1400,13 +1402,21 @@ ReadLines :: proc() {
         for b in chunk[:length] {
             switch b {
             case '\n':
-                PushLine(pending[:count])
+                if too_long {
+                    // half a message would be taken for the whole one: nothing is sent
+                    fmt.printfln("* that line is longer than %d bytes: NOT sent (put it in a file, or send it in parts)", MAX_LINE)
+                } else {
+                    PushLine(pending[:count])
+                }
                 count = 0
+                too_long = false
             case '\r':
             case:
                 if count < MAX_LINE {
                     pending[count] = b
                     count += 1
+                } else {
+                    too_long = true
                 }
             }
         }
