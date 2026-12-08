@@ -467,7 +467,8 @@ UiToggle :: proc(ctx: ^Context, name: string, value: ^bool, size: Size = {}, dis
 // A bar that sets `value` between `minimum` and `maximum` while the mouse is dragged on it. True while it changes.
 // The style gets value 0..1, the real number (`actual`) and its text made with `format`. Dragging with Shift held moves the value at a tenth of the speed (KNOB_FINE_FACTOR, from
 // where it is, not to the pointer, until the button goes up); with a `default_value` a Ctrl + click sets it.
-UiSlider :: proc(ctx: ^Context, name: string, value: ^f32, minimum: f32 = 0, maximum: f32 = 1, size: Size = {}, format: string = "%.2f", disabled: bool = false, default_value: Maybe(f32) = nil) -> (changed: bool) {
+// `text` is shown in place of the formatted number, for a slider over a position whose value reads differently ("-3.0 dB", "1.2 kHz"); it is copied, so it may be a local buffer.
+UiSlider :: proc(ctx: ^Context, name: string, value: ^f32, minimum: f32 = 0, maximum: f32 = 1, size: Size = {}, format: string = "%.2f", disabled: bool = false, default_value: Maybe(f32) = nil, text: string = "") -> (changed: bool) {
     id: Id = UiId(ctx, name)
     state: ^WidgetState = stateGet(ctx, id)
     interaction: Interaction = widgetBehavior(ctx, id, disabled)
@@ -520,13 +521,19 @@ UiSlider :: proc(ctx: ^Context, name: string, value: ^f32, minimum: f32 = 0, max
     if range != 0 { normalized = clamp((value^ - minimum) / range, 0, 1) }
     flags: Flags = {.DISABLED} if disabled else {}
     hit: HitKinds = {} if disabled else {.INTERACTIVE}
+    shown: string
+    if text != "" {
+        shown = UiFormat(ctx, "%s", text)
+    } else if format != "" {
+        shown = UiFormat(ctx, format, value^)
+    }
     ElementOpen(ctx, {
         id = id,
         layout = {size = widgetSize(size, metrics.control_width, metrics.control_height)},
         hit = hit,
         cursor = .RESIZE_HORIZONTAL,
         draw = {
-            kind = .SLIDER, name = IdSplitName(name), text = UiFormat(ctx, format, value^) if format != "" else "",
+            kind = .SLIDER, name = IdSplitName(name), text = shown,
             value = normalized, actual = value^, minimum = minimum, maximum = maximum,
             font_size = metrics.font_size, flags = flags,
         },
