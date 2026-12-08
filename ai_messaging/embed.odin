@@ -1248,6 +1248,16 @@ EmbedStreamTest :: proc(t: ^testing.T) {
     testing.expect(t, NoteHasWrapped(alice, "echo: [alice] stream:"))
 }
 
+// Where a borrowed agent's call is when a wait for its turn gives up: nodes[0] borrows, nodes[1] lends.
+@(private = "file")
+EmbedState :: proc(nodes: []^Node) -> string {
+    here: ^Embed = &nodes[0].session.embed
+    there: ^Session = nodes[1].session
+    return fmt.tprintf("borrower: %v, turns %d, working %v, failed %v, question %v, shell %v, list or search %v (done %v); lender: %v, agent running %v, call waiting for its result %v",
+        here.borrow, here.turns, here.working, here.failed, here.question.active, here.shell.active, here.look.active, sync.atomic_load(&here.look.done),
+        there.embed.lend, AgentRunning(&there.agent), there.embed.held)
+}
+
 @(test)
 EmbedSessionTest :: proc(t: ^testing.T) {
     own: ^Prompts = new(Prompts)
@@ -1278,7 +1288,7 @@ EmbedSessionTest :: proc(t: ^testing.T) {
     testing.expect(t, SessionLine(alice.session, "prompt", p2p.LinkNow()))
     testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
         return nodes[0].session.embed.turns == 1
-    }))
+    }, EmbedState))
     testing.expect(t, NoteHasWrapped(alice, "echo: [alice] prompt"))
     testing.expect(t, NoteHasWrapped(alice, "work on alice's computer"))
     testing.expect(t, NoteHasWrapped(alice, "Prefer tabs, alice says."))
@@ -1287,19 +1297,19 @@ EmbedSessionTest :: proc(t: ^testing.T) {
     testing.expect(t, SessionLine(alice.session, "read:hello.txt", p2p.LinkNow()))
     testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
         return nodes[0].session.embed.turns == 2
-    }))
+    }, EmbedState))
     testing.expect(t, NoteHasWrapped(alice, "door read: 1\tonly on alice's disk"))
 
     // listing and searching are free in the folder too; outside it they ask
     testing.expect(t, SessionLine(alice.session, "list:.:*.txt", p2p.LinkNow()))
     testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
         return nodes[0].session.embed.turns == 3
-    }))
+    }, EmbedState))
     testing.expect(t, NoteHasWrapped(alice, "door list: hello.txt"))
     testing.expect(t, SessionLine(alice.session, "search:.:alice's d", p2p.LinkNow()))
     testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
         return nodes[0].session.embed.turns == 4
-    }))
+    }, EmbedState))
     testing.expect(t, NoteHasWrapped(alice, "door search: hello.txt:1: only on alice's disk"))
     testing.expect(t, !alice.session.embed.question.active)
     testing.expect(t, SessionLine(alice.session, "list:..:", p2p.LinkNow()))
@@ -1310,7 +1320,7 @@ EmbedSessionTest :: proc(t: ^testing.T) {
     testing.expect(t, EmbedAnswer(alice.session, false, p2p.LinkNow()))
     testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
         return nodes[0].session.embed.turns == 5
-    }))
+    }, EmbedState))
 
     // writing asks her: no, then yes
     testing.expect(t, SessionLine(alice.session, "write:made.txt:from afar", p2p.LinkNow()))
@@ -1321,7 +1331,7 @@ EmbedSessionTest :: proc(t: ^testing.T) {
     testing.expect(t, EmbedAnswer(alice.session, false, p2p.LinkNow()))
     testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
         return nodes[0].session.embed.turns == 6
-    }))
+    }, EmbedState))
     testing.expect(t, NoteHasWrapped(alice, "door write: error: the person said no"))
     testing.expect(t, !os.exists(fmt.tprintf("%s/made.txt", pair.here)))
     testing.expect(t, SessionLine(alice.session, "write:made.txt:from afar", p2p.LinkNow()))
@@ -1331,7 +1341,7 @@ EmbedSessionTest :: proc(t: ^testing.T) {
     testing.expect(t, EmbedAnswer(alice.session, true, p2p.LinkNow()))
     testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
         return nodes[0].session.embed.turns == 7
-    }))
+    }, EmbedState))
     data, error := os.read_entire_file(fmt.tprintf("%s/made.txt", pair.here), context.temp_allocator)
     testing.expect(t, error == nil && string(data) == "from afar")
     testing.expect(t, !os.exists(fmt.tprintf("%s/made.txt", pair.there)))
