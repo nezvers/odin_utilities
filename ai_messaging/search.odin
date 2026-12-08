@@ -296,8 +296,10 @@ EmbedSearch :: proc(full: string, shown: string, pattern: string, glob: string, 
     if pattern == "" || len(pattern) > LOOK_PATTERN_MAX || len(glob) > GLOB_MAX {
         return "error: the pattern is empty or too long"
     }
-    flags: regex.Flags = {.Unicode, .Case_Insensitive} if ignore_case else {.Unicode}
-    expression, expression_error := regex.create(pattern, flags, context.temp_allocator, context.temp_allocator)
+    // agents write this from habit, and this engine has no flags inside the expression
+    wanted: string = strings.trim_prefix(pattern, "(?i)")
+    flags: regex.Flags = {.Unicode, .Case_Insensitive} if ignore_case || wanted != pattern else {.Unicode}
+    expression, expression_error := regex.create(wanted, flags, context.temp_allocator, context.temp_allocator)
     if expression_error != nil {
         return fmt.tprintf("error: not a regular expression (%v)", expression_error)
     }
@@ -364,6 +366,7 @@ EmbedListSearchTest :: proc(t: ^testing.T) {
     testing.expect_value(t, EmbedSearch(fmt.tprintf("%s/readme.md", folder), "readme.md", `W\w+d$`, "", false), "readme.md:1: Hello World\n")
     testing.expect_value(t, EmbedSearch(folder, ".", "^main ::", "src/*.odin", false), "src/main.odin:3: main :: proc() {}\n")
     testing.expect_value(t, EmbedSearch(folder, ".", "nowhere", "*.md", false), "(nothing found)\n")
+    testing.expect_value(t, EmbedSearch(folder, ".", "(?i)hello", "*.md", false), "readme.md:1: Hello World\n")
     testing.expect(t, strings.has_prefix(EmbedSearch(folder, ".", "(", "", false), "error: not a regular expression"))
 
     // an answer that would be too long says so
