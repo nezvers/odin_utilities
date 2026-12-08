@@ -17,6 +17,8 @@ import "core:crypto/sha2"
 import "core:crypto/x509"
 import "core:time"
 import "base:runtime"
+import "core:net"
+import "core:testing"
 
 RECORD_HEADER :: 13
 HANDSHAKE_HEADER :: 12
@@ -669,4 +671,59 @@ prf :: proc(secret: []byte, label: string, a, b: []byte, out: []byte) {
         hmac.sum(.SHA256, next[:], chain[:], secret)
         chain = next
     }
+}
+
+// ============================================================ tests
+
+// A copy of an encrypted record is not taken a second time
+@(test)
+DtlsReplayTest :: proc(t: ^testing.T) {
+    Wire :: struct { count, length: int, last: [1500]byte }
+    wire: ^Wire = new(Wire)
+    rtc: ^WebRtc = new(WebRtc)
+    defer { free(wire); free(rtc) }
+    rtc.output = {user = wire, send = proc(user: rawptr, to: net.Endpoint, data: []byte) {
+        wire: ^Wire = cast(^Wire)user
+        wire.count += 1
+        wire.length = copy(wire.last[:], data)
+    }}
+    // one key both ways, so that what is sealed here can be opened here
+    rtc.has_remote, rtc.state, rtc.dtls.phase, rtc.dtls.has_keys = true, .OPEN, .CONNECTED, true
+    rtc.sctp.phase, rtc.sctp.tag = .ESTABLISHED, 7
+    heartbeat: [SCTP_HEADER + 8]byte
+    put_u32(heartbeat[4:], 7)
+    heartbeat[SCTP_HEADER] = CHUNK_HEARTBEAT
+    put_u16(heartbeat[SCTP_HEADER + 2:], 8)
+    records: [3][100]byte
+    lengths: [3]int
+    for &record, i in records {
+        DtlsSendRecord(rtc, RECORD_DATA, 1, heartbeat[:])
+        lengths[i] = copy(record[:], wire.last[:wire.length])
+    }
+    take :: proc(rtc: ^WebRtc, wire: ^Wire, record: []byte) -> bool {
+        before: int = wire.count
+        DtlsDatagram(rtc, record)
+        return wire.count > before
+    }
+    testing.expect(t, take(rtc, wire, records[1][:lengths[1]]))
+    testing.expect(t, !take(rtc, wire, records[1][:lengths[1]]))
+    testing.expect(t, take(rtc, wire, records[0][:lengths[0]]))     // late is fine, once
+    testing.expect(t, !take(rtc, wire, records[0][:lengths[0]]))
+    testing.expect(t, take(rtc, wire, records[2][:lengths[2]]))
+}
+
+// The handshake takes no orders from what anybody could have sent, and its messages only in their order
+@(test)
+DtlsHandshakeIsStrictTest :: proc(t: ^testing.T) {
+    rtc: ^WebRtc = new(WebRtc)
+    defer free(rtc)
+    rtc.dtls.phase = .HELLO_SENT
+    alert: [RECORD_HEADER + 2]byte
+    alert[0] = RECORD_ALERT
+    alert[12], alert[13], alert[14] = 2, 2, 40          // length 2; fatal, handshake_failure, not encrypted
+    DtlsDatagram(rtc, alert[:])
+    testing.expect_value(t, rtc.state, State.CONNECTING)
+
+    DtlsMessage(rtc, HANDSHAKE_CERTIFICATE_REQUEST, 0, nil)
+    testing.expect_value(t, rtc.state, State.CLOSED)
 }

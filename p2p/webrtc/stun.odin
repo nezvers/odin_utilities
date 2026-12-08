@@ -8,6 +8,7 @@ import "core:crypto"
 import "core:crypto/hmac"
 import "core:hash"
 import "core:net"
+import "core:testing"
 
 STUN_HEADER :: 20
 STUN_COOKIE :: u32(0x2112A442)
@@ -243,4 +244,45 @@ put_u24 :: proc(data: []byte, value: int) {
 @(private)
 put_u32 :: proc(data: []byte, value: u32) {
     data[0], data[1], data[2], data[3] = byte(value >> 24), byte(value >> 16), byte(value >> 8), byte(value)
+}
+
+// ============================================================ tests
+
+// A check signed with our password is answered and its sender is trusted with the rest, another is not
+@(test)
+StunTrustsOnlyTheSignedTest :: proc(t: ^testing.T) {
+    rtc, stranger: ^WebRtc = new(WebRtc), new(WebRtc)
+    defer { free(rtc); free(stranger) }
+    sent: int
+    output: Output = {user = &sent, send = proc(user: rawptr, to: net.Endpoint, data: []byte) { (cast(^int)user)^ += 1 }}
+    offer: string = OFFER
+    testing.expect(t, WebRtcInit(rtc, transmute([]byte)offer, nil, output, 0))
+    testing.expect(t, WebRtcInit(stranger, transmute([]byte)offer, nil, {user = nil, send = nil}, 0))
+
+    // the page's check: our password, "ours:theirs"
+    check: [128]byte
+    put_u16(check[0:], STUN_REQUEST)
+    put_u32(check[4:], STUN_COOKIE)
+    length: int = STUN_HEADER
+    username: [13]byte
+    copy(username[:], rtc.ufrag[:])
+    copy(username[8:], ":abcd")
+    StunAttribute(check[:], &length, ATTRIBUTE_USERNAME, username[:])
+    StunAttribute(check[:], &length, ATTRIBUTE_USE_CANDIDATE, nil)
+    StunFinish(check[:], &length, rtc.password[:])
+    from: net.Endpoint = {address = net.IP4_Address{203, 0, 113, 7}, port = 1000}
+
+    testing.expect(t, !WebRtcDatagram(stranger, from, check[:length], 0))       // not its user name
+    testing.expect(t, WebRtcDatagram(rtc, from, check[:length], 0))
+    testing.expect_value(t, sent, 1)
+    testing.expect(t, rtc.nominated && is_validated(rtc, from))
+
+    check[length - 12] ~= 1             // the signature
+    other: net.Endpoint = {address = net.IP4_Address{203, 0, 113, 8}, port = 1000}
+    WebRtcDatagram(rtc, other, check[:length], 0)
+    testing.expect_value(t, sent, 1)
+    testing.expect(t, !is_validated(rtc, other))
+    // and DTLS from an address that proved nothing is not even looked at
+    hello: [20]byte = {0 = RECORD_HANDSHAKE}
+    testing.expect(t, !WebRtcDatagram(rtc, other, hello[:], 0))
 }

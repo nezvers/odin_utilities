@@ -16,6 +16,7 @@ import "core:fmt"
 import "core:net"
 import "core:strings"
 import "core:time"
+import "core:testing"
 
 LoginState :: enum u8 {
     IDLE,
@@ -326,4 +327,16 @@ reply :: proc(client: net.TCP_Socket, status: int, text: string) {
 // Opens the login page in the browser of the person (the default one). No shell is used: the address is an argument, so its `&` and `?` are not interpreted.
 LoginOpenBrowser :: proc(login: ^Login) -> bool {
     return BrowserOpen(LoginUrl(login))
+}
+
+// ============================================================ tests
+
+// The page of the browser shows what the provider sent: it must not be able to put markup on it
+@(test)
+test_the_text_of_a_page_is_escaped :: proc(t: ^testing.T) {
+    testing.expect_value(t, htmlEscape("<script>alert('x')</script>"), "&lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt;")
+    testing.expect_value(t, htmlEscape(`a & "b"`), "a &amp; &quot;b&quot;")
+    testing.expect_value(t, htmlEscape("one\ntwo"), "one<br>two")
+    testing.expect_value(t, htmlEscape("plain text 123"), "plain text 123")
+    testing.expect_value(t, htmlEscape(""), "")
 }

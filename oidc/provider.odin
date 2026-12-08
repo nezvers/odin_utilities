@@ -12,6 +12,7 @@ import "core:fmt"
 import "core:mem"
 import "core:strings"
 import "core:time"
+import "core:testing"
 
 PROVIDER_STORAGE :: 4096
 
@@ -426,4 +427,52 @@ PkceChallenge :: proc(verifier: string, out: []u8) -> string {
     digest: [32]u8
     hash.hash_bytes_to_buffer(.SHA256, transmute([]u8)verifier, digest[:])
     return Base64UrlEncode(digest[:], out)
+}
+
+// ============================================================ tests
+
+@(test)
+test_random_text_is_random_url_safe_and_the_right_length :: proc(t: ^testing.T) {
+    first: [128]u8
+    second: [128]u8
+    a: string = RandomText(32, first[:])
+    b: string = RandomText(32, second[:])
+    testing.expect_value(t, len(a), 43)
+    testing.expect(t, a != b, "two draws differ")
+    for c in transmute([]u8)a {
+        ok: bool = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_'
+        testing.expectf(t, ok, "%c is url safe", c)
+    }
+    // more than the 64 bytes that one draw gives is clamped
+    big: [256]u8
+    testing.expect_value(t, len(RandomText(500, big[:])), 86)
+    testing.expect_value(t, len(RandomText(0, big[:])), 0)
+}
+
+@(test)
+test_pkce_follows_rfc_7636 :: proc(t: ^testing.T) {
+    // the example of RFC 7636 appendix B
+    out: [64]u8
+    testing.expect_value(t, PkceChallenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk", out[:]), "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM")
+    // a verifier is 43 characters (32 random bytes), within the 43..128 that the RFC allows, and is different every time
+    one: [64]u8
+    two: [64]u8
+    v1: string = PkceVerifier(one[:])
+    v2: string = PkceVerifier(two[:])
+    testing.expect(t, len(v1) >= 43 && len(v1) <= 128)
+    testing.expect(t, v1 != v2)
+    testing.expect_value(t, len(PkceChallenge(v1, out[:])), 43)
+}
+
+@(test)
+test_a_slow_down_answer_waits_a_whole_longer_interval_from_now :: proc(t: ^testing.T) {
+    device: DeviceCode = {interval = 5}
+    deviceSchedule(&device)
+    wait: f64 = time.duration_seconds(time.tick_diff(time.tick_now(), device.next_poll))
+    testing.expect(t, wait > 5.5 && wait <= 6.01, "an interval and a second of margin")
+    // the answer slow_down: the interval grows by five and the next poll is counted again from now (it used to keep the old time, so every poll came too early)
+    device.interval += 5
+    deviceSchedule(&device)
+    wait = time.duration_seconds(time.tick_diff(time.tick_now(), device.next_poll))
+    testing.expect(t, wait > 10.5 && wait <= 11.01, "the new interval from now")
 }

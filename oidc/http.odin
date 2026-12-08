@@ -12,6 +12,7 @@ import "core:strconv"
 import "core:strings"
 import "core:time"
 import "../p2p"
+import "core:testing"
 
 // Per thread, so that a test that steps a provider in its own thread does not touch the requests of another thread.
 @(thread_local)
@@ -307,4 +308,85 @@ PostForm :: proc(url: string, form: string, buffer: []u8, basic_auth: string = "
         count += 1
     }
     return Request(url, "POST", headers[:count], transmute([]u8)form, buffer)
+}
+
+// ============================================================ tests
+
+@(test)
+test_urls_are_split_into_host_port_and_path :: proc(t: ^testing.T) {
+    secure, secure_ok := UrlParse("https://auth.example.com/o/authorize?a=1&b=2")
+    testing.expect(t, secure_ok && secure.secure)
+    testing.expect_value(t, secure.host, "auth.example.com")
+    testing.expect_value(t, secure.port, 443)
+    testing.expect_value(t, secure.path, "/o/authorize?a=1&b=2")
+
+    plain, plain_ok := UrlParse("http://127.0.0.1:48217/callback")
+    testing.expect(t, plain_ok && !plain.secure)
+    testing.expect_value(t, plain.host, "127.0.0.1")
+    testing.expect_value(t, plain.port, 48217)
+    testing.expect_value(t, plain.path, "/callback")
+
+    bare, bare_ok := UrlParse("http://localhost")
+    testing.expect(t, bare_ok)
+    testing.expect_value(t, bare.port, 80)
+    testing.expect_value(t, bare.path, "/")
+
+    // an IPv6 address has colons of its own: only a port after the bracket is a port
+    v6, v6_ok := UrlParse("http://[::1]:8080/x")
+    testing.expect(t, v6_ok)
+    testing.expect_value(t, v6.host, "[::1]")
+    testing.expect_value(t, v6.port, 8080)
+    v6_default, v6_default_ok := UrlParse("http://[::1]/x")
+    testing.expect(t, v6_default_ok)
+    testing.expect_value(t, v6_default.host, "[::1]")
+    testing.expect_value(t, v6_default.port, 80)
+
+    for bad in ([]string{"", "ftp://example.com", "example.com/path", "http://", "https:///path", "http://host:abc/", "javascript:alert(1)"}) {
+        _, ok := UrlParse(bad)
+        testing.expectf(t, !ok, "%q is not an address that can be requested", bad)
+    }
+}
+
+@(test)
+test_percent_encoding_and_forms :: proc(t: ^testing.T) {
+    builder: strings.Builder
+    defer strings.builder_destroy(&builder)
+    UrlEncode("AZaz09-._~", &builder)
+    testing.expect_value(t, strings.to_string(builder), "AZaz09-._~")
+    strings.builder_reset(&builder)
+    UrlEncode("a b&c=d/e?f#g+h%i", &builder)
+    testing.expect_value(t, strings.to_string(builder), "a%20b%26c%3Dd%2Fe%3Ff%23g%2Bh%25i")
+    strings.builder_reset(&builder)
+    UrlEncode("é€", &builder)                      // UTF-8 bytes, each encoded
+    testing.expect_value(t, strings.to_string(builder), "%C3%A9%E2%82%AC")
+    strings.builder_reset(&builder)
+    UrlEncode("", &builder)
+    testing.expect_value(t, strings.builder_len(builder), 0)
+
+    form: strings.Builder
+    defer strings.builder_destroy(&form)
+    FormField(&form, "grant_type", "authorization_code")
+    FormField(&form, "redirect_uri", "http://127.0.0.1:1/cb")
+    FormField(&form, "empty", "")
+    testing.expect_value(t, strings.to_string(form), "grant_type=authorization_code&redirect_uri=http%3A%2F%2F127.0.0.1%3A1%2Fcb&empty=")
+}
+
+@(test)
+test_query_values_are_found_and_decoded :: proc(t: ^testing.T) {
+    out: [64]u8
+    query: string = "code=ab%2Fc&state=x+y&empty=&error=access_denied&state=second"
+    testing.expect_value(t, QueryValue(query, "code", out[:]), "ab/c")
+    testing.expect_value(t, QueryValue(query, "state", out[:]), "x y")      // `+` is a space, and the first of two wins
+    testing.expect_value(t, QueryValue(query, "empty", out[:]), "")
+    testing.expect_value(t, QueryValue(query, "error", out[:]), "access_denied")
+    testing.expect_value(t, QueryValue(query, "missing", out[:]), "")
+    testing.expect_value(t, QueryValue(query, "cod", out[:]), "")           // a name is not a prefix match
+    testing.expect_value(t, QueryValue("", "code", out[:]), "")
+    // an escape that is not one stays as it is; one at the very end is decoded
+    testing.expect_value(t, QueryValue("a=100%&b=%zz&c=%41", "a", out[:]), "100%")
+    testing.expect_value(t, QueryValue("a=100%&b=%zz&c=%41", "b", out[:]), "%zz")
+    testing.expect_value(t, QueryValue("a=100%&b=%zz&c=%41", "c", out[:]), "A")
+    // the output is the caller's: a value that does not fit is cut, never written past the end
+    small: [4]u8
+    testing.expect_value(t, QueryValue("v=abcdefgh", "v", small[:]), "abcd")
 }

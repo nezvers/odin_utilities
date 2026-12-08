@@ -8,6 +8,7 @@ package spacetimedb
 // A server frame starts with one byte of compression (0: none): ask for `compression=None` when connecting (connection.odin does) and `ServerFrame` strips the byte.
 
 import "base:runtime"
+import "core:testing"
 
 PROTOCOL_V2 :: "v2.bsatn.spacetimedb"
 // Version 3 has the same messages and lets the server put several of them, one after the other, into one websocket frame (see ServerMessageDecodeNext)
@@ -358,4 +359,169 @@ readTransactionUpdate :: proc(reader: ^Reader, allocator: runtime.Allocator) -> 
         update.query_sets[i].tables = entries[:]
     }
     return update
+}
+
+// ============================================================ tests
+
+@(test)
+test_client_messages_are_encoded_as_the_protocol_has_them :: proc(t: ^testing.T) {
+    buffer: [128]u8
+    writer: Writer = WriterMake(buffer[:])
+    queries: [1]string = {"SELECT * FROM person"}
+    EncodeSubscribe(&writer, 7, 1, queries[:])
+    bytes: []u8 = WriterBytes(&writer)
+    testing.expect_value(t, bytes[0], 0)                       // the tag of Subscribe
+    reader: Reader = ReaderMake(bytes[1:])
+    testing.expect_value(t, ReadU32(&reader), 7)
+    testing.expect_value(t, ReadU32(&reader), 1)
+    testing.expect_value(t, ReadLength(&reader), 1)
+    testing.expect_value(t, ReadString(&reader), "SELECT * FROM person")
+    WriterReset(&writer)
+    arguments: [32]u8
+    args: Writer = WriterMake(arguments[:])
+    WriteString(&args, "Ada")
+    EncodeCallReducer(&writer, 9, "add", WriterBytes(&args))
+    reader = ReaderMake(WriterBytes(&writer))
+    testing.expect_value(t, ReadTag(&reader), 3)
+    testing.expect_value(t, ReadU32(&reader), 9)
+    testing.expect_value(t, ReadU8(&reader), 0)                // flags
+    testing.expect_value(t, ReadString(&reader), "add")
+    testing.expect_value(t, len(ReadBytes(&reader)), 4 + 3)
+}
+
+@(test)
+test_server_messages_are_decoded_from_frames :: proc(t: ^testing.T) {
+    arena: runtime.Arena
+    allocator: runtime.Allocator = runtime.arena_allocator(&arena)
+    defer runtime.arena_destroy(&arena)
+    buffer: [512]u8
+    // an InitialConnection
+    writer: Writer = WriterMake(buffer[:])
+    WriteU8(&writer, COMPRESSION_NONE)
+    WriteTag(&writer, 0)
+    identity: Identity
+    identity[0], identity[1], identity[2] = 1, 2, 3
+    WriteIdentity(&writer, identity)
+    connection: ConnectionId
+    connection[0], connection[1], connection[2] = 9, 8, 7
+    WriteConnectionId(&writer, connection)
+    WriteString(&writer, "token-text")
+    body, framed := ServerFrame(WriterBytes(&writer))
+    testing.expect(t, framed)
+    message, ok := ServerMessageDecode(body, allocator)
+    testing.expect(t, ok)
+    initial, is_initial := message.(InitialConnection)
+    testing.expect(t, is_initial && initial.identity == identity && initial.connection_id == connection && initial.token == "token-text")
+    // a compressed frame is refused, a truncated message is not a message
+    compressed_frame: [2]u8 = {COMPRESSION_BROTLI, 0}
+    _, compressed := ServerFrame(compressed_frame[:])
+    testing.expect(t, !compressed)
+    _, truncated := ServerMessageDecode(body[:10], allocator)
+    testing.expect(t, !truncated)
+    // a TransactionUpdate: one query set, the table person with an insert (two rows of fixed size 4) and a delete
+    WriterReset(&writer)
+    WriteTag(&writer, 4)
+    WriteLength(&writer, 1)
+    WriteU32(&writer, 1)                    // query set id
+    WriteLength(&writer, 1)                 // tables
+    WriteString(&writer, "person")
+    WriteLength(&writer, 1)                 // row updates of the table
+    WriteTag(&writer, 0)                    // persistent
+    WriteTag(&writer, 0)                    // inserts: FixedSize
+    WriteU16(&writer, 4)
+    WriteBytes(&writer, {1, 0, 0, 0, 2, 0, 0, 0})
+    WriteTag(&writer, 1)                    // deletes: RowOffsets
+    WriteLength(&writer, 1)
+    WriteU64(&writer, 0)
+    WriteBytes(&writer, {9, 9})
+    message, ok = ServerMessageDecode(WriterBytes(&writer), allocator)
+    testing.expect(t, ok)
+    update, is_update := message.(TransactionUpdate)
+    testing.expect(t, is_update && len(update.query_sets) == 1 && len(update.query_sets[0].tables) == 1)
+    table: TableUpdate = update.query_sets[0].tables[0]
+    testing.expect_value(t, table.table, "person")
+    testing.expect_value(t, RowListCount(table.inserts), 2)
+    testing.expect_value(t, RowListRow(table.inserts, 1)[0], 2)
+    testing.expect_value(t, RowListCount(table.deletes), 1)
+    testing.expect_value(t, len(RowListRow(table.deletes, 0)), 2)
+    testing.expect(t, RowListRow(table.inserts, 2) == nil)
+    // a reducer result that failed
+    WriterReset(&writer)
+    WriteTag(&writer, 6)
+    WriteU32(&writer, 5)
+    WriteI64(&writer, 123456)
+    WriteTag(&writer, 3)
+    WriteString(&writer, "no such reducer")
+    message, ok = ServerMessageDecode(WriterBytes(&writer), allocator)
+    result, is_result := message.(ReducerResult)
+    testing.expect(t, ok && is_result && result.request_id == 5 && result.outcome == .INTERNAL_ERROR && result.message == "no such reducer" && result.timestamp == 123456)
+    // a tag that is not a message
+    unknown_bytes: [1]u8 = {200}
+    _, unknown := ServerMessageDecode(unknown_bytes[:], allocator)
+    testing.expect(t, !unknown)
+}
+
+// Protocol v3: one frame holds several messages one after the other. They come out in order, the bytes after the last are empty, and a frame of v2 (one message) is the same case.
+@(test)
+test_a_frame_of_protocol_v3_holds_several_messages :: proc(t: ^testing.T) {
+    arena: runtime.Arena
+    allocator: runtime.Allocator = runtime.arena_allocator(&arena)
+    defer runtime.arena_destroy(&arena)
+    buffer: [512]u8
+    writer: Writer = WriterMake(buffer[:])
+    WriteTag(&writer, 6)                    // ReducerResult, failed
+    WriteU32(&writer, 5)
+    WriteI64(&writer, 1)
+    WriteTag(&writer, 3)
+    WriteString(&writer, "first")
+    WriteTag(&writer, 1)                    // SubscribeApplied without tables
+    WriteU32(&writer, 7)
+    WriteU32(&writer, 8)
+    WriteLength(&writer, 0)
+    WriteTag(&writer, 6)                    // another ReducerResult
+    WriteU32(&writer, 6)
+    WriteI64(&writer, 2)
+    WriteTag(&writer, 3)
+    WriteString(&writer, "third")
+
+    rest: []u8 = WriterBytes(&writer)
+    first, first_rest, first_ok := ServerMessageDecodeNext(rest, allocator)
+    result, is_result := first.(ReducerResult)
+    testing.expect(t, first_ok && is_result && result.request_id == 5 && result.message == "first")
+    second, second_rest, second_ok := ServerMessageDecodeNext(first_rest, allocator)
+    applied, is_applied := second.(SubscribeApplied)
+    testing.expect(t, second_ok && is_applied && applied.request_id == 7 && applied.query_set_id == 8)
+    third, third_rest, third_ok := ServerMessageDecodeNext(second_rest, allocator)
+    last, is_last := third.(ReducerResult)
+    testing.expect(t, third_ok && is_last && last.request_id == 6 && last.message == "third")
+    testing.expect_value(t, len(third_rest), 0)
+
+    // the old call decodes the first message of a frame, a cut second message is not read as a whole frame
+    again, again_ok := ServerMessageDecode(WriterBytes(&writer), allocator)
+    _, is_again := again.(ReducerResult)
+    testing.expect(t, again_ok && is_again)
+    _, _, cut_ok := ServerMessageDecodeNext(second_rest[:6], allocator)
+    testing.expect(t, !cut_ok)
+}
+
+@(test)
+test_procedure_and_batch_messages_are_encoded :: proc(t: ^testing.T) {
+    buffer: [128]u8
+    writer: Writer = WriterMake(buffer[:])
+    EncodeCallProcedure(&writer, 4, "score", {1, 2})
+    reader: Reader = ReaderMake(WriterBytes(&writer))
+    testing.expect_value(t, ReadTag(&reader), 4)
+    testing.expect_value(t, ReadU32(&reader), 4)
+    testing.expect_value(t, ReadU8(&reader), 0)
+    testing.expect_value(t, ReadString(&reader), "score")
+    WriterReset(&writer)
+    ids: [2]u32 = {5, 6}
+    first, second: [1]string = {"SELECT * FROM a"}, {"SELECT * FROM b"}
+    sets: [2][]string = {first[:], second[:]}
+    EncodeSubscribeBatch(&writer, 3, ids[:], sets[:])
+    reader = ReaderMake(WriterBytes(&writer))
+    testing.expect_value(t, ReadTag(&reader), 5)
+    testing.expect_value(t, ReadU32(&reader), 3)
+    testing.expect_value(t, ReadLength(&reader, 1), 2)
+    testing.expect_value(t, ReadU32(&reader), 5)
 }

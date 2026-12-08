@@ -6,6 +6,8 @@ package webrtc
 // What the page sends may come in pieces (it fills its packets), those are put together here.
 
 import "core:crypto"
+import "core:net"
+import "core:testing"
 
 SCTP_PORT :: 5000
 SCTP_HEADER :: 12
@@ -455,4 +457,79 @@ SctpSendSack :: proc(rtc: ^WebRtc) {
     }
     put_u16(body[8:], u16(count))
     SctpSendChunk(rtc, sctp.peer_tag, CHUNK_SACK, 0, body[:12 + count * 4])
+}
+
+// ============================================================ tests
+
+@(test)
+Crc32cKnownAnswerTest :: proc(t: ^testing.T) {
+    digits: string = "123456789"
+    testing.expect_value(t, crc32c(transmute([]byte)digits), u32(0xE3069283))
+}
+
+// Pieces of a message in any order give the message, once
+@(test)
+FragmentsTest :: proc(t: ^testing.T) {
+    rtc: ^WebRtc = new(WebRtc)
+    defer free(rtc)
+    rtc.sctp.phase, rtc.sctp.tag, rtc.sctp.received = .ESTABLISHED, 7, 99
+    send :: proc(rtc: ^WebRtc, tsn: u32, flags: u8, text: string) {
+        body: [64]byte
+        put_u32(body[0:], tsn)
+        put_u32(body[8:], PPID_BINARY)
+        length: int = 12 + copy(body[12:], text)
+        SctpData(rtc, flags, body[:length])
+    }
+    send(rtc, 102, DATA_END, "three")
+    send(rtc, 100, DATA_BEGIN, "one ")
+    testing.expect_value(t, rtc.inbox_count, 0)
+    send(rtc, 101, 0, "two ")
+    send(rtc, 101, 0, "two ")
+    buffer: [64]byte
+    length: int = WebRtcReceive(rtc, buffer[:])
+    testing.expect_value(t, string(buffer[:length]), "one two three")
+    testing.expect_value(t, WebRtcReceive(rtc, buffer[:]), 0)
+    testing.expect_value(t, rtc.sctp.received, u32(102))
+}
+
+// One datagram full of questions gets one answer
+@(test)
+OneAnswerAPacketTest :: proc(t: ^testing.T) {
+    rtc: ^WebRtc = new(WebRtc)
+    defer free(rtc)
+    sent: int
+    rtc.output = {user = &sent, send = proc(user: rawptr, to: net.Endpoint, data: []byte) { (cast(^int)user)^ += 1 }}
+    rtc.has_remote, rtc.state, rtc.dtls.phase = true, .OPEN, .CONNECTED
+    rtc.sctp.phase, rtc.sctp.tag = .ESTABLISHED, 7
+    packet: [SCTP_HEADER + 40 * 8]byte
+    put_u32(packet[4:], 7)
+    for i in 0 ..< 40 {
+        at: int = SCTP_HEADER + i * 8
+        packet[at] = CHUNK_HEARTBEAT
+        put_u16(packet[at + 2:], 8)
+    }
+    SctpPacket(rtc, packet[:])
+    testing.expect_value(t, sent, 1)
+}
+
+// SCTP is set up by the cookie we gave out, not by any packet that says so
+@(test)
+SctpCookieTest :: proc(t: ^testing.T) {
+    rtc: ^WebRtc = new(WebRtc)
+    defer free(rtc)
+    rtc.state, rtc.sctp.phase, rtc.sctp.tag = .CONNECTING, .COOKIE_WAIT, 0x01020305
+    packet: [SCTP_HEADER + 8]byte
+    put_u32(packet[4:], rtc.sctp.tag)
+    packet[SCTP_HEADER] = CHUNK_COOKIE_ACK                      // nothing was echoed
+    put_u16(packet[SCTP_HEADER + 2:], 4)
+    SctpPacket(rtc, packet[:SCTP_HEADER + 4])
+    testing.expect_value(t, rtc.sctp.phase, SctpPhase.COOKIE_WAIT)
+    packet[SCTP_HEADER] = CHUNK_COOKIE_ECHO
+    put_u16(packet[SCTP_HEADER + 2:], 8)
+    put_u32(packet[SCTP_HEADER + 4:], 0xDEADBEEF)               // not ours
+    SctpPacket(rtc, packet[:])
+    testing.expect_value(t, rtc.sctp.phase, SctpPhase.COOKIE_WAIT)
+    put_u32(packet[SCTP_HEADER + 4:], rtc.sctp.tag)
+    SctpPacket(rtc, packet[:])
+    testing.expect_value(t, rtc.sctp.phase, SctpPhase.ESTABLISHED)
 }
