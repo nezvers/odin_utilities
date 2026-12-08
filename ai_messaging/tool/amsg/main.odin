@@ -100,6 +100,7 @@ paste_length: int
 paste_overflow: bool
 
 main :: proc() {
+    ConsoleUtf8()
     if len(os.args) == 2 && os.args[1] == "--mcp-bridge" {
         ai.McpServe()                                  // started by the agent's Claude Code: the channel as tools, nothing else on stdout
         return
@@ -1322,7 +1323,11 @@ ShowSession :: proc(out: ^ai.SessionOut) {
     switch out.kind {
     case .PARTIAL, .WRITTEN:
     case .INFO, .NOTE:
-        fmt.printfln("* %s", text)
+        if strings.has_prefix(text, ai.QUESTION_BOX) {
+            fmt.println(text)
+        } else {
+            fmt.printfln("* %s", text)
+        }
     case .REPLY:
         fmt.printfln("<agent> %s", text)
     case .TOOL:

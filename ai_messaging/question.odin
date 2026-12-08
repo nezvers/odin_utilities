@@ -14,13 +14,28 @@ QuestionKind :: enum {
     CHANGE,                              // a file of the working folder
 }
 
+QUESTION_BOX :: "╭─"                    // what a question starts with: a front end shows it without its own marks
+QUESTION_WIDTH :: 56
+
 // The question as the person reads it (temp allocator). `what` is the whole of what would happen.
-QuestionText :: proc(rules: ^AllowRules, folder: string, who: string, kind: QuestionKind, subject: string, what: string) -> string {
+QuestionText :: proc(rules: ^AllowRules, folder: string, kind: QuestionKind, subject: string, what: string) -> string {
     out: strings.Builder = strings.builder_make(context.temp_allocator)
-    fmt.sbprintf(&out, "%s wants to:", who)
-    rest: string = what
+    title: string = "Run a command on this computer?" if kind == .RUN else ("Change a file?" if kind == .CHANGE else "Allow this on this computer?")
+    fmt.sbprintf(&out, "%s %s ", QUESTION_BOX, title)
+    for _ in 0 ..< QUESTION_WIDTH - len(title) - 4 {
+        strings.write_string(&out, "─")
+    }
+    // the title says what the first word would
+    rest: string = strings.trim_prefix(strings.trim_prefix(what, "run: "), "change ")
     for line in strings.split_lines_iterator(&rest) {
-        fmt.sbprintf(&out, "\n  |  %s", line)
+        fmt.sbprintf(&out, "\n│   %s", line)
+    }
+    if kind == .RUN {
+        fmt.sbprintf(&out, "\n│   in %s", folder)
+    }
+    strings.write_string(&out, "\n╰")
+    for _ in 0 ..< QUESTION_WIDTH - 1 {
+        strings.write_string(&out, "─")
     }
     strings.write_string(&out, "\n  1) Yes")
     if suggestion := RuleSuggestion(rules, folder, kind, subject); suggestion != "" {
@@ -85,7 +100,11 @@ QuestionAnswer :: proc(s: ^Session, line: string, now_ms: i64) -> bool {
 @(test)
 QuestionTextTest :: proc(t: ^testing.T) {
     rules: ^AllowRules = new(AllowRules, context.temp_allocator)
-    said: string = QuestionText(rules, ".", "the agent", .RUN, "make x", "run: make x")
-    testing.expect(t, strings.contains(said, "|  run: make x") && strings.contains(said, "2) Yes, and don't ask again for: make x *"), said)
-    testing.expect(t, !strings.contains(QuestionText(rules, ".", "the agent", .OTHER, "", "read /x"), "2)"))
+    said: string = QuestionText(rules, "/work", .RUN, "make x", "run: make x")
+    testing.expect(t, strings.has_prefix(said, "╭─ Run a command on this computer? ─"), said)
+    testing.expect(t, strings.contains(said, "\n│   make x\n│   in /work\n╰─"), said)
+    testing.expect(t, strings.contains(said, "2) Yes, and don't ask again for: make x *"), said)
+    changed: string = QuestionText(rules, "/work", .CHANGE, "a", "change a\n- 1\n+ 2")
+    testing.expect(t, strings.contains(changed, "Change a file?") && strings.contains(changed, "\n│   a\n│   - 1\n│   + 2\n╰"), changed)
+    testing.expect(t, !strings.contains(QuestionText(rules, ".", .OTHER, "", "read /x"), "2)"))
 }
