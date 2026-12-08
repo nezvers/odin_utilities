@@ -8,6 +8,7 @@ package main
 // counts from when the game wanted to send it.
 
 import "core:fmt"
+import "core:mem"
 import "core:net"
 import "core:slice"
 import p2p "../.."
@@ -95,6 +96,12 @@ Result :: struct {
     packets_per_second, kilobytes_per_second: f32,      // of one side, headers included
 }
 
+// in place: `line^ = {...}` would build the whole line (12 MB) on the stack first
+line_reset :: proc(delay_ms, jitter_ms: int) {
+    mem.zero_item(line)
+    line.delay_ms, line.jitter_ms, line.state = delay_ms, jitter_ms, 12345
+}
+
 connect :: proc(a, b: ^p2p.Link, config: p2p.LinkConfig) -> bool {
     for &end, i in line.ends {
         end.endpoint = {address = net.IP4_Address{10, 0, 0, u8(i + 1)}, port = 4000 + i}
@@ -117,7 +124,7 @@ connect :: proc(a, b: ^p2p.Link, config: p2p.LinkConfig) -> bool {
 }
 
 run :: proc(test: Case) -> (result: Result, ok: bool) {
-    line^ = {delay_ms = test.delay_ms, jitter_ms = test.jitter_ms, state = 12345}
+    line_reset(test.delay_ms, test.jitter_ms)
     a, b: ^p2p.Link = new(p2p.Link), new(p2p.Link)
     defer { free(a); free(b) }
     connect(a, b, {no_repeat = test.no_repeat}) or_return       // without loss: only the traffic is measured
@@ -169,7 +176,7 @@ run :: proc(test: Case) -> (result: Result, ok: bool) {
 
 // One side sends full size reliable messages as fast as the Link takes them (a file transfer).
 bulk :: proc(delay_ms, loss_percent, bytes_per_ms: int) {
-    line^ = {delay_ms = delay_ms, jitter_ms = 5, state = 12345}
+    line_reset(delay_ms, 5)
     a, b: ^p2p.Link = new(p2p.Link), new(p2p.Link)
     defer { free(a); free(b) }
     if !connect(a, b, {}) { return }

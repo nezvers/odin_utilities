@@ -210,7 +210,7 @@ echoUdp :: proc(udp: net.UDP_Socket) -> (answered: int) {
 }
 
 anyConnected :: proc(link: ^p2p.Link) -> bool {
-    for peer in link.peers { if peer.state == .CONNECTED { return true } }
+    for &peer in link.peers { if peer.state == .CONNECTED { return true } }
     return false
 }
 

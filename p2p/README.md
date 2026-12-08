@@ -100,7 +100,7 @@ To try two computers without anybody at the keys, `odin run tool/coinbot -- --ho
 
 ## Use
 ```odin
-link: ^p2p.Link = new(p2p.Link)               // ~1.1 MB of fixed storage (8 peers x two 64 KB windows, inbox, relay state): place it once
+link: ^p2p.Link = new(p2p.Link)               // ~4.4 MB of fixed storage (8 peers x two windows of 256 KB, inbox, relay state): place it once
 p2p.LinkInit(link)                            // opens the IPv4 socket and, when the computer has it, the IPv6 one
 servers: [p2p.STUN_MAX_SERVERS]net.Endpoint
 count: int = p2p.LinkResolveStun(servers[:])    // blocking DNS, do it at start
@@ -160,7 +160,7 @@ Every packet after the 10 byte header is sealed (XSalsa20-Poly1305, the NaCl cod
   hold the code cannot read, forge or replay a packet. The code is therefore a secret: pass it privately (a chat message is fine, a public page is not).
 - **Keys.** One key per pair of members: `sha256("p2p-link-v1:" + secret + both ids)`. The nonce is a 64 bit packet counter plus the direction, so the two ends of a pair
   never repeat one; the counter starts at a random value.
-- **Replay.** A window of 64 counters: a packet that was seen, or is more than 63 behind the newest, is dropped. The kind of the packet is also inside the seal, so
+- **Replay.** A window of 4096 counters: a packet that was seen, or is 4096 or more behind the newest, is dropped. The kind of the packet is also inside the seal, so
   changing it in the header (which is not covered by the tag) does nothing.
 - **What an observer still learns:** who talks to whom (addresses, or the relay keys), how much, and when. A relay sees the same.
 - **Cost:** 8 bytes counter + 1 byte kind + 16 bytes tag per packet, one HSalsa20 and one XSalsa20 pass; `MAX_PAYLOAD` is still 1000 bytes (a datagram stays under about 1050).
@@ -251,7 +251,7 @@ Nothing here depends on one company: the relay is one candidate path among other
   between "moved" and "changed protocol"). A relay that demands something this client does not have (a client certificate, a login) is not usable.
 
 ## Reliable channel
-Selective repeat over a window of 64 messages. The receiver keeps messages that arrive early and says exactly which ones it has (next expected sequence + a 64 bit mask), on every
+Selective repeat over a window of 256 messages. The receiver keeps messages that arrive early and says exactly which ones it has (next expected sequence + a mask of up to 32 bytes, none when nothing is missing), on every
 reliable message it sends back and in an ACK of its own at the next `LinkUpdate`. Messages come out of `LinkReceive` once and in order; a peer that acknowledges nothing for 6 s is lost.
 
 How a loss is repaired, fastest first:
@@ -260,7 +260,7 @@ How a loss is repaired, fastest first:
 2. **Gap**: a message sent before one that was already acknowledged, and older than a round trip, is resent at once.
 3. **Timer**: the round trip plus four times its variation (for the last messages of a burst, where nothing later tells more), doubling from the second resend.
 
-Bulk data: at most 16 KB is unacknowledged at first, between 4 and 64 KB later. It shrinks while the round trip is well above the best one seen (a queue is building on the line) and grows
+Bulk data: at most 16 KB is unacknowledged at first, between 4 and 256 KB later (64 KB through a relay). It shrinks while the round trip is well above the best one seen (a queue is building on the line) and grows
 while it holds the sender back; `LinkSend` returns false at the limit as it does for a full window.
 
 Delay of a message in ms on a simulated line (`odin run tool/bench`: a 100 byte reliable message every 16 ms each way, 1 in 100 is slower than the p99 column):
@@ -272,9 +272,13 @@ Delay of a message in ms on a simulated line (`odin run tool/bench`: a 100 byte 
 | 40 ms, 10% | 64 | 136 | 216 |
 | 100 ms, 2% | 120 | 128 | 136 |
 
+Bulk data on the same simulated line, 40 ms one way and the program updating every 16 ms: 2.5 MB/s without loss, 1.3 MB/s with 2% loss, 900 kB/s of a line that carries 1000. Over real
+loopback sockets between two Links in one program: 97 MB/s updating every millisecond, 7 MB/s updating every 16.7 ms. The rate is at most the unacknowledged bytes per round trip, and a
+round trip includes the waits for the next `LinkUpdate` at both ends, so update often while data flows.
+
 ### Lanes
 `LinkSend(link, peer, data, true, now, lane)` with `lane` 0 to 3: messages arrive in the order of sending **within their lane**. A lost message holds back only later ones of its lane.
-Keep the game on lane 0 and put bulk data elsewhere: lanes other than 0 may fill only 48 of the 64 slots, and lane 0 may go 4 KB past the limit of unacknowledged bytes.
+Keep the game on lane 0 and put bulk data elsewhere: lanes other than 0 may fill only 240 of the 256 slots, and lane 0 may go 4 KB past the limit of unacknowledged bytes.
 
 ### Several messages in one datagram
 Every datagram costs about 60 bytes of headers and encryption. With `LinkConfig.pack` set, `LinkSend` only collects and `LinkFlush(link, now)`, called after the sends of a frame, sends
@@ -358,7 +362,7 @@ CertificateVerify signature (ECDSA P-256 / P-384, RSA-PSS, Ed25519) that it hold
 
 ## Tests
 ```
-odin test . -strict-style -vet                 # 64 tests: codes, STUN/TURN/PCP/NAT-PMP/UPnP parsing against independent values and fake routers,
+odin test . -strict-style -vet                 # 81 tests: codes, STUN/TURN/PCP/NAT-PMP/UPnP parsing against independent values and fake routers,
                                                  # 36 NAT pairs, NAT measurement, relay and renewal, IPv6, loss, failure timeouts
 odin run tool/chat -- selftest [--upnp]      # both ends in one process, real STUN servers, real LAN addresses, 20% loss
 odin run tool/chat -- host Ann               # computer 1 (flags: --upnp --turn host:port user pass --relay-only --no-ipv6 --find-relay --wireguard)

@@ -129,9 +129,10 @@ LinkSealTest :: proc(t: ^testing.T) {
         b.secret[i] = u8(i + 1)
         other.secret[i] = u8(i + 100)                                // a stranger that does not have the code
     }
-    a.peers[0] = {state = .CONNECTED, id = b.id}
-    b.peers[0] = {state = .CONNECTED, id = a.id}
-    other.peers[0] = {state = .CONNECTED, id = a.id}
+    // field by field: a whole Peer built on the stack is too large for it
+    a.peers[0].state, a.peers[0].id = .CONNECTED, b.id
+    b.peers[0].state, b.peers[0].id = .CONNECTED, a.id
+    other.peers[0].state, other.peers[0].id = .CONNECTED, a.id
     PeerKeyMake(a, &a.peers[0])
     PeerKeyMake(b, &b.peers[0])
     PeerKeyMake(other, &other.peers[0])
@@ -166,19 +167,29 @@ LinkSealTest :: proc(t: ^testing.T) {
     // our own packet sent back to us is not accepted either (the direction is part of the nonce)
     testing.expect_value(t, PeerOpen(a, &a.peers[0], datagram[:mine], plain[:]), 0)
 
-    // the replay window: out of order inside 64 is fine, once each; far behind is refused
-    a.peers[0].send_counter = 1000
+    // the replay window: out of order inside it is fine, once each (a whole send window may arrive shuffled); far behind is refused
+    testing.expect(t, REPLAY_BITS >= 4 * WINDOW)
     b.peers[0].recv_any = false
-    packets: [70][PACKET_HEADER + PACKET_CRYPTO + PACKET_EXTRA + MAX_PAYLOAD]byte
-    lengths: [70]int
-    for i in 0 ..< 70 {
-        lengths[i] = PeerSeal(a, &a.peers[0], .DATA, nil, nil, packets[i][:])
+    open_counter :: proc(a, b: ^Link, counter: u64) -> bool {
+        packet: [PACKET_HEADER + PACKET_CRYPTO + PACKET_EXTRA + 16]byte
+        plain: [1 + PACKET_EXTRA + MAX_PAYLOAD]byte
+        a.peers[0].send_counter = counter
+        length: int = PeerSeal(a, &a.peers[0], .DATA, nil, nil, packet[:])
+        return PeerOpen(b, &b.peers[0], packet[:length], plain[:]) > 0
     }
-    testing.expect(t, PeerOpen(b, &b.peers[0], packets[69][:lengths[69]], plain[:]) > 0)
-    testing.expect(t, PeerOpen(b, &b.peers[0], packets[40][:lengths[40]], plain[:]) > 0)
-    testing.expect_value(t, PeerOpen(b, &b.peers[0], packets[40][:lengths[40]], plain[:]), 0)
-    testing.expect_value(t, PeerOpen(b, &b.peers[0], packets[3][:lengths[3]], plain[:]), 0)          // 66 behind the newest
-    testing.expect(t, PeerOpen(b, &b.peers[0], packets[6][:lengths[6]], plain[:]) > 0)               // 63 behind
+    top: u64 = 100_000
+    testing.expect(t, open_counter(a, b, top))
+    testing.expect(t, open_counter(a, b, top - 300))
+    testing.expect(t, !open_counter(a, b, top - 300))
+    testing.expect(t, open_counter(a, b, top - (REPLAY_BITS - 1)))
+    testing.expect(t, !open_counter(a, b, top - REPLAY_BITS))
+    // moving on: what falls off is forgotten, what stays is remembered, and the places of the ones that left are free again
+    testing.expect(t, open_counter(a, b, top + 1000))
+    testing.expect(t, !open_counter(a, b, top - 300))
+    testing.expect(t, !open_counter(a, b, top))
+    testing.expect(t, open_counter(a, b, top + 1000 - 700))
+    testing.expect(t, open_counter(a, b, top + 3 * REPLAY_BITS))
+    testing.expect(t, open_counter(a, b, top + 3 * REPLAY_BITS - 300))
 }
 
 contains :: proc(haystack: []byte, needle: []byte) -> bool {
@@ -575,4 +586,48 @@ LinkStatsMeasureLossBothWaysTest :: proc(t: ^testing.T) {
     testing.expectf(t, host_view.loss_in > 0.15 && host_view.loss_in < 0.45, "the host sees the guest's packets missing, got %v", host_view.loss_in)
     testing.expectf(t, guest_view.loss_round > 0.15 && guest_view.loss_round < 0.5, "probes come back less often, got %v", guest_view.loss_round)
     testing.expect(t, guest_view.loss_in < 0.05, "what the host sends arrives")
+}
+
+// Far more than 64 small messages can be on the way, and one far ahead is acknowledged by itself while an older one is missing
+@(test)
+LinkWideWindowTest :: proc(t: ^testing.T) {
+    sender: ^Link = new(Link)
+    receiver: ^Link = new(Link)
+    defer { free(sender); free(receiver) }
+    from: ^Peer = &sender.peers[0]
+    to: ^Peer = &receiver.peers[0]
+    from.flight_limit = FLIGHT_MAX
+    count: int
+    for count < 1000 && PeerQueueReliableForTest(sender, from, count) {
+        count += 1
+    }
+    testing.expect_value(t, count, WINDOW)
+    testing.expect(t, WINDOW >= 256)
+
+    // message 0 is lost, 200 arrived
+    to.recv_have[200] = true
+    ack: [ACK_MAX]byte
+    length: int = PutAck(ack[:], to)
+    testing.expect_value(t, length, 3 + 25)         // as many mask bytes as it takes, no more
+    next, mask, size, ok := GetAck(ack[:length])
+    testing.expect(t, ok && next == 0 && size == length)
+    LinkHandleAck(from, next, mask, 1000)
+    testing.expect(t, from.send_acked[200])
+    testing.expect(t, !from.send_acked[199] && !from.send_acked[0])
+    testing.expect_value(t, from.send_count, WINDOW)
+
+    // nothing missing: the acknowledgement is three bytes
+    to.recv_have[200] = false
+    testing.expect_value(t, PutAck(ack[:], to), 3)
+    // a mask that says it is longer than the packet is refused
+    short: [4]byte = {0, 0, 9, 1}
+    _, _, _, accepted := GetAck(short[:])
+    testing.expect(t, !accepted)
+}
+
+@(private = "file")
+PeerQueueReliableForTest :: proc(link: ^Link, peer: ^Peer, value: int) -> bool {
+    link.config.pack = true             // queued only, nothing is sent: there is no socket
+    word: [2]byte = {u8(value), u8(value >> 8)}
+    return PeerQueueReliable(link, peer, nil, word[:], 0, 0, 0)
 }

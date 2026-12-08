@@ -13,7 +13,7 @@ import "core:hash"
 import "core:net"
 import serial "../serial"
 
-INVITE_VERSION :: u8(7)            // also stands for the packet format of the link
+INVITE_VERSION :: u8(8)            // also stands for the packet format of the link
 NAME_MAX :: 24
 SECRET_SIZE :: 16                   // the key material of a session: only an INVITE carries it
 MAX_CANDIDATES :: 6
