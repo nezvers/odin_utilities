@@ -42,6 +42,7 @@ AgentEventKind :: enum {
     NONE,
     READY,                               // the session started: text = the model that answers
     TEXT,                                // the agent says something (to the person at the keyboard)
+    PARTIAL,                             // a fragment of a TEXT that is still being written (AgentConfig.partial), as it comes: not trimmed
     TOOL,                                // the agent calls a tool: text = name and arguments, short
     TOOL_ERROR,                          // a tool call was refused or failed: text says why
     DONE,                                // the turn is over; `cost` is its price in US dollars; is_error + text when it went wrong
@@ -51,6 +52,7 @@ AgentEventKind :: enum {
 AgentEvent :: struct {
     kind: AgentEventKind,
     is_error: bool,
+    streamed: bool,                      // TEXT: its fragments came before it
     cost: f64,
     text: [AGENT_TEXT_MAX]byte,
     text_length: int,
@@ -68,6 +70,7 @@ AgentConfig :: struct {
     mcp_config: string,                  // file with the MCP server that gives it the channel (made by the session)
     prompt_file: string,                 // file with the text appended to the system prompt: who it is, what the channel is
     log_file: string,                    // stderr of Claude Code goes here ("" = nowhere)
+    partial: bool,                       // also the text while it is being written (PARTIAL events)
 }
 
 Agent :: struct {
@@ -85,6 +88,7 @@ Agent :: struct {
     model_length: int,
     sent: int,                           // messages given to it
     done: int,                           // turns it finished
+    block_streamed: bool,                // the reader thread's: fragments of the current text block were passed on
 }
 
 // A model name is a word of letters, digits and . _ : - [ ] only: it goes to a command line and comes from other people's requests too.
@@ -129,6 +133,9 @@ AgentCommand :: proc(config: AgentConfig, allocator := context.temp_allocator) -
     }
     if config.model != "" {
         append(&command, "--model", config.model)
+    }
+    if config.partial {
+        append(&command, "--include-partial-messages")
     }
     return command[:]
 }
@@ -259,12 +266,12 @@ AgentPoll :: proc(agent: ^Agent) -> (event: AgentEvent, ok: bool) {
 }
 
 @(private)
-AgentPush :: proc(agent: ^Agent, kind: AgentEventKind, text: string, is_error: bool = false, cost: f64 = 0) {
+AgentPush :: proc(agent: ^Agent, kind: AgentEventKind, text: string, is_error: bool = false, cost: f64 = 0, streamed: bool = false) {
     for {
         sync.mutex_lock(&agent.mutex)
         if agent.count < AGENT_EVENTS {
             event: ^AgentEvent = &agent.events[(agent.head + agent.count) % AGENT_EVENTS]
-            event^ = {kind = kind, is_error = is_error, cost = cost}
+            event^ = {kind = kind, is_error = is_error, cost = cost, streamed = streamed}
             event.text_length = min(len(text), AGENT_TEXT_MAX)
             copy(event.text[:event.text_length], text)
             agent.count += 1
@@ -278,7 +285,7 @@ AgentPush :: proc(agent: ^Agent, kind: AgentEventKind, text: string, is_error: b
 
 // Long text in pieces that fit an event, cut at a line end or a space when there is one.
 @(private)
-AgentPushText :: proc(agent: ^Agent, kind: AgentEventKind, text: string) {
+AgentPushText :: proc(agent: ^Agent, kind: AgentEventKind, text: string, streamed: bool = false) {
     rest: string = strings.trim_space(text)
     for len(rest) > 0 {
         piece: int = min(len(rest), AGENT_TEXT_MAX)
@@ -291,7 +298,7 @@ AgentPushText :: proc(agent: ^Agent, kind: AgentEventKind, text: string) {
                 piece -= 1
             }
         }
-        AgentPush(agent, kind, strings.trim_space(rest[:piece]))
+        AgentPush(agent, kind, strings.trim_space(rest[:piece]), streamed = streamed)
         rest = strings.trim_space(rest[piece:])
     }
 }
@@ -314,6 +321,32 @@ AgentLine :: proc(agent: ^Agent, line: []byte) {
             model, _ := object["model"].(json.String)
             AgentPush(agent, .READY, model)
         }
+    case "stream_event":
+        // only with --include-partial-messages: the text of a block comes in fragments, and the whole block follows as "assistant"
+        inner, _ := object["event"].(json.Object)
+        inner_kind, _ := inner["type"].(json.String)
+        switch inner_kind {
+        case "content_block_start":
+            agent.block_streamed = false
+        case "content_block_delta":
+            delta, _ := inner["delta"].(json.Object)
+            if delta_kind, _ := delta["type"].(json.String); delta_kind != "text_delta" {
+                return
+            }
+            rest, _ := delta["text"].(json.String)
+            for len(rest) > 0 {
+                piece: int = min(len(rest), AGENT_TEXT_MAX)
+                for piece > 0 && piece < len(rest) && rest[piece] & 0xC0 == 0x80 {
+                    piece -= 1
+                }
+                if piece == 0 {
+                    break
+                }
+                AgentPush(agent, .PARTIAL, rest[:piece])
+                agent.block_streamed = true
+                rest = rest[piece:]
+            }
+        }
     case "assistant":
         message, _ := object["message"].(json.Object)
         blocks, _ := message["content"].(json.Array)
@@ -323,7 +356,7 @@ AgentLine :: proc(agent: ^Agent, line: []byte) {
             switch block_kind {
             case "text":
                 text, _ := part["text"].(json.String)
-                AgentPushText(agent, .TEXT, text)
+                AgentPushText(agent, .TEXT, text, agent.block_streamed)
             case "tool_use":
                 name, _ := part["name"].(json.String)
                 input_text: string
@@ -446,6 +479,9 @@ AgentCommandTest :: proc(t: ^testing.T) {
     plain: []string = AgentCommand({command = "claude", model = "haiku", mcp_config = "c.json", prompt_file = "p.txt"})
     joined: string = strings.join(plain, " ", context.temp_allocator)
     testing.expect(t, strings.has_prefix(joined, "claude -p --input-format stream-json --output-format stream-json"))
+    testing.expect(t, !strings.contains(joined, "--include-partial-messages"))
+    streaming: string = strings.join(AgentCommand({mcp_config = "m.json", partial = true}), " ", context.temp_allocator)
+    testing.expect(t, strings.has_suffix(streaming, " --include-partial-messages"))
     testing.expect(t, strings.contains(joined, "--setting-sources= --strict-mcp-config --mcp-config c.json --tools= --allowedTools mcp__amsg"))
     testing.expect(t, strings.contains(joined, "--append-system-prompt-file p.txt --model haiku"))
     for argument in plain {

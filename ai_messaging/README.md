@@ -191,7 +191,7 @@ ai.MessengerCode(m, buffer[:])  /  ai.MessengerUseCode(m, text, p2p.LinkNow())  
 - Frames the host cannot pass on (receiver queue full) cancel that transfer instead of being lost silently (a lost frame would corrupt a file).
 
 ## 9. Tests
-- `odin test . -strict-style -vet` (56 tests, about 9 s, real loopback sockets; `P2P_LIVE=1` adds two tests over a real relay (a channel, and the two hosts race); delete the `ai_messaging.exe` it leaves behind):
+- `odin test . -strict-style -vet` (57 tests, about 9 s, real loopback sockets; `P2P_LIVE=1` adds two tests over a real relay (a channel, and the two hosts race); delete the `ai_messaging.exe` it leaves behind):
   - frame codec, safe file names, folder stream in any chunking, hostile folder streams, discovery beacon
   - pasted codes + text + a 300 KB file both ways + an empty file
   - three members found by name, forwarding, unique names, a file between guests through the host, ask / answer, a refusal with its reason, a member leaving
@@ -364,6 +364,8 @@ amsg my-team --name me --embed pc --embed-allow all --ask "run the tests and say
   only looking in the folder; `edit` files in the folder are free, commands and other places ask; `all` no questions. `--embed-dir` picks another folder. With `--ask` nobody can answer, so a question is a no.
 - **The lender** is asked (`--yes agent` / `--no agent`) unless the name is listed with `--lend` (needs the channel password) or `--allow-remote-agent` is given. It spends the lender's Claude Code usage. The
   agent there has none of Claude Code's own tools and runs in an empty private folder: it can only ask your computer. `--dismiss` ends it from either side; it also ends when either program leaves.
+- **The answer shows while it is written.** In `--json` the pieces are `agent_partial` events and the whole text still follows as `agent_text`. Text of a member or a note that arrives in between starts on its own
+  line, and the answer goes on after a new `<agent>`. Both ends need a build that has this; an older borrower gets each part when it is finished, as before.
 - **Looking around** is done by amsg itself, without a shell: `list_files` (a folder, or every file that fits a pattern such as `src/**/*.odin`) and `search_files` (a regular expression, `path:line: text`). Neither
   follows a link, both leave out `.git`, `node_modules` and `__pycache__` when they walk, skip binary files and files over 1 MB, and stop after 1.5 s, 20000 entries or about 14000 bytes of answer, saying so.
 - **Limits of a call:** a command is stopped after 2 minutes (`--remote-timeout` on your side) and the last 14000 bytes of its output come back; one write carries about 15000 bytes (more with append);

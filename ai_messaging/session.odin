@@ -87,6 +87,8 @@ SessionOutKind :: enum {
     REPLY,                               // the agent answers the person
     TOOL,                                // the agent uses a tool of the channel
     SAID,                                // what the agent sent to the channel ("to everybody: ...", "to bob: ...")
+    PARTIAL,                             // a fragment of an answer that is still being written: shown as it comes, without a line end
+    WRITTEN,                             // the whole of an answer whose fragments were shown: it ends their line
 }
 
 SessionOut :: struct {
@@ -220,6 +222,14 @@ SessionClose :: proc(s: ^Session, now_ms: i64) {
 SessionNote :: proc(s: ^Session, kind: SessionOutKind, text: string) {
     if kind == .INFO || kind == .NOTE {
         LogRecord(&s.log, p2p.LinkNow(), "n", "", "", text)
+    }
+    // fragments that wait are joined: many arrive at once after a slow moment, and the queue would drop them
+    if kind == .PARTIAL && s.out_count > 0 {
+        last: ^SessionOut = &s.out[(s.out_head + s.out_count - 1) % SESSION_OUT]
+        if last.kind == .PARTIAL && last.length + len(text) <= SESSION_OUT_MAX {
+            last.length += copy(last.text[last.length:], text)
+            return
+        }
     }
     if s.out_count >= SESSION_OUT {
         s.out_head = (s.out_head + 1) % SESSION_OUT
@@ -498,6 +508,7 @@ SessionStartAgent :: proc(s: ^Session, chosen: string, prompt: string, embedded:
         command = s.config.agent_command,
         model = chosen,
         tools = "" if embedded else s.config.agent_tools,
+        partial = embedded,                              // the borrower reads along while it writes
         working_dir = folder if embedded else s.config.agent_dir,
         mcp_config = config_path,
         prompt_file = prompt_path,
@@ -1183,7 +1194,7 @@ SessionUpdate :: proc(s: ^Session, now_ms: i64) {
             case .DONE:
                 // AgentPoll counted the turn already
                 LogRecord(&s.log, now_ms, "d", self_id, fmt.tprintf("%d.%d", s.runs, s.agent.done), fmt.tprintf("%.4f %d %s%s%s", event.cost, (now_ms - s.turn_start_ms) / 1000, "error" if event.is_error else "ok", " " if text != "" else "", text))
-            case .NONE, .READY, .ENDED:
+            case .NONE, .READY, .ENDED, .PARTIAL:
             }
         }
         switch event.kind {
@@ -1201,8 +1212,9 @@ SessionUpdate :: proc(s: ^Session, now_ms: i64) {
         case .TEXT:
             // its answer to the introduction is nothing the person asked for
             if s.embed.lend == .ACTIVE {
-                // for the borrower; here it is only news
-                EmbedPost(s, s.embed.guest, .REPLY, 0, text)
+                // for the borrower; here it is only news. The job says that the fragments of this text are with them already.
+                EmbedPost(s, s.embed.guest, .REPLY, 1 if event.streamed && !s.embed.stream_broken else 0, text)
+                s.embed.stream_broken = false
                 SessionNote(s, .NOTE, text)
             } else {
                 SessionNote(s, .REPLY if s.intro_done else .NOTE, text)
@@ -1213,6 +1225,11 @@ SessionUpdate :: proc(s: ^Session, now_ms: i64) {
                 s.turn_text_length += 1
             }
             s.turn_text_length += copy(s.turn_text[s.turn_text_length:], text)
+        case .PARTIAL:
+            // one that does not fit in the queue breaks the stream of this text: the whole of it is then sent to be shown
+            if s.embed.lend == .ACTIVE && !s.embed.stream_broken && !EmbedPost(s, s.embed.guest, .PARTIAL, 0, string(event.text[:event.text_length])) {
+                s.embed.stream_broken = true
+            }
         case .TOOL:
             SessionNote(s, .TOOL, text)
             s.turn_text_length = 0                                  // what came before a tool call was only narration
