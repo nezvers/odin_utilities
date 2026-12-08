@@ -179,7 +179,7 @@ ai.MessengerCode(m, buffer[:])  /  ai.MessengerUseCode(m, text, p2p.LinkNow())  
 - Frames the host cannot pass on (receiver queue full) cancel that transfer instead of being lost silently (a lost frame would corrupt a file).
 
 ## 9. Tests
-- `odin test . -strict-style -vet` (43 tests, about 9 s, real loopback sockets; `P2P_LIVE=1` adds two tests over a real relay (a channel, and the two hosts race); delete the `ai_messaging.exe` it leaves behind):
+- `odin test . -strict-style -vet` (49 tests, about 9 s, real loopback sockets; `P2P_LIVE=1` adds two tests over a real relay (a channel, and the two hosts race); delete the `ai_messaging.exe` it leaves behind):
   - frame codec, safe file names, folder stream in any chunking, hostile folder streams, discovery beacon
   - pasted codes + text + a 300 KB file both ways + an empty file
   - three members found by name, forwarding, unique names, a file between guests through the host, ask / answer, a refusal with its reason, a member leaving
@@ -336,6 +336,34 @@ several lines and end with `--end` (`--abort` drops them; a pasted line is cut a
 Newer and older builds read each other's files: a section a build does not know is left out and named, anything after the trigger name on the `## ` line is ignored, a higher version number is read as
 far as it is understood. A section is at most 4 KB. These texts spend your Claude Code usage like any message.
 
+### An agent of another device that works here
+You have no Claude Code (or no login, or no quota) on this computer, another computer of yours has. `--embed` makes the agent that runs THERE work HERE, as if you had started it in this terminal (`embed.odin`):
+what you type goes to it, its answers come back, and the commands it runs and the files it reads, writes and changes are on your computer, in the folder you started in.
+
+```sh
+# the computer with Claude Code (the lender)
+amsg my-team --name pc --headless --lend me            # AMSG_PASSWORD in the environment
+# your computer
+amsg my-team --name me --embed pc haiku
+amsg my-team --name me --embed pc --embed-allow all --ask "run the tests and say what failed"      # for a script or another agent: one task, the answer, exit code
+```
+
+- **What it may do here** (`--embed-allow`, also typed): `ask` (default) reading in the folder is free and everything else asks you (`--yes tool` / `--no tool`, no answer in 10 minutes is a no); `read`
+  only reading in the folder; `edit` files in the folder are free, commands and other places ask; `all` no questions. `--embed-dir` picks another folder. With `--ask` nobody can answer, so a question is a no.
+- **The lender** is asked (`--yes agent` / `--no agent`) unless the name is listed with `--lend` (needs the channel password) or `--allow-remote-agent` is given. It spends the lender's Claude Code usage. The
+  agent there has none of Claude Code's own tools and runs in an empty private folder: it can only ask your computer. `--dismiss` ends it from either side; it also ends when either program leaves.
+- **Limits of a call:** a command is stopped after 2 minutes (`--remote-timeout` on your side) and the last 14000 bytes of its output come back; one write carries about 15000 bytes (more with append);
+  a read file is at most 4 MB. One call at a time. Commands run with `cmd.exe` on Windows, `sh` elsewhere. Your Claude Code settings, hooks and permission rules do not apply: `--embed-allow` is the only gate.
+- **Trust:** the lender sees everything the agent reads on your computer, and decides what the agent is. Your side checks every call whatever their program does, but `all` is a shell for them: borrow only
+  from your own computers or people you would give one. The "in the folder" test is on the path text: a link inside the folder that points outside is followed.
+- Needs both programs from this version on.
+
+### The owner password
+The channel password is shared by everybody in the channel, and a member's name can be taken by any of them when you are away. A device that is started with `--owner-password` (or `AMSG_OWNER_PASSWORD`, which stays
+out of the process list) gives neither an agent (`--embed`) nor remote control by name (`--remote`) to a member who has not proved they know it too. It never travels: the device sends a random challenge, the answer is a keyed
+hash (key made with Argon2id), bound to both names. A member answers only the device they asked an agent of (`--embed`) or named with `--control pc` (for remote control). Whoever hosts the channel sees challenge and answer
+and could try passwords against them offline: use a long random one. A typed `--remote bob` is your own yes and needs no proof.
+
 ## 12. Reference: everything amsg understands
 
 ### On the command line
@@ -367,13 +395,17 @@ far as it is understood. A section is at most 4 KB. These texts spend your Claud
 | `--listen mentions|all|none` | what the channel passes to the agent without being asked (default `mentions`) |
 | `--allow-remote-agent` | say yes to every request of another member (start or end your agent, run a slash command on it): it spends your Claude Code usage |
 | `--prompts file` / `--prompt trigger=text` | your own prompts for your agent, all from one file or one at a time (`=@file` reads one from a file); section 11 |
+| `--embed name [model]` / `--embed-allow ask|read|edit|all` / `--embed-dir folder` | the agent of that member works here (section 11) |
+| `--ask "task"` | one line for the agent (`--embed` or `--agent`), print the answer, end: exit code 0 answered, 1 not |
+| `--lend name` | (repeatable) that name borrows an agent from this device without asking; needs a password |
+| `--owner-password P` / `--control device` | the second secret (or `AMSG_OWNER_PASSWORD`) / a device that may ask you to prove it (section 11) |
 | `--log DIR` | write the log of this instance (messages, typed lines, what the agent does, costs) into `DIR`, read it with `logview` (section 11) |
 | `--headless` | no keyboard: the standard input is not read, the program runs until it is closed (by `--close_group` of the host, or by killing it) |
 | `--remote name` | (repeatable) `name` controls this device whenever it joins; needs a password; see section 14, "An agent controls a PC remotely" |
 | `--remote-dir folder` / `--remote-timeout seconds` | the private folder remote commands run in / how long one may run (default 60) |
 
 Exit codes: 0 normal end, 1 the socket could not be opened (or `--version --check` says not up to date), 2 a wrong argument (the message says which).
-Environment: `AMSG_PASSWORD` (the password), `HTTPS_PROXY` / `ALL_PROXY` (the relay through a proxy), `AMSG_AGENT=1` (set by amsg for its agent's process: a program the agent starts gets the agent's help and cannot start a second member).
+Environment: `AMSG_PASSWORD` (the password), `AMSG_OWNER_PASSWORD` (neither is passed on to the programs amsg starts), `HTTPS_PROXY` / `ALL_PROXY` (the relay through a proxy), `AMSG_AGENT=1` (set by amsg for its agent's process: a program the agent starts gets the agent's help and cannot start a second member).
 
 ### Lines you type in a session
 A line is a command only when it starts with `--` and a letter; a leading space makes any line a plain message. Everything else (`/` lines included) is text to your agent, or to everybody when you have none.
@@ -392,6 +424,8 @@ A line is a command only when it starts with `--` and a letter; a leading space 
 | `--reconnect` | leave and join again (a lost host is replaced) |
 | `--version` | the version and the commit of this build |
 | `--help` | this list, short |
+| `--embed pc [model]` / `--embed-allow ...` | borrow an agent that works here / what it may do without asking |
+| `--yes tool` / `--no tool` | answer a call of the borrowed agent |
 | `--verbose` | switch between quiet and showing everything |
 | `--quit` | leave |
 | `--spawn [model]` / `--dismiss` | start or end your agent |

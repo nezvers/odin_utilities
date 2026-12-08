@@ -80,6 +80,15 @@ reopen_requested: bool
 excludes: [MAX_EXCLUDES]string
 exclude_count: int
 own_prompts: ^ai.Prompts
+embed_name: string                       // --embed: whose agent works here
+embed_model: string
+ask_text: string                         // --ask: one line for the agent, print the answer, end
+ask_sent: bool
+ask_since: i64
+lend_names: [dynamic]string
+control_names: [dynamic]string
+
+ASK_WAIT_MS :: 120000                    // how long --ask waits for the agent to be there
 paste_trigger: ai.PromptTrigger          // a prompt is being pasted: every line is part of it until --end
 pasting: bool
 paste: [ai.PROMPT_TEXT_MAX]byte
@@ -231,6 +240,45 @@ main :: proc() {
                 os.exit(2)
             }
             fmt.eprintln(message)                          // (names the sections a newer file has and this build left out)
+        case "--embed":
+            i += 1
+            if i >= len(os.args) || strings.has_prefix(os.args[i], "--") {
+                fmt.eprintln("--embed needs the name of the member whose agent works here")
+                os.exit(2)
+            }
+            embed_name = os.args[i]
+            if i + 1 < len(os.args) && !strings.has_prefix(os.args[i + 1], "--") && config.channel != "" {
+                i += 1
+                embed_model = os.args[i]
+            }
+        case "--embed-allow":
+            i += 1
+            allow, allow_ok := ai.EmbedAllowFromText(os.args[i] if i < len(os.args) else "")
+            if !allow_ok {
+                fmt.eprintln("--embed-allow needs ask, read, edit or all")
+                os.exit(2)
+            }
+            session_config.embed_allow = allow
+        case "--embed-dir":
+            i += 1
+            session_config.embed_dir = os.args[i] if i < len(os.args) else ""
+        case "--lend", "--control":
+            i += 1
+            if i >= len(os.args) || strings.has_prefix(os.args[i], "--") {
+                fmt.eprintfln("%s needs the name of a member", argument)
+                os.exit(2)
+            }
+            append(&lend_names if argument == "--lend" else &control_names, os.args[i])
+        case "--owner-password":
+            i += 1
+            session_config.owner_password = os.args[i] if i < len(os.args) else ""
+        case "--ask":
+            i += 1
+            ask_text = os.args[i] if i < len(os.args) else ""
+            if ask_text == "" {
+                fmt.eprintln("--ask needs the line for the agent")
+                os.exit(2)
+            }
         case "--headless":
             headless = true                                  // no keyboard: do not read the standard input, run until closed (remote.odin)
         case "--remote":
@@ -298,6 +346,28 @@ main :: proc() {
         }
         session_config.remote_names = strings.join(remote_names[:], ",")
     }
+    if len(lend_names) > 0 {
+        if config.password == "" {
+            fmt.eprintln("--lend NAME gives that name an agent on your account without asking: that needs a --password (or AMSG_PASSWORD) on the channel")
+            os.exit(2)
+        }
+        session_config.lend_names = strings.join(lend_names[:], ",")
+    }
+    session_config.control_names = strings.join(control_names[:], ",")
+    if session_config.owner_password == "" {
+        session_config.owner_password = os.get_env("AMSG_OWNER_PASSWORD", context.allocator)
+    }
+    if embed_name != "" && autostart_agent {
+        fmt.eprintln("--embed and --agent do not go together: one agent per terminal")
+        os.exit(2)
+    }
+    if ask_text != "" {
+        if embed_name == "" && !autostart_agent {
+            fmt.eprintln("--ask needs an agent to ask: --embed <member>, or --agent")
+            os.exit(2)
+        }
+        headless = true                                      // one line in, the answer out: the standard input is nobody's
+    }
     if config.channel == "" {
         fmt.eprintln("amsg --help lists everything. usage: amsg <channel> [--name N] [--dir received] [--auto-accept] [--host | --guest] [--no-lan] [--stun] [--max-mb N] [--json] [--exclude name] [--include-git] [--keep-exec] [--derp [N] | --derp-host name] [--derp-only] [--auto-reconnect] [--password P] [--agent [model]] [--agent-model M] [--agent-cmd claude] [--agent-tools Read,Glob] [--agent-dir agent_files] [--listen mentions|all|none] [--agent-trust ask|members|name,name] [--allow-remote-agent]")
         os.exit(2)
@@ -355,6 +425,15 @@ main :: proc() {
     if !headless {
         thread.create_and_start(ReadLines, context)
     }
+    if embed_name != "" {
+        message, ok := ai.EmbedStart(session, embed_name, embed_model, p2p.LinkNow())
+        if !ok {
+            fmt.eprintln(message)
+            os.exit(2)
+        }
+        Detail(message)
+    }
+    ask_since = p2p.LinkNow()
     Loop(m, config)
 }
 
@@ -454,13 +533,15 @@ ShowEvent :: proc(m: ^ai.Messenger, event: ^ai.Event) {
     case .MEMBER_LEFT:
         fmt.printfln("* %s left", text)
     case .TEXT:
+        // what a member wrote must not be able to drive the terminal
+        text = ai.RemoteClean(text)
         speaker: string = fmt.tprintf("%s's agent", name) if event.agent else name
         if event.to == ai.ALL {
             fmt.printfln("<%s> %s", speaker, text)
         } else {
             fmt.printfln("<%s> (to you) %s", speaker, text)
         }
-    case .AGENT_REQUEST, .AGENT_STATUS, .MODERATION, .AGENT_REPORT, .REMOTE_GRANT, .REMOTE_RUN, .REMOTE_OUT:   // the session says what it means (ShowSession)
+    case .AGENT_REQUEST, .AGENT_STATUS, .MODERATION, .AGENT_REPORT, .REMOTE_GRANT, .REMOTE_RUN, .REMOTE_OUT, .EMBED:   // the session says what it means (ShowSession)
     case .FILE_OFFERED:
         what: string = fmt.tprintf("the folder \"%s\" (%d files, %d bytes)", text, event.files, event.size) if event.folder else fmt.tprintf("the file \"%s\" (%d bytes)", text, event.size)
         fmt.printfln("* %s offers %s: --yes %d or --no %d", name, what, event.transfer, event.transfer)
@@ -491,7 +572,7 @@ ShowEventJson :: proc(m: ^ai.Messenger, event: ^ai.Event, text: string, name: st
         fmt.printfln(`{{"event":"left","id":%d,"name":%s}}`, event.member, Json(text))
     case .TEXT:
         fmt.printfln(`{{"event":"text","from":%s,"from_id":%d,"to":%s,"agent":%v,"text":%s}}`, Json(name), event.member, `"all"` if event.to == ai.ALL else `"you"`, event.agent, Json(text))
-    case .AGENT_REQUEST, .AGENT_STATUS, .MODERATION, .AGENT_REPORT, .REMOTE_GRANT, .REMOTE_RUN, .REMOTE_OUT:
+    case .AGENT_REQUEST, .AGENT_STATUS, .MODERATION, .AGENT_REPORT, .REMOTE_GRANT, .REMOTE_RUN, .REMOTE_OUT, .EMBED:
     case .FILE_OFFERED:
         fmt.printfln(`{{"event":"file_offered","from":%s,"from_id":%d,"transfer":%d,"name":%s,"size":%d,"folder":%v,"files":%d}}`, Json(name), event.member, event.transfer, Json(text), event.size, event.folder, event.files)
     case .FILE_PROGRESS:
@@ -569,6 +650,9 @@ Loop :: proc(m: ^ai.Messenger, config: ai.MessengerConfig) {
                 os.exit(0)
             }
         }
+        if ask_text != "" {
+            AskStep(m, now)
+        }
         // the code is shown once the role is known and again on --code
         if !announced_code && m.link.role != .NONE {
             announced_code = true
@@ -583,6 +667,46 @@ Loop :: proc(m: ^ai.Messenger, config: ai.MessengerConfig) {
             Command(m, string(input[:length]), now)             // raw: a leading space is the escape
         }
         time.sleep(5 * time.Millisecond)
+    }
+}
+
+// `--ask`: sends the line when the agent is there, ends with the program when it has answered (exit code 0), or could not (1).
+AskStep :: proc(m: ^ai.Messenger, now: i64) {
+    borrowed: bool = embed_name != ""
+    ready: bool = session.embed.borrow == .ACTIVE if borrowed else ai.AgentRunning(&session.agent) && session.intro_done
+    failed: bool = session.embed.ended && session.embed.failed if borrowed else session.agent.state == .ENDED
+    done: bool = ask_sent && (session.embed.turns > 0 if borrowed else session.agent.done >= 2)
+    if session.embed.question.active {
+        ai.EmbedAnswer(session, false, now)
+        Info("nobody can be asked with --ask: refused (--embed-allow edit or all says yes ahead)")
+    }
+    if !ask_sent && ready {
+        ask_sent = true
+        ai.SessionLine(session, ask_text, now)
+        return
+    }
+    if !ask_sent && now - ask_since > ASK_WAIT_MS {
+        Info("no agent after two minutes: giving up")
+        failed = true
+    }
+    if done || failed {
+        // what is still queued for the screen
+        for {
+            out, ok := ai.SessionPoll(session)
+            if !ok {
+                break
+            }
+            ShowSession(&out)
+        }
+        code: int = 1 if failed || (borrowed && session.embed.failed) else 0
+        ai.SessionClose(session, now)
+        // a moment for the goodbye to leave
+        for _ in 0 ..< 40 {
+            ai.MessengerUpdate(m, p2p.LinkNow())
+            time.sleep(5 * time.Millisecond)
+        }
+        ai.MessengerClose(m)
+        os.exit(code)
     }
 }
 
@@ -740,6 +864,20 @@ Command :: proc(m: ^ai.Messenger, raw: string, now: i64) {
         } else {
             Info("usage: --listen mentions|all|none")
         }
+    case line == "--yes tool" || line == "--no tool":
+        if !ai.EmbedAnswer(session, line == "--yes tool", now) {
+            Info("no call of the agent is waiting")
+        }
+    case line == "--embed" || strings.has_prefix(line, "--embed "):
+        words: []string = strings.fields(line[len("--embed"):], context.temp_allocator)
+        message, _ := ai.EmbedStart(session, words[0] if len(words) > 0 else "", words[1] if len(words) > 1 else "", now)
+        Info(message)
+    case line == "--embed-allow" || strings.has_prefix(line, "--embed-allow "):
+        allow, allow_ok := ai.EmbedAllowFromText(line[len("--embed-allow"):])
+        if allow_ok {
+            session.embed.allow = allow
+        }
+        Info(fmt.tprintf("%s%s", "" if allow_ok else "usage: --embed-allow ask|read|edit|all. Now: ", ai.EmbedAllowText(session.embed.allow)))
     case line == "--yes agent" || line == "--no agent":
         if !ai.SessionAnswer(session, line == "--yes agent", now) {
             Info("no request about your agent is waiting")

@@ -105,6 +105,7 @@ EventKind :: enum {
     AGENT_REPORT,                        // a piece of the last message of the agent of `member` that went idle; `more` = another piece follows (idle reports are only for who asked)
     REMOTE_GRANT,                        // `member` gave this member remote control of their device (`ok`) or took it back (not `ok`)
     REMOTE_RUN,                          // `member` wants to run the command `text` on this device (`job` numbers it): the session checks the grant
+    EMBED,                               // a piece of an embed message: `embed_type`, `job`, `size` of the whole, `offset` of this piece in `text`
     REMOTE_OUT,                          // output of command `job` that this member asked `member` to run: a piece in `text`, `more` = not the last one, `exit_code` in the last
 }
 
@@ -124,7 +125,9 @@ Event :: struct {
     moderation: ModerationAction,        // MODERATION
     more: bool,                          // AGENT_REPORT, REMOTE_OUT
     ref: u64,                            // TEXT: the number the sender gave the message (its instance and a counter, 0 = it keeps no log): what lets logs be joined
-    job: u32,                            // REMOTE_RUN, REMOTE_OUT
+    job: u32,                            // REMOTE_RUN, REMOTE_OUT, EMBED
+    embed_type: u8,                      // EMBED
+    offset: u32,                         // EMBED
     exit_code: i32,                      // REMOTE_OUT (the last piece)
     text: [MAX_TEXT]byte,
     text_length: int,
@@ -134,6 +137,7 @@ Event :: struct {
 
 AGENT_NOTE_MAX :: 120
 AGENT_REPORT_PIECE :: 760                // bytes of a report in one frame
+EMBED_PIECE :: AGENT_REPORT_PIECE        // bytes of an embed message in one frame
 AGENT_REPORT_MAX :: 5 * AGENT_REPORT_PIECE
 REMOTE_COMMAND_MAX :: 400                // bytes of a command for the device of another member
 REMOTE_OUT_MAX :: 5 * AGENT_REPORT_PIECE // output of one command that is sent back: the end of it, the rest is cut
@@ -967,6 +971,21 @@ MessengerSendRemoteRun :: proc(m: ^Messenger, to: u8, job: u32, command: string,
     return FrameSend(m, to, serial.WriterBytes(&writer), now_ms, true)
 }
 
+// One piece of an embed message (embed.odin). False: not sent, try again later.
+MessengerSendEmbed :: proc(m: ^Messenger, to: u8, type: u8, job: u32, size: u32, offset: u32, piece: []byte, now_ms: i64) -> bool {
+    if to == ALL || len(piece) > EMBED_PIECE || !MessengerReady(m) {
+        return false
+    }
+    writer: serial.Writer
+    FrameBegin(&writer, m.scratch[:], .EMBED, m.self_id, to)
+    serial.WriteU8(&writer, type)
+    serial.WriteU32(&writer, job)
+    serial.WriteU32(&writer, size)
+    serial.WriteU32(&writer, offset)
+    serial.WriteBytes(&writer, piece)
+    return FrameSend(m, to, serial.WriterBytes(&writer), now_ms, true)
+}
+
 // The output of a command in pieces (the last REMOTE_OUT_MAX bytes of it), then the end with the exit code.
 MessengerSendRemoteOut :: proc(m: ^Messenger, to: u8, job: u32, output: string, exit_code: i32, now_ms: i64) -> bool {
     if to == ALL || !MessengerReady(m) {
@@ -1187,6 +1206,18 @@ Deliver :: proc(m: ^Messenger, frame: ^Frame, now_ms: i64) {
             event.job = job
             event.more = !done
             event.exit_code = exit_code
+        }
+    case .EMBED:
+        type: u8 = serial.ReadU8(&frame.body)
+        job: u32 = serial.ReadU32(&frame.body)
+        size: u32 = serial.ReadU32(&frame.body)
+        offset: u32 = serial.ReadU32(&frame.body)
+        if text := serial.ReaderRemaining(&frame.body); serial.ReaderOk(&frame.body) && text <= EMBED_PIECE && type <= u8(max(EmbedType)) {
+            event: ^Event = EventPush(m, .EMBED, frame.from, string(serial.ReadBytes(&frame.body, text)))
+            event.embed_type = type
+            event.job = job
+            event.size = u64(size)
+            event.offset = offset
         }
     case .AGENT_REPORT:
         more: bool = serial.ReadBool(&frame.body)
@@ -2043,7 +2074,7 @@ NodeUpdate :: proc(node: ^Node) {
             append(&node.orders, event)
         case .AGENT_REPORT:
             append(&node.reports, event)
-        case .REMOTE_GRANT, .REMOTE_RUN, .REMOTE_OUT:                // the session handles them
+        case .REMOTE_GRANT, .REMOTE_RUN, .REMOTE_OUT, .EMBED:        // the session handles them
         }
     }
     if node.session != nil {

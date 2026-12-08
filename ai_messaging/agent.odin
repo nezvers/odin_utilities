@@ -133,6 +133,12 @@ AgentCommand :: proc(config: AgentConfig, allocator := context.temp_allocator) -
     return command[:]
 }
 
+// The passwords of amsg stay with amsg: no process it starts for an agent or for another member gets them.
+SecretVariable :: proc(variable: string) -> bool {
+    upper: string = strings.to_upper(variable, context.temp_allocator)
+    return strings.has_prefix(upper, "AMSG_PASSWORD=") || strings.has_prefix(upper, "AMSG_OWNER_PASSWORD=")
+}
+
 // Starts the process. `error` says what is wrong (no Claude Code, a bad model name, ...).
 AgentStart :: proc(agent: ^Agent, config: AgentConfig) -> (error: string, ok: bool) {
     if agent.state == .RUNNING {
@@ -157,7 +163,11 @@ AgentStart :: proc(agent: ^Agent, config: AgentConfig) -> (error: string, ok: bo
     environment, _ := os.environ(context.temp_allocator)
     marked: [dynamic]string
     marked.allocator = context.temp_allocator
-    append(&marked, ..environment)
+    for variable in environment {
+        if !SecretVariable(variable) {
+            append(&marked, variable)
+        }
+    }
     append(&marked, "AMSG_AGENT=1")
     process, start_error := os.process_start({
         working_dir = config.working_dir,

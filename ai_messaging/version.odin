@@ -13,7 +13,7 @@ import "core:testing"
 @(private)
 NEWLINE :: u8(10)
 
-VERSION :: "1.0"                                            // raise it when the behaviour or the wire format changes in a way that members of different builds should know about
+VERSION :: "1.1"                                            // raise it when the behaviour or the wire format changes in a way that members of different builds should know about
 VERSION_REPOSITORY :: "nezvers/odin_utilities"             // on GitHub: where `--version --check` looks
 VERSION_PATHS :: [?]string{"ai_messaging", "p2p", "serial"} // the folders of the repository that make up the program
 COMMIT :: #config(AMSG_COMMIT, "unknown")                   // the newest commit that touched one of those folders when it was built

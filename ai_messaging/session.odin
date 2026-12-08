@@ -19,6 +19,7 @@ package ai_messaging
 
 import "core:fmt"
 import "core:mem"
+import "core:net"
 import "core:os"
 import "core:crypto"
 import "core:strings"
@@ -72,6 +73,12 @@ SessionConfig :: struct {
     remote_timeout_ms: i64,              // a remote command is stopped after this long (0 = REMOTE_TIMEOUT_MS)
     log_dir: string,                     // the log of this instance goes in this folder ("" = no log, log.odin)
     prompts: ^Prompts,                   // the person's own prompts (prompts.odin), copied; nil = none
+    // embed.odin: an agent of another device that works here, lending one, and the owner password
+    embed_allow: EmbedAllow,             // what a borrowed agent may do here without asking
+    embed_dir: string,                   // the folder it works in ("" = the current one)
+    lend_names: string,                  // members that are lent an agent without a question ("bob,carol")
+    control_names: string,               // devices that may ask this member to prove the owner password
+    owner_password: string,              // not kept: only a key made from it
 }
 
 SessionOutKind :: enum {
@@ -111,9 +118,10 @@ Session :: struct {
     m: ^Messenger,
     config: SessionConfig,
     prompts: Prompts,                    // texts of the person put in front of what happens (prompts.odin)
+    embed: Embed,
     agent: Agent,
     control: ControlServer,
-    strings: [8][SESSION_STRING_MAX]byte,      // copies of the strings of the config
+    strings: [9][SESSION_STRING_MAX]byte,      // copies of the strings of the config
     log: Log,                            // log.odin
     cause: [32]byte,                     // the message that is being passed to the agent ("<member>.<seq>"), "" when it has no number of its own
     cause_length: int,
@@ -160,7 +168,9 @@ Session :: struct {
 
 // The strings of the config are copied (a caller's temporary string must not be kept by reference); `excludes` is kept as it is.
 SessionInit :: proc(s: ^Session, m: ^Messenger, config: SessionConfig) -> bool {
-    s^ = {m = m, config = config}
+    mem.zero_item(s)                     // not a struct literal: a Session is too large for the stack
+    s.m = m
+    s.config = config
     Keep :: proc(buffer: []byte, text: string) -> string {
         count: int = copy(buffer, text)
         return string(buffer[:count])
@@ -173,6 +183,9 @@ SessionInit :: proc(s: ^Session, m: ^Messenger, config: SessionConfig) -> bool {
     s.config.remote_names = Keep(s.strings[5][:], config.remote_names)
     s.config.remote_dir = Keep(s.strings[6][:], config.remote_dir)
     s.config.log_dir = Keep(s.strings[7][:], config.log_dir)
+    s.config.embed_dir = Keep(s.strings[8][:], config.embed_dir)
+    EmbedInit(s, config.lend_names, config.control_names, config.owner_password, config.embed_allow)
+    s.config.lend_names, s.config.control_names, s.config.owner_password = "", "", ""
     if s.config.log_dir != "" {
         if _, logging := LogOpen(&s.log, s.config.log_dir, m.config.channel, m.config.name, p2p.LinkNow()); logging {
             m.log = &s.log
@@ -189,6 +202,7 @@ SessionInit :: proc(s: ^Session, m: ^Messenger, config: SessionConfig) -> bool {
 }
 
 SessionClose :: proc(s: ^Session, now_ms: i64) {
+    EmbedShutdown(s, now_ms)
     RemoteShutdown(s, now_ms)
     defer {
         s.m.log = nil
@@ -319,7 +333,7 @@ SessionPrompted :: proc(s: ^Session, line: string, from: string, triggers: ..Pro
 // An event the agent is told about only when the person wrote a prompt for it.
 @(private)
 SessionPromptEvent :: proc(s: ^Session, trigger: PromptTrigger, line: string, from: string) {
-    if s.prompts.length[trigger] > 0 && AgentRunning(&s.agent) {
+    if s.prompts.length[trigger] > 0 && AgentRunning(&s.agent) && s.embed.lend != .ACTIVE {
         SessionToAgent(s, SessionPrompted(s, line, from, trigger))
     }
 }
@@ -333,7 +347,7 @@ SessionSetPrompts :: proc(s: ^Session, text: string, file: bool) -> (message: st
         message, ok = PromptsApply(&s.prompts, text)
     }
     after: string = PromptText(&s.prompts, .SYSTEM)
-    if ok && after != before && AgentRunning(&s.agent) {
+    if ok && after != before && AgentRunning(&s.agent) && s.embed.lend != .ACTIVE {
         name: string = MessengerName(s.m, MessengerSelf(s.m))
         SessionToAgent(s, fmt.tprintf("[amsg] %s changed the standing instructions. They are now: %s", name, PromptExpand(&s.prompts, .SYSTEM, name, s.m.config.channel, "") if after != "" else "none"))
     }
@@ -403,7 +417,7 @@ SessionSetTrust :: proc(s: ^Session, text: string) -> (message: string, ok: bool
     s.config.trust = mode
     s.trusted_text_length = copy(s.trusted_text[:], trusted)
     s.config.trusted = string(s.trusted_text[:s.trusted_text_length])
-    if AgentRunning(&s.agent) {
+    if AgentRunning(&s.agent) && s.embed.lend != .ACTIVE {
         name: string = MessengerName(s.m, MessengerSelf(s.m))
         SessionToAgent(s, fmt.tprintf("[amsg] The trust policy changed. New rule about messages of other members: %s", SessionTrustPrompt(s, name)))
     }
@@ -420,6 +434,9 @@ SessionAgentFolder :: proc(s: ^Session) -> string {
 
 // Starts the agent for this member. `model` "" = the configured one. Says what happened in `message`.
 SessionSpawn :: proc(s: ^Session, model: string, now_ms: i64) -> (message: string, ok: bool) {
+    if s.embed.borrow != .NONE {
+        return "the agent of another device works here (--dismiss first)", false
+    }
     if AgentRunning(&s.agent) {
         return "your agent is already running (--dismiss first)", false
     }
@@ -432,6 +449,26 @@ SessionSpawn :: proc(s: ^Session, model: string, now_ms: i64) -> (message: strin
     }
     if !MessengerReady(s.m) {
         return "not in a channel yet", false
+    }
+    message, ok = SessionStartAgent(s, chosen, SessionPrompt(s, chosen), false)
+    if !ok {
+        return
+    }
+    // the first message: the membership, who is there
+    name: string = MessengerName(s.m, MessengerSelf(s.m))
+    intro: string = fmt.tprintf("[amsg] You are online in the channel \"%s\" as the agent of %s. Members now: %s. Answer ONLY to %s, in one short line (a normal reply, not the say tool): that you are ready. Do not write to the channel yet.", s.m.config.channel, name, SessionMemberList(s, context.temp_allocator), name)
+    SessionToAgent(s, SessionPrompted(s, intro, "", .START))
+    return fmt.tprintf("starting your agent (%s)...", chosen if chosen != "" else "default model"), true
+}
+
+// The process, its private folder and its tools. `embedded`: the agent works on another member's device (no tools of Claude Code, no
+// introduction to pay for, and it runs in the private folder: nothing of this computer is its business).
+SessionStartAgent :: proc(s: ^Session, chosen: string, prompt: string, embedded: bool) -> (message: string, ok: bool) {
+    if s.agent.state == .ENDED {
+        AgentStop(&s.agent)
+    }
+    if !AgentModelValid(chosen) || strings.has_prefix(chosen, "-") {
+        return "that is not a model name", false
     }
     if s.config.agent_dir == "" {
         s.config.agent_dir = "agent_files"
@@ -450,9 +487,9 @@ SessionSpawn :: proc(s: ^Session, model: string, now_ms: i64) -> (message: strin
     config_path: string = fmt.tprintf("%s/mcp.json", folder)
     prompt_path: string = fmt.tprintf("%s/prompt.txt", folder)
     mcp: string = fmt.tprintf(
-        `{{"mcpServers":{{"amsg":{{"command":%s,"args":["--mcp-bridge"],"env":{{"AMSG_CONTROL":"127.0.0.1:%d","AMSG_TOKEN":%s}}}}}}}}`,
-        JsonQuote(program), s.control.port, JsonQuote(ControlToken(&s.control)))
-    if os.write_entire_file(config_path, mcp) != nil || os.write_entire_file(prompt_path, SessionPrompt(s, chosen)) != nil {
+        `{{"mcpServers":{{"amsg":{{"command":%s,"args":["--mcp-bridge"],"env":{{"AMSG_CONTROL":"127.0.0.1:%d","AMSG_TOKEN":%s,"AMSG_TOOLS":"%s"}}}}}}}}`,
+        JsonQuote(program), s.control.port, JsonQuote(ControlToken(&s.control)), "embed" if embedded else "channel")
+    if os.write_entire_file(config_path, mcp) != nil || os.write_entire_file(prompt_path, prompt) != nil {
         os.remove_all(folder)
         delete(folder)
         return "cannot write the files of the agent in the temp folder", false
@@ -460,8 +497,8 @@ SessionSpawn :: proc(s: ^Session, model: string, now_ms: i64) -> (message: strin
     start_error, started := AgentStart(&s.agent, {
         command = s.config.agent_command,
         model = chosen,
-        tools = s.config.agent_tools,
-        working_dir = s.config.agent_dir,
+        tools = "" if embedded else s.config.agent_tools,
+        working_dir = folder if embedded else s.config.agent_dir,
         mcp_config = config_path,
         prompt_file = prompt_path,
         log_file = fmt.tprintf("%s/agent.log", folder),
@@ -475,16 +512,19 @@ SessionSpawn :: proc(s: ^Session, model: string, now_ms: i64) -> (message: strin
     s.ready = false
     s.runs += 1
     s.running_model_length = 0
-    s.intro_done = false
-    // the first message: the membership, who is there
-    name: string = MessengerName(s.m, MessengerSelf(s.m))
-    intro: string = fmt.tprintf("[amsg] You are online in the channel \"%s\" as the agent of %s. Members now: %s. Answer ONLY to %s, in one short line (a normal reply, not the say tool): that you are ready. Do not write to the channel yet.", s.m.config.channel, name, SessionMemberList(s, context.temp_allocator), name)
-    SessionToAgent(s, SessionPrompted(s, intro, "", .START))
-    return fmt.tprintf("starting your agent (%s)...", chosen if chosen != "" else "default model"), true
+    s.intro_done = embedded
+    return "", true
 }
 
 // Ends the agent (if there is one) and tells the channel.
 SessionDismiss :: proc(s: ^Session, now_ms: i64) -> (message: string, ok: bool) {
+    if EmbedStop(s, now_ms) {
+        return "the agent of the other device was dismissed", true
+    }
+    if s.embed.lend != .NONE {
+        EmbedLendEnd(s, "dismissed", now_ms)             // comes back here for the process, with the lending over
+        return "the lent agent was dismissed", true
+    }
     if s.agent.state == .NONE {
         return "you have no agent running", false
     }
@@ -545,7 +585,11 @@ SessionToAgent :: proc(s: ^Session, text: string) -> bool {
 
 // A line typed by the person: to the agent when there is one. False: there is no agent, the line is for the group.
 SessionLine :: proc(s: ^Session, text: string, now_ms: i64) -> bool {
-    if !AgentRunning(&s.agent) {
+    if s.embed.borrow != .NONE {
+        EmbedLine(s, text)
+        return true
+    }
+    if !AgentRunning(&s.agent) || s.embed.lend == .ACTIVE {              // a lent agent is not this keyboard's
         return false
     }
     name: string = MessengerName(s.m, MessengerSelf(s.m))
@@ -621,6 +665,7 @@ SessionOnEvent :: proc(s: ^Session, event: ^Event, now_ms: i64) {
     case .MEMBER_JOINED:
         InboxAdd(s, fmt.tprintf("* %s joined the channel", text))
         RemoteOnJoin(s, event.member, text, now_ms)
+        EmbedOnJoin(s, event.member, text)
         SessionPromptEvent(s, .JOIN, fmt.tprintf("[joined] %s joined the channel", text), text)
         // a newcomer should know that this member has an agent
         if AgentRunning(&s.agent) && s.ready {
@@ -629,6 +674,7 @@ SessionOnEvent :: proc(s: ^Session, event: ^Event, now_ms: i64) {
     case .MEMBER_LEFT:
         InboxAdd(s, fmt.tprintf("* %s left the channel", text))
         RemoteOnLeft(s, event.member)
+        EmbedOnLeft(s, event.member, now_ms)
         SessionPromptEvent(s, .LEAVE, fmt.tprintf("[left] %s left the channel", text), text)
         if int(event.member) < MAX_MEMBERS {
             if s.members[event.member].running {
@@ -650,7 +696,7 @@ SessionOnEvent :: proc(s: ^Session, event: ^Event, now_ms: i64) {
         remote: bool = int(event.member) < MAX_MEMBERS && s.remote.allowed[event.member] && event.to != ALL
         line: string = fmt.tprintf("[remote %s] %s", who, text) if remote else fmt.tprintf("[%s %s] %s", scope, who, text)
         InboxAdd(s, line)
-        if AgentRunning(&s.agent) && (remote || s.config.listen != .NONE) {
+        if AgentRunning(&s.agent) && s.embed.lend != .ACTIVE && (remote || s.config.listen != .NONE) {
             if remote || s.config.listen == .ALL || SessionMentions(text, MessengerName(s.m, MessengerSelf(s.m))) {
                 // it has this one: counts as read when everything before it was read too (else the inbox shows it again, harmlessly)
                 passed: string = SessionPrompted(s, line, name, .REMOTE) if remote else SessionPrompted(s, line, name, .MESSAGE, .GROUP if event.to == ALL else .PRIVATE)
@@ -701,6 +747,8 @@ SessionOnEvent :: proc(s: ^Session, event: ^Event, now_ms: i64) {
         RemoteOnRun(s, event, now_ms)
     case .REMOTE_OUT:
         RemoteOnOutput(s, event)
+    case .EMBED:
+        EmbedOnEvent(s, event, now_ms)
     case .AGENT_REPORT:
         // only from members that agreed to send them to me: anything else is a stranger putting words in front of my agent
         if int(event.member) >= MAX_MEMBERS || !s.watching[event.member] {
@@ -713,7 +761,9 @@ SessionOnEvent :: proc(s: ^Session, event: ^Event, now_ms: i64) {
             report: string = string(incoming[:length^])
             line: string = fmt.tprintf("[idle %s] %s", name, report)
             InboxAdd(s, line)
-            SessionToAgent(s, SessionPrompted(s, line, name, .IDLE))
+            if s.embed.lend != .ACTIVE {
+                SessionToAgent(s, SessionPrompted(s, line, name, .IDLE))
+            }
             SessionNote(s, .INFO, fmt.tprintf("%s's agent is idle. Its last message: %s", name, report))
             length^ = 0
         }
@@ -721,7 +771,7 @@ SessionOnEvent :: proc(s: ^Session, event: ^Event, now_ms: i64) {
         reason: string = text if text != "" else "no reason given"
         switch event.moderation {
         case .KICK_AGENT:
-            if AgentRunning(&s.agent) || s.agent.state == .ENDED {
+            if AgentRunning(&s.agent) || s.agent.state == .ENDED || s.embed.borrow != .NONE {
                 SessionDismiss(s, now_ms)
                 SessionNote(s, .INFO, fmt.tprintf("the host dismissed your agent (%s)", reason))
             } else {
@@ -826,6 +876,10 @@ SessionRequest :: proc(s: ^Session, event: ^Event, now_ms: i64) {
     current: string = string(s.running_model[:s.running_model_length])
     refuse :: proc(s: ^Session, event: ^Event, running: bool, current: string, note: string, now_ms: i64) {
         MessengerSendAgentStatus(s.m, event.member, running, current, note, now_ms)
+    }
+    if s.embed.lend != .NONE && event.action != .UNSUBSCRIBE_IDLE {
+        refuse(s, event, running, current, "the agent there is lent to a member", now_ms)
+        return
     }
     if event.action == .UNSUBSCRIBE_IDLE {
         SessionWatcherRemove(s, event.member)                          // nothing to approve: it is a withdrawal
@@ -990,7 +1044,9 @@ SessionSpawnedTell :: proc(s: ^Session, what: string) {
     }
     line: string = fmt.tprintf("[spawned] %s. Agents of the others now: %s", what, string(builder.buf[:]) if count > 0 else "none")
     InboxAdd(s, line)
-    SessionToAgent(s, SessionPrompted(s, line, "", .SPAWNED))
+    if s.embed.lend != .ACTIVE {
+        SessionToAgent(s, SessionPrompted(s, line, "", .SPAWNED))
+    }
     SessionNote(s, .NOTE, line)
 }
 
@@ -1042,6 +1098,9 @@ SessionDo :: proc(s: ^Session, requester: u8, action: AgentAction, model: string
 
 // The person's answer to a request (--yes agent / --no agent). False: nothing was waiting.
 SessionAnswer :: proc(s: ^Session, accept: bool, now_ms: i64) -> bool {
+    if EmbedLendAnswer(s, accept, now_ms) {
+        return true
+    }
     if !s.pending.active {
         return false
     }
@@ -1072,10 +1131,15 @@ SessionAsk :: proc(s: ^Session, member: u8, action: AgentAction, model: string, 
 
 SessionUpdate :: proc(s: ^Session, now_ms: i64) {
     RemoteUpdate(s, now_ms)
+    EmbedUpdate(s, now_ms)
     LogTick(&s.log, now_ms)
     // what the agent's tools ask for
     request: ControlRequest
     for ControlPoll(&s.control, &request) {
+        if s.embed.lend == .ACTIVE && (request.command == "shell" || request.command == "read" || request.command == "write" || request.command == "edit") {
+            EmbedTool(s, &request, now_ms)               // answered when the borrower's result comes
+            continue
+        }
         reply: string = SessionControl(s, request.command, request.args, now_ms)
         ControlReply(&request, reply)
     }
@@ -1110,10 +1174,18 @@ SessionUpdate :: proc(s: ^Session, now_ms: i64) {
             s.ready = true
             s.running_model_length = copy(s.running_model[:], text)
             SessionNote(s, .NOTE, fmt.tprintf("your agent is up (%s)", text))
-            MessengerSendAgentStatus(s.m, ALL, true, text, "started", now_ms)
+            if s.embed.lend != .ACTIVE {
+                MessengerSendAgentStatus(s.m, ALL, true, text, "started", now_ms)
+            }
         case .TEXT:
             // its answer to the introduction is nothing the person asked for
-            SessionNote(s, .REPLY if s.intro_done else .NOTE, text)
+            if s.embed.lend == .ACTIVE {
+                // for the borrower; here it is only news
+                EmbedPost(s, s.embed.guest, .REPLY, 0, text)
+                SessionNote(s, .NOTE, text)
+            } else {
+                SessionNote(s, .REPLY if s.intro_done else .NOTE, text)
+            }
             // the end of the turn: what it says after its last tool call
             if s.turn_text_length > 0 && s.turn_text_length < len(s.turn_text) {
                 s.turn_text[s.turn_text_length] = '\n'
@@ -1130,10 +1202,22 @@ SessionUpdate :: proc(s: ^Session, now_ms: i64) {
             if event.is_error {
                 SessionNote(s, .INFO, fmt.tprintf("the agent could not finish: %s", text))
             }
-            SessionTurnEnded(s, &event, now_ms)
+            if s.embed.lend == .ACTIVE {
+                EmbedPost(s, s.embed.guest, .DONE, 1 if event.is_error else 0, text)
+            } else {
+                SessionTurnEnded(s, &event, now_ms)
+            }
         case .ENDED:
             was_ready: bool = s.ready
             s.ready = false
+            if s.embed.lend == .ACTIVE {
+                EmbedPost(s, s.embed.guest, .END, 0, "the agent process ended")
+                s.embed.lend = .NONE
+                if s.embed.held {
+                    s.embed.held = false
+                    net.close(s.embed.held_socket)
+                }
+            }
             SessionNote(s, .INFO, "your agent ended (see --spawn to start one again)")
             if s.folder != "" {
                 log_text, log_error := os.read_entire_file(fmt.tprintf("%s/agent.log", s.folder), context.temp_allocator)
@@ -1292,35 +1376,7 @@ SessionSend :: proc(s: ^Session, target: string, path: string, now_ms: i64) -> s
 
 // `path` as an absolute path inside the agent's folder; false when it points anywhere else (".." included).
 SessionAgentPath :: proc(s: ^Session, path: string) -> (full: string, ok: bool) {
-    base, base_error := os.get_absolute_path(SessionAgentFolder(s), context.temp_allocator)
-    if base_error != nil {
-        return
-    }
-    joined: string = path
-    if !strings.has_prefix(path, "/") && !(len(path) > 1 && path[1] == ':') {
-        joined = fmt.tprintf("%s/%s", base, path)
-    }
-    absolute, error := os.get_absolute_path(joined, context.temp_allocator)
-    if error != nil {
-        // POSIX resolves a path through realpath, which fails for a file that is not there (yet); the lexical form is enough to judge it,
-        // `..` is resolved by it and a link can only be inside the folder when the file exists, and then realpath above has seen it
-        clean_error: mem.Allocator_Error
-        absolute, clean_error = os.clean_path(joined, context.temp_allocator)
-        if clean_error != nil {
-            return
-        }
-    }
-    inside_base, _ := strings.replace_all(base, "\\", "/", context.temp_allocator)
-    inside_full, _ := strings.replace_all(absolute, "\\", "/", context.temp_allocator)
-    inside_base = strings.trim_right(inside_base, "/")
-    inside_full = strings.trim_right(inside_full, "/")
-    when ODIN_OS == .Windows {
-        // the file names of Windows do not care about case
-        inside_base = strings.to_lower(inside_base, context.temp_allocator)
-        inside_full = strings.to_lower(inside_full, context.temp_allocator)
-    }
-    // the folder itself is not a path to send, anything under it is
-    return absolute, strings.has_prefix(inside_full, strings.concatenate({inside_base, "/"}, context.temp_allocator))
+    return PathInside(SessionAgentFolder(s), path)
 }
 
 // What the person sees for --agents: this member's agent and the others'.

@@ -28,11 +28,8 @@ REMOTE_TIMEOUT_MS :: 60000
 REMOTE_FILE_MAX :: 4 * 1024 * 1024       // a command that writes more than this is stopped
 
 RemoteJob :: struct {
-    active: bool,
+    using shell: ShellJob,
     member: u8,                          // who asked
-    id: u32,
-    process: os.Process,
-    started_ms: i64,
 }
 
 Remote :: struct {
@@ -150,6 +147,14 @@ RemoteOnJoin :: proc(s: ^Session, member: u8, name: string, now_ms: i64) {
     if int(member) >= MAX_MEMBERS || member == MessengerSelf(s.m) || !RemoteNameListed(s, name) {
         return
     }
+    if s.embed.has_key {
+        EmbedChallenge(s, member)        // the name is not enough here: the grant follows their proof
+        return
+    }
+    RemoteGrantListed(s, member, name, now_ms)
+}
+
+RemoteGrantListed :: proc(s: ^Session, member: u8, name: string, now_ms: i64) {
     if MessengerSendRemoteGrant(s.m, member, true, now_ms) {
         s.remote.allowed[member] = true
         SessionNote(s, .INFO, fmt.tprintf("%s joined and has remote access to this device (it was granted on the command line)", name))
@@ -291,32 +296,53 @@ RemoteOnRun :: proc(s: ^Session, event: ^Event, now_ms: i64) {
 // Starts the command with its output in a file of the private folder. "" when it runs, else why not.
 @(private)
 RemoteStart :: proc(s: ^Session, member: u8, job: u32, command: string, now_ms: i64) -> string {
+    SessionNote(s, .INFO, fmt.tprintf("remote: %s runs: %s", MessengerName(s.m, member), command))
+    LogRecord(&s.log, now_ms, "r", fmt.tprintf("%d", member), fmt.tprintf("%d", job), command)
+    reason: string = ShellStart(s, &s.remote.job.shell, s.config.remote_dir, "job", command, now_ms)
+    if reason == "" {
+        s.remote.job.member = member
+        s.remote.job.id = job
+    }
+    return reason
+}
+
+// A command in the system's shell, its output into "<tag>.txt" of the private folder. "" when it runs, else why not.
+ShellStart :: proc(s: ^Session, job: ^ShellJob, working_dir: string, tag: string, command: string, now_ms: i64) -> string {
     if !RemoteFolderMake(s) {
         return "this device cannot make a private folder for the command"
     }
     arguments: [3]string
     when ODIN_OS == .Windows {
         // a script file: cmd has its own idea of quotes, which a command line built from arguments cannot satisfy
-        script: string = fmt.tprintf("%s/job.cmd", s.remote.folder)
-        if os.write_entire_file(script, fmt.tprintf("@echo off\r\n%s\r\n", command)) != nil {
+        script: string = fmt.tprintf("%s/%s.cmd", s.remote.folder, tag)
+        lines, _ := strings.replace_all(command, "\r\n", "\n", context.temp_allocator)
+        lines, _ = strings.replace_all(lines, "\n", "\r\n", context.temp_allocator)
+        if os.write_entire_file(script, fmt.tprintf("@echo off\r\n%s\r\n", lines)) != nil {
             return "cannot write the command to a file"
         }
         arguments = {"cmd", "/c", script}
     } else {
         arguments = {"sh", "-c", command}
     }
-    SessionNote(s, .INFO, fmt.tprintf("remote: %s runs: %s", MessengerName(s.m, member), command))
-    LogRecord(&s.log, now_ms, "r", fmt.tprintf("%d", member), fmt.tprintf("%d", job), command)
+    environment, _ := os.environ(context.temp_allocator)
+    clean: [dynamic]string
+    clean.allocator = context.temp_allocator
+    for variable in environment {
+        if !SecretVariable(variable) {
+            append(&clean, variable)
+        }
+    }
     // like the agent: nobody else may start a process while this one inherits its handles (agent_spawn_mutex). The file must be inheritable
     // (on Windows a handle that is not is invalid in the child: its output would be lost)
     sync.mutex_lock(&agent_spawn_mutex)
-    out, open_error := os.open(fmt.tprintf("%s/out.txt", s.remote.folder), {.Write, .Create, .Trunc, .Inheritable}, {.Read_User, .Write_User})
+    out, open_error := os.open(fmt.tprintf("%s/%s.txt", s.remote.folder, tag), {.Write, .Create, .Trunc, .Inheritable}, {.Read_User, .Write_User})
     if open_error != nil {
         sync.mutex_unlock(&agent_spawn_mutex)
         return "cannot make the output file"
     }
     process, start_error := os.process_start({
-        working_dir = s.config.remote_dir,
+        working_dir = working_dir,
+        env = clean[:],
         command = arguments[:],
         stdout = out,
         stderr = out,
@@ -326,8 +352,64 @@ RemoteStart :: proc(s: ^Session, member: u8, job: u32, command: string, now_ms: 
     if start_error != nil {
         return fmt.tprintf("cannot start the command (%v)", start_error)
     }
-    s.remote.job = {active = true, member = member, id = job, process = process, started_ms = now_ms}
+    job^ = {active = true, process = process, started_ms = now_ms}
     return ""
+}
+
+// Has the command ended, run too long, or written too much? When done: the end of its output, cleaned, `output_max` bytes at most.
+ShellPoll :: proc(s: ^Session, job: ^ShellJob, tag: string, limit_ms: i64, output_max: int, now_ms: i64) -> (done: bool, exit_code: i32, text: string) {
+    if !job.active {
+        return
+    }
+    output_path: string = fmt.tprintf("%s/%s.txt", s.remote.folder, tag)
+    state, wait_error := os.process_wait(job.process, 0)
+    stopped: string
+    if wait_error == nil && state.exited {
+        exit_code = i32(state.exit_code)
+    } else {
+        info, stat_error := os.stat(output_path, context.temp_allocator)
+        switch {
+        case now_ms - job.started_ms > limit_ms:
+            stopped = fmt.tprintf("(stopped: it ran longer than %d s)", limit_ms / 1000)
+        case stat_error == nil && info.size > REMOTE_FILE_MAX:
+            stopped = "(stopped: it wrote too much)"
+        case:
+            return
+        }
+        _ = os.process_kill(job.process)
+        _, _ = os.process_wait(job.process, 3000 * time.Millisecond)
+        exit_code = -1
+    }
+    job.active = false
+    done = true
+    // the end of the output is what counts
+    if file, open_error := os.open(output_path, {.Read}); open_error == nil {
+        size, _ := os.file_size(file)
+        take: i64 = min(size, i64(output_max))
+        buffer: []byte = make([]byte, int(take), context.temp_allocator)
+        count, _ := os.read_at(file, buffer, size - take)
+        os.close(file)
+        text = RemoteClean(string(buffer[:count]))
+        if size > take {
+            text = fmt.tprintf("(output cut: only the end follows)\n%s", text)
+        }
+    }
+    os.remove(output_path)
+    if stopped != "" {
+        text = fmt.tprintf("%s\n%s", strings.trim_right_space(text), stopped)
+    }
+    return
+}
+
+// Stops a running command and forgets it.
+ShellKill :: proc(s: ^Session, job: ^ShellJob, tag: string) {
+    if !job.active {
+        return
+    }
+    _ = os.process_kill(job.process)
+    _, _ = os.process_wait(job.process, 3000 * time.Millisecond)
+    job.active = false
+    os.remove(fmt.tprintf("%s/%s.txt", s.remote.folder, tag))
 }
 
 @(private)
@@ -347,65 +429,21 @@ RemoteFolderMake :: proc(s: ^Session) -> bool {
     return true
 }
 
-// Stops the running command and forgets it.
 @(private)
 RemoteKill :: proc(s: ^Session) {
-    if !s.remote.job.active {
-        return
-    }
-    _ = os.process_kill(s.remote.job.process)
-    _, _ = os.process_wait(s.remote.job.process, 3000 * time.Millisecond)
-    s.remote.job.active = false
-    os.remove(fmt.tprintf("%s/out.txt", s.remote.folder))
+    ShellKill(s, &s.remote.job.shell, "job")
 }
 
-// Every frame: has the command ended, run too long, or written too much?
+// Every frame: the command of a remote member.
 RemoteUpdate :: proc(s: ^Session, now_ms: i64) {
     job: ^RemoteJob = &s.remote.job
-    if !job.active {
+    limit: i64 = s.config.remote_timeout_ms if s.config.remote_timeout_ms > 0 else REMOTE_TIMEOUT_MS
+    done, exit_code, text := ShellPoll(s, &job.shell, "job", limit, REMOTE_OUT_MAX, now_ms)
+    if !done {
         return
     }
-    output_path: string = fmt.tprintf("%s/out.txt", s.remote.folder)
-    state, wait_error := os.process_wait(job.process, 0)
-    exit_code: i32
-    stopped: string
-    if wait_error == nil && state.exited {
-        exit_code = i32(state.exit_code)
-    } else {
-        limit: i64 = s.config.remote_timeout_ms if s.config.remote_timeout_ms > 0 else REMOTE_TIMEOUT_MS
-        info, stat_error := os.stat(output_path, context.temp_allocator)
-        switch {
-        case now_ms - job.started_ms > limit:
-            stopped = fmt.tprintf("(stopped: it ran longer than %d s)", limit / 1000)
-        case stat_error == nil && info.size > REMOTE_FILE_MAX:
-            stopped = "(stopped: it wrote too much)"
-        case:
-            return
-        }
-        _ = os.process_kill(job.process)
-        _, _ = os.process_wait(job.process, 3000 * time.Millisecond)
-        exit_code = -1
-    }
-    job.active = false
-    // the end of the output is what counts
-    text: string
-    if file, open_error := os.open(output_path, {.Read}); open_error == nil {
-        size, _ := os.file_size(file)
-        take: i64 = min(size, i64(REMOTE_OUT_MAX))
-        buffer: []byte = make([]byte, int(take), context.temp_allocator)
-        count, _ := os.read_at(file, buffer, size - take)
-        os.close(file)
-        text = RemoteClean(string(buffer[:count]))
-        if size > take {
-            text = fmt.tprintf("(output cut: only the end follows)\n%s", text)
-        }
-    }
-    os.remove(output_path)
-    if stopped != "" {
-        text = fmt.tprintf("%s\n%s", strings.trim_right_space(text), stopped)
-    }
     SessionNote(s, .NOTE, fmt.tprintf("remote: the command of %s ended (exit %d)", MessengerName(s.m, job.member), exit_code))
-    LogRecord(&s.log, now_ms, "R", fmt.tprintf("%d", job.member), fmt.tprintf("%d", job.id), fmt.tprintf("exit %d%s", exit_code, fmt.tprintf(" %s", stopped) if stopped != "" else ""))
+    LogRecord(&s.log, now_ms, "R", fmt.tprintf("%d", job.member), fmt.tprintf("%d", job.id), fmt.tprintf("exit %d", exit_code))
     MessengerSendRemoteOut(s.m, job.member, job.id, text, exit_code, now_ms)
 }
 
@@ -446,4 +484,10 @@ RemoteClean :: proc(text: string) -> string {
         rest = rest[width:]
     }
     return strings.to_string(builder)
+}
+
+// The same for text that has to stay one line.
+RemoteCleanLine :: proc(text: string) -> string {
+    cleaned, _ := strings.replace_all(RemoteClean(text), "\n", " ", context.temp_allocator)
+    return cleaned
 }
