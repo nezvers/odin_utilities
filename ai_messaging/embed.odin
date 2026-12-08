@@ -723,7 +723,7 @@ EmbedOnJob :: proc(s: ^Session, job: u32, message: string, now_ms: i64) {
         if len(what) > PERMISSION_TEXT_MAX {
             what = fmt.tprintf("%s\n(NOT SHOWN: %d more bytes of it)", what[:PERMISSION_TEXT_MAX], len(what) - PERMISSION_TEXT_MAX)
         }
-        SessionNote(s, .INFO, QuestionText(&s.rules, e.folder, "the agent", kind, subject, what))
+        SessionNote(s, .INFO, QuestionText(&s.rules, e.folder, kind, subject, what))
     }
 }
 
@@ -1376,7 +1376,7 @@ EmbedSessionTest :: proc(t: ^testing.T) {
     testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
         return nodes[0].session.embed.question.active
     }))
-    testing.expect(t, NoteHas(alice, "|  list .. (outside the folder)"))
+    testing.expect(t, NoteHas(alice, "│   list .. (outside the folder)"))
     testing.expect(t, EmbedAnswer(alice.session, false, p2p.LinkNow()))
     testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
         return nodes[0].session.embed.turns == 5
@@ -1387,7 +1387,7 @@ EmbedSessionTest :: proc(t: ^testing.T) {
     testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
         return nodes[0].session.embed.question.active
     }))
-    testing.expect(t, NoteHas(alice, "|  write made.txt (9 bytes)"))
+    testing.expect(t, NoteHas(alice, "│   write made.txt (9 bytes)"))
     testing.expect(t, EmbedAnswer(alice.session, false, p2p.LinkNow()))
     testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
         return nodes[0].session.embed.turns == 6
