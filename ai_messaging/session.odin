@@ -1517,11 +1517,15 @@ Pump :: proc(nodes: []^Node, milliseconds: int) {
 
 // Waits for `ready` (a closure-less proc over the nodes) for up to ten seconds.
 @(private)
-Until :: proc(nodes: []^Node, ready: proc(nodes: []^Node) -> bool, location := #caller_location) -> bool {
+Until :: proc(nodes: []^Node, ready: proc(nodes: []^Node) -> bool, why: proc(nodes: []^Node) -> string = nil, location := #caller_location) -> bool {
     reached: bool = PumpUntil(nodes, ready, 10000)
     if !reached {
         // the failing line of the test is the one of the closure, this is the line of the wait and what the nodes had heard
         fmt.eprintfln("UNTIL timed out at %s:%d", location.file_path, location.line)
+        // a condition of several parts: which of them was not so
+        if why != nil {
+            fmt.eprintfln("UNTIL state: %s", why(nodes))
+        }
         for node, i in nodes {
             fmt.eprintfln("UNTIL node %d notes=%d texts=%d", i, len(node.notes), len(node.texts))
             for note in node.notes { fmt.eprintfln("UNTIL   note: %s", note) }
@@ -1911,6 +1915,9 @@ ModerationTest :: proc(t: ^testing.T) {
     testing.expect(t, ok, message)
     testing.expect(t, Until(everybody, proc(nodes: []^Node) -> bool {
         return nodes[1].session.closing && !AgentRunning(&nodes[1].session.agent) && !nodes[0].m.members[1].used
+    }, proc(nodes: []^Node) -> string {
+        return fmt.tprintf("bob closing %v (wanted true), bob's agent running %v (false), bob still on alice's roster %v (false)",
+            nodes[1].session.closing, AgentRunning(&nodes[1].session.agent), nodes[0].m.members[1].used)
     }))
     testing.expect(t, NoteHas(bob, "the host ordered this program to close (removed by the host)"))
     testing.expect(t, MessengerIsBanned(alice.m, "Bob"))
