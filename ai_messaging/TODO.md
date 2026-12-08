@@ -8,4 +8,4 @@
 - [x] (low) The wizard offers pasted codes (no relay, another network) and a prompts file.
 - [ ] (later) Try `--setup-wizard` and the quiet output by hand and say what is missing.
 - [x] (medium) `--embed` list and search run on a thread and leave out what `.gitignore` names.
-- [ ] (medium) amsg that is force killed (Task Manager, `Stop-Process`) leaves its `claude` process running on Windows (seen after tests, hours later): end the agent with the program (a job object), and look at Linux.
+- [x] (medium) amsg that is force killed no longer leaves its `claude` process running on Windows: the agent had inherited the write end of its own input.
