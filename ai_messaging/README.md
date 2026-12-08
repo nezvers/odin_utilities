@@ -191,7 +191,7 @@ ai.MessengerCode(m, buffer[:])  /  ai.MessengerUseCode(m, text, p2p.LinkNow())  
 - Frames the host cannot pass on (receiver queue full) cancel that transfer instead of being lost silently (a lost frame would corrupt a file).
 
 ## 9. Tests
-- `odin test . -strict-style -vet` (59 tests, about 9 s, real loopback sockets; `P2P_LIVE=1` adds two tests over a real relay (a channel, and the two hosts race); delete the `ai_messaging.exe` it leaves behind):
+- `odin test . -strict-style -vet` (60 tests, about 15 s, real loopback sockets; `P2P_LIVE=1` adds two tests over a real relay (a channel, and the two hosts race); delete the `ai_messaging.exe` it leaves behind):
   - frame codec, safe file names, folder stream in any chunking, hostile folder streams, discovery beacon
   - pasted codes + text + a 300 KB file both ways + an empty file
   - three members found by name, forwarding, unique names, a file between guests through the host, ask / answer, a refusal with its reason, a member leaving
@@ -370,7 +370,7 @@ amsg my-team --name me --embed pc --embed-allow all --ask "run the tests and say
   follows a link, both leave out `.git`, `node_modules`, `__pycache__` and what the `.gitignore` files at and below the starting folder name (the answer says how many; give such a path to look inside it; `[...]`
   classes in a rule are not understood, so that rule leaves nothing out), skip binary files and files over 1 MB, and stop after a minute, a million entries or about 14000 bytes of answer, saying so. They run
   on a thread of their own, so a large tree does not stall the channel.
-- **Limits of a call:** a command is stopped after 2 minutes (`--remote-timeout` on your side) and the last 14000 bytes of its output come back; one write carries about 15000 bytes (more with append);
+- **Limits of a call:** a command is stopped, with everything it started, after 2 minutes (`--remote-timeout` on your side) and the last 14000 bytes of its output come back; one write carries about 15000 bytes (more with append);
   a read file is at most 4 MB. One call at a time. Commands run with `cmd.exe` on Windows, `sh` elsewhere. Your Claude Code settings, hooks and permission rules do not apply: `--embed-allow` is the only gate.
 - **Trust:** the lender sees everything the agent reads on your computer, and decides what the agent is. Your side checks every call whatever their program does, but `all` is a shell for them: borrow only
   from your own computers or people you would give one. A path that goes through a link counts as outside the folder, so it asks (or is refused with `read`).

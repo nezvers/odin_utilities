@@ -488,7 +488,7 @@ SessionStartAgent :: proc(s: ^Session, chosen: string, prompt: string, embedded:
     base, _ := os.temp_directory(context.temp_allocator)
     random: [4]byte
     crypto.rand_bytes(random[:])
-    folder: string = fmt.aprintf("%s/amsg_agent_%x", strings.trim_right(base, "/\\"), random)
+    folder: string = fmt.aprintf("%s/amsg_agent_%x", strings.trim_right(base, "/\\"), string(random[:]))
     os.make_directory_all(folder)
     program: string = s.config.program
     if program == "" {

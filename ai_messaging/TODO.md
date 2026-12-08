@@ -9,3 +9,4 @@
 - [ ] (later) Try `--setup-wizard` and the quiet output by hand and say what is missing.
 - [x] (medium) `--embed` list and search run on a thread and leave out what `.gitignore` names.
 - [x] (medium) amsg that is force killed no longer leaves its `claude` process running on Windows: the agent had inherited the write end of its own input.
+- [x] (high) A command run for another member is stopped with everything it started (timeout, end of session, amsg force killed). A program that leaves its process group (`setsid`) escapes on Linux and macOS.

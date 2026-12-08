@@ -20,6 +20,7 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:sync"
+import "core:testing"
 import "core:time"
 import "core:unicode/utf8"
 
@@ -340,19 +341,14 @@ ShellStart :: proc(s: ^Session, job: ^ShellJob, working_dir: string, tag: string
         sync.mutex_unlock(&agent_spawn_mutex)
         return "cannot make the output file"
     }
-    process, start_error := os.process_start({
-        working_dir = working_dir,
-        env = clean[:],
-        command = arguments[:],
-        stdout = out,
-        stderr = out,
-    })
+    tree: ShellTree
+    start_error: os.Error = ShellTreeStart(&tree, arguments[:], clean[:], working_dir, out)
     sync.mutex_unlock(&agent_spawn_mutex)
     os.close(out)
     if start_error != nil {
         return fmt.tprintf("cannot start the command (%v)", start_error)
     }
-    job^ = {active = true, process = process, started_ms = now_ms}
+    job^ = {active = true, tree = tree, started_ms = now_ms}
     return ""
 }
 
@@ -362,10 +358,10 @@ ShellPoll :: proc(s: ^Session, job: ^ShellJob, tag: string, limit_ms: i64, outpu
         return
     }
     output_path: string = fmt.tprintf("%s/%s.txt", s.remote.folder, tag)
-    state, wait_error := os.process_wait(job.process, 0)
+    ended, code := ShellTreeEnded(&job.tree)
     stopped: string
-    if wait_error == nil && state.exited {
-        exit_code = i32(state.exit_code)
+    if ended {
+        exit_code = code
     } else {
         info, stat_error := os.stat(output_path, context.temp_allocator)
         switch {
@@ -376,8 +372,7 @@ ShellPoll :: proc(s: ^Session, job: ^ShellJob, tag: string, limit_ms: i64, outpu
         case:
             return
         }
-        _ = os.process_kill(job.process)
-        _, _ = os.process_wait(job.process, 3000 * time.Millisecond)
+        ShellTreeKill(&job.tree)
         exit_code = -1
     }
     job.active = false
@@ -401,13 +396,12 @@ ShellPoll :: proc(s: ^Session, job: ^ShellJob, tag: string, limit_ms: i64, outpu
     return
 }
 
-// Stops a running command and forgets it.
+// Stops a running command, with everything it started, and forgets it.
 ShellKill :: proc(s: ^Session, job: ^ShellJob, tag: string) {
     if !job.active {
         return
     }
-    _ = os.process_kill(job.process)
-    _, _ = os.process_wait(job.process, 3000 * time.Millisecond)
+    ShellTreeKill(&job.tree)
     job.active = false
     os.remove(fmt.tprintf("%s/%s.txt", s.remote.folder, tag))
 }
@@ -420,7 +414,7 @@ RemoteFolderMake :: proc(s: ^Session) -> bool {
     base, _ := os.temp_directory(context.temp_allocator)
     random: [4]byte
     crypto.rand_bytes(random[:])
-    folder: string = fmt.aprintf("%s/amsg_remote_%x", strings.trim_right(base, "/\\"), random)
+    folder: string = fmt.aprintf("%s/amsg_remote_%x", strings.trim_right(base, "/\\"), string(random[:]))
     if !os.exists(folder) && os.make_directory_all(folder, {.Read_User, .Write_User, .Execute_User}) != nil {
         delete(folder)
         return false
@@ -490,4 +484,55 @@ RemoteClean :: proc(text: string) -> string {
 RemoteCleanLine :: proc(text: string) -> string {
     cleaned, _ := strings.replace_all(RemoteClean(text), "\n", " ", context.temp_allocator)
     return cleaned
+}
+
+// A command and what it started are one thing: all of it goes when it is stopped or when this program dies, and what it left running when
+// it ended by itself stays. (Killing the shell alone would pass none of the first two.)
+@(test)
+ShellTreeTest :: proc(t: ^testing.T) {
+    s: ^Session = new(Session)
+    defer free(s)
+    testing.expect(t, RemoteFolderMake(s))
+    testing.expect(t, !strings.contains_any(s.remote.folder[strings.last_index_byte(s.remote.folder, '/'):], " [],"), s.remote.folder)
+    defer {
+        os.remove_all(s.remote.folder)
+        delete(s.remote.folder)
+    }
+    // a program the command starts: says it is up, and some seconds later that it was still there
+    command :: proc(folder: string, name: string, background: bool) -> string {
+        marker: string = fmt.tprintf("%s/%s", folder, name)
+        when ODIN_OS == .Windows {
+            path, _ := strings.replace_all(marker, "/", "\\", context.temp_allocator)
+            return fmt.tprintf("%scmd /c \"echo up> %s.up & ping -n 4 127.0.0.1 >nul & echo late> %s\"", "start /b " if background else "", path, path)
+        } else {
+            return fmt.tprintf("sh -c 'echo up > %s.up; sleep 3; echo late > %s' >/dev/null 2>&1 %s", marker, marker, "&" if background else "; true")
+        }
+    }
+    up :: proc(folder: string, name: string) -> bool {
+        path: string = fmt.tprintf("%s/%s.up", folder, name)
+        for start := time.tick_now(); time.tick_since(start) < 10 * time.Second; {
+            if os.exists(path) {
+                return true
+            }
+            time.sleep(10 * time.Millisecond)
+        }
+        return false
+    }
+    stopped, orphaned, left: ShellJob
+    testing.expect_value(t, ShellStart(s, &stopped, ".", "stopped", command(s.remote.folder, "stopped", false), 0), "")
+    testing.expect_value(t, ShellStart(s, &orphaned, ".", "orphaned", command(s.remote.folder, "orphaned", false), 0), "")
+    testing.expect_value(t, ShellStart(s, &left, ".", "left", command(s.remote.folder, "left", true), 0), "")
+    testing.expect(t, up(s.remote.folder, "stopped") && up(s.remote.folder, "orphaned") && up(s.remote.folder, "left"))
+    ShellKill(s, &stopped, "stopped")
+    ShellTreeAbandon(&orphaned.tree)
+    for start := time.tick_now(); left.active && time.tick_since(start) < 10 * time.Second; {
+        ShellPoll(s, &left, "left", 60000, 1000, 0)
+        time.sleep(10 * time.Millisecond)
+    }
+    testing.expect(t, !left.active)
+    time.sleep(5 * time.Second)
+    testing.expect(t, !os.exists(fmt.tprintf("%s/stopped", s.remote.folder)), "what a stopped command had started ran on")
+    testing.expect(t, !os.exists(fmt.tprintf("%s/orphaned", s.remote.folder)), "the command ran on after its program was gone")
+    testing.expect(t, os.exists(fmt.tprintf("%s/left", s.remote.folder)), "what an ended command left running was stopped")
+    ShellKill(s, &orphaned, "orphaned")
 }
