@@ -1,3 +1,4 @@
+#+build !js
 package box2d_samples
 
 import "core:sync"
