@@ -1,7 +1,7 @@
 package font_karl2d
 
-// The Karl2D glue of the font library: the glyph data of an Atlas as a float texture, the shader of the method of the atlas (Slug or the Scanline Sweeper) for the Direct3D 11 or the OpenGL
-// backend, and text drawn as quads with Karl2D's own batch.
+// The Karl2D glue of the font library: the glyph data of an Atlas as a float texture, the shader of the method of the atlas (Slug or the Scanline Sweeper) for the Direct3D 11, the OpenGL
+// or the WebGL backend, and text drawn as quads with Karl2D's own batch.
 //
 //     renderer: font_karl2d.Renderer
 //     font_karl2d.RendererInit(&renderer, &atlas, make([]font.TextVertex, 6 * 2048))      // after karl2d.init
@@ -12,7 +12,8 @@ package font_karl2d
 // A glyph is a textured quad whose texture coordinates are the coordinates in the em square and whose color holds the slot of the glyph (red and green bytes) and the index of the color of the
 // text in the palette row of the atlas texture (blue): text of any number of colors shares the batch of Karl2D. A call of DrawText draws at once; with `renderer.deferred` set it only collects
 // the text and RendererFlush draws it (a program that mixes text with other drawing flushes before it draws something else, so that everything stays in order). An atlas that is full is cleared
-// and filled again (what is batched is drawn first). The WebGL backend is not supported (the shaders need integer texel fetches of float textures).
+// and filled again (what is batched is drawn first). On WebGL 2 the shaders of OpenGL are used with the
+// header of GLSL ES 3.00 (`shaderSource`): the language they are written in is common to both.
 
 import "core:slice"
 import k2 "../../karl2d"
@@ -34,6 +35,22 @@ when k2.RENDER_BACKEND_NAME == "d3d11" {
     DATA_NAME :: "glyphData"
 }
 
+// What GLSL ES wants in place of the version line: it has no default precision for the floats and integers of a fragment shader, and the glyph data needs all of it
+WEB_HEADER :: "#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\n"
+
+// The source as the backend takes it. Temp allocator on WebGL, the source itself elsewhere.
+@(private)
+shaderSource :: proc(source: []u8) -> []u8 {
+    when k2.RENDER_BACKEND_NAME == "webgl" {
+        assert(len(source) > 9 && string(source[:9]) == "#version ", "the version line comes first")
+        end, _ := slice.linear_search(source, '\n')
+        header: string = WEB_HEADER
+        return slice.concatenate([][]u8{transmute([]u8)header, source[end + 1:]}, context.temp_allocator)
+    } else {
+        return source
+    }
+}
+
 Renderer :: struct {
     atlas: ^font.Atlas,
     shader: k2.Shader,
@@ -51,34 +68,30 @@ Renderer :: struct {
 RendererInit :: proc(renderer: ^Renderer, atlas: ^font.Atlas, vertices: []font.TextVertex) -> bool {
     assert(len(vertices) >= 6 * 64, "room for some glyphs")
     renderer.vertices = vertices
-    when k2.RENDER_BACKEND_NAME == "webgl" {
-        return false
-    } else {
-        renderer.atlas = atlas
-        renderer.weight = 1
-        vertex: []u8 = SLUG_VERTEX if atlas.method == .SLUG else SCANLINE_VERTEX
-        fragment: []u8 = SLUG_FRAGMENT if atlas.method == .SLUG else SCANLINE_FRAGMENT
-        shader, shader_ok := k2.load_shader_from_bytes(vertex, fragment)
-        if !shader_ok { return false }
-        renderer.shader = shader
-        location, has_params := renderer.shader.constant_lookup[PARAMS_NAME]
-        bindpoint, has_data := renderer.shader.texture_lookup[DATA_NAME]
-        if !has_params || !has_data { return false }
-        renderer.params_location = location
-        renderer.data_bindpoint = bindpoint
-        data, data_ok := k2.create_texture(font.ATLAS_WIDTH, font.AtlasCapacityRows(atlas), .RGBA_32_Float)
-        if !data_ok { return false }
-        renderer.data = data
-        k2.set_texture_filter(renderer.data, .Point)
-        blank, blank_ok := k2.create_texture(1, 1, .RGBA_8_Norm)
-        if !blank_ok { return false }
-        renderer.blank = blank
-        k2.set_shader_texture(renderer.shader, renderer.data_bindpoint, renderer.data)
-        atlas.dirty_from = font.ATLAS_HEADER_TEXELS
-        atlas.table_dirty = true
-        atlas.palette_dirty = true
-        return true
-    }
+    renderer.atlas = atlas
+    renderer.weight = 1
+    vertex: []u8 = SLUG_VERTEX if atlas.method == .SLUG else SCANLINE_VERTEX
+    fragment: []u8 = SLUG_FRAGMENT if atlas.method == .SLUG else SCANLINE_FRAGMENT
+    shader, shader_ok := k2.load_shader_from_bytes(shaderSource(vertex), shaderSource(fragment))
+    if !shader_ok { return false }
+    renderer.shader = shader
+    location, has_params := renderer.shader.constant_lookup[PARAMS_NAME]
+    bindpoint, has_data := renderer.shader.texture_lookup[DATA_NAME]
+    if !has_params || !has_data { return false }
+    renderer.params_location = location
+    renderer.data_bindpoint = bindpoint
+    data, data_ok := k2.create_texture(font.ATLAS_WIDTH, font.AtlasCapacityRows(atlas), .RGBA_32_Float)
+    if !data_ok { return false }
+    renderer.data = data
+    k2.set_texture_filter(renderer.data, .Point)
+    blank, blank_ok := k2.create_texture(1, 1, .RGBA_8_Norm)
+    if !blank_ok { return false }
+    renderer.blank = blank
+    k2.set_shader_texture(renderer.shader, renderer.data_bindpoint, renderer.data)
+    atlas.dirty_from = font.ATLAS_HEADER_TEXELS
+    atlas.table_dirty = true
+    atlas.palette_dirty = true
+    return true
 }
 
 RendererDestroy :: proc(renderer: ^Renderer) {

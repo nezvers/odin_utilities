@@ -21,7 +21,7 @@ Vector fonts from outlines, two GPU methods (`Method` = `.SLUG` or `.SCANLINE`).
 - `ascii_cache.odin`: ASCII tables (`ascii_glyph`, `ascii_advance`, `ascii_kern`) made on first use; a `Font` is 34 KB bigger, kerning rows are written when first used: call `FontKerningWarm` before sharing a font between threads. Layout loops read characters with `fontNext` (ASCII fast path, else `simd_utils.Utf8Next`) and use `fontMetrics`/`fontPairKerning`, never `utf8.decode_rune_in_string`. `tool/measure_bench`.
 
 ## Rendering and glue
-- `shaders/`: GLSL 330 (raylib, Karl2D GL) and HLSL (Karl2D D3D11); keep each pair the same. D3D11: read every texture through a sampler of the same register (Karl2D checks it); `point` is reserved in HLSL.
+- `shaders/`: GLSL 330 (raylib, Karl2D GL, and Karl2D WebGL, where the glue swaps the version line for the GLSL ES 3.00 header: keep them valid in both, `#version` first) and HLSL (Karl2D D3D11); keep each pair the same. After a shader change look at the web page too (`odin run demo_kit/tool/web -- font --pictures <folder>`; 2026-12-08 Chrome and Firefox were within 1/255 of the D3D11 picture). D3D11: read every texture through a sampler of the same register (Karl2D checks it); `point` is reserved in HLSL.
 - `glue_raylib/`, `glue_karl2d/`: `Renderer` over a caller vertex buffer, `DrawText`, `DrawRich`, `RendererFlush` with `deferred`, `RendererDraw` of a list, `TextMesh` (a VBO on raylib).
 - `TextSystem` + `TextBox`: ui places text by a line box (ui `PainterUseVectorText`, kit `-define:DEMO_VECTOR_TEXT=slug|scanline`, pictures in `captures/<backend>_<method>`).
 - Demo `font`: demo_common has a `TextDrawer` hook that demo_raylib and demo_karl2d set. `tool/preview`, `tool/preview_karl2d` (`-- --shot out.png`).
