@@ -65,6 +65,7 @@ SessionConfig :: struct {
     agent_tools: string,                 // built in tools to give the agent besides the channel ("Read,Glob"), "" = none
     rules_file: string,                  // where command rules are kept ("" = they end with the program, rules.odin)
     agent_allow_all: bool,               // its tools run without a question (permission.odin)
+    compact: bool,                       // output for a program or an agent that reads it: questions without a box (question.odin)
     nobody_to_ask: bool,                 // no keyboard: what would need a yes is refused
     agent_dir: string,                   // its working folder: the only place it can send files from (made when needed)
     allow_remote: bool,                  // requests from other members are done without asking this person
