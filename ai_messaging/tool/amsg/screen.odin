@@ -3,6 +3,7 @@ package main
 import "core:fmt"
 import "core:os"
 import "core:strings"
+import "core:sync"
 import "core:testing"
 import ai "../.."
 import tui "../../../tui"
@@ -60,6 +61,18 @@ Screen :: struct {
     draft: [MAX_LINE]u8,
     draft_length: int,
     history_path: string,
+
+    // Completion of the typed command (complete.odin): the candidates for the word before the cursor, kept (copied) until the text changes
+    cand: [COMPLETE_MAX]Candidate,
+    cand_count: int,
+    cand_buffer: [16 * 1024]u8,
+    cand_used: int,
+    cand_start: int,                                     // where the word that is completed starts
+    cand_hash: u64,                                      // of the text and cursor the candidates are for
+    cycling: bool,                                       // Tab went through the candidates: the word is the one picked
+    cycle_index: int,
+    cycle_length: int,                                   // bytes of the picked candidate in the text
+    hidden_hash: u64,                                    // Escape closed the list for this text
 
     answered: bool,                                      // an answer is on its way: the question stays until the session has taken it
 }
@@ -184,6 +197,7 @@ ScreenFrame :: proc(m: ^ai.Messenger) {
         scr.answered = false
     }
     asking = asking && !scr.answered
+    ScreenCandidates(m, asking)
 
     rest: tui.Rect = tui.TuiScreenRect(t)
     status, input_area, separator, strip, log_area: tui.Rect
@@ -221,6 +235,7 @@ ScreenFrame :: proc(m: ^ai.Messenger) {
         ScreenModal(m, tui.TuiScreenRect(t))
     } else {
         ScreenInput(input_area, false)
+        ScreenPopup(input_area)
     }
     widgets.UiEnd(ui)
     tui.TuiPresent(t)
@@ -350,7 +365,7 @@ NextSpecial :: proc(from: int, asking: bool) -> int {
         if !is_key {
             continue
         }
-        if key.code == .ENTER || key.code == .UP || key.code == .DOWN || (key.code == .CHARACTER && (key.character == 'j' || (asking && key.character >= '1' && key.character <= '3'))) {
+        if key.code == .ENTER || key.code == .UP || key.code == .DOWN || key.code == .TAB || key.code == .ESCAPE || (key.code == .CHARACTER && (key.character == 'j' || (asking && key.character >= '1' && key.character <= '3'))) {
             return index
         }
     }
@@ -374,6 +389,13 @@ InputSpecial :: proc(key: tui.Key, asking: bool) -> bool {
     case key.code == .CHARACTER && key.character == 'j' && key.modifiers == {.CTRL}:
         widgets.EditInsert(&scr.input.edit, "\n")
         return true
+    case key.code == .TAB && (key.modifiers == {} || key.modifiers == {.SHIFT}):
+        return ScreenTab(key.modifiers == {.SHIFT})
+    case key.code == .ESCAPE && key.modifiers == {} && PopupVisible():
+        scr.hidden_hash = scr.cand_hash
+        return true
+    case (key.code == .UP || key.code == .DOWN) && key.modifiers == {} && PopupVisible() && scr.cand_count > 1:
+        return ScreenTab(key.code == .UP)                // the list is open: the arrows go through it as Tab does
     case key.code == .UP && key.modifiers == {} && strings.index_byte(text[:cursor], '\n') < 0:
         HistoryBrowse(1)
         return true
@@ -386,6 +408,146 @@ InputSpecial :: proc(key: tui.Key, asking: bool) -> bool {
         return true
     }
     return false
+}
+
+// ---- completion ------------------------------------------------------------------------------------------------------------------------------------
+
+@(private = "file")
+TextHash :: proc() -> u64 {
+    hash: u64 = 14695981039346656037
+    for b in widgets.TextAreaText(&scr.input) {
+        hash = (hash ~ u64(b)) * 1099511628211
+    }
+    return (hash ~ u64(scr.input.cursor)) * 1099511628211
+}
+
+// Looks at the text again when it (or the cursor) changed since the candidates were found, and keeps them (copied: the temp memory goes at the end of the round).
+@(private = "file")
+ScreenCandidates :: proc(m: ^ai.Messenger, asking: bool) {
+    if asking {
+        scr.cand_count, scr.cycling = 0, false
+        return
+    }
+    if TextHash() == scr.cand_hash {
+        return
+    }
+    names: [dynamic]string = make([dynamic]string, context.temp_allocator)
+    me: u8 = ai.MessengerSelf(m)
+    for id in 0 ..< ai.MAX_MEMBERS {
+        name: string = ai.MessengerName(m, u8(id))
+        if name != "" && u8(id) != me {
+            append(&names, name)
+        }
+    }
+    FindCandidates(names[:])
+}
+
+@(private = "file")
+FindCandidates :: proc(names: []string) {
+    scr.cand_hash = TextHash()
+    scr.cycling = false
+    scr.cand_count, scr.cand_used = 0, 0
+    found: [dynamic]Candidate = make([dynamic]Candidate, context.temp_allocator)
+    scr.cand_start = Complete(widgets.TextAreaText(&scr.input), scr.input.cursor, names, true, &found)
+    for candidate in found {
+        size: int = len(candidate.text) + len(candidate.help)
+        if scr.cand_used + size > len(scr.cand_buffer) || scr.cand_count >= COMPLETE_MAX {
+            break
+        }
+        text_at: int = scr.cand_used
+        copy(scr.cand_buffer[text_at:], candidate.text)
+        copy(scr.cand_buffer[text_at + len(candidate.text):], candidate.help)
+        scr.cand[scr.cand_count] = {string(scr.cand_buffer[text_at:text_at + len(candidate.text)]), string(scr.cand_buffer[text_at + len(candidate.text):text_at + size])}
+        scr.cand_count += 1
+        scr.cand_used += size
+    }
+}
+
+// Is the list shown? Not when there is nothing to pick, when the only candidate is what is typed already, or after Escape.
+@(private = "file")
+PopupVisible :: proc() -> bool {
+    if scr.cand_count == 0 || scr.hidden_hash == scr.cand_hash {
+        return false
+    }
+    if scr.cand_count == 1 && !scr.cycling {
+        text: string = widgets.TextAreaText(&scr.input)
+        word: string = text[scr.cand_start:min(scr.input.cursor, len(text))]
+        return scr.cand[0].text != word
+    }
+    return true
+}
+
+// Tab: adds what all candidates share; when that is nothing more, goes through them (Shift+Tab or Up the other way), each one put in place of the word.
+@(private = "file")
+ScreenTab :: proc(back: bool) -> bool {
+    if scr.cand_count == 0 {
+        return false
+    }
+    text: string = widgets.TextAreaText(&scr.input)
+    cursor: int = scr.input.cursor
+    if !scr.cycling {
+        word: string = text[scr.cand_start:cursor]
+        common: string = CommonPrefix(scr.cand[:scr.cand_count])
+        if len(common) > len(word) {
+            insert: string = common
+            if scr.cand_count == 1 && !strings.has_suffix(common, "/") {
+                insert = strings.concatenate({common, " "}, context.temp_allocator)
+            }
+            widgets.EditApply(&scr.input.edit, scr.cand_start, cursor, insert)
+            scr.cand_hash = TextHash()
+            return true
+        }
+        if scr.cand_count == 1 {
+            return true                                  // complete already
+        }
+        scr.cycling, scr.cycle_index, scr.cycle_length = true, -1, len(word)
+    }
+    count: int = scr.cand_count
+    next: int = (scr.cycle_index - 1 + count) % count if back else (scr.cycle_index + 1) % count
+    if back && scr.cycle_index < 0 {
+        next = count - 1
+    }
+    picked: string = scr.cand[next].text
+    widgets.EditApply(&scr.input.edit, scr.cand_start, min(scr.cand_start + scr.cycle_length, len(widgets.TextAreaText(&scr.input))), picked)
+    scr.cycle_index, scr.cycle_length = next, len(picked)
+    scr.cand_hash = TextHash()                           // the same candidates stay: this is not a new word
+    return true
+}
+
+POPUP_ROWS_MAX :: 8
+
+// The candidates in a box above the typing area, the picked one highlighted, with what each is.
+@(private = "file")
+ScreenPopup :: proc(input_area: tui.Rect) {
+    if !PopupVisible() {
+        return
+    }
+    ui: ^widgets.Ui = &scr.ui
+    t: ^tui.Tui = &scr.terminal
+    rows: int = min(scr.cand_count, POPUP_ROWS_MAX, input_area.y)
+    if rows <= 0 {
+        return
+    }
+    first: int = max(scr.cycle_index - rows + 1, 0) if scr.cycling else 0
+    width: int
+    for i in first ..< first + rows {
+        width = max(width, widgets.TextCells(scr.cand[i].text) + 2 + widgets.TextCells(scr.cand[i].help))
+    }
+    width = min(width + 2, t.columns - input_area.x - 2)
+    x: int = input_area.x + 2
+    for row in 0 ..< rows {
+        index: int = first + row
+        picked: bool = scr.cycling && index == scr.cycle_index
+        style: tui.Style = ui.theme.selected if picked else ui.theme.status_bar
+        area: tui.Rect = {x, input_area.y - rows + row, width, 1}
+        tui.TuiFill(t, area, ' ', style)
+        used: int = widgets.TextDraw(t, x + 1, area.y, scr.cand[index].text, style, width - 2)
+        if scr.cand[index].help != "" && used + 4 < width {
+            help_style: tui.Style = style
+            help_style.attrs += {.DIM}
+            widgets.TextDraw(t, x + 1 + used + 2, area.y, scr.cand[index].help, help_style, width - used - 3)
+        }
+    }
 }
 
 // A message typed: it goes to the main loop like a line of the plain input, and shows in the log as what was said.
@@ -594,6 +756,10 @@ HistoryKeep :: proc(path: string, text: string) {
     os.close(file)
 }
 
+// The tests share the one `scr` of the program and the test runner has threads: one at a time.
+@(private = "file")
+scr_lock: sync.Mutex
+
 // ---- tests ------------------------------------------------------------------------------------------------------------------------------------------
 
 @(test)
@@ -615,6 +781,7 @@ MarkupEscapeTest :: proc(t: ^testing.T) {
 
 @(test)
 ScreenWriteTest :: proc(t: ^testing.T) {
+    sync.mutex_guard(&scr_lock)
     widgets.LogInit(&scr.log, scr.log_data[:], scr.log_entries[:])
     scr.partial_length = 0
     // whole lines go to the log (colored by what they are, brackets escaped), the rest waits as the line being written
@@ -634,6 +801,7 @@ ScreenWriteTest :: proc(t: ^testing.T) {
 
 @(test)
 ScreenHistoryTest :: proc(t: ^testing.T) {
+    sync.mutex_guard(&scr_lock)
     widgets.TextAreaInit(&scr.input, scr.input_text[:], scr.input_undo[:])
     scr.history_count, scr.history_head, scr.browsing, scr.history_path = 0, 0, -1, ""
     HistoryAdd("first")
@@ -667,4 +835,42 @@ StripCutTest :: proc(t: ^testing.T) {
     clear(&starts)
     StripCut("ab世cd", 3, &starts)                        // the wide one (2 cells) does not fit after "ab"
     testing.expect_value(t, starts[1], 2)
+}
+
+@(test)
+ScreenTabTest :: proc(t: ^testing.T) {
+    sync.mutex_guard(&scr_lock)
+    widgets.TextAreaInit(&scr.input, scr.input_text[:], scr.input_undo[:])
+    typed :: proc(text: string) {
+        widgets.TextAreaSet(&scr.input, text)
+        FindCandidates({"bob", "bobby"})
+    }
+    // what all candidates share is added, then Tab goes through them
+    typed("--subs")
+    testing.expect(t, ScreenTab(false))
+    testing.expect_value(t, widgets.TextAreaText(&scr.input), "--subscribe_")
+    testing.expect(t, ScreenTab(false))                                    // nothing more to add: the cycle starts
+    testing.expect_value(t, widgets.TextAreaText(&scr.input), "--subscribe_idle")
+    testing.expect(t, ScreenTab(false))
+    testing.expect_value(t, widgets.TextAreaText(&scr.input), "--subscribe_spawned")
+    testing.expect(t, ScreenTab(false))
+    testing.expect_value(t, widgets.TextAreaText(&scr.input), "--subscribe_idle")
+    testing.expect(t, ScreenTab(true))                                     // Shift+Tab: back
+    testing.expect_value(t, widgets.TextAreaText(&scr.input), "--subscribe_spawned")
+    // a single candidate is completed with a space, and the arguments follow at once
+    typed("--sen")
+    ScreenTab(false)
+    testing.expect_value(t, widgets.TextAreaText(&scr.input), "--send ")
+    FindCandidates({"bob", "bobby"})
+    testing.expect_value(t, scr.cand_count, 3)                             // all, bob, bobby
+    typed("--to bo")
+    ScreenTab(false)                                                       // bob and bobby share "bob"
+    testing.expect_value(t, widgets.TextAreaText(&scr.input), "--to bob")
+    ScreenTab(false)
+    testing.expect_value(t, widgets.TextAreaText(&scr.input), "--to bob")  // the cycle starts on the word that is there
+    ScreenTab(false)
+    testing.expect_value(t, widgets.TextAreaText(&scr.input), "--to bobby")
+    // nothing to complete: Tab is not taken
+    typed("hello")
+    testing.expect(t, !ScreenTab(false))
 }

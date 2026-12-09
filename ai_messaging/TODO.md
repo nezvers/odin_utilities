@@ -28,6 +28,7 @@
 - [x] (medium) A paste stays one message, Shift+Enter / `\` + Enter / Ctrl+J make a new line (`LineEdit`, both platforms).
 - [ ] (later) Try the screen in a real Windows console (VS Code, cmd, Windows Terminal) and on Linux/macOS terminals: Shift+Enter, a paste, a long line, the cursor keys, Up for history, the question box, PageUp; `AMSG_PLAIN_INPUT=1` is the way back.
 - [x] (low) The line an agent is writing shows wrapped in a strip of up to 4 rows above the typing area until it ends (then it joins the log).
+- [x] (medium) Tab completion of `--` commands and their arguments (members, values, files) with a list above the typing area (`complete.odin`).
 - [x] (low) Mouse wheel for the log without losing the terminal's text selection: Ctrl+T toggles the mouse (`TuiMouse`); off by default.
 - [x] (medium) Move the cursor inside the typed text (arrows, Home, End, words, Delete, Ctrl+K), checked against a simulated terminal.
 - [x] (medium) History of earlier messages with Up and Down (not kept between runs).
