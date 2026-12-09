@@ -192,7 +192,7 @@ ScreenFrame :: proc(m: ^ai.Messenger) {
     }
     separator, rest = tui.TuiRectCutBottom(rest, 1)
     if scr.partial_length > 0 {
-        strip, rest = tui.TuiRectCutBottom(rest, 1)
+        strip, rest = tui.TuiRectCutBottom(rest, StripRows(rest.width))
     }
     log_area = rest
 
@@ -224,28 +224,50 @@ ScreenFrame :: proc(m: ^ai.Messenger) {
     tui.TuiPresent(t)
 }
 
-// The tail of the line that is being written.
+STRIP_ROWS_MAX :: 4
+
+// The line that is being written is wrapped by characters; the strip shows its last rows (up to STRIP_ROWS_MAX).
+@(private = "file")
+StripRows :: proc(width: int) -> int {
+    cells: int = widgets.TextCells(string(scr.partial[:scr.partial_length]))
+    return clamp((cells + max(width, 1) - 1) / max(width, 1), 1, STRIP_ROWS_MAX)
+}
+
+// Where each row of `text` starts when it is cut every `width` cells (a wide character that does not fit goes to the next row).
+@(private = "file")
+StripCut :: proc(text: string, width: int, starts: ^[dynamic]int) {
+    append(starts, 0)
+    cells: int
+    at: int
+    for at < len(text) {
+        size: int = 1
+        for at + size < len(text) && text[at + size] & 0xC0 == 0x80 {
+            size += 1
+        }
+        w: int = widgets.TextCells(text[at:at + size])
+        if cells + w > width {
+            append(starts, at)
+            cells = 0
+        }
+        cells += w
+        at += size
+    }
+}
+
 @(private = "file")
 ScreenStrip :: proc(area: tui.Rect) {
     text: string = string(scr.partial[:scr.partial_length])
-    room: int = max(area.width - 2, 1)
-    start: int = len(text)
-    cells: int
-    for start > 0 {
-        previous: int = start - 1
-        for previous > 0 && text[previous] & 0xC0 == 0x80 {
-            previous -= 1
-        }
-        width: int = widgets.TextCells(text[previous:start])
-        if cells + width > room {
+    starts: [dynamic]int = make([dynamic]int, context.temp_allocator)
+    StripCut(text, max(area.width, 1), &starts)
+    first: int = max(len(starts) - area.height, 0)
+    for row in 0 ..< area.height {
+        index: int = first + row
+        if index >= len(starts) {
             break
         }
-        cells += width
-        start = previous
+        end: int = len(text) if index + 1 >= len(starts) else starts[index + 1]
+        widgets.TextDraw(&scr.terminal, area.x, area.y + row, text[starts[index]:end], scr.ui.theme.muted, area.width)
     }
-    style: tui.Style = scr.ui.theme.muted
-    tui.TuiText(&scr.terminal, area.x, area.y, "… " if start > 0 else "  ", style)
-    widgets.TextDraw(&scr.terminal, area.x + 2, area.y, text[start:], style, room)
 }
 
 @(private = "file")
@@ -631,4 +653,15 @@ ScreenHistoryTest :: proc(t: ^testing.T) {
     testing.expect_value(t, scr.history_count, HISTORY_SLOTS)
     HistoryBrowse(1)
     testing.expect_value(t, widgets.TextAreaText(&scr.input), fmt.tprintf("message %d", HISTORY_SLOTS + 4))
+}
+
+@(test)
+StripCutTest :: proc(t: ^testing.T) {
+    starts: [dynamic]int = make([dynamic]int, context.temp_allocator)
+    StripCut("abcdefgh", 3, &starts)
+    testing.expect_value(t, len(starts), 3)
+    testing.expect_value(t, starts[2], 6)
+    clear(&starts)
+    StripCut("ab世cd", 3, &starts)                        // the wide one (2 cells) does not fit after "ab"
+    testing.expect_value(t, starts[1], 2)
 }
