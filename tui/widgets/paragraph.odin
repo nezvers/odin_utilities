@@ -5,6 +5,7 @@ import tui ".."
 
 // One off markup text. Returns the number of lines it took.
 Label :: proc(ui: ^Ui, area: tui.Rect, source: string, align: Align = .LEFT, wrap: Wrap = .WORD) -> int {
+    UiAccess(ui, {role = .TEXT, name = source, rect = area})
     pen: Pen = PenBegin(ui.t, area, ui.glyphs[:], wrap, align, ui.theme.text)
     PenMarkup(&pen, source)
     return PenFinish(&pen)
@@ -18,6 +19,7 @@ ParagraphOptions :: struct {
     wrap: Wrap,
     align: Align,
     scrollbar: bool,                                     // one in the rightmost column when the text overflows
+    name: string,                                        // the name in the access list; "": the text itself
 }
 
 PARAGRAPH_WHEEL_LINES :: 3
@@ -80,6 +82,11 @@ Paragraph :: proc(ui: ^Ui, area: tui.Rect, source: string, state: ^ScrollState =
         offset = state.offset
     }
 
+    max_scroll: int = max(total - text_area.height, 0)
+    UiAccess(ui, {
+        role = .VIEW, name = options.name if options.name != "" else source, text = source, rect = area,
+        value = f32(offset) / f32(max_scroll) if max_scroll > 0 else 0, focusable = state != nil, focused = state != nil && UiFocused(ui, state),
+    })
     pen: Pen = PenBegin(ui.t, text_area, ui.glyphs[:], options.wrap, options.align, ui.theme.text, offset)
     PenMarkup(&pen, source)
     PenFinish(&pen)
@@ -227,4 +234,53 @@ ParagraphTest :: proc(t: ^testing.T) {
     testing.expect_value(t, Paragraph(&rig.ui, {0, 0, 0, 2}, "x"), 0)
     testing.expect_value(t, Paragraph(&rig.ui, {0, 0, 4, 0}, "x"), 0)
     UiRigEnd(rig)
+}
+
+@(test)
+ParagraphScriptTest :: proc(t: ^testing.T) {
+    ParagraphProgram :: struct {
+        scroll: ScrollState,
+    }
+    program: ^ParagraphProgram = new(ParagraphProgram)
+    defer free(program)
+    rig: ^UiRig = new(UiRig)
+    defer free(rig)
+    UiRigInit(rig, 20, 6)
+    defer UiRigDestroy(rig)
+
+    draw :: proc(ui: ^Ui, data: rawptr) {
+        program: ^ParagraphProgram = cast(^ParagraphProgram)data
+        Paragraph(ui, {0, 0, 5, 2}, "aa bb cc dd ee ff gg hh", &program.scroll, {name = "Notes"})
+        Paragraph(ui, {0, 3, 5, 1}, "fixed")
+        Label(ui, {0, 5, 10, 1}, "[b]hi[/]")
+    }
+    script := []Step{
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            notes, notes_ok := UiAccessFind(c.ui, .VIEW, "Notes")
+            fixed, fixed_ok := UiAccessFind(c.ui, .VIEW, "fixed")
+            _, label := UiAccessFind(c.ui, .TEXT, "[b]hi[/]")
+            return notes_ok && fixed_ok && label && notes.focusable && !fixed.focusable && notes.value == 0 && notes.rect == tui.Rect{0, 0, 5, 2} && RowHas(c, 0, "aa bb")
+        }, "scrolling and fixed paragraphs and a label are listed"),
+        ClickOn(.VIEW, "Notes"),
+        Key(.END),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            notes, _ := UiAccessFind(c.ui, .VIEW, "Notes")
+            return notes.focused && notes.value == 1 && RowHas(c, 0, "ee ff") && RowHas(c, 1, "gg hh")
+        }, "a click focuses it and End scrolls to the bottom"),
+        Key(.HOME),
+        Scroll(2, 1, 1),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            notes, _ := UiAccessFind(c.ui, .VIEW, "Notes")
+            return (cast(^ParagraphProgram)c.data).scroll.offset == 2 && notes.value == 1
+        }, "the wheel scrolls (three lines, clamped)"),
+    }
+    report: Report = ScriptRun(rig, script, draw, program)
+    for index in 0 ..< report.failure_count {
+        failure: Failure = report.failures[index]
+        testing.expectf(t, false, "step %d frame %d: %s", failure.step, failure.frame, failure.message)
+    }
+    testing.expect(t, report.ok && report.finished)
 }

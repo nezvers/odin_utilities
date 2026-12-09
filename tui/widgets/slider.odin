@@ -10,6 +10,7 @@ SliderOptions :: struct {
     step: f64,                                           // what one key press moves; 0: a hundredth of the range
     show_value: bool,                                    // the value after the track
     format: string,                                      // fmt format for it, "%.0f%%"; "": as many decimals as `step` has
+    name: string,                                        // what a screen reader or a script calls it ("Volume"); the slider has no label of its own
 }
 
 // A horizontal slider on the first row of `area`: "━━━━●────── 40". While focused, Left Right (h l) move it by a step, PgUp PgDn (Shift+Left
@@ -114,6 +115,8 @@ Slider :: proc(ui: ^Ui, area: tui.Rect, value: ^f64, min_value: f64, max_value: 
         snapped = clamp(math.round(snapped * scale) / scale, min_value, max_value)
     }
     value^ = snapped
+    // `value` is the share 0..1; the number as text would need memory that outlives the frame, and a slider has no state to keep it in.
+    UiAccess(ui, {role = .SLIDER, name = options.name, rect = area, value = f32((snapped - min_value) / (max_value - min_value)), focusable = true, focused = UiFocused(ui, value)})
 
     knob: int = int(math.round((snapped - min_value) / (max_value - min_value) * f64(track.width - 1)))
     knob_style: tui.Style = ui.theme.selected if UiFocused(ui, value) else ui.theme.accent
@@ -176,6 +179,7 @@ NumberOptions :: struct {
     min, max: Maybe(f64),                                // nil: no limit
     step: f64,                                           // what Up Down and the wheel add; 0: 1
     decimals: int,                                       // digits after the point; 0: whole numbers only
+    name: string,                                        // what a screen reader or a script calls the field ("Quantity")
 }
 
 // State of a `NumberInput`. Set `value` freely while the field is not focused; while it is, the text being typed is in the fields below.
@@ -189,6 +193,7 @@ NumberState :: struct {
     length: int,
     cursor: int,
     scroll: int,
+    shown: [NUMBER_LENGTH_MAX]u8,                        // the text of the value when not editing (internal, what the access list points at)
 }
 
 // A one line number field with "− +" at its right end. While focused, Up Down (PgUp PgDn: ten times as much) step it, and typing edits it like
@@ -264,8 +269,8 @@ NumberInput :: proc(ui: ^Ui, area: tui.Rect, state: ^NumberState, options: Numbe
     }
 
     // Numbers are ASCII, so a byte is a cell.
-    shown: [NUMBER_LENGTH_MAX]byte
-    text: string = string(state.buffer[:state.length]) if state.editing else NumberFormat(shown[:], state.value, options)
+    text: string = string(state.buffer[:state.length]) if state.editing else NumberFormat(state.shown[:], state.value, options)
+    UiAccess(ui, {role = .NUMBER, name = options.name, text = text, value = f32(state.value), rect = area, focusable = true, focused = has_focus})
     state.cursor = clamp(state.cursor, 0, state.length)
     if state.editing {
         if state.cursor - state.scroll >= field.width {
@@ -739,4 +744,70 @@ NumberInputTest :: proc(t: ^testing.T) {
     UiRigBegin(rig)
     testing.expect(t, !NumberInput(&rig.ui, {0, 0, 0, 1}, &long, {}))
     UiRigEnd(rig)
+}
+
+@(test)
+SliderScriptTest :: proc(t: ^testing.T) {
+    Program :: struct {
+        volume: f64,
+        quantity: NumberState,
+    }
+    program: ^Program = new(Program)
+    defer free(program)
+    program.quantity.value = 5
+    rig: ^UiRig = new(UiRig)
+    defer free(rig)
+    UiRigInit(rig, 30, 4)
+    defer UiRigDestroy(rig)
+
+    draw :: proc(ui: ^Ui, data: rawptr) {
+        program: ^Program = cast(^Program)data
+        Slider(ui, {0, 0, 21, 1}, &program.volume, 0, 100, {step = 5, name = "Volume"})
+        NumberInput(ui, {0, 2, 12, 1}, &program.quantity, {min = 1.0, max = 99.0, name = "Quantity"})
+    }
+    script := []Step{
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            volume, volume_ok := UiAccessFind(c.ui, .SLIDER, "Volume")
+            quantity, quantity_ok := UiAccessFind(c.ui, .NUMBER, "Quantity")
+            return volume_ok && quantity_ok && volume.value == 0 && volume.rect == tui.Rect{0, 0, 21, 1} && quantity.text == "5" && quantity.value == 5
+        }, "the slider and the number field list themselves with their values"),
+        ClickOn(.SLIDER, "Volume"),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            volume, _ := UiAccessFind(c.ui, .SLIDER, "Volume")
+            return (cast(^Program)c.data).volume == 50 && volume.value == 0.5 && volume.focused
+        }, "a click on the middle of the track jumps to half and focuses"),
+        Key(.RIGHT),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool { return (cast(^Program)c.data).volume == 55 }, "Right moves by a step"),
+        Key(.END),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            volume, _ := UiAccessFind(c.ui, .SLIDER, "Volume")
+            return volume.value == 1 && RowHas(c, 0, "●")
+        }, "End puts the knob at the end"),
+        ClickOn(.NUMBER, "Quantity"),
+        Key(.UP),
+        Key(.BACKSPACE),
+        Type("42"),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            quantity, _ := UiAccessFind(c.ui, .NUMBER, "Quantity")
+            volume, _ := UiAccessFind(c.ui, .SLIDER, "Volume")
+            return quantity.text == "42" && quantity.focused && !volume.focused
+        }, "the number being typed is its text"),
+        Key(.ENTER),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            quantity, _ := UiAccessFind(c.ui, .NUMBER, "Quantity")
+            return (cast(^Program)c.data).quantity.value == 42 && quantity.value == 42 && RowHas(c, 2, "42")
+        }, "Enter commits it"),
+    }
+    report: Report = ScriptRun(rig, script, draw, program)
+    for index in 0 ..< report.failure_count {
+        failure: Failure = report.failures[index]
+        testing.expectf(t, false, "step %d frame %d: %s", failure.step, failure.frame, failure.message)
+    }
+    testing.expect(t, report.ok && report.finished)
 }

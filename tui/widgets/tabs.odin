@@ -68,6 +68,7 @@ Tabs :: proc(ui: ^Ui, area: tui.Rect, titles: []string, selected: ^int) -> (chan
         }
         width: int = TabsWidth(ui, title)
         style: tui.Style = ui.theme.tab_selected if tab == selected^ else ui.theme.tab
+        UiAccess(ui, {role = .TAB, name = title, rect = {x, area.y, width, 1}, focusable = tab == selected^, focused = UiFocused(ui, selected) && tab == selected^, selected = tab == selected^})
         if hot && tab != selected^ && pointer_x >= x && pointer_x < x + width {
             style = StylePatch(style, ui.theme.hover)
         }
@@ -169,4 +170,57 @@ TabsTest :: proc(t: ^testing.T) {
     testing.expect_value(t, selected, 0)
     testing.expect_value(t, UiRigRow(rig, 1), " One │ Tw")
     testing.expect_value(t, UiRigRow(rig, 2), "")
+}
+
+@(test)
+TabsScriptTest :: proc(t: ^testing.T) {
+    Program :: struct {
+        selected: int,
+        titles: [3]string,
+    }
+    program: ^Program = new(Program)
+    defer free(program)
+    program.titles = {"Files", "Search", "Help"}
+    rig: ^UiRig = new(UiRig)
+    defer free(rig)
+    UiRigInit(rig, 40, 3)
+    defer UiRigDestroy(rig)
+
+    draw :: proc(ui: ^Ui, data: rawptr) {
+        program: ^Program = cast(^Program)data
+        Tabs(ui, {0, 0, 40, 1}, program.titles[:], &program.selected)
+    }
+    script := []Step{
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            files, _ := UiAccessFind(c.ui, .TAB, "Files")
+            help, _ := UiAccessFind(c.ui, .TAB, "Help")
+            return files.selected && !help.selected && files.rect == tui.Rect{0, 0, 7, 1} && help.rect.x == 17
+        }, "tabs are listed in order, the first selected"),
+        ClickOn(.TAB, "Search"),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            return (cast(^Program)c.data).selected == 1 && IsFocused(c, .TAB, "Search") && RowHas(c, 0, " Files │ Search │ Help")
+        }, "a click on a title selects it and focuses the row"),
+        Key(.RIGHT),
+        KeyChar('l'),
+        KeyChar('l'),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            help, _ := UiAccessFind(c.ui, .TAB, "Help")
+            return (cast(^Program)c.data).selected == 2 && help.selected && help.focused
+        }, "keys move to the last tab and stop there"),
+        Key(.HOME),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            files, _ := UiAccessFind(c.ui, .TAB, "Files")
+            return files.selected && files.focused
+        }, "Home goes to the first"),
+    }
+    report: Report = ScriptRun(rig, script, draw, program)
+    for index in 0 ..< report.failure_count {
+        failure: Failure = report.failures[index]
+        testing.expectf(t, false, "step %d frame %d: %s", failure.step, failure.frame, failure.message)
+    }
+    testing.expect(t, report.ok && report.finished)
 }

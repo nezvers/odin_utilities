@@ -23,6 +23,7 @@ SplitOptions :: struct {
     // The ends of the divider join the lines just outside `area` (the border of the box it is in, the divider of another split) with ┬ ┴ ├ ┤ and
     // their double and heavy kin. Cells that are not a straight line, a title or a corner, are left alone. Draw the box first.
     join: bool,
+    name: string,                                        // what the divider is called in the access list; "": "divider"
 }
 
 // Two panes side by side (.HORIZONTAL) or stacked (.VERTICAL) with a one cell divider between them, which the mouse drags and a double click
@@ -122,6 +123,8 @@ SplitPane :: proc(ui: ^Ui, area: tui.Rect, direction: SplitDirection, state: ^Sp
         second = {area.x, divider.y + 1, area.width, room - length}
     }
 
+    // No role fits a divider; the share of the first pane is its `value`.
+    UiAccess(ui, {role = .OTHER, name = options.name if options.name != "" else "divider", rect = divider, value = f32(state.ratio), focusable = true, focused = UiFocused(ui, state)})
     _, _, hot := UiHover(ui, state, divider)
     glyph: rune = '│' if horizontal else '─'
     style: tui.Style = ui.theme.border
@@ -349,4 +352,51 @@ SplitPaneTest :: proc(t: ^testing.T) {
     testing.expect_value(t, first.width, 0)
     testing.expect_value(t, second.width, 0)
     testing.expect_value(t, UiRigRow(rig, 0), "│")
+}
+
+@(test)
+SplitPaneScriptTest :: proc(t: ^testing.T) {
+    Program :: struct {
+        split: SplitState,
+        go: ButtonState,
+        pressed: int,
+        first, second: tui.Rect,
+    }
+    program: ^Program = new(Program)
+    defer free(program)
+    rig: ^UiRig = new(UiRig)
+    defer free(rig)
+    UiRigInit(rig, 30, 5)
+    defer UiRigDestroy(rig)
+
+    draw :: proc(ui: ^Ui, data: rawptr) {
+        program: ^Program = cast(^Program)data
+        program.first, program.second = SplitPane(ui, {0, 0, 21, 4}, .HORIZONTAL, &program.split, {name = "Panes"})
+        program.pressed += int(Button(ui, {program.second.x, 1, 4, 1}, "Go", &program.go))
+    }
+    script := []Step{
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            divider, ok := UiElementRect(c.ui, "Panes")
+            node, found := UiAccessFind(c.ui, .OTHER, "Panes")
+            return ok && found && divider == tui.Rect{10, 0, 1, 4} && node.value == 0.5 && node.focusable && !node.focused
+        }, "the divider lists itself where it is, the share is its value"),
+        Drag(10, 1, 5, 1, 3),
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            divider, _ := UiElementRect(c.ui, "Panes")
+            program: ^Program = cast(^Program)c.data
+            return divider.x == 5 && program.first.width == 5 && program.second.x == 6 && RowHas(c, 0, "     │")
+        }, "dragging the divider moved it and the panes"),
+        // the controls of a pane follow it: the button is found where the pane now is
+        ClickOn(.BUTTON, "Go"),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool { return (cast(^Program)c.data).pressed == 1 }, "the button in the second pane was clicked"),
+    }
+    report: Report = ScriptRun(rig, script, draw, program)
+    for index in 0 ..< report.failure_count {
+        failure: Failure = report.failures[index]
+        testing.expectf(t, false, "step %d frame %d: %s", failure.step, failure.frame, failure.message)
+    }
+    testing.expect(t, report.ok && report.finished)
 }
