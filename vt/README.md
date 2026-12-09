@@ -7,6 +7,8 @@ Run from the folder of the library (`cd vt`).
 ```sh
 odin test . -strict-style -vet
 odin check . -no-entry-point -strict-style -vet
+odin run tool/dump -- <file> [columns rows]     # plays a file of terminal output and prints the screen as text
+odin run tool/tmuxdiff -- [cases] [seed]        # compares the emulator with a real tmux (WSL on Windows) on fixed and random streams
 ```
 
 A terminal emulator without a window: it reads what a program prints (text, control characters, escape sequences) and keeps the screen as a grid of `tui.Cell` with a history of the lines that scrolled off. `tui` parses what a terminal sends (keys); `vt` parses what a program sends. A multiplexer pane, a terminal program, or a test that needs to know what a program put on the screen is built on it. No allocation: you give it the memory.

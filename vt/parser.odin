@@ -197,7 +197,7 @@ EscapeByte :: proc(v: ^Vt, b: byte) {
         v.state = .ESCAPE_INTERMEDIATE
         v.intermediate = b
     case '7':
-        v.saved = v.cursor
+        SaveCursor(v)
     case '8':
         RestoreCursor(v)
     case 'D':
@@ -239,9 +239,17 @@ EscapeIntermediate :: proc(v: ^Vt, b: byte) {
     }
 }
 
+// DECSC keeps the origin mode with the position and the pen.
+@(private)
+SaveCursor :: proc(v: ^Vt) {
+    v.cursor.origin = .ORIGIN in v.modes
+    v.saved = v.cursor
+}
+
 @(private)
 RestoreCursor :: proc(v: ^Vt) {
     v.cursor = v.saved
+    v.modes = v.modes + {.ORIGIN} if v.cursor.origin else v.modes - {.ORIGIN}
     v.cursor.x = min(v.cursor.x, v.columns - 1)
     v.cursor.y = min(v.cursor.y, v.rows - 1)
     v.cursor.pending_wrap = false
@@ -497,4 +505,27 @@ ResizeTest :: proc(t: ^testing.T) {
     // two lines no longer fit: the top ones went to the history, the cursor stays on its text
     testing.expect_value(t, Rows(&s.v), "c|d|e|")
     testing.expect_value(t, s.v.cursor.y, 2)
+}
+
+// Cases found by comparing with tmux 3.6 (WSL): random streams of cursor, erase, scroll and mode sequences, both screens compared row by row.
+@(test)
+TmuxCornersTest :: proc(t: ^testing.T) {
+    s: TestVt
+    TestInit(&s)
+    // insert and delete line keep the column; the scroll region home is the corner of the screen even in origin mode
+    VtWrite(&s.v, transmute([]byte)string("\x1b[?6h\x1b[2;4r"))
+    testing.expect_value(t, s.v.cursor.y, 0)
+    VtWrite(&s.v, transmute([]byte)string("\x1b[?6l\x1b[1;5Hab\x1b[L"))
+    testing.expect_value(t, s.v.cursor.x, 6)
+    // a bottom of 0 is 1: the region would be too small, nothing happens (the cursor stays too)
+    VtWrite(&s.v, transmute([]byte)string("\x1b[3;3H\x1b[1;0r"))
+    testing.expect_value(t, s.v.cursor.y, 2)
+    // IL outside the region pushes lines down to the end of the screen; a count that does not fit does nothing
+    VtWrite(&s.v, transmute([]byte)string("\x1b[r\x1b[2J\x1b[1;1Hr0\r\nr1\r\nr2\r\nr3\r\nr4\x1b[2;4r\x1b[1;1H\x1b[2L"))
+    testing.expect_value(t, Rows(&s.v), "||r0|r1|r2|")
+    VtWrite(&s.v, transmute([]byte)string("\x1b[9L"))
+    testing.expect_value(t, Rows(&s.v), "||r0|r1|r2|")
+    // DECSC keeps the origin mode
+    VtWrite(&s.v, transmute([]byte)string("\x1b[?6h\x1b7\x1b[?6l\x1b8"))
+    testing.expect(t, .ORIGIN in s.v.modes)
 }
