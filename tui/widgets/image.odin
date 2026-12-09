@@ -25,9 +25,9 @@ ImageOptions :: struct {
     background: tui.Color,
     stretch: bool,                                           // fill the area, ignoring the proportions of the image
     shrink_only: bool,                                       // never draw larger than one pixel per half cell (small icons stay small)
-    graphics: Graphics,                                      // real pixels when the terminal can show them (the program knows: the widget does not ask)
+    graphics: Graphics,                                      // real pixels: sixel, kitty, or AUTO (what the terminal answered to the query at the start)
     buffer: []u8,                                            // where the pixels are encoded for `graphics` (kept while the frame is presented); too small: half blocks
-    cell_width: int,                                         // pixels of a terminal cell, for sixel (0: 10 x 20)
+    cell_width: int,                                         // pixels of a terminal cell, for sixel (0: what the terminal said, else 10 x 20)
     cell_height: int,
     graphics_id: int,                                        // kitty: the id of this picture, different for pictures shown together (0: 1)
 }
@@ -107,19 +107,27 @@ ImageDraw :: proc(ui: ^Ui, area: tui.Rect, image: ^Image, options: ImageOptions 
 // The picture as pixels through the raw channel; false when it cannot (no room in the buffer, outside the clip): half blocks then.
 @(private)
 ImageDrawPixels :: proc(ui: ^Ui, drawn: tui.Rect, image: ^Image, options: ImageOptions) -> bool {
-    cell_width: int = options.cell_width if options.cell_width > 0 else 10
-    cell_height: int = options.cell_height if options.cell_height > 0 else 20
+    info: tui.Terminal = tui.TuiTerminal(ui.t)
+    graphics: Graphics = options.graphics
+    if graphics == .AUTO {
+        graphics = .KITTY if info.kitty_graphics else (.SIXEL if info.sixel else .NONE)
+    }
+    if graphics == .NONE {
+        return false
+    }
+    cell_width: int = options.cell_width if options.cell_width > 0 else (info.cell_width if info.cell_width > 0 else 10)
+    cell_height: int = options.cell_height if options.cell_height > 0 else (info.cell_height if info.cell_height > 0 else 20)
     id: int = options.graphics_id if options.graphics_id > 0 else 1
     // the version: what makes the picture another one (the pixels, the cells, the protocol)
     hash: u64 = 14695981039346656037
     for b in image.pixels[:image.width * image.height * ImageChannels(image)] {
         hash = (hash ~ u64(b)) * 1099511628211
     }
-    for value in ([?]int{image.width, image.height, drawn.width, drawn.height, int(options.graphics), cell_width, cell_height, id}) {
+    for value in ([?]int{image.width, image.height, drawn.width, drawn.height, int(graphics), cell_width, cell_height, id}) {
         hash = (hash ~ u64(value)) * 1099511628211
     }
     erase: string
-    if options.graphics == .KITTY {
+    if graphics == .KITTY {
         erase_buffer: [32]u8
         erase = ImageKittyErase(id, erase_buffer[:])
     }
@@ -128,12 +136,12 @@ ImageDrawPixels :: proc(ui: ^Ui, drawn: tui.Rect, image: ^Image, options: ImageO
     }
     data: []u8
     ok: bool
-    switch options.graphics {
+    switch graphics {
     case .KITTY:
         data, ok = ImageEncodeKitty(image, drawn.width, drawn.height, id, options.buffer)
     case .SIXEL:
         data, ok = ImageEncodeSixel(image, drawn.width, drawn.height, cell_width, cell_height, options.buffer)
-    case .NONE:
+    case .NONE, .AUTO:
     }
     return ok && tui.TuiRaw(ui.t, drawn, hash, data, erase)
 }
