@@ -116,6 +116,7 @@ TooltipDraw :: proc(ui: ^Ui) {
     width: int = clamp(measure.max_width, 1, width_max - 2) + 2
     rect: tui.Rect = TooltipPlace(screen, memory.anchor, width, lines)
 
+    UiAccess(ui, {role = .TOOLTIP, name = "tooltip", text = text, rect = rect})
     tui.TuiFill(ui.t, rect, ' ', ui.theme.tooltip)
     pen: Pen = PenBegin(ui.t, {rect.x + 1, rect.y, rect.width - 2, rect.height}, ui.glyphs[:], .WORD, base = ui.theme.tooltip)
     PenMarkup(&pen, text)
@@ -268,4 +269,36 @@ TooltipBlockedTest :: proc(t: ^testing.T) {
     Tooltip(&rig.ui, nil, area, "x", 0)
     UiRigEnd(rig)
     testing.expect_value(t, UiRigRow(rig, 3), "")
+}
+
+@(test)
+TooltipScriptTest :: proc(t: ^testing.T) {
+    button: ButtonState
+    draw :: proc(ui: ^Ui, data: rawptr) {
+        button: ^ButtonState = cast(^ButtonState)data
+        area: tui.Rect = {2, 2, 10, 1}
+        Button(ui, area, "Save", button)
+        Tooltip(ui, button, area, "Write the file")
+    }
+    rig: ^UiRig = new(UiRig)
+    defer free(rig)
+    UiRigInit(rig, 40, 12)
+    defer UiRigDestroy(rig)
+
+    script := []Step{
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool { return !ThingShown(c, .TOOLTIP, "") }, "no tooltip before the pointer rests"),
+        MoveOn(.BUTTON, "Save"),
+        WaitUntil(proc(c: ^ScriptContext) -> bool { return ThingShown(c, .TOOLTIP, "") }, "the tooltip opens", 60),
+        Expect(proc(c: ^ScriptContext) -> bool { node, _ := UiAccessFind(c.ui, .TOOLTIP, ""); return node.text == "Write the file" && TextShown(c, 0, "Write the file") }, "it lists its text and shows it"),
+        MoveTo(30, 9),
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool { return !ThingShown(c, .TOOLTIP, "") }, "it goes with the pointer"),
+    }
+    report: Report = ScriptRun(rig, script, draw, &button)
+    for index in 0 ..< report.failure_count {
+        failure: Failure = report.failures[index]
+        testing.expectf(t, false, "step %d frame %d: %s", failure.step, failure.frame, failure.message)
+    }
+    testing.expect(t, report.ok && report.finished)
 }

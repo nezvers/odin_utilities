@@ -137,7 +137,11 @@ FilePicker :: proc(ui: ^Ui, area: tui.Rect, state: ^FilePickerState, options: Fi
     }
     FilePickerHints(state, options)
     items: []string = state.buffers.items[:count]
+    listed: int = ui.access_count
     List(ui, body, items, &state.list, {scrollbar = true, filter = options.filter, hints = state.buffers.hints[:count]})
+    if ui.access_count == listed {                       // `List` lists its own rows once it does; not twice
+        FilePickerAccess(ui, body, state, items)
+    }
 
     moved: bool
     if state.activated && state.selected < count {
@@ -546,6 +550,25 @@ FilePickerUp :: proc(state: ^FilePickerState) {
     }
 }
 
+// The list and the rows in view, named by the file (`../` for the way up). The rows follow `List`: from `offset`, one cell high, while
+// filtering the positions of `shown` and the query on the bottom row.
+@(private)
+FilePickerAccess :: proc(ui: ^Ui, body: tui.Rect, state: ^FilePickerState, items: []string) {
+    UiAccess(ui, {role = .LIST, name = FilePickerDir(state), rect = body, focusable = true, focused = UiFocused(ui, state)})
+    filtering: bool = state.query_length > 0 && len(state.shown) > 0
+    rows: int = state.shown_count if filtering else len(items)
+    visible: int = body.height - (1 if filtering else 0)
+    for position in state.offset ..< min(rows, state.offset + visible) {
+        index: int = state.shown[position] if filtering else position
+        row: int = state.buffers.rows[index]
+        name: string = "../"
+        if row >= 0 {
+            name = state.buffers.entries[row].name
+        }
+        UiAccess(ui, {role = .LIST_ITEM, name = name, rect = {body.x, body.y + position - state.offset, body.width, 1}, selected = index == state.selected, focused = index == state.selected && UiFocused(ui, state)})
+    }
+}
+
 // The directory, its start cut off with "…" when it does not fit; or the error.
 @(private)
 FilePickerDrawDir :: proc(ui: ^Ui, row: tui.Rect, state: ^FilePickerState) {
@@ -839,4 +862,65 @@ FilePickerSmallBuffersTest :: proc(t: ^testing.T) {
     FilePicker(&rig.ui, {0, 0, 40, 4}, picker)
     UiRigEnd(rig)
     testing.expect(t, strings.contains(UiRigRow(rig, 0), "out of memory"))
+}
+
+@(test)
+FilePickerScriptTest :: proc(t: ^testing.T) {
+    temp, _ := os.temp_dir(context.allocator)
+    defer delete(temp)
+    root, _ := os.join_path({temp, "tui_widgets_file_picker_script_test"}, context.allocator)
+    defer delete(root)
+    os.remove_all(root)
+    defer os.remove_all(root)
+    if os.make_directory_all(root) != nil && !os.exists(root) {
+        testing.fail_now(t, "cannot make the test folder")
+    }
+    for name in ([]string{"b.txt", "readme.md"}) {
+        path, _ := os.join_path({root, name}, context.allocator)
+        _ = os.write_entire_file(path, "x")
+        delete(path)
+    }
+    sub, _ := os.join_path({root, "Alpha"}, context.allocator)
+    os.make_directory_all(sub)
+    delete(sub)
+
+    Program :: struct {
+        storage: FilePickerStorage(16, 1024, 32768),
+        picker: FilePickerState,
+        chosen: [FILE_PATH_MAX]u8,
+        chosen_length: int,
+    }
+    program: ^Program = new(Program)
+    defer free(program)
+    FilePickerInit(&program.picker, FilePickerBuffersOf(&program.storage))
+    testing.expect_value(t, FilePickerOpen(&program.picker, root), nil)
+
+    draw :: proc(ui: ^Ui, data: rawptr) {
+        program: ^Program = cast(^Program)data
+        if path, ok := FilePicker(ui, {0, 0, 50, 10}, &program.picker); ok {
+            program.chosen_length = copy(program.chosen[:], path)
+        }
+    }
+    rig: ^UiRig = new(UiRig)
+    defer free(rig)
+    UiRigInit(rig, 50, 12)
+    defer UiRigDestroy(rig)
+
+    script := []Step{
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool { return ThingShown(c, .LIST, "") && ThingShown(c, .LIST_ITEM, "b.txt") && ThingShown(c, .LIST_ITEM, "Alpha") }, "the entries list themselves"),
+        ClickOn(.LIST_ITEM, "readme.md"),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool { node, _ := UiAccessFind(c.ui, .LIST_ITEM, "readme.md"); return node.selected }, "a click selected the row"),
+        Key(.UP),
+        Key(.ENTER),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool { program: ^Program = cast(^Program)c.data; return strings.has_suffix(string(program.chosen[:program.chosen_length]), "b.txt") }, "Enter on the row above chose b.txt"),
+    }
+    report: Report = ScriptRun(rig, script, draw, program)
+    for index in 0 ..< report.failure_count {
+        failure: Failure = report.failures[index]
+        testing.expectf(t, false, "step %d frame %d: %s", failure.step, failure.frame, failure.message)
+    }
+    testing.expect(t, report.ok && report.finished)
 }
