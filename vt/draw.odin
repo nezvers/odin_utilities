@@ -62,9 +62,9 @@ VtDraw :: proc(v: ^Vt, t: ^tui.Tui, area: tui.Rect, back: int = 0, show_cursor: 
 DrawLinks :: proc(v: ^Vt, t: ^tui.Tui, row: []tui.Cell, x: int, y: int) {
     start: int
     for start < len(row) {
-        link: u16 = row[start].link
+        link: u16 = LinkIndex(row[start])
         end: int = start + 1
-        for end < len(row) && row[end].link == link {
+        for end < len(row) && LinkIndex(row[end]) == link {
             end += 1
         }
         if link != 0 {

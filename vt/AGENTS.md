@@ -13,7 +13,8 @@ What is not obvious from the code. Rules for every library, commands and the map
 - The parser follows vt100.net/emu/dec_ansi_parser: CAN and SUB abort a sequence, C0 controls act inside a CSI, DEL is ignored, an ESC inside a string is the start of ST. An unknown final byte does nothing.
 - Pending wrap: writing the last column does not move the cursor to the next line; the next printable does (every cursor movement clears it). Tests check it.
 - Only a scroll of a region that starts at row 0 of the main screen feeds the history; `VtResize` that makes the screen shorter pushes the lines that no longer fit.
-- A resize does not re-wrap lines (history lines keep the width they had; a different width drops the history). A multiplexer that needs reflow has to add it here.
+- `reflow.odin`: `VtResize` with a `scratch` slice (`VtReflowScratch` cells) joins wrapped lines and cuts them at the new width, history and screen together, the cursor stays on its character (main screen only; the alternate one is cut). The wrap flag is `WRAP_BIT` in the `link` field of the last cell of a wrapped row (always read links with `LinkIndex`); a wide character that did not fit leaves a blank cell with the flag. Without scratch nothing is re-wrapped and a different width drops the history.
+- OSC 52 sets `VtClipboard` (`clipboard_version` counts copies); a question (`?`) is never answered, the program cannot read the clipboard. The owner of the emulator decides whether to pass it on.
 - Behavior is matched to tmux (`references/tmux`: `input.c`, `grid.c`, `screen-write.c`): same replies (DA1 `ESC [ ? 1 ; 2 c`, DA2 `ESC [ > 84 ; 0 ; 0 c`). New behavior gets a test and, when unsure, is compared against a real tmux in WSL (`capture-pane -p -e`).
 
 ## Tests
