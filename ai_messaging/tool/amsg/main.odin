@@ -1393,11 +1393,13 @@ AgentCommand :: proc(m: ^ai.Messenger, line: string, spawn: bool, now: i64) {
 ReadLines :: proc() {
     pending: [MAX_LINE]byte
     @(static) chunk: [MAX_LINE]byte                      // a Windows console takes no longer a line than what is asked for here
+    @(static) history: [256 * 1024]byte                  // the messages sent, for Up
+    @(static) draft: [MAX_LINE]byte
     @(static) echo: [65536]byte                          // what is printed for the keys: one key can redraw the whole message (2 * MAX_LINE)
     // Where the terminal keeps the line itself it cuts it (Linux, about 4095 bytes), takes Shift+Enter for Enter and a paste for many
     // messages: then this program takes every key (AMSG_PLAIN_INPUT=1 keeps the terminal's own way).
     keys: bool = os.get_env("AMSG_PLAIN_INPUT", context.temp_allocator) == "" && ConsoleKeys()
-    edit: ai.LineEdit = {text = pending[:], out = echo[:], keys = keys}
+    edit: ai.LineEdit = {text = pending[:], out = echo[:], keys = keys, history = history[:], draft = draft[:]}
     for {
         length, ok := ConsoleRead(chunk[:], keys)
         if !ok {
