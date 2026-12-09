@@ -47,6 +47,9 @@ FormField :: struct {
     order: int,                                          // its place in that frame
     message: tui.Rect,                                   // the row FormFieldRow kept for the message (height 0: none)
     shown: bool,                                         // FormFieldRow reported it invalid this frame
+    label: string,                                       // the caller's name of the field (what `UiAccess` calls it)
+    field: tui.Rect,                                     // what FormFieldRow returned: the things listed inside it get the label
+    access_from: int,                                    // `ui.access_count` when FormFieldRow was called
 }
 
 FormInit :: proc(form: ^Form, fields: []FormField) {
@@ -55,7 +58,7 @@ FormInit :: proc(form: ^Form, fields: []FormField) {
 
 // Lays out the field `id` (its state pointer) before it is drawn: the last row of `area` is kept for its message, the rest is returned.
 // `invalid`: its last check failed and the message shows, so draw it as invalid.
-FormFieldRow :: proc(ui: ^Ui, form: ^Form, area: tui.Rect, id: rawptr) -> (field: tui.Rect, invalid: bool) {
+FormFieldRow :: proc(ui: ^Ui, form: ^Form, area: tui.Rect, id: rawptr, label: string = "") -> (field: tui.Rect, invalid: bool) {
     entry: ^FormField = FormEntry(ui, form, id)
     if entry == nil {
         return area, false
@@ -65,6 +68,8 @@ FormFieldRow :: proc(ui: ^Ui, form: ^Form, area: tui.Rect, id: rawptr) -> (field
     if area.height >= 2 {
         entry.message, field = tui.TuiRectCutBottom(area, 1)
     }
+    // With a `label`, what the field's widget lists (a text field, a checkbox, a select) between here and `FormCheck` is named by it.
+    entry.label, entry.field, entry.access_from = label, field, ui.access_count
     entry.shown = FormShows(form, entry)
     return field, entry.shown
 }
@@ -80,7 +85,16 @@ FormCheck :: proc(ui: ^Ui, form: ^Form, id: rawptr, error: string) {
     entry.error_length = min(len(error), FORM_ERROR_MAX)
     copy(entry.error[:], error[:entry.error_length])
     shows: bool = FormShows(form, entry)
+    if entry.label != "" {
+        for &node in ui.access[min(entry.access_from, ui.access_count):ui.access_count] {
+            if node.role != .TEXT && node.role != .OTHER && node.name != entry.label && FormInside(entry.field, node.rect) {
+                node.name = entry.label
+                break
+            }
+        }
+    }
     if shows && entry.message.height > 0 {
+        UiAccess(ui, {role = .TEXT, name = string(entry.error[:entry.error_length]), rect = entry.message})
         TextDraw(ui.t, entry.message.x, entry.message.y, string(entry.error[:entry.error_length]), ui.theme.error, entry.message.width)
     }
     // The field was drawn by what was known before this edit: one more frame shows it as it is now.
@@ -165,6 +179,11 @@ FormEntry :: proc(ui: ^Ui, form: ^Form, id: rawptr) -> ^FormField {
         entry.touched = true
     }
     return entry
+}
+
+@(private)
+FormInside :: proc(outer: tui.Rect, inner: tui.Rect) -> bool {
+    return inner.x >= outer.x && inner.y >= outer.y && inner.x + inner.width <= outer.x + outer.width && inner.y + inner.height <= outer.y + outer.height
 }
 
 @(private)
@@ -383,6 +402,74 @@ FormChecksTest :: proc(t: ^testing.T) {
     testing.expect_value(t, Check(false, "Too young"), "Too young")
     testing.expect_value(t, FirstError("", "", "third", "fourth"), "third")
     testing.expect_value(t, FirstError(), "")
+}
+
+@(test)
+FormScriptTest :: proc(t: ^testing.T) {
+    Program :: struct {
+        form: Form,
+        fields: [4]FormField,
+        name: TextInputState,
+        name_buffer: [16]u8,
+        city: SelectState,
+        cities: []string,
+        submit: ButtonState,
+        submitted: int,
+        refused: int,
+    }
+    program: ^Program = new(Program)
+    defer free(program)
+    FormInit(&program.form, program.fields[:])
+    TextInputInit(&program.name, program.name_buffer[:])
+    program.cities = {"Baku", "Ganja"}
+
+    draw :: proc(ui: ^Ui, data: rawptr) {
+        program: ^Program = cast(^Program)data
+        row, bad := FormFieldRow(ui, &program.form, {0, 0, 20, 2}, &program.name, "Name")
+        TextInput(ui, row, &program.name, {invalid = bad})
+        FormCheck(ui, &program.form, &program.name, CheckRequired(TextInputText(&program.name)))
+        row, _ = FormFieldRow(ui, &program.form, {0, 3, 20, 2}, &program.city, "City")
+        Select(ui, row, program.cities, &program.city)
+        FormCheck(ui, &program.form, &program.city, "")
+        if Button(ui, {0, 6, 10, 1}, "Submit", &program.submit) {
+            if FormSubmit(ui, &program.form) {
+                program.submitted += 1
+            } else {
+                program.refused += 1
+            }
+        }
+    }
+    rig: ^UiRig = new(UiRig)
+    defer free(rig)
+    UiRigInit(rig, 30, 10)
+    defer UiRigDestroy(rig)
+
+    script := []Step{
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            return ThingShown(c, .TEXT_FIELD, "Name") && ThingShown(c, .COMBO_BOX, "City") && !ThingShown(c, .TEXT, "Required")
+        }, "the fields are listed by their labels, no error yet"),
+        ClickOn(.BUTTON, "Submit"),
+        Wait(3),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            program: ^Program = cast(^Program)c.data
+            return program.refused == 1 && program.submitted == 0 && ThingShown(c, .TEXT, "Required") && TextShown(c, 0, "Required") && IsFocused(c, .TEXT_FIELD, "Name")
+        }, "a submit with an empty name shows the error and focuses the field"),
+        Type("Ada"),
+        ClickOn(.BUTTON, "Submit"),
+        Wait(3),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            program: ^Program = cast(^Program)c.data
+            node, _ := UiAccessFind(c.ui, .TEXT_FIELD, "Name")
+            return program.submitted == 1 && node.text == "Ada" && !ThingShown(c, .TEXT, "Required")
+        }, "a valid form submits"),
+    }
+    report: Report = ScriptRun(rig, script, draw, program)
+    for index in 0 ..< report.failure_count {
+        failure: Failure = report.failures[index]
+        testing.expectf(t, false, "step %d frame %d: %s", failure.step, failure.frame, failure.message)
+    }
+    testing.expect(t, report.ok && report.finished)
 }
 
 @(test)
