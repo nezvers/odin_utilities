@@ -255,8 +255,13 @@ TuiCursor :: proc(t: ^Tui, x: int, y: int, visible: bool) {
 
 // The text of a row of the back buffer (a wide character once), for tests and for a program that wants to read what it drew.
 TuiRowText :: proc(t: ^Tui, y: int, buffer: []byte) -> string {
+    return TuiRowTextRange(t, y, 0, t.columns - 1, buffer)
+}
+
+// The same for the cells from `first` to `last` (both included) of the row; a wide character counts when either of its cells is in the range.
+TuiRowTextRange :: proc(t: ^Tui, y: int, first: int, last: int, buffer: []byte) -> string {
     length: int
-    for x in 0 ..< t.columns {
+    for x in max(first, 0) ..= min(last, t.columns - 1) {
         cell: Cell = t.back[y * t.columns + x]
         if cell.part == .TAIL {
             continue
