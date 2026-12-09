@@ -1885,6 +1885,13 @@ SessionTrustTest :: proc(t: ^testing.T) {
     }
 }
 
+// The host's view of a member's agent, by name (the numbers of members that joined together are not predictable).
+@(private)
+MemberOfHostRunning :: proc(host: ^Node, name: string) -> bool {
+    id: u8 = MessengerFindMember(host.m, name)
+    return id != UNKNOWN_ID && host.session.members[id].running
+}
+
 // The orders of the host: kick an agent, ban a member (it is told to close, then cut off, and its name cannot come back), close the group.
 @(test)
 ModerationTest :: proc(t: ^testing.T) {
@@ -1927,13 +1934,17 @@ ModerationTest :: proc(t: ^testing.T) {
     testing.expect(t, PumpUntil(everybody, proc(nodes: []^Node) -> bool {
         return nodes[0].joined == 2 && nodes[1].connected && nodes[2].connected
     }))
+    // bob and carol join at the same time: their member numbers (roster slots) depend on who arrived first, so look them up by name
+    bob_id: int = int(MessengerFindMember(alice.m, "bob"))
+    carol_id: int = int(MessengerFindMember(alice.m, "carol"))
+    testing.expect(t, bob_id != int(UNKNOWN_ID) && carol_id != int(UNKNOWN_ID))
     // bob and carol have an agent each, and the host sees both
     for node in ([?]^Node{bob, carol}) {
         message, started := SessionSpawn(node.session, "", p2p.LinkNow())
         testing.expect(t, started, message)
     }
     testing.expect(t, Until(everybody, proc(nodes: []^Node) -> bool {
-        return nodes[1].session.ready && nodes[2].session.ready && nodes[0].session.members[1].running && nodes[0].session.members[2].running
+        return nodes[1].session.ready && nodes[2].session.ready && MemberOfHostRunning(nodes[0], "bob") && MemberOfHostRunning(nodes[0], "carol")
     }))
 
     // only the host gives orders
@@ -1952,7 +1963,7 @@ ModerationTest :: proc(t: ^testing.T) {
     testing.expect(t, Until(everybody, proc(nodes: []^Node) -> bool {
         return !AgentRunning(&nodes[2].session.agent) && NoteHas(nodes[2], "the host dismissed your agent (kicked by the host)")
     }))
-    testing.expect(t, alice.m.members[2].used)
+    testing.expect(t, alice.m.members[carol_id].used)
     testing.expect(t, AgentRunning(&bob.session.agent))
     _, ok = SessionKick(alice.session, "carol", p2p.LinkNow())
     testing.expect(t, !ok)                                                           // no agent any more
@@ -1965,15 +1976,15 @@ ModerationTest :: proc(t: ^testing.T) {
     message, ok = SessionBan(alice.session, "bob", p2p.LinkNow())
     testing.expect(t, ok, message)
     testing.expect(t, Until(everybody, proc(nodes: []^Node) -> bool {
-        return nodes[1].session.closing && !AgentRunning(&nodes[1].session.agent) && !nodes[0].m.members[1].used
+        return nodes[1].session.closing && !AgentRunning(&nodes[1].session.agent) && MessengerFindMember(nodes[0].m, "bob") == UNKNOWN_ID
     }, proc(nodes: []^Node) -> string {
         return fmt.tprintf("bob closing %v (wanted true), bob's agent running %v (false), bob still on alice's roster %v (false)",
-            nodes[1].session.closing, AgentRunning(&nodes[1].session.agent), nodes[0].m.members[1].used)
+            nodes[1].session.closing, AgentRunning(&nodes[1].session.agent), MessengerFindMember(nodes[0].m, "bob") != UNKNOWN_ID)
     }))
     testing.expect(t, NoteHas(bob, "the host ordered this program to close (removed by the host)"))
     testing.expect(t, MessengerIsBanned(alice.m, "Bob"))
     testing.expect(t, !MessengerIsBanned(alice.m, "carol"))
-    testing.expect(t, alice.m.members[2].used)
+    testing.expect(t, alice.m.members[carol_id].used)
 
     // the same name asks to join again: told to close and cut off, never a member
     joined_before: int = alice.joined
