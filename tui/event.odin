@@ -71,6 +71,7 @@ Mouse :: struct {
     button: MouseButton,
     x, y: int,                                           // cell, 0 is the top left one
     modifiers: Modifiers,
+    clicks: u8,                                          // 1, 2, 3 for a press that follows another in time and place (counted by the widgets' Ui, 0 from a backend)
 }
 
 Resize :: struct {
