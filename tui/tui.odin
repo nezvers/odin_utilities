@@ -22,7 +22,7 @@ Options :: enum u8 {
 
 OptionSet :: bit_set[Options;u8]
 
-OPTIONS_DEFAULT :: OptionSet{.ALT_SCREEN, .BRACKETED_PASTE, .KITTY_KEYBOARD, .SYNC_UPDATE, .QUERY}
+OPTIONS_DEFAULT :: OptionSet{.ALT_SCREEN, .BRACKETED_PASTE, .KITTY_KEYBOARD, .SYNC_UPDATE, .QUERY, .MOUSE}
 
 // What a terminal has to be able to do. `state` is whatever the backend keeps (see the structs of the backends).
 Backend :: struct #all_or_none {
