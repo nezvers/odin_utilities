@@ -1,8 +1,10 @@
 package ai_messaging
 
 import "core:strconv"
+import "core:slice"
 import "core:testing"
 import "core:unicode/utf8"
+import unicode "../unicode_data"
 
 // The text a person types, built byte by byte, one message of possibly several lines.
 //
@@ -34,6 +36,9 @@ LineEdit :: struct {
     after_return: bool,          // in a paste: a CR was just taken, an LF after it is the same line break
     seq: [24]byte,               // the escape sequence being read
     seq_length: int,
+    glyph: [4]byte,              // the bytes of a character that has not all arrived: it enters the text whole (a half one on the screen would be cut by the next escape sequence)
+    glyph_count: int,
+    glyph_need: int,
     out: []byte,                 // the caller's buffer for what to print (keys only): kept for 2 * len(text) + 64 bytes at least per key
     out_length: int,             // grows with every key; the caller prints out[:out_length] and sets it to 0 (before it gets too near len(out))
     history: []byte,             // the caller's buffer for the messages sent: each is [length u32][bytes][length u32], the newest last; the oldest go when it is full
@@ -161,13 +166,27 @@ LineEditPut :: proc(e: ^LineEdit, text: string) {
 
 // Text for the screen: a line break is CR LF.
 @(private = "file")
-LineEditPutText :: proc(e: ^LineEdit, text: []byte) {
-    for b in text {
+LineEditPutText :: proc(e: ^LineEdit, text: []byte, column: int = 0) {
+    column: int = column                                 // a tab is written as the spaces up to the next stop of 8, so it needs the column
+    row: int
+    for i in 0 ..< len(text) {
+        b: byte = text[i]
         if b == '\n' {
             LineEditPut(e, "\r\n")
-        } else if e.out_length < len(e.out) {
-            e.out[e.out_length] = b
-            e.out_length += 1
+            column = 0
+        } else if b == '\t' {
+            spaces: int = LineEditTab(&row, &column, e.width)
+            for _ in 0 ..< spaces {
+                LineEditPut(e, " ")
+            }
+        } else {
+            if LineEditStarts(b) {
+                LineEditCell(&row, &column, rune_of(text[i:]), e.width)
+            }
+            if e.out_length < len(e.out) {
+                e.out[e.out_length] = b
+                e.out_length += 1
+            }
         }
     }
 }
@@ -189,19 +208,57 @@ LineEditStarts :: proc(b: byte) -> bool {
 // Where the cursor is after `text`: rows below the first and the column (`width` when the last column was just filled, as a terminal does:
 // it wraps only when the next character comes).
 LineEditPosition :: proc(text: []byte, width: int) -> (row: int, column: int) {
-    for b in text {
+    for i in 0 ..< len(text) {
+        b: byte = text[i]
         if b == '\n' {
             row += 1
             column = 0
+        } else if b == '\t' {
+            LineEditTab(&row, &column, width)
         } else if LineEditStarts(b) {
-            if width > 0 && column == width {
-                row += 1
-                column = 0
-            }
-            column += 1
+            LineEditCell(&row, &column, rune_of(text[i:]), width)
         }
     }
     return
+}
+
+// The first character of the bytes (one that is still being typed is one cell).
+@(private = "file")
+rune_of :: proc(bytes: []byte) -> rune {
+    r, _ := utf8.decode_rune(bytes)
+    return r
+}
+
+// One character laid on the screen as a terminal does: a wide one takes two cells, a joining one none, and one that does not fit at the
+// end of the row starts the next (the last cell stays empty).
+@(private = "file")
+LineEditCell :: proc(row: ^int, column: ^int, character: rune, width: int) {
+    cells: int = unicode.RuneWidth(character)
+    if cells == 0 {
+        return
+    }
+    if width > 0 {
+        cells = min(cells, width)
+        if column^ == width || column^ + cells > width {
+            row^ += 1
+            column^ = 0
+        }
+    }
+    column^ += cells
+}
+
+// A tab: spaces up to the next stop of 8 (it is echoed as spaces, each wraps like any other character). Returns how many.
+@(private = "file")
+LineEditTab :: proc(row: ^int, column: ^int, width: int) -> int {
+    if width > 0 && column^ == width {
+        row^ += 1
+        column^ = 0
+    }
+    count: int = 8 - column^ % 8
+    for _ in 0 ..< count {
+        LineEditCell(row, column, ' ', width)
+    }
+    return count
 }
 
 // Puts the screen cursor on (row, column) of the text, from a cursor that is on row `from_row`.
@@ -293,7 +350,16 @@ LineEditGo :: proc(e: ^LineEdit, index: int) {
     LineEditMove(e, from_row, row, column)
     if e.width > 1 && column == e.width && index == e.count {
         // at the end of a full row the terminal waits to wrap: write the last character again to be in that state, as after typing it
-        LineEditPutText(e, e.text[LineEditPrevious(e, index):index])
+        last: int = LineEditPrevious(e, index)
+        switch {
+        case e.text[last] == '\t':
+            LineEditPut(e, " ")                          // its last space
+        case unicode.RuneWidth(rune_of(e.text[last:])) == 2:
+            LineEditPutNumber(e, e.width - 1, "G")       // a wide one fills the last two cells
+            LineEditPutText(e, e.text[last:index])
+        case:
+            LineEditPutText(e, e.text[last:index])
+        }
     }
 }
 
@@ -305,14 +371,15 @@ LineEditRepaint :: proc(e: ^LineEdit, from_row: int, from: int) {
         start -= 1                                       // inside a character: from its first byte
     }
     row, column := LineEditPosition(e.text[:start], e.width)
-    if e.width > 1 && column == e.width && start > 0 {
-        // the next character would wrap: wipe from the character before instead, a cursor cannot wait after the last column
+    for e.width > 1 && column == e.width && start > 0 {
+        // the next character would wrap: wipe from the character before instead, a cursor cannot wait after the last column (a tab that
+        // ended there leaves the one before it waiting too)
         start = LineEditPrevious(e, start)
         row, column = LineEditPosition(e.text[:start], e.width)
     }
     LineEditMove(e, from_row, row, column)
     LineEditPut(e, "\x1b[J")
-    LineEditPutText(e, e.text[start:e.count])
+    LineEditPutText(e, e.text[start:e.count], column)
     if e.cursor < e.count {
         end_row, _ := LineEditPosition(e.text[:e.count], e.width)
         cursor_row, cursor_column := LineEditPosition(e.text[:e.cursor], e.width)
@@ -337,7 +404,11 @@ LineEditReplace :: proc(e: ^LineEdit, a: int, b: int, insert: []byte) {
     e.count += len(insert) - (b - a)
     e.cursor = a + len(insert)
     if appending {
-        LineEditPutText(e, insert)                       // typing at the end needs no redraw
+        column: int
+        if slice.contains(insert, '\t') {
+            _, column = LineEditPosition(e.text[:a], e.width)
+        }
+        LineEditPutText(e, insert, column)               // typing at the end needs no redraw
         return
     }
     LineEditRepaint(e, from_row, a)
@@ -351,6 +422,26 @@ LineEditNewline :: proc(e: ^LineEdit) {
 @(private = "file")
 LineEditType :: proc(e: ^LineEdit, b: byte) {
     LineEditReplace(e, e.cursor, e.cursor, []byte{b})
+}
+
+// A byte of a character that is more than one: it is typed when the last one has come. A stray or cut one is dropped.
+@(private = "file")
+LineEditGlyph :: proc(e: ^LineEdit, b: byte) {
+    if b >= 0xC0 {
+        e.glyph[0] = b
+        e.glyph_count = 1
+        e.glyph_need = 2 if b < 0xE0 else (3 if b < 0xF0 else 4)
+        return
+    }
+    if e.glyph_count == 0 {
+        return
+    }
+    e.glyph[e.glyph_count] = b
+    e.glyph_count += 1
+    if e.glyph_count == e.glyph_need {
+        e.glyph_count = 0
+        LineEditReplace(e, e.cursor, e.cursor, e.glyph[:e.glyph_need])
+    }
 }
 
 // Enter: sends, except after a `\` that is taken for a line break.
@@ -563,6 +654,8 @@ LineEditPlain :: proc(e: ^LineEdit, b: byte) -> LineEditEvent {
             return LineEditControl(e, b - 1 + 'a')       // Ctrl+A is 1 ... Ctrl+Z is 26
         }
     case 0 ..< 0x20:
+    case 0x80 ..= 0xff:
+        LineEditGlyph(e, b)
     case:
         LineEditType(e, b)
     }
@@ -827,7 +920,9 @@ LineEditTest :: proc(t: ^testing.T) {
 // waits for the next character, CR and LF.
 @(private = "file")
 ScreenSim :: struct {
-    cells: [80][16]byte,
+    cells: [80][16]rune,                                 // a wide character is in its first cell, rune(1) marks its second
+    partial: [4]byte,                                    // the bytes of a character that is not all there yet
+    partial_count: int,
     width: int,
     row: int,
     column: int,
@@ -872,16 +967,30 @@ ScreenSimFeed :: proc(s: ^ScreenSim, bytes: []byte) {
         case b == '\n':
             s.row += 1
         case:
-            if s.pending {
-                s.row += 1
+            s.partial[s.partial_count] = b
+            s.partial_count += 1
+            if !utf8.full_rune(s.partial[:s.partial_count]) {
+                continue
+            }
+            character, _ := utf8.decode_rune(s.partial[:s.partial_count])
+            s.partial_count = 0
+            cells: int = unicode.RuneWidth(character)
+            if cells == 0 {
+                continue
+            }
+            if s.pending || s.column + cells > s.width {
+                s.row += 1                               // a wide character that does not fit leaves the last cell empty
                 s.column = 0
                 s.pending = false
             }
-            s.cells[s.row][s.column] = b
-            if s.column == s.width - 1 {
+            s.cells[s.row][s.column] = character
+            if cells == 2 {
+                s.cells[s.row][s.column + 1] = 1
+            }
+            s.column += cells
+            if s.column >= s.width {
+                s.column = s.width - 1
                 s.pending = true
-            } else {
-                s.column += 1
             }
         }
     }
@@ -895,7 +1004,7 @@ LineEditScreenTest :: proc(t: ^testing.T) {
     history: [256]byte
     draft: [160]byte
     keys: []string = {"a", "b", "c", " ", "d", "e", "\x7f", "\x7f", "\x1b[3~", "\x1b[D", "\x1b[D", "\x1b[C", "\x1b[H", "\x1b[F", "\x1b[A", "\x1b[B",
-        "\x1b[13;2u", "\x0b", "\x15", "\x17", "\x1b[1;5D", "\x1b[1;5C", "f", "g", " "}
+        "\x1b[13;2u", "\x0b", "\x15", "\x17", "\x1b[1;5D", "\x1b[1;5C", "f", "g", " ", "\t", "\t", "é", "世", "世", "😀"}
     for width, round in 3 ..= 12 {
         seed: u32 = 20261209 + u32(round) * 7919
         e: LineEdit = {text = text[:], out = screen[:], keys = true, width = width, history = history[:], draft = draft[:]}
@@ -917,17 +1026,34 @@ LineEditScreenTest :: proc(t: ^testing.T) {
             // what the screen must show
             want: ScreenSim = {width = width}
             row, column: int
-            for b in e.text[:e.count] {
-                if b == '\n' {
+            place :: proc(want: ^ScreenSim, row: ^int, column: ^int, character: rune, width: int) {
+                cells: int = unicode.RuneWidth(character)
+                if column^ == width || column^ + cells > width {
+                    row^ += 1
+                    column^ = 0
+                }
+                want.cells[row^][column^] = character
+                if cells == 2 {
+                    want.cells[row^][column^ + 1] = 1
+                }
+                column^ += cells
+            }
+            for character in string(e.text[:e.count]) {
+                switch character {
+                case '\n':
                     row += 1
                     column = 0
-                } else {
+                case '\t':
                     if column == width {
                         row += 1
                         column = 0
                     }
-                    want.cells[row][column] = b
-                    column += 1
+                    spaces: int = 8 - column % 8
+                    for _ in 0 ..< spaces {
+                        place(&want, &row, &column, ' ', width)
+                    }
+                case:
+                    place(&want, &row, &column, character, width)
                 }
             }
             cursor_row, cursor_column := LineEditPosition(e.text[:e.cursor], width)
