@@ -24,7 +24,9 @@ Arg :: struct {
     path: bool,                                          // a file or folder on this computer
     offers: bool,                                        // the numbers of the file offers that wait for an answer
     transfers: bool,                                     // the numbers of the transfers that are running or wait
-    rules: bool,                                         // the command rules that are set (a whole rule has spaces: the rest of the line is the word)
+    rules: bool,                                         // the command rules that are set
+    asked: bool,                                         // the commands the agent asked about lately and the rules offered for them
+    rest: bool,                                          // the word is the rest of the line (a rule has spaces in it)
     help: string,                                        // shown when nothing is typed yet and there is nothing to list
 }
 
@@ -34,6 +36,7 @@ Lists :: struct {
     offers: []string,
     transfers: []string,
     rules: []string,
+    asked: []string,
 }
 
 Spec :: struct {
@@ -80,11 +83,11 @@ SPECS := []Spec{
     {"--prompts", "your prompts: --prompts file, or alone to show them", {{path = true}}},
     {"--prompt", "one prompt: --prompt trigger text|@file|-", {{values = PROMPT_TRIGGERS}, {path = true}}},
     {"--embed", "ask a member's agent to work here: --embed pc [model]", {{members = true}, {values = MODELS}}},
-    {"--allow", "a command rule: --allow \"git status\"", {}},
-    {"--never", "a rule that is always refused", {}},
-    {"--always-ask", "a rule that always asks", {}},
+    {"--allow", "a command rule: git status (exact), git push * (all that start so)", {{asked = true, rest = true}}},
+    {"--never", "a rule that is always refused", {{asked = true, rest = true}}},
+    {"--always-ask", "a rule that always asks", {{asked = true, rest = true}}},
     {"--allowed", "the rules", {}},
-    {"--forget", "take a rule back (a rule as --allowed shows it, changes, or all)", {{rules = true, values = {"changes", "all"}}}},
+    {"--forget", "take a rule back (a rule as --allowed shows it, changes, or all)", {{rules = true, rest = true, values = {"changes", "all"}}}},
     {"--agent-allow", "ask, or let your agent's tools run without a question", {{values = ASK_ALL}}},
     {"--embed-allow", "what a borrowed agent may do without asking", {{values = EMBED_ALLOWS}}},
     {"--cmd", "a slash command on a member's agent: --cmd bob /compact", {{members = true}, {values = SLASH}}},
@@ -149,14 +152,14 @@ Complete :: proc(text: string, cursor: int, lists: Lists, files: bool, out: ^[dy
         }
     }
     index: int = len(words) - 1
-    if found && len(spec.args) > 0 && spec.args[0].rules {
+    if found && len(spec.args) > 0 && spec.args[0].rest {
         index = 0                                        // one argument, the rest of the line
     }
     if !found || index >= len(spec.args) {
         return start
     }
     arg: Arg = spec.args[index]
-    if arg.rules {
+    if arg.rest {
         start = len(words[0]) + 1                        // the word is the rest of the line: a rule has spaces in it
         for start < cursor && text[start - 1] != ' ' {
             start += 1
@@ -192,6 +195,11 @@ Complete :: proc(text: string, cursor: int, lists: Lists, files: bool, out: ^[dy
     if arg.rules {
         for rule in lists.rules {
             add(out, prefix, rule, "rule")
+        }
+    }
+    if arg.asked {
+        for rule in lists.asked {
+            add(out, prefix, rule, "asked about")
         }
     }
     if arg.path && files {
@@ -326,6 +334,26 @@ CompleteListsTest :: proc(t: ^testing.T) {
     clear(&out)
     Complete("--forget ", 9, lists, false, &out)
     testing.expect_value(t, Texts(out[:]), "changes all git status git push * odin version")
+}
+
+@(test)
+CompleteAskedTest :: proc(t: ^testing.T) {
+    lists: Lists = {asked = {"git push origin main", "git push *", "make build *"}}
+    out: [dynamic]Candidate = make([dynamic]Candidate, context.temp_allocator)
+    start: int = Complete("--allow g", 9, lists, false, &out)
+    testing.expect_value(t, start, 8)
+    testing.expect_value(t, Texts(out[:]), "git push origin main git push *")
+    clear(&out)
+    start = Complete("--never git push ", 17, lists, false, &out)           // the rule has spaces: the word is the rest of the line
+    testing.expect_value(t, start, 8)
+    testing.expect_value(t, Texts(out[:]), "git push origin main git push *")
+    clear(&out)
+    Complete("--always-ask git p", 18, lists, false, &out)
+    testing.expect_value(t, Texts(out[:]), "git push origin main git push *")
+    // one candidate: the whole rule is put in, with no space after it
+    clear(&out)
+    Complete("--allow ma", 10, lists, false, &out)
+    testing.expect_value(t, Texts(out[:]), "make build *")
 }
 
 @(test)
