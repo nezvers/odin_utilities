@@ -21,5 +21,6 @@
 - [x] (medium) A tool call's answer arrived only when an unrelated program ended: it had inherited the connection (the `EmbedSessionTest` failure of run 48158447136).
 - [x] (high) A typed line was cut at 1024 bytes without a word.
 - [x] (medium) A typed line over 4095 bytes was cut by a Linux terminal: amsg now reads the keys itself there (`LineEdit`).
-- [ ] (medium) Send several pasted lines as one message to the agent.
-- [ ] (low) Line editing of our own on Linux has no arrow keys or history (line mode had none either).
+- [x] (medium) A paste stays one message, Shift+Enter / `\` + Enter / Ctrl+J make a new line (`LineEdit`, both platforms).
+- [ ] (later) Try the typing in a real Windows console (VS Code, cmd, Windows Terminal) and on Linux: Shift+Enter, a paste, a long line; `AMSG_PLAIN_INPUT=1` is the way back.
+- [ ] (low) Move the cursor inside the typed text (arrow keys, Home, End), history with Up; wide characters count as one column.
