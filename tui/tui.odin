@@ -52,6 +52,8 @@ Backend :: struct #all_or_none {
     legacy: proc(state: rawptr) -> bool,
     // Shows the back buffer of a legacy terminal (the cells that differ from the front buffer); false (and nothing done) for the others.
     draw: proc(state: rawptr, t: ^Tui) -> bool,
+    // The mouse reports are switched on or off while running (the console modes of a native console; escape sequences are the caller's, `TuiMouse`).
+    mouse: proc(state: rawptr, on: bool),
 }
 
 TuiConfig :: struct {
@@ -289,4 +291,29 @@ LegacyPresentTest :: proc(t: ^testing.T) {
     testing.expect(t, !screen.title_dirty)
     TuiClose(&screen)
     testing.expect_value(t, len(memory.written), 0)
+}
+
+@(test)
+MouseToggleTest :: proc(t: ^testing.T) {
+    cells: [2 * 10 * 2]Cell
+    output: [128]byte
+    events: [4]Event
+    paste: [8]byte
+    memory: MemoryBackend
+    MemoryBackendInit(&memory, 10, 2)
+    defer MemoryBackendDestroy(&memory)
+    screen: Tui
+    _, ok := TuiInit(&screen, {backend = TuiMemoryBackend(&memory), options = {}, cells = cells[:], output = output[:], events = events[:], paste = paste[:]})
+    testing.expect(t, ok)
+    clear(&memory.written)
+    TuiMouse(&screen, true)
+    testing.expect_value(t, string(memory.written[:]), "\x1b[?1000h\x1b[?1002h\x1b[?1006h")
+    testing.expect(t, memory.mouse && .MOUSE in screen.options)
+    clear(&memory.written)
+    TuiMouse(&screen, true)                              // already on: nothing is sent
+    testing.expect_value(t, len(memory.written), 0)
+    TuiMouse(&screen, false)
+    testing.expect_value(t, string(memory.written[:]), "\x1b[?1006l\x1b[?1002l\x1b[?1000l")
+    testing.expect(t, !memory.mouse && .MOUSE not_in screen.options)
+    TuiClose(&screen)
 }

@@ -12,6 +12,7 @@ Terminal user interface: cells, a diff renderer, an input parser, backends. Buil
 - `tool/demo`: a live tour, run in a real terminal.
 
 ## Rules
+- `TuiMouse(t, on)` switches the mouse reports while running (escape sequences plus `Backend.mouse`, the console mode on Windows: with the mouse on quick edit selection is off); `Options.MOUSE` follows.
 - A new backend fills every field of `Backend` (it is `#all_or_none`), feeds input with `TuiFeedBytes` (a terminal's bytes) or `TuiPushEvent` (events of its own), and must not allocate in `read`/`write`.
 - A frame is `TuiClear` (or not), draw, `TuiPresent`. Cells hold a character and a style; a wide character is a HEAD cell and a TAIL cell, drawing over half of one blanks the other half (`Detach`). Zero width characters are dropped.
 - Odin evaluates the bound of `for _ in 0 ..< f()` every round: keep a count in a variable when `f` has side effects.

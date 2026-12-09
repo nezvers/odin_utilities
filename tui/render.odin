@@ -68,6 +68,23 @@ TuiEnter :: proc(t: ^Tui) {
     TuiFlush(t)
 }
 
+// Takes the mouse (clicks, drags, the wheel) or gives it back while running. Without it the terminal's own selection and copy work, so a
+// program can offer both and let the person switch. The option follows, so `TuiLeave` undoes what is on.
+TuiMouse :: proc(t: ^Tui, on: bool) {
+    if on == (.MOUSE in t.options) {
+        return
+    }
+    if on {
+        t.options += {.MOUSE}
+        TuiWrite(t, "\x1b[?1000h\x1b[?1002h\x1b[?1006h")
+    } else {
+        t.options -= {.MOUSE}
+        TuiWrite(t, "\x1b[?1006l\x1b[?1002l\x1b[?1000l")
+    }
+    t.backend.mouse(t.backend.state, on)
+    TuiFlush(t)
+}
+
 TuiLeave :: proc(t: ^Tui) {
     RawEraseAll(t)
     WindowLeave(t)
