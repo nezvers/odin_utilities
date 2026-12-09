@@ -1429,6 +1429,8 @@ ReadLines :: proc() {
     // messages: then this program takes every key (AMSG_PLAIN_INPUT=1 keeps the terminal's own way).
     keys: bool = os.get_env("AMSG_PLAIN_INPUT", context.temp_allocator) == "" && ConsoleKeys()
     edit: ai.LineEdit = {text = pending[:], out = echo[:], keys = keys, history = history[:], draft = draft[:]}
+    history_path: string = HistoryLoad(&edit) if keys else ""
+    kept: int = edit.history_added
     for {
         length, ok := ConsoleRead(chunk[:], keys)
         if !ok {
@@ -1454,6 +1456,10 @@ ReadLines :: proc() {
                 } else {
                     PushLine(pending[:edit.count])
                 }
+                if history_path != "" && edit.history_added != kept {
+                    kept = edit.history_added
+                    HistoryKeep(history_path, pending[:edit.count], ai.LineEditHistoryLastEntry(&edit))
+                }
                 ai.LineEditClear(&edit)
             case .END:
                 ended = true
@@ -1470,6 +1476,45 @@ ReadLines :: proc() {
     }
     sync.mutex_guard(&lines.mutex)
     lines.closed = true
+}
+
+// The messages typed in a terminal are kept between runs (Up finds them again): in the settings folder of the user, one file. A line that
+// starts with `--` is a command and may carry a password (`--password`, `--owner-password`), so it is not written there; it is still in
+// the memory of this run, and neither is an answer of one character (1, 2, 3). AMSG_NO_HISTORY=1 keeps nothing.
+HistoryLoad :: proc(edit: ^ai.LineEdit) -> (path: string) {
+    if os.get_env("AMSG_NO_HISTORY", context.temp_allocator) != "" {
+        return ""
+    }
+    settings, error := os.user_config_dir(context.temp_allocator)
+    if error != nil {
+        return ""
+    }
+    folder: string = fmt.tprintf("%s/amsg", settings)
+    if !os.exists(folder) {
+        os.make_directory_all(folder)
+    }
+    path = fmt.aprintf("%s/history.bin", folder)
+    data, read_error := os.read_entire_file(path, context.temp_allocator)
+    if read_error != nil {
+        return
+    }
+    ai.LineEditHistoryLoad(edit, data)
+    if len(data) > 2 * len(edit.history) {
+        _ = os.write_entire_file(path, edit.history[:edit.history_used])   // the file only grows while it is used: cut it to what is kept
+    }
+    return
+}
+
+HistoryKeep :: proc(path: string, text: []byte, entry: []byte) {
+    if len(entry) == 0 || len(text) < 2 || strings.has_prefix(string(text), "--") {      // one character is the answer to a question
+        return
+    }
+    file, error := os.open(path, {.Write, .Create, .Append}, {.Read_User, .Write_User})
+    if error != nil {
+        return
+    }
+    os.write(file, entry)
+    os.close(file)
 }
 
 // Every way out of the program: the terminal is given back as it was found.

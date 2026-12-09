@@ -39,6 +39,7 @@ LineEdit :: struct {
     history: []byte,             // the caller's buffer for the messages sent: each is [length u32][bytes][length u32], the newest last; the oldest go when it is full
     history_used: int,
     history_count: int,
+    history_added: int,          // how many messages were put in (the caller sees a new one by this changing, the count stays when the oldest go)
     draft: []byte,               // the caller's buffer, as long as `text`: the unsent text while an old message is shown
     draft_count: int,
     browsing: int,               // 0: the text is the person's own, k: the k-th newest message is shown
@@ -99,6 +100,38 @@ LineEditHistoryAdd :: proc(e: ^LineEdit, text: []byte) {
     copy(e.history[at + 4 + len(text):], length[:])
     e.history_used += size
     e.history_count += 1
+    e.history_added += 1
+}
+
+// The last message put in, as it is kept ([length][bytes][length]), for a caller that keeps the history in a file.
+LineEditHistoryLastEntry :: proc(e: ^LineEdit) -> []byte {
+    if e.history_count == 0 {
+        return nil
+    }
+    return e.history[e.history_used - (len(LineEditHistoryEntry(e, 1)) + 8):e.history_used]
+}
+
+// Takes the history of a file (entries as `LineEditHistoryLastEntry` gives them, appended one after the other). What is damaged is not
+// taken (the entries before the damage are), and when there is more than the buffer holds the newest are kept.
+LineEditHistoryLoad :: proc(e: ^LineEdit, data: []byte) {
+    valid: int
+    for valid + 8 <= len(data) {
+        length: int = LineEditU32(data[valid:])
+        end: int = valid + 4 + length + 4
+        if length == 0 || end > len(data) || LineEditU32(data[end - 4:]) != length {
+            break
+        }
+        valid = end
+    }
+    start: int
+    for valid - start > len(e.history) {
+        start += LineEditU32(data[start:]) + 8
+    }
+    e.history_used = copy(e.history, data[start:valid])
+    e.history_count = 0
+    for at := 0; at < e.history_used; at += LineEditU32(e.history[at:]) + 8 {
+        e.history_count += 1
+    }
 }
 
 // Shows an older (step 1) or newer (step -1) message instead of the text; the unsent text comes back after the newest.
@@ -740,6 +773,31 @@ LineEditTest :: proc(t: ^testing.T) {
     }
     testing.expect(t, h.history_count < 40 && h.history_count > 10)
     testing.expect_value(t, string(LineEditHistoryEntry(&h, 1)), "nb")
+
+    // a history kept in a file: the entries one after the other, loaded again (a cut or damaged end is left out, a file too big for the buffer gives its newest)
+    file: [dynamic]byte
+    file.allocator = context.temp_allocator
+    saved: LineEdit = {history = history[:]}
+    saved_add: LineEdit
+    saved_buffer: [256]byte
+    saved_add = {history = saved_buffer[:]}
+    for word in ([]string{"first", "second", "third"}) {
+        LineEditHistoryAdd(&saved_add, transmute([]byte)word)
+        append(&file, ..LineEditHistoryLastEntry(&saved_add))
+    }
+    LineEditHistoryLoad(&saved, file[:])
+    testing.expect_value(t, saved.history_count, 3)
+    testing.expect_value(t, string(LineEditHistoryEntry(&saved, 1)), "third")
+    testing.expect_value(t, string(LineEditHistoryEntry(&saved, 3)), "first")
+    append(&file, 9, 0, 0, 0, 'x')                       // a write that was cut
+    LineEditHistoryLoad(&saved, file[:])
+    testing.expect_value(t, saved.history_count, 3)
+    small: [32]byte
+    little: LineEdit = {history = small[:]}              // holds two of the three (13 + 14 bytes)
+    LineEditHistoryLoad(&little, file[:])
+    testing.expect_value(t, little.history_count, 2)
+    testing.expect_value(t, string(LineEditHistoryEntry(&little, 1)), "third")
+    testing.expect_value(t, string(LineEditHistoryEntry(&little, 2)), "second")
 
     // a text that wrapped: taking the character in the first column of the second row back goes up
     e.width = 10
