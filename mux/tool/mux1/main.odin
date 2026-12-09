@@ -11,7 +11,7 @@ import mux "../.."
 // The first working multiplexer, one process and no server: a window of panes in this terminal. The prefix is Ctrl+B:
 //   %  split left | right      "  split top / bottom      x  close the pane      o  next pane      arrows  select the pane that way
 //   d or q  quit               Ctrl+B again sends Ctrl+B to the program
-// `odin run tool/mux1 -- [-t seconds] [-s COLUMNSxROWS] [-f config] [-i input] [-- command [arguments]]`: with `-t` the program ends after that time and prints the screen
+// `odin run tool/mux1 -- [-t seconds] [-s COLUMNSxROWS] [-f config] [-C commands] [-i input] [-- command [arguments]]`: with `-t` the program ends after that time and prints the screen
 // (rows of text) instead of leaving it to a person, `-s` runs on a screen in memory (no console needed); `-i` is typed after the start (\n \r \t \e \\ escapes), the way a test drives it.
 
 MAX_COLUMNS :: 400
@@ -33,10 +33,11 @@ Run :: proc() -> int {
     @(static) screen: tui.Tui
     @(static) session: mux.Session
     @(static) bindings: mux.Bindings
-    context_: mux.CommandContext = {session = &session, bindings = &bindings}
+    context_: mux.CommandContext = {session = &session, home = &session, attached = true, bindings = &bindings}
     seconds: f64
     input: string
     config: string
+    startup: string
     startup_message: string                              // what the configuration said that went wrong, shown until a key comes
     test_columns, test_rows: int
     command: [dynamic]string
@@ -51,6 +52,9 @@ Run :: proc() -> int {
             size: []string = strings.split(args[index] if index < len(args) else "80x24", "x", context.temp_allocator)
             test_columns, _ = strconv.parse_int(size[0])
             test_rows, _ = strconv.parse_int(size[1] if len(size) > 1 else "24")
+        case "-C":
+            index += 1
+            startup = args[index] if index < len(args) else ""
         case "-f":
             index += 1
             config = args[index] if index < len(args) else ""
@@ -94,6 +98,12 @@ Run :: proc() -> int {
         mux.CommandRunText(&context_, fmt.tprintf("source-file %s", config))
         startup_message = context_.message
     }
+    if startup != "" {
+        mux.CommandRunText(&context_, startup)                  // commands as typed after the prefix would
+        if context_.message != "" {
+            startup_message = context_.message
+        }
+    }
     started: time.Time = time.now()
     typed: bool
     prefix: bool
@@ -115,21 +125,30 @@ Run :: proc() -> int {
                 startup_message = ""
                 quit = HandleKey(&context_, e, &prefix) || quit
             case tui.Resize:
-                mux.SessionResize(&session, e.columns, e.rows - 1)
+                for i in 0 ..< session.server.count {
+                    mux.SessionResize(session.server.sessions[i], e.columns, e.rows - 1)
+                }
             case tui.Paste:
-                mux.PanePaste(mux.WindowActive(session.current), e.text)
+                mux.PanePaste(mux.WindowActive(context_.home.current), e.text)
             case tui.Mouse, tui.Focus:
             }
         }
-        mux.SessionPump(&session)                        // the windows that are not shown go on running
+        for i := session.server.count - 1; i >= 0; i -= 1 {
+            other: ^mux.Session = session.server.sessions[i]
+            mux.SessionPump(other)                       // the windows and sessions that are not shown go on running
+            if !mux.SessionReap(other) {                 // a program that ended takes its pane, and a window without panes, with it; a session without windows ends
+                mux.CommandRunText(&context_, fmt.tprintf("kill-session -t '$%d'", other.id))
+            }
+        }
         quit = quit || context_.quit
-        if !mux.SessionReap(&session) {                  // a program that ended takes its pane, and a window without panes, with it
+        if quit || context_.home == nil {
             break
         }
+        view: ^mux.Session = context_.home
         tui.TuiClear(&screen)
-        mux.WindowDraw(session.current, &screen, 0, 0)
+        mux.WindowDraw(view.current, &screen, 0, 0)
         // the status line is the formats of tmux: status-left, then the windows (window-status-format, the current one with its own format)
-        ctx: mux.FormatContext = {&session, session.current, -1}
+        ctx: mux.FormatContext = {view, view.current, -1}
         status: string = fmt.tprintf("%s%s", mux.FormatExpand(ctx, "#{E:status-left}"), mux.FormatExpand(ctx, "#{W:#{E:window-status-format} ,#{E:window-status-current-format} }"))
         if startup_message != "" {
             status = fmt.tprintf(" %s", strings.split_lines(startup_message, context.temp_allocator)[0])
@@ -158,8 +177,8 @@ Run :: proc() -> int {
 
 // True when the program should end. The keys after the prefix run the commands bound to them (`DEFAULT_BINDINGS`, tmux's own text).
 HandleKey :: proc(c: ^mux.CommandContext, key: tui.Key, prefix: ^bool) -> bool {
-    prefix_key, _ := mux.KeyFromName(mux.OptionText(&c.session.global, "prefix") if mux.OptionIsSet(&c.session.global, "prefix") else "C-b")
-    pane: ^mux.Pane = mux.WindowActive(c.session.current)
+    prefix_key, _ := mux.KeyFromName(mux.OptionText(c.home.global, "prefix") if mux.OptionIsSet(c.home.global, "prefix") else "C-b")
+    pane: ^mux.Pane = mux.WindowActive(c.home.current)
     if !prefix^ {
         if mux.KeyEqual(key, prefix_key) {
             prefix^ = true

@@ -808,14 +808,20 @@ FormatFind :: proc(ctx: FormatContext, name: string) -> (value: string, ok: bool
     switch name {
     case "version":
         return "3.6", true
-    case "session_name":
-        return s.name if s != nil && s.name != "" else "0", s != nil
-    case "session_id":
-        return "$0", s != nil
-    case "session_windows":
-        return fmt.tprintf("%d", s.count), s != nil
-    case "session_attached":
-        return "1", s != nil
+    }
+    if s != nil {
+        switch name {
+        case "session_name":
+            return s.name if s.name != "" else fmt.tprintf("%d", s.id), true
+        case "session_id":
+            return fmt.tprintf("$%d", s.id), true
+        case "session_windows":
+            return fmt.tprintf("%d", s.count), true
+        case "session_attached":
+            return Flag(s.server.client_session == s), true
+        case "session_grouped", "session_many_attached", "session_marked", "session_alert":
+            return "0", true
+        }
     }
     if w != nil {
         switch name {
