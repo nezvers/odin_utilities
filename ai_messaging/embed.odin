@@ -541,7 +541,12 @@ EmbedLine :: proc(s: ^Session, text: string) {
 PathInside :: proc(base_folder: string, path: string) -> (full: string, inside: bool) {
     base, base_error := os.get_absolute_path(base_folder, context.temp_allocator)
     if base_error != nil {
-        return
+        // realpath on POSIX fails for a folder that is not there: judge by the lexical form, as for the file below
+        cleaned_base, base_clean_error := os.clean_path(base_folder, context.temp_allocator)
+        if base_clean_error != nil {
+            return
+        }
+        base = cleaned_base
     }
     joined: string = path
     if !strings.has_prefix(path, "/") && !strings.has_prefix(path, "\\") && !(len(path) > 1 && path[1] == ':') {
