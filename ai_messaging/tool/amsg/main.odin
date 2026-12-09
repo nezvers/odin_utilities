@@ -49,6 +49,7 @@ import "core:os"
 import "core:strconv"
 import "core:strings"
 import "core:sync"
+import "core:terminal"
 import "core:thread"
 import "core:time"
 import ai "../.."
@@ -1392,50 +1393,60 @@ AgentCommand :: proc(m: ^ai.Messenger, line: string, spawn: bool, now: i64) {
 ReadLines :: proc() {
     pending: [MAX_LINE]byte
     @(static) chunk: [MAX_LINE]byte                      // a Windows console takes no longer a line than what is asked for here
-    // Where the terminal keeps the line itself it cuts it (Linux, about 4095 bytes): then this program takes every key.
-    edit: ai.LineEdit = {text = pending[:], keys = ConsoleKeys()}
+    @(static) echo: [8192]byte
+    // Where the terminal keeps the line itself it cuts it (Linux, about 4095 bytes), takes Shift+Enter for Enter and a paste for many
+    // messages: then this program takes every key (AMSG_PLAIN_INPUT=1 keeps the terminal's own way).
+    keys: bool = os.get_env("AMSG_PLAIN_INPUT", context.temp_allocator) == "" && ConsoleKeys()
+    edit: ai.LineEdit = {text = pending[:], keys = keys}
     for {
-        length, error := os.read(os.stdin, chunk[:])
-        if error != nil || length <= 0 {
+        length, ok := ConsoleRead(chunk[:], keys)
+        if !ok {
             break
         }
+        if keys {
+            width, _, _ := terminal.get_terminal_size()
+            edit.width = width
+        }
+        echoed: int
         ended: bool
         for b in chunk[:length] {
             event: ai.LineEditEvent = ai.LineEditByte(&edit, b)
-            if edit.keys {
-                EchoKeys(&edit)
+            if keys && edit.out_length > 0 {
+                if echoed + edit.out_length > len(echo) {
+                    os.write(os.stdout, echo[:echoed])
+                    echoed = 0
+                }
+                copy(echo[echoed:], edit.out[:edit.out_length])
+                echoed += edit.out_length
             }
+            if event == .NONE {
+                continue
+            }
+            os.write(os.stdout, echo[:echoed])           // what was typed shows before anything else is printed
+            echoed = 0
             switch event {
             case .LINE:
                 if edit.too_long {
                     // half a message would be taken for the whole one: nothing is sent
-                    fmt.printfln("* that line is longer than %d bytes: NOT sent (put it in a file, or send it in parts)", MAX_LINE)
+                    fmt.printfln("* that message is longer than %d bytes: NOT sent (put it in a file, or send it in parts)", MAX_LINE)
                 } else {
                     PushLine(pending[:edit.count])
                 }
                 ai.LineEditClear(&edit)
             case .END:
                 ended = true
+            case .INTERRUPT:
+                Exit(130)
             case .NONE:
             }
         }
+        os.write(os.stdout, echo[:echoed])
         if ended {
             break
         }
     }
     sync.mutex_guard(&lines.mutex)
     lines.closed = true
-}
-
-// What the terminal would have shown for the key just taken.
-EchoKeys :: proc(edit: ^ai.LineEdit) {
-    wipe: [3]byte = {'\b', ' ', '\b'}
-    for _ in 0 ..< edit.erase {
-        os.write(os.stdout, wipe[:])
-    }
-    if edit.echo_length > 0 {
-        os.write(os.stdout, edit.echo[:edit.echo_length])
-    }
 }
 
 // Every way out of the program: the terminal is given back as it was found.
