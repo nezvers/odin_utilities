@@ -106,10 +106,10 @@ print_cost :: proc(entries: []ai.LogEntry) {
         fmt.println("no turns of an agent in these logs")
         return
     }
-    fmt.printfln("%-22s %-5s %6s %7s %6s %9s %9s %9s", "instance", "run", "turns", "errors", "tools", "cost USD", "seconds", "per turn")
+    fmt.printfln("%-22s %-5s %6s %7s %6s %9s %9s %9s %8s %8s %8s", "instance", "run", "turns", "errors", "tools", "cost USD", "seconds", "per turn", "in", "out", "cached")
     for row in rows {
         per_turn: f64 = row.cost / f64(max(row.turns, 1))
-        fmt.printfln("%-22s %-5s %6d %7d %6d %9.4f %9d %9.4f", row.owner, "all" if row.run == 0 else fmt.tprintf("%d", row.run), row.turns, row.errors, row.tools, row.cost, row.seconds, per_turn)
+        fmt.printfln("%-22s %-5s %6d %7d %6d %9.4f %9d %9.4f %8s %8s %8s", row.owner, "all" if row.run == 0 else fmt.tprintf("%d", row.run), row.turns, row.errors, row.tools, row.cost, row.seconds, per_turn, ai.UsageCount(row.usage.input), ai.UsageCount(row.usage.output), ai.UsageCount(row.usage.cache_read + row.usage.cache_write))
     }
     total: f64
     for row in rows {
@@ -122,7 +122,7 @@ print_cost :: proc(entries: []ai.LogEntry) {
             if i >= 5 { break }
             started: string = strings.trim_space(turn.started_by)
             if len(started) > 100 { started = fmt.tprintf("%s...", started[:100]) }
-            fmt.printfln("  $%.4f %4ds  %-22s run %d turn %d%s  %s", turn.cost, turn.seconds, turn.owner, turn.run, turn.turn, "" if turn.ok else " (error)", started)
+            fmt.printfln("  $%.4f %4ds %7s out  %-22s run %d turn %d%s  %s", turn.cost, turn.seconds, ai.UsageCount(turn.usage.output), turn.owner, turn.run, turn.turn, "" if turn.ok else " (error)", started)
         }
     }
 }
