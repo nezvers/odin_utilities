@@ -48,6 +48,14 @@ TOAST_ICONS := [ToastKind]rune {
 }
 
 @(rodata)
+TOAST_KIND_NAMES := [ToastKind]string {
+    .INFO = "info",
+    .SUCCESS = "success",
+    .WARNING = "warning",
+    .ERROR = "error",
+}
+
+@(rodata)
 TOAST_DURATIONS := [ToastKind]time.Duration {
     .INFO = 4 * time.Second,
     .SUCCESS = 4 * time.Second,
@@ -196,6 +204,7 @@ ToastsDraw :: proc(ui: ^Ui) {
             continue                                     // no room below: it waits its turn
         }
         item.area = rect
+        UiAccess(ui, {role = .TOAST, name = TOAST_KIND_NAMES[item.kind], text = message, rect = rect})
         kind_style: tui.Style = ui.theme.info
         switch item.kind {
         case .INFO:
@@ -385,4 +394,35 @@ ToastClickTest :: proc(t: ^testing.T) {
     _, any = UiUnhandled(&rig.ui, &it)
     testing.expect(t, !any)
     UiRigEnd(rig)
+}
+
+@(test)
+ToastScriptTest :: proc(t: ^testing.T) {
+    draw :: proc(ui: ^Ui, data: rawptr) {
+        asked: ^bool = cast(^bool)data
+        if !asked^ {
+            asked^ = true
+            Toast(ui, "Saved notes", .SUCCESS)
+        }
+    }
+    asked: bool
+    rig: ^UiRig = new(UiRig)
+    defer free(rig)
+    ToastTestStart(rig, 40, 12)
+    defer UiRigDestroy(rig)
+
+    script := []Step{
+        Wait(3),
+        Expect(proc(c: ^ScriptContext) -> bool { node, ok := UiAccessFind(c.ui, .TOAST, "success"); return ok && node.text == "Saved notes" }, "the toast lists its kind and message"),
+        Expect(proc(c: ^ScriptContext) -> bool { return TextShown(c, 0, "Saved notes") }, "and shows it"),
+        ClickOn(.TOAST, "success"),
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool { return !ThingShown(c, .TOAST, "") }, "a click dismissed it"),
+    }
+    report: Report = ScriptRun(rig, script, draw, &asked)
+    for index in 0 ..< report.failure_count {
+        failure: Failure = report.failures[index]
+        testing.expectf(t, false, "step %d frame %d: %s", failure.step, failure.frame, failure.message)
+    }
+    testing.expect(t, report.ok && report.finished)
 }

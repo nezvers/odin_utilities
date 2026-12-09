@@ -30,6 +30,7 @@ CalendarState :: struct {
     grid: tui.Rect,
     options: CalendarOptions,
     shown_today: Date,
+    shown_text: [16]u8,                                  // DatePicker: the chosen day as the field lists it (the list points here)
 }
 
 CalendarOptions :: struct {
@@ -155,6 +156,7 @@ DatePicker :: proc(ui: ^Ui, area: tui.Rect, state: ^CalendarState, options: Cale
         style = StylePatch(style, ui.theme.hover)
     }
     tui.TuiFill(ui.t, area, ' ', style)
+    UiAccess(ui, {role = .COMBO_BOX, name = options.placeholder, text = DateString(state.shown_text[:], state.selected) if DateValid(state.selected) else "", rect = area, focusable = true, focused = UiFocused(ui, state), open = state.open})
     y: int = area.y + (area.height - 1) / 2
     pen: Pen = PenBegin(ui.t, {area.x + 1, y, max(area.width - 3, 0), 1}, ui.glyphs[:], .ELLIPSIS, .LEFT, style)
     if DateValid(state.selected) {
@@ -440,6 +442,10 @@ CALENDAR_MONTHS := [12]string{"January", "February", "March", "April", "May", "J
 @(private, rodata)
 CALENDAR_WEEKDAYS := [7]string{"Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"}
 
+// The days as the list names them (a name must outlive the frame, so no formatting).
+@(private, rodata)
+CALENDAR_DAY_NAMES := [32]string{"", "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31"}
+
 @(private)
 CalendarOverlay :: proc(ui: ^Ui, data: rawptr) {
     state: ^CalendarState = (^CalendarState)(data)
@@ -467,6 +473,7 @@ CalendarDraw :: proc(ui: ^Ui, grid: tui.Rect, state: ^CalendarState, options: Ca
     year: string = strconv.write_int(title[length + 1:], i64(cursor.year), 10)
     length += 1 + len(year)
     title_text: string = string(title[:length])
+    UiAccess(ui, {role = .TABLE, name = name, rect = grid, focusable = true, focused = has_focus})
     TextDraw(ui.t, grid.x + max((CALENDAR_WIDTH - TextCells(title_text)) / 2, 0), grid.y, title_text, ui.theme.title, grid.width)
     arrow_left: tui.Style = ui.theme.muted
     arrow_right: tui.Style = ui.theme.muted
@@ -527,6 +534,9 @@ CalendarDraw :: proc(ui: ^Ui, grid: tui.Rect, state: ^CalendarState, options: Ca
                 digits = {u8('0' + current.day / 10), u8('0' + current.day % 10)}
             }
             TextDraw(ui.t, x, y, string(digits[:]), style)
+            if current.month == cursor.month {
+                UiAccess(ui, {role = .LIST_ITEM, name = CALENDAR_DAY_NAMES[current.day], rect = {x, y, 2, 1}, selected = current == state.selected, focused = has_focus && current == cursor})
+            }
             if x + 3 <= grid.x + grid.width {
                 for marked in options.marked {
                     if marked == current {
@@ -786,4 +796,54 @@ DatePickerTest :: proc(t: ^testing.T) {
     testing.expect_value(t, state.popup, tui.Rect{2, 4, 23, 10})
     frame(rig, {0, 0, 0, 1}, &state, options)
     testing.expect(t, !state.open)
+}
+
+@(test)
+CalendarScriptTest :: proc(t: ^testing.T) {
+    Program :: struct {
+        calendar: CalendarState,
+        picker: CalendarState,
+        picker_phase: bool,                              // the plain calendar goes away, so the day names are the picker's alone
+    }
+    program: ^Program = new(Program)
+    defer free(program)
+
+    draw :: proc(ui: ^Ui, data: rawptr) {
+        program: ^Program = cast(^Program)data
+        options: CalendarOptions = {today = {2026, 12, 8}, placeholder = "Pick a day"}
+        if !program.picker_phase {
+            Calendar(ui, {1, 1, 21, 8}, &program.calendar, options)
+        }
+        DatePicker(ui, {1, 10, 24, 1}, &program.picker, options)
+    }
+    rig: ^UiRig = new(UiRig)
+    defer free(rig)
+    UiRigInit(rig, 40, 24)
+    defer UiRigDestroy(rig)
+
+    script := []Step{
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool { return ThingShown(c, .TABLE, "December") && ThingShown(c, .COMBO_BOX, "Pick a day") }, "the month and the field list themselves"),
+        ClickOn(.LIST_ITEM, "15"),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool { return (cast(^Program)c.data).calendar.selected == Date{2026, 12, 15} }, "a click on the day chose it"),
+        Expect(proc(c: ^ScriptContext) -> bool { node, _ := UiAccessFind(c.ui, .LIST_ITEM, "15"); return node.selected }, "the day is listed as selected"),
+        Key(.RIGHT), Key(.ENTER),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool { return (cast(^Program)c.data).calendar.selected == Date{2026, 12, 16} }, "arrow and Enter chose the next day"),
+        Expect(proc(c: ^ScriptContext) -> bool { (cast(^Program)c.data).picker_phase = true; return true }, "next phase"),
+        ClickOn(.COMBO_BOX, "Pick a day"),
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool { node, ok := UiAccessFind(c.ui, .COMBO_BOX, ""); return ok && node.open }, "the field opened its calendar"),
+        ClickOn(.LIST_ITEM, "20"),
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool { return (cast(^Program)c.data).picker.selected == Date{2026, 12, 20} }, "the picker chose the day"),
+        Expect(proc(c: ^ScriptContext) -> bool { node, _ := UiAccessFind(c.ui, .COMBO_BOX, ""); return !node.open && node.text == "2026-12-20" }, "the field closed and shows the date"),
+    }
+    report: Report = ScriptRun(rig, script, draw, program)
+    for index in 0 ..< report.failure_count {
+        failure: Failure = report.failures[index]
+        testing.expectf(t, false, "step %d frame %d: %s", failure.step, failure.frame, failure.message)
+    }
+    testing.expect(t, report.ok && report.finished)
 }
