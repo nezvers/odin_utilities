@@ -31,9 +31,9 @@ Run :: proc() -> int {
     @(static) native: tui.NativeBackend
     @(static) memory: tui.MemoryBackend
     @(static) screen: tui.Tui
-    @(static) window: mux.Window
+    @(static) session: mux.Session
     @(static) bindings: mux.Bindings
-    context_: mux.CommandContext = {window = &window, bindings = &bindings}
+    context_: mux.CommandContext = {session = &session, bindings = &bindings}
     seconds: f64
     input: string
     test_columns, test_rows: int
@@ -77,7 +77,7 @@ Run :: proc() -> int {
         fmt.eprintln("cannot start:", reason)
         return 1
     }
-    if !mux.WindowInit(&window, screen.columns, screen.rows - 1, command[:], 2000, context.allocator) {
+    if !mux.SessionInit(&session, screen.columns, screen.rows - 1, command[:], 2000, context.allocator) {
         tui.TuiClose(&screen)
         fmt.eprintln("cannot start the program")
         return 1
@@ -104,25 +104,26 @@ Run :: proc() -> int {
             case tui.Key:
                 quit = HandleKey(&context_, e, &prefix) || quit
             case tui.Resize:
-                mux.WindowResize(&window, e.columns, e.rows - 1)
+                mux.SessionResize(&session, e.columns, e.rows - 1)
             case tui.Paste:
-                mux.PanePaste(mux.WindowActive(&window), e.text)
+                mux.PanePaste(mux.WindowActive(session.current), e.text)
             case tui.Mouse, tui.Focus:
             }
         }
-        mux.WindowPump(&window)
+        mux.SessionPump(&session)                        // the windows that are not shown go on running
         quit = quit || context_.quit
-        for i := window.count - 1; i >= 0; i -= 1 {      // a program that ended takes its pane with it
-            if window.panes[i].exited && !mux.WindowClosePane(&window, i) {
-                quit = true
-            }
-        }
-        if window.count == 0 {
+        if !mux.SessionReap(&session) {                  // a program that ended takes its pane, and a window without panes, with it
             break
         }
         tui.TuiClear(&screen)
-        mux.WindowDraw(&window, &screen, 0, 0)
-        status: string = fmt.tprintf(" [mux] pane %d of %d  (Ctrl+B: %% \" x o arrows d)", window.active + 1, window.count)
+        mux.WindowDraw(session.current, &screen, 0, 0)
+        names: strings.Builder = strings.builder_make(context.temp_allocator)
+        for i in 0 ..< session.count {
+            window: ^mux.Window = session.windows[i]
+            last: bool = session.last_count > 0 && session.last[0] == window
+            fmt.sbprintf(&names, " %d:%s%s", window.index, window.name if window.name != "" else "sh", "*" if window == session.current else ("-" if last else ""))
+        }
+        status: string = fmt.tprintf(" [mux]%s   pane %d of %d  (Ctrl+B: c n p l & 0-9 %% \" x o arrows d)", strings.to_string(names), session.current.active + 1, session.current.count)
         tui.TuiFill(&screen, {0, screen.rows - 1, screen.columns, 1}, ' ', {fg = tui.COLOR_BLACK, bg = tui.COLOR_GREEN})
         tui.TuiText(&screen, 0, screen.rows - 1, status, {fg = tui.COLOR_BLACK, bg = tui.COLOR_GREEN})
         tui.TuiPresent(&screen)
@@ -136,7 +137,7 @@ Run :: proc() -> int {
         }
     }
     rows: int = screen.rows
-    mux.WindowDestroy(&window)
+    mux.SessionDestroy(&session)
     tui.TuiClose(&screen)
     if seconds > 0 {
         for y in 0 ..< rows {
@@ -148,7 +149,7 @@ Run :: proc() -> int {
 
 // True when the program should end. The keys after the prefix run the commands bound to them (`DEFAULT_BINDINGS`, tmux's own text).
 HandleKey :: proc(c: ^mux.CommandContext, key: tui.Key, prefix: ^bool) -> bool {
-    pane: ^mux.Pane = mux.WindowActive(c.window)
+    pane: ^mux.Pane = mux.WindowActive(c.session.current)
     if !prefix^ {
         if mux.KeyEqual(key, PREFIX) {
             prefix^ = true

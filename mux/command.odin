@@ -10,8 +10,9 @@ import tui "../tui"
 // way tmux's `args_parse` does (`-hb`, `-l 10`, `-l10`, `--`), and the commands run on a window. The words and commands live in buffers the caller gives:
 // nothing here allocates except the temp allocator for messages.
 
-COMMAND_WORDS_MAX :: 64
-COMMANDS_MAX :: 16
+COMMAND_WORDS_MAX :: 512
+COMMANDS_MAX :: 64
+COMMAND_BYTES_MAX :: 4096
 
 // One command of a line: the word at `first` is its name, the next `count - 1` are its arguments.
 CommandRange :: struct {
@@ -286,7 +287,8 @@ BindingFind :: proc(b: ^Bindings, key: tui.Key) -> string {
 
 // What the commands work on, and what they report.
 CommandContext :: struct {
-    window: ^Window,
+    session: ^Session,                                   // nil: one window on its own (`window`)
+    window: ^Window,                                     // what the command works on: the current window, or the one a `-t` named
     bindings: ^Bindings,
     quit: bool,                                          // detach-client or kill-server ran
     message: string,                                     // the last error or answer, in temp memory
@@ -307,12 +309,27 @@ bind-key C-Down resize-pane -D
 bind-key C-Left resize-pane -L
 bind-key C-Right resize-pane -R
 bind-key d detach-client
+bind-key c new-window
+bind-key n next-window
+bind-key p previous-window
+bind-key l last-window
+bind-key & kill-window
+bind-key 0 select-window -t :0
+bind-key 1 select-window -t :1
+bind-key 2 select-window -t :2
+bind-key 3 select-window -t :3
+bind-key 4 select-window -t :4
+bind-key 5 select-window -t :5
+bind-key 6 select-window -t :6
+bind-key 7 select-window -t :7
+bind-key 8 select-window -t :8
+bind-key 9 select-window -t :9
 `
 
 // Runs the commands of a text (one or several lines). Stops at the first that fails; `message` says why.
 CommandRunText :: proc(c: ^CommandContext, text: string) -> bool {
     words: [COMMAND_WORDS_MAX]string
-    bytes: [1024]byte
+    bytes: [COMMAND_BYTES_MAX]byte
     commands: [COMMANDS_MAX]CommandRange
     count, _, reason, ok := CommandSplit(text, words[:], bytes[:], commands[:])
     if !ok {
@@ -332,7 +349,20 @@ CommandRunText :: proc(c: ^CommandContext, text: string) -> bool {
 CommandRun :: proc(c: ^CommandContext, words: []string) -> bool {
     name: string = words[0]
     args: []string = words[1:]
+    if c.session != nil {
+        c.window = c.session.current
+    }
     switch name {
+    case "new-window", "neww":
+        return CmdNewWindow(c, args)
+    case "select-window", "selectw", "next-window", "next", "previous-window", "prev", "last-window", "last":
+        return CmdSelectWindow(c, name, args)
+    case "kill-window", "killw":
+        return CmdKillWindow(c, args)
+    case "rename-window", "renamew":
+        return CmdRenameWindow(c, args)
+    case "resize-window", "resizew":
+        return CmdResizeWindow(c, args)
     case "split-window", "splitw":
         return CmdSplitWindow(c, args)
     case "kill-pane", "killp":
@@ -401,9 +431,58 @@ ResolvePane :: proc(w: ^Window, target: string) -> (index: int, ok: bool) {
     return 0, false
 }
 
+// "[session:]window[.pane]", "window.pane" or a pane alone, cut into its window and pane parts.
+SplitTarget :: proc(target: string) -> (window: string, pane: string, has_window: bool) {
+    text: string = target
+    if colon := strings.index_byte(text, ':'); colon >= 0 {
+        text = text[colon + 1:]
+        if dot := strings.last_index_byte(text, '.'); dot >= 0 {
+            return text[:dot], text[dot + 1:], true
+        }
+        return text, "", true
+    }
+    if dot := strings.last_index_byte(text, '.'); dot >= 0 {
+        return text[:dot], text[dot + 1:], true
+    }
+    return "", text, false
+}
+
+// The window part of a window target ("s:2", "2", "+", "s:").
+WindowPart :: proc(target: string) -> string {
+    if colon := strings.index_byte(target, ':'); colon >= 0 {
+        return target[colon + 1:]
+    }
+    return target
+}
+
 @(private)
 TargetPane :: proc(c: ^CommandContext, a: ^Arguments) -> (index: int, ok: bool) {
-    index, ok = ResolvePane(c.window, a.value['t'])
+    pane_text: string = a.value['t']
+    if c.session != nil {
+        window_text: string
+        has_window: bool
+        window_text, pane_text, has_window = SplitTarget(a.value['t'])
+        if has_window {
+            window: ^Window
+            window, ok = SessionResolve(c.session, window_text)
+            if !ok {
+                c.message = fmt.tprintf("can't find window: %s", window_text)
+                return
+            }
+            c.window = window
+        } else if len(pane_text) > 1 && pane_text[0] == '%' {
+            // a pane number is looked for in every window of the session
+            id, valid := strconv.parse_int(pane_text[1:])
+            for i in 0 ..< c.session.count {
+                for j in 0 ..< c.session.windows[i].count {
+                    if valid && c.session.windows[i].panes[j].id == id {
+                        c.window = c.session.windows[i]
+                    }
+                }
+            }
+        }
+    }
+    index, ok = ResolvePane(c.window, pane_text)
     if !ok {
         c.message = fmt.tprintf("can't find pane: %s", a.value['t'])
     }
@@ -471,6 +550,14 @@ CmdKillPane :: proc(c: ^CommandContext, args: []string) -> bool {
                 i += 1
             }
         }
+        return true
+    }
+    if w.count == 1 && c.session != nil {
+        // the last pane of a window takes the window with it (the session ends with its last window)
+        if !SessionKillWindow(c.session, w) {
+            c.quit = true
+        }
+        c.window = c.session.current
         return true
     }
     if !WindowClosePane(w, index) {
@@ -564,6 +651,195 @@ CmdResizePane :: proc(c: ^CommandContext, args: []string) -> bool {
         LayoutResizePane(&w.layout, pane.id, .TOP_BOTTOM, adjust, true)
     }
     WindowFit(w)
+    return true
+}
+
+// The window `-t` names (the current one without it), for the commands that act on a window.
+@(private)
+TargetWindow :: proc(c: ^CommandContext, a: ^Arguments) -> (window: ^Window, ok: bool) {
+    if c.session == nil {
+        c.message = "no session"
+        return nil, false
+    }
+    window, ok = SessionResolve(c.session, WindowPart(a.value['t']))
+    if !ok {
+        c.message = fmt.tprintf("can't find window: %s", WindowPart(a.value['t']))
+    }
+    return
+}
+
+@(private)
+CmdNewWindow :: proc(c: ^CommandContext, args: []string) -> bool {
+    a, reason, ok := ArgsParse("abdkn:t:", args)
+    if !ok {
+        c.message = reason
+        return false
+    }
+    s: ^Session = c.session
+    if s == nil {
+        c.message = "no session"
+        return false
+    }
+    // the target is a window number (it need not exist) or a window; "s:" and nothing mean the first free number
+    index: int = -1
+    target: ^Window = s.current
+    if text := WindowPart(a.value['t']); text != "" {
+        if number, is_number := strconv.parse_int(text); is_number {
+            index, target = number, SessionFind(s, number)
+        } else if found, valid := SessionResolve(s, text); valid {
+            index, target = found.index, found
+        } else {
+            c.message = fmt.tprintf("can't find window: %s", text)
+            return false
+        }
+    }
+    if a.present['a'] || a.present['b'] {
+        // a number that is no window has nothing to move aside: the window is made there
+        if target != nil {
+            if moved := SessionShuffleUp(s, target, a.present['b']); moved >= 0 {
+                index = moved
+            }
+        }
+    }
+    if a.present['k'] && index >= 0 {
+        if existing := SessionFind(s, index); existing != nil && !SessionKillWindow(s, existing) {
+            c.quit = true
+            return true
+        }
+    }
+    window: ^Window
+    window, reason = SessionNewWindow(s, index, a.value['n'], a.positional if len(a.positional) > 0 else nil, !a.present['d'])
+    if window == nil {
+        c.message = fmt.tprintf("create window failed: %s", reason)
+        return false
+    }
+    return true
+}
+
+@(private)
+CmdSelectWindow :: proc(c: ^CommandContext, name: string, args: []string) -> bool {
+    a, reason, ok := ArgsParse("lnpTat:", args)
+    if !ok {
+        c.message = reason
+        return false
+    }
+    s: ^Session = c.session
+    next: bool = a.present['n'] || name == "next-window" || name == "next"
+    previous: bool = a.present['p'] || name == "previous-window" || name == "prev"
+    last: bool = a.present['l'] || name == "last-window" || name == "last"
+    window: ^Window
+    if !(name == "next-window" || name == "next" || name == "previous-window" || name == "prev" || name == "last-window" || name == "last") {
+        window, ok = TargetWindow(c, &a)               // (next-window and the like take a session as -t: there is only one)
+        if !ok {
+            return false
+        }
+    }
+    switch {
+    case next:
+        if SessionNext(s) != 0 {
+            c.message = "no next window"
+            return false
+        }
+    case previous:
+        if SessionPrevious(s) != 0 {
+            c.message = "no previous window"
+            return false
+        }
+    case last:
+        if SessionLast(s) != 0 {
+            c.message = "no last window"
+            return false
+        }
+    case a.present['T'] && window == s.current:
+        if SessionLast(s) != 0 {
+            c.message = "no last window"
+            return false
+        }
+    case:
+        SessionSetCurrent(s, window)
+    }
+    c.window = s.current
+    return true
+}
+
+@(private)
+CmdKillWindow :: proc(c: ^CommandContext, args: []string) -> bool {
+    a, reason, ok := ArgsParse("at:", args)
+    if !ok {
+        c.message = reason
+        return false
+    }
+    window: ^Window
+    window, ok = TargetWindow(c, &a)
+    if !ok {
+        return false
+    }
+    s: ^Session = c.session
+    if a.present['a'] {
+        // in the order of the numbers, as tmux does: which window is current at the end depends on it
+        i: int
+        for i < s.count {
+            if s.windows[i] != window {
+                SessionKillWindow(s, s.windows[i])
+            } else {
+                i += 1
+            }
+        }
+    } else if !SessionKillWindow(s, window) {
+        c.quit = true
+    }
+    c.window = s.current
+    return true
+}
+
+// Gives a window a size (and keeps it: the size is fixed, a layout that came from elsewhere is brought back to it).
+@(private)
+CmdResizeWindow :: proc(c: ^CommandContext, args: []string) -> bool {
+    a, reason, ok := ArgsParse("aAdt:x:y:", args)
+    if !ok {
+        c.message = reason
+        return false
+    }
+    window: ^Window = c.window
+    if c.session != nil {
+        window, ok = TargetWindow(c, &a)
+        if !ok {
+            return false
+        }
+    }
+    columns, rows: int = window.layout.sx, window.layout.sy
+    if a.present['x'] {
+        columns, ok = ParseSize(a.value['x'], columns)
+        if !ok || columns < 1 {
+            c.message = fmt.tprintf("width %s: not a size", a.value['x'])
+            return false
+        }
+    }
+    if a.present['y'] {
+        rows, ok = ParseSize(a.value['y'], rows)
+        if !ok || rows < 1 {
+            c.message = fmt.tprintf("height %s: not a size", a.value['y'])
+            return false
+        }
+    }
+    WindowResize(window, columns, rows)
+    return true
+}
+
+@(private)
+CmdRenameWindow :: proc(c: ^CommandContext, args: []string) -> bool {
+    a, reason, ok := ArgsParse("t:", args)
+    if !ok || len(a.positional) != 1 {
+        c.message = reason if !ok else "rename-window: usage: rename-window [-t target] new-name"
+        return false
+    }
+    window: ^Window
+    window, ok = TargetWindow(c, &a)
+    if !ok {
+        return false
+    }
+    delete(window.name, window.allocator)
+    window.name = strings.clone(a.positional[0], window.allocator)
     return true
 }
 
@@ -683,7 +959,7 @@ CommandRunTest :: proc(t: ^testing.T) {
     bindings: Bindings
     c: CommandContext = {window = &w, bindings = &bindings}
     testing.expect(t, CommandRunText(&c, DEFAULT_BINDINGS), c.message)
-    testing.expect_value(t, bindings.count, 13)
+    testing.expect_value(t, bindings.count, 28)
     // same strings as tmux 3.6 gives for these commands (see tool/layoutdiff)
     testing.expect(t, CommandRunText(&c, "split-window -h; split-window -v"), c.message)
     testing.expect_value(t, LayoutDump(&w.layout), "d67e,80x24,0,0{40x24,0,0,0,39x24,41,0[39x12,41,0,1,39x11,41,13,2]}")
@@ -768,4 +1044,45 @@ CommandSelectTest :: proc(t: ^testing.T) {
         testing.expect_value(t, w.panes[w.active].id, step.active)
     }
     WindowDestroy(&w)
+}
+
+// What tmux 3.6 printed (list-windows: number, * current, - last; the layout of the current window) for these commands, a session made with -x 80 -y 24.
+@(test)
+CommandWindowTest :: proc(t: ^testing.T) {
+    when ODIN_OS == .Windows {
+        command: []string = {"cmd", "/k"}
+    } else {
+        command: []string = {"/bin/sh"}
+    }
+    s: Session
+    testing.expect(t, SessionInit(&s, 80, 24, command, 20, context.allocator))
+    defer SessionDestroy(&s)
+    bindings: Bindings
+    c: CommandContext = {session = &s, window = s.current, bindings = &bindings}
+    Step :: struct {
+        text: string,
+        windows: string,
+        layout: string,
+    }
+    steps := [?]Step{
+        {"resize-window -t s: -x 50 -y 10", "0* ", "9f9d,50x10,0,0,0"},
+        {"new-window -t s:", "0- 1* ", "b25e,80x24,0,0,1"},                           // a new window has the session's size, not the one of the window that was resized
+        {"split-window -t s:1 -h", "0- 1* ", "020a,80x24,0,0{40x24,0,0,1,39x24,41,0,2}"},
+        {"new-window -d -t s:5", "0- 1* 5 ", "020a,80x24,0,0{40x24,0,0,1,39x24,41,0,2}"},
+        {"new-window -a -t s:0", "0 1* 2- 5 ", "b261,80x24,0,0,4"},                   // after window 0: the numbers from 1 move up
+        {"new-window -b -t s:0", "0* 1 2- 3 5 ", "b262,80x24,0,0,5"},
+        {"kill-window -t s:2", "0* 1 3- 5 ", "b262,80x24,0,0,5"},                     // the one that was last goes: the one before it is last now
+        {"select-window -t s:0", "0* 1 3- 5 ", "b262,80x24,0,0,5"},                  // already the current one
+        {"next-window -t s", "0- 1* 3 5 ", "9f9d,50x10,0,0,0"},
+        {"last-window -t s", "0* 1- 3 5 ", "b262,80x24,0,0,5"},
+    }
+    for step in steps {
+        testing.expect(t, CommandRunText(&c, step.text), c.message)
+        builder: strings.Builder = strings.builder_make(context.temp_allocator)
+        for i in 0 ..< s.count {
+            fmt.sbprintf(&builder, "%d%s%s ", s.windows[i].index, "*" if s.windows[i] == s.current else "", "-" if s.last_count > 0 && s.last[0] == s.windows[i] else "")
+        }
+        testing.expect_value(t, strings.to_string(builder), step.windows)
+        testing.expect_value(t, LayoutDump(&s.current.layout), step.layout)
+    }
 }
