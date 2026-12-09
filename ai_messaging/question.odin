@@ -16,12 +16,27 @@ QuestionKind :: enum {
 }
 
 QUESTION_BOX :: "╭─"                    // what a question starts with: a front end shows it without its own marks
+QUESTION_COMPACT :: "? "                 // and the compact one (for an agent that reads it: ASCII, three lines, how to answer in the last)
 QUESTION_WIDTH :: 56
 
 // The question as the person reads it (temp allocator). `what` is the whole of what would happen.
-QuestionText :: proc(rules: ^AllowRules, folder: string, kind: QuestionKind, subject: string, what: string) -> string {
+QuestionText :: proc(rules: ^AllowRules, folder: string, kind: QuestionKind, subject: string, what: string, compact: bool = false) -> string {
     out: strings.Builder = strings.builder_make(context.temp_allocator)
     title: string = "Run a command on this computer?" if kind == .RUN else ("Change a file?" if kind == .CHANGE else "Allow this on this computer?")
+    if compact {
+        // the same question without the box and the numbered lines: what an agent needs to answer it with one line
+        fmt.sbprintf(&out, "%s%s%s", QUESTION_COMPACT, title, fmt.tprintf(" (in %s)", folder) if kind == .RUN else "")
+        rest: string = strings.trim_prefix(strings.trim_prefix(what, "run: "), "change ")
+        for line in strings.split_lines_iterator(&rest) {
+            fmt.sbprintf(&out, "\n  %s", line)
+        }
+        strings.write_string(&out, "\n  answer with one line: 1 = yes")
+        if suggestion := RuleSuggestion(rules, folder, kind, subject); suggestion != "" {
+            fmt.sbprintf(&out, " | 2 = yes, and do not ask again for: %s", suggestion)
+        }
+        strings.write_string(&out, " | 3 = no (or type why not)")
+        return strings.to_string(out)
+    }
     fmt.sbprintf(&out, "%s %s ", QUESTION_BOX, title)
     for _ in 0 ..< QUESTION_WIDTH - len(title) - 4 {
         strings.write_string(&out, "─")
@@ -108,4 +123,7 @@ QuestionTextTest :: proc(t: ^testing.T) {
     changed: string = QuestionText(rules, "/work", .CHANGE, "a", "change a\n- 1\n+ 2")
     testing.expect(t, strings.contains(changed, "Change a file?") && strings.contains(changed, "\n│   a\n│   - 1\n│   + 2\n╰"), changed)
     testing.expect(t, !strings.contains(QuestionText(rules, ".", .OTHER, "", "read /x"), "2)"))
+    compact: string = QuestionText(rules, "/work", .RUN, "make x", "run: make x", true)
+    testing.expect_value(t, compact, "? Run a command on this computer? (in /work)\n  make x\n  answer with one line: 1 = yes | 2 = yes, and do not ask again for: make x * | 3 = no (or type why not)")
+    testing.expect(t, QuestionText(rules, ".", .OTHER, "", "read /x", true) == "? Allow this on this computer?\n  read /x\n  answer with one line: 1 = yes | 3 = no (or type why not)")
 }

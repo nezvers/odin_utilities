@@ -183,6 +183,7 @@ The examples below that show `*` lines of that second kind assume `--verbose`.
 
 ## 6. For programs and agents: `--json`
 - `amsg my-team --name alice --json` prints one JSON object per line, easy to parse.
+- **For an agent that reads the output** (`--compact`, also on by itself when the program runs under Claude Code (`CLAUDECODE` is set) or under amsg's own agent (`AMSG_AGENT`), or with `AMSG_COMPACT=1`): the boxes and drawing characters are for people, so a question is three plain lines (`? Run a command on this computer? (in <folder>)`, what would happen, `answer with one line: 1 = yes | 2 = yes, and do not ask again for: ... | 3 = no (or type why not)`); an answer of the agent comes once, whole (`<agent> text`, no fragments, no `agent_partial` events); in `--json` the question is its own event `{"event":"question","text":...}`. Nothing else changes: the same lines with the same prefixes, so a reader written for the visual output still works. A person at a keyboard gets the visual output unless they ask for compact; `--no-compact` / `AMSG_COMPACT=0` for an agent that wants it.
 - Events: `info`, `code`, `connected`, `joined`, `left`, `text`, `member`, `file_offered`, `file_progress`, `file_done`, `error`.
 - Examples:
   - `{"event":"text","from":"bob","from_id":1,"to":"all","text":"hello alice"}`
@@ -447,6 +448,7 @@ and could try passwords against them offline: use a long random one. A typed `--
 | `--exclude name` / `--include-git` / `--keep-exec` | what a folder you send leaves out (repeatable, `*.ext` works; `.git`, `node_modules`, `__pycache__`, `.DS_Store` by default), keep `.git`, restore executable bits of received files |
 | `--verbose` | show everything, not only what members say and what needs you (section 2, "What it prints") |
 | `--json` | one JSON object per line instead of text (section 6) |
+| `--compact`, `--no-compact` | the output for an agent that reads it (see section 6); on by itself when `CLAUDECODE` or `AMSG_AGENT` is set in the environment or `AMSG_COMPACT=1`; `--no-compact` or `AMSG_COMPACT=0` keeps the visual one |
 | `--no-lan` | do not look for the others by broadcast on this network |
 | `--stun` | put your public address in your code (for pasted codes over the internet) |
 | `--derp [N]` / `--derp-host name` / `--derp-only` | find the others through a free Tailscale relay (same number for everybody), a relay of your own, or send everything through the relay |

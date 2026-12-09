@@ -22,6 +22,7 @@ Launch :: struct {
     folder: string,                      // the current folder: relative paths in the settings are read from it
     program: string,                     // the path of this program
     json, verbose, auto_reconnect, headless: bool,
+    compact: bool,                       // --compact was typed (what is only found from the environment is not written)
     relay: bool,                         // a relay was asked for (messenger.derp_server 0: pick one at the start)
     excludes: []string,
     agent: bool,                         // an agent of this device is started
@@ -141,6 +142,7 @@ LaunchArguments :: proc(l: ^Launch, allocator := context.temp_allocator) -> []st
     flag(&out, "--include-git", !git_excluded)
     flag(&out, "--json", l.json)
     flag(&out, "--verbose", l.verbose)
+    flag(&out, "--compact", l.compact)
     flag(&out, "--headless", l.headless)
     value(&out, "--log", s.log_dir)
     // the agent

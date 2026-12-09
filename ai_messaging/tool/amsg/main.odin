@@ -76,6 +76,7 @@ autostart_model: string
 headless: bool
 remote_names: [dynamic]string
 json_mode: bool
+compact_mode: bool                        // --compact, or run by an agent: questions without a box, no fragments of an answer (see CompactWanted)
 verbose: bool                            // --verbose: also what happens by itself (joins, statuses, what the agent uses)
 auto_reconnect: bool
 reopen_requested: bool
@@ -152,6 +153,7 @@ main :: proc() {
     include_git: bool
     use_derp: bool
     get_config: bool                                         // print them as one line and end
+    compact_flag, compact_off: bool                          // --compact, --no-compact
     get_config_shell: ai.LaunchShell = DefaultShell()
     own_prompts = new(ai.Prompts)
     session_config.prompts = own_prompts
@@ -214,6 +216,10 @@ main :: proc() {
             }
         case "--json":
             json_mode = true
+        case "--compact":
+            compact_flag = true
+        case "--no-compact":
+            compact_off = true
         case "--verbose":
             verbose = true
         case "--keep-exec":
@@ -433,11 +439,13 @@ main :: proc() {
     }
     session_config.nobody_to_ask = headless              // --ask and --headless read no keyboard
     program, program_error := os.get_executable_path(context.allocator)
+    compact_mode = CompactWanted(compact_flag, compact_off)
+    session_config.compact = compact_mode
     folder, folder_error := os.get_working_directory(context.allocator)
     launch = {
         messenger = config, session = session_config, prompts = own_prompts,
         program = program if program_error == nil else os.args[0], folder = folder if folder_error == nil else ".",
-        json = json_mode, verbose = verbose, auto_reconnect = auto_reconnect, headless = headless && ask_text == "",
+        json = json_mode, compact = compact_flag, verbose = verbose, auto_reconnect = auto_reconnect, headless = headless && ask_text == "",
         relay = use_derp, excludes = excludes[:exclude_count],
         agent = autostart_agent, agent_model = autostart_model, embed_name = embed_name, embed_model = embed_model,
     }
@@ -619,6 +627,17 @@ Json :: proc(text: string) -> string {
     }
     strings.write_byte(&builder, '"')
     return strings.to_string(builder)
+}
+
+// The compact output (questions without a box, no fragments of an answer) is for a program or an agent that reads it. The visual one stays
+// the default for a person. Compact: asked for, or the environment says an agent runs this (Claude Code sets CLAUDECODE, amsg sets AMSG_AGENT
+// for the programs of its own agent); `--no-compact` or AMSG_COMPACT=0 keeps the visual one, AMSG_COMPACT=1 asks for the compact one.
+CompactWanted :: proc(flag: bool, off: bool) -> bool {
+    setting: string = os.get_env("AMSG_COMPACT", context.temp_allocator)
+    if off || setting == "0" {
+        return false
+    }
+    return flag || setting != "" || os.get_env("AMSG_AGENT", context.temp_allocator) != "" || os.get_env("CLAUDECODE", context.temp_allocator) != ""
 }
 
 // What the tool does by itself: nobody asked, so only --verbose (and programs, --json) see it.
@@ -1288,11 +1307,18 @@ ShowSession :: proc(out: ^ai.SessionOut) {
         kind: string
         switch out.kind {
         case .INFO, .NOTE:
+            if compact_mode && (strings.has_prefix(text, ai.QUESTION_COMPACT) || strings.has_prefix(text, ai.QUESTION_BOX)) {
+                kind = "question"                        // the person's answer is the next line sent
+                break
+            }
             Info(text)
             return
         case .REPLY, .WRITTEN:
             kind = "agent_text"                          // the whole answer, also after its fragments
         case .PARTIAL:
+            if compact_mode {
+                return                                   // the whole text follows: nobody reads along
+            }
             kind = "agent_partial"
         case .TOOL:
             kind = "agent_tool"
@@ -1311,7 +1337,7 @@ ShowSession :: proc(out: ^ai.SessionOut) {
     }
     #partial switch out.kind {
     case .PARTIAL:
-        if text == "" {
+        if text == "" || compact_mode {
             return
         }
         if !writing {
@@ -1323,13 +1349,16 @@ ShowSession :: proc(out: ^ai.SessionOut) {
         return
     case .WRITTEN:
         EndWriting()                                     // it is on the screen
+        if compact_mode {
+            fmt.printfln("<agent> %s", text)             // nothing was shown while it was written
+        }
         return
     }
     EndWriting()
     switch out.kind {
     case .PARTIAL, .WRITTEN:
     case .INFO, .NOTE:
-        if strings.has_prefix(text, ai.QUESTION_BOX) {
+        if strings.has_prefix(text, ai.QUESTION_BOX) || strings.has_prefix(text, ai.QUESTION_COMPACT) {
             fmt.println(text)
         } else {
             fmt.printfln("* %s", text)

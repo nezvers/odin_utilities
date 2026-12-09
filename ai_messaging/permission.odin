@@ -115,7 +115,7 @@ PermissionAsk :: proc(s: ^Session, request: ^ControlRequest, now_ms: i64) {
         s.permission = {active = true, socket = request.socket, since_ms = now_ms, kind = kind}
         s.permission.subject_length = copy(s.permission.subject[:], subject)
         s.permission.folder_length = copy(s.permission.folder[:], folder)
-        SessionNote(s, .INFO, QuestionText(&s.rules, folder, kind, subject, what))
+        SessionNote(s, .INFO, QuestionText(&s.rules, folder, kind, subject, what, s.config.compact))
     }
 }
 
