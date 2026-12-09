@@ -44,8 +44,16 @@ WindowRect :: proc(w: ^Window, p: ^Pane) -> tui.Rect {
     return {x, y, sx, sy}
 }
 
+WindowIndexOfId :: proc(w: ^Window, id: int) -> int {
+    for i in 0 ..< w.count {
+        if w.panes[i].id == id {
+            return i
+        }
+    }
+    return 0
+}
+
 // The panes take the sizes the layout gave them.
-@(private)
 WindowFit :: proc(w: ^Window) {
     for i in 0 ..< w.count {
         r: tui.Rect = WindowRect(w, w.panes[i])
@@ -55,12 +63,17 @@ WindowFit :: proc(w: ^Window) {
 
 // Splits the active pane (`.LEFT_RIGHT`: the new one is on the right, `.TOP_BOTTOM`: below) and starts the program in the new pane, which becomes the active one.
 WindowSplit :: proc(w: ^Window, kind: LayoutKind) -> bool {
+    return WindowSplitWith(w, kind, -1, false, false)
+}
+
+// `size` is the wanted size of the new pane (-1: half), `before` puts it left or above, `full` splits the whole window (tmux's `split-window -l -b -f`).
+WindowSplitWith :: proc(w: ^Window, kind: LayoutKind, size: int, before: bool, full: bool) -> bool {
     if w.count >= WINDOW_PANES_MAX {
         return false
     }
     active: ^Pane = WindowActive(w)
     id: int = w.next_id
-    if !LayoutSplit(&w.layout, active.id, kind, id) {
+    if !LayoutSplit(&w.layout, active.id, kind, id, size, before, full) {
         return false
     }
     r: tui.Rect = {}
@@ -72,10 +85,15 @@ WindowSplit :: proc(w: ^Window, kind: LayoutKind) -> bool {
         return false
     }
     w.next_id += 1
-    copy(w.panes[w.active + 2:w.count + 1], w.panes[w.active + 1:w.count])        // the new pane follows the active one in the list
-    w.panes[w.active + 1] = pane
+    // tmux's pane list: the new pane follows the target (precedes it with `before`); a full size split puts it at the end (at the start with `before`)
+    at: int = w.active if before else w.active + 1
+    if full {
+        at = 0 if before else w.count
+    }
+    copy(w.panes[at + 1:w.count + 1], w.panes[at:w.count])
+    w.panes[at] = pane
     w.count += 1
-    w.active += 1
+    w.active = at
     WindowFit(w)
     return true
 }

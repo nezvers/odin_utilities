@@ -32,6 +32,8 @@ Run :: proc() -> int {
     @(static) memory: tui.MemoryBackend
     @(static) screen: tui.Tui
     @(static) window: mux.Window
+    @(static) bindings: mux.Bindings
+    context_: mux.CommandContext = {window = &window, bindings = &bindings}
     seconds: f64
     input: string
     test_columns, test_rows: int
@@ -81,6 +83,7 @@ Run :: proc() -> int {
         return 1
     }
 
+    mux.CommandRunText(&context_, mux.DEFAULT_BINDINGS)
     started: time.Time = time.now()
     typed: bool
     prefix: bool
@@ -99,7 +102,7 @@ Run :: proc() -> int {
             }
             switch e in event {
             case tui.Key:
-                quit = HandleKey(&window, e, &prefix) || quit
+                quit = HandleKey(&context_, e, &prefix) || quit
             case tui.Resize:
                 mux.WindowResize(&window, e.columns, e.rows - 1)
             case tui.Paste:
@@ -108,6 +111,7 @@ Run :: proc() -> int {
             }
         }
         mux.WindowPump(&window)
+        quit = quit || context_.quit
         for i := window.count - 1; i >= 0; i -= 1 {      // a program that ended takes its pane with it
             if window.panes[i].exited && !mux.WindowClosePane(&window, i) {
                 quit = true
@@ -142,11 +146,11 @@ Run :: proc() -> int {
     return 0
 }
 
-// True when the program should end.
-HandleKey :: proc(w: ^mux.Window, key: tui.Key, prefix: ^bool) -> bool {
-    pane: ^mux.Pane = mux.WindowActive(w)
+// True when the program should end. The keys after the prefix run the commands bound to them (`DEFAULT_BINDINGS`, tmux's own text).
+HandleKey :: proc(c: ^mux.CommandContext, key: tui.Key, prefix: ^bool) -> bool {
+    pane: ^mux.Pane = mux.WindowActive(c.window)
     if !prefix^ {
-        if key.code == .CHARACTER && key.character == 'b' && key.modifiers == {.CTRL} {
+        if mux.KeyEqual(key, PREFIX) {
             prefix^ = true
             return false
         }
@@ -154,30 +158,17 @@ HandleKey :: proc(w: ^mux.Window, key: tui.Key, prefix: ^bool) -> bool {
         return false
     }
     prefix^ = false
-    switch {
-    case key.code == .CHARACTER && key.character == 'b' && key.modifiers == {.CTRL}:
-        mux.PaneKey(pane, key)
-    case key.code == .CHARACTER && key.character == '%':
-        mux.WindowSplit(w, .LEFT_RIGHT)
-    case key.code == .CHARACTER && key.character == '"':
-        mux.WindowSplit(w, .TOP_BOTTOM)
-    case key.code == .CHARACTER && key.character == 'x':
-        return !mux.WindowClosePane(w, w.active)
-    case key.code == .CHARACTER && key.character == 'o':
-        w.active = (w.active + 1) % w.count
-    case key.code == .CHARACTER && (key.character == 'd' || key.character == 'q'):
-        return true
-    case key.code == .UP:
-        mux.WindowSelect(w, 0, -1)
-    case key.code == .DOWN:
-        mux.WindowSelect(w, 0, 1)
-    case key.code == .LEFT:
-        mux.WindowSelect(w, -1, 0)
-    case key.code == .RIGHT:
-        mux.WindowSelect(w, 1, 0)
+    if mux.KeyEqual(key, PREFIX) {
+        mux.PaneKey(pane, key)                           // the prefix twice sends it to the program
+        return false
     }
-    return false
+    if text := mux.BindingFind(c.bindings, key); text != "" {
+        mux.CommandRunText(c, text)
+    }
+    return c.quit
 }
+
+PREFIX :: tui.Key{code = .CHARACTER, character = 'b', modifiers = {.CTRL}}
 
 Unescape :: proc(text: string) -> string {
     builder: strings.Builder = strings.builder_make()
