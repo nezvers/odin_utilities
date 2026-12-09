@@ -23,7 +23,7 @@
 - [x] (high) A typed line was cut at 1024 bytes without a word.
 - [x] (medium) A typed line over 4095 bytes was cut by a Linux terminal: amsg now reads the keys itself there (`LineEdit`).
 - [x] (medium) Compact output for an agent that reads amsg (`--compact`, automatic under Claude Code / amsg's own agent): question without a box, no fragments.
-- [ ] (low) Compact output: more could be cut for agents (verbose banner lines, tool output limits, a question event with fields)  once an agent has used it for a while.
+- [x] (low) Compact output, second look with a real borrowed agent (2026-12-09): a whole turn is one question (3 lines), the action and its exit code, the answer; nothing left that is safe to cut. Open only if an agent complains: the `(in <folder>)` part of a question, the `* agent: run: ...` line that repeats an approved command.
 - [x] (medium) A paste stays one message, Shift+Enter / `\` + Enter / Ctrl+J make a new line (`LineEdit`, both platforms).
 - [ ] (later) Try the typing in a real Windows console (VS Code, cmd, Windows Terminal) and on Linux: Shift+Enter, a paste, a long line, the cursor keys, Up for history; `AMSG_PLAIN_INPUT=1` is the way back.
 - [x] (medium) Move the cursor inside the typed text (arrows, Home, End, words, Delete, Ctrl+K), checked against a simulated terminal.
