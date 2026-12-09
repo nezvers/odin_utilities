@@ -2,6 +2,48 @@
     "version": "0.2.0",
     "configurations": [
         {
+            "name": "Run tmuxdiff",
+            "request": "launch",
+            "preLaunchTask": "Build tmuxdiff",
+            "args": ["100", "1"],
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal",
+
+            // Default for Windows
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/${config:project_name}_tmuxdiff.exe",
+
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_tmuxdiff.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_tmuxdiff.bin"
+            }
+        },
+        {
+            "name": "Run dump",
+            "request": "launch",
+            "preLaunchTask": "Build Dump",
+            "args": ["${input:file}"],
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal",
+
+            // Default for Windows
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/${config:project_name}_dump.exe",
+
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_dump.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_dump.bin"
+            }
+        },
+        {
             "name": "Debug Tests",
             "request": "launch",
             "preLaunchTask": "Build Tests",
@@ -21,5 +63,6 @@
                 "program": "${workspaceFolder}/${config:project_name}_test.bin"
             }
         }
-    ]
+    ],
+    "inputs": [{"id": "file", "type": "promptString", "description": "a file of terminal output"}]
 }
