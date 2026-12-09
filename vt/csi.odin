@@ -115,15 +115,17 @@ Csi :: proc(v: ^Vt, final: byte) {
     case 'K':
         EraseLine(v, ParamZero(v, 0))
     case 'L':
+        // outside the scroll region the lines below the cursor still move, down to the last row of the screen (tmux 3.6; its master ignores
+        // the sequence, xterm too); the column stays (xterm returns to the left margin, tmux does not)
         if cursor.y >= v.top && cursor.y <= v.bottom {
             ScrollDown(v, cursor.y, v.bottom, Param(v, 0))
-            cursor.x, cursor.pending_wrap = 0, false
+        } else {
+            InsertLinesOutside(v, cursor.y, Param(v, 0))
         }
+        cursor.pending_wrap = false
     case 'M':
-        if cursor.y >= v.top && cursor.y <= v.bottom {
-            ScrollRegionDelete(v, cursor.y, v.bottom, Param(v, 0))
-            cursor.x, cursor.pending_wrap = 0, false
-        }
+        ScrollRegionDelete(v, cursor.y, v.bottom if cursor.y >= v.top && cursor.y <= v.bottom else v.rows - 1, Param(v, 0))
+        cursor.pending_wrap = false
     case 'P':
         DeleteCells(v, VtRow(v, cursor.y), cursor.x, Param(v, 0))
         cursor.pending_wrap = false
@@ -171,22 +173,20 @@ Csi :: proc(v: ^Vt, final: byte) {
         case 5:
             Reply(v, "\x1b[0n")
         case 6:
-            row: int = cursor.y
-            if .ORIGIN in v.modes {
-                row -= v.top
-            }
-            Reply(v, fmt.tprintf("\x1b[%d;%dR", row + 1, cursor.x + 1))
+            Reply(v, fmt.tprintf("\x1b[%d;%dR", cursor.y + 1, cursor.x + 1))     // absolute, also in origin mode (as tmux)
         }
     case 'r':
         top: int = Param(v, 0) - 1
-        bottom: int = (Param(v, 1) if v.param_count > 1 && v.params[1] != 0 else v.rows) - 1
-        if top < bottom && bottom < v.rows {
+        // a bottom of 0 is 1 as in tmux (the region is then too small and nothing happens), a missing one is the last row
+        bottom: int = (max(v.params[1], 1) if v.param_count > 1 && v.present[1] else v.rows) - 1
+        bottom = min(bottom, v.rows - 1)                 // as tmux: a bottom past the screen is the last row
+        if top < bottom {
             v.top, v.bottom = top, bottom
-            MoveTo(v, 0, 0)
+            cursor.x, cursor.y, cursor.pending_wrap = 0, 0, false      // the screen's corner, also in origin mode (as tmux)
         }
     case 's':
         if v.param_count == 0 {
-            v.saved = v.cursor
+            SaveCursor(v)
         }
     case 'u':
         RestoreCursor(v)
@@ -199,6 +199,23 @@ MoveTo2 :: proc(v: ^Vt, x: int, y: int) {
     v.cursor.x = clamp(x, 0, v.columns - 1)
     v.cursor.y = y
     v.cursor.pending_wrap = false
+}
+
+// IL with the cursor outside the scroll region, as tmux 3.6 does it (checked against it, it is not what xterm does): `n` lines are pushed in at `y`,
+// only the lines that still fit below move, and as many lines are cleared as moved (at most `n`): a count past the middle of the screen leaves old
+// lines behind, a count that does not fit does nothing.
+@(private)
+InsertLinesOutside :: proc(v: ^Vt, y: int, n: int) {
+    moved: int = v.rows - y - n
+    if moved <= 0 {
+        return
+    }
+    screen: []tui.Cell = v.alt if v.in_alt else v.main
+    columns: int = v.columns
+    copy(screen[(y + n) * columns:(y + n + moved) * columns], screen[y * columns:(y + moved) * columns])
+    for row in y ..< y + min(n, moved) {
+        ClearCells(v, VtRow(v, row), 0, columns)
+    }
 }
 
 // DL: the lines below move up, blank ones come in at the bottom of the region, nothing goes to the history.

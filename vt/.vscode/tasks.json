@@ -4,6 +4,30 @@
     "args": [],
     "tasks": [
         {
+            "label": "Build tmuxdiff",
+            "type": "shell",
+            "command": "odin build tool/tmuxdiff -strict-style -vet -out:${config:project_name}_tmuxdiff.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build tool/tmuxdiff -strict-style -vet -out:${config:project_name}_tmuxdiff.bin -debug"
+            },
+            "osx": {
+                "command": "odin build tool/tmuxdiff -strict-style -vet -out:${config:project_name}_tmuxdiff.bin -debug"
+            }
+        },
+        {
+            "label": "Build Dump",
+            "type": "shell",
+            "command": "odin build tool/dump -strict-style -vet -out:${config:project_name}_dump.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build tool/dump -strict-style -vet -out:${config:project_name}_dump.bin -debug"
+            },
+            "osx": {
+                "command": "odin build tool/dump -strict-style -vet -out:${config:project_name}_dump.bin -debug"
+            }
+        },
+        {
             "label": "Build Tests",
             "type": "shell",
             "command": "odin build . -strict-style -vet -build-mode:test -out:${config:project_name}_test.exe -debug",
