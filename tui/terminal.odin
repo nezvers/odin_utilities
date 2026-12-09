@@ -2,7 +2,7 @@ package tui
 
 import "core:testing"
 
-// What the terminal says it can do, asked once at the start (`Options.QUERY`, not on a console that reports keys by itself: Windows): three
+// What the terminal says it can do, asked once at the start (`Options.QUERY`; the Windows console hands the answers over as key events without a key, see `WindowsReply`): three
 // questions in one write, answers come as input bytes the parser takes (`TuiTerminal` shows what has arrived). The last question is DA1, which
 // every terminal answers, so `answered` tells that the others were answered too or are not understood.
 Terminal :: struct {

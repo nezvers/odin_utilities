@@ -69,8 +69,11 @@ Run :: proc() -> int {
     widgets.TextInputInit(&demo.input, demo.input_buffer[:], demo.undo[:])
 
     player: widgets.Player
+    terminal: tui.Terminal
     if DEMO_TEST {
         widgets.PlayerStart(&player, DemoScript())
+        tui.TuiPoll(&screen, 500)                        // the answers to the questions of the start
+        terminal = tui.TuiTerminal(&screen)
     }
 
     for {
@@ -102,6 +105,7 @@ Run :: proc() -> int {
 
     if DEMO_TEST {
         tui.TuiClose(&screen)                            // so the report lands on a normal terminal
+        fmt.eprintln("terminal:", terminal)
         return DemoReport(&player)
     }
     return 0
