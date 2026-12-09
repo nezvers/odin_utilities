@@ -280,6 +280,8 @@ ScreenStatus :: proc(m: ^ai.Messenger, area: tui.Rect) {
 }
 
 // The typing area with its prompt, and the keys that are not text: Enter sends, Ctrl+J or Shift+Enter is a new line, Up and Down browse what was sent.
+// The keys of a frame are taken in order: the area edits the ones before a special key (so a message typed and sent by one chunk of input is whole
+// when Enter acts), the special key acts, and the area gets the rest.
 @(private = "file")
 ScreenInput :: proc(area: tui.Rect, asking: bool) {
     if area.width <= 2 || area.height <= 0 {
@@ -287,41 +289,78 @@ ScreenInput :: proc(area: tui.Rect, asking: bool) {
     }
     ui: ^widgets.Ui = &scr.ui
     tui.TuiText(&scr.terminal, area.x, area.y, PROMPT, ui.theme.accent)
-    InputKeys(asking)
-    widgets.TextArea(ui, {area.x + 2, area.y, area.width - 2, area.height}, &scr.input, {placeholder = "type a message, or --help"})
-}
-
-@(private = "file")
-InputKeys :: proc(asking: bool) {
-    ui: ^widgets.Ui = &scr.ui
-    it: widgets.EventIter
-    for key, index in widgets.UiNextKey(ui, &scr.input, &it) {
-        text: string = widgets.TextAreaText(&scr.input)
-        cursor: int = scr.input.cursor
-        switch {
-        case key.code == .ENTER && key.modifiers == {}:
-            if strings.has_suffix(text, "\\") && cursor == len(text) {
-                widgets.EditDelete(&scr.input.edit, len(text) - 1, len(text))
-                widgets.EditInsert(&scr.input.edit, "\n")      // `\` and Enter is a new line, as it always was
-            } else {
-                ScreenSubmit(text)
-            }
-            widgets.UiConsume(ui, index)
-        case key.code == .CHARACTER && key.character == 'j' && key.modifiers == {.CTRL}:
-            widgets.EditInsert(&scr.input.edit, "\n")
-            widgets.UiConsume(ui, index)
-        case key.code == .UP && key.modifiers == {} && strings.index_byte(text[:cursor], '\n') < 0:
-            HistoryBrowse(1)
-            widgets.UiConsume(ui, index)
-        case key.code == .DOWN && key.modifiers == {} && scr.browsing >= 0 && strings.index_byte(text[cursor:], '\n') < 0:
-            HistoryBrowse(-1)
-            widgets.UiConsume(ui, index)
-        case asking && text == "" && key.code == .CHARACTER && key.modifiers == {} && (key.character == '1' || key.character == '2' || key.character == '3'):
-            QueueLine(fmt.tprintf("%c", key.character))
-            scr.answered = true
+    typing: tui.Rect = {area.x + 2, area.y, area.width - 2, area.height}
+    options: widgets.TextAreaOptions = {placeholder = "type a message, or --help"}
+    from: int
+    for {
+        index: int = NextSpecial(from, asking)
+        if index < 0 {
+            widgets.TextArea(ui, typing, &scr.input, options)
+            return
+        }
+        saved: [widgets.EVENTS_MAX]bool                  // the area must not see the special key and what follows it yet
+        later: int = len(ui.events) - index
+        copy(saved[:later], ui.handled[index:])
+        for k in index ..< len(ui.events) {
+            ui.handled[k] = true
+        }
+        widgets.TextArea(ui, typing, &scr.input, options)
+        copy(ui.handled[index:], saved[:later])
+        if key, is_key := ui.events[index].(tui.Key); is_key && InputSpecial(key, asking) {
             widgets.UiConsume(ui, index)
         }
+        from = index + 1
     }
+}
+
+// The first unused key from `from` on that may be one of the special ones (decided when its turn comes: it depends on the text then).
+@(private = "file")
+NextSpecial :: proc(from: int, asking: bool) -> int {
+    ui: ^widgets.Ui = &scr.ui
+    for index in from ..< len(ui.events) {
+        if ui.handled[index] {
+            continue
+        }
+        key, is_key := ui.events[index].(tui.Key)
+        if !is_key {
+            continue
+        }
+        if key.code == .ENTER || key.code == .UP || key.code == .DOWN || (key.code == .CHARACTER && (key.character == 'j' || (asking && key.character >= '1' && key.character <= '3'))) {
+            return index
+        }
+    }
+    return -1
+}
+
+// True when the key was one of ours and is used up.
+@(private = "file")
+InputSpecial :: proc(key: tui.Key, asking: bool) -> bool {
+    text: string = widgets.TextAreaText(&scr.input)
+    cursor: int = scr.input.cursor
+    switch {
+    case key.code == .ENTER && key.modifiers == {}:
+        if strings.has_suffix(text, "\\") && cursor == len(text) {
+            widgets.EditDelete(&scr.input.edit, len(text) - 1, len(text))
+            widgets.EditInsert(&scr.input.edit, "\n")      // `\` and Enter is a new line, as it always was
+        } else {
+            ScreenSubmit(text)
+        }
+        return true
+    case key.code == .CHARACTER && key.character == 'j' && key.modifiers == {.CTRL}:
+        widgets.EditInsert(&scr.input.edit, "\n")
+        return true
+    case key.code == .UP && key.modifiers == {} && strings.index_byte(text[:cursor], '\n') < 0:
+        HistoryBrowse(1)
+        return true
+    case key.code == .DOWN && key.modifiers == {} && scr.browsing >= 0 && strings.index_byte(text[cursor:], '\n') < 0:
+        HistoryBrowse(-1)
+        return true
+    case asking && text == "" && key.code == .CHARACTER && key.modifiers == {} && (key.character == '1' || key.character == '2' || key.character == '3'):
+        QueueLine(fmt.tprintf("%c", key.character))
+        scr.answered = true
+        return true
+    }
+    return false
 }
 
 // A message typed: it goes to the main loop like a line of the plain input, and shows in the log as what was said.
