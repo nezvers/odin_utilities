@@ -1,0 +1,285 @@
+package main
+
+import "core:os"
+import "core:slice"
+import "core:strings"
+import "core:testing"
+
+// Completion of what is typed in the screen: the commands that start with "--" and their arguments (members, the values a command takes, files).
+// Pure text in, candidates out: `screen.odin` shows them and applies a pick. A line is completed only when it starts with "--" and a letter
+// (the lines that `Command` takes as commands), only on its last line, and only the word before the cursor.
+
+COMPLETE_MAX :: 64                                       // candidates kept (a folder with more shows the first of them)
+
+Candidate :: struct {
+    text: string,                                        // what replaces the word
+    help: string,                                        // one line about it
+}
+
+// What an argument can be.
+Arg :: struct {
+    values: []string,
+    members: bool,                                       // the names of the members of the channel
+    all: bool,                                           // `all` (everybody)
+    path: bool,                                          // a file or folder on this computer
+    help: string,                                        // shown when nothing is typed yet and there is nothing to list
+}
+
+Spec :: struct {
+    name: string,
+    help: string,
+    args: []Arg,
+}
+
+MODELS :: []string{"haiku", "sonnet", "opus"}
+ASK_ALL :: []string{"ask", "all"}
+EMBED_ALLOWS :: []string{"ask", "read", "edit", "all"}
+LISTEN :: []string{"mentions", "all", "none"}
+TRUST :: []string{"ask", "members"}
+SHELLS :: []string{"sh", "powershell"}
+YES_NO :: []string{"agent", "tool"}
+SLASH :: []string{"/compact", "/clear", "/context", "/cost", "/model", "/help"}
+PROMPT_TRIGGERS :: []string{"system", "start", "owner", "message", "group", "private", "remote", "idle", "spawned", "join", "leave", "file", "embed"}
+
+// The commands of `HelpUser` (the ones typed in a running amsg), in the order of that help. The arguments follow the order they are typed in.
+@(rodata)
+SPECS := []Spec{
+    {"--group_msg", "text to everybody", {}},
+    {"--group", "text to everybody (short form)", {}},
+    {"--to", "private message: --to bob text", {{members = true}}},
+    {"--send", "a file or folder: --send bob path (all: everybody)", {{members = true, all = true}, {path = true}}},
+    {"--yes", "answer an offer (--yes 3), --yes agent, --yes tool", {{values = YES_NO}}},
+    {"--no", "decline an offer (--no 3), --no agent, --no tool", {{values = YES_NO}}},
+    {"--cancel", "stop a transfer: --cancel 3", {}},
+    {"--who", "who is in the channel", {}},
+    {"--code", "the code to join this channel", {}},
+    {"--reconnect", "connect again", {}},
+    {"--version", "which build this is", {}},
+    {"--quit", "leave the channel and close", {}},
+    {"--compact", "output for an agent that reads it", {}},
+    {"--no-compact", "the boxes and drawing characters again", {}},
+    {"--verbose", "show everything, or be quiet again", {}},
+    {"--help", "the commands", {}},
+    {"--get-config", "one line that starts amsg as it is set now", {{values = SHELLS}}},
+    {"--spawn", "start your agent: --spawn [model], or ask a member's: --spawn bob [model]", {{values = MODELS, members = true}, {values = MODELS}}},
+    {"--dismiss", "end your agent, or ask a member to end theirs", {{members = true}}},
+    {"--agents", "yours and who else has one", {}},
+    {"--listen", "what the channel passes to your agent", {{values = LISTEN}}},
+    {"--trust", "how far your agent believes other members", {{values = TRUST, members = true}}},
+    {"--prompts", "your prompts: --prompts file, or alone to show them", {{path = true}}},
+    {"--prompt", "one prompt: --prompt trigger text|@file|-", {{values = PROMPT_TRIGGERS}, {path = true}}},
+    {"--embed", "ask a member's agent to work here: --embed pc [model]", {{members = true}, {values = MODELS}}},
+    {"--allow", "a command rule: --allow \"git status\"", {}},
+    {"--never", "a rule that is always refused", {}},
+    {"--always-ask", "a rule that always asks", {}},
+    {"--allowed", "the rules", {}},
+    {"--forget", "take a rule back", {}},
+    {"--agent-allow", "ask, or let your agent's tools run without a question", {{values = ASK_ALL}}},
+    {"--embed-allow", "what a borrowed agent may do without asking", {{values = EMBED_ALLOWS}}},
+    {"--cmd", "a slash command on a member's agent: --cmd bob /compact", {{members = true}, {values = SLASH}}},
+    {"--private", "a slash command on a member's agent (same as --cmd)", {{members = true}, {values = SLASH}}},
+    {"--subscribe_idle", "get a member's agent's report when it goes idle", {{members = true}}},
+    {"--unsubscribe_idle", "stop that", {{members = true}}},
+    {"--subscribe_spawned", "be told when an agent starts or ends", {}},
+    {"--unsubscribe_spawned", "stop that", {}},
+    {"--remote", "a member may run commands on this device", {{members = true}}},
+    {"--remote_disable", "take remote control back", {{members = true}}},
+    {"--run", "a command on a member's device: --run bob command", {{members = true}}},
+    {"--kick", "(host) dismiss a member's agent", {{members = true}}},
+    {"--ban", "(host) remove a member", {{members = true}}},
+    {"--close_group", "(host) end the group", {}},
+    {"--end", "finish a pasted prompt", {}},
+    {"--abort", "drop a pasted prompt", {}},
+}
+
+// Is this a line to complete (a command being typed), and where does the word before the cursor start? `words` are the finished words before it.
+// Only the last line of the text counts and the cursor must be on it.
+CompleteWord :: proc(text: string, cursor: int) -> (word_start: int, words: []string, ok: bool) {
+    line_start: int = strings.last_index_byte(text[:cursor], '\n') + 1
+    if line_start > 0 || strings.index_byte(text[cursor:], '\n') >= 0 {
+        return 0, nil, false                             // a message of several lines is not a command
+    }
+    before: string = text[:cursor]
+    if len(before) < 2 || before[0] != '-' || before[1] != '-' {
+        return 0, nil, false
+    }
+    word_start = strings.last_index_byte(before, ' ') + 1
+    list: [dynamic]string = make([dynamic]string, context.temp_allocator)
+    rest: string = before[:word_start]
+    for word in strings.fields_iterator(&rest) {
+        append(&list, word)
+    }
+    return word_start, list[:], true
+}
+
+// The candidates for the word that ends at `cursor` (the part of it before the cursor is the prefix). `members` are the names on the channel.
+// Candidates are in the temp allocator; files are listed only with `files` (it asks the disk).
+Complete :: proc(text: string, cursor: int, members: []string, files: bool, out: ^[dynamic]Candidate) -> (word_start: int) {
+    start, words, ok := CompleteWord(text, cursor)
+    if !ok {
+        return 0
+    }
+    prefix: string = text[start:cursor]
+    if len(words) == 0 {
+        for spec in SPECS {
+            if strings.has_prefix(spec.name, prefix) && len(out) < COMPLETE_MAX {
+                append(out, Candidate{spec.name, spec.help})
+            }
+        }
+        // a name that is only a prefix of longer ones and typed in full is still listed: the person sees what else there is
+        return start
+    }
+    spec: Spec
+    found: bool
+    for candidate in SPECS {
+        if candidate.name == words[0] {
+            spec, found = candidate, true
+            break
+        }
+    }
+    index: int = len(words) - 1
+    if !found || index >= len(spec.args) {
+        return start
+    }
+    arg: Arg = spec.args[index]
+    add :: proc(out: ^[dynamic]Candidate, prefix: string, text: string, help: string) {
+        if strings.has_prefix(text, prefix) && len(out) < COMPLETE_MAX {
+            append(out, Candidate{text, help})
+        }
+    }
+    for value in arg.values {
+        add(out, prefix, value, "")
+    }
+    if arg.all {
+        add(out, prefix, "all", "everybody")
+    }
+    if arg.members {
+        for name in members {
+            add(out, prefix, name, "member")
+        }
+    }
+    if arg.path && files {
+        CompletePath(prefix, out)
+    }
+    return start
+}
+
+// Files and folders that start with what was typed of a path (`~` and both kinds of slash are understood in the folder part). A folder ends with a slash.
+CompletePath :: proc(prefix: string, out: ^[dynamic]Candidate) {
+    slash: int = max(strings.last_index_byte(prefix, '/'), strings.last_index_byte(prefix, '\\')) + 1
+    folder: string = prefix[:slash]
+    name: string = prefix[slash:]
+    lookup: string = folder if folder != "" else "."
+    if strings.has_prefix(lookup, "~") {
+        home: string = os.get_env("HOME" when ODIN_OS != .Windows else "USERPROFILE", context.temp_allocator)
+        lookup = strings.concatenate({home, lookup[1:]}, context.temp_allocator)
+    }
+    entries, error := os.read_all_directory_by_path(lookup, context.temp_allocator)
+    if error != nil {
+        return
+    }
+    slice.sort_by(entries, proc(a, b: os.File_Info) -> bool {
+        return a.name < b.name
+    })
+    for entry in entries {
+        if !strings.has_prefix(entry.name, name) || (name == "" && strings.has_prefix(entry.name, ".")) || len(out) >= COMPLETE_MAX {
+            continue
+        }
+        full: string = strings.concatenate({folder, entry.name, "/" if entry.type == .Directory else ""}, context.temp_allocator)
+        append(out, Candidate{full, "folder" if entry.type == .Directory else ""})
+    }
+}
+
+// The longest start that every candidate has (the part the Tab key can add without choosing).
+CommonPrefix :: proc(candidates: []Candidate) -> string {
+    if len(candidates) == 0 {
+        return ""
+    }
+    prefix: string = candidates[0].text
+    for candidate in candidates[1:] {
+        length: int
+        for length < len(prefix) && length < len(candidate.text) && prefix[length] == candidate.text[length] {
+            length += 1
+        }
+        prefix = prefix[:length]
+    }
+    return prefix
+}
+
+// ---- tests ------------------------------------------------------------------------------------------------------------------------------------------
+
+@(private = "file")
+Texts :: proc(candidates: []Candidate) -> string {
+    builder: strings.Builder = strings.builder_make(context.temp_allocator)
+    for candidate, i in candidates {
+        if i > 0 {
+            strings.write_byte(&builder, ' ')
+        }
+        strings.write_string(&builder, candidate.text)
+    }
+    return strings.to_string(builder)
+}
+
+@(test)
+CompleteCommandTest :: proc(t: ^testing.T) {
+    out: [dynamic]Candidate = make([dynamic]Candidate, context.temp_allocator)
+    start: int = Complete("--su", 4, nil, false, &out)
+    testing.expect_value(t, start, 0)
+    testing.expect_value(t, Texts(out[:]), "--subscribe_idle --subscribe_spawned")
+    testing.expect_value(t, CommonPrefix(out[:]), "--subscribe_")
+    clear(&out)
+    Complete("--", 2, nil, false, &out)
+    testing.expect_value(t, len(out), len(SPECS))
+    // not a command: a plain message, a message of several lines, a cursor on another line
+    clear(&out)
+    Complete("hello", 5, nil, false, &out)
+    Complete("--who\n--su", 10, nil, false, &out)
+    Complete("--su\nmore", 4, nil, false, &out)
+    testing.expect_value(t, len(out), 0)
+}
+
+@(test)
+CompleteArgumentTest :: proc(t: ^testing.T) {
+    members: []string = {"bob", "bobby", "carol"}
+    out: [dynamic]Candidate = make([dynamic]Candidate, context.temp_allocator)
+    start: int = Complete("--to bo", 7, members, false, &out)
+    testing.expect_value(t, start, 5)
+    testing.expect_value(t, Texts(out[:]), "bob bobby")
+    clear(&out)
+    Complete("--send a", 8, members, false, &out)                          // everybody
+    testing.expect_value(t, Texts(out[:]), "all")
+    clear(&out)
+    Complete("--embed-allow ", 14, members, false, &out)
+    testing.expect_value(t, Texts(out[:]), "ask read edit all")
+    clear(&out)
+    Complete("--embed carol s", 15, members, false, &out)                  // the second argument: the model
+    testing.expect_value(t, Texts(out[:]), "sonnet")
+    clear(&out)
+    Complete("--spawn ", 8, members, false, &out)                          // a model or a member
+    testing.expect_value(t, Texts(out[:]), "haiku sonnet opus bob bobby carol")
+    clear(&out)
+    Complete("--to bob some text", 18, members, false, &out)               // past the arguments: free text
+    testing.expect_value(t, len(out), 0)
+    clear(&out)
+    Complete("--who now", 9, members, false, &out)
+    testing.expect_value(t, len(out), 0)
+    // the cursor in the middle: only what is before it is the prefix
+    clear(&out)
+    start = Complete("--to carxyz", 8, members, false, &out)
+    testing.expect_value(t, start, 5)
+    testing.expect_value(t, Texts(out[:]), "carol")
+}
+
+@(test)
+CompletePathTest :: proc(t: ^testing.T) {
+    out: [dynamic]Candidate = make([dynamic]Candidate, context.temp_allocator)
+    Complete("--send bob ai_messaging/tool/amsg/comp", 38, {"bob"}, true, &out)
+    testing.expect_value(t, Texts(out[:]), "ai_messaging/tool/amsg/complete.odin")
+    clear(&out)
+    Complete("--send bob ai_messaging/tool/am", 31, {"bob"}, true, &out)
+    testing.expect_value(t, Texts(out[:]), "ai_messaging/tool/amsg/")
+    testing.expect_value(t, out[0].help, "folder")
+    clear(&out)
+    Complete("--send bob ai_messaging/tool/am", 31, {"bob"}, false, &out)  // the disk is not asked unless wanted
+    testing.expect_value(t, len(out), 0)
+}
