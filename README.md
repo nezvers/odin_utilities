@@ -80,4 +80,4 @@ odin run tool/ci                         # the newest GitHub workflow runs
 - ✅ Signal `odin run signal/demo_raylib`
 - ✅ Tween `odin run tween/demo_raylib`
 - ✅ Web build `odin run web_build/demo_raylib`
-- ✅ Libraries without a window, tested with `odin test <lib>`: `ai_messaging`, `blake3`, `browser_drive`, `browser_extension`, `demo_kit`, `ffmpeg_setup`, `oidc`, `p2p`, `scratch`, `serial`, `simd`, `spacetimedb`, `thread_lanes`, `unicode_data`, `wait_for`, `web_serve`; `gdextension` builds with `odin check gdextension -no-entry-point`
+- ✅ Libraries without a window, tested with `odin test <lib>`: `ai_messaging`, `blake3`, `browser_drive`, `browser_extension`, `demo_kit`, `ffmpeg_setup`, `oidc`, `p2p`, `scratch`, `serial`, `simd`, `spacetimedb`, `thread_lanes`, `tui` (terminal user interface for cmd, PowerShell and POSIX terminals), `unicode_data`, `wait_for`, `web_serve`; `gdextension` builds with `odin check gdextension -no-entry-point`
