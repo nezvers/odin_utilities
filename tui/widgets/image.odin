@@ -7,8 +7,8 @@ import tui ".."
 // foreground color and the lower one in the background color. Terminal cells are about twice as tall as wide, so a cell holds a square pair of
 // pixels and the picture keeps its proportions. The image is scaled to the cells with nearest neighbor sampling, nothing is allocated or kept.
 //
-// Not ported from hnoss: sixel and the kitty graphics protocol. They need bytes written to the terminal outside of the cell grid, in the middle of
-// a frame, and tui has no raw output channel inside a frame yet (see tui/TODO.md). Half blocks work in every terminal with true color.
+// With `ImageOptions.graphics` set to sixel or kitty (and a buffer for the encoding) the picture is sent to the terminal as real pixels through
+// `tui.TuiRaw` (image_graphics.odin); half blocks work in every terminal with true color and are the fallback.
 
 // Pixels to show: rows from the top, 3 (RGB) or 4 (RGBA) bytes per pixel, no padding. They stay yours and must be there whenever the image is drawn.
 Image :: struct {
@@ -25,6 +25,11 @@ ImageOptions :: struct {
     background: tui.Color,
     stretch: bool,                                           // fill the area, ignoring the proportions of the image
     shrink_only: bool,                                       // never draw larger than one pixel per half cell (small icons stay small)
+    graphics: Graphics,                                      // real pixels when the terminal can show them (the program knows: the widget does not ask)
+    buffer: []u8,                                            // where the pixels are encoded for `graphics` (kept while the frame is presented); too small: half blocks
+    cell_width: int,                                         // pixels of a terminal cell, for sixel (0: 10 x 20)
+    cell_height: int,
+    graphics_id: int,                                        // kitty: the id of this picture, different for pictures shown together (0: 1)
 }
 
 // The bytes per pixel the image has.
@@ -80,6 +85,9 @@ ImageDraw :: proc(ui: ^Ui, area: tui.Rect, image: ^Image, options: ImageOptions 
     }
     drawn = {area.x + (area.width - columns) / 2, area.y + (area.height - rows) / 2, columns, rows}
     UiAccess(ui, {role = .CHART, name = options.name if options.name != "" else "Image", rect = drawn})
+    if options.graphics != .NONE && len(options.buffer) > 0 && ImageDrawPixels(ui, drawn, image, options) {
+        return drawn
+    }
     visible: tui.Rect = tui.TuiRectIntersect(drawn, tui.TuiClipRect(ui.t))
     scaled_height: int = rows * 2
     for y in visible.y ..< visible.y + visible.height {
@@ -94,6 +102,40 @@ ImageDraw :: proc(ui: ^Ui, area: tui.Rect, image: ^Image, options: ImageOptions 
         }
     }
     return drawn
+}
+
+// The picture as pixels through the raw channel; false when it cannot (no room in the buffer, outside the clip): half blocks then.
+@(private)
+ImageDrawPixels :: proc(ui: ^Ui, drawn: tui.Rect, image: ^Image, options: ImageOptions) -> bool {
+    cell_width: int = options.cell_width if options.cell_width > 0 else 10
+    cell_height: int = options.cell_height if options.cell_height > 0 else 20
+    id: int = options.graphics_id if options.graphics_id > 0 else 1
+    // the version: what makes the picture another one (the pixels, the cells, the protocol)
+    hash: u64 = 14695981039346656037
+    for b in image.pixels[:image.width * image.height * ImageChannels(image)] {
+        hash = (hash ~ u64(b)) * 1099511628211
+    }
+    for value in ([?]int{image.width, image.height, drawn.width, drawn.height, int(options.graphics), cell_width, cell_height, id}) {
+        hash = (hash ~ u64(value)) * 1099511628211
+    }
+    erase: string
+    if options.graphics == .KITTY {
+        erase_buffer: [32]u8
+        erase = ImageKittyErase(id, erase_buffer[:])
+    }
+    if tui.TuiRawKept(ui.t, drawn, hash) {
+        return tui.TuiRaw(ui.t, drawn, hash, nil, erase)
+    }
+    data: []u8
+    ok: bool
+    switch options.graphics {
+    case .KITTY:
+        data, ok = ImageEncodeKitty(image, drawn.width, drawn.height, id, options.buffer)
+    case .SIXEL:
+        data, ok = ImageEncodeSixel(image, drawn.width, drawn.height, cell_width, cell_height, options.buffer)
+    case .NONE:
+    }
+    return ok && tui.TuiRaw(ui.t, drawn, hash, data, erase)
 }
 
 // The source pixel under the center of target pixel `index` of `target` pixels.

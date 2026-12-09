@@ -61,6 +61,7 @@ TuiEnter :: proc(t: ^Tui) {
 }
 
 TuiLeave :: proc(t: ^Tui) {
+    RawEraseAll(t)
     if .KITTY_KEYBOARD in t.options && !t.backend.reports_keys {
         TuiWrite(t, "\x1b[<u\x1b[>4m")
     }
@@ -100,7 +101,7 @@ Number :: proc(buffer: []byte, length: ^int, value: int) {
 }
 
 // The cursor goes to (x, y) of the screen.
-@(private = "file")
+@(private)
 MoveTo :: proc(t: ^Tui, x: int, y: int) {
     s: ^ScreenState = &t.shown
     if s.position_known && s.x == x && s.y == y {
@@ -213,6 +214,7 @@ SetStyle :: proc(t: ^Tui, style: Style) {
 // Writes what the program drew since the last call. The cursor ends where `TuiCursor` says (hidden otherwise).
 TuiPresent :: proc(t: ^Tui) {
     begun: bool
+    RawPrepare(t)
     // the frame is announced (a terminal that knows it shows the frame at once) and the cursor hidden while cells are written, but only
     // when there is something to write: a frame that changed nothing sends nothing
     begin :: proc(t: ^Tui, begun: ^bool) {
@@ -257,6 +259,7 @@ TuiPresent :: proc(t: ^Tui) {
             x += width
         }
     }
+    RawSend(t, begin, &begun)
     if t.cursor_visible {
         MoveTo(t, clamp(t.cursor_x, 0, t.columns - 1), clamp(t.cursor_y, 0, t.rows - 1))
         if !t.shown.cursor_visible {
@@ -304,6 +307,15 @@ TestScreenFeed :: proc(s: ^TestScreen, bytes: []byte) {
     for i < len(bytes) {
         b: byte = bytes[i]
         if b == 0x1b {
+            if i + 1 < len(bytes) && (bytes[i + 1] == 'P' || bytes[i + 1] == '_') {
+                // a string (sixel, kitty graphics): up to the terminator ESC \, no cells
+                i += 2
+                for i < len(bytes) && !(bytes[i] == 0x1b && i + 1 < len(bytes) && bytes[i + 1] == '\\') {
+                    i += 1
+                }
+                i += 2
+                continue
+            }
             if i + 1 >= len(bytes) || bytes[i + 1] != '[' {
                 i += 1
                 continue

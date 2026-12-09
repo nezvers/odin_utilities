@@ -1,8 +1,9 @@
 # tui/widgets: what is left
 
 - [ ] (medium) The widgets of hnoss that are not ported yet (compare `references/hnoss/widgets` with the file list in the README).
-- [ ] (medium) Sixel and kitty images: `Image` draws half blocks only; a terminal that knows a graphics protocol could show real pixels (ask the terminal first, `tui` TODO).
 - [ ] (medium) Widgets that must list themselves in `UiAccess` and do not yet (check with `UiAccessDescribe` on the demo): every new widget needs its role, its name and its parts.
 - [ ] (low) The file picker lists a directory into fixed buffers and cuts at its capacity (`truncated`); a very large directory needs paging.
 - [ ] (low) Mouse support inside the date picker popup is by cell; touch like drags (scroll by drag in lists) are not handled.
 - [ ] (low) The demo test checks the first screens only; a second script for popups (select, menu, modal) in a real console.
+
+- [ ] (low) Ask the terminal which graphics protocol and cell size it has (DA1, XTWINOPS) so `ImageOptions.graphics` can be chosen automatically.
