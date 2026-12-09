@@ -143,6 +143,10 @@ ScreenLine :: proc(line: string) {
         color = "dim"
     case strings.has_prefix(clean, "<agent> "):
         color = "cyan"
+        if widgets.LogCount(&scr.log) > 0 {
+            widgets.LogAppend(&scr.log, "")              // two empty lines set a report apart from what came before
+            widgets.LogAppend(&scr.log, "")
+        }
     case strings.has_prefix(clean, "> "):
         color = "green"
     }
@@ -811,17 +815,19 @@ ScreenWriteTest :: proc(t: ^testing.T) {
     scr.partial_length = 0
     // whole lines go to the log (colored by what they are, brackets escaped), the rest waits as the line being written
     ScreenWrite("* joined\n<agent> hi [b]there[/]\nwrit")
-    testing.expect_value(t, widgets.LogCount(&scr.log), 2)
+    testing.expect_value(t, widgets.LogCount(&scr.log), 4)             // the report has two empty lines before it
     testing.expect_value(t, widgets.LogText(&scr.log, 0), "[dim]* joined[/]")
-    testing.expect_value(t, widgets.LogText(&scr.log, 1), "[cyan]<agent> hi [[b]there[[/][/]")
+    testing.expect_value(t, widgets.LogText(&scr.log, 1), "")
+    testing.expect_value(t, widgets.LogText(&scr.log, 2), "")
+    testing.expect_value(t, widgets.LogText(&scr.log, 3), "[cyan]<agent> hi [[b]there[[/][/]")
     testing.expect_value(t, string(scr.partial[:scr.partial_length]), "writ")
     ScreenWrite("ing\n")
-    testing.expect_value(t, widgets.LogText(&scr.log, 2), "writing")
+    testing.expect_value(t, widgets.LogText(&scr.log, 4), "writing")
     testing.expect_value(t, scr.partial_length, 0)
     ScreenWrite("a\r\n\nlast\n")                         // a CR before the line break goes, an empty line stays
-    testing.expect_value(t, widgets.LogText(&scr.log, 3), "a")
-    testing.expect_value(t, widgets.LogText(&scr.log, 4), "")
-    testing.expect_value(t, widgets.LogCount(&scr.log), 6)
+    testing.expect_value(t, widgets.LogText(&scr.log, 5), "a")
+    testing.expect_value(t, widgets.LogText(&scr.log, 6), "")
+    testing.expect_value(t, widgets.LogCount(&scr.log), 8)
 }
 
 @(test)
