@@ -57,5 +57,5 @@ for {
 The console is read through its event API, so every key arrives exactly (no guessing from sequences): Shift+Enter, Ctrl+C as a key, AltGr characters, the mouse, focus. The screen is written as escape sequences, which every supported Windows (10 and later) understands in `cmd.exe`, PowerShell and Windows Terminal; an older console is refused with a reason from `TuiInit`. The console's code page is set to UTF-8 while the program runs and restored by `TuiClose` (also when the window is closed).
 
 ## Limits
-- Images are real pixels only when the program picks sixel or kitty (`TuiRaw`, `widgets.ImageOptions.graphics`); the terminal is not asked what it supports. No hyperlinks or Windows legacy console renderer (`WriteConsoleOutput`, 16 colors) yet; see `TODO.md`.
+- Images are real pixels when the terminal answers it can (or the program picks sixel or kitty) (`TuiRaw`, `widgets.ImageOptions.graphics`); `TuiTerminal` tells what the terminal answered at the start (`Options.QUERY`; not on Windows) and `Graphics.AUTO` uses it. No hyperlinks or Windows legacy console renderer (`WriteConsoleOutput`, 16 colors) yet; see `TODO.md`.
 - Tried in a real Linux terminal (pty) and under test; not yet tried in a real Windows console window.

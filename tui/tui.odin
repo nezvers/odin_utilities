@@ -14,11 +14,12 @@ Options :: enum u8 {
     FOCUS,                                               // the window gains or loses focus
     KITTY_KEYBOARD,                                      // ask the terminal for Shift+Enter, Ctrl+letter and the like as their own codes
     SYNC_UPDATE,                                         // a frame appears at once (terminals that do not know it ignore it)
+    QUERY,                                               // ask what the terminal can do at the start (`TuiTerminal`: sixel, kitty graphics, the pixels of a cell)
 }
 
 OptionSet :: bit_set[Options;u8]
 
-OPTIONS_DEFAULT :: OptionSet{.ALT_SCREEN, .BRACKETED_PASTE, .KITTY_KEYBOARD, .SYNC_UPDATE}
+OPTIONS_DEFAULT :: OptionSet{.ALT_SCREEN, .BRACKETED_PASTE, .KITTY_KEYBOARD, .SYNC_UPDATE, .QUERY}
 
 // What a terminal has to be able to do. `state` is whatever the backend keeps (see the structs of the backends).
 Backend :: struct #all_or_none {
@@ -84,6 +85,7 @@ Tui :: struct {
     raw_count: int,
     raws_shown: [RAW_MAX]Raw,                            // what the terminal shows of them
     raw_shown_count: int,
+    terminal: Terminal,
 }
 
 // Opens the terminal and sets the screen to its size. False with the reason when the backend cannot.

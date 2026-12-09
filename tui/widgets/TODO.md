@@ -6,4 +6,3 @@
 - [ ] (low) Mouse support inside the date picker popup is by cell; touch like drags (scroll by drag in lists) are not handled.
 - [ ] (low) The demo test checks the first screens only; a second script for popups (select, menu, modal) in a real console.
 
-- [ ] (low) Ask the terminal which graphics protocol and cell size it has (DA1, XTWINOPS) so `ImageOptions.graphics` can be chosen automatically.

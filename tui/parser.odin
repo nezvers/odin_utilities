@@ -13,6 +13,8 @@ ParserState :: enum u8 {
     CSI,                                                 // ESC [ ... until a final byte
     SS3,                                                 // ESC O and one more byte
     UTF8,
+    APC,                                                 // ESC _ ... ESC \ : an answer of the kitty graphics protocol
+    APC_ESCAPE,                                          // ESC inside of it
 }
 
 PARAMETERS_MAX :: 8
@@ -35,6 +37,8 @@ Parser :: struct {
     paste: []byte,
     paste_length: int,
     paste_lost: bool,
+    apc: [24]byte,                                       // the start of the string
+    apc_length: int,
     marker: [6]byte,                                     // the last bytes of a paste: they tell when `ESC [ 2 0 1 ~` came
 }
 
@@ -115,6 +119,9 @@ TuiParserByte :: proc(t: ^Tui, b: byte) {
             Begin(p, .CSI)
         case 'O':
             Begin(p, .SS3)
+        case '_':
+            p.state = .APC
+            p.apc_length = 0
         case 0x1b:
             TuiPushEvent(t, Key{code = .ESCAPE})         // Escape twice: the first one was a key
         case:
@@ -125,6 +132,8 @@ TuiParserByte :: proc(t: ^Tui, b: byte) {
         }
     case .CSI:
         Csi(t, b)
+    case .APC, .APC_ESCAPE:
+        Apc(t, b)
     case .SS3:
         p.state = .GROUND
         keys: string = "ABCDHFPQRS"
@@ -182,6 +191,29 @@ Ground :: proc(t: ^Tui, b: byte) {
         p.state = .UTF8
     case:
         TuiPushEvent(t, Key{code = .CHARACTER, character = utf8.RUNE_ERROR})
+    }
+}
+
+// The bytes of a string until its end (ESC \ or BEL). `ESC _ G i=31 ; OK` answers the query of `TuiQueryTerminal`: the terminal has kitty graphics.
+@(private = "file")
+Apc :: proc(t: ^Tui, b: byte) {
+    p: ^Parser = &t.parser
+    if b == 0x1b {
+        p.state = .APC_ESCAPE
+        return
+    }
+    if b == 0x07 || (p.state == .APC_ESCAPE && b == '\\') {
+        p.state = .GROUND
+        reply: string = string(p.apc[:p.apc_length])
+        if len(reply) >= 8 && reply[:8] == "Gi=31;OK" {
+            t.terminal.kitty_graphics = true
+        }
+        return
+    }
+    p.state = .APC
+    if p.apc_length < len(p.apc) {
+        p.apc[p.apc_length] = b
+        p.apc_length += 1
     }
 }
 
@@ -279,8 +311,18 @@ CsiDone :: proc(t: ^Tui, final: byte) {
     switch {
     case p.less && (final == 'M' || final == 'm'):
         MouseReport(t, final == 'm')
+    case p.question && final == 'c':
+        // the answer to "what are you" (DA1), `? 62 ; 4 ; 22 c`: 4 is sixel graphics. It is the last answer a terminal gives to our questions.
+        for index in 0 ..< p.parameter_count {
+            if p.parameters[index] == 4 {
+                t.terminal.sixel = true
+            }
+        }
+        t.terminal.answered = true
     case p.question:
     // a reply to a question we did not ask
+    case final == 't' && Parameter(p, 0, 0) == 6 && Parameter(p, 1, 0) > 0 && Parameter(p, 2, 0) > 0:
+        t.terminal.cell_height, t.terminal.cell_width = Parameter(p, 1, 0), Parameter(p, 2, 0)
     case final == 'A' || final == 'B' || final == 'C' || final == 'D' || final == 'H' || final == 'F':
         codes: string = "ABCDHF"
         keys: [6]KeyCode = {.UP, .DOWN, .RIGHT, .LEFT, .HOME, .END}

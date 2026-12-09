@@ -12,6 +12,7 @@ Graphics :: enum u8 {
     NONE,                                                // half blocks (every terminal with true color)
     SIXEL,
     KITTY,
+    AUTO,                                                // what the terminal said it can (`tui.TuiTerminal`): kitty, else sixel, else half blocks
 }
 
 SIXEL_WIDTH_MAX :: 4096                                  // pixels of one picture row
@@ -299,4 +300,43 @@ ImageRawTest :: proc(t: ^testing.T) {
     options.buffer = small[:]
     frame(rig, &image, options)
     testing.expect_value(t, UiRigCell(rig, 2, 1).character, '▀')
+}
+
+@(test)
+ImageAutoTest :: proc(t: ^testing.T) {
+    rig: ^UiRig = new(UiRig)
+    defer free(rig)
+    UiRigInit(rig, 20, 8)
+    defer UiRigDestroy(rig)
+    pixels: [16]u8 = {255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 9, 9, 9, 0}
+    image: Image = {pixels = pixels[:], width = 2, height = 2}
+    buffer: [1024]u8
+    options: ImageOptions = {graphics = .AUTO, buffer = buffer[:], stretch = true}
+    frame :: proc(rig: ^UiRig, image: ^Image, options: ImageOptions) {
+        UiRigBegin(rig)
+        ImageDraw(&rig.ui, {2, 1, 6, 3}, image, options)
+        UiRigEnd(rig)
+        tui.TuiPresent(&rig.screen)
+    }
+    has :: proc(rig: ^UiRig, text: string) -> bool {
+        data: string = string(rig.memory.written[:])
+        for index in 0 ..< len(data) - len(text) + 1 {
+            if data[index:index + len(text)] == text {
+                return true
+            }
+        }
+        return false
+    }
+    // the terminal has said nothing: half blocks
+    frame(rig, &image, options)
+    testing.expect_value(t, UiRigCell(rig, 2, 1).character, '▀')
+    // sixel only: a sixel picture of 6 x 3 cells of 9 x 18 pixels
+    tui.TuiFeedBytes(&rig.screen, transmute([]byte)string("\x1b[6;18;9t\x1b[?62;4c"))
+    frame(rig, &image, options)
+    testing.expect(t, has(rig, "\x1bP0;1;0q\"1;1;54;54"))
+    // kitty graphics wins over sixel
+    tui.TuiFeedBytes(&rig.screen, transmute([]byte)string("\x1b_Gi=31;OK\x1b\\"))
+    options.stretch = false
+    frame(rig, &image, options)
+    testing.expect(t, has(rig, "\x1b_Ga=T,f=32,s=2,v=2,c=6,r=3") || has(rig, "\x1b_Ga=T,f=32,s=2,v=2,c=6,r=2") || has(rig, "\x1b_Ga=T,f=32,s=2,v=2,c=4,r=2"))
 }
