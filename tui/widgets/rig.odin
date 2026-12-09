@@ -1,0 +1,121 @@
+package widgets
+
+import "core:testing"
+import tui ".."
+
+// A Ui on a memory terminal, for the tests of the widgets: push events, draw a frame, read the rows back. It allocates (the memory backend
+// grows): tests only. Keep it on the heap (`new(UiRig)`): it holds two screens.
+
+RIG_COLUMNS_MAX :: 120
+RIG_ROWS_MAX :: 40
+
+UiRig :: struct {
+    memory: tui.MemoryBackend,
+    screen: tui.Tui,
+    ui: Ui,
+    cells: [2 * RIG_COLUMNS_MAX * RIG_ROWS_MAX]tui.Cell,
+    output: [8192]byte,
+    events: [256]tui.Event,
+    paste: [4096]byte,
+    row_text: [RIG_COLUMNS_MAX * 4]byte,
+}
+
+UiRigInit :: proc(rig: ^UiRig, columns: int, rows: int) {
+    assert(columns <= RIG_COLUMNS_MAX && rows <= RIG_ROWS_MAX)
+    tui.MemoryBackendInit(&rig.memory, columns, rows)
+    _, ok := tui.TuiInit(&rig.screen, {backend = tui.TuiMemoryBackend(&rig.memory), options = tui.OPTIONS_DEFAULT, cells = rig.cells[:], output = rig.output[:], events = rig.events[:], paste = rig.paste[:]})
+    assert(ok)
+    UiInit(&rig.ui, &rig.screen)
+}
+
+UiRigDestroy :: proc(rig: ^UiRig) {
+    tui.MemoryBackendDestroy(&rig.memory)
+}
+
+// Starts a frame: the screen is blank, the events pushed since the last frame are the ones of this one.
+UiRigBegin :: proc(rig: ^UiRig) {
+    tui.TuiClear(&rig.screen)
+    UiBegin(&rig.ui, rig.ui.now)
+}
+
+UiRigEnd :: proc(rig: ^UiRig) {
+    UiEnd(&rig.ui)
+}
+
+UiRigPush :: proc(rig: ^UiRig, event: tui.Event) {
+    tui.TuiPushEvent(&rig.screen, event)
+}
+
+UiRigKey :: proc(rig: ^UiRig, code: tui.KeyCode, character: rune = 0, modifiers: tui.Modifiers = {}) {
+    tui.TuiPushEvent(&rig.screen, tui.Key{code = code, character = character, modifiers = modifiers})
+}
+
+UiRigType :: proc(rig: ^UiRig, text: string) {
+    for character in text {
+        tui.TuiPushEvent(&rig.screen, tui.Key{code = .CHARACTER, character = character})
+    }
+}
+
+UiRigMouse :: proc(rig: ^UiRig, kind: tui.MouseKind, x: int, y: int, button: tui.MouseButton = .LEFT) {
+    tui.TuiPushEvent(&rig.screen, tui.Mouse{kind = kind, button = button, x = x, y = y})
+}
+
+// The text of a row of the screen as drawn (trailing spaces cut).
+UiRigRow :: proc(rig: ^UiRig, y: int) -> string {
+    text: string = tui.TuiRowText(&rig.screen, y, rig.row_text[:])
+    end: int = len(text)
+    for end > 0 && text[end - 1] == ' ' {
+        end -= 1
+    }
+    return text[:end]
+}
+
+// The cell at (x, y) as drawn.
+UiRigCell :: proc(rig: ^UiRig, x: int, y: int) -> tui.Cell {
+    return tui.TuiCellAt(&rig.screen, x, y)
+}
+
+@(test)
+UiTest :: proc(t: ^testing.T) {
+    rig: ^UiRig = new(UiRig)
+    defer free(rig)
+    UiRigInit(rig, 30, 6)
+    defer UiRigDestroy(rig)
+
+    UiRigBegin(rig)
+    inner: tui.Rect = Box(&rig.ui, {0, 0, 12, 4}, "[b]Hi[/]")
+    UiRigEnd(rig)
+    testing.expect_value(t, inner, tui.Rect{1, 1, 10, 2})
+    testing.expect_value(t, UiRigRow(rig, 0), "╭ Hi ──────╮")
+    testing.expect_value(t, UiRigRow(rig, 3), "╰──────────╯")
+    testing.expect(t, .BOLD in UiRigCell(rig, 2, 0).style.attrs)
+
+    // a double click: two presses on one cell in time
+    UiRigMouse(rig, .PRESS, 3, 2)
+    UiRigMouse(rig, .PRESS, 3, 2)
+    UiRigMouse(rig, .PRESS, 4, 2)
+    UiRigBegin(rig)
+    clicks: [3]u8
+    for event, index in rig.ui.events {
+        clicks[index] = event.(tui.Mouse).clicks
+    }
+    testing.expect_value(t, clicks, [3]u8{1, 2, 1})
+
+    // focus order: Tab moves, Shift+Tab goes back
+    first, second: int
+    order: [2]rawptr = {&first, &second}
+    UiRigEnd(rig)
+    UiRigKey(rig, .TAB)
+    UiRigBegin(rig)
+    UiFocusOrder(&rig.ui, order[:])
+    testing.expect(t, UiFocused(&rig.ui, &second))
+    UiRigEnd(rig)
+    UiRigKey(rig, .TAB, modifiers = {.SHIFT})
+    UiRigBegin(rig)
+    UiFocusOrder(&rig.ui, order[:])
+    testing.expect(t, UiFocused(&rig.ui, &first))
+    it: EventIter
+    _, more := UiUnhandled(&rig.ui, &it)
+    testing.expect(t, !more)
+    UiRigEnd(rig)
+}
