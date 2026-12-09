@@ -14,12 +14,13 @@ import "core:unicode/utf8"
 //                                    or xterm `ESC [ 27 ; 2 ; 13 ~`, which the tool asks for; Alt+Enter is ESC CR)
 //   a `\` before the cursor, Enter   a new line (works in every terminal)
 //   ESC [ 200 ~ ... ESC [ 201 ~      a paste (bracketed paste): its line breaks are new lines, not sends
-//   Left, Right, Up, Down            the cursor (Up and Down go by line breaks, not by what the terminal wrapped)
+//   Left, Right, Up, Down            the cursor (Up and Down go by line breaks, not by what the terminal wrapped); Up on the first line and
+//                                    Down on the last one go through the messages sent before (`history`), the unsent text is kept as the last one
 //   Ctrl+Left/Right, Alt+Left/Right  a word; Home, End, Ctrl+A, Ctrl+E: start and end of this line
 //   Backspace, Delete, Ctrl+U (to the start of this line), Ctrl+K (to its end), Ctrl+W (the word before), Ctrl+D (Delete; the end on an empty text), Ctrl+C
 // Everything that changes the text is redrawn from the change on with escape sequences (move to a column, up or down, wipe to the end of
 // the screen), so the echo needs the width of the terminal (`width`) for a text that wrapped. The text is assumed to start at the first column.
-// Not done: wide characters count as one column, a tab as one, no history.
+// Not done: wide characters count as one column, a tab as one.
 // In line mode (`keys` false: a pipe, or a terminal that does its own editing) the bytes are only collected up to the line end.
 
 LineEdit :: struct {
@@ -35,6 +36,12 @@ LineEdit :: struct {
     seq_length: int,
     out: []byte,                 // the caller's buffer for what to print (keys only): kept for 2 * len(text) + 64 bytes at least per key
     out_length: int,             // grows with every key; the caller prints out[:out_length] and sets it to 0 (before it gets too near len(out))
+    history: []byte,             // the caller's buffer for the messages sent: each is [length u32][bytes][length u32], the newest last; the oldest go when it is full
+    history_used: int,
+    history_count: int,
+    draft: []byte,               // the caller's buffer, as long as `text`: the unsent text while an old message is shown
+    draft_count: int,
+    browsing: int,               // 0: the text is the person's own, k: the k-th newest message is shown
 }
 
 LineEditEvent :: enum {
@@ -50,6 +57,64 @@ LineEditClear :: proc(e: ^LineEdit) {
     e.too_long = false
     e.seq_length = 0
     e.after_return = false
+    e.browsing = 0
+    e.draft_count = 0
+}
+
+@(private = "file")
+LineEditU32 :: proc(b: []byte) -> int {
+    return int(b[0]) | int(b[1]) << 8 | int(b[2]) << 16 | int(b[3]) << 24
+}
+
+// The k-th newest message of the history (1 is the newest).
+@(private = "file")
+LineEditHistoryEntry :: proc(e: ^LineEdit, k: int) -> []byte {
+    end: int = e.history_used
+    for _ in 1 ..< k {
+        end -= LineEditU32(e.history[end - 4:]) + 8
+    }
+    length: int = LineEditU32(e.history[end - 4:])
+    return e.history[end - 4 - length:end - 4]
+}
+
+// A message that was sent goes into the history (not an empty one, nor the same as the one before).
+LineEditHistoryAdd :: proc(e: ^LineEdit, text: []byte) {
+    size: int = len(text) + 8
+    if len(text) == 0 || size > len(e.history) {
+        return
+    }
+    if e.history_count > 0 && string(LineEditHistoryEntry(e, 1)) == string(text) {
+        return
+    }
+    for e.history_used + size > len(e.history) {
+        first: int = LineEditU32(e.history) + 8
+        copy(e.history, e.history[first:e.history_used])
+        e.history_used -= first
+        e.history_count -= 1
+    }
+    length: [4]byte = {byte(len(text)), byte(len(text) >> 8), byte(len(text) >> 16), byte(len(text) >> 24)}
+    at: int = e.history_used
+    copy(e.history[at:], length[:])
+    copy(e.history[at + 4:], text)
+    copy(e.history[at + 4 + len(text):], length[:])
+    e.history_used += size
+    e.history_count += 1
+}
+
+// Shows an older (step 1) or newer (step -1) message instead of the text; the unsent text comes back after the newest.
+@(private = "file")
+LineEditBrowse :: proc(e: ^LineEdit, step: int) -> bool {
+    target: int = e.browsing + step
+    if len(e.history) == 0 || len(e.draft) < len(e.text) || target < 0 || target > e.history_count {
+        return false
+    }
+    if e.browsing == 0 {
+        copy(e.draft, e.text[:e.count])
+        e.draft_count = e.count
+    }
+    e.browsing = target
+    LineEditReplace(e, 0, e.count, e.draft[:e.draft_count] if target == 0 else LineEditHistoryEntry(e, target))
+    return true
 }
 
 LineEditPut :: proc(e: ^LineEdit, text: string) {
@@ -264,6 +329,9 @@ LineEditEnter :: proc(e: ^LineEdit) -> LineEditEvent {
     }
     LineEditGo(e, e.count)
     LineEditPut(e, "\r\n")
+    if !e.too_long {
+        LineEditHistoryAdd(e, e.text[:e.count])
+    }
     return .LINE
 }
 
@@ -271,6 +339,9 @@ LineEditEnter :: proc(e: ^LineEdit) -> LineEditEvent {
 @(private = "file")
 LineEditVertical :: proc(e: ^LineEdit, up: bool) {
     start: int = LineEditLineStart(e, e.cursor)
+    if up && start == 0 && LineEditBrowse(e, 1) || !up && LineEditLineEnd(e, e.cursor) >= e.count && LineEditBrowse(e, -1) {
+        return
+    }
     column: int
     for b in e.text[start:e.cursor] {
         if LineEditStarts(b) {
@@ -638,6 +709,38 @@ LineEditTest :: proc(t: ^testing.T) {
     testing.expect_value(t, e.cursor, 10)                // down from column 2 of line 1 to the end of "ab" (7) and on to column 2 of "cdef"
     LineEditClear(&e)
 
+    // the messages sent before: Up goes back through them, Down forward and ends with the text that was not sent
+    history: [256]byte
+    draft: [64]byte
+    h: LineEdit = {text = buffer[:], out = screen[:], keys = true, history = history[:], draft = draft[:]}
+    testing.expect_value(t, feed(&h, "one\r"), LineEditEvent.LINE)
+    LineEditClear(&h)
+    testing.expect_value(t, feed(&h, "two\r"), LineEditEvent.LINE)
+    LineEditClear(&h)
+    feed(&h, "two\r")                                    // the same again is kept once
+    LineEditClear(&h)
+    testing.expect_value(t, h.history_count, 2)
+    feed(&h, "dr\x1b[A")
+    testing.expect_value(t, typed(&h), "two")
+    feed(&h, "\x1b[A")
+    testing.expect_value(t, typed(&h), "one")
+    feed(&h, "\x1b[A")
+    testing.expect_value(t, typed(&h), "one")
+    feed(&h, "\x1b[B")
+    testing.expect_value(t, typed(&h), "two")
+    feed(&h, "\x1b[B")
+    testing.expect_value(t, typed(&h), "dr")
+    feed(&h, "\x1b[B")
+    testing.expect_value(t, typed(&h), "dr")
+    // the oldest go when the buffer is full
+    LineEditClear(&h)
+    for i in 0 ..< 40 {
+        text: [2]byte = {'a' + byte(i % 26), 'a' + byte(i / 26)}
+        LineEditHistoryAdd(&h, text[:])
+    }
+    testing.expect(t, h.history_count < 40 && h.history_count > 10)
+    testing.expect_value(t, string(LineEditHistoryEntry(&h, 1)), "nb")
+
     // a text that wrapped: taking the character in the first column of the second row back goes up
     e.width = 10
     feed(&e, "abcdefghijk")
@@ -731,11 +834,16 @@ ScreenSimFeed :: proc(s: ^ScreenSim, bytes: []byte) {
 LineEditScreenTest :: proc(t: ^testing.T) {
     text: [160]byte
     screen: [8192]byte
+    history: [256]byte
+    draft: [160]byte
     keys: []string = {"a", "b", "c", " ", "d", "e", "\x7f", "\x7f", "\x1b[3~", "\x1b[D", "\x1b[D", "\x1b[C", "\x1b[H", "\x1b[F", "\x1b[A", "\x1b[B",
         "\x1b[13;2u", "\x0b", "\x15", "\x17", "\x1b[1;5D", "\x1b[1;5C", "f", "g", " "}
     for width, round in 3 ..= 12 {
         seed: u32 = 20261209 + u32(round) * 7919
-        e: LineEdit = {text = text[:], out = screen[:], keys = true, width = width}
+        e: LineEdit = {text = text[:], out = screen[:], keys = true, width = width, history = history[:], draft = draft[:]}
+        for old in ([]string{"short", "a longer message than the line", "two\nlines", "x"}) {
+            LineEditHistoryAdd(&e, transmute([]byte)old)
+        }
         sim: ScreenSim = {width = width}
         for step in 0 ..< 1500 {
             seed = seed * 1664525 + 1013904223
