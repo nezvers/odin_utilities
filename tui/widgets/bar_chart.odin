@@ -1,6 +1,8 @@
 package widgets
 
+import "core:fmt"
 import "core:math"
+import "core:strings"
 import "core:testing"
 import tui ".."
 
@@ -10,6 +12,7 @@ Bar :: struct {
 }
 
 BarChartOptions :: struct {
+    name: string,                                        // what a screen reader calls the chart; "" is "Bar chart"
     max_value: f64,                                      // value that fills the length; 0: the largest value
     horizontal: bool,                                    // bars grow to the right, labels on the left
     bar_width: int,                                      // cells across a bar; 0: vertical shares the width, horizontal is 1 row
@@ -38,6 +41,7 @@ BarChart :: proc(ui: ^Ui, area: tui.Rect, bars: []Bar, options: BarChartOptions 
     if top <= 0 {
         top = 1
     }
+    UiAccess(ui, {role = .CHART, name = options.name if options.name != "" else "Bar chart", text = fmt.tprintf("%d bars", len(bars)), rect = area})
     if options.horizontal {
         BarChartHorizontal(ui, area, bars, top, options)
     } else {
@@ -90,6 +94,7 @@ BarChartVertical :: proc(ui: ^Ui, area: tui.Rect, bars: []Bar, top: f64, options
         }
         // A number cut short would be a wrong number: it is left out instead.
         value: string = ChartNumber(text[:], bar.value, options.format)
+        UiAccess(ui, {role = .LIST_ITEM, name = bar.label, text = strings.clone(value, context.temp_allocator), value = f32(clamp(bar.value / top, 0, 1)), rect = {x, area.y, bar_width, area.height}})
         if value_rows > 0 && TextCells(value) <= bar_width {
             BarChartCentered(ui, x, base - (levels + 7) / 8, bar_width, value, ui.theme.text)
         }
@@ -139,6 +144,7 @@ BarChartHorizontal :: proc(ui: ^Ui, area: tui.Rect, bars: []Bar, top: f64, optio
             }
         }
         middle: int = y + bar_height / 2 if bar_height > 1 else y
+        UiAccess(ui, {role = .LIST_ITEM, name = bar.label, text = strings.clone(ChartNumber(text[:], bar.value, options.format), context.temp_allocator), value = f32(clamp(bar.value / top, 0, 1)), rect = {area.x, y, area.width, bar_height}})
         if label_width > 0 {
             TextDrawEllipsis(ui.t, area.x, middle, bar.label, ui.theme.muted, label_width)
         }
@@ -228,4 +234,32 @@ BarChartTest :: proc(t: ^testing.T) {
     testing.expect_value(t, UiRigRow(rig, 1), "██ ██")
     testing.expect_value(t, UiRigRow(rig, 2), "a  b")
     testing.expect_value(t, UiRigRow(rig, 5), "")
+}
+
+@(test)
+BarChartScriptTest :: proc(t: ^testing.T) {
+    draw :: proc(ui: ^Ui, data: rawptr) {
+        bars: [2]Bar = {{"Cairo", 10}, {"Lima", 5}}
+        BarChart(ui, {0, 0, 24, 6}, bars[:], {name = "Cities", bar_width = 6})
+        BarChart(ui, {0, 8, 24, 2}, bars[:], {horizontal = true})
+    }
+    rig: ^UiRig = new(UiRig)
+    defer free(rig)
+    UiRigInit(rig, 24, 10)
+    defer UiRigDestroy(rig)
+
+    script := []Step{
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool { return ThingShown(c, .CHART, "Cities") && ThingShown(c, .CHART, "Bar chart") }, "both charts list themselves"),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            node, ok := UiAccessFind(c.ui, .LIST_ITEM, "Lima")
+            return ok && node.value == 0.5 && node.text == "5"
+        }, "a bar lists its label, value and share of the largest"),
+        Expect(proc(c: ^ScriptContext) -> bool { return TextShown(c, 0, "Cairo") && RowHas(c, 0, "10") }, "the label and the value are drawn"),
+    }
+    report: Report = ScriptRun(rig, script, draw)
+    for index in 0 ..< report.failure_count {
+        testing.expectf(t, false, "step %d: %s", report.failures[index].step, report.failures[index].message)
+    }
+    testing.expect(t, report.ok && report.finished)
 }
