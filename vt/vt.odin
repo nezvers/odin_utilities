@@ -55,6 +55,8 @@ VtConfig :: struct {
     cells: []tui.Cell,                                   // at least 2 * columns * rows: the main screen and the alternate screen
     history: []tui.Cell,                                 // lines * columns (all of it is used as a ring of lines; empty: no history)
     replies: []byte,                                     // what the emulator answers to the program (device attributes, cursor position)
+    clusters: []tui.Cluster,                             // optional (at most tui.CLUSTER_POOL_MAX): characters made of several code points; empty: only the first one is kept
+    links: []tui.Link,                                   // optional (at most tui.LINK_POOL_MAX): urls of OSC 8 hyperlinks; empty: links are ignored
 }
 
 Vt :: struct {
@@ -100,6 +102,18 @@ Vt :: struct {
     cursor_shape: int,                                   // DECSCUSR
     replies: []byte,
     reply_length: int,
+
+    // Clusters and links: a cell holds an index into these tables (the tables are the emulator's own, `VtDraw` translates to those of a `Tui`)
+    clusters: []tui.Cluster,
+    cluster_count: int,
+    links: []tui.Link,
+    link_count: int,
+    link: u16,                                           // the link the pen writes with (OSC 8)
+    grapheme: unicode.GraphemeState,                     // of the cluster being written
+    run: [tui.CLUSTER_RUNES]rune,
+    run_count: int,
+    run_x, run_y, run_width: int,                        // where the last printed character is: the next code point may belong to it
+    run_valid: bool,
 }
 
 // A cell no program wrote: the screen starts filled with it.
@@ -118,6 +132,8 @@ VtInit :: proc(v: ^Vt, config: VtConfig) -> bool {
         history = config.history,
         history_columns = config.columns,
         replies = config.replies,
+        clusters = config.clusters,
+        links = config.links,
         modes = MODES_START,
     }
     VtReset(v)
@@ -133,6 +149,7 @@ VtReset :: proc(v: ^Vt) {
         cell = BLANK
     }
     v.in_alt = false
+    v.cluster_count, v.link_count, v.link, v.run_valid = 0, 0, 0, false
     v.history_head, v.history_count = 0, 0
     v.cursor = {}
     v.saved = {}
@@ -367,9 +384,20 @@ Print :: proc(v: ^Vt, character: rune) {
     if charset == .LINES && c >= 0x60 && c <= 0x7e {
         c = LINE_DRAWING[c - 0x60]
     }
+    // A code point that continues the character before it (an accent, a joiner, a skin tone, the second half of a flag) goes into that cell's cluster.
+    if v.run_valid && RunContinues(v) {
+        if !unicode.GraphemeBreak(&v.grapheme, c) {
+            RunExtend(v, c)
+            return
+        }
+    } else {
+        v.grapheme = {}
+        unicode.GraphemeBreak(&v.grapheme, c)
+    }
+    v.run_valid = false
     width: int = unicode.RuneWidth(c)
     if width == 0 {
-        return                                           // marks and joiners have no cell of their own here
+        return                                           // marks and joiners with nothing to belong to have no cell of their own
     }
     if v.cursor.pending_wrap {
         if .WRAP in v.modes {
@@ -394,12 +422,13 @@ Print :: proc(v: ^Vt, character: rune) {
     DetachAt(v, row, x)
     if width == 2 {
         DetachAt(v, row, x + 1)
-        row[x] = {character = c, style = v.cursor.style, part = .HEAD}
-        row[x + 1] = {character = 0, style = v.cursor.style, part = .TAIL}
+        row[x] = {character = c, style = v.cursor.style, part = .HEAD, link = v.link}
+        row[x + 1] = {character = 0, style = v.cursor.style, part = .TAIL, link = v.link}
     } else {
-        row[x] = {character = c, style = v.cursor.style}
+        row[x] = {character = c, style = v.cursor.style, link = v.link}
     }
     v.last_printed = c
+    v.run_valid, v.run[0], v.run_count, v.run_x, v.run_y, v.run_width = true, c, 1, x, v.cursor.y, width
     if x + width >= v.columns {
         v.cursor.x = v.columns - 1
         v.cursor.pending_wrap = true
