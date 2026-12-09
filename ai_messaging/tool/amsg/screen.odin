@@ -72,6 +72,7 @@ Screen :: struct {
     cycling: bool,                                       // Tab went through the candidates: the word is the one picked
     cycle_index: int,
     cycle_length: int,                                   // bytes of the picked candidate in the text
+    names: []string,                                     // the members of this frame (temp memory), for candidates found in the middle of it
     hidden_hash: u64,                                    // Escape closed the list for this text
 
     answered: bool,                                      // an answer is on its way: the question stays until the session has taken it
@@ -428,9 +429,6 @@ ScreenCandidates :: proc(m: ^ai.Messenger, asking: bool) {
         scr.cand_count, scr.cycling = 0, false
         return
     }
-    if TextHash() == scr.cand_hash {
-        return
-    }
     names: [dynamic]string = make([dynamic]string, context.temp_allocator)
     me: u8 = ai.MessengerSelf(m)
     for id in 0 ..< ai.MAX_MEMBERS {
@@ -439,7 +437,10 @@ ScreenCandidates :: proc(m: ^ai.Messenger, asking: bool) {
             append(&names, name)
         }
     }
-    FindCandidates(names[:])
+    scr.names = names[:]
+    if TextHash() != scr.cand_hash {
+        FindCandidates(scr.names)
+    }
 }
 
 @(private = "file")
@@ -480,6 +481,9 @@ PopupVisible :: proc() -> bool {
 // Tab: adds what all candidates share; when that is nothing more, goes through them (Shift+Tab or Up the other way), each one put in place of the word.
 @(private = "file")
 ScreenTab :: proc(back: bool) -> bool {
+    if TextHash() != scr.cand_hash {
+        FindCandidates(scr.names)                        // keys of this frame were typed before the Tab: the candidates are for the text now
+    }
     if scr.cand_count == 0 {
         return false
     }
