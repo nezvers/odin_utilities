@@ -7,10 +7,11 @@ Run from the folder of the library (`cd mux`).
 ```sh
 odin test . -strict-style -vet
 odin check . -no-entry-point -strict-style -vet
+odin run tool/mux1                                      # a window of panes in this terminal (prefix Ctrl+B: % " x o arrows d)
 odin run tool/layoutdiff -- [cases] [seed] [steps]     # compares the layout tree with a real tmux (WSL on Windows) on random commands
 ```
 
-The parts of a terminal multiplexer (a tmux compatible one built on `tui` and `vt`, plan in `tui/docs/MULTIPLEXER.md`). So far the layout tree of a window: how its panes share the screen.
+The parts of a terminal multiplexer (a tmux compatible one built on `tui` and `vt`, plan in `tui/docs/MULTIPLEXER.md`). So far: the layout tree of a window (how its panes share the screen), panes (a program in a `pty` and the `vt` that holds its screen), a window of panes, and the keys turned back into bytes for the program (`KeyBytes`). `tool/mux1` is the first working multiplexer, one process and no server.
 
 ```odin
 import mux "odin_utilities/mux"
