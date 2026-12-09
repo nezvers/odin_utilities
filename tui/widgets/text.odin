@@ -125,6 +125,7 @@ Glyph :: struct {
     width: u8,
     space: bool,
     style: tui.Style,
+    url: string,                                         // what it links to
 }
 
 // A pen writes styled text into an area of the screen, flowing it into lines as it goes. The line being written is held back until it is
@@ -136,6 +137,7 @@ Pen :: struct {
     wrap: Wrap,
     align: Align,
     base: tui.Style,                                     // under the style of every write
+    link: string,                                        // what the next writes link to (an OSC 8 hyperlink); "": nothing. Must stay valid until the frame is presented
     scroll: int,                                         // lines to skip at the top
     tab_width: int,
 
@@ -184,22 +186,22 @@ PenWrite :: proc(p: ^Pen, text: string, style: tui.Style = {}) {
         case "\t":
             count: int = p.tab_width - p.line_width % p.tab_width
             for _ in 0 ..< count {
-                PenAdd(p, GlyphOf(" ", 1, glyph_style))
+                PenAdd(p, GlyphOf(" ", 1, glyph_style, p.link))
             }
         case:
             width: int = tui.ClusterCells(cluster)
             if width == 0 {
                 continue                                 // a control character, or a mark with nothing to sit on
             }
-            PenAdd(p, GlyphOf(cluster, width, glyph_style))
+            PenAdd(p, GlyphOf(cluster, width, glyph_style, p.link))
         }
     }
 }
 
 // A glyph of a cluster (cut when it is longer than GLYPH_BYTES, at a code point).
 @(private)
-GlyphOf :: proc(cluster: string, width: int, style: tui.Style) -> Glyph {
-    glyph: Glyph = {width = u8(width), space = cluster == " ", style = style}
+GlyphOf :: proc(cluster: string, width: int, style: tui.Style, url: string = "") -> Glyph {
+    glyph: Glyph = {width = u8(width), space = cluster == " ", style = style, url = url}
     length: int = min(len(cluster), GLYPH_BYTES)
     for length > 0 && length < len(cluster) && cluster[length] & 0xC0 == 0x80 {
         length -= 1                                      // not in the middle of a code point
@@ -242,7 +244,7 @@ PenAdd :: proc(p: ^Pen, glyph: Glyph) {
                 p.line_width -= int(p.line[p.line_count].width)
             }
             if width >= 1 {
-                p.line[p.line_count] = GlyphOf("…", 1, glyph.style)
+                p.line[p.line_count] = GlyphOf("…", 1, glyph.style, glyph.url)
                 p.line_count += 1
                 p.line_width += 1
             }
@@ -300,6 +302,9 @@ PenEmit :: proc(p: ^Pen, count: int, soft: bool) {
         }
         for &glyph in p.line[:end] {
             tui.TuiPutCluster(p.t, x, p.area.y + row, string(glyph.text[:glyph.length]), glyph.style)
+            if glyph.url != "" {
+                tui.TuiLinkRect(p.t, {x, p.area.y + row, int(glyph.width), 1}, glyph.url)
+            }
             x += int(glyph.width)
         }
     }
