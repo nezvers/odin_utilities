@@ -36,6 +36,7 @@ StatusBar :: proc(ui: ^Ui, area: tui.Rect, bar: StatusBarContent, separator: str
         width: int = min(TextCells(bar.mode) + 2, x1 - x0)
         tui.TuiFill(ui.t, {x0, y, width, 1}, ' ', badge)
         StatusBarCut(ui, x0 + 1, y, bar.mode, badge, width - 2)
+        UiAccess(ui, {role = .STATUS, name = bar.mode, text = bar.mode, rect = {x0, y, width, 1}})
         x0 += width
     }
 
@@ -56,7 +57,9 @@ StatusBar :: proc(ui: ^Ui, area: tui.Rect, bar: StatusBarContent, separator: str
             if index > 0 {
                 x += TextDraw(ui.t, x, y, separator, style)
             }
-            x += TextDraw(ui.t, x, y, segment, style)
+            segment_width: int = TextDraw(ui.t, x, y, segment, style)
+            UiAccess(ui, {role = .STATUS, name = segment, text = segment, rect = {x, y, segment_width, 1}})
+            x += segment_width
         }
         x1 -= width + 2
     }
@@ -70,7 +73,9 @@ StatusBar :: proc(ui: ^Ui, area: tui.Rect, bar: StatusBarContent, separator: str
                 }
                 x += TextDraw(ui.t, x, y, separator, style)
             }
+            segment_x: int = x
             x = StatusBarCut(ui, x, y, segment, style, x1 - x)
+            UiAccess(ui, {role = .STATUS, name = segment, text = segment, rect = {segment_x, y, x - segment_x, 1}})
             if x >= x1 {
                 break
             }
@@ -85,6 +90,7 @@ StatusBar :: proc(ui: ^Ui, area: tui.Rect, bar: StatusBarContent, separator: str
         width: int = min(TextCells(bar.center), x1 - x0)
         x: int = clamp(area.x + (area.width - width) / 2, x0, x1 - width)
         StatusBarCut(ui, x, y, bar.center, style, width)
+        UiAccess(ui, {role = .STATUS, name = bar.center, text = bar.center, rect = {x, y, width, 1}})
         return
     }
     if x1 > x0 {
@@ -159,4 +165,47 @@ StatusBarTest :: proc(t: ^testing.T) {
     testing.expect_value(t, UiRigRow(rig, 0), " 世界    端")
     testing.expect_value(t, free, tui.Rect{})
     testing.expect_value(t, UiRigRow(rig, 1), "")
+}
+
+@(test)
+StatusBarScriptTest :: proc(t: ^testing.T) {
+    rig: ^UiRig = new(UiRig)
+    defer free(rig)
+    UiRigInit(rig, 40, 4)
+    defer UiRigDestroy(rig)
+
+    draw :: proc(ui: ^Ui, data: rawptr) {
+        free: tui.Rect = StatusBar(ui, {0, 0, 40, 1}, {mode = "NORMAL", left = {"main.odin", "dev"}, right = {"12:4"}})
+        KeyHints(ui, free, {{"q", "quit"}})
+        StatusBar(ui, {0, 2, 40, 1}, {left = {"ab"}, center = "mid", right = {"cd", "last"}})
+    }
+    script := []Step{
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            mode, mode_ok := UiAccessFind(c.ui, .STATUS, "NORMAL")
+            dev, dev_ok := UiAccessFind(c.ui, .STATUS, "dev")
+            position, position_ok := UiAccessFind(c.ui, .STATUS, "12:4")
+            return mode_ok && dev_ok && position_ok && mode.rect == tui.Rect{0, 0, 8, 1} && dev.rect == tui.Rect{21, 0, 3, 1} && position.rect == tui.Rect{35, 0, 4, 1}
+        }, "mode, left and right segments list where they are drawn"),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            quit, ok := UiAccessFind(c.ui, .STATUS, "q")
+            return ok && quit.text == "quit" && quit.rect.x == 25
+        }, "key hints in the free part of the bar are listed too"),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            mid, ok := UiAccessFind(c.ui, .STATUS, "mid")
+            _, last := UiAccessFind(c.ui, .STATUS, "last")
+            return ok && last && mid.rect.x == 18 && RowHas(c, 2, "mid")
+        }, "the center is listed"),
+        Expect(proc(c: ^ScriptContext) -> bool { return IsFocused(c, .STATUS, "") == false }, "a status bar is never focused"),
+        // a click on a segment is harmless and reaches no widget
+        ClickOn(.STATUS, "main.odin"),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool { return RowHas(c, 0, "main.odin") }, "the bar is still there"),
+    }
+    report: Report = ScriptRun(rig, script, draw)
+    for index in 0 ..< report.failure_count {
+        failure: Failure = report.failures[index]
+        testing.expectf(t, false, "step %d frame %d: %s", failure.step, failure.frame, failure.message)
+    }
+    testing.expect(t, report.ok && report.finished)
 }

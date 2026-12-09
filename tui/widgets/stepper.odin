@@ -84,10 +84,12 @@ Stepper :: proc(ui: ^Ui, area: tui.Rect, steps: []string, state: ^StepperState, 
     if compact {
         step: int = min(state.current, count - 1)
         counter: [24]byte
+        StepperList(ui, row, steps[step], step, state)
         StepperDraw(ui, row, steps[step], fmt.bprintf(counter[:], "%d/%d ", step + 1, count), step, state, false)
     } else {
         for title, step in steps {
             rect: tui.Rect = StepperRect(ui, steps, step, row)
+            StepperList(ui, rect, title, step, state)
             StepperDraw(ui, rect, title, "", step, state, hot && tui.TuiRectContains(rect, pointer_x, pointer_y))
             if step < count - 1 {
                 style: tui.Style = ui.theme.success if step < state.current else ui.theme.muted
@@ -97,8 +99,16 @@ Stepper :: proc(ui: ^Ui, area: tui.Rect, steps: []string, state: ^StepperState, 
     }
     if message != "" && area.height > 1 {
         TextDraw(ui.t, area.x, area.y + 1, message, ui.theme.error, area.width)
+        UiAccess(ui, {role = .STATUS, name = message, text = message, rect = {area.x, area.y + 1, area.width, 1}})
     }
     return state.current != old
+}
+
+// A step is a TAB: `selected` is the current one, `on` one that is done; the Tab key stops at the current one.
+@(private)
+StepperList :: proc(ui: ^Ui, rect: tui.Rect, title: string, step: int, state: ^StepperState) {
+    current: bool = step == state.current
+    UiAccess(ui, {role = .TAB, name = title, rect = rect, focusable = current, focused = current && UiFocused(ui, state), on = step < state.current, selected = current})
 }
 
 // Goes on from the current step if it is valid, past the last one when it is the last. Returns false, and blocks, if it is not.
@@ -299,4 +309,69 @@ StepperTest :: proc(t: ^testing.T) {
     testing.expect(t, !Stepper(&rig.ui, {0, 0, 20, 1}, {}, &state))
     testing.expect(t, !Stepper(&rig.ui, {0, 0, 0, 1}, steps[:], &state))
     UiRigEnd(rig)
+}
+
+@(test)
+StepperScriptTest :: proc(t: ^testing.T) {
+    Program :: struct {
+        stepper: StepperState,
+        filled: bool,
+        steps: [3]string,
+    }
+    program: ^Program = new(Program)
+    defer free(program)
+    program.steps = {"Account", "Profile", "Confirm"}
+    rig: ^UiRig = new(UiRig)
+    defer free(rig)
+    UiRigInit(rig, 40, 5)
+    defer UiRigDestroy(rig)
+
+    draw :: proc(ui: ^Ui, data: rawptr) {
+        program: ^Program = cast(^Program)data
+        validate :: proc(step: int, data: rawptr) -> string {
+            program: ^Program = cast(^Program)data
+            if step == 0 && !program.filled {
+                return "account is empty"
+            }
+            return ""
+        }
+        Checkbox(ui, {0, 3, 20, 1}, "Filled", &program.filled)
+        Stepper(ui, {0, 0, 40, 2}, program.steps[:], &program.stepper, {validate = validate, data = program})
+    }
+    script := []Step{
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            account, _ := UiAccessFind(c.ui, .TAB, "Account")
+            profile, _ := UiAccessFind(c.ui, .TAB, "Profile")
+            return account.selected && !account.on && !profile.selected && account.rect == tui.Rect{0, 0, 9, 1} && profile.rect.x == 13
+        }, "the steps are listed as tabs, the first is current"),
+        ClickOn(.TAB, "Profile"),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            account, _ := UiAccessFind(c.ui, .TAB, "Account")
+            message, ok := UiAccessFind(c.ui, .STATUS, "account is empty")
+            return (cast(^Program)c.data).stepper.current == 0 && account.selected && ok && message.rect.y == 1 && RowHas(c, 1, "account is empty")
+        }, "an invalid step blocks going on and says why"),
+        ClickOn(.CHECKBOX, "Filled"),
+        ClickOn(.TAB, "Profile"),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            account, _ := UiAccessFind(c.ui, .TAB, "Account")
+            profile, _ := UiAccessFind(c.ui, .TAB, "Profile")
+            _, message := UiAccessFind(c.ui, .STATUS, "account is empty")
+            return account.on && !account.selected && profile.selected && profile.focused && !message
+        }, "once valid the click goes on and the first step is done"),
+        Key(.LEFT),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            account, _ := UiAccessFind(c.ui, .TAB, "Account")
+            return account.selected && !account.on
+        }, "Left goes back"),
+    }
+    report: Report = ScriptRun(rig, script, draw, program)
+    for index in 0 ..< report.failure_count {
+        failure: Failure = report.failures[index]
+        testing.expectf(t, false, "step %d frame %d: %s", failure.step, failure.frame, failure.message)
+    }
+    testing.expect(t, report.ok && report.finished)
 }

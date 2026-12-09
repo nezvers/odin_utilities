@@ -10,6 +10,7 @@ Checkbox :: proc(ui: ^Ui, area: tui.Rect, label: string, checked: ^bool) -> (cha
         return false
     }
     changed = CheckboxToggled(ui, area, checked)
+    UiAccess(ui, {role = .CHECKBOX, name = label, rect = area, focusable = true, focused = UiFocused(ui, checked), on = checked^})
     mark: string = "[✓]" if checked^ else "[ ]"
     mark_style: tui.Style = ui.theme.check if checked^ else ui.theme.muted
     _, _, hot := UiHover(ui, checked, area)
@@ -23,6 +24,7 @@ Toggle :: proc(ui: ^Ui, area: tui.Rect, label: string, on: ^bool) -> (changed: b
         return false
     }
     changed = CheckboxToggled(ui, area, on)
+    UiAccess(ui, {role = .TOGGLE, name = label, rect = area, focusable = true, focused = UiFocused(ui, on), on = on^})
     mark: string = "━━●" if on^ else "●━━"
     mark_style: tui.Style = ui.theme.check if on^ else ui.theme.muted
     _, _, hot := UiHover(ui, on, area)
@@ -88,6 +90,7 @@ Radio :: proc(ui: ^Ui, area: tui.Rect, options: []string, selected: ^int) -> (ch
         chosen: bool = index == selected^
         mark: string = "◉" if chosen else "○"
         mark_style: tui.Style = ui.theme.check if chosen else ui.theme.muted
+        UiAccess(ui, {role = .RADIO, name = option, rect = row, focusable = chosen, focused = has_focus && chosen, on = chosen, selected = chosen})
         CheckboxDraw(ui, row, mark, mark_style, option, has_focus && chosen, hot && pointer_y == row.y)
     }
     return selected^ != old
@@ -231,4 +234,64 @@ CheckboxTest :: proc(t: ^testing.T) {
     testing.expect(t, !Radio(&rig.ui, {0, 0, 0, 2}, {"a"}, &selected))
     testing.expect(t, !Checkbox(&rig.ui, {0, 0, 4, 0}, "a", &checked))
     UiRigEnd(rig)
+}
+
+@(test)
+CheckboxScriptTest :: proc(t: ^testing.T) {
+    Program :: struct {
+        checked, on: bool,
+        selected: int,
+        changed: int,
+    }
+    program: ^Program = new(Program)
+    defer free(program)
+    rig: ^UiRig = new(UiRig)
+    defer free(rig)
+    UiRigInit(rig, 30, 6)
+    defer UiRigDestroy(rig)
+
+    draw :: proc(ui: ^Ui, data: rawptr) {
+        program: ^Program = cast(^Program)data
+        program.changed += int(Checkbox(ui, {0, 0, 20, 1}, "Save", &program.checked))
+        program.changed += int(Toggle(ui, {0, 1, 20, 1}, "Dark", &program.on))
+        program.changed += int(Radio(ui, {0, 2, 20, 3}, {"one", "two", "three"}, &program.selected))
+    }
+    script := []Step{
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            node, ok := UiAccessFind(c.ui, .CHECKBOX, "Save")
+            return ok && !node.on && node.focusable && node.rect == tui.Rect{0, 0, 20, 1}
+        }, "the checkbox lists itself, off"),
+        Expect(proc(c: ^ScriptContext) -> bool { return ThingShown(c, .TOGGLE, "Dark") && ThingShown(c, .RADIO, "three") }, "toggle and radio choices are listed"),
+        ClickOn(.CHECKBOX, "Save"),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            node, _ := UiAccessFind(c.ui, .CHECKBOX, "Save")
+            return (cast(^Program)c.data).checked && node.on && IsFocused(c, .CHECKBOX, "Save") && RowHas(c, 0, "[✓] Save")
+        }, "the click checked it and focused it"),
+        Key(.ENTER),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool { return !(cast(^Program)c.data).checked }, "Enter flips it back"),
+        ClickOn(.TOGGLE, "Dark"),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            node, _ := UiAccessFind(c.ui, .TOGGLE, "Dark")
+            return node.on && RowHas(c, 1, "━━● Dark")
+        }, "the toggle is on"),
+        ClickOn(.RADIO, "two"),
+        Key(.DOWN),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            two, _ := UiAccessFind(c.ui, .RADIO, "two")
+            three, _ := UiAccessFind(c.ui, .RADIO, "three")
+            return (cast(^Program)c.data).selected == 2 && three.on && !two.on && IsFocused(c, .RADIO, "three")
+        }, "the click chose two, Down moved to three"),
+    }
+    report: Report = ScriptRun(rig, script, draw, program)
+    for index in 0 ..< report.failure_count {
+        failure: Failure = report.failures[index]
+        testing.expectf(t, false, "step %d frame %d: %s", failure.step, failure.frame, failure.message)
+    }
+    testing.expect(t, report.ok && report.finished)
+    testing.expect_value(t, program.changed, 5)
 }
