@@ -17,21 +17,39 @@ Session :: struct {
     last_count: int,
     name: string,                                        // "" is shown as "0" (tmux numbers sessions that have no name)
     columns, rows: int,                                  // the size a new window gets
-    next_pane_id: int,
-    next_window_id: int,
-    next_point: int,                                     // see Window.points
-    global: Options,                                     // `set-option -g`: the defaults of the session and of its windows
+    server: ^Server,                                     // the counters (pane, window, session numbers, active points) and the global options are the server's
+    id: int,                                             // tmux's $N
+    activity: int,                                       // the server's counter when the session was last used (what "most recent session" means)
+    embedded: bool,                                      // made by SessionInit: lives in the caller's memory, `own_server` is its server
+    own_server: Server,
+    global: ^Options,                                    // `set-option -g`: the defaults of the session and of its windows (the server's)
     options: Options,                                    // the options of this session (`set-option` without -g); its parent is `global`, a window's is this
     history_lines: int,
     command: []string,
     allocator: mem.Allocator,
 }
 
-// A session of one window (number 0) with one pane.
+// A session of one window with one pane that has a server of its own (the way to have a single session: tests, one process programs). The session stays where
+// it is; `SessionDestroy` ends it.
 SessionInit :: proc(s: ^Session, columns: int, rows: int, command: []string, history_lines: int, allocator: mem.Allocator) -> bool {
-    s^ = {columns = columns, rows = rows, command = command, history_lines = history_lines, allocator = allocator}
-    OptionsInit(&s.global, nil, allocator)
-    OptionsInit(&s.options, &s.global, allocator)
+    s^ = {columns = columns, rows = rows, command = command, history_lines = history_lines, allocator = allocator, embedded = true}
+    ServerInit(&s.own_server, allocator)
+    s.server = &s.own_server
+    s.own_server.sessions[0] = s
+    s.own_server.count = 1
+    return SessionStart(s)
+}
+
+// Gives a session its options and its first window (the server has put it in its list).
+@(private)
+SessionStart :: proc(s: ^Session) -> bool {
+    s.global = &s.server.global
+    OptionsInit(&s.options, s.global, s.allocator)
+    s.id = s.server.next_session_id
+    s.server.next_session_id += 1
+    if s.name == "" {
+        s.name = strings.clone("0", s.allocator)        // the first session of a server of its own is named like tmux names it
+    }
     window, _ := SessionNewWindow(s, -1, "", nil, true)
     return window != nil
 }
@@ -86,13 +104,13 @@ SessionNewWindow :: proc(s: ^Session, index: int, name: string, command: []strin
         return nil, "index in use"
     }
     window = new(Window, s.allocator)
-    if !WindowInit(window, s.columns, s.rows, command if command != nil else s.command, s.history_lines, s.allocator, &s.next_pane_id, &s.next_point) {
+    if !WindowInit(window, s.columns, s.rows, command if command != nil else s.command, s.history_lines, s.allocator, &s.server.next_pane_id, &s.server.next_point) {
         free(window, s.allocator)
         return nil, "cannot start the program"
     }
-    window.index, window.id = number, s.next_window_id
+    window.index, window.id = number, s.server.next_window_id
     OptionsInit(&window.options, &s.options, s.allocator)
-    s.next_window_id += 1
+    s.server.next_window_id += 1
     if name != "" {
         window.name = strings.clone(name, s.allocator)
     }
@@ -257,7 +275,9 @@ SessionDestroy :: proc(s: ^Session) {
         SessionKillWindow(s, s.windows[s.count - 1], false)
     }
     OptionsDestroy(&s.options)
-    OptionsDestroy(&s.global)
+    if s.embedded {
+        ServerDestroy(&s.own_server)
+    }
 }
 
 // The window a target names: a number (`2`), `+` and `-` with an optional count (from the current one, wrapping), `!` or `{last}`, `{next}`, `{previous}`,

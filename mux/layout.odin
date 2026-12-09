@@ -545,25 +545,26 @@ NewPaneSize :: proc(l: ^Layout, previous: int, index: int, kind: LayoutKind, siz
         return size_left
     }
     c: ^LayoutCell = &l.cells[index]
-    available: int = ResizeCheck(l, index, kind)
-    minimum: int = (PANE_MINIMUM + 1) * (count_left - 1)
-    new_size: int
-    if kind == .LEFT_RIGHT {
-        if c.sx - available > minimum {
-            minimum = c.sx - available
-        }
-        new_size = (c.sx * size) / previous
-    } else {
-        if c.sy - available > minimum {
-            minimum = c.sy - available
-        }
-        new_size = (c.sy * size) / previous
+    // tmux computes in `u_int`: a difference that goes below zero is a huge minimum, a space left below zero is a huge maximum. The 32 bit wrap is done on purpose
+    // (the results come back as signed values, as the callers keep them)
+    available: u32 = u32(ResizeCheck(l, index, kind))
+    minimum: u32 = u32((PANE_MINIMUM + 1) * (count_left - 1))
+    new_size: u32
+    own: u32 = u32(c.sx if kind == .LEFT_RIGHT else c.sy)
+    if own - available > minimum {
+        minimum = own - available
     }
-    // tmux does this in unsigned arithmetic: a minimum above the space left is no limit at all
-    if size_left >= minimum && new_size > size_left - minimum {
-        new_size = size_left - minimum
+    if previous != 0 {
+        new_size = own * u32(size) / u32(previous)
     }
-    return max(new_size, PANE_MINIMUM)
+    maximum: u32 = u32(size_left) - minimum
+    if new_size > maximum {
+        new_size = maximum
+    }
+    if new_size < u32(PANE_MINIMUM) {
+        new_size = u32(PANE_MINIMUM)
+    }
+    return int(i32(new_size))
 }
 
 // Can the cell and everything in it be made `size` big?
@@ -773,6 +774,7 @@ LayoutSplit :: proc(l: ^Layout, pane: int, kind: LayoutKind, new_pane: int, size
     }
     l.cells[created].pane = new_pane
     FixOffsets(l)
+    WindowSize(l, l.sx, l.sy)                            // the server fits the tree to the window after every command (a full size split can make a tree that does not fit)
     return true
 }
 

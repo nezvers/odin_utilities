@@ -1,0 +1,225 @@
+package mux
+
+import "core:mem"
+import "core:strings"
+
+SERVER_SESSIONS_MAX :: 32
+
+// The sessions of one server (tmux's global `sessions` tree, sorted by name) and what all of them share: the numbers of panes (%N), windows (@N) and sessions
+// ($N), the counter of active points, and the global options (`set-option -g`). A session made by `SessionInit` has a server of its own with itself in it.
+Server :: struct {
+    sessions: [SERVER_SESSIONS_MAX]^Session,              // sorted by name
+    count: int,
+    global: Options,
+    next_pane_id: int,
+    next_window_id: int,
+    next_session_id: int,
+    next_point: int,                                      // see Window.points
+    client_session: ^Session,                             // the session the client looks at (`session_attached`), nil without a client
+    activity: int,                                        // counts the uses of sessions, `Session.activity` is a value of it
+    allocator: mem.Allocator,
+}
+
+ServerInit :: proc(sv: ^Server, allocator: mem.Allocator) {
+    sv^ = {allocator = allocator}
+    OptionsInit(&sv.global, nil, allocator)
+}
+
+// The session with this exact name.
+ServerFindName :: proc(sv: ^Server, name: string) -> ^Session {
+    for i in 0 ..< sv.count {
+        if sv.sessions[i].name == name {
+            return sv.sessions[i]
+        }
+    }
+    return nil
+}
+
+// The session a target names (tmux's `cmd_find_get_session`): `$3` (the number), a name, the start of one name that no other session has, or a glob. Trailing `:`
+// is allowed (`s:`).
+ServerResolve :: proc(sv: ^Server, target: string) -> (s: ^Session, ok: bool) {
+    text: string = strings.trim_suffix(target, ":")
+    if text == "" {
+        return nil, false
+    }
+    if text[0] == '$' {
+        for i in 0 ..< sv.count {
+            if text[1:] == fmt_int(sv.sessions[i].id) {
+                return sv.sessions[i], true
+            }
+        }
+        return nil, false
+    }
+    if found := ServerFindName(sv, text); found != nil {
+        return found, true
+    }
+    for i in 0 ..< sv.count {
+        if strings.has_prefix(sv.sessions[i].name, text) {
+            if s != nil {
+                s = nil
+                break                                    // two sessions start like this: look at globs
+            }
+            s = sv.sessions[i]
+        }
+    }
+    if s != nil {
+        return s, true
+    }
+    for i in 0 ..< sv.count {
+        if GlobMatch(text, sv.sessions[i].name, false) {
+            if s != nil {
+                return nil, false
+            }
+            s = sv.sessions[i]
+        }
+    }
+    return s, s != nil
+}
+
+@(private)
+fmt_int :: proc(n: int) -> string {
+    buffer: [32]byte
+    i: int = len(buffer)
+    value: int = n
+    if value == 0 {
+        return "0"
+    }
+    for value > 0 {
+        i -= 1
+        buffer[i] = byte('0' + value % 10)
+        value /= 10
+    }
+    return strings.clone(string(buffer[i:]), context.temp_allocator)
+}
+
+// tmux's `session_check_name`: `:` and `.` become `_`; an empty name is no name.
+ServerCheckName :: proc(name: string) -> (checked: string, ok: bool) {
+    if name == "" {
+        return "", false
+    }
+    bytes: []byte = make([]byte, len(name), context.temp_allocator)
+    for i in 0 ..< len(name) {
+        bytes[i] = '_' if name[i] == ':' || name[i] == '.' else name[i]
+    }
+    return string(bytes), true
+}
+
+@(private)
+ServerInsert :: proc(sv: ^Server, s: ^Session) {
+    at: int
+    for at < sv.count && sv.sessions[at].name < s.name {
+        at += 1
+    }
+    copy(sv.sessions[at + 1:sv.count + 1], sv.sessions[at:sv.count])
+    sv.sessions[at] = s
+    sv.count += 1
+}
+
+@(private)
+ServerRemove :: proc(sv: ^Server, s: ^Session) {
+    for i in 0 ..< sv.count {
+        if sv.sessions[i] == s {
+            copy(sv.sessions[i:sv.count - 1], sv.sessions[i + 1:sv.count])
+            sv.count -= 1
+            sv.sessions[sv.count] = nil
+            return
+        }
+    }
+}
+
+// A new session with one window (`window_name` may be empty). A session without a name is named after its number; an existing name is an error (`reason`).
+ServerNewSession :: proc(sv: ^Server, name: string, columns: int, rows: int, command: []string, history_lines: int, window_name: string) -> (s: ^Session, reason: string) {
+    if sv.count >= SERVER_SESSIONS_MAX {
+        return nil, "too many sessions"
+    }
+    if name != "" && ServerFindName(sv, name) != nil {
+        return nil, "duplicate session"
+    }
+    s = new(Session, sv.allocator)
+    s^ = {columns = columns, rows = rows, command = command, history_lines = history_lines, allocator = sv.allocator, server = sv}
+    if name != "" {
+        s.name = strings.clone(name, sv.allocator)
+    } else {
+        for {
+            candidate: string = fmt_int(sv.next_session_id)
+            if ServerFindName(sv, candidate) == nil {
+                s.name = strings.clone(candidate, sv.allocator)
+                break
+            }
+            sv.next_session_id += 1                      // tmux takes the next number when the name is in use (the loop of `session_create`)
+        }
+    }
+    ServerInsert(sv, s)
+    if !SessionStart(s) {
+        ServerRemove(sv, s)
+        delete(s.name, sv.allocator)
+        free(s, sv.allocator)
+        return nil, "cannot start the program"
+    }
+    if window_name != "" {
+        s.current.name = strings.clone(window_name, sv.allocator)
+    }
+    sv.activity += 1
+    s.activity = sv.activity
+    return s, ""
+}
+
+// Renames a session; the list stays sorted.
+ServerRename :: proc(sv: ^Server, s: ^Session, name: string) -> string {
+    if name == s.name {
+        return ""
+    }
+    if ServerFindName(sv, name) != nil {
+        return "duplicate session"
+    }
+    ServerRemove(sv, s)
+    delete(s.name, s.allocator)
+    s.name = strings.clone(name, s.allocator)
+    ServerInsert(sv, s)
+    return ""
+}
+
+// The next (or previous) session by name, wrapping; nil when there is none besides this one (tmux's `session_next_session`).
+ServerNext :: proc(sv: ^Server, s: ^Session, step: int) -> ^Session {
+    for i in 0 ..< sv.count {
+        if sv.sessions[i] == s {
+            other: ^Session = sv.sessions[(i + step + sv.count) % sv.count]
+            return other if other != s else nil
+        }
+    }
+    return nil
+}
+
+// The session used most recently besides `s` (what `detach-on-destroy off` falls back to).
+ServerNewest :: proc(sv: ^Server, s: ^Session) -> ^Session {
+    best: ^Session
+    for i in 0 ..< sv.count {
+        if sv.sessions[i] != s && (best == nil || sv.sessions[i].activity > best.activity) {
+            best = sv.sessions[i]
+        }
+    }
+    return best
+}
+
+// Ends a session: its windows, its options, its memory. Clients that had it must be given another one first.
+ServerKillSession :: proc(sv: ^Server, s: ^Session) {
+    ServerRemove(sv, s)
+    if s.embedded {
+        return                                           // SessionDestroy of the owner does the rest
+    }
+    SessionDestroy(s)
+    delete(s.name, s.allocator)
+    free(s, s.allocator)
+}
+
+ServerDestroy :: proc(sv: ^Server) {
+    for sv.count > 0 {
+        s: ^Session = sv.sessions[sv.count - 1]
+        if s.embedded {
+            sv.count -= 1
+            continue
+        }
+        ServerKillSession(sv, s)
+    }
+    OptionsDestroy(&sv.global)
+}
