@@ -16,6 +16,30 @@
             }
         },
         {
+            "label": "Build Demo Test",
+            "type": "shell",
+            "command": "odin build tool/demo -strict-style -vet -define:DEMO_TEST=true -out:${config:project_name}_tui_test.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build tool/demo -strict-style -vet -define:DEMO_TEST=true -out:${config:project_name}_tui_test.bin -debug"
+            },
+            "osx": {
+                "command": "odin build tool/demo -strict-style -vet -define:DEMO_TEST=true -out:${config:project_name}_tui_test.bin -debug"
+            }
+        },
+        {
+            "label": "Run demo test",
+            "type": "shell",
+            "command": "odin run tool/demo -strict-style -vet -define:DEMO_TEST=true -out:${config:project_name}_tui_test.exe",
+            "group": "test",
+            "linux": {
+                "command": "odin run tool/demo -strict-style -vet -define:DEMO_TEST=true -out:${config:project_name}_tui_test.bin"
+            },
+            "osx": {
+                "command": "odin run tool/demo -strict-style -vet -define:DEMO_TEST=true -out:${config:project_name}_tui_test.bin"
+            }
+        },
+        {
             "label": "Build Tests",
             "type": "shell",
             "command": "odin build . -strict-style -vet -build-mode:test -out:${config:project_name}_test.exe -debug",

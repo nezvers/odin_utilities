@@ -71,6 +71,7 @@ ModalDraw :: proc(ui: ^Ui, area: tui.Rect, open: ^bool, title: string = "", fade
         UiTweenSet(&ui.modal_fade.tween, 0)
     }
     ModalDim(ui.t, UiTween(ui, &ui.modal_fade.tween, 1, fade))
+    UiAccess(ui, {role = .DIALOG, name = title, rect = area, open = open^})
     return Box(ui, area, title, {focused = true, fill = ui.theme.modal})
 }
 
@@ -223,4 +224,34 @@ ModalFadeTest :: proc(t: ^testing.T) {
     UiRigBegin(rig)
     testing.expect(t, !rig.ui.modal_fade.active)
     UiRigEnd(rig)
+}
+
+@(test)
+ModalScriptTest :: proc(t: ^testing.T) {
+    open: bool = true
+    draw :: proc(ui: ^Ui, data: rawptr) {
+        open: ^bool = cast(^bool)data
+        if open^ {
+            Modal(ui, {5, 2, 20, 4}, open, "Sure?")
+        }
+    }
+    rig: ^UiRig = new(UiRig)
+    defer free(rig)
+    UiRigInit(rig, 30, 8)
+    defer UiRigDestroy(rig)
+
+    script := []Step{
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool { node, ok := UiAccessFind(c.ui, .DIALOG, "Sure?"); return ok && node.open }, "the dialog lists itself, open"),
+        Expect(proc(c: ^ScriptContext) -> bool { return TextShown(c, 0, "Sure?") }, "its title is drawn"),
+        Key(.ESCAPE),
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool { return !ThingShown(c, .DIALOG, "") && !(cast(^bool)c.data)^ }, "Esc closed it"),
+    }
+    report: Report = ScriptRun(rig, script, draw, &open)
+    for index in 0 ..< report.failure_count {
+        failure: Failure = report.failures[index]
+        testing.expectf(t, false, "step %d frame %d: %s", failure.step, failure.frame, failure.message)
+    }
+    testing.expect(t, report.ok && report.finished)
 }
