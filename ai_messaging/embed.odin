@@ -743,6 +743,7 @@ EmbedOnJob :: proc(s: ^Session, job: u32, message: string, now_ms: i64) {
         if len(what) > PERMISSION_TEXT_MAX {
             what = fmt.tprintf("%s\n(NOT SHOWN: %d more bytes of it)", what[:PERMISSION_TEXT_MAX], len(what) - PERMISSION_TEXT_MAX)
         }
+        RulesAsked(&s.rules, e.folder, kind, subject)
         SessionNote(s, .INFO, QuestionText(&s.rules, e.folder, kind, subject, what, s.config.compact))
     }
 }

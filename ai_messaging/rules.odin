@@ -42,6 +42,59 @@ AllowRules :: struct {
     file_length: int,                    // 0: nothing is kept
     root_data: [600]byte,                // the repository (else the folder) the rules in `list` belong to
     root_length: int,
+    asked: [ASKED_MAX][ASKED_LENGTH]byte, // rules for commands that were asked about lately, newest first (not kept: a front end offers them for --allow and the like)
+    asked_length: [ASKED_MAX]int,
+    asked_count: int,
+}
+
+ASKED_MAX :: 12
+ASKED_LENGTH :: 160
+
+// A question was shown: the command and the rules the question offers for it are remembered (newest first, each once) for completion of `--allow`,
+// `--never` and `--always-ask`. Only commands are kept; a path or an unknown tool has no rule typed by hand.
+RulesAsked :: proc(rules: ^AllowRules, folder: string, kind: QuestionKind, subject: string) {
+    if kind != .RUN {
+        return
+    }
+    remember :: proc(rules: ^AllowRules, text: string) {
+        if text == "" || len(text) > ASKED_LENGTH {
+            return
+        }
+        at: int = rules.asked_count
+        for i in 0 ..< rules.asked_count {
+            if string(rules.asked[i][:rules.asked_length[i]]) == text {
+                at = i
+                break
+            }
+        }
+        if at == rules.asked_count {
+            if rules.asked_count < ASKED_MAX {
+                rules.asked_count += 1
+            } else {
+                at = ASKED_MAX - 1                       // the oldest goes
+            }
+        }
+        for i := at; i > 0; i -= 1 {                     // everything before it moves down one: the new one is first
+            rules.asked[i] = rules.asked[i - 1]
+            rules.asked_length[i] = rules.asked_length[i - 1]
+        }
+        rules.asked_length[0] = copy(rules.asked[0][:], text)
+    }
+    suggestion: string = RuleSuggestion(rules, folder, kind, subject)
+    parts: []string = strings.split(suggestion, ", ", context.temp_allocator)
+    for i := len(parts) - 1; i >= 0; i -= 1 {            // the first suggestion ends up first
+        remember(rules, parts[i])
+    }
+    remember(rules, strings.trim_space(subject))         // the command itself is the most exact rule: it goes in front
+}
+
+// The rules to offer (newest first, temp allocator).
+RulesAskedList :: proc(rules: ^AllowRules) -> []string {
+    list: []string = make([]string, rules.asked_count, context.temp_allocator)
+    for i in 0 ..< rules.asked_count {
+        list[i] = string(rules.asked[i][:rules.asked_length[i]])
+    }
+    return list
 }
 
 RuleText :: proc(rule: ^Rule) -> string {
@@ -949,4 +1002,24 @@ RulePathTest :: proc(t: ^testing.T) {
     testing.expect_value(t, RulesJudge(free, folder, .READ, target), RuleVerdict.ALLOW)
     testing.expect_value(t, RulesJudge(free, folder, .READ, fmt.tprintf("%s/sub/more.txt", outside)), RuleVerdict.ALLOW)
     testing.expect_value(t, RulesJudge(free, folder, .READ, fmt.tprintf("%s/../other.txt", outside)), RuleVerdict.NONE)
+}
+
+@(test)
+RulesAskedTest :: proc(t: ^testing.T) {
+    rules: ^AllowRules = new(AllowRules, context.temp_allocator)
+    RulesAsked(rules, ".", .READ, "/etc/passwd")                         // only commands are kept
+    testing.expect_value(t, len(RulesAskedList(rules)), 0)
+    RulesAsked(rules, ".", .RUN, "make build")
+    RulesAsked(rules, ".", .RUN, "odin version")
+    asked: []string = RulesAskedList(rules)
+    testing.expect_value(t, asked[0], "odin version")                    // the newest first, the command itself in front of its wildcard rule
+    testing.expect_value(t, asked[len(asked) - 1], "make build *")
+    RulesAsked(rules, ".", .RUN, "make build")                          // asked again: moves to the front, kept once
+    again: []string = RulesAskedList(rules)
+    testing.expect_value(t, again[0], "make build")
+    testing.expect_value(t, len(again), len(asked))
+    for i in 0 ..< 30 {
+        RulesAsked(rules, ".", .RUN, fmt.tprintf("tool%d", i))
+    }
+    testing.expect_value(t, len(RulesAskedList(rules)), ASKED_MAX)       // the oldest go
 }
