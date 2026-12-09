@@ -1,5 +1,7 @@
 package tui
 
+import "core:testing"
+
 // A terminal as a screen of cells: draw into the back buffer, `TuiPresent` writes what changed. Keys, the mouse, a paste and a resize come back
 // as events. The terminal itself is a `Backend` (a table of procedures, like the platform interface of Karl2D): the native one for this system
 // (`TuiNativeBackend`: a Windows console or a POSIX terminal), or the memory one for tests and for a terminal program of our own.
@@ -39,6 +41,11 @@ Backend :: struct #all_or_none {
     // or `TuiPushEvent` (a console that has events of its own). Returns how many bytes or events it handed over.
     read: proc(state: rawptr, tui: ^Tui, timeout_ms: int) -> int,
     write: proc(state: rawptr, bytes: []byte),
+    // Stops the program like Ctrl+Z in a shell (POSIX: the terminal is given back, the process sleeps until the shell continues it); nothing
+    // elsewhere. The terminal is taken over again by `TuiPoll` when `resumed` says so.
+    suspend: proc(state: rawptr),
+    // True once after the program was continued from a suspension (the backend has put the terminal's input mode back already).
+    resumed: proc(state: rawptr) -> bool,
 }
 
 TuiConfig :: struct {
@@ -136,6 +143,14 @@ TuiClose :: proc(t: ^Tui) {
 // the terminal's size is an event too. Returns how many events wait.
 TuiPoll :: proc(t: ^Tui, timeout_ms: int) -> int {
     handed: int = t.backend.read(t.backend.state, t, timeout_ms)
+    if t.backend.resumed(t.backend.state) {
+        // back from a suspension: the modes are set again, the screen is unknown and redrawn whole
+        TuiEnter(t)
+        t.title_dirty = t.title_set
+        columns, rows := t.backend.size(t.backend.state)
+        TuiResizeScreen(t, columns, rows)
+        TuiPushEvent(t, Resize{t.columns, t.rows})
+    }
     if handed == 0 {
         TuiParserFlush(t)                                // a lone Escape key looks like the start of a sequence until nothing follows
     }
@@ -145,6 +160,14 @@ TuiPoll :: proc(t: ^Tui, timeout_ms: int) -> int {
         TuiPushEvent(t, Resize{t.columns, t.rows})
     }
     return t.event_count
+}
+
+// Suspends the program (what Ctrl+Z does in a shell): the terminal goes back to the shell, the program sleeps, and after `fg` the next `TuiPoll`
+// takes the terminal over again and pushes a `Resize` event, so the program draws the screen whole. A program that wants Ctrl+Z to suspend calls
+// this when it sees the key (the terminal is in raw mode, the key is just a key). Nothing happens on the Windows console.
+TuiSuspend :: proc(t: ^Tui) {
+    TuiFlush(t)
+    t.backend.suspend(t.backend.state)
 }
 
 // The oldest event that waits, false when there is none.
@@ -194,4 +217,41 @@ TuiResizeScreen :: proc(t: ^Tui, columns: int, rows: int) {
 // Is the terminal as big as the program asked for? (`TuiResizeScreen` cut it to what the storage holds.)
 TuiScreenCut :: proc(t: ^Tui, columns: int, rows: int) -> bool {
     return t.columns < columns || t.rows < rows
+}
+
+@(test)
+SuspendTest :: proc(t: ^testing.T) {
+    cells: [2 * 10 * 4]Cell
+    output: [256]byte
+    events: [4]Event
+    paste: [8]byte
+    memory: MemoryBackend
+    MemoryBackendInit(&memory, 10, 4)
+    defer MemoryBackendDestroy(&memory)
+    screen: Tui
+    _, ok := TuiInit(&screen, {backend = TuiMemoryBackend(&memory), options = OPTIONS_DEFAULT, cells = cells[:], output = output[:], events = events[:], paste = paste[:]})
+    testing.expect(t, ok)
+    TuiClear(&screen)
+    TuiText(&screen, 0, 0, "hello", {})
+    TuiPresent(&screen)
+    TuiSuspend(&screen)
+    testing.expect_value(t, memory.suspends, 1)
+    // the program is continued, and the terminal is a different size now: the modes are set again, the screen is redrawn whole
+    memory.resume = true
+    memory.columns, memory.rows = 12, 3
+    length: int = len(memory.written)
+    TuiPoll(&screen, 0)
+    event, has := TuiNextEvent(&screen)
+    resize, is_resize := event.(Resize)
+    testing.expect(t, has && is_resize && resize == Resize{12, 3})
+    entered: string = string(memory.written[length:])
+    testing.expect(t, len(entered) > 8 && entered[:8] == "\x1b[?1049h")
+    TuiClear(&screen)
+    TuiText(&screen, 0, 0, "hello", {})
+    TuiPresent(&screen)
+    testing.expect(t, string(memory.written[length:]) != entered && len(memory.written) > length + len(entered))
+    // not continued: nothing happens
+    length = len(memory.written)
+    TuiPoll(&screen, 0)
+    testing.expect_value(t, len(memory.written), length)
 }

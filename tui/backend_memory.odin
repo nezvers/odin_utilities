@@ -12,6 +12,8 @@ MemoryBackend :: struct {
     input: [dynamic]byte,                                // bytes the terminal "sends": the next `read` hands them over
     opened: bool,
     closed: bool,
+    suspends: int,                                       // how often the program was suspended
+    resume: bool,                                        // set it: the next `TuiPoll` sees a continuation
     refuse: string,                                      // when not empty `open` fails with this reason
 }
 
@@ -62,6 +64,15 @@ TuiMemoryBackend :: proc(m: ^MemoryBackend) -> Backend {
         },
         write = proc(state: rawptr, bytes: []byte) {
             append(&(cast(^MemoryBackend)state).written, ..bytes)
+        },
+        suspend = proc(state: rawptr) {
+            (cast(^MemoryBackend)state).suspends += 1
+        },
+        resumed = proc(state: rawptr) -> bool {
+            m: ^MemoryBackend = cast(^MemoryBackend)state
+            was: bool = m.resume
+            m.resume = false
+            return was
         },
     }
 }
