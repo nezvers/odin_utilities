@@ -486,12 +486,7 @@ LineEditVertical :: proc(e: ^LineEdit, up: bool) {
     if up && start == 0 && LineEditBrowse(e, 1) || !up && LineEditLineEnd(e, e.cursor) >= e.count && LineEditBrowse(e, -1) {
         return
     }
-    column: int
-    for b in e.text[start:e.cursor] {
-        if LineEditStarts(b) {
-            column += 1
-        }
-    }
+    _, column := LineEditPosition(e.text[start:e.cursor], 0)            // in cells, not characters: a wide character or a tab is more than one
     other: int
     end: int
     if up {
@@ -508,12 +503,15 @@ LineEditVertical :: proc(e: ^LineEdit, up: bool) {
         other = end + 1
         end = LineEditLineEnd(e, other)
     }
+    // as far along the other line as the same column allows (never past it: a character that would cross it stays right of the cursor)
     target: int = other
-    for _ in 0 ..< column {
-        if target >= end {
+    for target < end {
+        next: int = LineEditNext(e, target)
+        _, reached := LineEditPosition(e.text[other:next], 0)
+        if reached > column {
             break
         }
-        target = LineEditNext(e, target)
+        target = next
     }
     LineEditGo(e, min(target, end))
 }
@@ -737,6 +735,26 @@ LineEditByte :: proc(e: ^LineEdit, b: byte) -> LineEditEvent {
         return LineEditSequence(e)
     }
     return .NONE
+}
+
+// Up and Down keep the column on the screen: a wide character is two, a tab up to the next stop of 8.
+@(test)
+LineEditColumnTest :: proc(t: ^testing.T) {
+    buffer: [128]byte
+    screen: [1024]byte
+    e: LineEdit = {text = buffer[:], out = screen[:], keys = true}
+    feed :: proc(e: ^LineEdit, text: string) {
+        for b in transmute([]byte)text {
+            LineEditByte(e, b)
+        }
+        e.out_length = 0
+    }
+    feed(&e, "ab世c\\\rabcd")                            // two lines (a backslash and Enter), the cursor at the end of "abcd": column 4
+    testing.expect_value(t, string(e.text[:e.count]), "ab世c\nabcd")
+    feed(&e, "\x1b[A")
+    testing.expect_value(t, e.cursor, 5)                 // after the wide character (column 4), not after the "c" (the fourth character)
+    feed(&e, "\x1b[B")
+    testing.expect_value(t, e.cursor, e.count)           // down again: column 4 of "abcd" is its end
 }
 
 @(test)
