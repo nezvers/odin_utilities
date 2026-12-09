@@ -124,20 +124,20 @@ main :: proc() {
         switch argument {
         case "--version":
             // which build this is (and with --check whether it is the newest commit of the repository)
-            fmt.println(ai.VersionText())
+            Println(ai.VersionText())
             for other in os.args[1:] {
                 if other == "--check" {
                     up_to_date, text := ai.VersionCheck()
-                    fmt.println(text)
+                    Println(text)
                     Exit(0 if up_to_date else 1)
                 }
             }
             return
         case "--help", "-h":
-            fmt.print(ai.HelpFor())
+            Print(ai.HelpFor())
             return
         case "--agent-help":
-            fmt.print(ai.HelpAgent())
+            Print(ai.HelpAgent())
             return
         }
     }
@@ -536,12 +536,12 @@ PrintConfig :: proc(shell: ai.LaunchShell, running: ^ai.Session) {
     line: string = ai.LaunchLine(&current, shell)
     left_out: string = ai.LaunchLeftOut(&current, running)
     if json_mode {
-        fmt.printfln(`{{"event":"config","line":%s,"left_out":%s}}`, Json(line), Json(left_out))
+        Printfln(`{{"event":"config","line":%s,"left_out":%s}}`, Json(line), Json(left_out))
         return
     }
     secret: bool = current.messenger.password != "" || current.session.owner_password != ""
     Info(fmt.tprintf("one line for %s that starts amsg like this%s:", "PowerShell" if shell == .POWERSHELL else "sh", " (it holds your passwords)" if secret else ""))
-    fmt.println(line)
+    Println(line)
     if left_out != "" {
         Info(fmt.tprintf("not in the line: %s", left_out))
     }
@@ -567,7 +567,7 @@ WizardReadLine :: proc(user: rawptr) -> (line: string, ok: bool) {
 }
 
 WizardSay :: proc(user: rawptr, text: string) {
-    fmt.println(text)
+    Println(text)
 }
 
 // Asks, prints what to type on each computer, and returns the arguments of this one when the person wants it started (else the program ends).
@@ -648,9 +648,69 @@ Detail :: proc(text: string) {
 }
 
 // Before anything else is printed: the line of an answer that is being written is ended. What comes of it later starts a new one.
+// What the person types is on the screen too. Anything the program prints meanwhile takes it off first and puts it back when the round of
+// the main loop is over (`OutputEnd`), so a message that arrives while you type does not land in the middle of your text. The input thread
+// holds `screen_mutex` while it echoes a key, this one from the first print of a round to its end.
+screen_mutex: sync.Mutex
+editor: ^ai.LineEdit                                     // set by ReadLines when it takes the keys itself
+output_open: bool                                        // a round of printing is under way (the mutex is held)
+text_hidden: bool
+
+OutputBegin :: proc() {
+    if output_open {
+        return
+    }
+    sync.mutex_lock(&screen_mutex)
+    output_open = true
+    if editor != nil && editor.count > 0 && !line_open && !writing {
+        ai.LineEditHide(editor)
+        os.write(os.stdout, editor.out[:editor.out_length])
+        editor.out_length = 0
+        text_hidden = true
+    }
+}
+
+OutputEnd :: proc() {
+    if !output_open {
+        return
+    }
+    if text_hidden {
+        if line_open {
+            os.write(os.stdout, {'\r', '\n'})              // an answer is still being written: the text goes on the line below it
+            line_open, writing = false, false
+        }
+        ai.LineEditShow(editor)
+        os.write(os.stdout, editor.out[:editor.out_length])
+        editor.out_length = 0
+        text_hidden = false
+    }
+    output_open = false
+    sync.mutex_unlock(&screen_mutex)
+}
+
+Printfln :: proc(format: string, args: ..any) {
+    OutputBegin()
+    fmt.printfln(format, ..args)
+}
+
+Printf :: proc(format: string, args: ..any) {
+    OutputBegin()
+    fmt.printf(format, ..args)
+}
+
+Println :: proc(args: ..any) {
+    OutputBegin()
+    fmt.println(..args)
+}
+
+Print :: proc(args: ..any) {
+    OutputBegin()
+    fmt.print(..args)
+}
+
 EndWriting :: proc() {
     if line_open {
-        fmt.println()
+        Println()
     }
     writing, line_open = false, false
 }
@@ -659,9 +719,9 @@ EndWriting :: proc() {
 Info :: proc(text: string) {
     EndWriting()
     if json_mode {
-        fmt.printfln(`{{"event":"info","text":%s}}`, Json(text))
+        Printfln(`{{"event":"info","text":%s}}`, Json(text))
     } else {
-        fmt.printfln("* %s", text)
+        Printfln("* %s", text)
     }
 }
 
@@ -676,10 +736,10 @@ ShowCode :: proc(m: ^ai.Messenger, title: string) {
     note: string = title if m.config.password == "" else fmt.tprintf("%s; the other side needs the same --password", title)
     EndWriting()
     if json_mode {
-        fmt.printfln(`{{"event":"code","code":%s,"note":%s}}`, Json(code), Json(note))
+        Printfln(`{{"event":"code","code":%s,"note":%s}}`, Json(code), Json(note))
     } else {
-        fmt.printfln("* %s:", note)
-        fmt.printfln("CODE: %s", code)
+        Printfln("* %s:", note)
+        Printfln("CODE: %s", code)
     }
 }
 
@@ -712,37 +772,37 @@ ShowEvent :: proc(m: ^ai.Messenger, event: ^ai.Event) {
     switch event.kind {
     case .NONE:
     case .CONNECTED:
-        fmt.printfln("* connected as %s (member %d)%s", ai.MessengerName(m, ai.MessengerSelf(m)), ai.MessengerSelf(m), ", hosting" if m.is_host else "")
+        Printfln("* connected as %s (member %d)%s", ai.MessengerName(m, ai.MessengerSelf(m)), ai.MessengerSelf(m), ", hosting" if m.is_host else "")
     case .MEMBER_JOINED:
-        fmt.printfln("* %s joined", text)
+        Printfln("* %s joined", text)
     case .MEMBER_LEFT:
-        fmt.printfln("* %s left", text)
+        Printfln("* %s left", text)
     case .TEXT:
         // what a member wrote must not be able to drive the terminal
         text = ai.RemoteClean(text)
         speaker: string = fmt.tprintf("%s's agent", name) if event.agent else name
         if event.to == ai.ALL {
-            fmt.printfln("<%s> %s", speaker, text)
+            Printfln("<%s> %s", speaker, text)
         } else {
-            fmt.printfln("<%s> (to you) %s", speaker, text)
+            Printfln("<%s> (to you) %s", speaker, text)
         }
     case .AGENT_REQUEST, .AGENT_STATUS, .MODERATION, .AGENT_REPORT, .REMOTE_GRANT, .REMOTE_RUN, .REMOTE_OUT, .EMBED:   // the session says what it means (ShowSession)
     case .FILE_OFFERED:
         what: string = fmt.tprintf("the folder \"%s\" (%d files, %d bytes)", text, event.files, event.size) if event.folder else fmt.tprintf("the file \"%s\" (%d bytes)", text, event.size)
-        fmt.printfln("* %s offers %s: --yes %d or --no %d", name, what, event.transfer, event.transfer)
+        Printfln("* %s offers %s: --yes %d or --no %d", name, what, event.transfer, event.transfer)
     case .FILE_PROGRESS:
-        fmt.printfln("* transfer %d %s: %d of %d bytes", event.transfer, "incoming" if event.incoming else "outgoing", event.done, event.size)
+        Printfln("* transfer %d %s: %d of %d bytes", event.transfer, "incoming" if event.incoming else "outgoing", event.done, event.size)
     case .FILE_DONE:
         direction: string = "from" if event.incoming else "to"
         kind: string = "folder" if event.folder else "file"
         if event.ok {
             saved: string = fmt.tprintf(", saved as %s", text) if event.incoming else ""
-            fmt.printfln("* %s transfer %d %s %s done, %d bytes%s", kind, event.transfer, direction, name, event.size, saved)
+            Printfln("* %s transfer %d %s %s done, %d bytes%s", kind, event.transfer, direction, name, event.size, saved)
         } else {
-            fmt.printfln("* %s transfer %d %s %s FAILED: %s", kind, event.transfer, direction, name, text)
+            Printfln("* %s transfer %d %s %s FAILED: %s", kind, event.transfer, direction, name, text)
         }
     case .ERROR:
-        fmt.printfln("* error: %s", text)
+        Printfln("* error: %s", text)
     }
 }
 
@@ -750,24 +810,24 @@ ShowEventJson :: proc(m: ^ai.Messenger, event: ^ai.Event, text: string, name: st
     switch event.kind {
     case .NONE:
     case .CONNECTED:
-        fmt.printfln(`{{"event":"connected","id":%d,"name":%s,"host":%v}}`, ai.MessengerSelf(m), Json(ai.MessengerName(m, ai.MessengerSelf(m))), m.is_host)
+        Printfln(`{{"event":"connected","id":%d,"name":%s,"host":%v}}`, ai.MessengerSelf(m), Json(ai.MessengerName(m, ai.MessengerSelf(m))), m.is_host)
     case .MEMBER_JOINED:
-        fmt.printfln(`{{"event":"joined","id":%d,"name":%s}}`, event.member, Json(text))
+        Printfln(`{{"event":"joined","id":%d,"name":%s}}`, event.member, Json(text))
     case .MEMBER_LEFT:
-        fmt.printfln(`{{"event":"left","id":%d,"name":%s}}`, event.member, Json(text))
+        Printfln(`{{"event":"left","id":%d,"name":%s}}`, event.member, Json(text))
     case .TEXT:
-        fmt.printfln(`{{"event":"text","from":%s,"from_id":%d,"to":%s,"agent":%v,"text":%s}}`, Json(name), event.member, `"all"` if event.to == ai.ALL else `"you"`, event.agent, Json(text))
+        Printfln(`{{"event":"text","from":%s,"from_id":%d,"to":%s,"agent":%v,"text":%s}}`, Json(name), event.member, `"all"` if event.to == ai.ALL else `"you"`, event.agent, Json(text))
     case .AGENT_REQUEST, .AGENT_STATUS, .MODERATION, .AGENT_REPORT, .REMOTE_GRANT, .REMOTE_RUN, .REMOTE_OUT, .EMBED:
     case .FILE_OFFERED:
-        fmt.printfln(`{{"event":"file_offered","from":%s,"from_id":%d,"transfer":%d,"name":%s,"size":%d,"folder":%v,"files":%d}}`, Json(name), event.member, event.transfer, Json(text), event.size, event.folder, event.files)
+        Printfln(`{{"event":"file_offered","from":%s,"from_id":%d,"transfer":%d,"name":%s,"size":%d,"folder":%v,"files":%d}}`, Json(name), event.member, event.transfer, Json(text), event.size, event.folder, event.files)
     case .FILE_PROGRESS:
-        fmt.printfln(`{{"event":"file_progress","member":%s,"transfer":%d,"incoming":%v,"done":%d,"size":%d}}`, Json(name), event.transfer, event.incoming, event.done, event.size)
+        Printfln(`{{"event":"file_progress","member":%s,"transfer":%d,"incoming":%v,"done":%d,"size":%d}}`, Json(name), event.transfer, event.incoming, event.done, event.size)
     case .FILE_DONE:
         path: string = text if event.ok && event.incoming else ""
         message: string = "" if event.ok else text
-        fmt.printfln(`{{"event":"file_done","member":%s,"transfer":%d,"incoming":%v,"ok":%v,"folder":%v,"files":%d,"size":%d,"path":%s,"message":%s}}`, Json(name), event.transfer, event.incoming, event.ok, event.folder, event.files, event.size, Json(path), Json(message))
+        Printfln(`{{"event":"file_done","member":%s,"transfer":%d,"incoming":%v,"ok":%v,"folder":%v,"files":%d,"size":%d,"path":%s,"message":%s}}`, Json(name), event.transfer, event.incoming, event.ok, event.folder, event.files, event.size, Json(path), Json(message))
     case .ERROR:
-        fmt.printfln(`{{"event":"error","text":%s}}`, Json(text))
+        Printfln(`{{"event":"error","text":%s}}`, Json(text))
     }
 }
 
@@ -854,6 +914,7 @@ Loop :: proc(m: ^ai.Messenger, config: ai.MessengerConfig) {
         if has_line {
             Command(m, string(input[:length]), now)             // raw: a leading space is the escape
         }
+        OutputEnd()
         time.sleep(5 * time.Millisecond)
     }
 }
@@ -1045,7 +1106,7 @@ Command :: proc(m: ^ai.Messenger, raw: string, now: i64) {
         Info(ai.VersionText())
     case line == "--help":
         for text in strings.split_lines(ai.HelpUser(), context.temp_allocator) {
-            fmt.println(text)
+            Println(text)
         }
     case line == "--cmd" || line == "--private" || strings.has_prefix(line, "--cmd ") || strings.has_prefix(line, "--private "):
         // a slash command for the agent of another member: they see it and decide
@@ -1136,10 +1197,10 @@ Command :: proc(m: ^ai.Messenger, raw: string, now: i64) {
                 remote_note = " (you control their device)"
             }
             if json_mode {
-                fmt.printfln(`{{"event":"member","id":%d,"name":%s,"host":%v,"you":%v,"agent":%v,"path":"%s","controls_this_device":%v,"you_control":%v}}`, id, Json(name), id == 0, u8(id) == ai.MessengerSelf(m), has_agent, PathWord(ai.MessengerPath(m, u8(id))), session.remote.allowed[id], session.remote.given[id])
+                Printfln(`{{"event":"member","id":%d,"name":%s,"host":%v,"you":%v,"agent":%v,"path":"%s","controls_this_device":%v,"you_control":%v}}`, id, Json(name), id == 0, u8(id) == ai.MessengerSelf(m), has_agent, PathWord(ai.MessengerPath(m, u8(id))), session.remote.allowed[id], session.remote.given[id])
             } else {
                 path: string = PathText(ai.MessengerPath(m, u8(id)))
-                fmt.printfln("* member %d: %s%s%s%s%s%s", id, name, " (host)" if id == 0 else "", " (you)" if u8(id) == ai.MessengerSelf(m) else "", " (with an agent)" if has_agent else "", remote_note, fmt.tprintf(" [%s]", path) if path != "" else "")
+                Printfln("* member %d: %s%s%s%s%s%s", id, name, " (host)" if id == 0 else "", " (you)" if u8(id) == ai.MessengerSelf(m) else "", " (with an agent)" if has_agent else "", remote_note, fmt.tprintf(" [%s]", path) if path != "" else "")
             }
         }
     case strings.has_prefix(line, "--to "):
@@ -1329,7 +1390,7 @@ ShowSession :: proc(out: ^ai.SessionOut) {
         case .OUTPUT:
             kind = "agent_output"
         }
-        fmt.printfln(`{{"event":"%s","text":%s}}`, kind, Json(text))
+        Printfln(`{{"event":"%s","text":%s}}`, kind, Json(text))
         return
     }
     if !verbose && (out.kind == .NOTE || out.kind == .TOOL || out.kind == .SAID) {
@@ -1341,16 +1402,16 @@ ShowSession :: proc(out: ^ai.SessionOut) {
             return
         }
         if !writing {
-            fmt.print("<agent> ")
+            Print("<agent> ")
             writing = true
         }
-        fmt.print(text)
+        Print(text)
         line_open = text[len(text) - 1] != '\n'
         return
     case .WRITTEN:
         EndWriting()                                     // it is on the screen
         if compact_mode {
-            fmt.printfln("<agent> %s", text)             // nothing was shown while it was written
+            Printfln("<agent> %s", text)             // nothing was shown while it was written
         }
         return
     }
@@ -1359,22 +1420,22 @@ ShowSession :: proc(out: ^ai.SessionOut) {
     case .PARTIAL, .WRITTEN:
     case .INFO, .NOTE:
         if strings.has_prefix(text, ai.QUESTION_BOX) || strings.has_prefix(text, ai.QUESTION_COMPACT) {
-            fmt.println(text)
+            Println(text)
         } else {
-            fmt.printfln("* %s", text)
+            Printfln("* %s", text)
         }
     case .REPLY:
-        fmt.printfln("<agent> %s", text)
+        Printfln("<agent> %s", text)
     case .TOOL:
-        fmt.printfln("* agent uses %s", text)
+        Printfln("* agent uses %s", text)
     case .SAID:
-        fmt.printfln("* agent says %s", text)
+        Printfln("* agent says %s", text)
     case .ACTION:
-        fmt.printfln("* %s", text)
+        Printfln("* %s", text)
     case .OUTPUT:
         rest: string = text
         for line in strings.split_lines_iterator(&rest) {
-            fmt.printfln("    %s", line)
+            Printfln("    %s", line)
         }
     }
 }
@@ -1430,6 +1491,9 @@ ReadLines :: proc() {
     keys: bool = os.get_env("AMSG_PLAIN_INPUT", context.temp_allocator) == "" && ConsoleKeys()
     edit: ai.LineEdit = {text = pending[:], out = echo[:], keys = keys, history = history[:], draft = draft[:]}
     history_path: string = HistoryLoad(&edit) if keys else ""
+    if keys {
+        editor = &edit
+    }
     kept: int = edit.history_added
     for {
         length, ok := ConsoleRead(chunk[:], keys)
@@ -1441,6 +1505,7 @@ ReadLines :: proc() {
             edit.width = width
         }
         ended: bool
+        sync.mutex_lock(&screen_mutex)                   // what is printed meanwhile waits (it takes the text off the screen and puts it back)
         for b in chunk[:length] {
             event: ai.LineEditEvent = ai.LineEditByte(&edit, b)
             if event == .NONE && edit.out_length < len(echo) - 2 * MAX_LINE - 64 {
@@ -1454,7 +1519,11 @@ ReadLines :: proc() {
                     // half a message would be taken for the whole one: nothing is sent
                     fmt.printfln("* that message is longer than %d bytes: NOT sent (put it in a file, or send it in parts)", MAX_LINE)
                 } else {
-                    PushLine(pending[:edit.count])
+                    for !TryPushLine(pending[:edit.count]) {
+                        sync.mutex_unlock(&screen_mutex)            // the queue is full: the main loop needs the screen to empty it
+                        time.sleep(time.Millisecond)
+                        sync.mutex_lock(&screen_mutex)
+                    }
                 }
                 if history_path != "" && edit.history_added != kept {
                     kept = edit.history_added
@@ -1470,10 +1539,14 @@ ReadLines :: proc() {
         }
         os.write(os.stdout, echo[:edit.out_length])
         edit.out_length = 0
+        sync.mutex_unlock(&screen_mutex)
         if ended {
             break
         }
     }
+    sync.mutex_lock(&screen_mutex)
+    editor = nil                                         // the stack of this thread goes away
+    sync.mutex_unlock(&screen_mutex)
     sync.mutex_guard(&lines.mutex)
     lines.closed = true
 }
@@ -1523,20 +1596,17 @@ Exit :: proc(code: int) -> ! {
     os.exit(code)
 }
 
-PushLine :: proc(line: []byte) {
-    for {
-        sync.mutex_lock(&lines.mutex)
-        if lines.count < LINE_QUEUE {
-            slot: int = (lines.head + lines.count) % LINE_QUEUE
-            copy(lines.lines[slot][:], line)
-            lines.lengths[slot] = len(line)
-            lines.count += 1
-            sync.mutex_unlock(&lines.mutex)
-            return
-        }
-        sync.mutex_unlock(&lines.mutex)
-        time.sleep(time.Millisecond)
+// False when the queue is full (the caller waits and tries again).
+TryPushLine :: proc(line: []byte) -> bool {
+    sync.mutex_guard(&lines.mutex)
+    if lines.count >= LINE_QUEUE {
+        return false
     }
+    slot: int = (lines.head + lines.count) % LINE_QUEUE
+    copy(lines.lines[slot][:], line)
+    lines.lengths[slot] = len(line)
+    lines.count += 1
+    return true
 }
 
 PopLine :: proc(out: []byte) -> (length: int, ok: bool) {
