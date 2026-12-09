@@ -50,6 +50,7 @@ TextArea :: proc(ui: ^Ui, area: tui.Rect, state: ^TextAreaState, options: TextAr
     e: ^Edit = &state.edit
     e.cursor = clamp(e.cursor, 0, e.length)
     UiHover(ui, state, area)
+    UiAccess(ui, {role = .TEXT_FIELD, name = options.placeholder, text = EditText(e), rect = area, focusable = true, focused = UiFocused(ui, state)})
 
     body: tui.Rect = area
     bar: tui.Rect
@@ -391,6 +392,53 @@ TextAreaRig :: proc(rig: ^UiRig, state: ^TextAreaState, area: tui.Rect, options:
     changed: bool = TextArea(&rig.ui, area, state, options)
     UiRigEnd(rig)
     return changed
+}
+
+@(test)
+TextAreaScriptTest :: proc(t: ^testing.T) {
+    Program :: struct {
+        state: TextAreaState,
+        buffer: [128]u8,
+        undo: [128]u8,
+        changes: int,
+    }
+    program: ^Program = new(Program)
+    defer free(program)
+    TextAreaInit(&program.state, program.buffer[:], program.undo[:])
+
+    draw :: proc(ui: ^Ui, data: rawptr) {
+        program: ^Program = cast(^Program)data
+        if TextArea(ui, {1, 1, 12, 3}, &program.state, {placeholder = "notes"}) {
+            program.changes += 1
+        }
+    }
+    rig: ^UiRig = new(UiRig)
+    defer free(rig)
+    UiRigInit(rig, 30, 10)
+    defer UiRigDestroy(rig)
+
+    script := []Step{
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            node, ok := UiAccessFind(c.ui, .TEXT_FIELD, "notes")
+            return ok && node.text == "" && node.focusable && !node.focused && node.rect == tui.Rect{1, 1, 12, 3}
+        }, "the empty area lists itself with its placeholder as the name"),
+        ClickOn(.TEXT_FIELD, "notes"),
+        Type("one"),
+        Key(.ENTER),
+        Type("two"),
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            node, _ := UiAccessFind(c.ui, .TEXT_FIELD, "notes")
+            return node.focused && node.text == "one\ntwo" && RowHas(c, 2, "two") && (cast(^Program)c.data).changes > 0
+        }, "typing and Enter fill two lines, the listing has the text"),
+    }
+    report: Report = ScriptRun(rig, script, draw, program)
+    for index in 0 ..< report.failure_count {
+        failure: Failure = report.failures[index]
+        testing.expectf(t, false, "step %d frame %d: %s", failure.step, failure.frame, failure.message)
+    }
+    testing.expect(t, report.ok && report.finished)
 }
 
 @(test)

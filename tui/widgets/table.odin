@@ -49,6 +49,7 @@ TableOptions :: struct {
     hscrollbar: bool,                                    // a scrollbar along the bottom when the columns don't fit
     frozen: int,                                         // the first columns stay in place while the rest scroll sideways
     no_selection: bool,                                  // a read-only grid: no row is selected or hovered, the keys that would move them are left alone
+    name: string,                                        // what the table is called for `UiAccess` (a row is listed by the text of its first cell)
 }
 
 // Rows of cells under a header, the strings are the caller's. Columns are sized like a split (cells, percent, fill). Navigation and mouse
@@ -232,8 +233,13 @@ Table :: proc(ui: ^Ui, area: tui.Rect, columns: []TableColumn, rows: [][]string,
             hot = state.offset + y - body.y
         }
     }
+    UiAccess(ui, {role = .TABLE, name = options.name, rect = area, value = ListScrollValue(state.offset, len(rows), body.height), focusable = true, focused = UiFocused(ui, state)})
     for row in max(state.offset, 0) ..< min(state.offset + body.height, len(rows)) {
         y: int = body.y + row - state.offset
+        UiAccess(ui, {
+            role = .LIST_ITEM, name = rows[row][0] if len(rows[row]) > 0 else "", rect = {body.x, y, body.width, 1},
+            selected = row == state.selected && !options.no_selection,
+        })
         base: tui.Style = ui.theme.text
         switch {
         case row == state.selected && !options.no_selection:
@@ -405,6 +411,75 @@ TableSplit :: proc(total: int, gap: int, columns: []TableColumn, positions: ^[TA
         positions[index] = x
         x += widths[index] + gap
     }
+}
+
+@(test)
+TableScriptTest :: proc(t: ^testing.T) {
+    Program :: struct {
+        columns: []TableColumn,
+        rows: [][]string,
+        state: TableState,
+        activated: int,
+    }
+    program: ^Program = new(Program)
+    defer free(program)
+    program.columns = {{title = "Name", width = 10}, {title = "Size", align = .RIGHT}}
+    program.rows = {{"apple", "30"}, {"Banana", "5"}, {"cherry", "12"}, {"date", "100"}, {"elder", "7"}}
+
+    draw :: proc(ui: ^Ui, data: rawptr) {
+        program: ^Program = cast(^Program)data
+        if program.state.sorted {
+            TableSort(program.rows, &program.state)
+        }
+        Table(ui, {0, 0, 20, 4}, program.columns, program.rows, &program.state, {sortable = true, name = "files"})
+        if program.state.activated {
+            program.activated += 1
+        }
+    }
+    rig: ^UiRig = new(UiRig)
+    defer free(rig)
+    UiRigInit(rig, 30, 10)
+    defer UiRigDestroy(rig)
+
+    script := []Step{
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            return ThingShown(c, .TABLE, "files") && ThingShown(c, .LIST_ITEM, "cherry") && !ThingShown(c, .LIST_ITEM, "date")
+        }, "the table and the rows in view are listed"),
+        ClickOn(.LIST_ITEM, "Banana"),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            node, _ := UiAccessFind(c.ui, .LIST_ITEM, "Banana")
+            return (cast(^Program)c.data).state.selected == 1 && node.selected && IsFocused(c, .TABLE, "files")
+        }, "a click on a row by its first cell selects it"),
+        Key(.DOWN),
+        Key(.DOWN),
+        Key(.DOWN),
+        Key(.ENTER),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            program: ^Program = cast(^Program)c.data
+            node, ok := UiAccessFind(c.ui, .TABLE, "files")
+            return program.state.selected == 4 && program.activated == 1 && ok && node.value == 1 && ThingShown(c, .LIST_ITEM, "elder")
+        }, "the keys move the selection and scroll, Enter activates"),
+        Click(12, 0),
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            program: ^Program = cast(^Program)c.data
+            for node in UiAccessNodes(c.ui) {
+                if node.role == .LIST_ITEM {
+                    return node.name == "cherry" && program.state.sort == 1 && TextShown(c, 0, "Size")
+                }
+            }
+            return false
+        }, "a header click sorts the rows by the number"),
+    }
+    report: Report = ScriptRun(rig, script, draw, program)
+    for index in 0 ..< report.failure_count {
+        failure: Failure = report.failures[index]
+        testing.expectf(t, false, "step %d frame %d: %s", failure.step, failure.frame, failure.message)
+    }
+    testing.expect(t, report.ok && report.finished)
 }
 
 @(test)
