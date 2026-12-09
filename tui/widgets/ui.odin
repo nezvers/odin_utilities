@@ -84,6 +84,10 @@ Ui :: struct {
 
     glyphs: [PEN_LINE_MAX]Glyph,                         // scratch line of the pens
 
+    access: [ACCESS_MAX]AccessNode,                      // what the widgets list of themselves while they are drawn (see access.odin)
+    access_count: int,
+    access_lost: int,
+
     toasts: Toasts,
     tooltip: TooltipMemory,
     modal_fade: ModalFade,
@@ -122,6 +126,8 @@ UiBegin :: proc(ui: ^Ui, now: time.Tick = {}) {
     ui.hover_last = ui.hover
     ui.hover = nil
     ui.overlay_count = 0
+    ui.access_count = 0
+    ui.access_lost = 0
     ui.copied = false
     UiTrackPointer(ui, all)
     TooltipBegin(ui, all)

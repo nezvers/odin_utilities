@@ -15,6 +15,7 @@ Button :: proc(ui: ^Ui, area: tui.Rect, label: string, state: ^ButtonState) -> (
     if area.width <= 0 || area.height <= 0 {
         return false
     }
+    UiAccess(ui, {role = .BUTTON, name = label, rect = area, focusable = true, focused = UiFocused(ui, state)})
 
     keys: EventIter
     for key, index in UiNextKey(ui, state, &keys) {
