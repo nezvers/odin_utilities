@@ -48,6 +48,7 @@ TuiConfig :: struct {
     output: []byte,                                      // one frame is written in pieces of this size (a few KB is enough, more means fewer writes)
     events: []Event,                                     // events that wait to be read (the oldest are kept, new ones are dropped when it is full)
     paste: []byte,                                       // the text of a paste (a longer one arrives cut)
+    links: []Link,                                       // the table of urls cells can link to, at most LINK_POOL_MAX entries; empty: no hyperlinks
     clusters: []Cluster,                                 // the table of characters that are drawn together (an accent on a letter, a flag, an emoji sequence), at most CLUSTER_POOL_MAX entries; empty: only the first character of such a cluster is drawn
 }
 
@@ -86,6 +87,13 @@ Tui :: struct {
     raws_shown: [RAW_MAX]Raw,                            // what the terminal shows of them
     raw_shown_count: int,
     terminal: Terminal,
+    links: []Link,
+    link_count: int,
+    title: [TITLE_MAX]u8,
+    title_length: int,
+    title_set, title_dirty, title_pushed: bool,
+    cursor_shape: CursorShape,
+    cursor_blink: bool,
 }
 
 // Opens the terminal and sets the screen to its size. False with the reason when the backend cannot.
@@ -99,8 +107,9 @@ TuiInit :: proc(t: ^Tui, config: TuiConfig) -> (reason: string, ok: bool) {
         output = config.output,
         events = config.events,
         clusters = config.clusters,
+        links = config.links,
     }
-    assert(len(config.clusters) <= CLUSTER_POOL_MAX)
+    assert(len(config.clusters) <= CLUSTER_POOL_MAX && len(config.links) <= LINK_POOL_MAX)
     t.parser.paste = config.paste
     reason, ok = t.backend.open(t.backend.state, t.options)
     if !ok {

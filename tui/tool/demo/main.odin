@@ -44,6 +44,7 @@ Run :: proc() -> int {
     @(static) events: [64]tui.Event
     @(static) paste: [4096]byte
     @(static) clusters: [256]tui.Cluster
+    @(static) links: [64]tui.Link
     @(static) demo: Demo
     @(static) ui: widgets.Ui                             // it points into itself during a frame: keep it where it is
     @(static) native: tui.NativeBackend
@@ -56,6 +57,7 @@ Run :: proc() -> int {
         events = events[:],
         paste = paste[:],
         clusters = clusters[:],
+        links = links[:],
     })
     if !ok {
         fmt.eprintln("cannot start:", reason)
@@ -204,6 +206,7 @@ Draw :: proc(ui: ^widgets.Ui, demo: ^Demo) {
     tui.TuiText(screen, left.x + 17, left.y + 5, "reverse", {attrs = {.REVERSE}})
     tui.TuiText(screen, left.x + 25, left.y + 5, "italic", {attrs = {.ITALIC}})
     tui.TuiText(screen, left.x + 2, left.y + 7, "wide: 世界 こんにちは 😀 🇩🇪 👍🏽 👨\u200D👩\u200D👧 e\u0301", {})
+    tui.TuiTextLink(screen, left.x + 2, left.y + 8, "a link: odin-lang.org", "https://odin-lang.org", {attrs = {.UNDERLINE}})
     tui.TuiText(screen, left.x + 2, left.y + 9, fmt.tprintf("mouse at %d,%d", demo.mouse_x, demo.mouse_y), dim)
     if widgets.Button(ui, tui.TuiRect(left.x + 2, left.y + 11, 12, 1), "Click me", &demo.button) {
         demo.clicks += 1
