@@ -74,9 +74,9 @@ Select :: proc(ui: ^Ui, area: tui.Rect, items: []string, state: ^SelectState, op
     UiAccess(ui, {role = .COMBO_BOX, name = options.name, text = items[state.selected], rect = area, focusable = true, focused = UiFocused(ui, state), open = state.open})
 
     if state.open {
-        ui.popup_open = &state.open
+        UiPopup(ui, &state.open)
         state.items, state.popup, state.markup = items, popup, options.markup
-        UiOverlay(ui, SelectOverlay, state)
+        UiOverlay(ui, SelectOverlay, state, &state.open)
     }
     return state.selected != old
 }
@@ -433,4 +433,56 @@ SelectTest :: proc(t: ^testing.T) {
     state = {}
     frame(rig, {0, 0, 2, 1}, items, &state)
     testing.expect_value(t, UiRigRow(rig, 0), "")
+}
+
+// Popups stack: the one that opened last has the events and is drawn on top, the one under it waits and takes over when the top one closes.
+@(test)
+SelectStackTest :: proc(t: ^testing.T) {
+    rig: ^UiRig = new(UiRig)
+    defer free(rig)
+    UiRigInit(rig, 40, 12)
+    defer UiRigDestroy(rig)
+
+    items: []string = {"Baku", "Ganja", "Sheki", "Lankaran", "Quba"}
+    first, second: SelectState
+    first_field: tui.Rect = {2, 1, 14, 1}
+    second_field: tui.Rect = {6, 3, 14, 1}                // its popup lies over the popup of the first
+    frame :: proc(rig: ^UiRig, items: []string, first: ^SelectState, first_field: tui.Rect, second: ^SelectState, second_field: tui.Rect) {
+        UiRigBegin(rig)
+        Select(&rig.ui, first_field, items, first)
+        Select(&rig.ui, second_field, items, second)
+        UiRigEnd(rig)
+    }
+
+    UiRigMouse(rig, .PRESS, 4, 1)
+    frame(rig, items, &first, first_field, &second, second_field)
+    testing.expect(t, first.open)
+    testing.expect_value(t, UiRigCell(rig, 2, 3).character, '│')
+
+    // the second opens while the first is open (a program opened it: the first has the events and cannot be asked)
+    second.open = true
+    frame(rig, items, &first, first_field, &second, second_field)
+    frame(rig, items, &first, first_field, &second, second_field)
+    testing.expect(t, first.open && second.open)
+
+    // the keys go to the one that opened last, and it is drawn over the other
+    UiRigKey(rig, .DOWN)
+    UiRigKey(rig, .DOWN)
+    frame(rig, items, &first, first_field, &second, second_field)
+    testing.expect_value(t, second.highlight, 2)
+    testing.expect_value(t, first.highlight, 0)
+    testing.expect_value(t, UiRigCell(rig, 6, 4).character, '╭')    // the top left corner of the second popup is visible over the first popup
+
+    // Escape closes the top one only; the first is still open and takes the keys now
+    UiRigKey(rig, .ESCAPE)
+    frame(rig, items, &first, first_field, &second, second_field)
+    testing.expect(t, !second.open)
+    testing.expect(t, first.open)
+    UiRigKey(rig, .DOWN)
+    frame(rig, items, &first, first_field, &second, second_field)
+    testing.expect_value(t, first.highlight, 1)
+    UiRigKey(rig, .ESCAPE)
+    frame(rig, items, &first, first_field, &second, second_field)
+    testing.expect(t, !first.open)
+    testing.expect_value(t, rig.ui.popup_count, 0)
 }

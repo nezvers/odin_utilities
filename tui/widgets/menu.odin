@@ -176,10 +176,10 @@ MenuBar :: proc(ui: ^Ui, area: tui.Rect, menus: []Menu, state: ^MenuState) -> (i
     if state.open {
         root: []MenuItem = menus[state.menu].items
         MenuFix(root, state)
-        ui.popup_open = &state.open
+        UiPopup(ui, &state.open)
         state.root = root
         state.popups = MenuLayout(ui, root, state, MenuTitleRect(bar, menus, state.menu), true)
-        UiOverlay(ui, MenuOverlay, state)
+        UiOverlay(ui, MenuOverlay, state, &state.open)
     }
     return
 }
@@ -210,10 +210,10 @@ MenuContext :: proc(ui: ^Ui, area: tui.Rect, items: []MenuItem, state: ^MenuStat
     }
     if state.open {
         MenuFix(items, state)
-        ui.popup_open = &state.open
+        UiPopup(ui, &state.open)
         state.root = items
         state.popups = MenuLayout(ui, items, state, {state.x, state.y, 1, 1}, false)
-        UiOverlay(ui, MenuOverlay, state)
+        UiOverlay(ui, MenuOverlay, state, &state.open)
     }
     return
 }
