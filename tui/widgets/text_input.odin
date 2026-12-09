@@ -51,6 +51,7 @@ TextInput :: proc(ui: ^Ui, area: tui.Rect, state: ^TextInputState, options: Text
     e: ^Edit = &state.edit
     e.cursor = clamp(e.cursor, 0, e.length)
     UiHover(ui, state, area)
+    UiAccess(ui, {role = .TEXT_FIELD, name = options.placeholder, text = string(e.buffer[:e.length]) if options.mask == 0 else "", rect = area, focusable = true, focused = UiFocused(ui, state)})
 
     if UiFocused(ui, state) {
         for event, index in ui.events {
