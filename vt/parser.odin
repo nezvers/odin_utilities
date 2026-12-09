@@ -1,5 +1,6 @@
 package vt
 
+import "core:strings"
 import "core:testing"
 import tui "../tui"
 
@@ -315,6 +316,14 @@ Osc :: proc(v: ^Vt) {
         at += 1
     }
     switch number {
+    case 8:                                              // hyperlink: `8 ; params ; url`, an empty url ends it
+        url: string = string(text[at:])
+        if semicolon := strings.index_byte(url, ';'); semicolon >= 0 {
+            url = url[semicolon + 1:]
+        } else {
+            url = ""
+        }
+        v.link = LinkIntern(v, url)
     case 0, 2:
         v.title_length = min(len(text) - at, len(v.title))
         copy(v.title[:v.title_length], text[at:at + v.title_length])
