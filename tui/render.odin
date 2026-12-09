@@ -59,7 +59,7 @@ TuiEnter :: proc(t: ^Tui) {
         TuiWrite(t, "\x1b[>1u\x1b[>4;2m")
     }
     TuiWrite(t, "\x1b[0m\x1b[2J")
-    if .QUERY in t.options && !t.backend.reports_keys {
+    if .QUERY in t.options {
         TuiQueryTerminal(t)
     }
     TuiFlush(t)
