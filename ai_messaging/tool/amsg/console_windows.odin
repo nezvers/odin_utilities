@@ -100,7 +100,7 @@ KeyPressed :: proc(records: []windows.INPUT_RECORD) -> bool {
 }
 
 // Key events into bytes: text as UTF-8, Enter as CR, a line break (Shift, Ctrl or Alt with Enter, or a Return that has more keys behind it,
-// which is a paste) as LF, Backspace as DEL; keys without text (arrows, F keys) are left out. Ctrl+letter arrives as its control code.
+// which is a paste) as LF, Backspace as DEL, the cursor keys as escape sequences; other keys without text (F keys) are left out. Ctrl+letter arrives as its control code.
 // `more`: a key press waits after these records.
 ConsoleKeyBytes :: proc(records: []windows.INPUT_RECORD, more: bool, out: []byte) -> int {
     length: int
@@ -127,6 +127,30 @@ ConsoleKeyBytes :: proc(records: []windows.INPUT_RECORD, more: bool, out: []byte
             text[0] = 0x17 if ctrl else 0x7f
             size = 1
         case windows.VK_ESCAPE:
+        case windows.VK_LEFT, windows.VK_RIGHT, windows.VK_UP, windows.VK_DOWN, windows.VK_HOME, windows.VK_END, windows.VK_DELETE:
+            // as a terminal sends them: ESC [ final, with the modifier as `1 ; 2 + alt + ctrl`, Delete as ESC [ 3 ~
+            finals: [4]byte = {'D', 'A', 'C', 'B'}
+            sequence: [8]byte = {0x1b, '[', 0, 0, 0, 0, 0, 0}
+            used: int = 2
+            if key.wVirtualKeyCode == windows.VK_DELETE {
+                sequence[2] = '3'
+                sequence[3] = '~'
+                used = 4
+            } else {
+                if ctrl || alt {
+                    sequence[2] = '1'
+                    sequence[3] = ';'
+                    sequence[4] = '3' if !ctrl else '5'
+                    used = 5
+                }
+                sequence[used] = 'H' if key.wVirtualKeyCode == windows.VK_HOME else 'F' if key.wVirtualKeyCode == windows.VK_END else finals[key.wVirtualKeyCode - windows.VK_LEFT]
+                used += 1
+            }
+            for b in sequence[:used] {
+                out[length] = b
+                length += 1
+            }
+            continue
         case:
             unit: u16 = u16(key.uChar.UnicodeChar)
             code: rune = rune(unit)
@@ -177,9 +201,12 @@ ConsoleKeyBytesTest :: proc(t: ^testing.T) {
     testing.expect_value(t, string(out[:ConsoleKeyBytes(records, false, out[:])]), "a\nb\r")
     // keys behind the batch make its last Return a paste too
     testing.expect_value(t, string(out[:ConsoleKeyBytes(records[3:], true, out[:])]), "\n")
-    // arrows give nothing, Backspace is DEL, a letter with a diaeresis is two bytes, a pair of surrogates one character of four
-    records = {press(0x25, 0), press(windows.VK_BACK, 8), press(0x41, 0xE4)}
+    // Backspace is DEL, a letter with a diaeresis is two bytes, a pair of surrogates one character of four
+    records = {press(windows.VK_BACK, 8), press(0x41, 0xE4)}
     testing.expect_value(t, string(out[:ConsoleKeyBytes(records, false, out[:])]), "\x7f\xc3\xa4")
+    // the cursor keys as a terminal sends them
+    records = {press(windows.VK_LEFT, 0), press(windows.VK_UP, 0), press(windows.VK_HOME, 0), press(windows.VK_DELETE, 0), press(windows.VK_RIGHT, 0, {.LEFT_CTRL_PRESSED})}
+    testing.expect_value(t, string(out[:ConsoleKeyBytes(records, false, out[:])]), "\x1b[D\x1b[A\x1b[H\x1b[3~\x1b[1;5C")
     records = {press(0, 0xD83D), press(0, 0xDE00)}
     testing.expect_value(t, string(out[:ConsoleKeyBytes(records, false, out[:])]), "\xf0\x9f\x98\x80")
 }

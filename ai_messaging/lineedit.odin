@@ -9,18 +9,23 @@ import "core:unicode/utf8"
 // Why this exists: a Linux terminal in line mode keeps at most about 4095 bytes of one line and drops the rest before the program
 // reads it, and in line mode Shift+Enter is the same as Enter and a paste is one message per line. The tool switches the terminal
 // to hand over every key (`keys`) and this does the editing and the echo. It reads what a terminal sends:
-//   Enter (CR)                       sends the message
+//   Enter (CR)                       sends the message (the whole text, wherever the cursor is)
 //   Shift/Ctrl/Alt+Enter, Ctrl+J     a new line (the terminal must report the modifier: kitty keyboard protocol `ESC [ 13 ; 2 u`
 //                                    or xterm `ESC [ 27 ; 2 ; 13 ~`, which the tool asks for; Alt+Enter is ESC CR)
-//   a `\` at the end, then Enter     a new line (works in every terminal)
+//   a `\` before the cursor, Enter   a new line (works in every terminal)
 //   ESC [ 200 ~ ... ESC [ 201 ~      a paste (bracketed paste): its line breaks are new lines, not sends
-//   Backspace, Ctrl+U (this line), Ctrl+W (a word), Ctrl+D (end, on an empty text), Ctrl+C
-// Not done: moving the cursor inside the text (the arrow keys, Home, End are taken and ignored), wide characters count as one column.
+//   Left, Right, Up, Down            the cursor (Up and Down go by line breaks, not by what the terminal wrapped)
+//   Ctrl+Left/Right, Alt+Left/Right  a word; Home, End, Ctrl+A, Ctrl+E: start and end of this line
+//   Backspace, Delete, Ctrl+U (to the start of this line), Ctrl+K (to its end), Ctrl+W (the word before), Ctrl+D (Delete; the end on an empty text), Ctrl+C
+// Everything that changes the text is redrawn from the change on with escape sequences (move to a column, up or down, wipe to the end of
+// the screen), so the echo needs the width of the terminal (`width`) for a text that wrapped. The text is assumed to start at the first column.
+// Not done: wide characters count as one column, a tab as one, no history.
 // In line mode (`keys` false: a pipe, or a terminal that does its own editing) the bytes are only collected up to the line end.
 
 LineEdit :: struct {
     text: []byte,                // the caller's buffer: the message is built here (a line break is a LF)
     count: int,
+    cursor: int,                 // where the next key acts, at the start of a character
     keys: bool,
     width: int,                  // columns of the terminal, 0 when unknown; the caller keeps it current (it changes when the window does)
     too_long: bool,              // bytes were dropped: the message must not be sent
@@ -28,8 +33,8 @@ LineEdit :: struct {
     after_return: bool,          // in a paste: a CR was just taken, an LF after it is the same line break
     seq: [24]byte,               // the escape sequence being read
     seq_length: int,
-    out: [96]byte,               // what to print for the last byte (keys only)
-    out_length: int,
+    out: []byte,                 // the caller's buffer for what to print (keys only): kept for 2 * len(text) + 64 bytes at least per key
+    out_length: int,             // grows with every key; the caller prints out[:out_length] and sets it to 0 (before it gets too near len(out))
 }
 
 LineEditEvent :: enum {
@@ -41,6 +46,7 @@ LineEditEvent :: enum {
 
 LineEditClear :: proc(e: ^LineEdit) {
     e.count = 0
+    e.cursor = 0
     e.too_long = false
     e.seq_length = 0
     e.after_return = false
@@ -49,6 +55,19 @@ LineEditClear :: proc(e: ^LineEdit) {
 LineEditPut :: proc(e: ^LineEdit, text: string) {
     for b in transmute([]byte)text {
         if e.out_length < len(e.out) {
+            e.out[e.out_length] = b
+            e.out_length += 1
+        }
+    }
+}
+
+// Text for the screen: a line break is CR LF.
+@(private = "file")
+LineEditPutText :: proc(e: ^LineEdit, text: []byte) {
+    for b in text {
+        if b == '\n' {
+            LineEditPut(e, "\r\n")
+        } else if e.out_length < len(e.out) {
             e.out[e.out_length] = b
             e.out_length += 1
         }
@@ -87,117 +106,255 @@ LineEditPosition :: proc(text: []byte, width: int) -> (row: int, column: int) {
     return
 }
 
-// After the text got shorter (from `old` bytes): move back and wipe what is no longer there. Needs the width for a text that wrapped.
+// Puts the screen cursor on (row, column) of the text, from a cursor that is on row `from_row`.
 @(private = "file")
-LineEditRedraw :: proc(e: ^LineEdit, old: int) {
-    if e.count == old {
+LineEditMove :: proc(e: ^LineEdit, from_row: int, row: int, column: int) {
+    if row > from_row {
+        LineEditPutNumber(e, row - from_row, "B")
+    } else if row < from_row {
+        LineEditPutNumber(e, from_row - row, "A")
+    }
+    // a filled last column is where the cursor waits: on the last character
+    LineEditPutNumber(e, column if e.width > 0 && column == e.width else column + 1, "G")
+}
+
+@(private = "file")
+LineEditPrevious :: proc(e: ^LineEdit, index: int) -> int {
+    i: int = max(index - 1, 0)
+    for i > 0 && !LineEditStarts(e.text[i]) {
+        i -= 1
+    }
+    return i
+}
+
+@(private = "file")
+LineEditNext :: proc(e: ^LineEdit, index: int) -> int {
+    i: int = min(index + 1, e.count)
+    for i < e.count && !LineEditStarts(e.text[i]) {
+        i += 1
+    }
+    return i
+}
+
+@(private = "file")
+LineEditLineStart :: proc(e: ^LineEdit, index: int) -> int {
+    i: int = index
+    for i > 0 && e.text[i - 1] != '\n' {
+        i -= 1
+    }
+    return i
+}
+
+@(private = "file")
+LineEditLineEnd :: proc(e: ^LineEdit, index: int) -> int {
+    i: int = index
+    for i < e.count && e.text[i] != '\n' {
+        i += 1
+    }
+    return i
+}
+
+@(private = "file")
+LineEditSpace :: proc(b: byte) -> bool {
+    return b == ' ' || b == '\n'
+}
+
+@(private = "file")
+LineEditWordBefore :: proc(e: ^LineEdit, index: int) -> int {
+    i: int = index
+    for i > 0 && LineEditSpace(e.text[i - 1]) {
+        i -= 1
+    }
+    for i > 0 && !LineEditSpace(e.text[i - 1]) {
+        i -= 1
+    }
+    return i
+}
+
+@(private = "file")
+LineEditWordAfter :: proc(e: ^LineEdit, index: int) -> int {
+    i: int = index
+    for i < e.count && LineEditSpace(e.text[i]) {
+        i += 1
+    }
+    for i < e.count && !LineEditSpace(e.text[i]) {
+        i += 1
+    }
+    return i
+}
+
+// The cursor goes to `index`, nothing else changes.
+@(private = "file")
+LineEditGo :: proc(e: ^LineEdit, index: int) {
+    if index == e.cursor {
         return
     }
-    row_old, _ := LineEditPosition(e.text[:old], e.width)
-    row, column := LineEditPosition(e.text[:e.count], e.width)
-    if row_old > row {
-        LineEditPutNumber(e, row_old - row, "A")
+    from_row, _ := LineEditPosition(e.text[:e.cursor], e.width)
+    row, column := LineEditPosition(e.text[:index], e.width)
+    e.cursor = index
+    LineEditMove(e, from_row, row, column)
+    if e.width > 1 && column == e.width && index == e.count {
+        // at the end of a full row the terminal waits to wrap: write the last character again to be in that state, as after typing it
+        LineEditPutText(e, e.text[LineEditPrevious(e, index):index])
     }
-    pending: bool = e.width > 1 && column == e.width && e.count > 0     // the last column is filled: the character there is printed again after the wipe
-    LineEditPutNumber(e, column if pending else column + 1, "G")
+}
+
+// The screen after the text changed from `start` on: move there, wipe, write the rest, put the cursor back.
+@(private = "file")
+LineEditRepaint :: proc(e: ^LineEdit, from_row: int, from: int) {
+    start: int = from
+    for start > 0 && start < e.count && !LineEditStarts(e.text[start]) {
+        start -= 1                                       // inside a character: from its first byte
+    }
+    row, column := LineEditPosition(e.text[:start], e.width)
+    if e.width > 1 && column == e.width && start > 0 {
+        // the next character would wrap: wipe from the character before instead, a cursor cannot wait after the last column
+        start = LineEditPrevious(e, start)
+        row, column = LineEditPosition(e.text[:start], e.width)
+    }
+    LineEditMove(e, from_row, row, column)
     LineEditPut(e, "\x1b[J")
-    if pending {
-        start: int = e.count - 1
-        for start > 0 && !LineEditStarts(e.text[start]) {
-            start -= 1
-        }
-        LineEditPut(e, string(e.text[start:e.count]))
+    LineEditPutText(e, e.text[start:e.count])
+    if e.cursor < e.count {
+        end_row, _ := LineEditPosition(e.text[:e.count], e.width)
+        cursor_row, cursor_column := LineEditPosition(e.text[:e.cursor], e.width)
+        LineEditMove(e, end_row, cursor_row, cursor_column)
     }
 }
 
+// Text[a:b] becomes `insert`, the cursor goes after it. Every change of the text is this.
 @(private = "file")
-LineEditAppend :: proc(e: ^LineEdit, b: byte) -> bool {
-    if e.count == len(e.text) {
+LineEditReplace :: proc(e: ^LineEdit, a: int, b: int, insert: []byte) {
+    if e.count - (b - a) + len(insert) > len(e.text) {
         e.too_long = true
-        return false
+        return
     }
-    e.text[e.count] = b
-    e.count += 1
-    return true
-}
-
-@(private = "file")
-LineEditPop :: proc(e: ^LineEdit) {
-    for e.count > 0 {
-        e.count -= 1
-        if LineEditStarts(e.text[e.count]) {
-            break
-        }
+    appending: bool = a == e.count && b == a && e.cursor == e.count
+    from_row: int
+    if !appending {
+        from_row, _ = LineEditPosition(e.text[:e.cursor], e.width)
     }
-}
-
-@(private = "file")
-LineEditText :: proc(e: ^LineEdit, b: byte) {
-    if LineEditAppend(e, b) {
-        LineEditPut(e, string([]byte{b}))
+    copy(e.text[a + len(insert):], e.text[b:e.count])
+    copy(e.text[a:], insert)
+    e.count += len(insert) - (b - a)
+    e.cursor = a + len(insert)
+    if appending {
+        LineEditPutText(e, insert)                       // typing at the end needs no redraw
+        return
     }
+    LineEditRepaint(e, from_row, a)
 }
 
 @(private = "file")
 LineEditNewline :: proc(e: ^LineEdit) {
-    if LineEditAppend(e, '\n') {
-        LineEditPut(e, "\r\n")
-    }
+    LineEditReplace(e, e.cursor, e.cursor, []byte{'\n'})
 }
 
 @(private = "file")
-LineEditBackspace :: proc(e: ^LineEdit) {
-    old: int = e.count
-    LineEditPop(e)
-    LineEditRedraw(e, old)
-}
-
-// Ctrl+U: this line only (back to the last line break); at the start of a line it takes the break away.
-@(private = "file")
-LineEditClearLine :: proc(e: ^LineEdit) {
-    old: int = e.count
-    if e.count > 0 && e.text[e.count - 1] == '\n' {
-        e.count -= 1
-    } else {
-        for e.count > 0 && e.text[e.count - 1] != '\n' {
-            e.count -= 1
-        }
-    }
-    LineEditRedraw(e, old)
-}
-
-@(private = "file")
-LineEditWord :: proc(e: ^LineEdit) {
-    old: int = e.count
-    for e.count > 0 && e.text[e.count - 1] == ' ' {
-        e.count -= 1
-    }
-    for e.count > 0 && e.text[e.count - 1] != ' ' && e.text[e.count - 1] != '\n' {
-        e.count -= 1
-    }
-    if e.count == old && e.count > 0 {
-        e.count -= 1                                     // a line break alone
-    }
-    LineEditRedraw(e, old)
+LineEditType :: proc(e: ^LineEdit, b: byte) {
+    LineEditReplace(e, e.cursor, e.cursor, []byte{b})
 }
 
 // Enter: sends, except after a `\` that is taken for a line break.
 @(private = "file")
 LineEditEnter :: proc(e: ^LineEdit) -> LineEditEvent {
-    if e.count > 0 && e.text[e.count - 1] == '\\' {
-        old: int = e.count
-        e.count -= 1
-        LineEditRedraw(e, old)
-        LineEditNewline(e)
+    if e.cursor > 0 && e.text[e.cursor - 1] == '\\' {
+        LineEditReplace(e, e.cursor - 1, e.cursor, []byte{'\n'})
         return .NONE
     }
+    LineEditGo(e, e.count)
     LineEditPut(e, "\r\n")
     return .LINE
 }
 
+// A line up or down: the same character column, as far as the other line goes.
 @(private = "file")
-LineEditEnd :: proc(e: ^LineEdit) -> LineEditEvent {
-    return .END if e.count == 0 else .NONE
+LineEditVertical :: proc(e: ^LineEdit, up: bool) {
+    start: int = LineEditLineStart(e, e.cursor)
+    column: int
+    for b in e.text[start:e.cursor] {
+        if LineEditStarts(b) {
+            column += 1
+        }
+    }
+    other: int
+    end: int
+    if up {
+        if start == 0 {
+            return
+        }
+        other = LineEditLineStart(e, start - 1)
+        end = start - 1
+    } else {
+        end = LineEditLineEnd(e, e.cursor)
+        if end >= e.count {
+            return
+        }
+        other = end + 1
+        end = LineEditLineEnd(e, other)
+    }
+    target: int = other
+    for _ in 0 ..< column {
+        if target >= end {
+            break
+        }
+        target = LineEditNext(e, target)
+    }
+    LineEditGo(e, min(target, end))
+}
+
+// A key with Ctrl, by its letter (a control byte arrives as the same).
+@(private = "file")
+LineEditControl :: proc(e: ^LineEdit, letter: byte) -> LineEditEvent {
+    switch letter {
+    case 'c':
+        return .INTERRUPT
+    case 'd':
+        if e.count == 0 {
+            return .END
+        }
+        LineEditReplace(e, e.cursor, LineEditNext(e, e.cursor), nil)
+    case 'a':
+        LineEditGo(e, LineEditLineStart(e, e.cursor))
+    case 'e':
+        LineEditGo(e, LineEditLineEnd(e, e.cursor))
+    case 'b':
+        LineEditGo(e, LineEditPrevious(e, e.cursor))
+    case 'f':
+        LineEditGo(e, LineEditNext(e, e.cursor))
+    case 'j':
+        LineEditNewline(e)
+    case 'k':
+        end: int = LineEditLineEnd(e, e.cursor)
+        LineEditReplace(e, e.cursor, end + 1 if end == e.cursor && end < e.count else end, nil)
+    case 'u':
+        start: int = LineEditLineStart(e, e.cursor)
+        LineEditReplace(e, start - 1 if start == e.cursor && start > 0 else start, e.cursor, nil)
+    case 'w':
+        start: int = LineEditWordBefore(e, e.cursor)
+        LineEditReplace(e, LineEditPrevious(e, e.cursor) if start == e.cursor else start, e.cursor, nil)
+    }
+    return .NONE
+}
+
+// A cursor key: final is A up, B down, C right, D left, H home, F end; `flags` are the modifiers (alt 2, ctrl 4: a word at a time).
+@(private = "file")
+LineEditArrow :: proc(e: ^LineEdit, final: byte, flags: int) {
+    word: bool = flags & 6 != 0
+    switch final {
+    case 'A':
+        LineEditVertical(e, true)
+    case 'B':
+        LineEditVertical(e, false)
+    case 'C':
+        LineEditGo(e, LineEditWordAfter(e, e.cursor) if word else LineEditNext(e, e.cursor))
+    case 'D':
+        LineEditGo(e, LineEditWordBefore(e, e.cursor) if word else LineEditPrevious(e, e.cursor))
+    case 'H':
+        LineEditGo(e, LineEditLineStart(e, e.cursor))
+    case 'F':
+        LineEditGo(e, LineEditLineEnd(e, e.cursor))
+    }
 }
 
 // A key that came with modifiers (kitty `ESC [ code ; mods u`, xterm `ESC [ 27 ; mods ; code ~`); mods is 1 + shift 1, alt 2, ctrl 4.
@@ -211,24 +368,18 @@ LineEditModified :: proc(e: ^LineEdit, code: int, mods: int) -> LineEditEvent {
         }
         LineEditNewline(e)
     case flags & 4 != 0:
-        switch code {
-        case 'c', 'C':
-            return .INTERRUPT
-        case 'd', 'D':
-            return LineEditEnd(e)
-        case 'u', 'U':
-            LineEditClearLine(e)
-        case 'w', 'W':
-            LineEditWord(e)
-        case 'j', 'J':
-            LineEditNewline(e)
+        if code >= 'A' && code <= 'Z' {
+            return LineEditControl(e, byte(code - 'A' + 'a'))
+        }
+        if code >= 'a' && code <= 'z' {
+            return LineEditControl(e, byte(code))
         }
     case code == 127 || code == 8:
-        LineEditBackspace(e)
+        LineEditReplace(e, LineEditPrevious(e, e.cursor), e.cursor, nil)
     case code >= 32 && flags & 2 == 0:
         encoded, length := utf8.encode_rune(rune(code))
         for i in 0 ..< length {
-            LineEditText(e, encoded[i])
+            LineEditType(e, encoded[i])
         }
     }
     return .NONE
@@ -264,11 +415,19 @@ LineEditSequence :: proc(e: ^LineEdit) -> LineEditEvent {
             e.after_return = false
         case 27:
             return LineEditModified(e, numbers[2], numbers[1])
+        case 3:
+            LineEditReplace(e, e.cursor, LineEditNext(e, e.cursor), nil)
+        case 1, 7:
+            LineEditArrow(e, 'H', 0)
+        case 4, 8:
+            LineEditArrow(e, 'F', 0)
         }
     case 'u':
         return LineEditModified(e, numbers[0], numbers[1])
+    case 'A', 'B', 'C', 'D', 'H', 'F':
+        LineEditArrow(e, final, max(numbers[1], 1) - 1)
     }
-    return .NONE                                         // the arrow keys, Home, End, Delete ...: no cursor movement yet
+    return .NONE
 }
 
 // One byte that is not part of an escape sequence.
@@ -288,37 +447,37 @@ LineEditPlain :: proc(e: ^LineEdit, b: byte) -> LineEditEvent {
         if !(e.in_paste && return_before) {
             LineEditNewline(e)                           // Ctrl+J, or the LF of a pasted CR LF
         }
-    case 0x03:
-        return .INTERRUPT
-    case 0x04:
-        return LineEditEnd(e)
     case 0x7f, 0x08:
-        LineEditBackspace(e)
-    case 0x15:
-        LineEditClearLine(e)
-    case 0x17:
-        LineEditWord(e)
+        LineEditReplace(e, LineEditPrevious(e, e.cursor), e.cursor, nil)
     case 0x1b:
         e.seq[0] = b
         e.seq_length = 1
     case '\t':
-        LineEditText(e, b)
+        LineEditType(e, b)
+    case 1 ..< 0x1b:
+        if !e.in_paste {
+            return LineEditControl(e, b - 1 + 'a')       // Ctrl+A is 1 ... Ctrl+Z is 26
+        }
     case 0 ..< 0x20:
     case:
-        LineEditText(e, b)
+        LineEditType(e, b)
     }
     return .NONE
 }
 
 LineEditByte :: proc(e: ^LineEdit, b: byte) -> LineEditEvent {
-    e.out_length = 0
     if !e.keys {
         switch b {
         case '\n':
             return .LINE
         case '\r':
         case:
-            LineEditAppend(e, b)
+            if e.count < len(e.text) {
+                e.text[e.count] = b
+                e.count += 1
+            } else {
+                e.too_long = true
+            }
         }
         return .NONE
     }
@@ -333,6 +492,12 @@ LineEditByte :: proc(e: ^LineEdit, b: byte) -> LineEditEvent {
         case '\r', '\n':
             e.seq_length = 0                             // Alt+Enter
             LineEditNewline(e)
+        case 'b':
+            e.seq_length = 0                             // Alt+Left on some terminals
+            LineEditArrow(e, 'D', 2)
+        case 'f':
+            e.seq_length = 0
+            LineEditArrow(e, 'C', 2)
         case:
             e.seq_length = 0                             // Alt and a key: the key
             return LineEditPlain(e, b)
@@ -340,7 +505,8 @@ LineEditByte :: proc(e: ^LineEdit, b: byte) -> LineEditEvent {
         return .NONE
     }
     if e.seq[1] == 'O' {
-        e.seq_length = 0                                 // one more byte: F1..F4 or an arrow in application mode
+        e.seq_length = 0                                 // application mode: ESC O and the key (an arrow, Home, End, F1..F4)
+        LineEditArrow(e, b, 0)
         return .NONE
     }
     if e.seq_length == len(e.seq) {
@@ -359,7 +525,8 @@ LineEditByte :: proc(e: ^LineEdit, b: byte) -> LineEditEvent {
 @(test)
 LineEditTest :: proc(t: ^testing.T) {
     buffer: [64]byte
-    e: LineEdit = {text = buffer[:], keys = true}
+    screen: [4096]byte
+    e: LineEdit = {text = buffer[:], out = screen[:], keys = true}
     feed :: proc(e: ^LineEdit, text: string) -> LineEditEvent {
         result: LineEditEvent
         for b in transmute([]byte)text {
@@ -370,61 +537,111 @@ LineEditTest :: proc(t: ^testing.T) {
         }
         return result
     }
+    // what was printed since the last call
     shown :: proc(e: ^LineEdit) -> string {
-        return string(e.out[:e.out_length])
+        text: string = string(e.out[:e.out_length])
+        e.out_length = 0
+        return text
+    }
+    typed :: proc(e: ^LineEdit) -> string {
+        return string(e.text[:e.count])
     }
 
     // typing, a wrong letter taken back, then Enter
     testing.expect_value(t, feed(&e, "helx\x7flo\r"), LineEditEvent.LINE)
-    testing.expect_value(t, string(e.text[:e.count]), "hello")
+    testing.expect_value(t, typed(&e), "hello")
     LineEditClear(&e)
 
     // a character of two bytes goes whole, and the screen is told once
     feed(&e, "a\xc3\xa4")
+    shown(&e)
     LineEditByte(&e, 0x7f)
-    testing.expect_value(t, string(e.text[:e.count]), "a")
+    testing.expect_value(t, typed(&e), "a")
     testing.expect_value(t, shown(&e), "\x1b[2G\x1b[J")
     LineEditClear(&e)
 
     // Shift+Enter (kitty and xterm forms), Ctrl+J, Alt+Enter and a backslash make a new line; plain Enter sends
     feed(&e, "a\x1b[13;2ub\x1b[27;2;13~c\nd\x1b\re\\\r")
-    testing.expect_value(t, string(e.text[:e.count]), "a\nb\nc\nd\ne\n")
+    testing.expect_value(t, typed(&e), "a\nb\nc\nd\ne\n")
     testing.expect_value(t, feed(&e, "f\r"), LineEditEvent.LINE)
-    testing.expect_value(t, string(e.text[:e.count]), "a\nb\nc\nd\ne\nf")
+    testing.expect_value(t, typed(&e), "a\nb\nc\nd\ne\nf")
     LineEditClear(&e)
     testing.expect_value(t, feed(&e, "x\x1b[13u"), LineEditEvent.LINE)
     LineEditClear(&e)
 
     // a paste keeps its line breaks, CR LF counted once, and does not send
     feed(&e, "\x1b[200~one\r\ntwo\nthree\r\x1b[201~")
-    testing.expect_value(t, string(e.text[:e.count]), "one\ntwo\nthree\n")
+    testing.expect_value(t, typed(&e), "one\ntwo\nthree\n")
     testing.expect(t, !e.in_paste)
     LineEditClear(&e)
 
-    // Ctrl+U takes this line, Ctrl+W a word
+    // Ctrl+U takes this line up to the cursor, Ctrl+W a word
     feed(&e, "first\\\rone two  ")
     LineEditByte(&e, 0x17)
-    testing.expect_value(t, string(e.text[:e.count]), "first\none ")
+    testing.expect_value(t, typed(&e), "first\none ")
+    shown(&e)
     LineEditByte(&e, 0x15)
-    testing.expect_value(t, string(e.text[:e.count]), "first\n")
+    testing.expect_value(t, typed(&e), "first\n")
     testing.expect_value(t, shown(&e), "\x1b[1G\x1b[J")
     LineEditByte(&e, 0x15)
-    testing.expect_value(t, string(e.text[:e.count]), "first")
+    testing.expect_value(t, typed(&e), "first")
     testing.expect_value(t, shown(&e), "\x1b[1A\x1b[6G\x1b[J")
     LineEditClear(&e)
 
-    // the keys that are taken and ignored; Ctrl+C and Ctrl+D as reported keys
-    feed(&e, "\x1b[A\x1bOB\x1b[1;5Cx\x1b[3~")
-    testing.expect_value(t, string(e.text[:e.count]), "x")
-    testing.expect_value(t, feed(&e, "\x1b[100;5u"), LineEditEvent.NONE)
+    // Ctrl+C and Ctrl+D as reported keys
+    feed(&e, "x")
+    testing.expect_value(t, feed(&e, "\x1b[100;5u"), LineEditEvent.NONE)   // Ctrl+D with text deletes forward: nothing there
     testing.expect_value(t, feed(&e, "\x1b[99;5u"), LineEditEvent.INTERRUPT)
     LineEditClear(&e)
     testing.expect_value(t, feed(&e, "\x04"), LineEditEvent.END)
     LineEditClear(&e)
 
+    // the cursor: back two characters, a letter goes in the middle and the rest is written again
+    feed(&e, "abc")
+    shown(&e)
+    feed(&e, "\x1b[D\x1b[D")
+    testing.expect_value(t, shown(&e), "\x1b[3G\x1b[2G")
+    feed(&e, "X")
+    testing.expect_value(t, typed(&e), "aXbc")
+    testing.expect_value(t, shown(&e), "\x1b[2G\x1b[JXbc\x1b[3G")
+    // Delete takes the character under the cursor, Backspace the one before
+    feed(&e, "\x1b[3~")
+    testing.expect_value(t, typed(&e), "aXc")
+    feed(&e, "\x7f")
+    testing.expect_value(t, typed(&e), "ac")
+    // Home, End, Right, and Enter sends everything from where the cursor is
+    feed(&e, "\x1b[H\x1b[F\x1b[H\x1b[C")
+    testing.expect_value(t, e.cursor, 1)
+    feed(&e, "\x1bOF")
+    testing.expect_value(t, e.cursor, 2)
+    feed(&e, "\x01")
+    testing.expect_value(t, e.cursor, 0)
+    testing.expect_value(t, feed(&e, "\r"), LineEditEvent.LINE)
+    testing.expect_value(t, typed(&e), "ac")
+    testing.expect_value(t, e.cursor, 2)
+    LineEditClear(&e)
+
+    // words and lines: Ctrl+Left, Alt+b, Ctrl+K, and Up and Down by the character column
+    feed(&e, "one two three\x1b[1;5D")
+    testing.expect_value(t, e.cursor, 8)
+    feed(&e, "\x1bb")
+    testing.expect_value(t, e.cursor, 4)
+    feed(&e, "\x0b")
+    testing.expect_value(t, typed(&e), "one ")
+    feed(&e, "\x1b[F\x1b[13;2uab\x1b[13;2ucdef")
+    testing.expect_value(t, typed(&e), "one \nab\ncdef")
+    feed(&e, "\x1b[A")
+    testing.expect_value(t, e.cursor, 7)                 // end of "ab", the line is shorter
+    feed(&e, "\x1b[A")
+    testing.expect_value(t, e.cursor, 2)                 // column 2 of "one "
+    feed(&e, "\x1b[B\x1b[B")
+    testing.expect_value(t, e.cursor, 10)                // down from column 2 of line 1 to the end of "ab" (7) and on to column 2 of "cdef"
+    LineEditClear(&e)
+
     // a text that wrapped: taking the character in the first column of the second row back goes up
     e.width = 10
     feed(&e, "abcdefghijk")
+    shown(&e)
     LineEditByte(&e, 0x7f)
     testing.expect_value(t, shown(&e), "\x1b[1A\x1b[10G\x1b[Jj")
     LineEditByte(&e, 0x7f)
@@ -439,8 +656,120 @@ LineEditTest :: proc(t: ^testing.T) {
     LineEditClear(&e)
 
     // a terminal that edits itself: bytes are only collected, a CR is no line end
-    plain: LineEdit = {text = buffer[:]}
+    plain: LineEdit = {text = buffer[:], out = screen[:]}
     testing.expect_value(t, feed(&plain, "ab\r\n"), LineEditEvent.LINE)
-    testing.expect_value(t, string(plain.text[:plain.count]), "ab")
+    testing.expect_value(t, typed(&plain), "ab")
     testing.expect_value(t, plain.out_length, 0)
+}
+
+// A small terminal for the test below: the escape sequences the echo uses (up, down, column, wipe to the end of the screen), the wrap that
+// waits for the next character, CR and LF.
+@(private = "file")
+ScreenSim :: struct {
+    cells: [80][16]byte,
+    width: int,
+    row: int,
+    column: int,
+    pending: bool,
+}
+
+@(private = "file")
+ScreenSimFeed :: proc(s: ^ScreenSim, bytes: []byte) {
+    i: int
+    for i < len(bytes) {
+        b: byte = bytes[i]
+        i += 1
+        switch {
+        case b == 0x1b:
+            i += 1                                       // the [
+            number: int
+            for i < len(bytes) && bytes[i] >= '0' && bytes[i] <= '9' {
+                number = number * 10 + int(bytes[i] - '0')
+                i += 1
+            }
+            final: byte = bytes[i]
+            i += 1
+            s.pending = false
+            switch final {
+            case 'A':
+                s.row -= number
+            case 'B':
+                s.row += number
+            case 'G':
+                s.column = number - 1
+            case 'J':
+                for c in s.column ..< s.width {
+                    s.cells[s.row][c] = 0
+                }
+                for r in s.row + 1 ..< len(s.cells) {
+                    s.cells[r] = {}
+                }
+            }
+        case b == '\r':
+            s.column = 0
+            s.pending = false
+        case b == '\n':
+            s.row += 1
+        case:
+            if s.pending {
+                s.row += 1
+                s.column = 0
+                s.pending = false
+            }
+            s.cells[s.row][s.column] = b
+            if s.column == s.width - 1 {
+                s.pending = true
+            } else {
+                s.column += 1
+            }
+        }
+    }
+}
+
+// Random typing and editing at random places: the screen the echo leaves is the text laid out as a terminal does, the cursor is where it is.
+@(test)
+LineEditScreenTest :: proc(t: ^testing.T) {
+    text: [160]byte
+    screen: [8192]byte
+    keys: []string = {"a", "b", "c", " ", "d", "e", "\x7f", "\x7f", "\x1b[3~", "\x1b[D", "\x1b[D", "\x1b[C", "\x1b[H", "\x1b[F", "\x1b[A", "\x1b[B",
+        "\x1b[13;2u", "\x0b", "\x15", "\x17", "\x1b[1;5D", "\x1b[1;5C", "f", "g", " "}
+    for width, round in 3 ..= 12 {
+        seed: u32 = 20261209 + u32(round) * 7919
+        e: LineEdit = {text = text[:], out = screen[:], keys = true, width = width}
+        sim: ScreenSim = {width = width}
+        for step in 0 ..< 1500 {
+            seed = seed * 1664525 + 1013904223
+            key: string = keys[int(seed >> 16) % len(keys)]
+            if e.count > 60 && key != "\x7f" {
+                key = "\x15"                             // keep the text on the 80 rows of the simulated screen
+            }
+            for b in transmute([]byte)key {
+                LineEditByte(&e, b)
+            }
+            ScreenSimFeed(&sim, e.out[:e.out_length])
+            e.out_length = 0
+            // what the screen must show
+            want: ScreenSim = {width = width}
+            row, column: int
+            for b in e.text[:e.count] {
+                if b == '\n' {
+                    row += 1
+                    column = 0
+                } else {
+                    if column == width {
+                        row += 1
+                        column = 0
+                    }
+                    want.cells[row][column] = b
+                    column += 1
+                }
+            }
+            cursor_row, cursor_column := LineEditPosition(e.text[:e.cursor], width)
+            cursor_column = min(cursor_column, width - 1)
+            if sim.cells != want.cells || sim.row != cursor_row || sim.column != cursor_column {
+                testing.expectf(t, false, "width %d step %d key %q: text %q, cursor %d: screen differs (cursor %d,%d want %d,%d)", width, step, key, string(e.text[:e.count]), e.cursor, sim.row, sim.column, cursor_row, cursor_column)
+                break
+            }
+        }
+    }
 }

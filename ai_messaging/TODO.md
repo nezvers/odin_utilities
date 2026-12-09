@@ -23,4 +23,5 @@
 - [x] (medium) A typed line over 4095 bytes was cut by a Linux terminal: amsg now reads the keys itself there (`LineEdit`).
 - [x] (medium) A paste stays one message, Shift+Enter / `\` + Enter / Ctrl+J make a new line (`LineEdit`, both platforms).
 - [ ] (later) Try the typing in a real Windows console (VS Code, cmd, Windows Terminal) and on Linux: Shift+Enter, a paste, a long line; `AMSG_PLAIN_INPUT=1` is the way back.
-- [ ] (low) Move the cursor inside the typed text (arrow keys, Home, End), history with Up; wide characters count as one column.
+- [x] (medium) Move the cursor inside the typed text (arrows, Home, End, words, Delete, Ctrl+K), checked against a simulated terminal.
+- [ ] (low) History of earlier messages with Up (now Up goes to the line above); wide characters and tabs count as one column; output printed while typing is not redrawn.

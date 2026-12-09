@@ -1393,11 +1393,11 @@ AgentCommand :: proc(m: ^ai.Messenger, line: string, spawn: bool, now: i64) {
 ReadLines :: proc() {
     pending: [MAX_LINE]byte
     @(static) chunk: [MAX_LINE]byte                      // a Windows console takes no longer a line than what is asked for here
-    @(static) echo: [8192]byte
+    @(static) echo: [65536]byte                          // what is printed for the keys: one key can redraw the whole message (2 * MAX_LINE)
     // Where the terminal keeps the line itself it cuts it (Linux, about 4095 bytes), takes Shift+Enter for Enter and a paste for many
     // messages: then this program takes every key (AMSG_PLAIN_INPUT=1 keeps the terminal's own way).
     keys: bool = os.get_env("AMSG_PLAIN_INPUT", context.temp_allocator) == "" && ConsoleKeys()
-    edit: ai.LineEdit = {text = pending[:], keys = keys}
+    edit: ai.LineEdit = {text = pending[:], out = echo[:], keys = keys}
     for {
         length, ok := ConsoleRead(chunk[:], keys)
         if !ok {
@@ -1407,23 +1407,14 @@ ReadLines :: proc() {
             width, _, _ := terminal.get_terminal_size()
             edit.width = width
         }
-        echoed: int
         ended: bool
         for b in chunk[:length] {
             event: ai.LineEditEvent = ai.LineEditByte(&edit, b)
-            if keys && edit.out_length > 0 {
-                if echoed + edit.out_length > len(echo) {
-                    os.write(os.stdout, echo[:echoed])
-                    echoed = 0
-                }
-                copy(echo[echoed:], edit.out[:edit.out_length])
-                echoed += edit.out_length
+            if event == .NONE && edit.out_length < len(echo) - 2 * MAX_LINE - 64 {
+                continue                                 // a paste is written in one piece, below
             }
-            if event == .NONE {
-                continue
-            }
-            os.write(os.stdout, echo[:echoed])           // what was typed shows before anything else is printed
-            echoed = 0
+            os.write(os.stdout, echo[:edit.out_length])  // what was typed shows before anything else is printed
+            edit.out_length = 0
             switch event {
             case .LINE:
                 if edit.too_long {
@@ -1440,7 +1431,8 @@ ReadLines :: proc() {
             case .NONE:
             }
         }
-        os.write(os.stdout, echo[:echoed])
+        os.write(os.stdout, echo[:edit.out_length])
+        edit.out_length = 0
         if ended {
             break
         }
