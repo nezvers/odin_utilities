@@ -16,6 +16,18 @@
             }
         },
         {
+            "label": "Build mux1",
+            "type": "shell",
+            "command": "odin build tool/mux1 -strict-style -vet -out:${config:project_name}_mux1.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build tool/mux1 -strict-style -vet -out:${config:project_name}_mux1.bin -debug"
+            },
+            "osx": {
+                "command": "odin build tool/mux1 -strict-style -vet -out:${config:project_name}_mux1.bin -debug"
+            }
+        },
+        {
             "label": "Build Tests",
             "type": "shell",
             "command": "odin build . -strict-style -vet -build-mode:test -out:${config:project_name}_test.exe -debug",
