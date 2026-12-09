@@ -1480,10 +1480,10 @@ ReadLines :: proc() {
 
 // The messages typed in a terminal are kept between runs (Up finds them again): in the settings folder of the user, one file. A line that
 // starts with `--` is a command and may carry a password (`--password`, `--owner-password`), so it is not written there; it is still in
-// the memory of this run, and neither is an answer of one character (1, 2, 3). AMSG_NO_HISTORY=1 keeps nothing.
+// the memory of this run, and neither is an answer of one character (1, 2, 3). It is off: AMSG_HISTORY=1 turns it on.
 HistoryLoad :: proc(edit: ^ai.LineEdit) -> (path: string) {
-    if os.get_env("AMSG_NO_HISTORY", context.temp_allocator) != "" {
-        return ""
+    if os.get_env("AMSG_HISTORY", context.temp_allocator) != "1" {
+        return ""                                        // off unless asked for: what is typed is not kept on the disk by surprise
     }
     settings, error := os.user_config_dir(context.temp_allocator)
     if error != nil {
