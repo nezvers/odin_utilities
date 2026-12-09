@@ -499,10 +499,12 @@ RulesJudgePath :: proc(rules: ^AllowRules, folder: string, edit: bool, path: str
             if rules.list[i].verb != verb || kind == .NONE || (kind == .EDIT && !edit) || (kind == .READ && edit && verb != .DENY) {
                 continue
             }
-            names: []string = PathPattern(rules, here, pattern, verb) if pattern != "" else nil
+            // `!pattern` is every path except those: `Read(!src/**)` denies reading anywhere outside src
+            negated: bool = strings.has_prefix(pattern, "!")
+            names: []string = PathPattern(rules, here, pattern[1:] if negated else pattern, verb) if pattern != "" else nil
             hits: int
             for k in 0 ..< count {
-                if PathMatches(names, seen[k], fold) {
+                if PathMatches(names, seen[k], fold) != negated {
                     hits += 1
                 }
             }
@@ -905,4 +907,18 @@ RulePathTest :: proc(t: ^testing.T) {
     testing.expect_value(t, RulesJudge(rules, folder, .RUN, "echo x > Cargo.lock"), RuleVerdict.ASK)
     testing.expect_value(t, RulesJudge(rules, folder, .RUN, "git status"), RuleVerdict.ALLOW)
     testing.expect_value(t, RulesJudge(rules, folder, .RUN, "cat notes.txt"), RuleVerdict.ALLOW)
+
+    // `!` turns a rule round: everything except the pattern. A deny for all but src, an allow for all but the vendor folder
+    only: ^AllowRules = new(AllowRules, context.temp_allocator)
+    testing.expect(t, RulesAdd(only, "Read(!src/**)", .DENY))
+    testing.expect(t, RulesAdd(only, "Edit(!vendor/**)"))
+    testing.expect_value(t, look(only, folder, false, "src/a/b.odin"), RuleVerdict.NONE)
+    testing.expect_value(t, look(only, folder, false, "docs/a.md"), RuleVerdict.DENY)
+    testing.expect_value(t, look(only, folder, false, ".env"), RuleVerdict.DENY)
+    testing.expect_value(t, look(only, folder, true, "docs/a.md"), RuleVerdict.DENY)      // a denied read is no change either
+    testing.expect_value(t, look(only, folder, true, "src/a.odin"), RuleVerdict.ALLOW)
+    allow_only: ^AllowRules = new(AllowRules, context.temp_allocator)
+    testing.expect(t, RulesAdd(allow_only, "Edit(!vendor/**)"))
+    testing.expect_value(t, look(allow_only, folder, true, "src/a.odin"), RuleVerdict.ALLOW)
+    testing.expect_value(t, look(allow_only, folder, true, "vendor/x.c"), RuleVerdict.NONE)
 }
