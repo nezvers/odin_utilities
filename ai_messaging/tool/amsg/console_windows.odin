@@ -6,3 +6,11 @@ import "core:sys/windows"
 ConsoleUtf8 :: proc() {
     windows.SetConsoleOutputCP(.UTF8)
 }
+
+// The Windows console has no 4095 limit (the read size decides), so its own line editing stays.
+ConsoleKeys :: proc() -> bool {
+    return false
+}
+
+ConsoleRestore :: proc() {
+}

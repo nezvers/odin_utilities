@@ -20,4 +20,6 @@
 - [ ] (low) A plain "no" interrupts the turn instead of only telling the agent to stop.
 - [x] (medium) A tool call's answer arrived only when an unrelated program ended: it had inherited the connection (the `EmbedSessionTest` failure of run 48158447136).
 - [x] (high) A typed line was cut at 1024 bytes without a word.
-- [ ] (medium) Send several pasted lines as one message to the agent (also gets past the 4095 characters a Linux terminal keeps of a line).
+- [x] (medium) A typed line over 4095 bytes was cut by a Linux terminal: amsg now reads the keys itself there (`LineEdit`).
+- [ ] (medium) Send several pasted lines as one message to the agent.
+- [ ] (low) Line editing of our own on Linux has no arrow keys or history (line mode had none either).

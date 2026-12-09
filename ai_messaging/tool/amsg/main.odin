@@ -127,7 +127,7 @@ main :: proc() {
                 if other == "--check" {
                     up_to_date, text := ai.VersionCheck()
                     fmt.println(text)
-                    os.exit(0 if up_to_date else 1)
+                    Exit(0 if up_to_date else 1)
                 }
             }
             return
@@ -142,7 +142,7 @@ main :: proc() {
     if ai.HelpInAgent() {
         // run from inside an agent (it was given a shell): this program is for people, an agent has its channel tools
         fmt.eprint(ai.HelpAgent())
-        os.exit(2)
+        Exit(2)
     }
     config: ai.MessengerConfig
     session_config: ai.SessionConfig = {agent_command = "claude", agent_dir = "agent_files"}
@@ -193,7 +193,7 @@ main :: proc() {
             i += 1
             if i >= len(arguments) {
                 fmt.eprintln("--derp-host needs a name, for example derp.example.com or derp.example.com:8443")
-                os.exit(2)
+                Exit(2)
             }
             use_derp = true
             config.derp_server = p2p.DERP_CUSTOM
@@ -223,7 +223,7 @@ main :: proc() {
             i += 1
             if i >= len(arguments) || exclude_count >= MAX_EXCLUDES {
                 fmt.eprintln("--exclude needs a name (or *.ext), at most 28 of them")
-                os.exit(2)
+                Exit(2)
             }
             excludes[exclude_count] = arguments[i]
             exclude_count += 1
@@ -249,7 +249,7 @@ main :: proc() {
             i += 1
             if i >= len(arguments) || strings.has_prefix(arguments[i], "--") {
                 fmt.eprintln("--log needs a folder for the log of this instance")
-                os.exit(2)
+                Exit(2)
             }
             session_config.log_dir = arguments[i]
         case "--prompts", "--prompt":
@@ -264,14 +264,14 @@ main :: proc() {
             }
             if !ok {
                 fmt.eprintfln("%s: %s", argument, message)
-                os.exit(2)
+                Exit(2)
             }
             fmt.eprintln(message)                          // (names the sections a newer file has and this build left out)
         case "--embed":
             i += 1
             if i >= len(arguments) || strings.has_prefix(arguments[i], "--") {
                 fmt.eprintln("--embed needs the name of the member whose agent works here")
-                os.exit(2)
+                Exit(2)
             }
             embed_name = arguments[i]
             if i + 1 < len(arguments) && !strings.has_prefix(arguments[i + 1], "--") && config.channel != "" {
@@ -283,7 +283,7 @@ main :: proc() {
             word: string = arguments[i] if i < len(arguments) else ""
             if word != "ask" && word != "all" {
                 fmt.eprintln("--agent-allow needs ask or all")
-                os.exit(2)
+                Exit(2)
             }
             session_config.agent_allow_all = word == "all"
         case "--embed-allow":
@@ -291,7 +291,7 @@ main :: proc() {
             allow, allow_ok := ai.EmbedAllowFromText(arguments[i] if i < len(arguments) else "")
             if !allow_ok {
                 fmt.eprintln("--embed-allow needs ask, read, edit or all")
-                os.exit(2)
+                Exit(2)
             }
             session_config.embed_allow = allow
         case "--embed-dir":
@@ -301,7 +301,7 @@ main :: proc() {
             i += 1
             if i >= len(arguments) || strings.has_prefix(arguments[i], "--") {
                 fmt.eprintfln("%s needs the name of a member", argument)
-                os.exit(2)
+                Exit(2)
             }
             append(&lend_names if argument == "--lend" else &control_names, arguments[i])
         case "--owner-password":
@@ -312,7 +312,7 @@ main :: proc() {
             ask_text = arguments[i] if i < len(arguments) else ""
             if ask_text == "" {
                 fmt.eprintln("--ask needs the line for the agent")
-                os.exit(2)
+                Exit(2)
             }
         case "--headless":
             headless = true                                  // no keyboard: do not read the standard input, run until closed (remote.odin)
@@ -320,7 +320,7 @@ main :: proc() {
             i += 1
             if i >= len(arguments) || strings.has_prefix(arguments[i], "--") {
                 fmt.eprintln("--remote needs the name of the member that may control this device")
-                os.exit(2)
+                Exit(2)
             }
             append(&remote_names, arguments[i])
         case "--remote-dir":
@@ -331,7 +331,7 @@ main :: proc() {
             seconds, seconds_ok := strconv.parse_int(arguments[i] if i < len(arguments) else "")
             if !seconds_ok || seconds < 1 {
                 fmt.eprintln("--remote-timeout needs a number of seconds")
-                os.exit(2)
+                Exit(2)
             }
             session_config.remote_timeout_ms = i64(seconds) * 1000
         case "--allow-remote-agent":
@@ -341,7 +341,7 @@ main :: proc() {
             mode, trusted, trust_message, trust_ok := ai.SessionParseTrust(arguments[i] if i < len(arguments) else "")
             if !trust_ok {
                 fmt.eprintln(trust_message)
-                os.exit(2)
+                Exit(2)
             }
             session_config.trust = mode
             session_config.trusted = strings.clone(trusted)
@@ -350,7 +350,7 @@ main :: proc() {
             mode, mode_ok := ListenFromText(arguments[i] if i < len(arguments) else "")
             if !mode_ok {
                 fmt.eprintln("--listen needs mentions, all or none")
-                os.exit(2)
+                Exit(2)
             }
             session_config.listen = mode
         case "--max-mb":
@@ -358,13 +358,13 @@ main :: proc() {
             megabytes, ok := strconv.parse_int(arguments[i] if i < len(arguments) else "")
             if !ok || megabytes < 0 {
                 fmt.eprintln("--max-mb needs a number")
-                os.exit(2)
+                Exit(2)
             }
             config.max_file_size = u64(megabytes) * 1024 * 1024
         case:
             if strings.has_prefix(argument, "--") || config.channel != "" {
                 fmt.eprintfln("unknown argument %s", argument)
-                os.exit(2)
+                Exit(2)
             }
             config.channel = argument
         }
@@ -377,14 +377,14 @@ main :: proc() {
         // a name alone is no proof of who is behind it; the password of the channel is what keeps a stranger from taking the name
         if config.password == "" {
             fmt.eprintln("--remote NAME gives the member of that name control of this device whenever they join: that needs a --password (or AMSG_PASSWORD) on the channel")
-            os.exit(2)
+            Exit(2)
         }
         session_config.remote_names = strings.join(remote_names[:], ",")
     }
     if len(lend_names) > 0 {
         if config.password == "" {
             fmt.eprintln("--lend NAME gives that name an agent on your account without asking: that needs a --password (or AMSG_PASSWORD) on the channel")
-            os.exit(2)
+            Exit(2)
         }
         session_config.lend_names = strings.join(lend_names[:], ",")
     }
@@ -394,18 +394,18 @@ main :: proc() {
     }
     if embed_name != "" && autostart_agent {
         fmt.eprintln("--embed and --agent do not go together: one agent per terminal")
-        os.exit(2)
+        Exit(2)
     }
     if ask_text != "" {
         if embed_name == "" && !autostart_agent {
             fmt.eprintln("--ask needs an agent to ask: --embed <member>, or --agent")
-            os.exit(2)
+            Exit(2)
         }
         headless = true                                      // one line in, the answer out: the standard input is nobody's
     }
     if config.channel == "" {
         fmt.eprintln("amsg --help lists everything. usage: amsg <channel> [--name N] [--dir received] [--auto-accept] [--host | --guest] [--no-lan] [--stun] [--max-mb N] [--json] [--exclude name] [--include-git] [--keep-exec] [--derp [N] | --derp-host name] [--derp-only] [--auto-reconnect] [--password P] [--agent [model]] [--agent-model M] [--agent-cmd claude] [--agent-tools Read,Glob] [--agent-dir agent_files] [--listen mentions|all|none] [--agent-trust ask|members|name,name] [--allow-remote-agent]")
-        os.exit(2)
+        Exit(2)
     }
     if include_git {
         for i in 0 ..< exclude_count {
@@ -461,12 +461,12 @@ main :: proc() {
         }
     } else if use_derp && config.derp_server != p2p.DERP_CUSTOM && (config.derp_server < 1 || config.derp_server > len(p2p.DERP_SERVERS)) {
         fmt.eprintfln("--derp N: N is 1..%d", len(p2p.DERP_SERVERS))
-        os.exit(2)
+        Exit(2)
     }
     m: ^ai.Messenger = new(ai.Messenger)
     if !ai.MessengerOpen(m, config, p2p.LinkNow()) {
         fmt.eprintln("cannot open the UDP socket")
-        os.exit(1)
+        Exit(1)
     }
     Detail(fmt.tprintf("channel \"%s\" as %s, finding addresses%s...", config.channel, config.name, " and looking for a host" if config.role != .HOST else ""))
     launch.messenger.derp_server = config.derp_server        // the relay that was picked
@@ -488,7 +488,7 @@ main :: proc() {
         message, ok := ai.EmbedStart(session, embed_name, embed_model, p2p.LinkNow())
         if !ok {
             fmt.eprintln(message)
-            os.exit(2)
+            Exit(2)
         }
         Detail(message)
     }
@@ -570,10 +570,10 @@ SetupWizard :: proc() -> []string {
     wizard: ai.Wizard = {read = WizardReadLine, say = WizardSay, default_name = name}
     if !ai.WizardRun(&wizard) {
         fmt.eprintln("the wizard was not finished")
-        os.exit(2)
+        Exit(2)
     }
     if !wizard.start {
-        os.exit(0)
+        Exit(0)
     }
     // the passwords travel in the environment of this process, as they would if typed there
     os.set_env("AMSG_PASSWORD", wizard.password)
@@ -775,7 +775,7 @@ Loop :: proc(m: ^ai.Messenger, config: ai.MessengerConfig) {
             ai.MessengerClose(m)
             if !ai.MessengerOpen(m, config, now) {
                 Info("cannot reopen the socket")
-                os.exit(1)
+                Exit(1)
             }
             announced_code, reply_shown = false, false
         }
@@ -796,7 +796,7 @@ Loop :: proc(m: ^ai.Messenger, config: ai.MessengerConfig) {
             } else {
                 Info(message)
                 if ask_text != "" {
-                    os.exit(1)                       // there is nobody to ask
+                    Exit(1)                       // there is nobody to ask
                 }
             }
         }
@@ -815,7 +815,7 @@ Loop :: proc(m: ^ai.Messenger, config: ai.MessengerConfig) {
             } else if now >= close_at {
                 ai.SessionClose(session, now)
                 ai.MessengerClose(m)
-                os.exit(0)
+                Exit(0)
             }
         }
         if ask_text != "" {
@@ -874,7 +874,7 @@ AskStep :: proc(m: ^ai.Messenger, now: i64) {
             time.sleep(5 * time.Millisecond)
         }
         ai.MessengerClose(m)
-        os.exit(code)
+        Exit(code)
     }
 }
 
@@ -950,7 +950,7 @@ Command :: proc(m: ^ai.Messenger, raw: string, now: i64) {
     case line == "--quit":
         ai.SessionClose(session, now)
         ai.MessengerClose(m)
-        os.exit(0)
+        Exit(0)
     case strings.has_prefix(line, "--group_msg ") || strings.has_prefix(line, "--group "):
         Say(m, ai.ALL, strings.trim_space(line[strings.index_byte(line, ' ') + 1:]), now)
     case line == "--group_msg" || line == "--group":
@@ -1391,38 +1391,57 @@ AgentCommand :: proc(m: ^ai.Messenger, line: string, spawn: bool, now: i64) {
 
 ReadLines :: proc() {
     pending: [MAX_LINE]byte
-    count: int
     @(static) chunk: [MAX_LINE]byte                      // a Windows console takes no longer a line than what is asked for here
-    too_long: bool
+    // Where the terminal keeps the line itself it cuts it (Linux, about 4095 bytes): then this program takes every key.
+    edit: ai.LineEdit = {text = pending[:], keys = ConsoleKeys()}
     for {
         length, error := os.read(os.stdin, chunk[:])
         if error != nil || length <= 0 {
             break
         }
+        ended: bool
         for b in chunk[:length] {
-            switch b {
-            case '\n':
-                if too_long {
+            event: ai.LineEditEvent = ai.LineEditByte(&edit, b)
+            if edit.keys {
+                EchoKeys(&edit)
+            }
+            switch event {
+            case .LINE:
+                if edit.too_long {
                     // half a message would be taken for the whole one: nothing is sent
                     fmt.printfln("* that line is longer than %d bytes: NOT sent (put it in a file, or send it in parts)", MAX_LINE)
                 } else {
-                    PushLine(pending[:count])
+                    PushLine(pending[:edit.count])
                 }
-                count = 0
-                too_long = false
-            case '\r':
-            case:
-                if count < MAX_LINE {
-                    pending[count] = b
-                    count += 1
-                } else {
-                    too_long = true
-                }
+                ai.LineEditClear(&edit)
+            case .END:
+                ended = true
+            case .NONE:
             }
+        }
+        if ended {
+            break
         }
     }
     sync.mutex_guard(&lines.mutex)
     lines.closed = true
+}
+
+// What the terminal would have shown for the key just taken.
+EchoKeys :: proc(edit: ^ai.LineEdit) {
+    wipe: [3]byte = {'\b', ' ', '\b'}
+    for _ in 0 ..< edit.erase {
+        os.write(os.stdout, wipe[:])
+    }
+    if edit.echo_length > 0 {
+        os.write(os.stdout, edit.echo[:edit.echo_length])
+    }
+}
+
+// Every way out of the program: the terminal is given back as it was found.
+Exit :: proc(code: int) -> ! {
+    ConsoleRestore()
+    os.exit(code)
 }
 
 PushLine :: proc(line: []byte) {
@@ -1446,7 +1465,7 @@ PopLine :: proc(out: []byte) -> (length: int, ok: bool) {
     if lines.count == 0 {
         if lines.closed {
             ai.LogClose(&session.log)
-            os.exit(0)                   // a pipe that ended: nothing left to wait for
+            Exit(0)                   // a pipe that ended: nothing left to wait for
         }
         return
     }

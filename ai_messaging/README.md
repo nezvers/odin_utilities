@@ -223,7 +223,7 @@ ai.MessengerCode(m, buffer[:])  /  ai.MessengerUseCode(m, text, p2p.LinkNow())  
 - Frames the host cannot pass on (receiver queue full) cancel that transfer instead of being lost silently (a lost frame would corrupt a file).
 
 ## 9. Tests
-- `odin test . -strict-style -vet` (71 tests, about 15 s, real loopback sockets; `P2P_LIVE=1` adds two tests over a real relay (a channel, and the two hosts race); delete the `ai_messaging.exe` it leaves behind):
+- `odin test . -strict-style -vet` (72 tests, about 15 s, real loopback sockets; `P2P_LIVE=1` adds two tests over a real relay (a channel, and the two hosts race); delete the `ai_messaging.exe` it leaves behind):
   - frame codec, safe file names, folder stream in any chunking, hostile folder streams, discovery beacon
   - pasted codes + text + a 300 KB file both ways + an empty file
   - three members found by name, forwarding, unique names, a file between guests through the host, ask / answer, a refusal with its reason, a member leaving
@@ -399,7 +399,7 @@ amsg my-team --name me --embed pc --embed-allow all --ask "run the tests and say
 - **The answer shows while it is written.** In `--json` the pieces are `agent_partial` events and the whole text still follows as `agent_text`. Text of a member or a note that arrives in between starts on its own
   line, and the answer goes on after a new `<agent>`. Both ends need a build that has this; an older borrower gets each part when it is finished, as before.
 - **What it knows about your computer:** the system, date, working folder, git branch, the names in the folder, and the `CLAUDE.md` / `AGENTS.md` of the folder and up to 6 folders above it (cut at 4000 bytes each, 10000 together). These are sent to the lender when the session starts, without a question: start in a folder whose instructions the lender may read. Both sides need this build; your own `~/.claude/CLAUDE.md` is not sent.
-- **Long messages:** a typed line reaches the agent whole up to 15360 bytes; a longer one is not sent and amsg says so. A Linux terminal itself keeps only 4095 characters of a line, and every line of a pasted text is a message of its own. Messages to people on the channel stay at 800 bytes.
+- **Long messages:** a typed line reaches the agent whole up to 15360 bytes; a longer one is not sent and amsg says so. On Linux and macOS, in a real terminal, amsg takes over the keyboard line (backspace, Ctrl-U, Ctrl-W work; arrow keys do nothing, no history), because the terminal's own line mode drops everything past about 4095 bytes; the terminal is given back as it was on exit, Ctrl-C and a closed window. Every line of a pasted text is still a message of its own. Messages to people on the channel stay at 800 bytes.
 - **Builds:** amsg prints its build when it starts, and both sides of a borrowed agent warn when the other runs another one (build with `tool/build`, else the commit is "unknown").
 - **Looking around** is done by amsg itself, without a shell: `list_files` (a folder, or every file that fits a pattern such as `src/**/*.odin`) and `search_files` (a regular expression, `path:line: text`). Neither
   follows a link, both leave out `.git`, `node_modules`, `__pycache__` and what the `.gitignore` files at and below the starting folder name (the answer says how many; give such a path to look inside it; `[...]`
