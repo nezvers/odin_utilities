@@ -108,7 +108,7 @@ Run :: proc() -> int {
 
     if DEMO_TEST {
         tui.TuiClose(&screen)                            // so the report lands on a normal terminal
-        fmt.eprintln("terminal:", terminal)
+        fmt.eprintln("terminal:", terminal.answered, "sixel", terminal.sixel, "kitty graphics", terminal.kitty_graphics, "kitty keyboard", terminal.kitty_keyboard, "cell", terminal.cell_width, "x", terminal.cell_height, "name", tui.TerminalVersion(&terminal))
         return DemoReport(&player)
     }
     return 0

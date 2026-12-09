@@ -15,6 +15,9 @@ ParserState :: enum u8 {
     UTF8,
     APC,                                                 // ESC _ ... ESC \ : an answer of the kitty graphics protocol
     APC_ESCAPE,                                          // ESC inside of it
+    DCS_INTRO,                                           // ESC P: the answer to XTVERSION (`ESC P > | name version ESC \`) or Alt+Shift+P
+    DCS,
+    DCS_ESCAPE,
 }
 
 PARAMETERS_MAX :: 8
@@ -39,6 +42,8 @@ Parser :: struct {
     paste_lost: bool,
     apc: [24]byte,                                       // the start of the string
     apc_length: int,
+    dcs: [TERMINAL_VERSION_MAX + 2]byte,                 // the string of a DCS after its `>`: `| name version`
+    dcs_length: int,
     marker: [6]byte,                                     // the last bytes of a paste: they tell when `ESC [ 2 0 1 ~` came
 }
 
@@ -122,6 +127,8 @@ TuiParserByte :: proc(t: ^Tui, b: byte) {
         case '_':
             p.state = .APC
             p.apc_length = 0
+        case 'P':
+            p.state = .DCS_INTRO
         case 0x1b:
             TuiPushEvent(t, Key{code = .ESCAPE})         // Escape twice: the first one was a key
         case:
@@ -134,6 +141,17 @@ TuiParserByte :: proc(t: ^Tui, b: byte) {
         Csi(t, b)
     case .APC, .APC_ESCAPE:
         Apc(t, b)
+    case .DCS_INTRO:
+        if b == '>' {
+            p.state = .DCS
+            p.dcs_length = 0
+        } else {
+            p.state = .GROUND
+            TuiPushEvent(t, Key{code = .CHARACTER, character = 'P', modifiers = {.ALT}})     // it was no answer: Alt+Shift+P
+            Ground(t, b)
+        }
+    case .DCS, .DCS_ESCAPE:
+        Dcs(t, b)
     case .SS3:
         p.state = .GROUND
         keys: string = "ABCDHFPQRS"
@@ -214,6 +232,29 @@ Apc :: proc(t: ^Tui, b: byte) {
     if p.apc_length < len(p.apc) {
         p.apc[p.apc_length] = b
         p.apc_length += 1
+    }
+}
+
+// The string of an XTVERSION answer, up to ESC \: `| xterm(388)`.
+@(private = "file")
+Dcs :: proc(t: ^Tui, b: byte) {
+    p: ^Parser = &t.parser
+    if b == 0x1b {
+        p.state = .DCS_ESCAPE
+        return
+    }
+    if p.state == .DCS_ESCAPE && b == '\\' {
+        p.state = .GROUND
+        if p.dcs_length > 1 && p.dcs[0] == '|' {
+            t.terminal.version_length = min(p.dcs_length - 1, TERMINAL_VERSION_MAX)
+            copy(t.terminal.version[:t.terminal.version_length], p.dcs[1:])
+        }
+        return
+    }
+    p.state = .DCS
+    if p.dcs_length < len(p.dcs) {
+        p.dcs[p.dcs_length] = b
+        p.dcs_length += 1
     }
 }
 
@@ -311,6 +352,8 @@ CsiDone :: proc(t: ^Tui, final: byte) {
     switch {
     case p.less && (final == 'M' || final == 'm'):
         MouseReport(t, final == 'm')
+    case p.question && final == 'u':
+        t.terminal.kitty_keyboard = true                 // `ESC [ ? flags u`: the answer of the kitty keyboard protocol
     case p.question && final == 'c':
         // the answer to "what are you" (DA1), `? 62 ; 4 ; 22 c`: 4 is sixel graphics. It is the last answer a terminal gives to our questions.
         for index in 0 ..< p.parameter_count {
