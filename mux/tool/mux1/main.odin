@@ -128,14 +128,9 @@ Run :: proc() -> int {
         }
         tui.TuiClear(&screen)
         mux.WindowDraw(session.current, &screen, 0, 0)
-        names: strings.Builder = strings.builder_make(context.temp_allocator)
-        for i in 0 ..< session.count {
-            window: ^mux.Window = session.windows[i]
-            last: bool = session.last_count > 0 && session.last[0] == window
-            fmt.sbprintf(&names, " %d:%s%s", window.index, window.name if window.name != "" else "sh", "*" if window == session.current else ("-" if last else ""))
-        }
-        status: string = fmt.tprintf(" [mux]%s   pane %d of %d  (Ctrl+B: c n p l & 0-9 %% \" x o arrows d)", strings.to_string(names), session.current.active + 1, session.current.count)
-        tui.TuiFill(&screen, {0, screen.rows - 1, screen.columns, 1}, ' ', {fg = tui.COLOR_BLACK, bg = tui.COLOR_GREEN})
+        // the status line is the formats of tmux: status-left, then the windows (window-status-format, the current one with its own format)
+        ctx: mux.FormatContext = {&session, session.current, -1}
+        status: string = fmt.tprintf("%s%s", mux.FormatExpand(ctx, "#{E:status-left}"), mux.FormatExpand(ctx, "#{W:#{E:window-status-format} ,#{E:window-status-current-format} }"))
         if startup_message != "" {
             status = fmt.tprintf(" %s", strings.split_lines(startup_message, context.temp_allocator)[0])
         }

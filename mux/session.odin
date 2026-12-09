@@ -15,6 +15,7 @@ Session :: struct {
     current: ^Window,
     last: [SESSION_WINDOWS_MAX]^Window,                  // the latest first
     last_count: int,
+    name: string,                                        // "" is shown as "0" (tmux numbers sessions that have no name)
     columns, rows: int,                                  // the size a new window gets
     next_pane_id: int,
     next_window_id: int,
