@@ -15,6 +15,9 @@ Window :: struct {
     panes: [WINDOW_PANES_MAX]^Pane,
     count: int,
     active: int,                                         // index in `panes`
+    last: [WINDOW_PANES_MAX]int,                         // ids of the panes that were active before, the latest first (tmux's `last_panes`)
+    last_count: int,
+    next_point: int,                                     // the next `active_point` of a pane that becomes active
     next_id: int,
     history_lines: int,
     allocator: mem.Allocator,
@@ -30,6 +33,7 @@ WindowInit :: proc(w: ^Window, columns: int, rows: int, command: []string, histo
         return false
     }
     w.panes[0], w.count, w.next_id = pane, 1, 1
+    w.next_point = 1                                     // the first pane took point 0 when it became active (tmux's counter is global and starts there)
     LayoutInit(&w.layout, w.layout_cells[:], columns, rows, 0)
     return true
 }
@@ -63,17 +67,17 @@ WindowFit :: proc(w: ^Window) {
 
 // Splits the active pane (`.LEFT_RIGHT`: the new one is on the right, `.TOP_BOTTOM`: below) and starts the program in the new pane, which becomes the active one.
 WindowSplit :: proc(w: ^Window, kind: LayoutKind) -> bool {
-    return WindowSplitWith(w, kind, -1, false, false)
+    return WindowSplitWith(w, w.active, kind, -1, false, false, true)
 }
 
-// `size` is the wanted size of the new pane (-1: half), `before` puts it left or above, `full` splits the whole window (tmux's `split-window -l -b -f`).
-WindowSplitWith :: proc(w: ^Window, kind: LayoutKind, size: int, before: bool, full: bool) -> bool {
+// Splits the pane at `target`. `size` is the wanted size of the new pane (-1: half), `before` puts it left or above, `full` splits the whole window (tmux's
+// `split-window -l -b -f`), `focus` makes the new pane the active one (no `-d`).
+WindowSplitWith :: proc(w: ^Window, target: int, kind: LayoutKind, size: int, before: bool, full: bool, focus: bool) -> bool {
     if w.count >= WINDOW_PANES_MAX {
         return false
     }
-    active: ^Pane = WindowActive(w)
     id: int = w.next_id
-    if !LayoutSplit(&w.layout, active.id, kind, id, size, before, full) {
+    if !LayoutSplit(&w.layout, w.panes[target].id, kind, id, size, before, full) {
         return false
     }
     r: tui.Rect = {}
@@ -86,19 +90,52 @@ WindowSplitWith :: proc(w: ^Window, kind: LayoutKind, size: int, before: bool, f
     }
     w.next_id += 1
     // tmux's pane list: the new pane follows the target (precedes it with `before`); a full size split puts it at the end (at the start with `before`)
-    at: int = w.active if before else w.active + 1
+    at: int = target if before else target + 1
     if full {
         at = 0 if before else w.count
     }
+    active_id: int = w.panes[w.active].id
     copy(w.panes[at + 1:w.count + 1], w.panes[at:w.count])
     w.panes[at] = pane
     w.count += 1
-    w.active = at
+    w.active = WindowIndexOfId(w, active_id)
+    if focus {
+        WindowSetActive(w, at)
+    }
     WindowFit(w)
     return true
 }
 
-// Closes a pane; its space goes to a neighbour. False when it was the last (the window is empty then and the caller ends it).
+// Makes the pane at `index` the active one (tmux's `window_set_active_pane`): the one that was active goes on top of the stack of last panes, and the new
+// one counts as the most recently used for the direction search.
+WindowSetActive :: proc(w: ^Window, index: int) {
+    if index == w.active {
+        return
+    }
+    old: int = w.panes[w.active].id
+    WindowLastRemove(w, w.panes[index].id)
+    WindowLastRemove(w, old)
+    copy(w.last[1:w.last_count + 1], w.last[:w.last_count])
+    w.last[0] = old
+    w.last_count += 1
+    w.active = index
+    w.panes[index].active_point = w.next_point
+    w.next_point += 1
+}
+
+@(private)
+WindowLastRemove :: proc(w: ^Window, id: int) {
+    for i in 0 ..< w.last_count {
+        if w.last[i] == id {
+            copy(w.last[i:w.last_count - 1], w.last[i + 1:w.last_count])
+            w.last_count -= 1
+            return
+        }
+    }
+}
+
+// Closes a pane; its space goes to a neighbour. False when it was the last (the window is empty then and the caller ends it). When the pane was the
+// active one, the pane that was active before takes over, else the previous one in the list, else the next (tmux's `window_lost_pane`).
 WindowClosePane :: proc(w: ^Window, index: int) -> bool {
     pane: ^Pane = w.panes[index]
     if w.count == 1 {
@@ -108,14 +145,25 @@ WindowClosePane :: proc(w: ^Window, index: int) -> bool {
         return false
     }
     LayoutClose(&w.layout, pane.id)
+    WindowLastRemove(w, pane.id)
+    active_id: int = w.panes[w.active].id
+    if index == w.active {
+        switch {
+        case w.last_count > 0:
+            active_id = w.last[0]
+            WindowLastRemove(w, active_id)
+        case index > 0:
+            active_id = w.panes[index - 1].id
+        case:
+            active_id = w.panes[index + 1].id
+        }
+    }
     PaneClose(pane)
     free(pane, w.allocator)
     copy(w.panes[index:w.count - 1], w.panes[index + 1:w.count])
     w.count -= 1
     w.panes[w.count] = nil
-    if w.active > index || w.active >= w.count {
-        w.active = max(w.active - 1, 0)
-    }
+    w.active = WindowIndexOfId(w, active_id)
     WindowFit(w)
     return true
 }
@@ -125,34 +173,70 @@ WindowResize :: proc(w: ^Window, columns: int, rows: int) {
     WindowFit(w)
 }
 
-// Selects the neighbour in a direction (dx, dy one of the four unit steps): of the panes that lie that way and touch the active pane's span, the closest.
-WindowSelect :: proc(w: ^Window, dx: int, dy: int) {
-    a: tui.Rect = WindowRect(w, WindowActive(w))
+// The pane next to the one at `index` in a direction, as tmux finds it (`window_pane_find_up/down/left/right`): the panes whose edge touches this pane's
+// edge (one cell of border between) and overlap its span; past the window's edge the search wraps to the opposite edge; of several the most recently
+// active wins. -1 when there is none. (dx, dy) is one of (0, -1), (0, 1), (-1, 0), (1, 0).
+WindowPaneFind :: proc(w: ^Window, index: int, dx: int, dy: int) -> int {
+    a: tui.Rect = WindowRect(w, w.panes[index])
+    // the window is as big as its tree: tmux gives the window the size the layout ended up with when a size was too small for its panes
+    columns, rows: int = w.layout.cells[w.layout.root].sx, w.layout.cells[w.layout.root].sy
+    edge: int
+    switch {
+    case dy < 0:
+        edge = a.y if a.y != 0 else rows + 1
+    case dy > 0:
+        edge = a.y + a.height + 1
+        if edge >= rows {
+            edge = 0
+        }
+    case dx < 0:
+        edge = a.x if a.x != 0 else columns + 1
+    case:
+        edge = a.x + a.width + 1
+        if edge >= columns {
+            edge = 0
+        }
+    }
+    // the span of this pane across the border: columns for up and down, rows for left and right
+    first, last: int = a.y, a.y + a.height
+    if dy != 0 {
+        first, last = a.x, a.x + a.width
+    }
     best: int = -1
-    best_distance: int = max(int)
     for i in 0 ..< w.count {
-        if i == w.active {
+        if i == index {
             continue
         }
         r: tui.Rect = WindowRect(w, w.panes[i])
-        distance: int
-        overlap: bool
+        touches: bool
+        start, end: int
         switch {
-        case dx > 0:
-            distance, overlap = r.x - (a.x + a.width), r.y < a.y + a.height && a.y < r.y + r.height
-        case dx < 0:
-            distance, overlap = a.x - (r.x + r.width), r.y < a.y + a.height && a.y < r.y + r.height
+        case dy < 0:
+            touches, start, end = r.y + r.height + 1 == edge, r.x, r.x + r.width - 1
         case dy > 0:
-            distance, overlap = r.y - (a.y + a.height), r.x < a.x + a.width && a.x < r.x + r.width
+            touches, start, end = r.y == edge, r.x, r.x + r.width - 1
+        case dx < 0:
+            touches, start, end = r.x + r.width + 1 == edge, r.y, r.y + r.height - 1
         case:
-            distance, overlap = a.y - (r.y + r.height), r.x < a.x + a.width && a.x < r.x + r.width
+            touches, start, end = r.x == edge, r.y, r.y + r.height - 1
         }
-        if overlap && distance >= 0 && distance < best_distance {
-            best, best_distance = i, distance
+        if !touches {
+            continue
+        }
+        if !((start < first && end > last) || (start >= first && start <= last) || (end >= first && end <= last)) {
+            continue
+        }
+        if best < 0 || w.panes[i].active_point > w.panes[best].active_point {
+            best = i
         }
     }
-    if best >= 0 {
-        w.active = best
+    return best
+}
+
+// Makes the neighbour in a direction the active pane (nothing when there is none).
+WindowSelect :: proc(w: ^Window, dx: int, dy: int) {
+    if found := WindowPaneFind(w, w.active, dx, dy); found >= 0 {
+        WindowSetActive(w, found)
     }
 }
 
@@ -237,7 +321,7 @@ WindowTest :: proc(t: ^testing.T) {
     WindowSelect(&w, 1, 0)
     testing.expect(t, w.active == 1 || w.active == 2)
     WindowSelect(&w, 0, 1)
-    testing.expect_value(t, w.active, 2)
+    testing.expect_value(t, w.active, 1)                 // below the bottom pane is the top of the window: the search wraps
     testing.expect(t, WindowClosePane(&w, 2))
     testing.expect_value(t, LayoutCount(&w.layout), 2)
     WindowResize(&w, 60, 20)
