@@ -598,6 +598,9 @@ ScreenSubmit :: proc(text: string) {
     if text == "" {
         return
     }
+    if widgets.LogCount(&scr.log) > 0 {
+        widgets.LogAppend(&scr.log, "")                  // an empty line sets what was typed apart from what came before
+    }
     rest: string = text
     for line in strings.split_lines_iterator(&rest) {
         ScreenLine(fmt.tprintf("> %s", line))
