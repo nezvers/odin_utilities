@@ -16,7 +16,8 @@ import tui ".."
 // fixed storage, and the state structs of the widgets take their buffers from you. The Ui holds slices into itself after `UiBegin`: do not copy it.
 
 EVENTS_MAX :: 64                                         // events one frame handles (the rest wait for the next frame)
-OVERLAYS_MAX :: 4
+OVERLAYS_MAX :: 8
+POPUPS_MAX :: 8                                          // popups open at the same time
 CLIPBOARD_MAX :: 4096
 CLICK_MS :: 500                                          // presses this close in time and place are a double or triple click
 
@@ -41,6 +42,7 @@ PointerHold :: enum u8 {
 Overlay :: struct {
     draw: proc(ui: ^Ui, data: rawptr),
     data: rawptr,
+    owner: ^bool,                                        // the `open` flag of the popup (see `UiPopup`): the topmost popup is drawn last
 }
 
 Ui :: struct {
@@ -59,7 +61,12 @@ Ui :: struct {
     popup: ^bool,                                        // `open` of the popup that takes every event, or nil
     popup_events: []tui.Event,
     modal_open: ^bool,                                   // `open` of the modal drawn last frame (set again by the modal drawn now)
-    popup_open: ^bool,                                   // the same for a popup
+    // The popups that are open stack: the one that opened last is on top, takes all events of the frame and is drawn over the others; when it
+    // closes the one under it has the events. `popup_seen` collects the popups drawn this frame (`UiPopup`), `popups` is the stack the frame began with.
+    popups: [POPUPS_MAX]^bool,
+    popup_count: int,
+    popup_seen: [POPUPS_MAX]^bool,
+    popup_seen_count: int,
     pointer_held: PointerHold,
 
     // Kept from frame to frame.
@@ -134,8 +141,8 @@ UiBegin :: proc(ui: ^Ui, now: time.Tick = {}) {
     ToastsBegin(ui, all)
     // An open popup takes every event, even from inside a modal. While a modal is open the widgets drawn before it see no events; `Modal` hands
     // them back.
-    if ui.popup_open != nil && ui.popup_open^ {
-        ui.popup = ui.popup_open
+    if top := UiPopupTop(ui); top != nil {
+        ui.popup = top
         ui.popup_events = all
         ui.events = all[:0]
         ui.handled = ui.handled_store[:0]
@@ -150,7 +157,7 @@ UiBegin :: proc(ui: ^Ui, now: time.Tick = {}) {
         ui.modal_fade = {}                               // closed: it fades in again next time
     }
     ui.modal_open = nil
-    ui.popup_open = nil
+    ui.popup_seen_count = 0
     ui.animating = false
     if ui.theme.background != {} {
         tui.TuiClear(ui.t, ui.theme.background)
@@ -159,10 +166,16 @@ UiBegin :: proc(ui: ^Ui, now: time.Tick = {}) {
 
 // Finishes the frame: the popups, then the tooltip and the toasts, over everything else; sends what was copied.
 UiEnd :: proc(ui: ^Ui) {
+    UiPopupsUpdate(ui)
+    top: ^bool = UiPopupTop(ui)
     tui.TuiClip(ui.t, tui.TuiScreenRect(ui.t))            // not cut by a scroll view
-    for index in 0 ..< ui.overlay_count {
-        overlay: Overlay = ui.overlays[index]
-        overlay.draw(ui, overlay.data)
+    for pass in 0 ..< 2 {                                // the popups under the top one first, then the top one (and what has no popup flag, in the first pass)
+        for index in 0 ..< ui.overlay_count {
+            overlay: Overlay = ui.overlays[index]
+            if (overlay.owner != nil && overlay.owner == top) == (pass == 1) {
+                overlay.draw(ui, overlay.data)
+            }
+        }
     }
     ui.overlay_count = 0
     TooltipDraw(ui)
@@ -174,11 +187,68 @@ UiEnd :: proc(ui: ^Ui) {
 }
 
 // Asks for a popup to be drawn over everything at the end of the frame.
-UiOverlay :: proc(ui: ^Ui, draw: proc(ui: ^Ui, data: rawptr), data: rawptr) {
+UiOverlay :: proc(ui: ^Ui, draw: proc(ui: ^Ui, data: rawptr), data: rawptr, owner: ^bool = nil) {
     if ui.overlay_count < OVERLAYS_MAX {
-        ui.overlays[ui.overlay_count] = {draw, data}
+        ui.overlays[ui.overlay_count] = {draw, data, owner}
         ui.overlay_count += 1
     }
+}
+
+// A popup that is open and drawn this frame says so with the `open` flag of its state (call it with the overlay). The flag is the identity of the
+// popup in the stack. Popups that were open before stay under the new one; more than POPUPS_MAX are ignored.
+UiPopup :: proc(ui: ^Ui, open: ^bool) {
+    for index in 0 ..< ui.popup_seen_count {
+        if ui.popup_seen[index] == open {
+            return
+        }
+    }
+    if ui.popup_seen_count < POPUPS_MAX {
+        ui.popup_seen[ui.popup_seen_count] = open
+        ui.popup_seen_count += 1
+    }
+}
+
+// The popup on top of the stack the frame began with (open and holding the events), nil when none.
+UiPopupTop :: proc(ui: ^Ui) -> ^bool {
+    for index := ui.popup_count - 1; index >= 0; index -= 1 {
+        if ui.popups[index]^ {
+            return ui.popups[index]
+        }
+    }
+    return nil
+}
+
+// The stack for the next frame: the popups still there keep their places, the ones that opened this frame go on top (in the order they were drawn).
+@(private)
+UiPopupsUpdate :: proc(ui: ^Ui) {
+    kept: [POPUPS_MAX]^bool
+    count: int
+    for index in 0 ..< ui.popup_count {
+        open: ^bool = ui.popups[index]
+        for seen_index in 0 ..< ui.popup_seen_count {
+            if ui.popup_seen[seen_index] == open && open^ {
+                kept[count] = open
+                count += 1
+                break
+            }
+        }
+    }
+    for seen_index in 0 ..< ui.popup_seen_count {
+        open: ^bool = ui.popup_seen[seen_index]
+        if !open^ {
+            continue
+        }
+        known: bool
+        for index in 0 ..< count {
+            known ||= kept[index] == open
+        }
+        if !known && count < POPUPS_MAX {
+            kept[count] = open
+            count += 1
+        }
+    }
+    ui.popups = kept
+    ui.popup_count = count
 }
 
 // ---- clicks and the pointer -----------------------------------------------------------------------------------------------------------------------------
