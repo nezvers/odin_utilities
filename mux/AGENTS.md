@@ -16,4 +16,4 @@ What is not obvious from the code. Rules for every library, commands and the map
 - A preset makes the window as big as the tree needs when there are many panes.
 
 ## Tests
-- `odin test mux -strict-style -vet` from odin_utilities; the strings in the tests are from tmux 3.6. `odin run tool/layoutdiff -- 150 <seed> 20` (from `mux`) needs tmux (WSL on Windows, `ODIN_WSL_DISTRO`): seeds 1 to 6 pass. Run it after a change to the arithmetic and turn a difference into a test.
+- `odin test mux -strict-style -vet` from odin_utilities; the strings in the tests are from tmux 3.6. `odin run tool/layoutdiff -- 150 <seed> 20` (from `mux`) needs tmux (WSL on Windows, `ODIN_WSL_DISTRO`): seeds 1 to 6 pass. With a fourth argument `commands` the split, kill and resize steps run through `CommandRunText` on a `Window` of real panes (the tmux command text itself), 40 cases x 20 steps for seeds 1 to 4 pass; use fewer cases, panes are processes. Run it after a change to the arithmetic and turn a difference into a test.
