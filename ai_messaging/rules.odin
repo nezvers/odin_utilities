@@ -618,6 +618,19 @@ RulesJudge :: proc(rules: ^AllowRules, folder: string, kind: QuestionKind, subje
 
 // What option 2 adds when nothing is typed after it, one rule per part, separated by ", ". "" = no option 2.
 RuleSuggestion :: proc(rules: ^AllowRules, folder: string, kind: QuestionKind, subject: string) -> string {
+    if kind == .READ {
+        // a read outside the working folder: the folder of that file, not more (never a whole drive or the root)
+        full, within := PathWithin(folder, subject)
+        names: []string = PathSegments(full)
+        if subject == "" || within || len(names) < 3 {
+            return ""
+        }
+        folder_rule: string = strings.join(names[:len(names) - 1], "/", context.temp_allocator)
+        if strings.contains_any(folder_rule, "*?[]!(),") {      // it would be a pattern, or two rules, or none: type that one yourself
+            return ""
+        }
+        return fmt.tprintf("Read(//%s/**)", folder_rule)
+    }
     if kind != .RUN {
         return "changes in this folder (until you quit)" if kind == .CHANGE else ""
     }
@@ -921,4 +934,19 @@ RulePathTest :: proc(t: ^testing.T) {
     testing.expect(t, RulesAdd(allow_only, "Edit(!vendor/**)"))
     testing.expect_value(t, look(allow_only, folder, true, "src/a.odin"), RuleVerdict.ALLOW)
     testing.expect_value(t, look(allow_only, folder, true, "vendor/x.c"), RuleVerdict.NONE)
+
+    // option 2 of a read outside the folder: its own folder, as a rule that then allows it (and the file next to it), not the folder above
+    outside: string = fmt.aprintf("%s/pathrules_outside_plain", os.temp_dir(context.temp_allocator) or_else ".")
+    defer delete(outside)
+    target: string = fmt.tprintf("%s/notes.txt", outside)
+    testing.expect_value(t, RuleSuggestion(only, folder, .READ, "/tmp/a[1]/notes.txt"), "")
+    suggestion: string = RuleSuggestion(only, folder, .READ, target)
+    testing.expect(t, strings.has_prefix(suggestion, "Read(//") && strings.has_suffix(suggestion, "/**)"), suggestion)
+    testing.expect_value(t, RuleSuggestion(only, folder, .READ, "inside.txt"), "")
+    testing.expect_value(t, RuleSuggestion(only, folder, .READ, ""), "")
+    free: ^AllowRules = new(AllowRules, context.temp_allocator)
+    testing.expect(t, RulesAdd(free, suggestion), suggestion)
+    testing.expect_value(t, RulesJudge(free, folder, .READ, target), RuleVerdict.ALLOW)
+    testing.expect_value(t, RulesJudge(free, folder, .READ, fmt.tprintf("%s/sub/more.txt", outside)), RuleVerdict.ALLOW)
+    testing.expect_value(t, RulesJudge(free, folder, .READ, fmt.tprintf("%s/../other.txt", outside)), RuleVerdict.NONE)
 }
