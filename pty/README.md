@@ -1,0 +1,33 @@
+# pty
+
+## Build and run
+
+Run from the folder of the library (`cd pty`).
+
+```sh
+odin test . -strict-style -vet
+odin check . -no-entry-point -strict-style -vet
+odin run tool/ptyrun -- -t 5 -- cmd /c "echo hello"     # runs a program in a pty, plays its output through `vt`, prints the screen
+```
+
+A pseudo terminal: a program runs as if it had a terminal and this program reads what it shows and writes its keys. POSIX uses `posix_openpt` and `fork`, Windows uses ConPTY. The other half of `vt` (`vt.VtWrite` takes what `PtyRead` returns) for the terminal multiplexer in `tui/docs/MULTIPLEXER.md`.
+
+```odin
+import pty "odin_utilities/pty"
+
+p: pty.Pty
+pty.PtyOpen(&p, {command = {"git", "status"}, columns = 80, rows = 24})    // no command: the shell
+buffer: [4096]byte
+for {
+    count, status := pty.PtyRead(&p, buffer[:])      // never blocks
+    if count > 0 { /* vt.VtWrite(&emulator, buffer[:count]) */ continue }
+    if status == .CLOSED { break }
+    pty.PtyWait(&p, 20)                              // sleeps until there is output
+}
+pty.PtyWrite(&p, {'l', 's', '\r'})                   // keys
+pty.PtyResize(&p, 100, 30)
+alive, code := pty.PtyAlive(&p)
+pty.PtyClose(&p)
+```
+
+`TERM` is `xterm-256color` unless the environment of the config sets it.
