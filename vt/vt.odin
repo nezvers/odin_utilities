@@ -1,0 +1,491 @@
+package vt
+
+import "core:unicode/utf8"
+import tui "../tui"
+import unicode "../unicode_data"
+
+// A terminal emulator: what a program prints (text, control characters, escape sequences) becomes a grid of `tui.Cell` with a history of the
+// lines that scrolled off. It is the other half of `tui`: `tui` parses what a terminal sends (keys), this parses what a program sends (output).
+// A multiplexer pane, a terminal program or a test that wants to know what a program put on the screen is built on it.
+//
+// No allocation: `VtInit` takes the cells, the history and the buffers. One `Vt` is not shared between threads.
+
+PARAMS_MAX :: 24                                         // numbers in one sequence; the rest are dropped
+OSC_MAX :: 512                                           // bytes of an operating system command (a title); the rest is dropped
+COLUMNS_MAX :: 1024                                      // tab stops are kept for this many columns
+
+Mode :: enum u8 {
+    WRAP,                                                // DECAWM: a character past the last column goes to the next line (on at the start)
+    ORIGIN,                                              // DECOM: positions count from the top of the scroll region
+    INSERT,                                              // IRM: printing pushes the rest of the line right
+    NEWLINE,                                             // LNM: a line feed also returns the cursor
+    CURSOR_VISIBLE,                                      // DECTCEM (on at the start)
+    CURSOR_KEYS,                                         // DECCKM: the program wants application cursor keys
+    KEYPAD,                                              // DECKPAM
+    BRACKETED_PASTE,                                     // 2004
+    FOCUS,                                               // 1004
+    MOUSE_CLICK,                                         // 1000
+    MOUSE_DRAG,                                          // 1002
+    MOUSE_ANY,                                           // 1003
+    MOUSE_SGR,                                           // 1006
+    SYNC,                                                // 2026: the program is in the middle of a frame
+}
+
+Modes :: bit_set[Mode;u16]
+
+MODES_START :: Modes{.WRAP, .CURSOR_VISIBLE}
+
+Charset :: enum u8 {
+    ASCII,
+    LINES,                                               // DEC special graphics: box drawing
+}
+
+Cursor :: struct {
+    x, y: int,
+    pending_wrap: bool,                                  // the last column was written: the next character goes to the next line
+    style: tui.Style,                                    // the pen
+    charsets: [2]Charset,                                // G0 and G1
+    shifted: bool,                                       // G1 is in use (SO)
+    origin: bool,
+}
+
+VtConfig :: struct {
+    columns: int,
+    rows: int,
+    cells: []tui.Cell,                                   // at least 2 * columns * rows: the main screen and the alternate screen
+    history: []tui.Cell,                                 // lines * columns (all of it is used as a ring of lines; empty: no history)
+    replies: []byte,                                     // what the emulator answers to the program (device attributes, cursor position)
+}
+
+Vt :: struct {
+    columns: int,
+    rows: int,
+    main: []tui.Cell,
+    alt: []tui.Cell,
+    in_alt: bool,
+
+    history: []tui.Cell,
+    history_columns: int,                                // the width the lines were stored with
+    history_head: int,                                   // the oldest line
+    history_count: int,
+    history_total: int,                                  // lines that ever went there
+
+    cursor: Cursor,
+    saved: Cursor,                                       // DECSC
+    saved_main: Cursor,                                  // the main screen's cursor while the alternate one is shown (1049)
+    modes: Modes,
+    top, bottom: int,                                    // the scroll region (both rows included)
+    tabs: [COLUMNS_MAX]bool,
+
+    // The parser
+    state: State,
+    params: [PARAMS_MAX]int,
+    colon: [PARAMS_MAX]bool,                             // this number was separated from the one before by `:` (a sub parameter)
+    present: [PARAMS_MAX]bool,                           // it was written (an empty one is the default)
+    param_count: int,
+    marker: byte,                                        // `?`, `>`, `=` or `<` right after `CSI`
+    intermediate: byte,                                  // one of ` !"#$%&'()*+,-./` before the final byte
+    utf8_rune: rune,
+    utf8_left: int,
+    osc: [OSC_MAX]byte,
+    osc_length: int,
+    osc_active: bool,                                    // the string being read is an OSC (else DCS, APC, ...)
+    last_printed: rune,
+
+    // What the program asked for, for the owner of the emulator to look at
+    title: [OSC_MAX]byte,
+    title_length: int,
+    title_version: int,                                  // grows with every change of the title
+    bells: int,
+    cursor_shape: int,                                   // DECSCUSR
+    replies: []byte,
+    reply_length: int,
+}
+
+// A cell no program wrote: the screen starts filled with it.
+BLANK :: tui.Cell{}
+
+VtInit :: proc(v: ^Vt, config: VtConfig) -> bool {
+    n: int = config.columns * config.rows
+    if config.columns < 1 || config.rows < 1 || config.columns > COLUMNS_MAX || len(config.cells) < 2 * n {
+        return false
+    }
+    v^ = {
+        columns = config.columns,
+        rows = config.rows,
+        main = config.cells[:n],
+        alt = config.cells[n:2 * n],
+        history = config.history,
+        history_columns = config.columns,
+        replies = config.replies,
+        modes = MODES_START,
+    }
+    VtReset(v)
+    return true
+}
+
+// Everything as at power on (`ESC c`): both screens blank, no history, default modes, tab stops every 8 columns.
+VtReset :: proc(v: ^Vt) {
+    for &cell in v.main {
+        cell = BLANK
+    }
+    for &cell in v.alt {
+        cell = BLANK
+    }
+    v.in_alt = false
+    v.history_head, v.history_count = 0, 0
+    v.cursor = {}
+    v.saved = {}
+    v.saved_main = {}
+    v.modes = MODES_START
+    v.top, v.bottom = 0, v.rows - 1
+    TabsDefault(v)
+    v.state = .GROUND
+    v.utf8_left = 0
+    v.cursor_shape = 0
+}
+
+@(private)
+TabsDefault :: proc(v: ^Vt) {
+    for column in 0 ..< COLUMNS_MAX {
+        v.tabs[column] = column % 8 == 0
+    }
+}
+
+// The rows of the screen that is shown, `columns` cells each.
+VtRow :: proc(v: ^Vt, y: int) -> []tui.Cell {
+    screen: []tui.Cell = v.alt if v.in_alt else v.main
+    return screen[y * v.columns:(y + 1) * v.columns]
+}
+
+VtCell :: proc(v: ^Vt, x: int, y: int) -> tui.Cell {
+    return VtRow(v, y)[x]
+}
+
+VtModes :: proc(v: ^Vt) -> Modes {
+    return v.modes
+}
+
+VtTitle :: proc(v: ^Vt) -> string {
+    return string(v.title[:v.title_length])
+}
+
+// What the program was answered since the last call (bytes for its input: write them to the pty), then forgotten.
+VtTakeReplies :: proc(v: ^Vt) -> []byte {
+    taken: []byte = v.replies[:v.reply_length]
+    v.reply_length = 0
+    return taken
+}
+
+// A new size. What fits stays where it is (no re-wrapping of lines); the cursor and the scroll region are clamped. `cells` must hold twice
+// the new size. The history is kept when the width is the same and dropped otherwise (its lines have the old width).
+VtResize :: proc(v: ^Vt, columns: int, rows: int, cells: []tui.Cell) -> bool {
+    n: int = columns * rows
+    if columns < 1 || rows < 1 || columns > COLUMNS_MAX || len(cells) < 2 * n {
+        return false
+    }
+    new_main: []tui.Cell = cells[:n]
+    new_alt: []tui.Cell = cells[n:2 * n]
+    for &cell in new_main {
+        cell = BLANK
+    }
+    for &cell in new_alt {
+        cell = BLANK
+    }
+    keep: int = min(rows, v.rows)
+    // when the screen gets shorter the lines that no longer fit go to the history (the bottom stays), as a terminal does
+    drop: int = max(v.rows - rows, 0)
+    drop = min(drop, max(v.cursor.y + 1 - rows, 0))
+    if !v.in_alt {
+        for y in 0 ..< drop {
+            HistoryPush(v, v.main[y * v.columns:(y + 1) * v.columns])
+        }
+    }
+    for y in 0 ..< keep {
+        source_y: int = y + drop
+        if source_y >= v.rows {
+            break
+        }
+        width: int = min(columns, v.columns)
+        copy(new_main[y * columns:y * columns + width], v.main[source_y * v.columns:source_y * v.columns + width])
+        copy(new_alt[y * columns:y * columns + width], v.alt[source_y * v.columns:source_y * v.columns + width])
+        FixCut(new_main[y * columns:(y + 1) * columns], width)
+        FixCut(new_alt[y * columns:(y + 1) * columns], width)
+    }
+    if v.history_columns != columns {
+        v.history_head, v.history_count = 0, 0
+        v.history_columns = columns
+    }
+    v.main, v.alt = new_main, new_alt
+    v.columns, v.rows = columns, rows
+    v.cursor.y -= drop
+    v.cursor.x = min(v.cursor.x, columns - 1)
+    v.cursor.y = clamp(v.cursor.y, 0, rows - 1)
+    v.cursor.pending_wrap = false
+    v.top, v.bottom = 0, rows - 1
+    return true
+}
+
+// A wide character cut in half by the new width: blank what is left of it.
+@(private)
+FixCut :: proc(row: []tui.Cell, width: int) {
+    if width > 0 && width <= len(row) && row[width - 1].part == .HEAD {
+        row[width - 1] = {character = ' ', style = row[width - 1].style}
+    }
+}
+
+// ---- history -------------------------------------------------------------------------------------------------------------------------------------------
+
+// How many lines scrolled off the top and are kept (the oldest is 0).
+VtHistoryCount :: proc(v: ^Vt) -> int {
+    return v.history_count
+}
+
+VtHistoryRow :: proc(v: ^Vt, line: int) -> []tui.Cell {
+    capacity: int = HistoryCapacity(v)
+    slot: int = (v.history_head + line) % capacity
+    return v.history[slot * v.history_columns:(slot + 1) * v.history_columns]
+}
+
+@(private)
+HistoryCapacity :: proc(v: ^Vt) -> int {
+    if v.history_columns == 0 {
+        return 0
+    }
+    return len(v.history) / v.history_columns
+}
+
+@(private)
+HistoryPush :: proc(v: ^Vt, row: []tui.Cell) {
+    capacity: int = HistoryCapacity(v)
+    if capacity == 0 {
+        return
+    }
+    slot: int
+    if v.history_count < capacity {
+        slot = (v.history_head + v.history_count) % capacity
+        v.history_count += 1
+    } else {
+        slot = v.history_head
+        v.history_head = (v.history_head + 1) % capacity
+    }
+    copy(v.history[slot * v.history_columns:(slot + 1) * v.history_columns], row)
+    v.history_total += 1
+}
+
+// ---- grid operations ----------------------------------------------------------------------------------------------------------------------------------
+
+// What an erase leaves: a blank in the background color of the pen.
+@(private)
+Erased :: proc(v: ^Vt) -> tui.Cell {
+    return {style = {bg = v.cursor.style.bg}}
+}
+
+@(private)
+ClearCells :: proc(v: ^Vt, row: []tui.Cell, from: int, to: int) {
+    blank: tui.Cell = Erased(v)
+    for x in max(from, 0) ..< min(to, len(row)) {
+        row[x] = blank
+    }
+    // a wide character that was cut at either end leaves a half: blank it too
+    if from > 0 && from <= len(row) && row[from - 1].part == .HEAD && from < len(row) && row[from].part != .TAIL {
+        row[from - 1] = blank
+    }
+    if to < len(row) && to > 0 && row[to].part == .TAIL {
+        row[to] = blank
+    }
+}
+
+// Moves the lines of the scroll region up by `n`, blank lines come in at the bottom. The top line goes to the history when the region starts at the
+// top of the main screen.
+@(private)
+ScrollUp :: proc(v: ^Vt, top: int, bottom: int, n: int) {
+    count: int = min(n, bottom - top + 1)
+    if count <= 0 {
+        return
+    }
+    if top == 0 && !v.in_alt {
+        for y in 0 ..< count {
+            HistoryPush(v, VtRow(v, y))
+        }
+    }
+    screen: []tui.Cell = v.alt if v.in_alt else v.main
+    columns: int = v.columns
+    copy(screen[top * columns:(bottom + 1 - count) * columns], screen[(top + count) * columns:(bottom + 1) * columns])
+    for y in bottom + 1 - count ..= bottom {
+        ClearCells(v, VtRow(v, y), 0, columns)
+    }
+}
+
+@(private)
+ScrollDown :: proc(v: ^Vt, top: int, bottom: int, n: int) {
+    count: int = min(n, bottom - top + 1)
+    if count <= 0 {
+        return
+    }
+    screen: []tui.Cell = v.alt if v.in_alt else v.main
+    columns: int = v.columns
+    copy(screen[(top + count) * columns:(bottom + 1) * columns], screen[top * columns:(bottom + 1 - count) * columns])
+    for y in top ..< top + count {
+        ClearCells(v, VtRow(v, y), 0, columns)
+    }
+}
+
+// A line feed: down one line, scrolling the region when the cursor is on its last line.
+@(private)
+LineFeed :: proc(v: ^Vt) {
+    if v.cursor.y == v.bottom {
+        ScrollUp(v, v.top, v.bottom, 1)
+    } else if v.cursor.y < v.rows - 1 {
+        v.cursor.y += 1
+    }
+    v.cursor.pending_wrap = false
+}
+
+@(private)
+ReverseIndex :: proc(v: ^Vt) {
+    if v.cursor.y == v.top {
+        ScrollDown(v, v.top, v.bottom, 1)
+    } else if v.cursor.y > 0 {
+        v.cursor.y -= 1
+    }
+    v.cursor.pending_wrap = false
+}
+
+// DEC special graphics: `q` is a horizontal line and so on.
+@(rodata)
+LINE_DRAWING := [31]rune{
+    '◆', '▒', '␉', '␌', '␍', '␊', '°', '±', '␤', '␋', '┘', '┐', '┌', '└', '┼', '⎺',
+    '⎻', '─', '⎼', '⎽', '├', '┤', '┴', '┬', '│', '≤', '≥', 'π', '≠', '£', '·',
+}
+
+// One printable character at the cursor.
+@(private)
+Print :: proc(v: ^Vt, character: rune) {
+    c: rune = character
+    charset: Charset = v.cursor.charsets[1 if v.cursor.shifted else 0]
+    if charset == .LINES && c >= 0x60 && c <= 0x7e {
+        c = LINE_DRAWING[c - 0x60]
+    }
+    width: int = unicode.RuneWidth(c)
+    if width == 0 {
+        return                                           // marks and joiners have no cell of their own here
+    }
+    if v.cursor.pending_wrap {
+        if .WRAP in v.modes {
+            v.cursor.x = 0
+            LineFeed(v)
+        }
+        v.cursor.pending_wrap = false
+    }
+    if width == 2 && v.cursor.x == v.columns - 1 {
+        if .WRAP not_in v.modes {
+            return
+        }
+        VtRow(v, v.cursor.y)[v.cursor.x] = {style = {bg = v.cursor.style.bg}}      // the half that does not fit stays blank
+        v.cursor.x = 0
+        LineFeed(v)
+    }
+    row: []tui.Cell = VtRow(v, v.cursor.y)
+    x: int = v.cursor.x
+    if .INSERT in v.modes {
+        InsertCells(v, row, x, width)
+    }
+    DetachAt(v, row, x)
+    if width == 2 {
+        DetachAt(v, row, x + 1)
+        row[x] = {character = c, style = v.cursor.style, part = .HEAD}
+        row[x + 1] = {character = 0, style = v.cursor.style, part = .TAIL}
+    } else {
+        row[x] = {character = c, style = v.cursor.style}
+    }
+    v.last_printed = c
+    if x + width >= v.columns {
+        v.cursor.x = v.columns - 1
+        v.cursor.pending_wrap = true
+    } else {
+        v.cursor.x = x + width
+    }
+}
+
+// Overwriting one half of a wide character blanks the other half.
+@(private)
+DetachAt :: proc(v: ^Vt, row: []tui.Cell, x: int) {
+    switch row[x].part {
+    case .TAIL:
+        if x > 0 {
+            row[x - 1] = {character = ' ', style = row[x - 1].style}
+        }
+    case .HEAD:
+        if x + 1 < len(row) {
+            row[x + 1] = {character = ' ', style = row[x + 1].style}
+        }
+    case .NARROW:
+    }
+}
+
+@(private)
+InsertCells :: proc(v: ^Vt, row: []tui.Cell, x: int, count: int) {
+    n: int = min(count, len(row) - x)
+    if n <= 0 {
+        return
+    }
+    copy(row[x + n:], row[x:len(row) - n])
+    for i in x ..< x + n {
+        row[i] = Erased(v)
+    }
+    FixCut(row, len(row))
+}
+
+// ICH (n blanks pushed in) is `InsertCells`; DCH (n cells removed, blanks come in from the right):
+@(private)
+DeleteCells :: proc(v: ^Vt, row: []tui.Cell, x: int, count: int) {
+    n: int = min(count, len(row) - x)
+    if n <= 0 {
+        return
+    }
+    copy(row[x:], row[x + n:])
+    for i in len(row) - n ..< len(row) {
+        row[i] = Erased(v)
+    }
+    if x > 0 && row[x - 1].part == .HEAD && row[x].part != .TAIL {
+        row[x - 1] = Erased(v)
+    }
+    if row[x].part == .TAIL {
+        row[x] = Erased(v)
+    }
+}
+
+// The text of a row, for tests and for copying: wide characters once, trailing blanks cut.
+VtRowText :: proc(v: ^Vt, y: int, allocator := context.temp_allocator) -> string {
+    return CellsText(VtRow(v, y), allocator)
+}
+
+VtHistoryText :: proc(v: ^Vt, line: int, allocator := context.temp_allocator) -> string {
+    return CellsText(VtHistoryRow(v, line), allocator)
+}
+
+@(private)
+CellsText :: proc(row: []tui.Cell, allocator := context.temp_allocator) -> string {
+    runes: [dynamic]rune = make([dynamic]rune, allocator)
+    for cell in row {
+        if cell.part == .TAIL {
+            continue
+        }
+        append(&runes, ' ' if cell.character == 0 else cell.character)
+    }
+    for len(runes) > 0 && runes[len(runes) - 1] == ' ' {
+        pop(&runes)
+    }
+    return string_from_runes(runes[:], allocator)
+}
+
+@(private)
+string_from_runes :: proc(runes: []rune, allocator := context.temp_allocator) -> string {
+    bytes: [dynamic]byte = make([dynamic]byte, allocator)
+    for r in runes {
+        encoded, size := utf8.encode_rune(r)
+        append(&bytes, ..encoded[:size])
+    }
+    return string(bytes[:])
+}
