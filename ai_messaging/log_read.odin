@@ -178,7 +178,7 @@ LogLoad :: proc(paths: []string, allocator := context.allocator) -> (entries: []
                 if strings.has_prefix(body, "@") {
                     entry.msg = global(body[1:], instance, self_id, &instances, allocator)
                 }
-            case "a", "t", "e", "d":
+            case "a", "t", "e", "d", "k":
                 entry.turn = fmt.aprintf("%s#%s", owner, ref, allocator = allocator)
             }
             // who: a member id becomes a name
@@ -247,6 +247,7 @@ LogCost :: struct {
     replies: int,                        // texts the agent wrote
     cost: f64,                           // US dollars, as Claude Code reported them for each turn
     seconds: i64,
+    usage: Usage,                        // tokens, from the k records (empty for logs from before they existed)
 }
 
 // One turn with what it cost and what started it.
@@ -256,6 +257,7 @@ LogTurn :: struct {
     turn: int,
     cost: f64,
     seconds: i64,
+    usage: Usage,
     ok: bool,
     started_by: string,                  // the text of the message that started it, or what was handed to the agent
 }
@@ -269,6 +271,8 @@ LogSummary :: proc(entries: []LogEntry, allocator := context.allocator) -> (rows
     dear.allocator = allocator
     text_of: map[string]string                              // message id -> text, for what started a turn
     text_of.allocator = context.temp_allocator
+    tokens: map[string]Usage                                // turn id -> its tokens (k records)
+    tokens.allocator = context.temp_allocator
     started: map[string]string                              // turn id -> the message that caused it, or what was handed to the agent
     started.allocator = context.temp_allocator
     for entry in entries {
@@ -291,7 +295,7 @@ LogSummary :: proc(entries: []LogEntry, allocator := context.allocator) -> (rows
     }
     for entry in entries {
         switch entry.kind {
-        case "t", "a", "d":
+        case "t", "a", "d", "k":
         case:
             continue
         }
@@ -302,6 +306,18 @@ LogSummary :: proc(entries: []LogEntry, allocator := context.allocator) -> (rows
         }
         row: ^LogCost = row_of(&list, entry.owner, run)
         switch entry.kind {
+        case "k":
+            // "input output cache_read cache_write", the record before the d of the same turn
+            fields: []string = strings.split(entry.text, " ", context.temp_allocator)
+            if len(fields) >= 4 {
+                u: Usage
+                u.input, _ = strconv.parse_i64(fields[0])
+                u.output, _ = strconv.parse_i64(fields[1])
+                u.cache_read, _ = strconv.parse_i64(fields[2])
+                u.cache_write, _ = strconv.parse_i64(fields[3])
+                tokens[entry.turn] = u
+                UsageAdd(&row.usage, u)
+            }
         case "t":
             row.tools += 1
         case "a":
@@ -320,7 +336,7 @@ LogSummary :: proc(entries: []LogEntry, allocator := context.allocator) -> (rows
             row.seconds += seconds
             if !ok { row.errors += 1 }
             begin: string = started[entry.turn] if entry.turn in started else ""
-            append(&dear, LogTurn{owner = entry.owner, run = run, turn = turn, cost = cost, seconds = seconds, ok = ok, started_by = strings.clone(begin, allocator)})
+            append(&dear, LogTurn{owner = entry.owner, run = run, turn = turn, cost = cost, seconds = seconds, usage = tokens[entry.turn], ok = ok, started_by = strings.clone(begin, allocator)})
         }
     }
     // all the runs of an instance together, when it had several
@@ -339,6 +355,7 @@ LogSummary :: proc(entries: []LogEntry, allocator := context.allocator) -> (rows
                 total.replies += other.replies
                 total.cost += other.cost
                 total.seconds += other.seconds
+                UsageAdd(&total.usage, other.usage)
             }
         }
         append(&counted, row.owner)

@@ -1232,6 +1232,9 @@ SessionUpdate :: proc(s: ^Session, now_ms: i64) {
                 LogRecord(&s.log, now_ms, "e", self_id, fmt.tprintf("%d.%d", s.runs, s.agent.done + 1), text)
             case .DONE:
                 // AgentPoll counted the turn already
+                if UsageAny(event.usage) {
+                    LogRecord(&s.log, now_ms, "k", self_id, fmt.tprintf("%d.%d", s.runs, s.agent.done), fmt.tprintf("%d %d %d %d", event.usage.input, event.usage.output, event.usage.cache_read, event.usage.cache_write))
+                }
                 LogRecord(&s.log, now_ms, "d", self_id, fmt.tprintf("%d.%d", s.runs, s.agent.done), fmt.tprintf("%.4f %d %s%s%s", event.cost, (now_ms - s.turn_start_ms) / 1000, "error" if event.is_error else "ok", " " if text != "" else "", text))
             case .ACTION:
                 LogRecord(&s.log, now_ms, "t", self_id, fmt.tprintf("%d.%d", s.runs, s.agent.done + 1), text)

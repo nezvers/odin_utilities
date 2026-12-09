@@ -25,6 +25,7 @@
 //   i     my id              turn           a message handed to the agent that starts its turn: text "@sender.seq" when the message is logged
 //                                           (g, p, u) elsewhere, else the text itself (idle report, spawn notice, command result)
 //   a / t / e / d  my id     turn           the agent's reply / tool call / tool error / end of the turn (text: cost in USD, seconds, ok|error)
+//   k     my id              turn           the tokens of that turn, written just before its d: text "input output cache_read cache_write" (a reader that does not know k skips it)
 //   x     member id          -              a file or folder transfer: offered / done / failed
 //   n     -                  -              something the program reported (agent started, remote command run, errors, ...)
 // A ref "m.seq" means message number seq of the instance of member m: with the I records it becomes the global id "<instance>:<seq>".
@@ -511,12 +512,14 @@ LogCostTest :: proc(t: ^testing.T) {
             LogRecord(&log, 1110, "i", "0", "1.1", "@1.7")                                   // it started turn 1 of run 1
             LogRecord(&log, 1200, "t", "0", "1.1", "Read report.txt")
             LogRecord(&log, 1300, "a", "0", "1.1", "the summary")
+            LogRecord(&log, 1400, "k", "0", "1.1", "10 200 3000 100")
             LogRecord(&log, 1400, "d", "0", "1.1", "0.0100 8 ok")
             LogRecord(&log, 1500, "i", "0", "1.2", "[idle carol] all done")                  // turn 2: an idle report
             LogRecord(&log, 1600, "d", "0", "1.2", "0.0020 2 error the turn failed")
             LogRecord(&log, 2000, "i", "0", "2.1", "@1.7")                                   // a second run of the agent
             LogRecord(&log, 2100, "t", "0", "2.1", "Glob *")
             LogRecord(&log, 2200, "t", "0", "2.1", "Read a")
+            LogRecord(&log, 2300, "k", "0", "2.1", "5 50 0 0")
             LogRecord(&log, 2300, "d", "0", "2.1", "0.0300 20 ok")
         } else {
             LogRecord(&log, 1100, "i", "0", "1.1", "[amsg] you are online")
@@ -540,12 +543,14 @@ LogCostTest :: proc(t: ^testing.T) {
     testing.expect_value(t, first.replies, 1)
     testing.expect_value(t, first.seconds, 10)
     testing.expect(t, abs(first.cost - 0.0120) < 1e-9)
+    testing.expect_value(t, first.usage, Usage{10, 200, 3000, 100})                          // turn 1.2 had no k record: old logs and turns without tokens count as nothing
     second: LogCost = find(rows, "alice/", 2)
     testing.expect_value(t, second.turns, 1)
     testing.expect_value(t, second.tools, 2)
     all: LogCost = find(rows, "alice/", 0)                                                  // an instance with two runs also gets a row for both
     testing.expect_value(t, all.turns, 3)
     testing.expect(t, abs(all.cost - 0.0420) < 1e-9)
+    testing.expect_value(t, all.usage, Usage{15, 250, 3000, 100})
     testing.expect_value(t, find(rows, "carol/", 0).turns, 0)                               // one run: no row for "all"
     testing.expect_value(t, find(rows, "carol/", 1).turns, 1)
 
@@ -553,6 +558,7 @@ LogCostTest :: proc(t: ^testing.T) {
     testing.expect_value(t, len(turns), 4)
     testing.expect(t, abs(turns[0].cost - 0.0300) < 1e-9 && turns[0].run == 2)
     testing.expect_value(t, turns[0].started_by, "please summarise the report")           // the same message started the second run's turn
+    testing.expect_value(t, turns[0].usage, Usage{5, 50, 0, 0})
     testing.expect(t, abs(turns[1].cost - 0.0100) < 1e-9)
     testing.expect_value(t, turns[1].started_by, "please summarise the report")
     testing.expect(t, abs(turns[2].cost - 0.0020) < 1e-9 && !turns[2].ok)
