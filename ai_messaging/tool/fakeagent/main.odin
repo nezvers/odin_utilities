@@ -120,6 +120,9 @@ Handle :: proc(line: string, address: string, token: string, prompt_path: string
         if len(parts) == 2 {
             Door(address, token, "write", fmt.tprintf("%s\x00%s\x00false", parts[0], parts[1]))
         }
+    case strings.has_prefix(command, "ask:"):
+        // as the permission tool of Claude Code: waits until the person answers (kind 1 = run a command)
+        Door(address, token, "approve", fmt.tprintf("1\x00%s\x00runs the command", command[4:]))
     case command == "inbox":
         Door(address, token, "inbox", "")
     case command == "who":
