@@ -49,6 +49,10 @@ TuiNativeBackend :: proc(state: ^NativeBackend) -> Backend {
         size = WindowsSize,
         read = WindowsRead,
         write = WindowsWrite,
+        suspend = proc(state: rawptr) {},
+        resumed = proc(state: rawptr) -> bool {
+            return false
+        },
     }
 }
 
