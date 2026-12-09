@@ -13,6 +13,8 @@ odin run tool/tmuxdiff -- [cases] [seed]        # compares the emulator with a r
 
 `VtDraw(&v, &screen, area, back)` draws the screen (or the history, `back` lines up) into the back buffer of a `tui.Tui`, with clusters (accents, flags, emoji sequences) and OSC 8 hyperlinks when both sides were given tables (`VtConfig.clusters`/`links`, `TuiConfig.clusters`/`links`).
 
+`VtResize(&v, columns, rows, cells, scratch)` re-wraps (reflows) the lines when a scratch slice of `VtReflowScratch(&v)` cells is given. `VtClipboard(&v)` is what the program copied with OSC 52.
+
 A terminal emulator without a window: it reads what a program prints (text, control characters, escape sequences) and keeps the screen as a grid of `tui.Cell` with a history of the lines that scrolled off. `tui` parses what a terminal sends (keys); `vt` parses what a program sends. A multiplexer pane, a terminal program, or a test that needs to know what a program put on the screen is built on it. No allocation: you give it the memory.
 
 ```odin

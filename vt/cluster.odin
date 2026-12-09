@@ -148,7 +148,7 @@ LinkIntern :: proc(v: ^Vt, url: string) -> u16 {
 LinkCompact :: proc(v: ^Vt) {
     used: [tui.LINK_POOL_MAX + 1]bool
     used[v.link] = true
-    EachCell(v, proc(cell: ^tui.Cell, data: rawptr) {(^[tui.LINK_POOL_MAX + 1]bool)(data)[cell.link] = true}, &used)
+    EachCell(v, proc(cell: ^tui.Cell, data: rawptr) {(^[tui.LINK_POOL_MAX + 1]bool)(data)[LinkIndex(cell^)] = true}, &used)
     remap: [tui.LINK_POOL_MAX + 1]u16
     kept: int
     for index in 1 ..= v.link_count {
@@ -158,17 +158,18 @@ LinkCompact :: proc(v: ^Vt) {
             remap[index] = u16(kept)
         }
     }
-    EachCell(v, proc(cell: ^tui.Cell, data: rawptr) {cell.link = (^[tui.LINK_POOL_MAX + 1]u16)(data)[cell.link]}, &remap)
+    EachCell(v, proc(cell: ^tui.Cell, data: rawptr) {cell.link = (^[tui.LINK_POOL_MAX + 1]u16)(data)[LinkIndex(cell^)] | (cell.link & WRAP_BIT)}, &remap)
     v.link = remap[v.link]
     v.link_count = kept
 }
 
 // The url a cell links to ("" for none).
 VtLinkOf :: proc(v: ^Vt, cell: tui.Cell) -> string {
-    if cell.link == 0 || int(cell.link) > v.link_count {
+    index: u16 = LinkIndex(cell)
+    if index == 0 || int(index) > v.link_count {
         return ""
     }
-    entry: ^tui.Link = &v.links[cell.link - 1]
+    entry: ^tui.Link = &v.links[index - 1]
     return string(entry.url[:entry.length])
 }
 

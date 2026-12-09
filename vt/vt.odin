@@ -12,6 +12,7 @@ import unicode "../unicode_data"
 
 PARAMS_MAX :: 24                                         // numbers in one sequence; the rest are dropped
 OSC_MAX :: 512                                           // bytes of an operating system command (a title); the rest is dropped
+CLIPBOARD_MAX :: 4096                                    // bytes of text a program can put on the clipboard
 COLUMNS_MAX :: 1024                                      // tab stops are kept for this many columns
 
 Mode :: enum u8 {
@@ -98,6 +99,9 @@ Vt :: struct {
     title: [OSC_MAX]byte,
     title_length: int,
     title_version: int,                                  // grows with every change of the title
+    clipboard: [CLIPBOARD_MAX]byte,                      // what the program asked to copy (OSC 52)
+    clipboard_length: int,
+    clipboard_version: int,                              // grows with every copy
     bells: int,
     cursor_shape: int,                                   // DECSCUSR
     replies: []byte,
@@ -194,9 +198,10 @@ VtTakeReplies :: proc(v: ^Vt) -> []byte {
     return taken
 }
 
-// A new size. What fits stays where it is (no re-wrapping of lines); the cursor and the scroll region are clamped. `cells` must hold twice
-// the new size. The history is kept when the width is the same and dropped otherwise (its lines have the old width).
-VtResize :: proc(v: ^Vt, columns: int, rows: int, cells: []tui.Cell) -> bool {
+// A new size. `cells` must hold twice the new size. With `scratch` (at least `VtReflowScratch` cells) the lines that wrapped are joined and cut again at the
+// new width, history included, and the cursor stays on its character (reflow.odin). Without it what fits stays where it is (no re-wrapping), the cursor and
+// the scroll region are clamped, and the history is kept when the width is the same and dropped otherwise (its lines have the old width).
+VtResize :: proc(v: ^Vt, columns: int, rows: int, cells: []tui.Cell, scratch: []tui.Cell = nil) -> bool {
     n: int = columns * rows
     if columns < 1 || rows < 1 || columns > COLUMNS_MAX || len(cells) < 2 * n {
         return false
@@ -208,6 +213,29 @@ VtResize :: proc(v: ^Vt, columns: int, rows: int, cells: []tui.Cell) -> bool {
     }
     for &cell in new_alt {
         cell = BLANK
+    }
+    if len(scratch) >= VtReflowScratch(v) && v.history_columns == v.columns {
+        // the main screen and the history are made again at the new width; the alternate screen is cut or padded
+        cursor: ^Cursor = &v.saved_main if v.in_alt else &v.cursor
+        DoReflow(v, columns, rows, new_main, scratch, cursor)
+        for y in 0 ..< min(rows, v.rows) {
+            width: int = min(columns, v.columns)
+            copy(new_alt[y * columns:y * columns + width], v.alt[y * v.columns:y * v.columns + width])
+            FixCut(new_alt[y * columns:(y + 1) * columns], width)
+        }
+        v.main, v.alt = new_main, new_alt
+        v.columns, v.rows = columns, rows
+        if v.in_alt {
+            v.cursor.x, v.cursor.y = min(v.cursor.x, columns - 1), min(v.cursor.y, rows - 1)
+            v.saved_main.x, v.saved_main.y = clamp(v.saved_main.x, 0, columns - 1), clamp(v.saved_main.y, 0, rows - 1)
+        } else {
+            v.cursor.x, v.cursor.y = clamp(v.cursor.x, 0, columns - 1), clamp(v.cursor.y, 0, rows - 1)
+        }
+        v.cursor.pending_wrap, v.saved_main.pending_wrap = false, false
+        v.saved.x, v.saved.y = clamp(v.saved.x, 0, columns - 1), clamp(v.saved.y, 0, rows - 1)
+        v.top, v.bottom = 0, rows - 1
+        v.run_valid = false
+        return true
     }
     keep: int = min(rows, v.rows)
     // when the screen gets shorter the lines that no longer fit go to the history (the bottom stays), as a terminal does
@@ -401,6 +429,7 @@ Print :: proc(v: ^Vt, character: rune) {
     }
     if v.cursor.pending_wrap {
         if .WRAP in v.modes {
+            VtRow(v, v.cursor.y)[v.columns - 1].link |= WRAP_BIT     // the line goes on in the next row (reflow joins it again)
             v.cursor.x = 0
             LineFeed(v)
         }
@@ -410,7 +439,7 @@ Print :: proc(v: ^Vt, character: rune) {
         if .WRAP not_in v.modes {
             return
         }
-        VtRow(v, v.cursor.y)[v.cursor.x] = {style = {bg = v.cursor.style.bg}}      // the half that does not fit stays blank
+        VtRow(v, v.cursor.y)[v.cursor.x] = {style = {bg = v.cursor.style.bg}, link = WRAP_BIT}      // the half that does not fit stays blank
         v.cursor.x = 0
         LineFeed(v)
     }
@@ -517,4 +546,51 @@ string_from_runes :: proc(runes: []rune, allocator := context.temp_allocator) ->
         append(&bytes, ..encoded[:size])
     }
     return string(bytes[:])
+}
+
+// What the program copied last with OSC 52 (a view into the emulator: valid until the next write); `clipboard_version` says when it changed.
+VtClipboard :: proc(v: ^Vt) -> string {
+    return string(v.clipboard[:v.clipboard_length])
+}
+
+// Decodes the base64 of an OSC 52. Anything that is not valid base64, longer than the buffer, or a question mark leaves the clipboard alone.
+@(private)
+ClipboardSet :: proc(v: ^Vt, data: string) {
+    if data == "?" {
+        return
+    }
+    decoded: [CLIPBOARD_MAX]byte                         // the clipboard keeps its text when the data turns out to be bad
+    bits, count, length: int
+    for b in transmute([]u8)data {
+        digit: int
+        switch {
+        case b >= 'A' && b <= 'Z':
+            digit = int(b - 'A')
+        case b >= 'a' && b <= 'z':
+            digit = int(b - 'a') + 26
+        case b >= '0' && b <= '9':
+            digit = int(b - '0') + 52
+        case b == '+' || b == '-':
+            digit = 62
+        case b == '/' || b == '_':
+            digit = 63
+        case b == '=':
+            continue
+        case:
+            return
+        }
+        bits = bits << 6 | digit
+        count += 6
+        if count >= 8 {
+            count -= 8
+            if length >= len(decoded) {
+                return
+            }
+            decoded[length] = u8(bits >> uint(count) & 0xff)
+            length += 1
+        }
+    }
+    copy(v.clipboard[:length], decoded[:length])
+    v.clipboard_length = length
+    v.clipboard_version += 1
 }
