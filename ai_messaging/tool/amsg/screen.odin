@@ -311,8 +311,17 @@ ScreenStatus :: proc(m: ^ai.Messenger, area: tui.Rect) {
     switch {
     case session.embed.borrow == .ACTIVE:
         agent = "borrowed agent"
+        if ai.UsageAny(session.embed.usage) {
+            agent = fmt.tprintf("borrowed agent: %s, $%.4f", ai.UsageText(session.embed.usage), session.embed.cost)
+        }
     case ai.AgentRunning(&session.agent):
         agent = "agent on"
+        if session.embed.lend == .ACTIVE {
+            agent = "agent lent"                         // it works for the other device: the tokens are the ones they use up here
+        }
+        if ai.UsageAny(session.usage) {
+            agent = fmt.tprintf("%s: %s, $%.4f", agent, ai.UsageText(session.usage), session.cost)
+        }
     }
     left: [3]string = {
         fmt.tprintf("%s @ %s", m.config.name, m.config.channel),

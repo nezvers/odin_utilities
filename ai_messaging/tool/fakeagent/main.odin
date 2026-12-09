@@ -152,7 +152,7 @@ Handle :: proc(line: string, address: string, token: string, prompt_path: string
     case command == "die":
         os.exit(3)
     }
-    Print(`{"type":"result","subtype":"success","is_error":false,"result":"","total_cost_usd":0.001}`)
+    Print(`{"type":"result","subtype":"success","is_error":false,"result":"","total_cost_usd":0.001,"usage":{"input_tokens":10,"output_tokens":5,"cache_read_input_tokens":100,"cache_creation_input_tokens":0}}`)
 }
 
 Door :: proc(address: string, token: string, command: string, args: string) {

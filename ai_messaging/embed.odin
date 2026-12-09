@@ -102,6 +102,8 @@ Embed :: struct {
     folder: string,                      // what "in the folder" means, absolute (allocated)
     working: bool,                       // a line is being answered
     turns: int,                          // turns finished in this session
+    usage: Usage,                        // tokens of those turns, as the lender's agent counted them
+    cost: f64,                           // and their price in US dollars
     failed: bool,                        // the last turn failed, or the session did not happen
     ended: bool,                         // a session that was asked for is over (a one shot program ends then)
     question: EmbedCall,                 // a tool call that waits for the person
@@ -364,8 +366,24 @@ EmbedMessage :: proc(s: ^Session, from: u8, type: EmbedType, job: u32, message: 
             e.working = false
             e.turns += 1
             e.failed = job != 0
+            text: string = message
+            if at := strings.index_byte(message, 0); at >= 0 {
+                // "input output cache_read cache_write cost" after the text
+                text = message[:at]
+                fields: []string = strings.split(message[at + 1:], " ", context.temp_allocator)
+                if len(fields) >= 5 {
+                    turn: Usage
+                    turn.input, _ = strconv.parse_i64(fields[0])
+                    turn.output, _ = strconv.parse_i64(fields[1])
+                    turn.cache_read, _ = strconv.parse_i64(fields[2])
+                    turn.cache_write, _ = strconv.parse_i64(fields[3])
+                    cost, _ := strconv.parse_f64(fields[4])
+                    UsageAdd(&e.usage, turn)
+                    e.cost += cost
+                }
+            }
             if job != 0 {
-                SessionNote(s, .INFO, fmt.tprintf("the agent could not finish: %s", RemoteClean(message)))
+                SessionNote(s, .INFO, fmt.tprintf("the agent could not finish: %s", RemoteClean(text)))
             }
         }
     case .END:
@@ -1382,6 +1400,10 @@ EmbedSessionTest :: proc(t: ^testing.T) {
         return nodes[0].session.embed.turns == 1
     }, EmbedState))
     testing.expect(t, NoteHasWrapped(alice, "echo: [alice] prompt"))
+    // the lender counted the turn of the lent agent, the borrower was told the same numbers
+    testing.expect_value(t, pc.session.usage, Usage{10, 5, 100, 0})
+    testing.expect_value(t, alice.session.embed.usage, Usage{10, 5, 100, 0})
+    testing.expect(t, abs(alice.session.embed.cost - 0.001) < 1e-9)
     testing.expect(t, NoteHasWrapped(alice, "work on alice's computer"))
     testing.expect(t, NoteHasWrapped(alice, "Prefer tabs, alice says."))
 

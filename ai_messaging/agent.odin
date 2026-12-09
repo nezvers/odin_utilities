@@ -52,11 +52,47 @@ AgentEventKind :: enum {
     OUTPUT,                              // the start of what such a call gave back
 }
 
+// What Claude Code counted for a turn (`usage` of its result line). The cache numbers are part of the context the model read, not of the input_tokens.
+Usage :: struct {
+    input: i64,
+    output: i64,
+    cache_read: i64,                     // read from the prompt cache (cheap)
+    cache_write: i64,                    // written to it
+}
+
+UsageAdd :: proc(total: ^Usage, more: Usage) {
+    total.input += more.input
+    total.output += more.output
+    total.cache_read += more.cache_read
+    total.cache_write += more.cache_write
+}
+
+UsageAny :: proc(u: Usage) -> bool {
+    return u.input + u.output + u.cache_read + u.cache_write > 0
+}
+
+// 1234 is "1.2k", 2500000 "2.5M".
+UsageCount :: proc(n: i64) -> string {
+    switch {
+    case n >= 1_000_000:
+        return fmt.tprintf("%.1fM", f64(n) / 1e6)
+    case n >= 1000:
+        return fmt.tprintf("%.1fk", f64(n) / 1e3)
+    }
+    return fmt.tprintf("%d", n)
+}
+
+// "1.2k in, 340 out, 8.0k cached" (cache reads and writes together).
+UsageText :: proc(u: Usage) -> string {
+    return fmt.tprintf("%s in, %s out, %s cached", UsageCount(u.input), UsageCount(u.output), UsageCount(u.cache_read + u.cache_write))
+}
+
 AgentEvent :: struct {
     kind: AgentEventKind,
     is_error: bool,
     streamed: bool,                      // TEXT: its fragments came before it
     cost: f64,
+    usage: Usage,                        // DONE: the tokens of the turn
     text: [AGENT_TEXT_MAX]byte,
     text_length: int,
 }
@@ -318,12 +354,12 @@ AgentPoll :: proc(agent: ^Agent) -> (event: AgentEvent, ok: bool) {
 }
 
 @(private)
-AgentPush :: proc(agent: ^Agent, kind: AgentEventKind, text: string, is_error: bool = false, cost: f64 = 0, streamed: bool = false) {
+AgentPush :: proc(agent: ^Agent, kind: AgentEventKind, text: string, is_error: bool = false, cost: f64 = 0, streamed: bool = false, usage: Usage = {}) {
     for {
         sync.mutex_lock(&agent.mutex)
         if agent.count < AGENT_EVENTS {
             event: ^AgentEvent = &agent.events[(agent.head + agent.count) % AGENT_EVENTS]
-            event^ = {kind = kind, is_error = is_error, cost = cost, streamed = streamed}
+            event^ = {kind = kind, is_error = is_error, cost = cost, streamed = streamed, usage = usage}
             event.text_length = min(len(text), AGENT_TEXT_MAX)
             copy(event.text[:event.text_length], text)
             agent.count += 1
@@ -481,7 +517,20 @@ AgentLine :: proc(agent: ^Agent, line: []byte) {
         if failed {
             result, _ = object["result"].(json.String)
         }
-        AgentPush(agent, .DONE, result, failed, cost)
+        usage: Usage
+        if counted, has_usage := object["usage"].(json.Object); has_usage {
+            number :: proc(o: json.Object, name: string) -> i64 {
+                #partial switch n in o[name] {
+                case json.Integer:
+                    return i64(n)
+                case json.Float:
+                    return i64(n)
+                }
+                return 0
+            }
+            usage = {number(counted, "input_tokens"), number(counted, "output_tokens"), number(counted, "cache_read_input_tokens"), number(counted, "cache_creation_input_tokens")}
+        }
+        AgentPush(agent, .DONE, result, failed, cost, false, usage)
     }
 }
 
@@ -604,7 +653,7 @@ AgentLineTest :: proc(t: ^testing.T) {
         `{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"mcp__amsg__say","input":{"text":"hello group"}}]}}`,
         `{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"permission denied","is_error":true,"tool_use_id":"t1"}]}}`,
         `{"type":"user","message":{"role":"user","content":[{"type":"tool_result","content":"fine","tool_use_id":"t1"}]}}`,
-        `{"type":"result","subtype":"success","is_error":false,"result":"Hi there!","total_cost_usd":0.00062679}`,
+        `{"type":"result","subtype":"success","is_error":false,"result":"Hi there!","total_cost_usd":0.00062679,"usage":{"input_tokens":12,"output_tokens":340,"cache_read_input_tokens":8000,"cache_creation_input_tokens":1500}}`,
         `{"type":"result","subtype":"error_during_execution","is_error":true,"result":"it broke","total_cost_usd":0.5}`,
     }
     for line in lines {
@@ -630,6 +679,8 @@ AgentLineTest :: proc(t: ^testing.T) {
         testing.expect_value(t, AgentEventText(&event), want.text)
         if i == 4 {
             testing.expect(t, !event.is_error && event.cost > 0.0006 && event.cost < 0.0007)
+            testing.expect_value(t, event.usage, Usage{12, 340, 8000, 1500})
+            testing.expect_value(t, UsageText(event.usage), "12 in, 340 out, 9.5k cached")
         }
         if i == 5 {
             testing.expect(t, event.is_error)
