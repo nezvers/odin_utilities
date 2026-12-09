@@ -209,6 +209,7 @@ Palette :: proc(ui: ^Ui, items: []string, state: ^PaletteState, options: Palette
     }
     query: string = PaletteQuery(state)
     for position in state.offset ..< min(state.offset + rows.height, count) {
+        UiAccess(ui, {role = .OPTION, name = items[state.matches[position].index], rect = {rows.x, rows.y + position - state.offset, rows.width, 1}, selected = position == state.selected})
         PaletteDrawRow(ui, {rows.x, rows.y + position - state.offset, rows.width, 1}, items, options.hints, state.matches[position].index,
             query, position == state.selected, position == hot)
     }
@@ -280,6 +281,69 @@ PaletteRank :: proc(items: []string, state: ^PaletteState) {
 FuzzyScoreOnly :: proc(text: string, query: string) -> (score: int, ok: bool) {
     score, _, ok = FuzzyScore(text, query)
     return
+}
+
+@(test)
+PaletteScriptTest :: proc(t: ^testing.T) {
+    Program :: struct {
+        items: []string,
+        state: PaletteState,
+        query: [32]u8,
+        matches: [8]PaletteMatch,
+        runs: [4]int,
+        run_count: int,
+    }
+    program: ^Program = new(Program)
+    defer free(program)
+    program.items = {"Open File", "Save File", "Save All", "Git Commit", "Close Window", "Quit"}
+    PaletteInit(&program.state, program.query[:], program.matches[:])
+
+    draw :: proc(ui: ^Ui, data: rawptr) {
+        program: ^Program = cast(^Program)data
+        if !program.state.open && program.run_count < 2 {
+            PaletteOpen(ui, &program.state)
+        }
+        if index, ok := Palette(ui, program.items, &program.state); ok {
+            program.runs[program.run_count] = index
+            program.run_count += 1
+        }
+    }
+    rig: ^UiRig = new(UiRig)
+    defer free(rig)
+    UiRigInit(rig, 40, 16)
+    defer UiRigDestroy(rig)
+
+    script := []Step{
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            return ThingShown(c, .OPTION, "Open File") && ThingShown(c, .OPTION, "Quit") && IsFocused(c, .TEXT_FIELD, "")
+        }, "the commands are listed and the query has the focus"),
+        Type("sa"),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            first, _ := UiAccessFind(c.ui, .OPTION, "Save File")
+            return first.selected && ThingShown(c, .OPTION, "Save All") && !ThingShown(c, .OPTION, "Quit")
+        }, "typing narrows the commands, the first is selected"),
+        ClickOn(.OPTION, "Save All"),
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            program: ^Program = cast(^Program)c.data
+            return program.run_count == 1 && program.runs[0] == 2
+        }, "a click on a command runs it"),
+        Type("qu"),
+        Key(.ENTER),
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            program: ^Program = cast(^Program)c.data
+            return program.run_count == 2 && program.runs[1] == 5 && !ThingShown(c, .OPTION, "Quit")
+        }, "typing and Enter run the best match and close the palette"),
+    }
+    report: Report = ScriptRun(rig, script, draw, program)
+    for index in 0 ..< report.failure_count {
+        failure: Failure = report.failures[index]
+        testing.expectf(t, false, "step %d frame %d: %s", failure.step, failure.frame, failure.message)
+    }
+    testing.expect(t, report.ok && report.finished)
 }
 
 @(test)

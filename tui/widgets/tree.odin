@@ -29,6 +29,7 @@ TreeOptions :: struct {
     markup: bool,                                        // item texts are markup instead of plain text
     scrollbar: bool,                                     // when the rows do not fit
     guides: bool,                                        // lines from each branch to its children
+    name: string,                                        // what the tree is called for `UiAccess` (an item is listed by its text)
 }
 
 // An expandable tree. The children of a closed branch are skipped. While focused: Up Down (k j), PageUp PageDown, Home End move; Right (l)
@@ -165,6 +166,14 @@ Tree :: proc(ui: ^Ui, area: tui.Rect, items: []TreeItem, state: ^TreeState, opti
     more: [TREE_DEPTH_MAX]bool
     end: int = min(state.offset + height, len(rows))
     first: int = len(rows) - 1 if options.guides else end - 1
+    UiAccess(ui, {role = .TREE, name = options.name, rect = area, value = ListScrollValue(state.offset, len(rows), height), focusable = true, focused = UiFocused(ui, state)})
+    for current in state.offset ..< end {
+        item: TreeItem = items[rows[current]]
+        UiAccess(ui, {
+            role = .TREE_ITEM, name = item.text, rect = {body.x, body.y + current - state.offset, body.width, 1},
+            selected = current == row, open = item.open != nil && item.open^,
+        })
+    }
     for current: int = first; current >= state.offset; current -= 1 {
         item: TreeItem = items[rows[current]]
         depth: int = max(item.depth, 0)
@@ -319,6 +328,76 @@ TreeParent :: proc(items: []TreeItem, index: int) -> int {
         }
     }
     return -1
+}
+
+@(test)
+TreeScriptTest :: proc(t: ^testing.T) {
+    Program :: struct {
+        items: [6]TreeItem,
+        src_open: bool,
+        docs_open: bool,
+        state: TreeState,
+        rows: [6]int,
+        activated: int,
+    }
+    program: ^Program = new(Program)
+    defer free(program)
+    program.src_open = true
+    program.items = {
+        {"src", 0, &program.src_open}, {"main.odin", 1, nil}, {"util.odin", 1, nil},
+        {"docs", 0, &program.docs_open}, {"guide.md", 1, nil}, {"README.md", 0, nil},
+    }
+    program.state.rows = program.rows[:]
+
+    draw :: proc(ui: ^Ui, data: rawptr) {
+        program: ^Program = cast(^Program)data
+        Tree(ui, {0, 0, 20, 8}, program.items[:], &program.state, {name = "project"})
+        if program.state.activated {
+            program.activated += 1
+        }
+    }
+    rig: ^UiRig = new(UiRig)
+    defer free(rig)
+    UiRigInit(rig, 30, 10)
+    defer UiRigDestroy(rig)
+
+    script := []Step{
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            src, _ := UiAccessFind(c.ui, .TREE_ITEM, "src")
+            docs, _ := UiAccessFind(c.ui, .TREE_ITEM, "docs")
+            return ThingShown(c, .TREE, "project") && src.open && !docs.open && ThingShown(c, .TREE_ITEM, "main.odin") && !ThingShown(c, .TREE_ITEM, "guide.md")
+        }, "a tree lists its visible items with their open state"),
+        ClickOn(.TREE_ITEM, "docs"),
+        Key(.RIGHT),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            docs, _ := UiAccessFind(c.ui, .TREE_ITEM, "docs")
+            return docs.selected && docs.open && ThingShown(c, .TREE_ITEM, "guide.md")
+        }, "Right opens the selected branch"),
+        Key(.LEFT),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool { return !ThingShown(c, .TREE_ITEM, "guide.md") }, "Left closes it"),
+        ClickOn(.TREE_ITEM, "src"),
+        Type(" "),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            return !ThingShown(c, .TREE_ITEM, "main.odin") && ThingShown(c, .TREE_ITEM, "docs")
+        }, "Space folds a branch"),
+        ClickOn(.TREE_ITEM, "README.md"),
+        Key(.ENTER),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            node, _ := UiAccessFind(c.ui, .TREE_ITEM, "README.md")
+            return (cast(^Program)c.data).activated == 1 && node.selected
+        }, "Enter activates the clicked item"),
+    }
+    report: Report = ScriptRun(rig, script, draw, program)
+    for index in 0 ..< report.failure_count {
+        failure: Failure = report.failures[index]
+        testing.expectf(t, false, "step %d frame %d: %s", failure.step, failure.frame, failure.message)
+    }
+    testing.expect(t, report.ok && report.finished)
 }
 
 @(test)

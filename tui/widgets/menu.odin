@@ -38,6 +38,34 @@ MenuState :: struct {
     // What the overlay draws, kept from the frame it was asked for.
     root: []MenuItem,
     popups: [MENU_DEPTH_MAX]tui.Rect,
+    // Labels without their "&" marks for `UiAccess` (the strings of the list point in here); reset when the bar or the context menu is called.
+    name_store: [MENU_NAMES_BYTES]u8,
+    name_used: int,
+}
+
+MENU_NAMES_BYTES :: 1536
+
+// `label` without its "&" marks, kept in the state until the next MenuBar or MenuContext call (the label itself when it has none or the room is used).
+@(private)
+MenuAccessName :: proc(state: ^MenuState, label: string) -> string {
+    marks: int
+    for index in 0 ..< len(label) {
+        marks += 1 if label[index] == '&' else 0
+    }
+    if marks == 0 || state.name_used + len(label) > len(state.name_store) {
+        return label
+    }
+    start: int = state.name_used
+    position: int
+    for position < len(label) {
+        if label[position] == '&' && position + 1 < len(label) {
+            position += 1                                // the mark goes, the character after it stays (also another "&")
+        }
+        state.name_store[state.name_used] = label[position]
+        state.name_used += 1
+        position += 1
+    }
+    return string(state.name_store[start:state.name_used])
 }
 
 // A fixed buffer of the caller that menu items are collected in. A submenu is a run of items that sit together: remember `count`, add the
@@ -85,6 +113,7 @@ MenuBar :: proc(ui: ^Ui, area: tui.Rect, menus: []Menu, state: ^MenuState) -> (i
     }
     bar: tui.Rect = {area.x, area.y, area.width, 1}
     state.menu = clamp(state.menu, 0, len(menus) - 1)
+    state.name_used = 0
 
     if SelectHeld(ui, &state.open) {
         id, chosen = MenuInput(ui, state, bar, menus, nil)
@@ -139,6 +168,7 @@ MenuBar :: proc(ui: ^Ui, area: tui.Rect, menus: []Menu, state: ^MenuState) -> (i
             style = StylePatch(style, ui.theme.hover)
         }
         title: tui.Rect = MenuTitleRect(bar, menus, index)
+        UiAccess(ui, {role = .MENU, name = MenuAccessName(state, menu.title), rect = title, open = state.open && index == state.menu})
         tui.TuiFill(ui.t, title, ' ', style)
         MenuLabelDraw(ui, {title.x + 1, title.y, max(title.width - 1, 0), 1}, menu.title, style)
     }
@@ -165,6 +195,7 @@ MenuContext :: proc(ui: ^Ui, area: tui.Rect, items: []MenuItem, state: ^MenuStat
         state.open = false
         return
     }
+    state.name_used = 0
     if SelectHeld(ui, &state.open) {
         id, chosen = MenuInput(ui, state, {}, nil, items)
     } else if !state.open {
@@ -737,6 +768,10 @@ MenuOverlay :: proc(ui: ^Ui, data: rawptr) {
             row: tui.Rect = {rows.x, y, rows.width, 1}
             base: tui.Style = ui.theme.text
             highlighted: bool = index == state.highlight[depth]
+            UiAccess(ui, {
+                role = .MENU_ITEM, name = MenuAccessName(state, item.label), text = item.shortcut, rect = row, disabled = item.disabled,
+                selected = highlighted, open = len(item.submenu) > 0 && depth < state.level && highlighted,
+            })
             switch {
             case item.disabled:
                 base = StylePatch(base, ui.theme.muted)
@@ -818,6 +853,79 @@ MenuLabelTest :: proc(t: ^testing.T) {
     testing.expect_value(t, len(MenuRange(&store, start)), 2)
     testing.expect_value(t, MenuRange(&store, start)[1].label, "c")
     testing.expect_value(t, len(MenuRange(&store, 99)), 0)
+}
+
+@(test)
+MenuScriptTest :: proc(t: ^testing.T) {
+    Program :: struct {
+        items: [8]MenuItem,
+        menus: [2]Menu,
+        state: MenuState,
+        chosen: [4]int,
+        chosen_count: int,
+    }
+    program: ^Program = new(Program)
+    defer free(program)
+    program.items = {
+        {label = "&PNG", id = 3}, {label = "&SVG", id = 4},
+        {label = "&Open", id = 1, shortcut = "Ctrl+O"}, {label = "&Save", id = 2, disabled = true},
+        {label = "E&xport", submenu = program.items[0:2]}, {separator = true}, {label = "&Quit", id = 5}, {},
+    }
+    program.menus = {{"&File", program.items[2:7]}, {"&Edit", program.items[7:8]}}
+
+    draw :: proc(ui: ^Ui, data: rawptr) {
+        program: ^Program = cast(^Program)data
+        if id, ok := MenuBar(ui, {0, 0, 40, 1}, program.menus[:1], &program.state); ok {
+            program.chosen[program.chosen_count] = id
+            program.chosen_count += 1
+        }
+    }
+    rig: ^UiRig = new(UiRig)
+    defer free(rig)
+    UiRigInit(rig, 40, 14)
+    defer UiRigDestroy(rig)
+
+    script := []Step{
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            file, ok := UiAccessFind(c.ui, .MENU, "File")
+            return ok && !file.open && !ThingShown(c, .MENU_ITEM, "Open")
+        }, "a closed bar lists its titles only"),
+        ClickOn(.MENU, "File"),
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            file, _ := UiAccessFind(c.ui, .MENU, "File")
+            save, _ := UiAccessFind(c.ui, .MENU_ITEM, "Save")
+            export, _ := UiAccessFind(c.ui, .MENU_ITEM, "Export")
+            return file.open && ThingShown(c, .MENU_ITEM, "Open") && save.disabled && !export.open && !ThingShown(c, .MENU_ITEM, "PNG")
+        }, "an open menu lists its items, names without the mnemonic mark"),
+        ClickOn(.MENU_ITEM, "Export"),
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            export, _ := UiAccessFind(c.ui, .MENU_ITEM, "Export")
+            return export.open && ThingShown(c, .MENU_ITEM, "PNG") && ThingShown(c, .MENU_ITEM, "SVG")
+        }, "a submenu lists its items"),
+        ClickOn(.MENU_ITEM, "SVG"),
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            program: ^Program = cast(^Program)c.data
+            return program.chosen_count == 1 && program.chosen[0] == 4 && !ThingShown(c, .MENU_ITEM, "Open")
+        }, "a click on an item by name chooses it and closes the menu"),
+        Key(.F10),
+        Wait(1),
+        Type("q"),
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            program: ^Program = cast(^Program)c.data
+            return program.chosen_count == 2 && program.chosen[1] == 5
+        }, "F10 and a mnemonic choose an item"),
+    }
+    report: Report = ScriptRun(rig, script, draw, program)
+    for index in 0 ..< report.failure_count {
+        failure: Failure = report.failures[index]
+        testing.expectf(t, false, "step %d frame %d: %s", failure.step, failure.frame, failure.message)
+    }
+    testing.expect(t, report.ok && report.finished)
 }
 
 @(test)

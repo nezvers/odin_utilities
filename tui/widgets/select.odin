@@ -22,6 +22,7 @@ SelectState :: struct {
 SelectOptions :: struct {
     max_rows: int,                                       // options shown at once (default SELECT_ROWS_DEFAULT); the rest scroll
     markup: bool,                                        // items are markup instead of plain text
+    name: string,                                        // the label of the field for `UiAccess`
 }
 
 // A closed field with the chosen item. Enter, Space (while focused) or a click open the options; while open they take every event of the
@@ -70,6 +71,7 @@ Select :: proc(ui: ^Ui, area: tui.Rect, items: []string, state: ^SelectState, op
     state.offset = clamp(state.offset, 0, max(count - rows.height, 0))
 
     SelectDrawField(ui, area, state, items[state.selected], options.markup)
+    UiAccess(ui, {role = .COMBO_BOX, name = options.name, text = items[state.selected], rect = area, focusable = true, focused = UiFocused(ui, state), open = state.open})
 
     if state.open {
         ui.popup_open = &state.open
@@ -112,6 +114,7 @@ SelectOverlay :: proc(ui: ^Ui, data: rawptr) {
         marker = " ",
         markup = state.markup,
         hot = PopupHot(ui, inner, state.offset),
+        access = AccessRole.OPTION,
     })
 }
 
@@ -228,6 +231,73 @@ PopupHot :: proc(ui: ^Ui, rows: tui.Rect, offset: int) -> Maybe(int) {
         return offset + ui.pointer.y - rows.y
     }
     return nil
+}
+
+@(test)
+SelectScriptTest :: proc(t: ^testing.T) {
+    Program :: struct {
+        cities: []string,
+        state: SelectState,
+        changes: int,
+    }
+    program: ^Program = new(Program)
+    defer free(program)
+    program.cities = {"Baku", "Ganja", "Sheki", "Lankaran"}
+
+    draw :: proc(ui: ^Ui, data: rawptr) {
+        program: ^Program = cast(^Program)data
+        if Select(ui, {2, 1, 14, 1}, program.cities, &program.state, {name = "city"}) {
+            program.changes += 1
+        }
+    }
+    rig: ^UiRig = new(UiRig)
+    defer free(rig)
+    UiRigInit(rig, 30, 10)
+    defer UiRigDestroy(rig)
+
+    script := []Step{
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            node, ok := UiAccessFind(c.ui, .COMBO_BOX, "city")
+            return ok && node.text == "Baku" && !node.open && !ThingShown(c, .OPTION, "Ganja")
+        }, "a closed select lists only its field"),
+        ClickOn(.COMBO_BOX, "city"),
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            node, ok := UiAccessFind(c.ui, .COMBO_BOX, "city")
+            baku, _ := UiAccessFind(c.ui, .OPTION, "Baku")
+            return ok && node.open && node.focused && baku.selected && ThingShown(c, .OPTION, "Lankaran")
+        }, "an open select lists its options"),
+        ClickOn(.OPTION, "Sheki"),
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            program: ^Program = cast(^Program)c.data
+            node, _ := UiAccessFind(c.ui, .COMBO_BOX, "city")
+            return program.state.selected == 2 && program.changes == 1 && !node.open && node.text == "Sheki" && !ThingShown(c, .OPTION, "Ganja")
+        }, "choosing an option by name changes the select and closes it"),
+        Key(.ENTER),
+        Wait(1),
+        Key(.DOWN),
+        Key(.ENTER),
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            node, _ := UiAccessFind(c.ui, .COMBO_BOX, "city")
+            return (cast(^Program)c.data).state.selected == 3 && node.text == "Lankaran" && TextShown(c, 0, "Lankaran")
+        }, "Enter opens, Down and Enter choose"),
+        Key(.ENTER),
+        Wait(1),
+        Key(.ESCAPE),
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            return (cast(^Program)c.data).state.selected == 3 && !ThingShown(c, .OPTION, "Baku")
+        }, "Escape closes without a choice"),
+    }
+    report: Report = ScriptRun(rig, script, draw, program)
+    for index in 0 ..< report.failure_count {
+        failure: Failure = report.failures[index]
+        testing.expectf(t, false, "step %d frame %d: %s", failure.step, failure.frame, failure.message)
+    }
+    testing.expect(t, report.ok && report.finished)
 }
 
 @(test)

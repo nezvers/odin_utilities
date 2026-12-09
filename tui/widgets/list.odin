@@ -32,6 +32,15 @@ ListOptions :: struct {
     scrollbar: bool,                                     // when the items don't fit
     filter: bool,                                        // typing narrows the items (j and k then type, too); needs `state.shown`
     hints: []string,                                     // parallel to the items: drawn right-aligned in muted, e.g. a size
+    name: string,                                        // what the list is called for `UiAccess` (rows are listed by their text)
+}
+
+// The scroll position 0..1 that `UiAccess` reports for a list, a table or a tree.
+ListScrollValue :: proc(offset: int, count: int, height: int) -> f32 {
+    if count <= height || height <= 0 {
+        return 0
+    }
+    return f32(clamp(offset, 0, count - height)) / f32(count - height)
 }
 
 // A scrollable, selectable list of strings the caller owns. While focused: Up Down (or k j), PageUp PageDown, Home End move, Enter or a double
@@ -50,6 +59,13 @@ List :: proc(ui: ^Ui, area: tui.Rect, items: []string, state: ^ListState, option
     }
     old: int = state.selected
     body: tui.Rect = area
+    // value is the scroll position, filled in below once the number of rows is known
+    list_node: int = ui.access_count
+    list_listed: bool = ui.access_count < ACCESS_MAX
+    UiAccess(ui, {role = .LIST, name = options.name, text = ListQuery(state), rect = area, focusable = true, focused = UiFocused(ui, state)})
+    defer if list_listed {
+        ui.access[list_node].value = ListScrollValue(state.offset, state.shown_count if options.filter && state.query_length > 0 else len(items), area.height)
+    }
     filter: bool = options.filter && len(state.shown) > 0
 
     // The query keys go first, so a burst of typing and arrows in one frame moves through the matches of the final query.
@@ -115,6 +131,7 @@ List :: proc(ui: ^Ui, area: tui.Rect, items: []string, state: ^ListState, option
         query = query if filtering else "",
         hot = hot,
         hints = options.hints,
+        access = AccessRole.LIST_ITEM,
     })
     if filtering {
         state.selected = shown[state.selected]
@@ -147,6 +164,7 @@ RowsOptions :: struct {
     query: string,
     hot: Maybe(int),                                     // the row under the pointer: drawn in theme.hover unless it is the selected one
     hints: []string,                                     // by item index: right aligned in theme.muted, at most half the row
+    access: Maybe(AccessRole),                           // lists every drawn row with this role (LIST_ITEM, OPTION, MENU_ITEM), `selected` set on the selected one
 }
 
 // Draws the items of `items` from row `offset` down the area `body`, one per line: the `selected` one filled with `row_style` and preceded
@@ -169,6 +187,10 @@ DrawRows :: proc(ui: ^Ui, body: tui.Rect, items: []string, selected: int, offset
             base = StylePatch(base, ui.theme.hover)
         }
         tui.TuiFill(ui.t, line, ' ', base)
+        if role, listed := options.access.?; listed {
+            listed_index: int = options.shown[row] if options.filtered else row
+            UiAccess(ui, {role = role, name = items[listed_index], rect = line, selected = row == selected})
+        }
         if row == selected && marker_width > 0 {
             pen: Pen = PenBegin(ui.t, line, ui.glyphs[:], .CLIP, .LEFT, base)
             PenWrite(&pen, options.marker)
@@ -749,4 +771,74 @@ ListFilterTest :: proc(t: ^testing.T) {
     // the query is cut at a character boundary
     ListSetQuery(&state, "ééééééééééééééééééééééééééééééééééééé")
     testing.expect_value(t, state.query_length, 64)
+}
+
+@(test)
+ListScriptTest :: proc(t: ^testing.T) {
+    Program :: struct {
+        items: []string,
+        state: ListState,
+        shown: [8]int,
+        activated: int,
+        changed: int,
+    }
+    program: ^Program = new(Program)
+    defer free(program)
+    program.items = {"alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta"}
+    program.state.shown = program.shown[:]
+
+    draw :: proc(ui: ^Ui, data: rawptr) {
+        program: ^Program = cast(^Program)data
+        if List(ui, {0, 0, 20, 4}, program.items, &program.state, {filter = true, name = "letters"}) {
+            program.changed += 1
+        }
+        if program.state.activated {
+            program.activated += 1
+        }
+    }
+    rig: ^UiRig = new(UiRig)
+    defer free(rig)
+    UiRigInit(rig, 30, 10)
+    defer UiRigDestroy(rig)
+
+    script := []Step{
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool { return ThingShown(c, .LIST, "letters") && ThingShown(c, .LIST_ITEM, "beta") }, "the list and its rows are listed"),
+        Expect(proc(c: ^ScriptContext) -> bool { return !ThingShown(c, .LIST_ITEM, "zeta") }, "rows scrolled out are not listed"),
+        ClickOn(.LIST_ITEM, "gamma"),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool { return (cast(^Program)c.data).state.selected == 2 }, "a click on a row selects it"),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            node, ok := UiAccessFind(c.ui, .LIST_ITEM, "gamma")
+            return ok && node.selected && IsFocused(c, .LIST, "letters")
+        }, "the row says it is selected and the list has the focus"),
+        Key(.DOWN),
+        Key(.ENTER),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            program: ^Program = cast(^Program)c.data
+            return program.state.selected == 3 && program.activated == 1
+        }, "Down moves and Enter activates"),
+        Scroll(2, 1, 3),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            node, ok := UiAccessFind(c.ui, .LIST, "letters")
+            return ok && node.value == 1 && ThingShown(c, .LIST_ITEM, "zeta")
+        }, "the wheel scrolls to the end and the list says so"),
+        Type("zet"),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            program: ^Program = cast(^Program)c.data
+            return program.state.shown_count == 1 && program.state.selected == 5 && ThingShown(c, .LIST_ITEM, "zeta") && !ThingShown(c, .LIST_ITEM, "alpha")
+        }, "typing filters the rows"),
+        Key(.ESCAPE),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool { return ThingShown(c, .LIST_ITEM, "epsilon") }, "Escape clears the filter"),
+    }
+    report: Report = ScriptRun(rig, script, draw, program)
+    for index in 0 ..< report.failure_count {
+        failure: Failure = report.failures[index]
+        testing.expectf(t, false, "step %d frame %d: %s", failure.step, failure.frame, failure.message)
+    }
+    testing.expect(t, report.ok && report.finished)
 }
