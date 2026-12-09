@@ -22,6 +22,8 @@ signal_saved: posix.termios
 signal_armed: bool
 
 @(private = "file")
+SIGWINCH :: posix.Signal(28)                              // the same number on Linux, macOS and the BSDs (core:sys/posix has no name for it)
+@(private = "file")
 signal_raw: posix.termios                                // the mode of the running program (Ctrl+Z gives the terminal back, `fg` takes it again)
 @(private = "file")
 signal_resumed: bool
@@ -112,7 +114,7 @@ PosixOpen :: proc(state: rawptr, options: OptionSet) -> (reason: string, ok: boo
     handler.sa_handler = SignalContinue
     posix.sigaction(.SIGCONT, &handler, nil)
     handler.sa_handler = SignalResize
-    posix.sigaction(.SIGWINCH, &handler, nil)
+    posix.sigaction(SIGWINCH, &handler, nil)
     return "", true
 }
 
@@ -124,7 +126,7 @@ PosixClose :: proc(state: rawptr) {
         posix.tcsetattr(posix.STDIN_FILENO, .TCSANOW, &b.saved)
         restore: posix.sigaction_t
         restore.sa_handler = cast(proc "c" (posix.Signal))(rawptr(uintptr(0)))
-        for signal in ([?]posix.Signal{.SIGTSTP, .SIGCONT, .SIGWINCH}) {
+        for signal in ([?]posix.Signal{.SIGTSTP, .SIGCONT, SIGWINCH}) {
             posix.sigaction(signal, &restore, nil)
         }
     }
