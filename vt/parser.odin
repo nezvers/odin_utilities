@@ -324,6 +324,11 @@ Osc :: proc(v: ^Vt) {
             url = ""
         }
         v.link = LinkIntern(v, url)
+    case 52:                                             // clipboard: `52 ; selection ; base64`; a question (`?`) is never answered
+        data: string = string(text[at:])
+        if semicolon := strings.index_byte(data, ';'); semicolon >= 0 {
+            ClipboardSet(v, data[semicolon + 1:])
+        }
     case 0, 2:
         v.title_length = min(len(text) - at, len(v.title))
         copy(v.title[:v.title_length], text[at:at + v.title_length])
