@@ -163,6 +163,7 @@ Session :: struct {
     running_model: [AGENT_MODEL_MAX]byte,
     running_model_length: int,
     cost: f64,
+    usage: Usage,                        // tokens of every turn of the agents this program ran (its own and a lent one)
     inbox: [INBOX_LINES][INBOX_LINE_MAX]byte,
     inbox_lengths: [INBOX_LINES]int,
     inbox_total: int,                    // lines ever added
@@ -1290,11 +1291,13 @@ SessionUpdate :: proc(s: ^Session, now_ms: i64) {
             }
         case .DONE:
             s.cost += event.cost
+            UsageAdd(&s.usage, event.usage)
             if event.is_error {
                 SessionNote(s, .INFO, fmt.tprintf("the agent could not finish: %s", text))
             }
             if s.embed.lend == .ACTIVE {
-                EmbedPost(s, s.embed.guest, .DONE, 1 if event.is_error else 0, text)
+                // the borrower sees what the turn cost too: after a NUL, "input output cache_read cache_write cost"
+                EmbedPost(s, s.embed.guest, .DONE, 1 if event.is_error else 0, fmt.tprintf("%s\x00%d %d %d %d %.6f", text, event.usage.input, event.usage.output, event.usage.cache_read, event.usage.cache_write, event.cost))
             } else {
                 SessionTurnEnded(s, &event, now_ms)
             }
@@ -1475,7 +1478,7 @@ SessionStatus :: proc(s: ^Session) -> string {
     builder: strings.Builder
     strings.builder_init(&builder, context.temp_allocator)
     if AgentRunning(&s.agent) {
-        fmt.sbprintf(&builder, "your agent: %s (asked for: %s), %s, listens %v, trust %v%s, cost so far $%.4f", "up" if s.ready else "starting", AgentModel(&s.agent) if AgentModel(&s.agent) != "" else "default", "working" if AgentBusy(&s.agent) else "waiting", s.config.listen, s.config.trust, fmt.tprintf(" (%s)", s.config.trusted) if s.config.trust == .LISTED else "", s.cost)
+        fmt.sbprintf(&builder, "your agent: %s (asked for: %s), %s, listens %v, trust %v%s, cost so far $%.4f%s", "up" if s.ready else "starting", AgentModel(&s.agent) if AgentModel(&s.agent) != "" else "default", "working" if AgentBusy(&s.agent) else "waiting", s.config.listen, s.config.trust, fmt.tprintf(" (%s)", s.config.trusted) if s.config.trust == .LISTED else "", s.cost, fmt.tprintf(", tokens %s", UsageText(s.usage)) if UsageAny(s.usage) else "")
     } else {
         strings.write_string(&builder, "your agent: none (--spawn [model] starts one)")
     }

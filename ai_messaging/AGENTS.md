@@ -4,6 +4,9 @@ What is not obvious from the code of this library. The rules that hold for every
 
 Channel of humans and agents over p2p, no server.
 
+## Tokens
+`Usage` (agent.odin) is read from `usage` of Claude Code's result line (input, output, cache read, cache creation) and summed in `Session.usage`; the lender sends the turn's numbers after a NUL in the text of the embed `DONE` frame (`input output cache_read cache_write cost`), the borrower sums them in `Embed.usage/cost`. The log records (`d`) have no tokens: their text format is parsed by older `logview` builds.
+
 ## Channel
 - `frame.odin`: wire frames over `serial`. `filename.odin`: untrusted file names. `bundle.odin`: a folder as one stream (scan/read on the sender, `BundleFeed` on the receiver, hostile-path limits).
 - `discovery.odin`: LAN beacon, channel hash, ports 47500..47563; over the internet `derp_server` in the config finds the host by channel name through a DERP relay (p2p `DerpChannelKey`, `LinkDerpFind`).
