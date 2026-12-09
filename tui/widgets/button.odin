@@ -1,0 +1,162 @@
+package widgets
+
+import "core:testing"
+import tui ".."
+
+ButtonState :: struct {
+    pressed: bool,                                       // pressed this frame (the same as the result)
+}
+
+// A push button: `label` (markup) centered in `area`, which it fills. Enter or Space press it while it has the focus. With the mouse it presses
+// on release, and only if the pointer is still over it, so a click can be cancelled by dragging away; while held it is drawn pressed.
+// Returns true on the frame it was pressed.
+Button :: proc(ui: ^Ui, area: tui.Rect, label: string, state: ^ButtonState) -> (pressed: bool) {
+    state.pressed = false
+    if area.width <= 0 || area.height <= 0 {
+        return false
+    }
+
+    keys: EventIter
+    for key, index in UiNextKey(ui, state, &keys) {
+        if ButtonKeyActivates(key) {
+            state.pressed = true
+            UiConsume(ui, index)
+        }
+    }
+
+    mice: EventIter
+    for mouse, index in UiNextMouse(ui, state, area, &mice) {
+        inside: bool = tui.TuiRectContains(tui.TuiRectIntersect(area, tui.TuiClipRect(ui.t)), mouse.x, mouse.y)
+        #partial switch mouse.kind {
+        case .PRESS:
+            if mouse.button != .LEFT || !inside {
+                continue
+            }
+            ui.focus = state
+            ui.active = state
+        case .DRAG:
+            if ui.active != state {
+                continue
+            }
+        case .RELEASE:
+            if ui.active != state {
+                continue
+            }
+            ui.active = nil
+            state.pressed ||= inside
+        case:
+            continue
+        }
+        UiConsume(ui, index)
+    }
+
+    _, _, hot := UiHover(ui, state, area)
+    style: tui.Style = ui.theme.button
+    switch {
+    case ui.active == state:
+        style = ui.theme.button_pressed
+    case UiFocused(ui, state):
+        style = ui.theme.button_focused
+    case hot:
+        style = StylePatch(style, ui.theme.hover)
+    }
+    tui.TuiFill(ui.t, area, ' ', style)
+    width: int = MarkupWidth(ui.glyphs[:], label)
+    row: tui.Rect = {area.x, area.y + (area.height - 1) / 2, area.width, 1}
+    pen: Pen = PenBegin(ui.t, row, ui.glyphs[:], .ELLIPSIS, .CENTER if width <= area.width else .LEFT, style)
+    PenMarkup(&pen, label)
+    PenFinish(&pen)
+    return state.pressed
+}
+
+// Enter, or Space without a modifier: what presses a button, flips a checkbox.
+@(private)
+ButtonKeyActivates :: proc(key: tui.Key) -> bool {
+    return key.code == .ENTER || (key.code == .CHARACTER && key.character == ' ' && key.modifiers == {})
+}
+
+@(test)
+ButtonTest :: proc(t: ^testing.T) {
+    rig: ^UiRig = new(UiRig)
+    defer free(rig)
+    UiRigInit(rig, 20, 5)
+    defer UiRigDestroy(rig)
+    state: ButtonState
+
+    // drawn centered on the middle row, the whole area has the button style
+    UiRigBegin(rig)
+    pressed: bool = Button(&rig.ui, {2, 1, 10, 3}, "[b]Ok[/]", &state)
+    UiRigEnd(rig)
+    testing.expect(t, !pressed)
+    testing.expect_value(t, UiRigRow(rig, 2), "      Ok")
+    testing.expect_value(t, UiRigCell(rig, 2, 1).style.bg, rig.ui.theme.button.bg)
+    testing.expect_value(t, UiRigCell(rig, 11, 3).style.bg, rig.ui.theme.button.bg)
+    testing.expect(t, .BOLD in UiRigCell(rig, 6, 2).style.attrs)
+
+    // Enter does nothing without the focus, with it the button is pressed and drawn focused
+    UiRigKey(rig, .ENTER)
+    UiRigBegin(rig)
+    testing.expect(t, !Button(&rig.ui, {2, 1, 10, 3}, "Ok", &state))
+    UiRigEnd(rig)
+    UiFocus(&rig.ui, &state)
+    UiRigKey(rig, .ENTER)
+    UiRigBegin(rig)
+    testing.expect(t, Button(&rig.ui, {2, 1, 10, 3}, "Ok", &state))
+    UiRigEnd(rig)
+    testing.expect_value(t, UiRigCell(rig, 2, 1).style.bg, rig.ui.theme.button_focused.bg)
+    UiRigKey(rig, .CHARACTER, ' ')
+    UiRigBegin(rig)
+    testing.expect(t, Button(&rig.ui, {2, 1, 10, 3}, "Ok", &state))
+    UiRigEnd(rig)
+    UiRigKey(rig, .CHARACTER, ' ', {.CTRL})
+    UiRigBegin(rig)
+    testing.expect(t, !Button(&rig.ui, {2, 1, 10, 3}, "Ok", &state))
+    UiRigEnd(rig)
+
+    // a click presses on release, drawn pressed while held
+    UiFocus(&rig.ui, nil)
+    UiRigMouse(rig, .PRESS, 4, 2)
+    UiRigBegin(rig)
+    testing.expect(t, !Button(&rig.ui, {2, 1, 10, 3}, "Ok", &state))
+    UiRigEnd(rig)
+    testing.expect(t, UiFocused(&rig.ui, &state))
+    testing.expect_value(t, UiRigCell(rig, 2, 1).style.bg, rig.ui.theme.button_pressed.bg)
+    UiRigMouse(rig, .RELEASE, 4, 2)
+    UiRigBegin(rig)
+    testing.expect(t, Button(&rig.ui, {2, 1, 10, 3}, "Ok", &state))
+    UiRigEnd(rig)
+    testing.expect(t, rig.ui.active == nil)
+
+    // dragging away cancels it
+    UiRigMouse(rig, .PRESS, 4, 2)
+    UiRigMouse(rig, .DRAG, 15, 4)
+    UiRigMouse(rig, .RELEASE, 15, 4)
+    UiRigBegin(rig)
+    testing.expect(t, !Button(&rig.ui, {2, 1, 10, 3}, "Ok", &state))
+    UiRigEnd(rig)
+
+    // a press outside does nothing; a right button neither
+    UiFocus(&rig.ui, nil)
+    UiRigMouse(rig, .PRESS, 15, 2)
+    UiRigMouse(rig, .PRESS, 4, 2, .RIGHT)
+    UiRigBegin(rig)
+    testing.expect(t, !Button(&rig.ui, {2, 1, 10, 3}, "Ok", &state))
+    UiRigEnd(rig)
+    testing.expect(t, !UiFocused(&rig.ui, &state) && rig.ui.active == nil)
+
+    // a label wider than the button is cut with an ellipsis and starts at the left
+    UiRigBegin(rig)
+    Button(&rig.ui, {0, 4, 6, 1}, "a long label", &state)
+    UiRigEnd(rig)
+    testing.expect_value(t, UiRigRow(rig, 4), "a lon…")
+
+    // a wide character label, and zero size areas
+    UiRigBegin(rig)
+    Button(&rig.ui, {0, 0, 6, 1}, "世界", &state)
+    UiRigEnd(rig)
+    testing.expect_value(t, UiRigRow(rig, 0), " 世界")
+    UiRigBegin(rig)
+    testing.expect(t, !Button(&rig.ui, {0, 0, 0, 1}, "x", &state))
+    testing.expect(t, !Button(&rig.ui, {0, 0, 3, 0}, "x", &state))
+    UiRigEnd(rig)
+}
