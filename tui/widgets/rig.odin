@@ -17,13 +17,14 @@ UiRig :: struct {
     output: [8192]byte,
     events: [256]tui.Event,
     paste: [4096]byte,
+    clusters: [256]tui.Cluster,
     row_text: [RIG_COLUMNS_MAX * 4]byte,
 }
 
 UiRigInit :: proc(rig: ^UiRig, columns: int, rows: int) {
     assert(columns <= RIG_COLUMNS_MAX && rows <= RIG_ROWS_MAX)
     tui.MemoryBackendInit(&rig.memory, columns, rows)
-    _, ok := tui.TuiInit(&rig.screen, {backend = tui.TuiMemoryBackend(&rig.memory), options = tui.OPTIONS_DEFAULT, cells = rig.cells[:], output = rig.output[:], events = rig.events[:], paste = rig.paste[:]})
+    _, ok := tui.TuiInit(&rig.screen, {backend = tui.TuiMemoryBackend(&rig.memory), options = tui.OPTIONS_DEFAULT, cells = rig.cells[:], output = rig.output[:], events = rig.events[:], paste = rig.paste[:], clusters = rig.clusters[:]})
     assert(ok)
     UiInit(&rig.ui, &rig.screen)
 }

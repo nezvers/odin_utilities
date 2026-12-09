@@ -103,7 +103,31 @@ Detach :: proc(t: ^Tui, x: int, y: int) {
 
 // One character at (x, y). Returns how many cells it took (0: it has no width, or it is outside the clip).
 TuiPut :: proc(t: ^Tui, x: int, y: int, character: rune, style: Style) -> int {
-    cells: int = unicode.RuneWidth(character)
+    return PutCell(t, x, y, character, 0, unicode.RuneWidth(character), style)
+}
+
+// One grapheme cluster at (x, y): `text` is what a person sees as a character, all of its code points (a letter and its accent, a flag, an emoji
+// with a skin tone, a family). It takes one or two cells (`TuiClusterWidth`). Without a cluster table in the Tui only its first code point is drawn.
+// Returns how many cells it took (0: it has no width, or it is outside the clip).
+TuiPutCluster :: proc(t: ^Tui, x: int, y: int, text: string, style: Style) -> int {
+    runes: [CLUSTER_RUNES]rune
+    count: int = ClusterDecode(text, &runes)
+    if count == 0 {
+        return 0
+    }
+    if count == 1 {
+        return PutCell(t, x, y, runes[0], 0, unicode.RuneWidth(runes[0]), style)
+    }
+    width: int = TuiClusterWidth(runes[:count])
+    entry: u16 = ClusterIntern(t, runes[:count])
+    if entry == 0 {
+        width = unicode.RuneWidth(runes[0])              // no table: the first code point as it is
+    }
+    return PutCell(t, x, y, runes[0], entry, width, style)
+}
+
+@(private = "file")
+PutCell :: proc(t: ^Tui, x: int, y: int, character: rune, cluster: u16, cells: int, style: Style) -> int {
     clip: Rect = TuiClipRect(t)
     if cells == 0 || !TuiRectContains(clip, x, y) {
         return 0
@@ -117,36 +141,60 @@ TuiPut :: proc(t: ^Tui, x: int, y: int, character: rune, style: Style) -> int {
     index: int = y * t.columns + x
     if cells == 2 {
         Detach(t, x + 1, y)
-        t.back[index] = {character = character, style = style, part = .HEAD}
+        t.back[index] = {character = character, style = style, part = .HEAD, cluster = cluster}
         t.back[index + 1] = {character = 0, style = style, part = .TAIL}
         return 2
     }
-    t.back[index] = {character = character, style = style}
+    t.back[index] = {character = character, style = style, cluster = cluster}
     return 1
 }
 
-// A string on one line from (x, y), cut at the clip. Returns the column after it (also when it was cut).
+// A string on one line from (x, y), cut at the clip. Returns the column after it (also when it was cut). A cluster is drawn as one.
 TuiText :: proc(t: ^Tui, x: int, y: int, text: string, style: Style) -> int {
     column: int = x
-    for character in text {
-        cells: int = unicode.RuneWidth(character)
-        if cells == 0 {
+    rest: string = text
+    for len(rest) > 0 {
+        size: int = ClusterSize(rest)
+        cluster: string = rest[:size]
+        rest = rest[size:]
+        if column >= TuiClipRect(t).x + TuiClipRect(t).width {
+            column += ClusterCells(cluster)
             continue
         }
-        if column >= TuiClipRect(t).x + TuiClipRect(t).width {
-            return column + cells
+        cells: int = ClusterCells(cluster)
+        if cells > 0 {
+            TuiPutCluster(t, column, y, cluster, style)    // left of the clip it draws nothing but the column moves on
+            column += cells
         }
-        TuiPut(t, column, y, character, style)
-        column += cells
     }
     return column
 }
 
-// How many cells a string takes.
+// The bytes of the first grapheme cluster of `text` (all of it when it is one).
+ClusterSize :: proc(text: string) -> int {
+    state: unicode.GraphemeState
+    for character, index in text {
+        if unicode.GraphemeBreak(&state, character) && index > 0 {
+            return index
+        }
+    }
+    return len(text)
+}
+
+// The cells of a cluster given as text.
+ClusterCells :: proc(cluster: string) -> int {
+    runes: [CLUSTER_RUNES]rune
+    return TuiClusterWidth(runes[:ClusterDecode(cluster, &runes)])
+}
+
+// How many cells a string takes (a cluster counts as one character).
 TuiTextWidth :: proc(text: string) -> int {
     width: int
-    for character in text {
-        width += unicode.RuneWidth(character)
+    rest: string = text
+    for len(rest) > 0 {
+        size: int = ClusterSize(rest)
+        width += ClusterCells(rest[:size])
+        rest = rest[size:]
     }
     return width
 }
@@ -213,12 +261,19 @@ TuiRowText :: proc(t: ^Tui, y: int, buffer: []byte) -> string {
         if cell.part == .TAIL {
             continue
         }
-        encoded, size := utf8.encode_rune(TuiCharacter(cell))
-        if length + size > len(buffer) {
-            break
+        runes: [CLUSTER_RUNES]rune
+        count: int = TuiClusterRunes(t, cell, &runes)
+        if cell.cluster == 0 {
+            runes[0] = TuiCharacter(cell)
         }
-        copy(buffer[length:], encoded[:size])
-        length += size
+        for index in 0 ..< count {
+            encoded, size := utf8.encode_rune(runes[index])
+            if length + size > len(buffer) {
+                return string(buffer[:length])
+            }
+            copy(buffer[length:], encoded[:size])
+            length += size
+        }
     }
     return string(buffer[:length])
 }

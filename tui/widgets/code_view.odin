@@ -357,7 +357,7 @@ CodeDrawLine :: proc(ui: ^Ui, body: tui.Rect, y: int, line: string, kinds: []Cod
                 tui.TuiPut(ui.t, body.x + x + offset, y, ' ', style)
             }
         } else if width > 0 {
-            tui.TuiPut(ui.t, body.x + x, y, character, style)
+            tui.TuiPutCluster(ui.t, body.x + x, y, line[at:at + bytes], style)
         }
     }
 }

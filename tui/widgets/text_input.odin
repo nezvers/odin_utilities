@@ -1,7 +1,6 @@
 package widgets
 
 import "core:testing"
-import "core:unicode/utf8"
 import tui ".."
 import unicode "../../unicode_data"
 
@@ -142,12 +141,12 @@ TextInput :: proc(ui: ^Ui, area: tui.Rect, state: ^TextInputState, options: Text
                 width = mask_width
             }
             if cell >= e.scroll && cell + width <= e.scroll + area.width && width > 0 {
-                character: rune = options.mask
-                if character == 0 {
-                    character, _ = utf8.decode_rune_in_string(text[at:])
-                }
                 style: tui.Style = selected if has_selection && at >= from && at < to else base
-                tui.TuiPut(ui.t, area.x + cell - e.scroll, area.y, character, style)
+                if options.mask != 0 {
+                    tui.TuiPut(ui.t, area.x + cell - e.scroll, area.y, options.mask, style)
+                } else {
+                    tui.TuiPutCluster(ui.t, area.x + cell - e.scroll, area.y, text[at:at + bytes], style)
+                }
             }
             cell += width
             if cell >= e.scroll + area.width {
@@ -427,4 +426,34 @@ TextInputFullTest :: proc(t: ^testing.T) {
     it: EventIter
     _, left := UiUnhandled(&rig.ui, &it)
     testing.expect(t, left)
+}
+
+@(test)
+TextInputClusterTest :: proc(t: ^testing.T) {
+    rig: ^UiRig = new(UiRig)
+    defer free(rig)
+    UiRigInit(rig, 30, 3)
+    defer UiRigDestroy(rig)
+    buffer: [64]u8
+    undo: [512]u8
+    state: TextInputState
+    TextInputInit(&state, buffer[:], undo[:])
+    area: tui.Rect = {2, 1, 12, 1}
+    UiFocus(&rig.ui, &state)
+
+    // a paste of an accented letter, a flag and an emoji with a skin tone: each is one character for the caret, the width and the deletion
+    UiRigPush(rig, tui.Paste{text = "é🇩🇪👍🏽x"})
+    TextInputRig(rig, &state, area)
+    testing.expect_value(t, UiRigRow(rig, 1), "  é🇩🇪👍🏽x")
+    testing.expect_value(t, rig.screen.cursor_x, 2 + 1 + 2 + 2 + 1)
+    UiRigKey(rig, .LEFT)
+    UiRigKey(rig, .LEFT)
+    TextInputRig(rig, &state, area)
+    testing.expect_value(t, rig.screen.cursor_x, 2 + 1 + 2)
+    UiRigKey(rig, .BACKSPACE)                            // removes the flag whole
+    TextInputRig(rig, &state, area)
+    testing.expect_value(t, TextInputText(&state), "é👍🏽x")
+    UiRigKey(rig, .BACKSPACE)                            // and the accented letter with its accent
+    TextInputRig(rig, &state, area)
+    testing.expect_value(t, TextInputText(&state), "👍🏽x")
 }

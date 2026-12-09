@@ -20,13 +20,14 @@ cells: [2 * 200 * 60]tui.Cell                    // two screens of the biggest s
 output: [16 * 1024]byte
 events: [64]tui.Event
 paste: [4096]byte
+clusters: [256]tui.Cluster                        // what is drawn together: accents, flags, emoji sequences
 native: tui.NativeBackend
 
 screen: tui.Tui
 reason, ok := tui.TuiInit(&screen, {
     backend = tui.TuiNativeBackend(&native),
     options = tui.OPTIONS_DEFAULT + {.MOUSE},
-    cells = cells[:], output = output[:], events = events[:], paste = paste[:],
+    cells = cells[:], output = output[:], events = events[:], paste = paste[:], clusters = clusters[:],
 })
 if !ok { fmt.eprintln(reason); return }
 defer tui.TuiClose(&screen)                      // gives the terminal back as it was
@@ -46,7 +47,7 @@ for {
 ```
 
 ## What is in it
-- **Cells and styles:** `Cell` (character, `Style` with default, 256 and RGB colors and bold, dim, italic, underline, blink, reverse, strike). Wide characters (Chinese, emoji) take two cells. Widths come from `unicode_data`.
+- **Cells and styles:** `Cell` (character, `Style` with default, 256 and RGB colors and bold, dim, italic, underline, blink, reverse, strike). Wide characters (Chinese, emoji) take two cells. Grapheme clusters are one character: a letter with its accent, a flag, an emoji with a skin tone or a joined family are one cell group (`TuiPutCluster`, `TuiText` cuts the text at cluster breaks; give `TuiConfig.clusters` a table of a few hundred entries). Widths come from `unicode_data`.
 - **Drawing:** `TuiClear`, `TuiPut`, `TuiText`, `TuiFill`, `TuiBox` (single, double, rounded, heavy, ASCII), a clip stack (`TuiClip`, `TuiClipEnd`), `TuiCursor`, and rectangle cutting for layouts (`TuiRectCutTop`, `...Bottom`, `...Left`, `...Right`).
 - **Renderer:** `TuiPresent` diffs the screen against what the terminal shows and writes the cheapest cursor moves and color changes; a frame that changed nothing writes nothing; frames are wrapped in the synchronized-update mode where a terminal knows it.
 - **Input:** `Key` (with modifiers: Shift+Enter, Ctrl+letter, Alt are told apart where the terminal can say so; always on Windows, with the kitty keyboard protocol and modifyOtherKeys elsewhere), `Mouse` (press, release, drag, move, wheel), `Paste` (one event with the text), `Resize`, `Focus`.
@@ -56,6 +57,5 @@ for {
 The console is read through its event API, so every key arrives exactly (no guessing from sequences): Shift+Enter, Ctrl+C as a key, AltGr characters, the mouse, focus. The screen is written as escape sequences, which every supported Windows (10 and later) understands in `cmd.exe`, PowerShell and Windows Terminal; an older console is refused with a reason from `TuiInit`. The console's code page is set to UTF-8 while the program runs and restored by `TuiClose` (also when the window is closed).
 
 ## Limits
-- Characters made of several code points (some emoji, a letter with a separate accent) are laid out cell by cell; a terminal may draw them narrower than the cells we reserve.
 - No hyperlinks, images or Windows legacy console renderer (`WriteConsoleOutput`, 16 colors) yet; see `TODO.md`.
 - Tried in a real Linux terminal (pty) and under test; not yet tried in a real Windows console window.

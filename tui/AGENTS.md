@@ -16,6 +16,7 @@ Terminal user interface: cells, a diff renderer, an input parser, backends. Buil
 - A frame is `TuiClear` (or not), draw, `TuiPresent`. Cells hold a character and a style; a wide character is a HEAD cell and a TAIL cell, drawing over half of one blanks the other half (`Detach`). Zero width characters are dropped.
 - Odin evaluates the bound of `for _ in 0 ..< f()` every round: keep a count in a variable when `f` has side effects.
 - Widths come from `unicode_data.RuneWidth`, never a table of our own.
+- Grapheme clusters (`cluster.odin`): a cell holds the first code point and, for a cluster of several, `Cell.cluster`, an index into the table the program gives `TuiConfig.clusters` (interned: equal index means equal cluster, so the diff compares cells as before; swept by `TuiPresent` when 3/4 full; without a table a cluster draws as its first code point). `TuiPutCluster` and `TuiText` draw clusters, `TuiClusterWidth` decides one or two cells (flag, skin tone, joiner sequence, VS16 give two), the renderer addresses the next cell by position after a multi code point cluster because a terminal may count its cells differently. Draw text with `TuiText`/`TuiPutCluster`, never rune by rune with `TuiPut` (that is for single characters such as box lines).
 - Windows: output is VT only (Windows 10 or later, cmd.exe, PowerShell, Windows Terminal); an older console is refused with a reason. The old `WriteConsoleOutput` renderer (16 colors) is not written.
 
 ## Tests
