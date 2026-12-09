@@ -130,7 +130,10 @@ WindowsRead :: proc(state: rawptr, t: ^Tui, timeout_ms: int) -> int {
     for record in b.records[:read] {
         #partial switch record.EventType {
         case .KEY_EVENT:
-            if key, ok := WindowsKey(record.Event.KeyEvent, &b.high_surrogate); ok {
+            if reply, is_reply := WindowsReply(record.Event.KeyEvent); is_reply {
+                TuiParserByte(t, reply)                  // the terminal answers our questions as key events of no key (see WindowsReply)
+                handed += 1
+            } else if key, ok := WindowsKey(record.Event.KeyEvent, &b.high_surrogate); ok {
                 for _ in 0 ..< min(max(int(record.Event.KeyEvent.wRepeatCount), 1), 4) {
                     TuiPushEvent(t, key)
                     handed += 1
@@ -165,6 +168,17 @@ WindowsWrite :: proc(state: rawptr, bytes: []byte) {
         }
         rest = rest[written:]
     }
+}
+
+// The console puts what the terminal answers to our questions (DA1, the cell size, a kitty graphics reply) into the input as key events without
+// a key (virtual key code 0) that carry the bytes as characters, one down and one up each. Real keys always have a code (an IME or a pasted
+// character comes as VK_PACKET), so these are fed to the parser as bytes. (Checked in a console: `ESC [ ? 1 ; 0 c` came as seven such events.)
+WindowsReply :: proc(record: windows.KEY_EVENT_RECORD) -> (b: byte, ok: bool) {
+    unit: u16 = u16(record.uChar.UnicodeChar)
+    if !record.bKeyDown || record.wVirtualKeyCode != 0 || unit == 0 || unit >= 0x80 {
+        return 0, false
+    }
+    return byte(unit), true
 }
 
 // A key event of the console: the key that went down (a release is nothing), with its modifiers. A character keeps its text (an accent, a
@@ -310,6 +324,17 @@ WindowsInputTest :: proc(t: ^testing.T) {
     press :: proc(vk: windows.WORD, unit: u16, state: windows.Control_Key_State = {}) -> windows.KEY_EVENT_RECORD {
         return {bKeyDown = true, wRepeatCount = 1, wVirtualKeyCode = vk, uChar = {UnicodeChar = windows.WCHAR(unit)}, dwControlKeyState = state}
     }
+    // answers of the terminal: a down event of virtual key 0 with an ASCII character; keys and releases are not
+    reply, is_reply := WindowsReply(press(0, 0x1b))
+    testing.expect(t, is_reply && reply == 0x1b)
+    _, is_reply = WindowsReply(press(0x41, 'a'))
+    testing.expect(t, !is_reply)
+    answer_up: windows.KEY_EVENT_RECORD = press(0, 'c')
+    answer_up.bKeyDown = false
+    _, is_reply = WindowsReply(answer_up)
+    testing.expect(t, !is_reply)
+    _, is_reply = WindowsReply(press(0, 0xE4))
+    testing.expect(t, !is_reply)
     high: u16
     // text, an accent, Shift is part of the letter
     key, ok := WindowsKey(press(0x41, 'h'), &high)
