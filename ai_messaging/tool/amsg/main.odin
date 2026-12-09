@@ -49,7 +49,6 @@ import "core:os"
 import "core:strconv"
 import "core:strings"
 import "core:sync"
-import "core:terminal"
 import "core:thread"
 import "core:time"
 import ai "../.."
@@ -455,6 +454,9 @@ main :: proc() {
         return
     }
 
+    if ScreenStart() {
+        // a person at a terminal: the screen of screen.odin (what is typed is read by it, not by ReadLines)
+    }
     if ask_text == "" {
         Info(ai.VersionText())                           // which build is running is the first thing to know when something looks old
     }
@@ -469,12 +471,12 @@ main :: proc() {
             Info(fmt.tprintf("using the relay %s (%s); other members must pass --derp %d", p2p.DERP_SERVERS[config.derp_server - 1].host, p2p.DERP_SERVERS[config.derp_server - 1].place, config.derp_server))
         }
     } else if use_derp && config.derp_server != p2p.DERP_CUSTOM && (config.derp_server < 1 || config.derp_server > len(p2p.DERP_SERVERS)) {
-        fmt.eprintfln("--derp N: N is 1..%d", len(p2p.DERP_SERVERS))
+        Eprintln(fmt.tprintf("--derp N: N is 1..%d", len(p2p.DERP_SERVERS)))
         Exit(2)
     }
     m: ^ai.Messenger = new(ai.Messenger)
     if !ai.MessengerOpen(m, config, p2p.LinkNow()) {
-        fmt.eprintln("cannot open the UDP socket")
+        Eprintln("cannot open the UDP socket")
         Exit(1)
     }
     Detail(fmt.tprintf("channel \"%s\" as %s, finding addresses%s...", config.channel, config.name, " and looking for a host" if config.role != .HOST else ""))
@@ -490,13 +492,13 @@ main :: proc() {
             Info(fmt.tprintf("cannot write a log in %s: going on without one", session_config.log_dir))
         }
     }
-    if !headless {
+    if !headless && !scr.active {
         thread.create_and_start(ReadLines, context)
     }
     if embed_name != "" {
         message, ok := ai.EmbedStart(session, embed_name, embed_model, p2p.LinkNow())
         if !ok {
-            fmt.eprintln(message)
+            Eprintln(message)
             Exit(2)
         }
         Detail(message)
@@ -647,72 +649,51 @@ Detail :: proc(text: string) {
     }
 }
 
-// Before anything else is printed: the line of an answer that is being written is ended. What comes of it later starts a new one.
-// What the person types is on the screen too. Anything the program prints meanwhile takes it off first and puts it back when the round of
-// the main loop is over (`OutputEnd`), so a message that arrives while you type does not land in the middle of your text. The input thread
-// holds `screen_mutex` while it echoes a key, this one from the first print of a round to its end.
-screen_mutex: sync.Mutex
-editor: ^ai.LineEdit                                     // set by ReadLines when it takes the keys itself
-output_open: bool                                        // a round of printing is under way (the mutex is held)
-text_hidden: bool
-
-OutputBegin :: proc() {
-    if output_open {
-        return
-    }
-    sync.mutex_lock(&screen_mutex)
-    output_open = true
-    if editor != nil && editor.count > 0 && !line_open && !writing {
-        ai.LineEditHide(editor)
-        os.write(os.stdout, editor.out[:editor.out_length])
-        editor.out_length = 0
-        text_hidden = true
-    }
-}
-
-OutputEnd :: proc() {
-    if !output_open {
-        return
-    }
-    if text_hidden {
-        if line_open {
-            os.write(os.stdout, {'\r', '\n'})              // an answer is still being written: the text goes on the line below it
-            line_open, writing = false, false
-        }
-        ai.LineEditShow(editor)
-        os.write(os.stdout, editor.out[:editor.out_length])
-        editor.out_length = 0
-        text_hidden = false
-    }
-    output_open = false
-    sync.mutex_unlock(&screen_mutex)
-}
-
+// Everything the program prints goes through these: into the log of the screen when a person has a terminal (screen.odin), else to stdout.
 Printfln :: proc(format: string, args: ..any) {
-    OutputBegin()
+    if scr.active {
+        ScreenWrite(fmt.tprintfln(format, ..args))
+        return
+    }
     fmt.printfln(format, ..args)
 }
 
 Printf :: proc(format: string, args: ..any) {
-    OutputBegin()
+    if scr.active {
+        ScreenWrite(fmt.tprintf(format, ..args))
+        return
+    }
     fmt.printf(format, ..args)
 }
 
 Println :: proc(args: ..any) {
-    OutputBegin()
+    if scr.active {
+        ScreenWrite(fmt.tprintln(..args))
+        return
+    }
     fmt.println(..args)
 }
 
 Print :: proc(args: ..any) {
-    OutputBegin()
+    if scr.active {
+        ScreenWrite(fmt.tprint(..args))
+        return
+    }
     fmt.print(..args)
 }
 
+// Before anything else is printed: the line of an answer that is being written is ended. What comes of it later starts a new one.
 EndWriting :: proc() {
     if line_open {
         Println()
     }
     writing, line_open = false, false
+}
+
+// A last word on stderr: the screen (when there is one) is given back first, else it would be gone with it.
+Eprintln :: proc(text: string) {
+    ScreenStop()
+    fmt.eprintln(text)
 }
 
 // Something the tool says (not a message from a member).
@@ -914,8 +895,11 @@ Loop :: proc(m: ^ai.Messenger, config: ai.MessengerConfig) {
         if has_line {
             Command(m, string(input[:length]), now)             // raw: a leading space is the escape
         }
-        OutputEnd()
-        time.sleep(5 * time.Millisecond)
+        if scr.active {
+            ScreenFrame(m)                                  // waits a few milliseconds for keys, then draws
+        } else {
+            time.sleep(5 * time.Millisecond)
+        }
     }
 }
 
@@ -1420,6 +1404,9 @@ ShowSession :: proc(out: ^ai.SessionOut) {
     case .PARTIAL, .WRITTEN:
     case .INFO, .NOTE:
         if strings.has_prefix(text, ai.QUESTION_BOX) || strings.has_prefix(text, ai.QUESTION_COMPACT) {
+            if scr.active {
+                ScreenQuestion(text)                     // also a modal
+            }
             Println(text)
         } else {
             Printfln("* %s", text)
@@ -1483,116 +1470,44 @@ AgentCommand :: proc(m: ^ai.Messenger, line: string, spawn: bool, now: i64) {
 ReadLines :: proc() {
     pending: [MAX_LINE]byte
     @(static) chunk: [MAX_LINE]byte                      // a Windows console takes no longer a line than what is asked for here
-    @(static) history: [256 * 1024]byte                  // the messages sent, for Up
-    @(static) draft: [MAX_LINE]byte
-    @(static) echo: [65536]byte                          // what is printed for the keys: one key can redraw the whole message (2 * MAX_LINE)
-    // Where the terminal keeps the line itself it cuts it (Linux, about 4095 bytes), takes Shift+Enter for Enter and a paste for many
-    // messages: then this program takes every key (AMSG_PLAIN_INPUT=1 keeps the terminal's own way).
-    keys: bool = os.get_env("AMSG_PLAIN_INPUT", context.temp_allocator) == "" && ConsoleKeys()
-    edit: ai.LineEdit = {text = pending[:], out = echo[:], keys = keys, history = history[:], draft = draft[:]}
-    history_path: string = HistoryLoad(&edit) if keys else ""
-    if keys {
-        editor = &edit
-    }
-    kept: int = edit.history_added
+    length: int
+    too_long: bool
     for {
-        length, ok := ConsoleRead(chunk[:], keys)
+        count, ok := ConsoleRead(chunk[:])
         if !ok {
             break
         }
-        if keys {
-            width, _, _ := terminal.get_terminal_size()
-            edit.width = width
-        }
-        ended: bool
-        sync.mutex_lock(&screen_mutex)                   // what is printed meanwhile waits (it takes the text off the screen and puts it back)
-        for b in chunk[:length] {
-            event: ai.LineEditEvent = ai.LineEditByte(&edit, b)
-            if event == .NONE && edit.out_length < len(echo) - 2 * MAX_LINE - 64 {
-                continue                                 // a paste is written in one piece, below
-            }
-            os.write(os.stdout, echo[:edit.out_length])  // what was typed shows before anything else is printed
-            edit.out_length = 0
-            switch event {
-            case .LINE:
-                if edit.too_long {
-                    // half a message would be taken for the whole one: nothing is sent
-                    fmt.printfln("* that message is longer than %d bytes: NOT sent (put it in a file, or send it in parts)", MAX_LINE)
+        for b in chunk[:count] {
+            if b != '\n' {
+                if length < len(pending) {
+                    pending[length] = b
+                    length += 1
                 } else {
-                    for !TryPushLine(pending[:edit.count]) {
-                        sync.mutex_unlock(&screen_mutex)            // the queue is full: the main loop needs the screen to empty it
-                        time.sleep(time.Millisecond)
-                        sync.mutex_lock(&screen_mutex)
-                    }
+                    too_long = true
                 }
-                if history_path != "" && edit.history_added != kept {
-                    kept = edit.history_added
-                    HistoryKeep(history_path, pending[:edit.count], ai.LineEditHistoryLastEntry(&edit))
-                }
-                ai.LineEditClear(&edit)
-            case .END:
-                ended = true
-            case .INTERRUPT:
-                Exit(130)
-            case .NONE:
+                continue
             }
-        }
-        os.write(os.stdout, echo[:edit.out_length])
-        edit.out_length = 0
-        sync.mutex_unlock(&screen_mutex)
-        if ended {
-            break
+            if length > 0 && pending[length - 1] == '\r' {
+                length -= 1
+            }
+            if too_long {
+                // half a message would be taken for the whole one: nothing is sent
+                fmt.printfln("* that message is longer than %d bytes: NOT sent (put it in a file, or send it in parts)", MAX_LINE)
+            } else {
+                for !TryPushLine(pending[:length]) {
+                    time.sleep(time.Millisecond)             // the queue is full: the main loop empties it
+                }
+            }
+            length, too_long = 0, false
         }
     }
-    sync.mutex_lock(&screen_mutex)
-    editor = nil                                         // the stack of this thread goes away
-    sync.mutex_unlock(&screen_mutex)
     sync.mutex_guard(&lines.mutex)
     lines.closed = true
 }
 
-// The messages typed in a terminal are kept between runs (Up finds them again): in the settings folder of the user, one file. A line that
-// starts with `--` is a command and may carry a password (`--password`, `--owner-password`), so it is not written there; it is still in
-// the memory of this run, and neither is an answer of one character (1, 2, 3). It is off: AMSG_HISTORY=1 turns it on.
-HistoryLoad :: proc(edit: ^ai.LineEdit) -> (path: string) {
-    if os.get_env("AMSG_HISTORY", context.temp_allocator) != "1" {
-        return ""                                        // off unless asked for: what is typed is not kept on the disk by surprise
-    }
-    settings, error := os.user_config_dir(context.temp_allocator)
-    if error != nil {
-        return ""
-    }
-    folder: string = fmt.tprintf("%s/amsg", settings)
-    if !os.exists(folder) {
-        os.make_directory_all(folder)
-    }
-    path = fmt.aprintf("%s/history.bin", folder)
-    data, read_error := os.read_entire_file(path, context.temp_allocator)
-    if read_error != nil {
-        return
-    }
-    ai.LineEditHistoryLoad(edit, data)
-    if len(data) > 2 * len(edit.history) {
-        _ = os.write_entire_file(path, edit.history[:edit.history_used])   // the file only grows while it is used: cut it to what is kept
-    }
-    return
-}
-
-HistoryKeep :: proc(path: string, text: []byte, entry: []byte) {
-    if len(entry) == 0 || len(text) < 2 || strings.has_prefix(string(text), "--") {      // one character is the answer to a question
-        return
-    }
-    file, error := os.open(path, {.Write, .Create, .Append}, {.Read_User, .Write_User})
-    if error != nil {
-        return
-    }
-    os.write(file, entry)
-    os.close(file)
-}
-
 // Every way out of the program: the terminal is given back as it was found.
 Exit :: proc(code: int) -> ! {
-    ConsoleRestore()
+    ScreenStop()
     os.exit(code)
 }
 

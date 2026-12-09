@@ -1,0 +1,595 @@
+package main
+
+import "core:fmt"
+import "core:os"
+import "core:strings"
+import "core:testing"
+import ai "../.."
+import tui "../../../tui"
+import widgets "../../../tui/widgets"
+
+// What a person sees in a terminal: the log above (everything the program prints, scrollable), a line to type in under it, a status bar, and a
+// modal when the agent asks before it runs or changes something. It is the `tui` library with its widgets (`LogView`, `TextArea`, `StatusBar`,
+// `Modal`); the program prints through `Printfln` and friends as before, those end here (`ScreenWrite`). Only in a real terminal and without
+// --json, --compact, --headless and --ask: a pipe, an agent or `AMSG_PLAIN_INPUT=1` keep the plain lines on stdin and stdout.
+//
+// One thread: `ScreenFrame` runs in the main loop (it replaces the pause between rounds), so nothing needs a lock.
+
+COLUMNS_MAX :: 320                                       // a bigger terminal is cut
+ROWS_MAX :: 100
+INPUT_ROWS_MAX :: 6                                      // the typing area grows with the text up to this
+LOG_BYTES :: 512 * 1024
+LOG_LINES :: 8192
+PARTIAL_MAX :: 16 * 1024
+QUESTION_MAX :: 4096
+HISTORY_SLOTS :: 64
+HISTORY_ENTRY :: 2048                                    // a longer message is not kept for Up
+PROMPT :: "› "
+
+Screen :: struct {
+    active: bool,
+    terminal: tui.Tui,
+    backend: tui.NativeBackend,
+    ui: widgets.Ui,
+    cells: [2 * COLUMNS_MAX * ROWS_MAX]tui.Cell,
+    output: [16 * 1024]byte,
+    events: [256]tui.Event,
+    paste: [MAX_LINE]byte,
+    clusters: [512]tui.Cluster,
+    links: [16]tui.Link,
+
+    log: widgets.LogState,
+    log_data: [LOG_BYTES]u8,
+    log_entries: [LOG_LINES]widgets.LogEntry,
+    partial: [PARTIAL_MAX]u8,                            // the line that is being written (an answer comes in pieces)
+    partial_length: int,
+
+    input: widgets.TextAreaState,
+    input_text: [MAX_LINE]u8,
+    input_undo: [16 * 1024]u8,
+
+    question: [QUESTION_MAX]u8,                          // the box the session printed, for the modal
+    question_length: int,
+    question_open: bool,
+
+    history: [HISTORY_SLOTS][HISTORY_ENTRY]u8,
+    history_lengths: [HISTORY_SLOTS]int,
+    history_count: int,
+    history_head: int,                                   // the slot of the oldest
+    browsing: int,                                       // -1: not browsing, else how many steps back from the newest
+    draft: [MAX_LINE]u8,
+    draft_length: int,
+    history_path: string,
+
+    answered: bool,                                      // an answer is on its way: the question stays until the session has taken it
+}
+
+scr: Screen
+
+// Takes the terminal over when this is a person at a terminal. False: plain lines (stdin and stdout) go on.
+ScreenStart :: proc() -> bool {
+    if json_mode || compact_mode || headless || ask_text != "" || os.get_env("AMSG_PLAIN_INPUT", context.temp_allocator) != "" {
+        return false
+    }
+    _, ok := tui.TuiInit(&scr.terminal, {
+        backend = tui.TuiNativeBackend(&scr.backend),
+        options = {.ALT_SCREEN, .BRACKETED_PASTE, .KITTY_KEYBOARD, .SYNC_UPDATE},    // no mouse: the terminal's own selection and copy stay
+        cells = scr.cells[:], output = scr.output[:], events = scr.events[:], paste = scr.paste[:], clusters = scr.clusters[:], links = scr.links[:],
+    })
+    if !ok {
+        return false
+    }
+    widgets.UiInit(&scr.ui, &scr.terminal)
+    widgets.LogInit(&scr.log, scr.log_data[:], scr.log_entries[:])
+    widgets.TextAreaInit(&scr.input, scr.input_text[:], scr.input_undo[:])
+    widgets.UiFocus(&scr.ui, &scr.input)
+    scr.browsing = -1
+    scr.active = true
+    scr.history_path = HistoryLoad()
+    return true
+}
+
+// Gives the terminal back (every way out of the program goes through `Exit`).
+ScreenStop :: proc() {
+    if scr.active {
+        scr.active = false
+        tui.TuiClose(&scr.terminal)
+    }
+}
+
+// What the program prints: whole lines go to the log, the rest waits in `partial` (shown above the typing area) until its line ends.
+ScreenWrite :: proc(text: string) {
+    rest: string = text
+    for len(rest) > 0 {
+        newline: int = strings.index_byte(rest, '\n')
+        piece: string = rest if newline < 0 else rest[:newline]
+        room: int = len(scr.partial) - scr.partial_length
+        take: int = min(len(piece), room)
+        for take > 0 && take < len(piece) && piece[take] & 0xC0 == 0x80 {
+            take -= 1                                    // not in the middle of a character
+        }
+        copy(scr.partial[scr.partial_length:], piece[:take])
+        scr.partial_length += take
+        if newline < 0 {
+            break
+        }
+        ScreenLine(string(scr.partial[:scr.partial_length]))
+        scr.partial_length = 0
+        rest = rest[newline + 1:]
+    }
+}
+
+// One finished line into the log, colored by what it is. The text is the program's and other members': brackets are escaped, it is never markup.
+@(private = "file")
+ScreenLine :: proc(line: string) {
+    clean: string = strings.trim_suffix(line, "\r")
+    color: string
+    switch {
+    case strings.has_prefix(clean, "* "):
+        color = "dim"
+    case strings.has_prefix(clean, "<agent> "):
+        color = "cyan"
+    case strings.has_prefix(clean, "> "):
+        color = "green"
+    }
+    escaped: string = MarkupEscape(clean)
+    if color != "" {
+        escaped = fmt.tprintf("[%s]%s[/]", color, escaped)
+    }
+    widgets.LogAppend(&scr.log, escaped)
+}
+
+MarkupEscape :: proc(text: string) -> string {
+    if strings.index_byte(text, '[') < 0 {
+        return text
+    }
+    escaped, _ := strings.replace_all(text, "[", "[[", context.temp_allocator)
+    return escaped
+}
+
+// The question box of the session, for the modal (the box is also in the log).
+ScreenQuestion :: proc(text: string) {
+    scr.question_length = min(len(text), len(scr.question))
+    copy(scr.question[:], text[:scr.question_length])
+    scr.answered = false
+}
+
+// ---- one frame -----------------------------------------------------------------------------------------------------------------------------------------
+
+// Waits a few milliseconds for input (this is the pause of the main loop), takes the keys and draws the frame.
+ScreenFrame :: proc(m: ^ai.Messenger) {
+    t: ^tui.Tui = &scr.terminal
+    ui: ^widgets.Ui = &scr.ui
+    tui.TuiPoll(t, 5)
+    widgets.UiBegin(ui)
+    for event in ui.events {
+        if key, is_key := event.(tui.Key); is_key && key.code == .CHARACTER && .CTRL in key.modifiers {
+            switch key.character {
+            case 'c':
+                Exit(130)
+            case 'z':
+                tui.TuiSuspend(t)
+            }
+        }
+    }
+    tui.TuiTitle(t, fmt.tprintf("amsg %s", m.config.channel))
+    tui.TuiClear(t)
+
+    asking: bool = session.permission.active || session.embed.question.active
+    if !asking {
+        scr.question_length = 0
+        scr.question_open = false
+        scr.answered = false
+    }
+    asking = asking && !scr.answered
+
+    rest: tui.Rect = tui.TuiScreenRect(t)
+    status, input_area, separator, strip, log_area: tui.Rect
+    status, rest = tui.TuiRectCutBottom(rest, 1)
+    if !asking {
+        rows: int = clamp(widgets.TextAreaRows(&scr.input, max(rest.width - 2, 1)), 1, INPUT_ROWS_MAX)
+        input_area, rest = tui.TuiRectCutBottom(rest, rows)
+    }
+    separator, rest = tui.TuiRectCutBottom(rest, 1)
+    if scr.partial_length > 0 {
+        strip, rest = tui.TuiRectCutBottom(rest, 1)
+    }
+    log_area = rest
+
+    // PageUp and PageDown scroll the log while the typing area has the focus: the log takes them for this frame
+    page: bool
+    for event in ui.events {
+        if key, is_key := event.(tui.Key); is_key && (key.code == .PAGE_UP || key.code == .PAGE_DOWN) {
+            page = true
+        }
+    }
+    if page {
+        widgets.UiFocus(ui, &scr.log)
+    }
+    widgets.LogView(ui, log_area, &scr.log, {wrap = .WORD, markup = true, scrollbar = true})
+    widgets.UiFocus(ui, &scr.input)
+
+    tui.TuiFill(t, separator, '─', ui.theme.muted)
+    if strip.height > 0 {
+        ScreenStrip(strip)
+    }
+    ScreenStatus(m, status)
+
+    if asking {
+        ScreenModal(m, tui.TuiScreenRect(t))
+    } else {
+        ScreenInput(input_area, false)
+    }
+    widgets.UiEnd(ui)
+    tui.TuiPresent(t)
+}
+
+// The tail of the line that is being written.
+@(private = "file")
+ScreenStrip :: proc(area: tui.Rect) {
+    text: string = string(scr.partial[:scr.partial_length])
+    room: int = max(area.width - 2, 1)
+    start: int = len(text)
+    cells: int
+    for start > 0 {
+        previous: int = start - 1
+        for previous > 0 && text[previous] & 0xC0 == 0x80 {
+            previous -= 1
+        }
+        width: int = widgets.TextCells(text[previous:start])
+        if cells + width > room {
+            break
+        }
+        cells += width
+        start = previous
+    }
+    style: tui.Style = scr.ui.theme.muted
+    tui.TuiText(&scr.terminal, area.x, area.y, "… " if start > 0 else "  ", style)
+    widgets.TextDraw(&scr.terminal, area.x + 2, area.y, text[start:], style, room)
+}
+
+@(private = "file")
+ScreenStatus :: proc(m: ^ai.Messenger, area: tui.Rect) {
+    members: int
+    for id in 0 ..< ai.MAX_MEMBERS {
+        if ai.MessengerName(m, u8(id)) != "" {
+            members += 1
+        }
+    }
+    role: string = "…"
+    #partial switch m.link.role {
+    case .HOST:
+        role = "HOST"
+    case .GUEST:
+        role = "GUEST"
+    }
+    agent: string = "no agent"
+    switch {
+    case session.embed.borrow == .ACTIVE:
+        agent = "borrowed agent"
+    case ai.AgentRunning(&session.agent):
+        agent = "agent on"
+    }
+    left: [3]string = {
+        fmt.tprintf("%s @ %s", m.config.name, m.config.channel),
+        fmt.tprintf("%d %s", members, "member" if members == 1 else "members"),
+        agent,
+    }
+    right: [2]string = {"PgUp PgDn scroll", "Shift+Enter newline  Ctrl+C quit"}
+    widgets.StatusBar(&scr.ui, area, {mode = role, left = left[:], right = right[:]})
+}
+
+// The typing area with its prompt, and the keys that are not text: Enter sends, Ctrl+J or Shift+Enter is a new line, Up and Down browse what was sent.
+@(private = "file")
+ScreenInput :: proc(area: tui.Rect, asking: bool) {
+    if area.width <= 2 || area.height <= 0 {
+        return
+    }
+    ui: ^widgets.Ui = &scr.ui
+    tui.TuiText(&scr.terminal, area.x, area.y, PROMPT, ui.theme.accent)
+    InputKeys(asking)
+    widgets.TextArea(ui, {area.x + 2, area.y, area.width - 2, area.height}, &scr.input, {placeholder = "type a message, or --help"})
+}
+
+@(private = "file")
+InputKeys :: proc(asking: bool) {
+    ui: ^widgets.Ui = &scr.ui
+    it: widgets.EventIter
+    for key, index in widgets.UiNextKey(ui, &scr.input, &it) {
+        text: string = widgets.TextAreaText(&scr.input)
+        cursor: int = scr.input.cursor
+        switch {
+        case key.code == .ENTER && key.modifiers == {}:
+            if strings.has_suffix(text, "\\") && cursor == len(text) {
+                widgets.EditDelete(&scr.input.edit, len(text) - 1, len(text))
+                widgets.EditInsert(&scr.input.edit, "\n")      // `\` and Enter is a new line, as it always was
+            } else {
+                ScreenSubmit(text)
+            }
+            widgets.UiConsume(ui, index)
+        case key.code == .CHARACTER && key.character == 'j' && key.modifiers == {.CTRL}:
+            widgets.EditInsert(&scr.input.edit, "\n")
+            widgets.UiConsume(ui, index)
+        case key.code == .UP && key.modifiers == {} && strings.index_byte(text[:cursor], '\n') < 0:
+            HistoryBrowse(1)
+            widgets.UiConsume(ui, index)
+        case key.code == .DOWN && key.modifiers == {} && scr.browsing >= 0 && strings.index_byte(text[cursor:], '\n') < 0:
+            HistoryBrowse(-1)
+            widgets.UiConsume(ui, index)
+        case asking && text == "" && key.code == .CHARACTER && key.modifiers == {} && (key.character == '1' || key.character == '2' || key.character == '3'):
+            QueueLine(fmt.tprintf("%c", key.character))
+            scr.answered = true
+            widgets.UiConsume(ui, index)
+        }
+    }
+}
+
+// A message typed: it goes to the main loop like a line of the plain input, and shows in the log as what was said.
+@(private = "file")
+ScreenSubmit :: proc(text: string) {
+    if text == "" {
+        return
+    }
+    rest: string = text
+    for line in strings.split_lines_iterator(&rest) {
+        ScreenLine(fmt.tprintf("> %s", line))
+    }
+    if scr.partial_length > 0 {
+        ScreenLine(string(scr.partial[:scr.partial_length]))      // what is being written is not lost behind the new line
+        scr.partial_length = 0
+    }
+    QueueLine(text)
+    if asking_answer := session.permission.active || session.embed.question.active; asking_answer {
+        scr.answered = true                              // any line answers a question (no, with that as the reason)
+    }
+    HistoryAdd(text)
+    widgets.TextAreaSet(&scr.input, "")
+    widgets.LogFollow(&scr.log)
+}
+
+@(private = "file")
+QueueLine :: proc(line: string) {
+    if !TryPushLine(transmute([]byte)line) {
+        ScreenLine("* too many lines waiting, that one was dropped")
+    }
+}
+
+// ---- the question ---------------------------------------------------------------------------------------------------------------------------------
+
+QuestionParts :: struct {
+    title: string,
+    body: [dynamic]string,
+    options: [dynamic]string,
+}
+
+// The box of `ai.QuestionText` into its title, the lines it shows and the numbered answers (temp allocator).
+QuestionSplit :: proc(text: string) -> QuestionParts {
+    parts: QuestionParts
+    parts.body = make([dynamic]string, context.temp_allocator)
+    parts.options = make([dynamic]string, context.temp_allocator)
+    rest: string = text
+    for line in strings.split_lines_iterator(&rest) {
+        switch {
+        case strings.has_prefix(line, ai.QUESTION_BOX):
+            parts.title = strings.trim(strings.trim_prefix(line, ai.QUESTION_BOX), " ─")
+        case strings.has_prefix(line, "│"):
+            append(&parts.body, strings.trim_prefix(strings.trim_prefix(line, "│"), "   "))
+        case strings.has_prefix(line, "╰"):
+        case strings.has_prefix(strings.trim_left(line, " "), "1)"), strings.has_prefix(strings.trim_left(line, " "), "2)"), strings.has_prefix(strings.trim_left(line, " "), "3)"):
+            append(&parts.options, strings.trim_left(line, " "))
+        }
+    }
+    return parts
+}
+
+@(private = "file")
+ScreenModal :: proc(m: ^ai.Messenger, screen: tui.Rect) {
+    ui: ^widgets.Ui = &scr.ui
+    parts: QuestionParts = QuestionSplit(string(scr.question[:scr.question_length]))
+    if parts.title == "" {
+        parts.title = "A question is waiting"
+    }
+    width: int = clamp(screen.width - 4, 20, 90)
+    inner_width: int = width - 4
+    // the lines it shows, wrapped: the height follows
+    source: strings.Builder = strings.builder_make(context.temp_allocator)
+    for line, index in parts.body {
+        if index > 0 {
+            strings.write_byte(&source, '\n')
+        }
+        strings.write_string(&source, MarkupEscape(line))
+    }
+    glyphs: [256]widgets.Glyph
+    shown_lines: int
+    for line in parts.body {
+        lines, _ := widgets.PenMeasure(glyphs[:], line, inner_width, .CHAR)
+        shown_lines += max(lines, 1)
+    }
+    height: int = clamp(shown_lines + len(parts.options) + 6, 8, max(screen.height - 2, 8))
+    area: tui.Rect = {screen.x + (screen.width - width) / 2, screen.y + (screen.height - height) / 2, width, height}
+    scr.question_open = true
+    inner: tui.Rect = widgets.Modal(ui, area, &scr.question_open, parts.title)
+    if !scr.question_open {
+        QueueLine("3")                                   // Escape is no
+        scr.answered = true
+        return
+    }
+    body: tui.Rect
+    body, _ = tui.TuiRectCutTop(inner, max(inner.height - len(parts.options) - 3, 1))
+    widgets.Paragraph(ui, body, strings.to_string(source), nil, {wrap = .CHAR})
+    y: int = body.y + body.height + 1
+    for option in parts.options {
+        widgets.TextDraw(&scr.terminal, inner.x, y, option, {}, inner.width)
+        y += 1
+    }
+    input_area: tui.Rect = {inner.x, inner.y + inner.height - 1, inner.width, 1}
+    tui.TuiText(&scr.terminal, input_area.x, y, "1, 2, 3 or type why not and press Enter. Escape is no.", ui.theme.muted)
+    ScreenInput(input_area, true)
+}
+
+// ---- the messages sent, for Up ----------------------------------------------------------------------------------------------------------------------
+
+@(private = "file")
+HistorySlot :: proc(back: int) -> int {
+    return (scr.history_head + scr.history_count - 1 - back + HISTORY_SLOTS) % HISTORY_SLOTS
+}
+
+@(private = "file")
+HistoryAdd :: proc(text: string) {
+    scr.browsing = -1
+    if len(text) > HISTORY_ENTRY || (scr.history_count > 0 && string(scr.history[HistorySlot(0)][:scr.history_lengths[HistorySlot(0)]]) == text) {
+        return
+    }
+    if scr.history_count == HISTORY_SLOTS {
+        scr.history_head = (scr.history_head + 1) % HISTORY_SLOTS
+        scr.history_count -= 1
+    }
+    slot: int = (scr.history_head + scr.history_count) % HISTORY_SLOTS
+    copy(scr.history[slot][:], text)
+    scr.history_lengths[slot] = len(text)
+    scr.history_count += 1
+    if scr.history_path != "" {
+        HistoryKeep(scr.history_path, text)
+    }
+}
+
+// Up (`step` 1) goes to the message before, Down to the one after; past the newest the unsent text comes back.
+@(private = "file")
+HistoryBrowse :: proc(step: int) {
+    if scr.history_count == 0 {
+        return
+    }
+    if scr.browsing < 0 {
+        if step < 0 {
+            return
+        }
+        text: string = widgets.TextAreaText(&scr.input)
+        scr.draft_length = min(len(text), len(scr.draft))
+        copy(scr.draft[:], text[:scr.draft_length])
+    }
+    next: int = scr.browsing + step
+    if next >= scr.history_count {
+        return
+    }
+    scr.browsing = next
+    if next < 0 {
+        widgets.TextAreaSet(&scr.input, string(scr.draft[:scr.draft_length]))
+        return
+    }
+    slot: int = HistorySlot(next)
+    widgets.TextAreaSet(&scr.input, string(scr.history[slot][:scr.history_lengths[slot]]))
+}
+
+// The messages typed in a terminal are kept between runs (Up finds them again): in the settings folder of the user, one file of `[u32 length][bytes]`
+// entries. A line that starts with `--` is a command and may carry a password (`--password`, `--owner-password`), so it is not written there (it is
+// still in the memory of this run), and neither is an answer of one character. Off unless AMSG_HISTORY=1: what is typed is not kept on the disk by surprise.
+HistoryLoad :: proc() -> (path: string) {
+    if os.get_env("AMSG_HISTORY", context.temp_allocator) != "1" {
+        return ""
+    }
+    settings, error := os.user_config_dir(context.temp_allocator)
+    if error != nil {
+        return ""
+    }
+    folder: string = fmt.tprintf("%s/amsg", settings)
+    if !os.exists(folder) {
+        os.make_directory_all(folder)
+    }
+    path = fmt.aprintf("%s/history_lines.bin", folder)
+    data, read_error := os.read_entire_file(path, context.temp_allocator)
+    if read_error != nil {
+        return
+    }
+    at: int
+    for at + 4 <= len(data) {
+        length: int = int(data[at]) | int(data[at + 1]) << 8 | int(data[at + 2]) << 16 | int(data[at + 3]) << 24
+        at += 4
+        if length < 0 || at + length > len(data) {
+            break
+        }
+        if length <= HISTORY_ENTRY {
+            HistoryAdd(string(data[at:at + length]))
+        }
+        at += length
+    }
+    return
+}
+
+@(private = "file")
+HistoryKeep :: proc(path: string, text: string) {
+    if len(text) < 2 || strings.has_prefix(text, "--") {
+        return
+    }
+    file, error := os.open(path, {.Write, .Create, .Append}, {.Read_User, .Write_User})
+    if error != nil {
+        return
+    }
+    header: [4]byte = {byte(len(text)), byte(len(text) >> 8), byte(len(text) >> 16), byte(len(text) >> 24)}
+    os.write(file, header[:])
+    os.write(file, transmute([]byte)text)
+    os.close(file)
+}
+
+// ---- tests ------------------------------------------------------------------------------------------------------------------------------------------
+
+@(test)
+QuestionSplitTest :: proc(t: ^testing.T) {
+    text: string = "╭─ Run a command on this computer? ───────────────────\n│   run: git status\n│   in /work\n╰───────────────────────────────────────────────────\n  1) Yes\n  2) Yes, and don't ask again for: git status\n  3) No   (or type why not)"
+    parts: QuestionParts = QuestionSplit(text)
+    testing.expect_value(t, parts.title, "Run a command on this computer?")
+    testing.expect_value(t, len(parts.body), 2)
+    testing.expect_value(t, parts.body[0], "run: git status")
+    testing.expect_value(t, len(parts.options), 3)
+    testing.expect_value(t, parts.options[2], "3) No   (or type why not)")
+}
+
+@(test)
+MarkupEscapeTest :: proc(t: ^testing.T) {
+    testing.expect_value(t, MarkupEscape("a [b]c[/]"), "a [[b]c[[/]")
+    testing.expect_value(t, MarkupEscape("plain"), "plain")
+}
+
+@(test)
+ScreenWriteTest :: proc(t: ^testing.T) {
+    widgets.LogInit(&scr.log, scr.log_data[:], scr.log_entries[:])
+    scr.partial_length = 0
+    // whole lines go to the log (colored by what they are, brackets escaped), the rest waits as the line being written
+    ScreenWrite("* joined\n<agent> hi [b]there[/]\nwrit")
+    testing.expect_value(t, widgets.LogCount(&scr.log), 2)
+    testing.expect_value(t, widgets.LogText(&scr.log, 0), "[dim]* joined[/]")
+    testing.expect_value(t, widgets.LogText(&scr.log, 1), "[cyan]<agent> hi [[b]there[[/][/]")
+    testing.expect_value(t, string(scr.partial[:scr.partial_length]), "writ")
+    ScreenWrite("ing\n")
+    testing.expect_value(t, widgets.LogText(&scr.log, 2), "writing")
+    testing.expect_value(t, scr.partial_length, 0)
+    ScreenWrite("a\r\n\nlast\n")                         // a CR before the line break goes, an empty line stays
+    testing.expect_value(t, widgets.LogText(&scr.log, 3), "a")
+    testing.expect_value(t, widgets.LogText(&scr.log, 4), "")
+    testing.expect_value(t, widgets.LogCount(&scr.log), 6)
+}
+
+@(test)
+ScreenHistoryTest :: proc(t: ^testing.T) {
+    widgets.TextAreaInit(&scr.input, scr.input_text[:], scr.input_undo[:])
+    scr.history_count, scr.history_head, scr.browsing, scr.history_path = 0, 0, -1, ""
+    HistoryAdd("first")
+    HistoryAdd("second")
+    HistoryAdd("second")                                 // the same twice is one
+    testing.expect_value(t, scr.history_count, 2)
+    widgets.TextAreaSet(&scr.input, "draft")
+    HistoryBrowse(1)
+    testing.expect_value(t, widgets.TextAreaText(&scr.input), "second")
+    HistoryBrowse(1)
+    testing.expect_value(t, widgets.TextAreaText(&scr.input), "first")
+    HistoryBrowse(1)                                     // nothing older
+    testing.expect_value(t, widgets.TextAreaText(&scr.input), "first")
+    HistoryBrowse(-1)
+    HistoryBrowse(-1)
+    testing.expect_value(t, widgets.TextAreaText(&scr.input), "draft")   // the unsent text is back
+    for index in 0 ..< HISTORY_SLOTS + 5 {
+        HistoryAdd(fmt.tprintf("message %d", index))
+    }
+    testing.expect_value(t, scr.history_count, HISTORY_SLOTS)
+    HistoryBrowse(1)
+    testing.expect_value(t, widgets.TextAreaText(&scr.input), fmt.tprintf("message %d", HISTORY_SLOTS + 4))
+}
