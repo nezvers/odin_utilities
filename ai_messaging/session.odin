@@ -520,7 +520,13 @@ SessionStartAgent :: proc(s: ^Session, chosen: string, prompt: string, embedded:
         works_in, error := os.get_absolute_path(s.config.agent_dir, context.temp_allocator)
         RulesUse(&s.rules, works_in if error == nil else s.config.agent_dir)
         for i in 0 ..< s.rules.count {
-            if rule: string = RuleText(&s.rules.list[i]); s.rules.list[i].verb == .DENY && !strings.contains_any(rule, "(),") {
+            rule: string = RuleText(&s.rules.list[i])
+            if s.rules.list[i].verb != .DENY {
+                continue
+            }
+            if kind, _ := PathRuleParse(rule); kind != .NONE {
+                append(&denied, rule)                    // its own rules for paths: Claude Code applies them to every tool that reads or changes files
+            } else if !strings.contains_any(rule, "(),") {
                 append(&denied, fmt.tprintf("Bash(%s)", rule), fmt.tprintf("PowerShell(%s)", rule))
             }
         }

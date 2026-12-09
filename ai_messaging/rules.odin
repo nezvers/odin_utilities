@@ -169,6 +169,9 @@ LoosePartsHit :: proc(rules: ^AllowRules, verb: RuleVerb, command: string) -> bo
         bare: string = Unwrapped(part, true)
         for i in 0 ..< rules.count {
             rule: ^Rule = &rules.list[i]
+            if kind, _ := PathRuleParse(RuleText(rule)); kind != .NONE {
+                continue
+            }
             if rule.verb == verb && (RuleMatches(RuleText(rule), bare) || RuleMatches(RuleText(rule), part) || RuleMatches(Canonical(RuleText(rule)), Canonical(bare))) {
                 return true
             }
@@ -311,7 +314,7 @@ PartAllowed :: proc(rules: ^AllowRules, folder: string, part: string) -> bool {
     for i in 0 ..< rules.count {
         rule: ^Rule = &rules.list[i]
         text: string = RuleText(rule)
-        if rule.verb != .ALLOW || (always && strings.contains_rune(text, '*')) {
+        if kind, _ := PathRuleParse(text); rule.verb != .ALLOW || kind != .NONE || (always && strings.contains_rune(text, '*')) {
             continue
         }
         if RuleMatches(text, part) || RuleMatches(text, bare) {
@@ -341,17 +344,263 @@ Uncovered :: proc(rules: ^AllowRules, folder: string, command: string) -> (left:
     return list[:], plain
 }
 
-// What the rules say. `subject` is the whole command, or the path of a changed file in the folder.
+// ============================================================ path rules: Read(...), Edit(...)
+// As Claude Code's (permissions documentation, read 2026-12-09): `Read(pattern)` is for reading (read, list, search, and `cat` and the like in a
+// command), `Edit(pattern)` for changing (`Write(...)` is the same; also what a command redirects into). A Read rule that denies also denies
+// changing. A bare `Read` or `Edit` is every path. The pattern is gitignore style: `*` is within one name, `**` crosses folders, `?` is one
+// character, a name that is a folder covers what is in it. Where it starts: `//path` from the root of the disk (`//c/Users/..` on Windows),
+// `~/path` from the home folder, `/path` from the repository, `./path` from the working folder, `path` the same, but in a deny or ask rule
+// (and for any name without a slash) at any depth. A link counts by where it points too: an allow rule needs both to match, deny and ask either.
+
+PathRuleKind :: enum {
+    NONE,                                // not a path rule: a command rule
+    READ,
+    EDIT,
+}
+
+// `Read(x)`, `Edit(x)`, `Write(x)`, or a bare name.
+PathRuleParse :: proc(text: string) -> (kind: PathRuleKind, pattern: string) {
+    name: string = text
+    if open := strings.index_byte(text, '('); open > 0 {
+        if !strings.has_suffix(text, ")") {
+            return .NONE, ""
+        }
+        name, pattern = text[:open], text[open + 1:len(text) - 1]
+    }
+    switch name {
+    case "Read":
+        return .READ, pattern
+    case "Edit", "Write":
+        return .EDIT, pattern
+    }
+    return .NONE, ""
+}
+
+// A path as the names between its separators; a drive letter is the first name, in lower case (`C:\Users` is c, Users), as Claude Code writes it.
+@(private = "file")
+PathSegments :: proc(path: string) -> []string {
+    text: string = path
+    list: [dynamic]string
+    list.allocator = context.temp_allocator
+    if len(text) >= 2 && text[1] == ':' {
+        append(&list, strings.to_lower(text[:1], context.temp_allocator))
+        text = text[2:]
+    }
+    rest, _ := strings.replace_all(text, "\\", "/", context.temp_allocator)
+    for name in strings.split_iterator(&rest, "/") {
+        if name == ".." && len(list) > 0 {
+            pop(&list)
+        } else if name != "" && name != "." && name != ".." {
+            append(&list, name)
+        }
+    }
+    return list[:]
+}
+
+@(private = "file")
+PathJoin :: proc(first: []string, second: []string) -> []string {
+    list: [dynamic]string
+    list.allocator = context.temp_allocator
+    append(&list, ..first)
+    append(&list, ..second)
+    return list[:]
+}
+
+// One name against a pattern with `*` and `?`.
+@(private = "file")
+NameMatches :: proc(pattern: string, name: string, fold: bool) -> bool {
+    lower :: proc(c: u8, fold: bool) -> u8 {
+        return c + 32 if fold && c >= 'A' && c <= 'Z' else c
+    }
+    p, n: int
+    star: int = -1
+    mark: int
+    for n < len(name) {
+        if p < len(pattern) && pattern[p] == '*' {
+            star, mark = p, n
+            p += 1
+        } else if p < len(pattern) && (pattern[p] == '?' || lower(pattern[p], fold) == lower(name[n], fold)) {
+            p += 1
+            n += 1
+        } else if star >= 0 {
+            mark += 1
+            p, n = star + 1, mark
+        } else {
+            return false
+        }
+    }
+    for p < len(pattern) && pattern[p] == '*' {
+        p += 1
+    }
+    return p == len(pattern)
+}
+
+// The names of a path against the names of a pattern; what the pattern has used up before the path ends is a folder that holds the rest.
+@(private = "file")
+PathMatches :: proc(pattern: []string, path: []string, fold: bool) -> bool {
+    if len(pattern) == 0 {
+        return true
+    }
+    if pattern[0] == "**" {
+        for skip in 0 ..= len(path) {
+            if PathMatches(pattern[1:], path[skip:], fold) {
+                return true
+            }
+        }
+        return false
+    }
+    return len(path) > 0 && NameMatches(pattern[0], path[0], fold) && PathMatches(pattern[1:], path[1:], fold)
+}
+
+// The pattern of a rule as names from the root of the disk (or from anywhere, with a leading `**`).
+@(private = "file")
+PathPattern :: proc(rules: ^AllowRules, folder: string, pattern: string, verb: RuleVerb) -> []string {
+    text, _ := strings.replace_all(pattern, "\\", "/", context.temp_allocator)
+    home: string = os.get_env("USERPROFILE" if ODIN_OS == .Windows else "HOME", context.temp_allocator)
+    switch {
+    case strings.has_prefix(text, "//"):
+        return PathSegments(text[2:])
+    case text == "~" || strings.has_prefix(text, "~/"):
+        return PathJoin(PathSegments(home), PathSegments(text[1:]))
+    case strings.has_prefix(text, "/"):
+        root: string = string(rules.root_data[:rules.root_length]) if rules.root_length > 0 else folder
+        return PathJoin(PathSegments(root), PathSegments(text))
+    case strings.has_prefix(text, "./"):
+        return PathJoin(PathSegments(folder), PathSegments(text))
+    }
+    if verb != .ALLOW || !strings.contains(strings.trim_right(text, "/"), "/") {
+        return PathJoin({"**"}, PathSegments(text))
+    }
+    return PathJoin(PathSegments(folder), PathSegments(text))
+}
+
+// What the path rules say about one path (relative to `folder`, or absolute): deny first, then ask, then allow.
+RulesJudgePath :: proc(rules: ^AllowRules, folder: string, edit: bool, path: string) -> RuleVerdict {
+    if rules.count == 0 || path == "" {
+        return .NONE
+    }
+    here, _ := os.get_absolute_path(folder, context.temp_allocator)
+    full, _ := PathInside(here, path)
+    if full == "" {
+        full = path
+    }
+    // where it is, and where a link leads to
+    seen: [2][]string
+    count: int = 1
+    seen[0] = PathSegments(full)
+    if real, error := os.get_absolute_path(full, context.temp_allocator); error == nil && real != full {
+        seen[1] = PathSegments(real)
+        count = 2
+    }
+    fold: bool = ODIN_OS == .Windows
+    for verb in ([]RuleVerb{.DENY, .ASK, .ALLOW}) {
+        for i in 0 ..< rules.count {
+            kind, pattern := PathRuleParse(RuleText(&rules.list[i]))
+            if rules.list[i].verb != verb || kind == .NONE || (kind == .EDIT && !edit) || (kind == .READ && edit && verb != .DENY) {
+                continue
+            }
+            names: []string = PathPattern(rules, here, pattern, verb) if pattern != "" else nil
+            hits: int
+            for k in 0 ..< count {
+                if PathMatches(names, seen[k], fold) {
+                    hits += 1
+                }
+            }
+            if hits == count || (hits > 0 && verb != .ALLOW) {
+                return RuleVerdict(int(verb) + 1)
+            }
+        }
+    }
+    return .NONE
+}
+
+// Do any path rules exist?
+@(private = "file")
+HasPathRules :: proc(rules: ^AllowRules) -> bool {
+    for i in 0 ..< rules.count {
+        if kind, _ := PathRuleParse(RuleText(&rules.list[i])); kind != .NONE {
+            return true
+        }
+    }
+    return false
+}
+
+// What a command is reading or changing, as far as its words say (a deny or an ask for a path counts wherever it hides, so the command is
+// split loosely): `cat file`, the files of a reader, `tee file`, and what is redirected with `>`. DENY or ASK; the rules never allow a command.
+@(private = "file")
+PathRulesOfCommand :: proc(rules: ^AllowRules, folder: string, command: string) -> RuleVerdict {
+    if !HasPathRules(rules) {
+        return .NONE
+    }
+    worst: RuleVerdict
+    check :: proc(rules: ^AllowRules, folder: string, edit: bool, word: string, worst: ^RuleVerdict) {
+        name: string = strings.trim(word, "\"'")
+        if name == "" || name[0] == '-' {
+            return
+        }
+        #partial switch RulesJudgePath(rules, folder, edit, name) {
+        case .DENY:
+            worst^ = .DENY
+        case .ASK:
+            if worst^ != .DENY {
+                worst^ = .ASK
+            }
+        }
+    }
+    rest: string = command
+    for rest != "" {
+        cut: int = strings.index_any(rest, "&|;\r\n()`{}")
+        part: string = strings.trim_space(rest if cut < 0 else rest[:cut])
+        rest = "" if cut < 0 else rest[cut + 1:]
+        if part == "" {
+            continue
+        }
+        words: []string = strings.fields(Unwrapped(part, true), context.temp_allocator)
+        reader: bool
+        writer: bool
+        if len(words) > 0 {
+            switch words[0] {
+            case "cat", "head", "tail", "less", "more", "type", "bat", "nl", "tac", "xxd", "od", "hexdump", "strings", "Get-Content", "gc", "sed", "awk", "grep", "rg", "wc", "sort":
+                reader = true
+            case "tee", "Out-File", "Set-Content", "Add-Content":
+                writer = true
+            }
+        }
+        redirect: bool
+        for word, index in words {
+            if word == ">" || word == ">>" || word == "1>" || word == "2>" || word == "&>" {
+                redirect = true
+            } else if redirect {
+                check(rules, folder, true, word, &worst)
+                redirect = false
+            } else if strings.has_prefix(word, ">") && len(strings.trim_left(word, ">")) > 0 {
+                check(rules, folder, true, strings.trim_left(word, ">"), &worst)
+            } else if index > 0 && (reader || writer) {
+                check(rules, folder, writer, word, &worst)
+            }
+        }
+    }
+    return worst
+}
+
+// What the rules say. `subject` is the whole command, or the path of a changed or read file.
 RulesJudge :: proc(rules: ^AllowRules, folder: string, kind: QuestionKind, subject: string) -> RuleVerdict {
     switch kind {
     case .OTHER:
+    case .READ:
+        return RulesJudgePath(rules, folder, false, subject)
     case .CHANGE:
+        #partial switch verdict: RuleVerdict = RulesJudgePath(rules, folder, true, subject); verdict {
+        case .DENY, .ASK, .ALLOW:
+            return verdict
+        }
         return .ALLOW if rules.changes else .NONE
     case .RUN:
-        if LoosePartsHit(rules, .DENY, subject) {
+        paths: RuleVerdict = PathRulesOfCommand(rules, folder, subject)
+        if paths == .DENY || LoosePartsHit(rules, .DENY, subject) {
             return .DENY
         }
-        if LoosePartsHit(rules, .ASK, subject) {
+        if paths == .ASK || LoosePartsHit(rules, .ASK, subject) {
             return .ASK
         }
         if subject == "" || len(subject) > PERMISSION_TEXT_MAX - 100 {      // what cannot be shown whole is not allowed by a rule
@@ -609,4 +858,51 @@ RulesKeptTest :: proc(t: ^testing.T) {
     testing.expect(t, RulesForget(again, "all") && !RulesForget(again, "make *"))
     left, _ := os.read_entire_file(file, context.temp_allocator)
     testing.expect(t, strings.contains(string(left), "odin *") && !strings.contains(string(left), "make *"), string(left))
+}
+
+@(test)
+RulePathTest :: proc(t: ^testing.T) {
+    folder: string = TempFolder("pathrules")
+    defer os.remove_all(folder)
+    defer delete(folder)
+    rules: ^AllowRules = new(AllowRules, context.temp_allocator)
+    for text, name in ([]string{"Read", "Edit(a)", "Write(a b)", "Readme", "Read(a", "git push", "Edit()"}) {
+        kind, _ := PathRuleParse(text)
+        expected: [7]PathRuleKind = {.READ, .EDIT, .EDIT, .NONE, .NONE, .NONE, .EDIT}
+        testing.expect_value(t, kind, expected[name])
+    }
+    look :: proc(rules: ^AllowRules, folder: string, edit: bool, path: string) -> RuleVerdict {
+        return RulesJudgePath(rules, folder, edit, path)
+    }
+    testing.expect(t, RulesAdd(rules, "Read(.env), Read(./secrets/**), Read(//**/id_rsa)", .DENY))
+    // a bare name is at any depth; ./ is this folder only; a read that is denied is no change either
+    for hidden in ([]string{".env", "sub/dir/.env", "secrets/a/b.txt", "secrets", "keys/id_rsa"}) {
+        testing.expectf(t, look(rules, folder, false, hidden) == .DENY && look(rules, folder, true, hidden) == .DENY, "not denied: %s", hidden)
+    }
+    for free in ([]string{"notes.txt", "other/secrets/x", "env", "dir/.envrc"}) {
+        testing.expectf(t, look(rules, folder, false, free) == .NONE, "denied: %s", free)
+    }
+    // allow is anchored at the folder and says nothing about the other kind; ask beats allow; a rule with `*` stays in one name
+    testing.expect(t, RulesAdd(rules, "Edit(docs/**), Read(src), Edit(*.lock)"))
+    testing.expect(t, RulesAdd(rules, "Edit(*.lock)", .ASK))
+    testing.expect_value(t, look(rules, folder, true, "docs/a.md"), RuleVerdict.ALLOW)
+    testing.expect_value(t, look(rules, folder, true, "x/docs/a.md"), RuleVerdict.NONE)
+    testing.expect_value(t, look(rules, folder, false, "src/deep/a.odin"), RuleVerdict.ALLOW)
+    testing.expect_value(t, look(rules, folder, true, "src/a.odin"), RuleVerdict.NONE)
+    testing.expect_value(t, look(rules, folder, true, "a/b/Cargo.lock"), RuleVerdict.ASK)
+    testing.expect_value(t, look(rules, folder, false, "Cargo.lock"), RuleVerdict.NONE)
+    // a file of the folder: the path rules come before the "changes are free" switch
+    rules.changes = true
+    testing.expect_value(t, RulesJudge(rules, folder, .CHANGE, "Cargo.lock"), RuleVerdict.ASK)
+    testing.expect_value(t, RulesJudge(rules, folder, .CHANGE, ".env"), RuleVerdict.DENY)
+    testing.expect_value(t, RulesJudge(rules, folder, .CHANGE, "a.txt"), RuleVerdict.ALLOW)
+    testing.expect_value(t, RulesJudge(rules, folder, .READ, "secrets/x"), RuleVerdict.DENY)
+    testing.expect_value(t, RulesJudge(rules, folder, .READ, "a.txt"), RuleVerdict.NONE)
+    // a command that reads or writes such a path; the rest of the commands is judged as before
+    for hidden in ([]string{"cat .env", "head -5 ./sub/.env", "echo x > secrets/a", "echo x >secrets/a", "ls | tee secrets/log", "echo $(cat .env)", "grep key keys/id_rsa"}) {
+        testing.expectf(t, RulesJudge(rules, folder, .RUN, hidden) == .DENY, "not denied: %s", hidden)
+    }
+    testing.expect_value(t, RulesJudge(rules, folder, .RUN, "echo x > Cargo.lock"), RuleVerdict.ASK)
+    testing.expect_value(t, RulesJudge(rules, folder, .RUN, "git status"), RuleVerdict.ALLOW)
+    testing.expect_value(t, RulesJudge(rules, folder, .RUN, "cat notes.txt"), RuleVerdict.ALLOW)
 }

@@ -12,6 +12,7 @@ QuestionKind :: enum {
     OTHER,                               // no rule can cover it: reading elsewhere, an unknown tool, something too long to show whole
     RUN,                                 // a command: rules are the words it starts with
     CHANGE,                              // a file of the working folder
+    READ,                                // reading a file (no question of its own: only the path rules look at it)
 }
 
 QUESTION_BOX :: "╭─"                    // what a question starts with: a front end shows it without its own marks
