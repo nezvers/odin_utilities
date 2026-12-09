@@ -3,31 +3,18 @@ package widgets
 import "core:strconv"
 import "core:strings"
 import "core:testing"
-import "core:unicode/utf8"
 import tui ".."
-import unicode "../../unicode_data"
 
 // Text helpers every widget shares: clusters, the Pen (styled, wrapped, aligned text) and inline markup.
 
-// The first grapheme cluster of `text`: its length in bytes, and the cells it takes (the width of its first character, as the screen draws a
-// cluster by that one: a letter with a separate accent, a flag or an emoji sequence shows its first character, see TODO.md of tui).
-// Empty text gives 0, 0.
+// The first grapheme cluster of `text`: its length in bytes, and the cells it takes (`tui.ClusterCells`: one or two, a flag or an emoji with a skin
+// tone is one wide cluster, a letter with its accents one narrow one). Empty text gives 0, 0.
 TextCluster :: proc(text: string) -> (bytes: int, cells: int) {
     if len(text) == 0 {
         return 0, 0
     }
-    state: unicode.GraphemeState
-    first: bool = true
-    for character, index in text {
-        if unicode.GraphemeBreak(&state, character) && !first {
-            return index, cells
-        }
-        if first {
-            cells = unicode.RuneWidth(character)
-            first = false
-        }
-    }
-    return len(text), cells
+    bytes = tui.ClusterSize(text)
+    return bytes, tui.ClusterCells(text[:bytes])
 }
 
 // The cluster that ends at byte `end` of `text`: its start. Used to step the caret back.
@@ -91,9 +78,8 @@ TextDraw :: proc(t: ^tui.Tui, x: int, y: int, text: string, style: tui.Style, ma
         if column + width > max_width {
             break
         }
-        character, _ := utf8.decode_rune_in_string(rest)
         if width > 0 {
-            tui.TuiPut(t, x + column, y, character, style)
+            tui.TuiPutCluster(t, x + column, y, rest[:bytes], style)
         }
         column += width
         rest = rest[bytes:]
@@ -131,8 +117,11 @@ Align :: enum u8 {
     RIGHT,
 }
 
+GLYPH_BYTES :: 32                                        // the code points of a cluster the pen keeps (a longer one is cut at a code point)
+
 Glyph :: struct {
-    character: rune,
+    text: [GLYPH_BYTES]u8,                               // one grapheme cluster, UTF-8
+    length: u8,
     width: u8,
     space: bool,
     style: tui.Style,
@@ -183,24 +172,41 @@ PenWrite :: proc(p: ^Pen, text: string, style: tui.Style = {}) {
         return
     }
     glyph_style: tui.Style = StylePatch(p.base, style)
-    for character in text {
-        switch {
-        case character == '\n':
+    rest: string = text
+    for len(rest) > 0 {
+        size: int = tui.ClusterSize(rest)
+        cluster: string = rest[:size]
+        rest = rest[size:]
+        switch cluster {
+        case "\n", "\r\n":
             PenNewline(p)
-        case character == '\r':
-        case character == '\t':
+        case "\r":
+        case "\t":
             count: int = p.tab_width - p.line_width % p.tab_width
             for _ in 0 ..< count {
-                PenAdd(p, Glyph{character = ' ', width = 1, space = true, style = glyph_style})
+                PenAdd(p, GlyphOf(" ", 1, glyph_style))
             }
         case:
-            width: int = unicode.RuneWidth(character)
+            width: int = tui.ClusterCells(cluster)
             if width == 0 {
                 continue                                 // a control character, or a mark with nothing to sit on
             }
-            PenAdd(p, Glyph{character = character, width = u8(width), space = character == ' ', style = glyph_style})
+            PenAdd(p, GlyphOf(cluster, width, glyph_style))
         }
     }
+}
+
+// A glyph of a cluster (cut when it is longer than GLYPH_BYTES, at a code point).
+@(private)
+GlyphOf :: proc(cluster: string, width: int, style: tui.Style) -> Glyph {
+    glyph: Glyph = {width = u8(width), space = cluster == " ", style = style}
+    length: int = min(len(cluster), GLYPH_BYTES)
+    for length > 0 && length < len(cluster) && cluster[length] & 0xC0 == 0x80 {
+        length -= 1                                      // not in the middle of a code point
+    }
+    copy(glyph.text[:], cluster[:length])
+    glyph.length = u8(length)
+    return glyph
 }
 
 // Ends the current line (a hard line break).
@@ -236,7 +242,7 @@ PenAdd :: proc(p: ^Pen, glyph: Glyph) {
                 p.line_width -= int(p.line[p.line_count].width)
             }
             if width >= 1 {
-                p.line[p.line_count] = Glyph{character = '…', width = 1, style = glyph.style}
+                p.line[p.line_count] = GlyphOf("…", 1, glyph.style)
                 p.line_count += 1
                 p.line_width += 1
             }
@@ -292,8 +298,8 @@ PenEmit :: proc(p: ^Pen, count: int, soft: bool) {
         case .RIGHT:
             x += p.area.width - line_width
         }
-        for glyph in p.line[:end] {
-            tui.TuiPut(p.t, x, p.area.y + row, glyph.character, glyph.style)
+        for &glyph in p.line[:end] {
+            tui.TuiPutCluster(p.t, x, p.area.y + row, string(glyph.text[:glyph.length]), glyph.style)
             x += int(glyph.width)
         }
     }
@@ -464,6 +470,15 @@ TextTest :: proc(t: ^testing.T) {
     testing.expect_value(t, cells, 2)
     testing.expect_value(t, TextCells("ab世"), 4)
     testing.expect_value(t, TextByteAtCell("ab世c", 3), 2)
+    // clusters: an accent with its letter, a flag, an emoji with a skin tone are one character each
+    bytes, cells = TextCluster("e\u0301x")
+    testing.expect_value(t, bytes, 3)
+    testing.expect_value(t, cells, 1)
+    bytes, cells = TextCluster("🇩🇪🇫🇮")
+    testing.expect_value(t, bytes, 8)
+    testing.expect_value(t, cells, 2)
+    testing.expect_value(t, TextCells("a🇩🇪👍🏽e\u0301"), 6)
+    testing.expect_value(t, TextClusterBefore("a🇩🇪", 9), 1)
     testing.expect_value(t, TextClusterBefore("ab世", 5), 2)
 
     line: [64]Glyph
@@ -479,10 +494,20 @@ TextTest :: proc(t: ^testing.T) {
     _, ok = MarkupTag("1/3")
     testing.expect(t, !ok)
 
+    // wrapping never cuts a cluster, and a flag counts two cells
+    lines, widest = PenMeasure(line[:], "🇩🇪🇫🇮🇱🇻", 4, .CHAR)
+    testing.expect_value(t, lines, 2)
+    testing.expect_value(t, widest, 4)
+
     rig: ^UiRig = new(UiRig)
     defer free(rig)
     UiRigInit(rig, 20, 4)
     defer UiRigDestroy(rig)
+    TextDraw(&rig.screen, 0, 0, "e\u0301🇩🇪👍🏽x", {})
+    testing.expect_value(t, UiRigRow(rig, 0), "e\u0301🇩🇪👍🏽x")
+    testing.expect_value(t, UiRigCell(rig, 1, 0).part, tui.CellPart.HEAD)
+    testing.expect_value(t, TextDraw(&rig.screen, 0, 1, "🇩🇪🇫🇮", {}, 3), 2)   // the second flag does not fit
+    tui.TuiClear(&rig.screen)
     pen: Pen = PenBegin(&rig.screen, {0, 0, 10, 3}, rig.ui.glyphs[:], .WORD, .CENTER)
     PenMarkup(&pen, "[b]hi[/] there")
     PenFinish(&pen)

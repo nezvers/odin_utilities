@@ -47,6 +47,7 @@ TuiConfig :: struct {
     output: []byte,                                      // one frame is written in pieces of this size (a few KB is enough, more means fewer writes)
     events: []Event,                                     // events that wait to be read (the oldest are kept, new ones are dropped when it is full)
     paste: []byte,                                       // the text of a paste (a longer one arrives cut)
+    clusters: []Cluster,                                 // the table of characters that are drawn together (an accent on a letter, a flag, an emoji sequence), at most CLUSTER_POOL_MAX entries; empty: only the first character of such a cluster is drawn
 }
 
 Rect :: struct {
@@ -77,6 +78,8 @@ Tui :: struct {
     cursor_x, cursor_y: int,
     cursor_visible: bool,
     shown: ScreenState,                                  // what the terminal was last told about the cursor and colors
+    clusters: []Cluster,
+    cluster_count: int,
 }
 
 // Opens the terminal and sets the screen to its size. False with the reason when the backend cannot.
@@ -89,7 +92,9 @@ TuiInit :: proc(t: ^Tui, config: TuiConfig) -> (reason: string, ok: bool) {
         storage = config.cells,
         output = config.output,
         events = config.events,
+        clusters = config.clusters,
     }
+    assert(len(config.clusters) <= CLUSTER_POOL_MAX)
     t.parser.paste = config.paste
     reason, ok = t.backend.open(t.backend.state, t.options)
     if !ok {

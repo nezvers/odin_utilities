@@ -2,7 +2,6 @@ package widgets
 
 import "core:strings"
 import "core:testing"
-import "core:unicode/utf8"
 import tui ".."
 
 // A multi line text field, word wrapped to the width of the area. Memory as for `TextInput`: `TextAreaInit(&state, buffer, undo)`; nothing is
@@ -167,9 +166,8 @@ TextArea :: proc(ui: ^Ui, area: tui.Rect, state: ^TextAreaState, options: TextAr
                 break
             }
             if width > 0 {
-                character, _ := utf8.decode_rune_in_string(text[at:])
                 style: tui.Style = selected if has_selection && at >= from && at < to else base
-                tui.TuiPut(ui.t, body.x + cell, y, character, style)
+                tui.TuiPutCluster(ui.t, body.x + cell, y, text[at:at + bytes], style)
             }
             cell += width
         }
