@@ -492,12 +492,13 @@ FindCandidates :: proc(lists: Lists) {
 // Is the list shown? Not when there is nothing to pick, when the only candidate is what is typed already, or after Escape.
 @(private = "file")
 PopupVisible :: proc() -> bool {
-    if scr.cand_count == 0 || scr.hidden_hash == scr.cand_hash {
+    // the candidates are for the text of the frame start: keys typed since (a Backspace) made them stale, and their word start may be past the cursor
+    if scr.cand_count == 0 || scr.hidden_hash == scr.cand_hash || TextHash() != scr.cand_hash {
         return false
     }
     if scr.cand_count == 1 && !scr.cycling {
         text: string = widgets.TextAreaText(&scr.input)
-        word: string = text[scr.cand_start:min(scr.input.cursor, len(text))]
+        word: string = text[min(scr.cand_start, len(text)):min(max(scr.input.cursor, scr.cand_start), len(text))]
         return scr.cand[0].text != word
     }
     return true
@@ -548,6 +549,9 @@ POPUP_ROWS_MAX :: 8
 // The candidates in a box above the typing area, the picked one highlighted, with what each is.
 @(private = "file")
 ScreenPopup :: proc(input_area: tui.Rect) {
+    if TextHash() != scr.cand_hash {
+        FindCandidates(scr.lists)                        // the keys of this frame changed the text
+    }
     if !PopupVisible() {
         return
     }
@@ -901,6 +905,10 @@ ScreenTabTest :: proc(t: ^testing.T) {
     testing.expect_value(t, widgets.TextAreaText(&scr.input), "--to bob")  // the cycle starts on the word that is there
     ScreenTab(false)
     testing.expect_value(t, widgets.TextAreaText(&scr.input), "--to bobby")
+    // a Backspace in the same frame: the candidates are stale and the popup is not drawn from them (it crashed on a word start past the cursor)
+    typed("--to ")
+    widgets.TextAreaSet(&scr.input, "--to")
+    testing.expect(t, !PopupVisible())
     // nothing to complete: Tab is not taken
     typed("hello")
     testing.expect(t, !ScreenTab(false))
