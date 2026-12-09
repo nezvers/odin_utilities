@@ -11,7 +11,9 @@ import mux "../.."
 // (presets and layout strings) are done in a tmux server (in WSL on Windows, distribution `Ubuntu` or ODIN_WSL_DISTRO) and on the `mux` layout, and
 // after every step the layout string (`#{window_layout}`) and the pane list order of tmux are compared with ours. A difference prints the commands, so
 // a case can be turned into a test. The reference is tmux 3.6, the released one.
-//   odin run tool/layoutdiff -- [cases (default 50)] [seed (default 1)] [steps per case (default 14)]
+//   odin run tool/layoutdiff -- [cases (default 50)] [seed (default 1)] [steps per case (default 14)] [commands]
+// With `commands` the split-window, kill-pane and resize-pane steps go through the command language (`mux.CommandRunText`, the very text tmux gets) on a
+// `mux.Window` of real programs in pseudo terminals, so the argument parser, the targets and the commands are compared too (use fewer cases: panes are processes).
 
 PANES_MAX :: 12
 
@@ -24,6 +26,8 @@ Model :: struct {
     order: [dynamic]int,                                 // the pane list of the window, in tmux's order
     next_id: int,
     history: [dynamic]string,                            // every layout string so far (for select-layout with a string)
+    window: ^mux.Window,                                 // `commands` mode: the window the commands run on (its layout is the model)
+    bindings: mux.Bindings,
 }
 
 Step :: struct {
@@ -36,6 +40,7 @@ main :: proc() {
     count: int = 50
     seed: u64 = 1
     steps: int = 14
+    use_commands: bool
     if len(os.args) > 1 {
         count, _ = strconv.parse_int(os.args[1])
     }
@@ -45,6 +50,7 @@ main :: proc() {
     if len(os.args) > 3 {
         steps, _ = strconv.parse_int(os.args[3])
     }
+    use_commands = len(os.args) > 4 && os.args[4] == "commands"
     temp, _ := os.temp_dir(context.allocator)
     folder: string = fmt.aprintf("%s/mux_layoutdiff", temp)
     os.make_directory_all(folder)
@@ -62,10 +68,20 @@ main :: proc() {
         model: ^Model = new(Model)
         sx: int = 10 + int(rand.int31_max(110))
         sy: int = 6 + int(rand.int31_max(40))
-        mux.LayoutInit(&model.layout, model.cells[:], sx, sy, 0)
         append(&model.order, 0)
         model.next_id = 1
-        append(&model.history, strings.clone(mux.LayoutDump(&model.layout)))
+        if use_commands {
+            model.window = new(mux.Window)
+            program: []string = {"cmd", "/k"} when ODIN_OS == .Windows else {"/bin/sh"}
+            if !mux.WindowInit(model.window, sx, sy, program, 10, context.allocator) {
+                fmt.eprintln("cannot start a program for a pane")
+                os.exit(2)
+            }
+            append(&model.history, strings.clone(mux.LayoutDump(&model.window.layout)))
+        } else {
+            mux.LayoutInit(&model.layout, model.cells[:], sx, sy, 0)
+            append(&model.history, strings.clone(mux.LayoutDump(&model.layout)))
+        }
         case_steps: [dynamic]Step
         fmt.sbprintf(&script, "$T new-session -d -x %d -y %d -s s cat\n", sx, sy)
         fmt.sbprintf(&script, "%s > case%d.out\n", QUERY, index)
@@ -78,6 +94,10 @@ main :: proc() {
         }
         fmt.sbprintf(&script, "$T kill-server\nsleep 0.15\n")   // the next server must not find the dying one
         append(&cases, case_steps)
+        if model.window != nil {
+            mux.WindowDestroy(model.window)
+            free(model.window)
+        }
         free(model)
     }
     script_path: string = fmt.tprintf("%s/run.sh", folder)
@@ -139,6 +159,14 @@ main :: proc() {
 
 // A random command, done on our model; returns it as tmux text with what our model looks like after it.
 RandomStep :: proc(m: ^Model) -> Step {
+    lay: ^mux.Layout = &m.layout if m.window == nil else &m.window.layout
+    direct: bool = m.window == nil                       // the model does the operation itself (else the command language does)
+    if m.window != nil {
+        clear(&m.order)
+        for i in 0 ..< m.window.count {
+            append(&m.order, m.window.panes[i].id)
+        }
+    }
     pick: int = int(rand.int31_max(100))
     target: int = m.order[int(rand.int31_max(i32(len(m.order))))]
     command: string
@@ -161,7 +189,7 @@ RandomStep :: proc(m: ^Model) -> Step {
             fmt.sbprintf(&builder, " -l %d", size)
         }
         command = strings.to_string(builder)
-        if mux.LayoutSplit(&m.layout, target, kind, m.next_id, size, before, full) {
+        if direct && mux.LayoutSplit(lay, target, kind, m.next_id, size, before, full) {
             at: int
             for pane, i in m.order {
                 if pane == target {
@@ -178,7 +206,7 @@ RandomStep :: proc(m: ^Model) -> Step {
         }
     case pick < 48 && len(m.order) > 1:
         command = fmt.tprintf("kill-pane -t %%%d", target)
-        if mux.LayoutClose(&m.layout, target) {
+        if direct && mux.LayoutClose(lay, target) {
             for pane, i in m.order {
                 if pane == target {
                     ordered_remove(&m.order, i)
@@ -191,41 +219,58 @@ RandomStep :: proc(m: ^Model) -> Step {
         amount: int = 1 + int(rand.int31_max(10))
         names: [4]string = {"-L", "-R", "-U", "-D"}
         command = fmt.tprintf("resize-pane -t %%%d %s %d", target, names[flag], amount)
-        switch flag {
+        switch flag if direct else -1 {
         case 0:
-            mux.LayoutResizePane(&m.layout, target, .LEFT_RIGHT, -amount, true)
+            mux.LayoutResizePane(lay, target, .LEFT_RIGHT, -amount, true)
         case 1:
-            mux.LayoutResizePane(&m.layout, target, .LEFT_RIGHT, amount, true)
+            mux.LayoutResizePane(lay, target, .LEFT_RIGHT, amount, true)
         case 2:
-            mux.LayoutResizePane(&m.layout, target, .TOP_BOTTOM, -amount, true)
+            mux.LayoutResizePane(lay, target, .TOP_BOTTOM, -amount, true)
         case 3:
-            mux.LayoutResizePane(&m.layout, target, .TOP_BOTTOM, amount, true)
+            mux.LayoutResizePane(lay, target, .TOP_BOTTOM, amount, true)
         }
     case pick < 74:
         amount: int = 1 + int(rand.int31_max(40))
         if rand.int31_max(2) == 0 {
             command = fmt.tprintf("resize-pane -t %%%d -x %d", target, amount)
-            mux.LayoutResizePaneTo(&m.layout, target, .LEFT_RIGHT, amount)
+            if direct {
+                mux.LayoutResizePaneTo(lay, target, .LEFT_RIGHT, amount)
+            }
         } else {
             amount = 1 + int(rand.int31_max(20))
             command = fmt.tprintf("resize-pane -t %%%d -y %d", target, amount)
-            mux.LayoutResizePaneTo(&m.layout, target, .TOP_BOTTOM, amount)
+            if direct {
+                mux.LayoutResizePaneTo(lay, target, .TOP_BOTTOM, amount)
+            }
         }
     case pick < 84:
         sx: int = 5 + int(rand.int31_max(120))
         sy: int = 3 + int(rand.int31_max(45))
         command = fmt.tprintf("resize-window -t s: -x %d -y %d", sx, sy)
-        mux.LayoutResizeWindow(&m.layout, sx, sy)
+        mux.LayoutResizeWindow(lay, sx, sy)
     case pick < 94:
         preset: mux.LayoutPreset = mux.LayoutPreset(int(rand.int31_max(i32(len(mux.LayoutPreset)))))
         command = fmt.tprintf("select-layout -t %%%d %s", target, mux.PRESET_NAMES[preset])
-        mux.LayoutSelect(&m.layout, preset, m.order[:])
+        mux.LayoutSelect(lay, preset, m.order[:])
     case:
         text: string = m.history[int(rand.int31_max(i32(len(m.history))))]
         command = fmt.tprintf("select-layout -t %%%d '%s'", target, text)
-        mux.LayoutParse(&m.layout, text, m.order[:])
+        mux.LayoutParse(lay, text, m.order[:])
     }
-    dump: string = strings.clone(mux.LayoutDump(&m.layout))
+    if m.window != nil {
+        switch {
+        case strings.has_prefix(command, "split-window"), strings.has_prefix(command, "kill-pane"), strings.has_prefix(command, "resize-pane"):
+            context_: mux.CommandContext = {window = m.window, bindings = &m.bindings}
+            mux.CommandRunText(&context_, command)       // a command that fails here fails in tmux too (no room)
+        case:
+            mux.WindowFit(m.window)
+        }
+        clear(&m.order)
+        for i in 0 ..< m.window.count {
+            append(&m.order, m.window.panes[i].id)
+        }
+    }
+    dump: string = strings.clone(mux.LayoutDump(lay))
     append(&m.history, dump)
     order: strings.Builder = strings.builder_make(context.temp_allocator)
     for pane in m.order {
