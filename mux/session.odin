@@ -19,6 +19,8 @@ Session :: struct {
     next_pane_id: int,
     next_window_id: int,
     next_point: int,                                     // see Window.points
+    global: Options,                                     // `set-option -g`: the defaults of the session and of its windows
+    options: Options,                                    // the options of this session (`set-option` without -g); its parent is `global`, a window's is this
     history_lines: int,
     command: []string,
     allocator: mem.Allocator,
@@ -27,7 +29,9 @@ Session :: struct {
 // A session of one window (number 0) with one pane.
 SessionInit :: proc(s: ^Session, columns: int, rows: int, command: []string, history_lines: int, allocator: mem.Allocator) -> bool {
     s^ = {columns = columns, rows = rows, command = command, history_lines = history_lines, allocator = allocator}
-    window, _ := SessionNewWindow(s, 0, "", nil, true)
+    OptionsInit(&s.global, nil, allocator)
+    OptionsInit(&s.options, &s.global, allocator)
+    window, _ := SessionNewWindow(s, -1, "", nil, true)
     return window != nil
 }
 
@@ -76,7 +80,7 @@ SessionNewWindow :: proc(s: ^Session, index: int, name: string, command: []strin
     }
     number: int = index
     if index < 0 {
-        number = NextFreeIndex(s, 0)
+        number = NextFreeIndex(s, OptionNumber(&s.options, "base-index"))
     } else if SessionFind(s, index) != nil {
         return nil, "index in use"
     }
@@ -86,6 +90,7 @@ SessionNewWindow :: proc(s: ^Session, index: int, name: string, command: []strin
         return nil, "cannot start the program"
     }
     window.index, window.id = number, s.next_window_id
+    OptionsInit(&window.options, &s.options, s.allocator)
     s.next_window_id += 1
     if name != "" {
         window.name = strings.clone(name, s.allocator)
@@ -169,7 +174,7 @@ SessionLast :: proc(s: ^Session) -> int {
 
 // Removes a window with its panes. When it was the current one the last window takes over, else the previous by number, else the next (tmux's
 // `session_detach`). False when it was the only window: the session is over.
-SessionKillWindow :: proc(s: ^Session, window: ^Window) -> bool {
+SessionKillWindow :: proc(s: ^Session, window: ^Window, renumber: bool = true) -> bool {
     if window == s.current && SessionLast(s) != 0 && SessionPrevious(s) != 0 {
         SessionNext(s)
     }
@@ -182,11 +187,15 @@ SessionKillWindow :: proc(s: ^Session, window: ^Window) -> bool {
             break
         }
     }
+    OptionsDestroy(&window.options)
     WindowDestroy(window)
     free(window, s.allocator)
     if s.count == 0 {
         s.current = nil
         return false
+    }
+    if renumber && OptionNumber(&s.options, "renumber-windows") != 0 {
+        SessionRenumber(s)
     }
     return true
 }
@@ -233,10 +242,21 @@ SessionReap :: proc(s: ^Session) -> bool {
     return s.count > 0
 }
 
+// Numbers the windows from `base-index` on without gaps, in the order they have (tmux's `session_renumber_windows`: the stack of last windows follows the windows).
+SessionRenumber :: proc(s: ^Session) {
+    number: int = OptionNumber(&s.options, "base-index")
+    for i in 0 ..< s.count {
+        s.windows[i].index = number
+        number += 1
+    }
+}
+
 SessionDestroy :: proc(s: ^Session) {
     for s.count > 0 {
-        SessionKillWindow(s, s.windows[s.count - 1])
+        SessionKillWindow(s, s.windows[s.count - 1], false)
     }
+    OptionsDestroy(&s.options)
+    OptionsDestroy(&s.global)
 }
 
 // The window a target names: a number (`2`), `+` and `-` with an optional count (from the current one, wrapping), `!` or `{last}`, `{next}`, `{previous}`,

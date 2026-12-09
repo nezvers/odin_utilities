@@ -23,6 +23,7 @@ Window :: struct {
     own_ids: int,                                        // the counter of a window that is on its own
     index: int,                                          // the number of the window in its session (tmux's window_index)
     id: int,                                             // tmux's @N
+    options: Options,                                    // the window options; the parent is the session's set
     name: string,                                        // allocated with `allocator`, "" when it has none
     history_lines: int,
     allocator: mem.Allocator,

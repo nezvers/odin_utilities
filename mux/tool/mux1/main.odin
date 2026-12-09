@@ -11,7 +11,7 @@ import mux "../.."
 // The first working multiplexer, one process and no server: a window of panes in this terminal. The prefix is Ctrl+B:
 //   %  split left | right      "  split top / bottom      x  close the pane      o  next pane      arrows  select the pane that way
 //   d or q  quit               Ctrl+B again sends Ctrl+B to the program
-// `odin run tool/mux1 -- [-t seconds] [-s COLUMNSxROWS] [-i input] [-- command [arguments]]`: with `-t` the program ends after that time and prints the screen
+// `odin run tool/mux1 -- [-t seconds] [-s COLUMNSxROWS] [-f config] [-i input] [-- command [arguments]]`: with `-t` the program ends after that time and prints the screen
 // (rows of text) instead of leaving it to a person, `-s` runs on a screen in memory (no console needed); `-i` is typed after the start (\n \r \t \e \\ escapes), the way a test drives it.
 
 MAX_COLUMNS :: 400
@@ -36,6 +36,8 @@ Run :: proc() -> int {
     context_: mux.CommandContext = {session = &session, bindings = &bindings}
     seconds: f64
     input: string
+    config: string
+    startup_message: string                              // what the configuration said that went wrong, shown until a key comes
     test_columns, test_rows: int
     command: [dynamic]string
     args: []string = os.args[1:]
@@ -49,6 +51,9 @@ Run :: proc() -> int {
             size: []string = strings.split(args[index] if index < len(args) else "80x24", "x", context.temp_allocator)
             test_columns, _ = strconv.parse_int(size[0])
             test_rows, _ = strconv.parse_int(size[1] if len(size) > 1 else "24")
+        case "-f":
+            index += 1
+            config = args[index] if index < len(args) else ""
         case "-i":
             index += 1
             input = Unescape(args[index] if index < len(args) else "")
@@ -84,6 +89,11 @@ Run :: proc() -> int {
     }
 
     mux.CommandRunText(&context_, mux.DEFAULT_BINDINGS)
+    if config != "" {
+        // the configuration of tmux (the part of the language that exists here); a line that fails is shown in the status row
+        mux.CommandRunText(&context_, fmt.tprintf("source-file %s", config))
+        startup_message = context_.message
+    }
     started: time.Time = time.now()
     typed: bool
     prefix: bool
@@ -102,6 +112,7 @@ Run :: proc() -> int {
             }
             switch e in event {
             case tui.Key:
+                startup_message = ""
                 quit = HandleKey(&context_, e, &prefix) || quit
             case tui.Resize:
                 mux.SessionResize(&session, e.columns, e.rows - 1)
@@ -125,6 +136,9 @@ Run :: proc() -> int {
         }
         status: string = fmt.tprintf(" [mux]%s   pane %d of %d  (Ctrl+B: c n p l & 0-9 %% \" x o arrows d)", strings.to_string(names), session.current.active + 1, session.current.count)
         tui.TuiFill(&screen, {0, screen.rows - 1, screen.columns, 1}, ' ', {fg = tui.COLOR_BLACK, bg = tui.COLOR_GREEN})
+        if startup_message != "" {
+            status = fmt.tprintf(" %s", strings.split_lines(startup_message, context.temp_allocator)[0])
+        }
         tui.TuiText(&screen, 0, screen.rows - 1, status, {fg = tui.COLOR_BLACK, bg = tui.COLOR_GREEN})
         tui.TuiPresent(&screen)
         free_all(context.temp_allocator)
@@ -149,9 +163,10 @@ Run :: proc() -> int {
 
 // True when the program should end. The keys after the prefix run the commands bound to them (`DEFAULT_BINDINGS`, tmux's own text).
 HandleKey :: proc(c: ^mux.CommandContext, key: tui.Key, prefix: ^bool) -> bool {
+    prefix_key, _ := mux.KeyFromName(mux.OptionText(&c.session.global, "prefix") if mux.OptionIsSet(&c.session.global, "prefix") else "C-b")
     pane: ^mux.Pane = mux.WindowActive(c.session.current)
     if !prefix^ {
-        if mux.KeyEqual(key, PREFIX) {
+        if mux.KeyEqual(key, prefix_key) {
             prefix^ = true
             return false
         }
@@ -159,7 +174,7 @@ HandleKey :: proc(c: ^mux.CommandContext, key: tui.Key, prefix: ^bool) -> bool {
         return false
     }
     prefix^ = false
-    if mux.KeyEqual(key, PREFIX) {
+    if mux.KeyEqual(key, prefix_key) {
         mux.PaneKey(pane, key)                           // the prefix twice sends it to the program
         return false
     }
@@ -187,6 +202,8 @@ Unescape :: proc(text: string) -> string {
                 strings.write_byte(&builder, 0x1b)
             case 'b':
                 strings.write_byte(&builder, 0x02)       // Ctrl+B, the prefix
+            case 'a':
+                strings.write_byte(&builder, 0x01)       // Ctrl+A
             case:
                 strings.write_byte(&builder, text[index])
             }
