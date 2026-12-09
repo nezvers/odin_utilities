@@ -26,7 +26,9 @@
 - [x] (medium) Compact output for an agent that reads amsg (`--compact`, automatic under Claude Code / amsg's own agent): question without a box, no fragments.
 - [x] (low) Compact output, second look with a real borrowed agent (2026-12-09): a whole turn is one question (3 lines), the action and its exit code, the answer; nothing left that is safe to cut. Open only if an agent complains: the `(in <folder>)` part of a question, the `* agent: run: ...` line that repeats an approved command.
 - [x] (medium) A paste stays one message, Shift+Enter / `\` + Enter / Ctrl+J make a new line (`LineEdit`, both platforms).
-- [ ] (later) Try the typing in a real Windows console (VS Code, cmd, Windows Terminal) and on Linux: Shift+Enter, a paste, a long line, the cursor keys, Up for history; `AMSG_PLAIN_INPUT=1` is the way back.
+- [ ] (later) Try the screen in a real Windows console (VS Code, cmd, Windows Terminal) and on Linux/macOS terminals: Shift+Enter, a paste, a long line, the cursor keys, Up for history, the question box, PageUp; `AMSG_PLAIN_INPUT=1` is the way back.
+- [ ] (low) The line an agent is writing shows as a strip of its last row until it ends; show it wrapped in the log itself (needs a log line that can be extended).
+- [ ] (low) Mouse wheel for the log without losing the terminal's text selection (a toggle).
 - [x] (medium) Move the cursor inside the typed text (arrows, Home, End, words, Delete, Ctrl+K), checked against a simulated terminal.
 - [x] (medium) History of earlier messages with Up and Down (not kept between runs).
 - [x] (low) The typed history is kept between runs when `AMSG_HISTORY=1` (off by default; `history.bin`, not commands, not one character answers); tried in a Linux pty.
