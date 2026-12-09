@@ -5,6 +5,7 @@ import "base:intrinsics"
 import "core:c"
 import "core:os"
 import "core:strings"
+import "core:sync"
 import "core:time"
 import "core:sys/posix"
 
@@ -36,6 +37,8 @@ Pty :: struct {
     exit_code: int,
 }
 
+open_lock: sync.Mutex
+
 DefaultShell :: proc() -> string {
     if shell := os.get_env("SHELL", context.temp_allocator); shell != "" {
         return shell
@@ -64,15 +67,23 @@ NativeOpen :: proc(p: ^Pty, config: PtyConfig) -> bool {
         append(&extra, term)
     }
 
+    // `ptsname` answers with a static buffer: two threads opening at once would get each other's name, so the name is copied under a lock
+    sync.mutex_lock(&open_lock)
     master: posix.FD = posix.posix_openpt({.RDWR, .NOCTTY})
     if master < 0 {
+        sync.mutex_unlock(&open_lock)
         return false
     }
+    // no other child may keep this master open (a program started by another thread meanwhile)
+    posix.fcntl(master, .SETFD, c.int(posix.FD_CLOEXEC))
     if posix.grantpt(master) != .OK || posix.unlockpt(master) != .OK {
         posix.close(master)
+        sync.mutex_unlock(&open_lock)
         return false
     }
-    slave_name: cstring = posix.ptsname(master)
+    name: cstring = posix.ptsname(master)
+    slave_name: cstring = strings.clone_to_cstring(string(name), context.temp_allocator) if name != nil else nil
+    sync.mutex_unlock(&open_lock)
     if slave_name == nil {
         posix.close(master)
         return false
