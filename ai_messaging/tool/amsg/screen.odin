@@ -87,7 +87,7 @@ ScreenStart :: proc() -> bool {
     }
     _, ok := tui.TuiInit(&scr.terminal, {
         backend = tui.TuiNativeBackend(&scr.backend),
-        options = {.ALT_SCREEN, .BRACKETED_PASTE, .KITTY_KEYBOARD, .SYNC_UPDATE},    // no mouse: the terminal's own selection and copy stay
+        options = {.ALT_SCREEN, .BRACKETED_PASTE, .KITTY_KEYBOARD, .SYNC_UPDATE, .QUERY, .MOUSE},    // the mouse is on (Ctrl+T gives the terminal's own selection back)
         cells = scr.cells[:], output = scr.output[:], events = scr.events[:], paste = scr.paste[:], clusters = scr.clusters[:], links = scr.links[:],
     })
     if !ok {
@@ -315,7 +315,7 @@ ScreenStatus :: proc(m: ^ai.Messenger, area: tui.Rect) {
         fmt.tprintf("%d %s", members, "member" if members == 1 else "members"),
         agent,
     }
-    mouse: string = "Ctrl+T: mouse off" if .MOUSE in scr.terminal.options else "Ctrl+T: mouse on"
+    mouse: string = "Ctrl+T: terminal selection" if .MOUSE in scr.terminal.options else "Ctrl+T: mouse on"
     right: [3]string = {mouse, "PgUp PgDn scroll", "Shift+Enter newline  Ctrl+C quit"}
     widgets.StatusBar(&scr.ui, area, {mode = role, left = left[:], right = right[:]})
 }

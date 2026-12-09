@@ -26,7 +26,7 @@ native: tui.NativeBackend
 screen: tui.Tui
 reason, ok := tui.TuiInit(&screen, {
     backend = tui.TuiNativeBackend(&native),
-    options = tui.OPTIONS_DEFAULT + {.MOUSE},
+    options = tui.OPTIONS_DEFAULT,                    // the mouse is on by default; without it: tui.OPTIONS_DEFAULT - {.MOUSE}, or tui.TuiMouse(&screen, false) while running
     cells = cells[:], output = output[:], events = events[:], paste = paste[:], clusters = clusters[:],
 })
 if !ok { fmt.eprintln(reason); return }
