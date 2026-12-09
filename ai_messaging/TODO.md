@@ -32,4 +32,5 @@
 - [x] (low) The typed history is kept between runs when `AMSG_HISTORY=1` (off by default; `history.bin`, not commands, not one character answers); tried in a Linux pty.
 - [x] (low) Wide characters and tabs in the typed line (two columns, spaces to the next stop of 8; checked by the random screen test with tabs, accents, Chinese and emoji).
 - [x] (low) Output that arrives while you type: the typed text is taken off the screen, the line printed, the text written again (`LineEditHide`/`LineEditShow`, tested in the random screen test; tried in a Linux pty with a second member).
-- [ ] (low) Up and Down count characters, not columns; emoji built from several code points.
+- [x] (low) Up and Down keep the column in cells (wide characters, tabs).
+- [ ] (low) Emoji built from several code points are laid out cell by cell (a terminal may draw them narrower).
