@@ -15,6 +15,8 @@ ScreenState :: struct {
     x, y: int,
     position_known: bool,                                // false after the last column (the terminal waits to wrap) and after a resize
     cursor_visible: bool,
+    link: u16,                                           // the link the terminal has open (0: none)
+    shape_code: int,                                     // the cursor shape sent last (DECSCUSR)
 }
 
 // Bytes for the terminal, in the output buffer; it goes to the backend when it is full.
@@ -65,6 +67,7 @@ TuiEnter :: proc(t: ^Tui) {
 
 TuiLeave :: proc(t: ^Tui) {
     RawEraseAll(t)
+    WindowLeave(t)
     if .KITTY_KEYBOARD in t.options && !t.backend.reports_keys {
         TuiWrite(t, "\x1b[<u\x1b[>4m")
     }
@@ -169,6 +172,20 @@ ColorCodes :: proc(buffer: []byte, length: ^int, color: Color, foreground: bool)
     }
 }
 
+// The link the terminal marks the next text with (OSC 8), 0 for none.
+@(private = "file")
+SetLink :: proc(t: ^Tui, link: u16) {
+    if t.shown.link == link {
+        return
+    }
+    t.shown.link = link
+    TuiWrite(t, "\x1b]8;;")
+    if link != 0 {
+        TuiWrite(t, TuiLinkOf(t, Cell{link = link}))
+    }
+    TuiWrite(t, "\x1b\\")
+}
+
 // The terminal's colors and attributes become `style`: only what changed when that is enough, else everything after a reset.
 @(private = "file")
 SetStyle :: proc(t: ^Tui, style: Style) {
@@ -245,6 +262,7 @@ TuiPresent :: proc(t: ^Tui) {
             begin(t, &begun)
             MoveTo(t, x, y)
             SetStyle(t, cell.style)
+            SetLink(t, cell.link)
             text: [CLUSTER_RUNES * 4]byte
             TuiWrite(t, ClusterText(t, cell, text[:]))
             t.front[index] = cell
@@ -262,6 +280,9 @@ TuiPresent :: proc(t: ^Tui) {
             x += width
         }
     }
+    if t.shown.link != 0 {
+        SetLink(t, 0)                                    // no link stays open over the next frame
+    }
     RawSend(t, begin, &begun)
     if t.cursor_visible {
         MoveTo(t, clamp(t.cursor_x, 0, t.columns - 1), clamp(t.cursor_y, 0, t.rows - 1))
@@ -276,8 +297,10 @@ TuiPresent :: proc(t: ^Tui) {
     if begun && .SYNC_UPDATE in t.options {
         TuiWrite(t, "\x1b[?2026l")
     }
+    WindowPresent(t)
     TuiFlush(t)
     ClusterCompact(t)
+    LinkCompact(t)
 }
 
 // ------------------------------------------------------------------------------------------------------------------ a terminal for the tests
@@ -310,13 +333,13 @@ TestScreenFeed :: proc(s: ^TestScreen, bytes: []byte) {
     for i < len(bytes) {
         b: byte = bytes[i]
         if b == 0x1b {
-            if i + 1 < len(bytes) && (bytes[i + 1] == 'P' || bytes[i + 1] == '_') {
+            if i + 1 < len(bytes) && (bytes[i + 1] == 'P' || bytes[i + 1] == '_' || bytes[i + 1] == ']') {
                 // a string (sixel, kitty graphics): up to the terminator ESC \, no cells
                 i += 2
-                for i < len(bytes) && !(bytes[i] == 0x1b && i + 1 < len(bytes) && bytes[i + 1] == '\\') {
+                for i < len(bytes) && bytes[i] != 0x07 && !(bytes[i] == 0x1b && i + 1 < len(bytes) && bytes[i + 1] == '\\') {
                     i += 1
                 }
-                i += 2
+                i += 1 if i < len(bytes) && bytes[i] == 0x07 else 2
                 continue
             }
             if i + 1 >= len(bytes) || bytes[i + 1] != '[' {
@@ -337,6 +360,9 @@ TestScreenFeed :: proc(s: ^TestScreen, bytes: []byte) {
                     private = true
                 }
                 i += 1
+            }
+            if i < len(bytes) && bytes[i] == ' ' {
+                i += 1                                   // an intermediate byte (cursor shape: `CSI n SP q`)
             }
             final: byte = bytes[i]
             i += 1

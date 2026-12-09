@@ -70,6 +70,7 @@ Cell :: struct {
     style: Style,
     part: CellPart,
     cluster: u16,                                        // 0, or the entry of the Tui's cluster table that holds all characters of a multi character cluster (see cluster.odin)
+    link: u16,                                           // 0, or the entry of the Tui's link table with the url this cell links to (see link.odin)
 }
 
 // A value no drawing makes: a terminal screen that is filled with it differs from every frame, so the first one is drawn whole.

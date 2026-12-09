@@ -16,8 +16,8 @@ import tui ".."
 // and ends in "…" when the column is narrower). Containers nest up to MARKDOWN_DEPTH_MAX deep; deeper than that the line is plain text.
 //
 // Limits, all chosen to stay free of memory: emphasis opens only when its closing mark is on the same source line, reference links
-// ([text][ref]), footnotes, HTML and entities are shown as written, and links are not clickable (an OSC 8 hyperlink needs bytes written inside the
-// frame, which tui cannot do yet). Inline code and code blocks use theme.code_string and the code colors; quote text is italic.
+// ([text][ref]), footnotes, HTML and entities are shown as written, and links are clickable (OSC 8) where the program gave the Tui a link table
+// (`TuiConfig.links`). Inline code and code blocks use theme.code_string and the code colors; quote text is italic.
 
 MARKDOWN_DEPTH_MAX :: 8                                  // quotes and list items inside each other
 MARKDOWN_COLUMNS_MAX :: 16
@@ -395,6 +395,7 @@ MdPen :: proc(ctx: ^MdContext, x: int, width: int, wrap: Wrap, align: Align = .L
 @(private)
 MdInlineState :: struct {
     bold, italic, strike, link: bool,
+    url: string,                                         // what the text of a link goes to
 }
 
 @(private)
@@ -419,6 +420,7 @@ MdStyle :: proc(ctx: ^MdContext, state: ^MdInlineState, base: tui.Style) -> tui.
 @(private)
 MdFlush :: proc(ctx: ^MdContext, p: ^Pen, text: string, from: int, to: int, state: ^MdInlineState, base: tui.Style) {
     if from < to {
+        p.link = state.url
         PenWrite(p, text[from:to], MdStyle(ctx, state, base))
     }
 }
@@ -613,9 +615,10 @@ MdInline :: proc(ctx: ^MdContext, p: ^Pen, text: string, state: ^MdInlineState, 
                 MdInline(ctx, p, label, state, StylePatch(base, theme.muted))
                 PenWrite(p, "]", StylePatch(base, theme.muted))
             } else {
-                state.link = true
+                state.link, state.url = true, url
                 MdInline(ctx, p, label, state, base)
-                state.link = false
+                state.link, state.url = false, ""
+                p.link = ""
                 if ctx.options.urls && url != "" {
                     PenWrite(p, " (", StylePatch(base, theme.muted))
                     PenWrite(p, url, StylePatch(base, theme.muted))
@@ -630,8 +633,9 @@ MdInline :: proc(ctx: ^MdContext, p: ^Pen, text: string, state: ^MdInlineState, 
             if close > 0 && (strings.has_prefix(address, "http://") || strings.has_prefix(address, "https://") || strings.has_prefix(address, "mailto:")) && !strings.contains_any(address, " \t") {
                 MdFlush(ctx, p, text, start, i, state, base)
                 state.link = true
+                p.link = address
                 PenWrite(p, address, MdStyle(ctx, state, base))
-                state.link = false
+                p.link, state.link = "", false
                 i += close + 1
                 start = i
             } else {
@@ -1225,6 +1229,10 @@ MarkdownTest :: proc(t: ^testing.T) {
     testing.expect(t, .BOLD in UiRigCell(rig, 0, 0).style.attrs && .UNDERLINE in UiRigCell(rig, 0, 0).style.attrs)
     testing.expect_value(t, UiRigRow(rig, 1), "")
     testing.expect_value(t, UiRigRow(rig, 2), "Some bold and italic with code and link.")
+    // the link text links to its address, the rest does not
+    link_cell: tui.Cell = UiRigCell(rig, 37, 2)
+    testing.expect_value(t, tui.TuiLinkOf(&rig.screen, link_cell), "http://x.y")
+    testing.expect_value(t, tui.TuiLinkOf(&rig.screen, UiRigCell(rig, 0, 2)), "")
     // styles of the pieces: "Some " is plain, "bold" bold, "italic" italic, `code` in the code color, the link underlined
     testing.expect_value(t, UiRigCell(rig, 0, 2).style, ui.theme.text)
     testing.expect(t, .BOLD in UiRigCell(rig, 5, 2).style.attrs)
