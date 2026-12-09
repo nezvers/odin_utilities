@@ -36,10 +36,12 @@ KeyHints :: proc(ui: ^Ui, area: tui.Rect, hints: []KeyHint, separator: string = 
         if index > 0 {
             x += TextDraw(ui.t, x, area.y, separator, ui.theme.muted)
         }
+        hint_x: int = x
         x += TextDraw(ui.t, x, area.y, hint.key, ui.theme.key)
         if hint.desc != "" {
             x += 1 + TextDraw(ui.t, x + 1, area.y, hint.desc, ui.theme.muted)
         }
+        UiAccess(ui, {role = .STATUS, name = hint.key, text = hint.desc, rect = {hint_x, area.y, x - hint_x, 1}})
     }
     if fits < len(hints) {
         rest: string = more if fits > 0 else "…"
@@ -61,6 +63,7 @@ KeyHelp :: proc(ui: ^Ui, area: tui.Rect, hints: []KeyHint) {
         y: int = area.y + index
         if hint.key == "" {
             TextDraw(ui.t, area.x, y, hint.desc, ui.theme.title, area.width)
+            UiAccess(ui, {role = .TEXT, name = hint.desc, rect = {area.x, y, area.width, 1}})
             continue
         }
         padding: int = key_width - TextCells(hint.key)
@@ -69,6 +72,7 @@ KeyHelp :: proc(ui: ^Ui, area: tui.Rect, hints: []KeyHint) {
         if x < area.x + area.width {
             TextDraw(ui.t, x, y, hint.desc, ui.theme.text, area.x + area.width - x)
         }
+        UiAccess(ui, {role = .STATUS, name = hint.key, text = hint.desc, rect = {area.x, y, area.width, 1}})
     }
 }
 
@@ -141,4 +145,48 @@ KeyHintsTest :: proc(t: ^testing.T) {
     KeyHelp(&rig.ui, {0, 0, 10, 2}, help[1:])
     UiRigEnd(rig)
     testing.expect_value(t, UiRigRow(rig, 1), "     q  qu")
+}
+
+@(test)
+KeyHintsScriptTest :: proc(t: ^testing.T) {
+    rig: ^UiRig = new(UiRig)
+    defer free(rig)
+    UiRigInit(rig, 40, 6)
+    defer UiRigDestroy(rig)
+
+    draw :: proc(ui: ^Ui, data: rawptr) {
+        KeyHints(ui, {0, 0, 40, 1}, {{"q", "quit"}, {"/", "search"}, {"?", "help"}})
+        KeyHints(ui, {0, 1, 19, 1}, {{"q", "quit"}, {"/", "search"}, {"?", "help"}})
+        KeyHelp(ui, {0, 3, 20, 3}, {{"", "Editing"}, {"Ctrl+S", "save"}, {"q", "quit"}})
+    }
+    script := []Step{
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            search, ok := UiAccessFind(c.ui, .STATUS, "/")
+            return ok && search.text == "search" && search.rect == tui.Rect{9, 0, 8, 1}
+        }, "a hint is listed with its key as the name and where it is drawn"),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            count: int
+            for node in UiAccessNodes(c.ui) {
+                if node.role == .STATUS && node.rect.y == 1 {
+                    count += 1
+                }
+            }
+            return count == 2 && TextShown(c, 1, "…")
+        }, "hints that were dropped are not listed"),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            _, heading := UiAccessFind(c.ui, .TEXT, "Editing")
+            save, save_ok := UiAccessFind(c.ui, .STATUS, "Ctrl+S")
+            return heading && save_ok && save.text == "save" && save.rect.y == 4 && RowHas(c, 4, "Ctrl+S  save")
+        }, "the help page lists its heading and its rows"),
+        ClickOn(.STATUS, "Ctrl+S"),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool { return RowHas(c, 4, "Ctrl+S  save") }, "a click changes nothing"),
+    }
+    report: Report = ScriptRun(rig, script, draw)
+    for index in 0 ..< report.failure_count {
+        failure: Failure = report.failures[index]
+        testing.expectf(t, false, "step %d frame %d: %s", failure.step, failure.frame, failure.message)
+    }
+    testing.expect(t, report.ok && report.finished)
 }

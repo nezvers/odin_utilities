@@ -40,6 +40,7 @@ Spinner :: proc(ui: ^Ui, area: tui.Rect, elapsed: time.Duration, label: string =
     if area.width <= 0 || area.height <= 0 {
         return
     }
+    UiAccess(ui, {role = .STATUS, name = label if label != "" else "spinner", rect = area})
     frames: []rune = SPINNER_FRAMES[options.kind]
     step: time.Duration = options.interval if options.interval > 0 else SPINNER_INTERVAL[options.kind]
     symbol: rune = frames[int(max(elapsed, 0) / step) % len(frames)]
@@ -103,4 +104,41 @@ SpinnerTest :: proc(t: ^testing.T) {
     testing.expect(t, !rig.ui.animating)
     UiRigEnd(rig)
     testing.expect_value(t, UiRigRow(rig, 0), "")
+}
+
+@(test)
+SpinnerScriptTest :: proc(t: ^testing.T) {
+    rig: ^UiRig = new(UiRig)
+    defer free(rig)
+    UiRigInit(rig, 30, 3)
+    defer UiRigDestroy(rig)
+
+    start: time.Tick
+    draw :: proc(ui: ^Ui, data: rawptr) {
+        start: ^time.Tick = cast(^time.Tick)data
+        Spinner(ui, {0, 0, 20, 1}, time.tick_diff(start^, ui.now), "Loading")
+        Spinner(ui, {0, 1, 20, 1}, 0)
+    }
+    start = time.tick_now()
+    script := []Step{
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            node, ok := UiAccessFind(c.ui, .STATUS, "Loading")
+            _, bare := UiAccessFind(c.ui, .STATUS, "spinner")
+            return ok && bare && node.rect == tui.Rect{0, 0, 20, 1} && !node.focusable && c.ui.animating
+        }, "the spinner lists itself as a status and asks for frames"),
+        Expect(proc(c: ^ScriptContext) -> bool { return TextShown(c, 0, "Loading") }, "the label is drawn"),
+        // the symbol changes while time runs: the frame at the start is not the one after a second
+        Wait(70),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            first: [RIG_COLUMNS_MAX * 4]byte
+            return tui.TuiRowText(c.ui.t, 0, first[:])[:3] != "⠋"
+        }, "the symbol moved on"),
+    }
+    report: Report = ScriptRun(rig, script, draw, &start)
+    for index in 0 ..< report.failure_count {
+        failure: Failure = report.failures[index]
+        testing.expectf(t, false, "step %d frame %d: %s", failure.step, failure.frame, failure.message)
+    }
+    testing.expect(t, report.ok && report.finished)
 }

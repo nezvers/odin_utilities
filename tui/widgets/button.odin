@@ -161,3 +161,52 @@ ButtonTest :: proc(t: ^testing.T) {
     testing.expect(t, !Button(&rig.ui, {0, 0, 3, 0}, "x", &state))
     UiRigEnd(rig)
 }
+
+@(test)
+ButtonScriptTest :: proc(t: ^testing.T) {
+    Program :: struct {
+        ok, cancel: ButtonState,
+        ok_count, cancel_count: int,
+    }
+    program: ^Program = new(Program)
+    defer free(program)
+    rig: ^UiRig = new(UiRig)
+    defer free(rig)
+    UiRigInit(rig, 30, 4)
+    defer UiRigDestroy(rig)
+
+    draw :: proc(ui: ^Ui, data: rawptr) {
+        program: ^Program = cast(^Program)data
+        program.ok_count += int(Button(ui, {0, 0, 8, 1}, "OK", &program.ok))
+        program.cancel_count += int(Button(ui, {10, 0, 10, 1}, "Cancel", &program.cancel))
+    }
+    script := []Step{
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            node, ok := UiAccessFind(c.ui, .BUTTON, "Cancel")
+            return ok && node.rect == tui.Rect{10, 0, 10, 1} && node.focusable && !node.focused
+        }, "both buttons are listed with their areas"),
+        ClickOn(.BUTTON, "Cancel"),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            program: ^Program = cast(^Program)c.data
+            return program.cancel_count == 1 && program.ok_count == 0 && IsFocused(c, .BUTTON, "Cancel")
+        }, "the click pressed Cancel and focused it"),
+        Key(.ENTER),
+        KeyChar(' '),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool { return (cast(^Program)c.data).cancel_count == 3 }, "Enter and Space press the focused button"),
+        ClickOn(.BUTTON, "OK"),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            program: ^Program = cast(^Program)c.data
+            return program.ok_count == 1 && IsFocused(c, .BUTTON, "OK") && RowHas(c, 0, "OK")
+        }, "the focus moved to OK"),
+    }
+    report: Report = ScriptRun(rig, script, draw, program)
+    for index in 0 ..< report.failure_count {
+        failure: Failure = report.failures[index]
+        testing.expectf(t, false, "step %d frame %d: %s", failure.step, failure.frame, failure.message)
+    }
+    testing.expect(t, report.ok && report.finished)
+}
