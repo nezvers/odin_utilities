@@ -387,6 +387,26 @@ LineEditRepaint :: proc(e: ^LineEdit, from_row: int, from: int) {
     }
 }
 
+// Takes the typed text off the screen (into `out`), so that something else can be printed where it was: the cursor goes to where the text
+// started, everything from there is wiped. `LineEditShow` puts it back.
+LineEditHide :: proc(e: ^LineEdit) {
+    row, _ := LineEditPosition(e.text[:e.cursor], e.width)
+    if row > 0 {
+        LineEditPutNumber(e, row, "A")
+    }
+    LineEditPut(e, "\r\x1b[J")
+}
+
+// Writes the text again, from the start of a line, and the cursor where it was in it.
+LineEditShow :: proc(e: ^LineEdit) {
+    LineEditPutText(e, e.text[:e.count])
+    if e.cursor < e.count {
+        end_row, _ := LineEditPosition(e.text[:e.count], e.width)
+        cursor_row, cursor_column := LineEditPosition(e.text[:e.cursor], e.width)
+        LineEditMove(e, end_row, cursor_row, cursor_column)
+    }
+}
+
 // Text[a:b] becomes `insert`, the cursor goes after it. Every change of the text is this.
 @(private = "file")
 LineEditReplace :: proc(e: ^LineEdit, a: int, b: int, insert: []byte) {
@@ -1023,6 +1043,20 @@ LineEditScreenTest :: proc(t: ^testing.T) {
             }
             ScreenSimFeed(&sim, e.out[:e.out_length])
             e.out_length = 0
+            if (seed >> 12) % 9 == 0 {
+                // something else is printed meanwhile: the text goes off the screen and comes back the same
+                before: ScreenSim = sim
+                LineEditHide(&e)
+                ScreenSimFeed(&sim, e.out[:e.out_length])
+                e.out_length = 0
+                blank: ScreenSim = {width = width}
+                testing.expectf(t, sim.cells == blank.cells && sim.row == 0 && sim.column == 0, "width %d step %d: the text is still on the screen after Hide", width, step)
+                LineEditShow(&e)
+                ScreenSimFeed(&sim, e.out[:e.out_length])
+                e.out_length = 0
+                testing.expectf(t, sim.cells == before.cells && sim.row == before.row && sim.column == before.column && sim.pending == before.pending,
+                    "width %d step %d: Show does not bring back what Hide took (text %q, cursor %d)", width, step, string(e.text[:e.count]), e.cursor)
+            }
             // what the screen must show
             want: ScreenSim = {width = width}
             row, column: int
