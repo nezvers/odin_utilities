@@ -40,6 +40,14 @@ LogState :: struct {
     query: [LOG_QUERY_MAX]u8,                            // only lines that contain it (ignoring ASCII case) are shown
     query_length: int,
     editing: bool,                                       // the keys type the query
+
+    // A selection made with the mouse (drag with the left button; Shift+drag is the terminal's own selection): cells of the screen, so it is
+    // dropped when the view moves. Released: the text goes to the clipboard (OSC 52).
+    selecting: bool,                                     // the button is down
+    selected: bool,                                      // there is something to show
+    sel_from_x, sel_from_y, sel_to_x, sel_to_y: int,
+    sel_appended, sel_top, sel_top_row: int,             // what the view was when it began
+    sel_copy: bool,                                      // the button went up: copy after drawing
 }
 
 LogOptions :: struct {
@@ -471,10 +479,32 @@ LogView :: proc(ui: ^Ui, area: tui.Rect, state: ^LogState, options: LogOptions =
             UiConsume(ui, index)
         case .PRESS:
             UiFocus(ui, state)
+            state.selected, state.selecting = false, false
             if mouse.button == .LEFT && tui.TuiRectContains(note, mouse.x, mouse.y) {
                 LogFollow(state)
                 UiConsume(ui, index)
+            } else if mouse.button == .LEFT && mouse.modifiers - {.SHIFT} == {} && .SHIFT not_in mouse.modifiers && tui.TuiRectContains(body, mouse.x, mouse.y) {
+                state.selecting, ui.active = true, state
+                state.sel_from_x, state.sel_from_y, state.sel_to_x, state.sel_to_y = mouse.x, mouse.y, mouse.x, mouse.y
+                UiConsume(ui, index)
             }
+        }
+    }
+    sel_it: EventIter
+    for mouse, index in UiNextMouse(ui, state, mouse_area, &sel_it) {
+        if !state.selecting || ui.active != state {
+            break
+        }
+        #partial switch mouse.kind {
+        case .DRAG, .RELEASE:
+            state.sel_to_x, state.sel_to_y = clamp(mouse.x, body.x, body.x + body.width - 1), clamp(mouse.y, body.y, body.y + body.height - 1)
+            if mouse.kind == .RELEASE {
+                state.selecting, ui.active = false, nil
+                state.selected = state.sel_to_x != state.sel_from_x || state.sel_to_y != state.sel_from_y
+                state.sel_copy = state.selected
+                state.sel_appended, state.sel_top, state.sel_top_row = state.appended, state.top, state.top_row
+            }
+            UiConsume(ui, index)
         }
     }
 
@@ -489,6 +519,7 @@ LogView :: proc(ui: ^Ui, area: tui.Rect, state: ^LogState, options: LogOptions =
         }
         PenFinish(&p)
     }
+    LogSelection(ui, state, body)
     log_range: int = state.count - max(shown, 1)
     UiAccess(ui, {role = .VIEW, name = options.name if options.name != "" else "Log", text = LogQuery(state), value = f32(clamp(f64(top - LogFirst(state)) / f64(log_range), 0, 1)) if log_range > 0 else 0, rect = area, focusable = true, focused = UiFocused(ui, state)})
     if shown == 0 && state.query_length > 0 {
@@ -518,6 +549,47 @@ LogView :: proc(ui: ^Ui, area: tui.Rect, state: ^LogState, options: LogOptions =
         if state.editing && UiFocused(ui, state) {
             tui.TuiCursor(ui.t, x, query_row.y, true)
         }
+    }
+}
+
+// Shows the selection (reversed in theme.selected) and, when the button just went up, copies its text. The view moving or new lines drop it.
+@(private)
+LogSelection :: proc(ui: ^Ui, state: ^LogState, body: tui.Rect) {
+    if !state.selecting && !state.selected {
+        return
+    }
+    if state.selected && (state.appended != state.sel_appended || state.top != state.sel_top || state.top_row != state.sel_top_row) {
+        state.selected, state.sel_copy = false, false
+        return
+    }
+    ax, ay, bx, by: int = state.sel_from_x, state.sel_from_y, state.sel_to_x, state.sel_to_y
+    if by < ay || (by == ay && bx < ax) {
+        ax, ay, bx, by = bx, by, ax, ay
+    }
+    t: ^tui.Tui = ui.t
+    text: [CLIPBOARD_MAX]byte
+    length: int
+    for y in ay ..= by {
+        first: int = ax if y == ay else body.x
+        last: int = bx if y == by else body.x + body.width - 1
+        for x in first ..= last {
+            if x >= 0 && y >= 0 && x < t.columns && y < t.rows {
+                t.back[y * t.columns + x].style = ui.theme.selected
+            }
+        }
+        if state.sel_copy {
+            row: string = tui.TuiRowTextRange(t, y, first, last, text[length:])
+            row = strings.trim_right(row, " ")
+            length += len(row)
+            if y < by && length < len(text) {
+                text[length] = '\n'
+                length += 1
+            }
+        }
+    }
+    if state.sel_copy {
+        state.sel_copy = false
+        UiCopy(ui, string(text[:length]))
     }
 }
 
@@ -693,6 +765,29 @@ LogViewTest :: proc(t: ^testing.T) {
     UiRigType(rig, "zzz")
     frame(rig, area, &log)
     testing.expect_value(t, UiRigRow(rig, 0), "no lines match")
+
+    // a drag selects and copies; the view moving drops the selection
+    LogClear(&log)
+    log.query_length, log.editing = 0, false
+    LogAppend(&log, "alpha beta")
+    LogAppend(&log, "gamma")
+    frame(rig, area, &log)
+    UiRigMouse(rig, .PRESS, 6, 0)
+    frame(rig, area, &log)
+    UiRigMouse(rig, .DRAG, 2, 1)
+    frame(rig, area, &log)
+    testing.expect_value(t, UiRigCell(rig, 7, 0).style, THEME_DEFAULT.selected)
+    testing.expect(t, UiRigCell(rig, 3, 0).style != THEME_DEFAULT.selected)
+    UiRigMouse(rig, .RELEASE, 2, 1)
+    frame(rig, area, &log)
+    testing.expect_value(t, UiClipboard(&rig.ui), "beta\ngam")
+    LogAppend(&log, "more")
+    frame(rig, area, &log)
+    testing.expect(t, !log.selected)
+    // Shift+drag is left to the terminal
+    UiRigPush(rig, tui.Mouse{kind = .PRESS, button = .LEFT, x = 0, y = 0, modifiers = {.SHIFT}})
+    frame(rig, area, &log)
+    testing.expect(t, !log.selecting)
 
     // a scrollbar when the lines do not fit
     LogClear(&log)
