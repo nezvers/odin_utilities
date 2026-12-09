@@ -372,6 +372,12 @@ CommandRun :: proc(c: ^CommandContext, words: []string) -> bool {
         return CmdSelectPane(c, args)
     case "resize-pane", "resizep":
         return CmdResizePane(c, args)
+    case "display-message", "display":
+        return CmdDisplayMessage(c, args)
+    case "list-windows", "lsw":
+        return CmdListWindows(c, args)
+    case "list-panes", "lsp":
+        return CmdListPanes(c, args)
     case "set-option", "set", "set-window-option", "setw":
         return CmdSetOption(c, name, args)
     case "show-options", "show", "show-window-options", "showw":
@@ -1055,6 +1061,93 @@ CmdSourceFile :: proc(c: ^CommandContext, args: []string) -> bool {
         c.message = strings.trim_right(strings.to_string(errors), "\n")
         return false
     }
+    return true
+}
+
+DISPLAY_DEFAULT :: "[#{session_name}] #{window_index}:#{window_name}, current pane #{pane_index} - (%H:%M %d-%b-%y)"
+LIST_WINDOWS_DEFAULT :: "#{window_index}: #{window_name}#{window_raw_flags} (#{window_panes} panes) [#{window_width}x#{window_height}] [layout #{window_layout}] #{window_id}#{?window_active, (active),}"
+LIST_PANES_DEFAULT :: "#{pane_index}: [#{pane_width}x#{pane_height}] [history #{history_size}/#{history_limit}, #{history_bytes} bytes] #{pane_id}#{?pane_active, (active),}#{?pane_dead, (dead),}"
+
+// The text a command prints goes to `c.message` (lines are joined with \n).
+@(private)
+CmdDisplayMessage :: proc(c: ^CommandContext, args: []string) -> bool {
+    a, reason, ok := ArgsParse("aCIlNpvc:d:t:F:", args)
+    if !ok {
+        c.message = reason
+        return false
+    }
+    pane: int
+    pane, ok = TargetPane(c, &a)
+    if !ok {
+        return false
+    }
+    template: string = a.positional[0] if len(a.positional) > 0 else (a.value['F'] if a.present['F'] else DISPLAY_DEFAULT)
+    c.message = FormatExpand({c.session, c.window, pane}, template)
+    return true
+}
+
+// Adds the rows of the panes or windows a list command shows: the format is expanded for each, the filter (`-f`) must come out true.
+@(private)
+ListRow :: proc(out: ^strings.Builder, ctx: FormatContext, template: string, filter: string) {
+    if filter != "" && !FormatTrue(FormatExpand(ctx, filter)) {
+        return
+    }
+    if strings.builder_len(out^) > 0 {
+        strings.write_byte(out, '\n')
+    }
+    strings.write_string(out, FormatExpand(ctx, template))
+}
+
+@(private)
+CmdListWindows :: proc(c: ^CommandContext, args: []string) -> bool {
+    a, reason, ok := ArgsParse("aF:f:O:rt:", args)
+    if !ok {
+        c.message = reason
+        return false
+    }
+    if c.session == nil {
+        c.message = "no session"
+        return false
+    }
+    template: string = a.value['F'] if a.present['F'] else LIST_WINDOWS_DEFAULT
+    out: strings.Builder = strings.builder_make(context.temp_allocator)
+    for i in 0 ..< c.session.count {
+        ListRow(&out, {c.session, c.session.windows[i], -1}, template, a.value['f'])
+    }
+    c.message = strings.to_string(out)
+    return true
+}
+
+@(private)
+CmdListPanes :: proc(c: ^CommandContext, args: []string) -> bool {
+    a, reason, ok := ArgsParse("asF:f:t:", args)
+    if !ok {
+        c.message = reason
+        return false
+    }
+    if c.session == nil {
+        c.message = "no session"
+        return false
+    }
+    template: string = a.value['F'] if a.present['F'] else LIST_PANES_DEFAULT
+    out: strings.Builder = strings.builder_make(context.temp_allocator)
+    windows: []^Window = c.session.windows[:c.session.count]
+    one: [1]^Window
+    if !a.present['a'] && !a.present['s'] {
+        window: ^Window
+        window, ok = TargetWindow(c, &a)
+        if !ok {
+            return false
+        }
+        one[0] = window
+        windows = one[:]
+    }
+    for window in windows {
+        for j in 0 ..< window.count {
+            ListRow(&out, {c.session, window, j}, template, a.value['f'])
+        }
+    }
+    c.message = strings.to_string(out)
     return true
 }
 

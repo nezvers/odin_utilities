@@ -21,7 +21,7 @@ PANES_MAX :: 12
 QUERY :: "( $T display -p -t s: '#{window_layout}'; $T list-panes -t s: -F '#{pane_id}' | tr '\\n' ' '; echo )"
 
 // in `commands` mode the active pane is compared too: its id is followed by a * in the pane list
-QUERY_ACTIVE :: "( $T display -p -t s: '#{window_layout}'; $T list-panes -t s: -F '#{pane_id}#{?pane_active,*,}' | tr '\\n' ' '; echo; $T list-windows -t s: -F '#{window_index}#{?window_active,*,}#{?window_last_flag,-,}' | tr '\\n' ' '; echo )"
+QUERY_ACTIVE :: "( $T display -p -t s: '#{window_layout}'; $T list-panes -t s: -F '#{pane_id}#{?pane_active,*,}' | tr '\\n' ' '; echo; $T list-windows -t s: -F '#{window_index}#{?window_active,*,}#{?window_last_flag,-,}' | tr '\\n' ' '; printf '|'; while IFS= read -r f; do printf '%s|' \"$($T display -p -t s: \"$f\")\"; done < formats.txt; echo )"
 
 Model :: struct {
     layout: mux.Layout,
@@ -67,6 +67,8 @@ main :: proc() {
     script: strings.Builder = strings.builder_make()
     fmt.sbprintf(&script, "cd '%s'\nT='tmux -L muxdiff -f tmux.conf'\n$T kill-server 2>/dev/null\n", ShellPath(folder))
     fmt.sbprintf(&script, "printf 'set -g status off\\nset -g default-command cat\\n' > tmux.conf\n")
+    formats: [len(FORMATS)]string = FORMATS
+    _ = os.write_entire_file(fmt.tprintf("%s/formats.txt", folder), transmute([]byte)strings.concatenate({strings.join(formats[:], "\n", context.temp_allocator), "\n"}, context.temp_allocator))
     cases: [dynamic][dynamic]Step
     sizes: [dynamic][2]int
     for index in 0 ..< count {
@@ -82,6 +84,7 @@ main :: proc() {
                 fmt.eprintln("cannot start a program for a pane")
                 os.exit(2)
             }
+            model.session.name = "s"
             model.window = model.session.current
             append(&model.history, strings.clone(mux.LayoutDump(&model.window.layout)))
         } else {
@@ -341,6 +344,16 @@ SelectStep :: proc(m: ^Model) -> Step {
     return {strings.clone(command), dump, strings.clone(strings.to_string(order)), WindowsText(m)}
 }
 
+// Formats both sides expand for the current window and its active pane (window names are left out: tmux names a window after its program, `cat` here).
+FORMATS :: [?]string{
+    "#{window_index}:#{window_flags}:#{window_active}:#{window_last_flag}:#{window_start_flag}:#{window_end_flag}",
+    "#{window_width}x#{window_height}:#{window_panes}:#{window_id}:#{session_windows}:#{window_layout}:#{session_name}",
+    "#{pane_id}:#{pane_index}:#{pane_width}x#{pane_height}@#{pane_left},#{pane_top}:#{pane_right},#{pane_bottom}:#{pane_at_left}#{pane_at_top}#{pane_at_right}#{pane_at_bottom}:#{pane_active}",
+    "#{W:#{window_index}#{?window_active,*,}#{?window_last_flag,-,} ,[#{window_index}] }",
+    "#{P:#{pane_id}:#{pane_index}:#{pane_width}x#{pane_height},[#{pane_id}] }",
+    "#{?#{==:#{window_panes},1},one,many}#{e|+:#{window_index},#{pane_index}}#{=2:pane_id}#{p8:pane_id}|#{base-index}|#{s/%/P/:pane_id}#{?window_zoomed_flag,Z,}#{!=:#{pane_active},1}",
+}
+
 // The window numbers of the session as tmux's list-windows prints them: * for the current window, - for the last one.
 WindowsText :: proc(m: ^Model) -> string {
     if m.session == nil {
@@ -351,6 +364,10 @@ WindowsText :: proc(m: ^Model) -> string {
         window: ^mux.Window = m.session.windows[i]
         last: bool = m.session.last_count > 0 && m.session.last[0] == window
         fmt.sbprintf(&builder, "%d%s%s ", window.index, "*" if window == m.session.current else "", "-" if last else "")
+    }
+    fmt.sbprintf(&builder, "|")
+    for template in FORMATS {
+        fmt.sbprintf(&builder, "%s|", mux.FormatExpand({m.session, m.session.current, -1}, template))
     }
     return strings.clone(strings.to_string(builder))
 }
@@ -364,7 +381,7 @@ WindowStep :: proc(m: ^Model) -> Step {
         number = int(rand.int31_max(9))
     }
     command: string
-    switch rand.int31_max(17) {
+    switch rand.int31_max(18) {
     case 0, 1:
         command = "new-window"
     case 2:
@@ -394,6 +411,8 @@ WindowStep :: proc(m: ^Model) -> Step {
         command = fmt.tprintf("set -g renumber-windows %s", "on" if rand.int31_max(2) == 0 else "off")
     case 14:
         command = fmt.tprintf("set-option -t s: renumber-windows on")
+    case 15:
+        command = fmt.tprintf("set -g pane-base-index %d", int(rand.int31_max(3)))
     case:
         if count > 1 {
             command = fmt.tprintf("kill-window -t s:%d", number) if rand.int31_max(5) != 0 else fmt.tprintf("kill-window -a -t s:%d", number)
