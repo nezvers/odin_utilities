@@ -80,6 +80,12 @@ TuiNativeBackend :: proc(state: ^NativeBackend) -> Backend {
         write = PosixWrite,
         suspend = PosixSuspend,
         resumed = PosixResumed,
+        legacy = proc(state: rawptr) -> bool {
+            return false
+        },
+        draw = proc(state: rawptr, t: ^Tui) -> bool {
+            return false
+        },
     }
 }
 

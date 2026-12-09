@@ -17,6 +17,7 @@ Options :: enum u8 {
     KITTY_KEYBOARD,                                      // ask the terminal for Shift+Enter, Ctrl+letter and the like as their own codes
     SYNC_UPDATE,                                         // a frame appears at once (terminals that do not know it ignore it)
     QUERY,                                               // ask what the terminal can do at the start (`TuiTerminal`: sixel, kitty graphics, the pixels of a cell)
+    LEGACY_CONSOLE,                                      // Windows: no escape sequences even where the console has them (16 colors, `WriteConsoleOutput`); chosen by itself when the console has none
 }
 
 OptionSet :: bit_set[Options;u8]
@@ -46,6 +47,11 @@ Backend :: struct #all_or_none {
     suspend: proc(state: rawptr),
     // True once after the program was continued from a suspension (the backend has put the terminal's input mode back already).
     resumed: proc(state: rawptr) -> bool,
+    // True when the terminal does not understand escape sequences (an old Windows console): what the program writes as bytes is dropped, and
+    // `draw` shows the frame instead. Asked once after `open`.
+    legacy: proc(state: rawptr) -> bool,
+    // Shows the back buffer of a legacy terminal (the cells that differ from the front buffer); false (and nothing done) for the others.
+    draw: proc(state: rawptr, t: ^Tui) -> bool,
 }
 
 TuiConfig :: struct {
@@ -94,6 +100,7 @@ Tui :: struct {
     raws_shown: [RAW_MAX]Raw,                            // what the terminal shows of them
     raw_shown_count: int,
     terminal: Terminal,
+    legacy: bool,                                        // see `Backend.legacy`
     links: []Link,
     link_count: int,
     title: [TITLE_MAX]u8,
@@ -123,6 +130,7 @@ TuiInit :: proc(t: ^Tui, config: TuiConfig) -> (reason: string, ok: bool) {
         return
     }
     t.open = true
+    t.legacy = t.backend.legacy(t.backend.state)
     TuiEnter(t)
     columns, rows := t.backend.size(t.backend.state)
     TuiResizeScreen(t, columns, rows)
@@ -254,4 +262,31 @@ SuspendTest :: proc(t: ^testing.T) {
     length = len(memory.written)
     TuiPoll(&screen, 0)
     testing.expect_value(t, len(memory.written), length)
+}
+
+@(test)
+LegacyPresentTest :: proc(t: ^testing.T) {
+    cells: [2 * 10 * 2]Cell
+    output: [128]byte
+    events: [4]Event
+    paste: [8]byte
+    memory: MemoryBackend
+    MemoryBackendInit(&memory, 10, 2)
+    defer MemoryBackendDestroy(&memory)
+    memory.legacy = true
+    screen: Tui
+    _, ok := TuiInit(&screen, {backend = TuiMemoryBackend(&memory), options = OPTIONS_DEFAULT, cells = cells[:], output = output[:], events = events[:], paste = paste[:]})
+    testing.expect(t, ok)
+    testing.expect(t, screen.legacy)
+    // a console without escape sequences gets no bytes at all: the backend shows the frame
+    TuiClear(&screen)
+    TuiText(&screen, 0, 0, "hi", {fg = COLOR_RED})
+    TuiTitle(&screen, "title")
+    TuiPresent(&screen)
+    testing.expect_value(t, memory.draws, 1)
+    testing.expect_value(t, len(memory.written), 0)
+    testing.expect_value(t, screen.front[0].character, 'h')
+    testing.expect(t, !screen.title_dirty)
+    TuiClose(&screen)
+    testing.expect_value(t, len(memory.written), 0)
 }
