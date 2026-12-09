@@ -525,8 +525,10 @@ SessionStartAgent :: proc(s: ^Session, chosen: string, prompt: string, embedded:
             if s.rules.list[i].verb != .DENY {
                 continue
             }
-            if kind, _ := PathRuleParse(rule); kind != .NONE {
-                append(&denied, rule)                    // its own rules for paths: Claude Code applies them to every tool that reads or changes files
+            if kind, pattern := PathRuleParse(rule); kind != .NONE {
+                if !strings.has_prefix(pattern, "!") {   // `!` is ours: Claude Code would not read it as "all but", so only what it asks us is judged
+                    append(&denied, rule)                // its own rules for paths: Claude Code applies them to every tool that reads or changes files
+                }
             } else if !strings.contains_any(rule, "(),") {
                 append(&denied, fmt.tprintf("Bash(%s)", rule), fmt.tprintf("PowerShell(%s)", rule))
             }

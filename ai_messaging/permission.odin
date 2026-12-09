@@ -62,6 +62,13 @@ PermissionRequest :: proc(name: string, input: json.Object) -> string {
     case "Read":
         kind = .READ
         subject, _ = input["file_path"].(json.String)
+    case "Grep", "Glob":
+        // a search reads what is under its path (the working folder when it has none)
+        kind = .READ
+        subject, _ = input["path"].(json.String)
+        if subject == "" {
+            subject = "."
+        }
     }
     if len(subject) > PERMISSION_SUBJECT_MAX || strings.contains_rune(subject, 0) {
         kind, subject = .OTHER, ""
@@ -168,4 +175,11 @@ PermissionTest :: proc(t: ^testing.T) {
     object: json.Object = value.(json.Object)
     object["command"] = json.String(strings.repeat("y", PERMISSION_TEXT_MAX + 100, context.temp_allocator))
     testing.expect(t, strings.contains(PermissionText("Bash", object), "NOT SHOWN: 105 more bytes"))
+    // a search is a read of what is under its path (the working folder without one), so Read(...) rules judge it
+    for name in ([]string{"Grep", "Glob"}) {
+        searched, _ := json.parse_string(`{"pattern":"key","path":"secrets"}`, .JSON, false, context.temp_allocator)
+        testing.expect(t, strings.has_prefix(PermissionRequest(name, searched.(json.Object)), "3\x00secrets\x00"))
+        bare, _ := json.parse_string(`{"pattern":"key"}`, .JSON, false, context.temp_allocator)
+        testing.expect(t, strings.has_prefix(PermissionRequest(name, bare.(json.Object)), "3\x00.\x00"))
+    }
 }

@@ -17,7 +17,8 @@
 - [x] (medium) Answer an agent with 1/2/3 or a reason; "2" remembers rules for the session.
 - [x] (medium) Command rules like Claude Code's: allow / ask / deny, exact and `*`, read only commands, kept per repository.
 - [x] (low) Path rules for reading and changing files (`Read(...)`, `Edit(...)`).
-- [ ] (low) Path rules: offer one as option 2 of a question about a file outside the folder; `!` negation; `Read` ask/allow for the own agent's Grep and Glob.
+- [ ] (low) Path rules: offer one as option 2 of a question about a file outside the folder.
+- [x] (low) Path rules: `!pattern` (all but), and `Read` ask/allow for the own agent's Grep and Glob (judged by their `path`). A `!` deny is not given to Claude Code, so it is no wall for reads Claude Code allows by itself.
 - [ ] (low) A plain "no" interrupts the turn instead of only telling the agent to stop.
 - [x] (medium) A tool call's answer arrived only when an unrelated program ended: it had inherited the connection (the `EmbedSessionTest` failure of run 48158447136).
 - [x] (high) A typed line was cut at 1024 bytes without a word.
