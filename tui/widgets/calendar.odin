@@ -172,9 +172,9 @@ DatePicker :: proc(ui: ^Ui, area: tui.Rect, state: ^CalendarState, options: Cale
 
     if state.open {
         CalendarEnsureCursor(state, today)
-        ui.popup_open = &state.open
+        UiPopup(ui, &state.open)
         state.popup, state.grid, state.options, state.shown_today = popup, grid, options, today
-        UiOverlay(ui, CalendarOverlay, state)
+        UiOverlay(ui, CalendarOverlay, state, &state.open)
     }
     return state.selected != old
 }
