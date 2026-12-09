@@ -109,6 +109,7 @@ ScrollbarTrack :: proc(ui: ^Ui, area: tui.Rect, total: int, visible: int, offset
         UiConsume(ui, index)
     }
     offset^ = clamp(offset^, 0, max_offset)
+    UiAccess(ui, {role = .SCROLLBAR, name = "Scrollbar" if vertical else "Scrollbar horizontal", value = f32(offset^) / f32(max_offset) if max_offset > 0 else 0, rect = area})
     DrawScrollTrack(ui, area, total, visible, offset^, vertical)
     return offset^ != old
 }
@@ -223,4 +224,54 @@ ScrollbarTest :: proc(t: ^testing.T) {
     UiRigEnd(rig)
     testing.expect_value(t, offset, 0)
     testing.expect_value(t, UiRigCell(rig, 0, 0).character, '┃')
+}
+
+@(test)
+ScrollbarScriptTest :: proc(t: ^testing.T) {
+    Program :: struct {
+        vertical: int,
+        horizontal: int,
+    }
+    program: ^Program = new(Program)
+    defer free(program)
+    draw :: proc(ui: ^Ui, data: rawptr) {
+        program: ^Program = cast(^Program)data
+        Scrollbar(ui, {9, 0, 1, 6}, 20, 6, &program.vertical)
+        ScrollbarH(ui, {0, 7, 9, 1}, 30, 9, &program.horizontal)
+    }
+    rig: ^UiRig = new(UiRig)
+    defer free(rig)
+    UiRigInit(rig, 12, 8)
+    defer UiRigDestroy(rig)
+
+    script := []Step{
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            node, ok := UiAccessFind(c.ui, .SCROLLBAR, "Scrollbar")
+            return ok && node.value == 0 && node.rect == tui.Rect{9, 0, 1, 6} && ThingShown(c, .SCROLLBAR, "Scrollbar horizontal")
+        }, "both bars list themselves"),
+        Scroll(9, 2, 2),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            node, _ := UiAccessFind(c.ui, .SCROLLBAR, "Scrollbar")
+            return node.value > 0 && node.value < 1 && (cast(^Program)c.data).vertical > 0
+        }, "the wheel moves the offset and the listed position"),
+        Click(9, 5),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            node, _ := UiAccessFind(c.ui, .SCROLLBAR, "Scrollbar")
+            return node.value == 1 && (cast(^Program)c.data).vertical == 14
+        }, "a click on the last cell goes to the end"),
+        Click(0, 7),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            node, ok := UiAccessFind(c.ui, .SCROLLBAR, "Scrollbar horizontal")
+            return ok && node.value == 0 && (cast(^Program)c.data).vertical == 14
+        }, "the horizontal bar answers on its own"),
+    }
+    report: Report = ScriptRun(rig, script, draw, program)
+    for index in 0 ..< report.failure_count {
+        testing.expectf(t, false, "step %d: %s", report.failures[index].step, report.failures[index].message)
+    }
+    testing.expect(t, report.ok && report.finished)
 }

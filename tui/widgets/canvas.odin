@@ -15,6 +15,7 @@ import tui ".."
 //   CanvasCircle(&canvas, canvas.width / 2, canvas.height / 2, 10, tui.TuiColorRgb(255, 140, 66), fill = true)
 //   CanvasDraw(ui, &canvas)
 Canvas :: struct {
+    name: string,                                        // what a screen reader calls it; "" is "Canvas"
     area: tui.Rect,
     width, height: int,                                  // in dots
     bits: []u8,                                          // per cell, the braille dots set
@@ -213,6 +214,7 @@ CanvasPolygon :: proc(canvas: ^Canvas, points: [][2]int, color: tui.Color = {}, 
 
 // Puts the canvas on the screen. Empty cells are left as they were, so a canvas can be drawn over a background.
 CanvasDraw :: proc(ui: ^Ui, canvas: ^Canvas) {
+    UiAccess(ui, {role = .CHART, name = canvas.name if canvas.name != "" else "Canvas", rect = canvas.area})
     for row in 0 ..< canvas.area.height {
         for column in 0 ..< canvas.area.width {
             index: int = row * canvas.area.width + column
@@ -324,4 +326,38 @@ CanvasTest :: proc(t: ^testing.T) {
     CanvasDraw(&rig.ui, &empty)
     UiRigEnd(rig)
     testing.expect_value(t, UiRigRow(rig, 1), "")
+}
+
+@(test)
+CanvasScriptTest :: proc(t: ^testing.T) {
+    Program :: struct {
+        bits: [40]u8,
+        colors: [40]tui.Color,
+    }
+    program: ^Program = new(Program)
+    defer free(program)
+    draw :: proc(ui: ^Ui, data: rawptr) {
+        program: ^Program = cast(^Program)data
+        canvas, _ := CanvasInit({1, 1, 8, 5}, program.bits[:], program.colors[:])
+        canvas.name = "Plot"
+        CanvasLine(&canvas, 0, 0, canvas.width - 1, canvas.height - 1)
+        CanvasDraw(ui, &canvas)
+    }
+    rig: ^UiRig = new(UiRig)
+    defer free(rig)
+    UiRigInit(rig, 12, 7)
+    defer UiRigDestroy(rig)
+
+    script := []Step{
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            node, ok := UiAccessFind(c.ui, .CHART, "Plot")
+            return ok && node.rect == tui.Rect{1, 1, 8, 5}
+        }, "the canvas lists its area"),
+    }
+    report: Report = ScriptRun(rig, script, draw, program)
+    for index in 0 ..< report.failure_count {
+        testing.expectf(t, false, "step %d: %s", report.failures[index].step, report.failures[index].message)
+    }
+    testing.expect(t, report.ok && report.finished)
 }

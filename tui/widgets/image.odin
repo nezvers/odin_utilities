@@ -19,6 +19,7 @@ Image :: struct {
 }
 
 ImageOptions :: struct {
+    name: string,                                        // what a screen reader calls the picture (its description); "" is "Image"
     // Under pixels that are not opaque. With an RGB color the picture is blended with it and fills its cells; with the default color a pixel that
     // is more than half transparent shows the terminal's own background, and a cell with two such pixels is not touched at all.
     background: tui.Color,
@@ -78,6 +79,7 @@ ImageDraw :: proc(ui: ^Ui, area: tui.Rect, image: ^Image, options: ImageOptions 
         return {area.x, area.y, 0, 0}
     }
     drawn = {area.x + (area.width - columns) / 2, area.y + (area.height - rows) / 2, columns, rows}
+    UiAccess(ui, {role = .CHART, name = options.name if options.name != "" else "Image", rect = drawn})
     visible: tui.Rect = tui.TuiRectIntersect(drawn, tui.TuiClipRect(ui.t))
     scaled_height: int = rows * 2
     for y in visible.y ..< visible.y + visible.height {
@@ -206,4 +208,30 @@ ImageTest :: proc(t: ^testing.T) {
     UiRigEnd(rig)
     testing.expect_value(t, UiRigCell(rig, 1, 0).character, ' ')
     testing.expect_value(t, UiRigCell(rig, 0, 0).character, '▀')
+}
+
+@(test)
+ImageScriptTest :: proc(t: ^testing.T) {
+    draw :: proc(ui: ^Ui, data: rawptr) {
+        pixels: [16]u8 = {255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255}
+        image: Image = {pixels = pixels[:], width = 2, height = 2}
+        ImageDraw(ui, {1, 1, 6, 4}, &image, {name = "Flag"})
+    }
+    rig: ^UiRig = new(UiRig)
+    defer free(rig)
+    UiRigInit(rig, 10, 6)
+    defer UiRigDestroy(rig)
+
+    script := []Step{
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            node, ok := UiAccessFind(c.ui, .CHART, "Flag")
+            return ok && node.rect.width > 0 && node.rect.height > 0
+        }, "the image lists the cells it covers"),
+    }
+    report: Report = ScriptRun(rig, script, draw)
+    for index in 0 ..< report.failure_count {
+        testing.expectf(t, false, "step %d: %s", report.failures[index].step, report.failures[index].message)
+    }
+    testing.expect(t, report.ok && report.finished)
 }
