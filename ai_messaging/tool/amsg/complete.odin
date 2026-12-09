@@ -22,7 +22,18 @@ Arg :: struct {
     members: bool,                                       // the names of the members of the channel
     all: bool,                                           // `all` (everybody)
     path: bool,                                          // a file or folder on this computer
+    offers: bool,                                        // the numbers of the file offers that wait for an answer
+    transfers: bool,                                     // the numbers of the transfers that are running or wait
+    rules: bool,                                         // the command rules that are set (a whole rule has spaces: the rest of the line is the word)
     help: string,                                        // shown when nothing is typed yet and there is nothing to list
+}
+
+// What the running program knows that a completion can offer (strings in the temp allocator).
+Lists :: struct {
+    members: []string,
+    offers: []string,
+    transfers: []string,
+    rules: []string,
 }
 
 Spec :: struct {
@@ -48,9 +59,9 @@ SPECS := []Spec{
     {"--group", "text to everybody (short form)", {}},
     {"--to", "private message: --to bob text", {{members = true}}},
     {"--send", "a file or folder: --send bob path (all: everybody)", {{members = true, all = true}, {path = true}}},
-    {"--yes", "answer an offer (--yes 3), --yes agent, --yes tool", {{values = YES_NO}}},
-    {"--no", "decline an offer (--no 3), --no agent, --no tool", {{values = YES_NO}}},
-    {"--cancel", "stop a transfer: --cancel 3", {}},
+    {"--yes", "answer an offer (--yes 3), --yes agent, --yes tool", {{values = YES_NO, offers = true}}},
+    {"--no", "decline an offer (--no 3), --no agent, --no tool", {{values = YES_NO, offers = true}}},
+    {"--cancel", "stop a transfer: --cancel 3", {{transfers = true}}},
     {"--who", "who is in the channel", {}},
     {"--code", "the code to join this channel", {}},
     {"--reconnect", "connect again", {}},
@@ -73,7 +84,7 @@ SPECS := []Spec{
     {"--never", "a rule that is always refused", {}},
     {"--always-ask", "a rule that always asks", {}},
     {"--allowed", "the rules", {}},
-    {"--forget", "take a rule back", {}},
+    {"--forget", "take a rule back (a rule as --allowed shows it, changes, or all)", {{rules = true, values = {"changes", "all"}}}},
     {"--agent-allow", "ask, or let your agent's tools run without a question", {{values = ASK_ALL}}},
     {"--embed-allow", "what a borrowed agent may do without asking", {{values = EMBED_ALLOWS}}},
     {"--cmd", "a slash command on a member's agent: --cmd bob /compact", {{members = true}, {values = SLASH}}},
@@ -114,7 +125,7 @@ CompleteWord :: proc(text: string, cursor: int) -> (word_start: int, words: []st
 
 // The candidates for the word that ends at `cursor` (the part of it before the cursor is the prefix). `members` are the names on the channel.
 // Candidates are in the temp allocator; files are listed only with `files` (it asks the disk).
-Complete :: proc(text: string, cursor: int, members: []string, files: bool, out: ^[dynamic]Candidate) -> (word_start: int) {
+Complete :: proc(text: string, cursor: int, lists: Lists, files: bool, out: ^[dynamic]Candidate) -> (word_start: int) {
     start, words, ok := CompleteWord(text, cursor)
     if !ok {
         return 0
@@ -138,10 +149,20 @@ Complete :: proc(text: string, cursor: int, members: []string, files: bool, out:
         }
     }
     index: int = len(words) - 1
+    if found && len(spec.args) > 0 && spec.args[0].rules {
+        index = 0                                        // one argument, the rest of the line
+    }
     if !found || index >= len(spec.args) {
         return start
     }
     arg: Arg = spec.args[index]
+    if arg.rules {
+        start = len(words[0]) + 1                        // the word is the rest of the line: a rule has spaces in it
+        for start < cursor && text[start - 1] != ' ' {
+            start += 1
+        }
+        prefix = text[min(start, cursor):cursor]
+    }
     add :: proc(out: ^[dynamic]Candidate, prefix: string, text: string, help: string) {
         if strings.has_prefix(text, prefix) && len(out) < COMPLETE_MAX {
             append(out, Candidate{text, help})
@@ -154,8 +175,23 @@ Complete :: proc(text: string, cursor: int, members: []string, files: bool, out:
         add(out, prefix, "all", "everybody")
     }
     if arg.members {
-        for name in members {
+        for name in lists.members {
             add(out, prefix, name, "member")
+        }
+    }
+    if arg.offers {
+        for number in lists.offers {
+            add(out, prefix, number, "file offer")
+        }
+    }
+    if arg.transfers {
+        for number in lists.transfers {
+            add(out, prefix, number, "transfer")
+        }
+    }
+    if arg.rules {
+        for rule in lists.rules {
+            add(out, prefix, rule, "rule")
         }
     }
     if arg.path && files {
@@ -223,18 +259,18 @@ Texts :: proc(candidates: []Candidate) -> string {
 @(test)
 CompleteCommandTest :: proc(t: ^testing.T) {
     out: [dynamic]Candidate = make([dynamic]Candidate, context.temp_allocator)
-    start: int = Complete("--su", 4, nil, false, &out)
+    start: int = Complete("--su", 4, {}, false, &out)
     testing.expect_value(t, start, 0)
     testing.expect_value(t, Texts(out[:]), "--subscribe_idle --subscribe_spawned")
     testing.expect_value(t, CommonPrefix(out[:]), "--subscribe_")
     clear(&out)
-    Complete("--", 2, nil, false, &out)
+    Complete("--", 2, {}, false, &out)
     testing.expect_value(t, len(out), len(SPECS))
     // not a command: a plain message, a message of several lines, a cursor on another line
     clear(&out)
-    Complete("hello", 5, nil, false, &out)
-    Complete("--who\n--su", 10, nil, false, &out)
-    Complete("--su\nmore", 4, nil, false, &out)
+    Complete("hello", 5, {}, false, &out)
+    Complete("--who\n--su", 10, {}, false, &out)
+    Complete("--su\nmore", 4, {}, false, &out)
     testing.expect_value(t, len(out), 0)
 }
 
@@ -242,44 +278,66 @@ CompleteCommandTest :: proc(t: ^testing.T) {
 CompleteArgumentTest :: proc(t: ^testing.T) {
     members: []string = {"bob", "bobby", "carol"}
     out: [dynamic]Candidate = make([dynamic]Candidate, context.temp_allocator)
-    start: int = Complete("--to bo", 7, members, false, &out)
+    start: int = Complete("--to bo", 7, {members = members}, false, &out)
     testing.expect_value(t, start, 5)
     testing.expect_value(t, Texts(out[:]), "bob bobby")
     clear(&out)
-    Complete("--send a", 8, members, false, &out)                          // everybody
+    Complete("--send a", 8, {members = members}, false, &out)                          // everybody
     testing.expect_value(t, Texts(out[:]), "all")
     clear(&out)
-    Complete("--embed-allow ", 14, members, false, &out)
+    Complete("--embed-allow ", 14, {members = members}, false, &out)
     testing.expect_value(t, Texts(out[:]), "ask read edit all")
     clear(&out)
-    Complete("--embed carol s", 15, members, false, &out)                  // the second argument: the model
+    Complete("--embed carol s", 15, {members = members}, false, &out)                  // the second argument: the model
     testing.expect_value(t, Texts(out[:]), "sonnet")
     clear(&out)
-    Complete("--spawn ", 8, members, false, &out)                          // a model or a member
+    Complete("--spawn ", 8, {members = members}, false, &out)                          // a model or a member
     testing.expect_value(t, Texts(out[:]), "haiku sonnet opus bob bobby carol")
     clear(&out)
-    Complete("--to bob some text", 18, members, false, &out)               // past the arguments: free text
+    Complete("--to bob some text", 18, {members = members}, false, &out)               // past the arguments: free text
     testing.expect_value(t, len(out), 0)
     clear(&out)
-    Complete("--who now", 9, members, false, &out)
+    Complete("--who now", 9, {members = members}, false, &out)
     testing.expect_value(t, len(out), 0)
     // the cursor in the middle: only what is before it is the prefix
     clear(&out)
-    start = Complete("--to carxyz", 8, members, false, &out)
+    start = Complete("--to carxyz", 8, {members = members}, false, &out)
     testing.expect_value(t, start, 5)
     testing.expect_value(t, Texts(out[:]), "carol")
 }
 
 @(test)
+CompleteListsTest :: proc(t: ^testing.T) {
+    lists: Lists = {offers = {"3", "12"}, transfers = {"3", "4", "12"}, rules = {"git status", "git push *", "odin version"}}
+    out: [dynamic]Candidate = make([dynamic]Candidate, context.temp_allocator)
+    Complete("--yes ", 6, lists, false, &out)
+    testing.expect_value(t, Texts(out[:]), "agent tool 3 12")
+    clear(&out)
+    Complete("--no 1", 6, lists, false, &out)
+    testing.expect_value(t, Texts(out[:]), "12")
+    clear(&out)
+    Complete("--cancel ", 9, lists, false, &out)
+    testing.expect_value(t, Texts(out[:]), "3 4 12")
+    // a rule has spaces: the word is the rest of the line
+    clear(&out)
+    start: int = Complete("--forget git p", 14, lists, false, &out)
+    testing.expect_value(t, start, 9)
+    testing.expect_value(t, Texts(out[:]), "git push *")
+    clear(&out)
+    Complete("--forget ", 9, lists, false, &out)
+    testing.expect_value(t, Texts(out[:]), "changes all git status git push * odin version")
+}
+
+@(test)
 CompletePathTest :: proc(t: ^testing.T) {
     out: [dynamic]Candidate = make([dynamic]Candidate, context.temp_allocator)
-    Complete("--send bob ai_messaging/tool/amsg/comp", 38, {"bob"}, true, &out)
+    Complete("--send bob ai_messaging/tool/amsg/comp", 38, {members = {"bob"}}, true, &out)
     testing.expect_value(t, Texts(out[:]), "ai_messaging/tool/amsg/complete.odin")
     clear(&out)
-    Complete("--send bob ai_messaging/tool/am", 31, {"bob"}, true, &out)
+    Complete("--send bob ai_messaging/tool/am", 31, {members = {"bob"}}, true, &out)
     testing.expect_value(t, Texts(out[:]), "ai_messaging/tool/amsg/")
     testing.expect_value(t, out[0].help, "folder")
     clear(&out)
-    Complete("--send bob ai_messaging/tool/am", 31, {"bob"}, false, &out)  // the disk is not asked unless wanted
+    Complete("--send bob ai_messaging/tool/am", 31, {members = {"bob"}}, false, &out)  // the disk is not asked unless wanted
     testing.expect_value(t, len(out), 0)
 }

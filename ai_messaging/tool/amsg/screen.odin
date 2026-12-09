@@ -72,7 +72,7 @@ Screen :: struct {
     cycling: bool,                                       // Tab went through the candidates: the word is the one picked
     cycle_index: int,
     cycle_length: int,                                   // bytes of the picked candidate in the text
-    names: []string,                                     // the members of this frame (temp memory), for candidates found in the middle of it
+    lists: Lists,                                        // what the program knows this frame (temp memory), for candidates found in the middle of it
     hidden_hash: u64,                                    // Escape closed the list for this text
 
     answered: bool,                                      // an answer is on its way: the question stays until the session has taken it
@@ -429,6 +429,7 @@ ScreenCandidates :: proc(m: ^ai.Messenger, asking: bool) {
         scr.cand_count, scr.cycling = 0, false
         return
     }
+    lists: Lists
     names: [dynamic]string = make([dynamic]string, context.temp_allocator)
     me: u8 = ai.MessengerSelf(m)
     for id in 0 ..< ai.MAX_MEMBERS {
@@ -437,19 +438,39 @@ ScreenCandidates :: proc(m: ^ai.Messenger, asking: bool) {
             append(&names, name)
         }
     }
-    scr.names = names[:]
+    offers: [dynamic]string = make([dynamic]string, context.temp_allocator)
+    transfers: [dynamic]string = make([dynamic]string, context.temp_allocator)
+    for &in_ in m.ins {
+        if in_.state == .PENDING {
+            append(&offers, fmt.tprintf("%d", in_.id))
+        }
+        if in_.state != .FREE {
+            append(&transfers, fmt.tprintf("%d", in_.id))
+        }
+    }
+    for &out in m.outs {
+        if out.state != .FREE {
+            append(&transfers, fmt.tprintf("%d", out.id))
+        }
+    }
+    rules: [dynamic]string = make([dynamic]string, context.temp_allocator)
+    for i in 0 ..< session.rules.count {
+        append(&rules, ai.RuleText(&session.rules.list[i]))
+    }
+    lists = {members = names[:], offers = offers[:], transfers = transfers[:], rules = rules[:]}
+    scr.lists = lists
     if TextHash() != scr.cand_hash {
-        FindCandidates(scr.names)
+        FindCandidates(scr.lists)
     }
 }
 
 @(private = "file")
-FindCandidates :: proc(names: []string) {
+FindCandidates :: proc(lists: Lists) {
     scr.cand_hash = TextHash()
     scr.cycling = false
     scr.cand_count, scr.cand_used = 0, 0
     found: [dynamic]Candidate = make([dynamic]Candidate, context.temp_allocator)
-    scr.cand_start = Complete(widgets.TextAreaText(&scr.input), scr.input.cursor, names, true, &found)
+    scr.cand_start = Complete(widgets.TextAreaText(&scr.input), scr.input.cursor, lists, true, &found)
     for candidate in found {
         size: int = len(candidate.text) + len(candidate.help)
         if scr.cand_used + size > len(scr.cand_buffer) || scr.cand_count >= COMPLETE_MAX {
@@ -482,7 +503,7 @@ PopupVisible :: proc() -> bool {
 @(private = "file")
 ScreenTab :: proc(back: bool) -> bool {
     if TextHash() != scr.cand_hash {
-        FindCandidates(scr.names)                        // keys of this frame were typed before the Tab: the candidates are for the text now
+        FindCandidates(scr.lists)                        // keys of this frame were typed before the Tab: the candidates are for the text now
     }
     if scr.cand_count == 0 {
         return false
@@ -847,7 +868,7 @@ ScreenTabTest :: proc(t: ^testing.T) {
     widgets.TextAreaInit(&scr.input, scr.input_text[:], scr.input_undo[:])
     typed :: proc(text: string) {
         widgets.TextAreaSet(&scr.input, text)
-        FindCandidates({"bob", "bobby"})
+        FindCandidates({members = {"bob", "bobby"}})
     }
     // what all candidates share is added, then Tab goes through them
     typed("--subs")
@@ -865,7 +886,7 @@ ScreenTabTest :: proc(t: ^testing.T) {
     typed("--sen")
     ScreenTab(false)
     testing.expect_value(t, widgets.TextAreaText(&scr.input), "--send ")
-    FindCandidates({"bob", "bobby"})
+    FindCandidates({members = {"bob", "bobby"}})
     testing.expect_value(t, scr.cand_count, 3)                             // all, bob, bobby
     typed("--to bo")
     ScreenTab(false)                                                       // bob and bobby share "bob"
