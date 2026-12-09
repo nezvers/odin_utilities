@@ -93,6 +93,9 @@ Run :: proc() -> int {
                 if key.code == .ESCAPE || (key.code == .CHARACTER && key.character == 'c' && .CTRL in key.modifiers) {
                     return 0
                 }
+                if key.code == .CHARACTER && key.character == 'z' && .CTRL in key.modifiers {
+                    tui.TuiSuspend(&screen)           // like a shell: fg brings it back
+                }
             }
             DemoLog(&demo, event)
         }
@@ -185,7 +188,7 @@ Draw :: proc(ui: ^widgets.Ui, demo: ^Demo) {
     footer, body := tui.TuiRectCutBottom(rest, 1)
     tui.TuiFill(screen, header, ' ', title)
     tui.TuiText(screen, 1, header.y, fmt.tprintf("tui demo   %dx%d   frame %d", screen.columns, screen.rows, demo.frames), title)
-    tui.TuiText(screen, 1, footer.y, "Esc or Ctrl+C quits. Type, click, drag, scroll, paste, resize the window.", dim)
+    tui.TuiText(screen, 1, footer.y, "Esc or Ctrl+C quits, Ctrl+Z suspends. Type, click, drag, scroll, paste, resize the window.", dim)
 
     events_box, left := tui.TuiRectCutLeft(body, body.width / 2)
     tui.TuiBox(screen, events_box, .ROUNDED, {fg = tui.COLOR_CYAN})

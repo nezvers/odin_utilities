@@ -2,6 +2,7 @@
 package tui
 
 import "core:os"
+import "core:sync"
 import "core:sys/posix"
 import "core:terminal"
 
@@ -21,7 +22,14 @@ signal_saved: posix.termios
 signal_armed: bool
 
 @(private = "file")
-RESET_TEXT :: "\x1b[<u\x1b[>4m\x1b[?1004l\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[0m\x1b[?25h\x1b[?1049l"
+signal_raw: posix.termios                                // the mode of the running program (Ctrl+Z gives the terminal back, `fg` takes it again)
+@(private = "file")
+signal_resumed: bool
+@(private = "file")
+signal_winch: bool
+
+@(private = "file")
+RESET_TEXT :: "\x1b[0 q\x1b[<u\x1b[>4m\x1b[?1004l\x1b[?2004l\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[0m\x1b[?25h\x1b[?1049l"
 
 @(private = "file")
 SignalRestore :: proc "c" (signal: posix.Signal) {
@@ -29,6 +37,34 @@ SignalRestore :: proc "c" (signal: posix.Signal) {
     posix.write(posix.STDOUT_FILENO, raw_data(text), uint(len(text)))
     posix.tcsetattr(posix.STDIN_FILENO, .TCSANOW, &signal_saved)
     posix.raise(signal)                                  // the handler is gone (RESETHAND): the signal does what it would have done
+}
+
+// SIGTSTP (Ctrl+Z through `TuiSuspend`, or `kill -TSTP`): the terminal goes back to the shell, then the default action stops the process.
+@(private = "file")
+SignalSuspend :: proc "c" (signal: posix.Signal) {
+    text: string = RESET_TEXT
+    posix.write(posix.STDOUT_FILENO, raw_data(text), uint(len(text)))
+    posix.tcsetattr(posix.STDIN_FILENO, .TCSANOW, &signal_saved)
+    action: posix.sigaction_t
+    action.sa_handler = cast(proc "c" (posix.Signal))(rawptr(uintptr(0)))      // SIG_DFL
+    posix.sigaction(.SIGTSTP, &action, nil)
+    posix.raise(.SIGTSTP)                                // blocked while this runs: it stops the process when the handler returns
+}
+
+// SIGCONT: the shell continued the program. The raw mode comes back here; the screen is set up again by `TuiPoll` (it sees `signal_resumed`).
+@(private = "file")
+SignalContinue :: proc "c" (signal: posix.Signal) {
+    action: posix.sigaction_t
+    action.sa_handler = SignalSuspend
+    posix.sigaction(.SIGTSTP, &action, nil)
+    posix.tcsetattr(posix.STDIN_FILENO, .TCSADRAIN, &signal_raw)
+    sync.atomic_store(&signal_resumed, true)
+}
+
+// SIGWINCH does nothing but interrupt the wait for input (no SA_RESTART), so `TuiPoll` looks at the size at once.
+@(private = "file")
+SignalResize :: proc "c" (signal: posix.Signal) {
+    sync.atomic_store(&signal_winch, true)
 }
 
 TuiNativeBackend :: proc(state: ^NativeBackend) -> Backend {
@@ -40,6 +76,8 @@ TuiNativeBackend :: proc(state: ^NativeBackend) -> Backend {
         size = PosixSize,
         read = PosixRead,
         write = PosixWrite,
+        suspend = PosixSuspend,
+        resumed = PosixResumed,
     }
 }
 
@@ -61,13 +99,20 @@ PosixOpen :: proc(state: rawptr, options: OptionSet) -> (reason: string, ok: boo
         return "cannot put the terminal in raw mode", false
     }
     b.opened = true
-    signal_saved, signal_armed = b.saved, true
+    signal_saved, signal_raw, signal_armed = b.saved, mode, true
     action: posix.sigaction_t
     action.sa_handler = SignalRestore
     action.sa_flags = {.RESETHAND}
     for signal in ([?]posix.Signal{.SIGINT, .SIGTERM, .SIGHUP}) {
         posix.sigaction(signal, &action, nil)
     }
+    handler: posix.sigaction_t
+    handler.sa_handler = SignalSuspend
+    posix.sigaction(.SIGTSTP, &handler, nil)
+    handler.sa_handler = SignalContinue
+    posix.sigaction(.SIGCONT, &handler, nil)
+    handler.sa_handler = SignalResize
+    posix.sigaction(.SIGWINCH, &handler, nil)
     return "", true
 }
 
@@ -77,7 +122,22 @@ PosixClose :: proc(state: rawptr) {
     if b.opened {
         b.opened = false
         posix.tcsetattr(posix.STDIN_FILENO, .TCSANOW, &b.saved)
+        restore: posix.sigaction_t
+        restore.sa_handler = cast(proc "c" (posix.Signal))(rawptr(uintptr(0)))
+        for signal in ([?]posix.Signal{.SIGTSTP, .SIGCONT, .SIGWINCH}) {
+            posix.sigaction(signal, &restore, nil)
+        }
     }
+}
+
+@(private = "file")
+PosixSuspend :: proc(state: rawptr) {
+    posix.raise(.SIGTSTP)
+}
+
+@(private = "file")
+PosixResumed :: proc(state: rawptr) -> bool {
+    return sync.atomic_exchange(&signal_resumed, false)
 }
 
 @(private = "file")
@@ -93,6 +153,9 @@ PosixSize :: proc(state: rawptr) -> (columns: int, rows: int) {
 PosixRead :: proc(state: rawptr, t: ^Tui, timeout_ms: int) -> int {
     b: ^NativeBackend = cast(^NativeBackend)state
     ready: posix.pollfd = {fd = posix.STDIN_FILENO, events = {.IN}}
+    if sync.atomic_exchange(&signal_winch, false) {
+        return 0                                         // the size changed before we started to wait: `TuiPoll` looks at it
+    }
     if posix.poll(&ready, 1, i32(timeout_ms)) <= 0 || .IN not_in ready.revents {
         return 0
     }
