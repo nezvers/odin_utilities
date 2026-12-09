@@ -79,6 +79,7 @@ TuiNativeBackend :: proc(state: ^NativeBackend) -> Backend {
         read = PosixRead,
         write = PosixWrite,
         suspend = PosixSuspend,
+        mouse = proc(state: rawptr, on: bool) {},
         resumed = PosixResumed,
         legacy = proc(state: rawptr) -> bool {
             return false

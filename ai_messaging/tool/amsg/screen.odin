@@ -169,6 +169,8 @@ ScreenFrame :: proc(m: ^ai.Messenger) {
                 Exit(130)
             case 'z':
                 tui.TuiSuspend(t)
+            case 't':
+                tui.TuiMouse(t, .MOUSE not_in t.options)     // the wheel scrolls the log, or the terminal's own selection works
             }
         }
     }
@@ -297,7 +299,8 @@ ScreenStatus :: proc(m: ^ai.Messenger, area: tui.Rect) {
         fmt.tprintf("%d %s", members, "member" if members == 1 else "members"),
         agent,
     }
-    right: [2]string = {"PgUp PgDn scroll", "Shift+Enter newline  Ctrl+C quit"}
+    mouse: string = "Ctrl+T: mouse off" if .MOUSE in scr.terminal.options else "Ctrl+T: mouse on"
+    right: [3]string = {mouse, "PgUp PgDn scroll", "Shift+Enter newline  Ctrl+C quit"}
     widgets.StatusBar(&scr.ui, area, {mode = role, left = left[:], right = right[:]})
 }
 

@@ -15,6 +15,7 @@ MemoryBackend :: struct {
     legacy: bool,                                        // pretend to be a console without escape sequences
     draws: int,                                          // frames `draw` was asked to show
     suspends: int,                                       // how often the program was suspended
+    mouse: bool,                                         // what the program last asked of the mouse reports
     resume: bool,                                        // set it: the next `TuiPoll` sees a continuation
     refuse: string,                                      // when not empty `open` fails with this reason
 }
@@ -69,6 +70,9 @@ TuiMemoryBackend :: proc(m: ^MemoryBackend) -> Backend {
         },
         suspend = proc(state: rawptr) {
             (cast(^MemoryBackend)state).suspends += 1
+        },
+        mouse = proc(state: rawptr, on: bool) {
+            (cast(^MemoryBackend)state).mouse = on
         },
         legacy = proc(state: rawptr) -> bool {
             return (cast(^MemoryBackend)state).legacy

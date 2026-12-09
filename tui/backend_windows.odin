@@ -80,10 +80,27 @@ TuiNativeBackend :: proc(state: ^NativeBackend) -> Backend {
         },
         draw = WindowsDraw,
         suspend = proc(state: rawptr) {},
+        mouse = WindowsMouseMode,
         resumed = proc(state: rawptr) -> bool {
             return false
         },
     }
+}
+
+@(private = "file")
+WindowsMouseMode :: proc(state: rawptr, on: bool) {
+    b: ^NativeBackend = cast(^NativeBackend)state
+    mode: windows.DWORD
+    if !b.opened || !windows.GetConsoleMode(b.input, &mode) {
+        return
+    }
+    // with the mouse taken the console's own selection (quick edit) is off, without it it is on
+    if on {
+        mode = (mode | windows.ENABLE_MOUSE_INPUT) & ~windows.ENABLE_QUICK_EDIT_MODE
+    } else {
+        mode = (mode & ~windows.ENABLE_MOUSE_INPUT) | windows.ENABLE_QUICK_EDIT_MODE | ENABLE_EXTENDED_FLAGS
+    }
+    windows.SetConsoleMode(b.input, mode)
 }
 
 ENABLE_EXTENDED_FLAGS :: windows.DWORD(0x80)             // without it the console's quick edit (selecting with the mouse) stays on and takes the mouse
