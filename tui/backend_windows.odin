@@ -21,6 +21,32 @@ NativeBackend :: struct {
     buttons: windows.DWORD,                              // the mouse buttons that were down at the last mouse event
     window_x, window_y: int,                             // the top left cell of the visible part, mouse positions are relative to the buffer
     records: [128]windows.INPUT_RECORD,
+    legacy: bool,                                        // no escape sequences: the screen is written with WriteConsoleOutput
+    default_attributes: u16,                             // the console's colors before the program, for the default colors
+    cursor_info: windows.CONSOLE_CURSOR_INFO,            // the cursor as it was found
+    first_output: windows.HANDLE,                        // the screen buffer before the alternate one of a legacy console
+    saved_title: [260]u16,
+    title_changed: bool,
+    row: [LEGACY_ROW_MAX]LegacyCell,
+    chars: [LEGACY_ROW_MAX]CharInfo,
+}
+
+LEGACY_ROW_MAX :: 512                                    // cells written with one call (a longer row goes in pieces)
+
+CharInfo :: struct {
+    character: u16,
+    attributes: u16,
+}
+
+foreign import kernel32 "system:Kernel32.lib"
+@(default_calling_convention = "system")
+foreign kernel32 {
+    WriteConsoleOutputW :: proc(output: windows.HANDLE, buffer: [^]CharInfo, size: windows.COORD, from: windows.COORD, region: ^windows.SMALL_RECT) -> windows.BOOL ---
+    ReadConsoleOutputW :: proc(output: windows.HANDLE, buffer: [^]CharInfo, size: windows.COORD, from: windows.COORD, region: ^windows.SMALL_RECT) -> windows.BOOL ---
+    CreateConsoleScreenBuffer :: proc(access: windows.DWORD, share: windows.DWORD, security: rawptr, flags: windows.DWORD, data: rawptr) -> windows.HANDLE ---
+    SetConsoleActiveScreenBuffer :: proc(output: windows.HANDLE) -> windows.BOOL ---
+    SetConsoleTitleW :: proc(title: [^]u16) -> windows.BOOL ---
+    GetConsoleTitleW :: proc(title: [^]u16, size: windows.DWORD) -> windows.DWORD ---
 }
 
 // The window is closed, the user logs off: the console keeps the modes a program left in it, so they are given back first.
@@ -49,6 +75,10 @@ TuiNativeBackend :: proc(state: ^NativeBackend) -> Backend {
         size = WindowsSize,
         read = WindowsRead,
         write = WindowsWrite,
+        legacy = proc(state: rawptr) -> bool {
+            return (cast(^NativeBackend)state).legacy
+        },
+        draw = WindowsDraw,
         suspend = proc(state: rawptr) {},
         resumed = proc(state: rawptr) -> bool {
             return false
@@ -74,11 +104,13 @@ WindowsOpen :: proc(state: rawptr, options: OptionSet) -> (reason: string, ok: b
     } else {
         input_mode |= windows.ENABLE_QUICK_EDIT_MODE
     }
-    output_mode: windows.DWORD = b.saved_output | windows.ENABLE_PROCESSED_OUTPUT | windows.ENABLE_VIRTUAL_TERMINAL_PROCESSING | windows.DISABLE_NEWLINE_AUTO_RETURN
-    if !windows.SetConsoleMode(b.output, output_mode) {
-        output_mode = b.saved_output | windows.ENABLE_VIRTUAL_TERMINAL_PROCESSING
+    // A console without escape sequences (before Windows 10) or the option: the cells are written with the console API
+    b.legacy = .LEGACY_CONSOLE in options
+    if !b.legacy {
+        output_mode: windows.DWORD = b.saved_output | windows.ENABLE_PROCESSED_OUTPUT | windows.ENABLE_VIRTUAL_TERMINAL_PROCESSING | windows.DISABLE_NEWLINE_AUTO_RETURN
         if !windows.SetConsoleMode(b.output, output_mode) {
-            return "this console cannot interpret escape sequences (Windows 10 or later is needed)", false
+            output_mode = b.saved_output | windows.ENABLE_VIRTUAL_TERMINAL_PROCESSING
+            b.legacy = !windows.SetConsoleMode(b.output, output_mode)
         }
     }
     if !windows.SetConsoleMode(b.input, input_mode) {
@@ -86,7 +118,11 @@ WindowsOpen :: proc(state: rawptr, options: OptionSet) -> (reason: string, ok: b
         return "cannot take the console's input", false
     }
     b.saved_code_page = windows.GetConsoleOutputCP()
-    windows.SetConsoleOutputCP(.UTF8)
+    if b.legacy {
+        WindowsLegacyOpen(b, options)
+    } else {
+        windows.SetConsoleOutputCP(.UTF8)
+    }
     b.focus = .FOCUS in options
     b.opened = true
     console_input, console_output = b.input, b.output
@@ -95,11 +131,102 @@ WindowsOpen :: proc(state: rawptr, options: OptionSet) -> (reason: string, ok: b
     return "", true
 }
 
+// A legacy console: the colors it has now are the default ones, the alternate screen is a buffer of its own that is switched to.
+@(private = "file")
+WindowsLegacyOpen :: proc(b: ^NativeBackend, options: OptionSet) {
+    info: windows.CONSOLE_SCREEN_BUFFER_INFO
+    if windows.GetConsoleScreenBufferInfo(b.output, &info) {
+        b.default_attributes = u16(info.wAttributes) & 0xFF
+    }
+    windows.GetConsoleCursorInfo(b.output, &b.cursor_info)
+    GetConsoleTitleW(&b.saved_title[0], len(b.saved_title))
+    if .ALT_SCREEN in options {
+        GENERIC_READ_WRITE :: windows.DWORD(0xC0000000)
+        SHARE_READ_WRITE :: windows.DWORD(3)
+        CONSOLE_TEXTMODE_BUFFER :: windows.DWORD(1)
+        screen: windows.HANDLE = CreateConsoleScreenBuffer(GENERIC_READ_WRITE, SHARE_READ_WRITE, nil, CONSOLE_TEXTMODE_BUFFER, nil)
+        if screen != windows.INVALID_HANDLE_VALUE && SetConsoleActiveScreenBuffer(screen) {
+            b.first_output, b.output = b.output, screen
+        }
+    }
+}
+
+@(private = "file")
+WindowsLegacyClose :: proc(b: ^NativeBackend) {
+    if b.first_output != nil {
+        SetConsoleActiveScreenBuffer(b.first_output)
+        windows.CloseHandle(b.output)
+        b.output, b.first_output = b.first_output, nil
+    }
+    windows.SetConsoleCursorInfo(b.output, &b.cursor_info)
+    if b.title_changed {
+        SetConsoleTitleW(&b.saved_title[0])
+    }
+}
+
+// The cells that differ from the screen, row by row as character and attribute pairs; then the cursor and the title.
+@(private = "file")
+WindowsDraw :: proc(state: rawptr, t: ^Tui) -> bool {
+    b: ^NativeBackend = cast(^NativeBackend)state
+    if !b.legacy {
+        return false
+    }
+    WindowsSize(b)
+    for y in 0 ..< t.rows {
+        x: int
+        for x < t.columns {
+            if t.back[y * t.columns + x] == t.front[y * t.columns + x] {
+                x += 1
+                continue
+            }
+            end: int = x
+            for end < t.columns && end - x < LEGACY_ROW_MAX && t.back[y * t.columns + end] != t.front[y * t.columns + end] {
+                end += 1
+            }
+            count: int = LegacyRow(t, y, x, end, b.default_attributes, b.row[:])
+            for index in 0 ..< count {
+                b.chars[index] = {b.row[index].character, b.row[index].attributes}
+            }
+            left: i16 = i16(b.window_x + x)
+            top: i16 = i16(b.window_y + y)
+            region: windows.SMALL_RECT = {left, top, left + i16(count) - 1, top}
+            WriteConsoleOutputW(b.output, &b.chars[0], {i16(count), 1}, {0, 0}, &region)
+            x = end
+        }
+    }
+    cursor: windows.CONSOLE_CURSOR_INFO = b.cursor_info
+    cursor.bVisible = windows.BOOL(t.cursor_visible)
+    switch t.cursor_shape {
+    case .DEFAULT:
+    case .BLOCK:
+        cursor.dwSize = 100
+    case .UNDERLINE:
+        cursor.dwSize = 12
+    case .BAR:
+        cursor.dwSize = 25
+    }
+    windows.SetConsoleCursorInfo(b.output, &cursor)
+    if t.cursor_visible {
+        windows.SetConsoleCursorPosition(b.output, {i16(b.window_x + clamp(t.cursor_x, 0, t.columns - 1)), i16(b.window_y + clamp(t.cursor_y, 0, t.rows - 1))})
+    }
+    if t.title_dirty {
+        units: [TITLE_MAX + 1]u16
+        length: i32 = windows.MultiByteToWideChar(windows.CP_UTF8, 0, raw_data(t.title[:t.title_length]), i32(t.title_length), &units[0], TITLE_MAX)
+        units[max(length, 0)] = 0
+        SetConsoleTitleW(&units[0])
+        b.title_changed = true
+    }
+    return true
+}
+
 @(private = "file")
 WindowsClose :: proc(state: rawptr) {
     b: ^NativeBackend = cast(^NativeBackend)state
     if b.opened {
         b.opened = false
+        if b.legacy {
+            WindowsLegacyClose(b)
+        }
         windows.SetConsoleMode(b.input, b.saved_input)
         windows.SetConsoleMode(b.output, b.saved_output)
         windows.SetConsoleOutputCP(b.saved_code_page)

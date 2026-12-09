@@ -21,6 +21,9 @@ ScreenState :: struct {
 
 // Bytes for the terminal, in the output buffer; it goes to the backend when it is full.
 TuiWrite :: proc(t: ^Tui, bytes: string) {
+    if t.legacy {
+        return                                           // a console without escape sequences: `Backend.draw` shows the frame
+    }
     if len(bytes) > len(t.output) - t.output_length {
         TuiFlush(t)
     }
@@ -235,6 +238,15 @@ SetStyle :: proc(t: ^Tui, style: Style) {
 TuiPresent :: proc(t: ^Tui) {
     begun: bool
     RawPrepare(t)
+    if t.legacy {
+        t.backend.draw(t.backend.state, t)
+        copy(t.front, t.back)
+        t.raw_count, t.raw_shown_count = 0, 0            // no pictures there
+        t.title_dirty = false
+        ClusterCompact(t)
+        LinkCompact(t)
+        return
+    }
     // the frame is announced (a terminal that knows it shows the frame at once) and the cursor hidden while cells are written, but only
     // when there is something to write: a frame that changed nothing sends nothing
     begin :: proc(t: ^Tui, begun: ^bool) {

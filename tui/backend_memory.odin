@@ -12,6 +12,8 @@ MemoryBackend :: struct {
     input: [dynamic]byte,                                // bytes the terminal "sends": the next `read` hands them over
     opened: bool,
     closed: bool,
+    legacy: bool,                                        // pretend to be a console without escape sequences
+    draws: int,                                          // frames `draw` was asked to show
     suspends: int,                                       // how often the program was suspended
     resume: bool,                                        // set it: the next `TuiPoll` sees a continuation
     refuse: string,                                      // when not empty `open` fails with this reason
@@ -67,6 +69,13 @@ TuiMemoryBackend :: proc(m: ^MemoryBackend) -> Backend {
         },
         suspend = proc(state: rawptr) {
             (cast(^MemoryBackend)state).suspends += 1
+        },
+        legacy = proc(state: rawptr) -> bool {
+            return (cast(^MemoryBackend)state).legacy
+        },
+        draw = proc(state: rawptr, t: ^Tui) -> bool {
+            (cast(^MemoryBackend)state).draws += 1
+            return true
         },
         resumed = proc(state: rawptr) -> bool {
             m: ^MemoryBackend = cast(^MemoryBackend)state
