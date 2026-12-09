@@ -699,7 +699,12 @@ EmbedOnJob :: proc(s: ^Session, job: u32, message: string, now_ms: i64) {
     RulesUse(&s.rules, e.folder)
     {
         kind, subject := EmbedKind(e.folder, message)
-        switch RulesJudge(&s.rules, e.folder, kind, subject) {
+        verdict: RuleVerdict = RulesJudge(&s.rules, e.folder, kind, subject)
+        if tool != "shell" && kind != .CHANGE {
+            // a file outside the folder, or one that is read: the path rules alone
+            verdict = RulesJudgePath(&s.rules, e.folder, tool == "write" || tool == "edit", fields[1])
+        }
+        switch verdict {
         case .NONE:
         case .DENY:
             SessionNote(s, .INFO, fmt.tprintf("refused by your rule: %s", EmbedDescribe(message)))
@@ -1435,6 +1440,19 @@ EmbedSessionTest :: proc(t: ^testing.T) {
     }, 20000))
     testing.expect(t, NoteHasWrapped(alice, "door shell: exit 0"))
     testing.expect(t, os.exists(fmt.tprintf("%s/by-shell.txt", pair.here)))
+
+    // a path rule of alice's refuses what the setting allows (--agent-allow all above), for reading and for a command that reads it
+    testing.expect(t, RulesAdd(&alice.session.rules, "Read(hello.txt)", .DENY))
+    testing.expect(t, SessionLine(alice.session, "read:hello.txt", p2p.LinkNow()))
+    testing.expect(t, PumpUntil(nodes, proc(nodes: []^Node) -> bool {
+        return nodes[0].session.embed.turns == 9
+    }, 20000))
+    testing.expect(t, NoteHasWrapped(alice, "door read: error: refused by a rule of the person"))
+    testing.expect(t, SessionLine(alice.session, "shell:cat hello.txt", p2p.LinkNow()))
+    testing.expect(t, PumpUntil(nodes, proc(nodes: []^Node) -> bool {
+        return nodes[0].session.embed.turns == 10
+    }, 20000))
+    testing.expect(t, NoteHasWrapped(alice, "door shell: error: refused by a rule of the person"))
 
     // the channel does not reach a lent agent
     testing.expect(t, MessengerSendText(alice.m, 1, "@pc-agent hello over the channel", p2p.LinkNow()))

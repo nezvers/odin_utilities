@@ -48,7 +48,17 @@ A line starting with a space is still a message, `--` and `/` commands still wor
 - Command rules are kept per repository (else per folder) in amsg's own `permissions.txt` in your settings folder (`--allowed` names it), not in the repository and not in Claude Code's settings. "Don't ask again" for changes lasts until you quit.
 - A rule looks at the words of a command, not at what the program then does: `make *` lets a Makefile do anything.
 
-Not copied from Claude Code: rules for file paths (`Read(...)`, `Edit(...)`), the PowerShell parser (only a few aliases, for deny and ask), auto mode and the sandbox. Your own agent is Claude Code itself, which lets its own read only commands and reads in its folder through before amsg is asked; `--never` rules reach it when it starts.
+### Path rules (as in Claude Code)
+
+The same three commands take rules for files: `--never "Read(.env)"`, `--allow "Edit(docs/**)"`, `--always-ask "Edit(*.lock)"` (a rule with a comma in it cannot be typed, commas separate rules).
+
+- `Read(...)` is reading (a borrowed agent's read, list and search; `cat`, `head`, `grep` and the like in a command), `Edit(...)` or `Write(...)` is changing (write and edit; what a command redirects with `>` into, `tee`). A `Read` that is denied also denies changing the file. A bare `Read` or `Edit` is every path.
+- The pattern is gitignore style: `*` is within one name, `**` crosses folders, `?` is one character, a folder covers what is in it. `//path` starts at the root of the disk (`//c/Users/me/**` on Windows), `~/path` in your home folder, `/path` at the repository, `./path` and `path` in the working folder. A name without a slash (`.env`, `*.pem`) is at any depth, and so is any pattern in a deny or ask rule; an allow rule with a slash is only where it is written (`Edit(src/**)` is `<folder>/src`).
+- Deny, then ask, then allow, the first that matches decides; an allow rule cannot take back a deny. A link counts by where it points as well as by its own name: deny and ask match either, allow needs both.
+- The rules come before "don't ask again" for changes and `--embed-allow`/`--agent-allow` (an allow rule only turns a question into a yes; it never widens `--embed-allow read`). Your own agent gets the denied ones as they are (`--disallowedTools`), so Claude Code applies them to all its file tools; `Read(...)` allow and ask rules reach it only for its `Read` tool.
+- Like Claude Code's, they are not a sandbox: a command that opens files itself (`python script.py`, `cp`, `find -exec`) can reach a denied file. Option 2 of a question does not suggest path rules; type them.
+
+Not copied from Claude Code: the PowerShell parser (only a few aliases, for deny and ask), auto mode and the sandbox. Your own agent is Claude Code itself, which lets its own read only commands and reads in its folder through before amsg is asked; `--never` rules reach it when it starts.
 
 ## 1. Setup
 - Needs the Odin compiler on your PATH (`odin version` prints something).

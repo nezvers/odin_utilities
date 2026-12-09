@@ -59,6 +59,9 @@ PermissionRequest :: proc(name: string, input: json.Object) -> string {
     case "Edit", "Write":
         kind = .CHANGE
         subject, _ = input["file_path"].(json.String)
+    case "Read":
+        kind = .READ
+        subject, _ = input["file_path"].(json.String)
     }
     if len(subject) > PERMISSION_SUBJECT_MAX || strings.contains_rune(subject, 0) {
         kind, subject = .OTHER, ""
@@ -73,7 +76,15 @@ PermissionAsk :: proc(s: ^Session, request: ^ControlRequest, now_ms: i64) {
         ControlReply(request, "refused: not a question")
         return
     }
-    kind: QuestionKind = .RUN if fields[0] == "1" else (.CHANGE if fields[0] == "2" else .OTHER)
+    kind: QuestionKind = .OTHER
+    switch fields[0] {
+    case "1":
+        kind = .RUN
+    case "2":
+        kind = .CHANGE
+    case "3":
+        kind = .READ
+    }
     subject, what: string = fields[1], fields[2]
     folder, error := os.get_absolute_path(s.config.agent_dir, context.temp_allocator)
     if error != nil {
