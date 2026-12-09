@@ -2,5 +2,4 @@
 
 - [ ] (medium) Try `tool/demo` in a real cmd.exe, PowerShell and Windows Terminal window, and in a macOS terminal (human check, `(later)`).
 - [ ] (medium) Widgets for amsg: a text input line (the `ai.LineEdit` logic on cells), a scrolling log region, a status line; then move `tool/amsg` onto the library.
-- [ ] (low) XTVERSION and the kitty keyboard query (graphics, DA1 and cell size are asked).
 - [ ] (low) A backend for our own terminal program once it exists.
