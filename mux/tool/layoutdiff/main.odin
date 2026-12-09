@@ -21,7 +21,7 @@ PANES_MAX :: 12
 QUERY :: "( $T display -p -t s: '#{window_layout}'; $T list-panes -t s: -F '#{pane_id}' | tr '\\n' ' '; echo )"
 
 // in `commands` mode the active pane is compared too: its id is followed by a * in the pane list
-QUERY_ACTIVE :: "( $T display -p -t s: '#{window_layout}'; $T list-panes -t s: -F '#{pane_id}#{?pane_active,*,}' | tr '\\n' ' '; echo )"
+QUERY_ACTIVE :: "( $T display -p -t s: '#{window_layout}'; $T list-panes -t s: -F '#{pane_id}#{?pane_active,*,}' | tr '\\n' ' '; echo; $T list-windows -t s: -F '#{window_index}#{?window_active,*,}#{?window_last_flag,-,}' | tr '\\n' ' '; echo )"
 
 Model :: struct {
     layout: mux.Layout,
@@ -29,7 +29,8 @@ Model :: struct {
     order: [dynamic]int,                                 // the pane list of the window, in tmux's order
     next_id: int,
     history: [dynamic]string,                            // every layout string so far (for select-layout with a string)
-    window: ^mux.Window,                                 // `commands` mode: the window the commands run on (its layout is the model)
+    window: ^mux.Window,                                 // `commands` mode: the current window of the session (its layout is the model)
+    session: ^mux.Session,
     bindings: mux.Bindings,
 }
 
@@ -37,6 +38,7 @@ Step :: struct {
     command: string,                                     // the tmux command
     layout: string,                                      // what our tree says after it
     order: string,                                       // and our pane list, "%0 %3 %1 "
+    windows: string,                                     // `commands` mode: the window numbers, "0 1*- 4 " (* current, - last)
 }
 
 main :: proc() {
@@ -74,12 +76,13 @@ main :: proc() {
         append(&model.order, 0)
         model.next_id = 1
         if use_commands {
-            model.window = new(mux.Window)
+            model.session = new(mux.Session)
             program: []string = {"cmd", "/k"} when ODIN_OS == .Windows else {"/bin/sh"}
-            if !mux.WindowInit(model.window, sx, sy, program, 10, context.allocator) {
+            if !mux.SessionInit(model.session, sx, sy, program, 10, context.allocator) {
                 fmt.eprintln("cannot start a program for a pane")
                 os.exit(2)
             }
+            model.window = model.session.current
             append(&model.history, strings.clone(mux.LayoutDump(&model.window.layout)))
         } else {
             mux.LayoutInit(&model.layout, model.cells[:], sx, sy, 0)
@@ -97,9 +100,9 @@ main :: proc() {
         }
         fmt.sbprintf(&script, "$T kill-server\nsleep 0.15\n")   // the next server must not find the dying one
         append(&cases, case_steps)
-        if model.window != nil {
-            mux.WindowDestroy(model.window)
-            free(model.window)
+        if model.session != nil {
+            mux.SessionDestroy(model.session)
+            free(model.session)
         }
         free(model)
     }
@@ -128,8 +131,9 @@ main :: proc() {
         // line 0 is the start, then two lines per step
         mismatch: bool
         for step, number in steps_of_case {
-            at: int = 2 + number * 2
-            if at + 1 >= len(lines) {
+            per: int = 3 if use_commands else 2             // lines a query writes
+            at: int = per + number * per
+            if at + per - 1 >= len(lines) {
                 mismatch = true
                 fmt.printfln("case%d (seed %d, window %dx%d): the output ends at step %d", index, seed, sizes[index].x, sizes[index].y, number + 1)
                 for earlier in steps_of_case[:number + 1] {
@@ -138,7 +142,8 @@ main :: proc() {
                 break
             }
             got_layout, got_order: string = strings.trim_right(lines[at], "\r"), strings.trim_right(lines[at + 1], "\r")
-            if got_layout != step.layout || got_order != step.order {
+            got_windows: string = strings.trim_right(lines[at + 2], "\r") if use_commands else ""
+            if got_layout != step.layout || got_order != step.order || got_windows != step.windows {
                 mismatch = true
                 fmt.printfln("case%d (seed %d): window %dx%d, step %d differs", index, seed, sizes[index].x, sizes[index].y, number + 1)
                 for earlier in steps_of_case[:number + 1] {
@@ -146,6 +151,9 @@ main :: proc() {
                 }
                 fmt.printfln("  ours: %s   [%s]", step.layout, step.order)
                 fmt.printfln("  tmux: %s   [%s]", got_layout, got_order)
+                if use_commands {
+                    fmt.printfln("  windows ours [%s] tmux [%s]", step.windows, got_windows)
+                }
                 break
             }
         }
@@ -162,9 +170,13 @@ main :: proc() {
 
 // A random command, done on our model; returns it as tmux text with what our model looks like after it.
 RandomStep :: proc(m: ^Model) -> Step {
+    if m.session != nil {
+        m.window = m.session.current
+    }
     lay: ^mux.Layout = &m.layout if m.window == nil else &m.window.layout
     direct: bool = m.window == nil                       // the model does the operation itself (else the command language does)
     if m.window != nil {
+        m.window = m.session.current
         clear(&m.order)
         for i in 0 ..< m.window.count {
             append(&m.order, m.window.panes[i].id)
@@ -173,6 +185,9 @@ RandomStep :: proc(m: ^Model) -> Step {
     pick: int = int(rand.int31_max(100))
     if m.window != nil && pick >= 80 && pick < 94 {
         return SelectStep(m)
+    }
+    if m.window != nil && pick >= 74 && pick < 84 && rand.int31_max(2) == 0 {
+        return WindowStep(m)
     }
     target: int = m.order[int(rand.int31_max(i32(len(m.order))))]
     command: string
@@ -213,7 +228,7 @@ RandomStep :: proc(m: ^Model) -> Step {
             }
             m.next_id += 1
         }
-    case pick < 48 && len(m.order) > 1:
+    case pick < 48 && (len(m.order) > 1 || (m.session != nil && m.session.count > 1)):
         command = fmt.tprintf("kill-pane -t %%%d", target)
         if m.window != nil && rand.int31_max(8) == 0 {
             command = fmt.tprintf("kill-pane -a -t %%%d", target)       // the others go, in list order: which pane is active after it is tmux's rule
@@ -272,15 +287,19 @@ RandomStep :: proc(m: ^Model) -> Step {
     if m.window != nil {
         switch {
         case strings.has_prefix(command, "split-window"), strings.has_prefix(command, "kill-pane"), strings.has_prefix(command, "resize-pane"), strings.has_prefix(command, "select-pane"):
-            context_: mux.CommandContext = {window = m.window, bindings = &m.bindings}
+            context_: mux.CommandContext = {session = m.session, window = m.window, bindings = &m.bindings}
             mux.CommandRunText(&context_, command)       // a command that fails here fails in tmux too (no room)
         case:
             mux.WindowFit(m.window)
         }
+        m.window = m.session.current
         clear(&m.order)
         for i in 0 ..< m.window.count {
             append(&m.order, m.window.panes[i].id)
         }
+    }
+    if m.session != nil {
+        lay = &m.session.current.layout
     }
     dump: string = strings.clone(mux.LayoutDump(lay))
     append(&m.history, dump)
@@ -288,7 +307,7 @@ RandomStep :: proc(m: ^Model) -> Step {
     for pane in m.order {
         fmt.sbprintf(&order, "%%%d%s ", pane, "*" if m.window != nil && m.window.panes[mux.WindowIndexOfId(m.window, pane)].id == m.window.panes[m.window.active].id else "")
     }
-    return {strings.clone(command), dump, strings.clone(strings.to_string(order))}
+    return {strings.clone(command), dump, strings.clone(strings.to_string(order)), WindowsText(m)}
 }
 
 // A path as the shell of tmux sees it (WSL: C:/x is /mnt/c/x).
@@ -311,7 +330,7 @@ SelectStep :: proc(m: ^Model) -> Step {
     names: [5]string = {"", "-L", "-R", "-U", "-D"}
     flag: string = names[int(rand.int31_max(5))]
     command: string = fmt.tprintf("select-pane -t %%%d %s", target, flag)
-    context_: mux.CommandContext = {window = m.window, bindings = &m.bindings}
+    context_: mux.CommandContext = {session = m.session, window = m.window, bindings = &m.bindings}
     mux.CommandRunText(&context_, command)
     dump: string = strings.clone(mux.LayoutDump(&m.window.layout))
     append(&m.history, dump)
@@ -319,5 +338,78 @@ SelectStep :: proc(m: ^Model) -> Step {
     for i in 0 ..< m.window.count {
         fmt.sbprintf(&order, "%%%d%s ", m.window.panes[i].id, "*" if i == m.window.active else "")
     }
-    return {strings.clone(command), dump, strings.clone(strings.to_string(order))}
+    return {strings.clone(command), dump, strings.clone(strings.to_string(order)), WindowsText(m)}
+}
+
+// The window numbers of the session as tmux's list-windows prints them: * for the current window, - for the last one.
+WindowsText :: proc(m: ^Model) -> string {
+    if m.session == nil {
+        return ""
+    }
+    builder: strings.Builder = strings.builder_make(context.temp_allocator)
+    for i in 0 ..< m.session.count {
+        window: ^mux.Window = m.session.windows[i]
+        last: bool = m.session.last_count > 0 && m.session.last[0] == window
+        fmt.sbprintf(&builder, "%d%s%s ", window.index, "*" if window == m.session.current else "", "-" if last else "")
+    }
+    return strings.clone(strings.to_string(builder))
+}
+
+// `commands` mode: a command on windows (new-window in its variants, select-window, next, previous, last, kill-window); tmux and we do the same text.
+WindowStep :: proc(m: ^Model) -> Step {
+    count: int = m.session.count
+    // a number that is one of the windows most of the time, sometimes one that is not
+    number: int = m.session.windows[int(rand.int31_max(i32(count)))].index
+    if rand.int31_max(5) == 0 {
+        number = int(rand.int31_max(9))
+    }
+    command: string
+    switch rand.int31_max(14) {
+    case 0, 1:
+        command = "new-window"
+    case 2:
+        command = "new-window -d"
+    case 3:
+        command = fmt.tprintf("new-window -a -t s:%d", number)
+    case 4:
+        command = fmt.tprintf("new-window -b -t s:%d", number)
+    case 5:
+        command = fmt.tprintf("new-window -d -t s:%d -n w%d", int(rand.int31_max(9)), int(rand.int31_max(100)))
+    case 6:
+        command = fmt.tprintf("select-window -t s:%d", number)
+    case 7:
+        specs: [5]string = {"+", "-", "!", "+2", "-2"}
+        command = fmt.tprintf("select-window -t s:%s", specs[int(rand.int31_max(5))])
+    case 8:
+        command = "next-window"
+    case 9:
+        command = "previous-window"
+    case 10:
+        command = "last-window"
+    case 11:
+        command = fmt.tprintf("select-window -T -t s:%d", number)
+    case:
+        if count > 1 {
+            command = fmt.tprintf("kill-window -t s:%d", number) if rand.int31_max(5) != 0 else fmt.tprintf("kill-window -a -t s:%d", number)
+        } else {
+            command = "new-window"
+        }
+    }
+    if strings.has_prefix(command, "kill-window -a") && count < 2 {
+        command = "next-window"
+    }
+    context_: mux.CommandContext = {session = m.session, window = m.window, bindings = &m.bindings}
+    mux.CommandRunText(&context_, command)       // a command that fails here fails in tmux too (no such window, index in use)
+    m.window = m.session.current
+    clear(&m.order)
+    for i in 0 ..< m.window.count {
+        append(&m.order, m.window.panes[i].id)
+    }
+    dump: string = strings.clone(mux.LayoutDump(&m.window.layout))
+    append(&m.history, dump)
+    order: strings.Builder = strings.builder_make(context.temp_allocator)
+    for i in 0 ..< m.window.count {
+        fmt.sbprintf(&order, "%%%d%s ", m.window.panes[i].id, "*" if i == m.window.active else "")
+    }
+    return {strings.clone(command), dump, strings.clone(strings.to_string(order)), WindowsText(m)}
 }

@@ -17,24 +17,39 @@ Window :: struct {
     active: int,                                         // index in `panes`
     last: [WINDOW_PANES_MAX]int,                         // ids of the panes that were active before, the latest first (tmux's `last_panes`)
     last_count: int,
-    next_point: int,                                     // the next `active_point` of a pane that becomes active
-    next_id: int,
+    points: ^int,                                        // the next `active_point` of a pane that becomes active: tmux's counter is one for the whole server
+    own_points: int,
+    ids: ^int,                                           // the counter of pane numbers (tmux's %N): shared by the windows of a session
+    own_ids: int,                                        // the counter of a window that is on its own
+    index: int,                                          // the number of the window in its session (tmux's window_index)
+    id: int,                                             // tmux's @N
+    name: string,                                        // allocated with `allocator`, "" when it has none
     history_lines: int,
     allocator: mem.Allocator,
     command: []string,                                   // what a new pane runs (empty: the shell)
 }
 
-// A window of one pane that fills `columns` x `rows`. The window must stay where it is (the layout points into it).
-WindowInit :: proc(w: ^Window, columns: int, rows: int, command: []string, history_lines: int, allocator: mem.Allocator) -> bool {
-    w^ = {history_lines = history_lines, allocator = allocator, command = command}
+// A window of one pane that fills `columns` x `rows`. The window must stay where it is (the layout points into it). Pane numbers come from `ids` (the counter
+// of the session), or from the window's own counter when it is nil.
+WindowInit :: proc(w: ^Window, columns: int, rows: int, command: []string, history_lines: int, allocator: mem.Allocator, ids: ^int = nil, points: ^int = nil) -> bool {
+    w^ = {history_lines = history_lines, allocator = allocator, command = command, ids = ids, points = points}
+    if w.ids == nil {
+        w.ids = &w.own_ids
+    }
+    if w.points == nil {
+        w.points = &w.own_points
+    }
+    first: int = w.ids^
     pane: ^Pane = new(Pane, allocator)
-    if !PaneOpen(pane, 0, command, columns, rows, history_lines, allocator) {
+    if !PaneOpen(pane, first, command, columns, rows, history_lines, allocator) {
         free(pane, allocator)
         return false
     }
-    w.panes[0], w.count, w.next_id = pane, 1, 1
-    w.next_point = 1                                     // the first pane took point 0 when it became active (tmux's counter is global and starts there)
-    LayoutInit(&w.layout, w.layout_cells[:], columns, rows, 0)
+    w.ids^ += 1
+    w.panes[0], w.count = pane, 1
+    pane.active_point = w.points^                        // the first pane of a window became active when it was made
+    w.points^ += 1
+    LayoutInit(&w.layout, w.layout_cells[:], columns, rows, first)
     return true
 }
 
@@ -76,7 +91,7 @@ WindowSplitWith :: proc(w: ^Window, target: int, kind: LayoutKind, size: int, be
     if w.count >= WINDOW_PANES_MAX {
         return false
     }
-    id: int = w.next_id
+    id: int = w.ids^
     if !LayoutSplit(&w.layout, w.panes[target].id, kind, id, size, before, full) {
         return false
     }
@@ -88,7 +103,7 @@ WindowSplitWith :: proc(w: ^Window, target: int, kind: LayoutKind, size: int, be
         LayoutClose(&w.layout, id)
         return false
     }
-    w.next_id += 1
+    w.ids^ += 1
     // tmux's pane list: the new pane follows the target (precedes it with `before`); a full size split puts it at the end (at the start with `before`)
     at: int = target if before else target + 1
     if full {
@@ -119,8 +134,8 @@ WindowSetActive :: proc(w: ^Window, index: int) {
     w.last[0] = old
     w.last_count += 1
     w.active = index
-    w.panes[index].active_point = w.next_point
-    w.next_point += 1
+    w.panes[index].active_point = w.points^
+    w.points^ += 1
 }
 
 @(private)
@@ -295,6 +310,8 @@ WindowDestroy :: proc(w: ^Window) {
     for w.count > 0 {
         WindowClosePane(w, w.count - 1)
     }
+    delete(w.name, w.allocator)
+    w.name = ""
 }
 
 @(test)
