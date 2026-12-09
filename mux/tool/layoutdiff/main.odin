@@ -364,7 +364,7 @@ WindowStep :: proc(m: ^Model) -> Step {
         number = int(rand.int31_max(9))
     }
     command: string
-    switch rand.int31_max(14) {
+    switch rand.int31_max(17) {
     case 0, 1:
         command = "new-window"
     case 2:
@@ -388,6 +388,12 @@ WindowStep :: proc(m: ^Model) -> Step {
         command = "last-window"
     case 11:
         command = fmt.tprintf("select-window -T -t s:%d", number)
+    case 12:
+        command = fmt.tprintf("set -g base-index %d", int(rand.int31_max(3)))
+    case 13:
+        command = fmt.tprintf("set -g renumber-windows %s", "on" if rand.int31_max(2) == 0 else "off")
+    case 14:
+        command = fmt.tprintf("set-option -t s: renumber-windows on")
     case:
         if count > 1 {
             command = fmt.tprintf("kill-window -t s:%d", number) if rand.int31_max(5) != 0 else fmt.tprintf("kill-window -a -t s:%d", number)

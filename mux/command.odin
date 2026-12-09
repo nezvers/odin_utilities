@@ -1,6 +1,7 @@
 package mux
 
 import "core:fmt"
+import "core:os"
 import "core:strconv"
 import "core:strings"
 import "core:testing"
@@ -371,6 +372,12 @@ CommandRun :: proc(c: ^CommandContext, words: []string) -> bool {
         return CmdSelectPane(c, args)
     case "resize-pane", "resizep":
         return CmdResizePane(c, args)
+    case "set-option", "set", "set-window-option", "setw":
+        return CmdSetOption(c, name, args)
+    case "show-options", "show", "show-window-options", "showw":
+        return CmdShowOptions(c, name, args)
+    case "source-file", "source":
+        return CmdSourceFile(c, args)
     case "bind-key", "bind":
         return CmdBindKey(c, args)
     case "unbind-key", "unbind":
@@ -425,6 +432,7 @@ ResolvePane :: proc(w: ^Window, target: string) -> (index: int, ok: bool) {
         return (w.active + w.count - 1) % w.count, true
     }
     number, valid := strconv.parse_int(text)
+    number -= OptionNumber(&w.options, "pane-base-index")
     if valid && number >= 0 && number < w.count {
         return number, true
     }
@@ -702,7 +710,7 @@ CmdNewWindow :: proc(c: ^CommandContext, args: []string) -> bool {
         }
     }
     if a.present['k'] && index >= 0 {
-        if existing := SessionFind(s, index); existing != nil && !SessionKillWindow(s, existing) {
+        if existing := SessionFind(s, index); existing != nil && !SessionKillWindow(s, existing, false) {
             c.quit = true
             return true
         }
@@ -780,10 +788,13 @@ CmdKillWindow :: proc(c: ^CommandContext, args: []string) -> bool {
         i: int
         for i < s.count {
             if s.windows[i] != window {
-                SessionKillWindow(s, s.windows[i])
+                SessionKillWindow(s, s.windows[i], false)
             } else {
                 i += 1
             }
+        }
+        if OptionNumber(&s.options, "renumber-windows") != 0 {
+            SessionRenumber(s)
         }
     } else if !SessionKillWindow(s, window) {
         c.quit = true
@@ -840,6 +851,210 @@ CmdRenameWindow :: proc(c: ^CommandContext, args: []string) -> bool {
     }
     delete(window.name, window.allocator)
     window.name = strings.clone(a.positional[0], window.allocator)
+    return true
+}
+
+// The set of options a command works on: `-g` the session's (the global one), else the window's for a window option and the session's for the rest.
+@(private)
+OptionsFor :: proc(c: ^CommandContext, a: ^Arguments, name: string, window_command: bool) -> (set: ^Options, ok: bool) {
+    if c.session == nil {
+        c.message = "no session"
+        return nil, false
+    }
+    if a.present['g'] {
+        return &c.session.global, true
+    }
+    index: int = OptionFind(name[:strings.index_byte(name, '[')] if strings.contains_rune(name, '[') else name)
+    if window_command || (index >= 0 && OPTION_TABLE[index].scope == .WINDOW) {
+        window: ^Window
+        window, ok = TargetWindow(c, a)
+        if !ok {
+            return nil, false
+        }
+        return &window.options, true
+    }
+    return &c.session.options, true
+}
+
+@(private)
+CmdSetOption :: proc(c: ^CommandContext, name: string, args: []string) -> bool {
+    a, reason, ok := ArgsParse("aFgopqsuUwt:", args)
+    if !ok {
+        c.message = reason
+        return false
+    }
+    if len(a.positional) < 1 || len(a.positional) > 2 {
+        c.message = "usage: set-option [-aFgopqsuUw] [-t target] option [value]"
+        return false
+    }
+    option: string = a.positional[0]
+    set: ^Options
+    set, ok = OptionsFor(c, &a, option, name == "set-window-option" || name == "setw" || a.present['w'])
+    if !ok {
+        return false
+    }
+    base: string = option[:strings.index_byte(option, '[')] if strings.contains_rune(option, '[') else option
+    if !strings.has_prefix(base, "@") && OptionFind(base) < 0 {
+        if a.present['q'] {
+            return true
+        }
+        c.message = fmt.tprintf("invalid option: %s", base)
+        return false
+    }
+    if a.present['u'] || a.present['U'] {
+        OptionUnset(set, base)
+        return true
+    }
+    if a.present['o'] && OptionIsSet(set, base) {
+        c.message = fmt.tprintf("already set: %s", base)
+        return false
+    }
+    has_value: bool = len(a.positional) == 2
+    if !has_value && OPTION_KIND_NEEDS_VALUE(base) {
+        c.message = fmt.tprintf("empty value: %s", base)
+        return false
+    }
+    reason, ok = OptionSet(set, option, a.positional[1] if has_value else "", a.present['a'], has_value)
+    if !ok {
+        c.message = reason
+    }
+    return ok
+}
+
+// A flag (and an on/off choice) may come without a value, everything else needs one.
+@(private)
+OPTION_KIND_NEEDS_VALUE :: proc(name: string) -> bool {
+    index: int = OptionFind(name)
+    if index < 0 {
+        return true                                      // a user option
+    }
+    info: OptionInfo = OPTION_TABLE[index]
+    return !(info.kind == .FLAG || (info.kind == .CHOICE && len(info.choices) == 2))
+}
+
+@(private)
+CmdShowOptions :: proc(c: ^CommandContext, name: string, args: []string) -> bool {
+    a, reason, ok := ArgsParse("AgHpqsvwt:", args)
+    if !ok {
+        c.message = reason
+        return false
+    }
+    option: string = a.positional[0] if len(a.positional) > 0 else ""
+    set: ^Options
+    set, ok = OptionsFor(c, &a, option, name == "show-window-options" || name == "showw" || a.present['w'])
+    if !ok {
+        return false
+    }
+    if option == "" {
+        lines: strings.Builder = strings.builder_make(context.temp_allocator)
+        for info, index in OPTION_TABLE {
+            if set.values[index].set {
+                text, _ := OptionShow(set, info.name)
+                fmt.sbprintfln(&lines, "%s %s", info.name, text)
+            }
+        }
+        c.message = strings.trim_right(strings.to_string(lines), "\n")
+        return true
+    }
+    text: string
+    text, ok = OptionShow(set, option)
+    if !ok {
+        if a.present['q'] {
+            return true
+        }
+        c.message = fmt.tprintf("invalid option: %s", option)
+        return false
+    }
+    if !a.present['v'] {
+        // text with spaces or shell characters is shown quoted, as tmux does (`status-left "[#{session_name}] "`)
+        if info := OptionFind(option); strings.has_prefix(option, "@") || (info >= 0 && (OPTION_TABLE[info].kind == .STRING)) {
+            if text == "" || strings.contains_any(text, " \"\\$'") {
+                escaped: strings.Builder = strings.builder_make(context.temp_allocator)
+                for r in text {
+                    if r == '"' || r == '\\' || r == '$' {
+                        strings.write_byte(&escaped, '\\')
+                    }
+                    strings.write_rune(&escaped, r)
+                }
+                text = fmt.tprintf("\"%s\"", strings.to_string(escaped))
+            }
+        }
+        text = fmt.tprintf("%s %s", option, text)
+    }
+    c.message = text
+    return true
+}
+
+// Runs the lines of a configuration file: one command line per line, a line that ends in a backslash goes on in the next one, the lines that fail are counted
+// and their messages ("line 3: unknown command: x") are written to `errors`; the others still run (as `source-file` does).
+CommandRunConfig :: proc(c: ^CommandContext, text: string, errors: ^strings.Builder) -> int {
+    failed: int
+    number: int
+    pending: strings.Builder = strings.builder_make(context.temp_allocator)
+    first: int
+    rest: string = text
+    for len(rest) > 0 {
+        line: string = rest
+        if end := strings.index_byte(rest, '\n'); end >= 0 {
+            line, rest = rest[:end], rest[end + 1:]
+        } else {
+            rest = ""
+        }
+        number += 1
+        line = strings.trim_right(line, "\r")
+        if strings.has_suffix(line, "\\") {
+            if strings.builder_len(pending) == 0 {
+                first = number
+            }
+            strings.write_string(&pending, line[:len(line) - 1])
+            continue
+        }
+        at: int = number
+        if strings.builder_len(pending) > 0 {
+            strings.write_string(&pending, line)
+            line, at = strings.to_string(pending), first
+        }
+        if strings.trim_space(line) != "" && !CommandRunText(c, line) {
+            failed += 1
+            fmt.sbprintfln(errors, "line %d: %s", at, c.message)
+        }
+        strings.builder_reset(&pending)
+    }
+    return failed
+}
+
+@(private)
+CmdSourceFile :: proc(c: ^CommandContext, args: []string) -> bool {
+    a, reason, ok := ArgsParse("Fnqv", args)
+    if !ok || len(a.positional) < 1 {
+        c.message = reason if !ok else "usage: source-file [-Fnqv] path ..."
+        return false
+    }
+    errors: strings.Builder = strings.builder_make(context.temp_allocator)
+    failed: int
+    for path in a.positional {
+        file: string = path
+        if strings.has_prefix(file, "~/") {
+            home: string = os.get_env("USERPROFILE" if ODIN_OS == .Windows else "HOME", context.temp_allocator)
+            file = strings.concatenate({home, file[1:]}, context.temp_allocator)
+        }
+        data, error := os.read_entire_file(file, context.temp_allocator)
+        if error != nil {
+            if !a.present['q'] {
+                fmt.sbprintfln(&errors, "%s: no such file", path)
+                failed += 1
+            }
+            continue
+        }
+        if a.present['n'] {
+            continue                                     // only checked that it can be read
+        }
+        failed += CommandRunConfig(c, string(data), &errors)
+    }
+    if failed > 0 {
+        c.message = strings.trim_right(strings.to_string(errors), "\n")
+        return false
+    }
     return true
 }
 
@@ -1085,4 +1300,51 @@ CommandWindowTest :: proc(t: ^testing.T) {
         testing.expect_value(t, strings.to_string(builder), step.windows)
         testing.expect_value(t, LayoutDump(&s.current.layout), step.layout)
     }
+}
+
+// What tmux 3.6 printed for these commands (see the probe in AGENTS.md).
+@(test)
+CommandOptionsTest :: proc(t: ^testing.T) {
+    when ODIN_OS == .Windows {
+        command: []string = {"cmd", "/k"}
+    } else {
+        command: []string = {"/bin/sh"}
+    }
+    s: Session
+    testing.expect(t, SessionInit(&s, 80, 24, command, 20, context.allocator))
+    defer SessionDestroy(&s)
+    bindings: Bindings
+    c: CommandContext = {session = &s, window = s.current, bindings = &bindings}
+    testing.expect(t, CommandRunText(&c, "set -g base-index 1; set -g renumber-windows on; new-window -d; new-window -d; new-window -d; kill-window -t s:2"), c.message)
+    builder: strings.Builder = strings.builder_make(context.temp_allocator)
+    for i in 0 ..< s.count {
+        fmt.sbprintf(&builder, "%d%s%s ", s.windows[i].index, "*" if s.windows[i] == s.current else "", "-" if s.last_count > 0 && s.last[0] == s.windows[i] else "")
+    }
+    testing.expect_value(t, strings.to_string(builder), "1* 2 3 ")
+    show :: proc(c: ^CommandContext, text: string) -> string {
+        CommandRunText(c, text)
+        return c.message
+    }
+    testing.expect_value(t, show(&c, "show-options -g base-index"), "base-index 1")
+    testing.expect_value(t, show(&c, "show-options -gv base-index"), "1")
+    testing.expect_value(t, show(&c, "show-options -g status-left"), "status-left \"[#{session_name}] \"")
+    testing.expect_value(t, show(&c, "show-options -g prefix"), "prefix C-b")
+    testing.expect_value(t, show(&c, "show-options -g mode-keys"), "mode-keys emacs")
+    CommandRunText(&c, "set -g @x 'hello world'")
+    testing.expect_value(t, show(&c, "show-options -g @x"), "@x \"hello world\"")
+    CommandRunText(&c, "set -g status-left x; set -ga status-left y")
+    testing.expect_value(t, show(&c, "show-options -gv status-left"), "xy")
+    CommandRunText(&c, "set -g renumber-windows")                       // a flag without value toggles
+    testing.expect_value(t, show(&c, "show-options -gv renumber-windows"), "off")
+    testing.expect(t, !CommandRunText(&c, "set -g nope 1"))
+    testing.expect_value(t, c.message, "invalid option: nope")
+    testing.expect(t, !CommandRunText(&c, "set -g base-index x"))
+    testing.expect(t, CommandRunText(&c, "set -gu base-index"))
+    testing.expect_value(t, show(&c, "show-options -gv base-index"), "0")
+    // a configuration: the failing lines are reported, the others run
+    errors: strings.Builder = strings.builder_make(context.temp_allocator)
+    failed: int = CommandRunConfig(&c, "# comment\nset -g base-index 2\nbogus\nset -g status-left 'a \\\n  b'\n\nset -g nope 1\n", &errors)
+    testing.expect_value(t, failed, 2)
+    testing.expect_value(t, strings.to_string(errors), "line 3: unknown command: bogus\nline 7: invalid option: nope\n")
+    testing.expect_value(t, OptionNumber(&s.global, "base-index"), 2)
 }
