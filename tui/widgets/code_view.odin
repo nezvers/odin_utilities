@@ -2,6 +2,7 @@ package widgets
 
 import "core:strconv"
 import "core:strings"
+import "core:fmt"
 import "core:testing"
 import "core:unicode/utf8"
 import tui ".."
@@ -32,6 +33,7 @@ CodeState :: struct {
 }
 
 CodeOptions :: struct {
+    name: string,                                        // what a screen reader calls the view (the file name); "" is "Code"
     language: ^Language,                                 // nil: no highlighting
     diff: bool,                                          // the text is a unified diff: + and - lines are colored, @@ in accent
     no_line_numbers: bool,
@@ -214,6 +216,8 @@ CodeView :: proc(ui: ^Ui, area: tui.Rect, code: string, state: ^CodeState, optio
             UiConsume(ui, index)
         }
     }
+
+    UiAccess(ui, {role = .VIEW, name = options.name if options.name != "" else "Code", value = f32(state.offset) / f32(count - height) if count > height else 0, rect = area, focusable = true, focused = UiFocused(ui, state)})
 
     // Whether a block comment is open at the start of the first shown line needs the lines before it.
     in_comment: bool
@@ -692,4 +696,60 @@ CodeViewTest :: proc(t: ^testing.T) {
     testing.expect_value(t, second, "b")
     testing.expect(t, !more)
     testing.expect(t, LanguageByName("py") == &LANG_PYTHON && LanguageByName("cobol") == nil)
+}
+
+@(test)
+CodeViewScriptTest :: proc(t: ^testing.T) {
+    Program :: struct {
+        state: CodeState,
+        source: [512]u8,
+        length: int,
+    }
+    program: ^Program = new(Program)
+    defer free(program)
+    for number in 0 ..< 20 {
+        program.length += len(fmt.bprintf(program.source[program.length:], "line %d\n", number))
+    }
+    draw :: proc(ui: ^Ui, data: rawptr) {
+        program: ^Program = cast(^Program)data
+        CodeView(ui, {0, 0, 30, 5}, string(program.source[:program.length]), &program.state, {name = "main.odin", scrollbar = true})
+    }
+    rig: ^UiRig = new(UiRig)
+    defer free(rig)
+    UiRigInit(rig, 32, 6)
+    defer UiRigDestroy(rig)
+
+    script := []Step{
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            node, ok := UiAccessFind(c.ui, .VIEW, "main.odin")
+            return ok && node.value == 0 && node.focusable && node.rect == tui.Rect{0, 0, 30, 5}
+        }, "the code view lists itself at the top"),
+        Expect(proc(c: ^ScriptContext) -> bool { return RowHas(c, 0, "line 0") && RowHas(c, 4, "line 4") }, "the first lines are drawn"),
+        ClickOn(.VIEW, "main.odin"),
+        Key(.END),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            node, _ := UiAccessFind(c.ui, .VIEW, "main.odin")
+            return IsFocused(c, .VIEW, "main.odin") && node.value == 1 && RowHas(c, 4, "line 19")
+        }, "End goes to the last line"),
+        Key(.HOME),
+        Key(.PAGE_DOWN),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            node, _ := UiAccessFind(c.ui, .VIEW, "main.odin")
+            return (cast(^Program)c.data).state.line == 4 && node.value == 0 && RowHas(c, 0, "line 0")
+        }, "PageDown moves the current line, the view stays"),
+        Scroll(3, 2, 3),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            node, _ := UiAccessFind(c.ui, .VIEW, "main.odin")
+            return node.value > 0 && !RowHas(c, 0, "line 0")
+        }, "the wheel scrolls the lines"),
+    }
+    report: Report = ScriptRun(rig, script, draw, program)
+    for index in 0 ..< report.failure_count {
+        testing.expectf(t, false, "step %d: %s", report.failures[index].step, report.failures[index].message)
+    }
+    testing.expect(t, report.ok && report.finished)
 }

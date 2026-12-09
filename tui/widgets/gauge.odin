@@ -2,6 +2,7 @@ package widgets
 
 import "core:fmt"
 import "core:math"
+import "core:strings"
 import "core:testing"
 import "core:unicode/utf8"
 import tui ".."
@@ -15,6 +16,8 @@ Gauge :: proc(ui: ^Ui, area: tui.Rect, ratio: f64, label: Maybe(string) = nil) {
     }
     clamped: f64 = clamp(ratio, 0, 1) if !math.is_nan(ratio) else 0
     eighths: int = int(math.round(clamped * f64(width * 8)))
+    shown_label, labelled := label.?
+    UiAccess(ui, {role = .GAUGE, name = shown_label if labelled && shown_label != "" else "Gauge", text = shown_label if labelled else fmt.tprintf("%d%%", int(math.round(clamped * 100))), value = f32(clamped), rect = area})
     full: int = eighths / 8
     part: int = eighths % 8
 
@@ -109,4 +112,38 @@ GaugeTest :: proc(t: ^testing.T) {
     Gauge(&rig.ui, {0, 0, 4, 1}, 0, "世界x")
     UiRigEnd(rig)
     testing.expect_value(t, UiRigRow(rig, 0), "世界")
+}
+
+@(test)
+GaugeScriptTest :: proc(t: ^testing.T) {
+    draw :: proc(ui: ^Ui, data: rawptr) {
+        Gauge(ui, {2, 1, 10, 1}, 0.5, "Load")
+        Gauge(ui, {2, 3, 10, 1}, 0.25)
+    }
+    rig: ^UiRig = new(UiRig)
+    defer free(rig)
+    UiRigInit(rig, 20, 5)
+    defer UiRigDestroy(rig)
+
+    script := []Step{
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            node, ok := UiAccessFind(c.ui, .GAUGE, "Load")
+            return ok && node.value == 0.5 && node.text == "Load" && node.rect == tui.Rect{2, 1, 10, 1}
+        }, "the labelled gauge lists its name, label and ratio"),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            node, ok := UiAccessFind(c.ui, .GAUGE, "Gauge")
+            return ok && node.value == 0.25 && node.text == "25%"
+        }, "a gauge without a label lists the percentage"),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            buffer: [256]u8
+            return strings.contains(UiAccessDescribe(c.ui, buffer[:]), `gauge "Gauge" = "25%"`)
+        }, "the description says gauge Gauge 25%"),
+        Expect(proc(c: ^ScriptContext) -> bool { return RowHas(c, 3, "25%") }, "the percentage is drawn"),
+    }
+    report: Report = ScriptRun(rig, script, draw)
+    for index in 0 ..< report.failure_count {
+        testing.expectf(t, false, "step %d: %s", report.failures[index].step, report.failures[index].message)
+    }
+    testing.expect(t, report.ok && report.finished)
 }

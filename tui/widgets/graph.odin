@@ -5,6 +5,7 @@ import "core:testing"
 import tui ".."
 
 GraphOptions :: struct {
+    name: string,                                        // what a screen reader calls the graph; "" is "Graph"
     max_value: f64,                                      // value that fills the height; 0: the largest value shown
     gradient: []tui.Color,                               // bottom to top colors; empty: theme.accent
     downward: bool,                                      // grows from the top edge (for mirrored graphs)
@@ -30,6 +31,8 @@ Graph :: proc(ui: ^Ui, area: tui.Rect, data: []f64, options: GraphOptions = {}) 
         top = 1
     }
     start: int = width * 2 - len(shown)                  // right aligned while the history is short
+    newest: f64 = shown[len(shown) - 1]
+    UiAccess(ui, {role = .CHART, name = options.name if options.name != "" else "Graph", value = f32(clamp(newest / top, 0, 1)) if !math.is_nan(newest) else 0, rect = area})
 
     for row in 0 ..< height {
         style: tui.Style = ui.theme.accent
@@ -115,4 +118,29 @@ GraphTest :: proc(t: ^testing.T) {
     Graph(&rig.ui, {0, 0, 0, 3}, {1})
     UiRigEnd(rig)
     testing.expect_value(t, UiRigRow(rig, 0), "")
+}
+
+@(test)
+GraphScriptTest :: proc(t: ^testing.T) {
+    draw :: proc(ui: ^Ui, data: rawptr) {
+        values: [3]f64 = {1, 2, 4}
+        Graph(ui, {0, 0, 10, 3}, values[:], {name = "CPU"})
+    }
+    rig: ^UiRig = new(UiRig)
+    defer free(rig)
+    UiRigInit(rig, 12, 4)
+    defer UiRigDestroy(rig)
+
+    script := []Step{
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            node, ok := UiAccessFind(c.ui, .CHART, "CPU")
+            return ok && node.value == 1 && node.rect == tui.Rect{0, 0, 10, 3}
+        }, "the graph lists its name and the newest value"),
+    }
+    report: Report = ScriptRun(rig, script, draw)
+    for index in 0 ..< report.failure_count {
+        testing.expectf(t, false, "step %d: %s", report.failures[index].step, report.failures[index].message)
+    }
+    testing.expect(t, report.ok && report.finished)
 }

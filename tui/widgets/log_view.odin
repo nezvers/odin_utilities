@@ -2,6 +2,7 @@ package widgets
 
 import "core:strconv"
 import "core:strings"
+import "core:fmt"
 import "core:testing"
 import "core:unicode/utf8"
 import tui ".."
@@ -42,6 +43,7 @@ LogState :: struct {
 }
 
 LogOptions :: struct {
+    name: string,                                        // what a screen reader calls the log; "" is "Log"
     wrap: Wrap,                                          // WORD by default; CLIP or ELLIPSIS cut long lines off instead
     markup: bool,                                        // lines carry [markup]; off by default, as log text often has brackets
     scrollbar: bool,                                     // in the rightmost column, when the lines do not fit
@@ -487,6 +489,8 @@ LogView :: proc(ui: ^Ui, area: tui.Rect, state: ^LogState, options: LogOptions =
         }
         PenFinish(&p)
     }
+    log_range: int = state.count - max(shown, 1)
+    UiAccess(ui, {role = .VIEW, name = options.name if options.name != "" else "Log", text = LogQuery(state), value = f32(clamp(f64(top - LogFirst(state)) / f64(log_range), 0, 1)) if log_range > 0 else 0, rect = area, focusable = true, focused = UiFocused(ui, state)})
     if shown == 0 && state.query_length > 0 {
         TextDraw(ui.t, body.x, body.y, "no lines match", ui.theme.muted, body.width)
     }
@@ -706,4 +710,79 @@ LogViewTest :: proc(t: ^testing.T) {
     log.query_length = 2
     frame(rig, {0, 0, 5, 1}, &log)
     testing.expect_value(t, rig.screen.clip_count, 0)
+}
+
+@(test)
+LogViewScriptTest :: proc(t: ^testing.T) {
+    Program :: struct {
+        log: LogState,
+        data: [1024]u8,
+        entries: [64]LogEntry,
+    }
+    program: ^Program = new(Program)
+    defer free(program)
+    LogInit(&program.log, program.data[:], program.entries[:])
+    for number in 0 ..< 30 {
+        LogAppend(&program.log, fmt.tprintf("line %d", number))
+    }
+    draw :: proc(ui: ^Ui, data: rawptr) {
+        program: ^Program = cast(^Program)data
+        LogView(ui, {0, 0, 20, 5}, &program.log, {name = "Events", scrollbar = true})
+    }
+    rig: ^UiRig = new(UiRig)
+    defer free(rig)
+    UiRigInit(rig, 24, 6)
+    defer UiRigDestroy(rig)
+
+    script := []Step{
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            node, ok := UiAccessFind(c.ui, .VIEW, "Events")
+            return ok && node.value == 1 && node.focusable && !node.focused && node.rect == tui.Rect{0, 0, 20, 5}
+        }, "the log lists itself, following the tail"),
+        Expect(proc(c: ^ScriptContext) -> bool { return RowHas(c, 4, "line 29") }, "the newest line is at the bottom"),
+        Expect(proc(c: ^ScriptContext) -> bool { return ThingShown(c, .SCROLLBAR, "Scrollbar") }, "its scrollbar is listed"),
+        ClickOn(.VIEW, "Events"),
+        Key(.HOME),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool { return IsFocused(c, .VIEW, "Events") }, "the click gave it the focus"),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            node, _ := UiAccessFind(c.ui, .VIEW, "Events")
+            return RowHas(c, 0, "line 0") && node.value == 0
+        }, "Home shows the first line"),
+        Key(.PAGE_DOWN),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool { return RowHas(c, 0, "line 4") }, "PageDown moves by a page less one"),
+        Key(.END),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            node, _ := UiAccessFind(c.ui, .VIEW, "Events")
+            return RowHas(c, 4, "line 29") && node.value == 1
+        }, "End follows the tail again"),
+        Scroll(3, 2, -2),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            node, _ := UiAccessFind(c.ui, .VIEW, "Events")
+            return RowHas(c, 0, "line 19") && node.value > 0 && node.value < 1
+        }, "the wheel scrolls up six lines"),
+        KeyChar('/'),
+        Type("12"),
+        Key(.ENTER),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            node, _ := UiAccessFind(c.ui, .VIEW, "Events")
+            return TextShown(c, 0, "line 12") && !TextShown(c, 0, "line 11") && node.text == "12"
+        }, "the filter keeps the matching lines and the view lists the query"),
+        Key(.ESCAPE),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            node, _ := UiAccessFind(c.ui, .VIEW, "Events")
+            return node.text == "" && TextShown(c, 0, "line 29")
+        }, "Escape clears the filter"),
+    }
+    report: Report = ScriptRun(rig, script, draw, program)
+    for index in 0 ..< report.failure_count {
+        testing.expectf(t, false, "step %d: %s", report.failures[index].step, report.failures[index].message)
+    }
+    testing.expect(t, report.ok && report.finished)
 }

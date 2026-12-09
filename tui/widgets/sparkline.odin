@@ -23,6 +23,8 @@ Sparkline :: proc(ui: ^Ui, area: tui.Rect, data: []f64, max_value: f64 = 0, styl
     if top <= 0 {
         top = 1
     }
+    newest: f64 = shown[len(shown) - 1]
+    UiAccess(ui, {role = .CHART, name = "Sparkline", value = f32(clamp(newest / top, 0, 1)) if !math.is_nan(newest) else 0, rect = area})
     bar: tui.Style = StylePatch(ui.theme.accent, style)
     x0: int = area.x + width - len(shown)                // right aligned while there is less data than width
     for value, index in shown {
@@ -85,4 +87,30 @@ SparklineTest :: proc(t: ^testing.T) {
     testing.expect_value(t, UiRigRow(rig, 1), "")
     testing.expect_value(t, UiRigRow(rig, 2), "    █")
     testing.expect_value(t, UiRigRow(rig, 3), "")
+}
+
+@(test)
+SparklineScriptTest :: proc(t: ^testing.T) {
+    draw :: proc(ui: ^Ui, data: rawptr) {
+        values: [4]f64 = {1, 2, 3, 4}
+        Sparkline(ui, {1, 1, 8, 2}, values[:])
+    }
+    rig: ^UiRig = new(UiRig)
+    defer free(rig)
+    UiRigInit(rig, 12, 4)
+    defer UiRigDestroy(rig)
+
+    script := []Step{
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            node, ok := UiAccessFind(c.ui, .CHART, "Sparkline")
+            return ok && node.value == 1 && node.rect == tui.Rect{1, 1, 8, 2}
+        }, "the sparkline lists itself, the newest value is the largest"),
+        Expect(proc(c: ^ScriptContext) -> bool { return RowHas(c, 2, "█") }, "the tallest bar is drawn"),
+    }
+    report: Report = ScriptRun(rig, script, draw)
+    for index in 0 ..< report.failure_count {
+        testing.expectf(t, false, "step %d: %s", report.failures[index].step, report.failures[index].message)
+    }
+    testing.expect(t, report.ok && report.finished)
 }

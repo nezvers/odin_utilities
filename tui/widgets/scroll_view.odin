@@ -1,5 +1,6 @@
 package widgets
 
+import "core:fmt"
 import "core:testing"
 import tui ".."
 
@@ -100,6 +101,7 @@ ScrollView :: proc(ui: ^Ui, area: tui.Rect, state: ^ScrollViewState, width: int,
     }
     state.x = clamp(state.x, 0, max_x)
     state.y = clamp(state.y, 0, max_y)
+    UiAccess(ui, {role = .VIEW, name = "Scroll view", value = f32(state.y) / f32(max_y) if max_y > 0 else 0, rect = view, focusable = true, focused = UiFocused(ui, state)})
 
     if vertical_bar {
         Scrollbar(ui, {view.x + view.width, view.y, 1, view.height}, total_height, view.height, &state.y)
@@ -233,4 +235,51 @@ ScrollViewTest :: proc(t: ^testing.T) {
     testing.expect_value(t, content.width, 0)
     testing.expect_value(t, UiRigRow(rig, 0), "")
     testing.expect_value(t, rig.screen.clip_count, 0)
+}
+
+@(test)
+ScrollViewScriptTest :: proc(t: ^testing.T) {
+    state: ScrollViewState
+    draw :: proc(ui: ^Ui, data: rawptr) {
+        state: ^ScrollViewState = cast(^ScrollViewState)data
+        content: tui.Rect = ScrollView(ui, {1, 1, 10, 4}, state, 10, 12)
+        for line in 0 ..< 12 {
+            tui.TuiText(ui.t, content.x, content.y + line, fmt.tprintf("row %d", line), {})
+        }
+        ScrollViewEnd(ui)
+    }
+    rig: ^UiRig = new(UiRig)
+    defer free(rig)
+    UiRigInit(rig, 14, 7)
+    defer UiRigDestroy(rig)
+
+    script := []Step{
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            node, ok := UiAccessFind(c.ui, .VIEW, "Scroll view")
+            return ok && node.value == 0 && node.focusable && ThingShown(c, .SCROLLBAR, "Scrollbar")
+        }, "the view and its scrollbar list themselves"),
+        Expect(proc(c: ^ScriptContext) -> bool { return RowHas(c, 1, "row 0") }, "the first row is drawn"),
+        Scroll(3, 2, 2),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            node, _ := UiAccessFind(c.ui, .VIEW, "Scroll view")
+            return node.value > 0 && node.value < 1 && RowHas(c, 1, "row 6")
+        }, "the wheel scrolls six rows"),
+        ClickOn(.VIEW, "Scroll view"),
+        Key(.END),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            node, _ := UiAccessFind(c.ui, .VIEW, "Scroll view")
+            return IsFocused(c, .VIEW, "Scroll view") && node.value == 1 && TextShown(c, 0, "row 11")
+        }, "End shows the last row"),
+        Key(.HOME),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool { return RowHas(c, 1, "row 0") }, "Home shows the first row"),
+    }
+    report: Report = ScriptRun(rig, script, draw, &state)
+    for index in 0 ..< report.failure_count {
+        testing.expectf(t, false, "step %d: %s", report.failures[index].step, report.failures[index].message)
+    }
+    testing.expect(t, report.ok && report.finished)
 }

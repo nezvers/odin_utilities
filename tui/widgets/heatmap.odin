@@ -1,10 +1,12 @@
 package widgets
 
+import "core:fmt"
 import "core:math"
 import "core:testing"
 import tui ".."
 
 HeatmapOptions :: struct {
+    name: string,                                        // what a screen reader calls the map; "" is "Heatmap"
     min_value, max_value: Maybe(f64),                    // the ends of the scale; nil: the smallest / largest value
     gradient: []tui.Color,                               // colors from min to max; empty: a built in cold to hot one
     cell_width: int,                                     // cells across one value; 0: 2, which looks about square
@@ -34,6 +36,7 @@ Heatmap :: proc(ui: ^Ui, area: tui.Rect, values: []f64, columns: int, options: H
     }
     rows: int = (len(values) + columns - 1) / columns
     cell_width: int = options.cell_width if options.cell_width > 0 else 2
+    UiAccess(ui, {role = .CHART, name = options.name if options.name != "" else "Heatmap", text = fmt.tprintf("%d rows, %d columns", rows, columns), rect = area})
     stops: []tui.Color = options.gradient if len(options.gradient) > 0 else HEATMAP_GRADIENT[:]
 
     low, high: f64 = math.INF_F64, math.NEG_INF_F64
@@ -216,4 +219,29 @@ HeatmapTest :: proc(t: ^testing.T) {
     Heatmap(&rig.ui, {0, 0, 10, 1}, values[:], 3, {legend = true})   // one row: the legend is not asked for
     UiRigEnd(rig)
     testing.expect_value(t, UiRigRow(rig, 1), "")
+}
+
+@(test)
+HeatmapScriptTest :: proc(t: ^testing.T) {
+    draw :: proc(ui: ^Ui, data: rawptr) {
+        values: [6]f64 = {1, 2, 3, 4, 5, 6}
+        Heatmap(ui, {0, 0, 12, 3}, values[:], 3)
+    }
+    rig: ^UiRig = new(UiRig)
+    defer free(rig)
+    UiRigInit(rig, 12, 4)
+    defer UiRigDestroy(rig)
+
+    script := []Step{
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            node, ok := UiAccessFind(c.ui, .CHART, "Heatmap")
+            return ok && node.text == "2 rows, 3 columns"
+        }, "the heat map lists its size"),
+    }
+    report: Report = ScriptRun(rig, script, draw)
+    for index in 0 ..< report.failure_count {
+        testing.expectf(t, false, "step %d: %s", report.failures[index].step, report.failures[index].message)
+    }
+    testing.expect(t, report.ok && report.finished)
 }

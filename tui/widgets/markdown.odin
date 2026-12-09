@@ -1,6 +1,7 @@
 package widgets
 
 import "core:strings"
+import "core:fmt"
 import "core:testing"
 import tui ".."
 
@@ -23,6 +24,7 @@ MARKDOWN_COLUMNS_MAX :: 16
 MARKDOWN_WHEEL_STEP :: 3
 
 MarkdownOptions :: struct {
+    name: string,                                        // what a screen reader calls the document; "" is "Document"
     scrollbar: bool,                                     // in the rightmost column, when the text overflows
     max_width: int,                                      // text no wider than this (readable lines); 0: the whole area
     urls: bool,                                          // write the address after the text of a link, in theme.muted
@@ -117,6 +119,7 @@ MarkdownView :: proc(ui: ^Ui, area: tui.Rect, source: string, state: ^MarkdownSt
     }
     state.scroll = clamp(state.scroll, 0, max_scroll)
 
+    UiAccess(ui, {role = .VIEW, name = options.name if options.name != "" else "Document", value = f32(state.scroll) / f32(max_scroll) if max_scroll > 0 else 0, rect = area, focusable = true, focused = UiFocused(ui, state)})
     MdRun(ui, ui.t, body, source, state.scroll, options)
     if bar.width > 0 {
         state.bar = state.scroll
@@ -1348,4 +1351,55 @@ MarkdownTest :: proc(t: ^testing.T) {
     UiRigEnd(rig)
     testing.expect_value(t, UiRigRow(rig, 1), "c")                 // the rows above the screen are cut
     testing.expect_value(t, rig.screen.clip_count, 0)
+}
+
+@(test)
+MarkdownViewScriptTest :: proc(t: ^testing.T) {
+    Program :: struct {
+        state: MarkdownState,
+        source: [512]u8,
+        length: int,
+    }
+    program: ^Program = new(Program)
+    defer free(program)
+    program.length = len(fmt.bprintf(program.source[:], "# Title\n\n"))
+    for number in 0 ..< 20 {
+        program.length += len(fmt.bprintf(program.source[program.length:], "- item %d\n", number))
+    }
+    draw :: proc(ui: ^Ui, data: rawptr) {
+        program: ^Program = cast(^Program)data
+        MarkdownView(ui, {0, 0, 24, 6}, string(program.source[:program.length]), &program.state, {name = "Help"})
+    }
+    rig: ^UiRig = new(UiRig)
+    defer free(rig)
+    UiRigInit(rig, 24, 6)
+    defer UiRigDestroy(rig)
+
+    script := []Step{
+        Wait(2),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            node, ok := UiAccessFind(c.ui, .VIEW, "Help")
+            return ok && node.value == 0 && node.focusable && node.rect == tui.Rect{0, 0, 24, 6}
+        }, "the document lists itself at the top"),
+        Expect(proc(c: ^ScriptContext) -> bool { return RowHas(c, 0, "Title") }, "the heading is drawn"),
+        ClickOn(.VIEW, "Help"),
+        Key(.END),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool {
+            node, _ := UiAccessFind(c.ui, .VIEW, "Help")
+            return IsFocused(c, .VIEW, "Help") && node.value == 1 && TextShown(c, 0, "item 19")
+        }, "End shows the last item"),
+        Key(.HOME),
+        Key(.PAGE_DOWN),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool { return RowHas(c, 0, "item 3") }, "PageDown scrolls by a page less one"),
+        Scroll(3, 2, -5),
+        Wait(1),
+        Expect(proc(c: ^ScriptContext) -> bool { return RowHas(c, 0, "Title") }, "the wheel scrolls back to the top"),
+    }
+    report: Report = ScriptRun(rig, script, draw, program)
+    for index in 0 ..< report.failure_count {
+        testing.expectf(t, false, "step %d: %s", report.failures[index].step, report.failures[index].message)
+    }
+    testing.expect(t, report.ok && report.finished)
 }
