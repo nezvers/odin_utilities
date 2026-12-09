@@ -240,8 +240,8 @@ TuiPresent :: proc(t: ^Tui) {
             begin(t, &begun)
             MoveTo(t, x, y)
             SetStyle(t, cell.style)
-            encoded, size := utf8.encode_rune(TuiCharacter(cell))
-            TuiWrite(t, string(encoded[:size]))
+            text: [CLUSTER_RUNES * 4]byte
+            TuiWrite(t, ClusterText(t, cell, text[:]))
             t.front[index] = cell
             width: int = 1
             if cell.part == .HEAD {
@@ -249,8 +249,10 @@ TuiPresent :: proc(t: ^Tui) {
                 width = 2
             }
             t.shown.x += width
-            if t.shown.x >= t.columns {
-                t.shown.position_known = false           // the terminal waits at the last column to wrap: where it is next is not sure
+            if t.shown.x >= t.columns || cell.cluster != 0 {
+                // at the last column the terminal waits to wrap; and a terminal may count the cells of a cluster differently than we do: where
+                // the cursor is next is not sure, so the next cell is addressed
+                t.shown.position_known = false
             }
             x += width
         }
@@ -269,6 +271,7 @@ TuiPresent :: proc(t: ^Tui) {
         TuiWrite(t, "\x1b[?2026l")
     }
     TuiFlush(t)
+    ClusterCompact(t)
 }
 
 // ------------------------------------------------------------------------------------------------------------------ a terminal for the tests
@@ -282,11 +285,17 @@ TestScreen :: struct {
     pending: bool,
     style: Style,
     cursor_visible: bool,
+    clusters: [dynamic]Cluster,                          // what each cell shows, all code points
+    last: int,                                           // the cell the last character went to (-1: none, a cursor move ended the cluster)
+    grapheme: unicode.GraphemeState,
 }
 
 TestScreenInit :: proc(s: ^TestScreen, columns: int, rows: int) {
     s.columns, s.rows = columns, rows
     s.cells = make([dynamic]Cell, columns * rows)
+    s.clusters = make([dynamic]Cluster, columns * rows)
+    s.last = -1
+    s.grapheme = {}
     s.x, s.y, s.pending, s.style = 0, 0, false, {}
 }
 
@@ -317,6 +326,8 @@ TestScreenFeed :: proc(s: ^TestScreen, bytes: []byte) {
             final: byte = bytes[i]
             i += 1
             s.pending = false
+            s.last = -1
+            s.grapheme = {}
             switch {
             case private:
                 if final == 'h' || final == 'l' {
@@ -336,20 +347,49 @@ TestScreenFeed :: proc(s: ^TestScreen, bytes: []byte) {
                 for &cell in s.cells {
                     cell = {}
                 }
+                for &cluster in s.clusters {
+                    cluster = {}
+                }
             }
             continue
         }
         character, size := utf8.decode_rune(bytes[i:])
         i += size
+        broke: bool = unicode.GraphemeBreak(&s.grapheme, character)
+        if s.last >= 0 && !broke {
+            // the character belongs to the cluster before it: a terminal puts it on that cell
+            entry: ^Cluster = &s.clusters[s.last]
+            if int(entry.count) < CLUSTER_RUNES {
+                entry.runes[entry.count] = character
+                entry.count += 1
+            }
+            if TuiClusterWidth(entry.runes[:entry.count]) == 2 && s.cells[s.last].part == .NARROW && s.last % s.columns + 1 < s.columns {
+                s.cells[s.last].part = .HEAD
+                s.cells[s.last + 1] = {character = 0, style = s.cells[s.last].style, part = .TAIL}
+                s.x = s.last % s.columns + 2
+                if s.x >= s.columns {
+                    s.x = s.columns - 1
+                    s.pending = true
+                }
+            }
+            continue
+        }
         cells: int = unicode.RuneWidth(character)
+        if cells == 0 {
+            s.last = -1
+            continue
+        }
         if s.pending || s.x + cells > s.columns {
             s.x = 0
             s.y = min(s.y + 1, s.rows - 1)
             s.pending = false
         }
-        s.cells[s.y * s.columns + s.x] = {character = character, style = s.style, part = .HEAD if cells == 2 else .NARROW}
+        s.last = s.y * s.columns + s.x
+        s.cells[s.last] = {character = character, style = s.style, part = .HEAD if cells == 2 else .NARROW}
+        s.clusters[s.last] = {count = 1}
+        s.clusters[s.last].runes[0] = character
         if cells == 2 {
-            s.cells[s.y * s.columns + s.x + 1] = {character = 0, style = s.style, part = .TAIL}
+            s.cells[s.last + 1] = {character = 0, style = s.style, part = .TAIL}
         }
         s.x += cells
         if s.x >= s.columns {
@@ -403,15 +443,17 @@ RenderTest :: proc(t: ^testing.T) {
     output: [80]byte                                     // small: a frame is written in several pieces
     events: [8]Event
     paste: [16]byte
+    clusters: [16]Cluster                                 // small: the table fills up and is swept during the test
     memory: MemoryBackend
     MemoryBackendInit(&memory, columns, rows)
     defer MemoryBackendDestroy(&memory)
     tui: Tui
-    reason, ok := TuiInit(&tui, {backend = TuiMemoryBackend(&memory), options = OPTIONS_DEFAULT, cells = cells[:], output = output[:], events = events[:], paste = paste[:]})
+    reason, ok := TuiInit(&tui, {backend = TuiMemoryBackend(&memory), options = OPTIONS_DEFAULT, cells = cells[:], output = output[:], events = events[:], paste = paste[:], clusters = clusters[:]})
     testing.expect(t, ok, reason)
     screen: TestScreen
     TestScreenInit(&screen, columns, rows)
     defer delete(screen.cells)
+    defer delete(screen.clusters)
     // the first frame is drawn whole, a frame that is the same writes nothing
     TuiClear(&tui)
     TuiText(&tui, 1, 1, "hello 世界", {fg = COLOR_RED, attrs = {.BOLD}})
@@ -440,13 +482,18 @@ RenderTest :: proc(t: ^testing.T) {
             style: Style = {fg = RandomColor(seed), bg = RandomColor(seed >> 7), attrs = transmute(Attrs)u8(seed >> 24) & {.BOLD, .UNDERLINE, .REVERSE}}
             choices: []rune = {'a', 'b', ' ', '世', 'é', '#'}
             character: rune = choices[int(seed >> 5) % len(choices)]
-            switch (seed >> 2) % 3 {
+            pieces: []string = {"e\u0301", "🇩🇪", "👍🏽", "👨\u200D👩\u200D👧", "a\u0308\u0323", "❤\uFE0F", "🇫🇮", "o\u0302", "u\u0308", "🇱🇻", "🙂", "n\u0303", "c\u0327", "i\u0301", "🇯🇵", "👩🏿"}
+            switch (seed >> 2) % 5 {
             case 0:
                 TuiPut(&tui, x, y, character, style)
             case 1:
                 TuiText(&tui, x, y, "ab世c", style)
             case 2:
                 TuiFill(&tui, TuiRect(x, y, 3, 2), character, style)
+            case 3:
+                TuiPutCluster(&tui, x, y, pieces[int(seed >> 12) % len(pieces)], style)
+            case 4:
+                TuiText(&tui, x, y, "ae\u0301🇩🇪z", style)
             }
         }
         TuiCursor(&tui, int(seed >> 11) % columns, int(seed >> 17) % rows, frame % 3 != 0)
@@ -465,6 +512,7 @@ RenderTest :: proc(t: ^testing.T) {
     resized, _ := TuiNextEvent(&tui)
     testing.expect_value(t, resized, Resize{8, 3})
     delete(screen.cells)
+    delete(screen.clusters)
     TestScreenInit(&screen, 8, 3)
     TuiClear(&tui)
     TuiText(&tui, 0, 0, "small", {})
@@ -499,12 +547,25 @@ ScreensEqual :: proc(s: ^TestScreen, t: ^Tui) -> bool {
         if want.character == 0 && want.part != .TAIL {
             want.character = ' '
         }
+        want_runes: [CLUSTER_RUNES]rune
+        want_count: int = TuiClusterRunes(t, want, &want_runes)
+        want.cluster = 0
         got: Cell = s.cells[i]
         if got.character == 0 && got.part != .TAIL {
             got.character = ' '
         }
-        if want != got {
-            fmt.eprintfln("cell %d (%d,%d): want %v got %v", i, i % t.columns, i / t.columns, want, got)
+        got_count: int = int(s.clusters[i].count) if got.part != .TAIL else 1
+        if got_count == 0 {
+            got_count = 1
+        }
+        same: bool = want == got && want_count == got_count
+        if want.part != .TAIL {
+            for index in 0 ..< want_count {
+                same = same && want_runes[index] == s.clusters[i].runes[index]
+            }
+        }
+        if !same {
+            fmt.eprintfln("cell %d (%d,%d): want %v %v got %v %v", i, i % t.columns, i / t.columns, want, want_runes[:want_count], got, s.clusters[i].runes[:got_count])
             return false
         }
     }
