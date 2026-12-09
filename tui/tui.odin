@@ -80,6 +80,10 @@ Tui :: struct {
     shown: ScreenState,                                  // what the terminal was last told about the cursor and colors
     clusters: []Cluster,
     cluster_count: int,
+    raws: [RAW_MAX]Raw,                                  // the pictures of this frame (see raw.odin)
+    raw_count: int,
+    raws_shown: [RAW_MAX]Raw,                            // what the terminal shows of them
+    raw_shown_count: int,
 }
 
 // Opens the terminal and sets the screen to its size. False with the reason when the backend cannot.
@@ -173,6 +177,7 @@ TuiResizeScreen :: proc(t: ^Tui, columns: int, rows: int) {
     }
     t.clip_count = 0
     t.shown = {}
+    t.raw_count, t.raw_shown_count = 0, 0               // a new size starts over: the pictures are sent again
 }
 
 // Is the terminal as big as the program asked for? (`TuiResizeScreen` cut it to what the storage holds.)
