@@ -815,7 +815,8 @@ DrawSlider :: proc(ctx: ^ui.Context, info: ^ui.DrawInfo) {
     centre_x: f32 = clamp(inner.x + inner.z * info.value, inner.x + knob * 0.5 + 4, inner.x + inner.z - knob * 0.5 - 4)
     FillRounded(painter, {inner.x, inner.y, centre_x - inner.x, inner.w}, theme.rounding, theme.accent_soft, theme.max_radius - theme.border_width)
     knob_rect: ui.Rect = {centre_x - knob * 0.5, inner.y + (inner.w - knob) * 0.5, knob, knob}
-    FillRoundedBorder(painter, knob_rect, knob * 0.5, ui.ColorLerp(theme.text, theme.accent, info.press), theme.accent, 2, knob)
+    // a ring in the accent with a tinted middle, not a disc in the text color: the name is drawn over the handle, and letters on a disc of their own color vanish ("Attack" read "A ack" at a low setting)
+    FillRoundedBorder(painter, knob_rect, knob * 0.5, ui.ColorLerp(theme.accent_soft, theme.accent, info.press * 0.5), theme.accent, 2, knob)
     TextLeft(painter, info.name, rect, info.font_size, 10, textColor(theme, info), .STRONG)
     TextRight(painter, info.text, rect, info.font_size, 10, textColor(theme, info), .MONO if painter.glue_fonts[.MONO] != 0 else .REGULAR)
 }
