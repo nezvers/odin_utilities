@@ -20,6 +20,9 @@ PANES_MAX :: 12
 // the layout of the window and its pane list, two lines (a string with braces is not a format for `fmt`)
 QUERY :: "( $T display -p -t s: '#{window_layout}'; $T list-panes -t s: -F '#{pane_id}' | tr '\\n' ' '; echo )"
 
+// in `commands` mode the active pane is compared too: its id is followed by a * in the pane list
+QUERY_ACTIVE :: "( $T display -p -t s: '#{window_layout}'; $T list-panes -t s: -F '#{pane_id}#{?pane_active,*,}' | tr '\\n' ' '; echo )"
+
 Model :: struct {
     layout: mux.Layout,
     cells: [96]mux.LayoutCell,
@@ -84,13 +87,13 @@ main :: proc() {
         }
         case_steps: [dynamic]Step
         fmt.sbprintf(&script, "$T new-session -d -x %d -y %d -s s cat\n", sx, sy)
-        fmt.sbprintf(&script, "%s > case%d.out\n", QUERY, index)
+        fmt.sbprintf(&script, "%s > case%d.out\n", QUERY_ACTIVE if use_commands else QUERY, index)
         append(&sizes, [2]int{sx, sy})
         for _ in 0 ..< steps {
             step: Step = RandomStep(model)
             append(&case_steps, step)
             fmt.sbprintf(&script, "$T %s 2>/dev/null\n", step.command)
-            fmt.sbprintf(&script, "%s >> case%d.out\n", QUERY, index)
+            fmt.sbprintf(&script, "%s >> case%d.out\n", QUERY_ACTIVE if use_commands else QUERY, index)
         }
         fmt.sbprintf(&script, "$T kill-server\nsleep 0.15\n")   // the next server must not find the dying one
         append(&cases, case_steps)
@@ -168,6 +171,9 @@ RandomStep :: proc(m: ^Model) -> Step {
         }
     }
     pick: int = int(rand.int31_max(100))
+    if m.window != nil && pick >= 80 && pick < 94 {
+        return SelectStep(m)
+    }
     target: int = m.order[int(rand.int31_max(i32(len(m.order))))]
     command: string
     switch {
@@ -183,6 +189,9 @@ RandomStep :: proc(m: ^Model) -> Step {
         }
         if full {
             strings.write_string(&builder, " -f")
+        }
+        if m.window != nil && rand.int31_max(5) == 0 {
+            strings.write_string(&builder, " -d")       // the new pane does not become the active one
         }
         if rand.int31_max(5) < 2 {
             size = int(rand.int31_max(40))
@@ -206,6 +215,9 @@ RandomStep :: proc(m: ^Model) -> Step {
         }
     case pick < 48 && len(m.order) > 1:
         command = fmt.tprintf("kill-pane -t %%%d", target)
+        if m.window != nil && rand.int31_max(8) == 0 {
+            command = fmt.tprintf("kill-pane -a -t %%%d", target)       // the others go, in list order: which pane is active after it is tmux's rule
+        }
         if direct && mux.LayoutClose(lay, target) {
             for pane, i in m.order {
                 if pane == target {
@@ -259,7 +271,7 @@ RandomStep :: proc(m: ^Model) -> Step {
     }
     if m.window != nil {
         switch {
-        case strings.has_prefix(command, "split-window"), strings.has_prefix(command, "kill-pane"), strings.has_prefix(command, "resize-pane"):
+        case strings.has_prefix(command, "split-window"), strings.has_prefix(command, "kill-pane"), strings.has_prefix(command, "resize-pane"), strings.has_prefix(command, "select-pane"):
             context_: mux.CommandContext = {window = m.window, bindings = &m.bindings}
             mux.CommandRunText(&context_, command)       // a command that fails here fails in tmux too (no room)
         case:
@@ -274,7 +286,7 @@ RandomStep :: proc(m: ^Model) -> Step {
     append(&m.history, dump)
     order: strings.Builder = strings.builder_make(context.temp_allocator)
     for pane in m.order {
-        fmt.sbprintf(&order, "%%%d ", pane)
+        fmt.sbprintf(&order, "%%%d%s ", pane, "*" if m.window != nil && m.window.panes[mux.WindowIndexOfId(m.window, pane)].id == m.window.panes[m.window.active].id else "")
     }
     return {strings.clone(command), dump, strings.clone(strings.to_string(order))}
 }
@@ -290,4 +302,22 @@ ShellPath :: proc(path: string) -> string {
     } else {
         return path
     }
+}
+
+// `commands` mode: select-pane, with a direction or without, from any pane (the target is not the active pane); done by the command language and
+// recorded as the text tmux gets. The model state after it is the window's, so the caller reads it from there.
+SelectStep :: proc(m: ^Model) -> Step {
+    target: int = m.order[int(rand.int31_max(i32(len(m.order))))]
+    names: [5]string = {"", "-L", "-R", "-U", "-D"}
+    flag: string = names[int(rand.int31_max(5))]
+    command: string = fmt.tprintf("select-pane -t %%%d %s", target, flag)
+    context_: mux.CommandContext = {window = m.window, bindings = &m.bindings}
+    mux.CommandRunText(&context_, command)
+    dump: string = strings.clone(mux.LayoutDump(&m.window.layout))
+    append(&m.history, dump)
+    order: strings.Builder = strings.builder_make(context.temp_allocator)
+    for i in 0 ..< m.window.count {
+        fmt.sbprintf(&order, "%%%d%s ", m.window.panes[i].id, "*" if i == m.window.active else "")
+    }
+    return {strings.clone(command), dump, strings.clone(strings.to_string(order))}
 }

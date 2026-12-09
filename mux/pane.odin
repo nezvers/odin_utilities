@@ -21,6 +21,7 @@ Pane :: struct {
     active: bool,                                        // the pty is open
     exited: bool,                                        // the program ended and all of its output was read
     exit_code: int,
+    active_point: int,                                   // when the pane last became the active one of its window (bigger is later), what picks among neighbours
 }
 
 PANE_REPLIES :: 256

@@ -440,16 +440,9 @@ CmdSplitWindow :: proc(c: ^CommandContext, args: []string) -> bool {
             return false
         }
     }
-    previous: int = w.active
-    previous_id: int = w.panes[previous].id
-    w.active = index
-    if !WindowSplitWith(w, kind, size, a.present['b'], a.present['f']) {
-        w.active = previous
+    if !WindowSplitWith(w, index, kind, size, a.present['b'], a.present['f'], !a.present['d']) {
         c.message = "no space for a new pane"
         return false
-    }
-    if a.present['d'] {
-        w.active = WindowIndexOfId(w, previous_id)                 // the new pane does not take the focus
     }
     return true
 }
@@ -468,10 +461,14 @@ CmdKillPane :: proc(c: ^CommandContext, args: []string) -> bool {
     }
     w: ^Window = c.window
     if a.present['a'] {
+        // in the order of the pane list, as tmux does: which pane ends up active depends on it
         keep: int = w.panes[index].id
-        for i := w.count - 1; i >= 0; i -= 1 {
+        i: int
+        for i < w.count {
             if w.panes[i].id != keep {
                 WindowClosePane(w, i)
+            } else {
+                i += 1
             }
         }
         return true
@@ -495,16 +492,20 @@ CmdSelectPane :: proc(c: ^CommandContext, args: []string) -> bool {
         return false
     }
     w: ^Window = c.window
-    w.active = index
+    // the direction is looked for from the target pane; with no neighbour nothing is selected (not even the target)
+    found: int = index
     switch {
     case a.present['L']:
-        WindowSelect(w, -1, 0)
+        found = WindowPaneFind(w, index, -1, 0)
     case a.present['R']:
-        WindowSelect(w, 1, 0)
+        found = WindowPaneFind(w, index, 1, 0)
     case a.present['U']:
-        WindowSelect(w, 0, -1)
+        found = WindowPaneFind(w, index, 0, -1)
     case a.present['D']:
-        WindowSelect(w, 0, 1)
+        found = WindowPaneFind(w, index, 0, 1)
+    }
+    if found >= 0 {
+        WindowSetActive(w, found)
     }
     return true
 }
@@ -731,6 +732,40 @@ CommandTmuxTest :: proc(t: ^testing.T) {
     for step in steps {
         testing.expect(t, CommandRunText(&c, step.text), c.message)
         testing.expect_value(t, LayoutDump(&w.layout), step.layout)
+    }
+    WindowDestroy(&w)
+}
+
+// The pane tmux 3.6 had active after each command (80x24, panes %0 | %1 over %2): the neighbour search from any pane, the most recently active of several
+// neighbours, the wrap at the window's edge, the pane that takes over when the active one is killed.
+@(test)
+CommandSelectTest :: proc(t: ^testing.T) {
+    when ODIN_OS == .Windows {
+        command: []string = {"cmd", "/k"}
+    } else {
+        command: []string = {"/bin/sh"}
+    }
+    w: Window
+    testing.expect(t, WindowInit(&w, 80, 24, command, 50, context.allocator))
+    bindings: Bindings
+    c: CommandContext = {window = &w, bindings = &bindings}
+    testing.expect(t, CommandRunText(&c, "split-window -t %0 -h; split-window -t %1 -v"), c.message)
+    Step :: struct {
+        text: string,
+        active: int,
+    }
+    steps := [?]Step{
+        {"select-pane -t %0 -R", 2},                     // %1 and %2 are both on the right: %2 was active last
+        {"select-pane -t %0 -D", 2},                     // below %0 wraps to the top row of the window: nothing is there, nothing changes
+        {"select-pane -t %2 -D", 1},                     // below the bottom pane is the top one
+        {"select-pane -t %1 -U", 2},
+        {"select-pane -t %0 -L", 2},                     // left of the left edge wraps to the right edge: %1 and %2 again, %2 was active more recently
+        {"select-pane -t %1 -R", 0},
+        {"kill-pane -t %1", 0},
+    }
+    for step in steps {
+        testing.expect(t, CommandRunText(&c, step.text), c.message)
+        testing.expect_value(t, w.panes[w.active].id, step.active)
     }
     WindowDestroy(&w)
 }
