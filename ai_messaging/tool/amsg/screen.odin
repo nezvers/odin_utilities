@@ -1,5 +1,7 @@
 package main
 
+import "base:runtime"
+
 import "core:fmt"
 import "core:os"
 import "core:strings"
@@ -246,6 +248,9 @@ ScreenQuestion :: proc(text: string) {
 
 // Waits a few milliseconds for input (this is the pause of the main loop), takes the keys and draws the frame.
 ScreenFrame :: proc(m: ^ai.Messenger) {
+    // A frame's strings are temporary and this runs for as long as the program: without this they piled up (near 1 GB after some hours). Only what the
+    // frame took is released, and nothing it leaves behind (the queue, the history, the title) points into it.
+    runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
     t: ^tui.Tui = &scr.terminal
     ui: ^widgets.Ui = &scr.ui
     tui.TuiPoll(t, 5)
