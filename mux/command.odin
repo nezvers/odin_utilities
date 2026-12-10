@@ -309,13 +309,18 @@ CommandContext :: struct {
     bindings: ^Bindings,
     quit: bool,                                          // detach-client or kill-server ran
     message: string,                                     // the last error or answer, in temp memory
+    prompt: Prompt,                                      // the client's `command-prompt` or `confirm-before`, while it is open
 }
 
 // tmux's default `prefix` table (the part of it that exists here), as the text tmux has in `key-bindings.c`.
 DEFAULT_BINDINGS :: `
 bind-key % split-window -h
 bind-key '"' split-window -v
-bind-key x kill-pane
+bind-key x confirm-before -p "kill-pane #P? (y/n)" kill-pane
+bind-key : command-prompt
+bind-key , command-prompt -I "#W" "rename-window -- '%%'"
+bind-key '$' command-prompt -I "#S" "rename-session -- '%%'"
+bind-key "'" command-prompt -p index "select-window -t ':%%'"
 bind-key o select-pane -t +
 bind-key Up select-pane -U
 bind-key Down select-pane -D
@@ -330,7 +335,7 @@ bind-key c new-window
 bind-key n next-window
 bind-key p previous-window
 bind-key l last-window
-bind-key & kill-window
+bind-key & confirm-before -p "kill-window #W? (y/n)" kill-window
 bind-key ( switch-client -p
 bind-key ) switch-client -n
 bind-key L switch-client -l
@@ -429,6 +434,10 @@ CommandRunOne :: proc(c: ^CommandContext, words: []string) -> bool {
         return CmdHasSession(c, args)
     case "switch-client", "switchc":
         return CmdSwitchClient(c, args)
+    case "command-prompt":
+        return CmdCommandPrompt(c, args)
+    case "confirm-before", "confirm":
+        return CmdConfirmBefore(c, args)
     case "display-message", "display":
         return CmdDisplayMessage(c, args)
     case "list-windows", "lsw":
@@ -1724,7 +1733,7 @@ CommandRunTest :: proc(t: ^testing.T) {
     bindings: Bindings
     c: CommandContext = {window = &w, bindings = &bindings}
     testing.expect(t, CommandRunText(&c, DEFAULT_BINDINGS), c.message)
-    testing.expect_value(t, bindings.count, 31)
+    testing.expect_value(t, bindings.count, 35)
     // same strings as tmux 3.6 gives for these commands (see tool/layoutdiff)
     testing.expect(t, CommandRunText(&c, "split-window -h; split-window -v"), c.message)
     testing.expect_value(t, LayoutDump(&w.layout), "d67e,80x24,0,0{40x24,0,0,0,39x24,41,0[39x12,41,0,1,39x11,41,13,2]}")

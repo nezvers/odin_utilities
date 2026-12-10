@@ -12,6 +12,10 @@ ClientKey :: proc(c: ^CommandContext, key: tui.Key, prefix: ^bool) -> bool {
     if c.home == nil {
         return c.quit
     }
+    if c.prompt.kind != .NONE {
+        PromptKey(c, key)
+        return c.quit
+    }
     name: string = "C-b"
     if OptionIsSet(c.home.global, "prefix") {
         name = OptionText(c.home.global, "prefix")
@@ -37,16 +41,29 @@ ClientKey :: proc(c: ^CommandContext, key: tui.Key, prefix: ^bool) -> bool {
     return c.quit
 }
 
+// Text pasted at the client: into the open prompt, else to the active pane.
+ClientPaste :: proc(c: ^CommandContext, text: string) {
+    if c.home == nil {
+        return
+    }
+    if c.prompt.kind != .NONE {
+        PromptPaste(&c.prompt, text)
+        return
+    }
+    PanePaste(WindowActive(c.home.current), text)
+}
+
 // The lines the status line takes (`set -g status off`: none).
 StatusRows :: proc(s: ^Session) -> int {
     return 0 if OptionNumber(&s.options, "status") == 0 else 1
 }
 
 // The session on the screen: the current window and under it the status line as tmux's formats say (`status-left`, then the windows with `window-status-format`
-// and the current one with its own). `message` takes the status line's place.
-SessionDraw :: proc(s: ^Session, t: ^tui.Tui, message: string) {
+// and the current one with its own). An open prompt, else `message`, takes the status line's place.
+SessionDraw :: proc(s: ^Session, t: ^tui.Tui, message: string, prompt: ^Prompt = nil) {
     WindowDraw(s.current, t, 0, 0)
-    if StatusRows(s) == 0 && message == "" {
+    asking: bool = prompt != nil && prompt.kind != .NONE
+    if StatusRows(s) == 0 && message == "" && !asking {
         return
     }
     ctx: FormatContext = {s, s.current, -1}
@@ -59,8 +76,15 @@ SessionDraw :: proc(s: ^Session, t: ^tui.Tui, message: string) {
         status = fmt.tprintf(" %s", first)
     }
     style: tui.Style = {fg = tui.COLOR_BLACK, bg = tui.COLOR_GREEN}
+    if message != "" || asking {
+        style.bg = tui.COLOR_YELLOW                      // tmux's `message-style`
+    }
     for x in 0 ..< t.columns {
         tui.TuiPut(t, x, t.rows - 1, ' ', style)
+    }
+    if asking {
+        PromptDraw(prompt, t, t.rows - 1, style)
+        return
     }
     tui.TuiText(t, 0, t.rows - 1, status, style)
 }
