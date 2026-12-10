@@ -474,9 +474,9 @@ Replace :: proc(es: ^FormatState, key: string) -> (value: string, ok: bool) {
             value, found = FormatFind(es.ctx, copy)
             if found {
                 if basename {
-                    value = value[strings.last_index_byte(value, '/') + 1:]
+                    value = value[strings.last_index_any(value, SEPARATORS) + 1:]
                 } else if dirname {
-                    if slash := strings.last_index_byte(value, '/'); slash > 0 {
+                    if slash := strings.last_index_any(value, SEPARATORS); slash > 0 {
                         value = value[:slash]
                     } else if slash == 0 {
                         value = "/"
@@ -642,6 +642,10 @@ Unescape :: proc(text: string) -> string {
     }
     return strings.to_string(out)
 }
+
+// What ends a folder in `b:` and `d:`: Windows paths have both.
+@(private)
+SEPARATORS :: "/\\" when ODIN_OS == .Windows else "/"
 
 // `fnmatch` without the options: `*`, `?`, `[a-z]`, `[!x]`.
 GlobMatch :: proc(pattern: string, text: string, ignore_case: bool) -> bool {
@@ -813,6 +817,8 @@ FormatFind :: proc(ctx: FormatContext, name: string) -> (value: string, ok: bool
         switch name {
         case "session_name":
             return s.name if s.name != "" else fmt.tprintf("%d", s.id), true
+        case "session_path":
+            return s.folder, true
         case "session_id":
             return fmt.tprintf("$%d", s.id), true
         case "session_windows":
@@ -866,6 +872,10 @@ FormatFind :: proc(ctx: FormatContext, name: string) -> (value: string, ok: bool
         rect := WindowRect(w, p)
         base: int = OptionNumber(&w.options, "pane-base-index")
         switch name {
+        case "pane_start_path":
+            return p.folder, true
+        case "pane_current_path":
+            return PaneFolder(p), true
         case "pane_id":
             return fmt.tprintf("%%%d", p.id), true
         case "pane_index":

@@ -11,6 +11,7 @@ SERVER_CLIENTS_MAX :: 16
 Server :: struct {
     sessions: [SERVER_SESSIONS_MAX]^Session,              // sorted by name
     count: int,
+    environment: Environment,                             // `set-environment -g`
     global: Options,
     next_pane_id: int,
     next_window_id: int,
@@ -26,6 +27,7 @@ Server :: struct {
 ServerInit :: proc(sv: ^Server, allocator: mem.Allocator) {
     sv^ = {allocator = allocator}
     OptionsInit(&sv.global, nil, allocator)
+    sv.environment.allocator = allocator
 }
 
 // The session with this exact name.
@@ -131,7 +133,16 @@ ServerRemove :: proc(sv: ^Server, s: ^Session) {
 }
 
 // A new session with one window (`window_name` may be empty). A session without a name is named after its number; an existing name is an error (`reason`).
-ServerNewSession :: proc(sv: ^Server, name: string, columns: int, rows: int, command: []string, history_lines: int, window_name: string) -> (s: ^Session, reason: string) {
+// What `new-session` says about the session beside its name and size.
+SessionSetup :: struct {
+    folder: string,                                      // the session's (copied)
+    environment: Environment,                            // the session's changes (the strings are taken over)
+    start: PaneStart,                                    // of the first pane
+}
+
+ServerNewSession :: proc(sv: ^Server, name: string, columns: int, rows: int, command: []string, history_lines: int, window_name: string, setup: SessionSetup = {}) -> (s: ^Session, reason: string) {
+    setup: SessionSetup = setup
+    defer EnvironmentDestroy(&setup.environment)          // empty once the session has it
     if sv.count >= SERVER_SESSIONS_MAX {
         return nil, "too many sessions"
     }
@@ -152,9 +163,15 @@ ServerNewSession :: proc(sv: ^Server, name: string, columns: int, rows: int, com
             sv.next_session_id += 1                      // tmux takes the next number when the name is in use (the loop of `session_create`)
         }
     }
+    s.folder = strings.clone(setup.folder, sv.allocator)
+    s.environment = setup.environment
+    s.environment.allocator = sv.allocator
+    setup.environment.count = 0
     ServerInsert(sv, s)
-    if !SessionStart(s) {
+    if !SessionStart(s, setup.start) {
         ServerRemove(sv, s)
+        EnvironmentDestroy(&s.environment)
+        delete(s.folder, sv.allocator)
         delete(s.name, sv.allocator)
         free(s, sv.allocator)
         return nil, "cannot start the program"
@@ -225,4 +242,5 @@ ServerDestroy :: proc(sv: ^Server) {
         ServerKillSession(sv, s)
     }
     OptionsDestroy(&sv.global)
+    EnvironmentDestroy(&sv.environment)
 }

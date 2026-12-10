@@ -1,5 +1,6 @@
 package vt
 
+import "core:strconv"
 import "core:strings"
 import "core:testing"
 import tui "../tui"
@@ -303,7 +304,37 @@ EndString :: proc(v: ^Vt) {
     v.osc_length = 0
 }
 
-// OSC: `number ; text`. Titles are kept; the rest (links, clipboard, colors, prompt marks) is read and left alone for now.
+// `file://host/path` with `%XX` escapes (OSC 7) as a path; `/C:/x` is `C:/x`. Anything else leaves the folder as it is.
+@(private)
+FolderSet :: proc(v: ^Vt, url: string) {
+    if !strings.has_prefix(url, "file://") {
+        return
+    }
+    rest: string = url[len("file://"):]
+    slash: int = strings.index_byte(rest, '/')
+    if slash < 0 {
+        return
+    }
+    rest = rest[slash:]
+    if len(rest) >= 3 && rest[2] == ':' {
+        rest = rest[1:]
+    }
+    length: int
+    for i := 0; i < len(rest) && length < len(v.folder); i += 1 {
+        value: byte = rest[i]
+        if value == '%' && i + 2 < len(rest) {
+            if code, ok := strconv.parse_uint(rest[i + 1:i + 3], 16); ok {
+                value = byte(code)
+                i += 2
+            }
+        }
+        v.folder[length] = value
+        length += 1
+    }
+    v.folder_length = length
+}
+
+// OSC: `number ; text`. Titles and the folder are kept; the rest (links, clipboard, colors, prompt marks) is read and left alone for now.
 @(private)
 Osc :: proc(v: ^Vt) {
     text: []byte = v.osc[:v.osc_length]
@@ -333,10 +364,25 @@ Osc :: proc(v: ^Vt) {
         v.title_length = min(len(text) - at, len(v.title))
         copy(v.title[:v.title_length], text[at:at + v.title_length])
         v.title_version += 1
+    case 7:
+        FolderSet(v, string(text[at:]))
     }
 }
 
 // ---- tests ------------------------------------------------------------------------------------------------------------------------------------------
+
+@(test)
+FolderTest :: proc(t: ^testing.T) {
+    s: TestVt
+    TestInit(&s)
+    testing.expect_value(t, VtFolder(&s.v), "")
+    VtWrite(&s.v, transmute([]byte)string("\e]7;file://host/home/me/a%20b\a"))
+    testing.expect_value(t, VtFolder(&s.v), "/home/me/a b")
+    VtWrite(&s.v, transmute([]byte)string("\e]7;file:///C:/work\e\\"))
+    testing.expect_value(t, VtFolder(&s.v), "C:/work")
+    VtWrite(&s.v, transmute([]byte)string("\e]7;https://x/y\a"))
+    testing.expect_value(t, VtFolder(&s.v), "C:/work")
+}
 
 @(private = "file")
 TestVt :: struct {

@@ -20,6 +20,8 @@ DAEMON_PREFIXED_STATUS_MS :: 1000                        // the status line is d
 DaemonClient :: struct {
     wire: Wire,
     ctx: CommandContext,
+    folder: string,                                      // of the client, `ctx` points at these
+    environ: []string,
     screen: tui.Tui,
     memory: tui.MemoryBackend,
     cells: []tui.Cell,
@@ -94,6 +96,11 @@ DaemonDrop :: proc(d: ^Daemon, slot: int) {
     delete(client.cells, d.allocator)
     WireClose(&client.wire)
     delete(client.message, d.allocator)
+    delete(client.folder, d.allocator)
+    for entry in client.environ {
+        delete(entry, d.allocator)
+    }
+    delete(client.environ, d.allocator)
     free(client, d.allocator)
     d.clients[slot] = nil
 }
@@ -167,9 +174,20 @@ DaemonAttach :: proc(d: ^Daemon, slot: int, payload: []byte) {
         return
     }
     columns, rows := SizeFrom(payload)
-    client.ctx = {server = &d.server, bindings = &d.bindings, slot = slot, attached = true}
+    info, text, read := PayloadRead(payload[4:])
+    if !read {
+        client.wire.dead = true
+        return
+    }
+    client.folder = strings.clone(info.folder, d.allocator)
+    client.environ = make([]string, len(info.environ), d.allocator)
+    for entry, i in info.environ {
+        client.environ[i] = strings.clone(entry, d.allocator)
+    }
+    client.ctx = {server = &d.server, bindings = &d.bindings, slot = slot, attached = true, folder = client.folder, environ = client.environ, outside = true}
     DaemonResize(client, columns, rows)
-    ok: bool = CommandRunText(&client.ctx, string(payload[4:]))
+    ok: bool = CommandRunText(&client.ctx, text)
+    client.ctx.outside = false                           // what follows is typed at a session
     d.had_session = d.had_session || d.server.count > 0
     if !ok || client.ctx.home == nil {
         DaemonLeave(d, slot, client.ctx.message if client.ctx.message != "" else "no sessions")
@@ -202,8 +220,13 @@ DaemonAttach :: proc(d: ^Daemon, slot: int, payload: []byte) {
 }
 
 @(private)
-DaemonCommand :: proc(d: ^Daemon, slot: int, text: string) {
-    c: CommandContext = {server = &d.server, bindings = &d.bindings, slot = slot}
+DaemonCommand :: proc(d: ^Daemon, slot: int, payload: []byte) {
+    info, text, read := PayloadRead(payload)
+    if !read {
+        d.clients[slot].wire.dead = true
+        return
+    }
+    c: CommandContext = {server = &d.server, bindings = &d.bindings, slot = slot, folder = info.folder, environ = info.environ, outside = true}
     ok: bool = CommandRunText(&c, text)
     d.had_session = d.had_session || d.server.count > 0
     d.quit = d.quit || c.kill_server
@@ -258,7 +281,7 @@ DaemonHandle :: proc(d: ^Daemon, slot: int, kind: MessageKind, payload: []byte) 
         } else if kind == .ATTACH {
             DaemonAttach(d, slot, payload[1:])
         } else {
-            DaemonCommand(d, slot, string(payload[1:]))
+            DaemonCommand(d, slot, payload[1:])
         }
     case:
         event, ok := EventDecode(kind, payload)
@@ -432,7 +455,7 @@ DaemonTest :: proc(t: ^testing.T) {
     client.conn = conn
     defer WireClose(&client)
     size: [4]byte = SizeBytes(60, 10)
-    WireSend(&client, .ATTACH, CommandPayload("new-session -s work", size[:]))
+    WireSend(&client, .ATTACH, CommandPayload("new-session -s work", {os.temp_dir(context.temp_allocator) or_else "", {"SSH_AUTH_SOCK=/from/client"}}, size[:]))
 
     // the client's terminal: an emulator that takes what the server sends
     cells: []tui.Cell = make([]tui.Cell, 2 * 80 * 20)
@@ -479,6 +502,11 @@ DaemonTest :: proc(t: ^testing.T) {
     testing.expect_value(t, d.server.sessions[0].windows[0].index, 1)       // the configuration ran before the session was made
     testing.expect_value(t, d.server.sessions[0].columns, 60)
     testing.expect_value(t, d.server.sessions[0].rows, 9)           // less the status line
+    // the client's folder and what `update-environment` names are the session's
+    testing.expect(t, d.server.sessions[0].folder != "")
+    testing.expect_value(t, d.server.sessions[0].windows[0].panes[0].folder, d.server.sessions[0].folder)
+    found: int = EnvironmentFind(&d.server.sessions[0].environment, "SSH_AUTH_SOCK")
+    testing.expect(t, found >= 0 && d.server.sessions[0].environment.variables[found].value == "/from/client")
 
     // keys reach the program
     for r in "echo mux$((1))\r" {

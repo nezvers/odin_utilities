@@ -1,5 +1,6 @@
 package pty
 
+import "core:os"
 import "core:strings"
 import "core:testing"
 import "core:time"
@@ -16,7 +17,7 @@ PtyConfig :: struct {
     columns: int,
     rows: int,
     folder: string,                                      // the working folder; "" is this program's
-    environment: []string,                               // "NAME=value" entries added to the environment of the program (TERM is set to xterm-256color unless given)
+    environment: []string,                               // changes to the environment the program gets from this one: "NAME=value" sets, "NAME" removes (TERM is set to xterm-256color unless given)
 }
 
 // What a read found.
@@ -106,6 +107,30 @@ ReadAll :: proc(p: ^Pty, until: string = "", limit: time.Duration = 10 * time.Se
         PtyWait(p, 20)
     }
     return strings.to_string(builder)
+}
+
+// The folder the program is in now (temp memory): the one of the job in the foreground of its terminal, like a shell's current directory. Only where the system
+// tells (Linux); false elsewhere.
+PtyFolder :: proc(p: ^Pty) -> (folder: string, ok: bool) {
+    return NativeFolder(p)
+}
+
+@(test)
+PtyEnvironmentTest :: proc(t: ^testing.T) {
+    testing.expect(t, os.set_env("PTY_TEST_GONE", "here") == nil)
+    testing.expect(t, os.set_env("PTY_TEST_OVER", "old") == nil)
+    when ODIN_OS == .Windows {
+        command: []string = {"cmd", "/c", "echo [%PTY_TEST_GONE%] [%PTY_TEST_OVER%]"}
+        gone: string = "[%PTY_TEST_GONE%] [new]"
+    } else {
+        command: []string = {"/bin/sh", "-c", "echo [$PTY_TEST_GONE] [$PTY_TEST_OVER]"}
+        gone: string = "[] [new]"
+    }
+    p: Pty
+    testing.expect(t, PtyOpen(&p, {command = command, columns = 80, rows = 24, environment = {"PTY_TEST_GONE", "PTY_TEST_OVER=new"}}))
+    defer PtyClose(&p)
+    text: string = ReadAll(&p, gone)
+    testing.expect(t, strings.contains(text, gone), text)
 }
 
 @(test)

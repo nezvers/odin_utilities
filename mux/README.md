@@ -19,7 +19,13 @@ The parts of a terminal multiplexer (a tmux compatible one built on `tui` and `v
 
 `mux` starts a server when there is none and attaches to a new session; Ctrl+B then `d` leaves it running, `mux attach [-t name]` comes back, also after the terminal was closed. Several clients can attach, to the same session or to others; a session takes the size of one of them. Any other command line is sent to the server and its answer printed: `mux ls`, `mux split-window -t work:`, `mux set -g status off`. `mux kill-server` ends it, and so does the end of the last session.
 
-`-L name` picks another server (socket), `-f file` a configuration in tmux's language that runs when the server starts (else `~/.mux.conf`). Only the user who started a server can connect to it: a named pipe with an owner only access list on Windows (no remote machines), a Unix socket in a private folder (`/tmp/mux-<uid>`, or under `MUX_TMPDIR`) elsewhere. Not yet: the mouse, new panes start in the folder and with the environment of the server (tmux takes the client's), Windows Terminal or another console that knows escape sequences is needed.
+`-L name` picks another server (socket), `-f file` a configuration in tmux's language that runs when the server starts (else `~/.mux.conf`). Only the user who started a server can connect to it: a named pipe with an owner only access list on Windows (no remote machines), a Unix socket in a private folder (`/tmp/mux-<uid>`, or under `MUX_TMPDIR`) elsewhere. Not yet: the mouse. Windows Terminal or another console that knows escape sequences is needed.
+
+### Folder and environment of new panes
+
+As in tmux. A new session starts in the folder you type `mux` in. A command typed in a shell (`mux split-window`) starts its pane in that shell's folder, a key binding in the session's folder (`attach-session -c dir` changes it); `-c` names another one, and takes formats: `bind c new-window -c "#{pane_current_path}"` follows the pane (on Linux; elsewhere only with a shell that reports its folder with OSC 7, else the folder the pane started in).
+
+A pane gets the server's environment (the one of the shell that started it), over it the variables `update-environment` names from the client that makes or attaches to the session (`SSH_AUTH_SOCK`, `DISPLAY`, ...), then `set-environment`, `-e NAME=value`, and the `PATH` of a shell the command was typed in. `show-environment` shows the changes. `MUX_PANE` is the pane's number.
 
 ```odin
 import mux "odin_utilities/mux"

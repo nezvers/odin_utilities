@@ -1,6 +1,8 @@
 package mux
 
 import "core:mem"
+import "core:os"
+import "core:strings"
 import "core:testing"
 import "core:time"
 import pty_lib "../pty"
@@ -21,24 +23,26 @@ Pane :: struct {
     active: bool,                                        // the pty is open
     exited: bool,                                        // the program ended and all of its output was read
     exit_code: int,
+    folder: string,                                      // where the program started (`pane_start_path`)
     active_point: int,                                   // when the pane last became the active one of its window (bigger is later), what picks among neighbours
 }
 
 PANE_REPLIES :: 256
 
 // Opens the pane: the program (empty command: the shell) in a pseudo terminal of the size.
-PaneOpen :: proc(p: ^Pane, id: int, command: []string, columns: int, rows: int, history_lines: int, allocator: mem.Allocator) -> bool {
+PaneOpen :: proc(p: ^Pane, id: int, command: []string, columns: int, rows: int, history_lines: int, allocator: mem.Allocator, start: PaneStart = {}) -> bool {
     p^ = {id = id, allocator = allocator, history_lines = history_lines}
     p.cells = make([]tui.Cell, 2 * columns * rows, allocator)
     p.history = make([]tui.Cell, history_lines * columns, allocator)
     p.replies = make([]byte, PANE_REPLIES, allocator)
     ok: bool = vt_lib.VtInit(&p.vt, {columns = columns, rows = rows, cells = p.cells, history = p.history, replies = p.replies})
-    ok = ok && pty_lib.PtyOpen(&p.pty, {command = command, columns = columns, rows = rows})
+    ok = ok && pty_lib.PtyOpen(&p.pty, {command = command, columns = columns, rows = rows, folder = start.folder, environment = start.environment})
     if !ok {
         PaneFree(p)
         return false
     }
     p.active = true
+    p.folder = strings.clone(start.folder if start.folder != "" else os.get_working_directory(context.temp_allocator) or_else "", allocator)
     return true
 }
 
@@ -47,6 +51,8 @@ PaneFree :: proc(p: ^Pane) {
     delete(p.cells, p.allocator)
     delete(p.history, p.allocator)
     delete(p.replies, p.allocator)
+    delete(p.folder, p.allocator)
+    p.folder = ""
     p.cells, p.history, p.replies = nil, nil, nil
 }
 
@@ -107,6 +113,19 @@ PaneResize :: proc(p: ^Pane, columns: int, rows: int) -> bool {
         pty_lib.PtyResize(&p.pty, columns, rows)
     }
     return true
+}
+
+// The folder the program is in now (temp memory): what it reported (OSC 7), else what the system tells about it, else where it started.
+PaneFolder :: proc(p: ^Pane) -> string {
+    if folder := vt_lib.VtFolder(&p.vt); folder != "" {
+        return folder
+    }
+    if p.active && !p.exited {
+        if folder, ok := pty_lib.PtyFolder(&p.pty); ok {
+            return folder
+        }
+    }
+    return p.folder
 }
 
 // A key typed to the pane.
