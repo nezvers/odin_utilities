@@ -323,6 +323,7 @@ CommandContext :: struct {
     quit: bool,                                          // detach-client or kill-server ran
     message: string,                                     // the last error or answer, in temp memory
     copied: string,                                      // what a copy command took, for the client's clipboard (temp memory)
+    mouse: MouseState,                                   // the client's buttons and clicks (`mouse.odin`)
     prompt: Prompt,                                      // the client's `command-prompt` or `confirm-before`, while it is open
 }
 

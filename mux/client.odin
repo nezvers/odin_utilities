@@ -109,6 +109,10 @@ ClientAttach :: proc(conn: IpcConn, command: string) -> (message: string, ok: bo
             #partial switch kind {
             case .OUTPUT:
                 screen.backend.write(screen.backend.state, data)
+            case .MOUSE_MODE:
+                if len(data) == 1 {
+                    tui.TuiMouse(&screen, data[0] != 0)
+                }
             case .EXIT:
                 return fmt.tprintf("%s", string(data)), true
             }

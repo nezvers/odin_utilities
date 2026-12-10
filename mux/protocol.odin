@@ -7,7 +7,7 @@ import tui "../tui"
 // What a client and the server say to each other: frames of one byte of kind, four bytes of length (little endian) and the payload. The client sends keys, pastes,
 // focus and size changes (not terminal bytes: the client's own `tui` reads its terminal), the server sends what to write on the terminal.
 
-PROTOCOL_VERSION :: 2                                    // the first byte of ATTACH and COMMAND: a server left running by an older build says so
+PROTOCOL_VERSION :: 3                                    // the first byte of ATTACH and COMMAND: a server left running by an older build says so
 PROTOCOL_MISMATCH :: "the server was started by another version of mux: end it (kill the mux process) and start again"
 PROTOCOL_PAYLOAD_MAX :: 1 << 20
 PROTOCOL_BACKLOG_MAX :: 4 << 20                          // a client that does not read this much is not drawn for until it does
@@ -22,6 +22,8 @@ MessageKind :: enum u8 {
     OUTPUT,                                              // bytes for the terminal
     EXIT,                                                // the client ends: a message to print
     REPLY,                                               // ok u8, the answer
+    MOUSE,                                               // kind u8, button u8, modifiers u8, x u16, y u16
+    MOUSE_MODE,                                          // on u8: the client's terminal reports the mouse (`set -g mouse`)
 }
 
 // A connection with what waits to be read and written.
@@ -153,7 +155,7 @@ PayloadRead :: proc(data: []byte) -> (client: ClientInfo, text: string, ok: bool
     return client, string(rest[length:]), true
 }
 
-// An event of the client's terminal as a frame; false for the ones that are not sent (the mouse).
+// An event of the client's terminal as a frame; false when it was not sent.
 EventSend :: proc(w: ^Wire, event: tui.Event) -> bool {
     switch e in event {
     case tui.Key:
@@ -169,7 +171,8 @@ EventSend :: proc(w: ^Wire, event: tui.Event) -> bool {
         data: [4]byte = SizeBytes(e.columns, e.rows)
         WireSend(w, .RESIZE, data[:])
     case tui.Mouse:
-        return false
+        data: [7]byte = {u8(e.kind), u8(e.button), transmute(u8)e.modifiers, u8(e.x), u8(e.x >> 8), u8(e.y), u8(e.y >> 8)}
+        WireSend(w, .MOUSE, data[:])
     }
     return true
 }
@@ -186,6 +189,12 @@ EventDecode :: proc(kind: MessageKind, payload: []byte) -> (event: tui.Event, ok
     case .FOCUS:
         if len(payload) == 1 {
             return tui.Focus{payload[0] != 0}, true
+        }
+    case .MOUSE:
+        if len(payload) == 7 && payload[0] <= u8(max(tui.MouseKind)) && payload[1] <= u8(max(tui.MouseButton)) {
+            mouse: tui.Mouse = {kind = tui.MouseKind(payload[0]), button = tui.MouseButton(payload[1]), modifiers = transmute(tui.Modifiers)payload[2]}
+            mouse.x, mouse.y = int(payload[3]) | int(payload[4]) << 8, int(payload[5]) | int(payload[6]) << 8
+            return mouse, true
         }
     case .RESIZE:
         if len(payload) == 4 {

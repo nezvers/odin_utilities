@@ -35,6 +35,7 @@ DaemonClient :: struct {
     leaving: bool,                                       // the last words are on their way
     prefix: bool,
     message: string,                                     // shown instead of the status line until a key comes
+    mouse: bool,                                         // the client was told to report the mouse
     dirty: bool,
 }
 
@@ -321,6 +322,12 @@ DaemonHandle :: proc(d: ^Daemon, slot: int, kind: MessageKind, payload: []byte) 
         case tui.Paste:
             ClientPaste(&client.ctx, e.text)
             client.dirty = true
+        case tui.Mouse:
+            client.ctx.copied = ""
+            if ClientMouse(&client.ctx, e) {
+                DaemonSetMessage(d, client, client.ctx.message)
+            }
+            DaemonCopy(d, client)
         case tui.Resize:
             DaemonResize(client, e.columns, e.rows)
         }
@@ -386,6 +393,18 @@ DaemonStep :: proc(d: ^Daemon, redraw_all: bool) -> bool {
         if client.attached && !client.leaving {
             client.dirty = client.dirty || changed
             DaemonFit(client)
+            if MouseTick(&client.ctx) {
+                client.dirty = true
+                DaemonCopy(d, client)
+            }
+            if client.ctx.home != nil {
+                // the option can change at any time, also by a command typed in a shell
+                wanted: bool = OptionNumber(&client.ctx.home.options, "mouse") != 0
+                if wanted != client.mouse {
+                    client.mouse = wanted
+                    WireSend(&client.wire, .MOUSE_MODE, {u8(wanted)})
+                }
+            }
             if client.dirty {
                 DaemonDraw(client)
             }
@@ -552,6 +571,35 @@ DaemonTest :: proc(t: ^testing.T) {
     defer strings.builder_destroy(&reply)
     WireSend(&other, .COMMAND, CommandPayload("list-sessions -F '#{session_name}:#{session_attached}'"))
     testing.expect(t, until(d, &other, &reply, "work:1"))      // `until` also writes what `other` still has to send
+
+    // `set -g mouse on` from a shell reaches the client's terminal; its wheel scrolls back into copy mode
+    WireSend(&other, .COMMAND, CommandPayload("set -g mouse on"))
+    mouse_on: bool
+    started = time.now()
+    for !mouse_on && time.since(started) < 10 * time.Second {
+        DaemonStep(d, false)
+        WirePoll(&other)
+        WirePoll(&client)
+        for {
+            kind, payload, has := WireNext(&client)
+            if !has {
+                break
+            }
+            mouse_on = mouse_on || (kind == .MOUSE_MODE && len(payload) == 1 && payload[0] == 1)
+        }
+        IpcSleep(2)
+    }
+    testing.expect(t, mouse_on)
+    EventSend(&client, tui.Mouse{kind = .WHEEL_UP, x = 3, y = 2})
+    pane: ^Pane = WindowActive(d.server.sessions[0].current)
+    started = time.now()
+    for pane.copy == nil && time.since(started) < 10 * time.Second {
+        DaemonStep(d, false)
+        WirePoll(&client)
+        IpcSleep(2)
+    }
+    testing.expect(t, pane.copy != nil)
+    EventSend(&client, tui.Key{code = .CHARACTER, character = 'q'})
 
     // the prefix and `d` detach, the session stays
     EventSend(&client, tui.Key{code = .CHARACTER, character = 'b', modifiers = {.CTRL}})

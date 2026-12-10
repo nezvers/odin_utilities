@@ -428,10 +428,32 @@ CopyCommand :: proc(c: ^CommandContext, p: ^Pane, name: string, argument: string
             m.top = clamp(m.history - number, 0, max(m.lines - rows, 0))
             m.y = clamp(m.y, m.top, m.top + rows - 1)
         }
+    case "select-word":
+        class: int = CopyClass(m, m.x, m.y, separators)
+        if class != 0 {
+            for m.x > 0 && CopyClass(m, m.x - 1, m.y, separators) == class {
+                m.x -= 1
+            }
+            m.selecting, m.line_selecting, m.anchor_x, m.anchor_y = true, false, m.x, m.y
+            for CopyClass(m, m.x + 1, m.y, separators) == class && m.x + 1 < m.columns {
+                m.x += 1
+            }
+            if !vi {
+                m.x = min(m.x + 1, m.columns - 1)        // emacs leaves out the character under the cursor
+            }
+        }
     case "begin-selection":
         m.selecting, m.line_selecting, m.anchor_x, m.anchor_y = true, false, m.x, m.y
     case "select-line":
-        m.selecting, m.line_selecting, m.anchor_x, m.anchor_y = true, true, 0, m.y
+        // a line that wrapped is one line
+        first: int = m.y
+        for first > 0 && CopyWrapped(m, first - 1) {
+            first -= 1
+        }
+        for m.y + 1 < m.lines && CopyWrapped(m, m.y) {
+            m.y += 1
+        }
+        m.selecting, m.line_selecting, m.anchor_x, m.anchor_y = true, true, 0, first
     case "clear-selection":
         m.selecting = false
     case "other-end":
