@@ -28,6 +28,7 @@ Window :: struct {
     history_lines: int,
     allocator: mem.Allocator,
     command: []string,                                   // what a new pane runs (empty: the shell)
+    zoomed: bool,                                        // the active pane has the whole window (`resize-pane -Z`); the layout is kept as it was
 }
 
 // A window of one pane that fills `columns` x `rows`. The window must stay where it is (the layout points into it). Pane numbers come from `ids` (the counter
@@ -58,8 +59,43 @@ WindowActive :: proc(w: ^Window) -> ^Pane {
     return w.panes[w.active] if w.count > 0 else nil
 }
 
-// Where a pane is on the window's screen.
+// Where a pane is on the window's screen. The others keep their places while one is zoomed, though they are not shown.
 WindowRect :: proc(w: ^Window, p: ^Pane) -> tui.Rect {
+    if w.zoomed && p == w.panes[w.active] {
+        return {0, 0, w.layout.cells[w.layout.root].sx, w.layout.cells[w.layout.root].sy}
+    }
+    return LayoutRect(w, p)
+}
+
+// Gives the active pane the whole window (a window of one pane has it already).
+WindowZoom :: proc(w: ^Window) {
+    if !w.zoomed && w.count > 1 {
+        w.zoomed = true
+        WindowFit(w)
+    }
+}
+
+WindowUnzoom :: proc(w: ^Window) {
+    if w.zoomed {
+        w.zoomed = false
+        WindowFit(w)
+    }
+}
+
+// The layout string of what is shown (tmux's `window_visible_layout`), temp memory.
+WindowVisibleLayout :: proc(w: ^Window) -> string {
+    if !w.zoomed {
+        return LayoutDump(&w.layout)
+    }
+    cells: []LayoutCell = make([]LayoutCell, 4, context.temp_allocator)
+    shown: Layout
+    LayoutInit(&shown, cells, w.layout.cells[w.layout.root].sx, w.layout.cells[w.layout.root].sy, w.panes[w.active].id)
+    return LayoutDump(&shown)
+}
+
+// The place of a pane in the layout, zoomed or not: what the direction search and the borders go by.
+@(private)
+LayoutRect :: proc(w: ^Window, p: ^Pane) -> tui.Rect {
     x, y, sx, sy, _ := LayoutPaneRect(&w.layout, p.id)
     return {x, y, sx, sy}
 }
@@ -92,6 +128,7 @@ WindowSplitWith :: proc(w: ^Window, target: int, kind: LayoutKind, size: int, be
     if w.count >= WINDOW_PANES_MAX {
         return false
     }
+    WindowUnzoom(w)
     id: int = w.ids^
     if !LayoutSplit(&w.layout, w.panes[target].id, kind, id, size, before, full) {
         return false
@@ -131,6 +168,7 @@ WindowSetActive :: proc(w: ^Window, index: int) {
     if index == w.active {
         return
     }
+    zoomed: bool = w.zoomed
     old: int = w.panes[w.active].id
     WindowLastRemove(w, w.panes[index].id)
     WindowLastRemove(w, old)
@@ -140,6 +178,9 @@ WindowSetActive :: proc(w: ^Window, index: int) {
     w.active = index
     w.panes[index].active_point = w.points^
     w.points^ += 1
+    if zoomed {
+        WindowUnzoom(w)                                  // another pane ends the zoom (`select-pane -Z` zooms it again)
+    }
 }
 
 @(private)
@@ -163,6 +204,7 @@ WindowClosePane :: proc(w: ^Window, index: int) -> bool {
         w.count = 0
         return false
     }
+    w.zoomed = false
     LayoutClose(&w.layout, pane.id)
     WindowLastRemove(w, pane.id)
     active_id: int = w.panes[w.active].id
@@ -196,7 +238,7 @@ WindowResize :: proc(w: ^Window, columns: int, rows: int) {
 // edge (one cell of border between) and overlap its span; past the window's edge the search wraps to the opposite edge; of several the most recently
 // active wins. -1 when there is none. (dx, dy) is one of (0, -1), (0, 1), (-1, 0), (1, 0).
 WindowPaneFind :: proc(w: ^Window, index: int, dx: int, dy: int) -> int {
-    a: tui.Rect = WindowRect(w, w.panes[index])
+    a: tui.Rect = LayoutRect(w, w.panes[index])
     // the window is as big as its tree: tmux gives the window the size the layout ended up with when a size was too small for its panes
     columns, rows: int = w.layout.cells[w.layout.root].sx, w.layout.cells[w.layout.root].sy
     edge: int
@@ -226,7 +268,7 @@ WindowPaneFind :: proc(w: ^Window, index: int, dx: int, dy: int) -> int {
         if i == index {
             continue
         }
-        r: tui.Rect = WindowRect(w, w.panes[i])
+        r: tui.Rect = LayoutRect(w, w.panes[i])
         touches: bool
         start, end: int
         switch {
@@ -275,6 +317,9 @@ BORDER_ACTIVE :: tui.Style{fg = tui.COLOR_GREEN}
 WindowDraw :: proc(w: ^Window, t: ^tui.Tui, origin_x: int, origin_y: int) {
     for i in 0 ..< w.count {
         pane: ^Pane = w.panes[i]
+        if w.zoomed && i != w.active {
+            continue
+        }
         r: tui.Rect = WindowRect(w, pane)
         r.x += origin_x
         r.y += origin_y
@@ -284,6 +329,9 @@ WindowDraw :: proc(w: ^Window, t: ^tui.Tui, origin_x: int, origin_y: int) {
         } else {
             vt_lib.VtDraw(&pane.vt, t, r, 0, i == w.active)
         }
+    }
+    if w.zoomed {
+        return
     }
     // a pane owns the border to its right and the one below it; the active pane's wins where borders meet
     for pass in 0 ..< 2 {
@@ -321,6 +369,53 @@ WindowDestroy :: proc(w: ^Window) {
     }
     delete(w.name, w.allocator)
     w.name = ""
+}
+
+// The strings are what tmux 3.6 gives for the same panes.
+@(test)
+WindowZoomTest :: proc(t: ^testing.T) {
+    when ODIN_OS == .Windows {
+        command: []string = {"cmd", "/k"}
+    } else {
+        command: []string = {"/bin/sh"}
+    }
+    sv: Server
+    ServerInit(&sv, context.allocator)
+    sv.command = command
+    defer ServerDestroy(&sv)
+    c: CommandContext = {server = &sv}
+    testing.expect(t, CommandRunText(&c, "new-session -d -x 80 -y 24"), c.message)
+    c.home = sv.sessions[0]
+    w: ^Window = c.home.current
+    testing.expect(t, CommandRunText(&c, "resize-pane -Z"), c.message)
+    testing.expect(t, !w.zoomed)                         // one pane has the window already
+    testing.expect(t, CommandRunText(&c, "split-window -h; resize-pane -Z"), c.message)
+    testing.expect(t, w.zoomed)
+    testing.expect_value(t, w.panes[1].vt.columns, 80)
+    testing.expect_value(t, w.panes[0].vt.columns, 40)
+    testing.expect_value(t, WindowFlags({c.home, w, -1}), "*Z")
+    testing.expect_value(t, WindowVisibleLayout(w)[5:], "80x24,0,0,1")
+
+    // `-Z` keeps the zoom on the pane moved to, without it the zoom ends
+    testing.expect(t, CommandRunText(&c, "select-pane -L -Z"), c.message)
+    testing.expect(t, w.zoomed && w.active == 0)
+    testing.expect_value(t, w.panes[0].vt.columns, 80)
+    testing.expect_value(t, w.panes[1].vt.columns, 39)
+    testing.expect(t, CommandRunText(&c, "select-pane -R"), c.message)
+    testing.expect(t, !w.zoomed && w.active == 1)
+    testing.expect_value(t, w.panes[0].vt.columns, 40)
+
+    // a split and a closed pane end it
+    testing.expect(t, CommandRunText(&c, "resize-pane -Z; split-window"), c.message)
+    testing.expect(t, !w.zoomed)
+    testing.expect(t, CommandRunText(&c, "split-window -Z"), c.message)
+    testing.expect(t, w.zoomed && w.count == 4)
+    // a split that has no room leaves the window unzoomed
+    testing.expect(t, !CommandRunText(&c, "split-window -l 999 -Z; split-window -h -l 999 -Z; split-window -Z; split-window -Z; split-window -Z; split-window -Z"))
+    testing.expect(t, !w.zoomed)
+    testing.expect(t, CommandRunText(&c, "resize-pane -Z"), c.message)
+    testing.expect(t, CommandRunText(&c, "kill-pane"), c.message)
+    testing.expect(t, !w.zoomed)
 }
 
 @(test)
