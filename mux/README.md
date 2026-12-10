@@ -21,6 +21,10 @@ The parts of a terminal multiplexer (a tmux compatible one built on `tui` and `v
 
 `-L name` picks another server (socket), `-f file` a configuration in tmux's language that runs when the server starts (else `~/.mux.conf`). Only the user who started a server can connect to it: a named pipe with an owner only access list on Windows (no remote machines), a Unix socket in a private folder (`/tmp/mux-<uid>`, or under `MUX_TMPDIR`) elsewhere. Not yet: the mouse. Windows Terminal or another console that knows escape sequences is needed.
 
+### Command prompt and questions
+
+Ctrl+B then `:` opens a line at the bottom for any command (Left/Right, Home/End, Ctrl+U/K/W, Up/Down for what was typed before, Enter, Escape). `,` renames the window, `$` the session, `'` asks for a window number; `x` and `&` ask before they kill a pane or window. In a configuration, as in tmux: `command-prompt [-1] [-p "a,b"] [-I "a,b"] "template"` (`%%`, `%1`.. are the answers) and `confirm-before [-y] [-c key] [-p "question"] command`. The command is one quoted word (no `{ }` blocks yet). Only the first line of an answer such as `list-windows` is shown.
+
 ### What a pane runs
 
 As in tmux. `new-session`, `new-window` and `split-window` take a command for the pane they make: one word is a line for the shell (`mux new "cd src && make"`; `$SHELL -c`, `cmd /d /s /c` on Windows), several words are a program and its arguments, run without a shell. Without one the pane runs the shell. The pane closes when its program ends.

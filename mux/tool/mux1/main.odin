@@ -96,17 +96,19 @@ Run :: proc() -> int {
     if config != "" {
         // the configuration of tmux (the part of the language that exists here); a line that fails is shown in the status row
         mux.CommandRunText(&context_, fmt.tprintf("source-file %s", mux.QuoteWord(config)))
-        startup_message = context_.message
+        startup_message = strings.clone(context_.message)
     }
     if startup != "" {
         mux.CommandRunText(&context_, startup)                  // commands as typed after the prefix would
         if context_.message != "" {
-            startup_message = context_.message
+            startup_message = strings.clone(context_.message)
         }
     }
     started: time.Time = time.now()
     typed: bool
     prefix: bool
+    kept_message: string
+    defer delete(kept_message)
     quit: bool
     final: [MAX_ROWS]string
     for !quit {
@@ -123,13 +125,19 @@ Run :: proc() -> int {
             switch e in event {
             case tui.Key:
                 startup_message = ""
-                quit = HandleKey(&context_, e, &prefix) || quit
+                context_.message = ""
+                quit = mux.ClientKey(&context_, e, &prefix) || quit
+                if context_.message != "" {
+                    delete(kept_message)
+                    kept_message = strings.clone(context_.message)      // the answer is temp memory, the screen is drawn until the next key
+                    startup_message = kept_message
+                }
             case tui.Resize:
                 for i in 0 ..< session.server.count {
                     mux.SessionResize(session.server.sessions[i], e.columns, e.rows - 1)
                 }
             case tui.Paste:
-                mux.PanePaste(mux.WindowActive(context_.home.current), e.text)
+                mux.ClientPaste(&context_, e.text)
             case tui.Mouse, tui.Focus:
             }
         }
@@ -144,16 +152,8 @@ Run :: proc() -> int {
         if quit || context_.home == nil {
             break
         }
-        view: ^mux.Session = context_.home
         tui.TuiClear(&screen)
-        mux.WindowDraw(view.current, &screen, 0, 0)
-        // the status line is the formats of tmux: status-left, then the windows (window-status-format, the current one with its own format)
-        ctx: mux.FormatContext = {view, view.current, -1}
-        status: string = fmt.tprintf("%s%s", mux.FormatExpand(ctx, "#{E:status-left}"), mux.FormatExpand(ctx, "#{W:#{E:window-status-format} ,#{E:window-status-current-format} }"))
-        if startup_message != "" {
-            status = fmt.tprintf(" %s", strings.split_lines(startup_message, context.temp_allocator)[0])
-        }
-        tui.TuiText(&screen, 0, screen.rows - 1, status, {fg = tui.COLOR_BLACK, bg = tui.COLOR_GREEN})
+        mux.SessionDraw(context_.home, &screen, startup_message, &context_.prompt)
         tui.TuiPresent(&screen)
         free_all(context.temp_allocator)
         if seconds > 0 && time.duration_seconds(time.since(started)) > seconds {
@@ -174,31 +174,6 @@ Run :: proc() -> int {
     }
     return 0
 }
-
-// True when the program should end. The keys after the prefix run the commands bound to them (`DEFAULT_BINDINGS`, tmux's own text).
-HandleKey :: proc(c: ^mux.CommandContext, key: tui.Key, prefix: ^bool) -> bool {
-    prefix_key, _ := mux.KeyFromName(mux.OptionText(c.home.global, "prefix") if mux.OptionIsSet(c.home.global, "prefix") else "C-b")
-    pane: ^mux.Pane = mux.WindowActive(c.home.current)
-    if !prefix^ {
-        if mux.KeyEqual(key, prefix_key) {
-            prefix^ = true
-            return false
-        }
-        mux.PaneKey(pane, key)
-        return false
-    }
-    prefix^ = false
-    if mux.KeyEqual(key, prefix_key) {
-        mux.PaneKey(pane, key)                           // the prefix twice sends it to the program
-        return false
-    }
-    if text := mux.BindingFind(c.bindings, key); text != "" {
-        mux.CommandRunText(c, text)
-    }
-    return c.quit
-}
-
-PREFIX :: tui.Key{code = .CHARACTER, character = 'b', modifiers = {.CTRL}}
 
 Unescape :: proc(text: string) -> string {
     builder: strings.Builder = strings.builder_make()

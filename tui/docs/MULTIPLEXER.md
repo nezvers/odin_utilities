@@ -37,7 +37,7 @@ Goal: recreate what tmux does as closely as possible (same commands, key binding
 3. Layout tree and window model, with tests against tmux numbers.
 4. Command language, targets, options, key tables, formats; `.tmux.conf` source.
 5. Server/client, attach/detach, resize, multiple clients; a single window, then splits, then windows and sessions. (Done: `mux/tool/mux`.)
-6. Status line, prompt, copy mode (selection, search, vi and emacs tables, paste buffers), choose-tree, menus.
+6. Status line, prompt, copy mode (selection, search, vi and emacs tables, paste buffers), choose-tree, menus. Done: the command prompt (`:`) and `confirm-before`.
 7. Extras above.
 
 ## Tests
