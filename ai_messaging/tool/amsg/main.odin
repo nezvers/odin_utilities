@@ -1376,6 +1376,9 @@ ShowSession :: proc(out: ^ai.SessionOut) {
             kind = "agent_action"
         case .OUTPUT:
             kind = "agent_output"
+        case .INTERRUPTED:
+            Info(text)
+            return
         }
         Printfln(`{{"event":"%s","text":%s}}`, kind, Json(text))
         return
@@ -1423,9 +1426,24 @@ ShowSession :: proc(out: ^ai.SessionOut) {
         Printfln("* agent uses %s", text)
     case .SAID:
         Printfln("* agent says %s", text)
+    case .INTERRUPTED:
+        if scr.active {
+            ScreenOutput(text)
+        } else {
+            Printfln("* %s", text)
+        }
     case .ACTION:
-        Printfln("* %s", text)
+        if scr.active {
+            ScreenFolder()
+            ScreenAction(text)
+        } else {
+            Printfln("* %s", text)
+        }
     case .OUTPUT:
+        if scr.active {
+            ScreenOutput(text)
+            return
+        }
         rest: string = text
         for line in strings.split_lines_iterator(&rest) {
             Printfln("    %s", line)

@@ -33,6 +33,7 @@ INBOX_LINES :: 100
 INBOX_LINE_MAX :: 900
 SESSION_OUT :: 48
 SESSION_OUT_MAX :: 1900
+THOUGHT_MAX :: 2048
 AGENT_SENDS_PER_MINUTE :: 20
 REQUEST_WAIT_MS :: 60000
 
@@ -96,6 +97,7 @@ SessionOutKind :: enum {
     WRITTEN,                             // the whole of an answer whose fragments were shown: it ends their line
     ACTION,                              // what a tool call of the agent does: a command, a file, the lines that change
     OUTPUT,                              // the start of what it gave back
+    INTERRUPTED,                         // the turn was stopped by the person
 }
 
 SessionOut :: struct {
@@ -131,6 +133,9 @@ Session :: struct {
     prompts: Prompts,                    // texts of the person put in front of what happens (prompts.odin)
     embed: Embed,
     agent: Agent,
+    thought: [THOUGHT_MAX]byte,          // the summary of what an agent (own, lent or borrowed) thinks now: for a screen, the end is kept
+    thought_length: int,
+    no_thoughts: bool,                   // this Claude Code does not know how to send them
     control: ControlServer,
     strings: [9][SESSION_STRING_MAX]byte,      // copies of the strings of the config
     log: Log,                            // log.odin
@@ -226,6 +231,41 @@ SessionClose :: proc(s: ^Session, now_ms: i64) {
         SessionDismiss(s, now_ms)
     }
     ControlClose(&s.control)
+}
+
+// ---------------------------------------------------------------------------------------------------------------- the turn in progress
+
+AGENT_INTERRUPTED :: "Interrupted by user"
+
+// Adds to the summary of what is being thought; the oldest of it goes when there is no room.
+SessionThought :: proc(s: ^Session, text: string) {
+    piece: string = text[max(len(text) - len(s.thought), 0):]
+    drop: int = max(s.thought_length + len(piece) - len(s.thought), 0)
+    for drop < s.thought_length && s.thought[drop] & 0xC0 == 0x80 {
+        drop += 1                                        // not in the middle of a character
+    }
+    s.thought_length = copy(s.thought[:], s.thought[drop:s.thought_length])
+    s.thought_length += copy(s.thought[s.thought_length:], piece)
+}
+
+// Stops what the agent is working on (your own, the one you lent, or the one you borrowed); false when nothing is.
+SessionInterrupt :: proc(s: ^Session) -> bool {
+    e: ^Embed = &s.embed
+    if e.borrow == .ACTIVE && e.working {
+        // what it asked for here is dropped too, then the lender is told
+        if e.shell.active {
+            ShellKill(s, &e.shell, "embed")
+        }
+        e.question.active = false
+        return EmbedPost(s, e.host, .INTERRUPT, 0, "")
+    }
+    if !AgentInterrupt(&s.agent) {
+        return false
+    }
+    if e.lend == .ACTIVE && e.held {
+        EmbedAnswerTool(s, "error: interrupted by the user")
+    }
+    return true
 }
 
 // ---------------------------------------------------------------------------------------------------------------- output and inbox
@@ -543,6 +583,7 @@ SessionStartAgent :: proc(s: ^Session, chosen: string, prompt: string, embedded:
         tools = "" if embedded else s.config.agent_tools,
         ask = !embedded && s.config.agent_tools != "",
         partial = true,                                  // whoever it answers, here or the borrower, reads along while it writes
+        thoughts = !s.no_thoughts && (s.config.watch || (embedded && s.embed.watched)),      // only for somebody with a screen
         working_dir = folder if embedded else s.config.agent_dir,
         mcp_config = config_path,
         prompt_file = prompt_path,
@@ -1239,11 +1280,20 @@ SessionUpdate :: proc(s: ^Session, now_ms: i64) {
                 LogRecord(&s.log, now_ms, "d", self_id, fmt.tprintf("%d.%d", s.runs, s.agent.done), fmt.tprintf("%.4f %d %s%s%s", event.cost, (now_ms - s.turn_start_ms) / 1000, "error" if event.is_error else "ok", " " if text != "" else "", text))
             case .ACTION:
                 LogRecord(&s.log, now_ms, "t", self_id, fmt.tprintf("%d.%d", s.runs, s.agent.done + 1), text)
-            case .NONE, .READY, .ENDED, .PARTIAL, .OUTPUT:
+            case .NONE, .READY, .ENDED, .PARTIAL, .OUTPUT, .THOUGHT:
             }
+        }
+        #partial switch event.kind {
+        case .TEXT, .PARTIAL, .TOOL, .ACTION, .DONE:
+            s.thought_length = 0                         // it does something else now
         }
         switch event.kind {
         case .NONE:
+        case .THOUGHT:
+            SessionThought(s, text)
+            if s.embed.lend == .ACTIVE && s.embed.watched {
+                EmbedPost(s, s.embed.guest, .THOUGHT, 0, text)
+            }
         case .READY:
             if s.ready {
                 continue                                 // Claude Code reports its start again with every turn
@@ -1299,15 +1349,21 @@ SessionUpdate :: proc(s: ^Session, now_ms: i64) {
             if event.is_error {
                 SessionNote(s, .INFO, fmt.tprintf("the agent could not finish: %s", text))
             }
+            if event.interrupted {
+                SessionNote(s, .INTERRUPTED, AGENT_INTERRUPTED)
+            }
             if s.embed.lend == .ACTIVE {
                 // the borrower sees what the turn cost too: after a NUL, "input output cache_read cache_write cost"
-                EmbedPost(s, s.embed.guest, .DONE, 1 if event.is_error else 0, fmt.tprintf("%s\x00%d %d %d %d %.6f", text, event.usage.input, event.usage.output, event.usage.cache_read, event.usage.cache_write, event.cost))
+                EmbedPost(s, s.embed.guest, .DONE, 2 if event.interrupted else 1 if event.is_error else 0, fmt.tprintf("%s\x00%d %d %d %d %.6f", text, event.usage.input, event.usage.output, event.usage.cache_read, event.usage.cache_write, event.cost))
             } else {
                 SessionTurnEnded(s, &event, now_ms)
             }
         case .ENDED:
             was_ready: bool = s.ready
             s.ready = false
+            s.thought_length = 0
+            lent: bool = s.embed.lend == .ACTIVE
+            refused_thoughts: bool
             if s.embed.lend == .ACTIVE {
                 EmbedPost(s, s.embed.guest, .END, 0, "the agent process ended")
                 s.embed.lend = .NONE
@@ -1321,6 +1377,7 @@ SessionUpdate :: proc(s: ^Session, now_ms: i64) {
                 log_text, log_error := os.read_entire_file(fmt.tprintf("%s/agent.log", s.folder), context.temp_allocator)
                 if log_error == nil && len(log_text) > 0 {
                     SessionNote(s, .INFO, fmt.tprintf("its error output: %s", strings.trim_space(string(log_text[:min(len(log_text), 500)]))))
+                    refused_thoughts = !was_ready && !s.no_thoughts && strings.contains(string(log_text), "--thinking-display")
                 }
             }
             MessengerSendAgentStatus(s.m, ALL, false, "", "ended" if was_ready else "did not start", now_ms)
@@ -1329,6 +1386,16 @@ SessionUpdate :: proc(s: ^Session, now_ms: i64) {
                 os.remove_all(s.folder)
                 delete(s.folder)
                 s.folder = ""
+            }
+            if refused_thoughts {
+                // an older Claude Code: once without the summaries
+                s.no_thoughts = true
+                if lent {
+                    SessionNote(s, .INFO, "this Claude Code cannot send thought summaries: ask for the agent again")
+                } else {
+                    message, _ := SessionSpawn(s, AgentModel(&s.agent), now_ms)
+                    SessionNote(s, .INFO, fmt.tprintf("this Claude Code cannot send thought summaries, starting without: %s", message))
+                }
             }
         }
     }

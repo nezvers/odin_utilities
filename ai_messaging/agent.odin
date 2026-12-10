@@ -50,6 +50,7 @@ AgentEventKind :: enum {
     ENDED,                               // the process is gone (text says how)
     ACTION,                              // a call of one of Claude Code's own tools, as lines for the person (tool_view.odin)
     OUTPUT,                              // the start of what such a call gave back
+    THOUGHT,                             // a fragment of the summary of its thinking (AgentConfig.thoughts)
 }
 
 // What a turn is busy with, for the person who waits (a screen's activity line).
@@ -98,6 +99,7 @@ AgentEvent :: struct {
     kind: AgentEventKind,
     is_error: bool,
     streamed: bool,                      // TEXT: its fragments came before it
+    interrupted: bool,                   // DONE: the turn was stopped (AgentInterrupt)
     cost: f64,
     usage: Usage,                        // DONE: the tokens of the turn
     text: [AGENT_TEXT_MAX]byte,
@@ -117,6 +119,7 @@ AgentConfig :: struct {
     prompt_file: string,                 // file with the text appended to the system prompt: who it is, what the channel is
     log_file: string,                    // stderr of Claude Code goes here ("" = nowhere)
     partial: bool,                       // also the text while it is being written (PARTIAL events)
+    thoughts: bool,                      // and summaries of its thinking (THOUGHT events)
     denied: string,                      // rules Claude Code refuses by itself, "Bash(git push *),..." ("" = none)
     ask: bool,                           // Claude Code asks the channel program before what it would ask a person (permission.odin)
 }
@@ -141,6 +144,7 @@ Agent :: struct {
     block_streamed: bool,                // the reader thread's: fragments of the current text block were passed on
     activity: AgentActivity,             // of the turn in progress; written by the reader thread, read with atomics
     thinking_tokens: i64,                // Claude Code's estimate for that turn, atomic
+    interrupting: bool,                  // AgentInterrupt was sent and the turn has not ended yet, atomic
 }
 
 // A model name is a word of letters, digits and . _ : - [ ] only: it goes to a command line and comes from other people's requests too.
@@ -224,6 +228,10 @@ AgentCommand :: proc(config: AgentConfig, allocator := context.temp_allocator) -
     }
     if config.model != "" {
         append(&command, "--model", config.model)
+    }
+    if config.thoughts {
+        // (not in `claude --help`; seen with 2.1.341. A version that does not know it ends at once: session.odin starts it again without)
+        append(&command, "--thinking-display", "summarized")
     }
     if config.partial {
         append(&command, "--include-partial-messages")
@@ -313,6 +321,18 @@ AgentSend :: proc(agent: ^Agent, text: string) -> bool {
     return true
 }
 
+// Stops the turn in progress, as Esc does in Claude Code: it ends with a result of its own, and the agent takes the next message.
+AgentInterrupt :: proc(agent: ^Agent) -> bool {
+    if !AgentBusy(agent) {
+        return false
+    }
+    sync.atomic_store(&agent.interrupting, true)
+    // (the request of the Agent SDK; not in the command line's documentation, seen with 2.1.341)
+    line: string = `{"type":"control_request","request_id":"amsg","request":{"subtype":"interrupt"}}` + "\n"
+    _, error := os.write(agent.input, transmute([]byte)line)
+    return error == nil
+}
+
 // Ends the agent: closes its input (Claude Code ends at that), a moment later the process is killed if it is still there.
 AgentStop :: proc(agent: ^Agent) {
     if agent.state == .NONE {
@@ -345,6 +365,7 @@ AgentStop :: proc(agent: ^Agent) {
     }
     agent.state = .NONE
     agent.count = 0
+    sync.atomic_store(&agent.interrupting, false)
 }
 
 AgentPoll :: proc(agent: ^Agent) -> (event: AgentEvent, ok: bool) {
@@ -363,12 +384,12 @@ AgentPoll :: proc(agent: ^Agent) -> (event: AgentEvent, ok: bool) {
 }
 
 @(private)
-AgentPush :: proc(agent: ^Agent, kind: AgentEventKind, text: string, is_error: bool = false, cost: f64 = 0, streamed: bool = false, usage: Usage = {}) {
+AgentPush :: proc(agent: ^Agent, kind: AgentEventKind, text: string, is_error: bool = false, cost: f64 = 0, streamed: bool = false, usage: Usage = {}, interrupted: bool = false) {
     for {
         sync.mutex_lock(&agent.mutex)
         if agent.count < AGENT_EVENTS {
             event: ^AgentEvent = &agent.events[(agent.head + agent.count) % AGENT_EVENTS]
-            event^ = {kind = kind, is_error = is_error, cost = cost, streamed = streamed, usage = usage}
+            event^ = {kind = kind, is_error = is_error, cost = cost, streamed = streamed, usage = usage, interrupted = interrupted}
             event.text_length = min(len(text), AGENT_TEXT_MAX)
             copy(event.text[:event.text_length], text)
             agent.count += 1
@@ -448,7 +469,13 @@ AgentLine :: proc(agent: ^Agent, line: []byte) {
             }
         case "content_block_delta":
             delta, _ := inner["delta"].(json.Object)
-            if delta_kind, _ := delta["type"].(json.String); delta_kind != "text_delta" {
+            delta_kind, _ := delta["type"].(json.String)
+            if delta_kind == "thinking_delta" {
+                if thought, _ := delta["thinking"].(json.String); thought != "" {
+                    AgentPush(agent, .THOUGHT, thought[:min(len(thought), AGENT_TEXT_MAX)])
+                }
+            }
+            if delta_kind != "text_delta" {
                 return
             }
             rest, _ := delta["text"].(json.String)
@@ -540,6 +567,10 @@ AgentLine :: proc(agent: ^Agent, line: []byte) {
         agent.history_replay = false
         failed, _ := object["is_error"].(json.Boolean)
         cost, _ := object["total_cost_usd"].(json.Float)
+        // an interrupted turn is not a failed one
+        subtype, _ := object["subtype"].(json.String)
+        interrupted: bool = sync.atomic_exchange(&agent.interrupting, false) && subtype == "error_during_execution"
+        failed = failed && !interrupted
         result: string
         if failed {
             result, _ = object["result"].(json.String)
@@ -557,7 +588,7 @@ AgentLine :: proc(agent: ^Agent, line: []byte) {
             }
             usage = {number(counted, "input_tokens"), number(counted, "output_tokens"), number(counted, "cache_read_input_tokens"), number(counted, "cache_creation_input_tokens")}
         }
-        AgentPush(agent, .DONE, result, failed, cost, false, usage)
+        AgentPush(agent, .DONE, result, failed, cost, false, usage, interrupted = interrupted)
     }
 }
 
@@ -774,6 +805,25 @@ AgentEndsWithItsInputTest :: proc(t: ^testing.T) {
 }
 
 // A slash command (/usage) answers with a whole text and no fragments: it is not on the screen yet, whatever was streamed before it.
+@(test)
+AgentInterruptedTest :: proc(t: ^testing.T) {
+    agent: ^Agent = new(Agent)
+    defer free(agent)
+    feed :: proc(agent: ^Agent, line: string) {
+        AgentLine(agent, transmute([]byte)line)
+    }
+    feed(agent, `{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"I am"}}}`)
+    agent.interrupting = true
+    feed(agent, `{"type":"result","subtype":"error_during_execution","is_error":true,"total_cost_usd":0.01}`)
+    event, _ := AgentPoll(agent)
+    testing.expect_value(t, event.kind, AgentEventKind.THOUGHT)
+    testing.expect_value(t, AgentEventText(&event), "I am")
+    event, _ = AgentPoll(agent)
+    testing.expect(t, event.kind == .DONE && event.interrupted && !event.is_error)
+    command: string = strings.join(AgentCommand({thoughts = true}), " ", context.temp_allocator)
+    testing.expect(t, strings.contains(command, "--thinking-display summarized"))
+}
+
 @(test)
 AgentActivityTest :: proc(t: ^testing.T) {
     agent: ^Agent = new(Agent)

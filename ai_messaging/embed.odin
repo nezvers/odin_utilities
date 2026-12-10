@@ -52,8 +52,10 @@ EmbedType :: enum u8 {
     END,                                 // either side: the session is over, and why
     PARTIAL,                             // the lender: a fragment of the answer that is being written (new types go at the end)
     BUILD,                               // either side, before BEGIN and ACCEPT: BuildId, so that a difference can be said
-    WATCH,                               // the person's side, after ACCEPT: a screen shows what the agent does, send STATUS
+    WATCH,                               // the person's side, before BEGIN: a screen shows what the agent does, send STATUS
     STATUS,                              // the lender, only after WATCH: "<AgentActivity> <thinking tokens>" of the turn in progress
+    THOUGHT,                             // the lender, only after WATCH: a fragment of the summary of its thinking
+    INTERRUPT,                           // the person's side: stop the turn in progress
 }
 
 EmbedAllow :: enum {
@@ -123,6 +125,7 @@ Embed :: struct {
     name_lengths: [EMBED_NAMES]int,
     name_count: int,
     watched: bool,                       // the borrower shows what the agent does (WATCH)
+    watch_from: int,                     // who sent WATCH and has no agent yet: member + 1, 0 nobody
     status_activity: AgentActivity,      // what it was told last, and when
     status_tokens: i64,
     status_ms: i64,
@@ -336,9 +339,6 @@ EmbedMessage :: proc(s: ^Session, from: u8, type: EmbedType, job: u32, message: 
         if borrowed && e.borrow == .ASKED {
             e.borrow = .ACTIVE
             EmbedCompareBuild(s, from)
-            if s.config.watch {
-                EmbedPost(s, from, .WATCH, 0, "")
-            }
             SessionNote(s, .NOTE, fmt.tprintf("the agent of %s works here now (%s). %s", MessengerName(s.m, from), RemoteClean(message), EmbedAllowText(e.allow)))
         }
     case .REFUSE:
@@ -358,15 +358,23 @@ EmbedMessage :: proc(s: ^Session, from: u8, type: EmbedType, job: u32, message: 
         }
     case .REPLY:
         if borrowed {
+            s.thought_length = 0
             SessionNote(s, .WRITTEN if job == 1 else .REPLY, RemoteClean(message))
         }
     case .PARTIAL:
         if borrowed {
+            s.thought_length = 0
             SessionNote(s, .PARTIAL, RemoteClean(message))
         }
     case .WATCH:
+        e.watch_from = int(from) + 1                     // known when the agent starts: that decides if it sends its thoughts
+    case .THOUGHT:
+        if borrowed {
+            SessionThought(s, RemoteClean(message))
+        }
+    case .INTERRUPT:
         if lent {
-            e.watched = true
+            SessionInterrupt(s)
         }
     case .STATUS:
         if borrowed {
@@ -379,6 +387,7 @@ EmbedMessage :: proc(s: ^Session, from: u8, type: EmbedType, job: u32, message: 
         }
     case .JOB:
         if borrowed && e.borrow == .ACTIVE {
+            s.thought_length = 0
             EmbedOnJob(s, job, message, now_ms)
         }
     case .RESULT:
@@ -390,7 +399,8 @@ EmbedMessage :: proc(s: ^Session, from: u8, type: EmbedType, job: u32, message: 
             e.working = false
             e.activity, e.thinking_tokens = .THINKING, 0
             e.turns += 1
-            e.failed = job != 0
+            e.failed = job == 1
+            s.thought_length = 0
             text: string = message
             if at := strings.index_byte(message, 0); at >= 0 {
                 // "input output cache_read cache_write cost" after the text
@@ -407,8 +417,10 @@ EmbedMessage :: proc(s: ^Session, from: u8, type: EmbedType, job: u32, message: 
                     e.cost += cost
                 }
             }
-            if job != 0 {
+            if job == 1 {
                 SessionNote(s, .INFO, fmt.tprintf("the agent could not finish: %s", RemoteClean(text)))
+            } else if job == 2 {
+                SessionNote(s, .INTERRUPTED, AGENT_INTERRUPTED)
             }
         }
     case .END:
@@ -534,6 +546,9 @@ EmbedAsk :: proc(s: ^Session, member: u8) {
     request: string = strings.join({string(e.model[:e.model_length]), system, shell, e.folder, instructions, EmbedEnvironment(e.folder)}, "\x00", context.temp_allocator)
     e.peer_build_length = 0
     EmbedPost(s, member, .BUILD, 0, BuildId())
+    if s.config.watch {
+        EmbedPost(s, member, .WATCH, 0, "")
+    }
     EmbedPost(s, member, .BEGIN, 0, request)
 }
 
@@ -577,6 +592,7 @@ EmbedLine :: proc(s: ^Session, text: string) {
     }
     e.working = true
     e.activity, e.thinking_tokens = .THINKING, 0
+    s.thought_length = 0
 }
 
 // ---------------------------------------------------------------------------------------------------------------- the tools, on the person's device
@@ -980,7 +996,6 @@ EmbedShellKill :: proc(s: ^Session) {
 @(private)
 EmbedLendRequest :: proc(s: ^Session, from: u8, message: string, now_ms: i64) {
     e: ^Embed = &s.embed
-    e.watched = false
     refusal: string
     switch {
     case e.lend != .NONE:
@@ -1074,6 +1089,8 @@ EmbedLendStart :: proc(s: ^Session, now_ms: i64) {
     model: string = fields[0] if fields[0] != "" else s.config.agent_model
     // what the borrower says about their device goes into the prompt: one line each
     prompt: string = EmbedPrompt(name, RemoteCleanLine(fields[1]), RemoteCleanLine(fields[2]), RemoteCleanLine(fields[3]), RemoteClean(fields[4]), RemoteClean(fields[5]) if len(fields) > 5 else "")
+    e.watched = e.watch_from == int(e.guest) + 1
+    e.watch_from = 0
     message, started := SessionStartAgent(s, model, prompt, true)
     if !started {
         EmbedPost(s, e.guest, .REFUSE, 0, message)
@@ -1437,6 +1454,20 @@ EmbedStatusTest :: proc(t: ^testing.T) {
         testing.expect_value(t, pc.session.embed.watched, watch)
         testing.expect_value(t, pc.session.embed.status_ms != 0, watch)
         testing.expect_value(t, alice.session.embed.thinking_tokens, 0)
+
+        // the thoughts come along for a watcher, and the person can stop the turn
+        testing.expect(t, SessionLine(alice.session, "hang", p2p.LinkNow()))
+        testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
+            return AgentBusy(&nodes[1].session.agent) && (!nodes[0].session.config.watch || nodes[0].session.thought_length > 0)
+        }, EmbedState))
+        testing.expect_value(t, string(alice.session.thought[:alice.session.thought_length]), "pondering" if watch else "")
+        testing.expect(t, SessionInterrupt(alice.session))
+        testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
+            return nodes[0].session.embed.turns == 2
+        }, EmbedState))
+        testing.expect(t, !alice.session.embed.failed)
+        testing.expect(t, NoteHas(alice, AGENT_INTERRUPTED))
+        testing.expect_value(t, alice.session.thought_length, 0)
     }
 }
 
