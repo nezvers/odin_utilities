@@ -9,7 +9,7 @@ import pty_lib "../pty"
 import tui "../tui"
 import vt_lib "../vt"
 
-// The command language of tmux: command lines are cut into words (quotes, backslashes, `;` between commands, `#` comments), the flags of a command are read the
+// The commands of tmux (the text they are written in is read by `parse.odin`): the flags of a command are read the
 // way tmux's `args_parse` does (`-hb`, `-l 10`, `-l10`, `--`), and the commands run on a window. The words and commands live in buffers the caller gives:
 // nothing here allocates except the temp allocator for messages.
 
@@ -20,108 +20,6 @@ COMMAND_BYTES_MAX :: 4096
 // One command of a line: the word at `first` is its name, the next `count - 1` are its arguments.
 CommandRange :: struct {
     first, count: int,
-}
-
-// Cuts a command line (several lines are allowed) into commands. `words` and `bytes` are the storage: a word is a slice of `bytes`. False with the reason on
-// an open quote or too many words.
-CommandSplit :: proc(text: string, words: []string, bytes: []byte, commands: []CommandRange) -> (count: int, words_used: int, reason: string, ok: bool) {
-    used: int
-    started: bool                                        // a word is being read (an empty quoted word is a word)
-    word_start: int
-    first: int
-    quote: u8
-    end_word :: proc(words: []string, bytes: []byte, used_bytes: ^int, started: ^bool, word_start: int, words_used: ^int) -> bool {
-        if !started^ {
-            return true
-        }
-        if words_used^ >= len(words) {
-            return false
-        }
-        words[words_used^] = string(bytes[word_start:used_bytes^])
-        words_used^ += 1
-        started^ = false
-        return true
-    }
-    end_command :: proc(commands: []CommandRange, count: ^int, first: ^int, words_used: int) -> bool {
-        if words_used > first^ {
-            if count^ >= len(commands) {
-                return false
-            }
-            commands[count^] = {first^, words_used - first^}
-            count^ += 1
-        }
-        first^ = words_used
-        return true
-    }
-    put :: proc(bytes: []byte, used: ^int, c: u8) -> bool {
-        if used^ >= len(bytes) {
-            return false
-        }
-        bytes[used^] = c
-        used^ += 1
-        return true
-    }
-    full: string = "too many words or commands"
-    index: int
-    for index < len(text) {
-        c: u8 = text[index]
-        index += 1
-        switch {
-        case quote != 0:
-            switch {
-            case c == quote:
-                quote = 0
-            case c == '\\' && quote == '"' && index < len(text) && (text[index] == '"' || text[index] == '\\' || text[index] == '$'):
-                if !put(bytes, &used, text[index]) {
-                    return 0, 0, full, false
-                }
-                index += 1
-            case:
-                if !put(bytes, &used, c) {
-                    return 0, 0, full, false
-                }
-            }
-        case c == '\'' || c == '"':
-            if !started {
-                started, word_start = true, used
-            }
-            quote = c
-        case c == '\\' && index < len(text):
-            if !started {
-                started, word_start = true, used
-            }
-            if !put(bytes, &used, text[index]) {
-                return 0, 0, full, false
-            }
-            index += 1
-        case c == ' ' || c == '\t' || c == '\r':
-            if !end_word(words, bytes, &used, &started, word_start, &words_used) {
-                return 0, 0, full, false
-            }
-        case c == '\n' || c == ';':
-            if !end_word(words, bytes, &used, &started, word_start, &words_used) || !end_command(commands, &count, &first, words_used) {
-                return 0, 0, full, false
-            }
-        case c == '#' && !started:
-            for index < len(text) && text[index] != '\n' {
-                index += 1
-            }
-        case:
-            if !started {
-                started, word_start = true, used
-            }
-            if !put(bytes, &used, c) {
-                return 0, 0, full, false
-            }
-        }
-    }
-    if quote != 0 {
-        return 0, 0, "unterminated quote", false
-    }
-    if !end_word(words, bytes, &used, &started, word_start, &words_used) || !end_command(commands, &count, &first, words_used) {
-        return 0, 0, full, false
-    }
-    return count, words_used, "", true
 }
 
 // The flags of a command. `spec` lists the letters, a letter followed by `:` takes a value (tmux's `args_parse` template).
@@ -245,7 +143,7 @@ KeyEqual :: proc(a: tui.Key, b: tui.Key) -> bool {
 }
 
 BINDINGS_MAX :: 256
-BINDING_TEXT_MAX :: 160
+BINDING_TEXT_MAX :: 512
 
 // The key tables a binding can be in: after the prefix, without it (`-n`), and the two of copy mode (`mode-keys`).
 KeyTable :: enum u8 {
@@ -470,7 +368,7 @@ CommandRunText :: proc(c: ^CommandContext, text: string) -> bool {
     words: [COMMAND_WORDS_MAX]string
     bytes: [COMMAND_BYTES_MAX]byte
     commands: [COMMANDS_MAX]CommandRange
-    count, _, reason, ok := CommandSplit(text, words[:], bytes[:], commands[:])
+    count, _, reason, ok := CommandSplit(text, words[:], bytes[:], commands[:], c)
     if !ok {
         c.message = reason
         return false
@@ -1261,40 +1159,42 @@ CmdShowOptions :: proc(c: ^CommandContext, name: string, args: []string) -> bool
     return true
 }
 
-// Runs the lines of a configuration file: one command line per line, a line that ends in a backslash goes on in the next one, the lines that fail are counted
-// and their messages ("line 3: unknown command: x") are written to `errors`; the others still run (as `source-file` does).
+// Runs a configuration file as tmux does: the whole text is read first (`%if`, variables and assignments take effect then; text that cannot be read runs
+// nothing), then the commands run. A command that fails drops the rest of its line, the others run. The lines that fail are counted and their messages
+// ("line 3: unknown command: x") are written to `errors`.
 CommandRunConfig :: proc(c: ^CommandContext, text: string, errors: ^strings.Builder) -> int {
+    Line :: struct {
+        words: []string,
+        number: int,
+    }
+    list: [dynamic]Line = make([dynamic]Line, context.temp_allocator)
+    p: Parser
+    ParserInit(&p, text, c)
+    words: [COMMAND_WORDS_MAX]string
+    bytes: [COMMAND_BYTES_MAX]byte
+    for {
+        count, number, _ := ParserNext(&p, words[:], bytes[:])
+        if p.reason != "" {
+            fmt.sbprintfln(errors, "line %d: %s", p.start_line, p.reason)
+            return 1
+        }
+        if count == 0 {
+            break
+        }
+        kept: []string = make([]string, count, context.temp_allocator)
+        for word, i in words[:count] {
+            kept[i] = strings.clone(word, context.temp_allocator)
+        }
+        append(&list, Line{kept, number})
+    }
     failed: int
-    number: int
-    pending: strings.Builder = strings.builder_make(context.temp_allocator)
-    first: int
-    rest: string = text
-    for len(rest) > 0 {
-        line: string = rest
-        if end := strings.index_byte(rest, '\n'); end >= 0 {
-            line, rest = rest[:end], rest[end + 1:]
-        } else {
-            rest = ""
-        }
-        number += 1
-        line = strings.trim_right(line, "\r")
-        if strings.has_suffix(line, "\\") {
-            if strings.builder_len(pending) == 0 {
-                first = number
-            }
-            strings.write_string(&pending, line[:len(line) - 1])
-            continue
-        }
-        at: int = number
-        if strings.builder_len(pending) > 0 {
-            strings.write_string(&pending, line)
-            line, at = strings.to_string(pending), first
-        }
-        if strings.trim_space(line) != "" && !CommandRunText(c, line) {
+    dropped: int                                         // the line whose rest does not run
+    for line in list {
+        if line.number != dropped && !CommandRun(c, line.words) {
             failed += 1
-            fmt.sbprintfln(errors, "line %d: %s", at, c.message)
+            dropped = line.number
+            fmt.sbprintfln(errors, "line %d: %s", line.number, c.message)
         }
-        strings.builder_reset(&pending)
     }
     return failed
 }
@@ -1934,32 +1834,26 @@ CmdBindKey :: proc(c: ^CommandContext, args: []string) -> bool {
         c.message = fmt.tprintf("unknown key: %s", a.positional[0])
         return false
     }
-    // the command is kept as text again, words quoted so that it reads back the same
-    builder: strings.Builder = strings.builder_make(context.temp_allocator)
-    for word, i in a.positional[1:] {
-        if i > 0 {
-            strings.write_byte(&builder, ' ')
+    // one argument is command text already (a `{ }` block, or quoted: `';'` in it splits); several are one command (`\;` between more), kept as text that
+    // reads back the same
+    command: string = a.positional[1]
+    if len(a.positional) > 2 {
+        words: []string = make([]string, len(a.positional) - 1, context.temp_allocator)
+        for word, i in a.positional[1:] {
+            words[i] = QuoteWord(word)
         }
-        if word == "" || strings.contains_any(word, " \t\"';#\\") {
-            strings.write_byte(&builder, '\'')
-            for ch in transmute([]u8)word {
-                if ch == '\'' {
-                    strings.write_string(&builder, `'\''`)
-                } else {
-                    strings.write_byte(&builder, ch)
-                }
-            }
-            strings.write_byte(&builder, '\'')
-        } else {
-            strings.write_string(&builder, word)
-        }
+        command = strings.join(words, " ", context.temp_allocator)
+    }
+    if len(command) > BINDING_TEXT_MAX {
+        c.message = "bind-key: the command is too long"
+        return false
     }
     table: KeyTable
     table, ok = BindingTable(c, &a)
     if !ok {
         return false
     }
-    if !BindingSet(c.bindings, key, strings.to_string(builder), table) {
+    if !BindingSet(c.bindings, key, command, table) {
         c.message = "too many key bindings"
         return false
     }
