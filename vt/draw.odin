@@ -18,7 +18,6 @@ VtDraw :: proc(v: ^Vt, t: ^tui.Tui, area: tui.Rect, back: int = 0, show_cursor: 
     }
     scrolled: int = 0 if v.in_alt else clamp(back, 0, v.history_count)
     first: int = v.history_count - scrolled                // the number of the line at the top, history lines first and then the screen
-    text: [tui.CLUSTER_RUNES * 4]byte
     for y in 0 ..< lines {
         number: int = first + y
         row: []tui.Cell
@@ -32,29 +31,36 @@ VtDraw :: proc(v: ^Vt, t: ^tui.Tui, area: tui.Rect, back: int = 0, show_cursor: 
         case:
             continue
         }
-        x: int = 0
-        for x < columns {
-            cell: tui.Cell = row[x]
-            at_x: int = area.x + x
-            at_y: int = area.y + y
-            switch {
-            case cell.part == .TAIL:
-                x += 1                                     // drawn with its head
-                continue
-            case cell.part == .HEAD && x + 1 >= columns:
-                tui.TuiPut(t, at_x, at_y, ' ', cell.style)   // the area cuts it in two
-            case cell.cluster != 0:
-                tui.TuiPutCluster(t, at_x, at_y, VtCellText(v, cell, text[:]), cell.style)
-            case:
-                tui.TuiPut(t, at_x, at_y, cell.character if cell.character != 0 else ' ', cell.style)
-            }
-            x += 2 if cell.part == .HEAD else 1
-        }
-        DrawLinks(v, t, row[:columns], area.x, area.y + y)
+        VtDrawRow(v, t, row[:columns], area.x, area.y + y)
     }
     if show_cursor && scrolled == 0 && .CURSOR_VISIBLE in v.modes && v.cursor.x < columns && v.cursor.y < lines {
         tui.TuiCursor(t, area.x + v.cursor.x, area.y + v.cursor.y, true)
     }
+}
+
+// One row of cells of this emulator (of the screen, the history or a copy of them) at (x, y). The columns from `first` up to `end` take the style `marked`.
+VtDrawRow :: proc(v: ^Vt, t: ^tui.Tui, row: []tui.Cell, at_x: int, at_y: int, first: int = 0, end: int = 0, marked: ^tui.Style = nil) {
+    text: [tui.CLUSTER_RUNES * 4]byte
+    x: int = 0
+    for x < len(row) {
+        cell: tui.Cell = row[x]
+        if marked != nil && x >= first && x < end {
+            cell.style = marked^
+        }
+        switch {
+        case cell.part == .TAIL:
+            x += 1                                       // drawn with its head
+            continue
+        case cell.part == .HEAD && x + 1 >= len(row):
+            tui.TuiPut(t, at_x + x, at_y, ' ', cell.style)   // the area cuts it in two
+        case cell.cluster != 0:
+            tui.TuiPutCluster(t, at_x + x, at_y, VtCellText(v, cell, text[:]), cell.style)
+        case:
+            tui.TuiPut(t, at_x + x, at_y, cell.character if cell.character != 0 else ' ', cell.style)
+        }
+        x += 2 if cell.part == .HEAD else 1
+    }
+    DrawLinks(v, t, row, at_x, at_y)
 }
 
 // The runs of cells with the same link become links of the `Tui`.

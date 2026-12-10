@@ -27,12 +27,24 @@ ClientKey :: proc(c: ^CommandContext, key: tui.Key, prefix: ^bool) -> bool {
             prefix^ = true
             return false
         }
-        PaneKey(pane, key)
-        return false
+        // a pane in copy mode takes the keys of its table; else a binding without a prefix, else the program
+        if pane.copy != nil {
+            keys, _ := OptionShow(&c.home.current.options, "mode-keys")
+            if text := BindingFind(c.bindings, key, .COPY_VI if keys == "vi" else .COPY); text != "" {
+                CommandRunText(c, text)
+            }
+        } else if text := BindingFind(c.bindings, key, .ROOT); text != "" {
+            CommandRunText(c, text)
+        } else {
+            PaneKey(pane, key)
+        }
+        return c.quit
     }
     prefix^ = false
     if KeyEqual(key, prefix_key) {
-        PaneKey(pane, key)                               // the prefix twice sends it to the program
+        if pane.copy == nil {
+            PaneKey(pane, key)                           // the prefix twice sends it to the program
+        }
         return false
     }
     if text := BindingFind(c.bindings, key); text != "" {
