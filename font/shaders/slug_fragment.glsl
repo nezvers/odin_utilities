@@ -16,9 +16,10 @@ vec4 texel(int index)
 
 uint calcRootCode(float y1, float y2, float y3)
 {
-    uint i1 = floatBitsToUint(y1) >> 31u;
-    uint i2 = floatBitsToUint(y2) >> 30u;
-    uint i3 = floatBitsToUint(y3) >> 29u;
+    // The signs of the three: Karl2D's shader compiler has no floatBitsToUint. Only -0.0 differs from the sign bit, and these are differences of two floats, +0.0 when equal.
+    uint i1 = uint(y1 < 0.0);
+    uint i2 = uint(y2 < 0.0) << 1u;
+    uint i3 = uint(y3 < 0.0) << 2u;
     uint shift = (i2 & 2u) | (i1 & ~2u);
     shift = (i3 & 4u) | (shift & ~4u);
     return (0x2E74u >> shift) & 0x0101u;

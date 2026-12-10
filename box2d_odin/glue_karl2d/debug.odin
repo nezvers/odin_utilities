@@ -102,7 +102,7 @@ dbg_draw_polygon_solid :: proc "c" (
         v2: = ToScreen(ctx, TransformPoint(transform, vertices[(i + 1) % vertexCount]))
         karl2d.draw_line(v1, v2, 1, line)
         if radius > 0 {
-            karl2d.draw_circle_outline(v1, ToScreenLength(ctx, radius), 1, line)
+            karl2d.draw_circle_outline(v1, ToScreenLength(ctx, radius), 1, line, .Center)
         }
     }
 }
@@ -114,7 +114,7 @@ dbg_draw_circle :: proc "c" (
     ctx: rawptr,
 ) {
     context = runtime.default_context()
-    karl2d.draw_circle_outline(ToScreen(ctx, center), ToScreenLength(ctx, radius), 1, ToColor(color), 24)
+    karl2d.draw_circle_outline(ToScreen(ctx, center), ToScreenLength(ctx, radius), 1, ToColor(color), .Center, 24)
 }
 
 dbg_draw_circle_solid :: proc "c" (
@@ -128,7 +128,7 @@ dbg_draw_circle_solid :: proc "c" (
     position: = ToScreen(ctx, TransformPoint(transform, center))
     screen_radius: = ToScreenLength(ctx, radius)
     karl2d.draw_circle(position, screen_radius, ToColor(color, 128), 24)
-    karl2d.draw_circle_outline(position, screen_radius, 1, ToColor(color), 24)
+    karl2d.draw_circle_outline(position, screen_radius, 1, ToColor(color), .Center, 24)
     // Line shows rotation
     edge: = ToScreen(ctx, TransformPoint(transform, center + {radius, 0}))
     karl2d.draw_line(position, edge, 1, ToColor(color))
@@ -164,8 +164,8 @@ dbg_draw_capsule_solid :: proc "c" (
     }
     karl2d.draw_circle(s1, screen_radius, fill, 24)
     karl2d.draw_circle(s2, screen_radius, fill, 24)
-    karl2d.draw_circle_outline(s1, screen_radius, 1, line, 24)
-    karl2d.draw_circle_outline(s2, screen_radius, 1, line, 24)
+    karl2d.draw_circle_outline(s1, screen_radius, 1, line, .Center, 24)
+    karl2d.draw_circle_outline(s2, screen_radius, 1, line, .Center, 24)
 }
 
 dbg_draw_segment :: proc "c" (
