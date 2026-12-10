@@ -5,7 +5,7 @@ Rules for every library are in [../AGENTS.md](../AGENTS.md); the user facing des
 ## Shape
 - `pty.odin`: the common API (`PtyOpen/Read/Write/Resize/Wait/Alive/Close`) over `Native*` procs of `pty_posix.odin` (fork, `ioctl` declared by hand since `core:sys/posix` has none; Linux and BSD/macOS request numbers differ) and `pty_windows.odin` (ConPTY). Tests at the bottom of `pty.odin`.
 - Nothing blocks: the POSIX master is non blocking, ConPTY output is read after `PeekNamedPipe`; `PtyWait` polls (POSIX `poll`, Windows 1 ms sleeps).
-- The child of `fork` allocates nothing: argv and the environment entries are made before.
+- The child of `fork` allocates nothing and takes no lock: argv and the whole environment are made before, the child only sets `environ`. `putenv` there hung about 1 test run in 8 on ARM64 (its lock was held by a thread that does not exist in the child).
 
 ## Found by trying
 - `PtyConfig.line` on Windows bypasses `CommandLine`: cmd.exe does not read the C runtime's `\"`, so the line goes in verbatim inside `/d /s /c "..."`. A program that writes and exits at once may lose its last redraw (see below).
