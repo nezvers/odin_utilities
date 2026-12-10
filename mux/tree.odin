@@ -1,0 +1,836 @@
+package mux
+
+import "core:fmt"
+import "core:slice"
+import "core:strings"
+import "core:testing"
+import "core:time"
+import tui "../tui"
+import vt_lib "../vt"
+
+// `choose-tree`, after `mode-tree.c` and `window-tree.c` of tmux 3.6: the sessions, windows and panes as a tree with a preview under it. In tmux it is a mode of
+// a pane (the default keys zoom it, `-Z`); here every client has its own over the whole window area. Only what is expanded, where the cursor is and the settings
+// are kept (by ids): the lines are made from the server each time, so nothing in them can be of a window that is gone.
+
+TREE_TOGGLED_MAX :: 256
+TREE_TEXT_MAX :: 512
+
+TreeKind :: enum u8 {
+    SESSION,
+    WINDOW,
+    PANE,
+}
+
+// One thing of the tree by its ids; the ones its kind has no use for are 0.
+TreeItem :: struct {
+    kind: TreeKind,
+    session, window, pane: int,
+}
+
+TreePreview :: enum u8 {
+    NORMAL,
+    OFF,
+    BIG,
+}
+
+TreeSort :: enum u8 {
+    INDEX,
+    NAME,
+}
+
+Tree :: struct {
+    open: bool,
+    start: TreeKind,                                     // what is selected first and what is expanded: `-s` sessions, `-w` windows, neither panes
+    toggled: [TREE_TOGGLED_MAX]TreeItem,                 // the items that are not expanded the way `start` says
+    toggled_count: int,
+    current: TreeItem,
+    line: int,                                           // where it was, for when it is gone
+    offset: int,                                         // the first line shown
+    scroll: int,                                         // `<` and `>`: the preview shows other windows or panes
+    preview: TreePreview,
+    sort: TreeSort,
+    reversed: bool,
+    asking: bool,                                        // "Kill ...? " is on the status line
+    pressed: time.Tick,                                  // the last press of the mouse on a line, for the double click
+    pressed_line: int,
+    template, format, filter: [TREE_TEXT_MAX]u8,         // "": tmux's own
+    template_length, format_length, filter_length: int,
+}
+
+// A line of the tree as it is now.
+@(private)
+TreeLine :: struct {
+    item: TreeItem,
+    session: ^Session,
+    window: ^Window,                                     // nil for a session
+    pane: int,                                           // the place of the pane in its window, -1: not a pane
+    depth: int,
+    children, expanded, last: bool,
+    parent: int,                                         // its line, -1: a session
+    name: string,
+}
+
+// `choose-tree [-NrswZ] [-F format] [-f filter] [-O index|name] [-t target] [template]`
+@(private)
+CmdChooseTree :: proc(c: ^CommandContext, args: []string) -> bool {
+    a, reason, ok := ArgsParse("F:f:GNO:rst:wyZ", args)
+    if !ok {
+        c.message = reason
+        return false
+    }
+    if c.home == nil {
+        c.message = "no client"
+        return false
+    }
+    if a.present['t'] {
+        if _, found := TargetSession(c, a.value['t']); !found {
+            return false
+        }
+    }
+    t: ^Tree = &c.tree
+    t^ = {open = true, pressed_line = -1}
+    t.start = .SESSION if a.present['s'] else .WINDOW if a.present['w'] else .PANE
+    t.preview = .OFF if a.present['N'] else .NORMAL
+    t.sort = .NAME if a.value['O'] == "name" else .INDEX
+    t.reversed = a.present['r']
+    t.template_length = copy(t.template[:], a.positional[0] if len(a.positional) > 0 else "")
+    t.format_length = copy(t.format[:], a.value['F'])
+    t.filter_length = copy(t.filter[:], a.value['f'])
+
+    s: ^Session = c.home
+    w: ^Window = s.current
+    t.current = {kind = .SESSION, session = s.id}
+    if t.start != .SESSION {
+        t.current = {kind = .WINDOW, session = s.id, window = w.id}
+        if t.start == .PANE && w.count > 1 {
+            t.current = {kind = .PANE, session = s.id, window = w.id, pane = WindowActive(w).id}
+        }
+    }
+    lines: []TreeLine = TreeLines(t, s.server)
+    t.line = max(TreeFind(t, lines), 0)
+    return true
+}
+
+@(private)
+TreeExpanded :: proc(t: ^Tree, item: TreeItem) -> bool {
+    expanded: bool = item.kind == .PANE || (item.kind == .SESSION && t.start != .SESSION) || (item.kind == .WINDOW && t.start == .PANE)
+    if slice.contains(t.toggled[:t.toggled_count], item) {
+        return !expanded
+    }
+    return expanded
+}
+
+@(private)
+TreeSetExpanded :: proc(t: ^Tree, item: TreeItem, expanded: bool) {
+    if TreeExpanded(t, item) == expanded {
+        return
+    }
+    if i, found := slice.linear_search(t.toggled[:t.toggled_count], item); found {
+        t.toggled_count -= 1
+        t.toggled[i] = t.toggled[t.toggled_count]
+    } else if t.toggled_count < TREE_TOGGLED_MAX {
+        t.toggled[t.toggled_count] = item
+        t.toggled_count += 1
+    }
+}
+
+// True when the pane passes `-f`.
+@(private)
+TreeFiltered :: proc(filter: string, s: ^Session, w: ^Window, pane: int) -> bool {
+    return filter == "" || FormatTrue(FormatExpand({s, w, pane}, filter))
+}
+
+// The lines of the tree, in temp memory. A filter that nothing passes shows everything, as in tmux.
+@(private)
+TreeLines :: proc(t: ^Tree, sv: ^Server) -> []TreeLine {
+    lines: [dynamic]TreeLine = make([dynamic]TreeLine, context.temp_allocator)
+    sessions: [SERVER_SESSIONS_MAX]^Session
+    count: int = copy(sessions[:], sv.sessions[:sv.count])               // by name
+    if t.sort == .INDEX {
+        slice.sort_by(sessions[:count], proc(a, b: ^Session) -> bool {return a.id < b.id})
+    }
+    if t.reversed {
+        slice.reverse(sessions[:count])
+    }
+    filter: string = string(t.filter[:t.filter_length])
+    for {
+        for s in sessions[:count] {
+            TreeSessionLines(t, &lines, s, filter)
+        }
+        if len(lines) > 0 || filter == "" {
+            break
+        }
+        filter = ""
+    }
+    // the last session
+    #reverse for &line in lines {
+        if line.depth == 0 {
+            line.last = true
+            break
+        }
+    }
+    return lines[:]
+}
+
+@(private)
+TreeSessionLines :: proc(t: ^Tree, lines: ^[dynamic]TreeLine, s: ^Session, filter: string) {
+    windows: [SESSION_WINDOWS_MAX]^Window
+    count: int
+    for w in s.windows[:s.count] {                       // by number
+        for p in 0 ..< w.count {
+            if TreeFiltered(filter, s, w, p) {
+                windows[count] = w
+                count += 1
+                break
+            }
+        }
+    }
+    if count == 0 {
+        return
+    }
+    if t.sort == .NAME {
+        // a window without a name is called after its program, as in the status line
+        slice.sort_by(windows[:count], proc(a, b: ^Window) -> bool {
+            return FormatExpand({window = a, pane = -1}, "#{window_name}") < FormatExpand({window = b, pane = -1}, "#{window_name}")
+        })
+    }
+    if t.reversed {
+        slice.reverse(windows[:count])
+    }
+    item: TreeItem = {kind = .SESSION, session = s.id}
+    own: int = len(lines)
+    append(lines, TreeLine{item = item, session = s, pane = -1, children = true, expanded = TreeExpanded(t, item), parent = -1, name = s.name})
+    if !lines[own].expanded {
+        return
+    }
+    for w, i in windows[:count] {
+        TreeWindowLines(t, lines, s, w, own, i == count - 1, filter)
+    }
+}
+
+@(private)
+TreeWindowLines :: proc(t: ^Tree, lines: ^[dynamic]TreeLine, s: ^Session, w: ^Window, parent: int, last: bool, filter: string) {
+    item: TreeItem = {kind = .WINDOW, session = s.id, window = w.id}
+    own: int = len(lines)
+    append(lines, TreeLine{
+        item = item, session = s, window = w, pane = -1, depth = 1, children = true, expanded = TreeExpanded(t, item), last = last, parent = parent,
+        name = fmt.tprintf("%d", w.index),
+    })
+    if !lines[own].expanded {
+        return
+    }
+    base: int = OptionNumber(&w.options, "pane-base-index")
+    for p in 0 ..< w.count {
+        if TreeFiltered(filter, s, w, p) {
+            append(lines, TreeLine{
+                item = {kind = .PANE, session = s.id, window = w.id, pane = w.panes[p].id}, session = s, window = w, pane = p, depth = 2, parent = own,
+                name = fmt.tprintf("%d", p + base),
+            })
+        }
+    }
+    if len(lines) > own + 1 {
+        lines[len(lines) - 1].last = true
+    }
+}
+
+// The line of the current item, -1 when it is gone or hidden.
+@(private)
+TreeFind :: proc(t: ^Tree, lines: []TreeLine) -> int {
+    for line, i in lines {
+        if line.item == t.current {
+            return i
+        }
+    }
+    return -1
+}
+
+@(private)
+TreeMove :: proc(t: ^Tree, lines: []TreeLine, to: int) {
+    t.line = clamp(to, 0, len(lines) - 1)
+    if t.current != lines[t.line].item {
+        t.current, t.scroll = lines[t.line].item, 0
+    }
+}
+
+// The lines on the screen and the current one among them, which is the one the cursor was on, or what is at its place now.
+@(private)
+TreeNow :: proc(t: ^Tree, sv: ^Server) -> (lines: []TreeLine, at: int) {
+    lines = TreeLines(t, sv)
+    if len(lines) == 0 {
+        t.open = false
+        return
+    }
+    found: int = TreeFind(t, lines)
+    TreeMove(t, lines, found if found >= 0 else t.line)
+    return lines, t.line
+}
+
+// The rows of the list when the tree and its preview have `rows` (tmux's `mode_tree_set_height`).
+@(private)
+TreeHeight :: proc(preview: TreePreview, rows: int, lines: int) -> int {
+    height: int = rows
+    switch preview {
+    case .NORMAL:
+        height = rows / 3 * 2
+        if height > lines {
+            height = rows / 2
+        }
+        if height < 10 {
+            height = rows
+        }
+    case .BIG:
+        height = max(min(rows / 4, lines), 2)
+    case .OFF:
+    }
+    return rows if rows - height < 2 else height
+}
+
+@(private)
+TreeIs :: proc(key: tui.Key, name: string) -> bool {
+    other, _ := KeyFromName(name)
+    return KeyEqual(key, other)
+}
+
+// What names a line for `template`: tmux's targets without the `=`.
+@(private)
+TreeTarget :: proc(line: TreeLine) -> string {
+    switch line.item.kind {
+    case .SESSION:
+        return fmt.tprintf("%s:", line.session.name)
+    case .WINDOW:
+        return fmt.tprintf("%s:%d", line.session.name, line.window.index)
+    case .PANE:
+        return fmt.tprintf("%%%d", line.item.pane)
+    }
+    return ""
+}
+
+// Enter on a line: the tree closes and the client goes there, or `template` runs with the target.
+@(private)
+TreeChoose :: proc(c: ^CommandContext, line: TreeLine) {
+    t: ^Tree = &c.tree
+    t.open = false
+    if t.template_length > 0 {
+        template: string = strings.clone(string(t.template[:t.template_length]), context.temp_allocator)
+        CommandRunText(c, TemplateReplace(template, TreeTarget(line), 1))
+        return
+    }
+    CommandRunText(c, fmt.tprintf("switch-client -t '$%d'", line.item.session))
+    if line.window == nil || c.home == nil || c.home.id != line.item.session {
+        return
+    }
+    SessionSetCurrent(c.home, line.window)
+    if line.pane >= 0 {
+        WindowSetActive(line.window, line.pane)
+    }
+}
+
+// `x` and then `y`. The last pane of a window takes the window with it, the last window the session.
+@(private)
+TreeKill :: proc(c: ^CommandContext, line: TreeLine) {
+    kind: TreeKind = line.item.kind
+    if kind == .PANE && line.window.count == 1 {
+        kind = .WINDOW
+    }
+    if kind == .WINDOW && line.session.count == 1 {
+        kind = .SESSION
+    }
+    switch kind {
+    case .SESSION:
+        CommandRunText(c, fmt.tprintf("kill-session -t '$%d'", line.item.session))
+    case .WINDOW:
+        CommandRunText(c, fmt.tprintf("kill-window -t '$%d:%d'", line.item.session, line.window.index))
+    case .PANE:
+        CommandRunText(c, fmt.tprintf("kill-pane -t %%%d", line.item.pane))
+    }
+}
+
+// The question on the status line while one is open.
+TreeQuestion :: proc(t: ^Tree, sv: ^Server) -> string {
+    if !t.open || !t.asking {
+        return ""
+    }
+    lines, at := TreeNow(t, sv)
+    if len(lines) == 0 {
+        return ""
+    }
+    line: TreeLine = lines[at]
+    switch line.item.kind {
+    case .SESSION:
+        return fmt.tprintf("Kill session %s? ", line.name)
+    case .WINDOW:
+        return fmt.tprintf("Kill window %s? ", line.name)
+    case .PANE:
+        return fmt.tprintf("Kill pane %s? ", line.name)
+    }
+    return ""
+}
+
+// A key while the tree is open (after the prefix key keys do what they always do).
+TreeKey :: proc(c: ^CommandContext, key: tui.Key) {
+    t: ^Tree = &c.tree
+    lines, at := TreeNow(t, c.home.server)
+    if len(lines) == 0 {
+        return
+    }
+    line: TreeLine = lines[at]
+    if t.asking {
+        t.asking = false
+        if TreeIs(key, "y") || TreeIs(key, "Y") {
+            TreeKill(c, line)
+        }
+        return
+    }
+    // the digits and then M-a to M-z choose a line
+    chosen: int = -1
+    if key.code == .CHARACTER && key.modifiers == {} && key.character >= '0' && key.character <= '9' {
+        chosen = int(key.character - '0')
+    } else if key.code == .CHARACTER && key.modifiers == {.ALT} && key.character >= 'a' && key.character <= 'z' {
+        chosen = 10 + int(key.character - 'a')
+    }
+    if chosen >= 0 {
+        if chosen < len(lines) {
+            TreeChoose(c, lines[chosen])
+        }
+        return
+    }
+    rows: int = (c.rows if c.rows > 0 else c.home.rows + StatusRows(c.home)) - StatusRows(c.home)
+    page: int = TreeHeight(t.preview, rows, len(lines))
+    switch {
+    case TreeIs(key, "q") || TreeIs(key, "Escape") || TreeIs(key, "C-g"):
+        t.open = false
+    case TreeIs(key, "Enter"):
+        TreeChoose(c, line)
+    case TreeIs(key, "Up") || TreeIs(key, "k") || TreeIs(key, "C-p"):
+        TreeMove(t, lines, at - 1 if at > 0 else len(lines) - 1)
+    case TreeIs(key, "Down") || TreeIs(key, "j") || TreeIs(key, "C-n"):
+        TreeMove(t, lines, (at + 1) % len(lines))
+    case TreeIs(key, "PPage") || TreeIs(key, "C-b"):
+        TreeMove(t, lines, at - page)
+    case TreeIs(key, "NPage") || TreeIs(key, "C-f"):
+        TreeMove(t, lines, at + page)
+    case TreeIs(key, "g") || TreeIs(key, "Home"):
+        TreeMove(t, lines, 0)
+    case TreeIs(key, "G") || TreeIs(key, "End"):
+        TreeMove(t, lines, len(lines) - 1)
+    case TreeIs(key, "Left") || TreeIs(key, "h") || TreeIs(key, "-"):
+        // an item with nothing to hide goes to the one it is in
+        to: int = at if line.children && line.expanded else line.parent
+        if to < 0 {
+            TreeMove(t, lines, max(at - 1, 0))
+        } else {
+            TreeSetExpanded(t, lines[to].item, false)
+            TreeMove(t, lines, to)
+        }
+    case TreeIs(key, "Right") || TreeIs(key, "l") || TreeIs(key, "+"):
+        if !line.children || line.expanded {
+            TreeMove(t, lines, min(at + 1, len(lines) - 1))
+        } else {
+            TreeSetExpanded(t, line.item, true)
+        }
+    case TreeIs(key, "M--") || TreeIs(key, "M-+"):
+        for other in lines {
+            if other.item.kind == .SESSION {
+                TreeSetExpanded(t, other.item, TreeIs(key, "M-+"))
+            }
+        }
+        // the cursor goes to its session when what it was on is hidden
+        if line.item.kind != .SESSION && TreeIs(key, "M--") {
+            t.current = {kind = .SESSION, session = line.item.session}
+        }
+    case TreeIs(key, "x"):
+        t.asking = true
+    case TreeIs(key, "v"):
+        switch t.preview {
+        case .OFF:
+            t.preview = .BIG
+        case .NORMAL:
+            t.preview = .OFF
+        case .BIG:
+            t.preview = .NORMAL
+        }
+    case TreeIs(key, "O"):
+        t.sort = .NAME if t.sort == .INDEX else .INDEX
+    case TreeIs(key, "r"):
+        t.reversed = !t.reversed
+    case TreeIs(key, "<"):
+        t.scroll -= 1
+    case TreeIs(key, ">"):
+        t.scroll += 1
+    }
+}
+
+// The mouse while the tree is open, `y` counted from the top of the tree: the wheel moves, a click selects a line, a second one chooses it.
+TreeMouse :: proc(c: ^CommandContext, mouse: tui.Mouse) {
+    t: ^Tree = &c.tree
+    lines, at := TreeNow(t, c.home.server)
+    if len(lines) == 0 || t.asking {
+        return
+    }
+    #partial switch mouse.kind {
+    case .WHEEL_UP:
+        TreeMove(t, lines, at - 1)
+    case .WHEEL_DOWN:
+        TreeMove(t, lines, at + 1)
+    case .PRESS:
+        rows: int = (c.rows if c.rows > 0 else c.home.rows + StatusRows(c.home)) - StatusRows(c.home)
+        i: int = t.offset + mouse.y
+        if mouse.button != .LEFT || mouse.y < 0 || mouse.y >= TreeHeight(t.preview, rows, len(lines)) || i >= len(lines) {
+            return
+        }
+        now: time.Tick = time.tick_now()
+        again: bool = i == t.pressed_line && time.tick_diff(t.pressed, now) < MOUSE_DOUBLE_CLICK
+        TreeMove(t, lines, i)
+        t.pressed, t.pressed_line = now, i
+        if again {
+            TreeChoose(c, lines[i])
+        }
+    }
+}
+
+// What follows the name on a line.
+@(private)
+TreeText :: proc(t: ^Tree, line: TreeLine) -> string {
+    format: string = string(t.format[:t.format_length])
+    if format == "" {
+        switch line.item.kind {
+        case .SESSION:
+            format = "#{session_windows} windows#{?session_attached, (attached),}"
+        case .WINDOW:
+            format = "#{window_name}#{window_flags}" +
+                "#{?#{&&:#{==:#{window_panes},1},#{&&:#{pane_title},#{!=:#{pane_title},#{host_short}}}},: \"#{pane_title}\",}"
+        case .PANE:
+            format = "#{pane_current_command}#{?pane_active,*,}#{?#{&&:#{pane_title},#{!=:#{pane_title},#{host_short}}},: \"#{pane_title}\",}"
+        }
+    }
+    w: ^Window = line.window if line.window != nil else line.session.current
+    return FormatExpand({line.session, w, line.pane}, format)
+}
+
+// The tree on the rows from `y`, `rows` of them, over the whole width.
+TreeDraw :: proc(tree: ^Tree, sv: ^Server, t: ^tui.Tui, y: int, rows: int) {
+    lines, at := TreeNow(tree, sv)
+    if len(lines) == 0 || rows <= 0 {
+        return
+    }
+    width: int = t.columns
+    height: int = TreeHeight(tree.preview, rows, len(lines))
+    tree.offset = clamp(tree.offset, max(at - height + 1, 0), at)
+    s: ^Session = lines[at].session
+    selected: tui.Style = StyleOption(&s.current.options, {s, s.current, -1}, "mode-style", {})
+
+    // the keys of the lines are as wide as the widest one, the names of windows and panes end in one column
+    key_width: int = 4 if len(lines) <= 10 else 6
+    names: [3]int
+    for line in lines {
+        if line.depth > 0 {
+            names[line.depth] = max(names[line.depth], len(line.name))
+        }
+    }
+    for row in 0 ..< height {
+        i: int = tree.offset + row
+        if i >= len(lines) {
+            break
+        }
+        line: TreeLine = lines[i]
+        b: strings.Builder = strings.builder_make(context.temp_allocator)
+        if i < 10 {
+            fmt.sbprintf(&b, "(%d)", i)
+        } else if i < 36 {
+            fmt.sbprintf(&b, "(M-%c)", rune('a' + i - 10))
+        }
+        for strings.builder_len(b) < key_width {
+            strings.write_byte(&b, ' ')
+        }
+        symbol: string = "" if !line.children else "- " if line.expanded else "+ "     // only panes have nothing under them
+        if line.depth > 0 {
+            for _ in 1 ..< line.depth {
+                strings.write_string(&b, "    " if lines[line.parent].last else "│   ")
+            }
+            strings.write_string(&b, "└─> " if line.last else "├─> ")
+        }
+        strings.write_string(&b, symbol)
+        for _ in len(line.name) ..< names[line.depth] {
+            strings.write_byte(&b, ' ')
+        }
+        strings.write_string(&b, line.name)
+        strings.write_string(&b, ": ")
+
+        style: tui.Style = selected if i == at else tui.Style{}
+        if i == at {
+            for x in 0 ..< width {
+                tui.TuiPut(t, x, y + row, ' ', style)
+            }
+        }
+        x: int = tui.TuiTextWidth(strings.to_string(b))
+        tui.TuiText(t, 0, y + row, strings.to_string(b), style)
+        for segment in StyleSegments(TreeText(tree, line), style) {
+            tui.TuiText(t, x, y + row, segment.text, segment.style)
+            x += tui.TuiTextWidth(segment.text)
+        }
+    }
+    tui.TuiCursor(t, 0, y + at - tree.offset, false)
+
+    if tree.preview == .OFF || rows <= 4 || height < 2 || rows - height <= 4 || width <= 4 {
+        return
+    }
+    top: int = y + height
+    tui.TuiBox(t, tui.TuiRect(0, top, width, rows - height), .SINGLE, {})
+    sorting: string = "index" if tree.sort == .INDEX else "name"
+    title: string = fmt.tprintf(" %s (sort: %s%s) ", lines[at].name, sorting, ", reversed" if tree.reversed else "")
+    if width - 2 >= tui.TuiTextWidth(title) - 1 {
+        tui.TuiText(t, 1, top, title, {})
+    }
+    TreePreviewDraw(tree, t, lines[at], tui.TuiRect(2, top + 1, width - 4, rows - height - 2))
+}
+
+// The screen of a pane in `area`, around its cursor (tmux's `screen_write_preview`).
+@(private)
+PreviewPane :: proc(t: ^tui.Tui, p: ^Pane, area: tui.Rect) {
+    from_x, from_y: int
+    if .CURSOR_VISIBLE in p.vt.modes {
+        from_x = 0 if p.vt.cursor.x < area.width / 3 else p.vt.cursor.x - area.width / 3
+        from_y = 0 if p.vt.cursor.y < area.height / 3 else p.vt.cursor.y - area.height / 3
+        from_x = clamp(from_x, 0, max(p.vt.columns - area.width, 0))
+        from_y = clamp(from_y, 0, max(p.vt.rows - area.height, 0))
+    }
+    for row in 0 ..< min(area.height, p.vt.rows - from_y) {
+        cells: []tui.Cell = vt_lib.VtRow(&p.vt, from_y + row)
+        vt_lib.VtDrawRow(&p.vt, t, cells[from_x:min(from_x + area.width, len(cells))], area.x, area.y + row)
+    }
+}
+
+@(private)
+PreviewLabel :: proc(t: ^tui.Tui, area: tui.Rect, label: string, style: tui.Style) {
+    length: int = tui.TuiTextWidth(label)
+    if area.width == 0 || area.height == 1 || length > area.width {
+        return
+    }
+    x: int = (area.width - length + 1) / 2
+    y: int = (area.height + 1) / 2
+    if x > 1 && x + length < area.width - 1 && area.height >= 3 {
+        box: tui.Rect = tui.TuiRect(area.x + x - 1, area.y + y - 1, length + 2, 3)
+        tui.TuiFill(t, box, ' ', {})
+        tui.TuiBox(t, box, .SINGLE, {})
+    }
+    tui.TuiText(t, area.x + x, area.y + y, label, style)
+}
+
+@(private)
+PreviewColour :: proc(s: ^Session, option: string) -> (style: tui.Style) {
+    if color, ok := ColorFromName(OptionText(&s.options, option)); ok {
+        style.fg = color
+    }
+    return
+}
+
+// A pane alone; the windows of a session or the panes of a window side by side, as many as are 24 wide, around the current one.
+@(private)
+TreePreviewDraw :: proc(tree: ^Tree, t: ^tui.Tui, line: TreeLine, area: tui.Rect) {
+    if area.width <= 0 || area.height <= 0 {
+        return
+    }
+    if line.pane >= 0 {
+        PreviewPane(t, line.window.panes[line.pane], area)
+        return
+    }
+    s: ^Session = line.session
+    w: ^Window = line.window
+    total, current: int
+    if w == nil {
+        total = s.count
+        for other, i in s.windows[:s.count] {
+            if other == s.current {
+                current = i
+            }
+        }
+    } else {
+        total, current = w.count, w.active
+    }
+    visible: int = max(area.width / 24, 1) if area.width / total < 24 else total
+    start: int = 0 if current < visible else total - visible if current >= total - visible else current - visible / 2
+    tree.scroll = clamp(tree.scroll, -start, total - start - visible)
+    start += tree.scroll
+    left, right: bool = start != 0, start + visible != total
+    arrows: int = (3 if left else 0) + (3 if right else 0)
+    if arrows > 0 && area.width <= arrows {
+        left, right, arrows = false, false, 0
+    }
+    each: int = (area.width - arrows) / visible
+    remaining: int = area.width - arrows - visible * each
+    if each == 0 {
+        return
+    }
+    Divider :: proc(t: ^tui.Tui, x: int, area: tui.Rect) {
+        for y in 0 ..< area.height {
+            tui.TuiPut(t, x, area.y + y, '│', {})
+        }
+    }
+    if left {
+        Divider(t, area.x + 2, area)
+        tui.TuiPut(t, area.x, area.y + area.height / 2, '<', {})
+    }
+    if right {
+        Divider(t, area.x + area.width - 3, area)
+        tui.TuiPut(t, area.x + area.width - 1, area.y + area.height / 2, '>', {})
+    }
+    for i in 0 ..< visible {
+        place: int = start + i
+        width: int = each + remaining if i == visible - 1 else each - 1
+        part: tui.Rect = tui.TuiRect(area.x + (3 if left else 0) + i * each, area.y, width, area.height)
+        style: tui.Style = PreviewColour(s, "display-panes-active-colour" if place == current else "display-panes-colour")
+        label: string
+        if w == nil {
+            window: ^Window = s.windows[place]
+            PreviewPane(t, WindowActive(window), part)
+            label = fmt.tprintf(" %d:%s ", window.index, FormatExpand({s, window, -1}, "#{window_name}"))
+            if tui.TuiTextWidth(label) > width {
+                label = fmt.tprintf(" %d ", window.index)
+            }
+        } else {
+            PreviewPane(t, w.panes[place], part)
+            label = fmt.tprintf(" %d ", place + OptionNumber(&w.options, "pane-base-index"))
+        }
+        PreviewLabel(t, part, label, style)
+        if i != visible - 1 {
+            Divider(t, part.x + width, area)
+        }
+    }
+}
+
+// The tree as tmux 3.6 shows it for the same sessions, and what the keys do in it.
+@(test)
+ChooseTreeTest :: proc(t: ^testing.T) {
+    when ODIN_OS == .Windows {
+        command: []string = {"cmd", "/c", "ping -n 30 127.0.0.1 >nul"}
+    } else {
+        command: []string = {"/bin/sh", "-c", "sleep 30"}
+    }
+    sv: Server
+    ServerInit(&sv, context.allocator)
+    sv.command, sv.history_lines = command, 10
+    defer ServerDestroy(&sv)
+    bindings: Bindings
+    c: CommandContext = {server = &sv, bindings = &bindings, attached = true}
+    testing.expect(t, CommandRunDefaults(&c), c.message)
+    for text in ([]string{
+        "new-session -d -x 80 -y 24 -s alpha -n edit", "split-window -h -t alpha:", "new-window -d -n logs -t alpha:",
+        "new-session -d -x 80 -y 24 -s beta -n sh", "switch-client -t alpha",
+    }) {
+        testing.expect(t, CommandRunText(&c, text), c.message)
+    }
+
+    // the tree as lines of text, without what follows the names
+    Shown :: proc(c: ^CommandContext) -> string {
+        backend: tui.MemoryBackend
+        tui.MemoryBackendInit(&backend, 80, 24, context.temp_allocator)
+        screen: tui.Tui
+        cells: []tui.Cell = make([]tui.Cell, 80 * 24 * 2, context.temp_allocator)
+        output: [4096]byte
+        events: [8]tui.Event
+        paste: [64]byte
+        tui.TuiInit(&screen, {backend = tui.TuiMemoryBackend(&backend), cells = cells, output = output[:], events = events[:], paste = paste[:]})
+        defer tui.TuiClose(&screen)
+        TreeDraw(&c.tree, c.server, &screen, 0, 23)
+        out: strings.Builder = strings.builder_make(context.temp_allocator)
+        row: [512]byte
+        for y in 0 ..< 23 {
+            text: string = tui.TuiRowText(&screen, y, row[:])
+            if !strings.has_prefix(text, "(") && !strings.has_prefix(text, "┌") {
+                continue
+            }
+            if colon := strings.index(text, ": "); colon >= 0 && text[0] == '(' {
+                text = text[:colon]
+            }
+            fmt.sbprintfln(&out, "%d %s", y, strings.trim_right(text, " ─┐"))
+        }
+        return strings.to_string(out)
+    }
+    Press :: proc(c: ^CommandContext, name: string) {
+        key, _ := KeyFromName(name)
+        prefix: bool
+        ClientKey(c, key, &prefix)
+    }
+
+    testing.expect(t, CommandRunText(&c, "choose-tree -Zw"), c.message)
+    testing.expect_value(t, Shown(&c), "0 (0) - alpha\n1 (1) ├─> + 0\n2 (2) └─> + 1\n3 (3) - beta\n4 (4) └─> + 0\n11 ┌ 0 (sort: index)\n")
+    Press(&c, "Right")
+    testing.expect_value(t, Shown(&c),
+        "0 (0) - alpha\n1 (1) ├─> - 0\n2 (2) │   ├─> 0\n3 (3) │   └─> 1\n4 (4) └─> + 1\n5 (5) - beta\n6 (6) └─> + 0\n11 ┌ 0 (sort: index)\n")
+    Press(&c, "v")
+    testing.expect(t, !strings.contains(Shown(&c), "┌"))
+    Press(&c, "Left")
+    testing.expect_value(t, Shown(&c), "0 (0) - alpha\n1 (1) ├─> + 0\n2 (2) └─> + 1\n3 (3) - beta\n4 (4) └─> + 0\n")
+    Press(&c, "Left")                                    // from a window that shows nothing to its session
+    testing.expect_value(t, Shown(&c), "0 (0) + alpha\n1 (1) - beta\n2 (2) └─> + 0\n")
+
+    // a digit chooses a line
+    Press(&c, "2")
+    testing.expect(t, !c.tree.open)
+    testing.expect_value(t, c.home.name, "beta")
+
+    testing.expect(t, CommandRunText(&c, "choose-tree -Zs"), c.message)
+    testing.expect_value(t, Shown(&c), "0 (0) + alpha\n1 (1) + beta\n11 ┌ beta (sort: index)\n")
+    Press(&c, "k")
+    Press(&c, "Right")
+    Press(&c, "j")
+    Press(&c, "j")                                       // alpha:1
+    Press(&c, "Enter")
+    testing.expect_value(t, c.home.name, "alpha")
+    testing.expect_value(t, c.home.current.index, 1)
+
+    // a click selects a line, a second one on it chooses it
+    testing.expect(t, CommandRunText(&c, "set -g mouse on"), c.message)
+    testing.expect(t, CommandRunText(&c, "choose-tree -Zs"), c.message)
+    click: tui.Mouse = {kind = .PRESS, button = .LEFT, x = 3, y = 1}
+    ClientMouse(&c, click)
+    testing.expect(t, c.tree.open && c.tree.current.session != c.home.id)
+    ClientMouse(&c, click)
+    testing.expect(t, !c.tree.open)
+    testing.expect_value(t, c.home.name, "beta")
+    testing.expect(t, CommandRunText(&c, "switch-client -t alpha"), c.message)
+
+    // only "y" kills; a session whose only window goes with it
+    testing.expect(t, CommandRunText(&c, "choose-tree -Zw"), c.message)
+    Press(&c, "G")
+    Press(&c, "x")
+    testing.expect_value(t, TreeQuestion(&c.tree, &sv), "Kill window 0? ")
+    Press(&c, "n")
+    testing.expect_value(t, sv.count, 2)
+    Press(&c, "x")
+    Press(&c, "y")
+    testing.expect_value(t, sv.count, 1)
+    testing.expect(t, c.tree.open && !c.quit)
+    testing.expect_value(t, Shown(&c), "0 (0) - alpha\n1 (1) ├─> + 0\n2 (2) └─> + 1\n11 ┌ 1 (sort: index)\n")
+
+    // a pane of a window, and the window when it was the last one
+    Press(&c, "k")
+    Press(&c, "Right")
+    Press(&c, "j")
+    Press(&c, "x")
+    testing.expect_value(t, TreeQuestion(&c.tree, &sv), "Kill pane 0? ")
+    Press(&c, "y")
+    testing.expect_value(t, c.home.windows[0].count, 1)
+    Press(&c, "Escape")
+    testing.expect(t, !c.tree.open)
+
+    // the only window of a session takes the session with it, from anywhere; `new-window -k` can replace it
+    testing.expect(t, CommandRunText(&c, "new-session -d -s gone"), c.message)
+    testing.expect(t, CommandRunText(&c, "kill-window -t gone:0"), c.message)
+    testing.expect(t, sv.count == 1 && !c.quit)
+    testing.expect(t, CommandRunText(&c, "new-session -d -s gone"), c.message)
+    testing.expect(t, CommandRunText(&c, "kill-pane -t gone:0.0"), c.message)
+    testing.expect(t, sv.count == 1 && !c.quit)
+    testing.expect(t, CommandRunText(&c, "new-session -d -s kept"), c.message)
+    testing.expect(t, CommandRunText(&c, "new-window -d -k -t kept:0 -n again"), c.message)
+    testing.expect(t, sv.count == 2 && !c.quit)
+    kept: ^Session = ServerFindName(&sv, "kept")
+    testing.expect(t, kept != nil && kept.count == 1 && kept.current != nil && kept.current.name == "again")
+    testing.expect(t, CommandRunText(&c, "kill-session -t kept"), c.message)
+
+    // the filter leaves the others out, a template gets the target
+    testing.expect(t, CommandRunText(&c, "choose-tree -f '#{==:#{window_name},edit}' \"rename-window -t '%%' picked\""), c.message)
+    testing.expect_value(t, Shown(&c), "0 (0) - alpha\n1 (1) └─> - 0\n2 (2)     └─> 0\n11 ┌ alpha (sort: index)\n")
+    Press(&c, "1")
+    testing.expect_value(t, c.home.windows[0].name, "picked")
+}

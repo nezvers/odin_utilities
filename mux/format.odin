@@ -969,6 +969,8 @@ FormatFind :: proc(ctx: FormatContext, name: string) -> (value: string, ok: bool
         switch name {
         case "pane_start_path":
             return p.folder, true
+        case "pane_current_command":
+            return p.name, true
         case "pane_current_path":
             return PaneFolder(p), true
         case "pane_id":
