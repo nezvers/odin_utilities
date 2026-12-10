@@ -224,6 +224,7 @@ CommandContext :: struct {
     copied: string,                                      // what a copy command took, for the client's clipboard (temp memory)
     mouse: MouseState,                                   // the client's buttons and clicks (`mouse.odin`)
     prompt: Prompt,                                      // the client's `command-prompt` or `confirm-before`, while it is open
+    tree: Tree,                                          // the client's `choose-tree`, while it is open
 }
 
 // tmux's default `prefix` table (the part of it that exists here), as the text tmux has in `key-bindings.c`.
@@ -245,6 +246,8 @@ bind-key M-5 select-layout tiled
 bind-key C-o rotate-window
 bind-key M-o rotate-window -D
 bind-key . command-prompt -T target "move-window -t '%%'"
+bind-key s choose-tree -Zs
+bind-key w choose-tree -Zw
 bind-key x confirm-before -p "kill-pane #P? (y/n)" kill-pane
 bind-key : command-prompt
 bind-key [ copy-mode
@@ -436,7 +439,7 @@ CommandKnown :: proc(name: string) -> bool {
         "split-window splitw kill-pane killp select-pane selectp resize-pane resizep kill-session rename-session rename has-session has switch-client switchc copy-mode " +
         "send-keys send paste-buffer pasteb set-buffer setb show-buffer showb command-prompt confirm-before confirm display-message display list-windows lsw " +
         "list-panes lsp show-window-options showw detach-client detach attach-session attach select-layout selectl next-layout nextl previous-layout prevl " +
-        "swap-pane swapp rotate-window rotatew last-pane lastp break-pane breakp join-pane joinp move-pane movep move-window movew swap-window swapw send-prefix refresh-client refresh "
+        "swap-pane swapp rotate-window rotatew last-pane lastp break-pane breakp join-pane joinp move-pane movep move-window movew swap-window swapw send-prefix refresh-client refresh choose-tree "
     return strings.contains(NAMES, strings.concatenate({" ", name, " "}, context.temp_allocator))
 }
 
@@ -495,6 +498,8 @@ CommandRunOne :: proc(c: ^CommandContext, words: []string) -> bool {
         return CmdHasSession(c, args)
     case "switch-client", "switchc":
         return CmdSwitchClient(c, args)
+    case "choose-tree":
+        return CmdChooseTree(c, args)
     case "copy-mode":
         return CmdCopyMode(c, args)
     case "send-keys", "send":
@@ -761,10 +766,11 @@ CmdKillPane :: proc(c: ^CommandContext, args: []string) -> bool {
     }
     if w.count == 1 && c.session != nil {
         // the last pane of a window takes the window with it (the session ends with its last window)
-        if !SessionKillWindow(c.session, w) {
-            c.quit = true
+        if SessionKillWindow(c.session, w) {
+            c.window = c.session.current
+        } else {
+            SessionEmptied(c, c.session)
         }
-        c.window = c.session.current
         return true
     }
     if !WindowClosePane(w, index) {
@@ -928,15 +934,19 @@ CmdNewWindow :: proc(c: ^CommandContext, args: []string) -> bool {
             }
         }
     }
+    start: PaneStart = PaneStartFor(c, &a, s, s.current)
     if a.present['k'] && index >= 0 {
-        if existing := SessionFind(s, index); existing != nil && !SessionKillWindow(s, existing, false) {
-            c.quit = true
-            return true
+        // the only window of the session may go: the new one takes its place
+        if existing := SessionFind(s, index); existing != nil {
+            SessionKillWindow(s, existing, false)
         }
     }
     window: ^Window
-    window, reason = SessionNewWindow(s, index, a.value['n'], nil, !a.present['d'], PaneStartFor(c, &a, s, s.current))
+    window, reason = SessionNewWindow(s, index, a.value['n'], nil, !a.present['d'] || s.count == 0, start)
     if window == nil {
+        if s.count == 0 {
+            SessionEmptied(c, s)
+        }
         c.message = fmt.tprintf("create window failed: %s", reason)
         return false
     }
@@ -1021,7 +1031,8 @@ CmdKillWindow :: proc(c: ^CommandContext, args: []string) -> bool {
             SessionRenumber(s)
         }
     } else if !SessionKillWindow(s, window) {
-        c.quit = true
+        SessionEmptied(c, s)
+        return true
     }
     c.window = s.current
     return true
@@ -2046,7 +2057,7 @@ CommandRunTest :: proc(t: ^testing.T) {
     bindings: Bindings
     c: CommandContext = {window = &w, bindings = &bindings}
     testing.expect(t, CommandRunDefaults(&c), c.message)
-    testing.expect_value(t, bindings.count, 148)
+    testing.expect_value(t, bindings.count, 150)
     // same strings as tmux 3.6 gives for these commands (see tool/layoutdiff)
     testing.expect(t, CommandRunText(&c, "split-window -h; split-window -v"), c.message)
     testing.expect_value(t, LayoutDump(&w.layout), "d67e,80x24,0,0{40x24,0,0,0,39x24,41,0[39x12,41,0,1,39x11,41,13,2]}")

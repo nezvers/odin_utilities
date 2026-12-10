@@ -70,6 +70,22 @@ As in tmux, with its default keys: `swap-pane` (`{` `}`), `rotate-window` (`C-o`
 
 A configuration can bind and unbind the mouse's names (`WheelUpPane`, `MouseDragEnd1Pane`) without an error, but the bindings are not kept: the mouse does what tmux does by default.
 
+### Picking a session, window or pane
+
+`prefix w` (windows) and `prefix s` (sessions) open tmux's `choose-tree` over the window: a tree with a preview of what the cursor is on. `Enter` or the number in front of a line goes there, a double click too.
+
+| Keys | |
+|---|---|
+| `Up` `Down` `k` `j`, `PageUp` `PageDown`, `g` `G` | move |
+| `Right` `l` `+`, `Left` `h` `-`, `M-+` `M--` | open and close a branch, or all of them |
+| `x` then `y` | kill the session, window or pane |
+| `v` | preview: off, large, normal |
+| `O`, `r` | sort by number or name, reversed |
+| `<` `>` | show more of the windows or panes in the preview |
+| `q` `Escape` | leave |
+
+The command takes `-s -w -N -r -O -F -f -t` and a template (`choose-tree "kill-window -t '%%'"`). Unlike tmux it belongs to the client, not to a pane, and always covers the whole window (as with `-Z`, which the default keys have). Not there: search and filter keys (`/` `f`), tags (`t` `X` `:`), marks, reordering with `J` `K`.
+
 ### Zoom
 
 Ctrl+B then `z` (`resize-pane -Z`) gives the active pane the whole window and back; the status line marks the window with `Z`. Another pane, a split or a closed pane ends it, as in tmux; `select-pane -Z` and `split-window -Z` keep it.
