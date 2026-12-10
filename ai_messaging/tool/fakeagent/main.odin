@@ -6,6 +6,7 @@
 //   on the channel the way the agent's MCP server would (the control door named in the --mcp-config file):
 //     stream:<text> (the text in fragments of 4 bytes, ASCII, then whole)
 //     think:<ms> (reports 204 tokens of thought, waits, answers)
+//     hang (sends a thought and waits for the next line, an interrupt: ends the turn as Claude Code does then)
 //     say:<text>   tell:<name>:<text>   send:<name>:<path>   inbox   who   prompt (prints the system prompt file)   die (exits)
 //     then it prints the answer of the door as a second assistant text
 // The end of its input ends it.
@@ -76,6 +77,10 @@ Say :: proc(text: string) {
 }
 
 Handle :: proc(line: string, address: string, token: string, prompt_path: string) {
+    if strings.contains(line, `"type":"control_request"`) {
+        Print(`{"type":"result","subtype":"error_during_execution","is_error":true,"total_cost_usd":0.001}`)
+        return
+    }
     value, parse_error := json.parse(transmute([]byte)line, .JSON, false, context.temp_allocator)
     if parse_error != .None {
         return
@@ -146,6 +151,10 @@ Handle :: proc(line: string, address: string, token: string, prompt_path: string
         milliseconds, _ := strconv.parse_int(command[6:])
         time.sleep(time.Duration(milliseconds) * time.Millisecond)
         Say("thought")
+    case command == "hang":
+        Print(`{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}}`)
+        Print(`{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"pondering"}}}`)
+        return                                           // no result: it waits to be interrupted
     case strings.has_prefix(command, "stream:"):
         // as Claude Code with --include-partial-messages: the fragments, then the whole block, then its end
         text: string = command[7:]

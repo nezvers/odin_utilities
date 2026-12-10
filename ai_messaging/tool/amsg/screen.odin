@@ -4,6 +4,7 @@ import "base:runtime"
 
 import "core:fmt"
 import "core:os"
+import "core:strconv"
 import "core:strings"
 import "core:sync"
 import "core:testing"
@@ -28,7 +29,8 @@ PARTIAL_MAX :: 16 * 1024
 QUESTION_MAX :: 4096
 HISTORY_SLOTS :: 64
 HISTORY_ENTRY :: 2048                                    // a longer message is not kept for Up
-PROMPT :: "› "
+PROMPT :: "> "
+THOUGHT_ROWS_MAX :: 3
 // the look of Claude Code: its orange marks the agent, what the person typed sits on a grey band
 AGENT_COLOR :: "#d77757"
 CODE_COLOR :: "#b1b9f9"
@@ -59,6 +61,9 @@ Screen :: struct {
     agent_label: [160]u8,                                // who, for another member's agent
     agent_label_length: int,
 
+    reading: bool,                                       // the tool call shown last was a Read: only the count of its lines is shown
+    folder: [1024]u8,                                    // the agent's folder, absolute: paths in it are shown from there
+    folder_length: int,
     busy: bool,                                          // an agent works on an answer
     busy_since: time.Tick,
 
@@ -196,6 +201,94 @@ AgentMarkup :: proc(line: string, fenced: ^bool) -> string {
     return strings.to_string(out)
 }
 
+// A tool call as Claude Code titles it: "run: git status" is Bash(git status). "" when it is none of the calls known. Temp memory.
+ActionTitle :: proc(line: string) -> string {
+    rest: string = strings.trim_prefix(strings.trim_prefix(line, "agent: "), "agent ")
+    for call in ([?][2]string{{"run: ", "Bash"}, {"read ", "Read"}, {"change ", "Update"}, {"write ", "Write"}, {"append to ", "Append"}, {"list ", "List"}, {"search for ", "Search"}, {"search ", "Search"}, {"find files ", "Glob"}}) {
+        if strings.has_prefix(rest, call[0]) {
+            return fmt.tprintf("%s(%s)", call[1], strings.trim_space(rest[len(call[0]):]))
+        }
+    }
+    return ""
+}
+
+// `text` with the paths below `folder` written from there, as Claude Code shows them. Temp memory.
+ShortPaths :: proc(text: string, folder: string) -> string {
+    if folder == "" {
+        return text
+    }
+    out: string = text
+    for separator in ([2]string{"/", "\\"}) {
+        out, _ = strings.replace_all(out, strings.concatenate({folder, separator}, context.temp_allocator), "", context.temp_allocator)
+    }
+    return out
+}
+
+// "Read 3 lines" for what a Read gave back (its numbered lines, cut by `ViewLines` with the count of the rest).
+ReadSummary :: proc(text: string) -> string {
+    rest: string = text
+    lines, empty: int
+    for line in strings.split_lines_iterator(&rest) {
+        if strings.has_prefix(line, "(") && strings.has_suffix(line, " more lines)") {
+            more, _ := strconv.parse_int(line[1:len(line) - len(" more lines)")])
+            lines += more
+            continue
+        }
+        lines += 1
+        // the empty line behind the last line break of a file
+        empty = empty + 1 if strings.trim_left(line, " 0123456789\t→") == "" else 0
+    }
+    lines -= min(empty, 1)
+    return fmt.tprintf("Read %d %s", lines, "line" if lines == 1 else "lines")
+}
+
+// The folder the paths of the agent's calls are shown from: where your own agent works, or the folder a borrowed one works in here.
+ScreenFolder :: proc() {
+    folder: string = session.embed.folder if session.embed.borrow != .NONE else session.config.agent_dir
+    full, error := os.get_absolute_path(folder if folder != "" else ".", context.temp_allocator)
+    scr.folder_length = copy(scr.folder[:], full if error == nil else "")
+}
+
+// What a tool call of the agent does: a green dot and its name, and under it the lines that change.
+ScreenAction :: proc(text: string) {
+    if widgets.LogCount(&scr.log) > 0 {
+        widgets.LogAppend(&scr.log, "")
+    }
+    rest: string = ShortPaths(text, string(scr.folder[:scr.folder_length]))
+    first: bool = true
+    for line in strings.split_lines_iterator(&rest) {
+        if first {
+            first = false
+            title: string = ActionTitle(line)
+            scr.reading = strings.has_prefix(title, "Read(")
+            name, _, argument := strings.partition(title, "(")
+            if title == "" {
+                // (a space that does not break: a long name must not leave the dot alone on its line)
+                widgets.LogAppend(&scr.log, fmt.tprintf("[green]●[/]\u00a0%s", MarkupEscape(strings.trim_prefix(line, "agent: "))))
+            } else {
+                widgets.LogAppend(&scr.log, fmt.tprintf("[green]●[/]\u00a0[b]%s[/](%s", name, MarkupEscape(argument)))
+            }
+            continue
+        }
+        color: string = "red" if strings.has_prefix(line, "- ") else "green" if strings.has_prefix(line, "+ ") else "dim"
+        widgets.LogAppend(&scr.log, fmt.tprintf("     [%s]%s[/]", color, MarkupEscape(line)))
+    }
+}
+
+// The start of what a call gave back, under it.
+ScreenOutput :: proc(text: string) {
+    rest: string = ShortPaths(text, string(scr.folder[:scr.folder_length]))
+    if scr.reading && text != ai.AGENT_INTERRUPTED && !strings.has_prefix(text, "error") {
+        rest = ReadSummary(text)
+    }
+    scr.reading = false
+    mark: string = "  ⎿  "
+    for line in strings.split_lines_iterator(&rest) {
+        widgets.LogAppend(&scr.log, fmt.tprintf("[dim]%s%s[/]", mark, MarkupEscape(line)))
+        mark = "     "
+    }
+}
+
 // One finished line into the log, colored by what it is. The text is the program's and other members': brackets are escaped, it is never markup.
 @(private = "file")
 ScreenLine :: proc(line: string, agent: bool = false) {
@@ -207,7 +300,6 @@ ScreenLine :: proc(line: string, agent: bool = false) {
         }
         scr.agent_first = false
         if widgets.LogCount(&scr.log) > 0 {
-            widgets.LogAppend(&scr.log, "")              // two empty lines set a report apart from what came before
             widgets.LogAppend(&scr.log, "")
         }
         rest: string = strings.trim_prefix(clean, string(scr.agent_prefix[:scr.agent_prefix_length]))
@@ -280,15 +372,19 @@ ScreenFrame :: proc(m: ^ai.Messenger) {
     ScreenCandidates(m, asking)
 
     rest: tui.Rect = tui.TuiScreenRect(t)
-    status, input_area, separator, activity, strip, log_area: tui.Rect
+    status, input_area, separator, activity, thought, strip, log_area, under: tui.Rect
     status, rest = tui.TuiRectCutBottom(rest, 1)
     if !asking {
+        under, rest = tui.TuiRectCutBottom(rest, 1)
         rows: int = clamp(widgets.TextAreaRows(&scr.input, max(rest.width - 2, 1)), 1, INPUT_ROWS_MAX)
         input_area, rest = tui.TuiRectCutBottom(rest, rows)
     }
     separator, rest = tui.TuiRectCutBottom(rest, 1)
     if ScreenBusy() && !asking {
         activity, rest = tui.TuiRectCutBottom(rest, 1)
+        if session.thought_length > 0 {
+            thought, rest = tui.TuiRectCutBottom(rest, ThoughtRows(rest.width))
+        }
     }
     if scr.partial_length > 0 {
         strip, rest = tui.TuiRectCutBottom(rest, StripRows(rest.width))
@@ -309,6 +405,12 @@ ScreenFrame :: proc(m: ^ai.Messenger) {
     widgets.UiFocus(ui, &scr.input)
 
     tui.TuiFill(t, separator, '─', ui.theme.muted)
+    if under.height > 0 {
+        tui.TuiFill(t, under, '─', ui.theme.muted)
+    }
+    if thought.height > 0 {
+        ScreenThought(thought)
+    }
     if strip.height > 0 {
         ScreenStrip(strip)
     }
@@ -338,20 +440,46 @@ ScreenBusy :: proc() -> bool {
     return busy
 }
 
-// The line that moves while an answer is on its way: "✻ Thinking… (12s · ~200 tokens)".
-ActivityText :: proc(activity: ai.AgentActivity, seconds: int, tokens: i64) -> string {
-    what: string = "Thinking"
+// The thought as one paragraph, behind "∴ " (temp memory).
+@(private = "file")
+ThoughtText :: proc() -> string {
+    line, _ := strings.replace_all(strings.trim_space(string(session.thought[:session.thought_length])), "\n", " ", context.temp_allocator)
+    return fmt.tprintf("∴ %s", line)
+}
+
+@(private = "file")
+ThoughtRows :: proc(width: int) -> int {
+    lines, _ := widgets.PenMeasure(scr.ui.glyphs[:], ThoughtText(), max(width, 1))
+    return clamp(lines, 1, THOUGHT_ROWS_MAX)
+}
+
+// The end of the summary of what the agent thinks, dim above the activity line.
+@(private = "file")
+ScreenThought :: proc(area: tui.Rect) {
+    text: string = ThoughtText()
+    lines, _ := widgets.PenMeasure(scr.ui.glyphs[:], text, max(area.width, 1))
+    style: tui.Style = scr.ui.theme.muted
+    style.attrs += {.ITALIC}
+    pen: widgets.Pen = widgets.PenBegin(&scr.terminal, area, scr.ui.glyphs[:], .WORD, base = style, scroll = max(lines - area.height, 0))
+    widgets.PenWrite(&pen, text)
+    widgets.PenFinish(&pen)
+}
+
+// The line that moves while an answer is on its way: "✻ Pondering… (12s · ↓ ~200 tokens · thinking · esc to interrupt)". The word is another one each turn,
+// as in Claude Code; the tokens are its estimate of the thought.
+ActivityText :: proc(activity: ai.AgentActivity, seconds: int, tokens: i64, word: int) -> string {
+    words: [12]string = {"Pondering", "Cogitating", "Noodling", "Percolating", "Ruminating", "Brewing", "Synthesizing", "Musing", "Churning", "Puzzling", "Simmering", "Conjuring"}
+    doing: string
     switch activity {
     case .THINKING:
+        doing = "thinking"
     case .WRITING:
-        what = "Writing"
+        doing = "writing"
     case .TOOL:
-        what = "Running a tool"
+        doing = "running a tool"
     }
-    if tokens > 0 {
-        return fmt.tprintf("%s… (%ds · ~%d thinking tokens)", what, seconds, tokens)
-    }
-    return fmt.tprintf("%s… (%ds)", what, seconds)
+    count: string = fmt.tprintf(" · ↓ ~%d tokens", tokens) if tokens > 0 else ""
+    return fmt.tprintf("%s… (%ds%s · %s · esc to interrupt)", words[word %% len(words)], seconds, count, doing)
 }
 
 @(private = "file")
@@ -373,7 +501,8 @@ ScreenActivity :: proc(area: tui.Rect) {
     }
     style: tui.Style = {fg = tui.TuiColorRgb(0xd7, 0x77, 0x57)}
     tui.TuiPut(&scr.terminal, area.x, area.y, frames[int(elapsed / (120 * time.Millisecond)) % len(frames)], style)
-    widgets.TextDraw(&scr.terminal, area.x + 2, area.y, ActivityText(activity, int(time.duration_seconds(elapsed)), tokens), style, max(area.width - 2, 0))
+    word: int = int(u64(scr.busy_since._nsec) / u64(time.Millisecond))
+    widgets.TextDraw(&scr.terminal, area.x + 2, area.y, ActivityText(activity, int(time.duration_seconds(elapsed)), tokens, word), style, max(area.width - 2, 0))
 }
 
 STRIP_ROWS_MAX :: 4
@@ -551,6 +680,9 @@ InputSpecial :: proc(key: tui.Key, asking: bool) -> bool {
         return ScreenTab(key.modifiers == {.SHIFT})
     case key.code == .ESCAPE && key.modifiers == {} && PopupVisible():
         scr.hidden_hash = scr.cand_hash
+        return true
+    case key.code == .ESCAPE && key.modifiers == {} && !asking && scr.busy:
+        ai.SessionInterrupt(session)                     // as in Claude Code
         return true
     case (key.code == .UP || key.code == .DOWN) && key.modifiers == {} && PopupVisible() && scr.cand_count > 1:
         return ScreenTab(key.code == .UP)                // the list is open: the arrows go through it as Tab does
@@ -979,27 +1111,40 @@ ScreenWriteTest :: proc(t: ^testing.T) {
     ScreenWrite("<agent> hi [b]there[/] `x[0]` **now**\nand **\n")
     ScreenAgentEnd()
     ScreenWrite("writ")
-    testing.expect_value(t, widgets.LogCount(&scr.log), 5)             // the report has two empty lines before it
+    testing.expect_value(t, widgets.LogCount(&scr.log), 4)             // an empty line before the report
     testing.expect_value(t, widgets.LogText(&scr.log, 0), "[dim]* joined[/]")
     testing.expect_value(t, widgets.LogText(&scr.log, 1), "")
-    testing.expect_value(t, widgets.LogText(&scr.log, 2), "")
-    testing.expect_value(t, widgets.LogText(&scr.log, 3), "[#d77757]●[/] [dim][/]hi [[b]there[[/] [#b1b9f9]x[[0][/] [b]now[/]")
-    testing.expect_value(t, widgets.LogText(&scr.log, 4), "  and **")
+    testing.expect_value(t, widgets.LogText(&scr.log, 2), "[#d77757]●[/] [dim][/]hi [[b]there[[/] [#b1b9f9]x[[0][/] [b]now[/]")
+    testing.expect_value(t, widgets.LogText(&scr.log, 3), "  and **")
     testing.expect_value(t, string(scr.partial[:scr.partial_length]), "writ")
     ScreenWrite("ing\n")
-    testing.expect_value(t, widgets.LogText(&scr.log, 5), "writing")
+    testing.expect_value(t, widgets.LogText(&scr.log, 4), "writing")
     testing.expect_value(t, scr.partial_length, 0)
     ScreenWrite("a\r\n\nlast\n")                         // a CR before the line break goes, an empty line stays
-    testing.expect_value(t, widgets.LogText(&scr.log, 6), "a")
-    testing.expect_value(t, widgets.LogText(&scr.log, 7), "")
-    testing.expect_value(t, widgets.LogCount(&scr.log), 9)
+    testing.expect_value(t, widgets.LogText(&scr.log, 5), "a")
+    testing.expect_value(t, widgets.LogText(&scr.log, 6), "")
+    testing.expect_value(t, widgets.LogCount(&scr.log), 8)
     fenced: bool
     testing.expect_value(t, AgentMarkup("```", &fenced), "[dim]```[/]")
     testing.expect_value(t, AgentMarkup("a **b**", &fenced), "[#b1b9f9]a **b**[/]")
     testing.expect_value(t, AgentMarkup("```", &fenced), "[dim]```[/]")
     testing.expect_value(t, AgentMarkup("## Plan", &fenced), "[b]Plan[/]")
-    testing.expect_value(t, ActivityText(.THINKING, 12, 204), "Thinking… (12s · ~204 thinking tokens)")
-    testing.expect_value(t, ActivityText(.TOOL, 3, 0), "Running a tool… (3s)")
+    testing.expect_value(t, ActivityText(.THINKING, 12, 204, 0), "Pondering… (12s · ↓ ~204 tokens · thinking · esc to interrupt)")
+    testing.expect_value(t, ActivityText(.TOOL, 3, 0, 13), "Cogitating… (3s · running a tool · esc to interrupt)")
+    testing.expect_value(t, ActionTitle("agent: run: git status"), "Bash(git status)")
+    testing.expect_value(t, ActionTitle("agent: change a.txt"), "Update(a.txt)")
+    testing.expect_value(t, ActionTitle("agent: something new"), "")
+    widgets.LogClear(&scr.log)
+    ScreenAction("agent: change a.txt\n- x = 1\n+ x = [2]")
+    ScreenOutput("done\nfine")
+    testing.expect_value(t, widgets.LogText(&scr.log, 0), "[green]●[/]\u00a0[b]Update[/](a.txt)")
+    testing.expect_value(t, widgets.LogText(&scr.log, 1), "     [red]- x = 1[/]")
+    testing.expect_value(t, widgets.LogText(&scr.log, 2), "     [green]+ x = [[2][/]")
+    testing.expect_value(t, widgets.LogText(&scr.log, 3), "[dim]  ⎿  done[/]")
+    testing.expect_value(t, widgets.LogText(&scr.log, 4), "[dim]     fine[/]")
+    testing.expect_value(t, ShortPaths("Read(C:\\w\\agent\\notes.txt)", "C:\\w\\agent"), "Read(notes.txt)")
+    testing.expect_value(t, ReadSummary("     1\talpha\n     2\tbeta\n     3"), "Read 2 lines")
+    testing.expect_value(t, ReadSummary("1  a\n2  b\n(5 more lines)"), "Read 7 lines")
 }
 
 @(test)
