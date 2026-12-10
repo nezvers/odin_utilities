@@ -1,7 +1,7 @@
 package font_karl2d
 
-// The Karl2D glue of the font library: the glyph data of an Atlas as a float texture, the shader of the method of the atlas (Slug or the Scanline Sweeper) for the Direct3D 11, the OpenGL
-// or the WebGL backend, and text drawn as quads with Karl2D's own batch.
+// The Karl2D glue of the font library: the glyph data of an Atlas as a float texture, the shader of the method of the atlas (Slug or the Scanline Sweeper) for any
+// backend of Karl2D, and text drawn as quads with Karl2D's own batch.
 //
 //     renderer: font_karl2d.Renderer
 //     font_karl2d.RendererInit(&renderer, &atlas, make([]font.TextVertex, 6 * 2048))      // after karl2d.init
@@ -12,43 +12,24 @@ package font_karl2d
 // A glyph is a textured quad whose texture coordinates are the coordinates in the em square and whose color holds the slot of the glyph (red and green bytes) and the index of the color of the
 // text in the palette row of the atlas texture (blue): text of any number of colors shares the batch of Karl2D. A call of DrawText draws at once; with `renderer.deferred` set it only collects
 // the text and RendererFlush draws it (a program that mixes text with other drawing flushes before it draws something else, so that everything stays in order). An atlas that is full is cleared
-// and filled again (what is batched is drawn first). On WebGL 2 the shaders of OpenGL are used with the
-// header of GLSL ES 3.00 (`shaderSource`): the language they are written in is common to both.
+// and filled again (what is batched is drawn first).
 
 import "core:slice"
 import k2 "../../karl2d"
 import font ".."
 
-when k2.RENDER_BACKEND_NAME == "d3d11" {
-    SLUG_VERTEX :: #load("../shaders/slug_d3d11.hlsl")
-    SLUG_FRAGMENT :: SLUG_VERTEX
-    SCANLINE_VERTEX :: #load("../shaders/scanline_d3d11.hlsl")
-    SCANLINE_FRAGMENT :: SCANLINE_VERTEX
-    PARAMS_NAME :: "text_params"
-    DATA_NAME :: "glyph_data"
-} else {
-    SLUG_VERTEX :: #load("../shaders/vertex_karl2d.glsl")
-    SLUG_FRAGMENT :: #load("../shaders/slug_fragment.glsl")
-    SCANLINE_VERTEX :: SLUG_VERTEX
-    SCANLINE_FRAGMENT :: #load("../shaders/scanline_fragment.glsl")
-    PARAMS_NAME :: "textParams"
-    DATA_NAME :: "glyphData"
-}
+// One GLSL source for every backend: Karl2D's shader compiler turns it into DXBC, GLSL or GLSL ES. It adds the version line itself, so the one that raylib needs is cut off.
+VERTEX :: #load("../shaders/vertex_karl2d.glsl")
+SLUG_FRAGMENT :: #load("../shaders/slug_fragment.glsl")
+SCANLINE_FRAGMENT :: #load("../shaders/scanline_fragment.glsl")
+PARAMS_NAME :: "textParams"
+DATA_NAME :: "glyphData"
 
-// What GLSL ES wants in place of the version line: it has no default precision for the floats and integers of a fragment shader, and the glyph data needs all of it
-WEB_HEADER :: "#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\n"
-
-// The source as the backend takes it. Temp allocator on WebGL, the source itself elsewhere.
 @(private)
 shaderSource :: proc(source: []u8) -> []u8 {
-    when k2.RENDER_BACKEND_NAME == "webgl" {
-        assert(len(source) > 9 && string(source[:9]) == "#version ", "the version line comes first")
-        end, _ := slice.linear_search(source, '\n')
-        header: string = WEB_HEADER
-        return slice.concatenate([][]u8{transmute([]u8)header, source[end + 1:]}, context.temp_allocator)
-    } else {
-        return source
-    }
+    assert(len(source) > 9 && string(source[:9]) == "#version ", "the version line comes first")
+    end, _ := slice.linear_search(source, '\n')
+    return source[end + 1:]
 }
 
 Renderer :: struct {
@@ -70,9 +51,10 @@ RendererInit :: proc(renderer: ^Renderer, atlas: ^font.Atlas, vertices: []font.T
     renderer.vertices = vertices
     renderer.atlas = atlas
     renderer.weight = 1
-    vertex: []u8 = SLUG_VERTEX if atlas.method == .SLUG else SCANLINE_VERTEX
     fragment: []u8 = SLUG_FRAGMENT if atlas.method == .SLUG else SCANLINE_FRAGMENT
-    shader, shader_ok := k2.load_shader_from_bytes(shaderSource(vertex), shaderSource(fragment))
+    compiled, _, compiled_ok := k2.compile_shader_from_bytes(shaderSource(VERTEX), shaderSource(fragment), context.temp_allocator)
+    if !compiled_ok { return false }
+    shader, _, shader_ok := k2.load_shader(compiled)
     if !shader_ok { return false }
     renderer.shader = shader
     location, has_params := renderer.shader.constant_lookup[PARAMS_NAME]

@@ -36,7 +36,7 @@ font/
 ├── slug.odin          the Slug data and SlugCoverage (the CPU model of the pixel shader)
 ├── scanline.odin      the Scanline Sweeper data and ScanlineCoverage
 ├── layout.odin        text to quads: advance, kerning, new lines, tabs, wrapping at spaces, TextMeasure
-├── shaders/           GLSL 330 (raylib, the OpenGL backend of Karl2D) and HLSL (the Direct3D 11 backend of Karl2D), for both methods
+├── shaders/           GLSL 330 for raylib and for Karl2D (its shader compiler makes what each backend needs), for both methods
 ├── glue_raylib/       font_raylib: Renderer (shader + float texture), DrawText
 ├── glue_karl2d/       font_karl2d: Renderer, DrawText (Direct3D 11, OpenGL and WebGL 2)
 ├── demo_common/       the demo `font`: both methods side by side at six sizes, scaled with the keys; text.odin is the hook for the framework

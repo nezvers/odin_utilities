@@ -112,7 +112,7 @@ Init :: proc(backend: ^kit.Backend, state: ^State) {
             karl2d.draw_circle(center, radius, color, 36)
         },
         draw_circle_outline = proc(backend: ^kit.Backend, center: kit.Vec2, radius: f32, thickness: f32, color: kit.Color) {
-            karl2d.draw_circle_outline(center, radius, thickness, color, 36)
+            karl2d.draw_circle_outline(center, radius, thickness, color, .Center, 36)
         },
         draw_triangle = proc(backend: ^kit.Backend, a: kit.Vec2, b: kit.Vec2, c: kit.Vec2, color: kit.Color) {
             karl2d.draw_triangle({a, b, c}, color)
