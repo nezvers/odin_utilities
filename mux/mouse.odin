@@ -183,6 +183,10 @@ ClientMouse :: proc(c: ^CommandContext, mouse: tui.Mouse) -> bool {
     // from here on `y` counts from the top of the window
     mouse := mouse
     mouse.y -= 1 if top else 0
+    if c.tree.open {
+        TreeMouse(c, mouse)
+        return true
+    }
     // a drag that began goes on with its pane, wherever the pointer is now
     if mouse.kind == .DRAG || mouse.kind == .RELEASE {
         index: int = -1

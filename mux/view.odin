@@ -28,8 +28,10 @@ ClientKey :: proc(c: ^CommandContext, key: tui.Key, prefix: ^bool) -> bool {
             prefix^ = true
             return false
         }
-        // a pane in copy mode takes the keys of its table; else a binding without a prefix, else the program
-        if pane.copy != nil {
+        // an open tree takes the keys, then a pane in copy mode takes those of its table; else a binding without a prefix, else the program
+        if c.tree.open {
+            TreeKey(c, key)
+        } else if pane.copy != nil {
             keys, _ := OptionShow(&c.home.current.options, "mode-keys")
             if text := BindingFind(c.bindings, key, .COPY_VI if keys == "vi" else .COPY); text != "" {
                 CommandRunText(c, text)
@@ -43,7 +45,7 @@ ClientKey :: proc(c: ^CommandContext, key: tui.Key, prefix: ^bool) -> bool {
     }
     prefix^ = false
     if KeyEqual(key, prefix_key) {
-        if pane.copy == nil {
+        if pane.copy == nil && !c.tree.open {
             PaneKey(pane, key)                           // the prefix twice sends it to the program
         }
         return false
@@ -72,6 +74,9 @@ ClientPaste :: proc(c: ^CommandContext, text: string) {
     }
     if c.prompt.kind != .NONE {
         PromptPaste(&c.prompt, text)
+        return
+    }
+    if c.tree.open {
         return
     }
     PanePaste(WindowActive(c.home.current), text)
@@ -178,9 +183,19 @@ StatusParts :: proc(s: ^Session, columns: int) -> []StatusPart {
 
 // The session on the screen: the current window and under it the status line as tmux's formats and styles say. An open prompt, else `message`, takes the
 // status line's place, in `message-style`.
-SessionDraw :: proc(s: ^Session, t: ^tui.Tui, message: string, prompt: ^Prompt = nil) {
-    WindowDraw(s, s.current, t, 0, 1 if StatusTop(s) else 0)
+SessionDraw :: proc(s: ^Session, t: ^tui.Tui, message: string, prompt: ^Prompt = nil, tree: ^Tree = nil) {
+    message := message
+    question: string
+    if tree != nil && tree.open {
+        TreeDraw(tree, s.server, t, 1 if StatusTop(s) else 0, t.rows - StatusRows(s))
+        question = TreeQuestion(tree, s.server)
+    } else {
+        WindowDraw(s, s.current, t, 0, 1 if StatusTop(s) else 0)
+    }
     asking: bool = prompt != nil && prompt.kind != .NONE
+    if question != "" {
+        message = question
+    }
     if StatusRows(s) == 0 && message == "" && !asking {
         return
     }
@@ -196,7 +211,7 @@ SessionDraw :: proc(s: ^Session, t: ^tui.Tui, message: string, prompt: ^Prompt =
     case asking:
         PromptDraw(prompt, t, y, style)
     case message != "":
-        tui.TuiText(t, 0, y, fmt.tprintf(" %s", message), style)
+        tui.TuiText(t, 0, y, message if question != "" else fmt.tprintf(" %s", message), style)
     case:
         for part in StatusParts(s, t.columns) {
             if part.to <= part.from {

@@ -381,7 +381,7 @@ DaemonDraw :: proc(client: ^DaemonClient) {
     client.drawn_at = Now()
     home: ^Session = client.ctx.home
     tui.TuiClear(&client.screen)
-    SessionDraw(home, &client.screen, client.message, &client.ctx.prompt)
+    SessionDraw(home, &client.screen, client.message, &client.ctx.prompt, &client.ctx.tree)
     tui.TuiPresent(&client.screen)
     DaemonFlushScreen(client)
 }

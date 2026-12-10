@@ -295,6 +295,7 @@ SessionEmptied :: proc(c: ^CommandContext, s: ^Session) {
     s.current = nil
     AfterKill(c, s, server)
     ServerKillSession(server, s)
+    c.session, c.window = c.home, c.home.current if c.home != nil else nil
 }
 
 // tmux's `server_link_window` and the unlink that follows it: the window `w` of `from` gets the number `number` (-1: the first free one) in `to`.
