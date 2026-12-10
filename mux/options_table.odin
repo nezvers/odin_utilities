@@ -1,7 +1,8 @@
 package mux
 
 // The options tmux 3.6 knows (generated from options-table.c: name, type, scope, whether it is an array, the default number or text, the choices). A
-// colour or a command is kept as text. Generated; only the key defaults (`prefix` C-b, `prefix2` None) were set by hand: they are text here.
+// colour or a command is kept as text. Generated; the key defaults (`prefix` C-b, `prefix2` None) and the choices that tmux names by a C constant
+// (the alert actions, `pane-border-indicators`, `window-size`) were set by hand.
 OptionKind :: enum {
     NUMBER,
     STRING,
@@ -58,10 +59,10 @@ OPTION_TABLE := [?]OptionInfo{
     {"terminal-features", .STRING, .SERVER, true, 0, "xterm*:clipboard:ccolour:cstyle:focus:title,screen*:title,rxvt*:ignorefkeys", nil},
     {"user-keys", .STRING, .SERVER, true, 0, "", nil},
     {"variation-selector-always-wide", .FLAG, .SERVER, false, 1, "", nil},
-    {"activity-action", .CHOICE, .SESSION, false, 0, "", {"none", "any", "current", "other"}},
+    {"activity-action", .CHOICE, .SESSION, false, 3, "", {"none", "any", "current", "other"}},
     {"assume-paste-time", .NUMBER, .SESSION, false, 1, "", nil},
     {"base-index", .NUMBER, .SESSION, false, 0, "", nil},
-    {"bell-action", .CHOICE, .SESSION, false, 0, "", {"none", "any", "current", "other"}},
+    {"bell-action", .CHOICE, .SESSION, false, 1, "", {"none", "any", "current", "other"}},
     {"default-command", .STRING, .SESSION, false, 0, "", nil},
     {"default-shell", .STRING, .SESSION, false, 0, "", nil},
     {"default-size", .STRING, .SESSION, false, 0, "80x24", nil},
@@ -86,7 +87,7 @@ OPTION_TABLE := [?]OptionInfo{
     {"repeat-time", .NUMBER, .SESSION, false, 500, "", nil},
     {"set-titles", .FLAG, .SESSION, false, 0, "", nil},
     {"set-titles-string", .STRING, .SESSION, false, 0, "#S:#I:#W - \"#T\" #{session_alerts}", nil},
-    {"silence-action", .CHOICE, .SESSION, false, 0, "", {"none", "any", "current", "other"}},
+    {"silence-action", .CHOICE, .SESSION, false, 3, "", {"none", "any", "current", "other"}},
     {"status", .CHOICE, .SESSION, false, 1, "", {"off", "on", "2", "3", "4", "5"}},
     {"status-bg", .STRING, .SESSION, false, 8, "", nil},
     {"status-fg", .STRING, .SESSION, false, 8, "", nil},
@@ -141,7 +142,7 @@ OPTION_TABLE := [?]OptionInfo{
     {"pane-active-border-style", .STRING, .WINDOW, false, 0, "#{?pane_in_mode,fg=yellow,#{?synchronize-panes,fg=red,fg=green}}", nil},
     {"pane-base-index", .NUMBER, .WINDOW, false, 0, "", nil},
     {"pane-border-format", .STRING, .WINDOW, false, 0, "#{?pane_active,#[reverse],}#{pane_index}#[default] \"#{pane_title}\"", nil},
-    {"pane-border-indicators", .CHOICE, .WINDOW, false, 0, "", {"off", "colour", "arrows", "both"}},
+    {"pane-border-indicators", .CHOICE, .WINDOW, false, 1, "", {"off", "colour", "arrows", "both"}},
     {"pane-border-lines", .CHOICE, .WINDOW, false, 0, "", {"single", "double", "heavy", "simple", "number", "spaces"}},
     {"pane-border-status", .CHOICE, .WINDOW, false, 0, "", {"off", "top", "bottom"}},
     {"pane-border-style", .STRING, .WINDOW, false, 0, "default", nil},
@@ -158,7 +159,7 @@ OPTION_TABLE := [?]OptionInfo{
     {"synchronize-panes", .FLAG, .WINDOW, false, 0, "", nil},
     {"tiled-layout-max-columns", .NUMBER, .WINDOW, false, 0, "", nil},
     {"window-active-style", .STRING, .WINDOW, false, 0, "default", nil},
-    {"window-size", .CHOICE, .WINDOW, false, 0, "", {"largest", "smallest", "manual", "latest"}},
+    {"window-size", .CHOICE, .WINDOW, false, 3, "", {"largest", "smallest", "manual", "latest"}},
     {"window-style", .STRING, .WINDOW, false, 0, "default", nil},
     {"window-status-activity-style", .STRING, .WINDOW, false, 0, "reverse", nil},
     {"window-status-bell-style", .STRING, .WINDOW, false, 0, "reverse", nil},
