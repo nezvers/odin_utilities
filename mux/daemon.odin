@@ -312,14 +312,7 @@ DaemonHandle :: proc(d: ^Daemon, slot: int, kind: MessageKind, payload: []byte) 
             DaemonSetMessage(d, client, "")
             client.ctx.copied = ""
             ClientKey(&client.ctx, e, &client.prefix)
-            DaemonCopy(d, client)
-            if client.ctx.kill_server {
-                d.quit = true
-            } else if client.ctx.quit {
-                DaemonLeave(d, slot, fmt.tprintf("[detached (from session %s)]", client.ctx.home.name) if client.ctx.home != nil else "[exited]")
-            } else if client.ctx.message != "" {
-                DaemonSetMessage(d, client, client.ctx.message)
-            }
+            DaemonAfterCommands(d, slot)
         case tui.Paste:
             ClientPaste(&client.ctx, e.text)
             client.dirty = true
@@ -333,6 +326,49 @@ DaemonHandle :: proc(d: ^Daemon, slot: int, kind: MessageKind, payload: []byte) 
             DaemonResize(client, e.columns, e.rows)
         }
     }
+}
+
+// What the commands of a client asked of the server: to copy, to end, to let it go, to show an answer.
+@(private)
+DaemonAfterCommands :: proc(d: ^Daemon, slot: int) {
+    client: ^DaemonClient = d.clients[slot]
+    DaemonCopy(d, client)
+    if client.ctx.kill_server {
+        d.quit = true
+    } else if client.ctx.quit {
+        DaemonLeave(d, slot, fmt.tprintf("[detached (from session %s)]", client.ctx.home.name) if client.ctx.home != nil else "[exited]")
+    } else if client.ctx.message != "" {
+        DaemonSetMessage(d, client, client.ctx.message)
+    }
+}
+
+// The programs of `if-shell -b` and `run-shell -b` that ended: their commands run for the client that asked, when it is still there. True when one did.
+@(private)
+DaemonJobs :: proc(d: ^Daemon) -> (changed: bool) {
+    for {
+        job, code, output := ServerJobEnded(&d.server) or_break
+        defer JobDestroy(&d.server, &job)
+        changed = true
+        client: ^DaemonClient = d.clients[job.slot] if job.attached else nil
+        if client != nil && client.attached && !client.leaving {
+            client.ctx.message, client.ctx.copied = "", ""
+            JobComplete(&client.ctx, job, code, output)
+            DaemonAfterCommands(d, job.slot)
+            continue
+        }
+        // from the configuration or from a shell that is gone: a failure is told to the next client
+        c: CommandContext = {server = &d.server, bindings = &d.bindings}
+        for i in 0 ..< d.server.count {
+            if d.server.sessions[i].id == job.session_id {
+                c.session = d.server.sessions[i]
+            }
+        }
+        if !JobComplete(&c, job, code, output) {
+            fmt.sbprintfln(&d.config_errors, "%s", c.message)
+        }
+        d.quit = d.quit || c.kill_server
+    }
+    return
 }
 
 @(private)
@@ -387,6 +423,7 @@ DaemonStep :: proc(d: ^Daemon, redraw_all: bool) -> bool {
         }
     }
     changed = ServerPump(&d.server) || changed
+    changed = DaemonJobs(d) || changed
     DaemonCheckHomes(d)
     for client, slot in d.clients {
         if client == nil {
