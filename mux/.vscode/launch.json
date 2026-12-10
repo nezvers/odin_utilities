@@ -23,6 +23,27 @@
             }
         },
         {
+            "name": "Run mux",
+            "request": "launch",
+            "preLaunchTask": "Build mux",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal",
+
+            // Default for Windows
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/${config:project_name}_mux.exe",
+
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_mux.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_mux.bin"
+            }
+        },
+        {
             "name": "Run mux1",
             "request": "launch",
             "preLaunchTask": "Build mux1",
