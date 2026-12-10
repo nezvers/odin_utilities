@@ -780,18 +780,13 @@ WindowFlags :: proc(ctx: FormatContext) -> string {
     return ""
 }
 
-// The name of a window that was not named: the program it runs, as automatic-rename does.
+// The name of a window that was not named: the program of its active pane, as automatic-rename does.
 @(private)
 WindowName :: proc(w: ^Window) -> string {
-    if w.name != "" {
+    if w.name != "" || w.count == 0 {
         return w.name
     }
-    if len(w.command) == 0 {
-        return ""
-    }
-    name: string = w.command[0]
-    name = name[strings.last_index_any(name, "/\\") + 1:]
-    return strings.trim_suffix(name, ".exe")
+    return w.panes[w.active].name
 }
 
 // The value of a variable (`ok` false: there is none by that name). Options are variables too (`#{base-index}`, `#{@user}`).

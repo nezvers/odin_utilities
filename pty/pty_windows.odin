@@ -75,6 +75,16 @@ CommandLine :: proc(command: []string) -> string {
     return strings.to_string(builder)
 }
 
+// The command line to start. A line for the shell goes to cmd.exe as it was written: it does not read the quoting of the C runtime, and with `/s` it takes
+// everything between the first and the last quote.
+@(private)
+StartLine :: proc(config: PtyConfig) -> string {
+    if len(config.command) == 0 && config.line != "" {
+        return strings.concatenate({CommandLine({DefaultShell()}), ` /d /s /c "`, config.line, `"`}, context.temp_allocator)
+    }
+    return CommandLine(PtyCommand(config))
+}
+
 // True when the line of an environment block ("NAME=value") is about a name one of the changes names. Names do not differ by case on Windows. A line may start
 // with `=` (the folders of the drives): the name ends at the next one.
 @(private)
@@ -164,7 +174,7 @@ NativeOpen :: proc(p: ^Pty, config: PtyConfig) -> bool {
         // a parent whose own streams are redirected would hand them down: INVALID_HANDLE_VALUE says the program takes the ones of the pseudo console
         startup.StartupInfo.dwFlags = windows.STARTF_USESTDHANDLES
         startup.StartupInfo.hStdInput, startup.StartupInfo.hStdOutput, startup.StartupInfo.hStdError = windows.INVALID_HANDLE_VALUE, windows.INVALID_HANDLE_VALUE, windows.INVALID_HANDLE_VALUE
-        command_line: windows.wstring = windows.utf8_to_wstring(CommandLine(PtyCommand(config)), context.temp_allocator)
+        command_line: windows.wstring = windows.utf8_to_wstring(StartLine(config), context.temp_allocator)
         folder: windows.wstring
         if config.folder != "" {
             folder = windows.utf8_to_wstring(config.folder, context.temp_allocator)

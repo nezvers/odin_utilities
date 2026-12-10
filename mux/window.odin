@@ -88,7 +88,7 @@ WindowSplit :: proc(w: ^Window, kind: LayoutKind) -> bool {
 
 // Splits the pane at `target`. `size` is the wanted size of the new pane (-1: half), `before` puts it left or above, `full` splits the whole window (tmux's
 // `split-window -l -b -f`), `focus` makes the new pane the active one (no `-d`).
-WindowSplitWith :: proc(w: ^Window, target: int, kind: LayoutKind, size: int, before: bool, full: bool, focus: bool, start: PaneStart = {}) -> bool {
+WindowSplitWith :: proc(w: ^Window, target: int, kind: LayoutKind, size: int, before: bool, full: bool, focus: bool, start: PaneStart = {}, failed_to_start: ^bool = nil) -> bool {
     if w.count >= WINDOW_PANES_MAX {
         return false
     }
@@ -102,6 +102,9 @@ WindowSplitWith :: proc(w: ^Window, target: int, kind: LayoutKind, size: int, be
     if !PaneOpen(pane, id, w.command, max(r.width, 1), max(r.height, 1), w.history_lines, w.allocator, start) {
         free(pane, w.allocator)
         LayoutClose(&w.layout, id)
+        if failed_to_start != nil {
+            failed_to_start^ = true
+        }
         return false
     }
     w.ids^ += 1
