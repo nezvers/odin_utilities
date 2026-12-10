@@ -978,7 +978,12 @@ FormatFind :: proc(ctx: FormatContext, name: string) -> (value: string, ok: bool
         return text, text != ""
     }
     if s != nil && OptionFind(name) >= 0 {
-        return OptionShow(&w.options if w != nil else &s.options, name)
+        text, found := OptionShow(&w.options if w != nil else &s.options, name)
+        // a flag is a number in a format, so that `#{?synchronize-panes,...}` asks it
+        if found && OPTION_TABLE[OptionFind(name)].kind == .FLAG {
+            return Flag(text == "on"), true
+        }
+        return text, found
     }
     return "", false
 }

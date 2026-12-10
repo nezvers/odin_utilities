@@ -71,6 +71,11 @@ StatusRows :: proc(s: ^Session) -> int {
     return 0 if OptionNumber(&s.options, "status") == 0 else 1
 }
 
+// Where the window is drawn and where the status line: `status-position top` puts it over the window.
+StatusTop :: proc(s: ^Session) -> bool {
+    return StatusRows(s) > 0 && OptionNumber(&s.options, "status-position") == 0
+}
+
 // A style option of tmux (it may hold formats) on top of `base`. "default" and "" change nothing.
 @(private)
 StyleOption :: proc(options: ^Options, ctx: FormatContext, name: string, base: tui.Style) -> tui.Style {
@@ -163,12 +168,12 @@ StatusParts :: proc(s: ^Session, columns: int) -> []StatusPart {
 // The session on the screen: the current window and under it the status line as tmux's formats and styles say. An open prompt, else `message`, takes the
 // status line's place, in `message-style`.
 SessionDraw :: proc(s: ^Session, t: ^tui.Tui, message: string, prompt: ^Prompt = nil) {
-    WindowDraw(s.current, t, 0, 0)
+    WindowDraw(s, s.current, t, 0, 1 if StatusTop(s) else 0)
     asking: bool = prompt != nil && prompt.kind != .NONE
     if StatusRows(s) == 0 && message == "" && !asking {
         return
     }
-    y: int = t.rows - 1
+    y: int = 0 if OptionNumber(&s.options, "status-position") == 0 else t.rows - 1
     style: tui.Style = StatusStyle(s)
     if message != "" || asking {
         style = StyleOption(&s.options, {s, s.current, -1}, "message-style", {})
@@ -295,4 +300,37 @@ StatusTest :: proc(t: ^testing.T) {
     testing.expect_value(t, style(&screen, 0).bg, tui.COLOR_RED)
     SessionDraw(&s, &screen, "hello")
     testing.expect_value(t, style(&screen, 1), tui.Style{fg = tui.COLOR_GREEN})
+
+    // the status line over the window, and the borders: around the active pane in its style
+    testing.expect(t, CommandRunText(&c, "split-window -h; set -g status-position top; set -g status-justify left; set -g status-right ''"), c.message)
+    SessionDraw(&s, &screen, "")
+    testing.expect_value(t, tui.TuiRowText(&screen, 0, row[:])[:4], "0:w*")
+    split: int = WindowRect(s.current, s.current.panes[0]).width
+    cell :: proc(screen: ^tui.Tui, x: int, y: int) -> tui.Cell {
+        return screen.back[y * 24 + x]
+    }
+    // two panes, the right one active: the lower half of the border is its
+    testing.expect_value(t, cell(&screen, split, 1).character, '│')
+    testing.expect_value(t, cell(&screen, split, 1).style, tui.Style{})
+    testing.expect_value(t, cell(&screen, split, 5).style, tui.Style{fg = tui.COLOR_GREEN})
+    testing.expect(t, CommandRunText(&c, "set -g pane-border-style fg=red; set -g pane-active-border-style fg=blue; split-window -v"), c.message)
+    SessionDraw(&s, &screen, "")
+    // three: every side of the lower right pane, and not the border over its neighbors
+    lower: tui.Rect = WindowRect(s.current, s.current.panes[2])
+    testing.expect_value(t, cell(&screen, split, 1).style.fg, tui.COLOR_RED)
+    testing.expect_value(t, cell(&screen, split, 1 + lower.y).style.fg, tui.COLOR_BLUE)
+    testing.expect_value(t, cell(&screen, split + 1, 1 + lower.y - 1).style.fg, tui.COLOR_BLUE)
+
+    // the mouse: the panes are a row further down
+    testing.expect(t, CommandRunText(&c, "set -g mouse on"), c.message)
+    c.home, c.rows, c.columns = &s, 6, 24
+    ClientMouse(&c, {kind = .PRESS, button = .LEFT, x = split + 2, y = 1})
+    ClientMouse(&c, {kind = .RELEASE, button = .LEFT, x = split + 2, y = 1})
+    testing.expect_value(t, s.current.active, 1)
+    ClientMouse(&c, {kind = .PRESS, button = .LEFT, x = split + 2, y = 1 + lower.y})
+    ClientMouse(&c, {kind = .RELEASE, button = .LEFT, x = split + 2, y = 1 + lower.y})
+    testing.expect_value(t, s.current.active, 2)
+    testing.expect(t, CommandRunText(&c, "new-window -d"), c.message)
+    ClientMouse(&c, {kind = .PRESS, button = .LEFT, x = 6, y = 0})        // the second window's name on the top line
+    testing.expect_value(t, s.current.index, 1)
 }
