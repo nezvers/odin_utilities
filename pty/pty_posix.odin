@@ -14,6 +14,7 @@ import "core:sys/posix"
 foreign import libc "system:c"
 
 foreign libc {
+    environ: [^]cstring                                  // what the program started next gets
     ioctl :: proc(fd: c.int, request: c.ulong, #c_vararg args: ..any) -> c.int ---
 }
 
@@ -57,21 +58,7 @@ NativeOpen :: proc(p: ^Pty, config: PtyConfig) -> bool {
     }
     argv[len(command)] = nil
     folder: cstring = strings.clone_to_cstring(config.folder, context.temp_allocator) if config.folder != "" else nil
-    term: cstring = "TERM=xterm-256color"
-    has_term: bool
-    extra: [dynamic]cstring = make([dynamic]cstring, context.temp_allocator)
-    removed: [dynamic]cstring = make([dynamic]cstring, context.temp_allocator)
-    for entry in config.environment {
-        has_term ||= strings.has_prefix(entry, "TERM=")
-        if strings.index_byte(entry, '=') < 0 {
-            append(&removed, strings.clone_to_cstring(entry, context.temp_allocator))
-        } else {
-            append(&extra, strings.clone_to_cstring(entry, context.temp_allocator))
-        }
-    }
-    if !has_term {
-        append(&extra, term)
-    }
+    envp: [^]cstring = ChildEnvironment(config.environment)
 
     // `ptsname` answers with a static buffer: two threads opening at once would get each other's name, so the name is copied under a lock
     sync.mutex_lock(&open_lock)
@@ -121,12 +108,8 @@ NativeOpen :: proc(p: ^Pty, config: PtyConfig) -> bool {
         if folder != nil {
             posix.chdir(folder)
         }
-        for gone in removed {
-            posix.unsetenv(gone)
-        }
-        for entry in extra {
-            posix.putenv(entry)
-        }
+        // only the pointer is set: `putenv` takes a lock that another thread may have held at the moment of the fork, and the child would wait for ever
+        environ = envp
         posix.execvp(argv[0], argv)
         posix._exit(127)
     }
@@ -134,6 +117,43 @@ NativeOpen :: proc(p: ^Pty, config: PtyConfig) -> bool {
     posix.fcntl(master, .SETFL, flags | c.int(posix.O_NONBLOCK))
     p.master, p.pid = master, pid
     return true
+}
+
+// This program's environment with the changes ("NAME=value" sets, "NAME" removes), TERM set unless a change names it. Temp memory.
+@(private)
+ChildEnvironment :: proc(changes: []string) -> [^]cstring {
+    Name :: proc(entry: string) -> string {
+        end: int = strings.index_byte(entry, '=')
+        return entry if end < 0 else entry[:end]
+    }
+    own, _ := os.environ(context.temp_allocator)
+    list: [dynamic]cstring = make([dynamic]cstring, context.temp_allocator)
+    has_term: bool
+    for change in changes {
+        has_term ||= Name(change) == "TERM"
+    }
+    each: for entry in own {
+        name: string = Name(entry)
+        if name == "TERM" && !has_term {
+            continue
+        }
+        for change in changes {
+            if Name(change) == name {
+                continue each
+            }
+        }
+        append(&list, strings.clone_to_cstring(entry, context.temp_allocator))
+    }
+    for change in changes {
+        if strings.index_byte(change, '=') >= 0 {
+            append(&list, strings.clone_to_cstring(change, context.temp_allocator))
+        }
+    }
+    if !has_term {
+        append(&list, "TERM=xterm-256color")
+    }
+    append(&list, nil)
+    return raw_data(list[:])
 }
 
 @(private)
