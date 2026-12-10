@@ -32,10 +32,20 @@ HISTORY_ENTRY :: 2048                                    // a longer message is 
 PROMPT :: "> "
 THOUGHT_ROWS_MAX :: 3
 TABLE_ROWS_MAX :: 128
+TABLES_KEPT :: 32                                        // that are drawn again when the window changes its width
+TABLE_STORE :: 64 * 1024                                 // bytes of their rows
 // the look of Claude Code: its orange marks the agent, what the person typed sits on a grey band
 AGENT_COLOR :: "#d77757"
 CODE_COLOR :: "#b1b9f9"
 TYPED_STYLE :: "#e6e6e6 on #3a3a3a"
+
+// A table that is in the log, with what it takes to draw it again: `mark`, then its rows joined by line breaks, in `Screen.table_store`.
+TableKept :: struct {
+    line: int,                                           // its first line in the log
+    lines: int,
+    start, mark, length: int,                            // in the store: the whole entry, and how much of it is the mark
+    first: bool,                                         // it begins the answer: the mark goes to its first line
+}
 
 Screen :: struct {
     active: bool,
@@ -63,6 +73,11 @@ Screen :: struct {
     agent_label_length: int,
 
     log_width: int,                                      // cells of the log's rows
+    drawn_width: int,                                    // what the tables in the log were drawn for
+    tables: [TABLES_KEPT]TableKept,                      // oldest first
+    table_count: int,
+    table_store: [TABLE_STORE]u8,
+    table_used: int,
     table: [16 * 1024]u8,                                // the rows of the table an agent is writing, one after the other
     table_ends: [TABLE_ROWS_MAX]int,
     table_rows: int,
@@ -319,21 +334,130 @@ TableAdd :: proc(row: string) {
 // Puts the table in place of the lines it has in the log so far, once it is one.
 @(private = "file")
 TableShow :: proc() {
-    rows: []string = make([]string, scr.table_rows, context.temp_allocator)
-    for i in 0 ..< scr.table_rows {
-        rows[i] = string(scr.table[scr.table_ends[i - 1] if i > 0 else 0:scr.table_ends[i]])
-    }
     // (a row that did not fit above is in the log already, below the table)
-    if scr.table_rows >= TABLE_ROWS_MAX {
+    if scr.table_rows < 2 || scr.table_rows >= TABLE_ROWS_MAX {
         return
     }
-    lines, ok := TableLines(rows, (scr.log_width if scr.log_width > 0 else 80) - 2)
-    if !ok {
+    text: strings.Builder = strings.builder_make(context.temp_allocator)
+    for i in 0 ..< scr.table_rows {
+        fmt.sbprintf(&text, "%s%s", "\n" if i > 0 else "", string(scr.table[scr.table_ends[i - 1] if i > 0 else 0:scr.table_ends[i]]))
+    }
+    rows: []string = strings.split_lines(strings.to_string(text), context.temp_allocator)
+    if !TableDelimiter(rows[1], rows[0]) {
         return
     }
+    mark: string = AgentMark()
+    block: []string = TableBlock(rows, mark, scr.table_first, scr.log_width)
     widgets.LogTruncate(&scr.log, scr.table_line)
+    for line in block {
+        widgets.LogAppend(&scr.log, line)
+    }
+    TableKeep({line = scr.table_line, lines = len(block), first = scr.table_first}, mark, strings.to_string(text))
+}
+
+// The lines a table has in the log for a width: drawn, or as written when there is no room for that. Temp memory.
+@(private = "file")
+TableBlock :: proc(rows: []string, mark: string, first: bool, width: int) -> []string {
+    lines, ok := TableLines(rows, (width if width > 0 else 80) - 2)
+    if !ok {
+        fenced: bool
+        lines = make([]string, len(rows), context.temp_allocator)
+        for row, i in rows {
+            lines[i] = AgentMarkup(row, &fenced)
+        }
+    }
+    block: []string = make([]string, len(lines), context.temp_allocator)
     for line, i in lines {
-        widgets.LogAppend(&scr.log, fmt.tprintf("%s%s", AgentMark() if i == 0 && scr.table_first else "  ", line))
+        block[i] = fmt.tprintf("%s%s", mark if i == 0 && first else "  ", line)
+    }
+    return block
+}
+
+// Remembers a table; one of the same line is the same table, grown. The oldest are forgotten when there is no room.
+@(private = "file")
+TableKeep :: proc(table: TableKept, mark: string, rows: string) {
+    if scr.table_count > 0 && scr.tables[scr.table_count - 1].line == table.line {
+        scr.table_count -= 1
+        scr.table_used = scr.tables[scr.table_count].start
+    }
+    need: int = len(mark) + len(rows)
+    if need > len(scr.table_store) {
+        return
+    }
+    for scr.table_count == TABLES_KEPT || scr.table_used + need > len(scr.table_store) {
+        TableForget()
+    }
+    kept: TableKept = table
+    kept.start, kept.mark, kept.length = scr.table_used, len(mark), need
+    copy(scr.table_store[scr.table_used:], mark)
+    copy(scr.table_store[scr.table_used + len(mark):], rows)
+    scr.table_used += need
+    scr.tables[scr.table_count] = kept
+    scr.table_count += 1
+}
+
+// Drops the oldest table.
+@(private = "file")
+TableForget :: proc() {
+    gone: int = scr.tables[0].length
+    copy(scr.table_store[:], scr.table_store[gone:scr.table_used])
+    scr.table_used -= gone
+    copy(scr.tables[:], scr.tables[1:scr.table_count])
+    scr.table_count -= 1
+    for i in 0 ..< scr.table_count {
+        scr.tables[i].start -= gone
+    }
+}
+
+// The log is as wide as `width` now: every table is drawn again for it. The log can only be added to, so it is written anew with the other lines as they
+// are; a view that was scrolled up stays at the line it showed.
+TablesRedraw :: proc(width: int) {
+    scr.drawn_width = width
+    // what the log has dropped is forgotten
+    for scr.table_count > 0 && scr.tables[0].line < widgets.LogFirst(&scr.log) {
+        TableForget()
+    }
+    if scr.table_count == 0 {
+        return
+    }
+    first: int = widgets.LogFirst(&scr.log)
+    lines: []string = make([]string, widgets.LogCount(&scr.log), context.temp_allocator)
+    for &line, i in lines {
+        line = strings.clone(widgets.LogText(&scr.log, first + i), context.temp_allocator)
+    }
+    paused: bool = scr.log.paused
+    top, new_top, table_line: int = scr.log.top, 0, scr.table_line
+    widgets.LogClear(&scr.log)
+    next: int                                            // the table that comes
+    for i := 0; i < len(lines); {
+        number: int = first + i
+        if next < scr.table_count && scr.tables[next].line == number {
+            kept: ^TableKept = &scr.tables[next]
+            entry: string = string(scr.table_store[kept.start:kept.start + kept.length])
+            block: []string = TableBlock(strings.split_lines(entry[kept.mark:], context.temp_allocator), entry[:kept.mark], kept.first, width)
+            if top >= number && top < number + kept.lines {
+                new_top = scr.log.appended
+            }
+            if table_line == number {
+                scr.table_line = scr.log.appended        // it is still being written
+            }
+            i += kept.lines
+            kept.line, kept.lines = scr.log.appended, len(block)
+            for line in block {
+                widgets.LogAppend(&scr.log, line)
+            }
+            next += 1
+            continue
+        }
+        if top == number {
+            new_top = scr.log.appended
+        }
+        widgets.LogAppend(&scr.log, lines[i])
+        i += 1
+    }
+    if paused {
+        scr.log.paused, scr.log.top, scr.log.top_row = true, max(new_top, widgets.LogFirst(&scr.log)), 0
+        scr.log.unseen = 0
     }
 }
 
@@ -454,6 +578,9 @@ ScreenFrame :: proc(m: ^ai.Messenger) {
     }
     log_area = rest
     scr.log_width = log_area.width - 1                   // the scrollbar takes a column
+    if scr.log_width != scr.drawn_width {
+        TablesRedraw(scr.log_width)
+    }
 
     // PageUp and PageDown scroll the log while the typing area has the focus: the log takes them for this frame
     page: bool
@@ -1227,6 +1354,36 @@ ScreenTableTest :: proc(t: ^testing.T) {
     ScreenAgentEnd()
     testing.expect_value(t, widgets.LogCount(&scr.log), 8)             // drawn anew with the row, then the text goes on
     testing.expect_value(t, widgets.LogText(&scr.log, 7), "  after")
+}
+
+@(test)
+ScreenTableResizeTest :: proc(t: ^testing.T) {
+    sync.mutex_guard(&scr_lock)
+    widgets.LogInit(&scr.log, scr.log_data[:], scr.log_entries[:])
+    scr.partial_length, scr.log_width, scr.table_count, scr.table_used = 0, 60, 0, 0
+    ScreenWrite("before\n")
+    ScreenAgentBegin("<agent> ", "")
+    ScreenWrite("<agent> | a | what it does |\n|---|---|\n| x | reads the whole file again |\n")
+    ScreenAgentEnd()
+    ScreenWrite("after\n")
+    wide: int = widgets.LogCount(&scr.log)
+    top: string = strings.clone(widgets.LogText(&scr.log, 2), context.temp_allocator)
+    scr.log.paused, scr.log.top = true, wide - 1         // scrolled so that "after" is at the top
+
+    TablesRedraw(26)                                     // narrow: the cell wraps, the table takes more lines
+    narrow: int = widgets.LogCount(&scr.log)
+    testing.expectf(t, narrow > wide, "%d %d", narrow, wide)
+    testing.expect_value(t, widgets.LogText(&scr.log, 0), "before")
+    testing.expect_value(t, widgets.LogText(&scr.log, narrow - 1), "after")
+    testing.expect_value(t, scr.log.top, narrow - 1)
+    testing.expect(t, scr.log.paused)
+
+    TablesRedraw(8)                                      // no room: as written
+    testing.expect_value(t, widgets.LogCount(&scr.log), 6)
+    testing.expect_value(t, widgets.LogText(&scr.log, 4), "  | x | reads the whole file again |")
+    TablesRedraw(60)                                     // and back
+    testing.expect_value(t, widgets.LogCount(&scr.log), wide)
+    testing.expect_value(t, widgets.LogText(&scr.log, 2), top)
 }
 
 @(test)
