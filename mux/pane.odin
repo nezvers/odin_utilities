@@ -24,24 +24,28 @@ Pane :: struct {
     exited: bool,                                        // the program ended and all of its output was read
     exit_code: int,
     folder: string,                                      // where the program started (`pane_start_path`)
+    name: string,                                        // what a window without a name of its own is called while this pane is the active one
     active_point: int,                                   // when the pane last became the active one of its window (bigger is later), what picks among neighbours
 }
 
 PANE_REPLIES :: 256
 
-// Opens the pane: the program (empty command: the shell) in a pseudo terminal of the size.
+// Opens the pane: the program in a pseudo terminal of the size: the one `start` names, else `command`, else
+// the shell.
 PaneOpen :: proc(p: ^Pane, id: int, command: []string, columns: int, rows: int, history_lines: int, allocator: mem.Allocator, start: PaneStart = {}) -> bool {
     p^ = {id = id, allocator = allocator, history_lines = history_lines}
     p.cells = make([]tui.Cell, 2 * columns * rows, allocator)
     p.history = make([]tui.Cell, history_lines * columns, allocator)
     p.replies = make([]byte, PANE_REPLIES, allocator)
     ok: bool = vt_lib.VtInit(&p.vt, {columns = columns, rows = rows, cells = p.cells, history = p.history, replies = p.replies})
-    ok = ok && pty_lib.PtyOpen(&p.pty, {command = command, columns = columns, rows = rows, folder = start.folder, environment = start.environment})
+    argv: []string = start.command if len(start.command) > 0 || start.line != "" else command
+    ok = ok && pty_lib.PtyOpen(&p.pty, {command = argv, line = start.line, columns = columns, rows = rows, folder = start.folder, environment = start.environment})
     if !ok {
         PaneFree(p)
         return false
     }
     p.active = true
+    p.name = strings.clone(ProgramName(argv[0] if len(argv) > 0 else LineWord(start.line) if start.line != "" else pty_lib.DefaultShell()), allocator)
     p.folder = strings.clone(start.folder if start.folder != "" else os.get_working_directory(context.temp_allocator) or_else "", allocator)
     return true
 }
@@ -52,8 +56,32 @@ PaneFree :: proc(p: ^Pane) {
     delete(p.history, p.allocator)
     delete(p.replies, p.allocator)
     delete(p.folder, p.allocator)
-    p.folder = ""
+    delete(p.name, p.allocator)
+    p.folder, p.name = "", ""
     p.cells, p.history, p.replies = nil, nil, nil
+}
+
+// The program of a line for the shell, as tmux's `parse_window_name` finds it: the first word, or what the first quotes hold.
+@(private)
+LineWord :: proc(line: string) -> string {
+    word: string = line
+    quoted: bool = strings.has_prefix(word, "\"")
+    if quoted {
+        word = word[1:]
+    }
+    if end := strings.index_byte(word, '"'); end >= 0 {
+        word = word[:end]
+    }
+    word = strings.trim_left(strings.trim_prefix(word, "exec "), " -")
+    if space := strings.index_byte(word, ' '); space >= 0 && !quoted {
+        word = word[:space]
+    }
+    return word
+}
+
+@(private)
+ProgramName :: proc(program: string) -> string {
+    return strings.trim_suffix(program[strings.last_index_any(program, "/\\") + 1:], ".exe")
 }
 
 // Ends the program and releases the pane.
@@ -153,6 +181,13 @@ PanePaste :: proc(p: ^Pane, text: string) {
     if bracketed {
         pty_lib.PtyWrite(&p.pty, transmute([]byte)string("\e[201~"))
     }
+}
+
+@(test)
+PaneNameTest :: proc(t: ^testing.T) {
+    testing.expect_value(t, ProgramName(LineWord("cd src && make")), "cd")
+    testing.expect_value(t, ProgramName(LineWord("exec /usr/bin/htop -d 5")), "htop")
+    testing.expect_value(t, ProgramName(LineWord(`"C:\Program Files\x\tool.exe" -v`)), "tool")
 }
 
 @(test)

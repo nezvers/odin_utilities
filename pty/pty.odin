@@ -13,7 +13,8 @@ import "core:time"
 // handles is in the `Pty`; `PtyOpen` makes temporary strings (the command line), nothing else is allocated.
 
 PtyConfig :: struct {
-    command: []string,                                   // the program and its arguments; empty: the shell (`$SHELL` or /bin/sh, `%COMSPEC%` or cmd.exe)
+    command: []string,                                   // the program and its arguments; empty: `line`, else the shell (`$SHELL` or /bin/sh, `%COMSPEC%` or cmd.exe)
+    line: string,                                        // used when `command` is empty: a line the shell runs (`$SHELL -c line`, `cmd /d /s /c "line"`)
     columns: int,
     rows: int,
     folder: string,                                      // the working folder; "" is this program's
@@ -81,8 +82,11 @@ PtyCommand :: proc(config: PtyConfig) -> []string {
     if len(config.command) > 0 {
         return config.command
     }
-    command: []string = make([]string, 1, context.temp_allocator)
+    command: []string = make([]string, 3 if config.line != "" else 1, context.temp_allocator)
     command[0] = DefaultShell()
+    if config.line != "" {
+        command[1], command[2] = "-c", config.line
+    }
     return command
 }
 
@@ -131,6 +135,24 @@ PtyEnvironmentTest :: proc(t: ^testing.T) {
     defer PtyClose(&p)
     text: string = ReadAll(&p, gone)
     testing.expect(t, strings.contains(text, gone), text)
+}
+
+// A line is the shell's to read: operators and quotes in it mean what they mean when typed.
+@(test)
+PtyLineTest :: proc(t: ^testing.T) {
+    when ODIN_OS == .Windows {
+        // conhost redraws a moment after a write: the ping keeps the program there until it did
+        line: string = `echo "a b"&& echo second&& ping -n 2 127.0.0.1 >nul`
+        first: string = `"a b"`
+    } else {
+        line: string = `echo "a  b" && echo second`
+        first: string = "a  b"
+    }
+    p: Pty
+    testing.expect(t, PtyOpen(&p, {line = line, columns = 80, rows = 24}))
+    defer PtyClose(&p)
+    text: string = ReadAll(&p, "second")
+    testing.expect(t, strings.contains(text, first) && strings.contains(text, "second"), text)
 }
 
 @(test)

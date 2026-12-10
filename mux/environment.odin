@@ -9,6 +9,7 @@ import "core:strings"
 import "core:testing"
 import "core:time"
 import vt_lib "../vt"
+import pty_lib "../pty"
 
 // Where a new pane starts and what it finds in its environment, the rules of tmux 3.6 (`spawn.c`, `environ.c`, `server_client_get_cwd`):
 //
@@ -132,6 +133,8 @@ EntryValue :: proc(entries: []string, name: string) -> (value: string, ok: bool)
 PaneStart :: struct {
     folder: string,                                      // "": the server's own
     environment: []string,                               // changes to the server's environment, as `pty.PtyConfig.environment` takes them
+    command: []string,                                   // the program a command named for this pane, empty: the one its window runs
+    line: string,                                        // the same as one word, which the shell runs (tmux: `$SHELL -c`)
 }
 
 @(private)
@@ -198,7 +201,7 @@ SpawnStart :: proc(c: ^CommandContext, server: ^Server, s: ^Session, session: ^E
     for v, i in changes.variables[:changes.count] {
         entries[i] = v.name if v.removed else fmt.tprintf("%s=%s", v.name, v.value)
     }
-    return {folder, entries}
+    return {folder = folder, environment = entries}
 }
 
 // `set-environment [-gru] [-t session] name [value]`
@@ -324,6 +327,58 @@ CmdShowEnvironment :: proc(c: ^CommandContext, args: []string) -> bool {
     }
     c.message = strings.to_string(out)
     return true
+}
+
+// A command given to a pane: one word is the shell's to read, it stays with its pane, and a pane without one runs the shell.
+@(test)
+PaneCommandTest :: proc(t: ^testing.T) {
+    when ODIN_OS == .Windows {
+        command: []string = {"cmd", "/k"}
+        line: string = `echo one-%MUX_PANE%&& echo two&& ping -n 30 127.0.0.1 >nul`
+        words: string = `cmd /k echo several words`
+    } else {
+        command: []string = {"/bin/sh"}
+        line: string = `echo one-$MUX_PANE && echo two && sleep 30`
+        words: string = `/bin/sh -c "echo several words; sleep 30"`
+    }
+    sv: Server
+    ServerInit(&sv, context.allocator)
+    sv.command = command
+    defer ServerDestroy(&sv)
+    c: CommandContext = {server = &sv}
+
+    // the text on the pane's screen, once `wanted` is part of it
+    Shows :: proc(c: ^CommandContext, wanted: string) -> bool {
+        started: time.Time = time.now()
+        for time.since(started) < 10 * time.Second {
+            w: ^Window = c.home.current
+            p: ^Pane = w.panes[w.active]
+            PanePump(p)
+            for y in 0 ..< p.vt.rows {
+                if strings.contains(vt_lib.VtRowText(&p.vt, y), wanted) {
+                    return true
+                }
+            }
+            pty_lib.PtyWait(&p.pty, 10)
+        }
+        return false
+    }
+
+    testing.expect(t, CommandRunText(&c, fmt.tprintf("new-session -d -s a %s", QuoteWord(line))), c.message)
+    c.session, c.home = sv.sessions[0], sv.sessions[0]
+    testing.expect(t, Shows(&c, "one-%0") && Shows(&c, "two"))
+    when ODIN_OS == .Windows {
+        testing.expect_value(t, WindowName(c.home.current), "echo")
+    }
+    // a split and a window without a command run the shell, not the command again
+    testing.expect(t, CommandRunText(&c, "split-window"), c.message)
+    testing.expect_value(t, WindowName(c.home.current), ProgramName(command[0]))
+    testing.expect(t, CommandRunText(&c, "new-window"), c.message)
+    testing.expect_value(t, WindowName(c.home.current), ProgramName(command[0]))
+    testing.expect(t, CommandRunText(&c, fmt.tprintf("split-window %s", QuoteWord(line))), c.message)
+    testing.expect(t, Shows(&c, "one-%3"))
+    testing.expect(t, CommandRunText(&c, fmt.tprintf("new-window %s", words)), c.message)
+    testing.expect(t, Shows(&c, "several words"))
 }
 
 @(test)
