@@ -310,11 +310,27 @@ WindowPump :: proc(w: ^Window) -> bool {
     return changed
 }
 
-BORDER_STYLE :: tui.Style{fg = tui.Color{kind = .INDEXED, r = 8}}
-BORDER_ACTIVE :: tui.Style{fg = tui.COLOR_GREEN}
+// Whether the border cell at `x`, `y` (of the window) is drawn as the active pane's: any side of it. With two panes the border is shared, so it is the active
+// one's in the half on its side (tmux's `screen_redraw_check_is`).
+@(private = "file")
+ActiveBorder :: proc(w: ^Window, x: int, y: int) -> bool {
+    a: tui.Rect = WindowRect(w, w.panes[w.active])
+    if w.count == 2 {
+        other: tui.Rect = WindowRect(w, w.panes[1 - w.active])
+        if a.height == w.layout.sy && other.height == w.layout.sy {
+            return y <= a.height / 2 if a.x == 0 else y > a.height / 2
+        }
+        if a.width == w.layout.sx && other.width == w.layout.sx {
+            return x <= a.width / 2 if a.y == 0 else x > a.width / 2
+        }
+    }
+    beside: bool = (x == a.x - 1 || x == a.x + a.width) && y >= a.y - 1 && y <= a.y + a.height
+    return beside || ((y == a.y - 1 || y == a.y + a.height) && x >= a.x - 1 && x <= a.x + a.width)
+}
 
-// Draws every pane in its place and the borders between them (the active pane's in green); the cursor is the active pane's.
-WindowDraw :: proc(w: ^Window, t: ^tui.Tui, origin_x: int, origin_y: int) {
+// Draws every pane in its place and the borders between them (`pane-border-style`, around the active one `pane-active-border-style`); the cursor is the
+// active pane's.
+WindowDraw :: proc(s: ^Session, w: ^Window, t: ^tui.Tui, origin_x: int, origin_y: int) {
     for i in 0 ..< w.count {
         pane: ^Pane = w.panes[i]
         if w.zoomed && i != w.active {
@@ -333,23 +349,23 @@ WindowDraw :: proc(w: ^Window, t: ^tui.Tui, origin_x: int, origin_y: int) {
     if w.zoomed {
         return
     }
-    // a pane owns the border to its right and the one below it; the active pane's wins where borders meet
-    for pass in 0 ..< 2 {
-        for i in 0 ..< w.count {
-            if (i == w.active) != (pass == 1) {
-                continue
+    ctx: FormatContext = {s, w, -1}
+    plain: tui.Style = StyleOption(&w.options, ctx, "pane-border-style", {})
+    active: tui.Style = StyleOption(&w.options, ctx, "pane-active-border-style", {})
+    border :: proc(w: ^Window, t: ^tui.Tui, x: int, y: int, origin_x: int, origin_y: int, line: rune, plain: tui.Style, active: tui.Style) {
+        tui.TuiPut(t, origin_x + x, origin_y + y, line, active if ActiveBorder(w, x, y) else plain)
+    }
+    // a pane owns the border to its right and the one below it
+    for i in 0 ..< w.count {
+        r: tui.Rect = WindowRect(w, w.panes[i])
+        if r.x + r.width < w.layout.sx {
+            for y in 0 ..< r.height {
+                border(w, t, r.x + r.width, r.y + y, origin_x, origin_y, '│', plain, active)
             }
-            r: tui.Rect = WindowRect(w, w.panes[i])
-            style: tui.Style = BORDER_ACTIVE if i == w.active else BORDER_STYLE
-            if r.x + r.width < w.layout.sx {
-                for y in 0 ..< r.height {
-                    tui.TuiPut(t, origin_x + r.x + r.width, origin_y + r.y + y, '│', style)
-                }
-            }
-            if r.y + r.height < w.layout.sy {
-                for x in 0 ..< r.width {
-                    tui.TuiPut(t, origin_x + r.x + x, origin_y + r.y + r.height, '─', style)
-                }
+        }
+        if r.y + r.height < w.layout.sy {
+            for x in 0 ..< r.width {
+                border(w, t, r.x + x, r.y + r.height, origin_x, origin_y, '─', plain, active)
             }
         }
     }
@@ -357,7 +373,7 @@ WindowDraw :: proc(w: ^Window, t: ^tui.Tui, origin_x: int, origin_y: int) {
     for i in 0 ..< w.count {
         r: tui.Rect = WindowRect(w, w.panes[i])
         if r.x + r.width < w.layout.sx && r.y + r.height < w.layout.sy {
-            tui.TuiPut(t, origin_x + r.x + r.width, origin_y + r.y + r.height, '┼', BORDER_STYLE)
+            border(w, t, r.x + r.width, r.y + r.height, origin_x, origin_y, '┼', plain, active)
         }
     }
 }

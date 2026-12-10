@@ -163,7 +163,8 @@ ClientMouse :: proc(c: ^CommandContext, mouse: tui.Mouse) -> bool {
 
     // the status line
     rows: int = c.rows if c.rows > 0 else s.rows + StatusRows(s)
-    if StatusRows(s) > 0 && mouse.y == rows - 1 && state.drag == .NONE {
+    top: bool = StatusTop(s)
+    if StatusRows(s) > 0 && mouse.y == (0 if top else rows - 1) && state.drag == .NONE {
         #partial switch mouse.kind {
         case .PRESS:
             if mouse.button == .LEFT {
@@ -179,6 +180,9 @@ ClientMouse :: proc(c: ^CommandContext, mouse: tui.Mouse) -> bool {
         return true
     }
 
+    // from here on `y` counts from the top of the window
+    mouse := mouse
+    mouse.y -= 1 if top else 0
     // a drag that began goes on with its pane, wherever the pointer is now
     if mouse.kind == .DRAG || mouse.kind == .RELEASE {
         index: int = -1
