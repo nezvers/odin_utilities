@@ -300,9 +300,8 @@ DaemonHandle :: proc(d: ^Daemon, slot: int, kind: MessageKind, payload: []byte) 
                 DaemonSetMessage(d, client, client.ctx.message)
             }
         case tui.Paste:
-            if client.ctx.home != nil {
-                PanePaste(WindowActive(client.ctx.home.current), e.text)
-            }
+            ClientPaste(&client.ctx, e.text)
+            client.dirty = true
         case tui.Resize:
             DaemonResize(client, e.columns, e.rows)
         }
@@ -317,7 +316,7 @@ DaemonDraw :: proc(client: ^DaemonClient) {
     client.dirty = false
     home: ^Session = client.ctx.home
     tui.TuiClear(&client.screen)
-    SessionDraw(home, &client.screen, client.message)
+    SessionDraw(home, &client.screen, client.message, &client.ctx.prompt)
     tui.TuiPresent(&client.screen)
     DaemonFlushScreen(client)
 }

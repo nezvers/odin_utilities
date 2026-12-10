@@ -1,0 +1,594 @@
+package mux
+
+import "core:fmt"
+import "core:strings"
+import "core:testing"
+import "core:unicode/utf8"
+import tui "../tui"
+
+// The line a client types at the bottom of its screen (`command-prompt`, `:`) and the question before a command (`confirm-before`), from `cmd-command-prompt.c`,
+// `cmd-confirm-before.c` and the prompt of `status.c`. A client has one at a time, in fixed storage (`CommandContext.prompt`); while it is open the client's keys
+// go to it and not to the pane.
+
+PROMPT_RUNES_MAX :: 512
+PROMPT_TEXT_MAX :: 512
+PROMPT_HISTORY_MAX :: 64
+
+PromptKind :: enum u8 {
+    NONE,
+    COMMAND,                                             // text is typed and put into a template
+    CONFIRM,                                             // one key: yes or no
+}
+
+PromptText :: struct {
+    bytes: [PROMPT_TEXT_MAX]byte,
+    length: int,
+}
+
+Prompt :: struct {
+    kind: PromptKind,
+    single: bool,                                        // `-1`: the first character is the answer
+    literal: bool,                                       // commas do not separate several prompts (`-l`, and the default label)
+    space: bool,                                         // a blank goes between the label and the input
+    default_yes: bool,                                   // `confirm-before -y`: Enter says yes
+    confirm_key: rune,
+    labels: PromptText,                                  // `-p`, one per field, separated by commas
+    inputs: PromptText,                                  // `-I`, the same way
+    template: PromptText,                                // the command, "" is what was typed; `%%` and `%1` stand for the answers
+    answers: PromptText,                                 // of the fields before this one, each ends with a NUL
+    fields: int,
+    field: int,
+    input: [PROMPT_RUNES_MAX]rune,
+    length: int,
+    cursor: int,
+    history_at: int,                                     // the entry of the history shown, the count of entries: none
+    pane: int,                                           // the active pane when the prompt opened
+}
+
+@(private)
+PromptTextSet :: proc(t: ^PromptText, text: string) -> bool {
+    if len(text) > len(t.bytes) {
+        return false
+    }
+    t.length = copy(t.bytes[:], text)
+    return true
+}
+
+PromptTextGet :: proc(t: ^PromptText) -> string {
+    return string(t.bytes[:t.length])
+}
+
+// The part of a comma separated list for a field.
+@(private)
+PromptPart :: proc(list: string, index: int, literal: bool) -> string {
+    if literal {
+        return list if index == 0 else ""
+    }
+    rest: string = list
+    for i := 0; ; i += 1 {
+        end: int = strings.index_byte(rest, ',')
+        if i == index {
+            return rest if end < 0 else rest[:end]
+        }
+        if end < 0 {
+            return ""
+        }
+        rest = rest[end + 1:]
+    }
+}
+
+// What stands in front of the input (temp memory).
+PromptLabel :: proc(p: ^Prompt) -> string {
+    label: string = PromptPart(PromptTextGet(&p.labels), p.field, p.literal)
+    return strings.concatenate({label, " "}, context.temp_allocator) if p.space else label
+}
+
+// The text typed so far (temp memory).
+PromptInput :: proc(p: ^Prompt) -> string {
+    return utf8.runes_to_string(p.input[:p.length], context.temp_allocator)
+}
+
+@(private)
+PromptSetInput :: proc(p: ^Prompt, text: string) {
+    p.length = 0
+    for r in text {
+        if p.length == len(p.input) {
+            break
+        }
+        p.input[p.length] = r
+        p.length += 1
+    }
+    p.cursor = p.length
+}
+
+@(private)
+PromptActivePane :: proc(c: ^CommandContext) -> int {
+    if c.home == nil || c.home.current == nil || c.home.current.count == 0 {
+        return -1
+    }
+    return WindowActive(c.home.current).id
+}
+
+@(private)
+PromptStartField :: proc(c: ^CommandContext) {
+    p: ^Prompt = &c.prompt
+    PromptSetInput(p, PromptPart(PromptTextGet(&p.inputs), p.field, p.literal))
+    p.history_at = c.home.server.history_count
+}
+
+// Only a client that is looking can be asked: a command typed in a shell has nobody to type the answer.
+@(private)
+PromptAllowed :: proc(c: ^CommandContext) -> bool {
+    if !c.attached || c.home == nil {
+        c.message = "no current client"
+        return false
+    }
+    return true
+}
+
+@(private)
+CmdCommandPrompt :: proc(c: ^CommandContext, args: []string) -> bool {
+    a, reason, ok := ArgsParse("1CbeFiklI:NPp:t:T:", args)
+    if !ok {
+        c.message = reason
+        return false
+    }
+    if a.present['i'] || a.present['k'] || a.present['N'] {
+        c.message = "command-prompt: -i, -k and -N are not supported"
+        return false
+    }
+    if len(a.positional) > 1 {
+        c.message = "command-prompt: too many arguments"
+        return false
+    }
+    if !PromptAllowed(c) {
+        return false
+    }
+    if c.prompt.kind != .NONE {
+        return true
+    }
+    p: ^Prompt = &c.prompt
+    p^ = {single = a.present['1'], literal = a.present['l']}
+    ctx: FormatContext = {c.session, c.window, -1}
+    template: string = a.positional[0] if len(a.positional) > 0 else ""
+    if a.present['F'] {
+        template = FormatExpand(ctx, template)
+    }
+    label: string
+    switch {
+    case a.present['p']:
+        label, p.space = FormatExpand(ctx, a.value['p']), true
+    case template != "":
+        word: string = template
+        if end := strings.index_any(word, " ,"); end >= 0 {
+            word = word[:end]
+        }
+        label, p.space, p.literal = fmt.tprintf("(%s)", word), true, true
+    case:
+        label, p.literal = ":", true
+    }
+    inputs: string = FormatExpand(ctx, a.value['I']) if a.present['I'] else ""
+    if !PromptTextSet(&p.template, template) || !PromptTextSet(&p.labels, label) || !PromptTextSet(&p.inputs, inputs) {
+        c.message = "command-prompt: too long"
+        return false
+    }
+    p.kind = .COMMAND
+    p.fields = 1 if p.literal else strings.count(label, ",") + 1
+    p.pane = PromptActivePane(c)
+    PromptStartField(c)
+    return true
+}
+
+@(private)
+CmdConfirmBefore :: proc(c: ^CommandContext, args: []string) -> bool {
+    a, reason, ok := ArgsParse("bc:p:t:y", args)
+    if !ok {
+        c.message = reason
+        return false
+    }
+    if len(a.positional) != 1 {
+        c.message = "confirm-before: usage: confirm-before [-y] [-c key] [-p prompt] command"
+        return false
+    }
+    key: rune = 'y'
+    if a.present['c'] {
+        text: string = a.value['c']
+        if len(text) != 1 || text[0] <= 31 || text[0] >= 127 {
+            c.message = "invalid confirm key"
+            return false
+        }
+        key = rune(text[0])
+    }
+    if !PromptAllowed(c) {
+        return false
+    }
+    if c.prompt.kind != .NONE {
+        return true
+    }
+    p: ^Prompt = &c.prompt
+    p^ = {literal = true, confirm_key = key, default_yes = a.present['y'], fields = 1}
+    command: string = a.positional[0]
+    label: string
+    if a.present['p'] {
+        label, p.space = FormatExpand({c.session, c.window, -1}, a.value['p']), true
+    } else {
+        word: string = command
+        if end := strings.index_byte(word, ' '); end >= 0 {
+            word = word[:end]
+        }
+        label = fmt.tprintf("Confirm '%s'? (%r/n) ", word, key)
+    }
+    if !PromptTextSet(&p.template, command) || !PromptTextSet(&p.labels, label) {
+        c.message = "confirm-before: too long"
+        return false
+    }
+    p.kind = .CONFIRM
+    p.pane = PromptActivePane(c)
+    return true
+}
+
+// tmux's `cmd_template_replace`: `%N` of the number of the answer, and the first `%%`, become the answer. In `'%%'` quotes are escaped, after `%%%` or `%1%` the
+// characters that mean something between double quotes are.
+TemplateReplace :: proc(template: string, answer: string, number: int) -> string {
+    out: strings.Builder = strings.builder_make(context.temp_allocator)
+    replaced: bool
+    for i := 0; i < len(template); i += 1 {
+        if template[i] != '%' || i + 1 >= len(template) {
+            strings.write_byte(&out, template[i])
+            continue
+        }
+        next: byte = template[i + 1]
+        single, double: bool
+        switch {
+        case next >= '1' && next <= '9' && int(next - '0') == number:
+        case next == '%' && !replaced:
+            replaced, single = true, true
+        case:
+            strings.write_byte(&out, '%')
+            continue
+        }
+        i += 1
+        if i + 1 < len(template) && template[i + 1] == '%' {
+            i += 1
+            single, double = false, true
+        }
+        for b in transmute([]u8)answer {
+            if single && b == '\'' {
+                strings.write_string(&out, `'\''`)
+                continue
+            }
+            if double && strings.index_byte(`"\$;~`, b) >= 0 {
+                strings.write_byte(&out, '\\')
+            }
+            strings.write_byte(&out, b)
+        }
+    }
+    return strings.to_string(out)
+}
+
+PromptHistoryAdd :: proc(sv: ^Server, line: string) {
+    if line == "" || (sv.history_count > 0 && sv.history[sv.history_count - 1] == line) {
+        return
+    }
+    if sv.history_count == PROMPT_HISTORY_MAX {
+        delete(sv.history[0], sv.allocator)
+        copy(sv.history[:], sv.history[1:])
+        sv.history_count -= 1
+    }
+    sv.history[sv.history_count] = strings.clone(line, sv.allocator)
+    sv.history_count += 1
+}
+
+PromptHistoryDestroy :: proc(sv: ^Server) {
+    for line in sv.history[:sv.history_count] {
+        delete(line, sv.allocator)
+    }
+    sv.history_count = 0
+}
+
+// The command of an answered prompt. It runs with the prompt closed, so that it can open one of its own.
+@(private)
+PromptRun :: proc(c: ^CommandContext, command: string) {
+    p: ^Prompt = &c.prompt
+    // a command that was meant for a pane must not hit another one (the pane can end, or another client move away, while the question is open)
+    meant_for_pane: bool = p.kind == .CONFIRM || p.template.length > 0
+    changed: bool = meant_for_pane && p.pane != PromptActivePane(c)
+    p.kind = .NONE
+    if changed {
+        c.message = "cancelled: the active pane changed"
+        return
+    }
+    CommandRunText(c, command)
+}
+
+@(private)
+PromptSubmit :: proc(c: ^CommandContext) {
+    p: ^Prompt = &c.prompt
+    answer: string = PromptInput(p)
+    PromptHistoryAdd(c.home.server, answer)
+    if p.answers.length + len(answer) + 1 > len(p.answers.bytes) {
+        p.kind = .NONE
+        c.message = "command-prompt: the answers are too long"
+        return
+    }
+    p.answers.length += copy(p.answers.bytes[p.answers.length:], answer)
+    p.answers.bytes[p.answers.length] = 0
+    p.answers.length += 1
+    p.field += 1
+    if p.field < p.fields {
+        PromptStartField(c)
+        return
+    }
+    command: string = PromptTextGet(&p.template)
+    if command == "" {
+        command = "%1"
+    }
+    rest: string = PromptTextGet(&p.answers)
+    for number := 1; rest != ""; number += 1 {
+        end: int = strings.index_byte(rest, 0)
+        command = TemplateReplace(command, rest[:end], number)
+        rest = rest[end + 1:]
+    }
+    PromptRun(c, strings.clone(command, context.temp_allocator))
+}
+
+@(private)
+PromptInsert :: proc(p: ^Prompt, r: rune) {
+    if p.length == len(p.input) {
+        return
+    }
+    copy(p.input[p.cursor + 1:p.length + 1], p.input[p.cursor:p.length])
+    p.input[p.cursor] = r
+    p.length += 1
+    p.cursor += 1
+}
+
+// Takes the characters from `from` to `to` out of the input.
+@(private)
+PromptDelete :: proc(p: ^Prompt, from: int, to: int) {
+    copy(p.input[from:], p.input[to:p.length])
+    p.length -= to - from
+    p.cursor = from
+}
+
+@(private)
+PromptRecall :: proc(c: ^CommandContext, step: int) {
+    p: ^Prompt = &c.prompt
+    sv: ^Server = c.home.server
+    at: int = clamp(p.history_at + step, 0, sv.history_count)
+    if at == p.history_at {
+        return
+    }
+    p.history_at = at
+    PromptSetInput(p, sv.history[at] if at < sv.history_count else "")
+}
+
+// A key while the prompt is open.
+PromptKey :: proc(c: ^CommandContext, key: tui.Key) {
+    p: ^Prompt = &c.prompt
+    control: bool = .CTRL in key.modifiers
+    typed: bool = key.code == .CHARACTER && !control && .ALT not_in key.modifiers
+    if key.code == .ESCAPE || (control && key.code == .CHARACTER && (key.character == 'c' || key.character == 'g')) {
+        p.kind = .NONE
+        return
+    }
+    if p.kind == .CONFIRM {
+        if (typed && key.character == p.confirm_key) || (key.code == .ENTER && p.default_yes) {
+            PromptRun(c, strings.clone(PromptTextGet(&p.template), context.temp_allocator))
+        } else {
+            p.kind = .NONE
+        }
+        return
+    }
+    if typed {
+        PromptInsert(p, key.character)
+        if p.single {
+            PromptSubmit(c)
+        }
+        return
+    }
+    code: tui.KeyCode = key.code
+    if control && code == .CHARACTER {
+        switch key.character {
+        case 'a':
+            code = .HOME
+        case 'e':
+            code = .END
+        case 'b':
+            code = .LEFT
+        case 'f':
+            code = .RIGHT
+        case 'h':
+            code = .BACKSPACE
+        case 'd':
+            code = .DELETE
+        case 'p':
+            code = .UP
+        case 'n':
+            code = .DOWN
+        case 'u':
+            PromptSetInput(p, "")
+        case 'k':
+            p.length = p.cursor
+        case 'w':
+            at: int = p.cursor
+            for at > 0 && p.input[at - 1] == ' ' {
+                at -= 1
+            }
+            for at > 0 && p.input[at - 1] != ' ' {
+                at -= 1
+            }
+            PromptDelete(p, at, p.cursor)
+        }
+    }
+    #partial switch code {
+    case .ENTER:
+        PromptSubmit(c)
+    case .LEFT:
+        p.cursor = max(p.cursor - 1, 0)
+    case .RIGHT:
+        p.cursor = min(p.cursor + 1, p.length)
+    case .HOME:
+        p.cursor = 0
+    case .END:
+        p.cursor = p.length
+    case .BACKSPACE:
+        if p.cursor > 0 {
+            PromptDelete(p, p.cursor - 1, p.cursor)
+        }
+    case .DELETE:
+        if p.cursor < p.length {
+            PromptDelete(p, p.cursor, p.cursor + 1)
+        }
+    case .UP:
+        PromptRecall(c, -1)
+    case .DOWN:
+        PromptRecall(c, 1)
+    }
+}
+
+// Pasted text goes into an open prompt, up to the end of its first line.
+PromptPaste :: proc(p: ^Prompt, text: string) {
+    if p.kind != .COMMAND {
+        return
+    }
+    for r in text {
+        if r == '\r' || r == '\n' {
+            break
+        }
+        PromptInsert(p, r if r >= ' ' else ' ')
+    }
+}
+
+@(private)
+RuneColumns :: proc(r: rune) -> int {
+    bytes, size := utf8.encode_rune(r)
+    return tui.TuiTextWidth(string(bytes[:size]))
+}
+
+// The prompt on the row `y`: the label, the input around the cursor, and the cursor.
+PromptDraw :: proc(p: ^Prompt, t: ^tui.Tui, y: int, style: tui.Style) {
+    label: string = PromptLabel(p)
+    tui.TuiText(t, 0, y, label, style)
+    x: int = tui.TuiTextWidth(label)
+    // a long input scrolls so that the cursor stays on the screen
+    first: int
+    before: int
+    for r in p.input[:p.cursor] {
+        before += RuneColumns(r)
+    }
+    for first < p.cursor && x + before >= t.columns {
+        before -= RuneColumns(p.input[first])
+        first += 1
+    }
+    if first < p.length {
+        tui.TuiText(t, x, y, utf8.runes_to_string(p.input[first:p.length], context.temp_allocator), style)
+    }
+    tui.TuiCursor(t, min(x + before, t.columns - 1), y, true)
+}
+
+@(test)
+TemplateReplaceTest :: proc(t: ^testing.T) {
+    testing.expect_value(t, TemplateReplace("%1", "kill-pane -t 1", 1), "kill-pane -t 1")
+    testing.expect_value(t, TemplateReplace("rename-window -- '%%'", "it's", 1), `rename-window -- 'it'\''s'`)
+    testing.expect_value(t, TemplateReplace(`display "%%%"`, `a"$`, 1), `display "a\"\$"`)
+    testing.expect_value(t, TemplateReplace("%1 %2 %%", "a", 1), "a %2 a")
+    testing.expect_value(t, TemplateReplace(TemplateReplace("x %% y %%", "one", 1), "two", 2), "x one y two")
+    testing.expect_value(t, TemplateReplace("100% sure", "x", 1), "100% sure")
+}
+
+@(test)
+PromptTest :: proc(t: ^testing.T) {
+    when ODIN_OS == .Windows {
+        command: []string = {"cmd", "/k"}
+    } else {
+        command: []string = {"/bin/sh"}
+    }
+    sv: Server
+    ServerInit(&sv, context.allocator)
+    sv.command = command
+    defer ServerDestroy(&sv)
+    bindings: Bindings
+    c: CommandContext = {server = &sv, bindings = &bindings, attached = true}
+    testing.expect(t, CommandRunText(&c, DEFAULT_BINDINGS), c.message)
+    testing.expect(t, CommandRunText(&c, "new-session -d -s a"), c.message)
+    c.home = sv.sessions[0]
+
+    Type :: proc(c: ^CommandContext, text: string) {
+        prefix: bool
+        for r in text {
+            key: tui.Key = {code = .CHARACTER, character = r}
+            if r == '\r' {
+                key = {code = .ENTER}
+            }
+            ClientKey(c, key, &prefix)
+        }
+    }
+    Bound :: proc(c: ^CommandContext, character: rune) {
+        prefix: bool
+        ClientKey(c, {code = .CHARACTER, character = 'b', modifiers = {.CTRL}}, &prefix)
+        ClientKey(c, {code = .CHARACTER, character = character}, &prefix)
+    }
+
+    // ":" runs what is typed, with the editing keys; the prompt closes
+    Bound(&c, ':')
+    testing.expect_value(t, c.prompt.kind, PromptKind.COMMAND)
+    testing.expect_value(t, PromptLabel(&c.prompt), ":")
+    Type(&c, "new-window -n tow")
+    prefix: bool
+    ClientKey(&c, {code = .LEFT}, &prefix)
+    ClientKey(&c, {code = .BACKSPACE}, &prefix)
+    ClientKey(&c, {code = .END}, &prefix)
+    Type(&c, "o\r")
+    testing.expect_value(t, c.prompt.kind, PromptKind.NONE)
+    testing.expect_value(t, c.home.count, 2)
+    testing.expect_value(t, WindowName(c.home.current), "two")
+
+    // the line comes back from the history
+    Bound(&c, ':')
+    ClientKey(&c, {code = .UP}, &prefix)
+    testing.expect_value(t, PromptInput(&c.prompt), "new-window -n two")
+    ClientKey(&c, {code = .ESCAPE}, &prefix)
+    testing.expect_value(t, c.prompt.kind, PromptKind.NONE)
+
+    // "," offers the name; a quote in the answer stays part of it
+    Bound(&c, ',')
+    testing.expect_value(t, PromptLabel(&c.prompt), "(rename-window) ")
+    testing.expect_value(t, PromptInput(&c.prompt), "two")
+    ClientKey(&c, {code = .CHARACTER, character = 'u', modifiers = {.CTRL}}, &prefix)
+    Type(&c, "bob's\r")
+    testing.expect_value(t, WindowName(c.home.current), "bob's")
+
+    // several prompts fill %1 and %2
+    testing.expect(t, CommandRunText(&c, `command-prompt -p "first,second" "new-window -n '%1-%2'"`), c.message)
+    testing.expect_value(t, PromptLabel(&c.prompt), "first ")
+    Type(&c, "a\r")
+    testing.expect_value(t, PromptLabel(&c.prompt), "second ")
+    Type(&c, "b\r")
+    testing.expect_value(t, WindowName(c.home.current), "a-b")
+
+    // "&" asks: only the key says yes
+    Bound(&c, '&')
+    testing.expect_value(t, PromptLabel(&c.prompt), "kill-window a-b? (y/n) ")
+    Type(&c, "n")
+    testing.expect_value(t, c.home.count, 3)
+    Bound(&c, '&')
+    Type(&c, "y")
+    testing.expect_value(t, c.home.count, 2)
+    testing.expect(t, CommandRunText(&c, "confirm-before -y kill-window"), c.message)
+    testing.expect_value(t, PromptLabel(&c.prompt), "Confirm 'kill-window'? (y/n) ")
+    Type(&c, "\r")
+    testing.expect_value(t, c.home.count, 1)
+
+    // a question about a pane that is no longer the active one does nothing
+    testing.expect(t, CommandRunText(&c, "split-window"), c.message)
+    Bound(&c, 'x')
+    testing.expect(t, CommandRunText(&c, "select-pane -t +"), c.message)
+    Type(&c, "y")
+    testing.expect_value(t, c.home.current.count, 2)
+
+    // nobody to ask for a command from a shell
+    outside: CommandContext = {server = &sv, bindings = &bindings}
+    testing.expect(t, !CommandRunText(&outside, "command-prompt"))
+    testing.expect_value(t, outside.message, "no current client")
+}

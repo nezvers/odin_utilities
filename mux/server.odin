@@ -21,6 +21,8 @@ Server :: struct {
     command: []string,                                    // what a new session runs when none was named (a server without sessions has no other source)
     history_lines: int,
     activity: int,                                        // counts the uses of sessions, `Session.activity` is a value of it
+    history: [PROMPT_HISTORY_MAX]string,                 // what was typed at command prompts, the oldest first, for all clients
+    history_count: int,
     allocator: mem.Allocator,
 }
 
@@ -243,4 +245,5 @@ ServerDestroy :: proc(sv: ^Server) {
     }
     OptionsDestroy(&sv.global)
     EnvironmentDestroy(&sv.environment)
+    PromptHistoryDestroy(sv)
 }
