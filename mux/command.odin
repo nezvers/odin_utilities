@@ -5,6 +5,7 @@ import "core:os"
 import "core:strconv"
 import "core:strings"
 import "core:testing"
+import "core:time"
 import pty_lib "../pty"
 import tui "../tui"
 import vt_lib "../vt"
@@ -163,6 +164,7 @@ Binding :: struct {
     length: int,
     note: [BINDING_NOTE_MAX]u8,                          // `bind-key -N`, what `list-keys -N` shows
     note_length: int,
+    repeat: bool,                                        // `bind-key -r`: it can follow again without the prefix for `repeat-time`
 }
 
 // The keys and the commands they run (tmux's key tables).
@@ -171,11 +173,12 @@ Bindings :: struct {
     count: int,
 }
 
-BindingSet :: proc(b: ^Bindings, key: tui.Key, text: string, table: KeyTable = .PREFIX, note: string = "") -> bool {
+BindingSet :: proc(b: ^Bindings, key: tui.Key, text: string, table: KeyTable = .PREFIX, note: string = "", repeat: bool = false) -> bool {
     for i in 0 ..< b.count {
         if b.list[i].table == table && KeyEqual(b.list[i].key, key) {
             b.list[i].length = copy(b.list[i].text[:], text)
             b.list[i].note_length = copy(b.list[i].note[:], note)
+            b.list[i].repeat = repeat
             return true
         }
     }
@@ -185,6 +188,7 @@ BindingSet :: proc(b: ^Bindings, key: tui.Key, text: string, table: KeyTable = .
     b.list[b.count].key, b.list[b.count].table = key, table
     b.list[b.count].length = copy(b.list[b.count].text[:], text)
     b.list[b.count].note_length = copy(b.list[b.count].note[:], note)
+    b.list[b.count].repeat = repeat
     b.count += 1
     return true
 }
@@ -199,13 +203,19 @@ BindingRemove :: proc(b: ^Bindings, key: tui.Key, table: KeyTable = .PREFIX) {
     }
 }
 
-BindingFind :: proc(b: ^Bindings, key: tui.Key, table: KeyTable = .PREFIX) -> string {
+BindingGet :: proc(b: ^Bindings, key: tui.Key, table: KeyTable = .PREFIX) -> ^Binding {
     for i in 0 ..< b.count {
         if b.list[i].table == table && KeyEqual(b.list[i].key, key) {
-            return string(b.list[i].text[:b.list[i].length])
+            return &b.list[i]
         }
     }
-    return ""
+    return nil
+}
+
+// The command of a key, "" when it has none.
+BindingFind :: proc(b: ^Bindings, key: tui.Key, table: KeyTable = .PREFIX) -> string {
+    binding: ^Binding = BindingGet(b, key, table)
+    return string(binding.text[:binding.length]) if binding != nil else ""
 }
 
 // What the commands work on, and what they report.
@@ -231,6 +241,8 @@ CommandContext :: struct {
     prompt: Prompt,                                      // the client's `command-prompt` or `confirm-before`, while it is open
     tree: Tree,                                          // the client's `choose-tree`, while it is open
     numbers: PaneNumbers,                                // the client's `display-panes`, while it shows
+    repeat_until: time.Tick,                             // after a `-r` binding: the prefix is not needed for another until then ({}: it is)
+    repeat_key: tui.Key,                                 // the key of that binding (`initial-repeat-time` is for the first press of one)
 }
 
 // tmux's default `prefix` table (the part of it that exists here), as the text tmux has in `key-bindings.c`.
@@ -259,10 +271,10 @@ bind-key -N 'Prompt for a command' : command-prompt
 bind-key -N 'Enter copy mode' [ copy-mode
 bind-key -N 'Paste the most recent paste buffer' ] paste-buffer -p
 bind-key -N 'Enter copy mode and scroll up' PPage copy-mode -u
-bind-key -N 'Resize the pane up by 5' M-Up resize-pane -U 5
-bind-key -N 'Resize the pane down by 5' M-Down resize-pane -D 5
-bind-key -N 'Resize the pane left by 5' M-Left resize-pane -L 5
-bind-key -N 'Resize the pane right by 5' M-Right resize-pane -R 5
+bind-key -N 'Resize the pane up by 5' -r M-Up resize-pane -U 5
+bind-key -N 'Resize the pane down by 5' -r M-Down resize-pane -D 5
+bind-key -N 'Resize the pane left by 5' -r M-Left resize-pane -L 5
+bind-key -N 'Resize the pane right by 5' -r M-Right resize-pane -R 5
 bind-key -N 'Display window information' i display-message
 bind-key -N 'Display pane numbers' q display-panes
 bind-key -N 'List key bindings' ? list-keys -N
@@ -365,14 +377,14 @@ bind-key -N 'Rename current window' , command-prompt -I "#W" "rename-window -- '
 bind-key -N 'Rename current session' '$' command-prompt -I "#S" "rename-session -- '%%'"
 bind-key -N 'Prompt for window index to select' "'" command-prompt -p index "select-window -t ':%%'"
 bind-key -N 'Select the next pane' o select-pane -t +
-bind-key -N 'Select the pane above the active pane' Up select-pane -U
-bind-key -N 'Select the pane below the active pane' Down select-pane -D
-bind-key -N 'Select the pane to the left of the active pane' Left select-pane -L
-bind-key -N 'Select the pane to the right of the active pane' Right select-pane -R
-bind-key -N 'Resize the pane up' C-Up resize-pane -U
-bind-key -N 'Resize the pane down' C-Down resize-pane -D
-bind-key -N 'Resize the pane left' C-Left resize-pane -L
-bind-key -N 'Resize the pane right' C-Right resize-pane -R
+bind-key -N 'Select the pane above the active pane' -r Up select-pane -U
+bind-key -N 'Select the pane below the active pane' -r Down select-pane -D
+bind-key -N 'Select the pane to the left of the active pane' -r Left select-pane -L
+bind-key -N 'Select the pane to the right of the active pane' -r Right select-pane -R
+bind-key -N 'Resize the pane up' -r C-Up resize-pane -U
+bind-key -N 'Resize the pane down' -r C-Down resize-pane -D
+bind-key -N 'Resize the pane left' -r C-Left resize-pane -L
+bind-key -N 'Resize the pane right' -r C-Right resize-pane -R
 bind-key -N 'Detach the current client' d detach-client
 bind-key -N 'Create a new window' c new-window
 bind-key -N 'Select the next window' n next-window
@@ -1940,7 +1952,7 @@ CmdBindKey :: proc(c: ^CommandContext, args: []string) -> bool {
     if !ok {
         return false
     }
-    if !BindingSet(c.bindings, key, command, table, a.value['N']) {
+    if !BindingSet(c.bindings, key, command, table, a.value['N'], a.present['r']) {
         c.message = "too many key bindings"
         return false
     }
