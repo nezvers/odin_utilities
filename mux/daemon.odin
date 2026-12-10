@@ -381,7 +381,7 @@ DaemonDraw :: proc(client: ^DaemonClient) {
     client.drawn_at = Now()
     home: ^Session = client.ctx.home
     tui.TuiClear(&client.screen)
-    SessionDraw(home, &client.screen, client.message, &client.ctx.prompt, &client.ctx.tree)
+    SessionDraw(home, &client.screen, client.message, &client.ctx.prompt, &client.ctx.tree, &client.ctx.numbers)
     tui.TuiPresent(&client.screen)
     DaemonFlushScreen(client)
 }
@@ -433,6 +433,9 @@ DaemonStep :: proc(d: ^Daemon, redraw_all: bool) -> bool {
         if client.attached && !client.leaving {
             client.dirty = client.dirty || changed
             DaemonFit(client)
+            if PaneNumbersTick(&client.ctx.numbers) {
+                client.dirty = true
+            }
             if MouseTick(&client.ctx) {
                 client.dirty = true
                 DaemonCopy(d, client)

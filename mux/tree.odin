@@ -616,14 +616,6 @@ PreviewLabel :: proc(t: ^tui.Tui, area: tui.Rect, label: string, style: tui.Styl
     tui.TuiText(t, area.x + x, area.y + y, label, style)
 }
 
-@(private)
-PreviewColour :: proc(s: ^Session, option: string) -> (style: tui.Style) {
-    if color, ok := ColorFromName(OptionText(&s.options, option)); ok {
-        style.fg = color
-    }
-    return
-}
-
 // A pane alone; the windows of a session or the panes of a window side by side, as many as are 24 wide, around the current one.
 @(private)
 TreePreviewDraw :: proc(tree: ^Tree, t: ^tui.Tui, line: TreeLine, area: tui.Rect) {
@@ -678,7 +670,7 @@ TreePreviewDraw :: proc(tree: ^Tree, t: ^tui.Tui, line: TreeLine, area: tui.Rect
         place: int = start + i
         width: int = each + remaining if i == visible - 1 else each - 1
         part: tui.Rect = tui.TuiRect(area.x + (3 if left else 0) + i * each, area.y, width, area.height)
-        style: tui.Style = PreviewColour(s, "display-panes-active-colour" if place == current else "display-panes-colour")
+        style: tui.Style = {fg = PaneColour(s, place == current)}
         label: string
         if w == nil {
             window: ^Window = s.windows[place]

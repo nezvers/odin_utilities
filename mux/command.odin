@@ -144,6 +144,7 @@ KeyEqual :: proc(a: tui.Key, b: tui.Key) -> bool {
 
 BINDINGS_MAX :: 256
 BINDING_TEXT_MAX :: 512
+BINDING_NOTE_MAX :: 80
 
 // The key tables a binding can be in: after the prefix, without it (`-n`), and the two of copy mode (`mode-keys`).
 KeyTable :: enum u8 {
@@ -160,6 +161,8 @@ Binding :: struct {
     table: KeyTable,
     text: [BINDING_TEXT_MAX]u8,
     length: int,
+    note: [BINDING_NOTE_MAX]u8,                          // `bind-key -N`, what `list-keys -N` shows
+    note_length: int,
 }
 
 // The keys and the commands they run (tmux's key tables).
@@ -168,10 +171,11 @@ Bindings :: struct {
     count: int,
 }
 
-BindingSet :: proc(b: ^Bindings, key: tui.Key, text: string, table: KeyTable = .PREFIX) -> bool {
+BindingSet :: proc(b: ^Bindings, key: tui.Key, text: string, table: KeyTable = .PREFIX, note: string = "") -> bool {
     for i in 0 ..< b.count {
         if b.list[i].table == table && KeyEqual(b.list[i].key, key) {
             b.list[i].length = copy(b.list[i].text[:], text)
+            b.list[i].note_length = copy(b.list[i].note[:], note)
             return true
         }
     }
@@ -180,6 +184,7 @@ BindingSet :: proc(b: ^Bindings, key: tui.Key, text: string, table: KeyTable = .
     }
     b.list[b.count].key, b.list[b.count].table = key, table
     b.list[b.count].length = copy(b.list[b.count].text[:], text)
+    b.list[b.count].note_length = copy(b.list[b.count].note[:], note)
     b.count += 1
     return true
 }
@@ -225,34 +230,42 @@ CommandContext :: struct {
     mouse: MouseState,                                   // the client's buttons and clicks (`mouse.odin`)
     prompt: Prompt,                                      // the client's `command-prompt` or `confirm-before`, while it is open
     tree: Tree,                                          // the client's `choose-tree`, while it is open
+    numbers: PaneNumbers,                                // the client's `display-panes`, while it shows
 }
 
 // tmux's default `prefix` table (the part of it that exists here), as the text tmux has in `key-bindings.c`.
 DEFAULT_BINDINGS :: `
-bind-key % split-window -h
-bind-key '"' split-window -v
-bind-key z resize-pane -Z
-bind-key '{' swap-pane -U
-bind-key '}' swap-pane -D
-bind-key ! break-pane
-bind-key \; last-pane
-bind-key Space next-layout
-bind-key E select-layout -E
-bind-key M-1 select-layout even-horizontal
-bind-key M-2 select-layout even-vertical
-bind-key M-3 select-layout main-horizontal
-bind-key M-4 select-layout main-vertical
-bind-key M-5 select-layout tiled
-bind-key C-o rotate-window
-bind-key M-o rotate-window -D
-bind-key . command-prompt -T target "move-window -t '%%'"
-bind-key s choose-tree -Zs
-bind-key w choose-tree -Zw
-bind-key x confirm-before -p "kill-pane #P? (y/n)" kill-pane
-bind-key : command-prompt
-bind-key [ copy-mode
-bind-key ] paste-buffer -p
-bind-key PPage copy-mode -u
+bind-key -N 'Split window horizontally' % split-window -h
+bind-key -N 'Split window vertically' '"' split-window -v
+bind-key -N 'Zoom the active pane' z resize-pane -Z
+bind-key -N 'Swap the active pane with the pane above' '{' swap-pane -U
+bind-key -N 'Swap the active pane with the pane below' '}' swap-pane -D
+bind-key -N 'Break pane to a new window' ! break-pane
+bind-key -N 'Move to the previously active pane' \; last-pane
+bind-key -N 'Select next layout' Space next-layout
+bind-key -N 'Spread panes out evenly' E select-layout -E
+bind-key -N 'Set the even-horizontal layout' M-1 select-layout even-horizontal
+bind-key -N 'Set the even-vertical layout' M-2 select-layout even-vertical
+bind-key -N 'Set the main-horizontal layout' M-3 select-layout main-horizontal
+bind-key -N 'Set the main-vertical layout' M-4 select-layout main-vertical
+bind-key -N 'Select the tiled layout' M-5 select-layout tiled
+bind-key -N 'Rotate through the panes' C-o rotate-window
+bind-key -N 'Rotate through the panes in reverse' M-o rotate-window -D
+bind-key -N 'Move the current window' . command-prompt -T target "move-window -t '%%'"
+bind-key -N 'Choose a session from a list' s choose-tree -Zs
+bind-key -N 'Choose a window from a list' w choose-tree -Zw
+bind-key -N 'Kill the active pane' x confirm-before -p "kill-pane #P? (y/n)" kill-pane
+bind-key -N 'Prompt for a command' : command-prompt
+bind-key -N 'Enter copy mode' [ copy-mode
+bind-key -N 'Paste the most recent paste buffer' ] paste-buffer -p
+bind-key -N 'Enter copy mode and scroll up' PPage copy-mode -u
+bind-key -N 'Resize the pane up by 5' M-Up resize-pane -U 5
+bind-key -N 'Resize the pane down by 5' M-Down resize-pane -D 5
+bind-key -N 'Resize the pane left by 5' M-Left resize-pane -L 5
+bind-key -N 'Resize the pane right by 5' M-Right resize-pane -R 5
+bind-key -N 'Display window information' i display-message
+bind-key -N 'Display pane numbers' q display-panes
+bind-key -N 'List key bindings' ? list-keys -N
 bind-key -T copy-mode C-Space send-keys -X begin-selection
 bind-key -T copy-mode C-a send-keys -X start-of-line
 bind-key -T copy-mode C-c send-keys -X cancel
@@ -348,37 +361,37 @@ bind-key -T copy-mode-vi Up send-keys -X cursor-up
 bind-key -T copy-mode-vi Down send-keys -X cursor-down
 bind-key -T copy-mode-vi Left send-keys -X cursor-left
 bind-key -T copy-mode-vi Right send-keys -X cursor-right
-bind-key , command-prompt -I "#W" "rename-window -- '%%'"
-bind-key '$' command-prompt -I "#S" "rename-session -- '%%'"
-bind-key "'" command-prompt -p index "select-window -t ':%%'"
-bind-key o select-pane -t +
-bind-key Up select-pane -U
-bind-key Down select-pane -D
-bind-key Left select-pane -L
-bind-key Right select-pane -R
-bind-key C-Up resize-pane -U
-bind-key C-Down resize-pane -D
-bind-key C-Left resize-pane -L
-bind-key C-Right resize-pane -R
-bind-key d detach-client
-bind-key c new-window
-bind-key n next-window
-bind-key p previous-window
-bind-key l last-window
-bind-key & confirm-before -p "kill-window #W? (y/n)" kill-window
-bind-key ( switch-client -p
-bind-key ) switch-client -n
-bind-key L switch-client -l
-bind-key 0 select-window -t :0
-bind-key 1 select-window -t :1
-bind-key 2 select-window -t :2
-bind-key 3 select-window -t :3
-bind-key 4 select-window -t :4
-bind-key 5 select-window -t :5
-bind-key 6 select-window -t :6
-bind-key 7 select-window -t :7
-bind-key 8 select-window -t :8
-bind-key 9 select-window -t :9
+bind-key -N 'Rename current window' , command-prompt -I "#W" "rename-window -- '%%'"
+bind-key -N 'Rename current session' '$' command-prompt -I "#S" "rename-session -- '%%'"
+bind-key -N 'Prompt for window index to select' "'" command-prompt -p index "select-window -t ':%%'"
+bind-key -N 'Select the next pane' o select-pane -t +
+bind-key -N 'Select the pane above the active pane' Up select-pane -U
+bind-key -N 'Select the pane below the active pane' Down select-pane -D
+bind-key -N 'Select the pane to the left of the active pane' Left select-pane -L
+bind-key -N 'Select the pane to the right of the active pane' Right select-pane -R
+bind-key -N 'Resize the pane up' C-Up resize-pane -U
+bind-key -N 'Resize the pane down' C-Down resize-pane -D
+bind-key -N 'Resize the pane left' C-Left resize-pane -L
+bind-key -N 'Resize the pane right' C-Right resize-pane -R
+bind-key -N 'Detach the current client' d detach-client
+bind-key -N 'Create a new window' c new-window
+bind-key -N 'Select the next window' n next-window
+bind-key -N 'Select the previous window' p previous-window
+bind-key -N 'Select the previously current window' l last-window
+bind-key -N 'Kill current window' & confirm-before -p "kill-window #W? (y/n)" kill-window
+bind-key -N 'Switch to previous client' ( switch-client -p
+bind-key -N 'Switch to next client' ) switch-client -n
+bind-key -N 'Switch to the last client' L switch-client -l
+bind-key -N 'Select window 0' 0 select-window -t :0
+bind-key -N 'Select window 1' 1 select-window -t :1
+bind-key -N 'Select window 2' 2 select-window -t :2
+bind-key -N 'Select window 3' 3 select-window -t :3
+bind-key -N 'Select window 4' 4 select-window -t :4
+bind-key -N 'Select window 5' 5 select-window -t :5
+bind-key -N 'Select window 6' 6 select-window -t :6
+bind-key -N 'Select window 7' 7 select-window -t :7
+bind-key -N 'Select window 8' 8 select-window -t :8
+bind-key -N 'Select window 9' 9 select-window -t :9
 `
 
 // Runs the commands of a text (one or several lines). Stops at the first that fails; `message` says why.
@@ -412,7 +425,7 @@ CommandRun :: proc(c: ^CommandContext, words: []string) -> bool {
     }
     if c.session == nil && c.server != nil {
         switch words[0] {
-        case "new-session", "new", "kill-server", "list-sessions", "ls", "bind-key", "bind", "unbind-key", "unbind", "source-file", "source", "set-option", "set", "set-window-option", "setw", "show-options", "show", "set-environment", "setenv", "show-environment", "showenv", "if-shell", "if", "run-shell", "run":
+        case "new-session", "new", "kill-server", "list-sessions", "ls", "bind-key", "bind", "unbind-key", "unbind", "source-file", "source", "set-option", "set", "set-window-option", "setw", "show-options", "show", "set-environment", "setenv", "show-environment", "showenv", "if-shell", "if", "run-shell", "run", "list-keys", "lsk":
         case:
             c.message = "no sessions" if CommandKnown(words[0]) else fmt.tprintf("unknown command: %s", words[0])
             return false
@@ -439,7 +452,7 @@ CommandKnown :: proc(name: string) -> bool {
         "split-window splitw kill-pane killp select-pane selectp resize-pane resizep kill-session rename-session rename has-session has switch-client switchc copy-mode " +
         "send-keys send paste-buffer pasteb set-buffer setb show-buffer showb command-prompt confirm-before confirm display-message display list-windows lsw " +
         "list-panes lsp show-window-options showw detach-client detach attach-session attach select-layout selectl next-layout nextl previous-layout prevl " +
-        "swap-pane swapp rotate-window rotatew last-pane lastp break-pane breakp join-pane joinp move-pane movep move-window movew swap-window swapw send-prefix refresh-client refresh choose-tree "
+        "swap-pane swapp rotate-window rotatew last-pane lastp break-pane breakp join-pane joinp move-pane movep move-window movew swap-window swapw send-prefix refresh-client refresh choose-tree list-keys lsk display-panes displayp "
     return strings.contains(NAMES, strings.concatenate({" ", name, " "}, context.temp_allocator))
 }
 
@@ -498,6 +511,10 @@ CommandRunOne :: proc(c: ^CommandContext, words: []string) -> bool {
         return CmdHasSession(c, args)
     case "switch-client", "switchc":
         return CmdSwitchClient(c, args)
+    case "list-keys", "lsk":
+        return CmdListKeys(c, args)
+    case "display-panes", "displayp":
+        return CmdDisplayPanes(c, args)
     case "choose-tree":
         return CmdChooseTree(c, args)
     case "copy-mode":
@@ -1886,7 +1903,7 @@ CmdListPanes :: proc(c: ^CommandContext, args: []string) -> bool {
 
 @(private)
 CmdBindKey :: proc(c: ^CommandContext, args: []string) -> bool {
-    a, reason, ok := ArgsParse("nrT:", args)
+    a, reason, ok := ArgsParse("nrN:T:", args)
     if !ok {
         c.message = reason
         return false
@@ -1923,7 +1940,7 @@ CmdBindKey :: proc(c: ^CommandContext, args: []string) -> bool {
     if !ok {
         return false
     }
-    if !BindingSet(c.bindings, key, command, table) {
+    if !BindingSet(c.bindings, key, command, table, a.value['N']) {
         c.message = "too many key bindings"
         return false
     }
@@ -2057,7 +2074,7 @@ CommandRunTest :: proc(t: ^testing.T) {
     bindings: Bindings
     c: CommandContext = {window = &w, bindings = &bindings}
     testing.expect(t, CommandRunDefaults(&c), c.message)
-    testing.expect_value(t, bindings.count, 150)
+    testing.expect_value(t, bindings.count, 157)
     // same strings as tmux 3.6 gives for these commands (see tool/layoutdiff)
     testing.expect(t, CommandRunText(&c, "split-window -h; split-window -v"), c.message)
     testing.expect_value(t, LayoutDump(&w.layout), "d67e,80x24,0,0{40x24,0,0,0,39x24,41,0[39x12,41,0,1,39x11,41,13,2]}")
