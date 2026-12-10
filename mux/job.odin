@@ -62,6 +62,13 @@ JobStart :: proc(c: ^CommandContext, p: ^JobProcess, line: string, folder: strin
 @(private)
 JobOutput :: proc(path: string) -> string {
     defer os.remove(path)
+    text, _ := strings.remove_all(JobRead(path), "\r", context.temp_allocator)
+    return strings.trim_right(text, "\n")
+}
+
+// The file of a program as it is, `JOB_OUTPUT_MAX` of it. Temp memory.
+@(private)
+JobRead :: proc(path: string) -> string {
     file, error := os.open(path)
     if error != nil {
         return ""
@@ -76,8 +83,7 @@ JobOutput :: proc(path: string) -> string {
             break
         }
     }
-    text, _ := strings.remove_all(string(buffer[:count]), "\r", context.temp_allocator)
-    return strings.trim_right(text, "\n")
+    return string(buffer[:count])
 }
 
 // Runs `line` and waits for it. `late`: it took longer than `JOB_WAIT` and was stopped.
@@ -182,6 +188,121 @@ JobsDestroy :: proc(sv: ^Server) {
             os.remove(job.path)
             JobDestroy(sv, &job)
         }
+    }
+}
+
+// ---- `#()` of formats ---------------------------------------------------------------------------------------------------------------------------------
+
+// tmux's `format_job_get`: a program runs beside the server and the format shows the last line it printed, which stays while it runs again. It runs when a format
+// that names it is expanded and it did not for `status-interval` seconds (the status line asks for it at that pace). tmux's runs again at most once a second.
+
+FORMAT_JOBS_MAX :: 32
+FORMAT_JOB_LINE_MAX :: 1024
+
+FormatJob :: struct {
+    command: string,                                     // as the shell gets it, "": a free place
+    process: JobProcess,
+    running: bool,
+    path: string,                                        // the file it writes to, while it runs
+    output: string,                                      // the last line it printed
+    started: i64,                                        // seconds since 1970
+    looked: i64,                                         // when the file of a running one was read last
+    used: i64,                                           // when a format asked: the place used longest ago goes first
+}
+
+// What `#(command)` shows now in a format of `s`; starts the program when it is time. Temp memory.
+FormatJobText :: proc(s: ^Session, command: string) -> string {
+    sv: ^Server = s.server
+    place: ^FormatJob
+    for &job in sv.format_jobs {
+        if job.command == command {
+            place = &job
+            break
+        }
+        if place == nil || (place.command != "" && (job.command == "" || job.used < place.used)) {
+            place = &job
+        }
+    }
+    now: i64 = Now()
+    if place.command != command {
+        FormatJobFree(sv, place)
+        place.command = strings.clone(command, sv.allocator)
+    }
+    place.used = now
+    interval: int = OptionNumber(&s.options, "status-interval")
+    if !place.running && (place.started == 0 || (interval > 0 && now - place.started >= i64(interval))) {
+        c: CommandContext = {server = sv, session = s}
+        path, ok := JobStart(&c, &place.process, command, "", false)
+        place.started, place.running = now, ok
+        if ok {
+            place.path = strings.clone(path, sv.allocator)
+        } else {
+            FormatJobSet(sv, place, fmt.tprintf("<'%s' didn't start>", command))
+        }
+    }
+    if place.running && place.output == "" && now - place.started > 1 {
+        return fmt.tprintf("<'%s' not ready>", command)
+    }
+    return strings.clone(place.output, context.temp_allocator)
+}
+
+// True when the text is another one than before.
+@(private)
+FormatJobSet :: proc(sv: ^Server, job: ^FormatJob, text: string) -> bool {
+    if job.output == text {
+        return false
+    }
+    delete(job.output, sv.allocator)
+    job.output = strings.clone(text, sv.allocator)
+    return true
+}
+
+// The last line of what a program wrote.
+@(private)
+LastLine :: proc(text: string) -> string {
+    line: string = text[strings.last_index_byte(text, '\n') + 1:]
+    return line[:min(len(line), FORMAT_JOB_LINE_MAX)]
+}
+
+// Takes what the programs of `#()` printed: the ones that ended, and the newest line of the ones that go on. True when a format shows something else now.
+FormatJobsPump :: proc(sv: ^Server) -> (changed: bool) {
+    for &job in sv.format_jobs {
+        if !job.running {
+            continue
+        }
+        if ended, _ := JobProcessEnded(&job.process); ended {
+            job.running = false
+            changed = FormatJobSet(sv, &job, LastLine(JobOutput(job.path))) || changed
+            delete(job.path, sv.allocator)
+            job.path = ""
+        } else if now := Now(); now > job.looked {
+            job.looked = now
+            // only whole lines: the program may be in the middle of one
+            text: string = JobRead(job.path)
+            if end := strings.last_index_byte(text, '\n'); end >= 0 {
+                whole, _ := strings.remove_all(text[:end], "\r", context.temp_allocator)
+                changed = FormatJobSet(sv, &job, LastLine(whole)) || changed
+            }
+        }
+    }
+    return
+}
+
+@(private)
+FormatJobFree :: proc(sv: ^Server, job: ^FormatJob) {
+    if job.running {
+        JobProcessKill(&job.process)
+        os.remove(job.path)
+    }
+    delete(job.command, sv.allocator)
+    delete(job.path, sv.allocator)
+    delete(job.output, sv.allocator)
+    job^ = {}
+}
+
+FormatJobsDestroy :: proc(sv: ^Server) {
+    for &job in sv.format_jobs {
+        FormatJobFree(sv, &job)
     }
 }
 
@@ -353,4 +474,61 @@ JobTest :: proc(t: ^testing.T) {
     testing.expect_value(t, FormatExpand({&s, s.current, -1}, "#{@a} #{@b}"), "waited after")
 
     testing.expect(t, !Run(t, &c, "if-shell", "exit 0"))
+}
+
+@(test)
+FormatJobTest :: proc(t: ^testing.T) {
+    when ODIN_OS == .Windows {
+        command: []string = {"cmd", "/c", "ping -n 30 127.0.0.1 >nul"}
+        lines: string = "echo first& echo second (2)"
+        nested: string = "echo #(echo no)"
+        goes_on: string = "echo early& ping -n 20 127.0.0.1 >nul"
+    } else {
+        command: []string = {"/bin/sh", "-c", "sleep 30"}
+        lines: string = "echo first; echo 'second (2)'"
+        nested: string = "echo '#(echo no)'"
+        goes_on: string = "echo early; sleep 20"
+    }
+    s: Session
+    testing.expect(t, SessionInit(&s, 40, 5, command, 10, context.allocator))
+    defer SessionDestroy(&s)
+
+    // nothing until the program has printed; then its last line, with the formats and styles in it
+    Wait :: proc(s: ^Session, template: string, wanted: string) -> string {
+        started: time.Time = time.now()
+        shown: string
+        for time.since(started) < 10 * time.Second {
+            FormatJobsPump(s.server)
+            shown = FormatExpand({s, s.current, -1}, template)
+            if shown == wanted {
+                break
+            }
+            time.sleep(5 * time.Millisecond)
+        }
+        return shown
+    }
+    template: string = strings.concatenate({"[#(", lines, ")]"}, context.temp_allocator)
+    testing.expect_value(t, FormatExpand({&s, s.current, -1}, template), "[]")
+    testing.expect_value(t, Wait(&s, template, "[second (2)]"), "[second (2)]")
+
+    // what a program printed starts no other program
+    template = strings.concatenate({"<#(", nested, ")>"}, context.temp_allocator)
+    FormatExpand({&s, s.current, -1}, template)
+    started: time.Time = time.now()
+    for time.since(started) < 10 * time.Second && FormatExpand({&s, s.current, -1}, template) == "<>" {
+        FormatJobsPump(s.server)
+        time.sleep(5 * time.Millisecond)
+    }
+    used: int
+    for job in s.server.format_jobs {
+        used += 1 if job.command != "" else 0
+    }
+    testing.expect_value(t, used, 2)
+
+    // a program that goes on shows its newest line
+    template = strings.concatenate({"#(", goes_on, ")"}, context.temp_allocator)
+    testing.expect_value(t, Wait(&s, template, "early"), "early")
+
+    testing.expect_value(t, FormatExpand({&s, s.current, -1}, "a #(open"), "a ")
+    testing.expect_value(t, FormatExpand({&s, s.current, -1}, "a ##(not one)"), "a #(not one)")
 }
