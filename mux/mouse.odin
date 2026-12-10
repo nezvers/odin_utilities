@@ -63,11 +63,14 @@ MouseFind :: proc(w: ^Window, x: int, y: int) -> (index: int, border: bool, vert
 
 // The window whose name is at column `x` of the status line (`SessionDraw` writes them), nil when none is.
 @(private)
-StatusWindowAt :: proc(s: ^Session, x: int) -> ^Window {
-    at: int = tui.TuiTextWidth(FormatExpand({s, s.current, -1}, "#{E:status-left}"))
+StatusWindowAt :: proc(s: ^Session, x: int, columns: int) -> ^Window {
+    _, _, at, right_at := StatusParts(s, columns)
+    if x >= right_at {
+        return nil
+    }
     for w in s.windows[:s.count] {
-        format: string = "#{E:window-status-current-format}" if w == s.current else "#{E:window-status-format}"
-        width: int = tui.TuiTextWidth(FormatExpand({s, w, -1}, format))
+        format: string = "#{T:window-status-current-format}" if w == s.current else "#{T:window-status-format}"
+        width: int = tui.TuiTextWidth(StatusText(FormatExpand({s, w, -1}, format)))
         if x >= at && x < at + width {
             return w
         }
@@ -171,7 +174,7 @@ ClientMouse :: proc(c: ^CommandContext, mouse: tui.Mouse) -> bool {
         #partial switch mouse.kind {
         case .PRESS:
             if mouse.button == .LEFT {
-                MouseSelectWindow(c, StatusWindowAt(s, mouse.x))
+                MouseSelectWindow(c, StatusWindowAt(s, mouse.x, c.columns if c.columns > 0 else s.columns))
             }
         case .WHEEL_UP:
             CommandRunText(c, "previous-window")

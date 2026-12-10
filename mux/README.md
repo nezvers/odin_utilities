@@ -38,6 +38,8 @@ bind-key v {
 
 As in tmux the whole file is read before any of it runs: conditions and variables do not see what the file's own commands set, and text that cannot be read (an open quote or `{`, a missing `%endif`) runs nothing. A command that fails drops the rest of its line, the other lines run. Not here: `if-shell`, `run-shell`, `~otheruser`.
 
+The status line has `status-left`, the window list and `status-right` (by default the pane's title, the time and the date), cut to `status-left-length` and `status-right-length`. The times are `strftime`'s (`%H:%M %d-%b-%y`, English names), also in `display-message` and through `#{t:session_created}`; it is drawn again every `status-interval` seconds (15, so a clock with `%S` wants `set -g status-interval 1`). Styles (`#[fg=red]`, `status-style`) are not honored yet.
+
 Ctrl+B then `[` (or PageUp) looks back through a pane's output while the program goes on running. The keys are tmux's: emacs by default, vi after `set -g mode-keys vi` (or `set -g mode-keys` in `~/.mux.conf`). Search is Ctrl+S/Ctrl+R (vi: `/`, `?`, `n`, `N`), selecting starts with Ctrl+Space (vi: Space, `V` for lines), Ctrl+W or Alt+W copies (vi: Enter), `q` or Escape leaves (vi: `q`). Ctrl+B then `]` pastes. What is copied also goes to the system clipboard where the terminal takes OSC 52 (`set -g set-clipboard off`: not). `history-limit` (2000) is the lines kept.
 
 Bindings work as in tmux: `bind -T copy-mode-vi v send -X begin-selection`, `bind -n key command` without the prefix, `send-keys "ls" Enter`, `paste-buffer`, `set-buffer`, `show-buffer`. Not there: rectangle selection, jump to a character, marks, repeat counts typed before a key, and a buffer list.

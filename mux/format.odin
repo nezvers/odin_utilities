@@ -8,7 +8,7 @@ import "core:unicode/utf8"
 import vt_lib "../vt"
 
 // The formats of tmux (`#{window_index}`, `#{?pane_active,*,}`, `#{==:a,b}`, `#{=5:window_name}`, `#{W:...}`): a port of `format_expand1` and
-// `format_replace` of tmux 3.6 (`references/tmux36/format.c`). Results live in the temp allocator. Not here: `#()` (jobs), time (`%` is left alone, `t:`),
+// `format_replace` of tmux 3.6 (`references/tmux36/format.c`). Results live in the temp allocator. Not here: `#()` (jobs), `%` times in anything but `FormatExpandTime` and `#{T:}`,
 // colours (`c:`), regular expressions (`s/a/b/` replaces text, `m:` is a glob), the loops over sessions and clients (`S:`, `L:`), searches (`C:`), `N:`.
 
 FORMAT_LOOP_LIMIT :: 100
@@ -24,6 +24,8 @@ FormatContext :: struct {
 FormatState :: struct {
     ctx: FormatContext,
     loop: int,
+    time: bool,                                          // `%` is `strftime`'s, as in a status line
+    now: i64,                                            // one moment for all of it
 }
 
 // The text of a template with its `#{}` replaced.
@@ -62,8 +64,21 @@ FormatTrue :: proc(s: string) -> bool {
     return s != "" && s != "0"
 }
 
+// As the status line and `display-message` expand: the `%` of the time first, then the `#{}`.
+FormatExpandTime :: proc(ctx: FormatContext, template: string) -> string {
+    es: FormatState = {ctx = ctx, time = true, now = Now()}
+    if es.ctx.window == nil && es.ctx.session != nil {
+        es.ctx.window = es.ctx.session.current
+    }
+    return Expand1(&es, template)
+}
+
 @(private)
 Expand1 :: proc(es: ^FormatState, template: string) -> string {
+    template := template
+    if es.time && strings.contains_rune(template, '%') {
+        template = TimeText(template, LocalTime(es.now))
+    }
     if template == "" || es.loop == FORMAT_LOOP_LIMIT {
         return ""
     }
@@ -186,7 +201,7 @@ BuildModifiers :: proc(es: ^FormatState, text: string, list: []Modifier) -> (cou
         }
         c: u8 = text[at]
         next: u8 = text[at + 1] if at + 1 < len(text) else 0
-        if strings.contains_rune("labcdnwETSWPL!<>", rune(c)) && IsEnd(next) {
+        if strings.contains_rune("labcdnwtETSWPL!<>", rune(c)) && IsEnd(next) {
             if count >= len(list) {
                 return 0, text, false
             }
@@ -336,6 +351,8 @@ Replace :: proc(es: ^FormatState, key: string) -> (value: string, ok: bool) {
     bool_op: ^Modifier
     mexp: ^Modifier
     loop_windows, loop_panes, loop_sessions: bool
+    timed, time_text, pretty: bool
+    time_format: string
     subs: [4]^Modifier
     nsub: int
     limit, pad: int
@@ -386,8 +403,17 @@ Replace :: proc(es: ^FormatState, key: string) -> (value: string, ok: bool) {
                 length = true
             case 'q':
                 quote = true
-            case 'E', 'T':
+            case 'E':
                 expand = true
+            case 'T':
+                expand, timed = true, true
+            case 't':
+                time_text = true
+                if m.argc >= 1 && strings.contains_rune(m.args[0], 'p') {
+                    pretty = true
+                } else if m.argc >= 2 && strings.contains_rune(m.args[0], 'f') {
+                    time_format = m.args[1]
+                }
             case 'W':
                 loop_windows = true
             case 'P':
@@ -472,7 +498,18 @@ Replace :: proc(es: ^FormatState, key: string) -> (value: string, ok: bool) {
         } else {
             found: bool
             value, found = FormatFind(es.ctx, copy)
-            if found {
+            if found && time_text {
+                at, valid := strconv.parse_i64(value)
+                switch {
+                case !valid || at <= 0:
+                    value = ""
+                case pretty:
+                    value = PrettyTime(at, Now())
+                case:
+                    // without a format of its own: as `ctime` writes it
+                    value = TimeText(time_format if time_format != "" else "%a %b %e %H:%M:%S %Y", LocalTime(at))
+                }
+            } else if found {
                 if basename {
                     value = value[strings.last_index_any(value, SEPARATORS) + 1:]
                 } else if dirname {
@@ -500,7 +537,12 @@ Replace :: proc(es: ^FormatState, key: string) -> (value: string, ok: bool) {
         }
     }
     if expand {
+        was: bool = es.time
+        if timed && !was {
+            es.time, es.now = true, Now()
+        }
         value = Expand1(es, value)
+        es.time = was
     }
     for sub in subs[:nsub] {
         value, _ = strings.replace_all(value, Expand1(es, sub.args[0]), Expand1(es, sub.args[1]), context.temp_allocator)
@@ -730,7 +772,8 @@ LoopWindows :: proc(es: ^FormatState, text: string) -> (value: string, ok: bool)
     out: strings.Builder = strings.builder_make(context.temp_allocator)
     for i in 0 ..< s.count {
         window: ^Window = s.windows[i]
-        next: FormatState = {ctx = {session = s, window = window, pane = -1}, loop = es.loop}
+        next: FormatState = es^
+        next.ctx = {session = s, window = window, pane = -1}
         strings.write_string(&out, Expand1(&next, active if has_active && window == s.current else all))
     }
     return strings.to_string(out), true
@@ -759,7 +802,8 @@ LoopPanes :: proc(es: ^FormatState, text: string) -> (value: string, ok: bool) {
     out: strings.Builder = strings.builder_make(context.temp_allocator)
     for i in 0 ..< w.count {
         index: int = order[i]
-        next: FormatState = {ctx = {session = es.ctx.session, window = w, pane = index}, loop = es.loop}
+        next: FormatState = es^
+        next.ctx = {session = es.ctx.session, window = w, pane = index}
         strings.write_string(&out, Expand1(&next, active if has_active && index == w.active else all))
     }
     return strings.to_string(out), true
@@ -807,6 +851,15 @@ FormatFind :: proc(ctx: FormatContext, name: string) -> (value: string, ok: bool
     switch name {
     case "version":
         return "3.6", true
+    case "host":
+        return HostName(), true
+    case "host_short":
+        host: string = HostName()
+        dot: int = strings.index_byte(host, '.')
+        return host[:dot] if dot >= 0 else host, true
+    case "start_time":
+        server: ^Server = s.server if s != nil else nil
+        return fmt.tprintf("%d", server.started) if server != nil else "", true
     }
     if s != nil {
         switch name {
@@ -816,6 +869,8 @@ FormatFind :: proc(ctx: FormatContext, name: string) -> (value: string, ok: bool
             return s.folder, true
         case "session_id":
             return fmt.tprintf("$%d", s.id), true
+        case "session_created":
+            return fmt.tprintf("%d", s.created), true
         case "session_windows":
             return fmt.tprintf("%d", s.count), true
         case "session_attached":
@@ -877,6 +932,9 @@ FormatFind :: proc(ctx: FormatContext, name: string) -> (value: string, ok: bool
             return PaneFolder(p), true
         case "pane_id":
             return fmt.tprintf("%%%d", p.id), true
+        case "pane_title":
+            title: string = vt_lib.VtTitle(&p.vt)
+            return title if title != "" else HostName(), true
         case "pane_in_mode":
             return "1" if p.copy != nil else "0", true
         case "pane_index":

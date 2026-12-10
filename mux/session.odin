@@ -21,6 +21,7 @@ Session :: struct {
     columns, rows: int,                                  // the size a new window gets
     server: ^Server,                                     // the counters (pane, window, session numbers, active points) and the global options are the server's
     id: int,                                             // tmux's $N
+    created: i64,                                        // seconds since 1970
     activity: int,                                       // the server's counter when the session was last used (what "most recent session" means)
     embedded: bool,                                      // made by SessionInit: lives in the caller's memory, `own_server` is its server
     own_server: Server,
@@ -50,6 +51,7 @@ SessionStart :: proc(s: ^Session, start: PaneStart = {}) -> bool {
     OptionsInit(&s.options, s.global, s.allocator)
     s.id = s.server.next_session_id
     s.server.next_session_id += 1
+    s.created = Now()
     if s.name == "" {
         s.name = strings.clone("0", s.allocator)        // the first session of a server of its own is named like tmux names it
     }
