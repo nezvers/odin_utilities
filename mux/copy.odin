@@ -1,0 +1,634 @@
+package mux
+
+import "core:fmt"
+import "core:strconv"
+import "core:strings"
+import "core:testing"
+import "core:unicode"
+import "core:unicode/utf8"
+import tui "../tui"
+import vt_lib "../vt"
+
+// Copy mode: a pane's history and screen as they were when it was entered, with a cursor, a selection and a search, after tmux's `window-copy.c`. The program
+// goes on running underneath. The keys are bindings of the `copy-mode` (emacs) or `copy-mode-vi` table that run `send-keys -X <command>`; `CopyCommand` is that
+// command. Lines are counted from the oldest line of the history.
+
+COPY_SEARCH_MAX :: 128
+
+CopyMode :: struct {
+    cells: []tui.Cell,                                   // `lines` rows of `columns`
+    columns: int,
+    lines: int,
+    history: int,                                        // how many of the lines are history: the screen started there
+    top: int,                                            // the first line shown
+    x, y: int,                                           // the cursor
+    want_x: int,                                         // the column kept while moving up and down
+    selecting: bool,
+    line_selecting: bool,                                // whole lines (`V`)
+    anchor_x, anchor_y: int,
+    exit_at_bottom: bool,                                // `copy-mode -e`: scrolling down past the end leaves
+    search: [COPY_SEARCH_MAX]byte,
+    search_length: int,
+    search_backward: bool,
+}
+
+// Takes the pane into copy mode (it stays as it is when it already is in it).
+CopyModeEnter :: proc(p: ^Pane, exit_at_bottom: bool) {
+    if p.copy != nil {
+        return
+    }
+    v: ^vt_lib.Vt = &p.vt
+    history: int = 0 if v.in_alt else vt_lib.VtHistoryCount(v)
+    m: ^CopyMode = new(CopyMode, p.allocator)
+    m^ = {columns = v.columns, history = history, lines = history + v.rows, top = history, exit_at_bottom = exit_at_bottom}
+    m.cells = make([]tui.Cell, m.lines * m.columns, p.allocator)
+    for line in 0 ..< m.lines {
+        row: []tui.Cell = vt_lib.VtHistoryRow(v, line) if line < history else vt_lib.VtRow(v, line - history)
+        copy(CopyRow(m, line), row)
+    }
+    m.x, m.y = clamp(v.cursor.x, 0, m.columns - 1), history + clamp(v.cursor.y, 0, v.rows - 1)
+    m.want_x = m.x
+    p.copy = m
+}
+
+CopyModeLeave :: proc(p: ^Pane) {
+    if p.copy == nil {
+        return
+    }
+    delete(p.copy.cells, p.allocator)
+    free(p.copy, p.allocator)
+    p.copy = nil
+}
+
+@(private)
+CopyRow :: proc(m: ^CopyMode, line: int) -> []tui.Cell {
+    return m.cells[line * m.columns:(line + 1) * m.columns]
+}
+
+@(private)
+CopyWrapped :: proc(m: ^CopyMode, line: int) -> bool {
+    return vt_lib.VtRowWrapped(CopyRow(m, line))
+}
+
+// How many columns of a line are text: the whole width when it goes on in the next one.
+@(private)
+LineLength :: proc(m: ^CopyMode, line: int) -> int {
+    row: []tui.Cell = CopyRow(m, line)
+    if CopyWrapped(m, line) {
+        return len(row)
+    }
+    length: int = len(row)
+    for length > 0 && row[length - 1].part != .TAIL && (row[length - 1].character == 0 || row[length - 1].character == ' ') {
+        length -= 1
+    }
+    return length
+}
+
+@(private)
+CursorLimit :: proc(m: ^CopyMode, line: int) -> int {
+    return min(LineLength(m, line), m.columns - 1)
+}
+
+// Keeps the cursor inside the lines and the view around it.
+@(private)
+CopyFollow :: proc(m: ^CopyMode, rows: int) {
+    m.y = clamp(m.y, 0, m.lines - 1)
+    m.x = clamp(m.x, 0, m.columns - 1)
+    if m.y < m.top {
+        m.top = m.y
+    }
+    if m.y >= m.top + rows {
+        m.top = m.y - rows + 1
+    }
+    m.top = clamp(m.top, 0, max(m.lines - rows, 0))
+}
+
+@(private)
+CopyVertical :: proc(m: ^CopyMode, by: int) {
+    m.y = clamp(m.y + by, 0, m.lines - 1)
+    m.x = min(m.want_x, CursorLimit(m, m.y))
+}
+
+// Moves the view, the cursor staying in the same row of it.
+@(private)
+CopyScroll :: proc(m: ^CopyMode, rows: int, by: int) {
+    top: int = clamp(m.top + by, 0, max(m.lines - rows, 0))
+    moved: int = top - m.top
+    m.top = top
+    CopyVertical(m, moved if moved != 0 else by)         // at either end the cursor moves instead
+}
+
+// ---- words ---------------------------------------------------------------------------------------------------------------------------------------------
+
+// 0: blank (also the end of a line), 1: a separator, 2: part of a word
+@(private)
+CopyClass :: proc(m: ^CopyMode, x: int, y: int, separators: string) -> int {
+    if x >= LineLength(m, y) {
+        return 0
+    }
+    cell: tui.Cell = CopyRow(m, y)[x]
+    if cell.part == .TAIL && x > 0 {
+        cell = CopyRow(m, y)[x - 1]
+    }
+    switch {
+    case cell.character == 0 || cell.character == ' ' || cell.character == '\t':
+        return 0
+    case strings.contains_rune(separators, cell.character):
+        return 1
+    }
+    return 2
+}
+
+@(private)
+CopyForward :: proc(m: ^CopyMode, x: ^int, y: ^int) -> bool {
+    last: int = LineLength(m, y^) - 1 if CopyWrapped(m, y^) else LineLength(m, y^)
+    if x^ < min(last, m.columns - 1) {
+        x^ += 1
+        return true
+    }
+    if y^ + 1 >= m.lines {
+        return false
+    }
+    y^, x^ = y^ + 1, 0
+    return true
+}
+
+@(private)
+CopyBackward :: proc(m: ^CopyMode, x: ^int, y: ^int) -> bool {
+    if x^ > 0 {
+        x^ -= 1
+        return true
+    }
+    if y^ == 0 {
+        return false
+    }
+    y^ -= 1
+    x^ = CursorLimit(m, y^)
+    return true
+}
+
+// To the start of the next word (`separators` "" counts only blanks, as `next-space` does).
+@(private)
+NextWord :: proc(m: ^CopyMode, separators: string) {
+    x, y := m.x, m.y
+    class: int = CopyClass(m, x, y, separators)
+    for class != 0 && CopyClass(m, x, y, separators) == class && CopyForward(m, &x, &y) {}
+    for CopyClass(m, x, y, separators) == 0 && CopyForward(m, &x, &y) {}
+    m.x, m.y = x, y
+}
+
+// To the end of the word: on its last character (vi), or after it (emacs).
+@(private)
+NextWordEnd :: proc(m: ^CopyMode, separators: string, vi: bool) {
+    x, y := m.x, m.y
+    if vi && !CopyForward(m, &x, &y) {
+        return
+    }
+    for CopyClass(m, x, y, separators) == 0 && CopyForward(m, &x, &y) {}
+    class: int = CopyClass(m, x, y, separators)
+    for CopyClass(m, x, y, separators) == class && class != 0 {
+        next_x, next_y := x, y
+        if !CopyForward(m, &next_x, &next_y) || (vi && CopyClass(m, next_x, next_y, separators) != class) {
+            break
+        }
+        x, y = next_x, next_y
+    }
+    m.x, m.y = x, y
+}
+
+@(private)
+PreviousWord :: proc(m: ^CopyMode, separators: string) {
+    x, y := m.x, m.y
+    if !CopyBackward(m, &x, &y) {
+        return
+    }
+    for CopyClass(m, x, y, separators) == 0 && CopyBackward(m, &x, &y) {}
+    class: int = CopyClass(m, x, y, separators)
+    for {
+        before_x, before_y := x, y
+        if !CopyBackward(m, &before_x, &before_y) || CopyClass(m, before_x, before_y, separators) != class {
+            break
+        }
+        x, y = before_x, before_y
+    }
+    m.x, m.y = x, y
+}
+
+// ---- selection -----------------------------------------------------------------------------------------------------------------------------------------
+
+// The selected cells: from (from_x, from_y) up to but not (to_x, to_y). emacs leaves out the character under the cursor, vi takes it.
+@(private)
+CopySelection :: proc(m: ^CopyMode, vi: bool) -> (from_x, from_y, to_x, to_y: int, ok: bool) {
+    if !m.selecting {
+        return
+    }
+    from_x, from_y, to_x, to_y = m.anchor_x, m.anchor_y, m.x, m.y
+    if to_y < from_y || (to_y == from_y && to_x < from_x) {
+        from_x, from_y, to_x, to_y = to_x, to_y, from_x, from_y
+    }
+    if m.line_selecting {
+        return 0, from_y, m.columns, to_y, true
+    }
+    if vi {
+        to_x += 1
+        if to_x < m.columns && CopyRow(m, to_y)[to_x].part == .TAIL {
+            to_x += 1
+        }
+    }
+    return from_x, from_y, to_x, to_y, true
+}
+
+// The text between two places (temp memory): lines that wrapped are one line, blanks at the end of the others go.
+@(private)
+CopyText :: proc(m: ^CopyMode, from_x, from_y, to_x, to_y: int) -> string {
+    out: strings.Builder = strings.builder_make(context.temp_allocator)
+    for y in from_y ..= to_y {
+        row: []tui.Cell = CopyRow(m, y)
+        first: int = from_x if y == from_y else 0
+        end: int = min(to_x, LineLength(m, y)) if y == to_y else LineLength(m, y)
+        for x in first ..< end {
+            if row[x].part != .TAIL {
+                strings.write_rune(&out, ' ' if row[x].character == 0 else row[x].character)
+            }
+        }
+        if y < to_y && !CopyWrapped(m, y) {
+            strings.write_byte(&out, '\n')
+        }
+    }
+    return strings.to_string(out)
+}
+
+// ---- search --------------------------------------------------------------------------------------------------------------------------------------------
+
+// The column where `wanted` starts in a line, the first after `after` (`backward`: the last before it), -1 when it is not there.
+@(private)
+SearchLine :: proc(m: ^CopyMode, line: int, wanted: []rune, ignore_case: bool, after: int, backward: bool) -> int {
+    row: []tui.Cell = CopyRow(m, line)
+    runes: []rune = make([]rune, m.columns, context.temp_allocator)
+    columns: []int = make([]int, m.columns, context.temp_allocator)
+    count: int
+    for x in 0 ..< LineLength(m, line) {
+        if row[x].part == .TAIL {
+            continue
+        }
+        r: rune = ' ' if row[x].character == 0 else row[x].character
+        runes[count], columns[count] = unicode.to_lower(r) if ignore_case else r, x
+        count += 1
+    }
+    found: int = -1
+    for start in 0 ..= count - len(wanted) {
+        match: bool = true
+        for r, i in wanted {
+            match = match && runes[start + i] == r
+        }
+        if !match {
+            continue
+        }
+        if backward {
+            if columns[start] >= after {
+                break
+            }
+            found = columns[start]
+        } else if columns[start] > after {
+            return columns[start]
+        }
+    }
+    return found
+}
+
+// Looks for the search string from the cursor on, round the end. A string without capitals matches them too.
+@(private)
+CopySearch :: proc(m: ^CopyMode, rows: int, backward: bool) -> bool {
+    text: string = string(m.search[:m.search_length])
+    wanted: []rune = utf8.string_to_runes(text, context.temp_allocator)
+    if len(wanted) == 0 {
+        return false
+    }
+    ignore_case: bool = true
+    for r in wanted {
+        ignore_case = ignore_case && !unicode.is_upper(r)
+    }
+    step: int = -1 if backward else 1
+    line: int = m.y
+    for i in 0 ..= m.lines {
+        after: int = m.x if i == 0 else (m.columns if backward else -1)
+        if at := SearchLine(m, line, wanted, ignore_case, after, backward); at >= 0 {
+            m.x, m.y, m.want_x = at, line, at
+            // a match out of sight is shown in the middle
+            if m.y < m.top || m.y >= m.top + rows {
+                m.top = m.y - rows / 2
+            }
+            return true
+        }
+        line = (line + step + m.lines) % m.lines
+    }
+    return false
+}
+
+// ---- commands ------------------------------------------------------------------------------------------------------------------------------------------
+
+// `send-keys -X name [argument]` on a pane in copy mode. `copied` takes the text of the commands that copy. False when there is no such command (`message` of
+// the context says so) or the search found nothing.
+CopyCommand :: proc(c: ^CommandContext, p: ^Pane, name: string, argument: string) -> bool {
+    m: ^CopyMode = p.copy
+    rows: int = p.vt.rows
+    options: ^Options = &c.window.options
+    vi: bool
+    if value, ok := OptionShow(options, "mode-keys"); ok {
+        vi = value == "vi"
+    }
+    separators: string = OptionText(&c.session.options, "word-separators")
+    vertical: bool
+    page: int = rows - 2 if rows > 2 else 1
+    switch name {
+    case "cancel":
+        CopyModeLeave(p)
+        return true
+    case "cursor-left":
+        CopyBackward(m, &m.x, &m.y)
+    case "cursor-right":
+        CopyForward(m, &m.x, &m.y)
+    case "cursor-up":
+        CopyVertical(m, -1)
+        vertical = true
+    case "cursor-down":
+        CopyVertical(m, 1)
+        vertical = true
+    case "start-of-line":
+        m.x = 0
+    case "end-of-line":
+        m.x = CursorLimit(m, m.y)
+    case "back-to-indentation":
+        m.x = 0
+        for m.x < CursorLimit(m, m.y) && CopyClass(m, m.x, m.y, "") == 0 {
+            m.x += 1
+        }
+    case "page-up", "halfpage-up":
+        CopyScroll(m, rows, -(page if name == "page-up" else max(rows / 2, 1)))
+        vertical = true
+    case "page-down", "halfpage-down":
+        if m.exit_at_bottom && m.top >= m.lines - rows {
+            CopyModeLeave(p)
+            return true
+        }
+        CopyScroll(m, rows, page if name == "page-down" else max(rows / 2, 1))
+        vertical = true
+    case "scroll-up":
+        CopyScroll(m, rows, -1)
+        vertical = true
+    case "scroll-down":
+        if m.exit_at_bottom && m.top >= m.lines - rows {
+            CopyModeLeave(p)
+            return true
+        }
+        CopyScroll(m, rows, 1)
+        vertical = true
+    case "history-top":
+        m.x, m.y = 0, 0
+    case "history-bottom":
+        m.y = m.lines - 1
+        m.x = CursorLimit(m, m.y)
+    case "top-line":
+        m.x, m.y = 0, m.top
+    case "middle-line":
+        m.x, m.y = 0, m.top + (rows - 1) / 2
+    case "bottom-line":
+        m.x, m.y = 0, m.top + rows - 1
+    case "next-word":
+        NextWord(m, separators)
+    case "next-space":
+        NextWord(m, "")
+    case "next-word-end":
+        NextWordEnd(m, separators, vi)
+    case "next-space-end":
+        NextWordEnd(m, "", vi)
+    case "previous-word":
+        PreviousWord(m, separators)
+    case "previous-space":
+        PreviousWord(m, "")
+    case "previous-paragraph":
+        for m.y > 0 && LineLength(m, m.y) == 0 {
+            m.y -= 1
+        }
+        for m.y > 0 && LineLength(m, m.y) > 0 {
+            m.y -= 1
+        }
+        m.x = 0
+    case "next-paragraph":
+        for m.y < m.lines - 1 && LineLength(m, m.y) == 0 {
+            m.y += 1
+        }
+        for m.y < m.lines - 1 && LineLength(m, m.y) > 0 {
+            m.y += 1
+        }
+        m.x = 0
+    case "goto-line":
+        if number, ok := strconv.parse_int(argument); ok {
+            // the number is how far up from the screen, as the indicator counts
+            m.top = clamp(m.history - number, 0, max(m.lines - rows, 0))
+            m.y = clamp(m.y, m.top, m.top + rows - 1)
+        }
+    case "begin-selection":
+        m.selecting, m.line_selecting, m.anchor_x, m.anchor_y = true, false, m.x, m.y
+    case "select-line":
+        m.selecting, m.line_selecting, m.anchor_x, m.anchor_y = true, true, 0, m.y
+    case "clear-selection":
+        m.selecting = false
+    case "other-end":
+        if m.selecting {
+            m.x, m.anchor_x = m.anchor_x, m.x
+            m.y, m.anchor_y = m.anchor_y, m.y
+        }
+    case "copy-selection", "copy-selection-and-cancel", "copy-pipe", "copy-pipe-and-cancel", "append-selection", "append-selection-and-cancel":
+        if from_x, from_y, to_x, to_y, ok := CopySelection(m, vi); ok {
+            text: string = CopyText(m, from_x, from_y, to_x, to_y)
+            if strings.has_prefix(name, "append") && c.home.server.buffer_count > 0 {
+                text = strings.concatenate({c.home.server.buffers[c.home.server.buffer_count - 1], text}, context.temp_allocator)
+            }
+            CopyToClipboard(c, text)
+        }
+        m.selecting = false
+        if strings.has_suffix(name, "-and-cancel") {
+            CopyModeLeave(p)
+            return true
+        }
+    case "copy-end-of-line-and-cancel", "copy-pipe-end-of-line-and-cancel":
+        CopyToClipboard(c, CopyText(m, m.x, m.y, m.columns, m.y))
+        CopyModeLeave(p)
+        return true
+    case "search-forward", "search-backward":
+        if argument != "" {
+            m.search_length = copy(m.search[:], argument)
+        }
+        m.search_backward = name == "search-backward"
+        if !CopySearch(m, rows, m.search_backward) {
+            c.message = fmt.tprintf("no match: %s", string(m.search[:m.search_length]))
+            return false
+        }
+    case "search-again", "search-reverse":
+        if m.search_length > 0 && !CopySearch(m, rows, m.search_backward != (name == "search-reverse")) {
+            c.message = fmt.tprintf("no match: %s", string(m.search[:m.search_length]))
+            return false
+        }
+    case:
+        c.message = fmt.tprintf("unknown copy mode command: %s", name)
+        return false
+    }
+    CopyFollow(m, rows)
+    if !vertical {
+        m.want_x = m.x
+    }
+    return true
+}
+
+// The text becomes the newest paste buffer, and the client puts it on the system's clipboard.
+@(private)
+CopyToClipboard :: proc(c: ^CommandContext, text: string) {
+    if text == "" {
+        return
+    }
+    BufferAdd(c.home.server, text)
+    c.copied = strings.clone(text, context.temp_allocator)
+}
+
+// ---- drawing -------------------------------------------------------------------------------------------------------------------------------------------
+
+COPY_STYLE :: tui.Style{fg = tui.COLOR_BLACK, bg = tui.COLOR_YELLOW}   // tmux's `mode-style`
+
+// The pane in copy mode: the lines in view, the selection, how far up it is (top right) and the cursor.
+CopyDraw :: proc(p: ^Pane, t: ^tui.Tui, area: tui.Rect, vi: bool, show_cursor: bool) {
+    m: ^CopyMode = p.copy
+    rows: int = min(area.height, p.vt.rows)
+    columns: int = min(area.width, m.columns)
+    if rows <= 0 || columns <= 0 {
+        return
+    }
+    CopyFollow(m, rows)                                  // the pane may have another size now
+    from_x, from_y, to_x, to_y, selected := CopySelection(m, vi)
+    style: tui.Style = COPY_STYLE
+    for row in 0 ..< rows {
+        line: int = m.top + row
+        if line >= m.lines {
+            break
+        }
+        first, end: int
+        if selected && line >= from_y && line <= to_y {
+            first = from_x if line == from_y else 0
+            end = to_x if line == to_y else columns
+        }
+        vt_lib.VtDrawRow(&p.vt, t, CopyRow(m, line)[:columns], area.x, area.y + row, first, min(end, columns), &style)
+    }
+    position: string = fmt.tprintf("[%d/%d]", max(m.history - m.top, 0), m.history)
+    if len(position) < area.width {
+        tui.TuiText(t, area.x + area.width - len(position), area.y, position, style)
+    }
+    if show_cursor && m.x < area.width {
+        tui.TuiCursor(t, area.x + m.x, area.y + m.y - m.top, true)
+    }
+}
+
+// ---- tests ---------------------------------------------------------------------------------------------------------------------------------------------
+
+@(test)
+CopyModeTest :: proc(t: ^testing.T) {
+    when ODIN_OS == .Windows {
+        command: []string = {"cmd", "/c", "ping -n 30 127.0.0.1 >nul"}
+    } else {
+        command: []string = {"/bin/sh", "-c", "sleep 30"}
+    }
+    sv: Server
+    ServerInit(&sv, context.allocator)
+    sv.command, sv.history_lines = command, 100
+    defer ServerDestroy(&sv)
+    bindings: Bindings
+    c: CommandContext = {server = &sv, bindings = &bindings, attached = true}
+    testing.expect(t, CommandRunDefaults(&c), c.message)
+    testing.expect(t, CommandRunText(&c, "new-session -d -x 20 -y 5"), c.message)
+    c.home = sv.sessions[0]
+    p: ^Pane = WindowActive(c.home.current)
+    // the screen is written by hand: what the program of the test prints would come at a time nobody knows
+    vt_lib.VtWrite(&p.vt, transmute([]byte)string("\e[H\e[2Jone two.three\r\nAlpha beta\r\n\r\nabcdefghijklmnopqrstuvwxy\r\nfour\r\nfive\r\nsix"))
+    prefix: bool
+    Press :: proc(c: ^CommandContext, key: tui.Key, prefix: ^bool) {
+        ClientKey(c, key, prefix)
+    }
+    Char :: proc(r: rune, control: bool = false) -> tui.Key {
+        return {code = .CHARACTER, character = r, modifiers = {.CTRL} if control else {}}
+    }
+    Send :: proc(t: ^testing.T, c: ^CommandContext, line: string) {
+        testing.expect(t, CommandRunText(c, fmt.tprintf("send-keys -X %s", line)), c.message)
+    }
+
+    testing.expect(t, !CommandRunText(&c, "send-keys -X cancel"))
+    testing.expect_value(t, c.message, "not in a mode")
+    Press(&c, Char('b', true), &prefix)
+    Press(&c, Char('['), &prefix)
+    testing.expect(t, p.copy != nil)
+    m: ^CopyMode = p.copy
+    testing.expect_value(t, m.history, 3)
+    testing.expect_value(t, m.y, 7)
+
+    // the search goes round, a string without capitals finds them
+    Send(t, &c, "search-backward -- alpha")
+    testing.expect_value(t, m.y, 1)
+    testing.expect_value(t, m.x, 0)
+    testing.expect(t, !CommandRunText(&c, "send-keys -X search-backward -- Beta"))
+
+    // emacs: the selection leaves out the character under the cursor
+    Press(&c, Char(' ', true), &prefix)
+    Send(t, &c, "next-word-end")
+    Press(&c, Char('w', true), &prefix)                  // copy and leave
+    testing.expect(t, p.copy == nil)
+    testing.expect_value(t, sv.buffers[sv.buffer_count - 1], "Alpha")
+    testing.expect_value(t, c.copied, "Alpha")
+
+    // a wrapped line is one line, vi takes the character under the cursor
+    testing.expect(t, CommandRunText(&c, "set-window-option mode-keys vi; copy-mode"), c.message)
+    m = p.copy
+    Send(t, &c, "history-top")
+    Send(t, &c, "search-forward -- abc")
+    Press(&c, Char(' '), &prefix)
+    Press(&c, Char('j'), &prefix)
+    Press(&c, Char('$'), &prefix)
+    Press(&c, {code = .ENTER}, &prefix)
+    testing.expect(t, p.copy == nil)
+    testing.expect_value(t, sv.buffers[sv.buffer_count - 1], "abcdefghijklmnopqrstuvwxy")
+
+    // words and separators
+    testing.expect(t, CommandRunText(&c, "copy-mode"), c.message)
+    m = p.copy
+    Send(t, &c, "history-top")
+    Press(&c, Char('w'), &prefix)
+    testing.expect_value(t, m.x, 4)
+    Press(&c, Char('w'), &prefix)
+    testing.expect_value(t, m.x, 7)                      // the dot is a word of its own
+    Press(&c, Char('b'), &prefix)
+    testing.expect_value(t, m.x, 4)
+    Press(&c, Char('V'), &prefix)
+    Press(&c, Char('j'), &prefix)
+    Send(t, &c, "copy-selection")
+    testing.expect_value(t, sv.buffers[sv.buffer_count - 1], "one two.three\nAlpha beta")
+
+    // "/" asks for what to search
+    Press(&c, Char('/'), &prefix)
+    testing.expect_value(t, PromptLabel(&c.prompt), "(search down) ")
+    for r in "five" {
+        Press(&c, Char(r), &prefix)
+    }
+    Press(&c, {code = .ENTER}, &prefix)
+    testing.expect_value(t, m.y, 6)
+    Press(&c, Char('q'), &prefix)
+    testing.expect(t, p.copy == nil)
+
+    // PageUp enters scrolled up; with -e scrolling past the end leaves
+    Press(&c, Char('b', true), &prefix)
+    Press(&c, {code = .PAGE_UP}, &prefix)
+    testing.expect(t, p.copy != nil && p.copy.top == 0)
+    testing.expect(t, CommandRunText(&c, "send-keys -X cancel; copy-mode -e"), c.message)
+    Send(t, &c, "page-down")
+    testing.expect(t, p.copy == nil)
+
+    // `history-limit` is taken by the panes of the windows made after it
+    testing.expect(t, CommandRunText(&c, "set -g history-limit 7; new-window"), c.message)
+    testing.expect_value(t, WindowActive(c.home.current).history_lines, 7)
+}

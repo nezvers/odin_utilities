@@ -5,7 +5,9 @@ import "core:os"
 import "core:strconv"
 import "core:strings"
 import "core:testing"
+import pty_lib "../pty"
 import tui "../tui"
+import vt_lib "../vt"
 
 // The command language of tmux: command lines are cut into words (quotes, backslashes, `;` between commands, `#` comments), the flags of a command are read the
 // way tmux's `args_parse` does (`-hb`, `-l 10`, `-l10`, `--`), and the commands run on a window. The words and commands live in buffers the caller gives:
@@ -242,24 +244,35 @@ KeyEqual :: proc(a: tui.Key, b: tui.Key) -> bool {
     return a.modifiers == b.modifiers
 }
 
-BINDINGS_MAX :: 128
+BINDINGS_MAX :: 256
 BINDING_TEXT_MAX :: 160
+
+// The key tables a binding can be in: after the prefix, without it (`-n`), and the two of copy mode (`mode-keys`).
+KeyTable :: enum u8 {
+    PREFIX,
+    ROOT,
+    COPY,
+    COPY_VI,
+}
+
+KEY_TABLE_NAMES := [KeyTable]string{.PREFIX = "prefix", .ROOT = "root", .COPY = "copy-mode", .COPY_VI = "copy-mode-vi"}
 
 Binding :: struct {
     key: tui.Key,
+    table: KeyTable,
     text: [BINDING_TEXT_MAX]u8,
     length: int,
 }
 
-// The keys after the prefix and the commands they run (tmux's `prefix` key table).
+// The keys and the commands they run (tmux's key tables).
 Bindings :: struct {
     list: [BINDINGS_MAX]Binding,
     count: int,
 }
 
-BindingSet :: proc(b: ^Bindings, key: tui.Key, text: string) -> bool {
+BindingSet :: proc(b: ^Bindings, key: tui.Key, text: string, table: KeyTable = .PREFIX) -> bool {
     for i in 0 ..< b.count {
-        if KeyEqual(b.list[i].key, key) {
+        if b.list[i].table == table && KeyEqual(b.list[i].key, key) {
             b.list[i].length = copy(b.list[i].text[:], text)
             return true
         }
@@ -267,15 +280,15 @@ BindingSet :: proc(b: ^Bindings, key: tui.Key, text: string) -> bool {
     if b.count == BINDINGS_MAX {
         return false
     }
-    b.list[b.count].key = key
+    b.list[b.count].key, b.list[b.count].table = key, table
     b.list[b.count].length = copy(b.list[b.count].text[:], text)
     b.count += 1
     return true
 }
 
-BindingRemove :: proc(b: ^Bindings, key: tui.Key) {
+BindingRemove :: proc(b: ^Bindings, key: tui.Key, table: KeyTable = .PREFIX) {
     for i in 0 ..< b.count {
-        if KeyEqual(b.list[i].key, key) {
+        if b.list[i].table == table && KeyEqual(b.list[i].key, key) {
             b.list[i] = b.list[b.count - 1]
             b.count -= 1
             return
@@ -283,9 +296,9 @@ BindingRemove :: proc(b: ^Bindings, key: tui.Key) {
     }
 }
 
-BindingFind :: proc(b: ^Bindings, key: tui.Key) -> string {
+BindingFind :: proc(b: ^Bindings, key: tui.Key, table: KeyTable = .PREFIX) -> string {
     for i in 0 ..< b.count {
-        if KeyEqual(b.list[i].key, key) {
+        if b.list[i].table == table && KeyEqual(b.list[i].key, key) {
             return string(b.list[i].text[:b.list[i].length])
         }
     }
@@ -309,6 +322,7 @@ CommandContext :: struct {
     bindings: ^Bindings,
     quit: bool,                                          // detach-client or kill-server ran
     message: string,                                     // the last error or answer, in temp memory
+    copied: string,                                      // what a copy command took, for the client's clipboard (temp memory)
     prompt: Prompt,                                      // the client's `command-prompt` or `confirm-before`, while it is open
 }
 
@@ -318,6 +332,104 @@ bind-key % split-window -h
 bind-key '"' split-window -v
 bind-key x confirm-before -p "kill-pane #P? (y/n)" kill-pane
 bind-key : command-prompt
+bind-key [ copy-mode
+bind-key ] paste-buffer -p
+bind-key PPage copy-mode -u
+bind-key -T copy-mode C-Space send-keys -X begin-selection
+bind-key -T copy-mode C-a send-keys -X start-of-line
+bind-key -T copy-mode C-c send-keys -X cancel
+bind-key -T copy-mode C-e send-keys -X end-of-line
+bind-key -T copy-mode C-f send-keys -X cursor-right
+bind-key -T copy-mode C-b send-keys -X cursor-left
+bind-key -T copy-mode C-g send-keys -X clear-selection
+bind-key -T copy-mode C-k send-keys -X copy-pipe-end-of-line-and-cancel
+bind-key -T copy-mode C-n send-keys -X cursor-down
+bind-key -T copy-mode C-p send-keys -X cursor-up
+bind-key -T copy-mode C-r command-prompt -p "(search up)" "send-keys -X search-backward -- '%%'"
+bind-key -T copy-mode C-s command-prompt -p "(search down)" "send-keys -X search-forward -- '%%'"
+bind-key -T copy-mode C-v send-keys -X page-down
+bind-key -T copy-mode C-w send-keys -X copy-pipe-and-cancel
+bind-key -T copy-mode Escape send-keys -X cancel
+bind-key -T copy-mode Space send-keys -X page-down
+bind-key -T copy-mode N send-keys -X search-reverse
+bind-key -T copy-mode g command-prompt -p "(goto line)" "send-keys -X goto-line -- '%%'"
+bind-key -T copy-mode n send-keys -X search-again
+bind-key -T copy-mode q send-keys -X cancel
+bind-key -T copy-mode Home send-keys -X start-of-line
+bind-key -T copy-mode End send-keys -X end-of-line
+bind-key -T copy-mode NPage send-keys -X page-down
+bind-key -T copy-mode PPage send-keys -X page-up
+bind-key -T copy-mode Up send-keys -X cursor-up
+bind-key -T copy-mode Down send-keys -X cursor-down
+bind-key -T copy-mode Left send-keys -X cursor-left
+bind-key -T copy-mode Right send-keys -X cursor-right
+bind-key -T copy-mode M-< send-keys -X history-top
+bind-key -T copy-mode M-> send-keys -X history-bottom
+bind-key -T copy-mode M-R send-keys -X top-line
+bind-key -T copy-mode M-b send-keys -X previous-word
+bind-key -T copy-mode M-f send-keys -X next-word-end
+bind-key -T copy-mode M-m send-keys -X back-to-indentation
+bind-key -T copy-mode M-r send-keys -X middle-line
+bind-key -T copy-mode M-v send-keys -X page-up
+bind-key -T copy-mode M-w send-keys -X copy-pipe-and-cancel
+bind-key -T copy-mode 'M-{' send-keys -X previous-paragraph
+bind-key -T copy-mode 'M-}' send-keys -X next-paragraph
+bind-key -T copy-mode M-Up send-keys -X halfpage-up
+bind-key -T copy-mode M-Down send-keys -X halfpage-down
+bind-key -T copy-mode C-Up send-keys -X scroll-up
+bind-key -T copy-mode C-Down send-keys -X scroll-down
+bind-key -T copy-mode-vi C-c send-keys -X cancel
+bind-key -T copy-mode-vi C-d send-keys -X halfpage-down
+bind-key -T copy-mode-vi C-e send-keys -X scroll-down
+bind-key -T copy-mode-vi C-b send-keys -X page-up
+bind-key -T copy-mode-vi C-f send-keys -X page-down
+bind-key -T copy-mode-vi C-h send-keys -X cursor-left
+bind-key -T copy-mode-vi C-j send-keys -X copy-pipe-and-cancel
+bind-key -T copy-mode-vi Enter send-keys -X copy-pipe-and-cancel
+bind-key -T copy-mode-vi C-u send-keys -X halfpage-up
+bind-key -T copy-mode-vi C-y send-keys -X scroll-up
+bind-key -T copy-mode-vi Escape send-keys -X clear-selection
+bind-key -T copy-mode-vi Space send-keys -X begin-selection
+bind-key -T copy-mode-vi '$' send-keys -X end-of-line
+bind-key -T copy-mode-vi / command-prompt -p "(search down)" "send-keys -X search-forward -- '%%'"
+bind-key -T copy-mode-vi 0 send-keys -X start-of-line
+bind-key -T copy-mode-vi : command-prompt -p "(goto line)" "send-keys -X goto-line -- '%%'"
+bind-key -T copy-mode-vi ? command-prompt -p "(search up)" "send-keys -X search-backward -- '%%'"
+bind-key -T copy-mode-vi A send-keys -X append-selection-and-cancel
+bind-key -T copy-mode-vi B send-keys -X previous-space
+bind-key -T copy-mode-vi D send-keys -X copy-pipe-end-of-line-and-cancel
+bind-key -T copy-mode-vi E send-keys -X next-space-end
+bind-key -T copy-mode-vi G send-keys -X history-bottom
+bind-key -T copy-mode-vi H send-keys -X top-line
+bind-key -T copy-mode-vi J send-keys -X scroll-down
+bind-key -T copy-mode-vi K send-keys -X scroll-up
+bind-key -T copy-mode-vi L send-keys -X bottom-line
+bind-key -T copy-mode-vi M send-keys -X middle-line
+bind-key -T copy-mode-vi N send-keys -X search-reverse
+bind-key -T copy-mode-vi V send-keys -X select-line
+bind-key -T copy-mode-vi W send-keys -X next-space
+bind-key -T copy-mode-vi '^' send-keys -X back-to-indentation
+bind-key -T copy-mode-vi b send-keys -X previous-word
+bind-key -T copy-mode-vi e send-keys -X next-word-end
+bind-key -T copy-mode-vi g send-keys -X history-top
+bind-key -T copy-mode-vi h send-keys -X cursor-left
+bind-key -T copy-mode-vi j send-keys -X cursor-down
+bind-key -T copy-mode-vi k send-keys -X cursor-up
+bind-key -T copy-mode-vi l send-keys -X cursor-right
+bind-key -T copy-mode-vi n send-keys -X search-again
+bind-key -T copy-mode-vi o send-keys -X other-end
+bind-key -T copy-mode-vi q send-keys -X cancel
+bind-key -T copy-mode-vi w send-keys -X next-word
+bind-key -T copy-mode-vi '{' send-keys -X previous-paragraph
+bind-key -T copy-mode-vi '}' send-keys -X next-paragraph
+bind-key -T copy-mode-vi Home send-keys -X start-of-line
+bind-key -T copy-mode-vi End send-keys -X end-of-line
+bind-key -T copy-mode-vi NPage send-keys -X page-down
+bind-key -T copy-mode-vi PPage send-keys -X page-up
+bind-key -T copy-mode-vi Up send-keys -X cursor-up
+bind-key -T copy-mode-vi Down send-keys -X cursor-down
+bind-key -T copy-mode-vi Left send-keys -X cursor-left
+bind-key -T copy-mode-vi Right send-keys -X cursor-right
 bind-key , command-prompt -I "#W" "rename-window -- '%%'"
 bind-key '$' command-prompt -I "#S" "rename-session -- '%%'"
 bind-key "'" command-prompt -p index "select-window -t ':%%'"
@@ -434,6 +546,14 @@ CommandRunOne :: proc(c: ^CommandContext, words: []string) -> bool {
         return CmdHasSession(c, args)
     case "switch-client", "switchc":
         return CmdSwitchClient(c, args)
+    case "copy-mode":
+        return CmdCopyMode(c, args)
+    case "send-keys", "send":
+        return CmdSendKeys(c, args)
+    case "paste-buffer", "pasteb":
+        return CmdPasteBuffer(c, args)
+    case "set-buffer", "setb", "show-buffer", "showb":
+        return CmdBuffer(c, name, args)
     case "command-prompt":
         return CmdCommandPrompt(c, args)
     case "confirm-before", "confirm":
@@ -1158,6 +1278,16 @@ CommandRunConfig :: proc(c: ^CommandContext, text: string, errors: ^strings.Buil
     return failed
 }
 
+// Makes the bindings tmux starts with (`DEFAULT_BINDINGS`). False when one failed (`message` says which).
+CommandRunDefaults :: proc(c: ^CommandContext) -> bool {
+    errors: strings.Builder = strings.builder_make(context.temp_allocator)
+    if CommandRunConfig(c, DEFAULT_BINDINGS, &errors) == 0 {
+        return true
+    }
+    c.message = strings.to_string(errors)
+    return false
+}
+
 @(private)
 CmdSourceFile :: proc(c: ^CommandContext, args: []string) -> bool {
     a, reason, ok := ArgsParse("Fnqv", args)
@@ -1511,6 +1641,155 @@ PaneStartFor :: proc(c: ^CommandContext, a: ^Arguments, s: ^Session, w: ^Window)
 }
 
 @(private)
+CmdCopyMode :: proc(c: ^CommandContext, args: []string) -> bool {
+    a, reason, ok := ArgsParse("deHMqSus:t:", args)
+    if !ok {
+        c.message = reason
+        return false
+    }
+    index: int
+    index, ok = TargetPane(c, &a)
+    if !ok {
+        return false
+    }
+    p: ^Pane = c.window.panes[index]
+    if a.present['q'] {
+        CopyModeLeave(p)
+        return true
+    }
+    CopyModeEnter(p, a.present['e'])
+    if a.present['u'] {
+        return CopyCommand(c, p, "page-up", "")
+    }
+    return true
+}
+
+// `send-keys [-l] key|text ...` types into a pane; with `-X` the words are a command of the pane's mode.
+@(private)
+CmdSendKeys :: proc(c: ^CommandContext, args: []string) -> bool {
+    a, reason, ok := ArgsParse("lXN:t:", args)
+    if !ok {
+        c.message = reason
+        return false
+    }
+    index: int
+    index, ok = TargetPane(c, &a)
+    if !ok {
+        return false
+    }
+    p: ^Pane = c.window.panes[index]
+    count: int = 1
+    if a.present['N'] {
+        number, valid := strconv.parse_int(a.value['N'])
+        if !valid || number < 1 {
+            c.message = "repeat count: not a number"
+            return false
+        }
+        count = min(number, 10000)
+    }
+    words: []string = a.positional
+    if a.present['X'] {
+        if p.copy == nil {
+            c.message = "not in a mode"
+            return false
+        }
+        if len(words) == 0 {
+            c.message = "send-keys: -X needs a command"
+            return false
+        }
+        argument: string
+        if len(words) > 1 {
+            argument = words[2] if words[1] == "--" && len(words) > 2 else words[1]
+        }
+        for _ in 0 ..< count {
+            if p.copy == nil {
+                break
+            }
+            if !CopyCommand(c, p, words[0], argument) {
+                return false
+            }
+        }
+        return true
+    }
+    for _ in 0 ..< count {
+        for word in words {
+            if !a.present['l'] {
+                if key, named := KeyFromName(word); named && (key.code != .CHARACTER || key.modifiers != {} || word == "Space") {
+                    PaneKey(p, key)
+                    continue
+                }
+            }
+            if p.active && !p.exited {
+                pty_lib.PtyWrite(&p.pty, transmute([]byte)word)
+            }
+        }
+    }
+    return true
+}
+
+@(private)
+CmdPasteBuffer :: proc(c: ^CommandContext, args: []string) -> bool {
+    a, reason, ok := ArgsParse("dprb:s:t:", args)
+    if !ok {
+        c.message = reason
+        return false
+    }
+    index: int
+    index, ok = TargetPane(c, &a)
+    if !ok {
+        return false
+    }
+    p: ^Pane = c.window.panes[index]
+    sv: ^Server = c.session.server
+    if sv.buffer_count == 0 || !p.active || p.exited {
+        return true
+    }
+    // lines end as the Enter key does (`-r`: as they are)
+    text: string = sv.buffers[sv.buffer_count - 1]
+    if !a.present['r'] {
+        text, _ = strings.replace_all(text, "\n", a.value['s'] if a.present['s'] else "\r", context.temp_allocator)
+    }
+    bracketed: bool = a.present['p'] && .BRACKETED_PASTE in vt_lib.VtModes(&p.vt)
+    if bracketed {
+        pty_lib.PtyWrite(&p.pty, transmute([]byte)string("\e[200~"))
+    }
+    pty_lib.PtyWrite(&p.pty, transmute([]byte)text)
+    if bracketed {
+        pty_lib.PtyWrite(&p.pty, transmute([]byte)string("\e[201~"))
+    }
+    if a.present['d'] {
+        delete(sv.buffers[sv.buffer_count - 1], sv.allocator)
+        sv.buffer_count -= 1
+    }
+    return true
+}
+
+// `set-buffer text` and `show-buffer`: the newest paste buffer.
+@(private)
+CmdBuffer :: proc(c: ^CommandContext, name: string, args: []string) -> bool {
+    a, reason, ok := ArgsParse("", args)
+    if !ok {
+        c.message = reason
+        return false
+    }
+    sv: ^Server = c.session.server
+    if name == "set-buffer" || name == "setb" {
+        if len(a.positional) != 1 {
+            c.message = "set-buffer: usage: set-buffer text"
+            return false
+        }
+        BufferAdd(sv, a.positional[0])
+        return true
+    }
+    if sv.buffer_count == 0 {
+        c.message = "no buffers"
+        return false
+    }
+    c.message = strings.clone(sv.buffers[sv.buffer_count - 1], context.temp_allocator)
+    return true
+}
+
+@(private)
 CmdDisplayMessage :: proc(c: ^CommandContext, args: []string) -> bool {
     a, reason, ok := ArgsParse("aCIlNpvc:d:t:F:", args)
     if !ok {
@@ -1654,7 +1933,12 @@ CmdBindKey :: proc(c: ^CommandContext, args: []string) -> bool {
             strings.write_string(&builder, word)
         }
     }
-    if !BindingSet(c.bindings, key, strings.to_string(builder)) {
+    table: KeyTable
+    table, ok = BindingTable(c, &a)
+    if !ok {
+        return false
+    }
+    if !BindingSet(c.bindings, key, strings.to_string(builder), table) {
         c.message = "too many key bindings"
         return false
     }
@@ -1674,8 +1958,28 @@ CmdUnbindKey :: proc(c: ^CommandContext, args: []string) -> bool {
         c.message = fmt.tprintf("unknown key: %s", a.positional[0])
         return false
     }
-    BindingRemove(c.bindings, key)
+    table: KeyTable
+    table, ok = BindingTable(c, &a)
+    if !ok {
+        return false
+    }
+    BindingRemove(c.bindings, key, table)
     return true
+}
+
+// The table `-T name` or `-n` (the root table) names.
+@(private)
+BindingTable :: proc(c: ^CommandContext, a: ^Arguments) -> (table: KeyTable, ok: bool) {
+    if !a.present['T'] {
+        return .ROOT if a.present['n'] else .PREFIX, true
+    }
+    for name, kind in KEY_TABLE_NAMES {
+        if name == a.value['T'] {
+            return kind, true
+        }
+    }
+    c.message = fmt.tprintf("unknown key table: %s", a.value['T'])
+    return .PREFIX, false
 }
 
 @(test)
@@ -1732,8 +2036,8 @@ CommandRunTest :: proc(t: ^testing.T) {
     testing.expect(t, WindowInit(&w, 80, 24, command, 50, context.allocator))
     bindings: Bindings
     c: CommandContext = {window = &w, bindings = &bindings}
-    testing.expect(t, CommandRunText(&c, DEFAULT_BINDINGS), c.message)
-    testing.expect_value(t, bindings.count, 35)
+    testing.expect(t, CommandRunDefaults(&c), c.message)
+    testing.expect_value(t, bindings.count, 133)
     // same strings as tmux 3.6 gives for these commands (see tool/layoutdiff)
     testing.expect(t, CommandRunText(&c, "split-window -h; split-window -v"), c.message)
     testing.expect_value(t, LayoutDump(&w.layout), "d67e,80x24,0,0{40x24,0,0,0,39x24,41,0[39x12,41,0,1,39x11,41,13,2]}")

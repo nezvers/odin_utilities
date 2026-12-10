@@ -873,6 +873,8 @@ FormatFind :: proc(ctx: FormatContext, name: string) -> (value: string, ok: bool
             return PaneFolder(p), true
         case "pane_id":
             return fmt.tprintf("%%%d", p.id), true
+        case "pane_in_mode":
+            return "1" if p.copy != nil else "0", true
         case "pane_index":
             return fmt.tprintf("%d", pane + base), true
         case "pane_active":
@@ -905,7 +907,7 @@ FormatFind :: proc(ctx: FormatContext, name: string) -> (value: string, ok: bool
             return fmt.tprintf("%d", p.history_lines), true
         case "history_bytes":
             return "0", true                              // tmux counts the bytes of its grid lines: not the same here
-        case "pane_in_mode", "pane_marked", "pane_synchronized", "pane_input_off":
+        case "pane_marked", "pane_synchronized", "pane_input_off":
             return "0", true
         }
     }

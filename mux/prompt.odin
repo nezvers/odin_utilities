@@ -510,7 +510,7 @@ PromptTest :: proc(t: ^testing.T) {
     defer ServerDestroy(&sv)
     bindings: Bindings
     c: CommandContext = {server = &sv, bindings = &bindings, attached = true}
-    testing.expect(t, CommandRunText(&c, DEFAULT_BINDINGS), c.message)
+    testing.expect(t, CommandRunDefaults(&c), c.message)
     testing.expect(t, CommandRunText(&c, "new-session -d -s a"), c.message)
     c.home = sv.sessions[0]
 

@@ -19,6 +19,11 @@ LinkIndex :: proc(cell: tui.Cell) -> u16 {
     return cell.link &~ WRAP_BIT
 }
 
+// Did the line of this row go on in the next one because the program printed past the last column?
+VtRowWrapped :: proc(row: []tui.Cell) -> bool {
+    return len(row) > 0 && row[len(row) - 1].link & WRAP_BIT != 0
+}
+
 // Cells of scratch memory a reflow needs now (the history and the screen, as they are).
 VtReflowScratch :: proc(v: ^Vt) -> int {
     return (v.history_count + v.rows) * v.columns
