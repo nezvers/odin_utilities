@@ -138,7 +138,12 @@ Run :: proc() -> int {
                 }
             case tui.Paste:
                 mux.ClientPaste(&context_, e.text)
-            case tui.Mouse, tui.Focus:
+            case tui.Mouse:
+                context_.message = ""
+                if mux.ClientMouse(&context_, e) {
+                    startup_message = ""
+                }
+            case tui.Focus:
             }
         }
         for i := session.server.count - 1; i >= 0; i -= 1 {
@@ -152,6 +157,8 @@ Run :: proc() -> int {
         if quit || context_.home == nil {
             break
         }
+        mux.MouseTick(&context_)
+        tui.TuiMouse(&screen, mux.OptionNumber(&context_.home.options, "mouse") != 0)
         tui.TuiClear(&screen)
         mux.SessionDraw(context_.home, &screen, startup_message, &context_.prompt)
         tui.TuiPresent(&screen)
