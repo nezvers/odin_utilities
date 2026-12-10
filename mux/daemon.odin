@@ -37,6 +37,7 @@ DaemonClient :: struct {
     message: string,                                     // shown instead of the status line until a key comes
     mouse: bool,                                         // the client was told to report the mouse
     dirty: bool,
+    drawn_at: i64,                                       // seconds since 1970: `status-interval` draws again after it, for the clock
 }
 
 Daemon :: struct {
@@ -340,6 +341,7 @@ DaemonDraw :: proc(client: ^DaemonClient) {
         return                                           // it is behind: it is drawn when it has read what it has
     }
     client.dirty = false
+    client.drawn_at = Now()
     home: ^Session = client.ctx.home
     tui.TuiClear(&client.screen)
     SessionDraw(home, &client.screen, client.message, &client.ctx.prompt)
@@ -404,6 +406,10 @@ DaemonStep :: proc(d: ^Daemon, redraw_all: bool) -> bool {
                     client.mouse = wanted
                     WireSend(&client.wire, .MOUSE_MODE, {u8(wanted)})
                 }
+            }
+            if client.ctx.home != nil {
+                interval: int = OptionNumber(&client.ctx.home.options, "status-interval")
+                client.dirty = client.dirty || (interval > 0 && Now() - client.drawn_at >= i64(interval))
             }
             if client.dirty {
                 DaemonDraw(client)

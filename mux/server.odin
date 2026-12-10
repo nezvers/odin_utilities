@@ -12,6 +12,7 @@ Server :: struct {
     sessions: [SERVER_SESSIONS_MAX]^Session,              // sorted by name
     count: int,
     environment: Environment,                             // `set-environment -g`
+    started: i64,                                        // seconds since 1970
     global: Options,
     next_pane_id: int,
     next_window_id: int,
@@ -48,7 +49,7 @@ BuffersDestroy :: proc(sv: ^Server) {
 }
 
 ServerInit :: proc(sv: ^Server, allocator: mem.Allocator) {
-    sv^ = {allocator = allocator}
+    sv^ = {allocator = allocator, started = Now()}
     OptionsInit(&sv.global, nil, allocator)
     sv.environment.allocator = allocator
 }
