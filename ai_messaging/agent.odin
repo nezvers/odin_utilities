@@ -52,6 +52,13 @@ AgentEventKind :: enum {
     OUTPUT,                              // the start of what such a call gave back
 }
 
+// What a turn is busy with, for the person who waits (a screen's activity line).
+AgentActivity :: enum {
+    THINKING,                            // the model works on what comes next
+    WRITING,
+    TOOL,
+}
+
 // What Claude Code counted for a turn (`usage` of its result line). The cache numbers are part of the context the model read, not of the input_tokens.
 Usage :: struct {
     input: i64,
@@ -132,6 +139,8 @@ Agent :: struct {
     history_replay: bool,                // after a typed /compact: the messages it keeps are sent again until the turn ends
     channel_call: bool,                  // the last tool call was one of the channel (its result is not shown); calls made together share it
     block_streamed: bool,                // the reader thread's: fragments of the current text block were passed on
+    activity: AgentActivity,             // of the turn in progress; written by the reader thread, read with atomics
+    thinking_tokens: i64,                // Claude Code's estimate for that turn, atomic
 }
 
 // A model name is a word of letters, digits and . _ : - [ ] only: it goes to a command line and comes from other people's requests too.
@@ -410,6 +419,12 @@ AgentLine :: proc(agent: ^Agent, line: []byte) {
             AgentPush(agent, .READY, model)
         }
         // (compaction that Claude Code does by itself comes in the middle of a turn: what follows it is new)
+        if subtype == "thinking_tokens" {
+            // (not in the documentation; seen with 2.1.341) the estimate while the thought itself is not sent
+            if delta, _ := object["estimated_tokens_delta"].(json.Float); delta > 0 {
+                sync.atomic_add(&agent.thinking_tokens, i64(delta))
+            }
+        }
         if subtype == "compact_boundary" {
             metadata, _ := object["compact_metadata"].(json.Object)
             trigger, _ := metadata["trigger"].(json.String)
@@ -422,6 +437,15 @@ AgentLine :: proc(agent: ^Agent, line: []byte) {
         switch inner_kind {
         case "content_block_start":
             agent.block_streamed = false
+            block, _ := inner["content_block"].(json.Object)
+            switch block_type, _ := block["type"].(json.String); block_type {
+            case "thinking", "redacted_thinking":
+                sync.atomic_store(&agent.activity, .THINKING)
+            case "text":
+                sync.atomic_store(&agent.activity, .WRITING)
+            case "tool_use":
+                sync.atomic_store(&agent.activity, .TOOL)
+            }
         case "content_block_delta":
             delta, _ := inner["delta"].(json.Object)
             if delta_kind, _ := delta["type"].(json.String); delta_kind != "text_delta" {
@@ -474,6 +498,7 @@ AgentLine :: proc(agent: ^Agent, line: []byte) {
             }
         }
     case "user":
+        sync.atomic_store(&agent.activity, .THINKING)    // after a tool the model goes on
         // a tool result that is an error: usually a call that the permissions refused
         message, _ := object["message"].(json.Object)
         // what a slash command prints (/compact: "Compacted") comes as a user message in a tag
@@ -510,6 +535,8 @@ AgentLine :: proc(agent: ^Agent, line: []byte) {
     case "conversation_reset":
         AgentPushText(agent, .TEXT, "(conversation cleared)")       // /clear prints nothing: a terminal empties its screen
     case "result":
+        sync.atomic_store(&agent.activity, .THINKING)    // for the turn that comes next
+        sync.atomic_store(&agent.thinking_tokens, 0)
         agent.history_replay = false
         failed, _ := object["is_error"].(json.Boolean)
         cost, _ := object["total_cost_usd"].(json.Float)
@@ -747,6 +774,27 @@ AgentEndsWithItsInputTest :: proc(t: ^testing.T) {
 }
 
 // A slash command (/usage) answers with a whole text and no fragments: it is not on the screen yet, whatever was streamed before it.
+@(test)
+AgentActivityTest :: proc(t: ^testing.T) {
+    agent: ^Agent = new(Agent)
+    defer free(agent)
+    feed :: proc(agent: ^Agent, line: string) {
+        AgentLine(agent, transmute([]byte)line)
+    }
+    feed(agent, `{"type":"system","subtype":"thinking_tokens","estimated_tokens":50,"estimated_tokens_delta":50}`)
+    feed(agent, `{"type":"system","subtype":"thinking_tokens","estimated_tokens":204,"estimated_tokens_delta":154}`)
+    testing.expect_value(t, agent.thinking_tokens, 204)
+    feed(agent, `{"type":"stream_event","event":{"type":"content_block_start","index":1,"content_block":{"type":"tool_use","name":"Read"}}}`)
+    testing.expect_value(t, agent.activity, AgentActivity.TOOL)
+    feed(agent, `{"type":"user","message":{"content":[{"type":"tool_result","content":"ok"}]}}`)
+    testing.expect_value(t, agent.activity, AgentActivity.THINKING)
+    feed(agent, `{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}}`)
+    testing.expect_value(t, agent.activity, AgentActivity.WRITING)
+    feed(agent, `{"type":"result","subtype":"success","total_cost_usd":0.01}`)
+    testing.expect_value(t, agent.thinking_tokens, 0)
+    testing.expect_value(t, agent.activity, AgentActivity.THINKING)
+}
+
 @(test)
 AgentWholeTextAfterStreamTest :: proc(t: ^testing.T) {
     agent: ^Agent = new(Agent)

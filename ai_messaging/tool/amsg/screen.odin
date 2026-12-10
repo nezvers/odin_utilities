@@ -5,6 +5,7 @@ import "core:os"
 import "core:strings"
 import "core:sync"
 import "core:testing"
+import "core:time"
 import ai "../.."
 import tui "../../../tui"
 import widgets "../../../tui/widgets"
@@ -26,6 +27,10 @@ QUESTION_MAX :: 4096
 HISTORY_SLOTS :: 64
 HISTORY_ENTRY :: 2048                                    // a longer message is not kept for Up
 PROMPT :: "› "
+// the look of Claude Code: its orange marks the agent, what the person typed sits on a grey band
+AGENT_COLOR :: "#d77757"
+CODE_COLOR :: "#b1b9f9"
+TYPED_STYLE :: "#e6e6e6 on #3a3a3a"
 
 Screen :: struct {
     active: bool,
@@ -44,6 +49,16 @@ Screen :: struct {
     log_entries: [LOG_LINES]widgets.LogEntry,
     partial: [PARTIAL_MAX]u8,                            // the line that is being written (an answer comes in pieces)
     partial_length: int,
+    agent_block: bool,                                   // what is printed now is an agent's text (`ScreenAgentBegin`)
+    agent_first: bool,                                   // and its first line is still to come
+    agent_fenced: bool,                                  // inside ``` of that text
+    agent_prefix: [160]u8,                               // what the plain output starts it with, not shown
+    agent_prefix_length: int,
+    agent_label: [160]u8,                                // who, for another member's agent
+    agent_label_length: int,
+
+    busy: bool,                                          // an agent works on an answer
+    busy_since: time.Tick,
 
     input: widgets.TextAreaState,
     input_text: [MAX_LINE]u8,
@@ -127,28 +142,83 @@ ScreenWrite :: proc(text: string) {
         if newline < 0 {
             break
         }
-        ScreenLine(string(scr.partial[:scr.partial_length]))
+        ScreenLine(string(scr.partial[:scr.partial_length]), scr.agent_block)
         scr.partial_length = 0
         rest = rest[newline + 1:]
     }
 }
 
+// What is printed until `ScreenAgentEnd` is an agent's text: its first line starts with `prefix` (for the plain output), `label` says whose it is.
+ScreenAgentBegin :: proc(prefix: string, label: string) {
+    scr.agent_block, scr.agent_first, scr.agent_fenced = true, true, false
+    scr.agent_prefix_length = copy(scr.agent_prefix[:], prefix)
+    scr.agent_label_length = copy(scr.agent_label[:], label)
+}
+
+ScreenAgentEnd :: proc() {
+    scr.agent_block = false
+}
+
+// A line of an agent's text with the little of Markdown a terminal shows well: `code`, ``` blocks, **bold** and headings. Temp memory.
+AgentMarkup :: proc(line: string, fenced: ^bool) -> string {
+    trimmed: string = strings.trim_left_space(line)
+    if strings.has_prefix(trimmed, "```") {
+        fenced^ = !fenced^
+        return fmt.tprintf("[dim]%s[/]", MarkupEscape(line))
+    }
+    if fenced^ {
+        return fmt.tprintf("[%s]%s[/]", CODE_COLOR, MarkupEscape(line))
+    }
+    if strings.has_prefix(trimmed, "#") && strings.has_prefix(strings.trim_left(trimmed, "#"), " ") {
+        return fmt.tprintf("[b]%s[/]", MarkupEscape(strings.trim_left_space(strings.trim_left(trimmed, "#"))))
+    }
+    out: strings.Builder = strings.builder_make(context.temp_allocator)
+    plain: int                                           // where the text that has no style yet starts
+    for i := 0; i < len(line); {
+        mark: string = "`" if line[i] == '`' else "**" if strings.has_prefix(line[i:], "**") else ""
+        if mark != "" {
+            // a mark without its other end is just text
+            if length := strings.index(line[i + len(mark):], mark); length > 0 {
+                strings.write_string(&out, MarkupEscape(line[plain:i]))
+                fmt.sbprintf(&out, "[%s]%s[/]", CODE_COLOR if mark == "`" else "b", MarkupEscape(line[i + len(mark):][:length]))
+                i += 2 * len(mark) + length
+                plain = i
+                continue
+            }
+            i += len(mark)
+            continue
+        }
+        i += 1
+    }
+    strings.write_string(&out, MarkupEscape(line[plain:]))
+    return strings.to_string(out)
+}
+
 // One finished line into the log, colored by what it is. The text is the program's and other members': brackets are escaped, it is never markup.
 @(private = "file")
-ScreenLine :: proc(line: string) {
+ScreenLine :: proc(line: string, agent: bool = false) {
     clean: string = strings.trim_suffix(line, "\r")
-    color: string
-    switch {
-    case strings.has_prefix(clean, "* "):
-        color = "dim"
-    case strings.has_prefix(clean, "<agent> "):
-        color = "cyan"
+    if agent {
+        if !scr.agent_first {
+            widgets.LogAppend(&scr.log, fmt.tprintf("  %s", AgentMarkup(clean, &scr.agent_fenced)))
+            return
+        }
+        scr.agent_first = false
         if widgets.LogCount(&scr.log) > 0 {
             widgets.LogAppend(&scr.log, "")              // two empty lines set a report apart from what came before
             widgets.LogAppend(&scr.log, "")
         }
+        rest: string = strings.trim_prefix(clean, string(scr.agent_prefix[:scr.agent_prefix_length]))
+        label: string = MarkupEscape(string(scr.agent_label[:scr.agent_label_length]))
+        widgets.LogAppend(&scr.log, fmt.tprintf("[%s]●[/] [dim]%s[/]%s", AGENT_COLOR, label, AgentMarkup(rest, &scr.agent_fenced)))
+        return
+    }
+    color: string
+    switch {
+    case strings.has_prefix(clean, "* "):
+        color = "dim"
     case strings.has_prefix(clean, "> "):
-        color = "green"
+        color = TYPED_STYLE
     }
     escaped: string = MarkupEscape(clean)
     if color != "" {
@@ -205,13 +275,16 @@ ScreenFrame :: proc(m: ^ai.Messenger) {
     ScreenCandidates(m, asking)
 
     rest: tui.Rect = tui.TuiScreenRect(t)
-    status, input_area, separator, strip, log_area: tui.Rect
+    status, input_area, separator, activity, strip, log_area: tui.Rect
     status, rest = tui.TuiRectCutBottom(rest, 1)
     if !asking {
         rows: int = clamp(widgets.TextAreaRows(&scr.input, max(rest.width - 2, 1)), 1, INPUT_ROWS_MAX)
         input_area, rest = tui.TuiRectCutBottom(rest, rows)
     }
     separator, rest = tui.TuiRectCutBottom(rest, 1)
+    if ScreenBusy() && !asking {
+        activity, rest = tui.TuiRectCutBottom(rest, 1)
+    }
     if scr.partial_length > 0 {
         strip, rest = tui.TuiRectCutBottom(rest, StripRows(rest.width))
     }
@@ -227,7 +300,7 @@ ScreenFrame :: proc(m: ^ai.Messenger) {
     if page {
         widgets.UiFocus(ui, &scr.log)
     }
-    widgets.LogView(ui, log_area, &scr.log, {wrap = .WORD, markup = true, scrollbar = true})
+    widgets.LogView(ui, log_area, &scr.log, {wrap = .WORD, markup = true, scrollbar = true, hang = 2})    // under "● " and "> "
     widgets.UiFocus(ui, &scr.input)
 
     tui.TuiFill(t, separator, '─', ui.theme.muted)
@@ -235,6 +308,9 @@ ScreenFrame :: proc(m: ^ai.Messenger) {
         ScreenStrip(strip)
     }
     ScreenStatus(m, status)
+    if activity.height > 0 {
+        ScreenActivity(activity)
+    }
 
     if asking {
         ScreenModal(m, tui.TuiScreenRect(t))
@@ -246,13 +322,72 @@ ScreenFrame :: proc(m: ^ai.Messenger) {
     tui.TuiPresent(t)
 }
 
+// True while an agent works on an answer: your own, the one lent to another device, or the one borrowed from it. Keeps the time it began.
+@(private = "file")
+ScreenBusy :: proc() -> bool {
+    busy: bool = ai.AgentBusy(&session.agent) || (session.embed.borrow == .ACTIVE && session.embed.working)
+    if busy && !scr.busy {
+        scr.busy_since = time.tick_now()
+    }
+    scr.busy = busy
+    return busy
+}
+
+// The line that moves while an answer is on its way: "✻ Thinking… (12s · ~200 tokens)".
+ActivityText :: proc(activity: ai.AgentActivity, seconds: int, tokens: i64) -> string {
+    what: string = "Thinking"
+    switch activity {
+    case .THINKING:
+    case .WRITING:
+        what = "Writing"
+    case .TOOL:
+        what = "Running a tool"
+    }
+    if tokens > 0 {
+        return fmt.tprintf("%s… (%ds · ~%d thinking tokens)", what, seconds, tokens)
+    }
+    return fmt.tprintf("%s… (%ds)", what, seconds)
+}
+
+@(private = "file")
+ScreenActivity :: proc(area: tui.Rect) {
+    @(static, rodata)
+    frames := [?]rune{'·', '✢', '✳', '✶', '✻', '✽', '✻', '✶', '✳', '✢'}
+    elapsed: time.Duration = time.tick_since(scr.busy_since)
+    activity: ai.AgentActivity = .THINKING
+    tokens: i64
+    // a borrowed agent runs on the other device, which sends neither: only the time is known here
+    if session.embed.borrow != .ACTIVE {
+        activity = sync.atomic_load(&session.agent.activity)
+        tokens = sync.atomic_load(&session.agent.thinking_tokens)
+    } else if scr.partial_length > 0 {
+        activity = .WRITING
+    }
+    style: tui.Style = {fg = tui.TuiColorRgb(0xd7, 0x77, 0x57)}
+    tui.TuiPut(&scr.terminal, area.x, area.y, frames[int(elapsed / (120 * time.Millisecond)) % len(frames)], style)
+    widgets.TextDraw(&scr.terminal, area.x + 2, area.y, ActivityText(activity, int(time.duration_seconds(elapsed)), tokens), style, max(area.width - 2, 0))
+}
+
 STRIP_ROWS_MAX :: 4
 
 // The line that is being written is wrapped by characters; the strip shows its last rows (up to STRIP_ROWS_MAX).
 @(private = "file")
 StripRows :: proc(width: int) -> int {
-    cells: int = widgets.TextCells(string(scr.partial[:scr.partial_length]))
+    cells: int = widgets.TextCells(StripText())
     return clamp((cells + max(width, 1) - 1) / max(width, 1), 1, STRIP_ROWS_MAX)
+}
+
+// The line being written as it will look in the log (temp memory).
+@(private = "file")
+StripText :: proc() -> string {
+    line: string = string(scr.partial[:scr.partial_length])
+    if !scr.agent_block {
+        return line
+    }
+    if scr.agent_first {
+        return fmt.tprintf("● %s", strings.trim_prefix(line, string(scr.agent_prefix[:scr.agent_prefix_length])))
+    }
+    return fmt.tprintf("  %s", line)
 }
 
 // Where each row of `text` starts when it is cut every `width` cells (a wide character that does not fit goes to the next row).
@@ -278,7 +413,7 @@ StripCut :: proc(text: string, width: int, starts: ^[dynamic]int) {
 
 @(private = "file")
 ScreenStrip :: proc(area: tui.Rect) {
-    text: string = string(scr.partial[:scr.partial_length])
+    text: string = StripText()
     starts: [dynamic]int = make([dynamic]int, context.temp_allocator)
     StripCut(text, max(area.width, 1), &starts)
     first: int = max(len(starts) - area.height, 0)
@@ -288,7 +423,8 @@ ScreenStrip :: proc(area: tui.Rect) {
             break
         }
         end: int = len(text) if index + 1 >= len(starts) else starts[index + 1]
-        widgets.TextDraw(&scr.terminal, area.x, area.y + row, text[starts[index]:end], scr.ui.theme.muted, area.width)
+        style: tui.Style = scr.ui.theme.text if scr.agent_block else scr.ui.theme.muted
+        widgets.TextDraw(&scr.terminal, area.x, area.y + row, text[starts[index]:end], style, area.width)
     }
 }
 
@@ -606,7 +742,7 @@ ScreenSubmit :: proc(text: string) {
         ScreenLine(fmt.tprintf("> %s", line))
     }
     if scr.partial_length > 0 {
-        ScreenLine(string(scr.partial[:scr.partial_length]))      // what is being written is not lost behind the new line
+        ScreenLine(string(scr.partial[:scr.partial_length]), scr.agent_block)      // what is being written is not lost behind the new line
         scr.partial_length = 0
     }
     QueueLine(text)
@@ -830,20 +966,32 @@ ScreenWriteTest :: proc(t: ^testing.T) {
     widgets.LogInit(&scr.log, scr.log_data[:], scr.log_entries[:])
     scr.partial_length = 0
     // whole lines go to the log (colored by what they are, brackets escaped), the rest waits as the line being written
-    ScreenWrite("* joined\n<agent> hi [b]there[/]\nwrit")
-    testing.expect_value(t, widgets.LogCount(&scr.log), 4)             // the report has two empty lines before it
+    ScreenWrite("* joined\n")
+    ScreenAgentBegin("<agent> ", "")
+    ScreenWrite("<agent> hi [b]there[/] `x[0]` **now**\nand **\n")
+    ScreenAgentEnd()
+    ScreenWrite("writ")
+    testing.expect_value(t, widgets.LogCount(&scr.log), 5)             // the report has two empty lines before it
     testing.expect_value(t, widgets.LogText(&scr.log, 0), "[dim]* joined[/]")
     testing.expect_value(t, widgets.LogText(&scr.log, 1), "")
     testing.expect_value(t, widgets.LogText(&scr.log, 2), "")
-    testing.expect_value(t, widgets.LogText(&scr.log, 3), "[cyan]<agent> hi [[b]there[[/][/]")
+    testing.expect_value(t, widgets.LogText(&scr.log, 3), "[#d77757]●[/] [dim][/]hi [[b]there[[/] [#b1b9f9]x[[0][/] [b]now[/]")
+    testing.expect_value(t, widgets.LogText(&scr.log, 4), "  and **")
     testing.expect_value(t, string(scr.partial[:scr.partial_length]), "writ")
     ScreenWrite("ing\n")
-    testing.expect_value(t, widgets.LogText(&scr.log, 4), "writing")
+    testing.expect_value(t, widgets.LogText(&scr.log, 5), "writing")
     testing.expect_value(t, scr.partial_length, 0)
     ScreenWrite("a\r\n\nlast\n")                         // a CR before the line break goes, an empty line stays
-    testing.expect_value(t, widgets.LogText(&scr.log, 5), "a")
-    testing.expect_value(t, widgets.LogText(&scr.log, 6), "")
-    testing.expect_value(t, widgets.LogCount(&scr.log), 8)
+    testing.expect_value(t, widgets.LogText(&scr.log, 6), "a")
+    testing.expect_value(t, widgets.LogText(&scr.log, 7), "")
+    testing.expect_value(t, widgets.LogCount(&scr.log), 9)
+    fenced: bool
+    testing.expect_value(t, AgentMarkup("```", &fenced), "[dim]```[/]")
+    testing.expect_value(t, AgentMarkup("a **b**", &fenced), "[#b1b9f9]a **b**[/]")
+    testing.expect_value(t, AgentMarkup("```", &fenced), "[dim]```[/]")
+    testing.expect_value(t, AgentMarkup("## Plan", &fenced), "[b]Plan[/]")
+    testing.expect_value(t, ActivityText(.THINKING, 12, 204), "Thinking… (12s · ~204 thinking tokens)")
+    testing.expect_value(t, ActivityText(.TOOL, 3, 0), "Running a tool… (3s)")
 }
 
 @(test)
