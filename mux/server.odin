@@ -26,6 +26,7 @@ Server :: struct {
     history_count: int,
     buffers: [PASTE_BUFFERS_MAX]string,                  // what was copied, the newest last
     buffer_count: int,
+    jobs: [JOBS_MAX]Job,                                 // programs of `if-shell` and `run-shell` that run beside the server
     allocator: mem.Allocator,
 }
 
@@ -252,11 +253,11 @@ ServerKillSession :: proc(sv: ^Server, s: ^Session) {
         return                                           // SessionDestroy of the owner does the rest
     }
     SessionDestroy(s)
-    delete(s.name, s.allocator)
     free(s, s.allocator)
 }
 
 ServerDestroy :: proc(sv: ^Server) {
+    JobsDestroy(sv)
     for sv.count > 0 {
         s: ^Session = sv.sessions[sv.count - 1]
         if s.embedded {

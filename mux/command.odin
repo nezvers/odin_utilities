@@ -216,6 +216,7 @@ CommandContext :: struct {
     folder: string,                                      // the client's working folder, "" when it is not known
     environ: []string,                                   // the client's environment ("NAME=value"), empty when it is not known
     outside: bool,                                       // the command was typed in a shell, not at a client that is looking at a session
+    more: bool,                                          // commands wait behind the running one: `if-shell` and `run-shell` then wait for their program
     window: ^Window,                                     // what the command works on: the current window, or the one a `-t` named
     bindings: ^Bindings,
     quit: bool,                                          // detach-client or kill-server ran
@@ -373,8 +374,11 @@ CommandRunText :: proc(c: ^CommandContext, text: string) -> bool {
         c.message = reason
         return false
     }
+    more: bool = c.more
+    defer c.more = more
     for i in 0 ..< count {
         range: CommandRange = commands[i]
+        c.more = more || i < count - 1
         if !CommandRun(c, words[range.first:range.first + range.count]) {
             return false
         }
@@ -391,7 +395,7 @@ CommandRun :: proc(c: ^CommandContext, words: []string) -> bool {
     }
     if c.session == nil && c.server != nil {
         switch words[0] {
-        case "new-session", "new", "kill-server", "list-sessions", "ls", "bind-key", "bind", "unbind-key", "unbind", "source-file", "source", "set-option", "set", "set-window-option", "setw", "show-options", "show", "set-environment", "setenv", "show-environment", "showenv":
+        case "new-session", "new", "kill-server", "list-sessions", "ls", "bind-key", "bind", "unbind-key", "unbind", "source-file", "source", "set-option", "set", "set-window-option", "setw", "show-options", "show", "set-environment", "setenv", "show-environment", "showenv", "if-shell", "if", "run-shell", "run":
         case:
             c.message = "no sessions"
             return false
@@ -472,6 +476,10 @@ CommandRunOne :: proc(c: ^CommandContext, words: []string) -> bool {
         return CmdSetEnvironment(c, args)
     case "show-environment", "showenv":
         return CmdShowEnvironment(c, args)
+    case "if-shell", "if":
+        return CmdIfShell(c, args)
+    case "run-shell", "run":
+        return CmdRunShell(c, args)
     case "source-file", "source":
         return CmdSourceFile(c, args)
     case "bind-key", "bind":
@@ -1189,6 +1197,9 @@ CommandRunConfig :: proc(c: ^CommandContext, text: string, errors: ^strings.Buil
     }
     failed: int
     dropped: int                                         // the line whose rest does not run
+    more: bool = c.more
+    defer c.more = more
+    c.more = true                                        // a file is done in order: its programs are waited for
     for line in list {
         if line.number != dropped && !CommandRun(c, line.words) {
             failed += 1

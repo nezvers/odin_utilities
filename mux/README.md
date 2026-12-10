@@ -36,7 +36,16 @@ bind-key v {
 }
 ```
 
-As in tmux the whole file is read before any of it runs: conditions and variables do not see what the file's own commands set, and text that cannot be read (an open quote or `{`, a missing `%endif`) runs nothing. A command that fails drops the rest of its line, the other lines run. Not here: `if-shell`, `run-shell`, `~otheruser`.
+As in tmux the whole file is read before any of it runs: conditions and variables do not see what the file's own commands set, and text that cannot be read (an open quote or `{`, a missing `%endif`) runs nothing. A command that fails drops the rest of its line, the other lines run. Not here: `~otheruser`.
+
+`if-shell` (`-b -F -t`) and `run-shell` (`-b -C -E -c -t`) run a line in `cmd.exe` on Windows and `/bin/sh` elsewhere, so a line written for one is not always good for the other:
+
+```
+if-shell 'where nvim' 'set -g @editor nvim' 'set -g @editor vim'
+bind-key g run-shell 'git status --short'
+```
+
+What a program wrote is shown in the status line (its first line), or printed when `mux run-shell` was typed in a shell. tmux serves on while it waits for one of these; this server is one thread and does so only with `-b`, or when a key or the prompt ran it as the last command. Else (a configuration file, a command typed in a shell) it waits up to 10 seconds and answers nobody meanwhile: **a program that calls `mux` needs `-b`**. Not here: `-d` and `-n` of `run-shell`, the view that holds all of the output.
 
 The status line has `status-left`, the window list and `status-right` (by default the pane's title, the time and the date), cut to `status-left-length` and `status-right-length`. The times are `strftime`'s (`%H:%M %d-%b-%y`, English names), also in `display-message` and through `#{t:session_created}`; it is drawn again every `status-interval` seconds (15, so a clock with `%S` wants `set -g status-interval 1`). Colours and styles are tmux's (`fg=#89b4fa,bg=black,bold`; names, `colour0` to `colour255`, `#rrggbb`, not the names of X11 or themes), in `status-style`, `status-left-style`, `status-right-style`, `window-status-style`, `window-status-current-style`, `window-status-last-style`, `message-style` and as `#[...]` inside of a format; a style with a word that is none is left out as a whole. `status-justify` places the window list, `status-position top` puts the line over the window. The borders between panes are in `pane-border-style`, every side of the active pane in `pane-active-border-style` (green, yellow while it is in copy mode). Not yet: several status lines, `status-format`, `pane-border-lines`, `pane-border-status`.
 

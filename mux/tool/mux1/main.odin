@@ -153,6 +153,18 @@ Run :: proc() -> int {
                 mux.CommandRunText(&context_, fmt.tprintf("kill-session -t '$%d'", other.id))
             }
         }
+        // `if-shell -b` and `run-shell -b` that ended
+        for {
+            job, code, output := mux.ServerJobEnded(session.server) or_break
+            defer mux.JobDestroy(session.server, &job)
+            context_.message = ""
+            mux.JobComplete(&context_, job, code, output)
+            if context_.message != "" {
+                delete(kept_message)
+                kept_message = strings.clone(context_.message)
+                startup_message = kept_message
+            }
+        }
         quit = quit || context_.quit
         if quit || context_.home == nil {
             break
