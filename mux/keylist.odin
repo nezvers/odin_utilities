@@ -163,12 +163,15 @@ CmdListKeys :: proc(c: ^CommandContext, args: []string) -> bool {
     } else {
         list: []^Binding = BindingsSorted(c.bindings, table, only)
         table_width, key_width: int
+        repeats: bool
         for b in list {
+            repeats ||= b.repeat
             table_width = max(table_width, len(KEY_TABLE_NAMES[b.table]))
             key_width = max(key_width, tui.TuiTextWidth(KeyEscape(KeyString(b.key))))
         }
         for b in list {
-            fmt.sbprint(&out, "bind-key -T ")
+            // a column for `-r` when one of them has it
+            fmt.sbprintf(&out, "bind-key %s-T ", "" if !repeats else "-r " if b.repeat else "   ")
             Padded(&out, KEY_TABLE_NAMES[b.table], table_width)
             strings.write_byte(&out, ' ')
             Padded(&out, KeyEscape(KeyString(b.key)), key_width)
@@ -296,6 +299,13 @@ ListKeysTest :: proc(t: ^testing.T) {
         "bind-key -T root   F5    split-window -h")
     testing.expect(t, Run(&c, "-T", "root"), c.message)
     testing.expect_value(t, c.message, "bind-key -T root F5 split-window -h")
+    key_h, _ := KeyFromName("H")
+    BindingSet(bindings, key_h, "resize-pane -L 5", .PREFIX, "", true)
+    testing.expect(t, Run(&c, "H"), c.message)
+    testing.expect_value(t, c.message, "bind-key -r -T prefix H resize-pane -L 5")
+    testing.expect(t, Run(&c, "-T", "prefix"), c.message)
+    testing.expect(t, strings.has_prefix(c.message, "bind-key    -T prefix Space next-layout"))
+
     testing.expect(t, !Run(&c, "Q"))
     testing.expect_value(t, c.message, "unknown key: Q")
     testing.expect(t, !Run(&c, "-T", "none"))

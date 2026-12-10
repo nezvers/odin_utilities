@@ -3,6 +3,7 @@ package mux
 import "core:fmt"
 import "core:strings"
 import "core:testing"
+import "core:time"
 import tui "../tui"
 
 // What a client does with a key and sees on its screen, the same for a single process (`tool/mux1`) and for the server (`daemon.odin`).
@@ -26,6 +27,17 @@ ClientKey :: proc(c: ^CommandContext, key: tui.Key, prefix: ^bool) -> bool {
     }
     prefix_key, _ := KeyFromName(name)
     pane: ^Pane = WindowActive(c.home.current)
+    // after a `-r` binding the keys of the others work without the prefix for a while; any other key ends that and is a key like every other (tmux)
+    if c.repeat_until != {} {
+        repeating: bool = time.tick_diff(time.tick_now(), c.repeat_until) > 0
+        c.repeat_until = {}
+        if repeating && !prefix^ {
+            if binding := BindingGet(c.bindings, key); binding != nil && binding.repeat {
+                BoundRun(c, binding, true)
+                return c.quit
+            }
+        }
+    }
     if !prefix^ {
         if KeyEqual(key, prefix_key) {
             prefix^ = true
@@ -53,10 +65,27 @@ ClientKey :: proc(c: ^CommandContext, key: tui.Key, prefix: ^bool) -> bool {
         }
         return false
     }
-    if text := BindingFind(c.bindings, key); text != "" {
-        CommandRunText(c, text)
+    if binding := BindingGet(c.bindings, key); binding != nil {
+        BoundRun(c, binding, false)
     }
     return c.quit
+}
+
+// Runs what a key after the prefix is bound to, and for a `-r` binding keeps the client waiting for the next one (tmux's `server_client_repeat_time`).
+@(private)
+BoundRun :: proc(c: ^CommandContext, binding: ^Binding, repeating: bool) {
+    if binding.repeat {
+        wait: int = OptionNumber(&c.home.options, "repeat-time")
+        initial: int = OptionNumber(&c.home.options, "initial-repeat-time")
+        if wait > 0 && initial > 0 && (!repeating || !KeyEqual(binding.key, c.repeat_key)) {
+            wait = initial
+        }
+        if wait > 0 {
+            c.repeat_until = time.tick_add(time.tick_now(), time.Duration(wait) * time.Millisecond)
+            c.repeat_key = binding.key
+        }
+    }
+    CommandRunText(c, string(binding.text[:binding.length]))
 }
 
 // An answer of one line is for the status line (it is returned), a longer one is shown over the active pane (`CopyViewAdd`) and "" is returned. tmux shows
@@ -362,4 +391,57 @@ StatusTest :: proc(t: ^testing.T) {
     testing.expect(t, CommandRunText(&c, "new-window -d"), c.message)
     ClientMouse(&c, {kind = .PRESS, button = .LEFT, x = 6, y = 0})        // the second window's name on the top line
     testing.expect_value(t, s.current.index, 1)
+}
+
+@(test)
+RepeatKeyTest :: proc(t: ^testing.T) {
+    when ODIN_OS == .Windows {
+        command: []string = {"cmd", "/c", "ping -n 30 127.0.0.1 >nul"}
+    } else {
+        command: []string = {"/bin/sh", "-c", "sleep 30"}
+    }
+    sv: Server
+    ServerInit(&sv, context.allocator)
+    sv.command, sv.history_lines = command, 10
+    defer ServerDestroy(&sv)
+    bindings: Bindings
+    c: CommandContext = {server = &sv, bindings = &bindings, attached = true}
+    testing.expect(t, CommandRunDefaults(&c), c.message)
+    for text in ([]string{"new-session -d -x 80 -y 23 -s a", "split-window -v", "split-window -v", "split-window -v"}) {
+        testing.expect(t, CommandRunText(&c, text), c.message)
+    }
+    Press :: proc(c: ^CommandContext, prefix: ^bool, names: ..string) {
+        for name in names {
+            key, _ := KeyFromName(name)
+            ClientKey(c, key, prefix)
+        }
+    }
+    w: ^Window = c.home.current
+    prefix: bool
+    // one prefix, three steps; after a key that does not repeat the arrows are the program's again
+    testing.expect_value(t, w.active, 3)
+    Press(&c, &prefix, "C-b", "Up", "Up", "Up")
+    testing.expect_value(t, w.active, 0)
+    Press(&c, &prefix, "c")                              // bound, but without `-r`: it goes to the program
+    testing.expect_value(t, c.home.count, 1)
+    Press(&c, &prefix, "Down")
+    testing.expect_value(t, w.active, 0)
+    // the prefix key starts over
+    Press(&c, &prefix, "C-b", "Down", "C-b", "c")
+    testing.expect_value(t, c.home.count, 2)
+    testing.expect(t, CommandRunText(&c, "select-window -t :0"), c.message)
+    testing.expect_value(t, w.active, 1)
+    // the wait ends, and `repeat-time 0` has none
+    testing.expect(t, CommandRunText(&c, "set -g repeat-time 1"), c.message)
+    Press(&c, &prefix, "C-b", "Down")
+    time.sleep(5 * time.Millisecond)
+    Press(&c, &prefix, "Down")
+    testing.expect_value(t, w.active, 2)
+    testing.expect(t, CommandRunText(&c, "set -g repeat-time 0"), c.message)
+    Press(&c, &prefix, "C-b", "Down", "Down")
+    testing.expect_value(t, w.active, 3)
+    // a binding of one's own
+    testing.expect(t, CommandRunText(&c, "set -g repeat-time 500 ; bind -r K select-pane -U"), c.message)
+    Press(&c, &prefix, "C-b", "K", "K")
+    testing.expect_value(t, w.active, 1)
 }

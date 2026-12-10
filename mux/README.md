@@ -90,6 +90,8 @@ The command takes `-s -w -N -r -O -F -f -t` and a template (`choose-tree "kill-w
 
 `prefix ?` lists the keys after the prefix with what they do (`list-keys -N`); `mux list-keys` prints every binding as a `bind-key` line (`-T table`, `-a`, `-1`, `-P prefix`, one key). `bind-key -N 'text'` gives a binding of yours a line there. The command of a binding is printed as it was bound.
 
+After a key bound with `bind-key -r` (the arrows, with and without `Ctrl` and `Alt`) the others of those work without the prefix for `repeat-time` milliseconds (500; 0 turns it off), so `prefix Up Up Up` moves three panes. Any other key is the program\'s again.
+
 `prefix q` shows the numbers of the panes with their sizes (`display-panes`); a digit goes to that pane. They stay `display-panes-time` milliseconds (`-d`, 0: until a key; `-N`: digits do not choose; `display-panes "kill-pane -t '%%'"` does something else with the chosen one).
 
 ### Zoom
