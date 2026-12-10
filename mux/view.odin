@@ -54,6 +54,17 @@ ClientKey :: proc(c: ^CommandContext, key: tui.Key, prefix: ^bool) -> bool {
     return c.quit
 }
 
+// An answer of one line is for the status line (it is returned), a longer one is shown over the active pane (`CopyViewAdd`) and "" is returned. tmux shows
+// everything a command prints that way, one line too.
+ClientShow :: proc(c: ^CommandContext, message: string) -> string {
+    text: string = strings.trim_right(message, "\n")
+    if c.home == nil || strings.index_byte(text, '\n') < 0 {
+        return text
+    }
+    CopyViewAdd(WindowActive(c.home.current), text)
+    return ""
+}
+
 // Text pasted at the client: into the open prompt, else to the active pane.
 ClientPaste :: proc(c: ^CommandContext, text: string) {
     if c.home == nil {
@@ -185,11 +196,7 @@ SessionDraw :: proc(s: ^Session, t: ^tui.Tui, message: string, prompt: ^Prompt =
     case asking:
         PromptDraw(prompt, t, y, style)
     case message != "":
-        first: string = message
-        if end := strings.index_byte(first, '\n'); end >= 0 {
-            first = first[:end]
-        }
-        tui.TuiText(t, 0, y, fmt.tprintf(" %s", first), style)
+        tui.TuiText(t, 0, y, fmt.tprintf(" %s", message), style)
     case:
         for part in StatusParts(s, t.columns) {
             if part.to <= part.from {

@@ -12,8 +12,11 @@ import vt_lib "../vt"
 // Copy mode: a pane's history and screen as they were when it was entered, with a cursor, a selection and a search, after tmux's `window-copy.c`. The program
 // goes on running underneath. The keys are bindings of the `copy-mode` (emacs) or `copy-mode-vi` table that run `send-keys -X <command>`; `CopyCommand` is that
 // command. Lines are counted from the oldest line of the history.
+//
+// The same mode shows what a command printed (tmux's view mode, `CopyViewAdd`): its lines are that text and not the pane's, and it opens at the first.
 
 COPY_SEARCH_MAX :: 128
+VIEW_LINES_MAX :: 4000                                   // of a longer text the first lines are dropped
 
 CopyMode :: struct {
     cells: []tui.Cell,                                   // `lines` rows of `columns`
@@ -27,6 +30,7 @@ CopyMode :: struct {
     line_selecting: bool,                                // whole lines (`V`)
     anchor_x, anchor_y: int,
     exit_at_bottom: bool,                                // `copy-mode -e`: scrolling down past the end leaves
+    view: bool,                                          // the lines are what commands printed
     search: [COPY_SEARCH_MAX]byte,
     search_length: int,
     search_backward: bool,
@@ -58,6 +62,54 @@ CopyModeLeave :: proc(p: ^Pane) {
     delete(p.copy.cells, p.allocator)
     free(p.copy, p.allocator)
     p.copy = nil
+}
+
+// Shows a text over the pane, to read, search and copy from; `q` closes it. When such a text is open already the new one goes under it. A copy mode of the pane
+// itself is left first.
+CopyViewAdd :: proc(p: ^Pane, text: string) {
+    if p.copy != nil && !p.copy.view {
+        CopyModeLeave(p)
+    }
+    columns: int = p.copy.columns if p.copy != nil else p.vt.columns
+    added: []tui.Cell = TextCells(text, columns)
+    if p.copy == nil {
+        p.copy = new(CopyMode, p.allocator)
+        p.copy^ = {columns = columns, view = true}
+    }
+    m: ^CopyMode = p.copy
+    count: int = min(m.lines + len(added) / columns, VIEW_LINES_MAX)
+    cells: []tui.Cell = make([]tui.Cell, count * columns, p.allocator)
+    new_cells: int = min(len(added), len(cells))
+    old_cells: int = len(cells) - new_cells
+    copy(cells[:old_cells], m.cells[len(m.cells) - old_cells:])
+    copy(cells[old_cells:], added[len(added) - new_cells:])
+    delete(m.cells, p.allocator)
+    m.cells, m.lines = cells, count
+    m.history = max(count - p.vt.rows, 0)
+}
+
+// The lines of a text as an emulator `columns` wide writes them: long ones wrap, wide characters take two cells. Temp memory.
+@(private)
+TextCells :: proc(text: string, columns: int) -> []tui.Cell {
+    rows: int = 1
+    length: int
+    for b in transmute([]byte)text {
+        if b == '\n' {
+            rows += 1 + length / max(columns - 1, 1)     // a wide character that does not fit goes to the next line
+            length = 0
+        } else {
+            length += 8 if b == '\t' else 1
+        }
+    }
+    rows = min(rows + length / max(columns - 1, 1), VIEW_LINES_MAX)
+    v: vt_lib.Vt
+    cells: []tui.Cell = make([]tui.Cell, 2 * columns * rows, context.temp_allocator)
+    if !vt_lib.VtInit(&v, {columns = columns, rows = rows, cells = cells}) {
+        return nil
+    }
+    lines, _ := strings.replace_all(text, "\n", "\r\n", context.temp_allocator)
+    vt_lib.VtWrite(&v, transmute([]byte)lines)
+    return v.main[:(v.cursor.y + 1) * columns]
 }
 
 @(private)
@@ -525,6 +577,9 @@ CopyDraw :: proc(p: ^Pane, t: ^tui.Tui, area: tui.Rect, vi: bool, show_cursor: b
     if rows <= 0 || columns <= 0 {
         return
     }
+    if m.view {
+        m.history = max(m.lines - rows, 0)               // how far down the text can go
+    }
     CopyFollow(m, rows)                                  // the pane may have another size now
     from_x, from_y, to_x, to_y, selected := CopySelection(m, vi)
     style: tui.Style = COPY_STYLE
@@ -653,4 +708,49 @@ CopyModeTest :: proc(t: ^testing.T) {
     // `history-limit` is taken by the panes of the windows made after it
     testing.expect(t, CommandRunText(&c, "set -g history-limit 7; new-window"), c.message)
     testing.expect_value(t, WindowActive(c.home.current).history_lines, 7)
+}
+
+@(test)
+CopyViewTest :: proc(t: ^testing.T) {
+    when ODIN_OS == .Windows {
+        command: []string = {"cmd", "/c", "ping -n 30 127.0.0.1 >nul"}
+    } else {
+        command: []string = {"/bin/sh", "-c", "sleep 30"}
+    }
+    s: Session
+    testing.expect(t, SessionInit(&s, 12, 4, command, 10, context.allocator))
+    defer SessionDestroy(&s)
+    bindings: Bindings
+    c: CommandContext = {session = &s, window = s.current, home = &s, attached = true, bindings = &bindings}
+    testing.expect(t, CommandRunDefaults(&c), c.message)
+    p: ^Pane = WindowActive(s.current)
+
+    // one line is for the status line, more are shown over the pane, from the first
+    testing.expect_value(t, ClientShow(&c, "one line\n"), "one line")
+    testing.expect(t, p.copy == nil)
+    testing.expect_value(t, ClientShow(&c, "first\nabcdefghijklmnop\n\u4e16\u754c\nfourth"), "")
+    testing.expect(t, p.copy != nil && p.copy.view)
+    testing.expect_value(t, p.copy.lines, 5)             // the long line takes two
+    testing.expect_value(t, p.copy.top, 0)
+    testing.expect_value(t, p.copy.y, 0)
+    testing.expect_value(t, CopyText(p.copy, 0, 0, 12, 4), "first\nabcdefghijklmnop\n\u4e16\u754c\nfourth")
+    testing.expect_value(t, FormatExpand({&s, s.current, -1}, "#{pane_in_mode}"), "1")
+
+    // what comes next goes under it
+    testing.expect_value(t, ClientShow(&c, "fifth\nsixth"), "")
+    testing.expect_value(t, p.copy.lines, 7)
+    testing.expect_value(t, p.copy.history, 3)
+    testing.expect(t, CommandRunText(&c, "send-keys -X history-bottom"), c.message)
+    testing.expect_value(t, p.copy.top, 3)
+
+    // `q` closes it, as copy mode
+    prefix: bool
+    ClientKey(&c, {code = .CHARACTER, character = 'q'}, &prefix)
+    testing.expect(t, p.copy == nil)
+
+    // an open copy mode of the pane gives way
+    CopyModeEnter(p, false)
+    testing.expect_value(t, ClientShow(&c, "a\nb"), "")
+    testing.expect(t, p.copy.view)
+    testing.expect_value(t, p.copy.lines, 2)
 }
