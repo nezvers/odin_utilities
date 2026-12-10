@@ -278,7 +278,12 @@ WindowDraw :: proc(w: ^Window, t: ^tui.Tui, origin_x: int, origin_y: int) {
         r: tui.Rect = WindowRect(w, pane)
         r.x += origin_x
         r.y += origin_y
-        vt_lib.VtDraw(&pane.vt, t, r, 0, i == w.active)
+        if pane.copy != nil {
+            keys, _ := OptionShow(&w.options, "mode-keys")
+            CopyDraw(pane, t, r, keys == "vi", i == w.active)
+        } else {
+            vt_lib.VtDraw(&pane.vt, t, r, 0, i == w.active)
+        }
     }
     // a pane owns the border to its right and the one below it; the active pane's wins where borders meet
     for pass in 0 ..< 2 {

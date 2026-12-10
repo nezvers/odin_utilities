@@ -255,6 +255,16 @@ OptionUnset :: proc(o: ^Options, name: string) -> bool {
     return true
 }
 
+// Was the option set here or in what this set inherits from (not just the table's default)?
+OptionSetAnywhere :: proc(o: ^Options, name: string) -> bool {
+    for set: ^Options = o; set != nil; set = set.parent {
+        if OptionIsSet(set, name) {
+            return true
+        }
+    }
+    return false
+}
+
 // How `show-options` prints a value: on/off for a flag, the word for a choice, the number, the text (quoted when it has spaces, as tmux does not: it prints text
 // as it is, so does this).
 OptionShow :: proc(o: ^Options, name: string) -> (text: string, ok: bool) {

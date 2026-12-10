@@ -1,5 +1,6 @@
 package mux
 
+import "core:encoding/base64"
 import "core:fmt"
 import "core:mem"
 import "core:os"
@@ -61,7 +62,7 @@ DaemonInit :: proc(d: ^Daemon, name: string, command: []string, history_lines: i
     d.server.history_lines = history_lines
     base: CommandContext = {server = &d.server, bindings = &d.bindings}
     CommandRunText(&base, "bind-key d detach-client")    // `DEFAULT_BINDINGS` has it; commands that need no session run without one
-    CommandRunText(&base, DEFAULT_BINDINGS)
+    CommandRunDefaults(&base)
     d.config_errors = strings.builder_make(allocator)
     if config != "" {
         data, error := os.read_entire_file(config, context.temp_allocator)
@@ -265,6 +266,22 @@ DaemonCheckHomes :: proc(d: ^Daemon) {
     }
 }
 
+// What a copy command took goes to the client's terminal as OSC 52, which puts it on the system's clipboard (`set -g set-clipboard off`: not).
+@(private)
+DaemonCopy :: proc(d: ^Daemon, client: ^DaemonClient) {
+    text: string = client.ctx.copied
+    client.ctx.copied = ""
+    setting, _ := OptionShow(&d.server.global, "set-clipboard")
+    if text == "" || setting == "off" || len(text) > CLIPBOARD_BYTES_MAX {
+        return
+    }
+    encoded: string = base64.encode(transmute([]byte)text, allocator = context.temp_allocator)
+    sequence: string = strings.concatenate({"\e]52;c;", encoded, "\a"}, context.temp_allocator)
+    WireSend(&client.wire, .OUTPUT, transmute([]byte)sequence)
+}
+
+CLIPBOARD_BYTES_MAX :: 100_000
+
 @(private)
 DaemonHandle :: proc(d: ^Daemon, slot: int, kind: MessageKind, payload: []byte) {
     client: ^DaemonClient = d.clients[slot]
@@ -291,7 +308,9 @@ DaemonHandle :: proc(d: ^Daemon, slot: int, kind: MessageKind, payload: []byte) 
         #partial switch e in event {
         case tui.Key:
             DaemonSetMessage(d, client, "")
+            client.ctx.copied = ""
             ClientKey(&client.ctx, e, &client.prefix)
+            DaemonCopy(d, client)
             if client.ctx.kill_server {
                 d.quit = true
             } else if client.ctx.quit {

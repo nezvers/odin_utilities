@@ -25,6 +25,7 @@ Pane :: struct {
     exit_code: int,
     folder: string,                                      // where the program started (`pane_start_path`)
     name: string,                                        // what a window without a name of its own is called while this pane is the active one
+    copy: ^CopyMode,                                     // while the pane is in copy mode
     active_point: int,                                   // when the pane last became the active one of its window (bigger is later), what picks among neighbours
 }
 
@@ -52,6 +53,7 @@ PaneOpen :: proc(p: ^Pane, id: int, command: []string, columns: int, rows: int, 
 
 @(private)
 PaneFree :: proc(p: ^Pane) {
+    CopyModeLeave(p)
     delete(p.cells, p.allocator)
     delete(p.history, p.allocator)
     delete(p.replies, p.allocator)

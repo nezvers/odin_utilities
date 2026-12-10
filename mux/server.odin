@@ -23,7 +23,28 @@ Server :: struct {
     activity: int,                                        // counts the uses of sessions, `Session.activity` is a value of it
     history: [PROMPT_HISTORY_MAX]string,                 // what was typed at command prompts, the oldest first, for all clients
     history_count: int,
+    buffers: [PASTE_BUFFERS_MAX]string,                  // what was copied, the newest last
+    buffer_count: int,
     allocator: mem.Allocator,
+}
+
+PASTE_BUFFERS_MAX :: 50
+
+BufferAdd :: proc(sv: ^Server, text: string) {
+    if sv.buffer_count == PASTE_BUFFERS_MAX {
+        delete(sv.buffers[0], sv.allocator)
+        copy(sv.buffers[:], sv.buffers[1:])
+        sv.buffer_count -= 1
+    }
+    sv.buffers[sv.buffer_count] = strings.clone(text, sv.allocator)
+    sv.buffer_count += 1
+}
+
+BuffersDestroy :: proc(sv: ^Server) {
+    for text in sv.buffers[:sv.buffer_count] {
+        delete(text, sv.allocator)
+    }
+    sv.buffer_count = 0
 }
 
 ServerInit :: proc(sv: ^Server, allocator: mem.Allocator) {
@@ -246,4 +267,5 @@ ServerDestroy :: proc(sv: ^Server) {
     OptionsDestroy(&sv.global)
     EnvironmentDestroy(&sv.environment)
     PromptHistoryDestroy(sv)
+    BuffersDestroy(sv)
 }
