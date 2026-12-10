@@ -448,6 +448,38 @@ LayoutResizePaneTo :: proc(l: ^Layout, pane: int, kind: LayoutKind, size: int) {
     LayoutResizePane(l, pane, kind, change, true)
 }
 
+// The border right of the pane (`.LEFT_RIGHT`) or below it (`.TOP_BOTTOM`) is dragged to the column or row `position`: the cell that ends there, the pane's or
+// one that holds it, takes the size (tmux's `resize-pane -M`).
+LayoutMoveBorder :: proc(l: ^Layout, pane: int, kind: LayoutKind, position: int) {
+    index: int = LayoutFind(l, pane)
+    if index == NONE {
+        return
+    }
+    for parent := l.cells[index].parent; parent != NONE; parent = l.cells[index].parent {
+        if l.cells[parent].kind == kind && index != l.cells[parent].last {
+            cell: ^LayoutCell = &l.cells[index]
+            change: int = position - (cell.xoff + cell.sx if kind == .LEFT_RIGHT else cell.yoff + cell.sy)
+            needed: int = change
+            for needed != 0 {
+                size: int
+                if change > 0 {
+                    size = ResizeGrow(l, index, kind, needed, false)
+                    needed -= size
+                } else {
+                    size = ResizeShrink(l, index, kind, needed)
+                    needed += size
+                }
+                if size == 0 {
+                    break
+                }
+            }
+            FixOffsets(l)
+            return
+        }
+        index = parent
+    }
+}
+
 // Grows (change > 0) or shrinks the pane's cell in direction `kind`, the space comes from or goes to the neighbours.
 LayoutResizePane :: proc(l: ^Layout, pane: int, kind: LayoutKind, change: int, opposite: bool) {
     index: int = LayoutFind(l, pane)

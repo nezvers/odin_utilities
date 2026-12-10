@@ -1,0 +1,430 @@
+package mux
+
+import "core:fmt"
+import "core:testing"
+import "core:time"
+import pty_lib "../pty"
+import tui "../tui"
+import vt_lib "../vt"
+
+// What the mouse does with `set -g mouse on`: what tmux's default mouse bindings do (`key-bindings.c`). A click selects a pane or a window of the status line,
+// a drag moves a border or selects text and copies it, the wheel looks back, two or three clicks copy a word or a line, and a program that asked for the mouse
+// gets it instead. The bindings themselves cannot be changed (there are no mouse key names).
+
+MOUSE_DOUBLE_CLICK :: 500 * time.Millisecond             // a press this soon after one on the same cell is its second
+MOUSE_SHOW_SELECTION :: 300 * time.Millisecond           // how long a double click's word is seen before it is copied
+MOUSE_WHEEL_LINES :: 5
+
+MouseDrag :: enum u8 {
+    NONE,
+    PENDING,                                             // pressed in a pane: a drag will select
+    SELECT,
+    BORDER,
+    PROGRAM,                                             // the program of the pane has the button
+}
+
+MouseState :: struct {
+    drag: MouseDrag,
+    pane: int,                                           // the id of the pane the button went down on (BORDER: whose border it is)
+    vertical_border: bool,                               // the border right of the pane, else the one below it
+    x, y: int,                                           // where it went down
+    last_press: time.Tick,
+    last_x, last_y: int,
+    clicks: int,
+    release_at: time.Tick,                               // when a double or triple click's selection is copied, zero: nothing waits
+    release_pane: int,
+}
+
+// The pane at a cell of the window, or the pane whose border is there.
+@(private)
+MouseFind :: proc(w: ^Window, x: int, y: int) -> (index: int, border: bool, vertical: bool) {
+    for i in 0 ..< w.count {
+        r: tui.Rect = WindowRect(w, w.panes[i])
+        if x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height {
+            return i, false, false
+        }
+    }
+    for i in 0 ..< w.count {
+        r: tui.Rect = WindowRect(w, w.panes[i])
+        if x == r.x + r.width && y >= r.y && y < r.y + r.height {
+            return i, true, true
+        }
+        if y == r.y + r.height && x >= r.x && x < r.x + r.width {
+            return i, true, false
+        }
+    }
+    return -1, false, false
+}
+
+// The window whose name is at column `x` of the status line (`SessionDraw` writes them), nil when none is.
+@(private)
+StatusWindowAt :: proc(s: ^Session, x: int) -> ^Window {
+    at: int = tui.TuiTextWidth(FormatExpand({s, s.current, -1}, "#{E:status-left}"))
+    for w in s.windows[:s.count] {
+        format: string = "#{E:window-status-current-format}" if w == s.current else "#{E:window-status-format}"
+        width: int = tui.TuiTextWidth(FormatExpand({s, w, -1}, format))
+        if x >= at && x < at + width {
+            return w
+        }
+        at += width + 1
+    }
+    return nil
+}
+
+@(private)
+WantsMouse :: proc(p: ^Pane) -> bool {
+    return p.copy == nil && vt_lib.VtModes(&p.vt) & {.MOUSE_CLICK, .MOUSE_DRAG, .MOUSE_ANY} != {}
+}
+
+// The report a program gets, in the encoding it asked for: `x` and `y` are cells of its pane.
+MouseBytes :: proc(mouse: tui.Mouse, x: int, y: int, sgr: bool, buffer: []byte) -> []byte {
+    code: int
+    switch mouse.button {
+    case .LEFT:
+        code = 0
+    case .MIDDLE:
+        code = 1
+    case .RIGHT:
+        code = 2
+    case .NONE:
+        code = 3
+    }
+    #partial switch mouse.kind {
+    case .WHEEL_UP:
+        code = 64
+    case .WHEEL_DOWN:
+        code = 65
+    case .WHEEL_LEFT:
+        code = 66
+    case .WHEEL_RIGHT:
+        code = 67
+    case .DRAG, .MOVE:
+        code += 32
+    }
+    code += 4 if .SHIFT in mouse.modifiers else 0
+    code += 8 if .ALT in mouse.modifiers else 0
+    code += 16 if .CTRL in mouse.modifiers else 0
+    if sgr {
+        return transmute([]byte)fmt.bprintf(buffer, "\e[<%d;%d;%d%c", code, x + 1, y + 1, 'm' if mouse.kind == .RELEASE else 'M')
+    }
+    if x > 222 || y > 222 || len(buffer) < 6 {
+        return nil                                       // the old encoding has no room for it
+    }
+    if mouse.kind == .RELEASE {
+        code = (code &~ 3) | 3
+    }
+    buffer[0], buffer[1], buffer[2] = 0x1b, '[', 'M'
+    buffer[3], buffer[4], buffer[5] = u8(32 + code), u8(33 + x), u8(33 + y)
+    return buffer[:6]
+}
+
+@(private)
+MouseSend :: proc(p: ^Pane, r: tui.Rect, mouse: tui.Mouse) {
+    modes: vt_lib.Modes = vt_lib.VtModes(&p.vt)
+    if !p.active || p.exited || (mouse.kind == .DRAG && modes & {.MOUSE_DRAG, .MOUSE_ANY} == {}) || (mouse.kind == .MOVE && .MOUSE_ANY not_in modes) {
+        return
+    }
+    buffer: [32]byte
+    bytes: []byte = MouseBytes(mouse, clamp(mouse.x - r.x, 0, r.width - 1), clamp(mouse.y - r.y, 0, r.height - 1), .MOUSE_SGR in modes, buffer[:])
+    if len(bytes) > 0 {
+        pty_lib.PtyWrite(&p.pty, bytes)
+    }
+}
+
+// Puts the cursor of copy mode at a cell of the pane.
+@(private)
+CopyPoint :: proc(p: ^Pane, x: int, y: int) {
+    m: ^CopyMode = p.copy
+    m.y = m.top + clamp(y, 0, p.vt.rows - 1)
+    m.x = clamp(x, 0, m.columns - 1)
+    CopyFollow(m, p.vt.rows)
+    m.want_x = m.x
+}
+
+@(private)
+MouseSelectWindow :: proc(c: ^CommandContext, w: ^Window) {
+    if w != nil && w != c.home.current {
+        SessionSetCurrent(c.home, w)
+    }
+}
+
+// A mouse event of a client. True when the screen may have changed.
+ClientMouse :: proc(c: ^CommandContext, mouse: tui.Mouse) -> bool {
+    s: ^Session = c.home
+    if s == nil || OptionNumber(&s.options, "mouse") == 0 || c.prompt.kind != .NONE {
+        return false
+    }
+    MouseTick(c, true)                                   // what a double click selected is copied before anything else happens
+    state: ^MouseState = &c.mouse
+    c.session, c.window = s, s.current
+    w: ^Window = s.current
+    wheel: bool = mouse.kind == .WHEEL_UP || mouse.kind == .WHEEL_DOWN
+
+    // the status line
+    rows: int = c.rows if c.rows > 0 else s.rows + StatusRows(s)
+    if StatusRows(s) > 0 && mouse.y == rows - 1 && state.drag == .NONE {
+        #partial switch mouse.kind {
+        case .PRESS:
+            if mouse.button == .LEFT {
+                MouseSelectWindow(c, StatusWindowAt(s, mouse.x))
+            }
+        case .WHEEL_UP:
+            CommandRunText(c, "previous-window")
+        case .WHEEL_DOWN:
+            CommandRunText(c, "next-window")
+        case:
+            return false
+        }
+        return true
+    }
+
+    // a drag that began goes on with its pane, wherever the pointer is now
+    if mouse.kind == .DRAG || mouse.kind == .RELEASE {
+        index: int = -1
+        for i in 0 ..< w.count {
+            if w.panes[i].id == state.pane {
+                index = i
+            }
+        }
+        drag: MouseDrag = state.drag
+        if mouse.kind == .RELEASE {
+            state.drag = .NONE
+        }
+        if index < 0 {
+            return false
+        }
+        p: ^Pane = w.panes[index]
+        r: tui.Rect = WindowRect(w, p)
+        switch drag {
+        case .NONE:
+            return false
+        case .PROGRAM:
+            MouseSend(p, r, mouse)
+            return false
+        case .BORDER:
+            if mouse.kind == .DRAG {
+                kind: LayoutKind = .LEFT_RIGHT if state.vertical_border else .TOP_BOTTOM
+                LayoutMoveBorder(&w.layout, p.id, kind, mouse.x if state.vertical_border else mouse.y)
+                WindowFit(w)
+            }
+        case .PENDING:
+            if mouse.kind != .DRAG {
+                return false
+            }
+            CopyModeEnter(p, false)
+            CopyPoint(p, state.x - r.x, state.y - r.y)
+            CopyCommand(c, p, "begin-selection", "")
+            state.drag = .SELECT
+            CopyPoint(p, mouse.x - r.x, mouse.y - r.y)
+        case .SELECT:
+            if p.copy == nil {
+                state.drag = .NONE
+                return true
+            }
+            if mouse.kind == .RELEASE {
+                CopyCommand(c, p, "copy-selection-and-cancel", "")
+                return true
+            }
+            // past the top or the bottom of the pane the view follows
+            if mouse.y < r.y {
+                CopyCommand(c, p, "scroll-up", "")
+            } else if mouse.y >= r.y + r.height {
+                CopyCommand(c, p, "scroll-down", "")
+            }
+            CopyPoint(p, mouse.x - r.x, mouse.y - r.y)
+        }
+        return true
+    }
+
+    index, border, vertical := MouseFind(w, mouse.x, mouse.y)
+    if index < 0 {
+        return false
+    }
+    p: ^Pane = w.panes[index]
+    r: tui.Rect = WindowRect(w, p)
+    if border {
+        if mouse.kind == .PRESS && mouse.button == .LEFT {
+            state.drag, state.pane, state.vertical_border = .BORDER, p.id, vertical
+        }
+        return false
+    }
+    if wheel {
+        switch {
+        case p.copy != nil:
+            WindowSetActive(w, index)
+            for _ in 0 ..< MOUSE_WHEEL_LINES {
+                if p.copy != nil {
+                    CopyCommand(c, p, "scroll-up" if mouse.kind == .WHEEL_UP else "scroll-down", "")
+                }
+            }
+        case WantsMouse(p):
+            MouseSend(p, r, mouse)
+            return false
+        case mouse.kind == .WHEEL_UP && !p.vt.in_alt:
+            CopyModeEnter(p, true)
+        case:
+            return false
+        }
+        return true
+    }
+    if mouse.kind == .MOVE {
+        if WantsMouse(p) {
+            MouseSend(p, r, mouse)
+        }
+        return false
+    }
+    if mouse.kind != .PRESS {
+        return false
+    }
+    WindowSetActive(w, index)
+    state.pane, state.x, state.y = p.id, mouse.x, mouse.y
+    if WantsMouse(p) {
+        state.drag = .PROGRAM
+        MouseSend(p, r, mouse)
+        return true
+    }
+    if mouse.button == .MIDDLE && p.copy == nil {
+        CommandRunText(c, "paste-buffer -p")
+        return true
+    }
+    if mouse.button != .LEFT {
+        return true
+    }
+    now: time.Tick = time.tick_now()
+    again: bool = state.clicks > 0 && mouse.x == state.last_x && mouse.y == state.last_y && time.tick_diff(state.last_press, now) < MOUSE_DOUBLE_CLICK
+    state.clicks = state.clicks % 3 + 1 if again else 1
+    state.last_press, state.last_x, state.last_y = now, mouse.x, mouse.y
+    state.drag = .PENDING
+    if state.clicks > 1 {
+        state.drag = .NONE
+        CopyModeEnter(p, false)
+        CopyPoint(p, mouse.x - r.x, mouse.y - r.y)
+        CopyCommand(c, p, "select-word" if state.clicks == 2 else "select-line", "")
+        state.release_at = time.tick_add(now, MOUSE_SHOW_SELECTION)
+        state.release_pane = p.id
+    }
+    return true
+}
+
+// Copies what a double or triple click selected once it was seen for a moment (`now`: at once). True when it did.
+MouseTick :: proc(c: ^CommandContext, now: bool = false) -> bool {
+    state: ^MouseState = &c.mouse
+    if state.release_at == {} || (!now && time.tick_diff(state.release_at, time.tick_now()) < 0) || c.home == nil {
+        return false
+    }
+    state.release_at = {}
+    w: ^Window = c.home.current
+    for p in w.panes[:w.count] {
+        if p.id == state.release_pane && p.copy != nil {
+            c.session, c.window = c.home, w
+            CopyCommand(c, p, "copy-selection-and-cancel", "")
+            return true
+        }
+    }
+    return false
+}
+
+@(test)
+MouseBytesTest :: proc(t: ^testing.T) {
+    buffer: [32]byte
+    testing.expect_value(t, string(MouseBytes({kind = .PRESS, button = .LEFT}, 4, 2, true, buffer[:])), "\e[<0;5;3M")
+    testing.expect_value(t, string(MouseBytes({kind = .RELEASE, button = .RIGHT, modifiers = {.CTRL}}, 0, 0, true, buffer[:])), "\e[<18;1;1m")
+    testing.expect_value(t, string(MouseBytes({kind = .DRAG, button = .LEFT}, 1, 1, true, buffer[:])), "\e[<32;2;2M")
+    testing.expect_value(t, string(MouseBytes({kind = .WHEEL_DOWN}, 1, 1, false, buffer[:])), "\e[Ma\"\"")
+    testing.expect_value(t, string(MouseBytes({kind = .RELEASE, button = .LEFT}, 0, 0, false, buffer[:])), "\e[M#!!")
+}
+
+@(test)
+MouseTest :: proc(t: ^testing.T) {
+    when ODIN_OS == .Windows {
+        command: []string = {"cmd", "/c", "ping -n 30 127.0.0.1 >nul"}
+    } else {
+        command: []string = {"/bin/sh", "-c", "sleep 30"}
+    }
+    sv: Server
+    ServerInit(&sv, context.allocator)
+    sv.command, sv.history_lines = command, 100
+    defer ServerDestroy(&sv)
+    bindings: Bindings
+    c: CommandContext = {server = &sv, bindings = &bindings, attached = true}
+    testing.expect(t, CommandRunDefaults(&c), c.message)
+    testing.expect(t, CommandRunText(&c, "new-session -d -x 40 -y 10 -s m"), c.message)
+    c.home = sv.sessions[0]
+    testing.expect(t, CommandRunText(&c, "split-window -h"), c.message)
+    w: ^Window = c.home.current
+    left, right: ^Pane = w.panes[0], w.panes[1]
+
+    Mouse :: proc(c: ^CommandContext, kind: tui.MouseKind, x: int, y: int, button: tui.MouseButton = .LEFT) -> bool {
+        return ClientMouse(c, {kind = kind, button = button, x = x, y = y})
+    }
+
+    // nothing happens while the option is off
+    testing.expect(t, !Mouse(&c, .PRESS, 2, 2))
+    testing.expect_value(t, w.active, 1)
+    testing.expect(t, CommandRunText(&c, "set -g mouse on"), c.message)
+
+    // a click selects the pane, a drag of the border resizes
+    Mouse(&c, .PRESS, 2, 2)
+    Mouse(&c, .RELEASE, 2, 2)
+    testing.expect_value(t, w.active, 0)
+    border: int = WindowRect(w, left).width
+    Mouse(&c, .PRESS, border, 3)
+    Mouse(&c, .DRAG, border - 6, 3)
+    Mouse(&c, .RELEASE, border - 6, 3)
+    testing.expect_value(t, left.vt.columns, border - 6)
+    testing.expect_value(t, right.vt.columns, 40 - (border - 6) - 1)
+
+    // a drag selects and copies, the pane leaves copy mode
+    vt_lib.VtWrite(&left.vt, transmute([]byte)string("\e[H\e[2Jalpha beta gamma\r\nsecond"))
+    Mouse(&c, .PRESS, 0, 0)
+    Mouse(&c, .DRAG, 5, 0)
+    testing.expect(t, left.copy != nil)
+    Mouse(&c, .RELEASE, 5, 0)
+    testing.expect(t, left.copy == nil)
+    testing.expect_value(t, sv.buffers[sv.buffer_count - 1], "alpha")
+
+    // two clicks copy the word, three the line, after a moment
+    Mouse(&c, .PRESS, 7, 0)
+    Mouse(&c, .RELEASE, 7, 0)
+    Mouse(&c, .PRESS, 7, 0)
+    testing.expect(t, left.copy != nil)
+    testing.expect(t, !MouseTick(&c))
+    testing.expect(t, MouseTick(&c, true))
+    testing.expect(t, left.copy == nil)
+    testing.expect_value(t, sv.buffers[sv.buffer_count - 1], "beta")
+    Mouse(&c, .PRESS, 7, 0)
+    MouseTick(&c, true)
+    testing.expect_value(t, sv.buffers[sv.buffer_count - 1], "alpha beta gamma")
+
+    // the wheel enters copy mode and scrolls; down past the end leaves
+    for _ in 0 ..< 20 {
+        vt_lib.VtWrite(&left.vt, transmute([]byte)string("\r\nline"))
+    }
+    Mouse(&c, .WHEEL_UP, 2, 2, .NONE)
+    testing.expect(t, left.copy != nil)
+    top: int = left.copy.top
+    Mouse(&c, .WHEEL_UP, 2, 2, .NONE)
+    testing.expect_value(t, left.copy.top, top - MOUSE_WHEEL_LINES)
+    Mouse(&c, .WHEEL_DOWN, 2, 2, .NONE)
+    Mouse(&c, .WHEEL_DOWN, 2, 2, .NONE)
+    testing.expect(t, left.copy == nil)
+
+    // a program that asked for the mouse gets it, and nothing is selected
+    vt_lib.VtWrite(&left.vt, transmute([]byte)string("\e[?1000h\e[?1006h"))
+    Mouse(&c, .PRESS, 1, 1)
+    Mouse(&c, .DRAG, 4, 1)
+    testing.expect(t, left.copy == nil)
+    testing.expect_value(t, c.mouse.drag, MouseDrag.PROGRAM)
+    Mouse(&c, .RELEASE, 4, 1)
+    Mouse(&c, .WHEEL_UP, 1, 1, .NONE)
+    testing.expect(t, left.copy == nil)
+
+    // the status line: a click on a name selects its window, the wheel goes round
+    testing.expect(t, CommandRunText(&c, "new-window -n second"), c.message)
+    first: ^Window = c.home.windows[0]
+    at: int = tui.TuiTextWidth(FormatExpand({c.home, c.home.current, -1}, "#{E:status-left}"))
+    Mouse(&c, .PRESS, at, c.home.rows)
+    testing.expect(t, c.home.current == first)
+    Mouse(&c, .WHEEL_DOWN, 0, c.home.rows, .NONE)
+    testing.expect(t, c.home.current != first)
+}
