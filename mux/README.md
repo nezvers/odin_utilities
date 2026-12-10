@@ -55,6 +55,12 @@ Ctrl+B then `[` (or PageUp) looks back through a pane's output while the program
 
 Bindings work as in tmux: `bind -T copy-mode-vi v send -X begin-selection`, `bind -n key command` without the prefix, `send-keys "ls" Enter`, `paste-buffer`, `set-buffer`, `show-buffer`. Not there: rectangle selection, jump to a character, marks, repeat counts typed before a key, and a buffer list.
 
+### Moving panes and windows
+
+As in tmux, with its default keys: `swap-pane` (`{` `}`), `rotate-window` (`C-o`), `last-pane` (`;`), `break-pane` (`!`), `join-pane`/`move-pane`, `move-window` (`.`), `swap-window`, and the layout presets `select-layout`, `next-layout` (`Space`, `M-1` to `M-5`, `E`). `send-prefix` sends the prefix to the program. Not there: marked panes, `select-layout -o`, `link-window`. Where `select-layout -E` cannot make the panes even (a pane would have to be smaller than what is split inside it) nothing changes; tmux 3.6 hangs there.
+
+A configuration can bind and unbind the mouse's names (`WheelUpPane`, `MouseDragEnd1Pane`) without an error, but the bindings are not kept: the mouse does what tmux does by default.
+
 ### Zoom
 
 Ctrl+B then `z` (`resize-pane -Z`) gives the active pane the whole window and back; the status line marks the window with `Z`. Another pane, a split or a closed pane ends it, as in tmux; `select-pane -Z` and `split-window -Z` keep it.

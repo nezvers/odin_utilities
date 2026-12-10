@@ -231,6 +231,20 @@ DEFAULT_BINDINGS :: `
 bind-key % split-window -h
 bind-key '"' split-window -v
 bind-key z resize-pane -Z
+bind-key '{' swap-pane -U
+bind-key '}' swap-pane -D
+bind-key ! break-pane
+bind-key \; last-pane
+bind-key Space next-layout
+bind-key E select-layout -E
+bind-key M-1 select-layout even-horizontal
+bind-key M-2 select-layout even-vertical
+bind-key M-3 select-layout main-horizontal
+bind-key M-4 select-layout main-vertical
+bind-key M-5 select-layout tiled
+bind-key C-o rotate-window
+bind-key M-o rotate-window -D
+bind-key . command-prompt -T target "move-window -t '%%'"
 bind-key x confirm-before -p "kill-pane #P? (y/n)" kill-pane
 bind-key : command-prompt
 bind-key [ copy-mode
@@ -421,7 +435,8 @@ CommandKnown :: proc(name: string) -> bool {
     NAMES :: " new-window neww select-window selectw next-window next previous-window prev last-window last kill-window killw rename-window renamew resize-window resizew " +
         "split-window splitw kill-pane killp select-pane selectp resize-pane resizep kill-session rename-session rename has-session has switch-client switchc copy-mode " +
         "send-keys send paste-buffer pasteb set-buffer setb show-buffer showb command-prompt confirm-before confirm display-message display list-windows lsw " +
-        "list-panes lsp show-window-options showw detach-client detach attach-session attach "
+        "list-panes lsp show-window-options showw detach-client detach attach-session attach select-layout selectl next-layout nextl previous-layout prevl " +
+        "swap-pane swapp rotate-window rotatew last-pane lastp break-pane breakp join-pane joinp move-pane movep move-window movew swap-window swapw send-prefix refresh-client refresh "
     return strings.contains(NAMES, strings.concatenate({" ", name, " "}, context.temp_allocator))
 }
 
@@ -448,6 +463,26 @@ CommandRunOne :: proc(c: ^CommandContext, words: []string) -> bool {
         return CmdSelectPane(c, args)
     case "resize-pane", "resizep":
         return CmdResizePane(c, args)
+    case "select-layout", "selectl", "next-layout", "nextl", "previous-layout", "prevl":
+        return CmdSelectLayout(c, name, args)
+    case "swap-pane", "swapp":
+        return CmdSwapPane(c, args)
+    case "rotate-window", "rotatew":
+        return CmdRotateWindow(c, args)
+    case "last-pane", "lastp":
+        return CmdLastPane(c, args)
+    case "break-pane", "breakp":
+        return CmdBreakPane(c, args)
+    case "join-pane", "joinp", "move-pane", "movep":
+        return CmdJoinPane(c, args)
+    case "move-window", "movew":
+        return CmdMoveWindow(c, args)
+    case "swap-window", "swapw":
+        return CmdSwapWindow(c, args)
+    case "send-prefix":
+        return CmdSendPrefix(c, args)
+    case "refresh-client", "refresh":
+        return true                                      // what changed is drawn without being asked
     case "new-session", "new":
         return CmdNewSession(c, args)
     case "kill-session":
@@ -1849,6 +1884,9 @@ CmdBindKey :: proc(c: ^CommandContext, args: []string) -> bool {
         c.message = "bind-key: usage: bind-key key command [arguments]"
         return false
     }
+    if MouseKeyName(a.positional[0]) {
+        return true                                      // the mouse does what tmux's default bindings do (mouse.odin): these are not kept
+    }
     key: tui.Key
     key, ok = KeyFromName(a.positional[0])
     if !ok {
@@ -1888,6 +1926,9 @@ CmdUnbindKey :: proc(c: ^CommandContext, args: []string) -> bool {
         c.message = reason if !ok else "unbind-key: usage: unbind-key key"
         return false
     }
+    if MouseKeyName(a.positional[0]) {
+        return true
+    }
     key: tui.Key
     key, ok = KeyFromName(a.positional[0])
     if !ok {
@@ -1900,6 +1941,38 @@ CmdUnbindKey :: proc(c: ^CommandContext, args: []string) -> bool {
         return false
     }
     BindingRemove(c.bindings, key, table)
+    return true
+}
+
+// tmux's names of what the mouse does: an event and where (`MouseDown1Pane`, `WheelUpStatus`, `MouseDragEnd1Border`).
+@(private)
+MouseKeyName :: proc(name: string) -> bool {
+    text: string = name
+    if strings.has_prefix(text, "C-") || strings.has_prefix(text, "M-") || strings.has_prefix(text, "S-") {
+        text = text[2:]
+    }
+    EVENTS :: [?]string{"MouseDown", "MouseUp", "MouseDragEnd", "MouseDrag", "WheelUp", "WheelDown", "DoubleClick", "TripleClick", "SecondClick"}
+    for event in EVENTS {
+        if strings.has_prefix(text, event) {
+            return strings.has_suffix(text, "Pane") || strings.has_suffix(text, "Border") || strings.contains(text, "Status") || strings.contains(text, "Scrollbar")
+        }
+    }
+    return false
+}
+
+// `send-prefix [-2] [-t pane]`: the prefix key goes to the program.
+@(private)
+CmdSendPrefix :: proc(c: ^CommandContext, args: []string) -> bool {
+    a, reason, ok := ArgsParse("2t:", args)
+    if !ok {
+        c.message = reason
+        return false
+    }
+    index: int = TargetPane(c, &a) or_return
+    name: string = OptionText(&c.session.options, "prefix2" if a.present['2'] else "prefix") if c.session != nil else "C-b"
+    if key, named := KeyFromName(name); named {
+        PaneKey(c.window.panes[index], key)
+    }
     return true
 }
 
@@ -1973,7 +2046,7 @@ CommandRunTest :: proc(t: ^testing.T) {
     bindings: Bindings
     c: CommandContext = {window = &w, bindings = &bindings}
     testing.expect(t, CommandRunDefaults(&c), c.message)
-    testing.expect_value(t, bindings.count, 134)
+    testing.expect_value(t, bindings.count, 148)
     // same strings as tmux 3.6 gives for these commands (see tool/layoutdiff)
     testing.expect(t, CommandRunText(&c, "split-window -h; split-window -v"), c.message)
     testing.expect_value(t, LayoutDump(&w.layout), "d67e,80x24,0,0{40x24,0,0,0,39x24,41,0[39x12,41,0,1,39x11,41,13,2]}")

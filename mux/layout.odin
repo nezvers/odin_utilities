@@ -850,6 +850,16 @@ SpreadCell :: proc(l: ^Layout, parent: int) -> bool {
         return false
     }
     remainder: int = size - number * (each + 1) + 1
+    // a child that has to shrink further than what is in it can: tmux (3.6) goes round for ever in `layout_resize_adjust`, so nothing is done here
+    spare: int = remainder
+    for child := l.cells[parent].first; child != NONE; child = l.cells[child].next {
+        wanted: int = each + (1 if spare > 0 else 0)
+        spare -= 1
+        shrink: int = (l.cells[child].sx if kind == .LEFT_RIGHT else l.cells[child].sy) - wanted
+        if shrink > 0 && shrink > ResizeCheck(l, child, kind) {
+            return false
+        }
+    }
     changed: bool
     for child := l.cells[parent].first; child != NONE; child = l.cells[child].next {
         this: int = each
@@ -1189,4 +1199,17 @@ LayoutPresetsTest :: proc(t: ^testing.T) {
     testing.expect(t, !ok)                               // main-horizontal and main-horizontal-mirrored
     preset, ok = LayoutPresetLookup("even-v")
     testing.expect(t, ok && preset == .EVEN_VERTICAL)
+}
+
+@(test)
+LayoutSpreadStuckTest :: proc(t: ^testing.T) {
+    // the right half holds a row of seven panes that needs 13 columns: it cannot have the 9 an even share would be (tmux 3.6 hangs here)
+    cells: [32]LayoutCell
+    l: Layout
+    LayoutInit(&l, cells[:], 20, 10, 0)
+    text :: "3f0a,20x10,0,0{2x10,0,0,0,17x10,3,0[17x5,3,0,1,17x4,3,6{5x4,3,6,2,1x4,9,6,8,1x4,11,6,7,1x4,13,6,6,1x4,15,6,5,1x4,17,6,4,1x4,19,6,3}]}"
+    testing.expect(t, LayoutParse(&l, text, {0, 1, 2, 3, 4, 5, 6, 7, 8}))
+    LayoutSpreadOut(&l, 0)
+    // the panes take the numbers of the list in order; the sizes are as they were
+    testing.expect_value(t, LayoutDump(&l), "ce50,20x10,0,0{2x10,0,0,0,17x10,3,0[17x5,3,0,1,17x4,3,6{5x4,3,6,2,1x4,9,6,3,1x4,11,6,4,1x4,13,6,5,1x4,15,6,6,1x4,17,6,7,1x4,19,6,8}]}")
 }

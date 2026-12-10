@@ -189,6 +189,9 @@ RandomStep :: proc(m: ^Model) -> Step {
         }
     }
     pick: int = int(rand.int31_max(100))
+    if m.window != nil && rand.int31_max(4) == 0 {
+        return ArrangeStep(m)
+    }
     if m.window != nil && pick >= 80 && pick < 94 {
         return SelectStep(m)
     }
@@ -290,18 +293,17 @@ RandomStep :: proc(m: ^Model) -> Step {
     case:
         text: string = m.history[int(rand.int31_max(i32(len(m.history))))]
         command = fmt.tprintf("select-layout -t %%%d '%s'", target, text)
-        mux.LayoutParse(lay, text, m.order[:])
+        if direct {
+            mux.LayoutParse(lay, text, m.order[:])
+        }
     }
     if m.window != nil {
         // (not with `-d`: tmux leaves the new pane, which is not shown, at the size of the window until the layout changes next)
         if strings.has_prefix(command, "split-window") && !strings.contains(command, " -d") && rand.int31_max(8) == 0 {
             command = fmt.tprintf("%s -Z", command)
         }
-        if strings.has_prefix(command, "select-layout") {
-            mux.WindowUnzoom(m.window)                   // tmux unzooms for a new layout (the command is not in our language yet)
-        }
         switch {
-        case strings.has_prefix(command, "split-window"), strings.has_prefix(command, "kill-pane"), strings.has_prefix(command, "resize-pane"), strings.has_prefix(command, "select-pane"):
+        case strings.has_prefix(command, "split-window"), strings.has_prefix(command, "kill-pane"), strings.has_prefix(command, "resize-pane"), strings.has_prefix(command, "select-pane"), strings.has_prefix(command, "select-layout"):
             context_: mux.CommandContext = {session = m.session, window = m.window, bindings = &m.bindings}
             mux.CommandRunText(&context_, command)       // a command that fails here fails in tmux too (no room)
         case:
@@ -452,6 +454,82 @@ WindowStep :: proc(m: ^Model) -> Step {
     }
     context_: mux.CommandContext = {session = m.session, window = m.window, bindings = &m.bindings}
     mux.CommandRunText(&context_, command)       // a command that fails here fails in tmux too (no such window, index in use)
+    m.window = m.session.current
+    clear(&m.order)
+    for i in 0 ..< m.window.count {
+        append(&m.order, m.window.panes[i].id)
+    }
+    dump: string = strings.clone(mux.LayoutDump(&m.window.layout))
+    append(&m.history, dump)
+    order: strings.Builder = strings.builder_make(context.temp_allocator)
+    for i in 0 ..< m.window.count {
+        fmt.sbprintf(&order, "%%%d%s ", m.window.panes[i].id, "*" if i == m.window.active else "")
+    }
+    return {strings.clone(command), dump, strings.clone(strings.to_string(order)), WindowsText(m)}
+}
+
+// `commands` mode: the commands that move panes and windows about, between any panes and windows of the session.
+ArrangeStep :: proc(m: ^Model) -> Step {
+    panes: [dynamic]int = make([dynamic]int, context.temp_allocator)
+    numbers: [dynamic]int = make([dynamic]int, context.temp_allocator)
+    for i in 0 ..< m.session.count {
+        append(&numbers, m.session.windows[i].index)
+        for j in 0 ..< m.session.windows[i].count {
+            append(&panes, m.session.windows[i].panes[j].id)
+        }
+    }
+    pane :: proc(list: []int) -> int {
+        return list[int(rand.int31_max(i32(len(list))))]
+    }
+    detached: string = " -d" if rand.int31_max(3) == 0 else ""
+    command: string
+    switch rand.int31_max(14) {
+    case 0:
+        names: [7]string = {"even-horizontal", "even-vertical", "main-horizontal", "main-horizontal-mirrored", "main-vertical", "main-vertical-mirrored", "tiled"}
+        command = fmt.tprintf("select-layout -t %%%d %s", pane(panes[:]), names[int(rand.int31_max(7))])
+    case 1:
+        steps: [4]string = {"next-layout -t s:", "previous-layout -t s:", "select-layout -E -t s:", "select-layout -t s:"}
+        command = steps[int(rand.int31_max(4))]
+        // tmux 3.6 hangs when spreading out would make a cell smaller than what is in it: where we change nothing, `-E` is not sent to it
+        if strings.has_prefix(command, "select-layout -E") {
+            current: ^mux.Window = m.session.current
+            trial: mux.Layout = current.layout
+            cells: []mux.LayoutCell = make([]mux.LayoutCell, len(current.layout.cells), context.temp_allocator)
+            copy(cells, current.layout.cells)
+            trial.cells = cells
+            before: string = mux.LayoutDump(&trial)
+            mux.LayoutSpreadOut(&trial, mux.WindowActive(current).id)
+            if mux.LayoutDump(&trial) == before {
+                command = "select-layout -t s:"
+            }
+        }
+    case 2:
+        command = fmt.tprintf("swap-pane%s -s %%%d -t %%%d%s", detached, pane(panes[:]), pane(panes[:]), " -Z" if rand.int31_max(3) == 0 else "")
+    case 3:
+        command = fmt.tprintf("swap-pane%s %s -t %%%d", detached, "-U" if rand.int31_max(2) == 0 else "-D", pane(panes[:]))
+    case 4:
+        command = fmt.tprintf("rotate-window%s%s -t s:%d", " -D" if rand.int31_max(2) == 0 else "", " -Z" if rand.int31_max(3) == 0 else "", pane(numbers[:]))
+    case 5:
+        command = fmt.tprintf("last-pane%s -t s:", " -Z" if rand.int31_max(3) == 0 else "")
+    case 6, 7:
+        flags: [4]string = {"", " -a", " -b", ""}
+        where_: string = fmt.tprintf(" -t s:%d", int(rand.int31_max(6))) if rand.int31_max(3) == 0 else " -t s:"
+        command = fmt.tprintf("break-pane%s%s -s %%%d%s", detached, flags[int(rand.int31_max(4))], pane(panes[:]), where_)
+    case 8, 9:
+        flags: [6]string = {"", " -h", " -v -b", " -h -f", " -f -b", " -h -l 5"}
+        command = fmt.tprintf("join-pane%s%s -s %%%d -t %%%d", detached, flags[int(rand.int31_max(6))], pane(panes[:]), pane(panes[:]))
+    case 10:
+        command = fmt.tprintf("move-window%s%s -s s: -t s:%d", detached, " -k" if rand.int31_max(4) == 0 else "", int(rand.int31_max(6)))
+    case 11:
+        flags: [3]string = {"-a", "-b", "-r"}
+        command = fmt.tprintf("move-window%s %s -s s:%d -t s:%d", detached, flags[int(rand.int31_max(3))], pane(numbers[:]), pane(numbers[:]))
+    case 12:
+        command = fmt.tprintf("swap-window%s -s s:%d -t s:%d", detached, pane(numbers[:]), pane(numbers[:]))
+    case:
+        command = fmt.tprintf("split-window -t %%%d %s", pane(panes[:]), "-h" if rand.int31_max(2) == 0 else "-v")
+    }
+    context_: mux.CommandContext = {session = m.session, window = m.session.current, bindings = &m.bindings}
+    mux.CommandRunText(&context_, command)               // a command that fails here fails in tmux too
     m.window = m.session.current
     clear(&m.order)
     for i in 0 ..< m.window.count {

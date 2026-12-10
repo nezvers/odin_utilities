@@ -204,6 +204,15 @@ WindowClosePane :: proc(w: ^Window, index: int) -> bool {
         w.count = 0
         return false
     }
+    WindowDetachPane(w, index)
+    PaneClose(pane)
+    free(pane, w.allocator)
+    return true
+}
+
+// Takes a pane out of a window that has others, as closing does, and leaves it open: the caller gives it another place.
+WindowDetachPane :: proc(w: ^Window, index: int) {
+    pane: ^Pane = w.panes[index]
     w.zoomed = false
     LayoutClose(&w.layout, pane.id)
     WindowLastRemove(w, pane.id)
@@ -219,14 +228,11 @@ WindowClosePane :: proc(w: ^Window, index: int) -> bool {
             active_id = w.panes[index + 1].id
         }
     }
-    PaneClose(pane)
-    free(pane, w.allocator)
     copy(w.panes[index:w.count - 1], w.panes[index + 1:w.count])
     w.count -= 1
     w.panes[w.count] = nil
     w.active = WindowIndexOfId(w, active_id)
     WindowFit(w)
-    return true
 }
 
 WindowResize :: proc(w: ^Window, columns: int, rows: int) {
