@@ -71,39 +71,97 @@ StatusRows :: proc(s: ^Session) -> int {
     return 0 if OptionNumber(&s.options, "status") == 0 else 1
 }
 
-// A part of the status line as it is drawn: the styles (`#[...]`) are not honored yet, so they are left out.
+// A style option of tmux (it may hold formats) on top of `base`. "default" and "" change nothing.
 @(private)
-StatusText :: proc(text: string) -> string {
-    if !strings.contains(text, "#[") {
-        return text
+StyleOption :: proc(options: ^Options, ctx: FormatContext, name: string, base: tui.Style) -> tui.Style {
+    style: tui.Style = base
+    StyleApply(&style, base, FormatExpand(ctx, strings.concatenate({"#{E:", name, "}"}, context.temp_allocator)))
+    return style
+}
+
+// The colours of the status line: `status-style`, and the older `status-fg` and `status-bg` over it.
+@(private)
+StatusStyle :: proc(s: ^Session) -> tui.Style {
+    style: tui.Style = StyleOption(&s.options, {s, s.current, -1}, "status-style", {})
+    if color, ok := ColorFromName(OptionText(&s.options, "status-fg")); ok && color != tui.COLOR_DEFAULT {
+        style.fg = color
     }
-    out: strings.Builder = strings.builder_make(context.temp_allocator)
-    for i := 0; i < len(text); i += 1 {
-        if text[i] == '#' && i + 1 < len(text) && text[i + 1] == '[' {
-            if end := strings.index_byte(text[i:], ']'); end >= 0 {
-                i += end
-                continue
-            }
+    if color, ok := ColorFromName(OptionText(&s.options, "status-bg")); ok && color != tui.COLOR_DEFAULT {
+        style.bg = color
+    }
+    return style
+}
+
+// A window in the list: its format in the style tmux's `status-format` gives it.
+@(private)
+StatusWindow :: proc(s: ^Session, w: ^Window, base: tui.Style) -> []Segment {
+    ctx: FormatContext = {s, w, -1}
+    current: bool = w == s.current
+    style: tui.Style = StyleOption(&w.options, ctx, "window-status-style", base)
+    if current {
+        if value: string = FormatExpand(ctx, "#{E:window-status-current-style}"); value != "default" {
+            style = base
+            StyleApply(&style, base, value)
         }
-        strings.write_byte(&out, text[i])
     }
-    return strings.to_string(out)
+    if s.last_count > 0 && s.last[0] == w {
+        StyleApply(&style, base, FormatExpand(ctx, "#{?#{!=:#{E:window-status-last-style},default},#{E:window-status-last-style},}"))
+    }
+    return StyleSegments(FormatExpand(ctx, "#{T:window-status-current-format}" if current else "#{T:window-status-format}"), style)
 }
 
-// Where the status line's parts are on `columns` cells: `status-left` from 0 to `left_end`, the window list from there to `right_at`, then `status-right`.
+// A part of the status line and where it is. Cells from `from` to `to`; the text starts at `x` (it may be cut at `to`).
 @(private)
-StatusParts :: proc(s: ^Session, columns: int) -> (left: string, right: string, left_end: int, right_at: int) {
-    ctx: FormatContext = {s, s.current, -1}
-    left = StatusText(FormatExpand(ctx, "#{T:status-left}"))
-    right = StatusText(FormatExpand(ctx, "#{T:status-right}"))
-    left_end = min(tui.TuiTextWidth(left), OptionNumber(&s.options, "status-left-length"), columns)
-    width: int = min(tui.TuiTextWidth(right), OptionNumber(&s.options, "status-right-length"))
-    right_at = max(columns - width, left_end)
-    return
+StatusPart :: struct {
+    from, to, x: int,
+    segments: []Segment,
+    window: ^Window,                                     // nil: not a window of the list
 }
 
-// The session on the screen: the current window and under it the status line as tmux's formats say (`status-left`, the windows with `window-status-format`
-// and the current one with its own, `status-right` at the right edge). An open prompt, else `message`, takes the status line's place.
+// The status line on `columns` cells: `status-left`, the window list as `status-justify` says, `status-right` at the right edge. Temp memory.
+@(private)
+StatusParts :: proc(s: ^Session, columns: int) -> []StatusPart {
+    ctx: FormatContext = {s, s.current, -1}
+    base: tui.Style = StatusStyle(s)
+    left: []Segment = StyleSegments(FormatExpand(ctx, "#{T:status-left}"), StyleOption(&s.options, ctx, "status-left-style", base))
+    right: []Segment = StyleSegments(FormatExpand(ctx, "#{T:status-right}"), StyleOption(&s.options, ctx, "status-right-style", base))
+    left_end: int = min(SegmentsWidth(left), OptionNumber(&s.options, "status-left-length"), columns)
+    right_at: int = max(columns - min(SegmentsWidth(right), OptionNumber(&s.options, "status-right-length")), left_end)
+
+    parts: [dynamic]StatusPart = make([dynamic]StatusPart, context.temp_allocator)
+    append(&parts, StatusPart{0, left_end, 0, left, nil})
+    separator: []Segment = StyleSegments(FormatExpand(ctx, "#{E:window-status-separator}"), base)
+    separator_width: int = SegmentsWidth(separator)
+    total: int
+    windows: [SESSION_WINDOWS_MAX][]Segment
+    for w, i in s.windows[:s.count] {
+        windows[i] = StatusWindow(s, w, base)
+        total += SegmentsWidth(windows[i]) + (separator_width if i > 0 else 0)
+    }
+    x: int = left_end
+    switch OptionNumber(&s.options, "status-justify") {
+    case 1:
+        x = left_end + max(right_at - left_end - total, 0) / 2
+    case 2:
+        x = max(right_at - total, left_end)
+    case 3:
+        x = clamp((columns - total) / 2, left_end, max(right_at - total, left_end))
+    }
+    for w, i in s.windows[:s.count] {
+        if i > 0 {
+            append(&parts, StatusPart{min(x, right_at), min(x + separator_width, right_at), x, separator, nil})
+            x += separator_width
+        }
+        width: int = SegmentsWidth(windows[i])
+        append(&parts, StatusPart{min(x, right_at), min(x + width, right_at), x, windows[i], w})
+        x += width
+    }
+    append(&parts, StatusPart{right_at, columns, right_at, right, nil})
+    return parts[:]
+}
+
+// The session on the screen: the current window and under it the status line as tmux's formats and styles say. An open prompt, else `message`, takes the
+// status line's place, in `message-style`.
 SessionDraw :: proc(s: ^Session, t: ^tui.Tui, message: string, prompt: ^Prompt = nil) {
     WindowDraw(s.current, t, 0, 0)
     asking: bool = prompt != nil && prompt.kind != .NONE
@@ -111,9 +169,9 @@ SessionDraw :: proc(s: ^Session, t: ^tui.Tui, message: string, prompt: ^Prompt =
         return
     }
     y: int = t.rows - 1
-    style: tui.Style = {fg = tui.COLOR_BLACK, bg = tui.COLOR_GREEN}
+    style: tui.Style = StatusStyle(s)
     if message != "" || asking {
-        style.bg = tui.COLOR_YELLOW                      // tmux's `message-style`
+        style = StyleOption(&s.options, {s, s.current, -1}, "message-style", {})
     }
     for x in 0 ..< t.columns {
         tui.TuiPut(t, x, y, ' ', style)
@@ -128,16 +186,18 @@ SessionDraw :: proc(s: ^Session, t: ^tui.Tui, message: string, prompt: ^Prompt =
         }
         tui.TuiText(t, 0, y, fmt.tprintf(" %s", first), style)
     case:
-        left, right, left_end, right_at := StatusParts(s, t.columns)
-        windows: string = StatusText(FormatExpand({s, s.current, -1}, "#{W:#{T:window-status-format} ,#{T:window-status-current-format} }"))
-        part :: proc(t: ^tui.Tui, from: int, to: int, y: int, text: string, style: tui.Style) {
-            tui.TuiClip(t, tui.TuiRect(from, y, to - from, 1))
-            tui.TuiText(t, from, y, text, style)
+        for part in StatusParts(s, t.columns) {
+            if part.to <= part.from {
+                continue
+            }
+            tui.TuiClip(t, tui.TuiRect(part.from, y, part.to - part.from, 1))
+            x: int = part.x
+            for segment in part.segments {
+                tui.TuiText(t, x, y, segment.text, segment.style)
+                x += tui.TuiTextWidth(segment.text)
+            }
             tui.TuiClipEnd(t)
         }
-        part(t, 0, left_end, y, left, style)
-        part(t, left_end, right_at, y, windows, style)
-        part(t, right_at, t.columns, y, right, style)
     }
 }
 
@@ -212,4 +272,27 @@ StatusTest :: proc(t: ^testing.T) {
     testing.expect_value(t, tui.TuiRowText(&screen, 5, row[:]), fmt.tprintf("left and l0:w*     %s!", TimeText("%Y", LocalTime(Now()))))
     testing.expect(t, StatusWindowAt(&s, 11, 24) == s.current)
     testing.expect(t, StatusWindowAt(&s, 22, 24) == nil)
+
+    // styles: the options under, `#[...]` over them, each part from its own base
+    style :: proc(screen: ^tui.Tui, x: int) -> tui.Style {
+        return screen.back[5 * 24 + x].style
+    }
+    base: tui.Style = {fg = tui.COLOR_BLACK, bg = tui.COLOR_GREEN}
+    testing.expect_value(t, style(&screen, 0), tui.Style{fg = tui.COLOR_RED, bg = tui.COLOR_GREEN})
+    testing.expect_value(t, style(&screen, 10), base)
+    testing.expect_value(t, style(&screen, 19), tui.Style{fg = tui.COLOR_BLACK, bg = tui.COLOR_GREEN, attrs = {.BOLD}})
+    testing.expect(t, CommandRunText(&c, "set -g status-style 'bg=#202020,fg=white'; set -g status-right-style fg=yellow; set -g status-right x"), c.message)
+    testing.expect(t, CommandRunText(&c, "set -g window-status-current-style 'bg=blue,#{?window_active,bold,}'; set -g status-left ''; set -g status-justify centre"), c.message)
+    SessionDraw(&s, &screen, "")
+    testing.expect_value(t, tui.TuiRowText(&screen, 5, row[:]), "         0:w*          x")
+    gray: tui.Color = tui.TuiColorRgb(32, 32, 32)
+    testing.expect_value(t, style(&screen, 0), tui.Style{fg = tui.COLOR_WHITE, bg = gray})
+    testing.expect_value(t, style(&screen, 10), tui.Style{fg = tui.COLOR_WHITE, bg = tui.COLOR_BLUE, attrs = {.BOLD}})
+    testing.expect_value(t, style(&screen, 23), tui.Style{fg = tui.COLOR_YELLOW, bg = gray})
+    testing.expect(t, StatusWindowAt(&s, 10, 24) == s.current)
+    testing.expect(t, CommandRunText(&c, "set -g status-bg red; set -g message-style fg=green"), c.message)
+    SessionDraw(&s, &screen, "")
+    testing.expect_value(t, style(&screen, 0).bg, tui.COLOR_RED)
+    SessionDraw(&s, &screen, "hello")
+    testing.expect_value(t, style(&screen, 1), tui.Style{fg = tui.COLOR_GREEN})
 }
