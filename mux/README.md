@@ -19,15 +19,19 @@ The parts of a terminal multiplexer (a tmux compatible one built on `tui` and `v
 
 `mux` starts a server when there is none and attaches to a new session; Ctrl+B then `d` leaves it running, `mux attach [-t name]` comes back, also after the terminal was closed. Several clients can attach, to the same session or to others; a session takes the size of one of them. Any other command line is sent to the server and its answer printed: `mux ls`, `mux split-window -t work:`, `mux set -g status off`. `mux kill-server` ends it, and so does the end of the last session.
 
-`-L name` picks another server (socket), `-f file` a configuration in tmux's language that runs when the server starts (else `~/.mux.conf`). Only the user who started a server can connect to it: a named pipe with an owner only access list on Windows (no remote machines), a Unix socket in a private folder (`/tmp/mux-<uid>`, or under `MUX_TMPDIR`) elsewhere. Not yet: the mouse. Windows Terminal or another console that knows escape sequences is needed.
+`-L name` picks another server (socket), `-f file` a configuration in tmux's language that runs when the server starts (else `~/.mux.conf`). Only the user who started a server can connect to it: a named pipe with an owner only access list on Windows (no remote machines), a Unix socket in a private folder (`/tmp/mux-<uid>`, or under `MUX_TMPDIR`) elsewhere. Windows Terminal or another console that knows escape sequences is needed.
 
 ### Copy mode and scrollback
 
 Ctrl+B then `[` (or PageUp) looks back through a pane's output while the program goes on running. The keys are tmux's: emacs by default, vi after `set -g mode-keys vi` (or `set -g mode-keys` in `~/.mux.conf`). Search is Ctrl+S/Ctrl+R (vi: `/`, `?`, `n`, `N`), selecting starts with Ctrl+Space (vi: Space, `V` for lines), Ctrl+W or Alt+W copies (vi: Enter), `q` or Escape leaves (vi: `q`). Ctrl+B then `]` pastes. What is copied also goes to the system clipboard where the terminal takes OSC 52 (`set -g set-clipboard off`: not). `history-limit` (2000) is the lines kept.
 
-Bindings work as in tmux: `bind -T copy-mode-vi v send -X begin-selection`, `bind -n key command` without the prefix, `send-keys "ls" Enter`, `paste-buffer`, `set-buffer`, `show-buffer`. Not there: rectangle selection, jump to a character, marks, repeat counts typed before a key, the mouse, and a buffer list.
+Bindings work as in tmux: `bind -T copy-mode-vi v send -X begin-selection`, `bind -n key command` without the prefix, `send-keys "ls" Enter`, `paste-buffer`, `set-buffer`, `show-buffer`. Not there: rectangle selection, jump to a character, marks, repeat counts typed before a key, and a buffer list.
 
+### Mouse
 
+`set -g mouse on` (off at first, as in tmux): click a pane or a window name, drag a border to resize, drag in a pane to select and copy, double or triple click for a word or a line, wheel to scroll back (on the status line: to change windows), middle click to paste. A program that asked for the mouse gets it instead. On Windows 10 the console host does not pass that request on, so there `mux` does not know that a program wants the mouse. While `mux` has the mouse, most terminals give their own selection back with Shift held. The mouse bindings cannot be changed yet.
+
+### Command prompt and questions
 
 Ctrl+B then `:` opens a line at the bottom for any command (Left/Right, Home/End, Ctrl+U/K/W, Up/Down for what was typed before, Enter, Escape). `,` renames the window, `$` the session, `'` asks for a window number; `x` and `&` ask before they kill a pane or window. In a configuration, as in tmux: `command-prompt [-1] [-p "a,b"] [-I "a,b"] "template"` (`%%`, `%1`.. are the answers) and `confirm-before [-y] [-c key] [-p "question"] command`. The command is one quoted word (no `{ }` blocks yet). Only the first line of an answer such as `list-windows` is shown.
 
