@@ -24,6 +24,7 @@ EnvironmentVariable :: struct {
     name: string,
     value: string,
     removed: bool,                                       // the program does not get it although the server has it
+    hidden: bool,                                        // `%hidden`, `set-environment -h`: for the configuration, programs do not get it
 }
 
 // A set of changes; the strings are owned.
@@ -53,7 +54,7 @@ EnvironmentFind :: proc(e: ^Environment, name: string) -> int {
 }
 
 // Sets a variable, or with `removed` marks it as one a program does not get. False when there is no room.
-EnvironmentSet :: proc(e: ^Environment, name: string, value: string, removed: bool = false) -> bool {
+EnvironmentSet :: proc(e: ^Environment, name: string, value: string, removed: bool = false, hidden: bool = false) -> bool {
     at: int = EnvironmentFind(e, name)
     if at < 0 {
         if e.count >= ENVIRONMENT_MAX {
@@ -66,6 +67,7 @@ EnvironmentSet :: proc(e: ^Environment, name: string, value: string, removed: bo
     delete(e.variables[at].value, e.allocator)
     e.variables[at].value = strings.clone(value, e.allocator) if !removed else ""
     e.variables[at].removed = removed
+    e.variables[at].hidden = hidden
     return true
 }
 
@@ -179,7 +181,9 @@ SpawnStart :: proc(c: ^CommandContext, server: ^Server, s: ^Session, session: ^E
             continue
         }
         for v in layer.variables[:layer.count] {
-            EnvironmentSet(&changes, v.name, v.value, v.removed)
+            if !v.hidden {
+                EnvironmentSet(&changes, v.name, v.value, v.removed)
+            }
         }
     }
     for entry in extra {
@@ -204,12 +208,12 @@ SpawnStart :: proc(c: ^CommandContext, server: ^Server, s: ^Session, session: ^E
     return {folder = folder, environment = entries}
 }
 
-// `set-environment [-gru] [-t session] name [value]`
+// `set-environment [-ghru] [-t session] name [value]`
 @(private)
 CmdSetEnvironment :: proc(c: ^CommandContext, args: []string) -> bool {
-    a, reason, ok := ArgsParse("Fgrt:u", args)
+    a, reason, ok := ArgsParse("Fghrt:u", args)
     if !ok || len(a.positional) < 1 || len(a.positional) > 2 {
-        c.message = reason if !ok else "usage: set-environment [-Fgru] [-t session] name [value]"
+        c.message = reason if !ok else "usage: set-environment [-Fghru] [-t session] name [value]"
         return false
     }
     name: string = a.positional[0]
@@ -241,7 +245,7 @@ CmdSetEnvironment :: proc(c: ^CommandContext, args: []string) -> bool {
         if a.present['F'] && c.session != nil {
             value = FormatExpand({c.session, c.session.current, -1}, value)
         }
-        ok = EnvironmentSet(set, name, value)
+        ok = EnvironmentSet(set, name, value, hidden = a.present['h'])
     }
     if !ok {
         c.message = "too many variables"
@@ -265,13 +269,13 @@ EnvironmentFor :: proc(c: ^CommandContext, a: ^Arguments) -> (set: ^Environment,
     return &s.environment, true
 }
 
-// `show-environment [-gs] [-t session] [name]`: "NAME=value", "-NAME" for a removed one, with `-s` as shell commands. `-g` is the whole environment of the
+// `show-environment [-ghs] [-t session] [name]`: "NAME=value", "-NAME" for a removed one, with `-s` as shell commands. `-g` is the whole environment of the
 // server with its changes.
 @(private)
 CmdShowEnvironment :: proc(c: ^CommandContext, args: []string) -> bool {
-    a, reason, ok := ArgsParse("gst:", args)
+    a, reason, ok := ArgsParse("ghst:", args)
     if !ok || len(a.positional) > 1 {
-        c.message = reason if !ok else "usage: show-environment [-gs] [-t session] [name]"
+        c.message = reason if !ok else "usage: show-environment [-ghs] [-t session] [name]"
         return false
     }
     set: ^Environment
@@ -286,7 +290,7 @@ CmdShowEnvironment :: proc(c: ^CommandContext, args: []string) -> bool {
             for entry in own {
                 equals: int = strings.index_byte(entry, '=')
                 if equals > 0 && EnvironmentFind(set, entry[:equals]) < 0 {
-                    append(&shown, EnvironmentVariable{entry[:equals], entry[equals + 1:], false})
+                    append(&shown, EnvironmentVariable{name = entry[:equals], value = entry[equals + 1:]})
                 }
             }
         }
@@ -296,7 +300,7 @@ CmdShowEnvironment :: proc(c: ^CommandContext, args: []string) -> bool {
     out: strings.Builder = strings.builder_make(context.temp_allocator)
     found: bool
     for v in shown {
-        if len(a.positional) == 1 && !SameName(v.name, a.positional[0]) {
+        if v.hidden != a.present['h'] || (len(a.positional) == 1 && !SameName(v.name, a.positional[0])) {
             continue
         }
         found = true

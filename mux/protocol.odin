@@ -213,26 +213,6 @@ SizeFrom :: proc(data: []byte) -> (columns: int, rows: int) {
     return int(data[0]) | int(data[1]) << 8, int(data[2]) | int(data[3]) << 8
 }
 
-// A word as it has to stand in a command line to be read as it is (`;` stays the separator of commands).
-QuoteWord :: proc(word: string) -> string {
-    if word == ";" {
-        return ";"
-    }
-    if word != "" && !strings.contains_any(word, " \t\n\"'\\;#{}$~") {
-        return word
-    }
-    out: strings.Builder = strings.builder_make(context.temp_allocator)
-    strings.write_byte(&out, '"')
-    for r in word {
-        if r == '"' || r == '\\' || r == '$' {
-            strings.write_byte(&out, '\\')
-        }
-        strings.write_rune(&out, r)
-    }
-    strings.write_byte(&out, '"')
-    return strings.to_string(out)
-}
-
 @(test)
 ProtocolTest :: proc(t: ^testing.T) {
     w: Wire

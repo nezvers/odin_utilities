@@ -23,6 +23,21 @@ The parts of a terminal multiplexer (a tmux compatible one built on `tui` and `v
 
 ### Copy mode and scrollback
 
+The configuration language is tmux's: quotes and escapes (`\n`, `\t`, `\u00e9`; outside single quotes a backslash escapes, so write a Windows path in single quotes), `;`, `{ }` blocks, `%if`/`%elif`/`%else`/`%endif` with a format as the condition, `$NAME`, `${NAME}`, `~`, and `NAME=value` or `%hidden NAME=value` lines (a hidden variable is not given to programs):
+
+```
+EDITOR_NAME=vim
+%if "#{==:$EDITOR_NAME,vim}"
+set -g mode-keys vi
+%endif
+bind-key v {
+  split-window -h
+  select-pane -L
+}
+```
+
+As in tmux the whole file is read before any of it runs: conditions and variables do not see what the file's own commands set, and text that cannot be read (an open quote or `{`, a missing `%endif`) runs nothing. A command that fails drops the rest of its line, the other lines run. Not here: `if-shell`, `run-shell`, `~otheruser`.
+
 Ctrl+B then `[` (or PageUp) looks back through a pane's output while the program goes on running. The keys are tmux's: emacs by default, vi after `set -g mode-keys vi` (or `set -g mode-keys` in `~/.mux.conf`). Search is Ctrl+S/Ctrl+R (vi: `/`, `?`, `n`, `N`), selecting starts with Ctrl+Space (vi: Space, `V` for lines), Ctrl+W or Alt+W copies (vi: Enter), `q` or Escape leaves (vi: `q`). Ctrl+B then `]` pastes. What is copied also goes to the system clipboard where the terminal takes OSC 52 (`set -g set-clipboard off`: not). `history-limit` (2000) is the lines kept.
 
 Bindings work as in tmux: `bind -T copy-mode-vi v send -X begin-selection`, `bind -n key command` without the prefix, `send-keys "ls" Enter`, `paste-buffer`, `set-buffer`, `show-buffer`. Not there: rectangle selection, jump to a character, marks, repeat counts typed before a key, and a buffer list.
@@ -37,7 +52,7 @@ Ctrl+B then `z` (`resize-pane -Z`) gives the active pane the whole window and ba
 
 ### Command prompt and questions
 
-Ctrl+B then `:` opens a line at the bottom for any command (Left/Right, Home/End, Ctrl+U/K/W, Up/Down for what was typed before, Enter, Escape). `,` renames the window, `$` the session, `'` asks for a window number; `x` and `&` ask before they kill a pane or window. In a configuration, as in tmux: `command-prompt [-1] [-p "a,b"] [-I "a,b"] "template"` (`%%`, `%1`.. are the answers) and `confirm-before [-y] [-c key] [-p "question"] command`. The command is one quoted word (no `{ }` blocks yet). Only the first line of an answer such as `list-windows` is shown.
+Ctrl+B then `:` opens a line at the bottom for any command (Left/Right, Home/End, Ctrl+U/K/W, Up/Down for what was typed before, Enter, Escape). `,` renames the window, `$` the session, `'` asks for a window number; `x` and `&` ask before they kill a pane or window. In a configuration, as in tmux: `command-prompt [-1] [-p "a,b"] [-I "a,b"] "template"` (`%%`, `%1`.. are the answers) and `confirm-before [-y] [-c key] [-p "question"] command`. The command is one quoted word or a `{ }` block. Only the first line of an answer such as `list-windows` is shown.
 
 ### What a pane runs
 
