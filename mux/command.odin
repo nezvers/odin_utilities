@@ -331,6 +331,7 @@ CommandContext :: struct {
 DEFAULT_BINDINGS :: `
 bind-key % split-window -h
 bind-key '"' split-window -v
+bind-key z resize-pane -Z
 bind-key x confirm-before -p "kill-pane #P? (y/n)" kill-pane
 bind-key : command-prompt
 bind-key [ copy-mode
@@ -740,7 +741,7 @@ TargetPane :: proc(c: ^CommandContext, a: ^Arguments) -> (index: int, ok: bool) 
 
 @(private)
 CmdSplitWindow :: proc(c: ^CommandContext, args: []string) -> bool {
-    a, reason, ok := ArgsParse("bdfhvc:e:l:t:", args)
+    a, reason, ok := ArgsParse("bdfhvZc:e:l:t:", args)
     if !ok {
         c.message = reason
         return false
@@ -768,10 +769,15 @@ CmdSplitWindow :: proc(c: ^CommandContext, args: []string) -> bool {
             return false
         }
     }
+    // as tmux does it: the size above is of what is shown, the split is of the layout, and a split that fails leaves the window unzoomed
+    WindowUnzoom(w)
     failed_to_start: bool
     if !WindowSplitWith(w, index, kind, size, a.present['b'], a.present['f'], !a.present['d'], PaneStartFor(c, &a, c.session, w), &failed_to_start) {
         c.message = "cannot start the program" if failed_to_start else "no space for a new pane"
         return false
+    }
+    if a.present['Z'] {
+        WindowZoom(w)
     }
     return true
 }
@@ -818,7 +824,7 @@ CmdKillPane :: proc(c: ^CommandContext, args: []string) -> bool {
 
 @(private)
 CmdSelectPane :: proc(c: ^CommandContext, args: []string) -> bool {
-    a, reason, ok := ArgsParse("DLRUt:", args)
+    a, reason, ok := ArgsParse("DLRUZt:", args)
     if !ok {
         c.message = reason
         return false
@@ -841,15 +847,19 @@ CmdSelectPane :: proc(c: ^CommandContext, args: []string) -> bool {
     case a.present['D']:
         found = WindowPaneFind(w, index, 0, 1)
     }
-    if found >= 0 {
+    if found >= 0 && found != w.active {
+        zoomed: bool = w.zoomed
         WindowSetActive(w, found)
+        if zoomed && a.present['Z'] {
+            WindowZoom(w)
+        }
     }
     return true
 }
 
 @(private)
 CmdResizePane :: proc(c: ^CommandContext, args: []string) -> bool {
-    a, reason, ok := ArgsParse("DLRUt:x:y:", args)
+    a, reason, ok := ArgsParse("DLRUZt:x:y:", args)
     if !ok {
         c.message = reason
         return false
@@ -861,6 +871,16 @@ CmdResizePane :: proc(c: ^CommandContext, args: []string) -> bool {
     }
     w: ^Window = c.window
     pane: ^Pane = w.panes[index]
+    if a.present['Z'] {
+        if w.zoomed {
+            WindowUnzoom(w)
+        } else if w.count > 1 {
+            WindowSetActive(w, index)
+            WindowZoom(w)
+        }
+        return true
+    }
+    WindowUnzoom(w)
     if a.present['x'] || a.present['y'] {
         if a.present['x'] {
             size, valid := ParseSize(a.value['x'], w.layout.sx)
@@ -2038,7 +2058,7 @@ CommandRunTest :: proc(t: ^testing.T) {
     bindings: Bindings
     c: CommandContext = {window = &w, bindings = &bindings}
     testing.expect(t, CommandRunDefaults(&c), c.message)
-    testing.expect_value(t, bindings.count, 133)
+    testing.expect_value(t, bindings.count, 134)
     // same strings as tmux 3.6 gives for these commands (see tool/layoutdiff)
     testing.expect(t, CommandRunText(&c, "split-window -h; split-window -v"), c.message)
     testing.expect_value(t, LayoutDump(&w.layout), "d67e,80x24,0,0{40x24,0,0,0,39x24,41,0[39x12,41,0,1,39x11,41,13,2]}")
@@ -2049,7 +2069,7 @@ CommandRunTest :: proc(t: ^testing.T) {
     testing.expect(t, CommandRunText(&c, "kill-pane -t 1"))
     testing.expect_value(t, w.count, 2)
     testing.expect(t, !CommandRunText(&c, "no-such-command"))
-    testing.expect(t, !CommandRunText(&c, "split-window -Z"))
+    testing.expect(t, !CommandRunText(&c, "split-window -Q"))
     testing.expect(t, !CommandRunText(&c, "select-pane -t %9"))
     testing.expect(t, CommandRunText(&c, "bind-key C-x split-window -h -l '30%'"))
     key, _ := KeyFromName("C-x")

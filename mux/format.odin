@@ -771,13 +771,13 @@ WindowFlags :: proc(ctx: FormatContext) -> string {
     if s == nil || ctx.window == nil {
         return ""
     }
+    mark: string
     if ctx.window == s.current {
-        return "*"
+        mark = "*"
+    } else if s.last_count > 0 && s.last[0] == ctx.window {
+        mark = "-"
     }
-    if s.last_count > 0 && s.last[0] == ctx.window {
-        return "-"
-    }
-    return ""
+    return fmt.tprintf("%sZ", mark) if ctx.window.zoomed else mark
 }
 
 // The name of a window that was not named: the program of its active pane, as automatic-rename does.
@@ -851,11 +851,15 @@ FormatFind :: proc(ctx: FormatContext, name: string) -> (value: string, ok: bool
             return fmt.tprintf("%d", w.layout.cells[w.layout.root].sy), true
         case "window_panes":
             return fmt.tprintf("%d", w.count), true
-        case "window_layout", "window_visible_layout":
+        case "window_layout":
             return LayoutDump(&w.layout), true
+        case "window_visible_layout":
+            return WindowVisibleLayout(w), true
+        case "window_zoomed_flag":
+            return Flag(w.zoomed), true
         case "window_flags", "window_raw_flags":
             return WindowFlags({s, w, pane}), true
-        case "window_zoomed_flag", "window_bell_flag", "window_activity_flag", "window_silence_flag", "window_marked_flag", "window_bigger":
+        case "window_bell_flag", "window_activity_flag", "window_silence_flag", "window_marked_flag", "window_bigger":
             return "0", true
         case "window_linked":
             return "1", true

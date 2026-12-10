@@ -38,6 +38,11 @@ MouseState :: struct {
 // The pane at a cell of the window, or the pane whose border is there.
 @(private)
 MouseFind :: proc(w: ^Window, x: int, y: int) -> (index: int, border: bool, vertical: bool) {
+    if w.zoomed {                                        // only the active pane is there, and it has no borders
+        r: tui.Rect = WindowRect(w, w.panes[w.active])
+        inside: bool = x < r.width && y < r.height
+        return w.active if inside else -1, false, false
+    }
     for i in 0 ..< w.count {
         r: tui.Rect = WindowRect(w, w.panes[i])
         if x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height {
