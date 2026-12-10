@@ -86,6 +86,12 @@ A configuration can bind and unbind the mouse's names (`WheelUpPane`, `MouseDrag
 
 The command takes `-s -w -N -r -O -F -f -t` and a template (`choose-tree "kill-window -t '%%'"`). Unlike tmux it belongs to the client, not to a pane, and always covers the whole window (as with `-Z`, which the default keys have). Not there: search and filter keys (`/` `f`), tags (`t` `X` `:`), marks, reordering with `J` `K`.
 
+### Which keys do what, and pane numbers
+
+`prefix ?` lists the keys after the prefix with what they do (`list-keys -N`); `mux list-keys` prints every binding as a `bind-key` line (`-T table`, `-a`, `-1`, `-P prefix`, one key). `bind-key -N 'text'` gives a binding of yours a line there. The command of a binding is printed as it was bound.
+
+`prefix q` shows the numbers of the panes with their sizes (`display-panes`); a digit goes to that pane. They stay `display-panes-time` milliseconds (`-d`, 0: until a key; `-N`: digits do not choose; `display-panes "kill-pane -t '%%'"` does something else with the chosen one).
+
 ### Zoom
 
 Ctrl+B then `z` (`resize-pane -Z`) gives the active pane the whole window and back; the status line marks the window with `Z`. Another pane, a split or a closed pane ends it, as in tmux; `select-pane -Z` and `split-window -Z` keep it.

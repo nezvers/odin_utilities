@@ -17,6 +17,9 @@ ClientKey :: proc(c: ^CommandContext, key: tui.Key, prefix: ^bool) -> bool {
         PromptKey(c, key)
         return c.quit
     }
+    if PaneNumbersKey(c, key) {
+        return c.quit
+    }
     name: string = "C-b"
     if OptionIsSet(c.home.global, "prefix") {
         name = OptionText(c.home.global, "prefix")
@@ -183,7 +186,7 @@ StatusParts :: proc(s: ^Session, columns: int) -> []StatusPart {
 
 // The session on the screen: the current window and under it the status line as tmux's formats and styles say. An open prompt, else `message`, takes the
 // status line's place, in `message-style`.
-SessionDraw :: proc(s: ^Session, t: ^tui.Tui, message: string, prompt: ^Prompt = nil, tree: ^Tree = nil) {
+SessionDraw :: proc(s: ^Session, t: ^tui.Tui, message: string, prompt: ^Prompt = nil, tree: ^Tree = nil, numbers: ^PaneNumbers = nil) {
     message := message
     question: string
     if tree != nil && tree.open {
@@ -191,6 +194,9 @@ SessionDraw :: proc(s: ^Session, t: ^tui.Tui, message: string, prompt: ^Prompt =
         question = TreeQuestion(tree, s.server)
     } else {
         WindowDraw(s, s.current, t, 0, 1 if StatusTop(s) else 0)
+        if numbers != nil && numbers.open {
+            PaneNumbersDraw(s, t, 1 if StatusTop(s) else 0)
+        }
     }
     asking: bool = prompt != nil && prompt.kind != .NONE
     if question != "" {
