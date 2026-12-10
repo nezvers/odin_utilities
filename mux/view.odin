@@ -216,6 +216,7 @@ SessionDraw :: proc(s: ^Session, t: ^tui.Tui, message: string, prompt: ^Prompt =
 // Reads the programs of every session and ends what has no program left (panes, windows, sessions; `ServerKillSession` frees the session). True when something
 // changed. `ended` runs before a session without windows is freed.
 ServerPump :: proc(sv: ^Server) -> (changed: bool) {
+    changed = FormatJobsPump(sv)
     for i := sv.count - 1; i >= 0; i -= 1 {
         s: ^Session = sv.sessions[i]
         changed = SessionPump(s) || changed

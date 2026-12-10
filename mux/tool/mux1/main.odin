@@ -153,6 +153,7 @@ Run :: proc() -> int {
                 mux.CommandRunText(&context_, fmt.tprintf("kill-session -t '$%d'", other.id))
             }
         }
+        mux.FormatJobsPump(session.server)               // `#()` of the status line
         // `if-shell -b` and `run-shell -b` that ended
         for {
             job, code, output := mux.ServerJobEnded(session.server) or_break

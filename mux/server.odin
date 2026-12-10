@@ -27,6 +27,7 @@ Server :: struct {
     buffers: [PASTE_BUFFERS_MAX]string,                  // what was copied, the newest last
     buffer_count: int,
     jobs: [JOBS_MAX]Job,                                 // programs of `if-shell` and `run-shell` that run beside the server
+    format_jobs: [FORMAT_JOBS_MAX]FormatJob,             // the programs of `#()` in formats and what they printed
     allocator: mem.Allocator,
 }
 
@@ -258,6 +259,7 @@ ServerKillSession :: proc(sv: ^Server, s: ^Session) {
 
 ServerDestroy :: proc(sv: ^Server) {
     JobsDestroy(sv)
+    FormatJobsDestroy(sv)
     for sv.count > 0 {
         s: ^Session = sv.sessions[sv.count - 1]
         if s.embedded {

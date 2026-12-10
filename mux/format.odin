@@ -8,7 +8,7 @@ import "core:unicode/utf8"
 import vt_lib "../vt"
 
 // The formats of tmux (`#{window_index}`, `#{?pane_active,*,}`, `#{==:a,b}`, `#{=5:window_name}`, `#{W:...}`): a port of `format_expand1` and
-// `format_replace` of tmux 3.6 (`references/tmux36/format.c`). Results live in the temp allocator. Not here: `#()` (jobs), `%` times in anything but `FormatExpandTime` and `#{T:}`,
+// `format_replace` of tmux 3.6 (`references/tmux36/format.c`). Results live in the temp allocator. Not here: `%` times in anything but `FormatExpandTime` and `#{T:}`,
 // colours (`c:`), regular expressions (`s/a/b/` replaces text, `m:` is a glob), the loops over sessions and clients (`S:`, `L:`), searches (`C:`), `N:`.
 
 FORMAT_LOOP_LIMIT :: 100
@@ -26,6 +26,7 @@ FormatState :: struct {
     loop: int,
     time: bool,                                          // `%` is `strftime`'s, as in a status line
     now: i64,                                            // one moment for all of it
+    nojobs: bool,                                        // `#()` expands to nothing: inside of a command and of what one printed
 }
 
 // The text of a template with its `#{}` replaced.
@@ -73,6 +74,39 @@ FormatExpandTime :: proc(ctx: FormatContext, template: string) -> string {
     return Expand1(&es, template)
 }
 
+// The `)` that closes a `#(` whose command starts at `from`, -1 when there is none.
+@(private)
+JobEnd :: proc(template: string, from: int) -> int {
+    brackets: int = 1
+    for i in from ..< len(template) {
+        switch template[i] {
+        case '(':
+            brackets += 1
+        case ')':
+            brackets -= 1
+            if brackets == 0 {
+                return i
+            }
+        }
+    }
+    return -1
+}
+
+// `#(command)`: what the program printed last (`FormatJobText`). The command and the output are formats themselves, without further programs.
+@(private)
+JobExpand :: proc(es: ^FormatState, command: string) -> string {
+    if es.nojobs || es.ctx.session == nil || es.ctx.session.server == nil {
+        return ""
+    }
+    next: FormatState = es^
+    next.nojobs, next.time = true, false
+    line: string = Expand1(&next, command)
+    if line == "" {
+        return ""
+    }
+    return Expand1(&next, FormatJobText(es.ctx.session, line))
+}
+
 @(private)
 Expand1 :: proc(es: ^FormatState, template: string) -> string {
     template := template
@@ -100,6 +134,13 @@ Expand1 :: proc(es: ^FormatState, template: string) -> string {
         ch: u8 = template[i]
         i += 1
         switch ch {
+        case '(':
+            end: int = JobEnd(template, i)
+            if end < 0 {
+                return strings.to_string(out)            // an open `#(`
+            }
+            strings.write_string(&out, JobExpand(es, template[i:end]))
+            i = end + 1
         case '{':
             end: int = Skip(template[i - 2:], "}")
             if end < 0 {
