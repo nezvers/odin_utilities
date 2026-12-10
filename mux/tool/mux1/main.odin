@@ -96,12 +96,12 @@ Run :: proc() -> int {
     if config != "" {
         // the configuration of tmux (the part of the language that exists here); a line that fails is shown in the status row
         mux.CommandRunText(&context_, fmt.tprintf("source-file %s", mux.QuoteWord(config)))
-        startup_message = strings.clone(context_.message)
+        startup_message = strings.clone(mux.ClientShow(&context_, context_.message))
     }
     if startup != "" {
         mux.CommandRunText(&context_, startup)                  // commands as typed after the prefix would
         if context_.message != "" {
-            startup_message = strings.clone(context_.message)
+            startup_message = strings.clone(mux.ClientShow(&context_, context_.message))
         }
     }
     started: time.Time = time.now()
@@ -129,7 +129,7 @@ Run :: proc() -> int {
                 quit = mux.ClientKey(&context_, e, &prefix) || quit
                 if context_.message != "" {
                     delete(kept_message)
-                    kept_message = strings.clone(context_.message)      // the answer is temp memory, the screen is drawn until the next key
+                    kept_message = strings.clone(mux.ClientShow(&context_, context_.message))      // the answer is temp memory, the screen is drawn until the next key
                     startup_message = kept_message
                 }
             case tui.Resize:
@@ -161,7 +161,7 @@ Run :: proc() -> int {
             mux.JobComplete(&context_, job, code, output)
             if context_.message != "" {
                 delete(kept_message)
-                kept_message = strings.clone(context_.message)
+                kept_message = strings.clone(mux.ClientShow(&context_, context_.message))
                 startup_message = kept_message
             }
         }
