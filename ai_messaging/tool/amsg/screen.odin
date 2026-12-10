@@ -31,6 +31,7 @@ HISTORY_SLOTS :: 64
 HISTORY_ENTRY :: 2048                                    // a longer message is not kept for Up
 PROMPT :: "> "
 THOUGHT_ROWS_MAX :: 3
+TABLE_ROWS_MAX :: 128
 // the look of Claude Code: its orange marks the agent, what the person typed sits on a grey band
 AGENT_COLOR :: "#d77757"
 CODE_COLOR :: "#b1b9f9"
@@ -61,6 +62,12 @@ Screen :: struct {
     agent_label: [160]u8,                                // who, for another member's agent
     agent_label_length: int,
 
+    log_width: int,                                      // cells of the log's rows
+    table: [16 * 1024]u8,                                // the rows of the table an agent is writing, one after the other
+    table_ends: [TABLE_ROWS_MAX]int,
+    table_rows: int,
+    table_line: int,                                     // the log line the table starts at
+    table_first: bool,                                   // it is the first thing of the answer: the dot goes to it
     reading: bool,                                       // the tool call shown last was a Read: only the count of its lines is shown
     folder: [1024]u8,                                    // the agent's folder, absolute: paths in it are shown from there
     folder_length: int,
@@ -158,12 +165,14 @@ ScreenWrite :: proc(text: string) {
 // What is printed until `ScreenAgentEnd` is an agent's text: its first line starts with `prefix` (for the plain output), `label` says whose it is.
 ScreenAgentBegin :: proc(prefix: string, label: string) {
     scr.agent_block, scr.agent_first, scr.agent_fenced = true, true, false
+    scr.table_rows = 0
     scr.agent_prefix_length = copy(scr.agent_prefix[:], prefix)
     scr.agent_label_length = copy(scr.agent_label[:], label)
 }
 
 ScreenAgentEnd :: proc() {
     scr.agent_block = false
+    scr.table_rows = 0
 }
 
 // A line of an agent's text with the little of Markdown a terminal shows well: `code`, ``` blocks, **bold** and headings. Temp memory.
@@ -289,24 +298,78 @@ ScreenOutput :: proc(text: string) {
     }
 }
 
+// What the first line of an agent's text starts with: the orange dot, and whose it is. Temp memory.
+@(private = "file")
+AgentMark :: proc() -> string {
+    return fmt.tprintf("[%s]●[/] [dim]%s[/]", AGENT_COLOR, MarkupEscape(string(scr.agent_label[:scr.agent_label_length])))
+}
+
+@(private = "file")
+TableAdd :: proc(row: string) {
+    start: int = scr.table_ends[scr.table_rows - 1] if scr.table_rows > 0 else 0
+    // too long a table stays as written from here on
+    if scr.table_rows >= TABLE_ROWS_MAX || start + len(row) > len(scr.table) {
+        return
+    }
+    copy(scr.table[start:], row)
+    scr.table_ends[scr.table_rows] = start + len(row)
+    scr.table_rows += 1
+}
+
+// Puts the table in place of the lines it has in the log so far, once it is one.
+@(private = "file")
+TableShow :: proc() {
+    rows: []string = make([]string, scr.table_rows, context.temp_allocator)
+    for i in 0 ..< scr.table_rows {
+        rows[i] = string(scr.table[scr.table_ends[i - 1] if i > 0 else 0:scr.table_ends[i]])
+    }
+    // (a row that did not fit above is in the log already, below the table)
+    if scr.table_rows >= TABLE_ROWS_MAX {
+        return
+    }
+    lines, ok := TableLines(rows, (scr.log_width if scr.log_width > 0 else 80) - 2)
+    if !ok {
+        return
+    }
+    widgets.LogTruncate(&scr.log, scr.table_line)
+    for line, i in lines {
+        widgets.LogAppend(&scr.log, fmt.tprintf("%s%s", AgentMark() if i == 0 && scr.table_first else "  ", line))
+    }
+}
+
 // One finished line into the log, colored by what it is. The text is the program's and other members': brackets are escaped, it is never markup.
 @(private = "file")
 ScreenLine :: proc(line: string, agent: bool = false) {
     clean: string = strings.trim_suffix(line, "\r")
     if agent {
-        if !scr.agent_first {
-            widgets.LogAppend(&scr.log, fmt.tprintf("  %s", AgentMarkup(clean, &scr.agent_fenced)))
-            return
+        mark: string = "  "
+        rest: string = clean
+        first: bool = scr.agent_first
+        if first {
+            scr.agent_first = false
+            if widgets.LogCount(&scr.log) > 0 {
+                widgets.LogAppend(&scr.log, "")
+            }
+            rest = strings.trim_prefix(clean, string(scr.agent_prefix[:scr.agent_prefix_length]))
+            mark = AgentMark()
         }
-        scr.agent_first = false
-        if widgets.LogCount(&scr.log) > 0 {
-            widgets.LogAppend(&scr.log, "")
+        // the rows of a table are kept: when the line under the header shows that it is one, it is drawn as a table, and anew with every row
+        in_table: bool = !scr.agent_fenced && strings.has_prefix(strings.trim_left_space(rest), "|")
+        if !in_table {
+            scr.table_rows = 0
+        } else {
+            if scr.table_rows == 0 {
+                scr.table_line, scr.table_first = scr.log.appended, first
+            }
+            TableAdd(rest)
         }
-        rest: string = strings.trim_prefix(clean, string(scr.agent_prefix[:scr.agent_prefix_length]))
-        label: string = MarkupEscape(string(scr.agent_label[:scr.agent_label_length]))
-        widgets.LogAppend(&scr.log, fmt.tprintf("[%s]●[/] [dim]%s[/]%s", AGENT_COLOR, label, AgentMarkup(rest, &scr.agent_fenced)))
+        widgets.LogAppend(&scr.log, fmt.tprintf("%s%s", mark, AgentMarkup(rest, &scr.agent_fenced)))
+        if in_table {
+            TableShow()
+        }
         return
     }
+    scr.table_rows = 0                                   // something else comes between
     color: string
     switch {
     case strings.has_prefix(clean, "* "):
@@ -390,6 +453,7 @@ ScreenFrame :: proc(m: ^ai.Messenger) {
         strip, rest = tui.TuiRectCutBottom(rest, StripRows(rest.width))
     }
     log_area = rest
+    scr.log_width = log_area.width - 1                   // the scrollbar takes a column
 
     // PageUp and PageDown scroll the log while the typing area has the focus: the log takes them for this frame
     page: bool
@@ -1145,6 +1209,24 @@ ScreenWriteTest :: proc(t: ^testing.T) {
     testing.expect_value(t, ShortPaths("Read(C:\\w\\agent\\notes.txt)", "C:\\w\\agent"), "Read(notes.txt)")
     testing.expect_value(t, ReadSummary("     1\talpha\n     2\tbeta\n     3"), "Read 2 lines")
     testing.expect_value(t, ReadSummary("1  a\n2  b\n(5 more lines)"), "Read 7 lines")
+}
+
+@(test)
+ScreenTableTest :: proc(t: ^testing.T) {
+    sync.mutex_guard(&scr_lock)
+    widgets.LogInit(&scr.log, scr.log_data[:], scr.log_entries[:])
+    scr.partial_length, scr.log_width = 0, 40
+    ScreenAgentBegin("<agent> ", "")
+    ScreenWrite("<agent> | a | b |\n")
+    testing.expect_value(t, widgets.LogCount(&scr.log), 1)             // not known to be a table yet
+    ScreenWrite("|---|---|\n| 1 | 2 |\n")
+    testing.expect_value(t, widgets.LogCount(&scr.log), 5)
+    testing.expect_value(t, widgets.LogText(&scr.log, 0), "[#d77757]●[/] [dim][/][dim]┌───┬───┐[/]")
+    testing.expect_value(t, widgets.LogText(&scr.log, 4), "  [dim]└───┴───┘[/]")
+    ScreenWrite("| 3 | 4 |\nafter\n")
+    ScreenAgentEnd()
+    testing.expect_value(t, widgets.LogCount(&scr.log), 8)             // drawn anew with the row, then the text goes on
+    testing.expect_value(t, widgets.LogText(&scr.log, 7), "  after")
 }
 
 @(test)
