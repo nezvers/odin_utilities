@@ -55,6 +55,7 @@ LogOptions :: struct {
     wrap: Wrap,                                          // WORD by default; CLIP or ELLIPSIS cut long lines off instead
     markup: bool,                                        // lines carry [markup]; off by default, as log text often has brackets
     scrollbar: bool,                                     // in the rightmost column, when the lines do not fit
+    hang: int,                                           // cells the wrapped rows of a line are indented by
 }
 
 LogInit :: proc(state: ^LogState, data: []u8, entries: []LogEntry) {
@@ -258,6 +259,7 @@ LogWrite :: proc(p: ^Pen, ui: ^Ui, state: ^LogState, line: string, options: LogO
 @(private)
 LogRows :: proc(c: ^LogCursor, number: int) -> int {
     p: Pen = PenBegin(nil, {0, 0, c.width, 0}, c.ui.glyphs[:], c.options.wrap)
+    p.hang = c.options.hang
     LogWrite(&p, c.ui, c.state, LogText(c.state, number), c.options, false)
     PenNewline(&p)
     return max(p.lines, 1)
@@ -512,6 +514,7 @@ LogView :: proc(ui: ^Ui, area: tui.Rect, state: ^LogState, options: LogOptions =
     shown: int
     if state.count > 0 {
         p: Pen = PenBegin(ui.t, body, ui.glyphs[:], options.wrap, base = ui.theme.text, scroll = top_row)
+        p.hang = options.hang
         for n := LogShownFrom(state, top); n >= 0 && !PenOverflowed(&p); n = LogShownFrom(state, n + 1) {
             LogWrite(&p, ui, state, LogText(state, n), options, true)
             PenNewline(&p)
@@ -697,6 +700,14 @@ LogViewTest :: proc(t: ^testing.T) {
     LogAppend(&log, "0123456789012345678901234567890123456789012345678901234567890123456789")   // longer than the buffer: cut
     testing.expect_value(t, log.count, 1)
     testing.expect_value(t, len(LogText(&log, 1)), 64)
+
+    // wrapped rows indented
+    LogClear(&log)
+    LogAppend(&log, "> one two three four")
+    frame(rig, {0, 0, 9, 4}, &log, {hang = 2})
+    testing.expect_value(t, UiRigRow(rig, 0), "> one two")
+    testing.expect_value(t, UiRigRow(rig, 1), "  three")
+    testing.expect_value(t, UiRigRow(rig, 2), "  four")
 
     // wrapping, ellipsis, markup
     LogClear(&log)

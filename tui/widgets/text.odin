@@ -140,6 +140,7 @@ Pen :: struct {
     link: string,                                        // what the next writes link to (an OSC 8 hyperlink); "": nothing. Must stay valid until the frame is presented
     scroll: int,                                         // lines to skip at the top
     tab_width: int,
+    hang: int,                                           // cells the rows that a wrap started are indented by
 
     lines: int,                                          // completed lines, scrolled off and overflowing ones included
     max_width: int,                                      // the widest completed line
@@ -228,7 +229,7 @@ PenMeasure :: proc(line: []Glyph, text: string, width: int, wrap: Wrap = .WORD) 
 
 @(private)
 PenAdd :: proc(p: ^Pen, glyph: Glyph) {
-    width: int = p.area.width
+    width: int = PenRoom(p)
     if p.clipped {
         return
     }
@@ -257,6 +258,7 @@ PenAdd :: proc(p: ^Pen, glyph: Glyph) {
                 }
                 PenEmit(p, count, true)
                 p.wrapped = true
+                width = PenRoom(p)
             }
             if int(glyph.width) > width {
                 return                                   // never fits (a wide character in a one cell area)
@@ -275,6 +277,12 @@ PenAdd :: proc(p: ^Pen, glyph: Glyph) {
     if glyph.space {
         p.break_at = p.line_count
     }
+}
+
+// The cells the current row has.
+@(private)
+PenRoom :: proc(p: ^Pen) -> int {
+    return p.area.width - p.hang if p.wrapped && p.hang < p.area.width else p.area.width
 }
 
 // Places line[:count] on the next row and keeps the rest as the start of the next line. A soft (wrapped) line drops its trailing spaces.
@@ -299,6 +307,9 @@ PenEmit :: proc(p: ^Pen, count: int, soft: bool) {
             x += (p.area.width - line_width) / 2
         case .RIGHT:
             x += p.area.width - line_width
+        }
+        if p.wrapped && p.hang < p.area.width {
+            x += p.hang
         }
         for &glyph in p.line[:end] {
             tui.TuiPutCluster(p.t, x, p.area.y + row, string(glyph.text[:glyph.length]), glyph.style)

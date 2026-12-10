@@ -688,6 +688,7 @@ EndWriting :: proc() {
         Println()
     }
     writing, line_open = false, false
+    ScreenAgentEnd()
 }
 
 // A last word on stderr: the screen (when there is one) is given back first, else it would be gone with it.
@@ -762,11 +763,12 @@ ShowEvent :: proc(m: ^ai.Messenger, event: ^ai.Event) {
         // what a member wrote must not be able to drive the terminal
         text = ai.RemoteClean(text)
         speaker: string = fmt.tprintf("%s's agent", name) if event.agent else name
-        if event.to == ai.ALL {
-            Printfln("<%s> %s", speaker, text)
-        } else {
-            Printfln("<%s> (to you) %s", speaker, text)
+        to_you: string = "" if event.to == ai.ALL else "(to you) "
+        if event.agent {
+            ScreenAgentBegin(fmt.tprintf("<%s> %s", speaker, to_you), fmt.tprintf("%s %s", speaker, to_you))
         }
+        Printfln("<%s> %s%s", speaker, to_you, text)
+        ScreenAgentEnd()
     case .AGENT_REQUEST, .AGENT_STATUS, .MODERATION, .AGENT_REPORT, .REMOTE_GRANT, .REMOTE_RUN, .REMOTE_OUT, .EMBED:   // the session says what it means (ShowSession)
     case .FILE_OFFERED:
         what: string = fmt.tprintf("the folder \"%s\" (%d files, %d bytes)", text, event.files, event.size) if event.folder else fmt.tprintf("the file \"%s\" (%d bytes)", text, event.size)
@@ -1386,6 +1388,7 @@ ShowSession :: proc(out: ^ai.SessionOut) {
             return
         }
         if !writing {
+            ScreenAgentBegin("<agent> ", "")
             Print("<agent> ")
             writing = true
         }
@@ -1412,7 +1415,9 @@ ShowSession :: proc(out: ^ai.SessionOut) {
             Printfln("* %s", text)
         }
     case .REPLY:
+        ScreenAgentBegin("<agent> ", "")
         Printfln("<agent> %s", text)
+        ScreenAgentEnd()
     case .TOOL:
         Printfln("* agent uses %s", text)
     case .SAID:
