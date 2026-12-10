@@ -1723,7 +1723,7 @@ CmdDisplayMessage :: proc(c: ^CommandContext, args: []string) -> bool {
         return false
     }
     template: string = a.positional[0] if len(a.positional) > 0 else (a.value['F'] if a.present['F'] else DISPLAY_DEFAULT)
-    c.message = FormatExpand({c.session, c.window, pane}, template)
+    c.message = FormatExpandTime({c.session, c.window, pane}, template)
     return true
 }
 
