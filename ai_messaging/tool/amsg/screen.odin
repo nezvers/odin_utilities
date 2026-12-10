@@ -361,12 +361,15 @@ ScreenActivity :: proc(area: tui.Rect) {
     elapsed: time.Duration = time.tick_since(scr.busy_since)
     activity: ai.AgentActivity = .THINKING
     tokens: i64
-    // a borrowed agent runs on the other device, which sends neither: only the time is known here
     if session.embed.borrow != .ACTIVE {
         activity = sync.atomic_load(&session.agent.activity)
         tokens = sync.atomic_load(&session.agent.thinking_tokens)
-    } else if scr.partial_length > 0 {
-        activity = .WRITING
+    } else {
+        // a borrowed agent runs on the other device, which says (an older one does not: then the text that comes shows that it writes)
+        activity, tokens = session.embed.activity, session.embed.thinking_tokens
+        if activity == .THINKING && scr.partial_length > 0 {
+            activity = .WRITING
+        }
     }
     style: tui.Style = {fg = tui.TuiColorRgb(0xd7, 0x77, 0x57)}
     tui.TuiPut(&scr.terminal, area.x, area.y, frames[int(elapsed / (120 * time.Millisecond)) % len(frames)], style)

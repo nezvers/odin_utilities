@@ -5,6 +5,7 @@
 //   for every user message: an assistant text "echo: <content>" and a result line; when the text after "] " starts with a command it also acts
 //   on the channel the way the agent's MCP server would (the control door named in the --mcp-config file):
 //     stream:<text> (the text in fragments of 4 bytes, ASCII, then whole)
+//     think:<ms> (reports 204 tokens of thought, waits, answers)
 //     say:<text>   tell:<name>:<text>   send:<name>:<path>   inbox   who   prompt (prints the system prompt file)   die (exits)
 //     then it prints the answer of the door as a second assistant text
 // The end of its input ends it.
@@ -13,6 +14,7 @@ package main
 import "core:encoding/json"
 import "core:fmt"
 import "core:os"
+import "core:strconv"
 import "core:strings"
 import "core:time"
 import ai "../.."
@@ -138,6 +140,12 @@ Handle :: proc(line: string, address: string, token: string, prompt_path: string
         Say("let me look at it")
         Print(`{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"mcp__amsg__who","input":{}}]}}`)
         Say("REPORT: all done")
+    case strings.has_prefix(command, "think:"):
+        Print(`{"type":"stream_event","event":{"type":"content_block_start","index":0,"content_block":{"type":"thinking","thinking":""}}}`)
+        Print(`{"type":"system","subtype":"thinking_tokens","estimated_tokens":204,"estimated_tokens_delta":204}`)
+        milliseconds, _ := strconv.parse_int(command[6:])
+        time.sleep(time.Duration(milliseconds) * time.Millisecond)
+        Say("thought")
     case strings.has_prefix(command, "stream:"):
         // as Claude Code with --include-partial-messages: the fragments, then the whole block, then its end
         text: string = command[7:]
