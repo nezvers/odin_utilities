@@ -8,6 +8,7 @@ Rules for every library are in [../AGENTS.md](../AGENTS.md); the user facing des
 - The child of `fork` allocates nothing: argv and the environment entries are made before.
 
 ## Found by trying
+- `PtyConfig.line` on Windows bypasses `CommandLine`: cmd.exe does not read the C runtime's `\"`, so the line goes in verbatim inside `/d /s /c "..."`. A program that writes and exits at once may lose its last redraw (see below).
 - ConPTY: a parent whose own stdout is redirected (a pipe or file, as under a test runner) hands it down although `bInheritHandles` is false, the program then writes there and not into the pty. `STARTF_USESTDHANDLES` with three `INVALID_HANDLE_VALUE` fixes it.
 - ConPTY output is conhost's redraw stream (clear screen, title OSC, cursor moves), not the bytes the program wrote: only the emulator result is comparable.
 - The exit of a program closes the pipe: `PtyRead` says `CLOSED` only after `PeekNamedPipe` has nothing more; `ptyrun` waits 300 ms more for the last redraw.

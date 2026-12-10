@@ -638,8 +638,9 @@ CmdSplitWindow :: proc(c: ^CommandContext, args: []string) -> bool {
             return false
         }
     }
-    if !WindowSplitWith(w, index, kind, size, a.present['b'], a.present['f'], !a.present['d'], PaneStartFor(c, &a, c.session, w)) {
-        c.message = "no space for a new pane"
+    failed_to_start: bool
+    if !WindowSplitWith(w, index, kind, size, a.present['b'], a.present['f'], !a.present['d'], PaneStartFor(c, &a, c.session, w), &failed_to_start) {
+        c.message = "cannot start the program" if failed_to_start else "no space for a new pane"
         return false
     }
     return true
@@ -833,7 +834,7 @@ CmdNewWindow :: proc(c: ^CommandContext, args: []string) -> bool {
         }
     }
     window: ^Window
-    window, reason = SessionNewWindow(s, index, a.value['n'], a.positional if len(a.positional) > 0 else nil, !a.present['d'], PaneStartFor(c, &a, s, s.current))
+    window, reason = SessionNewWindow(s, index, a.value['n'], nil, !a.present['d'], PaneStartFor(c, &a, s, s.current))
     if window == nil {
         c.message = fmt.tprintf("create window failed: %s", reason)
         return false
@@ -1267,8 +1268,9 @@ CmdNewSession :: proc(c: ^CommandContext, args: []string) -> bool {
     }
     setup.folder = CommandPath(c, nil, FormatExpand({nil, nil, -1}, a.value['c']) if a.present['c'] else "")
     setup.start = SpawnStart(c, server, nil, &setup.environment, setup.folder, nil)
+    StartCommand(&setup.start, a.positional)
     s: ^Session
-    s, reason = ServerNewSession(server, name, columns, rows, a.positional if len(a.positional) > 0 else (c.session.command if c.session != nil else server.command), c.session.history_lines if c.session != nil else server.history_lines, a.value['n'], setup)
+    s, reason = ServerNewSession(server, name, columns, rows, c.session.command if c.session != nil else server.command, c.session.history_lines if c.session != nil else server.history_lines, a.value['n'], setup)
     if s == nil {
         c.message = fmt.tprintf("create session failed: %s", reason)
         return false
@@ -1479,12 +1481,24 @@ SessionRefresh :: proc(c: ^CommandContext, a: ^Arguments, s: ^Session) {
     }
 }
 
-// The start of a pane a command makes in `s`: `-c` (a format of the target) and `-e`.
+// The words after the flags are the program of the new pane, for this pane only: several are the program and its arguments, one is a line for the shell.
+@(private)
+StartCommand :: proc(start: ^PaneStart, words: []string) {
+    if len(words) == 1 {
+        start.line = words[0]
+    } else {
+        start.command = words
+    }
+}
+
+// The start of a pane a command makes in `s`: the command, `-c` (a format of the target) and `-e`.
 @(private)
 PaneStartFor :: proc(c: ^CommandContext, a: ^Arguments, s: ^Session, w: ^Window) -> PaneStart {
     folder: string = FormatExpand({s, w, -1}, a.value['c']) if a.present['c'] else ""
     // a window without a session (`WindowInit` alone) has no changes of one
-    return SpawnStart(c, s.server if s != nil else nil, s, &s.environment if s != nil else nil, folder, a.variables[:a.variable_count])
+    start: PaneStart = SpawnStart(c, s.server if s != nil else nil, s, &s.environment if s != nil else nil, folder, a.variables[:a.variable_count])
+    StartCommand(&start, a.positional)
+    return start
 }
 
 @(private)
