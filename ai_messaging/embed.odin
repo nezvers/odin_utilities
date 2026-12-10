@@ -52,6 +52,8 @@ EmbedType :: enum u8 {
     END,                                 // either side: the session is over, and why
     PARTIAL,                             // the lender: a fragment of the answer that is being written (new types go at the end)
     BUILD,                               // either side, before BEGIN and ACCEPT: BuildId, so that a difference can be said
+    WATCH,                               // the person's side, after ACCEPT: a screen shows what the agent does, send STATUS
+    STATUS,                              // the lender, only after WATCH: "<AgentActivity> <thinking tokens>" of the turn in progress
 }
 
 EmbedAllow :: enum {
@@ -106,6 +108,8 @@ Embed :: struct {
     cost: f64,                           // and their price in US dollars
     failed: bool,                        // the last turn failed, or the session did not happen
     ended: bool,                         // a session that was asked for is over (a one shot program ends then)
+    activity: AgentActivity,             // what the borrowed agent does, as it last said (STATUS)
+    thinking_tokens: i64,
     question: EmbedCall,                 // a tool call that waits for the person
     shell: ShellJob,
     look: LookJob,                       // a list or search running on its thread (search.odin)
@@ -118,6 +122,10 @@ Embed :: struct {
     names: [EMBED_NAMES][NAME_MAX]byte,  // members that are lent an agent without a question
     name_lengths: [EMBED_NAMES]int,
     name_count: int,
+    watched: bool,                       // the borrower shows what the agent does (WATCH)
+    status_activity: AgentActivity,      // what it was told last, and when
+    status_tokens: i64,
+    status_ms: i64,
     stream_broken: bool,                 // a fragment of the text being written did not fit in the queue
     peer_build: [32]byte,                // the build of the other side, as it said (BUILD)
     peer_build_length: int,
@@ -328,6 +336,9 @@ EmbedMessage :: proc(s: ^Session, from: u8, type: EmbedType, job: u32, message: 
         if borrowed && e.borrow == .ASKED {
             e.borrow = .ACTIVE
             EmbedCompareBuild(s, from)
+            if s.config.watch {
+                EmbedPost(s, from, .WATCH, 0, "")
+            }
             SessionNote(s, .NOTE, fmt.tprintf("the agent of %s works here now (%s). %s", MessengerName(s.m, from), RemoteClean(message), EmbedAllowText(e.allow)))
         }
     case .REFUSE:
@@ -353,6 +364,19 @@ EmbedMessage :: proc(s: ^Session, from: u8, type: EmbedType, job: u32, message: 
         if borrowed {
             SessionNote(s, .PARTIAL, RemoteClean(message))
         }
+    case .WATCH:
+        if lent {
+            e.watched = true
+        }
+    case .STATUS:
+        if borrowed {
+            activity, _, tokens := strings.partition(message, " ")
+            number, _ := strconv.parse_int(activity)
+            if number >= 0 && number <= int(max(AgentActivity)) {
+                e.activity = AgentActivity(number)
+                e.thinking_tokens, _ = strconv.parse_i64(tokens)
+            }
+        }
     case .JOB:
         if borrowed && e.borrow == .ACTIVE {
             EmbedOnJob(s, job, message, now_ms)
@@ -364,6 +388,7 @@ EmbedMessage :: proc(s: ^Session, from: u8, type: EmbedType, job: u32, message: 
     case .DONE:
         if borrowed {
             e.working = false
+            e.activity, e.thinking_tokens = .THINKING, 0
             e.turns += 1
             e.failed = job != 0
             text: string = message
@@ -551,6 +576,7 @@ EmbedLine :: proc(s: ^Session, text: string) {
         return
     }
     e.working = true
+    e.activity, e.thinking_tokens = .THINKING, 0
 }
 
 // ---------------------------------------------------------------------------------------------------------------- the tools, on the person's device
@@ -954,6 +980,7 @@ EmbedShellKill :: proc(s: ^Session) {
 @(private)
 EmbedLendRequest :: proc(s: ^Session, from: u8, message: string, now_ms: i64) {
     e: ^Embed = &s.embed
+    e.watched = false
     refusal: string
     switch {
     case e.lend != .NONE:
@@ -1168,7 +1195,31 @@ EmbedUpdate :: proc(s: ^Session, now_ms: i64) {
     if e.held && now_ms - e.held_since_ms > EMBED_APPROVAL_MS + EMBED_SHELL_MS + 60000 {
         EmbedAnswerTool(s, "error: no answer from their device")
     }
+    EmbedStatus(s, now_ms)
     EmbedFlush(s, now_ms)
+}
+
+STATUS_INTERVAL_MS :: 500
+
+// Tells a borrower with a screen what the agent does: only changes, at most twice a second. One that is lost (a full queue) is not missed for long.
+@(private)
+EmbedStatus :: proc(s: ^Session, now_ms: i64) {
+    e: ^Embed = &s.embed
+    if e.lend != .ACTIVE || !e.watched {
+        return
+    }
+    if !AgentBusy(&s.agent) {
+        e.status_activity, e.status_tokens = .THINKING, 0      // what the borrower assumes when it sends the next line
+        return
+    }
+    activity: AgentActivity = sync.atomic_load(&s.agent.activity)
+    tokens: i64 = sync.atomic_load(&s.agent.thinking_tokens)
+    if (activity == e.status_activity && tokens == e.status_tokens) || now_ms - e.status_ms < STATUS_INTERVAL_MS {
+        return
+    }
+    if EmbedPost(s, e.guest, .STATUS, 0, fmt.tprintf("%d %d", int(activity), tokens)) {
+        e.status_activity, e.status_tokens, e.status_ms = activity, tokens, now_ms
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------------- tests
@@ -1356,6 +1407,37 @@ EmbedStreamTest :: proc(t: ^testing.T) {
     testing.expectf(t, first_partial >= 0 && written > first_partial, "%d %d", first_partial, written)
     // a text that was not streamed (the echo before it) is shown as before
     testing.expect(t, NoteHasWrapped(alice, "echo: [alice] stream:"))
+}
+
+// The lender says what its agent does only to a borrower that watches.
+@(test)
+EmbedStatusTest :: proc(t: ^testing.T) {
+    for watch in ([2]bool{true, false}) {
+        pair: EmbedPair
+        defer EmbedPairClose(&pair)
+        if !EmbedPairOpen(t, &pair, "status", {watch = watch}, {lend_names = "alice"}) {
+            return
+        }
+        nodes: []^Node = pair.nodes[:]
+        alice, pc := pair.nodes[0], pair.nodes[1]
+        message, ok := EmbedStart(alice.session, "pc", "", p2p.LinkNow())
+        testing.expect(t, ok, message)
+        testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
+            return nodes[0].session.embed.borrow == .ACTIVE
+        }))
+        testing.expect(t, SessionLine(alice.session, "think:1500", p2p.LinkNow()))
+        if watch {
+            testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
+                return nodes[0].session.embed.thinking_tokens == 204
+            }, EmbedState))
+        }
+        testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
+            return nodes[0].session.embed.turns == 1
+        }, EmbedState))
+        testing.expect_value(t, pc.session.embed.watched, watch)
+        testing.expect_value(t, pc.session.embed.status_ms != 0, watch)
+        testing.expect_value(t, alice.session.embed.thinking_tokens, 0)
+    }
 }
 
 // Where a borrowed agent's call is when a wait for its turn gives up: nodes[0] borrows, nodes[1] lends.

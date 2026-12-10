@@ -456,6 +456,7 @@ main :: proc() {
 
     if ScreenStart() {
         // a person at a terminal: the screen of screen.odin (what is typed is read by it, not by ReadLines)
+        session_config.watch = true                      // only a person needs to see what a borrowed agent does
     }
     if ask_text == "" {
         Info(ai.VersionText())                           // which build is running is the first thing to know when something looks old

@@ -67,6 +67,7 @@ SessionConfig :: struct {
     agent_allow_all: bool,               // its tools run without a question (permission.odin)
     compact: bool,                       // output for a program or an agent that reads it: questions without a box (question.odin)
     nobody_to_ask: bool,                 // no keyboard: what would need a yes is refused
+    watch: bool,                         // a person watches a screen: a lender is asked what its agent does (embed.odin)
     agent_dir: string,                   // its working folder: the only place it can send files from (made when needed)
     allow_remote: bool,                  // requests from other members are done without asking this person
     listen: ListenMode,
