@@ -99,6 +99,8 @@ Vt :: struct {
     title: [OSC_MAX]byte,
     title_length: int,
     title_version: int,                                  // grows with every change of the title
+    folder: [OSC_MAX]byte,                               // the folder the program says it is in (OSC 7), a plain path
+    folder_length: int,
     clipboard: [CLIPBOARD_MAX]byte,                      // what the program asked to copy (OSC 52)
     clipboard_length: int,
     clipboard_version: int,                              // grows with every copy
@@ -189,6 +191,11 @@ VtModes :: proc(v: ^Vt) -> Modes {
 
 VtTitle :: proc(v: ^Vt) -> string {
     return string(v.title[:v.title_length])
+}
+
+// The folder the program last reported with OSC 7 (shells do when told to), "" when it never did.
+VtFolder :: proc(v: ^Vt) -> string {
+    return string(v.folder[:v.folder_length])
 }
 
 // What the program was answered since the last call (bytes for its input: write them to the pty), then forgotten.

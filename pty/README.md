@@ -30,4 +30,4 @@ alive, code := pty.PtyAlive(&p)
 pty.PtyClose(&p)
 ```
 
-`TERM` is `xterm-256color` unless the environment of the config sets it.
+`TERM` is `xterm-256color` unless the environment of the config sets it. `environment` changes what the program gets from yours: `"NAME=value"` sets, `"NAME"` removes. `PtyFolder` is the folder the program is in now (Linux only).

@@ -75,7 +75,26 @@ CommandLine :: proc(command: []string) -> string {
     return strings.to_string(builder)
 }
 
-// The environment of this program plus the entries, as the double zero terminated block CreateProcessW takes (UTF-16, temp memory).
+// True when the line of an environment block ("NAME=value") is about a name one of the changes names. Names do not differ by case on Windows. A line may start
+// with `=` (the folders of the drives): the name ends at the next one.
+@(private)
+Changed :: proc(line: []u16, changes: []string) -> bool {
+    text, _ := windows.utf16_to_utf8(line, context.temp_allocator)
+    end: int = strings.index_byte(text[min(1, len(text)):], '=')
+    name: string = text[:end + 1] if end >= 0 else text
+    for change in changes {
+        other: string = change
+        if equals := strings.index_byte(change, '='); equals >= 0 {
+            other = change[:equals]
+        }
+        if strings.equal_fold(name, other) {
+            return true
+        }
+    }
+    return false
+}
+
+// The environment of this program with the changes, as the double zero terminated block CreateProcessW takes (UTF-16, temp memory).
 @(private)
 EnvironmentBlock :: proc(extra: []string) -> []u16 {
     block: [dynamic]u16 = make([dynamic]u16, context.temp_allocator)
@@ -84,16 +103,22 @@ EnvironmentBlock :: proc(extra: []string) -> []u16 {
         current: [^]u16 = ([^]u16)(strings_block)
         at: int
         for current[at] != 0 {
+            start: int = at
             for current[at] != 0 {
-                append(&block, current[at])
                 at += 1
             }
-            append(&block, 0)
+            if !Changed(current[start:at], extra) {
+                append(&block, ..current[start:at])
+                append(&block, 0)
+            }
             at += 1
         }
         windows.FreeEnvironmentStringsW(strings_block)
     }
     for entry in extra {
+        if strings.index_byte(entry, '=') < 0 {
+            continue                                     // only removes
+        }
         text: []u16 = windows.utf8_to_utf16(entry, context.temp_allocator)
         append(&block, ..text)
         append(&block, 0)
@@ -273,4 +298,9 @@ NativeClose :: proc(p: ^Pty) {
     windows.CloseHandle(p.input)
     windows.CloseHandle(p.process)
     windows.CloseHandle(p.thread)
+}
+
+@(private)
+NativeFolder :: proc(p: ^Pty) -> (folder: string, ok: bool) {
+    return "", false                                     // only the memory of the program has it; shells that say it themselves (OSC 7) are heard
 }

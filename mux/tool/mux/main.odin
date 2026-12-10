@@ -121,6 +121,8 @@ Serve :: proc(name: string, config: string) -> int {
         fmt.eprintln(reason)
         return 1
     }
+    // like tmux's server it does not stay in the folder it was started from (on Windows a program's folder cannot be removed); panes get their folder from clients
+    _ = os.set_working_directory(Home())
     mux.DaemonRun(d)
     mux.DaemonDestroy(d)
     return 0

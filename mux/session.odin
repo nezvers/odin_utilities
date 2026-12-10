@@ -10,6 +10,8 @@ SESSION_WINDOWS_MAX :: 32
 // A session: windows with numbers (tmux's winlinks: the number is the window's place in the session, not its identity), the one that is current, and the
 // stack of the windows that were current before (tmux's `lastw`). `windows` is sorted by number. The windows are allocated; they never move.
 Session :: struct {
+    folder: string,                                      // where new windows and panes start (owned), "": where the server is
+    environment: Environment,                            // what its programs get over the server's environment
     windows: [SESSION_WINDOWS_MAX]^Window,
     count: int,
     current: ^Window,
@@ -37,12 +39,13 @@ SessionInit :: proc(s: ^Session, columns: int, rows: int, command: []string, his
     s.server = &s.own_server
     s.own_server.sessions[0] = s
     s.own_server.count = 1
+    s.environment.allocator = allocator
     return SessionStart(s)
 }
 
 // Gives a session its options and its first window (the server has put it in its list).
 @(private)
-SessionStart :: proc(s: ^Session) -> bool {
+SessionStart :: proc(s: ^Session, start: PaneStart = {}) -> bool {
     s.global = &s.server.global
     OptionsInit(&s.options, s.global, s.allocator)
     s.id = s.server.next_session_id
@@ -50,7 +53,7 @@ SessionStart :: proc(s: ^Session) -> bool {
     if s.name == "" {
         s.name = strings.clone("0", s.allocator)        // the first session of a server of its own is named like tmux names it
     }
-    window, _ := SessionNewWindow(s, -1, "", nil, true)
+    window, _ := SessionNewWindow(s, -1, "", nil, true, start)
     return window != nil
 }
 
@@ -93,7 +96,7 @@ SessionShuffleUp :: proc(s: ^Session, window: ^Window, before: bool) -> int {
 
 // A new window with one pane running `command` (the session's when nil). `index` -1 takes the lowest free number, else that number must be free. The new
 // window becomes the current one when `focus` is set (tmux's `new-window` without `-d`). `reason` says why not.
-SessionNewWindow :: proc(s: ^Session, index: int, name: string, command: []string, focus: bool) -> (window: ^Window, reason: string) {
+SessionNewWindow :: proc(s: ^Session, index: int, name: string, command: []string, focus: bool, start: PaneStart = {}) -> (window: ^Window, reason: string) {
     if s.count >= SESSION_WINDOWS_MAX {
         return nil, "too many windows"
     }
@@ -104,7 +107,7 @@ SessionNewWindow :: proc(s: ^Session, index: int, name: string, command: []strin
         return nil, "index in use"
     }
     window = new(Window, s.allocator)
-    if !WindowInit(window, s.columns, s.rows, command if command != nil else s.command, s.history_lines, s.allocator, &s.server.next_pane_id, &s.server.next_point) {
+    if !WindowInit(window, s.columns, s.rows, command if command != nil else s.command, s.history_lines, s.allocator, &s.server.next_pane_id, &s.server.next_point, start) {
         free(window, s.allocator)
         return nil, "cannot start the program"
     }
@@ -275,6 +278,9 @@ SessionDestroy :: proc(s: ^Session) {
         SessionKillWindow(s, s.windows[s.count - 1], false)
     }
     OptionsDestroy(&s.options)
+    EnvironmentDestroy(&s.environment)
+    delete(s.folder, s.allocator)
+    s.folder = ""
     if s.embedded {
         ServerDestroy(&s.own_server)
     }
