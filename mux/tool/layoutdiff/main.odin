@@ -198,6 +198,8 @@ RandomStep :: proc(m: ^Model) -> Step {
     target: int = m.order[int(rand.int31_max(i32(len(m.order))))]
     command: string
     switch {
+    case m.window != nil && rand.int31_max(100) < 8:
+        command = fmt.tprintf("resize-pane -t %%%d -Z", target)
     case pick < 38 && len(m.order) < PANES_MAX:
         kind: mux.LayoutKind = .LEFT_RIGHT if rand.int31_max(2) == 0 else .TOP_BOTTOM
         before: bool = rand.int31_max(4) == 0
@@ -291,6 +293,13 @@ RandomStep :: proc(m: ^Model) -> Step {
         mux.LayoutParse(lay, text, m.order[:])
     }
     if m.window != nil {
+        // (not with `-d`: tmux leaves the new pane, which is not shown, at the size of the window until the layout changes next)
+        if strings.has_prefix(command, "split-window") && !strings.contains(command, " -d") && rand.int31_max(8) == 0 {
+            command = fmt.tprintf("%s -Z", command)
+        }
+        if strings.has_prefix(command, "select-layout") {
+            mux.WindowUnzoom(m.window)                   // tmux unzooms for a new layout (the command is not in our language yet)
+        }
         switch {
         case strings.has_prefix(command, "split-window"), strings.has_prefix(command, "kill-pane"), strings.has_prefix(command, "resize-pane"), strings.has_prefix(command, "select-pane"):
             context_: mux.CommandContext = {session = m.session, window = m.window, bindings = &m.bindings}
@@ -335,7 +344,7 @@ SelectStep :: proc(m: ^Model) -> Step {
     target: int = m.order[int(rand.int31_max(i32(len(m.order))))]
     names: [5]string = {"", "-L", "-R", "-U", "-D"}
     flag: string = names[int(rand.int31_max(5))]
-    command: string = fmt.tprintf("select-pane -t %%%d %s", target, flag)
+    command: string = fmt.tprintf("select-pane -t %%%d %s%s", target, flag, " -Z" if rand.int31_max(3) == 0 else "")
     context_: mux.CommandContext = {session = m.session, window = m.window, bindings = &m.bindings}
     mux.CommandRunText(&context_, command)
     dump: string = strings.clone(mux.LayoutDump(&m.window.layout))
@@ -355,6 +364,7 @@ FORMATS :: [?]string{
     "#{W:#{window_index}#{?window_active,*,}#{?window_last_flag,-,} ,[#{window_index}] }",
     "#{P:#{pane_id}:#{pane_index}:#{pane_width}x#{pane_height},[#{pane_id}] }",
     "#{?#{==:#{window_panes},1},one,many}#{e|+:#{window_index},#{pane_index}}#{=2:pane_id}#{p8:pane_id}|#{base-index}|#{s/%/P/:pane_id}#{?window_zoomed_flag,Z,}#{!=:#{pane_active},1}",
+    "#{window_visible_layout}:#{window_zoomed_flag}",
 }
 
 // The window numbers of the session as tmux's list-windows prints them: * for the current window, - for the last one.

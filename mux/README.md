@@ -27,6 +27,10 @@ Ctrl+B then `[` (or PageUp) looks back through a pane's output while the program
 
 Bindings work as in tmux: `bind -T copy-mode-vi v send -X begin-selection`, `bind -n key command` without the prefix, `send-keys "ls" Enter`, `paste-buffer`, `set-buffer`, `show-buffer`. Not there: rectangle selection, jump to a character, marks, repeat counts typed before a key, and a buffer list.
 
+### Zoom
+
+Ctrl+B then `z` (`resize-pane -Z`) gives the active pane the whole window and back; the status line marks the window with `Z`. Another pane, a split or a closed pane ends it, as in tmux; `select-pane -Z` and `split-window -Z` keep it.
+
 ### Mouse
 
 `set -g mouse on` (off at first, as in tmux): click a pane or a window name, drag a border to resize, drag in a pane to select and copy, double or triple click for a word or a line, wheel to scroll back (on the status line: to change windows), middle click to paste. A program that asked for the mouse gets it instead. On Windows 10 the console host does not pass that request on, so there `mux` does not know that a program wants the mouse. While `mux` has the mouse, most terminals give their own selection back with Shift held. The mouse bindings cannot be changed yet.
