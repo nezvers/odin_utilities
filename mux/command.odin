@@ -397,7 +397,7 @@ CommandRun :: proc(c: ^CommandContext, words: []string) -> bool {
         switch words[0] {
         case "new-session", "new", "kill-server", "list-sessions", "ls", "bind-key", "bind", "unbind-key", "unbind", "source-file", "source", "set-option", "set", "set-window-option", "setw", "show-options", "show", "set-environment", "setenv", "show-environment", "showenv", "if-shell", "if", "run-shell", "run":
         case:
-            c.message = "no sessions"
+            c.message = "no sessions" if CommandKnown(words[0]) else fmt.tprintf("unknown command: %s", words[0])
             return false
         }
     }
@@ -413,6 +413,16 @@ CommandRun :: proc(c: ^CommandContext, words: []string) -> bool {
         server.client_homes[c.slot] = c.home if c.attached else nil
     }
     return ok
+}
+
+// A command of `CommandRunOne`: what has no session to work on yet is told apart from what does not exist.
+@(private)
+CommandKnown :: proc(name: string) -> bool {
+    NAMES :: " new-window neww select-window selectw next-window next previous-window prev last-window last kill-window killw rename-window renamew resize-window resizew " +
+        "split-window splitw kill-pane killp select-pane selectp resize-pane resizep kill-session rename-session rename has-session has switch-client switchc copy-mode " +
+        "send-keys send paste-buffer pasteb set-buffer setb show-buffer showb command-prompt confirm-before confirm display-message display list-windows lsw " +
+        "list-panes lsp show-window-options showw detach-client detach attach-session attach "
+    return strings.contains(NAMES, strings.concatenate({" ", name, " "}, context.temp_allocator))
 }
 
 @(private)
@@ -2153,6 +2163,15 @@ CommandSessionTest :: proc(t: ^testing.T) {
     defer SessionDestroy(&s)
     bindings: Bindings
     c: CommandContext = {session = &s, window = s.current, bindings = &bindings}
+    // before there is a session (the configuration of a server) what needs one is told apart from what is no command
+    bare: Server
+    ServerInit(&bare, context.allocator)
+    defer ServerDestroy(&bare)
+    early: CommandContext = {server = &bare, bindings = &bindings}
+    testing.expect(t, !CommandRunText(&early, "split-window"))
+    testing.expect_value(t, early.message, "no sessions")
+    testing.expect(t, !CommandRunText(&early, "nonsense"))
+    testing.expect_value(t, early.message, "unknown command: nonsense")
     list :: proc(c: ^CommandContext) -> string {
         CommandRunText(c, "list-sessions -F '#{session_name}|#{session_id}|#{session_windows}|#{pane_id}|#{window_id}'")
         text, _ := strings.replace_all(c.message, "\n", " ", context.temp_allocator)
