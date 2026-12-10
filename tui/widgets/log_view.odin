@@ -103,6 +103,16 @@ LogClear :: proc(state: ^LogState) {
     LogFollow(state)
 }
 
+// Takes the newest lines away again, from line `number` on (as counted by `state.appended`): for what is drawn anew while it grows, a table say.
+LogTruncate :: proc(state: ^LogState, number: int) {
+    for state.count > 0 && state.appended > max(number, 0) {
+        state.write = state.entries[(state.head + state.count - 1) % len(state.entries)].start
+        state.count -= 1
+        state.appended -= 1
+        state.unseen = max(state.unseen - 1, 0)
+    }
+}
+
 LogFollow :: proc(state: ^LogState) {
     state.paused = false
     state.unseen = 0
@@ -700,6 +710,20 @@ LogViewTest :: proc(t: ^testing.T) {
     LogAppend(&log, "0123456789012345678901234567890123456789012345678901234567890123456789")   // longer than the buffer: cut
     testing.expect_value(t, log.count, 1)
     testing.expect_value(t, len(LogText(&log, 1)), 64)
+
+    // the newest lines taken away again, also across the end of the byte buffer
+    small: LogState
+    small_bytes: [16]u8
+    slots: [8]LogEntry
+    LogInit(&small, small_bytes[:], slots[:])
+    LogAppend(&small, "aaaaaa\nbbbbbb")
+    LogAppend(&small, "cccccc")                          // goes to the front, "aaaaaa" is dropped
+    LogTruncate(&small, 2)
+    testing.expect(t, LogCount(&small) == 1 && small.appended == 2)
+    testing.expect_value(t, LogText(&small, 1), "bbbbbb")
+    LogAppend(&small, "dddddd")
+    testing.expect_value(t, LogText(&small, 1), "bbbbbb")
+    testing.expect_value(t, LogText(&small, 2), "dddddd")
 
     // wrapped rows indented
     LogClear(&log)
