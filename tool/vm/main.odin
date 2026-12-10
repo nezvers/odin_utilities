@@ -94,7 +94,7 @@ Run :: proc(command: []string, show: bool = true) -> (code: int, output: string)
 SshArguments :: proc(command: string) -> []string {
     key: string = fmt.tprintf("%s/key", VmDir())
     result: []string = make([]string, 15, context.temp_allocator)
-    copy(result, []string{"ssh", "-i", key, "-p", SSH_PORT, "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=NUL" if ODIN_OS == .Windows else "UserKnownHostsFile=/dev/null",
+    copy(result, []string{"ssh", "-i", key, "-p", SSH_PORT, "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
         "-o", "LogLevel=ERROR", "-o", "ConnectTimeout=8", "dev@127.0.0.1", command})
     return result
 }
@@ -317,7 +317,7 @@ Test :: proc(packages: []string) -> int {
         }
         key: string = fmt.tprintf("%s/key", VmDir())
         // a copy first: a file handle given as stdin did not reach the remote command on Windows
-        copied, _ := Run({"scp", "-i", key, "-P", SSH_PORT, "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=NUL" if ODIN_OS == .Windows else "UserKnownHostsFile=/dev/null",
+        copied, _ := Run({"scp", "-i", key, "-P", SSH_PORT, "-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
             "-o", "LogLevel=ERROR", file, "dev@127.0.0.1:/tmp/local.patch"})
         if copied != 0 || Ssh("cd ~/odin_utilities && git apply --whitespace=nowarn /tmp/local.patch") != 0 {
             fmt.println("the uncommitted changes did not apply (new files are not sent: commit them first)")
