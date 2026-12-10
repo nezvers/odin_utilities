@@ -1,0 +1,525 @@
+package mux
+
+import "core:fmt"
+import "core:mem"
+import "core:os"
+import "core:strings"
+import "core:testing"
+import "core:thread"
+import "core:time"
+import tui "../tui"
+import vt_lib "../vt"
+
+// The server: it owns the sessions and the programs in them, and draws for every client attached to it. One thread: it looks at the connections and the programs,
+// draws what changed, and sleeps a few milliseconds.
+
+DAEMON_COLUMNS_MAX :: 500
+DAEMON_ROWS_MAX :: 200
+DAEMON_PREFIXED_STATUS_MS :: 1000                        // the status line is drawn again this often (formats can show what changes by itself)
+
+DaemonClient :: struct {
+    wire: Wire,
+    ctx: CommandContext,
+    screen: tui.Tui,
+    memory: tui.MemoryBackend,
+    cells: []tui.Cell,
+    output: [32 * 1024]byte,
+    events: [256]tui.Event,
+    paste: [8192]byte,
+    clusters: [256]tui.Cluster,
+    links: [64]tui.Link,
+    attached: bool,
+    leaving: bool,                                       // the last words are on their way
+    prefix: bool,
+    message: string,                                     // shown instead of the status line until a key comes
+    dirty: bool,
+}
+
+Daemon :: struct {
+    listener: IpcListener,
+    server: Server,
+    bindings: Bindings,
+    clients: [SERVER_CLIENTS_MAX]^DaemonClient,
+    config_errors: strings.Builder,                      // what the configuration could not do, shown to the first client
+    had_session: bool,
+    quit: bool,
+    allocator: mem.Allocator,
+}
+
+// Starts to listen under `name` (the socket name, like `tmux -L`). `command` is what a new session runs when none is named, `config` a tmux configuration file
+// (empty: none) that runs now, before there is a session, as tmux does it.
+DaemonInit :: proc(d: ^Daemon, name: string, command: []string, history_lines: int, config: string, allocator: mem.Allocator) -> (reason: string, ok: bool) {
+    d^ = {allocator = allocator}
+    reason, ok = IpcListen(&d.listener, name)
+    if !ok {
+        return
+    }
+    ServerInit(&d.server, allocator)
+    d.server.command = command
+    d.server.history_lines = history_lines
+    base: CommandContext = {server = &d.server, bindings = &d.bindings}
+    CommandRunText(&base, "bind-key d detach-client")    // `DEFAULT_BINDINGS` has it; commands that need no session run without one
+    CommandRunText(&base, DEFAULT_BINDINGS)
+    d.config_errors = strings.builder_make(allocator)
+    if config != "" {
+        data, error := os.read_entire_file(config, context.temp_allocator)
+        if error == nil {
+            CommandRunConfig(&base, string(data), &d.config_errors)
+        } else {
+            fmt.sbprintfln(&d.config_errors, "%s: no such file", config)
+        }
+    }
+    return "", true
+}
+
+DaemonDestroy :: proc(d: ^Daemon) {
+    for client, i in d.clients {
+        if client != nil {
+            DaemonDrop(d, i)
+        }
+    }
+    IpcListenerClose(&d.listener)
+    ServerDestroy(&d.server)
+    strings.builder_destroy(&d.config_errors)
+}
+
+@(private)
+DaemonDrop :: proc(d: ^Daemon, slot: int) {
+    client: ^DaemonClient = d.clients[slot]
+    d.server.client_homes[slot] = nil
+    if client.attached {
+        tui.TuiClose(&client.screen)
+        tui.MemoryBackendDestroy(&client.memory)
+    }
+    delete(client.cells, d.allocator)
+    WireClose(&client.wire)
+    delete(client.message, d.allocator)
+    free(client, d.allocator)
+    d.clients[slot] = nil
+}
+
+// Sends the client away: it prints `message` after it gave its terminal back.
+@(private)
+DaemonLeave :: proc(d: ^Daemon, slot: int, message: string) {
+    client: ^DaemonClient = d.clients[slot]
+    if client.attached {
+        tui.TuiClose(&client.screen)                     // the modes it set are taken back on the client's terminal
+        DaemonFlushScreen(client)
+        tui.MemoryBackendDestroy(&client.memory)
+        client.attached = false
+    }
+    d.server.client_homes[slot] = nil
+    client.ctx.home = nil
+    WireSend(&client.wire, .EXIT, transmute([]byte)message)
+    client.leaving = true
+}
+
+@(private)
+DaemonFlushScreen :: proc(client: ^DaemonClient) {
+    for from := 0; from < len(client.memory.written); from += PROTOCOL_PAYLOAD_MAX / 2 {
+        WireSend(&client.wire, .OUTPUT, client.memory.written[from:min(from + PROTOCOL_PAYLOAD_MAX / 2, len(client.memory.written))])
+    }
+    clear(&client.memory.written)
+}
+
+@(private)
+DaemonSetMessage :: proc(d: ^Daemon, client: ^DaemonClient, text: string) {
+    delete(client.message, d.allocator)
+    client.message = strings.clone(text, d.allocator) if text != "" else ""
+    client.ctx.message = ""
+    client.dirty = true
+}
+
+@(private)
+DaemonResize :: proc(client: ^DaemonClient, columns: int, rows: int) {
+    client.ctx.columns = clamp(columns, 1, DAEMON_COLUMNS_MAX)
+    client.ctx.rows = clamp(rows, 1, DAEMON_ROWS_MAX)
+    if client.attached {
+        client.memory.columns, client.memory.rows = client.ctx.columns, client.ctx.rows
+        tui.TuiPoll(&client.screen, 0)
+        for {
+            if _, has := tui.TuiNextEvent(&client.screen); !has {
+                break
+            }
+        }
+    }
+    client.dirty = true
+}
+
+// The sessions a client looks at take its size (the last one that said it wins, as tmux's `window-size latest`).
+@(private)
+DaemonFit :: proc(client: ^DaemonClient) {
+    home: ^Session = client.ctx.home
+    if home == nil {
+        return
+    }
+    columns: int = client.ctx.columns
+    rows: int = max(client.ctx.rows - StatusRows(home), 1)
+    if home.columns != columns || home.rows != rows {
+        SessionResize(home, columns, rows)
+    }
+}
+
+@(private)
+DaemonAttach :: proc(d: ^Daemon, slot: int, payload: []byte) {
+    client: ^DaemonClient = d.clients[slot]
+    if client.attached || len(payload) < 4 {
+        return
+    }
+    columns, rows := SizeFrom(payload)
+    client.ctx = {server = &d.server, bindings = &d.bindings, slot = slot, attached = true}
+    DaemonResize(client, columns, rows)
+    ok: bool = CommandRunText(&client.ctx, string(payload[4:]))
+    d.had_session = d.had_session || d.server.count > 0
+    if !ok || client.ctx.home == nil {
+        DaemonLeave(d, slot, client.ctx.message if client.ctx.message != "" else "no sessions")
+        return
+    }
+    client.cells = make([]tui.Cell, 2 * DAEMON_COLUMNS_MAX * DAEMON_ROWS_MAX, d.allocator)
+    tui.MemoryBackendInit(&client.memory, client.ctx.columns, client.ctx.rows, d.allocator)
+    reason, opened := tui.TuiInit(&client.screen, {
+        backend = tui.TuiMemoryBackend(&client.memory),
+        options = {.ALT_SCREEN, .SYNC_UPDATE},           // the client's terminal is set up by the client
+        cells = client.cells,
+        output = client.output[:],
+        events = client.events[:],
+        paste = client.paste[:],
+        clusters = client.clusters[:],
+        links = client.links[:],
+    })
+    if !opened {
+        DaemonLeave(d, slot, reason)
+        return
+    }
+    client.attached = true
+    client.dirty = true
+    if len(d.config_errors.buf) > 0 {
+        DaemonSetMessage(d, client, strings.to_string(d.config_errors))
+        strings.builder_reset(&d.config_errors)
+    } else {
+        DaemonSetMessage(d, client, client.ctx.message)
+    }
+}
+
+@(private)
+DaemonCommand :: proc(d: ^Daemon, slot: int, text: string) {
+    c: CommandContext = {server = &d.server, bindings = &d.bindings, slot = slot}
+    ok: bool = CommandRunText(&c, text)
+    d.had_session = d.had_session || d.server.count > 0
+    d.quit = d.quit || c.kill_server
+    reply: []byte = make([]byte, 1 + len(c.message), context.temp_allocator)
+    reply[0] = u8(ok)
+    copy(reply[1:], c.message)
+    WireSend(&d.clients[slot].wire, .REPLY, reply)
+}
+
+// A session a client looked at is gone: what `detach-on-destroy` says (off: the one used last, else the client leaves).
+@(private)
+DaemonCheckHomes :: proc(d: ^Daemon) {
+    for client, slot in d.clients {
+        if client == nil || client.leaving || !client.attached {
+            continue
+        }
+        alive, last_alive: bool
+        for i in 0 ..< d.server.count {
+            alive = alive || d.server.sessions[i] == client.ctx.home
+            last_alive = last_alive || d.server.sessions[i] == client.ctx.last_session
+        }
+        if !last_alive {
+            client.ctx.last_session = nil
+        }
+        if alive {
+            continue
+        }
+        other: ^Session = ServerNewest(&d.server, nil)
+        if other != nil && OptionNumber(&d.server.global, "detach-on-destroy") == 0 {
+            client.ctx.home, client.ctx.session = other, other
+            client.dirty = true
+        } else {
+            client.ctx.home = nil
+            DaemonLeave(d, slot, "[exited]")
+        }
+    }
+}
+
+@(private)
+DaemonHandle :: proc(d: ^Daemon, slot: int, kind: MessageKind, payload: []byte) {
+    client: ^DaemonClient = d.clients[slot]
+    #partial switch kind {
+    case .ATTACH, .COMMAND:
+        if len(payload) < 1 || payload[0] != PROTOCOL_VERSION {
+            if kind == .ATTACH {
+                DaemonLeave(d, slot, PROTOCOL_MISMATCH)
+            } else {
+                reply: []byte = make([]byte, 1 + len(PROTOCOL_MISMATCH), context.temp_allocator)
+                copy(reply[1:], PROTOCOL_MISMATCH)
+                WireSend(&client.wire, .REPLY, reply)
+            }
+        } else if kind == .ATTACH {
+            DaemonAttach(d, slot, payload[1:])
+        } else {
+            DaemonCommand(d, slot, string(payload[1:]))
+        }
+    case:
+        event, ok := EventDecode(kind, payload)
+        if !ok || !client.attached {
+            return
+        }
+        #partial switch e in event {
+        case tui.Key:
+            DaemonSetMessage(d, client, "")
+            ClientKey(&client.ctx, e, &client.prefix)
+            if client.ctx.kill_server {
+                d.quit = true
+            } else if client.ctx.quit {
+                DaemonLeave(d, slot, fmt.tprintf("[detached (from session %s)]", client.ctx.home.name) if client.ctx.home != nil else "[exited]")
+            } else if client.ctx.message != "" {
+                DaemonSetMessage(d, client, client.ctx.message)
+            }
+        case tui.Paste:
+            if client.ctx.home != nil {
+                PanePaste(WindowActive(client.ctx.home.current), e.text)
+            }
+        case tui.Resize:
+            DaemonResize(client, e.columns, e.rows)
+        }
+    }
+}
+
+@(private)
+DaemonDraw :: proc(client: ^DaemonClient) {
+    if len(client.wire.outbound) > PROTOCOL_BACKLOG_MAX {
+        return                                           // it is behind: it is drawn when it has read what it has
+    }
+    client.dirty = false
+    home: ^Session = client.ctx.home
+    tui.TuiClear(&client.screen)
+    SessionDraw(home, &client.screen, client.message)
+    tui.TuiPresent(&client.screen)
+    DaemonFlushScreen(client)
+}
+
+// One round: new connections, what the clients say, what the programs say, the screens. False when the server ends.
+DaemonStep :: proc(d: ^Daemon, redraw_all: bool) -> bool {
+    for {
+        conn, ok := IpcAccept(&d.listener)
+        if !ok {
+            break
+        }
+        slot: int = -1
+        for client, i in d.clients {
+            if client == nil {
+                slot = i
+                break
+            }
+        }
+        if slot < 0 {
+            conn := conn
+            IpcClose(&conn)
+            break
+        }
+        d.clients[slot] = new(DaemonClient, d.allocator)
+        d.clients[slot].wire = {conn = conn}
+    }
+    changed: bool = redraw_all
+    for client, slot in d.clients {
+        if client == nil {
+            continue
+        }
+        WirePoll(&client.wire)
+        for !client.leaving {
+            kind, payload, ok := WireNext(&client.wire)
+            if !ok {
+                break
+            }
+            DaemonHandle(d, slot, kind, payload)
+            changed = true
+        }
+    }
+    changed = ServerPump(&d.server) || changed
+    DaemonCheckHomes(d)
+    for client, slot in d.clients {
+        if client == nil {
+            continue
+        }
+        if client.attached && !client.leaving {
+            client.dirty = client.dirty || changed
+            DaemonFit(client)
+            if client.dirty {
+                DaemonDraw(client)
+            }
+        }
+        WirePoll(&client.wire)
+        // gone when the other side is, or when its last words are out (a REPLY is read by a client that then closes)
+        if client.wire.dead || (client.leaving && len(client.wire.outbound) == 0) {
+            DaemonDrop(d, slot)
+        }
+    }
+    if d.had_session && d.server.count == 0 {
+        d.quit = true
+    }
+    return !d.quit
+}
+
+// Runs the server until `kill-server` or the last session ends (or until nobody made a session for a while).
+DaemonRun :: proc(d: ^Daemon) {
+    started: time.Time = time.now()
+    drawn: time.Time = started
+    for {
+        redraw: bool = time.since(drawn) > DAEMON_PREFIXED_STATUS_MS * time.Millisecond
+        if redraw {
+            drawn = time.now()
+        }
+        if !DaemonStep(d, redraw) {
+            break
+        }
+        free_all(context.temp_allocator)
+        if !d.had_session && time.since(started) > 20 * time.Second {
+            break
+        }
+        IpcSleep(5)
+    }
+    // say goodbye to the clients and give the words a moment to leave
+    for client, slot in d.clients {
+        if client != nil && !client.leaving {
+            DaemonLeave(d, slot, "[server exited]")
+        }
+    }
+    for _ in 0 ..< 100 {
+        waiting: bool
+        for client in d.clients {
+            if client != nil && !client.wire.dead {
+                WirePoll(&client.wire)
+                waiting = waiting || len(client.wire.outbound) > 0
+            }
+        }
+        if !waiting {
+            break
+        }
+        IpcSleep(5)
+    }
+}
+
+// A server and a client over a real connection, driven by hand (the server runs here, the client's side reads in the same thread).
+@(test)
+DaemonTest :: proc(t: ^testing.T) {
+    when ODIN_OS == .Windows {
+        command: []string = {"cmd", "/k"}
+    } else {
+        command: []string = {"/bin/sh"}
+    }
+    name: string = fmt.tprintf("test-%d", os.get_pid())
+    d: ^Daemon = new(Daemon)
+    defer free(d)
+    config: string = fmt.tprintf("%s/mux_test_%d.conf", os.temp_dir(context.temp_allocator) or_else ".", os.get_pid())
+    testing.expect(t, os.write_entire_file(config, "set -g base-index 1\n") == nil)
+    defer os.remove(config)
+    reason, ok := DaemonInit(d, name, command, 50, config, context.allocator)
+    testing.expect(t, ok, reason)
+    if !ok {
+        return
+    }
+    defer DaemonDestroy(d)
+    second: ^Daemon = new(Daemon)
+    defer free(second)
+    _, again := DaemonInit(second, name, command, 50, "", context.allocator)
+    testing.expect(t, !again)                            // the name is taken
+
+    // a client attaches with a new session
+    client: Wire
+    conn, connected := IpcConnect(name)
+    testing.expect(t, connected)
+    client.conn = conn
+    defer WireClose(&client)
+    size: [4]byte = SizeBytes(60, 10)
+    WireSend(&client, .ATTACH, CommandPayload("new-session -s work", size[:]))
+
+    // the client's terminal: an emulator that takes what the server sends
+    cells: []tui.Cell = make([]tui.Cell, 2 * 80 * 20)
+    defer delete(cells)
+    replies: [256]byte
+    terminal: vt_lib.Vt
+    testing.expect(t, vt_lib.VtInit(&terminal, {columns = 60, rows = 10, cells = cells, replies = replies[:]}))
+
+    // runs the server until the client's screen (or what else came) has the text
+    seen: strings.Builder = strings.builder_make()
+    defer strings.builder_destroy(&seen)
+    until :: proc(d: ^Daemon, client: ^Wire, seen: ^strings.Builder, text: string, terminal: ^vt_lib.Vt = nil) -> bool {
+        started: time.Time = time.now()
+        for time.since(started) < 10 * time.Second {
+            DaemonStep(d, false)
+            WirePoll(client)
+            for {
+                kind, payload, has := WireNext(client)
+                if !has {
+                    break
+                }
+                if kind == .OUTPUT && terminal != nil {
+                    vt_lib.VtWrite(terminal, payload)
+                } else if kind == .OUTPUT || kind == .EXIT || kind == .REPLY {
+                    strings.write_bytes(seen, payload)
+                }
+            }
+            if terminal != nil {
+                for y in 0 ..< terminal.rows {
+                    if strings.contains(vt_lib.VtRowText(terminal, y), text) {
+                        return true
+                    }
+                }
+            } else if strings.contains(strings.to_string(seen^), text) {
+                return true
+            }
+            thread.yield()
+            IpcSleep(2)
+        }
+        return false
+    }
+    testing.expect(t, until(d, &client, &seen, "[work] ", &terminal))
+    testing.expect_value(t, d.server.count, 1)
+    testing.expect_value(t, d.server.sessions[0].windows[0].index, 1)       // the configuration ran before the session was made
+    testing.expect_value(t, d.server.sessions[0].columns, 60)
+    testing.expect_value(t, d.server.sessions[0].rows, 9)           // less the status line
+
+    // keys reach the program
+    for r in "echo mux$((1))\r" {
+        EventSend(&client, tui.Key{code = .ENTER} if r == '\r' else tui.Key{code = .CHARACTER, character = r})
+    }
+    testing.expect(t, until(d, &client, &seen, "echo mux", &terminal))
+
+    // a size change reaches the windows
+    EventSend(&client, tui.Resize{80, 20})
+    started: time.Time = time.now()
+    for d.server.sessions[0].rows != 19 && time.since(started) < 10 * time.Second {
+        DaemonStep(d, false)
+        WirePoll(&client)
+        IpcSleep(2)
+    }
+    testing.expect_value(t, d.server.sessions[0].rows, 19)
+
+    // a command from outside
+    other: Wire
+    conn, connected = IpcConnect(name)
+    testing.expect(t, connected)
+    other.conn = conn
+    defer WireClose(&other)
+    reply: strings.Builder = strings.builder_make()
+    defer strings.builder_destroy(&reply)
+    WireSend(&other, .COMMAND, CommandPayload("list-sessions -F '#{session_name}:#{session_attached}'"))
+    testing.expect(t, until(d, &other, &reply, "work:1"))      // `until` also writes what `other` still has to send
+
+    // the prefix and `d` detach, the session stays
+    EventSend(&client, tui.Key{code = .CHARACTER, character = 'b', modifiers = {.CTRL}})
+    EventSend(&client, tui.Key{code = .CHARACTER, character = 'd'})
+    testing.expect(t, until(d, &client, &seen, "[detached (from session work)]"))
+    testing.expect_value(t, d.server.count, 1)
+    testing.expect(t, !d.quit)
+
+    strings.builder_reset(&reply)
+    WireSend(&other, .COMMAND, CommandPayload("kill-server"))
+    started = time.now()
+    for DaemonStep(d, false) && time.since(started) < 5 * time.Second {
+        WirePoll(&other)
+        IpcSleep(2)
+    }
+    testing.expect(t, d.quit)
+}

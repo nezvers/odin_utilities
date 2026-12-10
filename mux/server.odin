@@ -4,6 +4,7 @@ import "core:mem"
 import "core:strings"
 
 SERVER_SESSIONS_MAX :: 32
+SERVER_CLIENTS_MAX :: 16
 
 // The sessions of one server (tmux's global `sessions` tree, sorted by name) and what all of them share: the numbers of panes (%N), windows (@N) and sessions
 // ($N), the counter of active points, and the global options (`set-option -g`). A session made by `SessionInit` has a server of its own with itself in it.
@@ -15,7 +16,9 @@ Server :: struct {
     next_window_id: int,
     next_session_id: int,
     next_point: int,                                      // see Window.points
-    client_session: ^Session,                             // the session the client looks at (`session_attached`), nil without a client
+    client_homes: [SERVER_CLIENTS_MAX]^Session,           // the session each attached client looks at (`session_attached` counts them)
+    command: []string,                                    // what a new session runs when none was named (a server without sessions has no other source)
+    history_lines: int,
     activity: int,                                        // counts the uses of sessions, `Session.activity` is a value of it
     allocator: mem.Allocator,
 }

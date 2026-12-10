@@ -818,7 +818,11 @@ FormatFind :: proc(ctx: FormatContext, name: string) -> (value: string, ok: bool
         case "session_windows":
             return fmt.tprintf("%d", s.count), true
         case "session_attached":
-            return Flag(s.server.client_session == s), true
+            attached: int
+            for home in s.server.client_homes {
+                attached += 1 if home == s else 0
+            }
+            return fmt.tprintf("%d", attached), true
         case "session_grouped", "session_many_attached", "session_marked", "session_alert":
             return "0", true
         }
