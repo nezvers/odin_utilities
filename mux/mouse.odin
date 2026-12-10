@@ -64,17 +64,10 @@ MouseFind :: proc(w: ^Window, x: int, y: int) -> (index: int, border: bool, vert
 // The window whose name is at column `x` of the status line (`SessionDraw` writes them), nil when none is.
 @(private)
 StatusWindowAt :: proc(s: ^Session, x: int, columns: int) -> ^Window {
-    _, _, at, right_at := StatusParts(s, columns)
-    if x >= right_at {
-        return nil
-    }
-    for w in s.windows[:s.count] {
-        format: string = "#{T:window-status-current-format}" if w == s.current else "#{T:window-status-format}"
-        width: int = tui.TuiTextWidth(StatusText(FormatExpand({s, w, -1}, format)))
-        if x >= at && x < at + width {
-            return w
+    for part in StatusParts(s, columns) {
+        if part.window != nil && x >= part.from && x < part.to {
+            return part.window
         }
-        at += width + 1
     }
     return nil
 }
