@@ -283,6 +283,8 @@ SessionDestroy :: proc(s: ^Session) {
     EnvironmentDestroy(&s.environment)
     delete(s.folder, s.allocator)
     s.folder = ""
+    delete(s.name, s.allocator)
+    s.name = ""
     if s.embedded {
         ServerDestroy(&s.own_server)
     }

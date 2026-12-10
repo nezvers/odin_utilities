@@ -104,8 +104,8 @@ Changed :: proc(line: []u16, changes: []string) -> bool {
     return false
 }
 
-// The environment of this program with the changes, as the double zero terminated block CreateProcessW takes (UTF-16, temp memory).
-@(private)
+// The environment of this program with the changes, as the double zero terminated block CreateProcessW takes (UTF-16, temp memory). Also for a program started
+// without a pseudo console.
 EnvironmentBlock :: proc(extra: []string) -> []u16 {
     block: [dynamic]u16 = make([dynamic]u16, context.temp_allocator)
     strings_block: windows.LPWCH = windows.GetEnvironmentStringsW()
