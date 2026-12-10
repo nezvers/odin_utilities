@@ -292,6 +292,10 @@ CommandContext :: struct {
     home: ^Session,                                      // the session of the client: `session` goes back to it for every command (set by the first command, changed by switch-client and new-session)
     last_session: ^Session,                              // the one before (`switch-client -l`)
     attached: bool,                                      // a client is looking (tmux's `session_attached`)
+    server: ^Server,                                     // for a server that may have no session yet (`session` is nil then)
+    slot: int,                                           // which client this is (`Server.client_homes`)
+    columns, rows: int,                                  // the size of the client's terminal, 0 when it is not known
+    kill_server: bool,                                   // `kill-server` ran
     window: ^Window,                                     // what the command works on: the current window, or the one a `-t` named
     bindings: ^Bindings,
     quit: bool,                                          // detach-client or kill-server ran
@@ -354,16 +358,29 @@ CommandRunText :: proc(c: ^CommandContext, text: string) -> bool {
 
 // Runs one command (`words[0]` is its name, aliases of tmux work).
 CommandRun :: proc(c: ^CommandContext, words: []string) -> bool {
+    if c.home != nil {
+        c.session = c.home
+    } else if c.session == nil && c.server != nil {
+        c.session = ServerNewest(c.server, nil)          // a command from outside works on the session used last
+    }
+    if c.session == nil && c.server != nil {
+        switch words[0] {
+        case "new-session", "new", "kill-server", "list-sessions", "ls", "bind-key", "bind", "unbind-key", "unbind", "source-file", "source", "set-option", "set", "set-window-option", "setw", "show-options", "show":
+        case:
+            c.message = "no sessions"
+            return false
+        }
+    }
     if c.session != nil {
         if c.home == nil {
             c.home = c.session
         }
-        c.session = c.home
         c.window = c.session.current
     }
     ok: bool = CommandRunOne(c, words)
-    if c.home != nil && c.home.server != nil {
-        c.home.server.client_session = c.home if c.attached else nil
+    server: ^Server = c.server if c.server != nil else (c.home.server if c.home != nil else nil)
+    if server != nil {
+        server.client_homes[c.slot] = c.home if c.attached else nil
     }
     return ok
 }
@@ -419,9 +436,14 @@ CommandRunOne :: proc(c: ^CommandContext, words: []string) -> bool {
         return CmdBindKey(c, args)
     case "unbind-key", "unbind":
         return CmdUnbindKey(c, args)
-    case "detach-client", "detach", "kill-server":
+    case "detach-client", "detach":
         c.quit = true
         return true
+    case "kill-server":
+        c.quit, c.kill_server = true, true
+        return true
+    case "attach-session", "attach":
+        return CmdAttachSession(c, args)
     }
     c.message = fmt.tprintf("unknown command: %s", name)
     return false
@@ -944,6 +966,9 @@ CmdRenameWindow :: proc(c: ^CommandContext, args: []string) -> bool {
 // The set of options a command works on: `-g` the session's (the global one), else the window's for a window option and the session's for the rest.
 @(private)
 OptionsFor :: proc(c: ^CommandContext, a: ^Arguments, name: string, window_command: bool) -> (set: ^Options, ok: bool) {
+    if a.present['g'] && c.session == nil && c.server != nil {
+        return &c.server.global, true                    // the configuration of a server that has no session yet
+    }
     if c.session == nil {
         c.message = "no session"
         return nil, false
@@ -1147,6 +1172,9 @@ CmdSourceFile :: proc(c: ^CommandContext, args: []string) -> bool {
 
 DISPLAY_DEFAULT :: "[#{session_name}] #{window_index}:#{window_name}, current pane #{pane_index} - (%H:%M %d-%b-%y)"
 LIST_WINDOWS_DEFAULT :: "#{window_index}: #{window_name}#{window_raw_flags} (#{window_panes} panes) [#{window_width}x#{window_height}] [layout #{window_layout}] #{window_id}#{?window_active, (active),}"
+LIST_WINDOWS_ALL :: "#{session_name}:#{window_index}: #{window_name}#{window_raw_flags} (#{window_panes} panes) [#{window_width}x#{window_height}] "
+LIST_PANES_SESSION :: "#{window_index}." + LIST_PANES_DEFAULT
+LIST_PANES_ALL :: "#{session_name}:#{window_index}." + LIST_PANES_DEFAULT
 LIST_PANES_DEFAULT :: "#{pane_index}: [#{pane_width}x#{pane_height}] [history #{history_size}/#{history_limit}, #{history_bytes} bytes] #{pane_id}#{?pane_active, (active),}#{?pane_dead, (dead),}"
 
 // The text a command prints goes to `c.message` (lines are joined with \n).
@@ -1168,11 +1196,11 @@ CmdNewSession :: proc(c: ^CommandContext, args: []string) -> bool {
         c.message = reason
         return false
     }
-    if c.session == nil {
+    if c.session == nil && c.server == nil {
         c.message = "no server"
         return false
     }
-    server: ^Server = c.session.server
+    server: ^Server = c.server if c.session == nil else c.session.server
     name: string
     if a.present['s'] {
         name, ok = ServerCheckName(FormatExpand({nil, nil, -1}, a.value['s']))        // tmux expands it without a session
@@ -1195,7 +1223,12 @@ CmdNewSession :: proc(c: ^CommandContext, args: []string) -> bool {
     }
     columns, rows: int = 80, 24
     if !a.present['d'] {
-        columns, rows = c.session.columns, c.session.rows       // a client looks at it: the size of its terminal
+        // a client looks at it: the size of its terminal, less the status line
+        if c.columns > 0 {
+            columns, rows = c.columns, max(c.rows - 1, 1)
+        } else if c.session != nil {
+            columns, rows = c.session.columns, c.session.rows
+        }
     }
     if a.present['x'] {
         columns, ok = ParseSize(a.value['x'], columns)
@@ -1212,7 +1245,7 @@ CmdNewSession :: proc(c: ^CommandContext, args: []string) -> bool {
         }
     }
     s: ^Session
-    s, reason = ServerNewSession(server, name, columns, rows, a.positional if len(a.positional) > 0 else c.session.command, c.session.history_lines, a.value['n'])
+    s, reason = ServerNewSession(server, name, columns, rows, a.positional if len(a.positional) > 0 else (c.session.command if c.session != nil else server.command), c.session.history_lines if c.session != nil else server.history_lines, a.value['n'])
     if s == nil {
         c.message = fmt.tprintf("create session failed: %s", reason)
         return false
@@ -1300,13 +1333,13 @@ CmdListSessions :: proc(c: ^CommandContext, args: []string) -> bool {
         c.message = reason
         return false
     }
-    if c.session == nil {
+    if c.session == nil && c.server == nil {
         c.message = "no server"
         return false
     }
     template: string = a.value['F'] if a.present['F'] else "#{session_name}: #{session_windows} windows#{?session_attached, (attached),}"
     out: strings.Builder = strings.builder_make(context.temp_allocator)
-    server: ^Server = c.session.server
+    server: ^Server = c.server if c.session == nil else c.session.server
     for i in 0 ..< server.count {
         s: ^Session = server.sessions[i]
         ListRow(&out, {s, s.current, -1}, template, a.value['f'])
@@ -1389,6 +1422,23 @@ CmdSwitchClient :: proc(c: ^CommandContext, args: []string) -> bool {
     return true
 }
 
+// `attach-session -t name`: the client looks at that session (the one used last without `-t`).
+@(private)
+CmdAttachSession :: proc(c: ^CommandContext, args: []string) -> bool {
+    a, reason, ok := ArgsParse("c:dEf:rt:x", args)
+    if !ok {
+        c.message = reason
+        return false
+    }
+    target: ^Session
+    target, ok = TargetSession(c, a.value['t'])
+    if !ok {
+        return false
+    }
+    SwitchTo(c, target)
+    return true
+}
+
 @(private)
 CmdDisplayMessage :: proc(c: ^CommandContext, args: []string) -> bool {
     a, reason, ok := ArgsParse("aCIlNpvc:d:t:F:", args)
@@ -1429,13 +1479,30 @@ CmdListWindows :: proc(c: ^CommandContext, args: []string) -> bool {
         c.message = "no session"
         return false
     }
-    template: string = a.value['F'] if a.present['F'] else LIST_WINDOWS_DEFAULT
+    template: string = a.value['F'] if a.present['F'] else (LIST_WINDOWS_ALL if a.present['a'] else LIST_WINDOWS_DEFAULT)
+    sessions, found := ListedSessions(c, &a, a.present['a'])
+    if !found {
+        return false
+    }
     out: strings.Builder = strings.builder_make(context.temp_allocator)
-    for i in 0 ..< c.session.count {
-        ListRow(&out, {c.session, c.session.windows[i], -1}, template, a.value['f'])
+    for session in sessions {
+        for i in 0 ..< session.count {
+            ListRow(&out, {session, session.windows[i], -1}, template, a.value['f'])
+        }
     }
     c.message = strings.to_string(out)
     return true
+}
+
+// The sessions a list is about (temp memory): all of the server's, else the one `-t` names.
+@(private)
+ListedSessions :: proc(c: ^CommandContext, a: ^Arguments, all: bool) -> (sessions: []^Session, ok: bool) {
+    if all && c.session.server != nil {
+        return c.session.server.sessions[:c.session.server.count], true
+    }
+    one: []^Session = make([]^Session, 1, context.temp_allocator)
+    one[0], ok = TargetSession(c, a.value['t'])
+    return one, ok
 }
 
 @(private)
@@ -1449,22 +1516,30 @@ CmdListPanes :: proc(c: ^CommandContext, args: []string) -> bool {
         c.message = "no session"
         return false
     }
-    template: string = a.value['F'] if a.present['F'] else LIST_PANES_DEFAULT
+    all: bool = a.present['a']
+    whole: bool = all || a.present['s']                      // every window of the session
+    template: string = a.value['F'] if a.present['F'] else (LIST_PANES_ALL if all else (LIST_PANES_SESSION if whole else LIST_PANES_DEFAULT))
     out: strings.Builder = strings.builder_make(context.temp_allocator)
-    windows: []^Window = c.session.windows[:c.session.count]
-    one: [1]^Window
-    if !a.present['a'] && !a.present['s'] {
+    if !whole {
         window: ^Window
         window, ok = TargetWindow(c, &a)
         if !ok {
             return false
         }
-        one[0] = window
-        windows = one[:]
-    }
-    for window in windows {
         for j in 0 ..< window.count {
             ListRow(&out, {c.session, window, j}, template, a.value['f'])
+        }
+    } else {
+        sessions, found := ListedSessions(c, &a, all)
+        if !found {
+            return false
+        }
+        for session in sessions {
+            for window in session.windows[:session.count] {
+                for j in 0 ..< window.count {
+                    ListRow(&out, {session, window, j}, template, a.value['f'])
+                }
+            }
         }
     }
     c.message = strings.to_string(out)

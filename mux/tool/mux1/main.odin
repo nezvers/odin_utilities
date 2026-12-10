@@ -95,7 +95,7 @@ Run :: proc() -> int {
     mux.CommandRunText(&context_, mux.DEFAULT_BINDINGS)
     if config != "" {
         // the configuration of tmux (the part of the language that exists here); a line that fails is shown in the status row
-        mux.CommandRunText(&context_, fmt.tprintf("source-file %s", config))
+        mux.CommandRunText(&context_, fmt.tprintf("source-file %s", mux.QuoteWord(config)))
         startup_message = context_.message
     }
     if startup != "" {

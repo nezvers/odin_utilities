@@ -1,0 +1,113 @@
+package mux
+
+import "core:fmt"
+import "core:time"
+import tui "../tui"
+
+// A client: it gives its terminal to a `tui`, sends the server what is typed and writes what the server sends.
+
+@(private = "file")
+ClientWire :: struct {
+    wire: Wire,
+    cells: [2 * 500 * 200]tui.Cell,                      // `tui` wants a screen; the client draws nothing of its own
+    output: [4 * 1024]byte,
+    events: [256]tui.Event,
+    paste: [8192]byte,
+    clusters: [1]tui.Cluster,
+    links: [1]tui.Link,
+}
+
+// Connects to the server `name`; with `spawn` one is started when there is none (this program with `server_arguments`).
+ClientConnect :: proc(name: string, spawn: bool, server_arguments: []string) -> (conn: IpcConn, ok: bool) {
+    conn, ok = IpcConnect(name)
+    if ok || !spawn {
+        return
+    }
+    if !IpcSpawnDetached(server_arguments) {
+        return {}, false
+    }
+    started: time.Time = time.now()
+    for time.since(started) < 5 * time.Second {
+        IpcSleep(20)
+        if conn, ok = IpcConnect(name); ok {
+            return
+        }
+    }
+    return {}, false
+}
+
+// Runs one command on the server and returns its answer (temp memory).
+ClientCommand :: proc(conn: IpcConn, text: string) -> (answer: string, ok: bool) {
+    w: Wire = {conn = conn}
+    defer WireClose(&w)
+    WireSend(&w, .COMMAND, CommandPayload(text))
+    started: time.Time = time.now()
+    for time.since(started) < 10 * time.Second {
+        WirePoll(&w)
+        kind, payload, has := WireNext(&w)
+        if has && kind == .REPLY && len(payload) > 0 {
+            return string(payload[1:]), payload[0] != 0
+        }
+        if w.dead {
+            break
+        }
+        IpcSleep(2)
+    }
+    return "the server does not answer", false
+}
+
+// Attaches the terminal: `command` (new-session, attach-session) runs for this client. Returns the message the client ends with.
+ClientAttach :: proc(conn: IpcConn, command: string) -> (message: string, ok: bool) {
+    c: ^ClientWire = new(ClientWire)
+    defer free(c)
+    c.wire.conn = conn
+    defer WireClose(&c.wire)
+    native: tui.NativeBackend
+    screen: tui.Tui
+    reason, opened := tui.TuiInit(&screen, {
+        backend = tui.TuiNativeBackend(&native),
+        options = tui.OPTIONS_DEFAULT + {.FOCUS} - {.MOUSE},
+        cells = c.cells[:],
+        output = c.output[:],
+        events = c.events[:],
+        paste = c.paste[:],
+        clusters = c.clusters[:],
+        links = c.links[:],
+    })
+    if !opened {
+        return fmt.tprintf("cannot start: %s", reason), false
+    }
+    defer tui.TuiClose(&screen)
+    if screen.legacy {
+        return "this console does not know escape sequences: a newer terminal is needed", false
+    }
+    size: [4]byte = SizeBytes(screen.columns, screen.rows)
+    WireSend(&c.wire, .ATTACH, CommandPayload(command, size[:]))
+    for {
+        tui.TuiPoll(&screen, 5)
+        for {
+            event, has := tui.TuiNextEvent(&screen)
+            if !has {
+                break
+            }
+            EventSend(&c.wire, event)
+        }
+        WirePoll(&c.wire)
+        for {
+            kind, data, has := WireNext(&c.wire)
+            if !has {
+                break
+            }
+            #partial switch kind {
+            case .OUTPUT:
+                screen.backend.write(screen.backend.state, data)
+            case .EXIT:
+                return fmt.tprintf("%s", string(data)), true
+            }
+        }
+        if c.wire.dead {
+            return "[lost server]", false
+        }
+        free_all(context.temp_allocator)
+    }
+}

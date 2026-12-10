@@ -1,0 +1,127 @@
+package main
+
+import "core:fmt"
+import "core:os"
+import "core:path/filepath"
+import "core:strings"
+import mux "../.."
+
+// The multiplexer: a server that keeps the sessions and their programs, and clients that show them. The first client starts the server; it goes on when the client
+// leaves (prefix and `d`), until `kill-server` or the last session ends.
+//
+//     mux                             a new session, attached
+//     mux new -s work -- program      the same with a name and a program
+//     mux attach [-t work]            attaches to a running session
+//     mux ls                          any other command is sent to the server: lists sessions, kills them, splits panes, sets options
+//     mux kill-server
+//
+//     -L name     which server (socket name, default "default")
+//     -f file     a configuration (tmux's language) the server runs when it starts; without it `~/.mux.conf` when there is one
+
+HISTORY_LINES :: 2000
+
+main :: proc() {
+    os.exit(Run(os.args[1:]))
+}
+
+Home :: proc() -> string {
+    return os.get_env("USERPROFILE" if ODIN_OS == .Windows else "HOME", context.temp_allocator)
+}
+
+// The program a new pane runs.
+Shell :: proc() -> string {
+    when ODIN_OS == .Windows {
+        shell: string = os.get_env("ComSpec", context.allocator)
+        return shell if shell != "" else "cmd.exe"
+    } else {
+        shell: string = os.get_env("SHELL", context.allocator)
+        return shell if shell != "" else "/bin/sh"
+    }
+}
+
+Run :: proc(arguments: []string) -> int {
+    name: string = "default"
+    config: string
+    args: []string = arguments
+    for len(args) >= 2 && (args[0] == "-L" || args[0] == "-f") {
+        if args[0] == "-L" {
+            name = args[1]
+        } else {
+            config = args[1]
+        }
+        args = args[2:]
+    }
+    if config == "" {
+        default_config: string = fmt.tprintf("%s/.mux.conf", Home())
+        if os.exists(default_config) {
+            config = default_config
+        }
+    } else if full, error := filepath.abs(config, context.allocator); error == nil {
+        config = full
+    }
+    if len(args) > 0 && args[0] == "server" {
+        return Serve(name, config)
+    }
+    if len(args) > 0 && (args[0] == "-h" || args[0] == "--help" || args[0] == "help") {
+        fmt.println("usage: mux [-L name] [-f config] [command [arguments]]\n  no command: a new session; attach [-t name]; ls; kill-server; any tmux command that is here")
+        return 0
+    }
+
+    // the command line becomes one line of the command language; `--` ends the flags of the command as in tmux
+    builder: strings.Builder = strings.builder_make()
+    for word, i in args {
+        if i > 0 {
+            strings.write_byte(&builder, ' ')
+        }
+        strings.write_string(&builder, mux.QuoteWord(word))
+    }
+    text: string = strings.to_string(builder)
+    command: string = args[0] if len(args) > 0 else "new-session"
+    if len(args) == 0 {
+        text = command
+    }
+    new_session: bool = command == "new-session" || command == "new"
+    detached: bool
+    for word in args {
+        detached = detached || word == "-d"
+    }
+    attaches: bool = command == "attach" || command == "attach-session" || (new_session && !detached)
+    server_arguments: []string = {"-L", name, "-f", config, "server"} if config != "" else {"-L", name, "server"}
+
+    conn, connected := mux.ClientConnect(name, new_session, server_arguments)
+    if !connected {
+        fmt.eprintln("no server running" if !new_session else "cannot start the server")
+        return 1
+    }
+    if attaches {
+        if os.get_env("MUX", context.temp_allocator) != "" {
+            fmt.eprintln("this terminal is inside mux already (unset MUX to nest it)")
+            return 1
+        }
+        message, ok := mux.ClientAttach(conn, text)
+        if message != "" {
+            fmt.println(message)
+        }
+        return 0 if ok else 1
+    }
+    answer, ok := mux.ClientCommand(conn, text)
+    if answer != "" {
+        fmt.println(answer)
+    }
+    return 0 if ok else 1
+}
+
+Serve :: proc(name: string, config: string) -> int {
+    _ = os.set_env("MUX", name)                          // the programs in the panes know where they are
+    command: []string = make([]string, 1)
+    command[0] = Shell()
+    d: ^mux.Daemon = new(mux.Daemon)
+    reason, ok := mux.DaemonInit(d, name, command, HISTORY_LINES, config, context.allocator)
+    if !ok {
+        fmt.eprintln(reason)
+        return 1
+    }
+    mux.DaemonRun(d)
+    mux.DaemonDestroy(d)
+    return 0
+}
