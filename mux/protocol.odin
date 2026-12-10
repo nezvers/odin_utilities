@@ -7,14 +7,14 @@ import tui "../tui"
 // What a client and the server say to each other: frames of one byte of kind, four bytes of length (little endian) and the payload. The client sends keys, pastes,
 // focus and size changes (not terminal bytes: the client's own `tui` reads its terminal), the server sends what to write on the terminal.
 
-PROTOCOL_VERSION :: 1                                    // the first byte of ATTACH and COMMAND: a server left running by an older build says so
+PROTOCOL_VERSION :: 2                                    // the first byte of ATTACH and COMMAND: a server left running by an older build says so
 PROTOCOL_MISMATCH :: "the server was started by another version of mux: end it (kill the mux process) and start again"
 PROTOCOL_PAYLOAD_MAX :: 1 << 20
 PROTOCOL_BACKLOG_MAX :: 4 << 20                          // a client that does not read this much is not drawn for until it does
 
 MessageKind :: enum u8 {
-    ATTACH,                                              // version u8, columns u16, rows u16, a command line (new-session, attach-session)
-    COMMAND,                                             // version u8, a command line, answered with REPLY
+    ATTACH,                                              // version u8, columns u16, rows u16, the client, a command line (new-session, attach-session)
+    COMMAND,                                             // version u8, the client, a command line, answered with REPLY
     KEY,                                                 // code u8, modifiers u8, character u32
     PASTE,                                               // the text
     FOCUS,                                               // gained u8
@@ -96,13 +96,61 @@ WireNext :: proc(w: ^Wire) -> (kind: MessageKind, payload: []byte, ok: bool) {
     return kind, payload, true
 }
 
-// A command line as the payload of ATTACH (after the size) or COMMAND, in temp memory.
-CommandPayload :: proc(text: string, size: []byte = nil) -> []byte {
-    payload: [dynamic]byte = make([dynamic]byte, 0, 1 + len(size) + len(text), context.temp_allocator)
+// What the server has to know of a client to run its commands.
+ClientInfo :: struct {
+    folder: string,                                      // its working folder
+    environ: []string,                                   // its environment, "NAME=value"
+}
+
+// The payload of ATTACH (with the size) or COMMAND, in temp memory: version, size, folder (length u16), environment (length u32, entries ended by a zero), command.
+CommandPayload :: proc(text: string, client: ClientInfo = {}, size: []byte = nil) -> []byte {
+    payload: [dynamic]byte = make([dynamic]byte, context.temp_allocator)
     append(&payload, PROTOCOL_VERSION)
     append(&payload, ..size)
+    folder: string = client.folder[:min(len(client.folder), 0xffff)]
+    append(&payload, u8(len(folder)), u8(len(folder) >> 8))
+    append(&payload, folder)
+    start: int = len(payload)
+    append(&payload, 0, 0, 0, 0)
+    for entry in client.environ {
+        if len(payload) + len(entry) + len(text) + 1 > PROTOCOL_PAYLOAD_MAX {
+            break
+        }
+        append(&payload, entry)
+        append(&payload, 0)
+    }
+    length: u32 = u32(len(payload) - start - 4)
+    for i in 0 ..< 4 {
+        payload[start + i] = u8(length >> uint(8 * i))
+    }
     append(&payload, text)
     return payload[:]
+}
+
+// What follows the version (and the size): views into `data` and a list in temp memory.
+PayloadRead :: proc(data: []byte) -> (client: ClientInfo, text: string, ok: bool) {
+    if len(data) < 2 {
+        return
+    }
+    folder: int = int(data[0]) | int(data[1]) << 8
+    rest: []byte = data[2:]
+    if folder + 4 > len(rest) {
+        return
+    }
+    client.folder = string(rest[:folder])
+    rest = rest[folder:]
+    length: int = int(u32(rest[0]) | u32(rest[1]) << 8 | u32(rest[2]) << 16 | u32(rest[3]) << 24)
+    rest = rest[4:]
+    if length < 0 || length > len(rest) {
+        return
+    }
+    entries: [dynamic]string = make([dynamic]string, context.temp_allocator)
+    block: string = string(rest[:length])
+    for entry in strings.split_iterator(&block, "\x00") {
+        append(&entries, entry)
+    }
+    client.environ = entries[:]
+    return client, string(rest[length:]), true
 }
 
 // An event of the client's terminal as a frame; false for the ones that are not sent (the mouse).
@@ -196,6 +244,14 @@ ProtocolTest :: proc(t: ^testing.T) {
     kind, payload, ok = WireNext(&w)
     event, decoded = EventDecode(kind, payload)
     testing.expect_value(t, event.(tui.Resize), tui.Resize{300, 70})
+    info, line, read := PayloadRead(CommandPayload("ls -F x", {"/work", {"A=1", "B="}})[1:])
+    testing.expect(t, read)
+    testing.expect_value(t, info.folder, "/work")
+    testing.expect_value(t, line, "ls -F x")
+    testing.expect_value(t, len(info.environ), 2)
+    testing.expect_value(t, info.environ[1], "B=")
+    _, _, read = PayloadRead({1, 0})
+    testing.expect(t, !read)
     // words that survive the command line
     words: [8]string
     bytes: [256]byte

@@ -1,6 +1,7 @@
 package mux
 
 import "core:fmt"
+import "core:os"
 import "core:time"
 import tui "../tui"
 
@@ -36,11 +37,18 @@ ClientConnect :: proc(name: string, spawn: bool, server_arguments: []string) -> 
     return {}, false
 }
 
+// This program's folder and environment (temp memory).
+ClientSelf :: proc() -> ClientInfo {
+    folder: string = os.get_working_directory(context.temp_allocator) or_else ""
+    environ, error := os.environ(context.temp_allocator)
+    return {folder, environ if error == nil else nil}
+}
+
 // Runs one command on the server and returns its answer (temp memory).
 ClientCommand :: proc(conn: IpcConn, text: string) -> (answer: string, ok: bool) {
     w: Wire = {conn = conn}
     defer WireClose(&w)
-    WireSend(&w, .COMMAND, CommandPayload(text))
+    WireSend(&w, .COMMAND, CommandPayload(text, ClientSelf()))
     started: time.Time = time.now()
     for time.since(started) < 10 * time.Second {
         WirePoll(&w)
@@ -82,7 +90,7 @@ ClientAttach :: proc(conn: IpcConn, command: string) -> (message: string, ok: bo
         return "this console does not know escape sequences: a newer terminal is needed", false
     }
     size: [4]byte = SizeBytes(screen.columns, screen.rows)
-    WireSend(&c.wire, .ATTACH, CommandPayload(command, size[:]))
+    WireSend(&c.wire, .ATTACH, CommandPayload(command, ClientSelf(), size[:]))
     for {
         tui.TuiPoll(&screen, 5)
         for {

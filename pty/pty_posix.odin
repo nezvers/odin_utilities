@@ -3,6 +3,7 @@ package pty
 
 import "base:intrinsics"
 import "core:c"
+import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:sync"
@@ -59,9 +60,14 @@ NativeOpen :: proc(p: ^Pty, config: PtyConfig) -> bool {
     term: cstring = "TERM=xterm-256color"
     has_term: bool
     extra: [dynamic]cstring = make([dynamic]cstring, context.temp_allocator)
+    removed: [dynamic]cstring = make([dynamic]cstring, context.temp_allocator)
     for entry in config.environment {
         has_term ||= strings.has_prefix(entry, "TERM=")
-        append(&extra, strings.clone_to_cstring(entry, context.temp_allocator))
+        if strings.index_byte(entry, '=') < 0 {
+            append(&removed, strings.clone_to_cstring(entry, context.temp_allocator))
+        } else {
+            append(&extra, strings.clone_to_cstring(entry, context.temp_allocator))
+        }
     }
     if !has_term {
         append(&extra, term)
@@ -114,6 +120,9 @@ NativeOpen :: proc(p: ^Pty, config: PtyConfig) -> bool {
         }
         if folder != nil {
             posix.chdir(folder)
+        }
+        for gone in removed {
+            posix.unsetenv(gone)
         }
         for entry in extra {
             posix.putenv(entry)
@@ -224,3 +233,22 @@ NativeClose :: proc(p: ^Pty) {
 }
 
 _ :: intrinsics
+
+@(private)
+NativeFolder :: proc(p: ^Pty) -> (folder: string, ok: bool) {
+    own: string = fmt.tprintf("/proc/%d/cwd", p.pid)
+    when ODIN_OS == .Linux {
+        // the group in the foreground of the terminal, else the program itself
+        pid: posix.pid_t = posix.tcgetpgrp(p.master)
+        if pid <= 0 {
+            pid = p.pid
+        }
+        target, error := os.read_link(fmt.tprintf("/proc/%d/cwd", pid), context.temp_allocator)
+        if error != nil && pid != p.pid {
+            target, error = os.read_link(own, context.temp_allocator)
+        }
+        return target, error == nil
+    } else {
+        return own, false                                // there is no /proc
+    }
+}

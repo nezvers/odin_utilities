@@ -127,6 +127,8 @@ Arguments :: struct {
     present: [128]bool,
     value: [128]string,
     count: [128]u8,                                      // how often a flag was given (`-vv`)
+    variables: [16]string,                               // every `-e` (the one flag that is given more than once for more than a count)
+    variable_count: int,
     positional: []string,
 }
 
@@ -158,6 +160,10 @@ ArgsParse :: proc(spec: string, args: []string) -> (a: Arguments, reason: string
                     index += 1
                 case:
                     return {}, fmt.tprintf("-%c expects an argument", letter), false
+                }
+                if letter == 'e' && a.variable_count < len(a.variables) {
+                    a.variables[a.variable_count] = a.value[letter]
+                    a.variable_count += 1
                 }
                 break
             }
@@ -296,6 +302,9 @@ CommandContext :: struct {
     slot: int,                                           // which client this is (`Server.client_homes`)
     columns, rows: int,                                  // the size of the client's terminal, 0 when it is not known
     kill_server: bool,                                   // `kill-server` ran
+    folder: string,                                      // the client's working folder, "" when it is not known
+    environ: []string,                                   // the client's environment ("NAME=value"), empty when it is not known
+    outside: bool,                                       // the command was typed in a shell, not at a client that is looking at a session
     window: ^Window,                                     // what the command works on: the current window, or the one a `-t` named
     bindings: ^Bindings,
     quit: bool,                                          // detach-client or kill-server ran
@@ -365,7 +374,7 @@ CommandRun :: proc(c: ^CommandContext, words: []string) -> bool {
     }
     if c.session == nil && c.server != nil {
         switch words[0] {
-        case "new-session", "new", "kill-server", "list-sessions", "ls", "bind-key", "bind", "unbind-key", "unbind", "source-file", "source", "set-option", "set", "set-window-option", "setw", "show-options", "show":
+        case "new-session", "new", "kill-server", "list-sessions", "ls", "bind-key", "bind", "unbind-key", "unbind", "source-file", "source", "set-option", "set", "set-window-option", "setw", "show-options", "show", "set-environment", "setenv", "show-environment", "showenv":
         case:
             c.message = "no sessions"
             return false
@@ -430,6 +439,10 @@ CommandRunOne :: proc(c: ^CommandContext, words: []string) -> bool {
         return CmdSetOption(c, name, args)
     case "show-options", "show", "show-window-options", "showw":
         return CmdShowOptions(c, name, args)
+    case "set-environment", "setenv":
+        return CmdSetEnvironment(c, args)
+    case "show-environment", "showenv":
+        return CmdShowEnvironment(c, args)
     case "source-file", "source":
         return CmdSourceFile(c, args)
     case "bind-key", "bind":
@@ -597,7 +610,7 @@ TargetPane :: proc(c: ^CommandContext, a: ^Arguments) -> (index: int, ok: bool) 
 
 @(private)
 CmdSplitWindow :: proc(c: ^CommandContext, args: []string) -> bool {
-    a, reason, ok := ArgsParse("bdfhvl:t:", args)
+    a, reason, ok := ArgsParse("bdfhvc:e:l:t:", args)
     if !ok {
         c.message = reason
         return false
@@ -625,7 +638,7 @@ CmdSplitWindow :: proc(c: ^CommandContext, args: []string) -> bool {
             return false
         }
     }
-    if !WindowSplitWith(w, index, kind, size, a.present['b'], a.present['f'], !a.present['d']) {
+    if !WindowSplitWith(w, index, kind, size, a.present['b'], a.present['f'], !a.present['d'], PaneStartFor(c, &a, c.session, w)) {
         c.message = "no space for a new pane"
         return false
     }
@@ -779,7 +792,7 @@ TargetWindow :: proc(c: ^CommandContext, a: ^Arguments) -> (window: ^Window, ok:
 
 @(private)
 CmdNewWindow :: proc(c: ^CommandContext, args: []string) -> bool {
-    a, reason, ok := ArgsParse("abdkn:t:", args)
+    a, reason, ok := ArgsParse("abc:de:kn:t:", args)
     if !ok {
         c.message = reason
         return false
@@ -820,7 +833,7 @@ CmdNewWindow :: proc(c: ^CommandContext, args: []string) -> bool {
         }
     }
     window: ^Window
-    window, reason = SessionNewWindow(s, index, a.value['n'], a.positional if len(a.positional) > 0 else nil, !a.present['d'])
+    window, reason = SessionNewWindow(s, index, a.value['n'], a.positional if len(a.positional) > 0 else nil, !a.present['d'], PaneStartFor(c, &a, s, s.current))
     if window == nil {
         c.message = fmt.tprintf("create window failed: %s", reason)
         return false
@@ -1150,7 +1163,7 @@ CmdSourceFile :: proc(c: ^CommandContext, args: []string) -> bool {
             home: string = os.get_env("USERPROFILE" if ODIN_OS == .Windows else "HOME", context.temp_allocator)
             file = strings.concatenate({home, file[1:]}, context.temp_allocator)
         }
-        data, error := os.read_entire_file(file, context.temp_allocator)
+        data, error := os.read_entire_file(CommandPath(c, nil, file), context.temp_allocator)
         if error != nil {
             if !a.present['q'] {
                 fmt.sbprintfln(&errors, "%s: no such file", path)
@@ -1211,6 +1224,7 @@ CmdNewSession :: proc(c: ^CommandContext, args: []string) -> bool {
     }
     if a.present['A'] && name != "" {
         if existing := ServerFindName(server, name); existing != nil {
+            SessionRefresh(c, &a, existing)
             if !a.present['d'] {
                 SwitchTo(c, existing)
             }
@@ -1244,8 +1258,17 @@ CmdNewSession :: proc(c: ^CommandContext, args: []string) -> bool {
             return false
         }
     }
+    setup: SessionSetup = {environment = {allocator = server.allocator}}
+    if !a.present['E'] && len(c.environ) > 0 {
+        EnvironmentUpdate(&setup.environment, OptionText(&server.global, "update-environment"), c.environ)
+    }
+    for entry in a.variables[:a.variable_count] {
+        EnvironmentPut(&setup.environment, entry)
+    }
+    setup.folder = CommandPath(c, nil, FormatExpand({nil, nil, -1}, a.value['c']) if a.present['c'] else "")
+    setup.start = SpawnStart(c, server, nil, &setup.environment, setup.folder, nil)
     s: ^Session
-    s, reason = ServerNewSession(server, name, columns, rows, a.positional if len(a.positional) > 0 else (c.session.command if c.session != nil else server.command), c.session.history_lines if c.session != nil else server.history_lines, a.value['n'])
+    s, reason = ServerNewSession(server, name, columns, rows, a.positional if len(a.positional) > 0 else (c.session.command if c.session != nil else server.command), c.session.history_lines if c.session != nil else server.history_lines, a.value['n'], setup)
     if s == nil {
         c.message = fmt.tprintf("create session failed: %s", reason)
         return false
@@ -1418,6 +1441,8 @@ CmdSwitchClient :: proc(c: ^CommandContext, args: []string) -> bool {
         c.message = "no other session"
         return false
     }
+    a.present['c'] = false                               // here `-c` names a client, not a folder
+    SessionRefresh(c, &a, target)
     SwitchTo(c, target)
     return true
 }
@@ -1435,8 +1460,31 @@ CmdAttachSession :: proc(c: ^CommandContext, args: []string) -> bool {
     if !ok {
         return false
     }
+    SessionRefresh(c, &a, target)
     SwitchTo(c, target)
     return true
+}
+
+// A client comes to a session (`attach-session`, `new-session -A`, `switch-client`): `-c` gives the session another folder, and unless `-E` the variables of
+// `update-environment` are taken from the client.
+@(private)
+SessionRefresh :: proc(c: ^CommandContext, a: ^Arguments, s: ^Session) {
+    if a.present['c'] {
+        folder: string = CommandPath(c, s, FormatExpand({s, s.current, -1}, a.value['c']))
+        delete(s.folder, s.allocator)
+        s.folder = strings.clone(folder, s.allocator)
+    }
+    if !a.present['E'] && len(c.environ) > 0 {
+        EnvironmentUpdate(&s.environment, OptionText(&s.options, "update-environment"), c.environ)
+    }
+}
+
+// The start of a pane a command makes in `s`: `-c` (a format of the target) and `-e`.
+@(private)
+PaneStartFor :: proc(c: ^CommandContext, a: ^Arguments, s: ^Session, w: ^Window) -> PaneStart {
+    folder: string = FormatExpand({s, w, -1}, a.value['c']) if a.present['c'] else ""
+    // a window without a session (`WindowInit` alone) has no changes of one
+    return SpawnStart(c, s.server if s != nil else nil, s, &s.environment if s != nil else nil, folder, a.variables[:a.variable_count])
 }
 
 @(private)
