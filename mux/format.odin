@@ -977,6 +977,8 @@ FormatFind :: proc(ctx: FormatContext, name: string) -> (value: string, ok: bool
         rect := WindowRect(w, p)
         base: int = OptionNumber(&w.options, "pane-base-index")
         switch name {
+        case "pane_marked_set":
+            return Flag(s != nil && s.server.marked != 0), true
         case "pane_marked":
             return Flag(s != nil && s.server.marked == p.id + 1), true
         case "pane_start_path":

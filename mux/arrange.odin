@@ -473,7 +473,7 @@ CmdSwapWindow :: proc(c: ^CommandContext, args: []string) -> bool {
         c.message = "no session"
         return false
     }
-    from, first := SourceWindow(c, a.value['s']) or_return
+    from, first := SourceWindow(c, SourcePane(c, &a)) or_return
     to, second := SourceWindow(c, a.value['t']) or_return
     if first == second {
         return true
