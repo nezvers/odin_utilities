@@ -110,6 +110,8 @@ Tui :: struct {
     title_set, title_dirty, title_pushed: bool,
     cursor_shape: CursorShape,
     cursor_blink: bool,
+    cursor_colour: [CURSOR_COLOUR_MAX]u8,                // the colour asked for (OSC 12 text), `cursor_colour_length` 0: the user's choice
+    cursor_colour_length: int,
 }
 
 // Opens the terminal and sets the screen to its size. False with the reason when the backend cannot.
