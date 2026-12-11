@@ -947,7 +947,7 @@ ScreenCandidates :: proc(m: ^ai.Messenger, asking: bool) {
     for i in 0 ..< session.rules.count {
         append(&rules, ai.RuleText(&session.rules.list[i]))
     }
-    lists = {members = names[:], offers = offers[:], transfers = transfers[:], rules = rules[:], asked = ai.RulesAskedList(&session.rules)}
+    lists = {members = names[:], offers = offers[:], transfers = transfers[:], rules = rules[:], asked = ai.RulesAskedList(&session.rules), channels = ChannelsSeen(), names = NamesKnown(m)}
     scr.lists = lists
     if TextHash() != scr.cand_hash {
         FindCandidates(scr.lists)

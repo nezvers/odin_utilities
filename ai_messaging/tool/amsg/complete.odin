@@ -25,6 +25,8 @@ Arg :: struct {
     offers: bool,                                        // the numbers of the file offers that wait for an answer
     transfers: bool,                                     // the numbers of the transfers that are running or wait
     rules: bool,                                         // the command rules that are set
+    channels: bool,                                      // the groups joined before in this run (a group's name is not sent in the clear: the network cannot be asked)
+    names: bool,                                         // the name in use and the one of the user account
     asked: bool,                                         // the commands the agent asked about lately and the rules offered for them
     rest: bool,                                          // the word is the rest of the line (a rule has spaces in it)
     help: string,                                        // shown when nothing is typed yet and there is nothing to list
@@ -37,6 +39,8 @@ Lists :: struct {
     transfers: []string,
     rules: []string,
     asked: []string,
+    channels: []string,
+    names: []string,
 }
 
 Spec :: struct {
@@ -68,9 +72,9 @@ SPECS := []Spec{
     {"--who", "who is in the channel", {}},
     {"--code", "the code to join this channel", {}},
     {"--reconnect", "connect again", {}},
-    {"--name", "change your name (joins the group again)", {}},
-    {"--channel", "join another group (leaves this one)", {}},
-    {"--password", "the password of the group (joins again)", {}},
+    {"--name", "change your name (joins the group again)", {{names = true, help = "your new name, one word"}}},
+    {"--channel", "join another group (leaves this one)", {{channels = true, help = "the name of the group"}}},
+    {"--password", "the password of the group (joins again)", {{help = "the password: it is not listed, and not kept in the history"}}},
     {"--leave", "leave the group, stay open", {}},
     {"--version", "which build this is", {}},
     {"--quit", "leave the channel and close", {}},
@@ -201,6 +205,16 @@ Complete :: proc(text: string, cursor: int, lists: Lists, files: bool, out: ^[dy
             add(out, prefix, rule, "rule")
         }
     }
+    if arg.channels {
+        for name in lists.channels {
+            add(out, prefix, name, "group")
+        }
+    }
+    if arg.names {
+        for name in lists.names {
+            add(out, prefix, name, "name")
+        }
+    }
     if arg.asked {
         for rule in lists.asked {
             add(out, prefix, rule, "asked about")
@@ -208,6 +222,9 @@ Complete :: proc(text: string, cursor: int, lists: Lists, files: bool, out: ^[dy
     }
     if arg.path && files {
         CompletePath(prefix, out)
+    }
+    if len(out) == 0 && prefix == "" && arg.help != "" {
+        append(out, Candidate{"", arg.help})             // nothing to list: say what goes here (picking it changes nothing)
     }
     return start
 }
@@ -371,5 +388,26 @@ CompletePathTest :: proc(t: ^testing.T) {
     testing.expect_value(t, out[0].help, "folder")
     clear(&out)
     Complete("--send bob ai_messaging/tool/am", 31, {members = {"bob"}}, false, &out)  // the disk is not asked unless wanted
+    testing.expect_value(t, len(out), 0)
+}
+
+@(test)
+CompleteGroupTest :: proc(t: ^testing.T) {
+    out: [dynamic]Candidate = make([dynamic]Candidate, context.temp_allocator)
+    lists: Lists = {channels = {"team", "tea-room", "lab"}, names = {"alice", "nezvers"}}
+    Complete("--cha", 5, lists, false, &out)
+    testing.expect_value(t, Texts(out[:]), "--channel")
+    clear(&out)
+    Complete("--channel te", 12, lists, false, &out)
+    testing.expect_value(t, Texts(out[:]), "team tea-room")
+    clear(&out)
+    Complete("--name ", 7, lists, false, &out)
+    testing.expect_value(t, Texts(out[:]), "alice nezvers")
+    clear(&out)
+    Complete("--password ", 11, lists, false, &out)                  // a secret is not listed: only what goes there
+    testing.expect_value(t, len(out), 1)
+    testing.expect_value(t, out[0].text, "")
+    clear(&out)
+    Complete("--leave ", 8, lists, false, &out)
     testing.expect_value(t, len(out), 0)
 }
