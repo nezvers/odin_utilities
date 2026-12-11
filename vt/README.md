@@ -8,7 +8,7 @@ Run from the folder of the library (`cd vt`).
 odin test . -strict-style -vet
 odin check . -no-entry-point -strict-style -vet
 odin run tool/dump -- <file> [columns rows]     # plays a file of terminal output and prints the screen as text
-odin run tool/tmuxdiff -- [cases] [seed]        # compares the emulator with a real tmux (WSL on Windows) on fixed and random streams
+odin run tool/tmuxdiff -- [cases] [seed] [resize] # compares the emulator with a real tmux (WSL on Windows) on fixed and random streams
 ```
 
 `VtDraw(&v, &screen, area, back)` draws the screen (or the history, `back` lines up) into the back buffer of a `tui.Tui`, with clusters (accents, flags, emoji sequences) and OSC 8 hyperlinks when both sides were given tables (`VtConfig.clusters`/`links`, `TuiConfig.clusters`/`links`).

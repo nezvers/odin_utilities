@@ -3,8 +3,10 @@ package vt
 import "core:testing"
 import tui "../tui"
 
-// Reflow: a resize that changes the width joins the lines that wrapped and cuts them again at the new width, the history together with the screen
-// (as tmux does), and keeps the cursor on the same character. A line wrapped when the program printed past the last column: the last cell of such
+// A resize with scratch memory, as `screen_resize` of tmux 3.6 does it. First the height: a shorter screen loses the lines under the cursor (whatever they
+// hold), then its top lines go to the history; a taller one takes back what scrolled off (not what `clear` pushed away) and is blank below. Then, for another
+// width, the lines that wrapped are joined and cut again, the history together with the screen, and the screen is the last rows of all of them (blank lines
+// count too, so a narrower screen can push its top line into the history). The cursor keeps its character; past the text of its line it goes to the end. A line wrapped when the program printed past the last column: the last cell of such
 // a row carries `WRAP_BIT` in its `link` field (link indexes never come near it), so the flag travels with the cells through scrolling and the
 // history. The alternate screen is not reflowed (a program that uses it redraws on the resize).
 //
@@ -43,9 +45,12 @@ Reflow :: struct {
     old: []tui.Cell,                                     // the old lines, history first
     columns: int,                                        // their width
     old_rows: int,
-    last_row: int,                                       // the last old row with something in it (or the cursor)
+    blank_rows: int,                                     // empty lines under them: the screen got taller
     cursor_row: int,
     cursor_col: int,
+    cursor_beyond: bool,                                 // it is past the text of its line, which was cut anew: it goes to the line's end
+    scrolled: int,                                       // `history_pullable` before the lines are cut anew
+    scrolled_now: int,                                   // and after: lines split or joined above that mark move it (tmux's rule)
 
     new_main: []tui.Cell,
     history: []tui.Cell,
@@ -82,7 +87,8 @@ RowUsable :: proc(r: ^Reflow, index: int) -> int {
     row: []tui.Cell = OldRow(r, index)
     n: int = r.columns
     if RowWrapped(r, index) {
-        if row[n - 1].character == 0 && row[n - 1].part == .NARROW {
+        wide_next: bool = index + 1 < r.old_rows && OldRow(r, index + 1)[0].part == .HEAD
+        if wide_next && row[n - 1].character == 0 && row[n - 1].part == .NARROW {
             n -= 1
         }
     } else {
@@ -90,7 +96,7 @@ RowUsable :: proc(r: ^Reflow, index: int) -> int {
             n -= 1
         }
     }
-    if index == r.cursor_row {
+    if index == r.cursor_row && !r.cursor_beyond {
         n = max(n, min(r.cursor_col + 1, r.columns))
     }
     return n
@@ -173,8 +179,9 @@ ReflowPaint :: proc(r: ^Reflow, index: int) {
 @(private)
 ReflowPass :: proc(r: ^Reflow) {
     r.count, r.k, r.filled, r.dst, r.skip_tail = 0, 0, 0, nil, false
+    r.scrolled_now = r.scrolled
     start: int
-    for start <= r.last_row {
+    for start < r.old_rows {
         end: int = start
         for end < r.old_rows - 1 && RowWrapped(r, end) {
             end += 1
@@ -187,10 +194,25 @@ ReflowPass :: proc(r: ^Reflow) {
                 ReflowPut(r, row[x], index == r.cursor_row && x == r.cursor_col)
             }
         }
+        if r.cursor_beyond && r.cursor_row >= start && r.cursor_row <= end {
+            r.cursor_k, r.cursor_x = r.k, r.filled
+        }
         if start == end && r.k == first {
             ReflowPaint(r, start)
         }
+        more: int = (r.count - first) - (end - start + 1)
+        switch {
+        case more > 0 && start <= r.scrolled_now:
+            r.scrolled_now += more
+        case more < 0 && r.scrolled_now > first - more:
+            r.scrolled_now += more
+        case more < 0 && r.scrolled_now > first:
+            r.scrolled_now = first
+        }
         start = end + 1
+    }
+    for _ in 0 ..< r.blank_rows {
+        ReflowBegin(r)
     }
 }
 
@@ -199,32 +221,32 @@ ReflowPass :: proc(r: ^Reflow) {
 DoReflow :: proc(v: ^Vt, columns: int, rows: int, new_main: []tui.Cell, scratch: []tui.Cell, cursor: ^Cursor) {
     oc: int = v.columns
     history: int = v.history_count
+    // the height: lines under the cursor are given up first, and only what scrolled off comes back
+    deleted: int = clamp(v.rows - rows, 0, v.rows - 1 - cursor.y)
+    pushed: int = max(v.rows - rows - deleted, 0)
+    pulled: int = clamp(rows - v.rows, 0, min(v.history_pullable, history))
     for line in 0 ..< history {
         copy(scratch[line * oc:(line + 1) * oc], VtHistoryRow(v, line))
     }
-    copy(scratch[history * oc:(history + v.rows) * oc], v.main)
+    kept: int = v.rows - deleted
+    copy(scratch[history * oc:(history + kept) * oc], v.main[:kept * oc])
     r: Reflow = {
-        old = scratch[:(history + v.rows) * oc],
+        old = scratch[:(history + kept) * oc],
         columns = oc,
-        old_rows = history + v.rows,
+        old_rows = history + kept,
+        blank_rows = max(rows - v.rows - pulled, 0),
         cursor_row = history + cursor.y,
         cursor_col = cursor.x,
+        scrolled = max(v.history_pullable + pushed - pulled, 0),
         new_main = new_main,
         history = v.history,
         nc = columns,
         rows = rows,
         history_capacity = len(v.history) / columns,
     }
-    r.last_row = r.cursor_row
-    for y := v.rows - 1; y >= 0; y -= 1 {
-        found: bool
-        for cell in v.main[y * oc:(y + 1) * oc] {
-            found ||= cell.character != 0 || Painted(cell)
-        }
-        if found {
-            r.last_row = max(r.last_row, history + y)
-            break
-        }
+    if columns != oc {
+        // after a line that filled its row the cursor waits past the last column: that is the end of the text, wherever it is cut now
+        r.cursor_beyond = cursor.pending_wrap || cursor.x >= RowUsable(&Reflow{old = r.old, columns = oc, cursor_row = -1}, r.cursor_row)
     }
     ReflowPass(&r)
     total: int = r.count
@@ -232,10 +254,20 @@ DoReflow :: proc(v: ^Vt, columns: int, rows: int, new_main: []tui.Cell, scratch:
     r.history_start = max(r.screen_start - r.history_capacity, 0)
     r.write = true
     ReflowPass(&r)
+    for &cell in new_main[min(total - r.screen_start, rows) * columns:] {
+        cell = BLANK
+    }
     v.history_head = 0
     v.history_count = r.screen_start - r.history_start
     v.history_columns = columns
-    cursor.x = r.cursor_x
+    v.history_pullable = clamp(r.scrolled_now, 0, v.history_count)
+    // a cursor that went into the history is at the top left; one behind a full line wraps with the next character
+    if r.cursor_k < r.screen_start {
+        cursor^ = {style = cursor.style}
+        return
+    }
+    cursor.pending_wrap = r.cursor_x >= columns || (columns == oc && cursor.pending_wrap)
+    cursor.x = min(r.cursor_x, columns - 1)
     cursor.y = r.cursor_k - r.screen_start
 }
 
@@ -262,14 +294,14 @@ ReflowTest :: proc(t: ^testing.T) {
     testing.expect_value(t, VtRowText(v, 2), "short")
     testing.expect_value(t, v.cursor.y, 2)
     testing.expect_value(t, v.cursor.x, 5)
-    // and back: it wraps again, the cursor stays after "short"
+    // and back: it wraps again, the cursor stays after "short"; the blank row under it counts as a line (tmux), so the first row goes to the history
     big2: [2 * 10 * 4]tui.Cell
     testing.expect(t, VtResize(v, 10, 4, big2[:], scratch[:]))
-    testing.expect_value(t, VtRowText(v, 0), "abcdefghij")
-    testing.expect_value(t, VtRowText(v, 1), "klmnopqrst")
-    testing.expect_value(t, VtRowText(v, 2), "uvwxy")
-    testing.expect_value(t, VtRowText(v, 3), "short")
-    testing.expect_value(t, v.cursor.y, 3)
+    testing.expect_value(t, VtHistoryText(v, 0), "abcdefghij")
+    testing.expect_value(t, VtRowText(v, 0), "klmnopqrst")
+    testing.expect_value(t, VtRowText(v, 1), "uvwxy")
+    testing.expect_value(t, VtRowText(v, 2), "short")
+    testing.expect_value(t, v.cursor.y, 2)
     testing.expect_value(t, v.cursor.x, 5)
     // a line that ends exactly at the width does not join the next one
     VtReset(v)
@@ -277,6 +309,57 @@ ReflowTest :: proc(t: ^testing.T) {
     testing.expect(t, VtResize(v, 20, 4, big[:], scratch[:]))
     testing.expect_value(t, VtRowText(v, 0), "0123456789")
     testing.expect_value(t, VtRowText(v, 1), "next")
+}
+
+@(test)
+ReflowHeightTest :: proc(t: ^testing.T) {
+    s: ^ClusterVt = new(ClusterVt)
+    defer free(s)
+    testing.expect(t, VtInit(&s.v, {columns = 10, rows = 4, cells = s.cells[:], history = s.history[:], replies = s.replies[:]}))
+    v: ^Vt = &s.v
+    scratch: [(10 + 4) * 10 + 400]tui.Cell
+    big: [2 * 10 * 8]tui.Cell
+    small: [2 * 10 * 2]tui.Cell
+    // two lines scrolled off: a taller screen takes them back, the lines are not blank rows below
+    Fill(v, "1\r\n2\r\n3\r\n4\r\n5\r\n6")
+    testing.expect_value(t, VtHistoryCount(v), 2)
+    testing.expect(t, VtResize(v, 10, 6, big[:], scratch[:]))
+    testing.expect_value(t, VtHistoryCount(v), 0)
+    testing.expect_value(t, VtRowText(v, 0), "1")
+    testing.expect_value(t, v.cursor.y, 5)
+    // what a clear sent away does not come back
+    Fill(v, "\x1b[2J\x1b[H")
+    testing.expect(t, VtResize(v, 10, 8, big[:], scratch[:]))
+    testing.expect_value(t, VtRowText(v, 0), "")
+    // a shorter screen gives up the lines under the cursor before the ones above it
+    VtReset(v)
+    Fill(v, "a\r\nb\r\nc\x1b[1;1H")
+    testing.expect(t, VtResize(v, 10, 2, small[:], scratch[:]))
+    testing.expect_value(t, VtHistoryCount(v), 0)
+    testing.expect_value(t, VtRowText(v, 0), "a")
+    testing.expect_value(t, VtRowText(v, 1), "b")
+}
+
+@(test)
+ReflowEraseTest :: proc(t: ^testing.T) {
+    s: ^ClusterVt = new(ClusterVt)
+    defer free(s)
+    testing.expect(t, VtInit(&s.v, {columns = 10, rows = 4, cells = s.cells[:], history = s.history[:], replies = s.replies[:]}))
+    v: ^Vt = &s.v
+    scratch: [(10 + 4) * 10 + 400]tui.Cell
+    big: [2 * 20 * 4]tui.Cell
+    // the line above an erased line is a line of its own (tmux's grid_clear_lines): it does not join what is written there later
+    Fill(v, "0123456789abc\x1b[2Kxy")
+    testing.expect(t, VtResize(v, 20, 4, big[:], scratch[:]))
+    testing.expect_value(t, VtRowText(v, 0), "0123456789")
+    testing.expect_value(t, VtRowText(v, 1), "   xy")
+    // a cursor behind a filled row is at the end of the text after a new width
+    VtReset(v)
+    Fill(v, "01234567890123456789")
+    testing.expect_value(t, v.cursor.pending_wrap, true)
+    big2: [2 * 30 * 4]tui.Cell
+    testing.expect(t, VtResize(v, 30, 4, big2[:], scratch[:]))
+    testing.expect_value(t, v.cursor.x, 20)
 }
 
 @(test)
