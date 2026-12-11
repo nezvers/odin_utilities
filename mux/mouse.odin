@@ -1,6 +1,8 @@
 package mux
 
 import "core:fmt"
+import "core:slice"
+import "core:strings"
 import "core:testing"
 import "core:time"
 import pty_lib "../pty"
@@ -23,10 +25,19 @@ MouseDrag :: enum u8 {
     PROGRAM,                                             // the program of the pane has the button
 }
 
+MOUSE_BORDERS_MAX :: 5
+
+// A border that is dragged: the one `LayoutMoveBorder` finds from `pane`, kept `offset` cells from the pointer.
+MouseBorder :: struct {
+    pane, offset: int,
+    kind: LayoutKind,
+}
+
 MouseState :: struct {
     drag: MouseDrag,
-    pane: int,                                           // the id of the pane the button went down on (BORDER: whose border it is)
-    vertical_border: bool,                               // the border right of the pane, else the one below it
+    pane: int,                                           // the id of the pane the button went down on (BORDER: of the first border)
+    borders: [MOUSE_BORDERS_MAX]MouseBorder,             // two where borders cross
+    border_count: int,
     x, y: int,                                           // where it went down
     last_press: time.Tick,
     last_x, last_y: int,
@@ -37,16 +48,16 @@ MouseState :: struct {
 
 // The pane at a cell of the window, or the pane whose border is there.
 @(private)
-MouseFind :: proc(w: ^Window, x: int, y: int) -> (index: int, border: bool, vertical: bool) {
+MouseFind :: proc(w: ^Window, x: int, y: int) -> (index: int, border: bool) {
     if w.zoomed {                                        // only the active pane is there, and it has no borders
         r: tui.Rect = WindowRect(w, w.panes[w.active])
         inside: bool = x < r.width && y < r.height
-        return w.active if inside else -1, false, false
+        return w.active if inside else -1, false
     }
     for i in 0 ..< w.count {
         r: tui.Rect = WindowRect(w, w.panes[i])
         if x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height {
-            return i, false, false
+            return i, false
         }
     }
     for i in 0 ..< w.count {
@@ -61,14 +72,40 @@ MouseFind :: proc(w: ^Window, x: int, y: int) -> (index: int, border: bool, vert
                 to += 1
             }
         }
-        if x == r.x + r.width && y >= from && y < to {
-            return i, true, true
-        }
-        if y == r.y + r.height && x >= r.x && x < r.x + r.width {
-            return i, true, false
+        if x == r.x + r.width && y >= from && y < to || y == r.y + r.height && x >= r.x && x < r.x + r.width {
+            return i, true
         }
     }
-    return -1, false, false
+    // where borders cross no pane is beside the cell; as in tmux a row on top of the window is not looked at
+    if !(w.layout.status == 1 && y == 0) && LayoutBorderAt(&w.layout, x, y) != NONE {
+        return -1, true
+    }
+    return -1, false
+}
+
+// The borders a drag from (x, y) moves: the ones there and in the four cells around it, as tmux's `resize-pane -M`.
+@(private)
+MouseBordersAt :: proc(l: ^Layout, state: ^MouseState, x: int, y: int) {
+    offsets: [MOUSE_BORDERS_MAX][2]int = {{0, 0}, {0, 1}, {1, 0}, {0, -1}, {-1, 0}}
+    cells: [MOUSE_BORDERS_MAX]int
+    state.border_count = 0
+    for offset in offsets {
+        index: int = LayoutBorderAt(l, x + offset.x, y + offset.y)
+        if index == NONE || slice.contains(cells[:state.border_count], index) {
+            continue
+        }
+        cell: LayoutCell = l.cells[index]
+        kind: LayoutKind = l.cells[cell.parent].kind
+        position: int = cell.xoff + cell.sx - x if kind == .LEFT_RIGHT else cell.yoff + cell.sy - y
+        // from the last pane in the cell `LayoutMoveBorder` comes up to this border
+        leaf: int = index
+        for l.cells[leaf].kind != .PANE {
+            leaf = l.cells[leaf].last
+        }
+        cells[state.border_count] = index
+        state.borders[state.border_count] = {pane = l.cells[leaf].pane, offset = position, kind = kind}
+        state.border_count += 1
+    }
 }
 
 // The window whose name is at column `x` of the status line (`SessionDraw` writes them), nil when none is.
@@ -232,8 +269,9 @@ MouseHandle :: proc(c: ^CommandContext, mouse: tui.Mouse) -> bool {
             return false
         case .BORDER:
             if mouse.kind == .DRAG {
-                kind: LayoutKind = .LEFT_RIGHT if state.vertical_border else .TOP_BOTTOM
-                LayoutMoveBorder(&w.layout, p.id, kind, mouse.x if state.vertical_border else mouse.y)
+                for border in state.borders[:state.border_count] {
+                    LayoutMoveBorder(&w.layout, border.pane, border.kind, (mouse.x if border.kind == .LEFT_RIGHT else mouse.y) + border.offset)
+                }
                 WindowFit(w)
             }
         case .PENDING:
@@ -265,18 +303,21 @@ MouseHandle :: proc(c: ^CommandContext, mouse: tui.Mouse) -> bool {
         return true
     }
 
-    index, border, vertical := MouseFind(w, mouse.x, mouse.y)
+    index, border := MouseFind(w, mouse.x, mouse.y)
+    if border {
+        if mouse.kind == .PRESS && mouse.button == .LEFT {
+            MouseBordersAt(&w.layout, state, mouse.x, mouse.y)
+            if state.border_count > 0 {
+                state.drag, state.pane = .BORDER, state.borders[0].pane
+            }
+        }
+        return false
+    }
     if index < 0 {
         return false
     }
     p: ^Pane = w.panes[index]
     r: tui.Rect = WindowRect(w, p)
-    if border {
-        if mouse.kind == .PRESS && mouse.button == .LEFT {
-            state.drag, state.pane, state.vertical_border = .BORDER, p.id, vertical
-        }
-        return false
-    }
     if wheel {
         switch {
         case p.copy != nil:
@@ -534,4 +575,57 @@ MousePaneStatusTest :: proc(t: ^testing.T) {
         Drag(&c, 12, row, 8, row)
         testing.expect_value(t, Sizes(w, false), [2]int{12, 11} if row == 0 else [2]int{8, 15})
     }
+}
+
+// The sizes tmux 3.6 has after the same drags at a crossing of borders and beside it.
+@(test)
+MouseCrossingTest :: proc(t: ^testing.T) {
+    when ODIN_OS == .Windows {
+        command: []string = {"cmd", "/c", "ping -n 30 127.0.0.1 >nul"}
+    } else {
+        command: []string = {"/bin/sh", "-c", "sleep 30"}
+    }
+    sv: Server
+    ServerInit(&sv, context.allocator)
+    sv.command, sv.history_lines = command, 100
+    defer ServerDestroy(&sv)
+    bindings: Bindings
+    c: CommandContext = {server = &sv, bindings = &bindings, attached = true}
+    testing.expect(t, CommandRunDefaults(&c), c.message)
+    for text in ([]string{"new-session -d -x 24 -y 12 -s m", "set -g status off", "set -g mouse on"}) {
+        testing.expect(t, CommandRunText(&c, text), c.message)
+    }
+    c.home = sv.sessions[0]
+
+    // from (x, y) four cells left and three down, in a new window with the left half (`cross`: both) split; the panes as "WxH@X,Y"
+    Dragged :: proc(c: ^CommandContext, cross: bool, x: int, y: int) -> string {
+        CommandRunText(c, "new-window")
+        CommandRunText(c, "split-window -h")
+        if cross {
+            CommandRunText(c, "split-window -v")
+        }
+        CommandRunText(c, "select-pane -t 0")
+        CommandRunText(c, "split-window -v")
+        ClientMouse(c, {kind = .PRESS, button = .LEFT, x = x, y = y})
+        ClientMouse(c, {kind = .DRAG, button = .LEFT, x = x - 4, y = y + 3})
+        ClientMouse(c, {kind = .RELEASE, button = .LEFT, x = x - 4, y = y + 3})
+        c.mouse.clicks = 0
+        w: ^Window = c.home.current
+        out: strings.Builder = strings.builder_make(context.temp_allocator)
+        for p in w.panes[:w.count] {
+            r: tui.Rect = WindowRect(w, p)
+            fmt.sbprintf(&out, "%dx%d@%d,%d ", r.width, r.height, r.x, r.y)
+        }
+        return strings.to_string(out)
+    }
+    testing.expect_value(t, Dragged(&c, false, 12, 6), "8x9@0,0 8x2@0,10 15x12@9,0 ")             // the end of a border on another
+    testing.expect_value(t, Dragged(&c, false, 11, 6), "8x9@0,0 8x2@0,10 15x12@9,0 ")             // a cell beside it
+    testing.expect_value(t, Dragged(&c, false, 10, 6), "12x9@0,0 12x2@0,10 11x12@13,0 ")
+    testing.expect_value(t, Dragged(&c, false, 12, 5), "8x6@0,0 8x5@0,7 15x12@9,0 ")
+    testing.expect_value(t, Dragged(&c, false, 11, 5), "12x6@0,0 12x5@0,7 11x12@13,0 ")           // in a pane
+    testing.expect_value(t, Dragged(&c, true, 12, 6), "8x9@0,0 8x2@0,10 15x9@9,0 15x2@9,10 ")
+    testing.expect_value(t, Dragged(&c, true, 11, 6), "8x9@0,0 8x2@0,10 15x6@9,0 15x5@9,7 ")
+    testing.expect_value(t, Dragged(&c, true, 13, 6), "8x6@0,0 8x5@0,7 15x9@9,0 15x2@9,10 ")
+    testing.expect_value(t, Dragged(&c, true, 14, 6), "12x6@0,0 12x5@0,7 11x9@13,0 11x2@13,10 ")
+    testing.expect_value(t, Dragged(&c, true, 12, 3), "8x6@0,0 8x5@0,7 15x6@9,0 15x5@9,7 ")
 }
