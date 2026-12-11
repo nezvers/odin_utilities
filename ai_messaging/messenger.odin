@@ -2651,6 +2651,83 @@ MessengerRaceLiveTest :: proc(t: ^testing.T) {
     }
 }
 
+// The host is lost over the relay: its two guests (automatic members, as the tool opens them) search again, one finishes first and hosts, the other
+// finds it, and a message goes through. Needs the network (P2P_LIVE=1), it takes about 30 s.
+@(test)
+MessengerRelayTakeoverLiveTest :: proc(t: ^testing.T) {
+    if os.get_env("P2P_LIVE", context.temp_allocator) == "" {
+        return
+    }
+    random: [4]byte
+    crypto.rand_bytes(random[:])
+    channel: string = fmt.aprintf("takeover-%x", random)
+    defer delete(channel)
+    config: MessengerConfig = {channel = channel, role = .HOST, derp_server = 22, link = {derp_only = true}}
+    config.name = "host"
+    host: ^Node = NodeOpen(config)
+    testing.expect(t, host != nil)
+    ready := proc(nodes: []^Node) -> bool {
+        return nodes[0].m.is_host && nodes[0].m.phase == .RUNNING
+    }
+    testing.expect(t, PumpUntil([]^Node{host}, ready, 20000))
+    config.role = .AUTO
+    config.name = "one"
+    one: ^Node = NodeOpen(config)
+    config.name = "two"
+    two: ^Node = NodeOpen(config)
+    testing.expect(t, one != nil && two != nil)
+    defer NodeClose(one)
+    defer NodeClose(two)
+    joined := proc(nodes: []^Node) -> bool {
+        return MessengerReady(nodes[1].m) && MessengerReady(nodes[2].m) && nodes[0].joined == 2
+    }
+    testing.expect(t, PumpUntil([]^Node{host, one, two}, joined, 40000))
+    NodeClose(host)                                      // the host goes
+    started: time.Tick = time.tick_now()
+    settled: bool
+    reopened: [2]bool
+    nodes: [2]^^Node = {&one, &two}
+    for time.duration_seconds(time.tick_since(started)) < 120 && !settled {
+        NodeUpdate(one)
+        NodeUpdate(two)
+        for node, index in nodes {
+            if node^.m.demoted {
+                // two took over at the same moment and the relay serves the other: open again, now it finds the host
+                name: string = "one" if index == 0 else "two"
+                NodeClose(node^)
+                config.name = name
+                node^ = NodeOpen(config)
+                continue
+            }
+            if node^.m.ended && !reopened[index] {
+                // what the tool does: a little time, and not everybody at the same instant, then open again
+                time.sleep(time.Duration(index) * 1500 * time.Millisecond)
+                name: string = "one" if index == 0 else "two"
+                NodeClose(node^)
+                config.name = name
+                node^ = NodeOpen(config)
+                reopened[index] = true
+            }
+        }
+        hosts: int = int(one.m.is_host && one.m.phase == .RUNNING) + int(two.m.is_host && two.m.phase == .RUNNING)
+        settled = reopened[0] && reopened[1] && hosts == 1 && MessengerReady(one.m) && MessengerReady(two.m)
+        time.sleep(time.Millisecond)
+    }
+    fmt.printfln("takeover: settled=%v", settled)
+    testing.expect(t, settled)
+    if settled {
+        taker, other: ^Node = one, two
+        if two.m.is_host {
+            taker, other = two, one
+        }
+        testing.expect(t, MessengerSendText(other.m, HOST_ID, "after the takeover", p2p.LinkNow()))
+        heard := proc(nodes: []^Node) -> bool {
+            return Heard(nodes[0], "after the takeover")
+        }
+        testing.expect(t, PumpUntil([]^Node{taker, other}, heard, 20000))
+    }
+}
+
 PathSize :: proc(path: string) -> (size: i64, ok: bool) {
     file, error := os.open(path)
     if error != nil {
