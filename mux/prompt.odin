@@ -47,6 +47,227 @@ Prompt :: struct {
     cursor: int,
     history_at: int,                                     // the entry of the history shown, the count of entries: none
     pane: int,                                           // the active pane when the prompt opened
+    command_mode: bool,                                  // `status-keys vi`: Escape was typed, letters move and edit
+    saved: PromptText,                                   // what `C-w` took out last, for `C-y`
+}
+
+// What a key does to the line.
+@(private = "file")
+PromptAction :: enum u8 {
+    NONE, ENTER, CANCEL, LEFT, RIGHT, HOME, END, BACKSPACE, DELETE, CLEAR, CUT_END, CUT_WORD, PASTE, SWAP, UP, DOWN,
+    FORWARD_WORD, BACKWARD_WORD,                         // by `word-separators` (tmux's emacs moves)
+    VI_WORD, VI_BIG_WORD, VI_END, VI_BIG_END, VI_BIG_BACK,
+}
+
+// The keys of tmux's `status_prompt_key`.
+@(private = "file")
+PromptKeyAction :: proc(key: tui.Key) -> PromptAction {
+    #partial switch key.code {
+    case .ENTER:     return .ENTER
+    case .ESCAPE:    return .CANCEL
+    case .BACKSPACE: return .BACKSPACE
+    case .DELETE:    return .DELETE
+    case .HOME:      return .HOME
+    case .END:       return .END
+    case .UP:        return .UP
+    case .DOWN:      return .DOWN
+    case .LEFT:      return .BACKWARD_WORD if .CTRL in key.modifiers else .LEFT
+    case .RIGHT:     return .FORWARD_WORD if .CTRL in key.modifiers else .RIGHT
+    case .CHARACTER:
+        if .CTRL in key.modifiers {
+            switch key.character {
+            case 'a':      return .HOME
+            case 'e':      return .END
+            case 'b':      return .LEFT
+            case 'f':      return .RIGHT
+            case 'h':      return .BACKSPACE
+            case 'd':      return .DELETE
+            case 'p':      return .UP
+            case 'n':      return .DOWN
+            case 'u':      return .CLEAR
+            case 'k':      return .CUT_END
+            case 'w':      return .CUT_WORD
+            case 'y':      return .PASTE
+            case 't':      return .SWAP
+            case 'c', 'g': return .CANCEL
+            }
+        } else if .ALT in key.modifiers {
+            switch key.character {
+            case 'f': return .FORWARD_WORD
+            case 'b': return .BACKWARD_WORD
+            }
+        }
+    }
+    return .NONE
+}
+
+// tmux's `status_prompt_translate_key`: with `status-keys vi` the line starts as typed text with a few of the keys above, and Escape turns to the command keys.
+// False: the key does not insert and `action` says what it does.
+@(private = "file")
+PromptViKey :: proc(p: ^Prompt, key: tui.Key) -> (action: PromptAction, insert: bool) {
+    control: bool = .CTRL in key.modifiers
+    if !p.command_mode {
+        if key.code == .ESCAPE {
+            p.command_mode = true
+            return .NONE, false
+        }
+        if control && key.code == .CHARACTER && strings.contains_rune("acghkenptuvwy", key.character) {
+            return PromptKeyAction(key), false
+        }
+        if key.code == .CHARACTER {
+            return .NONE, !control && .ALT not_in key.modifiers
+        }
+        return PromptKeyAction(key), false
+    }
+    if .ALT in key.modifiers || (control && key.code != .CHARACTER) {
+        return .NONE, false
+    }
+    #partial switch key.code {
+    case .BACKSPACE: return .LEFT, false
+    case .ESCAPE:
+        p.command_mode = false
+        return .NONE, false
+    case .ENTER:     return .ENTER, false
+    case .DELETE:    return .DELETE, false
+    case .LEFT:      return .LEFT, false
+    case .RIGHT:     return .RIGHT, false
+    case .UP:        return .UP, false
+    case .DOWN:      return .DOWN, false
+    case .CHARACTER:
+    case:            return .NONE, false
+    }
+    if control {
+        return (PromptKeyAction(key) if key.character == 'c' || key.character == 'h' else .NONE), false
+    }
+    switch key.character {
+    case 'A', 'I', 'C', 's', 'a':                        // these go back to typing, and then act
+        p.command_mode = false
+    case 'S':
+        p.command_mode = false
+        return .CLEAR, false
+    case 'i':
+        p.command_mode = false
+        return .NONE, false
+    }
+    switch key.character {
+    case 'A', '$':      return .END, false
+    case 'I', '0', '^': return .HOME, false
+    case 'C', 'D':      return .CUT_END, false
+    case 'X':           return .BACKSPACE, false
+    case 'b':           return .BACKWARD_WORD, false
+    case 'B':           return .VI_BIG_BACK, false
+    case 'd':           return .CLEAR, false
+    case 'e':           return .VI_END, false
+    case 'E':           return .VI_BIG_END, false
+    case 'w':           return .VI_WORD, false
+    case 'W':           return .VI_BIG_WORD, false
+    case 'p':           return .PASTE, false
+    case 'q':           return .CANCEL, false
+    case 's', 'x':      return .DELETE, false
+    case 'j':           return .DOWN, false
+    case 'k':           return .UP, false
+    case 'h':           return .LEFT, false
+    case 'a', 'l':      return .RIGHT, false
+    }
+    return .NONE, false
+}
+
+@(private = "file")
+PromptBlank :: proc(p: ^Prompt, at: int) -> bool {
+    return at < p.length && p.input[at] == ' '
+}
+
+@(private = "file")
+PromptSeparator :: proc(p: ^Prompt, at: int, separators: string) -> bool {
+    return at < p.length && p.input[at] < utf8.RUNE_SELF && strings.contains_rune(separators, p.input[at])
+}
+
+// Where the next word starts (tmux's `status_prompt_forward_word`; emacs stops behind the word).
+@(private = "file")
+PromptForwardWord :: proc(p: ^Prompt, vi: bool, separators: string) {
+    at: int = p.cursor
+    for !vi && PromptBlank(p, at) {
+        at += 1
+    }
+    if at < p.length {
+        separator: bool = PromptSeparator(p, at, separators) && !PromptBlank(p, at)
+        for {
+            at += 1
+            if PromptBlank(p, at) {
+                for vi && PromptBlank(p, at) {
+                    at += 1
+                }
+                break
+            }
+            if at == p.length || separator != PromptSeparator(p, at, separators) {
+                break
+            }
+        }
+    }
+    p.cursor = at
+}
+
+// On the last character of the word that follows.
+@(private = "file")
+PromptEndWord :: proc(p: ^Prompt, separators: string) {
+    at: int = p.cursor
+    if at == p.length {
+        return
+    }
+    for {
+        at += 1
+        if at == p.length {
+            p.cursor = at
+            return
+        }
+        if !PromptBlank(p, at) {
+            break
+        }
+    }
+    separator: bool = PromptSeparator(p, at, separators)
+    for {
+        at += 1
+        if at == p.length || PromptBlank(p, at) || separator != PromptSeparator(p, at, separators) {
+            break
+        }
+    }
+    p.cursor = at - 1
+}
+
+// Where the word before the cursor starts.
+@(private = "file")
+PromptWordStart :: proc(p: ^Prompt, separators: string) -> int {
+    at: int = p.cursor
+    for at != 0 {
+        at -= 1
+        if !PromptBlank(p, at) {
+            break
+        }
+    }
+    separator: bool = PromptSeparator(p, at, separators)
+    for at != 0 {
+        at -= 1
+        if PromptBlank(p, at) || separator != PromptSeparator(p, at, separators) {
+            return at + 1
+        }
+    }
+    return at
+}
+
+// What was cut last, else the newest paste buffer, up to its first control character.
+@(private = "file")
+PromptInsertSaved :: proc(c: ^CommandContext) {
+    p: ^Prompt = &c.prompt
+    text: string = PromptTextGet(&p.saved)
+    if text == "" && c.home.server.buffer_count > 0 {
+        text = c.home.server.buffers[c.home.server.buffer_count - 1]
+    }
+    for r in text {
+        if r < ' ' || r == 0x7f {
+            break
+        }
+        PromptInsert(p, r)
+    }
 }
 
 @(private)
@@ -414,13 +635,7 @@ PromptKey :: proc(c: ^CommandContext, key: tui.Key) -> (pass_on: bool) {
         PromptSubmit(c)
         return true
     }
-    if key.code == .ESCAPE || (control && key.code == .CHARACTER && (key.character == 'c' || key.character == 'g')) {
-        if p.kind == .SEARCH {
-            TreeSearchFor(c, "")
-        }
-        p.kind = .NONE
-        return false
-    }
+    cancels: bool = key.code == .ESCAPE || (control && key.code == .CHARACTER && (key.character == 'c' || key.character == 'g'))
     if p.kind == .CONFIRM {
         if (typed && key.character == p.confirm_key) || (key.code == .ENTER && p.default_yes) {
             PromptRun(c, strings.clone(PromptTextGet(&p.template), context.temp_allocator))
@@ -429,48 +644,33 @@ PromptKey :: proc(c: ^CommandContext, key: tui.Key) -> (pass_on: bool) {
         }
         return false
     }
-    if typed {
+    action: PromptAction
+    insert: bool
+    if p.single {
+        action, insert = PromptKeyAction(key), typed
+        if cancels {
+            action = .CANCEL
+        }
+    } else if OptionNumber(&c.home.options, "status-keys") == 1 {
+        action, insert = PromptViKey(p, key)
+    } else {
+        action, insert = PromptKeyAction(key), typed
+    }
+    if insert {
         PromptInsert(p, key.character)
         if p.single {
             PromptSubmit(c)
         }
         return false
     }
-    code: tui.KeyCode = key.code
-    if control && code == .CHARACTER {
-        switch key.character {
-        case 'a':
-            code = .HOME
-        case 'e':
-            code = .END
-        case 'b':
-            code = .LEFT
-        case 'f':
-            code = .RIGHT
-        case 'h':
-            code = .BACKSPACE
-        case 'd':
-            code = .DELETE
-        case 'p':
-            code = .UP
-        case 'n':
-            code = .DOWN
-        case 'u':
-            PromptSetInput(p, "")
-        case 'k':
-            p.length = p.cursor
-        case 'w':
-            at: int = p.cursor
-            for at > 0 && p.input[at - 1] == ' ' {
-                at -= 1
-            }
-            for at > 0 && p.input[at - 1] != ' ' {
-                at -= 1
-            }
-            PromptDelete(p, at, p.cursor)
+    separators: string = OptionText(&c.home.options, "word-separators")
+    switch action {
+    case .NONE:
+    case .CANCEL:
+        if p.kind == .SEARCH {
+            TreeSearchFor(c, "")
         }
-    }
-    #partial switch code {
+        p.kind = .NONE
     case .ENTER:
         PromptSubmit(c)
     case .LEFT:
@@ -489,6 +689,22 @@ PromptKey :: proc(c: ^CommandContext, key: tui.Key) -> (pass_on: bool) {
         if p.cursor < p.length {
             PromptDelete(p, p.cursor, p.cursor + 1)
         }
+    case .CLEAR:
+        PromptSetInput(p, "")
+    case .CUT_END:
+        p.length = p.cursor
+    case .CUT_WORD:
+        at: int = PromptWordStart(p, separators)
+        PromptTextSet(&p.saved, utf8.runes_to_string(p.input[at:min(p.cursor, at + len(p.saved.bytes) / utf8.UTF_MAX)], context.temp_allocator))
+        PromptDelete(p, at, p.cursor)
+    case .PASTE:
+        PromptInsertSaved(c)
+    case .SWAP:
+        at: int = min(p.cursor + 1, p.length)
+        if at >= 2 {
+            p.input[at - 2], p.input[at - 1] = p.input[at - 1], p.input[at - 2]
+            p.cursor = at
+        }
     case .UP:
         if p.kind == .COMMAND {
             PromptRecall(c, -1)
@@ -497,6 +713,20 @@ PromptKey :: proc(c: ^CommandContext, key: tui.Key) -> (pass_on: bool) {
         if p.kind == .COMMAND {
             PromptRecall(c, 1)
         }
+    case .FORWARD_WORD:
+        PromptForwardWord(p, false, separators)
+    case .BACKWARD_WORD:
+        p.cursor = PromptWordStart(p, separators)
+    case .VI_BIG_BACK:
+        p.cursor = PromptWordStart(p, "")
+    case .VI_WORD:
+        PromptForwardWord(p, true, separators)
+    case .VI_BIG_WORD:
+        PromptForwardWord(p, true, "")
+    case .VI_END:
+        PromptEndWord(p, separators)
+    case .VI_BIG_END:
+        PromptEndWord(p, "")
     }
     return false
 }
@@ -549,6 +779,58 @@ TemplateReplaceTest :: proc(t: ^testing.T) {
     testing.expect_value(t, TemplateReplace("%1 %2 %%", "a", 1), "a %2 a")
     testing.expect_value(t, TemplateReplace(TemplateReplace("x %% y %%", "one", 1), "two", 2), "x one y two")
     testing.expect_value(t, TemplateReplace("100% sure", "x", 1), "100% sure")
+}
+
+@(test)
+PromptViTest :: proc(t: ^testing.T) {
+    when ODIN_OS == .Windows {
+        command: []string = {"cmd", "/k"}
+    } else {
+        command: []string = {"/bin/sh"}
+    }
+    sv: Server
+    ServerInit(&sv, context.allocator)
+    sv.command = command
+    defer ServerDestroy(&sv)
+    c: CommandContext = {server = &sv, attached = true}
+    testing.expect(t, CommandRunText(&c, "new-session -d -s a"), c.message)
+    c.home = sv.sessions[0]
+    testing.expect(t, CommandRunText(&c, "set -g status-keys vi ; command-prompt -p x"), c.message)
+
+    // typed text, then after Escape: keys by name or one rune each, and the line and cursor that come of them
+    Keys :: proc(c: ^CommandContext, keys: string) {
+        for r in keys {
+            key: tui.Key = {code = .CHARACTER, character = r}
+            if r == '\e' {
+                key = {code = .ESCAPE}
+            }
+            PromptKey(c, key)
+        }
+    }
+    Line :: proc(t: ^testing.T, c: ^CommandContext, keys: string, input: string, cursor: int, loc := #caller_location) {
+        Keys(c, keys)
+        testing.expect_value(t, PromptInput(&c.prompt), input, loc = loc)
+        testing.expect_value(t, c.prompt.cursor, cursor, loc = loc)
+    }
+    Line(t, &c, "one two.six", "one two.six", 11)
+    Line(t, &c, "\e0", "one two.six", 0)
+    testing.expect(t, c.prompt.command_mode)
+    Line(t, &c, "w", "one two.six", 4)
+    Line(t, &c, "e", "one two.six", 6)
+    Line(t, &c, "W", "one two.six", 11)
+    Line(t, &c, "b", "one two.six", 8)
+    Line(t, &c, "B", "one two.six", 4)
+    Line(t, &c, "x", "one wo.six", 4)
+    Line(t, &c, "hh", "one wo.six", 2)
+    Line(t, &c, "ay", "oney wo.six", 4)                // `a` goes back to typing, a character further
+    Line(t, &c, "\e$", "oney wo.six", 11)
+    Line(t, &c, "0D", "", 0)
+    Line(t, &c, "iab cd\eS", "", 0)                    // `i` types again, `S` empties the line
+    testing.expect(t, !c.prompt.command_mode)
+    Line(t, &c, "ab\e0\eq", "qab", 1)                  // a second Escape goes back to typing: `q` is a letter there
+    Line(t, &c, "\e", "qab", 1)
+    Keys(&c, "q")
+    testing.expect_value(t, c.prompt.kind, PromptKind.NONE)
 }
 
 @(test)

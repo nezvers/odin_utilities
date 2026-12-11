@@ -8,6 +8,7 @@ import "core:strings"
 import "core:testing"
 import "core:thread"
 import "core:time"
+import "core:unicode/utf8"
 import tui "../tui"
 import vt_lib "../vt"
 
@@ -17,6 +18,8 @@ import vt_lib "../vt"
 DAEMON_COLUMNS_MAX :: 500
 DAEMON_ROWS_MAX :: 200
 DAEMON_PREFIXED_STATUS_MS :: 1000                        // the status line is drawn again this often (formats can show what changes by itself)
+
+TITLE_MAX :: 512
 
 DaemonClient :: struct {
     wire: Wire,
@@ -37,6 +40,8 @@ DaemonClient :: struct {
     message: string,                                     // shown instead of the status line until a key comes or `message_until`
     message_until: time.Tick,                            // `display-time` after it came, {}: with a key only
     mouse: bool,                                         // the client was told to report the mouse
+    title: [TITLE_MAX]byte,                              // what its terminal was last told to call itself (`set-titles`)
+    title_length: int,
     dirty: bool,
     drawn_at: i64,                                       // seconds since 1970: `status-interval` draws again after it, for the clock
 }
@@ -499,6 +504,33 @@ DaemonDraw :: proc(client: ^DaemonClient) {
     SessionDraw(home, &client.screen, client.message, &client.ctx.prompt, &client.ctx.tree, &client.ctx.numbers, &client.ctx.menu)
     tui.TuiPresent(&client.screen)
     DaemonFlushScreen(client)
+    DaemonTitle(client, home)
+}
+
+// `set-titles`: the client's terminal gets the title of `set-titles-string` when it changed (OSC 0).
+@(private)
+DaemonTitle :: proc(client: ^DaemonClient, s: ^Session) {
+    if OptionNumber(&s.options, "set-titles") == 0 {
+        return
+    }
+    text: string = FormatExpandTime({s, s.current, -1}, OptionText(&s.options, "set-titles-string"))
+    title: [TITLE_MAX]byte
+    length: int
+    for r in text {
+        bytes, size := utf8.encode_rune(r)
+        if length + size > len(title) {
+            break
+        }
+        if r >= ' ' && r != 0x7f && !(r >= 0x80 && r < 0xa0) {    // a name with a control character must not end the sequence
+            length += copy(title[length:], bytes[:size])
+        }
+    }
+    if string(title[:length]) == string(client.title[:client.title_length]) {
+        return
+    }
+    client.title, client.title_length = title, length
+    sequence: string = strings.concatenate({"\e]0;", string(title[:length]), "\a"}, context.temp_allocator)
+    WireSend(&client.wire, .OUTPUT, transmute([]byte)sequence)
 }
 
 // One round: new connections, what the clients say, what the programs say, the screens. False when the server ends.
