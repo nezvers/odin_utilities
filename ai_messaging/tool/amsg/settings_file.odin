@@ -1,0 +1,182 @@
+package main
+
+import "core:os"
+import "core:fmt"
+import "core:strings"
+import "core:sync"
+import "core:testing"
+import "../../../serial"
+
+// What the settings page remembers between runs (never the password), kept with `serial`: a checksummed file with one versioned chunk, so a
+// damaged or newer file is dropped instead of half read. The file is used when the program starts with no arguments (with arguments the command
+// line is the whole truth); it is written whenever the page is applied.
+
+SETTINGS_TAG :: serial.Tag(0x54534D41)                   // "AMST"
+SETTINGS_FILE :: "settings.bin"
+SETTINGS_PORTABLE :: "amsg.portable"                     // an empty file beside the program: keep everything in a folder next to it
+SETTINGS_OVERRIDE :: "AMSG_CONFIG_DIR"
+
+// A path of two parts (a forward slash works on every system, Windows too); temp memory.
+Join :: proc(folder: string, name: string) -> string {
+    return fmt.tprintf("%s/%s", folder, name)
+}
+
+Stored :: struct {
+    name, group: string,
+    role: u8,
+    lan, stun, relay, accept, rejoin, verbose: bool,
+}
+
+// The folder of the settings, the permissions rules and the history of typed lines: the first that applies of
+//  1. `AMSG_CONFIG_DIR` (a package, a container, a test),
+//  2. a file `amsg.portable` beside the program: the folder `amsg_settings` there (a program on a stick or in a folder of its own),
+//  3. the one the system gives programs: %AppData%\amsg on Windows, ~/Library/Application Support/amsg on macOS, $XDG_CONFIG_HOME/amsg or
+//     ~/.config/amsg on Linux and the other Unix systems (Flatpak and Snap point XDG_CONFIG_HOME into their own folder, so they are right too).
+// Strings are in `allocator`; "" when there is no place.
+SettingsFolder :: proc(allocator := context.temp_allocator) -> string {
+    program, program_error := os.get_executable_path(context.temp_allocator)
+    portable_dir: string
+    if program_error == nil {
+        beside: string = program[:max(strings.last_index_byte(program, '/'), strings.last_index_byte(program, '\\'), 0)]
+        if os.exists(Join(beside, SETTINGS_PORTABLE)) {
+            portable_dir = beside
+        }
+    }
+    config_dir, error := os.user_config_dir(context.temp_allocator)
+    return SettingsFolderPick(os.get_env(SETTINGS_OVERRIDE, context.temp_allocator), portable_dir, config_dir if error == nil else "", allocator)
+}
+
+// The rule of `SettingsFolder` on its inputs (so it can be tested): the override, the folder of the program when it is portable, the system's folder.
+SettingsFolderPick :: proc(override: string, portable_dir: string, config_dir: string, allocator := context.temp_allocator) -> string {
+    switch {
+    case override != "":
+        return strings.clone(override, allocator)
+    case portable_dir != "":
+        return strings.clone(Join(portable_dir, "amsg_settings"), allocator)
+    case config_dir != "":
+        return strings.clone(Join(config_dir, "amsg"), allocator)
+    }
+    return ""
+}
+
+StoredBytes :: proc(stored: Stored, buffer: []byte) -> []byte {
+    writer: serial.Writer
+    serial.WriterInit(&writer, buffer)
+    serial.FileBegin(&writer)
+    serial.ChunkBegin(&writer, SETTINGS_TAG, 1)
+    serial.WriteString(&writer, stored.name)
+    serial.WriteString(&writer, stored.group)
+    serial.WriteU8(&writer, stored.role)
+    flags: u8
+    for value, bit in ([?]bool{stored.lan, stored.stun, stored.relay, stored.accept, stored.rejoin, stored.verbose}) {
+        if value {
+            flags |= 1 << u8(bit)
+        }
+    }
+    serial.WriteU8(&writer, flags)
+    serial.ChunkEnd(&writer)
+    return serial.FileEnd(&writer)
+}
+
+// The settings in `data` (its strings point into it), false for a file that is damaged, newer or of another kind.
+StoredFrom :: proc(data: []byte) -> (stored: Stored, ok: bool) {
+    file, _, opened := serial.FileOpen(data)
+    if !opened {
+        return
+    }
+    version, payload, found := serial.ChunkFind(file, SETTINGS_TAG)
+    if !found || version != 1 {
+        return
+    }
+    stored.name = serial.ReadString(&payload)
+    stored.group = serial.ReadString(&payload)
+    stored.role = serial.ReadU8(&payload)
+    flags: u8 = serial.ReadU8(&payload)
+    stored.lan, stored.stun, stored.relay = flags & 1 != 0, flags & 2 != 0, flags & 4 != 0
+    stored.accept, stored.rejoin, stored.verbose = flags & 8 != 0, flags & 16 != 0, flags & 32 != 0
+    return stored, serial.ReaderOk(&payload) && stored.role <= 2
+}
+
+// Reads the file of `SettingsFolder`; strings are copied into `allocator`.
+StoredLoad :: proc(allocator := context.allocator) -> (stored: Stored, ok: bool) {
+    folder: string = SettingsFolder()
+    if folder == "" {
+        return
+    }
+    data, error := os.read_entire_file(Join(folder, SETTINGS_FILE), context.temp_allocator)
+    if error != nil {
+        return
+    }
+    stored, ok = StoredFrom(data)
+    stored.name = strings.clone(stored.name, allocator)
+    stored.group = strings.clone(stored.group, allocator)
+    return
+}
+
+// Writes it whole beside the old one and moves it over, so a crash leaves the old file or the new one.
+StoredSave :: proc(stored: Stored) -> bool {
+    folder: string = SettingsFolder()
+    if folder == "" {
+        return false
+    }
+    if !os.exists(folder) && os.make_directory_all(folder) != nil {
+        return false
+    }
+    buffer: [1024]byte
+    bytes: []byte = StoredBytes(stored, buffer[:])
+    if bytes == nil {
+        return false
+    }
+    path: string = Join(folder, SETTINGS_FILE)
+    part: string = strings.concatenate({path, ".part"}, context.temp_allocator)
+    if os.write_entire_file(part, bytes) != nil {
+        return false
+    }
+    return os.rename(part, path) == nil
+}
+
+@(test)
+SettingsFolderTest :: proc(t: ^testing.T) {
+    testing.expect_value(t, SettingsFolderPick("/pkg/cfg", "/prog", "/home/u/.config"), "/pkg/cfg")
+    testing.expect_value(t, SettingsFolderPick("", "/prog", "/home/u/.config"), Join("/prog", "amsg_settings"))
+    testing.expect_value(t, SettingsFolderPick("", "", "/home/u/.config"), Join("/home/u/.config", "amsg"))
+    testing.expect_value(t, SettingsFolderPick("", "", ""), "")
+}
+
+@(test)
+StoredTest :: proc(t: ^testing.T) {
+    buffer: [1024]byte
+    bytes: []byte = StoredBytes({name = "alice", group = "team", role = 1, lan = true, relay = true, verbose = true}, buffer[:])
+    testing.expect(t, bytes != nil)
+    stored, ok := StoredFrom(bytes)
+    testing.expect(t, ok)
+    testing.expect_value(t, stored.name, "alice")
+    testing.expect_value(t, stored.group, "team")
+    testing.expect_value(t, stored.role, 1)
+    testing.expect(t, stored.lan && stored.relay && stored.verbose && !stored.stun && !stored.accept && !stored.rejoin)
+    // a changed byte, and a file that is cut
+    damaged: [1024]byte
+    copy(damaged[:], bytes)
+    damaged[len(bytes) - 2] ~= 0xff
+    _, ok = StoredFrom(damaged[:len(bytes)])
+    testing.expect(t, !ok)
+    _, ok = StoredFrom(bytes[:len(bytes) - 3])
+    testing.expect(t, !ok)
+}
+
+@(test)
+StoredFileTest :: proc(t: ^testing.T) {
+    sync.mutex_guard(&scr_lock)                          // the environment is one for every test thread: the screen test sets it too
+    folder: string = Join(os.temp_dir(context.temp_allocator) or_else ".", "amsg_settings_test")
+    os.remove_all(folder)
+    defer os.remove_all(folder)
+    os.set_env(SETTINGS_OVERRIDE, folder)
+    defer os.unset_env(SETTINGS_OVERRIDE)
+    testing.expect(t, StoredSave({name = "bob", group = "lab", role = 2, accept = true}))
+    stored, ok := StoredLoad(context.temp_allocator)
+    testing.expect(t, ok)
+    testing.expect_value(t, stored.name, "bob")
+    testing.expect_value(t, stored.group, "lab")
+    testing.expect(t, stored.accept && !stored.lan)
+    testing.expect(t, !os.exists(Join(folder, "settings.bin.part")))
+}

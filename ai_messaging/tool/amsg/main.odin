@@ -79,6 +79,7 @@ compact_mode: bool                        // --compact, or run by an agent: ques
 verbose: bool                            // --verbose: also what happens by itself (joins, statuses, what the agent uses)
 auto_reconnect: bool
 reopen_requested: bool
+remembered_group: string                // the group of the last run, filled into the settings page (nothing is joined by itself)
 relay_wanted: bool                       // find the others over the internet through a DERP relay (the number is picked when the group is joined)
 current: ai.MessengerConfig              // what the channel is opened with now; `--name`, `--channel` and `--password` typed change it
 idle: bool                               // no group: the program runs, the messenger is not open (started without a group, or `--leave`)
@@ -439,8 +440,8 @@ main :: proc() {
     }
 
     session_config.excludes = excludes[:exclude_count]
-    if settings, error := os.user_config_dir(context.allocator); error == nil {
-        session_config.rules_file = fmt.aprintf("%s/amsg/permissions.txt", settings)
+    if folder := SettingsFolder(); folder != "" {
+        session_config.rules_file = fmt.aprintf("%s/permissions.txt", folder)
     }
     session_config.nobody_to_ask = headless              // --ask and --headless read no keyboard
     program, program_error := os.get_executable_path(context.allocator)
@@ -483,6 +484,17 @@ main :: proc() {
     }
     m: ^ai.Messenger = new(ai.Messenger)
     config.name = strings.clone(config.name)             // typed names replace it later, and the screen shows it while no group is open
+    if len(os.args) == 1 {
+        // started with nothing: what the page was left with last time
+        if stored, found := StoredLoad(); found {
+            config.name = stored.name if stored.name != "" else config.name
+            config.role = SETTINGS_ROLE_VALUES[stored.role]
+            config.lan, config.use_stun, config.auto_accept = stored.lan, stored.stun, stored.accept
+            use_derp, auto_reconnect, verbose = stored.relay, stored.rejoin, stored.verbose
+            remembered_group = stored.group
+            launch.messenger, launch.relay, launch.auto_reconnect, launch.verbose = config, use_derp, auto_reconnect, verbose
+        }
+    }
     current = config
     relay_wanted = use_derp
     ChannelSeen(config.channel)
