@@ -313,6 +313,27 @@ StatusParts :: proc(s: ^Session, columns: int) -> []StatusPart {
     return parts[:]
 }
 
+// The cursor of the active pane: the shape its program asked for (DECSCUSR), else `cursor-style`; `cursor-colour` when set.
+@(private)
+CursorLook :: proc(w: ^Window, t: ^tui.Tui) {
+    shape: int = w.panes[w.active].vt.cursor_shape
+    if shape == 0 {
+        shape = OptionNumber(&w.options, "cursor-style")  // default, blinking-block, block, blinking-underline, underline, blinking-bar, bar
+    }
+    // DECSCUSR 1..6 and the option's 1..6 are the same order
+    kind: tui.CursorShape = .DEFAULT
+    switch shape {
+    case 1, 2:
+        kind = .BLOCK
+    case 3, 4:
+        kind = .UNDERLINE
+    case 5, 6:
+        kind = .BAR
+    }
+    tui.TuiCursorShape(t, kind, blink = shape % 2 == 1)
+    tui.TuiCursorColour(t, OptionText(&w.options, "cursor-colour"))
+}
+
 // The session on the screen: the current window and under it the status line as tmux's formats and styles say. An open prompt, else `message`, takes the
 // status line's place, in `message-style`.
 SessionDraw :: proc(s: ^Session, t: ^tui.Tui, message: string, prompt: ^Prompt = nil, tree: ^Tree = nil, numbers: ^PaneNumbers = nil, menu: ^Menu = nil, popup: ^Popup = nil) {
@@ -336,6 +357,7 @@ SessionDraw :: proc(s: ^Session, t: ^tui.Tui, message: string, prompt: ^Prompt =
         if t.cursor_visible && !tui.TuiRectContains(area, t.cursor_x, t.cursor_y) {
             t.cursor_visible = false
         }
+        CursorLook(s.current, t)
     }
     asking: bool = prompt != nil && prompt.kind != .NONE
     defer {                                              // over everything
@@ -485,6 +507,22 @@ StatusTest :: proc(t: ^testing.T) {
     testing.expect_value(t, style(&screen, 0).bg, tui.COLOR_RED)
     SessionDraw(&s, &screen, "hello")
     testing.expect_value(t, style(&screen, 1), tui.Style{fg = tui.COLOR_GREEN})
+
+    // the cursor: the option, or what the program of the pane asked for
+    testing.expect(t, CommandRunText(&c, "set -w cursor-style bar; set -w cursor-colour red"), c.message)
+    SessionDraw(&s, &screen, "")
+    testing.expect_value(t, screen.cursor_shape, tui.CursorShape.BAR)
+    testing.expect_value(t, screen.cursor_blink, false)
+    testing.expect_value(t, string(screen.cursor_colour[:screen.cursor_colour_length]), "red")
+    s.current.panes[s.current.active].vt.cursor_shape = 3
+    SessionDraw(&s, &screen, "")
+    testing.expect_value(t, screen.cursor_shape, tui.CursorShape.UNDERLINE)
+    testing.expect_value(t, screen.cursor_blink, true)
+    testing.expect(t, CommandRunText(&c, "set -wu cursor-style; set -wu cursor-colour"), c.message)
+    s.current.panes[s.current.active].vt.cursor_shape = 0
+    SessionDraw(&s, &screen, "")
+    testing.expect_value(t, screen.cursor_shape, tui.CursorShape.DEFAULT)
+    testing.expect_value(t, screen.cursor_colour_length, 0)
 
     // the status line over the window, and the borders: around the active pane in its style
     testing.expect(t, CommandRunText(&c, "split-window -h; set -g status-position top; set -g status-justify left; set -g status-right ''"), c.message)

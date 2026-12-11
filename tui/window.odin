@@ -53,6 +53,23 @@ TuiCursorShape :: proc(t: ^Tui, shape: CursorShape, blink: bool = true) {
     t.cursor_shape, t.cursor_blink = shape, blink
 }
 
+CURSOR_COLOUR_MAX :: 32
+
+// The colour of the cursor as the terminal reads it after OSC 12 (`red`, `#ff8800`); "" gives it back to the user's choice. Text that is too long or has
+// control characters is ignored.
+TuiCursorColour :: proc(t: ^Tui, colour: string) {
+    if len(colour) > CURSOR_COLOUR_MAX {
+        return
+    }
+    for b in transmute([]byte)colour {
+        if b < 0x20 || b == 0x7f {
+            return
+        }
+    }
+    copy(t.cursor_colour[:], colour)
+    t.cursor_colour_length = len(colour)
+}
+
 // The code of DECSCUSR: 0 the user's choice, 1/2 block, 3/4 underline, 5/6 bar; the odd one blinks.
 @(private)
 CursorShapeCode :: proc(shape: CursorShape, blink: bool) -> int {
@@ -81,6 +98,16 @@ WindowPresent :: proc(t: ^Tui) {
         TuiWrite(t, string(buffer[:5]))
         t.shown.shape_code = code
     }
+    if string(t.cursor_colour[:t.cursor_colour_length]) != string(t.shown.colour[:t.shown.colour_length]) {
+        if t.cursor_colour_length == 0 {
+            TuiWrite(t, "\x1b]112\x1b\\")
+        } else {
+            TuiWrite(t, "\x1b]12;")
+            TuiWrite(t, string(t.cursor_colour[:t.cursor_colour_length]))
+            TuiWrite(t, "\x1b\\")
+        }
+        t.shown.colour, t.shown.colour_length = t.cursor_colour, t.cursor_colour_length
+    }
 }
 
 @(private)
@@ -88,6 +115,10 @@ WindowLeave :: proc(t: ^Tui) {
     if t.shown.shape_code != 0 {
         TuiWrite(t, "\x1b[0 q")
         t.shown.shape_code = 0
+    }
+    if t.shown.colour_length != 0 {
+        TuiWrite(t, "\x1b]112\x1b\\")
+        t.shown.colour_length = 0
     }
     if t.title_pushed {
         TuiWrite(t, "\x1b[23;2t")
@@ -148,5 +179,13 @@ WindowTest :: proc(t: ^testing.T) {
     // the way out gives both back
     TuiClose(&screen)
     testing.expect_value(t, count(&memory, "\x1b[0 q"), 1)
+    TuiCursorColour(&screen, "#ff8800")
+    TuiPresent(&screen)
+    TuiCursorColour(&screen, "#ff8800")
+    TuiPresent(&screen)
+    testing.expect_value(t, count(&memory, "\x1b]12;#ff8800\x1b\\"), 1)
+    TuiCursorColour(&screen, "")
+    TuiPresent(&screen)
+    testing.expect_value(t, count(&memory, "\x1b]112\x1b\\"), 1)
     testing.expect_value(t, count(&memory, "\x1b[23;2t"), 1)
 }
