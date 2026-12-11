@@ -881,6 +881,11 @@ FormatFind :: proc(ctx: FormatContext, name: string) -> (value: string, ok: bool
     if w == nil && s != nil {
         w = s.current
     }
+    if s != nil && s.server != nil && strings.has_prefix(name, "hook") {
+        if hook, found := HookVariable(s.server.hook, name); found {
+            return hook, true
+        }
+    }
     pane: int = ctx.pane
     if w != nil && (pane < 0 || pane >= w.count) {
         pane = w.active
