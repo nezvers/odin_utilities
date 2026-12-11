@@ -267,6 +267,7 @@ CommandContext :: struct {
     tree: Tree,                                          // the client's `choose-tree`, while it is open
     menu: Menu,                                          // the client's `display-menu`, while it is open
     printed: bool,                                       // `message` is what a command printed, not a notice (`ClientShow`)
+    raw: bool,                                           // `message` is a buffer's bytes: a shell gets them as they are, with no line end added
     numbers: PaneNumbers,                                // the client's `display-panes`, while it shows
     repeat_until: time.Tick,                             // after a `-r` binding: the prefix is not needed for another until then ({}: it is)
     repeat_key: tui.Key,                                 // the key of that binding (`initial-repeat-time` is for the first press of one)
@@ -580,6 +581,7 @@ CommandRun :: proc(c: ^CommandContext, words: []string) -> bool {
     }
     HooksEnter(c)
     defer HooksLeave(c)
+    c.raw = false
     ok: bool = CommandRunOne(c, words)
     c.printed = c.printed || (ok && CommandPrints(words))
     HookAfterCommand(c, words, ok)
@@ -595,7 +597,7 @@ CommandRun :: proc(c: ^CommandContext, words: []string) -> bool {
 CommandKnown :: proc(name: string) -> bool {
     NAMES :: " new-window neww select-window selectw next-window next previous-window prev last-window last kill-window killw rename-window renamew resize-window resizew " +
         "split-window splitw kill-pane killp select-pane selectp resize-pane resizep kill-session rename-session rename has-session has switch-client switchc copy-mode " +
-        "send-keys send paste-buffer pasteb set-buffer setb show-buffer showb list-buffers lsb delete-buffer deleteb show-messages showmsgs clock-mode choose-buffer choose-client display-menu menu respawn-pane respawnp respawn-window respawnw find-window findw command-prompt confirm-before confirm display-message display list-windows lsw " +
+        "send-keys send paste-buffer pasteb set-buffer setb show-buffer showb load-buffer loadb save-buffer saveb capture-pane capturep clear-history clearhist list-clients lsc list-buffers lsb delete-buffer deleteb show-messages showmsgs clock-mode choose-buffer choose-client display-menu menu respawn-pane respawnp respawn-window respawnw find-window findw command-prompt confirm-before confirm display-message display list-windows lsw " +
         "list-panes lsp show-window-options showw detach-client detach attach-session attach select-layout selectl next-layout nextl previous-layout prevl " +
         "swap-pane swapp rotate-window rotatew last-pane lastp break-pane breakp join-pane joinp move-pane movep move-window movew swap-window swapw send-prefix refresh-client refresh choose-tree list-keys lsk display-panes displayp " +
         "new-session new kill-server list-sessions ls bind-key bind unbind-key unbind source-file source set-option set set-window-option setw show-options show set-environment setenv show-environment showenv if-shell if run-shell run set-hook show-hooks "
@@ -687,7 +689,13 @@ CommandRunOne :: proc(c: ^CommandContext, words: []string) -> bool {
         return CmdSendKeys(c, args)
     case "paste-buffer", "pasteb":
         return CmdPasteBuffer(c, args)
-    case "set-buffer", "setb", "show-buffer", "showb":
+    case "capture-pane", "capturep":
+        return CmdCapturePane(c, args)
+    case "clear-history", "clearhist":
+        return CmdClearHistory(c, args)
+    case "list-clients", "lsc":
+        return CmdListClients(c, args)
+    case "set-buffer", "setb", "show-buffer", "showb", "load-buffer", "loadb", "save-buffer", "saveb":
         return CmdBuffer(c, name, args)
     case "command-prompt":
         return CmdCommandPrompt(c, args)
@@ -2099,13 +2107,16 @@ CmdPasteBuffer :: proc(c: ^CommandContext, args: []string) -> bool {
     if sv.buffer_count == 0 || !p.active || p.exited {
         return true
     }
-    chosen: int = sv.buffer_count - 1
+    chosen: int = BufferTop(sv)
     if a.present['b'] {
         chosen = BufferFind(sv, a.value['b'])
         if chosen < 0 {
             c.message = fmt.tprintf("no buffer %s", a.value['b'])
             return false
         }
+    }
+    if chosen < 0 {
+        return true                                      // only buffers with names
     }
     // lines end as the Enter key does (`-r`: as they are)
     text: string = sv.buffers[chosen]
@@ -2123,31 +2134,6 @@ CmdPasteBuffer :: proc(c: ^CommandContext, args: []string) -> bool {
     if a.present['d'] {
         BufferRemove(sv, chosen)
     }
-    return true
-}
-
-// `set-buffer text` and `show-buffer`: the newest paste buffer.
-@(private)
-CmdBuffer :: proc(c: ^CommandContext, name: string, args: []string) -> bool {
-    a, reason, ok := ArgsParse("", args)
-    if !ok {
-        c.message = reason
-        return false
-    }
-    sv: ^Server = c.session.server
-    if name == "set-buffer" || name == "setb" {
-        if len(a.positional) != 1 {
-            c.message = "set-buffer: usage: set-buffer text"
-            return false
-        }
-        BufferAdd(sv, a.positional[0])
-        return true
-    }
-    if sv.buffer_count == 0 {
-        c.message = "no buffers"
-        return false
-    }
-    c.message = strings.clone(sv.buffers[sv.buffer_count - 1], context.temp_allocator)
     return true
 }
 

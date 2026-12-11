@@ -15,7 +15,7 @@ CmdListBuffers :: proc(c: ^CommandContext, args: []string) -> bool {
     sv: ^Server = c.session.server
     out: strings.Builder = strings.builder_make(context.temp_allocator)
     #reverse for text, i in sv.buffers[:sv.buffer_count] {
-        fmt.sbprintf(&out, "buffer%d: %d bytes: \"", sv.buffer_ids[i], len(text))
+        fmt.sbprintf(&out, "%s: %d bytes: \"", BufferName(sv, i), len(text))
         count: int
         for r in text {
             if count == BUFFER_SAMPLE {
@@ -47,7 +47,7 @@ CmdDeleteBuffer :: proc(c: ^CommandContext, args: []string) -> bool {
         return false
     }
     sv: ^Server = c.session.server
-    index: int = BufferFind(sv, a.value['b']) if a.present['b'] else sv.buffer_count - 1
+    index: int = BufferFind(sv, a.value['b']) if a.present['b'] else BufferTop(sv)
     if index < 0 {
         c.message = "no buffers" if !a.present['b'] else fmt.tprintf("no buffer %s", a.value['b'])
         return false

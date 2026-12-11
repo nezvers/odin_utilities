@@ -31,6 +31,7 @@ CopyMode :: struct {
     anchor_x, anchor_y: int,
     exit_at_bottom: bool,                                // `copy-mode -e`: scrolling down past the end leaves
     view: bool,                                          // the lines are what commands printed
+    vt: ^vt_lib.Vt,                                      // whose table the cells' clusters are in, nil: none
     search: [COPY_SEARCH_MAX]byte,
     search_length: int,
     search_backward: bool,
@@ -73,6 +74,7 @@ CopySnapshot :: proc(p: ^Pane, m: ^CopyMode) {
     v: ^vt_lib.Vt = &p.vt
     delete(m.cells, p.allocator)
     m.columns = v.columns
+    m.vt = v
     m.history = 0 if v.in_alt else vt_lib.VtHistoryCount(v)
     m.lines = m.history + v.rows
     m.cells = make([]tui.Cell, m.lines * m.columns, p.allocator)
@@ -326,6 +328,16 @@ CopySelection :: proc(m: ^CopyMode, vi: bool) -> (from_x, from_y, to_x, to_y: in
     return from_x, from_y, to_x, to_y, true
 }
 
+@(private)
+CopyCell :: proc(out: ^strings.Builder, m: ^CopyMode, cell: tui.Cell) {
+    if cell.cluster != 0 && m.vt != nil {
+        text: [tui.CLUSTER_RUNES * 4]byte
+        strings.write_string(out, vt_lib.VtCellText(m.vt, cell, text[:]))
+        return
+    }
+    strings.write_rune(out, ' ' if cell.character == 0 else cell.character)
+}
+
 // The text between two places (temp memory): lines that wrapped are one line, blanks at the end of the others go.
 @(private)
 CopyText :: proc(m: ^CopyMode, from_x, from_y, to_x, to_y: int) -> string {
@@ -336,7 +348,7 @@ CopyText :: proc(m: ^CopyMode, from_x, from_y, to_x, to_y: int) -> string {
         end: int = min(to_x, LineLength(m, y)) if y == to_y else LineLength(m, y)
         for x in first ..< end {
             if row[x].part != .TAIL {
-                strings.write_rune(&out, ' ' if row[x].character == 0 else row[x].character)
+                CopyCell(&out, m, row[x])
             }
         }
         if y < to_y && !CopyWrapped(m, y) {
@@ -355,7 +367,7 @@ CopyRectangle :: proc(m: ^CopyMode, from_x, from_y, to_x, to_y: int, vi: bool) -
         row: []tui.Cell = CopyRow(m, y)
         for x in min(from_x, length) ..< min(to_x, length) {
             if row[x].part != .TAIL {
-                strings.write_rune(&out, ' ' if row[x].character == 0 else row[x].character)
+                CopyCell(&out, m, row[x])
             }
         }
         if !CopyWrapped(m, y) || to_x < length {

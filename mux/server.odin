@@ -1,7 +1,7 @@
 package mux
 
+import "core:fmt"
 import "core:mem"
-import "core:strconv"
 import "core:strings"
 
 SERVER_SESSIONS_MAX :: 32
@@ -30,6 +30,10 @@ Server :: struct {
     buffer_ids: [PASTE_BUFFERS_MAX]int,                  // the number in the name of each, `buffer3`
     buffer_serial: int,
     buffer_times: [PASTE_BUFFERS_MAX]i64,
+    buffer_names: [PASTE_BUFFERS_MAX]string,             // `buffer3` for the server's own, else the one given
+    buffer_automatic: [PASTE_BUFFERS_MAX]bool,           // the server named it: it counts for `buffer-limit` and can be the top one
+    buffer_number: int,                                  // of the next one the server names
+    listing_client: int,                                 // the slot + 1 of the client `list-clients` expands its format for
     detach: [SERVER_CLIENTS_MAX]bool,                    // `detach-client -t`: the daemon sends these away
     alerts: [ALERTS_MAX]Alert,                           // what `AlertsCheck` found for the clients
     alert_count: int,
@@ -47,19 +51,44 @@ Server :: struct {
 PASTE_BUFFERS_MAX :: 50
 MESSAGES_MAX :: 100
 
-BufferAdd :: proc(sv: ^Server, text: string) {
+BufferAdd :: proc(sv: ^Server, text: string, name: string = "") {
+    // `buffer-limit` counts the buffers the server named, those with names stay
+    limit: int = OptionNumber(&sv.global, "buffer-limit")
+    automatic: int
+    for own in sv.buffer_automatic[:sv.buffer_count] {
+        automatic += 1 if own else 0
+    }
+    for i := 0; automatic >= max(limit, 1) && i < sv.buffer_count; {
+        if sv.buffer_automatic[i] {
+            BufferRemove(sv, i)
+            automatic -= 1
+        } else {
+            i += 1
+        }
+    }
     if sv.buffer_count == PASTE_BUFFERS_MAX {
         BufferRemove(sv, 0)
     }
     sv.buffers[sv.buffer_count] = strings.clone(text, sv.allocator)
     sv.buffer_ids[sv.buffer_count] = sv.buffer_serial
     sv.buffer_times[sv.buffer_count] = Now()
+    sv.buffer_automatic[sv.buffer_count] = name == ""
+    if name == "" {
+        sv.buffer_names[sv.buffer_count] = fmt.aprintf("buffer%d", sv.buffer_number, allocator = sv.allocator)
+        sv.buffer_number += 1
+    } else {
+        sv.buffer_names[sv.buffer_count] = strings.clone(name, sv.allocator)
+    }
     sv.buffer_serial += 1
     sv.buffer_count += 1
 }
 
 BufferRemove :: proc(sv: ^Server, index: int) {
     delete(sv.buffers[index], sv.allocator)
+    delete(sv.buffer_names[index], sv.allocator)
+    copy(sv.buffer_names[index:], sv.buffer_names[index + 1:sv.buffer_count])
+    copy(sv.buffer_automatic[index:], sv.buffer_automatic[index + 1:sv.buffer_count])
+    sv.buffer_names[sv.buffer_count - 1] = ""
     copy(sv.buffers[index:], sv.buffers[index + 1:sv.buffer_count])
     copy(sv.buffer_ids[index:], sv.buffer_ids[index + 1:sv.buffer_count])
     copy(sv.buffer_times[index:], sv.buffer_times[index + 1:sv.buffer_count])
@@ -68,9 +97,8 @@ BufferRemove :: proc(sv: ^Server, index: int) {
 
 // The place of a buffer by its name (`buffer3`), -1 when there is none.
 BufferFind :: proc(sv: ^Server, name: string) -> int {
-    number, valid := strconv.parse_int(strings.trim_prefix(name, "buffer"))
-    for id, i in sv.buffer_ids[:sv.buffer_count] {
-        if valid && id == number {
+    for i in 0 ..< sv.buffer_count {
+        if BufferName(sv, i) == name {
             return i
         }
     }
@@ -90,8 +118,10 @@ MessageLog :: proc(sv: ^Server, text: string) {
 }
 
 BuffersDestroy :: proc(sv: ^Server) {
-    for text in sv.buffers[:sv.buffer_count] {
+    for text, i in sv.buffers[:sv.buffer_count] {
         delete(text, sv.allocator)
+        delete(sv.buffer_names[i], sv.allocator)
+        sv.buffer_names[i] = ""
     }
     sv.buffer_count = 0
     for text in sv.messages[:sv.message_count] {
