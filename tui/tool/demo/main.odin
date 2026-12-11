@@ -6,8 +6,8 @@ import "core:time"
 import tui "../.."
 import widgets "../../widgets"
 
-// A small tour of the library in a real terminal: a box, colors, wide characters, the last events, a button and a line you can type in. Esc or
-// Ctrl+C quits. Run it in cmd, PowerShell, Windows Terminal or any Linux/macOS terminal: `odin run tool/demo`.
+// A small tour of the library in a real terminal: a menu bar with submenus, a box, colors, wide characters, the last events, a button and a line you
+// can type in. Esc or Ctrl+C quits. Run it in cmd, PowerShell, Windows Terminal or any Linux/macOS terminal: `odin run tool/demo`.
 //
 // `odin run tool/demo -define:DEMO_TEST=true` plays a script instead of waiting for a person: the same loop and the same drawing, but the events come
 // from a `widgets.Player` (clicks by the name of the button, typed text), the report goes to stderr and the exit code is 0 when every check held.
@@ -19,7 +19,17 @@ DEMO_TEST :: #config(DEMO_TEST, false)
 LOG_LINES :: 8
 LOG_WIDTH :: 96
 
+MENU_ITEMS :: 32
+
+// What the menus say they did.
+Action :: enum { NEW, OPEN, EXPORT_TEXT, EXPORT_PNG, EXPORT_SVG, QUIT, CLEAR_EVENTS, RESET_CLICKS, PASTE, ABOUT }
+
 Demo :: struct {
+    menu_items: [MENU_ITEMS]widgets.MenuItem,            // the menus keep slices of these between frames
+    menus: [3]widgets.Menu,
+    menu: widgets.MenuState,
+    chosen: string,
+    quit: bool,
     log_text: [LOG_LINES][LOG_WIDTH]u8,
     log_length: [LOG_LINES]int,
     log_count: int,
@@ -67,6 +77,7 @@ Run :: proc() -> int {
 
     widgets.UiInit(&ui, &screen)
     widgets.TextInputInit(&demo.input, demo.input_buffer[:], demo.undo[:])
+    DemoMenus(&demo)
 
     player: widgets.Player
     terminal: tui.Terminal
@@ -90,7 +101,7 @@ Run :: proc() -> int {
         widgets.UiBegin(&ui)
         for event in ui.events {
             if key, is_key := event.(tui.Key); is_key {
-                if key.code == .ESCAPE || (key.code == .CHARACTER && key.character == 'c' && .CTRL in key.modifiers) {
+                if key.code == .CHARACTER && key.character == 'c' && .CTRL in key.modifiers {
                     return 0
                 }
                 if key.code == .CHARACTER && key.character == 'z' && .CTRL in key.modifiers {
@@ -101,7 +112,17 @@ Run :: proc() -> int {
         }
         demo.frames += 1
         Draw(&ui, &demo)
+        // Esc quits only when nothing wanted it: an open menu closes with it
+        it: widgets.EventIter
+        for event in widgets.UiUnhandled(&ui, &it) {
+            if key, is_key := event.(tui.Key); is_key && key.code == .ESCAPE {
+                demo.quit = true
+            }
+        }
         widgets.UiEnd(&ui)
+        if demo.quit && !DEMO_TEST {
+            return 0
+        }
         tui.TuiPresent(&screen)
         free_all(context.temp_allocator)
     }
@@ -114,9 +135,62 @@ Run :: proc() -> int {
     return 0
 }
 
+// The items of a submenu are added first and sit together; `MenuRange` takes them for their parent.
+DemoMenus :: proc(demo: ^Demo) {
+    store: widgets.MenuStore = {items = demo.menu_items[:]}
+    Item :: proc(store: ^widgets.MenuStore, label: string, action: Action, shortcut: string = "", disabled: bool = false) {
+        added: bool = widgets.MenuAdd(store, {label = label, id = int(action), shortcut = shortcut, disabled = disabled})
+        assert(added)
+    }
+
+    from: int = store.count
+    Item(&store, "&PNG", .EXPORT_PNG)
+    Item(&store, "&SVG", .EXPORT_SVG)
+    image: []widgets.MenuItem = widgets.MenuRange(&store, from)
+
+    from = store.count
+    Item(&store, "&Text", .EXPORT_TEXT)
+    widgets.MenuAdd(&store, {label = "&Image", submenu = image})
+    export: []widgets.MenuItem = widgets.MenuRange(&store, from)
+
+    from = store.count
+    Item(&store, "&New", .NEW, "Ctrl+N")
+    Item(&store, "&Open…", .OPEN, "Ctrl+O")
+    widgets.MenuAdd(&store, {separator = true})
+    widgets.MenuAdd(&store, {label = "&Export", submenu = export})
+    widgets.MenuAdd(&store, {separator = true})
+    Item(&store, "&Quit", .QUIT, "Ctrl+Q")
+    demo.menus[0] = {"&File", widgets.MenuRange(&store, from)}
+
+    from = store.count
+    Item(&store, "&Clear events", .CLEAR_EVENTS, "Ctrl+L")
+    Item(&store, "&Reset clicks", .RESET_CLICKS)
+    Item(&store, "&Paste", .PASTE, disabled = true)
+    demo.menus[1] = {"&Edit", widgets.MenuRange(&store, from)}
+
+    from = store.count
+    Item(&store, "&About", .ABOUT)
+    demo.menus[2] = {"&Help", widgets.MenuRange(&store, from)}
+}
+
+DemoRun :: proc(demo: ^Demo, action: Action) {
+    switch action {
+    case .NEW:          demo.chosen = "File > New"
+    case .OPEN:         demo.chosen = "File > Open"
+    case .EXPORT_TEXT:  demo.chosen = "File > Export > Text"
+    case .EXPORT_PNG:   demo.chosen = "File > Export > Image > PNG"
+    case .EXPORT_SVG:   demo.chosen = "File > Export > Image > SVG"
+    case .QUIT:         demo.quit = true
+    case .CLEAR_EVENTS: demo.chosen, demo.log_count = "Edit > Clear events", 0
+    case .RESET_CLICKS: demo.chosen, demo.clicks = "Edit > Reset clicks", 0
+    case .PASTE:
+    case .ABOUT:        demo.chosen = "Help > About: the tui demo"
+    }
+}
+
 // What the script does, by what the screen says and not by where it is.
 DemoScript :: proc() -> []widgets.Step {
-    @(static) script: [12]widgets.Step
+    @(static) script: [22]widgets.Step
     script = {
         widgets.Wait(2),
         widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { return widgets.ThingShown(c, .BUTTON, "Click me") }, "the button lists itself"),
@@ -130,6 +204,16 @@ DemoScript :: proc() -> []widgets.Step {
         widgets.Key(.BACKSPACE),
         widgets.Wait(1),
         widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { return widgets.TextShown(c, 0, "héllo wörl") && widgets.IsFocused(c, .TEXT_FIELD, "") }, "the typed text shows and the field has the focus"),
+        widgets.ClickOn(.MENU, "File"),
+        widgets.ClickOn(.MENU_ITEM, "Export"),
+        widgets.ClickOn(.MENU_ITEM, "Image"),
+        widgets.ClickOn(.MENU_ITEM, "PNG"),
+        widgets.Wait(1),
+        widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { return widgets.TextShown(c, 0, "menu: File > Export > Image > PNG") }, "an item two submenus deep is chosen"),
+        widgets.Key(.F10),
+        widgets.Key(.ESCAPE),
+        widgets.Wait(1),
+        widgets.Expect(proc(c: ^widgets.ScriptContext) -> bool { return !widgets.ThingShown(c, .MENU_ITEM, "New") && !(cast(^Demo)c.data).quit }, "Esc closes the menu and the demo goes on"),
     }
     return script[:]
 }
@@ -180,15 +264,18 @@ DemoLog :: proc(demo: ^Demo, event: tui.Event) {
 
 Draw :: proc(ui: ^widgets.Ui, demo: ^Demo) {
     screen: ^tui.Tui = ui.t
-    title: tui.Style = {fg = tui.COLOR_BLACK, bg = tui.COLOR_CYAN, attrs = {.BOLD}}
     dim: tui.Style = {fg = tui.COLOR_GRAY}
     tui.TuiClear(screen)
     all: tui.Rect = tui.TuiScreenRect(screen)
     header, rest := tui.TuiRectCutTop(all, 1)
     footer, body := tui.TuiRectCutBottom(rest, 1)
-    tui.TuiFill(screen, header, ' ', title)
-    tui.TuiText(screen, 1, header.y, fmt.tprintf("tui demo   %dx%d   frame %d", screen.columns, screen.rows, demo.frames), title)
-    tui.TuiText(screen, 1, footer.y, "Esc or Ctrl+C quits, Ctrl+Z suspends. Type, click, drag, scroll, paste, resize the window.", dim)
+    // before the widgets it covers; it also takes Alt+letter, F10 and the shortcuts
+    if id, ok := widgets.MenuBar(ui, header, demo.menus[:], &demo.menu); ok {
+        DemoRun(demo, Action(id))
+    }
+    status: string = fmt.tprintf("tui demo   %dx%d   frame %d", screen.columns, screen.rows, demo.frames)
+    tui.TuiText(screen, max(header.width - len(status) - 1, 24), header.y, status, ui.theme.status_bar)
+    tui.TuiText(screen, 1, footer.y, "Esc or Ctrl+C quits, Ctrl+Z suspends. F10 or Alt+F opens the menu. Type, click, drag, scroll, paste, resize.", dim)
 
     events_box, left := tui.TuiRectCutLeft(body, body.width / 2)
     tui.TuiBox(screen, events_box, .ROUNDED, {fg = tui.COLOR_CYAN})
@@ -219,6 +306,9 @@ Draw :: proc(ui: ^widgets.Ui, demo: ^Demo) {
         demo.clicks += 1
     }
     tui.TuiText(screen, left.x + 16, left.y + 11, fmt.tprintf("clicked %d times", demo.clicks), dim)
+    if demo.chosen != "" {
+        tui.TuiText(screen, left.x + 2, left.y + 13, fmt.tprintf("menu: %s", demo.chosen), {})
+    }
     prompt_y: int = left.y + left.height - 3
     tui.TuiText(screen, left.x + 2, prompt_y, "type here:", dim)
     widgets.TextInput(ui, tui.TuiRect(left.x + 13, prompt_y, max(left.width - 15, 1), 1), &demo.input, {placeholder = "..."})
