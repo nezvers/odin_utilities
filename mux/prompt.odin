@@ -19,6 +19,7 @@ PromptKind :: enum u8 {
     COMMAND,                                             // text is typed and put into a template
     CONFIRM,                                             // one key: yes or no
     SEARCH,                                              // the text `choose-tree` looks for
+    FILTER,                                              // the filter of `choose-tree`
 }
 
 PromptText :: struct {
@@ -238,6 +239,15 @@ PromptSearch :: proc(c: ^CommandContext) {
     PromptTextSet(&p.labels, "(search)")
 }
 
+// `(filter)` of `choose-tree`, with the filter there is.
+@(private)
+PromptFilter :: proc(c: ^CommandContext) {
+    p: ^Prompt = &c.prompt
+    p^ = {kind = .FILTER, literal = true, space = true, fields = 1, pane = PromptActivePane(c)}
+    PromptTextSet(&p.labels, "(filter)")
+    PromptSetInput(p, string(c.tree.filter[:c.tree.filter_length]))
+}
+
 // tmux's `cmd_template_replace`: `%N` of the number of the answer, and the first `%%`, become the answer. In `'%%'` quotes are escaped, after `%%%` or `%1%` the
 // characters that mean something between double quotes are.
 TemplateReplace :: proc(template: string, answer: string, number: int) -> string {
@@ -319,6 +329,11 @@ PromptSubmit :: proc(c: ^CommandContext) {
     if p.kind == .SEARCH {
         p.kind = .NONE
         TreeSearchFor(c, answer)
+        return
+    }
+    if p.kind == .FILTER {
+        p.kind = .NONE
+        c.tree.filter_length = copy(c.tree.filter[:], answer)
         return
     }
     if !p.numeric {
@@ -488,7 +503,7 @@ PromptKey :: proc(c: ^CommandContext, key: tui.Key) -> (pass_on: bool) {
 
 // Pasted text goes into an open prompt, up to the end of its first line.
 PromptPaste :: proc(p: ^Prompt, text: string) {
-    if p.kind != .COMMAND && p.kind != .SEARCH {
+    if p.kind == .CONFIRM || p.kind == .NONE {
         return
     }
     for r in text {

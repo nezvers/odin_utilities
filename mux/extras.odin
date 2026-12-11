@@ -1,7 +1,6 @@
 package mux
 
 import "core:fmt"
-import "core:strconv"
 import "core:strings"
 import "core:testing"
 import tui "../tui"
@@ -48,16 +47,7 @@ CmdDeleteBuffer :: proc(c: ^CommandContext, args: []string) -> bool {
         return false
     }
     sv: ^Server = c.session.server
-    index: int = sv.buffer_count - 1
-    if a.present['b'] {
-        index = -1
-        number, valid := strconv.parse_int(strings.trim_prefix(a.value['b'], "buffer"))
-        for id, i in sv.buffer_ids[:sv.buffer_count] {
-            if valid && id == number {
-                index = i
-            }
-        }
-    }
+    index: int = BufferFind(sv, a.value['b']) if a.present['b'] else sv.buffer_count - 1
     if index < 0 {
         c.message = "no buffers" if !a.present['b'] else fmt.tprintf("no buffer %s", a.value['b'])
         return false
