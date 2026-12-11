@@ -1586,3 +1586,65 @@ ScreenAskButtonsTest :: proc(t: ^testing.T) {
     testing.expect(t, !has)
     scr.terminal = {}
 }
+
+// A click on an answer of the question box queues its number, as typing it does.
+@(test)
+ScreenModalButtonsTest :: proc(t: ^testing.T) {
+    sync.mutex_guard(&scr_lock)
+    @(static)
+    memory: tui.MemoryBackend
+    tui.MemoryBackendInit(&memory, 80, 24)
+    defer tui.MemoryBackendDestroy(&memory)
+    _, ok := tui.TuiInit(&scr.terminal, {
+        backend = tui.TuiMemoryBackend(&memory), options = tui.OPTIONS_DEFAULT,
+        cells = scr.cells[:], output = scr.output[:], events = scr.events[:], paste = scr.paste[:], clusters = scr.clusters[:], links = scr.links[:],
+    })
+    testing.expect(t, ok)
+    widgets.UiInit(&scr.ui, &scr.terminal)
+    widgets.TextAreaInit(&scr.input, scr.input_text[:], scr.input_undo[:])
+    rules: ^ai.AllowRules = new(ai.AllowRules, context.temp_allocator)
+    ScreenQuestion(ai.QuestionText(rules, "/work", .RUN, "make x", "run: make x"))
+    frame :: proc() {
+        tui.TuiClear(&scr.terminal)
+        widgets.UiBegin(&scr.ui)
+        ScreenModal(nil, tui.TuiScreenRect(&scr.terminal))
+        widgets.UiEnd(&scr.ui)
+    }
+    row_of :: proc(text: string) -> int {
+        buffer: [512]byte
+        for y in 0 ..< 24 {
+            if strings.contains(tui.TuiRowText(&scr.terminal, y, buffer[:]), text) {
+                return y
+            }
+        }
+        return -1
+    }
+    drain :: proc() {
+        scratch: [MAX_LINE]byte
+        for {
+            if _, has := PopLine(scratch[:]); !has {
+                break
+            }
+        }
+    }
+    drain()
+    frame()
+    for answer in ([?]struct {
+        text, line: string,
+    }{{"3) No", "3"}, {"1) Yes", "1"}}) {
+        scr.answered = false
+        y: int = row_of(answer.text)
+        testing.expect(t, y >= 0, answer.text)
+        tui.TuiPushEvent(&scr.terminal, tui.Mouse{kind = .PRESS, button = .LEFT, x = 40, y = y})
+        tui.TuiPushEvent(&scr.terminal, tui.Mouse{kind = .RELEASE, button = .LEFT, x = 40, y = y})
+        frame()
+        line: [MAX_LINE]byte
+        length, has := PopLine(line[:])
+        testing.expect(t, has)
+        testing.expect_value(t, string(line[:length]), answer.line)
+        testing.expect(t, scr.answered)
+        frame()
+    }
+    scr.question_length = 0
+    scr.terminal = {}
+}
