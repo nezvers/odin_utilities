@@ -97,7 +97,7 @@ BindingNote :: proc(b: ^Binding) -> string {
 // The command of a binding on one line.
 @(private)
 BindingLine :: proc(b: ^Binding) -> string {
-    text: string = strings.trim_space(string(b.text[:b.length]))
+    text: string = strings.trim_space(BindingText(b))
     line, _ := strings.replace_all(text, "\n", " ; ", context.temp_allocator)
     return line
 }

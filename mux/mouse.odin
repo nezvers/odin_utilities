@@ -218,14 +218,24 @@ MouseHandle :: proc(c: ^CommandContext, mouse: tui.Mouse) -> bool {
     w: ^Window = s.current
     wheel: bool = mouse.kind == .WHEEL_UP || mouse.kind == .WHEEL_DOWN
 
+    if c.menu.open {
+        MenuMouse(c, mouse)
+        return true
+    }
+
     // the status line
     rows: int = c.rows if c.rows > 0 else s.rows + StatusRows(s)
     top: bool = StatusTop(s)
     if StatusRows(s) > 0 && mouse.y == (0 if top else rows - 1) && state.drag == .NONE {
         #partial switch mouse.kind {
         case .PRESS:
+            named: ^Window = StatusWindowAt(s, mouse.x, c.columns if c.columns > 0 else s.columns)
             if mouse.button == .LEFT {
-                MouseSelectWindow(c, StatusWindowAt(s, mouse.x, c.columns if c.columns > 0 else s.columns))
+                MouseSelectWindow(c, named)
+            } else if mouse.button == .RIGHT && named != nil {
+                MouseSelectWindow(c, named)
+                state.x, state.y = mouse.x, mouse.y - (1 if top else 0)
+                CommandRunText(c, "display-menu -M -x W -y W" + WINDOW_MENU)
             }
         case .WHEEL_UP:
             CommandRunText(c, "previous-window")
@@ -356,6 +366,9 @@ MouseHandle :: proc(c: ^CommandContext, mouse: tui.Mouse) -> bool {
     if mouse.button == .MIDDLE && p.copy == nil {
         CommandRunText(c, "paste-buffer -p")
         return true
+    }
+    if mouse.button == .RIGHT {
+        CommandRunText(c, "display-menu -M -x M -y M" + PANE_MENU)
     }
     if mouse.button != .LEFT {
         return true
