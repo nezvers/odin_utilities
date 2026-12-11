@@ -1173,10 +1173,13 @@ SettingsOpen :: proc() {
     s.lan, s.stun, s.relay, s.accept, s.rejoin, s.verbose = current.lan, current.use_stun, relay_wanted, current.auto_accept, auto_reconnect, verbose
     s.message_length = 0
     scr.settings_open = true
+    // the field to fill first has the focus with its text selected: typing replaces it
     if idle {
         widgets.UiFocus(&scr.ui, &s.group)
+        widgets.EditSelectAll(&s.group.edit)
     } else {
         widgets.UiFocus(&scr.ui, &s.name)
+        widgets.EditSelectAll(&s.name.edit)
     }
 }
 
@@ -1291,6 +1294,12 @@ ScreenSettings :: proc(screen: tui.Rect) {
         }
         x += button_width + 1
     }
+    // Tab and Shift+Tab go through the settings in the order they are shown, from the last one round to the first
+    order: [13]rawptr = {
+        &s.name, &s.group, &s.password, &s.role, &s.lan, &s.stun, &s.relay, &s.accept, &s.rejoin, &s.verbose,
+        &s.buttons[0], &s.buttons[1], &s.buttons[2],
+    }
+    widgets.UiFocusOrder(ui, order[:])
     y += 1
     if s.message_length > 0 {
         widgets.TextDraw(&scr.terminal, inner.x, y, string(s.message[:s.message_length]), ui.theme.invalid, inner.width)
@@ -1940,6 +1949,29 @@ ScreenSettingsClicksTest :: proc(t: ^testing.T) {
         frame()
     }
     frame()
+    // the text of the first field is selected: typing replaces it
+    testing.expect(t, widgets.UiFocused(&scr.ui, &scr.settings.name))
+    for character in "bo" {
+        tui.TuiPushEvent(&scr.terminal, tui.Key{code = .CHARACTER, character = character})
+    }
+    frame()
+    testing.expect_value(t, widgets.TextInputText(&scr.settings.name), "bo")
+    // Tab goes to the next setting, Shift+Tab back, and past the last one to the first
+    tui.TuiPushEvent(&scr.terminal, tui.Key{code = .TAB, modifiers = {.SHIFT}})
+    frame()
+    testing.expect(t, widgets.UiFocused(&scr.ui, &scr.settings.buttons[2]))     // back from the first to the last
+    tui.TuiPushEvent(&scr.terminal, tui.Key{code = .TAB})
+    frame()
+    testing.expect(t, widgets.UiFocused(&scr.ui, &scr.settings.name))
+    order: [3]rawptr = {&scr.settings.group, &scr.settings.password, &scr.settings.role}
+    for target in order {
+        tui.TuiPushEvent(&scr.terminal, tui.Key{code = .TAB})
+        frame()
+        testing.expect(t, widgets.UiFocused(&scr.ui, target))
+    }
+    tui.TuiPushEvent(&scr.terminal, tui.Key{code = .TAB, modifiers = {.SHIFT}})
+    frame()
+    testing.expect(t, widgets.UiFocused(&scr.ui, &scr.settings.password))
     y, x := row_of("Find others on this network")
     testing.expect(t, y >= 0)
     click(x, y)
