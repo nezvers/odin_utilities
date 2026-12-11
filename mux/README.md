@@ -177,8 +177,7 @@ Every option of tmux 3.6 can be set and shown, so that a tmux configuration load
 | Colours and looks | `message-line` (one status line only), `pane-status-style`, `pane-status-current-style`, `session-status-style`, `session-status-current-style` |
 | Keys and typing | `xterm-keys`, `extended-keys`, `extended-keys-format`, `backspace`, `escape-time`, `assume-paste-time` |
 | What programs may do | `allow-passthrough`, `allow-rename`, `allow-set-title`, `alternate-screen`, `scroll-on-clear`, `focus-events`, `input-buffer-size`, `variation-selector-always-wide` |
-| Sizes with several clients | `other-pane-width`, `other-pane-height` |
 | Scrollbars, menus (there are no scrollbars) | `pane-scrollbars`, `pane-scrollbars-style`, `pane-scrollbars-position`, `menu-border-lines` |
-| Other | `automatic-rename-format`, `default-client-command`, `editor`, `prompt-history-limit`, `lock-command`, `lock-after-time` |
+| Other | `automatic-rename-format`, `default-client-command`, `editor`, `lock-command`, `lock-after-time` |
 
 Partly done: `destroy-unattached` acts when a client detaches or goes away, not when it switches to another session; `remain-on-exit` raises no `pane-died` hook; an ended program has no `pane_dead_signal`.

@@ -514,7 +514,12 @@ PromptHistoryAdd :: proc(sv: ^Server, line: string) {
     if line == "" || (sv.history_count > 0 && sv.history[sv.history_count - 1] == line) {
         return
     }
-    if sv.history_count == PROMPT_HISTORY_MAX {
+    // `prompt-history-limit` (tmux 100); the storage holds PROMPT_HISTORY_MAX
+    limit: int = min(OptionNumber(&sv.global, "prompt-history-limit"), PROMPT_HISTORY_MAX)
+    if limit <= 0 {
+        return
+    }
+    for sv.history_count >= limit {
         delete(sv.history[0], sv.allocator)
         copy(sv.history[:], sv.history[1:])
         sv.history_count -= 1
@@ -906,9 +911,12 @@ PromptHistoryFileTest :: proc(t: ^testing.T) {
     PromptHistoryLoad(&sv)
     testing.expect_value(t, sv.history_count, 2)
     PromptHistoryAdd(&sv, "new one")
+    testing.expect(t, CommandRunText(&c, "set -s prompt-history-limit 2"), c.message)
+    PromptHistoryAdd(&sv, "newest")
+    testing.expect_value(t, sv.history_count, 2)
     ServerDestroy(&sv)                                   // saves
     data, _ := os.read_entire_file(path, context.temp_allocator)
-    testing.expect_value(t, string(data), "command:old one\ncommand:plain line\ncommand:new one\n")
+    testing.expect_value(t, string(data), "command:new one\ncommand:newest\n")
 }
 
 @(test)

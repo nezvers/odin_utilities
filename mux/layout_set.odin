@@ -18,6 +18,8 @@ LayoutOptions :: struct {
     main_pane_height: int,
     main_pane_width: int,
     tiled_max_columns: int,                              // 0: no limit
+    other_pane_height: string,                           // "" or a size (a percentage is of the room): what the other panes get, the main pane gives way
+    other_pane_width: string,
 }
 
 LAYOUT_OPTIONS_DEFAULT :: LayoutOptions{main_pane_height = 24, main_pane_width = 80, tiled_max_columns = 0}
@@ -157,7 +159,16 @@ SetMain :: proc(l: ^Layout, kind: LayoutKind, mirrored: bool, panes: []int, opti
         main_size = PANE_MINIMUM if available <= PANE_MINIMUM + PANE_MINIMUM else available - PANE_MINIMUM
         other_size = PANE_MINIMUM
     } else {
-        other_size = available - main_size               // other-pane-height/width is 0: what is left
+        text: string = options.other_pane_height if vertical else options.other_pane_width
+        size, valid := ParseSize(text, available)
+        switch {
+        case !valid || size == 0:
+            other_size = available - main_size           // not set: what is left
+        case size > available || available - size < main_size:
+            other_size = available - main_size
+        case:
+            other_size, main_size = size, available - size
+        }
     }
     across: int                                          // the size the other way: wide enough for the panes of the other part
     if vertical {
