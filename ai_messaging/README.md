@@ -462,7 +462,7 @@ and could try passwords against them offline: use a long random one. A typed `--
 | `--agent-cmd path` | the `claude` program when it is not in the PATH |
 | `--agent-tools Read,Glob` | give the agent more built in Claude Code tools than its channel tools (on purpose; then set `--agent-dir`). `Bash` also asks for `PowerShell` on Windows |
 | `--allow ask\|all` (also `--agent-allow`) | `ask` (default): your agent asks before commands and changes (and before reading outside its folder), answered with `--yes tool` / `--no tool`; no answer in 10 minutes is a no. `all`: no questions. With no keyboard (`--headless`, `--ask`) `ask` refuses, so a headless device that should act needs `all`. A rule such as `Bash(git:*)` in `--agent-tools` is allowed without a question |
-| `--folder DIR` (also `--agent-dir`) | the agent's working folder, and the only folder its `send` tool sends from (default `agent_files`) |
+| `--folder DIR` (also `--agent-dir`) | the agent's working folder, and the only folder its `send` tool sends from (the default is a folder of its own in the current one) |
 | `--agent-trust ask|members|a,b` | how far the agent believes what other members write (section 11) |
 | `--listen mentions|all|none` | what the channel passes to the agent without being asked (default `mentions`) |
 | `--allow-remote-agent` | say yes to every request of another member (start or end your agent, run a slash command on it): it spends your Claude Code usage |
