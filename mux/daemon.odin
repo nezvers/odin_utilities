@@ -479,6 +479,12 @@ DaemonStep :: proc(d: ^Daemon, redraw_all: bool) -> bool {
     changed = DaemonJobs(d) || changed
     DaemonCheckHomes(d)
     for client, slot in d.clients {
+        if client != nil && client.attached && d.server.detach[slot] {
+            DaemonLeave(d, slot, fmt.tprintf("[detached (from session %s)]", client.ctx.home.name) if client.ctx.home != nil else "[exited]")
+        }
+        d.server.detach[slot] = false
+    }
+    for client, slot in d.clients {
         if client == nil {
             continue
         }
