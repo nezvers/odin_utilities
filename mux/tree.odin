@@ -1060,7 +1060,7 @@ ChooseTreeSearchTest :: proc(t: ^testing.T) {
     testing.expect(t, CommandRunDefaults(&c), c.message)
     for text in ([]string{
         "new-session -d -x 80 -y 24 -s alpha -n edit", fmt.tprintf("split-window -h -t alpha: '%s'", run), "new-window -d -n Logs -t alpha:",
-        "new-session -d -x 80 -y 24 -s beta -n shell", "switch-client -t alpha", "choose-tree -s",
+        "new-session -d -x 80 -y 24 -s beta -n work", "switch-client -t alpha", "choose-tree -s",
     }) {
         testing.expect(t, CommandRunText(&c, text), c.message)
     }
