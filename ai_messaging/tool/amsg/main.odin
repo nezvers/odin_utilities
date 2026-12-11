@@ -483,6 +483,7 @@ main :: proc() {
     m: ^ai.Messenger = new(ai.Messenger)
     config.name = strings.clone(config.name)             // typed names replace it later, and the screen shows it while no group is open
     current = config
+    ChannelSeen(config.channel)
     if config.channel == "" {
         idle = true
         m.phase = .CLOSED
@@ -995,6 +996,51 @@ AskStep :: proc(m: ^ai.Messenger, now: i64) {
 }
 
 // A tool command is "--" and a letter ("--send"); "---", "-- note", "/help" and a leading space are ordinary text.
+CHANNELS_SEEN :: 8
+channels_seen: [CHANNELS_SEEN]string                     // the groups of this run, newest first (what `--channel` completes)
+
+ChannelSeen :: proc(name: string) {
+    if name == "" {
+        return
+    }
+    at: int = CHANNELS_SEEN - 1
+    for known, i in channels_seen {
+        if known == name {
+            at = i
+            break
+        }
+    }
+    for i := at; i > 0; i -= 1 {
+        channels_seen[i] = channels_seen[i - 1]
+    }
+    channels_seen[0] = name
+}
+
+// The groups of this run (temp memory).
+ChannelsSeen :: proc() -> []string {
+    out: [dynamic]string = make([dynamic]string, context.temp_allocator)
+    for name in channels_seen {
+        if name != "" {
+            append(&out, name)
+        }
+    }
+    return out[:]
+}
+
+// What `--name` can complete: the name in use and the one of the account.
+NamesKnown :: proc(m: ^ai.Messenger) -> []string {
+    out: [dynamic]string = make([dynamic]string, context.temp_allocator)
+    if m.config.name != "" {
+        append(&out, m.config.name)
+    }
+    for variable in ([?]string{"USERNAME", "USER"}) {
+        if user := os.get_env(variable, context.temp_allocator); user != "" && user != m.config.name {
+            append(&out, user)
+        }
+    }
+    return out[:]
+}
+
 // `--name N` (the name changes: the group is joined again under it), `--channel C` (leaves the group there is and joins C), `--password P`
 // (joins again with it), `--leave` (no group). Nothing is opened until a channel is known.
 ChangeGroup :: proc(m: ^ai.Messenger, line: string) {
@@ -1019,6 +1065,7 @@ ChangeGroup :: proc(m: ^ai.Messenger, line: string) {
         }
     case "--channel":
         current.channel = strings.clone(value)
+        ChannelSeen(current.channel)
         launch.messenger.channel = current.channel
         if idle {
             m.config.name = current.name

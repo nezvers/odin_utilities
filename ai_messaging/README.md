@@ -123,6 +123,7 @@ The examples below that show `*` lines of that second kind assume `--verbose`.
   - `--cancel 3`: stop transfer number 3 (works for sending and receiving, the other side is told).
   - `--code`: show your code, for another network (see section 5).
   - `--name bob`: change your name, which joins the group again under it. `--channel team`: leave the group you are in and join `team`. `--password text`: the password of the group (joins again). `--leave`: leave the group and stay open. `amsg` alone (no group) starts in a terminal and waits for `--channel`; the options given at the start (`--host`, `--derp`, ...) are kept for the next group.
+  - Tab completes every command, then each argument one by one: members, models, values, files, the offers and transfers that wait, rules, the groups joined in this run (`--channel`) and the names (`--name`); a password is never listed.
   - `--reconnect`: leave and join again. `--version`: which build this is. `--help`: the list.
   - Agents and devices: `--spawn`, `--dismiss`, `--agents`, `--listen`, `--trust`, `--cmd`, `--subscribe_idle`, `--subscribe_spawned` (section 11); `--remote`, `--remote_disable`, `--run` (section 11 and scenario D);
     only for the host: `--kick`, `--ban`, `--close_group`.
