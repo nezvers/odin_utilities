@@ -116,6 +116,17 @@ BufferFind :: proc(sv: ^Server, name: string) -> int {
 }
 
 MessageLog :: proc(sv: ^Server, text: string) {
+    // `message-limit` as tmux (older messages go first); the storage is fixed, so more than MESSAGES_MAX are not kept
+    limit: int = min(OptionNumber(&sv.global, "message-limit"), MESSAGES_MAX)
+    for sv.message_count > 0 && sv.message_count >= limit {
+        delete(sv.messages[0], sv.allocator)
+        copy(sv.messages[:], sv.messages[1:])
+        copy(sv.message_times[:], sv.message_times[1:])
+        sv.message_count -= 1
+    }
+    if limit <= 0 {
+        return
+    }
     if sv.message_count == MESSAGES_MAX {
         delete(sv.messages[0], sv.allocator)
         copy(sv.messages[:], sv.messages[1:])
