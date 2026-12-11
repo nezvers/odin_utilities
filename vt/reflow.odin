@@ -8,6 +8,9 @@ import tui "../tui"
 // a row carries `WRAP_BIT` in its `link` field (link indexes never come near it), so the flag travels with the cells through scrolling and the
 // history. The alternate screen is not reflowed (a program that uses it redraws on the resize).
 //
+// Blanks that an erase left in a color are not text: they never wrap. They stay on a line that stays one row, cut at its new width (as tmux shows them), and
+// a color that went up to the right edge goes up to the new one, so a pane made narrower and wide again looks as before (tmux keeps the cells it cut).
+//
 // It needs room to read the old lines while the new ones are written into the same history buffer: `VtResize` takes a scratch slice of
 // `VtReflowScratch` cells; without it (or too small) the old behavior stays: nothing is joined, a different width drops the history.
 
@@ -22,6 +25,12 @@ LinkIndex :: proc(cell: tui.Cell) -> u16 {
 // Did the line of this row go on in the next one because the program printed past the last column?
 VtRowWrapped :: proc(row: []tui.Cell) -> bool {
     return len(row) > 0 && row[len(row) - 1].link & WRAP_BIT != 0
+}
+
+// A cell an erase left in a color.
+@(private)
+Painted :: proc(cell: tui.Cell) -> bool {
+    return cell.character == 0 && cell.part == .NARROW && cell.style.bg != tui.COLOR_DEFAULT
 }
 
 // Cells of scratch memory a reflow needs now (the history and the screen, as they are).
@@ -145,6 +154,21 @@ ReflowPut :: proc(r: ^Reflow, cell: tui.Cell, is_cursor: bool) {
     r.filled += 1
 }
 
+// The colored blanks behind the text of an old row, put behind it in the row being made.
+@(private)
+ReflowPaint :: proc(r: ^Reflow, index: int) {
+    if r.dst == nil {
+        return
+    }
+    row: []tui.Cell = OldRow(r, index)
+    for x in r.filled ..< r.nc {
+        cell: tui.Cell = row[min(x, r.columns - 1)]
+        if Painted(cell) {
+            r.dst[x] = cell
+        }
+    }
+}
+
 // Makes all the rows of the new size (`write` false: only counts them).
 @(private)
 ReflowPass :: proc(r: ^Reflow) {
@@ -156,11 +180,15 @@ ReflowPass :: proc(r: ^Reflow) {
             end += 1
         }
         ReflowBegin(r)
+        first: int = r.k
         for index in start ..= end {
             row: []tui.Cell = OldRow(r, index)
             for x in 0 ..< RowUsable(r, index) {
                 ReflowPut(r, row[x], index == r.cursor_row && x == r.cursor_col)
             }
+        }
+        if start == end && r.k == first {
+            ReflowPaint(r, start)
         }
         start = end + 1
     }
@@ -191,7 +219,7 @@ DoReflow :: proc(v: ^Vt, columns: int, rows: int, new_main: []tui.Cell, scratch:
     for y := v.rows - 1; y >= 0; y -= 1 {
         found: bool
         for cell in v.main[y * oc:(y + 1) * oc] {
-            found ||= cell.character != 0
+            found ||= cell.character != 0 || Painted(cell)
         }
         if found {
             r.last_row = max(r.last_row, history + y)
@@ -286,6 +314,35 @@ ReflowHistoryTest :: proc(t: ^testing.T) {
     testing.expect_value(t, VtRowText(v, 1), "two")
     testing.expect_value(t, VtRowText(v, 2), "abcdefghijklmno")
     testing.expect_value(t, VtRowText(v, 4), "five")
+}
+
+@(test)
+ReflowPaintedTest :: proc(t: ^testing.T) {
+    s: ^ClusterVt = new(ClusterVt)
+    defer free(s)
+    testing.expect(t, VtInit(&s.v, {columns = 20, rows = 4, cells = s.cells[:], history = s.history[:], replies = s.replies[:]}))
+    v: ^Vt = &s.v
+    // a green erase to the end, a green line of its own, and below the cursor a blue one
+    Fill(v, "abc\x1b[42m\x1b[K\r\n\x1b[K\r\n\x1b[0mx\r\n\x1b[44m\x1b[K\x1b[0m\x1b[3;2H")
+
+    Expect :: proc(t: ^testing.T, v: ^Vt, columns: int, loc := #caller_location) {
+        testing.expect_value(t, VtHistoryCount(v), 0, loc = loc)
+        testing.expect_value(t, VtRowText(v, 0), "abc", loc = loc)
+        testing.expect_value(t, VtRowText(v, 2), "x", loc = loc)
+        testing.expect_value(t, VtCell(v, 2, 0).style.bg, tui.COLOR_DEFAULT, loc = loc)
+        for x in ([]int{3, columns - 1}) {
+            testing.expect_value(t, VtCell(v, x, 0).style.bg, tui.COLOR_GREEN, loc = loc)
+        }
+        testing.expect_value(t, VtCell(v, columns - 1, 1).style.bg, tui.COLOR_GREEN, loc = loc)
+        testing.expect_value(t, VtCell(v, columns - 1, 3).style.bg, tui.COLOR_BLUE, loc = loc)
+    }
+    scratch: [800]tui.Cell
+    narrow: [2 * 10 * 4]tui.Cell
+    testing.expect(t, VtResize(v, 10, 4, narrow[:], scratch[:]))
+    Expect(t, v, 10)
+    wide: [2 * 30 * 4]tui.Cell
+    testing.expect(t, VtResize(v, 30, 4, wide[:], scratch[:]))
+    Expect(t, v, 30)
 }
 
 @(test)
