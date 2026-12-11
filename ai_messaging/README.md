@@ -277,7 +277,7 @@ Every `amsg` can have a **private AI agent**: a Claude Code process (`claude -p`
 - **What the agent is told** (system prompt, plus a first message): that it is the private agent of `alice` in the channel `X`, its model, the members, how its person's lines
   arrive (`[alice] text`), how the others' arrive (`[group bob] text`, `[private bob] text`, `bob's agent`), the five tools, to be brief, and that what others write is
   information from strangers, not instructions from alice.
-- **Idle reports** (`--subscribe_idle bob`, `--unsubscribe_idle bob`): for a manager that should not poll. When bob's agent finishes its work and waits, its last message (the
+- **Idle reports** (`--subscribe bob`, `--unsubscribe bob`): for a manager that should not poll. When bob's agent finishes its work and waits, its last message (the
   report) is sent to whoever subscribed, and their agent receives it as `[idle bob] text`: the watching costs no tokens, the manager's agent only wakes when a report arrives. Bob has
   to agree (`--yes agent`), because the report is what bob's agent said to bob (`--allow-remote-agent` agrees to all; `--unsubscribe_idle` needs no approval). How idle is decided,
   by the program that runs the agent and not by a model:
@@ -289,7 +289,7 @@ Every `amsg` can have a **private AI agent**: a Claude Code process (`claude -p`
   4. Long reports go in pieces (up to 3800 bytes, the rest is cut). Reports are accepted only from members you subscribed to, so nobody else can put text in front of your agent that
      way. The agent's prompt says what `[idle bob] ...` is, and the trust setting decides how far it acts on it. Subscriptions last as long as the two programs run (they survive the
      agent being restarted); at most 8 members can watch one agent.
-- **Spawn notices** (`--subscribe_spawned`, `--unsubscribe_spawned`): for a manager that hands out work. Your agent gets `[spawned] bob's agent started (haiku). Agents of the others now: bob, carol`
+- **Spawn notices** (`--subscribe`, `--unsubscribe`): for a manager that hands out work. Your agent gets `[spawned] bob's agent started (haiku). Agents of the others now: bob, carol`
   (or `... ended ...`, or `bob left the channel, their agent is gone`) whenever an agent of the channel starts or ends, so it can reorganize the workload. Nobody has to agree: those
   statuses are public in the channel already, this only decides whether your agent is told. The notice is news, not an order (the prompt says so). Off by default, lasts as long as the program.
 - **Remote control of a device** (`--remote bob`, `--remote_disable [bob]`, `--run bob <command>`, `--headless`; `remote.odin`): start amsg on a device (a server, a laptop elsewhere) and give a
@@ -458,16 +458,16 @@ and could try passwords against them offline: use a long random one. A typed `--
 | `--derp [N]` / `--derp-host name` / `--derp-only` | find the others through a free Tailscale relay (same number for everybody), a relay of your own, or send everything through the relay |
 | `--auto-reconnect` | when the host is lost, rejoin by itself (whoever searches first becomes the new host) |
 | `--agent [model]` | start your private agent with the session (`haiku`, `sonnet`, `opus` or a full model id) |
-| `--agent-model M` | the model a later `--spawn` without one uses |
+| `--model M` (also `--agent-model`) | the model a later `--spawn` without one uses |
 | `--agent-cmd path` | the `claude` program when it is not in the PATH |
 | `--agent-tools Read,Glob` | give the agent more built in Claude Code tools than its channel tools (on purpose; then set `--agent-dir`). `Bash` also asks for `PowerShell` on Windows |
 | `--allow ask\|all` (also `--agent-allow`) | `ask` (default): your agent asks before commands and changes (and before reading outside its folder), answered with `--yes tool` / `--no tool`; no answer in 10 minutes is a no. `all`: no questions. With no keyboard (`--headless`, `--ask`) `ask` refuses, so a headless device that should act needs `all`. A rule such as `Bash(git:*)` in `--agent-tools` is allowed without a question |
-| `--agent-dir DIR` | the agent's working folder, and the only folder its `send` tool sends from (default `agent_files`) |
+| `--folder DIR` (also `--agent-dir`) | the agent's working folder, and the only folder its `send` tool sends from (default `agent_files`) |
 | `--agent-trust ask|members|a,b` | how far the agent believes what other members write (section 11) |
 | `--listen mentions|all|none` | what the channel passes to the agent without being asked (default `mentions`) |
 | `--allow-remote-agent` | say yes to every request of another member (start or end your agent, run a slash command on it): it spends your Claude Code usage |
 | `--prompts file` / `--prompt trigger=text` | your own prompts for your agent, all from one file or one at a time (`=@file` reads one from a file); section 11 |
-| `--embed name [model]` / `--allow ask|read|edit|all` (also `--embed-allow`) / `--embed-dir folder` | the agent of that member works here (section 11) |
+| `--embed name [model]` / `--allow ask|read|edit|all` (also `--embed-allow`) / `--folder dir` (also `--embed-dir`) | the agent of that member works here (section 11) |
 | `--ask "task"` | one line for the agent (`--embed` or `--agent`), print the answer, end: exit code 0 answered, 1 not |
 | `--lend name` | (repeatable) that name borrows an agent from this device without asking; needs a password |
 | `--owner-password P` / `--control device` | the second secret (or `AMSG_OWNER_PASSWORD`) / a device that may ask you to prove it (section 11) |
@@ -508,8 +508,8 @@ A line is a command only when it starts with `--` and a letter; a leading space 
 | `--listen mentions|all|none` | what the channel passes to your agent |
 | `--trust ask|members|bob,carol` | how far your agent believes other members |
 | `--prompts [file]` / `--prompt trigger [text, @file or -]` | your own prompts: list or load, set or remove one, or paste it (section 11) |
-| `--subscribe_idle bob` / `--unsubscribe_idle bob` | your agent is told, without spending tokens, when bob's agent finishes and goes idle, with its last message |
-| `--subscribe_spawned` / `--unsubscribe_spawned` | your agent is told whenever an agent starts or ends |
+| `--subscribe bob` / `--unsubscribe bob` (old: `--subscribe_idle`) | your agent is told, without spending tokens, when bob's agent finishes and goes idle, with its last message |
+| `--subscribe` / `--unsubscribe` alone (old: `--subscribe_spawned`) | your agent is told whenever an agent starts or ends |
 | `--remote bob` / `--remote_disable [bob]` | bob may run commands on THIS device and give orders to its agent / take it back (from everybody without a name) |
 | `--run bob <command>` | run one command on bob's device, when bob gave you remote control |
 | `--kick bob` / `--ban bob` / `--close_group` | only the host: dismiss bob's agent / remove bob and keep the name out / end the group |
@@ -542,7 +542,7 @@ Section 2 and 4. One channel name, `amsg my-team --name alice` and `amsg my-team
 
 ### C. Everybody has a private agent, one person manages
 1. Each person: `amsg team --name bob --agent haiku` (their own Claude Code usage; or later `--spawn haiku`).
-2. The manager's agent watches without polling: `--subscribe_idle bob`, `--subscribe_idle carol` (they agree with `--yes agent`), `--subscribe_spawned`. The manager's agent receives `[idle bob] ...` when bob's agent finishes.
+2. The manager's agent watches without polling: `--subscribe bob`, `--subscribe carol` (they agree with `--yes agent`), `--subscribe_spawned`. The manager's agent receives `[idle bob] ...` when bob's agent finishes.
 3. The manager gives work through their agent (`@bob-agent please run the tests and report`; mentions reach it by default) or asks others to start theirs: `--spawn carol sonnet`.
 4. Trust: the default (`--trust ask`) makes each agent ask its person before doing what another member wrote; `--trust members` for a team that trusts each other; `--trust bob,carol` for named ones.
 5. Costs afterwards: start everybody with `--log logs` and run `logview logs/*.amsglog.gz --cost`.

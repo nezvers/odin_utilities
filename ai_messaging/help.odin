@@ -21,10 +21,10 @@ HelpUser :: proc() -> string {
   amsg --version [--check]      which build this is (version, commit, date); --check asks GitHub if it is the newest (exit code 0: up to date)
   amsg <channel> [--name N] [--dir received] [--auto-accept] [--host | --guest] [--no-lan] [--stun] [--max-mb N] [--json] [--compact] [--verbose] [--password P]
                  [--exclude name]... [--include-git] [--keep-exec] [--derp [N] | --derp-host name] [--derp-only] [--auto-reconnect]
-                 [--agent [model]] [--agent-model M] [--agent-cmd claude] [--agent-tools Read,Glob] [--allow ask|all] [--agent-dir folder]
-                 [--listen mentions|all|none] [--agent-trust ask|members|name,name] [--allow-remote-agent]
+                 [--agent [model]] [--model M] [--agent-cmd claude] [--agent-tools Read,Glob] [--allow ask|all] [--folder dir]
+                 [--listen mentions|all|none] [--trust ask|members|name,name] [--allow-remote-agent]
                  [--prompts file] [--prompt trigger=text|@file]...
-                 [--embed member [model] [--allow ask|read|edit|all] [--embed-dir folder] [--ask "task"]]
+                 [--embed member [model] [--allow ask|read|edit|all] [--folder dir] [--ask "task"]]
                  [--lend name]... [--control device]... [--owner-password P]
                  [--log DIR] [--headless --remote name... [--remote-dir folder] [--remote-timeout seconds]]
 
@@ -56,16 +56,18 @@ An agent of another device that works HERE (it runs there, on their account; its
   --allowed / --forget <rule>   the rules (kept per repository), and taking one back
   --allow ask|read|edit|all       what the agent may do without asking, for the one it belongs to: a borrowed one (read and edit are only for that), else your own
                                   (ask or all); at the start it follows --embed member [model] or --agent. Any other text after --allow is a command rule.
-                                  (--agent-allow and --embed-allow still work; at start also --embed-dir folder)
+                                  --model and --folder at the start work the same way: for the agent the line names. (The old names --agent-allow, --embed-allow,
+                                  --agent-model, --agent-dir, --embed-dir, --agent-trust still work.)
   at start, on the lender: --lend alice (lent without asking; needs a password), else --yes agent when they ask
   --owner-password P (AMSG_OWNER_PASSWORD) and --control pc: a device with an owner password gives nothing without it
 Other members' agents (they decide, you only ask):
   --spawn bob [model]           ask bob to start their agent     --dismiss bob   ask them to end it
   --cmd bob /compact            ask bob to run a slash command on their agent (--private is the same)
-  --subscribe_idle bob          get bob's agent's last message (its report) whenever it finishes its work and goes idle, passed to your
-                                agent without spending its tokens; bob agrees first.   --unsubscribe_idle bob   stop
-  --subscribe_spawned           tell your agent whenever an agent of the channel starts or ends (or its member leaves), and who has one now,
-                                so it can reorganize the work; no consent needed, it is public.   --unsubscribe_spawned   stop
+  --subscribe bob               get bob's agent's last message (its report) whenever it finishes its work and goes idle, passed to your
+                                agent without spending its tokens; bob agrees first.   --unsubscribe bob   stop
+  --subscribe                   tell your agent whenever an agent of the channel starts or ends (or its member leaves), and who has one now,
+                                so it can reorganize the work; no consent needed, it is public.   --unsubscribe   stop
+                                (the old names --subscribe_idle, --unsubscribe_idle, --subscribe_spawned, --unsubscribe_spawned work too)
   --yes agent / --no agent      what you answer when somebody asks that of you
 Remote control of a device (this one to a member, or theirs to you):
   --remote bob                  bob may run commands on THIS device (with your rights) and give orders to its agent; bob is told

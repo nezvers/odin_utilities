@@ -2148,17 +2148,17 @@ ScreenTabTest :: proc(t: ^testing.T) {
         FindCandidates({members = {"bob", "bobby"}})
     }
     // what all candidates share is added, then Tab goes through them
-    typed("--subs")
+    typed("--allo")
     testing.expect(t, ScreenTab(false))
-    testing.expect_value(t, widgets.TextAreaText(&scr.input), "--subscribe_")
+    testing.expect_value(t, widgets.TextAreaText(&scr.input), "--allow")
     testing.expect(t, ScreenTab(false))                                    // nothing more to add: the cycle starts
-    testing.expect_value(t, widgets.TextAreaText(&scr.input), "--subscribe_idle")
+    testing.expect_value(t, widgets.TextAreaText(&scr.input), "--allow")
     testing.expect(t, ScreenTab(false))
-    testing.expect_value(t, widgets.TextAreaText(&scr.input), "--subscribe_spawned")
+    testing.expect_value(t, widgets.TextAreaText(&scr.input), "--allowed")
     testing.expect(t, ScreenTab(false))
-    testing.expect_value(t, widgets.TextAreaText(&scr.input), "--subscribe_idle")
+    testing.expect_value(t, widgets.TextAreaText(&scr.input), "--allow")
     testing.expect(t, ScreenTab(true))                                     // Shift+Tab: back
-    testing.expect_value(t, widgets.TextAreaText(&scr.input), "--subscribe_spawned")
+    testing.expect_value(t, widgets.TextAreaText(&scr.input), "--allowed")
     // a single candidate is completed with a space, and the arguments follow at once
     typed("--sen")
     ScreenTab(false)
