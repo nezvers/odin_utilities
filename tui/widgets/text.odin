@@ -151,6 +151,7 @@ Pen :: struct {
     break_at: int,                                       // the index just past the last space of the line, or -1
     clipped: bool,                                       // dropping the rest of this line
     wrapped: bool,                                       // the current line started by a wrap (it drops leading spaces)
+    soft: []u8,                                          // optional, one entry per row of the area: set to 1 for a row that a wrap ended (the text goes on in the next row), 2 when a space was dropped there
 }
 
 PenBegin :: proc(t: ^tui.Tui, area: tui.Rect, line: []Glyph, wrap: Wrap = .WORD, align: Align = .LEFT, base: tui.Style = {}, scroll: int = 0) -> Pen {
@@ -299,6 +300,9 @@ PenEmit :: proc(p: ^Pen, count: int, soft: bool) {
         line_width += int(glyph.width)
     }
     row: int = p.lines - p.scroll
+    if soft && row >= 0 && row < len(p.soft) {
+        p.soft[row] = 2 if end < count else 1
+    }
     if p.t != nil && row >= 0 && row < p.area.height {
         x: int = p.area.x
         switch p.align {
