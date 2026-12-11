@@ -286,6 +286,7 @@ update :: proc(ctx: ^kit.Context) {
     signinUpdate()
     if state.phase == .MENU || state.phase == .JOIN_FORM || state.phase == .STARTING || state.phase == .SIGN_IN || state.phase == .SIGNING_IN || state.phase == .SIGN_IN_WAIT { return }
     if config.menu && kit.KeyPressed(&ctx.input, .ESCAPE) {
+        ctx.escape_taken = true
         backToMenu()
         return
     }
