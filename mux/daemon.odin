@@ -136,6 +136,9 @@ DaemonFlushScreen :: proc(client: ^DaemonClient) {
 @(private)
 DaemonSetMessage :: proc(d: ^Daemon, client: ^DaemonClient, text: string) {
     shown: string = ClientShow(&client.ctx, text) if client.attached else text
+    if client.attached && shown != "" && client.ctx.home != nil {
+        MessageLog(client.ctx.home.server, shown)
+    }
     delete(client.message, d.allocator)
     client.message = strings.clone(shown, d.allocator) if shown != "" else ""
     client.ctx.message = ""

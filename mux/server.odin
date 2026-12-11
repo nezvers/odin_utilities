@@ -26,6 +26,12 @@ Server :: struct {
     history_count: int,
     buffers: [PASTE_BUFFERS_MAX]string,                  // what was copied, the newest last
     buffer_count: int,
+    buffer_ids: [PASTE_BUFFERS_MAX]int,                  // the number in the name of each, `buffer3`
+    buffer_serial: int,
+    marked: int,                                         // the id of the marked pane and 1, 0: none
+    messages: [MESSAGES_MAX]string,                      // what the status line showed, the oldest first (`show-messages`)
+    message_times: [MESSAGES_MAX]i64,
+    message_count: int,
     jobs: [JOBS_MAX]Job,                                 // programs of `if-shell` and `run-shell` that run beside the server
     format_jobs: [FORMAT_JOBS_MAX]FormatJob,             // the programs of `#()` in formats and what they printed
     hooks: HookQueue,
@@ -34,15 +40,35 @@ Server :: struct {
 }
 
 PASTE_BUFFERS_MAX :: 50
+MESSAGES_MAX :: 100
 
 BufferAdd :: proc(sv: ^Server, text: string) {
     if sv.buffer_count == PASTE_BUFFERS_MAX {
-        delete(sv.buffers[0], sv.allocator)
-        copy(sv.buffers[:], sv.buffers[1:])
-        sv.buffer_count -= 1
+        BufferRemove(sv, 0)
     }
     sv.buffers[sv.buffer_count] = strings.clone(text, sv.allocator)
+    sv.buffer_ids[sv.buffer_count] = sv.buffer_serial
+    sv.buffer_serial += 1
     sv.buffer_count += 1
+}
+
+BufferRemove :: proc(sv: ^Server, index: int) {
+    delete(sv.buffers[index], sv.allocator)
+    copy(sv.buffers[index:], sv.buffers[index + 1:sv.buffer_count])
+    copy(sv.buffer_ids[index:], sv.buffer_ids[index + 1:sv.buffer_count])
+    sv.buffer_count -= 1
+}
+
+MessageLog :: proc(sv: ^Server, text: string) {
+    if sv.message_count == MESSAGES_MAX {
+        delete(sv.messages[0], sv.allocator)
+        copy(sv.messages[:], sv.messages[1:])
+        copy(sv.message_times[:], sv.message_times[1:])
+        sv.message_count -= 1
+    }
+    sv.messages[sv.message_count] = strings.clone(text, sv.allocator)
+    sv.message_times[sv.message_count] = Now()
+    sv.message_count += 1
 }
 
 BuffersDestroy :: proc(sv: ^Server) {
@@ -50,6 +76,10 @@ BuffersDestroy :: proc(sv: ^Server) {
         delete(text, sv.allocator)
     }
     sv.buffer_count = 0
+    for text in sv.messages[:sv.message_count] {
+        delete(text, sv.allocator)
+    }
+    sv.message_count = 0
 }
 
 ServerInit :: proc(sv: ^Server, allocator: mem.Allocator) {

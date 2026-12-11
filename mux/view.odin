@@ -46,6 +46,8 @@ ClientKey :: proc(c: ^CommandContext, key: tui.Key, prefix: ^bool) -> bool {
         // an open tree takes the keys, then a pane in copy mode takes those of its table; else a binding without a prefix, else the program
         if c.tree.open {
             TreeKey(c, key)
+        } else if pane.clock {
+            pane.clock = false                           // any key ends the clock
         } else if pane.copy != nil {
             keys, _ := OptionShow(&c.home.current.options, "mode-keys")
             if text := BindingFind(c.bindings, key, .COPY_VI if keys == "vi" else .COPY); text != "" {
@@ -59,12 +61,6 @@ ClientKey :: proc(c: ^CommandContext, key: tui.Key, prefix: ^bool) -> bool {
         return c.quit
     }
     prefix^ = false
-    if KeyEqual(key, prefix_key) {
-        if pane.copy == nil && !c.tree.open {
-            PaneKey(pane, key)                           // the prefix twice sends it to the program
-        }
-        return false
-    }
     if binding := BindingGet(c.bindings, key); binding != nil {
         BoundRun(c, binding, false)
     }

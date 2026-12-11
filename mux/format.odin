@@ -862,7 +862,10 @@ WindowFlags :: proc(ctx: FormatContext) -> string {
     } else if s.last_count > 0 && s.last[0] == ctx.window {
         mark = "-"
     }
-    return fmt.tprintf("%sZ", mark) if ctx.window.zoomed else mark
+    if WindowMarked(s.server, ctx.window) {
+        mark = strings.concatenate({mark, "M"}, context.temp_allocator)
+    }
+    return strings.concatenate({mark, "Z"}, context.temp_allocator) if ctx.window.zoomed else mark
 }
 
 // The name of a window that was not named: the program of its active pane, as automatic-rename does.
@@ -960,7 +963,9 @@ FormatFind :: proc(ctx: FormatContext, name: string) -> (value: string, ok: bool
             return Flag(w.zoomed), true
         case "window_flags", "window_raw_flags":
             return WindowFlags({s, w, pane}), true
-        case "window_bell_flag", "window_activity_flag", "window_silence_flag", "window_marked_flag", "window_bigger":
+        case "window_marked_flag":
+            return Flag(s != nil && WindowMarked(s.server, w)), true
+        case "window_bell_flag", "window_activity_flag", "window_silence_flag", "window_bigger":
             return "0", true
         case "window_linked":
             return "1", true
@@ -972,6 +977,8 @@ FormatFind :: proc(ctx: FormatContext, name: string) -> (value: string, ok: bool
         rect := WindowRect(w, p)
         base: int = OptionNumber(&w.options, "pane-base-index")
         switch name {
+        case "pane_marked":
+            return Flag(s != nil && s.server.marked == p.id + 1), true
         case "pane_start_path":
             return p.folder, true
         case "pane_current_command":
@@ -1022,7 +1029,7 @@ FormatFind :: proc(ctx: FormatContext, name: string) -> (value: string, ok: bool
             return fmt.tprintf("%d", p.history_lines), true
         case "history_bytes":
             return "0", true                              // tmux counts the bytes of its grid lines: not the same here
-        case "pane_marked", "pane_synchronized", "pane_input_off":
+        case "pane_synchronized", "pane_input_off":
             return "0", true
         }
     }

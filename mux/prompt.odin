@@ -29,6 +29,7 @@ PromptText :: struct {
 Prompt :: struct {
     kind: PromptKind,
     single: bool,                                        // `-1`: the first character is the answer
+    key_name: bool,                                      // `-k`: the next key is the answer, by its name
     numeric: bool,                                       // `-N`: digits are typed, any other key answers and is then a key like every other
     literal: bool,                                       // commas do not separate several prompts (`-l`, and the default label)
     space: bool,                                         // a blank goes between the label and the input
@@ -135,8 +136,8 @@ CmdCommandPrompt :: proc(c: ^CommandContext, args: []string) -> bool {
         c.message = reason
         return false
     }
-    if a.present['i'] || a.present['k'] {
-        c.message = "command-prompt: -i and -k are not supported"
+    if a.present['i'] {
+        c.message = "command-prompt: -i is not supported"
         return false
     }
     if len(a.positional) > 1 {
@@ -150,7 +151,7 @@ CmdCommandPrompt :: proc(c: ^CommandContext, args: []string) -> bool {
         return true
     }
     p: ^Prompt = &c.prompt
-    p^ = {single = a.present['1'], numeric = a.present['N'], literal = a.present['l']}
+    p^ = {single = a.present['1'], numeric = a.present['N'], key_name = a.present['k'], literal = a.present['l']}
     ctx: FormatContext = {c.session, c.window, -1}
     template: string = a.positional[0] if len(a.positional) > 0 else ""
     if a.present['F'] {
@@ -385,6 +386,11 @@ PromptKey :: proc(c: ^CommandContext, key: tui.Key) -> (pass_on: bool) {
     p: ^Prompt = &c.prompt
     control: bool = .CTRL in key.modifiers
     typed: bool = key.code == .CHARACTER && !control && .ALT not_in key.modifiers
+    if p.key_name {
+        PromptSetInput(p, KeyString(key))
+        PromptSubmit(c)
+        return false
+    }
     if p.numeric {
         if typed && key.character >= '0' && key.character <= '9' {
             PromptInsert(p, key.character)

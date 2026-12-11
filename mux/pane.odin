@@ -26,6 +26,7 @@ Pane :: struct {
     folder: string,                                      // where the program started (`pane_start_path`)
     name: string,                                        // what a window without a name of its own is called while this pane is the active one
     copy: ^CopyMode,                                     // while the pane is in copy mode
+    clock: bool,                                         // `clock-mode`: the time is shown over it until a key comes
     active_point: int,                                   // when the pane last became the active one of its window (bigger is later), what picks among neighbours
 }
 
