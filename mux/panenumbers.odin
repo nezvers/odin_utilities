@@ -124,7 +124,7 @@ PaneColour :: proc(s: ^Session, active: bool) -> tui.Color {
 }
 
 // The numbers over the panes of the window that is drawn from the row `y`.
-PaneNumbersDraw :: proc(s: ^Session, t: ^tui.Tui, y: int) {
+PaneNumbersDraw :: proc(s: ^Session, t: ^tui.Tui, at_x: int, at_y: int) {
     w: ^Window = s.current
     base: int = OptionNumber(&w.options, "pane-base-index")
     for pane, i in w.panes[:w.count] {
@@ -132,7 +132,8 @@ PaneNumbersDraw :: proc(s: ^Session, t: ^tui.Tui, y: int) {
             continue
         }
         r: tui.Rect = WindowRect(w, pane)
-        r.y += y
+        r.x += at_x
+        r.y += at_y
         number: int = base + i
         text: string = fmt.tprintf("%d", number)
         if r.width < len(text) || r.height <= 0 {
@@ -207,7 +208,7 @@ DisplayPanesTest :: proc(t: ^testing.T) {
 
     testing.expect(t, CommandRunText(&c, "display-panes -d 0"), c.message)
     tui.TuiClear(&screen)
-    PaneNumbersDraw(c.home, &screen, 0)
+    PaneNumbersDraw(c.home, &screen, 0, 0)
     Block :: proc(screen: ^tui.Tui, x: int, y: int) -> bool {
         return screen.back[y * screen.columns + x].style.bg != tui.COLOR_DEFAULT
     }
