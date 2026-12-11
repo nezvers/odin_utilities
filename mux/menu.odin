@@ -100,8 +100,8 @@ MenuPlace :: proc(c: ^CommandContext, text: string, horizontal: bool, size: int,
         at = 0 if horizontal else status
     case "M":
         return c.mouse.x if horizontal else c.mouse.y + top
-    case "", "C":
-        return max((screen - size) / 2, 0)
+    case "", "C":                                        // tmux's rounding, which is not the same for the two directions
+        return max((screen - 1) / 2 - size / 2, 0) if horizontal else max(min((screen - 1) / 2 + size / 2, screen) - size, 0)
     case:
         number, _ := strconv.parse_int(text)
         at = number

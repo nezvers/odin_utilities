@@ -212,6 +212,10 @@ MouseHandle :: proc(c: ^CommandContext, mouse: tui.Mouse) -> bool {
         return false
     }
     MouseTick(c, true)                                   // what a double click selected is copied before anything else happens
+    if c.popup.pane != nil {
+        PopupMouse(c, mouse)
+        return true
+    }
     state: ^MouseState = &c.mouse
     c.session, c.window = s, s.current
     w: ^Window = s.current
