@@ -494,6 +494,16 @@ SessionAgentFolder :: proc(s: ^Session) -> string {
     return s.config.agent_dir
 }
 
+// The program that starts your own agent from now on (the settings page changes it while running); false for an empty or option looking word.
+SessionAgentCommandSet :: proc(s: ^Session, command: string) -> bool {
+    if command == "" || len(command) >= SESSION_STRING_MAX || strings.has_prefix(command, "-") {
+        return false
+    }
+    count: int = copy(s.strings[0][:], command)
+    s.config.agent_command = string(s.strings[0][:count])
+    return true
+}
+
 // Starts the agent for this member. `model` "" = the configured one. Says what happened in `message`.
 SessionSpawn :: proc(s: ^Session, model: string, now_ms: i64) -> (message: string, ok: bool) {
     if s.embed.borrow != .NONE {

@@ -492,6 +492,7 @@ main :: proc() {
             config.lan, config.use_stun, config.auto_accept = stored.lan, stored.stun, stored.accept
             use_derp, auto_reconnect, verbose = stored.relay, stored.rejoin, stored.verbose
             remembered_group = stored.group
+            agent_pick = {choice = int(stored.agent_choice), command = stored.agent_command, model = stored.agent_model}
             for i := min(stored.group_count, GROUPS_KEPT) - 1; i >= 0; i -= 1 {
                 ChannelSeen(stored.groups[i])             // oldest first, so the newest ends in front
             }

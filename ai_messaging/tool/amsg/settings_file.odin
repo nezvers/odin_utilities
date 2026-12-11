@@ -29,6 +29,8 @@ Stored :: struct {
     lan, stun, relay, accept, rejoin, verbose: bool,
     groups: [GROUPS_KEPT]string,                         // version 2 of the chunk
     group_count: int,
+    agent_choice: u8,                                    // version 3: the model menu of the agent page (0 default, 1..3 Claude Code models, 4 custom)
+    agent_command, agent_model: string,                  // of the custom agent
 }
 
 // The folder of the settings, the permissions rules and the history of typed lines: the first that applies of
@@ -67,7 +69,7 @@ StoredBytes :: proc(stored: Stored, buffer: []byte) -> []byte {
     writer: serial.Writer
     serial.WriterInit(&writer, buffer)
     serial.FileBegin(&writer)
-    serial.ChunkBegin(&writer, SETTINGS_TAG, 2)
+    serial.ChunkBegin(&writer, SETTINGS_TAG, 3)
     serial.WriteString(&writer, stored.name)
     serial.WriteString(&writer, stored.group)
     serial.WriteU8(&writer, stored.role)
@@ -82,6 +84,9 @@ StoredBytes :: proc(stored: Stored, buffer: []byte) -> []byte {
     for i in 0 ..< min(stored.group_count, GROUPS_KEPT) {
         serial.WriteString(&writer, stored.groups[i])
     }
+    serial.WriteU8(&writer, stored.agent_choice)
+    serial.WriteString(&writer, stored.agent_command)
+    serial.WriteString(&writer, stored.agent_model)
     serial.ChunkEnd(&writer)
     return serial.FileEnd(&writer)
 }
@@ -93,7 +98,7 @@ StoredFrom :: proc(data: []byte) -> (stored: Stored, ok: bool) {
         return
     }
     version, payload, found := serial.ChunkFind(file, SETTINGS_TAG)
-    if !found || version < 1 || version > 2 {
+    if !found || version < 1 || version > 3 {
         return
     }
     stored.name = serial.ReadString(&payload)
@@ -107,6 +112,11 @@ StoredFrom :: proc(data: []byte) -> (stored: Stored, ok: bool) {
         for i in 0 ..< stored.group_count {
             stored.groups[i] = serial.ReadString(&payload)
         }
+    }
+    if version >= 3 {
+        stored.agent_choice = min(serial.ReadU8(&payload), 4)
+        stored.agent_command = serial.ReadString(&payload)
+        stored.agent_model = serial.ReadString(&payload)
     }
     return stored, serial.ReaderOk(&payload) && stored.role <= 2
 }
@@ -124,6 +134,8 @@ StoredLoad :: proc(allocator := context.allocator) -> (stored: Stored, ok: bool)
     stored, ok = StoredFrom(data)
     stored.name = strings.clone(stored.name, allocator)
     stored.group = strings.clone(stored.group, allocator)
+    stored.agent_command = strings.clone(stored.agent_command, allocator)
+    stored.agent_model = strings.clone(stored.agent_model, allocator)
     for i in 0 ..< stored.group_count {
         stored.groups[i] = strings.clone(stored.groups[i], allocator)
     }
@@ -185,7 +197,7 @@ SettingsFolderTest :: proc(t: ^testing.T) {
 @(test)
 StoredTest :: proc(t: ^testing.T) {
     buffer: [1024]byte
-    bytes: []byte = StoredBytes({name = "alice", group = "team", role = 1, lan = true, relay = true, verbose = true, groups = {"team", "lab", "", "", "", "", "", ""}, group_count = 2}, buffer[:])
+    bytes: []byte = StoredBytes({agent_choice = 4, agent_command = "my-agent", agent_model = "m-1", name = "alice", group = "team", role = 1, lan = true, relay = true, verbose = true, groups = {"team", "lab", "", "", "", "", "", ""}, group_count = 2}, buffer[:])
     testing.expect(t, bytes != nil)
     stored, ok := StoredFrom(bytes)
     testing.expect(t, ok)
@@ -195,6 +207,7 @@ StoredTest :: proc(t: ^testing.T) {
     testing.expect(t, stored.lan && stored.relay && stored.verbose && !stored.stun && !stored.accept && !stored.rejoin)
     testing.expect_value(t, stored.group_count, 2)
     testing.expect_value(t, stored.groups[1], "lab")
+    testing.expect(t, stored.agent_choice == 4 && stored.agent_command == "my-agent" && stored.agent_model == "m-1")
     // a changed byte, and a file that is cut
     damaged: [1024]byte
     copy(damaged[:], bytes)
