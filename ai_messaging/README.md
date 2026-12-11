@@ -119,7 +119,7 @@ The examples below that show `*` lines of that second kind assume `--verbose`.
   - `--send bob notes.txt`: send a file to bob.
   - `--send bob my_project`: send a whole folder to bob (see "Folders").
   - `--send all my_project`: send to every member.
-  - `--yes 3` / `--no 3`: accept or decline the offer number 3.
+  - `--yes 3` / `--no 3`: accept or decline the offer number 3. In a terminal every question has buttons (click, or Tab to one and Enter): an offered file or folder (Accept / Decline), a request to start or end your agent and a borrower of your agent (Yes / No) are rows above the typing area, the question of an agent that wants to run something is a box with its answers as buttons. The typed commands do the same.
   - `--cancel 3`: stop transfer number 3 (works for sending and receiving, the other side is told).
   - `--code`: show your code, for another network (see section 5).
   - `--reconnect`: leave and join again. `--version`: which build this is. `--help`: the list.

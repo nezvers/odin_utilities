@@ -1012,20 +1012,23 @@ SessionRequest :: proc(s: ^Session, event: ^Event, now_ms: i64) {
     }
     s.pending = {active = true, member = event.member, action = event.action, since_ms = now_ms}
     s.pending.argument_length = copy(s.pending.argument[:], model)
-    what: string
-    switch event.action {
+    SessionNote(s, .INFO, fmt.tprintf("%s asks you to %s: --yes agent  or  --no agent", requester, RequestWhat(requester, event.action, model)))
+}
+
+// What another member asks of your agent, as the end of "bob asks you to ..." (temp allocator). A front end shows it next to its answer buttons.
+RequestWhat :: proc(requester: string, action: AgentAction, model: string) -> string {
+    switch action {
     case .SPAWN:
-        what = fmt.tprintf("start your agent (model %s)", model if model != "" else "of your choice")
+        return fmt.tprintf("start your agent (model %s)", model if model != "" else "of your choice")
     case .COMMAND:
-        what = fmt.tprintf("run the command %s on your agent", model)
+        return fmt.tprintf("run the command %s on your agent", model)
     case .SUBSCRIBE_IDLE:
-        what = fmt.tprintf("be told when your agent goes idle: %s would get its last message (what it said to you)", requester)
+        return fmt.tprintf("be told when your agent goes idle: %s would get its last message (what it said to you)", requester)
     case .UNSUBSCRIBE_IDLE:
-        what = "stop the idle reports"
+        return "stop the idle reports"
     case .DISMISS, .NONE:
-        what = "dismiss your agent"
     }
-    SessionNote(s, .INFO, fmt.tprintf("%s asks you to %s: --yes agent  or  --no agent", requester, what))
+    return "dismiss your agent"
 }
 
 @(private)

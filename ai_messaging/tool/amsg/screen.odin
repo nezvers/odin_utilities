@@ -96,6 +96,7 @@ Screen :: struct {
     question: [QUESTION_MAX]u8,                          // the box the session printed, for the modal
     question_length: int,
     question_open: bool,
+    buttons: [9]widgets.ButtonState,                     // 0..5: two for each waiting request (`ScreenAsks`), 6..8: the answers of the question box
 
     history: [HISTORY_SLOTS][HISTORY_ENTRY]u8,
     history_lengths: [HISTORY_SLOTS]int,
@@ -567,6 +568,12 @@ ScreenFrame :: proc(m: ^ai.Messenger) {
         input_area, rest = tui.TuiRectCutBottom(rest, rows)
     }
     separator, rest = tui.TuiRectCutBottom(rest, 1)
+    asks: [ASKS_MAX]Ask
+    ask_count: int = ScreenAsks(m, asks[:]) if !asking else 0
+    ask_area: tui.Rect
+    if ask_count > 0 {
+        ask_area, rest = tui.TuiRectCutBottom(rest, ask_count)
+    }
     if ScreenBusy() && !asking {
         activity, rest = tui.TuiRectCutBottom(rest, 1)
         if session.thought_length > 0 {
@@ -606,6 +613,9 @@ ScreenFrame :: proc(m: ^ai.Messenger) {
         ScreenStrip(strip)
     }
     ScreenStatus(m, status)
+    if ask_count > 0 {
+        ScreenAskRows(ask_area, asks[:ask_count])
+    }
     if activity.height > 0 {
         ScreenActivity(activity)
     }
@@ -1120,6 +1130,68 @@ QuestionSplit :: proc(text: string) -> QuestionParts {
     return parts
 }
 
+ASKS_MAX :: 3
+
+// A request that waits for a yes or a no and does not stop the typing: shown as a row above the typing area, with its buttons. The commands are what
+// a person would type (the same code answers them).
+Ask :: struct {
+    text: string,
+    yes_label, no_label: string,
+    yes, no: string,
+}
+
+// What waits for an answer: offered files and folders, a request to start or end your agent, a borrower of your agent (temp memory).
+@(private = "file")
+ScreenAsks :: proc(m: ^ai.Messenger, asks: []Ask) -> (count: int) {
+    for &in_ in m.ins {
+        if in_.state != .PENDING || count >= len(asks) {
+            continue
+        }
+        name: string = ai.RemoteClean(string(in_.name[:in_.name_length]))
+        what: string = fmt.tprintf("the folder %s (%d files, %d bytes)", name, in_.files, in_.size) if in_.folder else fmt.tprintf("the file %s (%d bytes)", name, in_.size)
+        asks[count] = {
+            text = fmt.tprintf("%s offers %s", ai.MessengerName(m, in_.from), what), yes_label = "Accept", no_label = "Decline",
+            yes = fmt.tprintf("--yes %d", in_.id), no = fmt.tprintf("--no %d", in_.id),
+        }
+        count += 1
+    }
+    if session.pending.active && count < len(asks) {
+        who: string = ai.MessengerName(m, session.pending.member)
+        what: string = ai.RequestWhat(who, session.pending.action, string(session.pending.argument[:session.pending.argument_length]))
+        asks[count] = {text = fmt.tprintf("%s asks you to %s", who, what), yes_label = "Yes", no_label = "No", yes = "--yes agent", no = "--no agent"}
+        count += 1
+    }
+    if session.embed.lend == .ASKING && count < len(asks) {
+        asks[count] = {
+            text = fmt.tprintf("%s asks to borrow your agent (it spends your usage)", ai.MessengerName(m, session.embed.guest)),
+            yes_label = "Yes", no_label = "No", yes = "--yes agent", no = "--no agent",
+        }
+        count += 1
+    }
+    return
+}
+
+@(private = "file")
+ScreenAskRows :: proc(area: tui.Rect, asks: []Ask) {
+    for ask, index in asks {
+        yes_width: int = len(ask.yes_label) + 4
+        no_width: int = len(ask.no_label) + 4
+        row: tui.Rect = {area.x, area.y + index, area.width, 1}
+        no_area: tui.Rect = {row.x + row.width - no_width, row.y, no_width, 1}
+        yes_area: tui.Rect = {no_area.x - yes_width - 1, row.y, yes_width, 1}
+        if yes_area.x < row.x + 8 {
+            continue                                     // too narrow to show it: the typed commands still work
+        }
+        widgets.TextDraw(&scr.terminal, row.x, row.y, fmt.tprintf("? %s", ask.text), scr.ui.theme.text, yes_area.x - row.x - 1)
+        if widgets.Button(&scr.ui, yes_area, fmt.tprintf(" %s ", ask.yes_label), &scr.buttons[index * 2]) {
+            QueueLine(ask.yes)
+        }
+        if widgets.Button(&scr.ui, no_area, fmt.tprintf(" %s ", ask.no_label), &scr.buttons[index * 2 + 1]) {
+            QueueLine(ask.no)
+        }
+    }
+}
+
 @(private = "file")
 ScreenModal :: proc(m: ^ai.Messenger, screen: tui.Rect) {
     ui: ^widgets.Ui = &scr.ui
@@ -1156,12 +1228,17 @@ ScreenModal :: proc(m: ^ai.Messenger, screen: tui.Rect) {
     body, _ = tui.TuiRectCutTop(inner, max(inner.height - len(parts.options) - 3, 1))
     widgets.Paragraph(ui, body, strings.to_string(source), nil, {wrap = .CHAR})
     y: int = body.y + body.height + 1
-    for option in parts.options {
-        widgets.TextDraw(&scr.terminal, inner.x, y, option, {}, inner.width)
+    for option, index in parts.options {
+        // the number in front is the answer the session reads
+        if widgets.Button(ui, {inner.x, y, inner.width, 1}, MarkupEscape(option), &scr.buttons[6 + min(index, 2)]) && len(option) > 0 {
+            QueueLine(option[:1])
+            scr.answered = true
+            return
+        }
         y += 1
     }
     input_area: tui.Rect = {inner.x, inner.y + inner.height - 1, inner.width, 1}
-    tui.TuiText(&scr.terminal, input_area.x, y, "1, 2, 3 or type why not and press Enter. Escape is no.", ui.theme.muted)
+    tui.TuiText(&scr.terminal, input_area.x, y, "Click an answer, or type why not and press Enter. Escape is no.", ui.theme.muted)
     ScreenInput(input_area, true)
 }
 
