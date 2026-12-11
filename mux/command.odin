@@ -961,6 +961,17 @@ TargetPane :: proc(c: ^CommandContext, a: ^Arguments) -> (index: int, ok: bool) 
         }
     }
     index, ok = ResolvePane(c.window, pane_text)
+    // a name alone that is no pane is a window of the session, else a session (`send-keys -t work`)
+    if !ok && c.session != nil && pane_text == a.value['t'] && len(pane_text) > 0 && pane_text[0] != '%' {
+        if window, found := SessionResolve(c.session, pane_text); found {
+            c.window = window
+            return window.active, true
+        }
+        if s, found := ServerResolve(c.session.server, pane_text); found {
+            c.session, c.window = s, s.current
+            return s.current.active, true
+        }
+    }
     if !ok {
         c.message = fmt.tprintf("can't find pane: %s", a.value['t'])
     }
@@ -1171,6 +1182,13 @@ TargetWindow :: proc(c: ^CommandContext, a: ^Arguments) -> (window: ^Window, ok:
         return nil, false
     }
     window, ok = SessionResolve(c.session, WindowPart(a.value['t']))
+    // a name alone that is no window is a session
+    if !ok && !strings.contains_rune(a.value['t'], ':') {
+        if s, found := ServerResolve(c.session.server, a.value['t']); found {
+            c.session, c.window = s, s.current
+            return s.current, true
+        }
+    }
     if !ok {
         c.message = fmt.tprintf("can't find window: %s", WindowPart(a.value['t']))
     }
@@ -1320,7 +1338,7 @@ CmdKillWindow :: proc(c: ^CommandContext, args: []string) -> bool {
 // Gives a window a size (and keeps it: the size is fixed, a layout that came from elsewhere is brought back to it).
 @(private)
 CmdResizeWindow :: proc(c: ^CommandContext, args: []string) -> bool {
-    a, reason, ok := ArgsParse("aAdt:x:y:", args)
+    a, reason, ok := ArgsParse("aADLRt:Ux:y:", args)
     if !ok {
         c.message = reason
         return false
@@ -1347,7 +1365,25 @@ CmdResizeWindow :: proc(c: ^CommandContext, args: []string) -> bool {
             return false
         }
     }
-    WindowResize(window, columns, rows)
+    // by that many cells (one without a number)
+    adjust: int = 1
+    if len(a.positional) > 0 {
+        adjust, ok = strconv.parse_int(a.positional[0])
+        if !ok || adjust < 1 {
+            c.message = fmt.tprintf("adjustment %s: not a number", a.positional[0])
+            return false
+        }
+    }
+    columns += adjust if a.present['R'] else -adjust if a.present['L'] else 0
+    rows += adjust if a.present['D'] else -adjust if a.present['U'] else 0
+    // the largest or the smallest of the clients
+    if (a.present['A'] || a.present['a']) && c.session != nil && c.session.server != nil {
+        if x, y, found := ClientsSize(c.session.server, c.session, window, .LARGEST if a.present['A'] else .SMALLEST, false); found {
+            columns, rows = x, y
+        }
+    }
+    OptionSet(&window.options, "window-size", "manual")
+    WindowResize(window, max(columns, 1), max(rows, 1))
     return true
 }
 

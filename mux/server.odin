@@ -33,6 +33,11 @@ Server :: struct {
     buffer_names: [PASTE_BUFFERS_MAX]string,             // `buffer3` for the server's own, else the one given
     buffer_automatic: [PASTE_BUFFERS_MAX]bool,           // the server named it: it counts for `buffer-limit` and can be the top one
     buffer_number: int,                                  // of the next one the server names
+    client_views: [SERVER_CLIENTS_MAX]ClientView,        // the terminals of `client_homes`
+    client_serial: int,                                  // the last `ClientView.serial` given
+    client_offset: [2]int,                               // of that client's window, when it does not fit (`ClientSeen`)
+    client_bigger: bool,
+    client_size: [2]int,                                 // of that client's terminal, 0 when it is not known
     listing_buffer: int,                                 // the same for `list-buffers`: the index of the buffer + 1
     listing_client: int,                                 // the slot + 1 of the client `list-clients` expands its format for
     detach: [SERVER_CLIENTS_MAX]bool,                    // `detach-client -t`: the daemon sends these away

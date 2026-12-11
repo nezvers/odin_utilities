@@ -257,6 +257,10 @@ MouseHandle :: proc(c: ^CommandContext, mouse: tui.Mouse) -> bool {
         TreeMouse(c, mouse)
         return true
     }
+    // and both count from the window's first cell, which may be off the screen
+    off_x, off_y := WindowOffset(w, c.columns, rows - StatusRows(s))
+    mouse.x += off_x
+    mouse.y += off_y
     // a drag that began goes on with its pane, wherever the pointer is now
     if mouse.kind == .DRAG || mouse.kind == .RELEASE {
         index: int = -1

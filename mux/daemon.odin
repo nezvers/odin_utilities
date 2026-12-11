@@ -44,6 +44,8 @@ DaemonClient :: struct {
     title_length: int,
     dirty: bool,
     drawn_at: i64,                                       // seconds since 1970: `status-interval` draws again after it, for the clock
+    serial: int,                                         // `ClientView.serial`
+    seen_home: ^Session,                                 // the session it looked at the round before
 }
 
 Daemon :: struct {
@@ -262,20 +264,32 @@ DaemonAlerts :: proc(d: ^Daemon) {
     d.server.alert_count = 0
 }
 
-// The sessions a client looks at take its size (the last one that said it wins, as tmux's `window-size latest`).
+// The client used the window it looks at: with `window-size latest` that window takes its size.
 @(private)
-DaemonFit :: proc(client: ^DaemonClient) {
-    home: ^Session = client.ctx.home
-    if home == nil {
-        return
+DaemonLatest :: proc(client: ^DaemonClient) {
+    if home: ^Session = client.ctx.home; client.attached && home != nil && home.current != nil {
+        home.current.latest = client.serial
     }
-    columns: int = client.ctx.columns
-    rows: int = max(client.ctx.rows - StatusRows(home), 1)
-    if home.columns != columns || home.rows != rows {
-        HooksEnter(&client.ctx)
-        SessionResize(home, columns, rows)
-        HooksLeave(&client.ctx)
+}
+
+// Every window gets the size that the terminals of the attached clients ask for. True when one changed.
+@(private)
+DaemonFit :: proc(d: ^Daemon) -> bool {
+    for client, slot in d.clients {
+        if client == nil || !client.attached || client.leaving {
+            d.server.client_views[slot] = {}
+            continue
+        }
+        d.server.client_views[slot] = {client.serial, client.ctx.columns, client.ctx.rows}
+        if client.ctx.home != client.seen_home {         // it came to another session
+            client.seen_home = client.ctx.home
+            DaemonLatest(client)
+        }
     }
+    c: CommandContext = {server = &d.server, bindings = &d.bindings}
+    changed: bool = ServerFit(&c)
+    d.quit = d.quit || c.kill_server
+    return changed
 }
 
 @(private)
@@ -322,6 +336,8 @@ DaemonAttach :: proc(d: ^Daemon, slot: int, payload: []byte) {
     }
     client.attached = true
     client.dirty = true
+    d.server.client_serial += 1
+    client.serial = d.server.client_serial
     if home: ^Session = client.ctx.home; home != nil {
         HookPush(&d.server, ClientEvent("client-session-changed", home))
         if strings.has_prefix(text, "attach") {          // as in tmux, `new-session` does not raise it
@@ -440,19 +456,24 @@ DaemonHandle :: proc(d: ^Daemon, slot: int, kind: MessageKind, payload: []byte) 
             DaemonSetMessage(d, client, "")
             client.ctx.copied = ""
             ClientKey(&client.ctx, e)
+            DaemonLatest(client)
             DaemonAfterCommands(d, slot)
         case tui.Paste:
             ClientPaste(&client.ctx, e.text)
+            DaemonLatest(client)
             client.dirty = true
         case tui.Mouse:
             client.ctx.copied = ""
+            DaemonLatest(client)
             if ClientMouse(&client.ctx, e) {
                 DaemonSetMessage(d, client, client.ctx.message)
             }
             DaemonCopy(d, client)
         case tui.Resize:
             DaemonResize(client, e.columns, e.rows)
+            DaemonLatest(client)
         case tui.Focus:
+            DaemonLatest(client)
             if home: ^Session = client.ctx.home; home != nil {
                 HookPush(&d.server, ClientEvent("client-focus-in" if e.gained else "client-focus-out", home))
                 HooksDrain(&client.ctx)
@@ -629,13 +650,13 @@ DaemonStep :: proc(d: ^Daemon, redraw_all: bool) -> bool {
         }
         d.server.detach[slot] = false
     }
+    changed = DaemonFit(d) || changed
     for client, slot in d.clients {
         if client == nil {
             continue
         }
         if client.attached && !client.leaving {
             client.dirty = client.dirty || changed
-            DaemonFit(client)
             if client.message != "" && client.message_until != {} && time.tick_diff(client.message_until, time.tick_now()) >= 0 {
                 DaemonSetMessage(d, client, "")
             }

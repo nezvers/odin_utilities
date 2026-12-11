@@ -245,7 +245,9 @@ SessionKillWindow :: proc(s: ^Session, window: ^Window, renumber: bool = true) -
 SessionResize :: proc(s: ^Session, columns: int, rows: int) {
     s.columns, s.rows = columns, rows
     for i in 0 ..< s.count {
-        WindowResize(s.windows[i], columns, rows)
+        if WindowSizeOf(&s.windows[i].options) != .MANUAL {
+            WindowResize(s.windows[i], columns, rows)
+        }
     }
 }
 
