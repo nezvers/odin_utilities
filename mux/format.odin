@@ -985,6 +985,11 @@ FormatFind :: proc(ctx: FormatContext, name: string) -> (value: string, ok: bool
             return title if title != "" else HostName(), true
         case "pane_in_mode":
             return "1" if p.copy != nil else "0", true
+        case "copy_cursor_word":
+            if p.copy == nil {
+                return "", true
+            }
+            return CopyCursorWord(p.copy, OptionText(&s.options, "word-separators") if s != nil else ""), true
         case "pane_index":
             return fmt.tprintf("%d", pane + base), true
         case "pane_active":

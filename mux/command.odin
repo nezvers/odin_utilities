@@ -143,7 +143,7 @@ KeyEqual :: proc(a: tui.Key, b: tui.Key) -> bool {
     return a.modifiers == b.modifiers
 }
 
-BINDINGS_MAX :: 256
+BINDINGS_MAX :: 512
 BINDING_TEXT_MAX :: 512
 BINDING_NOTE_MAX :: 80
 
@@ -282,6 +282,30 @@ bind-key -N 'Resize the pane right by 5' -r M-Right resize-pane -R 5
 bind-key -N 'Display window information' i display-message
 bind-key -N 'Display pane numbers' q display-panes
 bind-key -N 'List key bindings' ? list-keys -N
+bind-key -T copy-mode ',' send-keys -X jump-reverse
+bind-key -T copy-mode \; send-keys -X jump-again
+bind-key -T copy-mode f command-prompt -1 -p "(jump forward)" "send-keys -X jump-forward -- '%%'"
+bind-key -T copy-mode F command-prompt -1 -p "(jump backward)" "send-keys -X jump-backward -- '%%'"
+bind-key -T copy-mode t command-prompt -1 -p "(jump to forward)" "send-keys -X jump-to-forward -- '%%'"
+bind-key -T copy-mode T command-prompt -1 -p "(jump to backward)" "send-keys -X jump-to-backward -- '%%'"
+bind-key -T copy-mode P send-keys -X toggle-position
+bind-key -T copy-mode R send-keys -X rectangle-toggle
+bind-key -T copy-mode X send-keys -X set-mark
+bind-key -T copy-mode M-x send-keys -X jump-to-mark
+bind-key -T copy-mode r send-keys -X refresh-from-pane
+bind-key -T copy-mode M-l send-keys -X cursor-centre-horizontal
+bind-key -T copy-mode C-l send-keys -X cursor-centre-vertical
+bind-key -T copy-mode C-M-f send-keys -X next-matching-bracket
+bind-key -T copy-mode C-M-b send-keys -X previous-matching-bracket
+bind-key -T copy-mode M-1 command-prompt -N -I 1 -p (repeat) "send-keys -N '%%'"
+bind-key -T copy-mode M-2 command-prompt -N -I 2 -p (repeat) "send-keys -N '%%'"
+bind-key -T copy-mode M-3 command-prompt -N -I 3 -p (repeat) "send-keys -N '%%'"
+bind-key -T copy-mode M-4 command-prompt -N -I 4 -p (repeat) "send-keys -N '%%'"
+bind-key -T copy-mode M-5 command-prompt -N -I 5 -p (repeat) "send-keys -N '%%'"
+bind-key -T copy-mode M-6 command-prompt -N -I 6 -p (repeat) "send-keys -N '%%'"
+bind-key -T copy-mode M-7 command-prompt -N -I 7 -p (repeat) "send-keys -N '%%'"
+bind-key -T copy-mode M-8 command-prompt -N -I 8 -p (repeat) "send-keys -N '%%'"
+bind-key -T copy-mode M-9 command-prompt -N -I 9 -p (repeat) "send-keys -N '%%'"
 bind-key -T copy-mode C-Space send-keys -X begin-selection
 bind-key -T copy-mode C-a send-keys -X start-of-line
 bind-key -T copy-mode C-c send-keys -X cancel
@@ -325,6 +349,34 @@ bind-key -T copy-mode M-Up send-keys -X halfpage-up
 bind-key -T copy-mode M-Down send-keys -X halfpage-down
 bind-key -T copy-mode C-Up send-keys -X scroll-up
 bind-key -T copy-mode C-Down send-keys -X scroll-down
+bind-key -T copy-mode-vi ',' send-keys -X jump-reverse
+bind-key -T copy-mode-vi \; send-keys -X jump-again
+bind-key -T copy-mode-vi f command-prompt -1 -p "(jump forward)" "send-keys -X jump-forward -- '%%'"
+bind-key -T copy-mode-vi F command-prompt -1 -p "(jump backward)" "send-keys -X jump-backward -- '%%'"
+bind-key -T copy-mode-vi t command-prompt -1 -p "(jump to forward)" "send-keys -X jump-to-forward -- '%%'"
+bind-key -T copy-mode-vi T command-prompt -1 -p "(jump to backward)" "send-keys -X jump-to-backward -- '%%'"
+bind-key -T copy-mode-vi P send-keys -X toggle-position
+bind-key -T copy-mode-vi X send-keys -X set-mark
+bind-key -T copy-mode-vi M-x send-keys -X jump-to-mark
+bind-key -T copy-mode-vi r send-keys -X refresh-from-pane
+bind-key -T copy-mode-vi v send-keys -X rectangle-toggle
+bind-key -T copy-mode-vi C-v send-keys -X rectangle-toggle
+bind-key -T copy-mode-vi z send-keys -X scroll-middle
+bind-key -T copy-mode-vi '%' send-keys -X next-matching-bracket
+bind-key -T copy-mode-vi '*' send-keys -FX search-forward -- "#{copy_cursor_word}"
+bind-key -T copy-mode-vi '#' send-keys -FX search-backward -- "#{copy_cursor_word}"
+bind-key -T copy-mode-vi BSpace send-keys -X cursor-left
+bind-key -T copy-mode-vi C-Up send-keys -X scroll-up
+bind-key -T copy-mode-vi C-Down send-keys -X scroll-down
+bind-key -T copy-mode-vi 1 command-prompt -N -I 1 -p (repeat) "send-keys -N '%%'"
+bind-key -T copy-mode-vi 2 command-prompt -N -I 2 -p (repeat) "send-keys -N '%%'"
+bind-key -T copy-mode-vi 3 command-prompt -N -I 3 -p (repeat) "send-keys -N '%%'"
+bind-key -T copy-mode-vi 4 command-prompt -N -I 4 -p (repeat) "send-keys -N '%%'"
+bind-key -T copy-mode-vi 5 command-prompt -N -I 5 -p (repeat) "send-keys -N '%%'"
+bind-key -T copy-mode-vi 6 command-prompt -N -I 6 -p (repeat) "send-keys -N '%%'"
+bind-key -T copy-mode-vi 7 command-prompt -N -I 7 -p (repeat) "send-keys -N '%%'"
+bind-key -T copy-mode-vi 8 command-prompt -N -I 8 -p (repeat) "send-keys -N '%%'"
+bind-key -T copy-mode-vi 9 command-prompt -N -I 9 -p (repeat) "send-keys -N '%%'"
 bind-key -T copy-mode-vi C-c send-keys -X cancel
 bind-key -T copy-mode-vi C-d send-keys -X halfpage-down
 bind-key -T copy-mode-vi C-e send-keys -X scroll-down
@@ -1858,7 +1910,7 @@ CmdCopyMode :: proc(c: ^CommandContext, args: []string) -> bool {
 // `send-keys [-l] key|text ...` types into a pane; with `-X` the words are a command of the pane's mode.
 @(private)
 CmdSendKeys :: proc(c: ^CommandContext, args: []string) -> bool {
-    a, reason, ok := ArgsParse("lXN:t:", args)
+    a, reason, ok := ArgsParse("FlXN:t:", args)
     if !ok {
         c.message = reason
         return false
@@ -1879,6 +1931,16 @@ CmdSendKeys :: proc(c: ^CommandContext, args: []string) -> bool {
         count = min(number, 10000)
     }
     words: []string = a.positional
+    if a.present['F'] {
+        for &word in words {
+            word = FormatExpand({c.session, c.window, index}, word)
+        }
+    }
+    // `-N` alone in copy mode: how often the next copy mode command runs
+    if a.present['N'] && !a.present['X'] && len(words) == 0 && p.copy != nil {
+        p.copy.repeat = count
+        return true
+    }
     if a.present['X'] {
         if p.copy == nil {
             c.message = "not in a mode"
@@ -1891,6 +1953,14 @@ CmdSendKeys :: proc(c: ^CommandContext, args: []string) -> bool {
         argument: string
         if len(words) > 1 {
             argument = words[2] if words[1] == "--" && len(words) > 2 else words[1]
+        }
+        if !a.present['N'] && p.copy.repeat > 0 {
+            count = p.copy.repeat
+        }
+        p.copy.repeat = 0
+        switch words[0] {
+        case "rectangle-toggle", "toggle-position", "jump-to-mark":
+            count = 1
         }
         for _ in 0 ..< count {
             if p.copy == nil {
@@ -2260,7 +2330,7 @@ CommandRunTest :: proc(t: ^testing.T) {
     bindings: Bindings
     c: CommandContext = {window = &w, bindings = &bindings}
     testing.expect(t, CommandRunDefaults(&c), c.message)
-    testing.expect_value(t, bindings.count, 157)
+    testing.expect_value(t, bindings.count, 209)
     // same strings as tmux 3.6 gives for these commands (see tool/layoutdiff)
     testing.expect(t, CommandRunText(&c, "split-window -h; split-window -v"), c.message)
     testing.expect_value(t, LayoutDump(&w.layout), "d67e,80x24,0,0{40x24,0,0,0,39x24,41,0[39x12,41,0,1,39x11,41,13,2]}")
