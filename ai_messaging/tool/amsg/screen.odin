@@ -1542,3 +1542,47 @@ ScreenTabTest :: proc(t: ^testing.T) {
     typed("hello")
     testing.expect(t, !ScreenTab(false))
 }
+
+// A click on a button of a waiting question queues the line a person would type, and a click on the other one the other line.
+@(test)
+ScreenAskButtonsTest :: proc(t: ^testing.T) {
+    sync.mutex_guard(&scr_lock)
+    @(static)
+    memory: tui.MemoryBackend
+    tui.MemoryBackendInit(&memory, 60, 3)
+    defer tui.MemoryBackendDestroy(&memory)
+    _, ok := tui.TuiInit(&scr.terminal, {
+        backend = tui.TuiMemoryBackend(&memory), options = tui.OPTIONS_DEFAULT,
+        cells = scr.cells[:], output = scr.output[:], events = scr.events[:], paste = scr.paste[:], clusters = scr.clusters[:], links = scr.links[:],
+    })
+    testing.expect(t, ok)
+    widgets.UiInit(&scr.ui, &scr.terminal)
+    drained: [MAX_LINE]byte
+    for {
+        if _, has := PopLine(drained[:]); !has {
+            break
+        }
+    }
+    click :: proc(x: int) {
+        tui.TuiPushEvent(&scr.terminal, tui.Mouse{kind = .PRESS, button = .LEFT, x = x, y = 0})
+        tui.TuiPushEvent(&scr.terminal, tui.Mouse{kind = .RELEASE, button = .LEFT, x = x, y = 0})
+        tui.TuiClear(&scr.terminal)
+        widgets.UiBegin(&scr.ui)
+        ScreenAskRows({0, 0, 60, 1}, {{text = "bob offers the file x (3 bytes)", yes_label = "Accept", no_label = "Decline", yes = "--yes 7", no = "--no 7"}})
+        widgets.UiEnd(&scr.ui)
+    }
+    click(-1)                                            // a frame to lay the buttons out
+    click(40)                                            // Accept
+    line: [MAX_LINE]byte
+    length, has := PopLine(line[:])
+    testing.expect(t, has)
+    testing.expect_value(t, string(line[:length]), "--yes 7")
+    click(55)                                            // Decline
+    length, has = PopLine(line[:])
+    testing.expect(t, has)
+    testing.expect_value(t, string(line[:length]), "--no 7")
+    click(5)                                             // the text is no button
+    _, has = PopLine(line[:])
+    testing.expect(t, !has)
+    scr.terminal = {}
+}
