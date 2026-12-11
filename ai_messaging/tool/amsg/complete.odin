@@ -394,7 +394,7 @@ CompletePathTest :: proc(t: ^testing.T) {
 @(test)
 CompleteGroupTest :: proc(t: ^testing.T) {
     out: [dynamic]Candidate = make([dynamic]Candidate, context.temp_allocator)
-    lists: Lists = {channels = {"team", "tea-room", "lab"}, names = {"alice", "nezvers"}}
+    lists: Lists = {channels = {"team", "tea-room", "lab"}, names = {"alice", "carol"}}
     Complete("--cha", 5, lists, false, &out)
     testing.expect_value(t, Texts(out[:]), "--channel")
     clear(&out)
@@ -402,7 +402,7 @@ CompleteGroupTest :: proc(t: ^testing.T) {
     testing.expect_value(t, Texts(out[:]), "team tea-room")
     clear(&out)
     Complete("--name ", 7, lists, false, &out)
-    testing.expect_value(t, Texts(out[:]), "alice nezvers")
+    testing.expect_value(t, Texts(out[:]), "alice carol")
     clear(&out)
     Complete("--password ", 11, lists, false, &out)                  // a secret is not listed: only what goes there
     testing.expect_value(t, len(out), 1)
