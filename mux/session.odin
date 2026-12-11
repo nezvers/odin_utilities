@@ -1,5 +1,7 @@
 package mux
 
+import vt_lib "../vt"
+import "core:fmt"
 import "core:mem"
 import "core:strconv"
 import "core:strings"
@@ -120,7 +122,9 @@ SessionNewWindow :: proc(s: ^Session, index: int, name: string, command: []strin
     WindowFit(window)                                    // `pane-border-status` takes a row
     s.server.next_window_id += 1
     if name != "" {
-        window.name = strings.clone(name, s.allocator)
+        WindowRename(window, name)
+    } else if OptionNumber(&window.options, "automatic-rename") == 0 {
+        WindowNameSync(window)
     }
     // sorted by number
     at: int
@@ -261,7 +265,7 @@ SessionReap :: proc(s: ^Session) -> bool {
         window: ^Window = s.windows[i]
         j: int
         for j < window.count {
-            if window.panes[j].exited {
+            if pane := window.panes[j]; pane.exited && !pane.dead && !PaneRemain(s, window, j) {
                 if window.count == 1 {
                     if !SessionKillWindow(s, window) {
                         return false
@@ -277,6 +281,33 @@ SessionReap :: proc(s: ^Session) -> bool {
         i += 1
     }
     return s.count > 0
+}
+
+// `remain-on-exit`: a pane whose program ended stays, with `remain-on-exit-format` under its last output, until it is killed or respawned (tmux's
+// `server_destroy_pane`). False: it goes.
+@(private)
+PaneRemain :: proc(s: ^Session, w: ^Window, index: int) -> bool {
+    p: ^Pane = w.panes[index]
+    switch OptionNumber(&w.options, "remain-on-exit") {
+    case 0:
+        return false
+    case 2:                                              // failed
+        if p.exit_code == 0 {
+            return false
+        }
+    }
+    p.dead, p.dead_time = true, Now()
+    if line := OptionText(&w.options, "remain-on-exit-format"); line != "" {
+        shown: string = FormatExpand({s, w, index}, line)
+        plain: strings.Builder = strings.builder_make(context.temp_allocator)
+        for segment in StyleSegments(shown, {}) {
+            strings.write_string(&plain, segment.text)
+        }
+        // on the last row, what was there scrolls up; no cursor in a dead pane
+        text: string = fmt.tprintf("\e[r\e[%d;1H\r\n%s\e[?25l", p.vt.rows, strings.to_string(plain))
+        vt_lib.VtWrite(&p.vt, transmute([]byte)text)
+    }
+    return true
 }
 
 // Numbers the windows from `base-index` on without gaps, in the order they have (tmux's `session_renumber_windows`: the stack of last windows follows the windows).

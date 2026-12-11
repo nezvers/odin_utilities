@@ -156,3 +156,19 @@ mux.LayoutClose(&layout, 2)
 ```
 
 The arithmetic is tmux 3.6's (`layout.c`, `layout-set.c`, `layout-custom.c`): a border takes one cell between neighbours, a new pane is half (`-l` gives its size), remainders go to the last child, a pane is never smaller than one cell. Pane numbers are yours (tmux's `%N`). Not here: pane border status lines and scrollbars (they take cells), floating panes (tmux master only), zoom.
+
+## Options that do nothing yet
+Every option of tmux 3.6 can be set and shown, so that a tmux configuration loads without errors. These are kept and not acted on:
+
+| Area | Options |
+|---|---|
+| Colours and looks | `window-style`, `window-active-style`, `cursor-colour`, `cursor-style`, `fill-character`, `message-command-style`, `message-line`, `prompt-cursor-colour`, `prompt-cursor-style`, `pane-status-style`, `pane-status-current-style`, `session-status-style`, `session-status-current-style` |
+| Copy mode | `copy-command`, `copy-mode-match-style`, `copy-mode-current-match-style`, `copy-mode-mark-style`, `copy-mode-selection-style`, `copy-mode-position-style`, `copy-mode-position-format` |
+| Keys and typing | `key-table`, `status-keys`, `xterm-keys`, `extended-keys`, `extended-keys-format`, `backspace`, `escape-time`, `prefix-timeout`, `assume-paste-time` |
+| What programs may do | `allow-passthrough`, `allow-rename`, `allow-set-title`, `alternate-screen`, `scroll-on-clear`, `focus-events`, `input-buffer-size`, `variation-selector-always-wide` |
+| The terminal outside | `set-titles`, `set-titles-string` |
+| Sizes with several clients | `window-size`, `aggressive-resize`, `other-pane-width`, `other-pane-height` |
+| Popups, scrollbars, menus (there are no popups or scrollbars) | `popup-style`, `popup-border-style`, `popup-border-lines`, `pane-scrollbars`, `pane-scrollbars-style`, `pane-scrollbars-position`, `menu-border-lines` |
+| Other | `automatic-rename-format`, `default-client-command`, `editor`, `history-file`, `prompt-history-limit`, `message-limit`, `lock-command`, `lock-after-time` |
+
+Partly done: `destroy-unattached` acts when a client detaches or goes away, not when it switches to another session; `remain-on-exit` raises no `pane-died` hook; an ended program has no `pane_dead_signal`.
