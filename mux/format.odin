@@ -889,6 +889,20 @@ FormatFind :: proc(ctx: FormatContext, name: string) -> (value: string, ok: bool
             return hook, true
         }
     }
+    if s != nil && s.server != nil && s.server.listing_buffer > 0 && strings.has_prefix(name, "buffer_") {
+        sv: ^Server = s.server
+        at: int = sv.listing_buffer - 1
+        switch name {
+        case "buffer_name":
+            return BufferName(sv, at), true
+        case "buffer_size":
+            return fmt.tprintf("%d", len(sv.buffers[at])), true
+        case "buffer_sample":
+            return BufferSample(sv.buffers[at]), true
+        case "buffer_created":
+            return fmt.tprintf("%d", sv.buffer_times[at]), true
+        }
+    }
     pane: int = ctx.pane
     if w != nil && (pane < 0 || pane >= w.count) {
         pane = w.active

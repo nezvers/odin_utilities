@@ -25,6 +25,7 @@ MessageKind :: enum u8 {
     REPLY,                                               // ok u8, the answer
     MOUSE,                                               // kind u8, button u8, modifiers u8, x u16, y u16
     MOUSE_MODE,                                          // on u8: the client's terminal reports the mouse (`set -g mouse`)
+    WAITING,                                             // server: the command is held up by a `wait-for`, its reply comes when that is over
 }
 
 // A connection with what waits to be read and written.

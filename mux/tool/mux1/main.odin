@@ -162,6 +162,12 @@ Run :: proc() -> int {
         }
         mux.HooksDrain(&context_, session.server)
         mux.FormatJobsPump(session.server)               // `#()` of the status line
+        // what was behind a `wait-for` that is over
+        for {
+            waiter := mux.ServerWaitEnded(session.server) or_break
+            defer mux.WaiterDestroy(session.server, &waiter)
+            mux.CommandRunText(&context_, waiter.rest)
+        }
         // `if-shell -b` and `run-shell -b` that ended
         for {
             job, code, output := mux.ServerJobEnded(session.server) or_break

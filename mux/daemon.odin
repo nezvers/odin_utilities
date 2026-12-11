@@ -4,6 +4,7 @@ import "core:encoding/base64"
 import "core:fmt"
 import "core:mem"
 import "core:os"
+import "core:slice"
 import "core:strings"
 import "core:testing"
 import "core:thread"
@@ -98,6 +99,7 @@ DaemonDrop :: proc(d: ^Daemon, slot: int) {
     client: ^DaemonClient = d.clients[slot]
     d.server.client_homes[slot] = nil
     PopupClose(&client.ctx)
+    ServerWaitsDrop(&d.server, slot)
     if client.attached {
         tui.TuiClose(&client.screen)
         tui.MemoryBackendDestroy(&client.memory)
@@ -347,6 +349,16 @@ DaemonCommand :: proc(d: ^Daemon, slot: int, payload: []byte) {
     ok: bool = CommandRunText(&c, text)
     d.had_session = d.had_session || d.server.count > 0
     d.quit = d.quit || c.kill_server
+    if c.waiting > 0 {                                   // it is answered when its `wait-for` is over (`DaemonWaits`)
+        d.server.waits.list[c.waiting - 1].payload = slice.clone(payload, d.server.allocator)
+        WireSend(&d.clients[slot].wire, .WAITING, nil)
+        return
+    }
+    DaemonReply(d, slot, &c, ok)
+}
+
+@(private)
+DaemonReply :: proc(d: ^Daemon, slot: int, c: ^CommandContext, ok: bool) {
     reply: []byte = make([]byte, 1 + len(c.message), context.temp_allocator)
     reply[0] = 2 if ok && c.raw else u8(ok)             // 2: as it is, no line end
     copy(reply[1:], c.message)
@@ -464,6 +476,39 @@ DaemonAfterCommands :: proc(d: ^Daemon, slot: int) {
     }
 }
 
+// The `wait-for`s that are over: what was behind them runs, and a shell that waited gets its answer. True when one was.
+@(private)
+DaemonWaits :: proc(d: ^Daemon) -> (changed: bool) {
+    for {
+        waiter := ServerWaitEnded(&d.server) or_break
+        defer WaiterDestroy(&d.server, &waiter)
+        changed = true
+        client: ^DaemonClient = d.clients[waiter.slot]
+        if client == nil || client.leaving {
+            continue
+        }
+        if !waiter.shell {
+            client.ctx.message, client.ctx.copied = "", ""
+            CommandRunText(&client.ctx, waiter.rest)
+            DaemonAfterCommands(d, waiter.slot)
+            continue
+        }
+        info, _, read := PayloadRead(waiter.payload)
+        if !read {
+            continue
+        }
+        c: CommandContext = {server = &d.server, bindings = &d.bindings, slot = waiter.slot, folder = info.folder, environ = info.environ, input = info.input, outside = true}
+        ok: bool = CommandRunText(&c, waiter.rest)
+        d.quit = d.quit || c.kill_server
+        if c.waiting > 0 {                               // another `wait-for` was among them
+            d.server.waits.list[c.waiting - 1].payload, waiter.payload = waiter.payload, nil
+            continue
+        }
+        DaemonReply(d, waiter.slot, &c, ok)
+    }
+    return
+}
+
 // The programs of `if-shell -b` and `run-shell -b` that ended: their commands run for the client that asked, when it is still there. True when one did.
 @(private)
 DaemonJobs :: proc(d: ^Daemon) -> (changed: bool) {
@@ -576,6 +621,7 @@ DaemonStep :: proc(d: ^Daemon, redraw_all: bool) -> bool {
     DaemonAlerts(d)
     DaemonHooks(d)
     changed = DaemonJobs(d) || changed
+    changed = DaemonWaits(d) || changed
     DaemonCheckHomes(d)
     for client, slot in d.clients {
         if client != nil && client.attached && d.server.detach[slot] {
