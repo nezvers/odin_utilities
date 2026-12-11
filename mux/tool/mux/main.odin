@@ -28,17 +28,6 @@ Home :: proc() -> string {
     return os.get_env("USERPROFILE" if ODIN_OS == .Windows else "HOME", context.temp_allocator)
 }
 
-// The program a new pane runs.
-Shell :: proc() -> string {
-    when ODIN_OS == .Windows {
-        shell: string = os.get_env("ComSpec", context.allocator)
-        return shell if shell != "" else "cmd.exe"
-    } else {
-        shell: string = os.get_env("SHELL", context.allocator)
-        return shell if shell != "" else "/bin/sh"
-    }
-}
-
 Run :: proc(arguments: []string) -> int {
     name: string = "default"
     config: string
@@ -113,10 +102,8 @@ Run :: proc(arguments: []string) -> int {
 
 Serve :: proc(name: string, config: string) -> int {
     _ = os.set_env("MUX", name)                          // the programs in the panes know where they are
-    command: []string = make([]string, 1)
-    command[0] = Shell()
     d: ^mux.Daemon = new(mux.Daemon)
-    reason, ok := mux.DaemonInit(d, name, command, HISTORY_LINES, config, context.allocator)
+    reason, ok := mux.DaemonInit(d, name, nil, HISTORY_LINES, config, context.allocator)
     if !ok {
         fmt.eprintln(reason)
         return 1

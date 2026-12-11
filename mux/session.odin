@@ -109,6 +109,8 @@ SessionNewWindow :: proc(s: ^Session, index: int, name: string, command: []strin
         return nil, "index in use"
     }
     window = new(Window, s.allocator)
+    start := start
+    PaneDefaults(&start, &s.options)
     if !WindowInit(window, s.columns, s.rows, command if command != nil else s.command, OptionNumber(&s.options, "history-limit") if OptionSetAnywhere(&s.options, "history-limit") else s.history_lines, s.allocator, &s.server.next_pane_id, &s.server.next_point, start) {
         free(window, s.allocator)
         return nil, "cannot start the program"

@@ -970,6 +970,10 @@ CopyViewTest :: proc(t: ^testing.T) {
 
     // one line is for the status line, more are shown over the pane, from the first
     testing.expect_value(t, ClientShow(&c, "one line\n"), "one line")
+    testing.expect(t, CommandRunText(&c, "display-message -p printed"), c.message)
+    testing.expect_value(t, ClientShow(&c, c.message), "")
+    testing.expect(t, p.copy != nil && p.copy.view)
+    CopyModeLeave(p)
     testing.expect(t, p.copy == nil)
     testing.expect_value(t, ClientShow(&c, "first\nabcdefghijklmnop\n\u4e16\u754c\nfourth"), "")
     testing.expect(t, p.copy != nil && p.copy.view)
