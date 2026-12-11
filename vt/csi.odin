@@ -248,8 +248,11 @@ EraseDisplay :: proc(v: ^Vt, kind: int) {
         for y in 0 ..< v.rows {
             ClearCells(v, VtRow(v, y), 0, v.columns)
         }
+        if !v.in_alt {
+            v.history_pullable = 0                       // a screen that was cleared away does not come back when it gets taller
+        }
     case 3:
-        v.history_head, v.history_count = 0, 0
+        v.history_head, v.history_count, v.history_pullable = 0, 0, 0
     }
 }
 
@@ -263,6 +266,11 @@ EraseLine :: proc(v: ^Vt, kind: int) {
         ClearCells(v, row, 0, v.cursor.x + 1)
     case 2:
         ClearCells(v, row, 0, v.columns)
+    }
+    // a line erased as a whole is no longer the rest of the one above (tmux's `grid_clear_lines`)
+    whole: bool = kind == 2 || (kind == 0 && v.cursor.x == 0) || (kind == 1 && v.cursor.x >= v.columns - 1)
+    if whole && v.cursor.y > 0 {
+        VtRow(v, v.cursor.y - 1)[v.columns - 1].link &~= WRAP_BIT
     }
 }
 
