@@ -93,7 +93,7 @@ SPECS := []Spec{
     {"--prompts", "your prompts: --prompts file, or alone to show them", {{path = true}}},
     {"--prompt", "one prompt: --prompt trigger text|@file|-", {{values = PROMPT_TRIGGERS}, {path = true}}},
     {"--embed", "ask a member's agent to work here: --embed pc [model]", {{members = true}, {values = MODELS}}},
-    {"--allow", "a command rule: git status (exact), git push * (all that start so)", {{asked = true, rest = true}}},
+    {"--allow", "ask|read|edit|all: what the agent may do without asking; else a command rule: git status (exact), git push * (all that start so)", {{values = EMBED_ALLOWS, asked = true, rest = true}}},
     {"--never", "a rule that is always refused", {{asked = true, rest = true}}},
     {"--always-ask", "a rule that always asks", {{asked = true, rest = true}}},
     {"--allowed", "the rules", {}},

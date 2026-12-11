@@ -2827,3 +2827,23 @@ ScreenAgentPageTest :: proc(t: ^testing.T) {
     testing.expect_value(t, popped(), "--spawn opus")
     testing.expect_value(t, session.config.agent_command, "claude")
 }
+
+// `--allow` takes a mode when the word is one, else it is a command rule; the mode goes to the agent that is meant.
+@(test)
+AllowModeTest :: proc(t: ^testing.T) {
+    testing.expect(t, AllowIsMode("edit") && AllowIsMode(" ALL "))
+    testing.expect(t, !AllowIsMode("git status") && !AllowIsMode("") && !AllowIsMode("editor"))
+    saved := session
+    session = new(ai.Session)
+    defer {
+        free(session)
+        session = saved
+    }
+    AllowMode("edit")                                    // no agent yet: kept for the next borrowed one
+    testing.expect(t, session.embed.allow == .EDIT && !session.config.agent_allow_all)
+    AllowMode("all")                                     // and for the next own agent
+    testing.expect(t, session.embed.allow == .ALL && session.config.agent_allow_all)
+    session.embed.borrow = .WAITING                      // a borrowed agent: only its mode changes
+    AllowMode("ask")
+    testing.expect(t, session.embed.allow == .ASK && session.config.agent_allow_all)
+}
