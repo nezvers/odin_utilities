@@ -53,7 +53,7 @@ Cpu :: struct {
 // The data caches that an algorithm chooses its block sizes from: bytes of the first level data cache, the second level cache (per core on the CPUs that have it
 // per core, per cluster on others: what CPUID says) and the last level (shared), and the length of a line. A size that is 0 is not known. The sizes are what the
 // hardware reports, not what a program may use: a hyper threaded core shares its L1 and L2 with the other thread, which halves it for a program that cannot
-// know whether the sibling is busy (a 1 MB working set measured 1.15 to 1.20 times slower in odin_plug while it was).
+// know whether the sibling is busy (a 1 MB working set measured 1.15 to 1.20 times slower while it was).
 Caches :: struct {
     l1d: u32,
     l2: u32,

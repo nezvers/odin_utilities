@@ -42,7 +42,7 @@ All slices and strings of a `Model` are allocated with the allocator you pass, s
 No morph targets (weights channels are ignored), no sparse accessors, only triangle lists/indexed triangles, interleaved buffers are supported (byte stride). Textures are loaded from embedded image bytes (GLB), images referenced by uri are only reported in `Image.uri`.
 
 ## Karl2D glue needs the custom fork
-`glue_karl2d/models3d_karl2d.odin` and `demo_karl2d` use the 3D layer (`karl2d.r3d_*`) of my Karl2D fork (`odin_utilities/karl2d` is a junction to `odin_plug/karl2d`, repository `nezvers/karl2d_fork`, branch `render3d`), not upstream Karl2D.
+`glue_karl2d/models3d_karl2d.odin` and `demo_karl2d` use the 3D layer (`karl2d.r3d_*`) of the Karl2D fork (`karl2d/` is a checkout of `nezvers/karl2d_fork`, branch `render3d`), not upstream Karl2D.
 Skinning is on the CPU like in the raylib glue, each posed primitive becomes a mesh for the draw call of that frame. Karl2D has to be started with `depth_test = true`.
 
 ## Demos and tests

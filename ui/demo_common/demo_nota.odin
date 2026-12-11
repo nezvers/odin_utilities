@@ -1,8 +1,8 @@
 #+private file
 package demo_common
 
-// Four screens of Nota (odin_plug/references/nota, a DAW) recreated with this library: the arrangement with a browser and a device strip, the mixer, the modular
-// view (the signal chain of a track as a node graph) and the piano roll. They are the screenshots in nota/assets/screenshots, made from the widgets that exist.
+// Four screens of Nota (a DAW) recreated with this library: the arrangement with a browser and a device strip, the mixer, the modular
+// view (the signal chain of a track as a node graph) and the piano roll. They are the screenshots in its repository (assets/screenshots), made from the widgets that exist.
 // Where Nota has a widget that `ui` does not (see docs/NOTA_GAP.md) the screen draws it by hand with a custom element: those places are marked `GAP`, and each is one
 // entry of that list, so the demo is also the checklist of what the library still needs.
 

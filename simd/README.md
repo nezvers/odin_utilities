@@ -11,8 +11,8 @@ odin run tool/info -- --bench
 odin run web_check/build_web
 ```
 
-Which vector instructions this machine runs, which of them each library of a program may use, and which kernel it runs. The dispatch layer that the audio library
-of `odin_plug` (`dsp`) grew by hand (CPUID, a `level` stored in every plan, an environment variable to compare levels), made reusable, plus a manager for programs
+Which vector instructions this machine runs, which of them each library of a program may use, and which kernel it runs. The dispatch layer that an audio DSP
+library grew by hand (CPUID, a `level` stored in every plan, an environment variable to compare levels), made reusable, plus a manager for programs
 that have several libraries competing for the same vector units. Builds for js_wasm32 and arm64 (tests are in `simd_test.odin`, `#+build !js`).
 
 | File | What |
@@ -47,7 +47,7 @@ simd_utils.TableSet(&sum_table, .AVX2, sumAvx2)       // @(enable_target_feature
 kernel, level, ok := simd_utils.TablePick(&sum_table, simd_utils.CpuLevel())     // at plan time: keep the kernel in the plan
 ```
 
-`TableUseful(&table, level)` says where more width stops paying. Measure it, and write the measurement where you call it: the gather kernel of the odin_plug resampler was
+`TableUseful(&table, level)` says where more width stops paying. Measure it, and write the measurement where you call it: the gather kernel of an audio resampler was
 15 to 20 percent slower than four scalar sums, the radix 8 passes of its AVX-512 FFT lose above 8192 points (16 power of two strides alias in L1).
 
 ## Text kernels
@@ -87,9 +87,9 @@ The rules, applied to the clients in order of priority (the first registered amo
 A client that only has kernels that gain nothing above AVX2 sets `wants = .AVX2` and never takes a slot. `ManagerExplain` writes a line for a log: `physics: AVX2 + FMA
 (waiting for a wide slot, place 1 in the queue)`.
 
-## What the research of odin_plug found (write kernels this way)
+## What the research of an audio DSP library found (write kernels this way)
 
-From `odin_plug/docs/SIMD_LEVELS.md`, `FFT_TECHNIQUES.md` and the benchmarks of its `dsp` library, on a Ryzen 9 9950X and a Core i7 Q 720:
+From the benchmarks of that library, on a Ryzen 9 9950X and a Core i7 Q 720:
 
 - **Four accumulators in every reduction.** A fused multiply add takes four cycles and two can start per cycle: one register of sums uses an eighth of the multipliers. The
   FIR block, the true peak meter, the oversampler and the sum of squares got 1.5 to 9 times faster from this alone (`example/dot.odin` does it).
@@ -146,7 +146,7 @@ and its rules are worth keeping:
 - **AVX-512 and the clock.** On Intel before Ice Lake (no VBMI2) AVX-512 lowers the clock of the whole core while it runs; simdutf8 selects its 512 bit kernel only with VBMI2 for that reason. `Cpu.throttles`
   is true for an Intel CPU with AVX-512 and without VBMI2; the manager then gives AVX2 to a client that asks for "the best" (reason `THROTTLES`) and AVX-512 only to one that names it, unless
   `Policy.allow_throttling` is set. AMD Zen 4 and later and Ice Lake and later are not affected. (Written from simdutf8's note; this repository's dev machine is a Zen 5 and cannot show it.)
-- **Ranges of sizes.** `TableSetRange(&table, .AVX512, kernel, 0, 8192)` makes a kernel for 8192 points and under (the radix 8 passes of odin_plug's AVX-512 FFT lose above that), `TablePickSized` and
+- **Ranges of sizes.** `TableSetRange(&table, .AVX512, kernel, 0, 8192)` makes a kernel for 8192 points and under (the radix 8 passes of its AVX-512 FFT lose above that), `TablePickSized` and
   `ManagerSelectSized` take the best kernel whose range has the size.
 - **Features.** `CpuHas(cpu, .F16C)` for the extensions that are not a level (F16C, VNNI, BF16, VBMI2; the ARM ones are not detected: `CpuAddFeatures`).
 - **The build level.** A build that targets a level (`-microarch:native`) runs its kernels without `enable_target_feature` and without a run time check: `BuildCovers(level)`.
@@ -163,13 +163,10 @@ of the program (which library is more important, how many wide units are shared)
 Landing has F, CD, ER and PF and runs AVX2). 32 clients. The names of clients live in the caller's memory. Set up and change on one thread; `ClientLevel` is one byte and can be
 read from any. `SIMD_LEVEL` is read once at start up (a program changes the level with `CpuForce` and resolves the manager again).
 
-The reasons behind this layout (what was measured, what was tried and dropped) are in `odin_plug/docs/SIMD_LEVELS.md`, `FFT_TECHNIQUES.md` and `SIMD_CHECKLIST.md`; nothing is copied
-from there, and `dsp` does not use this library yet (it has the same `Cpu_Level` of four steps inline: moving it over is a task for that repository).
-
 ## Caches
 
 `Cpu.caches` (`Caches`: `l1d`, `l2`, `l3` in bytes, `line`, `known`, `overridden`) is what a kernel set or an algorithm reads when its best choice depends on how much fits: the sizes at which a pass fusion
-or a blocked loop starts to pay in odin_plug's FFT (a working set of the size of the L2 was the most sensitive size there), the tile of a transform, the block of a convolution. x86: CPUID leaf 4, or
+or a blocked loop starts to pay in an FFT (a working set of the size of the L2 was the most sensitive size there), the tile of a transform, the block of a convolution. x86: CPUID leaf 4, or
 0x8000001D on AMD with TOPOEXT (the same layout, decoded by `CacheFromLeaf` / `CachesFromLeaves`, which take the registers so a test can feed the geometry of any CPU), the old AMD leaves 0x80000005 / 6
 before that. The numbers are what the hardware reports for one core's view (a Zen core's L2 is its own 1 MB, its L3 the 32 MB of its chiplet), not what a program may use: the other hardware thread of a core
 shares its L1 and L2 and the same program ran 1.15 to 1.20 times slower while that thread was busy, so choose with a margin and measure before moving a threshold. Elsewhere (arm64, the web) the sizes are

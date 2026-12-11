@@ -279,10 +279,10 @@ test_capture_is_skipped_on_the_headless_backend :: proc(t: ^testing.T) {
 
 @(test)
 test_a_display_is_found_by_a_part_of_its_name_without_regard_to_case :: proc(t: ^testing.T) {
-    testing.expect(t, DisplayMatches("BenQ DL2215", "dl22"))
-    testing.expect(t, DisplayMatches("BenQ DL2215", "BENQ"))
-    testing.expect(t, DisplayMatches("LU28R55", "lu28r55"))
-    testing.expect(t, !DisplayMatches("LU28R55", "benq"))
+    testing.expect(t, DisplayMatches("Acme X270", "x27"))
+    testing.expect(t, DisplayMatches("Acme X270", "ACME"))
+    testing.expect(t, DisplayMatches("UV320K", "uv320k"))
+    testing.expect(t, !DisplayMatches("UV320K", "acme"))
     testing.expect(t, DisplayMatches("anything", ""), "an empty request matches")
 }
 

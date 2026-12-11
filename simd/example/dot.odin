@@ -1,8 +1,8 @@
 package simd_example
 
-// A dot product with a kernel per level: the pattern that the dsp library of odin_plug uses, written small enough to copy. Every kernel
+// A dot product with a kernel per level: the pattern of an audio DSP library, written small enough to copy. Every kernel
 //   - runs FOUR independent accumulators: a fused multiply add takes four cycles and two can start per cycle, one register of sums uses an eighth of the multipliers
-//     (the FIR, the peak meter and the oversampler of odin_plug got 1.5 to 9 times faster from this alone)
+//     (the FIR, the peak meter and the oversampler of that library got 1.5 to 9 times faster from this alone)
 //   - loads with `unaligned_load`: a slice has no alignment, and the plain pointer cast makes the compiler assume one
 //   - is its own procedure with its own `@(enable_target_feature)` and no `#force_inline` helper shared with another level: at -o:none and -o:minimal an inline helper is a
 //     call, and a 256 bit value that crosses a call into a procedure without the same feature loses its upper half
