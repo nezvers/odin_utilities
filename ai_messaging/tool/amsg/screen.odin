@@ -2,6 +2,7 @@ package main
 
 import "base:runtime"
 
+import "core:crypto"
 import "core:fmt"
 import "core:os"
 import "core:strconv"
@@ -2240,3 +2241,101 @@ ScreenSettingsClicksTest :: proc(t: ^testing.T) {
     testing.expect(t, widgets.UiFocused(&scr.ui, &scr.settings.password))                // a finished name: nothing to add, on to the next setting
 }
 
+
+// Apply on the second tab with a real session: control and lending are set from the page (with a password), the options reach the session, the
+// names that were there before are replaced, and without a password nothing at all is changed.
+@(test)
+ScreenSettingsSessionTest :: proc(t: ^testing.T) {
+    sync.mutex_guard(&scr_lock)
+    @(static)
+    memory: tui.MemoryBackend
+    tui.MemoryBackendInit(&memory, 80, 24)
+    defer tui.MemoryBackendDestroy(&memory)
+    _, ok := tui.TuiInit(&scr.terminal, {
+        backend = tui.TuiMemoryBackend(&memory), options = tui.OPTIONS_DEFAULT,
+        cells = scr.cells[:], output = scr.output[:], events = scr.events[:], paste = scr.paste[:], clusters = scr.clusters[:], links = scr.links[:],
+    })
+    testing.expect(t, ok)
+    widgets.UiInit(&scr.ui, &scr.terminal)
+    folder: string = fmt.tprintf("%s/amsg_screen_session_test", os.temp_dir(context.temp_allocator) or_else ".")
+    os.remove_all(folder)
+    os.set_env(SETTINGS_OVERRIDE, folder)
+    m: ^ai.Messenger = new(ai.Messenger)
+    random: [6]byte
+    crypto.rand_bytes(random[:])
+    opened: bool = ai.MessengerOpen(m, {channel = fmt.tprintf("apply-%02x%02x%02x%02x", random[0], random[1], random[2], random[3]), name = "me", role = .HOST, lan = true}, p2p.LinkNow())
+    testing.expect(t, opened)
+    saved_session, saved_current, saved_idle, saved_group, saved_seen := session, current, idle, remembered_group, channels_seen
+    session = new(ai.Session)
+    testing.expect(t, ai.SessionInit(session, m, {}))
+    channels_seen = {}
+    defer {
+        ai.SessionClose(session, p2p.LinkNow())
+        ai.MessengerClose(m)
+        free(session)
+        free(m)
+        session, current, idle, remembered_group, channels_seen = saved_session, saved_current, saved_idle, saved_group, saved_seen
+        reopen_requested = false
+        os.unset_env(SETTINGS_OVERRIDE)
+        os.remove_all(folder)
+        scr.settings_open = false
+        scr.terminal = {}
+    }
+    current = {name = "me", channel = m.config.channel, lan = true, role = .HOST}
+    idle = false
+    reopen_requested = false
+    ai.RemoteSetNames(session, "old")                    // what an earlier run left: it must go
+    SettingsOpen()
+    s: ^SettingsState = &scr.settings
+    testing.expect_value(t, widgets.TextInputText(&s.control), "old")
+    frame :: proc() {
+        tui.TuiClear(&scr.terminal)
+        widgets.UiBegin(&scr.ui)
+        ScreenSettings(tui.TuiScreenRect(&scr.terminal))
+        widgets.UiEnd(&scr.ui)
+    }
+    // names without a password: refused, nothing changes
+    s.page = 1
+    widgets.TextInputSet(&s.control, "bob, carol")
+    widgets.TextInputSet(&s.lend, "dave")
+    s.agent_all, s.others_start = true, true
+    s.embed_allow.selected, s.listen.selected = int(ai.EmbedAllow.EDIT), int(ai.ListenMode.ALL)
+    widgets.UiFocus(&scr.ui, &s.control)
+    tui.TuiPushEvent(&scr.terminal, tui.Key{code = .ENTER})
+    frame()
+    testing.expect(t, scr.settings_open && s.message_length > 0)
+    testing.expect_value(t, ai.RemoteNames(session), "old")
+    testing.expect_value(t, ai.EmbedLendNames(session), "")
+    testing.expect(t, !session.config.agent_allow_all && !session.config.allow_remote)
+    testing.expect(t, session.embed.allow == .ASK && session.config.listen == .MENTIONS)
+    // with the password of the group: everything is taken over
+    s.page = 0
+    widgets.TextInputSet(&s.password, "a long password")
+    widgets.UiFocus(&scr.ui, &s.control)
+    s.page = 1
+    tui.TuiPushEvent(&scr.terminal, tui.Key{code = .ENTER})
+    frame()
+    testing.expect(t, !scr.settings_open)
+    testing.expect_value(t, ai.RemoteNames(session), "bob, carol")
+    testing.expect_value(t, ai.EmbedLendNames(session), "dave")
+    testing.expect(t, session.config.agent_allow_all && session.config.allow_remote)
+    testing.expect(t, session.embed.allow == .EDIT && session.config.listen == .ALL)
+    testing.expect_value(t, current.password, "a long password")
+    testing.expect(t, reopen_requested)                  // the password changed: the group is joined again with it
+    // the grants are not written to the settings file
+    stored, found := StoredLoad(context.temp_allocator)
+    testing.expect(t, found && stored.name == "me")
+    // the page shows what the session has when it is opened again, and an empty field takes the names back
+    SettingsOpen()
+    testing.expect_value(t, widgets.TextInputText(&s.control), "bob, carol")
+    testing.expect_value(t, widgets.TextInputText(&s.lend), "dave")
+    testing.expect(t, s.agent_all && s.others_start && s.embed_allow.selected == int(ai.EmbedAllow.EDIT))
+    widgets.TextInputSet(&s.control, "")
+    widgets.TextInputSet(&s.lend, "")
+    s.page = 1
+    widgets.UiFocus(&scr.ui, &s.control)
+    tui.TuiPushEvent(&scr.terminal, tui.Key{code = .ENTER})
+    frame()
+    testing.expect_value(t, ai.RemoteNames(session), "")
+    testing.expect_value(t, ai.EmbedLendNames(session), "")
+}
