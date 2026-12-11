@@ -18,6 +18,7 @@ PromptKind :: enum u8 {
     NONE,
     COMMAND,                                             // text is typed and put into a template
     CONFIRM,                                             // one key: yes or no
+    SEARCH,                                              // the text `choose-tree` looks for
 }
 
 PromptText :: struct {
@@ -227,6 +228,14 @@ CmdConfirmBefore :: proc(c: ^CommandContext, args: []string) -> bool {
     return true
 }
 
+// `(search)` of `choose-tree`: no history, no template.
+@(private)
+PromptSearch :: proc(c: ^CommandContext) {
+    p: ^Prompt = &c.prompt
+    p^ = {kind = .SEARCH, literal = true, space = true, fields = 1, pane = PromptActivePane(c)}
+    PromptTextSet(&p.labels, "(search)")
+}
+
 // tmux's `cmd_template_replace`: `%N` of the number of the answer, and the first `%%`, become the answer. In `'%%'` quotes are escaped, after `%%%` or `%1%` the
 // characters that mean something between double quotes are.
 TemplateReplace :: proc(template: string, answer: string, number: int) -> string {
@@ -305,6 +314,11 @@ PromptRun :: proc(c: ^CommandContext, command: string) {
 PromptSubmit :: proc(c: ^CommandContext) {
     p: ^Prompt = &c.prompt
     answer: string = PromptInput(p)
+    if p.kind == .SEARCH {
+        p.kind = .NONE
+        TreeSearchFor(c, answer)
+        return
+    }
     PromptHistoryAdd(c.home.server, answer)
     if p.answers.length + len(answer) + 1 > len(p.answers.bytes) {
         p.kind = .NONE
@@ -369,6 +383,9 @@ PromptKey :: proc(c: ^CommandContext, key: tui.Key) {
     control: bool = .CTRL in key.modifiers
     typed: bool = key.code == .CHARACTER && !control && .ALT not_in key.modifiers
     if key.code == .ESCAPE || (control && key.code == .CHARACTER && (key.character == 'c' || key.character == 'g')) {
+        if p.kind == .SEARCH {
+            TreeSearchFor(c, "")
+        }
         p.kind = .NONE
         return
     }
@@ -441,15 +458,19 @@ PromptKey :: proc(c: ^CommandContext, key: tui.Key) {
             PromptDelete(p, p.cursor, p.cursor + 1)
         }
     case .UP:
-        PromptRecall(c, -1)
+        if p.kind == .COMMAND {
+            PromptRecall(c, -1)
+        }
     case .DOWN:
-        PromptRecall(c, 1)
+        if p.kind == .COMMAND {
+            PromptRecall(c, 1)
+        }
     }
 }
 
 // Pasted text goes into an open prompt, up to the end of its first line.
 PromptPaste :: proc(p: ^Prompt, text: string) {
-    if p.kind != .COMMAND {
+    if p.kind != .COMMAND && p.kind != .SEARCH {
         return
     }
     for r in text {

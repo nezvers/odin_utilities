@@ -96,7 +96,7 @@ A configuration can bind and unbind the mouse's names (`WheelUpPane`, `MouseDrag
 | `<` `>` | show more of the windows or panes in the preview |
 | `q` `Escape` | leave |
 
-The command takes `-s -w -N -r -O -F -f -t` and a template (`choose-tree "kill-window -t '%%'"`). Unlike tmux it belongs to the client, not to a pane, and always covers the whole window (as with `-Z`, which the default keys have). Not there: search and filter keys (`/` `f`), tags (`t` `X` `:`), marks, reordering with `J` `K`.
+The command takes `-s -w -N -r -O -F -f -t` and a template (`choose-tree "kill-window -t '%%'"`). Unlike tmux it belongs to the client, not to a pane, and always covers the whole window (as with `-Z`, which the default keys have). `/` (or `?`, Ctrl+S) searches the names of sessions and windows and the programs of panes, hidden lines too, and `n` and `N` go to the next and the one before; a search without capitals takes both cases. Not there: the filter key (`f`, `choose-tree -f` works), a history of searches, tags (`t` `X` `:`), marks, reordering with `J` `K`.
 
 ### Which keys do what, and pane numbers
 

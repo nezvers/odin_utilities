@@ -55,6 +55,7 @@ Tree :: struct {
     pressed_line: int,
     template, format, filter: [TREE_TEXT_MAX]u8,         // "": tmux's own
     template_length, format_length, filter_length: int,
+    search: PromptText,                                  // what `/` asked for, "": nothing yet
 }
 
 // A line of the tree as it is now.
@@ -438,6 +439,12 @@ TreeKey :: proc(c: ^CommandContext, key: tui.Key) {
         if line.item.kind != .SESSION && TreeIs(key, "M--") {
             t.current = {kind = .SESSION, session = line.item.session}
         }
+    case TreeIs(key, "/") || TreeIs(key, "?") || TreeIs(key, "C-s"):
+        PromptSearch(c)
+    case TreeIs(key, "n"):
+        TreeSearch(c, 1)
+    case TreeIs(key, "N"):
+        TreeSearch(c, -1)
     case TreeIs(key, "x"):
         t.asking = true
     case TreeIs(key, "v"):
@@ -458,6 +465,63 @@ TreeKey :: proc(c: ^CommandContext, key: tui.Key) {
     case TreeIs(key, ">"):
         t.scroll += 1
     }
+}
+
+// Goes to the next line (`step` 1) or the one before (-1) that has the searched text, as tmux's `mode_tree_search_forward` and `_backward`: through the whole tree,
+// also what is hidden, round the ends, and opens what the line found is in. A session is looked for by its name, a window by its name, a pane by its program.
+// A search without capitals takes both cases.
+@(private)
+TreeSearch :: proc(c: ^CommandContext, step: int) {
+    t: ^Tree = &c.tree
+    text: string = PromptTextGet(&t.search)
+    if text == "" {
+        return
+    }
+    whole: Tree = t^
+    whole.start, whole.toggled_count = .PANE, 0           // everything open
+    lines: []TreeLine = TreeLines(&whole, c.home.server)
+    at: int = TreeFind(&whole, lines)
+    if at < 0 {
+        return
+    }
+    lower: bool = strings.to_lower(text, context.temp_allocator) == text
+    for i := 1; i < len(lines); i += 1 {
+        line: TreeLine = lines[(at + i * step + len(lines)) % len(lines)]
+        name: string
+        switch line.item.kind {
+        case .SESSION:
+            name = line.session.name
+        case .WINDOW:
+            name = FormatExpand({line.session, line.window, -1}, "#{window_name}")
+        case .PANE:
+            name = FormatExpand({line.session, line.window, line.pane}, "#{pane_current_command}")
+        }
+        if lower {
+            name = strings.to_lower(name, context.temp_allocator)
+        }
+        if !strings.contains(name, text) {
+            continue
+        }
+        if line.item.kind != .SESSION {
+            TreeSetExpanded(t, {kind = .SESSION, session = line.item.session}, true)
+        }
+        if line.item.kind == .PANE {
+            TreeSetExpanded(t, {kind = .WINDOW, session = line.item.session, window = line.item.window}, true)
+        }
+        t.current, t.scroll = line.item, 0
+        t.line = max(TreeFind(t, TreeLines(t, c.home.server)), 0)
+        return
+    }
+}
+
+// The answer to `(search)`; none (also by leaving the prompt) forgets what was searched.
+@(private)
+TreeSearchFor :: proc(c: ^CommandContext, text: string) {
+    if !c.tree.open || !PromptTextSet(&c.tree.search, text) {
+        c.tree.search.length = 0
+        return
+    }
+    TreeSearch(c, 1)
 }
 
 // The mouse while the tree is open, `y` counted from the top of the tree: the wheel moves, a click selects a line, a second one chooses it.
@@ -825,4 +889,89 @@ ChooseTreeTest :: proc(t: ^testing.T) {
     testing.expect_value(t, Shown(&c), "0 (0) - alpha\n1 (1) └─> - 0\n2 (2)     └─> 0\n11 ┌ alpha (sort: index)\n")
     Press(&c, "1")
     testing.expect_value(t, c.home.windows[0].name, "picked")
+}
+
+// The lines tmux 3.6 went to for the same searches.
+@(test)
+ChooseTreeSearchTest :: proc(t: ^testing.T) {
+    when ODIN_OS == .Windows {
+        command: []string = {"cmd", "/c", "ping -n 30 127.0.0.1 >nul"}
+        shell, other, run: string = "cmd", "ping", "ping -n 30 127.0.0.1"
+    } else {
+        command: []string = {"/bin/sh", "-c", "sleep 30"}
+        shell, other, run: string = "sh", "cat", "cat"
+    }
+    sv: Server
+    ServerInit(&sv, context.allocator)
+    sv.command, sv.history_lines = command, 10
+    defer ServerDestroy(&sv)
+    bindings: Bindings
+    c: CommandContext = {server = &sv, bindings = &bindings, attached = true}
+    testing.expect(t, CommandRunDefaults(&c), c.message)
+    for text in ([]string{
+        "new-session -d -x 80 -y 24 -s alpha -n edit", fmt.tprintf("split-window -h -t alpha: '%s'", run), "new-window -d -n Logs -t alpha:",
+        "new-session -d -x 80 -y 24 -s beta -n shell", "switch-client -t alpha", "choose-tree -s",
+    }) {
+        testing.expect(t, CommandRunText(&c, text), c.message)
+    }
+    Type :: proc(c: ^CommandContext, text: string) {
+        prefix: bool
+        for r in text {
+            key: tui.Key = {code = .CHARACTER, character = r}
+            if r == '\r' {
+                key = {code = .ENTER}
+            } else if r == '\e' {
+                key = {code = .ESCAPE}
+            }
+            ClientKey(c, key, &prefix)
+        }
+    }
+    // the cursor as `session`, `session:window` or `session:window.pane`
+    At :: proc(c: ^CommandContext) -> string {
+        lines: []TreeLine = TreeLines(&c.tree, c.server)
+        line: TreeLine = lines[c.tree.line]
+        switch line.item.kind {
+        case .SESSION:
+            return line.name
+        case .WINDOW:
+            return fmt.tprintf("%s:%s", line.session.name, line.name)
+        case .PANE:
+            return fmt.tprintf("%s:%d.%s", line.session.name, line.window.index, line.name)
+        }
+        return ""
+    }
+    testing.expect_value(t, At(&c), "alpha")
+
+    // a window that is hidden is found, and a search without capitals takes both cases
+    Type(&c, "/")
+    testing.expect_value(t, PromptLabel(&c.prompt), "(search) ")
+    Type(&c, "logs\r")
+    testing.expect_value(t, At(&c), "alpha:1")
+    Type(&c, "n")
+    testing.expect_value(t, At(&c), "alpha:1")
+    Type(&c, "/LOGS\r")
+    testing.expect_value(t, At(&c), "alpha:1")
+
+    // a pane is found by its program; `n` goes on round the end, `N` back
+    Type(&c, fmt.tprintf("?%s\r", other))
+    testing.expect_value(t, At(&c), "alpha:0.1")
+    Type(&c, fmt.tprintf("/%s\r", shell))
+    testing.expect_value(t, At(&c), "alpha:1.0")
+    Type(&c, "n")
+    testing.expect_value(t, At(&c), "beta:0.0")
+    Type(&c, "NN")
+    testing.expect_value(t, At(&c), "alpha:0.0")
+    Type(&c, "/alpha\r")
+    testing.expect_value(t, At(&c), "alpha")
+
+    // nothing found, nothing asked for and a prompt that was left stay where they are
+    Type(&c, "/zzz\rn")
+    testing.expect_value(t, At(&c), "alpha")
+    Type(&c, fmt.tprintf("/%s\r/\rn", shell))
+    testing.expect_value(t, At(&c), "alpha:0.0")
+    Type(&c, fmt.tprintf("/%s\e", other))
+    testing.expect_value(t, c.prompt.kind, PromptKind.NONE)
+    testing.expect(t, c.tree.open)
+    Type(&c, "n")
+    testing.expect_value(t, At(&c), "alpha:0.0")
 }
