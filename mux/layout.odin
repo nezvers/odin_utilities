@@ -54,6 +54,33 @@ LayoutHasStatus :: proc(l: ^Layout, index: int) -> bool {
     return true
 }
 
+// The cell whose right or bottom border is at (x, y), NONE when none is there (tmux's `layout_search_by_border`).
+LayoutBorderAt :: proc(l: ^Layout, x: int, y: int) -> int {
+    if l.root == NONE {
+        return NONE
+    }
+    at: int = l.root
+    descend: for {
+        before: int = NONE
+        for child := l.cells[at].first; child != NONE; child = l.cells[child].next {
+            cell: LayoutCell = l.cells[child]
+            if x >= cell.xoff && x < cell.xoff + cell.sx && y >= cell.yoff && y < cell.yoff + cell.sy {
+                at = child
+                continue descend
+            }
+            if before != NONE {
+                last: LayoutCell = l.cells[before]
+                if l.cells[at].kind == .LEFT_RIGHT && x < cell.xoff && x >= last.xoff + last.sx ||
+                   l.cells[at].kind == .TOP_BOTTOM && y < cell.yoff && y >= last.yoff + last.sy {
+                    return before
+                }
+            }
+            before = child
+        }
+        return NONE
+    }
+}
+
 // A layout of one pane (the whole window). `cells` should hold at least two cells per pane.
 LayoutInit :: proc(l: ^Layout, cells: []LayoutCell, sx: int, sy: int, pane: int) {
     l^ = {cells = cells, root = NONE, sx = sx, sy = sy, last_preset = -1}
