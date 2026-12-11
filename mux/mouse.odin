@@ -51,7 +51,17 @@ MouseFind :: proc(w: ^Window, x: int, y: int) -> (index: int, border: bool, vert
     }
     for i in 0 ..< w.count {
         r: tui.Rect = WindowRect(w, w.panes[i])
-        if x == r.x + r.width && y >= r.y && y < r.y + r.height {
+        // the border at the side of a pane goes on past its status line (`pane-border-status`), but as in tmux not onto a row on top of the window
+        from, to: int = r.y, r.y + r.height
+        cell: int = LayoutFind(&w.layout, w.panes[i].id)
+        if cell != NONE && LayoutHasStatus(&w.layout, cell) {
+            if w.layout.status == 1 && r.y > 1 {
+                from -= 1
+            } else if w.layout.status == 2 {
+                to += 1
+            }
+        }
+        if x == r.x + r.width && y >= from && y < to {
             return i, true, true
         }
         if y == r.y + r.height && x >= r.x && x < r.x + r.width {
@@ -446,4 +456,82 @@ MouseTest :: proc(t: ^testing.T) {
     testing.expect(t, c.home.current == first)
     Mouse(&c, .WHEEL_DOWN, 0, c.home.rows, .NONE)
     testing.expect(t, c.home.current != first)
+}
+
+// With `pane-border-status`, as tmux 3.6 does with the same clicks and drags; only the border under a status line on top is better here (tmux selects text there).
+@(test)
+MousePaneStatusTest :: proc(t: ^testing.T) {
+    when ODIN_OS == .Windows {
+        command: []string = {"cmd", "/c", "ping -n 30 127.0.0.1 >nul"}
+    } else {
+        command: []string = {"/bin/sh", "-c", "sleep 30"}
+    }
+    sv: Server
+    ServerInit(&sv, context.allocator)
+    sv.command, sv.history_lines = command, 100
+    defer ServerDestroy(&sv)
+    bindings: Bindings
+    c: CommandContext = {server = &sv, bindings = &bindings, attached = true}
+    testing.expect(t, CommandRunDefaults(&c), c.message)
+    for text in ([]string{"new-session -d -x 24 -y 12 -s m", "set -g status off", "set -g mouse on"}) {
+        testing.expect(t, CommandRunText(&c, text), c.message)
+    }
+    c.home = sv.sessions[0]
+
+    // a new window of two panes with the status lines at `place`
+    Window2 :: proc(c: ^CommandContext, place: string, split: string) -> ^Window {
+        CommandRunText(c, "new-window")
+        CommandRunText(c, fmt.tprintf("set -g pane-border-status %s", place))
+        CommandRunText(c, fmt.tprintf("split-window %s", split))
+        return c.home.current
+    }
+    Click :: proc(c: ^CommandContext, x: int, y: int) {
+        ClientMouse(c, {kind = .PRESS, button = .LEFT, x = x, y = y})
+        ClientMouse(c, {kind = .RELEASE, button = .LEFT, x = x, y = y})
+        c.mouse.clicks = 0                               // the next one is not a double click
+    }
+    Drag :: proc(c: ^CommandContext, x: int, y: int, to_x: int, to_y: int) {
+        ClientMouse(c, {kind = .PRESS, button = .LEFT, x = x, y = y})
+        ClientMouse(c, {kind = .DRAG, button = .LEFT, x = to_x, y = to_y})
+        ClientMouse(c, {kind = .RELEASE, button = .LEFT, x = to_x, y = to_y})
+        c.mouse.clicks = 0
+    }
+    Sizes :: proc(w: ^Window, rows: bool) -> [2]int {
+        a, b: ^Pane = w.panes[0], w.panes[1]
+        return {a.vt.rows, b.vt.rows} if rows else {a.vt.columns, b.vt.columns}
+    }
+
+    // at the bottom: rows 0-5 the upper pane, 6 its status line, 7-10 the lower one, 11 its status line
+    w: ^Window = Window2(&c, "bottom", "-v")
+    testing.expect_value(t, Sizes(w, true), [2]int{6, 4})
+    Click(&c, 10, 11)                                    // a status line selects nothing
+    testing.expect_value(t, w.active, 1)
+    Click(&c, 10, 0)
+    testing.expect_value(t, w.active, 0)
+    Drag(&c, 12, 11, 12, 3)                              // the last row is no border
+    testing.expect_value(t, Sizes(w, true), [2]int{6, 4})
+    Drag(&c, 2, 6, 2, 3)                                 // the status line between them is one, also on its text
+    testing.expect_value(t, Sizes(w, true), [2]int{3, 7})
+    Drag(&c, 12, 3, 12, 8)
+    testing.expect_value(t, Sizes(w, true), [2]int{8, 2})
+    for row in ([]int{0, 5, 11}) {
+        w = Window2(&c, "bottom", "-h")
+        Drag(&c, 12, row, 8, row)
+        testing.expect_value(t, Sizes(w, false), [2]int{8, 15})
+    }
+
+    // on top: row 0 a status line, 1-5 the upper pane, 6 a status line, 7-11 the lower one
+    w = Window2(&c, "top", "-v")
+    testing.expect_value(t, Sizes(w, true), [2]int{5, 5})
+    Click(&c, 10, 0)
+    testing.expect_value(t, w.active, 1)
+    Click(&c, 10, 1)
+    testing.expect_value(t, w.active, 0)
+    Drag(&c, 12, 6, 12, 3)
+    testing.expect_value(t, Sizes(w, true), [2]int{2, 8})
+    for row in ([]int{0, 5, 11}) {
+        w = Window2(&c, "top", "-h")
+        Drag(&c, 12, row, 8, row)
+        testing.expect_value(t, Sizes(w, false), [2]int{12, 11} if row == 0 else [2]int{8, 15})
+    }
 }
