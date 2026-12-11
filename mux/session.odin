@@ -115,6 +115,7 @@ SessionNewWindow :: proc(s: ^Session, index: int, name: string, command: []strin
     }
     window.index, window.id = number, s.server.next_window_id
     OptionsInit(&window.options, &s.options, s.allocator)
+    WindowFit(window)                                    // `pane-border-status` takes a row
     s.server.next_window_id += 1
     if name != "" {
         window.name = strings.clone(name, s.allocator)

@@ -1004,11 +1004,11 @@ FormatFind :: proc(ctx: FormatContext, name: string) -> (value: string, ok: bool
         case "pane_at_left":
             return Flag(rect.x == 0), true
         case "pane_at_top":
-            return Flag(rect.y == 0), true
+            return Flag(rect.y == (1 if w.layout.status == 1 else 0)), true
         case "pane_at_right":
             return Flag(rect.x + rect.width == w.layout.cells[w.layout.root].sx), true
         case "pane_at_bottom":
-            return Flag(rect.y + rect.height == w.layout.cells[w.layout.root].sy), true
+            return Flag(rect.y + rect.height == w.layout.cells[w.layout.root].sy - (1 if w.layout.status == 2 else 0)), true
         case "pane_dead":
             return Flag(p.exited), true
         case "history_size":

@@ -11,7 +11,8 @@ import mux "../.."
 // (presets and layout strings) are done in a tmux server (in WSL on Windows, distribution `Ubuntu` or ODIN_WSL_DISTRO) and on the `mux` layout, and
 // after every step the layout string (`#{window_layout}`) and the pane list order of tmux are compared with ours. A difference prints the commands, so
 // a case can be turned into a test. The reference is tmux 3.6, the released one.
-//   odin run tool/layoutdiff -- [cases (default 50)] [seed (default 1)] [steps per case (default 14)] [commands]
+//   odin run tool/layoutdiff -- [cases (default 50)] [seed (default 1)] [steps per case (default 14)] [commands|layout] [top|bottom]
+// The last argument sets `pane-border-status` on both sides.
 // With `commands` the split-window, kill-pane and resize-pane steps go through the command language (`mux.CommandRunText`, the very text tmux gets) on a
 // `mux.Window` of real programs in pseudo terminals, so the argument parser, the targets and the commands are compared too (use fewer cases: panes are processes).
 
@@ -56,6 +57,7 @@ main :: proc() {
         steps, _ = strconv.parse_int(os.args[3])
     }
     use_commands = len(os.args) > 4 && os.args[4] == "commands"
+    border_status: string = os.args[5] if len(os.args) > 5 else "off"
     temp, _ := os.temp_dir(context.allocator)
     folder: string = fmt.aprintf("%s/mux_layoutdiff", temp)
     os.make_directory_all(folder)
@@ -86,13 +88,16 @@ main :: proc() {
             }
             mux.ServerRename(model.session.server, model.session, "s")
             model.window = model.session.current
+            option: mux.CommandContext = {session = model.session, window = model.window, bindings = &model.bindings}
+            mux.CommandRunText(&option, fmt.tprintf("set -g pane-border-status %s", border_status))
             append(&model.history, strings.clone(mux.LayoutDump(&model.window.layout)))
         } else {
             mux.LayoutInit(&model.layout, model.cells[:], sx, sy, 0)
+            model.layout.status = 1 if border_status == "top" else 2 if border_status == "bottom" else 0
             append(&model.history, strings.clone(mux.LayoutDump(&model.layout)))
         }
         case_steps: [dynamic]Step
-        fmt.sbprintf(&script, "$T new-session -d -x %d -y %d -s s cat\n", sx, sy)
+        fmt.sbprintf(&script, "$T new-session -d -x %d -y %d -s s cat\n$T set -g pane-border-status %s\n", sx, sy, border_status)
         fmt.sbprintf(&script, "%s > case%d.out\n", QUERY_ACTIVE if use_commands else QUERY, index)
         append(&sizes, [2]int{sx, sy})
         for _ in 0 ..< steps {

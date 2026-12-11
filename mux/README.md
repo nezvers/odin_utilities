@@ -58,7 +58,9 @@ set -g status-right '#(git -C "#{pane_current_path}" branch --show-current) %H:%
 
 It runs again when the status line is drawn `status-interval` seconds after the last time (never again with 0), keeping the old line until then. A command that goes on printing shows its newest line, one that printed nothing for two seconds `<'command' not ready>`. Mind that `%` is read as the time first: write `%%` for the shell.
 
-Not yet: several status lines, `status-format`, `pane-border-status`.
+`set -g pane-border-status top` (or `bottom`) gives every pane a line on its border with `pane-border-format` (by default the pane's number and title); the panes at that edge of the window give a row to it.
+
+Not yet: several status lines, `status-format`.
 
 Hooks run commands when something happens, set as in tmux (`set-hook`, `show-hooks`; `-g` for all sessions, `-a` adds one more, `-u` takes it away, `-R` runs it now):
 
