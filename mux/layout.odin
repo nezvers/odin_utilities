@@ -36,6 +36,22 @@ Layout :: struct {
     last_preset: int,                                    // the preset that was arranged last (-1: none)
     manual: bool,                                        // the window was given a size with LayoutResizeWindow (tmux: resize-window): it goes back to it
     manual_sx, manual_sy: int,                           // after a layout string or a preset made the tree another size
+    status: int,                                         // `pane-border-status`: 0 off, 1 top, 2 bottom (see LayoutHasStatus)
+}
+
+// With `pane-border-status` the cells at that edge of the window give one row to the status line of their pane (the others have a border there already).
+LayoutHasStatus :: proc(l: ^Layout, index: int) -> bool {
+    if l.status == 0 {
+        return false
+    }
+    // by the place in the tree, as `layout_cell_is_top`: the offsets are not set yet while a preset is being built
+    for at := index; at != l.root && l.cells[at].parent != NONE; at = l.cells[at].parent {
+        parent: ^LayoutCell = &l.cells[l.cells[at].parent]
+        if parent.kind == .TOP_BOTTOM && (l.status == 1 && parent.first != at || l.status == 2 && l.cells[at].next != NONE) {
+            return false
+        }
+    }
+    return true
 }
 
 // A layout of one pane (the whole window). `cells` should hold at least two cells per pane.
@@ -297,7 +313,8 @@ ResizeCheck :: proc(l: ^Layout, index: int, kind: LayoutKind) -> int {
     switch {
     case c.kind == .PANE:
         available = c.sx if kind == .LEFT_RIGHT else c.sy
-        available = available - PANE_MINIMUM if available > PANE_MINIMUM else 0
+        minimum: int = PANE_MINIMUM + 1 if kind == .TOP_BOTTOM && LayoutHasStatus(l, index) else PANE_MINIMUM
+        available = available - minimum if available > minimum else 0
     case c.kind == kind:
         for child := c.first; child != NONE; child = l.cells[child].next {
             available += ResizeCheck(l, child, kind)
@@ -435,6 +452,8 @@ LayoutResizePaneTo :: proc(l: ^Layout, pane: int, kind: LayoutKind, size: int) {
     if index == NONE {
         return
     }
+    // a height is the pane's: the row of its status line comes on top
+    size := size + 1 if kind == .TOP_BOTTOM && LayoutHasStatus(l, index) else size
     parent: int = l.cells[index].parent
     for parent != NONE && l.cells[parent].kind != kind {
         index = parent
@@ -700,7 +719,7 @@ LayoutSplit :: proc(l: ^Layout, pane: int, kind: LayoutKind, new_pane: int, size
     }
     sx, sy, xoff, yoff: int = l.cells[index].sx, l.cells[index].sy, l.cells[index].xoff, l.cells[index].yoff
     saved_size: int = sx if kind == .LEFT_RIGHT else sy
-    if saved_size < PANE_MINIMUM * 2 + 1 {
+    if saved_size < PANE_MINIMUM * 2 + 1 || kind == .TOP_BOTTOM && saved_size < PANE_MINIMUM * 2 + 2 && LayoutHasStatus(l, index) {
         return false
     }
     // sizes as tmux computes them, in unsigned arithmetic
@@ -838,7 +857,7 @@ SpreadCell :: proc(l: ^Layout, parent: int) -> bool {
     case .LEFT_RIGHT:
         size = l.cells[parent].sx
     case .TOP_BOTTOM:
-        size = l.cells[parent].sy
+        size = l.cells[parent].sy - (1 if LayoutHasStatus(l, parent) else 0)
     case .PANE:
         return false
     }
@@ -850,11 +869,19 @@ SpreadCell :: proc(l: ^Layout, parent: int) -> bool {
         return false
     }
     remainder: int = size - number * (each + 1) + 1
+    // the row of a status line is on top of the share of the cell that has it
+    Share :: proc(l: ^Layout, child: int, kind: LayoutKind, each: int, remainder: ^int) -> int {
+        share: int = each + (1 if kind == .TOP_BOTTOM && LayoutHasStatus(l, child) else 0)
+        if remainder^ > 0 {
+            share += 1
+            remainder^ -= 1
+        }
+        return share
+    }
     // a child that has to shrink further than what is in it can: tmux (3.6) goes round for ever in `layout_resize_adjust`, so nothing is done here
     spare: int = remainder
     for child := l.cells[parent].first; child != NONE; child = l.cells[child].next {
-        wanted: int = each + (1 if spare > 0 else 0)
-        spare -= 1
+        wanted: int = Share(l, child, kind, each, &spare)
         shrink: int = (l.cells[child].sx if kind == .LEFT_RIGHT else l.cells[child].sy) - wanted
         if shrink > 0 && shrink > ResizeCheck(l, child, kind) {
             return false
@@ -862,11 +889,7 @@ SpreadCell :: proc(l: ^Layout, parent: int) -> bool {
     }
     changed: bool
     for child := l.cells[parent].first; child != NONE; child = l.cells[child].next {
-        this: int = each
-        if remainder > 0 {
-            this += 1
-            remainder -= 1
-        }
+        this: int = Share(l, child, kind, each, &remainder)
         change: int = this - (l.cells[child].sx if kind == .LEFT_RIGHT else l.cells[child].sy)
         ResizeAdjust(l, child, kind, change)
         changed ||= change != 0

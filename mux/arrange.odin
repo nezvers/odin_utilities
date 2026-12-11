@@ -282,6 +282,7 @@ SessionUnlink :: proc(s: ^Session, window: ^Window) {
 @(private)
 SessionLink :: proc(s: ^Session, window: ^Window) {
     window.options.parent = &s.options
+    WindowFit(window)                                    // the session it came to may have another `pane-border-status`
     window.command = s.command
     s.windows[s.count] = window
     s.count += 1
@@ -497,6 +498,8 @@ CmdSwapWindow :: proc(c: ^CommandContext, args: []string) -> bool {
         }
         second.options.parent, second.command = &from.options, from.command
         first.options.parent, first.command = &to.options, to.command
+        WindowFit(first)
+        WindowFit(second)
     }
     if a.present['d'] {
         SessionSetCurrent(to, first)                     // the one that is at the target's number now

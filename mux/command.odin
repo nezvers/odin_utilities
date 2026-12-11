@@ -1193,6 +1193,7 @@ CmdSetOption :: proc(c: ^CommandContext, name: string, args: []string) -> bool {
         } else if OptionIsSet(set, base) {
             OptionSet(set, option, "")                   // one item of an array
         }
+        OptionChanged(c, base)
         return true
     }
     if a.present['o'] && OptionIsSet(set, base) {
@@ -1216,6 +1217,9 @@ CmdSetOption :: proc(c: ^CommandContext, name: string, args: []string) -> bool {
         }
     }
     reason, ok = OptionSet(set, option, value, a.present['a'], has_value)
+    if ok {
+        OptionChanged(c, base)
+    }
     if !ok {
         c.message = reason
     } else if index >= 0 && OptionIsHook(index) {
@@ -1225,6 +1229,20 @@ CmdSetOption :: proc(c: ^CommandContext, name: string, args: []string) -> bool {
         }
     }
     return ok
+}
+
+// What an option changes besides what is drawn next.
+@(private)
+OptionChanged :: proc(c: ^CommandContext, name: string) {
+    sv: ^Server = HookServer(c)
+    if sv == nil || name != "pane-border-status" {
+        return
+    }
+    for s in sv.sessions[:sv.count] {
+        for w in s.windows[:s.count] {
+            WindowFit(w)
+        }
+    }
 }
 
 // A flag (and an on/off choice) may come without a value, everything else needs one.

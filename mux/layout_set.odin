@@ -54,6 +54,10 @@ LayoutPresetLookup :: proc(name: string) -> (preset: LayoutPreset, ok: bool) {
 
 // Arranges the panes (the pane list of the window, in its order) as the preset says. One pane or none: nothing changes.
 LayoutSelect :: proc(l: ^Layout, preset: LayoutPreset, panes: []int, options: LayoutOptions = LAYOUT_OPTIONS_DEFAULT) {
+    // tmux's window is never smaller than its tree (`resize_window`): a tree that could not shrink to the size asked for is what the preset fills
+    if l.root != NONE {
+        l.sx, l.sy = max(l.sx, l.cells[l.root].sx), max(l.sy, l.cells[l.root].sy)
+    }
     switch preset {
     case .EVEN_HORIZONTAL:
         SetEven(l, .LEFT_RIGHT, panes)
