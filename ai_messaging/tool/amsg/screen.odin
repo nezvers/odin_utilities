@@ -1162,7 +1162,7 @@ SettingsOpen :: proc() {
     widgets.TextInputInit(&s.group, s.group_text[:])
     widgets.TextInputInit(&s.password, s.password_text[:])
     widgets.TextInputSet(&s.name, current.name)
-    widgets.TextInputSet(&s.group, current.channel)
+    widgets.TextInputSet(&s.group, current.channel if current.channel != "" else remembered_group)
     widgets.TextInputSet(&s.password, current.password)
     s.role = {}
     for role, index in SETTINGS_ROLE_VALUES {
@@ -1218,6 +1218,10 @@ SettingsApply :: proc() -> bool {
     auto_reconnect, verbose = s.rejoin, s.verbose
     launch.messenger = current
     launch.auto_reconnect, launch.verbose, launch.relay = auto_reconnect, verbose, relay_wanted
+    remembered_group = group
+    StoredSave({
+        name = name, group = group, role = u8(role), lan = s.lan, stun = s.stun, relay = s.relay, accept = s.accept, rejoin = s.rejoin, verbose = s.verbose,
+    })
     switch {
     case group == "":
         leave_requested = !idle
@@ -1473,11 +1477,10 @@ HistoryLoad :: proc() -> (path: string) {
     if os.get_env("AMSG_HISTORY", context.temp_allocator) != "1" {
         return ""
     }
-    settings, error := os.user_config_dir(context.temp_allocator)
-    if error != nil {
+    folder: string = SettingsFolder()
+    if folder == "" {
         return ""
     }
-    folder: string = fmt.tprintf("%s/amsg", settings)
     if !os.exists(folder) {
         os.make_directory_all(folder)
     }
@@ -1517,7 +1520,6 @@ HistoryKeep :: proc(path: string, text: string) {
 }
 
 // The tests share the one `scr` of the program and the test runner has threads: one at a time.
-@(private = "file")
 scr_lock: sync.Mutex
 
 // ---- tests ------------------------------------------------------------------------------------------------------------------------------------------
@@ -1834,8 +1836,13 @@ ScreenSettingsTest :: proc(t: ^testing.T) {
     })
     testing.expect(t, ok)
     widgets.UiInit(&scr.ui, &scr.terminal)
+    folder: string = fmt.tprintf("%s/amsg_screen_settings_test", os.temp_dir(context.temp_allocator) or_else ".")
+    os.remove_all(folder)
+    os.set_env(SETTINGS_OVERRIDE, folder)                // applying saves the settings: not into the real ones
     saved_current, saved_idle := current, idle
     defer {
+        os.unset_env(SETTINGS_OVERRIDE)
+        os.remove_all(folder)
         current, idle = saved_current, saved_idle
         reopen_requested = false
         scr.settings_open = false
