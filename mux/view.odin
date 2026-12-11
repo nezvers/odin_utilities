@@ -249,7 +249,7 @@ SessionDraw :: proc(s: ^Session, t: ^tui.Tui, message: string, prompt: ^Prompt =
     y: int = 0 if OptionNumber(&s.options, "status-position") == 0 else t.rows - 1
     style: tui.Style = StatusStyle(s)
     if message != "" || asking {
-        style = StyleOption(&s.options, {s, s.current, -1}, "message-style", {})
+        style = StyleOption(&s.options, {s, s.current, -1}, "message-command-style" if asking && prompt.command_mode else "message-style", {})
     }
     for x in 0 ..< t.columns {
         tui.TuiPut(t, x, y, ' ', style)
@@ -509,4 +509,36 @@ WindowStyleTest :: proc(t: ^testing.T) {
     testing.expect_value(t, tui.TuiCellAt(&screen, right, 0).style.bg, tui.TuiColorIndexed(17))
     // the border between them has its own style
     testing.expect_value(t, tui.TuiCellAt(&screen, right - 1, 0).style.bg, tui.COLOR_DEFAULT)
+}
+
+@(test)
+TitleTest :: proc(t: ^testing.T) {
+    when ODIN_OS == .Windows {
+        command: []string = {"cmd", "/c", "ping -n 30 127.0.0.1 >nul"}
+    } else {
+        command: []string = {"/bin/sh", "-c", "sleep 30"}
+    }
+    sv: Server
+    ServerInit(&sv, context.allocator)
+    sv.command = command
+    defer ServerDestroy(&sv)
+    c: CommandContext = {server = &sv}
+    testing.expect(t, CommandRunText(&c, "new-session -d -s work -n one ; new-window -d -n two"), c.message)
+    s: ^Session = sv.sessions[0]
+    client: ^DaemonClient = new(DaemonClient)
+    defer free(client)
+    defer delete(client.wire.outbound)
+    // the title the terminal was last given, "" when nothing was sent
+    Sent :: proc(client: ^DaemonClient, s: ^Session) -> string {
+        clear(&client.wire.outbound)
+        DaemonTitle(client, s)
+        data: []byte = client.wire.outbound[:]
+        return string(data[5 + len("\e]0;"):len(data) - 1]) if len(data) > 0 else ""    // behind the head of the frame
+    }
+    testing.expect_value(t, Sent(client, s), "")         // `set-titles` is off
+    testing.expect(t, CommandRunText(&c, "set -g set-titles on ; set -g set-titles-string '#S:#I:#W [#{session_alerts}]'"), c.message)
+    testing.expect_value(t, Sent(client, s), "work:0:one []")
+    testing.expect_value(t, Sent(client, s), "")         // not again while it stays
+    s.windows[1].alerts = {.BELL, .ACTIVITY}
+    testing.expect_value(t, Sent(client, s), "work:0:one [1#!]")
 }

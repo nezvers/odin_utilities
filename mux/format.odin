@@ -928,6 +928,19 @@ FormatFind :: proc(ctx: FormatContext, name: string) -> (value: string, ok: bool
                 attached += 1 if home == s else 0
             }
             return fmt.tprintf("%d", attached), true
+        case "session_alerts":                           // `2#!~`: the windows with a flag, by number
+            out: strings.Builder = strings.builder_make(context.temp_allocator)
+            for window in s.windows[:s.count] {
+                if window.alerts == {} {
+                    continue
+                }
+                if strings.builder_len(out) > 0 {
+                    strings.write_byte(&out, ',')
+                }
+                fmt.sbprintf(&out, "%d%s%s%s", window.index, "#" if .ACTIVITY in window.alerts else "", "!" if .BELL in window.alerts else "",
+                    "~" if .SILENCE in window.alerts else "")
+            }
+            return strings.to_string(out), true
         case "session_grouped", "session_many_attached", "session_marked", "session_alert":
             return "0", true
         }
