@@ -17,6 +17,8 @@ ScreenState :: struct {
     cursor_visible: bool,
     link: u16,                                           // the link the terminal has open (0: none)
     shape_code: int,                                     // the cursor shape sent last (DECSCUSR)
+    colour: [CURSOR_COLOUR_MAX]u8,                       // the cursor colour sent last
+    colour_length: int,
 }
 
 // Bytes for the terminal, in the output buffer; it goes to the backend when it is full.
