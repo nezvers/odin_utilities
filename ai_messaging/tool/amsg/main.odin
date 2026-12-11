@@ -79,6 +79,7 @@ compact_mode: bool                        // --compact, or run by an agent: ques
 verbose: bool                            // --verbose: also what happens by itself (joins, statuses, what the agent uses)
 auto_reconnect: bool
 reopen_requested: bool
+relay_wanted: bool                       // find the others over the internet through a DERP relay (the number is picked when the group is joined)
 current: ai.MessengerConfig              // what the channel is opened with now; `--name`, `--channel` and `--password` typed change it
 idle: bool                               // no group: the program runs, the messenger is not open (started without a group, or `--leave`)
 leave_requested: bool
@@ -483,12 +484,16 @@ main :: proc() {
     m: ^ai.Messenger = new(ai.Messenger)
     config.name = strings.clone(config.name)             // typed names replace it later, and the screen shows it while no group is open
     current = config
+    relay_wanted = use_derp
     ChannelSeen(config.channel)
     if config.channel == "" {
         idle = true
         m.phase = .CLOSED
         m.config.name = config.name
         Info("no group yet: --channel <name> joins one (--name <name> changes who you are, --password <text> sets the password of the group)")
+        if scr.active && len(os.args) == 1 {
+            SettingsOpen()                               // started with nothing: ask for it
+        }
     } else if !ai.MessengerOpen(m, config, p2p.LinkNow()) {
         Eprintln("cannot open the UDP socket")
         Exit(1)
@@ -854,6 +859,9 @@ Loop :: proc(m: ^ai.Messenger) {
                 Info("the host is gone: rejoining the channel by itself in a moment (whoever is first takes over as the host)")
             }
         }
+        if idle {
+            m.config.name = current.name                 // the status line of a program with no group shows it
+        }
         if leave_requested {
             leave_requested, reopen_requested, reconnect_at = false, false, 0
             if !idle {
@@ -877,6 +885,14 @@ Loop :: proc(m: ^ai.Messenger) {
                 ai.MessengerClose(m)
             }
             idle = false
+            if relay_wanted && current.derp_server == 0 {
+                Info("looking for the fastest relay (free Tailscale relays, no account)...")
+                candidates: [6]int = {4, 8, 1, 14, 22, 2}
+                current.derp_server = p2p.DerpRace(candidates[:], 6000)
+                if current.derp_server == 0 {
+                    Info("no relay answered: only the same network can be found")
+                }
+            }
             if !ai.MessengerOpen(m, config^, now) {
                 Info("cannot reopen the socket")
                 Exit(1)
@@ -1309,6 +1325,12 @@ Command :: proc(m: ^ai.Messenger, raw: string, now: i64) {
         ShowCode(m, "your code")
     case line == "--reconnect":
         reopen_requested = true
+    case line == "--settings":
+        if scr.active {
+            SettingsOpen()
+        } else {
+            Info("--settings needs a terminal screen (not --json, --compact or a pipe)")
+        }
     case strings.has_prefix(line, "--name ") || strings.has_prefix(line, "--channel ") || strings.has_prefix(line, "--password ") || line == "--leave":
         ChangeGroup(m, line)
     case line == "--who":
