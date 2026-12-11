@@ -1267,9 +1267,16 @@ SettingsApply :: proc() -> bool {
         session.config.listen = ai.ListenMode(clamp(s.listen.selected, 0, int(max(ai.ListenMode))))
         session.config.agent_allow_all, session.config.allow_remote = s.agent_all, s.others_start
     }
-    StoredSave({
+    stored: Stored = {
         name = name, group = group, role = u8(role), lan = s.lan, stun = s.stun, relay = s.relay, accept = s.accept, rejoin = s.rejoin, verbose = s.verbose,
-    })
+    }
+    for known in channels_seen {
+        if known != "" && stored.group_count < GROUPS_KEPT {
+            stored.groups[stored.group_count] = known
+            stored.group_count += 1
+        }
+    }
+    StoredSave(stored)
     switch {
     case group == "":
         leave_requested = !idle
@@ -1320,8 +1327,8 @@ SettingsMembers :: proc(field: ^widgets.TextInputState, list: bool, members: []s
         start: int = MemberWordStart(text, field.cursor)
         word: string = text[start:field.cursor]
         found: []string = MemberMatches(word, text, members) if word != "" else nil     // nothing typed: Tab moves on
-        if len(found) == 0 {
-            continue
+        if len(found) == 0 || (!list && len(found) == 1 && found[0] == word) {
+            continue                                     // nothing to add: the Tab moves on
         }
         // what the matching names share goes in first; when that is the word already, the name that is the word (else the first match)
         common: string = found[0]
@@ -1377,6 +1384,7 @@ ScreenSettings :: proc(screen: tui.Rect) {
         y += 1
         row(inner, y, "Group")
         widgets.TextInput(ui, {field_x, y, field_width, 1}, &s.group, {placeholder = "the name of the group to join"})
+        SettingsMembers(&s.group, false, ChannelsSeen())     // the groups of earlier runs and of this one
         apply ||= s.group.submitted
         y += 1
         row(inner, y, "Password")
@@ -1466,6 +1474,8 @@ ScreenSettings :: proc(screen: tui.Rect) {
     y += 2
     if s.message_length > 0 {
         widgets.TextDraw(&scr.terminal, inner.x, y, string(s.message[:s.message_length]), ui.theme.invalid, inner.width)
+    } else if s.page == 0 && widgets.UiFocused(ui, &s.group) && len(ChannelsSeen()) > 0 {
+        widgets.TextDraw(&scr.terminal, inner.x, y, fmt.tprintf("Tab completes: %s", strings.join(ChannelsSeen(), "  ", context.temp_allocator)), ui.theme.muted, inner.width)
     } else if s.page == 1 && len(scr.lists.members) > 0 {
         widgets.TextDraw(&scr.terminal, inner.x, y, fmt.tprintf("Tab completes: %s", strings.join(scr.lists.members, "  ", context.temp_allocator)), ui.theme.muted, inner.width)
     } else {
@@ -2079,7 +2089,10 @@ ScreenSettingsClicksTest :: proc(t: ^testing.T) {
     os.remove_all(folder)
     os.set_env(SETTINGS_OVERRIDE, folder)
     saved_current, saved_idle, saved_relay, saved_group := current, idle, relay_wanted, remembered_group
+    saved_seen_start := channels_seen
+    channels_seen = {}
     defer {
+        channels_seen = saved_seen_start
         remembered_group = saved_group
         os.unset_env(SETTINGS_OVERRIDE)
         os.remove_all(folder)
@@ -2207,5 +2220,23 @@ ScreenSettingsClicksTest :: proc(t: ^testing.T) {
     tui.TuiPushEvent(&scr.terminal, tui.Key{code = .TAB})                               // nothing typed: on to the next setting
     frame()
     testing.expect(t, widgets.UiFocused(&scr.ui, &scr.settings.embed_allow))
+    // the group field completes from the groups known (earlier runs and this one)
+    saved_seen := channels_seen
+    defer channels_seen = saved_seen
+    channels_seen = {"team", "tea-room", "lab", "", "", "", "", ""}
+    scr.settings.page = 0
+    widgets.TextInputSet(&scr.settings.group, "")
+    widgets.UiFocus(&scr.ui, &scr.settings.group)
+    for character in "te" {
+        tui.TuiPushEvent(&scr.terminal, tui.Key{code = .CHARACTER, character = character})
+    }
+    tui.TuiPushEvent(&scr.terminal, tui.Key{code = .TAB})
+    frame()
+    testing.expect_value(t, widgets.TextInputText(&scr.settings.group), "tea")           // what team and tea-room share
+    tui.TuiPushEvent(&scr.terminal, tui.Key{code = .CHARACTER, character = 'm'})
+    tui.TuiPushEvent(&scr.terminal, tui.Key{code = .TAB})
+    frame()
+    testing.expect_value(t, widgets.TextInputText(&scr.settings.group), "team")
+    testing.expect(t, widgets.UiFocused(&scr.ui, &scr.settings.password))                // a finished name: nothing to add, on to the next setting
 }
 
