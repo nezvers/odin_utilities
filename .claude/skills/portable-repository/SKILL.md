@@ -22,11 +22,6 @@ Facts about your own setup that you want to keep go in files outside the reposit
 
 ## Check before a commit
 
-Stage the change, then look at what the added lines say. In Git Bash or sh, from the repository:
+`odin run tool/test` (and so the push hook) fails on an added line that says your home folder, your user or computer name, where the clone is, a project folder next to it or the display of `demo_kit/monitor.txt`. A line that has to say one of them ends with the comment `local-ok`. The names are read from the machine the check runs on, none of them are stored here.
 
-```sh
-git diff --cached -U0 | grep '^+' | grep -v 'github\.com' |
-  grep -n -i -E "[a-z]:(\\\\|/)+(users|projects)|/(mnt/)?c/users/|this (pc|machine)|${USERNAME:-$USER}|$(hostname)"
-```
-
-No output is the aim. A hit that is a sentence about the reader's own machine is fine. The command cannot know your display, device or sibling project names: read the added lines for those.
+It cannot tell the rest: other devices, accounts, remarks like "here it is installed in ...". Read the added lines for those, and the commit message.

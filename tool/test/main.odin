@@ -25,7 +25,8 @@
 //     odin run tool/test -- --setup ai_messaging   which vendor libraries a machine has to build before testing these packages (setup.odin; the GitHub workflow uses it)
 //     odin run tool/test -- --update-web    write the list of the packages that build for the web again (tool/test/web_packages.txt, see web.odin)
 //
-// Every run also checks the README and .vscode rules of the libraries (docsProblems below), and (not with --cross) that the listed packages among
+// Every run also checks the README and .vscode rules of the libraries (docsProblems below), that no added line says something of one setup only
+// (local.odin; with --since the lines of those commits too), and (not with --cross) that the listed packages among
 // the selected ones still build for js_wasm32 (web.odin).
 //
 // Run it from odin_utilities. A package is a folder with .odin files; one is tested when it has an @(test) proc. A change in a folder
@@ -115,6 +116,8 @@ main :: proc() {
     tracked: [dynamic]string = gitLines({"git", "ls-files", "--", "*.odin"})
     // the rules for READMEs and .vscode files are checked on every run, also when only a README changed
     docs_bad: bool = !cross && !levels && !setup && docsProblems(tracked[:])
+    // as are the added lines: they may hold nothing of one setup (local.odin)
+    local_bad: bool = !cross && !levels && !setup && localProblems(since)
     packages: map[string]^Package
     for path in tracked {
         if skipped(path) { continue }
@@ -182,7 +185,7 @@ main :: proc() {
     slice.sort(order[:])
     if len(order) == 0 {
         fmt.println("nothing to test: no changed package has tests")
-        if docs_bad || web_bad { os.exit(1) }
+        if docs_bad || web_bad || local_bad { os.exit(1) }
         return
     }
     if list {
@@ -194,6 +197,7 @@ main :: proc() {
     start: time.Tick = time.tick_now()
     if !cross && portClashes() { failures += 1 }
     if docs_bad { failures += 1 }
+    if local_bad { failures += 1 }
     if web_bad { failures += 1 }
     if cross {
         unchecked: int
