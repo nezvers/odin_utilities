@@ -954,8 +954,7 @@ ChooseTreeTest :: proc(t: ^testing.T) {
     }
     Press :: proc(c: ^CommandContext, name: string) {
         key, _ := KeyFromName(name)
-        prefix: bool
-        ClientKey(c, key, &prefix)
+        ClientKey(c, key)
     }
 
     testing.expect(t, CommandRunText(&c, "choose-tree -Zw"), c.message)
@@ -1065,7 +1064,6 @@ ChooseTreeSearchTest :: proc(t: ^testing.T) {
         testing.expect(t, CommandRunText(&c, text), c.message)
     }
     Type :: proc(c: ^CommandContext, text: string) {
-        prefix: bool
         for r in text {
             key: tui.Key = {code = .CHARACTER, character = r}
             if r == '\r' {
@@ -1073,7 +1071,7 @@ ChooseTreeSearchTest :: proc(t: ^testing.T) {
             } else if r == '\e' {
                 key = {code = .ESCAPE}
             }
-            ClientKey(c, key, &prefix)
+            ClientKey(c, key)
         }
     }
     // the cursor as `session`, `session:window` or `session:window.pane`

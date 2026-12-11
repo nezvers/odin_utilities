@@ -220,8 +220,7 @@ DisplayPanesTest :: proc(t: ^testing.T) {
 
     Press :: proc(c: ^CommandContext, name: string) {
         key, _ := KeyFromName(name)
-        prefix: bool
-        ClientKey(c, key, &prefix)
+        ClientKey(c, key)
     }
     testing.expect_value(t, PaneColour(c.home, true), tui.COLOR_RED)
     testing.expect_value(t, PaneColour(c.home, false), tui.COLOR_BLUE)

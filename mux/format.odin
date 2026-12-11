@@ -998,6 +998,10 @@ FormatFind :: proc(ctx: FormatContext, name: string) -> (value: string, ok: bool
         switch name {
         case "client_name":
             return fmt.tprintf("client-%d", s.server.listing_client - 1) if s != nil && s.server != nil && s.server.listing_client > 0 else "", true
+        case "client_key_table":
+            return string(s.server.client_table[:s.server.client_table_length]) if s != nil && s.server != nil else "", true
+        case "client_prefix":
+            return Flag(s != nil && s.server != nil && s.server.client_prefix), true
         case "client_width":
             return fmt.tprintf("%d", s.columns) if s != nil else "", true
         case "client_height":

@@ -9,12 +9,50 @@ import tui "../tui"
 
 // What a client does with a key and sees on its screen, the same for a single process (`tool/mux1`) and for the server (`daemon.odin`).
 
-// A key typed at the client: keys go to the active pane of the client's session, after the prefix key (`set -g prefix`, C-b) they run what is bound to them.
-// True when the client should leave.
-ClientKey :: proc(c: ^CommandContext, key: tui.Key, prefix: ^bool) -> bool {
+// The table the next key of the client is looked up in.
+KeyTableCurrent :: proc(c: ^CommandContext) -> string {
+    if c.key_table_length > 0 {
+        return string(c.key_table[:c.key_table_length])
+    }
+    return OptionText(&c.home.options, "key-table") if c.home != nil else "root"
+}
+
+KeyTableSet :: proc(c: ^CommandContext, name: string) {
+    default_name: string = OptionText(&c.home.options, "key-table") if c.home != nil else "root"
+    c.key_table_length = 0 if name == default_name else copy(c.key_table[:], name)
+    c.key_table_set = time.tick_now()
+}
+
+@(private)
+KeyTableReset :: proc(c: ^CommandContext) {
+    c.key_table_length = 0
+    c.repeat_until = {}
+}
+
+// Ends the wait for a repeated key when its time is up. True then: what shows the client's table is out of date.
+ClientTick :: proc(c: ^CommandContext) -> bool {
+    if c.repeat_until == {} || time.tick_diff(time.tick_now(), c.repeat_until) > 0 {
+        return false
+    }
+    KeyTableReset(c)
+    return true
+}
+
+// What `client_key_table` and `client_prefix` of a format say: call before drawing for this client, or running its commands.
+ClientSeen :: proc(c: ^CommandContext) {
+    if c.home != nil && c.home.server != nil {
+        c.home.server.client_table_length = copy(c.home.server.client_table[:], KeyTableCurrent(c))
+        c.home.server.client_prefix = c.key_table_length > 0
+    }
+}
+
+// A key typed at the client, after `server_client_key_callback` of tmux: keys go to the active pane of the client's session; the prefix key (`set -g prefix`,
+// C-b) switches to the prefix table, whose next key runs what is bound to it. True when the client should leave.
+ClientKey :: proc(c: ^CommandContext, key: tui.Key) -> bool {
     if c.home == nil {
         return c.quit
     }
+    ClientSeen(c)                                        // for the formats of what the key runs
     if c.popup.pane != nil {
         PopupKey(c, key)
         return c.quit
@@ -30,66 +68,104 @@ ClientKey :: proc(c: ^CommandContext, key: tui.Key, prefix: ^bool) -> bool {
     if PaneNumbersKey(c, key) {
         return c.quit
     }
-    name: string = "C-b"
-    if OptionIsSet(c.home.global, "prefix") {
-        name = OptionText(c.home.global, "prefix")
-    }
-    prefix_key, _ := KeyFromName(name)
+    ClientTick(c)
     pane: ^Pane = WindowActive(c.home.current)
-    // after a `-r` binding the keys of the others work without the prefix for a while; any other key ends that and is a key like every other (tmux)
-    if c.repeat_until != {} {
-        repeating: bool = time.tick_diff(time.tick_now(), c.repeat_until) > 0
-        c.repeat_until = {}
-        if repeating && !prefix^ {
-            if binding := BindingGet(c.bindings, key); binding != nil && binding.repeat {
-                BoundRun(c, binding, true)
-                return c.quit
-            }
-        }
+    // a pane in a mode has its own table in place of the default one
+    first: KeyTable
+    table: KeyTable
+    in_mode: bool = c.key_table_length == 0 && pane.copy != nil
+    if in_mode {
+        keys, _ := OptionShow(&c.home.current.options, "mode-keys")
+        table = .COPY_VI if keys == "vi" else .COPY
+    } else {
+        table, _ = KeyTableFind(c.bindings, KeyTableCurrent(c))
     }
-    if !prefix^ {
-        if KeyEqual(key, prefix_key) {
-            prefix^ = true
+    first = table
+    was_repeating: bool = c.repeat_until != {}
+    for {
+        // the prefix switches to its table from every other one
+        name: string = KeyTableCurrent(c)
+        if name != "prefix" && (PrefixIs(c, "prefix", key) || PrefixIs(c, "prefix2", key)) {
+            KeyTableSet(c, "prefix")
             return false
         }
-        // an open tree takes the keys, then a pane in copy mode takes those of its table; else a binding without a prefix, else the program
-        if c.tree.open {
+        // an open tree takes the keys that are not for another table, and any key ends a clock
+        if c.key_table_length == 0 && c.tree.open {
             TreeKey(c, key)
-        } else if pane.clock {
-            pane.clock = false                           // any key ends the clock
-        } else if pane.copy != nil {
-            keys, _ := OptionShow(&c.home.current.options, "mode-keys")
-            if text := BindingFind(c.bindings, key, .COPY_VI if keys == "vi" else .COPY); text != "" {
-                CommandRunText(c, text)
-            }
-        } else if text := BindingFind(c.bindings, key, .ROOT); text != "" {
-            CommandRunText(c, text)
-        } else {
-            WindowKey(c.home.current, pane, key)
+            return c.quit
         }
+        if c.key_table_length == 0 && pane.clock {
+            pane.clock = false
+            return c.quit
+        }
+        binding: ^Binding = BindingGet(c.bindings, key, table) if c.bindings != nil else nil
+        timeout: int = OptionNumber(&c.home.server.global, "prefix-timeout")
+        if timeout > 0 && name == "prefix" && time.tick_since(c.key_table_set) > time.Duration(timeout) * time.Millisecond {
+            if binding == nil || c.repeat_until == {} || !binding.repeat {
+                KeyTableReset(c)
+                table, _ = KeyTableFind(c.bindings, KeyTableCurrent(c))
+                first = table
+                continue
+            }
+        }
+        if binding != nil {
+            // a key that does not repeat ends the repeating and is a key like every other
+            if c.repeat_until != {} && !binding.repeat {
+                KeyTableReset(c)
+                table, _ = KeyTableFind(c.bindings, KeyTableCurrent(c))
+                first = table
+                continue
+            }
+            BoundRun(c, binding)
+            return c.quit
+        }
+        // not bound here: the default table is asked
+        if c.key_table_length > 0 || in_mode || c.repeat_until != {} {
+            repeating: bool = c.repeat_until != {}
+            KeyTableReset(c)
+            in_mode = false
+            table, _ = KeyTableFind(c.bindings, KeyTableCurrent(c))
+            if repeating {
+                first = table
+            }
+            continue
+        }
+        break
+    }
+    // a key that another table did not know is dropped, not given to the program
+    if first != table && !was_repeating {
         return c.quit
     }
-    prefix^ = false
-    if binding := BindingGet(c.bindings, key); binding != nil {
-        BoundRun(c, binding, false)
+    if pane.copy == nil {
+        WindowKey(c.home.current, pane, key)
     }
     return c.quit
 }
 
-// Runs what a key after the prefix is bound to, and for a `-r` binding keeps the client waiting for the next one (tmux's `server_client_repeat_time`).
 @(private)
-BoundRun :: proc(c: ^CommandContext, binding: ^Binding, repeating: bool) {
+PrefixIs :: proc(c: ^CommandContext, option: string, key: tui.Key) -> bool {
+    prefix, named := KeyFromName(OptionText(&c.home.options, option))
+    return named && KeyEqual(key, prefix)
+}
+
+// Runs what a key is bound to, after the table went back to the default; after a `-r` binding it stays for a while (tmux's `server_client_repeat_time`).
+@(private)
+BoundRun :: proc(c: ^CommandContext, binding: ^Binding) {
+    wait: int
     if binding.repeat {
-        wait: int = OptionNumber(&c.home.options, "repeat-time")
+        wait = OptionNumber(&c.home.options, "repeat-time")
         initial: int = OptionNumber(&c.home.options, "initial-repeat-time")
-        if wait > 0 && initial > 0 && (!repeating || !KeyEqual(binding.key, c.repeat_key)) {
+        if wait > 0 && initial > 0 && (c.repeat_until == {} || !KeyEqual(binding.key, c.repeat_key)) {
             wait = initial
         }
-        if wait > 0 {
-            c.repeat_until = time.tick_add(time.tick_now(), time.Duration(wait) * time.Millisecond)
-            c.repeat_key = binding.key
-        }
     }
+    if wait > 0 {
+        c.repeat_until = time.tick_add(time.tick_now(), time.Duration(wait) * time.Millisecond)
+        c.repeat_key = binding.key
+    } else {
+        KeyTableReset(c)
+    }
+    ClientSeen(c)
     // a copy: the command may bind its own key anew
     CommandRunText(c, strings.clone(BindingText(binding), context.temp_allocator))
 }
@@ -446,40 +522,117 @@ RepeatKeyTest :: proc(t: ^testing.T) {
     for text in ([]string{"new-session -d -x 80 -y 23 -s a", "split-window -v", "split-window -v", "split-window -v"}) {
         testing.expect(t, CommandRunText(&c, text), c.message)
     }
-    Press :: proc(c: ^CommandContext, prefix: ^bool, names: ..string) {
+    Press :: proc(c: ^CommandContext, names: ..string) {
         for name in names {
             key, _ := KeyFromName(name)
-            ClientKey(c, key, prefix)
+            ClientKey(c, key)
         }
     }
     w: ^Window = c.home.current
-    prefix: bool
     // one prefix, three steps; after a key that does not repeat the arrows are the program's again
     testing.expect_value(t, w.active, 3)
-    Press(&c, &prefix, "C-b", "Up", "Up", "Up")
+    Press(&c, "C-b", "Up", "Up", "Up")
     testing.expect_value(t, w.active, 0)
-    Press(&c, &prefix, "c")                              // bound, but without `-r`: it goes to the program
+    Press(&c, "c")                              // bound, but without `-r`: it goes to the program
     testing.expect_value(t, c.home.count, 1)
-    Press(&c, &prefix, "Down")
+    Press(&c, "Down")
     testing.expect_value(t, w.active, 0)
     // the prefix key starts over
-    Press(&c, &prefix, "C-b", "Down", "C-b", "c")
+    Press(&c, "C-b", "Down", "C-b", "c")
     testing.expect_value(t, c.home.count, 2)
     testing.expect(t, CommandRunText(&c, "select-window -t :0"), c.message)
     testing.expect_value(t, w.active, 1)
     // the wait ends, and `repeat-time 0` has none
     testing.expect(t, CommandRunText(&c, "set -g repeat-time 1"), c.message)
-    Press(&c, &prefix, "C-b", "Down")
+    Press(&c, "C-b", "Down")
     time.sleep(5 * time.Millisecond)
-    Press(&c, &prefix, "Down")
+    Press(&c, "Down")
     testing.expect_value(t, w.active, 2)
     testing.expect(t, CommandRunText(&c, "set -g repeat-time 0"), c.message)
-    Press(&c, &prefix, "C-b", "Down", "Down")
+    Press(&c, "C-b", "Down", "Down")
     testing.expect_value(t, w.active, 3)
     // a binding of one's own
     testing.expect(t, CommandRunText(&c, "set -g repeat-time 500 ; bind -r K select-pane -U"), c.message)
-    Press(&c, &prefix, "C-b", "K", "K")
+    Press(&c, "C-b", "K", "K")
     testing.expect_value(t, w.active, 1)
+}
+
+// Own key tables, after tmux 3.6: a table holds for one key, a key it does not know is asked of the root table and else dropped.
+@(test)
+KeyTableTest :: proc(t: ^testing.T) {
+    when ODIN_OS == .Windows {
+        command: []string = {"cmd", "/c", "ping -n 30 127.0.0.1 >nul"}
+    } else {
+        command: []string = {"/bin/sh", "-c", "sleep 30"}
+    }
+    sv: Server
+    ServerInit(&sv, context.allocator)
+    sv.command, sv.history_lines = command, 10
+    defer ServerDestroy(&sv)
+    bindings: Bindings
+    c: CommandContext = {server = &sv, bindings = &bindings, attached = true}
+    testing.expect(t, CommandRunDefaults(&c), c.message)
+    testing.expect(t, CommandRunText(&c, "new-session -d -x 80 -y 24"), c.message)
+    c.home = sv.sessions[0]
+    for text in ([]string{
+        "bind g switch-client -T go", "bind -T go w new-window", "bind -T go s split-window", "bind -r -T go d split-window -d",
+        "bind -n F5 new-window",
+    }) {
+        testing.expect(t, CommandRunText(&c, text), c.message)
+    }
+    Press :: proc(c: ^CommandContext, names: ..string) {
+        for name in names {
+            key, _ := KeyFromName(name)
+            ClientKey(c, key)
+        }
+    }
+    Current :: proc(c: ^CommandContext) -> string {
+        ClientSeen(c)
+        return FormatExpand({c.home, nil, -1}, "#{client_key_table} #{client_prefix}")
+    }
+    testing.expect_value(t, Current(&c), "root 0")
+    Press(&c, "C-b")
+    testing.expect_value(t, Current(&c), "prefix 1")
+    Press(&c, "g")
+    testing.expect_value(t, Current(&c), "go 1")
+    Press(&c, "w")
+    testing.expect_value(t, c.home.count, 2)
+    testing.expect_value(t, Current(&c), "root 0")
+    // unbound in the table: the root table has it, or nobody
+    Press(&c, "C-b", "g", "F5")
+    testing.expect_value(t, c.home.count, 3)
+    Press(&c, "C-b", "g", "z", "w")
+    testing.expect_value(t, c.home.count, 3)
+    // `-r` stays in its table, a key of it that does not repeat leaves it first
+    Press(&c, "C-b", "g", "d", "d")
+    testing.expect_value(t, c.home.current.count, 3)
+    testing.expect_value(t, Current(&c), "go 1")
+    Press(&c, "s")
+    testing.expect_value(t, c.home.current.count, 3)
+    testing.expect_value(t, Current(&c), "root 0")
+    // `key-table` is where the client is without a prefix
+    testing.expect(t, CommandRunText(&c, "set -g key-table go"), c.message)
+    Press(&c, "w")
+    testing.expect_value(t, c.home.count, 4)
+    testing.expect(t, CommandRunText(&c, "set -g key-table root"), c.message)
+    // a second prefix
+    testing.expect(t, CommandRunText(&c, "set -g prefix2 C-a"), c.message)
+    Press(&c, "C-a", "c")
+    testing.expect_value(t, c.home.count, 5)
+
+    testing.expect(t, CommandRunText(&c, "list-keys -T go"), c.message)
+    testing.expect_value(t, c.message, "bind-key -r -T go d split-window -d\nbind-key    -T go s split-window\nbind-key    -T go w new-window")
+    testing.expect(t, !CommandRunText(&c, "switch-client -T none"))
+    testing.expect_value(t, c.message, "table none doesn't exist")
+    // a table without keys is gone, and its place taken again
+    testing.expect(t, CommandRunText(&c, "unbind -a -T go"), c.message)
+    testing.expect(t, !CommandRunText(&c, "list-keys -T go"))
+    testing.expect(t, !CommandRunText(&c, "unbind -T go w"))
+    testing.expect(t, CommandRunText(&c, "unbind -q -T go w"), c.message)
+    for i in 0 ..< KEY_TABLES_OWN {
+        testing.expect(t, CommandRunText(&c, fmt.tprintf("bind -T t%d x new-window", i)), c.message)
+    }
+    testing.expect(t, !CommandRunText(&c, "bind -T more x new-window"))
 }
 
 @(test)

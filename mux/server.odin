@@ -46,6 +46,9 @@ Server :: struct {
     hooks: HookQueue,
     hook: ^HookEvent,                                    // the one whose commands are running, for formats
     allocator: mem.Allocator,
+    client_table: [KEY_TABLE_NAME_MAX]u8,                // of the client being drawn or served (`ClientSeen`)
+    client_table_length: int,
+    client_prefix: bool,                                 // that client is in another table than its default one (tmux's `client_prefix`)
 }
 
 PASTE_BUFFERS_MAX :: 50

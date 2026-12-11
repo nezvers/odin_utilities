@@ -426,11 +426,10 @@ MenuTest :: proc(t: ^testing.T) {
     c.home = sv.sessions[0]
 
     Press :: proc(c: ^CommandContext, names: ..string) {
-        prefix: bool
         for name in names {
             key, ok := KeyFromName(name)
             assert(ok, name)
-            ClientKey(c, key, &prefix)
+            ClientKey(c, key)
         }
     }
     Screen :: proc(c: ^CommandContext) -> string {

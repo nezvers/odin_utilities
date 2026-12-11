@@ -851,19 +851,17 @@ PromptTest :: proc(t: ^testing.T) {
     c.home = sv.sessions[0]
 
     Type :: proc(c: ^CommandContext, text: string) {
-        prefix: bool
         for r in text {
             key: tui.Key = {code = .CHARACTER, character = r}
             if r == '\r' {
                 key = {code = .ENTER}
             }
-            ClientKey(c, key, &prefix)
+            ClientKey(c, key)
         }
     }
     Bound :: proc(c: ^CommandContext, character: rune) {
-        prefix: bool
-        ClientKey(c, {code = .CHARACTER, character = 'b', modifiers = {.CTRL}}, &prefix)
-        ClientKey(c, {code = .CHARACTER, character = character}, &prefix)
+        ClientKey(c, {code = .CHARACTER, character = 'b', modifiers = {.CTRL}})
+        ClientKey(c, {code = .CHARACTER, character = character})
     }
 
     // ":" runs what is typed, with the editing keys; the prompt closes
@@ -871,10 +869,9 @@ PromptTest :: proc(t: ^testing.T) {
     testing.expect_value(t, c.prompt.kind, PromptKind.COMMAND)
     testing.expect_value(t, PromptLabel(&c.prompt), ":")
     Type(&c, "new-window -n tow")
-    prefix: bool
-    ClientKey(&c, {code = .LEFT}, &prefix)
-    ClientKey(&c, {code = .BACKSPACE}, &prefix)
-    ClientKey(&c, {code = .END}, &prefix)
+    ClientKey(&c, {code = .LEFT})
+    ClientKey(&c, {code = .BACKSPACE})
+    ClientKey(&c, {code = .END})
     Type(&c, "o\r")
     testing.expect_value(t, c.prompt.kind, PromptKind.NONE)
     testing.expect_value(t, c.home.count, 2)
@@ -882,16 +879,16 @@ PromptTest :: proc(t: ^testing.T) {
 
     // the line comes back from the history
     Bound(&c, ':')
-    ClientKey(&c, {code = .UP}, &prefix)
+    ClientKey(&c, {code = .UP})
     testing.expect_value(t, PromptInput(&c.prompt), "new-window -n two")
-    ClientKey(&c, {code = .ESCAPE}, &prefix)
+    ClientKey(&c, {code = .ESCAPE})
     testing.expect_value(t, c.prompt.kind, PromptKind.NONE)
 
     // "," offers the name; a quote in the answer stays part of it
     Bound(&c, ',')
     testing.expect_value(t, PromptLabel(&c.prompt), "(rename-window) ")
     testing.expect_value(t, PromptInput(&c.prompt), "two")
-    ClientKey(&c, {code = .CHARACTER, character = 'u', modifiers = {.CTRL}}, &prefix)
+    ClientKey(&c, {code = .CHARACTER, character = 'u', modifiers = {.CTRL}})
     Type(&c, "bob's\r")
     testing.expect_value(t, WindowName(c.home.current), "bob's")
 
