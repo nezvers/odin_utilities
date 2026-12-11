@@ -98,14 +98,10 @@ SPECS := []Spec{
     {"--always-ask", "a rule that always asks", {{asked = true, rest = true}}},
     {"--allowed", "the rules", {}},
     {"--forget", "take a rule back (a rule as --allowed shows it, changes, or all)", {{rules = true, rest = true, values = {"changes", "all"}}}},
-    {"--agent-allow", "ask, or let your agent's tools run without a question", {{values = ASK_ALL}}},
-    {"--embed-allow", "what a borrowed agent may do without asking", {{values = EMBED_ALLOWS}}},
     {"--cmd", "a slash command on a member's agent: --cmd bob /compact", {{members = true}, {values = SLASH}}},
     {"--private", "a slash command on a member's agent (same as --cmd)", {{members = true}, {values = SLASH}}},
-    {"--subscribe_idle", "get a member's agent's report when it goes idle", {{members = true}}},
-    {"--unsubscribe_idle", "stop that", {{members = true}}},
-    {"--subscribe_spawned", "be told when an agent starts or ends", {}},
-    {"--unsubscribe_spawned", "stop that", {}},
+    {"--subscribe", "with a member: their agent's report when it goes idle; alone: be told when an agent starts or ends", {{members = true}}},
+    {"--unsubscribe", "stop that (with the member, or alone)", {{members = true}}},
     {"--remote", "a member may run commands on this device", {{members = true}}},
     {"--remote_disable", "take remote control back", {{members = true}}},
     {"--run", "a command on a member's device: --run bob command", {{members = true}}},
@@ -292,8 +288,8 @@ CompleteCommandTest :: proc(t: ^testing.T) {
     out: [dynamic]Candidate = make([dynamic]Candidate, context.temp_allocator)
     start: int = Complete("--su", 4, {}, false, &out)
     testing.expect_value(t, start, 0)
-    testing.expect_value(t, Texts(out[:]), "--subscribe_idle --subscribe_spawned")
-    testing.expect_value(t, CommonPrefix(out[:]), "--subscribe_")
+    testing.expect_value(t, Texts(out[:]), "--subscribe")
+    testing.expect_value(t, CommonPrefix(out[:]), "--subscribe")
     clear(&out)
     Complete("--", 2, {}, false, &out)
     testing.expect_value(t, len(out), len(SPECS))
@@ -316,7 +312,7 @@ CompleteArgumentTest :: proc(t: ^testing.T) {
     Complete("--send a", 8, {members = members}, false, &out)                          // everybody
     testing.expect_value(t, Texts(out[:]), "all")
     clear(&out)
-    Complete("--embed-allow ", 14, {members = members}, false, &out)
+    Complete("--allow ", 8, {members = members}, false, &out)
     testing.expect_value(t, Texts(out[:]), "ask read edit all")
     clear(&out)
     Complete("--embed carol s", 15, {members = members}, false, &out)                  // the second argument: the model

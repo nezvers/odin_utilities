@@ -87,6 +87,7 @@ leave_requested: bool
 excludes: [MAX_EXCLUDES]string
 exclude_count: int
 own_prompts: ^ai.Prompts
+folder_start, model_start: string        // --folder and --model: resolved by the agent the line names, after the arguments are read
 allow_start: string                      // --allow MODE at the start: the allow mode of the agent the line names (--embed or --agent)
 embed_name: string                       // --embed: whose agent works here
 embed_model: string
@@ -306,6 +307,14 @@ main :: proc() {
                 Exit(2)
             }
             session_config.embed_allow = allow
+        case "--folder":
+            // the folder of the agent this line names: where a borrowed agent works here (--embed), else where your own agent keeps its files
+            i += 1
+            folder_start = arguments[i] if i < len(arguments) else ""
+        case "--model":
+            // the model of the agent this line names: the one --embed asks for when it names none, else the one your own agent starts with
+            i += 1
+            model_start = arguments[i] if i < len(arguments) else ""
         case "--embed-dir":
             i += 1
             session_config.embed_dir = arguments[i] if i < len(arguments) else ""
@@ -348,7 +357,7 @@ main :: proc() {
             session_config.remote_timeout_ms = i64(seconds) * 1000
         case "--allow-remote-agent":
             session_config.allow_remote = true
-        case "--agent-trust":
+        case "--agent-trust", "--trust":
             i += 1
             mode, trusted, trust_message, trust_ok := ai.SessionParseTrust(arguments[i] if i < len(arguments) else "")
             if !trust_ok {
@@ -407,6 +416,20 @@ main :: proc() {
     if embed_name != "" && autostart_agent {
         fmt.eprintln("--embed and --agent do not go together: one agent per terminal")
         Exit(2)
+    }
+    if folder_start != "" {
+        if embed_name != "" {
+            session_config.embed_dir = folder_start
+        } else {
+            session_config.agent_dir = folder_start
+        }
+    }
+    if model_start != "" {
+        if embed_name != "" {
+            embed_model = model_start if embed_model == "" else embed_model
+        } else {
+            session_config.agent_model = model_start
+        }
     }
     if allow_start != "" {
         mode, _ := ai.EmbedAllowFromText(allow_start)
@@ -1162,6 +1185,16 @@ Command :: proc(m: ^ai.Messenger, raw: string, now: i64) {
     case line == "--dismiss" || strings.has_prefix(line, "--dismiss "):
         embed_again = false                              // the person ended it: not asked for again
         AgentCommand(m, strings.trim_space(line[len("--dismiss"):]), false, now)
+    case line == "--subscribe" || strings.has_prefix(line, "--subscribe ") || line == "--unsubscribe" || strings.has_prefix(line, "--unsubscribe "):
+        // with a member: their agent's report when it goes idle; alone: the notices that an agent of the channel starts or ends
+        subscribe: bool = strings.has_prefix(line, "--subscribe")
+        member: string = strings.trim_space(line[len("--subscribe" if subscribe else "--unsubscribe"):])
+        if member == "" {
+            Info(ai.SessionSubscribeSpawned(session, subscribe))
+        } else {
+            message, _ := ai.SessionSubscribe(session, member, subscribe, now)
+            Info(message)
+        }
     case line == "--subscribe_idle" || strings.has_prefix(line, "--subscribe_idle ") || line == "--unsubscribe_idle" || strings.has_prefix(line, "--unsubscribe_idle "):
         subscribe: bool = strings.has_prefix(line, "--subscribe_idle")
         message, _ := ai.SessionSubscribe(session, strings.trim_space(line[len("--subscribe_idle" if subscribe else "--unsubscribe_idle"):]), subscribe, now)
