@@ -32,7 +32,8 @@ HelpUser :: proc() -> string {
 Lines you type (only a line that starts with "--" and a letter is a command; a space in front makes any line a plain message):
   text                          to your agent when you have one, else to everybody
   /command                      a slash command of Claude Code, to your agent untouched (/context, /compact, /clear, ...)
-  --group_msg text              to everybody (--group is the short form)
+  --everybody text              to everybody (--group_msg is the old name)
+  --group name                  leave this group and join another (--channel is the old name); --name, --password, --leave, --settings
   --to bob text                 private, to one member
   --send bob path               a file or a whole folder to bob (--send all path: everybody); the receiver accepts or declines
   --yes 3 / --no 3              answer the offer number 3        --cancel 3      stop transfer 3

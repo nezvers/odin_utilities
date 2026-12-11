@@ -62,8 +62,9 @@ PROMPT_TRIGGERS :: []string{"system", "start", "owner", "message", "group", "pri
 // The commands of `HelpUser` (the ones typed in a running amsg), in the order of that help. The arguments follow the order they are typed in.
 @(rodata)
 SPECS := []Spec{
-    {"--group_msg", "text to everybody", {}},
-    {"--group", "text to everybody (short form)", {}},
+    {"--everybody", "text to everybody", {}},
+    {"--group_msg", "text to everybody (the old name of --everybody)", {}},
+    {"--group", "join another group (leaves this one)", {{channels = true, help = "the name of the group"}}},
     {"--to", "private message: --to bob text", {{members = true}}},
     {"--send", "a file or folder: --send bob path (all: everybody)", {{members = true, all = true}, {path = true}}},
     {"--yes", "answer an offer (--yes 3), --yes agent, --yes tool", {{values = YES_NO, offers = true}}},
@@ -74,7 +75,7 @@ SPECS := []Spec{
     {"--reconnect", "connect again", {}},
     {"--settings", "the page of settings: name, group, options", {}},
     {"--name", "change your name (joins the group again)", {{names = true, help = "your new name, one word"}}},
-    {"--channel", "join another group (leaves this one)", {{channels = true, help = "the name of the group"}}},
+    {"--channel", "the old name of --group", {{channels = true, help = "the name of the group"}}},
     {"--password", "the password of the group (joins again)", {{help = "the password: it is not listed, and not kept in the history"}}},
     {"--leave", "leave the group, stay open", {}},
     {"--version", "which build this is", {}},
