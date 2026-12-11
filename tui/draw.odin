@@ -84,6 +84,21 @@ TuiCellAt :: proc(t: ^Tui, x: int, y: int) -> Cell {
     return t.back[y * t.columns + x]
 }
 
+// Gives the cells of `r` (inside the clip) that have the terminal's own foreground or background these colours instead.
+TuiDefaultColors :: proc(t: ^Tui, r: Rect, fg: Color, bg: Color) {
+    area: Rect = TuiRectIntersect(r, TuiClipRect(t))
+    for y in area.y ..< area.y + area.height {
+        for &cell in t.back[y * t.columns + area.x:][:area.width] {
+            if cell.style.fg == COLOR_DEFAULT {
+                cell.style.fg = fg
+            }
+            if cell.style.bg == COLOR_DEFAULT {
+                cell.style.bg = bg
+            }
+        }
+    }
+}
+
 // A wide character that loses one of its two cells to something drawn over it leaves the other half blank (a terminal would show half of it).
 @(private = "file")
 Detach :: proc(t: ^Tui, x: int, y: int) {
@@ -327,4 +342,17 @@ DrawTest :: proc(t: ^testing.T) {
     testing.expect_value(t, bottom, Rect{0, 1, 10, 3})
     testing.expect_value(t, rest2.height, 0)
     testing.expect_value(t, TuiTextWidth("a世é"), 4)
+}
+
+@(test)
+TuiDefaultColorsTest :: proc(t: ^testing.T) {
+    back: [8]Cell
+    screen: Tui = {columns = 4, rows = 2, back = back[:]}
+    TuiClear(&screen)
+    TuiPut(&screen, 1, 0, 'a', {fg = COLOR_RED})
+    TuiDefaultColors(&screen, {1, 0, 9, 1}, COLOR_GREEN, COLOR_BLUE)     // wider than the screen
+    testing.expect_value(t, TuiCellAt(&screen, 0, 0).style, Style{})
+    testing.expect_value(t, TuiCellAt(&screen, 1, 0).style, Style{fg = COLOR_RED, bg = COLOR_BLUE})
+    testing.expect_value(t, TuiCellAt(&screen, 3, 0).style, Style{fg = COLOR_GREEN, bg = COLOR_BLUE})
+    testing.expect_value(t, TuiCellAt(&screen, 1, 1).style, Style{})
 }

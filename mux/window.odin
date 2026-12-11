@@ -356,6 +356,7 @@ WindowDraw :: proc(s: ^Session, w: ^Window, t: ^tui.Tui, origin_x: int, origin_y
         } else {
             vt_lib.VtDraw(&pane.vt, t, r, 0, i == w.active)
         }
+        PaneColoursDraw(s, w, i, t, r)
     }
     if w.zoomed && w.layout.status == 0 {
         return
@@ -364,6 +365,22 @@ WindowDraw :: proc(s: ^Session, w: ^Window, t: ^tui.Tui, origin_x: int, origin_y
     plain: tui.Style = StyleOption(&w.options, ctx, "pane-border-style", {})
     active: tui.Style = StyleOption(&w.options, ctx, "pane-active-border-style", {})
     BordersDraw(s, w, t, origin_x, origin_y, plain, active)
+}
+
+// The default colours of a pane are those of `window-style`, in the active one those of `window-active-style` where that has them (tmux's
+// `tty_default_colours`).
+@(private)
+PaneColoursDraw :: proc(s: ^Session, w: ^Window, index: int, t: ^tui.Tui, r: tui.Rect) {
+    ctx: FormatContext = {s, w, index}
+    style: tui.Style = StyleOption(&w.options, ctx, "window-style", {})
+    if index == w.active {
+        active: tui.Style = StyleOption(&w.options, ctx, "window-active-style", {})
+        style.fg = active.fg if active.fg != tui.COLOR_DEFAULT else style.fg
+        style.bg = active.bg if active.bg != tui.COLOR_DEFAULT else style.bg
+    }
+    if style.fg != tui.COLOR_DEFAULT || style.bg != tui.COLOR_DEFAULT {
+        tui.TuiDefaultColors(t, r, style.fg, style.bg)
+    }
 }
 
 // The panes what is typed into `target` goes to: itself, and with `synchronize-panes` every other one of the window that shows and is not reading the keys itself
