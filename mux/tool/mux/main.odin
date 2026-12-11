@@ -93,9 +93,27 @@ Run :: proc(arguments: []string) -> int {
         }
         return 0 if ok else 1
     }
-    answer, ok := mux.ClientCommand(conn, text)
+    input: string
+    if mux.CommandReadsInput(text) {
+        input = ReadInput()
+    }
+    answer, ok := mux.ClientCommand(conn, text, input)
     fmt.print(answer)
     return 0 if ok else 1
+}
+
+// The standard input up to its end, as much of it as a command takes.
+ReadInput :: proc() -> string {
+    data: []byte = make([]byte, mux.INPUT_MAX)
+    count: int
+    for count < len(data) {
+        read, error := os.read(os.stdin, data[count:])
+        count += max(read, 0)
+        if read <= 0 || error != nil {
+            break
+        }
+    }
+    return string(data[:count])
 }
 
 Serve :: proc(name: string, config: string) -> int {

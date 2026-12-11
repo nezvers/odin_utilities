@@ -61,7 +61,7 @@ BufferSet :: proc(sv: ^Server, name: string, text: string, append_to: bool = fal
 }
 
 // `set-buffer [-aw] [-b name] [-n new-name] text`, `show-buffer [-b name]`, `load-buffer [-w] [-b name] path` and `save-buffer [-a] [-b name] path`
-// ("-": the answer; reading from the standard input is not there).
+// ("-": the answer, and for `load-buffer` the standard input of the shell that runs it).
 @(private)
 CmdBuffer :: proc(c: ^CommandContext, name: string, args: []string) -> bool {
     a, reason, ok := ArgsParse("awb:n:t:", args)
@@ -96,10 +96,20 @@ CmdBuffer :: proc(c: ^CommandContext, name: string, args: []string) -> bool {
             c.message = "load-buffer: usage: load-buffer path"
             return false
         }
-        data, error := os.read_entire_file(CommandPath(c, c.session, a.positional[0]), context.temp_allocator)
-        if error != nil {
-            c.message = fmt.tprintf("%s: %s", a.positional[0], os.error_string(error))
-            return false
+        data: []byte
+        if a.positional[0] == "-" {
+            if !c.outside {
+                c.message = "load-buffer: no standard input here"
+                return false
+            }
+            data = transmute([]byte)strings.clone(c.input, context.temp_allocator)
+        } else {
+            error: os.Error
+            data, error = os.read_entire_file(CommandPath(c, c.session, a.positional[0]), context.temp_allocator)
+            if error != nil {
+                c.message = fmt.tprintf("%s: %s", a.positional[0], os.error_string(error))
+                return false
+            }
         }
         if len(data) > 0 {
             BufferSet(sv, a.value['b'], string(data))

@@ -23,9 +23,10 @@ JobProcess :: struct {
     tree: win32.HANDLE,                                  // nil: Windows refused one, only the shell can be stopped
 }
 
-// `environment` are changes to ours ("NAME=value", "NAME" takes it away). `output` gets what it writes, also to the error stream with `errors_too`.
+// `environment` are changes to ours ("NAME=value", "NAME" takes it away). `output` gets what it writes, also to the error stream with `errors_too`;
+// `input` is what it reads. nil: nothing.
 @(private)
-JobProcessStart :: proc(p: ^JobProcess, line: string, folder: string, environment: []string, output: ^os.File, errors_too: bool) -> bool {
+JobProcessStart :: proc(p: ^JobProcess, line: string, folder: string, environment: []string, input: ^os.File, output: ^os.File, errors_too: bool) -> bool {
     inherited: win32.SECURITY_ATTRIBUTES = {nLength = size_of(win32.SECURITY_ATTRIBUTES), bInheritHandle = true}
     nothing: win32.HANDLE = win32.CreateFileW(win32.utf8_to_wstring("NUL", context.temp_allocator), win32.GENERIC_READ | win32.GENERIC_WRITE,
         win32.FILE_SHARE_READ | win32.FILE_SHARE_WRITE, &inherited, win32.OPEN_EXISTING, 0, nil)
@@ -33,15 +34,24 @@ JobProcessStart :: proc(p: ^JobProcess, line: string, folder: string, environmen
         return false
     }
     defer win32.CloseHandle(nothing)
-    out: win32.HANDLE
+    // copies the program inherits, `nothing` where there is no file
     self: win32.HANDLE = win32.GetCurrentProcess()
-    if !win32.DuplicateHandle(self, win32.HANDLE(os.fd(output)), self, &out, 0, true, win32.DUPLICATE_SAME_ACCESS) {
+    out, into: win32.HANDLE = nothing, nothing
+    if output != nil && !win32.DuplicateHandle(self, win32.HANDLE(os.fd(output)), self, &out, 0, true, win32.DUPLICATE_SAME_ACCESS) {
         return false
     }
-    defer win32.CloseHandle(out)
+    defer if out != nothing {
+        win32.CloseHandle(out)
+    }
+    if input != nil && !win32.DuplicateHandle(self, win32.HANDLE(os.fd(input)), self, &into, 0, true, win32.DUPLICATE_SAME_ACCESS) {
+        return false
+    }
+    defer if into != nothing {
+        win32.CloseHandle(into)
+    }
 
     startup: win32.STARTUPINFOW = {cb = size_of(win32.STARTUPINFOW), dwFlags = win32.STARTF_USESTDHANDLES}
-    startup.hStdInput, startup.hStdOutput, startup.hStdError = nothing, out, out if errors_too else nothing
+    startup.hStdInput, startup.hStdOutput, startup.hStdError = into, out, out if errors_too else nothing
     text: string = strings.concatenate({`"`, pty_lib.DefaultShell(), `" /d /s /c "`, line, `"`}, context.temp_allocator)
     directory: win32.wstring
     if folder != "" {
