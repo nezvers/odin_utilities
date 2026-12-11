@@ -1839,8 +1839,10 @@ ScreenSettingsTest :: proc(t: ^testing.T) {
     folder: string = fmt.tprintf("%s/amsg_screen_settings_test", os.temp_dir(context.temp_allocator) or_else ".")
     os.remove_all(folder)
     os.set_env(SETTINGS_OVERRIDE, folder)                // applying saves the settings: not into the real ones
-    saved_current, saved_idle := current, idle
+    saved_current, saved_idle, saved_group := current, idle, remembered_group
+    remembered_group = ""
     defer {
+        remembered_group = saved_group
         os.unset_env(SETTINGS_OVERRIDE)
         os.remove_all(folder)
         current, idle = saved_current, saved_idle
@@ -1883,4 +1885,80 @@ ScreenSettingsTest :: proc(t: ^testing.T) {
     frame()
     testing.expect(t, scr.settings_open && !reopen_requested)
     testing.expect(t, scr.settings.message_length > 0)
+}
+
+// Clicks on the settings page: a checkbox flips and Connect applies it; Leave group asks to leave and closes the page.
+@(test)
+ScreenSettingsClicksTest :: proc(t: ^testing.T) {
+    sync.mutex_guard(&scr_lock)
+    @(static)
+    memory: tui.MemoryBackend
+    tui.MemoryBackendInit(&memory, 80, 24)
+    defer tui.MemoryBackendDestroy(&memory)
+    _, ok := tui.TuiInit(&scr.terminal, {
+        backend = tui.TuiMemoryBackend(&memory), options = tui.OPTIONS_DEFAULT,
+        cells = scr.cells[:], output = scr.output[:], events = scr.events[:], paste = scr.paste[:], clusters = scr.clusters[:], links = scr.links[:],
+    })
+    testing.expect(t, ok)
+    widgets.UiInit(&scr.ui, &scr.terminal)
+    folder: string = fmt.tprintf("%s/amsg_screen_clicks_test", os.temp_dir(context.temp_allocator) or_else ".")
+    os.remove_all(folder)
+    os.set_env(SETTINGS_OVERRIDE, folder)
+    saved_current, saved_idle, saved_relay, saved_group := current, idle, relay_wanted, remembered_group
+    defer {
+        remembered_group = saved_group
+        os.unset_env(SETTINGS_OVERRIDE)
+        os.remove_all(folder)
+        current, idle, relay_wanted = saved_current, saved_idle, saved_relay
+        reopen_requested, leave_requested = false, false
+        scr.settings_open = false
+        scr.terminal = {}
+    }
+    current = {name = "alice", channel = "team", lan = true, role = .AUTO}
+    idle = false
+    reopen_requested, leave_requested = false, false
+    SettingsOpen()
+    frame :: proc() {
+        tui.TuiClear(&scr.terminal)
+        widgets.UiBegin(&scr.ui)
+        ScreenSettings(tui.TuiScreenRect(&scr.terminal))
+        widgets.UiEnd(&scr.ui)
+    }
+    row_of :: proc(text: string) -> (y: int, x: int) {
+        buffer: [512]byte
+        for row in 0 ..< 24 {
+            line: string = tui.TuiRowText(&scr.terminal, row, buffer[:])
+            if at := strings.index(line, text); at >= 0 {
+                return row, widgets.TextCells(line[:at]) + 1
+            }
+        }
+        return -1, -1
+    }
+    click :: proc(x: int, y: int) {
+        tui.TuiPushEvent(&scr.terminal, tui.Mouse{kind = .PRESS, button = .LEFT, x = x, y = y})
+        tui.TuiPushEvent(&scr.terminal, tui.Mouse{kind = .RELEASE, button = .LEFT, x = x, y = y})
+        frame()
+    }
+    frame()
+    y, x := row_of("Find others on this network")
+    testing.expect(t, y >= 0)
+    click(x, y)
+    testing.expect(t, !scr.settings.lan)                 // flipped
+    click(x, y)
+    testing.expect(t, scr.settings.lan)
+    y, x = row_of("Accept files without asking")
+    click(x, y)
+    testing.expect(t, scr.settings.accept)
+    y, x = row_of("Connect")
+    click(x, y)
+    testing.expect(t, !scr.settings_open && current.auto_accept && current.lan)
+    testing.expect(t, reopen_requested)                  // a changed option joins again
+    stored, found := StoredLoad(context.temp_allocator)
+    testing.expect(t, found && stored.accept && stored.group == "team")
+    // Leave group
+    SettingsOpen()
+    frame()
+    y, x = row_of("Leave group")
+    click(x, y)
+    testing.expect(t, leave_requested && !scr.settings_open)
 }
