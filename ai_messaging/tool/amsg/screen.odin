@@ -1236,6 +1236,13 @@ SettingsState :: struct {
     embed_allow, listen: widgets.SelectState,
     agent_all, others_start: bool,
     borrow_button: widgets.ButtonState,
+    // the third page: which agent to start, with what freedom, and where
+    agent_choice: int,                                   // AGENT_CHOICES: 0 default model, 1..3 Claude Code models, 4 a custom agent
+    agent_menu, allow_menu: widgets.MenuState,
+    agent_pick_button, allow_pick_button: widgets.ButtonState,
+    agent_command, agent_model, member: widgets.TextInputState,
+    agent_command_text, agent_model_text, member_text: [SETTINGS_TEXT]u8,
+    spawn_buttons: [3]widgets.ButtonState,
     message: [160]u8,                                    // what is wrong with the last attempt
     message_length: int,
 }
@@ -1245,7 +1252,39 @@ SETTINGS_ROLES := []string{"Automatic: join, or host when nobody is there", "Hos
 @(rodata)
 SETTINGS_ROLE_VALUES := [3]ai.Role{.AUTO, .HOST, .GUEST}
 @(rodata)
-SETTINGS_PAGES := []string{"Connection", "Agents and control"}
+SETTINGS_PAGES := []string{"Connection", "Agents and control", "Start an agent"}
+@(rodata)
+AGENT_CHOICES := [5]string{"Default model", "Haiku", "Sonnet", "Opus", "Custom agent"}
+@(rodata)
+AGENT_MODEL_IDS := [4]string{"", "haiku", "sonnet", "opus"}       // what --spawn and --embed take; a custom agent has its own field
+
+// The menus of the agent page: items with submenus (the widgets' menu). Ids 100.. choose the agent, 200.. the allow modes.
+AGENT_MENU_CLAUDE := []widgets.MenuItem{
+    {label = "&Haiku: fast and cheap", id = 101}, {label = "&Sonnet: balanced", id = 102}, {label = "&Opus: the most capable", id = 103},
+}
+AGENT_MENU := []widgets.MenuItem{
+    {label = "&Default model", id = 100}, {label = "&Claude Code", submenu = AGENT_MENU_CLAUDE}, {separator = true},
+    {label = "C&ustom agent: your own program and model", id = 104},
+}
+ALLOW_MENU_OWN := []widgets.MenuItem{{label = "&Ask before commands and changes", id = 200}, {label = "&Run without asking", id = 201}}
+ALLOW_MENU_BORROWED := []widgets.MenuItem{
+    {label = "&Ask: reading in the folder is free", id = 210}, {label = "&Read: reading only, nothing else", id = 211},
+    {label = "&Edit: files in the folder are free", id = 212}, {label = "E&verything is free", id = 213},
+}
+ALLOW_MENU_OTHERS := []widgets.MenuItem{{label = "&Ask me first", id = 220}, {label = "&Allowed to start it", id = 221}}
+ALLOW_MENU := []widgets.MenuItem{
+    {label = "&My agent's tools", submenu = ALLOW_MENU_OWN}, {label = "&Borrowed agent on this device", submenu = ALLOW_MENU_BORROWED},
+    {label = "&Others starting my agent", submenu = ALLOW_MENU_OTHERS},
+}
+
+// What the page keeps between openings and in the settings file: the choice and the custom agent.
+AgentPick :: struct {
+    choice: int,
+    command, model: string,
+}
+
+agent_pick: AgentPick
+agent_command_start: string                              // the program the session started with: what a model of Claude Code goes back to
 @(rodata)
 SETTINGS_EMBED := []string{"Ask before everything", "Reading is free, the rest asks", "Reading and editing files is free", "Everything is free"}
 @(rodata)
@@ -1280,6 +1319,16 @@ SettingsOpen :: proc() {
         s.embed_allow.selected = int(session.embed.allow)
         s.listen.selected = int(session.config.listen)
         s.agent_all, s.others_start = session.config.agent_allow_all, session.config.allow_remote
+    }
+    widgets.TextInputInit(&s.agent_command, s.agent_command_text[:])
+    widgets.TextInputInit(&s.agent_model, s.agent_model_text[:])
+    widgets.TextInputInit(&s.member, s.member_text[:])
+    s.agent_choice = clamp(agent_pick.choice, 0, len(AGENT_CHOICES) - 1)
+    widgets.TextInputSet(&s.agent_command, agent_pick.command)
+    widgets.TextInputSet(&s.agent_model, agent_pick.model)
+    s.agent_menu, s.allow_menu = {}, {}
+    if session != nil && agent_command_start == "" {
+        agent_command_start = strings.clone(session.config.agent_command)
     }
     scr.settings_open = true
     // the field to fill first has the focus with its text selected: typing replaces it
@@ -1349,8 +1398,10 @@ SettingsApply :: proc() -> bool {
         session.config.listen = ai.ListenMode(clamp(s.listen.selected, 0, int(max(ai.ListenMode))))
         session.config.agent_allow_all, session.config.allow_remote = s.agent_all, s.others_start
     }
+    AgentPickRemember()
     stored: Stored = {
         name = name, group = group, role = u8(role), lan = s.lan, stun = s.stun, relay = s.relay, accept = s.accept, rejoin = s.rejoin, verbose = s.verbose,
+        agent_choice = u8(agent_pick.choice), agent_command = agent_pick.command, agent_model = agent_pick.model,
     }
     for known in channels_seen {
         if known != "" && stored.group_count < GROUPS_KEPT {
@@ -1366,6 +1417,100 @@ SettingsApply :: proc() -> bool {
         reopen_requested = true
     }
     return true
+}
+
+// What the agent page holds is kept for the next opening and for the file.
+@(private = "file")
+AgentPickRemember :: proc() {
+    s: ^SettingsState = &scr.settings
+    agent_pick = {
+        choice = s.agent_choice, command = strings.clone(strings.trim_space(widgets.TextInputText(&s.agent_command))),
+        model = strings.clone(strings.trim_space(widgets.TextInputText(&s.agent_model))),
+    }
+}
+
+// The model word that --spawn and --embed take for the choice of the page ("" = the default one), and false with `message` filled when the
+// custom agent is not usable.
+@(private = "file")
+AgentModelOfPage :: proc() -> (model: string, ok: bool) {
+    s: ^SettingsState = &scr.settings
+    if s.agent_choice < len(AGENT_MODEL_IDS) {
+        return AGENT_MODEL_IDS[s.agent_choice], true
+    }
+    model = strings.trim_space(widgets.TextInputText(&s.agent_model))
+    if !ai.AgentModelValid(model) || strings.has_prefix(model, "-") {
+        s.message_length = copy(s.message[:], "the model id is letters, digits and . _ : - [ ] only")
+        return "", false
+    }
+    return model, true
+}
+
+// A choice of one of the two menus of the agent page.
+@(private = "file")
+AgentMenuChosen :: proc(id: int) {
+    s: ^SettingsState = &scr.settings
+    switch id {
+    case 100 ..= 104:
+        s.agent_choice = id - 100
+    case 200, 201:
+        s.agent_all = id == 201
+    case 210 ..= 213:
+        s.embed_allow.selected = id - 210
+    case 220, 221:
+        s.others_start = id == 221
+    }
+}
+
+// The short text of the menu button for the allow modes.
+@(private = "file")
+AllowSummary :: proc() -> string {
+    s: ^SettingsState = &scr.settings
+    own: string = "own tools: free" if s.agent_all else "own tools: ask"
+    borrowed: [4]string = {"ask", "read", "edit", "all"}
+    return fmt.tprintf("%s, borrowed: %s ▾", own, borrowed[clamp(s.embed_allow.selected, 0, 3)])
+}
+
+// What the buttons of the agent page do. `target`: 0 here (your own agent), 1 a member starts theirs, 2 borrow the agent of a member. The allow
+// modes of the page and the custom program are in force from now on; the typed command does the rest, as for a person.
+@(private = "file")
+AgentStart :: proc(target: int) {
+    s: ^SettingsState = &scr.settings
+    fail :: proc(s: ^SettingsState, text: string) {
+        s.message_length = copy(s.message[:], text)
+    }
+    if idle || session == nil {
+        fail(s, "join a group first: an agent works inside one")
+        return
+    }
+    model, usable := AgentModelOfPage()
+    if !usable {
+        return
+    }
+    member: string = strings.trim_space(widgets.TextInputText(&s.member))
+    if target > 0 && (member == "" || strings.contains_any(member, " 	")) {
+        fail(s, "name the member, one word")
+        return
+    }
+    AgentPickRemember()
+    session.config.agent_allow_all, session.config.allow_remote = s.agent_all, s.others_start
+    session.embed.allow = ai.EmbedAllow(clamp(s.embed_allow.selected, 0, int(max(ai.EmbedAllow))))
+    switch target {
+    case 0:
+        program: string = agent_command_start
+        if s.agent_choice == 4 {
+            program = agent_pick.command
+        }
+        if program != "" && !ai.SessionAgentCommandSet(session, program) {
+            fail(s, "the program of the custom agent is empty or starts with -")
+            return
+        }
+        QueueLine(fmt.tprintf("--spawn %s", model) if model != "" else "--spawn")
+    case 1:
+        QueueLine(fmt.tprintf("--spawn %s %s", member, model))
+    case 2:
+        QueueLine(fmt.tprintf("--embed %s %s", member, model))
+    }
+    scr.settings_open = false
 }
 
 // Where the name before the cursor starts in a field that holds names (separated by commas and spaces).
@@ -1491,6 +1636,60 @@ ScreenSettings :: proc(screen: tui.Rect) {
             order[count] = id
             count += 1
         }
+    } else if s.page == 2 {
+        widgets.TextDraw(&scr.terminal, inner.x, y, "Which agent to start, how free it is, and where it runs.", ui.theme.muted, inner.width)
+        y += 2
+        row(inner, y, "Agent")
+        pick: tui.Rect = {field_x, y, field_width, 1}
+        if widgets.Button(ui, pick, fmt.tprintf("%s ▾", AGENT_CHOICES[clamp(s.agent_choice, 0, len(AGENT_CHOICES) - 1)]), &s.agent_pick_button) {
+            widgets.MenuContextOpen(&s.agent_menu, pick.x, pick.y + 1)
+        }
+        if id, chosen := widgets.MenuContext(ui, {}, AGENT_MENU, &s.agent_menu); chosen {
+            AgentMenuChosen(id)
+        }
+        y += 1
+        order[count] = &s.agent_pick_button
+        count += 1
+        if s.agent_choice == 4 {
+            row(inner, y, "Program")
+            widgets.TextInput(ui, {field_x, y, field_width, 1}, &s.agent_command, {placeholder = "speaks Claude Code's stream-json, e.g. claude or a path"})
+            y += 1
+            row(inner, y, "Model id")
+            widgets.TextInput(ui, {field_x, y, field_width, 1}, &s.agent_model, {placeholder = "passed with --model, may be empty"})
+            y += 1
+            order[count], order[count + 1] = &s.agent_command, &s.agent_model
+            count += 2
+        }
+        row(inner, y, "Allow")
+        allow: tui.Rect = {field_x, y, field_width, 1}
+        if widgets.Button(ui, allow, AllowSummary(), &s.allow_pick_button) {
+            widgets.MenuContextOpen(&s.allow_menu, allow.x, allow.y + 1)
+        }
+        if id, chosen := widgets.MenuContext(ui, {}, ALLOW_MENU, &s.allow_menu); chosen {
+            AgentMenuChosen(id)
+        }
+        y += 1
+        order[count] = &s.allow_pick_button
+        count += 1
+        row(inner, y, "Member")
+        widgets.TextInput(ui, {field_x, y, field_width, 1}, &s.member, {placeholder = "for the two buttons that need another device"})
+        SettingsMembers(&s.member, false, scr.lists.members)
+        y += 2
+        order[count] = &s.member
+        count += 1
+        spawn_labels: [3]string = {" Start here ", " Member starts ", " Borrow "}
+        x: int = inner.x
+        for label, index in spawn_labels {
+            button_width: int = len(label) + 2
+            if widgets.Button(ui, {x, y, button_width, 1}, label, &s.spawn_buttons[index]) {
+                AgentStart(index)
+            }
+            order[count] = &s.spawn_buttons[index]
+            count += 1
+            x += button_width + 1
+        }
+        y += 2
+        widgets.TextDraw(&scr.terminal, inner.x, y, "here: your own agent  |  member starts: asks them to start theirs  |  borrow: theirs works on this device", ui.theme.muted, inner.width)
     } else {
         row(inner, y, "Control")
         widgets.TextInput(ui, {field_x, y, field_width, 1}, &s.control, {placeholder = "members who may run commands here"})
@@ -2491,4 +2690,140 @@ ScreenQuitPressTest :: proc(t: ^testing.T) {
     again: time.Tick = {later._nsec + i64(time.Second)}
     testing.expect(t, ScreenQuitPress(again))
     scr.quit_armed = false
+}
+
+// The agent page: menus with submenus choose the agent and the allow modes, and the three buttons queue what a person would type.
+@(test)
+ScreenAgentPageTest :: proc(t: ^testing.T) {
+    sync.mutex_guard(&scr_lock)
+    @(static)
+    memory: tui.MemoryBackend
+    tui.MemoryBackendInit(&memory, 100, 30)
+    defer tui.MemoryBackendDestroy(&memory)
+    _, ok := tui.TuiInit(&scr.terminal, {
+        backend = tui.TuiMemoryBackend(&memory), options = tui.OPTIONS_DEFAULT,
+        cells = scr.cells[:], output = scr.output[:], events = scr.events[:], paste = scr.paste[:], clusters = scr.clusters[:], links = scr.links[:],
+    })
+    testing.expect(t, ok)
+    widgets.UiInit(&scr.ui, &scr.terminal)
+    folder: string = fmt.tprintf("%s/amsg_screen_agent_test", os.temp_dir(context.temp_allocator) or_else ".")
+    os.remove_all(folder)
+    os.set_env(SETTINGS_OVERRIDE, folder)
+    m: ^ai.Messenger = new(ai.Messenger)
+    random: [6]byte
+    crypto.rand_bytes(random[:])
+    opened: bool = ai.MessengerOpen(m, {channel = fmt.tprintf("agentpage-%02x%02x%02x%02x", random[0], random[1], random[2], random[3]), name = "me", role = .HOST, lan = true}, p2p.LinkNow())
+    testing.expect(t, opened)
+    saved_session, saved_current, saved_idle, saved_pick, saved_start := session, current, idle, agent_pick, agent_command_start
+    session = new(ai.Session)
+    testing.expect(t, ai.SessionInit(session, m, {agent_command = "claude"}))
+    defer {
+        ai.SessionClose(session, p2p.LinkNow())
+        ai.MessengerClose(m)
+        free(session)
+        free(m)
+        session, current, idle, agent_pick, agent_command_start = saved_session, saved_current, saved_idle, saved_pick, saved_start
+        os.unset_env(SETTINGS_OVERRIDE)
+        os.remove_all(folder)
+        scr.settings_open = false
+        scr.terminal = {}
+    }
+    current = {name = "me", channel = m.config.channel, lan = true, role = .HOST}
+    idle = false
+    agent_pick, agent_command_start = {}, ""
+    drained: [MAX_LINE]byte
+    for {
+        if _, has := PopLine(drained[:]); !has {
+            break
+        }
+    }
+    SettingsOpen()
+    s: ^SettingsState = &scr.settings
+    testing.expect_value(t, agent_command_start, "claude")
+    frame :: proc() {
+        tui.TuiClear(&scr.terminal)
+        widgets.UiBegin(&scr.ui)
+        ScreenSettings(tui.TuiScreenRect(&scr.terminal))
+        widgets.UiEnd(&scr.ui)
+    }
+    row_of :: proc(text: string) -> (y: int, x: int) {
+        buffer: [512]byte
+        for row in 0 ..< 30 {
+            line: string = tui.TuiRowText(&scr.terminal, row, buffer[:])
+            if at := strings.index(line, text); at >= 0 {
+                return row, widgets.TextCells(line[:at]) + 1
+            }
+        }
+        return -1, -1
+    }
+    click_text :: proc(text: string) -> bool {
+        y, x := row_of(text)
+        if y < 0 {
+            return false
+        }
+        tui.TuiPushEvent(&scr.terminal, tui.Mouse{kind = .PRESS, button = .LEFT, x = x, y = y})
+        tui.TuiPushEvent(&scr.terminal, tui.Mouse{kind = .RELEASE, button = .LEFT, x = x, y = y})
+        frame()
+        return true
+    }
+    popped :: proc() -> string {
+        line: [MAX_LINE]byte
+        length, has := PopLine(line[:])
+        return strings.clone(string(line[:length]), context.temp_allocator) if has else "<nothing>"
+    }
+    s.page = 2
+    frame()
+    // the agent: a menu with a submenu
+    testing.expect(t, click_text("Default model ▾"))
+    testing.expect(t, click_text("Claude Code"))
+    testing.expect(t, click_text("Sonnet"))
+    testing.expect_value(t, s.agent_choice, 2)
+    // the allow modes: three submenus
+    testing.expect(t, click_text("own tools: ask"))
+    testing.expect(t, click_text("Borrowed agent on this device"))
+    testing.expect(t, click_text("Edit: files in the folder"))
+    testing.expect_value(t, s.embed_allow.selected, int(ai.EmbedAllow.EDIT))
+    testing.expect(t, click_text("own tools: ask"))
+    testing.expect(t, click_text("My agent's tools"))
+    testing.expect(t, click_text("Run without asking"))
+    testing.expect(t, s.agent_all)
+    // a member's agent needs the member
+    testing.expect(t, click_text(" Member starts "))
+    testing.expect(t, s.message_length > 0 && scr.settings_open)
+    testing.expect_value(t, popped(), "<nothing>")
+    widgets.TextInputSet(&s.member, "bob")
+    testing.expect(t, click_text(" Member starts "))
+    testing.expect_value(t, popped(), "--spawn bob sonnet")
+    testing.expect(t, !scr.settings_open)
+    testing.expect(t, session.embed.allow == .EDIT && session.config.agent_allow_all)   // in force at once
+    // borrowing and your own agent
+    SettingsOpen()
+    s.page = 2
+    s.agent_choice = 4                                   // a custom agent: its own program and model
+    widgets.TextInputSet(&s.agent_command, "my-agent")
+    widgets.TextInputSet(&s.agent_model, "-bad")
+    widgets.TextInputSet(&s.member, "bob")
+    frame()
+    testing.expect(t, click_text(" Borrow "))
+    testing.expect(t, scr.settings_open && s.message_length > 0)             // a model id that looks like an option
+    widgets.TextInputSet(&s.agent_model, "model-1")
+    s.message_length = 0
+    testing.expect(t, click_text(" Borrow "))
+    testing.expect_value(t, popped(), "--embed bob model-1")
+    SettingsOpen()
+    s.page = 2
+    testing.expect_value(t, s.agent_choice, 4)           // remembered
+    testing.expect_value(t, widgets.TextInputText(&s.agent_command), "my-agent")
+    frame()
+    testing.expect(t, click_text(" Start here "))
+    testing.expect_value(t, popped(), "--spawn model-1")
+    testing.expect_value(t, session.config.agent_command, "my-agent")
+    // a model of Claude Code goes back to the program the session started with
+    SettingsOpen()
+    s.page = 2
+    s.agent_choice = 3
+    frame()
+    testing.expect(t, click_text(" Start here "))
+    testing.expect_value(t, popped(), "--spawn opus")
+    testing.expect_value(t, session.config.agent_command, "claude")
 }
