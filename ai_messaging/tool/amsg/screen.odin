@@ -1228,7 +1228,9 @@ SettingsState :: struct {
     name_text, group_text, password_text: [SETTINGS_TEXT]u8,
     role: widgets.SelectState,
     lan, stun, relay, accept, rejoin, verbose: bool,
-    buttons: [3]widgets.ButtonState,
+    buttons: [4]widgets.ButtonState,
+    note: [120]u8,                                       // what worked (the line was copied), shown when nothing is wrong
+    note_length: int,
     // the second page: what other members may do with this device and its agent
     page: int,
     control, lend, borrow: widgets.TextInputState,
@@ -1306,7 +1308,7 @@ SettingsOpen :: proc() {
         }
     }
     s.lan, s.stun, s.relay, s.accept, s.rejoin, s.verbose = current.lan, current.use_stun, relay_wanted, current.auto_accept, auto_reconnect, verbose
-    s.message_length = 0
+    s.message_length, s.note_length = 0, 0
     s.page = 0
     widgets.TextInputInit(&s.control, s.control_text[:])
     widgets.TextInputInit(&s.lend, s.lend_text[:])
@@ -1731,7 +1733,7 @@ ScreenSettings :: proc(screen: tui.Rect) {
         }
     }
     y = inner.y + inner.height - 3
-    labels: [3]string = {" Connect ", " Leave group ", " Close "}
+    labels: [4]string = {" Connect ", " Leave group ", " Close ", " Copy config "}
     x: int = inner.x
     for label, index in labels {
         button_width: int = len(label) + 2
@@ -1744,6 +1746,14 @@ ScreenSettings :: proc(screen: tui.Rect) {
                 scr.settings_open = false
             case 2:
                 scr.settings_open = false
+            case 3:
+                // what is in force now, as the line that starts it again (--get-config); it holds the passwords, so it goes to the clipboard only
+                line: string = ConfigLine(DefaultShell(), session)
+                if widgets.UiCopy(ui, line) {
+                    s.note_length = copy(s.note[:], "Copied: one line that starts amsg like this (it holds your passwords).")
+                } else {
+                    s.message_length = copy(s.message[:], "the terminal does not take a copy")
+                }
             }
         }
         order[count] = &s.buttons[index]
@@ -1755,6 +1765,8 @@ ScreenSettings :: proc(screen: tui.Rect) {
     y += 2
     if s.message_length > 0 {
         widgets.TextDraw(&scr.terminal, inner.x, y, string(s.message[:s.message_length]), ui.theme.invalid, inner.width)
+    } else if s.note_length > 0 {
+        widgets.TextDraw(&scr.terminal, inner.x, y, string(s.note[:s.note_length]), ui.theme.accent, inner.width)
     } else if s.page == 0 && widgets.UiFocused(ui, &s.group) && len(ChannelsSeen()) > 0 {
         widgets.TextDraw(&scr.terminal, inner.x, y, fmt.tprintf("Tab completes: %s", strings.join(ChannelsSeen(), "  ", context.temp_allocator)), ui.theme.muted, inner.width)
     } else if s.page == 1 && len(scr.lists.members) > 0 {
@@ -2421,7 +2433,7 @@ ScreenSettingsClicksTest :: proc(t: ^testing.T) {
     testing.expect(t, widgets.UiFocused(&scr.ui, &scr.settings.page))          // the tabs come before the first field
     tui.TuiPushEvent(&scr.terminal, tui.Key{code = .TAB, modifiers = {.SHIFT}})
     frame()
-    testing.expect(t, widgets.UiFocused(&scr.ui, &scr.settings.buttons[2]))     // back from the first to the last
+    testing.expect(t, widgets.UiFocused(&scr.ui, &scr.settings.buttons[3]))     // back from the first to the last
     tui.TuiPushEvent(&scr.terminal, tui.Key{code = .TAB})
     tui.TuiPushEvent(&scr.terminal, tui.Key{code = .TAB})
     frame()
@@ -2450,6 +2462,16 @@ ScreenSettingsClicksTest :: proc(t: ^testing.T) {
     testing.expect(t, reopen_requested)                  // a changed option joins again
     stored, found := StoredLoad(context.temp_allocator)
     testing.expect(t, found && stored.accept && stored.group == "team")
+    // Copy config: the line that starts amsg as it is set now goes to the clipboard
+    saved_launch := launch
+    defer launch = saved_launch
+    launch.messenger = current
+    SettingsOpen()
+    frame()
+    y, x = row_of("Copy config")
+    click(x, y)
+    testing.expect(t, strings.contains(widgets.UiClipboard(&scr.ui), "team"), widgets.UiClipboard(&scr.ui))
+    testing.expect(t, scr.settings_open && scr.settings.note_length > 0)
     // Leave group
     SettingsOpen()
     frame()

@@ -602,6 +602,16 @@ ShellFromText :: proc(text: string) -> (shell: ai.LaunchShell, ok: bool) {
     return
 }
 
+// The line that starts amsg as it is set now (the passwords are in it): for the clipboard of the settings page. `running` nil: no session yet.
+ConfigLine :: proc(shell: ai.LaunchShell, running: ^ai.Session) -> string {
+    current: ai.Launch = launch
+    if running != nil {
+        ai.LaunchFromSession(&current, running)
+        current.verbose = verbose
+    }
+    return ai.LaunchLine(&current, shell)
+}
+
 // To the screen of the person only: it holds the passwords. `running` nil: no session yet.
 PrintConfig :: proc(shell: ai.LaunchShell, running: ^ai.Session) {
     current: ai.Launch = launch
