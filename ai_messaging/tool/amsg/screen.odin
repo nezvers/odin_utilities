@@ -98,6 +98,8 @@ Screen :: struct {
     question: [QUESTION_MAX]u8,                          // the box the session printed, for the modal
     question_length: int,
     question_open: bool,
+    quit_armed: bool,                                    // Ctrl+C was pressed once (`ScreenQuitPress`)
+    quit_tick: time.Tick,
     stamp_next: bool,                                    // the next plain line gets the time in front (`ScreenStamp`)
     settings_open: bool,                                 // the settings page is shown (`ScreenSettings`)
     settings: SettingsState,
@@ -535,6 +537,21 @@ ScreenQuestion :: proc(text: string) {
 
 // ---- one frame -----------------------------------------------------------------------------------------------------------------------------------------
 
+QUIT_CONFIRM :: 2 * time.Second
+
+// Ctrl+C is pressed: the first press only warns (the status line says so for two seconds), a second one inside that time quits.
+ScreenQuitPress :: proc(now: time.Tick) -> (quit: bool) {
+    if scr.quit_armed && time.tick_diff(scr.quit_tick, now) <= QUIT_CONFIRM {
+        return true
+    }
+    scr.quit_armed, scr.quit_tick = true, now
+    return false
+}
+
+ScreenQuitWarning :: proc(now: time.Tick) -> bool {
+    return scr.quit_armed && time.tick_diff(scr.quit_tick, now) <= QUIT_CONFIRM
+}
+
 // Waits a few milliseconds for input (this is the pause of the main loop), takes the keys and draws the frame.
 ScreenFrame :: proc(m: ^ai.Messenger) {
     // A frame's strings are temporary and this runs for as long as the program: without this they piled up (near 1 GB after some hours). Only what the
@@ -548,7 +565,9 @@ ScreenFrame :: proc(m: ^ai.Messenger) {
         if key, is_key := event.(tui.Key); is_key && key.code == .CHARACTER && .CTRL in key.modifiers {
             switch key.character {
             case 'c':
-                Exit(130)
+                if ScreenQuitPress(time.tick_now()) {
+                    Exit(130)
+                }
             case 'z':
                 tui.TuiSuspend(t)
             case 't':
@@ -817,6 +836,9 @@ ScreenStatus :: proc(m: ^ai.Messenger, area: tui.Rect) {
     }
     mouse: string = "Ctrl+T: terminal selection" if .MOUSE in scr.terminal.options else "Ctrl+T: mouse on"
     right: [3]string = {mouse, "PgUp PgDn scroll", "Shift+Enter newline  Ctrl+C quit"}
+    if ScreenQuitWarning(time.tick_now()) {
+        right[2] = "Press Ctrl+C again to quit"
+    }
     widgets.StatusBar(&scr.ui, area, {mode = role, left = left[:], right = right[:]})
 }
 
@@ -2433,4 +2455,20 @@ ScreenStampReceivedTest :: proc(t: ^testing.T) {
         testing.expect(t, at < 0 || at + 5 >= len(line) || line[at + 5] < '0' || line[at + 5] > '9', line)     // no time in front
     }
     scr.stamp_next = false
+}
+
+@(test)
+ScreenQuitPressTest :: proc(t: ^testing.T) {
+    sync.mutex_guard(&scr_lock)
+    scr.quit_armed = false
+    start: time.Tick = time.tick_now()
+    testing.expect(t, !ScreenQuitWarning(start))
+    testing.expect(t, !ScreenQuitPress(start))
+    testing.expect(t, ScreenQuitWarning(start))
+    later: time.Tick = {start._nsec + i64(3 * time.Second)}
+    testing.expect(t, !ScreenQuitWarning(later))           // the warning goes away
+    testing.expect(t, !ScreenQuitPress(later))             // too late: it only warns again
+    again: time.Tick = {later._nsec + i64(time.Second)}
+    testing.expect(t, ScreenQuitPress(again))
+    scr.quit_armed = false
 }
