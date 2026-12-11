@@ -18,14 +18,13 @@ HelpUser :: proc() -> string {
     return `amsg: a member of a channel of people and AI agents, no server.
 
   --get-config [sh|powershell]  one line that starts amsg as it is set now, passwords included (typed here, or added to a start line)
-  amsg --setup-wizard           a few questions, then the command for each computer (and it can start this one)
   amsg --version [--check]      which build this is (version, commit, date); --check asks GitHub if it is the newest (exit code 0: up to date)
   amsg <channel> [--name N] [--dir received] [--auto-accept] [--host | --guest] [--no-lan] [--stun] [--max-mb N] [--json] [--compact] [--verbose] [--password P]
                  [--exclude name]... [--include-git] [--keep-exec] [--derp [N] | --derp-host name] [--derp-only] [--auto-reconnect]
-                 [--agent [model]] [--agent-model M] [--agent-cmd claude] [--agent-tools Read,Glob] [--agent-allow ask|all] [--agent-dir agent_files]
+                 [--agent [model]] [--agent-model M] [--agent-cmd claude] [--agent-tools Read,Glob] [--allow ask|all] [--agent-dir agent_files]
                  [--listen mentions|all|none] [--agent-trust ask|members|name,name] [--allow-remote-agent]
                  [--prompts file] [--prompt trigger=text|@file]...
-                 [--embed member [model] [--embed-allow ask|read|edit|all] [--embed-dir folder] [--ask "task"]]
+                 [--embed member [model] [--allow ask|read|edit|all] [--embed-dir folder] [--ask "task"]]
                  [--lend name]... [--control device]... [--owner-password P]
                  [--log DIR] [--headless --remote name... [--remote-dir folder] [--remote-timeout seconds]]
 
@@ -55,8 +54,9 @@ An agent of another device that works HERE (it runs there, on their account; its
                                 "2 odin version" names what not to ask about; any other text is no, with that as the reason
   --allow R / --never R / --always-ask R    command rules as in Claude Code: "git status" exact, "git push *" all that start so
   --allowed / --forget <rule>   the rules (kept per repository), and taking one back
-  --agent-allow ask|all           ask (default), or let its tools run without a question
-  --embed-allow ask|read|edit|all   what it may do without asking (default ask; at start also --embed-dir folder)
+  --allow ask|read|edit|all       what the agent may do without asking, for the one it belongs to: a borrowed one (read and edit are only for that), else your own
+                                  (ask or all); at the start it follows --embed member [model] or --agent. Any other text after --allow is a command rule.
+                                  (--agent-allow and --embed-allow still work; at start also --embed-dir folder)
   at start, on the lender: --lend alice (lent without asking; needs a password), else --yes agent when they ask
   --owner-password P (AMSG_OWNER_PASSWORD) and --control pc: a device with an owner password gives nothing without it
 Other members' agents (they decide, you only ask):

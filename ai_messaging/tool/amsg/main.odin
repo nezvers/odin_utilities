@@ -3,7 +3,7 @@
 //
 //   amsg [<channel>] [--name N] [--dir received] [--auto-accept] [--host | --guest] [--no-lan] [--stun] [--max-mb N]
 //                  [--json] [--exclude name]... [--include-git] [--keep-exec] [--derp [N]] [--derp-host name] [--derp-only] [--auto-reconnect]
-//                  [--agent [model]] [--agent-model M] [--agent-cmd claude] [--agent-tools Read,Glob] [--agent-allow ask|all] [--agent-dir agent_files]
+//                  [--agent [model]] [--agent-model M] [--agent-cmd claude] [--agent-tools Read,Glob] [--allow ask|all] [--agent-dir agent_files]
 //                  [--listen mentions|all|none] [--agent-trust ask|members|name,name] [--allow-remote-agent]
 //
 // The first one to open a channel hosts it; the others find it by the channel name on the same computer or network. Over the
@@ -87,6 +87,7 @@ leave_requested: bool
 excludes: [MAX_EXCLUDES]string
 exclude_count: int
 own_prompts: ^ai.Prompts
+allow_start: string                      // --allow MODE at the start: the allow mode of the agent the line names (--embed or --agent)
 embed_name: string                       // --embed: whose agent works here
 embed_model: string
 embed_again: bool                        // the embed asked for at the start or typed: asked again when the channel is joined again after its host was lost
@@ -115,16 +116,6 @@ main :: proc() {
         return
     }
     arguments: []string = os.args
-    // a person's questions and answers; what it decides is then read like a command line
-    for argument in os.args[1:] {
-        if argument == "--setup-wizard" {
-            if ai.HelpInAgent() {
-                break                                    // the refusal below
-            }
-            arguments = SetupWizard()
-            break
-        }
-    }
     // two helps: a person gets the commands of the keyboard, an agent only its tools (help.odin)
     for argument in os.args[1:] {
         switch argument {
@@ -291,6 +282,14 @@ main :: proc() {
                 i += 1
                 embed_model = arguments[i]
             }
+        case "--allow":
+            // the mode of the agent of this line: known from the context, so it follows --embed member [model] or --agent
+            i += 1
+            allow_start = arguments[i] if i < len(arguments) else ""
+            if _, allow_ok := ai.EmbedAllowFromText(allow_start); !allow_ok {
+                fmt.eprintln("--allow needs ask, read, edit or all (a command rule is typed in a running amsg)")
+                Exit(2)
+            }
         case "--agent-allow":
             i += 1
             word: string = arguments[i] if i < len(arguments) else ""
@@ -408,6 +407,21 @@ main :: proc() {
     if embed_name != "" && autostart_agent {
         fmt.eprintln("--embed and --agent do not go together: one agent per terminal")
         Exit(2)
+    }
+    if allow_start != "" {
+        mode, _ := ai.EmbedAllowFromText(allow_start)
+        switch {
+        case embed_name != "":
+            session_config.embed_allow = mode
+        case autostart_agent && (mode == .ASK || mode == .ALL):
+            session_config.agent_allow_all = mode == .ALL
+        case autostart_agent:
+            fmt.eprintln("--allow read and edit are for a borrowed agent (--embed); your own agent takes ask or all")
+            Exit(2)
+        case:
+            fmt.eprintln("--allow needs the agent it is for: --embed <member> or --agent")
+            Exit(2)
+        }
     }
     if ask_text != "" {
         if embed_name == "" && !autostart_agent {
@@ -584,56 +598,6 @@ PrintConfig :: proc(shell: ai.LaunchShell, running: ^ai.Session) {
     if left_out != "" {
         Info(fmt.tprintf("not in the line: %s", left_out))
     }
-}
-
-// ============================================================ --setup-wizard
-
-// One line of the keyboard, read byte by byte: nothing after it may be taken, the session reads the rest.
-WizardReadLine :: proc(user: rawptr) -> (line: string, ok: bool) {
-    buffer: [dynamic]byte
-    buffer.allocator = context.temp_allocator
-    one: [1]byte
-    for {
-        count, error := os.read(os.stdin, one[:])
-        if error != nil || count <= 0 {
-            return string(buffer[:]), len(buffer) > 0
-        }
-        if one[0] == '\n' {
-            return strings.trim_right(string(buffer[:]), "\r"), true
-        }
-        append(&buffer, one[0])
-    }
-}
-
-WizardSay :: proc(user: rawptr, text: string) {
-    Println(text)
-}
-
-// Asks, prints what to type on each computer, and returns the arguments of this one when the person wants it started (else the program ends).
-SetupWizard :: proc() -> []string {
-    name: string = os.get_env("USERNAME", context.temp_allocator)
-    if name == "" {
-        name = os.get_env("USER", context.temp_allocator)
-    }
-    wizard: ai.Wizard = {read = WizardReadLine, say = WizardSay, default_name = name}
-    if !ai.WizardRun(&wizard) {
-        fmt.eprintln("the wizard was not finished")
-        Exit(2)
-    }
-    if !wizard.start {
-        Exit(0)
-    }
-    // the passwords travel in the environment of this process, as they would if typed there
-    os.set_env("AMSG_PASSWORD", wizard.password)
-    if wizard.owner_password != "" {
-        os.set_env("AMSG_OWNER_PASSWORD", wizard.owner_password)
-    }
-    result: []string = make([]string, len(wizard.this_args) + 1)
-    result[0] = os.args[0]
-    for argument, i in wizard.this_args {
-        result[i + 1] = strings.clone(argument)
-    }
-    return result
 }
 
 // ============================================================ output: text lines or JSON objects
@@ -1297,6 +1261,8 @@ Command :: proc(m: ^ai.Messenger, raw: string, now: i64) {
     case line == "--allowed":
         UseRules()
         Info(ai.RulesText(&session.rules))
+    case strings.has_prefix(line, "--allow ") && AllowIsMode(line[len("--allow "):]):
+        AllowMode(line[len("--allow "):])
     case strings.has_prefix(line, "--allow ") || strings.has_prefix(line, "--never ") || strings.has_prefix(line, "--always-ask "):
         UseRules()
         verb: ai.RuleVerb = .ALLOW if strings.has_prefix(line, "--allow ") else (.DENY if strings.has_prefix(line, "--never ") else .ASK)
@@ -1639,6 +1605,33 @@ Plain :: proc(m: ^ai.Messenger, text: string, now: i64) {
     if !ai.SessionLine(session, text, now) {
         Say(m, ai.ALL, text, now)
     }
+}
+
+// `--allow ask|read|edit|all` is the allow mode; any other text after it is a command rule.
+AllowIsMode :: proc(text: string) -> bool {
+    _, ok := ai.EmbedAllowFromText(text)
+    return ok
+}
+
+// The mode goes to the agent that is meant: the one borrowed here, else your own that runs; with neither it is kept for the next one.
+AllowMode :: proc(text: string) {
+    mode, _ := ai.EmbedAllowFromText(text)
+    borrowed: bool = session.embed.borrow != .NONE
+    own: bool = ai.AgentRunning(&session.agent)
+    if own && !borrowed {
+        if mode == .READ || mode == .EDIT {
+            Info("read and edit are for a borrowed agent: your own agent takes ask or all")
+            return
+        }
+        session.config.agent_allow_all = mode == .ALL
+        Info(fmt.tprintf("your own agent's tools %s", "run without a question" if mode == .ALL else "ask before commands and changes"))
+        return
+    }
+    session.embed.allow = mode
+    if !borrowed && (mode == .ASK || mode == .ALL) {
+        session.config.agent_allow_all = mode == .ALL         // no agent yet: both are set for the next one
+    }
+    Info(ai.EmbedAllowText(mode))
 }
 
 // --spawn [member] [model] and --dismiss [member]

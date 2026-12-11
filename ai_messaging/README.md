@@ -72,11 +72,6 @@ Not copied from Claude Code: the PowerShell parser (only a few aliases, for deny
 - Allow it through the firewall the first time (Windows asks). Same-computer use needs nothing else.
 - One executable does everything; there is nothing to install next to it.
 
-### Not sure how to start it?
-`amsg --setup-wizard` asks what it is for (talk, an agent, a terminal on another computer), which computer you are at, where Claude Code runs and where it works, same network, relay or pasted codes, then names and
-passwords, for an agent also a prompts file (section 11; one on this computer is read at once, so a mistake shows there), and prints the line to type on each computer (PowerShell and `sh`). It can start this computer's side right away. It saves nothing: keep the passwords it prints. A relay number of 22
-(Warsaw) is filled in for the internet; change it on both lines if another answers faster.
-
 ### The same setup again
 `--get-config` prints one line that starts amsg as it is set now: go to the folder, set `AMSG_PASSWORD` (the channel password) and `AMSG_OWNER_PASSWORD`, and run this very program with its full path and
 arguments. Type it in a running amsg to include what you changed there (trust, listen, `--verbose`, `--embed-allow`, prompts, remote access, the running or borrowed agent), or add it to a start line to
@@ -413,7 +408,7 @@ amsg my-team --name me --embed pc haiku
 amsg my-team --name me --embed pc --embed-allow all --ask "run the tests and say what failed"      # for a script or another agent: one task, the answer, exit code
 ```
 
-- **What it may do here** (`--embed-allow`, also typed): `ask` (default) looking in the folder (list, search, read) is free and everything else asks you (`--yes tool` / `--no tool`, no answer in 10 minutes is a no); `read`
+- **What it may do here** (`--allow ask|read|edit|all` after `--embed member [model]`, also typed; `--embed-allow` is the old name): `ask` (default) looking in the folder (list, search, read) is free and everything else asks you (`--yes tool` / `--no tool`, no answer in 10 minutes is a no); `read`
   only looking in the folder; `edit` files in the folder are free, commands and other places ask; `all` no questions. `--embed-dir` picks another folder. With `--ask` nobody can answer, so a question is a no.
 - **The lender** is asked (`--yes agent` / `--no agent`) unless the name is listed with `--lend` (needs the channel password) or `--allow-remote-agent` is given. It spends the lender's Claude Code usage. The
   agent there has none of Claude Code's own tools and runs in an empty private folder: it can only ask your computer. `--dismiss` ends it from either side; it also ends when either program leaves.
@@ -446,7 +441,6 @@ and could try passwords against them offline: use a long random one. A typed `--
 | Option | What it does |
 |---|---|
 | `--get-config [sh\|powershell]` | print one line that starts amsg with the same settings and passwords (section 1) |
-| `--setup-wizard` | questions, then the command line for each computer; can start this side (section 1) |
 | `--version` | print the version and the commit this build was made from, then exit. With `--check` it asks GitHub if that is the newest commit (exit code 0: up to date, 1: not, or it could not tell) |
 | `--help`, `-h` | the commands of the keyboard (inside an agent: the agent's tools only). `--agent-help` always prints the agent's |
 | `--name N` | your name in the channel (default: `USERNAME` or `USER`, else `member`). The host makes names unique (`bob`, `bob2`) |
@@ -467,13 +461,13 @@ and could try passwords against them offline: use a long random one. A typed `--
 | `--agent-model M` | the model a later `--spawn` without one uses |
 | `--agent-cmd path` | the `claude` program when it is not in the PATH |
 | `--agent-tools Read,Glob` | give the agent more built in Claude Code tools than its channel tools (on purpose; then set `--agent-dir`). `Bash` also asks for `PowerShell` on Windows |
-| `--agent-allow ask\|all` | `ask` (default): your agent asks before commands and changes (and before reading outside its folder), answered with `--yes tool` / `--no tool`; no answer in 10 minutes is a no. `all`: no questions. With no keyboard (`--headless`, `--ask`) `ask` refuses, so a headless device that should act needs `all`. A rule such as `Bash(git:*)` in `--agent-tools` is allowed without a question |
+| `--allow ask\|all` (also `--agent-allow`) | `ask` (default): your agent asks before commands and changes (and before reading outside its folder), answered with `--yes tool` / `--no tool`; no answer in 10 minutes is a no. `all`: no questions. With no keyboard (`--headless`, `--ask`) `ask` refuses, so a headless device that should act needs `all`. A rule such as `Bash(git:*)` in `--agent-tools` is allowed without a question |
 | `--agent-dir DIR` | the agent's working folder, and the only folder its `send` tool sends from (default `agent_files`) |
 | `--agent-trust ask|members|a,b` | how far the agent believes what other members write (section 11) |
 | `--listen mentions|all|none` | what the channel passes to the agent without being asked (default `mentions`) |
 | `--allow-remote-agent` | say yes to every request of another member (start or end your agent, run a slash command on it): it spends your Claude Code usage |
 | `--prompts file` / `--prompt trigger=text` | your own prompts for your agent, all from one file or one at a time (`=@file` reads one from a file); section 11 |
-| `--embed name [model]` / `--embed-allow ask|read|edit|all` / `--embed-dir folder` | the agent of that member works here (section 11) |
+| `--embed name [model]` / `--allow ask|read|edit|all` (also `--embed-allow`) / `--embed-dir folder` | the agent of that member works here (section 11) |
 | `--ask "task"` | one line for the agent (`--embed` or `--agent`), print the answer, end: exit code 0 answered, 1 not |
 | `--lend name` | (repeatable) that name borrows an agent from this device without asking; needs a password |
 | `--owner-password P` / `--control device` | the second secret (or `AMSG_OWNER_PASSWORD`) / a device that may ask you to prove it (section 11) |
