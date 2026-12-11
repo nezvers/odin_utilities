@@ -51,6 +51,8 @@ What a program wrote is printed when `mux run-shell` was typed in a shell, else 
 
 What a command prints (`list-windows`, `show-options`, `run-shell`, the errors of a configuration file) is shown in the status line when it is one line. A longer answer opens over the active pane, from its first line, as in copy mode: the same keys scroll, search and copy, `q` closes it, and later answers go under it. The program goes on running underneath. (tmux opens the view for one line too.)
 
+`status-keys vi` gives the command prompt tmux's vi keys (Escape for the command keys, shown in `message-command-style`). `set-titles on` names the terminal after `set-titles-string`.
+
 The status line has `status-left`, the window list and `status-right` (by default the pane's title, the time and the date), cut to `status-left-length` and `status-right-length`. The times are `strftime`'s (`%H:%M %d-%b-%y`, English names), also in `display-message` and through `#{t:session_created}`; it is drawn again every `status-interval` seconds (15, so a clock with `%S` wants `set -g status-interval 1`). Colours and styles are tmux's (`fg=#89b4fa,bg=black,bold`; names, `colour0` to `colour255`, `#rrggbb`, not the names of X11 or themes), in `status-style`, `status-left-style`, `status-right-style`, `window-status-style`, `window-status-current-style`, `window-status-last-style`, `message-style` and as `#[...]` inside of a format; a style with a word that is none is left out as a whole. `status-justify` places the window list, `status-position top` puts the line over the window. The borders between panes are in `pane-border-style`, every side of the active pane in `pane-active-border-style` (green, yellow while it is in copy mode); two panes share their one border, so each has the half of it. Where borders meet they join as in tmux (`├ ┤ ┬ ┴ ┼`). `pane-border-lines` is `single`, `double`, `heavy`, `simple` (`- | +`), `number` (the number of the pane) or `spaces`; `pane-border-indicators` is `colour` (the halves above), `arrows` (arrows pointing into the active pane), `both` or `off` (the whole shared border). 
 `#(command)` in a format runs the command (`cmd.exe` on Windows, `/bin/sh` elsewhere) beside the server and shows the last line it printed:
 
@@ -164,10 +166,9 @@ Every option of tmux 3.6 can be set and shown, so that a tmux configuration load
 
 | Area | Options |
 |---|---|
-| Colours and looks | `cursor-colour`, `cursor-style`, `fill-character`, `message-command-style`, `message-line`, `prompt-cursor-colour`, `prompt-cursor-style`, `pane-status-style`, `pane-status-current-style`, `session-status-style`, `session-status-current-style` |
-| Keys and typing | `key-table`, `status-keys`, `xterm-keys`, `extended-keys`, `extended-keys-format`, `backspace`, `escape-time`, `prefix-timeout`, `assume-paste-time` |
+| Colours and looks | `cursor-colour`, `cursor-style`, `fill-character`, `message-line`, `prompt-cursor-colour`, `prompt-cursor-style`, `pane-status-style`, `pane-status-current-style`, `session-status-style`, `session-status-current-style` |
+| Keys and typing | `key-table`, `xterm-keys`, `extended-keys`, `extended-keys-format`, `backspace`, `escape-time`, `prefix-timeout`, `assume-paste-time` |
 | What programs may do | `allow-passthrough`, `allow-rename`, `allow-set-title`, `alternate-screen`, `scroll-on-clear`, `focus-events`, `input-buffer-size`, `variation-selector-always-wide` |
-| The terminal outside | `set-titles`, `set-titles-string` |
 | Sizes with several clients | `window-size`, `aggressive-resize`, `other-pane-width`, `other-pane-height` |
 | Popups, scrollbars, menus (there are no popups or scrollbars) | `popup-style`, `popup-border-style`, `popup-border-lines`, `pane-scrollbars`, `pane-scrollbars-style`, `pane-scrollbars-position`, `menu-border-lines` |
 | Other | `automatic-rename-format`, `default-client-command`, `editor`, `history-file`, `prompt-history-limit`, `message-limit`, `lock-command`, `lock-after-time` |
