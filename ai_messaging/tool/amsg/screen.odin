@@ -98,6 +98,7 @@ Screen :: struct {
     question: [QUESTION_MAX]u8,                          // the box the session printed, for the modal
     question_length: int,
     question_open: bool,
+    stamp_next: bool,                                    // the next plain line gets the time in front (`ScreenStamp`)
     settings_open: bool,                                 // the settings page is shown (`ScreenSettings`)
     settings: SettingsState,
     buttons: [9]widgets.ButtonState,                     // 0..5: two for each waiting request (`ScreenAsks`), 6..8: the answers of the question box
@@ -509,6 +510,10 @@ ScreenLine :: proc(line: string, agent: bool = false) {
     escaped: string = MarkupEscape(clean)
     if color != "" {
         escaped = fmt.tprintf("[%s]%s[/]", color, escaped)
+    }
+    if scr.stamp_next {
+        scr.stamp_next = false
+        escaped = fmt.tprintf("[dim]%s[/] %s", ClockNow(), escaped)
     }
     widgets.LogAppend(&scr.log, escaped)
 }
@@ -1108,6 +1113,13 @@ ScreenSubmit :: proc(text: string) {
     HistoryAdd(text)
     widgets.TextAreaSet(&scr.input, "")
     widgets.LogFollow(&scr.log)
+}
+
+// The next line printed by the program (a message of a member, not of an agent) starts with the time. Only for the screen.
+ScreenStamp :: proc() {
+    if scr.active {
+        scr.stamp_next = true
+    }
 }
 
 // "14:02": the time of day on this machine's clock. The offset of the time zone is asked for again every ten minutes (it changes with summer time).
@@ -2394,4 +2406,31 @@ ScreenClockTest :: proc(t: ^testing.T) {
     testing.expect(t, strings.has_prefix(first, "[dim]") && strings.contains(first, "[/] [") && strings.contains(first, "> hello"), first)
     testing.expect(t, !strings.has_prefix(widgets.LogText(&scr.log, count - 1), "[dim]"))
     testing.expect(t, strings.contains(widgets.LogText(&scr.log, count - 1), "> second line"))
+}
+
+// A message of a member gets the time of arrival on its first line; what an agent says (`ScreenAgentBegin`), notes and every other line do not.
+@(test)
+ScreenStampReceivedTest :: proc(t: ^testing.T) {
+    sync.mutex_guard(&scr_lock)
+    widgets.LogInit(&scr.log, scr.log_data[:], scr.log_entries[:])
+    scr.partial_length = 0
+    scr.active = true
+    defer scr.active = false
+    ScreenStamp()
+    ScreenWrite("<bob> hi [there]\nsecond\n")
+    ScreenWrite("* joined\n")
+    ScreenAgentBegin("<bob's agent> ", "")
+    ScreenWrite("<bob's agent> answer\n")
+    ScreenAgentEnd()
+    count: int = widgets.LogCount(&scr.log)
+    first: string = widgets.LogText(&scr.log, 0)
+    testing.expect(t, strings.has_prefix(first, "[dim]") && strings.has_suffix(first, "[/] <bob> hi [[there]"), first)
+    testing.expect_value(t, widgets.LogText(&scr.log, 1), "second")
+    testing.expect_value(t, widgets.LogText(&scr.log, 2), "[dim]* joined[/]")
+    for i in 3 ..< count {
+        line: string = widgets.LogText(&scr.log, i)
+        at: int = strings.index(line, "[dim]")
+        testing.expect(t, at < 0 || at + 5 >= len(line) || line[at + 5] < '0' || line[at + 5] > '9', line)     // no time in front
+    }
+    scr.stamp_next = false
 }
