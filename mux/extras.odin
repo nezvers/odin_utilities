@@ -229,6 +229,12 @@ PrefixKeysTest :: proc(t: ^testing.T) {
     // the messages, the newest first
     MessageLog(&sv, "one")
     MessageLog(&sv, "two")
+    CommandRunText(&c, "set -s message-limit 1")
+    MessageLog(&sv, "three")
+    testing.expect_value(t, sv.message_count, 1)
+    CommandRunText(&c, "set -s message-limit 1000")
+    MessageLog(&sv, "one")
+    MessageLog(&sv, "two")
     Run(t, &c, "show-messages")
     testing.expect(t, strings.index(c.message, "two") < strings.index(c.message, "one"), c.message)
 }
