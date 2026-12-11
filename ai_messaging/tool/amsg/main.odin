@@ -1,7 +1,7 @@
 // amsg: a terminal member of an ai_messaging channel. Humans type in it, and each terminal can have a private AI agent (Claude Code) that
 // works for the person at the keyboard: this is the part that talks to the channel, to the person and to the agent.
 //
-//   amsg <channel> [--name N] [--dir received] [--auto-accept] [--host | --guest] [--no-lan] [--stun] [--max-mb N]
+//   amsg [<channel>] [--name N] [--dir received] [--auto-accept] [--host | --guest] [--no-lan] [--stun] [--max-mb N]
 //                  [--json] [--exclude name]... [--include-git] [--keep-exec] [--derp [N]] [--derp-host name] [--derp-only] [--auto-reconnect]
 //                  [--agent [model]] [--agent-model M] [--agent-cmd claude] [--agent-tools Read,Glob] [--agent-allow ask|all] [--agent-dir agent_files]
 //                  [--listen mentions|all|none] [--agent-trust ask|members|name,name] [--allow-remote-agent]
@@ -79,6 +79,9 @@ compact_mode: bool                        // --compact, or run by an agent: ques
 verbose: bool                            // --verbose: also what happens by itself (joins, statuses, what the agent uses)
 auto_reconnect: bool
 reopen_requested: bool
+current: ai.MessengerConfig              // what the channel is opened with now; `--name`, `--channel` and `--password` typed change it
+idle: bool                               // no group: the program runs, the messenger is not open (started without a group, or `--leave`)
+leave_requested: bool
 excludes: [MAX_EXCLUDES]string
 exclude_count: int
 own_prompts: ^ai.Prompts
@@ -411,7 +414,7 @@ main :: proc() {
         }
         headless = true                                      // one line in, the answer out: the standard input is nobody's
     }
-    if config.channel == "" {
+    if config.channel == "" && (headless || ask_text != "") {
         fmt.eprintln("amsg --help lists everything. usage: amsg <channel> [--name N] [--dir received] [--auto-accept] [--host | --guest] [--no-lan] [--stun] [--max-mb N] [--json] [--exclude name] [--include-git] [--keep-exec] [--derp [N] | --derp-host name] [--derp-only] [--auto-reconnect] [--password P] [--agent [model]] [--agent-model M] [--agent-cmd claude] [--agent-tools Read,Glob] [--agent-dir agent_files] [--listen mentions|all|none] [--agent-trust ask|members|name,name] [--allow-remote-agent]")
         Exit(2)
     }
@@ -478,11 +481,19 @@ main :: proc() {
         Exit(2)
     }
     m: ^ai.Messenger = new(ai.Messenger)
-    if !ai.MessengerOpen(m, config, p2p.LinkNow()) {
+    config.name = strings.clone(config.name)             // typed names replace it later, and the screen shows it while no group is open
+    current = config
+    if config.channel == "" {
+        idle = true
+        m.phase = .CLOSED
+        m.config.name = config.name
+        Info("no group yet: --channel <name> joins one (--name <name> changes who you are, --password <text> sets the password of the group)")
+    } else if !ai.MessengerOpen(m, config, p2p.LinkNow()) {
         Eprintln("cannot open the UDP socket")
         Exit(1)
+    } else {
+        Detail(fmt.tprintf("channel \"%s\" as %s, finding addresses%s...", config.channel, config.name, " and looking for a host" if config.role != .HOST else ""))
     }
-    Detail(fmt.tprintf("channel \"%s\" as %s, finding addresses%s...", config.channel, config.name, " and looking for a host" if config.role != .HOST else ""))
     launch.messenger.derp_server = config.derp_server        // the relay that was picked
     session = new(ai.Session)
     if !ai.SessionInit(session, m, session_config) {
@@ -508,7 +519,7 @@ main :: proc() {
         embed_again, embed_again_name, embed_again_model = ask_text == "", embed_name, embed_model
     }
     ask_since = p2p.LinkNow()
-    Loop(m, config)
+    Loop(m)
 }
 
 // ============================================================ --get-config
@@ -820,7 +831,8 @@ ShowEventJson :: proc(m: ^ai.Messenger, event: ^ai.Event, text: string, name: st
 
 // ============================================================ the loop and the commands
 
-Loop :: proc(m: ^ai.Messenger, config: ai.MessengerConfig) {
+Loop :: proc(m: ^ai.Messenger) {
+    config: ^ai.MessengerConfig = &current
     announced_code: bool
     close_at: i64
     reconnect_at: i64
@@ -841,12 +853,30 @@ Loop :: proc(m: ^ai.Messenger, config: ai.MessengerConfig) {
                 Info("the host is gone: rejoining the channel by itself in a moment (whoever is first takes over as the host)")
             }
         }
+        if leave_requested {
+            leave_requested, reopen_requested, reconnect_at = false, false, 0
+            if !idle {
+                ai.MessengerClose(m)
+                idle = true
+                Info("left the group")
+            }
+            m.config.channel = ""
+            m.config.name = current.name
+            current.channel = ""
+        }
+        if reopen_requested && current.channel == "" {
+            reopen_requested = false
+            Info("no group yet: --channel <name>")
+        }
         if reopen_requested || reconnect_at != 0 && now >= reconnect_at {
             reopen_requested = false
             reconnect_at = 0
             Detail("reconnecting to the channel...")
-            ai.MessengerClose(m)
-            if !ai.MessengerOpen(m, config, now) {
+            if !idle {
+                ai.MessengerClose(m)
+            }
+            idle = false
+            if !ai.MessengerOpen(m, config^, now) {
                 Info("cannot reopen the socket")
                 Exit(1)
             }
@@ -858,14 +888,17 @@ Loop :: proc(m: ^ai.Messenger, config: ai.MessengerConfig) {
                 Info(message)
             }
         }
-        ai.MessengerUpdate(m, now)
-        for {
-            event, ok := ai.MessengerPoll(m)
-            if !ok {
-                break
+        for !idle {
+            ai.MessengerUpdate(m, now)
+            for {
+                event, ok := ai.MessengerPoll(m)
+                if !ok {
+                    break
+                }
+                ai.SessionOnEvent(session, &event, now)
+                ShowEvent(m, &event)
             }
-            ai.SessionOnEvent(session, &event, now)
-            ShowEvent(m, &event)
+            break
         }
         if autostart_agent && ai.MessengerReady(m) {
             autostart_agent = false
@@ -893,7 +926,7 @@ Loop :: proc(m: ^ai.Messenger, config: ai.MessengerConfig) {
                 close_at = now + 1500
             } else if now >= close_at {
                 ai.SessionClose(session, now)
-                ai.MessengerClose(m)
+                if !idle { ai.MessengerClose(m) }
                 Exit(0)
             }
         }
@@ -956,12 +989,52 @@ AskStep :: proc(m: ^ai.Messenger, now: i64) {
             ai.MessengerUpdate(m, p2p.LinkNow())
             time.sleep(5 * time.Millisecond)
         }
-        ai.MessengerClose(m)
+        if !idle { ai.MessengerClose(m) }
         Exit(code)
     }
 }
 
 // A tool command is "--" and a letter ("--send"); "---", "-- note", "/help" and a leading space are ordinary text.
+// `--name N` (the name changes: the group is joined again under it), `--channel C` (leaves the group there is and joins C), `--password P`
+// (joins again with it), `--leave` (no group). Nothing is opened until a channel is known.
+ChangeGroup :: proc(m: ^ai.Messenger, line: string) {
+    word, _, value := strings.partition(line, " ")
+    value = strings.trim_space(value)
+    if word == "--leave" {
+        leave_requested = true
+        return
+    }
+    if value == "" || strings.contains_any(value, " \t") {
+        Info(fmt.tprintf("usage: %s <one word>", word))
+        return
+    }
+    switch word {
+    case "--name":
+        current.name = strings.clone(value)
+        launch.messenger.name = current.name
+        if idle {
+            m.config.name = current.name
+            Info(fmt.tprintf("you are %s", value))
+            return
+        }
+    case "--channel":
+        current.channel = strings.clone(value)
+        launch.messenger.channel = current.channel
+        if idle {
+            m.config.name = current.name
+        }
+    case "--password":
+        current.password = strings.clone(value)
+        launch.messenger.password = current.password
+        if idle {
+            Info("the password is set for the next group")
+            return
+        }
+    }
+    reopen_requested = true
+    Info(fmt.tprintf("joining %s as %s...", current.channel, current.name))
+}
+
 IsToolCommand :: proc(raw: string) -> bool {
     if len(raw) < 3 || raw[0] != '-' || raw[1] != '-' {
         return false
@@ -1032,7 +1105,7 @@ Command :: proc(m: ^ai.Messenger, raw: string, now: i64) {
     case line == "":
     case line == "--quit":
         ai.SessionClose(session, now)
-        ai.MessengerClose(m)
+        if !idle { ai.MessengerClose(m) }
         Exit(0)
     case strings.has_prefix(line, "--group_msg ") || strings.has_prefix(line, "--group "):
         Say(m, ai.ALL, strings.trim_space(line[strings.index_byte(line, ' ') + 1:]), now)
@@ -1189,6 +1262,8 @@ Command :: proc(m: ^ai.Messenger, raw: string, now: i64) {
         ShowCode(m, "your code")
     case line == "--reconnect":
         reopen_requested = true
+    case strings.has_prefix(line, "--name ") || strings.has_prefix(line, "--channel ") || strings.has_prefix(line, "--password ") || line == "--leave":
+        ChangeGroup(m, line)
     case line == "--who":
         for id in 0 ..< ai.MAX_MEMBERS {
             name: string = ai.MessengerName(m, u8(id))

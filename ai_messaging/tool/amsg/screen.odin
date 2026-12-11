@@ -798,7 +798,7 @@ ScreenStatus :: proc(m: ^ai.Messenger, area: tui.Rect) {
         }
     }
     left: [3]string = {
-        fmt.tprintf("%s @ %s", m.config.name, m.config.channel),
+        fmt.tprintf("%s @ %s", m.config.name, m.config.channel if m.config.channel != "" else "no group"),
         fmt.tprintf("%d %s", members, "member" if members == 1 else "members"),
         agent,
     }
