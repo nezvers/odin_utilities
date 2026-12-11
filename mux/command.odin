@@ -327,6 +327,7 @@ CommandContext :: struct {
     message: string,                                     // the last error or answer, in temp memory
     copied: string,                                      // what a copy command took, for the client's clipboard (temp memory)
     mouse: MouseState,                                   // the client's buttons and clicks (`mouse.odin`)
+    waiting: int,                                        // the waiter of a `wait-for` that holds up the commands, + 1 (0: none does)
     popup: Popup,                                        // the client's `display-popup`, while it is open
     prompt: Prompt,                                      // the client's `command-prompt` or `confirm-before`, while it is open
     tree: Tree,                                          // the client's `choose-tree`, while it is open
@@ -588,6 +589,7 @@ CommandRunText :: proc(c: ^CommandContext, text: string) -> bool {
     }
     more: bool = c.more
     defer c.more = more
+    c.waiting = 0
     HooksEnter(c)
     defer HooksLeave(c)
     for i in 0 ..< count {
@@ -595,6 +597,10 @@ CommandRunText :: proc(c: ^CommandContext, text: string) -> bool {
         c.more = more || i < count - 1
         if !CommandRun(c, words[range.first:range.first + range.count]) {
             return false
+        }
+        if c.waiting > 0 {                               // the rest runs when the wait is over
+            WaitKeepRest(c, words[:], commands[i + 1:count])
+            break
         }
     }
     return true
@@ -630,7 +636,7 @@ CommandRun :: proc(c: ^CommandContext, words: []string) -> bool {
     }
     if c.session == nil && c.server != nil {
         switch words[0] {
-        case "set-hook", "show-hooks", "new-session", "new", "kill-server", "list-sessions", "ls", "bind-key", "bind", "unbind-key", "unbind", "source-file", "source", "set-option", "set", "set-window-option", "setw", "show-options", "show", "set-environment", "setenv", "show-environment", "showenv", "if-shell", "if", "run-shell", "run", "list-keys", "lsk":
+        case "set-hook", "show-hooks", "new-session", "new", "kill-server", "list-sessions", "ls", "bind-key", "bind", "unbind-key", "unbind", "source-file", "source", "set-option", "set", "set-window-option", "setw", "show-options", "show", "set-environment", "setenv", "show-environment", "showenv", "if-shell", "if", "run-shell", "run", "list-keys", "lsk", "wait-for", "wait":
         case:
             c.message = "no sessions" if CommandKnown(words[0]) else fmt.tprintf("unknown command: %s", words[0])
             return false
@@ -665,7 +671,7 @@ CommandRun :: proc(c: ^CommandContext, words: []string) -> bool {
 CommandKnown :: proc(name: string) -> bool {
     NAMES :: " new-window neww select-window selectw next-window next previous-window prev last-window last kill-window killw rename-window renamew resize-window resizew " +
         "split-window splitw kill-pane killp select-pane selectp resize-pane resizep kill-session rename-session rename has-session has switch-client switchc copy-mode " +
-        "send-keys send paste-buffer pasteb set-buffer setb show-buffer showb load-buffer loadb save-buffer saveb capture-pane capturep pipe-pane pipep display-popup popup clear-history clearhist list-clients lsc list-buffers lsb delete-buffer deleteb show-messages showmsgs clock-mode choose-buffer choose-client display-menu menu respawn-pane respawnp respawn-window respawnw find-window findw command-prompt confirm-before confirm display-message display list-windows lsw " +
+        "send-keys send paste-buffer pasteb set-buffer setb show-buffer showb load-buffer loadb save-buffer saveb capture-pane capturep pipe-pane pipep display-popup popup wait-for wait clear-history clearhist list-clients lsc list-buffers lsb delete-buffer deleteb show-messages showmsgs clock-mode choose-buffer choose-client display-menu menu respawn-pane respawnp respawn-window respawnw find-window findw command-prompt confirm-before confirm display-message display list-windows lsw " +
         "list-panes lsp show-window-options showw detach-client detach attach-session attach select-layout selectl next-layout nextl previous-layout prevl " +
         "swap-pane swapp rotate-window rotatew last-pane lastp break-pane breakp join-pane joinp move-pane movep move-window movew swap-window swapw send-prefix refresh-client refresh choose-tree list-keys lsk display-panes displayp " +
         "new-session new kill-server list-sessions ls bind-key bind unbind-key unbind source-file source set-option set set-window-option setw show-options show set-environment setenv show-environment showenv if-shell if run-shell run set-hook show-hooks "
@@ -757,6 +763,8 @@ CommandRunOne :: proc(c: ^CommandContext, words: []string) -> bool {
         return CmdSendKeys(c, args)
     case "paste-buffer", "pasteb":
         return CmdPasteBuffer(c, args)
+    case "wait-for", "wait":
+        return CmdWaitFor(c, args)
     case "display-popup", "popup":
         return CmdDisplayPopup(c, args)
     case "pipe-pane", "pipep":

@@ -33,6 +33,7 @@ Server :: struct {
     buffer_names: [PASTE_BUFFERS_MAX]string,             // `buffer3` for the server's own, else the one given
     buffer_automatic: [PASTE_BUFFERS_MAX]bool,           // the server named it: it counts for `buffer-limit` and can be the top one
     buffer_number: int,                                  // of the next one the server names
+    listing_buffer: int,                                 // the same for `list-buffers`: the index of the buffer + 1
     listing_client: int,                                 // the slot + 1 of the client `list-clients` expands its format for
     detach: [SERVER_CLIENTS_MAX]bool,                    // `detach-client -t`: the daemon sends these away
     alerts: [ALERTS_MAX]Alert,                           // what `AlertsCheck` found for the clients
@@ -47,6 +48,7 @@ Server :: struct {
     hook: ^HookEvent,                                    // the one whose commands are running, for formats
     allocator: mem.Allocator,
     client_table: [KEY_TABLE_NAME_MAX]u8,                // of the client being drawn or served (`ClientSeen`)
+    waits: Waits,                                        // `wait-for`
     client_table_length: int,
     client_prefix: bool,                                 // that client is in another table than its default one (tmux's `client_prefix`)
 }
@@ -351,6 +353,7 @@ ServerDestroy :: proc(sv: ^Server) {
         ServerKillSession(sv, s)
     }
     JobsDestroy(sv)                                      // after the panes: their pipes are closed
+    WaitsDestroy(sv)
     OptionsDestroy(&sv.global)
     EnvironmentDestroy(&sv.environment)
     PromptHistoryDestroy(sv)

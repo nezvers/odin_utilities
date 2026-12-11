@@ -68,9 +68,11 @@ ClientCommand :: proc(conn: IpcConn, text: string, input: string = "") -> (answe
     self.input = input
     WireSend(&w, .COMMAND, CommandPayload(text, self))
     started: time.Time = time.now()
-    for time.since(started) < 10 * time.Second {
+    waiting: bool                                        // `wait-for`: there is no time limit then
+    for waiting || time.since(started) < 10 * time.Second {
         WirePoll(&w)
         kind, payload, has := WireNext(&w)
+        waiting = waiting || (has && kind == .WAITING)
         if has && kind == .REPLY && len(payload) > 0 {
             if len(payload) == 1 || payload[0] == 2 {
                 return string(payload[1:]), payload[0] != 0
@@ -80,7 +82,10 @@ ClientCommand :: proc(conn: IpcConn, text: string, input: string = "") -> (answe
         if w.dead {
             break
         }
-        IpcSleep(2)
+        IpcSleep(10 if waiting else 2)
+    }
+    if waiting {
+        return "", true                                  // the server ended: tmux lets who waits go
     }
     return "the server does not answer\n", false
 }
