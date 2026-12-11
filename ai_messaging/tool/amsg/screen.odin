@@ -96,6 +96,8 @@ Screen :: struct {
     question: [QUESTION_MAX]u8,                          // the box the session printed, for the modal
     question_length: int,
     question_open: bool,
+    settings_open: bool,                                 // the settings page is shown (`ScreenSettings`)
+    settings: SettingsState,
     buttons: [9]widgets.ButtonState,                     // 0..5: two for each waiting request (`ScreenAsks`), 6..8: the answers of the question box
 
     history: [HISTORY_SLOTS][HISTORY_ENTRY]u8,
@@ -600,7 +602,9 @@ ScreenFrame :: proc(m: ^ai.Messenger) {
         widgets.UiFocus(ui, &scr.log)
     }
     widgets.LogView(ui, log_area, &scr.log, {wrap = .WORD, markup = true, scrollbar = true, hang = 2})    // under "● " and "> "
-    widgets.UiFocus(ui, &scr.input)
+    if !scr.settings_open {
+        widgets.UiFocus(ui, &scr.input)
+    }
 
     tui.TuiFill(t, separator, '─', ui.theme.muted)
     if under.height > 0 {
@@ -622,6 +626,8 @@ ScreenFrame :: proc(m: ^ai.Messenger) {
 
     if asking {
         ScreenModal(m, tui.TuiScreenRect(t))
+    } else if scr.settings_open {
+        ScreenSettings(tui.TuiScreenRect(t))
     } else {
         ScreenInput(input_area, false)
         ScreenPopup(input_area)
@@ -1128,6 +1134,171 @@ QuestionSplit :: proc(text: string) -> QuestionParts {
         }
     }
     return parts
+}
+
+// ---- the settings page ------------------------------------------------------------------------------------------------------------------------------
+
+SETTINGS_TEXT :: 96
+
+SettingsState :: struct {
+    name, group, password: widgets.TextInputState,
+    name_text, group_text, password_text: [SETTINGS_TEXT]u8,
+    role: widgets.SelectState,
+    lan, stun, relay, accept, rejoin, verbose: bool,
+    buttons: [3]widgets.ButtonState,
+    message: [160]u8,                                    // what is wrong with the last attempt
+    message_length: int,
+}
+
+@(rodata)
+SETTINGS_ROLES := []string{"Automatic: join, or host when nobody is there", "Host: always the host", "Guest: only join"}
+@(rodata)
+SETTINGS_ROLE_VALUES := [3]ai.Role{.AUTO, .HOST, .GUEST}
+
+// Opens the page with what the program uses now.
+SettingsOpen :: proc() {
+    s: ^SettingsState = &scr.settings
+    widgets.TextInputInit(&s.name, s.name_text[:])
+    widgets.TextInputInit(&s.group, s.group_text[:])
+    widgets.TextInputInit(&s.password, s.password_text[:])
+    widgets.TextInputSet(&s.name, current.name)
+    widgets.TextInputSet(&s.group, current.channel)
+    widgets.TextInputSet(&s.password, current.password)
+    s.role = {}
+    for role, index in SETTINGS_ROLE_VALUES {
+        if role == current.role {
+            s.role.selected = index
+        }
+    }
+    s.lan, s.stun, s.relay, s.accept, s.rejoin, s.verbose = current.lan, current.use_stun, relay_wanted, current.auto_accept, auto_reconnect, verbose
+    s.message_length = 0
+    scr.settings_open = true
+    if idle {
+        widgets.UiFocus(&scr.ui, &s.group)
+    } else {
+        widgets.UiFocus(&scr.ui, &s.name)
+    }
+}
+
+// What the page says is used from now on; a changed group, name, password or way of finding the others joins again. False: not accepted.
+@(private = "file")
+SettingsApply :: proc() -> bool {
+    s: ^SettingsState = &scr.settings
+    name: string = strings.trim_space(widgets.TextInputText(&s.name))
+    group: string = strings.trim_space(widgets.TextInputText(&s.group))
+    password: string = widgets.TextInputText(&s.password)
+    reject :: proc(s: ^SettingsState, text: string) -> bool {
+        s.message_length = copy(s.message[:], text)
+        return false
+    }
+    if name == "" || strings.contains_any(name, " \t") {
+        return reject(s, "the name is one word")
+    }
+    if strings.contains_any(group, " \t") {
+        return reject(s, "the group is one word (or empty: no group)")
+    }
+    role: ai.Role = SETTINGS_ROLE_VALUES[clamp(s.role.selected, 0, len(SETTINGS_ROLE_VALUES) - 1)]
+    changed: bool = name != current.name || group != current.channel || password != current.password || role != current.role ||
+        s.lan != current.lan || s.stun != current.use_stun || s.relay != relay_wanted || s.accept != current.auto_accept
+    if name != current.name {
+        current.name = strings.clone(name)
+    }
+    if group != current.channel {
+        current.channel = strings.clone(group)
+        ChannelSeen(group)
+    }
+    if password != current.password {
+        current.password = strings.clone(password)
+    }
+    current.role, current.lan, current.use_stun, current.auto_accept = role, s.lan, s.stun, s.accept
+    relay_wanted = s.relay
+    if !relay_wanted {
+        current.derp_server = 0
+    }
+    auto_reconnect, verbose = s.rejoin, s.verbose
+    launch.messenger = current
+    launch.auto_reconnect, launch.verbose, launch.relay = auto_reconnect, verbose, relay_wanted
+    switch {
+    case group == "":
+        leave_requested = !idle
+    case changed || idle:
+        reopen_requested = true
+    }
+    return true
+}
+
+@(private = "file")
+ScreenSettings :: proc(screen: tui.Rect) {
+    ui: ^widgets.Ui = &scr.ui
+    s: ^SettingsState = &scr.settings
+    width: int = clamp(screen.width - 2, 30, 70)
+    height: int = clamp(screen.height - 2, 8, 18)
+    area: tui.Rect = {screen.x + (screen.width - width) / 2, screen.y + (screen.height - height) / 2, width, height}
+    inner: tui.Rect = widgets.Modal(ui, area, &scr.settings_open, "amsg settings")
+    label_width: int = 11
+    field_x: int = inner.x + label_width
+    field_width: int = max(inner.width - label_width, 4)
+    y: int = inner.y
+    apply: bool
+    row :: proc(inner: tui.Rect, y: int, label: string) {
+        widgets.TextDraw(&scr.terminal, inner.x, y, label, scr.ui.theme.muted, 10)
+    }
+    row(inner, y, "Name")
+    widgets.TextInput(ui, {field_x, y, field_width, 1}, &s.name, {placeholder = "one word"})
+    apply ||= s.name.submitted
+    y += 1
+    row(inner, y, "Group")
+    widgets.TextInput(ui, {field_x, y, field_width, 1}, &s.group, {placeholder = "the name of the group to join"})
+    apply ||= s.group.submitted
+    y += 1
+    row(inner, y, "Password")
+    widgets.TextInput(ui, {field_x, y, field_width, 1}, &s.password, {placeholder = "optional, the same for everybody", mask = '•'})
+    apply ||= s.password.submitted
+    y += 1
+    row(inner, y, "Role")
+    widgets.Select(ui, {field_x, y, field_width, 1}, SETTINGS_ROLES, &s.role)
+    y += 2
+    checks: [6]struct {
+        label: string,
+        value: ^bool,
+    } = {
+        {"Find others on this network", &s.lan}, {"Put the public address in the code", &s.stun}, {"Find others over the internet (a free relay)", &s.relay},
+        {"Accept files without asking", &s.accept}, {"Join again by itself when the host is lost", &s.rejoin}, {"Show everything that happens", &s.verbose},
+    }
+    for check in checks {
+        widgets.Checkbox(ui, {inner.x, y, inner.width, 1}, check.label, check.value)
+        y += 1
+    }
+    y += 1
+    labels: [3]string = {" Connect ", " Leave group ", " Close "}
+    x: int = inner.x
+    for label, index in labels {
+        button_width: int = len(label) + 2
+        if widgets.Button(ui, {x, y, button_width, 1}, label, &s.buttons[index]) {
+            switch index {
+            case 0:
+                apply = true
+            case 1:
+                leave_requested = true
+                scr.settings_open = false
+            case 2:
+                scr.settings_open = false
+            }
+        }
+        x += button_width + 1
+    }
+    y += 1
+    if s.message_length > 0 {
+        widgets.TextDraw(&scr.terminal, inner.x, y, string(s.message[:s.message_length]), ui.theme.invalid, inner.width)
+    } else {
+        widgets.TextDraw(&scr.terminal, inner.x, y, "Tab: next   Enter: connect   Esc: close   --settings: back", ui.theme.muted, inner.width)
+    }
+    if apply {
+        s.message_length = 0
+        if SettingsApply() {
+            scr.settings_open = false
+        }
+    }
 }
 
 ASKS_MAX :: 3
@@ -1647,4 +1818,62 @@ ScreenModalButtonsTest :: proc(t: ^testing.T) {
     }
     scr.question_length = 0
     scr.terminal = {}
+}
+
+// The settings page: typing a group and pressing Enter applies it and asks for the connection; a bad name is refused and the page stays.
+@(test)
+ScreenSettingsTest :: proc(t: ^testing.T) {
+    sync.mutex_guard(&scr_lock)
+    @(static)
+    memory: tui.MemoryBackend
+    tui.MemoryBackendInit(&memory, 80, 24)
+    defer tui.MemoryBackendDestroy(&memory)
+    _, ok := tui.TuiInit(&scr.terminal, {
+        backend = tui.TuiMemoryBackend(&memory), options = tui.OPTIONS_DEFAULT,
+        cells = scr.cells[:], output = scr.output[:], events = scr.events[:], paste = scr.paste[:], clusters = scr.clusters[:], links = scr.links[:],
+    })
+    testing.expect(t, ok)
+    widgets.UiInit(&scr.ui, &scr.terminal)
+    saved_current, saved_idle := current, idle
+    defer {
+        current, idle = saved_current, saved_idle
+        reopen_requested = false
+        scr.settings_open = false
+        scr.terminal = {}
+    }
+    current = {name = "alice", lan = true, role = .AUTO}
+    idle = true
+    reopen_requested = false
+    SettingsOpen()
+    frame :: proc() {
+        tui.TuiClear(&scr.terminal)
+        widgets.UiBegin(&scr.ui)
+        ScreenSettings(tui.TuiScreenRect(&scr.terminal))
+        widgets.UiEnd(&scr.ui)
+    }
+    frame()
+    buffer: [512]byte
+    shown: bool
+    for y in 0 ..< 24 {
+        shown ||= strings.contains(tui.TuiRowText(&scr.terminal, y, buffer[:]), "amsg settings")
+    }
+    testing.expect(t, shown)
+    for character in "team" {
+        tui.TuiPushEvent(&scr.terminal, tui.Key{code = .CHARACTER, character = character})
+    }
+    tui.TuiPushEvent(&scr.terminal, tui.Key{code = .ENTER})
+    frame()
+    testing.expect_value(t, current.channel, "team")
+    testing.expect_value(t, current.name, "alice")
+    testing.expect(t, reopen_requested)
+    testing.expect(t, !scr.settings_open)
+    // a name with a space is refused
+    reopen_requested = false
+    SettingsOpen()
+    widgets.TextInputSet(&scr.settings.name, "two words")
+    widgets.UiFocus(&scr.ui, &scr.settings.name)
+    tui.TuiPushEvent(&scr.terminal, tui.Key{code = .ENTER})
+    frame()
+    testing.expect(t, scr.settings_open && !reopen_requested)
+    testing.expect(t, scr.settings.message_length > 0)
 }

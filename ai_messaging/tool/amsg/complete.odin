@@ -72,6 +72,7 @@ SPECS := []Spec{
     {"--who", "who is in the channel", {}},
     {"--code", "the code to join this channel", {}},
     {"--reconnect", "connect again", {}},
+    {"--settings", "the page of settings: name, group, options", {}},
     {"--name", "change your name (joins the group again)", {{names = true, help = "your new name, one word"}}},
     {"--channel", "join another group (leaves this one)", {{channels = true, help = "the name of the group"}}},
     {"--password", "the password of the group (joins again)", {{help = "the password: it is not listed, and not kept in the history"}}},
