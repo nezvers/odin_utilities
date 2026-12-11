@@ -802,6 +802,8 @@ ShowEvent :: proc(m: ^ai.Messenger, event: ^ai.Event) {
         to_you: string = "" if event.to == ai.ALL else "(to you) "
         if event.agent {
             ScreenAgentBegin(fmt.tprintf("<%s> %s", speaker, to_you), fmt.tprintf("%s %s", speaker, to_you))
+        } else {
+            ScreenStamp()                                // what a person wrote shows when it arrived; an agent's answer, notes and prompts do not
         }
         Printfln("<%s> %s%s", speaker, to_you, text)
         ScreenAgentEnd()
