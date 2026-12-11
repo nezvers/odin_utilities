@@ -352,7 +352,7 @@ WindowDraw :: proc(s: ^Session, w: ^Window, t: ^tui.Tui, origin_x: int, origin_y
             ClockDraw(w, t, r)
         } else if pane.copy != nil {
             keys, _ := OptionShow(&w.options, "mode-keys")
-            CopyDraw(pane, t, r, keys == "vi", i == w.active)
+            CopyDraw(pane, t, r, CopyStylesOf(&w.options, {s, w, i}), keys == "vi", i == w.active)
         } else {
             vt_lib.VtDraw(&pane.vt, t, r, 0, i == w.active)
         }
