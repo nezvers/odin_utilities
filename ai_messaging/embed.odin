@@ -217,6 +217,23 @@ EmbedNameAdd :: proc(names: ^[EMBED_NAMES][NAME_MAX]byte, lengths: ^[EMBED_NAMES
     }
 }
 
+// The members that are lent an agent without a question, comma separated (temp memory), and a replacement while running.
+EmbedLendNames :: proc(s: ^Session) -> string {
+    out: strings.Builder = strings.builder_make(context.temp_allocator)
+    for i in 0 ..< s.embed.name_count {
+        if i > 0 {
+            strings.write_string(&out, ", ")
+        }
+        strings.write_string(&out, string(s.embed.names[i][:s.embed.name_lengths[i]]))
+    }
+    return strings.to_string(out)
+}
+
+EmbedLendNamesSet :: proc(s: ^Session, list: string) {
+    s.embed.name_count = 0
+    EmbedNameAdd(&s.embed.names, &s.embed.name_lengths, &s.embed.name_count, list)
+}
+
 @(private)
 EmbedNameIn :: proc(names: ^[EMBED_NAMES][NAME_MAX]byte, lengths: ^[EMBED_NAMES]int, count: int, name: string) -> bool {
     for i in 0 ..< count {
@@ -1650,4 +1667,16 @@ EmbedOwnerPasswordTest :: proc(t: ^testing.T) {
     testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
         return NoteHas(nodes[0], "you did not name them")
     }))
+}
+
+@(test)
+EmbedLendNamesTest :: proc(t: ^testing.T) {
+    s: ^Session = new(Session)
+    defer free(s)
+    EmbedLendNamesSet(s, "bob, carol,,")
+    testing.expect_value(t, EmbedLendNames(s), "bob, carol")
+    EmbedLendNamesSet(s, "dave")
+    testing.expect_value(t, EmbedLendNames(s), "dave")
+    RemoteSetNames(s, "erin,frank")
+    testing.expect_value(t, RemoteNames(s), "erin, frank")
 }

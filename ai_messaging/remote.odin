@@ -117,6 +117,31 @@ RemoteSetNames :: proc(s: ^Session, names: string) {
     }
 }
 
+// The names of the standing grants, comma separated (temp memory): what the settings page shows.
+RemoteNames :: proc(s: ^Session) -> string {
+    out: strings.Builder = strings.builder_make(context.temp_allocator)
+    for i in 0 ..< s.remote.name_count {
+        if i > 0 {
+            strings.write_string(&out, ", ")
+        }
+        strings.write_string(&out, string(s.remote.names[i][:s.remote.name_lengths[i]]))
+    }
+    return strings.to_string(out)
+}
+
+// Replaces the standing grants while running: the access of everybody goes back first, then the names listed get it (the ones that are here now
+// at once, the others when they join).
+RemoteNamesSet :: proc(s: ^Session, names: string, now_ms: i64) {
+    RemoteDisable(s, "", now_ms)
+    RemoteSetNames(s, names)
+    for i in 0 ..< s.remote.name_count {
+        name: string = string(s.remote.names[i][:s.remote.name_lengths[i]])
+        if SessionMemberOf(s, name) != UNKNOWN_ID {
+            RemoteGrant(s, name, now_ms)
+        }
+    }
+}
+
 @(private)
 RemoteNameListed :: proc(s: ^Session, name: string) -> bool {
     for i in 0 ..< s.remote.name_count {
