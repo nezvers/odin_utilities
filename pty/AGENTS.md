@@ -16,5 +16,5 @@ Rules for every library are in [../AGENTS.md](../AGENTS.md); the user facing des
 - POSIX: reading a master whose program is gone gives EIO on Linux, 0 on macOS: both are `CLOSED`.
 
 ## Not done
-- POSIX runs on the ARM VM only (`odin run tool/vm -- test pty` with `ODIN_QEMU_DIR=O:\compilers\qemu`, `ODIN_VM_DIR=O:\vm\arm64`); there is no Odin in WSL here. Passes 3 times in a row.
+- POSIX also runs in the ARM VM (`odin run tool/vm -- test pty`). Passes 3 times in a row.
 - Process groups and signals other than HUP/KILL at close, Windows job objects (grandchildren live on after a close).

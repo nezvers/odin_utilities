@@ -4,7 +4,7 @@ import "../../karl2d"
 import kit_karl2d "../../demo_kit/glue_karl2d"
 import demo_common "../demo_common"
 
-// `odin run demo_karl2d`. This demo needs the CUSTOM Karl2D fork (odin_utilities/karl2d is a junction to odin_plug/karl2d, branch `render3d`): the model
+// `odin run demo_karl2d`. This demo needs the CUSTOM Karl2D fork (`karl2d/` is a checkout of github.com/nezvers/karl2d_fork, branch `render3d`): the model
 // is drawn with its 3D layer (karl2d.r3d_*), see 3d_models/karl2d. `-define:DEMO_TEST=true` plays the script of the demo.
 main :: proc() {
 	demo_common.model_drawer = draw_model

@@ -185,11 +185,11 @@ test_native_manifest :: proc(t: ^testing.T) {
     testing.expect(t, "allowed_origins" not_in object)
 }
 
-// The id of a folder was read from a browser that loaded it (Edge, see README): the same folder gives the same id
+// The rule was checked against the id that Edge gave a folder it loaded (see README): the same folder gives the same id
 @(test)
 test_chromium_id :: proc(t: ^testing.T) {
     when ODIN_OS == .Windows {
-        testing.expect_value(t, ChromiumExtensionId("O:\\Projects\\Odin\\odin_utilities\\browser_extension\\youtube_shorts\\bin\\extension\\chromium"), "ooffmkdddooegoddbbonhiemfkckgbdl")
+        testing.expect_value(t, ChromiumExtensionId("C:\\repo\\browser_extension\\youtube_shorts\\bin\\extension\\chromium"), "gndejdkffehhlolmahbccohnjkpmdeel")
     }
     id: string = ChromiumExtensionId("/some/path")
     testing.expect_value(t, len(id), 32)

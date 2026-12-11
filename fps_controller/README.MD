@@ -39,7 +39,7 @@ fps.PlayerView(&player, &view)
 
 ## The Karl2D demo needs the custom Karl2D fork
 `demo_karl2d` does **not** build with upstream Karl2D. It uses the 3D layer (`karl2d.r3d_*`: meshes, instanced draw, toon material, fog) of my fork:
-`odin_utilities/karl2d` is a directory junction to `odin_plug/karl2d`, repository `nezvers/karl2d_fork`, branch `render3d` (upstream Karl2D + the odin_plug
+`karl2d/` is a checkout (a clone or a directory junction) of `nezvers/karl2d_fork`, branch `render3d` (upstream Karl2D + the
 embed commits + the 3D layer, see `RENDER3D.md` in the fork). Karl2D has to be started with `depth_test = true`, the demo does that.
 The raylib demo and the library work without the fork.
 

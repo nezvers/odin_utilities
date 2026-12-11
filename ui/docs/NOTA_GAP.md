@@ -1,6 +1,6 @@
 # Widgets Nota has that `ui` does not
 
-Nota (`odin_plug/references/nota`, Avalonia/.NET, v0.60) is a DAW. This list is what its screens need and the `ui` library lacks, from the sources (`src/managed/Nota.App/Controls`, the views next to them, `DESIGN.md`) and from `assets/screenshots`. "Have" is what `ui` has that comes closest. Priority: **high** = used on every screen or blocks a whole screen, **medium** = one screen, **low** = a detail.
+Nota (Avalonia/.NET, v0.60) is a DAW. This list is what its screens need and the `ui` library lacks, from the sources (`src/managed/Nota.App/Controls`, the views next to them, `DESIGN.md`) and from `assets/screenshots`. "Have" is what `ui` has that comes closest. Priority: **high** = used on every screen or blocks a whole screen, **medium** = one screen, **low** = a detail.
 The demo `nota` (`demo_common/demo_nota.odin`) recreates four screens (arrangement, mixer, modular, piano roll) from what exists; every place where it draws something by hand because the widget is missing is marked `GAP` in its source and is in this list.
 
 ## Value controls

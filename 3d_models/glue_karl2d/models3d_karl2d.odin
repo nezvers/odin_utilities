@@ -1,4 +1,4 @@
-// Karl2D glue for models3d. Needs the CUSTOM Karl2D fork (odin_utilities/karl2d is a junction to odin_plug/karl2d, branch render3d): it draws with the
+// Karl2D glue for models3d. Needs the CUSTOM Karl2D fork (`karl2d/` is a checkout of github.com/nezvers/karl2d_fork, branch `render3d`): it draws with the
 // 3D layer (karl2d.r3d_*), which is not in upstream Karl2D. Skinning is done on the CPU like in the raylib glue, the posed triangles of a primitive
 // become a mesh of the 3D layer for the draw call of that frame, so a model can be posed every frame without any bookkeeping.
 // Karl2D has to be started with depth_test = true and karl2d.r3d_init() called once.

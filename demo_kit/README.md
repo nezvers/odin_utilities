@@ -97,7 +97,7 @@ Keep the positions a script clicks fixed numbers (not relative to the window siz
 - **Which display.** The environment variable `DEMO_MONITOR` (a part of the name of the display, without regard to case) moves the test window to that display (`kit.DisplayRequest`, `glue_raylib`, `glue_karl2d`); the tool sets it from
   `-- --monitor <name>`, else the variable, else the first line of the local file `demo_kit/monitor.txt` (git ignored: write the name of your test display there once). The tool looks the name up with Karl2D (raylib only knows
   "Generic PnP Monitor") and tells raylib where the display is (`DEMO_MONITOR_RECT`); a name nobody has stops the tool with the list of the connected displays. Each line of its report says where the run was
-  (`on BenQ DL2215, scale 1.00, window 1280 x 720`). Without a request the window opens where the operating system puts it.
+  (`on <display name>, scale 1.00, window 1280 x 720`). Without a request the window opens where the operating system puts it.
 - Karl2D reads the screen back through the 3D layer of the fork, so `DEMO_CAPTURE` makes `Run` start Karl2D with `depth_test`.
 - `CaptureFrame` (pixels of the frame), `PngWrite`/`PngRead` (the writer compresses flat areas, a ui frame is about 50 KB) and `ImageDifference` are plain procs for your own checks.
 

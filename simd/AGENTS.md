@@ -2,7 +2,7 @@
 
 What is not obvious from the code of this library. The rules that hold for every library, the commands and the map of the libraries are in [../AGENTS.md](../AGENTS.md); the user facing description is in README.md (it also holds the kernel rules: four accumulators, one procedure per level, no shared `#force_inline` helper across features, `fma` only with the feature).
 
-Dispatch by instruction set, from the research of odin_plug's `dsp`.
+Dispatch by instruction set, from the research of an audio DSP library.
 
 ## Levels and CPU
 - `simd.odin`: `Level` ladder SCALAR, SSE2, SSE3, SSSE3, SSE41, SSE42, AVX, AVX2, AVX512 and NEON, SIMD128; `LevelFromName`, `LevelClamp`, `FEATURES_*` for `@(enable_target_feature)` with `-slow-unaligned-mem-32`, `LevelBuild()`.
