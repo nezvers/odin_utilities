@@ -28,6 +28,20 @@ FindPane :: proc(c: ^CommandContext, target: string) -> (at: PaneAt, ok: bool) {
     return at, true
 }
 
+// What `-s` names; without it the marked pane when there is one, as in tmux.
+@(private)
+SourcePane :: proc(c: ^CommandContext, a: ^Arguments) -> string {
+    if a.present['s'] || c.session == nil || c.session.server.marked == 0 {
+        return a.value['s']
+    }
+    return fmt.tprintf("%%%d", c.session.server.marked - 1)
+}
+
+// True when the marked pane is one of the window's.
+WindowMarked :: proc(sv: ^Server, w: ^Window) -> bool {
+    return sv.marked > 0 && WindowIndexOfId(w, sv.marked - 1) >= 0
+}
+
 // ---- the panes of a window -----------------------------------------------------------------------------------------------------------------------------
 
 // The pane `to` is the active one now: the one that was (`current`, an id that may have left the window) goes on the stack of last panes.
@@ -123,7 +137,7 @@ CmdSwapPane :: proc(c: ^CommandContext, args: []string) -> bool {
         return false
     }
     source, target: PaneAt
-    source = FindPane(c, a.value['s']) or_return
+    source = FindPane(c, SourcePane(c, &a)) or_return
     target = FindPane(c, a.value['t']) or_return
     to: ^Window = target.window
     if a.present['D'] || a.present['U'] {
@@ -587,7 +601,7 @@ CmdJoinPane :: proc(c: ^CommandContext, args: []string) -> bool {
         return false
     }
     source, target: PaneAt
-    source = FindPane(c, a.value['s']) or_return
+    source = FindPane(c, SourcePane(c, &a)) or_return
     target = FindPane(c, a.value['t']) or_return
     from, to: ^Window = source.window, target.window
     pane, beside: ^Pane = from.panes[source.index], to.panes[target.index]
