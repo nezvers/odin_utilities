@@ -84,6 +84,8 @@ exclude_count: int
 own_prompts: ^ai.Prompts
 embed_name: string                       // --embed: whose agent works here
 embed_model: string
+embed_again: bool                        // the embed asked for at the start or typed: asked again when the channel is joined again after its host was lost
+embed_again_name, embed_again_model: string
 ask_text: string                         // --ask: one line for the agent, print the answer, end
 ask_sent: bool
 ask_since: i64
@@ -503,6 +505,7 @@ main :: proc() {
             Exit(2)
         }
         Detail(message)
+        embed_again, embed_again_name, embed_again_model = ask_text == "", embed_name, embed_model
     }
     ask_since = p2p.LinkNow()
     Loop(m, config)
@@ -821,6 +824,7 @@ Loop :: proc(m: ^ai.Messenger, config: ai.MessengerConfig) {
     announced_code: bool
     close_at: i64
     reconnect_at: i64
+    host_lost: bool                                      // the reopening is because the host went (not a person's --reconnect, not a dismissed agent)
     for {
         now: i64 = p2p.LinkNow()
         if m.demoted && reconnect_at == 0 {
@@ -830,7 +834,12 @@ Loop :: proc(m: ^ai.Messenger, config: ai.MessengerConfig) {
         if m.ended && auto_reconnect && reconnect_at == 0 {
             // a little time and a spread, so that not everybody tries to take over the channel at the same instant
             reconnect_at = now + 1500 + i64(os.get_pid() % 7) * 400
-            Info("the host is gone: rejoining the channel by itself in a moment (whoever is first takes over as the host)")
+            host_lost = true
+            if config.role == .GUEST {
+                Info("the host is gone: looking for it again by itself (this member only joins, because of --guest, so it waits until a host is back)")
+            } else {
+                Info("the host is gone: rejoining the channel by itself in a moment (whoever is first takes over as the host)")
+            }
         }
         if reopen_requested || reconnect_at != 0 && now >= reconnect_at {
             reopen_requested = false
@@ -842,6 +851,12 @@ Loop :: proc(m: ^ai.Messenger, config: ai.MessengerConfig) {
                 Exit(1)
             }
             announced_code, reply_shown = false, false
+            defer host_lost = false
+            if host_lost && embed_again && session.embed.borrow == .NONE {
+                // the agent worked for this member until the host was lost: ask again, it waits for the host to be back
+                message, _ := ai.EmbedStart(session, embed_again_name, embed_again_model, now)
+                Info(message)
+            }
         }
         ai.MessengerUpdate(m, now)
         for {
@@ -1026,6 +1041,7 @@ Command :: proc(m: ^ai.Messenger, raw: string, now: i64) {
     case line == "--spawn" || strings.has_prefix(line, "--spawn "):
         AgentCommand(m, strings.trim_space(line[len("--spawn"):]), true, now)
     case line == "--dismiss" || strings.has_prefix(line, "--dismiss "):
+        embed_again = false                              // the person ended it: not asked for again
         AgentCommand(m, strings.trim_space(line[len("--dismiss"):]), false, now)
     case line == "--subscribe_idle" || strings.has_prefix(line, "--subscribe_idle ") || line == "--unsubscribe_idle" || strings.has_prefix(line, "--unsubscribe_idle "):
         subscribe: bool = strings.has_prefix(line, "--subscribe_idle")
@@ -1148,8 +1164,11 @@ Command :: proc(m: ^ai.Messenger, raw: string, now: i64) {
         }
     case line == "--embed" || strings.has_prefix(line, "--embed "):
         words: []string = strings.fields(line[len("--embed"):], context.temp_allocator)
-        message, _ := ai.EmbedStart(session, words[0] if len(words) > 0 else "", words[1] if len(words) > 1 else "", now)
+        message, started := ai.EmbedStart(session, words[0] if len(words) > 0 else "", words[1] if len(words) > 1 else "", now)
         Info(message)
+        if started && ask_text == "" {
+            embed_again, embed_again_name, embed_again_model = true, strings.clone(words[0]), strings.clone(words[1] if len(words) > 1 else "")
+        }
     case line == "--agent-allow" || strings.has_prefix(line, "--agent-allow "):
         word: string = strings.trim_space(line[len("--agent-allow"):])
         if word == "ask" || word == "all" {

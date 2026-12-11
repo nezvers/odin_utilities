@@ -824,7 +824,7 @@ SessionOnEvent :: proc(s: ^Session, event: ^Event, now_ms: i64) {
                 s.asked[event.member] = .NONE
             }
             if event.ok {
-                SessionNote(s, kind, fmt.tprintf("%s's agent is running (%s)%s", name, text, fmt.tprintf(": %s", note) if note != "" && note != "started" && note != "running" else ""))
+                SessionNote(s, kind, fmt.tprintf("%s's agent is running (%s)%s", name, text if text != "" else "default model", fmt.tprintf(": %s", note) if note != "" && note != "started" && note != "running" else ""))
             } else {
                 SessionNote(s, kind, fmt.tprintf("%s's agent is not running%s", name, fmt.tprintf(": %s", note) if note != "" else ""))
             }
