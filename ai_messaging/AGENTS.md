@@ -14,6 +14,8 @@ Channel of humans and agents over p2p, no server.
 
 - A password is stretched (Argon2id) into `password_key`, which replaces it in the relay key and beacon, and goes into `p2p.LinkConfig.key`: a pasted code alone cannot join (`--remote NAME` depends on this). Members with and without that change cannot connect on a channel with a password.
 
+- One host: hosts on a network ask WHO every `RIVAL_ASK_MS` and answer each other (`HostRival`). `.HOST` members never give way and send `.YIELD`; of `.AUTO` members the lower link id stays, the others set `demoted` (the tool reopens, as for the relay race). It is not done over a relay (`HostProbe` there only reports a split). `.GUEST` never hosts. `TwoHostsTest` and `AskedHostTest` start both as `.HOST`, pump until both host, then change the role: setting it earlier makes the second one search and join.
+
 - The file window (`OutRoom`) is a budget per path shared by all outgoing transfers: `FORWARDS` is sized from `FILE_WINDOW_FORWARDED`, because a frame the host cannot park cancels the transfer. The `#assert`s keep each share at least one `CREDIT_EVERY` (else nothing moves) and the sum below the link window (text must find room).
 
 ## Agent side
