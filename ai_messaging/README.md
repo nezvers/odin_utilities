@@ -170,7 +170,9 @@ The examples below that show `*` lines of that second kind assume `--verbose`.
 - If the relays are down or changed: the tool says why and what to do, and the relay reconnects by itself. `--derp-host name` uses any DERP server (your own, or a
   current one from `odin run ../p2p/tool/derp -- map`), `odin run ../p2p/tool/derp -- diagnose` explains the situation. When the HOST is lost, `--reconnect` (a command, or
   `--auto-reconnect` by itself) closes this member and joins again: whoever searches first takes over as the host and the others find it (tested live: the host quit,
-  a guest took over, a later member joined it). See `p2p/README.md`, "If the relays go away or change".
+  a guest took over, a later member joined it). On a network, when several members took over at the same moment (or the old host came back with `--host`),
+  hosts find each other by broadcast every 2 seconds: a member started with `--host` stays, otherwise the one with the lower random id of its link stays, and the
+  others close and join it as guests (with `--auto-reconnect`; their own guests lose their host and rejoin the same way). A member started with `--guest` never takes over. See `p2p/README.md`, "If the relays go away or change".
 - Without a relay, names are found by broadcast, which stays on one network. Then the members swap one line of text each way:
   - alice: `amsg my-team --name alice --host --stun` (prints `CODE: 0C0M4-...`; `--stun` puts the public address in it)
   - alice sends that line to carol (chat, mail, anything).

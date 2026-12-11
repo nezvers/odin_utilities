@@ -30,6 +30,7 @@ BeaconKind :: enum u8 {
     WHO,                                // a newcomer asks
     HERE,                               // the host answers with its invite code
     JOIN,                               // the newcomer's reply code, to the host's beacon
+    YIELD,                              // a member that was asked to be the host to another host of the channel that was not: give way (older programs ignore it)
 }
 
 Beacon :: struct {

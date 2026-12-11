@@ -9,7 +9,9 @@
 //
 // Topology: a star. One member is the host (the first to open the channel, or the one asked to be), the others are its guests, each
 // joined by the normal p2p handshake. Messages between two guests are forwarded by the host, which also checks who is speaking.
-// The host is the weak point: when it leaves, the channel ends (a guest could take over later, that is not done).
+// The host is the weak point: when it leaves, the channel ends. A member opened as `.AUTO` takes over by closing and opening again (the tool does it with
+// `--auto-reconnect`): whoever finishes searching first hosts, the others find it. When several took over together, the hosts see each other (`HostRival`)
+// and all but one give way.
 //
 // Finding the others: on the same computer or network by the channel name alone (discovery.odin); across the internet by pasted
 // codes (MessengerCode / MessengerUseCode, the same codes as tool/chat). Everything is non blocking after MessengerOpen (which may
@@ -51,6 +53,7 @@ OFFER_TIMEOUT_MS :: 30000
 STALL_TIMEOUT_MS :: 30000
 SEARCH_MS :: 1500                        // how long a newcomer asks around before it becomes the host (plus up to 700 ms of jitter)
 ASK_INTERVAL_MS :: 400
+RIVAL_ASK_MS :: 2000                                     // a host looks for another host of its channel this often (LAN)
 JOIN_INTERVAL_MS :: 500
 DEFAULT_MAX_FILE :: u64(1) << 30
 PASSWORD_MAX :: 64
@@ -252,6 +255,8 @@ Messenger :: struct {
     search_start_ms: i64,
     search_ms: i64,
     ask_ms: i64,
+    rival_ask_ms: i64,                   // host: when it last asked the network whether another member hosts this channel too
+    rival_seen: u32,                     // the id of the rival that was reported, so it is said once
     join_ms: i64,
     stun: [p2p.STUN_MAX_SERVERS]net.Endpoint,
     stun_count: int,
@@ -514,6 +519,10 @@ MessengerUpdate :: proc(m: ^Messenger, now_ms: i64) {
     }
     if m.phase == .RUNNING && m.is_host {
         HostProbe(m, now_ms)
+        if m.beacon_up && now_ms - m.rival_ask_ms >= RIVAL_ASK_MS {
+            m.rival_ask_ms = now_ms                      // the answer of another host is a rival (see `HostRival`)
+            BeaconAskWho(&m.beacon)
+        }
     }
     if m.phase == .SEARCHING || m.phase == .RUNNING {
         Beacons(m, now_ms)
@@ -522,6 +531,23 @@ MessengerUpdate :: proc(m: ^Messenger, now_ms: i64) {
         Receive(m, now_ms)
         ForwardsFlush(m, now_ms)
         TransfersPump(m, now_ms)
+    }
+}
+
+// Another member hosts this channel too (the host was lost and several members took over at the same moment, or two started alone). One of them has
+// to give way, and all must decide the same: the one with the lower random id of its link stays. A member that was asked to be the host (`.HOST`)
+// never gives way, and tells the other to (`.YIELD`); the guests of the one that gives way lose their host and join the other (with `--auto-reconnect`, as when any host is lost).
+@(private)
+HostRival :: proc(m: ^Messenger, rival: u32, from: net.Endpoint) {
+    if m.config.role == .HOST {
+        BeaconSend(&m.beacon, from, .YIELD, "")           // the rival may be an AUTO member with the lower id, which would stay
+    }
+    if m.config.role == .AUTO && rival < m.link.id {
+        m.demoted = true
+        EventPush(m, .ERROR, 0, "another member also hosts this channel (the host was lost and both took over): joining the one with the lower id as a guest")
+    } else if m.rival_seen != rival && m.config.role != .AUTO {
+        m.rival_seen = rival
+        EventPush(m, .ERROR, 0, "another member also hosts this channel and this member was asked to be the host: the channel is split, restart one side")
     }
 }
 
@@ -659,6 +685,14 @@ Beacons :: proc(m: ^Messenger, now_ms: i64) {
             if decoded && invite.kind == .REPLY {
                 p2p.LinkAcceptReply(&m.link, invite, now_ms)
             }
+        case kind == .HERE && m.is_host:
+            invite, decoded := p2p.InviteDecode(text)
+            if decoded && invite.kind == .INVITE && invite.id != m.link.id {
+                HostRival(m, invite.id, from)
+            }
+        case kind == .YIELD && m.is_host && m.config.role == .AUTO:
+            m.demoted = true
+            EventPush(m, .ERROR, 0, "a member that was asked to host this channel is here: joining it as a guest")
         case kind == .HERE && !m.is_host && !m.joined && m.link.role == .NONE:
             invite, decoded := p2p.InviteDecode(text)
             if decoded && invite.kind == .INVITE {
@@ -2951,4 +2985,72 @@ MessengerForwardStalledTest :: proc(t: ^testing.T) {
         testing.expect(t, event.ok)
     }
     testing.expect_value(t, len(host.errors), 0)
+}
+
+// The host was lost and two members took over at the same moment (here: two hosts of one channel on the same network): the one with the higher
+// link id gives way and, opened again, joins the other.
+@(test)
+TwoHostsTest :: proc(t: ^testing.T) {
+    random: [6]byte
+    crypto.rand_bytes(random[:])
+    channel: string = fmt.aprintf("rivals-%x", random)
+    defer delete(channel)
+    one: ^Node = NodeOpen({channel = channel, name = "one", role = .HOST, lan = true})
+    two: ^Node = NodeOpen({channel = channel, name = "two", role = .HOST, lan = true})
+    testing.expect(t, one != nil && two != nil)
+    defer NodeClose(one)
+    defer NodeClose(two)
+    both_hosting := proc(nodes: []^Node) -> bool {
+        return nodes[0].m.is_host && nodes[1].m.is_host && nodes[0].m.phase == .RUNNING && nodes[1].m.phase == .RUNNING
+    }
+    nodes: []^Node = {one, two}
+    testing.expect(t, PumpUntil(nodes, both_hosting))
+    for node in nodes {
+        node.m.config.role = .AUTO                       // both were AUTO members that found nobody
+    }
+    gave_way := proc(nodes: []^Node) -> bool {
+        return nodes[0].m.demoted || nodes[1].m.demoted
+    }
+    testing.expect(t, PumpUntil(nodes, gave_way, 8000))
+    testing.expect_value(t, int(one.m.demoted) + int(two.m.demoted), 1)
+    loser, winner: ^Node = one, two
+    if two.m.demoted {
+        loser, winner = two, one
+    }
+    testing.expect(t, winner.m.link.id < loser.m.link.id)
+    // what the tool does: close and open again, now it finds the other
+    name: string = MessengerName(loser.m, MessengerSelf(loser.m))
+    MessengerClose(loser.m)
+    testing.expect(t, MessengerOpen(loser.m, {channel = channel, name = name, role = .AUTO, lan = true}, p2p.LinkNow()))
+    loser.m.demoted = false
+    met := proc(nodes: []^Node) -> bool {
+        return MessengerReady(nodes[0].m) && MessengerReady(nodes[1].m) && (nodes[0].m.is_host != nodes[1].m.is_host)
+    }
+    testing.expect(t, PumpUntil(nodes, met, 20000))
+    testing.expect(t, winner.m.is_host && !loser.m.is_host)
+}
+
+// A member that was asked to be the host (`.HOST`) is not given way to by chance of the ids: the other one yields whatever its id.
+@(test)
+AskedHostTest :: proc(t: ^testing.T) {
+    random: [6]byte
+    crypto.rand_bytes(random[:])
+    channel: string = fmt.aprintf("rivals2-%x", random)
+    defer delete(channel)
+    chosen: ^Node = NodeOpen({channel = channel, name = "chosen", role = .HOST, lan = true})
+    other: ^Node = NodeOpen({channel = channel, name = "other", role = .HOST, lan = true})
+    testing.expect(t, chosen != nil && other != nil)
+    defer NodeClose(chosen)
+    defer NodeClose(other)
+    nodes: []^Node = {chosen, other}
+    both_hosting := proc(nodes: []^Node) -> bool {
+        return nodes[0].m.is_host && nodes[1].m.is_host && nodes[0].m.phase == .RUNNING && nodes[1].m.phase == .RUNNING
+    }
+    testing.expect(t, PumpUntil(nodes, both_hosting))
+    other.m.config.role = .AUTO
+    gave_way := proc(nodes: []^Node) -> bool {
+        return nodes[1].m.demoted
+    }
+    testing.expect(t, PumpUntil(nodes, gave_way, 8000))
+    testing.expect(t, !chosen.m.demoted)
 }
