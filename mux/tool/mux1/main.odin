@@ -134,7 +134,9 @@ Run :: proc() -> int {
                 }
             case tui.Resize:
                 for i in 0 ..< session.server.count {
+                    mux.HooksEnter(&context_)
                     mux.SessionResize(session.server.sessions[i], e.columns, e.rows - 1)
+                    mux.HooksLeave(&context_)
                 }
             case tui.Paste:
                 mux.ClientPaste(&context_, e.text)
@@ -149,10 +151,17 @@ Run :: proc() -> int {
         for i := session.server.count - 1; i >= 0; i -= 1 {
             other: ^mux.Session = session.server.sessions[i]
             mux.SessionPump(other)                       // the windows and sessions that are not shown go on running
-            if !mux.SessionReap(other) {                 // a program that ended takes its pane, and a window without panes, with it; a session without windows ends
+            if !mux.SessionHasExited(other) {
+                continue
+            }
+            mux.HooksBaseline(session.server)
+            alive: bool = mux.SessionReap(other)         // a program that ended takes its pane, and a window without panes, with it; a session without windows ends
+            mux.HooksSync(session.server, true)
+            if !alive {
                 mux.CommandRunText(&context_, fmt.tprintf("kill-session -t '$%d'", other.id))
             }
         }
+        mux.HooksDrain(&context_, session.server)
         mux.FormatJobsPump(session.server)               // `#()` of the status line
         // `if-shell -b` and `run-shell -b` that ended
         for {

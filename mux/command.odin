@@ -243,6 +243,10 @@ CommandContext :: struct {
     numbers: PaneNumbers,                                // the client's `display-panes`, while it shows
     repeat_until: time.Tick,                             // after a `-r` binding: the prefix is not needed for another until then ({}: it is)
     repeat_key: tui.Key,                                 // the key of that binding (`initial-repeat-time` is for the first press of one)
+    hook_depth: int,                                     // command lists inside one another: the events run when the outermost ends (`hooks.odin`)
+    hooks_server: ^Server,                               // the server of the outermost one (its session may be gone by the end)
+    in_hook: bool,                                       // a hook's commands are running: they raise no hooks
+    hook_window: ^Window,                                // the window a hook is about, which its commands work on
 }
 
 // tmux's default `prefix` table (the part of it that exists here), as the text tmux has in `key-bindings.c`.
@@ -418,6 +422,8 @@ CommandRunText :: proc(c: ^CommandContext, text: string) -> bool {
     }
     more: bool = c.more
     defer c.more = more
+    HooksEnter(c)
+    defer HooksLeave(c)
     for i in 0 ..< count {
         range: CommandRange = commands[i]
         c.more = more || i < count - 1
@@ -437,7 +443,7 @@ CommandRun :: proc(c: ^CommandContext, words: []string) -> bool {
     }
     if c.session == nil && c.server != nil {
         switch words[0] {
-        case "new-session", "new", "kill-server", "list-sessions", "ls", "bind-key", "bind", "unbind-key", "unbind", "source-file", "source", "set-option", "set", "set-window-option", "setw", "show-options", "show", "set-environment", "setenv", "show-environment", "showenv", "if-shell", "if", "run-shell", "run", "list-keys", "lsk":
+        case "set-hook", "show-hooks", "new-session", "new", "kill-server", "list-sessions", "ls", "bind-key", "bind", "unbind-key", "unbind", "source-file", "source", "set-option", "set", "set-window-option", "setw", "show-options", "show", "set-environment", "setenv", "show-environment", "showenv", "if-shell", "if", "run-shell", "run", "list-keys", "lsk":
         case:
             c.message = "no sessions" if CommandKnown(words[0]) else fmt.tprintf("unknown command: %s", words[0])
             return false
@@ -448,8 +454,16 @@ CommandRun :: proc(c: ^CommandContext, words: []string) -> bool {
             c.home = c.session
         }
         c.window = c.session.current
+        for w in c.session.windows[:c.session.count] {
+            if w == c.hook_window {
+                c.window = w
+            }
+        }
     }
+    HooksEnter(c)
+    defer HooksLeave(c)
     ok: bool = CommandRunOne(c, words)
+    HookAfterCommand(c, words, ok)
     server: ^Server = c.server if c.server != nil else (c.home.server if c.home != nil else nil)
     if server != nil {
         server.client_homes[c.slot] = c.home if c.attached else nil
@@ -464,7 +478,8 @@ CommandKnown :: proc(name: string) -> bool {
         "split-window splitw kill-pane killp select-pane selectp resize-pane resizep kill-session rename-session rename has-session has switch-client switchc copy-mode " +
         "send-keys send paste-buffer pasteb set-buffer setb show-buffer showb command-prompt confirm-before confirm display-message display list-windows lsw " +
         "list-panes lsp show-window-options showw detach-client detach attach-session attach select-layout selectl next-layout nextl previous-layout prevl " +
-        "swap-pane swapp rotate-window rotatew last-pane lastp break-pane breakp join-pane joinp move-pane movep move-window movew swap-window swapw send-prefix refresh-client refresh choose-tree list-keys lsk display-panes displayp "
+        "swap-pane swapp rotate-window rotatew last-pane lastp break-pane breakp join-pane joinp move-pane movep move-window movew swap-window swapw send-prefix refresh-client refresh choose-tree list-keys lsk display-panes displayp " +
+        "new-session new kill-server list-sessions ls bind-key bind unbind-key unbind source-file source set-option set set-window-option setw show-options show set-environment setenv show-environment showenv if-shell if run-shell run set-hook show-hooks "
     return strings.contains(NAMES, strings.concatenate({" ", name, " "}, context.temp_allocator))
 }
 
@@ -549,6 +564,10 @@ CommandRunOne :: proc(c: ^CommandContext, words: []string) -> bool {
         return CmdListPanes(c, args)
     case "set-option", "set", "set-window-option", "setw":
         return CmdSetOption(c, name, args)
+    case "set-hook":
+        return CmdSetHook(c, args)
+    case "show-hooks":
+        return CmdShowHooks(c, args)
     case "show-options", "show", "show-window-options", "showw":
         return CmdShowOptions(c, name, args)
     case "set-environment", "setenv":
@@ -1132,7 +1151,7 @@ OptionsFor :: proc(c: ^CommandContext, a: ^Arguments, name: string, window_comma
         return c.session.global, true
     }
     index: int = OptionFind(name[:strings.index_byte(name, '[')] if strings.contains_rune(name, '[') else name)
-    if window_command || (index >= 0 && OPTION_TABLE[index].scope == .WINDOW) {
+    if window_command || (index >= 0 && (OPTION_TABLE[index].scope == .WINDOW || (OptionIsHook(index) && OPTION_TABLE[index].scope == .PANE))) {
         window: ^Window
         window, ok = TargetWindow(c, a)
         if !ok {
@@ -1169,7 +1188,11 @@ CmdSetOption :: proc(c: ^CommandContext, name: string, args: []string) -> bool {
         return false
     }
     if a.present['u'] || a.present['U'] {
-        OptionUnset(set, base)
+        if base == option {
+            OptionUnset(set, base)
+        } else if OptionIsSet(set, base) {
+            OptionSet(set, option, "")                   // one item of an array
+        }
         return true
     }
     if a.present['o'] && OptionIsSet(set, base) {
@@ -1181,9 +1204,25 @@ CmdSetOption :: proc(c: ^CommandContext, name: string, args: []string) -> bool {
         c.message = fmt.tprintf("empty value: %s", base)
         return false
     }
-    reason, ok = OptionSet(set, option, a.positional[1] if has_value else "", a.present['a'], has_value)
+    value: string = a.positional[1] if has_value else ""
+    if has_value && a.present['F'] {
+        value = strings.clone(FormatExpand({session = c.session, window = c.window, pane = -1}, value), context.temp_allocator)
+    }
+    index: int = OptionFind(base)
+    if index >= 0 && OptionIsHook(index) {
+        if reason, ok = CheckCommands(c, value); !ok {
+            c.message = reason
+            return false
+        }
+    }
+    reason, ok = OptionSet(set, option, value, a.present['a'], has_value)
     if !ok {
         c.message = reason
+    } else if index >= 0 && OptionIsHook(index) {
+        if sv: ^Server = HookServer(c); sv != nil && !sv.hooks.used {
+            sv.hooks.used = true
+            HooksBaseline(sv)
+        }
     }
     return ok
 }
@@ -1215,11 +1254,17 @@ CmdShowOptions :: proc(c: ^CommandContext, name: string, args: []string) -> bool
     if option == "" {
         lines: strings.Builder = strings.builder_make(context.temp_allocator)
         for info, index in OPTION_TABLE {
-            if set.values[index].set {
+            if set.values[index].set && (!OptionIsHook(index) || a.present['H']) {
                 text, _ := OptionShow(set, info.name)
                 fmt.sbprintfln(&lines, "%s %s", info.name, text)
             }
         }
+        c.message = strings.trim_right(strings.to_string(lines), "\n")
+        return true
+    }
+    if index: int = OptionFind(option); index >= 0 && OptionIsHook(index) {
+        lines: strings.Builder = strings.builder_make(context.temp_allocator)
+        HookLines(&lines, set, index, a.present['g'])
         c.message = strings.trim_right(strings.to_string(lines), "\n")
         return true
     }
@@ -1249,6 +1294,112 @@ CmdShowOptions :: proc(c: ^CommandContext, name: string, args: []string) -> bool
         text = fmt.tprintf("%s %s", option, text)
     }
     c.message = text
+    return true
+}
+
+// What a hook runs has to read as commands.
+@(private)
+CheckCommands :: proc(c: ^CommandContext, text: string) -> (reason: string, ok: bool) {
+    words: [COMMAND_WORDS_MAX]string
+    bytes: [COMMAND_BYTES_MAX]byte
+    commands: [COMMANDS_MAX]CommandRange
+    count: int
+    count, _, reason, ok = CommandSplit(text, words[:], bytes[:], commands[:], c)
+    if !ok {
+        return
+    }
+    for range in commands[:count] {
+        if !CommandKnown(words[range.first]) {
+            return fmt.tprintf("unknown command: %s", words[range.first]), false
+        }
+    }
+    return "", true
+}
+
+// `set-hook` is `set-option` for the hooks; `-R` runs one now.
+@(private)
+CmdSetHook :: proc(c: ^CommandContext, args: []string) -> bool {
+    a, reason, ok := ArgsParse("agpRt:uw", args)
+    if !ok {
+        c.message = reason
+        return false
+    }
+    if len(a.positional) < 1 || len(a.positional) > 2 {
+        c.message = "usage: set-hook [-agpRuw] [-t target] hook [command]"
+        return false
+    }
+    if !a.present['R'] {
+        return CmdSetOption(c, "set-hook", args)
+    }
+    sv: ^Server = HookServer(c)
+    if sv == nil || c.in_hook {
+        return true
+    }
+    window: ^Window = c.window
+    if a.present['t'] {
+        window, ok = TargetWindow(c, &a)
+        if !ok {
+            return false
+        }
+    }
+    HookRun(c, sv, {name = a.positional[0], session_id = c.session.id if c.session != nil else -1, window_id = window.id if window != nil else -1, pane_id = -1})
+    return true
+}
+
+// The lines `show-hooks` prints for one hook of a set: `name[i] command`, or the name alone for one without commands (only listed with `-g`).
+@(private)
+HookLines :: proc(out: ^strings.Builder, set: ^Options, index: int, all: bool) {
+    name: string = OPTION_TABLE[index].name
+    shown: bool
+    if set.values[index].set {
+        text: string = set.values[index].text
+        i: int
+        for line in strings.split_lines_iterator(&text) {
+            if line != "" {
+                fmt.sbprintfln(out, "%s[%d] %s", name, i, line)
+                shown = true
+            }
+            i += 1
+        }
+    }
+    if !shown && (all || set.values[index].set) {
+        fmt.sbprintfln(out, "%s", name)
+    }
+}
+
+@(private)
+CmdShowHooks :: proc(c: ^CommandContext, args: []string) -> bool {
+    a, reason, ok := ArgsParse("gpwt:", args)
+    if !ok {
+        c.message = reason
+        return false
+    }
+    option: string = a.positional[0] if len(a.positional) > 0 else ""
+    if strings.has_prefix(option, "@") {
+        return CmdShowOptions(c, "show-options", args)
+    }
+    index: int = OptionFind(option)
+    if option != "" && (index < 0 || !OptionIsHook(index)) {
+        c.message = fmt.tprintf("invalid option: %s", option)
+        return false
+    }
+    window: bool = a.present['w'] || a.present['p']
+    set: ^Options
+    set, ok = OptionsFor(c, &a, option, window)
+    if !ok {
+        return false
+    }
+    lines: strings.Builder = strings.builder_make(context.temp_allocator)
+    if option != "" {
+        HookLines(&lines, set, index, a.present['g'])
+    } else {
+        for i in OPTION_HOOKS_FIRST ..< len(OPTION_TABLE) {
+            if (OPTION_TABLE[i].scope != .SESSION) == window {
+                HookLines(&lines, set, i, a.present['g'])
+            }
+        }
+    }
+    c.message = strings.trim_right(strings.to_string(lines), "\n")
     return true
 }
 
@@ -1285,6 +1436,8 @@ CommandRunConfig :: proc(c: ^CommandContext, text: string, errors: ^strings.Buil
     more: bool = c.more
     defer c.more = more
     c.more = true                                        // a file is done in order: its programs are waited for
+    HooksEnter(c)
+    defer HooksLeave(c)
     for line in list {
         if line.number != dropped && !CommandRun(c, line.words) {
             failed += 1
@@ -1351,6 +1504,9 @@ LIST_PANES_DEFAULT :: "#{pane_index}: [#{pane_width}x#{pane_height}] [history #{
 // Makes a session the one the client looks at (the one before it is `last_session`).
 @(private)
 SwitchTo :: proc(c: ^CommandContext, s: ^Session) {
+    if c.attached && !c.outside && c.home != s {
+        HookPush(s.server, {name = "client-session-changed", session_id = s.id, window_id = -1, pane_id = -1, session_name = s.name})
+    }
     if s != c.home {
         c.last_session = c.home
     }

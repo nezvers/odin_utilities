@@ -151,6 +151,16 @@ MouseSelectWindow :: proc(c: ^CommandContext, w: ^Window) {
 
 // A mouse event of a client. True when the screen may have changed.
 ClientMouse :: proc(c: ^CommandContext, mouse: tui.Mouse) -> bool {
+    if c.home == nil {
+        return false
+    }
+    HooksEnter(c)
+    defer HooksLeave(c)
+    return MouseHandle(c, mouse)
+}
+
+@(private)
+MouseHandle :: proc(c: ^CommandContext, mouse: tui.Mouse) -> bool {
     s: ^Session = c.home
     if s == nil || OptionNumber(&s.options, "mouse") == 0 || c.prompt.kind != .NONE {
         return false

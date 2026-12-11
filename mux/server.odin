@@ -28,6 +28,8 @@ Server :: struct {
     buffer_count: int,
     jobs: [JOBS_MAX]Job,                                 // programs of `if-shell` and `run-shell` that run beside the server
     format_jobs: [FORMAT_JOBS_MAX]FormatJob,             // the programs of `#()` in formats and what they printed
+    hooks: HookQueue,
+    hook: ^HookEvent,                                    // the one whose commands are running, for formats
     allocator: mem.Allocator,
 }
 

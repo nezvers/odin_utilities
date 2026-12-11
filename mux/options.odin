@@ -10,7 +10,7 @@ import "core:testing"
 // values that were set; what is not set comes from its parent (a window's options, then the session's) and last from the default of the table. User options
 // start with `@` and hold text. Values are text or numbers in fixed storage, the text is allocated with the allocator of the set.
 
-OPTIONS_MAX :: 192
+OPTIONS_MAX :: 224
 USER_OPTIONS_MAX :: 32
 ARRAY_SEPARATOR :: "\n"                                  // the items of an array option live in one text
 
@@ -124,7 +124,7 @@ OptionSet :: proc(o: ^Options, name: string, value: string, add: bool = false, h
         item = number
     }
     if strings.has_prefix(base, "@") {
-        return UserSet(o, base, value)
+        return UserSet(o, base, value, add)
     }
     index: int = OptionFind(base)
     if index < 0 {
@@ -187,7 +187,15 @@ OptionSet :: proc(o: ^Options, name: string, value: string, add: bool = false, h
                 }
                 lines[item] = value
             } else {
-                append(&lines, value)
+                free: int = 0                            // tmux appends at the first free index
+                for free < len(lines) && lines[free] != "" {
+                    free += 1
+                }
+                if free < len(lines) {
+                    lines[free] = value
+                } else {
+                    append(&lines, value)
+                }
             }
             text = strings.join(lines[:], ARRAY_SEPARATOR, context.temp_allocator)
         } else if add {
@@ -201,11 +209,12 @@ OptionSet :: proc(o: ^Options, name: string, value: string, add: bool = false, h
 }
 
 @(private)
-UserSet :: proc(o: ^Options, name: string, value: string) -> (reason: string, ok: bool) {
+UserSet :: proc(o: ^Options, name: string, value: string, add: bool) -> (reason: string, ok: bool) {
     for &user in o.users[:o.user_count] {
         if user.name == name {
+            text: string = strings.concatenate({user.text, value}, o.allocator) if add else strings.clone(value, o.allocator)
             delete(user.text, o.allocator)
-            user.text = strings.clone(value, o.allocator)
+            user.text = text
             return "", true
         }
     }
