@@ -164,7 +164,7 @@ Dropdown :: proc(ctx: ^Context, rect: Rect, items: []string, selected: ^int, ope
         }
     }
     if pressed && !in_list && !hovered { open^ = false }                       // a click anywhere else closes it
-    if KeyPressed(&ctx.input, .ESCAPE) { open^ = false }
+    if open^ && KeyPressed(&ctx.input, .ESCAPE) { open^, ctx.escape_taken = false, true }
     if focused {
         before: int = selected^
         if KeyRepeated(&ctx.input, .UP) { selected^ = max(selected^ - 1, 0) }

@@ -44,7 +44,7 @@ Runner :: struct {
     show_menu: bool,
     menu_open: bool,            // the dropdown of the demos is open
     run_time: f64,
-    escape_exits: bool,         // escape closes a demo in a window (not in a scripted test, where Escape is input for the demo)
+    escape_exits: bool,         // Escape that the demo did not use closes a window (not in a scripted test, where Escape is only input for the demo)
     repeat: KeyRepeatState,     // the held keys that repeat (Input.keys_repeat)
 }
 
@@ -61,7 +61,9 @@ RunnerStep :: proc(runner: ^Runner) -> bool {
 
     running, delta_time := backend.begin_frame(backend, &ctx.input)
     if !running { return false }
-    if runner.escape_exits && !backend.headless && KeyPressed(&ctx.input, .ESCAPE) { return false }
+    // Escape closes the window only when the demo had no use for it: asked after the demo ran
+    escape: bool = runner.escape_exits && !backend.headless && KeyPressed(&ctx.input, .ESCAPE)
+    ctx.escape_taken, ctx.escape_left = false, nil
     if runner.fixed_delta > 0 { delta_time = runner.fixed_delta }
     ctx.delta_time = delta_time
     runner.run_time += f64(delta_time)
@@ -105,7 +107,7 @@ RunnerStep :: proc(runner: ^Runner) -> bool {
     backend.end_frame(backend)
     backend.stats.frames += 1
     ctx.frame += 1
-    return true
+    return !escape || ctx.escape_taken || (ctx.escape_left != nil && !ctx.escape_left^)
 }
 
 // The camera that shows `fit` in a window of `screen` pixels. Not needed (false) without `fit` or when the window holds all of it where it is drawn. It never magnifies.
@@ -331,6 +333,7 @@ menuHover :: proc(runner: ^Runner) -> bool {
 @(private)
 runnerMenuInput :: proc(runner: ^Runner) {
     input: ^Input = &runner.ctx.input
+    if runner.menu_open && KeyPressed(input, .ESCAPE) { runner.menu_open, runner.ctx.escape_taken = false, true }
     // a focused widget owns the keyboard: the demo menu keys wait
     if !runner.ctx.ui_focus && KeyPressed(input, .PAGE_DOWN) { RunnerSelect(runner, (runner.current + 1) % len(runner.demos)) }
     if !runner.ctx.ui_focus && KeyPressed(input, .PAGE_UP) { RunnerSelect(runner, (runner.current + len(runner.demos) - 1) % len(runner.demos)) }

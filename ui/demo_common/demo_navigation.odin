@@ -83,7 +83,8 @@ draw :: proc(ctx: ^kit.Context) {
             if ui.UiButton(c, "Back", wide) { options_open = false; refocus = true }
             // the first widget gets the focus when the dialog opens
             if c.focus == 0 { ui.UiFocus(c, ui.UiId(c, "Music")) }
-            // Escape that no widget of the dialog took (a text field that has the focus lets go of it first) closes the dialog
+            // Escape that no widget of the dialog took (a text field that has the focus lets go of it first) closes the dialog, not the window
+            ctx.escape_taken = true
             if ui.UiCancelled(c) { options_open = false; refocus = true }
         }
     }
