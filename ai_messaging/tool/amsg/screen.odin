@@ -548,6 +548,12 @@ ScreenQuitPress :: proc(now: time.Tick) -> (quit: bool) {
     return false
 }
 
+// "Press Ctrl+C again to quit (1.4 s)": the seconds left of the two.
+QuitLabel :: proc(now: time.Tick) -> string {
+    left: f64 = max(time.duration_seconds(QUIT_CONFIRM - time.tick_diff(scr.quit_tick, now)), 0)
+    return fmt.tprintf("Press Ctrl+C again to quit (%.1f s)", left)
+}
+
 ScreenQuitWarning :: proc(now: time.Tick) -> bool {
     return scr.quit_armed && time.tick_diff(scr.quit_tick, now) <= QUIT_CONFIRM
 }
@@ -836,10 +842,22 @@ ScreenStatus :: proc(m: ^ai.Messenger, area: tui.Rect) {
     }
     mouse: string = "Ctrl+T: terminal selection" if .MOUSE in scr.terminal.options else "Ctrl+T: mouse on"
     right: [3]string = {mouse, "PgUp PgDn scroll", "Shift+Enter newline  Ctrl+C quit"}
-    if ScreenQuitWarning(time.tick_now()) {
-        right[2] = "Press Ctrl+C again to quit"
+    now: time.Tick = time.tick_now()
+    warning: bool = ScreenQuitWarning(now)
+    if warning {
+        right[2] = ""
     }
     widgets.StatusBar(&scr.ui, area, {mode = role, left = left[:], right = right[:]})
+    if warning {
+        // in the accent colour, with the time that is left, over the end of the bar
+        label: string = QuitLabel(now)
+        cells: int = widgets.TextCells(label) + 2
+        if cells < area.width {
+            badge: tui.Style = {fg = tui.COLOR_BLACK, bg = scr.ui.theme.accent.fg}
+            tui.TuiFill(&scr.terminal, {area.x + area.width - cells, area.y, cells, 1}, ' ', badge)
+            widgets.TextDraw(&scr.terminal, area.x + area.width - cells + 1, area.y, label, badge, cells - 2)
+        }
+    }
 }
 
 // The typing area with its prompt, and the keys that are not text: Enter sends, Ctrl+J or Shift+Enter is a new line, Up and Down browse what was sent.
@@ -2465,6 +2483,8 @@ ScreenQuitPressTest :: proc(t: ^testing.T) {
     testing.expect(t, !ScreenQuitWarning(start))
     testing.expect(t, !ScreenQuitPress(start))
     testing.expect(t, ScreenQuitWarning(start))
+    testing.expect_value(t, QuitLabel(start), "Press Ctrl+C again to quit (2.0 s)")
+    testing.expect_value(t, QuitLabel({start._nsec + i64(500 * time.Millisecond)}), "Press Ctrl+C again to quit (1.5 s)")
     later: time.Tick = {start._nsec + i64(3 * time.Second)}
     testing.expect(t, !ScreenQuitWarning(later))           // the warning goes away
     testing.expect(t, !ScreenQuitPress(later))             // too late: it only warns again
