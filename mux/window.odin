@@ -62,7 +62,8 @@ WindowActive :: proc(w: ^Window) -> ^Pane {
 // Where a pane is on the window's screen. The others keep their places while one is zoomed, though they are not shown.
 WindowRect :: proc(w: ^Window, p: ^Pane) -> tui.Rect {
     if w.zoomed && p == w.panes[w.active] {
-        return {0, 0, w.layout.cells[w.layout.root].sx, w.layout.cells[w.layout.root].sy}
+        root: LayoutCell = w.layout.cells[w.layout.root]
+        return {0, 1 if w.layout.status == 1 else 0, root.sx, max(root.sy - (1 if w.layout.status != 0 else 0), 0)}
     }
     return LayoutRect(w, p)
 }
@@ -97,6 +98,10 @@ WindowVisibleLayout :: proc(w: ^Window) -> string {
 @(private)
 LayoutRect :: proc(w: ^Window, p: ^Pane) -> tui.Rect {
     x, y, sx, sy, _ := LayoutPaneRect(&w.layout, p.id)
+    if index := LayoutFind(&w.layout, p.id); index != NONE && LayoutHasStatus(&w.layout, index) {
+        y += 1 if w.layout.status == 1 else 0
+        sy = max(sy - 1, 0)
+    }
     return {x, y, sx, sy}
 }
 
@@ -111,6 +116,7 @@ WindowIndexOfId :: proc(w: ^Window, id: int) -> int {
 
 // The panes take the sizes the layout gave them.
 WindowFit :: proc(w: ^Window) {
+    w.layout.status = OptionNumber(&w.options, "pane-border-status")
     for i in 0 ..< w.count {
         r: tui.Rect = WindowRect(w, w.panes[i])
         PaneResize(w.panes[i], max(r.width, 1), max(r.height, 1))
@@ -250,11 +256,15 @@ WindowPaneFind :: proc(w: ^Window, index: int, dx: int, dy: int) -> int {
     edge: int
     switch {
     case dy < 0:
-        edge = a.y if a.y != 0 else rows + 1
+        switch w.layout.status {
+        case 1: edge = a.y if a.y != 1 else rows + 1
+        case 2: edge = a.y if a.y != 0 else rows
+        case: edge = a.y if a.y != 0 else rows + 1
+        }
     case dy > 0:
         edge = a.y + a.height + 1
-        if edge >= rows {
-            edge = 0
+        if edge >= (rows - 1 if w.layout.status == 2 else rows) {
+            edge = 1 if w.layout.status == 1 else 0
         }
     case dx < 0:
         edge = a.x if a.x != 0 else columns + 1
@@ -327,6 +337,9 @@ WindowDraw :: proc(s: ^Session, w: ^Window, t: ^tui.Tui, origin_x: int, origin_y
         r: tui.Rect = WindowRect(w, pane)
         r.x += origin_x
         r.y += origin_y
+        if r.height <= 0 {
+            continue                                     // the status line of a pane that is one row high
+        }
         if pane.copy != nil {
             keys, _ := OptionShow(&w.options, "mode-keys")
             CopyDraw(pane, t, r, keys == "vi", i == w.active)
@@ -334,13 +347,13 @@ WindowDraw :: proc(s: ^Session, w: ^Window, t: ^tui.Tui, origin_x: int, origin_y
             vt_lib.VtDraw(&pane.vt, t, r, 0, i == w.active)
         }
     }
-    if w.zoomed {
+    if w.zoomed && w.layout.status == 0 {
         return
     }
     ctx: FormatContext = {s, w, -1}
     plain: tui.Style = StyleOption(&w.options, ctx, "pane-border-style", {})
     active: tui.Style = StyleOption(&w.options, ctx, "pane-active-border-style", {})
-    BordersDraw(w, t, origin_x, origin_y, plain, active)
+    BordersDraw(s, w, t, origin_x, origin_y, plain, active)
 }
 
 // Closes every pane.
