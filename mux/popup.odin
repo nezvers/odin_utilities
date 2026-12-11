@@ -259,10 +259,9 @@ PopupTest :: proc(t: ^testing.T) {
     PopupPump(&c, 80, 24)
     testing.expect_value(t, [2]int{c.popup.width, c.popup.height}, [2]int{40, 10})
     // the keys are the box's: the prefix and a binding do nothing, Escape closes it
-    prefix: bool
-    ClientKey(&c, {code = .CHARACTER, character = 'b', modifiers = {.CTRL}}, &prefix)
-    testing.expect(t, !prefix)
-    ClientKey(&c, {code = .ESCAPE}, &prefix)
+    ClientKey(&c, {code = .CHARACTER, character = 'b', modifiers = {.CTRL}})
+    testing.expect_value(t, KeyTableCurrent(&c), "root")
+    ClientKey(&c, {code = .ESCAPE})
     testing.expect(t, c.popup.pane == nil)
 
     testing.expect(t, !CommandRunText(&c, "display-popup -w 81"))
@@ -282,8 +281,8 @@ PopupTest :: proc(t: ^testing.T) {
     testing.expect(t, CommandRunText(&c, "display-popup -EE '" + quit + "'"), c.message)
     Ended(&c)
     testing.expect(t, c.popup.pane != nil && c.popup.pane.exit_code == 3)
-    ClientKey(&c, {code = .CHARACTER, character = 'x'}, &prefix)
+    ClientKey(&c, {code = .CHARACTER, character = 'x'})
     testing.expect(t, c.popup.pane != nil)
-    ClientKey(&c, {code = .ESCAPE}, &prefix)
+    ClientKey(&c, {code = .ESCAPE})
     testing.expect(t, c.popup.pane == nil)
 }

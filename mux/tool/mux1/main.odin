@@ -106,7 +106,6 @@ Run :: proc() -> int {
     }
     started: time.Time = time.now()
     typed: bool
-    prefix: bool
     kept_message: string
     defer delete(kept_message)
     quit: bool
@@ -126,7 +125,7 @@ Run :: proc() -> int {
             case tui.Key:
                 startup_message = ""
                 context_.message = ""
-                quit = mux.ClientKey(&context_, e, &prefix) || quit
+                quit = mux.ClientKey(&context_, e) || quit
                 if context_.message != "" {
                     delete(kept_message)
                     kept_message = strings.clone(mux.ClientShow(&context_, context_.message))      // the answer is temp memory, the screen is drawn until the next key
@@ -181,6 +180,8 @@ Run :: proc() -> int {
         }
         mux.PopupPump(&context_, screen.columns, screen.rows)
         mux.MouseTick(&context_)
+        mux.ClientTick(&context_)
+        mux.ClientSeen(&context_)
         mux.PaneNumbersTick(&context_.numbers)
         tui.TuiMouse(&screen, mux.OptionNumber(&context_.home.options, "mouse") != 0)
         tui.TuiClear(&screen)

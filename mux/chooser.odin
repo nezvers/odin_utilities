@@ -190,11 +190,10 @@ ChooserTest :: proc(t: ^testing.T) {
     c.home = sv.sessions[0]
 
     Press :: proc(c: ^CommandContext, names: ..string) {
-        prefix: bool
         for name in names {
             key, ok := KeyFromName(name)
             assert(ok, name)
-            ClientKey(c, key, &prefix)
+            ClientKey(c, key)
         }
     }
     Screen :: proc(c: ^CommandContext) -> string {
@@ -252,8 +251,7 @@ ChooserTest :: proc(t: ^testing.T) {
     Press(&c, "C-b", "w", "f")
     testing.expect_value(t, c.prompt.kind, PromptKind.FILTER)
     for r in "#{==:#{window_name},two}" {
-        prefix: bool
-        ClientKey(&c, {code = .CHARACTER, character = r}, &prefix)
+        ClientKey(&c, {code = .CHARACTER, character = r})
     }
     Press(&c, "Enter")
     testing.expect_value(t, len(TreeLines(&c.tree, &sv)), 2)

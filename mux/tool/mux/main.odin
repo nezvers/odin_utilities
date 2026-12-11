@@ -98,7 +98,11 @@ Run :: proc(arguments: []string) -> int {
         input = ReadInput()
     }
     answer, ok := mux.ClientCommand(conn, text, input)
-    fmt.print(answer)
+    if ok {
+        fmt.print(answer)
+    } else {
+        fmt.eprint(answer)                               // what went wrong is not part of what was asked for
+    }
     return 0 if ok else 1
 }
 

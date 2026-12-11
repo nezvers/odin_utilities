@@ -190,10 +190,9 @@ AlertsTest :: proc(t: ^testing.T) {
 
     // M-n and M-p go to the windows with a flag, which takes it away
     Press :: proc(c: ^CommandContext, name: string) {
-        prefix: bool
         key, _ := KeyFromName(name)
-        ClientKey(c, {code = .CHARACTER, character = 'b', modifiers = {.CTRL}}, &prefix)
-        ClientKey(c, key, &prefix)
+        ClientKey(c, {code = .CHARACTER, character = 'b', modifiers = {.CTRL}})
+        ClientKey(c, key)
     }
     Press(&c, "M-n")
     testing.expect(t, s.current == two && two.alerts == {})

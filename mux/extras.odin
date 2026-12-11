@@ -147,16 +147,14 @@ PrefixKeysTest :: proc(t: ^testing.T) {
     c.home = sv.sessions[0]
 
     Prefix :: proc(c: ^CommandContext, name: string) {
-        prefix: bool
         key, ok := KeyFromName(name)
         assert(ok, name)
-        ClientKey(c, {code = .CHARACTER, character = 'b', modifiers = {.CTRL}}, &prefix)
-        ClientKey(c, key, &prefix)
+        ClientKey(c, {code = .CHARACTER, character = 'b', modifiers = {.CTRL}})
+        ClientKey(c, key)
     }
     Plain :: proc(c: ^CommandContext, name: string) {
-        prefix: bool
         key, _ := KeyFromName(name)
-        ClientKey(c, key, &prefix)
+        ClientKey(c, key)
     }
     Run :: proc(t: ^testing.T, c: ^CommandContext, text: string, loc := #caller_location) {
         testing.expect(t, CommandRunText(c, text), c.message, loc = loc)
