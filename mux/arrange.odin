@@ -80,6 +80,8 @@ PresetOptions :: proc(w: ^Window) -> LayoutOptions {
     if size, ok := ParseSize(OptionText(&w.options, "main-pane-height"), w.layout.sy); ok {
         options.main_pane_height = size
     }
+    options.other_pane_height = OptionText(&w.options, "other-pane-height")
+    options.other_pane_width = OptionText(&w.options, "other-pane-width")
     options.tiled_max_columns = OptionNumber(&w.options, "tiled-layout-max-columns")
     return options
 }
@@ -659,6 +661,31 @@ CmdJoinPane :: proc(c: ^CommandContext, args: []string) -> bool {
         }
     }
     return true
+}
+
+// Layouts tmux 3.6 printed for main-vertical and main-horizontal with `other-pane-width` and `other-pane-height`.
+@(test)
+OtherPaneTest :: proc(t: ^testing.T) {
+    when ODIN_OS == .Windows {
+        command: []string = {"cmd", "/c", "ping -n 30 127.0.0.1 >nul"}
+    } else {
+        command: []string = {"/bin/sh", "-c", "sleep 30"}
+    }
+    s: Session
+    testing.expect(t, SessionInit(&s, 80, 24, command, 10, context.allocator))
+    defer SessionDestroy(&s)
+    bindings: Bindings
+    c: CommandContext = {session = &s, window = s.current, bindings = &bindings}
+    testing.expect(t, CommandRunText(&c, "split-window -h; split-window -h"), c.message)
+    Layout :: proc(t: ^testing.T, c: ^CommandContext, setup: string, want: string, loc := #caller_location) {
+        testing.expect(t, CommandRunText(c, setup), c.message, loc = loc)
+        testing.expect_value(t, FormatExpand({c.session, c.session.current, -1}, "#{window_layout}"), want, loc = loc)
+    }
+    Layout(t, &c, "set -w main-pane-width 50; set -w other-pane-width 20; select-layout main-vertical", "47d7,80x24,0,0{59x24,0,0,0,20x24,60,0[20x12,60,0,1,20x11,60,13,2]}")
+    Layout(t, &c, "set -w other-pane-width 40; select-layout main-vertical", "1b5c,80x24,0,0{50x24,0,0,0,29x24,51,0[29x12,51,0,1,29x11,51,13,2]}")
+    Layout(t, &c, "set -w main-pane-width 30; set -w other-pane-width 25%; select-layout main-vertical", "6039,80x24,0,0{60x24,0,0,0,19x24,61,0[19x12,61,0,1,19x11,61,13,2]}")
+    Layout(t, &c, "set -w other-pane-width 90%; select-layout main-vertical", "91a1,80x24,0,0{30x24,0,0,0,49x24,31,0[49x12,31,0,1,49x11,31,13,2]}")
+    Layout(t, &c, "set -w main-pane-height 10; set -w other-pane-height 5; select-layout main-horizontal", "040b,80x24,0,0[80x18,0,0,0,80x5,0,19{40x5,0,19,1,39x5,41,19,2}]")
 }
 
 @(test)
