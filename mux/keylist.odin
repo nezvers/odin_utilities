@@ -106,22 +106,24 @@ BindingLine :: proc(b: ^Binding) -> string {
 @(private)
 BindingsSorted :: proc(b: ^Bindings, table: Maybe(KeyTable), only: Maybe(tui.Key)) -> []^Binding {
     list: [dynamic]^Binding = make([dynamic]^Binding, context.temp_allocator)
-    // the names in order
-    for t in ([]KeyTable{.COPY, .COPY_VI, .PREFIX, .ROOT}) {
-        if wanted, one := table.?; one && wanted != t {
+    for i in 0 ..< b.count {
+        if key, one := only.?; one && !KeyEqual(b.list[i].key, key) {
             continue
         }
-        from: int = len(list)
-        for i in 0 ..< b.count {
-            if key, one := only.?; one && !KeyEqual(b.list[i].key, key) {
-                continue
-            }
-            if b.list[i].table == t {
-                append(&list, &b.list[i])
-            }
+        if wanted, one := table.?; one && wanted != b.list[i].table {
+            continue
         }
-        slice.sort_by(list[from:], proc(a, b: ^Binding) -> bool {return KeyOrder(a.key) < KeyOrder(b.key)})
+        append(&list, &b.list[i])
     }
+    // by the name of the table, then by key
+    context.user_ptr = b
+    slice.sort_by(list[:], proc(x, y: ^Binding) -> bool {
+        b: ^Bindings = (^Bindings)(context.user_ptr)
+        if x.table != y.table {
+            return KeyTableName(b, x.table) < KeyTableName(b, y.table)
+        }
+        return KeyOrder(x.key) < KeyOrder(y.key)
+    })
     return list[:]
 }
 
@@ -144,15 +146,12 @@ CmdListKeys :: proc(c: ^CommandContext, args: []string) -> bool {
     }
     table: Maybe(KeyTable)
     if a.present['T'] {
-        for name, t in KEY_TABLE_NAMES {
-            if name == a.value['T'] {
-                table = t
-            }
-        }
-        if table == nil {
+        found, known := KeyTableFind(c.bindings, a.value['T'])
+        if !known {
             c.message = fmt.tprintf("table %s doesn't exist", a.value['T'])
             return false
         }
+        table = found
     }
     if c.bindings == nil {
         return true
@@ -166,13 +165,13 @@ CmdListKeys :: proc(c: ^CommandContext, args: []string) -> bool {
         repeats: bool
         for b in list {
             repeats ||= b.repeat
-            table_width = max(table_width, len(KEY_TABLE_NAMES[b.table]))
+            table_width = max(table_width, len(KeyTableName(c.bindings, b.table)))
             key_width = max(key_width, tui.TuiTextWidth(KeyEscape(KeyString(b.key))))
         }
         for b in list {
             // a column for `-r` when one of them has it
             fmt.sbprintf(&out, "bind-key %s-T ", "" if !repeats else "-r " if b.repeat else "   ")
-            Padded(&out, KEY_TABLE_NAMES[b.table], table_width)
+            Padded(&out, KeyTableName(c.bindings, b.table), table_width)
             strings.write_byte(&out, ' ')
             Padded(&out, KeyEscape(KeyString(b.key)), key_width)
             fmt.sbprintfln(&out, " %s", BindingLine(b))

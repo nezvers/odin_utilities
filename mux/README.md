@@ -80,6 +80,8 @@ They run for `after-<command>`, `command-error`, `session-created`, `session-clo
 
 Ctrl+B then `[` (or PageUp) looks back through a pane's output while the program goes on running. The keys are tmux's: emacs by default, vi after `set -g mode-keys vi` (or `set -g mode-keys` in `~/.mux.conf`). Search is Ctrl+S/Ctrl+R (vi: `/`, `?`, `n`, `N`), selecting starts with Ctrl+Space (vi: Space, `V` for lines), Ctrl+W or Alt+W copies (vi: Enter), `q` or Escape leaves (vi: `q`). Ctrl+B then `]` pastes. What is copied also goes to the system clipboard where the terminal takes OSC 52 (`set -g set-clipboard off`: not). `history-limit` (2000) is the lines kept.
 
+Key tables of your own work as in tmux, for shortcuts behind a second key: `bind g switch-client -T git`, `bind -T git s split-window` (16 of them; `-r`, `list-keys -T`, `unbind -a -T`, `set -g key-table`, `prefix2`, `prefix-timeout`, and `#{client_key_table}` / `#{client_prefix}` for the status line).
+
 Bindings work as in tmux: `bind -T copy-mode-vi v send -X begin-selection`, `bind -n key command` without the prefix, `send-keys "ls" Enter`, `paste-buffer`, `set-buffer`, `show-buffer`. All the keys of tmux's two copy mode tables are bound: jumps to a character (`f` `F` `t` `T` `;` `,`), a number typed first (vi) or with Alt (emacs) repeats the next key, a rectangle (vi: `v`, emacs: `R`), a mark (`X`, Alt+X), matching brackets (`%`), the word under the cursor (`*` `#`), `r` takes the pane's lines again, `P` hides the position. Not there: the mouse bindings of those tables (the mouse works, but is not bound),.
 
 ### Moving panes and windows
@@ -169,7 +171,7 @@ Every option of tmux 3.6 can be set and shown, so that a tmux configuration load
 | Area | Options |
 |---|---|
 | Colours and looks | `cursor-colour`, `cursor-style`, `fill-character`, `message-line`, `prompt-cursor-colour`, `prompt-cursor-style`, `pane-status-style`, `pane-status-current-style`, `session-status-style`, `session-status-current-style` |
-| Keys and typing | `key-table`, `xterm-keys`, `extended-keys`, `extended-keys-format`, `backspace`, `escape-time`, `prefix-timeout`, `assume-paste-time` |
+| Keys and typing | `xterm-keys`, `extended-keys`, `extended-keys-format`, `backspace`, `escape-time`, `assume-paste-time` |
 | What programs may do | `allow-passthrough`, `allow-rename`, `allow-set-title`, `alternate-screen`, `scroll-on-clear`, `focus-events`, `input-buffer-size`, `variation-selector-always-wide` |
 | Sizes with several clients | `window-size`, `aggressive-resize`, `other-pane-width`, `other-pane-height` |
 | Scrollbars, menus (there are no scrollbars) | `pane-scrollbars`, `pane-scrollbars-style`, `pane-scrollbars-position`, `menu-border-lines` |

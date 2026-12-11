@@ -36,7 +36,6 @@ DaemonClient :: struct {
     links: [64]tui.Link,
     attached: bool,
     leaving: bool,                                       // the last words are on their way
-    prefix: bool,
     message: string,                                     // shown instead of the status line until a key comes or `message_until`
     message_until: time.Tick,                            // `display-time` after it came, {}: with a key only
     mouse: bool,                                         // the client was told to report the mouse
@@ -428,7 +427,7 @@ DaemonHandle :: proc(d: ^Daemon, slot: int, kind: MessageKind, payload: []byte) 
         case tui.Key:
             DaemonSetMessage(d, client, "")
             client.ctx.copied = ""
-            ClientKey(&client.ctx, e, &client.prefix)
+            ClientKey(&client.ctx, e)
             DaemonAfterCommands(d, slot)
         case tui.Paste:
             ClientPaste(&client.ctx, e.text)
@@ -503,6 +502,7 @@ DaemonDraw :: proc(client: ^DaemonClient) {
     client.drawn_at = Now()
     home: ^Session = client.ctx.home
     tui.TuiClear(&client.screen)
+    ClientSeen(&client.ctx)
     SessionDraw(home, &client.screen, client.message, &client.ctx.prompt, &client.ctx.tree, &client.ctx.numbers, &client.ctx.menu, &client.ctx.popup)
     tui.TuiPresent(&client.screen)
     DaemonFlushScreen(client)
@@ -594,6 +594,9 @@ DaemonStep :: proc(d: ^Daemon, redraw_all: bool) -> bool {
                 DaemonSetMessage(d, client, "")
             }
             if PaneNumbersTick(&client.ctx.numbers) {
+                client.dirty = true
+            }
+            if ClientTick(&client.ctx) {
                 client.dirty = true
             }
             if PopupPump(&client.ctx, client.ctx.columns, client.ctx.rows) {

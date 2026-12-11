@@ -1093,9 +1093,8 @@ CopyModeTest :: proc(t: ^testing.T) {
     p: ^Pane = WindowActive(c.home.current)
     // the screen is written by hand: what the program of the test prints would come at a time nobody knows
     vt_lib.VtWrite(&p.vt, transmute([]byte)string("\e[H\e[2Jone two.three\r\nAlpha beta\r\n\r\nabcdefghijklmnopqrstuvwxy\r\nfour\r\nfive\r\nsix"))
-    prefix: bool
-    Press :: proc(c: ^CommandContext, key: tui.Key, prefix: ^bool) {
-        ClientKey(c, key, prefix)
+    Press :: proc(c: ^CommandContext, key: tui.Key) {
+        ClientKey(c, key)
     }
     Char :: proc(r: rune, control: bool = false) -> tui.Key {
         return {code = .CHARACTER, character = r, modifiers = {.CTRL} if control else {}}
@@ -1106,8 +1105,8 @@ CopyModeTest :: proc(t: ^testing.T) {
 
     testing.expect(t, !CommandRunText(&c, "send-keys -X cancel"))
     testing.expect_value(t, c.message, "not in a mode")
-    Press(&c, Char('b', true), &prefix)
-    Press(&c, Char('['), &prefix)
+    Press(&c, Char('b', true))
+    Press(&c, Char('['))
     testing.expect(t, p.copy != nil)
     m: ^CopyMode = p.copy
     testing.expect_value(t, m.history, 3)
@@ -1120,9 +1119,9 @@ CopyModeTest :: proc(t: ^testing.T) {
     testing.expect(t, !CommandRunText(&c, "send-keys -X search-backward -- Beta"))
 
     // emacs: the selection leaves out the character under the cursor
-    Press(&c, Char(' ', true), &prefix)
+    Press(&c, Char(' ', true))
     Send(t, &c, "next-word-end")
-    Press(&c, Char('w', true), &prefix)                  // copy and leave
+    Press(&c, Char('w', true))                  // copy and leave
     testing.expect(t, p.copy == nil)
     testing.expect_value(t, sv.buffers[sv.buffer_count - 1], "Alpha")
     testing.expect_value(t, c.copied, "Alpha")
@@ -1132,10 +1131,10 @@ CopyModeTest :: proc(t: ^testing.T) {
     m = p.copy
     Send(t, &c, "history-top")
     Send(t, &c, "search-forward -- abc")
-    Press(&c, Char(' '), &prefix)
-    Press(&c, Char('j'), &prefix)
-    Press(&c, Char('$'), &prefix)
-    Press(&c, {code = .ENTER}, &prefix)
+    Press(&c, Char(' '))
+    Press(&c, Char('j'))
+    Press(&c, Char('$'))
+    Press(&c, {code = .ENTER})
     testing.expect(t, p.copy == nil)
     testing.expect_value(t, sv.buffers[sv.buffer_count - 1], "abcdefghijklmnopqrstuvwxy")
 
@@ -1143,31 +1142,31 @@ CopyModeTest :: proc(t: ^testing.T) {
     testing.expect(t, CommandRunText(&c, "copy-mode"), c.message)
     m = p.copy
     Send(t, &c, "history-top")
-    Press(&c, Char('w'), &prefix)
+    Press(&c, Char('w'))
     testing.expect_value(t, m.x, 4)
-    Press(&c, Char('w'), &prefix)
+    Press(&c, Char('w'))
     testing.expect_value(t, m.x, 7)                      // the dot is a word of its own
-    Press(&c, Char('b'), &prefix)
+    Press(&c, Char('b'))
     testing.expect_value(t, m.x, 4)
-    Press(&c, Char('V'), &prefix)
-    Press(&c, Char('j'), &prefix)
+    Press(&c, Char('V'))
+    Press(&c, Char('j'))
     Send(t, &c, "copy-selection")
     testing.expect_value(t, sv.buffers[sv.buffer_count - 1], "one two.three\nAlpha beta")
 
     // "/" asks for what to search
-    Press(&c, Char('/'), &prefix)
+    Press(&c, Char('/'))
     testing.expect_value(t, PromptLabel(&c.prompt), "(search down) ")
     for r in "five" {
-        Press(&c, Char(r), &prefix)
+        Press(&c, Char(r))
     }
-    Press(&c, {code = .ENTER}, &prefix)
+    Press(&c, {code = .ENTER})
     testing.expect_value(t, m.y, 6)
-    Press(&c, Char('q'), &prefix)
+    Press(&c, Char('q'))
     testing.expect(t, p.copy == nil)
 
     // PageUp enters scrolled up; with -e scrolling past the end leaves
-    Press(&c, Char('b', true), &prefix)
-    Press(&c, {code = .PAGE_UP}, &prefix)
+    Press(&c, Char('b', true))
+    Press(&c, {code = .PAGE_UP})
     testing.expect(t, p.copy != nil && p.copy.top == 0)
     testing.expect(t, CommandRunText(&c, "send-keys -X cancel; copy-mode -e"), c.message)
     Send(t, &c, "page-down")
@@ -1216,8 +1215,7 @@ CopyViewTest :: proc(t: ^testing.T) {
     testing.expect_value(t, p.copy.top, 3)
 
     // `q` closes it, as copy mode
-    prefix: bool
-    ClientKey(&c, {code = .CHARACTER, character = 'q'}, &prefix)
+    ClientKey(&c, {code = .CHARACTER, character = 'q'})
     testing.expect(t, p.copy == nil)
 
     // an open copy mode of the pane gives way
@@ -1249,20 +1247,18 @@ CopyKeysTest :: proc(t: ^testing.T) {
     vt_lib.VtWrite(&p.vt, transmute([]byte)string("\e[H\e[2Jone two one (a [b] c) end\r\nabcdef\r\ngh\r\nijklmn\r\none"))
 
     Type :: proc(c: ^CommandContext, text: string) {
-        prefix: bool
         for r in text {
             key: tui.Key = {code = .CHARACTER, character = r}
             if r == ' ' {
                 key.character = ' '
             }
-            ClientKey(c, key, &prefix)
+            ClientKey(c, key)
         }
     }
     Named :: proc(c: ^CommandContext, name: string) {
         key, ok := KeyFromName(name)
         assert(ok, name)
-        prefix: bool
-        ClientKey(c, key, &prefix)
+        ClientKey(c, key)
     }
     At :: proc(p: ^Pane) -> [2]int {
         return {p.copy.x, p.copy.y - p.copy.history}

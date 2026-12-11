@@ -150,13 +150,20 @@ BINDING_TEXT_SHORT :: 256
 BINDING_LONG_MAX :: 24
 BINDING_NOTE_MAX :: 80
 
-// The key tables a binding can be in: after the prefix, without it (`-n`), and the two of copy mode (`mode-keys`).
+KEY_TABLES_OWN :: 16                                    // key tables a configuration can name itself (`bind-key -T name`)
+KEY_TABLE_NAME_MAX :: 32
+
+// The key tables a binding can be in: after the prefix, without it (`-n`), the two of copy mode (`mode-keys`), and from the fifth value on the ones of
+// `Bindings.names`.
 KeyTable :: enum u8 {
     PREFIX,
     ROOT,
     COPY,
     COPY_VI,
 }
+
+KEY_TABLE_NONE :: KeyTable(255)                          // a name no binding was made in
+KEY_TABLE_FIXED :: len(KeyTable)
 
 KEY_TABLE_NAMES := [KeyTable]string{.PREFIX = "prefix", .ROOT = "root", .COPY = "copy-mode", .COPY_VI = "copy-mode-vi"}
 
@@ -176,6 +183,62 @@ Bindings :: struct {
     list: [BINDINGS_MAX]Binding,
     count: int,
     long: [BINDING_LONG_MAX][BINDING_TEXT_MAX]u8,        // free when no binding of `list` points at it
+    names: [KEY_TABLES_OWN][KEY_TABLE_NAME_MAX]u8,       // of the own tables, each free when no binding of `list` is in it
+    name_lengths: [KEY_TABLES_OWN]int,
+}
+
+@(private)
+KeyTableUsed :: proc(b: ^Bindings, table: KeyTable) -> bool {
+    for &binding in b.list[:b.count] {
+        if binding.table == table {
+            return true
+        }
+    }
+    return false
+}
+
+KeyTableName :: proc(b: ^Bindings, table: KeyTable) -> string {
+    if int(table) < KEY_TABLE_FIXED {
+        return KEY_TABLE_NAMES[table]
+    }
+    own: int = int(table) - KEY_TABLE_FIXED
+    return string(b.names[own][:b.name_lengths[own]])
+}
+
+// The table of a name: one of the four that always are, or one with a binding in it.
+KeyTableFind :: proc(b: ^Bindings, name: string) -> (table: KeyTable, ok: bool) {
+    for fixed, kind in KEY_TABLE_NAMES {
+        if fixed == name {
+            return kind, true
+        }
+    }
+    if b != nil {
+        for own in 0 ..< KEY_TABLES_OWN {
+            table = KeyTable(KEY_TABLE_FIXED + own)
+            if string(b.names[own][:b.name_lengths[own]]) == name && KeyTableUsed(b, table) {
+                return table, true
+            }
+        }
+    }
+    return KEY_TABLE_NONE, false
+}
+
+// As `KeyTableFind`, and a name nothing has takes a free place (false: there is none, or the name is too long).
+KeyTableAdd :: proc(b: ^Bindings, name: string) -> (table: KeyTable, ok: bool) {
+    if found, known := KeyTableFind(b, name); known {
+        return found, true
+    }
+    if name == "" || len(name) > KEY_TABLE_NAME_MAX {
+        return KEY_TABLE_NONE, false
+    }
+    for own in 0 ..< KEY_TABLES_OWN {
+        table = KeyTable(KEY_TABLE_FIXED + own)
+        if !KeyTableUsed(b, table) {
+            b.name_lengths[own] = copy(b.names[own][:], name)
+            return table, true
+        }
+    }
+    return KEY_TABLE_NONE, false
 }
 
 BindingSet :: proc(b: ^Bindings, key: tui.Key, text: string, table: KeyTable = .PREFIX, note: string = "", repeat: bool = false) -> bool {
@@ -271,7 +334,10 @@ CommandContext :: struct {
     printed: bool,                                       // `message` is what a command printed, not a notice (`ClientShow`)
     raw: bool,                                           // `message` is a buffer's bytes: a shell gets them as they are, with no line end added
     numbers: PaneNumbers,                                // the client's `display-panes`, while it shows
-    repeat_until: time.Tick,                             // after a `-r` binding: the prefix is not needed for another until then ({}: it is)
+    key_table: [KEY_TABLE_NAME_MAX]u8,                   // the table the next key is looked up in, empty: the one of `key-table`
+    key_table_length: int,
+    key_table_set: time.Tick,                            // when it was switched to (`prefix-timeout`)
+    repeat_until: time.Tick,                             // after a `-r` binding: its table stays until then ({}: it does not)
     repeat_key: tui.Key,                                 // the key of that binding (`initial-repeat-time` is for the first press of one)
     hook_depth: int,                                     // command lists inside one another: the events run when the outermost ends (`hooks.odin`)
     hooks_server: ^Server,                               // the server of the outermost one (its session may be gone by the end)
@@ -1934,6 +2000,14 @@ CmdSwitchClient :: proc(c: ^CommandContext, args: []string) -> bool {
         c.message = "no client"
         return false
     }
+    if a.present['T'] {                                  // the table of the next key, nothing else
+        if _, known := KeyTableFind(c.bindings, a.value['T']); !known {
+            c.message = fmt.tprintf("table %s doesn't exist", a.value['T'])
+            return false
+        }
+        KeyTableSet(c, a.value['T'])
+        return true
+    }
     target: ^Session
     switch {
     case a.present['l']:
@@ -2306,9 +2380,14 @@ CmdBindKey :: proc(c: ^CommandContext, args: []string) -> bool {
         return false
     }
     table: KeyTable
-    table, ok = BindingTable(c, &a)
-    if !ok {
-        return false
+    if a.present['T'] {
+        table, ok = KeyTableAdd(c.bindings, a.value['T'])
+        if !ok {
+            c.message = "bind-key: too many key tables" if len(a.value['T']) <= KEY_TABLE_NAME_MAX else "bind-key: the table name is too long"
+            return false
+        }
+    } else {
+        table = .ROOT if a.present['n'] else .PREFIX
     }
     if !BindingSet(c.bindings, key, command, table, a.value['N'], a.present['r']) {
         c.message = "too many key bindings"
@@ -2319,26 +2398,43 @@ CmdBindKey :: proc(c: ^CommandContext, args: []string) -> bool {
 
 @(private)
 CmdUnbindKey :: proc(c: ^CommandContext, args: []string) -> bool {
-    a, reason, ok := ArgsParse("anT:", args)
-    if !ok || len(a.positional) < 1 {
-        c.message = reason if !ok else "unbind-key: usage: unbind-key key"
+    a, reason, ok := ArgsParse("anqT:", args)
+    if !ok {
+        c.message = reason
         return false
     }
-    if MouseKeyName(a.positional[0]) {
-        return true
+    if a.present['a'] == (len(a.positional) > 0) {
+        c.message = "unbind-key: usage: unbind-key -a, or unbind-key key"
+        return false
     }
     key: tui.Key
-    key, ok = KeyFromName(a.positional[0])
-    if !ok {
-        c.message = fmt.tprintf("unknown key: %s", a.positional[0])
-        return false
+    if !a.present['a'] {
+        if MouseKeyName(a.positional[0]) {
+            return true
+        }
+        key, ok = KeyFromName(a.positional[0])
+        if !ok {
+            c.message = fmt.tprintf("unknown key: %s", a.positional[0])
+            return a.present['q']
+        }
     }
-    table: KeyTable
-    table, ok = BindingTable(c, &a)
-    if !ok {
-        return false
+    table: KeyTable = .ROOT if a.present['n'] else .PREFIX
+    if a.present['T'] {
+        table, ok = KeyTableFind(c.bindings, a.value['T'])
+        if !ok {
+            c.message = fmt.tprintf("table %s doesn't exist", a.value['T'])
+            return a.present['q']
+        }
     }
-    BindingRemove(c.bindings, key, table)
+    if !a.present['a'] {
+        BindingRemove(c.bindings, key, table)
+        return true
+    }
+    for i := c.bindings.count - 1; i >= 0; i -= 1 {
+        if c.bindings.list[i].table == table {
+            BindingRemove(c.bindings, c.bindings.list[i].key, table)
+        }
+    }
     return true
 }
 
@@ -2375,21 +2471,6 @@ CmdSendPrefix :: proc(c: ^CommandContext, args: []string) -> bool {
         WindowKey(c.window, c.window.panes[index], key)
     }
     return true
-}
-
-// The table `-T name` or `-n` (the root table) names.
-@(private)
-BindingTable :: proc(c: ^CommandContext, a: ^Arguments) -> (table: KeyTable, ok: bool) {
-    if !a.present['T'] {
-        return .ROOT if a.present['n'] else .PREFIX, true
-    }
-    for name, kind in KEY_TABLE_NAMES {
-        if name == a.value['T'] {
-            return kind, true
-        }
-    }
-    c.message = fmt.tprintf("unknown key table: %s", a.value['T'])
-    return .PREFIX, false
 }
 
 @(test)
