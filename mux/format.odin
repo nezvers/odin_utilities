@@ -983,6 +983,12 @@ FormatFind :: proc(ctx: FormatContext, name: string) -> (value: string, ok: bool
         rect := WindowRect(w, p)
         base: int = OptionNumber(&w.options, "pane-base-index")
         switch name {
+        case "client_name":
+            return fmt.tprintf("client-%d", s.server.listing_client - 1) if s != nil && s.server != nil && s.server.listing_client > 0 else "", true
+        case "client_width":
+            return fmt.tprintf("%d", s.columns) if s != nil else "", true
+        case "client_height":
+            return fmt.tprintf("%d", s.rows + StatusRows(s)) if s != nil else "", true
         case "pane_marked_set":
             return Flag(s != nil && s.server.marked != 0), true
         case "pane_marked":

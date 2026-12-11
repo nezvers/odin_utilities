@@ -96,6 +96,8 @@ A configuration can bind and unbind the mouse's names (`WheelUpPane`, `MouseDrag
 | `<` `>` | show more of the windows or panes in the preview |
 | `q` `Escape` | leave |
 
+For scripts: `capture-pane` (`-p -e -J -N -C -S -E -b -a`, output as tmux's, but a tab comes out as the spaces it moved over), `clear-history`, `set-buffer`, `show-buffer`, `load-buffer`, `save-buffer` (buffers can be named with `-b`; `buffer-limit` counts the others; `load-buffer -` is not there) and `list-clients`.
+
 New panes run `default-command` when it is set, in `default-shell` when that is set (also PowerShell on Windows), else the system's shell. What a command bound to a key prints opens over the pane (`q` closes it); a notice stays in the status line for `display-time` milliseconds or until a key. The border of a marked pane is in reverse video.
 
 A bell in a window you are not looking at marks it with `!` in the status line (`monitor-bell`, on). `set -g monitor-activity on` marks output with `#`, `set -w monitor-silence 30` a quiet window with `~`; `prefix M-n` and `M-p` go to the next and previous marked one. `bell-action`, `activity-action`, `silence-action` and `visual-bell`, `visual-activity`, `visual-silence` work as in tmux.
