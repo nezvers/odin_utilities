@@ -50,8 +50,8 @@ ChooserLines :: proc(t: ^Tree, sv: ^Server, lines: ^[dynamic]TreeLine) {
         return
     }
     if t.mode == .BUFFERS {
-        #reverse for id in sv.buffer_ids[:sv.buffer_count] {
-            append(lines, TreeLine{item = {kind = .BUFFER, pane = id}, session = home, pane = -1, parent = -1, name = fmt.tprintf("buffer%d", id)})
+        #reverse for id, i in sv.buffer_ids[:sv.buffer_count] {
+            append(lines, TreeLine{item = {kind = .BUFFER, pane = id}, session = home, pane = -1, parent = -1, name = BufferName(sv, i)})
         }
     } else {
         for s, slot in sv.client_homes {

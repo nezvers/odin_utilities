@@ -302,7 +302,7 @@ DaemonCommand :: proc(d: ^Daemon, slot: int, payload: []byte) {
     d.had_session = d.had_session || d.server.count > 0
     d.quit = d.quit || c.kill_server
     reply: []byte = make([]byte, 1 + len(c.message), context.temp_allocator)
-    reply[0] = u8(ok)
+    reply[0] = 2 if ok && c.raw else u8(ok)             // 2: as it is, no line end
     copy(reply[1:], c.message)
     WireSend(&d.clients[slot].wire, .REPLY, reply)
 }

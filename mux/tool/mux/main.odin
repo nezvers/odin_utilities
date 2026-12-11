@@ -94,9 +94,7 @@ Run :: proc(arguments: []string) -> int {
         return 0 if ok else 1
     }
     answer, ok := mux.ClientCommand(conn, text)
-    if answer != "" {
-        fmt.println(answer)
-    }
+    fmt.print(answer)
     return 0 if ok else 1
 }
 

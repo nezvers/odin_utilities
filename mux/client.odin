@@ -2,6 +2,7 @@ package mux
 
 import "core:fmt"
 import "core:os"
+import "core:strings"
 import "core:time"
 import tui "../tui"
 
@@ -54,14 +55,17 @@ ClientCommand :: proc(conn: IpcConn, text: string) -> (answer: string, ok: bool)
         WirePoll(&w)
         kind, payload, has := WireNext(&w)
         if has && kind == .REPLY && len(payload) > 0 {
-            return string(payload[1:]), payload[0] != 0
+            if len(payload) == 1 || payload[0] == 2 {
+                return string(payload[1:]), payload[0] != 0
+            }
+            return strings.concatenate({string(payload[1:]), "\n"}, context.temp_allocator), payload[0] != 0
         }
         if w.dead {
             break
         }
         IpcSleep(2)
     }
-    return "the server does not answer", false
+    return "the server does not answer\n", false
 }
 
 // Attaches the terminal: `command` (new-session, attach-session) runs for this client. Returns the message the client ends with.

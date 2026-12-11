@@ -601,3 +601,8 @@ ClipboardSet :: proc(v: ^Vt, data: string) {
     v.clipboard_length = length
     v.clipboard_version += 1
 }
+
+// Forgets the lines that scrolled off (tmux's `clear-history`).
+VtClearHistory :: proc(v: ^Vt) {
+    v.history_head, v.history_count = 0, 0
+}

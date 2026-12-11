@@ -18,6 +18,7 @@ Pane :: struct {
     cells: []tui.Cell,
     history: []tui.Cell,
     replies: []byte,
+    clusters: []tui.Cluster,
     allocator: mem.Allocator,
     history_lines: int,
     active: bool,                                        // the pty is open
@@ -33,6 +34,7 @@ Pane :: struct {
 }
 
 PANE_REPLIES :: 256
+PANE_CLUSTERS :: 512                                     // different characters of several code points a pane can show at once
 
 // Opens the pane: the program in a pseudo terminal of the size: the one `start` names, else `command`, else
 // the shell.
@@ -41,7 +43,8 @@ PaneOpen :: proc(p: ^Pane, id: int, command: []string, columns: int, rows: int, 
     p.cells = make([]tui.Cell, 2 * columns * rows, allocator)
     p.history = make([]tui.Cell, history_lines * columns, allocator)
     p.replies = make([]byte, PANE_REPLIES, allocator)
-    ok: bool = vt_lib.VtInit(&p.vt, {columns = columns, rows = rows, cells = p.cells, history = p.history, replies = p.replies})
+    p.clusters = make([]tui.Cluster, PANE_CLUSTERS, allocator)
+    ok: bool = vt_lib.VtInit(&p.vt, {columns = columns, rows = rows, cells = p.cells, history = p.history, replies = p.replies, clusters = p.clusters})
     argv: []string = start.command if len(start.command) > 0 || start.line != "" else command
     ok = ok && pty_lib.PtyOpen(&p.pty, {command = argv, line = start.line, shell = start.shell, columns = columns, rows = rows, folder = start.folder, environment = start.environment})
     if !ok {
@@ -60,10 +63,11 @@ PaneFree :: proc(p: ^Pane) {
     delete(p.cells, p.allocator)
     delete(p.history, p.allocator)
     delete(p.replies, p.allocator)
+    delete(p.clusters, p.allocator)
     delete(p.folder, p.allocator)
     delete(p.name, p.allocator)
     p.folder, p.name = "", ""
-    p.cells, p.history, p.replies = nil, nil, nil
+    p.cells, p.history, p.replies, p.clusters = nil, nil, nil, nil
 }
 
 // The program of a line for the shell, as tmux's `parse_window_name` finds it: the first word, or what the first quotes hold.
