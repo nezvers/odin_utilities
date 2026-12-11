@@ -11,16 +11,25 @@ import vt "../.."
 // Compares the emulator with a real tmux: byte streams (fixed cases and random sequences of cursor movement, erase, scroll, mode and print
 // sequences) are played through `cat` in a tmux pane and through `vt`, and the rows of both screens are compared. tmux has to be installed (on Windows
 // it is run in WSL, distribution `Ubuntu` or the one in ODIN_WSL_DISTRO). Differences are printed with the stream, so a case can be turned into a test.
-//   odin run tool/tmuxdiff -- [random cases (default 100)] [seed (default 1)]
+//   odin run tool/tmuxdiff -- [random cases (default 100)] [seed (default 1)] [resize]
+// With `resize` the random streams are text and cursor movements, after which the pane gets one to three other sizes; history, screen and cursor are
+// compared after the last one.
 // The result of tmux 3.6 is the reference (the released one); `references/tmux` is the master and differs in places (insert and delete line outside the scroll region).
 
 COLUMNS :: 20
 ROWS :: 6
 
+Size :: struct {
+    columns, rows: int,
+}
+
 Case :: struct {
     name: string,
     data: []byte,
+    sizes: []Size,                                       // the pane's after the stream, one after the other
 }
+
+RESIZE_MAX :: 40                                         // columns and rows of a resize case stay below
 
 main :: proc() {
     count: int = 100
@@ -35,14 +44,28 @@ main :: proc() {
     folder: string = fmt.aprintf("%s/vt_tmuxdiff", temp)
     os.make_directory_all(folder)
 
+    resizing: bool = len(os.args) > 3 && os.args[3] == "resize"
     cases: [dynamic]Case
     for fixed in FIXED_CASES {
-        append(&cases, Case{fixed.name, transmute([]byte)fixed.data})
+        if !resizing {
+            append(&cases, Case{fixed.name, transmute([]byte)fixed.data, nil})
+        }
     }
     state: rand.Default_Random_State = rand.create(seed)
     generator: rand.Generator = rand.default_random_generator(&state)
     for index in 0 ..< count {
-        append(&cases, Case{fmt.aprintf("random%d", index), RandomStream(generator)})
+        if !resizing {
+            append(&cases, Case{fmt.aprintf("random%d", index), RandomStream(generator, VOCABULARY), nil})
+            continue
+        }
+        sizes: []Size
+        data: []byte = RandomStream(generator, RESIZE_VOCABULARY)
+        context.random_generator = generator
+        sizes = make([]Size, 1 + rand.int_max(3))
+        for &size in sizes {
+            size = {4 + rand.int_max(28), 2 + rand.int_max(11)}
+        }
+        append(&cases, Case{fmt.aprintf("resize%d", index), data, sizes})
     }
 
     // one shell script plays every case in tmux (a tmux server per case, so no state leaks)
@@ -51,8 +74,16 @@ main :: proc() {
     fmt.sbprintf(&script, "echo 'set -g status off' > tmux.conf\n")
     for c in cases {
         _ = os.write_entire_file(fmt.tprintf("%s/%s.bin", folder, c.name), c.data)
-        fmt.sbprintf(&script, "tmux -L vtdiff -f tmux.conf new-session -d -x %d -y %d -s s 'stty -onlcr; cat %s.bin; sleep 30'\nsleep 0.25\n", COLUMNS, ROWS, c.name)
-        fmt.sbprintf(&script, "tmux -L vtdiff capture-pane -p -t s > %s.tmux\ntmux -L vtdiff kill-server\n", c.name)
+        fmt.sbprintf(&script, "tmux -L vtdiff -f tmux.conf new-session -d -x %d -y %d -s s 'stty -onlcr; cat %s.bin; sleep 30\'\nsleep 0.5\n", COLUMNS, ROWS, c.name)
+        for size in c.sizes {
+            fmt.sbprintf(&script, "tmux -L vtdiff resize-window -t s -x %d -y %d\nsleep 0.15\n", size.columns, size.rows)
+        }
+        if len(c.sizes) > 0 {
+            fmt.sbprintf(&script, "tmux -L vtdiff display-message -p -t s '#{{cursor_x}} #{{cursor_y}}' > %s.tmux\n", c.name)
+            fmt.sbprintf(&script, "tmux -L vtdiff capture-pane -p -S - -t s >> %s.tmux\ntmux -L vtdiff kill-server\n", c.name)
+        } else {
+            fmt.sbprintf(&script, "tmux -L vtdiff capture-pane -p -t s > %s.tmux\ntmux -L vtdiff kill-server\n", c.name)
+        }
     }
     script_path: string = fmt.tprintf("%s/run.sh", folder)
     _ = os.write_entire_file(script_path, transmute([]byte)strings.to_string(script))
@@ -76,6 +107,13 @@ main :: proc() {
         if read_error != nil {
             fmt.println("no tmux output for", c.name)
             different += 1
+            continue
+        }
+        if len(c.sizes) > 0 {
+            if !SameAfterResize(c, string(expected_bytes)) {
+                different += 1
+            }
+            free_all(context.temp_allocator)
             continue
         }
         v: vt.Vt
@@ -106,6 +144,50 @@ main :: proc() {
     }
     fmt.printfln("%d cases, %d different", len(cases), different)
     os.exit(1 if different > 0 else 0)
+}
+
+// The stream, then the sizes: the cursor and every line, history first, against what tmux printed.
+SameAfterResize :: proc(c: Case, expected: string) -> bool {
+    cells: []tui.Cell = make([]tui.Cell, 2 * COLUMNS * ROWS, context.temp_allocator)
+    history: []tui.Cell = make([]tui.Cell, RESIZE_MAX * 200, context.temp_allocator)
+    scratch: []tui.Cell = make([]tui.Cell, RESIZE_MAX * 300, context.temp_allocator)
+    replies: [64]byte
+    v: vt.Vt
+    vt.VtInit(&v, {columns = COLUMNS, rows = ROWS, cells = cells, history = history, replies = replies[:]})
+    vt.VtWrite(&v, c.data)
+    for size in c.sizes {
+        vt.VtResize(&v, size.columns, size.rows, make([]tui.Cell, 2 * size.columns * size.rows, context.temp_allocator), scratch)
+    }
+    got: [dynamic]string = make([dynamic]string, context.temp_allocator)
+    append(&got, fmt.tprintf("%d %d", v.cursor.x, v.cursor.y))
+    for line in 0 ..< vt.VtHistoryCount(&v) {
+        append(&got, strings.clone(strings.trim_right(vt.VtHistoryText(&v, line), " "), context.temp_allocator))
+    }
+    for y in 0 ..< v.rows {
+        append(&got, strings.clone(strings.trim_right(vt.VtRowText(&v, y), " "), context.temp_allocator))
+    }
+    want: []string = strings.split(strings.trim_suffix(expected, "\n"), "\n", context.temp_allocator)
+    for &line in want {
+        line = strings.trim_right(line, " ")
+    }
+    // tmux shows the cursor one column past the edge after a line that filled it, the emulator keeps it on the last column (a pending wrap)
+    if len(want) > 0 {
+        fields: []string = strings.split(want[0], " ", context.temp_allocator)
+        if len(fields) == 2 {
+            x, _ := strconv.parse_int(fields[0])
+            want[0] = fmt.tprintf("%d %s", min(x, v.columns - 1), fields[1])
+        }
+    }
+    same: bool = len(want) == len(got)
+    for i := 0; same && i < len(want); i += 1 {
+        same = want[i] == got[i]
+    }
+    if !same {
+        fmt.printfln("DIFF %s %q %v", c.name, string(c.data), c.sizes)
+        fmt.printfln("   tmux %q", want)
+        fmt.printfln("   vt   %q", got[:])
+    }
+    return same
 }
 
 // tmux shows the DEC line drawing characters as the letters they stand for.
@@ -168,11 +250,18 @@ VOCABULARY := []string{
     "\x1b[?7l", "\x1b[?7h", "\x1b[?6h", "\x1b[?6l", "\x1b[4h", "\x1b[4l", "\x1b[1;31m", "\x1b[0m",
 }
 
-RandomStream :: proc(generator: rand.Generator) -> []byte {
+// Lines that wrap, blank lines and a cursor somewhere in them.
+@(rodata)
+RESIZE_VOCABULARY := []string{
+    "a", "bc", "def ghij", "klmnopqrstuvwxyz0123456789", "\r\n", "\r\n", "\r\n", "\r", "\x1b[%dA", "\x1b[%dB", "\x1b[%dC", "\x1b[%dD", "\x1b[%d;%dH",
+    "\x1b[%dK", " ",
+}
+
+RandomStream :: proc(generator: rand.Generator, vocabulary: []string) -> []byte {
     context.random_generator = generator
     builder: strings.Builder = strings.builder_make()
     for _ in 0 ..< 5 + rand.int_max(20) {
-        piece: string = VOCABULARY[rand.int_max(len(VOCABULARY))]
+        piece: string = vocabulary[rand.int_max(len(vocabulary))]
         for i := 0; i < len(piece); i += 1 {
             if piece[i] == '%' && i + 1 < len(piece) && piece[i + 1] == 'd' {
                 fmt.sbprintf(&builder, "%d", rand.int_max(8))

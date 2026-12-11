@@ -71,6 +71,7 @@ Vt :: struct {
     history_columns: int,                                // the width the lines were stored with
     history_head: int,                                   // the oldest line
     history_count: int,
+    history_pullable: int,                               // of the newest lines of it, how many a taller screen takes back (tmux's `hscrolled`)
     history_total: int,                                  // lines that ever went there
 
     cursor: Cursor,
@@ -156,7 +157,7 @@ VtReset :: proc(v: ^Vt) {
     }
     v.in_alt = false
     v.cluster_count, v.link_count, v.link, v.run_valid = 0, 0, 0, false
-    v.history_head, v.history_count = 0, 0
+    v.history_head, v.history_count, v.history_pullable = 0, 0, 0
     v.cursor = {}
     v.saved = {}
     v.saved_main = {}
@@ -225,20 +226,25 @@ VtResize :: proc(v: ^Vt, columns: int, rows: int, cells: []tui.Cell, scratch: []
         // the main screen and the history are made again at the new width; the alternate screen is cut or padded
         cursor: ^Cursor = &v.saved_main if v.in_alt else &v.cursor
         DoReflow(v, columns, rows, new_main, scratch, cursor)
-        for y in 0 ..< min(rows, v.rows) {
+        // the alternate one loses the lines under its cursor first, then those at the top
+        gone: int = max(v.cursor.y + 1 - rows, 0) if v.in_alt else 0
+        for y in 0 ..< min(rows, v.rows - gone) {
             width: int = min(columns, v.columns)
-            copy(new_alt[y * columns:y * columns + width], v.alt[y * v.columns:y * v.columns + width])
+            source: int = (y + gone) * v.columns
+            copy(new_alt[y * columns:y * columns + width], v.alt[source:source + width])
             FixCut(new_alt[y * columns:(y + 1) * columns], width)
         }
         v.main, v.alt = new_main, new_alt
         v.columns, v.rows = columns, rows
         if v.in_alt {
-            v.cursor.x, v.cursor.y = min(v.cursor.x, columns - 1), min(v.cursor.y, rows - 1)
+            v.cursor.x, v.cursor.y = min(v.cursor.x, columns - 1), max(v.cursor.y - gone, 0)
             v.saved_main.x, v.saved_main.y = clamp(v.saved_main.x, 0, columns - 1), clamp(v.saved_main.y, 0, rows - 1)
         } else {
             v.cursor.x, v.cursor.y = clamp(v.cursor.x, 0, columns - 1), clamp(v.cursor.y, 0, rows - 1)
         }
-        v.cursor.pending_wrap, v.saved_main.pending_wrap = false, false
+        if v.in_alt {
+            v.cursor.pending_wrap = false
+        }
         v.saved.x, v.saved.y = clamp(v.saved.x, 0, columns - 1), clamp(v.saved.y, 0, rows - 1)
         v.top, v.bottom = 0, rows - 1
         v.run_valid = false
@@ -265,7 +271,7 @@ VtResize :: proc(v: ^Vt, columns: int, rows: int, cells: []tui.Cell, scratch: []
         FixCut(new_alt[y * columns:(y + 1) * columns], width)
     }
     if v.history_columns != columns {
-        v.history_head, v.history_count = 0, 0
+        v.history_head, v.history_count, v.history_pullable = 0, 0, 0
         v.history_columns = columns
     }
     v.main, v.alt = new_main, new_alt
@@ -323,6 +329,7 @@ HistoryPush :: proc(v: ^Vt, row: []tui.Cell) {
     }
     copy(v.history[slot * v.history_columns:(slot + 1) * v.history_columns], row)
     v.history_total += 1
+    v.history_pullable = min(v.history_pullable + 1, v.history_count)
 }
 
 // ---- grid operations ----------------------------------------------------------------------------------------------------------------------------------
@@ -604,5 +611,5 @@ ClipboardSet :: proc(v: ^Vt, data: string) {
 
 // Forgets the lines that scrolled off (tmux's `clear-history`).
 VtClearHistory :: proc(v: ^Vt) {
-    v.history_head, v.history_count = 0, 0
+    v.history_head, v.history_count, v.history_pullable = 0, 0, 0
 }
