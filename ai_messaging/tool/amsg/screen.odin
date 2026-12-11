@@ -10,6 +10,7 @@ import "core:sync"
 import "core:testing"
 import "core:time"
 import ai "../.."
+import p2p "../../../p2p"
 import tui "../../../tui"
 import widgets "../../../tui/widgets"
 
@@ -1146,6 +1147,13 @@ SettingsState :: struct {
     role: widgets.SelectState,
     lan, stun, relay, accept, rejoin, verbose: bool,
     buttons: [3]widgets.ButtonState,
+    // the second page: what other members may do with this device and its agent
+    page: int,
+    control, lend, borrow: widgets.TextInputState,
+    control_text, lend_text, borrow_text: [SETTINGS_TEXT]u8,
+    embed_allow, listen: widgets.SelectState,
+    agent_all, others_start: bool,
+    borrow_button: widgets.ButtonState,
     message: [160]u8,                                    // what is wrong with the last attempt
     message_length: int,
 }
@@ -1154,6 +1162,12 @@ SettingsState :: struct {
 SETTINGS_ROLES := []string{"Automatic: join, or host when nobody is there", "Host: always the host", "Guest: only join"}
 @(rodata)
 SETTINGS_ROLE_VALUES := [3]ai.Role{.AUTO, .HOST, .GUEST}
+@(rodata)
+SETTINGS_PAGES := []string{"Connection", "Agents and control"}
+@(rodata)
+SETTINGS_EMBED := []string{"Ask before everything", "Reading is free, the rest asks", "Reading and editing files is free", "Everything is free"}
+@(rodata)
+SETTINGS_LISTEN := []string{"Only what names it", "Every message of the group", "Nothing is pushed to it"}
 
 // Opens the page with what the program uses now.
 SettingsOpen :: proc() {
@@ -1172,6 +1186,19 @@ SettingsOpen :: proc() {
     }
     s.lan, s.stun, s.relay, s.accept, s.rejoin, s.verbose = current.lan, current.use_stun, relay_wanted, current.auto_accept, auto_reconnect, verbose
     s.message_length = 0
+    s.page = 0
+    widgets.TextInputInit(&s.control, s.control_text[:])
+    widgets.TextInputInit(&s.lend, s.lend_text[:])
+    widgets.TextInputInit(&s.borrow, s.borrow_text[:])
+    s.embed_allow, s.listen = {}, {}
+    s.agent_all, s.others_start = false, false
+    if session != nil {
+        widgets.TextInputSet(&s.control, ai.RemoteNames(session))
+        widgets.TextInputSet(&s.lend, ai.EmbedLendNames(session))
+        s.embed_allow.selected = int(session.embed.allow)
+        s.listen.selected = int(session.config.listen)
+        s.agent_all, s.others_start = session.config.agent_allow_all, session.config.allow_remote
+    }
     scr.settings_open = true
     // the field to fill first has the focus with its text selected: typing replaces it
     if idle {
@@ -1200,6 +1227,12 @@ SettingsApply :: proc() -> bool {
     if strings.contains_any(group, " \t") {
         return reject(s, "the group is one word (or empty: no group)")
     }
+    control: string = strings.trim_space(widgets.TextInputText(&s.control))
+    lend: string = strings.trim_space(widgets.TextInputText(&s.lend))
+    if (control != "" || lend != "") && password == "" {
+        // a name alone proves nothing: the password of the group is what keeps a stranger from taking it
+        return reject(s, "control and lending need a password on the group")
+    }
     role: ai.Role = SETTINGS_ROLE_VALUES[clamp(s.role.selected, 0, len(SETTINGS_ROLE_VALUES) - 1)]
     changed: bool = name != current.name || group != current.channel || password != current.password || role != current.role ||
         s.lan != current.lan || s.stun != current.use_stun || s.relay != relay_wanted || s.accept != current.auto_accept
@@ -1222,6 +1255,18 @@ SettingsApply :: proc() -> bool {
     launch.messenger = current
     launch.auto_reconnect, launch.verbose, launch.relay = auto_reconnect, verbose, relay_wanted
     remembered_group = group
+    if session != nil {
+        now: i64 = p2p.LinkNow()
+        if control != ai.RemoteNames(session) {
+            ai.RemoteNamesSet(session, control, now)
+        }
+        if lend != ai.EmbedLendNames(session) {
+            ai.EmbedLendNamesSet(session, lend)
+        }
+        session.embed.allow = ai.EmbedAllow(clamp(s.embed_allow.selected, 0, int(max(ai.EmbedAllow))))
+        session.config.listen = ai.ListenMode(clamp(s.listen.selected, 0, int(max(ai.ListenMode))))
+        session.config.agent_allow_all, session.config.allow_remote = s.agent_all, s.others_start
+    }
     StoredSave({
         name = name, group = group, role = u8(role), lan = s.lan, stun = s.stun, relay = s.relay, accept = s.accept, rejoin = s.rejoin, verbose = s.verbose,
     })
@@ -1238,45 +1283,92 @@ SettingsApply :: proc() -> bool {
 ScreenSettings :: proc(screen: tui.Rect) {
     ui: ^widgets.Ui = &scr.ui
     s: ^SettingsState = &scr.settings
-    width: int = clamp(screen.width - 2, 30, 70)
-    height: int = clamp(screen.height - 2, 8, 18)
+    width: int = clamp(screen.width - 2, 30, 74)
+    height: int = clamp(screen.height - 2, 8, 20)
     area: tui.Rect = {screen.x + (screen.width - width) / 2, screen.y + (screen.height - height) / 2, width, height}
     inner: tui.Rect = widgets.Modal(ui, area, &scr.settings_open, "amsg settings")
     label_width: int = 11
     field_x: int = inner.x + label_width
     field_width: int = max(inner.width - label_width, 4)
-    y: int = inner.y
     apply: bool
     row :: proc(inner: tui.Rect, y: int, label: string) {
         widgets.TextDraw(&scr.terminal, inner.x, y, label, scr.ui.theme.muted, 10)
     }
-    row(inner, y, "Name")
-    widgets.TextInput(ui, {field_x, y, field_width, 1}, &s.name, {placeholder = "one word"})
-    apply ||= s.name.submitted
-    y += 1
-    row(inner, y, "Group")
-    widgets.TextInput(ui, {field_x, y, field_width, 1}, &s.group, {placeholder = "the name of the group to join"})
-    apply ||= s.group.submitted
-    y += 1
-    row(inner, y, "Password")
-    widgets.TextInput(ui, {field_x, y, field_width, 1}, &s.password, {placeholder = "optional, the same for everybody", mask = '•'})
-    apply ||= s.password.submitted
-    y += 1
-    row(inner, y, "Role")
-    widgets.Select(ui, {field_x, y, field_width, 1}, SETTINGS_ROLES, &s.role)
-    y += 2
-    checks: [6]struct {
-        label: string,
-        value: ^bool,
-    } = {
-        {"Find others on this network", &s.lan}, {"Put the public address in the code", &s.stun}, {"Find others over the internet (a free relay)", &s.relay},
-        {"Accept files without asking", &s.accept}, {"Join again by itself when the host is lost", &s.rejoin}, {"Show everything that happens", &s.verbose},
-    }
-    for check in checks {
-        widgets.Checkbox(ui, {inner.x, y, inner.width, 1}, check.label, check.value)
+    widgets.Tabs(ui, {inner.x, inner.y, inner.width, 1}, SETTINGS_PAGES, &s.page)
+    y: int = inner.y + 2
+    order: [20]rawptr
+    count: int
+    order[0] = &s.page
+    count = 1
+    if s.page == 0 {
+        row(inner, y, "Name")
+        widgets.TextInput(ui, {field_x, y, field_width, 1}, &s.name, {placeholder = "one word"})
+        apply ||= s.name.submitted
         y += 1
+        row(inner, y, "Group")
+        widgets.TextInput(ui, {field_x, y, field_width, 1}, &s.group, {placeholder = "the name of the group to join"})
+        apply ||= s.group.submitted
+        y += 1
+        row(inner, y, "Password")
+        widgets.TextInput(ui, {field_x, y, field_width, 1}, &s.password, {placeholder = "optional, the same for everybody", mask = '•'})
+        apply ||= s.password.submitted
+        y += 1
+        row(inner, y, "Role")
+        widgets.Select(ui, {field_x, y, field_width, 1}, SETTINGS_ROLES, &s.role)
+        y += 2
+        checks: [6]struct {
+            label: string,
+            value: ^bool,
+        } = {
+            {"Find others on this network", &s.lan}, {"Put the public address in the code", &s.stun}, {"Find others over the internet (a free relay)", &s.relay},
+            {"Accept files without asking", &s.accept}, {"Join again by itself when the host is lost", &s.rejoin}, {"Show everything that happens", &s.verbose},
+        }
+        for check in checks {
+            widgets.Checkbox(ui, {inner.x, y, inner.width, 1}, check.label, check.value)
+            y += 1
+        }
+        for id in ([?]rawptr{&s.name, &s.group, &s.password, &s.role, &s.lan, &s.stun, &s.relay, &s.accept, &s.rejoin, &s.verbose}) {
+            order[count] = id
+            count += 1
+        }
+    } else {
+        row(inner, y, "Control")
+        widgets.TextInput(ui, {field_x, y, field_width, 1}, &s.control, {placeholder = "members who may run commands here"})
+        apply ||= s.control.submitted
+        y += 1
+        row(inner, y, "Lend")
+        widgets.TextInput(ui, {field_x, y, field_width, 1}, &s.lend, {placeholder = "members who may use my agent"})
+        apply ||= s.lend.submitted
+        y += 1
+        row(inner, y, "Borrowed")
+        widgets.Select(ui, {field_x, y, field_width, 1}, SETTINGS_EMBED, &s.embed_allow)
+        y += 1
+        row(inner, y, "Hears")
+        widgets.Select(ui, {field_x, y, field_width, 1}, SETTINGS_LISTEN, &s.listen)
+        y += 2
+        widgets.Checkbox(ui, {inner.x, y, inner.width, 1}, "My agent's tools run without asking", &s.agent_all)
+        y += 1
+        widgets.Checkbox(ui, {inner.x, y, inner.width, 1}, "Others start my agent without asking", &s.others_start)
+        y += 2
+        row(inner, y, "Borrow")
+        borrow_width: int = 10
+        widgets.TextInput(ui, {field_x, y, max(field_width - borrow_width - 1, 4), 1}, &s.borrow, {placeholder = "member whose agent works here"})
+        if widgets.Button(ui, {inner.x + inner.width - borrow_width, y, borrow_width, 1}, " Borrow ", &s.borrow_button) || s.borrow.submitted {
+            name: string = strings.trim_space(widgets.TextInputText(&s.borrow))
+            if name == "" || idle {
+                s.message_length = copy(s.message[:], "name a member, in a group, to borrow their agent")
+            } else {
+                QueueLine(fmt.tprintf("--embed %s", name))   // the typed command does the rest
+                scr.settings_open = false
+            }
+        }
+        y += 1
+        for id in ([?]rawptr{&s.control, &s.lend, &s.embed_allow, &s.listen, &s.agent_all, &s.others_start, &s.borrow, &s.borrow_button}) {
+            order[count] = id
+            count += 1
+        }
     }
-    y += 1
+    y = inner.y + inner.height - 3
     labels: [3]string = {" Connect ", " Leave group ", " Close "}
     x: int = inner.x
     for label, index in labels {
@@ -1292,15 +1384,13 @@ ScreenSettings :: proc(screen: tui.Rect) {
                 scr.settings_open = false
             }
         }
+        order[count] = &s.buttons[index]
+        count += 1
         x += button_width + 1
     }
-    // Tab and Shift+Tab go through the settings in the order they are shown, from the last one round to the first
-    order: [13]rawptr = {
-        &s.name, &s.group, &s.password, &s.role, &s.lan, &s.stun, &s.relay, &s.accept, &s.rejoin, &s.verbose,
-        &s.buttons[0], &s.buttons[1], &s.buttons[2],
-    }
-    widgets.UiFocusOrder(ui, order[:])
-    y += 1
+    // Tab and Shift+Tab go through the settings of the page in the order they are shown, from the last one round to the first
+    widgets.UiFocusOrder(ui, order[:count])
+    y += 2
     if s.message_length > 0 {
         widgets.TextDraw(&scr.terminal, inner.x, y, string(s.message[:s.message_length]), ui.theme.invalid, inner.width)
     } else {
@@ -1959,7 +2049,11 @@ ScreenSettingsClicksTest :: proc(t: ^testing.T) {
     // Tab goes to the next setting, Shift+Tab back, and past the last one to the first
     tui.TuiPushEvent(&scr.terminal, tui.Key{code = .TAB, modifiers = {.SHIFT}})
     frame()
+    testing.expect(t, widgets.UiFocused(&scr.ui, &scr.settings.page))          // the tabs come before the first field
+    tui.TuiPushEvent(&scr.terminal, tui.Key{code = .TAB, modifiers = {.SHIFT}})
+    frame()
     testing.expect(t, widgets.UiFocused(&scr.ui, &scr.settings.buttons[2]))     // back from the first to the last
+    tui.TuiPushEvent(&scr.terminal, tui.Key{code = .TAB})
     tui.TuiPushEvent(&scr.terminal, tui.Key{code = .TAB})
     frame()
     testing.expect(t, widgets.UiFocused(&scr.ui, &scr.settings.name))
@@ -1981,7 +2075,7 @@ ScreenSettingsClicksTest :: proc(t: ^testing.T) {
     y, x = row_of("Accept files without asking")
     click(x, y)
     testing.expect(t, scr.settings.accept)
-    y, x = row_of("Connect")
+    y, x = row_of("Connect ")
     click(x, y)
     testing.expect(t, !scr.settings_open && current.auto_accept && current.lan)
     testing.expect(t, reopen_requested)                  // a changed option joins again
@@ -1993,4 +2087,27 @@ ScreenSettingsClicksTest :: proc(t: ^testing.T) {
     y, x = row_of("Leave group")
     click(x, y)
     testing.expect(t, leave_requested && !scr.settings_open)
+    // the second page: control of this device needs a password on the group, and the page stays until it is given
+    current.password = ""
+    SettingsOpen()
+    frame()
+    y, x = row_of("Agents and control")
+    click(x, y)
+    testing.expect_value(t, scr.settings.page, 1)
+    y, x = row_of("Control")
+    click(x + 12, y)
+    for character in "bob" {
+        tui.TuiPushEvent(&scr.terminal, tui.Key{code = .CHARACTER, character = character})
+    }
+    frame()
+    testing.expect_value(t, widgets.TextInputText(&scr.settings.control), "bob")
+    y, x = row_of("Connect ")
+    click(x, y)
+    testing.expect(t, scr.settings_open && scr.settings.message_length > 0)
+    // Tab walks the second page: the tabs, then control, lending, ... and round to the tabs again
+    scr.settings.message_length = 0
+    widgets.UiFocus(&scr.ui, &scr.settings.control)
+    tui.TuiPushEvent(&scr.terminal, tui.Key{code = .TAB})
+    frame()
+    testing.expect(t, widgets.UiFocused(&scr.ui, &scr.settings.lend))
 }
