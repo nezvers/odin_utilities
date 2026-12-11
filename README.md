@@ -3,6 +3,9 @@
  Libraries are bite sized and data only and avoiding allocations if possible.    
  Each one comes with demo example and if needed glue code at least for Raylib.    
 
+## Coding agents
+`AGENTS.md` has the layout and style rules; `.claude/skills/` has the memory management strategy these libraries follow. Claude Code picks both up from a clone with nothing to install.
+
 ## Build and check (run in this folder, for a quick check of the whole repository)
 
 Every command below runs from `odin_utilities`. To work on one library `cd` into its folder instead: its README starts with the build commands for that folder.
