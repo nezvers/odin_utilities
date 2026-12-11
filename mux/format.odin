@@ -1037,13 +1037,21 @@ FormatFind :: proc(ctx: FormatContext, name: string) -> (value: string, ok: bool
             return Flag(rect.y + rect.height == w.layout.cells[w.layout.root].sy - (1 if w.layout.status == 2 else 0)), true
         case "pane_dead":
             return Flag(p.exited), true
+        case "pane_dead_status":
+            return fmt.tprintf("%d", p.exit_code) if p.exited else "", true
+        case "pane_dead_signal":
+            return "", true
+        case "pane_dead_time":
+            return fmt.tprintf("%d", p.dead_time) if p.dead else "", true
         case "history_size":
             return fmt.tprintf("%d", vt_lib.VtHistoryCount(&p.vt)), true
         case "history_limit":
             return fmt.tprintf("%d", p.history_lines), true
         case "history_bytes":
             return "0", true                              // tmux counts the bytes of its grid lines: not the same here
-        case "pane_synchronized", "pane_input_off":
+        case "pane_synchronized":
+            return Flag(OptionNumber(&w.options, "synchronize-panes") != 0), true
+        case "pane_input_off":
             return "0", true
         }
     }

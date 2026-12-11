@@ -196,6 +196,11 @@ SpawnStart :: proc(c: ^CommandContext, server: ^Server, s: ^Session, session: ^E
             }
         }
     }
+    if server != nil {
+        if term := OptionText(&server.global, "default-terminal"); term != "" {
+            EnvironmentSet(&changes, "TERM", term)
+        }
+    }
     for entry in extra {
         EnvironmentPut(&changes, entry)
     }

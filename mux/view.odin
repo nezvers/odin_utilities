@@ -60,7 +60,7 @@ ClientKey :: proc(c: ^CommandContext, key: tui.Key, prefix: ^bool) -> bool {
         } else if text := BindingFind(c.bindings, key, .ROOT); text != "" {
             CommandRunText(c, text)
         } else {
-            PaneKey(pane, key)
+            WindowKey(c.home.current, pane, key)
         }
         return c.quit
     }
@@ -114,7 +114,7 @@ ClientPaste :: proc(c: ^CommandContext, text: string) {
     if c.tree.open || c.menu.open {
         return
     }
-    PanePaste(WindowActive(c.home.current), text)
+    WindowPaste(c.home.current, WindowActive(c.home.current), text)
 }
 
 // The lines the status line takes (`set -g status off`: none).
@@ -278,7 +278,7 @@ SessionDraw :: proc(s: ^Session, t: ^tui.Tui, message: string, prompt: ^Prompt =
 SessionHasExited :: proc(s: ^Session) -> bool {
     for w in s.windows[:s.count] {
         for p in w.panes[:w.count] {
-            if p.exited {
+            if p.exited && !p.dead {
                 return true
             }
         }

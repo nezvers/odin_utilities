@@ -24,6 +24,8 @@ Pane :: struct {
     active: bool,                                        // the pty is open
     exited: bool,                                        // the program ended and all of its output was read
     exit_code: int,
+    dead: bool,                                          // kept on screen after its program ended (`remain-on-exit`)
+    dead_time: i64,
     folder: string,                                      // where the program started (`pane_start_path`)
     name: string,                                        // what a window without a name of its own is called while this pane is the active one
     copy: ^CopyMode,                                     // while the pane is in copy mode

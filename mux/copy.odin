@@ -550,9 +550,9 @@ SearchLine :: proc(m: ^CopyMode, line: int, wanted: []rune, ignore_case: bool, a
     return found
 }
 
-// Looks for the search string from the cursor on, round the end. A string without capitals matches them too.
+// Looks for the search string from the cursor on, round the end when `wrap` (`wrap-search`). A string without capitals matches them too.
 @(private)
-CopySearch :: proc(m: ^CopyMode, rows: int, backward: bool) -> bool {
+CopySearch :: proc(m: ^CopyMode, rows: int, backward: bool, wrap: bool = true) -> bool {
     text: string = string(m.search[:m.search_length])
     wanted: []rune = utf8.string_to_runes(text, context.temp_allocator)
     if len(wanted) == 0 {
@@ -573,6 +573,9 @@ CopySearch :: proc(m: ^CopyMode, rows: int, backward: bool) -> bool {
                 m.top = m.y - rows / 2
             }
             return true
+        }
+        if !wrap && (line + step < 0 || line + step >= m.lines) {
+            break
         }
         line = (line + step + m.lines) % m.lines
     }
@@ -742,12 +745,12 @@ CopyCommand :: proc(c: ^CommandContext, p: ^Pane, name: string, argument: string
             m.search_length = copy(m.search[:], argument)
         }
         m.search_backward = name == "search-backward"
-        if !CopySearch(m, rows, m.search_backward) {
+        if !CopySearch(m, rows, m.search_backward, OptionNumber(options, "wrap-search") != 0) {
             c.message = fmt.tprintf("no match: %s", string(m.search[:m.search_length]))
             return false
         }
     case "search-again", "search-reverse":
-        if m.search_length > 0 && !CopySearch(m, rows, m.search_backward != (name == "search-reverse")) {
+        if m.search_length > 0 && !CopySearch(m, rows, m.search_backward != (name == "search-reverse"), OptionNumber(options, "wrap-search") != 0) {
             c.message = fmt.tprintf("no match: %s", string(m.search[:m.search_length]))
             return false
         }
