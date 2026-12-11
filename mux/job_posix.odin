@@ -10,9 +10,10 @@ JobProcess :: struct {
     running: bool,
 }
 
-// `environment` are changes to ours ("NAME=value", "NAME" takes it away). `output` gets what it writes, also to the error stream with `errors_too`.
+// `environment` are changes to ours ("NAME=value", "NAME" takes it away). `output` gets what it writes, also to the error stream with `errors_too`;
+// `input` is what it reads. nil: nothing.
 @(private)
-JobProcessStart :: proc(p: ^JobProcess, line: string, folder: string, environment: []string, output: ^os.File, errors_too: bool) -> bool {
+JobProcessStart :: proc(p: ^JobProcess, line: string, folder: string, environment: []string, input: ^os.File, output: ^os.File, errors_too: bool) -> bool {
     ours, error := os.environ(context.temp_allocator)
     if error != nil {
         return false
@@ -36,6 +37,7 @@ JobProcessStart :: proc(p: ^JobProcess, line: string, folder: string, environmen
         working_dir = folder,
         command = {"/bin/sh", "-c", line},
         env = entries[:],
+        stdin = input,
         stdout = output,
         stderr = output if errors_too else nil,
     })

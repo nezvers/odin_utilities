@@ -1043,6 +1043,8 @@ FormatFind :: proc(ctx: FormatContext, name: string) -> (value: string, ok: bool
             return "", true
         case "pane_dead_time":
             return fmt.tprintf("%d", p.dead_time) if p.dead else "", true
+        case "pane_pipe":
+            return Flag(p.pipe != nil), true
         case "history_size":
             return fmt.tprintf("%d", p.copy.history if p.copy != nil else vt_lib.VtHistoryCount(&p.vt)), true
         case "scroll_position":

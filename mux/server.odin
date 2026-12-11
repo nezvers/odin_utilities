@@ -338,7 +338,6 @@ ServerKillSession :: proc(sv: ^Server, s: ^Session) {
 }
 
 ServerDestroy :: proc(sv: ^Server) {
-    JobsDestroy(sv)
     FormatJobsDestroy(sv)
     for sv.count > 0 {
         s: ^Session = sv.sessions[sv.count - 1]
@@ -348,6 +347,7 @@ ServerDestroy :: proc(sv: ^Server) {
         }
         ServerKillSession(sv, s)
     }
+    JobsDestroy(sv)                                      // after the panes: their pipes are closed
     OptionsDestroy(&sv.global)
     EnvironmentDestroy(&sv.environment)
     PromptHistoryDestroy(sv)

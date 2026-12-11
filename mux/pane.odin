@@ -32,6 +32,7 @@ Pane :: struct {
     output: bool,                                        // the program wrote since `AlertsCheck` looked
     bells_seen: int,                                     // `vt.bells` when it looked
     clock: bool,                                         // `clock-mode`: the time is shown over it until a key comes
+    pipe: ^PanePipe,                                     // `pipe-pane`: where its output goes too
     active_point: int,                                   // when the pane last became the active one of its window (bigger is later), what picks among neighbours
 }
 
@@ -62,6 +63,7 @@ PaneOpen :: proc(p: ^Pane, id: int, command: []string, columns: int, rows: int, 
 @(private)
 PaneFree :: proc(p: ^Pane) {
     CopyModeLeave(p)
+    PanePipeClose(p)
     delete(p.cells, p.allocator)
     delete(p.history, p.allocator)
     delete(p.replies, p.allocator)
@@ -106,6 +108,7 @@ PaneClose :: proc(p: ^Pane) {
 
 // Reads what the program wrote (all that is there, no waiting), lets the emulator answer, notices the end of the program. True when the screen may have changed.
 PanePump :: proc(p: ^Pane) -> bool {
+    PanePipeFlush(p)
     if !p.active || p.exited {
         return false
     }
@@ -115,6 +118,7 @@ PanePump :: proc(p: ^Pane) -> bool {
         count, status := pty_lib.PtyRead(&p.pty, buffer[:])
         if count > 0 {
             vt_lib.VtWrite(&p.vt, buffer[:count])
+            PanePipeAdd(p, buffer[:count])
             if answers := vt_lib.VtTakeReplies(&p.vt); len(answers) > 0 {
                 pty_lib.PtyWrite(&p.pty, answers)
             }

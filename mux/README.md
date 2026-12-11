@@ -45,6 +45,8 @@ if-shell 'where nvim' 'set -g @editor nvim' 'set -g @editor vim'
 bind-key g run-shell 'git status --short'
 ```
 
+`pipe-pane [-o] [command]` gives what a pane's program writes from now on to another program, without a command it stops (`bind P pipe-pane -o 'cat >> ~/pane.log'` switches a log on and off). The server never waits for that program: it holds 256 KB for it and drops what does not fit. `-I` is not here. In copy mode `copy-pipe` and `pipe` give the selection to a command, or to `copy-command` when they have none (`set -s copy-command clip.exe` on Windows, `pbcopy` or `xclip -i` elsewhere; the default keys for copying use it).
+
 What a program wrote is printed when `mux run-shell` was typed in a shell, else shown to the client (below). tmux serves on while it waits for one of these; this server is one thread and does so only with `-b`, or when a key or the prompt ran it as the last command. Else (a configuration file, a command typed in a shell) it waits up to 10 seconds and answers nobody meanwhile: **a program that calls `mux` needs `-b`**. Not here: `-d` and `-n` of `run-shell`.
 
 What a command prints (`list-windows`, `show-options`, `run-shell`, the errors of a configuration file) is shown in the status line when it is one line. A longer answer opens over the active pane, from its first line, as in copy mode: the same keys scroll, search and copy, `q` closes it, and later answers go under it. The program goes on running underneath. (tmux opens the view for one line too.)
@@ -96,7 +98,7 @@ A configuration can bind and unbind the mouse's names (`WheelUpPane`, `MouseDrag
 | `<` `>` | show more of the windows or panes in the preview |
 | `q` `Escape` | leave |
 
-For scripts: `capture-pane` (`-p -e -J -N -C -S -E -b -a`, output as tmux's, but a tab comes out as the spaces it moved over), `clear-history`, `set-buffer`, `show-buffer`, `load-buffer`, `save-buffer` (buffers can be named with `-b`; `buffer-limit` counts the others; `load-buffer -` is not there) and `list-clients`.
+For scripts: `capture-pane` (`-p -e -J -N -C -S -E -b -a`, output as tmux's, but a tab comes out as the spaces it moved over), `clear-history`, `set-buffer`, `show-buffer`, `load-buffer`, `save-buffer` (buffers can be named with `-b`; `buffer-limit` counts the others; `load-buffer -` reads the standard input of the shell, up to 512 KB) and `list-clients`.
 
 New panes run `default-command` when it is set, in `default-shell` when that is set (also PowerShell on Windows), else the system's shell. What a command bound to a key prints opens over the pane (`q` closes it); a notice stays in the status line for `display-time` milliseconds or until a key. The border of a marked pane is in reverse video.
 
@@ -163,7 +165,6 @@ Every option of tmux 3.6 can be set and shown, so that a tmux configuration load
 | Area | Options |
 |---|---|
 | Colours and looks | `cursor-colour`, `cursor-style`, `fill-character`, `message-command-style`, `message-line`, `prompt-cursor-colour`, `prompt-cursor-style`, `pane-status-style`, `pane-status-current-style`, `session-status-style`, `session-status-current-style` |
-| Copy mode | `copy-command` |
 | Keys and typing | `key-table`, `status-keys`, `xterm-keys`, `extended-keys`, `extended-keys-format`, `backspace`, `escape-time`, `prefix-timeout`, `assume-paste-time` |
 | What programs may do | `allow-passthrough`, `allow-rename`, `allow-set-title`, `alternate-screen`, `scroll-on-clear`, `focus-events`, `input-buffer-size`, `variation-selector-always-wide` |
 | The terminal outside | `set-titles`, `set-titles-string` |

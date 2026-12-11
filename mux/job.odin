@@ -12,13 +12,14 @@ import "core:time"
 // nothing waits for it: with `-b`, or when it is the last command a client's key or prompt ran. Else the server waits (a configuration file, a command typed in
 // a shell), at most `JOB_WAIT`: a program that talks to this server in that time would wait for itself.
 
-JOBS_MAX :: 16
+JOBS_MAX :: 32
 JOB_WAIT :: 10 * time.Second
 JOB_OUTPUT_MAX :: 16 * 1024                              // of what a program writes, the rest is dropped
 
 JobKind :: enum {
     IF,
     RUN,
+    PIPE,                                                // of `pipe-pane` and `copy-pipe`: nothing comes of it
 }
 
 // A program of `if-shell` or `run-shell` and what is to be done when it ends. The strings are the server's.
@@ -26,7 +27,7 @@ Job :: struct {
     active: bool,
     kind: JobKind,
     process: JobProcess,
-    path: string,                                        // the file it writes to
+    path: string,                                        // the file it writes to (PIPE: the one it reads, "" for a pipe)
     line: string,                                        // as it was given to the shell
     then_text: string,                                   // IF: the commands for a program that ends with 0
     else_text: string,                                   // IF: for the others
@@ -35,24 +36,33 @@ Job :: struct {
     session_id: int,                                     // -1: none
 }
 
-// Starts `line` with the folder and environment a command of `c` has, writing to a new file at `path` (temp memory).
+// Starts `line` with the folder and environment a command of `c` has, writing to a new file at `path` (temp memory). With `discard` what it writes goes
+// nowhere (`path` is ""). `input`: what it reads, nil: nothing.
 @(private)
-JobStart :: proc(c: ^CommandContext, p: ^JobProcess, line: string, folder: string, errors_too: bool) -> (path: string, ok: bool) {
+JobStart :: proc(c: ^CommandContext, p: ^JobProcess, line: string, folder: string, errors_too: bool, input: ^os.File = nil, discard: bool = false) -> (path: string, ok: bool) {
     s: ^Session = c.session
     server: ^Server = c.server if c.server != nil else (s.server if s != nil else nil)
     start: PaneStart = SpawnStart(c, server, s, &s.environment if s != nil else nil, folder, nil)
-    directory, directory_error := os.temp_dir(context.temp_allocator)
-    if directory_error != nil {
-        return
+    file: ^os.File
+    defer if file != nil {
+        os.close(file)
     }
-    file, error := os.create_temp_file(directory, "mux-job-*")
-    if error != nil {
-        return
+    if !discard {
+        directory, directory_error := os.temp_dir(context.temp_allocator)
+        if directory_error != nil {
+            return
+        }
+        error: os.Error
+        file, error = os.create_temp_file(directory, "mux-job-*")
+        if error != nil {
+            return
+        }
+        path = strings.clone(os.name(file), context.temp_allocator)
     }
-    defer os.close(file)
-    path = strings.clone(os.name(file), context.temp_allocator)
-    if !JobProcessStart(p, line, start.folder, start.environment, file, errors_too) {
-        os.remove(path)
+    if !JobProcessStart(p, line, start.folder, start.environment, input, file, errors_too) {
+        if path != "" {
+            os.remove(path)
+        }
         return "", false
     }
     return path, true
@@ -113,7 +123,7 @@ JobRunNow :: proc(c: ^CommandContext, line: string, folder: string, errors_too: 
 
 // Takes a free place of the server and starts the program there. False when there is none, or it does not start (`message` says).
 @(private)
-JobStartBeside :: proc(c: ^CommandContext, server: ^Server, job: Job, folder: string, errors_too: bool) -> bool {
+JobStartBeside :: proc(c: ^CommandContext, server: ^Server, job: Job, folder: string, errors_too: bool, input: ^os.File = nil) -> bool {
     place: ^Job
     for &other in server.jobs {
         if !other.active {
@@ -126,14 +136,14 @@ JobStartBeside :: proc(c: ^CommandContext, server: ^Server, job: Job, folder: st
         return false
     }
     p: JobProcess
-    path, ok := JobStart(c, &p, job.line, folder, errors_too)
+    path, ok := JobStart(c, &p, job.line, folder, errors_too, input, job.kind == .PIPE)
     if !ok {
         c.message = fmt.tprintf("failed to run command: %s", job.line)
         return false
     }
     place^ = job
     place.active, place.process = true, p
-    place.path = strings.clone(path, server.allocator)
+    place.path = strings.clone(job.path if job.kind == .PIPE else path, server.allocator)
     place.line = strings.clone(job.line, server.allocator)
     place.then_text = strings.clone(job.then_text, server.allocator)
     place.else_text = strings.clone(job.else_text, server.allocator)
@@ -152,7 +162,12 @@ ServerJobEnded :: proc(sv: ^Server) -> (job: Job, code: int, output: string, ok:
         if !ended {
             continue
         }
-        job, code, output, ok = place, status, JobOutput(place.path), true
+        job, code, ok = place, status, true
+        if place.kind == .PIPE {
+            os.remove(place.path)
+        } else {
+            output = JobOutput(place.path)
+        }
         place = {}
         return
     }
@@ -168,6 +183,7 @@ JobComplete :: proc(c: ^CommandContext, job: Job, code: int, output: string) -> 
         return text == "" || CommandRunText(c, strings.clone(text, context.temp_allocator))
     case .RUN:
         c.message = RunMessage(job.line, code, output)
+    case .PIPE:
     }
     return true
 }
@@ -180,10 +196,16 @@ JobDestroy :: proc(sv: ^Server, job: ^Job) {
     job^ = {}
 }
 
-// Stops the programs that still run.
+// Stops the programs that still run. Those that were given something to read get a moment to finish it (the pipes of the panes are closed by now).
 JobsDestroy :: proc(sv: ^Server) {
+    began: time.Tick = time.tick_now()
     for &job in sv.jobs {
         if job.active {
+            for job.kind == .PIPE && job.process != {} && time.tick_since(began) < time.Second {
+                if ended, _ := JobProcessEnded(&job.process); !ended {
+                    time.sleep(2 * time.Millisecond)
+                }
+            }
             JobProcessKill(&job.process)
             os.remove(job.path)
             JobDestroy(sv, &job)

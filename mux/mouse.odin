@@ -298,7 +298,7 @@ MouseHandle :: proc(c: ^CommandContext, mouse: tui.Mouse) -> bool {
                 return true
             }
             if mouse.kind == .RELEASE {
-                CopyCommand(c, p, "copy-selection-and-cancel", "")
+                CopyCommand(c, p, "copy-pipe-and-cancel", "")
                 return true
             }
             // past the top or the bottom of the pane the view follows
@@ -399,7 +399,7 @@ MouseTick :: proc(c: ^CommandContext, now: bool = false) -> bool {
     for p in w.panes[:w.count] {
         if p.id == state.release_pane && p.copy != nil {
             c.session, c.window = c.home, w
-            CopyCommand(c, p, "copy-selection-and-cancel", "")
+            CopyCommand(c, p, "copy-pipe-and-cancel", "")
             return true
         }
     }

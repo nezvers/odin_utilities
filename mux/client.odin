@@ -42,14 +42,31 @@ ClientConnect :: proc(name: string, spawn: bool, server_arguments: []string) -> 
 ClientSelf :: proc() -> ClientInfo {
     folder: string = os.get_working_directory(context.temp_allocator) or_else ""
     environ, error := os.environ(context.temp_allocator)
-    return {folder, environ if error == nil else nil}
+    return {folder = folder, environ = environ if error == nil else nil}
 }
 
-// Runs one command on the server and returns its answer (temp memory).
-ClientCommand :: proc(conn: IpcConn, text: string) -> (answer: string, ok: bool) {
+// Does a command of `text` read the standard input of who types it (`load-buffer -`)?
+CommandReadsInput :: proc(text: string) -> bool {
+    words: [COMMAND_WORDS_MAX]string
+    bytes: []byte = make([]byte, len(text) + 1024, context.temp_allocator)
+    commands: [COMMANDS_MAX]CommandRange
+    count, _, _, ok := CommandSplit(text, words[:], bytes, commands[:])
+    for i in 0 ..< (count if ok else 0) {
+        command: []string = words[commands[i].first:commands[i].first + commands[i].count]
+        if len(command) > 1 && (command[0] == "load-buffer" || command[0] == "loadb") && command[len(command) - 1] == "-" {
+            return true
+        }
+    }
+    return false
+}
+
+// Runs one command on the server and returns its answer (temp memory). `input` is what it reads when `CommandReadsInput` says so.
+ClientCommand :: proc(conn: IpcConn, text: string, input: string = "") -> (answer: string, ok: bool) {
     w: Wire = {conn = conn}
     defer WireClose(&w)
-    WireSend(&w, .COMMAND, CommandPayload(text, ClientSelf()))
+    self: ClientInfo = ClientSelf()
+    self.input = input
+    WireSend(&w, .COMMAND, CommandPayload(text, self))
     started: time.Time = time.now()
     for time.since(started) < 10 * time.Second {
         WirePoll(&w)

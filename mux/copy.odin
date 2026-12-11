@@ -818,22 +818,32 @@ CopyCommand :: proc(c: ^CommandContext, p: ^Pane, name: string, argument: string
             m.x, m.anchor_x = m.anchor_x, m.x
             m.y, m.anchor_y = m.anchor_y, m.y
         }
-    case "copy-selection", "copy-selection-and-cancel", "copy-pipe", "copy-pipe-and-cancel", "append-selection", "append-selection-and-cancel":
+    case "copy-selection", "copy-selection-no-clear", "copy-selection-and-cancel", "copy-pipe", "copy-pipe-no-clear", "copy-pipe-and-cancel", "pipe", "pipe-no-clear",
+         "pipe-and-cancel", "append-selection", "append-selection-and-cancel":
         if from_x, from_y, to_x, to_y, ok := CopySelection(m, vi); ok {
             rectangle: bool = m.rectangle && !m.line_selecting
             text: string = CopyRectangle(m, from_x, from_y, to_x, to_y, vi) if rectangle else CopyText(m, from_x, from_y, to_x, to_y)
             if strings.has_prefix(name, "append") && c.home.server.buffer_count > 0 {
                 text = strings.concatenate({c.home.server.buffers[c.home.server.buffer_count - 1], text}, context.temp_allocator)
             }
-            CopyToClipboard(c, text)
+            if !strings.has_prefix(name, "pipe") {
+                CopyToClipboard(c, text)
+            }
+            if strings.has_prefix(name, "pipe") || strings.has_prefix(name, "copy-pipe") {
+                CopyPipe(c, p, argument, text)
+            }
         }
-        m.selecting = false
+        m.selecting = m.selecting && strings.has_suffix(name, "-no-clear")
         if strings.has_suffix(name, "-and-cancel") {
             CopyModeLeave(p)
             return true
         }
     case "copy-end-of-line-and-cancel", "copy-pipe-end-of-line-and-cancel":
-        CopyToClipboard(c, CopyText(m, m.x, m.y, m.columns, m.y))
+        text: string = CopyText(m, m.x, m.y, m.columns, m.y)
+        CopyToClipboard(c, text)
+        if name == "copy-pipe-end-of-line-and-cancel" {
+            CopyPipe(c, p, argument, text)
+        }
         CopyModeLeave(p)
         return true
     case "search-forward", "search-backward":
@@ -906,6 +916,20 @@ CopyCommand :: proc(c: ^CommandContext, p: ^Pane, name: string, argument: string
     }
     CopyFollow(m, rows)
     return true
+}
+
+// The text goes to the input of `command`, or of `copy-command` when there is none.
+@(private)
+CopyPipe :: proc(c: ^CommandContext, p: ^Pane, command: string, text: string) {
+    line: string = command
+    if line == "" {
+        line = OptionText(&c.home.server.global, "copy-command")
+    } else {
+        line = FormatExpand({c.session, c.window, -1}, line)
+    }
+    if line != "" && text != "" {
+        PipeText(c, line, text)
+    }
 }
 
 // The text becomes the newest paste buffer, and the client puts it on the system's clipboard.
