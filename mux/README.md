@@ -74,7 +74,7 @@ They run for `after-<command>`, `command-error`, `session-created`, `session-clo
 
 Ctrl+B then `[` (or PageUp) looks back through a pane's output while the program goes on running. The keys are tmux's: emacs by default, vi after `set -g mode-keys vi` (or `set -g mode-keys` in `~/.mux.conf`). Search is Ctrl+S/Ctrl+R (vi: `/`, `?`, `n`, `N`), selecting starts with Ctrl+Space (vi: Space, `V` for lines), Ctrl+W or Alt+W copies (vi: Enter), `q` or Escape leaves (vi: `q`). Ctrl+B then `]` pastes. What is copied also goes to the system clipboard where the terminal takes OSC 52 (`set -g set-clipboard off`: not). `history-limit` (2000) is the lines kept.
 
-Bindings work as in tmux: `bind -T copy-mode-vi v send -X begin-selection`, `bind -n key command` without the prefix, `send-keys "ls" Enter`, `paste-buffer`, `set-buffer`, `show-buffer`. Not there: rectangle selection, jump to a character, marks, repeat counts typed before a key, and a buffer list.
+Bindings work as in tmux: `bind -T copy-mode-vi v send -X begin-selection`, `bind -n key command` without the prefix, `send-keys "ls" Enter`, `paste-buffer`, `set-buffer`, `show-buffer`. All the keys of tmux's two copy mode tables are bound: jumps to a character (`f` `F` `t` `T` `;` `,`), a number typed first (vi) or with Alt (emacs) repeats the next key, a rectangle (vi: `v`, emacs: `R`), a mark (`X`, Alt+X), matching brackets (`%`), the word under the cursor (`*` `#`), `r` takes the pane's lines again, `P` hides the position. Not there: the mouse bindings of those tables (the mouse works, but is not bound), and a buffer list.
 
 ### Moving panes and windows
 
