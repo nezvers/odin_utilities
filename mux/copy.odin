@@ -35,6 +35,8 @@ CopyMode :: struct {
     search: [COPY_SEARCH_MAX]byte,
     search_length: int,
     search_backward: bool,
+    marked: bool,                                        // the matches of the search are highlighted
+    went_backward: bool,                                 // the way the last search really went (`search-reverse` goes against `search_backward`)
     jump: CopyJump,                                      // the last jump (`f` `F` `t` `T`), for `;` and `,`
     jump_to: rune,
     mark_x, mark_y: int,                                 // `X`; where the mode was entered until then
@@ -220,12 +222,18 @@ CopyClass :: proc(m: ^CopyMode, x: int, y: int, separators: string) -> int {
     return 2
 }
 
+// The second cell of a wide character is no place for the cursor.
+@(private)
+OnTail :: proc(m: ^CopyMode, x: int, y: int) -> bool {
+    return x >= 0 && x < m.columns && CopyRow(m, y)[x].part == .TAIL
+}
+
 @(private)
 CopyForward :: proc(m: ^CopyMode, x: ^int, y: ^int) -> bool {
     last: int = LineLength(m, y^) - 1 if CopyWrapped(m, y^) else LineLength(m, y^)
     if x^ < min(last, m.columns - 1) {
         x^ += 1
-        return true
+        return !OnTail(m, x^, y^) || CopyForward(m, x, y)
     }
     if y^ + 1 >= m.lines {
         return false
@@ -238,7 +246,7 @@ CopyForward :: proc(m: ^CopyMode, x: ^int, y: ^int) -> bool {
 CopyBackward :: proc(m: ^CopyMode, x: ^int, y: ^int) -> bool {
     if x^ > 0 {
         x^ -= 1
-        return true
+        return !OnTail(m, x^, y^) || CopyBackward(m, x, y)
     }
     if y^ == 0 {
         return false
@@ -517,25 +525,10 @@ CopyCursorWord :: proc(m: ^CopyMode, separators: string) -> string {
 // The column where `wanted` starts in a line, the first after `after` (`backward`: the last before it), -1 when it is not there.
 @(private)
 SearchLine :: proc(m: ^CopyMode, line: int, wanted: []rune, ignore_case: bool, after: int, backward: bool) -> int {
-    row: []tui.Cell = CopyRow(m, line)
-    runes: []rune = make([]rune, m.columns, context.temp_allocator)
-    columns: []int = make([]int, m.columns, context.temp_allocator)
-    count: int
-    for x in 0 ..< LineLength(m, line) {
-        if row[x].part == .TAIL {
-            continue
-        }
-        r: rune = ' ' if row[x].character == 0 else row[x].character
-        runes[count], columns[count] = unicode.to_lower(r) if ignore_case else r, x
-        count += 1
-    }
+    runes, columns := LineRunes(m, line, ignore_case)
     found: int = -1
-    for start in 0 ..= count - len(wanted) {
-        match: bool = true
-        for r, i in wanted {
-            match = match && runes[start + i] == r
-        }
-        if !match {
+    for start in 0 ..= len(runes) - len(wanted) {
+        if !RunesStartWith(runes[start:], wanted) {
             continue
         }
         if backward {
@@ -550,24 +543,78 @@ SearchLine :: proc(m: ^CopyMode, line: int, wanted: []rune, ignore_case: bool, a
     return found
 }
 
-// Looks for the search string from the cursor on, round the end when `wrap` (`wrap-search`). A string without capitals matches them too.
+// The characters of a line and the column of each, as a search sees them (temp memory).
 @(private)
-CopySearch :: proc(m: ^CopyMode, rows: int, backward: bool, wrap: bool = true) -> bool {
-    text: string = string(m.search[:m.search_length])
-    wanted: []rune = utf8.string_to_runes(text, context.temp_allocator)
-    if len(wanted) == 0 {
+LineRunes :: proc(m: ^CopyMode, line: int, ignore_case: bool) -> (runes: []rune, columns: []int) {
+    row: []tui.Cell = CopyRow(m, line)
+    all_runes: []rune = make([]rune, m.columns, context.temp_allocator)
+    all_columns: []int = make([]int, m.columns, context.temp_allocator)
+    count: int
+    for x in 0 ..< LineLength(m, line) {
+        if row[x].part == .TAIL {
+            continue
+        }
+        r: rune = ' ' if row[x].character == 0 else row[x].character
+        all_runes[count], all_columns[count] = unicode.to_lower(r) if ignore_case else r, x
+        count += 1
+    }
+    return all_runes[:count], all_columns[:count]
+}
+
+@(private)
+RunesStartWith :: proc(runes: []rune, wanted: []rune) -> bool {
+    if len(runes) < len(wanted) {
         return false
     }
-    ignore_case: bool = true
+    for r, i in wanted {
+        if runes[i] != r {
+            return false
+        }
+    }
+    return true
+}
+
+// The search string as runes; a string without capitals matches them too (temp memory).
+@(private)
+SearchWanted :: proc(m: ^CopyMode) -> (wanted: []rune, ignore_case: bool) {
+    wanted = utf8.string_to_runes(string(m.search[:m.search_length]), context.temp_allocator)
+    ignore_case = true
     for r in wanted {
         ignore_case = ignore_case && !unicode.is_upper(r)
     }
+    return
+}
+
+// The column behind a match of `length` characters that starts at `column`.
+@(private)
+MatchEnd :: proc(m: ^CopyMode, line: int, column: int, length: int) -> int {
+    row: []tui.Cell = CopyRow(m, line)
+    x: int = column
+    for _ in 0 ..< length {
+        x += 2 if row[x].part == .HEAD else 1
+    }
+    return x
+}
+
+// Looks for the search string from the cursor on, round the end when `wrap` (`wrap-search`). A string without capitals matches them too.
+@(private)
+CopySearch :: proc(m: ^CopyMode, rows: int, backward: bool, wrap: bool, vi: bool) -> bool {
+    wanted, ignore_case := SearchWanted(m)
+    if len(wanted) == 0 {
+        return false
+    }
+    m.went_backward = backward
     step: int = -1 if backward else 1
     line: int = m.y
     for i in 0 ..= m.lines {
-        after: int = m.x if i == 0 else (m.columns if backward else -1)
+        // as in tmux: forward emacs takes a match that starts at the cursor and leaves the cursor behind it, vi looks past the cursor and stays on the start
+        after: int = m.x - (0 if vi || backward else 1) if i == 0 else (m.columns if backward else -1)
         if at := SearchLine(m, line, wanted, ignore_case, after, backward); at >= 0 {
-            m.x, m.y, m.want_x = at, line, at
+            m.x, m.y = at, line
+            if !vi && !backward {
+                m.x = min(MatchEnd(m, line, at, len(wanted)), m.columns - 1)
+            }
+            m.want_x = m.x
             // a match out of sight is shown in the middle
             if m.y < m.top || m.y >= m.top + rows {
                 m.top = m.y - rows / 2
@@ -597,6 +644,17 @@ CopyCommand :: proc(c: ^CommandContext, p: ^Pane, name: string, argument: string
     separators: string = OptionText(&c.session.options, "word-separators")
     vertical: bool
     page: int = rows - 2 if rows > 2 else 1
+    // which commands take the highlight of the matches away (the `clear` of tmux's command table): moving does in emacs and not in vi, a search puts it back
+    switch name {
+    case "copy-pipe-no-clear", "copy-selection-no-clear", "pipe-no-clear", "toggle-position":
+    case "bottom-line", "cursor-down", "cursor-left", "cursor-right", "cursor-up", "cursor-centre-vertical", "cursor-centre-horizontal", "end-of-line",
+         "goto-line", "halfpage-down", "halfpage-up", "history-bottom", "history-top", "jump-again", "jump-backward", "jump-forward", "jump-reverse",
+         "jump-to-backward", "jump-to-forward", "middle-line", "next-paragraph", "next-space", "next-space-end", "next-word", "next-word-end", "other-end",
+         "page-down", "page-up", "previous-paragraph", "previous-space", "previous-word", "scroll-down", "scroll-up", "start-of-line", "top-line":
+        m.marked = m.marked && vi
+    case:
+        m.marked = false
+    }
     switch name {
     case "cancel":
         CopyModeLeave(p)
@@ -745,15 +803,17 @@ CopyCommand :: proc(c: ^CommandContext, p: ^Pane, name: string, argument: string
             m.search_length = copy(m.search[:], argument)
         }
         m.search_backward = name == "search-backward"
-        if !CopySearch(m, rows, m.search_backward, OptionNumber(options, "wrap-search") != 0) {
+        if !CopySearch(m, rows, m.search_backward, OptionNumber(options, "wrap-search") != 0, vi) {
             c.message = fmt.tprintf("no match: %s", string(m.search[:m.search_length]))
             return false
         }
+        m.marked = true
     case "search-again", "search-reverse":
-        if m.search_length > 0 && !CopySearch(m, rows, m.search_backward != (name == "search-reverse"), OptionNumber(options, "wrap-search") != 0) {
+        if m.search_length > 0 && !CopySearch(m, rows, m.search_backward != (name == "search-reverse"), OptionNumber(options, "wrap-search") != 0, vi) {
             c.message = fmt.tprintf("no match: %s", string(m.search[:m.search_length]))
             return false
         }
+        m.marked = m.search_length > 0
     case "jump-forward", "jump-backward", "jump-to-forward", "jump-to-backward":
         if argument != "" {
             m.jump_to, _ = utf8.decode_rune_in_string(argument)
@@ -819,10 +879,49 @@ CopyToClipboard :: proc(c: ^CommandContext, text: string) {
 
 // ---- drawing -------------------------------------------------------------------------------------------------------------------------------------------
 
-COPY_STYLE :: tui.Style{fg = tui.COLOR_BLACK, bg = tui.COLOR_YELLOW}   // tmux's `mode-style`
+// The styles of the `copy-mode-*-style` options.
+CopyStyles :: struct {
+    selection, match, current, mark, position: tui.Style,
+}
+
+@(private)
+CopyStylesOf :: proc(options: ^Options, ctx: FormatContext) -> CopyStyles {
+    return {
+        selection = StyleOption(options, ctx, "copy-mode-selection-style", {}),
+        match = StyleOption(options, ctx, "copy-mode-match-style", {}),
+        current = StyleOption(options, ctx, "copy-mode-current-match-style", {}),
+        mark = StyleOption(options, ctx, "copy-mode-mark-style", {}),
+        position = StyleOption(options, ctx, "copy-mode-position-style", {}),
+    }
+}
+
+// Highlights the matches of the search in the cells of a line; the one at the cursor is the current one (tmux's `window_copy_update_style`: in emacs after a
+// search down also the one the cursor is just behind).
+@(private)
+CopyMarkMatches :: proc(m: ^CopyMode, line: int, cells: []tui.Cell, styles: CopyStyles, vi: bool) {
+    wanted, ignore_case := SearchWanted(m)
+    if len(wanted) == 0 {
+        return
+    }
+    runes, columns := LineRunes(m, line, ignore_case)
+    row: []tui.Cell = CopyRow(m, line)
+    for at := 0; at <= len(runes) - len(wanted); {
+        if !RunesStartWith(runes[at:], wanted) {
+            at += 1
+            continue
+        }
+        last: int = columns[at + len(wanted) - 1]
+        first, end: int = columns[at], last + (2 if row[last].part == .HEAD else 1)
+        current: bool = line == m.y && ((m.x >= first && m.x < end) || (!vi && !m.went_backward && m.x == end))
+        for x in first ..< min(end, len(cells)) {
+            cells[x].style = styles.current if current else styles.match
+        }
+        at += len(wanted)
+    }
+}
 
 // The pane in copy mode: the lines in view, the selection, how far up it is (top right) and the cursor.
-CopyDraw :: proc(p: ^Pane, t: ^tui.Tui, area: tui.Rect, vi: bool, show_cursor: bool) {
+CopyDraw :: proc(p: ^Pane, t: ^tui.Tui, area: tui.Rect, styles: CopyStyles, vi: bool, show_cursor: bool) {
     m: ^CopyMode = p.copy
     rows: int = min(area.height, p.vt.rows)
     columns: int = min(area.width, m.columns)
@@ -834,28 +933,39 @@ CopyDraw :: proc(p: ^Pane, t: ^tui.Tui, area: tui.Rect, vi: bool, show_cursor: b
     }
     CopyFollow(m, rows)                                  // the pane may have another size now
     from_x, from_y, to_x, to_y, selected := CopySelection(m, vi)
-    style: tui.Style = COPY_STYLE
+    cells: []tui.Cell = make([]tui.Cell, columns, context.temp_allocator)
     for row in 0 ..< rows {
         line: int = m.top + row
         if line >= m.lines {
             break
         }
-        first, end: int
+        copy(cells, CopyRow(m, line))
+        // the mark, the matches over it and the selection over both
+        if m.show_mark && line == m.mark_y {
+            for &cell in cells {
+                cell.style = styles.mark
+            }
+        }
+        if m.marked {
+            CopyMarkMatches(m, line, cells, styles, vi)
+        }
+        if m.show_mark && line == m.mark_y && m.mark_x < columns {
+            style: ^tui.Style = &cells[m.mark_x].style
+            style.fg, style.bg = style.bg, style.fg
+        }
         if selected && line >= from_y && line <= to_y {
             rectangle: bool = m.rectangle && !m.line_selecting
-            first = from_x if rectangle || line == from_y else 0
-            end = to_x if rectangle || line == to_y else columns
+            first: int = from_x if rectangle || line == from_y else 0
+            end: int = to_x if rectangle || line == to_y else columns
+            for x in first ..< min(end, columns) {
+                cells[x].style = styles.selection
+            }
         }
-        marked: tui.Style = {fg = tui.COLOR_BLACK, bg = tui.COLOR_RED}
-        if m.show_mark && line == m.mark_y && end == 0 {
-            vt_lib.VtDrawRow(&p.vt, t, CopyRow(m, line)[:columns], area.x, area.y + row, 0, columns, &marked)
-            continue
-        }
-        vt_lib.VtDrawRow(&p.vt, t, CopyRow(m, line)[:columns], area.x, area.y + row, first, min(end, columns), &style)
+        vt_lib.VtDrawRow(&p.vt, t, cells, area.x, area.y + row)
     }
     position: string = fmt.tprintf("[%d/%d]", max(m.history - m.top, 0), m.history)
     if !m.hide_position && len(position) < area.width {
-        tui.TuiText(t, area.x + area.width - len(position), area.y, position, style)
+        tui.TuiText(t, area.x + area.width - len(position), area.y, position, styles.position)
     }
     if show_cursor && m.x < area.width {
         tui.TuiCursor(t, area.x + m.x, area.y + m.y - m.top, true)
@@ -1129,4 +1239,86 @@ CopyKeysTest :: proc(t: ^testing.T) {
     Named(&c, "Right")
     Named(&c, "M-w")
     testing.expect_value(t, sv.buffers[sv.buffer_count - 1], "cd\n\nkl")
+}
+
+// The matches of a search are highlighted, the one at the cursor apart, until a command takes the highlight away.
+@(test)
+CopyHighlightTest :: proc(t: ^testing.T) {
+    when ODIN_OS == .Windows {
+        command: []string = {"cmd", "/c", "ping -n 30 127.0.0.1 >nul"}
+    } else {
+        command: []string = {"/bin/sh", "-c", "sleep 30"}
+    }
+    sv: Server
+    ServerInit(&sv, context.allocator)
+    sv.command, sv.history_lines = command, 10
+    defer ServerDestroy(&sv)
+    c: CommandContext = {server = &sv}
+    testing.expect(t, CommandRunText(&c, "new-session -d -x 20 -y 3"), c.message)
+    s: ^Session = sv.sessions[0]
+    p: ^Pane = WindowActive(s.current)
+    vt_lib.VtWrite(&p.vt, transmute([]byte)string("\e[H\e[2Jab Ab \u4e16ab"))
+
+    // the background of each cell of the first line as a letter: m a match, c the current one, s the selection, k the mark, . none of them
+    Painted :: proc(t: ^testing.T, c: ^CommandContext, s: ^Session, line: string, expected: string, loc := #caller_location) {
+        if line != "" {
+            testing.expect(t, CommandRunText(c, line), c.message, loc = loc)
+        }
+        backend: tui.MemoryBackend
+        tui.MemoryBackendInit(&backend, 20, 3, context.temp_allocator)
+        screen: tui.Tui
+        cells: []tui.Cell = make([]tui.Cell, 20 * 3 * 2, context.temp_allocator)
+        output: [4096]byte
+        events: [8]tui.Event
+        paste: [64]byte
+        tui.TuiInit(&screen, {backend = tui.TuiMemoryBackend(&backend), cells = cells, output = output[:], events = events[:], paste = paste[:]})
+        defer tui.TuiClose(&screen)
+        w: ^Window = s.current
+        p: ^Pane = WindowActive(w)
+        keys, _ := OptionShow(&w.options, "mode-keys")
+        CopyDraw(p, &screen, {0, 0, 20, 3}, CopyStylesOf(&w.options, {s, w, 0}), keys == "vi", false)
+        letters: [10]byte
+        for &letter, x in letters {
+            switch tui.TuiCellAt(&screen, x, 0).style.bg {
+            case tui.TuiColorIndexed(6):  letter = 'm'
+            case tui.TuiColorIndexed(5):  letter = 'c'
+            case tui.TuiColorIndexed(3):  letter = 's'
+            case tui.TuiColorIndexed(1):  letter = 'k'
+            case:                         letter = '.'
+            }
+        }
+        testing.expect_value(t, string(letters[:]), expected, loc = loc)
+    }
+
+    testing.expect(t, CommandRunText(&c, "set -w mode-keys vi ; copy-mode ; send-keys -X history-top"), c.message)
+    // the cursor steps over a wide character as one
+    for column in ([?]int{1, 2, 3, 4, 5, 6, 8, 9}) {
+        testing.expect(t, CommandRunText(&c, "send-keys -X cursor-right"), c.message)
+        testing.expect_value(t, p.copy.x, column)
+    }
+    testing.expect(t, CommandRunText(&c, "send-keys -X cursor-left ; send-keys -X cursor-left"), c.message)
+    testing.expect_value(t, p.copy.x, 6)
+    testing.expect(t, CommandRunText(&c, "send-keys -X start-of-line"), c.message)
+    Painted(t, &c, s, "", "..........")
+    // from the first column the first match found is the next one; no capitals: both writings match
+    Painted(t, &c, s, "send-keys -X search-forward ab", "mm.cc...mm")
+    Painted(t, &c, s, "send-keys -X search-again", "mm.mm...cc")
+    Painted(t, &c, s, "send-keys -X cursor-left", "mm.mm...mm")       // vi keeps the highlight
+    Painted(t, &c, s, "send-keys -X begin-selection", "......ss..")
+    Painted(t, &c, s, "send-keys -X search-forward Ab", "...sssss..")  // the selection is over the match
+    Painted(t, &c, s, "send-keys -X clear-selection", "..........")
+    Painted(t, &c, s, "set -w copy-mode-current-match-style bg=red", "..........")
+    Painted(t, &c, s, "send-keys -X search-again", "...kk.....")
+    Painted(t, &c, s, "set -w mode-keys emacs ; send-keys -X cursor-right", "..........")
+    // emacs searches forward from the cursor itself and leaves it behind the match
+    testing.expect(t, CommandRunText(&c, "send-keys -X start-of-line ; send-keys -X search-forward ab"), c.message)
+    testing.expect_value(t, p.copy.x, 2)
+    Painted(t, &c, s, "", "kk.mm...mm")
+    testing.expect(t, CommandRunText(&c, "send-keys -X search-again"), c.message)
+    testing.expect_value(t, p.copy.x, 5)
+    testing.expect(t, CommandRunText(&c, "send-keys -X search-reverse"), c.message)
+    testing.expect_value(t, p.copy.x, 3)
+    testing.expect(t, CommandRunText(&c, "send-keys -X search-backward ab ; send-keys -X search-reverse"), c.message)
+    testing.expect_value(t, p.copy.x, 2)
+    Painted(t, &c, s, "", "kk.mm...mm")                              // searched down last, whatever `search_backward` says
 }

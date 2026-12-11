@@ -163,7 +163,7 @@ Every option of tmux 3.6 can be set and shown, so that a tmux configuration load
 | Area | Options |
 |---|---|
 | Colours and looks | `window-style`, `window-active-style`, `cursor-colour`, `cursor-style`, `fill-character`, `message-command-style`, `message-line`, `prompt-cursor-colour`, `prompt-cursor-style`, `pane-status-style`, `pane-status-current-style`, `session-status-style`, `session-status-current-style` |
-| Copy mode | `copy-command`, `copy-mode-match-style`, `copy-mode-current-match-style`, `copy-mode-mark-style`, `copy-mode-selection-style`, `copy-mode-position-style`, `copy-mode-position-format` |
+| Copy mode | `copy-command`, `copy-mode-position-format` (the position is `[line/history]`, without the number of matches) |
 | Keys and typing | `key-table`, `status-keys`, `xterm-keys`, `extended-keys`, `extended-keys-format`, `backspace`, `escape-time`, `prefix-timeout`, `assume-paste-time` |
 | What programs may do | `allow-passthrough`, `allow-rename`, `allow-set-title`, `alternate-screen`, `scroll-on-clear`, `focus-events`, `input-buffer-size`, `variation-selector-always-wide` |
 | The terminal outside | `set-titles`, `set-titles-string` |
