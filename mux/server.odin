@@ -1,6 +1,7 @@
 package mux
 
 import "core:mem"
+import "core:strconv"
 import "core:strings"
 
 SERVER_SESSIONS_MAX :: 32
@@ -28,6 +29,8 @@ Server :: struct {
     buffer_count: int,
     buffer_ids: [PASTE_BUFFERS_MAX]int,                  // the number in the name of each, `buffer3`
     buffer_serial: int,
+    buffer_times: [PASTE_BUFFERS_MAX]i64,
+    detach: [SERVER_CLIENTS_MAX]bool,                    // `detach-client -t`: the daemon sends these away
     marked: int,                                         // the id of the marked pane and 1, 0: none
     messages: [MESSAGES_MAX]string,                      // what the status line showed, the oldest first (`show-messages`)
     message_times: [MESSAGES_MAX]i64,
@@ -48,6 +51,7 @@ BufferAdd :: proc(sv: ^Server, text: string) {
     }
     sv.buffers[sv.buffer_count] = strings.clone(text, sv.allocator)
     sv.buffer_ids[sv.buffer_count] = sv.buffer_serial
+    sv.buffer_times[sv.buffer_count] = Now()
     sv.buffer_serial += 1
     sv.buffer_count += 1
 }
@@ -56,7 +60,19 @@ BufferRemove :: proc(sv: ^Server, index: int) {
     delete(sv.buffers[index], sv.allocator)
     copy(sv.buffers[index:], sv.buffers[index + 1:sv.buffer_count])
     copy(sv.buffer_ids[index:], sv.buffer_ids[index + 1:sv.buffer_count])
+    copy(sv.buffer_times[index:], sv.buffer_times[index + 1:sv.buffer_count])
     sv.buffer_count -= 1
+}
+
+// The place of a buffer by its name (`buffer3`), -1 when there is none.
+BufferFind :: proc(sv: ^Server, name: string) -> int {
+    number, valid := strconv.parse_int(strings.trim_prefix(name, "buffer"))
+    for id, i in sv.buffer_ids[:sv.buffer_count] {
+        if valid && id == number {
+            return i
+        }
+    }
+    return -1
 }
 
 MessageLog :: proc(sv: ^Server, text: string) {
