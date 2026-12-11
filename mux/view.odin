@@ -263,6 +263,18 @@ SessionDraw :: proc(s: ^Session, t: ^tui.Tui, message: string, prompt: ^Prompt =
     }
 }
 
+// A pane's program ended and `SessionReap` has something to do.
+SessionHasExited :: proc(s: ^Session) -> bool {
+    for w in s.windows[:s.count] {
+        for p in w.panes[:w.count] {
+            if p.exited {
+                return true
+            }
+        }
+    }
+    return false
+}
+
 // Reads the programs of every session and ends what has no program left (panes, windows, sessions; `ServerKillSession` frees the session). True when something
 // changed. `ended` runs before a session without windows is freed.
 ServerPump :: proc(sv: ^Server) -> (changed: bool) {
@@ -270,17 +282,13 @@ ServerPump :: proc(sv: ^Server) -> (changed: bool) {
     for i := sv.count - 1; i >= 0; i -= 1 {
         s: ^Session = sv.sessions[i]
         changed = SessionPump(s) || changed
-        exited: bool
-        for k in 0 ..< s.count {
-            for j in 0 ..< s.windows[k].count {
-                exited = exited || s.windows[k].panes[j].exited
-            }
-        }
-        if exited {
+        if SessionHasExited(s) {
             changed = true
+            HooksBaseline(sv)
             if !SessionReap(s) {
                 ServerKillSession(sv, s)
             }
+            HooksSync(sv, true)                          // the caller runs them (`HooksDrain`)
         }
     }
     return

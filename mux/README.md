@@ -60,6 +60,16 @@ It runs again when the status line is drawn `status-interval` seconds after the 
 
 Not yet: several status lines, `status-format`, `pane-border-status`.
 
+Hooks run commands when something happens, set as in tmux (`set-hook`, `show-hooks`; `-g` for all sessions, `-a` adds one more, `-u` takes it away, `-R` runs it now):
+
+```
+set-hook -g after-split-window 'select-layout even-vertical'
+set-hook -g session-created 'set -g status-style bg=blue'
+set-hook -g pane-exited 'display-message "pane #{hook_pane} ended"'
+```
+
+They run for `after-<command>`, `command-error`, `session-created`, `session-closed`, `session-renamed`, `session-window-changed`, `window-linked`, `window-unlinked`, `window-renamed`, `window-layout-changed`, `window-pane-changed`, `window-resized`, `pane-exited`, `pane-mode-changed`, `client-attached`, `client-detached`, `client-session-changed`, `client-resized`, `client-focus-in` and `client-focus-out`. tmux's other hooks (alerts, `pane-died`, `pane-focus-*`, `pane-title-changed`, `pane-set-clipboard`, `client-active`, themes) can be set and never run. A hook's own commands run no hooks. `show-hooks` prints a command as it was typed (tmux writes `splitw` out as `split-window`).
+
 Ctrl+B then `[` (or PageUp) looks back through a pane's output while the program goes on running. The keys are tmux's: emacs by default, vi after `set -g mode-keys vi` (or `set -g mode-keys` in `~/.mux.conf`). Search is Ctrl+S/Ctrl+R (vi: `/`, `?`, `n`, `N`), selecting starts with Ctrl+Space (vi: Space, `V` for lines), Ctrl+W or Alt+W copies (vi: Enter), `q` or Escape leaves (vi: `q`). Ctrl+B then `]` pastes. What is copied also goes to the system clipboard where the terminal takes OSC 52 (`set -g set-clipboard off`: not). `history-limit` (2000) is the lines kept.
 
 Bindings work as in tmux: `bind -T copy-mode-vi v send -X begin-selection`, `bind -n key command` without the prefix, `send-keys "ls" Enter`, `paste-buffer`, `set-buffer`, `show-buffer`. Not there: rectangle selection, jump to a character, marks, repeat counts typed before a key, and a buffer list.

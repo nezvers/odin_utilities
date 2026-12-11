@@ -117,6 +117,7 @@ DaemonLeave :: proc(d: ^Daemon, slot: int, message: string) {
         DaemonFlushScreen(client)
         tui.MemoryBackendDestroy(&client.memory)
         client.attached = false
+        DaemonClientEvent(d, "client-detached", client.ctx.home)
     }
     d.server.client_homes[slot] = nil
     client.ctx.home = nil
@@ -143,6 +144,7 @@ DaemonSetMessage :: proc(d: ^Daemon, client: ^DaemonClient, text: string) {
 
 @(private)
 DaemonResize :: proc(client: ^DaemonClient, columns: int, rows: int) {
+    was_columns, was_rows := client.ctx.columns, client.ctx.rows
     client.ctx.columns = clamp(columns, 1, DAEMON_COLUMNS_MAX)
     client.ctx.rows = clamp(rows, 1, DAEMON_ROWS_MAX)
     if client.attached {
@@ -155,6 +157,35 @@ DaemonResize :: proc(client: ^DaemonClient, columns: int, rows: int) {
         }
     }
     client.dirty = true
+    if home: ^Session = client.ctx.home; client.attached && home != nil && (was_columns != client.ctx.columns || was_rows != client.ctx.rows) {
+        HookPush(home.server, ClientEvent("client-resized", home))
+        HooksDrain(&client.ctx)
+    }
+}
+
+@(private)
+ClientEvent :: proc(name: string, home: ^Session) -> HookEvent {
+    return {name = name, session_id = home.id, window_id = -1, pane_id = -1, session_name = home.name}
+}
+
+// An event of a client that is not there to run it (it left): it runs on its own.
+@(private)
+DaemonClientEvent :: proc(d: ^Daemon, name: string, home: ^Session) {
+    if home != nil {
+        HookPush(&d.server, ClientEvent(name, home))
+        DaemonHooks(d)
+    }
+}
+
+// Runs the events no client's command raised: a program that ended, a client that left.
+@(private)
+DaemonHooks :: proc(d: ^Daemon) {
+    if d.server.hooks.count == 0 {
+        return
+    }
+    c: CommandContext = {server = &d.server, bindings = &d.bindings}
+    HooksDrain(&c)
+    d.quit = d.quit || c.kill_server
 }
 
 // The sessions a client looks at take its size (the last one that said it wins, as tmux's `window-size latest`).
@@ -167,7 +198,9 @@ DaemonFit :: proc(client: ^DaemonClient) {
     columns: int = client.ctx.columns
     rows: int = max(client.ctx.rows - StatusRows(home), 1)
     if home.columns != columns || home.rows != rows {
+        HooksEnter(&client.ctx)
         SessionResize(home, columns, rows)
+        HooksLeave(&client.ctx)
     }
 }
 
@@ -215,6 +248,13 @@ DaemonAttach :: proc(d: ^Daemon, slot: int, payload: []byte) {
     }
     client.attached = true
     client.dirty = true
+    if home: ^Session = client.ctx.home; home != nil {
+        HookPush(&d.server, ClientEvent("client-session-changed", home))
+        if strings.has_prefix(text, "attach") {          // as in tmux, `new-session` does not raise it
+            HookPush(&d.server, ClientEvent("client-attached", home))
+        }
+        HooksDrain(&client.ctx)
+    }
     if len(d.config_errors.buf) > 0 {
         DaemonSetMessage(d, client, strings.to_string(d.config_errors))
         strings.builder_reset(&d.config_errors)
@@ -262,6 +302,8 @@ DaemonCheckHomes :: proc(d: ^Daemon) {
         if other != nil && OptionNumber(&d.server.global, "detach-on-destroy") == 0 {
             client.ctx.home, client.ctx.session = other, other
             client.dirty = true
+            HookPush(&d.server, ClientEvent("client-session-changed", other))
+            HooksDrain(&client.ctx)
         } else {
             client.ctx.home = nil
             DaemonLeave(d, slot, "[exited]")
@@ -325,6 +367,12 @@ DaemonHandle :: proc(d: ^Daemon, slot: int, kind: MessageKind, payload: []byte) 
             DaemonCopy(d, client)
         case tui.Resize:
             DaemonResize(client, e.columns, e.rows)
+        case tui.Focus:
+            if home: ^Session = client.ctx.home; home != nil {
+                HookPush(&d.server, ClientEvent("client-focus-in" if e.gained else "client-focus-out", home))
+                HooksDrain(&client.ctx)
+                DaemonAfterCommands(d, slot)
+            }
         }
     }
 }
@@ -424,6 +472,7 @@ DaemonStep :: proc(d: ^Daemon, redraw_all: bool) -> bool {
         }
     }
     changed = ServerPump(&d.server) || changed
+    DaemonHooks(d)
     changed = DaemonJobs(d) || changed
     DaemonCheckHomes(d)
     for client, slot in d.clients {
@@ -459,7 +508,9 @@ DaemonStep :: proc(d: ^Daemon, redraw_all: bool) -> bool {
         WirePoll(&client.wire)
         // gone when the other side is, or when its last words are out (a REPLY is read by a client that then closes)
         if client.wire.dead || (client.leaving && len(client.wire.outbound) == 0) {
+            home: ^Session = client.ctx.home if client.attached else nil
             DaemonDrop(d, slot)
+            DaemonClientEvent(d, "client-detached", home)
         }
     }
     if d.had_session && d.server.count == 0 {
@@ -519,7 +570,12 @@ DaemonTest :: proc(t: ^testing.T) {
     d: ^Daemon = new(Daemon)
     defer free(d)
     config: string = fmt.tprintf("%s/mux_test_%d.conf", os.temp_dir(context.temp_allocator) or_else ".", os.get_pid())
-    testing.expect(t, os.write_entire_file(config, "set -g base-index 1\n") == nil)
+    HOOKS :: "set-hook -g session-created 'set -ga @o created,'\n" +
+        "set-hook -g client-session-changed 'set -ga @o changed,'\n" +
+        "set-hook -g client-attached 'set -ga @o attached,'\n" +
+        "set-hook -g client-resized 'set -ga @o resized,'\n" +
+        "set-hook -g client-detached 'set -gaF @o \"detached=#{hook_session_name},\"'\n"
+    testing.expect(t, os.write_entire_file(config, "set -g base-index 1\n" + HOOKS) == nil)
     defer os.remove(config)
     reason, ok := DaemonInit(d, name, command, 50, config, context.allocator)
     testing.expect(t, ok, reason)
@@ -654,6 +710,8 @@ DaemonTest :: proc(t: ^testing.T) {
     testing.expect(t, until(d, &client, &seen, "[detached (from session work)]"))
     testing.expect_value(t, d.server.count, 1)
     testing.expect(t, !d.quit)
+    // the hooks of the configuration saw the client come, change its size and leave
+    testing.expect_value(t, OptionText(&d.server.global, "@o"), "created,changed,resized,detached=work,")
 
     strings.builder_reset(&reply)
     WireSend(&other, .COMMAND, CommandPayload("kill-server"))
