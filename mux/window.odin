@@ -1,8 +1,10 @@
 package mux
 
+import "core:strings"
 import "core:mem"
 import "core:testing"
 import "core:time"
+import pty_lib "../pty"
 import tui "../tui"
 import vt_lib "../vt"
 
@@ -362,6 +364,62 @@ WindowDraw :: proc(s: ^Session, w: ^Window, t: ^tui.Tui, origin_x: int, origin_y
     plain: tui.Style = StyleOption(&w.options, ctx, "pane-border-style", {})
     active: tui.Style = StyleOption(&w.options, ctx, "pane-active-border-style", {})
     BordersDraw(s, w, t, origin_x, origin_y, plain, active)
+}
+
+// The panes what is typed into `target` goes to: itself, and with `synchronize-panes` every other one of the window that shows and is not reading the keys itself
+// (tmux's `window_pane_copy_key`).
+@(private)
+WindowTyped :: proc(w: ^Window, target: ^Pane) -> []^Pane {
+    list: [dynamic]^Pane = make([dynamic]^Pane, context.temp_allocator)
+    append(&list, target)
+    if OptionNumber(&w.options, "synchronize-panes") != 0 && !w.zoomed {
+        for pane in w.panes[:w.count] {
+            if pane != target && pane.copy == nil && !pane.clock {
+                append(&list, pane)
+            }
+        }
+    }
+    return list[:]
+}
+
+WindowKey :: proc(w: ^Window, target: ^Pane, key: tui.Key) {
+    for pane in WindowTyped(w, target) {
+        PaneKey(pane, key)
+    }
+}
+
+WindowPaste :: proc(w: ^Window, target: ^Pane, text: string) {
+    for pane in WindowTyped(w, target) {
+        PanePaste(pane, text)
+    }
+}
+
+// Bytes as they are (`send-keys -l`).
+WindowWrite :: proc(w: ^Window, target: ^Pane, text: string) {
+    for pane in WindowTyped(w, target) {
+        if pane.active && !pane.exited {
+            pty_lib.PtyWrite(&pane.pty, transmute([]byte)text)
+        }
+    }
+}
+
+// With `automatic-rename` off a window keeps the name it has, with it on the name follows the program of its active pane again.
+@(private)
+WindowNameSync :: proc(w: ^Window) {
+    if OptionNumber(&w.options, "automatic-rename") != 0 {
+        delete(w.name, w.allocator)
+        w.name = ""
+    } else if w.name == "" && w.count > 0 {
+        w.name = strings.clone(w.panes[w.active].name, w.allocator)
+    }
+}
+
+// A name given to a window is kept: `automatic-rename` goes off for it (tmux's `rename-window` and `new-window -n`).
+@(private)
+WindowRename :: proc(w: ^Window, name: string) {
+    delete(w.name, w.allocator)
+    w.name = strings.clone(name, w.allocator)
+    OptionSet(&w.options, "automatic-rename", "off")
 }
 
 // Closes every pane.

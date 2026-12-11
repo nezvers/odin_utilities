@@ -109,10 +109,49 @@ DaemonDrop :: proc(d: ^Daemon, slot: int) {
     d.clients[slot] = nil
 }
 
+// tmux's `server_loop`: `exit-empty` ends a server without sessions, `exit-unattached` one that no client looks at.
+@(private)
+DaemonDone :: proc(d: ^Daemon) -> bool {
+    if OptionNumber(&d.server.global, "exit-unattached") != 0 {
+        for client in d.clients {
+            if client != nil && client.attached {
+                return false
+            }
+        }
+        return true
+    }
+    return d.server.count == 0 && OptionNumber(&d.server.global, "exit-empty") != 0
+}
+
+// `destroy-unattached`: the session the last client went away from ends. `keep-last` keeps a session that is in no group, and there are no groups here.
+@(private)
+DaemonUnattached :: proc(d: ^Daemon, home: ^Session) {
+    if home == nil || d.quit {
+        return
+    }
+    for other in d.server.client_homes {
+        if other == home {
+            return
+        }
+    }
+    for s in d.server.sessions[:d.server.count] {
+        if s != home {
+            continue
+        }
+        if value := OptionNumber(&s.options, "destroy-unattached"); value == 1 || value == 3 {
+            HooksBaseline(&d.server)
+            ServerKillSession(&d.server, s)
+            HooksSync(&d.server, true)
+        }
+        return
+    }
+}
+
 // Sends the client away: it prints `message` after it gave its terminal back.
 @(private)
 DaemonLeave :: proc(d: ^Daemon, slot: int, message: string) {
     client: ^DaemonClient = d.clients[slot]
+    left: ^Session = client.ctx.home if client.attached else nil
     if client.attached {
         tui.TuiClose(&client.screen)                     // the modes it set are taken back on the client's terminal
         DaemonFlushScreen(client)
@@ -124,6 +163,7 @@ DaemonLeave :: proc(d: ^Daemon, slot: int, message: string) {
     client.ctx.home = nil
     WireSend(&client.wire, .EXIT, transmute([]byte)message)
     client.leaving = true
+    DaemonUnattached(d, left)
 }
 
 @(private)
@@ -548,9 +588,10 @@ DaemonStep :: proc(d: ^Daemon, redraw_all: bool) -> bool {
             home: ^Session = client.ctx.home if client.attached else nil
             DaemonDrop(d, slot)
             DaemonClientEvent(d, "client-detached", home)
+            DaemonUnattached(d, home)
         }
     }
-    if d.had_session && d.server.count == 0 {
+    if d.had_session && DaemonDone(d) {
         d.quit = true
     }
     return !d.quit
@@ -758,4 +799,37 @@ DaemonTest :: proc(t: ^testing.T) {
         IpcSleep(2)
     }
     testing.expect(t, d.quit)
+}
+
+// `exit-empty`, `exit-unattached`, `destroy-unattached`.
+@(test)
+DaemonLifetimeTest :: proc(t: ^testing.T) {
+    when ODIN_OS == .Windows {
+        command: []string = {"cmd", "/c", "ping -n 30 127.0.0.1 >nul"}
+    } else {
+        command: []string = {"/bin/sh", "-c", "sleep 30"}
+    }
+    d: ^Daemon = new(Daemon)
+    defer free(d)
+    ServerInit(&d.server, context.allocator)
+    d.server.command, d.server.history_lines = command, 10
+    defer ServerDestroy(&d.server)
+    c: CommandContext = {server = &d.server}
+    testing.expect(t, DaemonDone(d), "no sessions")
+    testing.expect(t, CommandRunText(&c, "set -s exit-empty off"), c.message)
+    testing.expect(t, !DaemonDone(d))
+    testing.expect(t, CommandRunText(&c, "new-session -d -s a ; new-session -d -s b"), c.message)
+    testing.expect(t, !DaemonDone(d))
+    testing.expect(t, CommandRunText(&c, "set -s exit-unattached on"), c.message)
+    testing.expect(t, DaemonDone(d), "no client")
+
+    DaemonUnattached(d, d.server.sessions[0])
+    testing.expect_value(t, d.server.count, 2)
+    testing.expect(t, CommandRunText(&c, "set -g destroy-unattached on"), c.message)
+    d.server.client_homes[0] = d.server.sessions[0]
+    DaemonUnattached(d, d.server.sessions[0])                       // another client still looks at it
+    testing.expect_value(t, d.server.count, 2)
+    d.server.client_homes[0] = nil
+    DaemonUnattached(d, d.server.sessions[0])
+    testing.expect_value(t, d.server.count, 1)
 }

@@ -583,8 +583,7 @@ CmdBreakPane :: proc(c: ^CommandContext, args: []string) -> bool {
         }
     }
     if a.present['n'] {
-        delete(window.name, window.allocator)
-        window.name = strings.clone(a.value['n'], window.allocator)
+        WindowRename(window, a.value['n'])
     }
     if a.present['P'] {
         c.message = FormatExpand({to, window, -1}, a.value['F'] if a.present['F'] else "#{session_name}:#{window_index}.#{pane_index}")

@@ -1283,14 +1283,20 @@ CmdRenameWindow :: proc(c: ^CommandContext, args: []string) -> bool {
     if !ok {
         return false
     }
-    delete(window.name, window.allocator)
-    window.name = strings.clone(a.positional[0], window.allocator)
+    WindowRename(window, a.positional[0])
     return true
 }
 
 // The set of options a command works on: `-g` the session's (the global one), else the window's for a window option and the session's for the rest.
 @(private)
 OptionsFor :: proc(c: ^CommandContext, a: ^Arguments, name: string, window_command: bool) -> (set: ^Options, ok: bool) {
+    // a server option (or `-s`) has one place, with or without `-g` and before there is a session
+    base: string = name[:strings.index_byte(name, '[')] if strings.contains_rune(name, '[') else name
+    index: int = OptionFind(base)
+    server: ^Server = c.server if c.server != nil else (c.session.server if c.session != nil else nil)
+    if server != nil && ((index >= 0 && OPTION_TABLE[index].scope == .SERVER) || a.present['s']) {
+        return &server.global, true
+    }
     if a.present['g'] && c.session == nil && c.server != nil {
         return &c.server.global, true                    // the configuration of a server that has no session yet
     }
@@ -1301,7 +1307,6 @@ OptionsFor :: proc(c: ^CommandContext, a: ^Arguments, name: string, window_comma
     if a.present['g'] {
         return c.session.global, true
     }
-    index: int = OptionFind(name[:strings.index_byte(name, '[')] if strings.contains_rune(name, '[') else name)
     if window_command || (index >= 0 && (OPTION_TABLE[index].scope == .WINDOW || (OptionIsHook(index) && OPTION_TABLE[index].scope == .PANE))) {
         window: ^Window
         window, ok = TargetWindow(c, a)
@@ -1311,6 +1316,20 @@ OptionsFor :: proc(c: ^CommandContext, a: ^Arguments, name: string, window_comma
         return &window.options, true
     }
     return &c.session.options, true
+}
+
+// `default-size` (`<columns>x<rows>`): the size of a session no client looks at; 80x24 when it is not that.
+@(private)
+DefaultSize :: proc(options: ^Options) -> (columns: int, rows: int) {
+    text: string = OptionText(options, "default-size")
+    if cut := strings.index_byte(text, 'x'); cut > 0 {
+        wide, wide_ok := strconv.parse_int(text[:cut])
+        high, high_ok := strconv.parse_int(text[cut + 1:])
+        if wide_ok && high_ok && wide > 0 && wide <= 1000 && high > 0 && high <= 1000 {
+            return wide, high
+        }
+    }
+    return 80, 24
 }
 
 @(private)
@@ -1386,12 +1405,16 @@ CmdSetOption :: proc(c: ^CommandContext, name: string, args: []string) -> bool {
 @(private)
 OptionChanged :: proc(c: ^CommandContext, name: string) {
     sv: ^Server = HookServer(c)
-    if sv == nil || name != "pane-border-status" {
+    if sv == nil || (name != "pane-border-status" && name != "automatic-rename") {
         return
     }
     for s in sv.sessions[:sv.count] {
         for w in s.windows[:s.count] {
-            WindowFit(w)
+            if name == "automatic-rename" {
+                WindowNameSync(w)
+            } else {
+                WindowFit(w)
+            }
         }
     }
 }
@@ -1717,7 +1740,7 @@ CmdNewSession :: proc(c: ^CommandContext, args: []string) -> bool {
         c.message = fmt.tprintf("duplicate session: %s", name)
         return false
     }
-    columns, rows: int = 80, 24
+    columns, rows: int = DefaultSize(&server.global)
     if !a.present['d'] {
         // a client looks at it: the size of its terminal, less the status line
         if c.columns > 0 {
@@ -2078,13 +2101,11 @@ CmdSendKeys :: proc(c: ^CommandContext, args: []string) -> bool {
         for word in words {
             if !a.present['l'] {
                 if key, named := KeyFromName(word); named && (key.code != .CHARACTER || key.modifiers != {} || word == "Space") {
-                    PaneKey(p, key)
+                    WindowKey(c.window, p, key)
                     continue
                 }
             }
-            if p.active && !p.exited {
-                pty_lib.PtyWrite(&p.pty, transmute([]byte)word)
-            }
+            WindowWrite(c.window, p, word)
         }
     }
     return true
@@ -2345,7 +2366,7 @@ CmdSendPrefix :: proc(c: ^CommandContext, args: []string) -> bool {
     }
     name: string = OptionText(&c.session.options, "prefix2" if a.present['2'] else "prefix") if c.session != nil else "C-b"
     if key, named := KeyFromName(name); named {
-        PaneKey(c.window.panes[index], key)
+        WindowKey(c.window, c.window.panes[index], key)
     }
     return true
 }
@@ -2654,4 +2675,86 @@ CommandSessionTest :: proc(t: ^testing.T) {
     testing.expect_value(t, c.home.name, "x")                                   // by name, wrapping
     testing.expect(t, CommandRunText(&c, "kill-session -t x"))
     testing.expect(t, c.quit)
+}
+
+// What the options do that no other test touches.
+@(test)
+OptionEffectsTest :: proc(t: ^testing.T) {
+    when ODIN_OS == .Windows {
+        command: []string = {"cmd", "/c", "ping -n 30 127.0.0.1 >nul"}
+    } else {
+        command: []string = {"/bin/sh", "-c", "sleep 30"}
+    }
+    sv: Server
+    ServerInit(&sv, context.allocator)
+    sv.command, sv.history_lines = command, 10
+    defer ServerDestroy(&sv)
+    c: CommandContext = {server = &sv}
+    Run :: proc(t: ^testing.T, c: ^CommandContext, text: string, loc := #caller_location) {
+        testing.expect(t, CommandRunText(c, text), c.message, loc = loc)
+    }
+    Show :: proc(t: ^testing.T, c: ^CommandContext, format: string, expected: string, loc := #caller_location) {
+        Run(t, c, fmt.tprintf("display-message -p '%s'", format), loc)
+        testing.expect_value(t, c.message, expected, loc = loc)
+    }
+
+    // default-size and default-terminal
+    Run(t, &c, "set -g default-size 100x30")
+    Run(t, &c, "set -s default-terminal screen")
+    Run(t, &c, "new-session -d -s a")
+    s: ^Session = sv.sessions[0]
+    testing.expect_value(t, s.columns, 100)
+    testing.expect_value(t, s.rows, 30)
+    start: PaneStart = SpawnStart(&c, &sv, s, nil, "", nil)
+    testing.expect(t, slice.contains(start.environment, "TERM=screen"))
+
+    // synchronize-panes: what is typed goes to every pane that is not in a mode
+    Run(t, &c, "split-window")
+    w: ^Window = s.current
+    testing.expect_value(t, len(WindowTyped(w, WindowActive(w))), 1)
+    Run(t, &c, "set -w synchronize-panes on")
+    testing.expect_value(t, len(WindowTyped(w, WindowActive(w))), 2)
+    Run(t, &c, "copy-mode -t 0")
+    testing.expect_value(t, len(WindowTyped(w, WindowActive(w))), 1)
+    Run(t, &c, "send-keys -t 0 -X cancel")
+    Run(t, &c, "kill-pane -t 1")
+
+    // wrap-search
+    p: ^Pane = WindowActive(w)
+    vt_lib.VtWrite(&p.vt, transmute([]byte)string("\e[2J\e[Hneedle\r\nhay\r\n"))
+    Run(t, &c, "copy-mode")
+    Run(t, &c, "send-keys -X history-top")
+    Run(t, &c, "send-keys -X search-forward needle")                // from the first column: only round the end
+    Run(t, &c, "set -w wrap-search off")
+    testing.expect(t, !CommandRunText(&c, "send-keys -X search-again"))
+    Run(t, &c, "send-keys -X cancel")
+
+    // automatic-rename: off keeps the name, a name that was given turns it off for the window
+    name: string = ProgramName(command[0])
+    Show(t, &c, "#{window_name}", name)
+    Run(t, &c, "set -g automatic-rename off")
+    testing.expect_value(t, w.name, name)
+    Run(t, &c, "set -g automatic-rename on")
+    testing.expect_value(t, w.name, "")
+    Run(t, &c, "rename-window mine")
+    Run(t, &c, "set -g automatic-rename on")                        // the window's own setting wins
+    Show(t, &c, "#{window_name} #{automatic-rename}", "mine 0")
+    Run(t, &c, "set -w automatic-rename on")
+    Show(t, &c, "#{window_name}", name)
+
+    // remain-on-exit: the pane stays with a line that says how it ended
+    Run(t, &c, "set -w remain-on-exit failed")
+    Run(t, &c, "set -w remain-on-exit-format 'gone #{pane_dead_status}'")
+    p.exited, p.exit_code = true, 3
+    ServerPump(&sv)
+    testing.expect_value(t, w.count, 1)
+    testing.expect(t, p.dead)
+    Run(t, &c, "capture-pane -p")
+    testing.expect(t, strings.contains(c.message, "gone 3"), c.message)
+    Run(t, &c, "respawn-pane")
+    testing.expect(t, !WindowActive(w).dead)
+    Run(t, &c, "set -w remain-on-exit off")
+    WindowActive(w).exited = true
+    ServerPump(&sv)
+    testing.expect_value(t, sv.count, 0)
 }
