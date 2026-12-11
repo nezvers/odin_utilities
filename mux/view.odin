@@ -320,7 +320,12 @@ CursorLook :: proc(w: ^Window, t: ^tui.Tui) {
     if shape == 0 {
         shape = OptionNumber(&w.options, "cursor-style")  // default, blinking-block, block, blinking-underline, underline, blinking-bar, bar
     }
-    // DECSCUSR 1..6 and the option's 1..6 are the same order
+    CursorSet(t, shape, OptionText(&w.options, "cursor-colour"))
+}
+
+// `shape` is a DECSCUSR code, which is also the place in the choice list of `cursor-style` and `prompt-cursor-style`.
+@(private)
+CursorSet :: proc(t: ^tui.Tui, shape: int, colour: string) {
     kind: tui.CursorShape = .DEFAULT
     switch shape {
     case 1, 2:
@@ -331,7 +336,7 @@ CursorLook :: proc(w: ^Window, t: ^tui.Tui) {
         kind = .BAR
     }
     tui.TuiCursorShape(t, kind, blink = shape % 2 == 1)
-    tui.TuiCursorColour(t, OptionText(&w.options, "cursor-colour"))
+    tui.TuiCursorColour(t, colour)
 }
 
 // The session on the screen: the current window and under it the status line as tmux's formats and styles say. An open prompt, else `message`, takes the
@@ -385,6 +390,7 @@ SessionDraw :: proc(s: ^Session, t: ^tui.Tui, message: string, prompt: ^Prompt =
     switch {
     case asking:
         PromptDraw(prompt, t, y, style)
+        CursorSet(t, OptionNumber(&s.options, "prompt-cursor-style"), OptionText(&s.options, "prompt-cursor-colour"))
     case message != "":
         tui.TuiText(t, 0, y, message, style)
     case:
@@ -523,6 +529,13 @@ StatusTest :: proc(t: ^testing.T) {
     SessionDraw(&s, &screen, "")
     testing.expect_value(t, screen.cursor_shape, tui.CursorShape.DEFAULT)
     testing.expect_value(t, screen.cursor_colour_length, 0)
+    // the prompt has a cursor of its own
+    c.attached, c.home = true, &s
+    testing.expect(t, CommandRunText(&c, "set prompt-cursor-style underline; set prompt-cursor-colour blue; command-prompt"), c.message)
+    SessionDraw(&s, &screen, "", &c.prompt)
+    testing.expect_value(t, screen.cursor_shape, tui.CursorShape.UNDERLINE)
+    testing.expect_value(t, string(screen.cursor_colour[:screen.cursor_colour_length]), "blue")
+    c.prompt.kind = .NONE
 
     // the status line over the window, and the borders: around the active pane in its style
     testing.expect(t, CommandRunText(&c, "split-window -h; set -g status-position top; set -g status-justify left; set -g status-right ''"), c.message)

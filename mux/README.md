@@ -174,7 +174,7 @@ Every option of tmux 3.6 can be set and shown, so that a tmux configuration load
 
 | Area | Options |
 |---|---|
-| Colours and looks | `message-line`, `prompt-cursor-colour`, `prompt-cursor-style`, `pane-status-style`, `pane-status-current-style`, `session-status-style`, `session-status-current-style` |
+| Colours and looks | `message-line`, `pane-status-style`, `pane-status-current-style`, `session-status-style`, `session-status-current-style` |
 | Keys and typing | `xterm-keys`, `extended-keys`, `extended-keys-format`, `backspace`, `escape-time`, `assume-paste-time` |
 | What programs may do | `allow-passthrough`, `allow-rename`, `allow-set-title`, `alternate-screen`, `scroll-on-clear`, `focus-events`, `input-buffer-size`, `variation-selector-always-wide` |
 | Sizes with several clients | `other-pane-width`, `other-pane-height` |
