@@ -144,7 +144,9 @@ KeyEqual :: proc(a: tui.Key, b: tui.Key) -> bool {
 }
 
 BINDINGS_MAX :: 384
-BINDING_TEXT_MAX :: 512
+BINDING_TEXT_MAX :: 1536                                // a menu is long: those over `BINDING_TEXT_SHORT` take one of the long places
+BINDING_TEXT_SHORT :: 256
+BINDING_LONG_MAX :: 24
 BINDING_NOTE_MAX :: 80
 
 // The key tables a binding can be in: after the prefix, without it (`-n`), and the two of copy mode (`mode-keys`).
@@ -160,7 +162,8 @@ KEY_TABLE_NAMES := [KeyTable]string{.PREFIX = "prefix", .ROOT = "root", .COPY = 
 Binding :: struct {
     key: tui.Key,
     table: KeyTable,
-    text: [BINDING_TEXT_MAX]u8,
+    short: [BINDING_TEXT_SHORT]u8,                       // the command (see `BindingText`)
+    long: ^[BINDING_TEXT_MAX]u8,                         // nil: it is in `short`; else a place of `Bindings.long`
     length: int,
     note: [BINDING_NOTE_MAX]u8,                          // `bind-key -N`, what `list-keys -N` shows
     note_length: int,
@@ -171,26 +174,47 @@ Binding :: struct {
 Bindings :: struct {
     list: [BINDINGS_MAX]Binding,
     count: int,
+    long: [BINDING_LONG_MAX][BINDING_TEXT_MAX]u8,        // free when no binding of `list` points at it
 }
 
 BindingSet :: proc(b: ^Bindings, key: tui.Key, text: string, table: KeyTable = .PREFIX, note: string = "", repeat: bool = false) -> bool {
+    at: int = b.count
     for i in 0 ..< b.count {
         if b.list[i].table == table && KeyEqual(b.list[i].key, key) {
-            b.list[i].length = copy(b.list[i].text[:], text)
-            b.list[i].note_length = copy(b.list[i].note[:], note)
-            b.list[i].repeat = repeat
-            return true
+            at = i
         }
     }
-    if b.count == BINDINGS_MAX {
+    if at == BINDINGS_MAX || len(text) > BINDING_TEXT_MAX {
         return false
     }
-    b.list[b.count].key, b.list[b.count].table = key, table
-    b.list[b.count].length = copy(b.list[b.count].text[:], text)
-    b.list[b.count].note_length = copy(b.list[b.count].note[:], note)
-    b.list[b.count].repeat = repeat
-    b.count += 1
+    long: ^[BINDING_TEXT_MAX]u8
+    if len(text) > BINDING_TEXT_SHORT {
+        // a place nothing else points at
+        search: for &place in b.long {
+            for &other, i in b.list[:b.count] {
+                if i != at && other.long == &place {
+                    continue search
+                }
+            }
+            long = &place
+            break
+        }
+        if long == nil {
+            return false
+        }
+    }
+    binding: ^Binding = &b.list[at]
+    binding.key, binding.table, binding.long, binding.length = key, table, long, len(text)
+    copy(binding.long[:] if long != nil else binding.short[:], text)
+    binding.note_length = copy(binding.note[:], note)
+    binding.repeat = repeat
+    b.count = max(b.count, at + 1)
     return true
+}
+
+// The command a binding runs.
+BindingText :: proc(b: ^Binding) -> string {
+    return string(b.long[:b.length]) if b.long != nil else string(b.short[:b.length])
 }
 
 BindingRemove :: proc(b: ^Bindings, key: tui.Key, table: KeyTable = .PREFIX) {
@@ -215,7 +239,7 @@ BindingGet :: proc(b: ^Bindings, key: tui.Key, table: KeyTable = .PREFIX) -> ^Bi
 // The command of a key, "" when it has none.
 BindingFind :: proc(b: ^Bindings, key: tui.Key, table: KeyTable = .PREFIX) -> string {
     binding: ^Binding = BindingGet(b, key, table)
-    return string(binding.text[:binding.length]) if binding != nil else ""
+    return BindingText(binding) if binding != nil else ""
 }
 
 // What the commands work on, and what they report.
@@ -240,6 +264,7 @@ CommandContext :: struct {
     mouse: MouseState,                                   // the client's buttons and clicks (`mouse.odin`)
     prompt: Prompt,                                      // the client's `command-prompt` or `confirm-before`, while it is open
     tree: Tree,                                          // the client's `choose-tree`, while it is open
+    menu: Menu,                                          // the client's `display-menu`, while it is open
     numbers: PaneNumbers,                                // the client's `display-panes`, while it shows
     repeat_until: time.Tick,                             // after a `-r` binding: the prefix is not needed for another until then ({}: it is)
     repeat_key: tui.Key,                                 // the key of that binding (`initial-repeat-time` is for the first press of one)
@@ -264,6 +289,8 @@ bind-key -N 'Toggle the marked pane' m select-pane -m
 bind-key -N 'Clear the marked pane' M select-pane -M
 bind-key -N 'Choose a paste buffer from a list' = choose-buffer -Z
 bind-key -N 'Choose and detach a client from a list' D choose-client -Z
+bind-key -N 'Display window menu' '<' display-menu -x W -y W` + WINDOW_MENU + `
+bind-key -N 'Display pane menu' '>' display-menu -x P -y P` + PANE_MENU + `
 bind-key -N 'Search for a pane' f command-prompt "find-window -Z '%%'"
 bind-key -N 'Split window horizontally' % split-window -h
 bind-key -N 'Split window vertically' '"' split-window -v
@@ -542,7 +569,7 @@ CommandRun :: proc(c: ^CommandContext, words: []string) -> bool {
 CommandKnown :: proc(name: string) -> bool {
     NAMES :: " new-window neww select-window selectw next-window next previous-window prev last-window last kill-window killw rename-window renamew resize-window resizew " +
         "split-window splitw kill-pane killp select-pane selectp resize-pane resizep kill-session rename-session rename has-session has switch-client switchc copy-mode " +
-        "send-keys send paste-buffer pasteb set-buffer setb show-buffer showb list-buffers lsb delete-buffer deleteb show-messages showmsgs clock-mode choose-buffer choose-client find-window findw command-prompt confirm-before confirm display-message display list-windows lsw " +
+        "send-keys send paste-buffer pasteb set-buffer setb show-buffer showb list-buffers lsb delete-buffer deleteb show-messages showmsgs clock-mode choose-buffer choose-client display-menu menu respawn-pane respawnp respawn-window respawnw find-window findw command-prompt confirm-before confirm display-message display list-windows lsw " +
         "list-panes lsp show-window-options showw detach-client detach attach-session attach select-layout selectl next-layout nextl previous-layout prevl " +
         "swap-pane swapp rotate-window rotatew last-pane lastp break-pane breakp join-pane joinp move-pane movep move-window movew swap-window swapw send-prefix refresh-client refresh choose-tree list-keys lsk display-panes displayp " +
         "new-session new kill-server list-sessions ls bind-key bind unbind-key unbind source-file source set-option set set-window-option setw show-options show set-environment setenv show-environment showenv if-shell if run-shell run set-hook show-hooks "
@@ -604,6 +631,10 @@ CommandRunOne :: proc(c: ^CommandContext, words: []string) -> bool {
         return CmdChoose(c, .BUFFERS, args)
     case "choose-client":
         return CmdChoose(c, .CLIENTS, args)
+    case "display-menu", "menu":
+        return CmdDisplayMenu(c, args)
+    case "respawn-pane", "respawnp", "respawn-window", "respawnw":
+        return CmdRespawn(c, name, args)
     case "find-window", "findw":
         return CmdFindWindow(c, args)
     case "new-session", "new":
@@ -2374,7 +2405,7 @@ CommandRunTest :: proc(t: ^testing.T) {
     bindings: Bindings
     c: CommandContext = {window = &w, bindings = &bindings}
     testing.expect(t, CommandRunDefaults(&c), c.message)
-    testing.expect_value(t, bindings.count, 223)
+    testing.expect_value(t, bindings.count, 225)
     // same strings as tmux 3.6 gives for these commands (see tool/layoutdiff)
     testing.expect(t, CommandRunText(&c, "split-window -h; split-window -v"), c.message)
     testing.expect_value(t, LayoutDump(&w.layout), "d67e,80x24,0,0{40x24,0,0,0,39x24,41,0[39x12,41,0,1,39x11,41,13,2]}")

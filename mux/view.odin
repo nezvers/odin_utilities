@@ -18,6 +18,10 @@ ClientKey :: proc(c: ^CommandContext, key: tui.Key, prefix: ^bool) -> bool {
     if c.prompt.kind != .NONE && !PromptKey(c, key) {
         return c.quit
     }
+    if c.menu.open {
+        MenuKey(c, key)
+        return c.quit
+    }
     if PaneNumbersKey(c, key) {
         return c.quit
     }
@@ -81,7 +85,8 @@ BoundRun :: proc(c: ^CommandContext, binding: ^Binding, repeating: bool) {
             c.repeat_key = binding.key
         }
     }
-    CommandRunText(c, string(binding.text[:binding.length]))
+    // a copy: the command may bind its own key anew
+    CommandRunText(c, strings.clone(BindingText(binding), context.temp_allocator))
 }
 
 // An answer of one line is for the status line (it is returned), a longer one is shown over the active pane (`CopyViewAdd`) and "" is returned. tmux shows
@@ -104,7 +109,7 @@ ClientPaste :: proc(c: ^CommandContext, text: string) {
         PromptPaste(&c.prompt, text)
         return
     }
-    if c.tree.open {
+    if c.tree.open || c.menu.open {
         return
     }
     PanePaste(WindowActive(c.home.current), text)
@@ -211,7 +216,7 @@ StatusParts :: proc(s: ^Session, columns: int) -> []StatusPart {
 
 // The session on the screen: the current window and under it the status line as tmux's formats and styles say. An open prompt, else `message`, takes the
 // status line's place, in `message-style`.
-SessionDraw :: proc(s: ^Session, t: ^tui.Tui, message: string, prompt: ^Prompt = nil, tree: ^Tree = nil, numbers: ^PaneNumbers = nil) {
+SessionDraw :: proc(s: ^Session, t: ^tui.Tui, message: string, prompt: ^Prompt = nil, tree: ^Tree = nil, numbers: ^PaneNumbers = nil, menu: ^Menu = nil) {
     message := message
     question: string
     if tree != nil && tree.open {
@@ -224,6 +229,9 @@ SessionDraw :: proc(s: ^Session, t: ^tui.Tui, message: string, prompt: ^Prompt =
         }
     }
     asking: bool = prompt != nil && prompt.kind != .NONE
+    defer if menu != nil {
+        MenuDraw(menu, s, t)                             // over everything
+    }
     if question != "" {
         message = question
     }

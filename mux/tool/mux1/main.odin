@@ -183,7 +183,7 @@ Run :: proc() -> int {
         mux.PaneNumbersTick(&context_.numbers)
         tui.TuiMouse(&screen, mux.OptionNumber(&context_.home.options, "mouse") != 0)
         tui.TuiClear(&screen)
-        mux.SessionDraw(context_.home, &screen, startup_message, &context_.prompt, &context_.tree, &context_.numbers)
+        mux.SessionDraw(context_.home, &screen, startup_message, &context_.prompt, &context_.tree, &context_.numbers, &context_.menu)
         tui.TuiPresent(&screen)
         free_all(context.temp_allocator)
         if seconds > 0 && time.duration_seconds(time.since(started)) > seconds {
