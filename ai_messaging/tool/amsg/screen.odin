@@ -1087,7 +1087,14 @@ ScreenSubmit :: proc(text: string) {
         widgets.LogAppend(&scr.log, "")                  // an empty line sets what was typed apart from what came before
     }
     rest: string = text
+    first: bool = true
     for line in strings.split_lines_iterator(&rest) {
+        if first {
+            // the time it was sent, dim in front of the first line
+            widgets.LogAppend(&scr.log, fmt.tprintf("[dim]%s[/] [%s]%s[/]", ClockNow(), TYPED_STYLE, MarkupEscape(fmt.tprintf("> %s", line))))
+            first = false
+            continue
+        }
         ScreenLine(fmt.tprintf("> %s", line))
     }
     if scr.partial_length > 0 {
@@ -1101,6 +1108,28 @@ ScreenSubmit :: proc(text: string) {
     HistoryAdd(text)
     widgets.TextAreaSet(&scr.input, "")
     widgets.LogFollow(&scr.log)
+}
+
+// "14:02": the time of day on this machine's clock. The offset of the time zone is asked for again every ten minutes (it changes with summer time).
+ClockText :: proc(moment: time.Time, offset: time.Duration) -> string {
+    stamp, ok := time.time_to_datetime(time.time_add(moment, offset))
+    if !ok {
+        return "--:--"
+    }
+    return fmt.tprintf("%02d:%02d", stamp.hour, stamp.minute)
+}
+
+@(private = "file")
+clock_offset: time.Duration
+@(private = "file")
+clock_asked: time.Tick
+
+ClockNow :: proc() -> string {
+    if clock_asked == {} || time.tick_since(clock_asked) > 10 * time.Minute {
+        clock_offset = widgets.DateLocalOffset(time.now())
+        clock_asked = time.tick_now()
+    }
+    return ClockText(time.now(), clock_offset)
 }
 
 @(private = "file")
@@ -2338,4 +2367,31 @@ ScreenSettingsSessionTest :: proc(t: ^testing.T) {
     frame()
     testing.expect_value(t, ai.RemoteNames(session), "")
     testing.expect_value(t, ai.EmbedLendNames(session), "")
+}
+
+@(test)
+ScreenClockTest :: proc(t: ^testing.T) {
+    moment: time.Time = time.unix(1_800_000_000, 0)      // 2027-01-15 08:00:00 UTC
+    testing.expect_value(t, ClockText(moment, 0), "08:00")
+    testing.expect_value(t, ClockText(moment, 5 * time.Hour + 45 * time.Minute), "13:45")
+    testing.expect_value(t, ClockText(moment, -9 * time.Hour), "23:00")
+    // a sent message shows its time in front of the first line only
+    sync.mutex_guard(&scr_lock)
+    widgets.LogInit(&scr.log, scr.log_data[:], scr.log_entries[:])
+    scr.partial_length = 0
+    widgets.TextAreaInit(&scr.input, scr.input_text[:], scr.input_undo[:])   // submitting clears the typing area
+    scr.browsing, scr.history_path = -1, ""
+    saved_session := session                             // submitting looks at whether a question is open
+    session = new(ai.Session)
+    defer {
+        free(session)
+        session = saved_session
+    }
+    ScreenSubmit("hello\nsecond line")
+    count: int = widgets.LogCount(&scr.log)
+    testing.expect(t, count >= 2)
+    first: string = widgets.LogText(&scr.log, count - 2)
+    testing.expect(t, strings.has_prefix(first, "[dim]") && strings.contains(first, "[/] [") && strings.contains(first, "> hello"), first)
+    testing.expect(t, !strings.has_prefix(widgets.LogText(&scr.log, count - 1), "[dim]"))
+    testing.expect(t, strings.contains(widgets.LogText(&scr.log, count - 1), "> second line"))
 }
