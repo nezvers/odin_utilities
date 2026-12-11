@@ -7,34 +7,55 @@ import tui "../tui"
 
 // The small things behind keys of the prefix table: `list-buffers`, `delete-buffer`, `show-messages` and `clock-mode`.
 
-BUFFER_SAMPLE :: 50                                      // characters of a buffer that `list-buffers` shows
+BUFFER_SAMPLE :: 200                                     // bytes of a buffer that `#{buffer_sample}` shows
 
-// `list-buffers`: the newest first, as tmux writes them.
+// A buffer on one line, as tmux's `paste_make_sample`: control bytes escaped, cut with `...` (temp memory).
+@(private)
+BufferSample :: proc(text: string) -> string {
+    out: strings.Builder = strings.builder_make(context.temp_allocator)
+    cut: bool = len(text) > BUFFER_SAMPLE
+    for r in text {
+        if strings.builder_len(out) >= BUFFER_SAMPLE {
+            cut = true
+            break
+        }
+        switch r {
+        case 0:
+            strings.write_string(&out, "\\0")
+        case '\\':
+            strings.write_string(&out, "\\\\")
+        case '\a' ..= '\r':
+            letters := [7]string{"\\a", "\\b", "\\t", "\\n", "\\v", "\\f", "\\r"}
+            strings.write_string(&out, letters[r - '\a'])
+        case 1 ..= 6, 14 ..= 31, 127:
+            fmt.sbprintf(&out, "\\%03o", int(r))
+        case:
+            strings.write_rune(&out, r)
+        }
+    }
+    if cut {
+        strings.write_string(&out, "...")
+    }
+    return strings.to_string(out)
+}
+
+// `list-buffers [-F format] [-f filter]`: the newest first.
 @(private)
 CmdListBuffers :: proc(c: ^CommandContext, args: []string) -> bool {
-    sv: ^Server = c.session.server
-    out: strings.Builder = strings.builder_make(context.temp_allocator)
-    #reverse for text, i in sv.buffers[:sv.buffer_count] {
-        fmt.sbprintf(&out, "%s: %d bytes: \"", BufferName(sv, i), len(text))
-        count: int
-        for r in text {
-            if count == BUFFER_SAMPLE {
-                strings.write_string(&out, "...")
-                break
-            }
-            switch r {
-            case '\n':
-                strings.write_string(&out, "\\n")
-            case '\t':
-                strings.write_string(&out, "\\t")
-            case:
-                strings.write_rune(&out, r)
-            }
-            count += 1
-        }
-        strings.write_string(&out, "\"\n")
+    a, reason, ok := ArgsParse("F:f:", args)
+    if !ok {
+        c.message = reason
+        return false
     }
-    c.message = strings.trim_right(strings.to_string(out), "\n")
+    sv: ^Server = c.session.server
+    template: string = a.value['F'] if a.present['F'] else `#{buffer_name}: #{buffer_size} bytes: "#{buffer_sample}"`
+    out: strings.Builder = strings.builder_make(context.temp_allocator)
+    defer sv.listing_buffer = 0
+    for i := sv.buffer_count - 1; i >= 0; i -= 1 {
+        sv.listing_buffer = i + 1
+        ListRow(&out, {c.session, c.window, -1}, template, a.value['f'])
+    }
+    c.message = strings.to_string(out)
     return true
 }
 
