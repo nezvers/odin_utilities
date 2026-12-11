@@ -48,7 +48,10 @@ LogState :: struct {
     sel_from_x, sel_from_y, sel_to_x, sel_to_y: int,
     sel_appended, sel_top, sel_top_row: int,             // what the view was when it began
     sel_copy: bool,                                      // the button went up: copy after drawing
+    soft: [LOG_SOFT_ROWS]u8,                             // per row of the body: a wrap ended it (1), with a space dropped (2): a copy joins such rows
 }
+
+LOG_SOFT_ROWS :: 256
 
 LogOptions :: struct {
     name: string,                                        // what a screen reader calls the log; "" is "Log"
@@ -525,6 +528,8 @@ LogView :: proc(ui: ^Ui, area: tui.Rect, state: ^LogState, options: LogOptions =
     if state.count > 0 {
         p: Pen = PenBegin(ui.t, body, ui.glyphs[:], options.wrap, base = ui.theme.text, scroll = top_row)
         p.hang = options.hang
+        state.soft = {}
+        p.soft = state.soft[:min(body.height, LOG_SOFT_ROWS)]
         for n := LogShownFrom(state, top); n >= 0 && !PenOverflowed(&p); n = LogShownFrom(state, n + 1) {
             LogWrite(&p, ui, state, LogText(state, n), options, true)
             PenNewline(&p)
@@ -593,10 +598,21 @@ LogSelection :: proc(ui: ^Ui, state: ^LogState, body: tui.Rect) {
         if state.sel_copy {
             row: string = tui.TuiRowTextRange(t, y, first, last, text[length:])
             row = strings.trim_right(row, " ")
+            if y > ay && first == body.x && y - 1 - body.y >= 0 && y - 1 - body.y < LOG_SOFT_ROWS && state.soft[y - 1 - body.y] != 0 {
+                row = strings.trim_left(row, " ")        // the indent of a wrapped row is not text
+            }
             length += len(row)
             if y < by && length < len(text) {
-                text[length] = '\n'
-                length += 1
+                // a row that a wrap ended goes on in the next one: the line is copied whole (a space where the wrap dropped one)
+                soft: u8 = state.soft[y - body.y] if y - body.y >= 0 && y - body.y < LOG_SOFT_ROWS else 0
+                switch soft {
+                case 0:
+                    text[length] = '\n'
+                    length += 1
+                case 2:
+                    text[length] = ' '
+                    length += 1
+                }
             }
         }
     }
@@ -819,6 +835,19 @@ LogViewTest :: proc(t: ^testing.T) {
     LogAppend(&log, "more")
     frame(rig, area, &log)
     testing.expect(t, !log.selected)
+    // a line that wrapped is copied whole: a space where the wrap dropped one, nothing where it cut a word
+    LogClear(&log)
+    LogAppend(&log, "alpha beta gamma delta epsilon")
+    LogAppend(&log, "abcdefghijklmnopqrstuvwxyz")
+    frame(rig, area, &log)
+    testing.expect_value(t, UiRigRow(rig, 1), "delta epsilon")
+    UiRigMouse(rig, .PRESS, 0, 0)
+    frame(rig, area, &log)
+    UiRigMouse(rig, .DRAG, 5, 3)
+    frame(rig, area, &log)
+    UiRigMouse(rig, .RELEASE, 5, 3)
+    frame(rig, area, &log)
+    testing.expect_value(t, UiClipboard(&rig.ui), "alpha beta gamma delta epsilon\nabcdefghijklmnopqrstuvwxyz")
     // Shift+drag is left to the terminal
     UiRigPush(rig, tui.Mouse{kind = .PRESS, button = .LEFT, x = 0, y = 0, modifiers = {.SHIFT}})
     frame(rig, area, &log)
