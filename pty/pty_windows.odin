@@ -79,8 +79,11 @@ CommandLine :: proc(command: []string) -> string {
 // everything between the first and the last quote.
 @(private)
 StartLine :: proc(config: PtyConfig) -> string {
-    if len(config.command) == 0 && config.line != "" {
-        return strings.concatenate({CommandLine({DefaultShell()}), ` /d /s /c "`, config.line, `"`}, context.temp_allocator)
+    // another shell (PowerShell, bash) takes the line as `-c`, which `PtyCommand` writes
+    shell: string = ShellOf(config)
+    cmd: bool = strings.has_suffix(strings.to_lower(shell, context.temp_allocator), "cmd.exe") || strings.equal_fold(shell, "cmd")
+    if len(config.command) == 0 && config.line != "" && cmd {
+        return strings.concatenate({CommandLine({shell}), ` /d /s /c "`, config.line, `"`}, context.temp_allocator)
     }
     return CommandLine(PtyCommand(config))
 }

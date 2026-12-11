@@ -70,6 +70,7 @@ Tree :: struct {
     pressed_line: int,
     template, format, filter: [TREE_TEXT_MAX]u8,         // "": tmux's own
     template_length, format_length, filter_length: int,
+    no_matches: bool,                                    // the filter passes nothing: everything is shown
     search: PromptText,                                  // what `/` asked for, "": nothing yet
     find: PromptText,                                    // `find-window`: only panes with this in their name, title or screen
 }
@@ -221,6 +222,7 @@ TreeLines :: proc(t: ^Tree, sv: ^Server) -> []TreeLine {
         return lines[:]
     }
     filter: string = string(t.filter[:t.filter_length])
+    t.no_matches = false
     for {
         for s in sessions[:count] {
             TreeSessionLines(t, &lines, s, filter)
@@ -229,6 +231,7 @@ TreeLines :: proc(t: ^Tree, sv: ^Server) -> []TreeLine {
             break
         }
         filter = ""
+        t.no_matches = true
     }
     // the last session
     #reverse for &line in lines {
@@ -778,8 +781,9 @@ TreeDraw :: proc(tree: ^Tree, sv: ^Server, t: ^tui.Tui, y: int, rows: int) {
     }
     top: int = y + height
     tui.TuiBox(t, tui.TuiRect(0, top, width, rows - height), .SINGLE, {})
-    sorting: string = "name" if tree.sort == .NAME else "index" if tree.mode == .WINDOWS else "time"
-    title: string = fmt.tprintf(" %s (sort: %s%s) ", lines[at].name, sorting, ", reversed" if tree.reversed else "")
+    sorting: string = "name" if tree.sort == .NAME || tree.mode == .CLIENTS else "index" if tree.mode == .WINDOWS else "time"
+    filtered: string = "" if tree.filter_length == 0 && PromptTextGet(&tree.find) == "" else " (filter: no matches)" if tree.no_matches else " (filter: active)"
+    title: string = fmt.tprintf(" %s (sort: %s%s)%s ", lines[at].name, sorting, ", reversed" if tree.reversed else "", filtered)
     if width - 2 >= tui.TuiTextWidth(title) - 1 {
         tui.TuiText(t, 1, top, title, {})
     }
@@ -1032,7 +1036,7 @@ ChooseTreeTest :: proc(t: ^testing.T) {
 
     // the filter leaves the others out, a template gets the target
     testing.expect(t, CommandRunText(&c, "choose-tree -f '#{==:#{window_name},edit}' \"rename-window -t '%%' picked\""), c.message)
-    testing.expect_value(t, Shown(&c), "0 (0) - alpha\n1 (1) └─> - 0\n2 (2)     └─> 0\n11 ┌ alpha (sort: index)\n")
+    testing.expect_value(t, Shown(&c), "0 (0) - alpha\n1 (1) └─> - 0\n2 (2)     └─> 0\n11 ┌ alpha (sort: index) (filter: active)\n")
     Press(&c, "1")
     testing.expect_value(t, c.home.windows[0].name, "picked")
 }

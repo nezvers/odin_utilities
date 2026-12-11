@@ -89,11 +89,13 @@ BoundRun :: proc(c: ^CommandContext, binding: ^Binding, repeating: bool) {
     CommandRunText(c, strings.clone(BindingText(binding), context.temp_allocator))
 }
 
-// An answer of one line is for the status line (it is returned), a longer one is shown over the active pane (`CopyViewAdd`) and "" is returned. tmux shows
-// everything a command prints that way, one line too.
+// A notice of one line is for the status line (it is returned). What a command printed (`printed`), and anything longer, is shown over the active pane
+// (`CopyViewAdd`) and "" is returned.
 ClientShow :: proc(c: ^CommandContext, message: string) -> string {
     text: string = strings.trim_right(message, "\n")
-    if c.home == nil || strings.index_byte(text, '\n') < 0 {
+    printed: bool = c.printed
+    c.printed = false
+    if c.home == nil || text == "" || (!printed && strings.index_byte(text, '\n') < 0) {
         return text
     }
     CopyViewAdd(WindowActive(c.home.current), text)
@@ -255,7 +257,7 @@ SessionDraw :: proc(s: ^Session, t: ^tui.Tui, message: string, prompt: ^Prompt =
     case asking:
         PromptDraw(prompt, t, y, style)
     case message != "":
-        tui.TuiText(t, 0, y, message if question != "" else fmt.tprintf(" %s", message), style)
+        tui.TuiText(t, 0, y, message, style)
     case:
         for part in StatusParts(s, t.columns) {
             if part.to <= part.from {

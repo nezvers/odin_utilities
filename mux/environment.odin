@@ -137,6 +137,16 @@ PaneStart :: struct {
     environment: []string,                               // changes to the server's environment, as `pty.PtyConfig.environment` takes them
     command: []string,                                   // the program a command named for this pane, empty: the one its window runs
     line: string,                                        // the same as one word, which the shell runs (tmux: `$SHELL -c`)
+    shell: string,                                       // `default-shell`, "": the system's
+}
+
+// `default-command` for a pane no command was named for, and `default-shell`.
+@(private)
+PaneDefaults :: proc(start: ^PaneStart, options: ^Options) {
+    if len(start.command) == 0 && start.line == "" {
+        start.line = OptionText(options, "default-command")
+    }
+    start.shell = OptionText(options, "default-shell")
 }
 
 @(private)

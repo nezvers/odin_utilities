@@ -146,6 +146,8 @@ WindowSplitWith :: proc(w: ^Window, target: int, kind: LayoutKind, size: int, be
     r: tui.Rect = {}
     r.x, r.y, r.width, r.height, _ = LayoutPaneRect(&w.layout, id)
     pane: ^Pane = new(Pane, w.allocator)
+    start := start
+    PaneDefaults(&start, &w.options)
     if !PaneOpen(pane, id, w.command, max(r.width, 1), max(r.height, 1), w.history_lines, w.allocator, start) {
         free(pane, w.allocator)
         LayoutClose(&w.layout, id)

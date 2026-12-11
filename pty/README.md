@@ -16,7 +16,7 @@ A pseudo terminal: a program runs as if it had a terminal and this program reads
 import pty "odin_utilities/pty"
 
 p: pty.Pty
-pty.PtyOpen(&p, {command = {"git", "status"}, columns = 80, rows = 24})    // no command: the shell, or `line = "cd src && make"` for it to run
+pty.PtyOpen(&p, {command = {"git", "status"}, columns = 80, rows = 24})    // no command: the shell (`shell` names another), or `line = "cd src && make"` for it to run
 buffer: [4096]byte
 for {
     count, status := pty.PtyRead(&p, buffer[:])      // never blocks
