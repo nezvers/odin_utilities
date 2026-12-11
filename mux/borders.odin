@@ -202,6 +202,14 @@ BordersDraw :: proc(s: ^Session, w: ^Window, t: ^tui.Tui, origin_x: int, origin_
     lines: BorderLines = BorderLines(OptionNumber(&w.options, "pane-border-lines"))
     base_index: int = OptionNumber(&w.options, "pane-base-index")
 
+    // the borders of the marked pane are in reverse video
+    marked: int = -1
+    for place in 0 ..< b.count {
+        if s != nil && s.server != nil && w.panes[b.panes[place]].id == s.server.marked - 1 {
+            marked = place
+        }
+    }
+
     for y in 0 ..< w.layout.sy {
         for x in 0 ..< w.layout.sx {
             // the pane the cell belongs to: the first one from the active pane on that it is a border of
@@ -231,7 +239,13 @@ BordersDraw :: proc(s: ^Session, w: ^Window, t: ^tui.Tui, origin_x: int, origin_
                     glyph = ARROWS[side]
                 }
             }
-            tui.TuiPut(t, origin_x + x, origin_y + y, glyph, active if on_active else plain)
+            style: tui.Style = active if on_active else plain
+            if marked >= 0 && owner >= 0 {
+                if edge: BorderSide = PaneBorder(&b, marked, x, y); edge != .OUTSIDE && edge != .INSIDE {
+                    style.attrs ~= {.REVERSE}
+                }
+            }
+            tui.TuiPut(t, origin_x + x, origin_y + y, glyph, style)
         }
     }
     if b.status == 0 {

@@ -43,13 +43,13 @@ PaneOpen :: proc(p: ^Pane, id: int, command: []string, columns: int, rows: int, 
     p.replies = make([]byte, PANE_REPLIES, allocator)
     ok: bool = vt_lib.VtInit(&p.vt, {columns = columns, rows = rows, cells = p.cells, history = p.history, replies = p.replies})
     argv: []string = start.command if len(start.command) > 0 || start.line != "" else command
-    ok = ok && pty_lib.PtyOpen(&p.pty, {command = argv, line = start.line, columns = columns, rows = rows, folder = start.folder, environment = start.environment})
+    ok = ok && pty_lib.PtyOpen(&p.pty, {command = argv, line = start.line, shell = start.shell, columns = columns, rows = rows, folder = start.folder, environment = start.environment})
     if !ok {
         PaneFree(p)
         return false
     }
     p.active = true
-    p.name = strings.clone(ProgramName(argv[0] if len(argv) > 0 else LineWord(start.line) if start.line != "" else pty_lib.DefaultShell()), allocator)
+    p.name = strings.clone(ProgramName(argv[0] if len(argv) > 0 else LineWord(start.line) if start.line != "" else start.shell if start.shell != "" else pty_lib.DefaultShell()), allocator)
     p.folder = strings.clone(start.folder if start.folder != "" else os.get_working_directory(context.temp_allocator) or_else "", allocator)
     return true
 }

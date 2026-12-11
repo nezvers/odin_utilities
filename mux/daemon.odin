@@ -34,7 +34,8 @@ DaemonClient :: struct {
     attached: bool,
     leaving: bool,                                       // the last words are on their way
     prefix: bool,
-    message: string,                                     // shown instead of the status line until a key comes
+    message: string,                                     // shown instead of the status line until a key comes or `message_until`
+    message_until: time.Tick,                            // `display-time` after it came, {}: with a key only
     mouse: bool,                                         // the client was told to report the mouse
     dirty: bool,
     drawn_at: i64,                                       // seconds since 1970: `status-interval` draws again after it, for the clock
@@ -141,6 +142,8 @@ DaemonSetMessage :: proc(d: ^Daemon, client: ^DaemonClient, text: string) {
     }
     delete(client.message, d.allocator)
     client.message = strings.clone(shown, d.allocator) if shown != "" else ""
+    delay: int = OptionNumber(&client.ctx.home.options, "display-time") if client.ctx.home != nil else 0
+    client.message_until = time.tick_add(time.tick_now(), time.Duration(delay) * time.Millisecond) if delay > 0 else {}
     client.ctx.message = ""
     client.dirty = true
 }
@@ -279,6 +282,7 @@ DaemonAttach :: proc(d: ^Daemon, slot: int, payload: []byte) {
         HooksDrain(&client.ctx)
     }
     if len(d.config_errors.buf) > 0 {
+        client.ctx.printed = true                        // to be read at leisure, as tmux shows them
         DaemonSetMessage(d, client, strings.to_string(d.config_errors))
         strings.builder_reset(&d.config_errors)
     } else {
@@ -512,6 +516,9 @@ DaemonStep :: proc(d: ^Daemon, redraw_all: bool) -> bool {
         if client.attached && !client.leaving {
             client.dirty = client.dirty || changed
             DaemonFit(client)
+            if client.message != "" && client.message_until != {} && time.tick_diff(client.message_until, time.tick_now()) >= 0 {
+                DaemonSetMessage(d, client, "")
+            }
             if PaneNumbersTick(&client.ctx.numbers) {
                 client.dirty = true
             }

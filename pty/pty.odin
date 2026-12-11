@@ -15,6 +15,7 @@ import "core:time"
 PtyConfig :: struct {
     command: []string,                                   // the program and its arguments; empty: `line`, else the shell (`$SHELL` or /bin/sh, `%COMSPEC%` or cmd.exe)
     line: string,                                        // used when `command` is empty: a line the shell runs (`$SHELL -c line`, `cmd /d /s /c "line"`)
+    shell: string,                                       // "": `DefaultShell()`
     columns: int,
     rows: int,
     folder: string,                                      // the working folder; "" is this program's
@@ -76,6 +77,11 @@ PtyClose :: proc(p: ^Pty) {
     p^ = {}
 }
 
+@(private)
+ShellOf :: proc(config: PtyConfig) -> string {
+    return config.shell if config.shell != "" else DefaultShell()
+}
+
 // The command to run: the given one or the shell.
 @(private)
 PtyCommand :: proc(config: PtyConfig) -> []string {
@@ -83,7 +89,7 @@ PtyCommand :: proc(config: PtyConfig) -> []string {
         return config.command
     }
     command: []string = make([]string, 3 if config.line != "" else 1, context.temp_allocator)
-    command[0] = DefaultShell()
+    command[0] = ShellOf(config)
     if config.line != "" {
         command[1], command[2] = "-c", config.line
     }

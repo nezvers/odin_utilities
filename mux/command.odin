@@ -3,6 +3,7 @@ package mux
 import "core:fmt"
 import "core:os"
 import "core:strconv"
+import "core:slice"
 import "core:strings"
 import "core:testing"
 import "core:time"
@@ -265,6 +266,7 @@ CommandContext :: struct {
     prompt: Prompt,                                      // the client's `command-prompt` or `confirm-before`, while it is open
     tree: Tree,                                          // the client's `choose-tree`, while it is open
     menu: Menu,                                          // the client's `display-menu`, while it is open
+    printed: bool,                                       // `message` is what a command printed, not a notice (`ClientShow`)
     numbers: PaneNumbers,                                // the client's `display-panes`, while it shows
     repeat_until: time.Tick,                             // after a `-r` binding: the prefix is not needed for another until then ({}: it is)
     repeat_key: tui.Key,                                 // the key of that binding (`initial-repeat-time` is for the first press of one)
@@ -529,6 +531,27 @@ CommandRunText :: proc(c: ^CommandContext, text: string) -> bool {
     return true
 }
 
+// True for the commands whose answer is output, which tmux shows over the pane also when it is one line.
+@(private)
+CommandPrints :: proc(words: []string) -> bool {
+    switch words[0] {
+    case "list-buffers", "lsb", "list-sessions", "ls", "list-windows", "lsw", "list-panes", "lsp", "list-clients", "lsc", "list-commands", "lscm",
+         "show-options", "show", "show-window-options", "showw", "show-buffer", "showb", "show-environment", "showenv", "show-hooks", "show-messages",
+         "showmsgs":
+        return true
+    case "list-keys", "lsk":
+        for word in words[1:] {
+            if strings.has_prefix(word, "-") && strings.contains_rune(word, '1') {
+                return false                             // `-1`: a notice in the status line
+            }
+        }
+        return true
+    case "display-message", "display":
+        return slice.contains(words[1:], "-p")
+    }
+    return false
+}
+
 // Runs one command (`words[0]` is its name, aliases of tmux work).
 CommandRun :: proc(c: ^CommandContext, words: []string) -> bool {
     if c.home != nil {
@@ -558,6 +581,7 @@ CommandRun :: proc(c: ^CommandContext, words: []string) -> bool {
     HooksEnter(c)
     defer HooksLeave(c)
     ok: bool = CommandRunOne(c, words)
+    c.printed = c.printed || (ok && CommandPrints(words))
     HookAfterCommand(c, words, ok)
     server: ^Server = c.server if c.server != nil else (c.home.server if c.home != nil else nil)
     if server != nil {

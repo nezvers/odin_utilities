@@ -38,7 +38,7 @@ Menu :: struct {
 }
 
 WINDOW_MENU :: ` -T "#[align=centre]#{window_index}:#{window_name}" ` +
-    `"#{?#{>:#{session_windows},1},,-}Swap Left" l { swap-window -d -t :-1 } "#{?#{>:#{session_windows},1},,-}Swap Right" r { swap-window -d -t :+1 } ` +
+    `"#{?#{>:#{session_windows},1},,-}Swap Left" l { swap-window -t :-1 } "#{?#{>:#{session_windows},1},,-}Swap Right" r { swap-window -t :+1 } ` +
     `"#{?pane_marked_set,,-}Swap Marked" s { swap-window } '' Kill X { kill-window } Respawn R { respawn-window -k } ` +
     `"#{?pane_marked,Unmark,Mark}" m { select-pane -m } Rename n { command-prompt -I "#W" "rename-window -- '%%'" } '' ` +
     `"New After" w { new-window -a } "New At End" W { new-window }`
@@ -180,10 +180,18 @@ CmdDisplayMenu :: proc(c: ^CommandContext, args: []string) -> bool {
     }
     m.x = min(MenuPlace(c, a.value['x'], true, m.width + 4, columns), columns - m.width - 4)
     m.y = min(MenuPlace(c, a.value['y'], false, m.count + 2, rows), rows - m.count - 2)
-    if a.present['C'] && a.value['C'] != "-" {
-        number, _ := strconv.parse_int(a.value['C'])
-        if MenuEnabled(m, number) {
-            m.choice = number
+    if !m.mouse {
+        // a menu opened by a key has its first usable item marked, or the one of `-C` ("-": none)
+        start: int
+        if a.present['C'] {
+            number, _ := strconv.parse_int(a.value['C'])
+            start = -1 if a.value['C'] == "-" else number
+        }
+        switch {
+        case start >= m.count:
+            m.choice = MenuStep(m, -1, -1)
+        case start >= 0:
+            m.choice = start if MenuEnabled(m, start) else MenuStep(m, start, 1)
         }
     }
     m.pane = PromptActivePane(c)
@@ -331,6 +339,7 @@ PaneRespawn :: proc(c: ^CommandContext, a: ^Arguments, index: int) -> bool {
     old: ^Pane = w.panes[index]
     pane: ^Pane = new(Pane, w.allocator)
     start: PaneStart = PaneStartFor(c, a, c.session, w)
+    PaneDefaults(&start, &w.options)
     if !PaneOpen(pane, old.id, w.command, old.vt.columns, old.vt.rows, w.history_lines, w.allocator, start) {
         free(pane, w.allocator)
         c.message = "respawn failed"
@@ -370,6 +379,31 @@ CmdRespawn :: proc(c: ^CommandContext, name: string, args: []string) -> bool {
         index = 0
     }
     return PaneRespawn(c, &a, index)
+}
+
+// `default-command` is the program of a pane nothing was named for, run by the shell.
+@(test)
+DefaultCommandTest :: proc(t: ^testing.T) {
+    sv: Server
+    ServerInit(&sv, context.allocator)
+    when ODIN_OS == .Windows {
+        sv.command, sv.history_lines = {"cmd", "/c", "ping -n 30 127.0.0.1 >nul"}, 10
+        line: string = "ping -n 30 127.0.0.1 >nul"
+        first: string = "ping"
+    } else {
+        sv.command, sv.history_lines = {"/bin/sh", "-c", "sleep 30"}, 10
+        line: string = "sleep 30"
+        first: string = "sleep"
+    }
+    defer ServerDestroy(&sv)
+    c: CommandContext = {server = &sv}
+    testing.expect(t, CommandRunText(&c, "new-session -d -s a"), c.message)
+    testing.expect(t, CommandRunText(&c, fmt.tprintf("set -g default-command '%s'", line)), c.message)
+    testing.expect(t, CommandRunText(&c, "split-window"), c.message)
+    testing.expect(t, CommandRunText(&c, "new-window"), c.message)
+    s: ^Session = sv.sessions[0]
+    testing.expect_value(t, s.windows[0].panes[1].name, first)
+    testing.expect_value(t, s.windows[1].panes[0].name, first)
 }
 
 // The menus as tmux 3.6 draws them, their keys and the mouse.
@@ -430,7 +464,8 @@ MenuTest :: proc(t: ^testing.T) {
     testing.expect_value(t, c.menu.x, 41)
 
     // the arrows go over lines and dim items, an item's key runs it
-    Press(&c, "Down", "Down", "Down")
+    testing.expect_value(t, MenuName(&c.menu.items[c.menu.choice]), "Horizontal Split")
+    Press(&c, "Down", "Down")
     testing.expect_value(t, MenuName(&c.menu.items[c.menu.choice]), "Swap Up")
     Press(&c, "Down", "Down")
     testing.expect_value(t, MenuName(&c.menu.items[c.menu.choice]), "Kill")
@@ -439,7 +474,29 @@ MenuTest :: proc(t: ^testing.T) {
     testing.expect(t, sv.marked > 0)
 
     // the window menu stands at the window's name; one window cannot be swapped
-    Press(&c, "C-b", "M", "C-b", "<")
+    // the border of a marked pane is in reverse video
+    Reversed :: proc(c: ^CommandContext) -> (cells: int) {
+        backend: tui.MemoryBackend
+        tui.MemoryBackendInit(&backend, 80, 30, context.temp_allocator)
+        screen: tui.Tui
+        buffer: []tui.Cell = make([]tui.Cell, 80 * 30 * 2, context.temp_allocator)
+        output: [8192]byte
+        events: [8]tui.Event
+        paste: [64]byte
+        tui.TuiInit(&screen, {backend = tui.TuiMemoryBackend(&backend), cells = buffer, output = output[:], events = events[:], paste = paste[:]})
+        defer tui.TuiClose(&screen)
+        w: ^Window = c.home.current
+        BordersDraw(c.home, w, &screen, 0, 0, {}, {})
+        for cell in screen.back {
+            cells += 1 if .REVERSE in cell.style.attrs else 0
+        }
+        return
+    }
+    testing.expect(t, Reversed(&c) > 0)
+
+    Press(&c, "C-b", "M")
+    testing.expect_value(t, Reversed(&c), 0)
+    Press(&c, "C-b", "<")
     screen: string = Screen(&c)
     testing.expect(t, strings.has_prefix(screen, "16 ┌────1:sleep") || strings.has_prefix(screen, "16 ┌─────0:sleep────┐\n"), screen)
     testing.expect(t, strings.contains(screen, "│ Swap Left      │") && strings.contains(screen, "│ New At End (W) │"), screen)
