@@ -337,7 +337,7 @@ DaemonCommand :: proc(d: ^Daemon, slot: int, payload: []byte) {
         d.clients[slot].wire.dead = true
         return
     }
-    c: CommandContext = {server = &d.server, bindings = &d.bindings, slot = slot, folder = info.folder, environ = info.environ, outside = true}
+    c: CommandContext = {server = &d.server, bindings = &d.bindings, slot = slot, folder = info.folder, environ = info.environ, input = info.input, outside = true}
     ok: bool = CommandRunText(&c, text)
     d.had_session = d.had_session || d.server.count > 0
     d.quit = d.quit || c.kill_server
@@ -673,7 +673,7 @@ DaemonTest :: proc(t: ^testing.T) {
     client.conn = conn
     defer WireClose(&client)
     size: [4]byte = SizeBytes(60, 10)
-    WireSend(&client, .ATTACH, CommandPayload("new-session -s work", {os.temp_dir(context.temp_allocator) or_else "", {"SSH_AUTH_SOCK=/from/client"}}, size[:]))
+    WireSend(&client, .ATTACH, CommandPayload("new-session -s work", {folder = os.temp_dir(context.temp_allocator) or_else "", environ = {"SSH_AUTH_SOCK=/from/client"}}, size[:]))
 
     // the client's terminal: an emulator that takes what the server sends
     cells: []tui.Cell = make([]tui.Cell, 2 * 80 * 20)

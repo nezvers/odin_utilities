@@ -256,6 +256,7 @@ CommandContext :: struct {
     folder: string,                                      // the client's working folder, "" when it is not known
     environ: []string,                                   // the client's environment ("NAME=value"), empty when it is not known
     outside: bool,                                       // the command was typed in a shell, not at a client that is looking at a session
+    input: string,                                       // the standard input of that shell, when the command reads it
     more: bool,                                          // commands wait behind the running one: `if-shell` and `run-shell` then wait for their program
     window: ^Window,                                     // what the command works on: the current window, or the one a `-t` named
     bindings: ^Bindings,
@@ -597,7 +598,7 @@ CommandRun :: proc(c: ^CommandContext, words: []string) -> bool {
 CommandKnown :: proc(name: string) -> bool {
     NAMES :: " new-window neww select-window selectw next-window next previous-window prev last-window last kill-window killw rename-window renamew resize-window resizew " +
         "split-window splitw kill-pane killp select-pane selectp resize-pane resizep kill-session rename-session rename has-session has switch-client switchc copy-mode " +
-        "send-keys send paste-buffer pasteb set-buffer setb show-buffer showb load-buffer loadb save-buffer saveb capture-pane capturep clear-history clearhist list-clients lsc list-buffers lsb delete-buffer deleteb show-messages showmsgs clock-mode choose-buffer choose-client display-menu menu respawn-pane respawnp respawn-window respawnw find-window findw command-prompt confirm-before confirm display-message display list-windows lsw " +
+        "send-keys send paste-buffer pasteb set-buffer setb show-buffer showb load-buffer loadb save-buffer saveb capture-pane capturep pipe-pane pipep clear-history clearhist list-clients lsc list-buffers lsb delete-buffer deleteb show-messages showmsgs clock-mode choose-buffer choose-client display-menu menu respawn-pane respawnp respawn-window respawnw find-window findw command-prompt confirm-before confirm display-message display list-windows lsw " +
         "list-panes lsp show-window-options showw detach-client detach attach-session attach select-layout selectl next-layout nextl previous-layout prevl " +
         "swap-pane swapp rotate-window rotatew last-pane lastp break-pane breakp join-pane joinp move-pane movep move-window movew swap-window swapw send-prefix refresh-client refresh choose-tree list-keys lsk display-panes displayp " +
         "new-session new kill-server list-sessions ls bind-key bind unbind-key unbind source-file source set-option set set-window-option setw show-options show set-environment setenv show-environment showenv if-shell if run-shell run set-hook show-hooks "
@@ -689,6 +690,8 @@ CommandRunOne :: proc(c: ^CommandContext, words: []string) -> bool {
         return CmdSendKeys(c, args)
     case "paste-buffer", "pasteb":
         return CmdPasteBuffer(c, args)
+    case "pipe-pane", "pipep":
+        return CmdPipePane(c, args)
     case "capture-pane", "capturep":
         return CmdCapturePane(c, args)
     case "clear-history", "clearhist":
