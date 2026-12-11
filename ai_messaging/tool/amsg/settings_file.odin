@@ -21,10 +21,14 @@ Join :: proc(folder: string, name: string) -> string {
     return fmt.tprintf("%s/%s", folder, name)
 }
 
+GROUPS_KEPT :: 8                                         // the groups remembered for completion, newest first
+
 Stored :: struct {
     name, group: string,
     role: u8,
     lan, stun, relay, accept, rejoin, verbose: bool,
+    groups: [GROUPS_KEPT]string,                         // version 2 of the chunk
+    group_count: int,
 }
 
 // The folder of the settings, the permissions rules and the history of typed lines: the first that applies of
@@ -63,7 +67,7 @@ StoredBytes :: proc(stored: Stored, buffer: []byte) -> []byte {
     writer: serial.Writer
     serial.WriterInit(&writer, buffer)
     serial.FileBegin(&writer)
-    serial.ChunkBegin(&writer, SETTINGS_TAG, 1)
+    serial.ChunkBegin(&writer, SETTINGS_TAG, 2)
     serial.WriteString(&writer, stored.name)
     serial.WriteString(&writer, stored.group)
     serial.WriteU8(&writer, stored.role)
@@ -74,6 +78,10 @@ StoredBytes :: proc(stored: Stored, buffer: []byte) -> []byte {
         }
     }
     serial.WriteU8(&writer, flags)
+    serial.WriteU8(&writer, u8(min(stored.group_count, GROUPS_KEPT)))
+    for i in 0 ..< min(stored.group_count, GROUPS_KEPT) {
+        serial.WriteString(&writer, stored.groups[i])
+    }
     serial.ChunkEnd(&writer)
     return serial.FileEnd(&writer)
 }
@@ -85,7 +93,7 @@ StoredFrom :: proc(data: []byte) -> (stored: Stored, ok: bool) {
         return
     }
     version, payload, found := serial.ChunkFind(file, SETTINGS_TAG)
-    if !found || version != 1 {
+    if !found || version < 1 || version > 2 {
         return
     }
     stored.name = serial.ReadString(&payload)
@@ -94,6 +102,12 @@ StoredFrom :: proc(data: []byte) -> (stored: Stored, ok: bool) {
     flags: u8 = serial.ReadU8(&payload)
     stored.lan, stored.stun, stored.relay = flags & 1 != 0, flags & 2 != 0, flags & 4 != 0
     stored.accept, stored.rejoin, stored.verbose = flags & 8 != 0, flags & 16 != 0, flags & 32 != 0
+    if version >= 2 {
+        stored.group_count = min(int(serial.ReadU8(&payload)), GROUPS_KEPT)
+        for i in 0 ..< stored.group_count {
+            stored.groups[i] = serial.ReadString(&payload)
+        }
+    }
     return stored, serial.ReaderOk(&payload) && stored.role <= 2
 }
 
@@ -110,6 +124,9 @@ StoredLoad :: proc(allocator := context.allocator) -> (stored: Stored, ok: bool)
     stored, ok = StoredFrom(data)
     stored.name = strings.clone(stored.name, allocator)
     stored.group = strings.clone(stored.group, allocator)
+    for i in 0 ..< stored.group_count {
+        stored.groups[i] = strings.clone(stored.groups[i], allocator)
+    }
     return
 }
 
@@ -146,7 +163,7 @@ SettingsFolderTest :: proc(t: ^testing.T) {
 @(test)
 StoredTest :: proc(t: ^testing.T) {
     buffer: [1024]byte
-    bytes: []byte = StoredBytes({name = "alice", group = "team", role = 1, lan = true, relay = true, verbose = true}, buffer[:])
+    bytes: []byte = StoredBytes({name = "alice", group = "team", role = 1, lan = true, relay = true, verbose = true, groups = {"team", "lab", "", "", "", "", "", ""}, group_count = 2}, buffer[:])
     testing.expect(t, bytes != nil)
     stored, ok := StoredFrom(bytes)
     testing.expect(t, ok)
@@ -154,6 +171,8 @@ StoredTest :: proc(t: ^testing.T) {
     testing.expect_value(t, stored.group, "team")
     testing.expect_value(t, stored.role, 1)
     testing.expect(t, stored.lan && stored.relay && stored.verbose && !stored.stun && !stored.accept && !stored.rejoin)
+    testing.expect_value(t, stored.group_count, 2)
+    testing.expect_value(t, stored.groups[1], "lab")
     // a changed byte, and a file that is cut
     damaged: [1024]byte
     copy(damaged[:], bytes)

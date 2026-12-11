@@ -492,6 +492,9 @@ main :: proc() {
             config.lan, config.use_stun, config.auto_accept = stored.lan, stored.stun, stored.accept
             use_derp, auto_reconnect, verbose = stored.relay, stored.rejoin, stored.verbose
             remembered_group = stored.group
+            for i := min(stored.group_count, GROUPS_KEPT) - 1; i >= 0; i -= 1 {
+                ChannelSeen(stored.groups[i])             // oldest first, so the newest ends in front
+            }
             launch.messenger, launch.relay, launch.auto_reconnect, launch.verbose = config, use_derp, auto_reconnect, verbose
         }
     }
