@@ -1,5 +1,6 @@
 package mux
 
+import vt_lib "../vt"
 import "core:fmt"
 import "core:strings"
 import "core:testing"
@@ -464,4 +465,48 @@ RepeatKeyTest :: proc(t: ^testing.T) {
     testing.expect(t, CommandRunText(&c, "set -g repeat-time 500 ; bind -r K select-pane -U"), c.message)
     Press(&c, &prefix, "C-b", "K", "K")
     testing.expect_value(t, w.active, 1)
+}
+
+@(test)
+WindowStyleTest :: proc(t: ^testing.T) {
+    when ODIN_OS == .Windows {
+        command: []string = {"cmd", "/c", "ping -n 30 127.0.0.1 >nul"}
+    } else {
+        command: []string = {"/bin/sh", "-c", "sleep 30"}
+    }
+    sv: Server
+    ServerInit(&sv, context.allocator)
+    sv.command, sv.history_lines = command, 10
+    defer ServerDestroy(&sv)
+    c: CommandContext = {server = &sv}
+    testing.expect(t, CommandRunText(&c, "new-session -d -x 20 -y 5; split-window -h; set -g status off"), c.message)
+    s: ^Session = sv.sessions[0]
+    for pane in s.current.panes[:s.current.count] {
+        vt_lib.VtWrite(&pane.vt, transmute([]byte)string("\e[H\e[2Ja\e[31mb\e[44mc"))
+    }
+
+    backend: tui.MemoryBackend
+    tui.MemoryBackendInit(&backend, 20, 5, context.temp_allocator)
+    screen: tui.Tui
+    cells: []tui.Cell = make([]tui.Cell, 20 * 5 * 2, context.temp_allocator)
+    output: [4096]byte
+    events: [8]tui.Event
+    paste: [64]byte
+    tui.TuiInit(&screen, {backend = tui.TuiMemoryBackend(&backend), cells = cells, output = output[:], events = events[:], paste = paste[:]})
+    defer tui.TuiClose(&screen)
+
+    testing.expect(t, CommandRunText(&c, "set -w window-style fg=green,bg=black ; set -w window-active-style bg=colour17"), c.message)
+    SessionDraw(s, &screen, "")
+    right: int = tui.TuiScreenRect(&screen).width - WindowRect(s.current, WindowActive(s.current)).width
+    // the pane that is not active has `window-style`; the colours a program chose stay
+    testing.expect_value(t, tui.TuiCellAt(&screen, 0, 0).style.fg, tui.COLOR_GREEN)
+    testing.expect_value(t, tui.TuiCellAt(&screen, 0, 0).style.bg, tui.COLOR_BLACK)
+    testing.expect_value(t, tui.TuiCellAt(&screen, 1, 0).style.fg, tui.COLOR_RED)
+    testing.expect_value(t, tui.TuiCellAt(&screen, 2, 0).style.bg, tui.COLOR_BLUE)
+    testing.expect_value(t, tui.TuiCellAt(&screen, 0, 4).style.bg, tui.COLOR_BLACK)    // blank cells too
+    // the active one takes the background of its own style and, having no foreground, that of `window-style`
+    testing.expect_value(t, tui.TuiCellAt(&screen, right, 0).style.fg, tui.COLOR_GREEN)
+    testing.expect_value(t, tui.TuiCellAt(&screen, right, 0).style.bg, tui.TuiColorIndexed(17))
+    // the border between them has its own style
+    testing.expect_value(t, tui.TuiCellAt(&screen, right - 1, 0).style.bg, tui.COLOR_DEFAULT)
 }
