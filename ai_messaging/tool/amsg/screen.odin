@@ -1279,6 +1279,76 @@ SettingsApply :: proc() -> bool {
     return true
 }
 
+// Where the name before the cursor starts in a field that holds names (separated by commas and spaces).
+MemberWordStart :: proc(text: string, cursor: int) -> int {
+    return max(strings.last_index_byte(text[:cursor], ','), strings.last_index_byte(text[:cursor], ' ')) + 1
+}
+
+// The members whose name starts with `prefix` (any case) and that are not in `text` yet (temp memory).
+MemberMatches :: proc(prefix: string, text: string, members: []string) -> []string {
+    out: [dynamic]string = make([dynamic]string, context.temp_allocator)
+    for name in members {
+        if len(name) < len(prefix) || !strings.equal_fold(name[:len(prefix)], prefix) {
+            continue
+        }
+        taken: bool
+        rest: string = text
+        for word in strings.fields_iterator(&rest) {
+            if strings.equal_fold(strings.trim(word, ","), name) {
+                taken = true
+            }
+        }
+        if !taken || prefix == name {
+            append(&out, name)
+        }
+    }
+    return out[:]
+}
+
+// Tab in a field of member names completes the name before the cursor (what several names share first; `list`: a finished name of a list
+// is followed by a comma). Nothing to complete: the Tab is left to the page, which moves on. True: it was used.
+@(private = "file")
+SettingsMembers :: proc(field: ^widgets.TextInputState, list: bool, members: []string) -> bool {
+    ui: ^widgets.Ui = &scr.ui
+    it: widgets.EventIter
+    used: bool
+    for key, index in widgets.UiNextKey(ui, field, &it) {
+        if key.code != .TAB || key.modifiers != {} {
+            continue
+        }
+        text: string = widgets.TextInputText(field)
+        start: int = MemberWordStart(text, field.cursor)
+        word: string = text[start:field.cursor]
+        found: []string = MemberMatches(word, text, members) if word != "" else nil     // nothing typed: Tab moves on
+        if len(found) == 0 {
+            continue
+        }
+        // what the matching names share goes in first; when that is the word already, the name that is the word (else the first match)
+        common: string = found[0]
+        for name in found {
+            limit: int = 0
+            for limit < len(common) && limit < len(name) && common[limit] == name[limit] {
+                limit += 1
+            }
+            common = common[:limit]
+        }
+        if len(found) > 1 && len(common) > len(word) {
+            widgets.EditApply(&field.edit, start, field.cursor, common)
+        } else {
+            chosen: string = found[0]
+            for name in found {
+                if strings.equal_fold(name, word) {
+                    chosen = name
+                }
+            }
+            widgets.EditApply(&field.edit, start, field.cursor, strings.concatenate({chosen, ", " if list else ""}, context.temp_allocator))
+        }
+        widgets.UiConsume(ui, index)
+        used = true
+    }
+    return used
+}
+
 @(private = "file")
 ScreenSettings :: proc(screen: tui.Rect) {
     ui: ^widgets.Ui = &scr.ui
@@ -1334,10 +1404,12 @@ ScreenSettings :: proc(screen: tui.Rect) {
     } else {
         row(inner, y, "Control")
         widgets.TextInput(ui, {field_x, y, field_width, 1}, &s.control, {placeholder = "members who may run commands here"})
+        SettingsMembers(&s.control, true, scr.lists.members)
         apply ||= s.control.submitted
         y += 1
         row(inner, y, "Lend")
         widgets.TextInput(ui, {field_x, y, field_width, 1}, &s.lend, {placeholder = "members who may use my agent"})
+        SettingsMembers(&s.lend, true, scr.lists.members)
         apply ||= s.lend.submitted
         y += 1
         row(inner, y, "Borrowed")
@@ -1353,6 +1425,7 @@ ScreenSettings :: proc(screen: tui.Rect) {
         row(inner, y, "Borrow")
         borrow_width: int = 10
         widgets.TextInput(ui, {field_x, y, max(field_width - borrow_width - 1, 4), 1}, &s.borrow, {placeholder = "member whose agent works here"})
+        SettingsMembers(&s.borrow, false, scr.lists.members)
         if widgets.Button(ui, {inner.x + inner.width - borrow_width, y, borrow_width, 1}, " Borrow ", &s.borrow_button) || s.borrow.submitted {
             name: string = strings.trim_space(widgets.TextInputText(&s.borrow))
             if name == "" || idle {
@@ -1393,6 +1466,8 @@ ScreenSettings :: proc(screen: tui.Rect) {
     y += 2
     if s.message_length > 0 {
         widgets.TextDraw(&scr.terminal, inner.x, y, string(s.message[:s.message_length]), ui.theme.invalid, inner.width)
+    } else if s.page == 1 && len(scr.lists.members) > 0 {
+        widgets.TextDraw(&scr.terminal, inner.x, y, fmt.tprintf("Tab completes: %s", strings.join(scr.lists.members, "  ", context.temp_allocator)), ui.theme.muted, inner.width)
     } else {
         widgets.TextDraw(&scr.terminal, inner.x, y, "Tab: next   Enter: connect   Esc: close   --settings: back", ui.theme.muted, inner.width)
     }
@@ -2110,4 +2185,27 @@ ScreenSettingsClicksTest :: proc(t: ^testing.T) {
     tui.TuiPushEvent(&scr.terminal, tui.Key{code = .TAB})
     frame()
     testing.expect(t, widgets.UiFocused(&scr.ui, &scr.settings.lend))
+    // member names: Tab completes the word before the cursor, and moves on when there is nothing to complete
+    scr.lists.members = {"bob", "bobby", "carol"}
+    defer scr.lists = {}
+    widgets.UiFocus(&scr.ui, &scr.settings.lend)
+    widgets.TextInputSet(&scr.settings.lend, "")
+    for character in "ca" {
+        tui.TuiPushEvent(&scr.terminal, tui.Key{code = .CHARACTER, character = character})
+    }
+    tui.TuiPushEvent(&scr.terminal, tui.Key{code = .TAB})
+    frame()
+    testing.expect_value(t, widgets.TextInputText(&scr.settings.lend), "carol, ")
+    testing.expect(t, widgets.UiFocused(&scr.ui, &scr.settings.lend))
+    tui.TuiPushEvent(&scr.terminal, tui.Key{code = .CHARACTER, character = 'b'})
+    tui.TuiPushEvent(&scr.terminal, tui.Key{code = .TAB})
+    frame()
+    testing.expect_value(t, widgets.TextInputText(&scr.settings.lend), "carol, bob")    // bob and bobby: the part they share
+    tui.TuiPushEvent(&scr.terminal, tui.Key{code = .TAB})
+    frame()
+    testing.expect_value(t, widgets.TextInputText(&scr.settings.lend), "carol, bob, ")
+    tui.TuiPushEvent(&scr.terminal, tui.Key{code = .TAB})                               // nothing typed: on to the next setting
+    frame()
+    testing.expect(t, widgets.UiFocused(&scr.ui, &scr.settings.embed_allow))
 }
+
