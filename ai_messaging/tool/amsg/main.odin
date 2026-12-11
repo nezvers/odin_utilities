@@ -3,7 +3,7 @@
 //
 //   amsg [<channel>] [--name N] [--dir received] [--auto-accept] [--host | --guest] [--no-lan] [--stun] [--max-mb N]
 //                  [--json] [--exclude name]... [--include-git] [--keep-exec] [--derp [N]] [--derp-host name] [--derp-only] [--auto-reconnect]
-//                  [--agent [model]] [--agent-model M] [--agent-cmd claude] [--agent-tools Read,Glob] [--allow ask|all] [--agent-dir agent_files]
+//                  [--agent [model]] [--agent-model M] [--agent-cmd claude] [--agent-tools Read,Glob] [--allow ask|all] [--agent-dir folder]
 //                  [--listen mentions|all|none] [--agent-trust ask|members|name,name] [--allow-remote-agent]
 //
 // The first one to open a channel hosts it; the others find it by the channel name on the same computer or network. Over the
@@ -431,7 +431,7 @@ main :: proc() {
         headless = true                                      // one line in, the answer out: the standard input is nobody's
     }
     if config.channel == "" && (headless || ask_text != "") {
-        fmt.eprintln("amsg --help lists everything. usage: amsg <channel> [--name N] [--dir received] [--auto-accept] [--host | --guest] [--no-lan] [--stun] [--max-mb N] [--json] [--exclude name] [--include-git] [--keep-exec] [--derp [N] | --derp-host name] [--derp-only] [--auto-reconnect] [--password P] [--agent [model]] [--agent-model M] [--agent-cmd claude] [--agent-tools Read,Glob] [--agent-dir agent_files] [--listen mentions|all|none] [--agent-trust ask|members|name,name] [--allow-remote-agent]")
+        fmt.eprintln("amsg --help lists everything. usage: amsg <channel> [--name N] [--dir received] [--auto-accept] [--host | --guest] [--no-lan] [--stun] [--max-mb N] [--json] [--exclude name] [--include-git] [--keep-exec] [--derp [N] | --derp-host name] [--derp-only] [--auto-reconnect] [--password P] [--agent [model]] [--agent-model M] [--agent-cmd claude] [--agent-tools Read,Glob] [--agent-dir folder] [--listen mentions|all|none] [--agent-trust ask|members|name,name] [--allow-remote-agent]")
         Exit(2)
     }
     if include_git {

@@ -21,7 +21,7 @@ HelpUser :: proc() -> string {
   amsg --version [--check]      which build this is (version, commit, date); --check asks GitHub if it is the newest (exit code 0: up to date)
   amsg <channel> [--name N] [--dir received] [--auto-accept] [--host | --guest] [--no-lan] [--stun] [--max-mb N] [--json] [--compact] [--verbose] [--password P]
                  [--exclude name]... [--include-git] [--keep-exec] [--derp [N] | --derp-host name] [--derp-only] [--auto-reconnect]
-                 [--agent [model]] [--agent-model M] [--agent-cmd claude] [--agent-tools Read,Glob] [--allow ask|all] [--agent-dir agent_files]
+                 [--agent [model]] [--agent-model M] [--agent-cmd claude] [--agent-tools Read,Glob] [--allow ask|all] [--agent-dir folder]
                  [--listen mentions|all|none] [--agent-trust ask|members|name,name] [--allow-remote-agent]
                  [--prompts file] [--prompt trigger=text|@file]...
                  [--embed member [model] [--allow ask|read|edit|all] [--embed-dir folder] [--ask "task"]]
