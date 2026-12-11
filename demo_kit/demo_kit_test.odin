@@ -887,3 +887,38 @@ test_a_queue_plays_every_demo_a_few_frames_at_a_time :: proc(t: ^testing.T) {
     testing.expect(t, calls >= SMOKE_TEST_FRAMES / 4)        // no call played more than it was allowed
     testing.expect(t, TestQueueStep(queue, demos, &backend))  // done stays done
 }
+
+// In a window Escape closes the program only when the demo had no use for it
+@(test)
+test_escape_closes_a_window_only_when_the_demo_did_not_use_it :: proc(t: ^testing.T) {
+    sync.mutex_lock(&keys_lock)
+    defer sync.mutex_unlock(&keys_lock)
+    @(static) open, left, uses_gui: bool
+    open, left, uses_gui = true, true, false
+    demos: [1]Demo = {{name = "escape", draw = proc(ctx: ^Context) {
+        @(static) choice: int
+        items: [2]string = {"one", "two"}
+        if uses_gui { ctx.escape_left = &left }
+        Dropdown(ctx, {20, 20, 100, 28}, items[:], &choice, &open)
+    }}}
+    state: HeadlessState
+    backend: Backend
+    HeadlessInit(&backend, &state)
+    runner: Runner
+    RunnerInit(&runner, demos[:], &backend)
+    backend.headless = false                                        // as a window
+    runner.escape_exits = true
+    escape :: proc(runner: ^Runner) -> bool {
+        runner.ctx.input.keys_pressed, runner.ctx.input.keys_down = {.ESCAPE}, {.ESCAPE}
+        running: bool = RunnerStep(runner)
+        runner.ctx.input.keys_pressed, runner.ctx.input.keys_down = {}, {}
+        return running
+    }
+    testing.expect(t, escape(&runner), "it closed the list")
+    testing.expect(t, !open)
+    testing.expect(t, !escape(&runner), "nothing to close any more: the window closes")
+    uses_gui, left = true, false
+    testing.expect(t, escape(&runner), "the gui used it")
+    left = true
+    testing.expect(t, !escape(&runner))
+}

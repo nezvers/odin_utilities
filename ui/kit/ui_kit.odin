@@ -392,6 +392,9 @@ FocusShare :: proc(ui_ctx: ^ui.Context, kit_ctx: ^kit.Context) {
 Begin :: proc(ui_ctx: ^ui.Context, painter: ^ui_default.Painter, style: ^ui.Style, kit_ctx: ^kit.Context) {
     painter.user = kit_ctx
     FocusShare(ui_ctx, kit_ctx)
+    // Escape is the ui's when it closes a list or a window or leaves a field (it clears `cancel_pending`, read at the end of the frame) or ends a drag
+    kit_ctx.escape_left = &ui_ctx.cancel_pending
+    kit_ctx.escape_taken ||= ui_ctx.active != 0
     fontsEnsure(painter, kit_ctx)
     scale: f32 = ui_default.PainterScale(painter)
     ui.UiMeasureCacheScale(ui_ctx, scale)
