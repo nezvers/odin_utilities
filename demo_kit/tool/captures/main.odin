@@ -33,7 +33,7 @@ Result :: struct {
     skipped: int,
     failures: [dynamic]string,          // "capture imgui_modal: 8715 of 921600 pixels differ ..."
     error: string,                      // the program did not run, or ended without a report
-    display: string,                    // where the window was: "BenQ DL2215, scale 1.00, window 1280 x 720"
+    display: string,                    // where the window was: "<display name>, scale 1.00, window 1280 x 720"
 }
 
 main :: proc() {

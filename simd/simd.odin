@@ -1,7 +1,7 @@
 package simd_utils
 
-// Which vector instructions this machine runs, which of them a library may use, and which kernel it runs: the dispatch layer that the audio library of odin_plug
-// (`dsp`) grew by hand, made reusable. Three small parts that work together or alone:
+// Which vector instructions this machine runs, which of them a library may use, and which kernel it runs: the dispatch layer that an audio DSP
+// library grew by hand, made reusable. Three small parts that work together or alone:
 //
 //   cpu.odin       `Cpu`: what CPUID and XGETBV say (features, the operating system's part, the `Level` of the machine), found once at start up. `SIMD_LEVEL=avx2` in the
 //                  environment lowers it for a whole program (measuring, a broken driver), `CpuForce` does the same in code.
@@ -13,7 +13,7 @@ package simd_utils
 //                  client that finishes releases its slot and the next one in the queue gets it. Algorithms say what level is worth it (`Table.useful`): a kernel that
 //                  does not gain from 512 bits does not take a slot at all.
 //
-// The rules that the research of odin_plug (its README for this library, `docs/SIMD_LEVELS.md` there) turned into code:
+// The rules that the research of that library turned into code:
 //   - the level is chosen when a plan or a state is made and stored in it, never per call: a kernel never changes level in the middle of a block
 //   - every wide kernel has a portable reference and a test that they agree (`LevelsAgree` style tests are the user's: see README)
 //   - levels are a ladder (a CPU that has a level has all the levels under it), and a level a kernel does not have falls to the next one below
@@ -145,7 +145,7 @@ LevelClamp :: proc "contextless" (level: Level, best: Level) -> Level {
 //     sum_avx2 :: proc(values: []f32) -> f32 { ... }
 //
 // `-slow-unaligned-mem-32` is part of the 256 and 512 bit ones: the generic x86-64 tuning splits every unaligned 256 bit load and store into two halves, which cost
-// 1.3 to 2.5 times in the FFT and FIR kernels of odin_plug. The AVX2 set also has FMA (a Haswell has both); a kernel for the AVX level that must not use FMA or 256 bit
+// 1.3 to 2.5 times in FFT and FIR kernels. The AVX2 set also has FMA (a Haswell has both); a kernel for the AVX level that must not use FMA or 256 bit
 // integers is written with the AVX set below and plain multiply and add.
 FEATURES_SSE3 :: "sse3"
 FEATURES_SSSE3 :: "sse3,ssse3"

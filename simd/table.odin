@@ -1,6 +1,6 @@
 package simd_utils
 
-// The kernels of one algorithm, one procedure per level. The pattern that odin_plug's dsp uses for its FFT, FIR and buffer kernels (a portable reference, then wider versions
+// The kernels of one algorithm, one procedure per level. The pattern of FFT, FIR and buffer kernels in an audio DSP library (a portable reference, then wider versions
 // with `@(enable_target_feature)`), without the `if level == .AVX2` ladders in every caller:
 //
 //     SumProc :: #type proc "contextless" (values: []f32) -> f32
@@ -13,8 +13,8 @@ package simd_utils
 //     sum, level := simd_utils.TablePick(&sum_table, simd_utils.CpuLevel())     // at plan time, kept in the plan
 //
 // A level without a kernel runs the next one below it that has one: an SSE4.1 machine runs `sumSse2`, an AVX-512 machine `sumAvx2` until someone writes a 16 lane kernel.
-// `TableUseful` says where more width stops paying (measure it: the gather resampler of odin_plug was slower at AVX2 than the four sums of the baseline, the radix 8 passes of
-// its AVX-512 FFT lose above 8192 points): `TablePickFor` never goes above it.
+// `TableUseful` says where more width stops paying (measure it: a gather resampler was slower at AVX2 than the four sums of the baseline, the radix 8 passes of
+// an AVX-512 FFT lose above 8192 points): `TablePickFor` never goes above it.
 
 Table :: struct($P: typeid) {
     procs: [Level]P,
@@ -28,7 +28,7 @@ TableSet :: proc(table: ^Table($P), level: Level, kernel: P) {
     table.procs[level] = kernel
 }
 
-// A kernel for a range of sizes: an algorithm where AVX2 beats AVX-512 below 8192 points (the radix 8 passes of the AVX-512 FFT of odin_plug lose above it: strides that alias in L1) is two
+// A kernel for a range of sizes: an algorithm where AVX2 beats AVX-512 below 8192 points (the radix 8 passes of the AVX-512 FFT of an audio library lose above it: strides that alias in L1) is two
 // kernels, the AVX2 one for every size and the AVX-512 one for `max_size = 8192`; `TablePickSized` takes the best kernel whose range has the size
 TableSetRange :: proc(table: ^Table($P), level: Level, kernel: P, min_size: int, max_size: int) {
     table.procs[level], table.min_size[level], table.max_size[level] = kernel, min_size, max_size

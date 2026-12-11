@@ -1,6 +1,6 @@
 # Soft edges: how other projects do it, and what `ui` does
 
-## What Nota (odin_plug/references/nota) does
+## What Nota does
 Nota draws nothing itself: it is an Avalonia 12 / .NET application, and every line, curve, rounded box and widget goes through Avalonia's `DrawingContext` (`StreamGeometry`, `BezierSegment`, `Border` with `CornerRadius`), which Avalonia gives to Skia. The only rendering knobs in the sources are `RenderOptions.SetBitmapInterpolationMode` for pictures and `RenderTransform` for scaling. So the technique is Skia's: analytic coverage on the CPU rasterizer, and on the GPU backend a tessellated fringe or MSAA. Nothing in Nota is reusable as code; the useful reference is what Skia and the C++ plugin GUIs under it do.
 
 ## NanoVG (iPlug2/Dependencies/IGraphics/NanoVG/src/nanovg.c, nanovg_gl.h)

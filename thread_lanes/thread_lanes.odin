@@ -15,7 +15,7 @@ package thread_lanes
 //     }
 //     thread_lanes.Run(8, Work, nil)                                       // the caller is lane 0, seven threads more
 //
-// Not for the audio thread (it creates threads and waits on a barrier): the realtime pool of odin_plug (graph/pool.odin) is made for that.
+// Not for the audio thread (it creates threads and waits on a barrier): that needs a realtime pool.
 // Offline bounce of tracks, batch checks, asset conversion, tests that need many threads at once.
 
 import "core:sync"

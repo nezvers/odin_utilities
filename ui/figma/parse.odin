@@ -3,7 +3,7 @@ package ui_figma
 
 // Reads the JSON of a Figma file (`GET /v1/files/:key`, or `GET /v1/files/:key/nodes?ids=...`, or a saved copy of either) into a tree of `Node`. Only what the generator needs is kept: the kind, the auto layout
 // (direction, gap, padding, alignment, sizing), the size, the first visible solid fill, the corner radius and the text. This package imports nothing but `core`, so the folder can be copied to another project
-// (odin_plug has its own copy of the ui library: copy `figma/` next to it and give `Options.ui_import` the path of that one).
+// (one with its own copy of the ui library: copy `figma/` next to it and give `Options.ui_import` the path of that one).
 //
 //     document, ok := Parse(json_bytes, arena_allocator)
 //

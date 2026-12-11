@@ -189,12 +189,12 @@ test_the_options_and_the_settings_of_a_run :: proc(t: ^testing.T) {
 
 @(test)
 test_a_display_is_found_by_a_part_of_its_name_from_the_corner_of_all_displays :: proc(t: ^testing.T) {
-    monitors: []karl2d.Monitor_Info = {{name = "LU28R55", position = {0, 0}, size = {3840, 2160}}, {name = "BenQ DL2215", position = {-1920, 500}, size = {1920, 1080}}}
-    index, rect, found := findDisplay(monitors, "benq")
+    monitors: []karl2d.Monitor_Info = {{name = "UV320K", position = {0, 0}, size = {3840, 2160}}, {name = "Acme X270", position = {-1920, 500}, size = {1920, 1080}}}
+    index, rect, found := findDisplay(monitors, "acme")
     testing.expect(t, found)
     testing.expect_value(t, index, 1)
     testing.expect_value(t, rect, [4]int{0, 500, 1920, 1080})
-    index, rect, found = findDisplay(monitors, "LU28")
+    index, rect, found = findDisplay(monitors, "UV32")
     testing.expect_value(t, rect, [4]int{1920, 0, 3840, 2160})
     _, _, found = findDisplay(monitors, "Dell")
     testing.expect(t, !found)

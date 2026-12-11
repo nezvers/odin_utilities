@@ -62,8 +62,8 @@ A widget is recognised by the letters at the start of the name (or, when none st
 - Hidden layers are left out. Variables, styles and component variants are not read; an instance is its own tree.
 - One top level frame is one procedure; nested components are inlined, not turned into procedures of their own.
 
-## Copy to another project (odin_plug)
+## Copy to another project
 
 The package imports only `core`: copy the folder `ui/figma/` next to the ui library of the other project and run the tool with `--ui` set to the import path of THAT ui package, as seen from the generated file
-(odin_plug: the copy in `source/ui`). Keep the folder directly inside the ui folder, like here: the committed fixture output imports the ui package as `../../../..`, which the test compiles.
+Keep the folder directly inside the ui folder, like here: the committed fixture output imports the ui package as `../../../..`, which the test compiles.
 Tests: `odin test .` and `odin test tool`. Change the library here and copy again, not the other way around.
