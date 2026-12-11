@@ -291,6 +291,8 @@ bind-key -N 'Choose a paste buffer from a list' = choose-buffer -Z
 bind-key -N 'Choose and detach a client from a list' D choose-client -Z
 bind-key -N 'Display window menu' '<' display-menu -x W -y W` + WINDOW_MENU + `
 bind-key -N 'Display pane menu' '>' display-menu -x P -y P` + PANE_MENU + `
+bind-key -N 'Select the next window with an alert' M-n next-window -a
+bind-key -N 'Select the previous window with an alert' M-p previous-window -a
 bind-key -N 'Search for a pane' f command-prompt "find-window -Z '%%'"
 bind-key -N 'Split window horizontally' % split-window -h
 bind-key -N 'Split window vertically' '"' split-window -v
@@ -1143,12 +1145,12 @@ CmdSelectWindow :: proc(c: ^CommandContext, name: string, args: []string) -> boo
     s: ^Session = c.session
     switch {
     case next:
-        if SessionNext(s) != 0 {
+        if SessionNext(s, a.present['a']) != 0 {
             c.message = "no next window"
             return false
         }
     case previous:
-        if SessionPrevious(s) != 0 {
+        if SessionPrevious(s, a.present['a']) != 0 {
             c.message = "no previous window"
             return false
         }
@@ -1773,7 +1775,10 @@ CmdKillSession :: proc(c: ^CommandContext, args: []string) -> bool {
     }
     server: ^Server = target.server
     if a.present['C'] {
-        return true                                      // clearing alerts: nothing to clear
+        for w in target.windows[:target.count] {
+            w.alerts = {}
+        }
+        return true
     }
     if a.present['a'] {
         i: int
@@ -2405,7 +2410,7 @@ CommandRunTest :: proc(t: ^testing.T) {
     bindings: Bindings
     c: CommandContext = {window = &w, bindings = &bindings}
     testing.expect(t, CommandRunDefaults(&c), c.message)
-    testing.expect_value(t, bindings.count, 225)
+    testing.expect_value(t, bindings.count, 227)
     // same strings as tmux 3.6 gives for these commands (see tool/layoutdiff)
     testing.expect(t, CommandRunText(&c, "split-window -h; split-window -v"), c.message)
     testing.expect_value(t, LayoutDump(&w.layout), "d67e,80x24,0,0{40x24,0,0,0,39x24,41,0[39x12,41,0,1,39x11,41,13,2]}")

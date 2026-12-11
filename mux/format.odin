@@ -865,7 +865,7 @@ WindowFlags :: proc(ctx: FormatContext) -> string {
     if WindowMarked(s.server, ctx.window) {
         mark = strings.concatenate({mark, "M"}, context.temp_allocator)
     }
-    return strings.concatenate({mark, "Z"}, context.temp_allocator) if ctx.window.zoomed else mark
+    return strings.concatenate({AlertFlags(ctx.window), mark, "Z" if ctx.window.zoomed else ""}, context.temp_allocator)
 }
 
 // The name of a window that was not named: the program of its active pane, as automatic-rename does.
@@ -965,7 +965,13 @@ FormatFind :: proc(ctx: FormatContext, name: string) -> (value: string, ok: bool
             return WindowFlags({s, w, pane}), true
         case "window_marked_flag":
             return Flag(s != nil && WindowMarked(s.server, w)), true
-        case "window_bell_flag", "window_activity_flag", "window_silence_flag", "window_bigger":
+        case "window_bell_flag":
+            return Flag(.BELL in w.alerts), true
+        case "window_activity_flag":
+            return Flag(.ACTIVITY in w.alerts), true
+        case "window_silence_flag":
+            return Flag(.SILENCE in w.alerts), true
+        case "window_bigger":
             return "0", true
         case "window_linked":
             return "1", true
