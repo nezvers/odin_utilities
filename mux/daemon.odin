@@ -191,6 +191,26 @@ DaemonHooks :: proc(d: ^Daemon) {
     d.quit = d.quit || c.kill_server
 }
 
+// Rings the terminals and shows the messages of what `AlertsCheck` found.
+@(private)
+DaemonAlerts :: proc(d: ^Daemon) {
+    for alert in d.server.alerts[:d.server.alert_count] {
+        ring, message := AlertTell(alert)
+        for client in d.clients {
+            if client == nil || client.leaving || !client.attached || client.ctx.home != alert.session {
+                continue
+            }
+            if ring {
+                WireSend(&client.wire, .OUTPUT, {'\a'})
+            }
+            if message != "" {
+                DaemonSetMessage(d, client, message)
+            }
+        }
+    }
+    d.server.alert_count = 0
+}
+
 // The sessions a client looks at take its size (the last one that said it wins, as tmux's `window-size latest`).
 @(private)
 DaemonFit :: proc(client: ^DaemonClient) {
@@ -475,6 +495,7 @@ DaemonStep :: proc(d: ^Daemon, redraw_all: bool) -> bool {
         }
     }
     changed = ServerPump(&d.server) || changed
+    DaemonAlerts(d)
     DaemonHooks(d)
     changed = DaemonJobs(d) || changed
     DaemonCheckHomes(d)
