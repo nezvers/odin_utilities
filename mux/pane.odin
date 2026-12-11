@@ -26,6 +26,8 @@ Pane :: struct {
     folder: string,                                      // where the program started (`pane_start_path`)
     name: string,                                        // what a window without a name of its own is called while this pane is the active one
     copy: ^CopyMode,                                     // while the pane is in copy mode
+    output: bool,                                        // the program wrote since `AlertsCheck` looked
+    bells_seen: int,                                     // `vt.bells` when it looked
     clock: bool,                                         // `clock-mode`: the time is shown over it until a key comes
     active_point: int,                                   // when the pane last became the active one of its window (bigger is later), what picks among neighbours
 }
@@ -110,7 +112,7 @@ PanePump :: proc(p: ^Pane) -> bool {
             if answers := vt_lib.VtTakeReplies(&p.vt); len(answers) > 0 {
                 pty_lib.PtyWrite(&p.pty, answers)
             }
-            changed = true
+            changed, p.output = true, true
             continue
         }
         if status == .CLOSED {

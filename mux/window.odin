@@ -2,6 +2,7 @@ package mux
 
 import "core:mem"
 import "core:testing"
+import "core:time"
 import tui "../tui"
 import vt_lib "../vt"
 
@@ -29,6 +30,9 @@ Window :: struct {
     allocator: mem.Allocator,
     command: []string,                                   // what a new pane runs (empty: the shell)
     zoomed: bool,                                        // the active pane has the whole window (`resize-pane -Z`); the layout is kept as it was
+    alerts: bit_set[AlertKind],                          // the flags (`alerts.odin`)
+    last_output: time.Tick,                              // for `monitor-silence`
+    silence_seen: bool,
 }
 
 // A window of one pane that fills `columns` x `rows`. The window must stay where it is (the layout points into it). Pane numbers come from `ids` (the counter

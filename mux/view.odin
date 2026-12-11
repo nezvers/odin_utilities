@@ -161,6 +161,11 @@ StatusWindow :: proc(s: ^Session, w: ^Window, base: tui.Style) -> []Segment {
     if s.last_count > 0 && s.last[0] == w {
         StyleApply(&style, base, FormatExpand(ctx, "#{?#{!=:#{E:window-status-last-style},default},#{E:window-status-last-style},}"))
     }
+    if .BELL in w.alerts {
+        StyleApply(&style, base, FormatExpand(ctx, "#{E:window-status-bell-style}"))
+    } else if w.alerts != {} {
+        StyleApply(&style, base, FormatExpand(ctx, "#{E:window-status-activity-style}"))
+    }
     return StyleSegments(FormatExpand(ctx, "#{T:window-status-current-format}" if current else "#{T:window-status-format}"), style)
 }
 
@@ -295,6 +300,7 @@ ServerPump :: proc(sv: ^Server) -> (changed: bool) {
             HooksSync(sv, true)                          // the caller runs them (`HooksDrain`)
         }
     }
+    changed = AlertsCheck(sv) || changed
     return
 }
 

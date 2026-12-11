@@ -31,6 +31,8 @@ Server :: struct {
     buffer_serial: int,
     buffer_times: [PASTE_BUFFERS_MAX]i64,
     detach: [SERVER_CLIENTS_MAX]bool,                    // `detach-client -t`: the daemon sends these away
+    alerts: [ALERTS_MAX]Alert,                           // what `AlertsCheck` found for the clients
+    alert_count: int,
     marked: int,                                         // the id of the marked pane and 1, 0: none
     messages: [MESSAGES_MAX]string,                      // what the status line showed, the oldest first (`show-messages`)
     message_times: [MESSAGES_MAX]i64,

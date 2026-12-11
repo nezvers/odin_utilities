@@ -153,6 +153,7 @@ SessionSetCurrent :: proc(s: ^Session, window: ^Window) -> int {
     if window == s.current {
         return 1
     }
+    window.alerts = {}
     LastRemove(s, window)
     if s.current != nil {
         LastRemove(s, s.current)
@@ -174,19 +175,28 @@ CurrentPlace :: proc(s: ^Session) -> int {
     return 0
 }
 
-// The next window by number (the first after the last). 0 when it moved.
-SessionNext :: proc(s: ^Session) -> int {
-    if s.current == nil {
-        return -1
-    }
-    return SessionSetCurrent(s, s.windows[(CurrentPlace(s) + 1) % s.count])
+// The next window by number (the first after the last), `alert`: the next one with a flag. 0 when it moved.
+SessionNext :: proc(s: ^Session, alert: bool = false) -> int {
+    return SessionStep(s, 1, alert)
 }
 
-SessionPrevious :: proc(s: ^Session) -> int {
+SessionPrevious :: proc(s: ^Session, alert: bool = false) -> int {
+    return SessionStep(s, s.count - 1, alert)
+}
+
+@(private)
+SessionStep :: proc(s: ^Session, step: int, alert: bool) -> int {
     if s.current == nil {
         return -1
     }
-    return SessionSetCurrent(s, s.windows[(CurrentPlace(s) + s.count - 1) % s.count])
+    at: int = CurrentPlace(s)
+    for _ in 0 ..< s.count {
+        at = (at + step) % s.count
+        if !alert || s.windows[at].alerts != {} {
+            return SessionSetCurrent(s, s.windows[at])
+        }
+    }
+    return -1
 }
 
 // The window that was current before. -1 when there is none.
