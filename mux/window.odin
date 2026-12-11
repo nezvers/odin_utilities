@@ -340,7 +340,9 @@ WindowDraw :: proc(s: ^Session, w: ^Window, t: ^tui.Tui, origin_x: int, origin_y
         if r.height <= 0 {
             continue                                     // the status line of a pane that is one row high
         }
-        if pane.copy != nil {
+        if pane.clock {
+            ClockDraw(w, t, r)
+        } else if pane.copy != nil {
             keys, _ := OptionShow(&w.options, "mode-keys")
             CopyDraw(pane, t, r, keys == "vi", i == w.active)
         } else {

@@ -143,7 +143,7 @@ KeyEqual :: proc(a: tui.Key, b: tui.Key) -> bool {
     return a.modifiers == b.modifiers
 }
 
-BINDINGS_MAX :: 512
+BINDINGS_MAX :: 384
 BINDING_TEXT_MAX :: 512
 BINDING_NOTE_MAX :: 80
 
@@ -251,6 +251,18 @@ CommandContext :: struct {
 
 // tmux's default `prefix` table (the part of it that exists here), as the text tmux has in `key-bindings.c`.
 DEFAULT_BINDINGS :: `
+bind-key -N 'Send the prefix key' C-b send-prefix
+bind-key -N 'Redraw the current client' r refresh-client
+bind-key -N 'Set the main-horizontal-mirrored layout' M-6 select-layout main-horizontal-mirrored
+bind-key -N 'Set the main-vertical-mirrored layout' M-7 select-layout main-vertical-mirrored
+bind-key -N 'List all paste buffers' '#' list-buffers
+bind-key -N 'Delete the most recent paste buffer' - delete-buffer
+bind-key -N 'Describe key binding' / command-prompt -k -p key "list-keys -1N '%%'"
+bind-key -N 'Show a clock' t clock-mode
+bind-key -N 'Show messages' '~' show-messages
+bind-key -N 'Toggle the marked pane' m select-pane -m
+bind-key -N 'Clear the marked pane' M select-pane -M
+bind-key -N 'Search for a pane' f command-prompt "find-window -Z '%%'"
 bind-key -N 'Split window horizontally' % split-window -h
 bind-key -N 'Split window vertically' '"' split-window -v
 bind-key -N 'Zoom the active pane' z resize-pane -Z
@@ -528,7 +540,7 @@ CommandRun :: proc(c: ^CommandContext, words: []string) -> bool {
 CommandKnown :: proc(name: string) -> bool {
     NAMES :: " new-window neww select-window selectw next-window next previous-window prev last-window last kill-window killw rename-window renamew resize-window resizew " +
         "split-window splitw kill-pane killp select-pane selectp resize-pane resizep kill-session rename-session rename has-session has switch-client switchc copy-mode " +
-        "send-keys send paste-buffer pasteb set-buffer setb show-buffer showb command-prompt confirm-before confirm display-message display list-windows lsw " +
+        "send-keys send paste-buffer pasteb set-buffer setb show-buffer showb list-buffers lsb delete-buffer deleteb show-messages showmsgs clock-mode find-window findw command-prompt confirm-before confirm display-message display list-windows lsw " +
         "list-panes lsp show-window-options showw detach-client detach attach-session attach select-layout selectl next-layout nextl previous-layout prevl " +
         "swap-pane swapp rotate-window rotatew last-pane lastp break-pane breakp join-pane joinp move-pane movep move-window movew swap-window swapw send-prefix refresh-client refresh choose-tree list-keys lsk display-panes displayp " +
         "new-session new kill-server list-sessions ls bind-key bind unbind-key unbind source-file source set-option set set-window-option setw show-options show set-environment setenv show-environment showenv if-shell if run-shell run set-hook show-hooks "
@@ -578,6 +590,16 @@ CommandRunOne :: proc(c: ^CommandContext, words: []string) -> bool {
         return CmdSendPrefix(c, args)
     case "refresh-client", "refresh":
         return true                                      // what changed is drawn without being asked
+    case "list-buffers", "lsb":
+        return CmdListBuffers(c, args)
+    case "delete-buffer", "deleteb":
+        return CmdDeleteBuffer(c, args)
+    case "show-messages", "showmsgs":
+        return CmdShowMessages(c, args)
+    case "clock-mode":
+        return CmdClockMode(c, args)
+    case "find-window", "findw":
+        return CmdFindWindow(c, args)
     case "new-session", "new":
         return CmdNewSession(c, args)
     case "kill-session":
@@ -881,7 +903,7 @@ CmdKillPane :: proc(c: ^CommandContext, args: []string) -> bool {
 
 @(private)
 CmdSelectPane :: proc(c: ^CommandContext, args: []string) -> bool {
-    a, reason, ok := ArgsParse("DLRUZt:", args)
+    a, reason, ok := ArgsParse("DLMRUZmt:", args)
     if !ok {
         c.message = reason
         return false
@@ -892,6 +914,13 @@ CmdSelectPane :: proc(c: ^CommandContext, args: []string) -> bool {
         return false
     }
     w: ^Window = c.window
+    // `-m` marks the pane (or takes the mark off it), `-M` takes off whatever mark there is
+    if a.present['m'] || a.present['M'] {
+        sv: ^Server = c.session.server
+        id: int = w.panes[index].id
+        sv.marked = 0 if a.present['M'] || sv.marked == id + 1 else id + 1
+        return true
+    }
     // the direction is looked for from the target pane; with no neighbour nothing is selected (not even the target)
     found: int = index
     switch {
@@ -2253,6 +2282,9 @@ CmdSendPrefix :: proc(c: ^CommandContext, args: []string) -> bool {
         return false
     }
     index: int = TargetPane(c, &a) or_return
+    if c.window.panes[index].copy != nil {
+        return true                                      // the key would go to copy mode, which has no use for it
+    }
     name: string = OptionText(&c.session.options, "prefix2" if a.present['2'] else "prefix") if c.session != nil else "C-b"
     if key, named := KeyFromName(name); named {
         PaneKey(c.window.panes[index], key)
@@ -2330,7 +2362,7 @@ CommandRunTest :: proc(t: ^testing.T) {
     bindings: Bindings
     c: CommandContext = {window = &w, bindings = &bindings}
     testing.expect(t, CommandRunDefaults(&c), c.message)
-    testing.expect_value(t, bindings.count, 209)
+    testing.expect_value(t, bindings.count, 221)
     // same strings as tmux 3.6 gives for these commands (see tool/layoutdiff)
     testing.expect(t, CommandRunText(&c, "split-window -h; split-window -v"), c.message)
     testing.expect_value(t, LayoutDump(&w.layout), "d67e,80x24,0,0{40x24,0,0,0,39x24,41,0[39x12,41,0,1,39x11,41,13,2]}")

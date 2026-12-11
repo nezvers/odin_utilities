@@ -56,6 +56,7 @@ Tree :: struct {
     template, format, filter: [TREE_TEXT_MAX]u8,         // "": tmux's own
     template_length, format_length, filter_length: int,
     search: PromptText,                                  // what `/` asked for, "": nothing yet
+    find: PromptText,                                    // `find-window`: only panes with this in their name, title or screen
 }
 
 // A line of the tree as it is now.
@@ -141,6 +142,53 @@ TreeFiltered :: proc(filter: string, s: ^Session, w: ^Window, pane: int) -> bool
     return filter == "" || FormatTrue(FormatExpand({s, w, pane}, filter))
 }
 
+// True when the pane has what `find-window` looks for, or nothing is looked for.
+@(private)
+TreeHasFound :: proc(t: ^Tree, w: ^Window, pane: int) -> bool {
+    text: string = PromptTextGet(&t.find)
+    p: ^Pane = w.panes[pane]
+    if text == "" || strings.contains(FormatExpand({window = w, pane = -1}, "#{window_name}"), text) || strings.contains(vt_lib.VtTitle(&p.vt), text) {
+        return true
+    }
+    for row in 0 ..< p.vt.rows {
+        b: strings.Builder = strings.builder_make(context.temp_allocator)
+        for cell in vt_lib.VtRow(&p.vt, row) {
+            if cell.part != .TAIL {
+                strings.write_rune(&b, ' ' if cell.character == 0 else cell.character)
+            }
+        }
+        if strings.contains(strings.to_string(b), text) {
+            return true
+        }
+    }
+    return false
+}
+
+// `find-window [-t target] match`: the tree with only what has `match` in it.
+@(private)
+CmdFindWindow :: proc(c: ^CommandContext, args: []string) -> bool {
+    a, reason, ok := ArgsParse("CNTiZrt:", args)
+    if !ok {
+        c.message = reason
+        return false
+    }
+    if len(a.positional) != 1 {
+        c.message = "find-window: usage: find-window match"
+        return false
+    }
+    CmdChooseTree(c, nil) or_return
+    if !PromptTextSet(&c.tree.find, a.positional[0]) {
+        c.tree.open = false
+        c.message = "find-window: too long"
+        return false
+    }
+    // nothing found: the tree does not open
+    if len(TreeLines(&c.tree, c.home.server)) == 0 {
+        c.tree.open = false
+    }
+    return true
+}
+
 // The lines of the tree, in temp memory. A filter that nothing passes shows everything, as in tmux.
 @(private)
 TreeLines :: proc(t: ^Tree, sv: ^Server) -> []TreeLine {
@@ -179,7 +227,7 @@ TreeSessionLines :: proc(t: ^Tree, lines: ^[dynamic]TreeLine, s: ^Session, filte
     count: int
     for w in s.windows[:s.count] {                       // by number
         for p in 0 ..< w.count {
-            if TreeFiltered(filter, s, w, p) {
+            if TreeFiltered(filter, s, w, p) && TreeHasFound(t, w, p) {
                 windows[count] = w
                 count += 1
                 break
@@ -222,7 +270,7 @@ TreeWindowLines :: proc(t: ^Tree, lines: ^[dynamic]TreeLine, s: ^Session, w: ^Wi
     }
     base: int = OptionNumber(&w.options, "pane-base-index")
     for p in 0 ..< w.count {
-        if TreeFiltered(filter, s, w, p) {
+        if TreeFiltered(filter, s, w, p) && TreeHasFound(t, w, p) {
             append(lines, TreeLine{
                 item = {kind = .PANE, session = s.id, window = w.id, pane = w.panes[p].id}, session = s, window = w, pane = p, depth = 2, parent = own,
                 name = fmt.tprintf("%d", p + base),
