@@ -34,7 +34,7 @@ Stored :: struct {
 // The folder of the settings, the permissions rules and the history of typed lines: the first that applies of
 //  1. `AMSG_CONFIG_DIR` (a package, a container, a test),
 //  2. a file `amsg.portable` beside the program: the folder `amsg_settings` there (a program on a stick or in a folder of its own),
-//  3. the one the system gives programs: %AppData%\amsg on Windows, ~/Library/Application Support/amsg on macOS, $XDG_CONFIG_HOME/amsg or
+//  3. the one the system gives programs: %LocalAppData%\amsg on Windows (Odin's `os.user_config_dir`), ~/Library/Application Support/amsg on macOS, $XDG_CONFIG_HOME/amsg or
 //     ~/.config/amsg on Linux and the other Unix systems (Flatpak and Snap point XDG_CONFIG_HOME into their own folder, so they are right too).
 // Strings are in `allocator`; "" when there is no place.
 SettingsFolder :: proc(allocator := context.temp_allocator) -> string {
@@ -152,6 +152,28 @@ StoredSave :: proc(stored: Stored) -> bool {
     return os.rename(part, path) == nil
 }
 
+// Adds a group to the front of the remembered ones and leaves everything else in the file as it is (no file yet: the usual defaults, the network on).
+StoredRememberGroup :: proc(group: string) -> bool {
+    if group == "" {
+        return false
+    }
+    stored, found := StoredLoad(context.temp_allocator)
+    if !found {
+        stored = {lan = true}
+    }
+    list: [GROUPS_KEPT]string
+    count: int = 1
+    list[0] = group
+    for i in 0 ..< stored.group_count {
+        if count < GROUPS_KEPT && stored.groups[i] != group {
+            list[count] = stored.groups[i]
+            count += 1
+        }
+    }
+    stored.groups, stored.group_count = list, count
+    return StoredSave(stored)
+}
+
 @(test)
 SettingsFolderTest :: proc(t: ^testing.T) {
     testing.expect_value(t, SettingsFolderPick("/pkg/cfg", "/prog", "/home/u/.config"), "/pkg/cfg")
@@ -197,5 +219,18 @@ StoredFileTest :: proc(t: ^testing.T) {
     testing.expect_value(t, stored.name, "bob")
     testing.expect_value(t, stored.group, "lab")
     testing.expect(t, stored.accept && !stored.lan)
+    // a group joined later is added to the list and nothing else changes
+    testing.expect(t, StoredRememberGroup("lab"))
+    testing.expect(t, StoredRememberGroup("camp"))
+    testing.expect(t, StoredRememberGroup("lab"))
+    stored, ok = StoredLoad(context.temp_allocator)
+    testing.expect(t, ok)
+    testing.expect_value(t, stored.name, "bob")
+    testing.expect_value(t, stored.group, "lab")
+    testing.expect_value(t, stored.role, 2)
+    testing.expect(t, stored.accept && !stored.lan)
+    testing.expect_value(t, stored.group_count, 2)
+    testing.expect_value(t, stored.groups[0], "lab")
+    testing.expect_value(t, stored.groups[1], "camp")
     testing.expect(t, !os.exists(Join(folder, "settings.bin.part")))
 }

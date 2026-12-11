@@ -112,7 +112,7 @@ The examples below that show `*` lines of that second kind assume `--verbose`.
     (direct, to a private address: the one that actually answered, not a guess from subnets), `direct over the internet`, or `through a relay` (it keeps trying for a direct path; `"path"`
     in `--json`: lan / direct / relay / unknown). The host sees every member's path; a guest only the one to the host, because nobody measures the path between two guests (they show
     nothing). A VPN with private addresses also reads as LAN. In code: `p2p.LinkPeerPath`, `ai.MessengerPath`.
-  - `--group_msg text`: a message to everybody (what a plain line is when you have no agent).
+  - `--everybody text`: a message to everybody (what a plain line is when you have no agent; `--group_msg` is the old name).
   - `--trust ask|members|bob,carol`: how far your agent believes what other members write (section 11).
   - `--spawn [model]` / `--dismiss`: start or end your agent; `--spawn bob [model]` / `--dismiss bob` ask bob to do it for their agent; `--agents`, `--listen all|mentions|none`; `--yes agent` / `--no agent`.
   - `--to bob text`: a private message to one member.
@@ -125,8 +125,8 @@ The examples below that show `*` lines of that second kind assume `--verbose`.
   - `--settings`: the page of settings (name, group, password, role, finding others on the network or over the internet, accepting files, joining again, verbose), in a terminal screen. `amsg` started with no arguments opens it first; Connect (or Enter in a field) applies it and joins again when something that matters changed, Esc closes it.
   - The second tab of the page, "Agents and control": **Control** (members who may run commands on this device and give orders to its agent, like `--remote`), **Lend** (members who may use your agent on your account without asking, like `--lend`), what a **borrowed** agent may do without asking (like `--embed-allow`), what your agent **hears** (like `--listen`), whether your agent's tools run without asking (`--agent-allow all`) and whether others start your agent without asking (`--allow-remote-agent`), and **Borrow** (a member whose agent works here, like `--embed`). Control and Lend need a password on the group, as on the command line. Tab completes the member names in Control, Lend and Borrow (the members that are in the group now; nothing typed: Tab moves to the next setting). Connect (or Enter) applies both tabs. These grants are not written to the settings file: they are asked for again each run.
   - Tab in the Group field completes from the groups you joined before (the last 8, kept in the settings file, and the ones of this run). A group found on the network cannot be listed: only a hash of its name is sent, so the name has to be known.
-  - The page is remembered: applying it writes `settings.bin` (name, last group and the 8 groups used last, role and the options, never the password; a `serial` file with a checksum, written whole and moved into place) and `amsg` started with no arguments fills the page from it (nothing joins by itself). The folder follows the system: `%AppData%\amsg` on Windows, `~/Library/Application Support/amsg` on macOS, `$XDG_CONFIG_HOME/amsg` or `~/.config/amsg` on Linux and other Unix systems (Flatpak and Snap set that variable to their own folder). `AMSG_CONFIG_DIR` names another folder, and an empty file `amsg.portable` beside the program keeps everything in `amsg_settings` there. The permission rules and (with `AMSG_HISTORY=1`) the typed lines live in the same folder. With arguments the command line is the whole truth and the file is not read.
-  - `--name bob`: change your name, which joins the group again under it. `--channel team`: leave the group you are in and join `team`. `--password text`: the password of the group (joins again). `--leave`: leave the group and stay open. `amsg` alone (no group) starts in a terminal and waits for `--channel`; the options given at the start (`--host`, `--derp`, ...) are kept for the next group.
+  - The page is remembered: applying it writes `settings.bin` (name, last group and the 8 groups used last, role and the options, never the password; a `serial` file with a checksum, written whole and moved into place) and `amsg` started with no arguments fills the page from it (nothing joins by itself). The folder follows the system: `%LocalAppData%\amsg` on Windows (what Odin's `os.user_config_dir` gives), `~/Library/Application Support/amsg` on macOS, `$XDG_CONFIG_HOME/amsg` or `~/.config/amsg` on Linux and other Unix systems (Flatpak and Snap set that variable to their own folder). `AMSG_CONFIG_DIR` names another folder, and an empty file `amsg.portable` beside the program keeps everything in `amsg_settings` there. The permission rules and (with `AMSG_HISTORY=1`) the typed lines live in the same folder. With arguments the command line is the whole truth and the file is not read.
+  - `--name bob`: change your name, which joins the group again under it. `--group team` (`--channel` is the old name): leave the group you are in and join `team`. `--password text`: the password of the group (joins again). `--leave`: leave the group and stay open. `amsg` alone (no group) starts in a terminal and waits for `--channel`; the options given at the start (`--host`, `--derp`, ...) are kept for the next group.
   - Tab completes every command, then each argument one by one: members, models, values, files, the offers and transfers that wait, rules, the groups joined in this run (`--channel`) and the names (`--name`); a password is never listed.
   - `--reconnect`: leave and join again. `--version`: which build this is. `--help`: the list.
   - Agents and devices: `--spawn`, `--dismiss`, `--agents`, `--listen`, `--trust`, `--cmd`, `--subscribe_idle`, `--subscribe_spawned` (section 11); `--remote`, `--remote_disable`, `--run` (section 11 and scenario D);
@@ -274,7 +274,7 @@ Every `amsg` can have a **private AI agent**: a Claude Code process (`claude -p`
   carol's answer runs it (the line goes in untouched, what the command prints stays in carol's terminal, alice is told "command sent"; a line that is not one line starting with `/` is
   refused, and so is a request when carol has no agent). `--allow-remote-agent` also says yes to these.
 - **Where your lines go.** With an agent what you type goes to YOUR agent only (it answers in your terminal as `<agent> ...`); to speak to the group yourself use
-  `--group_msg text` (`--group` for short), to one member `--to bob text`. Without an agent a plain line is a group message as before.
+  `--everybody text` (the old name `--group_msg` still works), to one member `--to bob text`. Without an agent a plain line is a group message as before.
 - **The agent talks to the group by itself** through five tools (`say`, `tell`, `send`, `inbox`, `who`), when it has something to say. Others see it as `<alice's agent> text`
   (JSON: `"agent":true`), your terminal shows `* agent says to everybody: ...`.
 - **What the agent is told** (system prompt, plus a first message): that it is the private agent of `alice` in the channel `X`, its model, the members, how its person's lines
@@ -490,7 +490,8 @@ A line is a command only when it starts with `--` and a letter; a leading space 
 |---|---|
 | `text` | to your agent, or to everybody without one |
 | `/compact`, `/clear`, `/context` ... | a slash command of Claude Code, to your own agent untouched |
-| `--group_msg text` (`--group`) | a message to everybody |
+| `--everybody text` (`--group_msg`) | a message to everybody |
+| `--group name` (`--channel`) | leave the group and join another |
 | `--to bob text` | a private message |
 | `--send bob path` / `--send all path` | a file or a whole folder |
 | `--yes N` / `--no N` | accept or decline offer N; `--cancel N` stops transfer N |
@@ -578,7 +579,7 @@ output say what arrived. Limit it to members you trust (the channel password) be
 
 ### G. From a script or a CI job
 Start `amsg ci --name runner --json --password P` as a child process: read one JSON object per line from its standard output (`text`, `file_offered`, `file_done`, `error`, ...) and write plain command lines to its
-standard input (`--send alice build.zip`, `--group_msg "tests green"`, `--quit`). `--version --check` in a script has the exit code 0 only when the build is current.
+standard input (`--send alice build.zip`, `--everybody "tests green"`, `--quit`). `--version --check` in a script has the exit code 0 only when the build is current.
 
 ### H. Keep a group in order (the host)
 The host (the first to open the channel) can `--kick bob` (dismiss bob's agent), `--ban bob` (close bob's program, cut the link, keep the name out while this host runs) and `--close_group` (every program and agent ends). Start the member you trust first.

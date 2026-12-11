@@ -9,8 +9,8 @@
 // The first one to open a channel hosts it; the others find it by the channel name on the same computer or network. Over the
 // internet one pastes the code of the other (--code shows yours). Without --agent this is a plain chat: what you type goes to the group.
 // With an agent (--agent at the start, or --spawn later) what you type goes to YOUR agent only, and the agent talks to the group by itself
-// when it has something to say; to speak to the group yourself use --group_msg. Lines typed here:
-//   hello                        to your agent (no agent: to all members)      --group_msg hello   to all members
+// when it has something to say; to speak to everybody yourself use --everybody. Lines typed here:
+//   hello                        to your agent (no agent: to all members)      --everybody hello   to all members
 //   --to bob text                to one member                                 --send bob path     a file or a whole folder (all = everybody)
 //   --spawn [model]              start your agent (model: haiku, sonnet, opus or a full id)   --dismiss   end it
 //   --spawn bob [model]          ask bob to start their agent  --dismiss bob   ask them to end it (bob decides: --yes agent / --no agent)
@@ -81,7 +81,7 @@ auto_reconnect: bool
 reopen_requested: bool
 remembered_group: string                // the group of the last run, filled into the settings page (nothing is joined by itself)
 relay_wanted: bool                       // find the others over the internet through a DERP relay (the number is picked when the group is joined)
-current: ai.MessengerConfig              // what the channel is opened with now; `--name`, `--channel` and `--password` typed change it
+current: ai.MessengerConfig              // what the channel is opened with now; `--name`, `--group` and `--password` typed change it
 idle: bool                               // no group: the program runs, the messenger is not open (started without a group, or `--leave`)
 leave_requested: bool
 excludes: [MAX_EXCLUDES]string
@@ -505,7 +505,7 @@ main :: proc() {
         idle = true
         m.phase = .CLOSED
         m.config.name = config.name
-        Info("no group yet: --channel <name> joins one (--name <name> changes who you are, --password <text> sets the password of the group)")
+        Info("no group yet: --group <name> joins one (--name <name> changes who you are, --password <text> sets the password of the group)")
         if scr.active && len(os.args) == 1 {
             SettingsOpen()                               // started with nothing: ask for it
         }
@@ -890,7 +890,7 @@ Loop :: proc(m: ^ai.Messenger) {
         }
         if reopen_requested && current.channel == "" {
             reopen_requested = false
-            Info("no group yet: --channel <name>")
+            Info("no group yet: --group <name>")
         }
         if reopen_requested || reconnect_at != 0 && now >= reconnect_at {
             reopen_requested = false
@@ -1028,7 +1028,7 @@ AskStep :: proc(m: ^ai.Messenger, now: i64) {
 
 // A tool command is "--" and a letter ("--send"); "---", "-- note", "/help" and a leading space are ordinary text.
 CHANNELS_SEEN :: 8
-channels_seen: [CHANNELS_SEEN]string                     // the groups of this run, newest first (what `--channel` completes)
+channels_seen: [CHANNELS_SEEN]string                     // the groups of this run, newest first (what `--group` completes)
 
 ChannelSeen :: proc(name: string) {
     if name == "" {
@@ -1072,7 +1072,7 @@ NamesKnown :: proc(m: ^ai.Messenger) -> []string {
     return out[:]
 }
 
-// `--name N` (the name changes: the group is joined again under it), `--channel C` (leaves the group there is and joins C), `--password P`
+// `--name N` (the name changes: the group is joined again under it), `--group C` (`--channel` is the old name) (leaves the group there is and joins C), `--password P`
 // (joins again with it), `--leave` (no group). Nothing is opened until a channel is known.
 ChangeGroup :: proc(m: ^ai.Messenger, line: string) {
     word, _, value := strings.partition(line, " ")
@@ -1094,9 +1094,10 @@ ChangeGroup :: proc(m: ^ai.Messenger, line: string) {
             Info(fmt.tprintf("you are %s", value))
             return
         }
-    case "--channel":
+    case "--group", "--channel":
         current.channel = strings.clone(value)
         ChannelSeen(current.channel)
+        StoredRememberGroup(current.channel)
         launch.messenger.channel = current.channel
         if idle {
             m.config.name = current.name
@@ -1176,7 +1177,7 @@ Command :: proc(m: ^ai.Messenger, raw: string, now: i64) {
         Plain(m, line, now)
         return
     }
-    if IsToolCommand(line) && !strings.has_prefix(line, "--group") && !strings.has_prefix(line, "--to ") {
+    if IsToolCommand(line) && !strings.has_prefix(line, "--everybody") && !strings.has_prefix(line, "--group_msg") && !strings.has_prefix(line, "--to ") {
         ai.SessionLogCommand(session, line, now)         // (a message to a member or the group is logged as a message, when it is sent)
     }
     switch {
@@ -1185,10 +1186,10 @@ Command :: proc(m: ^ai.Messenger, raw: string, now: i64) {
         ai.SessionClose(session, now)
         if !idle { ai.MessengerClose(m) }
         Exit(0)
-    case strings.has_prefix(line, "--group_msg ") || strings.has_prefix(line, "--group "):
+    case strings.has_prefix(line, "--everybody ") || strings.has_prefix(line, "--group_msg "):
         Say(m, ai.ALL, strings.trim_space(line[strings.index_byte(line, ' ') + 1:]), now)
-    case line == "--group_msg" || line == "--group":
-        Info("usage: --group_msg <text>   (a message to everybody in the channel)")
+    case line == "--everybody" || line == "--group_msg":
+        Info("usage: --everybody <text>   (a message to everybody in the group)")
     case line == "--spawn" || strings.has_prefix(line, "--spawn "):
         AgentCommand(m, strings.trim_space(line[len("--spawn"):]), true, now)
     case line == "--dismiss" || strings.has_prefix(line, "--dismiss "):
@@ -1346,7 +1347,8 @@ Command :: proc(m: ^ai.Messenger, raw: string, now: i64) {
         } else {
             Info("--settings needs a terminal screen (not --json, --compact or a pipe)")
         }
-    case strings.has_prefix(line, "--name ") || strings.has_prefix(line, "--channel ") || strings.has_prefix(line, "--password ") || line == "--leave":
+    case strings.has_prefix(line, "--name ") || strings.has_prefix(line, "--group ") || strings.has_prefix(line, "--channel ") || strings.has_prefix(line, "--password ") ||
+        line == "--group" || line == "--channel" || line == "--name" || line == "--password" || line == "--leave":
         ChangeGroup(m, line)
     case line == "--who":
         for id in 0 ..< ai.MAX_MEMBERS {
