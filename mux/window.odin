@@ -35,6 +35,8 @@ Window :: struct {
     alerts: bit_set[AlertKind],                          // the flags (`alerts.odin`)
     last_output: time.Tick,                              // for `monitor-silence`
     silence_seen: bool,
+    latest: int,                                         // the client (`ClientView.serial`) that used the window last, for `window-size latest`
+    fitted: [2]int,                                      // the size the clients last asked for
 }
 
 // A window of one pane that fills `columns` x `rows`. The window must stay where it is (the layout points into it). Pane numbers come from `ids` (the counter

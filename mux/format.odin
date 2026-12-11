@@ -999,11 +999,14 @@ FormatFind :: proc(ctx: FormatContext, name: string) -> (value: string, ok: bool
         case "window_silence_flag":
             return Flag(.SILENCE in w.alerts), true
         case "window_bigger":
-            return "0", true
+            return Flag(s != nil && s.server != nil && s.server.client_bigger), true
         case "window_linked":
             return "1", true
         case "window_offset_x", "window_offset_y":
-            return "0", true
+            if s == nil || s.server == nil || !s.server.client_bigger {
+                return "", true
+            }
+            return fmt.tprintf("%d", s.server.client_offset[0 if name == "window_offset_x" else 1]), true
         }
     }
     if p != nil {
@@ -1017,9 +1020,11 @@ FormatFind :: proc(ctx: FormatContext, name: string) -> (value: string, ok: bool
         case "client_prefix":
             return Flag(s != nil && s.server != nil && s.server.client_prefix), true
         case "client_width":
-            return fmt.tprintf("%d", s.columns) if s != nil else "", true
+            size: [2]int = s.server.client_size if s != nil && s.server != nil else {}
+            return fmt.tprintf("%d", size.x if size.x > 0 else s.columns) if s != nil else "", true
         case "client_height":
-            return fmt.tprintf("%d", s.rows + StatusRows(s)) if s != nil else "", true
+            size: [2]int = s.server.client_size if s != nil && s.server != nil else {}
+            return fmt.tprintf("%d", size.y if size.y > 0 else s.rows + StatusRows(s)) if s != nil else "", true
         case "pane_marked_set":
             return Flag(s != nil && s.server.marked != 0), true
         case "pane_marked":

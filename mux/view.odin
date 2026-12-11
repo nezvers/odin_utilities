@@ -43,6 +43,11 @@ ClientSeen :: proc(c: ^CommandContext) {
     if c.home != nil && c.home.server != nil {
         c.home.server.client_table_length = copy(c.home.server.client_table[:], KeyTableCurrent(c))
         c.home.server.client_prefix = c.key_table_length > 0
+        rows: int = c.rows - StatusRows(c.home)
+        w: ^Window = c.home.current
+        c.home.server.client_bigger = c.columns > 0 && (c.columns < w.layout.sx || rows < w.layout.sy)
+        c.home.server.client_size = {c.columns, c.rows}
+        c.home.server.client_offset.x, c.home.server.client_offset.y = WindowOffset(w, c.columns, rows)
     }
 }
 
@@ -317,9 +322,19 @@ SessionDraw :: proc(s: ^Session, t: ^tui.Tui, message: string, prompt: ^Prompt =
         TreeDraw(tree, s.server, t, 1 if StatusTop(s) else 0, t.rows - StatusRows(s))
         question = TreeQuestion(tree, s.server)
     } else {
-        WindowDraw(s, s.current, t, 0, 1 if StatusTop(s) else 0)
+        // the part of the window that this screen shows
+        area: tui.Rect = {0, 1 if StatusTop(s) else 0, t.columns, t.rows - StatusRows(s)}
+        off_x, off_y := WindowOffset(s.current, area.width, area.height)
+        origin_x, origin_y: int = -off_x, area.y - off_y
+        tui.TuiClip(t, area)
+        WindowDraw(s, s.current, t, origin_x, origin_y)
+        OutsideDraw(s, s.current, t, origin_x, origin_y, area)
         if numbers != nil && numbers.open {
-            PaneNumbersDraw(s, t, 1 if StatusTop(s) else 0)
+            PaneNumbersDraw(s, t, origin_x, origin_y)
+        }
+        tui.TuiClipEnd(t)
+        if t.cursor_visible && !tui.TuiRectContains(area, t.cursor_x, t.cursor_y) {
+            t.cursor_visible = false
         }
     }
     asking: bool = prompt != nil && prompt.kind != .NONE

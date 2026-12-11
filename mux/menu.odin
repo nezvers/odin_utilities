@@ -78,6 +78,9 @@ MenuPlace :: proc(c: ^CommandContext, text: string, horizontal: bool, size: int,
     w: ^Window = s.current
     top: int = 1 if StatusTop(s) else 0
     r: tui.Rect = WindowRect(w, WindowActive(w))
+    off_x, off_y := WindowOffset(w, c.columns, c.rows - StatusRows(s))
+    r.x -= off_x
+    r.y -= off_y
     // the status line is under the menu, or over it
     status: int = top + size if StatusTop(s) else screen - StatusRows(s)
     at: int
@@ -99,7 +102,7 @@ MenuPlace :: proc(c: ^CommandContext, text: string, horizontal: bool, size: int,
     case "S":
         at = 0 if horizontal else status
     case "M":
-        return c.mouse.x if horizontal else c.mouse.y + top
+        return c.mouse.x - off_x if horizontal else c.mouse.y - off_y + top
     case "", "C":                                        // tmux's rounding, which is not the same for the two directions
         return max((screen - 1) / 2 - size / 2, 0) if horizontal else max(min((screen - 1) / 2 + size / 2, screen) - size, 0)
     case:

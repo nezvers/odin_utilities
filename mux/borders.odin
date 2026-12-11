@@ -178,9 +178,8 @@ BorderGlyph :: proc(lines: BorderLines, type: CellType, number: int) -> rune {
     return ' '
 }
 
-// Draws every border cell of the window: `pane-border-lines` and `pane-border-indicators` say how, `active` is the style of the cells that touch the active pane.
-// With `pane-border-status` each pane then gets `pane-border-format` on the border over or under it.
-BordersDraw :: proc(s: ^Session, w: ^Window, t: ^tui.Tui, origin_x: int, origin_y: int, plain: tui.Style, active: tui.Style) {
+@(private = "file")
+BordersOf :: proc(w: ^Window) -> Borders {
     b: Borders = {w = w, status = w.layout.status}
     for i in 0 ..< w.count {
         if w.zoomed && i != w.active {
@@ -193,6 +192,23 @@ BordersDraw :: proc(s: ^Session, w: ^Window, t: ^tui.Tui, origin_x: int, origin_
         b.rects[b.count] = WindowRect(w, w.panes[i])
         b.count += 1
     }
+    return b
+}
+
+// The cell at (x, y) on or beyond the right or bottom edge of the window, as it is drawn on a screen larger than the window. `outside`: no line passes it.
+BorderOutside :: proc(w: ^Window, x: int, y: int) -> (glyph: rune, outside: bool) {
+    b: Borders = BordersOf(w)
+    lines: BorderLines = BorderLines(OptionNumber(&w.options, "pane-border-lines"))
+    // with the status lines under the panes the row below the window is not an edge any more
+    on_edge: bool = x <= w.layout.sx && y <= w.layout.sy - (1 if b.status == 2 else 0)
+    type: CellType = TypeOfCell(&b, x, y) if on_edge else .OUTSIDE
+    return BorderGlyph(.SINGLE if lines == .NUMBER else lines, type, 0), type == .OUTSIDE
+}
+
+// Draws every border cell of the window: `pane-border-lines` and `pane-border-indicators` say how, `active` is the style of the cells that touch the active pane.
+// With `pane-border-status` each pane then gets `pane-border-format` on the border over or under it.
+BordersDraw :: proc(s: ^Session, w: ^Window, t: ^tui.Tui, origin_x: int, origin_y: int, plain: tui.Style, active: tui.Style) {
+    b: Borders = BordersOf(w)
     indicators: int = OptionNumber(&w.options, "pane-border-indicators")      // off, colour, arrows, both
     if b.count == 2 && (indicators == 1 || indicators == 3) {
         b.halves_beside = b.rects[1].x != 0

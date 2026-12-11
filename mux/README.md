@@ -80,6 +80,8 @@ They run for `after-<command>`, `command-error`, `session-created`, `session-clo
 
 Ctrl+B then `[` (or PageUp) looks back through a pane's output while the program goes on running. The keys are tmux's: emacs by default, vi after `set -g mode-keys vi` (or `set -g mode-keys` in `~/.mux.conf`). Search is Ctrl+S/Ctrl+R (vi: `/`, `?`, `n`, `N`), selecting starts with Ctrl+Space (vi: Space, `V` for lines), Ctrl+W or Alt+W copies (vi: Enter), `q` or Escape leaves (vi: `q`). Ctrl+B then `]` pastes. What is copied also goes to the system clipboard where the terminal takes OSC 52 (`set -g set-clipboard off`: not). `history-limit` (2000) is the lines kept.
 
+Several terminals of different sizes can look at one session: `window-size` (`latest`, `largest`, `smallest`, `manual`) and `aggressive-resize` say which size a window gets. A terminal smaller than the window sees the part around the cursor, a larger one a line along the window's edges and `fill-character` beyond. `resize-window` (`-x -y -L -R -U -D -A -a`) makes a window `manual`; `set -w -u window-size` gives it back to the terminals.
+
 `wait-for` (`-S`, `-L`, `-U`) lets scripts wait for each other, `mux send-keys 'make; mux wait-for -S done' Enter \; wait-for done`; unlike tmux, keys typed at a client whose key binding waits are not held back. `list-buffers` takes `-F` and `-f` with `#{buffer_name}`, `#{buffer_size}`, `#{buffer_sample}` and `#{buffer_created}`.
 
 Key tables of your own work as in tmux, for shortcuts behind a second key: `bind g switch-client -T git`, `bind -T git s split-window` (16 of them; `-r`, `list-keys -T`, `unbind -a -T`, `set -g key-table`, `prefix2`, `prefix-timeout`, and `#{client_key_table}` / `#{client_prefix}` for the status line).
@@ -172,10 +174,10 @@ Every option of tmux 3.6 can be set and shown, so that a tmux configuration load
 
 | Area | Options |
 |---|---|
-| Colours and looks | `cursor-colour`, `cursor-style`, `fill-character`, `message-line`, `prompt-cursor-colour`, `prompt-cursor-style`, `pane-status-style`, `pane-status-current-style`, `session-status-style`, `session-status-current-style` |
+| Colours and looks | `cursor-colour`, `cursor-style`, `message-line`, `prompt-cursor-colour`, `prompt-cursor-style`, `pane-status-style`, `pane-status-current-style`, `session-status-style`, `session-status-current-style` |
 | Keys and typing | `xterm-keys`, `extended-keys`, `extended-keys-format`, `backspace`, `escape-time`, `assume-paste-time` |
 | What programs may do | `allow-passthrough`, `allow-rename`, `allow-set-title`, `alternate-screen`, `scroll-on-clear`, `focus-events`, `input-buffer-size`, `variation-selector-always-wide` |
-| Sizes with several clients | `window-size`, `aggressive-resize`, `other-pane-width`, `other-pane-height` |
+| Sizes with several clients | `other-pane-width`, `other-pane-height` |
 | Scrollbars, menus (there are no scrollbars) | `pane-scrollbars`, `pane-scrollbars-style`, `pane-scrollbars-position`, `menu-border-lines` |
 | Other | `automatic-rename-format`, `default-client-command`, `editor`, `history-file`, `prompt-history-limit`, `message-limit`, `lock-command`, `lock-after-time` |
 
