@@ -122,6 +122,7 @@ The examples below that show `*` lines of that second kind assume `--verbose`.
   - `--yes 3` / `--no 3`: accept or decline the offer number 3. In a terminal every question has buttons (click, or Tab to one and Enter): an offered file or folder (Accept / Decline), a request to start or end your agent and a borrower of your agent (Yes / No) are rows above the typing area, the question of an agent that wants to run something is a box with its answers as buttons. The typed commands do the same.
   - `--cancel 3`: stop transfer number 3 (works for sending and receiving, the other side is told).
   - `--code`: show your code, for another network (see section 5).
+  - `--name bob`: change your name, which joins the group again under it. `--channel team`: leave the group you are in and join `team`. `--password text`: the password of the group (joins again). `--leave`: leave the group and stay open. `amsg` alone (no group) starts in a terminal and waits for `--channel`; the options given at the start (`--host`, `--derp`, ...) are kept for the next group.
   - `--reconnect`: leave and join again. `--version`: which build this is. `--help`: the list.
   - Agents and devices: `--spawn`, `--dismiss`, `--agents`, `--listen`, `--trust`, `--cmd`, `--subscribe_idle`, `--subscribe_spawned` (section 11); `--remote`, `--remote_disable`, `--run` (section 11 and scenario D);
     only for the host: `--kick`, `--ban`, `--close_group`.
