@@ -29,6 +29,7 @@ PromptText :: struct {
 Prompt :: struct {
     kind: PromptKind,
     single: bool,                                        // `-1`: the first character is the answer
+    numeric: bool,                                       // `-N`: digits are typed, any other key answers and is then a key like every other
     literal: bool,                                       // commas do not separate several prompts (`-l`, and the default label)
     space: bool,                                         // a blank goes between the label and the input
     default_yes: bool,                                   // `confirm-before -y`: Enter says yes
@@ -134,8 +135,8 @@ CmdCommandPrompt :: proc(c: ^CommandContext, args: []string) -> bool {
         c.message = reason
         return false
     }
-    if a.present['i'] || a.present['k'] || a.present['N'] {
-        c.message = "command-prompt: -i, -k and -N are not supported"
+    if a.present['i'] || a.present['k'] {
+        c.message = "command-prompt: -i and -k are not supported"
         return false
     }
     if len(a.positional) > 1 {
@@ -149,7 +150,7 @@ CmdCommandPrompt :: proc(c: ^CommandContext, args: []string) -> bool {
         return true
     }
     p: ^Prompt = &c.prompt
-    p^ = {single = a.present['1'], literal = a.present['l']}
+    p^ = {single = a.present['1'], numeric = a.present['N'], literal = a.present['l']}
     ctx: FormatContext = {c.session, c.window, -1}
     template: string = a.positional[0] if len(a.positional) > 0 else ""
     if a.present['F'] {
@@ -319,7 +320,9 @@ PromptSubmit :: proc(c: ^CommandContext) {
         TreeSearchFor(c, answer)
         return
     }
-    PromptHistoryAdd(c.home.server, answer)
+    if !p.numeric {
+        PromptHistoryAdd(c.home.server, answer)
+    }
     if p.answers.length + len(answer) + 1 > len(p.answers.bytes) {
         p.kind = .NONE
         c.message = "command-prompt: the answers are too long"
@@ -377,17 +380,25 @@ PromptRecall :: proc(c: ^CommandContext, step: int) {
     PromptSetInput(p, sv.history[at] if at < sv.history_count else "")
 }
 
-// A key while the prompt is open.
-PromptKey :: proc(c: ^CommandContext, key: tui.Key) {
+// A key while the prompt is open. True when the prompt closed and the key is still to be handled (`-N`).
+PromptKey :: proc(c: ^CommandContext, key: tui.Key) -> (pass_on: bool) {
     p: ^Prompt = &c.prompt
     control: bool = .CTRL in key.modifiers
     typed: bool = key.code == .CHARACTER && !control && .ALT not_in key.modifiers
+    if p.numeric {
+        if typed && key.character >= '0' && key.character <= '9' {
+            PromptInsert(p, key.character)
+            return false
+        }
+        PromptSubmit(c)
+        return true
+    }
     if key.code == .ESCAPE || (control && key.code == .CHARACTER && (key.character == 'c' || key.character == 'g')) {
         if p.kind == .SEARCH {
             TreeSearchFor(c, "")
         }
         p.kind = .NONE
-        return
+        return false
     }
     if p.kind == .CONFIRM {
         if (typed && key.character == p.confirm_key) || (key.code == .ENTER && p.default_yes) {
@@ -395,14 +406,14 @@ PromptKey :: proc(c: ^CommandContext, key: tui.Key) {
         } else {
             p.kind = .NONE
         }
-        return
+        return false
     }
     if typed {
         PromptInsert(p, key.character)
         if p.single {
             PromptSubmit(c)
         }
-        return
+        return false
     }
     code: tui.KeyCode = key.code
     if control && code == .CHARACTER {
@@ -466,6 +477,7 @@ PromptKey :: proc(c: ^CommandContext, key: tui.Key) {
             PromptRecall(c, 1)
         }
     }
+    return false
 }
 
 // Pasted text goes into an open prompt, up to the end of its first line.

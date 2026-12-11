@@ -14,8 +14,8 @@ ClientKey :: proc(c: ^CommandContext, key: tui.Key, prefix: ^bool) -> bool {
     if c.home == nil {
         return c.quit
     }
-    if c.prompt.kind != .NONE {
-        PromptKey(c, key)
+    // an answered `command-prompt -N` leaves the key to be handled
+    if c.prompt.kind != .NONE && !PromptKey(c, key) {
         return c.quit
     }
     if PaneNumbersKey(c, key) {
