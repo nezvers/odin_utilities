@@ -186,7 +186,6 @@ CopyPoint :: proc(p: ^Pane, x: int, y: int) {
     m.y = m.top + clamp(y, 0, p.vt.rows - 1)
     m.x = clamp(x, 0, m.columns - 1)
     CopyFollow(m, p.vt.rows)
-    m.want_x = m.x
 }
 
 @(private)

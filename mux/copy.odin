@@ -1,5 +1,6 @@
 package mux
 
+import "base:runtime"
 import "core:fmt"
 import "core:strconv"
 import "core:strings"
@@ -25,7 +26,7 @@ CopyMode :: struct {
     history: int,                                        // how many of the lines are history: the screen started there
     top: int,                                            // the first line shown
     x, y: int,                                           // the cursor
-    want_x: int,                                         // the column kept while moving up and down
+    want_x, want_length: int,                            // tmux's `lastcx` and `lastsx`: the column and length of the line last left up or down from before its end
     selecting: bool,
     line_selecting: bool,                                // whole lines (`V`)
     anchor_x, anchor_y: int,
@@ -36,6 +37,7 @@ CopyMode :: struct {
     search_length: int,
     search_backward: bool,
     marked: bool,                                        // the matches of the search are highlighted
+    found: int,                                          // how many matches the last search found in all lines
     went_backward: bool,                                 // the way the last search really went (`search-reverse` goes against `search_backward`)
     jump: CopyJump,                                      // the last jump (`f` `F` `t` `T`), for `;` and `,`
     jump_to: rune,
@@ -66,7 +68,7 @@ CopyModeEnter :: proc(p: ^Pane, exit_at_bottom: bool) {
     CopySnapshot(p, m)
     m.top = m.history
     m.x, m.y = clamp(v.cursor.x, 0, m.columns - 1), m.history + clamp(v.cursor.y, 0, v.rows - 1)
-    m.want_x, m.mark_x, m.mark_y = m.x, m.x, m.y
+    m.mark_x, m.mark_y = m.x, m.y
     p.copy = m
 }
 
@@ -188,17 +190,52 @@ CopyFollow :: proc(m: ^CopyMode, rows: int) {
 
 @(private)
 CopyVertical :: proc(m: ^CopyMode, by: int) {
+    if m.rectangle && m.selecting {
+        m.y = clamp(m.y + by, 0, m.lines - 1)
+        return                                           // a rectangle goes past the ends of lines
+    }
+    // as tmux: from the end of a line the column to go to is still the one of before, and where that was past its line the cursor sticks to the ends
+    if length: int = CursorLimit(m, m.y); m.x != length {
+        m.want_x, m.want_length = m.x, length
+    }
     m.y = clamp(m.y + by, 0, m.lines - 1)
-    m.x = m.want_x if m.rectangle && m.selecting else min(m.want_x, CursorLimit(m, m.y))   // a rectangle goes past the ends of lines
+    m.x = m.want_x
+    if end: int = CursorLimit(m, m.y); (m.x >= m.want_length && m.x != end) || m.x > end {
+        m.x = end
+    }
+    if OnTail(m, m.x, m.y) {
+        m.x -= 1
+    }
 }
 
-// Moves the view, the cursor staying in the same row of it.
+// A movement along the text that left the view: it is scrolled there line by line as by up and down, which sets the column they keep.
 @(private)
-CopyScroll :: proc(m: ^CopyMode, rows: int, by: int) {
+CopyAcquire :: proc(m: ^CopyMode, rows: int, from_x: int, from_y: int) {
+    x, y := m.x, m.y
+    if y >= m.top && y < m.top + rows {
+        return
+    }
+    m.x, m.y = from_x, from_y
+    for y < m.top && m.top > 0 {
+        CopyScroll(m, rows, -1, false)
+    }
+    for y >= m.top + rows && m.top < m.lines - rows {
+        CopyScroll(m, rows, 1, false)
+    }
+    m.x, m.y = x, y
+}
+
+// Moves the view, the cursor staying in the same row of it. A page that cannot be turned whole takes the cursor that far in the view instead (tmux's
+// `window_copy_pageup1`); a scroll by a line at either end does nothing.
+@(private)
+CopyScroll :: proc(m: ^CopyMode, rows: int, by: int, page: bool) {
+    row: int = m.y - m.top
     top: int = clamp(m.top + by, 0, max(m.lines - rows, 0))
-    moved: int = top - m.top
+    if page && top != m.top + by {
+        row = clamp(row + by, 0, rows - 1)
+    }
     m.top = top
-    CopyVertical(m, moved if moved != 0 else by)         // at either end the cursor moves instead
+    CopyVertical(m, top + row - m.y)
 }
 
 // ---- words ---------------------------------------------------------------------------------------------------------------------------------------------
@@ -614,10 +651,17 @@ CopySearch :: proc(m: ^CopyMode, rows: int, backward: bool, wrap: bool, vi: bool
             if !vi && !backward {
                 m.x = min(MatchEnd(m, line, at, len(wanted)), m.columns - 1)
             }
-            m.want_x = m.x
-            // a match out of sight is shown in the middle
+            // tmux's `window_copy_scroll_to`: a match out of sight is shown a quarter of the pane above the bottom, near either end of the text at that end
             if m.y < m.top || m.y >= m.top + rows {
-                m.top = m.y - rows / 2
+                gap: int = rows / 4
+                switch {
+                case m.y < rows:
+                    m.top = 0
+                case m.y > m.lines - gap:
+                    m.top = m.lines - rows
+                case:
+                    m.top = m.y + gap - rows
+                }
             }
             return true
         }
@@ -642,7 +686,6 @@ CopyCommand :: proc(c: ^CommandContext, p: ^Pane, name: string, argument: string
         vi = value == "vi"
     }
     separators: string = OptionText(&c.session.options, "word-separators")
-    vertical: bool
     page: int = rows - 2 if rows > 2 else 1
     // which commands take the highlight of the matches away (the `clear` of tmux's command table): moving does in emacs and not in vi, a search puts it back
     switch name {
@@ -655,6 +698,7 @@ CopyCommand :: proc(c: ^CommandContext, p: ^Pane, name: string, argument: string
     case:
         m.marked = false
     }
+    old_x, old_y := m.x, m.y
     switch name {
     case "cancel":
         CopyModeLeave(p)
@@ -669,10 +713,8 @@ CopyCommand :: proc(c: ^CommandContext, p: ^Pane, name: string, argument: string
         }
     case "cursor-up":
         CopyVertical(m, -1)
-        vertical = true
     case "cursor-down":
         CopyVertical(m, 1)
-        vertical = true
     case "start-of-line":
         m.x = 0
     case "end-of-line":
@@ -683,25 +725,21 @@ CopyCommand :: proc(c: ^CommandContext, p: ^Pane, name: string, argument: string
             m.x += 1
         }
     case "page-up", "halfpage-up":
-        CopyScroll(m, rows, -(page if name == "page-up" else max(rows / 2, 1)))
-        vertical = true
+        CopyScroll(m, rows, -(page if name == "page-up" else max(rows / 2, 1)), true)
     case "page-down", "halfpage-down":
         if m.exit_at_bottom && m.top >= m.lines - rows {
             CopyModeLeave(p)
             return true
         }
-        CopyScroll(m, rows, page if name == "page-down" else max(rows / 2, 1))
-        vertical = true
+        CopyScroll(m, rows, page if name == "page-down" else max(rows / 2, 1), true)
     case "scroll-up":
-        CopyScroll(m, rows, -1)
-        vertical = true
+        CopyScroll(m, rows, -1, false)
     case "scroll-down":
         if m.exit_at_bottom && m.top >= m.lines - rows {
             CopyModeLeave(p)
             return true
         }
-        CopyScroll(m, rows, 1)
-        vertical = true
+        CopyScroll(m, rows, 1, false)
     case "history-top":
         m.x, m.y = 0, 0
     case "history-bottom":
@@ -807,13 +845,14 @@ CopyCommand :: proc(c: ^CommandContext, p: ^Pane, name: string, argument: string
             c.message = fmt.tprintf("no match: %s", string(m.search[:m.search_length]))
             return false
         }
-        m.marked = true
+        m.marked, m.found = true, CopyCount(m)
     case "search-again", "search-reverse":
         if m.search_length > 0 && !CopySearch(m, rows, m.search_backward != (name == "search-reverse"), OptionNumber(options, "wrap-search") != 0, vi) {
             c.message = fmt.tprintf("no match: %s", string(m.search[:m.search_length]))
             return false
         }
         m.marked = m.search_length > 0
+        m.found = CopyCount(m)
     case "jump-forward", "jump-backward", "jump-to-forward", "jump-to-backward":
         if argument != "" {
             m.jump_to, _ = utf8.decode_rune_in_string(argument)
@@ -848,8 +887,7 @@ CopyCommand :: proc(c: ^CommandContext, p: ^Pane, name: string, argument: string
         }
     case "cursor-centre-vertical":
         m.y = m.top + rows / 2
-        vertical = true
-        m.x = min(m.want_x, CursorLimit(m, min(m.y, m.lines - 1)))
+        m.x = min(m.x, CursorLimit(m, min(m.y, m.lines - 1)))
     case "cursor-centre-horizontal":
         m.x = min(p.vt.columns / 2, CursorLimit(m, m.y))
     case "next-matching-bracket":
@@ -860,10 +898,13 @@ CopyCommand :: proc(c: ^CommandContext, p: ^Pane, name: string, argument: string
         c.message = fmt.tprintf("unknown copy mode command: %s", name)
         return false
     }
-    CopyFollow(m, rows)
-    if !vertical {
-        m.want_x = m.x
+    switch name {
+    // the commands tmux ends with `window_copy_acquire_cursor_up`/`down`
+    case "start-of-line", "end-of-line", "back-to-indentation", "cursor-left", "cursor-right", "next-word", "next-space", "next-word-end", "next-space-end",
+         "previous-word", "previous-space", "jump-forward", "jump-backward", "jump-to-forward", "jump-to-backward", "jump-again", "jump-reverse":
+        CopyAcquire(m, rows, old_x, old_y)
     }
+    CopyFollow(m, rows)
     return true
 }
 
@@ -879,6 +920,21 @@ CopyToClipboard :: proc(c: ^CommandContext, text: string) {
 
 // ---- drawing -------------------------------------------------------------------------------------------------------------------------------------------
 
+// `copy-mode-position-format` on the first row: at the right when it says `align=right`, else at the left; a text wider than the pane is not shown.
+@(private)
+CopyPositionDraw :: proc(t: ^tui.Tui, area: tui.Rect, format: string, ctx: FormatContext, style: tui.Style) {
+    shown: strings.Builder = strings.builder_make(context.temp_allocator)
+    for segment in StyleSegments(FormatExpand(ctx, format), {}) {
+        strings.write_string(&shown, segment.text)
+    }
+    text: string = strings.to_string(shown)
+    width: int = tui.TuiTextWidth(text)
+    if width == 0 || width > area.width {
+        return
+    }
+    tui.TuiText(t, area.x + (area.width - width if strings.contains(format, "align=right") else 0), area.y, text, style)
+}
+
 // The styles of the `copy-mode-*-style` options.
 CopyStyles :: struct {
     selection, match, current, mark, position: tui.Style,
@@ -893,6 +949,27 @@ CopyStylesOf :: proc(options: ^Options, ctx: FormatContext) -> CopyStyles {
         mark = StyleOption(options, ctx, "copy-mode-mark-style", {}),
         position = StyleOption(options, ctx, "copy-mode-position-style", {}),
     }
+}
+
+// The matches of the search in all lines (not overlapping).
+@(private)
+CopyCount :: proc(m: ^CopyMode) -> (found: int) {
+    wanted, ignore_case := SearchWanted(m)
+    if len(wanted) == 0 {
+        return
+    }
+    for line in 0 ..< m.lines {
+        runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+        runes, _ := LineRunes(m, line, ignore_case)
+        for at := 0; at <= len(runes) - len(wanted); {
+            if RunesStartWith(runes[at:], wanted) {
+                found, at = found + 1, at + len(wanted)
+            } else {
+                at += 1
+            }
+        }
+    }
+    return
 }
 
 // Highlights the matches of the search in the cells of a line; the one at the cursor is the current one (tmux's `window_copy_update_style`: in emacs after a
@@ -921,7 +998,7 @@ CopyMarkMatches :: proc(m: ^CopyMode, line: int, cells: []tui.Cell, styles: Copy
 }
 
 // The pane in copy mode: the lines in view, the selection, how far up it is (top right) and the cursor.
-CopyDraw :: proc(p: ^Pane, t: ^tui.Tui, area: tui.Rect, styles: CopyStyles, vi: bool, show_cursor: bool) {
+CopyDraw :: proc(p: ^Pane, t: ^tui.Tui, area: tui.Rect, styles: CopyStyles, ctx: FormatContext, vi: bool, show_cursor: bool) {
     m: ^CopyMode = p.copy
     rows: int = min(area.height, p.vt.rows)
     columns: int = min(area.width, m.columns)
@@ -963,9 +1040,8 @@ CopyDraw :: proc(p: ^Pane, t: ^tui.Tui, area: tui.Rect, styles: CopyStyles, vi: 
         }
         vt_lib.VtDrawRow(&p.vt, t, cells, area.x, area.y + row)
     }
-    position: string = fmt.tprintf("[%d/%d]", max(m.history - m.top, 0), m.history)
-    if !m.hide_position && len(position) < area.width {
-        tui.TuiText(t, area.x + area.width - len(position), area.y, position, styles.position)
+    if !m.hide_position && ctx.window != nil {
+        CopyPositionDraw(t, area, OptionText(&ctx.window.options, "copy-mode-position-format"), ctx, styles.position)
     }
     if show_cursor && m.x < area.width {
         tui.TuiCursor(t, area.x + m.x, area.y + m.y - m.top, true)
@@ -1276,7 +1352,7 @@ CopyHighlightTest :: proc(t: ^testing.T) {
         w: ^Window = s.current
         p: ^Pane = WindowActive(w)
         keys, _ := OptionShow(&w.options, "mode-keys")
-        CopyDraw(p, &screen, {0, 0, 20, 3}, CopyStylesOf(&w.options, {s, w, 0}), keys == "vi", false)
+        CopyDraw(p, &screen, {0, 0, 20, 3}, CopyStylesOf(&w.options, {s, w, 0}), {s, w, 0}, keys == "vi", false)
         letters: [10]byte
         for &letter, x in letters {
             switch tui.TuiCellAt(&screen, x, 0).style.bg {
@@ -1298,7 +1374,7 @@ CopyHighlightTest :: proc(t: ^testing.T) {
     }
     testing.expect(t, CommandRunText(&c, "send-keys -X cursor-left ; send-keys -X cursor-left"), c.message)
     testing.expect_value(t, p.copy.x, 6)
-    testing.expect(t, CommandRunText(&c, "send-keys -X start-of-line"), c.message)
+    testing.expect(t, CommandRunText(&c, "send-keys -X start-of-line ; send-keys -X toggle-position"), c.message)    // it would cover the line
     Painted(t, &c, s, "", "..........")
     // from the first column the first match found is the next one; no capitals: both writings match
     Painted(t, &c, s, "send-keys -X search-forward ab", "mm.cc...mm")
@@ -1321,4 +1397,67 @@ CopyHighlightTest :: proc(t: ^testing.T) {
     testing.expect(t, CommandRunText(&c, "send-keys -X search-backward ab ; send-keys -X search-reverse"), c.message)
     testing.expect_value(t, p.copy.x, 2)
     Painted(t, &c, s, "", "kk.mm...mm")                              // searched down last, whatever `search_backward` says
+
+    // the position says how many matches the last search found, also when they are no longer highlighted (tmux keeps the number)
+    format: string = "#{scroll_position}/#{history_size} #{?search_count,#{search_count},-}"
+    testing.expect_value(t, FormatExpand({s, s.current, 0}, format), "0/0 3")
+    testing.expect(t, CommandRunText(&c, "send-keys -X cursor-left"), c.message)    // emacs: moving takes them away
+    testing.expect_value(t, FormatExpand({s, s.current, 0}, format), "0/0 3")
+    testing.expect_value(t, FormatExpand({s, s.current, 0}, "#{search_present}"), "0")
+}
+
+// Up and down as tmux 3.6 does them: the column is kept over short lines, and from the end of a line that was never left from before it the cursor stays at the ends.
+@(test)
+CopyColumnTest :: proc(t: ^testing.T) {
+    when ODIN_OS == .Windows {
+        command: []string = {"cmd", "/c", "ping -n 30 127.0.0.1 >nul"}
+    } else {
+        command: []string = {"/bin/sh", "-c", "sleep 30"}
+    }
+    sv: Server
+    ServerInit(&sv, context.allocator)
+    sv.command, sv.history_lines = command, 10
+    defer ServerDestroy(&sv)
+    c: CommandContext = {server = &sv}
+    testing.expect(t, CommandRunText(&c, "new-session -d -x 20 -y 4"), c.message)
+    p: ^Pane = WindowActive(sv.sessions[0].current)
+    vt_lib.VtWrite(&p.vt, transmute([]byte)string("\e[H\e[2Jabcdefghij\r\nab\r\nabcdefghijklmn\r\nabcdef"))
+    testing.expect(t, CommandRunText(&c, "copy-mode ; send-keys -X history-top"), c.message)
+
+    Run :: proc(t: ^testing.T, c: ^CommandContext, p: ^Pane, command: string, x: int, loc := #caller_location) {
+        testing.expect(t, CommandRunText(c, fmt.tprintf("send-keys -X %s", command)), c.message, loc = loc)
+        testing.expect_value(t, p.copy.x, x, loc = loc)
+    }
+    Run(t, &c, p, "end-of-line", 10)
+    Run(t, &c, p, "cursor-down", 2)                                  // nothing was stored yet: the end
+    Run(t, &c, p, "cursor-down", 14)
+    Run(t, &c, p, "cursor-up", 2)
+    Run(t, &c, p, "start-of-line", 0)
+    for _ in 0 ..< 8 {
+        CommandRunText(&c, "send-keys -X cursor-up ; send-keys -X cursor-down")
+    }
+    Run(t, &c, p, "cursor-up", 0)
+    for column in 1 ..= 5 {
+        Run(t, &c, p, "cursor-right", column)
+    }
+    Run(t, &c, p, "cursor-down", 2)                                  // a short line cuts the column
+    Run(t, &c, p, "cursor-down", 5)                                  // and does not forget it
+    // no history, so a page cannot turn: the cursor goes a page up instead, and a scroll by a line does nothing
+    testing.expect_value(t, p.copy.y, 2)
+    Run(t, &c, p, "page-up", 5)
+    testing.expect_value(t, p.copy.y, 0)
+    Run(t, &c, p, "scroll-up", 5)
+    testing.expect_value(t, p.copy.y, 0)
+    Run(t, &c, p, "halfpage-down", 5)
+    testing.expect_value(t, p.copy.y, 2)
+
+    // a movement along the text that leaves the view scrolls there as up and down do, and so changes the column they keep
+    testing.expect(t, CommandRunText(&c, "send-keys -X cancel ; resize-window -y 2 ; copy-mode ; send-keys -X history-top"), c.message)
+    Run(t, &c, p, "cursor-down", 0)
+    Run(t, &c, p, "cursor-down", 0)
+    Run(t, &c, p, "cursor-right", 1)
+    Run(t, &c, p, "cursor-up", 1)                                    // the first row of the view, the column kept is 1
+    Run(t, &c, p, "cursor-left", 0)
+    Run(t, &c, p, "cursor-left", 10)                                 // up out of the view, from column 0
+    Run(t, &c, p, "cursor-down", 0)
 }

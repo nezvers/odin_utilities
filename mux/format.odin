@@ -1044,7 +1044,17 @@ FormatFind :: proc(ctx: FormatContext, name: string) -> (value: string, ok: bool
         case "pane_dead_time":
             return fmt.tprintf("%d", p.dead_time) if p.dead else "", true
         case "history_size":
-            return fmt.tprintf("%d", vt_lib.VtHistoryCount(&p.vt)), true
+            return fmt.tprintf("%d", p.copy.history if p.copy != nil else vt_lib.VtHistoryCount(&p.vt)), true
+        case "scroll_position":
+            return fmt.tprintf("%d", max(p.copy.history - p.copy.top, 0)) if p.copy != nil else "", true
+        case "search_present":
+            return Flag(p.copy.marked) if p.copy != nil else "", true
+        case "search_timed_out":
+            return "0" if p.copy != nil else "", true
+        case "search_count":
+            return fmt.tprintf("%d", p.copy.found) if p.copy != nil && p.copy.found > 0 else "", true
+        case "search_count_partial":
+            return "0" if p.copy != nil && p.copy.found > 0 else "", true
         case "history_limit":
             return fmt.tprintf("%d", p.history_lines), true
         case "history_bytes":
