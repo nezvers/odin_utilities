@@ -179,11 +179,12 @@ Run :: proc() -> int {
         if quit || context_.home == nil {
             break
         }
+        mux.PopupPump(&context_, screen.columns, screen.rows)
         mux.MouseTick(&context_)
         mux.PaneNumbersTick(&context_.numbers)
         tui.TuiMouse(&screen, mux.OptionNumber(&context_.home.options, "mouse") != 0)
         tui.TuiClear(&screen)
-        mux.SessionDraw(context_.home, &screen, startup_message, &context_.prompt, &context_.tree, &context_.numbers, &context_.menu)
+        mux.SessionDraw(context_.home, &screen, startup_message, &context_.prompt, &context_.tree, &context_.numbers, &context_.menu, &context_.popup)
         tui.TuiPresent(&screen)
         free_all(context.temp_allocator)
         if seconds > 0 && time.duration_seconds(time.since(started)) > seconds {
@@ -195,6 +196,7 @@ Run :: proc() -> int {
         }
     }
     rows: int = screen.rows
+    mux.PopupClose(&context_)
     mux.SessionDestroy(&session)
     tui.TuiClose(&screen)
     if seconds > 0 {

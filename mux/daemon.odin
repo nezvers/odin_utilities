@@ -98,6 +98,7 @@ DaemonDestroy :: proc(d: ^Daemon) {
 DaemonDrop :: proc(d: ^Daemon, slot: int) {
     client: ^DaemonClient = d.clients[slot]
     d.server.client_homes[slot] = nil
+    PopupClose(&client.ctx)
     if client.attached {
         tui.TuiClose(&client.screen)
         tui.MemoryBackendDestroy(&client.memory)
@@ -157,6 +158,7 @@ DaemonUnattached :: proc(d: ^Daemon, home: ^Session) {
 DaemonLeave :: proc(d: ^Daemon, slot: int, message: string) {
     client: ^DaemonClient = d.clients[slot]
     left: ^Session = client.ctx.home if client.attached else nil
+    PopupClose(&client.ctx)
     if client.attached {
         tui.TuiClose(&client.screen)                     // the modes it set are taken back on the client's terminal
         DaemonFlushScreen(client)
@@ -501,7 +503,7 @@ DaemonDraw :: proc(client: ^DaemonClient) {
     client.drawn_at = Now()
     home: ^Session = client.ctx.home
     tui.TuiClear(&client.screen)
-    SessionDraw(home, &client.screen, client.message, &client.ctx.prompt, &client.ctx.tree, &client.ctx.numbers, &client.ctx.menu)
+    SessionDraw(home, &client.screen, client.message, &client.ctx.prompt, &client.ctx.tree, &client.ctx.numbers, &client.ctx.menu, &client.ctx.popup)
     tui.TuiPresent(&client.screen)
     DaemonFlushScreen(client)
     DaemonTitle(client, home)
@@ -592,6 +594,9 @@ DaemonStep :: proc(d: ^Daemon, redraw_all: bool) -> bool {
                 DaemonSetMessage(d, client, "")
             }
             if PaneNumbersTick(&client.ctx.numbers) {
+                client.dirty = true
+            }
+            if PopupPump(&client.ctx, client.ctx.columns, client.ctx.rows) {
                 client.dirty = true
             }
             if MouseTick(&client.ctx) {

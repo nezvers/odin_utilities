@@ -15,6 +15,10 @@ ClientKey :: proc(c: ^CommandContext, key: tui.Key, prefix: ^bool) -> bool {
     if c.home == nil {
         return c.quit
     }
+    if c.popup.pane != nil {
+        PopupKey(c, key)
+        return c.quit
+    }
     // an answered `command-prompt -N` leaves the key to be handled
     if c.prompt.kind != .NONE && !PromptKey(c, key) {
         return c.quit
@@ -106,6 +110,12 @@ ClientShow :: proc(c: ^CommandContext, message: string) -> string {
 // Text pasted at the client: into the open prompt, else to the active pane.
 ClientPaste :: proc(c: ^CommandContext, text: string) {
     if c.home == nil {
+        return
+    }
+    if c.popup.pane != nil {
+        if !c.popup.pane.exited {
+            PanePaste(c.popup.pane, text)
+        }
         return
     }
     if c.prompt.kind != .NONE {
@@ -224,7 +234,7 @@ StatusParts :: proc(s: ^Session, columns: int) -> []StatusPart {
 
 // The session on the screen: the current window and under it the status line as tmux's formats and styles say. An open prompt, else `message`, takes the
 // status line's place, in `message-style`.
-SessionDraw :: proc(s: ^Session, t: ^tui.Tui, message: string, prompt: ^Prompt = nil, tree: ^Tree = nil, numbers: ^PaneNumbers = nil, menu: ^Menu = nil) {
+SessionDraw :: proc(s: ^Session, t: ^tui.Tui, message: string, prompt: ^Prompt = nil, tree: ^Tree = nil, numbers: ^PaneNumbers = nil, menu: ^Menu = nil, popup: ^Popup = nil) {
     message := message
     question: string
     if tree != nil && tree.open {
@@ -237,8 +247,13 @@ SessionDraw :: proc(s: ^Session, t: ^tui.Tui, message: string, prompt: ^Prompt =
         }
     }
     asking: bool = prompt != nil && prompt.kind != .NONE
-    defer if menu != nil {
-        MenuDraw(menu, s, t)                             // over everything
+    defer {                                              // over everything
+        if popup != nil {
+            PopupDraw(popup, s, t)
+        }
+        if menu != nil {
+            MenuDraw(menu, s, t)
+        }
     }
     if question != "" {
         message = question
