@@ -138,7 +138,7 @@ Ctrl+B then `z` (`resize-pane -Z`) gives the active pane the whole window and ba
 
 ### Command prompt and questions
 
-Ctrl+B then `:` opens a line at the bottom for any command (Left/Right, Home/End, Ctrl+U/K/W, Up/Down for what was typed before, Enter, Escape). `,` renames the window, `$` the session, `'` asks for a window number; `x` and `&` ask before they kill a pane or window. In a configuration, as in tmux: `command-prompt [-1] [-p "a,b"] [-I "a,b"] "template"` (`%%`, `%1`.. are the answers) and `confirm-before [-y] [-c key] [-p "question"] command`. The command is one quoted word or a `{ }` block. Only the first line of an answer such as `list-windows` is shown.
+Ctrl+B then `:` opens a line at the bottom for any command (Left/Right, Home/End, Ctrl+U/K/W, Up/Down for what was typed before, Enter, Escape). `,` renames the window, `$` the session, `'` asks for a window number; `x` and `&` ask before they kill a pane or window. In a configuration, as in tmux: `command-prompt [-1] [-p "a,b"] [-I "a,b"] "template"` (`%%`, `%1`.. are the answers) and `confirm-before [-y] [-c key] [-p "question"] command`. The command is one quoted word or a `{ }` block. Only the first line of an answer such as `list-windows` is shown. `set -s history-file ~/.mux_history` keeps what was typed between runs of the server.
 
 ### What a pane runs
 
@@ -179,6 +179,6 @@ Every option of tmux 3.6 can be set and shown, so that a tmux configuration load
 | What programs may do | `allow-passthrough`, `allow-rename`, `allow-set-title`, `alternate-screen`, `scroll-on-clear`, `focus-events`, `input-buffer-size`, `variation-selector-always-wide` |
 | Sizes with several clients | `other-pane-width`, `other-pane-height` |
 | Scrollbars, menus (there are no scrollbars) | `pane-scrollbars`, `pane-scrollbars-style`, `pane-scrollbars-position`, `menu-border-lines` |
-| Other | `automatic-rename-format`, `default-client-command`, `editor`, `history-file`, `prompt-history-limit`, `message-limit`, `lock-command`, `lock-after-time` |
+| Other | `automatic-rename-format`, `default-client-command`, `editor`, `prompt-history-limit`, `message-limit`, `lock-command`, `lock-after-time` |
 
 Partly done: `destroy-unattached` acts when a client detaches or goes away, not when it switches to another session; `remain-on-exit` raises no `pane-died` hook; an ended program has no `pane_dead_signal`.

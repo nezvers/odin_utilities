@@ -1,6 +1,8 @@
 package mux
 
 import "core:fmt"
+import "core:os"
+import "core:path/filepath"
 import "core:strings"
 import "core:testing"
 import "core:unicode/utf8"
@@ -521,6 +523,63 @@ PromptHistoryAdd :: proc(sv: ^Server, line: string) {
     sv.history_count += 1
 }
 
+// The file `history-file` names: an absolute path, or `~/` under the home folder (as tmux; anything else is no file).
+@(private)
+PromptHistoryPath :: proc(sv: ^Server) -> (path: string, ok: bool) {
+    text: string = OptionText(&sv.global, "history-file")
+    switch {
+    case text == "":
+        return "", false
+    case strings.has_prefix(text, "~/"):
+        home: string = os.get_env("USERPROFILE" if ODIN_OS == .Windows else "HOME", context.temp_allocator)
+        if home == "" {
+            return "", false
+        }
+        return fmt.tprintf("%s%s", home, text[1:]), true
+    case filepath.is_abs(text) || text[0] == '/':
+        return text, true
+    }
+    return "", false
+}
+
+// Reads the lines of `history-file` into the history (`type:text`; a line without a known type is a command, as in old tmux files). Only the command
+// prompt has a history here, the other types of tmux (search, target, window-target) are left out, and so out of the file when it is saved again.
+PromptHistoryLoad :: proc(sv: ^Server) {
+    path, ok := PromptHistoryPath(sv)
+    if !ok {
+        return
+    }
+    data, error := os.read_entire_file(path, context.temp_allocator)
+    if error != nil {
+        return
+    }
+    for line in strings.split_lines(string(data), context.temp_allocator) {
+        text: string = line
+        if colon := strings.index_byte(line, ':'); colon >= 0 {
+            switch line[:colon] {
+            case "command":
+                text = line[colon + 1:]
+            case "search", "target", "window-target":
+                continue
+            }
+        }
+        PromptHistoryAdd(sv, text)
+    }
+}
+
+// Writes the history back (at the end of the server, as tmux does).
+PromptHistorySave :: proc(sv: ^Server) {
+    path, ok := PromptHistoryPath(sv)
+    if !ok {
+        return
+    }
+    out: strings.Builder = strings.builder_make(context.temp_allocator)
+    for line in sv.history[:sv.history_count] {
+        fmt.sbprintfln(&out, "command:%s", line)
+    }
+    _ = os.write_entire_file(path, transmute([]byte)strings.to_string(out))
+}
+
 PromptHistoryDestroy :: proc(sv: ^Server) {
     for line in sv.history[:sv.history_count] {
         delete(line, sv.allocator)
@@ -831,6 +890,25 @@ PromptViTest :: proc(t: ^testing.T) {
     Line(t, &c, "\e", "qab", 1)
     Keys(&c, "q")
     testing.expect_value(t, c.prompt.kind, PromptKind.NONE)
+}
+
+@(test)
+PromptHistoryFileTest :: proc(t: ^testing.T) {
+    temp, _ := os.temp_dir(context.temp_allocator)
+    path: string = fmt.tprintf("%s/mux_history_test.txt", temp)
+    defer os.remove(path)
+    _ = os.write_entire_file(path, transmute([]byte)string("command:old one\nsearch:skipped\nplain line\n"))
+    sv: Server
+    ServerInit(&sv, context.allocator)
+    bindings: Bindings
+    c: CommandContext = {server = &sv, bindings = &bindings}
+    testing.expect(t, CommandRunText(&c, fmt.tprintf("set -s history-file '%s'", path)), c.message)
+    PromptHistoryLoad(&sv)
+    testing.expect_value(t, sv.history_count, 2)
+    PromptHistoryAdd(&sv, "new one")
+    ServerDestroy(&sv)                                   // saves
+    data, _ := os.read_entire_file(path, context.temp_allocator)
+    testing.expect_value(t, string(data), "command:old one\ncommand:plain line\ncommand:new one\n")
 }
 
 @(test)

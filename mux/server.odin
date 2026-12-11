@@ -359,6 +359,7 @@ ServerDestroy :: proc(sv: ^Server) {
     }
     JobsDestroy(sv)                                      // after the panes: their pipes are closed
     WaitsDestroy(sv)
+    PromptHistorySave(sv)
     OptionsDestroy(&sv.global)
     EnvironmentDestroy(&sv.environment)
     PromptHistoryDestroy(sv)

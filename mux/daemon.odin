@@ -82,6 +82,7 @@ DaemonInit :: proc(d: ^Daemon, name: string, command: []string, history_lines: i
             fmt.sbprintfln(&d.config_errors, "%s: no such file", config)
         }
     }
+    PromptHistoryLoad(&d.server)                         // after the configuration, which sets the file
     return "", true
 }
 
