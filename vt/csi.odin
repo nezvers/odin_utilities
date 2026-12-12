@@ -337,6 +337,10 @@ PrivateMode :: proc(v: ^Vt, number: int, on: bool) {
 // The alternate screen (full screen programs): `save` is 1049, which also keeps the cursor and clears the screen it shows.
 @(private)
 SwitchScreen :: proc(v: ^Vt, to_alt: bool, save: bool) {
+    // refused both ways: leaving a screen that was never entered would take the cursor to a stale saved place
+    if v.no_alternate && !v.in_alt {
+        return
+    }
     if to_alt == v.in_alt {
         return
     }

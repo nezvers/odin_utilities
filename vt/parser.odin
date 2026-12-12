@@ -635,3 +635,19 @@ ScrollOnClearTest :: proc(t: ^testing.T) {
     VtWrite(&s.v, transmute([]byte)string("five\x1b[J\x1b[?1049hsix\x1b[2J\x1b[?1049l"))
     testing.expect_value(t, s.v.history_count, 4)
 }
+
+@(test)
+NoAlternateTest :: proc(t: ^testing.T) {
+    s: TestVt
+    TestInit(&s)
+    s.v.no_alternate = true
+    VtWrite(&s.v, transmute([]byte)string("one\x1b[?1049h two\x1b[?1049l three\x1b[?47h!"))
+    testing.expect(t, !s.v.in_alt)
+    testing.expect_value(t, VtRowText(&s.v, 0), "one two three!")
+    // turned off while a program is on the alternate screen: it can still leave it
+    s.v.no_alternate = false
+    VtWrite(&s.v, transmute([]byte)string("\x1b[?1049h"))
+    s.v.no_alternate = true
+    VtWrite(&s.v, transmute([]byte)string("\x1b[?1049l"))
+    testing.expect(t, !s.v.in_alt)
+}
