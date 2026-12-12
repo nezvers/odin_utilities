@@ -872,7 +872,7 @@ ScreenInput :: proc(area: tui.Rect, asking: bool) {
     ui: ^widgets.Ui = &scr.ui
     tui.TuiText(&scr.terminal, area.x, area.y, PROMPT, ui.theme.accent)
     typing: tui.Rect = {area.x + 2, area.y, area.width - 2, area.height}
-    options: widgets.TextAreaOptions = {placeholder = "type a message, or --help"}
+    options: widgets.TextAreaOptions = {placeholder = "a line for your agent or the shell, @name to chat, --help"}
     from: int
     for {
         index: int = NextSpecial(from, asking)
@@ -935,6 +935,9 @@ InputSpecial :: proc(key: tui.Key, asking: bool) -> bool {
         return ScreenTab(key.modifiers == {.SHIFT})
     case key.code == .ESCAPE && key.modifiers == {} && PopupVisible():
         scr.hidden_hash = scr.cand_hash
+        return true
+    case key.code == .ESCAPE && key.modifiers == {} && !asking && terminal_job.active:
+        TerminalStop()
         return true
     case key.code == .ESCAPE && key.modifiers == {} && !asking && scr.busy:
         ai.SessionInterrupt(session)                     // as in Claude Code

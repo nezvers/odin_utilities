@@ -7,7 +7,7 @@
 //                  [--listen mentions|all|none] [--agent-trust ask|members|name,name] [--allow-remote-agent]
 //
 // The first one to open a channel hosts it; the others find it by the channel name on the same computer or network. Over the
-// internet one pastes the code of the other (--code shows yours). Without --agent this is a plain chat: what you type goes to the group.
+// internet one pastes the code of the other (--code shows yours). What you type goes to the group only with @name, --to or --everybody.
 // With an agent (--agent at the start, or --spawn later) what you type goes to YOUR agent only, and the agent talks to the group by itself
 // when it has something to say; to speak to everybody yourself use --everybody. Lines typed here:
 //   hello                        to your agent (no agent: to all members)      --everybody hello   to all members
@@ -968,6 +968,7 @@ Loop :: proc(m: ^ai.Messenger) {
             }
         }
         ai.SessionUpdate(session, now)
+        TerminalUpdate(now)
         for {
             out, ok := ai.SessionPoll(session)
             if !ok {
@@ -1214,7 +1215,12 @@ Command :: proc(m: ^ai.Messenger, raw: string, now: i64) {
     }
     switch {
     case line == "":
+    case line == "--stop":
+        TerminalStop()
     case line == "--quit":
+        if terminal_job.active {
+            TerminalStop()
+        }
         ai.SessionClose(session, now)
         if !idle { ai.MessengerClose(m) }
         Exit(0)
@@ -1675,10 +1681,28 @@ ShowSession :: proc(out: ^ai.SessionOut) {
     }
 }
 
-// A line for your agent, or for the group when there is none.
+// A typed line that is no command: a message when it starts with `@name`, else for the agent that works here (yours or a borrowed one), else a
+// command for this device's shell. It reaches the group only by `@name`, `--to` or `--everybody`.
 Plain :: proc(m: ^ai.Messenger, text: string, now: i64) {
-    if !ai.SessionLine(session, text, now) {
+    if strings.trim_space(text) == "" {
+        return
+    }
+    names: [dynamic]string = make([dynamic]string, context.temp_allocator)
+    for id in 0 ..< ai.MAX_MEMBERS {
+        if name := ai.MessengerName(m, u8(id)); name != "" && u8(id) != ai.MessengerSelf(m) {
+            append(&names, name)
+        }
+    }
+    switch {
+    case AddressedTo(text, names[:]):
         Say(m, ai.ALL, text, now)
+    case ai.SessionLine(session, text, now):
+    case session.embed.lend == .ACTIVE:                  // the agent here works for somebody else: neither for it nor for the shell
+        Info("your agent is lent out, so that line went nowhere: @name, --to name or --everybody sends a message")
+    case text[0] == '@':
+        Info("nobody of that name is here (see --who): nothing was sent")
+    case:
+        TerminalRun(text)
     }
 }
 
