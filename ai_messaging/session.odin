@@ -256,6 +256,9 @@ SessionThought :: proc(s: ^Session, text: string) {
 // Stops what the agent is working on (your own, the one you lent, or the one you borrowed); false when nothing is.
 SessionInterrupt :: proc(s: ^Session) -> bool {
     e: ^Embed = &s.embed
+    if s.share.view == .ACTIVE && s.share.working {
+        return EmbedPost(s, s.share.host, .SHARE_STOP, 0, "")
+    }
     if e.borrow == .ACTIVE && e.working {
         // what it asked for here is dropped too, then the lender is told
         if e.shell.active {
@@ -1297,6 +1300,7 @@ StatusAnswers :: proc(asked: AgentAction, note: string) -> bool {
 SessionUpdate :: proc(s: ^Session, now_ms: i64) {
     RemoteUpdate(s, now_ms)
     EmbedUpdate(s, now_ms)
+    ShareStatus(s, now_ms)
     LogTick(&s.log, now_ms)
     PermissionUpdate(s, now_ms)
     // what the agent's tools ask for
@@ -1349,8 +1353,12 @@ SessionUpdate :: proc(s: ^Session, now_ms: i64) {
         case .NONE:
         case .THOUGHT:
             SessionThought(s, text)
-            if s.embed.lend == .ACTIVE && s.embed.watched {
-                EmbedPost(s, s.embed.guest, .THOUGHT, 0, text)
+            if s.embed.lend == .ACTIVE {
+                if s.embed.watched {
+                    EmbedPost(s, s.embed.guest, .THOUGHT, 0, text)
+                }
+            } else {
+                ShareThought(s, text)
             }
         case .READY:
             if s.ready {
