@@ -124,6 +124,47 @@ WantsMouse :: proc(p: ^Pane) -> bool {
     return p.copy == nil && vt_lib.VtModes(&p.vt) & {.MOUSE_CLICK, .MOUSE_DRAG, .MOUSE_ANY} != {}
 }
 
+// Does the client's terminal have to report the mouse: the `mouse` option, or else the program it types to asked for it (as tmux, which passes the
+// mouse to such a program also with the option off).
+ClientWantsMouse :: proc(c: ^CommandContext) -> bool {
+    s: ^Session = c.home
+    if s == nil {
+        return false
+    }
+    if OptionNumber(&s.options, "mouse") != 0 {
+        return true
+    }
+    if c.popup.pane != nil {
+        return WantsMouse(c.popup.pane)
+    }
+    return s.current.count > 0 && WantsMouse(WindowActive(s.current))
+}
+
+// With `mouse` off the multiplexer does nothing of its own with it: a report goes to the active pane, when its program asked and the pointer is on it.
+@(private)
+MousePassThrough :: proc(c: ^CommandContext, mouse: tui.Mouse) -> bool {
+    s: ^Session = c.home
+    if c.popup.pane != nil {
+        PopupMouse(c, mouse)
+        return true
+    }
+    w: ^Window = s.current
+    if w.count == 0 || c.menu.open || c.tree.open || !WantsMouse(WindowActive(w)) {
+        return false
+    }
+    rows: int = c.rows if c.rows > 0 else s.rows + StatusRows(s)
+    off_x, off_y := WindowOffset(w, c.columns, rows - StatusRows(s))
+    inside := mouse
+    inside.x += off_x
+    inside.y += off_y - (StatusRows(s) if StatusTop(s) else 0)
+    p: ^Pane = WindowActive(w)
+    r: tui.Rect = WindowRect(w, p)
+    if inside.x >= r.x && inside.x < r.x + r.width && inside.y >= r.y && inside.y < r.y + r.height {
+        MouseSend(p, r, inside)
+    }
+    return false
+}
+
 // The report a program gets, in the encoding it asked for: `x` and `y` are cells of its pane.
 MouseBytes :: proc(mouse: tui.Mouse, x: int, y: int, sgr: bool, buffer: []byte) -> []byte {
     code: int
@@ -208,8 +249,11 @@ ClientMouse :: proc(c: ^CommandContext, mouse: tui.Mouse) -> bool {
 @(private)
 MouseHandle :: proc(c: ^CommandContext, mouse: tui.Mouse) -> bool {
     s: ^Session = c.home
-    if s == nil || OptionNumber(&s.options, "mouse") == 0 || c.prompt.kind != .NONE {
+    if s == nil || c.prompt.kind != .NONE {
         return false
+    }
+    if OptionNumber(&s.options, "mouse") == 0 {
+        return MousePassThrough(c, mouse)
     }
     MouseTick(c, true)                                   // what a double click selected is copied before anything else happens
     if c.popup.pane != nil {
@@ -466,9 +510,19 @@ MouseTest :: proc(t: ^testing.T) {
         return ClientMouse(c, {kind = kind, button = button, x = x, y = y})
     }
 
-    // nothing happens while the option is off
+    // nothing happens while the option is off, and the terminal is not asked for the mouse unless the program of the active pane is
     testing.expect(t, !Mouse(&c, .PRESS, 2, 2))
     testing.expect_value(t, w.active, 1)
+    testing.expect(t, !ClientWantsMouse(&c))
+    vt_lib.VtWrite(&left.vt, transmute([]byte)string("\e[?1000h\e[?1006h"))
+    testing.expect(t, !ClientWantsMouse(&c), "the pane that asked is not the active one")
+    vt_lib.VtWrite(&right.vt, transmute([]byte)string("\e[?1000h\e[?1006h"))
+    testing.expect(t, ClientWantsMouse(&c))
+    Mouse(&c, .PRESS, 2, 2)                              // on the other pane: nothing, it is not selected
+    testing.expect_value(t, w.active, 1)
+    vt_lib.VtWrite(&left.vt, transmute([]byte)string("\e[?1000l"))
+    vt_lib.VtWrite(&right.vt, transmute([]byte)string("\e[?1000l"))
+    testing.expect(t, !ClientWantsMouse(&c))
     testing.expect(t, CommandRunText(&c, "set -g mouse on"), c.message)
 
     // a click selects the pane, a drag of the border resizes

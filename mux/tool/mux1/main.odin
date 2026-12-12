@@ -189,7 +189,7 @@ Run :: proc() -> int {
         mux.ClientTick(&context_)
         mux.ClientSeen(&context_)
         mux.PaneNumbersTick(&context_.numbers)
-        tui.TuiMouse(&screen, mux.OptionNumber(&context_.home.options, "mouse") != 0)
+        tui.TuiMouse(&screen, mux.ClientWantsMouse(&context_))
         tui.TuiClear(&screen)
         mux.SessionDraw(context_.home, &screen, startup_message, &context_.prompt, &context_.tree, &context_.numbers, &context_.menu, &context_.popup)
         tui.TuiPresent(&screen)
