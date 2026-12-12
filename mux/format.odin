@@ -888,13 +888,18 @@ WindowFlags :: proc(ctx: FormatContext) -> string {
     return strings.concatenate({AlertFlags(ctx.window), mark, "Z" if ctx.window.zoomed else ""}, context.temp_allocator)
 }
 
-// The name of a window that was not named: the program of its active pane, as automatic-rename does.
+// The name of a window: the one it was given, else `automatic-rename-format` for its active pane (by default the program). Temp memory or the window's.
 @(private)
 WindowName :: proc(w: ^Window) -> string {
     if w.name != "" || w.count == 0 {
         return w.name
     }
-    return w.panes[w.active].name
+    if w.naming {
+        return w.panes[w.active].name
+    }
+    w.naming = true
+    defer w.naming = false
+    return FormatExpand({window = w, pane = w.active}, OptionText(&w.options, "automatic-rename-format"))
 }
 
 // Where `#{option}` looks: the pane of the format, else the active one of the window, else the session.

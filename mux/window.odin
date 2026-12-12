@@ -1,6 +1,7 @@
 package mux
 
 import "core:strings"
+import "core:fmt"
 import "core:mem"
 import "core:testing"
 import "core:time"
@@ -28,6 +29,7 @@ Window :: struct {
     id: int,                                             // tmux's @N
     options: Options,                                    // the window options; the parent is the session's set
     name: string,                                        // allocated with `allocator`, "" when it has none
+    naming: bool,                                        // `automatic-rename-format` is being expanded: its `#{window_name}` is the program
     history_lines: int,
     allocator: mem.Allocator,
     command: []string,                                   // what a new pane runs (empty: the shell)
@@ -467,7 +469,7 @@ WindowNameSync :: proc(w: ^Window) {
         delete(w.name, w.allocator)
         w.name = ""
     } else if w.name == "" && w.count > 0 {
-        w.name = strings.clone(w.panes[w.active].name, w.allocator)
+        w.name = strings.clone(WindowName(w), w.allocator)       // the automatic name it has now stays
     }
 }
 
@@ -566,4 +568,38 @@ WindowTest :: proc(t: ^testing.T) {
     testing.expect_value(t, w.panes[0].vt.rows, 20)
     WindowDestroy(&w)
     testing.expect_value(t, w.count, 0)
+}
+
+// The name of a window that was not given one follows `automatic-rename-format`.
+@(test)
+AutomaticNameTest :: proc(t: ^testing.T) {
+    when ODIN_OS == .Windows {
+        command: []string = {"cmd", "/c", "ping -n 30 127.0.0.1 >nul"}
+    } else {
+        command: []string = {"sleep", "30"}
+    }
+    sv: Server
+    ServerInit(&sv, context.allocator)
+    sv.command, sv.history_lines = command, 10
+    defer ServerDestroy(&sv)
+    bindings: Bindings
+    c: CommandContext = {server = &sv, bindings = &bindings}
+    testing.expect(t, CommandRunText(&c, "new-session -d -x 40 -y 10 -s work"), c.message)
+    s: ^Session = sv.sessions[0]
+    c.session, c.home, c.window = s, s, s.current
+    w: ^Window = s.current
+    program: string = WindowActive(w).name
+    testing.expect_value(t, WindowName(w), program)
+    testing.expect(t, CommandRunText(&c, "copy-mode"), c.message)
+    testing.expect_value(t, WindowName(w), "[tmux]")
+    testing.expect(t, CommandRunText(&c, "send-keys -X cancel"), c.message)
+    testing.expect(t, CommandRunText(&c, "set -g automatic-rename-format '<#{pane_current_command}:#{window_panes}>'"), c.message)
+    testing.expect_value(t, WindowName(w), fmt.tprintf("<%s:1>", program))
+    // a format that asks for the name it is making
+    testing.expect(t, CommandRunText(&c, "set -g automatic-rename-format '#{window_name}!'"), c.message)
+    testing.expect_value(t, WindowName(w), fmt.tprintf("%s!", program))
+    // turned off, the window keeps what it is called
+    testing.expect(t, CommandRunText(&c, "set -w automatic-rename off"), c.message)
+    testing.expect(t, CommandRunText(&c, "set -g automatic-rename-format other"), c.message)
+    testing.expect_value(t, WindowName(w), fmt.tprintf("%s!", program))
 }
