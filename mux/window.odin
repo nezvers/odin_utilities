@@ -331,9 +331,29 @@ WindowSelect :: proc(w: ^Window, dx: int, dy: int) {
 WindowPump :: proc(w: ^Window) -> bool {
     changed: bool
     for i in 0 ..< w.count {
-        changed = PanePump(w.panes[i]) || changed
+        pane: ^Pane = w.panes[i]
+        pane.vt.title_locked = OptionNumber(&w.options, "allow-set-title") == 0
+        changed = PanePump(pane) || changed
+        if pane.rename_seen != pane.vt.rename_version {
+            pane.rename_seen = pane.vt.rename_version    // one that came while it was not allowed stays ignored
+            if OptionNumber(&w.options, "allow-rename") != 0 {
+                WindowProgramRename(w, vt_lib.VtRename(&pane.vt))
+            }
+        }
     }
     return changed
+}
+
+// `ESC k name ST` of a program in the window (`allow-rename`): the name is kept as after `rename-window`; an empty one gives the automatic name back.
+@(private)
+WindowProgramRename :: proc(w: ^Window, name: string) {
+    if name != "" {
+        WindowRename(w, name)
+        return
+    }
+    OptionUnset(&w.options, "automatic-rename")
+    delete(w.name, w.allocator)
+    w.name = ""
 }
 
 // Draws every pane in its place and the borders between them (`pane-border-style`, around the active one `pane-active-border-style`); the cursor is the

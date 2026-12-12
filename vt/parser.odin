@@ -1,5 +1,6 @@
 package vt
 
+import "core:unicode/utf8"
 import "core:strconv"
 import "core:strings"
 import "core:testing"
@@ -31,7 +32,9 @@ Feed :: proc(v: ^Vt, b: byte) {
     case .OSC, .STRING:
         switch b {
         case 0x07:
-            EndString(v)
+            if !v.osc_rename {                           // the name of `ESC k` ends with ST only
+                EndString(v)
+            }
             return
         case 0x1B:
             v.state = .STRING_ESCAPE
@@ -40,7 +43,7 @@ Feed :: proc(v: ^Vt, b: byte) {
             v.state = .GROUND
             return
         }
-        if v.state == .OSC {
+        if v.state == .OSC && !(v.osc_rename && b < 0x20) {
             if v.osc_length < OSC_MAX {
                 v.osc[v.osc_length] = b
                 v.osc_length += 1
@@ -190,11 +193,15 @@ EscapeByte :: proc(v: ^Vt, b: byte) {
         }
     case ']':
         v.state = .OSC
-        v.osc_active = true
+        v.osc_active, v.osc_rename = true, false
+        v.osc_length = 0
+    case 'k':                                            // a window name: collected like an OSC
+        v.state = .OSC
+        v.osc_active, v.osc_rename = true, true
         v.osc_length = 0
     case 'P', 'X', '^', '_':                             // DCS SOS PM APC
         v.state = .STRING
-        v.osc_active = false
+        v.osc_active, v.osc_rename = false, false
     case ' ', '#', '(', ')', '*', '+', '%':
         v.state = .ESCAPE_INTERMEDIATE
         v.intermediate = b
@@ -298,7 +305,13 @@ CsiByte :: proc(v: ^Vt, b: byte) {
 EndString :: proc(v: ^Vt) {
     was_osc: bool = v.osc_active
     v.state = .GROUND
-    if was_osc {
+    if v.osc_rename {
+        if utf8.valid_string(string(v.osc[:v.osc_length])) {
+            v.rename_length = copy(v.rename[:], v.osc[:v.osc_length])
+            v.rename_version += 1
+        }
+        v.osc_rename = false
+    } else if was_osc {
         Osc(v)
     }
     v.osc_length = 0
@@ -361,6 +374,9 @@ Osc :: proc(v: ^Vt) {
             ClipboardSet(v, data[semicolon + 1:])
         }
     case 0, 2:
+        if v.title_locked {
+            return
+        }
         v.title_length = min(len(text) - at, len(v.title))
         copy(v.title[:v.title_length], text[at:at + v.title_length])
         v.title_version += 1
@@ -539,6 +555,16 @@ RepliesAndStringsTest :: proc(t: ^testing.T) {
     VtWrite(&s.v, transmute([]byte)string("\x1b]2;other\x1b\\\x1bP1$r0m\x1b\\\x1b_Gq=1;AAAA\x1b\\ok"))
     testing.expect_value(t, VtTitle(&s.v), "other")
     testing.expect_value(t, s.v.title_version, 2)
+    testing.expect_value(t, VtRowText(&s.v, 2), "    ok")
+    // the name of `ESC k` is kept apart and printed nowhere; a locked title stays
+    VtWrite(&s.v, transmute([]byte)string("\x1bkbui"))
+    VtWrite(&s.v, transmute([]byte)string("ld\x07er\x1b\\"))
+    testing.expect_value(t, VtRename(&s.v), "builder")
+    testing.expect_value(t, s.v.rename_version, 1)
+    testing.expect_value(t, VtTitle(&s.v), "other")
+    s.v.title_locked = true
+    VtWrite(&s.v, transmute([]byte)string("\x1b]2;mine\x07"))
+    testing.expect_value(t, VtTitle(&s.v), "other")
     testing.expect_value(t, VtRowText(&s.v, 2), "    ok")
     // a cancelled sequence prints nothing and the next one works
     VtWrite(&s.v, transmute([]byte)string("\x1b[12\x18z"))
