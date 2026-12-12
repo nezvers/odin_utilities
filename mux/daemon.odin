@@ -179,6 +179,48 @@ DaemonLeave :: proc(d: ^Daemon, slot: int, message: string) {
     DaemonUnattached(d, left)
 }
 
+// What programs passed through `allow-passthrough` goes to the clients that show their pane (`all`: whose session has its window), after the cells of
+// this round so that they do not draw over it. A client far behind is left out.
+@(private)
+DaemonPassthrough :: proc(d: ^Daemon) {
+    for s in d.server.sessions[:d.server.count] {
+        for w in s.windows[:s.count] {
+            for p, i in w.panes[:w.count] {
+                if p.vt.passthrough_length == 0 {
+                    continue
+                }
+                data: []byte = p.vt.passthrough[:p.vt.passthrough_length]
+                p.vt.passthrough_length = 0
+                everywhere: bool = OptionNumber(PaneOptions(w, p), "allow-passthrough") == 2
+                for client in d.clients {
+                    if client == nil || !client.attached || client.locked || client.ctx.home != s || len(client.wire.outbound) > 8 << 20 {
+                        continue
+                    }
+                    visible: bool = w == s.current && (!w.zoomed || i == w.active) && !client.ctx.tree.open && client.ctx.popup.pane == nil
+                    if !visible && !everywhere {
+                        continue
+                    }
+                    // the cursor is saved around it, so that what the client's `tui` knows of it stays true
+                    before: string = "\x1b7"
+                    if visible {
+                        r: tui.Rect = WindowRect(w, p)
+                        off_x, off_y := WindowOffset(w, client.ctx.columns, client.ctx.rows - StatusRows(s))
+                        top: int = StatusRows(s) if StatusTop(s) else 0
+                        before = fmt.tprintf("\x1b7\x1b[%d;%dH", max(top + r.y + p.vt.cursor.y - off_y, 0) + 1, max(r.x + p.vt.cursor.x - off_x, 0) + 1)
+                    }
+                    WireSend(&client.wire, .OUTPUT, transmute([]byte)before)
+                    for from := 0; from < len(data); from += PROTOCOL_PAYLOAD_MAX / 2 {
+                        WireSend(&client.wire, .OUTPUT, data[from:min(from + PROTOCOL_PAYLOAD_MAX / 2, len(data))])
+                    }
+                    after: string = "\x1b8"
+                    WireSend(&client.wire, .OUTPUT, transmute([]byte)after)
+                    WirePoll(&client.wire)
+                }
+            }
+        }
+    }
+}
+
 @(private)
 DaemonFlushScreen :: proc(client: ^DaemonClient) {
     for from := 0; from < len(client.memory.written); from += PROTOCOL_PAYLOAD_MAX / 2 {
@@ -768,6 +810,7 @@ DaemonStep :: proc(d: ^Daemon, redraw_all: bool) -> bool {
             DaemonUnattached(d, home)
         }
     }
+    DaemonPassthrough(d)
     if d.had_session && DaemonDone(d) {
         d.quit = true
     }
@@ -944,6 +987,15 @@ DaemonTest :: proc(t: ^testing.T) {
         EventSend(&client, tui.Key{code = .ENTER} if r == '\r' else tui.Key{code = .CHARACTER, character = r})
     }
     testing.expect(t, until(d, &client, &seen, "echo mux", &terminal))
+
+    // `allow-passthrough`: what a program wraps for the terminal reaches the client as it was (the ConPTY of Windows 10 does not hand it on, so the pane is written to)
+    testing.expect(t, CommandContextRun(d, "set -g allow-passthrough on"))
+    DaemonStep(d, false)
+    shown: ^Window = d.server.sessions[0].current
+    vt_lib.VtWrite(&shown.panes[shown.active].vt, transmute([]byte)string("\x1bPtmux;\x1b\x1b]1337;pass\x07\x1b\\"))
+    strings.builder_reset(&seen)
+    testing.expect(t, until(d, &client, &seen, "\x1b]1337;pass\x07\x1b8"))
+    testing.expect_value(t, shown.panes[shown.active].vt.passthrough_length, 0)
 
     // a size change reaches the windows
     EventSend(&client, tui.Resize{80, 20})
