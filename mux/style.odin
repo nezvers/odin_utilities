@@ -116,10 +116,24 @@ Align :: enum u8 {
     RIGHT,
 }
 
+RangeKind :: enum u8 {
+    NONE,
+    WINDOW,                                              // `range=window|2`: the window's number
+    PANE,                                                // `range=pane|%3`
+    SESSION,                                             // `range=session|$1`
+}
+
+// What a click on a part of a status line is for (`#[range=...]` up to `#[norange]`).
+StatusRange :: struct {
+    kind: RangeKind,
+    id: int,
+}
+
 Segment :: struct {
     text: string,
     style: tui.Style,
     align: Align,                                        // of the last `#[align=...]` before it (a status line of a format)
+    range: StatusRange,
 }
 
 // An expanded format with `#[...]` as runs of one style. `##[` is a `#[` to be read as text. Temp memory.
@@ -128,9 +142,10 @@ StyleSegments :: proc(text: string, base: tui.Style) -> []Segment {
     run: strings.Builder = strings.builder_make(context.temp_allocator)
     style: tui.Style = base
     align: Align
-    flush :: proc(list: ^[dynamic]Segment, run: ^strings.Builder, style: tui.Style, align: Align) {
+    range: StatusRange
+    flush :: proc(list: ^[dynamic]Segment, run: ^strings.Builder, style: tui.Style, align: Align, range: StatusRange) {
         if strings.builder_len(run^) > 0 {
-            append(list, Segment{strings.clone(strings.to_string(run^), context.temp_allocator), style, align})
+            append(list, Segment{strings.clone(strings.to_string(run^), context.temp_allocator), style, align, range})
             strings.builder_reset(run)
         }
     }
@@ -156,23 +171,57 @@ StyleSegments :: proc(text: string, base: tui.Style) -> []Segment {
         if end < 0 {
             break
         }
-        flush(&list, &run, style, align)
+        flush(&list, &run, style, align, range)
         StyleApply(&style, base, text[i + 1:i + end])
         words: string = text[i + 1:i + end]
-        for word in strings.fields_iterator(&words) {
-            switch strings.trim(word, ",") {
+        for field in strings.fields_iterator(&words) {
+            word: string = strings.trim(field, ",")
+            switch word {
             case "align=left", "noalign":
                 align = .LEFT
             case "align=centre", "align=absolute-centre":
                 align = .CENTRE
             case "align=right":
                 align = .RIGHT
+            case "norange":
+                range = {}
+            case:
+                if read, ok := RangeRead(word); ok {
+                    range = read
+                }
             }
         }
         i += end + 1
     }
-    flush(&list, &run, style, align)
+    flush(&list, &run, style, align, range)
     return list[:]
+}
+
+// `range=window|2`, `range=pane|%3`, `range=session|$1`; other ranges of tmux are not clickable here.
+@(private)
+RangeRead :: proc(word: string) -> (range: StatusRange, ok: bool) {
+    rest: string = word
+    if !strings.has_prefix(rest, "range=") {
+        return {}, false
+    }
+    rest = rest[len("range="):]
+    cut: int = strings.index_byte(rest, '|')
+    if cut < 0 {
+        return {}, false
+    }
+    number: string = strings.trim_left(rest[cut + 1:], "%$@")
+    switch rest[:cut] {
+    case "window":
+        range.kind = .WINDOW
+    case "pane":
+        range.kind = .PANE
+    case "session":
+        range.kind = .SESSION
+    case:
+        return {}, false
+    }
+    range.id, ok = strconv.parse_int(number)
+    return range, ok
 }
 
 SegmentsWidth :: proc(segments: []Segment) -> (width: int) {
