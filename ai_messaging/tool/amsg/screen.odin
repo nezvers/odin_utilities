@@ -1599,7 +1599,7 @@ MemberMatches :: proc(prefix: string, text: string, members: []string) -> []stri
     return out[:]
 }
 
-// Tab in a field of member names completes the name before the cursor (what several names share first; `list`: a finished name of a list
+// Tab in a field of member names completes the name before the cursor to a whole name (`list`: a finished name of a list
 // is followed by a comma). Nothing to complete: the Tab is left to the page, which moves on. True: it was used.
 @(private = "file")
 SettingsMembers :: proc(field: ^widgets.TextInputState, list: bool, members: []string) -> bool {
@@ -1614,29 +1614,20 @@ SettingsMembers :: proc(field: ^widgets.TextInputState, list: bool, members: []s
         start: int = MemberWordStart(text, field.cursor)
         word: string = text[start:field.cursor]
         found: []string = MemberMatches(word, text, members) if word != "" else nil     // nothing typed: Tab moves on
-        if len(found) == 0 || (!list && len(found) == 1 && found[0] == word) {
+        if len(found) == 0 {
             continue                                     // nothing to add: the Tab moves on
         }
-        // what the matching names share goes in first; when that is the word already, the name that is the word (else the first match)
-        common: string = found[0]
+        // one press gives a whole name: the one that is the word, else the first match (in the order they are listed under the page)
+        chosen: string = found[0]
         for name in found {
-            limit: int = 0
-            for limit < len(common) && limit < len(name) && common[limit] == name[limit] {
-                limit += 1
+            if strings.equal_fold(name, word) {
+                chosen = name
             }
-            common = common[:limit]
         }
-        if len(found) > 1 && len(common) > len(word) {
-            widgets.EditApply(&field.edit, start, field.cursor, common)
-        } else {
-            chosen: string = found[0]
-            for name in found {
-                if strings.equal_fold(name, word) {
-                    chosen = name
-                }
-            }
-            widgets.EditApply(&field.edit, start, field.cursor, strings.concatenate({chosen, ", " if list else ""}, context.temp_allocator))
+        if !list && chosen == word {
+            continue                                     // a finished name in a field of one: on to the next setting
         }
+        widgets.EditApply(&field.edit, start, field.cursor, strings.concatenate({chosen, ", " if list else ""}, context.temp_allocator))
         widgets.UiConsume(ui, index)
         used = true
     }
@@ -2572,10 +2563,13 @@ ScreenSettingsClicksTest :: proc(t: ^testing.T) {
     tui.TuiPushEvent(&scr.terminal, tui.Key{code = .CHARACTER, character = 'b'})
     tui.TuiPushEvent(&scr.terminal, tui.Key{code = .TAB})
     frame()
-    testing.expect_value(t, widgets.TextInputText(&scr.settings.lend), "carol, bob")    // bob and bobby: the part they share
+    testing.expect_value(t, widgets.TextInputText(&scr.settings.lend), "carol, bob, ")  // bob and bobby: one press, the first
+    for character in "bobb" {
+        tui.TuiPushEvent(&scr.terminal, tui.Key{code = .CHARACTER, character = character})
+    }
     tui.TuiPushEvent(&scr.terminal, tui.Key{code = .TAB})
     frame()
-    testing.expect_value(t, widgets.TextInputText(&scr.settings.lend), "carol, bob, ")
+    testing.expect_value(t, widgets.TextInputText(&scr.settings.lend), "carol, bob, bobby, ")
     tui.TuiPushEvent(&scr.terminal, tui.Key{code = .TAB})                               // nothing typed: on to the next setting
     frame()
     testing.expect(t, widgets.UiFocused(&scr.ui, &scr.settings.embed_allow))
@@ -2591,12 +2585,16 @@ ScreenSettingsClicksTest :: proc(t: ^testing.T) {
     }
     tui.TuiPushEvent(&scr.terminal, tui.Key{code = .TAB})
     frame()
-    testing.expect_value(t, widgets.TextInputText(&scr.settings.group), "tea")           // what team and tea-room share
-    tui.TuiPushEvent(&scr.terminal, tui.Key{code = .CHARACTER, character = 'm'})
+    testing.expect_value(t, widgets.TextInputText(&scr.settings.group), "team")
     tui.TuiPushEvent(&scr.terminal, tui.Key{code = .TAB})
     frame()
-    testing.expect_value(t, widgets.TextInputText(&scr.settings.group), "team")
     testing.expect(t, widgets.UiFocused(&scr.ui, &scr.settings.password))                // a finished name: nothing to add, on to the next setting
+    channels_seen = {"tea", "team", "", "", "", "", "", ""}
+    widgets.TextInputSet(&scr.settings.group, "tea")
+    widgets.UiFocus(&scr.ui, &scr.settings.group)
+    tui.TuiPushEvent(&scr.terminal, tui.Key{code = .TAB})
+    frame()
+    testing.expect(t, widgets.UiFocused(&scr.ui, &scr.settings.password))
 }
 
 
