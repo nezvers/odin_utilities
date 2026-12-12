@@ -290,14 +290,29 @@ MenuDraw :: proc(m: ^Menu, s: ^Session, t: ^tui.Tui) {
     border: tui.Style = StyleOption(options, ctx, "menu-border-style", style)
     selected: tui.Style = StyleOption(options, ctx, "menu-selected-style", style)
     right: int = m.x + m.width + 3
-    Line :: proc(t: ^tui.Tui, x: int, right: int, y: int, first: rune, last: rune, style: tui.Style) {
+    // corners (top, bottom), across, up, the ends of a separator: in the order of the choices of `menu-border-lines`
+    BORDERS := [PopupLines][9]rune{
+        .SINGLE = {'┌', '┐', '└', '┘', '─', '│', '├', '┤', '─'},
+        .DOUBLE = {'╔', '╗', '╚', '╝', '═', '║', '╠', '╣', '═'},
+        .HEAVY = {'┏', '┓', '┗', '┛', '━', '┃', '┣', '┫', '━'},
+        .SIMPLE = {'+', '+', '+', '+', '-', '|', '+', '+', '-'},
+        .ROUNDED = {'╭', '╮', '╰', '╯', '─', '│', '├', '┤', '─'},
+        .PADDED = {' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', '─'},   // a separator stays visible inside an empty frame
+        .NONE = {' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', '─'},
+    }
+    lines: PopupLines = PopupLines(clamp(OptionNumber(options, "menu-border-lines"), 0, int(max(PopupLines))))
+    glyphs: [9]rune = BORDERS[lines]
+    if lines == .NONE {
+        border = style
+    }
+    Line :: proc(t: ^tui.Tui, x: int, right: int, y: int, first: rune, across: rune, last: rune, style: tui.Style) {
         tui.TuiPut(t, x, y, first, style)
         for i in x + 1 ..< right {
-            tui.TuiPut(t, i, y, '─', style)
+            tui.TuiPut(t, i, y, across, style)
         }
         tui.TuiPut(t, right, y, last, style)
     }
-    Line(t, m.x, right, m.y, '┌', '┐', border)
+    Line(t, m.x, right, m.y, glyphs[0], glyphs[4], glyphs[1], border)
     title: string = string(m.title[:m.title_length])
     if title != "" {
         tui.TuiText(t, m.x + 1 + (m.width + 2 - tui.TuiTextWidth(title) + 1) / 2, m.y, title, border)
@@ -305,11 +320,11 @@ MenuDraw :: proc(m: ^Menu, s: ^Session, t: ^tui.Tui) {
     for &item, i in m.items[:m.count] {
         y: int = m.y + 1 + i
         if item.name_length == 0 {
-            Line(t, m.x, right, y, '├', '┤', border)
+            Line(t, m.x, right, y, glyphs[6], glyphs[8], glyphs[7], border)
             continue
         }
-        tui.TuiPut(t, m.x, y, '│', border)
-        tui.TuiPut(t, right, y, '│', border)
+        tui.TuiPut(t, m.x, y, glyphs[5], border)
+        tui.TuiPut(t, right, y, glyphs[5], border)
         row: tui.Style = selected if i == m.choice else style
         for x in m.x + 1 ..< right {
             tui.TuiPut(t, x, y, ' ', row)
@@ -330,7 +345,7 @@ MenuDraw :: proc(m: ^Menu, s: ^Session, t: ^tui.Tui) {
             tui.TuiText(t, right - 1 - tui.TuiTextWidth(key), y, key, row)
         }
     }
-    Line(t, m.x, right, m.y + 1 + m.count, '└', '┘', border)
+    Line(t, m.x, right, m.y + 1 + m.count, glyphs[2], glyphs[4], glyphs[3], border)
 }
 
 // ---- respawn ---------------------------------------------------------------------------------------------------------------------------------------------
@@ -531,4 +546,46 @@ MenuTest :: proc(t: ^testing.T) {
     testing.expect_value(t, WindowActive(c.home.current).id, id)
     testing.expect(t, CommandRunText(&c, "respawn-window -k"), c.message)
     testing.expect_value(t, c.home.current.count, 1)
+}
+
+// `menu-border-lines` picks the characters of a menu's frame.
+@(test)
+MenuBorderTest :: proc(t: ^testing.T) {
+    when ODIN_OS == .Windows {
+        command: []string = {"cmd", "/c", "ping -n 30 127.0.0.1 >nul"}
+    } else {
+        command: []string = {"sleep", "30"}
+    }
+    sv: Server
+    ServerInit(&sv, context.allocator)
+    sv.command, sv.history_lines = command, 10
+    defer ServerDestroy(&sv)
+    bindings: Bindings
+    c: CommandContext = {server = &sv, bindings = &bindings}
+    testing.expect(t, CommandRunText(&c, "new-session -d -x 40 -y 10 -s work"), c.message)
+    s: ^Session = sv.sessions[0]
+    c.session, c.home, c.window, c.columns, c.rows, c.attached = s, s, s.current, 40, 11, true
+
+    backend: tui.MemoryBackend
+    tui.MemoryBackendInit(&backend, 40, 11, context.temp_allocator)
+    screen: tui.Tui
+    cells: []tui.Cell = make([]tui.Cell, 40 * 11 * 2, context.temp_allocator)
+    output: []byte = make([]byte, 8192, context.temp_allocator)
+    events: []tui.Event = make([]tui.Event, 8, context.temp_allocator)
+    paste: []byte = make([]byte, 64, context.temp_allocator)
+    _, opened := tui.TuiInit(&screen, {backend = tui.TuiMemoryBackend(&backend), cells = cells, output = output, events = events, paste = paste})
+    testing.expect(t, opened)
+    defer tui.TuiClose(&screen)
+
+    testing.expect(t, CommandRunText(&c, "display-menu -x 0 -y 0 one a kill-pane '' two b kill-pane"), c.message)
+    Corner :: proc(c: ^CommandContext, screen: ^tui.Tui) -> [2]rune {
+        tui.TuiClear(screen)
+        MenuDraw(&c.menu, c.home, screen)
+        return {tui.TuiCellAt(screen, c.menu.x, c.menu.y).character, tui.TuiCellAt(screen, c.menu.x, c.menu.y + 2).character}
+    }
+    testing.expect_value(t, Corner(&c, &screen), [2]rune{'┌', '├'})
+    testing.expect(t, CommandRunText(&c, "set -g menu-border-lines double"), c.message)
+    testing.expect_value(t, Corner(&c, &screen), [2]rune{'╔', '╠'})
+    testing.expect(t, CommandRunText(&c, "set -g menu-border-lines rounded"), c.message)
+    testing.expect_value(t, Corner(&c, &screen), [2]rune{'╭', '├'})
 }
