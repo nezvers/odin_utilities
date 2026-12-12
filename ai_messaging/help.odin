@@ -31,8 +31,10 @@ HelpUser :: proc() -> string {
 Everything is allowed unless restricted (your own devices, people you know): agents run without asking, members may start or borrow yours,
 they are believed (--trust members), and a borrowed one may do anything here. --allow ask restricts all of it; give the group a password.
 
-Lines you type (only a line that starts with "--" and a letter is a command; a space in front makes any line a plain message):
-  text                          to your agent when you have one, else to everybody
+Lines you type (only a line that starts with "--" and a letter is a command; a space in front makes any line plain text):
+  text                          to the agent that works here (yours or a borrowed one); with none, a command for this device's shell
+  @bob text / @bob-agent text   to everybody, naming bob or their agent
+  --stop (or Esc)               stop the terminal command that runs
   /command                      a slash command of Claude Code, to your agent untouched (/context, /compact, /clear, ...)
   --everybody text              to everybody (--group_msg is the old name)
   --group name                  leave this group and join another (--channel is the old name); --name, --password, --leave, --settings

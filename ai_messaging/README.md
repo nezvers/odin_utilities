@@ -32,7 +32,7 @@ Before a command or a change, amsg shows all of it and takes the next line as th
 | `3` (or `n`, `no`, `--no tool`) | no |
 | any other text | no, and the text goes to the agent as the reason |
 
-A line starting with a space is still a message, `--` and `/` commands still work, an empty line does nothing. A plain "no" tells the agent to stop and wait.
+A line starting with a space is still plain text, `--` and `/` commands still work, an empty line does nothing. A plain "no" tells the agent to stop and wait.
 
 ### Command rules (as in Claude Code)
 
@@ -102,15 +102,19 @@ The examples below that show `*` lines of that second kind assume `--verbose`.
 
 ## 3. Commands you type
 (The short version; section 12 has every command and option in one table, section 14 has scenarios: team of agents, remote control of a PC, drop box, scripts.)
-- A line is a tool command only when it starts with `--` and a letter. Everything else is a message, including lines that start with `/`: to your agent when you have one (section 11),
-  else to everybody.
+- A line is a tool command only when it starts with `--` and a letter. Other lines, those that start with `/` included, **do not go to the group**:
+  - `@bob text` or `@bob-agent text` (a member of the group) goes to everybody, naming bob or their agent.
+  - With an agent working here (yours, section 11, or a borrowed one) a line goes to it.
+  - With neither, a line is a **command for your own shell** (cmd on Windows, sh elsewhere): its output is shown when it ends (the last 64 KB), `cd folder` sets the folder of the next ones,
+    `--stop` or Esc stops it, one runs at a time, and it has no keyboard input. A script that writes lines to amsg must use `--everybody` or `--to` for messages: a plain line is executed.
+  - While your agent is lent to somebody a plain line goes nowhere.
 - Commands:
   - `--who`: list the members (`member 1: bob (with an agent) [same network (LAN)]`). The bracket is how your link to that member travels right now: `same network (LAN)`
     (direct, to a private address: the one that actually answered, not a guess from subnets), `direct over the internet`, or `through a relay` (it keeps trying for a direct path; `"path"`
     in `--json`: lan / direct / relay / unknown). The host sees every member's path; a guest only the one to the host, because nobody measures the path between two guests (they show
     nothing). A VPN with private addresses also reads as LAN. In code: `p2p.LinkPeerPath`, `ai.MessengerPath`.
   - In a terminal screen a message you send is echoed with the time it was sent, and a message a member writes shows the time it arrived (`14:02 <bob> hello`, your machine's clock, dim) in front of its first line. Agents' answers, notes, the program's output and prompts have no time.
-  - `--everybody text`: a message to everybody (what a plain line is when you have no agent; `--group_msg` is the old name).
+  - `--everybody text`: a message to everybody (`--group_msg` is the old name).
   - `--trust ask|members|bob,carol`: how far your agent believes what other members write (section 11).
   - `--spawn [model]` / `--dismiss`: start or end your agent; `--spawn bob [model]` / `--dismiss bob` ask bob to do it for their agent; `--agents`, `--listen all|mentions|none`; `--yes agent` / `--no agent`.
   - `--to bob text`: a private message to one member.
@@ -262,7 +266,7 @@ ai.MessengerCode(m, buffer[:])  /  ai.MessengerUseCode(m, text, p2p.LinkNow())  
   relays as down. Windows and Linux are tested, macOS is not.
 
 ## 11. Agents (Claude Code) in a terminal session
-Every `amsg` can have a **private AI agent**: a Claude Code process (`claude -p`, kept open, stream-json) that works for the person at that keyboard. Without one `amsg` is the plain chat.
+Every `amsg` can have a **private AI agent**: a Claude Code process (`claude -p`, kept open, stream-json) that works for the person at that keyboard. Without one `amsg` is a chat and a terminal (section 3).
 - **Start and end.** `amsg my-team --agent [model]` starts it with the session, or later `--spawn [model]`; `--dismiss` ends it. A member joins without an agent by default.
   `--agents` shows yours (model, working or waiting, what it hears, cost so far, tokens: input, output and cached) and who else has one (`--who` marks them too). Its answer shows while it is written (in `--json`: `agent_partial` events, then the whole text as `agent_text`). The status bar of `amsg` shows the tokens and dollars of the agent (`agent on: 12.3k in, 2.1k out, 48.0k cached, $0.1234`); an agent lent to another device shows them on the lending computer too (`agent lent: ...`), and the borrower sees the same numbers for `borrowed agent` (the lender sends them with the end of each turn). The numbers are summed over the turns since the program started; the log (`--log`) records them per turn and `logview --cost` shows input, output and cached tokens per instance and run and the output tokens of the dearest turns (logs from before show none). A tool call shows what it does (the command or file, the lines that change) and the first lines of what came back (`agent_action`, `agent_output`); with a borrowed agent too, on the computer where it works.
 - **Which model.** `--agent haiku`, `--agent-model sonnet` (the default for a `--spawn` without one), `--spawn opus`, or a full id (`--spawn claude-opus-5-5`). It goes to Claude Code as
@@ -274,7 +278,7 @@ Every `amsg` can have a **private AI agent**: a Claude Code process (`claude -p`
   carol's answer runs it (the line goes in untouched, what the command prints stays in carol's terminal, alice is told "command sent"; a line that is not one line starting with `/` is
   refused, and so is a request when carol has no agent). `--allow-remote-agent` also says yes to these.
 - **Where your lines go.** With an agent what you type goes to YOUR agent only (it answers in your terminal as `<agent> ...`); to speak to the group yourself use
-  `--everybody text` (the old name `--group_msg` still works), to one member `--to bob text`. Without an agent a plain line is a group message as before.
+  `@name text`, `--everybody text` (the old name `--group_msg` still works), to one member `--to bob text`. Without an agent a plain line is a command for your shell (section 3).
 - **The agent talks to the group by itself** through five tools (`say`, `tell`, `send`, `inbox`, `who`), when it has something to say. Others see it as `<alice's agent> text`
   (JSON: `"agent":true`), your terminal shows `* agent says to everybody: ...`.
 - **What the agent is told** (system prompt, plus a first message): that it is the private agent of `alice` in the channel `X`, its model, the members, how its person's lines
@@ -483,11 +487,13 @@ Exit codes: 0 normal end, 1 the socket could not be opened (or `--version --chec
 Environment: `AMSG_PASSWORD` (the password), `AMSG_OWNER_PASSWORD` (neither is passed on to the programs amsg starts), `HTTPS_PROXY` / `ALL_PROXY` (the relay through a proxy), `AMSG_AGENT=1` (set by amsg for its agent's process: a program the agent starts gets the agent's help and cannot start a second member).
 
 ### Lines you type in a session
-A line is a command only when it starts with `--` and a letter; a leading space makes any line a plain message. Everything else (`/` lines included) is text to your agent, or to everybody when you have none.
+A line is a command only when it starts with `--` and a letter; a leading space makes any line plain text. A line that starts with `@name` of a member is a message; everything else (`/` lines included) goes to the agent that works here, or to the shell when there is none.
 
 | Command | What it does |
 |---|---|
-| `text` | to your agent, or to everybody without one |
+| `text` | to your agent or a borrowed one; with neither, a command for this device's shell |
+| `@bob text`, `@bob-agent text` | to everybody, naming bob or their agent |
+| `--stop` | stop the terminal command that runs (also Esc) |
 | `/compact`, `/clear`, `/context` ... | a slash command of Claude Code, to your own agent untouched |
 | `--everybody text` (`--group_msg`) | a message to everybody |
 | `--group name` (`--channel`) | leave the group and join another |

@@ -105,6 +105,7 @@ SPECS := []Spec{
     {"--remote", "a member may run commands on this device", {{members = true}}},
     {"--remote_disable", "take remote control back", {{members = true}}},
     {"--run", "a command on a member's device: --run bob command", {{members = true}}},
+    {"--stop", "stop the terminal command that runs", {}},
     {"--kick", "(host) dismiss a member's agent", {{members = true}}},
     {"--ban", "(host) remove a member", {{members = true}}},
     {"--close_group", "(host) end the group", {}},
@@ -145,6 +146,10 @@ CompleteMention :: proc(text: string, cursor: int, members: []string, out: ^[dyn
         handle: string = strings.concatenate({"@", name, "-agent"}, context.temp_allocator)
         if len(handle) >= len(word) && strings.equal_fold(handle[:len(word)], word) && len(out) < COMPLETE_MAX {
             append(out, Candidate{handle, "their agent"})
+        }
+        plain: string = handle[:len(handle) - len("-agent")]
+        if len(plain) >= len(word) && strings.equal_fold(plain[:len(word)], word) && len(out) < COMPLETE_MAX {
+            append(out, Candidate{plain, "member"})
         }
     }
     return word_start, true
@@ -419,13 +424,13 @@ CompleteMentionTest :: proc(t: ^testing.T) {
     members: []string = {"bob", "Carol"}
     out: [dynamic]Candidate = make([dynamic]Candidate, context.temp_allocator)
     testing.expect_value(t, Complete("@", 1, {members = members}, false, &out), 0)
-    testing.expect_value(t, Texts(out[:]), "@bob-agent @Carol-agent")
+    testing.expect_value(t, Texts(out[:]), "@bob-agent @bob @Carol-agent @Carol")
     clear(&out)
     testing.expect_value(t, Complete("hey @ca", 7, {members = members}, false, &out), 4)     // any case
-    testing.expect_value(t, Texts(out[:]), "@Carol-agent")
+    testing.expect_value(t, Texts(out[:]), "@Carol-agent @Carol")
     clear(&out)
     testing.expect_value(t, Complete("--to bob ask @b", 15, {members = members}, false, &out), 13)
-    testing.expect_value(t, Texts(out[:]), "@bob-agent")
+    testing.expect_value(t, Texts(out[:]), "@bob-agent @bob")
     clear(&out)
     Complete("--prompt owner=x @b", 19, {members = members}, false, &out)                    // a file there
     testing.expect_value(t, len(out), 0)
