@@ -180,13 +180,13 @@ Complete :: proc(text: string, cursor: int, lists: Lists, files: bool, out: ^[dy
     for value in arg.values {
         add(out, prefix, value, "")
     }
-    if arg.all {
-        add(out, prefix, "all", "everybody")
-    }
     if arg.members {
         for name in lists.members {
             add(out, prefix, name, "member")
         }
+    }
+    if arg.all {                                                    // after the members: the first Tab gives a name
+        add(out, prefix, "all", "everybody")
     }
     if arg.offers {
         for number in lists.offers {
@@ -253,22 +253,6 @@ CompletePath :: proc(prefix: string, out: ^[dynamic]Candidate) {
     }
 }
 
-// The longest start that every candidate has (the part the Tab key can add without choosing).
-CommonPrefix :: proc(candidates: []Candidate) -> string {
-    if len(candidates) == 0 {
-        return ""
-    }
-    prefix: string = candidates[0].text
-    for candidate in candidates[1:] {
-        length: int
-        for length < len(prefix) && length < len(candidate.text) && prefix[length] == candidate.text[length] {
-            length += 1
-        }
-        prefix = prefix[:length]
-    }
-    return prefix
-}
-
 // ---- tests ------------------------------------------------------------------------------------------------------------------------------------------
 
 @(private = "file")
@@ -289,7 +273,6 @@ CompleteCommandTest :: proc(t: ^testing.T) {
     start: int = Complete("--su", 4, {}, false, &out)
     testing.expect_value(t, start, 0)
     testing.expect_value(t, Texts(out[:]), "--subscribe")
-    testing.expect_value(t, CommonPrefix(out[:]), "--subscribe")
     clear(&out)
     Complete("--", 2, {}, false, &out)
     testing.expect_value(t, len(out), len(SPECS))

@@ -1044,7 +1044,7 @@ PopupVisible :: proc() -> bool {
     return true
 }
 
-// Tab: adds what all candidates share; when that is nothing more, goes through them (Shift+Tab or Up the other way), each one put in place of the word.
+// Tab: puts the first candidate in place of the word at once, pressed again the next one (Shift+Tab or Up the other way).
 @(private = "file")
 ScreenTab :: proc(back: bool) -> bool {
     if TextHash() != scr.cand_hash {
@@ -1055,24 +1055,26 @@ ScreenTab :: proc(back: bool) -> bool {
     }
     text: string = widgets.TextAreaText(&scr.input)
     cursor: int = scr.input.cursor
+    count: int = scr.cand_count
     if !scr.cycling {
         word: string = text[scr.cand_start:cursor]
-        common: string = CommonPrefix(scr.cand[:scr.cand_count])
-        if len(common) > len(word) {
-            insert: string = common
-            if scr.cand_count == 1 && !strings.has_suffix(common, "/") {
-                insert = strings.concatenate({common, " "}, context.temp_allocator)
+        if count == 1 {
+            picked: string = scr.cand[0].text
+            if picked != word {
+                if !strings.has_suffix(picked, "/") {
+                    picked = strings.concatenate({picked, " "}, context.temp_allocator)
+                }
+                widgets.EditApply(&scr.input.edit, scr.cand_start, cursor, picked)
+                scr.cand_hash = TextHash()
             }
-            widgets.EditApply(&scr.input.edit, scr.cand_start, cursor, insert)
-            scr.cand_hash = TextHash()
             return true
         }
-        if scr.cand_count == 1 {
-            return true                                  // complete already
-        }
         scr.cycling, scr.cycle_index, scr.cycle_length = true, -1, len(word)
+        first: int = count - 1 if back else 0
+        if scr.cand[first].text == word {                // the press has to change something
+            scr.cycle_index = first
+        }
     }
-    count: int = scr.cand_count
     next: int = (scr.cycle_index - 1 + count) % count if back else (scr.cycle_index + 1) % count
     if back && scr.cycle_index < 0 {
         next = count - 1
@@ -2194,11 +2196,9 @@ ScreenTabTest :: proc(t: ^testing.T) {
         widgets.TextAreaSet(&scr.input, text)
         FindCandidates({members = {"bob", "bobby"}})
     }
-    // what all candidates share is added, then Tab goes through them
+    // the first Tab puts a whole candidate in, the next ones go through them
     typed("--allo")
     testing.expect(t, ScreenTab(false))
-    testing.expect_value(t, widgets.TextAreaText(&scr.input), "--allow")
-    testing.expect(t, ScreenTab(false))                                    // nothing more to add: the cycle starts
     testing.expect_value(t, widgets.TextAreaText(&scr.input), "--allow")
     testing.expect(t, ScreenTab(false))
     testing.expect_value(t, widgets.TextAreaText(&scr.input), "--allowed")
@@ -2212,11 +2212,15 @@ ScreenTabTest :: proc(t: ^testing.T) {
     testing.expect_value(t, widgets.TextAreaText(&scr.input), "--send ")
     FindCandidates({members = {"bob", "bobby"}})
     testing.expect_value(t, scr.cand_count, 3)                             // all, bob, bobby
+    typed("--to ")
+    ScreenTab(false)
+    testing.expect_value(t, widgets.TextAreaText(&scr.input), "--to bob")  // a member's name at once, not "all" and not only a shared start
     typed("--to bo")
-    ScreenTab(false)                                                       // bob and bobby share "bob"
+    ScreenTab(false)
     testing.expect_value(t, widgets.TextAreaText(&scr.input), "--to bob")
     ScreenTab(false)
-    testing.expect_value(t, widgets.TextAreaText(&scr.input), "--to bob")  // the cycle starts on the word that is there
+    testing.expect_value(t, widgets.TextAreaText(&scr.input), "--to bobby")
+    typed("--to bob")                                                      // the word is the first candidate: on to the next one
     ScreenTab(false)
     testing.expect_value(t, widgets.TextAreaText(&scr.input), "--to bobby")
     // a Backspace in the same frame: the candidates are stale and the popup is not drawn from them (it crashed on a word start past the cursor)
