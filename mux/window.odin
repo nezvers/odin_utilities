@@ -341,6 +341,7 @@ WindowPump :: proc(w: ^Window) -> bool {
         options: ^Options = PaneOptions(w, pane)
         pane.vt.title_locked = OptionNumber(options, "allow-set-title") == 0
         pane.vt.scroll_on_clear = OptionNumber(options, "scroll-on-clear") != 0
+        pane.vt.no_alternate = OptionNumber(options, "alternate-screen") == 0
         changed = PanePump(pane) || changed
         if pane.rename_seen != pane.vt.rename_version {
             pane.rename_seen = pane.vt.rename_version    // one that came while it was not allowed stays ignored
