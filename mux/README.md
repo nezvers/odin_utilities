@@ -114,6 +114,8 @@ New panes run `default-command` when it is set, in `default-shell` when that is 
 
 `set -p` gives a pane options of its own over its window's (`remain-on-exit`, `window-style`, `synchronize-panes`, `allow-rename`, `scroll-on-clear`, `cursor-style`, `pane-border-format`, `@name` and the like), and they go with the pane when it moves. `select-pane -P bg=red` colours one pane. As in tmux, a pane takes what is typed into another only when both have `synchronize-panes`.
 
+`set -g focus-events on` tells a program that asks for it (editors do) when its pane gets or loses the focus: another pane, window or session, or the terminal itself (with the server, not `mux1`). The `pane-focus-in` and `pane-focus-out` hooks run then.
+
 A bell in a window you are not looking at marks it with `!` in the status line (`monitor-bell`, on). `set -g monitor-activity on` marks output with `#`, `set -w monitor-silence 30` a quiet window with `~`; `prefix M-n` and `M-p` go to the next and previous marked one. `bell-action`, `activity-action`, `silence-action` and `visual-bell`, `visual-activity`, `visual-silence` work as in tmux.
 
 `prefix <` opens tmux's window menu and `prefix >` its pane menu (the right button on a window's name or on a pane too: hold it, move to an item, let go). `display-menu [-T title] [-x place] [-y place] name key command ...` makes menus of your own, and `respawn-pane -k` / `respawn-window -k` start a pane's program anew. Not in the menus: tmux's items about the word and the link under the mouse. A right click acts on the pane or window it is on by selecting it first.
@@ -177,7 +179,7 @@ Every option of tmux 3.6 can be set and shown, so that a tmux configuration load
 | Area | Options |
 |---|---|
 | Keys and typing | `xterm-keys`, `extended-keys`, `extended-keys-format`, `backspace`, `escape-time`, `assume-paste-time` |
-| What programs may do | `allow-passthrough`, `focus-events`, `input-buffer-size`, `variation-selector-always-wide` |
+| What programs may do | `allow-passthrough`, `input-buffer-size`, `variation-selector-always-wide` |
 | Scrollbars, menus (there are no scrollbars) | `pane-scrollbars`, `pane-scrollbars-style`, `pane-scrollbars-position`, `menu-border-lines` |
 | Other | `automatic-rename-format`, `default-client-command`, `editor` |
 
