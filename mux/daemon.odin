@@ -348,6 +348,12 @@ DaemonLocks :: proc(d: ^Daemon) {
     for client, slot in d.clients {
         wanted: bool = d.server.lock[slot]
         d.server.lock[slot] = false
+        suspended: bool = d.server.suspend[slot]
+        d.server.suspend[slot] = false
+        if suspended && client != nil && client.attached && !client.leaving && !client.locked {
+            client.locked = true                         // nothing is drawn while it is stopped
+            WireSend(&client.wire, .SUSPEND, nil)
+        }
         if !wanted || client == nil || !client.attached || client.leaving || client.locked || client.ctx.home == nil {
             continue
         }
