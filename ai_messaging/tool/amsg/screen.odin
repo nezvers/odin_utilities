@@ -681,7 +681,7 @@ ScreenFrame :: proc(m: ^ai.Messenger) {
 // True while an agent works on an answer: your own, the one lent to another device, or the one borrowed from it. Keeps the time it began.
 @(private = "file")
 ScreenBusy :: proc() -> bool {
-    busy: bool = ai.AgentBusy(&session.agent) || (session.embed.borrow == .ACTIVE && session.embed.working)
+    busy: bool = ai.AgentBusy(&session.agent) || (session.embed.borrow == .ACTIVE && session.embed.working) || (session.share.view == .ACTIVE && session.share.working)
     if busy && !scr.busy {
         scr.busy_since = time.tick_now()
     }
@@ -738,12 +738,16 @@ ScreenActivity :: proc(area: tui.Rect) {
     elapsed: time.Duration = time.tick_since(scr.busy_since)
     activity: ai.AgentActivity = .THINKING
     tokens: i64
-    if session.embed.borrow != .ACTIVE {
+    if session.embed.borrow != .ACTIVE && session.share.view != .ACTIVE {
         activity = sync.atomic_load(&session.agent.activity)
         tokens = sync.atomic_load(&session.agent.thinking_tokens)
     } else {
-        // a borrowed agent runs on the other device, which says (an older one does not: then the text that comes shows that it writes)
-        activity, tokens = session.embed.activity, session.embed.thinking_tokens
+        // a borrowed or joined agent runs on the other device, which says (an older one does not: then the text that comes shows that it writes)
+        if session.share.view == .ACTIVE {
+            activity, tokens = session.share.activity, session.share.thinking_tokens
+        } else {
+            activity, tokens = session.embed.activity, session.embed.thinking_tokens
+        }
         if activity == .THINKING && scr.partial_length > 0 {
             activity = .WRITING
         }

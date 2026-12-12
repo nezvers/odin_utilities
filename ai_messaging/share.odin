@@ -11,7 +11,9 @@
 package ai_messaging
 
 import "core:fmt"
+import "core:strconv"
 import "core:strings"
+import "core:sync"
 import "core:testing"
 import p2p "../p2p"
 
@@ -33,11 +35,24 @@ Share :: struct {
     viewer_length: [MAX_MEMBERS]int,
     proving: [MAX_MEMBERS]bool,          // joins when the owner password is proved
     broken: [MAX_MEMBERS]bool,           // a fragment of the text being written did not reach them: the whole of it is shown
+    watches: [MAX_MEMBERS]bool,          // they have a screen: they are told what the agent does while it works
+    told: [MAX_MEMBERS]ShareTold,
     // the viewer
     view: ViewState,
     host: u8,
     host_name: [NAME_MAX]byte,
     host_name_length: int,
+    working: bool,                       // the joined agent is in a turn, as its person's program last said
+    activity: AgentActivity,
+    thinking_tokens: i64,
+}
+
+// What a viewer was told last about the turn in progress.
+ShareTold :: struct {
+    working: bool,
+    activity: AgentActivity,
+    tokens: i64,
+    ms: i64,
 }
 
 // ---------------------------------------------------------------------------------------------------------------- giving access
@@ -165,12 +180,44 @@ ShareShow :: proc(s: ^Session, kind: SessionOutKind, text: string, except := UNK
     }
 }
 
+// Whether the agent works, and at what: told to the viewers with a screen when it changes, the start and end of a turn at once, the rest at
+// most twice a second.
+@(private)
+ShareStatus :: proc(s: ^Session, now_ms: i64) {
+    working: bool = AgentRunning(&s.agent) && s.embed.lend != .ACTIVE && AgentBusy(&s.agent)
+    activity: AgentActivity = sync.atomic_load(&s.agent.activity) if working else .THINKING
+    tokens: i64 = sync.atomic_load(&s.agent.thinking_tokens) if working else 0
+    for id in 0 ..< MAX_MEMBERS {
+        member: u8 = u8(id)
+        if !s.share.watches[id] || !ShareSees(s, member) {
+            continue
+        }
+        told: ^ShareTold = &s.share.told[id]
+        if working == told.working && (activity == told.activity && tokens == told.tokens || now_ms - told.ms < STATUS_INTERVAL_MS) {
+            continue
+        }
+        if EmbedPost(s, member, .SHARE_STATUS, 0, fmt.tprintf("%d %d %d", int(working), int(activity), tokens)) {
+            told^ = {working, activity, tokens, now_ms}
+        }
+    }
+}
+
+@(private)
+ShareThought :: proc(s: ^Session, text: string) {
+    for id in 0 ..< MAX_MEMBERS {
+        if s.share.watches[id] && ShareSees(s, u8(id)) {
+            EmbedPost(s, u8(id), .SHARE_THOUGHT, 0, text)
+        }
+    }
+}
+
 @(private)
 ShareAdmit :: proc(s: ^Session, member: u8) {
     name: string = MessengerName(s.m, member)
     s.share.proving[member] = false
     s.share.viewing[member] = true
     s.share.broken[member] = false
+    s.share.told[member] = {}
     s.share.viewer_length[member] = copy(s.share.viewer[member][:], name)
     EmbedPost(s, member, .SHARE_JOINED, 0, string(s.running_model[:s.running_model_length]) if AgentRunning(&s.agent) else "")
     SessionNote(s, .INFO, fmt.tprintf("%s sees your agent now and can type to it (--unshare %s ends that)", name, name))
@@ -218,7 +265,8 @@ ShareJoin :: proc(s: ^Session, name: string) -> (message: string, ok: bool) {
 ShareAsk :: proc(s: ^Session, member: u8) {
     s.share.host = member
     s.share.view = .ASKED
-    EmbedPost(s, member, .SHARE_JOIN, 0, "")
+    s.share.working = false
+    EmbedPost(s, member, .SHARE_JOIN, 1 if s.config.watch else 0, "")
 }
 
 // Leaves the agent of another member. False: you are joined to none.
@@ -231,6 +279,7 @@ ShareLeave :: proc(s: ^Session, now_ms: i64) -> bool {
         EmbedFlush(s, now_ms)
     }
     s.share.view = .NONE
+    s.share.working = false
     return true
 }
 
@@ -275,6 +324,7 @@ ShareOnLeft :: proc(s: ^Session, member: u8) {
     s.share.proving[member] = false
     if s.share.view != .NONE && s.share.view != .WAITING && member == s.share.host {
         s.share.view = .WAITING                          // joined again when they are back
+        s.share.working = false
         SessionNote(s, .INFO, "the member whose agent you joined left: it is joined again when they are back (--dismiss gives up)")
     }
 }
@@ -296,6 +346,7 @@ ShareMessage :: proc(s: ^Session, from: u8, type: EmbedType, job: u32, message: 
     case .SHARE_OFFER:
         SessionNote(s, .INFO, fmt.tprintf("%s shares their agent with you: --join %s to see it and type to it", name, name))
     case .SHARE_JOIN:
+        s.share.watches[from] = job == 1
         if !ShareAllowed(s, from) {
             EmbedPost(s, from, .SHARE_END, 0, "their agent is not shared with you (they type --share and your name)")
             SessionNote(s, .INFO, fmt.tprintf("%s asks to join your agent: --share %s lets them", name, name))
@@ -312,6 +363,7 @@ ShareMessage :: proc(s: ^Session, from: u8, type: EmbedType, job: u32, message: 
         }
     case .SHARE_SHOW:
         if joined && job <= u32(max(SessionOutKind)) {
+            s.thought_length = 0                         // it does something else now
             SessionNote(s, SessionOutKind(job), RemoteClean(message))
         }
     case .SHARE_SAY:
@@ -328,9 +380,32 @@ ShareMessage :: proc(s: ^Session, from: u8, type: EmbedType, job: u32, message: 
         if !SessionToAgent(s, fmt.tprintf("[shared %s] %s", name, message)) {
             EmbedPost(s, from, .SHARE_SHOW, u32(SessionOutKind.INFO), "the agent does not take messages any more")
         }
+    case .SHARE_STATUS:
+        if joined {
+            busy, _, rest := strings.partition(message, " ")
+            activity, _, tokens := strings.partition(rest, " ")
+            number, _ := strconv.parse_int(activity)
+            if number >= 0 && number <= int(max(AgentActivity)) {
+                s.share.working = busy == "1"
+                s.share.activity = AgentActivity(number)
+                s.share.thinking_tokens, _ = strconv.parse_i64(tokens)
+                if !s.share.working {
+                    s.thought_length = 0
+                }
+            }
+        }
+    case .SHARE_THOUGHT:
+        if joined {
+            SessionThought(s, RemoteClean(message))
+        }
+    case .SHARE_STOP:
+        if ShareSees(s, from) && ShareAllowed(s, from) && s.embed.lend == .NONE && SessionInterrupt(s) {
+            SessionNote(s, .INFO, fmt.tprintf("%s stopped the turn of your agent", name))
+        }
     case .SHARE_END:
         if joined {
             s.share.view = .NONE
+            s.share.working = false
             SessionNote(s, .INFO, fmt.tprintf("you are not joined to the agent of %s any more: %s", name, RemoteClean(message)))
         } else if s.share.viewing[from] {
             s.share.viewing[from] = false
@@ -346,7 +421,7 @@ ShareMessage :: proc(s: ^Session, from: u8, type: EmbedType, job: u32, message: 
 ShareTest :: proc(t: ^testing.T) {
     pair: EmbedPair
     defer EmbedPairClose(&pair)
-    if !EmbedPairOpen(t, &pair, "share", {}, {}) {
+    if !EmbedPairOpen(t, &pair, "share", {watch = true}, {watch = true}) {
         return
     }
     nodes: []^Node = pair.nodes[:]
@@ -384,6 +459,22 @@ ShareTest :: proc(t: ^testing.T) {
     testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
         return NoteHas(nodes[0], "pc: from the desk")
     }))
+
+    // a viewer with a screen sees that it works and what it thinks, and can stop it
+    testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
+        return !AgentBusy(&nodes[1].session.agent) && !nodes[0].session.share.working
+    }))
+    testing.expect(t, SessionLine(bob.session, "hang", p2p.LinkNow()))
+    testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
+        return nodes[0].session.share.working && nodes[0].session.thought_length > 0
+    }))
+    testing.expect_value(t, string(bob.session.thought[:bob.session.thought_length]), "pondering")
+    testing.expect(t, SessionInterrupt(bob.session))
+    testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
+        return !nodes[0].session.share.working && !AgentBusy(&nodes[1].session.agent)
+    }))
+    testing.expect(t, NoteHas(bob, AGENT_INTERRUPTED))
+    testing.expect(t, NoteHas(owner, "alice stopped the turn"))
 
     message, ok = ShareStop(owner.session, "alice")
     testing.expect(t, ok, message)

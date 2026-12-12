@@ -62,6 +62,9 @@ EmbedType :: enum u8 {
     SHARE_SHOW,                          // to a viewer: something of the agent (`job` is the SessionOutKind)
     SHARE_SAY,                           // a viewer types to the agent
     SHARE_END,                           // either side: the view is over, and why
+    SHARE_STATUS,                        // to a viewer with a screen: "<working 0|1> <AgentActivity> <thinking tokens>"
+    SHARE_THOUGHT,                       // to a viewer with a screen: a fragment of the summary of the thinking
+    SHARE_STOP,                          // a viewer stops the turn in progress
 }
 
 EmbedAllow :: enum {
@@ -350,7 +353,7 @@ EmbedMessage :: proc(s: ^Session, from: u8, type: EmbedType, job: u32, message: 
     lent: bool = e.lend == .ACTIVE && from == e.guest
     switch type {
     case .NONE:
-    case .SHARE_OFFER, .SHARE_JOIN, .SHARE_JOINED, .SHARE_SHOW, .SHARE_SAY, .SHARE_END:
+    case .SHARE_OFFER, .SHARE_JOIN, .SHARE_JOINED, .SHARE_SHOW, .SHARE_SAY, .SHARE_END, .SHARE_STATUS, .SHARE_THOUGHT, .SHARE_STOP:
         ShareMessage(s, from, type, job, message)
     case .BUILD:
         e.peer_build_from = from
