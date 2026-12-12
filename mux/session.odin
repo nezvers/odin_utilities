@@ -1,6 +1,7 @@
 package mux
 
 import vt_lib "../vt"
+import "core:time"
 import "core:fmt"
 import "core:mem"
 import "core:strconv"
@@ -25,6 +26,7 @@ Session :: struct {
     id: int,                                             // tmux's $N
     created: i64,                                        // seconds since 1970
     activity: int,                                       // the server's counter when the session was last used (what "most recent session" means)
+    input_tick: time.Tick,                               // the last key or mouse of a client on it, or a client's coming (`lock-after-time`)
     embedded: bool,                                      // made by SessionInit: lives in the caller's memory, `own_server` is its server
     own_server: Server,
     global: ^Options,                                    // `set-option -g`: the defaults of the session and of its windows (the server's)

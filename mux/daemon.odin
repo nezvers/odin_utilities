@@ -25,6 +25,7 @@ TITLE_MAX :: 512
 DaemonClient :: struct {
     wire: Wire,
     ctx: CommandContext,
+    locked: bool,                                        // its terminal is the `lock-command`'s: nothing is drawn or typed
     folder: string,                                      // of the client, `ctx` points at these
     environ: []string,
     screen: tui.Tui,
@@ -251,7 +252,7 @@ DaemonAlerts :: proc(d: ^Daemon) {
     for alert in d.server.alerts[:d.server.alert_count] {
         ring, message := AlertTell(alert)
         for client in d.clients {
-            if client == nil || client.leaving || !client.attached || client.ctx.home != alert.session {
+            if client == nil || client.leaving || !client.attached || client.locked || client.ctx.home != alert.session {
                 continue
             }
             if ring {
@@ -273,6 +274,34 @@ DaemonLatest :: proc(client: ^DaemonClient) {
     }
 }
 
+// Locks what a command asked for and the sessions nobody typed at for `lock-after-time` seconds.
+@(private)
+DaemonLocks :: proc(d: ^Daemon) {
+    for client in d.clients {
+        if client == nil || !client.attached || client.leaving || client.locked || client.ctx.home == nil {
+            continue
+        }
+        home: ^Session = client.ctx.home
+        seconds: int = OptionNumber(&home.options, "lock-after-time")
+        if seconds > 0 && home.input_tick != {} && time.tick_since(home.input_tick) >= time.Duration(seconds) * time.Second {
+            home.input_tick = time.tick_now()
+            LockSession(home)
+        }
+    }
+    for client, slot in d.clients {
+        wanted: bool = d.server.lock[slot]
+        d.server.lock[slot] = false
+        if !wanted || client == nil || !client.attached || client.leaving || client.locked || client.ctx.home == nil {
+            continue
+        }
+        command: string = OptionText(&client.ctx.home.options, "lock-command")
+        if command != "" && len(command) <= LOCK_COMMAND_MAX {
+            client.locked = true
+            WireSend(&client.wire, .LOCK, transmute([]byte)command)
+        }
+    }
+}
+
 // Every window gets the size that the terminals of the attached clients ask for. True when one changed.
 @(private)
 DaemonFit :: proc(d: ^Daemon) -> bool {
@@ -284,6 +313,9 @@ DaemonFit :: proc(d: ^Daemon) -> bool {
         d.server.client_views[slot] = {client.serial, client.ctx.columns, client.ctx.rows}
         if client.ctx.home != client.seen_home {         // it came to another session
             client.seen_home = client.ctx.home
+            if client.ctx.home != nil {
+                client.ctx.home.input_tick = time.tick_now()
+            }
             DaemonLatest(client)
         }
     }
@@ -447,10 +479,29 @@ DaemonHandle :: proc(d: ^Daemon, slot: int, kind: MessageKind, payload: []byte) 
         } else {
             DaemonCommand(d, slot, payload[1:])
         }
+    case .UNLOCK:
+        if client.attached && client.locked {
+            client.locked = false
+            // the terminal was somebody else's: everything on it is drawn and told again
+            tui.TuiResizeScreen(&client.screen, client.ctx.columns, client.ctx.rows)
+            client.title_length, client.mouse, client.dirty = 0, false, true
+            if client.ctx.home != nil {
+                client.ctx.home.input_tick = time.tick_now()
+            }
+        }
     case:
         event, ok := EventDecode(kind, payload)
         if !ok || !client.attached {
             return
+        }
+        if _, resize := event.(tui.Resize); client.locked && !resize {
+            return
+        }
+        #partial switch e in event {
+        case tui.Key, tui.Paste, tui.Mouse:
+            if client.ctx.home != nil {
+                client.ctx.home.input_tick = time.tick_now()
+            }
         }
         #partial switch e in event {
         case tui.Key:
@@ -651,6 +702,7 @@ DaemonStep :: proc(d: ^Daemon, redraw_all: bool) -> bool {
         }
         d.server.detach[slot] = false
     }
+    DaemonLocks(d)
     changed = DaemonFit(d) || changed
     for client, slot in d.clients {
         if client == nil {
@@ -686,7 +738,7 @@ DaemonStep :: proc(d: ^Daemon, redraw_all: bool) -> bool {
                 interval: int = OptionNumber(&client.ctx.home.options, "status-interval")
                 client.dirty = client.dirty || (interval > 0 && Now() - client.drawn_at >= i64(interval))
             }
-            if client.dirty {
+            if client.dirty && !client.locked {
                 DaemonDraw(client)
             }
         }
@@ -833,6 +885,42 @@ DaemonTest :: proc(t: ^testing.T) {
     testing.expect_value(t, d.server.sessions[0].windows[0].panes[0].folder, d.server.sessions[0].folder)
     found: int = EnvironmentFind(&d.server.sessions[0].environment, "SSH_AUTH_SOCK")
     testing.expect(t, found >= 0 && d.server.sessions[0].environment.variables[found].value == "/from/client")
+
+    // lock: the client gets the command of the session, nothing is drawn until it says the command ended, then everything is
+    locked :: proc(d: ^Daemon, client: ^Wire, command: string) -> bool {
+        started: time.Time = time.now()
+        for time.since(started) < 10 * time.Second {
+            DaemonStep(d, false)
+            WirePoll(client)
+            for {
+                kind, payload, has := WireNext(client)
+                if !has {
+                    break
+                }
+                if kind == .LOCK {
+                    return string(payload) == command
+                }
+            }
+            IpcSleep(2)
+        }
+        return false
+    }
+    CommandContextRun :: proc(d: ^Daemon, text: string) -> bool {
+        c: CommandContext = {server = &d.server, bindings = &d.bindings, session = d.server.sessions[0], window = d.server.sessions[0].current, slot = SERVER_CLIENTS_MAX - 1}   // a shell, not the client in slot 0
+        return CommandRunText(&c, text)
+    }
+    testing.expect(t, CommandContextRun(d, "set -g lock-command 'my lock'") && CommandContextRun(d, "lock-server"))
+    testing.expect(t, locked(d, &client, "my lock"))
+    EventSend(&client, tui.Key{code = .CHARACTER, character = 'x'})    // typed at a locked terminal: not for the program
+    WireSend(&client, .UNLOCK, nil)
+    vt_lib.VtWrite(&terminal, transmute([]byte)string("\e[2J"))
+    testing.expect(t, until(d, &client, &seen, "[work] ", &terminal))
+    // nobody types: the session locks by itself
+    testing.expect(t, CommandContextRun(d, "set -g lock-after-time 1"))
+    testing.expect(t, locked(d, &client, "my lock"))
+    testing.expect(t, CommandContextRun(d, "set -g lock-after-time 0"))
+    WireSend(&client, .UNLOCK, nil)
+    testing.expect(t, !CommandContextRun(d, "lock-client -t client-99"))
 
     // keys reach the program
     for r in "echo mux$((1))\r" {

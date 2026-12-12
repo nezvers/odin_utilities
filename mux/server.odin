@@ -41,6 +41,7 @@ Server :: struct {
     listing_buffer: int,                                 // the same for `list-buffers`: the index of the buffer + 1
     listing_client: int,                                 // the slot + 1 of the client `list-clients` expands its format for
     detach: [SERVER_CLIENTS_MAX]bool,                    // `detach-client -t`: the daemon sends these away
+    lock: [SERVER_CLIENTS_MAX]bool,                      // `lock-client` and its kin: the daemon locks these (`lock.odin`)
     alerts: [ALERTS_MAX]Alert,                           // what `AlertsCheck` found for the clients
     alert_count: int,
     marked: int,                                         // the id of the marked pane and 1, 0: none
