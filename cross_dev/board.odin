@@ -71,7 +71,8 @@ BoardEmulate :: proc(board: QEMU_Board, kernel: string, timeout := 60 * time.Sec
     return Run(command[:], {timeout = timeout}, allocator)
 }
 
-// The Daisy Seed's bootloader starts programs from here (QSPI flash); put the board into it first (hold BOOT, press RESET)
+// The Daisy bootloader starts programs from here (QSPI flash). To write here the board has to be in that bootloader: press RESET, then BOOT while the LED is pulsing. Holding BOOT while
+// pressing RESET is the chip's built in bootloader instead, which writes only the internal flash (0x08000000: that is how the Daisy bootloader itself is put on a board).
 DAISY_QSPI_ADDRESS :: "0x90040000"
 
 // Writes a binary through the USB bootloader (DFU) of an STM32 and starts it. `dfu_util` is its folder.

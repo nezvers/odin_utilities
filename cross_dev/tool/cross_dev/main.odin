@@ -10,7 +10,7 @@ package main
 //   odin run tool/cross_dev -- vm setup | start | stop | status            the Linux ARM64 machine
 //   odin run tool/cross_dev -- vm run <command>         a command in the machine
 //   odin run tool/cross_dev -- vm exec <command>        copies the project this runs in into the machine, then runs the command in it
-//   odin run tool/cross_dev -- flash <file.bin> [address]                  to a board in its USB bootloader (a Daisy Seed: hold BOOT, press RESET)
+//   odin run tool/cross_dev -- flash <file.bin> [address]                  to a board in its USB bootloader (Daisy bootloader: press RESET, then BOOT while the LED pulses)
 
 import "core:fmt"
 import "core:os"
