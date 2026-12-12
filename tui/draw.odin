@@ -143,6 +143,10 @@ TuiPutCluster :: proc(t: ^Tui, x: int, y: int, text: string, style: Style) -> in
 
 @(private = "file")
 PutCell :: proc(t: ^Tui, x: int, y: int, character: rune, cluster: u16, cells: int, style: Style) -> int {
+    character: rune = character
+    if t.basic_glyphs && cluster == 0 {
+        character = BasicGlyph(character)
+    }
     clip: Rect = TuiClipRect(t)
     if cells == 0 || !TuiRectContains(clip, x, y) {
         return 0

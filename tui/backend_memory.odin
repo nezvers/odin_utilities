@@ -13,6 +13,7 @@ MemoryBackend :: struct {
     opened: bool,
     closed: bool,
     legacy: bool,                                        // pretend to be a console without escape sequences
+    basic_glyphs: bool,                                  // pretend to have a font without the finer symbols
     draws: int,                                          // frames `draw` was asked to show
     suspends: int,                                       // how often the program was suspended
     mouse: bool,                                         // what the program last asked of the mouse reports
@@ -73,6 +74,9 @@ TuiMemoryBackend :: proc(m: ^MemoryBackend) -> Backend {
         },
         mouse = proc(state: rawptr, on: bool) {
             (cast(^MemoryBackend)state).mouse = on
+        },
+        basic_glyphs = proc(state: rawptr) -> bool {
+            return (cast(^MemoryBackend)state).basic_glyphs
         },
         legacy = proc(state: rawptr) -> bool {
             return (cast(^MemoryBackend)state).legacy
