@@ -229,12 +229,25 @@ MouseHandle :: proc(c: ^CommandContext, mouse: tui.Mouse) -> bool {
     // the status line
     rows: int = c.rows if c.rows > 0 else s.rows + StatusRows(s)
     top: bool = StatusTop(s)
-    // the other status lines are not for the mouse
     status_first: int = 0 if top else rows - StatusRows(s)
-    if StatusRows(s) > 1 && mouse.y > status_first && mouse.y < status_first + StatusRows(s) && state.drag == .NONE {
-        return true
-    }
-    if StatusRows(s) > 0 && mouse.y == status_first && state.drag == .NONE && StatusFormat(s, 0) == "" {
+    line: int = mouse.y - status_first
+    if StatusRows(s) > 0 && line >= 0 && line < StatusRows(s) && state.drag == .NONE {
+        // a line of a format (and every line under the first): a click goes where its `range=` says
+        if format: string = StatusFormat(s, line); format != "" || line > 0 {
+            if mouse.kind == .PRESS && mouse.button == .LEFT {
+                range: StatusRange = StatusRangeAt(s, format, mouse.x, c.columns if c.columns > 0 else s.columns)
+                switch range.kind {
+                case .NONE:
+                case .WINDOW:
+                    CommandRunText(c, fmt.tprintf("select-window -t %d", range.id))
+                case .PANE:
+                    CommandRunText(c, fmt.tprintf("select-pane -t %%%d", range.id))
+                case .SESSION:
+                    CommandRunText(c, fmt.tprintf("switch-client -t '$%d'", range.id))
+                }
+            }
+            return mouse.kind == .PRESS || mouse.kind == .WHEEL_UP || mouse.kind == .WHEEL_DOWN
+        }
         #partial switch mouse.kind {
         case .PRESS:
             named: ^Window = StatusWindowAt(s, mouse.x, c.columns if c.columns > 0 else s.columns)

@@ -848,6 +848,29 @@ StatusLinesTest :: proc(t: ^testing.T) {
     testing.expect(t, CommandRunText(&c, "set -g status-format[1] '#[align=left]L#[align=centre]mid#[align=right]R:#S'"), c.message)
     row: string = Row(s, &screen, 10)
     testing.expect(t, strings.has_prefix(row, "L ") && strings.has_suffix(row, "R:work") && strings.index(row, "mid") > 10, row)
+    // the sessions and panes are clickable, in their styles
+    testing.expect(t, CommandRunText(&c, "set -gu status-format"), c.message)
+    testing.expect(t, CommandRunText(&c, "set -g session-status-current-style bg=red"), c.message)
+    testing.expect_value(t, Row(s, &screen, 11), "work")
+    testing.expect_value(t, tui.TuiCellAt(&screen, 0, 11).style.bg, tui.COLOR_RED)
+    testing.expect_value(t, StatusRangeAt(s, StatusFormat(s, 2), 1, 40), StatusRange{.SESSION, s.id})
+    testing.expect_value(t, StatusRangeAt(s, StatusFormat(s, 2), 20, 40), StatusRange{})
+    testing.expect_value(t, StatusRangeAt(s, StatusFormat(s, 1), 0, 40), StatusRange{.PANE, WindowActive(s.current).id})
+    c.session, c.home, c.window, c.columns, c.rows = s, s, s.current, 40, 12
+    testing.expect(t, CommandRunText(&c, "set -g mouse on"), c.message)
+    testing.expect(t, CommandRunText(&c, "split-window"), c.message)
+    second: int = WindowActive(s.current).id
+    Row(s, &screen, 10)
+    ClientMouse(&c, {kind = .PRESS, button = .LEFT, x = 0, y = 10})
+    testing.expect(t, WindowActive(s.current).id != second)
+    testing.expect(t, CommandRunText(&c, "kill-pane -t 1"), c.message)
+    // "other work" on the sessions line: a click on the first name goes there
+    testing.expect(t, CommandRunText(&c, "new-session -d -s other"), c.message)
+    ClientMouse(&c, {kind = .PRESS, button = .LEFT, x = 0, y = 11})
+    testing.expect_value(t, c.home.name, "other")
+    testing.expect(t, CommandRunText(&c, "switch-client -t work"), c.message)
+    testing.expect(t, CommandRunText(&c, "kill-session -t other"), c.message)
+
     // a message takes its line, the list stays when that is another one
     testing.expect_value(t, Row(s, &screen, 9, "said"), "said")
     testing.expect(t, CommandRunText(&c, "set -g message-line 1"), c.message)

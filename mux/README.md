@@ -66,7 +66,7 @@ It runs again when the status line is drawn `status-interval` seconds after the 
 
 `set -g pane-border-status top` (or `bottom`) gives every pane a line on its border with `pane-border-format` (by default the pane's number and title); the panes at that edge of the window give a row to it. With `mouse on` the line between panes under each other is dragged on its status line, also with `top`, where tmux 3.6 selects text instead.
 
-`set -g status 2` (up to 5) gives more lines: the second lists the panes of the window, the third the sessions. `status-format[0]` to `[4]` replace a line with a format of your own (`#[align=left|centre|right]` and styles work; tmux's long default formats do not all work here). The mouse works on the first line only, and not when that has a format of its own. `message-line` picks the line for messages and prompts.
+`set -g status 2` (up to 5) gives more lines: the second lists the panes of the window, the third the sessions. `status-format[0]` to `[4]` replace a line with a format of your own (`#[align=left|centre|right]` and styles work; tmux's long default formats do not all work here). With `set -g mouse on` a click on the pane or session line selects that pane or goes to that session; `pane-status-style`, `pane-status-current-style`, `session-status-style` and `session-status-current-style` colour them. A format of your own is clickable where it says `#[range=window|N]`, `range=pane|%id` or `range=session|$id`, up to `#[norange]`; the wheel and the window menu work on the first line without a format. `message-line` picks the line for messages and prompts.
 
 Hooks run commands when something happens, set as in tmux (`set-hook`, `show-hooks`; `-g` for all sessions, `-a` adds one more, `-u` takes it away, `-R` runs it now):
 
@@ -176,7 +176,6 @@ Every option of tmux 3.6 can be set and shown, so that a tmux configuration load
 
 | Area | Options |
 |---|---|
-| Colours and looks | `pane-status-style`, `pane-status-current-style`, `session-status-style`, `session-status-current-style` |
 | Keys and typing | `xterm-keys`, `extended-keys`, `extended-keys-format`, `backspace`, `escape-time`, `assume-paste-time` |
 | What programs may do | `allow-passthrough`, `focus-events`, `input-buffer-size`, `variation-selector-always-wide` |
 | Scrollbars, menus (there are no scrollbars) | `pane-scrollbars`, `pane-scrollbars-style`, `pane-scrollbars-position`, `menu-border-lines` |
