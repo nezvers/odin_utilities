@@ -16,6 +16,7 @@ package main
 //                                                       resets the board; without a probe press RESET, then BOOT while the LED pulses)
 //   odin run tool/cross_dev -- bootloader               puts the Daisy bootloader on a board through the probe (what was in the internal flash is kept)
 //   odin run tool/cross_dev -- peek <address> [words]   reads memory of the running chip
+//   odin run tool/cross_dev -- clock                    measures how fast the core runs
 //
 //   --target target/stm32f4x.cfg   for board, run, flash and peek of another chip than the STM32H7 (a script of openocd)
 
@@ -60,7 +61,7 @@ main :: proc() {
         os.exit(machine(os.args[2:], tools, dir))
     case "flash":
         os.exit(flash(os.args[2:], tools, dir))
-    case "board", "run", "peek", "bootloader":
+    case "board", "run", "peek", "clock", "bootloader":
         os.exit(on_probe(command, os.args[2:], tools, dir))
     case:
         usage()
@@ -68,7 +69,7 @@ main :: proc() {
 }
 
 usage :: proc() {
-    fmt.eprintln("usage: odin run tool/cross_dev -- status | setup | linux-test <package> ... | vm <setup|start|stop|status|run|exec> | board | run <elf> | flash <file> [address] | bootloader | peek <address> [words]")
+    fmt.eprintln("usage: odin run tool/cross_dev -- status | setup | linux-test <package> ... | vm <setup|start|stop|status|run|exec> | board | run <elf> | flash <file> [address] | bootloader | peek <address> [words] | clock")
     os.exit(2)
 }
 
@@ -199,6 +200,10 @@ on_probe :: proc(command: string, arguments: []string, tools: []cross.Tool, dir:
             return 1
         }
         return 0 if cross.ProbeFlashKept(probe, chip, &options, path) else 1
+    case "clock":
+        hz, problem, text := cross.ProbeCoreHz(probe)
+        if problem != .NONE { return probe_fail(problem, text) }
+        fmt.printfln("%.1f MHz", f64(hz) / 1e6)
     case "peek":
         if len(rest) < 1 { usage() }
         words: []u32 = make([]u32, int(number(rest[1])) if len(rest) > 1 else 1)

@@ -207,6 +207,21 @@ ProbePeek :: proc(probe: Probe, address: u32, words: []u32) -> (problem: Problem
     return problem, ran.text
 }
 
+// How fast the core of a Cortex-M runs, measured: its cycle counter read twice a second apart (switched on when it was off). A core that sleeps does not count.
+ProbeCoreHz :: proc(probe: Probe) -> (hz: u64, problem: Problem, text: string) {
+    ran: Ran = ProbeRun(probe, "mmw 0xE000EDFC 0x01000000 0; mmw 0xE0001000 1 0; echo first[capture {mdw 0xE0001004}]; set t0 [ms]; sleep 1000; echo second[capture {mdw 0xE0001004}]; echo elapsed=[expr {[ms] - $t0}]")
+    if problem = Diagnose(ran.code, ran.text); problem != .NONE { return 0, problem, ran.text }
+    first, second: [1]u32
+    took: u64
+    if at := strings.index(ran.text, "elapsed="); at >= 0 {
+        number: string = ran.text[at + len("elapsed="):]
+        if end := strings.index_any(number, " \r\n"); end >= 0 { number = number[:end] }
+        took, _ = strconv.parse_u64(number)
+    }
+    if words_after(ran.text, "first", first[:]) != 1 || words_after(ran.text, "second", second[:]) != 1 || took == 0 { return 0, .OTHER, ran.text }
+    return u64(second[0] - first[0]) * 1000 / took, .NONE, ran.text
+}
+
 // Saves the internal flash into `<tools_dir>/backups/`, named by its content: the same content is kept once. Returns the file.
 ProbeBackup :: proc(probe: Probe, tools_dir: string, flash_kb: int, allocator := context.temp_allocator) -> (path: string, ok: bool) {
     if flash_kb <= 0 { return }
@@ -269,6 +284,14 @@ ProbeBoard :: proc(probe: ^Probe, options: ^Setup_Options) -> (ok: bool) {
 }
 
 // -----------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+@(test)
+test_the_clock_is_measured_across_a_wrap_of_the_counter :: proc(t: ^testing.T) {
+    fake: Fake = {answers = {{code = 0, text = "Info : the selected transport took over 1 control\nfirst0xe0001004: ffffff00 \n\nsecond0xe0001004: 1c9c3700 \n\nelapsed=1000\n"}}}
+    hz, problem, _ := ProbeCoreHz({openocd = "nowhere", run = fake_run, user = &fake})
+    testing.expect_value(t, problem, Problem.NONE)
+    testing.expect_value(t, hz, u64(0x1c9c3700) + 0x100)
+}
 
 @(test)
 test_failures_are_recognised :: proc(t: ^testing.T) {
