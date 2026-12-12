@@ -22,6 +22,7 @@ PromptKind :: enum u8 {
     CONFIRM,                                             // one key: yes or no
     SEARCH,                                              // the text `choose-tree` looks for
     FILTER,                                              // the filter of `choose-tree`
+    CUSTOMIZE,                                           // a value or a command of `customize-mode`
 }
 
 PromptText :: struct {
@@ -614,6 +615,11 @@ PromptSubmit :: proc(c: ^CommandContext) {
     if p.kind == .SEARCH {
         p.kind = .NONE
         TreeSearchFor(c, answer)
+        return
+    }
+    if p.kind == .CUSTOMIZE {
+        p.kind = .NONE
+        CustomizeAnswer(c, strings.clone(answer, context.temp_allocator))
         return
     }
     if p.kind == .FILTER {
