@@ -233,6 +233,11 @@ ScrollRegionDelete :: proc(v: ^Vt, top: int, bottom: int, n: int) {
 @(private)
 EraseDisplay :: proc(v: ^Vt, kind: int) {
     cursor: Cursor = v.cursor
+    // the whole screen (also "from here to the end" at the top left): its used lines scroll into the history instead of being lost
+    kept: bool = v.scroll_on_clear && !v.in_alt && (kind == 2 || kind == 0 && cursor.x == 0 && cursor.y == 0)
+    if kept {
+        HistoryTakeScreen(v)
+    }
     switch kind {
     case 0:
         ClearCells(v, VtRow(v, cursor.y), cursor.x, v.columns)
@@ -254,6 +259,24 @@ EraseDisplay :: proc(v: ^Vt, kind: int) {
     case 3:
         v.history_head, v.history_count, v.history_pullable = 0, 0, 0
     }
+}
+
+// The lines of the screen down to the last one with anything on it, pushed to the history (tmux's `grid_view_clear_history`).
+@(private)
+HistoryTakeScreen :: proc(v: ^Vt) {
+    used: int
+    for y in 0 ..< v.rows {
+        for cell in VtRow(v, y) {
+            if cell != {} {
+                used = y + 1
+                break
+            }
+        }
+    }
+    for y in 0 ..< used {
+        HistoryPush(v, VtRow(v, y))
+    }
+    v.history_pullable = 0                               // a screen that was cleared away does not come back when it gets taller
 }
 
 @(private)

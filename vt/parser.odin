@@ -615,3 +615,23 @@ TmuxCornersTest :: proc(t: ^testing.T) {
     VtWrite(&s.v, transmute([]byte)string("\x1b[?6h\x1b7\x1b[?6l\x1b8"))
     testing.expect(t, .ORIGIN in s.v.modes)
 }
+
+@(test)
+ScrollOnClearTest :: proc(t: ^testing.T) {
+    s: TestVt
+    TestInit(&s)
+    // off: a cleared screen is gone
+    VtWrite(&s.v, transmute([]byte)string("one\r\ntwo\x1b[2J"))
+    testing.expect_value(t, s.v.history_count, 0)
+    // on: its lines up to the last used one are kept, a blank screen adds nothing
+    s.v.scroll_on_clear = true
+    VtWrite(&s.v, transmute([]byte)string("\x1b[2J\x1b[Hone\r\n\r\nthree\x1b[2J\x1b[2J"))
+    testing.expect_value(t, s.v.history_count, 3)
+    testing.expect_value(t, VtHistoryText(&s.v, 2), "three")
+    testing.expect_value(t, VtRowText(&s.v, 0), "")
+    // the same for "home, then to the end", not for a part of the screen, and not on the alternate screen
+    VtWrite(&s.v, transmute([]byte)string("\x1b[Hfour\x1b[H\x1b[J"))
+    testing.expect_value(t, s.v.history_count, 4)
+    VtWrite(&s.v, transmute([]byte)string("five\x1b[J\x1b[?1049hsix\x1b[2J\x1b[?1049l"))
+    testing.expect_value(t, s.v.history_count, 4)
+}
