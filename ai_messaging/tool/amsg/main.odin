@@ -602,30 +602,30 @@ ShellFromText :: proc(text: string) -> (shell: ai.LaunchShell, ok: bool) {
     return
 }
 
-// The line that starts amsg as it is set now (the passwords are in it): for the clipboard of the settings page. `running` nil: no session yet.
-ConfigLine :: proc(shell: ai.LaunchShell, running: ^ai.Session) -> string {
-    current: ai.Launch = launch
+// The settings of the program as they are now. `running` nil: no session yet.
+RunningLaunch :: proc(running: ^ai.Session) -> ai.Launch {
+    l: ai.Launch = launch
     if running != nil {
-        ai.LaunchFromSession(&current, running)
-        current.verbose = verbose
+        ai.LaunchFromSession(&l, running)
+        l.verbose = verbose
     }
-    return ai.LaunchLine(&current, shell)
+    return l
 }
 
 // To the screen of the person only: it holds the passwords. `running` nil: no session yet.
 PrintConfig :: proc(shell: ai.LaunchShell, running: ^ai.Session) {
-    current: ai.Launch = launch
-    if running != nil {
-        ai.LaunchFromSession(&current, running)
-        current.verbose = verbose
-    }
-    line: string = ai.LaunchLine(&current, shell)
-    left_out: string = ai.LaunchLeftOut(&current, running)
+    l: ai.Launch = RunningLaunch(running)
+    PrintConfigLine(shell, &l, running)
+}
+
+PrintConfigLine :: proc(shell: ai.LaunchShell, l: ^ai.Launch, running: ^ai.Session) {
+    line: string = ai.LaunchLine(l, shell)
+    left_out: string = ai.LaunchLeftOut(l, running)
     if json_mode {
         Printfln(`{{"event":"config","line":%s,"left_out":%s}}`, Json(line), Json(left_out))
         return
     }
-    secret: bool = current.messenger.password != "" || current.session.owner_password != ""
+    secret: bool = l.messenger.password != "" || l.session.owner_password != ""
     Info(fmt.tprintf("one line for %s that starts amsg like this%s:", "PowerShell" if shell == .POWERSHELL else "sh", " (it holds your passwords)" if secret else ""))
     Println(line)
     if left_out != "" {

@@ -4,6 +4,7 @@ import "base:runtime"
 
 import "core:crypto"
 import "core:fmt"
+import "core:hash"
 import "core:os"
 import "core:strconv"
 import "core:strings"
@@ -1228,6 +1229,8 @@ SettingsState :: struct {
     name_text, group_text, password_text: [SETTINGS_TEXT]u8,
     role: widgets.SelectState,
     lan, stun, relay, accept, rejoin, verbose: bool,
+    filled: bool,                                        // the fields hold what was filled in (`source` says from what)
+    source: u64,
     buttons: [4]widgets.ButtonState,
     // the second page: what other members may do with this device and its agent
     page: int,
@@ -1289,9 +1292,29 @@ SETTINGS_EMBED := []string{"Ask before everything", "Reading is free, the rest a
 @(rodata)
 SETTINGS_LISTEN := []string{"Only what names it", "Every message of the group", "Nothing is pushed to it"}
 
-// Opens the page with what the program uses now.
+// What the page is filled from: while it stays the same, an opening keeps what was typed (and not used) before.
+@(private = "file")
+SettingsSource :: proc() -> u64 {
+    text: strings.Builder = strings.builder_make(context.temp_allocator)
+    fmt.sbprint(&text, current.name, current.channel, current.password, current.role, current.lan, current.use_stun, relay_wanted, current.auto_accept, auto_reconnect, verbose,
+        remembered_group, agent_pick.choice, agent_pick.command, agent_pick.model, sep = "\x00")
+    if session != nil {
+        fmt.sbprint(&text, ai.RemoteNames(session), ai.EmbedLendNames(session), session.embed.allow, session.config.listen, session.config.agent_allow_all, session.config.allow_remote, sep = "\x00")
+    }
+    return hash.fnv64a(text.buf[:])
+}
+
+// Opens the page: with what was typed before when the program's settings did not change since, else with what the program uses now.
 SettingsOpen :: proc() {
     s: ^SettingsState = &scr.settings
+    source: u64 = SettingsSource()
+    if s.filled && s.source == source {
+        s.message_length = 0
+        s.agent_menu, s.allow_menu = {}, {}
+        SettingsShow()
+        return
+    }
+    s.filled, s.source = true, source
     widgets.TextInputInit(&s.name, s.name_text[:])
     widgets.TextInputInit(&s.group, s.group_text[:])
     widgets.TextInputInit(&s.password, s.password_text[:])
@@ -1328,6 +1351,12 @@ SettingsOpen :: proc() {
     if session != nil && agent_command_start == "" {
         agent_command_start = strings.clone(session.config.agent_command)
     }
+    SettingsShow()
+}
+
+@(private = "file")
+SettingsShow :: proc() {
+    s: ^SettingsState = &scr.settings
     scr.settings_open = true
     // the field to fill first has the focus with its text selected: typing replaces it
     if idle {
@@ -1383,7 +1412,7 @@ SettingsApply :: proc() -> bool {
     auto_reconnect, verbose = s.rejoin, s.verbose
     launch.messenger = current
     launch.auto_reconnect, launch.verbose, launch.relay = auto_reconnect, verbose, relay_wanted
-    remembered_group = group
+    remembered_group = strings.clone(group)               // the field's text changes with typing
     if session != nil {
         now: i64 = p2p.LinkNow()
         if control != ai.RemoteNames(session) {
@@ -1509,6 +1538,37 @@ AgentStart :: proc(target: int) {
         QueueLine(fmt.tprintf("--embed %s %s", member, model))
     }
     scr.settings_open = false
+}
+
+// The settings of the program with what the page holds written over them (temp memory), for the line of "Copy config". Nothing is changed.
+@(private = "file")
+SettingsLaunch :: proc() -> ai.Launch {
+    s: ^SettingsState = &scr.settings
+    l: ai.Launch = RunningLaunch(session)
+    m: ^ai.MessengerConfig = &l.messenger
+    m.name = strings.trim_space(widgets.TextInputText(&s.name))
+    m.channel = strings.trim_space(widgets.TextInputText(&s.group))
+    m.password = widgets.TextInputText(&s.password)
+    m.role = SETTINGS_ROLE_VALUES[clamp(s.role.selected, 0, len(SETTINGS_ROLE_VALUES) - 1)]
+    m.lan, m.use_stun, m.auto_accept = s.lan, s.stun, s.accept
+    l.relay = s.relay
+    if !s.relay {
+        m.derp_server, m.derp_host = 0, ""
+    }
+    l.auto_reconnect, l.verbose = s.rejoin, s.verbose
+    l.session.remote_names = strings.trim_space(widgets.TextInputText(&s.control))
+    l.session.lend_names = strings.trim_space(widgets.TextInputText(&s.lend))
+    l.session.embed_allow = ai.EmbedAllow(clamp(s.embed_allow.selected, 0, int(max(ai.EmbedAllow))))
+    l.session.listen = ai.ListenMode(clamp(s.listen.selected, 0, int(max(ai.ListenMode))))
+    l.session.agent_allow_all, l.session.allow_remote = s.agent_all, s.others_start
+    if s.agent_choice < len(AGENT_MODEL_IDS) {
+        l.session.agent_model = AGENT_MODEL_IDS[s.agent_choice]
+        l.session.agent_command = agent_command_start if agent_command_start != "" else l.session.agent_command
+    } else {
+        l.session.agent_model = strings.trim_space(widgets.TextInputText(&s.agent_model))
+        l.session.agent_command = strings.trim_space(widgets.TextInputText(&s.agent_command))
+    }
+    return l
 }
 
 // Where the name before the cursor starts in a field that holds names (separated by commas and spaces).
@@ -1729,14 +1789,15 @@ ScreenSettings :: proc(screen: tui.Rect) {
             case 2:
                 scr.settings_open = false
             case 3:
-                // what is in force now, as the line that starts it again (--get-config); it holds the passwords, so it goes to the clipboard only
-                line: string = ConfigLine(DefaultShell(), session)
-                if widgets.UiCopy(ui, line) {
-                    QueueLine("--get-config")            // and the same line in the log, where it can be read and selected
-                    scr.settings_open = false
-                } else {
-                    s.message_length = copy(s.message[:], "the terminal does not take a copy")
+                // the line that starts amsg as the page is filled in, without joining anything; it holds the passwords. It goes to the clipboard
+                // and into the log, where it can be read and selected.
+                filled: ai.Launch = SettingsLaunch()
+                line: string = ai.LaunchLine(&filled, DefaultShell())
+                if !widgets.UiCopy(ui, line) {
+                    s.message_length = copy(s.message[:], "the terminal does not take a copy: select the line in the log")
                 }
+                PrintConfigLine(DefaultShell(), &filled, session)
+                scr.settings_open = false
             }
         }
         order[count] = &s.buttons[index]
@@ -2443,26 +2504,28 @@ ScreenSettingsClicksTest :: proc(t: ^testing.T) {
     testing.expect(t, reopen_requested)                  // a changed option joins again
     stored, found := StoredLoad(context.temp_allocator)
     testing.expect(t, found && stored.accept && stored.group == "team")
-    // Copy config: the line that starts amsg as it is set now goes to the clipboard
+    // Copy config: the line for what the page is filled with goes to the clipboard and the log; nothing is applied or joined
     saved_launch := launch
     defer launch = saved_launch
     launch.messenger = current
+    reopen_requested = false
     SettingsOpen()
+    widgets.TextInputSet(&scr.settings.name, "zed")
+    widgets.TextInputSet(&scr.settings.group, "other")
     frame()
-    leftover: [MAX_LINE]byte                             // lines other tests queued: the queue is one for all
-    for {
-        if _, has := PopLine(leftover[:]); !has {
-            break
-        }
-    }
     y, x = row_of("Copy config")
     click(x, y)
-    testing.expect(t, strings.contains(widgets.UiClipboard(&scr.ui), "team"), widgets.UiClipboard(&scr.ui))
-    testing.expect(t, !scr.settings_open)                // closed, the line is printed by the command
-    drained_line: [MAX_LINE]byte
-    drained_length, drained_has := PopLine(drained_line[:])
-    testing.expect(t, drained_has && string(drained_line[:drained_length]) == "--get-config")
+    copied: string = widgets.UiClipboard(&scr.ui)
+    testing.expect(t, strings.contains(copied, "other") && strings.contains(copied, "--name zed"), copied)
+    testing.expect(t, !scr.settings_open && !reopen_requested && current.name != "zed" && current.channel == "team")
+    // opened again the page is as it was left, until the program's own settings change
     SettingsOpen()
+    testing.expect_value(t, widgets.TextInputText(&scr.settings.name), "zed")
+    testing.expect_value(t, widgets.TextInputText(&scr.settings.group), "other")
+    current.name = "alice2"
+    SettingsOpen()
+    testing.expect_value(t, widgets.TextInputText(&scr.settings.name), "alice2")
+    testing.expect_value(t, widgets.TextInputText(&scr.settings.group), "team")
     // Leave group
     SettingsOpen()
     frame()
