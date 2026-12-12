@@ -62,8 +62,7 @@ PROMPT_TRIGGERS :: []string{"system", "start", "owner", "message", "group", "pri
 // The commands of `HelpUser` (the ones typed in a running amsg), in the order of that help. The arguments follow the order they are typed in.
 @(rodata)
 SPECS := []Spec{
-    {"--everybody", "text to everybody", {}},
-    {"--group_msg", "text to everybody (the old name of --everybody)", {}},
+    {"--all", "text to everybody", {}},
     {"--group", "join another group (leaves this one)", {{channels = true, help = "the name of the group"}}},
     {"--to", "private message: --to bob text", {{members = true}}},
     {"--send", "a file or folder: --send bob path (all: everybody)", {{members = true, all = true}, {path = true}}},
@@ -151,6 +150,10 @@ CompleteMention :: proc(text: string, cursor: int, members: []string, out: ^[dyn
         if len(plain) >= len(word) && strings.equal_fold(plain[:len(word)], word) && len(out) < COMPLETE_MAX {
             append(out, Candidate{plain, "member"})
         }
+    }
+    everybody: string = "@all"
+    if len(everybody) >= len(word) && strings.equal_fold(everybody[:len(word)], word) && len(out) < COMPLETE_MAX {
+        append(out, Candidate{"@all", "everybody, their agents too"})
     }
     return word_start, true
 }
@@ -424,7 +427,7 @@ CompleteMentionTest :: proc(t: ^testing.T) {
     members: []string = {"bob", "Carol"}
     out: [dynamic]Candidate = make([dynamic]Candidate, context.temp_allocator)
     testing.expect_value(t, Complete("@", 1, {members = members}, false, &out), 0)
-    testing.expect_value(t, Texts(out[:]), "@bob-agent @bob @Carol-agent @Carol")
+    testing.expect_value(t, Texts(out[:]), "@bob-agent @bob @Carol-agent @Carol @all")
     clear(&out)
     testing.expect_value(t, Complete("hey @ca", 7, {members = members}, false, &out), 4)     // any case
     testing.expect_value(t, Texts(out[:]), "@Carol-agent @Carol")

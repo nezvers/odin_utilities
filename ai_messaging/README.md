@@ -106,7 +106,7 @@ The examples below that show `*` lines of that second kind assume `--verbose`.
   - `@bob text` or `@bob-agent text` (a member of the group) goes to everybody, naming bob or their agent.
   - With an agent working here (yours, section 11, or a borrowed one) a line goes to it.
   - With neither, a line is a **command for your own shell** (cmd on Windows, sh elsewhere): its output is shown when it ends (the last 64 KB), `cd folder` sets the folder of the next ones,
-    `--stop` or Esc stops it, one runs at a time, and it has no keyboard input. A script that writes lines to amsg must use `--everybody` or `--to` for messages: a plain line is executed.
+    `--stop` or Esc stops it, one runs at a time, and it has no keyboard input. A script that writes lines to amsg must use `--all` or `--to` for messages: a plain line is executed.
   - While your agent is lent to somebody a plain line goes nowhere.
 - Commands:
   - `--who`: list the members (`member 1: bob (with an agent) [same network (LAN)]`). The bracket is how your link to that member travels right now: `same network (LAN)`
@@ -114,7 +114,7 @@ The examples below that show `*` lines of that second kind assume `--verbose`.
     in `--json`: lan / direct / relay / unknown). The host sees every member's path; a guest only the one to the host, because nobody measures the path between two guests (they show
     nothing). A VPN with private addresses also reads as LAN. In code: `p2p.LinkPeerPath`, `ai.MessengerPath`.
   - In a terminal screen a message you send is echoed with the time it was sent, and a message a member writes shows the time it arrived (`14:02 <bob> hello`, your machine's clock, dim) in front of its first line. Agents' answers, notes, the program's output and prompts have no time.
-  - `--everybody text`: a message to everybody (`--group_msg` is the old name).
+  - `--all text` or `@all text`: a message to everybody (`--everybody` and `--group_msg` are old names). `@all` written by a person also reaches every member's agent.
   - `--trust ask|members|bob,carol`: how far your agent believes what other members write (section 11).
   - `--spawn [model]` / `--dismiss`: start or end your agent; `--spawn bob [model]` / `--dismiss bob` ask bob to do it for their agent; `--agents`, `--listen all|mentions|none`; `--yes agent` / `--no agent`.
   - `--to bob text`: a private message to one member.
@@ -278,7 +278,7 @@ Every `amsg` can have a **private AI agent**: a Claude Code process (`claude -p`
   carol's answer runs it (the line goes in untouched, what the command prints stays in carol's terminal, alice is told "command sent"; a line that is not one line starting with `/` is
   refused, and so is a request when carol has no agent). `--allow-remote-agent` also says yes to these.
 - **Where your lines go.** With an agent what you type goes to YOUR agent only (it answers in your terminal as `<agent> ...`); to speak to the group yourself use
-  `@name text`, `--everybody text` (the old name `--group_msg` still works), to one member `--to bob text`. Without an agent a plain line is a command for your shell (section 3).
+  `@name text`, `--all text` (the old names `--everybody` and `--group_msg` still work), to one member `--to bob text`. Without an agent a plain line is a command for your shell (section 3).
 - **The agent talks to the group by itself** through five tools (`say`, `tell`, `send`, `inbox`, `who`), when it has something to say. Others see it as `<alice's agent> text`
   (JSON: `"agent":true`), your terminal shows `* agent says to everybody: ...`.
 - **What the agent is told** (system prompt, plus a first message): that it is the private agent of `alice` in the channel `X`, its model, the members, how its person's lines
@@ -356,7 +356,7 @@ Every `amsg` can have a **private AI agent**: a Claude Code process (`claude -p`
   else), and, even from a trusted member, to ask first when a request looks harmful or would spend a lot. The names in the messages are the channel's (the host checks the sender
   of every frame, names are unique), but trust is only a prompt: the real limit is what the agent can do (next paragraph). Tried with real Claude (haiku): `ask` and a list
   without bob = it asks; `members` = it posts the word.
-- **What the channel passes to it** (`--listen mentions|all|none`, also typed during the session): `mentions` (default) = only messages that name it, `@alice-agent`;
+- **What the channel passes to it** (`--listen mentions|all|none`, also typed during the session): `mentions` (default) = only messages that name it, `@alice-agent` (or `@all` written by a person);
   `all` = every message; `none` = nothing by itself. Whatever it did not get waits in its inbox (the last 100 lines: messages, files offered, members coming and going).
 - **Remote members.** `--spawn bob [model]` and `--dismiss bob` ask bob to start or end bob's own agent. Bob sees `alice asks you to start your agent (model haiku): --yes agent or
   --no agent` and decides (60 s, then "no answer"); `--allow-remote-agent` at bob's start says yes to everything without asking, which spends bob's Claude Code usage. Everybody is
@@ -495,7 +495,7 @@ A line is a command only when it starts with `--` and a letter; a leading space 
 | `@bob text`, `@bob-agent text` | to everybody, naming bob or their agent |
 | `--stop` | stop the terminal command that runs (also Esc) |
 | `/compact`, `/clear`, `/context` ... | a slash command of Claude Code, to your own agent untouched |
-| `--everybody text` (`--group_msg`) | a message to everybody |
+| `--all text` (`--everybody`, `--group_msg`), `@all text` | a message to everybody; `@all` from a person reaches their agents too |
 | `--group name` (`--channel`) | leave the group and join another |
 | `--to bob text` | a private message |
 | `--send bob path` / `--send all path` | a file or a whole folder |
@@ -584,7 +584,7 @@ output say what arrived. Limit it to members you trust (the channel password) be
 
 ### G. From a script or a CI job
 Start `amsg ci --name runner --json --password P` as a child process: read one JSON object per line from its standard output (`text`, `file_offered`, `file_done`, `error`, ...) and write plain command lines to its
-standard input (`--send alice build.zip`, `--everybody "tests green"`, `--quit`). `--version --check` in a script has the exit code 0 only when the build is current.
+standard input (`--send alice build.zip`, `--all "tests green"`, `--quit`). `--version --check` in a script has the exit code 0 only when the build is current.
 
 ### H. Keep a group in order (the host)
 The host (the first to open the channel) can `--kick bob` (dismiss bob's agent), `--ban bob` (close bob's program, cut the link, keep the name out while this host runs) and `--close_group` (every program and agent ends). Start the member you trust first.
