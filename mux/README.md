@@ -136,6 +136,12 @@ The command takes `-s -w -N -r -O -F -f -t` and a template (`choose-tree "kill-w
 
 `prefix =` (`choose-buffer`) lists the paste buffers with a preview: Enter or `p` pastes, `d` deletes, `D` deletes and `P` pastes the tagged. `prefix D` (`choose-client`) lists the clients (`client-N`; there are no terminal names): Enter or `d` detaches one, `D` the tagged. `detach-client -t client-N` does the same from a shell.
 
+### Changing options and keys
+
+`prefix C` (`customize-mode`) lists the server, session, and window and pane options and the key tables, moved through like the lists above, with what the current option is for underneath. `Enter` or `s` sets it where you are (a flag or a choice goes to its next value, anything else is asked for on the status line), `S` sets the global value, `w` the window's instead of the pane's. `u` unsets, `d` goes back to the default, `U` and `D` do so for the tagged lines. On a key, `Enter` on the key or its `Command` asks for another command, on `Note` for a note, on `Repeat` switches it. `C-s` searches the names, `v` changes the size of the description.
+
+Every change runs the `set-option`, `bind-key` or `unbind-key` you would type, so it lasts as long as the server: put what you want to keep in the configuration file. Not as in tmux: no hooks or environment in the list, no `a` (rename an array key) or `e` (edit in an editor), and `-F` and `-f` are ignored.
+
 ### Which keys do what, and pane numbers
 
 `prefix ?` lists the keys after the prefix with what they do (`list-keys -N`); `mux list-keys` prints every binding as a `bind-key` line (`-T table`, `-a`, `-1`, `-P prefix`, one key). `bind-key -N 'text'` gives a binding of yours a line there. The command of a binding is printed as it was bound.

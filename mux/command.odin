@@ -364,6 +364,7 @@ bind-key -N 'Toggle the marked pane' m select-pane -m
 bind-key -N 'Clear the marked pane' M select-pane -M
 bind-key -N 'Choose a paste buffer from a list' = choose-buffer -Z
 bind-key -N 'Choose and detach a client from a list' D choose-client -Z
+bind-key -N 'Customize options and key bindings' C customize-mode -Z
 bind-key -N 'Display window menu' '<' display-menu -x W -y W` + WINDOW_MENU + `
 bind-key -N 'Display pane menu' '>' display-menu -x P -y P` + PANE_MENU + `
 bind-key -N 'Select the next window with an alert' M-n next-window -a
@@ -676,7 +677,7 @@ CommandKnown :: proc(name: string) -> bool {
         "split-window splitw kill-pane killp select-pane selectp resize-pane resizep kill-session rename-session rename has-session has switch-client switchc copy-mode " +
         "send-keys send paste-buffer pasteb set-buffer setb show-buffer showb load-buffer loadb save-buffer saveb capture-pane capturep pipe-pane pipep display-popup popup wait-for wait clear-history clearhist list-clients lsc list-buffers lsb delete-buffer deleteb show-messages showmsgs clock-mode choose-buffer choose-client display-menu menu respawn-pane respawnp respawn-window respawnw find-window findw command-prompt confirm-before confirm display-message display list-windows lsw " +
         "list-panes lsp show-window-options showw detach-client detach attach-session attach select-layout selectl next-layout nextl previous-layout prevl " +
-        "swap-pane swapp rotate-window rotatew last-pane lastp break-pane breakp join-pane joinp move-pane movep move-window movew link-window linkw unlink-window unlinkw swap-window swapw send-prefix refresh-client refresh choose-tree list-keys lsk display-panes displayp " +
+        "swap-pane swapp rotate-window rotatew last-pane lastp break-pane breakp join-pane joinp move-pane movep move-window movew link-window linkw unlink-window unlinkw swap-window swapw send-prefix refresh-client refresh choose-tree customize-mode list-keys lsk display-panes displayp " +
         "new-session new start-server start suspend-client suspendc show-prompt-history showphist clear-prompt-history clearphist kill-server lock-server lock lock-session locks lock-client lockc list-sessions ls bind-key bind unbind-key unbind source-file source set-option set set-window-option setw show-options show set-environment setenv show-environment showenv if-shell if run-shell run set-hook show-hooks "
     return strings.contains(NAMES, strings.concatenate({" ", name, " "}, context.temp_allocator))
 }
@@ -806,6 +807,8 @@ CommandRunOne :: proc(c: ^CommandContext, words: []string) -> bool {
         return CmdChoose(c, .BUFFERS, args)
     case "choose-client":
         return CmdChoose(c, .CLIENTS, args)
+    case "customize-mode":
+        return CmdCustomize(c, args)
     case "display-menu", "menu":
         return CmdDisplayMenu(c, args)
     case "respawn-pane", "respawnp", "respawn-window", "respawnw":
@@ -2723,7 +2726,7 @@ CommandRunTest :: proc(t: ^testing.T) {
     bindings: Bindings
     c: CommandContext = {window = &w, bindings = &bindings}
     testing.expect(t, CommandRunDefaults(&c), c.message)
-    testing.expect_value(t, bindings.count, 228)
+    testing.expect_value(t, bindings.count, 229)
     // same strings as tmux 3.6 gives for these commands (see tool/layoutdiff)
     testing.expect(t, CommandRunText(&c, "split-window -h; split-window -v"), c.message)
     testing.expect_value(t, LayoutDump(&w.layout), "d67e,80x24,0,0{40x24,0,0,0,39x24,41,0[39x12,41,0,1,39x11,41,13,2]}")
