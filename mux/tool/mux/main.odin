@@ -15,6 +15,8 @@ import mux "../.."
 //     mux ls                          any other command is sent to the server: lists sessions, kills them, splits panes, sets options
 //     mux kill-server
 //
+//     -C          control mode, for a program: commands are lines on standard input, answers and notifications lines on standard output (tmux's)
+//     -CC         the same for a terminal program (iTerm2): wrapped in `ESC P 1000 p` ... `ESC \\`, what is typed is not echoed
 //     -L name     which server (socket name, default "default")
 //     -f file     a configuration (tmux's language) the server runs when it starts; without it `~/.mux.conf` when there is one
 
@@ -32,13 +34,21 @@ Run :: proc(arguments: []string) -> int {
     name: string = "default"
     config: string
     args: []string = arguments
-    for len(args) >= 2 && (args[0] == "-L" || args[0] == "-f") {
-        if args[0] == "-L" {
-            name = args[1]
+    control: int                                         // 1: `-C`, 2: `-CC`
+    for len(args) > 0 {
+        if args[0] == "-C" || args[0] == "-CC" {
+            control = max(control, len(args[0]) - 1)
+            args = args[1:]
+        } else if len(args) >= 2 && (args[0] == "-L" || args[0] == "-f") {
+            if args[0] == "-L" {
+                name = args[1]
+            } else {
+                config = args[1]
+            }
+            args = args[2:]
         } else {
-            config = args[1]
+            break
         }
-        args = args[2:]
     }
     if config == "" {
         default_config: string = fmt.tprintf("%s/.mux.conf", Home())
@@ -52,7 +62,7 @@ Run :: proc(arguments: []string) -> int {
         return Serve(name, config)
     }
     if len(args) > 0 && (args[0] == "-h" || args[0] == "--help" || args[0] == "help") {
-        fmt.println("usage: mux [-L name] [-f config] [command [arguments]]\n  no command: a new session; attach [-t name]; ls; kill-server; any tmux command that is here")
+        fmt.println("usage: mux [-C|-CC] [-L name] [-f config] [command [arguments]]\n  no command: a new session; attach [-t name]; ls; kill-server; any tmux command that is here")
         return 0
     }
 
@@ -83,6 +93,9 @@ Run :: proc(arguments: []string) -> int {
         fmt.eprintln("no server running" if !starts else "cannot start the server")
         return 1
     }
+    if attaches && control > 0 {
+        return 0 if mux.ClientControl(conn, text, control == 2) else 1
+    }
     if attaches {
         if os.get_env("MUX", context.temp_allocator) != "" {
             fmt.eprintln("this terminal is inside mux already (unset MUX to nest it)")
@@ -99,7 +112,9 @@ Run :: proc(arguments: []string) -> int {
         input = ReadInput()
     }
     answer, ok := mux.ClientCommand(conn, text, input)
-    if ok {
+    if control > 0 {
+        mux.ControlPrint(answer, ok, control == 2)
+    } else if ok {
         fmt.print(answer)
     } else {
         fmt.eprint(answer)                               // what went wrong is not part of what was asked for

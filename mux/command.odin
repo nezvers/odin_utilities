@@ -344,6 +344,8 @@ CommandContext :: struct {
     hooks_server: ^Server,                               // the server of the outermost one (its session may be gone by the end)
     in_hook: bool,                                       // a hook's commands are running: they raise no hooks
     hook_window: ^Window,                                // the window a hook is about, which its commands work on
+    control: bool,                                       // the client is a program in control mode (`control.odin`)
+    control_size: [2]int,                                // what `refresh-client -C` asked for, {}: nothing
 }
 
 // tmux's default `prefix` table (the part of it that exists here), as the text tmux has in `key-bindings.c`.
@@ -679,6 +681,34 @@ CommandKnown :: proc(name: string) -> bool {
     return strings.contains(NAMES, strings.concatenate({" ", name, " "}, context.temp_allocator))
 }
 
+// What changed is drawn without being asked, so all that is left is the size of a control client (`-C 100x30`, `-C 100,30`).
+@(private)
+CmdRefreshClient :: proc(c: ^CommandContext, args: []string) -> bool {
+    for arg, i in args {
+        if !strings.has_prefix(arg, "-C") {
+            continue
+        }
+        value: string = arg[2:] if len(arg) > 2 else args[i + 1] if i + 1 < len(args) else ""
+        at: int = strings.index_any(value, "x,")
+        columns, rows: int
+        columns_ok, rows_ok: bool
+        if at > 0 {
+            columns, columns_ok = strconv.parse_int(value[:at], 10)
+            rows, rows_ok = strconv.parse_int(value[at + 1:], 10)
+        }
+        if !c.control {
+            c.message = "not a control client"
+            return false
+        }
+        if !columns_ok || !rows_ok || columns < 1 || columns > DAEMON_COLUMNS_MAX || rows < 1 || rows > DAEMON_ROWS_MAX {
+            c.message = "bad size argument"
+            return false
+        }
+        c.control_size = {columns, rows}
+    }
+    return true
+}
+
 @(private)
 CommandRunOne :: proc(c: ^CommandContext, words: []string) -> bool {
     name: string = words[0]
@@ -731,7 +761,7 @@ CommandRunOne :: proc(c: ^CommandContext, words: []string) -> bool {
     case "show-prompt-history", "showphist", "clear-prompt-history", "clearphist":
         return CmdPromptHistory(c, name, args)
     case "refresh-client", "refresh":
-        return true                                      // what changed is drawn without being asked
+        return CmdRefreshClient(c, args)
     case "list-buffers", "lsb":
         return CmdListBuffers(c, args)
     case "delete-buffer", "deleteb":

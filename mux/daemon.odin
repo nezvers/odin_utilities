@@ -38,6 +38,8 @@ DaemonClient :: struct {
     clusters: [256]tui.Cluster,
     links: [64]tui.Link,
     attached: bool,
+    control: bool,                                       // a program in control mode: it is sent text, never a screen (`control.odin`)
+    sized: bool,                                         // it said its size (`refresh-client -C`): only then the windows follow it
     leaving: bool,                                       // the last words are on their way
     message: string,                                     // shown instead of the status line until a key comes or `message_until`
     message_until: time.Tick,                            // `display-time` after it came, {}: with a key only
@@ -57,6 +59,7 @@ Daemon :: struct {
     clients: [SERVER_CLIENTS_MAX]^DaemonClient,
     config_errors: strings.Builder,                      // what the configuration could not do, shown to the first client
     had_session: bool,
+    control: ControlState,
     quit: bool,
     allocator: mem.Allocator,
 }
@@ -97,6 +100,7 @@ DaemonDestroy :: proc(d: ^Daemon) {
     IpcListenerClose(&d.listener)
     ServerDestroy(&d.server)
     strings.builder_destroy(&d.config_errors)
+    ControlDestroy(&d.control)
 }
 
 @(private)
@@ -105,7 +109,7 @@ DaemonDrop :: proc(d: ^Daemon, slot: int) {
     d.server.client_homes[slot] = nil
     PopupClose(&client.ctx)
     ServerWaitsDrop(&d.server, slot)
-    if client.attached {
+    if client.attached && !client.control {
         tui.TuiClose(&client.screen)
         tui.MemoryBackendDestroy(&client.memory)
     }
@@ -169,15 +173,19 @@ DaemonLeave :: proc(d: ^Daemon, slot: int, message: string) {
     left: ^Session = client.ctx.home if client.attached else nil
     PopupClose(&client.ctx)
     if client.attached {
-        tui.TuiClose(&client.screen)                     // the modes it set are taken back on the client's terminal
-        DaemonFlushScreen(client)
-        tui.MemoryBackendDestroy(&client.memory)
+        if !client.control {
+            tui.TuiClose(&client.screen)                 // the modes it set are taken back on the client's terminal
+            DaemonFlushScreen(client)
+            tui.MemoryBackendDestroy(&client.memory)
+        }
         client.attached = false
         DaemonClientEvent(d, "client-detached", client.ctx.home)
     }
     d.server.client_homes[slot] = nil
     client.ctx.home = nil
-    WireSend(&client.wire, .EXIT, transmute([]byte)message)
+    // a control client says `%exit` and needs no notice with it, only a reason
+    words: string = "" if client.control && strings.has_prefix(message, "[") else message
+    WireSend(&client.wire, .EXIT, transmute([]byte)words)
     client.leaving = true
     DaemonUnattached(d, left)
 }
@@ -196,7 +204,7 @@ DaemonPassthrough :: proc(d: ^Daemon) {
                 p.vt.passthrough_length = 0
                 everywhere: bool = OptionNumber(PaneOptions(w, p), "allow-passthrough") == 2
                 for client in d.clients {
-                    if client == nil || !client.attached || client.locked || WindowNumber(client.ctx.home, w) < 0 || len(client.wire.outbound) > 8 << 20 {
+                    if client == nil || !client.attached || client.control || client.locked || WindowNumber(client.ctx.home, w) < 0 || len(client.wire.outbound) > 8 << 20 {
                         continue
                     }
                     home: ^Session = client.ctx.home
@@ -235,6 +243,16 @@ DaemonFlushScreen :: proc(client: ^DaemonClient) {
 
 @(private)
 DaemonSetMessage :: proc(d: ^Daemon, client: ^DaemonClient, text: string) {
+    if client.control {
+        if text != "" && client.attached {
+            rest: string = strings.trim_right(text, "\n")
+            for line in strings.split_lines_iterator(&rest) {
+                ControlSend(client, fmt.tprintf("%%message %s\n", line))
+            }
+        }
+        client.ctx.message = ""
+        return
+    }
     shown: string = ClientShow(&client.ctx, text) if client.attached else text
     if client.attached && shown != "" && client.ctx.home != nil {
         MessageLog(client.ctx.home.server, shown)
@@ -252,7 +270,7 @@ DaemonResize :: proc(client: ^DaemonClient, columns: int, rows: int) {
     was_columns, was_rows := client.ctx.columns, client.ctx.rows
     client.ctx.columns = clamp(columns, 1, DAEMON_COLUMNS_MAX)
     client.ctx.rows = clamp(rows, 1, DAEMON_ROWS_MAX)
-    if client.attached {
+    if client.attached && !client.control {
         client.memory.columns, client.memory.rows = client.ctx.columns, client.ctx.rows
         tui.TuiPoll(&client.screen, 0)
         for {
@@ -313,7 +331,7 @@ DaemonAlerts :: proc(d: ^Daemon) {
     for alert in d.server.alerts[:d.server.alert_count] {
         ring, message := AlertTell(alert)
         for client in d.clients {
-            if client == nil || client.leaving || !client.attached || client.locked || client.ctx.home != alert.session {
+            if client == nil || client.leaving || !client.attached || client.control || client.locked || client.ctx.home != alert.session {
                 continue
             }
             if ring {
@@ -339,7 +357,7 @@ DaemonLatest :: proc(client: ^DaemonClient) {
 @(private)
 DaemonLocks :: proc(d: ^Daemon) {
     for client in d.clients {
-        if client == nil || !client.attached || client.leaving || client.locked || client.ctx.home == nil {
+        if client == nil || !client.attached || client.control || client.leaving || client.locked || client.ctx.home == nil {
             continue
         }
         home: ^Session = client.ctx.home
@@ -354,11 +372,11 @@ DaemonLocks :: proc(d: ^Daemon) {
         d.server.lock[slot] = false
         suspended: bool = d.server.suspend[slot]
         d.server.suspend[slot] = false
-        if suspended && client != nil && client.attached && !client.leaving && !client.locked {
+        if suspended && client != nil && client.attached && !client.control && !client.leaving && !client.locked {
             client.locked = true                         // nothing is drawn while it is stopped
             WireSend(&client.wire, .SUSPEND, nil)
         }
-        if !wanted || client == nil || !client.attached || client.leaving || client.locked || client.ctx.home == nil {
+        if !wanted || client == nil || !client.attached || client.control || client.leaving || client.locked || client.ctx.home == nil {
             continue
         }
         command: string = OptionText(&client.ctx.home.options, "lock-command")
@@ -377,7 +395,13 @@ DaemonFit :: proc(d: ^Daemon) -> bool {
             d.server.client_views[slot] = {}
             continue
         }
-        d.server.client_views[slot] = {client.serial, client.ctx.columns, client.ctx.rows}
+        if client.control {
+            // it has no status line: its windows are as large as it says (`client_views` is of a terminal)
+            status: int = StatusRows(client.ctx.home) if client.ctx.home != nil else 0
+            d.server.client_views[slot] = {client.serial, client.ctx.columns, client.ctx.rows + status} if client.sized else {}
+        } else {
+            d.server.client_views[slot] = {client.serial, client.ctx.columns, client.ctx.rows}
+        }
         if client.ctx.home != client.seen_home {         // it came to another session
             client.seen_home = client.ctx.home
             if client.ctx.home != nil {
@@ -393,7 +417,7 @@ DaemonFit :: proc(d: ^Daemon) -> bool {
 }
 
 @(private)
-DaemonAttach :: proc(d: ^Daemon, slot: int, payload: []byte) {
+DaemonAttach :: proc(d: ^Daemon, slot: int, payload: []byte, control: bool = false) {
     client: ^DaemonClient = d.clients[slot]
     if client.attached || len(payload) < 4 {
         return
@@ -409,7 +433,13 @@ DaemonAttach :: proc(d: ^Daemon, slot: int, payload: []byte) {
     for entry, i in info.environ {
         client.environ[i] = strings.clone(entry, d.allocator)
     }
-    client.ctx = {server = &d.server, bindings = &d.bindings, slot = slot, attached = true, folder = client.folder, environ = client.environ, outside = true}
+    client.ctx = {server = &d.server, bindings = &d.bindings, slot = slot, attached = true, folder = client.folder, environ = client.environ, outside = true, control = control}
+    if control {
+        client.control, client.unfocused = true, true
+        ControlSync(d)                                   // the others are told what they missed, this one starts from here
+        DaemonControlAttach(d, slot, text, columns, rows)
+        return
+    }
     DaemonResize(client, columns, rows)
     ok: bool = CommandRunText(&client.ctx, text)
     client.ctx.outside = false                           // what follows is typed at a session
@@ -452,6 +482,43 @@ DaemonAttach :: proc(d: ^Daemon, slot: int, payload: []byte) {
     } else {
         DaemonSetMessage(d, client, client.ctx.message)
     }
+}
+
+// A control client: the command it comes with is its first block, then it is told what that made.
+@(private)
+DaemonControlAttach :: proc(d: ^Daemon, slot: int, text: string, columns: int, rows: int) {
+    client: ^DaemonClient = d.clients[slot]
+    client.ctx.columns, client.ctx.rows = columns, rows + 1          // a new session is `columns` x `rows`: the status line comes off
+    ok: bool = CommandRunText(&client.ctx, text)
+    client.ctx.outside = false
+    client.ctx.rows = rows
+    d.had_session = d.had_session || d.server.count > 0
+    ok = ok && client.ctx.home != nil
+    client.attached = ok
+    ControlBlock(d, client, client.ctx.message, ok, 0)
+    client.ctx.message = ""
+    if !ok {
+        DaemonLeave(d, slot, "")
+        return
+    }
+    d.server.client_serial += 1
+    client.serial = d.server.client_serial
+    if len(d.config_errors.buf) > 0 {
+        errors: string = strings.trim_right(strings.to_string(d.config_errors), "\n")
+        for line in strings.split_lines_iterator(&errors) {
+            ControlSend(client, fmt.tprintf("%%config-error %s\n", line))
+        }
+        strings.builder_reset(&d.config_errors)
+    }
+    if home: ^Session = client.ctx.home; home != nil {
+        HookPush(&d.server, ClientEvent("client-session-changed", home))
+        if strings.has_prefix(text, "attach") {
+            HookPush(&d.server, ClientEvent("client-attached", home))
+        }
+        HooksDrain(&client.ctx)
+    }
+    DaemonFit(d)
+    ControlSync(d)
 }
 
 @(private)
@@ -517,6 +584,9 @@ DaemonCheckHomes :: proc(d: ^Daemon) {
 DaemonCopy :: proc(d: ^Daemon, client: ^DaemonClient) {
     text: string = client.ctx.copied
     client.ctx.copied = ""
+    if client.control {
+        return
+    }
     setting, _ := OptionShow(&d.server.global, "set-clipboard")
     if text == "" || setting == "off" || len(text) > CLIPBOARD_BYTES_MAX {
         return
@@ -532,20 +602,22 @@ CLIPBOARD_BYTES_MAX :: 100_000
 DaemonHandle :: proc(d: ^Daemon, slot: int, kind: MessageKind, payload: []byte) {
     client: ^DaemonClient = d.clients[slot]
     #partial switch kind {
-    case .ATTACH, .COMMAND:
+    case .ATTACH, .COMMAND, .CONTROL:
         if len(payload) < 1 || payload[0] != PROTOCOL_VERSION {
-            if kind == .ATTACH {
+            if kind != .COMMAND {
                 DaemonLeave(d, slot, PROTOCOL_MISMATCH)
             } else {
                 reply: []byte = make([]byte, 1 + len(PROTOCOL_MISMATCH), context.temp_allocator)
                 copy(reply[1:], PROTOCOL_MISMATCH)
                 WireSend(&client.wire, .REPLY, reply)
             }
-        } else if kind == .ATTACH {
-            DaemonAttach(d, slot, payload[1:])
+        } else if kind != .COMMAND {
+            DaemonAttach(d, slot, payload[1:], kind == .CONTROL)
         } else {
             DaemonCommand(d, slot, payload[1:])
         }
+    case .LINE:
+        ControlLine(d, slot, string(payload))
     case .UNLOCK:
         if client.attached && client.locked {
             client.locked = false
@@ -558,7 +630,7 @@ DaemonHandle :: proc(d: ^Daemon, slot: int, kind: MessageKind, payload: []byte) 
         }
     case:
         event, ok := EventDecode(kind, payload)
-        if !ok || !client.attached {
+        if !ok || !client.attached || client.control {
             return
         }
         if _, resize := event.(tui.Resize); client.locked && !resize {
@@ -758,7 +830,13 @@ DaemonStep :: proc(d: ^Daemon, redraw_all: bool) -> bool {
             changed = true
         }
     }
+    watched: bool = ControlClients(d) > 0
+    if watched {
+        ControlSync(d)                                   // new panes are named before what they write
+    }
+    ControlTap(d, watched)
     changed = ServerPump(&d.server) || changed
+    ControlDeliver(d)
     DaemonAlerts(d)
     DaemonFocus(d)
     DaemonHooks(d)
@@ -773,11 +851,17 @@ DaemonStep :: proc(d: ^Daemon, redraw_all: bool) -> bool {
     }
     DaemonLocks(d)
     changed = DaemonFit(d) || changed
+    if ControlClients(d) > 0 {
+        ControlSync(d)
+    }
     for client, slot in d.clients {
         if client == nil {
             continue
         }
-        if client.attached && !client.leaving {
+        if client.control && len(client.wire.outbound) > CONTROL_BACKLOG_MAX && !client.leaving {
+            DaemonLeave(d, slot, "too far behind")
+        }
+        if client.attached && !client.leaving && !client.control {
             client.dirty = client.dirty || changed
             if client.message != "" && client.message_until != {} && time.tick_diff(client.message_until, time.tick_now()) >= 0 {
                 DaemonSetMessage(d, client, "")

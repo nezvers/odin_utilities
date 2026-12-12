@@ -33,6 +33,7 @@ Pane :: struct {
     bells_seen: int,                                     // `vt.bells` when it looked
     clock: bool,                                         // `clock-mode`: the time is shown over it until a key comes
     pipe: ^PanePipe,                                     // `pipe-pane`: where its output goes too
+    tap: ^[dynamic]byte,                                 // the server's, while a control client looks on (`ControlTap`)
     rename_seen: int,                                    // `vt.rename_version` when the window looked
     active_point: int,                                   // when the pane last became the active one of its window (bigger is later), what picks among neighbours
     passthrough: []byte,                                 // for `vt.passthrough`, made when `allow-passthrough` is first on
@@ -127,6 +128,11 @@ PanePump :: proc(p: ^Pane) -> bool {
         if count > 0 {
             vt_lib.VtWrite(&p.vt, buffer[:count])
             PanePipeAdd(p, buffer[:count])
+            if p.tap != nil {
+                id, length := u32(p.id), u32(count)
+                append(p.tap, u8(id), u8(id >> 8), u8(id >> 16), u8(id >> 24), u8(length), u8(length >> 8), u8(length >> 16), u8(length >> 24))
+                append(p.tap, ..buffer[:count])
+            }
             if answers := vt_lib.VtTakeReplies(&p.vt); len(answers) > 0 {
                 pty_lib.PtyWrite(&p.pty, answers)
             }
