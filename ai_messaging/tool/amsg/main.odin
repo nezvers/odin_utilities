@@ -98,6 +98,8 @@ ask_text: string                         // --ask: one line for the agent, print
 ask_sent: bool
 ask_since: i64
 lend_names: [dynamic]string
+share_names: [dynamic]string             // --share: who may see and type to your agent
+join_name: string                        // --join: whose agent is joined
 control_names: [dynamic]string
 launch: ai.Launch                        // the settings the program was started with, for --get-config
 writing: bool                            // an answer that is still being written is on the screen
@@ -323,13 +325,20 @@ main :: proc() {
         case "--embed-dir":
             i += 1
             session_config.embed_dir = arguments[i] if i < len(arguments) else ""
-        case "--lend", "--control":
+        case "--join":
+            i += 1
+            if i >= len(arguments) || strings.has_prefix(arguments[i], "--") {
+                fmt.eprintln("--join needs the name of the member whose agent to join")
+                Exit(2)
+            }
+            join_name = arguments[i]
+        case "--share", "--lend", "--control":
             i += 1
             if i >= len(arguments) || strings.has_prefix(arguments[i], "--") {
                 fmt.eprintfln("%s needs the name of a member", argument)
                 Exit(2)
             }
-            append(&lend_names if argument == "--lend" else &control_names, arguments[i])
+            append(&share_names if argument == "--share" else &lend_names if argument == "--lend" else &control_names, arguments[i])
         case "--owner-password":
             i += 1
             session_config.owner_password = arguments[i] if i < len(arguments) else ""
@@ -415,6 +424,17 @@ main :: proc() {
             Exit(2)
         }
         session_config.lend_names = strings.join(lend_names[:], ",")
+    }
+    if len(share_names) > 0 {
+        if config.password == "" {
+            fmt.eprintln("--share NAME lets that name see your agent and type to it whenever they join: that needs a --password (or AMSG_PASSWORD) on the channel")
+            Exit(2)
+        }
+        session_config.share_names = strings.join(share_names[:], ",")
+    }
+    if join_name != "" && (embed_name != "" || autostart_agent) {
+        fmt.eprintln("--join does not go together with --embed or --agent: one agent per terminal")
+        Exit(2)
     }
     session_config.control_names = strings.join(control_names[:], ",")
     if session_config.owner_password == "" {
@@ -506,7 +526,7 @@ main :: proc() {
         program = program if program_error == nil else os.args[0], folder = folder if folder_error == nil else ".",
         json = json_mode, compact = compact_flag, verbose = verbose, auto_reconnect = auto_reconnect, headless = headless && ask_text == "",
         relay = use_derp, excludes = excludes[:exclude_count], full_defaults = true,
-        agent = autostart_agent, agent_model = autostart_model, embed_name = embed_name, embed_model = embed_model,
+        agent = autostart_agent, agent_model = autostart_model, embed_name = embed_name, embed_model = embed_model, join_name = join_name,
     }
     if get_config {
         // from the command line: only what was given there, nothing is opened
@@ -598,6 +618,14 @@ main :: proc() {
         }
         Detail(message)
         embed_again, embed_again_name, embed_again_model = ask_text == "", embed_name, embed_model
+    }
+    if join_name != "" {
+        message, ok := ai.ShareJoin(session, join_name)
+        if !ok {
+            Eprintln(message)
+            Exit(2)
+        }
+        Detail(message)
     }
     ask_since = p2p.LinkNow()
     Loop(m)
@@ -1364,6 +1392,19 @@ Command :: proc(m: ^ai.Messenger, raw: string, now: i64) {
         if !ai.SessionToolAnswer(session, line == "--yes tool", now) {
             Info("no call of the agent is waiting")
         }
+    case line == "--share" || strings.has_prefix(line, "--share "):
+        if name := strings.trim_space(line[len("--share"):]); name != "" {
+            message, _ := ai.ShareGrant(session, name)
+            Info(message)
+        } else {
+            Info("usage: --share <member>   (that member sees your agent's replies and tool calls, and what they type goes to it)")
+        }
+    case line == "--unshare" || strings.has_prefix(line, "--unshare "):
+        message, _ := ai.ShareStop(session, strings.trim_space(line[len("--unshare"):]))
+        Info(message)
+    case line == "--join" || strings.has_prefix(line, "--join "):
+        message, _ := ai.ShareJoin(session, strings.trim_space(line[len("--join"):]))
+        Info(message)
     case line == "--embed" || strings.has_prefix(line, "--embed "):
         words: []string = strings.fields(line[len("--embed"):], context.temp_allocator)
         message, started := ai.EmbedStart(session, words[0] if len(words) > 0 else "", words[1] if len(words) > 1 else "", now)
@@ -1602,6 +1643,8 @@ ShowSession :: proc(out: ^ai.SessionOut) {
             kind = "agent_tool"
         case .SAID:
             kind = "agent_said"
+        case .ASKED:
+            kind = "agent_asked"                         // a line somebody typed to a shared agent
         case .ACTION:
             kind = "agent_action"
         case .OUTPUT:
@@ -1656,6 +1699,8 @@ ShowSession :: proc(out: ^ai.SessionOut) {
         Printfln("* agent uses %s", text)
     case .SAID:
         Printfln("* agent says %s", text)
+    case .ASKED:
+        Printfln("> %s", text)
     case .INTERRUPTED:
         if scr.active {
             ScreenOutput(text)

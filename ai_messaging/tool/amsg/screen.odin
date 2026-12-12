@@ -831,6 +831,9 @@ ScreenStatus :: proc(m: ^ai.Messenger, area: tui.Rect) {
     }
     agent: string = "no agent"
     switch {
+    case session.share.view != .NONE:
+        owner: string = string(session.share.host_name[:session.share.host_name_length])
+        agent = fmt.tprintf("%s %s's agent", "joined" if session.share.view == .ACTIVE else "joining", owner)
     case session.embed.borrow == .ACTIVE:
         agent = "borrowed agent"
         if ai.UsageAny(session.embed.usage) {
@@ -1288,8 +1291,8 @@ SettingsState :: struct {
     buttons: [4]widgets.ButtonState,
     // the second page: what other members may do with this device and its agent
     page: int,
-    control, lend: widgets.TextInputState,
-    control_text, lend_text: [SETTINGS_TEXT]u8,
+    control, lend, share: widgets.TextInputState,
+    control_text, lend_text, share_text: [SETTINGS_TEXT]u8,
     embed_allow, listen: widgets.SelectState,
     agent_all, others_start: bool,
     // the third page: which agent to start, with what freedom, and where
@@ -1298,7 +1301,7 @@ SettingsState :: struct {
     agent_pick_button, allow_pick_button: widgets.ButtonState,
     agent_command, agent_model, member: widgets.TextInputState,
     agent_command_text, agent_model_text, member_text: [SETTINGS_TEXT]u8,
-    spawn_buttons: [3]widgets.ButtonState,
+    spawn_buttons: [4]widgets.ButtonState,
     message: [160]u8,                                    // what is wrong with the last attempt
     message_length: int,
 }
@@ -1386,11 +1389,13 @@ SettingsOpen :: proc() {
     s.page = 0
     widgets.TextInputInit(&s.control, s.control_text[:])
     widgets.TextInputInit(&s.lend, s.lend_text[:])
+    widgets.TextInputInit(&s.share, s.share_text[:])
     s.embed_allow, s.listen = {}, {}
     s.agent_all, s.others_start = false, false
     if session != nil {
         widgets.TextInputSet(&s.control, ai.RemoteNames(session))
         widgets.TextInputSet(&s.lend, ai.EmbedLendNames(session))
+        widgets.TextInputSet(&s.share, ai.ShareNames(session))
         s.embed_allow.selected = int(session.embed.allow)
         s.listen.selected = int(session.config.listen)
         s.agent_all, s.others_start = session.config.agent_allow_all, session.config.allow_remote
@@ -1441,9 +1446,10 @@ SettingsApply :: proc() -> bool {
     }
     control: string = strings.trim_space(widgets.TextInputText(&s.control))
     lend: string = strings.trim_space(widgets.TextInputText(&s.lend))
-    if (control != "" || lend != "") && password == "" {
+    share: string = strings.trim_space(widgets.TextInputText(&s.share))
+    if (control != "" || lend != "" || share != "") && password == "" {
         // a name alone proves nothing: the password of the group is what keeps a stranger from taking it
-        return reject(s, "control and lending need a password on the group")
+        return reject(s, "control, lend and share need a password on the group")
     }
     role: ai.Role = SETTINGS_ROLE_VALUES[clamp(s.role.selected, 0, len(SETTINGS_ROLE_VALUES) - 1)]
     changed: bool = name != current.name || group != current.channel || password != current.password || role != current.role ||
@@ -1475,6 +1481,9 @@ SettingsApply :: proc() -> bool {
         }
         if lend != ai.EmbedLendNames(session) {
             ai.EmbedLendNamesSet(session, lend)
+        }
+        if share != ai.ShareNames(session) {
+            ai.ShareNamesSet(session, share)
         }
         session.embed.allow = ai.EmbedAllow(clamp(s.embed_allow.selected, 0, int(max(ai.EmbedAllow))))
         session.config.listen = ai.ListenMode(clamp(s.listen.selected, 0, int(max(ai.ListenMode))))
@@ -1565,13 +1574,19 @@ AgentStart :: proc(target: int) {
         fail(s, "join a group first: an agent works inside one")
         return
     }
-    model, usable := AgentModelOfPage()
-    if !usable {
-        return
-    }
     member: string = strings.trim_space(widgets.TextInputText(&s.member))
     if target > 0 && (member == "" || strings.contains_any(member, " 	")) {
         fail(s, "name the member, one word")
+        return
+    }
+    if target == 3 {
+        // their agent as it is: no model to choose and nothing of this device to allow
+        QueueLine(fmt.tprintf("--join %s", member))
+        scr.settings_open = false
+        return
+    }
+    model, usable := AgentModelOfPage()
+    if !usable {
         return
     }
     AgentPickRemember()
@@ -1614,6 +1629,7 @@ SettingsLaunch :: proc() -> ai.Launch {
     l.auto_reconnect, l.verbose = s.rejoin, s.verbose
     l.session.remote_names = strings.trim_space(widgets.TextInputText(&s.control))
     l.session.lend_names = strings.trim_space(widgets.TextInputText(&s.lend))
+    l.session.share_names = strings.trim_space(widgets.TextInputText(&s.share))
     l.session.embed_allow = ai.EmbedAllow(clamp(s.embed_allow.selected, 0, int(max(ai.EmbedAllow))))
     l.session.listen = ai.ListenMode(clamp(s.listen.selected, 0, int(max(ai.ListenMode))))
     l.session.agent_allow_all, l.session.allow_remote = s.agent_all, s.others_start
@@ -1777,12 +1793,12 @@ ScreenSettings :: proc(screen: tui.Rect) {
         order[count] = &s.allow_pick_button
         count += 1
         row(inner, y, "Member")
-        widgets.TextInput(ui, {field_x, y, field_width, 1}, &s.member, {placeholder = "a member's name, for Ask member and Borrow"})
+        widgets.TextInput(ui, {field_x, y, field_width, 1}, &s.member, {placeholder = "a member's name, for Ask member, Borrow, Join"})
         SettingsMembers(&s.member, false, scr.lists.members)
         y += 2
         order[count] = &s.member
         count += 1
-        spawn_labels: [3]string = {" Start here ", " Ask member ", " Borrow "}
+        spawn_labels: [4]string = {" Start here ", " Ask member ", " Borrow ", " Join "}
         x: int = inner.x
         for label, index in spawn_labels {
             button_width: int = len(label) + 2
@@ -1794,7 +1810,8 @@ ScreenSettings :: proc(screen: tui.Rect) {
             x += button_width + 1
         }
         y += 2
-        widgets.TextDraw(&scr.terminal, inner.x, y, "here: your own agent  |  ask member: asks them to start theirs  |  borrow: theirs works on this device", ui.theme.muted, inner.width)
+        widgets.TextDraw(&scr.terminal, inner.x, y, "here: your own agent  |  ask member: asks them to start theirs", ui.theme.muted, inner.width)
+        widgets.TextDraw(&scr.terminal, inner.x, y + 1, "borrow: theirs works on this device  |  join: see theirs and type to it", ui.theme.muted, inner.width)
     } else {
         row(inner, y, "Control")
         widgets.TextInput(ui, {field_x, y, field_width, 1}, &s.control, {placeholder = "members who may run commands here"})
@@ -1806,6 +1823,11 @@ ScreenSettings :: proc(screen: tui.Rect) {
         SettingsMembers(&s.lend, true, scr.lists.members)
         apply ||= s.lend.submitted
         y += 1
+        row(inner, y, "Share")
+        widgets.TextInput(ui, {field_x, y, field_width, 1}, &s.share, {placeholder = "members who see my agent and type to it"})
+        SettingsMembers(&s.share, true, scr.lists.members)
+        apply ||= s.share.submitted
+        y += 1
         row(inner, y, "Borrowed")
         widgets.Select(ui, {field_x, y, field_width, 1}, SETTINGS_EMBED, &s.embed_allow)
         y += 1
@@ -1816,7 +1838,7 @@ ScreenSettings :: proc(screen: tui.Rect) {
         y += 1
         widgets.Checkbox(ui, {inner.x, y, inner.width, 1}, "Others start my agent without asking", &s.others_start)
         y += 2
-        for id in ([?]rawptr{&s.control, &s.lend, &s.embed_allow, &s.listen, &s.agent_all, &s.others_start}) {
+        for id in ([?]rawptr{&s.control, &s.lend, &s.share, &s.embed_allow, &s.listen, &s.agent_all, &s.others_start}) {
             order[count] = id
             count += 1
         }
@@ -2686,6 +2708,9 @@ ScreenSettingsClicksTest :: proc(t: ^testing.T) {
     testing.expect_value(t, widgets.TextInputText(&scr.settings.lend), "carol, bob, bobby, ")
     tui.TuiPushEvent(&scr.terminal, tui.Key{code = .TAB})                               // nothing typed: on to the next setting
     frame()
+    testing.expect(t, widgets.UiFocused(&scr.ui, &scr.settings.share))
+    tui.TuiPushEvent(&scr.terminal, tui.Key{code = .TAB})
+    frame()
     testing.expect(t, widgets.UiFocused(&scr.ui, &scr.settings.embed_allow))
     // the group field completes from the groups known (earlier runs and this one)
     saved_seen := channels_seen
@@ -2768,6 +2793,7 @@ ScreenSettingsSessionTest :: proc(t: ^testing.T) {
     s.page = 1
     widgets.TextInputSet(&s.control, "bob, carol")
     widgets.TextInputSet(&s.lend, "dave")
+    widgets.TextInputSet(&s.share, "erin")
     s.agent_all, s.others_start = true, true
     s.embed_allow.selected, s.listen.selected = int(ai.EmbedAllow.EDIT), int(ai.ListenMode.ALL)
     widgets.UiFocus(&scr.ui, &s.control)
@@ -2788,6 +2814,7 @@ ScreenSettingsSessionTest :: proc(t: ^testing.T) {
     testing.expect(t, !scr.settings_open)
     testing.expect_value(t, ai.RemoteNames(session), "bob, carol")
     testing.expect_value(t, ai.EmbedLendNames(session), "dave")
+    testing.expect_value(t, ai.ShareNames(session), "erin")
     testing.expect(t, session.config.agent_allow_all && session.config.allow_remote)
     testing.expect(t, session.embed.allow == .EDIT && session.config.listen == .ALL)
     testing.expect_value(t, current.password, "a long password")
@@ -2801,15 +2828,18 @@ ScreenSettingsSessionTest :: proc(t: ^testing.T) {
     SettingsOpen()
     testing.expect_value(t, widgets.TextInputText(&s.control), "bob, carol")
     testing.expect_value(t, widgets.TextInputText(&s.lend), "dave")
+    testing.expect_value(t, widgets.TextInputText(&s.share), "erin")
     testing.expect(t, s.agent_all && s.others_start && s.embed_allow.selected == int(ai.EmbedAllow.EDIT))
     widgets.TextInputSet(&s.control, "")
     widgets.TextInputSet(&s.lend, "")
+    widgets.TextInputSet(&s.share, "")
     s.page = 1
     widgets.UiFocus(&scr.ui, &s.control)
     tui.TuiPushEvent(&scr.terminal, tui.Key{code = .ENTER})
     frame()
     testing.expect_value(t, ai.RemoteNames(session), "")
     testing.expect_value(t, ai.EmbedLendNames(session), "")
+    testing.expect_value(t, ai.ShareNames(session), "")
 }
 
 @(test)

@@ -30,6 +30,7 @@ Launch :: struct {
     agent_model: string,
     embed_name: string,                  // whose agent works here, "" = nobody's
     embed_model: string,
+    join_name: string,                   // whose agent is joined, "" = nobody's
 }
 
 // What changed while running, written over the settings the program was started with. Strings point into the session.
@@ -61,6 +62,26 @@ LaunchFromSession :: proc(l: ^Launch, s: ^Session, allocator := context.temp_all
         }
     }
     l.session.remote_names = strings.join(names[:], ",", allocator)
+    // the shared view: the standing names, and who was typed
+    shared: [dynamic]string
+    shared.allocator = allocator
+    for i in 0 ..< s.share.name_count {
+        append(&shared, string(s.share.names[i][:s.share.name_lengths[i]]))
+    }
+    next_viewer: for id in 0 ..< MAX_MEMBERS {
+        who: string = MessengerName(s.m, u8(id))
+        if !s.share.allowed[id] || who == "" {
+            continue
+        }
+        for name in shared {
+            if strings.equal_fold(name, who) {
+                continue next_viewer
+            }
+        }
+        append(&shared, strings.clone(who, allocator))
+    }
+    l.session.share_names = strings.join(shared[:], ",", allocator)
+    l.join_name = string(s.share.host_name[:s.share.host_name_length]) if s.share.view != .NONE else ""
     // a lent agent belongs to who borrows it, not to the settings of this device
     l.agent = AgentRunning(&s.agent) && s.embed.lend != .ACTIVE
     l.agent_model = strings.clone(AgentModel(&s.agent), allocator) if l.agent else ""
@@ -77,6 +98,9 @@ LaunchLeftOut :: proc(l: ^Launch, s: ^Session) -> string {
     left.allocator = context.temp_allocator
     if l.session.remote_names != "" && l.messenger.password == "" {
         append(&left, "remote access (it needs a channel password at the start)")
+    }
+    if l.session.share_names != "" && l.messenger.password == "" {
+        append(&left, "--share (it needs a channel password at the start)")
     }
     if s != nil {
         if s.spawn_watch {
@@ -207,6 +231,12 @@ LaunchArguments :: proc(l: ^Launch, allocator := context.temp_allocator) -> []st
         append(&out, "--remote-timeout", fmt.aprintf("%d", s.remote_timeout_ms / 1000, allocator = allocator))
     }
     names(&out, "--lend", s.lend_names, allocator)
+    if m.password != "" {
+        names(&out, "--share", s.share_names, allocator)
+    }
+    if l.join_name != "" {
+        append(&out, "--join", l.join_name)
+    }
     names(&out, "--control", s.control_names, allocator)
     if l.embed_name != "" {
         append(&out, "--embed", l.embed_name)
@@ -372,8 +402,8 @@ LaunchLineTest :: proc(t: ^testing.T) {
     l.relay, l.auto_reconnect, l.verbose, l.headless = true, true, true, true
     l.excludes = {"node_modules", "*.o"}
     l.agent, l.agent_model = true, "haiku"
-    l.session = {agent_command = "claude", agent_dir = "agent_files", owner_password = "owner-secret", listen = .ALL, trust = .LISTED, trusted = "bob,carol", remote_names = "bob", remote_timeout_ms = 30000, lend_names = "bob", control_names = "pc,box", embed_allow = .EDIT}
-    testing.expect_value(t, LaunchLine(&l, .SH), `cd /home/me/work && AMSG_PASSWORD='pass word'\''s' AMSG_OWNER_PASSWORD='owner-secret' /usr/bin/amsg team --name me --host --no-lan --stun --derp 22 --auto-reconnect --dir in --auto-accept --max-mb 5 --keep-exec --exclude '*.o' --include-git --verbose --headless --agent haiku --listen all --agent-trust bob,carol --remote bob --remote-timeout 30 --lend bob --control pc --control box --embed-allow edit`)
+    l.session = {agent_command = "claude", agent_dir = "agent_files", owner_password = "owner-secret", listen = .ALL, trust = .LISTED, trusted = "bob,carol", remote_names = "bob", remote_timeout_ms = 30000, lend_names = "bob", share_names = "carol", control_names = "pc,box", embed_allow = .EDIT}    // local-ok: the default folder of the agent
+    testing.expect_value(t, LaunchLine(&l, .SH), `cd /home/me/work && AMSG_PASSWORD='pass word'\''s' AMSG_OWNER_PASSWORD='owner-secret' /usr/bin/amsg team --name me --host --no-lan --stun --derp 22 --auto-reconnect --dir in --auto-accept --max-mb 5 --keep-exec --exclude '*.o' --include-git --verbose --headless --agent haiku --listen all --agent-trust bob,carol --remote bob --remote-timeout 30 --lend bob --share carol --control pc --control box --embed-allow edit`)
     l.folder, l.program = `C:\work`, `C:\Program Files\amsg.exe`
     l.session = {embed_dir = "src"}
     l.agent = false
