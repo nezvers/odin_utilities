@@ -46,6 +46,7 @@ Key :: struct {
     code: KeyCode,
     character: rune,
     modifiers: Modifiers,
+    followed: bool,                                      // an Enter of the Windows console with typed text already waiting behind it: a paste there is only keys
 }
 
 MouseKind :: enum u8 {

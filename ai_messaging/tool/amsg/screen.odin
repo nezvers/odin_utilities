@@ -936,6 +936,9 @@ InputSpecial :: proc(key: tui.Key, asking: bool) -> bool {
     text: string = widgets.TextAreaText(&scr.input)
     cursor: int = scr.input.cursor
     switch {
+    case key.code == .ENTER && key.followed:
+        widgets.EditInsert(&scr.input.edit, "\n")          // inside a paste (the Windows console has no marks around one): not a send
+        return true
     case key.code == .ENTER && key.modifiers == {} && asking && text == "" && scr.question_length > 0:
         if time.tick_since(scr.question_tick) >= QUESTION_GRACE {
             QueueLine("1")                               // the first answer
@@ -2309,6 +2312,16 @@ ScreenEnterTest :: proc(t: ^testing.T) {
     scr.hidden_hash = scr.cand_hash
     testing.expect(t, !enter())
     scr.hidden_hash = 0
+}
+
+// A paste on the Windows console is keys: an Enter with text waiting behind it is a new line of the message, the last one sends.
+@(test)
+ScreenPasteTest :: proc(t: ^testing.T) {
+    sync.mutex_guard(&scr_lock)
+    widgets.TextAreaInit(&scr.input, scr.input_text[:], scr.input_undo[:])
+    widgets.TextAreaSet(&scr.input, "first")
+    testing.expect(t, InputSpecial({code = .ENTER, followed = true}, false))
+    testing.expect_value(t, widgets.TextAreaText(&scr.input), "first\n")
 }
 
 @(test)
