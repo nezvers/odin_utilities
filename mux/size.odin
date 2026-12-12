@@ -23,26 +23,37 @@ WindowSizeOf :: proc(options: ^Options) -> WindowSizeMode {
     return WindowSizeMode(clamp(OptionNumber(options, "window-size"), 0, int(max(WindowSizeMode))))
 }
 
+// Whether a client of session `home` has a say for window `w` of session `s`: its own session, or one the window is linked into.
+@(private)
+ClientHas :: proc(home: ^Session, s: ^Session, w: ^Window) -> bool {
+    return home == s || (home != nil && w != nil && w.links > 1 && WindowNumber(home, w) >= 0)
+}
+
 // The size the clients of session `s` give window `w` (nil: a window that is about to be made). False when none has a say, the size is kept then.
 // `latest` counts one client alone, of several the one that used the window last.
 ClientsSize :: proc(sv: ^Server, s: ^Session, w: ^Window, mode: WindowSizeMode, aggressive: bool) -> (columns: int, rows: int, ok: bool) {
     seen: int
     for home, slot in sv.client_homes {
-        if home == s && sv.client_views[slot].serial != 0 {
+        if ClientHas(home, s, w) && sv.client_views[slot].serial != 0 {
             seen += 1
         }
     }
     if aggressive && w != nil && w != s.current {
-        return                                           // nobody looks at it
+        looked: bool
+        for other in sv.sessions[:sv.count] {
+            looked = looked || (w.links > 1 && other.current == w)
+        }
+        if !looked {
+            return                                       // nobody looks at it
+        }
     }
     latest: int = w.latest if w != nil else (s.current.latest if s.current != nil else 0)
-    status: int = StatusRows(s)
     for home, slot in sv.client_homes {
         view: ClientView = sv.client_views[slot]
-        if home != s || view.serial == 0 || (mode == .LATEST && seen > 1 && view.serial != latest) {
+        if !ClientHas(home, s, w) || view.serial == 0 || (mode == .LATEST && seen > 1 && view.serial != latest) {
             continue
         }
-        x, y: int = view.columns, max(view.rows - status, 1)
+        x, y: int = view.columns, max(view.rows - StatusRows(home), 1)
         switch {
         case !ok:
             columns, rows = x, y
@@ -61,6 +72,9 @@ ServerFit :: proc(c: ^CommandContext) -> (changed: bool) {
     sv: ^Server = c.server
     for s in sv.sessions[:sv.count] {
         for w in s.windows[:s.count] {
+            if w.links > 1 && WindowHolder(sv, w) != s {
+                continue
+            }
             mode: WindowSizeMode = WindowSizeOf(&w.options)
             if mode == .MANUAL {
                 w.fitted = {}

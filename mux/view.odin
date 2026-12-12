@@ -598,7 +598,7 @@ StatusTest :: proc(t: ^testing.T) {
     testing.expect_value(t, s.current.active, 2)
     testing.expect(t, CommandRunText(&c, "new-window -d"), c.message)
     ClientMouse(&c, {kind = .PRESS, button = .LEFT, x = 6, y = 0})        // the second window's name on the top line
-    testing.expect_value(t, s.current.index, 1)
+    testing.expect_value(t, WindowNumber(&s, s.current), 1)
 }
 
 @(test)

@@ -385,7 +385,7 @@ CmdRespawn :: proc(c: ^CommandContext, name: string, args: []string) -> bool {
     if !a.present['k'] {
         for pane, i in w.panes[:w.count] {
             if (whole || i == index) && pane.active && !pane.exited {
-                c.message = fmt.tprintf("%s %d still active", "window" if whole else "pane", w.index if whole else i)
+                c.message = fmt.tprintf("%s %d still active", "window" if whole else "pane", WindowNumber(c.session, w) if whole else i)
                 return false
             }
         }

@@ -674,7 +674,7 @@ CommandKnown :: proc(name: string) -> bool {
         "split-window splitw kill-pane killp select-pane selectp resize-pane resizep kill-session rename-session rename has-session has switch-client switchc copy-mode " +
         "send-keys send paste-buffer pasteb set-buffer setb show-buffer showb load-buffer loadb save-buffer saveb capture-pane capturep pipe-pane pipep display-popup popup wait-for wait clear-history clearhist list-clients lsc list-buffers lsb delete-buffer deleteb show-messages showmsgs clock-mode choose-buffer choose-client display-menu menu respawn-pane respawnp respawn-window respawnw find-window findw command-prompt confirm-before confirm display-message display list-windows lsw " +
         "list-panes lsp show-window-options showw detach-client detach attach-session attach select-layout selectl next-layout nextl previous-layout prevl " +
-        "swap-pane swapp rotate-window rotatew last-pane lastp break-pane breakp join-pane joinp move-pane movep move-window movew swap-window swapw send-prefix refresh-client refresh choose-tree list-keys lsk display-panes displayp " +
+        "swap-pane swapp rotate-window rotatew last-pane lastp break-pane breakp join-pane joinp move-pane movep move-window movew link-window linkw unlink-window unlinkw swap-window swapw send-prefix refresh-client refresh choose-tree list-keys lsk display-panes displayp " +
         "new-session new start-server start suspend-client suspendc show-prompt-history showphist clear-prompt-history clearphist kill-server lock-server lock lock-session locks lock-client lockc list-sessions ls bind-key bind unbind-key unbind source-file source set-option set set-window-option setw show-options show set-environment setenv show-environment showenv if-shell if run-shell run set-hook show-hooks "
     return strings.contains(NAMES, strings.concatenate({" ", name, " "}, context.temp_allocator))
 }
@@ -715,9 +715,13 @@ CommandRunOne :: proc(c: ^CommandContext, words: []string) -> bool {
     case "join-pane", "joinp", "move-pane", "movep":
         return CmdJoinPane(c, args)
     case "move-window", "movew":
-        return CmdMoveWindow(c, args)
+        return CmdMoveWindow(c, args, false)
     case "swap-window", "swapw":
         return CmdSwapWindow(c, args)
+    case "link-window", "linkw":
+        return CmdMoveWindow(c, args, true)
+    case "unlink-window", "unlinkw":
+        return CmdUnlinkWindow(c, args)
     case "send-prefix":
         return CmdSendPrefix(c, args)
     case "start-server", "start":
@@ -1058,11 +1062,7 @@ CmdKillPane :: proc(c: ^CommandContext, args: []string) -> bool {
     }
     if w.count == 1 && c.session != nil {
         // the last pane of a window takes the window with it (the session ends with its last window)
-        if SessionKillWindow(c.session, w) {
-            c.window = c.session.current
-        } else {
-            SessionEmptied(c, c.session)
-        }
+        WindowKill(c, w)
         return true
     }
     if !WindowClosePane(w, index) {
@@ -1241,7 +1241,7 @@ CmdNewWindow :: proc(c: ^CommandContext, args: []string) -> bool {
         if number, is_number := strconv.parse_int(text); is_number {
             index, target = number, SessionFind(s, number)
         } else if found, valid := SessionResolve(s, text); valid {
-            index, target = found.index, found
+            index, target = WindowNumber(s, found), found
         } else {
             c.message = fmt.tprintf("can't find window: %s", text)
             return false
@@ -1343,19 +1343,20 @@ CmdKillWindow :: proc(c: ^CommandContext, args: []string) -> bool {
         i: int
         for i < s.count {
             if s.windows[i] != window {
-                SessionKillWindow(s, s.windows[i], false)
+                WindowKill(c, s.windows[i], false)
             } else {
                 i += 1
             }
         }
-        if OptionNumber(&s.options, "renumber-windows") != 0 {
-            SessionRenumber(s)
+        for other in s.server.sessions[:s.server.count] {
+            if OptionNumber(&other.options, "renumber-windows") != 0 {
+                SessionRenumber(other)
+            }
         }
-    } else if !SessionKillWindow(s, window) {
-        SessionEmptied(c, s)
+        c.window = s.current
         return true
     }
-    c.window = s.current
+    WindowKill(c, window)
     return true
 }
 
@@ -2738,7 +2739,7 @@ CommandWindowTest :: proc(t: ^testing.T) {
         testing.expect(t, CommandRunText(&c, step.text), c.message)
         builder: strings.Builder = strings.builder_make(context.temp_allocator)
         for i in 0 ..< s.count {
-            fmt.sbprintf(&builder, "%d%s%s ", s.windows[i].index, "*" if s.windows[i] == s.current else "", "-" if s.last_count > 0 && s.last[0] == s.windows[i] else "")
+            fmt.sbprintf(&builder, "%d%s%s ", s.numbers[i], "*" if s.windows[i] == s.current else "", "-" if s.last_count > 0 && s.last[0] == s.windows[i] else "")
         }
         testing.expect_value(t, strings.to_string(builder), step.windows)
         testing.expect_value(t, LayoutDump(&s.current.layout), step.layout)
@@ -2762,7 +2763,7 @@ CommandOptionsTest :: proc(t: ^testing.T) {
     testing.expect(t, CommandRunText(&c, "set -g base-index 1; set -g renumber-windows on; new-window -d; new-window -d; new-window -d; kill-window -t s:2"), c.message)
     builder: strings.Builder = strings.builder_make(context.temp_allocator)
     for i in 0 ..< s.count {
-        fmt.sbprintf(&builder, "%d%s%s ", s.windows[i].index, "*" if s.windows[i] == s.current else "", "-" if s.last_count > 0 && s.last[0] == s.windows[i] else "")
+        fmt.sbprintf(&builder, "%d%s%s ", s.numbers[i], "*" if s.windows[i] == s.current else "", "-" if s.last_count > 0 && s.last[0] == s.windows[i] else "")
     }
     testing.expect_value(t, strings.to_string(builder), "1* 2 3 ")
     show :: proc(c: ^CommandContext, text: string) -> string {
