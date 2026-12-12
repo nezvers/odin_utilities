@@ -186,7 +186,7 @@ Every option of tmux 3.6 can be set and shown, so that a tmux configuration load
 |---|---|
 | Keys and typing | `xterm-keys`, `backspace`, `escape-time`, `assume-paste-time` |
 | What programs may do | `input-buffer-size`, `variation-selector-always-wide` |
-| Scrollbars, menus (there are no scrollbars) | `pane-scrollbars`, `pane-scrollbars-style`, `pane-scrollbars-position`, `menu-border-lines` |
+| Scrollbars (there are none) | `pane-scrollbars`, `pane-scrollbars-style`, `pane-scrollbars-position` |
 | Other | `default-client-command`, `editor` |
 
 Partly done: `destroy-unattached` acts when a client detaches or goes away, not when it switches to another session; `remain-on-exit` raises no `pane-died` hook; an ended program has no `pane_dead_signal`.
