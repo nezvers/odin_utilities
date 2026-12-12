@@ -34,5 +34,5 @@
 - [x] (low) Wide characters and tabs in the typed line (two columns, spaces to the next stop of 8; checked by the random screen test with tabs, accents, Chinese and emoji).
 - [x] (low) Output that arrives while you type: the typed text is taken off the screen, the line printed, the text written again (`LineEditHide`/`LineEditShow`, tested in the random screen test; tried in a Linux pty with a second member).
 - [x] (low) Up and Down keep the column in cells (wide characters, tabs).
-- [ ] (low) Emoji built from several code points are laid out cell by cell (a terminal may draw them narrower).
+- [x] (low) Emoji built from several code points are one character in the typed line, the log and tables (the screen is `tui`'s, which places what follows them by position).
 - [x] (low) The question modal and the streamed answer were driven in a Linux pty (ARM64 VM) with `tool/fakeagent` (`ask:<command>`, `stream:<text>`): 1 allows, Escape and a typed reason refuse.
