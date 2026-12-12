@@ -5,6 +5,7 @@ package cross_dev
 
 import "core:fmt"
 import "core:os"
+import "core:strconv"
 import "core:strings"
 import "core:testing"
 
@@ -96,6 +97,12 @@ Tools :: proc(allocator := context.temp_allocator) -> []Tool {
         id = "intel_sde", name = "Intel SDE", purpose = "runs tests on older x86 processors", kind = .MANUAL,
         programs = slice_of({"sde64" if ODIN_OS != .Windows else "sde"}, allocator), variables = slice_of({"CROSS_DEV_SDE"}, allocator),
         page = "https://www.intel.com/content/www/us/en/download/684897/intel-software-development-emulator.html",
+    })
+    append(&tools, Tool{
+        id = "dfu_util", name = "dfu-util", purpose = "writes programs to an STM32 board over USB (Daisy Seed)", kind = .COMMAND if ODIN_OS != .Windows else .MANUAL,
+        programs = slice_of({"dfu-util"}, allocator), variables = slice_of({"CROSS_DEV_DFU_UTIL"}, allocator), version = "--version",
+        page = "https://dfu-util.sourceforge.net/releases/",
+        command = "" when ODIN_OS == .Windows else ("brew install dfu-util" when ODIN_OS == .Darwin else "sudo apt-get install -y dfu-util"),
     })
     append(&tools, Tool{
         id = "ssh", name = "ssh", purpose = "talks to the Linux machine", kind = .COMMAND, programs = slice_of({"ssh", "ssh-keygen"}, allocator),
@@ -263,6 +270,7 @@ TARGETS := [?]Target{
     {"bare metal Cortex-M, run in QEMU", {"arm_none_eabi", "qemu"}},
     {"bare metal 64 bit ARM, run in QEMU", {"aarch64_none_elf", "qemu"}},
     {"tests on older x86 processors", {"intel_sde"}},
+    {"write a program to a Daisy Seed over USB", {"arm_none_eabi", "dfu_util"}},
 }
 
 // The ids of `target` that are not in `ready`
@@ -277,6 +285,30 @@ Missing :: proc(target: Target, ready: []string, allocator := context.temp_alloc
     return missing[:]
 }
 
+// The first "1.2.3" of a version line as its major number, 0 when there is none
+MajorVersion :: proc(line: string) -> int {
+    rest: string = line
+    for word in strings.split_iterator(&rest, " ") {
+        parts: []string = strings.split(word, ".", context.temp_allocator)
+        if len(parts) != 3 { continue }
+        major, major_ok := strconv.parse_int(parts[0], 10)
+        _, minor_ok := strconv.parse_int(parts[1], 10)
+        _, patch_ok := strconv.parse_int(parts[2], 10)
+        if major_ok && minor_ok && patch_ok { return major }
+    }
+    return 0
+}
+
+// Is the found tool a major version behind the pinned one
+Older :: proc(tool: Tool, found: Found) -> bool {
+    if tool.pinned == "" || !found.ok { return false }
+    dot: int = strings.index_byte(tool.pinned, '.')
+    if dot < 0 { return false }
+    pinned, ok := strconv.parse_int(tool.pinned[:dot], 10)
+    major: int = MajorVersion(found.version)
+    return ok && major > 0 && major < pinned
+}
+
 // The report of what is here: a line per tool, then per target
 Status :: proc(tools: []Tool, dir: string, out: ^strings.Builder) {
     ready: [dynamic]string
@@ -287,6 +319,7 @@ Status :: proc(tools: []Tool, dir: string, out: ^strings.Builder) {
         if found.ok {
             append(&ready, tool.id)
             fmt.sbprintfln(out, "ok       %s: %s%s%s", tool.name, found.folder, "  |  " if found.version != "" else "", found.version)
+            if Older(tool, found) { fmt.sbprintfln(out, "         older than %s, which setup can download", tool.pinned) }
         } else {
             fmt.sbprintfln(out, "missing  %s: %s", tool.name, tool.purpose)
         }
@@ -358,4 +391,16 @@ test_the_downloads_and_targets_name_real_things :: proc(t: ^testing.T) {
         }
     }
     testing.expect_value(t, len(Missing(TARGETS[1], {"qemu"})), 1)
+}
+
+@(test)
+test_an_older_compiler_is_told_apart :: proc(t: ^testing.T) {
+    old: string = "arm-none-eabi-gcc (GNU Tools for Arm Embedded Processors 8-2018-q4-major) 8.2.1 20181213 (release)"
+    new_: string = "aarch64-none-elf-gcc (Arm GNU Toolchain 15.2.Rel1 (Build arm-15.86)) 15.2.1 20251203"
+    testing.expect_value(t, MajorVersion(old), 8)
+    testing.expect_value(t, MajorVersion(new_), 15)
+    testing.expect_value(t, MajorVersion("no number here"), 0)
+    tool: Tool = {pinned = "15.2.rel1"}
+    testing.expect(t, Older(tool, {ok = true, version = old}))
+    testing.expect(t, !Older(tool, {ok = true, version = new_}))
 }

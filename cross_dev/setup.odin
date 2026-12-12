@@ -186,12 +186,31 @@ walk :: proc(options: ^Setup_Options, tool: Tool) -> (ready, quit: bool) {
     }
 }
 
+// An installed compiler that is behind: offers the pinned one beside it. The folder is remembered, so it is used before the older one in PATH. True when the person quits.
+@(private)
+upgrade :: proc(options: ^Setup_Options, tool: Tool, found: Found) -> (quit: bool) {
+    download, ok := DownloadFor(tool)
+    if !ok { return false }
+    say(options, "  It is older than %s: %s", tool.pinned, found.version)
+    answer, _ := ask(options, "d = download the newer one beside it    Enter = keep this one    q = quit")
+    if answer == .QUIT { return true }
+    if answer != .DOWNLOAD { return false }
+    if problem := Fetch(tool, download, options.dir); problem != "" {
+        say(options, "  %s; the old one stays in use", problem)
+        return false
+    }
+    folder: string = FolderUnder(fmt.tprintf("%s/%s/%s", options.dir, tool.id, tool.pinned), tool.programs)
+    if folder != "" && Remember(options.dir, tool.id, folder) { say(options, "  now used: %s", folder) }
+    return false
+}
+
 Setup :: proc(tools: []Tool, options: ^Setup_Options) -> (result: Setup_Result) {
     for tool, i in tools {
         found: Found = Find(tool, options.dir)
         if found.ok {
             result.ready += 1
             say(options, "[%d/%d] %s: ready (%s)", i + 1, len(tools), tool.name, found.folder)
+            if Older(tool, found) && options.interactive && !result.quit { result.quit = upgrade(options, tool, found) }
             continue
         }
         if result.quit {
