@@ -251,11 +251,12 @@ DaemonSetMessage :: proc(d: ^Daemon, client: ^DaemonClient, text: string) {
     if client.control {
         if text != "" && client.attached {
             rest: string = strings.trim_right(text, "\n")
+            prefix: string = "" if client.ctx.shell_output else "%message "
             for line in strings.split_lines_iterator(&rest) {
-                ControlSend(client, fmt.tprintf("%%message %s\n", line))
+                ControlSend(client, fmt.tprintf("%s%s\n", prefix, line))
             }
         }
-        client.ctx.message = ""
+        client.ctx.message, client.ctx.shell_output = "", false
         return
     }
     shown: string = ClientShow(&client.ctx, text) if client.attached else text
@@ -708,7 +709,11 @@ DaemonWaits :: proc(d: ^Daemon) -> (changed: bool) {
         }
         if !waiter.shell {
             client.ctx.message, client.ctx.copied = "", ""
-            CommandRunText(&client.ctx, waiter.rest)
+            if client.control {
+                ControlRun(d, waiter.slot, waiter.rest, 1)   // a block for each, as for a line it wrote
+            } else {
+                CommandRunText(&client.ctx, waiter.rest)
+            }
             DaemonAfterCommands(d, waiter.slot)
             continue
         }
@@ -737,8 +742,15 @@ DaemonJobs :: proc(d: ^Daemon) -> (changed: bool) {
         changed = true
         client: ^DaemonClient = d.clients[job.slot] if job.attached else nil
         if client != nil && client.attached && !client.leaving {
-            client.ctx.message, client.ctx.copied = "", ""
-            JobComplete(&client.ctx, job, code, output)
+            client.ctx.message, client.ctx.copied, client.ctx.shell_output = "", "", false
+            if client.control && job.kind == .IF {
+                text: string = job.then_text if code == 0 else job.else_text
+                if text != "" {
+                    ControlRun(d, job.slot, strings.clone(text, context.temp_allocator), 1)
+                }
+            } else {
+                JobComplete(&client.ctx, job, code, output)
+            }
             DaemonAfterCommands(d, job.slot)
             continue
         }
