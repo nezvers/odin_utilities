@@ -349,6 +349,7 @@ PaneRespawn :: proc(c: ^CommandContext, a: ^Arguments, index: int) -> bool {
         return false
     }
     pane.active_point = old.active_point
+    pane.options, old.options = old.options, pane.options    // the pane stays the same one to `set-option -p`
     w.panes[index] = pane
     PaneClose(old)
     free(old, w.allocator)

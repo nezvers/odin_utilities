@@ -292,7 +292,7 @@ SessionReap :: proc(s: ^Session) -> bool {
 @(private)
 PaneRemain :: proc(s: ^Session, w: ^Window, index: int) -> bool {
     p: ^Pane = w.panes[index]
-    switch OptionNumber(&w.options, "remain-on-exit") {
+    switch OptionNumber(PaneOptions(w, p), "remain-on-exit") {
     case 0:
         return false
     case 2:                                              // failed
@@ -301,7 +301,7 @@ PaneRemain :: proc(s: ^Session, w: ^Window, index: int) -> bool {
         }
     }
     p.dead, p.dead_time = true, Now()
-    if line := OptionText(&w.options, "remain-on-exit-format"); line != "" {
+    if line := OptionText(PaneOptions(w, p), "remain-on-exit-format"); line != "" {
         shown: string = FormatExpand({s, w, index}, line)
         plain: strings.Builder = strings.builder_make(context.temp_allocator)
         for segment in StyleSegments(shown, {}) {

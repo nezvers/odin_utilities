@@ -269,13 +269,13 @@ BordersDraw :: proc(s: ^Session, w: ^Window, t: ^tui.Tui, origin_x: int, origin_
     }
 
     // the status lines: border cells, then the text over their start, two columns in from the pane's left edge
-    format: string = OptionText(&w.options, "pane-border-format")
     for place in 0 ..< b.count {
         r: tui.Rect = b.rects[place]
         if r.width < 4 {
             continue
         }
         pane: int = b.panes[place]
+        format: string = OptionText(PaneOptions(w, w.panes[pane]), "pane-border-format")
         y: int = r.y - 1 if b.status == 1 else r.y + r.height
         style: tui.Style = active if pane == w.active else plain
         for x in r.x + 2 ..< r.x + r.width {
