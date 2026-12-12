@@ -99,6 +99,7 @@ Screen :: struct {
     question: [QUESTION_MAX]u8,                          // the box the session printed, for the modal
     question_length: int,
     question_open: bool,
+    question_tick: time.Tick,                            // when it came: Enter answers only after a moment
     quit_armed: bool,                                    // Ctrl+C was pressed once (`ScreenQuitPress`)
     quit_tick: time.Tick,
     stamp_next: bool,                                    // the next plain line gets the time in front (`ScreenStamp`)
@@ -529,11 +530,19 @@ MarkupEscape :: proc(text: string) -> string {
     return escaped
 }
 
+QUESTION_GRACE :: 600 * time.Millisecond                 // an Enter typed as the question pops up approves nothing
+
 // The question box of the session, for the modal (the box is also in the log).
 ScreenQuestion :: proc(text: string) {
     scr.question_length = min(len(text), len(scr.question))
     copy(scr.question[:], text[:scr.question_length])
     scr.answered = false
+    scr.question_tick = time.tick_now()
+    for &button in scr.buttons[6:9] {                    // the answer clicked last time does not wait under Enter
+        if widgets.UiFocused(&scr.ui, &button) {
+            widgets.UiFocus(&scr.ui, nil)
+        }
+    }
 }
 
 // ---- one frame -----------------------------------------------------------------------------------------------------------------------------------------
@@ -920,6 +929,12 @@ InputSpecial :: proc(key: tui.Key, asking: bool) -> bool {
     text: string = widgets.TextAreaText(&scr.input)
     cursor: int = scr.input.cursor
     switch {
+    case key.code == .ENTER && key.modifiers == {} && asking && text == "" && scr.question_length > 0:
+        if time.tick_since(scr.question_tick) >= QUESTION_GRACE {
+            QueueLine("1")                               // the first answer
+            scr.answered = true
+        }
+        return true
     case key.code == .ENTER && key.modifiers == {}:
         if strings.has_suffix(text, "\\") && cursor == len(text) {
             widgets.EditDelete(&scr.input.edit, len(text) - 1, len(text))
@@ -1907,7 +1922,14 @@ ScreenModal :: proc(m: ^ai.Messenger, screen: tui.Rect) {
         lines, _ := widgets.PenMeasure(glyphs[:], line, inner_width, .CHAR)
         shown_lines += max(lines, 1)
     }
-    height: int = clamp(shown_lines + len(parts.options) + 6, 8, max(screen.height - 2, 8))
+    option_lines: int
+    option_heights: [8]int
+    for option, index in parts.options {
+        lines, _ := widgets.PenMeasure(glyphs[:], option, inner_width, .WORD)
+        option_heights[min(index, len(option_heights) - 1)] = max(lines, 1)
+        option_lines += max(lines, 1)
+    }
+    height: int = clamp(shown_lines + option_lines + 6, 8, max(screen.height - 2, 8))
     area: tui.Rect = {screen.x + (screen.width - width) / 2, screen.y + (screen.height - height) / 2, width, height}
     scr.question_open = true
     inner: tui.Rect = widgets.Modal(ui, area, &scr.question_open, parts.title)
@@ -1917,20 +1939,21 @@ ScreenModal :: proc(m: ^ai.Messenger, screen: tui.Rect) {
         return
     }
     body: tui.Rect
-    body, _ = tui.TuiRectCutTop(inner, max(inner.height - len(parts.options) - 3, 1))
+    body, _ = tui.TuiRectCutTop(inner, max(inner.height - option_lines - 3, 1))
     widgets.Paragraph(ui, body, strings.to_string(source), nil, {wrap = .CHAR})
     y: int = body.y + body.height + 1
     for option, index in parts.options {
         // the number in front is the answer the session reads
-        if widgets.Button(ui, {inner.x, y, inner.width, 1}, MarkupEscape(option), &scr.buttons[6 + min(index, 2)]) && len(option) > 0 {
+        rows: int = option_heights[min(index, len(option_heights) - 1)]
+        if widgets.Button(ui, {inner.x, y, inner.width, rows}, MarkupEscape(option), &scr.buttons[6 + min(index, 2)], left = true) && len(option) > 0 {
             QueueLine(option[:1])
             scr.answered = true
             return
         }
-        y += 1
+        y += rows
     }
     input_area: tui.Rect = {inner.x, inner.y + inner.height - 1, inner.width, 1}
-    tui.TuiText(&scr.terminal, input_area.x, y, "Click an answer, or type why not and press Enter. Escape is no.", ui.theme.muted)
+    tui.TuiText(&scr.terminal, input_area.x, y, "Enter is the first answer, Escape is no, or type why not and press Enter.", ui.theme.muted)
     ScreenInput(input_area, true)
 }
 
@@ -2337,6 +2360,19 @@ ScreenModalButtonsTest :: proc(t: ^testing.T) {
         testing.expect(t, scr.answered)
         frame()
     }
+    // Enter is the first answer, but not one typed as the question came; the answer clicked before does not stay under it
+    line: [MAX_LINE]byte
+    ScreenQuestion(ai.QuestionText(rules, "/work", .RUN, "make x", "run: make x"))
+    frame()
+    tui.TuiPushEvent(&scr.terminal, tui.Key{code = .ENTER})
+    frame()
+    _, early := PopLine(line[:])
+    testing.expect(t, !early && !scr.answered)
+    scr.question_tick = {}
+    tui.TuiPushEvent(&scr.terminal, tui.Key{code = .ENTER})
+    frame()
+    length, has := PopLine(line[:])
+    testing.expect(t, has && string(line[:length]) == "1" && scr.answered)
     scr.question_length = 0
     scr.terminal = {}
 }

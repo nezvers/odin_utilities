@@ -9,8 +9,9 @@ ButtonState :: struct {
 
 // A push button: `label` (markup) centered in `area`, which it fills. Enter or Space press it while it has the focus. With the mouse it presses
 // on release, and only if the pointer is still over it, so a click can be cancelled by dragging away; while held it is drawn pressed.
+// `left`: the label starts at the left of the top row instead, wrapped over the rows of `area` (a list of answers).
 // Returns true on the frame it was pressed.
-Button :: proc(ui: ^Ui, area: tui.Rect, label: string, state: ^ButtonState) -> (pressed: bool) {
+Button :: proc(ui: ^Ui, area: tui.Rect, label: string, state: ^ButtonState, left: bool = false) -> (pressed: bool) {
     state.pressed = false
     if area.width <= 0 || area.height <= 0 {
         return false
@@ -62,6 +63,12 @@ Button :: proc(ui: ^Ui, area: tui.Rect, label: string, state: ^ButtonState) -> (
         style = StylePatch(style, ui.theme.hover)
     }
     tui.TuiFill(ui.t, area, ' ', style)
+    if left {
+        wrapped: Pen = PenBegin(ui.t, area, ui.glyphs[:], .WORD, .LEFT, style)
+        PenMarkup(&wrapped, label)
+        PenFinish(&wrapped)
+        return state.pressed
+    }
     width: int = MarkupWidth(ui.glyphs[:], label)
     row: tui.Rect = {area.x, area.y + (area.height - 1) / 2, area.width, 1}
     pen: Pen = PenBegin(ui.t, row, ui.glyphs[:], .ELLIPSIS, .CENTER if width <= area.width else .LEFT, style)
@@ -209,4 +216,19 @@ ButtonScriptTest :: proc(t: ^testing.T) {
         testing.expectf(t, false, "step %d frame %d: %s", failure.step, failure.frame, failure.message)
     }
     testing.expect(t, report.ok && report.finished)
+}
+
+@(test)
+ButtonLeftTest :: proc(t: ^testing.T) {
+    rig: ^UiRig = new(UiRig)
+    defer free(rig)
+    UiRigInit(rig, 12, 4)
+    defer UiRigDestroy(rig)
+    state: ButtonState
+    UiRigBegin(rig)
+    Button(&rig.ui, {0, 0, 12, 3}, "1) Yes, run it now", &state, left = true)
+    UiRigEnd(rig)
+    testing.expect_value(t, UiRigRow(rig, 0), "1) Yes, run")
+    testing.expect_value(t, UiRigRow(rig, 1), "it now")
+    testing.expect_value(t, UiRigCell(rig, 11, 2).style.bg, rig.ui.theme.button.bg)
 }
