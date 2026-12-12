@@ -344,7 +344,7 @@ CommandContext :: struct {
     hooks_server: ^Server,                               // the server of the outermost one (its session may be gone by the end)
     in_hook: bool,                                       // a hook's commands are running: they raise no hooks
     hook_window: ^Window,                                // the window a hook is about, which its commands work on
-    control: bool,                                       // the client is a program in control mode (`control.odin`)
+    flow: ^ControlFlow,                                  // the client is a program in control mode (`control.odin`), nil: it is not
     control_size: [2]int,                                // what `refresh-client -C` asked for, {}: nothing
 }
 
@@ -681,24 +681,52 @@ CommandKnown :: proc(name: string) -> bool {
     return strings.contains(NAMES, strings.concatenate({" ", name, " "}, context.temp_allocator))
 }
 
-// What changed is drawn without being asked, so all that is left is the size of a control client (`-C 100x30`, `-C 100,30`).
+// What changed is drawn without being asked, so all that is left is what a control client asks for: its size (`-C 100x30`, `-C 100,30`), flags
+// (`-f pause-after=2,no-output`) and the output of single panes (`-A '%1:continue'`; `on`, `off`, `pause`).
 @(private)
 CmdRefreshClient :: proc(c: ^CommandContext, args: []string) -> bool {
     for arg, i in args {
-        if !strings.has_prefix(arg, "-C") {
+        if len(arg) < 2 || arg[0] != '-' || strings.index_byte("CAfF", arg[1]) < 0 {
             continue
         }
         value: string = arg[2:] if len(arg) > 2 else args[i + 1] if i + 1 < len(args) else ""
+        if arg[1] == 'f' || arg[1] == 'F' {
+            if c.flow != nil {
+                rest: string = value
+                for flag in strings.split_iterator(&rest, ",") {
+                    ControlFlag(c.flow, flag)
+                }
+            }
+            continue
+        }
+        if c.flow == nil {
+            c.message = "not a control client"
+            return false
+        }
+        if arg[1] == 'A' {
+            // as tmux, what cannot be read is passed over
+            colon: int = strings.index_byte(value, ':')
+            if colon > 1 && value[0] == '%' {
+                pane, ok := strconv.parse_int(value[1:colon], 10)
+                switch value[colon + 1:] if ok else "" {
+                case "on":
+                    ControlPaneSet(c.flow, pane, .OFF, false)
+                case "off":
+                    ControlPaneSet(c.flow, pane, .OFF, true)
+                case "continue":
+                    ControlPaneSet(c.flow, pane, .PAUSED, false)
+                case "pause":
+                    ControlPaneSet(c.flow, pane, .PAUSED, true)
+                }
+            }
+            continue
+        }
         at: int = strings.index_any(value, "x,")
         columns, rows: int
         columns_ok, rows_ok: bool
         if at > 0 {
             columns, columns_ok = strconv.parse_int(value[:at], 10)
             rows, rows_ok = strconv.parse_int(value[at + 1:], 10)
-        }
-        if !c.control {
-            c.message = "not a control client"
-            return false
         }
         if !columns_ok || !rows_ok || columns < 1 || columns > DAEMON_COLUMNS_MAX || rows < 1 || rows > DAEMON_ROWS_MAX {
             c.message = "bad size argument"

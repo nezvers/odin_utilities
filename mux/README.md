@@ -196,7 +196,9 @@ The arithmetic is tmux 3.6's (`layout.c`, `layout-set.c`, `layout-custom.c`): a 
 
 A change from anywhere is told, also one typed in another terminal. An empty line, or the end of the input, detaches. The program sets its size with `refresh-client -C 100x30`; until then it does not change the size of the windows, and a session it makes is 80x24. `-CC` is the same for a terminal program such as iTerm2: wrapped in `ESC P 1000 p` ... `ESC \`, and what is typed is not echoed.
 
-Not as in tmux: no flow control (`pause-after`, `%pause`, `refresh-client -A -f`) and no subscriptions (`-B`); a program that leaves 16 MB of output unread is told `%exit too far behind`. What appears and goes between two looks of the server (some milliseconds) is not told. The answer of `run-shell` or of a command that waited (`wait-for`) comes as `%message`.
+A program that cannot keep up can ask to be told: after `refresh-client -f pause-after=2` output comes as `%extended-output %pane age : data` (the age in milliseconds), and a pane whose output waited more than 2 seconds is paused: `%pause %pane`, what waited is dropped, and `refresh-client -A '%pane:continue'` goes on from now (`capture-pane` shows what is on it). `-A` also takes `pause`, `off` and `on`; `-f no-output` sends no output at all.
+
+Not as in tmux: no subscriptions (`refresh-client -B`); a program that leaves 16 MB of output unread is told `%exit too far behind`. What appears and goes between two looks of the server (some milliseconds) is not told. The answer of `run-shell` or of a command that waited (`wait-for`) comes as `%message`.
 
 ## Options that do nothing yet
 Every option of tmux 3.6 can be set and shown, so that a tmux configuration loads without errors. These are kept and not acted on:

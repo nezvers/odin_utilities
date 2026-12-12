@@ -39,6 +39,7 @@ DaemonClient :: struct {
     links: [64]tui.Link,
     attached: bool,
     control: bool,                                       // a program in control mode: it is sent text, never a screen (`control.odin`)
+    flow: ControlFlow,                                   // of a control client
     sized: bool,                                         // it said its size (`refresh-client -C`): only then the windows follow it
     leaving: bool,                                       // the last words are on their way
     message: string,                                     // shown instead of the status line until a key comes or `message_until`
@@ -121,6 +122,7 @@ DaemonDrop :: proc(d: ^Daemon, slot: int) {
         delete(entry, d.allocator)
     }
     delete(client.environ, d.allocator)
+    ControlFlowDestroy(&client.flow)
     free(client, d.allocator)
     d.clients[slot] = nil
 }
@@ -185,6 +187,9 @@ DaemonLeave :: proc(d: ^Daemon, slot: int, message: string) {
     client.ctx.home = nil
     // a control client says `%exit` and needs no notice with it, only a reason
     words: string = "" if client.control && strings.has_prefix(message, "[") else message
+    if client.control && message != CONTROL_TOO_FAR {
+        ControlFlush(client, true)
+    }
     WireSend(&client.wire, .EXIT, transmute([]byte)words)
     client.leaving = true
     DaemonUnattached(d, left)
@@ -433,9 +438,10 @@ DaemonAttach :: proc(d: ^Daemon, slot: int, payload: []byte, control: bool = fal
     for entry, i in info.environ {
         client.environ[i] = strings.clone(entry, d.allocator)
     }
-    client.ctx = {server = &d.server, bindings = &d.bindings, slot = slot, attached = true, folder = client.folder, environ = client.environ, outside = true, control = control}
+    client.ctx = {server = &d.server, bindings = &d.bindings, slot = slot, attached = true, folder = client.folder, environ = client.environ, outside = true}
     if control {
         client.control, client.unfocused = true, true
+        client.ctx.flow = &client.flow
         ControlSync(d)                                   // the others are told what they missed, this one starts from here
         DaemonControlAttach(d, slot, text, columns, rows)
         return
@@ -858,8 +864,11 @@ DaemonStep :: proc(d: ^Daemon, redraw_all: bool) -> bool {
         if client == nil {
             continue
         }
-        if client.control && len(client.wire.outbound) > CONTROL_BACKLOG_MAX && !client.leaving {
-            DaemonLeave(d, slot, "too far behind")
+        if client.control && !client.leaving {
+            ControlFlush(client)
+            if client.flow.waiting + len(client.wire.outbound) > CONTROL_BACKLOG_MAX {
+                DaemonLeave(d, slot, CONTROL_TOO_FAR)
+            }
         }
         if client.attached && !client.leaving && !client.control {
             client.dirty = client.dirty || changed

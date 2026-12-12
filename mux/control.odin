@@ -4,6 +4,7 @@ import "core:fmt"
 import "core:mem/virtual"
 import "core:os"
 import "core:slice"
+import "core:strconv"
 import "core:strings"
 import "core:testing"
 import "core:thread"
@@ -15,10 +16,14 @@ import "core:time"
 // tmux raises a notification where the change is made. Here the server compares what there is with what the control clients were last told (`ControlSync`),
 // so a change from anywhere (another client, a shell, a program that ended) is seen. What appears and goes between two looks is not told.
 //
-// Not here: flow control (`pause-after`, `refresh-client -A -f`), subscriptions (`-B`), `%extended-output`. A client that does not read what it is sent is
-// told to go.
+// Flow control: what a client has not read waits in a queue of its own (`ControlFlow`), in order. With `refresh-client -f pause-after=S` output that waited
+// S seconds is dropped and its pane paused (`%pause`) until `refresh-client -A '%N:continue'`; output is then `%extended-output` with its age.
+//
+// Not here: subscriptions (`refresh-client -B`). A client that leaves too much unread is told to go.
 
 CONTROL_BACKLOG_MAX :: 16 << 20                          // of output a control client has not read
+CONTROL_WINDOW :: 64 << 10                               // on its way to the client; the rest waits where it can still be dropped
+CONTROL_TOO_FAR :: "too far behind"
 CONTROL_ROWS :: 24                                       // of a session a control client makes, until `refresh-client -C` says otherwise
 CONTROL_COLUMNS :: 80
 
@@ -55,6 +60,122 @@ SeenPane :: struct {
 SeenBuffer :: struct {
     id: int,
     name: string,
+}
+
+@(private)
+ControlEntry :: struct {
+    pane: int,                                           // whose output, -1: a line that is sent as it is
+    at: time.Tick,                                       // when it came
+    text: string,                                        // owned: the line with its end, or the output already escaped
+}
+
+@(private)
+ControlPaneState :: enum u8 {
+    PAUSED,                                              // by `pause-after` or `-A %N:pause`, until `continue`
+    OFF,                                                 // `-A %N:off`, until `on`
+}
+
+@(private)
+ControlPaneFlags :: struct {
+    id: int,
+    states: bit_set[ControlPaneState],
+}
+
+// What one control client asked for about its output and what it has not been sent yet.
+ControlFlow :: struct {
+    queue: [dynamic]ControlEntry,
+    waiting: int,                                        // the bytes of the texts in `queue`
+    pausing: bool,                                       // `pause-after` was asked for
+    pause_after: time.Duration,
+    no_output: bool,
+    panes: [dynamic]ControlPaneFlags,                    // the ones that are paused or off
+    notes: strings.Builder,                              // `%pause`, `%continue`: after the block of the command that asked
+}
+
+@(private)
+ControlFlowDestroy :: proc(flow: ^ControlFlow) {
+    for entry in flow.queue {
+        delete(entry.text)
+    }
+    delete(flow.queue)
+    delete(flow.panes)
+    strings.builder_destroy(&flow.notes)
+    flow^ = {}
+}
+
+@(private)
+ControlPaneStates :: proc(flow: ^ControlFlow, pane: int) -> bit_set[ControlPaneState] {
+    for p in flow.panes {
+        if p.id == pane {
+            return p.states
+        }
+    }
+    return {}
+}
+
+// Drops the output of a pane that waits.
+@(private)
+ControlDiscard :: proc(flow: ^ControlFlow, pane: int) {
+    kept: int
+    for entry in flow.queue {
+        if entry.pane == pane {
+            flow.waiting -= len(entry.text)
+            delete(entry.text)
+            continue
+        }
+        flow.queue[kept] = entry
+        kept += 1
+    }
+    resize(&flow.queue, kept)
+}
+
+// `-A %N:state`, and `pause-after` pausing: the state is set or cleared, what waits of a paused or closed pane is gone.
+@(private)
+ControlPaneSet :: proc(flow: ^ControlFlow, pane: int, state: ControlPaneState, on: bool) {
+    index: int = -1
+    for p, i in flow.panes {
+        if p.id == pane {
+            index = i
+        }
+    }
+    if index < 0 {
+        if !on {
+            return
+        }
+        index = len(flow.panes)
+        append(&flow.panes, ControlPaneFlags{id = pane})
+    }
+    was: bool = state in flow.panes[index].states
+    if on {
+        flow.panes[index].states += {state}
+        ControlDiscard(flow, pane)
+    } else {
+        flow.panes[index].states -= {state}
+        if flow.panes[index].states == {} {
+            unordered_remove(&flow.panes, index)
+        }
+    }
+    if state == .PAUSED && was != on {
+        fmt.sbprintf(&flow.notes, "%%%s %%%d\n", "pause" if on else "continue", pane)
+    }
+}
+
+// One flag of `refresh-client -f` (tmux's client flags); those that mean nothing here are taken and ignored.
+@(private)
+ControlFlag :: proc(flow: ^ControlFlow, flag: string) {
+    name: string = strings.trim_prefix(flag, "!")
+    on: bool = len(name) == len(flag)
+    value: string
+    if at := strings.index_byte(name, '='); at >= 0 {
+        name, value = name[:at], name[at + 1:]
+    }
+    switch name {
+    case "pause-after":
+        seconds, _ := strconv.parse_int(value, 10)
+        flow.pausing, flow.pause_after = on, time.Duration(max(seconds, 0)) * time.Second
+    case "no-output":
+        flow.no_output = on
+    }
 }
 
 // What the control clients know of the server.
@@ -267,11 +388,61 @@ ControlSync :: proc(d: ^Daemon) {
     state.seen, state.arena = now, next
 }
 
+// Lines go out in the order they were given: at once while the client keeps up, else behind what waits.
 @(private)
 ControlSend :: proc(client: ^DaemonClient, text: string) {
-    bytes: []byte = transmute([]byte)text
-    for from := 0; from < len(bytes); from += PROTOCOL_PAYLOAD_MAX / 2 {
-        WireSend(&client.wire, .OUTPUT, bytes[from:min(from + PROTOCOL_PAYLOAD_MAX / 2, len(bytes))])
+    if text == "" {
+        return
+    }
+    ControlQueue(&client.flow, -1, text)
+    ControlFlush(client)
+}
+
+@(private)
+ControlQueue :: proc(flow: ^ControlFlow, pane: int, text: string) {
+    append(&flow.queue, ControlEntry{pane, time.tick_now(), strings.clone(text)})
+    flow.waiting += len(text)
+}
+
+// Moves what waits to the connection while there is room on it (`all`: whatever there is, before the last words). With `pause-after` a pane whose output
+// has waited too long is paused.
+@(private)
+ControlFlush :: proc(client: ^DaemonClient, all: bool = false) {
+    flow: ^ControlFlow = &client.flow
+    sent: int
+    for sent < len(flow.queue) && (all || len(client.wire.outbound) < CONTROL_WINDOW) {
+        entry: ControlEntry = flow.queue[sent]
+        text: string = entry.text
+        if entry.pane >= 0 {
+            age: i64 = i64(time.duration_milliseconds(time.tick_since(entry.at)))
+            text = fmt.tprintf("%%extended-output %%%d %d : %s\n", entry.pane, age, entry.text) if flow.pausing else \
+                fmt.tprintf("%%output %%%d %s\n", entry.pane, entry.text)
+        }
+        bytes: []byte = transmute([]byte)text
+        for from := 0; from < len(bytes); from += PROTOCOL_PAYLOAD_MAX / 2 {
+            WireSend(&client.wire, .OUTPUT, bytes[from:min(from + PROTOCOL_PAYLOAD_MAX / 2, len(bytes))])
+        }
+        flow.waiting -= len(entry.text)
+        delete(entry.text)
+        sent += 1
+    }
+    if sent > 0 {
+        remove_range(&flow.queue, 0, sent)
+    }
+    for flow.pausing {
+        late: int = -1
+        for entry in flow.queue {
+            if entry.pane >= 0 && time.tick_since(entry.at) > flow.pause_after {
+                late = entry.pane
+                break
+            }
+        }
+        if late < 0 {
+            break
+        }
+        ControlPaneSet(flow, late, .PAUSED, true)
+        ControlQueue(flow, -1, strings.to_string(flow.notes))
+        strings.builder_reset(&flow.notes)
     }
 }
 
@@ -320,15 +491,17 @@ ControlDeliver :: proc(d: ^Daemon) {
                 window = p.window
             }
         }
-        line: strings.Builder = strings.builder_make(context.temp_allocator)
-        fmt.sbprintf(&line, "%%output %%%d ", pane)
-        ControlEscape(&line, bytes)
-        strings.write_byte(&line, '\n')
+        escaped: strings.Builder = strings.builder_make(context.temp_allocator)
+        ControlEscape(&escaped, bytes)
         for client, slot in d.clients {
             if client == nil || !client.control || !client.attached || client.leaving || !SeenLinked(&d.control.seen, d.control.seen.clients[slot] - 1, window) {
                 continue
             }
-            ControlSend(client, strings.to_string(line))
+            if client.flow.no_output || ControlPaneStates(&client.flow, pane) != {} {
+                continue
+            }
+            ControlQueue(&client.flow, pane, strings.to_string(escaped))
+            ControlFlush(client)
         }
     }
     clear(&d.control.tapped)
@@ -380,6 +553,8 @@ ControlRun :: proc(d: ^Daemon, slot: int, text: string, flags: int) -> bool {
         d.had_session = d.had_session || d.server.count > 0
         d.quit = d.quit || c.kill_server
         ControlBlock(d, client, message, ok, flags)
+        ControlSend(client, strings.to_string(client.flow.notes))
+        strings.builder_reset(&client.flow.notes)
         c.message = ""
         if c.control_size != {} {
             client.sized = true
@@ -427,6 +602,48 @@ ControlEscapeTest :: proc(t: ^testing.T) {
     out: strings.Builder = strings.builder_make(context.temp_allocator)
     ControlEscape(&out, transmute([]byte)string("a\\b\r\n\e[0mé"))
     testing.expect_value(t, strings.to_string(out), "a\\134b\\015\\012\\033[0mé")
+}
+
+// A client that does not read: output waits behind the window, with `pause-after` it is dropped and the pane paused until it asks again.
+@(test)
+ControlFlowTest :: proc(t: ^testing.T) {
+    client: ^DaemonClient = new(DaemonClient)
+    defer free(client)
+    defer delete(client.wire.outbound)
+    defer ControlFlowDestroy(&client.flow)
+    said :: proc(client: ^DaemonClient) -> string {
+        builder: strings.Builder = strings.builder_make(context.temp_allocator)
+        data: []byte = client.wire.outbound[:]
+        for len(data) >= 5 {
+            length: int = int(u32(data[1]) | u32(data[2]) << 8 | u32(data[3]) << 16 | u32(data[4]) << 24)
+            strings.write_bytes(&builder, data[5:5 + length])
+            data = data[5 + length:]
+        }
+        clear(&client.wire.outbound)
+        return strings.to_string(builder)
+    }
+    ControlFlag(&client.flow, "pause-after=1")
+    resize(&client.wire.outbound, CONTROL_WINDOW)        // the client reads nothing
+    ControlQueue(&client.flow, 3, "old")
+    ControlSend(client, "%window-add @1\n")
+    ControlQueue(&client.flow, 4, "new")
+    testing.expect_value(t, len(client.flow.queue), 3)
+    client.flow.queue[0].at = time.tick_add(time.tick_now(), -2 * time.Second)
+    ControlFlush(client)
+    testing.expect_value(t, ControlPaneStates(&client.flow, 3), bit_set[ControlPaneState]{.PAUSED})
+    testing.expect_value(t, ControlPaneStates(&client.flow, 4), bit_set[ControlPaneState]{})
+    clear(&client.wire.outbound)                         // it reads again: the old output is gone, the order holds
+    ControlFlush(client)
+    got: string = said(client)
+    testing.expect_value(t, got, "%window-add @1\n%extended-output %4 0 : new\n%pause %3\n")
+    testing.expect_value(t, client.flow.waiting, 0)
+
+    ControlPaneSet(&client.flow, 3, .PAUSED, false)
+    testing.expect_value(t, strings.to_string(client.flow.notes), "%continue %3\n")
+    testing.expect_value(t, len(client.flow.panes), 0)
+    ControlFlag(&client.flow, "!pause-after")
+    ControlFlag(&client.flow, "no-output")
+    testing.expect(t, !client.flow.pausing && client.flow.no_output)
 }
 
 // A control client over a real connection (the server runs here): blocks, notifications, output, its size, its leaving.
@@ -509,6 +726,18 @@ ControlModeTest :: proc(t: ^testing.T) {
     line(&client, &seen, "send-keys -t %1 'echo from$((1))pane' Enter")
     testing.expect(t, until(d, &client, &seen, "%output %1 "), strings.to_string(seen))
     testing.expect(t, until(d, &client, &seen, "from"), strings.to_string(seen))
+
+    // flow control: output carries its age; a paused pane says nothing until it is continued
+    line(&client, &seen, "refresh-client -f pause-after=30")
+    testing.expect(t, until(d, &client, &seen, "%end "), strings.to_string(seen))
+    line(&client, &seen, "send-keys -t %1 'echo aged' Enter")
+    testing.expect(t, until(d, &client, &seen, "%extended-output %1 "), strings.to_string(seen))
+    line(&client, &seen, "refresh-client -A '%1:pause'")
+    testing.expect(t, until(d, &client, &seen, "%pause %1\n"), strings.to_string(seen))
+    line(&client, &seen, "refresh-client -A '%1:continue' -f '!pause-after'")
+    testing.expect(t, until(d, &client, &seen, "%continue %1\n"), strings.to_string(seen))
+    line(&client, &seen, "send-keys -t %1 'echo plain' Enter")
+    testing.expect(t, until(d, &client, &seen, "%output %1 "), strings.to_string(seen))
 
     // the client's size is the windows'
     line(&client, &seen, "refresh-client -C 100x30")
