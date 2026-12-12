@@ -865,6 +865,12 @@ DaemonStep :: proc(d: ^Daemon, redraw_all: bool) -> bool {
             continue
         }
         if client.control && !client.leaving {
+            if client.attached && client.ctx.home != nil && len(client.flow.subscriptions) > 0 && time.tick_since(client.flow.checked) >= time.Second {
+                client.flow.checked = time.tick_now()
+                changes: strings.Builder = strings.builder_make(context.temp_allocator)
+                ControlCheck(&client.flow, client.ctx.home, &changes)
+                ControlSend(client, strings.to_string(changes))
+            }
             ControlFlush(client)
             if client.flow.waiting + len(client.wire.outbound) > CONTROL_BACKLOG_MAX {
                 DaemonLeave(d, slot, CONTROL_TOO_FAR)
