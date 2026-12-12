@@ -7,7 +7,7 @@ import tui "../tui"
 // What a client and the server say to each other: frames of one byte of kind, four bytes of length (little endian) and the payload. The client sends keys, pastes,
 // focus and size changes (not terminal bytes: the client's own `tui` reads its terminal), the server sends what to write on the terminal.
 
-PROTOCOL_VERSION :: 6                                    // the first byte of ATTACH and COMMAND: a server left running by an older build says so
+PROTOCOL_VERSION :: 7                                    // the first byte of ATTACH and COMMAND: a server left running by an older build says so
 PROTOCOL_MISMATCH :: "the server was started by another version of mux: end it (kill the mux process) and start again"
 PROTOCOL_PAYLOAD_MAX :: 1 << 20
 INPUT_MAX :: PROTOCOL_PAYLOAD_MAX / 2                    // of the standard input of a command, the rest is dropped
@@ -29,6 +29,8 @@ MessageKind :: enum u8 {
     LOCK,                                                // server: run this command on your terminal (`lock-command`)
     UNLOCK,                                              // client: it ended, the terminal is yours again
     SUSPEND,                                             // server: stop until the shell continues you, then UNLOCK
+    CONTROL,                                             // as ATTACH, for a control client (`control.odin`): what it gets is text in OUTPUT
+    LINE,                                                // a line of a control client, empty: it leaves
 }
 
 // A connection with what waits to be read and written.
