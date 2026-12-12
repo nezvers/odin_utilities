@@ -198,7 +198,9 @@ A change from anywhere is told, also one typed in another terminal. An empty lin
 
 A program that cannot keep up can ask to be told: after `refresh-client -f pause-after=2` output comes as `%extended-output %pane age : data` (the age in milliseconds), and a pane whose output waited more than 2 seconds is paused: `%pause %pane`, what waited is dropped, and `refresh-client -A '%pane:continue'` goes on from now (`capture-pane` shows what is on it). `-A` also takes `pause`, `off` and `on`; `-f no-output` sends no output at all.
 
-Not as in tmux: no subscriptions (`refresh-client -B`); a program that leaves 16 MB of output unread is told `%exit too far behind`. What appears and goes between two looks of the server (some milliseconds) is not told. The answer of `run-shell` or of a command that waited (`wait-for`) comes as `%message`.
+A program can also subscribe to a format instead of asking again and again: `refresh-client -B 'name:what:#{...}'`, where `what` is empty (the session), `%2` or `%*` (a pane or all of them), `@1` or `@*` (windows). The value comes once, then whenever it changed (looked at every second): `%subscription-changed name $session @window index %pane : value`, with `-` for what does not apply. `-B name` ends it.
+
+A program that leaves 16 MB of output unread is told `%exit too far behind`. What appears and goes between two looks of the server (some milliseconds) is not told. The answer of `run-shell` or of a command that waited (`wait-for`) comes as `%message`.
 
 ## Options that do nothing yet
 Every option of tmux 3.6 can be set and shown, so that a tmux configuration loads without errors. These are kept and not acted on:

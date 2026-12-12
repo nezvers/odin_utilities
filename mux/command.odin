@@ -682,11 +682,11 @@ CommandKnown :: proc(name: string) -> bool {
 }
 
 // What changed is drawn without being asked, so all that is left is what a control client asks for: its size (`-C 100x30`, `-C 100,30`), flags
-// (`-f pause-after=2,no-output`) and the output of single panes (`-A '%1:continue'`; `on`, `off`, `pause`).
+// (`-f pause-after=2,no-output`), the output of single panes (`-A '%1:continue'`; `on`, `off`, `pause`) and subscriptions (`-B name:what:format`).
 @(private)
 CmdRefreshClient :: proc(c: ^CommandContext, args: []string) -> bool {
     for arg, i in args {
-        if len(arg) < 2 || arg[0] != '-' || strings.index_byte("CAfF", arg[1]) < 0 {
+        if len(arg) < 2 || arg[0] != '-' || strings.index_byte("CABfF", arg[1]) < 0 {
             continue
         }
         value: string = arg[2:] if len(arg) > 2 else args[i + 1] if i + 1 < len(args) else ""
@@ -702,6 +702,10 @@ CmdRefreshClient :: proc(c: ^CommandContext, args: []string) -> bool {
         if c.flow == nil {
             c.message = "not a control client"
             return false
+        }
+        if arg[1] == 'B' {
+            ControlSubscribe(c.flow, value)
+            continue
         }
         if arg[1] == 'A' {
             // as tmux, what cannot be read is passed over

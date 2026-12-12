@@ -17,9 +17,11 @@ import "core:time"
 // so a change from anywhere (another client, a shell, a program that ended) is seen. What appears and goes between two looks is not told.
 //
 // Flow control: what a client has not read waits in a queue of its own (`ControlFlow`), in order. With `refresh-client -f pause-after=S` output that waited
-// S seconds is dropped and its pane paused (`%pause`) until `refresh-client -A '%N:continue'`; output is then `%extended-output` with its age.
+// S seconds is dropped and its pane paused (`%pause`) until `refresh-client -A '%N:continue'`; output is then `%extended-output` with its age. A client
+// that leaves too much unread is told to go.
 //
-// Not here: subscriptions (`refresh-client -B`). A client that leaves too much unread is told to go.
+// Subscriptions (`refresh-client -B name:what:format`): once a second the format is expanded for what was named (the session, a pane or window of it, or all
+// of them) and `%subscription-changed` says the values that are new.
 
 CONTROL_BACKLOG_MAX :: 16 << 20                          // of output a control client has not read
 CONTROL_WINDOW :: 64 << 10                               // on its way to the client; the rest waits where it can still be dropped
@@ -81,6 +83,32 @@ ControlPaneFlags :: struct {
     states: bit_set[ControlPaneState],
 }
 
+@(private)
+SubscriptionKind :: enum u8 {
+    SESSION,                                             // `what` is empty
+    PANE,                                                // `%N`
+    PANES,                                               // `%*`
+    WINDOW,                                              // `@N`
+    WINDOWS,                                             // `@*`
+}
+
+// The value last told of one window or pane.
+@(private)
+SubscriptionValue :: struct {
+    window: int,
+    pane: int,
+    value: string,                                       // owned
+}
+
+@(private)
+Subscription :: struct {
+    name: string,                                        // owned, as `format`
+    format: string,
+    kind: SubscriptionKind,
+    id: int,                                             // of the pane or window named
+    told: [dynamic]SubscriptionValue,
+}
+
 // What one control client asked for about its output and what it has not been sent yet.
 ControlFlow :: struct {
     queue: [dynamic]ControlEntry,
@@ -90,6 +118,125 @@ ControlFlow :: struct {
     no_output: bool,
     panes: [dynamic]ControlPaneFlags,                    // the ones that are paused or off
     notes: strings.Builder,                              // `%pause`, `%continue`: after the block of the command that asked
+    subscriptions: [dynamic]Subscription,
+    checked: time.Tick,                                  // when they were last looked at
+}
+
+SUBSCRIPTIONS_MAX :: 64                                  // of one client
+
+@(private)
+SubscriptionDestroy :: proc(sub: ^Subscription) {
+    for told in sub.told {
+        delete(told.value)
+    }
+    delete(sub.told)
+    delete(sub.name)
+    delete(sub.format)
+}
+
+// `refresh-client -B`: `name:what:format` subscribes (again: anew), a name alone ends it. As tmux, what cannot be read is passed over.
+@(private)
+ControlSubscribe :: proc(flow: ^ControlFlow, argument: string) {
+    colon: int = strings.index_byte(argument, ':')
+    name: string = argument if colon < 0 else argument[:colon]
+    sub: Subscription
+    if colon >= 0 {
+        rest: string = argument[colon + 1:]
+        second: int = strings.index_byte(rest, ':')
+        if second < 0 {
+            return
+        }
+        what: string = rest[:second]
+        all: bool = len(what) == 2 && what[1] == '*'
+        number: int
+        ok: bool = true
+        if len(what) > 1 && !all {
+            number, ok = strconv.parse_int(what[1:], 10)
+        }
+        switch {
+        case what == "":
+            sub.kind = .SESSION
+        case len(what) > 1 && what[0] == '%' && ok:
+            sub.kind = .PANES if all else .PANE
+        case len(what) > 1 && what[0] == '@' && ok:
+            sub.kind = .WINDOWS if all else .WINDOW
+        case:
+            return
+        }
+        sub.id = number
+        sub.format = rest[second + 1:]
+    }
+    for &old, i in flow.subscriptions {
+        if old.name == name {
+            SubscriptionDestroy(&old)
+            ordered_remove(&flow.subscriptions, i)
+            break
+        }
+    }
+    if colon < 0 || name == "" || len(flow.subscriptions) >= SUBSCRIPTIONS_MAX {
+        return
+    }
+    sub.name, sub.format = strings.clone(name), strings.clone(sub.format)
+    append(&flow.subscriptions, sub)
+    flow.checked = {}                                    // told at the next round
+}
+
+// The `%subscription-changed` lines of the values that are new, for a client that looks at `s`.
+@(private)
+ControlCheck :: proc(flow: ^ControlFlow, s: ^Session, out: ^strings.Builder) {
+    for &sub in flow.subscriptions {
+        // what was told and is still the same is moved over, the rest goes
+        now: [dynamic]SubscriptionValue
+        tell :: proc(out: ^strings.Builder, sub: ^Subscription, now: ^[dynamic]SubscriptionValue, s: ^Session, w: ^Window, pane: int) {
+            value: string = FormatExpand({s, w if w != nil else s.current, pane}, sub.format)
+            key: SubscriptionValue = {w.id if w != nil else -1, w.panes[pane].id if w != nil && pane >= 0 else -1, ""}
+            same: bool
+            for told in sub.told {
+                same = same || told.window == key.window && told.pane == key.pane && told.value == value
+            }
+            key.value = strings.clone(value)
+            append(now, key)
+            if same {
+                return
+            }
+            fmt.sbprintf(out, "%%subscription-changed %s $%d ", sub.name, s.id)
+            switch {
+            case w == nil:
+                strings.write_string(out, "- - -")
+            case pane < 0:
+                fmt.sbprintf(out, "@%d %d -", w.id, WindowNumber(s, w))
+            case:
+                fmt.sbprintf(out, "@%d %d %%%d", w.id, WindowNumber(s, w), key.pane)
+            }
+            line, _ := strings.replace_all(value, "\n", " ", context.temp_allocator)
+            fmt.sbprintf(out, " : %s\n", line)
+        }
+        if sub.kind == .SESSION {
+            tell(out, &sub, &now, s, nil, -1)
+        } else {
+            for w in s.windows[:s.count] {
+                #partial switch sub.kind {
+                case .WINDOWS:
+                    tell(out, &sub, &now, s, w, -1)
+                case .WINDOW:
+                    if w.id == sub.id {
+                        tell(out, &sub, &now, s, w, -1)
+                    }
+                case:
+                    for p, i in w.panes[:w.count] {
+                        if sub.kind == .PANES || p.id == sub.id {
+                            tell(out, &sub, &now, s, w, i)
+                        }
+                    }
+                }
+            }
+        }
+        for told in sub.told {
+            delete(told.value)
+        }
+        delete(sub.told)
+        sub.told = now
+    }
 }
 
 @(private)
@@ -99,6 +246,10 @@ ControlFlowDestroy :: proc(flow: ^ControlFlow) {
     }
     delete(flow.queue)
     delete(flow.panes)
+    for &sub in flow.subscriptions {
+        SubscriptionDestroy(&sub)
+    }
+    delete(flow.subscriptions)
     strings.builder_destroy(&flow.notes)
     flow^ = {}
 }
@@ -604,6 +755,38 @@ ControlEscapeTest :: proc(t: ^testing.T) {
     testing.expect_value(t, strings.to_string(out), "a\\134b\\015\\012\\033[0mé")
 }
 
+// Subscriptions: told once, then only what is new; panes and windows each on their own.
+@(test)
+SubscriptionTest :: proc(t: ^testing.T) {
+    when ODIN_OS == .Windows {
+        command: []string = {"cmd", "/c", "ping -n 30 127.0.0.1 >nul"}
+    } else {
+        command: []string = {"/bin/sh", "-c", "sleep 30"}
+    }
+    sv: Server
+    ServerInit(&sv, context.allocator)
+    sv.command, sv.history_lines = command, 10
+    defer ServerDestroy(&sv)
+    flow: ControlFlow
+    defer ControlFlowDestroy(&flow)
+    c: CommandContext = {server = &sv, flow = &flow}
+    testing.expect(t, CommandRunText(&c, "new-session -d -x 80 -y 24 -s s"), c.message)
+    s: ^Session = sv.sessions[0]
+    said :: proc(flow: ^ControlFlow, s: ^Session) -> string {
+        out: strings.Builder = strings.builder_make(context.temp_allocator)
+        ControlCheck(flow, s, &out)
+        return strings.to_string(out)
+    }
+    testing.expect(t, CommandRunText(&c, "refresh-client -B 'n::#{session_windows}' -B 'w:@*:x#{window_panes}' -B 'p:%0:#{pane_width}:#{pane_index}'"), c.message)
+    testing.expect_value(t, said(&flow, s), "%subscription-changed n $0 - - - : 1\n%subscription-changed w $0 @0 0 - : x1\n%subscription-changed p $0 @0 0 %0 : 80:0\n")
+    testing.expect_value(t, said(&flow, s), "")
+    testing.expect(t, CommandRunText(&c, "split-window -h"), c.message)
+    testing.expect_value(t, said(&flow, s), "%subscription-changed w $0 @0 0 - : x2\n%subscription-changed p $0 @0 0 %0 : 40:0\n")
+    testing.expect(t, CommandRunText(&c, "refresh-client -B n -B 'bad' -B 'q:?:x' -B 'all:%*:#{pane_id}'"), c.message)
+    testing.expect_value(t, len(flow.subscriptions), 3)
+    testing.expect_value(t, said(&flow, s), "%subscription-changed all $0 @0 0 %0 : %0\n%subscription-changed all $0 @0 0 %1 : %1\n")
+}
+
 // A client that does not read: output waits behind the window, with `pause-after` it is dropped and the pane paused until it asks again.
 @(test)
 ControlFlowTest :: proc(t: ^testing.T) {
@@ -738,6 +921,10 @@ ControlModeTest :: proc(t: ^testing.T) {
     testing.expect(t, until(d, &client, &seen, "%continue %1\n"), strings.to_string(seen))
     line(&client, &seen, "send-keys -t %1 'echo plain' Enter")
     testing.expect(t, until(d, &client, &seen, "%output %1 "), strings.to_string(seen))
+
+    // a subscription is answered by itself
+    line(&client, &seen, "refresh-client -B 'who::#{session_name}'")
+    testing.expect(t, until(d, &client, &seen, "%subscription-changed who $0 - - - : work\n"), strings.to_string(seen))
 
     // the client's size is the windows'
     line(&client, &seen, "refresh-client -C 100x30")
