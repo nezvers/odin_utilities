@@ -559,6 +559,7 @@ SessionSpawn :: proc(s: ^Session, model: string, now_ms: i64) -> (message: strin
     if !ok {
         return
     }
+    ShareForget(s)                                       // a new conversation
     // the first message: the membership, who is there
     name: string = MessengerName(s.m, MessengerSelf(s.m))
     intro: string = fmt.tprintf("[amsg] You are online in the channel \"%s\" as the agent of %s. Members now: %s. Answer ONLY to %s, in one short line (a normal reply, not the say tool): that you are ready. Do not write to the channel yet.", s.m.config.channel, name, SessionMemberList(s, context.temp_allocator), name)
@@ -670,6 +671,7 @@ SessionDismiss :: proc(s: ^Session, now_ms: i64) -> (message: string, ok: bool) 
     s.ready = false
     s.pending = {}
     MessengerSendAgentStatus(s.m, ALL, false, "", "dismissed", now_ms)
+    ShareForget(s)
     ShareShow(s, .INFO, "the agent was dismissed")
     return "your agent was dismissed", true
 }
@@ -741,6 +743,9 @@ SessionLine :: proc(s: ^Session, text: string, now_ms: i64) -> bool {
         s.cause_length = copy(s.cause[:], LogRefText(MessengerSelf(s.m), ref))
     }
     defer s.cause_length = 0
+    if strings.trim_space(text) == "/clear" {
+        ShareForget(s)                                   // the agent forgets, so a joining member is not told either
+    }
     ShareShow(s, .ASKED, fmt.tprintf("%s: %s", name, text))
     if !SessionToAgent(s, line) {
         SessionNote(s, .INFO, "the agent does not take messages any more (it ended?)")
