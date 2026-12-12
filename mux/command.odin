@@ -959,14 +959,17 @@ TargetPane :: proc(c: ^CommandContext, a: ^Arguments) -> (index: int, ok: bool) 
             }
             c.window = window
         } else if len(pane_text) > 1 && pane_text[0] == '%' {
-            // a pane number is looked for in every window of the session
+            // a pane number is looked for in every session, the caller's own first: a linked window is in several
             id, valid := strconv.parse_int(pane_text[1:])
             server: ^Server = c.session.server
-            for k in 0 ..< server.count {
-                for i in 0 ..< server.sessions[k].count {
-                    for j in 0 ..< server.sessions[k].windows[i].count {
-                        if valid && server.sessions[k].windows[i].panes[j].id == id {
-                            c.session, c.window = server.sessions[k], server.sessions[k].windows[i]
+            own: ^Session = c.session
+            search: for k in -1 ..< server.count {
+                s: ^Session = own if k < 0 else server.sessions[k]
+                for w in s.windows[:s.count] {
+                    for p in w.panes[:w.count] {
+                        if valid && p.id == id {
+                            c.session, c.window = s, w
+                            break search
                         }
                     }
                 }
