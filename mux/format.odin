@@ -379,6 +379,36 @@ Flag :: proc(on: bool) -> string {
     return "1" if on else "0"
 }
 
+// The `session_group*` variables; all empty for a session in no group.
+@(private)
+FormatGroup :: proc(s: ^Session, name: string) -> (value: string, ok: bool) {
+    group: ^SessionGroup = s.group
+    if group == nil {
+        return "", true
+    }
+    attached: int
+    if s.server != nil {
+        for home in s.server.client_homes {
+            attached += 1 if home != nil && home.group == group else 0
+        }
+    }
+    switch name {
+    case "session_group":
+        return group.name, true
+    case "session_group_size":
+        return fmt.tprintf("%d", group.count), true
+    case "session_group_attached":
+        return fmt.tprintf("%d", attached), true
+    case "session_group_many_attached":
+        return Flag(attached > 1), true
+    }
+    out: strings.Builder = strings.builder_make(context.temp_allocator)
+    for member, i in group.members[:group.count] {
+        fmt.sbprintf(&out, "%s%s", "," if i > 0 else "", member.name)
+    }
+    return strings.to_string(out), true
+}
+
 // tmux's `format_replace` for the text inside of one `#{}`.
 @(private)
 Replace :: proc(es: ^FormatState, key: string) -> (value: string, ok: bool) {
@@ -992,7 +1022,11 @@ FormatFind :: proc(ctx: FormatContext, name: string) -> (value: string, ok: bool
                     "~" if .SILENCE in window.alerts else "")
             }
             return strings.to_string(out), true
-        case "session_grouped", "session_many_attached", "session_marked", "session_alert":
+        case "session_grouped":
+            return Flag(s.group != nil), true
+        case "session_group", "session_group_size", "session_group_list", "session_group_attached", "session_group_many_attached":
+            return FormatGroup(s, name)
+        case "session_many_attached", "session_marked", "session_alert":
             return "0", true
         }
     }

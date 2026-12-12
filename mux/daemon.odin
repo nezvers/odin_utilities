@@ -135,7 +135,8 @@ DaemonDone :: proc(d: ^Daemon) -> bool {
     return d.server.count == 0 && OptionNumber(&d.server.global, "exit-empty") != 0
 }
 
-// `destroy-unattached`: the session the last client went away from ends. `keep-last` keeps a session that is in no group, and there are no groups here.
+// `destroy-unattached`: the session the last client went away from ends. `keep-last` ends one only when its group keeps the windows, `keep-group` keeps the
+// last one of a group.
 @(private)
 DaemonUnattached :: proc(d: ^Daemon, home: ^Session) {
     if home == nil || d.quit {
@@ -150,7 +151,9 @@ DaemonUnattached :: proc(d: ^Daemon, home: ^Session) {
         if s != home {
             continue
         }
-        if value := OptionNumber(&s.options, "destroy-unattached"); value == 1 || value == 3 {
+        grouped: int = s.group.count if s.group != nil else 0
+        value: int = OptionNumber(&s.options, "destroy-unattached")
+        if value == 1 || value == 2 && grouped > 1 || value == 3 && grouped != 1 {
             HooksBaseline(&d.server)
             ServerKillSession(&d.server, s)
             HooksSync(&d.server, true)

@@ -194,6 +194,9 @@ RandomStep :: proc(m: ^Model) -> Step {
         }
     }
     pick: int = int(rand.int31_max(100))
+    if m.window != nil && rand.int31_max(10) == 0 {
+        return GroupStep(m)
+    }
     if m.window != nil && rand.int31_max(8) == 0 {
         return LinkStep(m)
     }
@@ -368,7 +371,7 @@ SelectStep :: proc(m: ^Model) -> Step {
 
 // Formats both sides expand for the current window and its active pane (window names are left out: tmux names a window after its program, `cat` here).
 FORMATS :: [?]string{
-    "#{window_index}:#{window_flags}:#{window_active}:#{window_last_flag}:#{window_start_flag}:#{window_end_flag}:#{window_linked}",
+    "#{window_index}:#{window_flags}:#{window_active}:#{window_last_flag}:#{window_start_flag}:#{window_end_flag}:#{window_linked}:#{session_grouped}:#{session_group}:#{session_group_size}:#{session_group_list}",
     "#{window_width}x#{window_height}:#{window_panes}:#{window_id}:#{session_windows}:#{window_layout}:#{session_name}",
     "#{pane_id}:#{pane_index}:#{pane_width}x#{pane_height}@#{pane_left},#{pane_top}:#{pane_right},#{pane_bottom}:#{pane_at_left}#{pane_at_top}#{pane_at_right}#{pane_at_bottom}:#{pane_active}",
     "#{W:#{window_index}#{?window_active,*,}#{?window_last_flag,-,} ,[#{window_index}] }",
@@ -619,6 +622,48 @@ LinkStep :: proc(m: ^Model) -> Step {
         if s.count > 1 || mux.WindowNumber(s, b) < 0 {
             command = fmt.tprintf("kill-window -t %s:%d", other.name, theirs)
         }
+    }
+    return Finish(m, command)
+}
+
+// `commands` mode: session groups. Makes them (with the compared session, another one, or by a name of its own) and works in the other sessions of the
+// compared one, whose own current and last windows must follow what happens to the list.
+GroupStep :: proc(m: ^Model) -> Step {
+    s: ^mux.Session = m.session
+    names: [4]string = {"t", "u", "v", "s2"}
+    members: [dynamic]string = make([dynamic]string, context.temp_allocator)
+    if s.group != nil {
+        for member in s.group.members[:s.group.count] {
+            if member != s {
+                append(&members, member.name)
+            }
+        }
+    }
+    if len(members) == 0 || rand.int31_max(6) == 0 {
+        targets: [4]string = {"s", "s", "s", "g"}
+        named: string = fmt.tprintf(" -s %s", names[int(rand.int31_max(4))]) if rand.int31_max(4) == 0 else ""
+        return Finish(m, fmt.tprintf("new-session -d%s -t %s", named, targets[int(rand.int31_max(4))]))
+    }
+    member: string = members[int(rand.int31_max(i32(len(members))))]
+    number: int = s.numbers[int(rand.int31_max(i32(s.count)))]
+    command: string
+    switch rand.int31_max(10) {
+    case 0, 1, 2:
+        command = fmt.tprintf("select-window -t %s:%d", member, number)
+    case 3:
+        command = fmt.tprintf("last-window -t %s", member)
+    case 4:
+        command = fmt.tprintf("new-window%s -t %s:", " -d" if rand.int31_max(2) == 0 else "", member)
+    case 5:
+        command = fmt.tprintf("kill-window -t %s:%d", member, number) if s.count > 1 else fmt.tprintf("new-window -t %s:", member)
+    case 6:
+        command = fmt.tprintf("swap-window%s -s s:%d -t s:%d", " -d" if rand.int31_max(2) == 0 else "", number, s.numbers[int(rand.int31_max(i32(s.count)))])
+    case 7:
+        command = fmt.tprintf("move-window%s -s s:%d -t s:%d", " -d" if rand.int31_max(2) == 0 else "", number, int(rand.int31_max(8)))
+    case 8:
+        command = fmt.tprintf("kill-session -t %s", member)
+    case:
+        command = fmt.tprintf("link-window -s s:%d -t %s:%d", number, member, int(rand.int31_max(8)))       // refused: grouped
     }
     return Finish(m, command)
 }

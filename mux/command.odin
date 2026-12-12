@@ -1262,12 +1262,13 @@ CmdNewWindow :: proc(c: ^CommandContext, args: []string) -> bool {
     if a.present['k'] && index >= 0 {
         // the only window of the session may go: the new one takes its place
         if existing := SessionFind(s, index); existing != nil {
-            SessionKillWindow(s, existing, false)
+            SessionKillWindow(s, existing, false, false)       // the group gets the new one in its place
         }
     }
     window: ^Window
     window, reason = SessionNewWindow(s, index, a.value['n'], nil, !a.present['d'] || s.count == 0, start)
     if window == nil {
+        GroupSync(s)
         if s.count == 0 {
             SessionEmptied(c, s)
         }
@@ -1904,6 +1905,36 @@ CmdNewSession :: proc(c: ^CommandContext, args: []string) -> bool {
         c.message = fmt.tprintf("duplicate session: %s", name)
         return false
     }
+    // `-t`: a session to share the windows of (or the name of its group), else the name of a new group
+    group: ^SessionGroup
+    groupwith, join: ^Session
+    prefix: string
+    if a.present['t'] {
+        if len(a.positional) > 0 || a.present['n'] {
+            c.message = "command or window name given with target"
+            return false
+        }
+        text: string = a.value['t']
+        if colon := strings.index_byte(text, ':'); colon >= 0 {
+            text = text[:colon]
+        }
+        groupwith, _ = ServerResolve(server, text)
+        group = groupwith.group if groupwith != nil else GroupFind(server, a.value['t'])
+        switch {
+        case group != nil:
+            prefix = group.name
+        case groupwith != nil:
+            prefix = groupwith.name
+            group = GroupFind(server, prefix)            // a group that got this name earlier
+        case:
+            prefix, ok = ServerCheckName(a.value['t'])
+            if !ok {
+                c.message = fmt.tprintf("invalid session group: %s", a.value['t'])
+                return false
+            }
+        }
+        join = group.members[0] if group != nil else groupwith
+    }
     columns, rows: int = DefaultSize(&server.global)
     if !a.present['d'] {
         // a client looks at it: the size of its terminal, less the status line
@@ -1937,11 +1968,21 @@ CmdNewSession :: proc(c: ^CommandContext, args: []string) -> bool {
     setup.folder = CommandPath(c, nil, FormatExpand({nil, nil, -1}, a.value['c']) if a.present['c'] else "")
     setup.start = SpawnStart(c, server, nil, &setup.environment, setup.folder, nil)
     StartCommand(&setup.start, a.positional)
+    setup.prefix, setup.join = prefix, join
     s: ^Session
     s, reason = ServerNewSession(server, name, columns, rows, c.session.command if c.session != nil else server.command, c.session.history_lines if c.session != nil else server.history_lines, a.value['n'], setup)
     if s == nil {
         c.message = fmt.tprintf("create session failed: %s", reason)
         return false
+    }
+    if a.present['t'] {
+        if group == nil {
+            group = GroupNew(server, prefix)
+        }
+        if groupwith != nil {
+            GroupAdd(group, groupwith)
+        }
+        GroupAdd(group, s)
     }
     if !a.present['d'] {
         SwitchTo(c, s)
@@ -2033,7 +2074,7 @@ CmdListSessions :: proc(c: ^CommandContext, args: []string) -> bool {
         c.message = "no server"
         return false
     }
-    template: string = a.value['F'] if a.present['F'] else "#{session_name}: #{session_windows} windows#{?session_attached, (attached),}"
+    template: string = a.value['F'] if a.present['F'] else "#{session_name}: #{session_windows} windows#{?session_grouped, (group ,}#{session_group}#{?session_grouped,),}#{?session_attached, (attached),}"
     out: strings.Builder = strings.builder_make(context.temp_allocator)
     server: ^Server = c.server if c.session == nil else c.session.server
     for i in 0 ..< server.count {

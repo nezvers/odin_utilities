@@ -1,6 +1,7 @@
 package mux
 
 import "core:fmt"
+import "core:slice"
 import "core:strconv"
 import "core:strings"
 import "core:testing"
@@ -329,15 +330,13 @@ SessionLink :: proc(s: ^Session, window: ^Window, number: int) {
 WindowKill :: proc(c: ^CommandContext, window: ^Window, renumber: bool = true) {
     target: ^Session = c.session
     sv: ^Server = target.server if target != nil else c.server
-    gone: bool
-    for i := sv.count - 1; i >= 0; i -= 1 {
-        s: ^Session = sv.sessions[i]
-        if WindowNumber(s, window) >= 0 && !SessionKillWindow(s, window, renumber) {
-            gone = gone || s == target
+    // one holder at a time: a group loses the window at once, and may end as a whole
+    for s := WindowHolder(sv, window); s != nil; s = WindowHolder(sv, window) {
+        if !SessionKillWindow(s, window, renumber) {
             SessionEmptied(c, s)
         }
     }
-    if !gone {
+    if target != nil && slice.contains(sv.sessions[:sv.count], target) {
         c.session = target
     }
     if c.session != nil {
@@ -345,13 +344,16 @@ WindowKill :: proc(c: ^CommandContext, window: ^Window, renumber: bool = true) {
     }
 }
 
-// A session lost its last window to another one: it ends.
+// A session lost its last window: it ends, and its group with it.
 @(private)
 SessionEmptied :: proc(c: ^CommandContext, s: ^Session) {
     server: ^Server = s.server
     s.current = nil
-    AfterKill(c, s, server)
-    ServerKillSession(server, s)
+    members, count := GroupMembers(s)
+    for member in members[:count] {
+        AfterKill(c, member, server)
+        ServerKillSession(server, member)
+    }
     c.session, c.window = c.home, c.home.current if c.home != nil else nil
 }
 
@@ -360,6 +362,10 @@ SessionEmptied :: proc(c: ^CommandContext, s: ^Session) {
 @(private)
 MoveWindow :: proc(c: ^CommandContext, from: ^Session, w: ^Window, to: ^Session, number: int, kill: bool, select: bool, link: bool = false) -> bool {
     number, select := number, select
+    if from != to && from.group != nil && from.group == to.group {
+        c.message = "sessions are grouped"
+        return false
+    }
     if number < 0 {
         number = NextFreeIndex(to, OptionNumber(&to.options, "base-index"))
     }
@@ -383,7 +389,7 @@ MoveWindow :: proc(c: ^CommandContext, from: ^Session, w: ^Window, to: ^Session,
         if to.current == existing {
             to.current, select = nil, true
         }
-        SessionDrop(to, existing)
+        SessionDrop(to, existing, false)
     }
     if from == to && !link {
         old: int = WindowNumber(to, w)
@@ -416,6 +422,7 @@ MoveWindow :: proc(c: ^CommandContext, from: ^Session, w: ^Window, to: ^Session,
                 }
             }
         }
+        GroupSync(to, old)
         return true
     }
     if !link {
@@ -432,6 +439,8 @@ MoveWindow :: proc(c: ^CommandContext, from: ^Session, w: ^Window, to: ^Session,
     if select || to.current == nil {
         SessionSetCurrent(to, w)
     }
+    GroupSync(to)
+    GroupSync(from)
     if from.count == 0 {
         SessionEmptied(c, from)
     }
@@ -509,7 +518,7 @@ CmdMoveWindow :: proc(c: ^CommandContext, args: []string, link: bool) -> bool {
     only: bool = !link && from != to && from.count == 1           // the session ends with it
     MoveWindow(c, from, w, to, number, a.present['k'], !a.present['d'], link) or_return
     if renumber && !only {
-        SessionRenumber(from)
+        GroupRenumber(from)
     }
     return true
 }
@@ -528,7 +537,7 @@ CmdUnlinkWindow :: proc(c: ^CommandContext, args: []string) -> bool {
     }
     window: ^Window = TargetWindow(c, &a) or_return
     s: ^Session = c.session
-    if !a.present['k'] && window.links < 2 {
+    if !a.present['k'] && !SessionIsLinked(s, window) {
         c.message = "window only linked to one session"
         return false
     }
@@ -554,6 +563,10 @@ CmdSwapWindow :: proc(c: ^CommandContext, args: []string) -> bool {
     }
     from, first := SourceWindow(c, SourcePane(c, &a)) or_return
     to, second := SourceWindow(c, a.value['t']) or_return
+    if from != to && from.group != nil && from.group == to.group {
+        c.message = "can't move window, sessions are grouped"
+        return false
+    }
     if first == second {
         return true
     }
@@ -601,6 +614,10 @@ CmdSwapWindow :: proc(c: ^CommandContext, args: []string) -> bool {
         if from != to {
             SessionSetCurrent(from, second)
         }
+    }
+    GroupSync(from)
+    if from != to {
+        GroupSync(to)
     }
     return true
 }
@@ -663,6 +680,7 @@ CmdBreakPane :: proc(c: ^CommandContext, args: []string) -> bool {
         if !a.present['d'] || to.current == nil {
             SessionSetCurrent(to, window)
         }
+        GroupSync(to)
     }
     if a.present['n'] {
         WindowRename(window, a.value['n'])
