@@ -651,3 +651,19 @@ NoAlternateTest :: proc(t: ^testing.T) {
     VtWrite(&s.v, transmute([]byte)string("\x1b[?1049l"))
     testing.expect(t, !s.v.in_alt)
 }
+
+@(test)
+ExtendedKeysTest :: proc(t: ^testing.T) {
+    s: TestVt
+    TestInit(&s)
+    Level :: proc(t: ^testing.T, s: ^TestVt, text: string, want: int, location := #caller_location) {
+        VtWrite(&s.v, transmute([]byte)text)
+        testing.expect_value(t, s.v.extended_keys, want, loc = location)
+    }
+    Level(t, &s, "\x1b[>4;2m", 2)
+    Level(t, &s, "\x1b[>4;1m", 1)
+    Level(t, &s, "\x1b[>4m", 0)
+    Level(t, &s, "\x1b[>4;2m\x1b[>4n", 0)
+    Level(t, &s, "\x1b[>1;2m", 0)                       // another resource of xterm
+    Level(t, &s, "\x1b[>4;2m\x1bc", 0)
+}

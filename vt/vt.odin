@@ -104,6 +104,7 @@ Vt :: struct {
     title_locked: bool,                                  // set by the owner: the program may not change the title (tmux's `allow-set-title` off)
     rename: [OSC_MAX]byte,                               // the name of `ESC k name ST` (screen and tmux): the owner decides what it renames
     rename_length, rename_version: int,
+    extended_keys: int,                                  // modifyOtherKeys as the program asked (`CSI > 4 ; level m`): 0, 1 or 2
     scroll_on_clear: bool,                               // set by the owner: a cleared main screen goes to the history first (tmux's `scroll-on-clear`)
     no_alternate: bool,                                  // set by the owner: the alternate screen is not entered (tmux's `alternate-screen off`)
     folder: [OSC_MAX]byte,                               // the folder the program says it is in (OSC 7), a plain path
@@ -173,6 +174,7 @@ VtReset :: proc(v: ^Vt) {
     v.state = .GROUND
     v.utf8_left = 0
     v.cursor_shape = 0
+    v.extended_keys = 0
 }
 
 @(private)

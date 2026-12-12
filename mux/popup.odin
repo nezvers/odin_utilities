@@ -124,6 +124,7 @@ CmdDisplayPopup :: proc(c: ^CommandContext, args: []string) -> bool {
         c.message = "display-popup: cannot start the program"
         return false
     }
+    popup.pane.options.parent = &c.window.options        // for the server options a key is encoded by
     c.popup = popup
     return true
 }

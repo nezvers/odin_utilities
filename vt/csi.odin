@@ -57,6 +57,11 @@ Csi :: proc(v: ^Vt, final: byte) {
         if final == 'c' {
             Reply(v, "\x1b[>84;0;0c")                    // secondary attributes: as tmux answers
         }
+        // modifyOtherKeys: `>4;level m` asks, `>4m` and `>4n` take it back
+        if (final == 'm' || final == 'n') && v.params[0] == 4 {
+            level: int = v.params[1] if final == 'm' && v.param_count > 1 else 0
+            v.extended_keys = level if level == 1 || level == 2 else 0
+        }
         return
     case '=', '<':
         return
