@@ -1672,12 +1672,12 @@ ScreenSettings :: proc(screen: tui.Rect) {
         order[count] = &s.allow_pick_button
         count += 1
         row(inner, y, "Member")
-        widgets.TextInput(ui, {field_x, y, field_width, 1}, &s.member, {placeholder = "for the two buttons that need another device"})
+        widgets.TextInput(ui, {field_x, y, field_width, 1}, &s.member, {placeholder = "a member's name, for Ask member and Borrow"})
         SettingsMembers(&s.member, false, scr.lists.members)
         y += 2
         order[count] = &s.member
         count += 1
-        spawn_labels: [3]string = {" Start here ", " Member starts ", " Borrow "}
+        spawn_labels: [3]string = {" Start here ", " Ask member ", " Borrow "}
         x: int = inner.x
         for label, index in spawn_labels {
             button_width: int = len(label) + 2
@@ -1689,7 +1689,7 @@ ScreenSettings :: proc(screen: tui.Rect) {
             x += button_width + 1
         }
         y += 2
-        widgets.TextDraw(&scr.terminal, inner.x, y, "here: your own agent  |  member starts: asks them to start theirs  |  borrow: theirs works on this device", ui.theme.muted, inner.width)
+        widgets.TextDraw(&scr.terminal, inner.x, y, "here: your own agent  |  ask member: asks them to start theirs  |  borrow: theirs works on this device", ui.theme.muted, inner.width)
     } else {
         row(inner, y, "Control")
         widgets.TextInput(ui, {field_x, y, field_width, 1}, &s.control, {placeholder = "members who may run commands here"})
@@ -2465,6 +2465,12 @@ ScreenSettingsClicksTest :: proc(t: ^testing.T) {
     launch.messenger = current
     SettingsOpen()
     frame()
+    leftover: [MAX_LINE]byte                             // lines other tests queued: the queue is one for all
+    for {
+        if _, has := PopLine(leftover[:]); !has {
+            break
+        }
+    }
     y, x = row_of("Copy config")
     click(x, y)
     testing.expect(t, strings.contains(widgets.UiClipboard(&scr.ui), "team"), widgets.UiClipboard(&scr.ui))
@@ -2811,11 +2817,11 @@ ScreenAgentPageTest :: proc(t: ^testing.T) {
     testing.expect(t, click_text("Run without asking"))
     testing.expect(t, s.agent_all)
     // a member's agent needs the member
-    testing.expect(t, click_text(" Member starts "))
+    testing.expect(t, click_text("  Ask member "))
     testing.expect(t, s.message_length > 0 && scr.settings_open)
     testing.expect_value(t, popped(), "<nothing>")
     widgets.TextInputSet(&s.member, "bob")
-    testing.expect(t, click_text(" Member starts "))
+    testing.expect(t, click_text("  Ask member "))
     testing.expect_value(t, popped(), "--spawn bob sonnet")
     testing.expect(t, !scr.settings_open)
     testing.expect(t, session.embed.allow == .EDIT && session.config.agent_allow_all)   // in force at once
