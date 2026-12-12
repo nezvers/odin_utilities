@@ -77,9 +77,10 @@ Run :: proc(arguments: []string) -> int {
     attaches: bool = command == "attach" || command == "attach-session" || (new_session && !detached)
     server_arguments: []string = {"-L", name, "-f", config, "server"} if config != "" else {"-L", name, "server"}
 
-    conn, connected := mux.ClientConnect(name, new_session, server_arguments)
+    starts: bool = new_session || command == "start-server" || command == "start"
+    conn, connected := mux.ClientConnect(name, starts, server_arguments)
     if !connected {
-        fmt.eprintln("no server running" if !new_session else "cannot start the server")
+        fmt.eprintln("no server running" if !starts else "cannot start the server")
         return 1
     }
     if attaches {

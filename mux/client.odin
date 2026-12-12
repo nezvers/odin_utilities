@@ -152,6 +152,10 @@ ClientAttach :: proc(conn: IpcConn, command: string) -> (message: string, ok: bo
                 }
                 EventSend(&c.wire, tui.Resize{screen.columns, screen.rows})
                 WireSend(&c.wire, .UNLOCK, nil)
+            case .SUSPEND:
+                // returns when the shell continues the program (at once on Windows, which has no job control); the next poll takes the terminal back
+                tui.TuiSuspend(&screen)
+                WireSend(&c.wire, .UNLOCK, nil)
             case .EXIT:
                 return fmt.tprintf("%s", string(data)), true
             }
