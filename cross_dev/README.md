@@ -9,7 +9,12 @@ odin run tool/cross_dev -- setup --no-input # asks nothing, lists the steps (scr
 odin run tool/cross_dev -- linux-test . [--arch amd64]   # the unit tests of packages on Linux (ARM64 under QEMU), built on this computer
 odin run tool/cross_dev -- vm setup         # once, about 10 minutes: a Linux ARM64 computer in QEMU (also: start, stop, status, run <command>)
 odin run tool/cross_dev -- vm exec "odin test ."         # copies the git project of this folder into it and runs the command there
-odin run tool/cross_dev -- flash firmware.bin [address]  # a board in its USB bootloader (Daisy bootloader: press RESET, then BOOT while the LED pulses)
+odin run tool/cross_dev -- board                    # a board on a debug probe (ST-Link): what keeps it from answering, what chip, a copy of its flash
+odin run tool/cross_dev -- run program.elf          # a program linked to RAM: loaded and started, the flash untouched
+odin run tool/cross_dev -- flash program.elf        # internal flash through the probe (a copy of what was there is kept)
+odin run tool/cross_dev -- flash firmware.bin       # Daisy Seed: QSPI through the Daisy bootloader on the board's USB, the probe resets the board
+odin run tool/cross_dev -- bootloader               # Daisy Seed: puts the Daisy bootloader on the board through the probe
+odin run tool/cross_dev -- peek 0x20000000 8        # memory of the running chip
 odin test . -strict-style -vet
 ```
 
@@ -39,6 +44,19 @@ distribution (default `Ubuntu`). The machine (image, disk, key) is in `CROSS_DEV
 | unit tests and benchmarks' correctness on Linux ARM64 | `linux-test` | seconds: the compiler runs here, only the program is emulated |
 | what depends on the system (processes, files, sockets, a shell) | `vm exec` | about 10x slower than a real machine |
 | a board with no operating system | `BoardLink`, `BoardEmulate`, `BoardBinary`, `flash` | the program brings its startup code and linker script |
+
+## A board and its probe
+
+Run `board` first; it needs nothing set up. It offers to download openocd, and for each thing that keeps the board from answering (no probe or driver, a probe another program holds, no power, a chip that sleeps) it says what to do, waits and looks again. The same happens at the start of `run`, `flash` and `peek`.
+
+- `--target target/stm32f4x.cfg` for another chip than the STM32H7 (a script of openocd), `--under-reset` for a program that takes the debug pins.
+- Nothing is written to the internal flash before a copy of it is in `<tools folder>/backups/`; `flash <that file>` puts it back.
+- A brand new Daisy Seed has no Daisy bootloader. `flash` of a QSPI binary notices that no bootloader answers and offers to install it.
+
+| Seen | Meaning |
+|---|---|
+| holding BOOT while pressing RESET, then writing `0x90040000` fails | that is the chip's own bootloader: internal flash only. The Daisy bootloader is RESET, then BOOT while the LED pulses (not needed with a probe) |
+| `flash` of an `.elf` removed the Daisy bootloader | both live in the internal flash; `bootloader` puts it back |
 
 ## In code
 

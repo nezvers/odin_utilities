@@ -10,12 +10,19 @@ package main
 //   odin run tool/cross_dev -- vm setup | start | stop | status            the Linux ARM64 machine
 //   odin run tool/cross_dev -- vm run <command>         a command in the machine
 //   odin run tool/cross_dev -- vm exec <command>        copies the project this runs in into the machine, then runs the command in it
-//   odin run tool/cross_dev -- flash <file.bin> [address]                  to a board in its USB bootloader (Daisy bootloader: press RESET, then BOOT while the LED pulses)
+//   odin run tool/cross_dev -- board                    the board on a debug probe: walks through what keeps it from answering, says what it is, keeps a copy of its flash
+//   odin run tool/cross_dev -- run <program.elf>        loads a program that is linked to RAM and starts it (the flash is not touched)
+//   odin run tool/cross_dev -- flash <file> [address]   an .elf or an address in the internal flash: through the probe; else to QSPI through the Daisy bootloader on the board's own USB (the probe
+//                                                       resets the board; without a probe press RESET, then BOOT while the LED pulses)
+//   odin run tool/cross_dev -- bootloader               puts the Daisy bootloader on a board through the probe (what was in the internal flash is kept)
+//   odin run tool/cross_dev -- peek <address> [words]   reads memory of the running chip
+//
+//   --target target/stm32f4x.cfg   for board, run, flash and peek of another chip than the STM32H7 (a script of openocd)
 
 import "core:fmt"
 import "core:os"
+import "core:strconv"
 import "core:strings"
-import "core:terminal"
 
 import cross "../.."
 
@@ -33,17 +40,18 @@ main :: proc() {
         cross.Status(tools, dir, &out)
         fmt.print(strings.to_string(out))
     case "setup":
-        interactive: bool = terminal.is_terminal(os.stdin)
+        interactive, quiet: bool
         for argument in os.args[2:] {
             switch argument {
-            case "--no-input": interactive = false
+            case "--no-input": quiet = true
             case "--interactive": interactive = true
             case:
                 fmt.eprintln("unknown option", argument)
                 os.exit(2)
             }
         }
-        options: cross.Setup_Options = {dir = dir, interactive = interactive, read_line = read_line, open_page = open_page}
+        options: cross.Setup_Options = cross.ConsoleOptions(dir, interactive)
+        if quiet { options.interactive = false }
         result: cross.Setup_Result = cross.Setup(tools, &options)
         os.exit(1 if result.missing > 0 else 0)
     case "linux-test":
@@ -52,13 +60,15 @@ main :: proc() {
         os.exit(machine(os.args[2:], tools, dir))
     case "flash":
         os.exit(flash(os.args[2:], tools, dir))
+    case "board", "run", "peek", "bootloader":
+        os.exit(on_probe(command, os.args[2:], tools, dir))
     case:
         usage()
     }
 }
 
 usage :: proc() {
-    fmt.eprintln("usage: odin run tool/cross_dev -- status | setup | linux-test <package> ... | vm <setup|start|stop|status|run|exec> | flash <file.bin> [address]")
+    fmt.eprintln("usage: odin run tool/cross_dev -- status | setup | linux-test <package> ... | vm <setup|start|stop|status|run|exec> | board | run <elf> | flash <file> [address] | bootloader | peek <address> [words]")
     os.exit(2)
 }
 
@@ -139,31 +149,82 @@ machine :: proc(arguments: []string, tools: []cross.Tool, dir: string) -> int {
     return 2
 }
 
+probe_fail :: proc(problem: cross.Problem, text: string) -> int {
+    fmt.println(strings.trim_space(text))
+    if problem != .OTHER { fmt.printfln("%v: %s", problem, cross.Advice(problem)) }
+    return 1
+}
+
+number :: proc(text: string) -> u32 {
+    value, ok := strconv.parse_u64(text)
+    if !ok || value > u64(max(u32)) { usage() }
+    return u32(value)
+}
+
+on_probe :: proc(command: string, arguments: []string, tools: []cross.Tool, dir: string) -> int {
+    probe: cross.Probe
+    rest: [dynamic]string
+    interactive: bool
+    for i := 0; i < len(arguments); i += 1 {
+        switch arguments[i] {
+        case "--target":
+            if i + 1 >= len(arguments) { usage() }
+            i += 1
+            probe.target = arguments[i]
+        case "--under-reset": probe.under_reset = true
+        case "--interactive": interactive = true
+        case: append(&rest, arguments[i])
+        }
+    }
+    options: cross.Setup_Options = cross.ConsoleOptions(dir, interactive)
+    // a missing openocd or a board that does not answer is walked through here, then the command goes on
+    chip, ready := cross.ProbeReady(&probe, &options)
+    if !ready { return 1 }
+    switch command {
+    case "board":
+        return 0 if cross.ProbeBoard(&probe, &options) else 1
+    case "run":
+        if len(rest) != 1 { usage() }
+        pc, problem, text := cross.ProbeRunRam(probe, rest[0])
+        if problem != .NONE { return probe_fail(problem, text) }
+        fmt.printfln("running (at 0x%08x)", pc)
+    case "flash":
+        if len(rest) < 1 { usage() }
+        address: u32 = number(rest[1]) if len(rest) > 1 else cross.INTERNAL_FLASH
+        return 0 if cross.ProbeFlashKept(probe, chip, &options, rest[0], address) else 1
+    case "bootloader":
+        path, problem := cross.DaisyBootloader(dir)
+        if problem != "" {
+            fmt.println("the bootloader could not be downloaded:", problem)
+            return 1
+        }
+        return 0 if cross.ProbeFlashKept(probe, chip, &options, path) else 1
+    case "peek":
+        if len(rest) < 1 { usage() }
+        words: []u32 = make([]u32, int(number(rest[1])) if len(rest) > 1 else 1)
+        address: u32 = number(rest[0])
+        if problem, text := cross.ProbePeek(probe, address, words); problem != .NONE { return probe_fail(problem, text) }
+        for word, i in words { fmt.printfln("0x%08x: %08x", address + u32(4 * i), word) }
+    }
+    return 0
+}
+
+// An .elf, a copy kept by `board`, or an address in the internal flash goes through the probe; anything else to a board in its USB bootloader
 flash :: proc(arguments: []string, tools: []cross.Tool, dir: string) -> int {
     if len(arguments) == 0 { usage() }
-    address: string = arguments[1] if len(arguments) > 1 else cross.DAISY_QSPI_ADDRESS
-    text, ok := cross.BoardFlash(need(tools, "dfu_util", dir), arguments[0], address)
-    fmt.println(text)
-    fmt.println("written" if ok else "not written: is the board in its bootloader? On Windows its driver has to be WinUSB (the Zadig program sets it)")
-    return 0 if ok else 1
-}
-
-// A line from the keyboard, byte by byte so nothing after the end of the line is taken
-read_line :: proc(user: rawptr) -> (string, bool) {
-    line: [dynamic]u8
-    line.allocator = context.temp_allocator
-    for {
-        byte: [1]u8
-        count, error := os.read(os.stdin, byte[:])
-        if count == 0 || error != nil { return string(line[:]), len(line) > 0 }
-        if byte[0] == '\n' { return strings.trim_right(string(line[:]), "\r"), true }
-        append(&line, byte[0])
+    file: string
+    address: u32
+    for argument in arguments {
+        if strings.has_prefix(argument, "--") { continue }
+        if file == "" { file = argument } else if address == 0 { address = number(argument) }
     }
-}
-
-open_page :: proc(user: rawptr, url: string) {
-    command: []string = {"rundll32", "url.dll,FileProtocolHandler", url} when ODIN_OS == .Windows else ({"open", url} when ODIN_OS == .Darwin else {"xdg-open", url})
-    if _, error := os.process_start({command = command}); error != nil {
-        fmt.println("  could not open a browser, copy the address")
+    if strings.has_suffix(file, ".elf") || strings.contains(file, "backups") || address >= cross.INTERNAL_FLASH && address < cross.INTERNAL_FLASH + 0x0100_0000 {
+        return on_probe("flash", arguments, tools, dir)
     }
+    interactive: bool
+    for argument in arguments { if argument == "--interactive" { interactive = true } }
+    options: cross.Setup_Options = cross.ConsoleOptions(dir, interactive)
+    probe, found := cross.ProbeIfThere(dir)       // with one the board is reset for us
+    where_: string = fmt.tprintf("0x%08x", address) if address != 0 else cross.DAISY_QSPI_ADDRESS
+    return 0 if cross.DaisyFlash(&probe if found else nil, need(tools, "dfu_util", dir), file, &options, where_) else 1
 }
