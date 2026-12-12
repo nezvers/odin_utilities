@@ -696,7 +696,7 @@ TreeText :: proc(t: ^Tree, line: TreeLine) -> string {
     if format == "" {
         switch line.item.kind {
         case .SESSION:
-            format = "#{session_windows} windows#{?session_attached, (attached),}"
+            format = "#{session_windows} windows#{?session_grouped, (group #{session_group}: #{session_group_list}),}#{?session_attached, (attached),}"
         case .WINDOW:
             format = "#{window_name}#{window_flags}" +
                 "#{?#{&&:#{==:#{window_panes},1},#{&&:#{pane_title},#{!=:#{pane_title},#{host_short}}}},: \"#{pane_title}\",}"

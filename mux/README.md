@@ -122,7 +122,9 @@ With `allow-passthrough on` a program can send sequences straight to your termin
 
 A window that was not named is called after `automatic-rename-format` for its active pane: by default the program, `[tmux]` in copy mode and `[dead]` after a kept pane's program ended. `set -g automatic-rename-format '#{b:pane_current_path}'` names windows after their folder.
 
-`link-window -s session:window -t session:number` puts one window into a second session: the same panes and programs, with a number in each. `unlink-window` takes it out of one session again (`-k` also out of its only one, which ends it); `kill-window`, or the last pane ending, takes it out of all. Unlike tmux, a session has a window only once, and the activity, bell and silence flags are the window's, not each link's. There are no session groups (`new-session -t`).
+`link-window -s session:window -t session:number` puts one window into a second session: the same panes and programs, with a number in each. `unlink-window` takes it out of one session again (`-k` also out of its only one, which ends it); `kill-window`, or the last pane ending, takes it out of all. Unlike tmux, a session has a window only once, and the activity, bell and silence flags are the window's, not each link's.
+
+`new-session -t session` makes a second session with the same windows that has its own current window, so two terminals can look at different windows of one set. What opens, closes or moves in one does so in all of them. `-t` with a name that is no session names a group of its own. Killing a session leaves the others; the last window closing ends them all. `#{session_group}`, `#{session_group_size}`, `#{session_group_list}` and `list-sessions` show the group.
 
 `suspend-client` (prefix Ctrl+Z) stops the client until the shell continues it with `fg` (on Windows, which has no job control, it only draws the screen again). `start-server` starts a server without a session; it runs until `kill-server`. `show-prompt-history` and `clear-prompt-history` work on the command prompt's history.
 
