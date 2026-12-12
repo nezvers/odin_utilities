@@ -85,6 +85,21 @@ FileSha256 :: proc(path: string, allocator := context.temp_allocator) -> (hex: s
     return strings.to_string(builder), true
 }
 
+// Downloads a file and checks it against its SHA-256; "" when `path` holds it now, else what failed (and nothing is left there)
+DownloadFile :: proc(url, sha256, path: string) -> string {
+    // curl shows its progress on the screen itself
+    process, start_error := os.process_start({command = {"curl", "-fL", "--retry", "3", "--progress-bar", "-o", path, url}, stderr = os.stderr})
+    if start_error != nil { return "curl could not be started" }
+    state, wait_error := os.process_wait(process)
+    if wait_error != nil || state.exit_code != 0 { return "the download failed" }
+    actual, hashed := FileSha256(path)
+    if !hashed || actual != sha256 {
+        os.remove(path)
+        return "the file does not have the published checksum, it was deleted"
+    }
+    return ""
+}
+
 // Fetches the archive, checks it and unpacks it into `<dir>/<id>/<version>`. "" on success, else what went wrong. It is unpacked beside that and renamed when complete, so an interrupted run
 // leaves nothing that looks installed.
 Fetch :: proc(tool: Tool, download: Download, dir: string) -> string {
@@ -92,13 +107,7 @@ Fetch :: proc(tool: Tool, download: Download, dir: string) -> string {
     if !os.exists(target) && os.make_directory_all(target) != nil { return fmt.tprintf("cannot make %s", target) }
     archive: string = fmt.tprintf("%s/download%s", target, ".zip" if strings.has_suffix(download.url, ".zip") else ".tar.xz")
     defer os.remove(archive)
-    // curl shows its progress on the screen itself
-    process, start_error := os.process_start({command = {"curl", "-fL", "--retry", "3", "--progress-bar", "-o", archive, download.url}, stderr = os.stderr})
-    if start_error != nil { return "curl could not be started" }
-    state, wait_error := os.process_wait(process)
-    if wait_error != nil || state.exit_code != 0 { return "the download failed" }
-    actual, hashed := FileSha256(archive)
-    if !hashed || actual != download.sha256 { return "the file does not have the published checksum, it was deleted" }
+    if problem := DownloadFile(download.url, download.sha256, archive); problem != "" { return problem }
     // on Windows the tar of the system reads zip files, the tar of Git for Windows (often first in PATH) does not
     tar: string = "C:/Windows/System32/tar.exe" when ODIN_OS == .Windows else "tar"
     partial: string = fmt.tprintf("%s/%s", target, UNPACKING)

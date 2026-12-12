@@ -63,6 +63,19 @@ AARCH64_NONE_ELF_DOWNLOADS := [?]Download{
     {.Darwin, .arm64, ARM_BASE + "darwin-arm64-aarch64-none-elf.tar.xz", "37084c99bc05fda43a6c48900c638ae4fd6d93e2287ceb3e9bcda55437f1aadd"},
 }
 
+// openocd as xPack builds it for every system, with the checksums they publish beside each file (`<url>.sha`)
+OPENOCD_PINNED :: "0.12.0-7"
+OPENOCD_BASE :: "https://github.com/xpack-dev-tools/openocd-xpack/releases/download/v0.12.0-7/xpack-openocd-0.12.0-7-"
+
+@(rodata)
+OPENOCD_DOWNLOADS := [?]Download{
+    {.Windows, .amd64, OPENOCD_BASE + "win32-x64.zip", "6bfd3c97135aafef8affc9af1acf34fd0e2b9ca26044506f6abd7f95b7630052"},
+    {.Linux, .amd64, OPENOCD_BASE + "linux-x64.tar.gz", "94b3790983beaf8ed57e646c0620dd66d705fddae03d290823a6ed3b439468d6"},
+    {.Linux, .arm64, OPENOCD_BASE + "linux-arm64.tar.gz", "db73a3ab91c556ecec2405a7e02d404b11139df6aba1031cad94a7e6766d06cc"},
+    {.Darwin, .amd64, OPENOCD_BASE + "darwin-x64.tar.gz", "668ad25350103a4357e11629ec833eae5982e973889ce25bad0c2963e37fa8bf"},
+    {.Darwin, .arm64, OPENOCD_BASE + "darwin-arm64.tar.gz", "667342c086984f3e5a55b4e0d5f711add13fb04de040fca493303000e6c19327"},
+}
+
 QEMU_COMMAND :: "winget install SoftwareFreedomConservancy.QEMU" when ODIN_OS == .Windows else ("brew install qemu" when ODIN_OS == .Darwin else "sudo apt-get install -y qemu-system-arm qemu-utils")
 
 // The tools, in the order setup asks for them. The Linux side depends on the system, so the table is made at run time.
@@ -103,6 +116,11 @@ Tools :: proc(allocator := context.temp_allocator) -> []Tool {
         programs = slice_of({"dfu-util"}, allocator), variables = slice_of({"CROSS_DEV_DFU_UTIL"}, allocator), version = "--version",
         page = "https://dfu-util.sourceforge.net/releases/",
         command = "" when ODIN_OS == .Windows else ("brew install dfu-util" when ODIN_OS == .Darwin else "sudo apt-get install -y dfu-util"),
+    })
+    append(&tools, Tool{
+        id = "openocd", name = "openocd", purpose = "loads and debugs programs on a board through a debug probe (ST-Link)", kind = .DOWNLOAD,
+        programs = slice_of({"openocd"}, allocator), variables = slice_of({"CROSS_DEV_OPENOCD"}, allocator), version = "--version",
+        pinned = OPENOCD_PINNED, downloads = OPENOCD_DOWNLOADS[:], page = "https://github.com/xpack-dev-tools/openocd-xpack/releases",
     })
     append(&tools, Tool{
         id = "ssh", name = "ssh", purpose = "talks to the Linux machine", kind = .COMMAND, programs = slice_of({"ssh", "ssh-keygen"}, allocator),
@@ -265,6 +283,7 @@ Target :: struct {
 
 @(rodata)
 TARGETS := [?]Target{
+    {"load and flash a board through a debug probe", {"openocd"}},
     {"single ARM64 Linux programs (unit tests)", {"linux_arm64"}},
     {"a Linux ARM64 machine", {"qemu", "ssh"}},
     {"bare metal Cortex-M, run in QEMU", {"arm_none_eabi", "qemu"}},
@@ -390,7 +409,7 @@ test_the_downloads_and_targets_name_real_things :: proc(t: ^testing.T) {
             }
         }
     }
-    testing.expect_value(t, len(Missing(TARGETS[1], {"qemu"})), 1)
+    testing.expect_value(t, len(Missing(TARGETS[2], {"qemu"})), 1)
 }
 
 @(test)
