@@ -76,7 +76,7 @@ Plain :: proc(text: string) -> string {
 MenuPlace :: proc(c: ^CommandContext, text: string, horizontal: bool, size: int, screen: int) -> int {
     s: ^Session = c.home
     w: ^Window = s.current
-    top: int = 1 if StatusTop(s) else 0
+    top: int = StatusRows(s) if StatusTop(s) else 0
     r: tui.Rect = WindowRect(w, WindowActive(w))
     off_x, off_y := WindowOffset(w, c.columns, c.rows - StatusRows(s))
     r.x -= off_x

@@ -209,9 +209,9 @@ ClientPaste :: proc(c: ^CommandContext, text: string) {
     WindowPaste(c.home.current, WindowActive(c.home.current), text)
 }
 
-// The lines the status line takes (`set -g status off`: none).
+// The lines the status takes (`set -g status off`: none).
 StatusRows :: proc(s: ^Session) -> int {
-    return 0 if OptionNumber(&s.options, "status") == 0 else 1
+    return OptionNumber(&s.options, "status")           // the choices are off, on, 2, 3, 4, 5: the place is the number
 }
 
 // Where the window is drawn and where the status line: `status-position top` puts it over the window.
@@ -345,11 +345,11 @@ SessionDraw :: proc(s: ^Session, t: ^tui.Tui, message: string, prompt: ^Prompt =
     message := message
     question: string
     if tree != nil && tree.open {
-        TreeDraw(tree, s.server, t, 1 if StatusTop(s) else 0, t.rows - StatusRows(s))
+        TreeDraw(tree, s.server, t, StatusRows(s) if StatusTop(s) else 0, t.rows - StatusRows(s))
         question = TreeQuestion(tree, s.server)
     } else {
         // the part of the window that this screen shows
-        area: tui.Rect = {0, 1 if StatusTop(s) else 0, t.columns, t.rows - StatusRows(s)}
+        area: tui.Rect = {0, StatusRows(s) if StatusTop(s) else 0, t.columns, t.rows - StatusRows(s)}
         off_x, off_y := WindowOffset(s.current, area.width, area.height)
         origin_x, origin_y: int = -off_x, area.y - off_y
         tui.TuiClip(t, area)
@@ -379,7 +379,24 @@ SessionDraw :: proc(s: ^Session, t: ^tui.Tui, message: string, prompt: ^Prompt =
     if StatusRows(s) == 0 && message == "" && !asking {
         return
     }
-    y: int = 0 if OptionNumber(&s.options, "status-position") == 0 else t.rows - 1
+    lines: int = StatusRows(s)
+    first: int = 0 if OptionNumber(&s.options, "status-position") == 0 else t.rows - max(lines, 1)
+    taken: int = first + min(OptionNumber(&s.options, "message-line"), max(lines, 1) - 1)    // where a message or a question goes
+    for line in 0 ..< lines {
+        if line == 0 && StatusFormat(s, 0) == "" || (message != "" || asking) && first + line == taken {
+            continue
+        }
+        base: tui.Style = StatusStyle(s)
+        for x in 0 ..< t.columns {
+            tui.TuiPut(t, x, first + line, ' ', base)
+        }
+        StatusFormatDraw(s, t, StatusFormat(s, line), first + line, base)
+    }
+    // what is left is the line of the window list, or of a message over any of them
+    y: int = taken if message != "" || asking else first
+    if message == "" && !asking && StatusFormat(s, 0) != "" {
+        return
+    }
     style: tui.Style = StatusStyle(s)
     if message != "" || asking {
         style = StyleOption(&s.options, {s, s.current, -1}, "message-command-style" if asking && prompt.command_mode else "message-style", {})
@@ -394,18 +411,31 @@ SessionDraw :: proc(s: ^Session, t: ^tui.Tui, message: string, prompt: ^Prompt =
     case message != "":
         tui.TuiText(t, 0, y, message, style)
     case:
-        for part in StatusParts(s, t.columns) {
-            if part.to <= part.from {
-                continue
-            }
-            tui.TuiClip(t, tui.TuiRect(part.from, y, part.to - part.from, 1))
-            x: int = part.x
-            for segment in part.segments {
-                tui.TuiText(t, x, y, segment.text, segment.style)
-                x += tui.TuiTextWidth(segment.text)
-            }
-            tui.TuiClipEnd(t)
+        StatusListDraw(s, t, y)
+    }
+    if y != first && lines > 0 && StatusFormat(s, 0) == "" {
+        base: tui.Style = StatusStyle(s)
+        for x in 0 ..< t.columns {
+            tui.TuiPut(t, x, first, ' ', base)
         }
+        StatusListDraw(s, t, first)
+    }
+}
+
+// The default first line: what `StatusParts` laid out.
+@(private)
+StatusListDraw :: proc(s: ^Session, t: ^tui.Tui, y: int) {
+    for part in StatusParts(s, t.columns) {
+        if part.to <= part.from {
+            continue
+        }
+        tui.TuiClip(t, tui.TuiRect(part.from, y, part.to - part.from, 1))
+        x: int = part.x
+        for segment in part.segments {
+            tui.TuiText(t, x, y, segment.text, segment.style)
+            x += tui.TuiTextWidth(segment.text)
+        }
+        tui.TuiClipEnd(t)
     }
 }
 
@@ -775,4 +805,56 @@ TitleTest :: proc(t: ^testing.T) {
     testing.expect_value(t, Sent(client, s), "")         // not again while it stays
     s.windows[1].alerts = {.BELL, .ACTIVITY}
     testing.expect_value(t, Sent(client, s), "work:0:one [1#!]")
+}
+
+// Several status lines: the list, then the panes and the sessions, a format of one's own with its alignment, a message on the line of `message-line`.
+@(test)
+StatusLinesTest :: proc(t: ^testing.T) {
+    when ODIN_OS == .Windows {
+        command: []string = {"cmd", "/c", "ping -n 30 127.0.0.1 >nul"}
+    } else {
+        command: []string = {"/bin/sh", "-c", "sleep 30"}
+    }
+    sv: Server
+    ServerInit(&sv, context.allocator)
+    sv.command, sv.history_lines = command, 10
+    defer ServerDestroy(&sv)
+    bindings: Bindings
+    c: CommandContext = {server = &sv, bindings = &bindings}
+    testing.expect(t, CommandRunText(&c, "new-session -d -x 40 -y 10 -s work"), c.message)
+    s: ^Session = sv.sessions[0]
+    testing.expect(t, CommandRunText(&c, "set -g status 3"), c.message)
+    testing.expect_value(t, StatusRows(s), 3)
+
+    backend: tui.MemoryBackend
+    tui.MemoryBackendInit(&backend, 40, 12, context.temp_allocator)
+    screen: tui.Tui
+    cells: []tui.Cell = make([]tui.Cell, 40 * 12 * 2, context.temp_allocator)
+    output: []byte = make([]byte, 8192, context.temp_allocator)
+    events: []tui.Event = make([]tui.Event, 8, context.temp_allocator)
+    paste: []byte = make([]byte, 64, context.temp_allocator)
+    _, opened := tui.TuiInit(&screen, {backend = tui.TuiMemoryBackend(&backend), cells = cells, output = output, events = events, paste = paste})
+    testing.expect(t, opened)
+    defer tui.TuiClose(&screen)
+    Row :: proc(s: ^Session, screen: ^tui.Tui, y: int, message: string = "") -> string {
+        tui.TuiClear(screen)
+        SessionDraw(s, screen, message)
+        buffer: []byte = make([]byte, 256, context.temp_allocator)
+        return strings.trim_right(tui.TuiRowText(screen, y, buffer), " ")
+    }
+    testing.expect(t, strings.has_prefix(Row(s, &screen, 9), "[work] "), Row(s, &screen, 9))
+    testing.expect(t, strings.has_prefix(Row(s, &screen, 10), "0[40x"), Row(s, &screen, 10))
+    testing.expect_value(t, Row(s, &screen, 11), "work")
+    testing.expect(t, CommandRunText(&c, "set -g status-format[1] '#[align=left]L#[align=centre]mid#[align=right]R:#S'"), c.message)
+    row: string = Row(s, &screen, 10)
+    testing.expect(t, strings.has_prefix(row, "L ") && strings.has_suffix(row, "R:work") && strings.index(row, "mid") > 10, row)
+    // a message takes its line, the list stays when that is another one
+    testing.expect_value(t, Row(s, &screen, 9, "said"), "said")
+    testing.expect(t, CommandRunText(&c, "set -g message-line 1"), c.message)
+    testing.expect_value(t, Row(s, &screen, 10, "said"), "said")
+    testing.expect(t, strings.has_prefix(Row(s, &screen, 9, "said"), "[work] "))
+    // at the top the lines come first
+    testing.expect(t, CommandRunText(&c, "set -g status-position top"), c.message)
+    testing.expect(t, strings.has_prefix(Row(s, &screen, 0), "[work] "), Row(s, &screen, 0))
+    testing.expect_value(t, Row(s, &screen, 2), "work")
 }

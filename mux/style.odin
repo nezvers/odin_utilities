@@ -110,9 +110,16 @@ StyleApply :: proc(style: ^tui.Style, base: tui.Style, text: string) -> bool {
 }
 
 // Text of one style.
+Align :: enum u8 {
+    LEFT,
+    CENTRE,
+    RIGHT,
+}
+
 Segment :: struct {
     text: string,
     style: tui.Style,
+    align: Align,                                        // of the last `#[align=...]` before it (a status line of a format)
 }
 
 // An expanded format with `#[...]` as runs of one style. `##[` is a `#[` to be read as text. Temp memory.
@@ -120,9 +127,10 @@ StyleSegments :: proc(text: string, base: tui.Style) -> []Segment {
     list: [dynamic]Segment = make([dynamic]Segment, context.temp_allocator)
     run: strings.Builder = strings.builder_make(context.temp_allocator)
     style: tui.Style = base
-    flush :: proc(list: ^[dynamic]Segment, run: ^strings.Builder, style: tui.Style) {
+    align: Align
+    flush :: proc(list: ^[dynamic]Segment, run: ^strings.Builder, style: tui.Style, align: Align) {
         if strings.builder_len(run^) > 0 {
-            append(list, Segment{strings.clone(strings.to_string(run^), context.temp_allocator), style})
+            append(list, Segment{strings.clone(strings.to_string(run^), context.temp_allocator), style, align})
             strings.builder_reset(run)
         }
     }
@@ -148,11 +156,22 @@ StyleSegments :: proc(text: string, base: tui.Style) -> []Segment {
         if end < 0 {
             break
         }
-        flush(&list, &run, style)
+        flush(&list, &run, style, align)
         StyleApply(&style, base, text[i + 1:i + end])
+        words: string = text[i + 1:i + end]
+        for word in strings.fields_iterator(&words) {
+            switch strings.trim(word, ",") {
+            case "align=left", "noalign":
+                align = .LEFT
+            case "align=centre", "align=absolute-centre":
+                align = .CENTRE
+            case "align=right":
+                align = .RIGHT
+            }
+        }
         i += end + 1
     }
-    flush(&list, &run, style)
+    flush(&list, &run, style, align)
     return list[:]
 }
 

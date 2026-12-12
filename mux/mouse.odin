@@ -229,7 +229,12 @@ MouseHandle :: proc(c: ^CommandContext, mouse: tui.Mouse) -> bool {
     // the status line
     rows: int = c.rows if c.rows > 0 else s.rows + StatusRows(s)
     top: bool = StatusTop(s)
-    if StatusRows(s) > 0 && mouse.y == (0 if top else rows - 1) && state.drag == .NONE {
+    // the other status lines are not for the mouse
+    status_first: int = 0 if top else rows - StatusRows(s)
+    if StatusRows(s) > 1 && mouse.y > status_first && mouse.y < status_first + StatusRows(s) && state.drag == .NONE {
+        return true
+    }
+    if StatusRows(s) > 0 && mouse.y == status_first && state.drag == .NONE && StatusFormat(s, 0) == "" {
         #partial switch mouse.kind {
         case .PRESS:
             named: ^Window = StatusWindowAt(s, mouse.x, c.columns if c.columns > 0 else s.columns)
@@ -237,7 +242,7 @@ MouseHandle :: proc(c: ^CommandContext, mouse: tui.Mouse) -> bool {
                 MouseSelectWindow(c, named)
             } else if mouse.button == .RIGHT && named != nil {
                 MouseSelectWindow(c, named)
-                state.x, state.y = mouse.x, mouse.y - (1 if top else 0)
+                state.x, state.y = mouse.x, mouse.y - (StatusRows(s) if top else 0)
                 CommandRunText(c, "display-menu -M -x W -y W" + WINDOW_MENU)
             }
         case .WHEEL_UP:
@@ -252,7 +257,7 @@ MouseHandle :: proc(c: ^CommandContext, mouse: tui.Mouse) -> bool {
 
     // from here on `y` counts from the top of the window
     mouse := mouse
-    mouse.y -= 1 if top else 0
+    mouse.y -= StatusRows(s) if top else 0
     if c.tree.open {
         TreeMouse(c, mouse)
         return true
