@@ -1770,7 +1770,7 @@ ScreenSettings :: proc(screen: tui.Rect) {
         }
     }
     y = inner.y + inner.height - 3
-    labels: [4]string = {" Connect ", " Leave group ", " Close ", " Copy config "}
+    labels: [4]string = {" Connect " if idle else " Apply ", " Leave group ", " Close ", " Copy config "}  // in a group nothing is connected anew unless it has to be
     x: int = inner.x
     for label, index in labels {
         button_width: int = len(label) + 2
@@ -1809,7 +1809,7 @@ ScreenSettings :: proc(screen: tui.Rect) {
     } else if s.page == 1 && len(scr.lists.members) > 0 {
         widgets.TextDraw(&scr.terminal, inner.x, y, fmt.tprintf("Tab completes: %s", strings.join(scr.lists.members, "  ", context.temp_allocator)), ui.theme.muted, inner.width)
     } else {
-        widgets.TextDraw(&scr.terminal, inner.x, y, "Tab: next   Enter: connect   Esc: close   --settings: back", ui.theme.muted, inner.width)
+        widgets.TextDraw(&scr.terminal, inner.x, y, "Tab: next   Enter: connect   Esc: close   --settings: back" if idle else "Tab: next   Enter: apply   Esc: close   --settings: back", ui.theme.muted, inner.width)
     }
     if apply {
         s.message_length = 0
@@ -2495,7 +2495,7 @@ ScreenSettingsClicksTest :: proc(t: ^testing.T) {
     y, x = row_of("Accept files without asking")
     click(x, y)
     testing.expect(t, scr.settings.accept)
-    y, x = row_of("Connect ")
+    y, x = row_of("Apply ")
     click(x, y)
     testing.expect(t, !scr.settings_open && current.auto_accept && current.lan)
     testing.expect(t, reopen_requested)                  // a changed option joins again
@@ -2543,7 +2543,7 @@ ScreenSettingsClicksTest :: proc(t: ^testing.T) {
     }
     frame()
     testing.expect_value(t, widgets.TextInputText(&scr.settings.control), "bob")
-    y, x = row_of("Connect ")
+    y, x = row_of("Apply ")
     click(x, y)
     testing.expect(t, scr.settings_open && scr.settings.message_length > 0)
     // Tab walks the second page: the tabs, then control, lending, ... and round to the tabs again

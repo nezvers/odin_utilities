@@ -132,9 +132,30 @@ CompleteWord :: proc(text: string, cursor: int) -> (word_start: int, words: []st
     return word_start, list[:], true
 }
 
+// "@bo" in a message is completed to the handle of a member's agent ("@bob-agent"). Not after `--prompt`, where "@" starts a file name.
+@(private = "file")
+CompleteMention :: proc(text: string, cursor: int, members: []string, out: ^[dynamic]Candidate) -> (word_start: int, mention: bool) {
+    before: string = text[:cursor]
+    word_start = max(strings.last_index_byte(before, ' '), strings.last_index_byte(before, '\n')) + 1
+    word: string = before[word_start:]
+    if len(word) == 0 || word[0] != '@' || strings.has_prefix(text, "--prompt") {
+        return 0, false
+    }
+    for name in members {
+        handle: string = strings.concatenate({"@", name, "-agent"}, context.temp_allocator)
+        if len(handle) >= len(word) && strings.equal_fold(handle[:len(word)], word) && len(out) < COMPLETE_MAX {
+            append(out, Candidate{handle, "their agent"})
+        }
+    }
+    return word_start, true
+}
+
 // The candidates for the word that ends at `cursor` (the part of it before the cursor is the prefix). `members` are the names on the channel.
 // Candidates are in the temp allocator; files are listed only with `files` (it asks the disk).
 Complete :: proc(text: string, cursor: int, lists: Lists, files: bool, out: ^[dynamic]Candidate) -> (word_start: int) {
+    if at, mention := CompleteMention(text, cursor, lists.members, out); mention {
+        return at
+    }
     start, words, ok := CompleteWord(text, cursor)
     if !ok {
         return 0
@@ -390,5 +411,25 @@ CompleteGroupTest :: proc(t: ^testing.T) {
     testing.expect_value(t, out[0].text, "")
     clear(&out)
     Complete("--leave ", 8, lists, false, &out)
+    testing.expect_value(t, len(out), 0)
+}
+
+@(test)
+CompleteMentionTest :: proc(t: ^testing.T) {
+    members: []string = {"bob", "Carol"}
+    out: [dynamic]Candidate = make([dynamic]Candidate, context.temp_allocator)
+    testing.expect_value(t, Complete("@", 1, {members = members}, false, &out), 0)
+    testing.expect_value(t, Texts(out[:]), "@bob-agent @Carol-agent")
+    clear(&out)
+    testing.expect_value(t, Complete("hey @ca", 7, {members = members}, false, &out), 4)     // any case
+    testing.expect_value(t, Texts(out[:]), "@Carol-agent")
+    clear(&out)
+    testing.expect_value(t, Complete("--to bob ask @b", 15, {members = members}, false, &out), 13)
+    testing.expect_value(t, Texts(out[:]), "@bob-agent")
+    clear(&out)
+    Complete("--prompt owner=x @b", 19, {members = members}, false, &out)                    // a file there
+    testing.expect_value(t, len(out), 0)
+    clear(&out)
+    Complete("mail@b", 6, {members = members}, false, &out)                                  // inside a word: no mention
     testing.expect_value(t, len(out), 0)
 }
