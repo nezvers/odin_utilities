@@ -694,7 +694,7 @@ ControlRun :: proc(d: ^Daemon, slot: int, text: string, flags: int) -> bool {
         range: CommandRange = commands[i]
         command: []string = words[range.first:range.first + range.count]
         c.more = i < count - 1
-        c.message, c.copied, c.waiting, c.printed = "", "", 0, false
+        c.message, c.copied, c.waiting, c.printed, c.shell_output = "", "", 0, false, false
         ok: bool = CommandRunText(c, "") && CommandRun(c, command)
         message: string = c.message
         if !ok && !CommandKnown(command[0]) {
@@ -703,7 +703,12 @@ ControlRun :: proc(d: ^Daemon, slot: int, text: string, flags: int) -> bool {
         // its new size, its new session and what it asked of the server
         d.had_session = d.had_session || d.server.count > 0
         d.quit = d.quit || c.kill_server
-        ControlBlock(d, client, message, ok, flags)
+        // as tmux does: what `run-shell` was told follows its block
+        plain: bool = c.shell_output && ok
+        ControlBlock(d, client, "" if plain else message, ok, flags)
+        if plain {
+            DaemonSetMessage(d, client, message)
+        }
         ControlSend(client, strings.to_string(client.flow.notes))
         strings.builder_reset(&client.flow.notes)
         c.message = ""
@@ -925,6 +930,20 @@ ControlModeTest :: proc(t: ^testing.T) {
     // a subscription is answered by itself
     line(&client, &seen, "refresh-client -B 'who::#{session_name}'")
     testing.expect(t, until(d, &client, &seen, "%subscription-changed who $0 - - - : work\n"), strings.to_string(seen))
+
+    // `run-shell`: an empty block, then the output as it is; what `if-shell` runs has a block of its own; `-b` is a message
+    line(&client, &seen, "run-shell 'echo told'")
+    testing.expect(t, until(d, &client, &seen, "\ntold"), strings.to_string(seen))
+    said = strings.to_string(seen)
+    testing.expect(t, strings.index(said, "%end ") >= 0 && strings.index(said, "%end ") < strings.index(said, "told") && !strings.contains(said, "%message"), said)
+    line(&client, &seen, "run-shell 'echo first' ; display-message -p second")
+    testing.expect(t, until(d, &client, &seen, "\nsecond\n%end "), strings.to_string(seen))
+    said = strings.to_string(seen)
+    testing.expect(t, strings.index(said, "%end ") < strings.index(said, "first") && strings.index(said, "first") < strings.last_index(said, "%begin "), said)
+    line(&client, &seen, "if-shell 'exit 0' 'display-message -p yes'")
+    testing.expect(t, until(d, &client, &seen, "\nyes\n%end "), strings.to_string(seen))
+    line(&client, &seen, "run-shell -b 'echo later'")
+    testing.expect(t, until(d, &client, &seen, "%message later"), strings.to_string(seen))
 
     // the client's size is the windows'
     line(&client, &seen, "refresh-client -C 100x30")

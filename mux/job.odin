@@ -34,6 +34,7 @@ Job :: struct {
     slot: int,                                           // the client that sees what comes of it,
     attached: bool,                                      // when one asked
     session_id: int,                                     // -1: none
+    background: bool,                                    // RUN: `-b`
 }
 
 // Starts `line` with the folder and environment a command of `c` has, writing to a new file at `path` (temp memory). With `discard` what it writes goes
@@ -182,7 +183,7 @@ JobComplete :: proc(c: ^CommandContext, job: Job, code: int, output: string) -> 
         // the text is the job's, which goes after this: the commands may keep words of it
         return text == "" || CommandRunText(c, strings.clone(text, context.temp_allocator))
     case .RUN:
-        c.message = RunMessage(job.line, code, output)
+        c.message, c.shell_output = RunMessage(job.line, code, output), !job.background
     case .PIPE:
     }
     return true
@@ -408,14 +409,14 @@ CmdRunShell :: proc(c: ^CommandContext, args: []string) -> bool {
     line: string = FormatExpand(ctx, a.positional[0])
     folder: string = FormatExpand(ctx, a.value['c']) if a.present['c'] else ""
     if JobBeside(c, &a, server) {
-        return JobStartBeside(c, server, {kind = .RUN, line = line}, folder, a.present['E'])
+        return JobStartBeside(c, server, {kind = .RUN, line = line, background = a.present['b']}, folder, a.present['E'])
     }
     code, output, late, started := JobRunNow(c, line, folder, a.present['E'])
     if !started || late {
         c.message = fmt.tprintf("'%s' took too long (use -b)", line) if late else fmt.tprintf("failed to run command: %s", line)
         return false
     }
-    c.message = RunMessage(line, code, output)
+    c.message, c.shell_output = RunMessage(line, code, output), true
     // a shell that asked gets the failure as the status of `mux`; elsewhere the commands behind go on, as in tmux
     return code == 0 || !c.outside
 }

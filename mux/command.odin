@@ -333,6 +333,7 @@ CommandContext :: struct {
     tree: Tree,                                          // the client's `choose-tree`, while it is open
     menu: Menu,                                          // the client's `display-menu`, while it is open
     printed: bool,                                       // `message` is what a command printed, not a notice (`ClientShow`)
+    shell_output: bool,                                  // `message` is what `run-shell` was told: control mode writes it as it is
     raw: bool,                                           // `message` is a buffer's bytes: a shell gets them as they are, with no line end added
     numbers: PaneNumbers,                                // the client's `display-panes`, while it shows
     key_table: [KEY_TABLE_NAME_MAX]u8,                   // the table the next key is looked up in, empty: the one of `key-table`
