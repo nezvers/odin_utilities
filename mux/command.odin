@@ -2873,6 +2873,30 @@ OptionEffectsTest :: proc(t: ^testing.T) {
     Run(t, &c, "set -w automatic-rename on")
     Show(t, &c, "#{window_name}", name)
 
+    // allow-rename: `ESC k` of a program names the window only when it is on, an empty name gives the automatic one back
+    vt_lib.VtWrite(&p.vt, transmute([]byte)string("\ekbuild\e\\"))
+    WindowPump(w)
+    Show(t, &c, "#{window_name}", name)
+    Run(t, &c, "set -g allow-rename on")
+    WindowPump(w)                                                     // the one from before stays ignored
+    Show(t, &c, "#{window_name}", name)
+    vt_lib.VtWrite(&p.vt, transmute([]byte)string("\ekbuild\e\\"))
+    WindowPump(w)
+    Show(t, &c, "#{window_name} #{automatic-rename}", "build 0")
+    vt_lib.VtWrite(&p.vt, transmute([]byte)string("\ek\e\\"))
+    WindowPump(w)
+    Show(t, &c, "#{window_name} #{automatic-rename}", fmt.tprintf("%s 1", name))
+
+    // allow-set-title off: the program cannot change the pane's title
+    Run(t, &c, "set -g allow-set-title off")
+    WindowPump(w)
+    vt_lib.VtWrite(&p.vt, transmute([]byte)string("\e]2;not this\a"))
+    testing.expect(t, vt_lib.VtTitle(&p.vt) != "not this")
+    Run(t, &c, "set -g allow-set-title on")
+    WindowPump(w)
+    vt_lib.VtWrite(&p.vt, transmute([]byte)string("\e]2;this\a"))
+    testing.expect_value(t, vt_lib.VtTitle(&p.vt), "this")
+
     // remain-on-exit: the pane stays with a line that says how it ended
     Run(t, &c, "set -w remain-on-exit failed")
     Run(t, &c, "set -w remain-on-exit-format 'gone #{pane_dead_status}'")

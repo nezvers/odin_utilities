@@ -94,12 +94,16 @@ Vt :: struct {
     osc: [OSC_MAX]byte,
     osc_length: int,
     osc_active: bool,                                    // the string being read is an OSC (else DCS, APC, ...)
+    osc_rename: bool,                                    // that string is the name of `ESC k`, not an OSC
     last_printed: rune,
 
     // What the program asked for, for the owner of the emulator to look at
     title: [OSC_MAX]byte,
     title_length: int,
     title_version: int,                                  // grows with every change of the title
+    title_locked: bool,                                  // set by the owner: the program may not change the title (tmux's `allow-set-title` off)
+    rename: [OSC_MAX]byte,                               // the name of `ESC k name ST` (screen and tmux): the owner decides what it renames
+    rename_length, rename_version: int,
     folder: [OSC_MAX]byte,                               // the folder the program says it is in (OSC 7), a plain path
     folder_length: int,
     clipboard: [CLIPBOARD_MAX]byte,                      // what the program asked to copy (OSC 52)
@@ -192,6 +196,11 @@ VtModes :: proc(v: ^Vt) -> Modes {
 
 VtTitle :: proc(v: ^Vt) -> string {
     return string(v.title[:v.title_length])
+}
+
+// The name of the last `ESC k` (a view into the emulator); `rename_version` says when one came. "" asks for the automatic name again.
+VtRename :: proc(v: ^Vt) -> string {
+    return string(v.rename[:v.rename_length])
 }
 
 // The folder the program last reported with OSC 7 (shells do when told to), "" when it never did.

@@ -33,6 +33,7 @@ Pane :: struct {
     bells_seen: int,                                     // `vt.bells` when it looked
     clock: bool,                                         // `clock-mode`: the time is shown over it until a key comes
     pipe: ^PanePipe,                                     // `pipe-pane`: where its output goes too
+    rename_seen: int,                                    // `vt.rename_version` when the window looked
     active_point: int,                                   // when the pane last became the active one of its window (bigger is later), what picks among neighbours
 }
 
