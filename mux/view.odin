@@ -456,13 +456,16 @@ SessionHasExited :: proc(s: ^Session) -> bool {
 ServerPump :: proc(sv: ^Server) -> (changed: bool) {
     changed = FormatJobsPump(sv)
     for i := sv.count - 1; i >= 0; i -= 1 {
+        if i >= sv.count {
+            continue                                     // a group ended
+        }
         s: ^Session = sv.sessions[i]
         changed = SessionPump(s) || changed
         if SessionHasExited(s) {
             changed = true
             HooksBaseline(sv)
             if !SessionReap(s) {
-                ServerKillSession(sv, s)
+                ServerKillGroup(sv, s)
             }
             HooksSync(sv, true)                          // the caller runs them (`HooksDrain`)
         }

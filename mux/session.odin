@@ -28,6 +28,7 @@ Session :: struct {
     created: i64,                                        // seconds since 1970
     activity: int,                                       // the server's counter when the session was last used (what "most recent session" means)
     input_tick: time.Tick,                               // the last key or mouse of a client on it, or a client's coming (`lock-after-time`)
+    group: ^SessionGroup,                                // of `new-session -t` (the server's), nil: in none
     embedded: bool,                                      // made by SessionInit: lives in the caller's memory, `own_server` is its server
     own_server: Server,
     global: ^Options,                                    // `set-option -g`: the defaults of the session and of its windows (the server's)
@@ -51,7 +52,7 @@ SessionInit :: proc(s: ^Session, columns: int, rows: int, command: []string, his
 
 // Gives a session its options and its first window (the server has put it in its list).
 @(private)
-SessionStart :: proc(s: ^Session, start: PaneStart = {}) -> bool {
+SessionStart :: proc(s: ^Session, start: PaneStart = {}, join: ^Session = nil) -> bool {
     s.global = &s.server.global
     OptionsInit(&s.options, s.global, s.allocator)
     s.id = s.server.next_session_id
@@ -59,6 +60,14 @@ SessionStart :: proc(s: ^Session, start: PaneStart = {}) -> bool {
     s.created = Now()
     if s.name == "" {
         s.name = strings.clone("0", s.allocator)        // the first session of a server of its own is named like tmux names it
+    }
+    if join != nil {
+        // tmux makes a first window and replaces it with the group's: its numbers are used up
+        s.server.next_window_id += 1
+        s.server.next_pane_id += 1
+        s.server.next_point += 1
+        GroupJoin(s, join)
+        return true
     }
     window, _ := SessionNewWindow(s, -1, "", nil, true, start)
     return window != nil
@@ -171,6 +180,7 @@ SessionNewWindow :: proc(s: ^Session, index: int, name: string, command: []strin
         WindowNameSync(window)
     }
     SessionInsert(s, window, number)
+    GroupSync(s)
     if focus || s.current == nil {
         SessionSetCurrent(s, window)
     }
@@ -250,30 +260,33 @@ SessionLast :: proc(s: ^Session) -> int {
     return SessionSetCurrent(s, s.last[0])
 }
 
-// Takes the window out of the session, and ends it with its panes when no other session has it.
+// Takes the window out of the session, and ends it with its panes when no other session has it. `sync`: its group loses it too (false when the caller puts
+// something in its place and copies the list after, as tmux does for `-k`).
 @(private)
-SessionDrop :: proc(s: ^Session, window: ^Window) {
+SessionDrop :: proc(s: ^Session, window: ^Window, sync: bool = true) {
     SessionUnlink(s, window)
     if window.links == 0 {
         OptionsDestroy(&window.options)
         WindowDestroy(window)
         free(window, s.allocator)
+    } else if sync {
+        GroupSync(s)                                     // ends the window when only the group had it
     }
 }
 
 // Removes a window from the session (its panes end with its last session). When it was the current one the last window takes over, else the previous by number, else the next (tmux's
 // `session_detach`). False when it was the only window: the session is over.
-SessionKillWindow :: proc(s: ^Session, window: ^Window, renumber: bool = true) -> bool {
+SessionKillWindow :: proc(s: ^Session, window: ^Window, renumber: bool = true, sync: bool = true) -> bool {
     if window == s.current && SessionLast(s) != 0 && SessionPrevious(s) != 0 {
         SessionNext(s)
     }
-    SessionDrop(s, window)
+    SessionDrop(s, window, sync)
     if s.count == 0 {
         s.current = nil
         return false
     }
-    if renumber && OptionNumber(&s.options, "renumber-windows") != 0 {
-        SessionRenumber(s)
+    if renumber {
+        GroupRenumber(s)
     }
     return true
 }
@@ -359,6 +372,7 @@ SessionRenumber :: proc(s: ^Session) {
 }
 
 SessionDestroy :: proc(s: ^Session) {
+    GroupLeave(s)                                        // first: the others of the group keep the windows
     for s.count > 0 {
         SessionKillWindow(s, s.windows[s.count - 1], false)
     }

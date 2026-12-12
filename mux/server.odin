@@ -20,6 +20,7 @@ Server :: struct {
     next_session_id: int,
     next_point: int,                                      // see Window.points
     client_homes: [SERVER_CLIENTS_MAX]^Session,           // the session each attached client looks at (`session_attached` counts them)
+    groups: [SERVER_SESSIONS_MAX]SessionGroup,            // `new-session -t`
     command: []string,                                    // what a new session runs when none was named (a server without sessions has no other source)
     history_lines: int,
     activity: int,                                        // counts the uses of sessions, `Session.activity` is a value of it
@@ -267,6 +268,8 @@ SessionSetup :: struct {
     folder: string,                                      // the session's (copied)
     environment: Environment,                            // the session's changes (the strings are taken over)
     start: PaneStart,                                    // of the first pane
+    prefix: string,                                      // of a session without a name in a group: `prefix-3`
+    join: ^Session,                                      // whose windows it gets instead of one of its own
 }
 
 ServerNewSession :: proc(sv: ^Server, name: string, columns: int, rows: int, command: []string, history_lines: int, window_name: string, setup: SessionSetup = {}) -> (s: ^Session, reason: string) {
@@ -285,6 +288,9 @@ ServerNewSession :: proc(sv: ^Server, name: string, columns: int, rows: int, com
     } else {
         for {
             candidate: string = fmt_int(sv.next_session_id)
+            if setup.prefix != "" {
+                candidate = fmt.tprintf("%s-%d", setup.prefix, sv.next_session_id)
+            }
             if ServerFindName(sv, candidate) == nil {
                 s.name = strings.clone(candidate, sv.allocator)
                 break
@@ -297,7 +303,7 @@ ServerNewSession :: proc(sv: ^Server, name: string, columns: int, rows: int, com
     s.environment.allocator = sv.allocator
     setup.environment.count = 0
     ServerInsert(sv, s)
-    if !SessionStart(s, setup.start) {
+    if !SessionStart(s, setup.start, setup.join) {
         ServerRemove(sv, s)
         EnvironmentDestroy(&s.environment)
         delete(s.folder, sv.allocator)
@@ -353,11 +359,20 @@ ServerNewest :: proc(sv: ^Server, s: ^Session) -> ^Session {
 // Ends a session: its windows, its options, its memory. Clients that had it must be given another one first.
 ServerKillSession :: proc(sv: ^Server, s: ^Session) {
     ServerRemove(sv, s)
+    GroupLeave(s)
     if s.embedded {
         return                                           // SessionDestroy of the owner does the rest
     }
     SessionDestroy(s)
     free(s, s.allocator)
+}
+
+// Ends a session and the rest of its group: what happens when one of them has no window left.
+ServerKillGroup :: proc(sv: ^Server, s: ^Session) {
+    members, count := GroupMembers(s)
+    for member in members[:count] {
+        ServerKillSession(sv, member)
+    }
 }
 
 ServerDestroy :: proc(sv: ^Server) {
