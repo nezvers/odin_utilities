@@ -649,7 +649,9 @@ CmdBreakPane :: proc(c: ^CommandContext, args: []string) -> bool {
         if number < 0 {
             number = NextFreeIndex(to, OptionNumber(&to.options, "base-index"))
         }
-        columns, rows: int = from.layout.sx, from.layout.sy
+        // the size of the tree: larger than the window was asked to be when its panes do not fit in that (tmux gives the window that size)
+        root: LayoutCell = from.layout.cells[from.layout.root]
+        columns, rows: int = root.sx, root.sy
         WindowDetachPane(from, source.index)
         window = new(Window, to.allocator)
         window^ = {history_lines = from.history_lines, allocator = to.allocator, ids = from.ids, points = from.points, id = to.server.next_window_id}
@@ -861,6 +863,9 @@ LinkWindowTest :: proc(t: ^testing.T) {
     Listed(t, b, "0:two 5:one")
     testing.expect_value(t, one.links, 2)
     testing.expect_value(t, FormatExpand({b, one, -1}, "#{window_index} #{window_linked}"), "5 1")
+    // a pane number of the shared window means the caller's session, not the other one that has it
+    Run(t, &c, fmt.tprintf("display-message -p -t %%%d '#{{session_name}}:#{{window_index}}'", one.panes[0].id))
+    testing.expect_value(t, c.message, "a:0")
     Fails(t, &c, "link-window -s a:0 -t b:7", "window already linked to the session")
     Fails(t, &c, "link-window -s b:0 -t a:0", "index in use: 0")
     Fails(t, &c, "move-window -s a:0 -t b:", "window already linked to the session")
@@ -894,4 +899,21 @@ LinkWindowTest :: proc(t: ^testing.T) {
     Run(t, &c, "link-window -d -s a:0 -t b:1; kill-session -t a")
     testing.expect_value(t, sv.count, 1)
     Listed(t, b, "0:two 1:four 6:three")
+}
+
+// A window asked to be smaller than its panes need is as big as they need, and so is the window `break-pane` makes from it (tmux).
+@(test)
+BreakSmallWindowTest :: proc(t: ^testing.T) {
+    when ODIN_OS == .Windows {
+        command: []string = {"cmd", "/c", "ping -n 30 127.0.0.1 >nul"}
+    } else {
+        command: []string = {"/bin/sh", "-c", "sleep 30"}
+    }
+    s: Session
+    testing.expect(t, SessionInit(&s, 50, 20, command, 10, context.allocator))
+    defer SessionDestroy(&s)
+    bindings: Bindings
+    c: CommandContext = {session = &s, window = s.current, bindings = &bindings}
+    testing.expect(t, CommandRunText(&c, "split-window -v; split-window -v; split-window -v; resize-window -x 50 -y 3; break-pane"), c.message)
+    testing.expect_value(t, FormatExpand({&s, s.current, -1}, "#{window_width}x#{window_height}"), "50x7")
 }

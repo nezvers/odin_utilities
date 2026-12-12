@@ -194,6 +194,9 @@ RandomStep :: proc(m: ^Model) -> Step {
         }
     }
     pick: int = int(rand.int31_max(100))
+    if m.window != nil && rand.int31_max(8) == 0 {
+        return LinkStep(m)
+    }
     if m.window != nil && rand.int31_max(4) == 0 {
         return ArrangeStep(m)
     }
@@ -365,7 +368,7 @@ SelectStep :: proc(m: ^Model) -> Step {
 
 // Formats both sides expand for the current window and its active pane (window names are left out: tmux names a window after its program, `cat` here).
 FORMATS :: [?]string{
-    "#{window_index}:#{window_flags}:#{window_active}:#{window_last_flag}:#{window_start_flag}:#{window_end_flag}",
+    "#{window_index}:#{window_flags}:#{window_active}:#{window_last_flag}:#{window_start_flag}:#{window_end_flag}:#{window_linked}",
     "#{window_width}x#{window_height}:#{window_panes}:#{window_id}:#{session_windows}:#{window_layout}:#{session_name}",
     "#{pane_id}:#{pane_index}:#{pane_width}x#{pane_height}@#{pane_left},#{pane_top}:#{pane_right},#{pane_bottom}:#{pane_at_left}#{pane_at_top}#{pane_at_right}#{pane_at_bottom}:#{pane_active}",
     "#{W:#{window_index}#{?window_active,*,}#{?window_last_flag,-,} ,[#{window_index}] }",
@@ -486,12 +489,24 @@ ArrangeStep :: proc(m: ^Model) -> Step {
     pane :: proc(list: []int) -> int {
         return list[int(rand.int31_max(i32(len(list))))]
     }
+    // `s:2.%5`: a bare pane number of a window that another session has too would mean the one used last to tmux
+    target :: proc(s: ^mux.Session, list: []int) -> string {
+        id: int = list[int(rand.int31_max(i32(len(list))))]
+        for i in 0 ..< s.count {
+            for p in s.windows[i].panes[:s.windows[i].count] {
+                if p.id == id {
+                    return fmt.tprintf("s:%d.%%%d", s.numbers[i], id)
+                }
+            }
+        }
+        return fmt.tprintf("%%%d", id)
+    }
     detached: string = " -d" if rand.int31_max(3) == 0 else ""
     command: string
     switch rand.int31_max(14) {
     case 0:
         names: [7]string = {"even-horizontal", "even-vertical", "main-horizontal", "main-horizontal-mirrored", "main-vertical", "main-vertical-mirrored", "tiled"}
-        command = fmt.tprintf("select-layout -t %%%d %s", pane(panes[:]), names[int(rand.int31_max(7))])
+        command = fmt.tprintf("select-layout -t %s %s", target(m.session, panes[:]), names[int(rand.int31_max(7))])
     case 1:
         steps: [4]string = {"next-layout -t s:", "previous-layout -t s:", "select-layout -E -t s:", "select-layout -t s:"}
         command = steps[int(rand.int31_max(4))]
@@ -509,9 +524,9 @@ ArrangeStep :: proc(m: ^Model) -> Step {
             }
         }
     case 2:
-        command = fmt.tprintf("swap-pane%s -s %%%d -t %%%d%s", detached, pane(panes[:]), pane(panes[:]), " -Z" if rand.int31_max(3) == 0 else "")
+        command = fmt.tprintf("swap-pane%s -s %s -t %s%s", detached, target(m.session, panes[:]), target(m.session, panes[:]), " -Z" if rand.int31_max(3) == 0 else "")
     case 3:
-        command = fmt.tprintf("swap-pane%s %s -t %%%d", detached, "-U" if rand.int31_max(2) == 0 else "-D", pane(panes[:]))
+        command = fmt.tprintf("swap-pane%s %s -t %s", detached, "-U" if rand.int31_max(2) == 0 else "-D", target(m.session, panes[:]))
     case 4:
         command = fmt.tprintf("rotate-window%s%s -t s:%d", " -D" if rand.int31_max(2) == 0 else "", " -Z" if rand.int31_max(3) == 0 else "", pane(numbers[:]))
     case 5:
@@ -519,10 +534,10 @@ ArrangeStep :: proc(m: ^Model) -> Step {
     case 6, 7:
         flags: [4]string = {"", " -a", " -b", ""}
         where_: string = fmt.tprintf(" -t s:%d", int(rand.int31_max(6))) if rand.int31_max(3) == 0 else " -t s:"
-        command = fmt.tprintf("break-pane%s%s -s %%%d%s", detached, flags[int(rand.int31_max(4))], pane(panes[:]), where_)
+        command = fmt.tprintf("break-pane%s%s -s %s%s", detached, flags[int(rand.int31_max(4))], target(m.session, panes[:]), where_)
     case 8, 9:
         flags: [6]string = {"", " -h", " -v -b", " -h -f", " -f -b", " -h -l 5"}
-        command = fmt.tprintf("join-pane%s%s -s %%%d -t %%%d", detached, flags[int(rand.int31_max(6))], pane(panes[:]), pane(panes[:]))
+        command = fmt.tprintf("join-pane%s%s -s %s -t %s", detached, flags[int(rand.int31_max(6))], target(m.session, panes[:]), target(m.session, panes[:]))
     case 10:
         command = fmt.tprintf("move-window%s%s -s s: -t s:%d", detached, " -k" if rand.int31_max(4) == 0 else "", int(rand.int31_max(6)))
     case 11:
@@ -531,10 +546,87 @@ ArrangeStep :: proc(m: ^Model) -> Step {
     case 12:
         command = fmt.tprintf("swap-window%s -s s:%d -t s:%d", detached, pane(numbers[:]), pane(numbers[:]))
     case:
-        command = fmt.tprintf("split-window -t %%%d %s", pane(panes[:]), "-h" if rand.int31_max(2) == 0 else "-v")
+        command = fmt.tprintf("split-window -t %s %s", target(m.session, panes[:]), "-h" if rand.int31_max(2) == 0 else "-v")
     }
     context_: mux.CommandContext = {session = m.session, window = m.session.current, bindings = &m.bindings}
     mux.CommandRunText(&context_, command)               // a command that fails here fails in tmux too
+    m.window = m.session.current
+    clear(&m.order)
+    for i in 0 ..< m.window.count {
+        append(&m.order, m.window.panes[i].id)
+    }
+    dump: string = strings.clone(mux.LayoutDump(&m.window.layout))
+    append(&m.history, dump)
+    order: strings.Builder = strings.builder_make(context.temp_allocator)
+    for i in 0 ..< m.window.count {
+        fmt.sbprintf(&order, "%%%d%s ", m.window.panes[i].id, "*" if i == m.window.active else "")
+    }
+    return {strings.clone(command), dump, strings.clone(strings.to_string(order)), WindowsText(m)}
+}
+
+// `commands` mode: windows between the session that is compared and another one: linked, unlinked, moved, swapped and killed. A session has a window
+// only once here (tmux can link it twice), so no command asks for that, and the compared session never loses its last window.
+LinkStep :: proc(m: ^Model) -> Step {
+    s: ^mux.Session = m.session
+    server: ^mux.Server = s.server
+    if server.count < 2 {
+        return SessionStep(m)
+    }
+    other: ^mux.Session = s
+    for other == s {
+        other = server.sessions[int(rand.int31_max(i32(server.count)))]
+    }
+    mine: int = s.numbers[int(rand.int31_max(i32(s.count)))]
+    theirs: int = other.numbers[int(rand.int31_max(i32(other.count)))]
+    a: ^mux.Window = mux.SessionFind(s, mine)
+    b: ^mux.Window = mux.SessionFind(other, theirs)
+    a_shared: bool = mux.WindowNumber(other, a) >= 0
+    b_shared: bool = mux.WindowNumber(s, b) >= 0
+    detached: string = " -d" if rand.int31_max(2) == 0 else ""
+    flags: [5]string = {"", "", " -k", " -a", " -b"}
+    flag: string = flags[int(rand.int31_max(5))]
+    // a target number, often one that is taken; none: the first free one
+    number: string = fmt.tprintf("%d", int(rand.int31_max(6))) if rand.int31_max(2) == 0 || flag != "" else ""
+    command: string = "next-window -t s"
+    switch rand.int31_max(9) {
+    case 0, 1:
+        if !a_shared {
+            command = fmt.tprintf("link-window%s%s -s s:%d -t %s:%s", detached, flag, mine, other.name, number)
+        }
+    case 2, 3:
+        if !b_shared {
+            command = fmt.tprintf("link-window%s%s -s %s:%d -t s:%s", detached, flag, other.name, theirs, number)
+        }
+    case 4:
+        if s.count > 1 {
+            command = fmt.tprintf("unlink-window%s -t s:%d", " -k" if rand.int31_max(2) == 0 else "", mine)
+        }
+    case 5:
+        if s.count > 1 || mux.WindowNumber(s, b) < 0 {
+            command = fmt.tprintf("unlink-window%s -t %s:%d", " -k" if rand.int31_max(2) == 0 else "", other.name, theirs)
+        }
+    case 6:
+        if s.count > 1 && !a_shared {
+            command = fmt.tprintf("move-window%s%s -s s:%d -t %s:%s", detached, flag, mine, other.name, number)
+        } else if !b_shared {
+            command = fmt.tprintf("move-window%s%s -s %s:%d -t s:%s", detached, flag, other.name, theirs, number)
+        }
+    case 7:
+        if !a_shared && !b_shared {
+            command = fmt.tprintf("swap-window%s -s s:%d -t %s:%d", detached, mine, other.name, theirs)
+        }
+    case:
+        if s.count > 1 || mux.WindowNumber(s, b) < 0 {
+            command = fmt.tprintf("kill-window -t %s:%d", other.name, theirs)
+        }
+    }
+    return Finish(m, command)
+}
+
+// Runs a command on the model and returns the step it made.
+Finish :: proc(m: ^Model, command: string) -> Step {
+    context_: mux.CommandContext = {session = m.session, window = m.window, bindings = &m.bindings}
+    mux.CommandRunText(&context_, command)
     m.window = m.session.current
     clear(&m.order)
     for i in 0 ..< m.window.count {
@@ -582,18 +674,5 @@ SessionStep :: proc(m: ^Model) -> Step {
     case:
         command = "kill-session -a -t s" if rand.int31_max(4) == 0 else (fmt.tprintf("next-window -t %s", other) if other != "" else "new-session -d")
     }
-    context_: mux.CommandContext = {session = m.session, window = m.window, bindings = &m.bindings}
-    mux.CommandRunText(&context_, command)
-    m.window = m.session.current
-    clear(&m.order)
-    for i in 0 ..< m.window.count {
-        append(&m.order, m.window.panes[i].id)
-    }
-    dump: string = strings.clone(mux.LayoutDump(&m.window.layout))
-    append(&m.history, dump)
-    order: strings.Builder = strings.builder_make(context.temp_allocator)
-    for i in 0 ..< m.window.count {
-        fmt.sbprintf(&order, "%%%d%s ", m.window.panes[i].id, "*" if i == m.window.active else "")
-    }
-    return {strings.clone(command), dump, strings.clone(strings.to_string(order)), WindowsText(m)}
+    return Finish(m, command)
 }
