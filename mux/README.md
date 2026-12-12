@@ -185,6 +185,19 @@ mux.LayoutClose(&layout, 2)
 
 The arithmetic is tmux 3.6's (`layout.c`, `layout-set.c`, `layout-custom.c`): a border takes one cell between neighbours, a new pane is half (`-l` gives its size), remainders go to the last child, a pane is never smaller than one cell. Pane numbers are yours (tmux's `%N`). Not here: scrollbars and floating panes (tmux master only); the row of a `pane-border-status` line and zoom are handled outside of this arithmetic.
 
+## Control mode
+
+`mux -C` is tmux's control mode: a program starts `mux` with pipes and drives it with text. `mux -C` (a new session), `mux -C attach -t work`, `mux -C new -s name -- program`, or any other command (`mux -C ls`, answered and ended). Each line written to its standard input is a command (`;` joins several). Each command is answered between `%begin time number flags` and `%end` (or `%error`, with the reason). Between the blocks come:
+
+- `%output %pane data` with what a program wrote, control characters and `\` as `\ooo`;
+- `%window-add`, `%window-close`, `%window-renamed`, `%window-pane-changed` (and their `%unlinked-` forms for windows of other sessions), `%layout-change`, `%pane-mode-changed`;
+- `%session-changed`, `%session-renamed`, `%session-window-changed`, `%sessions-changed`, `%client-session-changed`, `%client-detached`;
+- `%paste-buffer-changed`, `%paste-buffer-deleted`, `%message`, `%config-error`, and `%exit` at the end.
+
+A change from anywhere is told, also one typed in another terminal. An empty line, or the end of the input, detaches. The program sets its size with `refresh-client -C 100x30`; until then it does not change the size of the windows, and a session it makes is 80x24. `-CC` is the same for a terminal program such as iTerm2: wrapped in `ESC P 1000 p` ... `ESC \`, and what is typed is not echoed.
+
+Not as in tmux: no flow control (`pause-after`, `%pause`, `refresh-client -A -f`) and no subscriptions (`-B`); a program that leaves 16 MB of output unread is told `%exit too far behind`. What appears and goes between two looks of the server (some milliseconds) is not told. The answer of `run-shell` or of a command that waited (`wait-for`) comes as `%message`.
+
 ## Options that do nothing yet
 Every option of tmux 3.6 can be set and shown, so that a tmux configuration loads without errors. These are kept and not acted on:
 
