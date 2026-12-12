@@ -72,7 +72,11 @@ KeyBytes :: proc(key: tui.Key, application_cursor: bool, buffer: []byte, extende
             length += width
         }
     case .ENTER:
-        put(buffer, &length, "\e\r" if .ALT in key.modifiers else "\r")
+        // A console program on Windows gets no Shift+Enter or Ctrl+Enter from here: ConPTY of Windows 10 drops the sequences that name them, and a
+        // plain `\r` sends a half written message (amsg, Claude Code). A line feed is what Ctrl+Enter types in a console: a new line there, new
+        // line above in PowerShell, nothing in cmd. It never submits. tmux sends `\r`.
+        newline: bool = ODIN_OS == .Windows && key.modifiers & {.SHIFT, .CTRL} != {}
+        put(buffer, &length, "\e\r" if .ALT in key.modifiers else "\n" if newline else "\r")
     case .TAB:
         put(buffer, &length, "\e[Z" if .SHIFT in key.modifiers else "\t")
     case .BACKSPACE:
@@ -163,7 +167,10 @@ ExtendedKeyBytesTest :: proc(t: ^testing.T) {
         testing.expectf(t, got == want, "%v at level %d gives %q, wanted %q", key, level, got, want, loc = loc)
     }
     enter: tui.Key = {code = .ENTER, modifiers = {.CTRL}}
-    expect(t, enter, 0, "\r", buffer[:])
+    modified: string = "\n" if ODIN_OS == .Windows else "\r"    // ConPTY has no other way to say it is not a plain Enter
+    expect(t, enter, 0, modified, buffer[:])
+    expect(t, {code = .ENTER, modifiers = {.SHIFT}}, 0, modified, buffer[:])
+    expect(t, {code = .ENTER}, 0, "\r", buffer[:])
     expect(t, enter, 1, "\e[27;5;13~", buffer[:])
     expect(t, enter, 2, "\e[13;5u", buffer[:], true)
     expect(t, {code = .ENTER, modifiers = {.SHIFT}}, 1, "\e[27;2;13~", buffer[:])

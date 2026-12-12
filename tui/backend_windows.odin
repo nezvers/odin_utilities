@@ -308,13 +308,16 @@ WindowsRead :: proc(state: rawptr, t: ^Tui, timeout_ms: int) -> int {
         return 0
     }
     handed: int
-    for record in b.records[:read] {
+    for record, index in b.records[:read] {
         #partial switch record.EventType {
         case .KEY_EVENT:
             if reply, is_reply := WindowsReply(record.Event.KeyEvent); is_reply {
                 TuiParserByte(t, reply)                  // the terminal answers our questions as key events of no key (see WindowsReply)
                 handed += 1
             } else if key, ok := WindowsKey(record.Event.KeyEvent, &b.high_surrogate); ok {
+                if key.code == .ENTER && key.modifiers == {} {
+                    key.followed = WindowsTextWaits(b, b.records[index + 1:read])
+                }
                 for _ in 0 ..< min(max(int(record.Event.KeyEvent.wRepeatCount), 1), 4) {
                     TuiPushEvent(t, key)
                     handed += 1
@@ -336,6 +339,27 @@ WindowsRead :: proc(state: rawptr, t: ^Tui, timeout_ms: int) -> int {
         }
     }
     return handed
+}
+
+// Is typed text waiting behind the records looked at so far: in the rest of what was read, or still in the console's queue?
+@(private = "file")
+WindowsTextWaits :: proc(b: ^NativeBackend, rest: []windows.INPUT_RECORD) -> bool {
+    if WindowsHasText(rest) {
+        return true
+    }
+    ahead: [16]windows.INPUT_RECORD
+    count: windows.DWORD
+    return bool(windows.PeekConsoleInputW(b.input, &ahead[0], len(ahead), &count)) && WindowsHasText(ahead[:count])
+}
+
+// A key that goes down and types a character.
+WindowsHasText :: proc(records: []windows.INPUT_RECORD) -> bool {
+    for record in records {
+        if record.EventType == .KEY_EVENT && bool(record.Event.KeyEvent.bKeyDown) && u16(record.Event.KeyEvent.uChar.UnicodeChar) >= 0x20 {
+            return true
+        }
+    }
+    return false
 }
 
 @(private = "file")
