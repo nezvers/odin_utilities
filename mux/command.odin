@@ -1066,7 +1066,7 @@ CmdKillPane :: proc(c: ^CommandContext, args: []string) -> bool {
 
 @(private)
 CmdSelectPane :: proc(c: ^CommandContext, args: []string) -> bool {
-    a, reason, ok := ArgsParse("DLMRUZmt:", args)
+    a, reason, ok := ArgsParse("DLMRUZgmt:P:", args)
     if !ok {
         c.message = reason
         return false
@@ -1077,6 +1077,21 @@ CmdSelectPane :: proc(c: ^CommandContext, args: []string) -> bool {
         return false
     }
     w: ^Window = c.window
+    // `-P style` gives the pane colours of its own, `-g` says what it has (tmux's old form of `set -p window-style`)
+    if style, has := a.value['P'], a.present['P']; has || a.present['g'] {
+        options: ^Options = PaneOptions(w, w.panes[index])
+        if has {
+            if reason, ok = OptionSet(options, "window-style", style); !ok {
+                c.message = reason
+                return false
+            }
+            OptionSet(options, "window-active-style", style)
+        }
+        if a.present['g'] {
+            c.message = strings.clone(OptionText(options, "window-style"), context.temp_allocator)
+        }
+        return true
+    }
     // `-m` marks the pane (or takes the mark off it), `-M` takes off whatever mark there is
     if a.present['m'] || a.present['M'] {
         sv: ^Server = c.session.server
@@ -1405,6 +1420,12 @@ CmdRenameWindow :: proc(c: ^CommandContext, args: []string) -> bool {
     return true
 }
 
+// The window options that a pane may have of its own (tmux's `OPTIONS_TABLE_PANE`); user options too.
+@(private)
+PANE_OPTIONS := [?]string{"allow-passthrough", "allow-rename", "allow-set-title", "alternate-screen", "copy-mode-position-format", "cursor-colour", "cursor-style",
+    "pane-border-format", "pane-colours", "pane-scrollbars-style", "remain-on-exit", "remain-on-exit-format", "scroll-on-clear", "synchronize-panes",
+    "window-active-style", "window-style"}
+
 // The set of options a command works on: `-g` the session's (the global one), else the window's for a window option and the session's for the rest.
 @(private)
 OptionsFor :: proc(c: ^CommandContext, a: ^Arguments, name: string, window_command: bool) -> (set: ^Options, ok: bool) {
@@ -1424,6 +1445,14 @@ OptionsFor :: proc(c: ^CommandContext, a: ^Arguments, name: string, window_comma
     }
     if a.present['g'] {
         return c.session.global, true
+    }
+    if a.present['p'] && (name == "" || strings.has_prefix(name, "@") || slice.contains(PANE_OPTIONS[:], base)) {
+        pane: int
+        pane, ok = TargetPane(c, a)
+        if !ok {
+            return nil, false
+        }
+        return PaneOptions(c.window, c.window.panes[pane]), true
     }
     if window_command || (index >= 0 && (OPTION_TABLE[index].scope == .WINDOW || (OptionIsHook(index) && OPTION_TABLE[index].scope == .PANE))) {
         window: ^Window
@@ -1480,6 +1509,12 @@ CmdSetOption :: proc(c: ^CommandContext, name: string, args: []string) -> bool {
             OptionUnset(set, base)
         } else if OptionIsSet(set, base) {
             OptionSet(set, option, "")                   // one item of an array
+        }
+        // `-U`: a window option goes from the panes of the window too
+        if a.present['U'] && !a.present['g'] && slice.contains(PANE_OPTIONS[:], base) && c.window != nil {
+            for pane in c.window.panes[:c.window.count] {
+                OptionUnset(PaneOptions(c.window, pane), base)
+            }
         }
         OptionChanged(c, base)
         return true
@@ -2914,4 +2949,58 @@ OptionEffectsTest :: proc(t: ^testing.T) {
     WindowActive(w).exited = true
     ServerPump(&sv)
     testing.expect_value(t, sv.count, 0)
+}
+
+// `set-option -p`: a pane has options of its own over its window's, they go where the pane goes.
+@(test)
+PaneOptionsTest :: proc(t: ^testing.T) {
+    when ODIN_OS == .Windows {
+        command: []string = {"cmd", "/c", "ping -n 30 127.0.0.1 >nul"}
+    } else {
+        command: []string = {"/bin/sh", "-c", "sleep 30"}
+    }
+    sv: Server
+    ServerInit(&sv, context.allocator)
+    sv.command, sv.history_lines = command, 10
+    defer ServerDestroy(&sv)
+    bindings: Bindings
+    c: CommandContext = {server = &sv, bindings = &bindings}
+    Run :: proc(t: ^testing.T, c: ^CommandContext, text: string, location := #caller_location) -> string {
+        testing.expect(t, CommandRunText(c, text), c.message, loc = location)
+        return c.message
+    }
+    Run(t, &c, "new-session -d -x 40 -y 10 -s work")
+    s: ^Session = sv.sessions[0]
+    c.session, c.home, c.window = s, s, s.current
+    Run(t, &c, "split-window")
+    w: ^Window = s.current
+    Run(t, &c, "set -p -t 0 remain-on-exit on")
+    Run(t, &c, "set -p -t 0 @who first")
+    testing.expect(t, OptionNumber(PaneOptions(w, w.panes[0]), "remain-on-exit") != 0)
+    testing.expect_value(t, OptionNumber(PaneOptions(w, w.panes[1]), "remain-on-exit"), 0)
+    testing.expect_value(t, OptionNumber(&w.options, "remain-on-exit"), 0)
+    testing.expect_value(t, Run(t, &c, "show -pv -t 0 @who"), "first")
+    testing.expect_value(t, Run(t, &c, "display -p -t 0 '#{@who}:#{remain-on-exit}'"), "first:on")
+    testing.expect_value(t, Run(t, &c, "display -p -t 1 '#{@who}:#{remain-on-exit}'"), ":off")
+    // an option that is not a pane's keeps its own place
+    Run(t, &c, "set -p -t 0 automatic-rename off")
+    testing.expect_value(t, OptionNumber(&w.options, "automatic-rename"), 0)
+
+    // both panes have to have `synchronize-panes`
+    Run(t, &c, "set -p -t 0 synchronize-panes on")
+    testing.expect_value(t, len(WindowTyped(w, w.panes[0])), 1)
+    Run(t, &c, "set -p -t 1 synchronize-panes on")
+    testing.expect_value(t, len(WindowTyped(w, w.panes[0])), 2)
+    Run(t, &c, "set -wU synchronize-panes")
+    testing.expect_value(t, len(WindowTyped(w, w.panes[0])), 1)
+
+    Run(t, &c, "select-pane -t 0 -P bg=red")
+    testing.expect_value(t, Run(t, &c, "select-pane -t 0 -g"), "bg=red")
+    testing.expect_value(t, OptionText(PaneOptions(w, w.panes[0]), "window-active-style"), "bg=red")
+
+    // the pane takes them along to a window of its own
+    Run(t, &c, "break-pane -d -s 0")
+    testing.expect_value(t, len(s.windows[1].panes[:s.windows[1].count]), 1)
+    moved: ^Window = s.windows[1]
+    testing.expect_value(t, OptionText(PaneOptions(moved, moved.panes[0]), "@who"), "first")
 }

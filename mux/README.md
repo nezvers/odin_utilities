@@ -112,6 +112,8 @@ For scripts: `capture-pane` (`-p -e -J -N -C -S -E -b -a`, output as tmux's, but
 
 New panes run `default-command` when it is set, in `default-shell` when that is set (also PowerShell on Windows), else the system's shell. What a command bound to a key prints opens over the pane (`q` closes it); a notice stays in the status line for `display-time` milliseconds or until a key. The border of a marked pane is in reverse video.
 
+`set -p` gives a pane options of its own over its window's (`remain-on-exit`, `window-style`, `synchronize-panes`, `allow-rename`, `scroll-on-clear`, `cursor-style`, `pane-border-format`, `@name` and the like), and they go with the pane when it moves. `select-pane -P bg=red` colours one pane. As in tmux, a pane takes what is typed into another only when both have `synchronize-panes`.
+
 A bell in a window you are not looking at marks it with `!` in the status line (`monitor-bell`, on). `set -g monitor-activity on` marks output with `#`, `set -w monitor-silence 30` a quiet window with `~`; `prefix M-n` and `M-p` go to the next and previous marked one. `bell-action`, `activity-action`, `silence-action` and `visual-bell`, `visual-activity`, `visual-silence` work as in tmux.
 
 `prefix <` opens tmux's window menu and `prefix >` its pane menu (the right button on a window's name or on a pane too: hold it, move to an item, let go). `display-menu [-T title] [-x place] [-y place] name key command ...` makes menus of your own, and `respawn-pane -k` / `respawn-window -k` start a pane's program anew. Not in the menus: tmux's items about the word and the link under the mouse. A right click acts on the pane or window it is on by selecting it first.

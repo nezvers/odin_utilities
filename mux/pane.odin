@@ -35,6 +35,7 @@ Pane :: struct {
     pipe: ^PanePipe,                                     // `pipe-pane`: where its output goes too
     rename_seen: int,                                    // `vt.rename_version` when the window looked
     active_point: int,                                   // when the pane last became the active one of its window (bigger is later), what picks among neighbours
+    options: Options,                                    // `set-option -p`; read through `PaneOptions`
 }
 
 PANE_REPLIES :: 256
@@ -44,6 +45,7 @@ PANE_CLUSTERS :: 512                                     // different characters
 // the shell.
 PaneOpen :: proc(p: ^Pane, id: int, command: []string, columns: int, rows: int, history_lines: int, allocator: mem.Allocator, start: PaneStart = {}) -> bool {
     p^ = {id = id, allocator = allocator, history_lines = history_lines}
+    OptionsInit(&p.options, nil, allocator)
     p.cells = make([]tui.Cell, 2 * columns * rows, allocator)
     p.history = make([]tui.Cell, history_lines * columns, allocator)
     p.replies = make([]byte, PANE_REPLIES, allocator)
@@ -65,6 +67,7 @@ PaneOpen :: proc(p: ^Pane, id: int, command: []string, columns: int, rows: int, 
 PaneFree :: proc(p: ^Pane) {
     CopyModeLeave(p)
     PanePipeClose(p)
+    OptionsDestroy(&p.options)
     delete(p.cells, p.allocator)
     delete(p.history, p.allocator)
     delete(p.replies, p.allocator)

@@ -897,6 +897,18 @@ WindowName :: proc(w: ^Window) -> string {
     return w.panes[w.active].name
 }
 
+// Where `#{option}` looks: the pane of the format, else the active one of the window, else the session.
+@(private)
+FormatOptions :: proc(ctx: FormatContext, w: ^Window, s: ^Session) -> ^Options {
+    if w == nil {
+        return &s.options
+    }
+    if w.count == 0 {
+        return &w.options
+    }
+    return PaneOptions(w, w.panes[ctx.pane if ctx.pane >= 0 && ctx.pane < w.count else w.active])
+}
+
 // The value of a variable (`ok` false: there is none by that name). Options are variables too (`#{base-index}`, `#{@user}`).
 FormatFind :: proc(ctx: FormatContext, name: string) -> (value: string, ok: bool) {
     s: ^Session = ctx.session
@@ -1118,17 +1130,17 @@ FormatFind :: proc(ctx: FormatContext, name: string) -> (value: string, ok: bool
         case "history_bytes":
             return "0", true                              // tmux counts the bytes of its grid lines: not the same here
         case "pane_synchronized":
-            return Flag(OptionNumber(&w.options, "synchronize-panes") != 0), true
+            return Flag(OptionNumber(PaneOptions(w, p), "synchronize-panes") != 0), true
         case "pane_input_off":
             return "0", true
         }
     }
     if strings.has_prefix(name, "@") {
-        text: string = OptionText(&w.options if w != nil else &s.options, name) if (w != nil || s != nil) else ""
+        text: string = OptionText(FormatOptions(ctx, w, s), name) if (w != nil || s != nil) else ""
         return text, text != ""
     }
     if s != nil && OptionFind(name) >= 0 {
-        text, found := OptionShow(&w.options if w != nil else &s.options, name)
+        text, found := OptionShow(FormatOptions(ctx, w, s), name)
         // a flag is a number in a format, so that `#{?synchronize-panes,...}` asks it
         if found && OPTION_TABLE[OptionFind(name)].kind == .FLAG {
             return Flag(text == "on"), true

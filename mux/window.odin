@@ -63,6 +63,12 @@ WindowInit :: proc(w: ^Window, columns: int, rows: int, command: []string, histo
     return true
 }
 
+// The options of a pane, over those of the window it is in now (a pane may have moved since the last time).
+PaneOptions :: proc(w: ^Window, p: ^Pane) -> ^Options {
+    p.options.parent = &w.options
+    return &p.options
+}
+
 WindowActive :: proc(w: ^Window) -> ^Pane {
     return w.panes[w.active] if w.count > 0 else nil
 }
@@ -332,12 +338,13 @@ WindowPump :: proc(w: ^Window) -> bool {
     changed: bool
     for i in 0 ..< w.count {
         pane: ^Pane = w.panes[i]
-        pane.vt.title_locked = OptionNumber(&w.options, "allow-set-title") == 0
-        pane.vt.scroll_on_clear = OptionNumber(&w.options, "scroll-on-clear") != 0
+        options: ^Options = PaneOptions(w, pane)
+        pane.vt.title_locked = OptionNumber(options, "allow-set-title") == 0
+        pane.vt.scroll_on_clear = OptionNumber(options, "scroll-on-clear") != 0
         changed = PanePump(pane) || changed
         if pane.rename_seen != pane.vt.rename_version {
             pane.rename_seen = pane.vt.rename_version    // one that came while it was not allowed stays ignored
-            if OptionNumber(&w.options, "allow-rename") != 0 {
+            if OptionNumber(options, "allow-rename") != 0 {
                 WindowProgramRename(w, vt_lib.VtRename(&pane.vt))
             }
         }
@@ -395,9 +402,10 @@ WindowDraw :: proc(s: ^Session, w: ^Window, t: ^tui.Tui, origin_x: int, origin_y
 @(private)
 PaneColoursDraw :: proc(s: ^Session, w: ^Window, index: int, t: ^tui.Tui, r: tui.Rect) {
     ctx: FormatContext = {s, w, index}
-    style: tui.Style = StyleOption(&w.options, ctx, "window-style", {})
+    options: ^Options = PaneOptions(w, w.panes[index])
+    style: tui.Style = StyleOption(options, ctx, "window-style", {})
     if index == w.active {
-        active: tui.Style = StyleOption(&w.options, ctx, "window-active-style", {})
+        active: tui.Style = StyleOption(options, ctx, "window-active-style", {})
         style.fg = active.fg if active.fg != tui.COLOR_DEFAULT else style.fg
         style.bg = active.bg if active.bg != tui.COLOR_DEFAULT else style.bg
     }
@@ -412,9 +420,9 @@ PaneColoursDraw :: proc(s: ^Session, w: ^Window, index: int, t: ^tui.Tui, r: tui
 WindowTyped :: proc(w: ^Window, target: ^Pane) -> []^Pane {
     list: [dynamic]^Pane = make([dynamic]^Pane, context.temp_allocator)
     append(&list, target)
-    if OptionNumber(&w.options, "synchronize-panes") != 0 && !w.zoomed {
+    if OptionNumber(PaneOptions(w, target), "synchronize-panes") != 0 && !w.zoomed {
         for pane in w.panes[:w.count] {
-            if pane != target && pane.copy == nil && !pane.clock {
+            if pane != target && pane.copy == nil && !pane.clock && OptionNumber(PaneOptions(w, pane), "synchronize-panes") != 0 {
                 append(&list, pane)
             }
         }
