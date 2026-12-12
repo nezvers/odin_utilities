@@ -80,6 +80,7 @@ verbose: bool                            // --verbose: also what happens by itse
 auto_reconnect: bool
 reopen_requested: bool
 remembered_group: string                // the group of the last run, filled into the settings page (nothing is joined by itself)
+remembered_password: string             // of that group
 relay_wanted: bool                       // find the others over the internet through a DERP relay (the number is picked when the group is joined)
 current: ai.MessengerConfig              // what the channel is opened with now; `--name`, `--group` and `--password` typed change it
 idle: bool                               // no group: the program runs, the messenger is not open (started without a group, or `--leave`)
@@ -543,7 +544,10 @@ main :: proc() {
             config.role = SETTINGS_ROLE_VALUES[stored.role]
             config.lan, config.use_stun, config.auto_accept = stored.lan, stored.stun, stored.accept
             use_derp, auto_reconnect, verbose = stored.relay, stored.rejoin, stored.verbose
-            remembered_group = stored.group
+            remembered_group, remembered_password = stored.group, stored.password
+            if config.password == "" {                   // AMSG_PASSWORD goes first
+                config.password = stored.password
+            }
             agent_pick = {choice = int(stored.agent_choice), command = stored.agent_command, model = stored.agent_model}
             for i := min(stored.group_count, GROUPS_KEPT) - 1; i >= 0; i -= 1 {
                 ChannelSeen(stored.groups[i])             // oldest first, so the newest ends in front
@@ -1117,6 +1121,14 @@ ChangeGroup :: proc(m: ^ai.Messenger, line: string) {
         current.channel = strings.clone(value)
         ChannelSeen(current.channel)
         StoredRememberGroup(current.channel)
+        // the remembered password belongs to its group: another one does not get it
+        if current.channel == remembered_group && current.password == "" {
+            current.password = remembered_password
+        } else if current.channel != remembered_group && current.password == remembered_password {
+            current.password = ""
+        }
+        launch.messenger.password = current.password
+        StoredRememberPassword(current.channel, current.password)
         launch.messenger.channel = current.channel
         if idle {
             m.config.name = current.name
@@ -1124,6 +1136,7 @@ ChangeGroup :: proc(m: ^ai.Messenger, line: string) {
     case "--password":
         current.password = strings.clone(value)
         launch.messenger.password = current.password
+        StoredRememberPassword(current.channel, current.password)
         if idle {
             Info("the password is set for the next group")
             return

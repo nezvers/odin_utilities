@@ -1413,6 +1413,7 @@ SettingsApply :: proc() -> bool {
     launch.messenger = current
     launch.auto_reconnect, launch.verbose, launch.relay = auto_reconnect, verbose, relay_wanted
     remembered_group = strings.clone(group)               // the field's text changes with typing
+    remembered_password = strings.clone(password)
     if session != nil {
         now: i64 = p2p.LinkNow()
         if control != ai.RemoteNames(session) {
@@ -1429,6 +1430,7 @@ SettingsApply :: proc() -> bool {
     stored: Stored = {
         name = name, group = group, role = u8(role), lan = s.lan, stun = s.stun, relay = s.relay, accept = s.accept, rejoin = s.rejoin, verbose = s.verbose,
         agent_choice = u8(agent_pick.choice), agent_command = agent_pick.command, agent_model = agent_pick.model,
+        password = StoredPassword(password),
     }
     for known in channels_seen {
         if known != "" && stored.group_count < GROUPS_KEPT {
@@ -2677,6 +2679,8 @@ ScreenSettingsSessionTest :: proc(t: ^testing.T) {
     testing.expect(t, session.config.agent_allow_all && session.config.allow_remote)
     testing.expect(t, session.embed.allow == .EDIT && session.config.listen == .ALL)
     testing.expect_value(t, current.password, "a long password")
+    kept, kept_found := StoredLoad(context.temp_allocator)
+    testing.expect(t, kept_found && kept.password == "a long password")
     testing.expect(t, reopen_requested)                  // the password changed: the group is joined again with it
     // the grants are not written to the settings file
     stored, found := StoredLoad(context.temp_allocator)

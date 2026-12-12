@@ -7,7 +7,7 @@ import "core:sync"
 import "core:testing"
 import "../../../serial"
 
-// What the settings page remembers between runs (never the password), kept with `serial`: a checksummed file with one versioned chunk, so a
+// What the settings page remembers between runs (with the password of the group, readable by this user only), kept with `serial`: a checksummed file with one versioned chunk, so a
 // damaged or newer file is dropped instead of half read. The file is used when the program starts with no arguments (with arguments the command
 // line is the whole truth); it is written whenever the page is applied.
 
@@ -31,6 +31,7 @@ Stored :: struct {
     group_count: int,
     agent_choice: u8,                                    // version 3: the model menu of the agent page (0 default, 1..3 Claude Code models, 4 custom)
     agent_command, agent_model: string,                  // of the custom agent
+    password: string,                                    // version 4: of `group`
 }
 
 // The folder of the settings, the permissions rules and the history of typed lines: the first that applies of
@@ -69,7 +70,7 @@ StoredBytes :: proc(stored: Stored, buffer: []byte) -> []byte {
     writer: serial.Writer
     serial.WriterInit(&writer, buffer)
     serial.FileBegin(&writer)
-    serial.ChunkBegin(&writer, SETTINGS_TAG, 3)
+    serial.ChunkBegin(&writer, SETTINGS_TAG, 4)
     serial.WriteString(&writer, stored.name)
     serial.WriteString(&writer, stored.group)
     serial.WriteU8(&writer, stored.role)
@@ -87,6 +88,7 @@ StoredBytes :: proc(stored: Stored, buffer: []byte) -> []byte {
     serial.WriteU8(&writer, stored.agent_choice)
     serial.WriteString(&writer, stored.agent_command)
     serial.WriteString(&writer, stored.agent_model)
+    serial.WriteString(&writer, stored.password)
     serial.ChunkEnd(&writer)
     return serial.FileEnd(&writer)
 }
@@ -98,7 +100,7 @@ StoredFrom :: proc(data: []byte) -> (stored: Stored, ok: bool) {
         return
     }
     version, payload, found := serial.ChunkFind(file, SETTINGS_TAG)
-    if !found || version < 1 || version > 3 {
+    if !found || version < 1 || version > 4 {
         return
     }
     stored.name = serial.ReadString(&payload)
@@ -118,6 +120,9 @@ StoredFrom :: proc(data: []byte) -> (stored: Stored, ok: bool) {
         stored.agent_command = serial.ReadString(&payload)
         stored.agent_model = serial.ReadString(&payload)
     }
+    if version >= 4 {
+        stored.password = serial.ReadString(&payload)
+    }
     return stored, serial.ReaderOk(&payload) && stored.role <= 2
 }
 
@@ -136,6 +141,7 @@ StoredLoad :: proc(allocator := context.allocator) -> (stored: Stored, ok: bool)
     stored.group = strings.clone(stored.group, allocator)
     stored.agent_command = strings.clone(stored.agent_command, allocator)
     stored.agent_model = strings.clone(stored.agent_model, allocator)
+    stored.password = strings.clone(stored.password, allocator)
     for i in 0 ..< stored.group_count {
         stored.groups[i] = strings.clone(stored.groups[i], allocator)
     }
@@ -151,17 +157,35 @@ StoredSave :: proc(stored: Stored) -> bool {
     if !os.exists(folder) && os.make_directory_all(folder) != nil {
         return false
     }
-    buffer: [1024]byte
+    buffer: [4096]byte
     bytes: []byte = StoredBytes(stored, buffer[:])
     if bytes == nil {
         return false
     }
     path: string = Join(folder, SETTINGS_FILE)
     part: string = strings.concatenate({path, ".part"}, context.temp_allocator)
-    if os.write_entire_file(part, bytes) != nil {
+    if os.write_entire_file(part, bytes, {.Read_User, .Write_User}) != nil {   // it holds a password
         return false
     }
     return os.rename(part, path) == nil
+}
+
+// What of a password goes into the file: one that came from the environment was put there to stay off the disk.
+StoredPassword :: proc(password: string) -> string {
+    return "" if password == os.get_env("AMSG_PASSWORD", context.temp_allocator) else password
+}
+
+// The group and its password, typed while running; everything else in the file stays.
+StoredRememberPassword :: proc(group: string, password: string) -> bool {
+    if group == "" || StoredPassword(password) == "" {
+        return false
+    }
+    stored, found := StoredLoad(context.temp_allocator)
+    if !found {
+        stored = {lan = true}
+    }
+    stored.group, stored.password = group, password
+    return StoredSave(stored)
 }
 
 // Adds a group to the front of the remembered ones and leaves everything else in the file as it is (no file yet: the usual defaults, the network on).
@@ -245,5 +269,10 @@ StoredFileTest :: proc(t: ^testing.T) {
     testing.expect_value(t, stored.group_count, 2)
     testing.expect_value(t, stored.groups[0], "lab")
     testing.expect_value(t, stored.groups[1], "camp")
+    // a typed password is kept with its group
+    testing.expect(t, StoredRememberPassword("camp", "a long password"))
+    stored, ok = StoredLoad(context.temp_allocator)
+    testing.expect(t, ok && stored.group == "camp" && stored.password == "a long password" && stored.name == "bob")
+    testing.expect(t, !StoredRememberPassword("", "other"))
     testing.expect(t, !os.exists(Join(folder, "settings.bin.part")))
 }
