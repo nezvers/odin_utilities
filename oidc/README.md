@@ -14,7 +14,7 @@ OpenID Connect for programs written in Odin: sign a person in with any provider 
 ```odin
 login: ^oidc.Login = new(oidc.Login)
 oidc.LoginBegin(login, {issuer = "https://auth.example.com", client_id = "my-client"})   // discovers the provider, listens on 127.0.0.1, builds login.url
-oidc.LoginOpenBrowser(login)                                                              // or show oidc.LoginUrl(login)
+oidc.LoginOpenBrowser(login)                                                              // and always show oidc.LoginUrl(login): a cold browser takes seconds
 for oidc.LoginPoll(login) == .WAITING { /* a frame of the program */ }                    // no thread: the browser's request is accepted without blocking
 if login.state == .DONE { use(login.tokens.id_token, login.claims.subject) }              // the ID token is verified: signature, issuer, audience, expiry, nonce
 ```
