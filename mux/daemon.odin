@@ -880,8 +880,8 @@ DaemonStep :: proc(d: ^Daemon, redraw_all: bool) -> bool {
                 DaemonCopy(d, client)
             }
             if client.ctx.home != nil {
-                // the option can change at any time, also by a command typed in a shell
-                wanted: bool = OptionNumber(&client.ctx.home.options, "mouse") != 0
+                // the option and what the pane's program asks for can change at any time
+                wanted: bool = ClientWantsMouse(&client.ctx)
                 if wanted != client.mouse {
                     client.mouse = wanted
                     WireSend(&client.wire, .MOUSE_MODE, {u8(wanted)})
