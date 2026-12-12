@@ -24,7 +24,14 @@ ViewState :: enum {
     ACTIVE,
 }
 
+SHARE_HISTORY_MAX :: 12 * 1024           // bytes of the recent conversation that a joining member gets
+SHARE_HISTORY_LINES :: 32                // and at most this many pieces of it: the viewer queues what it shows
+
 Share :: struct {
+    // the recent conversation of your agent, oldest first: [SessionOutKind u8][length u16][text] per piece, kept whether anyone looks or not
+    history: [SHARE_HISTORY_MAX]byte,
+    history_length: int,
+    history_count: int,
     // the person of the agent
     names: [EMBED_NAMES][NAME_MAX]byte,  // standing: whoever of these joins may
     name_lengths: [EMBED_NAMES]int,
@@ -157,8 +164,56 @@ ShareSees :: proc(s: ^Session, member: u8) -> bool {
     return s.share.viewing[member] && strings.equal_fold(MessengerName(s.m, member), string(s.share.viewer[member][:s.share.viewer_length[member]]))
 }
 
+// A new conversation: what was before is nobody's to see.
+ShareForget :: proc(s: ^Session) {
+    s.share.history_length, s.share.history_count = 0, 0
+}
+
+// Keeps a piece of the conversation; the oldest goes when there is no room.
+@(private)
+ShareRemember :: proc(s: ^Session, kind: SessionOutKind, text: string) {
+    h: ^Share = &s.share
+    count: int = min(len(text), SESSION_OUT_MAX)
+    for count > 0 && count < len(text) && text[count] & 0xC0 == 0x80 {
+        count -= 1                                       // not in the middle of a character
+    }
+    for h.history_count > 0 && (h.history_count >= SHARE_HISTORY_LINES || h.history_length + 3 + count > SHARE_HISTORY_MAX) {
+        oldest: int = 3 + int(h.history[1]) + int(h.history[2]) << 8
+        h.history_length = copy(h.history[:], h.history[oldest:h.history_length])
+        h.history_count -= 1
+    }
+    h.history[h.history_length] = u8(kind)
+    h.history[h.history_length + 1] = u8(count)
+    h.history[h.history_length + 2] = u8(count >> 8)
+    copy(h.history[h.history_length + 3:], text[:count])
+    h.history_length += 3 + count
+    h.history_count += 1
+}
+
+// The recent conversation, for a member who just joined.
+@(private)
+ShareRecap :: proc(s: ^Session, member: u8) {
+    h: ^Share = &s.share
+    if h.history_count == 0 {
+        return
+    }
+    EmbedPost(s, member, .SHARE_SHOW, u32(SessionOutKind.INFO), "earlier in this conversation:")
+    for at := 0; at < h.history_length; {
+        count: int = int(h.history[at + 1]) + int(h.history[at + 2]) << 8
+        EmbedPost(s, member, .SHARE_SHOW, u32(h.history[at]), string(h.history[at + 3:][:count]))
+        at += 3 + count
+    }
+    EmbedPost(s, member, .SHARE_SHOW, u32(SessionOutKind.INFO), "that was the earlier part, from here on it is live")
+}
+
 // What the person sees of their agent goes to the viewers too.
 ShareShow :: proc(s: ^Session, kind: SessionOutKind, text: string, except := UNKNOWN_ID) {
+    #partial switch kind {
+    case .ASKED, .REPLY, .ACTION, .OUTPUT, .INTERRUPTED:
+        ShareRemember(s, kind, text)
+    case .WRITTEN:
+        ShareRemember(s, .REPLY, text)                   // whoever reads it later saw no fragments
+    }
     for id in 0 ..< MAX_MEMBERS {
         member: u8 = u8(id)
         if member == except || !ShareSees(s, member) {
@@ -216,10 +271,12 @@ ShareAdmit :: proc(s: ^Session, member: u8) {
     name: string = MessengerName(s.m, member)
     s.share.proving[member] = false
     s.share.viewing[member] = true
-    s.share.broken[member] = false
+    // joining in the middle of a text: its later fragments mean nothing, the whole of it is shown when it is written
+    s.share.broken[member] = AgentRunning(&s.agent) && AgentBusy(&s.agent)
     s.share.told[member] = {}
     s.share.viewer_length[member] = copy(s.share.viewer[member][:], name)
     EmbedPost(s, member, .SHARE_JOINED, 0, string(s.running_model[:s.running_model_length]) if AgentRunning(&s.agent) else "")
+    ShareRecap(s, member)
     SessionNote(s, .INFO, fmt.tprintf("%s sees your agent now and can type to it (--unshare %s ends that)", name, name))
 }
 
@@ -418,6 +475,25 @@ ShareMessage :: proc(s: ^Session, from: u8, type: EmbedType, job: u32, message: 
 
 // bob joins alice's agent: not without the access; then both see the answer, his line reaches the agent with his name, and the access goes back.
 @(test)
+ShareHistoryTest :: proc(t: ^testing.T) {
+    s: ^Session = new(Session)
+    defer free(s)
+    for i in 0 ..< SHARE_HISTORY_LINES + 5 {
+        ShareRemember(s, .ASKED, fmt.tprintf("line %d", i))
+    }
+    testing.expect_value(t, s.share.history_count, SHARE_HISTORY_LINES)
+    testing.expect_value(t, string(s.share.history[3:9]), "line 5")          // the oldest went
+    long: string = strings.repeat("x", SESSION_OUT_MAX + 100, context.temp_allocator)
+    for _ in 0 ..< 20 {
+        ShareRemember(s, .REPLY, long)
+    }
+    testing.expect(t, s.share.history_length <= SHARE_HISTORY_MAX)
+    testing.expect_value(t, s.share.history_count, SHARE_HISTORY_MAX / (3 + SESSION_OUT_MAX))
+    ShareForget(s)
+    testing.expect_value(t, s.share.history_count, 0)
+}
+
+@(test)
 ShareTest :: proc(t: ^testing.T) {
     pair: EmbedPair
     defer EmbedPairClose(&pair)
@@ -438,6 +514,11 @@ ShareTest :: proc(t: ^testing.T) {
     }))
     testing.expect(t, NoteHas(bob, "not shared with you"))
 
+    // what was said before anyone joined
+    testing.expect(t, SessionLine(owner.session, "before the join", p2p.LinkNow()))
+    testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
+        return NoteHasWrapped(nodes[1], "echo: [pc] before the join") && !AgentBusy(&nodes[1].session.agent)
+    }))
     message, ok = ShareGrant(owner.session, "alice")
     testing.expect(t, ok, message)
     message, ok = ShareJoin(bob.session, "pc")
@@ -446,6 +527,11 @@ ShareTest :: proc(t: ^testing.T) {
         return nodes[0].session.share.view == .ACTIVE
     }))
     testing.expect_value(t, ShareViewers(owner.session), "alice")
+    testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
+        return NoteHas(nodes[0], "from here on it is live")
+    }))
+    testing.expect(t, NoteHas(bob, "pc: before the join"))
+    testing.expect(t, NoteHasWrapped(bob, "echo: [pc] before the join"))
 
     // what the viewer types: to the agent with their name, never as a slash command; the answer shows on both
     testing.expect(t, SessionLine(bob.session, "/compact now", p2p.LinkNow()))
