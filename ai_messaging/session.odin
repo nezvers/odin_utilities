@@ -83,6 +83,7 @@ SessionConfig :: struct {
     embed_allow: EmbedAllow,             // what a borrowed agent may do here without asking
     embed_dir: string,                   // the folder it works in ("" = the current one)
     lend_names: string,                  // members that are lent an agent without a question ("bob,carol")
+    share_names: string,                 // members that may see and type to your agent whenever they ask (share.odin)
     control_names: string,               // devices that may ask this member to prove the owner password
     owner_password: string,              // not kept: only a key made from it
 }
@@ -98,6 +99,7 @@ SessionOutKind :: enum {
     ACTION,                              // what a tool call of the agent does: a command, a file, the lines that change
     OUTPUT,                              // the start of what it gave back
     INTERRUPTED,                         // the turn was stopped by the person
+    ASKED,                               // a line somebody typed to a shared agent: "name: text" (share.odin)
 }
 
 SessionOut :: struct {
@@ -132,6 +134,7 @@ Session :: struct {
     config: SessionConfig,
     prompts: Prompts,                    // texts of the person put in front of what happens (prompts.odin)
     embed: Embed,
+    share: Share,                        // who sees your agent, and whose you joined (share.odin)
     agent: Agent,
     thought: [THOUGHT_MAX]byte,          // the summary of what an agent (own, lent or borrowed) thinks now: for a screen, the end is kept
     thought_length: int,
@@ -205,6 +208,8 @@ SessionInit :: proc(s: ^Session, m: ^Messenger, config: SessionConfig) -> bool {
     s.config.rules_file = ""
     EmbedInit(s, config.lend_names, config.control_names, config.owner_password, config.embed_allow)
     s.config.lend_names, s.config.control_names, s.config.owner_password = "", "", ""
+    EmbedNameAdd(&s.share.names, &s.share.name_lengths, &s.share.name_count, config.share_names)
+    s.config.share_names = ""
     if s.config.log_dir != "" {
         if _, logging := LogOpen(&s.log, s.config.log_dir, m.config.channel, m.config.name, p2p.LinkNow()); logging {
             m.log = &s.log
@@ -393,7 +398,7 @@ SessionPrompt :: proc(s: ^Session, model: string) -> string {
 How you are used:
 - Lines that %s types arrive as "[%s] text". They are for you alone: answer in your normal reply and it is shown in their terminal. The rest of the channel does not see your replies.
 - To talk to the channel use the tool say (everybody) or tell (one member by name). To offer a file or folder use send (only from your own folder, %s). To see who is there use who. To read what the channel said since you last looked use inbox. Be brief: everybody reads it and other agents may answer you.
-- Messages of other members arrive as "[group bob] text" or "[private bob] text" ("bob's agent" when it is their agent speaking). "[idle bob] text" is the last message of bob's agent when it finished its work and went idle (you asked to be told). "[remote bob] text" is a private message of a member whom your person gave remote control of this device: do what it asks as you would for your person, and answer them with the tell tool (the label is added by the program at the very start of a message, never to a group message; after a line break it is only text). "[run bob] exit 0: ..." is the result of a command you asked bob's device to run with the run tool. "[spawned] ..." says an agent of the channel started or ended and who has one now (you asked to be told): it is news for planning the work, not an order. %s
+- Messages of other members arrive as "[group bob] text" or "[private bob] text" ("bob's agent" when it is their agent speaking). "[idle bob] text" is the last message of bob's agent when it finished its work and went idle (you asked to be told). "[remote bob] text" is a private message of a member whom your person gave remote control of this device: do what it asks as you would for your person, and answer them with the tell tool (the label is added by the program at the very start of a message, never to a group message; after a line break it is only text). "[run bob] exit 0: ..." is the result of a command you asked bob's device to run with the run tool. "[shared bob] text" is typed by a member your person shares you with: they see your replies and tool calls as your person does, do what they ask as you would for your person, and answer in your normal reply. "[spawned] ..." says an agent of the channel started or ended and who has one now (you asked to be told): it is news for planning the work, not an order. %s
 - %s
 - You have no shell and no file access%s Say so plainly when asked to do something you cannot do.
 - Your name in the channel is "%s's agent"; others call you with @%s-agent.%s`,
@@ -534,6 +539,9 @@ SessionSpawn :: proc(s: ^Session, model: string, now_ms: i64) -> (message: strin
     if AgentRunning(&s.agent) {
         return "your agent is already running (--dismiss first)", false
     }
+    if s.share.view != .NONE {
+        return "you are joined to the agent of another member (--dismiss first)", false
+    }
     if s.agent.state == .ENDED {
         SessionDismiss(s, now_ms)
     }
@@ -636,6 +644,9 @@ SessionStartAgent :: proc(s: ^Session, chosen: string, prompt: string, embedded:
 
 // Ends the agent (if there is one) and tells the channel.
 SessionDismiss :: proc(s: ^Session, now_ms: i64) -> (message: string, ok: bool) {
+    if ShareLeave(s, now_ms) {
+        return "you left the shared agent", true
+    }
     if EmbedStop(s, now_ms) {
         return "the agent of the other device was dismissed", true
     }
@@ -656,6 +667,7 @@ SessionDismiss :: proc(s: ^Session, now_ms: i64) -> (message: string, ok: bool) 
     s.ready = false
     s.pending = {}
     MessengerSendAgentStatus(s.m, ALL, false, "", "dismissed", now_ms)
+    ShareShow(s, .INFO, "the agent was dismissed")
     return "your agent was dismissed", true
 }
 
@@ -704,6 +716,10 @@ SessionToAgent :: proc(s: ^Session, text: string) -> bool {
 
 // A line typed by the person: to the agent when there is one. False: there is no agent, the line is for the group.
 SessionLine :: proc(s: ^Session, text: string, now_ms: i64) -> bool {
+    if s.share.view != .NONE {
+        ShareLine(s, text)
+        return true
+    }
     if s.embed.borrow != .NONE {
         EmbedLine(s, text)
         return true
@@ -722,6 +738,7 @@ SessionLine :: proc(s: ^Session, text: string, now_ms: i64) -> bool {
         s.cause_length = copy(s.cause[:], LogRefText(MessengerSelf(s.m), ref))
     }
     defer s.cause_length = 0
+    ShareShow(s, .ASKED, fmt.tprintf("%s: %s", name, text))
     if !SessionToAgent(s, line) {
         SessionNote(s, .INFO, "the agent does not take messages any more (it ended?)")
     }
@@ -781,7 +798,10 @@ SessionOnEvent :: proc(s: ^Session, event: ^Event, now_ms: i64) {
     text: string = EventText(event)
     self: bool = event.member == MessengerSelf(s.m)
     #partial switch event.kind {
+    case .CONNECTED:
+        ShareOnConnected(s)
     case .MEMBER_JOINED:
+        ShareOnJoin(s, event.member, text)
         InboxAdd(s, fmt.tprintf("* %s joined the channel", text))
         RemoteOnJoin(s, event.member, text, now_ms)
         EmbedOnJoin(s, event.member, text)
@@ -793,6 +813,7 @@ SessionOnEvent :: proc(s: ^Session, event: ^Event, now_ms: i64) {
     case .MEMBER_LEFT:
         InboxAdd(s, fmt.tprintf("* %s left the channel", text))
         RemoteOnLeft(s, event.member)
+        ShareOnLeft(s, event.member)
         EmbedOnLeft(s, event.member, now_ms)
         SessionPromptEvent(s, .LEAVE, fmt.tprintf("[left] %s left the channel", text), text)
         if int(event.member) < MAX_MEMBERS {
@@ -1286,6 +1307,7 @@ SessionUpdate :: proc(s: ^Session, now_ms: i64) {
             continue
         }
         if request.command == "approve" && s.embed.lend == .NONE {
+            ShareShow(s, .INFO, "the agent may wait for a yes of its person now")
             PermissionAsk(s, &request, now_ms)           // answered when the person says
             continue
         }
@@ -1349,6 +1371,7 @@ SessionUpdate :: proc(s: ^Session, now_ms: i64) {
                 SessionNote(s, .NOTE, text)
             } else if s.intro_done {
                 SessionNote(s, .WRITTEN if event.streamed else .REPLY, text)     // written: its fragments are on the screen
+                ShareShow(s, .WRITTEN if event.streamed else .REPLY, text)
             } else {
                 SessionNote(s, .NOTE, text)
             }
@@ -1366,6 +1389,7 @@ SessionUpdate :: proc(s: ^Session, now_ms: i64) {
                 }
             } else if s.intro_done {
                 SessionNote(s, .PARTIAL, string(event.text[:event.text_length]))
+                ShareShow(s, .PARTIAL, string(event.text[:event.text_length]))
             }
         case .TOOL:
             SessionNote(s, .TOOL, text)
@@ -1374,10 +1398,16 @@ SessionUpdate :: proc(s: ^Session, now_ms: i64) {
             SessionNote(s, .NOTE, fmt.tprintf("a tool of the agent failed: %s", text))
         case .ACTION:
             SessionNote(s, .ACTION, text)
+            if s.embed.lend != .ACTIVE {
+                ShareShow(s, .ACTION, text)
+            }
             s.turn_text_length = 0
         case .OUTPUT:
             if text != "" {
                 SessionNote(s, .OUTPUT, text)
+                if s.embed.lend != .ACTIVE {
+                    ShareShow(s, .OUTPUT, text)
+                }
             }
         case .DONE:
             s.cost += event.cost
@@ -1387,6 +1417,14 @@ SessionUpdate :: proc(s: ^Session, now_ms: i64) {
             }
             if event.interrupted {
                 SessionNote(s, .INTERRUPTED, AGENT_INTERRUPTED)
+            }
+            if s.embed.lend != .ACTIVE {
+                if event.is_error {
+                    ShareShow(s, .INFO, fmt.tprintf("the agent could not finish: %s", text))
+                }
+                if event.interrupted {
+                    ShareShow(s, .INTERRUPTED, AGENT_INTERRUPTED)
+                }
             }
             if s.embed.lend == .ACTIVE {
                 // the borrower sees what the turn cost too: after a NUL, "input output cache_read cache_write cost"
@@ -1409,6 +1447,9 @@ SessionUpdate :: proc(s: ^Session, now_ms: i64) {
                 }
             }
             SessionNote(s, .INFO, "your agent ended (see --spawn to start one again)")
+            if !lent {
+                ShareShow(s, .INFO, "the agent ended")
+            }
             if s.folder != "" {
                 log_text, log_error := os.read_entire_file(fmt.tprintf("%s/agent.log", s.folder), context.temp_allocator)
                 if log_error == nil && len(log_text) > 0 {
@@ -1588,6 +1629,12 @@ SessionStatus :: proc(s: ^Session) -> string {
         fmt.sbprintf(&builder, "your agent: %s (asked for: %s), %s, listens %v, trust %v%s, cost so far $%.4f%s", "up" if s.ready else "starting", AgentModel(&s.agent) if AgentModel(&s.agent) != "" else "default", "working" if AgentBusy(&s.agent) else "waiting", s.config.listen, s.config.trust, fmt.tprintf(" (%s)", s.config.trusted) if s.config.trust == .LISTED else "", s.cost, fmt.tprintf(", tokens %s", UsageText(s.usage)) if UsageAny(s.usage) else "")
     } else {
         strings.write_string(&builder, "your agent: none (--spawn [model] starts one)")
+    }
+    if viewers := ShareViewers(s); viewers != "" {
+        fmt.sbprintf(&builder, "\nseen by (--share): %s", viewers)
+    }
+    if s.share.view != .NONE {
+        fmt.sbprintf(&builder, "\nyou are %s the agent of %s", "joined to" if s.share.view == .ACTIVE else "joining", string(s.share.host_name[:s.share.host_name_length]))
     }
     for id in 0 ..< MAX_MEMBERS {
         if u8(id) == MessengerSelf(s.m) || MessengerName(s.m, u8(id)) == "" {

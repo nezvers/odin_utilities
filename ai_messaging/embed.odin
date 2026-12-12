@@ -56,6 +56,12 @@ EmbedType :: enum u8 {
     STATUS,                              // the lender, only after WATCH: "<AgentActivity> <thinking tokens>" of the turn in progress
     THOUGHT,                             // the lender, only after WATCH: a fragment of the summary of its thinking
     INTERRUPT,                           // the person's side: stop the turn in progress
+    SHARE_OFFER,                         // share.odin: the person of an agent to a member: you may join it
+    SHARE_JOIN,                          // a member asks to see the agent
+    SHARE_JOINED,                        // they do (the text is its model, empty when none runs)
+    SHARE_SHOW,                          // to a viewer: something of the agent (`job` is the SessionOutKind)
+    SHARE_SAY,                           // a viewer types to the agent
+    SHARE_END,                           // either side: the view is over, and why
 }
 
 EmbedAllow :: enum {
@@ -257,6 +263,7 @@ EmbedInit :: proc(s: ^Session, lend_names: string, control_names: string, owner_
 EmbedShutdown :: proc(s: ^Session, now_ms: i64) {
     EmbedStop(s, now_ms)
     EmbedLendEnd(s, "the program of the lender ended", now_ms)
+    ShareShutdown(s, now_ms)
     EmbedFlush(s, now_ms)
     delete(s.embed.folder)
     s.embed.folder = ""
@@ -343,6 +350,8 @@ EmbedMessage :: proc(s: ^Session, from: u8, type: EmbedType, job: u32, message: 
     lent: bool = e.lend == .ACTIVE && from == e.guest
     switch type {
     case .NONE:
+    case .SHARE_OFFER, .SHARE_JOIN, .SHARE_JOINED, .SHARE_SHOW, .SHARE_SAY, .SHARE_END:
+        ShareMessage(s, from, type, job, message)
     case .BUILD:
         e.peer_build_from = from
         e.peer_build_length = copy(e.peer_build[:], RemoteCleanLine(message))
@@ -503,9 +512,11 @@ EmbedCheckProof :: proc(s: ^Session, from: u8, message: string, now_ms: i64) {
             EmbedPost(s, from, .REFUSE, 0, "wrong owner password")
             e.lend = .NONE
         }
+        ShareOnProof(s, from, false)
         return
     }
     e.proved[from] = true
+    ShareOnProof(s, from, true)
     if RemoteNameListed(s, name) {
         RemoteGrantListed(s, from, name, now_ms)
     }
@@ -528,6 +539,9 @@ EmbedStart :: proc(s: ^Session, name: string, model: string, now_ms: i64) -> (me
     }
     if AgentRunning(&s.agent) || e.lend != .NONE {
         return "you have an agent of your own running (--dismiss first)", false
+    }
+    if s.share.view != .NONE {
+        return "you are joined to the agent of another member (--dismiss first)", false
     }
     if !AgentModelValid(model) || strings.has_prefix(model, "-") {
         return "that is not a model name", false
@@ -1351,7 +1365,7 @@ EmbedProofTest :: proc(t: ^testing.T) {
 
 // Two members, each in a folder of their own: alice borrows the agent of pc. The agent is the stand-in (tool/fakeagent), its tool calls go
 // through the real control door and the channel to alice's folder.
-@(private = "file")
+@(private)
 EmbedPair :: struct {
     nodes: [2]^Node,
     folder: string,
@@ -1359,7 +1373,7 @@ EmbedPair :: struct {
     there: string,                       // pc's agent folder
 }
 
-@(private = "file")
+@(private)
 EmbedPairOpen :: proc(t: ^testing.T, pair: ^EmbedPair, tag: string, alice: SessionConfig, pc: SessionConfig) -> bool {
     fake: string = FakeAgent()
     testing.expect(t, fake != "")
@@ -1392,7 +1406,7 @@ EmbedPairOpen :: proc(t: ^testing.T, pair: ^EmbedPair, tag: string, alice: Sessi
     })
 }
 
-@(private = "file")
+@(private)
 EmbedPairClose :: proc(pair: ^EmbedPair) {
     for node in pair.nodes {
         if node != nil {
