@@ -81,6 +81,9 @@ TuiNativeBackend :: proc(state: ^NativeBackend) -> Backend {
         suspend = PosixSuspend,
         mouse = proc(state: rawptr, on: bool) {},
         resumed = PosixResumed,
+        basic_glyphs = proc(state: rawptr) -> bool {
+            return false
+        },
         legacy = proc(state: rawptr) -> bool {
             return false
         },
