@@ -29,6 +29,8 @@ Arg :: struct {
     names: bool,                                         // the name in use and the one of the user account
     asked: bool,                                         // the commands the agent asked about lately and the rules offered for them
     rest: bool,                                          // the word is the rest of the line (a rule has spaces in it)
+    optional: bool,                                      // the command does without it: Enter on an empty word sends the line
+    free: bool,                                          // free text may stand here: Enter takes a candidate only after Tab or the arrows
     help: string,                                        // shown when nothing is typed yet and there is nothing to list
 }
 
@@ -83,15 +85,15 @@ SPECS := []Spec{
     {"--no-compact", "the boxes and drawing characters again", {}},
     {"--verbose", "show everything, or be quiet again", {}},
     {"--help", "the commands", {}},
-    {"--get-config", "one line that starts amsg as it is set now", {{values = SHELLS}}},
-    {"--spawn", "start your agent: --spawn [model], or ask a member's: --spawn bob [model]", {{values = MODELS, members = true}, {values = MODELS}}},
-    {"--dismiss", "end your agent, or ask a member to end theirs", {{members = true}}},
+    {"--get-config", "one line that starts amsg as it is set now", {{values = SHELLS, optional = true}}},
+    {"--spawn", "start your agent: --spawn [model], or ask a member's: --spawn bob [model]", {{values = MODELS, members = true, optional = true}, {values = MODELS, optional = true}}},
+    {"--dismiss", "end your agent, or ask a member to end theirs", {{members = true, optional = true}}},
     {"--agents", "yours and who else has one", {}},
     {"--listen", "what the channel passes to your agent", {{values = LISTEN}}},
     {"--trust", "how far your agent believes other members", {{values = TRUST, members = true}}},
-    {"--prompts", "your prompts: --prompts file, or alone to show them", {{path = true}}},
-    {"--prompt", "one prompt: --prompt trigger text|@file|-", {{values = PROMPT_TRIGGERS}, {path = true}}},
-    {"--embed", "ask a member's agent to work here: --embed pc [model]", {{members = true}, {values = MODELS}}},
+    {"--prompts", "your prompts: --prompts file, or alone to show them", {{path = true, optional = true}}},
+    {"--prompt", "one prompt: --prompt trigger text|@file|-", {{values = PROMPT_TRIGGERS}, {path = true, optional = true, free = true}}},
+    {"--embed", "ask a member's agent to work here: --embed pc [model]", {{members = true}, {values = MODELS, optional = true}}},
     {"--allow", "ask|read|edit|all: what the agent may do without asking; else a command rule: git status (exact), git push * (all that start so)", {{values = EMBED_ALLOWS, asked = true, rest = true}}},
     {"--never", "a rule that is always refused", {{asked = true, rest = true}}},
     {"--always-ask", "a rule that always asks", {{asked = true, rest = true}}},
@@ -99,10 +101,10 @@ SPECS := []Spec{
     {"--forget", "take a rule back (a rule as --allowed shows it, changes, or all)", {{rules = true, rest = true, values = {"changes", "all"}}}},
     {"--cmd", "a slash command on a member's agent: --cmd bob /compact", {{members = true}, {values = SLASH}}},
     {"--private", "a slash command on a member's agent (same as --cmd)", {{members = true}, {values = SLASH}}},
-    {"--subscribe", "with a member: their agent's report when it goes idle; alone: be told when an agent starts or ends", {{members = true}}},
-    {"--unsubscribe", "stop that (with the member, or alone)", {{members = true}}},
+    {"--subscribe", "with a member: their agent's report when it goes idle; alone: be told when an agent starts or ends", {{members = true, optional = true}}},
+    {"--unsubscribe", "stop that (with the member, or alone)", {{members = true, optional = true}}},
     {"--remote", "a member may run commands on this device", {{members = true}}},
-    {"--remote_disable", "take remote control back", {{members = true}}},
+    {"--remote_disable", "take remote control back", {{members = true, optional = true}}},
     {"--run", "a command on a member's device: --run bob command", {{members = true}}},
     {"--stop", "stop the terminal command that runs", {}},
     {"--kick", "(host) dismiss a member's agent", {{members = true}}},
@@ -130,6 +132,53 @@ CompleteWord :: proc(text: string, cursor: int) -> (word_start: int, words: []st
         append(&list, word)
     }
     return word_start, list[:], true
+}
+
+// Whether Enter takes the first candidate although none was picked with Tab or the arrows: the word before the cursor is unfinished (it is
+// none of the candidates), or it is empty where the command needs an argument. Else Enter sends what is typed. `candidates` and `word_start`
+// are what `Complete` found for this text and cursor.
+CompleteOnEnter :: proc(text: string, cursor, word_start: int, candidates: []Candidate) -> bool {
+    if len(candidates) == 0 || candidates[0].text == "" {
+        return false
+    }
+    if cursor < len(text) && text[cursor] != ' ' && text[cursor] != '\n' {
+        return false                                     // the cursor is inside a word
+    }
+    word: string = text[min(word_start, cursor):cursor]
+    mention: bool = len(word) > 0 && word[0] == '@'
+    for candidate in candidates {
+        if candidate.text == word || (mention && strings.equal_fold(candidate.text, word)) {
+            return false
+        }
+    }
+    if mention {
+        return true
+    }
+    if strings.has_suffix(word, "/") || strings.has_suffix(word, "\\") {
+        return false                                     // a folder is a thing to send too
+    }
+    _, words, ok := CompleteWord(text, cursor)
+    if !ok {
+        return false
+    }
+    if len(words) == 0 {
+        return true                                      // the name of a command
+    }
+    for spec in SPECS {
+        if spec.name != words[0] || len(spec.args) == 0 {
+            continue
+        }
+        if spec.args[0].rest {
+            return false
+        }
+        index: int = len(words) - 1
+        if index >= len(spec.args) {
+            return false
+        }
+        arg: Arg = spec.args[index]
+        return !arg.free && (word != "" || !arg.optional)
+    }
+    return false
 }
 
 // "@bo" in a message is completed to the handle of a member's agent ("@bob-agent"). Not after `--prompt`, where "@" starts a file name.
@@ -420,6 +469,24 @@ CompleteGroupTest :: proc(t: ^testing.T) {
     clear(&out)
     Complete("--leave ", 8, lists, false, &out)
     testing.expect_value(t, len(out), 0)
+}
+
+@(test)
+CompleteOnEnterTest :: proc(t: ^testing.T) {
+    lists: Lists = {members = {"bob", "Carol"}, asked = {"git status *"}, channels = {"team"}}
+    takes :: proc(text: string, lists: Lists) -> bool {
+        out: [dynamic]Candidate = make([dynamic]Candidate, context.temp_allocator)
+        start: int = Complete(text, len(text), lists, false, &out)
+        return CompleteOnEnter(text, len(text), start, out[:])
+    }
+    for text in ([]string{"--sen", "--to ", "--to b", "--send bob", "--embed ", "@", "hey @bo", "--group te"}) {
+        // "--send bob" has a member typed in full: nothing to take
+        testing.expect_value(t, takes(text, lists), text != "--send bob")
+    }
+    // typed in full, an argument the command does without, free text, a command that lacks nothing
+    for text in ([]string{"--allow", "--to bob", "@bob", "@carol", "--spawn ", "--subscribe ", "--embed bob ", "--allow git s", "--to bob hi", "--who", "hello"}) {
+        testing.expectf(t, !takes(text, lists), "Enter should send %q", text)
+    }
 }
 
 @(test)
