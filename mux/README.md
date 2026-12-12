@@ -206,7 +206,7 @@ A program that cannot keep up can ask to be told: after `refresh-client -f pause
 
 A program can also subscribe to a format instead of asking again and again: `refresh-client -B 'name:what:#{...}'`, where `what` is empty (the session), `%2` or `%*` (a pane or all of them), `@1` or `@*` (windows). The value comes once, then whenever it changed (looked at every second): `%subscription-changed name $session @window index %pane : value`, with `-` for what does not apply. `-B name` ends it.
 
-A program that leaves 16 MB of output unread is told `%exit too far behind`. What appears and goes between two looks of the server (some milliseconds) is not told. The answer of `run-shell` or of a command that waited (`wait-for`) comes as `%message`.
+A program that leaves 16 MB of output unread is told `%exit too far behind`. What appears and goes between two looks of the server (some milliseconds) is not told. As in tmux, what `run-shell` is told follows its block as plain lines, and the commands run after `if-shell` or `wait-for` have blocks of their own. The output of `run-shell -b` comes as `%message` (tmux shows it in a pane instead).
 
 ## Options that do nothing yet
 Every option of tmux 3.6 can be set and shown, so that a tmux configuration loads without errors. These are kept and not acted on:
