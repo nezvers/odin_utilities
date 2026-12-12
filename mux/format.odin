@@ -482,7 +482,7 @@ Replace :: proc(es: ^FormatState, key: string) -> (value: string, ok: bool) {
     case colour:
         value = ""                                       // colours are not converted here
     case loop_sessions:
-        value = Expand1(es, copy)                        // one session: what the loop would print for it
+        value = LoopSessions(es, copy)
     case loop_windows:
         value = LoopWindows(es, copy) or_return
     case loop_panes:
@@ -818,6 +818,26 @@ LoopWindows :: proc(es: ^FormatState, text: string) -> (value: string, ok: bool)
         strings.write_string(&out, Expand1(&next, active if has_active && window == s.current else all))
     }
     return strings.to_string(out), true
+}
+
+// `#{S:other,active}`: every session by name, the one the format is for in the second form. Without a server: the one session.
+@(private)
+LoopSessions :: proc(es: ^FormatState, text: string) -> string {
+    own: ^Session = es.ctx.session
+    if own == nil || own.server == nil {
+        return Expand1(es, text)
+    }
+    all, active, has_active := Choose(es, text, false)
+    if !has_active {
+        all = text
+    }
+    out: strings.Builder = strings.builder_make(context.temp_allocator)
+    for s in own.server.sessions[:own.server.count] {
+        next: FormatState = es^
+        next.ctx = {session = s, window = s.current, pane = -1}
+        strings.write_string(&out, Expand1(&next, active if has_active && s == own else all))
+    }
+    return strings.to_string(out)
 }
 
 // `#{P:other,active}`: the same for the panes of the window, by pane number.
