@@ -23,9 +23,11 @@ if mic_meter.MicInit(&mic) {        // opens miniaudio and starts the first capt
     peak: f32 = mic_meter.MicGetPeak(&mic)             // 0 .. 1, up at once, down by MicSetPeakDropSpeed units per second
     for i in 0 ..< mic_meter.MicGetDeviceCount(&mic) { name := mic_meter.MicGetDeviceName(&mic, i) }
     mic_meter.MicSetDevice(&mic, 1)                    // listen to another one
+    mic_meter.MicRefresh(&mic)                         // now and then (once a second): devices plugged in or removed
 }
 ```
-`MicInitSimulated(&mic, 2)` + `MicFeed(&mic, rate, channels, samples)` give a context without hardware (made up devices, your own sound): for tests and demos.
+`MicRefresh` keeps the chosen device listening wherever it moved in the list; when it is removed the system's default stands in until it returns. It answers true when the list or the listening device changed (read the names again then). A `MicInit` that failed because there was no microphone is simply tried again.
+`MicInitSimulated(&mic, 2)` + `MicFeed(&mic, rate, channels, samples)` give a context without hardware (made up devices, your own sound, `MicSimulatePlug`): for tests and demos.
 A failed `MicInit` (no device, or it does not start) has already released miniaudio: no `MicFinit` after it. The peak falls once per frame of audio, so a stereo device falls as fast as a mono one.
 
 ## Demos and tests

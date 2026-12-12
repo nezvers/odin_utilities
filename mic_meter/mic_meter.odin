@@ -5,6 +5,7 @@ package mic_meter
 // The context must not move or be copied after `MicInit`: the device keeps a pointer to it.
 
 import ma "vendor:miniaudio"
+import "core:hash"
 import "core:testing"
 
 MicContext :: struct {
@@ -16,8 +17,13 @@ MicContext :: struct {
     playback_count: u32,
     capture_count: u32,
     current_idx: u32,
+    wanted: ma.device_id,       // the device the program chose: gone back to when it is plugged in again
+    listening: ma.device_id,    // the one that listens, which may be a stand in; meaningful while `device_started`
+    list_hash: u64,             // of the capture devices last read, to tell when they change
     device_started: bool,       // `device` is initialised and running: the only state in which it may be uninitialised (a simulated context: a device is "listening")
     simulated: bool,            // MicInitSimulated: no miniaudio, the devices are made up and the sound comes from MicFeed
+    simulated_plugged: bit_set[0 ..< SIMULATED_DEVICES_MAX; u8],
+    simulated_infos: [SIMULATED_DEVICES_MAX]ma.device_info,
     // Peak meter. Written by the audio thread, read by the program: one aligned 32 bit value, a torn read cannot happen on the targets we build for
     peak: f32,
     peak_drop_speed: f32,       // units per second
@@ -41,8 +47,8 @@ MicInit :: proc(ctx: ^MicContext, peak_drop_speed: f32 = 1) -> (ok: bool) {
     ctx.config.dataCallback = MicDataCallback
     ctx.config.pUserData = cast(rawptr)ctx
 
-    // TODO: Refresh device info for added devices
-    if !MicUpdateDeviceInfo(ctx) { return false }
+    if !micReadDevices(ctx) { return false }
+    ctx.list_hash = micListHash(ctx)
     if !MicSetDevice(ctx, 0) { return false }
     return true
 }
@@ -54,10 +60,23 @@ MicInitSimulated :: proc(ctx: ^MicContext, device_count: u32 = 2, peak_drop_spee
     ctx^ = {
         peak_drop_speed = peak_drop_speed,
         simulated = true,
-        capture_count = device_count,
-        device_started = true,
     }
-    return true
+    for i in 0 ..< int(device_count) {
+        ctx.simulated_plugged += {i}
+    }
+    micReadDevices(ctx)
+    ctx.list_hash = micListHash(ctx)
+    return MicSetDevice(ctx, 0)
+}
+
+// Plugs a made up device in or out; MicRefresh notices, as it does with a real one
+MicSimulatePlug :: proc(ctx: ^MicContext, device: u32, plugged: bool) {
+    assert(ctx.simulated && device < SIMULATED_DEVICES_MAX)
+    if plugged {
+        ctx.simulated_plugged += {int(device)}
+    } else {
+        ctx.simulated_plugged -= {int(device)}
+    }
 }
 
 SIMULATED_DEVICES_MAX :: 4
@@ -66,7 +85,7 @@ SIMULATED_NAMES := [SIMULATED_DEVICES_MAX]cstring{"Simulated microphone 1", "Sim
 
 // Interleaved f32 samples as a device would deliver them (`channels` per frame): moves the peak. For a simulated context; harmless for a real one (it adds to what the device gives)
 MicFeed :: proc(ctx: ^MicContext, sample_rate: u32, channels: u32, samples: []f32) {
-    if channels == 0 || sample_rate == 0 { return }
+    if channels == 0 || sample_rate == 0 || (ctx.simulated && !ctx.device_started) { return }
     micPeakUpdate(ctx, sample_rate, channels, raw_data(samples), u32(len(samples)) / channels)
 }
 
@@ -75,16 +94,108 @@ MicFinit :: proc(ctx: ^MicContext) {
         ctx^ = {}
         return
     }
-    if ctx.device_started {
-        ma.device_uninit(&ctx.device)
-        ctx.device_started = false
-    }
+    micStop(ctx)
     ma.context_uninit(&ctx.ma_ctx)
 }
 
-// Reads the list of devices again: the names and ids that MicGetDeviceName and MicSetDevice use
-MicUpdateDeviceInfo :: proc(ctx: ^MicContext) -> bool {
+// Looks for devices that were plugged in or removed; call it now and then (once a second is plenty, it may take some milliseconds). The device the program chose
+// keeps listening wherever it moved in the list. When it is gone the system's default stands in, and it is taken back when it returns; a device that stopped is
+// started again. True when the list or the listening device changed: names and indexes read before are stale then.
+MicRefresh :: proc(ctx: ^MicContext) -> (changed: bool) {
+    was_listening: bool = ctx.device_started
+    before: ma.device_id = ctx.listening
+    if !micReadDevices(ctx) { return false }
+    list_hash: u64 = micListHash(ctx)
+    changed = list_hash != ctx.list_hash
+    ctx.list_hash = list_hash
+
+    target, found := micFind(ctx, &ctx.wanted)
+    if !found {
+        for i in 0 ..< ctx.capture_count {
+            if ctx.capture_info[i].isDefault {
+                target = i
+                break
+            }
+        }
+    }
+    if ctx.capture_count == 0 {
+        micStop(ctx)
+        ctx.current_idx = 0
+    } else if was_listening && ma.device_id_equal(&ctx.capture_info[target].id, &before) && (ctx.simulated || bool(ma.device_is_started(&ctx.device))) {
+        ctx.current_idx = target
+    } else {
+        micStart(ctx, target)
+    }
+    return changed || ctx.device_started != was_listening || (ctx.device_started && !ma.device_id_equal(&ctx.listening, &before))
+}
+
+// Reads the list of devices: the names and ids that MicGetDeviceName and MicSetDevice use. `current_idx` is not kept up to date by this, MicRefresh does that
+@(private = "file")
+micReadDevices :: proc(ctx: ^MicContext) -> bool {
+    if ctx.simulated {
+        ctx.capture_count = 0
+        for i in 0 ..< SIMULATED_DEVICES_MAX {
+            if i not_in ctx.simulated_plugged { continue }
+            info: ^ma.device_info = &ctx.simulated_infos[ctx.capture_count]
+            info^ = {}
+            (^u8)(&info.id)^ = u8(i + 1)                                                    // tells them apart, as a real id does
+            for c, at in transmute([]u8)string(SIMULATED_NAMES[i]) { info.name[at] = auto_cast c }
+            ctx.capture_count += 1
+        }
+        ctx.capture_info = raw_data(ctx.simulated_infos[:])
+        return true
+    }
     return ma.context_get_devices(&ctx.ma_ctx, &ctx.playback_info, &ctx.playback_count, &ctx.capture_info, &ctx.capture_count) == ma.result.SUCCESS
+}
+
+@(private = "file")
+micListHash :: proc(ctx: ^MicContext) -> (result: u64) {
+    result = u64(ctx.capture_count)
+    for i in 0 ..< ctx.capture_count {
+        info: ^ma.device_info = &ctx.capture_info[i]
+        result = hash.fnv64a(([^]u8)(&info.id)[:size_of(info.id)], result)
+        result = hash.fnv64a(([^]u8)(&info.name)[:size_of(info.name)], result)
+    }
+    return
+}
+
+@(private = "file")
+micFind :: proc(ctx: ^MicContext, id: ^ma.device_id) -> (idx: u32, found: bool) {
+    for i in 0 ..< ctx.capture_count {
+        if ma.device_id_equal(&ctx.capture_info[i].id, id) { return i, true }
+    }
+    return 0, false
+}
+
+// The meter listens to none afterwards: no callback runs, so the peak is put to 0
+@(private = "file")
+micStop :: proc(ctx: ^MicContext) {
+    if ctx.device_started && !ctx.simulated {
+        ma.device_uninit(&ctx.device)
+    }
+    ctx.device_started = false
+    ctx.peak = 0
+}
+
+@(private = "file")
+micStart :: proc(ctx: ^MicContext, idx: u32) -> bool {
+    if ctx.simulated {
+        ctx.current_idx, ctx.listening, ctx.device_started = idx, ctx.capture_info[idx].id, true
+        return true
+    }
+    micStop(ctx)
+    ctx.config.capture.pDeviceID = &ctx.capture_info[idx].id
+
+    if ma.device_init(&ctx.ma_ctx, &ctx.config, &ctx.device) != ma.result.SUCCESS {
+        return false
+    }
+    if ma.device_start(&ctx.device) != ma.result.SUCCESS {
+        ma.device_uninit(&ctx.device)
+        return false
+    }
+    ctx.device_started = true
+    ctx.current_idx, ctx.listening = idx, ctx.capture_info[idx].id
+    return true
 }
 
 // Runs on the audio thread. The peak goes up to the loudest channel of a frame at once and down by `peak_drop_speed` per second, once per FRAME (not per sample: a stereo
@@ -124,35 +235,17 @@ MicGetPeak :: proc(ctx: ^MicContext) -> f32 {
     return ctx.peak
 }
 
-// The name of a capture device, empty for an index that does not exist. The memory is the context's (valid until the next MicUpdateDeviceInfo)
+// The name of a capture device, empty for an index that does not exist. The memory is the context's (valid until the next MicRefresh)
 MicGetDeviceName :: proc(ctx: ^MicContext, idx: u32) -> cstring {
     if ctx.capture_count < 1 || idx >= ctx.capture_count { return {} }
-    if ctx.simulated { return SIMULATED_NAMES[idx] }
     return cast(cstring)&ctx.capture_info[idx].name[0]
 }
 
-// Listens to another device. When it does not start the meter listens to none (the old device is already closed): `device_started` is false and the peak falls to 0
+// Listens to another device. When it does not start the meter listens to none (the old device is already closed): `device_started` is false and the peak is 0
 MicSetDevice :: proc(ctx: ^MicContext, idx: u32) -> bool {
     if ctx.capture_count < 1 || idx >= ctx.capture_count { return false }
-    if ctx.simulated {
-        ctx.current_idx = idx
-        return true
-    }
-    if ctx.device_started {
-        ma.device_uninit(&ctx.device)
-        ctx.device_started = false
-    }
-    ctx.config.capture.pDeviceID = &ctx.capture_info[idx].id
-
-    if ma.device_init(&ctx.ma_ctx, &ctx.config, &ctx.device) != ma.result.SUCCESS {
-        return false
-    }
-    if ma.device_start(&ctx.device) != ma.result.SUCCESS {
-        ma.device_uninit(&ctx.device)
-        return false
-    }
-    ctx.device_started = true
-    ctx.current_idx = idx
+    if !micStart(ctx, idx) { return false }
+    ctx.wanted = ctx.capture_info[idx].id
     return true
 }
 
@@ -246,6 +339,39 @@ test_a_simulated_context_has_devices_and_the_same_peak_logic :: proc(t: ^testing
     testing.expect(t, !MicSetDevice(&ctx, 3) && ctx.current_idx == 2, "a device that is not there changes nothing")
     MicFinit(&ctx)
     testing.expect(t, !ctx.simulated && ctx.capture_count == 0, "finished")
+}
+
+@(test)
+test_refresh_follows_the_chosen_device_through_plugging :: proc(t: ^testing.T) {
+    ctx: MicContext
+    testing.expect(t, MicInitSimulated(&ctx, 3))
+    testing.expect(t, MicSetDevice(&ctx, 1))
+    testing.expect(t, !MicRefresh(&ctx), "nothing was plugged")
+
+    MicSimulatePlug(&ctx, 0, false)
+    testing.expect(t, MicRefresh(&ctx))
+    testing.expect_value(t, ctx.current_idx, u32(0))                                       // the same device, one place up
+    testing.expect_value(t, string(MicGetDeviceName(&ctx, ctx.current_idx)), "Simulated microphone 2")
+
+    MicFeed(&ctx, 100, 1, {0.5})
+    MicSimulatePlug(&ctx, 1, false)
+    testing.expect(t, MicRefresh(&ctx) && ctx.device_started, "another one stands in")
+    testing.expect_value(t, string(MicGetDeviceName(&ctx, ctx.current_idx)), "Simulated microphone 3")
+    testing.expect_value(t, MicGetPeak(&ctx), f32(0.5))
+
+    MicSimulatePlug(&ctx, 2, false)
+    testing.expect(t, MicRefresh(&ctx) && !ctx.device_started, "none is left")
+    MicFeed(&ctx, 100, 1, {0.5})
+    testing.expect_value(t, MicGetPeak(&ctx), f32(0))
+    testing.expect(t, !MicRefresh(&ctx), "still none")
+
+    MicSimulatePlug(&ctx, 0, true)
+    testing.expect(t, MicRefresh(&ctx) && ctx.device_started)
+    MicSimulatePlug(&ctx, 1, true)
+    testing.expect(t, MicRefresh(&ctx), "the chosen one is back")
+    testing.expect_value(t, ctx.current_idx, u32(1))
+    testing.expect_value(t, string(MicGetDeviceName(&ctx, ctx.current_idx)), "Simulated microphone 2")
+    MicFinit(&ctx)
 }
 
 @(test)
