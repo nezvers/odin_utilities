@@ -26,6 +26,7 @@ DaemonClient :: struct {
     wire: Wire,
     ctx: CommandContext,
     locked: bool,                                        // its terminal is the `lock-command`'s: nothing is drawn or typed
+    unfocused: bool,                                     // its terminal said it lost the focus
     folder: string,                                      // of the client, `ctx` points at these
     environ: []string,
     screen: tui.Tui,
@@ -236,6 +237,20 @@ DaemonClientEvent :: proc(d: ^Daemon, name: string, home: ^Session) {
 }
 
 // Runs the events no client's command raised: a program that ended, a client that left.
+// The sessions a focused client looks at, for `focus-events`.
+@(private)
+DaemonFocus :: proc(d: ^Daemon) {
+    seen: [SERVER_CLIENTS_MAX]^Session
+    count: int
+    for client in d.clients {
+        if client != nil && client.attached && !client.unfocused && !client.locked && client.ctx.home != nil {
+            seen[count] = client.ctx.home
+            count += 1
+        }
+    }
+    FocusUpdate(&d.server, seen[:count])
+}
+
 @(private)
 DaemonHooks :: proc(d: ^Daemon) {
     if d.server.hooks.count == 0 {
@@ -526,6 +541,7 @@ DaemonHandle :: proc(d: ^Daemon, slot: int, kind: MessageKind, payload: []byte) 
             DaemonLatest(client)
         case tui.Focus:
             DaemonLatest(client)
+            client.unfocused = !e.gained
             if home: ^Session = client.ctx.home; home != nil {
                 HookPush(&d.server, ClientEvent("client-focus-in" if e.gained else "client-focus-out", home))
                 HooksDrain(&client.ctx)
@@ -692,6 +708,7 @@ DaemonStep :: proc(d: ^Daemon, redraw_all: bool) -> bool {
     }
     changed = ServerPump(&d.server) || changed
     DaemonAlerts(d)
+    DaemonFocus(d)
     DaemonHooks(d)
     changed = DaemonJobs(d) || changed
     changed = DaemonWaits(d) || changed
