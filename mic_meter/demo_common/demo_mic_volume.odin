@@ -13,6 +13,7 @@ demo_mic_volume: kit.Demo = {
     name = "mic volume",
     init = init,
     finit = finit,
+    update = update,
     draw = draw,
     script = script,
 }
@@ -30,9 +31,22 @@ demo_mic_simulated: kit.Demo = {
 mic_ctx: mic.MicContext
 mic_ok: bool
 tone: f32               // the level of the made up sound: every sample has it
+frames: int             // until the devices are looked at again
 
 init :: proc(ctx: ^kit.Context) {
     mic_ok = mic.MicInit(&mic_ctx)
+}
+
+// plugged and removed microphones show up within a second; without any, try again
+update :: proc(ctx: ^kit.Context) {
+    frames += 1
+    if frames < 60 { return }
+    frames = 0
+    if mic_ok {
+        mic.MicRefresh(&mic_ctx)
+    } else {
+        mic_ok = mic.MicInit(&mic_ctx)
+    }
 }
 
 // Two made up devices and a sound the script controls: the same buttons and bar, on any machine
@@ -43,6 +57,7 @@ init_simulated :: proc(ctx: ^kit.Context) {
 
 // one frame of sound at 48 kHz, 60 frames a second
 update_simulated :: proc(ctx: ^kit.Context) {
+    mic.MicRefresh(&mic_ctx)
     samples: [800]f32
     for &sample in samples { sample = tone }
     mic.MicFeed(&mic_ctx, 48000, 1, samples[:])
@@ -59,7 +74,7 @@ draw :: proc(ctx: ^kit.Context) {
         return
     }
     for i in 0 ..< mic_ctx.capture_count {
-        if i == mic_ctx.current_idx {
+        if i == mic_ctx.current_idx && mic_ctx.device_started {
             kit.DrawRect(ctx, {rect.x - 1, rect.y - 1, rect.z + 2, rect.w + 2}, kit.BLUE)
         }
         if kit.Button(ctx, rect, string(mic.MicGetDeviceName(&mic_ctx, i))) {
@@ -129,4 +144,13 @@ script_simulated: []kit.Step = {
     kit.Tap(.SPACE),
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return mic_ctx.current_idx == 0 && abs(mic_ctx.peak - 0.3) < 0.01 }, "Shift+Tab goes back to the first and Space listens to it"),
+    // plugging: the chosen second device is removed and comes back
+    kit.Click({100, 52}),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { mic.MicSimulatePlug(&mic_ctx, 1, false); return true }, "the second device is removed"),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return devices() == 1 && mic_ctx.current_idx == 0 && mic_ctx.device_started }, "the one that is left stands in"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { mic.MicSimulatePlug(&mic_ctx, 1, true); return true }, "and is plugged in again"),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return devices() == 2 && mic_ctx.current_idx == 1 && abs(mic_ctx.peak - 0.3) < 0.01 }, "it is taken back"),
 }
