@@ -1065,7 +1065,7 @@ CopyDraw :: proc(p: ^Pane, t: ^tui.Tui, area: tui.Rect, styles: CopyStyles, ctx:
         vt_lib.VtDrawRow(&p.vt, t, cells, area.x, area.y + row)
     }
     if !m.hide_position && ctx.window != nil {
-        CopyPositionDraw(t, area, OptionText(&ctx.window.options, "copy-mode-position-format"), ctx, styles.position)
+        CopyPositionDraw(t, area, OptionText(FormatOptions(ctx, ctx.window, ctx.session), "copy-mode-position-format"), ctx, styles.position)
     }
     if show_cursor && m.x < area.width {
         tui.TuiCursor(t, area.x + m.x, area.y + m.y - m.top, true)

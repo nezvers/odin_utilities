@@ -318,9 +318,9 @@ StatusParts :: proc(s: ^Session, columns: int) -> []StatusPart {
 CursorLook :: proc(w: ^Window, t: ^tui.Tui) {
     shape: int = w.panes[w.active].vt.cursor_shape
     if shape == 0 {
-        shape = OptionNumber(&w.options, "cursor-style")  // default, blinking-block, block, blinking-underline, underline, blinking-bar, bar
+        shape = OptionNumber(PaneOptions(w, w.panes[w.active]), "cursor-style")  // default, blinking-block, block, blinking-underline, underline, blinking-bar, bar
     }
-    CursorSet(t, shape, OptionText(&w.options, "cursor-colour"))
+    CursorSet(t, shape, OptionText(PaneOptions(w, w.panes[w.active]), "cursor-colour"))
 }
 
 // `shape` is a DECSCUSR code, which is also the place in the choice list of `cursor-style` and `prompt-cursor-style`.
