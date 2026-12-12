@@ -32,7 +32,7 @@ Before a command or a change, amsg shows all of it and takes the next line as th
 | `3` (or `n`, `no`, `--no tool`) | no |
 | any other text | no, and the text goes to the agent as the reason |
 
-A line starting with a space is still plain text, `--` and `/` commands still work, an empty line does nothing. A plain "no" tells the agent to stop and wait.
+A line starting with a space is still plain text, `--` and `/` commands still work, an empty line does nothing. A plain "no" interrupts the agent's turn and it waits for what you say; "no" with a reason (any other line) goes to the agent, which carries on with it.
 
 ### Command rules (as in Claude Code)
 
