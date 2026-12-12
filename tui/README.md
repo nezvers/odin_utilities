@@ -46,6 +46,8 @@ for {
 }
 ```
 
+
+**Symbols in the classic Windows console.** A PowerShell or cmd window of its own draws with one font, which lacks some symbols (check marks, spinner frames, the finest chart blocks); they are replaced by plain ones there. Windows Terminal shows all of them. `TUI_GLYPHS=full` or `TUI_GLYPHS=basic` forces either.
 ## What is in it
 - **Cells and styles:** `Cell` (character, `Style` with default, 256 and RGB colors and bold, dim, italic, underline, blink, reverse, strike). Wide characters (Chinese, emoji) take two cells. Grapheme clusters are one character: a letter with its accent, a flag, an emoji with a skin tone or a joined family are one cell group (`TuiPutCluster`, `TuiText` cuts the text at cluster breaks; give `TuiConfig.clusters` a table of a few hundred entries). Hyperlinks: `TuiLinkRect`, `TuiTextLink` (OSC 8, give `TuiConfig.links` a table of urls). `TuiTitle` sets the window title, `TuiCursorShape` the cursor (block, underline, bar, blinking or not); the terminal gets both back at the end. Widths come from `unicode_data`.
 - **Drawing:** `TuiClear`, `TuiPut`, `TuiText`, `TuiFill`, `TuiBox` (single, double, rounded, heavy, ASCII), `TuiDefaultColors` (colours for the cells that have none), a clip stack (`TuiClip`, `TuiClipEnd`), `TuiCursor`, and rectangle cutting for layouts (`TuiRectCutTop`, `...Bottom`, `...Left`, `...Right`).

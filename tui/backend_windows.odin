@@ -1,6 +1,7 @@
 #+build windows
 package tui
 
+import "core:os"
 import "core:sys/windows"
 import "core:testing"
 
@@ -75,6 +76,9 @@ TuiNativeBackend :: proc(state: ^NativeBackend) -> Backend {
         size = WindowsSize,
         read = WindowsRead,
         write = WindowsWrite,
+        basic_glyphs = proc(state: rawptr) -> bool {
+            return WindowsBasicGlyphs()
+        },
         legacy = proc(state: rawptr) -> bool {
             return (cast(^NativeBackend)state).legacy
         },
@@ -85,6 +89,35 @@ TuiNativeBackend :: proc(state: ^NativeBackend) -> Backend {
             return false
         },
     }
+}
+
+// The window of the classic console (cmd.exe or PowerShell started on their own) is of the class "ConsoleWindowClass" and draws with one
+// font. Windows Terminal, VS Code and other hosts give a program a "PseudoConsoleWindow" and have fallback fonts. The variable TUI_GLYPHS
+// ("full" or "basic") overrides.
+@(private = "file")
+WindowsBasicGlyphs :: proc() -> bool {
+    switch os.get_env("TUI_GLYPHS", context.temp_allocator) {
+    case "full":
+        return false
+    case "basic":
+        return true
+    }
+    name: [64]u16
+    window: windows.HWND = windows.GetConsoleWindow()
+    if window == nil {
+        return false
+    }
+    length: int = int(windows.GetClassNameW(window, raw_data(name[:]), len(name)))
+    class: string = "ConsoleWindowClass"
+    if length != len(class) {
+        return false
+    }
+    for c, index in class {
+        if name[index] != u16(c) {
+            return false
+        }
+    }
+    return true
 }
 
 @(private = "file")
