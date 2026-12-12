@@ -285,7 +285,7 @@ TreeWindowLines :: proc(t: ^Tree, lines: ^[dynamic]TreeLine, s: ^Session, w: ^Wi
     own: int = len(lines)
     append(lines, TreeLine{
         item = item, session = s, window = w, pane = -1, depth = 1, children = true, expanded = TreeExpanded(t, item), last = last, parent = parent,
-        name = fmt.tprintf("%d", w.index),
+        name = fmt.tprintf("%d", WindowNumber(s, w)),
     })
     if !lines[own].expanded {
         return
@@ -369,7 +369,7 @@ TreeTarget :: proc(line: TreeLine) -> string {
     case .SESSION:
         return fmt.tprintf("%s:", line.session.name)
     case .WINDOW:
-        return fmt.tprintf("%s:%d", line.session.name, line.window.index)
+        return fmt.tprintf("%s:%d", line.session.name, WindowNumber(line.session, line.window))
     case .PANE:
         return fmt.tprintf("%%%d", line.item.pane)
     case .BUFFER, .CLIENT:
@@ -416,7 +416,7 @@ TreeKill :: proc(c: ^CommandContext, line: TreeLine) {
     case .SESSION:
         CommandRunText(c, fmt.tprintf("kill-session -t '$%d'", line.item.session))
     case .WINDOW:
-        CommandRunText(c, fmt.tprintf("kill-window -t '$%d:%d'", line.item.session, line.window.index))
+        CommandRunText(c, fmt.tprintf("kill-window -t '$%d:%d'", line.item.session, WindowNumber(line.session, line.window)))
     case .PANE:
         CommandRunText(c, fmt.tprintf("kill-pane -t %%%d", line.item.pane))
     case .BUFFER, .CLIENT:
@@ -889,9 +889,9 @@ TreePreviewDraw :: proc(tree: ^Tree, t: ^tui.Tui, line: TreeLine, area: tui.Rect
         if w == nil {
             window: ^Window = s.windows[place]
             PreviewPane(t, WindowActive(window), part)
-            label = fmt.tprintf(" %d:%s ", window.index, FormatExpand({s, window, -1}, "#{window_name}"))
+            label = fmt.tprintf(" %d:%s ", WindowNumber(s, window), FormatExpand({s, window, -1}, "#{window_name}"))
             if tui.TuiTextWidth(label) > width {
-                label = fmt.tprintf(" %d ", window.index)
+                label = fmt.tprintf(" %d ", WindowNumber(s, window))
             }
         } else {
             PreviewPane(t, w.panes[place], part)
@@ -982,7 +982,7 @@ ChooseTreeTest :: proc(t: ^testing.T) {
     Press(&c, "j")                                       // alpha:1
     Press(&c, "Enter")
     testing.expect_value(t, c.home.name, "alpha")
-    testing.expect_value(t, c.home.current.index, 1)
+    testing.expect_value(t, WindowNumber(c.home, c.home.current), 1)
 
     // a click selects a line, a second one on it chooses it
     testing.expect(t, CommandRunText(&c, "set -g mouse on"), c.message)
@@ -1084,7 +1084,7 @@ ChooseTreeSearchTest :: proc(t: ^testing.T) {
         case .WINDOW:
             return fmt.tprintf("%s:%s", line.session.name, line.name)
         case .PANE:
-            return fmt.tprintf("%s:%d.%s", line.session.name, line.window.index, line.name)
+            return fmt.tprintf("%s:%d.%s", line.session.name, WindowNumber(line.session, line.window), line.name)
         case .BUFFER, .CLIENT:
         }
         return ""

@@ -988,7 +988,7 @@ FormatFind :: proc(ctx: FormatContext, name: string) -> (value: string, ok: bool
                 if strings.builder_len(out) > 0 {
                     strings.write_byte(&out, ',')
                 }
-                fmt.sbprintf(&out, "%d%s%s%s", window.index, "#" if .ACTIVITY in window.alerts else "", "!" if .BELL in window.alerts else "",
+                fmt.sbprintf(&out, "%d%s%s%s", WindowNumber(s, window), "#" if .ACTIVITY in window.alerts else "", "!" if .BELL in window.alerts else "",
                     "~" if .SILENCE in window.alerts else "")
             }
             return strings.to_string(out), true
@@ -999,7 +999,7 @@ FormatFind :: proc(ctx: FormatContext, name: string) -> (value: string, ok: bool
     if w != nil {
         switch name {
         case "window_index":
-            return fmt.tprintf("%d", w.index), true
+            return fmt.tprintf("%d", WindowNumber(s, w)), true
         case "window_id":
             return fmt.tprintf("@%d", w.id), true
         case "window_name":
@@ -1038,7 +1038,7 @@ FormatFind :: proc(ctx: FormatContext, name: string) -> (value: string, ok: bool
         case "window_bigger":
             return Flag(s != nil && s.server != nil && s.server.client_bigger), true
         case "window_linked":
-            return "1", true
+            return Flag(w.links > 1), true
         case "window_offset_x", "window_offset_y":
             if s == nil || s.server == nil || !s.server.client_bigger {
                 return "", true

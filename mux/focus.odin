@@ -3,7 +3,6 @@ package mux
 // `focus-events`: a pane has the focus when it is the active one of the current window of a session that a focused client looks at (tmux's
 // `window_pane_update_focus`). A change is told to a program that asked for it (mode 1004) and to the `pane-focus-in`/`-out` hooks.
 
-import "core:slice"
 import "core:testing"
 import pty_lib "../pty"
 import vt_lib "../vt"
@@ -12,10 +11,19 @@ import vt_lib "../vt"
 FocusUpdate :: proc(sv: ^Server, seen: []^Session) {
     on: bool = OptionNumber(&sv.global, "focus-events") != 0
     for s in sv.sessions[:sv.count] {
-        looked: bool = on && slice.contains(seen, s)
         for w in s.windows[:s.count] {
+            if w.links > 1 && WindowHolder(sv, w) != s {
+                continue
+            }
+            // the session through which it is looked at
+            looked: ^Session
+            for other in seen {
+                if on && other != nil && other.current == w {
+                    looked = other
+                }
+            }
             for p, i in w.panes[:w.count] {
-                focused: bool = looked && w == s.current && i == w.active && !p.exited
+                focused: bool = looked != nil && i == w.active && !p.exited
                 if focused == p.focused {
                     continue
                 }
@@ -27,7 +35,7 @@ FocusUpdate :: proc(sv: ^Server, seen: []^Session) {
                     report: string = "\x1b[I" if focused else "\x1b[O"
                     pty_lib.PtyWrite(&p.pty, transmute([]byte)report)
                 }
-                HookPush(sv, {name = "pane-focus-in" if focused else "pane-focus-out", session_id = s.id, window_id = w.id, pane_id = p.id})
+                HookPush(sv, {name = "pane-focus-in" if focused else "pane-focus-out", session_id = (looked if looked != nil else s).id, window_id = w.id, pane_id = p.id})
             }
         }
     }

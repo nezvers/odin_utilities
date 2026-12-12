@@ -383,7 +383,7 @@ WindowsText :: proc(m: ^Model) -> string {
     for i in 0 ..< m.session.count {
         window: ^mux.Window = m.session.windows[i]
         last: bool = m.session.last_count > 0 && m.session.last[0] == window
-        fmt.sbprintf(&builder, "%d%s%s ", window.index, "*" if window == m.session.current else "", "-" if last else "")
+        fmt.sbprintf(&builder, "%d%s%s ", m.session.numbers[i], "*" if window == m.session.current else "", "-" if last else "")
     }
     fmt.sbprintf(&builder, "|")
     for template in FORMATS {
@@ -396,7 +396,7 @@ WindowsText :: proc(m: ^Model) -> string {
         for k in 0 ..< other.count {
             window: ^mux.Window = other.windows[k]
             last: bool = other.last_count > 0 && other.last[0] == window
-            fmt.sbprintf(&builder, "%d%s%s%d.@%d ", window.index, "*" if window == other.current else "", "-" if last else "", window.count, window.id)
+            fmt.sbprintf(&builder, "%d%s%s%d.@%d ", other.numbers[k], "*" if window == other.current else "", "-" if last else "", window.count, window.id)
         }
         fmt.sbprintf(&builder, "%s", "}")
     }
@@ -410,7 +410,7 @@ WindowStep :: proc(m: ^Model) -> Step {
     }
     count: int = m.session.count
     // a number that is one of the windows most of the time, sometimes one that is not
-    number: int = m.session.windows[int(rand.int31_max(i32(count)))].index
+    number: int = m.session.numbers[int(rand.int31_max(i32(count)))]
     if rand.int31_max(5) == 0 {
         number = int(rand.int31_max(9))
     }
@@ -478,7 +478,7 @@ ArrangeStep :: proc(m: ^Model) -> Step {
     panes: [dynamic]int = make([dynamic]int, context.temp_allocator)
     numbers: [dynamic]int = make([dynamic]int, context.temp_allocator)
     for i in 0 ..< m.session.count {
-        append(&numbers, m.session.windows[i].index)
+        append(&numbers, m.session.numbers[i])
         for j in 0 ..< m.session.windows[i].count {
             append(&panes, m.session.windows[i].panes[j].id)
         }

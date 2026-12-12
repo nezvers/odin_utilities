@@ -25,7 +25,7 @@ Window :: struct {
     own_points: int,
     ids: ^int,                                           // the counter of pane numbers (tmux's %N): shared by the windows of a session
     own_ids: int,                                        // the counter of a window that is on its own
-    index: int,                                          // the number of the window in its session (tmux's window_index)
+    links: int,                                          // how many sessions have it (`link-window`); its number is each session's own
     id: int,                                             // tmux's @N
     options: Options,                                    // the window options; the parent is the session's set
     name: string,                                        // allocated with `allocator`, "" when it has none

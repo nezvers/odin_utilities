@@ -274,7 +274,8 @@ CmdLastPane :: proc(c: ^CommandContext, args: []string) -> bool {
 @(private)
 SessionSort :: proc(s: ^Session) {
     for i in 1 ..< s.count {
-        for j := i; j > 0 && s.windows[j].index < s.windows[j - 1].index; j -= 1 {
+        for j := i; j > 0 && s.numbers[j] < s.numbers[j - 1]; j -= 1 {
+            s.numbers[j], s.numbers[j - 1] = s.numbers[j - 1], s.numbers[j]
             s.windows[j], s.windows[j - 1] = s.windows[j - 1], s.windows[j]
         }
     }
@@ -287,22 +288,61 @@ SessionUnlink :: proc(s: ^Session, window: ^Window) {
     for i in 0 ..< s.count {
         if s.windows[i] == window {
             copy(s.windows[i:s.count - 1], s.windows[i + 1:s.count])
+            copy(s.numbers[i:s.count - 1], s.numbers[i + 1:s.count])
             s.count -= 1
             s.windows[s.count] = nil
+            window.links -= 1
             break
+        }
+    }
+    // a window takes its options from one of the sessions that have it
+    if window.links > 0 && window.options.parent == &s.options {
+        for other in s.server.sessions[:s.server.count] {
+            if other != s && WindowNumber(other, window) >= 0 {
+                WindowAdopt(window, other)
+                break
+            }
         }
     }
 }
 
-// Puts a window that is in no list into the session, at the number it has.
 @(private)
-SessionLink :: proc(s: ^Session, window: ^Window) {
+WindowAdopt :: proc(window: ^Window, s: ^Session) {
     window.options.parent = &s.options
-    WindowFit(window)                                    // the session it came to may have another `pane-border-status`
     window.command = s.command
-    s.windows[s.count] = window
-    s.count += 1
-    SessionSort(s)
+    if window.count > 0 {
+        WindowFit(window)                                // the session may have another `pane-border-status`
+    }
+}
+
+// Puts a window into the session at `number`; one that is in no other session takes this one's options.
+@(private)
+SessionLink :: proc(s: ^Session, window: ^Window, number: int) {
+    if window.links == 0 {
+        WindowAdopt(window, s)
+    }
+    SessionInsert(s, window, number)
+}
+
+// The window leaves every session that has it, and ends (`kill-window`, the last pane going). A session left without windows ends too.
+@(private)
+WindowKill :: proc(c: ^CommandContext, window: ^Window, renumber: bool = true) {
+    target: ^Session = c.session
+    sv: ^Server = target.server if target != nil else c.server
+    gone: bool
+    for i := sv.count - 1; i >= 0; i -= 1 {
+        s: ^Session = sv.sessions[i]
+        if WindowNumber(s, window) >= 0 && !SessionKillWindow(s, window, renumber) {
+            gone = gone || s == target
+            SessionEmptied(c, s)
+        }
+    }
+    if !gone {
+        c.session = target
+    }
+    if c.session != nil {
+        c.window = c.session.current
+    }
 }
 
 // A session lost its last window to another one: it ends.
@@ -315,15 +355,20 @@ SessionEmptied :: proc(c: ^CommandContext, s: ^Session) {
     c.session, c.window = c.home, c.home.current if c.home != nil else nil
 }
 
-// tmux's `server_link_window` and the unlink that follows it: the window `w` of `from` gets the number `number` (-1: the first free one) in `to`.
+// tmux's `server_link_window`, and the unlink that follows it unless `link`: the window `w` of `from` gets the number `number` (-1: the first free one)
+// in `to`. A session has a window once (tmux can link it twice).
 @(private)
-MoveWindow :: proc(c: ^CommandContext, from: ^Session, w: ^Window, to: ^Session, number: int, kill: bool, select: bool) -> bool {
+MoveWindow :: proc(c: ^CommandContext, from: ^Session, w: ^Window, to: ^Session, number: int, kill: bool, select: bool, link: bool = false) -> bool {
     number, select := number, select
     if number < 0 {
         number = NextFreeIndex(to, OptionNumber(&to.options, "base-index"))
     }
     if from != to && to.count >= SESSION_WINDOWS_MAX {
         c.message = "too many windows"
+        return false
+    }
+    if (link || from != to) && WindowNumber(to, w) >= 0 {
+        c.message = "window already linked to the session"
         return false
     }
     if existing := SessionFind(to, number); existing != nil {
@@ -335,18 +380,19 @@ MoveWindow :: proc(c: ^CommandContext, from: ^Session, w: ^Window, to: ^Session,
             c.message = fmt.tprintf("index in use: %d", number)
             return false
         }
-        SessionUnlink(to, existing)
-        OptionsDestroy(&existing.options)
-        WindowDestroy(existing)
-        free(existing, to.allocator)
         if to.current == existing {
             to.current, select = nil, true
         }
+        SessionDrop(to, existing)
     }
-    if from == to {
-        old: int = w.index
+    if from == to && !link {
+        old: int = WindowNumber(to, w)
         was_current: bool = to.current == w
-        w.index = number
+        for i in 0 ..< to.count {
+            if to.windows[i] == w {
+                to.numbers[i] = number
+            }
+        }
         SessionSort(to)
         switch {
         case select && !was_current:
@@ -364,7 +410,7 @@ MoveWindow :: proc(c: ^CommandContext, from: ^Session, w: ^Window, to: ^Session,
             } else {
                 to.current = to.windows[to.count - 1]
                 for i in 0 ..< to.count {
-                    if to.windows[i].index < old {
+                    if to.numbers[i] < old {
                         to.current = to.windows[i]
                     }
                 }
@@ -372,16 +418,17 @@ MoveWindow :: proc(c: ^CommandContext, from: ^Session, w: ^Window, to: ^Session,
         }
         return true
     }
-    if from.current == w {
-        if from.last_count > 0 {
-            SessionLast(from)
-        } else if from.count > 1 {
-            SessionPrevious(from)
+    if !link {
+        if from.current == w {
+            if from.last_count > 0 {
+                SessionLast(from)
+            } else if from.count > 1 {
+                SessionPrevious(from)
+            }
         }
+        SessionUnlink(from, w)
     }
-    SessionUnlink(from, w)
-    w.index = number
-    SessionLink(to, w)
+    SessionLink(to, w, number)
     if select || to.current == nil {
         SessionSetCurrent(to, w)
     }
@@ -403,7 +450,7 @@ TargetNumber :: proc(c: ^CommandContext, target: string) -> (s: ^Session, number
         if value, is_number := strconv.parse_int(text); is_number && text[0] != '+' && text[0] != '-' {
             number, window = value, SessionFind(s, value)
         } else if found, valid := SessionResolve(s, text); valid {
-            number, window = found.index, found
+            number, window = WindowNumber(s, found), found
         } else {
             c.message = fmt.tprintf("can't find window: %s", text)
             return
@@ -423,10 +470,10 @@ SourceWindow :: proc(c: ^CommandContext, target: string) -> (s: ^Session, w: ^Wi
     return c.session, w, true
 }
 
-// `move-window [-abdkr] [-s source] [-t target]`
+// `move-window [-abdkr] [-s source] [-t target]`, `link-window [-abdk] [-s source] [-t target]`
 @(private)
-CmdMoveWindow :: proc(c: ^CommandContext, args: []string) -> bool {
-    a, reason, ok := ArgsParse("abdkrs:t:", args)
+CmdMoveWindow :: proc(c: ^CommandContext, args: []string, link: bool) -> bool {
+    a, reason, ok := ArgsParse("abdks:t:" if link else "abdkrs:t:", args)
     if !ok {
         c.message = reason
         return false
@@ -448,6 +495,10 @@ CmdMoveWindow :: proc(c: ^CommandContext, args: []string) -> bool {
     from, w := SourceWindow(c, a.value['s']) or_return
     to, number, target := TargetNumber(c, a.value['t']) or_return
     if a.present['a'] || a.present['b'] {
+        if link && WindowNumber(to, w) >= 0 {
+            c.message = "window already linked to the session"
+            return false                                 // before the numbers make room for it
+        }
         number = SessionShuffleUp(to, target if target != nil else to.current, a.present['b'])
         if number < 0 {
             c.message = "no free window number"
@@ -455,11 +506,37 @@ CmdMoveWindow :: proc(c: ^CommandContext, args: []string) -> bool {
         }
     }
     renumber: bool = !a.present['s'] && OptionNumber(&from.options, "renumber-windows") != 0
-    only: bool = from != to && from.count == 1           // the session ends with it
-    MoveWindow(c, from, w, to, number, a.present['k'], !a.present['d']) or_return
+    only: bool = !link && from != to && from.count == 1           // the session ends with it
+    MoveWindow(c, from, w, to, number, a.present['k'], !a.present['d'], link) or_return
     if renumber && !only {
         SessionRenumber(from)
     }
+    return true
+}
+
+// `unlink-window [-k] [-t window]`: out of the session; `-k` also when it is the only one that has it, which ends the window.
+@(private)
+CmdUnlinkWindow :: proc(c: ^CommandContext, args: []string) -> bool {
+    a, reason, ok := ArgsParse("kt:", args)
+    if !ok {
+        c.message = reason
+        return false
+    }
+    if c.session == nil {
+        c.message = "no session"
+        return false
+    }
+    window: ^Window = TargetWindow(c, &a) or_return
+    s: ^Session = c.session
+    if !a.present['k'] && window.links < 2 {
+        c.message = "window only linked to one session"
+        return false
+    }
+    if !SessionKillWindow(s, window, false) {
+        SessionEmptied(c, s)
+        return true
+    }
+    c.window = s.current
     return true
 }
 
@@ -495,27 +572,29 @@ CmdSwapWindow :: proc(c: ^CommandContext, args: []string) -> bool {
             }
         }
     }
-    first.index, second.index = second.index, first.index
-    if from == to {
-        SessionSort(from)
-        Exchange(from, first, second)
-    } else {
-        Exchange(from, first, second)
+    if from != to && (WindowNumber(from, second) >= 0 || WindowNumber(to, first) >= 0) {
+        c.message = "window already linked to the session"
+        return false
+    }
+    Place :: proc(s: ^Session, w: ^Window) -> int {
+        for i in 0 ..< s.count {
+            if s.windows[i] == w {
+                return i
+            }
+        }
+        return 0
+    }
+    at, other: int = Place(from, first), Place(to, second)
+    from.windows[at], to.windows[other] = second, first
+    Exchange(from, first, second)
+    if from != to {
         Exchange(to, second, first)
-        for i in 0 ..< from.count {
-            if from.windows[i] == first {
-                from.windows[i] = second
-            }
+        if second.options.parent == &to.options {
+            WindowAdopt(second, from)
         }
-        for i in 0 ..< to.count {
-            if to.windows[i] == second {
-                to.windows[i] = first
-            }
+        if first.options.parent == &from.options {
+            WindowAdopt(first, to)
         }
-        second.options.parent, second.command = &from.options, from.command
-        first.options.parent, first.command = &to.options, to.command
-        WindowFit(first)
-        WindowFit(second)
     }
     if a.present['d'] {
         SessionSetCurrent(to, first)                     // the one that is at the target's number now
@@ -573,13 +652,12 @@ CmdBreakPane :: proc(c: ^CommandContext, args: []string) -> bool {
         columns, rows: int = from.layout.sx, from.layout.sy
         WindowDetachPane(from, source.index)
         window = new(Window, to.allocator)
-        window^ = {history_lines = from.history_lines, allocator = to.allocator, ids = from.ids, points = from.points, index = number, id = to.server.next_window_id}
+        window^ = {history_lines = from.history_lines, allocator = to.allocator, ids = from.ids, points = from.points, id = to.server.next_window_id}
         to.server.next_window_id += 1
         window.panes[0], window.count = pane, 1
         LayoutInit(&window.layout, window.layout_cells[:], columns, rows, pane.id)
         OptionsInit(&window.options, &to.options, to.allocator)
-        SessionLink(to, window)
-        WindowFit(window)
+        SessionLink(to, window, number)
         if !a.present['d'] || to.current == nil {
             SessionSetCurrent(to, window)
         }
@@ -656,9 +734,7 @@ CmdJoinPane :: proc(c: ^CommandContext, args: []string) -> bool {
         }
     }
     if alone && source.session != nil {
-        if !SessionKillWindow(source.session, from) {
-            SessionEmptied(c, source.session)
-        }
+        WindowKill(c, from)
     }
     return true
 }
@@ -744,4 +820,78 @@ ArrangeTest :: proc(t: ^testing.T) {
     testing.expect_value(t, Shows(&c, "#{window_panes}"), "3")
     testing.expect(t, !CommandRunText(&c, "join-pane"))
     testing.expect_value(t, c.message, "source and target panes must be different")
+}
+
+// `link-window` and `unlink-window`: one window in two sessions, with a number in each.
+@(test)
+LinkWindowTest :: proc(t: ^testing.T) {
+    when ODIN_OS == .Windows {
+        command: []string = {"cmd", "/c", "ping -n 30 127.0.0.1 >nul"}
+    } else {
+        command: []string = {"/bin/sh", "-c", "sleep 30"}
+    }
+    sv: Server
+    ServerInit(&sv, context.allocator)
+    defer ServerDestroy(&sv)
+    sv.command, sv.history_lines = command, 10
+    bindings: Bindings
+    c: CommandContext = {server = &sv, bindings = &bindings}
+    Run :: proc(t: ^testing.T, c: ^CommandContext, text: string, loc := #caller_location) {
+        testing.expect(t, CommandRunText(c, text), c.message, loc = loc)
+    }
+    Fails :: proc(t: ^testing.T, c: ^CommandContext, text: string, reason: string, loc := #caller_location) {
+        testing.expect(t, !CommandRunText(c, text), text, loc = loc)
+        testing.expect_value(t, c.message, reason, loc = loc)
+    }
+    // "0:one 1:two"
+    Listed :: proc(t: ^testing.T, s: ^Session, want: string, loc := #caller_location) {
+        out: strings.Builder = strings.builder_make(context.temp_allocator)
+        for w, i in s.windows[:s.count] {
+            fmt.sbprintf(&out, "%s%d:%s", " " if i > 0 else "", s.numbers[i], w.name)
+        }
+        testing.expect_value(t, strings.to_string(out), want, loc = loc)
+    }
+    Run(t, &c, "new-session -d -s a -n one; new-session -d -s b -n two")
+    a, b: ^Session = sv.sessions[0], sv.sessions[1]
+    c.session, c.window = a, a.current
+    one: ^Window = a.current
+
+    Run(t, &c, "link-window -d -s a:0 -t b:5")
+    Listed(t, a, "0:one")
+    Listed(t, b, "0:two 5:one")
+    testing.expect_value(t, one.links, 2)
+    testing.expect_value(t, FormatExpand({b, one, -1}, "#{window_index} #{window_linked}"), "5 1")
+    Fails(t, &c, "link-window -s a:0 -t b:7", "window already linked to the session")
+    Fails(t, &c, "link-window -s b:0 -t a:0", "index in use: 0")
+    Fails(t, &c, "move-window -s a:0 -t b:", "window already linked to the session")
+    Fails(t, &c, "unlink-window -t b:0", "window only linked to one session")
+
+    // the session that gave it its options goes: the other one does
+    Run(t, &c, "unlink-window -t a:0")
+    testing.expect_value(t, sv.count, 1)                 // `a` had nothing else
+    testing.expect_value(t, one.links, 1)
+    testing.expect(t, one.options.parent == &b.options)
+
+    Run(t, &c, "new-session -d -s a -n three")
+    a = sv.sessions[0]
+    c.session, c.window = a, a.current
+    Run(t, &c, "link-window -d -s b:5 -t a:2")
+    Listed(t, a, "0:three 2:one")
+
+    // a swap between sessions moves the link with the window
+    Run(t, &c, "new-window -d -t b:6 -n four")
+    Run(t, &c, "swap-window -d -s a:0 -t b:6")
+    Listed(t, a, "0:four 2:one")
+    Listed(t, b, "0:two 5:one 6:three")
+    Fails(t, &c, "swap-window -s a:2 -t b:0", "window already linked to the session")
+
+    // `kill-window` takes it out of both
+    Run(t, &c, "kill-window -t a:2")
+    Listed(t, a, "0:four")
+    Listed(t, b, "0:two 6:three")
+
+    // a session that ends leaves what another one has
+    Run(t, &c, "link-window -d -s a:0 -t b:1; kill-session -t a")
+    testing.expect_value(t, sv.count, 1)
+    Listed(t, b, "0:two 1:four 6:three")
 }

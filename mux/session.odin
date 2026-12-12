@@ -17,6 +17,7 @@ Session :: struct {
     environment: Environment,                            // what its programs get over the server's environment
     windows: [SESSION_WINDOWS_MAX]^Window,
     count: int,
+    numbers: [SESSION_WINDOWS_MAX]int,                   // the number of `windows[i]` here (tmux's window_index), in rising order
     current: ^Window,
     last: [SESSION_WINDOWS_MAX]^Window,                  // the latest first
     last_count: int,
@@ -66,11 +67,47 @@ SessionStart :: proc(s: ^Session, start: PaneStart = {}) -> bool {
 // The window with this number, nil when there is none.
 SessionFind :: proc(s: ^Session, index: int) -> ^Window {
     for i in 0 ..< s.count {
-        if s.windows[i].index == index {
+        if s.numbers[i] == index {
             return s.windows[i]
         }
     }
     return nil
+}
+
+// The number the window has in the session (tmux's window_index), -1 when it is not in it.
+WindowNumber :: proc(s: ^Session, window: ^Window) -> int {
+    if s != nil && window != nil {
+        for i in 0 ..< s.count {
+            if s.windows[i] == window {
+                return s.numbers[i]
+            }
+        }
+    }
+    return -1
+}
+
+// The first session in name order that has the window: what is done once for a window that several have is done for this one.
+WindowHolder :: proc(sv: ^Server, window: ^Window) -> ^Session {
+    for s in sv.sessions[:sv.count] {
+        if WindowNumber(s, window) >= 0 {
+            return s
+        }
+    }
+    return nil
+}
+
+// Puts the window into the list at `number`, which is free.
+@(private)
+SessionInsert :: proc(s: ^Session, window: ^Window, number: int) {
+    at: int
+    for at < s.count && s.numbers[at] < number {
+        at += 1
+    }
+    copy(s.windows[at + 1:s.count + 1], s.windows[at:s.count])
+    copy(s.numbers[at + 1:s.count + 1], s.numbers[at:s.count])
+    s.windows[at], s.numbers[at] = window, number
+    s.count += 1
+    window.links += 1
 }
 
 // The lowest free number from `from` on, wrapping (tmux's `winlink_next_index`).
@@ -89,13 +126,18 @@ NextFreeIndex :: proc(s: ^Session, from: int) -> int {
 // Makes room right after (or before) a window: the numbers from there up to the first free one move up by one. Returns the free number (tmux's
 // `winlink_shuffle_up`), -1 when there is no room.
 SessionShuffleUp :: proc(s: ^Session, window: ^Window, before: bool) -> int {
-    index: int = window.index if before else window.index + 1
+    index: int = WindowNumber(s, window) + (0 if before else 1)
     last: int = index
     for SessionFind(s, last) != nil {
         last += 1
     }
     for ; last > index; last -= 1 {
-        SessionFind(s, last - 1).index += 1
+        for i in 0 ..< s.count {
+            if s.numbers[i] == last - 1 {
+                s.numbers[i] = last
+                break
+            }
+        }
     }
     return index
 }
@@ -119,7 +161,7 @@ SessionNewWindow :: proc(s: ^Session, index: int, name: string, command: []strin
         free(window, s.allocator)
         return nil, "cannot start the program"
     }
-    window.index, window.id = number, s.server.next_window_id
+    window.id = s.server.next_window_id
     OptionsInit(&window.options, &s.options, s.allocator)
     WindowFit(window)                                    // `pane-border-status` takes a row
     s.server.next_window_id += 1
@@ -128,14 +170,7 @@ SessionNewWindow :: proc(s: ^Session, index: int, name: string, command: []strin
     } else if OptionNumber(&window.options, "automatic-rename") == 0 {
         WindowNameSync(window)
     }
-    // sorted by number
-    at: int
-    for at < s.count && s.windows[at].index < number {
-        at += 1
-    }
-    copy(s.windows[at + 1:s.count + 1], s.windows[at:s.count])
-    s.windows[at] = window
-    s.count += 1
+    SessionInsert(s, window, number)
     if focus || s.current == nil {
         SessionSetCurrent(s, window)
     }
@@ -215,24 +250,24 @@ SessionLast :: proc(s: ^Session) -> int {
     return SessionSetCurrent(s, s.last[0])
 }
 
-// Removes a window with its panes. When it was the current one the last window takes over, else the previous by number, else the next (tmux's
+// Takes the window out of the session, and ends it with its panes when no other session has it.
+@(private)
+SessionDrop :: proc(s: ^Session, window: ^Window) {
+    SessionUnlink(s, window)
+    if window.links == 0 {
+        OptionsDestroy(&window.options)
+        WindowDestroy(window)
+        free(window, s.allocator)
+    }
+}
+
+// Removes a window from the session (its panes end with its last session). When it was the current one the last window takes over, else the previous by number, else the next (tmux's
 // `session_detach`). False when it was the only window: the session is over.
 SessionKillWindow :: proc(s: ^Session, window: ^Window, renumber: bool = true) -> bool {
     if window == s.current && SessionLast(s) != 0 && SessionPrevious(s) != 0 {
         SessionNext(s)
     }
-    LastRemove(s, window)
-    for i in 0 ..< s.count {
-        if s.windows[i] == window {
-            copy(s.windows[i:s.count - 1], s.windows[i + 1:s.count])
-            s.count -= 1
-            s.windows[s.count] = nil
-            break
-        }
-    }
-    OptionsDestroy(&window.options)
-    WindowDestroy(window)
-    free(window, s.allocator)
+    SessionDrop(s, window)
     if s.count == 0 {
         s.current = nil
         return false
@@ -318,7 +353,7 @@ PaneRemain :: proc(s: ^Session, w: ^Window, index: int) -> bool {
 SessionRenumber :: proc(s: ^Session) {
     number: int = OptionNumber(&s.options, "base-index")
     for i in 0 ..< s.count {
-        s.windows[i].index = number
+        s.numbers[i] = number
         number += 1
     }
 }
@@ -405,8 +440,8 @@ SessionTest :: proc(t: ^testing.T) {
     defer SessionDestroy(&s)
     one, _ := SessionNewWindow(&s, -1, "build", nil, true)
     two, _ := SessionNewWindow(&s, 5, "logs", nil, false)
-    testing.expect_value(t, one.index, 1)
-    testing.expect_value(t, two.index, 5)
+    testing.expect_value(t, WindowNumber(&s, one), 1)
+    testing.expect_value(t, WindowNumber(&s, two), 5)
     testing.expect(t, s.current == one)
     testing.expect_value(t, one.panes[0].id, 1)          // pane numbers are the session's
     testing.expect_value(t, two.panes[0].id, 2)
@@ -414,20 +449,20 @@ SessionTest :: proc(t: ^testing.T) {
     testing.expect_value(t, reason, "index in use")
     // a window after the first: the numbers from there move up
     testing.expect_value(t, SessionShuffleUp(&s, SessionFind(&s, 0), false), 1)
-    testing.expect_value(t, one.index, 2)
+    testing.expect_value(t, WindowNumber(&s, one), 2)
     testing.expect_value(t, SessionFind(&s, 1), nil)
     window, ok := SessionResolve(&s, "log")
     testing.expect(t, ok && window == two)               // the start of a name
     window, ok = SessionResolve(&s, "!")
-    testing.expect(t, ok && window.index == 0)           // the window the new one took the place of
+    testing.expect(t, ok && WindowNumber(&s, window) == 0)           // the window the new one took the place of
     testing.expect_value(t, SessionNext(&s), 0)
     testing.expect(t, s.current == two)
     testing.expect_value(t, SessionNext(&s), 0)          // wraps to the first
-    testing.expect_value(t, s.current.index, 0)
+    testing.expect_value(t, WindowNumber(&s, s.current), 0)
     testing.expect_value(t, SessionLast(&s), 0)
     testing.expect(t, s.current == two)
     // killing the current window: the last one takes over
     testing.expect(t, SessionKillWindow(&s, two))
-    testing.expect_value(t, s.current.index, 0)
+    testing.expect_value(t, WindowNumber(&s, s.current), 0)
     testing.expect_value(t, s.count, 2)
 }

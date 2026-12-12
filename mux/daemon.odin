@@ -193,10 +193,11 @@ DaemonPassthrough :: proc(d: ^Daemon) {
                 p.vt.passthrough_length = 0
                 everywhere: bool = OptionNumber(PaneOptions(w, p), "allow-passthrough") == 2
                 for client in d.clients {
-                    if client == nil || !client.attached || client.locked || client.ctx.home != s || len(client.wire.outbound) > 8 << 20 {
+                    if client == nil || !client.attached || client.locked || WindowNumber(client.ctx.home, w) < 0 || len(client.wire.outbound) > 8 << 20 {
                         continue
                     }
-                    visible: bool = w == s.current && (!w.zoomed || i == w.active) && !client.ctx.tree.open && client.ctx.popup.pane == nil
+                    home: ^Session = client.ctx.home
+                    visible: bool = w == home.current && (!w.zoomed || i == w.active) && !client.ctx.tree.open && client.ctx.popup.pane == nil
                     if !visible && !everywhere {
                         continue
                     }
@@ -204,8 +205,8 @@ DaemonPassthrough :: proc(d: ^Daemon) {
                     before: string = "\x1b7"
                     if visible {
                         r: tui.Rect = WindowRect(w, p)
-                        off_x, off_y := WindowOffset(w, client.ctx.columns, client.ctx.rows - StatusRows(s))
-                        top: int = StatusRows(s) if StatusTop(s) else 0
+                        off_x, off_y := WindowOffset(w, client.ctx.columns, client.ctx.rows - StatusRows(home))
+                        top: int = StatusRows(home) if StatusTop(home) else 0
                         before = fmt.tprintf("\x1b7\x1b[%d;%dH", max(top + r.y + p.vt.cursor.y - off_y, 0) + 1, max(r.x + p.vt.cursor.x - off_x, 0) + 1)
                     }
                     WireSend(&client.wire, .OUTPUT, transmute([]byte)before)
@@ -943,7 +944,7 @@ DaemonTest :: proc(t: ^testing.T) {
     }
     testing.expect(t, until(d, &client, &seen, "[work] ", &terminal))
     testing.expect_value(t, d.server.count, 1)
-    testing.expect_value(t, d.server.sessions[0].windows[0].index, 1)       // the configuration ran before the session was made
+    testing.expect_value(t, d.server.sessions[0].numbers[0], 1)       // the configuration ran before the session was made
     testing.expect_value(t, d.server.sessions[0].columns, 60)
     testing.expect_value(t, d.server.sessions[0].rows, 9)           // less the status line
     // the client's folder and what `update-environment` names are the session's
