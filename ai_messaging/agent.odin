@@ -401,23 +401,32 @@ AgentPush :: proc(agent: ^Agent, kind: AgentEventKind, text: string, is_error: b
     }
 }
 
-// Long text in pieces that fit an event, cut at a line end or a space when there is one.
+// Long text in pieces that fit an event, cut at a line end when there is one, else at a space. A piece after the first starts with a newline (in
+// place of the one, or the space, it was cut at): the text is trimmed before, so a reader knows that it continues the reply and is not a new one.
 @(private)
 AgentPushText :: proc(agent: ^Agent, kind: AgentEventKind, text: string, streamed: bool = false) {
     rest: string = strings.trim_space(text)
+    continued: bool
     for len(rest) > 0 {
-        piece: int = min(len(rest), AGENT_TEXT_MAX)
+        room: int = AGENT_TEXT_MAX - int(continued)
+        piece: int = min(len(rest), room)
+        skip: int
         if piece < len(rest) {
-            if cut := strings.last_index_any(rest[:piece], "\n "); cut > piece / 2 {
-                piece = cut
+            cut: int = strings.last_index_byte(rest[:piece + 1], '\n')
+            if cut <= piece / 2 {
+                cut = strings.last_index_byte(rest[:piece + 1], ' ')
+            }
+            if cut > piece / 2 {
+                piece, skip = cut, 1
             }
             // never in the middle of a UTF-8 sequence
             for piece > 0 && piece < len(rest) && rest[piece] & 0xC0 == 0x80 {
                 piece -= 1
             }
         }
-        AgentPush(agent, kind, strings.trim_space(rest[:piece]), streamed = streamed)
-        rest = strings.trim_space(rest[piece:])
+        AgentPush(agent, kind, fmt.tprintf("\n%s", rest[:piece]) if continued else rest[:piece], streamed = streamed)
+        rest = rest[piece + skip:]
+        continued = true
     }
 }
 
@@ -762,6 +771,20 @@ AgentLineTest :: proc(t: ^testing.T) {
         testing.expect(t, event.text_length <= AGENT_TEXT_MAX)
     }
     testing.expect(t, pieces >= 3 && total >= 4900)
+
+    // cut at line ends, the pieces together are the text as it was, indentation and empty lines too
+    indented: string = strings.repeat("    an indented line of a long reply\n\n", 200, context.temp_allocator)
+    AgentPushText(agent, .TEXT, indented)
+    joined: strings.Builder = strings.builder_make(context.temp_allocator)
+    for count := 0; ; count += 1 {
+        event, ok := AgentPoll(agent)
+        if !ok {
+            break
+        }
+        testing.expect_value(t, strings.has_prefix(AgentEventText(&event), "\n"), count > 0)
+        strings.write_string(&joined, AgentEventText(&event))
+    }
+    testing.expect_value(t, strings.to_string(joined), strings.trim_space(indented))
 }
 
 @(test)

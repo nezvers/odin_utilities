@@ -1381,7 +1381,7 @@ SessionUpdate :: proc(s: ^Session, now_ms: i64) {
                 // for the borrower; here it is only news. The job says that the fragments of this text are with them already.
                 EmbedPost(s, s.embed.guest, .REPLY, 1 if event.streamed && !s.embed.stream_broken else 0, text)
                 s.embed.stream_broken = false
-                SessionNote(s, .NOTE, text)
+                SessionNote(s, .NOTE, strings.trim_prefix(text, "\n"))
             } else if s.intro_done {
                 SessionNote(s, .WRITTEN if event.streamed else .REPLY, text)     // written: its fragments are on the screen
                 ShareShow(s, .WRITTEN if event.streamed else .REPLY, text)
@@ -1389,7 +1389,7 @@ SessionUpdate :: proc(s: ^Session, now_ms: i64) {
                 SessionNote(s, .NOTE, text)
             }
             // the end of the turn: what it says after its last tool call
-            if s.turn_text_length > 0 && s.turn_text_length < len(s.turn_text) {
+            if s.turn_text_length > 0 && s.turn_text_length < len(s.turn_text) && !strings.has_prefix(text, "\n") {
                 s.turn_text[s.turn_text_length] = '\n'
                 s.turn_text_length += 1
             }
