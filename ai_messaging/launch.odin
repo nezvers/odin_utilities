@@ -23,6 +23,7 @@ Launch :: struct {
     program: string,                     // the path of this program
     json, verbose, auto_reconnect, headless: bool,
     compact: bool,                       // --compact was typed (what is only found from the environment is not written)
+    full_defaults: bool,                 // the program starts with everything allowed (tool/amsg): a restriction has to be written
     relay: bool,                         // a relay was asked for (messenger.derp_server 0: pick one at the start)
     excludes: []string,
     agent: bool,                         // an agent of this device is started
@@ -177,6 +178,19 @@ LaunchArguments :: proc(l: ^Launch, allocator := context.temp_allocator) -> []st
         value(&out, "--agent-trust", s.trusted)
     }
     flag(&out, "--allow-remote-agent", s.allow_remote)
+    if l.full_defaults {
+        // left out, the next start would allow it again
+        if !s.agent_allow_all {
+            append(&out, "--agent-allow", "ask")
+        }
+        if s.embed_allow == .ASK {
+            append(&out, "--embed-allow", "ask")
+        }
+        if s.trust == .ASK {
+            append(&out, "--agent-trust", "ask")
+        }
+        flag(&out, "--ask-remote-agent", !s.allow_remote)
+    }
     // power over devices
     names :: proc(out: ^[dynamic]string, name: string, list: string, allocator := context.temp_allocator) {
         for part in strings.split(list, ",", allocator) {
@@ -391,4 +405,20 @@ LaunchLineTest :: proc(t: ^testing.T) {
     message, ok := PromptsApply(again, written)
     testing.expect(t, ok, message)
     testing.expect_value(t, PromptText(again, .OWNER), PromptText(prompts, .OWNER))
+}
+
+// A program that starts with everything allowed writes what was restricted, and nothing changes for one that does not.
+@(test)
+LaunchRestrictedTest :: proc(t: ^testing.T) {
+    l: Launch = {messenger = {channel = "team", name = "a", lan = true}, program = "amsg", folder = "."}
+    plain: string = LaunchLine(&l, .SH)
+    testing.expect(t, !strings.contains(plain, "ask"), plain)
+    l.full_defaults = true
+    line: string = LaunchLine(&l, .SH)
+    for part in ([?]string{"--agent-allow ask", "--embed-allow ask", "--agent-trust ask", "--ask-remote-agent"}) {
+        testing.expect(t, strings.contains(line, part), line)
+    }
+    l.session.agent_allow_all, l.session.embed_allow, l.session.trust, l.session.allow_remote = true, .ALL, .MEMBERS, true
+    line = LaunchLine(&l, .SH)
+    testing.expect(t, strings.contains(line, "--agent-allow all") && strings.contains(line, "--allow-remote-agent") && !strings.contains(line, "ask"), line)
 }

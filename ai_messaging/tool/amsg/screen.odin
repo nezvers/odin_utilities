@@ -2922,5 +2922,8 @@ AllowModeTest :: proc(t: ^testing.T) {
     testing.expect(t, session.embed.allow == .ALL && session.config.agent_allow_all)
     session.embed.borrow = .WAITING                      // a borrowed agent: only its mode changes
     AllowMode("ask")
-    testing.expect(t, session.embed.allow == .ASK && session.config.agent_allow_all)
+    testing.expect(t, session.embed.allow == .ASK && session.config.agent_allow_all && session.config.allow_remote)
+    session.embed.borrow = .NONE                         // with no agent at all, "ask" restricts everything
+    AllowMode("ask")
+    testing.expect(t, !session.config.agent_allow_all && !session.config.allow_remote && session.config.trust == .ASK)
 }

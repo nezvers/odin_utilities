@@ -22,11 +22,14 @@ HelpUser :: proc() -> string {
   amsg <channel> [--name N] [--dir received] [--auto-accept] [--host | --guest] [--no-lan] [--stun] [--max-mb N] [--json] [--compact] [--verbose] [--password P]
                  [--exclude name]... [--include-git] [--keep-exec] [--derp [N] | --derp-host name] [--derp-only] [--auto-reconnect]
                  [--agent [model]] [--model M] [--agent-cmd claude] [--agent-tools Read,Glob] [--allow ask|all] [--folder dir]
-                 [--listen mentions|all|none] [--trust ask|members|name,name] [--allow-remote-agent]
+                 [--listen mentions|all|none] [--trust ask|members|name,name] [--ask-remote-agent]
                  [--prompts file] [--prompt trigger=text|@file]...
                  [--embed member [model] [--allow ask|read|edit|all] [--folder dir] [--ask "task"]]
                  [--lend name]... [--control device]... [--owner-password P]
                  [--log DIR] [--headless --remote name... [--remote-dir folder] [--remote-timeout seconds]]
+
+Everything is allowed unless restricted (your own devices, people you know): agents run without asking, members may start or borrow yours,
+they are believed (--trust members), and a borrowed one may do anything here. --allow ask restricts all of it; give the group a password.
 
 Lines you type (only a line that starts with "--" and a letter is a command; a space in front makes any line a plain message):
   text                          to your agent when you have one, else to everybody
@@ -102,7 +105,7 @@ HelpFor :: proc() -> string {
 }
 
 // The words that only a person at the keyboard has. Nothing of the agent side may contain them.
-USER_ONLY_WORDS :: [?]string{"--subscribe_idle", "--unsubscribe_idle", "--subscribe_spawned", "--unsubscribe_spawned", "--remote", "--run ", "--headless", "--kick", "--ban", "--close_group", "--spawn", "--dismiss", "--group_msg", "--group ", "--trust", "--listen", "--prompt", "--get-config", "--embed", "--lend", "--agents", "--allow-remote-agent", "--agent-trust", "--agent-model", "--cmd", "--private", "--yes", "--no ", "--quit", "--send", "--to "}
+USER_ONLY_WORDS :: [?]string{"--subscribe_idle", "--unsubscribe_idle", "--subscribe_spawned", "--unsubscribe_spawned", "--remote", "--run ", "--headless", "--kick", "--ban", "--close_group", "--spawn", "--dismiss", "--group_msg", "--group ", "--trust", "--listen", "--prompt", "--get-config", "--embed", "--lend", "--agents", "--ask-remote-agent", "--agent-trust", "--agent-model", "--cmd", "--private", "--yes", "--no ", "--quit", "--send", "--to "}
 
 @(test)
 HelpSplitTest :: proc(t: ^testing.T) {

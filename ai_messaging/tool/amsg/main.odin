@@ -145,7 +145,11 @@ main :: proc() {
         Exit(2)
     }
     config: ai.MessengerConfig
-    session_config: ai.SessionConfig = {agent_command = "claude", agent_dir = "agent_files"}
+    // amsg is for one's own devices and for people one knows: everything is allowed unless the line or the person restricts it
+    session_config: ai.SessionConfig = {
+        agent_command = "claude", agent_dir = "agent_files", agent_allow_all = true, embed_allow = .ALL, allow_remote = true, trust = .MEMBERS, // local-ok
+    }
+    remote_given, trust_given: bool
     config.lan = true
     config.receive_dir = "received"
     include_git: bool
@@ -355,9 +359,11 @@ main :: proc() {
                 Exit(2)
             }
             session_config.remote_timeout_ms = i64(seconds) * 1000
-        case "--allow-remote-agent":
-            session_config.allow_remote = true
+        case "--allow-remote-agent", "--ask-remote-agent":
+            session_config.allow_remote = arguments[i] == "--allow-remote-agent"
+            remote_given = true
         case "--agent-trust", "--trust":
+            trust_given = true
             i += 1
             mode, trusted, trust_message, trust_ok := ai.SessionParseTrust(arguments[i] if i < len(arguments) else "")
             if !trust_ok {
@@ -442,8 +448,17 @@ main :: proc() {
             fmt.eprintln("--allow read and edit are for a borrowed agent (--embed); your own agent takes ask or all")
             Exit(2)
         case:
-            fmt.eprintln("--allow needs the agent it is for: --embed <member> or --agent")
-            Exit(2)
+            // no agent named: the mode for all of them; "ask" also asks before others start or borrow yours, and believes them less
+            session_config.embed_allow = mode
+            if mode == .ASK || mode == .ALL {
+                session_config.agent_allow_all = mode == .ALL
+                if !remote_given {
+                    session_config.allow_remote = mode == .ALL
+                }
+                if !trust_given {
+                    session_config.trust = .MEMBERS if mode == .ALL else .ASK
+                }
+            }
         }
     }
     if ask_text != "" {
@@ -489,7 +504,7 @@ main :: proc() {
         messenger = config, session = session_config, prompts = own_prompts,
         program = program if program_error == nil else os.args[0], folder = folder if folder_error == nil else ".",
         json = json_mode, compact = compact_flag, verbose = verbose, auto_reconnect = auto_reconnect, headless = headless && ask_text == "",
-        relay = use_derp, excludes = excludes[:exclude_count],
+        relay = use_derp, excludes = excludes[:exclude_count], full_defaults = true,
         agent = autostart_agent, agent_model = autostart_model, embed_name = embed_name, embed_model = embed_model,
     }
     if get_config {
@@ -557,6 +572,9 @@ main :: proc() {
     session = new(ai.Session)
     if !ai.SessionInit(session, m, session_config) {
         Info("cannot open the local door for the agent: --agent will not work")
+    }
+    if !idle {
+        NoPasswordNote(session, config.password)
     }
     if session_config.log_dir != "" {
         if session.log.enabled {
@@ -913,6 +931,7 @@ Loop :: proc(m: ^ai.Messenger) {
                 Exit(1)
             }
             announced_code, reply_shown = false, false
+            NoPasswordNote(session, config.password)
             defer host_lost = false
             if host_lost && embed_again && session.embed.borrow == .NONE {
                 // the agent worked for this member until the host was lost: ask again, it waits for the host to be back
@@ -1650,6 +1669,13 @@ Plain :: proc(m: ^ai.Messenger, text: string, now: i64) {
     }
 }
 
+// Everything is allowed by default, so a group anyone may join by its name is worth a word.
+NoPasswordNote :: proc(s: ^ai.Session, password: string) {
+    if password == "" && (s.config.allow_remote || s.config.trust == .MEMBERS || s.embed.allow == .ALL) {
+        Info("this group has no password: anyone who knows its name can join, borrow or start your agent, and what you borrow from them runs here without asking. --password sets one; --allow ask restricts")
+    }
+}
+
 // `--allow ask|read|edit|all` is the allow mode; any other text after it is a command rule.
 AllowIsMode :: proc(text: string) -> bool {
     _, ok := ai.EmbedAllowFromText(text)
@@ -1672,7 +1698,9 @@ AllowMode :: proc(text: string) {
     }
     session.embed.allow = mode
     if !borrowed && (mode == .ASK || mode == .ALL) {
-        session.config.agent_allow_all = mode == .ALL         // no agent yet: both are set for the next one
+        // no agent yet: the mode for all of them, also whether others may start or borrow yours without asking
+        session.config.agent_allow_all, session.config.allow_remote = mode == .ALL, mode == .ALL
+        session.config.trust = .MEMBERS if mode == .ALL else .ASK
     }
     Info(ai.EmbedAllowText(mode))
 }
