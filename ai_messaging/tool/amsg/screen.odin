@@ -939,6 +939,8 @@ InputSpecial :: proc(key: tui.Key, asking: bool) -> bool {
         if strings.has_suffix(text, "\\") && cursor == len(text) {
             widgets.EditDelete(&scr.input.edit, len(text) - 1, len(text))
             widgets.EditInsert(&scr.input.edit, "\n")      // `\` and Enter is a new line, as it always was
+        } else if index, takes := EnterChoice(); takes && !asking {
+            ScreenAccept(index)                          // the list is open: Enter takes its option, the next one sends
         } else {
             ScreenSubmit(text)
         }
@@ -1104,6 +1106,37 @@ ScreenTab :: proc(back: bool) -> bool {
     return true
 }
 
+// The candidate Enter takes: the one Tab or the arrows are on, else the first one when the word is unfinished. The list marks it.
+@(private = "file")
+EnterChoice :: proc() -> (index: int, ok: bool) {
+    if TextHash() != scr.cand_hash {
+        FindCandidates(scr.lists)                        // keys of this frame were typed before the Enter
+    }
+    if !PopupVisible() {
+        return 0, false
+    }
+    if scr.cycling {
+        return scr.cycle_index, scr.cycle_index >= 0
+    }
+    return 0, CompleteOnEnter(widgets.TextAreaText(&scr.input), scr.input.cursor, scr.cand_start, scr.cand[:scr.cand_count])
+}
+
+// Puts the candidate in (unless Tab did already) with a space after it, so that the next argument is listed at once. A folder gets no space:
+// what is in it is listed.
+@(private = "file")
+ScreenAccept :: proc(index: int) {
+    picked: string = scr.cand[index].text
+    if !scr.cycling {
+        widgets.EditApply(&scr.input.edit, scr.cand_start, scr.input.cursor, picked)
+    }
+    text: string = widgets.TextAreaText(&scr.input)
+    cursor: int = scr.input.cursor
+    if !strings.has_suffix(picked, "/") && (cursor >= len(text) || text[cursor] != ' ') {
+        widgets.EditInsert(&scr.input.edit, " ")
+    }
+    FindCandidates(scr.lists)
+}
+
 POPUP_ROWS_MAX :: 8
 
 // The candidates in a box above the typing area, the picked one highlighted, with what each is.
@@ -1128,9 +1161,10 @@ ScreenPopup :: proc(input_area: tui.Rect) {
     }
     width = min(width + 2, t.columns - input_area.x - 2)
     x: int = input_area.x + 2
+    choice, takes := EnterChoice()
     for row in 0 ..< rows {
         index: int = first + row
-        picked: bool = scr.cycling && index == scr.cycle_index
+        picked: bool = takes && index == choice
         style: tui.Style = ui.theme.selected if picked else ui.theme.status_bar
         area: tui.Rect = {x, input_area.y - rows + row, width, 1}
         tui.TuiFill(t, area, ' ', style)
@@ -2212,6 +2246,43 @@ StripCutTest :: proc(t: ^testing.T) {
     clear(&starts)
     StripCut("ab世cd", 3, &starts)                        // the wide one (2 cells) does not fit after "ab"
     testing.expect_value(t, starts[1], 2)
+}
+
+@(test)
+ScreenEnterTest :: proc(t: ^testing.T) {
+    sync.mutex_guard(&scr_lock)
+    widgets.TextAreaInit(&scr.input, scr.input_text[:], scr.input_undo[:])
+    scr.lists = {members = {"bob", "bobby"}}
+    defer scr.lists = {}
+    enter :: proc() -> bool {
+        index, takes := EnterChoice()
+        if takes {
+            ScreenAccept(index)
+        }
+        return takes
+    }
+    // an unfinished word: Enter puts the first candidate in, with a space, and the list of the argument follows
+    widgets.TextAreaSet(&scr.input, "--sen")
+    testing.expect(t, enter())
+    testing.expect_value(t, widgets.TextAreaText(&scr.input), "--send ")
+    testing.expect(t, enter())
+    testing.expect_value(t, widgets.TextAreaText(&scr.input), "--send bob ")
+    // picked with Tab: Enter keeps it, and the one after sends
+    widgets.TextAreaSet(&scr.input, "--to ")
+    testing.expect(t, ScreenTab(false))
+    testing.expect(t, ScreenTab(false))
+    testing.expect(t, enter())
+    testing.expect_value(t, widgets.TextAreaText(&scr.input), "--to bobby ")
+    testing.expect(t, !enter())
+    // typed in full: Enter sends, though the list has a longer name too
+    widgets.TextAreaSet(&scr.input, "--to bob")
+    testing.expect(t, !enter())
+    // Escape closed the list: Enter sends
+    widgets.TextAreaSet(&scr.input, "--to bo")
+    FindCandidates(scr.lists)
+    scr.hidden_hash = scr.cand_hash
+    testing.expect(t, !enter())
+    scr.hidden_hash = 0
 }
 
 @(test)
