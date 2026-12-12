@@ -836,6 +836,9 @@ EmbedAnswer :: proc(s: ^Session, accept: bool, now_ms: i64, reason: string = "")
         EmbedExecute(s, e.question.id, string(e.question.data[:e.question.length]), now_ms)
     } else {
         EmbedReply(s, e.question.id, "error: the person said no. Stop here and wait for what they say." if reason == "" else fmt.tprintf("error: the person said no: %s", reason))
+        if reason == "" && e.borrow == .ACTIVE {
+            SessionInterrupt(s)                          // as for your own agent (`SessionToolAnswer`)
+        }
     }
     return true
 }
@@ -1577,6 +1580,7 @@ EmbedSessionTest :: proc(t: ^testing.T) {
         return nodes[0].session.embed.turns == 6
     }, EmbedState))
     testing.expect(t, NoteHasWrapped(alice, "door write: error: the person said no"))
+    testing.expect(t, NoteHas(alice, AGENT_INTERRUPTED))         // a plain no ends the turn
     testing.expect(t, !os.exists(fmt.tprintf("%s/made.txt", pair.here)))
     testing.expect(t, SessionLine(alice.session, "write:made.txt:from afar", p2p.LinkNow()))
     testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {

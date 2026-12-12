@@ -17,7 +17,6 @@
 - [x] (low) Path rules for reading and changing files (`Read(...)`, `Edit(...)`).
 - [x] (low) Path rules: option 2 of a question about reading a file outside the folder offers `Read(//its/folder/**)`. Not for changes: a change outside the folder is never allowed by a rule.
 - [x] (low) Path rules: `!pattern` (all but), and `Read` ask/allow for the own agent's Grep and Glob (judged by their `path`). A `!` deny is not given to Claude Code, so it is no wall for reads Claude Code allows by itself.
-- [ ] (low) A plain "no" interrupts the turn instead of only telling the agent to stop.
 - [x] (medium) A tool call's answer arrived only when an unrelated program ended: it had inherited the connection (the `EmbedSessionTest` failure of run 48158447136).
 - [x] (high) A typed line was cut at 1024 bytes without a word.
 - [x] (medium) A typed line over 4095 bytes was cut by a Linux terminal: amsg now reads the keys itself there (`LineEdit`).

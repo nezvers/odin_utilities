@@ -109,27 +109,39 @@ Handle :: proc(line: string, address: string, token: string, prompt_path: string
         }
     // the tools of an agent that works on another device
     case strings.has_prefix(command, "shell:"):
-        Door(address, token, "shell", command[6:])
+        if Door(address, token, "shell", command[6:]) {
+            return                                       // no result: the interrupt ends the turn
+        }
     case strings.has_prefix(command, "read:"):
-        Door(address, token, "read", fmt.tprintf("%s\x00\x00", command[5:]))
+        if Door(address, token, "read", fmt.tprintf("%s\x00\x00", command[5:])) {
+            return                                       // refused: no result, the interrupt ends the turn
+        }
     case strings.has_prefix(command, "list:"):
         parts: []string = strings.split_n(command[5:], ":", 2, context.temp_allocator)
         if len(parts) == 2 {
-            Door(address, token, "list", fmt.tprintf("%s\x00%s", parts[0], parts[1]))
+            if Door(address, token, "list", fmt.tprintf("%s\x00%s", parts[0], parts[1])) {
+                return                                       // refused: no result, the interrupt ends the turn
+            }
         }
     case strings.has_prefix(command, "search:"):
         parts: []string = strings.split_n(command[7:], ":", 2, context.temp_allocator)
         if len(parts) == 2 {
-            Door(address, token, "search", fmt.tprintf("%s\x00%s\x00\x00false", parts[0], parts[1]))
+            if Door(address, token, "search", fmt.tprintf("%s\x00%s\x00\x00false", parts[0], parts[1])) {
+                return                                       // refused: no result, the interrupt ends the turn
+            }
         }
     case strings.has_prefix(command, "write:"):
         parts: []string = strings.split_n(command[6:], ":", 2, context.temp_allocator)
         if len(parts) == 2 {
-            Door(address, token, "write", fmt.tprintf("%s\x00%s\x00false", parts[0], parts[1]))
+            if Door(address, token, "write", fmt.tprintf("%s\x00%s\x00false", parts[0], parts[1])) {
+                return                                       // refused: no result, the interrupt ends the turn
+            }
         }
     case strings.has_prefix(command, "ask:"):
         // as the permission tool of Claude Code: waits until the person answers (kind 1 = run a command)
-        Door(address, token, "approve", fmt.tprintf("1\x00%s\x00runs the command", command[4:]))
+        if Door(address, token, "approve", fmt.tprintf("1\x00%s\x00runs the command", command[4:])) {
+            return
+        }
     case command == "inbox":
         Door(address, token, "inbox", "")
     case command == "who":
@@ -172,7 +184,9 @@ Handle :: proc(line: string, address: string, token: string, prompt_path: string
     Print(`{"type":"result","subtype":"success","is_error":false,"result":"","total_cost_usd":0.001,"usage":{"input_tokens":10,"output_tokens":5,"cache_read_input_tokens":100,"cache_creation_input_tokens":0}}`)
 }
 
-Door :: proc(address: string, token: string, command: string, args: string) {
+// True when the person refused without a reason: the turn is interrupted then, as Claude Code's would be while it works on the refusal.
+Door :: proc(address: string, token: string, command: string, args: string) -> (refused: bool) {
     response, ok := ai.ControlCall(address, token, command, args, context.temp_allocator, 30 * time.Second)
     Say(fmt.tprintf("door %s: %s", command, response if ok else "no answer"))
+    return ok && strings.contains(response, "said no. Stop here")
 }

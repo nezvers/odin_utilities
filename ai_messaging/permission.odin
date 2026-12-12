@@ -135,10 +135,14 @@ PermissionEnd :: proc(s: ^Session, reply: string) {
     ControlReply(&request, reply)
 }
 
-// `--yes tool` / `--no tool`, for your own agent or a borrowed one (embed.odin). False: nothing waits.
+// `--yes tool` / `--no tool`, for your own agent or a borrowed one (embed.odin). False: nothing waits. A no without a reason ends the agent's turn: it
+// has nothing to answer to.
 SessionToolAnswer :: proc(s: ^Session, accept: bool, now_ms: i64, reason: string = "") -> bool {
     if s.permission.active {
         PermissionEnd(s, "allow" if accept else ("the person said no. Stop here and wait for what they say." if reason == "" else fmt.tprintf("the person said no: %s", reason)))
+        if !accept && reason == "" {
+            AgentInterrupt(&s.agent)                     // after the answer, which stays in what it knows
+        }
         return true
     }
     return EmbedAnswer(s, accept, now_ms, reason)
