@@ -1011,3 +1011,64 @@ PromptTest :: proc(t: ^testing.T) {
     testing.expect(t, !CommandRunText(&outside, "command-prompt"))
     testing.expect_value(t, outside.message, "no current client")
 }
+
+// `show-prompt-history` and `clear-prompt-history [-T type]`, as tmux. Only the command prompt keeps a history here; the other types of tmux are empty.
+@(private)
+CmdPromptHistory :: proc(c: ^CommandContext, name: string, args: []string) -> bool {
+    a, reason, ok := ArgsParse("T:", args)
+    if !ok {
+        c.message = reason
+        return false
+    }
+    TYPES := [?]string{"command", "search", "target", "window-target"}
+    type: string = a.value['T']
+    if a.present['T'] && type != TYPES[0] && type != TYPES[1] && type != TYPES[2] && type != TYPES[3] {
+        c.message = fmt.tprintf("invalid type: %s", type)
+        return false
+    }
+    sv: ^Server = c.server if c.server != nil else c.home.server
+    if strings.has_prefix(name, "clear") {
+        if !a.present['T'] || type == TYPES[0] {
+            PromptHistoryDestroy(sv)
+        }
+        return true
+    }
+    out: strings.Builder = strings.builder_make(context.temp_allocator)
+    for listed in TYPES {
+        if a.present['T'] && listed != type {
+            continue
+        }
+        fmt.sbprintf(&out, "History for %s:\n\n", listed)
+        if listed == TYPES[0] {
+            for line, i in sv.history[:sv.history_count] {
+                fmt.sbprintf(&out, "%d: %s\n", i + 1, line)
+            }
+        }
+        strings.write_byte(&out, '\n')
+    }
+    c.message = strings.trim_right(strings.to_string(out), "\n")
+    return true
+}
+
+@(test)
+PromptHistoryCommandTest :: proc(t: ^testing.T) {
+    sv: Server
+    ServerInit(&sv, context.allocator)
+    defer ServerDestroy(&sv)
+    bindings: Bindings
+    c: CommandContext = {server = &sv, bindings = &bindings}
+    // without a session: a configuration or a command from a shell may ask
+    testing.expect(t, CommandRunText(&c, "start-server"), c.message)
+    PromptHistoryAdd(&sv, "kill-window")
+    PromptHistoryAdd(&sv, "split-window -h")
+    testing.expect(t, CommandRunText(&c, "show-prompt-history -T command"), c.message)
+    testing.expect_value(t, c.message, "History for command:\n\n1: kill-window\n2: split-window -h")
+    testing.expect(t, CommandRunText(&c, "showphist"), c.message)
+    testing.expect(t, strings.contains(c.message, "History for window-target:"), c.message)
+    testing.expect(t, !CommandRunText(&c, "clear-prompt-history -T nonsense"))
+    testing.expect_value(t, c.message, "invalid type: nonsense")
+    testing.expect(t, CommandRunText(&c, "clear-prompt-history -T search"), c.message)
+    testing.expect_value(t, sv.history_count, 2)
+    testing.expect(t, CommandRunText(&c, "clearphist"), c.message)
+    testing.expect_value(t, sv.history_count, 0)
+}

@@ -122,6 +122,8 @@ With `allow-passthrough on` a program can send sequences straight to your termin
 
 A window that was not named is called after `automatic-rename-format` for its active pane: by default the program, `[tmux]` in copy mode and `[dead]` after a kept pane's program ended. `set -g automatic-rename-format '#{b:pane_current_path}'` names windows after their folder.
 
+`suspend-client` (prefix Ctrl+Z) stops the client until the shell continues it with `fg` (on Windows, which has no job control, it only draws the screen again). `start-server` starts a server without a session; it runs until `kill-server`. `show-prompt-history` and `clear-prompt-history` work on the command prompt's history.
+
 A bell in a window you are not looking at marks it with `!` in the status line (`monitor-bell`, on). `set -g monitor-activity on` marks output with `#`, `set -w monitor-silence 30` a quiet window with `~`; `prefix M-n` and `M-p` go to the next and previous marked one. `bell-action`, `activity-action`, `silence-action` and `visual-bell`, `visual-activity`, `visual-silence` work as in tmux.
 
 `prefix <` opens tmux's window menu and `prefix >` its pane menu (the right button on a window's name or on a pane too: hold it, move to an item, let go). `display-menu [-T title] [-x place] [-y place] name key command ...` makes menus of your own, and `respawn-pane -k` / `respawn-window -k` start a pane's program anew. Not in the menus: tmux's items about the word and the link under the mouse. A right click acts on the pane or window it is on by selecting it first.
