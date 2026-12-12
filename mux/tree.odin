@@ -22,6 +22,9 @@ TreeKind :: enum u8 {
     PANE,
     BUFFER,                                              // `choose-buffer`: `pane` is the buffer's number
     CLIENT,                                              // `choose-client`: `pane` is the client's slot
+    HEADING,                                             // `customize-mode` (see `customize.odin`): `session` is the part of the list
+    OPTION,                                              // `window` is the option, `pane` 1 + the key of an array item
+    BINDING,                                             // `session` is the table, `window` the key, `pane` 1 command, 2 note, 3 repeat
 }
 
 // What the list is of.
@@ -29,6 +32,7 @@ TreeMode :: enum u8 {
     WINDOWS,
     BUFFERS,
     CLIENTS,
+    CUSTOMIZE,
 }
 
 // One thing of the tree by its ids; the ones its kind has no use for are 0.
@@ -73,6 +77,11 @@ Tree :: struct {
     no_matches: bool,                                    // the filter passes nothing: everything is shown
     search: PromptText,                                  // what `/` asked for, "": nothing yet
     find: PromptText,                                    // `find-window`: only panes with this in their name, title or screen
+    open_all: bool,                                      // a search walks everything
+    bindings: ^Bindings,                                 // `customize-mode`: the keys it lists
+    editing: TreeItem,                                   // and what its prompt asks about
+    editing_scope: CustomizeScope,
+    ask: CustomizeAsk,                                   // what `y` will do
 }
 
 // A line of the tree as it is now.
@@ -86,6 +95,8 @@ TreeLine :: struct {
     children, expanded, last: bool,
     parent: int,                                         // its line, -1: a session
     name: string,
+    option: string,                                      // of an OPTION line, without an array key
+    binding: ^Binding,                                   // of a BINDING line
 }
 
 // `choose-tree [-NrswZ] [-F format] [-f filter] [-O index|name] [-t target] [template]`
@@ -132,6 +143,9 @@ CmdChooseTree :: proc(c: ^CommandContext, args: []string) -> bool {
 @(private)
 TreeExpanded :: proc(t: ^Tree, item: TreeItem) -> bool {
     expanded: bool = item.kind == .PANE || (item.kind == .SESSION && t.start != .SESSION) || (item.kind == .WINDOW && t.start == .PANE)
+    if t.open_all {
+        return true
+    }
     if slice.contains(t.toggled[:t.toggled_count], item) {
         return !expanded
     }
@@ -216,6 +230,10 @@ TreeLines :: proc(t: ^Tree, sv: ^Server) -> []TreeLine {
     }
     if t.reversed {
         slice.reverse(sessions[:count])
+    }
+    if t.mode == .CUSTOMIZE {
+        CustomizeLines(t, sv, &lines)
+        return lines[:]
     }
     if t.mode != .WINDOWS {
         ChooserLines(t, sv, &lines)
@@ -372,7 +390,7 @@ TreeTarget :: proc(line: TreeLine) -> string {
         return fmt.tprintf("%s:%d", line.session.name, WindowNumber(line.session, line.window))
     case .PANE:
         return fmt.tprintf("%%%d", line.item.pane)
-    case .BUFFER, .CLIENT:
+    case .BUFFER, .CLIENT, .HEADING, .OPTION, .BINDING:
         return line.name
     }
     return ""
@@ -382,6 +400,10 @@ TreeTarget :: proc(line: TreeLine) -> string {
 @(private)
 TreeChoose :: proc(c: ^CommandContext, line: TreeLine) {
     t: ^Tree = &c.tree
+    if t.mode == .CUSTOMIZE {
+        CustomizeEdit(c, line, .HERE)
+        return
+    }
     t.open = false
     if t.template_length > 0 {
         template: string = strings.clone(string(t.template[:t.template_length]), context.temp_allocator)
@@ -419,7 +441,7 @@ TreeKill :: proc(c: ^CommandContext, line: TreeLine) {
         CommandRunText(c, fmt.tprintf("kill-window -t '$%d:%d'", line.item.session, WindowNumber(line.session, line.window)))
     case .PANE:
         CommandRunText(c, fmt.tprintf("kill-pane -t %%%d", line.item.pane))
-    case .BUFFER, .CLIENT:
+    case .BUFFER, .CLIENT, .HEADING, .OPTION, .BINDING:
     }
 }
 
@@ -432,10 +454,13 @@ TreeQuestion :: proc(t: ^Tree, sv: ^Server) -> string {
     if len(lines) == 0 {
         return ""
     }
-    if t.asking_tagged {
+    if t.asking_tagged && t.mode != .CUSTOMIZE {
         return fmt.tprintf("Kill %d tagged? ", t.tagged_count)
     }
     line: TreeLine = lines[at]
+    if t.mode == .CUSTOMIZE {
+        return CustomizeQuestion(t, line)
+    }
     switch line.item.kind {
     case .SESSION:
         return fmt.tprintf("Kill session %s? ", line.name)
@@ -443,7 +468,7 @@ TreeQuestion :: proc(t: ^Tree, sv: ^Server) -> string {
         return fmt.tprintf("Kill window %s? ", line.name)
     case .PANE:
         return fmt.tprintf("Kill pane %s? ", line.name)
-    case .BUFFER, .CLIENT:
+    case .BUFFER, .CLIENT, .HEADING, .OPTION, .BINDING:
     }
     return ""
 }
@@ -477,7 +502,9 @@ TreeKey :: proc(c: ^CommandContext, key: tui.Key) {
     if t.asking {
         t.asking = false
         if TreeIs(key, "y") || TreeIs(key, "Y") {
-            if t.asking_tagged {
+            if t.mode == .CUSTOMIZE {
+                CustomizeYes(c, line)
+            } else if t.asking_tagged {
                 TreeEachTagged(c, TreeKill)
             } else {
                 TreeKill(c, line)
@@ -501,7 +528,7 @@ TreeKey :: proc(c: ^CommandContext, key: tui.Key) {
     }
     rows: int = (c.rows if c.rows > 0 else c.home.rows + StatusRows(c.home)) - StatusRows(c.home)
     page: int = TreeHeight(t.preview, rows, len(lines))
-    if ChooserKey(c, line, key) {
+    if ChooserKey(c, line, key) || CustomizeKey(c, line, key) {
         return
     }
     switch {
@@ -538,13 +565,13 @@ TreeKey :: proc(c: ^CommandContext, key: tui.Key) {
         }
     case TreeIs(key, "M--") || TreeIs(key, "M-+"):
         for other in lines {
-            if other.item.kind == .SESSION {
+            if other.item.kind == .SESSION || other.item.kind == .HEADING {
                 TreeSetExpanded(t, other.item, TreeIs(key, "M-+"))
             }
         }
         // the cursor goes to its session when what it was on is hidden
-        if line.item.kind != .SESSION && TreeIs(key, "M--") {
-            t.current = {kind = .SESSION, session = line.item.session}
+        if line.item.kind != .SESSION && line.item.kind != .HEADING && TreeIs(key, "M--") {
+            t.current = {kind = .HEADING if t.mode == .CUSTOMIZE else .SESSION, session = line.item.session}
         }
     case TreeIs(key, "/") || TreeIs(key, "?") || TreeIs(key, "C-s"):
         PromptSearch(c)
@@ -609,6 +636,7 @@ TreeSearch :: proc(c: ^CommandContext, step: int) {
     }
     whole: Tree = t^
     whole.start, whole.toggled_count = .PANE, 0           // everything open
+    whole.open_all = true
     lines: []TreeLine = TreeLines(&whole, c.home.server)
     at: int = TreeFind(&whole, lines)
     if at < 0 {
@@ -627,7 +655,7 @@ TreeSearch :: proc(c: ^CommandContext, step: int) {
             name = FormatExpand({line.session, line.window, line.pane}, "#{pane_current_command}")
         case .BUFFER:
             name = ChooserBuffer(line)
-        case .CLIENT:
+        case .CLIENT, .HEADING, .OPTION, .BINDING:
             name = line.name
         }
         if lower {
@@ -641,6 +669,11 @@ TreeSearch :: proc(c: ^CommandContext, step: int) {
         }
         if line.item.kind == .PANE {
             TreeSetExpanded(t, {kind = .WINDOW, session = line.item.session, window = line.item.window}, true)
+        }
+        if t.mode == .CUSTOMIZE {
+            for up := line.parent; up >= 0; up = lines[up].parent {
+                TreeSetExpanded(t, lines[up].item, true)
+            }
         }
         t.current, t.scroll = line.item, 0
         t.line = max(TreeFind(t, TreeLines(t, c.home.server)), 0)
@@ -689,6 +722,9 @@ TreeMouse :: proc(c: ^CommandContext, mouse: tui.Mouse) {
 // What follows the name on a line.
 @(private)
 TreeText :: proc(t: ^Tree, line: TreeLine) -> string {
+    if t.mode == .CUSTOMIZE {
+        return CustomizeText(t, line)
+    }
     if t.mode != .WINDOWS {
         return ChooserText(line)
     }
@@ -702,7 +738,7 @@ TreeText :: proc(t: ^Tree, line: TreeLine) -> string {
                 "#{?#{&&:#{==:#{window_panes},1},#{&&:#{pane_title},#{!=:#{pane_title},#{host_short}}}},: \"#{pane_title}\",}"
         case .PANE:
             format = "#{pane_current_command}#{?pane_active,*,}#{?#{&&:#{pane_title},#{!=:#{pane_title},#{host_short}}},: \"#{pane_title}\",}"
-        case .BUFFER, .CLIENT:
+        case .BUFFER, .CLIENT, .HEADING, .OPTION, .BINDING:
         }
     }
     w: ^Window = line.window if line.window != nil else line.session.current
@@ -725,7 +761,7 @@ TreeDraw :: proc(tree: ^Tree, sv: ^Server, t: ^tui.Tui, y: int, rows: int) {
     key_width: int = 4 if len(lines) <= 10 else 6
     names: [3]int
     for line in lines {
-        if line.depth > 0 {
+        if line.depth > 0 && tree.mode != .CUSTOMIZE {
             names[line.depth] = max(names[line.depth], len(line.name))
         }
     }
@@ -744,7 +780,8 @@ TreeDraw :: proc(tree: ^Tree, sv: ^Server, t: ^tui.Tui, y: int, rows: int) {
         for strings.builder_len(b) < key_width {
             strings.write_byte(&b, ' ')
         }
-        symbol: string = "" if !line.children else "- " if line.expanded else "+ "     // only panes have nothing under them
+        customize: bool = tree.mode == .CUSTOMIZE
+        symbol: string = ("  " if customize && line.depth == 1 else "") if !line.children else "- " if line.expanded else "+ "     // only panes have nothing under them
         if line.depth > 0 {
             for _ in 1 ..< line.depth {
                 strings.write_string(&b, "    " if lines[line.parent].last else "│   ")
@@ -759,7 +796,10 @@ TreeDraw :: proc(tree: ^Tree, sv: ^Server, t: ^tui.Tui, y: int, rows: int) {
         if slice.contains(tree.tagged[:tree.tagged_count], line.item) {
             strings.write_byte(&b, '*')
         }
-        strings.write_string(&b, ": ")
+        text: string = TreeText(tree, line)
+        if !customize || text != "" {
+            strings.write_string(&b, ": ")
+        }
 
         style: tui.Style = selected if i == at else tui.Style{}
         if i == at {
@@ -769,7 +809,7 @@ TreeDraw :: proc(tree: ^Tree, sv: ^Server, t: ^tui.Tui, y: int, rows: int) {
         }
         x: int = tui.TuiTextWidth(strings.to_string(b))
         tui.TuiText(t, 0, y + row, strings.to_string(b), style)
-        for segment in StyleSegments(TreeText(tree, line), style) {
+        for segment in StyleSegments(text, style) {
             tui.TuiText(t, x, y + row, segment.text, segment.style)
             x += tui.TuiTextWidth(segment.text)
         }
@@ -781,6 +821,14 @@ TreeDraw :: proc(tree: ^Tree, sv: ^Server, t: ^tui.Tui, y: int, rows: int) {
     }
     top: int = y + height
     tui.TuiBox(t, tui.TuiRect(0, top, width, rows - height), .SINGLE, {})
+    if tree.mode == .CUSTOMIZE {
+        name: string = fmt.tprintf(" %s ", lines[at].name)
+        if width - 2 >= tui.TuiTextWidth(name) - 1 {
+            tui.TuiText(t, 1, top, name, {})
+        }
+        CustomizeDraw(tree, t, lines[at], tui.TuiRect(2, top + 1, width - 4, rows - height - 2))
+        return
+    }
     sorting: string = "name" if tree.sort == .NAME || tree.mode == .CLIENTS else "index" if tree.mode == .WINDOWS else "time"
     filtered: string = "" if tree.filter_length == 0 && PromptTextGet(&tree.find) == "" else " (filter: no matches)" if tree.no_matches else " (filter: active)"
     title: string = fmt.tprintf(" %s (sort: %s%s)%s ", lines[at].name, sorting, ", reversed" if tree.reversed else "", filtered)
@@ -1085,7 +1133,7 @@ ChooseTreeSearchTest :: proc(t: ^testing.T) {
             return fmt.tprintf("%s:%s", line.session.name, line.name)
         case .PANE:
             return fmt.tprintf("%s:%d.%s", line.session.name, WindowNumber(line.session, line.window), line.name)
-        case .BUFFER, .CLIENT:
+        case .BUFFER, .CLIENT, .HEADING, .OPTION, .BINDING:
         }
         return ""
     }
