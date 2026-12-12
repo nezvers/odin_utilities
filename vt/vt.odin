@@ -104,6 +104,14 @@ Vt :: struct {
     title_locked: bool,                                  // set by the owner: the program may not change the title (tmux's `allow-set-title` off)
     rename: [OSC_MAX]byte,                               // the name of `ESC k name ST` (screen and tmux): the owner decides what it renames
     rename_length, rename_version: int,
+    // tmux's passthrough, `DCS tmux; data ST` with every ESC of the data doubled: the data of each is appended here, undoubled. The owner sends it on and
+    // sets the length back to 0; what does not fit is dropped (also all of it without a buffer).
+    passthrough: []byte,
+    passthrough_length: int,
+    passthrough_run: int,                                // bytes of the one being read
+    dcs_prefix: int,                                     // how much of `tmux;` the control string being read starts with (-1: it does not)
+    passing: bool,                                       // it did: everything up to ST is data
+    passthrough_full: bool,
     extended_keys: int,                                  // modifyOtherKeys as the program asked (`CSI > 4 ; level m`): 0, 1 or 2
     scroll_on_clear: bool,                               // set by the owner: a cleared main screen goes to the history first (tmux's `scroll-on-clear`)
     no_alternate: bool,                                  // set by the owner: the alternate screen is not entered (tmux's `alternate-screen off`)
@@ -175,6 +183,7 @@ VtReset :: proc(v: ^Vt) {
     v.utf8_left = 0
     v.cursor_shape = 0
     v.extended_keys = 0
+    v.passing, v.dcs_prefix = false, -1
 }
 
 @(private)

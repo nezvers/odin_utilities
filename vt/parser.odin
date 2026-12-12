@@ -30,6 +30,22 @@ Feed :: proc(v: ^Vt, b: byte) {
     // These work in every state: CAN and SUB abort a sequence, ESC starts one (inside a string it may be the start of ST)
     switch v.state {
     case .OSC, .STRING:
+        if v.passing {
+            if b == 0x1B {
+                v.state = .STRING_ESCAPE
+            } else {
+                PassByte(v, b)                           // BEL and the like are data here
+            }
+            return
+        }
+        if v.state == .STRING && v.dcs_prefix >= 0 {
+            prefix: string = "tmux;"
+            v.dcs_prefix = v.dcs_prefix + 1 if b == prefix[v.dcs_prefix] else -1
+            if v.dcs_prefix == len(prefix) {
+                v.dcs_prefix = -1
+                v.passing, v.passthrough_run, v.passthrough_full = true, 0, false
+            }
+        }
         switch b {
         case 0x07:
             if !v.osc_rename {                           // the name of `ESC k` ends with ST only
@@ -53,7 +69,11 @@ Feed :: proc(v: ^Vt, b: byte) {
     case .STRING_ESCAPE:
         if b == '\\' {
             EndString(v)
+        } else if v.passing && b == 0x1B {
+            PassByte(v, b)                               // a doubled ESC of the data
+            v.state = .STRING
         } else {
+            v.passing = false
             v.state = .ESCAPE                            // not an ST: the ESC started a new sequence
             v.osc_length = 0
             Feed(v, b)
@@ -202,6 +222,8 @@ EscapeByte :: proc(v: ^Vt, b: byte) {
     case 'P', 'X', '^', '_':                             // DCS SOS PM APC
         v.state = .STRING
         v.osc_active, v.osc_rename = false, false
+        v.passing = false
+        v.dcs_prefix = 0 if b == 'P' else -1
     case ' ', '#', '(', ')', '*', '+', '%':
         v.state = .ESCAPE_INTERMEDIATE
         v.intermediate = b
@@ -302,9 +324,27 @@ CsiByte :: proc(v: ^Vt, b: byte) {
 }
 
 @(private)
+PassByte :: proc(v: ^Vt, b: byte) {
+    at: int = v.passthrough_length + v.passthrough_run
+    if at >= len(v.passthrough) {
+        v.passthrough_full = true
+        return
+    }
+    v.passthrough[at] = b
+    v.passthrough_run += 1
+}
+
+@(private)
 EndString :: proc(v: ^Vt) {
     was_osc: bool = v.osc_active
     v.state = .GROUND
+    if v.passing {
+        v.passing = false
+        if !v.passthrough_full {
+            v.passthrough_length += v.passthrough_run
+        }
+        return
+    }
     if v.osc_rename {
         if utf8.valid_string(string(v.osc[:v.osc_length])) {
             v.rename_length = copy(v.rename[:], v.osc[:v.osc_length])
@@ -666,4 +706,29 @@ ExtendedKeysTest :: proc(t: ^testing.T) {
     Level(t, &s, "\x1b[>4;2m\x1b[>4n", 0)
     Level(t, &s, "\x1b[>1;2m", 0)                       // another resource of xterm
     Level(t, &s, "\x1b[>4;2m\x1bc", 0)
+}
+
+@(test)
+PassthroughTest :: proc(t: ^testing.T) {
+    s: TestVt
+    TestInit(&s)
+    buffer: [16]byte
+    Write :: proc(s: ^TestVt, text: string) {
+        VtWrite(&s.v, transmute([]byte)text)
+    }
+    Held :: proc(s: ^TestVt) -> string {
+        return string(s.v.passthrough[:s.v.passthrough_length])
+    }
+    // without a buffer it is swallowed whole, doubled ESC and all
+    Write(&s, "a\x1bPtmux;\x1b\x1b]0;x\x07\x1b\\b")
+    testing.expect_value(t, VtRowText(&s.v, 0), "ab")
+    s.v.passthrough = buffer[:]
+    Write(&s, "\x1bPtmux;\x1b\x1b]1;y\x07\x1b\\c\x1bPtmux;z")
+    testing.expect_value(t, Held(&s), "\x1b]1;y\x07")
+    Write(&s, "\x1b\\")                                  // one cut in two writes
+    testing.expect_value(t, Held(&s), "\x1b]1;y\x07z")
+    // too long for the room left: dropped, the ones before stay; other control strings are not passed
+    Write(&s, "\x1bPtmux;0123456789012345\x1b\\\x1bPtmuy;no\x1b\\d")
+    testing.expect_value(t, Held(&s), "\x1b]1;y\x07z")
+    testing.expect_value(t, VtRowText(&s.v, 0), "abcd")
 }

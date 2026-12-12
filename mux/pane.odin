@@ -35,11 +35,13 @@ Pane :: struct {
     pipe: ^PanePipe,                                     // `pipe-pane`: where its output goes too
     rename_seen: int,                                    // `vt.rename_version` when the window looked
     active_point: int,                                   // when the pane last became the active one of its window (bigger is later), what picks among neighbours
+    passthrough: []byte,                                 // for `vt.passthrough`, made when `allow-passthrough` is first on
     focused: bool,                                       // `FocusUpdate`
     options: Options,                                    // `set-option -p`; read through `PaneOptions`
 }
 
 PANE_REPLIES :: 256
+PANE_PASSTHROUGH :: 1 << 20                              // what a pane can pass on in one round: pictures are large
 PANE_CLUSTERS :: 512                                     // different characters of several code points a pane can show at once
 
 // Opens the pane: the program in a pseudo terminal of the size: the one `start` names, else `command`, else
@@ -69,6 +71,7 @@ PaneFree :: proc(p: ^Pane) {
     CopyModeLeave(p)
     PanePipeClose(p)
     OptionsDestroy(&p.options)
+    delete(p.passthrough, p.allocator)
     delete(p.cells, p.allocator)
     delete(p.history, p.allocator)
     delete(p.replies, p.allocator)
