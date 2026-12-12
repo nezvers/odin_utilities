@@ -9,7 +9,7 @@ odin run tool/cross_dev -- setup --no-input # asks nothing, lists the steps (scr
 odin run tool/cross_dev -- linux-test . [--arch amd64]   # the unit tests of packages on Linux (ARM64 under QEMU), built on this computer
 odin run tool/cross_dev -- vm setup         # once, about 10 minutes: a Linux ARM64 computer in QEMU (also: start, stop, status, run <command>)
 odin run tool/cross_dev -- vm exec "odin test ."         # copies the git project of this folder into it and runs the command there
-odin run tool/cross_dev -- flash firmware.bin [address]  # a board in its USB bootloader (Daisy Seed: hold BOOT, press RESET)
+odin run tool/cross_dev -- flash firmware.bin [address]  # a board in its USB bootloader (Daisy bootloader: press RESET, then BOOT while the LED pulses)
 odin test . -strict-style -vet
 ```
 
