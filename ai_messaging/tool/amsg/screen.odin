@@ -1231,11 +1231,10 @@ SettingsState :: struct {
     buttons: [4]widgets.ButtonState,
     // the second page: what other members may do with this device and its agent
     page: int,
-    control, lend, borrow: widgets.TextInputState,
-    control_text, lend_text, borrow_text: [SETTINGS_TEXT]u8,
+    control, lend: widgets.TextInputState,
+    control_text, lend_text: [SETTINGS_TEXT]u8,
     embed_allow, listen: widgets.SelectState,
     agent_all, others_start: bool,
-    borrow_button: widgets.ButtonState,
     // the third page: which agent to start, with what freedom, and where
     agent_choice: int,                                   // AGENT_CHOICES: 0 default model, 1..3 Claude Code models, 4 a custom agent
     agent_menu, allow_menu: widgets.MenuState,
@@ -1310,7 +1309,6 @@ SettingsOpen :: proc() {
     s.page = 0
     widgets.TextInputInit(&s.control, s.control_text[:])
     widgets.TextInputInit(&s.lend, s.lend_text[:])
-    widgets.TextInputInit(&s.borrow, s.borrow_text[:])
     s.embed_allow, s.listen = {}, {}
     s.agent_all, s.others_start = false, false
     if session != nil {
@@ -1711,21 +1709,7 @@ ScreenSettings :: proc(screen: tui.Rect) {
         y += 1
         widgets.Checkbox(ui, {inner.x, y, inner.width, 1}, "Others start my agent without asking", &s.others_start)
         y += 2
-        row(inner, y, "Borrow")
-        borrow_width: int = 10
-        widgets.TextInput(ui, {field_x, y, max(field_width - borrow_width - 1, 4), 1}, &s.borrow, {placeholder = "member whose agent works here"})
-        SettingsMembers(&s.borrow, false, scr.lists.members)
-        if widgets.Button(ui, {inner.x + inner.width - borrow_width, y, borrow_width, 1}, " Borrow ", &s.borrow_button) || s.borrow.submitted {
-            name: string = strings.trim_space(widgets.TextInputText(&s.borrow))
-            if name == "" || idle {
-                s.message_length = copy(s.message[:], "name a member, in a group, to borrow their agent")
-            } else {
-                QueueLine(fmt.tprintf("--embed %s", name))   // the typed command does the rest
-                scr.settings_open = false
-            }
-        }
-        y += 1
-        for id in ([?]rawptr{&s.control, &s.lend, &s.embed_allow, &s.listen, &s.agent_all, &s.others_start, &s.borrow, &s.borrow_button}) {
+        for id in ([?]rawptr{&s.control, &s.lend, &s.embed_allow, &s.listen, &s.agent_all, &s.others_start}) {
             order[count] = id
             count += 1
         }
