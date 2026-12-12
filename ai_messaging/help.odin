@@ -36,7 +36,7 @@ Lines you type (only a line that starts with "--" and a letter is a command; a s
   @bob text / @bob-agent text   to everybody, naming bob or their agent
   --stop (or Esc)               stop the terminal command that runs
   /command                      a slash command of Claude Code, to your agent untouched (/context, /compact, /clear, ...)
-  --everybody text              to everybody (--group_msg is the old name)
+  --all text / @all text        to everybody (--everybody and --group_msg are old names); @all from a person reaches every agent too
   --group name                  leave this group and join another (--channel is the old name); --name, --password, --leave, --settings
   --to bob text                 private, to one member
   --send bob path               a file or a whole folder to bob (--send all path: everybody); the receiver accepts or declines

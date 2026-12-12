@@ -335,6 +335,28 @@ InboxTake :: proc(s: ^Session) -> string {
 
 // ---------------------------------------------------------------------------------------------------------------- starting and ending the agent
 
+// "@all" as a word of its own: everybody, their agents too.
+SessionMentionsAll :: proc(text: string) -> bool {
+    rest: string = text
+    for {
+        at: int = strings.index_byte(rest, '@')
+        if at < 0 {
+            return false
+        }
+        rest = rest[at + 1:]
+        if len(rest) >= 3 && strings.equal_fold(rest[:3], "all") {
+            if len(rest) == 3 {
+                return true
+            }
+            switch rest[3] {
+            case 'a' ..= 'z', 'A' ..= 'Z', '0' ..= '9', '-', '_':
+            case:
+                return true
+            }
+        }
+    }
+}
+
 // Does the text name this member's agent? ("@alice-agent", case does not matter)
 SessionMentions :: proc(text: string, name: string) -> bool {
     handle: string = strings.concatenate({"@", name, "-agent"}, context.temp_allocator)
@@ -348,7 +370,7 @@ SessionPrompt :: proc(s: ^Session, model: string) -> string {
     listen: string
     switch s.config.listen {
     case .MENTIONS:
-        listen = fmt.tprintf("Messages from other members reach you only when they name you (\"@%s-agent\"); everything else waits in the inbox, read it with the inbox tool when it helps.", name)
+        listen = fmt.tprintf("Messages from other members reach you only when they name you (\"@%s-agent\", or a person writes \"@all\"); everything else waits in the inbox, read it with the inbox tool when it helps.", name)
     case .ALL:
         listen = "Every message of the channel is passed to you as it arrives."
     case .NONE:
@@ -794,7 +816,8 @@ SessionOnEvent :: proc(s: ^Session, event: ^Event, now_ms: i64) {
         line: string = fmt.tprintf("[remote %s] %s", who, text) if remote else fmt.tprintf("[%s %s] %s", scope, who, text)
         InboxAdd(s, line)
         if AgentRunning(&s.agent) && s.embed.lend != .ACTIVE && (remote || s.config.listen != .NONE) {
-            if remote || s.config.listen == .ALL || SessionMentions(text, MessengerName(s.m, MessengerSelf(s.m))) {
+            if remote || s.config.listen == .ALL || SessionMentions(text, MessengerName(s.m, MessengerSelf(s.m))) ||
+                !event.agent && SessionMentionsAll(text) {       // only a person wakes every agent: agents would answer each other on and on
                 // it has this one: counts as read when everything before it was read too (else the inbox shows it again, harmlessly)
                 passed: string = SessionPrompted(s, line, name, .REMOTE) if remote else SessionPrompted(s, line, name, .MESSAGE, .GROUP if event.to == ALL else .PRIVATE)
                 if SessionToAgent(s, passed) && s.inbox_read == s.inbox_total - 1 {
@@ -1585,6 +1608,8 @@ SessionMentionTest :: proc(t: ^testing.T) {
     testing.expect(t, !SessionMentions("hello alice", "alice"))
     testing.expect(t, !SessionMentions("@bob-agent hi", "alice"))
     testing.expect(t, !SessionMentions("@alice agent", "alice"))
+    testing.expect(t, SessionMentionsAll("@all stop") && SessionMentionsAll("hi @ALL, look") && SessionMentionsAll("mail@x @all"))
+    testing.expect(t, !SessionMentionsAll("@allison hi") && !SessionMentionsAll("all of you") && !SessionMentionsAll("@al"))
 }
 
 // The stand-in for Claude Code (tool/fakeagent), built once for the tests that start an agent. The tests run from the odin_utilities folder.

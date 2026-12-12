@@ -117,8 +117,8 @@ TerminalLineTest :: proc(t: ^testing.T) {
         _, is_cd = TerminalCd(line)
         testing.expect(t, !is_cd, line)
     }
-    names: []string = {"bob", "carol"}
-    testing.expect(t, AddressedTo("@bob hi", names) && AddressedTo("@Carol-agent, run it", names) && AddressedTo("@bob", names))
+    names: []string = {"bob", "carol", "all"}
+    testing.expect(t, AddressedTo("@bob hi", names) && AddressedTo("@Carol-agent, run it", names) && AddressedTo("@bob", names) && AddressedTo("@all stop", names))
     for line in ([?]string{"hi @bob", "@bobby hi", "@src/main.odin explain", "@", "bob hi"}) {
         testing.expect(t, !AddressedTo(line, names), line)
     }
