@@ -105,6 +105,7 @@ Vt :: struct {
     rename: [OSC_MAX]byte,                               // the name of `ESC k name ST` (screen and tmux): the owner decides what it renames
     rename_length, rename_version: int,
     scroll_on_clear: bool,                               // set by the owner: a cleared main screen goes to the history first (tmux's `scroll-on-clear`)
+    no_alternate: bool,                                  // set by the owner: the alternate screen is not entered (tmux's `alternate-screen off`)
     folder: [OSC_MAX]byte,                               // the folder the program says it is in (OSC 7), a plain path
     folder_length: int,
     clipboard: [CLIPBOARD_MAX]byte,                      // what the program asked to copy (OSC 52)
