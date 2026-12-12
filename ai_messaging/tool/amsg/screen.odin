@@ -2907,6 +2907,7 @@ ScreenAgentPageTest :: proc(t: ^testing.T) {
 // `--allow` takes a mode when the word is one, else it is a command rule; the mode goes to the agent that is meant.
 @(test)
 AllowModeTest :: proc(t: ^testing.T) {
+    sync.mutex_guard(&scr_lock)                          // the session is one for every test thread
     testing.expect(t, AllowIsMode("edit") && AllowIsMode(" ALL "))
     testing.expect(t, !AllowIsMode("git status") && !AllowIsMode("") && !AllowIsMode("editor"))
     saved := session
