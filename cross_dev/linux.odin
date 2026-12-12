@@ -1,0 +1,147 @@
+#+build !js
+// Programs for Linux made on this computer: the compiler runs here at full speed and only writes objects, the Linux side (WSL on Windows) links them and runs them, ARM64 under
+// qemu-aarch64. Much faster than a whole emulated machine; what depends on the real system (another kernel, its services) needs that machine (machine.odin).
+package cross_dev
+
+import "core:fmt"
+import "core:os"
+import "core:path/filepath"
+import "core:strings"
+import "core:testing"
+import "core:time"
+
+Linux_Arch :: enum {
+    AMD64,
+    ARM64,
+}
+
+// A path of this computer as the Linux side sees it: unchanged on Linux, /mnt/<drive>/... for WSL
+LinuxPath :: proc(path: string, allocator := context.temp_allocator) -> string {
+    forward, _ := strings.replace_all(path, "\\", "/", context.temp_allocator)
+    if len(forward) >= 3 && forward[1] == ':' && forward[2] == '/' {
+        return fmt.aprintf("/mnt/%s%s", strings.to_lower(forward[:1], context.temp_allocator), forward[2:], allocator = allocator)
+    }
+    return strings.clone(forward, allocator)
+}
+
+// The first lines of a script for the Linux side: stop at the first failure and set CC (the compiler and linker) and QEMU (what runs a program of this arch, empty for this machine's own).
+// `arm_root` is where the ARM tools were unpacked without rights, "" for the distribution's packages (and as the fallback).
+LinuxPrelude :: proc(arch: Linux_Arch, arm_root: string, allocator := context.temp_allocator) -> string {
+    if arch == .AMD64 { return strings.clone("set -e\nCC=gcc\nQEMU=\n", allocator) }
+    root: string = arm_root
+    if strings.contains_any(root, "\"`$\n") { root = "" }
+    return fmt.aprintf(`set -e
+R="%s"; R="${{R/#\~/$HOME}}"
+if [ -n "$R" ] && [ -x "$R/usr/bin/qemu-aarch64" ]; then
+    export LD_LIBRARY_PATH="$R/usr/lib/x86_64-linux-gnu"
+    CC="$R/usr/bin/aarch64-linux-gnu-gcc --sysroot=$R"
+    QEMU="$R/usr/bin/qemu-aarch64 -L $R/usr/aarch64-linux-gnu"
+else
+    CC=aarch64-linux-gnu-gcc
+    QEMU="qemu-aarch64 -L /usr/aarch64-linux-gnu"
+fi
+`, root, allocator = allocator)
+}
+
+// The folder of the unpacked ARM tools on the Linux side, "" for the distribution's packages
+LinuxArmRoot :: proc(tools_dir: string, allocator := context.temp_allocator) -> string {
+    if set := os.get_env("CROSS_DEV_ARM_ROOT", allocator); set != "" { return set }
+    return Remembered(tools_dir, "linux_arm64", allocator)
+}
+
+// Writes `script` to `script_path` (a file of this computer) and runs it on the Linux side. Arguments that are paths go through `LinuxPath` first.
+LinuxScript :: proc(script_path, script: string, arguments: []string, options := Run_Options{}, allocator := context.temp_allocator) -> Ran {
+    if os.write_entire_file(script_path, transmute([]u8)script) != nil { return {code = -1, text = fmt.aprintf("cannot write %s", script_path, allocator = allocator)} }
+    absolute, _ := filepath.abs(script_path, context.temp_allocator)
+    command: [dynamic]string
+    command.allocator = context.temp_allocator
+    when ODIN_OS == .Windows {
+        append(&command, "wsl", "-d", LinuxDistro(), "--exec", "bash", LinuxPath(absolute))
+    } else {
+        append(&command, "bash", absolute)
+    }
+    append(&command, ..arguments)
+    return Run(command[:], options, allocator)
+}
+
+Linux_Test :: struct {
+    package_:        string,            // the folder of the package
+    arch:            Linux_Arch,
+    out_dir:         string,            // objects, script and program go here
+    arm_root:        string,            // LinuxArmRoot
+    odin_flags:      []string,
+    link_flags:      []string,          // after the objects, for example -lGL
+    odin_root:       string,            // a copy of Odin with Linux libraries, "" for the normal one
+    timeout_seconds: int,               // of the program; 0: 900
+}
+
+Linux_Result :: struct {
+    ok:      bool,
+    built:   bool,
+    summary: string,        // the line of the test runner that says how many
+    text:    string,        // all the output of the step that ran last
+}
+
+// The unit tests of a package on Linux, run from the folder this program runs in (the tests find their files as `odin test` does)
+LinuxTest :: proc(test: Linux_Test, allocator := context.temp_allocator) -> (result: Linux_Result) {
+    if !os.exists(test.out_dir) && os.make_directory_all(test.out_dir) != nil {
+        result.text = fmt.aprintf("cannot make %s", test.out_dir, allocator = allocator)
+        return
+    }
+    // objects of an earlier run must not be linked again
+    if entries, error := os.read_all_directory_by_path(test.out_dir, context.temp_allocator); error == nil {
+        for entry in entries { if strings.has_suffix(entry.name, ".o") { os.remove(entry.fullpath) } }
+    }
+    build: [dynamic]string
+    build.allocator = context.temp_allocator
+    append(&build, "odin", "test", test.package_, "-build-mode:obj", "-target:linux_arm64" if test.arch == .ARM64 else "-target:linux_amd64", fmt.tprintf("-out:%s/t", test.out_dir))
+    append(&build, ..test.odin_flags)
+    built: Ran = Run(build[:], {odin_root = test.odin_root}, allocator)
+    // the compiler cannot link for another system and says so with a failing exit code: the objects are the product
+    if entries, error := os.read_all_directory_by_path(test.out_dir, context.temp_allocator); error == nil {
+        for entry in entries { if strings.has_suffix(entry.name, ".o") { result.built = true } }
+    }
+    if !result.built {
+        result.text = built.text
+        return
+    }
+    script: string = strings.concatenate({LinuxPrelude(test.arch, test.arm_root), `cd "$1"
+d="$2"
+shift 2
+$CC "$d"/t*.o -o "$d"/t -lm -ldl -lpthread "$@"
+timeout `, fmt.tprintf("%d", test.timeout_seconds if test.timeout_seconds > 0 else 900), ` $QEMU "$d"/t
+`}, context.temp_allocator)
+    here, _ := os.get_working_directory(context.temp_allocator)
+    directory, _ := filepath.abs(test.out_dir, context.temp_allocator)
+    arguments: [dynamic]string
+    arguments.allocator = context.temp_allocator
+    append(&arguments, LinuxPath(here), LinuxPath(directory))
+    append(&arguments, ..test.link_flags)
+    ran: Ran = LinuxScript(fmt.tprintf("%s/run.sh", test.out_dir), script, arguments[:], {timeout = time.Duration(max(test.timeout_seconds, 900) + 60) * time.Second}, allocator)
+    result.text = ran.text
+    result.summary = TestSummary(ran.text)
+    result.ok = ran.code == 0
+    return
+}
+
+// The "Finished N tests ..." line of the test runner, "" when the program did not get that far
+TestSummary :: proc(text: string) -> string {
+    rest: string = text
+    for line in strings.split_lines_iterator(&rest) {
+        if at := strings.index(line, "Finished "); at >= 0 && strings.contains(line, " test") { return strings.trim_space(line[at:]) }
+    }
+    return ""
+}
+
+// -----------------------------------------------------------------------------------------------------------------------------------------------------------------------
+
+@(test)
+test_paths_preludes_and_summaries :: proc(t: ^testing.T) {
+    testing.expect_value(t, LinuxPath(`C:\a b\c`), "/mnt/c/a b/c")
+    testing.expect_value(t, LinuxPath("/home/me/x"), "/home/me/x")
+    testing.expect(t, strings.contains(LinuxPrelude(.AMD64, ""), "CC=gcc"))
+    testing.expect(t, strings.contains(LinuxPrelude(.ARM64, "~/arm"), `R="~/arm"; R="${R/#\~/$HOME}"`))
+    testing.expect(t, strings.contains(LinuxPrelude(.ARM64, "a\"; rm x"), `R=""`), "a folder that would end the quotes is not put into the script")
+    testing.expect_value(t, TestSummary("[INFO] x\nFinished 3 tests in 1ms. All tests were successful.\n"), "Finished 3 tests in 1ms. All tests were successful.")
+    testing.expect_value(t, TestSummary("Segmentation fault"), "")
+}
