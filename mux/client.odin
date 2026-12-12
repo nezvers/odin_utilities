@@ -1,5 +1,6 @@
 package mux
 
+import "core:c/libc"
 import "core:fmt"
 import "core:os"
 import "core:strings"
@@ -98,7 +99,7 @@ ClientAttach :: proc(conn: IpcConn, command: string) -> (message: string, ok: bo
     defer WireClose(&c.wire)
     native: tui.NativeBackend
     screen: tui.Tui
-    reason, opened := tui.TuiInit(&screen, {
+    config: tui.TuiConfig = {
         backend = tui.TuiNativeBackend(&native),
         options = tui.OPTIONS_DEFAULT + {.FOCUS} - {.MOUSE},
         cells = c.cells[:],
@@ -107,7 +108,8 @@ ClientAttach :: proc(conn: IpcConn, command: string) -> (message: string, ok: bo
         paste = c.paste[:],
         clusters = c.clusters[:],
         links = c.links[:],
-    })
+    }
+    reason, opened := tui.TuiInit(&screen, config)
     if !opened {
         return fmt.tprintf("cannot start: %s", reason), false
     }
@@ -139,6 +141,17 @@ ClientAttach :: proc(conn: IpcConn, command: string) -> (message: string, ok: bo
                 if len(data) == 1 {
                     tui.TuiMouse(&screen, data[0] != 0)
                 }
+            case .LOCK:
+                // the terminal is given back as it was, the command has it, then it is taken again and the server draws anew
+                command: cstring = strings.clone_to_cstring(string(data), context.temp_allocator)
+                tui.TuiClose(&screen)
+                libc.system(command)
+                reason, opened = tui.TuiInit(&screen, config)
+                if !opened {
+                    return fmt.tprintf("cannot take the terminal back: %s", reason), false
+                }
+                EventSend(&c.wire, tui.Resize{screen.columns, screen.rows})
+                WireSend(&c.wire, .UNLOCK, nil)
             case .EXIT:
                 return fmt.tprintf("%s", string(data)), true
             }

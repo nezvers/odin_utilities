@@ -78,7 +78,7 @@ OPTION_TABLE := [?]OptionInfo{
     {"initial-repeat-time", .NUMBER, .SESSION, false, 0, "", nil},
     {"key-table", .STRING, .SESSION, false, 0, "root", nil},
     {"lock-after-time", .NUMBER, .SESSION, false, 0, "", nil},
-    {"lock-command", .STRING, .SESSION, false, 0, "", nil},
+    {"lock-command", .STRING, .SESSION, false, 0, "lock -np", nil},
     {"message-command-style", .STRING, .SESSION, false, 0, "bg=black,fg=yellow", nil},
     {"message-line", .CHOICE, .SESSION, false, 0, "", {"0", "1", "2", "3", "4"}},
     {"message-style", .STRING, .SESSION, false, 0, "bg=yellow,fg=black", nil},
