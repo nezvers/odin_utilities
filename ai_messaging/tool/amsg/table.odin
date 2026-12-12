@@ -91,11 +91,7 @@ CellWrap :: proc(text: string, width: int) -> [][2]int {
     for start < len(text) {
         at, used, space: int = start, 0, -1
         for at < len(text) {
-            size: int = 1
-            for at + size < len(text) && text[at + size] & 0xC0 == 0x80 {
-                size += 1
-            }
-            cells: int = widgets.TextCells(text[at:at + size])
+            size, cells := widgets.TextCluster(text[at:])   // a whole character as drawn, so that it is never cut
             if used + cells > width {
                 break
             }
@@ -252,6 +248,12 @@ TableTest :: proc(t: ^testing.T) {
     for line in lines {
         testing.expectf(t, widgets.MarkupWidth(glyphs[:], line) <= 24, "%s", line)
     }
+    // an emoji of several code points (a family of three, two flags) is one character two cells wide: never cut, measured as drawn
+    family: string = "\U0001F468\u200d\U0001F469\u200d\U0001F467"
+    testing.expect_value(t, len(CellWrap(family, 2)), 1)
+    parts: [][2]int = CellWrap("\U0001F1E9\U0001F1EA\U0001F1EB\U0001F1EE", 2)
+    testing.expect_value(t, len(parts), 2)
+    testing.expect_value(t, parts[0], [2]int{0, 8})
     _, ok = TableLines(rows, 8)
     testing.expect(t, !ok)                               // no room at all: kept as written
     _, ok = TableLines({"| a |", "| b |"}, 40)
