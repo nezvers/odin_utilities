@@ -177,7 +177,7 @@ x, y, w, h, _ := mux.LayoutPaneRect(&layout, 1)
 mux.LayoutClose(&layout, 2)
 ```
 
-The arithmetic is tmux 3.6's (`layout.c`, `layout-set.c`, `layout-custom.c`): a border takes one cell between neighbours, a new pane is half (`-l` gives its size), remainders go to the last child, a pane is never smaller than one cell. Pane numbers are yours (tmux's `%N`). Not here: pane border status lines and scrollbars (they take cells), floating panes (tmux master only), zoom.
+The arithmetic is tmux 3.6's (`layout.c`, `layout-set.c`, `layout-custom.c`): a border takes one cell between neighbours, a new pane is half (`-l` gives its size), remainders go to the last child, a pane is never smaller than one cell. Pane numbers are yours (tmux's `%N`). Not here: scrollbars and floating panes (tmux master only); the row of a `pane-border-status` line and zoom are handled outside of this arithmetic.
 
 ## Options that do nothing yet
 Every option of tmux 3.6 can be set and shown, so that a tmux configuration loads without errors. These are kept and not acted on:
