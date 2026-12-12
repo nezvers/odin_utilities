@@ -15,6 +15,7 @@ odin run tool/cross_dev -- flash program.elf        # internal flash through the
 odin run tool/cross_dev -- flash firmware.bin       # Daisy Seed: QSPI through the Daisy bootloader on the board's USB, the probe resets the board
 odin run tool/cross_dev -- bootloader               # Daisy Seed: puts the Daisy bootloader on the board through the probe
 odin run tool/cross_dev -- peek 0x20000000 8        # memory of the running chip
+odin run tool/cross_dev -- clock                    # measures the core clock: did the program set it up?
 odin test . -strict-style -vet
 ```
 

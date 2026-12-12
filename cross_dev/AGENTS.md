@@ -12,5 +12,5 @@ What is not obvious from the code of this library. The rules that hold for every
 - The emulator is started by `start_detached` (machine_windows.odin): it gets its log and NUL and no other handle, otherwise it holds the caller's output pipe open until it ends.
 - `MachineSync` makes the copy a git project (one commit): tools such as `tool/test` find their files through git.
 - A trouble met with a board becomes code here, so that a person who runs a command is walked through it: a `Problem` and its `Advice`, or a step of `ProbeBoard` / `DaisyFlash`, with a test that plays the output.
-- Tried on a Daisy Seed (rev 7) with an ST-Link V3SET: board, run, peek, flash and restore, bootloader install, QSPI flash with the probe resetting. openocd's `mdw` inside `-c` prints only through `echo [capture {...}]`.
+- Tried on a Daisy Seed (rev 7) with an ST-Link V3SET: board, run, peek, clock, flash and restore, bootloader install, QSPI flash with the probe resetting. openocd's `mdw` inside `-c` prints only through `echo [capture {...}]`.
 - Not tried: other chips than the STM32H750, Linux and macOS with a probe (udev rules are advice only).
