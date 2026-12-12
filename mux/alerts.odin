@@ -105,7 +105,7 @@ AlertsCheck :: proc(sv: ^Server) -> (changed: bool) {
                 HookPush(sv, {name = hooks[kind], session_id = s.id, window_id = w.id, pane_id = -1})
                 if kind not_in told && sv.alert_count < ALERTS_MAX {
                     told += {kind}
-                    sv.alerts[sv.alert_count] = {kind, s, w.index, current}
+                    sv.alerts[sv.alert_count] = {kind, s, WindowNumber(s, w), current}
                     sv.alert_count += 1
                 }
             }
