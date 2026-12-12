@@ -107,7 +107,10 @@ LaunchArguments :: proc(l: ^Launch, allocator := context.temp_allocator) -> []st
     }
     m: ^MessengerConfig = &l.messenger
     s: ^SessionConfig = &l.session
-    append(&out, m.channel, "--name", m.name)
+    if m.channel != "" {
+        append(&out, m.channel)                          // without a group amsg starts idle
+    }
+    append(&out, "--name", m.name)
     flag(&out, "--host", m.role == .HOST)
     flag(&out, "--guest", m.role == .GUEST)
     flag(&out, "--no-lan", !m.lan)
