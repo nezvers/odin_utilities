@@ -182,7 +182,13 @@ PaneKey :: proc(p: ^Pane, key: tui.Key) {
         return
     }
     buffer: [16]byte
-    bytes: []byte = KeyBytes(key, .CURSOR_KEYS in vt_lib.VtModes(&p.vt), buffer[:])
+    // `extended-keys`: off (nothing the program asks is heard), on, always (level 1 without asking). Server options, reached over the parents.
+    level: int
+    if option: int = OptionNumber(&p.options, "extended-keys"); option != 0 {
+        level = max(p.vt.extended_keys, 1 if option == 2 else 0)
+    }
+    csi_u: bool = OptionNumber(&p.options, "extended-keys-format") == 0
+    bytes: []byte = KeyBytes(key, .CURSOR_KEYS in vt_lib.VtModes(&p.vt), buffer[:], level, csi_u)
     if len(bytes) > 0 {
         pty_lib.PtyWrite(&p.pty, bytes)
     }

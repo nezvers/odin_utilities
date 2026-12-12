@@ -7,8 +7,9 @@ import tui "../tui"
 
 // The bytes a terminal sends for a key (xterm's encoding), what a program in a pane reads: the multiplexer parses the keys of its own terminal
 // (`tui`), so they are turned back into bytes for the program. `application_cursor` is DECCKM (`vt.Mode.CURSOR_KEYS`), it changes the arrows, Home and End.
+// `extended` is the modifyOtherKeys level of the pane (0: none), `csi_u` the form of it (`extended-keys-format`).
 // Returns a slice of `buffer` (at least 16 bytes), empty for a key that has no bytes.
-KeyBytes :: proc(key: tui.Key, application_cursor: bool, buffer: []byte) -> []byte {
+KeyBytes :: proc(key: tui.Key, application_cursor: bool, buffer: []byte, extended: int = 0, csi_u: bool = false) -> []byte {
     assert(len(buffer) >= 16)
     length: int
     put :: proc(buffer: []byte, length: ^int, text: string) {
@@ -38,6 +39,12 @@ KeyBytes :: proc(key: tui.Key, application_cursor: bool, buffer: []byte) -> []by
             text = fmt.bprintf(buffer[length^:], "\e[%d;%d~", number, modifier)
         }
         length^ += len(text)
+    }
+    if code := ExtendedCode(key, extended); code != 0 {
+        if csi_u {
+            return transmute([]byte)fmt.bprintf(buffer, "\e[%d;%du", code, modifier)
+        }
+        return transmute([]byte)fmt.bprintf(buffer, "\e[27;%d;%d~", modifier, code)
     }
     switch key.code {
     case .NONE:
@@ -106,6 +113,71 @@ KeyBytes :: proc(key: tui.Key, application_cursor: bool, buffer: []byte) -> []by
         tilde(buffer, &length, numbers[int(key.code) - int(tui.KeyCode.F5)], modifier)
     }
     return buffer[:length]
+}
+
+// The code point to report in the extended form, 0 for a key sent as ever (tmux's `input_key`): at level 2 every modified key that has no form of its
+// own for modifiers (Shift alone is part of a character); at level 1 those without an old form, so Ctrl with a letter and Alt stay.
+@(private)
+ExtendedCode :: proc(key: tui.Key, level: int) -> int {
+    if level == 0 || key.modifiers & {.SHIFT, .ALT, .CTRL} == {} {
+        return 0
+    }
+    code: int
+    #partial switch key.code {
+    case .CHARACTER:
+        if key.modifiers & {.ALT, .CTRL} == {} {
+            return 0
+        }
+        code = int(key.character)
+    case .ENTER:
+        code = 13
+    case .TAB:
+        code = 9
+    case .BACKSPACE:
+        code = 127
+    case .ESCAPE:
+        code = 27
+    case:
+        return 0
+    }
+    if level == 1 {
+        if key.modifiers & {.ALT, .CTRL} == {.ALT} {
+            return 0
+        }
+        c: rune = key.character
+        if key.code == .CHARACTER && .CTRL in key.modifiers && (c == ' ' || c == '/' || (c >= '2' && c <= '8') || (c >= '@' && c <= '~')) {
+            return 0
+        }
+        if key.code == .TAB && key.modifiers & {.ALT, .CTRL} == {} {
+            return 0                                     // Shift+Tab is `CSI Z`
+        }
+    }
+    return code
+}
+
+@(test)
+ExtendedKeyBytesTest :: proc(t: ^testing.T) {
+    buffer: [16]byte
+    expect :: proc(t: ^testing.T, key: tui.Key, level: int, want: string, buffer: []byte, csi_u := false, loc := #caller_location) {
+        got: string = string(KeyBytes(key, false, buffer, level, csi_u))
+        testing.expectf(t, got == want, "%v at level %d gives %q, wanted %q", key, level, got, want, loc = loc)
+    }
+    enter: tui.Key = {code = .ENTER, modifiers = {.CTRL}}
+    expect(t, enter, 0, "\r", buffer[:])
+    expect(t, enter, 1, "\e[27;5;13~", buffer[:])
+    expect(t, enter, 2, "\e[13;5u", buffer[:], true)
+    expect(t, {code = .ENTER, modifiers = {.SHIFT}}, 1, "\e[27;2;13~", buffer[:])
+    ctrl_c: tui.Key = {code = .CHARACTER, character = 'c', modifiers = {.CTRL}}
+    expect(t, ctrl_c, 1, "\x03", buffer[:])
+    expect(t, ctrl_c, 2, "\e[27;5;99~", buffer[:])
+    alt_x: tui.Key = {code = .CHARACTER, character = 'x', modifiers = {.ALT}}
+    expect(t, alt_x, 1, "\ex", buffer[:])
+    expect(t, alt_x, 2, "\e[27;3;120~", buffer[:])
+    expect(t, {code = .CHARACTER, character = 'A', modifiers = {.SHIFT}}, 2, "A", buffer[:])
+    expect(t, {code = .CHARACTER, character = 'a'}, 2, "a", buffer[:])
+    expect(t, {code = .TAB, modifiers = {.SHIFT}}, 1, "\e[Z", buffer[:])
+    expect(t, {code = .TAB, modifiers = {.SHIFT}}, 2, "\e[27;2;9~", buffer[:])
+    expect(t, {code = .UP, modifiers = {.CTRL}}, 2, "\e[1;5A", buffer[:])
 }
 
 @(test)
