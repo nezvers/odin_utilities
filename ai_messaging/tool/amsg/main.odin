@@ -767,6 +767,18 @@ Print :: proc(args: ..any) {
 }
 
 // Before anything else is printed: the line of an answer that is being written is ended. What comes of it later starts a new one.
+// A whole reply of your own or a borrowed agent. A long one comes in pieces, those after the first start with a newline (`ai.AgentPushText`).
+AgentReply :: proc(text: string) {
+    rest: string = strings.trim_prefix(text, "\n")
+    if len(rest) < len(text) && ScreenAgentContinue() {
+        Println(rest)
+    } else {
+        ScreenAgentBegin("<agent> ", "")
+        Printfln("<agent> %s", rest)
+    }
+    ScreenAgentEnd()
+}
+
 EndWriting :: proc() {
     if line_open {
         Println()
@@ -1675,7 +1687,7 @@ ShowSession :: proc(out: ^ai.SessionOut) {
     case .WRITTEN:
         EndWriting()                                     // it is on the screen
         if compact_mode {
-            Printfln("<agent> %s", text)             // nothing was shown while it was written
+            AgentReply(text)                         // nothing was shown while it was written
         }
         return
     }
@@ -1692,9 +1704,7 @@ ShowSession :: proc(out: ^ai.SessionOut) {
             Printfln("* %s", text)
         }
     case .REPLY:
-        ScreenAgentBegin("<agent> ", "")
-        Printfln("<agent> %s", text)
-        ScreenAgentEnd()
+        AgentReply(text)
     case .TOOL:
         Printfln("* agent uses %s", text)
     case .SAID:

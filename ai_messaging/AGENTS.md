@@ -4,6 +4,9 @@ What is not obvious from the code of this library. The rules that hold for every
 
 Channel of humans and agents over p2p, no server.
 
+## Long replies
+`AgentPushText` cuts a reply into pieces of `AGENT_TEXT_MAX`, at a line end if there is one. A piece after the first starts with a newline (the text is trimmed before, so a first one never does): whoever prints or joins replies continues the last one for it (`AgentReply` in `tool/amsg`, `ScreenAgentContinue`), and it stays in the text that goes to a borrower or a viewer (an older program shows an empty line).
+
 ## Tokens
 `Usage` (agent.odin) is read from `usage` of Claude Code's result line (input, output, cache read, cache creation) and summed in `Session.usage`; the lender sends the turn's numbers after a NUL in the text of the embed `DONE` frame (`input output cache_read cache_write cost`), the borrower sums them in `Embed.usage/cost`. The tokens go to the log as their own record `k` ("input output cache_read cache_write", same ref as the `d` of the turn, written just before it), so the `d` text that older `logview` builds parse is unchanged; `LogSummary` adds them to rows and turns.
 

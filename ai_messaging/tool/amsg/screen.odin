@@ -69,6 +69,7 @@ Screen :: struct {
     partial_length: int,
     agent_block: bool,                                   // what is printed now is an agent's text (`ScreenAgentBegin`)
     agent_first: bool,                                   // and its first line is still to come
+    agent_appended: int,                                 // `log.appended` after the last line of an agent's text: nothing came in between while equal
     agent_fenced: bool,                                  // inside ``` of that text
     agent_prefix: [160]u8,                               // what the plain output starts it with, not shown
     agent_prefix_length: int,
@@ -195,9 +196,18 @@ ScreenAgentBegin :: proc(prefix: string, label: string) {
     scr.agent_label_length = copy(scr.agent_label[:], label)
 }
 
+// The next piece of a long reply: true when it goes on under the last one (no mark, no empty line, a ``` block or a table stays open), false
+// when something else was printed since and it needs `ScreenAgentBegin`.
+ScreenAgentContinue :: proc() -> bool {
+    if scr.active && scr.agent_appended != scr.log.appended {
+        return false
+    }
+    scr.agent_block, scr.agent_first = true, false
+    return true
+}
+
 ScreenAgentEnd :: proc() {
     scr.agent_block = false
-    scr.table_rows = 0
 }
 
 // A line of an agent's text with the little of Markdown a terminal shows well: `code`, ``` blocks, **bold** and headings. Temp memory.
@@ -501,6 +511,7 @@ ScreenLine :: proc(line: string, agent: bool = false) {
         if in_table {
             TableShow()
         }
+        scr.agent_appended = scr.log.appended
         return
     }
     scr.table_rows = 0                                   // something else comes between
@@ -2884,6 +2895,26 @@ ScreenClockTest :: proc(t: ^testing.T) {
     testing.expect(t, strings.has_prefix(first, "[dim]") && strings.contains(first, "[/] [") && strings.contains(first, "> hello"), first)
     testing.expect(t, !strings.has_prefix(widgets.LogText(&scr.log, count - 1), "[dim]"))
     testing.expect(t, strings.contains(widgets.LogText(&scr.log, count - 1), "> second line"))
+}
+
+// A long reply comes in pieces: the next one goes on under the last, unless something else was printed in between.
+@(test)
+ScreenAgentContinueTest :: proc(t: ^testing.T) {
+    sync.mutex_guard(&scr_lock)
+    widgets.LogInit(&scr.log, scr.log_data[:], scr.log_entries[:])
+    scr.partial_length = 0
+    scr.active = true
+    defer scr.active = false
+    ScreenAgentBegin("<agent> ", "")
+    ScreenWrite("<agent> first\n")
+    ScreenAgentEnd()
+    testing.expect(t, ScreenAgentContinue())
+    ScreenWrite("second\n")
+    ScreenAgentEnd()
+    testing.expect_value(t, widgets.LogCount(&scr.log), 2)
+    testing.expect_value(t, widgets.LogText(&scr.log, 1), "  second")
+    ScreenWrite("* joined\n")
+    testing.expect(t, !ScreenAgentContinue())
 }
 
 // A message of a member gets the time of arrival on its first line; what an agent says (`ScreenAgentBegin`), notes and every other line do not.
