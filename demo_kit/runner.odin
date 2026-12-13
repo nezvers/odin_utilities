@@ -301,6 +301,7 @@ RunRandom :: proc(demos: []Demo, seed: u64, seeds: int, frames: u32) -> bool {
                 passed = false
             }
             free_all(context.temp_allocator)
+            if !passed && tracing() { return false }       // the trace of the run that failed stays in its file
         }
     }
     return passed
