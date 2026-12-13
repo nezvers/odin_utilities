@@ -927,6 +927,9 @@ test_escape_closes_a_window_only_when_the_demo_did_not_use_it :: proc(t: ^testin
 // ------------------------------------------------------------------------------------------------------------------------
 // Events, rules and random input
 
+// the toy keeps its state in globals and tests run side by side: one at a time
+@(private="file")
+event_toy_lock: sync.Mutex
 @(private="file")
 event_toy_held: int
 @(private="file")
@@ -971,6 +974,7 @@ runEventToy :: proc(script: []Step) -> Report {
 
 @(test)
 test_an_await_sees_what_happened_since_the_last_press :: proc(t: ^testing.T) {
+    sync.guard(&event_toy_lock)
     // during a hold, in any order, any of them, from a signal, with a value
     report: Report = runEventToy({
         Hold(.D, 20),
@@ -1005,6 +1009,7 @@ test_an_await_sees_what_happened_since_the_last_press :: proc(t: ^testing.T) {
 
 @(test)
 test_rules_hold_for_the_rest_of_the_script :: proc(t: ^testing.T) {
+    sync.guard(&event_toy_lock)
     report: Report = runEventToy({
         Never("b", "no b"),
         Always(proc(ctx: ^Context) -> bool { return event_toy_held < 3 }, "not held long"),
@@ -1021,6 +1026,7 @@ test_rules_hold_for_the_rest_of_the_script :: proc(t: ^testing.T) {
 
 @(test)
 test_random_input_is_the_same_for_the_same_seed :: proc(t: ^testing.T) {
+    sync.guard(&event_toy_lock)
     traces: [3]u64
     for seed, i in ([3]u64{5, 5, 6}) {
         report: Report = runEventToy({
