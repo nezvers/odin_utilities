@@ -3,7 +3,7 @@
 Peak meter of a capture device over `vendor:miniaudio`; see README for the API (all procs are `Mic...`, the package is `mic_meter`).
 
 - Tests: `odin test microphone_meter -strict-style -vet` (the data callback is fed samples by hand: no microphone needed) and `odin test microphone_meter/demo_common` (the demo script, on the real devices of the machine).
-- `MicDataCallback` runs on the audio thread and writes `peak`; the program reads it. A single aligned f32, so no lock. The peak falls once per FRAME, not per sample: the first version looped over samples and made a stereo device fall twice as fast (test `test_a_stereo_device_falls_as_fast_as_a_mono_one`).
+- `MicDataCallback` runs on the audio thread and writes `peak`; the program reads it. One f32, so no lock: loaded and stored atomically (`MicGetPeak`, never the field), the callback works on a local copy and stores it once per buffer. The peak falls once per FRAME, not per sample: the first version looped over samples and made a stereo device fall twice as fast (test `test_a_stereo_device_falls_as_fast_as_a_mono_one`).
 - There is no hot plug callback on every backend, so the program calls `MicRefresh`. Devices are matched by `ma.device_id`, never by index; `wanted` is what the program chose, `listening` what runs. Simulated devices go through the same list and matching code.
 - `MicContext` is owned by the caller and must not move after `MicInit`: `config.pUserData` points at it. `device_started` is the only state in which `device` may be uninitialised again; `MicInit` releases the miniaudio context itself when it fails.
 - No `demo_raylib`: the static raylib has its own miniaudio and the link fails ("ma_version is multiply defined"). Karl2D only; `.vscode` has the Karl2D tasks and `Debug Tests`.

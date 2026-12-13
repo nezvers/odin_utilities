@@ -6,6 +6,7 @@ package mic_meter
 
 import ma "vendor:miniaudio"
 import "core:hash"
+import "core:sync"
 import "core:testing"
 
 MicContext :: struct {
@@ -24,7 +25,7 @@ MicContext :: struct {
     simulated: bool,            // MicInitSimulated: no miniaudio, the devices are made up and the sound comes from MicFeed
     simulated_plugged: bit_set[0 ..< SIMULATED_DEVICES_MAX; u8],
     simulated_infos: [SIMULATED_DEVICES_MAX]ma.device_info,
-    // Peak meter. Written by the audio thread, read by the program: one aligned 32 bit value, a torn read cannot happen on the targets we build for
+    // Peak meter. Written by the audio thread, read by the program: read it with MicGetPeak, which loads it atomically
     peak: f32,
     peak_drop_speed: f32,       // units per second
 }
@@ -174,7 +175,7 @@ micStop :: proc(ctx: ^MicContext) {
         ma.device_uninit(&ctx.device)
     }
     ctx.device_started = false
-    ctx.peak = 0
+    sync.atomic_store_explicit(&ctx.peak, 0, .Relaxed)
 }
 
 @(private = "file")
@@ -209,7 +210,8 @@ MicDataCallback :: proc "c" (device: ^ma.device, output: rawptr, input: rawptr, 
 @(private = "file")
 micPeakUpdate :: proc "contextless" (ctx: ^MicContext, sample_rate: u32, channels: u32, input: rawptr, frame_count: u32) {
     if channels == 0 || sample_rate == 0 || input == nil { return }
-    drop_amount: f32 = ctx.peak_drop_speed / f32(sample_rate)
+    drop_amount: f32 = sync.atomic_load_explicit(&ctx.peak_drop_speed, .Relaxed) / f32(sample_rate)
+    peak: f32 = sync.atomic_load_explicit(&ctx.peak, .Relaxed)       // worked on here and stored once: the program sees no value from the middle of a buffer
     samples: [^]f32 = cast([^]f32)input
     for frame in 0 ..< frame_count {
         loudest: f32
@@ -217,14 +219,15 @@ micPeakUpdate :: proc "contextless" (ctx: ^MicContext, sample_rate: u32, channel
             sample: f32 = abs(samples[frame * channels + channel])
             if sample > loudest { loudest = sample }
         }
-        if ctx.peak < loudest {
-            ctx.peak = loudest
-        } else if ctx.peak > drop_amount {
-            ctx.peak -= drop_amount
+        if peak < loudest {
+            peak = loudest
+        } else if peak > drop_amount {
+            peak -= drop_amount
         } else {
-            ctx.peak = 0
+            peak = 0
         }
     }
+    sync.atomic_store_explicit(&ctx.peak, peak, .Relaxed)
 }
 
 MicGetDeviceCount :: proc(ctx: ^MicContext) -> u32 {
@@ -232,7 +235,7 @@ MicGetDeviceCount :: proc(ctx: ^MicContext) -> u32 {
 }
 
 MicGetPeak :: proc(ctx: ^MicContext) -> f32 {
-    return ctx.peak
+    return sync.atomic_load_explicit(&ctx.peak, .Relaxed)
 }
 
 // The name of a capture device, empty for an index that does not exist. The memory is the context's (valid until the next MicRefresh)
@@ -250,7 +253,7 @@ MicSetDevice :: proc(ctx: ^MicContext, idx: u32) -> bool {
 }
 
 MicSetPeakDropSpeed :: proc(ctx: ^MicContext, value: f32) {
-    ctx.peak_drop_speed = value
+    sync.atomic_store_explicit(&ctx.peak_drop_speed, value, .Relaxed)
 }
 
 // --- Tests ---
