@@ -4,8 +4,8 @@ package main
 //
 //     odin run spacetimedb/tool/auth_live -- google|discord|spacetimeauth [--no-browser] [--file path] [--issuer url] [--port n] [--timeout seconds]
 //
-// The settings are the ones of oidc/providers/providers.local.txt. The tool starts a throw away server (in memory, port 3191), publishes module/example/auth (`odin run spacetimedb/tool/setup` builds it),
-// logs you in at the provider (the browser flow, like oidc/tool/login), tells the module to trust only that issuer and your client id, connects with the ID token and shows what the module recorded.
+// The settings are the ones of openid_connect/providers/providers.local.txt. The tool starts a throw away server (in memory, port 3191), publishes module/example/auth (`odin run spacetimedb/tool/setup` builds it),
+// logs you in at the provider (the browser flow, like openid_connect/tool/login), tells the module to trust only that issuer and your client id, connects with the ID token and shows what the module recorded.
 // The server fetches the provider's discovery document and keys itself, over the internet: that is the part the tests with the mock provider cannot show. `--issuer` replaces the provider's address
 // (a provider of your own, the mock of the tests). The work is in `run` (exit code, text through `say`) so that the tests below can drive it.
 
@@ -15,10 +15,10 @@ import "core:os"
 import "core:strings"
 import "core:time"
 import "../.."
-import oidc "../../../oidc"
+import oidc "../../../openid_connect"
 import "core:sync"
 import "core:testing"
-import mock "../../../oidc/mock"
+import mock "../../../openid_connect/mock"
 
 DEFAULT_PORT :: 3191
 
@@ -87,9 +87,9 @@ run :: proc(arguments: []string) -> int {
     case "spacetimeauth": preset = .SPACETIMEAUTH
     case: return failed("usage: odin run spacetimedb/tool/auth_live -- google|discord|spacetimeauth [--no-browser] [--file path] [--issuer url] [--port n] [--timeout seconds]", 2)
     }
-    path: string = settings_path if settings_path != "" else "oidc/providers/providers.local.txt"
+    path: string = settings_path if settings_path != "" else "openid_connect/providers/providers.local.txt"
     settings, read_error := os.read_entire_file(path, context.temp_allocator)
-    if read_error != nil { return failed("no oidc/providers/providers.local.txt: see oidc/README.md (Getting a client id)", 2) }
+    if read_error != nil { return failed("no openid_connect/providers/providers.local.txt: see openid_connect/README.md (Getting a client id)", 2) }
     config: oidc.ClientConfig = oidc.ClientConfigRead(string(settings), name, oidc.PresetConfig(preset, ""))
     if issuer != "" { config.issuer = issuer }
     if config.client_id == "" || strings.has_prefix(config.client_id, "YOUR_") { return failed(fmt.tprintf("%s.client_id is not set", name), 2) }

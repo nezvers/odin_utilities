@@ -3,9 +3,9 @@ package demo_common
 // What every demo of this library needs: a ui context with room for the tables of a report (a cell is two to four elements), the painter that draws
 // through the kit and the default style. Every demo owns one, so the state of a widget does not leak from a demo to the next one.
 
-import ui "../../ui"
-import ui_default "../../ui/default_style"
-import ui_kit "../../ui/kit"
+import ui "../../immediate_ui"
+import ui_default "../../immediate_ui/default_style"
+import ui_kit "../../immediate_ui/kit"
 import kit "../../demo_kit"
 
 Screen :: struct {

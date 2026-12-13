@@ -10,11 +10,11 @@ package demo_common
 import "core:fmt"
 import "core:strings"
 import "core:time"
-import ui "../../../ui"
-import ui_default "../../../ui/default_style"
-import ui_kit "../../../ui/kit"
+import ui "../../../immediate_ui"
+import ui_default "../../../immediate_ui/default_style"
+import ui_kit "../../../immediate_ui/kit"
 import kit "../../../demo_kit"
-import "../../../p2p"
+import p2p "../../../peer_to_peer"
 import "../session"
 import game_lib "../game"
 import schema "../schema"
@@ -217,7 +217,7 @@ signInScreen :: proc(c: ^ui.Context) {
         ui.UiSeparatorText(c, "Sign in")
         ui.UiLabelColored(c, "A page of the account opens in your browser. The game never sees a password: it gets a proof of who you are.", DIM, .WORDS)
         if signin.provider_count == 0 {
-            ui.UiLabelColored(c, "No account is set up. Put a client id into oidc/providers/providers.local.txt (oidc/README.md, Getting a client id).", WARNING, .WORDS)
+            ui.UiLabelColored(c, "No account is set up. Put a client id into openid_connect/providers/providers.local.txt (openid_connect/README.md, Getting a client id).", WARNING, .WORDS)
         }
         for i in 0 ..< signin.provider_count {
             if ui.UiButton(c, fmt.tprintf("Sign in with %s", signin.providers[i].label), {ui.Grow(), ui.Fixed(40)}) { signinChoose(i) }

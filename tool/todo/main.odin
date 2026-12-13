@@ -379,7 +379,7 @@ main :: proc() {
         name, why = currentCategory()
     }
     if name == "" && command != "state" && command != "categories" {
-        fmt.println("No category: name one (odin run tool/todo -- next ui).")
+        fmt.println("No category: name one (odin run tool/todo -- next immediate_ui).")
         os.exit(2)
     }
     switch command {

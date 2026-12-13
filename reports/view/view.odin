@@ -13,7 +13,7 @@ package reports_view
 // The view keeps only what the person chose (the section, the filter, the sort); the report is the program's. Widgets are named by their place, so
 // a report that changes between frames is fine. Give the ui storage room for the tables: a cell is two to four elements.
 
-import ui "../../ui"
+import ui "../../immediate_ui"
 import reports ".."
 import "core:fmt"
 import "core:math"

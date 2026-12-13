@@ -12,7 +12,7 @@ odin run demo_web/build_web -- --open
 odin test demo_common -strict-style -vet  # demo scripts, headless
 ```
 
-Open and save files from an Odin program on the desktop and in a web page, with a dialog made of the `ui` library, extension filters and remembered folders. Framework agnostic, no hidden allocations: the caller gives the entry list, the name storage and the buffer a file is read into.
+Open and save files from an Odin program on the desktop and in a web page, with a dialog made of the `immediate_ui` library, extension filters and remembered folders. Framework agnostic, no hidden allocations: the caller gives the entry list, the name storage and the buffer a file is read into.
 
 ## Use
 ```odin
@@ -40,4 +40,4 @@ file_browser.FileBrowserSave(&browser, bytes, "picture.png", filters)
 
 ## Demos
 `odin run demo_raylib`, `odin run demo_karl2d`: open a picture (png, jpg, bmp) and a sound (wav, ogg), invert the picture, make a tone, play the sound, save both back; labels show the state and the error. `-define:DEMO_TEST=true` plays the script over files in memory.
-Web: `odin run demo_web/build_web -- --open` builds with `web_build` and serves with `web_serve`.
+Web: `odin run demo_web/build_web -- --open` builds with `web_build` and serves with `web_file_server`.

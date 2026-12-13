@@ -5,7 +5,7 @@ package spacetimedb_module
 // in `identity_connected` (docs: authentication/usage). `RequireClaims` is that check; `Claims` gives the claims to a module that wants more (a name, an email, a role).
 // The reading of the JSON is odin_utilities/oidc (its pure part, which builds for wasm).
 
-import "../../oidc"
+import oidc "../../openid_connect"
 import "../bsatn"
 
 @(private)

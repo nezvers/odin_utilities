@@ -3,7 +3,7 @@ package demo_common
 
 import "core:strings"
 import kit "../../../demo_kit"
-import "../../../p2p"
+import p2p "../../../peer_to_peer"
 import "../session"
 
 // The test of the screens made with the ui library: a widget is found by its name (`aim`, from the layout of the last frame) and clicked, so the script does not depend on where the layout

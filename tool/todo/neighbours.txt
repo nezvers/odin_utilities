@@ -1,27 +1,27 @@
 # The categories next to each other: when the one that is being worked on has nothing left, the report looks here. `category: neighbour neighbour ...`
 # A category without a line has every other category that has a TODO file as its neighbour.
-ui: font icons demo_kit reports
-font: ui icons atlas_packer
-icons: ui font
-atlas_packer: font sprite tilemap
-demo_kit: ui reports input
-reports: ui demo_kit
-input: ui demo_kit fps_controller
-p2p: ai_messaging web_serve fake_lan
-fake_lan: p2p ai_messaging
-ai_messaging: p2p web_serve
-web_serve: web_build p2p browser_extension
-web_build: web_serve browser_extension
-browser_extension: web_build web_serve
-tilemap: sprite atlas_packer grid_collision_map quadtree
-sprite: tilemap atlas_packer
-tween: timer signal spring
-timer: tween signal
-signal: tween scene
-spring: tween timer
-scene: signal serial
-serial: scene save_file
-save_file: serial scene
-box2d_odin: grid_collision_map geometry2d
-grid_collision_map: tilemap box2d_odin geometry2d quadtree
+immediate_ui: vector_font icon_font demo_kit reports
+vector_font: immediate_ui icon_font atlas_packer
+icon_font: immediate_ui vector_font
+atlas_packer: vector_font sprite_animation tilemap
+demo_kit: immediate_ui reports input_binding
+reports: immediate_ui demo_kit
+input_binding: immediate_ui demo_kit first_person_controller
+peer_to_peer: ai_messaging web_file_server virtual_lan
+virtual_lan: peer_to_peer ai_messaging
+ai_messaging: peer_to_peer web_file_server
+web_file_server: web_build peer_to_peer browser_extension
+web_build: web_file_server browser_extension
+browser_extension: web_build web_file_server
+tilemap: sprite_animation atlas_packer grid_collision_map quadtree
+sprite_animation: tilemap atlas_packer
+property_tween: timer event_signals spring_motion
+timer: property_tween event_signals
+event_signals: property_tween scene_prefabs
+spring_motion: property_tween timer
+scene_prefabs: event_signals binary_serialization
+binary_serialization: scene_prefabs save_file
+save_file: binary_serialization scene_prefabs
+box2d_physics: grid_collision_map geometry2d
+grid_collision_map: tilemap box2d_physics geometry2d quadtree
 quadtree: grid_collision_map tilemap

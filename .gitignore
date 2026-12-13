@@ -32,7 +32,7 @@ log.txt
 # the name of the display the screenshot tests run on (written by the person who runs them, read by demo_kit/tool/captures)
 /demo_kit/monitor.txt
 
-ui/styles/current.style
+immediate_ui/styles/current.style
 spacetimedb_test_server_*/
 arena_server/
 arena_test_*/
@@ -44,8 +44,8 @@ providers.local.txt
 /file_browser/demo_web/game/build/
 /sound_effects/demo_web/game/bin/
 /sound_effects/demo_web/game/build/
-/simd/web_check/game/bin/
-/simd/web_check/game/build/
+/simd_dispatch/web_check/game/bin/
+/simd_dispatch/web_check/game/build/
 # measured by tool/test (a hint for the order of a --jobs run)
 /.test_times
 /*_test_run.log
@@ -62,4 +62,4 @@ providers.local.txt
 /openfx/natron_out/
 # web pages of the demos, written and built by demo_kit/tool/web
 /web_demos/
-tui/widgets/captures/*.actual.txt
+terminal_ui/widgets/captures/*.actual.txt

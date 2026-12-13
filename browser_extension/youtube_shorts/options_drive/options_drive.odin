@@ -8,7 +8,7 @@ import "core:fmt"
 import "core:os"
 import "core:path/filepath"
 import "core:strings"
-import browser_drive "../../../browser_drive"
+import browser_drive "../../../browser_automation"
 
 // Where the toggles of the page are (the page is 960 x 600 drawn in a 1280 x 720 tab, see options.odin: ROW_HEIGHT, rows from the top)
 REDIRECT_BUTTON :: [2]f64{260, 98}

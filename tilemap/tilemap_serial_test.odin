@@ -1,7 +1,7 @@
 #+build !js
 package tilemap
 
-import "../serial"
+import serial "../binary_serialization"
 import "core:testing"
 
 // --- Tests ---

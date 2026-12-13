@@ -17,7 +17,7 @@ package ntsc
 
 import "core:math"
 import "core:testing"
-import su "../../simd"
+import su "../../simd_dispatch"
 
 ChromaSubsampling :: enum u8 {
     FULL,           // 4:4:4

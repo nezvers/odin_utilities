@@ -8,7 +8,7 @@
 //   odin run demo_kit/tool/web -- --all --pictures web_demos/pictures      (checks, and saves <folder>/<library>.png of each page to look at)
 //
 // The desktop demo (demo_karl2d) runs its own loop, which a page cannot: this writes the small package with init, step and shutdown that web_build
-// needs into web_demos/<library>/ (git ignored) and builds it; the page is web_demos/<library>/bin/web, serve it with `odin run web_serve/tool -- <that folder> --open`.
+// needs into web_demos/<library>/ (git ignored) and builds it; the page is web_demos/<library>/bin/web, serve it with `odin run web_file_server/tool -- <that folder> --open`.
 // --check loads it in a headless browser and fails when it draws nothing or writes errors to its console: that finds what a build does not (a missing
 // import of the wasm module, a file the demo reads). It proves the first screen only, no input is sent.
 // --scripts builds with -define:DEMO_TEST=true: the page plays the scripts of its demos (simulated input, the same steps and checks as on the
@@ -25,7 +25,7 @@ import "core:slice"
 import "core:strconv"
 import "core:strings"
 import kit "../.."
-import browser_drive "../../../browser_drive"
+import browser_drive "../../../browser_automation"
 import web_build "../../../web_build"
 
 OUTPUT :: "web_demos"
@@ -35,7 +35,7 @@ WEB_LIST :: "tool/test/web_packages.txt"
 DRAWN_COLORS :: 4
 // Pages whose first screen is stored: it stands still and each draws through something of its own (vector font shaders, textures, the 3D layer,
 // the ui widgets). GOLDEN_SHARE is far under web_build's 1 %: a page can lose all its text and still differ in less than that.
-PICTURED :: [?]string{"font", "fps_controller", "reports", "tilemap"}
+PICTURED :: [?]string{"vector_font", "first_person_controller", "reports", "tilemap"}
 GOLDEN_DIRECTORY :: "demo_kit/web_golden"
 GOLDEN_SHARE :: 0.001
 // reports is full of proportional text: a renderer without a graphics card (the Linux runner) puts single letters a pixel beside where the GPU does,
@@ -153,7 +153,7 @@ main :: proc() {
     }
     if unchecked > 0 { os.exit(3) }
     if goldens { fmt.printfln("%d pages %s", len(libraries), "pictured" if update_golden else "look as stored") }
-    if !check { fmt.printfln("serve one with: odin run web_serve/tool -- %s/<library>/bin/web --open", OUTPUT) }
+    if !check { fmt.printfln("serve one with: odin run web_file_server/tool -- %s/<library>/bin/web --open", OUTPUT) }
 }
 
 // The line a TestQueue ends with names how many demos failed
@@ -257,7 +257,7 @@ Script :: struct {
 
 SCRIPTS :: [?]Script{
     {"file_browser", "file_browser/file_browser.js", "fileBrowserJsImports", "setFileBrowserWasmMemory"},
-    {"p2p", "p2p/p2p.js", "p2pJsImports", "setP2pWasmMemory"},
+    {"peer_to_peer", "peer_to_peer/p2p.js", "p2pJsImports", "setP2pWasmMemory"},
 }
 
 // The files beside the main of demo_karl2d, as part of the host package. They are as deep as the host is, so only what points into the library changes.

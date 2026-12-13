@@ -28,7 +28,7 @@ main :: proc() {
     libraries: map[string]Count
     for line in strings.split_lines(string(stdout), context.temp_allocator) {
         path: string = strings.trim_space(line)
-        if path == "" || strings.has_prefix(path, "karl2d/") || strings.has_prefix(path, "references/") || strings.has_prefix(path, "demo_kit/") || strings.has_prefix(path, "ui/") { continue }
+        if path == "" || strings.has_prefix(path, "karl2d/") || strings.has_prefix(path, "references/") || strings.has_prefix(path, "demo_kit/") || strings.has_prefix(path, "immediate_ui/") { continue }
         data, read_error := os.read_entire_file(path, context.temp_allocator)
         if read_error != nil { continue }
         text: string = string(data)

@@ -13,10 +13,10 @@ package tunnel
 // is read only while the Link has room, which is the back pressure. Fixed storage: no allocation after the Tunnel exists (about 0.6 MB: place it once).
 
 import "core:net"
-import "../../p2p"
+import p2p "../../peer_to_peer"
 import "core:testing"
 import "core:time"
-import "../../wait_for"
+import wait_for "../../timed_wait"
 
 MAX_CONNECTIONS :: 32
 CHUNK :: p2p.MAX_PAYLOAD - 3                    // bytes of a stream in one frame

@@ -3,7 +3,7 @@ package atlas_packer
 // Glyph bitmaps of a font at one pixel height, for packing into an atlas. The font file is read by the font library of this repository (odin_utilities/font: TrueType and OpenType,
 // pure Odin) and a glyph is drawn by its exact coverage rasterizer: the alpha of a pixel is the part of it that the outline covers. No C library, nothing is allocated.
 
-import vector_font "../font"
+import vector_font "../vector_font"
 import "core:math"
 
 // The curves of one glyph that RenderGlyph has room for on its stack when the caller gives no room of its own: Latin, Greek and Cyrillic letters have 10 to 60

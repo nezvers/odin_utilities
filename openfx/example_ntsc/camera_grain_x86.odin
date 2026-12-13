@@ -2,7 +2,7 @@
 package ntsc
 
 import "core:simd"
-import su "../../simd"
+import su "../../simd_dispatch"
 
 // The wide kernel of `grainNoise` (the numbers of the sequence of SplitMix four samples at a time); the other targets have `camera_grain_other.odin`, which makes none
 

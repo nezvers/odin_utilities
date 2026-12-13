@@ -76,7 +76,7 @@ The Royale look (coupled triad mask, bloom, glow after the mask) costs, at 1920 
 
 ## Limits
 
-Everything of ntsc-rs that is a control is implemented; the demo "effects" lists it: the plug-in defines a group parameter per section (`group_<name>`, at most 16, a control of a later section stays in the flat list) and the demo draws the controls as a scrolling lane of folds (`ui`), a parameter whose parent is no known group goes into a fold "other". ntsc-rs is not run here for comparison: tests check the behavior of each stage, not the pixels of ntsc-rs.
+Everything of ntsc-rs that is a control is implemented; the demo "effects" lists it: the plug-in defines a group parameter per section (`group_<name>`, at most 16, a control of a later section stays in the flat list) and the demo draws the controls as a scrolling lane of folds (`immediate_ui`), a parameter whose parent is no known group goes into a fold "other". ntsc-rs is not run here for comparison: tests check the behavior of each stage, not the pixels of ntsc-rs.
 
 What differs from ntsc-rs or is not done:
 - During development the effect was compared with the real ntsc-rs on 64 configurations (every demodulation filter, field mode, filter type, scale, noise, snow, head switching, tracking noise, VHS, chroma delay, vertical blend, two picture sizes): the largest difference of a channel was about 4e-5 (a color is 0 .. 1), the rounding of the fused multiply add that ntsc-rs uses. That comparison needed ntsc-rs built by hand and is not kept in the repository.
