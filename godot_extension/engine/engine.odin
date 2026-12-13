@@ -579,6 +579,11 @@ NodeQueueAccessibilityUpdate :: proc(self: rawptr) -> bool {
     return ok
 }
 
+NodeGetAccessibilityElement :: proc(self: rawptr) -> (i64, bool) {
+    result, ok := ge.Call(self, "Node", "get_accessibility_element", 2944877500, {})
+    return result.number, ok
+}
+
 NodeSetDisplayFolded :: proc(self: rawptr, fold: bool) -> bool {
     _, ok := ge.Call(self, "Node", "set_display_folded", 2586408642, {ge.ValueBool(fold)})
     return ok
@@ -1335,6 +1340,11 @@ Node3DToGlobal :: proc(self: rawptr, local_point: [3]f64) -> ([3]f64, bool) {
 
 // ---- CanvasItem ----
 
+CanvasItemGetCanvasItem :: proc(self: rawptr) -> (i64, bool) {
+    result, ok := ge.Call(self, "CanvasItem", "get_canvas_item", 2944877500, {})
+    return result.number, ok
+}
+
 CanvasItemSetVisible :: proc(self: rawptr, visible: bool) -> bool {
     _, ok := ge.Call(self, "CanvasItem", "set_visible", 2586408642, {ge.ValueBool(visible)})
     return ok
@@ -1603,6 +1613,11 @@ CanvasItemGetLocalMousePosition :: proc(self: rawptr) -> ([2]f64, bool) {
 CanvasItemGetGlobalMousePosition :: proc(self: rawptr) -> ([2]f64, bool) {
     result, ok := ge.Call(self, "CanvasItem", "get_global_mouse_position", 3341600327, {})
     return [2]f64{result.real[0], result.real[1]}, ok
+}
+
+CanvasItemGetCanvas :: proc(self: rawptr) -> (i64, bool) {
+    result, ok := ge.Call(self, "CanvasItem", "get_canvas", 2944877500, {})
+    return result.number, ok
 }
 
 CanvasItemGetCanvasLayerNode :: proc(self: rawptr) -> (rawptr, bool) {
@@ -3534,6 +3549,11 @@ Area2DIsOverridingAudioBus :: proc(self: rawptr) -> (bool, bool) {
 
 // ---- CollisionObject2D ----
 
+CollisionObject2DGetRid :: proc(self: rawptr) -> (i64, bool) {
+    result, ok := ge.Call(self, "CollisionObject2D", "get_rid", 2944877500, {})
+    return result.number, ok
+}
+
 CollisionObject2DSetCollisionLayer :: proc(self: rawptr, layer: i64) -> bool {
     _, ok := ge.Call(self, "CollisionObject2D", "set_collision_layer", 1286410249, {ge.ValueInt(layer)})
     return ok
@@ -3798,6 +3818,11 @@ TweenTweenSubtween :: proc(self: rawptr, subtween: rawptr) -> (rawptr, bool) {
     return result.object, ok
 }
 
+TweenTweenAwait :: proc(self: rawptr, signal: [2]u64) -> (rawptr, bool) {
+    result, ok := ge.Call(self, "Tween", "tween_await", 2242837462, {ge.Value{kind = .SIGNAL, signal = signal}})
+    return result.object, ok
+}
+
 TweenCustomStep :: proc(self: rawptr, delta: f64) -> (bool, bool) {
     result, ok := ge.Call(self, "Tween", "custom_step", 330693286, {ge.ValueFloat(delta)})
     return result.number != 0, ok
@@ -3933,6 +3958,11 @@ ResourceSetName :: proc(self: rawptr, name: string) -> bool {
 ResourceGetName :: proc(self: rawptr) -> (string, bool) {
     result, ok := ge.Call(self, "Resource", "get_name", 201670096, {})
     return string(result.text), ok
+}
+
+ResourceGetRid :: proc(self: rawptr) -> (i64, bool) {
+    result, ok := ge.Call(self, "Resource", "get_rid", 2944877500, {})
+    return result.number, ok
 }
 
 ResourceSetLocalToScene :: proc(self: rawptr, enable: bool) -> bool {

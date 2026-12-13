@@ -44,8 +44,10 @@ GdVariantType :: enum u32 {
     COLOR = 20,
     STRING_NAME = 21,
     NODE_PATH = 22,
+    RID = 23,
     OBJECT = 24,
     CALLABLE = 25,
+    SIGNAL = 26,
     DICTIONARY = 27,
     ARRAY = 28,
     PACKED_BYTE_ARRAY = 29,
@@ -57,6 +59,7 @@ GdVariantType :: enum u32 {
     PACKED_VECTOR2_ARRAY = 35,
     PACKED_VECTOR3_ARRAY = 36,
     PACKED_COLOR_ARRAY = 37,
+    PACKED_VECTOR4_ARRAY = 38,
 }
 
 GdCallErrorType :: enum i32 {
@@ -211,7 +214,7 @@ Interface :: struct {
     array_resize: proc "c" (array: rawptr, args: [^]rawptr, result: rawptr, count: i32),
     dictionary_keys: proc "c" (dictionary: rawptr, args: [^]rawptr, result: rawptr, count: i32),
     packed_ints, packed_floats, packed_strings: PackedOps,
-    packed_ints32, packed_floats32, packed_vector2s, packed_vector3s, packed_colors: PackedOps,
+    packed_ints32, packed_floats32, packed_vector2s, packed_vector3s, packed_colors, packed_vector4s: PackedOps,
     type_from: [VARIANT_TYPE_COUNT]proc "c" (variant: ^GdVariant, value: rawptr),    // native value -> Variant, by Variant type: the plain structs and the names
     type_to: [VARIANT_TYPE_COUNT]proc "c" (value: rawptr, variant: ^GdVariant),
     type_destroy: [VARIANT_TYPE_COUNT]proc "c" (value: rawptr),
@@ -228,6 +231,7 @@ Interface :: struct {
     object_destroy: proc "c" (object: rawptr),
     variant_call: proc "c" (variant: ^GdVariant, method: ^GdStringName, args: [^]^GdVariant, count: GdInt, result: ^GdVariant, error: ^GdCallError),
     callable_copy: proc "c" (callable: rawptr, args: [^]rawptr),            // Callable(from: Callable)
+    signal_copy: proc "c" (signal: rawptr, args: [^]rawptr),                // Signal(from: Signal)
     register_group: proc "c" (library: GdLibrary, class_name: ^GdStringName, name: ^GdString, prefix: ^GdString),
     register_subgroup: proc "c" (library: GdLibrary, class_name: ^GdStringName, name: ^GdString, prefix: ^GdString),
     register_signal: proc "c" (library: GdLibrary, class_name: ^GdStringName, signal_name: ^GdStringName, arguments: [^]GdPropertyInfo, count: GdInt),
@@ -292,7 +296,8 @@ interfaceLoad :: proc "c" (get: GetProcAddress, library: GdLibrary) -> bool {
     packedLoad(&gd.packed_vector2s, .PACKED_VECTOR2_ARRAY, get, "packed_vector2_array", constructor, method)
     packedLoad(&gd.packed_vector3s, .PACKED_VECTOR3_ARRAY, get, "packed_vector3_array", constructor, method)
     packedLoad(&gd.packed_colors, .PACKED_COLOR_ARRAY, get, "packed_color_array", constructor, method)
-    for type in ([?]GdVariantType{.VECTOR2I, .VECTOR3I, .VECTOR4, .VECTOR4I, .RECT2, .RECT2I, .COLOR, .QUATERNION, .PLANE, .AABB, .TRANSFORM2D, .BASIS, .TRANSFORM3D, .PROJECTION, .STRING_NAME, .NODE_PATH, .CALLABLE}) {
+    packedLoad(&gd.packed_vector4s, .PACKED_VECTOR4_ARRAY, get, "packed_vector4_array", constructor, method)
+    for type in ([?]GdVariantType{.VECTOR2I, .VECTOR3I, .VECTOR4, .VECTOR4I, .RECT2, .RECT2I, .COLOR, .QUATERNION, .PLANE, .AABB, .TRANSFORM2D, .BASIS, .TRANSFORM3D, .PROJECTION, .STRING_NAME, .NODE_PATH, .CALLABLE, .RID, .SIGNAL}) {
         gd.type_from[type] = gd.variant_from_type(type)
         gd.type_to[type] = gd.variant_to_type(type)
         gd.type_destroy[type] = gd.variant_destructor(type)
@@ -324,6 +329,7 @@ interfaceLoad :: proc "c" (get: GetProcAddress, library: GdLibrary) -> bool {
     gd.array_construct = constructor(.ARRAY, 0)
     gd.array_construct_typed = constructor(.ARRAY, 2)
     gd.callable_copy = constructor(.CALLABLE, 1)
+    gd.signal_copy = constructor(.SIGNAL, 1)
     gd.dictionary_construct = constructor(.DICTIONARY, 0)
     gd.array_destroy = gd.variant_destructor(.ARRAY)
     gd.dictionary_destroy = gd.variant_destructor(.DICTIONARY)
@@ -521,7 +527,12 @@ variantToValue :: proc "c" (variant: ^GdVariant, allocator: runtime.Allocator, d
     case .PACKED_COLOR_ARRAY: return readPackedVariant(variant, .PACKED_COLORS, allocator)
     case .VECTOR2I, .VECTOR3I, .VECTOR4, .VECTOR4I, .RECT2, .RECT2I, .COLOR, .QUATERNION, .PLANE, .AABB, .TRANSFORM2D, .BASIS, .TRANSFORM3D, .PROJECTION:
         return variantToPod(variant, podKindOf(gd.variant_get_type(variant)), allocator)
-    case .NIL, .CALLABLE:        // a Callable inside a Variant is not read (nobody would destroy the copy): it comes as NONE
+    case .RID:
+        value: Value = {kind = .RID}
+        gd.type_to[GdVariantType.RID](&value.number, variant)
+        return value
+    case .PACKED_VECTOR4_ARRAY: return readPackedVariant(variant, .PACKED_VECTOR4S, allocator)
+    case .NIL, .CALLABLE, .SIGNAL:        // a Callable or a Signal inside a Variant is not read (nobody would destroy the copy): it comes as NONE
     }
     return {}
 }
@@ -544,12 +555,18 @@ valueToVariant :: proc "c" (variant: ^GdVariant, value: Value) {
     case .PACKED_INTS: variantPackedInts(variant, value.ints)
     case .PACKED_FLOATS: variantPackedFloats(variant, value.floats)
     case .PACKED_STRINGS: variantPackedStrings(variant, value.items)
-    case .PACKED_INT32S, .PACKED_FLOAT32S, .PACKED_VECTOR2S, .PACKED_VECTOR3S, .PACKED_COLORS: variantPackedNumeric(variant, value.kind, value)
+    case .PACKED_INT32S, .PACKED_FLOAT32S, .PACKED_VECTOR2S, .PACKED_VECTOR3S, .PACKED_COLORS, .PACKED_VECTOR4S: variantPackedNumeric(variant, value.kind, value)
     case .VECTOR2I, .VECTOR3I, .VECTOR4, .VECTOR4I, .RECT2, .RECT2I, .COLOR, .QUATERNION, .PLANE, .AABB, .TRANSFORM2D, .BASIS, .TRANSFORM3D, .PROJECTION: podToVariant(variant, value.kind, value)
     case .STRING_NAME, .NODE_PATH: nameToVariant(variant, value.kind, value.text)
     case .CALLABLE:
         source: [2]u64 = value.callable
         gd.type_from[GdVariantType.CALLABLE](variant, &source)
+    case .SIGNAL:
+        source: [2]u64 = value.signal
+        gd.type_from[GdVariantType.SIGNAL](variant, &source)
+    case .RID:
+        source: i64 = value.number
+        gd.type_from[GdVariantType.RID](variant, &source)
     case .VARIANT, .NONE:
     }
 }
@@ -857,6 +874,7 @@ packedOpsOf :: proc "contextless" (kind: ValueKind) -> (ops: ^PackedOps, compone
     case .PACKED_VECTOR2S: return &gd.packed_vector2s, 2
     case .PACKED_VECTOR3S: return &gd.packed_vector3s, 3
     case .PACKED_COLORS: return &gd.packed_colors, 4
+    case .PACKED_VECTOR4S: return &gd.packed_vector4s, 4
     }
     return nil, 0
 }

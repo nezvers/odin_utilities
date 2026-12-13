@@ -76,6 +76,9 @@ ValueKind :: enum u8 {
     STRING_NAME,            // a StringName: its text in `text`
     NODE_PATH,              // a NodePath: its text in `text`
     CALLABLE,               // a Callable (a lambda or a method of GDScript): `callable`, call it with `CallableCall`. An argument is yours until the call returns: keep it with `CallableCopy`
+    RID,                    // a handle of an engine server (a body of PhysicsServer2D, a canvas item ...): its 64 bits in `number`, 0 is the empty one
+    SIGNAL,                 // a Signal of an object: `signal`, use it with `SignalConnect` and `SignalEmit`. Ownership as for CALLABLE (`SignalCopy` to keep)
+    PACKED_VECTOR4S,        // a PackedVector4Array: `floats32`, x, y, z, w
     VARIANT,                // an argument or result of any type: the Value comes with the kind of what really arrived (BOOL, INT, ..., ARRAY with nested items, NONE for a nil or a type that has no kind)
 }
 
@@ -90,10 +93,11 @@ Value :: struct {
     keys: []Value,              // the keys of a DICTIONARY (kind STRING)
     object: rawptr,             // OBJECT: the engine's pointer; it stays the engine's, keep it only as long as the engine keeps the object
     callable: [2]u64,           // CALLABLE: the engine's Callable (16 bytes); a copy that the library destroys after the call that received it
+    signal: [2]u64,             // SIGNAL: the engine's Signal (16 bytes), owned as `callable` is
     ints: []i64,                // PACKED_INTS
     floats: []f64,              // PACKED_FLOATS
     ints32: []i32,              // PACKED_INT32S
-    floats32: []f32,            // PACKED_FLOAT32S, PACKED_VECTOR2S, PACKED_VECTOR3S, PACKED_COLORS: the components of the elements one after the other (32 bit floats, as the engine has them)
+    floats32: []f32,            // PACKED_FLOAT32S, PACKED_VECTOR2S, PACKED_VECTOR3S, PACKED_COLORS, PACKED_VECTOR4S: the components of the elements one after the other (32 bit floats, as the engine has them)
 }
 
 // The results of a method, one line each: `ValueText` keeps the bytes of the string until the call ends (a string of the instance or temp memory)
@@ -136,26 +140,66 @@ CallableRelease :: proc(callable: ^[2]u64) {
     callable^ = {}
 }
 
+// A Signal that outlives the call that brought it, until `SignalRelease`. The copy does not keep the object of the signal alive.
+SignalCopy :: proc(signal: [2]u64) -> [2]u64 {
+    source: [2]u64 = signal
+    copy: [2]u64
+    arguments: [1]rawptr = {&source}
+    gd.signal_copy(&copy, raw_data(arguments[:]))
+    return copy
+}
+
+SignalRelease :: proc(signal: ^[2]u64) {
+    gd.type_destroy[GdVariantType.SIGNAL](signal)
+    signal^ = {}
+}
+
+// `signal.connect(callable)`; false when the engine refused it (a freed object, a connection that is there already)
+SignalConnect :: proc(signal, callable: [2]u64) -> bool {
+    result, ok := signalCall(signal, "connect", {{kind = .CALLABLE, callable = callable}})
+    return ok && result.number == 0
+}
+
+// `signal.emit(arguments...)`
+SignalEmit :: proc(signal: [2]u64, arguments: []Value) -> bool {
+    _, ok := signalCall(signal, "emit", arguments)
+    return ok
+}
+
+@(private)
+signalCall :: proc(signal: [2]u64, method: cstring, arguments: []Value) -> (result: Value, ok: bool) {
+    source: [2]u64 = signal
+    self: GdVariant
+    gd.type_from[GdVariantType.SIGNAL](&self, &source)
+    return variantCall(&self, method, arguments)
+}
+
 // Calls a Callable (`callable.call(arguments...)`); false when the engine refused the call (an invalid Callable, a freed object). The text of a result lives in the temp allocator.
 CallableCall :: proc(callable: [2]u64, arguments: []Value) -> (result: Value, ok: bool) {
-    assert(len(arguments) <= MAX_ARGUMENTS)
     source: [2]u64 = callable
     self: GdVariant
     gd.type_from[GdVariantType.CALLABLE](&self, &source)
+    return variantCall(&self, "call", arguments)
+}
+
+// A method of the value in a Variant, which is destroyed. The text of a result lives in the temp allocator.
+@(private)
+variantCall :: proc(self: ^GdVariant, name: cstring, arguments: []Value) -> (result: Value, ok: bool) {
+    assert(len(arguments) <= MAX_ARGUMENTS)
     variants: [MAX_ARGUMENTS]GdVariant
     pointers: [MAX_ARGUMENTS]^GdVariant
     for value, i in arguments {
         valueToVariant(&variants[i], value)
         pointers[i] = &variants[i]
     }
-    method: GdStringName = stringName("call")
+    method: GdStringName = stringName(name)
     answer: GdVariant
     error: GdCallError
-    gd.variant_call(&self, &method, raw_data(pointers[:]), GdInt(len(arguments)), &answer, &error)
+    gd.variant_call(self, &method, raw_data(pointers[:]), GdInt(len(arguments)), &answer, &error)
     result = variantToValue(&answer, context.temp_allocator)
     gd.variant_destroy(&answer)
     for i in 0 ..< len(arguments) { gd.variant_destroy(&variants[i]) }
-    gd.variant_destroy(&self)
+    gd.variant_destroy(self)
     gd.destroy_string_name(&method)
     return result, error.error == .OK
 }
@@ -351,6 +395,9 @@ variantTypeOf :: proc "contextless" (kind: ValueKind) -> GdVariantType {
     case .STRING_NAME: return .STRING_NAME
     case .NODE_PATH: return .NODE_PATH
     case .CALLABLE: return .CALLABLE
+    case .RID: return .RID
+    case .SIGNAL: return .SIGNAL
+    case .PACKED_VECTOR4S: return .PACKED_VECTOR4_ARRAY
     case .NONE: return .NIL
     }
     return .NIL
@@ -434,7 +481,7 @@ callMethod :: proc "c" (userdata: rawptr, instance: GdInstance, args: [^]rawptr,
             gd.packed_strings.to(&array, variant)
             values[i].items = readPackedStrings(&array, context.temp_allocator)
             gd.packed_strings.destroy(&array)
-        case .PACKED_INT32S, .PACKED_FLOAT32S, .PACKED_VECTOR2S, .PACKED_VECTOR3S, .PACKED_COLORS:
+        case .PACKED_INT32S, .PACKED_FLOAT32S, .PACKED_VECTOR2S, .PACKED_VECTOR3S, .PACKED_COLORS, .PACKED_VECTOR4S:
             ops, _ := packedOpsOf(kind)
             array: GdBytes
             ops.to(&array, variant)
@@ -448,6 +495,8 @@ callMethod :: proc "c" (userdata: rawptr, instance: GdInstance, args: [^]rawptr,
             values[i] = variantToName(variant, kind, context.temp_allocator)
         case .CALLABLE:
             gd.type_to[GdVariantType.CALLABLE](&values[i].callable, variant)       // a copy: destroyed after the call
+        case .RID: gd.type_to[GdVariantType.RID](&values[i].number, variant)
+        case .SIGNAL: gd.type_to[GdVariantType.SIGNAL](&values[i].signal, variant)          // a copy, like a Callable
         case .NONE:
         }
         if kind != .VARIANT { values[i].kind = kind }
@@ -455,6 +504,7 @@ callMethod :: proc "c" (userdata: rawptr, instance: GdInstance, args: [^]rawptr,
     answer: Value = method.call(instance, values[:len(method.arguments)])
     for kind, i in method.arguments {
         if kind == .CALLABLE { gd.type_destroy[GdVariantType.CALLABLE](&values[i].callable) }
+        if kind == .SIGNAL { gd.type_destroy[GdVariantType.SIGNAL](&values[i].signal) }
     }
     switch method.result {
     case .NONE:
@@ -471,11 +521,13 @@ callMethod :: proc "c" (userdata: rawptr, instance: GdInstance, args: [^]rawptr,
     case .PACKED_INTS: variantPackedInts(result, answer.ints)
     case .PACKED_FLOATS: variantPackedFloats(result, answer.floats)
     case .PACKED_STRINGS: variantPackedStrings(result, answer.items)
-    case .PACKED_INT32S, .PACKED_FLOAT32S, .PACKED_VECTOR2S, .PACKED_VECTOR3S, .PACKED_COLORS: variantPackedNumeric(result, method.result, answer)
+    case .PACKED_INT32S, .PACKED_FLOAT32S, .PACKED_VECTOR2S, .PACKED_VECTOR3S, .PACKED_COLORS, .PACKED_VECTOR4S: variantPackedNumeric(result, method.result, answer)
     case .VARIANT: valueToVariant(result, answer)
     case .VECTOR2I, .VECTOR3I, .VECTOR4, .VECTOR4I, .RECT2, .RECT2I, .COLOR, .QUATERNION, .PLANE, .AABB, .TRANSFORM2D, .BASIS, .TRANSFORM3D, .PROJECTION: podToVariant(result, method.result, answer)
     case .STRING_NAME, .NODE_PATH: nameToVariant(result, method.result, answer.text)
     case .CALLABLE: gd.type_from[GdVariantType.CALLABLE](result, &answer.callable)
+    case .RID: gd.type_from[GdVariantType.RID](result, &answer.number)
+    case .SIGNAL: gd.type_from[GdVariantType.SIGNAL](result, &answer.signal)
     }
     free_all(context.temp_allocator)
 }
@@ -507,11 +559,13 @@ ptrCallMethod :: proc "c" (userdata: rawptr, instance: GdInstance, args: [^]rawp
         case .PACKED_INTS: values[i].ints = readPackedInts(args[i], context.temp_allocator)
         case .PACKED_FLOATS: values[i].floats = readPackedFloats(args[i], context.temp_allocator)
         case .PACKED_STRINGS: values[i].items = readPackedStrings(args[i], context.temp_allocator)
-        case .PACKED_INT32S, .PACKED_FLOAT32S, .PACKED_VECTOR2S, .PACKED_VECTOR3S, .PACKED_COLORS: values[i] = readPackedNumeric(kind, args[i], context.temp_allocator)
+        case .PACKED_INT32S, .PACKED_FLOAT32S, .PACKED_VECTOR2S, .PACKED_VECTOR3S, .PACKED_COLORS, .PACKED_VECTOR4S: values[i] = readPackedNumeric(kind, args[i], context.temp_allocator)
         case .VARIANT: values[i] = variantToValue(cast(^GdVariant)args[i], context.temp_allocator)
         case .VECTOR2I, .VECTOR3I, .VECTOR4, .VECTOR4I, .RECT2, .RECT2I, .COLOR, .QUATERNION, .PLANE, .AABB, .TRANSFORM2D, .BASIS, .TRANSFORM3D, .PROJECTION: values[i] = podRead(kind, args[i], context.temp_allocator)
         case .STRING_NAME, .NODE_PATH: values[i] = nameRead(kind, args[i], context.temp_allocator)
         case .CALLABLE: values[i].callable = (cast(^[2]u64)args[i])^        // the engine's own: used during the call, not destroyed
+        case .SIGNAL: values[i].signal = (cast(^[2]u64)args[i])^
+        case .RID: values[i].number = (cast(^i64)args[i])^
         case .NONE:
         }
         if kind != .VARIANT { values[i].kind = kind }
@@ -541,7 +595,7 @@ ptrCallMethod :: proc "c" (userdata: rawptr, instance: GdInstance, args: [^]rawp
     case .PACKED_STRINGS:
         gd.packed_strings.construct(result, nil)
         writePackedStrings(result, answer.items)
-    case .PACKED_INT32S, .PACKED_FLOAT32S, .PACKED_VECTOR2S, .PACKED_VECTOR3S, .PACKED_COLORS:
+    case .PACKED_INT32S, .PACKED_FLOAT32S, .PACKED_VECTOR2S, .PACKED_VECTOR3S, .PACKED_COLORS, .PACKED_VECTOR4S:
         ops, _ := packedOpsOf(method.result)
         ops.construct(result, nil)
         writePackedNumeric(method.result, result, answer)
@@ -554,6 +608,11 @@ ptrCallMethod :: proc "c" (userdata: rawptr, instance: GdInstance, args: [^]rawp
         source: [2]u64 = answer.callable
         arguments: [1]rawptr = {&source}
         gd.callable_copy(result, raw_data(arguments[:]))
+    case .SIGNAL:
+        source: [2]u64 = answer.signal
+        arguments: [1]rawptr = {&source}
+        gd.signal_copy(result, raw_data(arguments[:]))
+    case .RID: (cast(^i64)result)^ = answer.number
     }
     free_all(context.temp_allocator)
 }
@@ -764,12 +823,18 @@ Emit :: proc(object: rawptr, signal: cstring, arguments: []Value) -> bool {
         case .PACKED_INTS: variantPackedInts(&variants[i + 1], value.ints)
         case .PACKED_FLOATS: variantPackedFloats(&variants[i + 1], value.floats)
         case .PACKED_STRINGS: variantPackedStrings(&variants[i + 1], value.items)
-        case .PACKED_INT32S, .PACKED_FLOAT32S, .PACKED_VECTOR2S, .PACKED_VECTOR3S, .PACKED_COLORS: variantPackedNumeric(&variants[i + 1], value.kind, value)
+        case .PACKED_INT32S, .PACKED_FLOAT32S, .PACKED_VECTOR2S, .PACKED_VECTOR3S, .PACKED_COLORS, .PACKED_VECTOR4S: variantPackedNumeric(&variants[i + 1], value.kind, value)
         case .VECTOR2I, .VECTOR3I, .VECTOR4, .VECTOR4I, .RECT2, .RECT2I, .COLOR, .QUATERNION, .PLANE, .AABB, .TRANSFORM2D, .BASIS, .TRANSFORM3D, .PROJECTION: podToVariant(&variants[i + 1], value.kind, value)
         case .STRING_NAME, .NODE_PATH: nameToVariant(&variants[i + 1], value.kind, value.text)
         case .CALLABLE:
             source: [2]u64 = value.callable
             gd.type_from[GdVariantType.CALLABLE](&variants[i + 1], &source)
+        case .SIGNAL:
+            source: [2]u64 = value.signal
+            gd.type_from[GdVariantType.SIGNAL](&variants[i + 1], &source)
+        case .RID:
+            source: i64 = value.number
+            gd.type_from[GdVariantType.RID](&variants[i + 1], &source)
         case .VARIANT, .NONE:
         }
         pointers[i + 1] = &variants[i + 1]
