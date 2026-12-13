@@ -2,7 +2,7 @@
 
 - [ ] (medium) Try `tool/demo` in a real cmd.exe, PowerShell and Windows Terminal window, and in a macOS terminal (human check, `(later)`).
 - [ ] (low) A backend for our own terminal program once it exists.
-- [x] (medium) A terminal multiplexer like tmux (plan: `docs/MULTIPLEXER.md`): `virtual_terminal`, `pseudo_terminal` and `terminal_multiplexer` with server and clients (`terminal_multiplexer/tool/mux`); what it does is in `terminal_multiplexer/README.md`.
+- [x] (medium) A terminal multiplexer like tmux (plan: `docs/MULTIPLEXER.md`): `virtual_terminal`, `terminal_multiplexer/pseudo_terminal` and `terminal_multiplexer` with server and clients (`terminal_multiplexer/tool/mux`); what it does is in `terminal_multiplexer/README.md`.
 - [x] (low) `terminal_multiplexer`: `customize-mode` (no hooks or environment in it).
 - [ ] (low) `terminal_multiplexer`: `server-access`, tmux's list of other users allowed in (not there: the pipe and socket are for one user).
 - [x] (low) `terminal_multiplexer`: control mode (`-C`), with flow control and subscriptions; iTerm2 itself is not tried (a person with a Mac, `(later)`).

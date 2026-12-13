@@ -65,6 +65,27 @@
             }
         },
         {
+            "name": "Run ptyrun",
+            "request": "launch",
+            "preLaunchTask": "Build ptyrun",
+            "args": ["--", "cmd", "/c", "echo", "hi"],
+            "cwd": "${workspaceFolder}",
+            "console": "integratedTerminal",
+
+            // Default for Windows
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/${config:project_name}_ptyrun.exe",
+
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_ptyrun.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_ptyrun.bin"
+            }
+        },
+        {
             "name": "Debug Tests",
             "request": "launch",
             "preLaunchTask": "Build Tests",

@@ -7,7 +7,7 @@ package mux
 import "core:os"
 import "core:strings"
 import win32 "core:sys/windows"
-import pty_lib "../pseudo_terminal"
+import pty_lib "pseudo_terminal"
 
 foreign import kernel32 "system:Kernel32.lib"
 
