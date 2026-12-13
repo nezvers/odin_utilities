@@ -32,6 +32,10 @@ SMOKE_TEST_FRAMES :: 60         // a demo without a script is run this long, to 
 // the test programs get it from the environment variable ODIN_SLOW (time_scale.odin).
 TimeScale: f64 = 1
 
+// Replaces the seed of every RandomInput step, to try other input: -define:DEMO_SEED=N, else the environment variable DEMO_SEED (time_scale.odin). 0: the seed of the step
+DEMO_SEED :: #config(DEMO_SEED, 0)
+RandomSeed: u64 = DEMO_SEED
+
 Runner :: struct {
     demos: []Demo,
     backend: ^Backend,
@@ -301,6 +305,7 @@ runnerStartDemo :: proc(runner: ^Runner) {
     runner.ctx.frame = 0
     runner.ctx.background = RAY_WHITE
     runner.ctx.ui_focus_external = false         // the new demo says so itself when its gui has a focus
+    runner.ctx.events = {}                       // what the demo before said happened, and who listened to it
     demo: ^Demo = &runner.demos[runner.current]
     if demo.init != nil { demo.init(&runner.ctx) }
 }

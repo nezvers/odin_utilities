@@ -6,6 +6,7 @@ package demo_common
 import "core:fmt"
 import kit "../../demo_kit"
 import fps ".."
+import signal "../../event_signals"
 
 @(private="package")
 demo_controller: kit.Demo = {
@@ -23,9 +24,8 @@ scene: Scene
 sound_jump: kit.Sound
 sound_land: kit.Sound
 sound_gun: kit.Sound
-jumps: int
-landings: int
-shots: int
+// the game announces a landing with the fall speed: the sound listens, and so do the tests (kit.Forward)
+landed: signal.Signal(f32, 4, 1, kit.FORWARD_BOUND)
 
 init :: proc(ctx: ^kit.Context) {
     kit.MouseCapture(ctx, true)
@@ -35,7 +35,9 @@ init :: proc(ctx: ^kit.Context) {
     fps.PlayerInit(&player)
     view = {up = {0, 1, 0}, target = {0, 0, -1}, fov_y = fps.FOV_STANDING}
     scene.floor = true
-    jumps, landings, shots = 0, 0, 0
+    landed = {}
+    signal.SignalConnect(&landed, proc(ctx: ^kit.Context) { kit.SoundPlay(ctx, sound_land) }, ctx)
+    kit.Forward(ctx, &landed, "land")
 }
 
 finit :: proc(ctx: ^kit.Context) {
@@ -49,16 +51,14 @@ update :: proc(ctx: ^kit.Context) {
     PlayerReadInput(ctx, &player)
     if player.input.shoot {
         kit.SoundPlay(ctx, sound_gun)
-        shots += 1
+        kit.Emit(ctx, "shoot")
     }
     if fps.PlayerUpdateVelocity(&player, ctx.delta_time) {
         kit.SoundPlay(ctx, sound_jump)
-        jumps += 1
+        kit.Emit(ctx, "jump")
     }
-    if fps.PlayerCollideFloor(&player, ctx.delta_time) {
-        kit.SoundPlay(ctx, sound_land)
-        landings += 1
-    }
+    fall_speed: f32 = -player.velocity.y
+    if fps.PlayerCollideFloor(&player, ctx.delta_time) { signal.SignalEmit(&landed, fall_speed) }
     UpdateView(&player, &view, ctx.delta_time)
 }
 
@@ -77,25 +77,27 @@ draw :: proc(ctx: ^kit.Context) {
 }
 
 script: []kit.Step = {
-    kit.Wait(5),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return player.is_grounded && landings == 1 }, "the player falls to the floor and lands once"),
-    kit.Hold(.W, 90),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return player.position.z < -5 && fps.PlayerHorizontalSpeed(&player) > 5 }, "W moves the player forward"),
-    kit.Wait(60),
+    kit.Always(proc(ctx: ^kit.Context) -> bool { return player.position.y >= 0 }, "the player never goes under the floor"),
+    kit.Await(kit.On("land")),
+    // run until far enough and fast, jump while still running
+    kit.KeyDownStep(.W),
+    kit.Await(kit.When(proc(ctx: ^kit.Context) -> bool { return player.position.z < -5 }), kit.When(proc(ctx: ^kit.Context) -> bool { return fps.PlayerHorizontalSpeed(&player) > 5 })),
+    kit.Tap(.SPACE),
+    kit.Await(kit.On("jump")),
+    kit.Await(kit.On("land", min_value = 5)),
+    kit.KeyUpStep(.W),
     kit.LookBy({1000, 0}),
     kit.Wait(1),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return player.look.x < -0.9 }, "moving the mouse turns the view"),
-    kit.Tap(.SPACE),
-    kit.Wait(2),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return jumps == 1 && !player.is_grounded }, "space jumps once"),
-    kit.Wait(90),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return landings == 2 && player.is_grounded }, "and lands again"),
     kit.Click({640, 360}),
-    kit.Wait(1),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return shots == 1 && scene.box_count == 4 && scene.sphere_count == 1 }, "the left button shoots, the scene has the four towers and the sphere"),
+    kit.Await(kit.On("shoot")),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return kit.EventCount(ctx, "shoot") == 1 && scene.box_count == 4 && scene.sphere_count == 1 }, "the left button shoots once, the scene has the four towers and the sphere"),
     kit.Hold(.LEFT_CTRL, 30),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return player.head_height < 0.5 }, "control crouches: the head goes down"),
     kit.Wait(2),
     kit.Capture("fps_controller_controller_end"),
     kit.Wait(1),
+    // input nobody thought of, under the rule above; afterwards the player comes to stand again
+    kit.RandomInput({.W, .A, .S, .D, .SPACE, .LEFT_CTRL}, 900, look = 30, click = true),
+    kit.Await(kit.When(proc(ctx: ^kit.Context) -> bool { return player.is_grounded })),
 }

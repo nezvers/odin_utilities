@@ -55,7 +55,6 @@ next_sphere: int
 
 planes: mover.PlaneBuffer
 total_iterations: int
-shots: int
 
 init :: proc(ctx: ^kit.Context) {
     kit.MouseCapture(ctx, true)
@@ -65,7 +64,6 @@ init :: proc(ctx: ^kit.Context) {
     reset_player()
     view = {up = {0, 1, 0}, target = {0, 0, -1}, fov_y = fps.FOV_STANDING}
     scene.floor = true
-    shots = 0
     create_world()
 }
 
@@ -158,13 +156,20 @@ update :: proc(ctx: ^kit.Context) {
         kit.SoundPlay(ctx, sound_gun)
         forward: fps.Vec3 = linalg.normalize(view.target - view.position)
         shoot(view.position, forward)
-        shots += 1
+        kit.Emit(ctx, "shoot")
     }
 
-    if fps.PlayerUpdateVelocity(&player, ctx.delta_time) { kit.SoundPlay(ctx, sound_jump) }
+    if fps.PlayerUpdateVelocity(&player, ctx.delta_time) {
+        kit.SoundPlay(ctx, sound_jump)
+        kit.Emit(ctx, "jump")
+    }
+    fall_speed: f32 = -player.velocity.y
     result := mover.MoverUpdate(world, &player, &planes, ctx.delta_time)
     total_iterations = result.iterations
-    if result.landed { kit.SoundPlay(ctx, sound_land) }
+    if result.landed {
+        kit.SoundPlay(ctx, sound_land)
+        kit.Emit(ctx, "land", fall_speed)
+    }
     b3.World_Step(world, ctx.delta_time, SUB_STEPS)
 
     UpdateView(&player, &view, ctx.delta_time)
@@ -188,18 +193,19 @@ draw :: proc(ctx: ^kit.Context) {
 }
 
 script: []kit.Step = {
-    kit.Wait(10),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return player.is_grounded && abs(player.position.y) < 0.05 }, "the capsule stands on the ground"),
-    kit.Hold(.W, 30),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return player.position.z < -2 }, "and walks forward"),
+    kit.Always(proc(ctx: ^kit.Context) -> bool { return player.position.y > -0.5 }, "the capsule never falls through the world"),
+    kit.Await(kit.When(proc(ctx: ^kit.Context) -> bool { return player.is_grounded && abs(player.position.y) < 0.05 })),
+    kit.KeyDownStep(.W),
+    kit.Await(kit.When(proc(ctx: ^kit.Context) -> bool { return player.position.z < -2 })),
+    kit.KeyUpStep(.W),
     kit.Wait(30),
     kit.Tap(.SPACE),
-    kit.Wait(3),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return !player.is_grounded && player.position.y > 0.2 }, "jumps"),
-    kit.Wait(90),
+    kit.Await(kit.On("jump"), kit.When(proc(ctx: ^kit.Context) -> bool { return !player.is_grounded && player.position.y > 0.2 })),
+    kit.Await(kit.On("land")),
     kit.Click({640, 360}),
-    kit.Wait(2),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return shots == 1 && scene.sphere_count == 1 }, "a shot adds a physics sphere"),
+    kit.Await(kit.On("shoot")),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return kit.EventCount(ctx, "shoot") == 1 && scene.sphere_count == 1 }, "a shot adds a physics sphere"),
     kit.Hold(.W, 150),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return player.position.z < -9 }, "the player walks up to the wall of crates and pushes it"),
     kit.Tap(.R),
@@ -208,4 +214,6 @@ script: []kit.Step = {
     kit.Wait(2),
     kit.Capture("fps_controller_box3d_end"),
     kit.Wait(1),
+    kit.RandomInput({.W, .A, .S, .D, .SPACE, .LEFT_CTRL}, 900, look = 30, click = true),
+    kit.Await(kit.When(proc(ctx: ^kit.Context) -> bool { return player.is_grounded })),
 }
