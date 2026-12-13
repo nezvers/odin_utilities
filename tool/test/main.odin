@@ -222,6 +222,9 @@ main :: proc() {
     browser_run: BrowserRun = {order = order[:], all = all}
     browser_thread: ^thread.Thread
     if browser && jobs > 1 { browser_thread = thread.create_and_start_with_data(&browser_run, runBrowserChecks) }
+    random_run: RandomRun = {verbose = verbose}
+    randomLibraries(&random_run, packages, selected, affected[:])
+    random_thread: ^thread.Thread = randomStart(&random_run, jobs > 1)
     runAll(order[:], verbose, jobs, &timings, &failures)
     if levels {
         for dir in order {
@@ -239,6 +242,7 @@ main :: proc() {
         runBrowserChecks(&browser_run)
     }
     failures += browser_run.failures
+    randomEnd(&random_run, random_thread, &failures)
     // where a long run went (the packages that import a changed one are often the slow ones: --direct leaves them out)
     if len(timings) >= 4 {
         slice.sort_by(timings[:], proc(a, b: Timing) -> bool { return a.seconds > b.seconds })
