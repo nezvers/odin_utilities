@@ -16,6 +16,7 @@ demo_controller: kit.Demo = {
     update = update,
     draw = draw,
     script = script,
+    rules = rules,
 }
 
 player: fps.Player
@@ -76,8 +77,11 @@ draw :: proc(ctx: ^kit.Context) {
     kit.DrawLine(ctx, center - {0, 8}, center + {0, 8}, 1, kit.BLACK)
 }
 
-script: []kit.Step = {
+rules: []kit.Step = {
     kit.Always(proc(ctx: ^kit.Context) -> bool { return player.position.y >= 0 }, "the player never goes under the floor"),
+}
+
+script: []kit.Step = {
     kit.Await(kit.On("land")),
     // run until far enough and fast, jump while still running
     kit.KeyDownStep(.W),

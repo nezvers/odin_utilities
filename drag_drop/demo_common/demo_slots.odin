@@ -10,7 +10,7 @@ demo_slots: kit.Demo = {
     init = init,
     update = update,
     draw = draw,
-    script = script,
+    script = script, rules = rules,
 }
 
 Item :: struct {
@@ -110,4 +110,15 @@ script: []kit.Step = {
     kit.Wait(2),
     kit.Capture("drag_drop_slots_end"),
     kit.Wait(1),
+}
+
+// whatever the input is (the script, or random play of demo_kit/tool/random)
+rules: []kit.Step = {
+    kit.Always(proc(ctx: ^kit.Context) -> bool {
+        held: [len(items)]int
+        for slot in slots {
+            if slot.item >= 0 { held[slot.item] += 1 }
+        }
+        return held == {1, 1}
+    }, "every item is in exactly one slot"),
 }

@@ -225,8 +225,26 @@ Player :: struct {
     random_target: Vec2,        // where its pointer is going
 }
 
-PlayerStart :: proc(player: ^Player, script: []Step) {
+// `rules` are Always and Never steps in force from the first frame on, beside those of the script
+PlayerStart :: proc(player: ^Player, script: []Step, rules: []Step = nil) {
     player^ = {script = script}
+    for &step in rules {
+        assert(step.kind == .ALWAYS || step.kind == .NEVER, "the rules of a demo are Always and Never steps")
+        added: bool = playerAddRule(player, &step, 0)
+        assert(added, "a demo has more rules than MAX_RULES")
+    }
+}
+
+// Puts a Never or Always step in force; `mark` is the event sequence a Never looks from. False when there is no room.
+@(private)
+playerAddRule :: proc(player: ^Player, step: ^Step, mark: u32) -> bool {
+    for &rule, i in player.rules {
+        if rule != nil { continue }
+        rule, player.rule_marks[i] = step, mark
+        player.report.checks += 1
+        return true
+    }
+    return false
 }
 
 // The player is in a WaitUntil step that has not ended
@@ -412,14 +430,7 @@ PlayerFrame :: proc(player: ^Player, ctx: ^Context, input: ^Input) {
                 player.wait_left = step.frames if step.frames > 0 else AWAIT_FRAMES
             }
         case .NEVER, .ALWAYS:
-            added: bool = false
-            for &rule, i in player.rules {
-                if rule != nil { continue }
-                rule, player.rule_marks[i], added = step, ctx.events.mark, true
-                player.report.checks += 1
-                break
-            }
-            if !added { playerCheck(player, ctx, "more than MAX_RULES Never and Always steps", false) }
+            if !playerAddRule(player, step, ctx.events.mark) { playerCheck(player, ctx, "more than MAX_RULES Never and Always steps", false) }
         case .RANDOM:
             if step.frames > 0 {
                 player.random_seed = RandomSeed if RandomSeed != 0 else step.seed

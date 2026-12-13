@@ -101,6 +101,10 @@ kit.Within(kit.Await(kit.On("coin", count = 3)), 120),       // three of them, w
 
 **Random input.** `kit.RandomInput({.W, .A, .S, .D, .SPACE}, 900, look = 30, click = true)` plays 900 frames that nobody thought of: the keys are held and let go at random, the mouse moves and clicks. It is controlled: the same seed (`seed = 1`) plays the same input on every run, a failure says the seed, and `DEMO_SEED=7 odin test ...` (or `-define:DEMO_SEED=7`) tries another one. What has to stay true is what `Always` and `Never` say. See `first_person_controller/demo_common`.
 
+A demo started by double click closes the console Windows opens for it (from a terminal its output stays); a release build with `-subsystem:windows`, as the VS Code tasks do it, has none at all.
+
+A test window is silent; `-define:DEMO_SOUND=true` when you want to hear what it plays.
+
 ## Record a test by playing
 ```
 DEMO_RECORD=. odin run demo_raylib          # play, then close the window
@@ -110,12 +114,21 @@ DEMO_RECORD=. odin run demo_raylib          # play, then close the window
 - A scripted run is recorded too: `DEMO_SEED=10 DEMO_RECORD=. odin test demo_common` writes down the random input of the run that failed.
 - Not recorded: a held pad button (a script only taps), and the demo menu (switching demos starts over).
 
+## Rules: what holds whatever the input is
+```odin
+rules: []kit.Step = {
+    kit.Always(proc(ctx: ^kit.Context) -> bool { return player.position.y >= 0 }, "the player never goes under the floor"),
+}
+demo: kit.Demo = {name = "walk", init = init, update = update, draw = draw, script = script, rules = rules}
+```
+A demo's `rules` are `Always` and `Never` steps in force from its first frame: during its script, its smoke test and random play. A script checks what its author thought of; a rule is checked against everything random input does too. At most `MAX_RULES` (4) together with those of the script.
+
 ## Play every demo at random
 ```
 odin run tool/random                              # every demo of every library, one seed each
 odin run tool/random -- --seeds 20 tilemap        # twenty seeds of one library
 ```
-A host is built once per library and its seeds run beside each other (`--jobs`). Every demo is played headless with random keys, clicks, drags, wheel and typing, without a line of script. Half of the pointer moves go to the widgets on the screen (those of the kit and of `immediate_ui`, and whatever a demo names with `kit.AimAt(ctx, rect)`), so buttons, sliders, lists and menus are used too. It reports panics, assertions and bad indexes with the seed that gets there again (`--seed`). Libraries that can remove or write files, start programs or use the network are skipped and named; one that has made such calls of a package harmless says so with `RANDOM_ALLOWS` in its `demo_common`.
+A host is built once per library and its seeds run beside each other (`--jobs`). Every demo is played headless with random keys, clicks, drags, wheel and typing, without a line of script. Half of the pointer moves go to the widgets on the screen (those of the kit and of `immediate_ui`, and whatever a demo names with `kit.AimAt(ctx, rect)`), so buttons, sliders, lists and menus are used too. It reports panics, assertions, bad indexes and broken rules with the seed that gets there again (`--seed`). Libraries that can remove or write files, start programs or use the network are skipped and named; one that has made such calls of a package harmless says so with `RANDOM_ALLOWS` in its `demo_common`.
 
 ## Backends
 | | window | input | use |

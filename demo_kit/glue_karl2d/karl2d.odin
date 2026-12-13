@@ -40,6 +40,7 @@ State :: struct {
 FIRA_CODE :: #load("../../assets/fonts/FiraCode-Regular.ttf")
 
 Run :: proc(title: string, demos: []kit.Demo, width: int = 1280, height: int = 720, options: karl2d.Init_Options = {window_mode = .Windowed_Resizable}) {
+    kit.CloseOwnConsole()
     run_options: karl2d.Init_Options = options
     // reading the screen back is a function of the 3D layer of the fork, which needs the depth buffer
     when kit.DEMO_CAPTURE { run_options.depth_test = true }
@@ -78,6 +79,7 @@ Run :: proc(title: string, demos: []kit.Demo, width: int = 1280, height: int = 7
 
 // Fill a Backend with the Karl2D procs. Karl2D has to be initialized. `state` has to live as long as the backend.
 Init :: proc(backend: ^kit.Backend, state: ^State) {
+    when kit.DEMO_SILENT { karl2d.set_audio_bus_volume(karl2d.AUDIO_BUS_MASTER, 0) }
     state.last_mouse = karl2d.get_mouse_position()
     state.default_font = karl2d.FONT_DEFAULT
     if font, ok := karl2d.load_dynamic_font_from_bytes(FIRA_CODE); ok { state.default_font = font }
