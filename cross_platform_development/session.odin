@@ -22,6 +22,7 @@ Session :: struct {
 
 // Starts openocd for `probe` and connects to it. On failure `problem` says what is wrong (see `Advice`) and `text` holds what openocd printed.
 SessionOpen :: proc(probe: Probe, port := SESSION_PORT, allocator := context.allocator) -> (session: Session, problem: Problem, text: string) {
+    stop_leftover(port)
     command: [dynamic]string
     command.allocator = context.temp_allocator
     append(&command, tool_program(probe.openocd, "openocd"))
@@ -59,6 +60,18 @@ SessionOpen :: proc(probe: Probe, port := SESSION_PORT, allocator := context.all
     text = strings.clone(string(data), allocator)
     problem = Diagnose(1, text)
     return
+}
+
+// A program that was killed leaves its openocd holding the probe and the port: it is told to end before a new one starts
+@(private = "file")
+stop_leftover :: proc(port: int) {
+    socket, error := net.dial_tcp_from_endpoint(net.Endpoint{address = net.IP4_Loopback, port = port})
+    if error != nil { return }
+    left: Session = {socket = socket}
+    _ = net.set_option(socket, .Receive_Timeout, 1 * time.Second)
+    _, _ = SessionCommand(&left, "shutdown")
+    net.close(socket)
+    time.sleep(500 * time.Millisecond)
 }
 
 // `allocator` as given to `SessionOpen`
