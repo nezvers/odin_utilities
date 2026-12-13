@@ -113,7 +113,7 @@ ProbeRun :: proc(probe: Probe, script: string, allocator := context.temp_allocat
 }
 
 // A path as openocd's script language takes it
-@(private = "file")
+@(private = "package")
 tcl_path :: proc(path: string) -> string {
     absolute, _ := filepath.abs(path, context.temp_allocator)
     forward, _ := strings.replace_all(absolute, "\\", "/", context.temp_allocator)

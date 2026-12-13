@@ -3,32 +3,79 @@
 // the bootloader is asked through the probe to stay (DAISY_STAY_SCRIPT), whatever time it waits by itself. A board without the bootloader gets it through the probe.
 package cross_dev
 
+import "core:crypto/sha2"
+import "core:encoding/hex"
 import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:testing"
 import "core:time"
 
-// libDaisy's bootloader (MIT, Electrosmith) in two builds: one waits 2 seconds after a reset for an upload, the quick one 10 ms. With the quick one a program starts at once, but "RESET,
-// then BOOT" no longer reaches the bootloader: what remains is a program that asks for it (libDaisy's System::ResetToBootloader) or a debug probe.
-DAISY_BOOTLOADER_URL :: "https://raw.githubusercontent.com/electro-smith/libDaisy/v9.0.0/core/dsy_bootloader_v6_4-intdfu-2000ms.bin"
-DAISY_BOOTLOADER_SHA256 :: "76296b6bd625e5e5dbeba2431619a0ed90ae2c0a3a99258df00a64a0b8b9ec35"
-DAISY_BOOTLOADER_QUICK_URL :: "https://raw.githubusercontent.com/electro-smith/libDaisy/v9.0.0/core/dsy_bootloader_v6_4-intdfu-10ms.bin"
-DAISY_BOOTLOADER_QUICK_SHA256 :: "e25df58331b8bbe70d477e218ab67e8c7e9e9a7864962459cc16ffbe5e4dff84"
+// libDaisy's bootloader (MIT, Electrosmith) comes in four builds: it waits 2 seconds after a reset for an upload, or 10 ms, and takes it on the board's own USB socket or on external
+// USB pins (D29, D30; a board without them wired cannot be uploaded to with those). With a quick one a program starts at once, but "RESET, then BOOT" no longer reaches the
+// bootloader: what remains is a program that asks for it (libDaisy's System::ResetToBootloader) or a debug probe.
+Daisy_Build :: enum {
+    STANDARD,                   // 2 s, the board's USB
+    QUICK,                      // 10 ms, the board's USB
+    EXTERNAL,                   // 2 s, external USB pins
+    QUICK_EXTERNAL,             // 10 ms, external USB pins
+}
+
+Daisy_Bootloader :: struct {
+    file, sha256: string,       // of libDaisy's core folder; the file name in the tools folder
+    local: string,
+    bytes: int,
+}
+
+DAISY_BOOTLOADER_ROOT :: "https://raw.githubusercontent.com/electro-smith/libDaisy/v9.0.0/core/"
+
+DAISY_BOOTLOADERS := [Daisy_Build]Daisy_Bootloader{
+    .STANDARD = {"dsy_bootloader_v6_4-intdfu-2000ms.bin", "76296b6bd625e5e5dbeba2431619a0ed90ae2c0a3a99258df00a64a0b8b9ec35", "bootloader.bin", 130188},
+    .QUICK = {"dsy_bootloader_v6_4-intdfu-10ms.bin", "e25df58331b8bbe70d477e218ab67e8c7e9e9a7864962459cc16ffbe5e4dff84", "bootloader_quick.bin", 130180},
+    .EXTERNAL = {"dsy_bootloader_v6_4-extdfu-2000ms.bin", "868c1e5ca2e8a6a3971fc3db202e7013d5ab2d82775443cf114ab6ffaec0b451", "bootloader_external.bin", 127044},
+    .QUICK_EXTERNAL = {"dsy_bootloader_v6_4-extdfu-10ms.bin", "695ff30f7ae51ff4ad4b7012cdd979ae83a6819391ea0c17513d89a4326ae57b", "bootloader_quick_external.bin", 127044},
+}
 
 // Resets the board into its bootloader, which then stays: the word 0xB0074EFA in the first place of the backup SRAM, what a program writes that asks for it. The SRAM's clock
 // (RCC_AHB4ENR bit 28) and the right to write it (PWR_CR1 bit 8) are set first, a reset keeps the word.
 DAISY_STAY_SCRIPT :: "reset halt; mmw 0x580244E0 0x10000000 0; mmw 0x58024800 0x100 0; mww 0x38800000 0xB0074EFA; reset run"
 
 // Downloads a build of the bootloader once into the tools folder and returns its path, "" when that failed
-DaisyBootloader :: proc(tools_dir: string, allocator := context.temp_allocator, quick := false) -> (path: string, problem: string) {
+DaisyBootloader :: proc(tools_dir: string, allocator := context.temp_allocator, build := Daisy_Build.STANDARD) -> (path: string, problem: string) {
+    bootloader: Daisy_Bootloader = DAISY_BOOTLOADERS[build]
     folder: string = fmt.tprintf("%s/daisy_bootloader", tools_dir)
-    path = fmt.aprintf("%s/%s", folder, "bootloader_quick.bin" if quick else "bootloader.bin", allocator = allocator)
-    url: string = DAISY_BOOTLOADER_QUICK_URL if quick else DAISY_BOOTLOADER_URL
-    hash: string = DAISY_BOOTLOADER_QUICK_SHA256 if quick else DAISY_BOOTLOADER_SHA256
-    if hex, ok := FileSha256(path); ok && hex == hash { return }
+    path = fmt.aprintf("%s/%s", folder, bootloader.local, allocator = allocator)
+    if hex, ok := FileSha256(path); ok && hex == bootloader.sha256 { return }
     if !os.exists(folder) && os.make_directory_all(folder) != nil { return "", "cannot make the folder for it" }
-    if problem = DownloadFile(url, hash, path); problem != "" { path = "" }
+    url: string = fmt.tprintf("%s%s", DAISY_BOOTLOADER_ROOT, bootloader.file)
+    if problem = DownloadFile(url, bootloader.sha256, path); problem != "" { path = "" }
+    return
+}
+
+// Which of the builds an image of the internal flash is, found false for anything else (a program, an empty chip, another version)
+DaisyBuildOf :: proc(flash: []u8) -> (build: Daisy_Build, found: bool) {
+    for bootloader, candidate in DAISY_BOOTLOADERS {
+        if len(flash) < bootloader.bytes { continue }
+        ctx: sha2.Context_256
+        sha2.init_256(&ctx)
+        sha2.update(&ctx, flash[:bootloader.bytes])
+        digest: [sha2.DIGEST_SIZE_256]u8
+        sha2.final(&ctx, digest[:])
+        if string(hex.encode(digest[:], context.temp_allocator)) == bootloader.sha256 { return candidate, true }
+    }
+    return
+}
+
+// Reads the internal flash of the board on the probe (the program runs on) and says which bootloader is in it
+DaisyOnBoard :: proc(probe: Probe, tools_dir: string) -> (build: Daisy_Build, found: bool, problem: Problem, text: string) {
+    if !os.exists(tools_dir) && os.make_directory_all(tools_dir) != nil { return .STANDARD, false, .OTHER, "cannot make the tools folder" }
+    file: string = fmt.tprintf("%s/internal_flash.bin", tools_dir)
+    defer os.remove(file)
+    ran: Ran = ProbeRun(probe, fmt.tprintf("dump_image %s 0x%x 0x20000", tcl_path(file), INTERNAL_FLASH))
+    if problem = Diagnose(ran.code, ran.text); problem != .NONE { return .STANDARD, false, problem, ran.text }
+    data, error := os.read_entire_file(file, context.temp_allocator)
+    if error != nil { return .STANDARD, false, .OTHER, ran.text }
+    build, found = DaisyBuildOf(data)
     return
 }
 
@@ -107,4 +154,13 @@ test_the_probe_asks_the_bootloader_to_stay :: proc(t: ^testing.T) {
     options: Setup_Options = {dir = "cross_dev_test_daisy", out = &out}
     testing.expect(t, !DaisyFlash(&probe, "cross_dev_no_such_folder", binary, &options))
     testing.expect(t, strings.contains(string(asked[:]), "mww 0x38800000 0xB0074EFA; reset run"))
+}
+
+@(test)
+test_a_bootloader_is_known_by_its_whole_content :: proc(t: ^testing.T) {
+    flash: []u8 = make([]u8, 0x20000, context.temp_allocator)
+    _, found := DaisyBuildOf(flash)
+    testing.expect(t, !found)
+    _, found = DaisyBuildOf(flash[:100])
+    testing.expect(t, !found)
 }
