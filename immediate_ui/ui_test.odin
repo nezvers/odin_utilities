@@ -254,6 +254,38 @@ test_floating_without_a_parent_is_reported :: proc(t: ^testing.T) {
     testing.expect(t, .PARENT_NOT_FOUND in harness.ctx.problems)
 }
 
+// A dock or a desktop of windows: each resizable window is a root and eight more for its grips
+@(test)
+test_many_resizable_windows_fit_into_the_roots :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    storage: ^Storage(512, 1024, 128, 4096) = new(Storage(512, 1024, 128, 4096))
+    defer free(storage)
+    UiInit(&harness.ctx, storage, testMeasure)
+    frame(harness)
+    names: [8]string = {"one", "two", "three", "four", "five", "six", "seven", "eight"}
+    for name in names {
+        if UiWindowResizable(&harness.ctx, name) { UiLabel(&harness.ctx, "inside") }
+    }
+    UiEnd(&harness.ctx)
+    testing.expect_value(t, harness.ctx.problems, Problems{})
+}
+
+// What does not fit is the problem that is reported: the containers that could not be closed any more are not a second one
+@(test)
+test_a_full_storage_is_reported_as_that_alone :: proc(t: ^testing.T) {
+    harness: ^Harness = new(Harness)
+    defer free(harness)
+    harnessInit(harness)
+    frame(harness)
+    if UiColumn(&harness.ctx) {
+        for _ in 0 ..< 100 { UiLabel(&harness.ctx, "row") }
+    }
+    UiEnd(&harness.ctx)
+    testing.expect_value(t, harness.ctx.problems, Problems{.ELEMENTS_FULL})
+}
+
 @(test)
 test_clip_container_scrolls_and_pairs_its_clip_commands :: proc(t: ^testing.T) {
     harness: ^Harness = new(Harness)
