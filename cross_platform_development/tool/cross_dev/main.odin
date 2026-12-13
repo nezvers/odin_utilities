@@ -14,7 +14,8 @@ package main
 //   odin run tool/cross_dev -- run <program.elf>        loads a program that is linked to RAM and starts it (the flash is not touched)
 //   odin run tool/cross_dev -- flash <file> [address]   an .elf or an address in the internal flash: through the probe; else to QSPI through the Daisy bootloader on the board's own USB (the probe
 //                                                       resets the board; without a probe press RESET, then BOOT while the LED pulses)
-//   odin run tool/cross_dev -- bootloader               puts the Daisy bootloader on a board through the probe (what was in the internal flash is kept)
+//   odin run tool/cross_dev -- bootloader [--quick]     puts the Daisy bootloader on a board through the probe (what was in the internal flash is kept); --quick: the build that
+//                                                       waits 10 ms instead of 2 s, a program starts at once
 //   odin run tool/cross_dev -- peek <address> [words]   reads memory of the running chip
 //   odin run tool/cross_dev -- clock                    measures how fast the core runs
 //
@@ -69,7 +70,7 @@ main :: proc() {
 }
 
 usage :: proc() {
-    fmt.eprintln("usage: odin run tool/cross_dev -- status | setup | linux-test <package> ... | vm <setup|start|stop|status|run|exec> | board | run <elf> | flash <file> [address] | bootloader | peek <address> [words] | clock")
+    fmt.eprintln("usage: odin run tool/cross_dev -- status | setup | linux-test <package> ... | vm <setup|start|stop|status|run|exec> | board | run <elf> | flash <file> [address] | bootloader [--quick] | peek <address> [words] | clock")
     os.exit(2)
 }
 
@@ -165,7 +166,7 @@ number :: proc(text: string) -> u32 {
 on_probe :: proc(command: string, arguments: []string, tools: []cross.Tool, dir: string) -> int {
     probe: cross.Probe
     rest: [dynamic]string
-    interactive: bool
+    interactive, quick: bool
     for i := 0; i < len(arguments); i += 1 {
         switch arguments[i] {
         case "--target":
@@ -174,6 +175,7 @@ on_probe :: proc(command: string, arguments: []string, tools: []cross.Tool, dir:
             probe.target = arguments[i]
         case "--under-reset": probe.under_reset = true
         case "--interactive": interactive = true
+        case "--quick": quick = true
         case: append(&rest, arguments[i])
         }
     }
@@ -194,7 +196,7 @@ on_probe :: proc(command: string, arguments: []string, tools: []cross.Tool, dir:
         address: u32 = number(rest[1]) if len(rest) > 1 else cross.INTERNAL_FLASH
         return 0 if cross.ProbeFlashKept(probe, chip, &options, rest[0], address) else 1
     case "bootloader":
-        path, problem := cross.DaisyBootloader(dir)
+        path, problem := cross.DaisyBootloader(dir, quick = quick)
         if problem != "" {
             fmt.println("the bootloader could not be downloaded:", problem)
             return 1
