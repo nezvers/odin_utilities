@@ -116,7 +116,7 @@ logStepName :: proc(step: ^Step) -> string {
     names: [StepKind]string = {
         .WAIT = "WAIT", .WAIT_UNTIL = "WAIT_UNTIL", .KEY_DOWN = "KEY_DOWN", .KEY_UP = "KEY_UP", .KEY_TAP = "KEY_TAP", .KEY_HOLD = "KEY_HOLD", .PAD_TAP = "PAD_TAP", .MOUSE_MOVE = "MOUSE_MOVE",
         .MOUSE_DOWN = "MOUSE_DOWN", .MOUSE_UP = "MOUSE_UP", .MOUSE_CLICK = "MOUSE_CLICK", .MOUSE_DRAG = "MOUSE_DRAG", .WHEEL = "WHEEL", .MOUSE_DELTA = "MOUSE_DELTA",
-        .TEXT = "TEXT", .CHECK = "CHECK", .CAPTURE = "CAPTURE",
+        .TEXT = "TEXT", .CHECK = "CHECK", .CAPTURE = "CAPTURE", .AWAIT = "AWAIT", .AWAIT_ANY = "AWAIT_ANY", .NEVER = "NEVER", .ALWAYS = "ALWAYS", .RANDOM = "RANDOM",
     }
     return names[step.kind]
 }
@@ -140,6 +140,17 @@ logStep :: proc(log: ^Log, ctx: ^Context, step: ^Step, index: int) {
     case .WHEEL: Logf(log, ctx, .INPUT, "step %d %s %.2f", index, name, step.amount)
     case .MOUSE_DELTA: Logf(log, ctx, .INPUT, "step %d %s (%.1f, %.1f)", index, name, step.position.x, step.position.y)
     case .TEXT: Logf(log, ctx, .INPUT, "step %d %s %q", index, name, step.text)
+    case .AWAIT, .AWAIT_ANY:
+        for cond in step.conds[:step.cond_count] {
+            if cond.check != nil {
+                Logf(log, ctx, .INPUT, "step %d %s a goal", index, name)
+            } else {
+                Logf(log, ctx, .INPUT, "step %d %s %q x%d", index, name, cond.event, cond.count)
+            }
+        }
+    case .NEVER: Logf(log, ctx, .INPUT, "step %d %s %q", index, name, step.conds[0].event)
+    case .ALWAYS: Logf(log, ctx, .INPUT, "step %d %s %q", index, name, step.text)
+    case .RANDOM: Logf(log, ctx, .INPUT, "step %d %s %v for %d frames, seed %d", index, name, step.keys, step.frames, RandomSeed if RandomSeed != 0 else step.seed)
     }
 }
 
