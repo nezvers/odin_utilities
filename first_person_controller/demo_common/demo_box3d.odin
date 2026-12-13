@@ -20,6 +20,7 @@ demo_box3d: kit.Demo = {
     update = update,
     draw = draw,
     script = script,
+    rules = rules,
 }
 
 PHYSICS_GRAVITY :: 25
@@ -192,8 +193,11 @@ draw :: proc(ctx: ^kit.Context) {
     kit.DrawText(ctx, fmt.tprintf("planes %d, solver iterations %d, %s", planes.count, total_iterations, "grounded" if player.is_grounded else "air"), {10, 34}, 18, kit.DARK_GRAY)
 }
 
-script: []kit.Step = {
+rules: []kit.Step = {
     kit.Always(proc(ctx: ^kit.Context) -> bool { return player.position.y > -0.5 }, "the capsule never falls through the world"),
+}
+
+script: []kit.Step = {
     kit.Await(kit.When(proc(ctx: ^kit.Context) -> bool { return player.is_grounded && abs(player.position.y) < 0.05 })),
     kit.KeyDownStep(.W),
     kit.Await(kit.When(proc(ctx: ^kit.Context) -> bool { return player.position.z < -2 })),

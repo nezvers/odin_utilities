@@ -3,11 +3,14 @@ package demo_kit
 
 // A window of a scripted test (`-define:DEMO_TEST=true`) must not take the computer from the person who works on it: the input is simulated, so the window needs neither the focus nor the mouse.
 // PassiveWindowBegin is called before the window opens and remembers the window that has the focus; PassiveWindowEnd after it opened: the window stops being activatable and stops taking
-// clicks (the mouse goes through it to what lies below), then the focus goes back to the remembered window. The window stays visible (a picture is taken from its own back buffer, so what lies
-// over it does not matter).
+// clicks (the mouse goes through it to what lies below) and goes behind the other windows, then the focus goes back to the remembered window. A picture is taken from the window's own back
+// buffer, so what lies over it does not matter. To watch a run, -define:DEMO_ON_TOP=true or the environment variable DEMO_ON_TOP leaves the window where it opened.
 
 import "core:fmt"
+import "core:os"
 import win "core:sys/windows"
+
+DEMO_ON_TOP :: #config(DEMO_ON_TOP, false)
 
 // The window that has the focus now
 PassiveWindowBegin :: proc() -> rawptr {
@@ -19,8 +22,9 @@ PassiveWindowEnd :: proc(previous: rawptr) {
     Search :: struct {
         process: win.DWORD,
         count: int,
+        behind: bool,
     }
-    search: Search = {process = win.GetCurrentProcessId()}
+    search: Search = {process = win.GetCurrentProcessId(), behind = !DEMO_ON_TOP && os.get_env("DEMO_ON_TOP", context.temp_allocator) == ""}
     win.EnumWindows(proc "system" (hwnd: win.HWND, parameter: win.LPARAM) -> win.BOOL {
         search: ^Search = cast(^Search)uintptr(parameter)
         process: win.DWORD
@@ -31,7 +35,9 @@ PassiveWindowEnd :: proc(previous: rawptr) {
         style |= win.LONG_PTR(win.WS_EX_NOACTIVATE | win.WS_EX_LAYERED | win.WS_EX_TRANSPARENT)
         win.SetWindowLongPtrW(hwnd, win.GWL_EXSTYLE, style)
         win.SetLayeredWindowAttributes(hwnd, 0, 255, win.LWA_ALPHA)
-        win.SetWindowPos(hwnd, nil, 0, 0, 0, 0, win.SWP_NOMOVE | win.SWP_NOSIZE | win.SWP_NOZORDER | win.SWP_NOACTIVATE | win.SWP_FRAMECHANGED)
+        flags: win.UINT = win.SWP_NOMOVE | win.SWP_NOSIZE | win.SWP_NOACTIVATE | win.SWP_FRAMECHANGED
+        if !search.behind { flags |= win.SWP_NOZORDER }
+        win.SetWindowPos(hwnd, win.HWND_BOTTOM, 0, 0, 0, 0, flags)
         search.count += 1
         return true
     }, win.LPARAM(uintptr(&search)))
@@ -40,5 +46,5 @@ PassiveWindowEnd :: proc(previous: rawptr) {
         win.SetForegroundWindow(win.HWND(previous))
         kept = win.GetForegroundWindow() == win.HWND(previous)
     }
-    fmt.printfln("[DEMO TEST] window made passive (%d), focus %s", search.count, "given back" if kept else "NOT given back")
+    fmt.printfln("[DEMO TEST] window made passive (%d)%s, focus %s", search.count, ", behind the others" if search.behind else "", "given back" if kept else "NOT given back")
 }

@@ -16,7 +16,7 @@ demo_game_states: kit.Demo = {
     init = init,
     update = update,
     draw = draw,
-    script = script,
+    script = script, rules = rules,
 }
 
 state_title: app_state.AppState = {name = "title", enter = title_enter, update = title_update, draw = title_draw}
@@ -216,4 +216,9 @@ script: []kit.Step = {
     kit.Wait(2),
     kit.Capture("app_state_game_states_end"),
     kit.Wait(1),
+}
+
+// whatever the input is (the script, or random play of demo_kit/tool/random)
+rules: []kit.Step = {
+    kit.Always(proc(ctx: ^kit.Context) -> bool { return current_state != &state_gameplay || player_rect.y <= floor_y - player_rect.w + 0.01 }, "the player never goes under the floor"),
 }

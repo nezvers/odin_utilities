@@ -13,7 +13,7 @@ demo_collision: kit.Demo = {
     init = init,
     update = update,
     draw = draw,
-    script = script,
+    script = script, rules = rules,
 }
 
 // Grid covers the whole 1280x720 window
@@ -142,4 +142,14 @@ script: []kit.Step = {
     kit.Wait(2),
     kit.Capture("grid_collision_map_collision_end"),
     kit.Wait(1),
+}
+
+// whatever the input is (the script, or random play of demo_kit/tool/random)
+rules: []kit.Step = {
+    kit.Always(proc(ctx: ^kit.Context) -> bool {
+        collider, ok := gcm.GridMapGet(&world, player)
+        if !ok { return false }
+        inside: gcm.Rect = {collider.rect.x + 0.02, collider.rect.y + 0.02, collider.rect.w - 0.04, collider.rect.h - 0.04}      // touching is allowed
+        return gcm.GridMapQuery(&world, inside, query_buffer[:], player) == 0
+    }, "the player is never inside of a wall"),
 }

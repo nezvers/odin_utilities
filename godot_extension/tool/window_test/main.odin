@@ -2,7 +2,11 @@ package main
 
 // Runs a Godot scene that needs a window on the display chosen by name, without taking the focus:
 //
-//     odin run godot_extension/tool/window_test -- <project folder> <scene> [--monitor <name>] [--renderer <method>] [--viewport WxH] [--timeout seconds] [-- arguments of the scene]
+//     odin run godot_extension/tool/window_test -- <project folder> <scene> [--monitor <name>] [--renderer <method>] [--viewport WxH] [--timeout seconds] [--sound] [--on-top] [-- arguments of the scene]
+//
+// The window goes behind the others once it is there, unless --on-top (or the environment variable DEMO_ON_TOP) says that it is to be watched.
+//
+// A test is not heard: the scene gets Godot's dummy audio driver unless --sound says that it has to be listened to.
 //
 // The display: --monitor, else the environment variable DEMO_MONITOR, else the first line of demo_kit/monitor.txt (a local, git ignored file), as the window captures of demo_kit. A name that no
 // connected display has ends the run: a window never goes to another display instead. The scene is told where it has to be in the environment variable WINDOW_TEST_RECT ("screen,x,y,width,height":
@@ -24,6 +28,7 @@ Options :: struct {
     monitor, renderer, viewport: string,
     timeout: int,
     rest: []string,         // for the scene
+    sound, on_top: bool,
 }
 
 parseOptions :: proc(arguments: []string) -> (options: Options, ok: bool) {
@@ -34,6 +39,10 @@ parseOptions :: proc(arguments: []string) -> (options: Options, ok: bool) {
         if argument == "--" {
             options.rest = arguments[k + 1:]
             break
+        }
+        if argument == "--sound" || argument == "--on-top" {
+            if argument == "--sound" { options.sound = true } else { options.on_top = true }
+            continue
         }
         if strings.has_prefix(argument, "--") {
             if k + 1 >= len(arguments) { return options, false }
@@ -105,7 +114,7 @@ main :: proc() {
     options, ok := parseOptions(os.args[1:])
     _, viewport_ok := overrideText(options.viewport)
     if !ok || !viewport_ok {
-        fmt.eprintln("usage: window_test <project folder> <scene> [--monitor <name>] [--renderer <method>] [--viewport WxH] [--timeout seconds] [-- arguments of the scene]")
+        fmt.eprintln("usage: window_test <project folder> <scene> [--monitor <name>] [--renderer <method>] [--viewport WxH] [--timeout seconds] [--sound] [--on-top] [-- arguments of the scene]")
         os.exit(2)
     }
 
@@ -141,6 +150,7 @@ main :: proc() {
     command: [dynamic]string
     command.allocator = context.temp_allocator
     append(&command, "", "--path", options.project)
+    if !options.sound { append(&command, "--audio-driver", "Dummy") }
     // Only `--screen` places the window: Godot centres it on the primary display by default whatever `--position` says, pulls a position given as a setting back to the primary one and did not
     // follow the setting of the initial screen
     if screen >= 0 { append(&command, "--screen", fmt.tprintf("%d", screen)) }
@@ -152,13 +162,24 @@ main :: proc() {
     binaries: []string = {os.get_env("GODOT", context.temp_allocator), "godot_console", "godot"}
     code: int = 2
     started: bool
+    seen: GodotWindows
+    godotWindows(&seen)          // those that are open already stay as they are
+    seen.move = !options.on_top && os.get_env("DEMO_ON_TOP", context.temp_allocator) == ""
     for binary in binaries {
         if binary == "" { continue }
         command[0] = binary
         process, start_error := os.process_start({command = command[:], stdout = os.stdout, stderr = os.stderr})
         if start_error != nil { continue }
         started = true
-        state, wait_error := os.process_wait(process, time.Duration(options.timeout) * time.Second)
+        // waited for in small steps: the window has to be found when it appears
+        start: time.Tick = time.tick_now()
+        state: os.Process_State
+        wait_error: os.Error
+        for {
+            state, wait_error = os.process_wait(process, 100 * time.Millisecond)
+            if wait_error != os.General_Error.Timeout || time.tick_since(start) >= time.Duration(options.timeout) * time.Second { break }
+            godotWindows(&seen)
+        }
         if wait_error != nil || !state.exited {
             fmt.eprintfln("window_test: stopped after %d s", options.timeout)
             _ = os.process_kill(process)
