@@ -11,12 +11,14 @@ demo_closest: kit.Demo = {
     update = update,
     draw = draw,
     script = script,
+    rules = rules,
 }
 
 pos_a: kit.Vec2
 pos_b: kit.Vec2
 pos_c: kit.Vec2
 last_point: kit.Vec2
+last_a, last_b: gm.Line     // the lines last_point was asked for
 
 init :: proc(ctx: ^kit.Context) {
     pos_a = {100, 100}
@@ -37,8 +39,18 @@ draw :: proc(ctx: ^kit.Context) {
     kit.DrawLine(ctx, shape_a.xy, shape_a.zw, 1, kit.DARK_GRAY)
     kit.DrawLine(ctx, shape_b.xy, shape_b.zw, 1, kit.DARK_GRAY)
     last_point = gm.ClosestLineLine(shape_a, shape_b)
+    last_a, last_b = shape_a, shape_b
     kit.DrawCircle(ctx, last_point, 5, kit.RED)
     kit.DrawText(ctx, "the red point is the closest point of the two lines.  left click: move the start of the first, right click: the start of the second", {10, 10}, 16, kit.DARK_GRAY)
+}
+
+rules: []kit.Step = {
+    kit.Always(proc(ctx: ^kit.Context) -> bool {
+        if ctx.frame == 0 { return true }       // nothing was asked yet
+        on_a: kit.Vec2 = gm.ClosestLinePoint(last_a, last_point) - last_point
+        on_b: kit.Vec2 = gm.ClosestLinePoint(last_b, last_point) - last_point
+        return min(gm.Vec2Mag(on_a), gm.Vec2Mag(on_b)) < 0.5        // false for NaN too
+    }, "the closest point is on one of the lines"),
 }
 
 script: []kit.Step = {
