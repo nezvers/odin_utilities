@@ -58,10 +58,37 @@ guiWidgets :: proc(ctx: ^Context) -> []Rect {
     return gui_order[:gui_count]
 }
 
+GUI_MAX_AIM :: 256
+
+@(private="file")
+gui_aim: [GUI_MAX_AIM]Rect      // what a gui of another library said can be clicked, in this frame
+@(private="file")
+gui_aim_count: int
+@(private="file")
+gui_aim_frame: int = -1
+
+// Something that can be clicked or dragged, said while it is drawn: random input aims at it (RandomInput, tool/random). The kit's own widgets say it by
+// themselves, `ui_kit.Begin` says it for immediate_ui; a demo with buttons of its own can too. What does not fit (GUI_MAX_AIM a frame) is not aimed at.
+AimAt :: proc(ctx: ^Context, rect: Rect) {
+    if ctx.frame != gui_aim_frame { gui_aim_frame, gui_aim_count = ctx.frame, 0 }
+    if gui_aim_count < GUI_MAX_AIM && rect.z > 0 && rect.w > 0 {
+        gui_aim[gui_aim_count] = rect
+        gui_aim_count += 1
+    }
+}
+
+// The same, said for another library, as of the last frame
+@(private = "package")
+guiAimed :: proc(ctx: ^Context) -> []Rect {
+    if gui_aim_frame < ctx.frame - 1 || gui_aim_frame > ctx.frame { return nil }
+    return gui_aim[:gui_aim_count]
+}
+
 // Another demo starts: the widgets and the focus of the one before are gone
 @(private = "package")
 guiReset :: proc() {
     gui_frame, gui_count, gui_previous_count = -1, 0, 0
+    gui_aim_frame, gui_aim_count = -1, 0
     gui_has_focus, gui_activate = false, false
     gui_active_rect = {}
 }
