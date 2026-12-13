@@ -8,7 +8,6 @@ atlas_packer/demo_karl2d
 atlas_packer/glue_karl2d
 atlas_packer/glue_raylib
 binary_serialization
-blake3_hash
 box2d_physics
 box2d_physics/demo_common
 box2d_physics/demo_karl2d
@@ -33,7 +32,6 @@ drag_drop/demo_karl2d
 event_signals
 event_signals/demo_common
 event_signals/demo_karl2d
-ffmpeg_setup
 file_browser
 file_browser/demo_common
 file_browser/demo_karl2d
@@ -68,9 +66,6 @@ input_binding/demo_common
 input_binding/demo_karl2d
 input_binding/glue_karl2d
 input_binding/glue_raylib
-inverse_kinematics
-inverse_kinematics/demo_common
-inverse_kinematics/demo_karl2d
 localization
 localization/demo_common
 localization/demo_karl2d
@@ -80,7 +75,9 @@ microui_glue/demo_karl2d
 microui_glue/glue_karl2d
 microui_glue/glue_raylib
 microui_glue/kit
+openfx/ffmpeg_setup
 openid_connect
+openid_connect/blake3_hash
 openid_connect/mock
 particles
 particles/demo_common
@@ -127,9 +124,6 @@ spacetimedb/module/example/auth
 spacetimedb/module/example/rich
 spacetimedb/session
 spacetimedb/tunnel
-spring_motion
-spring_motion/demo_common
-spring_motion/demo_karl2d
 sprite_animation
 sprite_animation/demo_common
 sprite_animation/demo_karl2d
@@ -156,9 +150,6 @@ vector_font/demo_karl2d
 vector_font/glue_karl2d
 vector_font/glue_raylib
 vector_font/tool/measure_bench
-viewport_scaling
-viewport_scaling/demo_common
-viewport_scaling/demo_karl2d
 web_build
 web_build/demo_common
 web_build/demo_karl2d

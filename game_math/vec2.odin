@@ -1,4 +1,4 @@
-package cool_math
+package game_math
 
 import "core:math"
 import "base:intrinsics"
@@ -222,4 +222,11 @@ where intrinsics.type_is_float(T)
         v *= length
     }
     return v
+}
+
+// Keeps a point within `radius` of the anchor, for on screen joysticks
+Vec2ConstrainDistance :: proc(value: [2]f32, anchor: [2]f32, radius: f32) -> [2]f32 {
+    offset: [2]f32 = value - anchor
+    distance: f32 = min(Vec2Mag(offset), radius)
+    return anchor + Vec2Norm(offset) * distance
 }

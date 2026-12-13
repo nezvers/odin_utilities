@@ -1,4 +1,4 @@
-package spring
+package game_math
 // Second-Order System "Spring"
 
 import "core:math"
@@ -12,7 +12,7 @@ import "core:math"
 InertiaSpring::proc(position:^f32, velocity:^f32, target:f32, freq:f32, damping:f32, dt:f32){
     distance:f32 = target - position^
     targetVel: = distance * freq
-    velocity^ = expDecay(velocity^, targetVel, damping, dt)
+    velocity^ = ExpDecay(velocity^, targetVel, damping, dt)
     position^ += velocity^
 }
 
@@ -21,14 +21,8 @@ InertiaSpring::proc(position:^f32, velocity:^f32, target:f32, freq:f32, damping:
 OscilatingSpring::proc(position:^f32, velocity:^f32, target:f32, freq:f32, damping:f32, dt:f32){
     distance:f32 = target - position^
     targetVel: = distance * freq
-    velocity^ += expDecay(velocity^, targetVel, damping, dt)
+    velocity^ += ExpDecay(velocity^, targetVel, damping, dt)
     position^ += velocity^
-}
-
-// Frame independent lerp
-expDecay::proc(a:f32, b:f32, decay:f32, dt:f32)->f32{
-    // Freya Holmér "Lerp smoothing is broken" - https://youtu.be/LSNQuFEDOyQ?t=2987
-    return b + (a - b) * math.exp(-decay * dt)
 }
 
 // ======================= Box2D ============================

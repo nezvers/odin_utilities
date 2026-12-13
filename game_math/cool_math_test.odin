@@ -1,5 +1,5 @@
 #+build !js
-package cool_math
+package game_math
 
 import "core:math"
 import "core:testing"

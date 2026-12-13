@@ -1,4 +1,4 @@
-package viewport_rect
+package game_math
 
 Rect :: struct {
     x:f32,

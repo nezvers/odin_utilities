@@ -1,6 +1,6 @@
 package oidc
 
-import blake3 "../blake3_hash"
+import blake3 "blake3_hash"
 
 // The identity that SpacetimeDB gives to a login (`Identity::from_claims` in crates/lib/src/identity.rs): blake3 of "issuer|subject", 26 bytes of it behind a prefix 0xc2 0x00 and a 4 byte
 // checksum (the first bytes of blake3 over the prefix and those 26 bytes). Computed without a connection, so a program knows who a player is before the server says so.

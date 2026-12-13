@@ -5,4 +5,4 @@ package demo_common
 
 import kit "../../demo_kit"
 
-demos: []kit.Demo = {demo_jump_height}
+demos: []kit.Demo = {demo_jump_height, demo_inertia_spring, demo_spring_damper, demo_chain, demo_viewport}

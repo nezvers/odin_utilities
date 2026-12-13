@@ -3,7 +3,7 @@ package main
 import "core:fmt"
 import "core:os"
 import "core:strings"
-import "../../../../ffmpeg_setup"
+import "../../../ffmpeg_setup"
 
 // Video in and out through ffmpeg (found or downloaded by ffmpeg_setup): the video is cut into a folder of PNG frames, the folder goes through `Render` like any sequence (so keyframes, datamosh and the
 // camera replay frames of the last keyframe: a file per frame gives the random access they need), and the result frames are encoded again with the sound of the input.
