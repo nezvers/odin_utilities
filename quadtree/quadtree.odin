@@ -200,13 +200,8 @@ First :: struct {
 @(private)
 treeQuery :: proc(tree: ^Quadtree($E, $N, $L), probe: Probe, out: []Item, omit: Item) -> int {
     query: Query = {probe = probe, out = out, omit = omit}
-    switch probe.kind {
-    case .RECT, .POINT, .CIRCLE:
-        // no marks: see probeOwns. A circle descends like its bounding rectangle
-        nodeQuery(tree, 0, rootArea(tree), EXTENT_LOW, EXTENT_HIGH, &query)
-    case .SEGMENT:
-        nodeQueryShape(tree, 0, rootArea(tree), EXTENT_LOW, EXTENT_HIGH, &query)
-    }
+    // no marks: see probeOwns. A circle and a segment descend like their bounding rectangle
+    nodeQuery(tree, 0, rootArea(tree), EXTENT_LOW, EXTENT_HIGH, &query)
     return query.count
 }
 
@@ -352,7 +347,7 @@ nodeRemove :: proc(tree: ^Quadtree($E, $N, $L), node: i32, area: Area, element: 
     }
 }
 
-// Rectangles and points: the nodes are picked by the bounding rectangle
+// Every query shape: the nodes are picked by the bounding rectangle
 @(private)
 nodeQuery :: proc(tree: ^Quadtree($E, $N, $L), node: i32, area: Area, low: Vec2, high: Vec2, query: ^Query) {
     node: i32 = node
@@ -378,6 +373,8 @@ nodeQuery :: proc(tree: ^Quadtree($E, $N, $L), node: i32, area: Area, low: Vec2,
         for quadrant in 0 ..< 4 {
             if !hit[quadrant] { continue }
             child_low, child_high := extentChild(low, high, area, quadrant)
+            // a long diagonal reaches several children by its box and crosses only some of them
+            if query.probe.kind == .SEGMENT && !probeHitsExtent(&query.probe, child_low, child_high) { continue }
             nodeQuery(tree, first + i32(quadrant), areaChild(area, quadrant), child_low, child_high, query)
         }
         return
@@ -420,22 +417,6 @@ leafQueryOwned :: proc(tree: ^Quadtree($E, $N, $L), node: i32, low: Vec2, high: 
             query.count += 1
         }
     }
-}
-
-// Circles and segments: the nodes are picked by their box (which reaches outward at the border of the tree)
-@(private)
-nodeQueryShape :: proc(tree: ^Quadtree($E, $N, $L), node: i32, area: Area, low: Vec2, high: Vec2, query: ^Query) {
-    if tree.nodes[node].count < 0 {
-        first: i32 = tree.nodes[node].first
-        for quadrant in 0 ..< 4 {
-            child_low, child_high := extentChild(low, high, area, quadrant)
-            if probeHitsExtent(&query.probe, child_low, child_high) {
-                nodeQueryShape(tree, first + i32(quadrant), areaChild(area, quadrant), child_low, child_high, query)
-            }
-        }
-        return
-    }
-    leafQueryOwned(tree, node, low, high, query)
 }
 
 // The nearest hit along a segment. An element in several leaves is looked at several times: harmless for a minimum

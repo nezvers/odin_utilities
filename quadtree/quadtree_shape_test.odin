@@ -232,6 +232,44 @@ test_a_segment_reports_each_item_once_even_for_an_element_in_every_leaf :: proc(
     }
 }
 
+// Edges, ends and corners that lie exactly on the lines where nodes split: the descent follows the box of the segment and the owner of a hit is decided on those lines. The reference is the slab test of
+// one rectangle (what is checked is that the tree gives each of its hits once; an exact graze of a corner is decided by its rounding)
+@(test)
+test_segments_along_the_split_lines_report_each_hit_once :: proc(t: ^testing.T) {
+    tree: ^ShapeTree = new(ShapeTree)
+    defer free(tree)
+    QuadtreeInit(tree, {0, 0, 1024, 1024}, 2, 4)
+    seed: rand.Default_Random_State = rand.create(81)
+    state: rand.Generator = rand.default_random_generator(&seed)
+    // everything on multiples of 64, the size of the smallest node; some outside of the bounds
+    grid :: proc(state: rand.Generator, low: int, high: int) -> f32 {
+        return f32((low + rand.int_max(high - low + 1, state)) * 64)
+    }
+    rects: [150]Rect
+    for &rect, i in rects {
+        rect = {grid(state, -2, 17), grid(state, -2, 17), grid(state, 1, 3), grid(state, 1, 3)}
+        QuadtreeInsert(tree, rect, i)
+    }
+    out: [512]Item
+    for round in 0 ..< 4000 {
+        a: Vec2 = {grid(state, -3, 19), grid(state, -3, 19)}
+        b: Vec2 = {grid(state, -3, 19), grid(state, -3, 19)}
+        if round % 4 == 1 { b.x = a.x }                 // along a vertical split line
+        if round % 4 == 2 { b.y = a.y }
+        if round % 4 == 3 { b = a + {128, 128} }         // short, through corners
+        count: int = QuadtreeQuerySegment(tree, a, b, out[:])
+        found: [150]int
+        for item in out[:count] { found[item] += 1 }
+        for rect, i in rects {
+            _, _, hit := segmentBox(a, b - a, {rect.x, rect.y}, {rect.x + rect.w, rect.y + rect.h})
+            if found[i] != (1 if hit else 0) {
+                testing.expectf(t, false, "segment %v %v and rectangle %v: reported %d times, hit %v", a, b, rect, found[i], hit)
+                return
+            }
+        }
+    }
+}
+
 // The retained tree: the same shapes after adds, removals and moves
 @(test)
 test_retained_circle_and_segment_queries_match_a_brute_force_search :: proc(t: ^testing.T) {
