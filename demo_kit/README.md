@@ -127,6 +127,7 @@ A demo's `rules` are `Always` and `Never` steps in force from its first frame: d
 ```
 odin run tool/random                              # every demo of every library, one seed each
 odin run tool/random -- --seeds 20 tilemap        # twenty seeds of one library
+odin run tool/random -- --events                  # also: which events of the demos' scripts no random run reached
 ```
 A host is built once per library and its seeds run beside each other (`--jobs`). Every demo is played headless with random keys, clicks, drags, wheel and typing, without a line of script. Half of the pointer moves go to the widgets on the screen (those of the kit and of `immediate_ui`, and whatever a demo names with `kit.AimAt(ctx, rect)`), so buttons, sliders, lists and menus are used too. It reports panics, assertions, bad indexes and broken rules with the seed that gets there again (`--seed`). Libraries that can remove or write files, start programs or use the network are skipped and named; one that has made such calls of a package harmless says so with `RANDOM_ALLOWS` in its `demo_common`.
 

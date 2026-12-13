@@ -288,7 +288,7 @@ RunRandom :: proc(demos: []Demo, seed: u64, seeds: int, frames: u32) -> bool {
             script: [1]Step = {RandomInput(keys, frames, look = 40, click = true, seed = seed + u64(i))}
             random: Demo = demo
             random.script = script[:]
-            report: Report = TestDemo(random, &backend)
+            report: Report = testDemoEvents(random, &backend, "[DEMO EVENT]")
             if !report.finished {
                 fmt.println("the run did not end")
                 passed = false
@@ -301,6 +301,40 @@ RunRandom :: proc(demos: []Demo, seed: u64, seeds: int, frames: u32) -> bool {
         }
     }
     return passed
+}
+
+// What the scripts of the demos make happen: one "[DEMO KNOWN] <demo>\t<event>" line for each, so that tool/random can say which of them random play never reached
+PrintScriptEvents :: proc(demos: []Demo) {
+    state: HeadlessState
+    backend: Backend
+    HeadlessInit(&backend, &state)
+    for demo in demos {
+        if len(demo.script) > 0 {
+            testDemoEvents(demo, &backend, "[DEMO KNOWN]")
+            free_all(context.temp_allocator)
+        }
+    }
+}
+
+// TestDemo that also prints the names of the events that happened, a line each with `tag`
+@(private = "file")
+testDemoEvents :: proc(demo: Demo, backend: ^Backend, tag: string) -> Report {
+    run: ^TestRun = new(TestRun)
+    defer free(run)
+    TestDemoBegin(run, demo, backend)
+    for {
+        more, waiting := TestDemoStep(run)
+        if !more { break }
+        if waiting {
+            when ODIN_OS != .JS { time.sleep(500 * time.Microsecond) }
+        }
+    }
+    report: Report = TestDemoEnd(run)
+    events: ^Events = &run.runner.ctx.events
+    for &record in events.records[:events.count] {
+        fmt.printfln("%s %s\t%s", tag, demo.name, string(record.name[:record.length]))
+    }
+    return report
 }
 
 // Every demo of a library, one after the other. The sum of the reports, and the first failures with the frame of their demo
