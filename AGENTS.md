@@ -44,7 +44,7 @@ Every library below has its own `AGENTS.md` (`CLAUDE.md` there only imports it) 
 ## Repository map
 - A folder name says what the library is; its package, import name and procedure prefixes stay the short ones (`package vt` in `virtual_terminal/`, imported as `import vt "../virtual_terminal"`). Programs keep their names too (`amsg`, `mux`, `cross_dev`).
 - `<lib>/` - one library per directory (tilemap, input, tween, timer, ui, sprite, ...).
-- karl2d - a checkout of a Karl2D fork (upstream plus the embed commits and the 3D layer, branch render3d), not part of these libraries; it has its own rules.
+- karl2d - a checkout of a Karl2D fork (upstream plus the embed commits and the 3D layer, branch render3d), not part of these libraries; it has its own rules. `odin run tool/setup` clones it when missing, and gets what a window program needs from the computer (Linux libraries, compilers, Odin's vendor libraries); `-- <package>` then runs that package.
 - Libraries import karl2d by relative path, e.g. `import "../../karl2d"` from tilemap/glue_karl2d.
 
 ## Library style (see tilemap as reference)
