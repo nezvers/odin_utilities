@@ -37,6 +37,7 @@ init :: proc(ctx: ^kit.Context) {
 change :: proc(new_state: ^app_state.AppState) {
     app_state.AppStateChange(&current_state, new_state)
     changes += 1
+    kit.Emit(ctx_now, new_state.name)        // "title", "gameplay", "game over"
 }
 
 update :: proc(ctx: ^kit.Context) {
@@ -92,6 +93,7 @@ title_update :: proc() {
             bg_start_color = kit.YELLOW
             bg_color_time = 0
             title_color = kit.BLACK
+            kit.Emit(ctx, "title ready")
         }
     }
     if bg_color_time < 1 {
@@ -146,6 +148,7 @@ gameplay_update :: proc() {
     if kit.KeyPressed(&ctx.input, .SPACE) && is_grounded {
         is_grounded = false
         velocity_y = -JUMP_FORCE
+        kit.Emit(ctx, "jump")
     }
     player_rect.y += velocity_y * ctx.delta_time
     if player_rect.y >= player_ground {
@@ -159,6 +162,7 @@ gameplay_update :: proc() {
     if obstacle_rect.x <= -obstacle_rect.z {
         obstacle_rect.x = SPAWN_X + obstacle_rect.z
         game_score += 1
+        kit.Emit(ctx, "score", f32(game_score))
     }
     if rects_overlap(player_rect, obstacle_rect) {
         change(&state_game_over)        // GAME OVER
@@ -192,19 +196,20 @@ game_over_draw :: proc() {
 script: []kit.Step = {
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return current_state == &state_title }, "starts on the title"),
-    kit.Wait(70),
+    kit.Await(kit.On("title ready")),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return title_position_time == 1 && title_color == kit.BLACK }, "the title falls into place and the colors change"),
     kit.Tap(.SPACE),
-    kit.Wait(1),
+    kit.Await(kit.On("gameplay")),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return current_state == &state_gameplay && game_score == 0 }, "space starts the game: the title state exited, the gameplay state entered"),
-    // jump over the first obstacle: it needs about 2 seconds to arrive, the jump lasts 1.4
-    kit.Wait(80),
+    // jump when the first obstacle is close
+    kit.Await(kit.When(proc(ctx: ^kit.Context) -> bool { return obstacle_rect.x < 330 })),
     kit.Tap(.SPACE),
-    kit.Wait(120),
+    kit.Await(kit.On("jump")),
+    kit.Await(kit.On("score")),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return current_state == &state_gameplay && game_score == 1 }, "the jump clears the obstacle and scores"),
     // stand still: the next one hits
-    kit.Wait(150),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return current_state == &state_game_over }, "hit by the obstacle: game over"),
+    kit.Await(kit.On("game over")),
+    kit.CheckCount("score", 1),
     kit.Tap(.SPACE),
     kit.Wait(1),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return current_state == &state_title && changes == 3 }, "space goes back to the title"),
