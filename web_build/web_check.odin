@@ -16,8 +16,8 @@ import "core:sync"
 import "core:testing"
 import "core:time"
 import "core:thread"
-import browser_drive "../browser_drive"
-import web_serve "../web_serve"
+import browser_drive "../browser_automation"
+import web_serve "../web_file_server"
 
 // The longest a page gets to start: the template sets `window.odinStarted` after the first frame, and the check stops waiting at the first console error. A grace time after the signal
 // catches what the first frames write.

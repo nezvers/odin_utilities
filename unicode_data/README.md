@@ -10,8 +10,8 @@ odin run tool/gen -- <folder> tables.odin
 ```
 
 What a text program needs to know about a code point, generated from the Unicode Character Database (Unicode 18.0.0): how many cells it takes, whether its width is
-ambiguous, whether a variation selector turns it into an emoji, and where the boundaries of grapheme clusters are. One set of rules for the cell screen of the `ui` library and the text of
-the `font` library. Pure Odin, no allocation, builds for js_wasm32.
+ambiguous, whether a variation selector turns it into an emoji, and where the boundaries of grapheme clusters are. One set of rules for the cell screen of the `immediate_ui` library and the text of
+the `vector_font` library. Pure Odin, no allocation, builds for js_wasm32.
 
 ```odin
 unicode_data.RuneWidth('a')                    // 1

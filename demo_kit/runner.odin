@@ -7,7 +7,7 @@ import "core:time"
 // test mode that plays the script of every demo with simulated input.
 //
 //     // demo_raylib/main.odin and demo_karl2d/main.odin are one line each
-//     kit_raylib.Run("tween", demo_common.demos[:])
+//     kit_raylib.Run("property_tween", demo_common.demos[:])
 //
 // A demo is plain procs over globals of its file, like the demos before it:
 //

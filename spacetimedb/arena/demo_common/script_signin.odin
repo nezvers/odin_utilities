@@ -6,10 +6,10 @@ import "core:strings"
 import kit "../../../demo_kit"
 import st "../.."
 import game_lib "../game"
-import "../../../oidc"
-import mock "../../../oidc/mock"
+import oidc "../../../openid_connect"
+import mock "../../../openid_connect/mock"
 
-// The test of signing in: a provider of our own (oidc/mock, an OpenID Connect provider in this process), the browser played by the script, a real SpacetimeDB server that fetches the keys of the
+// The test of signing in: a provider of our own (openid_connect/mock, an OpenID Connect provider in this process), the browser played by the script, a real SpacetimeDB server that fetches the keys of the
 // provider while the game connects. The player signs in, the name of the account becomes the name of the player, and two solo games (two servers) give the SAME identity: the identity of the
 // person, which an anonymous player never has. Then Sign out. The real browser is never started (`oidc.BrowserLauncher` is replaced) and the pictures hold no address that changes (masked).
 

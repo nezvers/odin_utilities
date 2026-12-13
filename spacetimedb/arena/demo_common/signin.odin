@@ -3,7 +3,7 @@ package demo_common
 
 // Signing in with an account (Google, Discord, SpacetimeAuth ... through the `oidc` library): the start screen offers it, the player's ID token goes to the game connection, so the identity in the
 // database is the one of the PERSON: the same in every game, on every computer (SpacetimeDB makes it from the issuer and the subject of the token), and the name comes from the account.
-// Without signing in the identity is a new anonymous one each time (the game keeps its token in memory only). The providers are the ones of `oidc/providers/providers.local.txt` (see oidc/README.md,
+// Without signing in the identity is a new anonymous one each time (the game keeps its token in memory only). The providers are the ones of `openid_connect/providers/providers.local.txt` (see openid_connect/README.md,
 // "Getting a client id"); a test or a script puts its own in `config.signin_providers`.
 //
 // The login runs without blocking the frame except for the steps that are requests (discovering the provider, exchanging the code): `LoginPoll` once per update. The browser page is opened and the
@@ -14,10 +14,10 @@ import "core:os"
 import "core:strings"
 import "core:time"
 import st "../.."
-import "../../../oidc"
+import oidc "../../../openid_connect"
 
 SIGNIN_PROVIDERS_MAX :: 6
-SIGNIN_SETTINGS :: "oidc/providers/providers.local.txt"
+SIGNIN_SETTINGS :: "openid_connect/providers/providers.local.txt"
 
 // What the person can sign in with
 Provider :: struct {
@@ -193,7 +193,7 @@ signinOut :: proc() {
 
 // ---- remembering the sign in between runs ------------------------------------------------------------------------------------------------------------------------
 //
-// The refresh token of the account goes into a file of the user (`config.signin_store`, see oidc/store.odin for what is kept and why), so that the next start signs in again without the browser.
+// The refresh token of the account goes into a file of the user (`config.signin_store`, see openid_connect/store.odin for what is kept and why), so that the next start signs in again without the browser.
 
 // The file of a provider: every provider has its own, so that two windows signed in with different accounts (or one program run by two people of the computer) do not replace each other's sign in
 signinStoreFile :: proc(label: string) -> string {

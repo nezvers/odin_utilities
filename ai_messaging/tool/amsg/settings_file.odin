@@ -5,7 +5,7 @@ import "core:fmt"
 import "core:strings"
 import "core:sync"
 import "core:testing"
-import "../../../serial"
+import serial "../../../binary_serialization"
 
 // What the settings page remembers between runs (with the password of the group, readable by this user only), kept with `serial`: a checksummed file with one versioned chunk, so a
 // damaged or newer file is dropped instead of half read. The file is used when the program starts with no arguments (with arguments the command

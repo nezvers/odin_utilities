@@ -1,16 +1,16 @@
 # Builds the GDExtension template where the development machine (Windows x64) cannot and loads it in a real headless Godot: Linux x64 and arm64, macOS arm64.
-# `odin test gdextension/template/template_test` builds the library with tool/build, imports the project and runs test.gd, a scene and a hot reload in Godot; it skips without `godot` in PATH,
+# `odin test godot_extension/template/template_test` builds the library with tool/build, imports the project and runs test.gd, a scene and a hot reload in Godot; it skips without `godot` in PATH,
 # so the Godot download is what makes it a real test.
 name: gdextension other platforms
 
 on:
   push:
     paths:
-      - "gdextension/**"
+      - "godot_extension/**"
       - ".github/workflows/gdextension_other_platforms.yml"
   pull_request:
     paths:
-      - "gdextension/**"
+      - "godot_extension/**"
   workflow_dispatch:
 
 env:
@@ -51,4 +51,4 @@ jobs:
       - name: Godot runs
         run: godot --headless --version
       - name: Test the template
-        run: odin test gdextension/template/template_test -strict-style -vet -define:ODIN_TEST_THREADS=1
+        run: odin test godot_extension/template/template_test -strict-style -vet -define:ODIN_TEST_THREADS=1

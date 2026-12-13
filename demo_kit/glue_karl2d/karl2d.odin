@@ -2,7 +2,7 @@ package demo_kit_karl2d
 
 // The Karl2D backend of demo_kit. `Run` opens a window and runs the demos of a library until it is closed:
 //
-//     main :: proc() { kit_karl2d.Run("tween", demo_common.demos[:]) }
+//     main :: proc() { kit_karl2d.Run("property_tween", demo_common.demos[:]) }
 //
 // Karl2D has to be next to the other libraries (odin_utilities/karl2d, a junction to the fork).
 
@@ -10,8 +10,8 @@ import "core:math"
 import "base:runtime"
 import "../../karl2d"
 import kit ".."
-import font "../../font"
-import font_karl2d "../../font/glue_karl2d"
+import font "../../vector_font"
+import font_karl2d "../../vector_font/glue_karl2d"
 
 _ :: font           // only used with -define:DEMO_VECTOR_TEXT
 

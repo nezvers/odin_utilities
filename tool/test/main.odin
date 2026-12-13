@@ -6,8 +6,8 @@
 //     odin run tool/test -- --update-goldens   write the stored page pictures again (the web demos and the extension options page; they build first): for an intended change of the look.
 //                                           Look at the pictures, then commit them. Runs no tests
 //     odin run tool/test -- --check-goldens    what --update-goldens would change: draws the pages again and tells, for each stored picture, the share of pixels that differ; the stored pictures are kept
-//     odin run tool/test -- --captures-only    only the window captures of ui, file_browser and openfx (raylib and Karl2D, about 2 minutes); with --update-goldens it writes them again
-//     odin run tool/test -- ui reports      these packages, whatever changed
+//     odin run tool/test -- --captures-only    only the window captures of immediate_ui, file_browser and openfx (raylib and Karl2D, about 2 minutes); with --update-goldens it writes them again
+//     odin run tool/test -- immediate_ui reports      these packages, whatever changed
 //     odin run tool/test -- --all           every package that has tests
 //     odin run tool/test -- --list          only say which packages would run
 //     (a run with 4+ packages and 30+ s of tests ends with its three slowest packages)
@@ -17,10 +17,10 @@
 //     odin run tool/test -- --cross         instead of the tests: `odin check` the selected packages (with or without tests) for linux_amd64 and darwin_arm64, which finds what only Windows
 //                                           compiles (an import that is used only in a `when ODIN_OS == .Windows` branch, a Windows only call). A package that stops at a missing vendor library
 //                                           ("Compile time panic") or builds only for the web is said to be unchecked, not failed
-//     odin run tool/test -- --levels        also run the packages that use the `simd` library once per instruction set level (SIMD_LEVEL=scalar, sse2, sse4.2, avx, avx2, avx512;
+//     odin run tool/test -- --levels        also run the packages that use the `simd_dispatch` library once per instruction set level (SIMD_LEVEL=scalar, sse2, sse4.2, avx, avx2, avx512;
 //                                           a level above the CPU runs its best), so the kernels of the lower levels run on a machine that has more
-//     odin run tool/test -- --browser       also run the checks that need a browser, when the package they belong to is selected: `simd` runs its SIMD128 text kernels in every installed browser
-//                                           (simd/web_check), and the web demos load their page in it and report console errors (`--check` of file_browser/demo_web and web_build/demo_karl2d:
+//     odin run tool/test -- --browser       also run the checks that need a browser, when the package they belong to is selected: `simd_dispatch` runs its SIMD128 text kernels in every installed browser
+//                                           (simd_dispatch/web_check), and the web demos load their page in it and report console errors (`--check` of file_browser/demo_web and web_build/demo_karl2d:
 //                                           they build first, so it takes a while). A check runs when a package it depends on is selected. Without a browser on the machine it says so and does not fail
 //     odin run tool/test -- --setup ai_messaging   which vendor libraries a machine has to build before testing these packages (setup.odin; the GitHub workflow uses it)
 //     odin run tool/test -- --update-web    write the list of the packages that build for the web again (tool/test/web_packages.txt, see web.odin)
@@ -31,7 +31,7 @@
 //
 // Run it from odin_utilities. A package is a folder with .odin files; one is tested when it has an @(test) proc. A change in a folder
 // counts for that package and, through the imports (`import x "../ui"`), for every package that uses it, so a change of `ui` also runs
-// `ui/demo_common`. Exit code 0: all passed (or nothing to run), 1: a test failed or a package did not build, 2: wrong argument.
+// `immediate_ui/demo_common`. Exit code 0: all passed (or nothing to run), 1: a test failed or a package did not build, 2: wrong argument.
 package main
 
 import "core:fmt"
@@ -45,14 +45,14 @@ import "core:thread"
 import "core:time"
 
 // "templates/": the template of a library has the imports of the place a copy of it goes to, it does not build where it is
-SKIP_PREFIXES :: [?]string{"karl2d/", "references/", "scratch/", "hot_reload_demo/", "templates/", "web_demos/"}
+SKIP_PREFIXES :: [?]string{"karl2d/", "references/", "scratch_memory/", "hot_reload_demo/", "templates/", "web_demos/"}
 // Packages whose tests read files by a path from their own folder: they are run there
-OWN_DIRECTORY :: [?]string{"3d_models"}
+OWN_DIRECTORY :: [?]string{"gltf_models"}
 MAX_ERROR_LINES :: 12
 // A run of this many packages or more goes 4 at a time unless --jobs says otherwise (a change of `ui` selects dozens)
 PARALLEL_FROM :: 6
 // Packages of 30 s and more (a full run with --jobs 4, 2026-11-28): started first by --jobs
-SLOW_FIRST :: [?]string{"oidc/tool/login", "spacetimedb/arena/demo_common", "gdextension/godot_spacetimedb/godot_test"}
+SLOW_FIRST :: [?]string{"openid_connect/tool/login", "spacetimedb/arena/demo_common", "godot_extension/godot_spacetimedb/godot_test"}
 
 Package :: struct {
     dir: string,
@@ -225,9 +225,9 @@ main :: proc() {
     runAll(order[:], verbose, jobs, &timings, &failures)
     if levels {
         for dir in order {
-            uses: bool = dir == "simd" || dir == "simd/example"
+            uses: bool = dir == "simd_dispatch" || dir == "simd_dispatch/example"
             for imported in packages[dir].imports {
-                if imported == "simd" { uses = true }
+                if imported == "simd_dispatch" { uses = true }
             }
             if uses && !runLevels(dir, verbose) { failures += 1 }
         }
@@ -439,7 +439,7 @@ portClashes :: proc() -> bool {
 // `odin run <lib>/...` (commands in a library README run from the library folder), and `.vscode/tasks.json` builds every program of the library (a folder with `main :: proc`).
 // Returns true when something is wrong.
 docsProblems :: proc(tracked: []string) -> bool {
-    not_libraries: [9]string = {"karl2d", "templates", "assets", "references", "tool", "scratch", "hot_reload_demo", "sdl3_vulkan", "web_demos"}
+    not_libraries: [9]string = {"karl2d", "templates", "assets", "references", "tool", "scratch_memory", "hot_reload_demo", "sdl3_vulkan", "web_demos"}
     libraries: map[string]bool
     programs: map[string][dynamic]string          // library -> program folders
     for path in tracked {
@@ -644,7 +644,7 @@ runPackage :: proc(dir: string, verbose: bool, out: ^strings.Builder) -> bool {
     for own in OWN_DIRECTORY {
         if own == dir { inside = true }
     }
-    // a name of its own: `tool.exe` of ui/figma/tool is also the name of a tool that may be running (it could not be overwritten)
+    // a name of its own: `tool.exe` of immediate_ui/figma/tool is also the name of a tool that may be running (it could not be overwritten)
     flat, _ := strings.replace_all(dir, "/", "_", context.temp_allocator)
     program: string = fmt.tprintf("%s_test_run.exe", flat)
     description: os.Process_Desc = {command = {"odin", "test", "." if inside else dir, "-strict-style", "-vet", fmt.tprintf("-out:%s", program)}, working_dir = dir if inside else ""}
@@ -687,7 +687,7 @@ runPackage :: proc(dir: string, verbose: bool, out: ^strings.Builder) -> bool {
     return false
 }
 
-// The levels of the instruction set that a package that uses the `simd` library is run at: the test program is built once and run once for each, with SIMD_LEVEL in its environment
+// The levels of the instruction set that a package that uses the `simd_dispatch` library is run at: the test program is built once and run once for each, with SIMD_LEVEL in its environment
 LEVELS :: [?]string{"scalar", "sse2", "sse4.2", "avx", "avx2", "avx512"}
 
 runLevels :: proc(dir: string, verbose: bool) -> bool {
@@ -750,11 +750,11 @@ GOLDEN_UPDATES := [?]BrowserCheck{
 }
 
 // The stored pictures the updates above write
-GOLDEN_FILES :: [?]string{"file_browser/demo_web/golden/inverted.png", "sound_effects/demo_web/golden/dragged.png", "web_build/demo_karl2d/golden/page.png", "browser_extension/youtube_shorts/golden/options_start.png", "browser_extension/youtube_shorts/golden/options_changed.png", "demo_kit/web_golden/font.png", "demo_kit/web_golden/fps_controller.png", "demo_kit/web_golden/reports.png", "demo_kit/web_golden/tilemap.png"}
+GOLDEN_FILES :: [?]string{"file_browser/demo_web/golden/inverted.png", "sound_effects/demo_web/golden/dragged.png", "web_build/demo_karl2d/golden/page.png", "browser_extension/youtube_shorts/golden/options_start.png", "browser_extension/youtube_shorts/golden/options_changed.png", "demo_kit/web_golden/vector_font.png", "demo_kit/web_golden/first_person_controller.png", "demo_kit/web_golden/reports.png", "demo_kit/web_golden/tilemap.png"}
 
 // The libraries whose window captures (`kit.Capture` steps, stored in `<lib>/demo_common/captures/{raylib,karl2d}`) are part of the golden check; the window tests of
 // `demo_kit/tool/captures` open a window on the display of demo_kit/monitor.txt, as they always do
-CAPTURE_LIBRARIES :: [?]string{"ui", "file_browser", "openfx", "fake_lan"}
+CAPTURE_LIBRARIES :: [?]string{"immediate_ui", "file_browser", "openfx", "virtual_lan"}
 
 // Run the capture tool for those libraries on raylib and Karl2D: false when a picture changed, is new or a program failed (the lines say which; the current frame is
 // saved as `<name>.actual.png`, git ignored, removed again here). `update` writes the current frames as the stored pictures instead.
@@ -864,26 +864,26 @@ BrowserCheck :: struct {
 }
 
 BROWSER_CHECKS := [?]BrowserCheck{
-    {"simd kernels", {"odin", "run", "simd/web_check/build_web", "--", "--headless"}, "", {"simd"}},
-    {"file_browser page", {"odin", "run", "file_browser/demo_web/build_web", "--", "--check"}, "", {"file_browser", "ui", "web_build", "web_serve", "browser_drive", "simd", "font", "demo_kit"}},
+    {"simd kernels", {"odin", "run", "simd_dispatch/web_check/build_web", "--", "--headless"}, "", {"simd_dispatch"}},
+    {"file_browser page", {"odin", "run", "file_browser/demo_web/build_web", "--", "--check"}, "", {"file_browser", "immediate_ui", "web_build", "web_file_server", "browser_automation", "simd_dispatch", "vector_font", "demo_kit"}},
     // the click-through of the page (open, play, save, invert) in a real browser; they use the build of the check above
-    {"file_browser chrome", {"odin", "run", "file_browser/demo_web/build_web", "--", "--no-build", "--drive", "chrome"}, "", {"file_browser", "ui", "web_build", "web_serve", "browser_drive", "simd", "font", "demo_kit"}},
-    {"file_browser firefox", {"odin", "run", "file_browser/demo_web/build_web", "--", "--no-build", "--drive", "firefox"}, "", {"file_browser", "ui", "web_build", "web_serve", "browser_drive", "simd", "font", "demo_kit"}},
+    {"file_browser chrome", {"odin", "run", "file_browser/demo_web/build_web", "--", "--no-build", "--drive", "chrome"}, "", {"file_browser", "immediate_ui", "web_build", "web_file_server", "browser_automation", "simd_dispatch", "vector_font", "demo_kit"}},
+    {"file_browser firefox", {"odin", "run", "file_browser/demo_web/build_web", "--", "--no-build", "--drive", "firefox"}, "", {"file_browser", "immediate_ui", "web_build", "web_file_server", "browser_automation", "simd_dispatch", "vector_font", "demo_kit"}},
     // the damage volume slider of the sound effects page dragged with the mouse (DriverDrag), the volume read from what the program reports
-    {"sound_effects page", {"odin", "run", "sound_effects/demo_web/build_web", "--", "--check"}, "", {"sound_effects", "demo_kit", "web_build", "web_serve", "browser_drive", "simd", "font"}},
-    {"sound_effects chrome", {"odin", "run", "sound_effects/demo_web/build_web", "--", "--no-build", "--drive", "chrome"}, "", {"sound_effects", "demo_kit", "web_build", "web_serve", "browser_drive", "simd", "font"}},
-    {"sound_effects firefox", {"odin", "run", "sound_effects/demo_web/build_web", "--", "--no-build", "--drive", "firefox"}, "", {"sound_effects", "demo_kit", "web_build", "web_serve", "browser_drive", "simd", "font"}},
-    {"web_build page", {"odin", "run", "demo_karl2d/build_web", "--", "--check"}, "web_build", {"web_build", "web_serve", "simd", "font", "demo_kit"}},
+    {"sound_effects page", {"odin", "run", "sound_effects/demo_web/build_web", "--", "--check"}, "", {"sound_effects", "demo_kit", "web_build", "web_file_server", "browser_automation", "simd_dispatch", "vector_font"}},
+    {"sound_effects chrome", {"odin", "run", "sound_effects/demo_web/build_web", "--", "--no-build", "--drive", "chrome"}, "", {"sound_effects", "demo_kit", "web_build", "web_file_server", "browser_automation", "simd_dispatch", "vector_font"}},
+    {"sound_effects firefox", {"odin", "run", "sound_effects/demo_web/build_web", "--", "--no-build", "--drive", "firefox"}, "", {"sound_effects", "demo_kit", "web_build", "web_file_server", "browser_automation", "simd_dispatch", "vector_font"}},
+    {"web_build page", {"odin", "run", "demo_karl2d/build_web", "--", "--check"}, "web_build", {"web_build", "web_file_server", "simd_dispatch", "vector_font", "demo_kit"}},
     // the first screen of a few demo pages against stored pictures (demo_kit/web_golden)
-    {"demo pages", {"odin", "run", "demo_kit/tool/web", "--", "--goldens"}, "", {"demo_kit", "web_build", "web_serve", "browser_drive", "font", "ui", "tilemap", "fps_controller", "reports", "simd"}},
+    {"demo pages", {"odin", "run", "demo_kit/tool/web", "--", "--goldens"}, "", {"demo_kit", "web_build", "web_file_server", "browser_automation", "vector_font", "immediate_ui", "tilemap", "first_person_controller", "reports", "simd_dispatch"}},
     // the sample game of p2p: the page starts and draws its menu (its `--play` needs the internet and is run by hand)
-    {"p2p page", {"odin", "run", "p2p/demo_karl2d/build_web", "--", "--check"}, "", {"p2p", "demo_kit", "web_build", "web_serve", "serial"}},
+    {"p2p page", {"odin", "run", "peer_to_peer/demo_karl2d/build_web", "--", "--check"}, "", {"peer_to_peer", "demo_kit", "web_build", "web_file_server", "binary_serialization"}},
     // the options page of the youtube_shorts extension, loaded as an extension page of Chrome (Extensions.loadUnpacked) and of Edge; the first builds the extension, so it takes a while
-    {"youtube_shorts options", {"odin", "run", "youtube_shorts/tool", "--", "chrome", "--drive", "chrome"}, "browser_extension", {"browser_extension", "browser_drive", "web_build", "web_serve", "demo_kit", "simd", "font"}},
+    {"youtube_shorts options", {"odin", "run", "youtube_shorts/tool", "--", "chrome", "--drive", "chrome"}, "browser_extension", {"browser_extension", "browser_automation", "web_build", "web_file_server", "demo_kit", "simd_dispatch", "vector_font"}},
     // the content script on a mock short (served from 127.0.0.1, the Odin background answers it): Chrome and Edge, they use the build of the check above
-    {"youtube_shorts content", {"odin", "run", "youtube_shorts/tool", "--", "chrome", "--no-build", "--drive", "chrome", "--content"}, "browser_extension", {"browser_extension", "browser_drive", "web_build", "web_serve", "demo_kit", "simd", "font"}},
-    {"youtube_shorts content edge", {"odin", "run", "youtube_shorts/tool", "--", "edge", "--no-build", "--drive", "edge", "--content"}, "browser_extension", {"browser_extension", "browser_drive", "web_build", "web_serve", "demo_kit", "simd", "font"}},
-    {"youtube_shorts edge", {"odin", "run", "youtube_shorts/tool", "--", "edge", "--no-build", "--drive", "edge"}, "browser_extension", {"browser_extension", "browser_drive", "web_build", "web_serve", "demo_kit", "simd", "font"}},
+    {"youtube_shorts content", {"odin", "run", "youtube_shorts/tool", "--", "chrome", "--no-build", "--drive", "chrome", "--content"}, "browser_extension", {"browser_extension", "browser_automation", "web_build", "web_file_server", "demo_kit", "simd_dispatch", "vector_font"}},
+    {"youtube_shorts content edge", {"odin", "run", "youtube_shorts/tool", "--", "edge", "--no-build", "--drive", "edge", "--content"}, "browser_extension", {"browser_extension", "browser_automation", "web_build", "web_file_server", "demo_kit", "simd_dispatch", "vector_font"}},
+    {"youtube_shorts edge", {"odin", "run", "youtube_shorts/tool", "--", "edge", "--no-build", "--drive", "edge"}, "browser_extension", {"browser_extension", "browser_automation", "web_build", "web_file_server", "demo_kit", "simd_dispatch", "vector_font"}},
 }
 
 // A check that runs in a browser: the program prints its verdict and exits 0 (passed), 1 (failed) or 3 (no browser on this machine: not a failure)

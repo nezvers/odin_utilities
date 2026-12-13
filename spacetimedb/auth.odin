@@ -13,14 +13,14 @@ package spacetimedb
 // `refresh` makes a reconnect use a fresh token: the ID token is short lived, the refresh token (when the provider gave one) gets a new one without the person. A module decides which providers
 // it trusts: module.RequireClaims (spacetimedb/module/jwt.odin).
 
-import "../oidc"
+import oidc "../openid_connect"
 import "base:runtime"
 import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:testing"
 import "core:time"
-import mock "../oidc/mock"
+import mock "../openid_connect/mock"
 
 AUTH_SPACETIMEAUTH :: "https://auth.spacetimedb.com/oidc"
 
@@ -197,7 +197,7 @@ IdentityFromClaims :: proc(issuer: string, subject: string) -> Identity {
 
 // ============================================================ tests
 
-// A game that signs its players in with OpenID Connect, end to end on one computer: a provider of our own (oidc/mock), the login of the oidc library (a browser that is played by the test), a
+// A game that signs its players in with OpenID Connect, end to end on one computer: a provider of our own (openid_connect/mock), the login of the oidc library (a browser that is played by the test), a
 // SpacetimeDB server that is asked to trust a token of that provider (it fetches the discovery document and the keys from the provider while the client connects), and a module (module/example/auth)
 // that lets in only the issuer and audience that it was told. Skipped without the server and the module (`odin run spacetimedb/tool/setup`).
 

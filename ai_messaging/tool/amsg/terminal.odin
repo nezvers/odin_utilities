@@ -7,7 +7,7 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:testing"
-import p2p "../../../p2p"
+import p2p "../../../peer_to_peer"
 import ai "../.."
 
 TERMINAL_LIMIT_MS :: 24 * 3600 * 1000

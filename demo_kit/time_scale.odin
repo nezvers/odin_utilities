@@ -2,7 +2,7 @@
 package demo_kit
 
 import "base:runtime"
-import "../wait_for"
+import wait_for "../timed_wait"
 
 // A device that is slower than the one the scripts were written on: ODIN_SLOW=3 makes every `WaitUntil` wait three times as long (wait_for.odin has the rest of the story). Read once, when the program starts.
 @(init)

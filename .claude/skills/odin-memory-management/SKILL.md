@@ -70,4 +70,4 @@ Source: Nic Barker, "Memory Management, Explained Simply" parts 1-3 (youtube 3re
 - [ ] Sizes come from measurement at runtime when possible (file size, count pass) so allocations are exact.
 
 ## Where this repository does it
-Read one of these before writing something of the same kind: `ui` (caller `Storage`, handle map for widget state, `UiFormat` frame text arena), `scene` (per scene arena, handle maps), `grid_collision_map` (`[dynamic; N]` + `unordered_remove`), `atlas_packer` (arena over a static buffer with temp marks), `serial` (caller buffers), `localization` (one count pass, one exact array, one packed character block).
+Read one of these before writing something of the same kind: `immediate_ui` (caller `Storage`, handle map for widget state, `UiFormat` frame text arena), `scene_prefabs` (per scene arena, handle maps), `grid_collision_map` (`[dynamic; N]` + `unordered_remove`), `atlas_packer` (arena over a static buffer with temp marks), `binary_serialization` (caller buffers), `localization` (one count pass, one exact array, one packed character block).

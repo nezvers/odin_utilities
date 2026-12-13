@@ -20,7 +20,7 @@ import "core:os"
 import "core:strings"
 import "core:time"
 import st ".."
-import "../../p2p"
+import p2p "../../peer_to_peer"
 import "../tunnel"
 import "core:testing"
 

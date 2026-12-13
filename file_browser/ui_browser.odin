@@ -1,7 +1,7 @@
 package file_browser
 
 import "core:fmt"
-import ui "../ui"
+import ui "../immediate_ui"
 
 // The dialog of a FileBrowser, drawn with the ui library: a modal with the directory (a field you can type in, and an Up button), the files of the directory (directories first), a filter dropdown when
 // there is more than one filter, the name field, the buttons and the error. Where the platform has its own chooser (a web page) nothing is drawn: the call only reads the answer of the browser.

@@ -8,7 +8,7 @@ import "core:sync"
 import "core:strings"
 import "core:testing"
 import "core:time"
-import "../wait_for"
+import wait_for "../timed_wait"
 
 @(private="file")
 Toy :: struct {

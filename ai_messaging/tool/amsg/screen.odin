@@ -12,9 +12,9 @@ import "core:sync"
 import "core:testing"
 import "core:time"
 import ai "../.."
-import p2p "../../../p2p"
-import tui "../../../tui"
-import widgets "../../../tui/widgets"
+import p2p "../../../peer_to_peer"
+import tui "../../../terminal_ui"
+import widgets "../../../terminal_ui/widgets"
 
 // What a person sees in a terminal: the log above (everything the program prints, scrollable), a line to type in under it, a status bar, and a
 // modal when the agent asks before it runs or changes something. It is the `tui` library with its widgets (`LogView`, `TextArea`, `StatusBar`,

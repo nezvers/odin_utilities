@@ -9,6 +9,6 @@
   and the weights 400, 500, 600, 700, made with `python -m fontTools.varLib.instancer InterVariable.ttf wght=500 opsz=14 --update-name-table -o Inter-Medium.ttf`, because the parser of the font
   library, stb_truetype and raylib read the default instance of a variable font only. A program that ships a font ships its license text with it.
 - `jetbrains_mono/`: JetBrains Mono (OFL), the code face.
-- The icon font is not here: `icons/lucide.ttf` is built by the icons library (Lucide, ISC License).
+- The icon font is not here: `icon_font/lucide.ttf` is built by the icons library (Lucide, ISC License).
 
-The stored screenshots of `ui` and `reports` (`captures/`) are made with Fira Code.
+The stored screenshots of `immediate_ui` and `reports` (`captures/`) are made with Fira Code.

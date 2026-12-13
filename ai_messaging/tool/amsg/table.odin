@@ -3,7 +3,7 @@ package main
 import "core:fmt"
 import "core:strings"
 import "core:testing"
-import widgets "../../../tui/widgets"
+import widgets "../../../terminal_ui/widgets"
 
 // A Markdown table of an agent's answer as Claude Code draws it: boxed, the header bold, the text of a cell wrapped when the screen is narrow.
 

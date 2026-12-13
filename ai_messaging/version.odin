@@ -15,7 +15,7 @@ NEWLINE :: u8(10)
 
 VERSION :: "1.1"                                            // raise it when the behaviour or the wire format changes in a way that members of different builds should know about
 VERSION_REPOSITORY :: "nezvers/odin_utilities"             // on GitHub: where `--version --check` looks
-VERSION_PATHS :: [?]string{"ai_messaging", "p2p", "serial"} // the folders of the repository that make up the program
+VERSION_PATHS :: [?]string{"ai_messaging", "peer_to_peer", "binary_serialization"} // the folders of the repository that make up the program
 COMMIT :: #config(AMSG_COMMIT, "unknown")                   // the newest commit that touched one of those folders when it was built
 DIRTY :: #config(AMSG_DIRTY, false)                         // those folders had changes that were not committed
 BUILT :: #config(AMSG_BUILT, 0)                             // when it was built: seconds since 1970 (UTC), 0 when it is not known
