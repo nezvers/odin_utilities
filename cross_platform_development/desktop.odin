@@ -55,6 +55,15 @@ DESKTOP_PROGRAMS := [?]Desktop_Need{
     {"curl", {.NONE = "", .PACMAN = "curl", .APT = "curl", .DNF = "curl"}},
 }
 
+// Programs play sound through ALSA: where PipeWire is the sound server, ALSA needs its plug-in or there is silence (a fresh container has none)
+PIPEWIRE_ALSA := Desktop_Need{"PipeWire's ALSA plug-in", {.NONE = "", .PACMAN = "pipewire-alsa", .APT = "pipewire-alsa", .DNF = "pipewire-alsa"}}
+PIPEWIRE_ALSA_FILES := [?]string{
+    "/usr/lib/alsa-lib/libasound_module_pcm_pipewire.so",
+    "/usr/lib64/alsa-lib/libasound_module_pcm_pipewire.so",
+    "/usr/lib/x86_64-linux-gnu/alsa-lib/libasound_module_pcm_pipewire.so",
+    "/usr/lib/aarch64-linux-gnu/alsa-lib/libasound_module_pcm_pipewire.so",
+}
+
 // A C library of Odin's vendor collection: the file that has to be there and the script that makes it, both under the Odin folder
 Vendor_Library :: struct {
     name, file, script: string,
@@ -73,6 +82,7 @@ Computer :: struct {
     linux:     bool,        // else nothing is missing
     read_only: bool,        // an immutable system outside a container: packages cannot be installed here
     manager:   Package_Manager,
+    pipewire:  bool,        // PipeWire is the sound server
     odin_root: string,
     library:   proc(user: rawptr, name: string) -> bool,
     file:      proc(user: rawptr, path: string) -> bool,
@@ -96,6 +106,7 @@ ThisComputer :: proc() -> (computer: Computer) {
     computer.file = proc(user: rawptr, path: string) -> bool { return os.exists(path) }
     computer.run = proc(user: rawptr, command: []string) -> Ran { return Run(command) }
     if !computer.linux { return }
+    computer.pipewire = os.exists(fmt.tprintf("%s/pipewire-0", os.get_env("XDG_RUNTIME_DIR", context.temp_allocator)))
     release, _ := os.read_entire_file("/etc/os-release", context.temp_allocator)
     contained: bool = os.exists("/run/.containerenv") || os.exists("/.dockerenv")
     computer.read_only = !contained && (strings.contains(string(release), "ID=steamos") || os.exists("/run/ostree-booted"))
@@ -124,6 +135,11 @@ DesktopMissing :: proc(computer: ^Computer, allocator := context.temp_allocator)
     }
     for item in DESKTOP_PROGRAMS {
         if computer.run(computer.user, {item.name, "--version"}).code < 0 { need(&missing, item, computer.manager) }
+    }
+    if computer.pipewire {
+        found: bool
+        for path in PIPEWIRE_ALSA_FILES { found ||= computer.file(computer.user, path) }
+        if !found { need(&missing, PIPEWIRE_ALSA, computer.manager) }
     }
     for vendor in VENDOR_LIBRARIES {
         if !computer.file(computer.user, fmt.tprintf("%s/%s", computer.odin_root, vendor.file)) { append(&missing.vendors, vendor) }
@@ -237,6 +253,7 @@ played_computer :: proc(played: ^Played) -> Computer {
             if strings.has_prefix(line, "sudo -n pacman") {
                 for item in DESKTOP_LIBRARIES { played.here[item.name] = true }
                 for item in DESKTOP_PROGRAMS { played.here[item.name] = true }
+                if strings.contains(line, "pipewire-alsa") { played.here[PIPEWIRE_ALSA_FILES[0]] = true }
             }
             if strings.has_prefix(line, "bash ") {
                 for vendor in VENDOR_LIBRARIES {
@@ -296,4 +313,19 @@ test_checking_changes_nothing_and_a_complete_computer_is_ready :: proc(t: ^testi
     testing.expect(t, strings.contains(strings.to_string(out), "cgltf"))
     computer.linux = false
     testing.expect(t, DesktopSetup(&computer, &options, check_only = true))
+}
+
+@(test)
+test_the_sound_plug_in_is_wanted_only_beside_pipewire :: proc(t: ^testing.T) {
+    played: Played = played_without()
+    played.sudo = true
+    computer: Computer = played_computer(&played)
+    out: strings.Builder = strings.builder_make(context.temp_allocator)
+    options: Setup_Options = {out = &out}
+    testing.expect(t, DesktopSetup(&computer, &options))
+    testing.expect_value(t, len(played.ran), 0)
+    computer.pipewire = true
+    testing.expect(t, DesktopSetup(&computer, &options))
+    testing.expect_value(t, len(played.ran), 1)
+    testing.expect_value(t, played.ran[0], "sudo -n pacman -S --needed --noconfirm pipewire-alsa")
 }
