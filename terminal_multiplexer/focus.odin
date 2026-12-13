@@ -4,7 +4,7 @@ package mux
 // `window_pane_update_focus`). A change is told to a program that asked for it (mode 1004) and to the `pane-focus-in`/`-out` hooks.
 
 import "core:testing"
-import pty_lib "../pseudo_terminal"
+import pty_lib "pseudo_terminal"
 import vt_lib "../virtual_terminal"
 
 // `seen`: the sessions that a focused client looks at. Cheap, run once a round.

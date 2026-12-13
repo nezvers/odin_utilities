@@ -40,6 +40,18 @@
             }
         },
         {
+            "label": "Build ptyrun",
+            "type": "shell",
+            "command": "odin build pseudo_terminal/tool/ptyrun -strict-style -vet -out:${config:project_name}_ptyrun.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build pseudo_terminal/tool/ptyrun -strict-style -vet -out:${config:project_name}_ptyrun.bin -debug"
+            },
+            "osx": {
+                "command": "odin build pseudo_terminal/tool/ptyrun -strict-style -vet -out:${config:project_name}_ptyrun.bin -debug"
+            }
+        },
+        {
             "label": "Build Tests",
             "type": "shell",
             "command": "odin build . -strict-style -vet -build-mode:test -out:${config:project_name}_test.exe -debug",

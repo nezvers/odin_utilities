@@ -5,7 +5,7 @@ import "core:slice"
 import "core:strings"
 import "core:testing"
 import "core:time"
-import pty_lib "../pseudo_terminal"
+import pty_lib "pseudo_terminal"
 import tui "../terminal_ui"
 import vt_lib "../virtual_terminal"
 

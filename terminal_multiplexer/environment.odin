@@ -9,7 +9,7 @@ import "core:strings"
 import "core:testing"
 import "core:time"
 import vt_lib "../virtual_terminal"
-import pty_lib "../pseudo_terminal"
+import pty_lib "pseudo_terminal"
 
 // Where a new pane starts and what it finds in its environment, the rules of tmux 3.6 (`spawn.c`, `environ.c`, `server_client_get_cwd`):
 //

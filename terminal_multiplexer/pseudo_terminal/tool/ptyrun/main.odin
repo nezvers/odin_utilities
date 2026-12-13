@@ -5,8 +5,8 @@ import "core:os"
 import "core:strconv"
 import "core:strings"
 import "core:time"
-import tui "../../../terminal_ui"
-import vt "../../../virtual_terminal"
+import tui "../../../../terminal_ui"
+import vt "../../../../virtual_terminal"
 import pty "../.."
 
 // Runs a command in a pseudo terminal, plays what it writes through the `vt` emulator and prints the final screen: the way to see what a real program
