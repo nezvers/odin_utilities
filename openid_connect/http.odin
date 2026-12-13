@@ -162,15 +162,19 @@ Request :: proc(url: string, method: string, headers: []Header, body: []u8, buff
 
     length: int
     header_end: int = -1
+    finished: bool
     for length < len(buffer) {
         count, closed := connRecv(connection, buffer[length:])
         length += count
         if header_end < 0 { header_end = indexOf(buffer[:length], "\r\n\r\n") }
-        if header_end >= 0 && complete(buffer[:length], header_end) { break }
-        if closed { break }
+        if (header_end >= 0 && complete(buffer[:length], header_end)) || closed {
+            finished = true
+            break
+        }
     }
-    if header_end < 0 { return {}, false }
-    return parseResponse(buffer[:length], header_end)
+    // a full buffer with the body still coming is a failure: a cut answer must not pass as a whole one
+    if header_end < 0 || !finished { return {}, false }
+    return parseResponse(buffer[:length], header_end, method == "HEAD")
 }
 
 @(private)
@@ -209,7 +213,7 @@ complete :: proc(received: []u8, header_end: int) -> bool {
 }
 
 @(private)
-parseResponse :: proc(received: []u8, header_end: int) -> (response: Response, ok: bool) {
+parseResponse :: proc(received: []u8, header_end: int, head_only := false) -> (response: Response, ok: bool) {
     head: string = string(received[:header_end])
     first_line_end: int = strings.index(head, "\r\n")
     status_line: string = head if first_line_end < 0 else head[:first_line_end]
@@ -221,25 +225,38 @@ parseResponse :: proc(received: []u8, header_end: int) -> (response: Response, o
     response.location = headerValue(head, "Location")
     response.content_type = headerValue(head, "Content-Type")
     body: []u8 = received[header_end + 4:]
-    if strings.equal_fold(headerValue(head, "Transfer-Encoding"), "chunked") {
+    // the connection can end early (closed, reset, the time limit): what the headers announced has to be there
+    bodiless: bool = head_only || status == 204 || status == 304
+    if bodiless {
+        body = body[:0]
+    } else if strings.equal_fold(headerValue(head, "Transfer-Encoding"), "chunked") {
         // the chunks are put back to back in place
         at: int
         read: int
+        last_seen: bool
         for read < len(body) {
             line_end: int = indexOf(body[read:], "\r\n")
             if line_end < 0 { break }
             size, size_ok := strconv.parse_int(string(body[read:read + line_end]), 16)
-            if !size_ok || size == 0 { break }
+            if !size_ok { break }
+            if size == 0 {
+                last_seen = true
+                break
+            }
             read += line_end + 2
             if read + size > len(body) { break }
             copy(body[at:], body[read:read + size])
             at += size
             read += size + 2
         }
+        if !last_seen { return {}, false }
         body = body[:at]
     } else if length_text := headerValue(head, "Content-Length"); length_text != "" {
         length, length_ok := strconv.parse_int(length_text)
-        if length_ok && length <= len(body) { body = body[:length] }
+        if length_ok {
+            if length > len(body) { return {}, false }
+            body = body[:length]
+        }
     }
     response.body = body
     return response, true
@@ -389,4 +406,65 @@ test_query_values_are_found_and_decoded :: proc(t: ^testing.T) {
     // the output is the caller's: a value that does not fit is cut, never written past the end
     small: [4]u8
     testing.expect_value(t, QueryValue("v=abcdefgh", "v", small[:]), "abcd")
+}
+
+// Each reply is served once and the connection closed; `whole` says whether the client may take it
+@(test)
+test_a_cut_answer_is_a_failure_and_a_whole_one_is_not :: proc(t: ^testing.T) {
+    Case :: struct {
+        what, method, reply: string,
+        whole: bool,
+        body: string,
+    }
+    long: string = strings.repeat("x", 100, context.temp_allocator)
+    cases := [?]Case{
+        {"longer than the buffer, length announced", "GET", fmt.tprintf("HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n%s", long), false, ""},
+        {"longer than the buffer, no length", "GET", fmt.tprintf("HTTP/1.1 200 OK\r\n\r\n%s", long), false, ""},
+        {"closed before the announced length", "GET", "HTTP/1.1 200 OK\r\nContent-Length: 40\r\n\r\nhalf", false, ""},
+        {"closed before the last chunk", "GET", "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nhalf\r\n", false, ""},
+        {"chunks with a trailer", "GET", "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\n0\r\nX: 1\r\n\r\n", true, "ok"},
+        {"no length, ends by closing", "GET", "HTTP/1.1 200 OK\r\n\r\nok", true, "ok"},
+        {"HEAD announces what it does not send", "HEAD", "HTTP/1.1 200 OK\r\nContent-Length: 40\r\n\r\n", true, ""},
+    }
+    server: Cut_Server
+    listen_error: net.Network_Error
+    server.listener, listen_error = net.listen_tcp({address = net.IP4_Loopback, port = 0})
+    if !testing.expect_value(t, listen_error, nil) { return }
+    defer net.close(server.listener)
+    net.set_blocking(server.listener, false)
+    endpoint, _ := net.bound_endpoint(server.listener)
+    HttpIdle, HttpIdleUser = step_cut_server, &server
+    defer { HttpIdle, HttpIdleUser = nil, nil }
+    for c in cases {
+        server.reply = c.reply
+        buffer: [96]u8
+        response, ok := Request(fmt.tprintf("http://127.0.0.1:%d/", endpoint.port), c.method, nil, nil, buffer[:])
+        testing.expectf(t, ok == c.whole, "%s: taken %v, wanted %v", c.what, ok, c.whole)
+        if ok && c.whole { testing.expectf(t, string(response.body) == c.body, "%s: body %q", c.what, string(response.body)) }
+    }
+}
+
+// A server in the same thread: HttpIdle steps it while the request waits
+@(private = "file")
+Cut_Server :: struct {
+    listener: net.TCP_Socket,
+    reply: string,
+}
+
+@(private = "file")
+step_cut_server :: proc(user: rawptr) {
+    server: ^Cut_Server = (^Cut_Server)(user)
+    client, _, accept_error := net.accept_tcp(server.listener)
+    if accept_error != nil { return }
+    defer net.close(client)
+    net.set_blocking(client, true)
+    seen: [512]u8
+    length: int
+    for length < len(seen) {
+        count, error := net.recv_tcp(client, seen[length:])
+        if error != nil || count <= 0 { break }
+        length += count
+        if strings.contains(string(seen[:length]), "\r\n\r\n") { break }
+    }
+    net.send_tcp(client, transmute([]u8)server.reply)
 }
