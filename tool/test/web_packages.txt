@@ -107,6 +107,7 @@ reports/view
 scene_prefabs
 scene_prefabs/demo_karl2d
 scene_prefabs/glue_karl2d
+scratch_memory
 simd_dispatch
 simd_dispatch/example
 simd_dispatch/web_check/game
