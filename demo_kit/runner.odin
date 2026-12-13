@@ -394,4 +394,5 @@ PrintReport :: proc(name: string, report: Report) {
     for failure in report.failures[:min(report.failed, MAX_FAILURES)] {
         fmt.printfln("[DEMO TEST]   failed on frame %d: %s", failure.frame, failure.message)
     }
+    if report.failed > MAX_FAILURES { fmt.printfln("[DEMO TEST]   and %d more failures not listed", report.failed - MAX_FAILURES) }
 }
