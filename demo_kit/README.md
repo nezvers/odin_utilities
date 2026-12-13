@@ -115,7 +115,7 @@ DEMO_RECORD=. odin run demo_raylib          # play, then close the window
 odin run tool/random                              # every demo of every library, one seed each
 odin run tool/random -- --seeds 20 tilemap        # twenty seeds of one library
 ```
-Every demo is played headless with random keys, clicks, drags, wheel and typing, without a line of script. Half of the pointer moves go to the `kit` widgets that are on the screen, so buttons, sliders and dropdowns are used too. It reports panics, assertions and bad indexes with the seed that gets there again (`--seed`). Libraries that can remove or write files, start programs or use the network are skipped and named.
+A host is built once per library and its seeds run beside each other (`--jobs`). Every demo is played headless with random keys, clicks, drags, wheel and typing, without a line of script. Half of the pointer moves go to the `kit` widgets that are on the screen, so buttons, sliders and dropdowns are used too. It reports panics, assertions and bad indexes with the seed that gets there again (`--seed`). Libraries that can remove or write files, start programs or use the network are skipped and named; one that has made such calls of a package harmless says so with `RANDOM_ALLOWS` in its `demo_common`.
 
 ## Backends
 | | window | input | use |

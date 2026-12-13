@@ -6,3 +6,6 @@ package demo_common
 import kit "../../demo_kit"
 
 demos: []kit.Demo = {demo_rebind, demo_gallery, demo_examples, demo_widgets, demo_layout, demo_styles, demo_navigation, demo_imgui, demo_resize, demo_graph, demo_audio, demo_scale, demo_text, demo_textkeys, demo_timeline, demo_table, demo_inspector, demo_tree, demo_dock, demo_color, demo_combo, demo_droplist, demo_popups, demo_corners, demo_shell, demo_emoji, demo_windows, demo_smooth, demo_nota, demo_editors, demo_chain, demo_pads, demo_modulation, demo_history, demo_dialogs, demo_skin, demo_styleeditor}
+
+// For demo_kit/tool/random: the file calls of this package are harmless here: demo_style keeps styles in a folder, which a headless run never does (demoStyleEnabled)
+RANDOM_ALLOWS :: "immediate_ui/default_style"

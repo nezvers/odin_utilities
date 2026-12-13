@@ -10,11 +10,13 @@ import "core:thread"
 // Building a demo takes seconds and playing it milliseconds, so it is played more than once; the seeds are fixed: a run fails or passes the same way every time
 SEEDS :: "8"
 FRAMES :: "3000"
+BESIDE_JOBS :: "4"      // processes beside the packages: tests that wait for something should not be starved
 
 RandomRun :: struct {
     libraries: [dynamic]string,     // those with a demo_common that are tested: the tool itself leaves out the ones that are not safe to play
     verbose: bool,
     ok: bool,
+    beside: bool,                   // it runs beside the packages
     output: strings.Builder,        // printed when it is done: it may run beside the packages
 }
 
@@ -32,6 +34,7 @@ randomPlay :: proc(data: rawptr) {
     run: ^RandomRun = cast(^RandomRun)data
     command: [dynamic]string
     append(&command, "odin", "run", "demo_kit/tool/random", "-strict-style", "-vet", "-out:random_play_test_run.exe", "--", "--seeds", SEEDS, "--frames", FRAMES)
+    if run.beside { append(&command, "--jobs", BESIDE_JOBS) }
     append(&command, ..run.libraries[:])
     exit_code, output, err := runToFile({command = command[:]}, "random_play_test_run.log")
     os.remove("random_play_test_run.exe")
@@ -54,6 +57,7 @@ randomPlay :: proc(data: rawptr) {
 
 // Starts random play beside the packages when the run is parallel; `randomEnd` waits for it, or plays now
 randomStart :: proc(run: ^RandomRun, parallel: bool) -> (worker: ^thread.Thread) {
+    run.beside = parallel
     if parallel && len(run.libraries) > 0 { worker = thread.create_and_start_with_data(run, randomPlay) }
     return
 }
