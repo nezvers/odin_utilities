@@ -71,7 +71,9 @@ play_intro :: proc() {
 }
 
 update :: proc(ctx: ^kit.Context) {
+    intro_was_done: bool = intro_done
     tw.SystemUpdate(&intro_system, ctx.delta_time)
+    if intro_done && !intro_was_done { kit.Emit(ctx, "intro done") }        // the tween's callback has no context
 
     if kit.KeyPressed(&ctx.input, .SPACE) {
         play_intro()
@@ -88,7 +90,9 @@ update :: proc(ctx: ^kit.Context) {
             tw.TweenProperty(&button.hover_tween, &button.scale, 1.15 if hovered else 1.0, 0.2, .Cubic_Out)
             tw.TweenPlay(&button.hover_tween)
         }
-        tw.TweenUpdate(&button.hover_tween, ctx.delta_time)
+        if tw.TweenUpdate(&button.hover_tween, ctx.delta_time) {
+            kit.Emit(ctx, "grown" if button.hovered else "shrunk", button.scale)
+        }
     }
 }
 
@@ -112,13 +116,13 @@ draw :: proc(ctx: ^kit.Context) {
 script: []kit.Step = {
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !intro_done && buttons[0].position.x < 0 }, "the intro starts with the buttons outside of the screen"),
-    kit.Wait(150),
+    kit.Await(kit.On("intro done")),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return intro_done && buttons[2].position.x == 200 && buttons[2].color.a == 255 && title_y == 80 }, "the intro ends: parallel steps and delays are done"),
     kit.MoveTo({300, 230}),
-    kit.Wait(30),
+    kit.Await(kit.On("grown")),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return buttons[0].hovered && buttons[0].scale == 1.15 }, "a hovered button grows with its own tween"),
     kit.MoveTo({900, 650}),
-    kit.Wait(30),
+    kit.Await(kit.On("shrunk")),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !buttons[0].hovered && buttons[0].scale == 1 }, "and shrinks back"),
     kit.Tap(.SPACE),
     kit.Wait(1),
