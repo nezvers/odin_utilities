@@ -50,12 +50,17 @@ Runner :: struct {
     run_time: f64,
     escape_exits: bool,         // Escape that the demo did not use closes a window (not in a scripted test, where Escape is only input for the demo)
     repeat: KeyRepeatState,     // the held keys that repeat (Input.keys_repeat)
+    record: ^Recorder,          // what is played is written down as a script (record.odin), nil: not
+    next_frame: time.Tick,      // a recording by hand keeps to 60 frames a second
 }
 
 // `demos` has to live as long as the runner. With playing = false the devices drive the demo.
 RunnerInit :: proc(runner: ^Runner, demos: []Demo, backend: ^Backend, first: int = 0) {
     runner^ = {demos = demos, backend = backend, current = first, show_menu = len(demos) > 1, escape_exits = !DEMO_TEST}      // a test plays Escape itself (a dialog, a menu): it must not close the window
     runner.ctx.backend = backend
+    runner.record = RecorderOpen()
+    // a replay is a test with a fixed time step: what is recorded has to be played with the same one
+    if runner.record != nil { runner.fixed_delta = 1.0 / 60.0 }
 }
 
 // One frame. False when the window was closed (or escape was pressed in a window).
@@ -96,6 +101,7 @@ RunnerStep :: proc(runner: ^Runner) -> bool {
         ctx.screen = ctx.screen / view.zoom + view.target
     }
 
+    seen: Input = ctx.input         // for a recording, in the coordinates of the demo
     if demo.update != nil { demo.update(ctx) }
 
     backend.clear(backend, ctx.background)
@@ -105,10 +111,12 @@ RunnerStep :: proc(runner: ^Runner) -> bool {
         backend.camera_end(backend)
         ctx.input.mouse_position, ctx.input.mouse_delta, ctx.screen = window_input.mouse_position, window_input.mouse_delta, window_screen
     }
+    if runner.record != nil { RecorderFrame(runner.record, ctx, &seen, {.PAGE_UP, .PAGE_DOWN} if runner.show_menu else {}) }
     if runner.show_menu { runnerMenuDraw(runner) }
     if runner.playing { Logf(runner.player.log, ctx, .FRAME, "drew %d calls so far, delta %.4f s", backend.stats.draw_calls, ctx.delta_time) }
     if runner.playing && runner.player.capture_name != "" { runnerCapture(runner) }
     backend.end_frame(backend)
+    if runner.record != nil && !runner.playing && !backend.headless { runnerPace(runner) }
     backend.stats.frames += 1
     ctx.frame += 1
     return !escape || ctx.escape_taken || (ctx.escape_left != nil && !ctx.escape_left^)
@@ -133,6 +141,7 @@ RunnerSelect :: proc(runner: ^Runner, index: int) {
 
 RunnerShutdown :: proc(runner: ^Runner) {
     runnerFinishDemo(runner)
+    runnerCloseRecorder(runner)
     if runner.backend.shutdown != nil { runner.backend.shutdown(runner.backend) }
 }
 
@@ -215,6 +224,7 @@ TestDemoEnd :: proc(run: ^TestRun) -> Report {
     report.frames = run.frames
     report.draw_calls = runner.backend.stats.draw_calls
     runnerFinishDemo(runner)
+    runnerCloseRecorder(runner)
     Logf(runner.player.log, &runner.ctx, .REACTION, "demo %q ends: %d checks, %d failed, %d frames, %d draw calls%s", run.demos[0].name, report.checks, report.failed, report.frames, report.draw_calls, "" if report.finished else ", the script did not finish")
     return report
 }
@@ -300,12 +310,32 @@ runnerCapture :: proc(runner: ^Runner) {
 }
 
 @(private)
+runnerCloseRecorder :: proc(runner: ^Runner) {
+    if runner.record == nil { return }
+    RecorderClose(runner.record)
+    runner.record = nil
+}
+
+// Waits for the next sixtieth of a second, on a display that draws faster
+@(private)
+runnerPace :: proc(runner: ^Runner) {
+    when ODIN_OS != .JS {
+        now: time.Tick = time.tick_now()
+        left: time.Duration = time.tick_diff(now, runner.next_frame)
+        if left > 0 { time.accurate_sleep(left) }
+        step: time.Duration = time.Second / 60
+        runner.next_frame = time.tick_add(runner.next_frame if left > -step else now, step)        // more than a frame late: no catching up
+    }
+}
+
+@(private)
 runnerStartDemo :: proc(runner: ^Runner) {
     runner.started = true
     runner.ctx.frame = 0
     runner.ctx.background = RAY_WHITE
     runner.ctx.ui_focus_external = false         // the new demo says so itself when its gui has a focus
     runner.ctx.events = {}                       // what the demo before said happened, and who listened to it
+    if runner.record != nil { RecorderStart(runner.record) }
     demo: ^Demo = &runner.demos[runner.current]
     if demo.init != nil { demo.init(&runner.ctx) }
 }
@@ -315,6 +345,7 @@ runnerFinishDemo :: proc(runner: ^Runner) {
     if !runner.started { return }
     runner.started = false
     demo: ^Demo = &runner.demos[runner.current]
+    if runner.record != nil { RecorderSave(runner.record, &runner.ctx, demo.name) }
     if demo.finit != nil { demo.finit(&runner.ctx) }
 }
 
