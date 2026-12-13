@@ -200,11 +200,7 @@ RetainedFirst :: struct {
 @(private)
 retainedTreeQuery :: proc(tree: ^QuadtreeRetained($E, $N, $L), probe: Probe, out: []Handle, omit: Handle) -> int {
     query: RetainedQuery = {probe = probe, out = out, omit = omit}
-    switch probe.kind {
-    case .RECT, .POINT, .CIRCLE: retainedNodeQuery(tree, 0, retainedRootArea(tree), EXTENT_LOW, EXTENT_HIGH, &query)
-    case .SEGMENT:
-        retainedNodeQueryShape(tree, 0, retainedRootArea(tree), EXTENT_LOW, EXTENT_HIGH, &query)
-    }
+    retainedNodeQuery(tree, 0, retainedRootArea(tree), EXTENT_LOW, EXTENT_HIGH, &query)
     return query.count
 }
 
@@ -382,6 +378,8 @@ retainedNodeQuery :: proc(tree: ^QuadtreeRetained($E, $N, $L), node: i32, area: 
         for quadrant in 0 ..< 4 {
             if !hit[quadrant] { continue }
             child_low, child_high := extentChild(low, high, area, quadrant)
+            // a long diagonal reaches several children by its box and crosses only some of them
+            if query.probe.kind == .SEGMENT && !probeHitsExtent(&query.probe, child_low, child_high) { continue }
             retainedNodeQuery(tree, first + i32(quadrant), areaChild(area, quadrant), child_low, child_high, query)
         }
         return
@@ -423,22 +421,6 @@ retainedLeafQueryOwned :: proc(tree: ^QuadtreeRetained($E, $N, $L), node: i32, l
             query.count += 1
         }
     }
-}
-
-// Circles and segments: the nodes are picked by their box (which reaches outward at the border of the tree)
-@(private)
-retainedNodeQueryShape :: proc(tree: ^QuadtreeRetained($E, $N, $L), node: i32, area: Area, low: Vec2, high: Vec2, query: ^RetainedQuery) {
-    if tree.nodes[node].count < 0 {
-        first: i32 = tree.nodes[node].first
-        for quadrant in 0 ..< 4 {
-            child_low, child_high := extentChild(low, high, area, quadrant)
-            if probeHitsExtent(&query.probe, child_low, child_high) {
-                retainedNodeQueryShape(tree, first + i32(quadrant), areaChild(area, quadrant), child_low, child_high, query)
-            }
-        }
-        return
-    }
-    retainedLeafQueryOwned(tree, node, low, high, query)
 }
 
 // The nearest hit along a segment. An element in several leaves is looked at several times: harmless for a minimum
