@@ -388,9 +388,14 @@ FocusShare :: proc(ui_ctx: ^ui.Context, kit_ctx: ^kit.Context) {
     kit_ctx.ui_focus_external = ui.UiFocused(ui_ctx) != 0
 }
 
+// Emitted by Begin when the frame before had a problem; the value is the bits of ui.Problems
+PROBLEM_EVENT :: "ui problem"
+
 // Starts a ui frame inside of a demo's draw: the painter draws into `kit_ctx`, the input is the one of the frame.
 Begin :: proc(ui_ctx: ^ui.Context, painter: ^ui_default.Painter, style: ^ui.Style, kit_ctx: ^kit.Context) {
     painter.user = kit_ctx
+    // What went wrong in the frame before (UiProblems: storage that is full, two widgets with one id, ...) as an event, so that a script or a rule can watch for it
+    if problems: ui.Problems = ui.UiProblems(ui_ctx); problems != {} { kit.Emit(kit_ctx, PROBLEM_EVENT, f32(transmute(u16)problems)) }
     FocusShare(ui_ctx, kit_ctx)
     // Escape is the ui's when it closes a list or a window or leaves a field (it clears `cancel_pending`, read at the end of the frame) or ends a drag
     kit_ctx.escape_left = &ui_ctx.cancel_pending
