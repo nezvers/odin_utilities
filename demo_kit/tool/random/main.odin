@@ -256,7 +256,11 @@ playAll :: proc(libraries: []^Library, first_seed: u64, seeds: uint, frames: uin
             ran: int = strings.count(output, "[DEMO RANDOM]")
             // the script run is only asked what happens in it: a check that fails there is for the tests of the library to say
             if err != nil || (!job.script && (state.exit_code != 0 || (!job.build && ran == 0))) {
-                if !library.failed { report(library, job, state.exit_code, output) ; failed += 1 }
+                if !library.failed {
+                    report(library, job, state.exit_code, output)
+                    if !job.build && !job.script { traceSeed(job, frames) }
+                    failed += 1
+                }
                 library.failed = true
                 continue
             }
@@ -286,6 +290,24 @@ playAll :: proc(libraries: []^Library, first_seed: u64, seeds: uint, frames: uin
     }
     if events { fmt.printfln("events: random play reached %d of the %d that the scripts make happen", known - missed, known) }
     return
+}
+
+// Runs a failed seed once more with its input written to a file (kit: DEMO_TRACE), so that there is a script to keep
+traceSeed :: proc(job: Job, frames: uint) {
+    library: ^Library = job.library
+    path: string = fmt.tprintf("%s/seed_%d.odin.txt", library.host, job.seed)
+    os.set_env("DEMO_TRACE", path)
+    defer os.unset_env("DEMO_TRACE")
+    command: []string = {fmt.tprintf("%s/random.exe", library.host), fmt.tprintf("%d", job.seed), "1", fmt.tprintf("%d", frames)}
+    _, _, _, run_error := os.process_exec({command = command, working_dir = library.name}, context.temp_allocator)
+    if run_error != nil { return }
+    data, read_error := os.read_entire_file(path, context.temp_allocator)
+    if read_error != nil { return }
+    // what was not written yet is the waiting after the last input: the failure comes during it
+    text: string = strings.concatenate({string(data), "    kit.Wait(60),\n}\n"}, context.temp_allocator)
+    if os.write_entire_file(path, text) == nil {
+        fmt.printfln("     its input as a script: %s/%s/seed_%d.odin.txt", HOSTS, library.name, job.seed)
+    }
 }
 
 // The event lines of a run (kit.RunRandom, kit.PrintScriptEvents)
