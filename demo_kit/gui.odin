@@ -1,5 +1,7 @@
 package demo_kit
 
+import "core:hash"
+
 // A few immediate mode widgets for demos, drawn with the backend and driven by the Input (so a script can click them): the demos
 // do not need raygui or a Karl2D ui. Call them from draw, they read the mouse of the context.
 //
@@ -38,7 +40,15 @@ gui_previous: [GUI_MAX_FOCUS]Rect   // the widgets of the last frame: what Tab w
 @(private="file", thread_local)
 gui_previous_count: int
 @(private="file", thread_local)
-gui_focus: Rect
+gui_focus: Rect                 // the widget with the focus: its rectangle, its place in the call order and its text
+@(private="file", thread_local)
+gui_focus_turn: int
+@(private="file", thread_local)
+gui_focus_name: u64
+@(private="file", thread_local)
+gui_names: [GUI_MAX_FOCUS]u64          // the texts of this frame and of the last one, beside the rectangles
+@(private="file", thread_local)
+gui_previous_names: [GUI_MAX_FOCUS]u64
 @(private="file", thread_local)
 gui_has_focus: bool
 @(private="file", thread_local)
@@ -95,11 +105,14 @@ guiReset :: proc() {
 }
 
 // Registers a widget in this frame (the first call of a frame also moves the focus for a Tab). True when it has the focus.
+// A widget is told by its rectangle, its place in the call order and its text, and is still the same one when two of those are: a layout may move it, a widget may
+// come before it and its text may change, one at a time.
 @(private="file")
-guiRegister :: proc(ctx: ^Context, rect: Rect) -> bool {
+guiRegister :: proc(ctx: ^Context, rect: Rect, name: string) -> bool {
     if ctx.frame != gui_frame {
         gui_frame = ctx.frame
         gui_previous, gui_previous_count = gui_order, gui_count
+        gui_previous_names = gui_names
         gui_count = 0
         if gui_previous_count > 0 && KeyPressed(&ctx.input, .TAB) {
             at: int = -1
@@ -112,16 +125,21 @@ guiRegister :: proc(ctx: ^Context, rect: Rect) -> bool {
             } else {
                 next = 0 if at < 0 || at + 1 >= gui_previous_count else at + 1
             }
-            gui_focus, gui_has_focus = gui_previous[next], true
+            gui_focus, gui_focus_turn, gui_focus_name = gui_previous[next], next, gui_previous_names[next]
+            gui_has_focus = true
         }
         if MousePressed(&ctx.input) { gui_has_focus = false }
         gui_activate = gui_has_focus && (KeyPressed(&ctx.input, .SPACE) || KeyPressed(&ctx.input, .ENTER))
     }
+    turn: int = gui_count
+    hashed: u64 = hash.fnv64a(transmute([]u8)name)
     if gui_count < GUI_MAX_FOCUS {
-        gui_order[gui_count] = rect
+        gui_order[gui_count], gui_names[gui_count] = rect, hashed
         gui_count += 1
     }
-    return gui_has_focus && gui_focus == rect
+    if !gui_has_focus || int(gui_focus == rect) + int(gui_focus_turn == turn) + int(gui_focus_name == hashed) < 2 { return false }
+    gui_focus, gui_focus_turn, gui_focus_name = rect, turn, hashed
+    return true
 }
 
 @(private="file", thread_local)
@@ -150,7 +168,7 @@ guiHovered :: proc(ctx: ^Context, rect: Rect) -> bool {
 // True on the frame the button is clicked (pressed on it)
 Button :: proc(ctx: ^Context, rect: Rect, text: string) -> bool {
     hovered: bool = guiHovered(ctx, rect)
-    focused: bool = guiRegister(ctx, rect)
+    focused: bool = guiRegister(ctx, rect, text)
     held: bool = hovered && MouseDown(&ctx.input)
     DrawRect(ctx, rect, GUI_PRESSED if held else GUI_HOVER if hovered else GUI_BACKGROUND)
     DrawRectOutline(ctx, rect, 2 if focused else 1, DARK_BLUE if focused else GUI_BORDER)
@@ -161,7 +179,7 @@ Button :: proc(ctx: ^Context, rect: Rect, text: string) -> bool {
 // A button that stays pressed: flips `value`, returns true when it changed
 Toggle :: proc(ctx: ^Context, rect: Rect, text: string, value: ^bool) -> bool {
     hovered: bool = guiHovered(ctx, rect)
-    focused: bool = guiRegister(ctx, rect)
+    focused: bool = guiRegister(ctx, rect, text)
     DrawRect(ctx, rect, GUI_PRESSED if value^ else GUI_HOVER if hovered else GUI_BACKGROUND)
     DrawRectOutline(ctx, rect, 2 if focused else 1, DARK_BLUE if focused else GUI_BORDER)
     DrawTextCentered(ctx, text, {rect.x + rect.z * 0.5, rect.y + rect.w * 0.5}, GUI_TEXT_SIZE, BLACK)
@@ -181,7 +199,7 @@ Dropdown :: proc(ctx: ^Context, rect: Rect, items: []string, selected: ^int, ope
     selected^ = clamp(selected^, 0, len(items) - 1)
     pressed: bool = MousePressed(&ctx.input) && !ctx.ui_hover
     hovered: bool = !ctx.ui_hover && PointInRect(ctx.input.mouse_position, rect)
-    focused: bool = guiRegister(ctx, rect)
+    focused: bool = guiRegister(ctx, rect, "")        // what it shows is the choice, not a name
     DrawRect(ctx, rect, GUI_PRESSED if open^ else GUI_HOVER if hovered else GUI_BACKGROUND)
     DrawRectOutline(ctx, rect, 2 if focused else 1, DARK_BLUE if focused else GUI_BORDER)
     DrawTextCentered(ctx, items[selected^], {rect.x + rect.z * 0.5, rect.y + rect.w * 0.5}, GUI_TEXT_SIZE, BLACK)
@@ -227,7 +245,7 @@ Slider :: proc(ctx: ^Context, rect: Rect, text: string, value: ^f32, minimum: f3
     range: f32 = max(maximum - minimum, 0.000001)
     fill: f32 = clamp((value^ - minimum) / range, 0, 1)
     DrawRect(ctx, {bar.x, bar.y, bar.z * fill, bar.w}, GUI_PRESSED)
-    focused: bool = guiRegister(ctx, rect)
+    focused: bool = guiRegister(ctx, rect, text)
     DrawRectOutline(ctx, bar, 2 if focused else 1, DARK_BLUE if focused else GUI_BORDER)
 
     if guiHovered(ctx, bar) && MousePressed(&ctx.input) { gui_active_rect = rect }      // by the rectangle the caller gave: the label may change its width every frame
