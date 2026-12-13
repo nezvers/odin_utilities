@@ -6,7 +6,7 @@ package main
 import "core:fmt"
 import "core:os"
 import "core:strconv"
-import browser_drive "../../../browser_drive"
+import browser_drive "../../../browser_automation"
 import extension "../.."
 import "../content_drive"
 import "../options_drive"

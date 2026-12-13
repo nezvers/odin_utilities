@@ -32,7 +32,7 @@
 // reaches it only when it names it ("@<yourname>-agent", or everything with --listen all). Other members can only ask for an agent here;
 // --allow-remote-agent says yes to every such request without asking you (it costs your Claude Code usage).
 // --derp: find the others over the internet by the channel name alone, through a free Tailscale DERP relay (no account, nothing to paste).
-// Everybody uses the same relay: N is its number (see p2p/tool/derp), without N the fastest one is looked for (so give N when members start
+// Everybody uses the same relay: N is its number (see peer_to_peer/tool/derp), without N the fastest one is looked for (so give N when members start
 // at different places). --derp-only sends everything through the relay (no addresses offered): for tests and privacy.
 // --derp-host name: any DERP server by name instead of the built in list (a relay of your own, or a current one from `derp -- map`).
 // --reconnect (a command) closes this member and joins the channel again; --auto-reconnect does it by itself when the host is lost, so
@@ -52,7 +52,7 @@ import "core:sync"
 import "core:thread"
 import "core:time"
 import ai "../.."
-import p2p "../../../p2p"
+import p2p "../../../peer_to_peer"
 
 // A typed line goes to an agent whole: room for the longest that a borrowed one takes (ai.EMBED_MAX), less what is put in front of it.
 MAX_LINE :: ai.EMBED_MAX - 1024

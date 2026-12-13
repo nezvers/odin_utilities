@@ -14,9 +14,9 @@ import _ "core:image/jpeg"
 import "core:image/png"
 import "core:math"
 import fb ".."
-import ui "../../ui"
-import ui_default "../../ui/default_style"
-import ui_kit "../../ui/kit"
+import ui "../../immediate_ui"
+import ui_default "../../immediate_ui/default_style"
+import ui_kit "../../immediate_ui/kit"
 import kit "../../demo_kit"
 
 @(private = "package")

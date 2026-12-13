@@ -13,9 +13,9 @@ package main
 import "core:fmt"
 import "core:os"
 import "core:strconv"
-import browser_drive "../../../browser_drive"
+import browser_drive "../../../browser_automation"
 import web_build "../../../web_build"
-import web_serve "../../../web_serve"
+import web_serve "../../../web_file_server"
 import "../drive"
 
 SOURCE :: "file_browser/demo_web/game"

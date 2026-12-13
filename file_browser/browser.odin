@@ -1,7 +1,7 @@
 package file_browser
 
 import "core:fmt"
-import ui "../ui"
+import ui "../immediate_ui"
 
 // The state of one file chooser: open a file into a buffer of the program, or save the bytes of the program under a name. Two ways to get there, the same for the program:
 //   - a desktop program shows a dialog of its own (`UiFileBrowser`, ui_browser.odin) that lists the directories through an `Io`;

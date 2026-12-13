@@ -37,7 +37,7 @@ main :: proc() {
         fmt.eprintln("run this from the odin_utilities folder: odin run ai_messaging/tool/build")
         os.exit(2)
     }
-    paths: [3]string = {"ai_messaging", "p2p", "serial"}
+    paths: [3]string = {"ai_messaging", "peer_to_peer", "binary_serialization"}
     commit: string = git("log", "-1", "--format=%H", "--", paths[0], paths[1], paths[2])
     dirty: bool = git("status", "--porcelain", "--", paths[0], paths[1], paths[2]) != ""
     if len(commit) != 40 {

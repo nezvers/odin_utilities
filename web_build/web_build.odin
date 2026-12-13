@@ -227,8 +227,8 @@ test_a_program_that_uses_simd_or_font_links_without_the_simd128_flag :: proc(t: 
     root: string = strings.trim_right(fmt.tprintf("%s/..", #directory), "/")
     Probe :: struct { name: string, imports: string, body: string }
     probes := [?]Probe{
-        {"simd", `import simd "odin_utilities:simd"`, `x := simd.AsciiRun(transmute([]u8)string("hello"))` + "\n\t_ = x"},
-        {"font", `import font "odin_utilities:font"`, "atlas: font.Atlas\n\t_ = font.SlugCoverage(&atlas, 0, {}, {1, 1})"},
+        {"simd", `import simd "odin_utilities:simd_dispatch"`, `x := simd.AsciiRun(transmute([]u8)string("hello"))` + "\n\t_ = x"},
+        {"font", `import font "odin_utilities:vector_font"`, "atlas: font.Atlas\n\t_ = font.SlugCoverage(&atlas, 0, {}, {1, 1})"},
     }
     for probe in probes {
         directory: string = fmt.tprintf("%s/odin_utilities_web_build_probe_%s", temp, probe.name)

@@ -5,7 +5,7 @@ package main
 
 import "core:fmt"
 import "core:os"
-import browser_drive "../../../browser_drive"
+import browser_drive "../../../browser_automation"
 import web_build "../.."
 
 // The demo draws four textures, a font and a text: a page that started and drew nothing (a resource that did not load) has one color

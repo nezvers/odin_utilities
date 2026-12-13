@@ -39,7 +39,7 @@ import "core:os"
 import "core:strings"
 import "core:time"
 import "core:testing"
-import p2p "../p2p"
+import p2p "../peer_to_peer"
 
 LOG_BLOCK :: 48 * 1024
 LOG_FLUSH_MS :: 10000                    // a program that is killed (a headless device) loses what is younger than this

@@ -5,7 +5,7 @@ package main
 // which providers it trusts. Build: `odin run spacetimedb/tool/build_module -- spacetimedb/module/example/auth spacetimedb/bin/auth-odin.wasm`.
 
 import "../../../bsatn"
-import "../../../../oidc"
+import oidc "../../../../openid_connect"
 import module "../.."
 
 logins, policy: module.Table

@@ -15,7 +15,7 @@ import "core:strconv"
 import "core:strings"
 import "core:sync"
 import "core:testing"
-import p2p "../p2p"
+import p2p "../peer_to_peer"
 
 ViewState :: enum {
     NONE,

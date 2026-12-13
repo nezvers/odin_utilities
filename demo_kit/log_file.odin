@@ -63,7 +63,7 @@ fileSinkWrite :: proc(user: rawptr, line: string) {
 }
 
 // The log that the environment or the build asks for (DEMO_LOG, DEMO_LOG_KINDS): false when none was asked for. TestDemo calls it for every demo it plays, so
-// `DEMO_LOG=run.log odin test ui/demo_common` needs no change of code. The first call opens it, the next ones go on in the same file.
+// `DEMO_LOG=run.log odin test immediate_ui/demo_common` needs no change of code. The first call opens it, the next ones go on in the same file.
 LogFromEnvironment :: proc(log: ^Log) -> bool {
     @(static) opened: bool
     @(static) failed: bool

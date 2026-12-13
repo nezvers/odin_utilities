@@ -7,7 +7,7 @@ package demo_common
 
 import "core:fmt"
 import kit "../../demo_kit"
-import ui "../../ui"
+import ui "../../immediate_ui"
 import reports ".."
 import view_lib "../view"
 

@@ -25,7 +25,7 @@
             "name": "Run captures (ui and reports, with Karl2D)",
             "request": "launch",
             "preLaunchTask": "Build Captures",
-            "args": ["ui", "reports", "--karl2d"],
+            "args": ["immediate_ui", "reports", "--karl2d"],
             "cwd": "${workspaceFolder}/..",
 
             // Default for Linux

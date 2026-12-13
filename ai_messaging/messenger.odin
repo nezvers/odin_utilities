@@ -32,11 +32,11 @@ import "core:fmt"
 import "core:net"
 import "core:os"
 import "core:strings"
-import p2p "../p2p"
-import serial "../serial"
+import p2p "../peer_to_peer"
+import serial "../binary_serialization"
 import "core:testing"
 import "core:time"
-import "../wait_for"
+import wait_for "../timed_wait"
 
 EVENTS :: 64
 FORWARDS :: p2p.MAX_PEERS * FILE_WINDOW_FORWARDED / FILE_CHUNK + 96      // every guest may have a window of file chunks parked at the host, and the rest still has room
@@ -77,7 +77,7 @@ MessengerConfig :: struct {
     name: string,
     role: Role,
     lan: bool,                           // use the discovery beacon (same computer / network)
-    // Over the internet by channel name alone, through a free Tailscale DERP relay (p2p/derp.odin): the number of the relay (1 = the first
+    // Over the internet by channel name alone, through a free Tailscale DERP relay (peer_to_peer/derp.odin): the number of the relay (1 = the first
     // of p2p.DERP_SERVERS, all members must use the same one), 0 = off. The host sits at the relay under a key derived from the channel name,
     // guests ask that key and join; nothing is pasted. The relay carries the connection when no direct path works and the members move to a
     // direct path when one does. The name is the secret: anybody who knows it can join.

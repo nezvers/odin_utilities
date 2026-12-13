@@ -8,7 +8,7 @@ package main
 
 import "core:fmt"
 import "core:os"
-import browser_drive "../../../browser_drive"
+import browser_drive "../../../browser_automation"
 import web_build "../../../web_build"
 import "../drive"
 

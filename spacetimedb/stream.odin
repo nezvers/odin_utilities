@@ -1,11 +1,11 @@
 package spacetimedb
 
-// The bytes between this library and a server: a TCP socket, with TLS 1.3 on top of it for `https://` and `wss://` (databases on maincloud or behind a proxy; p2p/tls13.odin does the
+// The bytes between this library and a server: a TCP socket, with TLS 1.3 on top of it for `https://` and `wss://` (databases on maincloud or behind a proxy; peer_to_peer/tls13.odin does the
 // handshake and checks the certificate against the host name). HTTP and the websocket use only this, so both work in both ways.
 
 import "core:net"
 import "core:time"
-import p2p "../p2p"
+import p2p "../peer_to_peer"
 
 StreamStatus :: enum u8 {
     OK,             // bytes were moved

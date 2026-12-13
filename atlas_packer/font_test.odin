@@ -1,7 +1,7 @@
 #+build !js
 package atlas_packer
 
-import vector_font "../font"
+import vector_font "../vector_font"
 import "core:testing"
 
 // --- Tests ---

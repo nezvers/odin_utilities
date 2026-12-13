@@ -2,7 +2,7 @@
 package demo_common
 
 // Lines typed (or pasted) into the console that started the game: a host pastes the reply code of a guest there. A thread blocks on stdin and leaves each line in a one slot mailbox that the
-// game takes once a frame (the same way as p2p/tool/chat); nothing else of the game is threaded.
+// game takes once a frame (the same way as peer_to_peer/tool/chat); nothing else of the game is threaded.
 
 import "core:os"
 import "core:sync"

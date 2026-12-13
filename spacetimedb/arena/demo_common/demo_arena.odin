@@ -20,7 +20,7 @@ import "core:strings"
 import "core:time"
 import kit "../../../demo_kit"
 import game_lib "../game"
-import "../../../oidc"
+import oidc "../../../openid_connect"
 import "../session"
 import schema "../schema"
 
@@ -43,7 +43,7 @@ Config :: struct {
     sleep_ms: int,          // a test sleeps in each frame: the network needs real time while a headless run has none
     loopback: bool,         // a test: also offer 127.0.0.1 in the p2p codes
     idle_host: ^session.Host,   // a test that hosts in the same process: stepped while the guest waits in a blocking call
-    signin_providers: []Provider,   // the accounts the start screen offers (a test or a script); empty: the ones of oidc/providers/providers.local.txt
+    signin_providers: []Provider,   // the accounts the start screen offers (a test or a script); empty: the ones of openid_connect/providers/providers.local.txt
     signin_store: string,           // the file that remembers the sign in between runs ("": it does not); the program sets the one of the user's configuration folder, a test its own
 }
 

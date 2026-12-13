@@ -10,9 +10,9 @@ import "core:fmt"
 import "core:strings"
 import kit "../../demo_kit"
 import ofx ".."
-import ui "../../ui"
-import ui_default "../../ui/default_style"
-import ui_kit "../../ui/kit"
+import ui "../../immediate_ui"
+import ui_default "../../immediate_ui/default_style"
+import ui_kit "../../immediate_ui/kit"
 
 @(private="package")
 demo_effects: kit.Demo = {

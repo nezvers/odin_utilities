@@ -8,8 +8,8 @@ import "core:strconv"
 import "core:strings"
 import "core:sync"
 import "core:thread"
-import browser_drive "../../../browser_drive"
-import web_serve "../../../web_serve"
+import browser_drive "../../../browser_automation"
+import web_serve "../../../web_file_server"
 
 ServeJob :: struct {
 	server: ^web_serve.Server,

@@ -25,7 +25,7 @@ import "core:strconv"
 import "core:strings"
 @(require) import "core:sync"                  // only the Windows branch of the link test
 import "core:testing"
-import p2p "../p2p"
+import p2p "../peer_to_peer"
 
 EMBED_MAX :: 16 * 1024                   // one message: a tool call or its result
 EMBED_QUEUE :: 3 * EMBED_MAX             // messages waiting to leave

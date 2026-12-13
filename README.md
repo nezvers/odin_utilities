@@ -33,16 +33,16 @@ odin run tool/ci                         # the newest GitHub workflow runs
 [input]: ## "Helper functions for rebinding and gamepad axis as buttons functionality"
 [reports]: ## "Reports of measurements, checks and findings (benchmarks, test runs, budgets, reviews): build or import them, save as JSON, read as Markdown, text, XML or a short digest, compare two, show them with the ui library. Command line for scripts and agents."
 
-- ✅ 3D models (glTF/GLB, skinning, raylib) `odin run 3d_models/demo_raylib`
-- ✅ [App state][app_state] `odin run app_state/demo_raylib`
-- ❎ Astar `odin run astar/demo_raylib`
+- ✅ 3D models (glTF/GLB, skinning, raylib) `odin run gltf_models/demo_raylib`
+- ✅ [App state][app_state] `odin run state_machine/demo_raylib`
+- ❎ Astar `odin run astar_pathfinding/demo_raylib`
     - ✅ grid 2D (4-way Manhattan, 8-way Euclidian)
 - ✅ [Atlas Packer][atlas_packer] `odin run atlas_packer/demo_raylib -out:atlas_packer/demo.exe`
-- ✅ Box2d Odin `odin run box2d_odin/demo_raylib`
-- ❎ Cool math `odin run cool_math/demo_raylib`
+- ✅ Box2d Odin `odin run box2d_physics/demo_raylib`
+- ❎ Cool math `odin run game_math/demo_raylib`
 - ✅ Drag'n'Drop `odin run drag_drop/demo_raylib`
-- ✅ FABRIK IK `odin run fabrik/demo_raylib`
-- ✅ [FPS Controller][fps_controller] `odin run fps_controller/demo_raylib -out:fps_controller/demo.exe`
+- ✅ FABRIK IK `odin run inverse_kinematics/demo_raylib`
+- ✅ [FPS Controller][fps_controller] `odin run first_person_controller/demo_raylib -out:fps_controller/demo.exe`
 - ❎ Geometry2D `odin run geometry2d/demo_raylib`
     - ✅ shapes [point, line, circle, rectangle, triangle, ray]
     - ✅ overlap
@@ -51,36 +51,36 @@ odin run tool/ci                         # the newest GitHub workflow runs
     - ❎ closest
     - ❎ project
     - ❎ envelope
-- ✅ Icons (the Lucide set as a font, built in Odin from the SVG sprite; SVG path data, stroke to outline, TrueType writer) `odin test icons`, `odin run icons/tool/build`
-- ✅ [Input][input] `odin run input/demo_raylib`
+- ✅ Icons (the Lucide set as a font, built in Odin from the SVG sprite; SVG path data, stroke to outline, TrueType writer) `odin test icon_font`, `odin run icon_font/tool/build`
+- ✅ [Input][input] `odin run input_binding/demo_raylib`
 - ✅ Localization `odin run localization/demo_raylib -out:localization/demo.exe`
-- ✅ MicMeter `odin run mic_meter/demo_karl2d`
-- ✅ Microui (raylib, karl2d) `odin run microui/demo_raylib`
+- ✅ MicMeter `odin run microphone_meter/demo_karl2d`
+- ✅ Microui (raylib, karl2d) `odin run microui_glue/demo_raylib`
 - ✅ Particles `odin run particles/demo_raylib -out:particles/demo.exe`
 - ✅ [Save file][save_file] `odin run save_file/demo_raylib`
 - ✅ Sound Effect `odin run sound_effects/demo_raylib -out:sound_effects/demo.exe`
-- ✅ Spring `odin run spring/demo_raylib`
-- ✅ Sprite `odin run sprite/demo_raylib -out:sprite/demo.exe`
-- ✅ [Task][task] `odin run task/demo`
+- ✅ Spring `odin run spring_motion/demo_raylib`
+- ✅ Sprite `odin run sprite_animation/demo_raylib -out:sprite/demo.exe`
+- ✅ [Task][task] `odin run project_automation/demo`
     - Call process with arguments
     - Download file
     - Extract TAR & ZIP
     - Clone git repository
 - ✅ [Tilemap][tilemap] `odin run tilemap/demo_raylib -out:tilemap/demo.exe`
 - ✅ Timer `odin run timer/demo_raylib -out:timer/demo.exe`
-- ✅ Viewport Rect `odin run viewport_rect/demo_raylib`
+- ✅ Viewport Rect `odin run viewport_scaling/demo_raylib`
 
 ## More libraries (commands from this folder)
-- ✅ Fake LAN (play LAN games over the internet, forwards the game ports over p2p) `odin run fake_lan/demo_raylib`
+- ✅ Fake LAN (play LAN games over the internet, forwards the game ports over p2p) `odin run virtual_lan/demo_raylib`
 - ✅ File browser (open/save dialog, desktop and web) `odin run file_browser/demo_raylib`
-- ✅ Font (vector fonts from outlines) `odin run font/demo_raylib`
+- ✅ Font (vector fonts from outlines) `odin run vector_font/demo_raylib`
 - ✅ Grid collision map `odin run grid_collision_map/demo_raylib`
 - ✅ Hot reload `odin run hot_reload/demo_raylib`
 - ✅ OpenFX (video effect plug-ins, NTSC) `odin run openfx/demo_raylib`
 - ✅ Quadtree `odin run quadtree/demo_raylib`
 - ✅ Reports `odin run reports/demo_raylib`
-- ✅ Scene `odin run scene/demo_karl2d`
-- ✅ Signal `odin run signal/demo_raylib`
-- ✅ Tween `odin run tween/demo_raylib`
+- ✅ Scene `odin run scene_prefabs/demo_karl2d`
+- ✅ Signal `odin run event_signals/demo_raylib`
+- ✅ Tween `odin run property_tween/demo_raylib`
 - ✅ Web build `odin run web_build/demo_raylib`
-- ✅ Libraries without a window, tested with `odin test <lib>`: `ai_messaging`, `blake3`, `browser_drive`, `browser_extension`, `cross_dev`, `demo_kit`, `ffmpeg_setup`, `oidc`, `p2p`, `scratch`, `serial`, `simd`, `spacetimedb`, `thread_lanes`, `tui` (terminal user interface for cmd, PowerShell and POSIX terminals), `unicode_data`, `wait_for`, `web_serve`; `gdextension` builds with `odin check gdextension -no-entry-point`
+- ✅ Libraries without a window, tested with `odin test <lib>`: `ai_messaging`, `blake3_hash`, `browser_automation`, `browser_extension`, `cross_platform_development`, `demo_kit`, `ffmpeg_setup`, `openid_connect`, `peer_to_peer`, `scratch_memory`, `binary_serialization`, `simd_dispatch`, `spacetimedb`, `thread_lanes`, `terminal_ui` (terminal user interface for cmd, PowerShell and POSIX terminals), `unicode_data`, `timed_wait`, `web_file_server`; `godot_extension` builds with `odin check godot_extension -no-entry-point`

@@ -15,7 +15,7 @@ package ai_messaging
 
 import "core:crypto"
 import "core:crypto/sha2"
-import "../p2p"
+import p2p "../peer_to_peer"
 import "core:net"
 import "core:testing"
 import "core:time"

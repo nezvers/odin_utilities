@@ -2,7 +2,7 @@ package demo_kit_raylib
 
 // The raylib backend of demo_kit. `Run` opens a window and runs the demos of a library until it is closed:
 //
-//     main :: proc() { kit_raylib.Run("tween", demo_common.demos[:]) }
+//     main :: proc() { kit_raylib.Run("property_tween", demo_common.demos[:]) }
 
 import "base:runtime"
 import "core:math"
@@ -11,8 +11,8 @@ import "core:strings"
 import rl "vendor:raylib"
 import rlgl "vendor:raylib/rlgl"
 import kit ".."
-import font "../../font"
-import font_raylib "../../font/glue_raylib"
+import font "../../vector_font"
+import font_raylib "../../vector_font/glue_raylib"
 
 MAX_TEXTURES :: 64
 MAX_SOUNDS :: 64

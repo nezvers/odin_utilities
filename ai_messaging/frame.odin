@@ -6,8 +6,8 @@
 package ai_messaging
 
 import "core:testing"
-import p2p "../p2p"
-import serial "../serial"
+import p2p "../peer_to_peer"
+import serial "../binary_serialization"
 
 HOST_ID :: u8(0)
 ALL :: u8(255)

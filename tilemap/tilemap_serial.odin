@@ -1,10 +1,10 @@
 package tilemap
 
-// Binary save and load of tilemaps, tile atlases and tilesets, as chunks of a serial file (see ../serial).
+// Binary save and load of tilemaps, tile atlases and tilesets, as chunks of a serial file (see ../binary_serialization).
 // A level can hold several tilemaps (layers), each with a name. Loading fills buffers the user provides, nothing allocates,
 // and bad data (too big, inconsistent) is refused before anything is written to them.
 
-import "../serial"
+import serial "../binary_serialization"
 
 TAG_TILEMAP :: #force_inline proc "contextless" () -> serial.Tag { return serial.MakeTag('T', 'M', 'A', 'P') }
 TAG_TILE_ATLAS :: #force_inline proc "contextless" () -> serial.Tag { return serial.MakeTag('T', 'A', 'T', 'L') }
