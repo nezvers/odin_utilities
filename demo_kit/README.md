@@ -82,6 +82,7 @@ Keep the positions a script clicks fixed numbers (not relative to the window siz
 `kit.Capture("name")` is a script step: the pixels of the frame just drawn are compared with the golden image
 `captures/<backend>/<name>.png` next to the script file (`#caller_location`). It runs only in a window and only with `-define:DEMO_CAPTURE=true`
 (`odin run <lib>/demo_raylib -define:DEMO_TEST=true -define:DEMO_CAPTURE=true`), so `odin test` and normal runs ignore it.
+- A capture uses up no frame: input steps behind it (a tap, a click) are in the captured picture. Put `kit.Wait(1)` between them.
 - No golden image yet: the frame is written as the golden (look at it, commit it). Otherwise a pixel differs above `-define:DEMO_CAPTURE_TOLERANCE=8`
   per channel, and the step fails when more than 0.2 percent of the pixels differ; the frame is saved as `<name>.actual.png` (git ignored) next to the golden.
 - `-define:DEMO_CAPTURE_UPDATE=true` replaces the golden images with the current frames (all of them: restore the files that did not change before committing).

@@ -6,7 +6,7 @@
 //     odin run tool/test -- --update-goldens   write the stored page pictures again (the web demos and the extension options page; they build first): for an intended change of the look.
 //                                           Look at the pictures, then commit them. Runs no tests
 //     odin run tool/test -- --check-goldens    what --update-goldens would change: draws the pages again and tells, for each stored picture, the share of pixels that differ; the stored pictures are kept
-//     odin run tool/test -- --captures-only    only the window captures of immediate_ui, file_browser and openfx (raylib and Karl2D, about 2 minutes); with --update-goldens it writes them again
+//     odin run tool/test -- --captures-only    only the window captures of every library (raylib and Karl2D, about 11 minutes); with --update-goldens it writes them again
 //     odin run tool/test -- immediate_ui reports      these packages, whatever changed
 //     odin run tool/test -- --all           every package that has tests
 //     odin run tool/test -- --list          only say which packages would run
@@ -97,7 +97,7 @@ main :: proc() {
     }
 
     if captures_only {
-        // only the window captures (the 2 minute part of the golden run): --update-goldens beside it writes them
+        // only the window captures (the long part of the golden run): --update-goldens beside it writes them
         os.exit(0 if runCaptures(update = update_goldens) else 1)
     }
     if check_goldens {
@@ -752,54 +752,38 @@ GOLDEN_UPDATES := [?]BrowserCheck{
 // The stored pictures the updates above write
 GOLDEN_FILES :: [?]string{"file_browser/demo_web/golden/inverted.png", "sound_effects/demo_web/golden/dragged.png", "web_build/demo_karl2d/golden/page.png", "browser_extension/youtube_shorts/golden/options_start.png", "browser_extension/youtube_shorts/golden/options_changed.png", "demo_kit/web_golden/vector_font.png", "demo_kit/web_golden/first_person_controller.png", "demo_kit/web_golden/reports.png", "demo_kit/web_golden/tilemap.png"}
 
-// The libraries whose window captures (`kit.Capture` steps, stored in `<lib>/demo_common/captures/{raylib,karl2d}`) are part of the golden check; the window tests of
-// `demo_kit/tool/captures` open a window on the display of demo_kit/monitor.txt, as they always do
-CAPTURE_LIBRARIES :: [?]string{"immediate_ui", "file_browser", "openfx", "virtual_lan"}
-
-// Run the capture tool for those libraries on raylib and Karl2D: false when a picture changed, is new or a program failed (the lines say which; the current frame is
-// saved as `<name>.actual.png`, git ignored, removed again here). `update` writes the current frames as the stored pictures instead.
+// Run the capture tool for every library with `kit.Capture` steps (stored in `<lib>/demo_common/captures/{raylib,karl2d}`) on raylib and Karl2D: false when a picture
+// changed, is new or a program failed (the lines say which; the current frame is saved as `<name>.actual.png`, git ignored, removed again here). `update` writes the
+// current frames as the stored pictures instead. The windows open on the display of demo_kit/monitor.txt, as they always do. The arena of `spacetimedb` needs the server
+// of `spacetimedb/tool/setup`.
 runCaptures :: proc(update: bool) -> bool {
     command: [dynamic]string
-    append(&command, "odin", "run", "demo_kit/tool/captures", "--", "--karl2d")
+    append(&command, "odin", "run", "demo_kit/tool/captures", "--", "--karl2d", "--all")
     if update { append(&command, "--update", "--allow-new") }
-    for library in CAPTURE_LIBRARIES { append(&command, library) }
     start: time.Tick = time.tick_now()
     state, stdout, stderr, err := os.process_exec({command = command[:]}, context.allocator)
     if err != nil {
         fmt.printfln("FAIL window captures: cannot start odin: %v", err)
         return false
     }
-    reports: int                // lines "<library> <backend> N compared, N new, N failed": all must be 0 new and 0 failed
-    clean: bool = true
+    // the tool's last words decide, not its exit code: the raylib programs also print a linker warning
+    clean: bool
     for line in strings.split_lines(strings.concatenate({string(stdout), "\n", string(stderr)}, context.temp_allocator), context.temp_allocator) {
         text: string = strings.trim_space(line)
-        if strings.contains(text, " compared, ") || strings.has_prefix(text, "capture ") || strings.contains(text, "ERROR") && !strings.contains(text, "COMDAT") {
+        if text == "every picture is as stored" { clean = true }
+        if strings.contains(text, " compared, ") || strings.has_prefix(text, "capture ") || strings.has_prefix(text, "and ") || strings.contains(text, "ERROR") && !strings.contains(text, "COMDAT") {
             fmt.printfln("     %s", text)
-            if strings.contains(text, " compared, ") {
-                reports += 1
-                if !strings.contains(text, ", 0 new, 0 failed") { clean = false }
-            }
         }
     }
-    for library in CAPTURE_LIBRARIES {
-        for backend in ([?]string{"raylib", "karl2d"}) {
-            folder: string = fmt.tprintf("%s/demo_common/captures/%s", library, backend)
-            handle, open_error := os.open(folder)
-            if open_error != nil { continue }
-            entries, _ := os.read_all_directory(handle, context.temp_allocator)
-            os.close(handle)
-            for entry in entries {
-                if strings.has_suffix(entry.name, ".actual.png") { os.remove(fmt.tprintf("%s/%s", folder, entry.name)) }
-            }
-        }
+    for path in gitLines({"git", "ls-files", "--others", "--ignored", "--exclude-standard", "--", "*.actual.png"}) {
+        os.remove(path)
     }
     seconds: f64 = time.duration_seconds(time.tick_since(start))
-    // the raylib programs also print a linker warning and may exit 1 with every picture the same: the "compared" lines decide, one per library and backend
-    if clean && reports == len(CAPTURE_LIBRARIES) * 2 {
-        fmt.printfln("ok   window captures of %v (%.1f s)", CAPTURE_LIBRARIES, seconds)
+    if clean {
+        fmt.printfln("ok   window captures (%.1f s)", seconds)
         return true
     }
-    fmt.printfln("FAIL window captures of %v (%.1f s, exit code %d): look at the lines above, then --update-goldens", CAPTURE_LIBRARIES, seconds, state.exit_code)
+    fmt.printfln("FAIL window captures (%.1f s, exit code %d): look at the lines above, then --update-goldens", seconds, state.exit_code)
     return false
 }
 
