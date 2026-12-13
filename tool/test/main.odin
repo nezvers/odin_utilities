@@ -912,9 +912,15 @@ watchCheck :: proc(data: rawptr) {
 
 runBrowserCheck :: proc(name: string, command: []string, working_dir: string) -> bool {
     start: time.Tick = time.tick_now()
+    note: string
     watch: Watch = {name = name, start = start}
     watcher: ^thread.Thread = thread.create_and_start_with_data(&watch, watchCheck)
     state, stdout, stderr, err := os.process_exec({command = command, working_dir = working_dir}, context.allocator)
+    // A browser that did not come up in time (a loaded machine) says nothing about the page: once more. The drive programs print "<browser> did not start: <why>".
+    if err == nil && state.exit_code != 0 && state.exit_code != 3 && (strings.contains(string(stdout), " did not start: ") || strings.contains(string(stderr), " did not start: ")) {
+        note = ", second try: the browser did not start the first time"
+        state, stdout, stderr, err = os.process_exec({command = command, working_dir = working_dir}, context.allocator)
+    }
     sync.atomic_store(&watch.done, true)
     thread.join(watcher)
     thread.destroy(watcher)
@@ -929,10 +935,10 @@ runBrowserCheck :: proc(name: string, command: []string, working_dir: string) ->
         if text != "" && !strings.has_prefix(text, "Done:") { verdict = text }
     }
     switch state.exit_code {
-    case 0: fmt.printfln("ok   browser %-21s %s (%.1f s)", name, verdict, seconds)
+    case 0: fmt.printfln("ok   browser %-21s %s (%.1f s%s)", name, verdict, seconds, note)
     case 3: fmt.printfln("skip browser %-21s %s", name, verdict)
     case:
-        fmt.printfln("FAIL browser %-21s %s (%.1f s)", name, verdict if verdict != "" else "did not build or run", seconds)
+        fmt.printfln("FAIL browser %-21s %s (%.1f s%s)", name, verdict if verdict != "" else "did not build or run", seconds, note)
         return false
     }
     return true
