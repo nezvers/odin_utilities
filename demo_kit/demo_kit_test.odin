@@ -1213,3 +1213,35 @@ test_the_focus_stays_with_a_widget_that_moves :: proc(t: ^testing.T) {
     step(&runner)
     testing.expect_value(t, space(&runner), "three")
 }
+
+@(test)
+test_the_pad_holds_keys_and_mouse_buttons :: proc(t: ^testing.T) {
+    state: PadState
+    input: Input = {pad_down = {.FACE_DOWN, .RIGHT_TRIGGER}, pad_left = {-1, 0.2}, pad_right = {0.1, -1}}
+    PadTranslate(&input, &state, 0.5)
+    testing.expect_value(t, input.keys_down, KeySet{.SPACE, .A})
+    testing.expect_value(t, input.keys_pressed, KeySet{.SPACE, .A})
+    testing.expect_value(t, input.mouse_pressed, MouseButtons{.LEFT})
+    testing.expect_value(t, input.mouse_delta, Vec2{45, -450})
+
+    // held on: down, not pressed again; then let go
+    input = {pad_down = {.FACE_DOWN}}
+    PadTranslate(&input, &state, 0.5)
+    testing.expect_value(t, input.keys_pressed, KeySet{})
+    testing.expect_value(t, input.keys_released, KeySet{.A})
+    testing.expect_value(t, input.mouse_released, MouseButtons{.LEFT})
+    input = {}
+    PadTranslate(&input, &state, 0.5)
+    testing.expect_value(t, input.keys_released, KeySet{.SPACE})
+}
+
+@(test)
+test_a_key_the_keyboard_holds_is_left_to_the_keyboard :: proc(t: ^testing.T) {
+    state: PadState
+    input: Input = {keys_down = {.SPACE}, pad_down = {.FACE_DOWN}}
+    PadTranslate(&input, &state, 0)
+    testing.expect_value(t, input.keys_pressed, KeySet{})
+    input = {keys_down = {.SPACE}}
+    PadTranslate(&input, &state, 0)
+    testing.expect_value(t, input.keys_released, KeySet{})
+}

@@ -306,6 +306,8 @@ beginFrame :: proc(backend: ^kit.Backend, input: ^kit.Input) -> (running: bool, 
         if karl2d.gamepad_button_is_held(0, pad_buttons[button]) { input.pad_down += {button} }
         if karl2d.gamepad_button_went_down(0, pad_buttons[button]) { input.pad_pressed += {button} }
     }
+    input.pad_left = {karl2d.get_gamepad_axis(0, .Left_Stick_X), karl2d.get_gamepad_axis(0, .Left_Stick_Y)}
+    input.pad_right = {karl2d.get_gamepad_axis(0, .Right_Stick_X), karl2d.get_gamepad_axis(0, .Right_Stick_Y)}
     mouse_buttons: [kit.MouseButton]karl2d.Mouse_Button = {.LEFT = .Left, .RIGHT = .Right, .MIDDLE = .Middle}
     for button in kit.MouseButton {
         if karl2d.mouse_button_is_held(mouse_buttons[button]) { input.mouse_down += {button} }
