@@ -6,6 +6,7 @@
 odin run tool/cross_dev -- status           # what is here and which targets this computer can do
 odin run tool/cross_dev -- setup            # walks through what is missing
 odin run tool/cross_dev -- setup --no-input # asks nothing, lists the steps (scripts, CI); exit 1 when something is missing
+odin run tool/cross_dev -- desktop [--check]        # what a window program (raylib, Karl2D) needs here: installs and builds it
 odin run tool/cross_dev -- linux-test . [--arch amd64]   # the unit tests of packages on Linux (ARM64 under QEMU), built on this computer
 odin run tool/cross_dev -- vm setup         # once, about 10 minutes: a Linux ARM64 computer in QEMU (also: start, stop, status, run <command>)
 odin run tool/cross_dev -- vm exec "odin test ."         # copies the git project of this folder into it and runs the command there
@@ -31,6 +32,12 @@ A compiler that is older than the pinned one is kept, and setup offers the newer
 
 At every step you can type the folder where you already have the tool (it is remembered), skip it, or quit; the next run starts at what is still missing. In Git Bash's own window add `--interactive`, it does not look like a
 terminal to programs.
+
+## Window programs on Linux
+
+`desktop` looks for the window, input, graphics and sound libraries (by loading them), the programs that compile and link, and the C libraries of Odin's vendor collection (a compiler built from
+source comes without them). Where packages can be installed without a password (a container, root) it installs them itself (pacman, apt-get, dnf); otherwise it shows the command, waits and
+looks again. On a read only system (SteamOS, an ostree system) it says to work in a container. `--check` only lists what is missing. Windows and macOS have these already.
 
 ## Where things are
 

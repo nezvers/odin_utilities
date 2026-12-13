@@ -11,6 +11,7 @@
 Every command below runs from `odin_utilities`. To work on one library `cd` into its folder instead: its README starts with the build commands for that folder.
 
 ```sh
+odin run tool/setup                      # once on a fresh clone: the Karl2D checkout, on Linux also the libraries and tools the demos need
 odin run tool/test                       # tests of the packages with uncommitted changes and of what imports them
 odin run tool/test -- --all              # every package (ends with "all N packages passed")
 odin run tool/test -- <lib> <lib>/demo_common   # chosen packages

@@ -6,6 +6,7 @@ package main
 //   odin run tool/cross_dev -- setup                    walks through what is missing, waits for the manual steps
 //   odin run tool/cross_dev -- setup --no-input         asks nothing: lists the steps, exit 1 when something is missing
 //   odin run tool/cross_dev -- setup --interactive      asks even when the input does not look like a terminal (Git Bash's own window)
+//   odin run tool/cross_dev -- desktop [--check]        installs and builds what a window program needs here (Linux libraries, compilers, Odin's vendor libraries)
 //   odin run tool/cross_dev -- linux-test <package> ... [--arch amd64]     the unit tests on Linux (ARM64 under QEMU), built here
 //   odin run tool/cross_dev -- vm setup | start | stop | status            the Linux ARM64 machine
 //   odin run tool/cross_dev -- vm run <command>         a command in the machine
@@ -56,6 +57,12 @@ main :: proc() {
         if quiet { options.interactive = false }
         result: cross.Setup_Result = cross.Setup(tools, &options)
         os.exit(1 if result.missing > 0 else 0)
+    case "desktop":
+        check_only: bool = len(os.args) > 2 && os.args[2] == "--check"
+        if len(os.args) > 3 || len(os.args) == 3 && !check_only { usage() }
+        computer: cross.Computer = cross.ThisComputer()
+        options: cross.Setup_Options = cross.ConsoleOptions(dir, false)
+        os.exit(0 if cross.DesktopSetup(&computer, &options, check_only) else 1)
     case "linux-test":
         os.exit(linux_test(os.args[2:], dir))
     case "vm":
@@ -70,7 +77,7 @@ main :: proc() {
 }
 
 usage :: proc() {
-    fmt.eprintln("usage: odin run tool/cross_dev -- status | setup | linux-test <package> ... | vm <setup|start|stop|status|run|exec> | board | run <elf> | flash <file> [address] | bootloader [--quick] [--external] | peek <address> [words] | clock")
+    fmt.eprintln("usage: odin run tool/cross_dev -- status | setup | desktop [--check] | linux-test <package> ... | vm <setup|start|stop|status|run|exec> | board | run <elf> | flash <file> [address] | bootloader [--quick] [--external] | peek <address> [words] | clock")
     os.exit(2)
 }
 
