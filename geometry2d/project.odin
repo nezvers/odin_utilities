@@ -16,6 +16,7 @@ ProjectResult::struct {
 // (i.e. how far along the ray can the circle travel until it contacts the other circle?)
 // distance is not limited if hit
 ProjectCircleCircle::proc(c1:Circle, c2:Circle, r:Ray)->(result:ProjectResult) {
+    if Vec2Mag2(r.zw) == 0 { return }        // a ray without a direction reaches nothing
     // Inspired by https://math.stackexchange.com/a/929240
     // desmos - https://www.desmos.com/calculator/0kadyeba6y
 
@@ -61,11 +62,13 @@ ProjectCircleCircle::proc(c1:Circle, c2:Circle, r:Ray)->(result:ProjectResult) {
 
 // project a circle, onto a point, via a ray (i.e. how far along the ray can the circle travel until it contacts the point?)
 ProjectCirclePoint::proc(c:Circle, p:vec2, r:Ray)->(result:ProjectResult){
+    if Vec2Mag2(r.zw) == 0 { return }        // a ray without a direction reaches nothing
     return ProjectCircleCircle(c, {p.x, p.y, 0.0}, r)
 }
 
 // project a circle, onto a line segment, via a ray
 ProjectCircleLine::proc(c:Circle, l:Line, r:Ray)->(result:ProjectResult){
+    if Vec2Mag2(r.zw) == 0 { return }        // a ray without a direction reaches nothing
     // Treat line segment as capsule with radius that of the circle
     // and treat the circle as a point
 
@@ -99,6 +102,7 @@ ProjectCircleLine::proc(c:Circle, l:Line, r:Ray)->(result:ProjectResult){
 }
 
 ProjectCircleRectangle::proc(c:Circle, rect:Rect, r:Ray)->(result:ProjectResult){
+    if Vec2Mag2(r.zw) == 0 { return }        // a ray without a direction reaches nothing
     top_result: = ProjectCircleLine(c, RectTop(rect), r)
     bottom_result: = ProjectCircleLine(c, RectBottom(rect), r)
     left_result: = ProjectCircleLine(c, RectLeft(rect), r)
@@ -133,6 +137,7 @@ ProjectCircleRectangle::proc(c:Circle, rect:Rect, r:Ray)->(result:ProjectResult)
 }
 
 ProjectCircleTriangle::proc(c:Circle, t:Triangle, r:Ray)->(result:ProjectResult){
+    if Vec2Mag2(r.zw) == 0 { return }        // a ray without a direction reaches nothing
     side_result1: = ProjectCircleLine(c, TriangleSide(t, 0), r)
     side_result2: = ProjectCircleLine(c, TriangleSide(t, 0), r)
     side_result3: = ProjectCircleLine(c, TriangleSide(t, 0), r)
@@ -176,4 +181,17 @@ test_project_circle_circle :: proc(t: ^testing.T) {
 
     missing: ProjectResult = ProjectCircleCircle(moving, target, RayNew({0, 0}, {0, 1}))
     testing.expect_value(t, missing.hit, false)
+}
+
+@(test)
+test_a_ray_without_a_direction_reaches_nothing :: proc(t: ^testing.T) {
+    circle: Circle = {100, 100, 100}
+    still: Ray = {100, 100, 0, 0}
+    testing.expect(t, !ProjectCircleCircle(circle, {400, 300, 100}, still).hit)
+    testing.expect(t, !ProjectCircleCircle(circle, circle, still).hit)
+    testing.expect(t, !ProjectCircleLine(circle, {400, 0, 400, 300}, still).hit)
+    testing.expect(t, !ProjectCircleRectangle(circle, {300, 100, 50, 50}, still).hit)
+    testing.expect(t, !ProjectCircleTriangle(circle, {{300, 100}, {400, 100}, {350, 200}}, still).hit)
+    _, count := IntersectsRayCircle(still, circle)
+    testing.expect_value(t, count, 0)
 }

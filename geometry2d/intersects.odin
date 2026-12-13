@@ -442,6 +442,7 @@ IntersectsRayCircle::proc(r:Ray, c:Circle)->(points:[2]vec2, point_count:int){
     c_p:vec2 = c.xy
     c_r:f32 = c.z
     A: = Vec2Mag2(r_vec)
+    if A == 0 { return }
     B: = 2.0 * (Vec2Dot(r_start, r_vec) - Vec2Dot(c_p, r_vec))
     C: = Vec2Mag2(c_p) + Vec2Mag2(r_start) - (2.0 * c.x * r.x) - (2.0 * c.y * r.y) - (c_r  * c_r)
     D: = B * B - 4.0 * A * C

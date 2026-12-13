@@ -15,8 +15,9 @@ ClosestLinePoint::proc(l:Line, p:vec2)->vec2{
     return l.xy + Clamp * vector
 }
 
-// Returns closest point on Circle to point
+// Returns closest point on Circle to point. From the centre every point of the rim is as close: the one to the right
 ClosestCirclePoint::proc(c:Circle, p:vec2)->vec2{
+    if p == c.xy { return c.xy + {c.z, 0} }
     return c.xy + Vec2Norm(p - c.xy) * c.z
 }
 
@@ -208,4 +209,12 @@ test_closest_points :: proc(t: ^testing.T) {
     testing.expect_value(t, ClosestRectanglePoint(Rect{0, 0, 10, 10}, {5, -7}), vec2{5, 0})
     testing.expect_value(t, ClosestTrianglePoint(Triangle{{0, 0}, {10, 0}, {0, 10}}, {5, -3}), vec2{5, 0})
     testing.expect_value(t, ClosestPointPoint({1, 2}, {9, 9}), vec2{1, 2})
+}
+
+@(test)
+test_closest_points_of_degenerate_shapes_are_numbers :: proc(t: ^testing.T) {
+    circle: Circle = {100, 100, 50}
+    on_rim: vec2 = ClosestCirclePoint(circle, circle.xy)        // every point of the rim is as close: any one of them
+    testing.expect(t, abs(Vec2Mag(on_rim - circle.xy) - circle.z) < 0.001)
+    testing.expect_value(t, ClosestRayPoint({1, 2, 0, 0}, {5, 5}), vec2{1, 2})
 }

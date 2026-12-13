@@ -11,11 +11,15 @@ demo_intersects: kit.Demo = {
     update = update,
     draw = draw,
     script = script,
+    rules = rules,
 }
 
 pos_a: kit.Vec2
 pos_b: kit.Vec2
 point_count: int
+last_line: gm.Line              // what the points were asked for, and the points
+last_circle: gm.Circle
+last_points: [2]kit.Vec2
 
 init :: proc(ctx: ^kit.Context) {
     pos_a = {100, 100}
@@ -39,6 +43,7 @@ draw :: proc(ctx: ^kit.Context) {
     circle.z = size
     points, count := gm.IntersectsLineCircle(line, circle)
     point_count = count
+    last_line, last_circle, last_points = line, circle, points
 
     kit.DrawLine(ctx, line.xy, mouse, 1, kit.DARK_GRAY)
     kit.DrawCircleOutline(ctx, circle.xy, size, 1, kit.LIGHT_GRAY)
@@ -46,6 +51,17 @@ draw :: proc(ctx: ^kit.Context) {
         kit.DrawCircle(ctx, points[i], 5, kit.RED)
     }
     kit.DrawText(ctx, "a line from the first point to the mouse and a circle: red points are where they meet.  left click: move the line start, right click: the circle", {10, 10}, 16, kit.DARK_GRAY)
+}
+
+rules: []kit.Step = {
+    kit.Always(proc(ctx: ^kit.Context) -> bool {
+        for point in last_points[:point_count] {
+            off_circle: f32 = abs(gm.Vec2Mag(point - last_circle.xy) - last_circle.z)
+            off_line: f32 = gm.Vec2Mag(gm.ClosestLinePoint(last_line, point) - point)
+            if !(off_circle < 0.5 && off_line < 0.5) { return false }
+        }
+        return true
+    }, "the points are on the line and on the circle"),
 }
 
 script: []kit.Step = {
