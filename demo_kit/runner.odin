@@ -51,6 +51,7 @@ Runner :: struct {
     run_time: f64,
     escape_exits: bool,         // Escape that the demo did not use closes a window (not in a scripted test, where Escape is only input for the demo)
     repeat: KeyRepeatState,     // the held keys that repeat (Input.keys_repeat)
+    pad: PadState,              // what the gamepad holds (pad.odin)
     record: ^Recorder,          // what is played is written down as a script (record.odin), nil: not
     next_frame: time.Tick,      // a recording by hand keeps to 60 frames a second
     trace: ^Trace,              // the input is written while it happens (record_file.odin), nil: not
@@ -84,6 +85,7 @@ RunnerStep :: proc(runner: ^Runner) -> bool {
     // the demo is there before the script looks at it: a rule or a Check of the first frame must not see what init has not set yet
     if runner.playing && !runner.started { runnerStartDemo(runner) }
     if runner.playing { PlayerFrame(&runner.player, ctx, &ctx.input) }
+    if !ctx.pad_taken { PadTranslate(&ctx.input, &runner.pad, delta_time) }
     InputRepeat(&ctx.input, &runner.repeat, delta_time)           // after the player: a script that holds a key repeats it too
 
     // the menu is checked first: a click on it is not for the demo
@@ -107,6 +109,7 @@ RunnerStep :: proc(runner: ^Runner) -> bool {
     }
 
     seen: Input = ctx.input         // for a recording, in the coordinates of the demo
+    if !ctx.pad_taken { seen.pad_pressed = {} }        // recorded as the keys it became
     if runner.trace != nil { traceFrame(runner.trace, ctx, &seen) }        // before the demo: it may not come back
     if demo.update != nil { demo.update(ctx) }
 
@@ -409,6 +412,7 @@ runnerStartDemo :: proc(runner: ^Runner) {
     runner.ctx.frame = 0
     runner.ctx.background = RAY_WHITE
     runner.ctx.ui_focus_external = false         // the new demo says so itself when its gui has a focus
+    runner.ctx.pad_taken = false
     runner.ctx.events = {}                       // what the demo before said happened, and who listened to it
     guiReset()
     if runner.record != nil { RecorderStart(runner.record) }

@@ -99,6 +99,8 @@ kit.Within(kit.Await(kit.On("coin", count = 3)), 120),       // three of them, w
 - In a `Check`: `kit.EventCount(ctx, "shoot")` since the demo started, `kit.Happened(ctx, "shoot")` since the last press, `kit.EventValue(ctx, "land")`. No counters in the demo just for its test.
 - Anything else in the demo can listen too: `signal.SignalConnect(&ctx.events.happened, on_event)`. Without a test an event is a lookup in a fixed table (64 names, nothing allocates).
 
+**Gamepad.** The first gamepad works in every demo without the demo knowing: the left stick is WASD, the d-pad the arrows, the right stick moves the mouse (looking around), the right and left trigger are the left and right mouse button, A Space, B E, X R, Y G, Back T, Start Enter, a pressed left stick Shift, and the shoulder buttons switch demos. A demo that reads the pad itself sets `ctx.pad_taken` (`ui_kit.Begin` does: a ui has its own keymap) and gets no translation.
+
 **Random input.** `kit.RandomInput({.W, .A, .S, .D, .SPACE}, 900, look = 30, click = true)` plays 900 frames that nobody thought of: the keys are held and let go at random, the mouse moves and clicks. It is controlled: the same seed (`seed = 1`) plays the same input on every run, a failure says the seed, and `DEMO_SEED=7 odin test ...` (or `-define:DEMO_SEED=7`) tries another one. What has to stay true is what `Always` and `Never` say. See `first_person_controller/demo_common`.
 
 A demo started by double click closes the console Windows opens for it (from a terminal its output stays); a release build with `-subsystem:windows`, as the VS Code tasks do it, has none at all.

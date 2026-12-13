@@ -103,6 +103,7 @@ Context :: struct {
     screen: Vec2,
     ui_hover: bool,         // the mouse is over the kit's demo menu: a demo ignores clicks then
     ui_focus: bool,         // a widget of the kit has the keyboard focus (Tab put it there): Space, Enter, the arrows and Tab are for the widget, a demo ignores them then (and the demo menu keys wait)
+    pad_taken: bool,         // the demo (or its gui library) reads the pad itself: it is not translated into keys (pad.odin). Cleared when a demo starts
     ui_focus_external: bool, // the same for a gui of another library (ui_kit.Begin sets it from the focus of its ui context): ORed into `ui_focus` by the runner, cleared when a demo starts
     escape_taken: bool,     // set in update or draw: Escape meant something to the demo in this frame (a list closed, a menu opened), so the window stays. Cleared every frame
     escape_left: ^bool,     // the same for a gui that knows only at the end of its frame: it points at "nothing used Escape", read after draw (ui_kit.Begin sets it every frame)
