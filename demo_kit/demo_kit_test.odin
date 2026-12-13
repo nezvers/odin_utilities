@@ -1039,3 +1039,62 @@ test_random_input_is_the_same_for_the_same_seed :: proc(t: ^testing.T) {
     testing.expect_value(t, traces[0], traces[1])
     testing.expect(t, traces[0] != traces[2], "another seed plays other input")
 }
+
+// Records a run of the toy (random input with all that it emits), then plays the recorded steps: the same input every frame, the same events, nothing waited for
+@(test)
+test_a_recorded_run_replays_as_it_was :: proc(t: ^testing.T) {
+    sync.guard(&event_toy_lock)
+    recorder: ^Recorder = new(Recorder)
+    defer free(recorder)
+    state: HeadlessState
+    backend: Backend
+    HeadlessInit(&backend, &state)
+
+    run: ^TestRun = new(TestRun)
+    defer free(run)
+    TestDemoBegin(run, eventToy({
+        RandomInput({.A, .B, .D, .S}, 300, look = 5, click = true, seed = 9),
+        Scroll(2), Type("hi"), Wait(3),
+    }), &backend)
+    RecorderStart(recorder)
+    run.runner.record = recorder
+    for {
+        // the runner saves and lets go of a recorder of its own; this one is the test's: taken back before the end
+        more, _ := TestDemoStep(run)
+        if !more { break }
+    }
+    script: []Step = RecorderFinish(recorder, &run.runner.ctx)
+    run.runner.record = nil
+    recorded_trace: u64 = event_toy_trace
+    frames: int = run.frames
+    counts: [3]int = {EventCount(&run.runner.ctx, "a"), EventCount(&run.runner.ctx, "signalled"), EventCount(&run.runner.ctx, "far")}
+    _ = TestDemoEnd(run)
+    testing.expect(t, counts[0] > 0 && counts[1] > 0 && counts[2] == 1, "the run made events")
+    testing.expect(t, !recorder.full && recorder.inputs > 20, "it was recorded")
+
+    report: Report = TestDemo(eventToy(script), &backend)
+    testing.expectf(t, report.failed == 0 && report.finished, "%d failed: %s", report.failed, report.failures[0].message)
+    testing.expect_value(t, report.frames, frames)
+    testing.expect_value(t, event_toy_trace, recorded_trace)
+
+    buffer: [dynamic]u8
+    defer delete(buffer)
+    builder: strings.Builder = {buf = buffer}
+    defer delete(builder.buf)
+    RecorderText(recorder, &builder)
+    source: string = strings.to_string(builder)
+    for part in ([?]string{"script: []kit.Step = {\n", "kit.KeyDownStep(.", "kit.Await(kit.On(", "kit.LookBy({", "kit.Scroll(2),", "kit.Type(\"hi\"),", "kit.CheckCount(\"far\", 1),"}) {
+        testing.expectf(t, strings.contains(source, part), "the source has %q", part)
+    }
+}
+
+// Played by hand, a recording runs at the rate its replay has: no faster on a display that draws faster
+@(test)
+test_a_recording_by_hand_keeps_to_sixty_frames_a_second :: proc(t: ^testing.T) {
+    runner: ^Runner = new(Runner)
+    defer free(runner)
+    start: time.Tick = time.tick_now()
+    for _ in 0 ..< 13 { runnerPace(runner) }        // the first one does not wait
+    taken: time.Duration = time.tick_since(start)
+    testing.expectf(t, taken >= 195 * time.Millisecond, "12 frames take a fifth of a second, they took %v", taken)
+}

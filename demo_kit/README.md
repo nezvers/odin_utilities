@@ -101,6 +101,15 @@ kit.Within(kit.Await(kit.On("coin", count = 3)), 120),       // three of them, w
 
 **Random input.** `kit.RandomInput({.W, .A, .S, .D, .SPACE}, 900, look = 30, click = true)` plays 900 frames that nobody thought of: the keys are held and let go at random, the mouse moves and clicks. It is controlled: the same seed (`seed = 1`) plays the same input on every run, a failure says the seed, and `DEMO_SEED=7 odin test ...` (or `-define:DEMO_SEED=7`) tries another one. What has to stay true is what `Always` and `Never` say. See `first_person_controller/demo_common`.
 
+## Record a test by playing
+```
+DEMO_RECORD=. odin run demo_raylib          # play, then close the window
+```
+`<demo>.recorded.odin.txt` appears in that folder: a `script: []kit.Step = { ... }` to paste over the demo's script. It holds your input frame by frame, a `kit.Await` wherever an event happened, and at the end a `kit.CheckCount` for each event. Then cut it down to what the test is about.
+- A recorded run has a fixed 1/60 s a frame and at most 60 frames a second, like its replay. A demo that takes random numbers without a seed still differs.
+- A scripted run is recorded too: `DEMO_SEED=10 DEMO_RECORD=. odin test demo_common` writes down the random input of the run that failed.
+- Not recorded: a held pad button (a script only taps), and the demo menu (switching demos starts over).
+
 ## Backends
 | | window | input | use |
 |---|---|---|---|
