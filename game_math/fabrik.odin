@@ -74,7 +74,7 @@ FabrikPullBack::proc(point_list:[][2]f32, length_buffer:[]f32, pos:[2]f32){
         _length:f32 = length_buffer[i]
         
         _distance_target:[2]f32 = {point_list[i+1].x - _p.x, point_list[i+1].y - _p.y}
-        _dir:[2]f32 = Vec2Norm(_distance_target)
+        _dir:[2]f32 = fabrikDirection(_distance_target)
         
         point_list[i] = _p
         _p = {_p.x + _dir.x * _length, _p.y + _dir.y * _length}
@@ -95,11 +95,18 @@ FabrikPullFront::proc(point_list:[][2]f32, length_buffer:[]f32, pos:[2]f32){
         _length:f32 = length_buffer[_last - i - 1]
 
         _distance_target:[2]f32 = {point_list[_last - i - 1].x - _p.x, point_list[_last - i - 1].y - _p.y}
-        _dir:[2]f32 = Vec2Norm(_distance_target)
+        _dir:[2]f32 = fabrikDirection(_distance_target)
 
         point_list[_last - i] = _p
         _p = {_p.x + _dir.x * _length, _p.y + _dir.y * _length}
     }
     point_list[0] = _p
     return
+}
+
+// The direction of a bone. Two points in one place have none, any one keeps the bone at its length
+@(private="file")
+fabrikDirection::proc(offset:[2]f32)->[2]f32{
+    if offset == {} { return {1, 0} }
+    return Vec2Norm(offset)
 }

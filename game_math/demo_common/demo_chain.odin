@@ -12,6 +12,7 @@ demo_chain: kit.Demo = {
     update = update,
     draw = draw,
     script = script,
+    rules = rules,
 }
 
 POINT_COUNT :: 6
@@ -66,6 +67,12 @@ chain_length :: proc() -> f32 {
     return sum
 }
 
+second_point: kit.Vec2       // where the script points the mouse
+
+rules: []kit.Step = {
+    kit.Always(proc(ctx: ^kit.Context) -> bool { return abs(chain_length() - total_length) < 0.5 }, "the chain keeps its length"),
+}
+
 script: []kit.Step = {
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return abs(chain_length() - total_length) < 0.01 }, "starts at its full length"),
@@ -86,5 +93,12 @@ script: []kit.Step = {
     kit.MouseUpStep(.RIGHT),
     kit.Wait(2),
     kit.Capture("fabrik_chain_end"),
+    kit.Wait(1),
+    // the first point pulled onto the second: a bone without a direction must not break the chain
+    kit.Check(proc(ctx: ^kit.Context) -> bool { second_point = point_list[1]; return true }, "where the second point is"),
+    kit.MoveAt(&second_point),
+    kit.MouseDownStep(.RIGHT),
+    kit.Wait(3),
+    kit.MouseUpStep(.RIGHT),
     kit.Wait(1),
 }
