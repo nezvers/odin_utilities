@@ -16,6 +16,7 @@ Counter :: struct {
     mode: int,
     gain: f64,
     callback: [2]u64,       // a Callable kept for later (`on_total`), zero when there is none
+    kept_signal: [2]u64,    // a Signal kept for later (`keep_signal`), zero when there is none
     greeting: [256]u8,      // a result string has to live until the call ends: the instance keeps it
 }
 
@@ -26,6 +27,7 @@ counter_class: ge.Class = {
     destroy = proc(instance: rawptr) {
         counter: ^Counter = cast(^Counter)instance
         if counter.callback != {} { ge.CallableRelease(&counter.callback) }
+        if counter.kept_signal != {} { ge.SignalRelease(&counter.kept_signal) }
         free(instance)
     },
     bind = proc(instance: rawptr, object: rawptr) { (cast(^Counter)instance).object = object },
@@ -333,6 +335,39 @@ counter_class: ge.Class = {
             if counter.callback == {} { return ge.ValueInt(-1) }
             answer, ok := ge.CallableCall(counter.callback, {a[0]})
             return answer if ok else ge.ValueInt(-2)
+        }},
+        // Signals as values: `connect_to(node.renamed, callable)`, `emit_it(counter.changed, 3)`; one is kept by `keep_signal` for `emit_kept`
+        {"connect_to", {.SIGNAL, .CALLABLE}, .BOOL, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
+            return ge.ValueBool(ge.SignalConnect(a[0].signal, a[1].callable))
+        }},
+        {"emit_it", {.SIGNAL, .INT}, .BOOL, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
+            return ge.ValueBool(ge.SignalEmit(a[0].signal, {a[1]}))
+        }},
+        {"keep_signal", {.SIGNAL}, .NONE, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
+            counter: ^Counter = cast(^Counter)instance
+            if counter.kept_signal != {} { ge.SignalRelease(&counter.kept_signal) }
+            counter.kept_signal = ge.SignalCopy(a[0].signal)
+            return {}
+        }},
+        {"emit_kept", {.INT}, .BOOL, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
+            counter: ^Counter = cast(^Counter)instance
+            return ge.ValueBool(counter.kept_signal != {} && ge.SignalEmit(counter.kept_signal, {a[0]}))
+        }},
+        {"echo_signal", {.SIGNAL}, .SIGNAL, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
+            return a[0]
+        }},
+        // RIDs: the handle of a physics body through a generated wrapper, and one taken and given back
+        {"body_rid", {.OBJECT}, .RID, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
+            rid, _ := engine.CollisionObject2DGetRid(a[0].object)
+            return {kind = .RID, number = rid}
+        }},
+        {"echo_rid", {.RID}, .RID, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
+            return a[0]
+        }},
+        {"double_vector4s", {.PACKED_VECTOR4S}, .PACKED_VECTOR4S, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
+            out: []f32 = make([]f32, len(a[0].floats32), context.temp_allocator)
+            for number, i in a[0].floats32 { out[i] = number * 2 }
+            return {kind = .PACKED_VECTOR4S, floats32 = out}
         }},
         // a generated wrapper that takes a Callable: Object.connect(signal, callable)
         {"listen", {.OBJECT, .STRING, .CALLABLE}, .INT, proc(instance: rawptr, a: []ge.Value) -> ge.Value {

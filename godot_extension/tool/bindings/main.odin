@@ -53,6 +53,9 @@ Kind :: enum {
     PACKED_VECTOR2S,
     PACKED_VECTOR3S,
     PACKED_COLORS,
+    PACKED_VECTOR4S,
+    RID,
+    SIGNAL,             // an argument `Signal` (a result would come back as nothing)
 }
 
 // The kinds whose numbers are in `Value.real` (up to four): how many, and whether they are 32 bit integers
@@ -99,6 +102,7 @@ valueKindName :: proc(kind: Kind) -> string {
     case .PACKED_VECTOR2S: return ".PACKED_VECTOR2S"
     case .PACKED_VECTOR3S: return ".PACKED_VECTOR3S"
     case .PACKED_COLORS: return ".PACKED_COLORS"
+    case .PACKED_VECTOR4S: return ".PACKED_VECTOR4S"
     }
     return ""
 }
@@ -298,6 +302,9 @@ kindOf :: proc(type: string, known: map[string]bool, is_result: bool) -> Kind {
     case "PackedVector2Array": return .PACKED_VECTOR2S
     case "PackedVector3Array": return .PACKED_VECTOR3S
     case "PackedColorArray": return .PACKED_COLORS
+    case "PackedVector4Array": return .PACKED_VECTOR4S
+    case "RID": return .RID
+    case "Signal": return .SIGNAL if !is_result else .NONE
     }
     if is_result && strings.has_prefix(type, "typedarray::") { return .ARRAY }
     if strings.has_prefix(type, "enum::") || strings.has_prefix(type, "bitfield::") { return .INT }
@@ -316,14 +323,15 @@ odinType :: proc(kind: Kind) -> string {
     case .VECTOR3: return "[3]f64"
     case .OBJECT: return "rawptr"
     case .OBJECTS: return "[]rawptr"
-    case .CALLABLE: return "[2]u64"
+    case .CALLABLE, .SIGNAL: return "[2]u64"
+    case .RID: return "i64"
     case .ARRAY, .PACKED_STRINGS: return "[]ge.Value"
     case .DICTIONARY, .VARIANT: return "ge.Value"
     case .BYTES: return "[]u8"
     case .PACKED_INTS: return "[]i64"
     case .PACKED_INTS32: return "[]i32"
     case .PACKED_FLOATS: return "[]f64"
-    case .AABB, .TRANSFORM2D, .BASIS, .TRANSFORM3D, .PROJECTION, .PACKED_FLOATS32, .PACKED_VECTOR2S, .PACKED_VECTOR3S, .PACKED_COLORS: return "[]f32"
+    case .AABB, .TRANSFORM2D, .BASIS, .TRANSFORM3D, .PROJECTION, .PACKED_FLOATS32, .PACKED_VECTOR2S, .PACKED_VECTOR3S, .PACKED_COLORS, .PACKED_VECTOR4S: return "[]f32"
     case .VECTOR2I, .VECTOR3I, .VECTOR4, .VECTOR4I, .RECT2, .RECT2I, .COLOR, .QUATERNION, .PLANE:
         count, ints, _ := smallOf(kind)
         return fmt.tprintf("[%d]%s", count, "i64" if ints else "f64")
@@ -337,6 +345,8 @@ toValue :: proc(kind: Kind, name: string, element: string = "") -> string {
     switch kind {
     case .OBJECTS: return fmt.tprintf("ge.ValueObjects(%s, \"%s\")", name, element)
     case .CALLABLE: return fmt.tprintf("ge.Value{{kind = .CALLABLE, callable = %s}}", name)
+    case .SIGNAL: return fmt.tprintf("ge.Value{{kind = .SIGNAL, signal = %s}}", name)
+    case .RID: return fmt.tprintf("ge.Value{{kind = .RID, number = %s}}", name)
     case .BOOL: return fmt.tprintf("ge.ValueBool(%s)", name)
     case .INT: return fmt.tprintf("ge.ValueInt(%s)", name)
     case .FLOAT: return fmt.tprintf("ge.ValueFloat(%s)", name)
@@ -351,7 +361,7 @@ toValue :: proc(kind: Kind, name: string, element: string = "") -> string {
     case .PACKED_INTS: return fmt.tprintf("ge.Value{{kind = .PACKED_INTS, ints = %s}}", name)
     case .PACKED_INTS32: return fmt.tprintf("ge.Value{{kind = .PACKED_INT32S, ints32 = %s}}", name)
     case .PACKED_FLOATS: return fmt.tprintf("ge.Value{{kind = .PACKED_FLOATS, floats = %s}}", name)
-    case .AABB, .TRANSFORM2D, .BASIS, .TRANSFORM3D, .PROJECTION, .PACKED_FLOATS32, .PACKED_VECTOR2S, .PACKED_VECTOR3S, .PACKED_COLORS:
+    case .AABB, .TRANSFORM2D, .BASIS, .TRANSFORM3D, .PROJECTION, .PACKED_FLOATS32, .PACKED_VECTOR2S, .PACKED_VECTOR3S, .PACKED_COLORS, .PACKED_VECTOR4S:
         return fmt.tprintf("ge.Value{{kind = %s, floats32 = %s}}", valueKindName(kind), name)
     case .VECTOR2I, .VECTOR3I, .VECTOR4, .VECTOR4I, .RECT2, .RECT2I, .COLOR, .QUATERNION, .PLANE:
         count, ints, _ := smallOf(kind)
@@ -368,7 +378,7 @@ toValue :: proc(kind: Kind, name: string, element: string = "") -> string {
 fromValue :: proc(kind: Kind) -> string {
     switch kind {
     case .BOOL: return "result.number != 0"
-    case .INT: return "result.number"
+    case .INT, .RID: return "result.number"
     case .FLOAT: return "result.real[0]"
     case .STRING: return "string(result.text)"
     case .VECTOR2: return "[2]f64{result.real[0], result.real[1]}"
@@ -380,13 +390,13 @@ fromValue :: proc(kind: Kind) -> string {
     case .PACKED_INTS: return "result.ints"
     case .PACKED_INTS32: return "result.ints32"
     case .PACKED_FLOATS: return "result.floats"
-    case .AABB, .TRANSFORM2D, .BASIS, .TRANSFORM3D, .PROJECTION, .PACKED_FLOATS32, .PACKED_VECTOR2S, .PACKED_VECTOR3S, .PACKED_COLORS: return "result.floats32"
+    case .AABB, .TRANSFORM2D, .BASIS, .TRANSFORM3D, .PROJECTION, .PACKED_FLOATS32, .PACKED_VECTOR2S, .PACKED_VECTOR3S, .PACKED_COLORS, .PACKED_VECTOR4S: return "result.floats32"
     case .VECTOR2I, .VECTOR3I, .VECTOR4, .VECTOR4I, .RECT2, .RECT2I, .COLOR, .QUATERNION, .PLANE:
         count, ints, _ := smallOf(kind)
         parts: [4]string
         for i in 0 ..< count { parts[i] = fmt.tprintf("i64(result.real[%d])", i) if ints else fmt.tprintf("result.real[%d]", i) }
         return fmt.tprintf("%s{{%s}}", odinType(kind), strings.join(parts[:count], ", ", context.temp_allocator))
-    case .NONE, .OBJECTS, .CALLABLE: return ""
+    case .NONE, .OBJECTS, .CALLABLE, .SIGNAL: return ""
     }
     return ""
 }
@@ -409,9 +419,9 @@ defaultOf :: proc(kind: Kind, text: string) -> string {
         }
         return text if strings.contains(text, ".") else fmt.tprintf("%s.0", text)
     case .STRING: if text == `""` { return text }
-    case .VECTOR2, .VECTOR3, .OBJECT, .OBJECTS, .CALLABLE, .NONE:
+    case .VECTOR2, .VECTOR3, .OBJECT, .OBJECTS, .CALLABLE, .SIGNAL, .RID, .NONE:
     case .VECTOR2I, .VECTOR3I, .VECTOR4, .VECTOR4I, .RECT2, .RECT2I, .COLOR, .QUATERNION, .PLANE, .AABB, .TRANSFORM2D, .BASIS, .TRANSFORM3D, .PROJECTION:
-    case .ARRAY, .DICTIONARY, .VARIANT, .BYTES, .PACKED_INTS, .PACKED_INTS32, .PACKED_FLOATS, .PACKED_FLOATS32, .PACKED_STRINGS, .PACKED_VECTOR2S, .PACKED_VECTOR3S, .PACKED_COLORS:
+    case .ARRAY, .DICTIONARY, .VARIANT, .BYTES, .PACKED_INTS, .PACKED_INTS32, .PACKED_FLOATS, .PACKED_FLOATS32, .PACKED_STRINGS, .PACKED_VECTOR2S, .PACKED_VECTOR3S, .PACKED_COLORS, .PACKED_VECTOR4S:
     }
     return ""
 }
@@ -472,6 +482,9 @@ test_wrappers_are_generated_from_the_dump :: proc(t: ^testing.T) {
     testing.expect(t, timers_ok)
     testing.expect(t, strings.contains(timers, "ObjectConnect :: proc(self: rawptr, signal: string, callable: [2]u64, flags: i64 = 0) -> (i64, bool) {"), "a Callable argument is 16 bytes")
     testing.expect(t, strings.contains(timers, "ge.Value{kind = .CALLABLE, callable = callable}"))
+    areas, areas_ok := Generate(api, {"CollisionObject2D"}, "engine", "..")
+    testing.expect(t, areas_ok)
+    testing.expect(t, strings.contains(areas, "CollisionObject2DGetRid :: proc(self: rawptr) -> (i64, bool) {"), "a RID is its 64 bits")
     fonts, fonts_ok := Generate(api, {"Font"}, "engine", "..")
     testing.expect(t, fonts_ok)
     testing.expect(t, strings.contains(fonts, "FontSetFallbacks :: proc(self: rawptr, fallbacks: []rawptr) -> bool {"), "a typed Array of objects is a slice of objects")
