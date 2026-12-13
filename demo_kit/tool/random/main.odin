@@ -6,6 +6,7 @@
 //     odin run tool/random -- --seed 7 tilemap    this seed (what a failure says)
 //     odin run tool/random -- --jobs 2            at most two processes at a time (else one for every core but two)
 //     odin run tool/random -- --frames 3000       longer runs (1200 frames are 20 seconds of a demo)
+//     odin run tool/random -- --events tilemap    also lists the events (kit.Emit) that the demo's script makes happen and no seed did: what random play does not reach
 //
 // A library may name one package whose file calls it has made harmless, in its demo_common: `RANDOM_ALLOWS :: "immediate_ui/default_style"`, with a comment that says
 // why. Everything else it imports is looked at as before.
@@ -45,7 +46,8 @@ main :: proc() {
     seed, _ := strconv.parse_u64(os.args[1])
     seeds, _ := strconv.parse_uint(os.args[2])
     frames, _ := strconv.parse_uint(os.args[3])
-SETUP    if !kit.RunRandom(demo_common.demos[:], seed, int(seeds), u32(frames)) { os.exit(1) }
+SETUP    if seeds == 0 { kit.PrintScriptEvents(demo_common.demos[:]); return }
+    if !kit.RunRandom(demo_common.demos[:], seed, int(seeds), u32(frames)) { os.exit(1) }
 }
 `
 
@@ -54,11 +56,15 @@ main :: proc() {
     seeds: uint = 1
     frames: uint = 1200
     jobs: uint = uint(max(os.get_processor_core_count() - 2, 1))
+    events: bool
     wanted: [dynamic]string
     arguments: []string = os.args[1:]
     for i := 0; i < len(arguments); i += 1 {
         value: ^uint
         switch arguments[i] {
+        case "--events":
+            events = true
+            continue
         case "--seeds": value = &seeds
         case "--frames": value = &frames
         case "--jobs": value = &jobs
@@ -106,7 +112,7 @@ main :: proc() {
         library.name = name
         append(&played, library)
     }
-    failed: int = playAll(played[:], first_seed, seeds, frames, max(jobs, 1))
+    failed: int = playAll(played[:], first_seed, seeds, frames, max(jobs, 1), events)
     if failed > 0 {
         fmt.printfln("FAILED: %d of %d libraries", failed, len(played))
         os.exit(1)
@@ -115,7 +121,7 @@ main :: proc() {
 }
 
 usage :: proc() -> ! {
-    fmt.println("usage: odin run tool/random -- [--seeds N] [--seed S] [--frames F] [--jobs J] [library...]")
+    fmt.println("usage: odin run tool/random -- [--seeds N] [--seed S] [--frames F] [--jobs J] [--events] [library...]")
     os.exit(1)
 }
 
@@ -202,12 +208,15 @@ Library :: struct {
     runs: int,
     start: time.Tick,
     failed: bool,               // the first failure is printed, the seeds after it are not started
+    known: [dynamic]string,     // --events: "<demo>\t<event>" of the script run, and of the random runs
+    seen: map[string]bool,
 }
 
 // One process: the build of a host, or one seed of it
 Job :: struct {
     library: ^Library,
     build: bool,
+    script: bool,               // --events: the run of the demo's own scripts
     seed: u64,
     process: os.Process,
     log: string,
@@ -217,7 +226,8 @@ Job :: struct {
 OPTIMIZE_FROM :: 4
 
 // Builds every host and runs its seeds, `jobs` processes at a time. Returns how many libraries failed.
-playAll :: proc(libraries: []^Library, first_seed: u64, seeds: uint, frames: uint, jobs: uint) -> (failed: int) {
+playAll :: proc(libraries: []^Library, first_seed: u64, seeds: uint, frames: uint, jobs: uint, events: bool) -> (failed: int) {
+    missed, known: int
     here, _ := os.get_working_directory(context.allocator)
     waiting: [dynamic]Job
     running: [dynamic]Job
@@ -244,22 +254,69 @@ playAll :: proc(libraries: []^Library, first_seed: u64, seeds: uint, frames: uin
             os.remove(job.log)
             output: string = string(data)
             ran: int = strings.count(output, "[DEMO RANDOM]")
-            if err != nil || state.exit_code != 0 || (!job.build && ran == 0) {
+            // the script run is only asked what happens in it: a check that fails there is for the tests of the library to say
+            if err != nil || (!job.script && (state.exit_code != 0 || (!job.build && ran == 0))) {
                 if !library.failed { report(library, job, state.exit_code, output) ; failed += 1 }
                 library.failed = true
                 continue
             }
             if library.failed { continue }
+            if events && !job.build { keepEvents(library, output) }
             if job.build {
                 library.left = seeds
                 // the seeds of a library that is built go first: its line comes out while the others still build
                 for s := int(seeds) - 1; s >= 0; s -= 1 { inject_at(&waiting, 0, Job{library = library, seed = first_seed + u64(s)}) }
-                if seeds > 0 { continue }
+                if events {
+                    inject_at(&waiting, 0, Job{library = library, script = true})
+                    library.left += 1
+                }
+                if library.left > 0 { continue }
             } else {
                 library.runs += ran
                 library.left -= 1
             }
-            if library.left == 0 { fmt.printfln("ok   %-24s %d runs (%.1f s)", library.name, library.runs, time.duration_seconds(time.tick_since(library.start))) }
+            if library.left == 0 {
+                fmt.printfln("ok   %-24s %d runs (%.1f s)", library.name, library.runs, time.duration_seconds(time.tick_since(library.start)))
+                if events {
+                    missed += printMissed(library)
+                    known += len(library.known)
+                }
+            }
+        }
+    }
+    if events { fmt.printfln("events: random play reached %d of the %d that the scripts make happen", known - missed, known) }
+    return
+}
+
+// The event lines of a run (kit.RunRandom, kit.PrintScriptEvents)
+keepEvents :: proc(library: ^Library, output: string) {
+    rest: string = output
+    for line in strings.split_lines_iterator(&rest) {
+        if strings.has_prefix(line, "[DEMO EVENT] ") {
+            library.seen[strings.clone(line[len("[DEMO EVENT] "):])] = true
+        } else if strings.has_prefix(line, "[DEMO KNOWN] ") {
+            append(&library.known, strings.clone(line[len("[DEMO KNOWN] "):]))
+        }
+    }
+}
+
+// The events of the scripts that no seed made happen, a line per demo. Returns how many there are.
+printMissed :: proc(library: ^Library) -> (missed: int) {
+    slice.sort(library.known[:])
+    demo: string
+    names: [dynamic]string
+    for entry, i in library.known {
+        tab: int = strings.index_byte(entry, '\t')
+        if tab < 0 { continue }
+        demo = entry[:tab]
+        if !library.seen[entry] {
+            append(&names, entry[tab + 1:])
+            missed += 1
+        }
+        last: bool = i + 1 == len(library.known) || !strings.has_prefix(library.known[i + 1], entry[:tab + 1])
+        if last && len(names) > 0 {
+            fmt.printfln("     never reached in %q: %s", demo, strings.join(names[:], ", ", context.temp_allocator))
+            clear(&names)
         }
     }
     return
@@ -289,8 +346,9 @@ start :: proc(job: ^Job, here: string, seeds: uint, frames: uint) -> bool {
         command = {"odin", "build", library.host, optimize, fmt.tprintf("-out:%s/random.exe", library.host)}
         job.log = fmt.aprintf("%s/build.log", library.host)
     } else {
-        command = {fmt.tprintf("%s/random.exe", library.host), fmt.tprintf("%d", job.seed), "1", fmt.tprintf("%d", frames)}
-        job.log = fmt.aprintf("%s/run_%d.log", library.host, job.seed)
+        count: string = "0" if job.script else "1"
+        command = {fmt.tprintf("%s/random.exe", library.host), fmt.tprintf("%d", job.seed), count, fmt.tprintf("%d", frames)}
+        job.log = fmt.aprintf("%s/script.log", library.host) if job.script else fmt.aprintf("%s/run_%d.log", library.host, job.seed)
     }
     log_file, open_error := os.open(job.log, {.Write, .Create, .Trunc, .Inheritable}, os.Permissions_Default_File)
     if open_error != nil {
@@ -314,7 +372,9 @@ report :: proc(library: ^Library, job: Job, exit_code: int, output: string) {
     shown: int
     last: string
     for line in lines {
-        if strings.has_prefix(line, "[DEMO RANDOM]") {
+        if strings.has_prefix(line, "[DEMO EVENT]") || strings.has_prefix(line, "[DEMO KNOWN]") {
+            continue
+        } else if strings.has_prefix(line, "[DEMO RANDOM]") {
             last = line
         } else if shown < 12 && line != "" && !strings.contains(line, "COMDAT") {
             if last != "" {
