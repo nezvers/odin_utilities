@@ -33,7 +33,7 @@ Goal: recreate what tmux does as closely as possible (same commands, key binding
 
 ## Order of work
 1. `virtual_terminal` package: emulator + grid with golden tests (recorded outputs of `vttest`-like scripts and real programs, cell dumps compared). Biggest risk, everything depends on it.
-2. `pseudo_terminal` package (POSIX and ConPTY), a `tool/ptyrun` that runs a command in a pty and prints its final grid (drives the emulator tests with real programs).
+2. `terminal_multiplexer/pseudo_terminal` package (POSIX and ConPTY), a `tool/ptyrun` that runs a command in a pty and prints its final grid (drives the emulator tests with real programs).
 3. Layout tree and window model, with tests against tmux numbers.
 4. Command language, targets, options, key tables, formats; `.tmux.conf` source.
 5. Server/client, attach/detach, resize, multiple clients; a single window, then splits, then windows and sessions.
@@ -46,4 +46,4 @@ Goal: recreate what tmux does as closely as possible (same commands, key binding
 - Platform tests: pty on Linux x86_64 (WSL) and ARM64 (QEMU), ConPTY on this Windows machine (a hidden console is enough: no keys needed); macOS is checked with `--cross` only.
 
 ## Where it stands
-Steps 1 to 6 are built: the libraries are `virtual_terminal`, `pseudo_terminal` and `terminal_multiplexer` (programs `terminal_multiplexer/tool/mux`, server and client, and `terminal_multiplexer/tool/mux1`, one process); Windows clients connect over a named pipe. What `terminal_multiplexer` does and does not do is in `terminal_multiplexer/README.md`, what is left in `terminal_ui/TODO.md` (control mode, a few commands, the extras of step 7).
+Steps 1 to 6 are built: the libraries are `virtual_terminal`, `terminal_multiplexer/pseudo_terminal` and `terminal_multiplexer` (programs `terminal_multiplexer/tool/mux`, server and client, and `terminal_multiplexer/tool/mux1`, one process); Windows clients connect over a named pipe. What `terminal_multiplexer` does and does not do is in `terminal_multiplexer/README.md`, what is left in `terminal_ui/TODO.md` (control mode, a few commands, the extras of step 7).
