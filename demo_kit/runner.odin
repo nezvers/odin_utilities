@@ -53,6 +53,7 @@ Runner :: struct {
     repeat: KeyRepeatState,     // the held keys that repeat (Input.keys_repeat)
     record: ^Recorder,          // what is played is written down as a script (record.odin), nil: not
     next_frame: time.Tick,      // a recording by hand keeps to 60 frames a second
+    trace: ^Trace,              // the input is written while it happens (record_file.odin), nil: not
 }
 
 // `demos` has to live as long as the runner. With playing = false the devices drive the demo.
@@ -60,6 +61,7 @@ RunnerInit :: proc(runner: ^Runner, demos: []Demo, backend: ^Backend, first: int
     runner^ = {demos = demos, backend = backend, current = first, show_menu = len(demos) > 1, escape_exits = !DEMO_TEST}      // a test plays Escape itself (a dialog, a menu): it must not close the window
     runner.ctx.backend = backend
     runner.record = RecorderOpen()
+    if len(demos) > 0 { runner.trace = traceOpen(demos[first].name) }
     // a replay is a test with a fixed time step: what is recorded has to be played with the same one
     if runner.record != nil { runner.fixed_delta = 1.0 / 60.0 }
 }
@@ -105,6 +107,7 @@ RunnerStep :: proc(runner: ^Runner) -> bool {
     }
 
     seen: Input = ctx.input         // for a recording, in the coordinates of the demo
+    if runner.trace != nil { traceFrame(runner.trace, ctx, &seen) }        // before the demo: it may not come back
     if demo.update != nil { demo.update(ctx) }
 
     backend.clear(backend, ctx.background)
@@ -380,6 +383,8 @@ runnerCapture :: proc(runner: ^Runner) {
 
 @(private)
 runnerCloseRecorder :: proc(runner: ^Runner) {
+    traceClose(runner.trace)
+    runner.trace = nil
     if runner.record == nil { return }
     RecorderClose(runner.record)
     runner.record = nil

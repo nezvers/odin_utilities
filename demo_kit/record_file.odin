@@ -1,7 +1,7 @@
 #+build !js
 package demo_kit
 
-// Where a recording comes from and goes to (record.odin): the folder of DEMO_RECORD
+// Where a recording comes from and goes to (record.odin): the folder of DEMO_RECORD, and the file of DEMO_TRACE
 
 import "core:fmt"
 import "core:os"
@@ -40,4 +40,47 @@ RecorderSave :: proc(recorder: ^Recorder, ctx: ^Context, name: string) {
         return
     }
     fmt.printfln("[DEMO RECORD] wrote %s: %d frames, %d steps, %d events", path, recorder.frames, recorder.count, events)
+}
+
+// A trace (the environment variable DEMO_TRACE names a file) is the input of a run written while it happens, each frame before the demo sees it: a run that dies,
+// by a panic or a bad index, has what led there on disk. Only input, no Awaits. The file is left open at the end (`script: []kit.Step = {`, the steps): a Wait and
+// the closing brace make a script of it, tool/random adds them.
+Trace :: struct {
+    recorder: Recorder,
+    file: ^os.File,
+}
+
+@(private)
+traceOpen :: proc(demo: string) -> ^Trace {
+    path: string = os.get_env("DEMO_TRACE", context.temp_allocator)
+    if path == "" { return nil }
+    file, err := os.open(path, {.Write, .Create, .Trunc}, os.Permissions_Default_File)
+    if err != nil {
+        fmt.printfln("[DEMO TRACE] cannot write %s: %v", path, err)
+        return nil
+    }
+    trace: ^Trace = new(Trace)
+    trace.file = file
+    RecorderStart(&trace.recorder)
+    trace.recorder.input_only = true
+    fmt.fprintf(file, "// The input of a random run of the demo %q. Paste it over the script of the demo.\nscript: []kit.Step = {{\n", demo)
+    return trace
+}
+
+@(private)
+traceFrame :: proc(trace: ^Trace, ctx: ^Context, input: ^Input) {
+    recorder: ^Recorder = &trace.recorder
+    RecorderFrame(recorder, ctx, input)
+    if recorder.count == 0 { return }
+    builder: strings.Builder = strings.builder_make(context.temp_allocator)
+    for step in recorder.steps[:recorder.count] { recorderStepText(step, &builder) }
+    os.write(trace.file, builder.buf[:])
+    recorder.count, recorder.text_length = 0, 0       // written: a run of any length fits
+}
+
+@(private)
+traceClose :: proc(trace: ^Trace) {
+    if trace == nil { return }
+    os.close(trace.file)
+    free(trace)
 }
