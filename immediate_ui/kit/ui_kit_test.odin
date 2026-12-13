@@ -4,6 +4,7 @@ package ui_kit
 import "core:sync"
 import "core:testing"
 import ui ".."
+import ui_default "../default_style"
 import kit "../../demo_kit"
 
 // The tests run on several threads and two of them rebind the one table of the kit
@@ -179,4 +180,39 @@ test_the_editing_keys_repeat_and_enter_does_not :: proc(t: ^testing.T) {
     testing.expect(t, .DOWN in InputFrom(&ctx).actions)
     ctx.input.keys_repeat = {}
     testing.expect(t, .DOWN not_in InputFrom(&ctx).actions, "held but not repeating this frame: no action")
+}
+
+@(private = "file")
+Corner :: struct {
+    storage: ui.Storage(64, 128, 32, 1024),
+    ctx: ui.Context,
+    painter: ui_default.Painter,
+    style: ui.Style,
+    presses: int,
+}
+
+@(private = "file")
+corner: ^Corner
+
+// One button of the ui in a corner of the screen: nearly every random click misses it
+@(test)
+test_random_input_finds_the_widgets_of_the_ui :: proc(t: ^testing.T) {
+    corner = new(Corner)
+    defer free(corner)
+    demos: [1]kit.Demo = {{
+        name = "corner",
+        init = proc(ctx: ^kit.Context) {
+            PainterInit(&corner.painter)
+            corner.style = ui_default.StyleMake()
+            ui.UiInit(&corner.ctx, &corner.storage, ui_default.Measure, &corner.painter)
+        },
+        draw = proc(ctx: ^kit.Context) {
+            Begin(&corner.ctx, &corner.painter, &corner.style, ctx)
+            if ui.UiButton(&corner.ctx, "go") { corner.presses += 1 }
+            ui.UiEnd(&corner.ctx)
+            ui.UiRender(&corner.ctx)
+        },
+    }}
+    testing.expect(t, kit.RunRandom(demos[:], 1, 1, 600))
+    testing.expectf(t, corner.presses >= 5, "600 frames press the button 5 times or more, they pressed %d", corner.presses)
 }
