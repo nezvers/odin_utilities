@@ -1146,3 +1146,70 @@ test_rules_see_a_demo_that_has_been_started :: proc(t: ^testing.T) {
     report: Report = TestDemo({name = "init", rules = rules[:], script = script[:], init = proc(ctx: ^Context) { initialized = true }}, &backend)
     testing.expect_value(t, report.failed, 0)
 }
+
+// Widgets that change their place, their neighbours and their text between frames: the focus stays with the widget
+@(test)
+test_the_focus_stays_with_a_widget_that_moves :: proc(t: ^testing.T) {
+    sync.mutex_lock(&keys_lock)
+    defer sync.mutex_unlock(&keys_lock)
+    Layout :: struct {
+        top: f32,               // where the first button is
+        inserted: bool,         // a button above the others
+        renamed: bool,          // the second one says something else
+        pressed: string,
+    }
+    @(static) layout: Layout
+    layout = {top = 100}
+    demos: [1]Demo = {{name = "moving", draw = proc(ctx: ^Context) {
+        y: f32 = layout.top
+        row :: proc(ctx: ^Context, y: ^f32, text: string) {
+            if Button(ctx, {20, y^, 100, 28}, text) { layout.pressed = text }
+            y^ += 40
+        }
+        if layout.inserted { row(ctx, &y, "new") }
+        row(ctx, &y, "one")
+        row(ctx, &y, "two" if !layout.renamed else "2")
+        row(ctx, &y, "three")
+    }}}
+    state: HeadlessState
+    backend: Backend
+    HeadlessInit(&backend, &state)
+    runner: Runner
+    RunnerInit(&runner, demos[:], &backend)
+    runner.fixed_delta = 1.0 / 60.0
+    step :: proc(runner: ^Runner, keys: bit_set[Key; u128] = {}) {
+        runner.ctx.input.mouse_position = {600, 500}
+        runner.ctx.input.keys_pressed = keys
+        runner.ctx.input.keys_down = keys
+        RunnerStep(runner)
+        free_all(context.temp_allocator)
+    }
+    // what Space presses now
+    space :: proc(runner: ^Runner) -> string {
+        layout.pressed = ""
+        step(runner, {.SPACE})
+        step(runner)
+        return layout.pressed
+    }
+    for _ in 0 ..< 3 { step(&runner) }
+    step(&runner, {.TAB})
+    step(&runner, {.TAB})
+    step(&runner)
+    testing.expect_value(t, space(&runner), "two")
+    layout.top = 160                                    // everything moved down
+    step(&runner)
+    testing.expect_value(t, space(&runner), "two")
+    layout.top = 120                                    // and up by a row: "three" is where "two" was
+    step(&runner)
+    testing.expect_value(t, space(&runner), "two")
+    layout.inserted, layout.top = true, 80              // a button came above, the others stayed
+    step(&runner)
+    step(&runner)
+    testing.expect_value(t, space(&runner), "two")
+    layout.renamed = true                               // the text changed, in place
+    step(&runner)
+    testing.expect_value(t, space(&runner), "2")
+    step(&runner, {.TAB})                               // Tab goes on from there
+    step(&runner)
+    testing.expect_value(t, space(&runner), "three")
+}
