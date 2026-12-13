@@ -80,9 +80,9 @@ main :: proc() {
             continue
         }
         fmt.printfln("building %s", demo.library)
-        state, _, errors, run_error := os.process_exec({command = {"odin", "build", fmt.tprintf("%s/%s", demo.library, demo.folder), "-o:speed", fmt.tprintf("-out:%s", program)}}, context.temp_allocator)
+        state, said, errors, run_error := os.process_exec({command = {"odin", "build", fmt.tprintf("%s/%s", demo.library, demo.folder), "-o:speed", fmt.tprintf("-out:%s", program)}}, context.temp_allocator)
         if run_error != nil || state.exit_code != 0 {
-            fmt.printfln("  FAIL %s does not build:\n%s", demo.library, strings.trim_space(string(errors)))
+            fmt.printfln("  FAIL %s does not build:\n%s%s", demo.library, strings.trim_space(string(said)), strings.trim_space(string(errors)))
             failed += 1
             continue
         }
