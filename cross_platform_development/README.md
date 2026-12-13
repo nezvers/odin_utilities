@@ -53,6 +53,7 @@ Run `board` first; it needs nothing set up. It offers to download openocd, and f
 - `--target target/stm32f4x.cfg` for another chip than the STM32H7 (a script of openocd), `--under-reset` for a program that takes the debug pins.
 - Nothing is written to the internal flash before a copy of it is in `<tools folder>/backups/`; `flash <that file>` puts it back.
 - A brand new Daisy Seed has no Daisy bootloader. `flash` of a QSPI binary notices that no bootloader answers and offers to install it.
+- A program that watches a running board keeps the probe connected: `SessionOpen`, `SessionRead`, `SessionWrite`, `SessionClose`. openocd stays up as a server, a read takes under a millisecond and does not stop the core; the data cache is not seen through it.
 
 | Seen | Meaning |
 |---|---|
