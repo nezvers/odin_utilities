@@ -13,7 +13,7 @@ odin run tool/cross_dev -- board                    # a board on a debug probe (
 odin run tool/cross_dev -- run program.elf          # a program linked to RAM: loaded and started, the flash untouched
 odin run tool/cross_dev -- flash program.elf        # internal flash through the probe (a copy of what was there is kept)
 odin run tool/cross_dev -- flash firmware.bin       # Daisy Seed: QSPI through the Daisy bootloader on the board's USB, the probe resets the board
-odin run tool/cross_dev -- bootloader               # Daisy Seed: puts the Daisy bootloader on the board through the probe
+odin run tool/cross_dev -- bootloader               # Daisy Seed: puts the Daisy bootloader on the board through the probe (--quick: waits 10 ms, not 2 s)
 odin run tool/cross_dev -- peek 0x20000000 8        # memory of the running chip
 odin run tool/cross_dev -- clock                    # measures the core clock: did the program set it up?
 odin test . -strict-style -vet
@@ -58,6 +58,7 @@ Run `board` first; it needs nothing set up. It offers to download openocd, and f
 | Seen | Meaning |
 |---|---|
 | holding BOOT while pressing RESET, then writing `0x90040000` fails | that is the chip's own bootloader: internal flash only. The Daisy bootloader is RESET, then BOOT while the LED pulses (not needed with a probe) |
+| RESET then BOOT does nothing, the program starts at once | the board has the `--quick` bootloader: its program's own way into the bootloader, a probe, or `bootloader` for the 2 s build again |
 | `flash` of an `.elf` removed the Daisy bootloader | both live in the internal flash; `bootloader` puts it back |
 
 ## In code
