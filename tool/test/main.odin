@@ -31,7 +31,8 @@
 //
 // Run it from odin_utilities. A package is a folder with .odin files; one is tested when it has an @(test) proc. A change in a folder
 // counts for that package and, through the imports (`import x "../ui"`), for every package that uses it, so a change of `ui` also runs
-// `immediate_ui/demo_common`. Exit code 0: all passed (or nothing to run), 1: a test failed or a package did not build, 2: wrong argument.
+// `immediate_ui/demo_common`. A test that builds a package instead of importing it (`"odin", "build", #directory + ".."`, a library for Godot) covers it: it runs when that
+// package changes, also with --direct; a line `// tool/test: covers "../.."` adds what else it is the test of. Exit code 0: all passed (or nothing to run), 1: a test failed or a package did not build, 2: wrong argument.
 package main
 
 import "core:fmt"
@@ -41,6 +42,7 @@ import "core:slice"
 import "core:strconv"
 import "core:strings"
 import "core:sync"
+import "core:testing"
 import "core:thread"
 import "core:time"
 
@@ -58,6 +60,7 @@ Package :: struct {
     dir: string,
     files: [dynamic]string,
     imports: [dynamic]string,            // directories (resolved) of the packages this one imports
+    covers: [dynamic]string,             // the packages this one is the test of without importing them
     vendor: [dynamic]string,             // the "vendor:..." libraries it imports
     has_tests: bool,
 }
@@ -161,18 +164,7 @@ main :: proc() {
         }
     case:
         changed: map[string]bool = changedPackages(since, packages)
-        // the packages that import a changed one, again and again, until nothing is added
-        grew: bool = !direct
-        for grew {
-            grew = false
-            for dir, package_found in packages {
-                if dir in changed { continue }
-                for imported in package_found.imports {
-                    if imported in changed { changed[dir] = true; grew = true; break }
-                }
-            }
-        }
-        for dir in changed {
+        for dir in withDependents(packages, &changed, direct) {
             if dir in packages { append(&affected, dir) }
             if package_found, found := packages[dir]; found && (package_found.has_tests || cross) { selected[dir] = true }
         }
@@ -280,7 +272,31 @@ directoryOf :: proc(path: string) -> string {
     return path[:slash]
 }
 
-// The test marker and the relative imports of one file
+// What has to be tested for the changed packages: those, what covers them (`Package.covers`) and, unless `direct`, what imports or covers any of these, again and again
+withDependents :: proc(packages: map[string]^Package, changed: ^map[string]bool, direct: bool) -> map[string]bool {
+    result: map[string]bool
+    for dir in changed { result[dir] = true }
+    for dir, package_found in packages {
+        for covered in package_found.covers {
+            if covered in changed { result[dir] = true }
+        }
+    }
+    grew: bool = !direct
+    for grew {
+        grew = false
+        for dir, package_found in packages {
+            if dir in result { continue }
+            for used in ([2][]string{package_found.imports[:], package_found.covers[:]}) {
+                for other in used {
+                    if other in result { result[dir] = true; grew = true }
+                }
+            }
+        }
+    }
+    return result
+}
+
+// The test marker, what the tests cover and the relative imports of one file
 scanFile :: proc(package_found: ^Package, path: string) {
     bytes, err := os.read_entire_file(path, context.allocator)
     if err != nil { return }
@@ -288,6 +304,7 @@ scanFile :: proc(package_found: ^Package, path: string) {
     for line in strings.split_lines_iterator(&text) {
         trimmed: string = strings.trim_space(line)
         if strings.has_prefix(line, "@(test)") { package_found.has_tests = true }     // at the start of a line: a mention in a string or a comment is not a test
+        scanCovers(package_found, trimmed)
         if !strings.has_prefix(trimmed, "import ") { continue }
         open: int = strings.index_byte(trimmed, '"')
         close: int = strings.last_index_byte(trimmed, '"')
@@ -296,6 +313,27 @@ scanFile :: proc(package_found: ^Package, path: string) {
         if strings.has_prefix(target, "vendor:") { append(&package_found.vendor, target) }
         if !strings.has_prefix(target, ".") { continue }
         append(&package_found.imports, resolve(package_found.dir, target))
+    }
+}
+
+// The folders that a line says this package tests without an import: built as a program or library from beside the test, or named by the `covers` comment
+scanCovers :: proc(package_found: ^Package, line: string) {
+    BUILD :: "\"odin\", \"build\", #directory + "
+    rest: string
+    if at: int = strings.index(line, BUILD); at >= 0 {
+        rest = line[at + len(BUILD):]
+        if end: int = strings.index_byte(rest[min(1, len(rest)):], '"'); end >= 0 { rest = rest[:end + 2] }      // only the folder, not the flags after it
+    } else if strings.has_prefix(line, "// tool/test: covers ") {
+        rest = line
+    }
+    for {
+        open: int = strings.index_byte(rest, '"')
+        if open < 0 { return }
+        close: int = strings.index_byte(rest[open + 1:], '"')
+        if close < 0 { return }
+        target: string = rest[open + 1:open + 1 + close]
+        if strings.has_prefix(target, ".") { append(&package_found.covers, resolve(package_found.dir, target)) }
+        rest = rest[open + close + 2:]
     }
 }
 
@@ -946,4 +984,31 @@ runBrowserCheck :: proc(name: string, command: []string, working_dir: string) ->
         return false
     }
     return true
+}
+
+@(test)
+test_a_test_that_builds_a_package_runs_when_it_changes :: proc(t: ^testing.T) {
+    context.allocator = context.temp_allocator        // nothing here is kept
+    library: Package = {dir = "lib"}
+    example: Package = {dir = "lib/example"}
+    append(&example.imports, "lib")
+    checks: Package = {dir = "lib/example/checks"}
+    scanCovers(&checks, `build, _ := os.process_exec({command = {"odin", "build", #directory + "..", "-build-mode:dll"}}, context.temp_allocator)`)
+    scanCovers(&checks, `// tool/test: covers "../.."`)
+    scanCovers(&checks, `text: string = "../nothing"`)
+    testing.expect_value(t, len(checks.covers), 2)
+    testing.expect_value(t, checks.covers[0], "lib/example")
+    testing.expect_value(t, checks.covers[1], "lib")
+    packages: map[string]^Package
+    for package_made in ([]^Package{&library, &example, &checks}) { packages[package_made.dir] = package_made }
+    for name in ([]string{"lib", "lib/example"}) {
+        changed: map[string]bool
+        changed[name] = true
+        testing.expectf(t, "lib/example/checks" in withDependents(packages, &changed, true), "direct, %s changed", name)
+        testing.expectf(t, "lib/example/checks" in withDependents(packages, &changed, false), "%s changed", name)
+    }
+    changed: map[string]bool
+    changed["lib"] = true
+    testing.expect(t, "lib/example" not_in withDependents(packages, &changed, true), "direct leaves out what imports")
+    free_all(context.temp_allocator)
 }

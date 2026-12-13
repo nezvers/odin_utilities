@@ -9,6 +9,8 @@ import "core:path/filepath"
 import "core:strings"
 import "core:testing"
 
+// The template is the test of the library too: a change of godot_extension or of its engine wrappers runs this, also when only changed packages are tested.
+// tool/test: covers "../.." "../../engine"
 PROJECT :: #directory + "../godot_project"
 
 @(test)
