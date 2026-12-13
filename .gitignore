@@ -7,7 +7,7 @@ log.txt
 *.a
 *.dll
 *.pdb
-/karl2d/
+/karl2d
 # the templates are one folder level too deep to reach the libraries, these junctions (mklink /J) make them build in place
 /templates/karl2d/
 /templates/viewport_rect/
