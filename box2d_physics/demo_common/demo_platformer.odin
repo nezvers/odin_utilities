@@ -69,6 +69,8 @@ Actor :: struct {
         is_jumping: bool,
         velocity: Vec2,
         remaining_jumps: u32,
+        airborne_frames: u32,   // frames without ground under it
+        fall_speed: f32,        // the fastest downward speed since it left the ground
     },
     values: struct {
         jump_force: f32,
@@ -104,6 +106,8 @@ ACCELERATE :: 600
 DEACCELERATE :: 800
 GRAVITY :: -1000
 JUMP_COUNT :: 2
+LAND_AFTER_FRAMES :: 3
+LAND_MIN_SPEED :: 100
 
 world_ctx: b2_odin.WorldContext
 
@@ -379,6 +383,8 @@ init_actor :: proc(actor: ^Actor, kind: EntityKind, enemy: EntityKind, coin: Ent
     body_def.position = {pos.x, -pos.y - size.y}
     body_def.type = .dynamicBody
     body_def.motionLocks = {angularZ = true}
+    // a recycled contact is not solved again, so PreSolveFcn would not say "grounded" for a player that stands still (and a jump from rest took the air jump)
+    body_def.enableContactRecycling = false
     body_def.name = name
     body_def.userData = rawptr(actor)
     // body_def.gravityScale = 0
@@ -483,6 +489,15 @@ update_actor :: proc(actor: ^Actor) {
     // Gravity
     target_velocity.y += GRAVITY * delta_time
 
+    // a landing: ground again after being in the air (a frame or two without a contact is the solver, not a fall)
+    if actor.state.grounded {
+        if actor.state.airborne_frames > LAND_AFTER_FRAMES && actor.state.fall_speed > LAND_MIN_SPEED { kit.Emit(ctx_now, "land", actor.state.fall_speed) }
+        actor.state.airborne_frames, actor.state.fall_speed = 0, 0
+    } else {
+        actor.state.airborne_frames += 1
+        actor.state.fall_speed = max(actor.state.fall_speed, -velocity.y)
+    }
+
     // Jumping 
     if actor.state.grounded {
         actor.state.remaining_jumps = actor.values.jump_count
@@ -492,6 +507,7 @@ update_actor :: proc(actor: ^Actor) {
                 actor.state.is_jumping = true
                 target_velocity.y = actor.values.jump_force
                 actor.state.remaining_jumps -= 1
+                kit.Emit(ctx_now, "jump")
             }
         } else if actor.state.is_jumping {
             actor.state.is_jumping = false
@@ -504,6 +520,7 @@ update_actor :: proc(actor: ^Actor) {
                 actor.state.is_jumping = true
                 target_velocity.y = actor.values.jump_force
                 actor.state.remaining_jumps -= 1
+                kit.Emit(ctx_now, "double_jump")
             }
         } else if actor.state.is_jumping {
             actor.state.is_jumping = false
@@ -536,6 +553,7 @@ sensor_begin_event :: proc(event: b2.SensorBeginTouchEvent) {
         if visitor.kind == .actor && cast(^Actor)visitor.entity == &player {
             coin.triggered = true
             score += 1
+            kit.Emit(ctx_now, "coin", f32(score))
         }
         break
     case SensorKind.jumpad:
@@ -547,6 +565,7 @@ sensor_begin_event :: proc(event: b2.SensorBeginTouchEvent) {
             velocity.y = JUMP_FORCE * 1.3
             
             b2.Body_SetLinearVelocity(actor.body, velocity)
+            kit.Emit(ctx_now, "jump_pad")
         } else if visitor.kind == .prop {
             prop: ^Props = cast(^Props)visitor.entity
             
@@ -554,6 +573,7 @@ sensor_begin_event :: proc(event: b2.SensorBeginTouchEvent) {
             velocity.y = JUMP_FORCE * 1.3
             
             b2.Body_SetLinearVelocity(prop.body, velocity)
+            kit.Emit(ctx_now, "box_on_pad")
         }
         break
     case SensorKind.ground:
@@ -593,16 +613,32 @@ PreSolveFcn :: proc "c" (shapeIdA, shapeIdB: b2.ShapeId, manifold: ^b2.Manifold,
     }
 }
 script: []kit.Step = {
-    kit.Wait(30),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return b2.World_IsValid(world_ctx.world) && b2.Body_IsValid(player.body) }, "the world and the player exist"),
-    kit.Hold(.D, 40),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return b2.Body_GetPosition(player.body).x > 0 }, "D moves the player to the right"),
-    kit.Hold(.SPACE, 10),
-    kit.Wait(5),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return b2.Body_GetLinearVelocity(player.body).y != 0 }, "space moves the player vertically (a jump)"),
-    kit.Wait(120),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return score >= 0 && score <= len(coins) }, "the score counts coins"),
+    // just under the floor and away from its ends: a player that walked off an end falls past far below
+    kit.Always(proc(ctx: ^kit.Context) -> bool { return player.state.pos.x < 20 || player.state.pos.x > 1260 || player.state.pos.y < 500 || player.state.pos.y > 600 }, "the player does not fall through the floor"),
+    kit.Always(proc(ctx: ^kit.Context) -> bool { return score == kit.EventCount(ctx, "coin") && score <= len(coins) }, "the score is the number of coins that were picked up"),
+    kit.Await(kit.On("land")),
+    // standing still for a second: it is no landing again and again, and the next jump is the first jump
+    kit.Wait(60),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return kit.EventCount(ctx, "land") == 1 }, "one fall, one landing"),
+    kit.Tap(.SPACE),
+    kit.Await(kit.On("jump")),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return kit.EventCount(ctx, "double_jump") == 0 }, "a jump from rest does not take the air jump"),
+    kit.Wait(10),
+    kit.Tap(.SPACE),
+    kit.Await(kit.On("double_jump")),
+    kit.Await(kit.On("land")),
+    // over the jump pad; let go of D in the air and drop on the coin of the second platform
+    kit.KeyDownStep(.D),
+    kit.Await(kit.On("jump_pad")),
+    kit.Await(kit.When(proc(ctx: ^kit.Context) -> bool { return player.state.pos.x >= 460 })),
+    kit.KeyUpStep(.D),
+    kit.Await(kit.On("coin"), kit.On("land")),
+    kit.Wait(60),
+    kit.Tap(.SPACE),
+    kit.Await(kit.On("jump")),
+    kit.Await(kit.On("land")),
     kit.Wait(2),
     kit.Capture("box2d_odin_platformer_end"),
     kit.Wait(1),
+    kit.RandomInput({.A, .D, .SPACE}, 1200),
 }
