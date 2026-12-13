@@ -219,6 +219,7 @@ Player :: struct {
     random: rand.Default_Random_State,
     random_seed: u64,           // of the last RandomInput, 0: none ran
     random_keys: KeySet,        // what it holds now
+    random_keep: u32,           // changes of input that leave the keys as they are (a long press)
     random_left: u32,           // and for how many frames more
     random_buttons: MouseButtons,
     random_again: bool,         // press once more where the last press was: a double click
@@ -436,6 +437,7 @@ PlayerFrame :: proc(player: ^Player, ctx: ^Context, input: ^Input) {
                 player.random_seed = RandomSeed if RandomSeed != 0 else step.seed
                 player.random = rand.create_u64(player.random_seed)
                 player.random_left = 0
+                player.random_keep = 0
                 player.active = true
                 player.wait_left = step.frames - 1
                 extra_delta += playerRandom(player, ctx, step, input)
@@ -531,10 +533,16 @@ playerAim :: proc(player: ^Player, widget: Rect, random: runtime.Random_Generato
 playerRandom :: proc(player: ^Player, ctx: ^Context, step: ^Step, input: ^Input) -> (look: Vec2) {
     random: runtime.Random_Generator = rand.default_random_generator(&player.random)
     if player.random_left == 0 {
-        player.random_keys = {}
-        for key in step.keys {
-            // about a dozen of many keys at a time: all of a keyboard at once would be every shortcut in every frame
-            if rand.float32(random) < min(0.35, 2.0 / f32(max(card(step.keys), 1))) { player.random_keys += {key} }
+        if player.random_keep > 0 {
+            player.random_keep -= 1
+        } else {
+            player.random_keys = {}
+            for key in step.keys {
+                // about a dozen of many keys at a time: all of a keyboard at once would be every shortcut in every frame
+                if rand.float32(random) < min(0.35, 2.0 / f32(max(card(step.keys), 1))) { player.random_keys += {key} }
+            }
+            // now and then they stay for a second or two: walking somewhere takes that long, and keys that change three times a second go nowhere
+            if rand.float32(random) < 0.1 { player.random_keep = u32(6 + rand.int_max(9, random)) }
         }
         player.random_left = u32(1 + rand.int_max(20, random))
         if step.click {
