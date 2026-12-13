@@ -4,6 +4,7 @@
 //
 //   odin run demo_kit/tool/captures                      every library with Capture steps, on raylib
 //   odin run demo_kit/tool/captures -- ui reports        only these libraries
+//   odin run demo_kit/tool/captures -- --update --all    every library, also for replacing the pictures
 //   odin run demo_kit/tool/captures -- --karl2d          also the Karl2D demos (their pictures are separate: raylib and Karl2D draw text differently)
 //   odin run demo_kit/tool/captures -- --update ui       replace the stored pictures of a library with the current frames (look at them, commit what changed)
 //   odin run demo_kit/tool/captures -- --allow-new       a picture that did not exist is written as the new stored picture: that is fine
@@ -32,6 +33,7 @@ Result :: struct {
     new_images: int,
     skipped: int,
     failures: [dynamic]string,          // "capture imgui_modal: 8715 of 921600 pixels differ ..."
+    unlisted: int,                      // failures that a demo counted and did not list (MAX_FAILURES)
     error: string,                      // the program did not run, or ended without a report
     display: string,                    // where the window was: "<display name>, scale 1.00, window 1280 x 720"
 }
@@ -41,6 +43,7 @@ main :: proc() {
     karl2d: bool
     update: bool
     allow_new: bool
+    all: bool
     monitor: string
     vector_text: string                 // "slug" or "scanline": the text is drawn by the font library (the pictures are stored apart)
     arguments: []string = os.args[1:]
@@ -65,10 +68,12 @@ main :: proc() {
             karl2d = true
         case "--update":
             update = true
+        case "--all":
+            all = true
         case "--allow-new":
             allow_new = true
         case "--help", "-h":
-            fmt.println("captures [--karl2d] [--vector-text slug|scanline] [--update] [--allow-new] [--monitor name] [library...]   (see the top of demo_kit/tool/captures/main.odin)")
+            fmt.println("captures [--karl2d] [--vector-text slug|scanline] [--update] [--allow-new] [--all] [--monitor name] [library...]   (see the top of demo_kit/tool/captures/main.odin)")
             return
         case:
             if strings.has_prefix(argument, "--") {
@@ -79,12 +84,12 @@ main :: proc() {
         }
     }
     choose_display(monitor)
-    if update && len(libraries) == 0 {
-        fmt.eprintln("captures: --update replaces stored pictures: name the libraries (captures --update ui)")
+    if update && len(libraries) == 0 && !all {
+        fmt.eprintln("captures: --update replaces stored pictures: name the libraries (captures --update ui) or say --all")
         os.exit(2)
     }
     if len(libraries) == 0 {
-        libraries = find_libraries()
+        find_libraries(".", 1, &libraries)
     }
     if len(libraries) == 0 {
         fmt.eprintln("captures: no library with Capture steps found (run it from the odin_utilities folder)")
@@ -98,10 +103,11 @@ main :: proc() {
             program: string = fmt.tprintf("%s/demo_%s", library, backend)
             if !os.is_directory(program) { continue }
             result: Result = run(library, backend, program, update, vector_text)
-            fmt.printfln("%-14s %-7s %d compared, %d new, %d failed%s%s", library, backend, result.compared, result.new_images, len(result.failures), fmt.tprintf("  on %s", result.display) if result.display != "" else "", fmt.tprintf("  ERROR: %s", result.error) if result.error != "" else "")
+            fmt.printfln("%-14s %-7s %d compared, %d new, %d failed%s%s", library, backend, result.compared, result.new_images, len(result.failures) + result.unlisted, fmt.tprintf("  on %s", result.display) if result.display != "" else "", fmt.tprintf("  ERROR: %s", result.error) if result.error != "" else "")
             for failure in result.failures {
                 fmt.printfln("    %s", failure)
             }
+            if result.unlisted > 0 { fmt.printfln("    and %d more", result.unlisted) }
             if len(result.failures) > 0 || result.error != "" { failed = true }
             if result.new_images > 0 && !update { created = true }
         }
@@ -117,25 +123,30 @@ main :: proc() {
     fmt.println("\nevery picture is as stored")
 }
 
-// The libraries whose demo scripts hold Capture steps: a folder with demo_common/ that has a `Capture("` in one of its files.
-find_libraries :: proc() -> (libraries: [dynamic]string) {
-    handle, open_error := os.open(".")
-    if open_error != nil { return }
-    entries, _ := os.read_dir(handle, 512, context.allocator)
+// The libraries whose demo scripts hold Capture steps: a folder with demo_common/ that has a `Capture("` or `CaptureIn("` in one of its files, also one folder down
+// (spacetimedb/arena).
+find_libraries :: proc(folder: string, deeper: int, libraries: ^[dynamic]string) {
+    entries, read_error := os.read_all_directory_by_path(folder, context.allocator)
+    if read_error != nil { return }
     for entry in entries {
-        if entry.type != .Directory { continue }
-        folder: string = fmt.tprintf("%s/demo_common", entry.name)
-        files, read_error := os.read_all_directory_by_path(folder, context.temp_allocator)
-        if read_error != nil { continue }
-        found: bool
+        if entry.type != .Directory || strings.has_prefix(entry.name, ".") { continue }
+        path: string = strings.clone(entry.name) if folder == "." else fmt.aprintf("%s/%s", folder, entry.name)
+        demos: string = fmt.tprintf("%s/demo_common", path)
+        if !os.is_directory(demos) {
+            if deeper > 0 { find_libraries(path, deeper - 1, libraries) }
+            continue
+        }
+        files, demos_error := os.read_all_directory_by_path(demos, context.temp_allocator)
+        if demos_error != nil { continue }
         for file in files {
             if !strings.has_suffix(file.name, ".odin") { continue }
-            data, err := os.read_entire_file(fmt.tprintf("%s/%s", folder, file.name), context.temp_allocator)
-            if err == nil && strings.contains(string(data), "Capture(\"") { found = true }
+            data, err := os.read_entire_file(fmt.tprintf("%s/%s", demos, file.name), context.temp_allocator)
+            if err == nil && (strings.contains(string(data), "Capture(\"") || strings.contains(string(data), "CaptureIn(\"")) {
+                append(libraries, path)
+                break
+            }
         }
-        if found { append(&libraries, strings.clone(entry.name)) }
     }
-    return
 }
 
 // One demo program of one library: its output says how many pictures were compared and which failed.
@@ -166,6 +177,8 @@ run :: proc(library: string, backend: string, program: string, update: bool, vec
             result.skipped += number_after(body, "), ")
         case strings.has_prefix(body, "failed on frame") && strings.contains(body, "capture "):
             append(&result.failures, strings.clone(body[strings.index(body, "capture "):]))
+        case strings.has_suffix(body, "more failures not listed"):
+            result.unlisted += number_after(body, "and ")
         }
     }
     if state.exit_code != 0 && len(result.failures) == 0 {
