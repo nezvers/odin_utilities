@@ -14,6 +14,7 @@ demo_hover: kit.Demo = {
     update = hoverUpdate,
     draw = hoverDraw,
     script = hoverScript,
+    rules = hoverRules,
 }
 
 // Circles of random size at random places. The tree is rebuilt every frame with the bounding box of every live circle (the item is its slot); the circle itself is the narrow phase.
@@ -46,6 +47,7 @@ hover_picked: ^Circle                // the circle under the mouse
 hover_candidates: int                // boxes under the mouse: what the tree made of the whole set
 hover_show_tree: bool
 hover_target: qt.Vec2                // where the script points the mouse
+hover_mouse: qt.Vec2                 // the mouse of the last update
 
 hoverCount :: proc() -> int {
     return hover_alive
@@ -132,6 +134,7 @@ hoverFind :: proc(point: qt.Vec2) -> (found: ^Circle, candidates: int) {
 
 hoverUpdate :: proc(ctx: ^kit.Context) {
     mouse: qt.Vec2 = ctx.input.mouse_position
+    hover_mouse = mouse
     if !ctx.ui_hover {
         if kit.MousePressed(&ctx.input, .LEFT) {
             radius: f32 = CIRCLE_RADIUS_MIN + rand.float32(hover_random) * (CIRCLE_RADIUS_MAX - CIRCLE_RADIUS_MIN)
@@ -185,6 +188,24 @@ hoverAim :: proc(ctx: ^kit.Context) -> bool {
         }
     }
     return false
+}
+
+// The count of live circles is right, all of them are in the tree, and what is picked is the topmost circle that holds the mouse
+hoverRight :: proc(ctx: ^kit.Context) -> bool {
+    alive: int
+    for circle in hover_circles[:hover_used] { if circle.alive { alive += 1 } }
+    if alive != hover_alive || qt.QuadtreeLen(&hover_tree) != hover_alive { return false }
+    if ctx.frame == 0 || hover_candidates >= 64 { return true }      // no update yet; more boxes under the mouse than are asked for
+    topmost: ^Circle
+    for &circle in hover_circles[:hover_used] {
+        offset: qt.Vec2 = hover_mouse - circle.center
+        if circle.alive && offset.x * offset.x + offset.y * offset.y <= circle.radius * circle.radius { topmost = &circle }
+    }
+    return topmost == hover_picked
+}
+
+hoverRules: []kit.Step = {
+    kit.Always(hoverRight, "the tree holds the live circles and the one under the mouse is picked"),
 }
 
 hoverScript: []kit.Step = {

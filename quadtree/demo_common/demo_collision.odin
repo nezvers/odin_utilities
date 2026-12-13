@@ -14,6 +14,7 @@ demo_collision: kit.Demo = {
     update = collisionUpdate,
     draw = collisionDraw,
     script = collisionScript,
+    rules = collisionRules,
 }
 
 // The same as the demo of grid_collision_map: walls are cells of 16 x 16 on a window of 1280 x 720, the player is a box that slides along them. The difference is the broad phase: a quadtree that is
@@ -123,7 +124,8 @@ collisionEdit :: proc(ctx: ^kit.Context) {
     if in_grid && kit.MouseDown(&ctx.input, .RIGHT) { collision_walls[cell] = false }
 
     if kit.MousePressed(&ctx.input, .MIDDLE) || kit.KeyPressed(&ctx.input, .E) {
-        // Place the player centered on the mouse where it does not overlap walls (the tree of the last frame is still the one of the walls)
+        // Place the player centered on the mouse where it does not overlap walls. The tree is built again first: a wall painted in this frame is not in the last one
+        collisionRebuild()
         rect: qt.Rect = {mouse_position.x - PLAYER_SIZE.x * 0.5, mouse_position.y - PLAYER_SIZE.y * 0.5, PLAYER_SIZE.x, PLAYER_SIZE.y}
         if qt.QuadtreeQuery(&collision_tree, rect, collision_buffer[:]) == 0 { collision_player = rect }
     }
@@ -140,6 +142,18 @@ collisionDraw :: proc(ctx: ^kit.Context) {
     nodes, links := qt.QuadtreeUsage(&collision_tree)
     kit.DrawText(ctx, "quadtree collision: LMB paint wall, RMB erase, MMB or E place player, WASD move, G tree", {10, 10}, 20, kit.BLACK)
     kit.DrawText(ctx, fmt.tprintf("walls = %v (tree rebuilt every frame), nodes = %v, links = %v", collision_wall_count, nodes, links), {10, 36}, 20, kit.DARK_GRAY)
+}
+
+collisionRight :: proc(ctx: ^kit.Context) -> bool {
+    if qt.QuadtreeLen(&collision_tree) != collision_wall_count { return false }
+    for wall, index in collision_walls {
+        if wall && qt.RectOverlaps(cellRect(index), collision_player) { return false }
+    }
+    return true
+}
+
+collisionRules: []kit.Step = {
+    kit.Always(collisionRight, "the tree holds the walls and the player is in none"),
 }
 
 collisionScript: []kit.Step = {
@@ -166,5 +180,11 @@ collisionScript: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return abs(collision_player.x - 296) < 0.01 }, "middle click puts the player on the mouse"),
     kit.Wait(2),
     kit.Capture("collision_wall"),
+    kit.Wait(1),
+    // paint and place in the same frame: the wall that was just painted counts
+    kit.MoveTo({200, 200}),
+    kit.MouseDownStep(.LEFT),
+    kit.Tap(.E),
+    kit.MouseUpStep(.LEFT),
     kit.Wait(1),
 }
