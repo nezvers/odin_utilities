@@ -59,3 +59,20 @@ test_fabrik_pull_passes :: proc(t: ^testing.T) {
     testing.expect_value(t, points[2], [2]f32{4, 4})
     testing.expect(t, chain_lengths_hold(points[:], lengths[:]))
 }
+
+@(test)
+test_a_chain_pulled_onto_one_of_its_points_stays_whole :: proc(t: ^testing.T) {
+    points: [4][2]f32 = {{0, 0}, {10, 0}, {20, 0}, {30, 0}}
+    lengths: [3]f32
+    total: f32 = FabrikLengths(points[:], lengths[:])
+    chain :: proc(points: [][2]f32) -> (sum: f32) {
+        for i in 0 ..< len(points) - 1 { sum += Vec2Mag(points[i + 1] - points[i]) }
+        return
+    }
+    FabrikPullBack(points[:], lengths[:], points[1])
+    testing.expect(t, abs(chain(points[:]) - total) < 0.001)         // false for NaN
+    FabrikPullFront(points[:], lengths[:], points[2])
+    testing.expect(t, abs(chain(points[:]) - total) < 0.001)
+    Fabrik(points[:], lengths[:], points[0], 4, 0.01)                // reach for the own root
+    testing.expect(t, abs(chain(points[:]) - total) < 0.001)
+}
