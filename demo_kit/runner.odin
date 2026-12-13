@@ -268,6 +268,34 @@ TestQueueStep :: proc(queue: ^TestQueue, demos: []Demo, backend: ^Backend, steps
     return queue.done
 }
 
+// Plays every demo with input that nobody thought of instead of its script, `seeds` times each (tool/random): what it finds is a panic, so a line is printed before each
+// run to say which it was. False when a run did not end.
+RunRandom :: proc(demos: []Demo, seed: u64, seeds: int, frames: u32) -> bool {
+    keys: KeySet
+    for key in Key {
+        if key != .None { keys += {key} }
+    }
+    state: HeadlessState
+    backend: Backend
+    HeadlessInit(&backend, &state)
+    passed: bool = true
+    for demo in demos {
+        for i in 0 ..< seeds {
+            fmt.printfln("[DEMO RANDOM] demo %q seed %d, %d frames", demo.name, seed + u64(i), frames)
+            script: [1]Step = {RandomInput(keys, frames, look = 40, click = true, seed = seed + u64(i))}
+            random: Demo = demo
+            random.script = script[:]
+            report: Report = TestDemo(random, &backend)
+            if !report.finished {
+                fmt.println("the run did not end")
+                passed = false
+            }
+            free_all(context.temp_allocator)
+        }
+    }
+    return passed
+}
+
 // Every demo of a library, one after the other. The sum of the reports, and the first failures with the frame of their demo
 TestAll :: proc(demos: []Demo, backend: ^Backend, max_frames: int = 36000) -> (total: Report) {
     total.finished = true

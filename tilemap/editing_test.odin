@@ -146,3 +146,20 @@ test_drag_tiles_ignores_empty_selection :: proc(t: ^testing.T) {
     testing.expect_value(t, dragged.size, vec2i{0, 0})
     testing.expect_value(t, TilemapGetTile(&tilemap, {1, 1}), TileID(5))
 }
+
+// The selection can be made while the drag button is held, and be larger than the map and its buffer
+@(test)
+test_drag_tiles_places_nothing_it_did_not_pick_up :: proc(t: ^testing.T) {
+    buffer: [24]TileID
+    tilemap: Tilemap = make_edit_map(buffer[:])
+    TilemapSetTile(&tilemap, {1, 1}, 5)
+    drag_buffer: [4]TileID
+    dragged: Tilemap
+    drag_start: vec2i
+    selection: recti = {0, 0, 20, 20}
+
+    DragTiles(&tilemap, &dragged, {20, 20}, &drag_start, &selection, .HOLD, true, true, drag_buffer[:])
+    DragTiles(&tilemap, &dragged, {68, 20}, &drag_start, &selection, .RELEASE, true, true, drag_buffer[:])
+    testing.expect_value(t, TilemapGetTile(&tilemap, {1, 1}), TileID(5))
+    testing.expect_value(t, selection.w, i32(20))
+}

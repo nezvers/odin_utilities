@@ -142,7 +142,7 @@ Never :: proc "contextless" (name: string, message: string) -> Step { return {ki
 Always :: proc "contextless" (check: proc(ctx: ^Context) -> bool, message: string) -> Step { return {kind = .ALWAYS, check = check, text = message} }
 
 // Plays for `frames` frames with input that nobody thought of: `keys` are held and let go at random, the mouse moves by up to `look` pixels a frame and, with `click`,
-// the left button is pressed now and then. The same seed plays the same input; a failure says the seed, and DEMO_SEED (a define or the environment) replaces it, to try
+// the pointer goes to places of the screen, presses and drags there, turns the wheel and types. The same seed plays the same input; a failure says the seed, and DEMO_SEED (a define or the environment) replaces it, to try
 // others. What has to stay true is said by Always and Never steps before it.
 RandomInput :: proc "contextless" (keys: KeySet, frames: u32, look: f32 = 0, click: bool = false, seed: u64 = 1) -> Step {
     return {kind = .RANDOM, keys = keys, frames = frames, amount = look, click = click, seed = seed}
@@ -220,6 +220,8 @@ Player :: struct {
     random_seed: u64,           // of the last RandomInput, 0: none ran
     random_keys: KeySet,        // what it holds now
     random_left: u32,           // and for how many frames more
+    random_buttons: MouseButtons,
+    random_target: Vec2,        // where its pointer is going
 }
 
 PlayerStart :: proc(player: ^Player, script: []Step) {
@@ -289,10 +291,11 @@ PlayerFrame :: proc(player: ^Player, ctx: ^Context, input: ^Input) {
     } else if player.active && player.script[player.index - 1].kind == .RANDOM {
         step: ^Step = &player.script[player.index - 1]
         if player.wait_left > 0 {
-            extra_delta += playerRandom(player, ctx, step)
+            extra_delta += playerRandom(player, ctx, step, input)
             player.wait_left -= 1
         } else {
             player.held_keys -= step.keys
+            if step.click { player.held_buttons -= {.LEFT, .RIGHT} }
             player.active = false
             skip_steps = true
         }
@@ -423,7 +426,7 @@ PlayerFrame :: proc(player: ^Player, ctx: ^Context, input: ^Input) {
                 player.random_left = 0
                 player.active = true
                 player.wait_left = step.frames - 1
-                extra_delta += playerRandom(player, ctx, step)
+                extra_delta += playerRandom(player, ctx, step, input)
             }
         }
     }
@@ -490,23 +493,36 @@ playerAwait :: proc(player: ^Player, ctx: ^Context, step: ^Step) -> bool {
     return true
 }
 
-// The input of one frame of a RandomInput step: what it holds goes into the held keys, the movement of the mouse comes back
+// The input of one frame of a RandomInput step: what it holds goes into the held keys and buttons, the movement of a captured mouse comes back
 @(private)
-playerRandom :: proc(player: ^Player, ctx: ^Context, step: ^Step) -> (look: Vec2) {
+playerRandom :: proc(player: ^Player, ctx: ^Context, step: ^Step, input: ^Input) -> (look: Vec2) {
     random: runtime.Random_Generator = rand.default_random_generator(&player.random)
     if player.random_left == 0 {
         player.random_keys = {}
         for key in step.keys {
-            if rand.float32(random) < 0.35 { player.random_keys += {key} }
+            // about a dozen of many keys at a time: all of a keyboard at once would be every shortcut in every frame
+            if rand.float32(random) < min(0.35, 2.0 / f32(max(card(step.keys), 1))) { player.random_keys += {key} }
         }
         player.random_left = u32(1 + rand.int_max(20, random))
+        if step.click {
+            player.random_buttons = {}
+            if rand.float32(random) < 0.4 { player.random_buttons += {.LEFT} }
+            if rand.float32(random) < 0.05 { player.random_buttons += {.RIGHT} }
+            player.random_target = {rand.float32(random) * ctx.screen.x, rand.float32(random) * ctx.screen.y}
+            // half of the time it is there at once (a click somewhere), else it moves there (a drag)
+            if rand.float32(random) < 0.5 { player.mouse_position = player.random_target }
+        }
     }
     player.random_left -= 1
     player.held_keys = player.held_keys - step.keys + player.random_keys
-    if step.click && rand.float32(random) < 0.03 {
-        player.mouse_position = ctx.screen * 0.5
-        player.held_buttons += {.LEFT}
-        player.release_buttons_next += {.LEFT}
+    if step.click {
+        player.mouse_position += (player.random_target - player.mouse_position) * 0.2
+        player.held_buttons = player.held_buttons - {.LEFT, .RIGHT} + player.random_buttons
+        if rand.float32(random) < 0.03 { input.mouse_wheel += rand.float32_range(-3, 3, random) }
+        if rand.float32(random) < 0.03 {
+            input.text[0] = u8(' ' + rand.int_max(95, random))
+            input.text_count = 1
+        }
     }
     if step.amount > 0 {
         look = {rand.float32_range(-step.amount, step.amount, random), rand.float32_range(-step.amount, step.amount, random)}
