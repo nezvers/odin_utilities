@@ -13,3 +13,14 @@ RecorderClose :: proc(recorder: ^Recorder) {}
 
 @(private)
 RecorderSave :: proc(recorder: ^Recorder, ctx: ^Context, name: string) {}
+
+Trace :: struct {}
+
+@(private)
+traceOpen :: proc(demo: string) -> ^Trace { return nil }
+
+@(private)
+traceFrame :: proc(trace: ^Trace, ctx: ^Context, input: ^Input) {}
+
+@(private)
+traceClose :: proc(trace: ^Trace) {}

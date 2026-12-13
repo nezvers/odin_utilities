@@ -32,6 +32,7 @@ Recorder :: struct {
     buttons: MouseButtons,
     position: Vec2,
     sequence: u32,              // events up to here are in the steps
+    input_only: bool,           // no Await or check for what happened: a trace (below)
 }
 
 // Begin a recording (again): at the start of a demo
@@ -73,7 +74,7 @@ RecorderFrame :: proc(recorder: ^Recorder, ctx: ^Context, input: ^Input, skip_ke
     recorder.frames += 1
     recorder.pending += 1
     recorder.pending -= min(taps, recorder.pending)     // a tap is a wait of its own
-    recordEvents(recorder, ctx)
+    if !recorder.input_only { recordEvents(recorder, ctx) }
 }
 
 // The end: what is left of the waiting, and how often each event happened. The steps are a script then.
@@ -90,35 +91,40 @@ RecorderFinish :: proc(recorder: ^Recorder, ctx: ^Context) -> []Step {
 // The steps as Odin source, for the file of a demo
 RecorderText :: proc(recorder: ^Recorder, builder: ^strings.Builder) {
     fmt.sbprint(builder, "script: []kit.Step = {\n")
-    for &step in recorder.steps[:recorder.count] {
-        fmt.sbprint(builder, "    ")
-        #partial switch step.kind {
-        case .WAIT: fmt.sbprintf(builder, "kit.Wait(%d)", step.frames)
-        case .KEY_DOWN: fmt.sbprintf(builder, "kit.KeyDownStep(.%v)", step.key)
-        case .KEY_UP: fmt.sbprintf(builder, "kit.KeyUpStep(.%v)", step.key)
-        case .PAD_TAP: fmt.sbprintf(builder, "kit.PadTap(.%v)", step.pad)
-        case .MOUSE_MOVE: fmt.sbprintf(builder, "kit.MoveTo({{%v, %v}})", step.position.x, step.position.y)
-        case .MOUSE_DELTA: fmt.sbprintf(builder, "kit.LookBy({{%v, %v}})", step.position.x, step.position.y)
-        case .MOUSE_DOWN: fmt.sbprintf(builder, "kit.MouseDownStep(.%v)", step.button)
-        case .MOUSE_UP: fmt.sbprintf(builder, "kit.MouseUpStep(.%v)", step.button)
-        case .WHEEL: fmt.sbprintf(builder, "kit.Scroll(%v)", step.amount)
-        case .TEXT: fmt.sbprintf(builder, "kit.Type(%q)", step.text)
-        case .CHECK_COUNT: fmt.sbprintf(builder, "kit.CheckCount(%q, %d)", step.conds[0].event, step.conds[0].count)
-        case .AWAIT:
-            fmt.sbprint(builder, "kit.Await(")
-            for cond, i in step.conds[:step.cond_count] {
-                if i > 0 { fmt.sbprint(builder, ", ") }
-                if cond.count == 1 {
-                    fmt.sbprintf(builder, "kit.On(%q)", cond.event)
-                } else {
-                    fmt.sbprintf(builder, "kit.On(%q, count = %d)", cond.event, cond.count)
-                }
-            }
-            fmt.sbprint(builder, ")")
-        }
-        fmt.sbprint(builder, ",\n")
-    }
+    for step in recorder.steps[:recorder.count] { recorderStepText(step, builder) }
     fmt.sbprint(builder, "}\n")
+}
+
+// One step as a line of the script
+@(private)
+recorderStepText :: proc(step: Step, builder: ^strings.Builder) {
+    step: Step = step       // (an array of a parameter cannot be sliced)
+    fmt.sbprint(builder, "    ")
+    #partial switch step.kind {
+    case .WAIT: fmt.sbprintf(builder, "kit.Wait(%d)", step.frames)
+    case .KEY_DOWN: fmt.sbprintf(builder, "kit.KeyDownStep(.%v)", step.key)
+    case .KEY_UP: fmt.sbprintf(builder, "kit.KeyUpStep(.%v)", step.key)
+    case .PAD_TAP: fmt.sbprintf(builder, "kit.PadTap(.%v)", step.pad)
+    case .MOUSE_MOVE: fmt.sbprintf(builder, "kit.MoveTo({{%v, %v}})", step.position.x, step.position.y)
+    case .MOUSE_DELTA: fmt.sbprintf(builder, "kit.LookBy({{%v, %v}})", step.position.x, step.position.y)
+    case .MOUSE_DOWN: fmt.sbprintf(builder, "kit.MouseDownStep(.%v)", step.button)
+    case .MOUSE_UP: fmt.sbprintf(builder, "kit.MouseUpStep(.%v)", step.button)
+    case .WHEEL: fmt.sbprintf(builder, "kit.Scroll(%v)", step.amount)
+    case .TEXT: fmt.sbprintf(builder, "kit.Type(%q)", step.text)
+    case .CHECK_COUNT: fmt.sbprintf(builder, "kit.CheckCount(%q, %d)", step.conds[0].event, step.conds[0].count)
+    case .AWAIT:
+        fmt.sbprint(builder, "kit.Await(")
+        for cond, i in step.conds[:step.cond_count] {
+            if i > 0 { fmt.sbprint(builder, ", ") }
+            if cond.count == 1 {
+                fmt.sbprintf(builder, "kit.On(%q)", cond.event)
+            } else {
+                fmt.sbprintf(builder, "kit.On(%q, count = %d)", cond.event, cond.count)
+            }
+        }
+        fmt.sbprint(builder, ")")
+    }
+    fmt.sbprint(builder, ",\n")
 }
 
 @(private)
