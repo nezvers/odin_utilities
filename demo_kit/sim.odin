@@ -493,6 +493,22 @@ playerAwait :: proc(player: ^Player, ctx: ^Context, step: ^Step) -> bool {
     return true
 }
 
+// A press on a widget and a drag inside of it (a slider). The button is let go first when it is still down: a press is what widgets react to.
+@(private)
+playerAim :: proc(player: ^Player, widget: Rect, random: runtime.Random_Generator) {
+    if .LEFT in player.random_buttons {
+        player.random_buttons = {}
+        return
+    }
+    rect: Rect = widget
+    // sometimes under it: the rows of an open Dropdown are there
+    if rand.float32(random) < 0.25 { rect.y += rect.w * f32(1 + rand.int_max(6, random)) }
+    player.random_buttons = {.LEFT}
+    player.mouse_position = {rect.x + rand.float32(random) * rect.z, rect.y + rand.float32(random) * rect.w}
+    player.random_target = {rect.x + rand.float32(random) * rect.z, player.mouse_position.y}
+    player.random_left = min(player.random_left, 8)
+}
+
 // The input of one frame of a RandomInput step: what it holds goes into the held keys and buttons, the movement of a captured mouse comes back
 @(private)
 playerRandom :: proc(player: ^Player, ctx: ^Context, step: ^Step, input: ^Input) -> (look: Vec2) {
@@ -505,12 +521,18 @@ playerRandom :: proc(player: ^Player, ctx: ^Context, step: ^Step, input: ^Input)
         }
         player.random_left = u32(1 + rand.int_max(20, random))
         if step.click {
-            player.random_buttons = {}
-            if rand.float32(random) < 0.4 { player.random_buttons += {.LEFT} }
-            if rand.float32(random) < 0.05 { player.random_buttons += {.RIGHT} }
-            player.random_target = {rand.float32(random) * ctx.screen.x, rand.float32(random) * ctx.screen.y}
-            // half of the time it is there at once (a click somewhere), else it moves there (a drag)
-            if rand.float32(random) < 0.5 { player.mouse_position = player.random_target }
+            widgets: []Rect = guiWidgets(ctx)
+            // a widget is a small part of the screen: without aiming at them they are next to never pressed
+            if len(widgets) > 0 && rand.float32(random) < 0.5 {
+                playerAim(player, widgets[rand.int_max(len(widgets), random)], random)
+            } else {
+                player.random_buttons = {}
+                if rand.float32(random) < 0.4 { player.random_buttons += {.LEFT} }
+                if rand.float32(random) < 0.05 { player.random_buttons += {.RIGHT} }
+                player.random_target = {rand.float32(random) * ctx.screen.x, rand.float32(random) * ctx.screen.y}
+                // half of the time it is there at once (a click somewhere), else it moves there (a drag)
+                if rand.float32(random) < 0.5 { player.mouse_position = player.random_target }
+            }
         }
     }
     player.random_left -= 1

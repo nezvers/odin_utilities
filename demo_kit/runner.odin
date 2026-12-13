@@ -363,6 +363,7 @@ runnerStartDemo :: proc(runner: ^Runner) {
     runner.ctx.background = RAY_WHITE
     runner.ctx.ui_focus_external = false         // the new demo says so itself when its gui has a focus
     runner.ctx.events = {}                       // what the demo before said happened, and who listened to it
+    guiReset()
     if runner.record != nil { RecorderStart(runner.record) }
     demo: ^Demo = &runner.demos[runner.current]
     if demo.init != nil { demo.init(&runner.ctx) }

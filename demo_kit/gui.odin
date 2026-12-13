@@ -51,6 +51,21 @@ guiHasFocus :: proc() -> bool {
     return false
 }
 
+// The widgets that were drawn in the last frame: random input aims at them
+@(private = "package")
+guiWidgets :: proc(ctx: ^Context) -> []Rect {
+    if gui_frame < ctx.frame - 1 || gui_frame > ctx.frame { return nil }
+    return gui_order[:gui_count]
+}
+
+// Another demo starts: the widgets and the focus of the one before are gone
+@(private = "package")
+guiReset :: proc() {
+    gui_frame, gui_count, gui_previous_count = -1, 0, 0
+    gui_has_focus, gui_activate = false, false
+    gui_active_rect = {}
+}
+
 // Registers a widget in this frame (the first call of a frame also moves the focus for a Tab). True when it has the focus.
 @(private="file")
 guiRegister :: proc(ctx: ^Context, rect: Rect) -> bool {
