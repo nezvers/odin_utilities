@@ -15,7 +15,7 @@ ShapeKind :: enum u8 {
     SEGMENT,
 }
 
-// A query shape. `rect` is the bounding rectangle (the nodes of rectangle and point queries are picked with it), `a` the start and `d` the vector of a segment
+// A query shape. `rect` is the bounding rectangle (the nodes are picked with it; a segment's is grown by `pad`), `a` the start and `d` the vector of a segment
 @(private)
 Probe :: struct {
     kind: ShapeKind,
@@ -45,7 +45,8 @@ probeCircle :: proc(center: Vec2, radius: f32) -> Probe {
 @(private)
 probeSegment :: proc(a: Vec2, b: Vec2) -> Probe {
     extent: f32 = max(1, abs(a.x), abs(a.y), abs(b.x), abs(b.y))
-    return {kind = .SEGMENT, a = a, d = b - a, pad = extent * 1e-5, rect = {min(a.x, b.x), min(a.y, b.y), abs(b.x - a.x), abs(b.y - a.y)}}
+    pad: f32 = extent * 1e-5
+    return {kind = .SEGMENT, a = a, d = b - a, pad = pad, rect = {min(a.x, b.x) - pad, min(a.y, b.y) - pad, abs(b.x - a.x) + pad * 2, abs(b.y - a.y) + pad * 2}}
 }
 
 // The part of a segment inside a box, as the parameters t of a + t * d in [0, 1] (the slab method). `hit` is false when the segment misses the box; touching an edge counts as a hit. A box
@@ -129,7 +130,7 @@ probeHitsRect :: proc(probe: ^Probe, rect: Rect) -> bool {
 // center. That point lies in exactly one leaf (the same centre compare as the descent: left and top when <=, the outermost boxes reach to +-max(f32)), the leaf holds the element (the point is in the element)
 // and the leaf is visited (the point is inside of the query: strictly inside for a circle, since the circle test is `<`). A point query is in one leaf only and needs nothing.
 // A segment: the point where it enters the element, rounded and pushed back into the element. Every leaf computes the same point from the same numbers, so exactly one leaf owns it; the pushing
-// back keeps it inside the element (the leaf holds the element), and the descent grows its boxes by `pad` so that the leaf is visited even when the rounded point lies a hair off the segment.
+// back keeps it inside the element (the leaf holds the element), and the descent follows boxes grown by `pad` so that the leaf is visited even when the rounded point lies a hair off the segment.
 @(private)
 probeOwns :: #force_inline proc(probe: ^Probe, rect: Rect, low: Vec2, high: Vec2) -> bool {
     corner: Vec2

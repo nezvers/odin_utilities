@@ -1,5 +1,5 @@
 // Queries without a result slice and without a callback: ask for the next hit, stop whenever you have what you need. Rectangle and point queries of the three trees, circle queries of the immediate and the
-// retained tree (segment queries mark the elements they report, which an iterator that may be abandoned cannot clean up: use their slice version).
+// retained tree (segment queries have the slice version only).
 //
 //     it: quadtree.QueryIterator
 //     quadtree.QuadtreeQueryBegin(&it, &tree, rect, omit = me)
