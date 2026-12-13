@@ -257,7 +257,7 @@ UiBegin :: proc(ctx: ^Context, input: Input, delta_time: f32, screen: Vec2, styl
 UiEnd :: proc(ctx: ^Context) {
     ElementClose(ctx)
     if ctx.open_count != 0 {
-        ctx.problems += {.UNBALANCED}
+        if !ctx.overflow { ctx.problems += {.UNBALANCED} }        // after an overflow nothing is closed any more: that problem is reported already
         ctx.open_count = 0
     }
     stateSmooth(ctx)

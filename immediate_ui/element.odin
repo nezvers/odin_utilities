@@ -9,8 +9,8 @@ import hm "core:container/handle_map"
 
 // The number of widgets that keep state from one frame to the next (scroll position, text cursor, hover fade): fixed, so no allocations
 UI_STATES :: #config(UI_STATES, 512)
-// Floating elements (popups, tooltips) and the main root: every one of them is its own layer
-UI_MAX_ROOTS :: #config(UI_MAX_ROOTS, 32)
+// The main tree and every floating element (popups, tooltips, window grips): each is its own layer. A resizable window takes nine, so 128 holds fourteen
+UI_MAX_ROOTS :: #config(UI_MAX_ROOTS, 128)
 UI_MAX_DEPTH :: 64
 
 // ------------------------------------------------------------------------------------------------------------------------
