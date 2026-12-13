@@ -4,7 +4,11 @@
 //     odin run tool/random -- tilemap timer       only these libraries
 //     odin run tool/random -- --seeds 20          twenty seeds each
 //     odin run tool/random -- --seed 7 tilemap    this seed (what a failure says)
+//     odin run tool/random -- --jobs 2            at most two processes at a time (else one for every core but two)
 //     odin run tool/random -- --frames 3000       longer runs (1200 frames are 20 seconds of a demo)
+//
+// A library may name one package whose file calls it has made harmless, in its demo_common: `RANDOM_ALLOWS :: "immediate_ui/default_style"`, with a comment that says
+// why. Everything else it imports is looked at as before.
 //
 // A demo that needs a framework adapter has `HeadlessSetup :: proc()` in its demo_common.
 //
@@ -12,7 +16,8 @@
 // programs or use the network is left out and named: random keys and clicks could use that. A failure is a panic, an assertion, a bad index or a free of
 // what was not allocated; what a demo should show is not known to random input (that is what Always and Never in a script are for).
 //
-// It writes a small program per library into random_demos/ (git ignored) and runs it.
+// It writes a small program per library into random_demos/ (git ignored), builds it once and runs its seeds beside each other: they have nothing to do with each
+// other, and a demo with much to draw takes a second for one.
 package random_demos_tool
 
 import "core:fmt"
@@ -48,6 +53,7 @@ main :: proc() {
     first_seed: u64 = 1
     seeds: uint = 1
     frames: uint = 1200
+    jobs: uint = uint(max(os.get_processor_core_count() - 2, 1))
     wanted: [dynamic]string
     arguments: []string = os.args[1:]
     for i := 0; i < len(arguments); i += 1 {
@@ -55,6 +61,7 @@ main :: proc() {
         switch arguments[i] {
         case "--seeds": value = &seeds
         case "--frames": value = &frames
+        case "--jobs": value = &jobs
         case "--seed":
             i += 1
             number, ok := strconv.parse_u64(arguments[i] if i < len(arguments) else "")
@@ -86,27 +93,29 @@ main :: proc() {
         }
     }
 
-    failed, played: int
-    for library in libraries {
-        if len(wanted) > 0 && !slice.contains(wanted[:], library) { continue }
+    played: [dynamic]^Library
+    for name in libraries {
+        if len(wanted) > 0 && !slice.contains(wanted[:], name) { continue }
         visited: map[string]bool
-        if package_path, risk := reaches(fmt.aprintf("%s/demo_common", library), &visited); risk != "" {
-            fmt.printfln("skip %-24s %s has %s", library, package_path, risk)
+        folder: string = fmt.aprintf("%s/demo_common", name)
+        if package_path, risk := reaches(folder, allowed(folder), &visited); risk != "" {
+            fmt.printfln("skip %-24s %s has %s", name, package_path, risk)
             continue
         }
-        played += 1
-        if !play(library, first_seed, seeds, frames) { failed += 1 }
-        free_all(context.temp_allocator)
+        library: ^Library = new(Library)
+        library.name = name
+        append(&played, library)
     }
+    failed: int = playAll(played[:], first_seed, seeds, frames, max(jobs, 1))
     if failed > 0 {
-        fmt.printfln("FAILED: %d of %d libraries", failed, played)
+        fmt.printfln("FAILED: %d of %d libraries", failed, len(played))
         os.exit(1)
     }
-    fmt.printfln("passed: %d of %d libraries, %d seed(s) from %d, %d frames each", played, played, seeds, first_seed, frames)
+    fmt.printfln("passed: %d of %d libraries, %d seed(s) from %d, %d frames each", len(played), len(played), seeds, first_seed, frames)
 }
 
 usage :: proc() -> ! {
-    fmt.println("usage: odin run tool/random -- [--seeds N] [--seed S] [--frames F] [library...]")
+    fmt.println("usage: odin run tool/random -- [--seeds N] [--seed S] [--frames F] [--jobs J] [library...]")
     os.exit(1)
 }
 
@@ -130,7 +139,7 @@ findLibraries :: proc(folder: string, deeper: int, libraries: ^[dynamic]string) 
 
 // The first package among `folder` and what it imports by path that has one of RISKS outside of its tests. The kit is left out (it writes only what the environment
 // asks for), Karl2D too (not ours, and a headless run opens nothing of it).
-reaches :: proc(folder: string, visited: ^map[string]bool) -> (package_path: string, risk: string) {
+reaches :: proc(folder: string, allows: string, visited: ^map[string]bool) -> (package_path: string, risk: string) {
     if folder in visited || folder == "demo_kit" || strings.has_suffix(folder, "karl2d") && !strings.has_suffix(folder, "glue_karl2d") { return }
     visited[strings.clone(folder)] = true
     entries, read_error := os.read_all_directory_by_path(folder, context.temp_allocator)
@@ -142,7 +151,7 @@ reaches :: proc(folder: string, visited: ^map[string]bool) -> (package_path: str
         source: string = string(data)
         if tests := strings.index(source, "@(test)"); tests >= 0 { source = source[:tests] }
         for word in RISKS {
-            if strings.contains(source, word) { return folder, word }
+            if folder != allows && strings.contains(source, word) { return folder, word }
         }
         rest: string = source
         for line in strings.split_lines_iterator(&rest) {
@@ -153,10 +162,26 @@ reaches :: proc(folder: string, visited: ^map[string]bool) -> (package_path: str
             path: string = text[open + 1:]
             path = path[:max(strings.index_byte(path, '"'), 0)]
             if strings.contains(path, ":") { continue }      // core:, vendor:
-            if package_path, risk = reaches(slashpath.join({folder, path}), visited); risk != "" { return }
+            if package_path, risk = reaches(slashpath.join({folder, path}), allows, visited); risk != "" { return }
         }
     }
     return
+}
+
+// The package named by `RANDOM_ALLOWS :: "..."` in the demo_common
+allowed :: proc(folder: string) -> string {
+    entries, read_error := os.read_all_directory_by_path(folder, context.temp_allocator)
+    if read_error != nil { return "" }
+    for entry in entries {
+        data, err := os.read_entire_file(fmt.tprintf("%s/%s", folder, entry.name), context.allocator)
+        if err != nil { continue }
+        source: string = string(data)
+        at: int = strings.index(source, "\nRANDOM_ALLOWS :: \"")
+        if at < 0 { continue }
+        value: string = source[at + len("\nRANDOM_ALLOWS :: \""):]
+        return value[:max(strings.index_byte(value, '"'), 0)]
+    }
+    return ""
 }
 
 // A demo that needs something its framework gives it (an adapter) has `HeadlessSetup :: proc()` in demo_common for a run without one
@@ -170,41 +195,122 @@ hasSetup :: proc(library: string) -> bool {
     return false
 }
 
-play :: proc(library: string, seed: u64, seeds: uint, frames: uint) -> bool {
-    name, _ := strings.replace_all(library, "/", "_", context.temp_allocator)
-    host: string = fmt.tprintf("%s/%s", HOSTS, name)
-    if err := os.make_directory_all(host); err != nil && !os.is_directory(host) {
-        fmt.printfln("FAIL %-24s cannot make %s: %v", library, host, err)
+Library :: struct {
+    name: string,
+    host: string,               // the folder of its program, a full path
+    left: uint,                 // seeds that have not ended
+    runs: int,
+    start: time.Tick,
+    failed: bool,               // the first failure is printed, the seeds after it are not started
+}
+
+// One process: the build of a host, or one seed of it
+Job :: struct {
+    library: ^Library,
+    build: bool,
+    seed: u64,
+    process: os.Process,
+    log: string,
+}
+
+// How many seeds make an optimized build of a host worth its time (it keeps its bounds checks and asserts)
+OPTIMIZE_FROM :: 4
+
+// Builds every host and runs its seeds, `jobs` processes at a time. Returns how many libraries failed.
+playAll :: proc(libraries: []^Library, first_seed: u64, seeds: uint, frames: uint, jobs: uint) -> (failed: int) {
+    here, _ := os.get_working_directory(context.allocator)
+    waiting: [dynamic]Job
+    running: [dynamic]Job
+    for library in libraries { append(&waiting, Job{library = library, build = true}) }
+    for len(waiting) > 0 || len(running) > 0 {
+        for len(running) < int(jobs) && len(waiting) > 0 {
+            job: Job = pop_front(&waiting)
+            if job.library.failed { continue }
+            if !start(&job, here, seeds, frames) {
+                job.library.failed = true
+                failed += 1
+                continue
+            }
+            append(&running, job)
+        }
+        time.sleep(10 * time.Millisecond)
+        for i := 0; i < len(running); {
+            job: Job = running[i]
+            state, err := os.process_wait(job.process, 0)
+            if err == os.General_Error.Timeout { i += 1; continue }
+            unordered_remove(&running, i)
+            library: ^Library = job.library
+            data, _ := os.read_entire_file(job.log, context.allocator)
+            os.remove(job.log)
+            output: string = string(data)
+            ran: int = strings.count(output, "[DEMO RANDOM]")
+            if err != nil || state.exit_code != 0 || (!job.build && ran == 0) {
+                if !library.failed { report(library, job, state.exit_code, output) ; failed += 1 }
+                library.failed = true
+                continue
+            }
+            if library.failed { continue }
+            if job.build {
+                library.left = seeds
+                // the seeds of a library that is built go first: its line comes out while the others still build
+                for s := int(seeds) - 1; s >= 0; s -= 1 { inject_at(&waiting, 0, Job{library = library, seed = first_seed + u64(s)}) }
+                if seeds > 0 { continue }
+            } else {
+                library.runs += ran
+                library.left -= 1
+            }
+            if library.left == 0 { fmt.printfln("ok   %-24s %d runs (%.1f s)", library.name, library.runs, time.duration_seconds(time.tick_since(library.start))) }
+        }
+    }
+    return
+}
+
+// Starts the process of a job, its output into a file of its own. The first one of a library writes the host program.
+start :: proc(job: ^Job, here: string, seeds: uint, frames: uint) -> bool {
+    library: ^Library = job.library
+    command: []string
+    optimize: string = "-o:minimal"
+    working_dir: string = library.name      // where a demo finds the files it loads by a relative path
+    if job.build {
+        library.start = time.tick_now()
+        flat, _ := strings.replace_all(library.name, "/", "_", context.allocator)
+        library.host = fmt.aprintf("%s/%s/%s", here, HOSTS, flat)
+        if err := os.make_directory_all(library.host); err != nil && !os.is_directory(library.host) {
+            fmt.printfln("FAIL %-24s cannot make %s: %v", library.name, library.host, err)
+            return false
+        }
+        source, _ := strings.replace_all(HOST, "LIBRARY", library.name, context.allocator)      // (fmt would read the braces of the program)
+        source, _ = strings.replace_all(source, "SETUP", "    demo_common.HeadlessSetup()\n" if hasSetup(library.name) else "", context.allocator)
+        if err := os.write_entire_file(fmt.tprintf("%s/main.odin", library.host), source); err != nil {
+            fmt.printfln("FAIL %-24s cannot write the host: %v", library.name, err)
+            return false
+        }
+        if seeds >= OPTIMIZE_FROM { optimize = "-o:speed" }
+        command = {"odin", "build", library.host, optimize, fmt.tprintf("-out:%s/random.exe", library.host)}
+        job.log = fmt.aprintf("%s/build.log", library.host)
+    } else {
+        command = {fmt.tprintf("%s/random.exe", library.host), fmt.tprintf("%d", job.seed), "1", fmt.tprintf("%d", frames)}
+        job.log = fmt.aprintf("%s/run_%d.log", library.host, job.seed)
+    }
+    log_file, open_error := os.open(job.log, {.Write, .Create, .Trunc, .Inheritable}, os.Permissions_Default_File)
+    if open_error != nil {
+        fmt.printfln("FAIL %-24s cannot write %s: %v", library.name, job.log, open_error)
         return false
     }
-    // the host is two folders down whatever the depth of the library
-    source, _ := strings.replace_all(HOST, "LIBRARY", library, context.temp_allocator)      // (fmt would read the braces of the program)
-    source, _ = strings.replace_all(source, "SETUP", "    demo_common.HeadlessSetup()\n" if hasSetup(library) else "", context.temp_allocator)
-    if err := os.write_entire_file(fmt.tprintf("%s/main.odin", host), source); err != nil {
-        fmt.printfln("FAIL %-24s cannot write the host: %v", library, err)
-        return false
-    }
-    here, _ := os.get_working_directory(context.temp_allocator)
-    command: []string = {
-        "odin", "run", fmt.tprintf("%s/%s", here, host), fmt.tprintf("-out:%s/%s/random.exe", here, host), "--",
-        fmt.tprintf("%d", seed), fmt.tprintf("%d", seeds), fmt.tprintf("%d", frames),
-    }
-    start: time.Tick = time.tick_now()
-    // in the library's folder, where a demo finds the files it loads by a relative path
-    state, stdout, stderr, err := os.process_exec({command = command, working_dir = library}, context.allocator)
-    seconds: f64 = time.duration_seconds(time.tick_since(start))
+    defer os.close(log_file)
+    process, err := os.process_start({command = command, working_dir = working_dir, stdout = log_file, stderr = log_file})
     if err != nil {
-        fmt.printfln("FAIL %-24s cannot start odin: %v", library, err)
+        fmt.printfln("FAIL %-24s cannot start %s: %v", library.name, command[0], err)
         return false
     }
-    runs: int = strings.count(string(stdout), "[DEMO RANDOM]")
-    if state.exit_code == 0 && runs > 0 {
-        fmt.printfln("ok   %-24s %d runs (%.1f s)", library, runs, seconds)
-        return true
-    }
-    fmt.printfln("FAIL %-24s exit code %d (%.1f s)", library, state.exit_code, seconds)
-    // the last run that started, and what the program said then
-    lines: []string = strings.split_lines(strings.trim_space(strings.concatenate({string(stdout), "\n", string(stderr)})), context.allocator)
+    job.process = process
+    return true
+}
+
+// What the program of a failed job said: the run that was on, and the first lines around it
+report :: proc(library: ^Library, job: Job, exit_code: int, output: string) {
+    fmt.printfln("FAIL %-24s %s, exit code %d", library.name, "the host does not build" if job.build else fmt.tprintf("seed %d", job.seed), exit_code)
+    lines: []string = strings.split_lines(strings.trim_space(output), context.allocator)
     shown: int
     last: string
     for line in lines {
@@ -220,5 +326,4 @@ play :: proc(library: string, seed: u64, seeds: uint, frames: uint) -> bool {
         }
     }
     if last != "" { fmt.printfln("     %s", last) }
-    return false
 }
