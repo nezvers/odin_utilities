@@ -15,6 +15,7 @@ demo_rays: kit.Demo = {
     update = raysUpdate,
     draw = raysDraw,
     script = raysScript,
+    rules = raysRules,
 }
 
 // A fixed set of rectangles and three questions the tree answers every frame: what does the ray from the origin to the mouse hit first (QuadtreeSegmentFirst) and what does it cross (QuadtreeQuerySegment),
@@ -145,6 +146,29 @@ raysChecked :: proc() -> bool {
     if !found { return true }
     point: qt.Vec2 = rays_origin + (rays_end - rays_origin) * rays_hit_t
     return raysBoxDistance(point, rays_boxes[rays_hit]) < 0.01 && (sampled == rays_hit || raysBoxDistance(point, rays_boxes[sampled]) < 0.5)
+}
+
+// The same questions as raysChecked, cheap enough to be asked every frame of a random run: the hit of the ray is on its box and no box was entered before it
+raysRight :: proc(ctx: ^kit.Context) -> bool {
+    inside: int
+    for box in rays_boxes { if raysBoxDistance(rays_end, box) < RAYS_RADIUS { inside += 1 } }
+    if min(inside, len(rays_inside)) != rays_inside_count || rays_near_count != RAYS_NEAR { return false }
+    closer: int       // boxes that are nearer than the farthest of the three: only those three may be
+    for box in rays_boxes { if raysBoxDistance(rays_end, box) < rays_near_distance[RAYS_NEAR - 1] - 0.01 { closer += 1 } }
+    if closer >= RAYS_NEAR { return false }
+    if !rays_has_hit { return rays_crossed_count == 0 }
+    direction: qt.Vec2 = rays_end - rays_origin
+    if raysBoxDistance(rays_origin + direction * rays_hit_t, rays_boxes[rays_hit]) >= 0.01 { return false }
+    length: f32 = math.sqrt(direction.x * direction.x + direction.y * direction.y)
+    for travelled: f32 = 0; travelled < rays_hit_t * length - 8; travelled += 8 {
+        point: qt.Vec2 = rays_origin + direction * (travelled / length)
+        for box in rays_boxes { if raysInsideBox(point, box) { return false } }
+    }
+    return true
+}
+
+raysRules: []kit.Step = {
+    kit.Always(raysRight, "the circle, the nearest three and the first hit of the ray agree with a brute force"),
 }
 
 raysScript: []kit.Step = {

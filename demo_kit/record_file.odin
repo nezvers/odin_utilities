@@ -51,6 +51,11 @@ Trace :: struct {
 }
 
 @(private)
+tracing :: proc() -> bool {
+    return os.get_env("DEMO_TRACE", context.temp_allocator) != ""
+}
+
+@(private)
 traceOpen :: proc(demo: string) -> ^Trace {
     path: string = os.get_env("DEMO_TRACE", context.temp_allocator)
     if path == "" { return nil }

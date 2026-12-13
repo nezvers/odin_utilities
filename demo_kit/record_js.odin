@@ -17,6 +17,9 @@ RecorderSave :: proc(recorder: ^Recorder, ctx: ^Context, name: string) {}
 Trace :: struct {}
 
 @(private)
+tracing :: proc() -> bool { return false }
+
+@(private)
 traceOpen :: proc(demo: string) -> ^Trace { return nil }
 
 @(private)

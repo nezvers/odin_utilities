@@ -15,6 +15,7 @@ demo_balls: kit.Demo = {
     update = ballsUpdate,
     draw = ballsDraw,
     script = ballsScript,
+    rules = ballsRules,
 }
 
 // Balls bounce off the window and off each other. The tree is rebuilt every frame after the balls moved (the item is the ball index) and gives the neighbours to test against.
@@ -91,10 +92,7 @@ ballsUpdate :: proc(ctx: ^kit.Context) {
     dt: f32 = min(ctx.delta_time, 1.0 / 30.0)
     for &ball in balls[:balls_count] {
         ball.position += ball.velocity * dt
-        if ball.position.x < ball.radius { ball.position.x = ball.radius; ball.velocity.x = abs(ball.velocity.x) }
-        if ball.position.x > BOUNDS.w - ball.radius { ball.position.x = BOUNDS.w - ball.radius; ball.velocity.x = -abs(ball.velocity.x) }
-        if ball.position.y < ball.radius { ball.position.y = ball.radius; ball.velocity.y = abs(ball.velocity.y) }
-        if ball.position.y > BOUNDS.h - ball.radius { ball.position.y = BOUNDS.h - ball.radius; ball.velocity.y = -abs(ball.velocity.y) }
+        ballsWalls(&ball)
     }
 
     // immediate mode: the tree only knows this frame, so it is built again from the moved balls
@@ -112,6 +110,16 @@ ballsUpdate :: proc(ctx: ^kit.Context) {
             ballsCollide(&ball, &balls[neighbours[i]])
         }
     }
+    // a collision can push a ball through a wall
+    for &ball in balls[:balls_count] { ballsWalls(&ball) }
+}
+
+// Keeps a ball in the window and turns it back from the wall it reached
+ballsWalls :: proc(ball: ^Ball) {
+    if ball.position.x < ball.radius { ball.position.x = ball.radius; ball.velocity.x = abs(ball.velocity.x) }
+    if ball.position.x > BOUNDS.w - ball.radius { ball.position.x = BOUNDS.w - ball.radius; ball.velocity.x = -abs(ball.velocity.x) }
+    if ball.position.y < ball.radius { ball.position.y = ball.radius; ball.velocity.y = abs(ball.velocity.y) }
+    if ball.position.y > BOUNDS.h - ball.radius { ball.position.y = BOUNDS.h - ball.radius; ball.velocity.y = -abs(ball.velocity.y) }
 }
 
 // Elastic collision, the mass is the area
@@ -151,6 +159,14 @@ ballsConsistent :: proc(ctx: ^kit.Context) -> bool {
     }
     everything: [BALL_CAPACITY]qt.Item
     return qt.QuadtreeQuery(&balls_tree, BOUNDS, everything[:]) == balls_count
+}
+
+ballsRule :: proc(ctx: ^kit.Context) -> bool {
+    return ctx.frame == 0 || ballsConsistent(ctx)       // the tree is built by the first update
+}
+
+ballsRules: []kit.Step = {
+    kit.Always(ballsRule, "every ball is in the window and in the tree"),
 }
 
 ballsScript: []kit.Step = {

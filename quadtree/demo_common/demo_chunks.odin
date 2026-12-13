@@ -15,6 +15,7 @@ demo_chunks: kit.Demo = {
     update = chunksUpdate,
     draw = chunksDraw,
     script = chunksScript,
+    rules = chunksRules,
 }
 
 // A world without an edge: chunks of 256 units, each with its own tree, a window of 9 x 9 chunks kept loaded around the player (the square of 4 chunks on each side), objects generated from the chunk
@@ -190,6 +191,14 @@ chunksAim :: proc(ctx: ^kit.Context) -> bool {
     rect: qt.WorldRect = chunks_objects[chunks_view_items[0]].rect
     chunks_target = chunksScreen(rect.x + rect.w * 0.5, rect.y + rect.h * 0.5)
     return true
+}
+
+chunksRight :: proc(ctx: ^kit.Context) -> bool {
+    return ctx.frame == 0 || chunksFull(ctx) && chunksMatchesBruteForce(ctx)      // the chunks are loaded by the first update
+}
+
+chunksRules: []kit.Step = {
+    kit.Always(chunksRight, "the view holds what a brute force search finds"),
 }
 
 chunksScript: []kit.Step = {

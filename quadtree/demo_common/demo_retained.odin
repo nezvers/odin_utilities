@@ -15,6 +15,7 @@ demo_retained: kit.Demo = {
     update = retainedUpdate,
     draw = retainedDraw,
     script = retainedScript,
+    rules = retainedRules,
 }
 
 // The retained tree (quadtree_retained.odin) lives between frames: the crates are added once and stay in it, only the few wanderers are moved with their handle every frame. A rebuilt tree
@@ -202,6 +203,10 @@ retainedConsistent :: proc(ctx: ^kit.Context) -> bool {
     }
     everything: [THING_CAPACITY]qt.Handle
     return qt.QuadtreeRetainedQuery(&retained_tree, AREA, everything[:]) == retained_crates + WANDERERS
+}
+
+retainedRules: []kit.Step = {
+    kit.Always(retainedConsistent, "the tree holds the live things where they are"),
 }
 
 retainedScript: []kit.Step = {
