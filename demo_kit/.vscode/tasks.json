@@ -16,6 +16,18 @@
             }
         },
         {
+            "label": "Build Random",
+            "type": "shell",
+            "command": "odin build tool/random -strict-style -vet -out:${config:project_name}_random.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build tool/random -strict-style -vet -out:${config:project_name}_random.bin -debug"
+            },
+            "osx": {
+                "command": "odin build tool/random -strict-style -vet -out:${config:project_name}_random.bin -debug"
+            }
+        },
+        {
             "label": "Build Web",
             "type": "shell",
             "command": "odin build tool/web -strict-style -vet -out:${config:project_name}_web.exe -debug",

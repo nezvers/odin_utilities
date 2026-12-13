@@ -110,6 +110,13 @@ DEMO_RECORD=. odin run demo_raylib          # play, then close the window
 - A scripted run is recorded too: `DEMO_SEED=10 DEMO_RECORD=. odin test demo_common` writes down the random input of the run that failed.
 - Not recorded: a held pad button (a script only taps), and the demo menu (switching demos starts over).
 
+## Play every demo at random
+```
+odin run tool/random                              # every demo of every library, one seed each
+odin run tool/random -- --seeds 20 tilemap        # twenty seeds of one library
+```
+Every demo is played headless with random keys, clicks, drags, wheel and typing, without a line of script. It reports panics, assertions and bad indexes with the seed that gets there again (`--seed`). Libraries that can remove or write files, start programs or use the network are skipped and named.
+
 ## Backends
 | | window | input | use |
 |---|---|---|---|

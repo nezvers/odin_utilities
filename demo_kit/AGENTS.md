@@ -19,6 +19,8 @@ What is not obvious from the code of this library. The rules that hold for every
 
 - Record and replay (`record.odin`, `record_file.odin`): `DEMO_RECORD=<folder>` writes a script of the run, also of a test run. The recorder makes `[]Step` (so a test replays it, `test_a_recorded_run_replays_as_it_was`), `RecorderText` prints them: a new step kind that input can make needs both.
 
+- `tool/random` plays every `demo_common` with `RunRandom`. A new library needs nothing; one whose demos need a framework adapter has `HeadlessSetup` in demo_common. It skips a library when it or an import of it has one of `RISKS` (files, processes, network): keep that list strict, random clicks press every button there is. A crash it finds is a bug of the demo or the library: fix it there and put a test beside it.
+
 ## Screen capture tests
 - Step `kit.Capture("name")` compares the frame with `captures/<backend>/<name>.png` next to the script; only in a window with `-define:DEMO_CAPTURE=true` (missing goldens are written, `DEMO_CAPTURE_UPDATE=true` replaces them). Headless skips it. It uses up no frame: put `kit.Wait(1)` before input steps, else they are in the picture.
 - `odin run demo_kit/tool/captures` (from odin_utilities; `-- ui reports`, `-- --karl2d`, `-- --update ui`, `-- --update --all`, `-- --allow-new`, `-- --monitor <name>`) runs every library with Capture steps; exit 1 = changed picture, 2 = new one. Run it before committing a change to drawing, text layout or a style and look at every `.actual.png` it leaves.

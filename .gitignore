@@ -62,4 +62,5 @@ providers.local.txt
 /openfx/natron_out/
 # web pages of the demos, written and built by demo_kit/tool/web
 /web_demos/
+/random_demos/
 terminal_ui/widgets/captures/*.actual.txt
