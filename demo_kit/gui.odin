@@ -21,26 +21,27 @@ GUI_HOVER :: Color{200, 215, 235, 255}
 GUI_PRESSED :: Color{150, 180, 220, 255}
 GUI_BORDER :: Color{90, 90, 90, 255}
 
-@(private="file")
+// What the widgets remember between frames. One per thread: a program draws on one, and tests run side by side
+@(private="file", thread_local)
 gui_active_rect: Rect          // the widget that got the press, a drag that leaves it still belongs to it
 
 GUI_MAX_FOCUS :: 64
 
-@(private="file")
-gui_frame: int = -1             // the frame the lists below belong to
-@(private="file")
+@(private="file", thread_local)
+gui_frame: int             // the frame the lists below belong to
+@(private="file", thread_local)
 gui_order: [GUI_MAX_FOCUS]Rect  // the widgets of this frame, in call order
-@(private="file")
+@(private="file", thread_local)
 gui_count: int
-@(private="file")
+@(private="file", thread_local)
 gui_previous: [GUI_MAX_FOCUS]Rect   // the widgets of the last frame: what Tab walks
-@(private="file")
+@(private="file", thread_local)
 gui_previous_count: int
-@(private="file")
+@(private="file", thread_local)
 gui_focus: Rect
-@(private="file")
+@(private="file", thread_local)
 gui_has_focus: bool
-@(private="file")
+@(private="file", thread_local)
 gui_activate: bool              // Space or Enter went down this frame while a widget had the focus
 
 // True while a widget of the last frame has the keyboard focus. The runner puts it in `ctx.ui_focus` before the demo updates: the widgets are called in draw, after update.
@@ -60,12 +61,12 @@ guiWidgets :: proc(ctx: ^Context) -> []Rect {
 
 GUI_MAX_AIM :: 256
 
-@(private="file")
+@(private="file", thread_local)
 gui_aim: [GUI_MAX_AIM]Rect      // what a gui of another library said can be clicked, in this frame
-@(private="file")
+@(private="file", thread_local)
 gui_aim_count: int
-@(private="file")
-gui_aim_frame: int = -1
+@(private="file", thread_local)
+gui_aim_frame: int
 
 // Something that can be clicked or dragged, said while it is drawn: random input aims at it (RandomInput, tool/random). The kit's own widgets say it by
 // themselves, `ui_kit.Begin` says it for immediate_ui; a demo with buttons of its own can too. What does not fit (GUI_MAX_AIM a frame) is not aimed at.
@@ -123,12 +124,12 @@ guiRegister :: proc(ctx: ^Context, rect: Rect) -> bool {
     return gui_has_focus && gui_focus == rect
 }
 
-@(private="file")
+@(private="file", thread_local)
 gui_block: Rect                 // the open list of a Dropdown (drawn in the last frame): the widgets under it do not react to the mouse
-@(private="file")
+@(private="file", thread_local)
 gui_block_next: Rect            // the list that is open in this frame, it blocks from the next frame on
-@(private="file")
-gui_block_frame: int = -1
+@(private="file", thread_local)
+gui_block_frame: int
 
 // The first call of a frame makes the list that was open in the last frame the blocking one
 @(private="file")
