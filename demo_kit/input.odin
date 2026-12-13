@@ -52,6 +52,8 @@ Input :: struct {
     mouse_released: MouseButtons,
     pad_down: PadButtons,               // buttons of the first gamepad: held now
     pad_pressed: PadButtons,            // went down this frame
+    pad_left: Vec2,                     // the sticks of that pad, -1..1, right and down are positive
+    pad_right: Vec2,
     text: [TEXT_CAPACITY]u8,            // characters typed this frame (ASCII), for text fields
     text_count: u8,
 }

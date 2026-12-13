@@ -281,6 +281,8 @@ beginFrame :: proc(backend: ^kit.Backend, input: ^kit.Input) -> (running: bool, 
             if rl.IsGamepadButtonDown(0, pad_buttons[button]) { input.pad_down += {button} }
             if rl.IsGamepadButtonPressed(0, pad_buttons[button]) { input.pad_pressed += {button} }
         }
+        input.pad_left = {rl.GetGamepadAxisMovement(0, .LEFT_X), rl.GetGamepadAxisMovement(0, .LEFT_Y)}
+        input.pad_right = {rl.GetGamepadAxisMovement(0, .RIGHT_X), rl.GetGamepadAxisMovement(0, .RIGHT_Y)}
     }
     mouse_buttons: [kit.MouseButton]rl.MouseButton = {.LEFT = .LEFT, .RIGHT = .RIGHT, .MIDDLE = .MIDDLE}
     for button in kit.MouseButton {
