@@ -29,8 +29,11 @@ Vec2Mag2 :: proc(a: vec2) -> f32{
 }
 
 // Returns normalised version of vector
+// The zero vector has no direction: it stays the zero vector
 Vec2Norm :: proc(a: vec2) -> vec2{
-    r:f32 = 1.0 / Vec2Mag(a)
+    length:f32 = Vec2Mag(a)
+    if length == 0 { return {} }
+    r:f32 = 1.0 / length
     return {a.x * r, a.y * r}
 }
 
