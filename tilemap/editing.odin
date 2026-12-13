@@ -54,7 +54,8 @@ CreateSelection :: proc(
     }
 }
 
-// Copy tiles inside map_rect and drop them when released
+// Copy tiles inside map_rect and drop them when released. .HOLD and .RELEASE do nothing without a .START before them for a selection of this size: a button that was
+// already held when the selection was made has not picked up anything.
 DragTiles :: proc(
     tilemap: ^Tilemap,
     temp_tilemap_out: ^Tilemap,
@@ -66,15 +67,19 @@ DragTiles :: proc(
     write_empty:bool,
     temp_buffer: []TileID,
 ){
-    if (selection_rect.w == 0 || selection_rect.h == 0){
+    if (selection_rect.w <= 0 || selection_rect.h <= 0){
+        return
+    }
+    if input_state != InputState.START && temp_tilemap_out.size != (vec2i{selection_rect.w, selection_rect.h}) {
         return
     }
     if input_state == InputState.START {
+        temp_tilemap_out.size = {0, 0}
         // trim selection outside borders
         tilemap_rect:recti = TilemapRecti(tilemap)
         RectiClipRecti(&tilemap_rect, selection_rect)
 
-        if (selection_rect.w == 0 || selection_rect.h == 0){
+        if (selection_rect.w <= 0 || selection_rect.h <= 0){
             // no selection
             return
         }

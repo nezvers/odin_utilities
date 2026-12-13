@@ -7,7 +7,7 @@ import kit "../../demo_kit"
 // Every demo of the library with simulated input and its checks, without a window. The adapter works on the keys of the kit.
 @(test)
 test_demos_run_their_scripts :: proc(t: ^testing.T) {
-    adapter = KitAdapter()
+    HeadlessSetup()
     state: kit.HeadlessState
     backend: kit.Backend
     kit.HeadlessInit(&backend, &state)
