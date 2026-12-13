@@ -46,12 +46,14 @@ where intrinsics.type_is_float(T)
     return math.atan2(vec.y, vec.x)
 }
 
-// Returns normalised version of vector
+// Returns normalised version of vector, the zero vector for the zero vector (it has no direction)
 // TODO: make it usable for ints without double cast
 Vec2Norm :: proc(vec:[2]$T) -> [2]T
 where intrinsics.type_is_float(T)
 {
-    r:T = 1.0 / Vec2Mag(vec)
+    length:T = Vec2Mag(vec)
+    if length == 0 { return {} }
+    r:T = 1.0 / length
     return {vec.x * r, vec.y * r}
 }
 
