@@ -1,4 +1,4 @@
-package cool_math
+package game_math
 
 import "base:intrinsics"
 import "core:math"

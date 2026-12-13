@@ -1,5 +1,5 @@
 #+build !js
-package viewport_rect
+package game_math
 
 import "core:testing"
 
