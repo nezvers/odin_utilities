@@ -55,6 +55,7 @@ script: []kit.Step = {
     // the table of a section with a ratio column, as a picture that is kept (captures/): the bars are at the left in one size, the numbers are aligned to the right with the
     // same decimals in a column
     kit.Capture("ratio_oscillator"),
+    kit.Wait(1),        // input of the same frame would be in the picture
     // the heading of the ratio column (headless x 821 to 965, in a window x 771 to 892 with the font of the demos: 855 is in both): a click sorts by it, a second click turns the order round, a third one restores the order of the report
     kit.Click({855, 50}),
     kit.Wait(3),
@@ -82,6 +83,7 @@ script: []kit.Step = {
     kit.Click({60, 333}),
     kit.Wait(4),
     kit.Capture("numbers_convolution"),
+    kit.Wait(1),        // input of the same frame would be in the picture
     // the keyboard: the click left the focus on this entry, Tab goes to the next one and Space picks it, Shift+Tab and Space come back
     kit.Check(proc(ctx: ^kit.Context) -> bool { keyboard_from = view.section; return keyboard_from >= 0 && keyboard_from + 1 < len(report.sections) }, "a section with a next one is shown"),
     kit.Tap(.TAB), kit.Wait(2),

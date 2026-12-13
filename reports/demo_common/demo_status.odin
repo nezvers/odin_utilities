@@ -94,6 +94,7 @@ script: []kit.Step = {
     kit.Wait(4),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return view.section == 3 && report.sections[view.section].title == "history" }, "a click on history shows the history section"),
     kit.Capture("status_history"),
+    kit.Wait(1),        // input of the same frame would be in the picture
     kit.Check(proc(ctx: ^kit.Context) -> bool { return reports.ReportStatus(&report) == .FAIL }, "the report fails: a check and a finding are bad, two budgets are missed"),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         table: ^reports.Table = &report.sections[2].blocks[0].table
