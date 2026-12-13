@@ -7,6 +7,7 @@ import "core:slice"
 import "core:sync"
 import "core:strings"
 import "core:testing"
+import signal "../event_signals"
 import "core:time"
 import wait_for "../timed_wait"
 
@@ -921,4 +922,114 @@ test_escape_closes_a_window_only_when_the_demo_did_not_use_it :: proc(t: ^testin
     testing.expect(t, escape(&runner), "the gui used it")
     left = true
     testing.expect(t, !escape(&runner))
+}
+
+// ------------------------------------------------------------------------------------------------------------------------
+// Events, rules and random input
+
+@(private="file")
+event_toy_held: int
+@(private="file")
+event_toy_trace: u64            // the input of every frame folded into a number
+@(private="file")
+event_toy_signal: signal.Signal(f32, 2, 1, FORWARD_BOUND)
+
+// A toy that says "a" and "b" when those keys are pressed, "far" once D was held for 10 frames, and announces S through a signal
+@(private="file")
+eventToy :: proc(script: []Step) -> Demo {
+    return {
+        name = "events",
+        script = script,
+        init = proc(ctx: ^Context) {
+            event_toy_held, event_toy_trace = 0, 0
+            event_toy_signal = {}
+            Forward(ctx, &event_toy_signal, "signalled")
+        },
+        update = proc(ctx: ^Context) {
+            if KeyPressed(&ctx.input, .A) { Emit(ctx, "a", 1) }
+            if KeyPressed(&ctx.input, .B) { Emit(ctx, "b", 2) }
+            if KeyPressed(&ctx.input, .S) { signal.SignalEmit(&event_toy_signal, 7) }
+            if KeyDown(&ctx.input, .D) {
+                event_toy_held += 1
+                if event_toy_held == 10 { Emit(ctx, "far") }
+            }
+            for key in Key {
+                if KeyDown(&ctx.input, key) { event_toy_trace = event_toy_trace * 31 + u64(key) + u64(ctx.frame) }
+            }
+            event_toy_trace += u64(i64(ctx.input.mouse_delta.x * 100))
+        },
+    }
+}
+
+@(private="file")
+runEventToy :: proc(script: []Step) -> Report {
+    state: HeadlessState
+    backend: Backend
+    HeadlessInit(&backend, &state)
+    return TestDemo(eventToy(script), &backend)
+}
+
+@(test)
+test_an_await_sees_what_happened_since_the_last_press :: proc(t: ^testing.T) {
+    // during a hold, in any order, any of them, from a signal, with a value
+    report: Report = runEventToy({
+        Hold(.D, 20),
+        Await(On("far")),
+        Tap(.B),
+        Tap(.A),
+        Check(proc(ctx: ^Context) -> bool { return EventCount(ctx, "b") == 1 && Happened(ctx, "b") == 0 && Happened(ctx, "a") == 1 }, "b is before the last press"),
+        KeyDownStep(.A),
+        KeyDownStep(.B),
+        Await(On("b", min_value = 2), On("a"), When(proc(ctx: ^Context) -> bool { return true })),
+        KeyUpStep(.A),
+        KeyUpStep(.B),
+        Wait(1),
+        KeyDownStep(.S),
+        AwaitAny(On("never"), On("signalled", min_value = 7)),
+    })
+    testing.expectf(t, report.failed == 0 && report.finished, "%d failed: %s", report.failed, report.failures[0].message)
+
+    // what came before the last press is not seen, and an Await that is done uses up what it saw
+    report = runEventToy({
+        Tap(.A),
+        Tap(.B),
+        Within(Await(On("a")), 5),
+        Tap(.A),
+        Await(On("a")),
+        Within(Await(On("a")), 5),
+    })
+    testing.expectf(t, report.failed == 2 && report.finished, "%d failed", report.failed)
+    message: string = report.failures[0].message
+    testing.expectf(t, strings.contains(message, "\"a\" (0 of 1)") && strings.contains(message, "b x1"), "the message says what is missing and what happened: %s", message)
+}
+
+@(test)
+test_rules_hold_for_the_rest_of_the_script :: proc(t: ^testing.T) {
+    report: Report = runEventToy({
+        Never("b", "no b"),
+        Always(proc(ctx: ^Context) -> bool { return event_toy_held < 3 }, "not held long"),
+        Tap(.A),
+        Tap(.B),
+        Tap(.B),
+        Hold(.D, 8),
+        Wait(2),
+    })
+    testing.expectf(t, report.failed == 2, "each rule is reported once, %d failed", report.failed)
+    testing.expect_value(t, report.failures[0].message, "no b")
+    testing.expect_value(t, report.failures[1].message, "not held long")
+}
+
+@(test)
+test_random_input_is_the_same_for_the_same_seed :: proc(t: ^testing.T) {
+    traces: [3]u64
+    for seed, i in ([3]u64{5, 5, 6}) {
+        report: Report = runEventToy({
+            RandomInput({.A, .B, .D}, 200, look = 5, seed = seed),
+            Check(proc(ctx: ^Context) -> bool { return !KeyDown(&ctx.input, .A) && !KeyDown(&ctx.input, .D) && EventCount(ctx, "a") > 1 }, "it pressed and let go"),
+        })
+        testing.expectf(t, report.failed == 0 && report.finished, "seed %d: %d failed", seed, report.failed)
+        traces[i] = event_toy_trace
+    }
+    testing.expect_value(t, traces[0], traces[1])
+    testing.expect(t, traces[0] != traces[2], "another seed plays other input")
 }

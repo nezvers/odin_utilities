@@ -1,5 +1,8 @@
 package demo_kit
 
+import "base:runtime"
+import "core:fmt"
+import "core:math/rand"
 import "core:time"
 
 // Simulated user input and runtime checks, as data: a script is an array of Steps that a Player plays frame by frame into the
@@ -35,6 +38,11 @@ StepKind :: enum u8 {
     TEXT,
     CHECK,
     CAPTURE,
+    AWAIT,
+    AWAIT_ANY,
+    NEVER,
+    ALWAYS,
+    RANDOM,
 }
 
 Step :: struct {
@@ -54,6 +62,11 @@ Step :: struct {
     mask_count: int,
     frame_target: ^Rect,        // CaptureAt: one frame that is read when the step runs
     target: ^Vec2,              // ClickAt: where the click goes is read when the step runs
+    conds: [AWAIT_CONDITIONS]Cond,  // Await, AwaitAny
+    cond_count: int,
+    keys: KeySet,               // RandomInput: the keys it plays with
+    click: bool,                // RandomInput: it clicks too
+    seed: u64,                  // RandomInput
 }
 
 Wait :: proc "contextless" (frames: u32) -> Step { return {kind = .WAIT, frames = frames} }
@@ -87,6 +100,49 @@ WaitUntil :: proc "contextless" (check: proc(ctx: ^Context) -> bool, message: st
 
 // The check says if what the demo shows is right, `message` is what the report says when it is not
 Check :: proc "contextless" (check: proc(ctx: ^Context) -> bool, message: string) -> Step { return {kind = .CHECK, check = check, text = message} }
+
+AWAIT_CONDITIONS :: 4       // events and goals of one Await
+AWAIT_FRAMES :: 600         // how long an Await waits when `Within` says nothing else: 10 seconds of a test
+MAX_RULES :: 4              // Never and Always steps that can be in force at once
+
+// Waits until all of the conditions happened or were reached, in any order (events.odin has the whole story). Time is counted in frames of the script, so a run is the
+// same on every computer; for something on another clock (a server, a network) there is WaitUntil.
+Await :: proc "contextless" (conds: ..Cond) -> Step {
+    step: Step = {kind = .AWAIT}
+    for cond, i in conds {
+        if i >= AWAIT_CONDITIONS { break }
+        step.conds[i] = cond
+        step.cond_count += 1
+    }
+    return step
+}
+
+// Waits until the first of the conditions
+AwaitAny :: proc "contextless" (conds: ..Cond) -> Step {
+    step: Step = Await(..conds)
+    step.kind = .AWAIT_ANY
+    return step
+}
+
+// The same Await with another limit: `kit.Within(kit.Await(kit.On("land")), 60)` also says that it has to happen within a second
+Within :: proc "contextless" (step: Step, frames: u32) -> Step {
+    changed: Step = step
+    changed.frames = frames
+    return changed
+}
+
+// From this step to the end of the script the event must not happen
+Never :: proc "contextless" (name: string, message: string) -> Step { return {kind = .NEVER, conds = {0 = On(name)}, cond_count = 1, text = message} }
+
+// From this step to the end of the script `check` has to be true in every frame
+Always :: proc "contextless" (check: proc(ctx: ^Context) -> bool, message: string) -> Step { return {kind = .ALWAYS, check = check, text = message} }
+
+// Plays for `frames` frames with input that nobody thought of: `keys` are held and let go at random, the mouse moves by up to `look` pixels a frame and, with `click`,
+// the left button is pressed now and then. The same seed plays the same input; a failure says the seed, and DEMO_SEED (a define or the environment) replaces it, to try
+// others. What has to stay true is said by Always and Never steps before it.
+RandomInput :: proc "contextless" (keys: KeySet, frames: u32, look: f32 = 0, click: bool = false, seed: u64 = 1) -> Step {
+    return {kind = .RANDOM, keys = keys, frames = frames, amount = look, click = click, seed = seed}
+}
 
 CAPTURE_FRAMES :: 4         // masking frames of one capture (CaptureIn)
 
@@ -153,6 +209,13 @@ Player :: struct {
     capture_frame_count: int,
     log: ^Log,                  // where the steps and the input go (nil: nowhere)
     report: Report,
+    met: bit_set[0 ..< AWAIT_CONDITIONS],   // the conditions of the Await that runs
+    rules: [MAX_RULES]^Step,    // the Never and Always steps in force (nil: free)
+    rule_marks: [MAX_RULES]u32, // Never: the events after this one break it
+    random: rand.Default_Random_State,
+    random_seed: u64,           // of the last RandomInput, 0: none ran
+    random_keys: KeySet,        // what it holds now
+    random_left: u32,           // and for how many frames more
 }
 
 PlayerStart :: proc(player: ^Player, script: []Step) {
@@ -184,6 +247,8 @@ PlayerFrame :: proc(player: ^Player, ctx: ^Context, input: ^Input) {
     player.release_buttons_next = {}
     player.pad_now = {}
 
+    playerRules(player, ctx)
+
     // a step that takes time is counted down first. When it ends by letting go of something, the next step waits for the next
     // frame: let go and press again in one frame would be no press at all
     skip_steps: bool = false
@@ -204,6 +269,28 @@ PlayerFrame :: proc(player: ^Player, ctx: ^Context, input: ^Input) {
                 logCheck(player.log, ctx, waiting.text, false)
                 player.active = false
             }
+        }
+    } else if player.active && (player.script[player.index - 1].kind == .AWAIT || player.script[player.index - 1].kind == .AWAIT_ANY) {
+        waiting: ^Step = &player.script[player.index - 1]
+        if playerAwait(player, ctx, waiting) {
+            player.active = false
+        } else {
+            player.wait_left -= 1
+            if player.wait_left == 0 {
+                message: string = awaitMessage(ctx, waiting.conds[:waiting.cond_count], player.met, waiting.kind == .AWAIT_ANY, waiting.frames if waiting.frames > 0 else AWAIT_FRAMES)
+                playerCheck(player, ctx, message, false)
+                player.active = false
+            }
+        }
+    } else if player.active && player.script[player.index - 1].kind == .RANDOM {
+        step: ^Step = &player.script[player.index - 1]
+        if player.wait_left > 0 {
+            extra_delta += playerRandom(player, ctx, step)
+            player.wait_left -= 1
+        } else {
+            player.held_keys -= step.keys
+            player.active = false
+            skip_steps = true
         }
     } else if player.active {
         if player.drag_total > 0 {
@@ -231,6 +318,11 @@ PlayerFrame :: proc(player: ^Player, ctx: ^Context, input: ^Input) {
         step: ^Step = &player.script[player.index]
         player.index += 1
         logStep(player.log, ctx, step, player.index - 1)
+        // something is pressed: what an Await looks for is what happens from now on
+        #partial switch step.kind {
+        case .KEY_DOWN, .KEY_TAP, .KEY_HOLD, .PAD_TAP, .MOUSE_DOWN, .MOUSE_CLICK, .MOUSE_DRAG, .RANDOM:
+            ctx.events.mark = ctx.events.sequence
+        }
         switch step.kind {
         case .WAIT:
             if step.frames > 0 {
@@ -300,16 +392,31 @@ PlayerFrame :: proc(player: ^Player, ctx: ^Context, input: ^Input) {
             player.capture_frames, player.capture_frame_count = step.mask, step.mask_count
             if step.frame_target != nil { player.capture_frames[0], player.capture_frame_count = step.frame_target^, 1 }
         case .CHECK:
-            player.report.checks += 1
-            passed: bool = true
-            if step.check != nil && !step.check(ctx) {
-                passed = false
-                if player.report.failed < MAX_FAILURES {
-                    player.report.failures[player.report.failed] = {message = step.text, frame = ctx.frame}
-                }
-                player.report.failed += 1
+            playerCheck(player, ctx, step.text, step.check == nil || step.check(ctx))
+        case .AWAIT, .AWAIT_ANY:
+            player.met = {}
+            if !playerAwait(player, ctx, step) {
+                player.active = true
+                player.wait_left = step.frames if step.frames > 0 else AWAIT_FRAMES
             }
-            logCheck(player.log, ctx, step.text, passed)
+        case .NEVER, .ALWAYS:
+            added: bool = false
+            for &rule, i in player.rules {
+                if rule != nil { continue }
+                rule, player.rule_marks[i], added = step, ctx.events.mark, true
+                player.report.checks += 1
+                break
+            }
+            if !added { playerCheck(player, ctx, "more than MAX_RULES Never and Always steps", false) }
+        case .RANDOM:
+            if step.frames > 0 {
+                player.random_seed = RandomSeed if RandomSeed != 0 else step.seed
+                player.random = rand.create_u64(player.random_seed)
+                player.random_left = 0
+                player.active = true
+                player.wait_left = step.frames - 1
+                extra_delta += playerRandom(player, ctx, step)
+            }
         }
     }
 
@@ -321,4 +428,80 @@ PlayerFrame :: proc(player: ^Player, ctx: ^Context, input: ^Input) {
     input.mouse_delta = player.mouse_position - previous_position + extra_delta
     InputFromHeld(input, previous_keys, previous_buttons)
     logInput(player.log, ctx, input)
+}
+
+// A check is made: counted, logged, and written into the report when it failed
+@(private)
+playerCheck :: proc(player: ^Player, ctx: ^Context, message: string, passed: bool, counted: bool = true) {
+    if counted { player.report.checks += 1 }
+    if !passed {
+        if player.report.failed < MAX_FAILURES { player.report.failures[player.report.failed] = {message = message, frame = ctx.frame} }
+        player.report.failed += 1
+        if player.random_seed != 0 { fmt.printfln("[DEMO TEST] frame %d failed after random input of seed %d (DEMO_SEED=%d plays it again)", ctx.frame, player.random_seed, player.random_seed) }
+    }
+    logCheck(player.log, ctx, message, passed)
+}
+
+// The Never and Always steps in force, at the start of every frame. One that breaks is reported once and dropped.
+@(private)
+playerRules :: proc(player: ^Player, ctx: ^Context) {
+    for &rule, i in player.rules {
+        if rule == nil { continue }
+        broken: bool
+        if rule.kind == .ALWAYS {
+            broken = rule.check != nil && !rule.check(ctx)
+        } else {
+            record: ^EventRecord = eventFind(&ctx.events, rule.conds[0].event)
+            broken = record != nil && record.history[(record.total - 1) % EVENT_HISTORY].sequence > player.rule_marks[i]
+        }
+        if broken {
+            playerCheck(player, ctx, rule.text, false, counted = false)
+            rule = nil
+        }
+    }
+}
+
+// Looks at what an Await waits for. True: done, and the events it used are behind the mark.
+@(private)
+playerAwait :: proc(player: ^Player, ctx: ^Context, step: ^Step) -> bool {
+    latest: u32
+    for i in 0 ..< step.cond_count {
+        cond: ^Cond = &step.conds[i]
+        if cond.check != nil {
+            if i not_in player.met && cond.check(ctx) { player.met += {i} }
+        } else if _, sequence := eventSince(&ctx.events, cond.event, cond.count, cond.min_value); sequence > 0 {
+            player.met += {i}
+            latest = max(latest, sequence)
+        }
+    }
+    done: bool = player.met != {} if step.kind == .AWAIT_ANY else card(player.met) == step.cond_count
+    if !done { return false }
+    ctx.events.mark = max(ctx.events.mark, latest)
+    player.report.checks += 1
+    logCheck(player.log, ctx, "await", true)
+    return true
+}
+
+// The input of one frame of a RandomInput step: what it holds goes into the held keys, the movement of the mouse comes back
+@(private)
+playerRandom :: proc(player: ^Player, ctx: ^Context, step: ^Step) -> (look: Vec2) {
+    random: runtime.Random_Generator = rand.default_random_generator(&player.random)
+    if player.random_left == 0 {
+        player.random_keys = {}
+        for key in step.keys {
+            if rand.float32(random) < 0.35 { player.random_keys += {key} }
+        }
+        player.random_left = u32(1 + rand.int_max(20, random))
+    }
+    player.random_left -= 1
+    player.held_keys = player.held_keys - step.keys + player.random_keys
+    if step.click && rand.float32(random) < 0.03 {
+        player.mouse_position = ctx.screen * 0.5
+        player.held_buttons += {.LEFT}
+        player.release_buttons_next += {.LEFT}
+    }
+    if step.amount > 0 {
+        look = {rand.float32_range(-step.amount, step.amount, random), rand.float32_range(-step.amount, step.amount, random)}
+    }
+    return
 }

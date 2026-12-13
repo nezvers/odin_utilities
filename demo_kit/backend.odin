@@ -107,6 +107,7 @@ Context :: struct {
     escape_taken: bool,     // set in update or draw: Escape meant something to the demo in this frame (a list closed, a menu opened), so the window stays. Cleared every frame
     escape_left: ^bool,     // the same for a gui that knows only at the end of its frame: it points at "nothing used Escape", read after draw (ui_kit.Begin sets it every frame)
     background: Color,      // what the screen is cleared with each frame: a demo may change it (RAY_WHITE when it starts)
+    events: Events,         // what the demo said happened (events.odin): `Emit(ctx, ...)`, a script waits for it
     log: ^Log,              // the log of a test run (log.odin), nil when there is none: `LogNote(ctx, ...)` writes to it
 }
 

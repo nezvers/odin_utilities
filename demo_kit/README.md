@@ -71,6 +71,36 @@ Keep the positions a script clicks fixed numbers (not relative to the window siz
 - A demo without a script is a smoke test: it runs 60 frames (init, update, draw, finit).
 - The `Report` says how many checks ran and failed, the frames and the draw calls.
 
+## Events: waiting for what happens in the demo
+The demo says what happened, one line where it happens, and a script waits for it instead of guessing a number of frames:
+```odin
+if fps.PlayerUpdateVelocity(&player, ctx.delta_time) { kit.Emit(ctx, "jump") }
+```
+A game that announces it with an `event_signals` signal already (for its sound, for fall damage) hands that signal to the tests in one line, and the mechanics do not change:
+```odin
+landed: signal.Signal(f32, 4, 1, kit.FORWARD_BOUND)          // the payload is the fall speed
+kit.Forward(ctx, &landed, "land")                            // every emit is the event "land", its value the speed
+```
+In the script:
+```odin
+kit.Always(above_floor, "never under the floor"),            // checked in every frame from here on
+kit.Never("fell_out", "stays in the level"),
+kit.KeyDownStep(.W),
+kit.Await(kit.When(far_enough), kit.When(fast_enough)),      // goals of the test: all of them, in any order
+kit.Tap(.SPACE),
+kit.Await(kit.On("jump")),
+kit.Await(kit.On("land", min_value = 5)),                    // then this: an Await uses up what it saw
+kit.AwaitAny(kit.On("door_open"), kit.On("alarm")),          // the first of them
+kit.Within(kit.Await(kit.On("coin", count = 3)), 120),       // three of them, within two seconds
+```
+- `On` is an event of the demo, `When` a goal only the test cares about (a proc; once true it stays reached for that Await). At most 4 in one Await.
+- **What is seen:** the events since the script last pressed something (a key, a button, a drag, random input) or since the Await before. So a jump during a held key is not missed, and an old landing does not count.
+- An Await gives up after 600 frames (`Within` changes it) and the report says what was missing and what did happen: `missing: "lnad" (0 of 1); happened: land x1`. For things on another clock (a server, a network) use `WaitUntil`.
+- In a `Check`: `kit.EventCount(ctx, "shoot")` since the demo started, `kit.Happened(ctx, "shoot")` since the last press, `kit.EventValue(ctx, "land")`. No counters in the demo just for its test.
+- Anything else in the demo can listen too: `signal.SignalConnect(&ctx.events.happened, on_event)`. Without a test an event is a lookup in a fixed table (64 names, nothing allocates).
+
+**Random input.** `kit.RandomInput({.W, .A, .S, .D, .SPACE}, 900, look = 30, click = true)` plays 900 frames that nobody thought of: the keys are held and let go at random, the mouse moves and clicks. It is controlled: the same seed (`seed = 1`) plays the same input on every run, a failure says the seed, and `DEMO_SEED=7 odin test ...` (or `-define:DEMO_SEED=7`) tries another one. What has to stay true is what `Always` and `Never` say. See `first_person_controller/demo_common`.
+
 ## Backends
 | | window | input | use |
 |---|---|---|---|
