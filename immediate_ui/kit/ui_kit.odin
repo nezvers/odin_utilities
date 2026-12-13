@@ -399,4 +399,18 @@ Begin :: proc(ui_ctx: ^ui.Context, painter: ^ui_default.Painter, style: ^ui.Styl
     scale: f32 = ui_default.PainterScale(painter)
     ui.UiMeasureCacheScale(ui_ctx, scale)
     ui.UiBegin(ui_ctx, InputFrom(kit_ctx, scale), kit_ctx.delta_time, kit_ctx.screen / scale, style)
+    aimShare(ui_ctx, kit_ctx, scale)
+}
+
+// What could be pressed at the end of the last frame: random input aims at it
+@(private)
+aimShare :: proc(ui_ctx: ^ui.Context, kit_ctx: ^kit.Context, scale: f32) {
+    for &box in ui_ctx.hits[:ui_ctx.hit_count] {
+        if .INTERACTIVE not_in box.kinds { continue }
+        left: f32 = max(box.rect.x, box.clip_rect.x)
+        top: f32 = max(box.rect.y, box.clip_rect.y)
+        right: f32 = min(box.rect.x + box.rect.z, box.clip_rect.x + box.clip_rect.z)
+        bottom: f32 = min(box.rect.y + box.rect.w, box.clip_rect.y + box.clip_rect.w)
+        kit.AimAt(kit_ctx, {left * scale, top * scale, (right - left) * scale, (bottom - top) * scale})
+    }
 }

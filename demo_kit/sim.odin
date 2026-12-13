@@ -221,6 +221,7 @@ Player :: struct {
     random_keys: KeySet,        // what it holds now
     random_left: u32,           // and for how many frames more
     random_buttons: MouseButtons,
+    random_again: bool,         // press once more where the last press was: a double click
     random_target: Vec2,        // where its pointer is going
 }
 
@@ -493,19 +494,24 @@ playerAwait :: proc(player: ^Player, ctx: ^Context, step: ^Step) -> bool {
     return true
 }
 
-// A press on a widget and a drag inside of it (a slider). The button is let go first when it is still down: a press is what widgets react to.
+// A press on a widget and a drag inside of it (a slider). The button is let go first when it is still down: a press is what widgets react to. Now and then it is
+// the right button (a menu of its own) or pressed twice at one place (a double click).
 @(private)
 playerAim :: proc(player: ^Player, widget: Rect, random: runtime.Random_Generator) {
-    if .LEFT in player.random_buttons {
+    if player.random_buttons != {} {
+        if .LEFT in player.random_buttons && rand.float32(random) < 0.15 {
+            player.random_again = true
+            player.random_left = u32(1 + rand.int_max(3, random))
+        }
         player.random_buttons = {}
         return
     }
     rect: Rect = widget
     // sometimes under it: the rows of an open Dropdown are there
     if rand.float32(random) < 0.25 { rect.y += rect.w * f32(1 + rand.int_max(6, random)) }
-    player.random_buttons = {.LEFT}
+    player.random_buttons = {.RIGHT} if rand.float32(random) < 0.1 else {.LEFT}
     player.mouse_position = {rect.x + rand.float32(random) * rect.z, rect.y + rand.float32(random) * rect.w}
-    player.random_target = {rect.x + rand.float32(random) * rect.z, player.mouse_position.y}
+    player.random_target = {rect.x + rand.float32(random) * rect.z, rect.y + rand.float32(random) * rect.w}
     player.random_left = min(player.random_left, 8)
 }
 
@@ -522,9 +528,15 @@ playerRandom :: proc(player: ^Player, ctx: ^Context, step: ^Step, input: ^Input)
         player.random_left = u32(1 + rand.int_max(20, random))
         if step.click {
             widgets: []Rect = guiWidgets(ctx)
+            aimed: []Rect = guiAimed(ctx)
+            count: int = len(widgets) + len(aimed)
             // a widget is a small part of the screen: without aiming at them they are next to never pressed
-            if len(widgets) > 0 && rand.float32(random) < 0.5 {
-                playerAim(player, widgets[rand.int_max(len(widgets), random)], random)
+            if player.random_again {
+                player.random_again = false
+                player.random_buttons = {.LEFT}
+            } else if count > 0 && rand.float32(random) < 0.5 {
+                pick: int = rand.int_max(count, random)
+                playerAim(player, widgets[pick] if pick < len(widgets) else aimed[pick - len(widgets)], random)
             } else {
                 player.random_buttons = {}
                 if rand.float32(random) < 0.4 { player.random_buttons += {.LEFT} }
