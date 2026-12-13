@@ -19,6 +19,7 @@ demo_platformer: kit.Demo = {
     update = update,
     draw = draw,
     script = script,
+    rules = rules,
 }
 
 ctx_now: ^kit.Context       // the frame of the kit: time and input for the procs of this file
@@ -612,10 +613,13 @@ PreSolveFcn :: proc "c" (shapeIdA, shapeIdB: b2.ShapeId, manifold: ^b2.Manifold,
         }
     }
 }
-script: []kit.Step = {
+rules: []kit.Step = {
     // just under the floor and away from its ends: a player that walked off an end falls past far below
     kit.Always(proc(ctx: ^kit.Context) -> bool { return player.state.pos.x < 20 || player.state.pos.x > 1260 || player.state.pos.y < 500 || player.state.pos.y > 600 }, "the player does not fall through the floor"),
     kit.Always(proc(ctx: ^kit.Context) -> bool { return score == kit.EventCount(ctx, "coin") && score <= len(coins) }, "the score is the number of coins that were picked up"),
+}
+
+script: []kit.Step = {
     kit.Await(kit.On("land")),
     // standing still for a second: it is no landing again and again, and the next jump is the first jump
     kit.Wait(60),

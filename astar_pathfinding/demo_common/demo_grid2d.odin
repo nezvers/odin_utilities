@@ -11,7 +11,7 @@ demo_grid2d_manhattan: kit.Demo = {
     finit = finit,
     update = update,
     draw = draw,
-    script = script_manhattan,
+    script = script_manhattan, rules = rules_path,
 }
 
 @(private="package")
@@ -21,7 +21,7 @@ demo_grid2d_euclidian: kit.Demo = {
     finit = finit,
     update = update,
     draw = draw,
-    script = script_euclidian,
+    script = script_euclidian, rules = rules_path,
 }
 
 vec2i :: astar.vec2i
@@ -208,4 +208,24 @@ script_euclidian: []kit.Step = {
 // a pixel inside of a cell, for a script (a constant expression: the grid is at 100,100 with 30 pixel cells)
 cell_pixel :: proc "contextless" (cell: vec2i) -> kit.Vec2 {
     return {100 + 30 * f32(cell.x) + 15, 100 + 30 * f32(cell.y) + 15}
+}
+
+// whatever the input is (the script, or random play of demo_kit/tool/random)
+rules_path: []kit.Step = {
+    kit.Always(proc(ctx: ^kit.Context) -> bool {
+        if !grid_solve_ok || len(path_result) < 2 { return true }
+        first: vec2i = path_result[0].pos
+        last: vec2i = path_result[len(path_result) - 1].pos
+        if !(first == start_cell && last == target_cell || first == target_cell && last == start_cell) { return false }
+        for i in 1 ..< len(path_result) {
+            a: vec2i = path_result[i - 1].pos
+            b: vec2i = path_result[i].pos
+            dx: int = abs(a.x - b.x)
+            dy: int = abs(a.y - b.y)
+            if max(dx, dy) != 1 || !is_8way && dx + dy != 1 { return false }
+            // the two ends may be solid: a click puts them anywhere
+            if i + 1 < len(path_result) && grid_map[b.x + b.y * GRID_SIZE.x] == 0 { return false }
+        }
+        return true
+    }, "a path joins the start and the target in single steps over open cells"),
 }

@@ -20,6 +20,7 @@ Demo :: struct {
     update: proc(ctx: ^Context),
     draw: proc(ctx: ^Context),
     script: []Step,             // what a test plays into the input, and the checks that say it is right
+    rules: []Step,              // Always and Never steps that hold whatever the input is: in force during the script, the smoke test and random play
     fit: Rect,                  // optional: the part of the picture that has to stay visible. In a smaller window (a tiling window manager) the demo is drawn shrunk to fit and the mouse mapped back
 }
 
@@ -78,6 +79,8 @@ RunnerStep :: proc(runner: ^Runner) -> bool {
     runner.run_time += f64(delta_time)
     ctx.time = runner.run_time
     ctx.screen = backend.screen_size(backend)
+    // the demo is there before the script looks at it: a rule or a Check of the first frame must not see what init has not set yet
+    if runner.playing && !runner.started { runnerStartDemo(runner) }
     if runner.playing { PlayerFrame(&runner.player, ctx, &ctx.input) }
     InputRepeat(&ctx.input, &runner.repeat, delta_time)           // after the player: a script that holds a key repeats it too
 
@@ -196,7 +199,7 @@ TestDemoBegin :: proc(run: ^TestRun, demo: Demo, backend: ^Backend, max_frames: 
     runner.show_menu = false
     runner.fixed_delta = 1.0 / 60.0
     runner.playing = true
-    PlayerStart(&runner.player, demo.script)
+    PlayerStart(&runner.player, demo.script, demo.rules)
     runner.player.log, runner.ctx.log = log, log
     Logf(log, &runner.ctx, .REACTION, "demo %q starts: %d steps", demo.name, len(demo.script))
 }
@@ -268,8 +271,8 @@ TestQueueStep :: proc(queue: ^TestQueue, demos: []Demo, backend: ^Backend, steps
     return queue.done
 }
 
-// Plays every demo with input that nobody thought of instead of its script, `seeds` times each (tool/random): what it finds is a panic, so a line is printed before each
-// run to say which it was. False when a run did not end.
+// Plays every demo with input that nobody thought of instead of its script, `seeds` times each (tool/random): what it finds is a panic or a broken rule of the demo,
+// and a line is printed before each run to say which it was. False when a run did not end or broke a rule.
 RunRandom :: proc(demos: []Demo, seed: u64, seeds: int, frames: u32) -> bool {
     keys: KeySet
     for key in Key {
@@ -288,6 +291,10 @@ RunRandom :: proc(demos: []Demo, seed: u64, seeds: int, frames: u32) -> bool {
             report: Report = TestDemo(random, &backend)
             if !report.finished {
                 fmt.println("the run did not end")
+                passed = false
+            }
+            for failure in report.failures[:min(report.failed, MAX_FAILURES)] {
+                fmt.printfln("broken on frame %d: %s", failure.frame, failure.message)
                 passed = false
             }
             free_all(context.temp_allocator)
@@ -430,6 +437,10 @@ runnerMenuDraw :: proc(runner: ^Runner) {
 }
 
 // ------------------------------------------------------------------------------------------------------------------------
+
+// A test is not heard: a window that plays scripts or compares pictures has its master volume at 0. -define:DEMO_SOUND=true for a test that has to be listened to.
+DEMO_SOUND :: #config(DEMO_SOUND, false)
+DEMO_SILENT :: (DEMO_TEST || DEMO_CAPTURE) && !DEMO_SOUND
 
 // `-define:DEMO_TEST=true` on a demo executable: instead of waiting for you it plays the scripts of its demos with simulated input
 // in the window (so you see them), prints the report and exits with 1 when a check failed

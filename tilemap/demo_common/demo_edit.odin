@@ -9,11 +9,11 @@ import tm_kit "../kit"
 import kit "../../demo_kit"
 
 @(private="package")
-demo_paint: kit.Demo = {name = "tilemap paint", init = common_init, draw = draw_paint, script = script_paint}
+demo_paint: kit.Demo = {name = "tilemap paint", init = common_init, draw = draw_paint, script = script_paint, rules = rules_map}
 @(private="package")
-demo_drag: kit.Demo = {name = "tilemap drag", init = init_drag, draw = draw_drag, script = script_drag}
+demo_drag: kit.Demo = {name = "tilemap drag", init = init_drag, draw = draw_drag, script = script_drag, rules = rules_map}
 @(private="package")
-demo_resize: kit.Demo = {name = "tilemap resize", init = init_resize, draw = draw_resize, script = script_resize}
+demo_resize: kit.Demo = {name = "tilemap resize", init = init_resize, draw = draw_resize, script = script_resize, rules = rules_map}
 
 // ---- paint
 
@@ -181,4 +181,16 @@ script_resize: []kit.Step = {
     kit.Wait(2),
     kit.Capture("tilemap_edit_resize_end"),
     kit.Wait(1),
+}
+
+// whatever the input is (the script, or random play of demo_kit/tool/random)
+rules_map: []kit.Step = {
+	kit.Always(proc(ctx: ^kit.Context) -> bool {
+		cells: int = int(tilemap.size.x) * int(tilemap.size.y)
+		if tilemap.size.x < 0 || tilemap.size.y < 0 || cells > len(tilemap.grid) { return false }
+		for tile in tilemap.grid[:cells] {
+			if tile == tm.TILE_INVALID { return false }
+		}
+		return true
+	}, "the map fits its buffer and holds no invalid tile"),
 }

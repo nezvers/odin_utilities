@@ -54,6 +54,7 @@ FIRA_CODE :: #load("../../assets/fonts/FiraCode-Regular.ttf")
 
 // Open a window and run. Escape closes it.
 Run :: proc(title: string, demos: []kit.Demo, width: i32 = 1280, height: i32 = 720) {
+    kit.CloseOwnConsole()
     // a test window does not keep the focus and does not take clicks (see passive_windows.odin)
     previous_focus: rawptr
     when kit.DEMO_TEST { previous_focus = kit.PassiveWindowBegin() } else { _ = previous_focus }
@@ -70,6 +71,7 @@ Run :: proc(title: string, demos: []kit.Demo, width: i32 = 1280, height: i32 = 7
         if kit.DisplayRequest() != "" { placeOnDisplay(width, height) }
     }
     rl.InitAudioDevice()
+    when kit.DEMO_SILENT { rl.SetMasterVolume(0) }
     rl.SetTargetFPS(60)
     rl.SetExitKey(.KEY_NULL)        // the runner closes on escape, like with the other backends
 

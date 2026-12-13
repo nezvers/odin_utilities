@@ -102,7 +102,7 @@
         {
             "label": "Build Release",
             "type": "shell",
-            "command": "odin build demo_raylib -strict-style -vet -no-bounds-check -o:speed -out:${config:project_name}.exe",
+            "command": "odin build demo_raylib -strict-style -vet -no-bounds-check -o:speed -subsystem:windows -out:${config:project_name}.exe",
             "group": "build",
             "linux": {
                 "command": "odin build demo_raylib -strict-style -vet -no-bounds-check -o:speed -out:${config:project_name}.bin"
@@ -114,7 +114,7 @@
         {
             "label": "Build Release Karl2D",
             "type": "shell",
-            "command": "odin build demo_karl2d -strict-style -vet -no-bounds-check -o:speed -out:${config:project_name}.exe",
+            "command": "odin build demo_karl2d -strict-style -vet -no-bounds-check -o:speed -subsystem:windows -out:${config:project_name}.exe",
             "group": "build",
             "linux": {
                 "command": "odin build demo_karl2d -strict-style -vet -no-bounds-check -o:speed -out:${config:project_name}.bin"

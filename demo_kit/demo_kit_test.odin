@@ -1114,3 +1114,35 @@ test_random_input_finds_the_widgets :: proc(t: ^testing.T) {
     testing.expect(t, RunRandom(demos[:], 1, 1, 600))
     testing.expectf(t, corner_presses >= 5, "600 frames press a button 5 times or more, they pressed %d", corner_presses)
 }
+
+rule_presses: int
+
+@(test)
+test_random_play_fails_on_a_broken_rule_of_a_demo :: proc(t: ^testing.T) {
+    sync.mutex_lock(&keys_lock)
+    defer sync.mutex_unlock(&keys_lock)
+    rule_presses = 0
+    rules: [1]Step = {Always(proc(ctx: ^Context) -> bool { return rule_presses == 0 }, "no key is ever pressed (on purpose: random input presses them)")}
+    demos: [1]Demo = {{name = "rule", rules = rules[:], update = proc(ctx: ^Context) {
+        if ctx.input.keys_pressed != {} { rule_presses += 1 }
+    }}}
+    report: bool = RunRandom(demos[:], 1, 1, 600)
+    testing.expect(t, !report, "the broken rule fails the run")
+    testing.expect(t, rule_presses > 0)
+}
+
+initialized: bool
+
+@(test)
+test_rules_see_a_demo_that_has_been_started :: proc(t: ^testing.T) {
+    sync.mutex_lock(&keys_lock)
+    defer sync.mutex_unlock(&keys_lock)
+    initialized = false
+    rules: [1]Step = {Always(proc(ctx: ^Context) -> bool { return initialized }, "init ran")}
+    script: [1]Step = {Check(proc(ctx: ^Context) -> bool { return initialized }, "init ran")}
+    state: HeadlessState
+    backend: Backend
+    HeadlessInit(&backend, &state)
+    report: Report = TestDemo({name = "init", rules = rules[:], script = script[:], init = proc(ctx: ^Context) { initialized = true }}, &backend)
+    testing.expect_value(t, report.failed, 0)
+}
