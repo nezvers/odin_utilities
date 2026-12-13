@@ -30,19 +30,19 @@ total_length: f32
 init :: proc(ctx: ^kit.Context) {
     ctx.background = kit.BLACK
     point_list = start_points
-    total_length = fabrik.calculate_lengths(point_list[:], length_buffer[:])
+    total_length = fabrik.FabrikLengths(point_list[:], length_buffer[:])
 }
 
 update :: proc(ctx: ^kit.Context) {
     mouse: kit.Vec2 = ctx.input.mouse_position
     if kit.MouseDown(&ctx.input, .LEFT) {
         // reach for the mouse, the chain keeps its lengths
-        fabrik.fabrik(point_list[:], length_buffer[:], mouse, 4, 0.01)
+        fabrik.Fabrik(point_list[:], length_buffer[:], mouse, 4, 0.01)
         return
     }
     if kit.MouseDown(&ctx.input, .RIGHT) {
         // pull the chain behind the mouse: the first point follows, the rest are pulled by their lengths
-        fabrik.pull_back(point_list[:], length_buffer[:], mouse)
+        fabrik.FabrikPullBack(point_list[:], length_buffer[:], mouse)
     }
 }
 

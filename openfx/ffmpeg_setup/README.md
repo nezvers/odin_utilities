@@ -2,7 +2,7 @@
 
 ## Build and run
 
-Run from this folder (`cd ffmpeg_setup`); the commands for checking the whole repository are in the root [README](../README.md).
+Run from this folder (`cd openfx/ffmpeg_setup`); the commands for checking the whole repository are in the root [README](../../README.md).
 
 ```sh
 odin test . -strict-style -vet  # tests

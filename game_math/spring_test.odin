@@ -1,5 +1,5 @@
 #+build !js
-package spring
+package game_math
 
 import "core:math"
 import "core:testing"
@@ -21,10 +21,10 @@ simulate :: proc(params: DampedSpringMotionParams, start, target: f32, steps: in
 
 @(test)
 test_exp_decay_is_frame_rate_independent :: proc(t: ^testing.T) {
-    testing.expect_value(t, expDecay(10, 0, 5, 0), f32(10))
-    testing.expect(t, abs(expDecay(10, 0, math.ln(f32(2)), 1) - 5) < 1e-4, "half way after one half-life")
-    once: f32 = expDecay(10, 0, 3, 1)
-    twice: f32 = expDecay(expDecay(10, 0, 3, 0.5), 0, 3, 0.5)
+    testing.expect_value(t, ExpDecay(f32(10), 0, 5, 0), f32(10))
+    testing.expect(t, abs(ExpDecay(f32(10), 0, math.ln(f32(2)), 1) - 5) < 1e-4, "half way after one half-life")
+    once: f32 = ExpDecay(f32(10), 0, 3, 1)
+    twice: f32 = ExpDecay(ExpDecay(f32(10), 0, 3, 0.5), 0, 3, 0.5)
     testing.expect(t, abs(once - twice) < 1e-5)
 }
 

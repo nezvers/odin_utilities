@@ -2,7 +2,7 @@
 
 ## Build and run
 
-Run from this folder (`cd blake3_hash`); the commands for checking the whole repository are in the root [README](../README.md).
+Run from this folder (`cd openid_connect/blake3_hash`); the commands for checking the whole repository are in the root [README](../../README.md).
 
 ```sh
 odin test . -strict-style -vet  # tests
@@ -11,7 +11,7 @@ odin test . -strict-style -vet  # tests
 BLAKE3 for Odin: the reference algorithm in portable code. Hashing, keyed hashing (MAC), key derivation, an incremental API and output of any length. No allocation, no operating system, no dependency (`core:encoding/hex` and `core:encoding/json` only in the test), so it builds for the web too. Odin's `core:crypto` has no BLAKE3.
 
 ```odin
-import "odin_utilities/blake3"
+import blake3 "odin_utilities/openid_connect/blake3_hash"
 
 digest: [32]u8
 blake3.Blake3HashString("hello", digest[:])

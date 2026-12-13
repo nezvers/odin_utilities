@@ -38,7 +38,7 @@ import "core:strings"
 import "core:sync"
 import "core:testing"
 import ntsc "../.."
-import "../../../../ffmpeg_setup"
+import "../../../ffmpeg_setup"
 
 USAGE :: "usage: ntsc_png input output.png [--frames N] [--start FRAME] [--strip N] [--scale-in S] [--scale-out S] [--resample nearest|linear] [--background RRGGBB] [--fps N] [--crf N] [--keep-frames] [--threads N] [--preset file.json] [--save-preset file.json] [--set name=value]...   |   ntsc_png --list"
 

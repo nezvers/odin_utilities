@@ -39,9 +39,12 @@ odin run tool/ci                         # the newest GitHub workflow runs
     - ✅ grid 2D (4-way Manhattan, 8-way Euclidian)
 - ✅ [Atlas Packer][atlas_packer] `odin run atlas_packer/demo_raylib -out:atlas_packer/demo.exe`
 - ✅ Box2d Odin `odin run box2d_physics/demo_raylib`
-- ❎ Cool math `odin run game_math/demo_raylib`
+- ✅ Game math `odin run game_math/demo_raylib`
+    - ❎ cool math (lerps, vectors, jump arcs)
+    - ✅ springs
+    - ✅ FABRIK inverse kinematics
+    - ✅ viewport scaling
 - ✅ Drag'n'Drop `odin run drag_drop/demo_raylib`
-- ✅ FABRIK IK `odin run inverse_kinematics/demo_raylib`
 - ✅ [FPS Controller][fps_controller] `odin run first_person_controller/demo_raylib -out:fps_controller/demo.exe`
 - ❎ Geometry2D `odin run geometry2d/demo_raylib`
     - ✅ shapes [point, line, circle, rectangle, triangle, ray]
@@ -59,7 +62,6 @@ odin run tool/ci                         # the newest GitHub workflow runs
 - ✅ Particles `odin run particles/demo_raylib -out:particles/demo.exe`
 - ✅ [Save file][save_file] `odin run save_file/demo_raylib`
 - ✅ Sound Effect `odin run sound_effects/demo_raylib -out:sound_effects/demo.exe`
-- ✅ Spring `odin run spring_motion/demo_raylib`
 - ✅ Sprite `odin run sprite_animation/demo_raylib -out:sprite/demo.exe`
 - ✅ [Task][task] `odin run project_automation/demo`
     - Call process with arguments
@@ -68,7 +70,6 @@ odin run tool/ci                         # the newest GitHub workflow runs
     - Clone git repository
 - ✅ [Tilemap][tilemap] `odin run tilemap/demo_raylib -out:tilemap/demo.exe`
 - ✅ Timer `odin run timer/demo_raylib -out:timer/demo.exe`
-- ✅ Viewport Rect `odin run viewport_scaling/demo_raylib`
 
 ## More libraries (commands from this folder)
 - ✅ Fake LAN (play LAN games over the internet, forwards the game ports over p2p) `odin run virtual_lan/demo_raylib`
@@ -83,4 +84,4 @@ odin run tool/ci                         # the newest GitHub workflow runs
 - ✅ Signal `odin run event_signals/demo_raylib`
 - ✅ Tween `odin run property_tween/demo_raylib`
 - ✅ Web build `odin run web_build/demo_raylib`
-- ✅ Libraries without a window, tested with `odin test <lib>`: `ai_messaging`, `blake3_hash`, `browser_automation`, `browser_extension`, `cross_platform_development`, `demo_kit`, `ffmpeg_setup`, `openid_connect`, `peer_to_peer`, `scratch_memory`, `binary_serialization`, `simd_dispatch`, `spacetimedb`, `thread_lanes`, `terminal_ui` (terminal user interface for cmd, PowerShell and POSIX terminals), `unicode_data`, `timed_wait`, `web_file_server`; `godot_extension` builds with `odin check godot_extension -no-entry-point`
+- ✅ Libraries without a window, tested with `odin test <lib>`: `ai_messaging`, `browser_automation`, `browser_extension`, `cross_platform_development`, `demo_kit`, `openid_connect` (and its `blake3_hash`), `peer_to_peer`, `scratch_memory`, `binary_serialization`, `simd_dispatch`, `spacetimedb`, `thread_lanes`, `terminal_ui` (terminal user interface for cmd, PowerShell and POSIX terminals), `unicode_data`, `timed_wait`, `web_file_server`; `godot_extension` builds with `odin check godot_extension -no-entry-point`

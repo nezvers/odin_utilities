@@ -1,5 +1,5 @@
 #+build !js
-package cool_math
+package game_math
 
 import "core:math"
 import "core:testing"
@@ -78,4 +78,12 @@ test_vec2_reflect_bounce_slide_limit :: proc(t: ^testing.T) {
     testing.expect(t, near(limited.x, 3) && near(limited.y, 4))
     testing.expect_value(t, Vec2LimitLength([2]f32{3, 4}, 10), [2]f32{3, 4})     // shorter than the limit: unchanged
     testing.expect_value(t, Vec2LimitLength([2]f32{0, 0}, 1), [2]f32{0, 0})
+}
+
+@(test)
+test_vec2_constrain_distance :: proc(t: ^testing.T) {
+    // a stick held inside its radius follows the pointer, outside it stays on the ring
+    testing.expect_value(t, Vec2ConstrainDistance({1, 0}, {0, 0}, 5), [2]f32{1, 0})
+    testing.expect_value(t, Vec2ConstrainDistance({10, 0}, {0, 0}, 5), [2]f32{5, 0})
+    testing.expect_value(t, Vec2ConstrainDistance({13, 4}, {10, 0}, 5), [2]f32{13, 4})
 }

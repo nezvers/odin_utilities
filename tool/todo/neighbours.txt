@@ -15,10 +15,10 @@ web_build: web_file_server browser_extension
 browser_extension: web_build web_file_server
 tilemap: sprite_animation atlas_packer grid_collision_map quadtree
 sprite_animation: tilemap atlas_packer
-property_tween: timer event_signals spring_motion
+property_tween: timer event_signals game_math
 timer: property_tween event_signals
 event_signals: property_tween scene_prefabs
-spring_motion: property_tween timer
+game_math: property_tween timer
 scene_prefabs: event_signals binary_serialization
 binary_serialization: scene_prefabs save_file
 save_file: binary_serialization scene_prefabs
