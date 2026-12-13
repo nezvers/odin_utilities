@@ -1098,3 +1098,19 @@ test_a_recording_by_hand_keeps_to_sixty_frames_a_second :: proc(t: ^testing.T) {
     taken: time.Duration = time.tick_since(start)
     testing.expectf(t, taken >= 195 * time.Millisecond, "12 frames take a fifth of a second, they took %v", taken)
 }
+
+corner_presses: int
+
+// Two small buttons in a corner and a slider: what nearly every random click of a screen misses
+@(test)
+test_random_input_finds_the_widgets :: proc(t: ^testing.T) {
+    sync.mutex_lock(&keys_lock)
+    defer sync.mutex_unlock(&keys_lock)
+    corner_presses = 0
+    demos: [1]Demo = {{name = "corner", draw = proc(ctx: ^Context) {
+        if Button(ctx, {10, 10, 40, 20}, "a") { corner_presses += 1 }
+        if Button(ctx, {60, 10, 40, 20}, "b") { corner_presses += 1 }
+    }}}
+    testing.expect(t, RunRandom(demos[:], 1, 1, 600))
+    testing.expectf(t, corner_presses >= 5, "600 frames press a button 5 times or more, they pressed %d", corner_presses)
+}
