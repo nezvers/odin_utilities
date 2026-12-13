@@ -162,6 +162,12 @@ await_messages: [MAX_FAILURES][256]u8
 @(private)
 await_message_next: int
 
+@(private)
+countMessage :: proc(name: string, wanted: int, got: int) -> string {
+    slot: int = intrinsics.atomic_add(&await_message_next, 1) % len(await_messages)
+    return fmt.bprintf(await_messages[slot][:], "%q happened %d times, not %d", name, got, wanted)
+}
+
 // What is missing and what did happen: a mistyped name shows at once
 @(private)
 awaitMessage :: proc(ctx: ^Context, conds: []Cond, met: bit_set[0 ..< AWAIT_CONDITIONS], any_one: bool, frames: u32) -> string {

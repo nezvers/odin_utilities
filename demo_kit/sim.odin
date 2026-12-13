@@ -43,6 +43,7 @@ StepKind :: enum u8 {
     NEVER,
     ALWAYS,
     RANDOM,
+    CHECK_COUNT,
 }
 
 Step :: struct {
@@ -130,6 +131,9 @@ Within :: proc "contextless" (step: Step, frames: u32) -> Step {
     changed.frames = frames
     return changed
 }
+
+// The event happened exactly `count` times since the demo started
+CheckCount :: proc "contextless" (name: string, count: int) -> Step { return {kind = .CHECK_COUNT, conds = {0 = {event = name, count = count}}, cond_count = 1} }
 
 // From this step to the end of the script the event must not happen
 Never :: proc "contextless" (name: string, message: string) -> Step { return {kind = .NEVER, conds = {0 = On(name)}, cond_count = 1, text = message} }
@@ -393,6 +397,10 @@ PlayerFrame :: proc(player: ^Player, ctx: ^Context, input: ^Input) {
             if step.frame_target != nil { player.capture_frames[0], player.capture_frame_count = step.frame_target^, 1 }
         case .CHECK:
             playerCheck(player, ctx, step.text, step.check == nil || step.check(ctx))
+        case .CHECK_COUNT:
+            name: string = step.conds[0].event
+            passed: bool = EventCount(ctx, name) == step.conds[0].count
+            playerCheck(player, ctx, "CheckCount" if passed else countMessage(name, step.conds[0].count, EventCount(ctx, name)), passed)
         case .AWAIT, .AWAIT_ANY:
             player.met = {}
             if !playerAwait(player, ctx, step) {

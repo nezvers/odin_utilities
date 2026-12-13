@@ -17,6 +17,8 @@ What is not obvious from the code of this library. The rules that hold for every
 
 - Events (`events.odin`): `Emit(ctx, name, value)` / `Forward(ctx, &signal, name)` in the demo, `Await(On(..), When(..))`, `AwaitAny`, `Within`, `Never`, `Always`, `RandomInput` in the script. Prefer an Await to a `Wait` + `Check` for anything the demo does, and an event to a counter the demo keeps for its test. The mark an Await looks from moves when a step presses something and when an Await is done. Name the event after what happened in the game (`land`), not after the test.
 
+- Record and replay (`record.odin`, `record_file.odin`): `DEMO_RECORD=<folder>` writes a script of the run, also of a test run. The recorder makes `[]Step` (so a test replays it, `test_a_recorded_run_replays_as_it_was`), `RecorderText` prints them: a new step kind that input can make needs both.
+
 ## Screen capture tests
 - Step `kit.Capture("name")` compares the frame with `captures/<backend>/<name>.png` next to the script; only in a window with `-define:DEMO_CAPTURE=true` (missing goldens are written, `DEMO_CAPTURE_UPDATE=true` replaces them). Headless skips it. It uses up no frame: put `kit.Wait(1)` before input steps, else they are in the picture.
 - `odin run demo_kit/tool/captures` (from odin_utilities; `-- ui reports`, `-- --karl2d`, `-- --update ui`, `-- --update --all`, `-- --allow-new`, `-- --monitor <name>`) runs every library with Capture steps; exit 1 = changed picture, 2 = new one. Run it before committing a change to drawing, text layout or a style and look at every `.actual.png` it leaves.
