@@ -68,6 +68,12 @@ func _init() -> void:
 
 	if not events.has("host ready") or not events.has("guest ready") or not events.has("joined 1"):
 		failures.append("the signals ready and guest_joined did not arrive: %s" % [events])
+	# each side lists the other, with the ping once a few probes are back
+	if not _until(func() -> bool: return _measured(host) and _measured(guest), 10000):
+		failures.append("no ping: host %s guest %s" % [host.connections(), guest.connections()])
+	elif guest.connections()[0].name != "Ada" or guest.connections()[0].path != "lan":
+		failures.append("the connection of the guest: %s" % [guest.connections()])
+
 	# any game connects a client to the endpoint of its lobby: the host's own server, the guest's tunnel (a different port)
 	if guest.endpoint_port() == host.endpoint_port():
 		failures.append("the guest talks to a local port of its tunnel")
@@ -115,6 +121,11 @@ func _init() -> void:
 	else:
 		print("FAIL ", failures)
 		quit(1)
+
+
+func _measured(lobby: SpacetimeDBLobby) -> bool:
+	var list := lobby.connections()
+	return list.size() == 1 and list[0].ping >= 0
 
 
 func _until(condition: Callable, milliseconds: int) -> bool:

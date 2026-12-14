@@ -17,6 +17,7 @@ package session
 import "core:strings"
 import "core:time"
 import st ".."
+import p2p "../../peer_to_peer"
 import "core:fmt"
 import "core:os"
 import "core:testing"
@@ -195,6 +196,31 @@ LobbyGuests :: proc(lobby: ^Lobby) -> int {
     return HostConnectedGuests(lobby.host) if lobby.host != nil else 0
 }
 
+// One connection to a friend: for a host each friend that is connected, for a guest the host
+Connection :: struct {
+    name: string,               // the name in the p2p session (it points into the link: copy it to keep it)
+    path: p2p.PeerPath,         // .LAN the same network, .DIRECT over the internet, .RELAY through a relay (it keeps trying a direct path)
+    ping_ms: int,               // the round trip between the two programs, -1 until it is measured (about a second); it includes the wait for each side's next update
+}
+
+// Fills `out` with the connections that are made; returns the filled part
+LobbyConnections :: proc(lobby: ^Lobby, out: []Connection) -> []Connection {
+    link: ^p2p.Link
+    if lobby.host != nil { link = lobby.host.link }
+    if lobby.guest != nil { link = lobby.guest.link }
+    if link == nil { return out[:0] }
+    count: int
+    now: i64 = p2p.LinkNow()
+    for i in 0 ..< p2p.MAX_PEERS {
+        path: p2p.PeerPath = p2p.LinkPeerPath(link, i)
+        if path == .NONE || count >= len(out) { continue }
+        stats: p2p.PeerStats = p2p.LinkPeerStats(link, i, now)
+        out[count] = {name = p2p.LinkPeerName(link, i), path = path, ping_ms = int(stats.rtt_ms + 0.5) if stats.rtt_ms >= 0 else -1}
+        count += 1
+    }
+    return out[:count]
+}
+
 // The last thing the link wanted to say (a relay that failed, a friend who joined or left)
 LobbyNotice :: proc(lobby: ^Lobby) -> string {
     if lobby.host != nil { return HostNotice(lobby.host) }
@@ -256,6 +282,18 @@ test_a_lobby_hosts_and_joins_any_module :: proc(t: ^testing.T) {
     testing.expect(t, LobbyAcceptReply(host, LobbyReply(guest)))
     testing.expect(t, lobbyWait(host, guest, 30000, proc(a: ^Lobby, b: ^Lobby) -> bool { return b.ready }), fmt.tprintf("the guest is connected: %v %s", LobbyStage(guest), LobbyNotice(guest)))
     testing.expect(t, lobbyWait(host, guest, 10000, proc(a: ^Lobby, b: ^Lobby) -> bool { return LobbyGuests(a) == 1 }), "the host counts its friend")
+
+    // both sides see the other: on this computer the path is a local one, and the ping is measured after a few probes
+    testing.expect(t, lobbyWait(host, guest, 10000, proc(a: ^Lobby, b: ^Lobby) -> bool {
+        one: [4]Connection
+        other: [4]Connection
+        of_host: []Connection = LobbyConnections(a, one[:])
+        of_guest: []Connection = LobbyConnections(b, other[:])
+        return len(of_host) == 1 && len(of_guest) == 1 && of_host[0].ping_ms >= 0 && of_guest[0].ping_ms >= 0
+    }), "the ping of both is measured")
+    connections: [4]Connection
+    seen: []Connection = LobbyConnections(guest, connections[:])
+    testing.expect(t, len(seen) == 1 && seen[0].name == "Ada" && seen[0].path == .LAN && seen[0].ping_ms < 1000, fmt.tprintf("%v", seen))
 
     // the guest's endpoint is the host's database: the blocking calls step the tunnel through SetIdle
     testing.expect(t, st.ServerPing(guest.endpoint), "the host's server answers through the tunnel")

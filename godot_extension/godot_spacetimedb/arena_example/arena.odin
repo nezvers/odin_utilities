@@ -20,6 +20,7 @@ import ge "../../../godot_extension"
 import "../../../spacetimedb"
 import game_lib "../../../spacetimedb/arena/game"
 import "../../../spacetimedb/session"
+import "../connections"
 
 ARENA_DATABASE :: "arena"
 
@@ -270,6 +271,8 @@ arena_methods := [?]ge.Method{
         {"invite", {}, .STRING, proc(instance: rawptr, a: []ge.Value) -> ge.Value { return ge.ValueText(session.LobbyInvite(&arenaOf(instance).lobby)) }},
         {"room", {}, .STRING, proc(instance: rawptr, a: []ge.Value) -> ge.Value { return ge.ValueText(session.LobbyRoom(&arenaOf(instance).lobby)) }},
         {"reply", {}, .STRING, proc(instance: rawptr, a: []ge.Value) -> ge.Value { return ge.ValueText(session.LobbyReply(&arenaOf(instance).lobby)) }},
+        // connections(): as SpacetimeDBLobby has it, one {name, path, ping} per friend that is connected (a guest: the host)
+        {"connections", {}, .ARRAY, proc(instance: rawptr, a: []ge.Value) -> ge.Value { return connections.ConnectionsValue(&arenaOf(instance).lobby) }},
         {"notice", {}, .STRING, proc(instance: rawptr, a: []ge.Value) -> ge.Value { return ge.ValueText(session.LobbyNotice(&arenaOf(instance).lobby)) }},
         {"error", {}, .STRING, proc(instance: rawptr, a: []ge.Value) -> ge.Value { return ge.ValueText(session.LobbyError(&arenaOf(instance).lobby)) }},
         // accept_reply(text): a host pastes the reply code of a friend (needed when the invite names no relay)
