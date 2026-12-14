@@ -31,6 +31,7 @@ HostOptions :: struct {
     root: string,               // the folder of the server (its data and keys)
     port: int,                  // of the server on this machine (0: SERVER_PORT)
     module_path: string,        // the built game module (a .wasm file): published into the database of the server
+    server_folder: string,      // where `spacetimedb-cli` and `spacetimedb-standalone` are ("": where `tool/setup` put them), for a game that ships them
     database: string,           // the name of the database the module is published as: the game client connects to it
     name: string,               // the name of the host in the p2p session
     internet: bool,             // gather the public address with STUN so that a guest on another network can connect (needs the internet at the start)
@@ -104,7 +105,9 @@ HostBegin :: proc(host: ^Host, options: HostOptions) -> bool {
         host.error = "no name for the database"
         return false
     }
-    if module_path == "" || !os.exists(module_path) || !os.exists(st.ServerCliPath()) {
+    cli: string = st.ServerCliPath()
+    if options.server_folder != "" { cli = fmt.tprintf("%s/%s", options.server_folder, st.SERVER_CLI_FILE) }
+    if module_path == "" || !os.exists(module_path) || !os.exists(cli) {
         host.error = "the server or the module is not built: run `odin run spacetimedb/tool/setup`"
         return false
     }
@@ -117,7 +120,7 @@ HostBegin :: proc(host: ^Host, options: HostOptions) -> bool {
     port: int = options.port if options.port > 0 else SERVER_PORT
     log_file: string = fmt.tprintf("%s/server.log", options.root)
     os.make_directory_all(options.root)
-    if !st.ServerStart(&host.server, {root = options.root, port = port, log_file = log_file, wait = st.Scaled(60 * time.Second)}) {
+    if !st.ServerStart(&host.server, {cli = cli, root = options.root, port = port, log_file = log_file, wait = st.Scaled(60 * time.Second)}) {
         host.error = "the server does not start"
         if log, log_error := os.read_entire_file(log_file, context.temp_allocator); log_error == nil && len(log) > 0 {
             host.error = fmt.tprintf("the server does not start: %s", string(log[max(0, len(log) - 2500):]))

@@ -44,6 +44,7 @@ Arena :: struct {
     lobby: session.Lobby,
     game: ^game_lib.Game,
     name: string,                       // heap copy
+    server_folder: string,              // heap copy, "" for the built server of the library
     snapshot: [SNAPSHOT_MAX]u8,
     picked_up: int,
     object: rawptr,                     // the engine object, for the signals of the Node flavour
@@ -98,7 +99,7 @@ arenaHost :: proc(arena: ^Arena, name: string, root: string, port: int, flags: i
     arena.name = strings.clone(name if name != "" else "player")
     options: session.HostOptions = {
         root = root if root != "" else "arena_server", port = port, name = arena.name, database = ARENA_DATABASE,
-        module_path = module if module != "" else spacetimedb.FixturePath("arena-odin"),
+        module_path = module if module != "" else spacetimedb.FixturePath("arena-odin"), server_folder = arena.server_folder,
         internet = flags & FLAG_P2P != 0 && flags & FLAG_INTERNET != 0,
         derp = flags & FLAG_P2P != 0 && flags & FLAG_RELAY != 0,
         loopback = flags & FLAG_LOOPBACK != 0,
@@ -209,6 +210,7 @@ arenaBind :: proc(instance: rawptr, object: rawptr) {
 @(private = "file")
 arenaDestroy :: proc(instance: rawptr) {
     arenaLeave(arenaOf(instance))
+    delete(arenaOf(instance).server_folder)
     free(instance)
 }
 
@@ -217,6 +219,13 @@ arena_methods := [?]ge.Method{
         // host(name, root, port, flags, module): `root` is the folder of the server (OS.get_user_data_dir() + "/arena_server"), `port` 0 is 3000, `module` "" is the built module of the library
         {"host", {.STRING, .STRING, .INT, .INT, .STRING}, .BOOL, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
             return ge.ValueBool(arenaHost(arenaOf(instance), string(a[0].text), string(a[1].text), int(a[2].number), int(a[3].number), string(a[4].text)))
+        }},
+        // set_server_folder(folder): where the two programs of the server are, for an exported game that ships them ("": the built ones of the library)
+        {"set_server_folder", {.STRING}, .NONE, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
+            arena: ^Arena = arenaOf(instance)
+            delete(arena.server_folder)
+            arena.server_folder = strings.clone(string(a[0].text))
+            return {}
         }},
         // join(code, name, flags): `code` is an invite code or a room name
         {"join", {.STRING, .STRING, .INT}, .BOOL, proc(instance: rawptr, a: []ge.Value) -> ge.Value {

@@ -17,7 +17,8 @@ A task starts with `(high)`, `(medium)` (the default) or `(low)`; `(later)` is p
 - [x] `SpacetimeDBLobbyNode`: the Node flavour of the lobby that updates itself
 - [x] `ArenaClientNode`: the Node flavour of the arena (`phase_changed`, `guest_count_changed`, `failed`)
 - [x] The arena between two windows and two computers (`--bot`, `--codes`): a desktop and a Linux handheld, either one hosting, with an invite and reply and with the room name of the free relay
-- [ ] (medium) Export the arena as a game that can host: the module next to the project (`arena-odin.wasm`) and the server binary have to be real files beside the exported game, not paths inside its pack or the checkout
+- [x] The arena exports as a game that can host (`tool/export`): the server and the module in a folder beside it
+- [ ] (later) Try an exported arena on a computer without the checkout or Godot
 - [ ] (later) Play the arena by hand on two computers: how it feels (latency, smoothing, the code forms)
 - [ ] (low) Run the SpacetimeDB server of a LAN game from the extension (`ServerStart` with `lan`)
 - [ ] (low) Web export (`wasm32` GDExtension) once the websocket goes through the browser instead of a socket
