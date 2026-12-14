@@ -193,6 +193,8 @@ func compression_data(size: Vector2i, at_frame: int) -> PackedFloat32Array:
 
 
 ## The exact effect on the CPU (every stage of the look, also the ones the shaders do not draw). Returns a new RGBA8 image.
+## What needs the frames before (keyframes and datamosh, lost blocks, the bitrate buffer, woven fields) works on the images of the calls before: give the frames of a clip in order, at
+## `frames_per_second`. `forget_frames` starts a new clip.
 func process_image(image: Image, at_frame: int = 0, threads: int = 4) -> Image:
 	var source := image.duplicate() as Image
 	if source.is_compressed():
@@ -203,11 +205,20 @@ func process_image(image: Image, at_frame: int = 0, threads: int = 4) -> Image:
 	var p := processor()
 	if p != null:
 		p.set_threads(threads)
-		var bytes: PackedByteArray = p.process(source.get_data(), source.get_width(), source.get_height(), at_frame)
+		var bytes: PackedByteArray = p.process(source.get_data(), source.get_width(), source.get_height(), at_frame, frames_per_second)
 		if not bytes.is_empty():
 			out = Image.create_from_data(source.get_width(), source.get_height(), false, Image.FORMAT_RGBA8, bytes)
 	_lock.unlock()
 	return out
+
+
+## Forgets the images given to `process_image` before.
+func forget_frames() -> void:
+	_lock.lock()
+	var p := processor()
+	if p != null:
+		p.forget_frames()
+	_lock.unlock()
 
 
 ## One line a control: "name|label|group|kind|min|max|default|logarithmic|options" (options of a choice separated by ';').

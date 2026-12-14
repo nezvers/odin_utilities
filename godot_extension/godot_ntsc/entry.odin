@@ -17,6 +17,11 @@ processor_methods := [?]ge.Method{
     {"load_look", {.STRING}, .INT, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
         return ge.ValueInt(i64(ProcessorLoadLook(processorOf(instance), string(a[0].text))))
     }},
+    // forgets the pictures of the calls of `process` before
+    {"forget_frames", {}, .NONE, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
+        HistoryClear(&processorOf(instance).history)
+        return {}
+    }},
     {"reset", {}, .NONE, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
         ProcessorReset(processorOf(instance))
         return {}
@@ -47,10 +52,10 @@ processor_methods := [?]ge.Method{
         ProcessorSetThreads(processorOf(instance), int(a[0].number))
         return {}
     }},
-    // RGBA8 bytes of an Image, width, height, frame -> the processed bytes, empty when the size is wrong
-    {"process", {.BYTES, .INT, .INT, .INT}, .BYTES, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
+    // RGBA8 bytes of an Image, width, height, frame, source frames a second -> the processed bytes, empty when the size is wrong. The pictures are kept for the frames after them (history.odin).
+    {"process", {.BYTES, .INT, .INT, .INT, .FLOAT}, .BYTES, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
         pixels: []u8 = slice.clone(a[0].text, context.temp_allocator)
-        if !ProcessorProcess(processorOf(instance), pixels, int(a[1].number), int(a[2].number), int(a[3].number)) { return {kind = .BYTES} }
+        if !ProcessorProcess(processorOf(instance), pixels, int(a[1].number), int(a[2].number), int(a[3].number), f32(a[4].real[0])) { return {kind = .BYTES} }
         return {kind = .BYTES, text = pixels}
     }},
     {"gpu_parameters", {.INT, .INT, .INT}, .PACKED_FLOAT32S, proc(instance: rawptr, a: []ge.Value) -> ge.Value {

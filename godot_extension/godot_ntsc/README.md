@@ -45,6 +45,8 @@ $CanvasLayer.add_child(screen)
 var done := look.process_image(get_viewport().get_texture().get_image())
 ```
 
+`process_image` keeps the pictures it is given, for what in the effect needs the frames before: keyframes and datamosh, lost blocks that show the last picture, the buffer of the bitrate limit, interlaced camera fields and a slow camera. Give the frames of a clip in order, with their numbers and at `frames_per_second`, and they come out as in the video plug-in; `forget_frames()` starts another clip. A clip may start between two keyframes: its first picture stands for the ones before. It keeps at most the frames since the last keyframe (about a hundred, 4 bytes a pixel each), none when every frame is coded on its own.
+
 All of them can also be set up in the inspector. In your own project copy `addons/ntsc/`, the built library into `bin/` and `ntsc.gdextension` (or build straight into it with the first command, naming your project instead of `godot_project`).
 
 ## Paying only for what you use
@@ -69,7 +71,7 @@ All of them can also be set up in the inspector. In your own project copy `addon
 
 Select an `NtscLook` in the inspector: **Controls** lists every control of the effect, a section for each part, as a slider, checkbox or list of choices. A row shows what the look says. A change is kept in `overrides` (only that is saved with the resource), the revert arrow of a row takes it out again, and **Reset controls** takes out all. A part the look does not have is switched on with its own checkbox (the first of its section); a stage switch that is off still wins.
 
-From code: `look.overrides = {"vcr_wear": 0.4}`, or one at a time `look.set("controls/vcr/vcr_wear", 0.4)`. `look.control_list()` names them all. Keyframed animation is not applied by any of these ways; keyframes and datamosh of the compression only by the compositor (`process_image` codes every picture alone).
+From code: `look.overrides = {"vcr_wear": 0.4}`, or one at a time `look.set("controls/vcr/vcr_wear", 0.4)`. `look.control_list()` names them all. Keyframed animation is not applied by any of these ways; keyframes and datamosh of the compression by the compositor and by `process_image`.
 
 ## What it costs
 

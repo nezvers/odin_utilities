@@ -31,7 +31,7 @@ func _init() -> void:
 	check(done.get_data() != image.get_data(), "and it is changed")
 	check(absf(done.get_pixel(100, 100).a - 0.5) < 0.01, "alpha is kept")
 	check(look.process_image(image, 3).get_data() == done.get_data(), "the same frame is the same picture")
-	check(look.processor().process(PackedByteArray([1, 2, 3]), 320, 240, 0).is_empty(), "a wrong size is refused")
+	check(look.processor().process(PackedByteArray([1, 2, 3]), 320, 240, 0, 30.0).is_empty(), "a wrong size is refused")
 
 	var data: Array = look.gpu_data(Vector2i(640, 480), 5)
 	check((data[0] as PackedFloat32Array).size() == 100, "100 shader numbers")

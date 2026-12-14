@@ -132,6 +132,11 @@ func _at(frame: int) -> Image:
 	return await _grab()
 
 
+# The same source frame through the exact effect, which keeps the pictures it is given: how far the compositor's picture is from it
+func _against_exact(source: Image, frame: int, drawn: Image) -> float:
+	return _difference(drawn, _look.process_image(source, frame))
+
+
 # What the codec carries from frame to frame (keyframes a second apart, 30 frames): a thrown away keyframe, added motion, lost blocks
 func _carried_errors() -> void:
 	var held := _look.frame
@@ -145,14 +150,32 @@ func _carried_errors() -> void:
 		other.decompress()
 	other.flip_y()
 	var flipped := ImageTexture.create_from_image(other)
+	# the two pictures as the effect gets them
+	_effect.enabled = false
+	_look.overrides = {}
+	var plain := await _grab()
+	material.albedo_texture = flipped
+	var turned := await _grab()
+	material.albedo_texture = first
+	_effect.enabled = true
 	# the picture changes on a keyframe: thrown away, the old one stays, moved by what the new one suggests; received, the new one is there
 	for dropped in [1, 0]:
 		_look.overrides = codec.merged({"compression_datamosh": dropped})
 		material.albedo_texture = first
+		_look.forget_frames()
+		_look.process_image(plain, 28)
 		await _at(28)
 		var before := await _at(29)
+		_look.process_image(plain, 29)
 		material.albedo_texture = flipped
 		var after := await _at(30)
+		var exact := _against_exact(turned, 30, after)
+		if dropped == 0:
+			check(exact < 1.0, "a keyframe that arrives: the exact effect (%.2f)" % exact)
+		else:
+			# the exact effect's motion search also starts from the block to the left, so a block may get another vector
+			check(exact < 2.0, "a thrown away keyframe: the exact effect (%.2f)" % exact)
+		print("%-20s from the exact effect %5.2f" % ["keyframe" if dropped == 0 else "datamosh", exact])
 		_look.overrides = codec
 		var right := await _at(0)
 		var to_old := _difference(after, before)
@@ -166,10 +189,16 @@ func _carried_errors() -> void:
 	material.albedo_texture = first
 	# added motion: a pan of 8 pixels a frame (half of a fortieth of the width) that nothing corrects until the next keyframe
 	_look.overrides = codec.merged({"compression_mosh_motion": 1, "compression_mosh_speed": 0.5})
+	_look.forget_frames()
 	var still := await _at(30)
+	_look.process_image(plain, 30)
 	var panned: Image
+	var worst := 0.0
 	for frame in [31, 32, 33, 34]:
 		panned = await _at(frame)
+		worst = maxf(worst, _against_exact(plain, frame, panned))
+	print("%-20s from the exact effect %5.2f" % ["added_pan", worst])
+	check(worst < 2.0, "added motion: the exact effect (%.2f)" % worst)
 	panned.save_png(_out + "added_pan.png")
 	var moved := _edge(panned, SIZE.y / 4) - _edge(still, SIZE.y / 4)
 	var repaired := _difference(await _at(60), still)
@@ -181,11 +210,18 @@ func _carried_errors() -> void:
 	for keyframes in [1.0, 0.0]:
 		_look.overrides = codec.merged({"compression_keyframes": keyframes, "compression_loss": 0.6}, true)
 		material.albedo_texture = first
+		_look.forget_frames()
+		_look.process_image(plain, 30)
 		await _at(30)
 		material.albedo_texture = flipped
-		for frame in [31, 32, 33]:
-			await _at(frame)
-		var shown := await _at(34)
+		var worst_lost := 0.0
+		var shown: Image
+		for frame in [31, 32, 33, 34]:
+			shown = await _at(frame)
+			worst_lost = maxf(worst_lost, _against_exact(turned, frame, shown))
+		if keyframes > 0.0:
+			print("%-20s from the exact effect %5.2f" % ["lost_carried", worst_lost])
+			check(worst_lost < 1.0, "carried lost blocks: the exact effect (%.2f)" % worst_lost)
 		_look.overrides = codec.merged({"compression_keyframes": 0.0}, true)
 		rest.append(_difference(shown, await _at(34)))
 		shown.save_png(_out + "lost_%d.png" % int(keyframes))
@@ -194,13 +230,23 @@ func _carried_errors() -> void:
 	# the buffer of a tight bitrate limit: after a keyframe that borrowed from it, a picture that changed does not fit and the old one stays until the debt is paid
 	_look.overrides = codec.merged({"compression_bitrate": 0.95, "compression_buffer": 0.2}, true)
 	material.albedo_texture = first
+	_look.forget_frames()
+	_look.process_image(plain, 60)
 	var keyframe := await _at(60)
 	material.albedo_texture = flipped
 	var shown := await _at(61)
 	shown.save_png(_out + "starved.png")
 	var stuck := _difference(shown, keyframe)
+	var apart := _against_exact(turned, 61, shown)
+	var most := apart
+	var total := apart
 	for frame in range(62, 90):
 		shown = await _at(frame)
+		apart = _against_exact(turned, frame, shown)
+		most = maxf(most, apart)
+		total += apart
+	print("%-20s from the exact effect: mean %5.2f, worst frame %5.2f" % ["starved", total / 29, most])
+	check(most < 2.0, "the buffer: the exact effect (%.2f)" % most)
 	var caught_up := _difference(shown, keyframe)
 	print("%-20s from the keyframe's picture: the next frame %5.2f, a second later %5.2f" % ["starved", stuck, caught_up])
 	check(stuck < caught_up * 0.5, "a starved stream freezes, then goes on")
