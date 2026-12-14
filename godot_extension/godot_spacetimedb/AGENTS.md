@@ -14,6 +14,7 @@ What is not obvious from the code of this library. The rules that hold for every
 - `ArenaClientNode` (in `arena_example/arena.odin`): the Node flavour, one `arena_methods` table for both; `arenaNodeUpdate` calls the update with the engine delta and emits the signals when the phase or the number of friends changed (the RefCounted flavour registers no signals, so it never emits).
 - `arena_project/`: the Godot project of the arena (`main.gd` builds its windows in code); `test_arena.gd` (ArenaClient) and `test_lobby.gd` (the generic classes with the `basic` module) and `test_lobby_node.gd` (the Node flavour, signals only) are the headless tests; `bin/` and `.godot/` are git ignored.
 - `godot_test/godot_test.odin`: the integration test (builds the DLL into `test_project/bin`, starts a server, runs `test_project/test.gd` in headless Godot). `test_project/` is a minimal project with the `.gdextension` file.
+- `godot_test/export.odin`: builds a fresh project in the temp folder with `../tool/build`, exports it for the system it runs on and runs the game. The export templates of another Godot version or none print SKIPPED.
 
 ## Gotchas learned
 - GDScript cannot infer the type of `var x := arena.method()` before the DLL that registers the class has been built (it says "Cannot infer the type" for every method): build the library first.

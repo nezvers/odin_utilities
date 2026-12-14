@@ -9,7 +9,8 @@ A task starts with `(high)`, `(medium)` (the default) or `(low)`; `(later)` is p
 - [x] `SpacetimeDBClientNode`: polls itself, signals `connected`, `row_inserted(table, bytes)`, `row_deleted`, `subscribed`, `reducer_result`, `subscription_error`, `disconnected`, `reconnected`
 - [x] The cache of `spacetimedb` inside the client (`cache_table`): UPDATE events with the old row, `get_rows`, `get_row`; the generated script has `cache_all`, `get_rows` and `find_<table>`
 - [ ] (low) Row cache: `unsubscribe` in the client, and sizes a script can choose (32768 rows, 4 MB, 64 tables now)
-- [ ] (medium) Builds for Linux and macOS and a `tool/build` that makes the binaries and the `.gdextension` file for a project; an export check
+- [x] Builds into a project with `godot_extension/tool/build` (Windows and Linux x86_64 tested) and an export check (`godot_test/export.odin`)
+- [ ] (later) macOS: build, run and export there (only compile checked)
 - [x] A sample Godot project that uses the extension: `arena_project/` is the arena game (host, join, play) on the class `ArenaClient`, tested headless with a host and a guest in one process (`godot_test`)
 - [x] Host and join are generic: `SpacetimeDBLobby` + `SpacetimeDBClient` work with any module and database name (`spacetimedb/session` `Lobby`), the arena is an example on top
 - [x] `SpacetimeDBLobby` signals: `became_ready`, `became_failed(error)`, `guest_joined(count)`, `guest_left(count)` (emitted from `update()`)
