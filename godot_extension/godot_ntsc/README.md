@@ -56,7 +56,7 @@ All of them can also be set up in the inspector. In your own project copy `addon
 | Signal | `use_signal` | yes | the filters of the signal (blur, ringing, colour strength, bleed and delay: measured from the exact effect), noise, snow, edge wave, head switch, tracking noise |
 | Tape | `use_tape` | yes | the NTSCRT deck: blur, damage, shifted rows, its grain (per pixel, ripple, colour streaks), dashes. Which rows are hit is computed on the CPU by the same code as the exact effect |
 | TV | `use_tv` | yes | vertical and horizontal hold (both models), flagging, hum bars, tearing: the rows are computed on the CPU by the same code as the exact effect |
-| Compression | `use_compression` | compositor only | the block codec (DCT blocks of 4, 8 or 16, or the block colours of Video 1), subsampled colour, deblocking, generations, lost blocks, bit errors, fixed bitrate and bitrate limit, keyframes with datamosh, added motion and lost blocks that stay (the decoder's error is carried from the rendered frame before, not replayed from the keyframe: no cap on the interval, and it starts over after a jump in the frame number). Left out: the Buffer of the bitrate limit (every frame gets its share) |
+| Compression | `use_compression` | compositor only | the block codec (DCT blocks of 4, 8 or 16, or the block colours of Video 1), subsampled colour, deblocking, generations, lost blocks, bit errors, fixed bitrate and bitrate limit, keyframes with datamosh, added motion and lost blocks that stay (the decoder's error is carried from the rendered frame before, not replayed from the keyframe: no cap on the interval, and it starts over after a jump in the frame number) and the Buffer of the bitrate limit with the frames a starved stream skips (counted on the difference from the last source sent, a source frame at a time) |
 | Resolution | `use_resolution` | yes | square pixels of a small picture |
 | CRT | `use_crt` | yes | scanlines, mask, curvature |
 | Glow | `use_glow` | yes | four more samples a pixel |
@@ -100,7 +100,8 @@ Measured on a Ryzen 9 9950X with an RTX 2070 SUPER (GPU at 1.7 to 2.0 GHz), medi
 | compression, no downscale (works at 1280 across) | 0.50 | 0.95 |
 | compression with a fixed bitrate, no downscale | 0.52 | 1.0 |
 | compression with a bitrate limit, no downscale | 0.95 | 1.5 |
-| compression with keyframes and datamosh, no downscale | 0.74 | 1.24 |
+| compression with keyframes and datamosh, no downscale | 0.74 | 1.28 |
+| compression with a bitrate limit and its buffer (keyframes), no downscale | 1.3 | 1.8 |
 | compression, block colours, no downscale | 0.21 | 0.65 |
 | camera, downscaled to 320 | 0.20 | 0.58 |
 | camera, no downscale (works at 1280 across) | 0.90 | 1.3 |

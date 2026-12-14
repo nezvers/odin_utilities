@@ -2,18 +2,20 @@
 // CODEC_BLOCKS (the DCT blocks), CODEC_COLORS (block colours, Video 1), CODEC_ERRORS (the bit errors, on the decoded blocks of the first coding), CODEC_UPSAMPLE (the colour interpolated back) and CODEC_DEBLOCK.
 // For a fixed bitrate or a bitrate limit three passes run before the coding: CODEC_DETAIL (how much there is to code), CODEC_COUNT (with CODEC_BLOCKS: the sizes of the transformed values,
 // only for the limit) and CODEC_SOLVE (one group: how much coarser the steps get).
+// The buffer of the limit (rate.odin, when c[67] > 0) is walked a source frame at a time: CODEC_COUNT of the difference from the source last sent (CODEC_DIFF, not on a keyframe), CODEC_WALK
+// (one group: is the frame sent, and the debt after it) and CODEC_KEEP (the source the decoder shows from now on).
 // It works on the small capture picture when the look downscales (ntsc_camera.gdshaderinc makes it). Pictures are encoded RGB, left unclamped between passes.
 // `c` is the data of ProcessorCompression (its layout: ntsc.CompGpuData).
 
 layout(set = 0, binding = 0) uniform sampler2D source_texture;
-#if !defined(CODEC_DETAIL) && !defined(CODEC_COUNT) && !defined(CODEC_SOLVE)
+#if !defined(CODEC_DETAIL) && !defined(CODEC_COUNT) && !defined(CODEC_SOLVE) && !defined(CODEC_WALK)
 layout(rgba16f, set = 0, binding = 1) uniform restrict writeonly image2D target_image;
 #endif
 layout(set = 0, binding = 2, std430) restrict readonly buffer Codec { float c[]; };
 // Errors carried from frame to frame (mosh.odin, when c[64] > 0): MOSH_SEARCH finds the vector of every block of 16 against the source of the step before, MOSH_CARRY moves the error of the
 // decoder's picture along (the compositor runs both once for each new source frame), CODEC_MOSH adds it to the decoded blocks.
-#if defined(MOSH_SEARCH) || defined(MOSH_CARRY)
-layout(set = 0, binding = 4) uniform sampler2D before_texture;      // the source of the step before
+#if defined(MOSH_SEARCH) || defined(MOSH_CARRY) || defined(CODEC_DIFF)
+layout(set = 0, binding = 4) uniform sampler2D before_texture;      // the source of the step before (CODEC_DIFF: the last one sent)
 #endif
 #if defined(MOSH_CARRY) || defined(CODEC_MOSH)
 layout(set = 0, binding = 5) uniform sampler2D error_texture;       // YIQ
@@ -26,14 +28,15 @@ layout(rgba16f, set = 0, binding = 7) uniform restrict writeonly image2D keep_im
 layout(set = 0, binding = 8) uniform sampler2D kept_texture;        // the source of the last step
 #endif
 // `axis`: of the deblocking; for the blocks: 1 when the texture written to still holds the picture of the frame before; of MOSH_CARRY: 0 no frame before, 1 the errors are carried,
-// 2 keyframes were thrown away, 3 a keyframe came through before this frame
+// 2 keyframes were thrown away, 3 a keyframe came through before this frame; of CODEC_WALK: 1 a keyframe
 #if !defined(CODEC_UPSAMPLE) && !defined(CODEC_ERRORS) && !defined(MOSH_SEARCH) && !defined(MOSH_CARRY) && !defined(CODEC_MOSH)
 // the detail of the picture in quarters of a code value, the transformed values by their size against their step, and what the steps are multiplied by
-layout(set = 0, binding = 3, std430) restrict buffer Rate { uint detail; uint bins[224]; float coarse; };
+// (the last three stay from frame to frame: the debt of the buffer, what it was before this frame, 1 when this frame is not sent)
+layout(set = 0, binding = 3, std430) restrict buffer Rate { uint detail; uint bins[224]; float coarse; float fill; float fill_before; uint skip; };
 #endif
 layout(push_constant, std430) uniform Push { vec2 size; float coding; float axis; } push;
 
-#if defined(CODEC_SOLVE) || defined(MOSH_SEARCH)
+#if defined(CODEC_SOLVE) || defined(CODEC_WALK) || defined(MOSH_SEARCH)
 layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
 #else
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
@@ -57,6 +60,12 @@ vec3 codec_pick(ivec2 at) {
 #endif
 	return codec_yiq(rgb);
 }
+
+#ifdef CODEC_DIFF
+vec3 codec_sent(ivec2 at) {
+	return codec_yiq(floor(texelFetch(before_texture, clamp(at, ivec2(0), ivec2(push.size) - 1), 0).rgb * 255.0 + 0.5) / 255.0);
+}
+#endif
 
 float codec_round(float v) {
 	return sign(v) * floor(abs(v) + 0.5);
@@ -131,12 +140,20 @@ void main() {
 		int j = e / area;
 		ivec2 s = ivec2(e % n, (e % area) / n);
 		if (j < lumas) {
-			first[e] = (codec_pick(origin + ivec2(j % cell.x, j / cell.x) * n + s).x - 0.5) * 255.0;
+			ivec2 at = origin + ivec2(j % cell.x, j / cell.x) * n + s;
+#ifdef CODEC_DIFF
+			first[e] = (codec_pick(at).x - codec_sent(at).x) * 255.0;
+#else
+			first[e] = (codec_pick(at).x - 0.5) * 255.0;
+#endif
 		} else {
 			float sum = 0.0;
 			for (int y = 0; y < cell.y; y++) {
 				for (int x = 0; x < cell.x; x++) {
 					vec3 yiq = codec_pick(origin + s * cell + ivec2(x, y));
+#ifdef CODEC_DIFF
+					yiq -= codec_sent(origin + s * cell + ivec2(x, y));
+#endif
 					sum += j == lumas ? yiq.y : yiq.z;
 				}
 			}
@@ -511,7 +528,7 @@ void main() {
 }
 #endif
 
-#ifdef CODEC_SOLVE
+#if defined(CODEC_SOLVE) || defined(CODEC_WALK)
 // the bits the counted values take with the steps multiplied by `by` (compBits)
 float codec_bits(float by) {
 	float total = 0.0;
@@ -528,6 +545,31 @@ float codec_bits(float by) {
 	return total;
 }
 
+// compFit: how coarse the steps get to fit a budget, between `finest` and `coarsest`
+float codec_fit(float finest, float coarsest, float budget) {
+	if (codec_bits(finest) <= budget) {
+		return finest;
+	}
+	if (codec_bits(coarsest) > budget) {
+		return coarsest;
+	}
+	float found = coarsest;
+	float low = log(finest);
+	float high = log(coarsest);
+	for (int turn = 0; turn < 10; turn++) {
+		float middle = (low + high) * 0.5;
+		if (codec_bits(exp(middle)) <= budget) {
+			high = middle;
+			found = exp(middle);
+		} else {
+			low = middle;
+		}
+	}
+	return found;
+}
+#endif
+
+#ifdef CODEC_SOLVE
 void main() {
 	// compSqueeze, then compFit
 	float finest = 1.0;
@@ -537,24 +579,43 @@ void main() {
 	}
 	float found = finest;
 	float budget = c[61];
-	if (budget > 0.0 && codec_bits(finest) > budget) {
-		float coarsest = max(c[62], finest);
-		found = coarsest;
-		if (codec_bits(coarsest) <= budget) {
-			float low = log(finest);
-			float high = log(coarsest);
-			for (int turn = 0; turn < 10; turn++) {
-				float middle = (low + high) * 0.5;
-				if (codec_bits(exp(middle)) <= budget) {
-					high = middle;
-					found = exp(middle);
-				} else {
-					low = middle;
-				}
-			}
-		}
+	if (budget > 0.0) {
+		// what the buffer has left is for this frame too
+		budget += max(0.0, c[67] - (c[67] > 0.0 ? fill_before : 0.0));
+		found = codec_fit(finest, max(c[62], finest), budget);
 	}
 	coarse = found;
+}
+#endif
+
+#ifdef CODEC_WALK
+// a source frame of RateReplay: what it takes of the buffer, or that it is not sent at all
+void main() {
+	bool key = push.axis > 0.5;
+	float share = c[61];
+	float capacity = c[67];
+	float debt = key ? 0.0 : min(fill, capacity);
+	float coarsest = max(c[62], 1.0);
+	float room = share + max(0.0, capacity - debt);
+	float bits = codec_bits(codec_fit(1.0, coarsest, room));
+	fill_before = debt;
+	if (!key && debt > 0.0 && bits > room) {
+		fill = max(0.0, debt - share);
+		skip = 1u;
+	} else {
+		fill = min(capacity, max(0.0, debt + bits - share));
+		skip = 0u;
+	}
+}
+#endif
+
+#ifdef CODEC_KEEP
+void main() {
+	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+	if (skip != 0u || pixel.x >= int(push.size.x) || pixel.y >= int(push.size.y)) {
+		return;
+	}
+	imageStore(target_image, pixel, texelFetch(source_texture, pixel, 0));
 }
 #endif
 
