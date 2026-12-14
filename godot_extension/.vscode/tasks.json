@@ -38,6 +38,18 @@
             "group": "test"
         },
         {
+            "label": "Build SpacetimeDB Arena Export",
+            "type": "shell",
+            "command": "odin build godot_spacetimedb/tool/export -strict-style -vet -debug -out:${config:project_name}_export.exe",
+            "group": "build",
+            "linux": {
+                "command": "odin build godot_spacetimedb/tool/export -strict-style -vet -debug -out:${config:project_name}_export.bin"
+            },
+            "osx": {
+                "command": "odin build godot_spacetimedb/tool/export -strict-style -vet -debug -out:${config:project_name}_export.bin"
+            }
+        },
+        {
             "label": "Build SpacetimeDB Generator",
             "type": "shell",
             "command": "odin build godot_spacetimedb/tool/generate -strict-style -vet -debug -out:${config:project_name}_generate.exe",

@@ -20,6 +20,15 @@
             "preLaunchTask": "Build Generator"
         },
         {
+            "name": "Run export (the arena into the folder export)",
+            "type": "cppvsdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/export.exe",
+            "args": ["export"],
+            "cwd": "${workspaceFolder}",
+            "preLaunchTask": "Build Export"
+        },
+        {
             "name": "Run Test Script In Godot",
             "type": "cppvsdbg",
             "request": "launch",

@@ -183,6 +183,7 @@ func _launch(what: String) -> void:
 		started = arena.join(pending_code, player, flags_value)
 	else:
 		var root := OS.get_user_data_dir() + "/arena_server"
+		arena.set_server_folder(_server_folder())
 		started = arena.host(player, root, _port, flags_value, _module_path())
 	if not started:
 		_fail(arena.error())
@@ -192,14 +193,20 @@ func _launch(what: String) -> void:
 		_show(Screen.PLAYING)
 
 
-# The module of the game that the server publishes: the one of the library unless a copy is next to the project (an exported game ships it)
+# An exported game hosts with the files in the folder `server` beside it (odin run tool/export makes them): the two programs of the server and the module of the game, which the pack of a game
+# cannot hold as files. Run from the project, they are the built ones of the library ("").
+func _server_folder() -> String:
+	return OS.get_executable_path().get_base_dir().path_join("server") if OS.has_feature("template") else ""
+
+
 func _module_path() -> String:
-	var copy := ProjectSettings.globalize_path("res://arena-odin.wasm")
-	return copy if FileAccess.file_exists("res://arena-odin.wasm") else ""
+	var folder := _server_folder()
+	return "" if folder == "" else folder.path_join("arena-odin.wasm")
 
 
 func _fail(text: String) -> void:
 	arena.leave()
+	print("Could not start: ", text)
 	_back("Could not start: " + text)
 
 

@@ -3,11 +3,14 @@ package godot_test
 
 // The export check: a new project gets the library with `godot_extension/tool/build`, is exported as a game by Godot, and the exported program makes a client. No server is needed.
 // tool/test: covers "../../tool/build"
+// tool/test: covers "../tool/export"
 
 import "core:fmt"
 import "core:os"
 import "core:strings"
+import "core:sync"
 import "core:testing"
+import spacetimedb "../../../spacetimedb"
 
 when ODIN_OS == .Windows {
     PLATFORM :: "Windows Desktop"
@@ -98,4 +101,35 @@ test_an_exported_game_has_the_extension :: proc(t: ^testing.T) {
     if !testing.expectf(t, os.exists(game), "the export:\n%s", exported) { return }
     played, played_ok := run({game, "--headless", "--quit-after", "600"})
     testing.expectf(t, played_ok && strings.contains(played, "PASS client"), "the exported game:\n%s", played)
+}
+
+// The arena with `tool/export`: the exported game hosts with the server and the module beside it, and not without them (it never takes the ones of the checkout).
+@(test)
+test_the_exported_arena_hosts_with_its_own_server :: proc(t: ^testing.T) {
+    sync.mutex_lock(&arena_project_lock)
+    defer sync.mutex_unlock(&arena_project_lock)
+    if _, found := run({"godot", "--version"}); !found || spacetimedb.FixturePath("arena-odin") == "" || !os.exists(spacetimedb.ServerCliPath()) {
+        fmt.println("SKIPPED: no godot in PATH, or no server and module (odin run spacetimedb/tool/setup)")
+        return
+    }
+    temp, _ := os.temp_dir(context.temp_allocator)
+    out: string = fmt.tprintf("%s/godot_spacetimedb_arena_export", strings.trim_right(temp, "/\\"))
+    os.remove_all(out)
+    defer os.remove_all(out)
+
+    exported, exported_ok := run({"odin", "run", #directory + "../tool/export", "-out:" + #directory + "export_arena_tool.exe", "--", out})
+    if strings.contains(exported, "no export templates") {
+        fmt.println("SKIPPED: no export templates for this Godot (Editor > Manage Export Templates)")
+        return
+    }
+    if !testing.expectf(t, exported_ok, "tool/export:\n%s", exported) { return }
+
+    game: string = fmt.tprintf("%s/arena%s", out, ".exe" if ODIN_OS == .Windows else ".x86_64")
+    play: []string = {game, "--headless", "--", "solo", "Exported", "--bot", "--seconds=3", "--port=3263"}
+    played, played_ok := run(play)
+    testing.expectf(t, played_ok && strings.contains(played, "playing; Exported"), "the exported arena plays:\n%s", played)
+
+    testing.expect(t, os.rename(fmt.tprintf("%s/server", out), fmt.tprintf("%s/gone", out)) == nil)
+    bare, _ := run({game, "--headless", "--quit-after", "600", "--", "solo", "Exported", "--port=3263"})
+    testing.expectf(t, strings.contains(bare, "Could not start"), "without its server folder it cannot host:\n%s", bare)
 }

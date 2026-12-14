@@ -83,6 +83,7 @@ LobbyLeave :: proc(lobby: ^Lobby) {
     }
     delete(lobby.options.root)
     delete(lobby.options.module_path)
+    delete(lobby.options.server_folder)
     delete(lobby.options.database)
     delete(lobby.options.name)
     delete(lobby.options.room)
@@ -96,6 +97,7 @@ LobbyHost :: proc(lobby: ^Lobby, options: HostOptions) -> bool {
     lobby.options = options
     lobby.options.root = strings.clone(options.root)
     lobby.options.module_path = strings.clone(options.module_path)
+    lobby.options.server_folder = strings.clone(options.server_folder)
     lobby.options.database = strings.clone(options.database)
     lobby.options.name = strings.clone(options.name if options.name != "" else "host")
     lobby.options.room = strings.clone(options.room)

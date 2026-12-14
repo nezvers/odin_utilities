@@ -67,22 +67,18 @@ ServerBinFolder :: proc(root: string = "") -> string {
     return fmt.tprintf("%s/spacetimedb/bin", root if root != "" else SetupRoot())
 }
 
+// The names of the two programs of the server on this system (they have to be in one folder)
+SERVER_CLI_FILE :: "spacetimedb-cli.exe" when ODIN_OS == .Windows else "spacetimedb-cli"
+SERVER_STANDALONE_FILE :: "spacetimedb-standalone.exe" when ODIN_OS == .Windows else "spacetimedb-standalone"
+
 // The executable of the CLI (it starts the standalone server): where setup puts it
 ServerCliPath :: proc(root: string = "") -> string {
-    when ODIN_OS == .Windows {
-        return fmt.tprintf("%s/spacetimedb-cli.exe", ServerBinFolder(root))
-    } else {
-        return fmt.tprintf("%s/spacetimedb-cli", ServerBinFolder(root))
-    }
+    return fmt.tprintf("%s/%s", ServerBinFolder(root), SERVER_CLI_FILE)
 }
 
 // The executable of the standalone server (what ServerStart runs)
 ServerBinaryPath :: proc(root: string = "") -> string {
-    when ODIN_OS == .Windows {
-        return fmt.tprintf("%s/spacetimedb-standalone.exe", ServerBinFolder(root))
-    } else {
-        return fmt.tprintf("%s/spacetimedb-standalone", ServerBinFolder(root))
-    }
+    return fmt.tprintf("%s/%s", ServerBinFolder(root), SERVER_STANDALONE_FILE)
 }
 
 @(private)

@@ -16,7 +16,6 @@ import "../gdscript"
 PROJECT :: #directory + "../test_project"
 
 // The tests build the same package (`odin build` writes its objects next to the sources) and load the library into Godot: one at a time, or a build under another build fails now and then
-@(private = "file")
 arena_project_lock: sync.Mutex
 
 @(test)
