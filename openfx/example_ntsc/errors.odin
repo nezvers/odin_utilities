@@ -265,7 +265,7 @@ damageAdd :: proc(rows: ^Rows, plane, k: int, d: f32) {
 
 // A wrong coefficient (u, v) of a tile: the tile of the plane of the codec, which covers `cw` x `ch` pixels to a sample
 @(private="file")
-damageCoefficient :: proc(rows: ^Rows, table: ^DctTable, comp: Compression, plane, tx, ty, u, v: int, amount: f32) {
+damageCoefficient :: proc(rows: ^Rows, table: ^DctTable, comp: Compression, plane, left, top, u, v: int, amount: f32) {
     n: int = comp.block
     cw, ch: int = 1, 1
     if plane > 0 { cw, ch = compCell(comp.chroma) }
@@ -273,11 +273,11 @@ damageCoefficient :: proc(rows: ^Rows, table: ^DctTable, comp: Compression, plan
     gain: f32 = f32(n) / 8                                     // a wrong coefficient is as visible whatever the block: a bigger transform spreads it over more pixels
     for y in 0 ..< n {
         cv: f32 = table.t[v][y] * amount * gain
-        for py in (ty * n + y) * ch ..< (ty * n + y + 1) * ch {
+        for py in top + y * ch ..< top + (y + 1) * ch {
             if py < rows.first || py >= rows.first + rows.count { continue }
             for x in 0 ..< n {
                 delta: f32 = cv * table.t[u][x]
-                for px in (tx * n + x) * cw ..< (tx * n + x + 1) * cw {
+                for px in left + x * cw ..< left + (x + 1) * cw {
                     if px < width { damageAdd(rows, plane, (py - rows.first) * width + px, delta) }
                 }
             }
@@ -285,16 +285,28 @@ damageCoefficient :: proc(rows: ^Rows, table: ^DctTable, comp: Compression, plan
     }
 }
 
-// Bit errors of the frame: the list is drawn macroblock by macroblock as NTSCRT draws it and each error is applied to the rows of the band the moment it is drawn, so nothing is stored
-passCompErrors :: proc(ctx: ^Context, whole: Rows, rows: ^Rows, comp: Compression) {
+// One thing a bit error does to the decoded picture
+CompErrorKind :: enum { COEFFICIENT, LEVEL, SHIFT }
+
+CompError :: struct {
+    kind: CompErrorKind,
+    plane: int,                     // Y, Cb or Cr (not of a SHIFT)
+    u, v: int,                      // COEFFICIENT: which one of the tile is wrong
+    x, y: int,                      // the pixel it starts at: the tile's corner, the first macroblock of a level error, the first column that shows the row moved
+    shift: int,                     // SHIFT: by how many pixels to the right
+    amount: f32,                    // code values (0 .. 255)
+    my: int,                        // the row of macroblocks of the error
+    to_end: bool,                   // LEVEL: every row of macroblocks below too, from their first column
+}
+
+// Bit errors of the frame, macroblock by macroblock as NTSCRT draws them, each given to `visit` in that order: the picture changes as if they were applied one after another
+compErrorsEach :: proc(comp: Compression, frame, width, height: int, user: rawptr, visit: proc(user: rawptr, error: CompError)) {
     if comp.bit_errors <= 0 { return }
-    width: int = rows.width
     n: int = comp.block
     size: int = errorBlock(comp)
     across: int = (width + size - 1) / size
-    down: int = (whole.count + size - 1) / size
-    table: DctTable = dctTable(n)
-    rng: SplitMix = {(u64(ctx.capture) * 0x8CB92BA7) ~ 0xB17E44}
+    down: int = (height + size - 1) / size
+    rng: SplitMix = {(u64(frame) * 0x8CB92BA7) ~ 0xB17E44}
     chance: f64 = 0.035 * math.pow(min(1, f64(comp.bit_errors)), 1.3)
     padded_w, padded_h: int = across * size, down * size
     for my in 0 ..< down {
@@ -320,7 +332,7 @@ passCompErrors :: proc(ctx: ^Context, whole: Rows, rows: ^Rows, comp: Compressio
                     if u == 0 && v == 0 { v = 1 }
                     tx: int = tile_x + k
                     if tx * n + n <= (padded_w / cw + n - 1) / n * n && tile_y * n + n <= (padded_h / ch + n - 1) / n * n {
-                        damageCoefficient(rows, &table, comp, plane, tx, tile_y, u, v, amount)
+                        visit(user, {kind = .COEFFICIENT, plane = plane, u = u, v = v, x = tx * n * cw, y = tile_y * n * ch, amount = amount, my = my})
                     }
                 }
             } else if kind < 0.8 {
@@ -330,28 +342,60 @@ passCompErrors :: proc(ctx: ^Context, whole: Rows, rows: ^Rows, comp: Compressio
                 magnitude: f32 = f32(15 + 75 * splitUnit(&rng))
                 amount: f32 = magnitude * (-1 if splitUnit(&rng) < 0.5 else 1)
                 to_end: bool = splitUnit(&rng) < 0.05
-                for r in my ..< (down if to_end else my + 1) {
-                    x0: int = mx * size if r == my else 0
-                    for y in max(r * size, rows.first) ..< min(min((r + 1) * size, whole.count), rows.first + rows.count) {
-                        for x in x0 ..< width { damageAdd(rows, plane, (y - rows.first) * width + x, amount) }
-                    }
-                }
+                visit(user, {kind = .LEVEL, plane = plane, x = mx * size, y = my * size, amount = amount, my = my, to_end = to_end})
             } else {
                 // a block row that arrives displaced to the right by a few macroblocks
                 by: int = 1 + int(splitUnit(&rng) * 3)
                 from, shift: int = mx * size, by * size
                 if from + shift >= width { continue }
-                for y in max(my * size, rows.first) ..< min(min((my + 1) * size, whole.count), rows.first + rows.count) {
-                    at: int = (y - rows.first) * width
-                    for x := width - 1; x >= from + shift; x -= 1 {
-                        rows.y[at + x] = rows.y[at + x - shift]
-                        rows.i[at + x] = rows.i[at + x - shift]
-                        rows.q[at + x] = rows.q[at + x - shift]
-                    }
-                }
+                visit(user, {kind = .SHIFT, x = from + shift, y = my * size, shift = shift, my = my})
             }
         }
     }
+}
+
+@(private="file")
+ErrorBand :: struct {
+    rows: ^Rows,
+    whole_count: int,
+    comp: Compression,
+    table: DctTable,
+}
+
+@(private="file")
+errorApply :: proc(user: rawptr, error: CompError) {
+    band: ^ErrorBand = cast(^ErrorBand)user
+    rows: ^Rows = band.rows
+    width: int = rows.width
+    size: int = errorBlock(band.comp)
+    switch error.kind {
+    case .COEFFICIENT:
+        damageCoefficient(rows, &band.table, band.comp, error.plane, error.x, error.y, error.u, error.v, error.amount)
+    case .LEVEL:
+        down: int = (band.whole_count + size - 1) / size
+        for r in error.my ..< (down if error.to_end else error.my + 1) {
+            x0: int = error.x if r == error.my else 0
+            for y in max(r * size, rows.first) ..< min(min((r + 1) * size, band.whole_count), rows.first + rows.count) {
+                for x in x0 ..< width { damageAdd(rows, error.plane, (y - rows.first) * width + x, error.amount) }
+            }
+        }
+    case .SHIFT:
+        for y in max(error.y, rows.first) ..< min(min(error.y + size, band.whole_count), rows.first + rows.count) {
+            at: int = (y - rows.first) * width
+            for x := width - 1; x >= error.x; x -= 1 {
+                rows.y[at + x] = rows.y[at + x - error.shift]
+                rows.i[at + x] = rows.i[at + x - error.shift]
+                rows.q[at + x] = rows.q[at + x - error.shift]
+            }
+        }
+    }
+}
+
+// The errors of the frame applied to the rows of the band the moment each is drawn, so nothing is stored
+passCompErrors :: proc(ctx: ^Context, whole: Rows, rows: ^Rows, comp: Compression) {
+    if comp.bit_errors <= 0 { return }
+    band: ErrorBand = {rows = rows, whole_count = whole.count, comp = comp, table = dctTable(comp.block)}
+    compErrorsEach(comp, ctx.capture, rows.width, whole.count, &band, errorApply)
 }
 
 @(private="file")
