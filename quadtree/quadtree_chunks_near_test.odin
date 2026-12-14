@@ -52,3 +52,38 @@ test_a_limited_query_returns_the_chunks_around_the_center_first :: proc(t: ^test
         testing.expect(t, QuadtreeChunksCoord(world, rect.x) == center_chunk_x && QuadtreeChunksCoord(world, rect.y) == center_chunk_y, "the nearest chunk first, circle")
     }
 }
+
+// The ray goes up and to the left, against the order the plain query walks the chunks in
+@(test)
+test_a_limited_segment_query_returns_the_chunks_at_its_start_first :: proc(t: ^testing.T) {
+    world: ^NearTestWorld = new(NearTestWorld)
+    defer free(world)
+    QuadtreeChunksInit(world, 100, 30, 4, 5)
+    base: f64 = 1_000_000
+    QuadtreeChunksStream(world, {base + 50, base + 50}, 3, nil, proc(user: rawptr, cx: int, cy: int) {})
+    state: rand.Default_Random_State = rand.create(6)
+    generator: rand.Generator = rand.default_random_generator(&state)
+    a: WorldVec = {base + 50, base + 50}
+    b: WorldVec = {base - 240, base - 190}
+    start_x: int = QuadtreeChunksCoord(world, a.x)
+    start_y: int = QuadtreeChunksCoord(world, a.y)
+    rects: [1500]WorldRect
+    for &rect, i in rects {
+        rect = {base - 250 + f64(rand.float32(generator)) * 600, base - 250 + f64(rand.float32(generator)) * 600, 1 + f64(rand.float32(generator)) * 29, 1 + f64(rand.float32(generator)) * 29}
+        testing.expect(t, QuadtreeChunksInsert(world, rect, i))
+    }
+    full: [1500]Item
+    total: int = QuadtreeChunksQuerySegment(world, a, b, full[:])
+    in_start: int
+    for i in 0 ..< total {
+        if QuadtreeChunksCoord(world, rects[full[i]].x) == start_x && QuadtreeChunksCoord(world, rects[full[i]].y) == start_y { in_start += 1 }
+    }
+    testing.expect(t, in_start > 1 && total > in_start * 3, "the ray hits items in the chunk of its start and many beyond it")
+    limited: [1500]Item
+    count: int = QuadtreeChunksQuerySegmentNear(world, a, b, limited[:in_start])
+    testing.expect_value(t, count, in_start)
+    for i in 0 ..< count {
+        testing.expect(t, QuadtreeChunksCoord(world, rects[limited[i]].x) == start_x && QuadtreeChunksCoord(world, rects[limited[i]].y) == start_y, "the chunk of the start first")
+    }
+    testing.expect_value(t, QuadtreeChunksQuerySegmentNear(world, a, b, limited[:]), total)
+}

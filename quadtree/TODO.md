@@ -18,7 +18,7 @@ Next steps, most valuable first. A task starts with `(high)`, `(medium)` or `(lo
 - [x] Contiguous leaves as an optional compaction step (`QuadtreeCompact` and the retained and chunked versions): queries 10 to 20% faster for 0.7 ms at 50k; a leaf storage redesign (buckets) was not needed
 - [x] Compaction inside a split or a Move: measured, not worth it (the bench prints the query pass of a retained tree after 300 frames of moves before and after one compaction: 5 to 7% slower, a compaction costs 10% of a query pass). Call `QuadtreeRetainedCompact` now and then if wanted
 - [x] Chunked tree: items bigger than `max_item_size` go into an oversize list (`QuadtreeChunksOversize`, quadtree_oversize.odin)
-- [x] Chunked tree: a query of many chunks with a limit (`QuadtreeChunksQueryNear`, `QuadtreeChunksQueryCircleNear`: nearest chunks first; a segment version is not done)
+- [x] Chunked tree: a query of many chunks with a limit (`QuadtreeChunksQueryNear`, `QuadtreeChunksQueryCircleNear`: nearest chunks first; `QuadtreeChunksQuerySegmentNear`: from the start of the segment on)
 - [x] One shared debug draw (`quadtree/kit`) for all demos
 - [x] Build from a whole array: tried (top down partition), not faster than insert + compaction, dropped (see AGENTS.md)
 - [ ] (low) A build by Morton code sort for static scenes, only if it can beat insert + compaction (2.8 ms at 50k) by a clear margin
