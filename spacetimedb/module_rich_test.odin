@@ -64,7 +64,7 @@ countAtLeast :: proc(pump: ^Pump, user: rawptr) -> bool {
 test_a_module_in_odin_with_keys_indexes_and_a_schedule :: proc(t: ^testing.T) {
     module_path: string = FixturePath("rich-odin")
     if module_path == "" || !os.exists(ServerCliPath()) {
-        fmt.println("[spacetimedb] no server or no rich module: run `odin run spacetimedb/tool/setup`")
+        fmt.println("SKIPPED: no SpacetimeDB server or module: odin run spacetimedb/tool/setup")
         return
     }
     module, read_error := os.read_entire_file(module_path, context.temp_allocator)

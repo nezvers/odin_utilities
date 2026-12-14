@@ -218,7 +218,7 @@ authIdle :: proc(user: rawptr) {
 test_a_module_lets_in_the_players_of_the_provider_it_trusts :: proc(t: ^testing.T) {
     module_path: string = FixturePath("auth-odin")
     if module_path == "" || !os.exists(ServerCliPath()) {
-        fmt.println("[spacetimedb] no server or no auth module: run `odin run spacetimedb/tool/setup`")
+        fmt.println("SKIPPED: no SpacetimeDB server or module: odin run spacetimedb/tool/setup")
         return
     }
     module, read_error := os.read_entire_file(module_path, context.temp_allocator)
@@ -450,7 +450,7 @@ test_a_session_is_restored_from_a_stored_refresh_token :: proc(t: ^testing.T) {
 test_a_service_connects_as_itself_with_the_client_credentials_grant :: proc(t: ^testing.T) {
     module_path: string = FixturePath("auth-odin")
     if module_path == "" || !os.exists(ServerCliPath()) {
-        fmt.println("[spacetimedb] no server or no auth module: run `odin run spacetimedb/tool/setup`")
+        fmt.println("SKIPPED: no SpacetimeDB server or module: odin run spacetimedb/tool/setup")
         return
     }
     module, read_error := os.read_entire_file(module_path, context.temp_allocator)

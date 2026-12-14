@@ -807,7 +807,7 @@ ServeJob :: struct {
 @(private = "file")
 drivePage :: proc(t: ^testing.T, browser: Browser) {
     if len(BrowserFind(browser)) == 0 {
-        fmt.printfln("%s is not installed: its driver test is skipped", BrowserName(browser))
+        fmt.printfln("SKIPPED: %s is not installed", BrowserName(browser))
         return
     }
     temp, _ := os.temp_directory(context.temp_allocator)
@@ -927,7 +927,7 @@ drivePage :: proc(t: ^testing.T, browser: Browser) {
     // Firefox on a CI runner (Linux and Windows) has no audio device: its context never starts to run (the Chromium browsers do not need one)
     no_audio_device: bool = browser == .FIREFOX && os.get_env("CI", context.temp_allocator) != ""
     if no_audio_device {
-        fmt.printfln("%s: no audio device on this runner, the audio check is skipped", name)
+        fmt.printfln("SKIPPED: %s: no audio device for the audio check", name)
     } else {
         runs: string = "window.__driveAudio.length === 1 && window.__driveAudio[0].state === 'running' && window.__driveAudio[0].currentTime > 0"
         started: Error = DriverWaitUntil(driver, runs, 15000)

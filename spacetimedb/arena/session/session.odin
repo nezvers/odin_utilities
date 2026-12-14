@@ -105,7 +105,7 @@ step :: proc(host: ^Host, guest: ^Guest, a: ^game_lib.Game, b: ^game_lib.Game) {
 @(test)
 test_two_players_play_through_a_p2p_tunnel :: proc(t: ^testing.T) {
     if st.FixturePath("arena-odin") == "" || !os.exists(st.ServerCliPath()) {
-        fmt.println("[arena] no server or no arena module: run `odin run spacetimedb/tool/setup` to test the game")
+        fmt.println("SKIPPED: no SpacetimeDB server or module: odin run spacetimedb/tool/setup")
         return
     }
     root: string = "arena_test_host"
@@ -196,8 +196,14 @@ test_two_players_play_through_a_p2p_tunnel :: proc(t: ^testing.T) {
 // Needs the internet: `ARENA_LIVE=1 odin test spacetimedb/arena/session`. The invite names a free DERP relay and the guest joins with no reply code at all.
 @(test)
 test_a_guest_joins_through_a_derp_relay_without_a_reply_code :: proc(t: ^testing.T) {
-    if os.get_env("ARENA_LIVE", context.temp_allocator) != "1" { return }
-    if st.FixturePath("arena-odin") == "" || !os.exists(st.ServerCliPath()) { return }
+    if os.get_env("ARENA_LIVE", context.temp_allocator) != "1" {
+        fmt.println("SKIPPED: a live relay test, set ARENA_LIVE=1")
+        return
+    }
+    if st.FixturePath("arena-odin") == "" || !os.exists(st.ServerCliPath()) {
+        fmt.println("SKIPPED: no SpacetimeDB server or module: odin run spacetimedb/tool/setup")
+        return
+    }
     root: string = "arena_test_derp"
     defer st.ServerRemove(root)
     host := new(Host)
@@ -221,8 +227,14 @@ test_a_guest_joins_through_a_derp_relay_without_a_reply_code :: proc(t: ^testing
 // Needs the internet (`ARENA_LIVE=1`): the host has a room name, the guest types only that name: the relay says who hosts it, the host answers with its invite, they connect. No code at all.
 @(test)
 test_a_guest_joins_a_room_by_its_name :: proc(t: ^testing.T) {
-    if os.get_env("ARENA_LIVE", context.temp_allocator) != "1" { return }
-    if st.FixturePath("arena-odin") == "" || !os.exists(st.ServerCliPath()) { return }
+    if os.get_env("ARENA_LIVE", context.temp_allocator) != "1" {
+        fmt.println("SKIPPED: a live relay test, set ARENA_LIVE=1")
+        return
+    }
+    if st.FixturePath("arena-odin") == "" || !os.exists(st.ServerCliPath()) {
+        fmt.println("SKIPPED: no SpacetimeDB server or module: odin run spacetimedb/tool/setup")
+        return
+    }
     root: string = "arena_test_room"
     defer st.ServerRemove(root)
     host := new(Host)
@@ -256,7 +268,7 @@ test_a_guest_joins_a_room_by_its_name :: proc(t: ^testing.T) {
 @(test)
 test_a_player_who_comes_back_is_not_removed_by_the_old_connection :: proc(t: ^testing.T) {
     if st.FixturePath("arena-odin") == "" || !os.exists(st.ServerCliPath()) {
-        fmt.println("[arena] no server or no arena module: run `odin run spacetimedb/tool/setup` to test the game")
+        fmt.println("SKIPPED: no SpacetimeDB server or module: odin run spacetimedb/tool/setup")
         return
     }
     root: string = "arena_test_rejoin"
@@ -337,7 +349,7 @@ test_a_player_who_comes_back_is_not_removed_by_the_old_connection :: proc(t: ^te
 @(test)
 test_a_guest_can_join_again_after_the_first_one_was_closed_without_goodbye :: proc(t: ^testing.T) {
     if st.FixturePath("arena-odin") == "" || !os.exists(st.ServerCliPath()) {
-        fmt.println("[arena] no server or no arena module: run `odin run spacetimedb/tool/setup` to test the game")
+        fmt.println("SKIPPED: no SpacetimeDB server or module: odin run spacetimedb/tool/setup")
         return
     }
     root: string = "arena_test_again"
@@ -399,7 +411,7 @@ slowHostRun :: proc(data: rawptr) {
 @(test)
 test_how_the_host_frame_rate_changes_the_time_to_the_field :: proc(t: ^testing.T) {
     if st.FixturePath("arena-odin") == "" || !os.exists(st.ServerCliPath()) {
-        fmt.println("[arena] no server or no arena module: run `odin run spacetimedb/tool/setup` to test the game")
+        fmt.println("SKIPPED: no SpacetimeDB server or module: odin run spacetimedb/tool/setup")
         return
     }
     intervals: [3]int = {16, 100, 250}
