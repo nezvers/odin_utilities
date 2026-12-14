@@ -129,7 +129,7 @@ Write_Array_U8 :: proc(writer: ^st.Writer, values: []u8) {
     for value in values { st.WriteU8(writer, value) }
 }
 
-// The tables that clients can subscribe to, kept in a `st.Cache` by `TablesAdd`
+// The tables and views that clients can subscribe to, kept in a `st.Cache` by `TablesAdd`
 Tables :: struct {
     player: int,
 }
@@ -140,7 +140,7 @@ TablesAdd :: proc(cache: ^st.Cache) -> Tables {
     return tables
 }
 
-// Subscribes to every public table (`SELECT *` each); the cache then holds the whole database that this client may see
+// Subscribes to every public table and view (`SELECT *` each); the cache then holds the whole database that this client may see
 SubscribeAll :: proc(connection: ^st.Connection, query_set_id: u32) -> u32 {
     queries: [1]string = {"SELECT * FROM player"}
     return st.ConnectionSubscribe(connection, query_set_id, queries[:])
