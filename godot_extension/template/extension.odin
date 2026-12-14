@@ -9,6 +9,7 @@ import "../../godot_extension/engine"
 
 // The state of one Counter object: what `create` returns is what every method receives as `instance`
 TEMPLATE_VERSION :: #config(TEMPLATE_VERSION, 1)
+TEMPLATE_EXTRA :: #config(TEMPLATE_EXTRA, "spare")        // the name of a method that does nothing
 
 Counter :: struct {
     object: rawptr,         // the engine object, from `bind`: what `Emit` needs
@@ -69,6 +70,8 @@ counter_class: ge.Class = {
             ge.Emit(counter.object, "changed", {ge.ValueInt(i64(counter.total))})
             return {kind = .INT, number = i64(counter.total)}
         }},
+        // a name the parent has already is refused with an error: the test builds the second library with `get_class` here and checks that Godot's own still answers
+        {TEMPLATE_EXTRA, {}, .INT, proc(instance: rawptr, a: []ge.Value) -> ge.Value { return ge.ValueInt(0) }},
         // nothing -> int
         {"value", {}, .INT, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
             return {kind = .INT, number = i64((cast(^Counter)instance).total)}

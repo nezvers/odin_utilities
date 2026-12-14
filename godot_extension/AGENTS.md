@@ -12,6 +12,7 @@ What is not obvious from the code of this library. The rules that hold for every
 - `godot_spacetimedb/`: the example and first user (own AGENTS.md). `godot_ntsc/`: the NTSC effect (own AGENTS.md). `godot_api/`: dumps of the interface of Godot (git ignored).
 
 ## Gotchas learned
+- A method named like one the parent class has (also inherited: `get`, `call`, `get_name`) is refused by `registerClass` (`parentHasMethod` asks `ClassDB.class_has_method`) with an error: Godot 4.8 rejects scripts that call such a method, 4.7 let it through.
 - Every `GDExtensionPropertyInfo` needs real `name`, `class_name` and `hint_string` (a valid empty String/StringName): a nil `hint_string` crashes Godot at load (signal 11 inside registration).
 - Sizes: String and StringName are 8 bytes, a PackedByteArray 16, a Variant 24. A String made for Godot must be destroyed after the Variant copy is made (`variantString`).
 - A builtin method called through `variant_get_ptr_builtin_method` needs a real result pointer even when ignored (`resize` writes an error code: nil crashes). The hashes of `size` and `resize` are from `extension_api.json`.

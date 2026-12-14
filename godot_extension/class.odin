@@ -34,6 +34,7 @@ package gdextension
 // Objects and the engine: an OBJECT value is the engine's pointer, `Call(object, "Node", "get_child_count", 894402480, {})` calls an engine method (the hash is in extension_api.json). Properties: `properties = {{"total", .INT, "get", "set_total"}}` over methods of the class (see the template). Argument kinds: bool, Object (see Call), int, float, String, PackedByteArray, Vector2, Vector3, PackedInt64Array, PackedFloat64Array, PackedStringArray, Array and Dictionary (flat: their elements are bool, int, float or String; a Dictionary has String keys). Objects are not here yet (TODO.md). The structs follow `gdextension_interface.h` of Godot 4.4 and later; see interface.odin.
 
 import "base:runtime"
+import "core:fmt"
 
 Library :: GdLibrary
 Initialization :: GdInitialization
@@ -654,6 +655,14 @@ freeInstance :: proc "c" (class_userdata: rawptr, instance: GdInstance) {
     class.destroy(instance)
 }
 
+// A method named like one the parent has (its own or inherited: `get`, `call`, `get_name`, ...) would hide it: Godot 4.8 refuses every script that calls such a method
+@(private)
+parentHasMethod :: proc(class: ^Class, name: cstring) -> bool {
+    singleton: GdStringName = stringName("ClassDB")
+    answer, ok := Call(gd.get_singleton(&singleton), "ClassDB", "class_has_method", 3860701026, {ValueText(string(class.parent)), ValueText(string(name))})
+    return ok && answer.number != 0
+}
+
 @(private)
 registerClass :: proc "c" (class: ^Class) {
     context = defaultContext()
@@ -693,6 +702,11 @@ registerClass :: proc "c" (class: ^Class) {
             argument_count = u32(len(method.arguments)),
             arguments_info = &class.property_infos[i][1] if len(method.arguments) > 0 else nil,
             arguments_metadata = raw_data(metadata[:]) if len(method.arguments) > 0 else nil,
+        }
+        if parentHasMethod(class, method.name) {
+            message: cstring = fmt.ctprintf("%s.%s is not registered: %s has a method of that name already, rename it", class.name, method.name, class.parent)
+            gd.print_error(message, "registerClass", #file, #line, 1)
+            continue
         }
         gd.register_method(gd.library, &class.name_id, &class.method_infos[i])
     }

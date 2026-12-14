@@ -176,6 +176,8 @@ Interface :: struct {
     register_method: proc "c" (library: GdLibrary, class_name: ^GdStringName, info: ^GdMethodInfo),
     unregister_class: proc "c" (library: GdLibrary, class_name: ^GdStringName),
     print_warning: proc "c" (description: cstring, function: cstring, file: cstring, line: i32, editor_notify: GdBool),
+    print_error: proc "c" (description: cstring, function: cstring, file: cstring, line: i32, editor_notify: GdBool),
+    get_singleton: proc "c" (name: ^GdStringName) -> GdObject,
     from_bool: proc "c" (variant: ^GdVariant, value: rawptr),
     from_int: proc "c" (variant: ^GdVariant, value: rawptr),
     from_string: proc "c" (variant: ^GdVariant, value: rawptr),
@@ -283,6 +285,8 @@ interfaceLoad :: proc "c" (get: GetProcAddress, library: GdLibrary) -> bool {
     gd.dictionary_index = auto_cast lookup(get, "dictionary_operator_index", &ok)
     gd.dictionary_index_const = auto_cast lookup(get, "dictionary_operator_index_const", &ok)
     gd.print_warning = auto_cast lookup(get, "print_warning", &ok)
+    gd.print_error = auto_cast lookup(get, "print_error", &ok)
+    gd.get_singleton = auto_cast lookup(get, "global_get_singleton", &ok)
     gd.bytes_index = auto_cast lookup(get, "packed_byte_array_operator_index", &ok)
     gd.bytes_index_const = auto_cast lookup(get, "packed_byte_array_operator_index_const", &ok)
     constructor: proc "c" (type: GdVariantType, index: i32) -> proc "c" (array: rawptr, args: [^]rawptr) = auto_cast lookup(get, "variant_get_ptr_constructor", &ok)
