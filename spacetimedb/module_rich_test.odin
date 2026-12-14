@@ -291,6 +291,26 @@ test_a_module_in_odin_with_keys_indexes_and_a_schedule :: proc(t: ^testing.T) {
     outcome, text = callReducer(&pump, "draw", WriterBytes(&args))
     testing.expect_value(t, text, "a circle needs a radius")
 
+    // HTTP from a procedure. The server refuses its own machine, which shows that it read the request and the module the error
+    fetched :: proc(t: ^testing.T, pump: ^Pump, url: string) -> (status, length: u32, dated: bool, error: string) {
+        args: Writer = WriterMake(make([]u8, 256, context.temp_allocator))
+        WriteString(&args, url)
+        answer, answered := callProcedure(pump, "fetch", WriterBytes(&args))
+        testing.expectf(t, answered, "fetch: %s", answer.message)
+        value: Reader = ReaderMake(answer.value)
+        status, length = ReadU32(&value), ReadU32(&value)
+        dated = ReadBool(&value)
+        return status, length, dated, strings.clone(ReadString(&value), context.temp_allocator)
+    }
+    refused_status, _, _, refusal := fetched(t, &pump, "http://127.0.0.1:3197/v1/ping")
+    testing.expectf(t, refused_status == 0 && strings.contains(refusal, "private"), "a request to the server's own machine: %d %s", refused_status, refusal)
+    if os.get_env("SPACETIMEDB_LIVE", context.temp_allocator) == "1" {
+        status, _, dated, problem := fetched(t, &pump, "https://maincloud.spacetimedb.com/v1/ping")
+        testing.expectf(t, status == 200 && dated && problem == "", "a request to the public cloud: %d %v %s", status, dated, problem)
+    } else {
+        fmt.println("SKIPPED: an HTTP request of a procedure that gets an answer, set SPACETIMEDB_LIVE=1")
+    }
+
     // a delete by the unique index
     WriterReset(&args)
     WriteString(&args, "Ada")

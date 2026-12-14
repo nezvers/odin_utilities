@@ -1,7 +1,7 @@
 package main
 
 // A module that uses what the library has besides primitive columns: an automatic increment primary key, a unique column, an index, identity, option, array and timestamp columns, columns of an
-// enum and a struct, an update and a delete by index, a scheduled reducer, views, procedures, index ranges and a union. The session test publishes it (bin/rich-odin.wasm, `odin run spacetimedb/tool/build_module -- spacetimedb/module/example/rich spacetimedb/bin/rich-odin.wasm`).
+// enum and a struct, an update and a delete by index, a scheduled reducer, views, procedures, index ranges, a union and an HTTP request. The session test publishes it (bin/rich-odin.wasm, `odin run spacetimedb/tool/build_module -- spacetimedb/module/example/rich spacetimedb/bin/rich-odin.wasm`).
 
 import "../../../bsatn"
 import module "../.."
@@ -101,6 +101,17 @@ Drawing :: struct {
     shape: Shape,
 }
 
+Url :: struct {
+    url: string,
+}
+
+Fetched :: struct {
+    status: u32,
+    length: u32,            // of the body
+    dated: bool,            // there is a Date header
+    error: string,
+}
+
 BoardTotal :: struct {
     entries: u64,
     points: u64,
@@ -144,6 +155,17 @@ define :: proc(m: ^module.Module) {
 
     drawings = module.TableAddOf(m, "drawing", Drawing, public = true)
     module.ReducerAddOf(m, "draw", Drawing, draw)
+    module.ProcedureAddOf(m, "fetch", Url, Fetched, fetch)
+}
+
+response_buffer: [64 * 1024]u8
+
+fetch :: proc(ctx: ^module.ProcedureContext, args: ^bsatn.Reader, result: ^bsatn.Writer) {
+    wanted: Url
+    if !bsatn.ReadValue(args, &wanted) { panic("the arguments are wrong") }
+    response, error := module.HttpSend({url = wanted.url, headers = {{"accept", "*/*"}}, timeout_ms = 10_000}, response_buffer[:])
+    _, dated := module.HttpHeaderValue(response, "date")
+    bsatn.WriteValue(result, Fetched{u32(response.status), u32(len(response.body)), dated, error})
 }
 
 draw :: proc(ctx: ^module.ReducerContext, args: ^bsatn.Reader) -> string {

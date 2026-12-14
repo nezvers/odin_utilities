@@ -57,6 +57,8 @@ foreign spacetime_3 {
     host_transaction_commit :: proc() -> u16 ---
     @(link_name = "procedure_abort_mut_tx")
     host_transaction_abort :: proc() -> u16 ---
+    @(link_name = "procedure_http_request")
+    host_http_request :: proc(request: [^]u8, request_length: u32, body: [^]u8, body_length: u32, out: ^[2]BytesSource) -> u16 ---
 }
 
 foreign import spacetime_5 "spacetime_10.5"

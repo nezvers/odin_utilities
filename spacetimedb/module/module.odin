@@ -673,19 +673,26 @@ moduleContext :: proc "contextless" () -> runtime.Context {
 
 // ---- the call of a reducer ---------------------------------------------------------------------------------------------------------------------------------------
 
+// All of what the host has at `source`, into the buffer; false when it does not fit
 @(private)
-readArguments :: proc(source: BytesSource) -> (bytes: []u8, ok: bool) {
-    if source == 0 { return argument_buffer[:0], true }       // no arguments: the invalid source
+readSource :: proc(source: BytesSource, buffer: []u8) -> (bytes: []u8, ok: bool) {
+    if source == 0 { return buffer[:0], true }       // nothing to read: the invalid source
     length: int
     for {
-        count: uint = uint(len(argument_buffer) - length)
+        room: int = len(buffer) - length
+        count: uint = uint(room)
         if count == 0 { return nil, false }
-        result: i16 = host_bytes_source_read(source, raw_data(argument_buffer[length:]), &count)
+        result: i16 = host_bytes_source_read(source, raw_data(buffer[length:]), &count)
         length += int(count)
         if result == -1 { break }                // the source is exhausted
         if result != 0 { return nil, false }
     }
-    return argument_buffer[:length], true
+    return buffer[:length], true
+}
+
+@(private)
+readArguments :: proc(source: BytesSource) -> (bytes: []u8, ok: bool) {
+    return readSource(source, argument_buffer[:])
 }
 
 // The host passes an identity and a connection id as little endian words
