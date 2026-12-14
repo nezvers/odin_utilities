@@ -35,6 +35,7 @@ func _run(new_library: String, loaded_library: String) -> void:
 	counter.add(3)
 	_check(failures, counter.total == 10, "the object works after the reload: %s" % [counter.total])
 	var fresh = ClassDB.instantiate("Counter")
+	_check(failures, fresh.get_class() == "Counter", "the second build's get_class was refused, Object's answers: %s" % [fresh.get_class()])
 	_check(failures, fresh.version() == 2 and fresh.total == 0, "an object made after the reload is a new one")
 	if failures.is_empty():
 		print("PASS")

@@ -54,7 +54,7 @@ test_the_template_extension_works_in_godot :: proc(t: ^testing.T) {
     // library in bin/ with the second build: the next run of this test builds the first one again.
     next_library, _ := strings.replace(library, "/bin/", "/bin_next/", 1, context.temp_allocator)
     os.make_directory_all(PROJECT + "/bin_next")
-    next_build, _, next_errors, next_error := os.process_exec({command = {"odin", "build", #directory + "..", "-build-mode:dll", "-strict-style", "-vet", "-define:TEMPLATE_VERSION=2", fmt.tprintf("-out:%s", next_library)}}, context.temp_allocator)
+    next_build, _, next_errors, next_error := os.process_exec({command = {"odin", "build", #directory + "..", "-build-mode:dll", "-strict-style", "-vet", "-define:TEMPLATE_VERSION=2", "-define:TEMPLATE_EXTRA=get_class", fmt.tprintf("-out:%s", next_library)}}, context.temp_allocator)
     testing.expectf(t, next_error == nil && next_build.exit_code == 0, "the second build compiles: %s", string(next_errors))
     loaded_path, loaded_error := filepath.abs(library, context.temp_allocator)
     next_path, next_path_error := filepath.abs(next_library, context.temp_allocator)
@@ -62,4 +62,5 @@ test_the_template_extension_works_in_godot :: proc(t: ^testing.T) {
     reload, reload_output, reload_errors, reload_error := os.process_exec({command = {"godot", "--headless", "--editor", "--quit-after", "1200", "--path", PROJECT, "--", next_path, loaded_path}}, context.temp_allocator)
     reload_text: string = strings.concatenate({string(reload_output), string(reload_errors)}, context.temp_allocator)
     testing.expectf(t, reload_error == nil && reload.exit_code == 0 && strings.contains(reload_text, "PASS"), "the hot reload test passes:\n%s", reload_text)
+    testing.expectf(t, strings.contains(reload_text, "Counter.get_class is not registered"), "the method named like one of Object is refused:\n%s", reload_text)
 }
