@@ -10,6 +10,7 @@ var _failures := 0
 var _look := NtscLook.new()
 var _effect := NtscCompositorEffect.new()
 var _screen := NtscScreen.new()
+var _quad := MeshInstance3D.new()
 var _out := "user://"
 var _compositing := RenderingServer.get_rendering_device() != null
 
@@ -55,7 +56,7 @@ func _ready() -> void:
 	camera.size = 3.0
 	camera.position = Vector3(0, 0, 2)
 	add_child(camera)
-	var quad := MeshInstance3D.new()
+	var quad := _quad
 	var mesh := QuadMesh.new()
 	mesh.size = Vector2(4, 3)
 	quad.mesh = mesh
@@ -97,6 +98,42 @@ func _draw_either() -> Image:
 	_effect.enabled = _compositing
 	_screen.visible = not _compositing
 	return await _grab()
+
+
+# How far apart blue less brightness is, pixel by pixel
+func _colour_noise(a: Image, b: Image) -> float:
+	var x := a.get_data()
+	var y := b.get_data()
+	var sum := 0.0
+	for k in range(0, x.size(), 4):
+		var one := x[k + 2] - (0.299 * x[k] + 0.587 * x[k + 1] + 0.114 * x[k + 2])
+		var two := y[k + 2] - (0.299 * y[k] + 0.587 * y[k + 1] + 0.114 * y[k + 2])
+		sum += absf(one - two)
+	return sum / (x.size() / 4)
+
+
+# The picture moves right by `speed` pixels a frame through the compositor; the frame after a few of them
+func _moving(speed: int) -> Image:
+	_effect.enabled = true
+	_screen.visible = false
+	for k in 8:
+		_quad.position.x = (k - 8) * speed * 3.0 / SIZE.y
+		await RenderingServer.frame_post_draw
+	_quad.position.x = 0.0
+	await RenderingServer.frame_post_draw
+	var image := get_viewport().get_texture().get_image()
+	image.convert(Image.FORMAT_RGBA8)
+	return image
+
+
+# Where the first colour bar ends on a row
+func _edge(image: Image, y: int) -> int:
+	var first := image.get_pixel(20, y)
+	for x in range(20, SIZE.x):
+		var here := image.get_pixel(x, y)
+		if absf(here.b - first.b) > 0.3:
+			return x
+	return -1
 
 
 func _difference(a: Image, b: Image) -> float:
@@ -230,6 +267,8 @@ func _run(picture: Image) -> void:
 		["camera_detail", {"camera": 1, "camera_reduction": 0.7, "camera_sharpen": 1.0, "camera_halo": 1.5}, 1.5],
 		["camera_smear", {"camera": 1, "camera_smear": 1.0}, 1.5],
 		["camera_points", {"camera": 1, "camera_response": 0.5, "camera_sharpen": 0.5, "resolution": 1, "resolution_width": 320, "resolution_aliasing": 1.0}, 2.5],
+		["camera_mosaic", {"camera": 1, "camera_sensor": 1}, 1.5],
+		["camera_camcorder", {"camera": 1, "camera_sensor": 2, "camera_sharpen": 0.5, "resolution": 1, "resolution_width": 320, "resolution_aliasing": 1.0}, 1.5],
 		["camera_codec", {"camera": 1, "camera_response": 0.7, "camera_sharpen": 0.9, "compression": 1, "compression_quality": 0.4, "resolution": 1, "resolution_width": 320, "resolution_aliasing": 0.5}, 6.0],
 	]
 	for part in camera_parts:
@@ -256,8 +295,49 @@ func _run(picture: Image) -> void:
 	print("%-20s distance from the clean picture: exact %5.2f, compositor %5.2f" % ["camera_grain", _difference(grainy, plain), _difference(grained, plain)])
 	if _compositing:
 		check(absf(_difference(grained, plain) / _difference(grainy, plain) - 1.0) < 0.15, "the grain is as strong")
+	# the grain of the one chip sensors: the same strength too, and the colour in it (it comes through the colour filters)
+	for sensor in [1, 2]:
+		var one_chip := grain.duplicate()
+		one_chip["camera_sensor"] = sensor
+		one_chip["camera_noise"] = 0.0
+		_look.overrides = one_chip.duplicate()
+		var quiet := await _grab()
+		one_chip["camera_noise"] = 0.8
+		_look.overrides = one_chip
+		var noisy_cpu := _look.process_image(plain, _look.frame)
+		var noisy := await _grab()
+		var quiet_cpu := plain
+		var wanted_still := one_chip.duplicate()
+		wanted_still["camera_noise"] = 0.0
+		_look.overrides = wanted_still
+		quiet_cpu = _look.process_image(plain, _look.frame)
+		var strength := Vector2(_difference(noisy_cpu, quiet_cpu), _colour_noise(noisy_cpu, quiet_cpu))
+		var drawn_strength := Vector2(_difference(noisy, quiet), _colour_noise(noisy, quiet))
+		noisy.save_png(_out + "camera_grain_%d.png" % sensor)
+		print("%-20s grain of sensor %d: exact %5.2f (colour %5.2f), compositor %5.2f (colour %5.2f)" % ["camera_grain", sensor, strength.x, strength.y, drawn_strength.x, drawn_strength.y])
+		if _compositing:
+			check(absf(drawn_strength.x / strength.x - 1.0) < 0.15 and absf(drawn_strength.y / strength.y - 1.0) < 0.2, "the grain of sensor %d is as strong" % sensor)
 	_effect.enabled = false
 	_screen.visible = false
+
+	# the fields of an interlaced camera: of a picture that moves, the odd lines are those of the frame before (the exact effect needs that frame from a host, one picture has none)
+	if _compositing:
+		var interlaced := only.duplicate()
+		interlaced.merge({"camera": 1, "camera_noise": 0, "camera_reduction": 0, "camera_sharpen": 0, "camera_smear": 0, "camera_response": 0, "camera_low_light": 0, "camera_frame_rate": 0, "camera_fields": 2})
+		_look.overrides = interlaced.duplicate()
+		var still := await _draw_either()
+		check(_difference(still, plain) < 1.0, "a still picture has no fields to tell apart (%.2f)" % _difference(still, plain))
+		var woven := await _moving(8)
+		woven.save_png(_out + "woven.png")
+		var shift := _edge(woven, 100) - _edge(woven, 101)
+		print("%-20s moving 8 pixels a frame: the even lines are %d pixels ahead of the odd ones" % ["camera_woven", shift])
+		check(absi(shift - 8) <= 1, "woven: the odd lines are a frame old")
+		interlaced["camera_fields"] = 3
+		_look.overrides = interlaced
+		var blended := await _moving(8)
+		blended.save_png(_out + "blended.png")
+		check(absi(_edge(blended, 100) - _edge(blended, 101)) <= 1 and _difference(blended, woven) > 0.5, "blended: the lines are mixed")
+		_effect.enabled = false
 
 	_look.overrides = {"rf": 1, "rf_ghost": 0.6, "rf_ghost_delay": 30, "composite_noise": 0, "luma_noise": 0, "chroma_noise": 0, "use_field": 3}
 	var ghosted := _look.process_image(plain, _look.frame)

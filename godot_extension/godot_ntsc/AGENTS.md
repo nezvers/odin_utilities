@@ -34,6 +34,7 @@ A sub library of `godot_extension` (see ../AGENTS.md); the effect itself is `ope
 - `ntsc_camera.gdshaderinc` is compute only: the shrink to the capture picture (with the aliasing point samples, also used by the codec alone), the meter (atomics into a storage buffer), one group that solves exposure, flare, noise and smear, then pixels, reduction and detail circuit. The numbers come from `ntsc.CaptureGpuData` (`openfx/example_ntsc/gpu_rows.odin`); the shader repeats the constants of `camera.odin`: change both.
 - Order as the exact effect: shrink, camera, codec, all on the capture picture, then the full size shader.
 - A camera slower than the source keeps its capture picture (`shrunk`, allocated even at full size then) until `[7]` changes.
+- A one chip sensor and interlaced fields are two passes before the meter (`CAMERA_SENSOR`, `CAMERA_WEAVE`; the history of sensed pictures is `field_a`/`field_b`). Their grain is the noise of each photosite through the same reconstruction. Indexed writes into a `vec3` in the mosaic (`v[channel] = ...`) gave wrong values on every other row: it is written with swizzles.
 - A pass declares only the bindings it uses: Godot refuses a uniform set that does not cover every declared one.
 
 ## TV and codec
