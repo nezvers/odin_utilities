@@ -25,6 +25,7 @@ const SETS := [
 	["block colours 1280", ["use_compression"], {"compression": 1, "compression_codec": 1}],
 	# keyframes and datamosh: the vectors and the carried error are worked out for every new source frame, here every measured one
 	["datamosh at 1280", ["use_compression"], {"compression": 1, "compression_quality": 0.25, "compression_loss": 0.15, "compression_keyframes": 2.0, "compression_datamosh": 0.5}],
+	["buffer at 1280", ["use_compression"], {"compression": 1, "compression_quality": 0.9, "compression_loss": 0.15, "compression_bitrate": 0.4, "compression_keyframes": 2.0}],
 	["camera at 1280", ["use_camera"], {"camera": 1, "camera_reduction": 0.5, "camera_sharpen": 0.8, "camera_response": 0.6, "camera_noise": 0.3}],
 	["camera at 320", ["use_camera", "use_resolution"], {"camera": 1, "camera_reduction": 0.5, "camera_sharpen": 0.8, "camera_response": 0.6, "camera_noise": 0.3, "resolution_width": 320, "resolution_aliasing": 0.8}],
 	["everything", ["use_signal", "use_tape", "use_resolution", "use_crt", "use_glow", "use_tv"]],

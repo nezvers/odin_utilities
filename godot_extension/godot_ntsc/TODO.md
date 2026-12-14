@@ -7,7 +7,7 @@
 - [x] The sharp shrink of the exact effect as a switch (`sharp_capture`)
 - [x] (low) The bit errors of the compression in the compositor
 - [x] (low) Keyframes, datamosh, added motion and carried lost blocks of the compression in the compositor
-- [ ] (low) The buffer of the bitrate limit on the GPU (every frame gets its share now)
+- [x] (low) The buffer of the bitrate limit and its skipped frames in the compositor
 - [ ] (low) Camera and compression in the screen shader and Compatibility renderer (needs passes through viewports)
 - [x] The camera stage on the GPU (compositor only)
 - [x] (low) The camera's colour mosaic and grain of a one chip sensor and its woven and blended interlaced fields in the compositor

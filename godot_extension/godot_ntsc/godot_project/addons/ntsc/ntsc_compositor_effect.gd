@@ -41,11 +41,14 @@ var _codec_data: RID
 var _codec_bytes := 0
 var _rate: RID
 const RATE_WORDS := 226          # of the codec's rate control: the detail, the 224 bins, what the steps are multiplied by
+const WALK_WORDS := 3            # after them, kept from frame to frame: the debt of the bitrate limit's buffer, the debt before this frame, whether it is sent
 var _capture_data: RID
 var _meter: RID
 var _meter_bytes := 0
 var _fields := {}                # view -> which of its two history textures holds the newest sensed picture of an interlaced camera
 var _held := {}                  # view -> [source frame, texture] of the capture picture a slow camera holds
+var _walked := -1                # the source frame the walk of the buffer is at
+var _walked_to := -1             # the source frame being drawn
 var _mosh := {}                  # view -> [source frame, which textures hold the decoder's error and the source of that frame]
 
 
@@ -360,13 +363,7 @@ func _upload_codec(data: PackedFloat32Array) -> void:
 
 ## How much the steps of the codec are multiplied by for this picture: 1, or what a fixed bitrate and the bitrate limit make of it (left in the rate buffer).
 func _find_coarseness(data: PackedFloat32Array, input: RID, size: Vector2i, period: Vector2i) -> void:
-	var words := PackedByteArray()
-	words.resize(RATE_WORDS * 4)
-	words.encode_float((RATE_WORDS - 1) * 4, 1.0)
-	if not _rate.is_valid():
-		_rate = _device.storage_buffer_create(words.size(), words)
-	else:
-		_device.buffer_update(_rate, 0, words.size(), words)
+	_clear_rate()
 	if data[60] <= 0.0 and data[61] <= 0.0:
 		return
 	var source := _sampled(0, _nearest, input)
@@ -380,11 +377,50 @@ func _find_coarseness(data: PackedFloat32Array, input: RID, size: Vector2i, peri
 	if not detail.is_empty():
 		_dispatch(detail, [source, buffer, rate], size)
 	if not count.is_empty():
-		# the grid of the first coding
-		var offset := Vector2i(int(data[16]), int(data[17]))
-		var first := Vector2i(offset.x - period.x if offset.x > 0 else 0, offset.y - period.y if offset.y > 0 else 0)
-		_dispatch(count, [source, buffer, rate], size, (size - first + period - Vector2i.ONE) / period)
+		_dispatch(count, [source, buffer, rate], size, _count_groups(data, size, period))
 	_dispatch(solve, [source, buffer, rate], size, Vector2i.ONE)
+
+
+## the rate buffer, made or with the counts of the last picture cleared (the walk of the buffer stays)
+func _clear_rate() -> void:
+	var words := PackedByteArray()
+	words.resize((RATE_WORDS + WALK_WORDS) * 4)
+	words.encode_float((RATE_WORDS - 1) * 4, 1.0)
+	if not _rate.is_valid():
+		_rate = _device.storage_buffer_create(words.size(), words)
+	else:
+		_device.buffer_update(_rate, 0, RATE_WORDS * 4, words)
+
+
+## the groups that count the blocks, on the grid of the first coding
+func _count_groups(data: PackedFloat32Array, size: Vector2i, period: Vector2i) -> Vector2i:
+	var offset := Vector2i(int(data[16]), int(data[17]))
+	var first := Vector2i(offset.x - period.x if offset.x > 0 else 0, offset.y - period.y if offset.y > 0 else 0)
+	return (size - first + period - Vector2i.ONE) / period
+
+
+## The buffer of the bitrate limit, a step for each new source frame: whether the frame is sent. Returns the picture the decoder has: `input`, or the last one sent.
+## `walk`: this view counts the frame (the others follow what was found).
+func _run_buffer(data: PackedFloat32Array, input: RID, sent: RID, size: Vector2i, walk: bool) -> RID:
+	var period := Vector2i(int(data[1] * data[2]), int(data[1] * data[3]))
+	var key := _walked < 0 or _walked_to < _walked or _walked_to - _walked > mini(int(data[65]), 96) or int(data[65]) == 0
+	var keep := _pass_pipeline(CODEC, "CODEC_KEEP")
+	var count := _pass_pipeline(CODEC, "CODEC_BLOCKS\n#define CODEC_COUNT" + ("" if key else "\n#define CODEC_DIFF"))
+	var solve := _pass_pipeline(CODEC, "CODEC_WALK")
+	if keep.is_empty() or count.is_empty() or solve.is_empty():
+		return input
+	_clear_rate()
+	var source := _sampled(0, _nearest, input)
+	var buffer := _storage(2, _codec_data)
+	var rate := _storage(3, _rate)
+	if walk:
+		var counting: Array[RDUniform] = [source, buffer, rate]
+		if not key:
+			counting.append(_sampled(4, _nearest, sent))
+		_dispatch(count, counting, size, _count_groups(data, size, period))
+		_dispatch(solve, [source, buffer, rate], size, Vector2i.ONE, Vector2(0.0, 1.0 if key else 0.0))
+	_dispatch(keep, [source, _image(1, sent), buffer, rate], size)
+	return sent
 
 
 ## The error the decoder carries from frame to frame (keyframes, datamosh, added motion, lost blocks), a step for each new source frame. Returns [the error, the source of the last step].
@@ -535,6 +571,8 @@ func _render_callback(_type: int, render_data: RenderData) -> void:
 		_upload_codec(codec)
 		sizes[&"coded_a"] = small
 		sizes[&"coded_b"] = small
+		if codec[67] > 0.0:
+			sizes[&"sent"] = small
 		if codec[64] > 0.0:
 			for texture_name: StringName in [&"mosh_a", &"mosh_b", &"kept_a", &"kept_b"]:
 				sizes[texture_name] = small
@@ -549,6 +587,9 @@ func _render_callback(_type: int, render_data: RenderData) -> void:
 		_fields.clear()
 	if not sizes.has(&"mosh_a") or not buffers.has_texture(&"ntsc", &"mosh_a"):
 		_mosh.clear()
+	if not sizes.has(&"sent") or not buffers.has_texture(&"ntsc", &"sent"):
+		_walked = -1
+	_walked_to = at_frame
 	for texture_name: StringName in sizes:
 		buffers.create_texture(&"ntsc", texture_name, RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT,
 			RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice.TEXTURE_USAGE_STORAGE_BIT, RenderingDevice.TEXTURE_SAMPLES_1, sizes[texture_name], 1, 1, true, false)
@@ -572,6 +613,10 @@ func _render_callback(_type: int, render_data: RenderData) -> void:
 					if _shrink(buffers, encoded, shrunk, size, small):
 						_held[view] = held
 				result = shrunk
+			# a starved stream stutters: the camera and the codec go on with the last source that was sent
+			if sizes.has(&"sent"):
+				var sent := buffers.get_texture_slice(&"ntsc", &"sent", 0, 0, 1, 1)
+				result = sent if _walked == at_frame else _run_buffer(codec, result, sent, small, view == 0)
 			if capture[2] > 0.5:
 				var pool := _slices(buffers, &"camera_a", &"camera_b")
 				var history: Array[RID] = []
@@ -598,4 +643,6 @@ func _render_callback(_type: int, render_data: RenderData) -> void:
 		_dispatch(pipeline, uniforms, size)
 		if drawn:
 			_draw_into(color, target, multiplier)
+	if sizes.has(&"sent"):
+		_walked = at_frame
 	_device.capture_timestamp(STAMP_AFTER)

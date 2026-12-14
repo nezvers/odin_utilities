@@ -143,13 +143,13 @@ TvGpuRows :: proc(settings: ^Settings, frame, height, rows: int, out: []f32, str
 //   [11] error limit of the block colours   [12 .. 14] the green of a lost block (YIQ)   [16 + 2k, 17 + 2k] where the grid of coding k starts (pixels)
 //   [58] [59] width and height of the picture the data is for
 //   [64] the frames between keyframes, when errors are carried from frame to frame (0: every frame is coded alone)   [65] the frames since the last keyframe the decoder received
-//   [66] where the added motion starts (0: none): the vector of every block of 16 x 16, row by row   [67] free
+//   [66] where the added motion starts (0: none): the vector of every block of 16 x 16, row by row
+//   [67] the bits the buffer of the bitrate limit holds (0: every frame gets its share); with it [65] is set too, and `comp.buffer_frames` says how many frames it is worth
 //   [60] strictness of the fixed bitrate (0 off)   [61] the bits a frame may take (0: no limit)   [62] the coarsest the limit may go   [63] the table scale of the quality
 // With [60] or [61] set the renderer measures the picture, finds how much coarser (or finer) the steps get and rounds them itself: they are sent unrounded.
 // then the basis of the transform (t[u][x] at u * n + x), the quantiser steps of the luma and of the colour (v * n + u), and one number for every block that can be lost, row by row:
 // 0 it arrived, else 1 + the first row of the run of lost blocks above it (for the stretched concealment).
-// The renderer keeps the decoder's error between frames (mosh.odin, a step a frame instead of the replay from the keyframe). Left out: the buffer of the bitrate limit, so the limit gives every
-// frame exactly its share.
+// The renderer keeps the decoder's error (mosh.odin) and the debt of the buffer (rate.odin) between frames: a step a frame instead of the walk from the keyframe.
 COMP_GPU_HEADER :: 68
 COMP_GPU_BACK :: 1024                   // how far [65] counts
 COMP_GPU_PASSES :: 21
@@ -239,8 +239,9 @@ CompGpuData :: proc(comp: Compression, frame, width, height: int, out: []f32, in
     out[62] = compCoarsest(comp)
     out[63] = compTableScale(comp.quality)
     vector_floats: int = compGpuVectorFloats(comp, interval, width, height)
-    if moshWanted(comp, interval) {
-        out[64] = f32(interval)
+    if moshWanted(comp, interval) { out[64] = f32(interval) }
+    if interval > 0 { out[67] = comp.buffer_frames * out[61] }
+    if out[64] > 0 || out[67] > 0 {
         since: int = frame % interval
         for index := frame / interval; index > 0 && since < COMP_GPU_BACK && MoshDropsKey(index, comp.datamosh); index -= 1 { since += interval }
         out[65] = f32(min(since, COMP_GPU_BACK))
@@ -458,7 +459,10 @@ test_the_codec_data_says_what_is_carried_between_keyframes :: proc(t: ^testing.T
     testing.expect(t, still[64] == 30 && still[65] == 5 && still[66] == 0, "lost blocks are carried from the last keyframe")
     CompGpuData(comp, 95, width, height, still)
     testing.expect(t, still[64] == 0, "without keyframes every frame is coded alone")
-    comp.key_frame = true
+    comp.loss, comp.bitrate, comp.buffer_frames = 0, 0.5, 15
+    CompGpuData(comp, 95, width, height, still, 30)
+    testing.expect(t, still[64] == 0 && still[65] == 5 && still[67] == 15 * still[61], "the buffer alone needs the keyframes too")
+    comp.loss, comp.bitrate, comp.key_frame = 0.5, 0, true
     CompGpuData(comp, 90, width, height, still, 30)
     for v in still[COMP_GPU_HEADER + 3 * 64:] { testing.expect_value(t, v, 0) }
 }

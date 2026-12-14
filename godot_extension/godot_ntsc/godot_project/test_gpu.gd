@@ -191,6 +191,19 @@ func _carried_errors() -> void:
 		shown.save_png(_out + "lost_%d.png" % int(keyframes))
 	print("%-20s from the clean picture four frames after a change: carried %5.2f, every frame alone %5.2f" % ["lost_carried", rest[0], rest[1]])
 	check(rest[0] > rest[1] * 1.3, "lost blocks are carried to the next frames")
+	# the buffer of a tight bitrate limit: after a keyframe that borrowed from it, a picture that changed does not fit and the old one stays until the debt is paid
+	_look.overrides = codec.merged({"compression_bitrate": 0.95, "compression_buffer": 0.2}, true)
+	material.albedo_texture = first
+	var keyframe := await _at(60)
+	material.albedo_texture = flipped
+	var shown := await _at(61)
+	shown.save_png(_out + "starved.png")
+	var stuck := _difference(shown, keyframe)
+	for frame in range(62, 90):
+		shown = await _at(frame)
+	var caught_up := _difference(shown, keyframe)
+	print("%-20s from the keyframe's picture: the next frame %5.2f, a second later %5.2f" % ["starved", stuck, caught_up])
+	check(stuck < caught_up * 0.5, "a starved stream freezes, then goes on")
 	material.albedo_texture = first
 	_look.overrides = {}
 	_look.frame = held

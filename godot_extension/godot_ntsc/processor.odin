@@ -405,6 +405,7 @@ processorCompressionAt :: proc(compression: ntsc.Compression, frame: int, source
     comp = compression
     interval = ntsc.MoshInterval(comp.keyframes, f64(source_rate))
     comp.key_frame = ntsc.MoshIsKeyFrame(interval, frame)
+    comp.buffer_frames = ntsc.rateBufferFrames(comp.buffer, source_rate, interval)
     return
 }
 
