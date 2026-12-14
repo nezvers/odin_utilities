@@ -25,7 +25,7 @@ test_godot_script_uses_the_extension_against_a_server :: proc(t: ^testing.T) {
     godot_check, _, _, godot_error := os.process_exec({command = {"godot", "--version"}}, context.temp_allocator)
     module_path: string = spacetimedb.FixturePath("basic-odin")
     if godot_error != nil || godot_check.exit_code != 0 || module_path == "" || !os.exists(spacetimedb.ServerCliPath()) {
-        fmt.println("[godot_spacetimedb] no godot or no server: the Godot test is skipped")
+        fmt.println("SKIPPED: no godot, or no SpacetimeDB server or module")
         return
     }
 
@@ -70,7 +70,7 @@ test_godot_arena_host_and_join :: proc(t: ^testing.T) {
     defer sync.mutex_unlock(&arena_project_lock)
     godot_check, _, _, godot_error := os.process_exec({command = {"godot", "--version"}}, context.temp_allocator)
     if godot_error != nil || godot_check.exit_code != 0 || spacetimedb.FixturePath("arena-odin") == "" || !os.exists(spacetimedb.ServerCliPath()) {
-        fmt.println("[godot_spacetimedb] no godot or no arena module: the arena test is skipped")
+        fmt.println("SKIPPED: no godot, or no SpacetimeDB server or module")
         return
     }
 
@@ -107,7 +107,7 @@ test_godot_lobby_hosts_and_joins_a_module_that_is_not_the_arena :: proc(t: ^test
     godot_check, _, _, godot_error := os.process_exec({command = {"godot", "--version"}}, context.temp_allocator)
     module: string = spacetimedb.FixturePath("basic-odin")
     if godot_error != nil || godot_check.exit_code != 0 || module == "" || !os.exists(spacetimedb.ServerCliPath()) {
-        fmt.println("[godot_spacetimedb] no godot or no basic module: the lobby test is skipped")
+        fmt.println("SKIPPED: no godot, or no SpacetimeDB server or module")
         return
     }
     dll: string = ARENA_PROJECT + "/bin/godot_spacetimedb.dll" when ODIN_OS == .Windows else ARENA_PROJECT + "/bin/libgodot_spacetimedb.so"

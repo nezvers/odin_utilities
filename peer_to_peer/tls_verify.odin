@@ -352,6 +352,7 @@ strings_contain :: proc(text: string, part: string) -> bool {
 @(test)
 TlsSystemTrustLiveTest :: proc(t: ^testing.T) {
     if os.get_env("P2P_LIVE", context.temp_allocator) == "" {
+        fmt.println("SKIPPED: a live test of the system trust, set P2P_LIVE=1")
         return
     }
     socket, dial_error, dial_ok := TcpDial("example.com", 443)

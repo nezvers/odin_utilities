@@ -15,7 +15,7 @@ PROJECT :: #directory + "../godot_project"
 test_the_ntsc_extension_works_in_godot :: proc(t: ^testing.T) {
     version, _, _, version_error := os.process_exec({command = {"godot", "--version"}}, context.temp_allocator)
     if version_error != nil || version.exit_code != 0 {
-        fmt.println("[godot_ntsc] no godot in PATH: skipped")
+        fmt.println("SKIPPED: no godot in PATH")
         return
     }
     if !os.exists(PROJECT + "/bin") { os.make_directory_all(PROJECT + "/bin") }

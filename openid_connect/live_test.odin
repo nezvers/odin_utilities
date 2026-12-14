@@ -11,7 +11,10 @@ import "core:testing"
 
 @(test)
 test_real_providers_discovery_and_keys :: proc(t: ^testing.T) {
-    if os.get_env("OIDC_LIVE", context.temp_allocator) != "1" { return }
+    if os.get_env("OIDC_LIVE", context.temp_allocator) != "1" {
+        fmt.println("SKIPPED: a live test against real providers, set OIDC_LIVE=1")
+        return
+    }
     issuers: []string = {"https://accounts.google.com", "https://login.microsoftonline.com/9188040d-6c67-4c5b-b112-36a304b66dad/v2.0", "https://auth.spacetimedb.com/oidc", "https://demo.duendesoftware.com", "https://discord.com"}
     for issuer in issuers {
         metadata: ^Metadata = new(Metadata)
@@ -30,7 +33,10 @@ test_real_providers_discovery_and_keys :: proc(t: ^testing.T) {
 
 @(test)
 test_a_real_token_is_verified :: proc(t: ^testing.T) {
-    if os.get_env("OIDC_LIVE", context.temp_allocator) != "1" { return }
+    if os.get_env("OIDC_LIVE", context.temp_allocator) != "1" {
+        fmt.println("SKIPPED: a live test against real providers, set OIDC_LIVE=1")
+        return
+    }
     metadata: ^Metadata = new(Metadata)
     keys: ^KeySet = new(KeySet)
     tokens: ^Tokens = new(Tokens)
@@ -70,7 +76,10 @@ test_a_real_token_is_verified :: proc(t: ^testing.T) {
 // GitHub is not OpenID Connect: its device code endpoint answers a made up client id with a refusal in JSON, which proves that the address is right (a wrong one is a 404 page)
 @(test)
 test_github_device_endpoint_answers :: proc(t: ^testing.T) {
-    if os.get_env("OIDC_LIVE", context.temp_allocator) != "1" { return }
+    if os.get_env("OIDC_LIVE", context.temp_allocator) != "1" {
+        fmt.println("SKIPPED: a live test against real providers, set OIDC_LIVE=1")
+        return
+    }
     metadata: ^Metadata = new(Metadata)
     defer free(metadata)
     PresetMetadataGithub(metadata)

@@ -2545,6 +2545,7 @@ MessengerCancelTest :: proc(t: ^testing.T) {
 @(test)
 MessengerRelayLiveTest :: proc(t: ^testing.T) {
     if os.get_env("P2P_LIVE", context.temp_allocator) == "" {
+        fmt.println("SKIPPED: a live relay test, set P2P_LIVE=1")
         return
     }
     random: [4]byte
@@ -2598,6 +2599,7 @@ MessengerRelayLiveTest :: proc(t: ^testing.T) {
 @(test)
 MessengerRaceLiveTest :: proc(t: ^testing.T) {
     if os.get_env("P2P_LIVE", context.temp_allocator) == "" {
+        fmt.println("SKIPPED: a live relay test, set P2P_LIVE=1")
         return
     }
     random: [4]byte
@@ -2656,6 +2658,7 @@ MessengerRaceLiveTest :: proc(t: ^testing.T) {
 @(test)
 MessengerRelayTakeoverLiveTest :: proc(t: ^testing.T) {
     if os.get_env("P2P_LIVE", context.temp_allocator) == "" {
+        fmt.println("SKIPPED: a live relay test, set P2P_LIVE=1")
         return
     }
     random: [4]byte

@@ -460,7 +460,10 @@ safeName :: proc(name: string) -> string {
 @(test)
 test_wrappers_are_generated_from_the_dump :: proc(t: ^testing.T) {
     api, error := os.read_entire_file(#directory + "../../godot_api/extension_api.json", context.temp_allocator)
-    if error != nil { return }          // the dump is not in git: no dump, nothing to test
+    if error != nil {          // the dump is not in git: no dump, nothing to test
+        fmt.println("SKIPPED: no extension_api.json dump of Godot (godot_api/)")
+        return
+    }
     text, ok := Generate(api, {"Node", "Node2D"}, "engine", "..")
     testing.expect(t, ok)
     testing.expect(t, strings.contains(text, "NodeGetChildCount :: proc(self: rawptr, include_internal: bool = false) -> (i64, bool) {"))

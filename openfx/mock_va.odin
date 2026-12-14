@@ -11,6 +11,7 @@
 // Odin, so they are tested on every platform (the test below calls them with words made by hand); only the assembly is arm64 only.
 package openfx
 
+import "core:fmt"
 import "core:c"
 import "core:testing"
 
@@ -66,7 +67,10 @@ test_the_vararg_words_of_the_stack_path_are_read_like_the_register_path :: proc(
     OfxMockHostInit(&mock)
     definition: OfxPropertySetHandle
     suite: ^OfxParameterSuiteV1 = mockParameterSuite()
-    if suite == nil { return }                          // a platform without the suite has nothing to compare
+    if suite == nil {                          // a platform without the suite has nothing to compare
+        fmt.println("SKIPPED: no vararg suite on this platform")
+        return
+    }
     testing.expect_value(t, suite.paramDefine(OfxParamSetHandle(&mock), OFX_PARAM_TYPE_RGB, "colour", &definition), OFX_STAT_OK)
     testing.expect_value(t, suite.paramDefine(OfxParamSetHandle(&mock), OFX_PARAM_TYPE_INTEGER, "count", &definition), OFX_STAT_OK)
     colour, count: OfxParamHandle

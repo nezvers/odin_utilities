@@ -16,7 +16,7 @@ tests_lock: sync.Mutex
 @(test)
 test_the_arena_demo_plays_its_script :: proc(t: ^testing.T) {
     if st.FixturePath("arena-odin") == "" || !os.exists(st.ServerCliPath()) {
-        fmt.println("[arena] no server or no arena module: the demo test is skipped")
+        fmt.println("SKIPPED: no SpacetimeDB server or module: odin run spacetimedb/tool/setup")
         return
     }
     sync.mutex_lock(&tests_lock)
@@ -38,7 +38,7 @@ test_the_arena_demo_plays_its_script :: proc(t: ^testing.T) {
 @(test)
 test_the_arena_start_screen_plays_its_script :: proc(t: ^testing.T) {
     if st.FixturePath("arena-odin") == "" || !os.exists(st.ServerCliPath()) {
-        fmt.println("[arena] no server or no arena module: the start screen test is skipped")
+        fmt.println("SKIPPED: no SpacetimeDB server or module: odin run spacetimedb/tool/setup")
         return
     }
     sync.mutex_lock(&tests_lock)
@@ -60,7 +60,7 @@ test_the_arena_start_screen_plays_its_script :: proc(t: ^testing.T) {
 @(test)
 test_the_arena_sign_in_plays_its_script :: proc(t: ^testing.T) {
     if st.FixturePath("arena-odin") == "" || !os.exists(st.ServerCliPath()) {
-        fmt.println("[arena] no server or no arena module: the sign in test is skipped")
+        fmt.println("SKIPPED: no SpacetimeDB server or module: odin run spacetimedb/tool/setup")
         return
     }
     sync.mutex_lock(&tests_lock)
