@@ -1,5 +1,6 @@
 // The capture of the effect as compute passes of the compositor: the small picture the camera and the codec work on (openfx/example_ntsc capture.odin) and the camera (camera.odin), with the
-// same arithmetic. The compositor builds one shader for each of CAPTURE_SHRINK (or, sharper and dearer, CAPTURE_ROWS and CAPTURE_COLUMNS), CAMERA_METER (statistics of the whole picture), CAMERA_SOLVE (the exposure, flare and streaks from them),
+// same arithmetic. The compositor builds one shader for each of CAPTURE_SHRINK (or, sharper and dearer, CAPTURE_ROWS and CAPTURE_COLUMNS), CAMERA_SENSOR (a one chip sensor,
+// sensor.odin; a plain copy with three chips), CAMERA_WEAVE (the fields of an interlaced camera), CAMERA_METER (statistics of the whole picture), CAMERA_SOLVE (the exposure, flare and streaks from them),
 // CAMERA_PIXELS, CAMERA_REDUCE (noise reduction), CAMERA_BLUR (the rows of the detail circuit's blur, into alpha) and CAMERA_FINISH (its columns, levels and saturation).
 // `c` is the data of ProcessorCapture (its layout: ntsc.CaptureGpuData). Pictures are encoded RGB.
 
@@ -302,6 +303,123 @@ void main() {
 }
 #endif
 
+#if defined(CAMERA_SENSOR) || defined(CAMERA_PIXELS)
+// what the photosite at column x of line y reads of linear red, green and blue: the complementary filters (cyan, yellow, magenta, green) of a camcorder
+float camera_site(int x, int y, vec3 v) {
+	bool even = (x & 1) == 0;
+	int kind = y & 3;
+	if (kind == 0 || kind == 2) {
+		return even ? v.g + v.b : v.r + v.g;
+	}
+	if (kind == 1) {
+		return even ? v.g : v.r + v.b;
+	}
+	return even ? v.r + v.b : v.g;
+}
+
+// Two lines summed, five columns around x: their brightness (x) and the one colour difference the line carries (y), 2R - G or 2B - G by line
+vec2 camera_line(float s[5], int x, int y) {
+	bool red_line = (y & 3) < 2;
+	float acc = 0.0;
+	for (int t = 0; t < 4; t++) {
+		float step_ = s[t + 1] - s[t];
+		acc += float(t == 0 || t == 3 ? 1 : 3) * ((((x + t) & 1) == 0) == red_line ? step_ : -step_);
+	}
+	return vec2((s[1] + 2.0 * s[2] + s[3]) * 0.25, acc * 0.125);
+}
+
+// red, green and blue of a line out of its brightness, its own colour difference and that of the line two away
+vec3 camera_complement(float luma, float own, float other, int y) {
+	bool red_line = (y & 3) < 2;
+	float cr = red_line ? own : other;
+	float cb = red_line ? other : own;
+	float green = (2.0 * luma - cr - cb) / 5.0;
+	return vec3((cr + green) / 2.0, green, (cb + green) / 2.0);
+}
+
+int camera_mirror(int v, int count) {
+	return v < 0 ? -v : (v >= count ? 2 * count - 2 - v : v);
+}
+#endif
+
+#ifdef CAMERA_SENSOR
+vec2 camera_read_line(int x, int y) {
+	ivec2 size = ivec2(push.size);
+	float s[5];
+	for (int k = 0; k < 5; k++) {
+		int column = x + k - 2;
+		int at = clamp(column, 0, size.x - 1);
+		vec3 upper = pow(clamp(camera_fetch(ivec2(at, y)), 0.0, 1.0), vec3(2.2));
+		vec3 lower = pow(clamp(camera_fetch(ivec2(at, min(y + 1, size.y - 1))), 0.0, 1.0), vec3(2.2));
+		s[k] = camera_site(column, y, upper) + camera_site(column, y + 1, lower);
+	}
+	return camera_line(s, x, y);
+}
+
+// the webcam's mosaic of red, green and blue: a pixel reads one colour and takes the other two from its neighbours
+vec3 camera_mosaic(ivec2 p) {
+	ivec2 size = ivec2(push.size);
+	vec3 n[9];
+	for (int y = 0; y < 3; y++) {
+		for (int x = 0; x < 3; x++) {
+			n[y * 3 + x] = camera_fetch(ivec2(camera_mirror(p.x + x - 1, size.x), camera_mirror(p.y + y - 1, size.y)));
+		}
+	}
+	bool even_x = (p.x & 1) == 0;
+	bool even_y = (p.y & 1) == 0;
+	vec3 row = (n[3] + n[5]) * 0.5;
+	vec3 column = (n[1] + n[7]) * 0.5;
+	if (even_x == even_y) {
+		float green = (row.g + column.g) * 0.5;
+		vec3 diagonal = (n[0] + n[2] + n[6] + n[8]) * 0.25;
+		return even_x ? vec3(n[4].r, green, diagonal.b) : vec3(diagonal.r, green, n[4].b);
+	}
+	return even_y ? vec3(row.r, n[4].g, column.b) : vec3(column.r, n[4].g, row.b);
+}
+
+void main() {
+	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+	if (pixel.x >= int(push.size.x) || pixel.y >= int(push.size.y)) {
+		return;
+	}
+	int sensor = int(c[20]);
+	vec3 v = camera_fetch(pixel);
+	if (sensor > 0 && push.size.x >= 8.0 && push.size.y >= 16.0) {
+		if (sensor == 1) {
+			v = camera_mosaic(pixel);
+		} else {
+			// a line takes the colour it lacks from the line two up (two down for the first two)
+			vec2 own = camera_read_line(pixel.x, pixel.y);
+			float other = camera_read_line(pixel.x, pixel.y >= 2 ? pixel.y - 2 : pixel.y + 2).y;
+			v = pow(clamp(camera_complement(own.x, own.y, other, pixel.y), 0.0, 1.0), vec3(1.0 / 2.2));
+		}
+	}
+	imageStore(target_image, pixel, vec4(v, 1.0));
+}
+#endif
+
+#ifdef CAMERA_WEAVE
+layout(set = 0, binding = 5) uniform sampler2D before_texture; // the sensed picture of the frame before
+
+vec3 camera_field(ivec2 at) {
+	at = clamp(at, ivec2(0), ivec2(push.size) - 1);
+	return (at.y & 1) == 1 ? texelFetch(before_texture, at, 0).rgb : camera_fetch(at);
+}
+
+// the odd lines are those of the frame before; blended mixes every line 1 2 1 with the lines beside it
+void main() {
+	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+	if (pixel.x >= int(push.size.x) || pixel.y >= int(push.size.y)) {
+		return;
+	}
+	vec3 v = camera_field(pixel);
+	if (c[21] > 2.5) {
+		v = (camera_field(pixel - ivec2(0, 1)) + 2.0 * v + camera_field(pixel + ivec2(0, 1))) * 0.25;
+	}
+	imageStore(target_image, pixel, vec4(v, 1.0));
+}
+#endif
+
 #ifdef CAMERA_PIXELS
 // the grain is not the exact effect's (its generator runs along a row in 64 bit), the same shape and strength
 float camera_gauss(uvec3 v) {
@@ -313,6 +431,50 @@ float camera_gauss(uvec3 v) {
 	v.x += v.y * v.z;
 	v.y += v.z * v.x;
 	return (float(v.x >> 8u) / 16777216.0 + float(v.y >> 8u) / 16777216.0 - 1.0) * 2.449;
+}
+
+// a one chip sensor: noise at every photosite, put through the reconstruction of the colours, so the colour grain comes in blotches (camera_grain.odin)
+float camera_photosite(int x, int y, int tag) {
+	return camera_gauss(uvec3(uint(x + 2), uint(y + 4), uint(int(c[18])) * 5u + 7u + uint(tag)));
+}
+
+vec2 camera_noise_line(int x, int y) {
+	int tag = (y & 1) == 0 ? 2 : 3;
+	float s[5];
+	for (int k = 0; k < 5; k++) {
+		s[k] = camera_photosite(x + k - 2, y, tag) + camera_photosite(x + k - 2, y + 1, tag);
+	}
+	return camera_line(s, x, y);
+}
+
+vec3 camera_sensor_grain(ivec2 p) {
+	if (c[20] > 1.5) {
+		vec2 own = camera_noise_line(p.x, p.y);
+		return camera_complement(own.x, own.y, camera_noise_line(p.x, p.y >= 2 ? p.y - 2 : p.y + 2).y, p.y);
+	}
+	ivec2 size = ivec2(push.size);
+	float n[9];
+	for (int y = 0; y < 3; y++) {
+		for (int x = 0; x < 3; x++) {
+			n[y * 3 + x] = camera_photosite(camera_mirror(p.x + x - 1, size.x), camera_mirror(p.y + y - 1, size.y), 1);
+		}
+	}
+	bool even_x = (p.x & 1) == 0;
+	bool even_y = (p.y & 1) == 0;
+	vec3 v;
+	if (even_x == even_y) {
+		float diagonal = (n[0] + n[2] + n[6] + n[8]) * 0.25;
+		v.g = (n[3] + n[5] + n[1] + n[7]) * 0.25;
+		v.r = even_x ? n[4] : diagonal;
+		v.b = even_x ? diagonal : n[4];
+	} else {
+		float across = (n[3] + n[5]) * 0.5;
+		float along = (n[1] + n[7]) * 0.5;
+		v.g = n[4];
+		v.r = even_y ? across : along;
+		v.b = even_y ? along : across;
+	}
+	return v;
 }
 
 void main() {
@@ -343,8 +505,10 @@ void main() {
 		}
 	}
 	float noise = uintBitsToFloat(m[265]);
-	if (noise > 0.0) {
-		float shade = 1.3 - 0.6 * min(255.0, dot(v, vec3(0.299, 0.587, 0.114))) / 255.0;
+	float shade = 1.3 - 0.6 * min(255.0, dot(v, vec3(0.299, 0.587, 0.114))) / 255.0;
+	if (noise > 0.0 && c[20] > 0.5) {
+		v += 15.1 * noise * shade * camera_sensor_grain(pixel);
+	} else if (noise > 0.0) {
 		uvec3 at = uvec3(uvec2(pixel), uint(int(c[18])) * 3u);
 		float n = camera_gauss(at) * 7.0 * noise * shade;
 		float nb = camera_gauss(at + uvec3(0u, 0u, 1u)) * 11.0 * noise * shade;

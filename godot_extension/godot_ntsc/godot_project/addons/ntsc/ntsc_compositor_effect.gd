@@ -44,6 +44,7 @@ const RATE_WORDS := 226          # of the codec's rate control: the detail, the 
 var _capture_data: RID
 var _meter: RID
 var _meter_bytes := 0
+var _fields := {}                # view -> which of its two history textures holds the newest sensed picture of an interlaced camera
 var _held := {}                  # view -> [source frame, texture] of the capture picture a slow camera holds
 
 
@@ -296,6 +297,25 @@ func _shrink(buffers: RenderSceneBuffersRD, encoded: RID, shrunk: RID, size: Vec
 	return true
 
 
+## What the sensor of the camera reads, and the fields an interlaced camera makes of two frames of it: `history` is the texture for this frame's and the one of the frame before
+## (the same twice on the first one). Returns the picture the rest of the camera works on.
+func _run_sensor(data: PackedFloat32Array, input: RID, pool: Array[RID], history: Array[RID], size: Vector2i) -> RID:
+	if history.is_empty() and data[20] < 0.5:
+		return input
+	var sense := _pass_pipeline(CAMERA, "CAMERA_SENSOR")
+	if sense.is_empty():
+		return input
+	var sensed: RID = pool[1] if history.is_empty() else history[0]
+	_dispatch(sense, [_sampled(0, _nearest, input), _image(1, sensed), _storage(2, _capture_data)], size)
+	if history.is_empty():
+		return sensed
+	var weave := _pass_pipeline(CAMERA, "CAMERA_WEAVE")
+	if weave.is_empty():
+		return sensed
+	_dispatch(weave, [_sampled(0, _nearest, sensed), _image(1, pool[1]), _storage(2, _capture_data), _sampled(5, _nearest, history[1])], size)
+	return pool[1]
+
+
 ## The camera's passes on `input`, between the two textures of `pool`. Returns the texture that holds the picture after it.
 func _run_camera(data: PackedFloat32Array, input: RID, pool: Array[RID], size: Vector2i) -> RID:
 	var meter := _pass_pipeline(CAMERA, "CAMERA_METER")
@@ -469,6 +489,9 @@ func _render_callback(_type: int, render_data: RenderData) -> void:
 		if capture[2] > 0.5:
 			sizes[&"camera_a"] = small
 			sizes[&"camera_b"] = small
+			if capture[21] > 1.5:
+				sizes[&"field_a"] = small
+				sizes[&"field_b"] = small
 	if not codec.is_empty():
 		_upload_codec(codec)
 		sizes[&"coded_a"] = small
@@ -479,6 +502,8 @@ func _render_callback(_type: int, render_data: RenderData) -> void:
 			if Vector2i(made.width, made.height) != sizes[texture_name]:
 				buffers.clear_context(&"ntsc")
 	var previous := buffers.has_texture(&"ntsc", &"coded_a")
+	if not buffers.has_texture(&"ntsc", &"field_a"):
+		_fields.clear()
 	for texture_name: StringName in sizes:
 		buffers.create_texture(&"ntsc", texture_name, RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT,
 			RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice.TEXTURE_USAGE_STORAGE_BIT, RenderingDevice.TEXTURE_SAMPLES_1, sizes[texture_name], 1, 1, true, false)
@@ -492,16 +517,26 @@ func _render_callback(_type: int, render_data: RenderData) -> void:
 		parameters.add_id(_parameters)
 		_dispatch(encode, [_sampled(0, _nearest, color), _image(1, encoded)], size, Vector2i.ZERO, Vector2(multiplier, 0.0))
 		var result := encoded
+		var taken := true           # a camera slower than the source shows the same picture for a while
 		if not capture.is_empty():
 			if sizes.has(&"shrunk"):
 				var shrunk := buffers.get_texture_slice(&"ntsc", &"shrunk", 0, 0, 1, 1)
 				var held := [int(capture[7]), shrunk]
-				if not holding or _held.get(view, []) != held:
+				taken = not holding or _held.get(view, []) != held
+				if taken:
 					if _shrink(buffers, encoded, shrunk, size, small):
 						_held[view] = held
 				result = shrunk
 			if capture[2] > 0.5:
-				result = _run_camera(capture, result, _slices(buffers, &"camera_a", &"camera_b"), small)
+				var pool := _slices(buffers, &"camera_a", &"camera_b")
+				var history: Array[RID] = []
+				if sizes.has(&"field_a"):
+					var textures := _slices(buffers, &"field_a", &"field_b")
+					var before: int = _fields.get(view, -1)
+					var now: int = before if before >= 0 and not taken else (0 if before < 0 else 1 - before)
+					_fields[view] = now
+					history = [textures[now], textures[now if before < 0 else 1 - now]]
+				result = _run_camera(capture, _run_sensor(capture, result, pool, history, small), pool, small)
 		if not codec.is_empty():
 			result = _run_codec(codec, result, _slices(buffers, &"coded_a", &"coded_b"), small, previous)
 		# a small picture is drawn with hard pixels, as the exact effect expands it
