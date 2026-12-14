@@ -158,6 +158,10 @@ func _init() -> void:
 	_hold_and_call(counter, watched)
 	var after := watched.get_reference_count()
 	_check(failures, after == before, "a Callable read from an Array is released: %s then %s" % [before, after])
+	var spawner := MultiplayerSpawner.new()
+	spawner.spawn_function = func(x: int) -> int: return x + 100
+	_check(failures, counter.spawn_function_of(spawner).call(1) == 101, "a Callable result of an engine method")
+	spawner.free()
 	# a call that goes back into the extension keeps the outer call's memory
 	var outer: Array = [11, "twelve", [13]]
 	var calls_back := func() -> void: counter.double_all([9, 9, 9, 9, 9, 9, 9, 9])

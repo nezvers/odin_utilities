@@ -18,7 +18,7 @@ import "core:testing"
 
 Kind :: enum {
     NONE,
-    CALLABLE,           // an argument `Callable` (a result would come back as nothing)
+    CALLABLE,           // a `Callable`; a result is borrowed until the call from Godot ends (`ge.CallableCopy` keeps it)
     OBJECTS,            // an argument `typedarray::Node`: a slice of objects, sent as a typed Array of that class
     BOOL,
     INT,
@@ -55,7 +55,7 @@ Kind :: enum {
     PACKED_COLORS,
     PACKED_VECTOR4S,
     RID,
-    SIGNAL,             // an argument `Signal` (a result would come back as nothing)
+    SIGNAL,             // a `Signal`, owned as a Callable is
 }
 
 // The kinds whose numbers are in `Value.real` (up to four): how many, and whether they are 32 bit integers
@@ -264,7 +264,7 @@ is_flag :: proc(object: json.Object, key: string) -> bool {
     return bool(value)
 }
 
-// What a type of the dump is for `ge.Call`; NONE when it cannot be carried (a Callable, a Signal, an RID, a typed Array as an argument ...). A StringName or NodePath is sent as a String, and
+// What a type of the dump is for `ge.Call`; NONE when it cannot be carried (a typed Array of other than objects as an argument ...). A StringName or NodePath is sent as a String, and
 // comes back as one. A typed Array of objects (`typedarray::Node`) is a `[]rawptr` argument, sent as a typed Array (`ge.ValueObjects`); as a result it is an Array of Values. Typed Arrays of other types (String, int, RID ...) are not carried.
 @(private)
 kindOf :: proc(type: string, known: map[string]bool, is_result: bool) -> Kind {
@@ -292,7 +292,7 @@ kindOf :: proc(type: string, known: map[string]bool, is_result: bool) -> Kind {
     case "Array": return .ARRAY
     case "Dictionary": return .DICTIONARY
     case "Variant": return .VARIANT
-    case "Callable": return .CALLABLE if !is_result else .NONE
+    case "Callable": return .CALLABLE
     case "PackedByteArray": return .BYTES
     case "PackedInt64Array": return .PACKED_INTS
     case "PackedInt32Array": return .PACKED_INTS32
@@ -304,7 +304,7 @@ kindOf :: proc(type: string, known: map[string]bool, is_result: bool) -> Kind {
     case "PackedColorArray": return .PACKED_COLORS
     case "PackedVector4Array": return .PACKED_VECTOR4S
     case "RID": return .RID
-    case "Signal": return .SIGNAL if !is_result else .NONE
+    case "Signal": return .SIGNAL
     }
     if is_result && strings.has_prefix(type, "typedarray::") { return .ARRAY }
     if strings.has_prefix(type, "enum::") || strings.has_prefix(type, "bitfield::") { return .INT }
@@ -396,7 +396,9 @@ fromValue :: proc(kind: Kind) -> string {
         parts: [4]string
         for i in 0 ..< count { parts[i] = fmt.tprintf("i64(result.real[%d])", i) if ints else fmt.tprintf("result.real[%d]", i) }
         return fmt.tprintf("%s{{%s}}", odinType(kind), strings.join(parts[:count], ", ", context.temp_allocator))
-    case .NONE, .OBJECTS, .CALLABLE, .SIGNAL: return ""
+    case .CALLABLE: return "result.callable"
+    case .SIGNAL: return "result.signal"
+    case .NONE, .OBJECTS: return ""
     }
     return ""
 }
@@ -485,6 +487,10 @@ test_wrappers_are_generated_from_the_dump :: proc(t: ^testing.T) {
     testing.expect(t, timers_ok)
     testing.expect(t, strings.contains(timers, "ObjectConnect :: proc(self: rawptr, signal: string, callable: [2]u64, flags: i64 = 0) -> (i64, bool) {"), "a Callable argument is 16 bytes")
     testing.expect(t, strings.contains(timers, "ge.Value{kind = .CALLABLE, callable = callable}"))
+    spawners, spawners_ok := Generate(api, {"MultiplayerSpawner"}, "engine", "..")
+    testing.expect(t, spawners_ok)
+    testing.expect(t, strings.contains(spawners, "MultiplayerSpawnerGetSpawnFunction :: proc(self: rawptr) -> ([2]u64, bool) {"), "a Callable result")
+    testing.expect(t, strings.contains(spawners, "return result.callable, ok"))
     areas, areas_ok := Generate(api, {"CollisionObject2D"}, "engine", "..")
     testing.expect(t, areas_ok)
     testing.expect(t, strings.contains(areas, "CollisionObject2DGetRid :: proc(self: rawptr) -> (i64, bool) {"), "a RID is its 64 bits")
