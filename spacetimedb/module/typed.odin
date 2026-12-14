@@ -90,7 +90,10 @@ customOf :: proc(m: ^Module, info: ^runtime.Type_Info, depth: int) -> (type: Col
         columns: [MAX_COLUMNS]Column
         for i in 0 ..< int(variant.field_count) {
             field_type, element, field_ok := columnOf(m, variant.types[i], depth + 1)
-            if !field_ok { return }
+            if !field_ok {
+                fail(m, "`", named.name, ".", variant.names[i], "`: a field of this type cannot be a column")
+                return
+            }
             columns[i] = {variant.names[i], field_type, element}
         }
         type = TypeAddStruct(m, named.name, columns[:variant.field_count])
@@ -102,18 +105,25 @@ customOf :: proc(m: ^Module, info: ^runtime.Type_Info, depth: int) -> (type: Col
     return type, true
 }
 
+@(private)
+typeName :: proc(id: typeid) -> string {
+    named, is_named := type_info_of(id).variant.(^runtime.Type_Info_Named)
+    return named.name if is_named else "a struct without a name"
+}
+
 // The columns of the fields of a struct; false (and `m.failed`) when one of them cannot be a column
 @(private)
 columnsOf :: proc(m: ^Module, row: typeid, columns: ^[MAX_COLUMNS]Column) -> (count: int, ok: bool) {
     fields := reflect.struct_fields_zipped(row)
     if len(fields) > MAX_COLUMNS {
-        m.failed = true
+        fail(m, "`", typeName(row), "`: more fields than MAX_COLUMNS")
         return 0, false
     }
     for field, i in fields {
         type, element, field_ok := columnOf(m, field.type, 0)
         if !field_ok {
-            m.failed = true
+            // a struct inside has already said which of its fields it was
+            fail(m, "`", typeName(row), ".", field.name, "`: a field of this type cannot be a column")
             return 0, false
         }
         columns[i] = {field.name, type, element}
@@ -146,19 +156,23 @@ tableAddTyped :: proc(m: ^Module, name: string, row: typeid, public: bool, optio
             switch {
             case word == "key": primary_key = i
             case word == "auto":
-                if merged.has_auto_increment { m.failed = true }
+                if merged.has_auto_increment { fail(m, "table `", name, "`: only one column can be numbered by the database, `", columns[i].name, "` is the second") }
                 merged.auto_increment, merged.has_auto_increment = i, true
             case word == "unique":
                 unique[unique_count] = i
                 unique_count += 1
-            case word == "index" && index_count < MAX_INDEXES:
+            case word == "index":
+                if index_count >= MAX_INDEXES {
+                    fail(m, "table `", name, "`: more indexes than MAX_INDEXES")
+                    continue
+                }
                 single[index_count] = {i}
                 indexes[index_count] = {columns = single[index_count][:]}
                 index_count += 1
             case strings.has_prefix(word, "schedule=") && columns[i].type == .SCHEDULE_AT:
                 merged.schedule_reducer, merged.schedule_column = word[len("schedule="):], i
             case:
-                m.failed = true
+                fail(m, "table `", name, "`: field `", columns[i].name, "` cannot have `", word, "` in its st tag")
             }
         }
     }
@@ -173,7 +187,7 @@ tableAddTyped :: proc(m: ^Module, name: string, row: typeid, public: bool, optio
             indexes[index_count] = index
             index_count += 1
         } else {
-            m.failed = true
+            fail(m, "table `", name, "`: more indexes than MAX_INDEXES")
         }
     }
     // TableAdd copies what these slices hold
