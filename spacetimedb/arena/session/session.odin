@@ -466,8 +466,10 @@ test_how_the_host_frame_rate_changes_the_time_to_the_field :: proc(t: ^testing.T
         thread.join(worker)
         thread.destroy(worker)
         fmt.printfln("[arena timing] the host runs a frame every %3d ms: game connection open after %5.0f ms, the whole field after %5.0f ms", interval, opened_ms, ready_ms)
-        // the guest needs about six frames of the host: the time to the field is a few frames of the host, not seconds more
-        testing.expectf(t, ready_ms < f64(interval) * 14 + 800, "with a host frame of %d ms the field came after %.0f ms", interval, ready_ms)
+        // the guest needs about six frames of the host: the time to the field is a few frames of the host, not seconds more. The fixed part is wide, so that a busy computer (1.2 s at a 16 ms
+        // frame) is not taken for the stall of 5 s and more that this is here to find; a slow device also has ODIN_SLOW
+        limit_ms: f64 = (f64(interval) * 14 + 2000) * f64(st.TimeScale)
+        testing.expectf(t, ready_ms < limit_ms, "with a host frame of %d ms the field came after %.0f ms (limit %.0f ms)", interval, ready_ms, limit_ms)
         // the game says when it connected and when the first data came, and nothing is awaited any more
         testing.expect(t, guest_game.greeted_ms > 0 && guest_game.synced_ms >= guest_game.greeted_ms, "the game noted when the server answered and when the first rows came")
         testing.expect_value(t, game_lib.GameWaitingMs(guest_game), 0)
