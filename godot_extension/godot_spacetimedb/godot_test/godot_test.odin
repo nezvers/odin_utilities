@@ -70,13 +70,20 @@ test_godot_script_uses_the_extension_against_a_server :: proc(t: ^testing.T) {
     schema_response: []u8 = make([]u8, 1 << 17, context.temp_allocator)
     schema: spacetimedb.HttpResult = spacetimedb.DatabaseSchema(server.endpoint, "rich", token, schema_response)
     testing.expect(t, schema.ok && schema.status == 200)
-    source, problem := gdscript.Generate(string(schema.body), allocator = context.temp_allocator)
+    keys_response: []u8 = make([]u8, 1 << 17, context.temp_allocator)
+    keys: spacetimedb.HttpResult = spacetimedb.DatabaseSchema(server.endpoint, "rich", token, keys_response, 10)
+    testing.expect(t, keys.ok && keys.status == 200)
+    source, problem := gdscript.Generate(string(schema.body), {schema_v10 = string(keys.body)}, context.temp_allocator)
     testing.expect_value(t, problem, "")
     generated: string = PROJECT + "/generated_db.gd"
     testing.expect(t, os.write_entire_file(generated, source) == nil)
     typed_state, typed_output, typed_errors, typed_error := os.process_exec({command = {"godot", "--headless", "--path", PROJECT, "--script", "test_typed.gd", "--quit-after", "3000", "--", "3264"}}, context.temp_allocator)
     typed_text: string = strings.concatenate({string(typed_output), string(typed_errors)}, context.temp_allocator)
     testing.expectf(t, typed_error == nil && typed_state.exit_code == 0 && strings.contains(typed_text, "PASS"), "the typed script passes:\n%s", typed_text)
+    // the Node flavour with cached tables: a changed row is a signal
+    update_state, update_output, update_errors, update_error := os.process_exec({command = {"godot", "--headless", "--path", PROJECT, "--script", "test_typed_node.gd", "--quit-after", "3000", "--", "3264"}}, context.temp_allocator)
+    update_text: string = strings.concatenate({string(update_output), string(update_errors)}, context.temp_allocator)
+    testing.expectf(t, update_error == nil && update_state.exit_code == 0 && strings.contains(update_text, "PASS"), "the typed node script passes:\n%s", update_text)
 }
 
 ARENA_PROJECT :: #directory + "../arena_project"

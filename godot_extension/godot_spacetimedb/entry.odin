@@ -32,6 +32,15 @@ spanText :: proc(client: ^Client, span: Span) -> ge.Value {
     return {kind = .STRING, text = spanBytes(client, span)}
 }
 
+// The bytes of a row that an event keeps as hex
+@(private)
+spanRaw :: proc(client: ^Client, span: Span) -> ge.Value {
+    hex: []u8 = spanBytes(client, span)
+    raw: []u8 = make([]u8, len(hex) / 2, context.temp_allocator)
+    count, _ := hexDecode(hex, raw)
+    return {kind = .BYTES, text = raw[:count]}
+}
+
 @(private)
 clientToken :: proc(client: ^Client) -> string {
     return strings.clone(string(client.connection.token[:client.connection.token_length]), context.temp_allocator)
@@ -68,12 +77,19 @@ client_methods := [?]ge.Method{
         {"call_reducer_bytes", {.STRING, .BYTES}, .INT, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
             return intOf(i64(clientCallReducerBytes(clientOf(instance), string(a[0].text), a[1].text)))
         }},
-        {"event_row_bytes", {}, .BYTES, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
-            client: ^Client = clientOf(instance)
-            hex: []u8 = spanBytes(client, clientEvent(client).row)
-            raw: []u8 = make([]u8, len(hex) / 2, context.temp_allocator)
-            count, _ := hexDecode(hex, raw)
-            return {kind = .BYTES, text = raw[:count]}
+        {"event_row_bytes", {}, .BYTES, proc(instance: rawptr, a: []ge.Value) -> ge.Value { return spanRaw(clientOf(instance), clientEvent(clientOf(instance)).row) }},
+        {"event_old_row_bytes", {}, .BYTES, proc(instance: rawptr, a: []ge.Value) -> ge.Value { return spanRaw(clientOf(instance), clientEvent(clientOf(instance)).old) }},
+        {"cache_table", {.STRING, .INT}, .BOOL, proc(instance: rawptr, a: []ge.Value) -> ge.Value { return boolOf(clientCacheTable(clientOf(instance), string(a[0].text), int(a[1].number))) }},
+        {"row_count", {.STRING}, .INT, proc(instance: rawptr, a: []ge.Value) -> ge.Value { return intOf(i64(clientRowCount(clientOf(instance), string(a[0].text)))) }},
+        {"get_rows", {.STRING}, .ARRAY, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
+            rows: [][]u8 = clientRows(clientOf(instance), string(a[0].text))
+            items: []ge.Value = make([]ge.Value, len(rows), context.temp_allocator)
+            for row, i in rows { items[i] = {kind = .BYTES, text = row} }
+            return {kind = .ARRAY, items = items}
+        }},
+        {"get_row", {.STRING, .BYTES}, .BYTES, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
+            row, _ := clientRow(clientOf(instance), string(a[0].text), a[1].text)
+            return {kind = .BYTES, text = row}
         }},
         {"poll", {}, .INT, proc(instance: rawptr, a: []ge.Value) -> ge.Value { return intOf(i64(clientPoll(clientOf(instance)))) }},
         {"next_event", {}, .BOOL, proc(instance: rawptr, a: []ge.Value) -> ge.Value { return boolOf(clientNextEvent(clientOf(instance))) }},
@@ -99,7 +115,8 @@ client_class: ge.Class = {
 client_signals := [?]ge.Signal{
     {"connected", {.STRING}},                       // our identity (hex)
     {"row_inserted", {.STRING, .BYTES}},            // table, the BSATN bytes of the row
-    {"row_deleted", {.STRING, .BYTES}},             // an update is a row_deleted and a row_inserted of the same key, one after the other
+    {"row_deleted", {.STRING, .BYTES}},             // an update is a row_deleted and a row_inserted of the same key, one after the other (unless the table is cached)
+    {"row_updated", {.STRING, .BYTES, .BYTES}},     // of a cached table with a key: table, the old row, the new one
     {"subscribed", {.INT}},                         // a subscription is applied (its rows came as row_inserted before): the request id
     {"reducer_result", {.INT, .BOOL, .STRING}},     // request id, ok, the error text
     {"subscription_error", {.STRING}},
@@ -132,10 +149,8 @@ clientEmitEvents :: proc(client: ^Client) {
         case .NONE:
         case .CONNECTED: ge.Emit(client.object, "connected", {spanText(client, event.text)})
         case .INSERT, .DELETE:
-            hex: []u8 = spanBytes(client, event.row)
-            raw: []u8 = make([]u8, len(hex) / 2, context.temp_allocator)
-            count, _ := hexDecode(hex, raw)
-            ge.Emit(client.object, "row_inserted" if event.kind == .INSERT else "row_deleted", {spanText(client, event.table), {kind = .BYTES, text = raw[:count]}})
+            ge.Emit(client.object, "row_inserted" if event.kind == .INSERT else "row_deleted", {spanText(client, event.table), spanRaw(client, event.row)})
+        case .UPDATE: ge.Emit(client.object, "row_updated", {spanText(client, event.table), spanRaw(client, event.old), spanRaw(client, event.row)})
         case .SUBSCRIBED: ge.Emit(client.object, "subscribed", {intOf(i64(event.request))})
         case .REDUCER: ge.Emit(client.object, "reducer_result", {intOf(i64(event.request)), boolOf(event.ok), spanText(client, event.text)})
         case .SUBSCRIPTION_ERROR: ge.Emit(client.object, "subscription_error", {spanText(client, event.text)})

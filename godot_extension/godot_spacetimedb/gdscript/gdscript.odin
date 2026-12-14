@@ -10,6 +10,12 @@ package gdscript
 //
 // How the types arrive: integers as int (a u64 above the signed range wraps), 128 and 256 bit values and `Identity` as PackedByteArray, `Vec<u8>` as PackedByteArray, other vectors as Array,
 // an option as the value or null, `Timestamp` and `TimeDuration` as int microseconds, an enum without values as int (`Db.TeamData.RED`), one with values as a class with `tag` and `value`.
+// With the rows kept by the client (before subscribing):
+//
+//     Db.cache_all(client)                                        # updates then come as one UPDATE event (`row_updated`)
+//     Db.get_rows(client, "player")                               # -> Array of Db.PlayerData
+//     Db.find_player(client, 1)                                   # by the primary key; null when there is none
+//
 // Not generated: procedures (the client cannot call them yet).
 //
 // Names: a type `Team` is the class `TeamData` (so that no type hides a class of Godot), and a field, argument or reducer that GDScript or Object already uses gets a `_` behind it.
@@ -21,6 +27,7 @@ import "core:testing"
 
 Options :: struct {
     class_name: string,         // `class_name` of the script ("": none, `preload` it)
+    schema_v10: string,         // the version 10 schema of the same database, only for the keys of its views
 }
 
 // Words that GDScript keeps for itself and the members of Object and RefCounted: a generated name must not be one of them
@@ -381,12 +388,99 @@ class ScheduleAt:
 		buffer.put_64(micros)
 `
 
+// The bytes a value of the type takes, 0 when that varies: a key of the client cache is at the start of a row and has one size
 @(private)
-emitReducer :: proc(g: ^Generator, reducer: json.Value) {
+fixedSize :: proc(g: ^Generator, type: json.Value) -> int {
+    resolved, _ := resolve(g, type)
+    switch special(resolved) {
+    case "identity": return 32
+    case "connection": return 16
+    case "micros": return 8
+    }
+    tag, payload := tagged(resolved)
+    switch tag {
+    case "Bool", "I8", "U8": return 1
+    case "I16", "U16": return 2
+    case "I32", "U32", "F32": return 4
+    case "I64", "U64", "F64": return 8
+    case "I128", "U128": return 16
+    case "I256", "U256": return 32
+    case "Sum":
+        if _, is_option := optionOf(payload); !is_option && !carriesValues(payload) { return 1 }
+    }
+    return 0
+}
+
+// The key of the rows of a table or a view: the elements of its class and the bytes they take, when they are its first columns and have one size
+@(private)
+keyOf :: proc(g: ^Generator, entry: int, columns: []int) -> (key: []json.Value, size: int) {
+    _, payload := tagged(g.types[entry])
+    elements: json.Array = list(payload, "elements")
+    if len(columns) == 0 || len(columns) > len(elements) { return nil, 0 }
+    for column, place in columns {
+        if column != place { return nil, 0 }
+        bytes: int = fixedSize(g, field(elements[place], "algebraic_type"))
+        if bytes == 0 { return nil, 0 }
+        size += bytes
+    }
+    return elements[:len(columns)], size
+}
+
+// The column the version 10 schema names as the key of a view, "" when it names none
+@(private)
+viewKey :: proc(schema_v10: json.Value, view: string) -> string {
+    for section in list(schema_v10, "sections") {
+        tag, keys := tagged(section)
+        if tag != "ViewPrimaryKeys" { continue }
+        for key in keys.(json.Array) or_else nil {
+            if text(field(key, "view_source_name")) != view { continue }
+            if columns: json.Array = list(key, "columns"); len(columns) == 1 { return text(columns[0]) }
+        }
+    }
+    return ""
+}
+
+// A table or a view a client may subscribe to
+@(private)
+Row :: struct {
+    name: string,
+    entry: int,                 // of the typespace: the type of its rows
+    key: []json.Value,          // the elements that are its key, empty without one
+    key_size: int,
+}
+
+// The row cache of the client: cache_all, get_rows and a find for every table with a key
+@(private)
+emitCache :: proc(g: ^Generator, rows: []Row) {
+    out: ^strings.Builder = &g.out
+    strings.write_string(out, "\n\nconst KEY_SIZES := {")
+    for row, i in rows { fmt.sbprintf(out, "%s\"%s\": %d", ", " if i > 0 else "", row.name, row.key_size) }
+    fmt.sbprintln(out, "}")
+    fmt.sbprintln(out, "\n\n# The client keeps the rows of every table from now on: call it before subscribing\nstatic func cache_all(client) -> void:\n\tfor table in TABLES:\n\t\tclient.cache_table(table, KEY_SIZES[table])")
+    fmt.sbprintln(out, "\n\n# The kept rows of a table or a view as their class\nstatic func get_rows(client, table: String) -> Array:\n\treturn client.get_rows(table).map(func(bytes): return decode_row(table, bytes))")
+    for row in rows {
+        if row.key_size == 0 { continue }
+        fmt.sbprintf(out, "\n\nstatic func find_%s(client", row.name)
+        for element, i in row.key {
+            type: string = declared(g, field(element, "algebraic_type"))
+            if type == "" { fmt.sbprintf(out, ", %s", fieldName(element, i)) } else { fmt.sbprintf(out, ", %s: %s", fieldName(element, i), type) }
+        }
+        fmt.sbprintfln(out, ") -> %s:\n\tvar buffer := StreamPeerBuffer.new()", g.names[row.entry])
+        for element, i in row.key { fmt.sbprintfln(out, "\t%s", writer(g, field(element, "algebraic_type"), "buffer", fieldName(element, i))) }
+        fmt.sbprintfln(out, "\tvar bytes: PackedByteArray = client.get_row(\"%s\", buffer.data_array)\n\treturn null if bytes.is_empty() else %s.from_bytes(bytes)", row.name, g.names[row.entry])
+    }
+}
+
+@(private)
+emitReducer :: proc(g: ^Generator, reducer: json.Value, rows: []Row) {
     out: ^strings.Builder = &g.out
     name: string = text(field(reducer, "name"))
     function: string = safe(name)
-    if name == "decode_row" || name == "subscribe_all" { function = fmt.tprintf("%s_", name) }
+    // not the name of a function that the script has already
+    if name == "decode_row" || name == "subscribe_all" || name == "cache_all" || name == "get_rows" { function = fmt.tprintf("%s_", name) }
+    for row in rows {
+        if row.key_size > 0 && name == fmt.tprintf("find_%s", row.name) { function = fmt.tprintf("%s_", name) }
+    }
     params: json.Array = list(field(reducer, "params"), "elements")
     fmt.sbprintf(out, "\n\nstatic func %s(client", function)
     for param, i in params {
@@ -436,8 +530,13 @@ Generate :: proc(schema_json: string, options: Options = {}, allocator := contex
         }
     }
 
-    // the tables and the views a client may subscribe to, with the class of their rows
-    Row :: struct { name, class: string }
+    // the tables and the views a client may subscribe to, with the class of their rows and their keys
+    keys_value: json.Value
+    if options.schema_v10 != "" {
+        parsed, parse_error := json.parse(transmute([]u8)options.schema_v10, allocator = context.temp_allocator, parse_integers = true)
+        if parse_error != nil { return "", "the version 10 schema is not JSON" }
+        keys_value = parsed
+    }
     rows: [dynamic]Row
     rows.allocator = context.temp_allocator
     scheduled: [dynamic]string
@@ -446,7 +545,13 @@ Generate :: proc(schema_json: string, options: Options = {}, allocator := contex
         if reducer_name := text(field(field(field(table, "schedule"), "some"), "reducer_name")); reducer_name != "" { append(&scheduled, reducer_name) }
         if access, _ := tagged(field(table, "table_access")); access == "Private" { continue }
         index: int = number(field(table, "product_type_ref"))
-        if index >= 0 && index < len(g.names) { append(&rows, Row{text(field(table, "name")), g.names[index]}) }
+        if index < 0 || index >= len(g.names) { continue }
+        row: Row = {name = text(field(table, "name")), entry = index}
+        columns: [dynamic]int
+        columns.allocator = context.temp_allocator
+        for column in list(table, "primary_key") { append(&columns, number(column)) }
+        row.key, row.key_size = keyOf(&g, index, columns[:])
+        append(&rows, row)
     }
     for export in list(value, "misc_exports") {
         tag, view := tagged(export)
@@ -454,22 +559,32 @@ Generate :: proc(schema_json: string, options: Options = {}, allocator := contex
         if public, _ := field(view, "is_public").(json.Boolean); !public { continue }
         returned, element := tagged(field(view, "return_type"))
         if returned != "Array" { continue }
-        if _, entry := resolve(&g, element); entry >= 0 { append(&rows, Row{text(field(view, "name")), g.names[entry]}) }
+        _, entry := resolve(&g, element)
+        if entry < 0 { continue }
+        row: Row = {name = text(field(view, "name")), entry = entry}
+        if column := viewKey(keys_value, row.name); column != "" {
+            _, payload := tagged(g.types[entry])
+            elements: json.Array = list(payload, "elements")
+            if len(elements) > 0 && named(elements[0]) == column { row.key, row.key_size = keyOf(&g, entry, {0}) }
+        }
+        append(&rows, row)
     }
     strings.write_string(&g.out, "\n\nconst TABLES: Array[String] = [")
     for row, i in rows { fmt.sbprintf(&g.out, "%s\"%s\"", ", " if i > 0 else "", row.name) }
     fmt.sbprintln(&g.out, "]")
     fmt.sbprintln(&g.out, "\n\n# The row of a table or a view as its class, from `event_row_bytes()`; null for a table that is not here\nstatic func decode_row(table: String, bytes: PackedByteArray):\n\tmatch table:")
-    for row in rows { fmt.sbprintfln(&g.out, "\t\t\"%s\":\n\t\t\treturn %s.from_bytes(bytes)", row.name, row.class) }
+    for row in rows { fmt.sbprintfln(&g.out, "\t\t\"%s\":\n\t\t\treturn %s.from_bytes(bytes)", row.name, g.names[row.entry]) }
     fmt.sbprintln(&g.out, "\treturn null")
     fmt.sbprintln(&g.out, "\n\nstatic func subscribe_all(client) -> void:\n\tfor table in TABLES:\n\t\tclient.subscribe(\"SELECT * FROM \" + table)")
+
+    emitCache(&g, rows[:])
 
     for reducer in list(value, "reducers") {
         if field(field(reducer, "lifecycle"), "some") != nil { continue }      // the database calls these
         name: string = text(field(reducer, "name"))
         is_scheduled: bool
         for other in scheduled { is_scheduled ||= other == name }
-        if !is_scheduled { emitReducer(&g, reducer) }
+        if !is_scheduled { emitReducer(&g, reducer, rows[:]) }
     }
     if g.failed != "" { return "", fmt.aprintf("no GDScript form for %s", g.failed, allocator = allocator) }
     return strings.to_string(g.out), ""
@@ -483,7 +598,7 @@ SCHEMA :: `{"typespace": {"types": [
     {"Product": {"elements": [{"name": {"some": "id"}, "algebraic_type": {"U64": []}}, {"name": {"some": "class"}, "algebraic_type": {"Array": {"String": []}}}, {"name": {"some": "team"}, "algebraic_type": {"Ref": 1}}]}},
     {"Sum": {"variants": [{"name": {"some": "red"}, "algebraic_type": {"Product": {"elements": []}}}, {"name": {"some": "green"}, "algebraic_type": {"Product": {"elements": []}}}]}}]},
     "types": [{"name": {"scope": [], "name": "Player"}, "ty": 0}, {"name": {"scope": [], "name": "Team"}, "ty": 1}],
-    "tables": [{"name": "player", "product_type_ref": 0, "table_access": {"Public": []}, "schedule": {"none": []}},
+    "tables": [{"name": "player", "product_type_ref": 0, "primary_key": [0], "table_access": {"Public": []}, "schedule": {"none": []}},
         {"name": "secret", "product_type_ref": 0, "table_access": {"Private": []}, "schedule": {"some": {"reducer_name": "tick"}}}],
     "reducers": [{"name": "get", "params": {"elements": [{"name": {"some": "team"}, "algebraic_type": {"Ref": 1}}]}, "lifecycle": {"none": []}},
         {"name": "tick", "params": {"elements": []}, "lifecycle": {"none": []}},
@@ -497,7 +612,8 @@ test_the_script_has_the_types_the_tables_and_the_reducers_of_a_client :: proc(t:
     for wanted in ([]string{
         "class_name Db\n", "class PlayerData:\n\tvar id: int\n\tvar class_: Array\n\tvar team: int\n", "enum TeamData { RED, GREEN }",
         "row.class_ = _Io.read_array(buffer, func(x0): return x0.get_utf8_string())", "_Io.write_array(buffer, class_, func(x0, e0): x0.put_utf8_string(e0))",
-        "const TABLES: Array[String] = [\"player\"]", "static func get_(client, team: int) -> int:", "client.call_reducer_bytes(\"get\", buffer.data_array)",
+        "const TABLES: Array[String] = [\"player\"]", "static func get_(client, team: int) -> int:", "const KEY_SIZES := {\"player\": 8}",
+        "static func find_player(client, id: int) -> PlayerData:", "client.get_row(\"player\", buffer.data_array)", "client.call_reducer_bytes(\"get\", buffer.data_array)",
     }) {
         testing.expectf(t, strings.contains(source, wanted), "the script has %q:\n%s", wanted, source)
     }

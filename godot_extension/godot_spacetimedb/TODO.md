@@ -7,7 +7,8 @@ A task starts with `(high)`, `(medium)` (the default) or `(low)`; `(later)` is p
 - [ ] (low) Procedures: `call_procedure` in the client and their functions in the generated script
 - [x] `PackedByteArray` in both directions (`call_reducer_bytes`, `event_row_bytes`; the hex versions stay)
 - [x] `SpacetimeDBClientNode`: polls itself, signals `connected`, `row_inserted(table, bytes)`, `row_deleted`, `subscribed`, `reducer_result`, `subscription_error`, `disconnected`, `reconnected`
-- [ ] (medium) The cache of `spacetimedb` inside the client: UPDATE events with the old row, `get_rows(table)` that a script reads without keeping its own copy
+- [x] The cache of `spacetimedb` inside the client (`cache_table`): UPDATE events with the old row, `get_rows`, `get_row`; the generated script has `cache_all`, `get_rows` and `find_<table>`
+- [ ] (low) Row cache: `unsubscribe` in the client, and sizes a script can choose (32768 rows, 4 MB, 64 tables now)
 - [ ] (medium) Builds for Linux and macOS and a `tool/build` that makes the binaries and the `.gdextension` file for a project; an export check
 - [x] A sample Godot project that uses the extension: `arena_project/` is the arena game (host, join, play) on the class `ArenaClient`, tested headless with a host and a guest in one process (`godot_test`)
 - [x] Host and join are generic: `SpacetimeDBLobby` + `SpacetimeDBClient` work with any module and database name (`spacetimedb/session` `Lobby`), the arena is an example on top
