@@ -163,6 +163,16 @@ func _process(delta):
 
 Two windows on one computer or two computers: `godot --path arena_project -- host` prints the invite, `... -- join <code>` joins (and prints the reply when the host used no relay: paste it in the host window); `--relay`, `--internet`, `--port=N`. `solo` plays alone. To try two programs without anybody at them (also with `--headless`): `--bot` walks to the coins and prints what that side sees, `--seconds=N` leaves after that much play, `--codes=<folder>` hands the invite and the reply over as files (`invite.txt` of the host, `reply.txt` of the guest, copied to the host's folder when the two are on different computers). The project needs the built library in `arena_project/bin` (`odin build . -build-mode:dll -out:gdextension/godot_spacetimedb/arena_project/bin/godot_spacetimedb.dll`) and `odin run spacetimedb/tool/setup` for the server and the modules. The tests (`godot_test`) play host and guest in one headless process, once with the arena and once with the `basic` module through the generic classes.
 
+### Moving without waiting for the server
+SpacetimeDB sends your input to the database and the result back: a player that is drawn only from its row moves after that round trip (75 to 90 ms measured between a home network and a phone, plus the step of the server), which is felt. Nothing does this for a game by itself, so the arena does it for its own player, and a game of yours needs its own version for how it moves:
+
+- draw your player at the position of its row plus what you held during the delay that the row does not show yet, and move it at once on a press;
+- measure the delay from a reducer call until its answer (`input_delay()`);
+- leave a difference of a few units alone while nothing is held, else the dot is seen to slide back after a tap (the server moves in steps);
+- smooth the other players towards their rows.
+
+The code is `GameSmooth` in `spacetimedb/arena/game/game.odin`. It is for steady movement and repeats the speed and the walls of the module; the server still decides everything else (a coin is taken a moment after your dot touches it).
+
 ### Export it
 `odin run tool/export -- <folder>` exports the arena for the system it runs on (needs the export templates of Godot and `odin run spacetimedb/tool/setup`): the game, and `server/` beside it with `spacetimedb-cli`, `spacetimedb-standalone`, the module and the license of SpacetimeDB. Give away the whole folder (about 135 MB of it is the server). The exported game hosts only with that folder; joining needs none of it. SpacetimeDB is under the Business Source License, not an open source one: read `server/LICENSE-SpacetimeDB.txt` before you publish a game with it.
 
