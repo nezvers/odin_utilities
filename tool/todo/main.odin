@@ -38,6 +38,7 @@ Item :: struct {
     deferred: bool,
     section: string,
     line: int,
+    order: int,         // the place in its category, over all the files of it
 }
 
 Category :: struct {
@@ -79,7 +80,7 @@ parseTodo :: proc(text: string, allocator := context.allocator) -> [dynamic]Item
         case strings.has_prefix(line, "# "):
             current = -1
         case strings.has_prefix(line, "- [ ] ") || strings.has_prefix(line, "- [x] "):
-            item: Item = {done = line[3] == 'x', value = .MEDIUM, section = section, line = number + 1}
+            item: Item = {done = line[3] == 'x', value = .MEDIUM, section = section, line = number + 1, order = number + 1}
             body: string = strings.trim_space(line[6:])
             // the tags at the start: the value and "later"
             for {
@@ -121,7 +122,7 @@ open :: proc(category: ^Category, deferred: bool) -> [dynamic]Item {
     }
     slice.sort_by(result[:], proc(a: Item, b: Item) -> bool {
         if a.value != b.value { return a.value < b.value }
-        return a.line < b.line
+        return a.order < b.order
     })
     return result
 }
@@ -259,15 +260,36 @@ gitLines :: proc(command: []string) -> [dynamic]string {
     return lines
 }
 
+// A library is one category however many TODO files it has: the tasks of one in a folder of it (`spacetimedb/arena/TODO.md`) start with the name of that folder and follow those
+// of the files read before
+addTodo :: proc(categories: ^[dynamic]Category, path: string, items: []Item) {
+    name: string = "general"
+    folder: string
+    if slash := strings.index_byte(path, '/'); slash > 0 {
+        name = path[:slash]
+        last: int = strings.last_index_byte(path, '/')
+        if last > slash { folder = path[slash + 1:last] }
+    }
+    category: ^Category = findCategory(categories[:], name)
+    if category == nil {
+        append(categories, Category{name = name, items = make([dynamic]Item, context.temp_allocator)})
+        category = &categories[len(categories) - 1]
+    }
+    for item in items {
+        added: Item = item
+        added.order = len(category.items)
+        if folder != "" { added.text = fmt.aprintf("%s: %s", folder, item.text, allocator = context.temp_allocator) }
+        append(&category.items, added)
+    }
+}
+
 loadCategories :: proc() -> [dynamic]Category {
     categories: [dynamic]Category
     categories.allocator = context.temp_allocator
     for path in gitLines({"git", "ls-files", "--", "TODO.md", "*/TODO.md"}) {
         bytes, err := os.read_entire_file(path, context.temp_allocator)
         if err != nil { continue }
-        name: string = "general"
-        if slash := strings.index_byte(path, '/'); slash > 0 { name = path[:slash] }
-        append(&categories, Category{name = name, items = parseTodo(string(bytes), context.temp_allocator)})
+        addTodo(&categories, path, parseTodo(string(bytes), context.temp_allocator)[:])
     }
     return categories
 }
@@ -527,4 +549,19 @@ Thing :: struct {}
     testing.expect_value(t, len(points), 4)
     testing.expect(t, points[0] == "thing: first limit, with a comma" && points[1] == "thing: second one" && points[2] == "thing: third one" && points[3] == "thing: a later one")
     testing.expect_value(t, len(limitsOf("x", "package x\n// nothing here\n")), 0)
+}
+
+@(test)
+test_the_todo_files_of_one_library_are_one_category :: proc(t: ^testing.T) {
+    categories: [dynamic]Category
+    categories.allocator = context.temp_allocator
+    addTodo(&categories, "db/TODO.md", parseTodo("- [x] done\n- [ ] of the library\n", context.temp_allocator)[:])
+    addTodo(&categories, "db/game/TODO.md", parseTodo("- [ ] (high) of the game\n- [ ] also the game\n", context.temp_allocator)[:])
+    addTodo(&categories, "TODO.md", parseTodo("- [ ] of the repository\n", context.temp_allocator)[:])
+    testing.expect_value(t, len(categories), 2)
+    normal: [dynamic]Item = open(findCategory(categories[:], "db"), false)
+    testing.expect_value(t, len(normal), 3)
+    // by value, then in the order the files were read: a line number of one file says nothing about another
+    testing.expect(t, normal[0].text == "game: of the game" && normal[1].text == "of the library" && normal[2].text == "game: also the game")
+    testing.expect_value(t, findCategory(categories[:], "general").items[0].text, "of the repository")
 }
