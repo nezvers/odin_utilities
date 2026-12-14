@@ -57,6 +57,8 @@ main :: proc() {
     if module == "" || !os.exists(spacetimedb.ServerCliPath()) || !os.exists(spacetimedb.ServerBinaryPath()) {
         fail("the server or the module is not built: run `odin run spacetimedb/tool/setup`")
     }
+    // a game is not passed on without the license of the server it carries
+    if !spacetimedb.SetupLicense() { fail("the license of SpacetimeDB is missing and could not be downloaded") }
 
     built, built_ok := run({"odin", "build", LIBRARY, "-build-mode:dll", "-strict-style", "-vet", "-o:speed", "-out:" + PROJECT + "/bin/" + EXTENSION})
     if !built_ok { fail(fmt.tprintf("the extension does not build:\n%s", built)) }
@@ -71,18 +73,14 @@ main :: proc() {
         fail(fmt.tprintf("%sthe export failed:\n%s", "no export templates (Godot: Editor > Manage Export Templates)\n" if missing else "", exported))
     }
 
-    copies: [3][2]string = {
+    copies: [4][2]string = {
         {spacetimedb.ServerCliPath(), spacetimedb.SERVER_CLI_FILE},
         {spacetimedb.ServerBinaryPath(), spacetimedb.SERVER_STANDALONE_FILE},
         {module, "arena-odin.wasm"},
+        {spacetimedb.ServerLicensePath(), "LICENSE-SpacetimeDB.txt"},
     }
     for entry in copies {
         if os.copy_file(fmt.tprintf("%s/%s", server, entry[1]), entry[0]) != nil { fail(fmt.tprintf("cannot copy %s", entry[0])) }
-    }
-    license: string = spacetimedb.SetupRoot()
-    license = fmt.tprintf("%s/spacetimedb/SpacetimeDB/licenses/BSL.txt", license)
-    if os.copy_file(fmt.tprintf("%s/LICENSE-SpacetimeDB.txt", server), license) != nil {
-        fmt.println("note: add the license of SpacetimeDB to", server, "before you give the game to anybody (it asks to be shown with every copy)")
     }
     fmt.println("exported", game)
 }
