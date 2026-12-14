@@ -15,11 +15,11 @@ __preinit__10_define :: proc "c" () {
 }
 
 define :: proc(m: ^module.Module) {
-    people = module.TableAdd(m, "person", {{"name", .STRING}}, public = true)
+    people = module.TableAdd(m, "person", {{name = "name", type = .STRING}}, public = true)
     module.ReducerAdd(m, "init", nil, initialise, .INIT)
     module.ReducerAdd(m, "identity_connected", nil, connected, .ON_CONNECT)
     module.ReducerAdd(m, "identity_disconnected", nil, disconnected, .ON_DISCONNECT)
-    module.ReducerAdd(m, "add", {{"name", .STRING}}, add)
+    module.ReducerAdd(m, "add", {{name = "name", type = .STRING}}, add)
     module.ReducerAdd(m, "say_hello", nil, say_hello)
 }
 
