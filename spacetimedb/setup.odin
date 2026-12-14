@@ -19,6 +19,7 @@ package spacetimedb
 import "core:fmt"
 import "core:os"
 import "core:strings"
+import "core:testing"
 import web_build "../web_build"
 
 SPACETIMEDB_VERSION :: "v2.16.1"                  // the release that the library is tested with: the protocol and the module ABI are of this one
@@ -265,4 +266,14 @@ ReferenceKnown :: proc(name: string) -> bool {
         if strings.equal_fold(reference.name, name) { return true }
     }
     return false
+}
+
+// The modules are built once and kept (bin/*.wasm), so one that stopped compiling would go unnoticed: they are only type checked here, which needs no linker and no server
+// tool/test: covers "module/example/auth" "module/example/basic" "module/example/rich" "arena/module"
+@(test)
+test_every_example_module_compiles :: proc(t: ^testing.T) {
+    for path in ([]string{"module/example/auth", "module/example/basic", "module/example/rich", "arena/module"}) {
+        state, _, errors, error := os.process_exec({command = {"odin", "check", fmt.tprintf("%s%s", #directory, path), "-target:freestanding_wasm32", "-no-entry-point", "-strict-style", "-vet"}}, context.temp_allocator)
+        testing.expectf(t, error == nil && state.exit_code == 0, "%s does not compile:\n%s", path, string(errors))
+    }
 }
