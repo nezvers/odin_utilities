@@ -5,7 +5,8 @@
 - [x] Block colours: each block worked out once by its group (1.07 to 0.21 ms at 1080p)
 - [x] The GPU scenes run on the chosen display only (`godot_extension/tool/window_test`)
 - [x] The sharp shrink of the exact effect as a switch (`sharp_capture`)
-- [ ] (low) Compression left out on the GPU: bit errors, keyframes (and with them the buffer of the limit)
+- [x] (low) The bit errors of the compression in the compositor
+- [ ] (low) Compression left out on the GPU: keyframes and datamosh (and with them the buffer of the limit)
 - [ ] (low) Camera and compression in the screen shader and Compatibility renderer (needs passes through viewports)
 - [x] The camera stage on the GPU (compositor only)
 - [x] (low) The camera's colour mosaic and grain of a one chip sensor and its woven and blended interlaced fields in the compositor

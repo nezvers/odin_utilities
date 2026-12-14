@@ -235,6 +235,8 @@ func _run(picture: Image) -> void:
 		["bitrate_middle", {"compression": 1, "compression_quality": 0.9, "compression_bitrate": 0.4}, 2.0, true],
 		["bitrate_starved", {"compression": 1, "compression_quality": 0.9, "compression_bitrate": 0.85, "compression_deblocking": 1.0}, 2.0, true],
 		["both_limits", {"compression": 1, "compression_quality": 0.8, "compression_fixed_bitrate": 0.5, "compression_bitrate": 0.4, "compression_block": 2}, 2.0, true],
+		["bit_errors", {"compression": 1, "compression_quality": 0.6, "compression_bit_errors": 1.0}, 1.5, true],
+		["bit_errors_with_loss", {"compression": 1, "compression_bit_errors": 0.7, "compression_loss": 0.4, "compression_concealment": 1, "compression_chroma": 2}, 2.0, true],
 		["colours_fixed_bitrate", {"compression": 1, "compression_codec": 1, "compression_quality": 0.6, "compression_fixed_bitrate": 1.0}, 2.5, true],
 	]
 	_look.look_path = ""

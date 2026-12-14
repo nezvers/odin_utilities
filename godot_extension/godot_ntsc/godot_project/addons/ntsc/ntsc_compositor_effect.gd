@@ -393,6 +393,7 @@ func _run_codec(data: PackedFloat32Array, input: RID, pool: Array[RID], size: Ve
 	var blocks := _pass_pipeline(CODEC, "CODEC_COLORS" if colors else "CODEC_BLOCKS")
 	var upsample := _pass_pipeline(CODEC, "CODEC_UPSAMPLE") if data[5] > 0.5 else []
 	var deblock := _pass_pipeline(CODEC, "CODEC_DEBLOCK") if data[7] > 0.0 else []
+	var errors := _pass_pipeline(CODEC, "CODEC_ERRORS") if data[15] > 0.0 else []
 	if blocks.is_empty():
 		return input
 	var buffer := _storage(2, _codec_data)
@@ -407,6 +408,9 @@ func _run_codec(data: PackedFloat32Array, input: RID, pool: Array[RID], size: Ve
 		# a group codes a macroblock, of the block colours 2 x 2 blocks
 		var group := period * 2 if colors else period
 		var passes := [[blocks, (size - first + group - Vector2i.ONE) / group, 1 if previous else 0]]
+		# what goes wrong happens to the decoded blocks of the first coding, before the display filters
+		if coding == 0 and not errors.is_empty():
+			passes.append([errors, Vector2i.ZERO, 0])
 		if not upsample.is_empty():
 			passes.append([upsample, Vector2i.ZERO, 0])
 		if not deblock.is_empty():
@@ -414,7 +418,7 @@ func _run_codec(data: PackedFloat32Array, input: RID, pool: Array[RID], size: Ve
 			passes.append([deblock, Vector2i.ZERO, 1])
 		for entry in passes:
 			var uniforms: Array[RDUniform] = [_sampled(0, _nearest, current), _image(1, pool[next]), buffer]
-			if entry[0] != upsample:
+			if entry[0] != upsample and entry[0] != errors:
 				uniforms.append(rate)
 			_dispatch(entry[0], uniforms, size, entry[1], Vector2(coding, entry[2]))
 			current = pool[next]
