@@ -19,6 +19,7 @@ import "core:net"
 import "core:os"
 import "core:strings"
 import "core:time"
+import "core:thread"
 import st ".."
 import p2p "../../peer_to_peer"
 import "../tunnel"
@@ -542,20 +543,25 @@ GuestStop :: proc(guest: ^Guest) {
     guest^ = {}
 }
 
+@(private)
+IdlePair :: struct {
+    guest: ^Guest,
+    host: ^Host,
+}
+
+// of the calling thread, as the hook itself is: a shared one had a thread step the guest of another (found as a crash of tests run side by side)
+@(private, thread_local)
+idle_pair: IdlePair
+
 // Makes the blocking calls of the client (HTTP, the websocket handshake) step this guest while they wait: the tunnel is the way to the server, and this thread is the one that moves it
 SetIdle :: proc(guest: ^Guest, host: ^Host = nil) {
-    Pair :: struct {
-        guest: ^Guest,
-        host: ^Host,
-    }
-    @(static) pair: Pair
-    pair = {guest, host}
+    idle_pair = {guest, host}
     st.StreamIdle = proc(user: rawptr) {
-        pair: ^Pair = cast(^Pair)user
+        pair: ^IdlePair = cast(^IdlePair)user
         if pair.guest != nil { GuestUpdate(pair.guest) }
         if pair.host != nil { HostUpdate(pair.host) }       // one process that is both (a test): the host side is stepped too
     }
-    st.StreamIdleUser = &pair
+    st.StreamIdleUser = &idle_pair
 }
 
 ClearIdle :: proc() {
@@ -572,4 +578,18 @@ test_the_stage_times_follow_the_time_scale :: proc(t: ^testing.T) {
     testing.expect_value(t, stageMsFor(STAGE_RELAY_MS, 3), 24000)
     testing.expect_value(t, stageMsFor(STAGE_FIND_MS, 0.5), 15000)
     testing.expect_value(t, stageMs(STAGE_GATHER_MS), stageMsFor(STAGE_GATHER_MS, st.TimeScale))
+}
+
+@(test)
+test_each_thread_steps_its_own_guest_while_it_waits :: proc(t: ^testing.T) {
+    mine, other: Guest
+    SetIdle(&mine)
+    defer ClearIdle()
+    worker := thread.create_and_start_with_data(&other, proc(data: rawptr) {
+        SetIdle(cast(^Guest)data)
+        ClearIdle()
+    })
+    thread.join(worker)
+    thread.destroy(worker)
+    testing.expect(t, (cast(^IdlePair)st.StreamIdleUser).guest == &mine, "another thread's SetIdle does not change what this thread steps")
 }
