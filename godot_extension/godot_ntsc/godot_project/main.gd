@@ -103,10 +103,14 @@ func _photograph() -> void:
 	await RenderingServer.frame_post_draw
 	var shot := get_viewport().get_texture().get_image()
 	_label.visible = true
-	var done := look.process_image(shot, look.current_frame())
+	var done: Image = await look.process_image_async(shot, look.current_frame()).done
 	if done != null:
 		_photo.texture = ImageTexture.create_from_image(done)
 	_photo.visible = way == 2
+
+
+func _exit_tree() -> void:
+	look.finish_images()
 
 
 func _unhandled_key_input(event: InputEvent) -> void:
@@ -137,6 +141,6 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		look.set(stage, not look.get(stage))
 		_show_way()
 	elif key.keycode == KEY_P:
-		var done := look.process_image(get_viewport().get_texture().get_image(), look.current_frame())
+		var done: Image = await look.process_image_async(get_viewport().get_texture().get_image(), look.current_frame()).done
 		if done != null:
 			done.save_png("user://ntsc_%d.png" % Time.get_ticks_msec())

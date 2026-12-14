@@ -13,6 +13,11 @@ A sub library of `godot_extension` (see ../AGENTS.md); the effect itself is `ope
 - `notify_property_list_changed` only on a new look or reset: calling it while a value is set would rebuild the inspector under a dragged slider.
 - To test the editor itself: a temporary `EditorPlugin` in a headless editor (`--headless --editor`), enabled in `project.godot` for the run: it can `inspect_object`, walk to the `EditorProperty` rows and use the editor's undo. `test_cpu.gd` covers the rest.
 
+## Pictures on a thread
+- The exact effect has a processor of its own in `NtscLook` (`_exact`): sharing the shaders' one would make the render thread wait on its lock. It holds the kept frames.
+- A job takes a snapshot of the look on the calling thread; the worker reads no property of the resource.
+- Godot crashes (signal 11) when it quits while the task runs: `tree_exiting` of the root waits for it. It cannot help a script that quits before the tree runs.
+
 ## Mobile renderer
 - Its colour buffer has no storage usage (compute cannot write it) and is 10 bit holding HALF the light: the effect writes a `result` texture and a triangle draws it (`_draw_into`), the multiplier of 2 undone in the encode pass. It did nothing on Mobile until 2026-12-07 because only Forward+ and Compatibility were tested.
 - After touching the compositor run `test_gpu.tscn` all three ways: default, `--rendering-method mobile`, `--rendering-method gl_compatibility`.

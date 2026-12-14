@@ -76,11 +76,28 @@ extends Resource
 
 const CONTROLS_PREFIX := "controls/"
 
+
+## A picture of `process_image_async`: `await job.done` gives it, `image` holds it afterwards (null when it could not be made).
+class Job extends RefCounted:
+	signal done(image: Image)
+	var image: Image
+	var _request := {}
+	var _look: Resource   # kept alive until the picture is made
+
 static var _controls: Array = []   # of every control, in the order of the groups: {name, property, type, hint, hint_string, default}
 var _look_values := {}             # control name -> the value the look itself gives it
 var _processor: Object
 var _lock := Mutex.new()
 var _dirty := true
+# the exact effect has a processor of its own, so that a picture made on a thread does not hold up the frames being drawn
+var _exact: Object
+var _exact_settings := {}
+var _exact_lock := Mutex.new()
+var _jobs: Array[Job] = []
+var _jobs_lock := Mutex.new()
+var _working := false
+var _task := -1
+var _forget := false
 
 
 func _changed() -> void:
@@ -98,29 +115,30 @@ func processor() -> Object:
 		_dirty = true
 	if _dirty:
 		_dirty = false
-		_processor.reset()
-		if look_path != "":
-			var text := FileAccess.get_file_as_string(look_path)
-			if _processor.load_look(text) < 0:
-				push_error("NtscLook: cannot read the look %s" % look_path)
-		for control_name in overrides:
-			if not _processor.set_control(str(control_name), float(overrides[control_name])):
-				push_error("NtscLook: no control called %s" % control_name)
-		if not use_signal:
-			_processor.set_stage("signal", false)
-		if not use_tape:
-			_processor.set_stage("vcr", false)
-		if not use_tv:
-			_processor.set_stage("tv", false)
-		if not use_camera:
-			_processor.set_stage("camera", false)
-		if not use_compression:
-			_processor.set_stage("compression", false)
-		if not use_resolution:
-			_processor.set_stage("resolution", false)
-		if not use_crt:
-			_processor.set_stage("crt", false)
+		_apply(_processor, _settings())
 	return _processor
+
+
+## What a processor needs to have this look.
+func _settings() -> Dictionary:
+	var off := PackedStringArray()
+	for stage in [["signal", use_signal], ["vcr", use_tape], ["tv", use_tv], ["camera", use_camera], ["compression", use_compression], ["resolution", use_resolution], ["crt", use_crt]]:
+		if not stage[1]:
+			off.append(stage[0])
+	return {"look": look_path, "overrides": overrides.duplicate(), "off": off}
+
+
+static func _apply(p: Object, settings: Dictionary) -> void:
+	p.reset()
+	if settings.look != "":
+		var text := FileAccess.get_file_as_string(settings.look)
+		if p.load_look(text) < 0:
+			push_error("NtscLook: cannot read the look %s" % settings.look)
+	for control_name in settings.overrides:
+		if not p.set_control(str(control_name), float(settings.overrides[control_name])):
+			push_error("NtscLook: no control called %s" % control_name)
+	for stage in settings.off:
+		p.set_stage(stage, false)
 
 
 ## The names of the shader stages that are on, as the #define words of ntsc_core.gdshaderinc.
@@ -193,32 +211,99 @@ func compression_data(size: Vector2i, at_frame: int) -> PackedFloat32Array:
 
 
 ## The exact effect on the CPU (every stage of the look, also the ones the shaders do not draw). Returns a new RGBA8 image.
+## It takes tens of milliseconds and more: `process_image_async` does it on a thread.
 ## What needs the frames before (keyframes and datamosh, lost blocks, the bitrate buffer, woven fields) works on the images of the calls before: give the frames of a clip in order, at
 ## `frames_per_second`. `forget_frames` starts a new clip.
 func process_image(image: Image, at_frame: int = 0, threads: int = 4) -> Image:
-	var source := image.duplicate() as Image
+	finish_images()   # the frames before this one, in their order
+	var request := _request(image, at_frame, threads)
+	return null if request.is_empty() else _make_exact(request)
+
+
+## `process_image` on a thread of the WorkerThreadPool, the game runs on: `var picture: Image = await look.process_image_async(shot, frame).done`.
+## The look and the image are taken as they are now; pictures are made one after the other in the order asked for. Call it from the main thread.
+func process_image_async(image: Image, at_frame: int = 0, threads: int = 4) -> Job:
+	# a game that quits while a picture is being made would crash: it is waited for when the tree goes
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree != null and tree.root != null and not tree.root.tree_exiting.is_connected(finish_images):
+		tree.root.tree_exiting.connect(finish_images)
+	var job := Job.new()
+	job._request = _request(image, at_frame, threads)
+	job._look = self
+	_jobs_lock.lock()
+	_jobs.append(job)
+	var start := not _working
+	_working = true
+	_jobs_lock.unlock()
+	if start:
+		finish_images()   # the task that has run out
+		_task = WorkerThreadPool.add_task(_work, false, "NTSC process_image")
+	return job
+
+
+## Waits until the pictures asked for with `process_image_async` are made (their `done` follows with the next frame). For leaving a scene or the game.
+func finish_images() -> void:
+	if _task >= 0:
+		WorkerThreadPool.wait_for_task_completion(_task)
+		_task = -1
+
+
+## Forgets the images given to `process_image` and `process_image_async` before: the next one starts a new clip.
+func forget_frames() -> void:
+	_forget = true
+
+
+func _request(image: Image, at_frame: int, threads: int) -> Dictionary:
+	if _exact == null:
+		if not ClassDB.class_exists(&"NtscProcessor"):
+			push_error("NtscLook: the extension is not loaded")
+			return {}
+		_exact = ClassDB.instantiate(&"NtscProcessor")
+	var request := {"source": image.duplicate(), "frame": at_frame, "threads": threads, "rate": frames_per_second, "settings": _settings(), "forget": _forget}
+	_forget = false
+	return request
+
+
+func _make_exact(request: Dictionary) -> Image:
+	var source: Image = request.source
 	if source.is_compressed():
 		source.decompress()
 	source.convert(Image.FORMAT_RGBA8)
-	_lock.lock()
-	var out: Image = null
-	var p := processor()
-	if p != null:
-		p.set_threads(threads)
-		var bytes: PackedByteArray = p.process(source.get_data(), source.get_width(), source.get_height(), at_frame, frames_per_second)
-		if not bytes.is_empty():
-			out = Image.create_from_data(source.get_width(), source.get_height(), false, Image.FORMAT_RGBA8, bytes)
-	_lock.unlock()
-	return out
+	_exact_lock.lock()
+	if request.forget:
+		_exact.forget_frames()
+	if request.settings != _exact_settings:
+		_exact_settings = request.settings
+		_apply(_exact, _exact_settings)
+	_exact.set_threads(request.threads)
+	var bytes: PackedByteArray = _exact.process(source.get_data(), source.get_width(), source.get_height(), request.frame, request.rate)
+	_exact_lock.unlock()
+	if bytes.is_empty():
+		return null
+	return Image.create_from_data(source.get_width(), source.get_height(), false, Image.FORMAT_RGBA8, bytes)
 
 
-## Forgets the images given to `process_image` before.
-func forget_frames() -> void:
-	_lock.lock()
-	var p := processor()
-	if p != null:
-		p.forget_frames()
-	_lock.unlock()
+# on the thread: until there is nothing left to make
+func _work() -> void:
+	while true:
+		_jobs_lock.lock()
+		var job: Job = _jobs.pop_front()
+		if job == null:
+			_working = false
+		_jobs_lock.unlock()
+		if job == null:
+			return
+		if not job._request.is_empty():
+			job.image = _make_exact(job._request)
+		_finished.call_deferred(job)
+
+
+func _finished(job: Job) -> void:
+	if not _working:
+		finish_images()
+	job._look = null
+	job._request = {}
+	job.done.emit(job.image)
 
 
 ## One line a control: "name|label|group|kind|min|max|default|logarithmic|options" (options of a choice separated by ';').
