@@ -5,7 +5,7 @@
 Run from this folder.
 
 ```sh
-odin build . -build-mode:dll -out:<project>/bin/godot_spacetimedb.dll  # the extension (.so on Linux, .dylib on macOS)
+odin run ../tool/build -- . <project> --release --import               # the extension and its .gdextension file into a Godot project
 odin test godot_test -strict-style -vet                                # needs Godot 4.4 in PATH and a SpacetimeDB server
 odin run tool/generate -- --server 127.0.0.1:3000 --database chat --out <project>/db.gd      # a typed GDScript API for a database
 odin test gdscript -strict-style -vet                                  # the generator
@@ -99,8 +99,8 @@ A view has a `find_` when the module gives it a key (from a saved schema that ne
 A field, argument or reducer whose name GDScript already uses gets a `_` behind it (`class_`, `get_`). Lifecycle and scheduled reducers have no function, and procedures are not generated (the client cannot call them yet). Generate again when the module changes.
 
 ## Build and test
-- `odin build . -build-mode:dll -out:<project>/bin/godot_spacetimedb.dll` (Linux `.so`, macOS `.dylib`), and a `.gdextension` file next to it: `test_project/spacetimedb.gdextension` is the model (`entry_symbol = "spacetimedb_entry"`, Godot 4.4 or newer).
-- `odin test godot_test -strict-style -vet` builds the extension, starts a SpacetimeDB server with the Odin test module and runs `test_project/test.gd` in headless Godot (`godot` in PATH; skipped without it or without `odin run spacetimedb/tool/setup`).
+- `odin run ../tool/build -- . <project> --release --import` builds `<project>/bin/godot_spacetimedb.dll` (Linux `libgodot_spacetimedb.so`, macOS `.dylib`) and writes `<project>/godot_spacetimedb.gdextension` (Godot 4.4 or newer). The library is for the system that builds it: run it on each system you ship to, into the same project, and Godot's export takes the one of the platform. Built and tested on Windows and Linux (x86_64); macOS is compile checked only.
+- `odin test godot_test -strict-style -vet` builds the extension, starts a SpacetimeDB server with the Odin test module and runs `test_project/test.gd` in headless Godot (`godot` in PATH; skipped without it or without `odin run spacetimedb/tool/setup`). It also builds a new project with `tool/build`, exports it and runs the exported game (skipped without the export templates of Godot).
 - `godot --headless --dump-extension-api --dump-gdextension-interface` writes the interface header (`gdextension.odin` follows it; keep the dump in `godot_api/`, git ignored).
 
 ## Host and join for any game (`SpacetimeDBLobby`)
