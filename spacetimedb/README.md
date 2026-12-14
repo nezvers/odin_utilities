@@ -149,6 +149,12 @@ module.TableDeleteRange(scores, {1, 2}, module.Bound(u32){}, module.Excluded(u32
 The values have to have the Odin types of the columns (a `u64` for a `u32` column is not the same bytes).
 
 ## Views and procedures
+Reducers that a schedule or the database itself runs (init, connect, disconnect) cannot be called by clients.
+
+A view can name the column that tells its rows apart, and a client then sees a row that changed as an update, not as one row gone and another one come:
+`module.ViewAddOf(m, "leaders", Board, leaders, anonymous = true, key = "id")`. The generator learns it from the version 10 schema (`--server` reads it; with a saved
+schema add `--schema-v10`). The column has to be the first of the row and of a fixed size for the generated code to use it.
+
 ```odin
 module.ViewAddOf(m, "leaders", Board, leaders, anonymous = true)     // rows of the struct the table `board` was made from
 module.ProcedureAddOf(m, "board_total", PointsAbove, BoardTotal, board_total)
@@ -195,6 +201,6 @@ Give the endpoint `secure = true` (port 443) to reach a database on maincloud or
 
 ## Limits
 - `ws://` and `http://` only (a database behind TLS needs a proxy for now); no reconnect; websocket protocols v2 and v3; no Brotli or Gzip frames; the JSON helper reads strings only.
-- Modules in Odin: a view takes no parameters and gives at most 128 KB of rows, a reducer has no return value, only the V9 description is written (TODO.md).
+- Modules in Odin: a view takes no parameters and gives at most 128 KB of rows, a reducer has no return value, a view has at most one key column (TODO.md).
 - On Windows the output of the server is thrown away unless `show_output` is set (a child does not inherit a file handle made by `os.create`); the log of what a module writes is `DatabaseLogs`.
 - The CLI, when run, writes a `cli.toml` to the user's SpacetimeDB folder the first time; the server of the library keeps its own files in the `root` you pass.
