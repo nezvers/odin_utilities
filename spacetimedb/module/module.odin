@@ -43,8 +43,9 @@ package spacetimedb_module
 // A table can have a primary key, unique columns, an automatic increment column, btree indexes and a scheduled reducer (`TableOptions`); rows are read and deleted by an index (`TableFind`,
 // `TableDeleteBy`, `TableUpdate`) and deleted by value (`TableDelete`).
 //
-// Limits: a reducer has no return value; views and procedures are not described yet (they need the V10 description, TODO.md); an enum whose variants carry values is not a column type; only the V9
-// description of the module is written.
+// Views and procedures: functions.odin.
+//
+// Limits: a reducer has no return value; an enum whose variants carry values is not a column type; only the V9 description of the module is written.
 
 import "base:runtime"
 import "core:mem"
@@ -65,6 +66,7 @@ CALL_ARENA :: 1 << 16               // the memory of one reducer call
 
 // The type of a column: the number is the tag of the type in the description (spacetimedb/SpacetimeDB/crates/sats/src/algebraic_type.rs)
 ColumnType :: enum u8 {
+    NOTHING = 0,        // what a procedure without an answer returns
     ARRAY = 3,          // of `Column.element`
     STRING = 4,
     BOOL = 5,
@@ -91,6 +93,7 @@ ColumnType :: enum u8 {
     SCHEDULE_AT = 105,  // Interval(TimeDuration) or Time(Timestamp): when a scheduled reducer runs
     // from here on: the types of the module, in the order they were added (`TypeAddEnum`, `TypeAddStruct`)
     CUSTOM = 128,
+    TABLE_ROW = 192,    // the row type of a table, by its number (`TableRowType`)
 }
 
 Column :: struct {
@@ -158,6 +161,7 @@ TableDef :: struct {
     index_count: int,
     schedule_reducer: string,
     schedule_column: int,
+    row_id: typeid,                 // of the Odin type the table was made from (typed.odin)
 }
 
 TypeDef :: struct {
@@ -185,6 +189,10 @@ Module :: struct {
     reducer_count: int,
     types: [MAX_TYPES]TypeDef,
     type_count: int,
+    views: [MAX_VIEWS]ViewDef,
+    view_count: int,
+    procedures: [MAX_PROCEDURES]ProcedureDef,
+    procedure_count: int,
     failed: bool,                   // something could not be described (see `error`): the publish is refused
     error: [256]u8,                 // what went wrong first, as the publish says it
     error_length: int,
@@ -358,6 +366,12 @@ writeWrapper :: proc(writer: ^bsatn.Writer, field: string, tag: ColumnType) {
 
 @(private)
 writeType :: proc(writer: ^bsatn.Writer, type: ColumnType, element: ColumnType) {
+    if type >= .TABLE_ROW {
+        // the row types of the tables are the first of the typespace
+        bsatn.WriteTag(writer, 0)
+        bsatn.WriteU32(writer, u32(int(type) - int(ColumnType.TABLE_ROW)))
+        return
+    }
     if type >= .CUSTOM {
         // a reference into the typespace, where the types of the module follow the row types of the tables
         bsatn.WriteTag(writer, 0)
@@ -365,6 +379,9 @@ writeType :: proc(writer: ^bsatn.Writer, type: ColumnType, element: ColumnType) 
         return
     }
     #partial switch type {
+    case .NOTHING:
+        bsatn.WriteTag(writer, 2)               // an empty product
+        bsatn.WriteLength(writer, 0)
     case .ARRAY:
         bsatn.WriteTag(writer, 3)
         writeType(writer, element, .STRING)
@@ -559,7 +576,23 @@ describe :: proc(writer: ^bsatn.Writer) {
         writeTypeName(writer, string(capitalised[:count]), i)
     }
     for i in 0 ..< module.type_count { writeTypeName(writer, module.types[i].name, module.table_count + i) }
-    bsatn.WriteLength(writer, 0)                // misc_exports
+    bsatn.WriteLength(writer, module.procedure_count + module.view_count)     // misc_exports
+    for &procedure in module.procedures[:module.procedure_count] {
+        bsatn.WriteTag(writer, 1)               // a procedure
+        bsatn.WriteString(writer, procedure.name)
+        writeColumns(writer, procedure.columns[:procedure.column_count])
+        writeType(writer, procedure.returns, procedure.element)
+    }
+    for &view in module.views[:module.view_count] {
+        bsatn.WriteTag(writer, 2)               // a view
+        bsatn.WriteString(writer, view.name)
+        bsatn.WriteU32(writer, u32(view.index))
+        bsatn.WriteBool(writer, true)           // public
+        bsatn.WriteBool(writer, view.anonymous)
+        bsatn.WriteLength(writer, 0)            // no parameters
+        bsatn.WriteTag(writer, u8(ColumnType.ARRAY))
+        writeType(writer, view.row, .NOTHING)
+    }
     bsatn.WriteLength(writer, 0)                // row_level_security
 }
 
@@ -630,6 +663,23 @@ readArguments :: proc(source: BytesSource) -> (bytes: []u8, ok: bool) {
     return argument_buffer[:length], true
 }
 
+// The host passes an identity and a connection id as little endian words
+@(private)
+identityOf :: proc(words: [4]u64) -> (identity: bsatn.Identity) {
+    for i in 0 ..< 4 {
+        for byte in 0 ..< 8 { identity[i * 8 + byte] = u8(words[i] >> u32(byte * 8)) }
+    }
+    return
+}
+
+@(private)
+connectionOf :: proc(words: [2]u64) -> (connection: bsatn.ConnectionId) {
+    for i in 0 ..< 2 {
+        for byte in 0 ..< 8 { connection[i * 8 + byte] = u8(words[i] >> u32(byte * 8)) }
+    }
+    return
+}
+
 // The host calls a reducer by the number it has in the description. The return value is 0 when it ran, 1 when it failed (the error sink then holds the text)
 @(export)
 __call_reducer__ :: proc "c" (id: u32, sender_0: u64, sender_1: u64, sender_2: u64, sender_3: u64, connection_0: u64, connection_1: u64, timestamp: u64, args: BytesSource, error: BytesSink) -> i32 {
@@ -637,14 +687,8 @@ __call_reducer__ :: proc "c" (id: u32, sender_0: u64, sender_1: u64, sender_2: u
     ensureDefined()
     if int(id) >= module.reducer_count { return 1 }
     ctx: ReducerContext = {timestamp = bsatn.Timestamp(timestamp), allocator = context.allocator}
-    senders: [4]u64 = {sender_0, sender_1, sender_2, sender_3}
-    connections: [2]u64 = {connection_0, connection_1}
-    for i in 0 ..< 4 {
-        for byte in 0 ..< 8 { ctx.sender[i * 8 + byte] = u8(senders[i] >> u32(byte * 8)) }
-    }
-    for i in 0 ..< 2 {
-        for byte in 0 ..< 8 { ctx.connection[i * 8 + byte] = u8(connections[i] >> u32(byte * 8)) }
-    }
+    ctx.sender = identityOf({sender_0, sender_1, sender_2, sender_3})
+    ctx.connection = connectionOf({connection_0, connection_1})
     bytes, ok := readArguments(args)
     if !ok {
         sinkWrite(error, transmute([]u8)string("the arguments are too big or could not be read"))
