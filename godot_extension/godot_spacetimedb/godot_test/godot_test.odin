@@ -11,6 +11,7 @@ import "core:strings"
 import "core:sync"
 import "core:testing"
 import spacetimedb "../../../spacetimedb"
+import "../gdscript"
 
 PROJECT :: #directory + "../test_project"
 
@@ -58,6 +59,24 @@ test_godot_script_uses_the_extension_against_a_server :: proc(t: ^testing.T) {
     node_state, node_output, node_errors, node_error := os.process_exec({command = {"godot", "--headless", "--path", PROJECT, "--script", "test_node.gd", "--", "3264"}}, context.temp_allocator)
     node_text: string = strings.concatenate({string(node_output), string(node_errors)}, context.temp_allocator)
     testing.expectf(t, node_error == nil && node_state.exit_code == 0 && strings.contains(node_text, "PASS"), "the client node script passes:\n%s", node_text)
+
+    // the typed API: a script written from the schema of a database that has most kinds of columns (the module `rich`), and a GDScript that uses it
+    rich_path: string = spacetimedb.FixturePath("rich-odin")
+    testing.expect(t, rich_path != "", "the module rich is built: odin run spacetimedb/tool/setup")
+    rich, rich_error := os.read_entire_file(rich_path, context.temp_allocator)
+    testing.expect(t, rich_error == nil)
+    published = spacetimedb.DatabasePublish(server.endpoint, "rich", rich, token, response[:])
+    testing.expectf(t, published.ok && published.status == 200, "the module rich is published: %d", published.status)
+    schema_response: []u8 = make([]u8, 1 << 17, context.temp_allocator)
+    schema: spacetimedb.HttpResult = spacetimedb.DatabaseSchema(server.endpoint, "rich", token, schema_response)
+    testing.expect(t, schema.ok && schema.status == 200)
+    source, problem := gdscript.Generate(string(schema.body), allocator = context.temp_allocator)
+    testing.expect_value(t, problem, "")
+    generated: string = PROJECT + "/generated_db.gd"
+    testing.expect(t, os.write_entire_file(generated, source) == nil)
+    typed_state, typed_output, typed_errors, typed_error := os.process_exec({command = {"godot", "--headless", "--path", PROJECT, "--script", "test_typed.gd", "--quit-after", "3000", "--", "3264"}}, context.temp_allocator)
+    typed_text: string = strings.concatenate({string(typed_output), string(typed_errors)}, context.temp_allocator)
+    testing.expectf(t, typed_error == nil && typed_state.exit_code == 0 && strings.contains(typed_text, "PASS"), "the typed script passes:\n%s", typed_text)
 }
 
 ARENA_PROJECT :: #directory + "../arena_project"
