@@ -84,6 +84,26 @@ func _init() -> void:
 	look.reset_controls.call()
 	check(look.overrides.is_empty() and look.get("controls/vcr/vcr_deck") == true, "reset")
 
+	# on a thread: the same pictures in the order asked for, while the shaders' data is not held up
+	var big := Image.create(1280, 720, false, Image.FORMAT_RGBA8)
+	big.fill(Color(0.2, 0.6, 0.4))
+	look.forget_frames()
+	var first: Image = look.process_image(big, 1)
+	var second: Image = look.process_image(big, 2)
+	look.forget_frames()
+	var jobs := [look.process_image_async(big, 1), look.process_image_async(big, 2)]
+	look.gpu_data(Vector2i(1280, 720), 2)
+	check(jobs[1].image == null, "the shader data does not wait for a picture being made")
+	var from_signal: Image = await jobs[1].done
+	check(from_signal != null and from_signal.get_data() == second.get_data(), "await gives the picture")
+	check(jobs[0].image.get_data() == first.get_data(), "and the one before it was made first")
+	var again = look.process_image_async(big, 1)
+	look.overrides = {"vcr_wear": 0.9}   # after asking: the picture has the look as it was
+	look.finish_images()
+	check(again.image != null and again.image.get_data() == first.get_data(), "waited for, with the look of when it was asked")
+	check(look.process_image(big, 1).get_data() != first.get_data(), "the next one has the change")
+	look.overrides = {}
+
 	var start := Time.get_ticks_usec()
 	for k in 60:
 		look.gpu_data(Vector2i(1280, 720), k)

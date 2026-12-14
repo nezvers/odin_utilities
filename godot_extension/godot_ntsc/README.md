@@ -22,7 +22,7 @@ The NTSC / VHS / CRT effect of `openfx/example_ntsc` (our Odin translation of nt
 | Compositor | `NtscCompositorEffect` in a `Compositor` | the 3D scene before tonemapping; UI stays clean | Forward+, Mobile | approximation |
 | Screen shader | `NtscScreen` over everything | whatever is behind it, 2D and UI included | all, Compatibility too | approximation |
 | Texture shader | `NtscScreen` with `source` | a video, a `SubViewport`, a television in the world | all | approximation |
-| CPU | `NtscLook.process_image(image, frame)` | any `Image`: photo mode, baking textures, screenshots | all, headless | the exact effect |
+| CPU | `NtscLook.process_image(image, frame)`, `process_image_async` | any `Image`: photo mode, baking textures, screenshots | all, headless | the exact effect |
 
 ```gdscript
 var look := NtscLook.new()
@@ -41,11 +41,13 @@ screen.look = look
 screen.set_anchors_preset(Control.PRESET_FULL_RECT)
 $CanvasLayer.add_child(screen)
 
-# or exact, on a picture
-var done := look.process_image(get_viewport().get_texture().get_image())
+# or exact, on a picture: it takes tens of milliseconds and more, so on a thread
+var done: Image = await look.process_image_async(get_viewport().get_texture().get_image()).done
 ```
 
 `process_image` keeps the pictures it is given, for what in the effect needs the frames before: keyframes and datamosh, lost blocks that show the last picture, the buffer of the bitrate limit, interlaced camera fields and a slow camera. Give the frames of a clip in order, with their numbers and at `frames_per_second`, and they come out as in the video plug-in; `forget_frames()` starts another clip. A clip may start between two keyframes: its first picture stands for the ones before. It keeps at most the frames since the last keyframe (about a hundred, 4 bytes a pixel each), none when every frame is coded on its own.
+
+`process_image_async` returns a job: `await job.done` gives the picture (`job.image` holds it afterwards). The look and the image are taken as they are at the call, pictures are made one after the other in the order asked for, and the shaders go on drawing meanwhile. `finish_images()` waits for all of them; the look does that by itself when a running game quits (a `--script` that quits before its first frame has to call it).
 
 All of them can also be set up in the inspector. In your own project copy `addons/ntsc/`, the built library into `bin/` and `ntsc.gdextension` (or build straight into it with the first command, naming your project instead of `godot_project`).
 

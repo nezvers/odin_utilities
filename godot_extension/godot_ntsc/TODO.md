@@ -26,7 +26,7 @@
 - [x] An editor inspector that lists the controls of a look
 - [ ] (later) Look at it by eye, waiting for the user: the three camera looks moving in the demo (frame rate hold, lost blocks) and the control list in the editor
 - [ ] (low) The control list shows control ids as names and no tooltips (the labels and hints of the effect would need an EditorInspectorPlugin)
-- [ ] (low) `process_image` on a thread, so a photo mode does not stop the frame
+- [x] (low) `process_image` on a thread (`process_image_async`), so a photo mode does not stop the frame
 - [ ] (low) Build and try on Linux and macOS
 - [ ] (later) Web export (the extension would have to be built for wasm)
 - [x] Keyframes, datamosh and the rest that needs the frames before in `process_image`, compared with the compositor (within 1 of 255)
