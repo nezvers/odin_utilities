@@ -9,7 +9,7 @@ import "core:time"
 
 // A session with the module `module/example/rich`: what a module in Odin can do besides primitive columns, seen from a client that keeps a cache.
 
-@(private = "file")
+@(private)
 Pump :: struct {
     connection: ^Connection,
     cache: ^Cache,
@@ -17,7 +17,7 @@ Pump :: struct {
 }
 
 // Polls (and feeds the cache) until `done` says so or the time is out. True when it was done.
-@(private = "file")
+@(private)
 pumpUntil :: proc(pump: ^Pump, done: proc(pump: ^Pump, user: rawptr) -> bool, user: rawptr, timeout: time.Duration = 5 * time.Second) -> bool {
     start: time.Tick = time.tick_now()
     for time.tick_since(start) < timeout {
@@ -33,7 +33,7 @@ pumpUntil :: proc(pump: ^Pump, done: proc(pump: ^Pump, user: rawptr) -> bool, us
 }
 
 // Calls a reducer and waits for its result; every message that comes meanwhile goes to the cache
-@(private = "file")
+@(private)
 callReducer :: proc(pump: ^Pump, name: string, arguments: []u8) -> (outcome: ReducerOutcomeKind, text: string) {
     request: u32 = ConnectionCallReducer(pump.connection, name, arguments)
     start: time.Tick = time.tick_now()
