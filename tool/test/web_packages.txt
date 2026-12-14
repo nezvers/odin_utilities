@@ -121,6 +121,7 @@ spacetimedb/arena/session
 spacetimedb/bsatn
 spacetimedb/module
 spacetimedb/module/example/auth
+spacetimedb/module/example/basic
 spacetimedb/module/example/rich
 spacetimedb/session
 spacetimedb/tunnel

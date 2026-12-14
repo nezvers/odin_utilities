@@ -205,7 +205,7 @@ test_a_module_in_odin_with_keys_indexes_and_a_schedule :: proc(t: ^testing.T) {
     testing.expect(t, schema.ok && schema.status == 200)
     source, generated := GenerateSource(string(schema.body), {}, context.temp_allocator)
     testing.expect(t, generated)
-    for wanted in ([]string{"Team :: enum u8", "Position :: struct", "path: []Position", "target: Maybe(Position)", "FindUnitByTeam ::", "CallSpawnUnit :: proc(connection: ^st.Connection, team: Team, at: Position)"}) {
+    for wanted in ([]string{"Team :: enum u8", "Position :: struct", "path: []Position", "target: Maybe(Position)", "FindUnitByTeam ::", "FindBoardByName :: proc(cache: ^st.Cache, tables: Tables, name: string) -> (row: Board, found: bool)", "CallSpawnUnit :: proc(connection: ^st.Connection, team: Team, at: Position)"}) {
         testing.expectf(t, strings.contains(source, wanted), "the generated code has %s", wanted)
     }
 

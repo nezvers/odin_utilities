@@ -55,3 +55,9 @@ ReadIdentity :: bsatn.ReadIdentity
 ReadConnectionId :: bsatn.ReadConnectionId
 IdentityHex :: bsatn.IdentityHex
 IdentityFromHex :: bsatn.IdentityFromHex
+
+ScheduleAt :: bsatn.ScheduleAt
+ReadScheduleAt :: bsatn.ReadScheduleAt
+WriteScheduleAt :: bsatn.WriteScheduleAt
+WriteValue :: bsatn.WriteValue
+ReadValue :: bsatn.ReadValue

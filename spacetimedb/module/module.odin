@@ -37,6 +37,8 @@ package spacetimedb_module
 //     position: module.ColumnType = module.TypeAddStruct(m, "Position", {{"x", .F32, nil}, {"y", .F32, nil}})
 //     module.TableAdd(m, "unit", {{"id", .U64, nil}, {"team", team, nil}, {"at", position, nil}, {"path", .ARRAY, position}}, public = true)
 //
+// Tables, types and arguments can be described by Odin types instead (typed.odin), which also writes and reads the rows.
+//
 // In a row an enum is one byte, the number of its variant (`bsatn.WriteTag`, `bsatn.ReadTag`), and a struct is its fields one after the other.
 // A table can have a primary key, unique columns, an automatic increment column, btree indexes and a scheduled reducer (`TableOptions`); rows are read and deleted by an index (`TableFind`,
 // `TableDeleteBy`, `TableUpdate`) and deleted by value (`TableDelete`).
@@ -164,6 +166,7 @@ TypeDef :: struct {
     columns: [MAX_COLUMNS]Column,   // of a struct
     variants: [MAX_VARIANTS]string, // of an enum
     count: int,                     // of the columns or the variants
+    id: typeid,                     // of the Odin type it was made from (typed.odin), nil for one added by hand
 }
 
 ReducerDef :: struct {
@@ -630,8 +633,9 @@ TableInsert :: proc(table: Table, row: []u8) -> string {
     return message
 }
 
-// The same, and the row as it was stored: the automatic increment column holds the number the database gave. The slice is the row buffer of the module, good until the next table call.
-TableInsertRow :: proc(table: Table, row: []u8) -> (stored: []u8, message: string) {
+// The same, and what the database generated: the number it gave the automatic increment column, as BSATN of that column alone (empty for a table without one; the host does not send the
+// rest of the row back). The slice is the row buffer of the module, good until the next table call.
+TableInsertRow :: proc(table: Table, row: []u8) -> (generated: []u8, message: string) {
     id, found := tableId(table)
     if !found { return nil, "no such table" }
     if len(row) > len(row_buffer) { return nil, "the row is too big" }
