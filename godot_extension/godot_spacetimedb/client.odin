@@ -3,6 +3,8 @@ package godot_spacetimedb
 // The object that GDScript holds: one connection to a SpacetimeDB database and the events that came from it. Everything is polled: the script calls `poll()` from `_process`, then reads the
 // events one after the other with `next_event()` and the `event_*` getters. No thread, no callback from the network into Godot, so nothing here runs when the game is not asking.
 //
+// A table that `cache_table` names is also kept in a row cache: its changes come as INSERT, UPDATE and DELETE (an update with the old row), and its rows can be asked for at any time.
+//
 // Rows travel as hex text: the BSATN bytes of a row (or of the arguments of a reducer) written in hexadecimal. In GDScript `hex.hex_decode()` gives a PackedByteArray and
 // `bytes.hex_encode()` goes back. (A PackedByteArray in both directions is on the list in TODO.md.)
 
@@ -21,6 +23,7 @@ EventKind :: enum i64 {
     SUBSCRIPTION_ERROR = 6,     // `event_text`
     DISCONNECTED = 7,           // the socket was lost; poll() reconnects with the same token
     RECONNECTED = 8,            // it came back: the subscriptions are applied again (their rows come as INSERT events again: clear what you keep)
+    UPDATE = 9,                 // of a cached table with a key: `event_table`, `event_row` is the new row, `event_old_row_bytes` what it was
 }
 
 Span :: struct {
@@ -31,12 +34,28 @@ Event :: struct {
     kind: EventKind,
     request: u32,
     ok: bool,
-    table, row, text: Span,
+    table, row, old, text: Span,
 }
 
 CLIENT_BUFFER :: 1 << 20        // the biggest message the connection can take (the first answer of a subscription is the largest)
 
+// The row cache holds this much; what does not fit is reported as a SUBSCRIPTION_ERROR
+CACHE_ROWS :: 1 << 15
+CACHE_BYTES :: 4 << 20
+CACHE_TABLES :: 64
+
+RowCache :: struct {
+    cache: spacetimedb.Cache,
+    slots: [CACHE_ROWS]spacetimedb.CacheSlot,
+    buckets: [CACHE_ROWS]i32,
+    bytes: [CACHE_BYTES]u8,
+    events: [CACHE_ROWS]spacetimedb.CacheEvent,
+    tables: [CACHE_TABLES]spacetimedb.CacheTable,
+    reported: bool,             // that rows did not fit
+}
+
 Client :: struct {
+    rows: ^RowCache,            // made by the first cache_table
     object: rawptr,             // the engine object (the Node flavour emits signals through it)
     connection: spacetimedb.Connection,
     open: bool,
@@ -52,6 +71,10 @@ Client :: struct {
 
 clientFree :: proc(client: ^Client) {
     if client.open { spacetimedb.ConnectionClose(&client.connection) }
+    if client.rows != nil {
+        for table in client.rows.tables[:client.rows.cache.table_count] { delete(table.name) }
+        free(client.rows)
+    }
     delete(client.receive)
     delete(client.message)
     delete(client.inflate)
@@ -120,6 +143,7 @@ clientOpen :: proc(client: ^Client, host: string, port: int, database: string, t
     client.open = spacetimedb.ConnectionOpen(&client.connection, config, client.receive, client.message)
     client.error = client.connection.error
     client.next_set = 0
+    forgetRows(client)
     clear(&client.events)
     client.current = -1
     return client.open
@@ -129,6 +153,82 @@ clientClose :: proc(client: ^Client) {
     if client.open {
         spacetimedb.ConnectionClose(&client.connection)
         client.open = false
+    }
+}
+
+// Keeps the rows of a table. `key_size` is the bytes of its primary key at the start of a row (a u64 id: 8), 0 when it has none or its size varies: a changed row then comes as a DELETE and
+// an INSERT. Call it before subscribing to the table, else the rows that came earlier are not in the cache.
+clientCacheTable :: proc(client: ^Client, name: string, key_size: int) -> bool {
+    if client.rows == nil {
+        client.rows = new(RowCache)
+        rows: ^RowCache = client.rows
+        spacetimedb.CacheInit(&rows.cache, {slots = rows.slots[:], buckets = rows.buckets[:], bytes = rows.bytes[:], events = rows.events[:], tables = rows.tables[:]})
+    }
+    if spacetimedb.CacheTableFind(&client.rows.cache, name) >= 0 { return true }
+    if client.rows.cache.table_count >= CACHE_TABLES || key_size < 0 { return false }
+    return spacetimedb.CacheTableAdd(&client.rows.cache, strings.clone(name), key_size) >= 0
+}
+
+@(private)
+forgetRows :: proc(client: ^Client) {
+    if client.rows == nil { return }
+    spacetimedb.CacheClear(&client.rows.cache)
+    client.rows.reported = false
+}
+
+@(private)
+cachedTable :: proc(client: ^Client, name: string) -> int {
+    return spacetimedb.CacheTableFind(&client.rows.cache, name) if client.rows != nil else -1
+}
+
+clientRowCount :: proc(client: ^Client, table: string) -> int {
+    index: int = cachedTable(client, table)
+    return spacetimedb.CacheCount(&client.rows.cache, index) if index >= 0 else 0
+}
+
+// The row of a cached table whose key (or, without one, whole row) is `key`; it points into the cache and is good until the next poll
+clientRow :: proc(client: ^Client, table: string, key: []u8) -> (row: []u8, found: bool) {
+    index: int = cachedTable(client, table)
+    if index < 0 { return nil, false }
+    return spacetimedb.CacheFind(&client.rows.cache, index, key)
+}
+
+// Every row of a cached table, as clientRow gives them
+clientRows :: proc(client: ^Client, table: string, allocator := context.temp_allocator) -> [][]u8 {
+    index: int = cachedTable(client, table)
+    if index < 0 { return nil }
+    result: [][]u8 = make([][]u8, spacetimedb.CacheCount(&client.rows.cache, index), allocator)
+    it: spacetimedb.CacheIterator = {table = index}
+    count: int
+    for row in spacetimedb.CacheNext(&client.rows.cache, &it) {
+        if count < len(result) { result[count] = row }
+        count += 1
+    }
+    return result
+}
+
+// Puts the message into the cache and makes the events of what changed there
+@(private)
+cacheMessage :: proc(client: ^Client, message: spacetimedb.ServerMessage) {
+    if client.rows == nil { return }
+    rows: ^RowCache = client.rows
+    spacetimedb.CacheClearEvents(&rows.cache)
+    spacetimedb.CacheApply(&rows.cache, message)
+    for change in spacetimedb.CacheEvents(&rows.cache) {
+        event: Event = {table = keep(client, transmute([]u8)rows.cache.tables[change.table].name), row = keepHex(client, change.row)}
+        switch change.kind {
+        case .INSERT: event.kind = .INSERT
+        case .DELETE: event.kind = .DELETE
+        case .UPDATE:
+            event.kind = .UPDATE
+            event.old = keepHex(client, change.old)
+        }
+        append(&client.events, event)
+    }
+    if (rows.cache.failed || rows.cache.events_dropped) && !rows.reported {
+        rows.reported = true
+        client.error = "the row cache is full: rows are missing"
+        append(&client.events, Event{kind = .SUBSCRIPTION_ERROR, text = keep(client, transmute([]u8)client.error)})
     }
 }
 
@@ -171,7 +271,10 @@ clientPoll :: proc(client: ^Client) -> int {
     }
     if client.connection.dropped {
         append(&client.events, Event{kind = .DISCONNECTED, text = keep(client, transmute([]u8)client.connection.error)})
-        if spacetimedb.ConnectionMaintain(&client.connection) { append(&client.events, Event{kind = .RECONNECTED}) }
+        if spacetimedb.ConnectionMaintain(&client.connection) {
+            forgetRows(client)          // the subscriptions bring them again
+            append(&client.events, Event{kind = .RECONNECTED})
+        }
     }
     return len(client.events)
 }
@@ -183,14 +286,17 @@ eventsOfMessage :: proc(client: ^Client, message: spacetimedb.ServerMessage) {
         hex: [64]u8
         append(&client.events, Event{kind = .CONNECTED, text = keep(client, transmute([]u8)spacetimedb.IdentityHex(value.identity, hex[:]))})
     case spacetimedb.SubscribeApplied:
+        cacheMessage(client, message)
         for table in value.rows.tables { rowEvents(client, .INSERT, table.table, table.rows) }
         append(&client.events, Event{kind = .SUBSCRIBED, request = value.request_id})
     case spacetimedb.SubscribeBatchApplied:
+        cacheMessage(client, message)
         for result in value.results {
             for table in result.rows.tables { rowEvents(client, .INSERT, table.table, table.rows) }
         }
         append(&client.events, Event{kind = .SUBSCRIBED, request = value.request_id})
     case spacetimedb.TransactionUpdate:
+        cacheMessage(client, message)
         updateEvents(client, value)
     case spacetimedb.ReducerResult:
         event: Event = {kind = .REDUCER, request = value.request_id, ok = value.outcome == .OK || value.outcome == .OK_EMPTY}
@@ -203,6 +309,7 @@ eventsOfMessage :: proc(client: ^Client, message: spacetimedb.ServerMessage) {
         case .OK, .OK_EMPTY:
         }
         append(&client.events, event)
+        cacheMessage(client, message)
         if value.outcome == .OK { updateEvents(client, value.update) }
     case spacetimedb.SubscriptionError:
         append(&client.events, Event{kind = .SUBSCRIPTION_ERROR, request = value.request_id, text = keep(client, transmute([]u8)value.error)})
@@ -222,6 +329,7 @@ updateEvents :: proc(client: ^Client, update: spacetimedb.TransactionUpdate) {
 
 @(private)
 rowEvents :: proc(client: ^Client, kind: EventKind, table: string, rows: spacetimedb.RowList) {
+    if cachedTable(client, table) >= 0 { return }      // its events come from the cache
     for i in 0 ..< spacetimedb.RowListCount(rows) {
         append(&client.events, Event{kind = kind, table = keep(client, transmute([]u8)table), row = keepHex(client, spacetimedb.RowListRow(rows, i))})
     }
