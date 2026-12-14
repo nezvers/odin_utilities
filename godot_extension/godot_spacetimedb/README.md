@@ -120,11 +120,22 @@ func _process(_delta):
 ```
 | Method | |
 |---|---|
+| `set_relays(names, public_too)` | relays of your own instead of the public ones, see below |
 | `set_server_folder(folder)` | where the two programs of the server are, for an exported game that ships them ("": the built ones of the library) |
 | `host(root, database, module, name, port, flags) -> bool`, `join(code, database, name, flags) -> bool`, `leave()` | a host starts its server (a second or two); `error()` says why a call failed; close the client before `leave()` |
 | `update()`, `is_ready()`, `failed()`, `endpoint_host()`, `endpoint_port()`, `database()` | once a frame; where the game connects |
 | `invite()`, `room()`, `reply()`, `needs_reply()`, `relay_ready()`, `accept_reply(text) -> bool`, `guests()`, `notice()`, `stage()` | the codes: a host gives out the invite (or the room name with the relay); a guest of an invite with no relay sends its reply back and the host accepts it. `stage()`: 0 idle, 1 gathering, 2 relay, 3 finding a room, 4 ready, 5 connected, 6 failed |
 | `code_kind(text)` (0 empty, 1 not a code, 2 invite, 3 reply, 4 room), `code_from(text)` | what a pasted text is, before anything starts |
+
+### Your own relay
+With the free relay flag the traffic of players who cannot reach each other goes through Tailscale's public relays, which are not yours to count on. `set_relays("derp.example.com, other.example.org:8443", false)` before `host` and `join` (the same list in both) takes relays of your own instead:
+
+- A host tries all of them at once (at most 8) and takes the first that answers. The invite code names it, so a guest with a code needs no list.
+- A room name carries a number above 100, the place of the relay in the list: a guest who joins by room name needs the same list in the same order.
+- None answers: with `public_too` a public relay is taken; else the host has no relay (`notice()` says so) and a friend sends back a reply code.
+- A relay of your own is not replaced by another while a game runs; when it goes down, players who connect through it wait for it.
+
+A relay is Tailscale's open source `derper` on a server with a public address and a domain name (it needs ports 443 and 80 and gets its certificate itself): `go install tailscale.com/cmd/derper@latest`, then `derper --hostname=derp.yourdomain.example`, and the game says `set_relays("derp.yourdomain.example", false)`. It accepts anybody by default.
 
 `SpacetimeDBLobbyNode` is the same class as a Node: add it to the tree and it updates itself every frame (no `update()` call) and leaves when it leaves the tree; `arena_project/test_lobby_node.gd` reacts to the signals only.
 

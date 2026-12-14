@@ -45,6 +45,8 @@ Arena :: struct {
     game: ^game_lib.Game,
     name: string,                       // heap copy
     server_folder: string,              // heap copy, "" for the built server of the library
+    relays: string,                     // heap copy, the game's own relays ("": the public ones)
+    relays_or_public: bool,
     snapshot: [SNAPSHOT_MAX]u8,
     picked_up: int,
     object: rawptr,                     // the engine object, for the signals of the Node flavour
@@ -99,7 +101,7 @@ arenaHost :: proc(arena: ^Arena, name: string, root: string, port: int, flags: i
     arena.name = strings.clone(name if name != "" else "player")
     options: session.HostOptions = {
         root = root if root != "" else "arena_server", port = port, name = arena.name, database = ARENA_DATABASE,
-        module_path = module if module != "" else spacetimedb.FixturePath("arena-odin"), server_folder = arena.server_folder,
+        module_path = module if module != "" else spacetimedb.FixturePath("arena-odin"), server_folder = arena.server_folder, relays = arena.relays, relays_or_public = arena.relays_or_public,
         internet = flags & FLAG_P2P != 0 && flags & FLAG_INTERNET != 0,
         derp = flags & FLAG_P2P != 0 && flags & FLAG_RELAY != 0,
         loopback = flags & FLAG_LOOPBACK != 0,
@@ -116,7 +118,7 @@ arenaHost :: proc(arena: ^Arena, name: string, root: string, port: int, flags: i
 arenaJoin :: proc(arena: ^Arena, code: string, name: string, flags: int) -> bool {
     arenaLeave(arena)
     arena.name = strings.clone(name if name != "" else "player")
-    if !session.LobbyJoin(&arena.lobby, code, ARENA_DATABASE, {name = arena.name, internet = flags & FLAG_INTERNET != 0, loopback = flags & FLAG_LOOPBACK != 0}) {
+    if !session.LobbyJoin(&arena.lobby, code, ARENA_DATABASE, {name = arena.name, relays = arena.relays, internet = flags & FLAG_INTERNET != 0, loopback = flags & FLAG_LOOPBACK != 0}) {
         arenaFail(arena)
         return false
     }
@@ -211,6 +213,7 @@ arenaBind :: proc(instance: rawptr, object: rawptr) {
 arenaDestroy :: proc(instance: rawptr) {
     arenaLeave(arenaOf(instance))
     delete(arenaOf(instance).server_folder)
+    delete(arenaOf(instance).relays)
     free(instance)
 }
 
@@ -225,6 +228,13 @@ arena_methods := [?]ge.Method{
             arena: ^Arena = arenaOf(instance)
             delete(arena.server_folder)
             arena.server_folder = strings.clone(string(a[0].text))
+            return {}
+        }},
+        // set_relays(names, public_too): relays of your own, as for SpacetimeDBLobby. Before `host` and `join`.
+        {"set_relays", {.STRING, .BOOL}, .NONE, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
+            arena: ^Arena = arenaOf(instance)
+            delete(arena.relays)
+            arena.relays, arena.relays_or_public = strings.clone(string(a[0].text)), a[1].number != 0
             return {}
         }},
         // join(code, name, flags): `code` is an invite code or a room name
