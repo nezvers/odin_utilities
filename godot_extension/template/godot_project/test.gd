@@ -143,7 +143,25 @@ func _init() -> void:
 	_check(failures, counter.echo(Vector2(1, 2)) == Vector2(1, 2) and counter.echo(Vector3(1, 2, 3)) == Vector3(1, 2, 3), "echo of vectors")
 	_check(failures, counter.echo(PackedColorArray([Color(1, 0, 0, 1)])) == PackedColorArray([Color(1, 0, 0, 1)]), "echo of a packed array")
 	_check(failures, counter.echo({"a": {"b": [1, 2]}}) == {"a": {"b": [1, 2]}}, "echo of nested Dictionaries")
-	_check(failures, counter.echo(Callable()) == null, "a type that is not read out of a Variant (Callable) comes as nil")
+	var twice_fn := func(x: int) -> int: return x * 2
+	_check(failures, counter.echo(twice_fn).call(21) == 42 and counter.echo([twice_fn])[0].call(4) == 8, "a Callable through a Variant and inside an Array")
+	_check(failures, counter.call_each([twice_fn, "no", twice_fn, {"k": 1}]) == 4, "the Callables of an Array are called: %s" % [counter.call_each([twice_fn, "no", twice_fn])])
+	var rung := []
+	var bells := Node.new()
+	_check(failures, counter.connect_each([bells.renamed, 5, bells.tree_entered], func() -> void: rung.append(1)) == 2, "the Signals of an Array are connected")
+	bells.renamed.emit()
+	_check(failures, rung.size() == 1 and counter.echo([bells.renamed])[0] == bells.renamed, "a Signal inside an Array comes back")
+	bells.free()
+	# the copies the library makes of what is inside an Array are given back: the lambda holds `held` only as long as GDScript holds the lambda
+	var watched := RefCounted.new()
+	var before := watched.get_reference_count()
+	_hold_and_call(counter, watched)
+	var after := watched.get_reference_count()
+	_check(failures, after == before, "a Callable read from an Array is released: %s then %s" % [before, after])
+	# a call that goes back into the extension keeps the outer call's memory
+	var outer: Array = [11, "twelve", [13]]
+	var calls_back := func() -> void: counter.double_all([9, 9, 9, 9, 9, 9, 9, 9])
+	_check(failures, counter.after_call(outer, calls_back) == outer, "a nested call keeps the arguments of the outer one: %s" % [counter.after_call(outer, calls_back)])
 	var area2 := Area2D.new()
 	var rid: RID = counter.body_rid(area2)
 	_check(failures, rid.is_valid() and rid == area2.get_rid(), "a RID result of a generated wrapper: %s" % [rid])
@@ -257,3 +275,9 @@ func _double(x: int) -> int:
 
 func _keep_probe(counter: Counter, probe: RefCounted) -> void:
 	counter.on_total(func(x: int) -> int: return probe.get_reference_count())
+
+
+# a function of its own: GDScript keeps temporaries alive until the function they are made in returns
+func _hold_and_call(counter: Object, held: RefCounted) -> void:
+	counter.call_each([func(_x: int) -> int: return 1 if held else 0])
+	counter.echo([func() -> void: held.get_reference_count()])

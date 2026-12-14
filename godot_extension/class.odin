@@ -76,7 +76,7 @@ ValueKind :: enum u8 {
     PROJECTION,             // `floats32`: four columns of four numbers
     STRING_NAME,            // a StringName: its text in `text`
     NODE_PATH,              // a NodePath: its text in `text`
-    CALLABLE,               // a Callable (a lambda or a method of GDScript): `callable`, call it with `CallableCall`. An argument is yours until the call returns: keep it with `CallableCopy`
+    CALLABLE,               // a Callable (a lambda or a method of GDScript): `callable`, call it with `CallableCall`. Yours until the call from Godot returns (also one read out of an Array or a Variant): keep it with `CallableCopy`
     RID,                    // a handle of an engine server (a body of PhysicsServer2D, a canvas item ...): its 64 bits in `number`, 0 is the empty one
     SIGNAL,                 // a Signal of an object: `signal`, use it with `SignalConnect` and `SignalEmit`. Ownership as for CALLABLE (`SignalCopy` to keep)
     PACKED_VECTOR4S,        // a PackedVector4Array: `floats32`, x, y, z, w
@@ -419,7 +419,6 @@ callMethod :: proc "c" (userdata: rawptr, instance: GdInstance, args: [^]rawptr,
         error.error, error.expected = .TOO_FEW_ARGUMENTS, i32(len(method.arguments))
         return
     }
-    values: [MAX_ARGUMENTS]Value
     for kind, i in method.arguments {
         variant: ^GdVariant = cast(^GdVariant)args[i]
         // null is a NIL Variant: it is an object argument too (`child = null`)
@@ -427,6 +426,12 @@ callMethod :: proc "c" (userdata: rawptr, instance: GdInstance, args: [^]rawptr,
             error.error, error.argument, error.expected = .INVALID_ARGUMENT, i32(i), i32(variantTypeOf(kind))
             return
         }
+    }
+    scope: CallScope = callBegin()
+    defer callEnd(scope)
+    values: [MAX_ARGUMENTS]Value
+    for kind, i in method.arguments {
+        variant: ^GdVariant = cast(^GdVariant)args[i]
         switch kind {
         case .INT:
             gd.to_int(&values[i].number, variant)
@@ -530,7 +535,6 @@ callMethod :: proc "c" (userdata: rawptr, instance: GdInstance, args: [^]rawptr,
     case .RID: gd.type_from[GdVariantType.RID](result, &answer.number)
     case .SIGNAL: gd.type_from[GdVariantType.SIGNAL](result, &answer.signal)
     }
-    free_all(context.temp_allocator)
 }
 
 // The native call: the arguments and the result are the engine's own types
@@ -538,6 +542,8 @@ callMethod :: proc "c" (userdata: rawptr, instance: GdInstance, args: [^]rawptr,
 ptrCallMethod :: proc "c" (userdata: rawptr, instance: GdInstance, args: [^]rawptr, result: rawptr) {
     context = defaultContext()
     method: ^Method = cast(^Method)userdata
+    scope: CallScope = callBegin()
+    defer callEnd(scope)
     values: [MAX_ARGUMENTS]Value
     for kind, i in method.arguments {
         switch kind {
@@ -615,7 +621,6 @@ ptrCallMethod :: proc "c" (userdata: rawptr, instance: GdInstance, args: [^]rawp
         gd.signal_copy(result, raw_data(arguments[:]))
     case .RID: (cast(^i64)result)^ = answer.number
     }
-    free_all(context.temp_allocator)
 }
 
 @(private)
@@ -881,8 +886,9 @@ callVirtual :: proc "c" (instance: GdInstance, name: ^GdStringName, call_data: r
     virtual: ^Virtual = cast(^Virtual)call_data
     delta: f64
     if args != nil { delta = (cast(^f64)args[0])^ }       // `_process` and `_physics_process` are the ones with an argument
+    scope: CallScope = callBegin()
+    defer callEnd(scope)
     virtual.call(instance, delta)
-    free_all(context.temp_allocator)
 }
 
 @(private)
