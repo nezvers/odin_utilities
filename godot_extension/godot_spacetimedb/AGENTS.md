@@ -4,6 +4,7 @@ What is not obvious from the code of this library. The rules that hold for every
 
 ## Files
 - This is the example and first user of `../` (odin_utilities/gdextension: interface, classes, adapters; read its AGENTS.md for the Godot side).
+- `gdscript/` (+ `tool/generate`): GDScript from the version 9 schema, its own reading of the JSON (the generator of `spacetimedb` writes Odin). Classes are `<Type>Data` so none hides a class of Godot; `TAKEN` lists the names to avoid. Inner classes reach the helpers through the inner class `_Io` (they cannot call static functions of the outer script). That the output runs is checked in `godot_test` (module `rich`, `test_project/test_typed.gd`, the written `generated_db.gd` is git ignored).
 - `client.odin`: `Client` (one `spacetimedb.Connection`, an event list, the bytes of the events copied per poll). No Godot types here, so it can be tested and reused.
 - `entry.odin`: `spacetimedb_entry` (the `entry_symbol`) and the class `SpacetimeDBClient : RefCounted` as a table of methods (name, argument kinds, result kind, an Odin proc on `ge.Value`s). To add a method add a row.
 - `SpacetimeDBClientNode` (in `entry.odin`): the Node flavour of the client, one `client_methods` table for both. Its `_process` polls and emits the events as signals (`clientEmitEvents`); `poll`/`next_event` on it would steal events. `test_project/test_node.gd` runs against the server of the first integration test.

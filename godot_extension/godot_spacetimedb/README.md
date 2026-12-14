@@ -7,6 +7,8 @@ Run from this folder.
 ```sh
 odin build . -build-mode:dll -out:<project>/bin/godot_spacetimedb.dll  # the extension (.so on Linux, .dylib on macOS)
 odin test godot_test -strict-style -vet                                # needs Godot 4.4 in PATH and a SpacetimeDB server
+odin run tool/generate -- --server 127.0.0.1:3000 --database chat --out <project>/db.gd      # a typed GDScript API for a database
+odin test gdscript -strict-style -vet                                  # the generator
 ```
 
 A Godot 4 GDExtension written in Odin (a sub library of `odin_utilities/gdextension`) that connects a game to a SpacetimeDB database (`odin_utilities/spacetimedb`). GDScript gets a class, `SpacetimeDBClient`, that it polls from `_process` (or its Node flavour `SpacetimeDBClientNode` that polls itself and emits signals): no thread, no callback from the network into Godot.
@@ -51,6 +53,31 @@ client.open("127.0.0.1", 3000, "mygame", "")
 client.subscribe("SELECT * FROM person")
 ```
 Signals: `connected(identity)`, `row_inserted(table, row)`, `row_deleted(table, row)` (an update is a delete and an insert of the same key), `subscribed(request)`, `reducer_result(request, ok, error)`, `subscription_error(text)`, `disconnected(text)`, `reconnected` (the rows of the subscriptions come again: clear what you keep).
+
+## A typed API from the schema
+The calls above pass bytes. `tool/generate` writes a GDScript for one database, from a running server (`--server`, `--database`) or a saved schema (`--schema file.json`, version 9), so a script uses names and values:
+
+```gdscript
+const Db := preload("res://db.gd")
+
+Db.subscribe_all(client)                                                # every public table and view
+Db.create_player(client, "Ada", 3, ["a"])                               # a reducer; the request id
+Db.spawn_unit(client, Db.TeamData.BLUE, position)                       # position: a Db.PositionData
+var row = Db.decode_row(client.event_table(), client.event_row_bytes())  # on an INSERT or DELETE: a Db.PlayerData, row.name, row.level
+```
+With the Node flavour: `client.row_inserted.connect(func(table, bytes): var row = Db.decode_row(table, bytes))`.
+
+| In the schema | In the script |
+|---|---|
+| a struct `Player` | `class PlayerData` with its fields, `from_bytes`, `encode` |
+| an enum `Team` without values | `enum TeamData { RED, BLUE }`, a field of it is an `int` |
+| an enum with values `Shape` | `class ShapeData`: `tag` (`ShapeData.CIRCLE`), `value`; `ShapeData.of(tag, value)` |
+| integers, floats, `String` | `int` (a `u64` above the signed range wraps), `float`, `String` |
+| `Identity`, 128 and 256 bit values, `Vec<u8>` | `PackedByteArray` |
+| other vectors, options | `Array`, the value or `null` |
+| `Timestamp`, `TimeDuration`, `ScheduleAt` | `int` microseconds, `ScheduleAt` |
+
+A field, argument or reducer whose name GDScript already uses gets a `_` behind it (`class_`, `get_`). Lifecycle and scheduled reducers have no function, and procedures are not generated (the client cannot call them yet). Generate again when the module changes.
 
 ## Build and test
 - `odin build . -build-mode:dll -out:<project>/bin/godot_spacetimedb.dll` (Linux `.so`, macOS `.dylib`), and a `.gdextension` file next to it: `test_project/spacetimedb.gdextension` is the model (`entry_symbol = "spacetimedb_entry"`, Godot 4.4 or newer).

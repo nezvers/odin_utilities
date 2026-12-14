@@ -3,7 +3,8 @@
 A task starts with `(high)`, `(medium)` (the default) or `(low)`; `(later)` is parked. `odin run tool/todo -- godot_spacetimedb` prints the open ones.
 
 - [x] A class `SpacetimeDBClient` (RefCounted) with open, subscribe, call_reducer, poll and the event getters; tested in headless Godot against a real server
-- [ ] (high) Typed API from the schema: the generator of `spacetimedb` (`tool/generate`) writes a GDScript or Odin class per table and reducer so a script reads `player.name` and calls `move_to(x, y)` instead of decoding hex
+- [x] Typed API from the schema: `tool/generate` writes a GDScript with a class per type and a function per reducer (`gdscript/`), so a script reads `player.name` and calls `Db.move_to(client, x, y)`
+- [ ] (low) Procedures: `call_procedure` in the client and their functions in the generated script
 - [x] `PackedByteArray` in both directions (`call_reducer_bytes`, `event_row_bytes`; the hex versions stay)
 - [x] `SpacetimeDBClientNode`: polls itself, signals `connected`, `row_inserted(table, bytes)`, `row_deleted`, `subscribed`, `reducer_result`, `subscription_error`, `disconnected`, `reconnected`
 - [ ] (medium) The cache of `spacetimedb` inside the client: UPDATE events with the old row, `get_rows(table)` that a script reads without keeping its own copy

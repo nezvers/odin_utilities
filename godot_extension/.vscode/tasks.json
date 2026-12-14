@@ -38,6 +38,18 @@
             "group": "test"
         },
         {
+            "label": "Build SpacetimeDB Generator",
+            "type": "shell",
+            "command": "odin build godot_spacetimedb/tool/generate -strict-style -vet -debug -out:${config:project_name}_generate.exe",
+            "group": "build",
+            "linux": {
+                "command": "odin build godot_spacetimedb/tool/generate -strict-style -vet -debug -out:${config:project_name}_generate.bin"
+            },
+            "osx": {
+                "command": "odin build godot_spacetimedb/tool/generate -strict-style -vet -debug -out:${config:project_name}_generate.bin"
+            }
+        },
+        {
             "label": "Test Example",
             "type": "shell",
             "command": "odin test godot_spacetimedb/godot_test -strict-style -vet",

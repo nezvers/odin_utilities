@@ -52,6 +52,24 @@
             "group": "build"
         },
         {
+            "label": "Build Generator",
+            "type": "shell",
+            "command": "odin build tool/generate -strict-style -vet -debug -out:generate.exe",
+            "group": "build",
+            "linux": {
+                "command": "odin build tool/generate -strict-style -vet -debug -out:generate.bin"
+            },
+            "osx": {
+                "command": "odin build tool/generate -strict-style -vet -debug -out:generate.bin"
+            }
+        },
+        {
+            "label": "Test Generator",
+            "type": "shell",
+            "command": "odin test gdscript -strict-style -vet",
+            "group": "test"
+        },
+        {
             "label": "Open Test Project In Godot",
             "type": "shell",
             "command": "godot --editor --path test_project",
