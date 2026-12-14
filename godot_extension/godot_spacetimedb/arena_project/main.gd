@@ -272,7 +272,10 @@ func _unattended(delta: float) -> void:
 		var seen := PackedStringArray()
 		for player in snapshot["players"]:
 			seen.append("%s %d at %d,%d%s" % [player["name"], player["score"], player["x"], player["y"], " (me)" if player["id"] == snapshot["me"] else ""])
-		print("t %d: %s; %s; %d coins" % [played, GAME_PHASES[snapshot["phase"]], ", ".join(seen), snapshot["coins"].size()])
+		var links := PackedStringArray()
+		for connection in arena.connections():
+			links.append(_connection_text(connection))
+		print("t %d: %s; %s; %d coins; %s" % [played, GAME_PHASES[snapshot["phase"]], ", ".join(seen), snapshot["coins"].size(), "; ".join(links)])
 	if seconds > 0.0 and played >= seconds:
 		print("leaving after ", int(played), " s")
 		get_tree().quit()
@@ -345,6 +348,9 @@ func _update_side() -> void:
 	scoreboard.text = "Scoreboard\n" + "\n".join(lines)
 	var phase: int = snapshot["phase"]
 	game_status.text = GAME_PHASES[phase] if phase < GAME_PHASES.size() else ""
+	if not hosting:
+		for connection in arena.connections():
+			game_status.text += "\n" + _connection_text(connection)
 	host_box.visible = hosting
 	if host_box.visible:
 		var invite_ready := arena.invite() != ""
@@ -354,6 +360,8 @@ func _update_side() -> void:
 		room_button.text = "Copy the room name (" + arena.room() + ")"
 		var guests := arena.guests()
 		friends_label.text = "%d friend%s connected" % [guests, "" if guests == 1 else "s"]
+		for connection in arena.connections():
+			friends_label.text += "\n" + _connection_text(connection)
 		if invite_ready and not arena.relay_ready():
 			accept_edit.get_parent().visible = true
 		else:
@@ -500,6 +508,12 @@ func _column(position_value: Vector2, width: float) -> VBoxContainer:
 	add_child(box)
 	return box
 
+
+# "Deck: 45 ms, direct"
+func _connection_text(connection: Dictionary) -> String:
+	var how: String = {"lan": "same network", "direct": "direct", "relay": "through a relay"}.get(connection.path, connection.path)
+	var ping: String = "..." if connection.ping < 0 else "%d ms" % connection.ping
+	return "%s: %s, %s" % [connection.name, ping, how]
 
 func _label(parent: Control, text: String, font_size: int, color: Color = Color(0.92, 0.92, 0.96)) -> Label:
 	var label := Label.new()
