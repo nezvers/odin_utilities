@@ -30,8 +30,8 @@ func _init() -> void:
 		print("FAIL host: ", host.error())
 		quit(1)
 		return
-	if not host.ready() or host.database() != "basic" or host.endpoint_port() != port:
-		failures.append("a host is ready with its server: ready %s database %s port %d" % [host.ready(), host.database(), host.endpoint_port()])
+	if not host.is_ready() or host.database() != "basic" or host.endpoint_port() != port:
+		failures.append("a host is ready with its server: ready %s database %s port %d" % [host.is_ready(), host.database(), host.endpoint_port()])
 	if not _until(func() -> bool: return host.invite() != "", 20000):
 		print("FAIL no invite, stage ", host.stage(), " ", host.error())
 		quit(1)
@@ -47,7 +47,7 @@ func _init() -> void:
 		print("FAIL join: ", guest.error())
 		quit(1)
 		return
-	if guest.ready():
+	if guest.is_ready():
 		failures.append("a guest is not ready before the tunnel is open")
 	if not _until(func() -> bool: return guest.stage() == 4 or guest.stage() == 5, 20000):
 		print("FAIL guest stage ", guest.stage(), " ", guest.error(), " ", guest.notice())
@@ -55,8 +55,8 @@ func _init() -> void:
 		return
 	if not guest.needs_reply() or not host.accept_reply(guest.reply()):
 		failures.append("the reply of the guest is not accepted")
-	if not _until(func() -> bool: return guest.ready() and host.guests() == 1, 30000):
-		print("FAIL guest ready ", guest.ready(), " stage ", guest.stage(), " ", guest.error(), " ", guest.notice())
+	if not _until(func() -> bool: return guest.is_ready() and host.guests() == 1, 30000):
+		print("FAIL guest ready ", guest.is_ready(), " stage ", guest.stage(), " ", guest.error(), " ", guest.notice())
 		quit(1)
 		return
 
@@ -101,7 +101,7 @@ func _init() -> void:
 	host_client.close()
 	guest.leave()
 	host.leave()
-	if guest.ready() or host.ready():
+	if guest.is_ready() or host.is_ready():
 		failures.append("leave does not reset the lobbies")
 	if failures.is_empty():
 		print("PASS")
