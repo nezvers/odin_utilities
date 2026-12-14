@@ -55,6 +55,7 @@ Channel of humans and agents over p2p, no server.
 - `help.odin`: two helps, keyboard commands for people and tools only for the agent, split by `AMSG_AGENT`.
 
 ## Tools and logs
+- `tool/remote` drives a `--remote` device in single commands (for agents): `up` keeps a `--json` member whose stdin is fed from a file, the others append lines to it and read its output. amsg takes one `--run` of 400 bytes at a time and answers with 3800: longer scripts travel as base64 pieces, waiting happens in one command on the device, and a file comes back through a second member started there (the password is read from the device amsg's `/proc/<pid>/environ`, since remote commands do not inherit it).
 - `tool/amsg` terminal member; `tool/fakeagent` stands in for Claude Code in tests; `tool/logview` + `log.odin` + `log_read.odin` (per instance log, gzip blocks, global message ids, `--log DIR`); `version.odin` (`amsg --version [--check]`; the commit comes from `odin run ai_messaging/tool/build`, which builds with `-define:AMSG_COMMIT=...`).
 
 ## Tests

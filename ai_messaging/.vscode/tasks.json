@@ -69,6 +69,18 @@
             "osx": {
                 "command": "odin build tool/fakeagent -strict-style -vet -out:${config:project_name}_tool_fakeagent.bin -debug"
             }
+        },
+        {
+            "label": "Build Remote",
+            "type": "shell",
+            "command": "odin build tool/remote -strict-style -vet -out:${config:project_name}_tool_remote.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build tool/remote -strict-style -vet -out:${config:project_name}_tool_remote.bin -debug"
+            },
+            "osx": {
+                "command": "odin build tool/remote -strict-style -vet -out:${config:project_name}_tool_remote.bin -debug"
+            }
         }
     ]
 }

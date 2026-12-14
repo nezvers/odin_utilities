@@ -1,0 +1,502 @@
+package main
+
+// Driving a device that gave you remote control through amsg, in single commands that print only what matters (made for agents, fine for people). The device runs
+// `amsg <channel> --name <device> --headless --host --remote <name> ...`; this side keeps one amsg joined (`up`, in the background) and the other commands talk through it.
+//
+//   remote up                            joins and stays (run it in the background)
+//   remote run '<command>'               the output of the command, exit code of the command; a long or multi line one is sent as a script (POSIX device)
+//   remote job <name> '<command>'        starts it on the device and returns at once; its output goes to a log there
+//   remote wait <name> [--for text] [--tail 20] [--timeout 540]
+//                                        until the job ends (or the log has the text): prints the end of the log, exit code of the job, 124 still running
+//   remote put <local> <remote>          a file to the device
+//   remote get <remote> <local>          a file from the device
+//   remote shot <local.png>              wakes the screen and takes a picture of it (Linux desktop: spectacle or grim)
+//   remote down                          leaves
+//
+//   --config FILE (or AMSG_REMOTE=FILE): lines `key = value`; `channel`, `password` and `device` (the member to drive) are needed, `name` (goblin), `derp` (a relay number),
+//   `inbox` (the --dir of the device, for put), `timeout` (the --remote-timeout of the device, 60), `amsg` (the program here). Keep it out of any repository: it has the password.
+//
+// `job`, `wait`, `get`, `shot` and long commands need a POSIX shell on the device; `get` and `shot` also a Linux device whose amsg got the password from AMSG_PASSWORD.
+
+import "core:encoding/base64"
+import "core:encoding/json"
+import "core:fmt"
+import "core:os"
+import "core:strconv"
+import "core:strings"
+import "core:testing"
+import "core:time"
+
+COMMAND_MAX :: 400          // what amsg takes for one --run
+CHUNK :: 300                // of a script's base64 in one command
+STILL_RUNNING :: 124
+
+Config :: struct {
+    channel, password, device, name, derp, inbox, amsg: string,
+    timeout: int,
+    state: string,          // folder of this session, beside the config file
+}
+
+Event :: struct {
+    event, text, name, from, path: string,
+    transfer, size: int,
+    ok, incoming: bool,
+}
+
+main :: proc() {
+    arguments: [dynamic]string
+    config_path: string = os.get_env("AMSG_REMOTE", context.allocator)
+    for i := 1; i < len(os.args); i += 1 {
+        if os.args[i] == "--config" && i + 1 < len(os.args) {
+            i += 1
+            config_path = os.args[i]
+        } else {
+            append(&arguments, os.args[i])
+        }
+    }
+    if len(arguments) == 0 { usage() }
+    if config_path == "" { fail("no config: --config FILE or AMSG_REMOTE") }
+    data, read_error := os.read_entire_file(config_path, context.allocator)
+    if read_error != nil { fail("cannot read %s", config_path) }
+    config, problem := parseConfig(string(data))
+    if problem != "" { fail("%s: %s", config_path, problem) }
+    config.state = fmt.aprintf("%s.state", config_path)
+
+    rest: []string = arguments[1:]
+    switch arguments[0] {
+    case "up":
+        os.exit(serve(&config))
+    case "down":
+        _ = os.write_entire_file(statePath(&config, "down"), "")
+    case "run":
+        if len(rest) != 1 { usage() }
+        code, output := run(&config, rest[0])
+        if output != "" { fmt.println(output) }
+        os.exit(code)
+    case "job":
+        if len(rest) != 2 || !plainName(rest[0]) { usage() }
+        code, output := run(&config, jobScript(rest[0], rest[1]))
+        if code != 0 { fail("could not start: %s", output) }
+        fmt.printfln("started %s", rest[0])
+    case "wait":
+        os.exit(wait(&config, rest))
+    case "put":
+        if len(rest) != 2 { usage() }
+        put(&config, rest[0], rest[1])
+    case "get":
+        if len(rest) != 2 { usage() }
+        get(&config, "", rest[0], rest[1])
+    case "shot":
+        if len(rest) != 1 { usage() }
+        take: string = "kscreen-doctor --dpms on >/dev/null 2>&1; busctl --user call org.freedesktop.ScreenSaver /ScreenSaver org.freedesktop.ScreenSaver SimulateUserActivity >/dev/null 2>&1; sleep 2; f=/tmp/remote_shot.png; rm -f $f; spectacle -b -n -f -o $f >/dev/null 2>&1 || grim $f; sleep 2\n"
+        get(&config, take, "/tmp/remote_shot.png", rest[0])
+    case:
+        usage()
+    }
+}
+
+usage :: proc() -> ! {
+    fmt.eprintln("usage: remote [--config FILE] up | run <command> | job <name> <command> | wait <name> [--for text] [--tail N] [--timeout s] | put <local> <remote> | get <remote> <local> | shot <png> | down")
+    os.exit(2)
+}
+
+fail :: proc(format: string, args: ..any) -> ! {
+    fmt.eprintfln(format, ..args)
+    os.exit(1)
+}
+
+parseConfig :: proc(text: string) -> (config: Config, problem: string) {
+    config = {name = "goblin", amsg = "amsg", timeout = 60}
+    rest: string = text
+    for line in strings.split_lines_iterator(&rest) {
+        trimmed: string = strings.trim_space(line)
+        if trimmed == "" || trimmed[0] == '#' { continue }
+        at: int = strings.index_byte(trimmed, '=')
+        if at < 0 { return config, fmt.tprintf("not `key = value`: %s", trimmed) }
+        key: string = strings.trim_space(trimmed[:at])
+        value: string = strings.trim_space(trimmed[at + 1:])
+        switch key {
+        case "channel":  config.channel = value
+        case "password": config.password = value
+        case "device":   config.device = value
+        case "name":     config.name = value
+        case "derp":     config.derp = value
+        case "inbox":    config.inbox = value
+        case "amsg":     config.amsg = value
+        case "timeout":
+            number, ok := strconv.parse_int(value)
+            if !ok || number < 10 { return config, "timeout is a number of seconds, 10 or more" }
+            config.timeout = number
+        case:
+            return config, fmt.tprintf("unknown key %s", key)
+        }
+    }
+    if config.channel == "" || config.password == "" || config.device == "" { return config, "channel, password and device are needed" }
+    return
+}
+
+statePath :: proc(config: ^Config, file: string) -> string {
+    return fmt.tprintf("%s/%s", config.state, file)
+}
+
+// Joins with an amsg of its own and hands it the lines the other commands add to `in.txt`, until `down`
+serve :: proc(config: ^Config) -> int {
+    if !os.exists(config.state) && os.make_directory_all(config.state) != nil { fail("cannot make %s", config.state) }
+    if connected(config) { fail("already up") }
+    os.remove(statePath(config, "down"))
+    if os.write_entire_file(statePath(config, "in.txt"), "") != nil { fail("cannot write in %s", config.state) }
+    out, out_error := os.open(statePath(config, "out.txt"), {.Write, .Create, .Trunc, .Inheritable}, os.Permissions_Default_File)
+    if out_error != nil { fail("cannot write in %s", config.state) }
+    input, to_amsg, pipe_error := os.pipe()
+    if pipe_error != nil { fail("no pipe") }
+    _ = os.set_env("AMSG_PASSWORD", config.password)
+    _ = os.set_env("AMSG_CONFIG_DIR", statePath(config, "amsg"))
+    command: [dynamic]string
+    append(&command, config.amsg, config.channel, "--name", config.name, "--guest", "--json", "--auto-reconnect", "--dir", statePath(config, "files"))
+    if config.derp != "" { append(&command, "--derp", config.derp) }
+    process, start_error := os.process_start({command = command[:], stdin = input, stdout = out, stderr = out})
+    os.close(input)
+    os.close(out)
+    if start_error != nil { fail("cannot start %s: %v", config.amsg, start_error) }
+    fmt.println("joining; `remote down` ends this")
+    sent: int
+    for {
+        data, _ := os.read_entire_file(statePath(config, "in.txt"), context.temp_allocator)
+        // whole lines only: a command may be half written
+        end: int = strings.last_index_byte(string(data), '\n') + 1
+        if end > sent {
+            os.write_string(to_amsg, string(data[sent:end]))
+            sent = end
+        }
+        // whole or not at all: the other commands read it meanwhile
+        if os.write_entire_file(statePath(config, "alive.new"), fmt.tprintf("%d", time.to_unix_seconds(time.now()))) == nil {
+            _ = os.rename(statePath(config, "alive.new"), statePath(config, "alive"))
+        }
+        if state, error := os.process_wait(process, 0); error == nil && state.exited {
+            fmt.printfln("amsg ended with %d, see %s", state.exit_code, statePath(config, "out.txt"))
+            os.remove(statePath(config, "alive"))
+            return 1
+        }
+        if os.exists(statePath(config, "down")) { break }
+        free_all(context.temp_allocator)
+        time.sleep(100 * time.Millisecond)
+    }
+    os.write_string(to_amsg, "--quit\n")
+    _, _ = os.process_wait(process, 10 * time.Second)
+    _ = os.process_kill(process)
+    os.remove(statePath(config, "alive"))
+    os.remove(statePath(config, "down"))
+    return 0
+}
+
+connected :: proc(config: ^Config) -> bool {
+    // the file is being replaced at this very moment now and then: asked again before the answer is no
+    for _ in 0 ..< 20 {
+        data, error := os.read_entire_file(statePath(config, "alive"), context.temp_allocator)
+        if error == nil {
+            when_, ok := strconv.parse_i64(strings.trim_space(string(data)))
+            if ok { return time.to_unix_seconds(time.now()) - when_ < 10 }
+        }
+        time.sleep(10 * time.Millisecond)
+    }
+    return false
+}
+
+// The events after `seen` bytes of the output of amsg; `seen` moves past the whole lines
+events :: proc(config: ^Config, seen: ^int) -> (list: [dynamic]Event) {
+    list.allocator = context.temp_allocator
+    data, _ := os.read_entire_file(statePath(config, "out.txt"), context.temp_allocator)
+    end: int = strings.last_index_byte(string(data), '\n') + 1
+    if end <= seen^ { return }
+    text: string = string(data[seen^:end])
+    seen^ = end
+    for line in strings.split_lines_iterator(&text) {
+        event: Event
+        if json.unmarshal_string(line, &event, allocator = context.temp_allocator) == nil { append(&list, event) }
+    }
+    return
+}
+
+// Waits (for `up` started just before too) until the device has given remote control; the place in the output after it
+ready :: proc(config: ^Config) {
+    start: time.Tick = time.tick_now()
+    for time.tick_since(start) < 60 * time.Second {
+        if connected(config) {
+            data, _ := os.read_entire_file(statePath(config, "out.txt"), context.temp_allocator)
+            if strings.contains(string(data), "gave you remote control") { return }
+        } else if time.tick_since(start) > 15 * time.Second {
+            fail("not connected: start `remote up` in the background first")
+        }
+        time.sleep(200 * time.Millisecond)
+    }
+    fail("%s did not give remote control within 60 s: is its amsg running?", config.device)
+}
+
+say :: proc(config: ^Config, line: string) {
+    file, error := os.open(statePath(config, "in.txt"), {.Write, .Append})
+    if error != nil { fail("cannot write in %s", config.state) }
+    os.write_string(file, fmt.tprintf("%s\n", line))
+    os.close(file)
+}
+
+// "[run deck] exit 0:\n..." into the exit code and the output
+parseResult :: proc(text, device: string) -> (code: int, output: string, ok: bool) {
+    head: string = fmt.tprintf("[run %s] exit ", device)
+    if !strings.has_prefix(text, head) { return }
+    rest: string = text[len(head):]
+    end: int = strings.index_byte(rest, '\n')
+    first: string = rest[:end] if end >= 0 else rest
+    number, parsed := strconv.parse_int(strings.trim_right(first, ":"))
+    if !parsed { return }
+    return number, rest[end + 1:] if end >= 0 else "", true
+}
+
+// One --run and its answer
+send :: proc(config: ^Config, command: string, seen: ^int, on_event: proc(config: ^Config, event: Event, user: rawptr) = nil, user: rawptr = nil) -> (int, string) {
+    busy_since: time.Tick = time.tick_now()
+    say(config, fmt.tprintf("--run %s %s", config.device, command))
+    start: time.Tick = time.tick_now()
+    for time.tick_since(start) < time.Duration(config.timeout + 20) * time.Second {
+        for event in events(config, seen) {
+            if code, output, ok := parseResult(event.text, config.device); ok {
+                // one command at a time: an earlier one that nobody waits for any more is still running
+                if code < 0 && strings.has_prefix(output, "busy:") && time.tick_since(busy_since) < time.Duration(config.timeout) * time.Second {
+                    if time.tick_since(busy_since) < time.Second { fmt.eprintln("the device still runs an earlier command: waiting for it") }
+                    time.sleep(2 * time.Second)
+                    say(config, fmt.tprintf("--run %s %s", config.device, command))
+                    start = time.tick_now()
+                    continue
+                }
+                return code, strings.clone(output)
+            }
+            if strings.contains(event.text, "the command is too long") || strings.contains(event.text, "nobody is named") { fail("%s", event.text) }
+            if on_event != nil { on_event(config, event, user) }
+        }
+        if !connected(config) { fail("the connection ended") }
+        time.sleep(100 * time.Millisecond)
+    }
+    fail("no answer in %d s", config.timeout + 20)
+}
+
+// The commands that carry `script` over and run it: one when it fits, else its base64 in pieces and the run
+commands :: proc(script: string, id: string) -> (list: [dynamic]string) {
+    list.allocator = context.temp_allocator
+    if len(script) <= COMMAND_MAX && !strings.contains_any(script, "\r\n") {
+        append(&list, script)
+        return
+    }
+    unix, _ := strings.replace_all(script, "\r\n", "\n", context.temp_allocator)
+    encoded: string = base64.encode(transmute([]u8)unix, allocator = context.temp_allocator)
+    file: string = fmt.tprintf("/tmp/remote_%s", id)
+    for at := 0; at < len(encoded); at += CHUNK {
+        append(&list, fmt.tprintf("printf %%s %s %s %s.b64", encoded[at:min(at + CHUNK, len(encoded))], ">" if at == 0 else ">>", file))
+    }
+    append(&list, fmt.tprintf("base64 -d %s.b64 > %s.sh; sh %s.sh; e=$?; rm -f %s.b64 %s.sh; exit $e", file, file, file, file, file))
+    return
+}
+
+run :: proc(config: ^Config, script: string, on_event: proc(config: ^Config, event: Event, user: rawptr) = nil, user: rawptr = nil) -> (code: int, output: string) {
+    ready(config)
+    seen: int
+    events(config, &seen)       // what was there before is not an answer
+    list := commands(script, fmt.tprintf("%d", os.get_pid()))
+    for command, i in list {
+        code, output = send(config, command, &seen, on_event, user)
+        if code != 0 && i + 1 < len(list) { fail("could not carry the script over: %s", output) }
+    }
+    return
+}
+
+plainName :: proc(name: string) -> bool {
+    for c in name {
+        switch c {
+        case 'a' ..= 'z', 'A' ..= 'Z', '0' ..= '9', '-', '_':
+        case: return false
+        }
+    }
+    return name != ""
+}
+
+// For sh
+quoted :: proc(text: string) -> string {
+    inner, _ := strings.replace_all(text, "'", `'\''`, context.temp_allocator)
+    return fmt.tprintf("'%s'", inner)
+}
+
+jobScript :: proc(name, command: string) -> string {
+    return fmt.tprintf(
+        "d=$HOME/.remote_jobs; mkdir -p $d; rm -f $d/%s.exit\ncat > $d/%s.sh <<'REMOTE_EOF'\n%s\nREMOTE_EOF\nsetsid nohup sh -c \"sh $d/%s.sh > $d/%s.log 2>&1; echo \\$? > $d/%s.exit\" >/dev/null 2>&1 </dev/null &\n",
+        name, name, command, name, name, name,
+    )
+}
+
+// The waiting is done on the device, in one command of at most its time limit: no chatter in between
+waitScript :: proc(name, text: string, tail, seconds: int) -> string {
+    found: string = fmt.tprintf("grep -q -F -- %s $d/%s.log && break; ", quoted(text), name) if text != "" else ""
+    return fmt.tprintf(
+        "d=$HOME/.remote_jobs; [ -f $d/%s.sh ] || {{ echo 'no such job'; exit 3; }}\ni=0; while [ $i -lt %d ]; do [ -f $d/%s.exit ] && break; %ssleep 2; i=$((i+2)); done\nif [ -f $d/%s.exit ]; then echo \"ended $(cat $d/%s.exit)\"; else echo running; fi\ntail -n %d $d/%s.log\n",
+        name, seconds, name, found, name, name, tail, name,
+    )
+}
+
+wait :: proc(config: ^Config, arguments: []string) -> int {
+    name, text: string
+    tail, timeout: int = 20, 540
+    for i := 0; i < len(arguments); i += 1 {
+        switch {
+        case arguments[i] == "--for" && i + 1 < len(arguments):
+            i += 1
+            text = arguments[i]
+        case (arguments[i] == "--tail" || arguments[i] == "--timeout") && i + 1 < len(arguments):
+            number, ok := strconv.parse_int(arguments[i + 1])
+            if !ok || number < 0 { usage() }
+            if arguments[i] == "--tail" { tail = number } else { timeout = number }
+            i += 1
+        case name == "" && plainName(arguments[i]): name = arguments[i]
+        case: usage()
+        }
+    }
+    if name == "" { usage() }
+    step: int = max(2, config.timeout - 10)
+    for left := timeout;; left -= step {
+        code, output := run(config, waitScript(name, text, tail, clamp(left, 0, step)))
+        if code != 0 {
+            fmt.println(output)
+            return 1
+        }
+        first_end: int = strings.index_byte(output, '\n')
+        first: string = output[:first_end] if first_end >= 0 else output
+        rest: string = output[first_end + 1:] if first_end >= 0 else ""
+        ended: bool = strings.has_prefix(first, "ended ")
+        found: bool = text != "" && strings.contains(rest, text)
+        if ended || found || left <= step {
+            fmt.println(output)
+            if ended {
+                number, _ := strconv.parse_int(first[len("ended "):])
+                return number
+            }
+            return 0 if found else STILL_RUNNING
+        }
+    }
+}
+
+// Git Bash turns an argument like /tmp/x into a path of this computer before the program sees it
+rewritten :: proc(remote: string) -> bool {
+    return len(remote) > 2 && remote[1] == ':' && (remote[2] == '/' || remote[2] == '\\')
+}
+
+// A path of the device for sh: `~/` stays the home folder, the rest is taken as written
+remotePath :: proc(path: string) -> string {
+    if strings.has_prefix(path, "~/") { return fmt.tprintf("\"$HOME\"/%s", quoted(path[2:])) }
+    return quoted(path)
+}
+
+put :: proc(config: ^Config, local, remote: string) {
+    if ODIN_OS == .Windows && rewritten(remote) { fail("%s is a path of this computer: in Git Bash put MSYS_NO_PATHCONV=1 before the command, or write ~/...", remote) }
+    if config.inbox == "" { fail("put needs `inbox` (the --dir of the device) in the config") }
+    path, path_error := os.get_absolute_path(local, context.temp_allocator)
+    if path_error != nil { fail("no file %s", local) }
+    ready(config)
+    seen: int
+    events(config, &seen)
+    say(config, fmt.tprintf("--send %s %s", config.device, path))
+    start: time.Tick = time.tick_now()
+    for done := false; !done; {
+        for event in events(config, &seen) {
+            if event.event == "file_done" && !event.incoming {
+                if !event.ok { fail("the file did not arrive: %s", event.text) }
+                done = true
+            }
+        }
+        if time.tick_since(start) > 10 * time.Minute { fail("the device did not take the file") }
+        time.sleep(100 * time.Millisecond)
+    }
+    base: string = path[strings.last_index_any(path, "/\\") + 1:]
+    code, output := run(config, fmt.tprintf("i=0; f=%s/%s; while [ ! -e \"$f\" ] && [ $i -lt 20 ]; do sleep 1; i=$((i+1)); done; mv \"$f\" %s", config.inbox, quoted(base), remotePath(remote)))
+    if code != 0 { fail("%s", output) }
+}
+
+Fetch :: struct {
+    accepted: bool,
+    path:     string,
+}
+
+// A second member on the device sends the file, for the channel of amsg is the only way back that takes more than 3800 bytes
+get :: proc(config: ^Config, before, remote, local: string) {
+    if ODIN_OS == .Windows && rewritten(remote) { fail("%s is a path of this computer: in Git Bash put MSYS_NO_PATHCONV=1 before the command, or write ~/...", remote) }
+    derp: string = fmt.tprintf("--derp %s", config.derp) if config.derp != "" else ""
+    script: string = fmt.tprintf(
+        `%sf=%s; [ -f "$f" ] || {{ echo "no file $f"; exit 3; }}
+p=$PPID; while [ $p -gt 1 ]; do a=$(readlink /proc/$p/exe); case $a in *amsg*) break;; esac; p=$(sed -n 's/^PPid:[^0-9]*//p' /proc/$p/status); done
+pw=$(tr '\0' '\n' < /proc/$p/environ | sed -n 's/^AMSG_PASSWORD=//p'); [ -n "$pw" ] || {{ echo "the amsg of the device has no AMSG_PASSWORD"; exit 4; }}
+t=$(mktemp -d); mkfifo $t/in; AMSG_PASSWORD=$pw AMSG_CONFIG_DIR=$t "$a" %s --name remote_get --guest --json %s < $t/in > $t/out 2>&1 &
+m=$!; exec 3>$t/in
+w() {{ i=0; while [ $i -lt $2 ] && ! grep -q "$1" $t/out; do sleep 1; i=$((i+1)); done; grep -q "$1" $t/out; }}
+w 'gave you remote\|"%s"' 30; sleep 2; echo "--send %s $(realpath "$f")" >&3
+w 'offering the file' 15 && w '"file_done"' %d; e=$?
+[ $e = 0 ] || tail -n 3 $t/out
+echo --quit >&3; wait $m; rm -rf $t; exit $e
+`,
+        before, remotePath(remote), config.channel, derp, config.name, config.name, max(30, config.timeout - 90),
+    )
+    fetch: Fetch
+    code, output := run(config, script, proc(config: ^Config, event: Event, user: rawptr) {
+        fetch: ^Fetch = (^Fetch)(user)
+        if event.event == "file_offered" && event.from == "remote_get" && !fetch.accepted {
+            say(config, fmt.tprintf("--yes %d", event.transfer))
+            fetch.accepted = true
+        }
+        if event.event == "file_done" && event.incoming && event.ok { fetch.path = strings.clone(event.path) }
+    }, &fetch)
+    if code != 0 { fail("the file could not be fetched: %s", output) }
+    // the last events may follow the end of the command
+    seen: int
+    for i := 0; fetch.path == "" && i < 50; i += 1 {
+        seen = 0
+        for event in events(config, &seen) {
+            if event.event == "file_done" && event.incoming && event.ok { fetch.path = event.path }
+        }
+        time.sleep(200 * time.Millisecond)
+    }
+    if fetch.path == "" { fail("the file did not arrive") }
+    data, read_error := os.read_entire_file(fetch.path, context.temp_allocator)
+    if read_error != nil || os.write_entire_file(local, data) != nil { fail("cannot write %s", local) }
+    os.remove(fetch.path)
+    fmt.printfln("%s (%d bytes)", local, len(data))
+}
+
+@(test)
+test_the_config_and_the_answers :: proc(t: ^testing.T) {
+    config, problem := parseConfig("# a device\nchannel = c\npassword= p = q \ndevice=deck\ntimeout = 900\n")
+    testing.expect_value(t, problem, "")
+    testing.expect_value(t, config.password, "p = q")
+    testing.expect_value(t, config.name, "goblin")
+    testing.expect_value(t, config.timeout, 900)
+    _, problem = parseConfig("channel = c\ndevice = d\n")
+    testing.expect(t, problem != "")
+    code, output, ok := parseResult("[run deck] exit 2:\na\nb", "deck")
+    testing.expect(t, ok && code == 2 && output == "a\nb")
+    code, output, ok = parseResult("[run deck] exit 0", "deck")
+    testing.expect(t, ok && code == 0 && output == "")
+    _, _, ok = parseResult("sent to deck (job 1): the output comes back when it ends", "deck")
+    testing.expect(t, !ok)
+}
+
+@(test)
+test_a_long_script_is_carried_in_pieces_that_fit :: proc(t: ^testing.T) {
+    testing.expect_value(t, len(commands("echo hi", "1")), 1)
+    script: string = strings.repeat("echo 'a line of it'\n", 60, context.temp_allocator)
+    list := commands(script, "7")
+    testing.expect(t, len(list) > 3)
+    for command in list { testing.expect(t, len(command) <= COMMAND_MAX) }
+    encoded: strings.Builder = strings.builder_make(context.temp_allocator)
+    for command in list[:len(list) - 1] {
+        fields: []string = strings.fields(command, context.temp_allocator)
+        strings.write_string(&encoded, fields[2])
+    }
+    decoded, _ := base64.decode(strings.to_string(encoded), allocator = context.temp_allocator)
+    testing.expect_value(t, string(decoded), script)
+    testing.expect(t, plainName("all-tests_1") && !plainName("a b") && !plainName("../x"))
+    testing.expect_value(t, remotePath("~/a b"), `"$HOME"/'a b'`)
+    testing.expect(t, rewritten("C:/Users/x") && !rewritten("/tmp/x") && !rewritten("~/x"))
+}
