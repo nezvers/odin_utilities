@@ -86,15 +86,16 @@ vec3 capture_alias(vec3 value, ivec2 made, ivec2 full) {
 	if (!(c[3] > 0.0)) {
 		return value;
 	}
-	vec2 ratio = vec2(full) / push.size;
-	float centre = (float(made.x) + 0.5) * ratio.x;
-	int row = min(full.y - 1, int((float(made.y) + 0.5) * ratio.y));
-	int green = min(full.x - 1, int(centre));
+	// which pixels are taken, in whole numbers: a float division lands a hair below the edge of a pixel on some GPUs (an exact half on AMD) and takes the one before
+	ivec2 small = ivec2(push.size);
+	int row = min(full.y - 1, (2 * made.y + 1) * full.y / (2 * small.y));
+	int green = min(full.x - 1, (2 * made.x + 1) * full.x / (2 * small.x));
 	int red = green;
 	int blue = green;
 	if (c[5] < 0.5) {
-		red = clamp(int(centre - ratio.x / 3.0), 0, full.x - 1);
-		blue = min(full.x - 1, int(centre + ratio.x / 3.0));
+		// a third of a pixel of the small picture to each side
+		red = min(full.x - 1, (6 * made.x + 1) * full.x / (6 * small.x));
+		blue = min(full.x - 1, (6 * made.x + 5) * full.x / (6 * small.x));
 	}
 	vec3 taken = vec3(camera_point(ivec2(red, row), c[4]).r, camera_point(ivec2(green, row), c[4]).g, camera_point(ivec2(blue, row), c[4]).b);
 	return mix(value, taken, c[3]);
