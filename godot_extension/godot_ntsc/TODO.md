@@ -13,7 +13,7 @@
 - [x] Dirty VCR "20 off": nearly all noise on other pixels (floor 19); the tape's grain and blur and the signal's hue turn fixed on the way
 - [x] Signal + CRT on the test chart was far from the exact picture: not the colours but the tube (glow added in the wrong place and without the signal's colours, light of the two line beam lost, the beam shape of the control instead of the tube style's)
 - [ ] (low) What is left on that chart is fine detail (8 pixel checker rows) and noise: signal + CRT 3.4 to 5.0 blurred against 1.5 to 3.6 for two exact pictures; medium_vhs on the photograph went from 5.2 to 5.5 blurred with the tube fixes
-- [ ] (low) Without the signal stage the deck's colour blur of slow speeds and copies is not drawn
+- [x] (low) The deck's colour blur of slow speeds and copies is drawn, with the signal stage and without
 - [ ] (low) Signal stage leftovers: snow, tracking noise, head switch and edge wave are hand fits; chroma delay downwards, chroma loss of whole lines and comb filters across rows are not drawn
 - [x] GPU cost at 1080p and 4K on an RTX 2070 SUPER (`bench_gpu.tscn`, tables in README)
 - [x] The tape table: from 1.8 ms to 0.25..0.3 ms of CPU a frame (skip of a sticky tape that does not grip, rows shared over 4 threads), the same table bit for bit
