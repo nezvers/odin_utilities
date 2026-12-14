@@ -1,7 +1,7 @@
-//! The shapes of a module that the client has to read besides a plain table: a primary key, a unique column and an index, a view, an event table and a scheduled reducer.
+//! The shapes of a module that the client has to read besides a plain table: a primary key, a unique column and an index, views, procedures, an event table and a scheduled reducer.
 //! `shapes_session_test.odin` publishes it (bin/shapes-rs.wasm, `odin run spacetimedb/tool/setup`, needs Rust).
 
-use spacetimedb::{AnonymousViewContext, ReducerContext, ScheduleAt, Table};
+use spacetimedb::{AnonymousViewContext, ProcedureContext, ReducerContext, ScheduleAt, SpacetimeType, Table};
 use std::time::Duration;
 
 #[spacetimedb::table(accessor = score, public)]
@@ -21,6 +21,35 @@ pub struct Score {
 fn first_team(ctx: &AnonymousViewContext) -> Vec<Score> {
     ctx.db.score().team().filter(1u32).collect()
 }
+
+/// The first score of team 2, when there is one: a view of at most one row
+#[spacetimedb::view(accessor = second_team_first, public)]
+fn second_team_first(ctx: &AnonymousViewContext) -> Option<Score> {
+    ctx.db.score().team().filter(2u32).next()
+}
+
+#[derive(SpacetimeType)]
+pub struct TeamTotal {
+    players: u32,
+    points: u64,
+}
+
+/// What a team has, computed by the module: a procedure answers with a value
+#[spacetimedb::procedure]
+pub fn team_total(ctx: &mut ProcedureContext, team: u32) -> TeamTotal {
+    ctx.with_tx(|tx| {
+        let mut total = TeamTotal { players: 0, points: 0 };
+        for score in tx.db.score().team().filter(team) {
+            total.players += 1;
+            total.points += u64::from(score.points);
+        }
+        total
+    })
+}
+
+/// A procedure that answers with nothing
+#[spacetimedb::procedure]
+pub fn ping(_ctx: &mut ProcedureContext) {}
 
 /// Rows that are told once and not kept
 #[spacetimedb::table(accessor = shout, public, event)]

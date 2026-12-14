@@ -28,10 +28,10 @@ websocket, *subscribes* to queries and receives the changes of the rows it asked
 | BSATN and the websocket protocols v2 and v3 | done | `bsatn.odin`, `protocol.odin` |
 | A client connection a game polls once a frame | done | `connection.odin`, `websocket.odin` |
 | A session that is tested: server, module (Rust and Odin), two clients, rows, updates, an error, the log | done | `spacetimedb_test.odin`, `tool/session` |
-| A client cache (the rows that are subscribed to, by table and key) and typed rows | next | TODO.md |
+| A client cache (the rows that are subscribed to, by table and key) and typed rows | done | `cache.odin` |
 | Modules written in Odin (WebAssembly, the module ABI) | done (tables of primitive columns, reducers, lifecycle, log) | `module/`, `tool/build_module` |
-| Code generation from a schema (row types, reducer calls) | next | TODO.md |
-| The Godot GDExtension (a separate library: `godot_spacetimedb`) | planned | TODO.md |
+| Code generation from a schema (row types, reducer and procedure calls, views) | done (no index lookups yet) | `codegen.odin`, `tool/generate` |
+| The Godot GDExtension (a separate library) | done | `../godot_extension/godot_spacetimedb` |
 
 ## Quick start
 ```
@@ -92,10 +92,10 @@ add :: proc(ctx: ^module.ReducerContext, args: ^bsatn.Reader) -> string {
 Tables with a primary key, unique columns, an auto increment column and btree indexes; identity, timestamp, option and array columns; a reducer by name, lifecycle reducers and scheduled reducers; reads and deletes by an index, updates by a unique key, deletes by value (`module/example/rich`).
 
 ## Is Rust needed?
-No. The server is a release binary that setup downloads, the client is Odin, a module can be Odin (`module/`), and a module is published over HTTP (the CLI is not needed for that). Rust is used for two optional things: the test modules `fixtures/basic-rs` and `fixtures/shapes-rs` (without cargo setup skips them: the session test runs with the Odin module alone, the test of views and event tables is skipped) and building the server from source on a platform that has no release. A module can also be written in C#, TypeScript or C++ with their own toolchains: any `.wasm` that follows the module ABI is published the same way.
+No. The server is a release binary that setup downloads, the client is Odin, a module can be Odin (`module/`), and a module is published over HTTP (the CLI is not needed for that). Rust is used for two optional things: the test modules `fixtures/basic-rs` and `fixtures/shapes-rs` (without cargo setup skips them: the session test runs with the Odin module alone, the tests of views, procedures and event tables are skipped) and building the server from source on a platform that has no release. A module can also be written in C#, TypeScript or C++ with their own toolchains: any `.wasm` that follows the module ABI is published the same way.
 
 ## Code generation
-`odin run tool/generate -- --server 127.0.0.1:3000 --database chat --package game_data --library ../spacetimedb --out game/data.odin` (or `--schema file.json`) writes the row structs with `<Type>Read` / `<Type>Write`, a `Call<Reducer>(&connection, ...)` per reducer, `TablesAdd(&cache)` and `SubscribeAll(&connection, id)`. Then a game does `CacheCollect(&cache, tables.person, PersonRead, people[:])`.
+`odin run tool/generate -- --server 127.0.0.1:3000 --database chat --package game_data --library ../spacetimedb --out game/data.odin` (or `--schema file.json`) writes the row structs with `<Type>Read` / `<Type>Write`, a `Call<Reducer>(&connection, ...)` per reducer, `TablesAdd(&cache)` and `SubscribeAll(&connection, id)`. Then a game does `CacheCollect(&cache, tables.person, PersonRead, people[:])`. A public view is a table of the same kind (`tables.first_team`, read with the reader of its row type). A procedure has a `Call<Procedure>` as well, and `Read<Procedure>Result(result)` reads the `ProcedureResult` with the same request id.
 
 ## A game to try it with
 `arena/` is a small multiplayer game whose world lives in a SpacetimeDB database, with a window on raylib and Karl2D; players find each other with p2p (an invite code, or one code through a free relay) and reach the host's database through `tunnel/`. See `arena/README.md`. The p2p host and join part is generic (`session/`: any module, any database name; `Lobby` is the same in one object), so another game gets friends without a server the same way.
