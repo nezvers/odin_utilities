@@ -37,6 +37,7 @@ HostOptions :: struct {
     room: string,               // with `derp`: the name of the room ("" makes one): friends join by `HostRoom` (name and relay number), no long code. The name is the secret of the room.
     derp: bool,                 // also use a free DERP relay (Tailscale, no account): the invite names it, a guest connects through it with no reply code to send back, even behind strict NATs
     loopback: bool,             // also offer 127.0.0.1: two programs on one computer (tests)
+    break_clients: bool,        // publish a module whose change breaks older game clients over the database of the last session; without it the host fails to start
 }
 
 // Where a connection is, for a window that shows it (and for the loops of `HostStart` / `GuestJoin` that wait for it). The p2p side never blocks: `HostUpdate` / `GuestUpdate` move it on.
@@ -142,7 +143,7 @@ HostBegin :: proc(host: ^Host, options: HostOptions) -> bool {
     // a server that answers its ping may still be starting its database (a start on an existing one replays it): a publish that fails to get through is tried again
     published: st.HttpResult
     for _ in 0 ..< 20 {
-        published = st.DatabasePublish(host.server.endpoint, options.database, module, token, response)
+        published = st.DatabasePublish(host.server.endpoint, options.database, module, token, response, break_clients = options.break_clients)
         if published.ok && published.status < 500 { break }
         time.sleep(300 * time.Millisecond)
     }

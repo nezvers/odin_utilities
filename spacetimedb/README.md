@@ -154,8 +154,8 @@ Reducers that a schedule or the database itself runs (init, connect, disconnect)
 A view can name the column that tells its rows apart, and a client then sees a row that changed as an update, not as one row gone and another one come:
 `module.ViewAddOf(m, "leaders", Board, leaders, anonymous = true, key = "id")`. The generator learns it from the version 10 schema (`--server` reads it; with a saved
 schema add `--schema-v10`). The column has to be the first of the row and of a fixed size for the generated code to use it.
-Adding `key` to a view of a database that is already published breaks its clients, so the server refuses the update: `spacetime publish --break-clients` allows it
-(`DatabasePublish` can only `clear`, which deletes the data). Other modules built before the keys existed update as they are.
+Adding `key` to a view of a database that is already published breaks its clients, so the server refuses the update: `DatabasePublish(..., break_clients = true)`
+(or `HostOptions.break_clients` of a session, or `spacetime publish --break-clients`) allows it and keeps the data. Other modules built before the keys existed update as they are.
 
 ```odin
 module.ViewAddOf(m, "leaders", Board, leaders, anonymous = true)     // rows of the struct the table `board` was made from
