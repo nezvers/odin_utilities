@@ -437,11 +437,68 @@ variantVector3 :: proc "c" (result: ^GdVariant, v: [4]f64) {
     gd.from_vector3(result, &native)
 }
 
+// Callables and Signals read out of Variants (inside an Array or a Dictionary, a Variant argument, a result of the engine) are copies that somebody has to give back: they are kept here and released
+// when the call from Godot that is running ends, like the temp memory the rest of a Value lives in. A call inside a call (a Callable that comes back into the extension) releases only its own.
+MAX_BORROWED :: 256             // at a time and per thread; one more comes as NONE
+
+@(private)
+Borrowed :: struct {
+    type: GdVariantType,
+    value: [2]u64,
+}
+
+@(private, thread_local)
+borrowed: [MAX_BORROWED]Borrowed
+@(private, thread_local)
+borrowed_count: int
+@(private, thread_local)
+call_depth: int
+
+@(private)
+CallScope :: struct {
+    temp: runtime.Arena_Temp,   // of a nested call
+    borrowed: int,
+}
+
+// Around every call from Godot
+@(private)
+callBegin :: proc() -> (scope: CallScope) {
+    if call_depth > 0 { scope.temp = runtime.default_temp_allocator_temp_begin() }
+    scope.borrowed = borrowed_count
+    call_depth += 1
+    return
+}
+
+@(private)
+callEnd :: proc(scope: CallScope) {
+    call_depth -= 1
+    mark: int = scope.borrowed if call_depth > 0 else 0          // the outermost also gives back what was read between calls
+    for borrowed_count > mark {
+        borrowed_count -= 1
+        gd.type_destroy[borrowed[borrowed_count].type](&borrowed[borrowed_count].value)
+    }
+    if call_depth > 0 {
+        runtime.default_temp_allocator_temp_end(scope.temp)       // the outer call still uses its own
+    } else {
+        free_all(context.temp_allocator)
+    }
+}
+
+@(private)
+borrow :: proc "c" (variant: ^GdVariant, type: GdVariantType) -> (value: [2]u64, ok: bool) {
+    if borrowed_count >= MAX_BORROWED { return {}, false }
+    entry: ^Borrowed = &borrowed[borrowed_count]
+    entry.type = type
+    gd.type_to[type](&entry.value, variant)
+    borrowed_count += 1
+    return entry.value, true
+}
+
 // Arrays and Dictionaries inside each other are read down to this depth; deeper (or an Array that holds itself) comes as NONE, so no cycle can run away
 MAX_NESTING :: 8
 
 // A Variant as a Value: bool, int, float, String (also StringName and NodePath, as their text), Vector2, Vector3, Object, Array and Dictionary (their elements the same way, down to MAX_NESTING levels)
-// and the packed arrays; anything else is NONE. Texts and arrays live in `allocator`.
+// and the packed arrays, Callables and Signals; anything else is NONE. Texts and arrays live in `allocator`, Callables and Signals until the call from Godot ends.
 variantToValue :: proc "c" (variant: ^GdVariant, allocator: runtime.Allocator, depth: int = 0) -> Value {
     context = runtime.default_context()
     switch gd.variant_get_type(variant) {
@@ -536,7 +593,11 @@ variantToValue :: proc "c" (variant: ^GdVariant, allocator: runtime.Allocator, d
         gd.type_to[GdVariantType.RID](&value.number, variant)
         return value
     case .PACKED_VECTOR4_ARRAY: return readPackedVariant(variant, .PACKED_VECTOR4S, allocator)
-    case .NIL, .CALLABLE, .SIGNAL:        // a Callable or a Signal inside a Variant is not read (nobody would destroy the copy): it comes as NONE
+    case .CALLABLE:
+        if copy, ok := borrow(variant, .CALLABLE); ok { return {kind = .CALLABLE, callable = copy} }
+    case .SIGNAL:
+        if copy, ok := borrow(variant, .SIGNAL); ok { return {kind = .SIGNAL, signal = copy} }
+    case .NIL:
     }
     return {}
 }

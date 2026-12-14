@@ -211,6 +211,28 @@ counter_class: ge.Class = {
         {"echo", {.VARIANT}, .VARIANT, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
             return a[0]
         }},
+        // `after_call(array, callable)` calls the lambda and then gives the array back: a lambda that calls into the extension must not take the argument's memory with it
+        {"after_call", {.ARRAY, .CALLABLE}, .ARRAY, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
+            _, _ = ge.CallableCall(a[1].callable, {})
+            return {kind = .ARRAY, items = a[0].items}
+        }},
+        // calls every Callable of the Array with its place and adds up what they answer; the signals of the Array get `connect` to the given Callable
+        {"call_each", {.ARRAY}, .INT, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
+            total: i64
+            for item, i in a[0].items {
+                if item.kind != .CALLABLE { continue }
+                answer, ok := ge.CallableCall(item.callable, {ge.ValueInt(i64(i))})
+                if ok { total += answer.number }
+            }
+            return ge.ValueInt(total)
+        }},
+        {"connect_each", {.ARRAY, .CALLABLE}, .INT, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
+            connected: i64
+            for item in a[0].items {
+                if item.kind == .SIGNAL && ge.SignalConnect(item.signal, a[1].callable) { connected += 1 }
+            }
+            return ge.ValueInt(connected)
+        }},
         {"kind_of", {.VARIANT}, .INT, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
             return ge.ValueInt(i64(a[0].kind))
         }},
