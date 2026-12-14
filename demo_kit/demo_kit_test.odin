@@ -2,6 +2,7 @@
 // Tests of the kit: the input player, the headless backend and the test runner, on a small demo of their own.
 package demo_kit
 
+import "core:fmt"
 import "core:os"
 import "core:slice"
 import "core:sync"
@@ -1244,4 +1245,22 @@ test_a_key_the_keyboard_holds_is_left_to_the_keyboard :: proc(t: ^testing.T) {
     input = {keys_down = {.SPACE}}
     PadTranslate(&input, &state, 0)
     testing.expect_value(t, input.keys_released, KeySet{})
+}
+
+@(test)
+test_a_screen_is_asleep_when_no_connected_one_is_powered :: proc(t: ^testing.T) {
+    folder, error := os.make_directory_temp("", "screens_*", context.temp_allocator)
+    testing.expect(t, error == nil)
+    defer os.remove_all(folder)
+    put :: proc(folder, output, status, dpms: string) {
+        os.make_directory(fmt.tprintf("%s/%s", folder, output))
+        _ = os.write_entire_file(fmt.tprintf("%s/%s/status", folder, output), status)
+        _ = os.write_entire_file(fmt.tprintf("%s/%s/dpms", folder, output), dpms)
+    }
+    testing.expect(t, !screensAsleep(folder))       // nothing known: not asleep
+    put(folder, "card0-DP-1", "disconnected\n", "Off\n")
+    put(folder, "card0-eDP-1", "connected\n", "Off\n")
+    testing.expect(t, screensAsleep(folder))
+    put(folder, "card0-HDMI-1", "connected\n", "On\n")
+    testing.expect(t, !screensAsleep(folder))
 }
