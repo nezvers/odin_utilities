@@ -1,4 +1,3 @@
-#+build freestanding
 package main
 
 // A module with one thing wrong with it, chosen by -define:FLAW=...: publishing it has to be refused with a text that says what (module_flawed_test.odin builds and publishes it).
