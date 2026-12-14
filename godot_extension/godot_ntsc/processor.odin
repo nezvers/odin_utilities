@@ -59,6 +59,7 @@ Processor :: struct {
     capture: ntsc.CaptureSpec,
     storage, small_storage, row: []f32,
     workspace, small: ntsc.Workspace,
+    history: History,                   // the pictures given before (history.odin)
 }
 
 ProcessorInit :: proc(processor: ^Processor, threads: int = 4) {
@@ -72,6 +73,7 @@ ProcessorDestroy :: proc(processor: ^Processor) {
     delete(processor.storage)
     delete(processor.small_storage)
     delete(processor.row)
+    HistoryDestroy(&processor.history)
     processor^ = {}
 }
 
@@ -208,44 +210,104 @@ ProcessorSettings :: proc(processor: ^Processor) -> ^ntsc.Settings {
 }
 
 // The exact effect on a picture of RGBA bytes (sRGB, rows from the top), in place; alpha is kept. `frame` moves the noise, the tape and the television.
-// Keyframes and datamosh (compression over several frames) are not applied: they need the frames before.
-ProcessorProcess :: proc(processor: ^Processor, rgba: []u8, width, height, frame: int) -> bool {
+// What needs the frames before (keyframes and datamosh, lost blocks that show the last picture, the buffer of the bitrate limit, woven fields, a slow camera) works on the pictures of the calls
+// before: give the frames of a clip in order (history.odin). `source_rate`: frames a second of the clip.
+ProcessorProcess :: proc(processor: ^Processor, rgba: []u8, width, height, frame: int, source_rate: f32 = 30) -> bool {
     if width < 8 || height < 8 || width > MAX_SIZE || height > MAX_SIZE || len(rgba) != width * height * 4 || frame < 0 { return false }
-    settings: ^ntsc.Settings = ProcessorSettings(processor)
+    // a copy: the frame decides some of the compression's numbers
+    settings: ntsc.Settings = ProcessorSettings(processor)^
     runner: ntsc.Runner = processorRunner(processor)
-    // the planes are made once for a size and a kind of capture
-    capture: ntsc.CaptureSpec = ntsc.CaptureSpecMake(settings, width, height)
+    temporal: Temporal = TemporalOf(&settings, frame, source_rate)
+    settings.compression.key_frame = temporal.comp.key_frame
+    settings.compression.buffer_frames = temporal.comp.buffer_frames
+    history: ^History = &processor.history
+    HistoryRemember(history, temporal, rgba, width, height, frame)
+    field: ntsc.Field = ntsc.FieldOf(settings.use_field, frame)
+    interleaved: bool = field == .INTERLEAVED_UPPER || field == .INTERLEAVED_LOWER
+    // the camera and the codec work on the capture picture when it is smaller (the same exceptions as the plug-in's)
+    capture: ntsc.CaptureSpec = ntsc.CaptureSpecMake(&settings, width, height)
+    capture.wanted = capture.wanted && !temporal.woven && !(interleaved && settings.signal) && !temporal.rate && !temporal.video
+    if capture.wanted && interleaved { field = .BOTH }
     alias: bool = ntsc.AliasWanted(settings.resolution) && !capture.wanted
-    if width != processor.width || height != processor.height || capture != processor.capture {
+    replays: bool = temporal.mosh || temporal.rate || temporal.video
+    sense_first: bool = temporal.woven && settings.camera.sensor != .THREE_CHIPS && field == .BOTH && height >= ntsc.SENSOR_MIN_ROWS
+    // the planes are made once for a size and a kind of capture
+    floats: int = ntsc.WorkspaceFloats(width, height, temporal.previous || sense_first || capture.wanted, replays && !capture.wanted, true)
+    small_floats: int = ntsc.WorkspaceFloats(capture.width, capture.height, temporal.previous, temporal.mosh) if capture.wanted else 0
+    if width != processor.width || height != processor.height || capture != processor.capture || floats != len(processor.storage) || small_floats != len(processor.small_storage) {
         delete(processor.storage)
         delete(processor.small_storage)
         delete(processor.row)
         processor.small_storage = nil
         processor.small = {}
         processor.width, processor.height, processor.capture = width, height, capture
-        processor.storage = make([]f32, ntsc.WorkspaceFloats(width, height, false, false, true))
+        processor.storage = make([]f32, floats)
         processor.row = make([]f32, width * 4)
-        if capture.wanted {
-            processor.small_storage = make([]f32, ntsc.WorkspaceFloats(capture.width, capture.height))
-            processor.small = ntsc.WorkspaceMake(processor.small_storage, capture.width, capture.height)
-        }
+        if capture.wanted { processor.small_storage = make([]f32, small_floats) }
+        history.mosh, history.rate, history.video = {}, {}, {}
     }
     processor.workspace = ntsc.WorkspaceMake(processor.storage, width, height, alias)
     workspace: ^ntsc.Workspace = &processor.workspace
-    field: ntsc.Field = ntsc.FieldOf(settings.use_field, frame)
-    interleaved: bool = field == .INTERLEAVED_UPPER || field == .INTERLEAVED_LOWER
-    if capture.wanted && interleaved { field = .BOTH }
-    for y in 0 ..< height {
-        source: []u8 = rgba[y * width * 4:][:width * 4]
-        for &value, k in processor.row { value = f32(source[k]) / 255 }
-        ntsc.FieldLoadRow(workspace, ntsc.Field.BOTH if capture.wanted else field, y, processor.row)
+    if capture.wanted { processor.small = ntsc.WorkspaceMake(processor.small_storage, capture.width, capture.height) }
+    small: ^ntsc.Workspace = &processor.small
+
+    // a slow camera shows the picture it took last, when that one was given
+    at: sourceAt = {history = history, row = processor.row, width = width, height = height, field = field, capture = capture, settings = &settings, rate = temporal.source_rate,
+                    workspace = workspace, runner = runner}
+    source: []u8 = rgba
+    if held, found := HistoryFind(history, sourceHeld(&at, frame)); found { source = held }
+    load: ntsc.Field = .BOTH if capture.wanted else field
+    PictureLoad(source, width, height, load, {workspace.y, workspace.i, workspace.q}, processor.row)
+    if temporal.woven { processorWeave(processor, &at, frame, sense_first) }
+    if temporal.rate {
+        planes: ntsc.MoshPlanes = workspace.mosh
+        fill, shown, ok := ntsc.RateReplay(settings.compression, temporal.interval, frame, width, ntsc.FieldRows(field, height), &planes, sourceLoad, &at, runner,
+                                           &history.rate, HistoryKey(&processor.values, 1))
+        if ok {
+            settings.compression.fill = f32(fill)
+            if shown != frame {
+                // the codec sent nothing: the decoder shows the frame it had
+                if held, found := HistoryFind(history, sourceHeld(&at, shown)); found {
+                    PictureLoad(held, width, height, load, {workspace.y, workspace.i, workspace.q}, processor.row)
+                    workspace.sensed = false
+                }
+            }
+        }
     }
+    seed: u64 = u64(u32(settings.random_seed))
     if capture.wanted {
-        small: ^ntsc.Workspace = &processor.small
-        ntsc.CaptureFromYiq({workspace.y, workspace.i, workspace.q}, width, height, {small.y, small.i, small.q}, capture.width, capture.height, workspace.scratch, capture.aliasing, capture.one_chip, capture.one_field, runner)
-        ntsc.EffectRunCaptured(workspace, small, settings, field, frame, {1, 1}, runner)
+        // the picture itself is scaled first: the room `previous` holds the frame before while the replays load
+        ntsc.CaptureFromYiq({workspace.y, workspace.i, workspace.q}, width, height, {small.y, small.i, small.q}, capture.width, capture.height, workspace.scratch, capture.aliasing,
+                            capture.one_chip, capture.one_field, runner)
+        if temporal.previous && !(HistoryHasBefore(history, frame) && sourceLoad(&at, frame - 1, small.previous)) { small.previous = {} }
+        history.mosh = {}
+        if temporal.mosh {
+            planes: ntsc.MoshPlanes = small.mosh
+            if ntsc.MoshReplay(temporal.comp, temporal.interval, frame, capture.width, capture.height, &planes, small.scratch, small.previous, seed, 1, sourceLoad, &at, runner) {
+                small.mosh = planes
+                small.mosh.active = true
+            }
+        }
+        ntsc.EffectRunCaptured(workspace, small, &settings, field, frame, {1, 1}, runner)
     } else {
-        ntsc.EffectRun(workspace, settings, field, frame, {1, 1}, runner)
+        if temporal.previous && !(HistoryHasBefore(history, frame) && sourceLoad(&at, frame - 1, workspace.previous)) { workspace.previous = {} }
+        if temporal.mosh {
+            planes: ntsc.MoshPlanes = workspace.mosh
+            frame_mul: int = 2 if interleaved else 1
+            if ntsc.MoshReplay(temporal.comp, temporal.interval, frame, width, height, &planes, workspace.scratch, workspace.previous, seed, frame_mul, sourceLoad, &at, runner,
+                               &history.mosh, HistoryKey(&processor.values, frame_mul)) {
+                workspace.mosh = planes
+                workspace.mosh.active = true
+            }
+        }
+        if temporal.video {
+            planes: ntsc.MoshPlanes = workspace.mosh
+            if ntsc.Video1Replay(settings.compression, temporal.interval, frame, width, ntsc.FieldRows(field, height), &planes, sourceLoad, &at, runner,
+                                 &history.video, HistoryKey(&processor.values, 1)) {
+                workspace.mosh.reference = true
+            }
+        }
+        ntsc.EffectRun(workspace, &settings, field, frame, {1, 1}, runner)
     }
     for y in 0 ..< height {
         ntsc.FieldStoreRow(workspace, y, processor.row)
@@ -255,6 +317,74 @@ ProcessorProcess :: proc(processor: ^Processor, rgba: []u8, width, height, frame
         }
     }
     return true
+}
+
+// What loading a picture of an earlier frame needs
+@(private="file")
+sourceAt :: struct {
+    history: ^History,
+    row: []f32,
+    width, height: int,
+    field: ntsc.Field,
+    capture: ntsc.CaptureSpec,      // when wanted, the pictures of the replays are scaled to the capture picture (through the planes `previous` of the picture, which are the room of that)
+    settings: ^ntsc.Settings,
+    rate: f32,
+    workspace: ^ntsc.Workspace,
+    runner: ntsc.Runner,
+}
+
+// The frame a slow camera shows at `frame`
+@(private="file")
+sourceHeld :: proc(at: ^sourceAt, frame: int) -> int {
+    camera: ^ntsc.Camera = &at.settings.camera
+    if !camera.enabled || camera.frame_rate <= 0 { return frame }
+    return int(ntsc.FrameHoldTime(f64(frame), f64(camera.frame_rate), f64(at.rate)))
+}
+
+@(private="file")
+sourceLoad :: proc(user: rawptr, frame: int, into: [3][]f32) -> bool {
+    at: ^sourceAt = cast(^sourceAt)user
+    pixels, found := HistoryFind(at.history, sourceHeld(at, frame))
+    if !found { return false }
+    if !at.capture.wanted {
+        PictureLoad(pixels, at.width, at.height, at.field, into, at.row)
+        return true
+    }
+    full: ^ntsc.Workspace = at.workspace
+    PictureLoad(pixels, at.width, at.height, .BOTH, full.previous, at.row)
+    c: ntsc.CaptureSpec = at.capture
+    ntsc.CaptureFromYiq(full.previous, at.width, at.height, into, c.width, c.height, full.scratch, c.aliasing, c.one_chip, c.one_field, at.runner)
+    return true
+}
+
+// An interlaced camera: the odd lines come from the frame before. A one chip sensor reads each frame first.
+@(private="file")
+processorWeave :: proc(processor: ^Processor, at: ^sourceAt, frame: int, sense_first: bool) {
+    workspace: ^ntsc.Workspace = at.workspace
+    camera: ntsc.Camera = at.settings.camera
+    pixels, found := HistoryFind(at.history, sourceHeld(at, frame - 1))
+    if !found { return }
+    plane: int = at.width * at.height
+    // without the room for a picture before, one is made for this frame
+    earlier: [3][]f32 = workspace.previous
+    if earlier[0] == nil {
+        room: []f32 = make([]f32, 3 * plane, context.temp_allocator)
+        earlier = {room[:plane], room[plane:2 * plane], room[2 * plane:]}
+    }
+    PictureLoad(pixels, at.width, at.height, at.field, earlier, at.row)
+    if sense_first {
+        now: ntsc.Rows = ntsc.WorkspaceRows(workspace, 0, workspace.height)
+        ntsc.passCameraSensor(&now, camera.sensor, at.runner)
+        sensed: ntsc.Rows = now
+        sensed.y, sensed.i, sensed.q = earlier[0], earlier[1], earlier[2]
+        ntsc.passCameraSensor(&sensed, camera.sensor, at.runner)
+        workspace.sensed = true
+    }
+    planes: [3][]f32 = {workspace.y, workspace.i, workspace.q}
+    for channel, p in planes {
+        ntsc.CameraWeave(channel, earlier[p], workspace.scratch, at.width, at.height, camera.fields)
+        copy(channel, workspace.scratch)
+    }
 }
 
 // The numbers of the look for a shader that draws `width` x `height` pixels. Everything that is a length is a share of the picture, so a look is the same at any size.
