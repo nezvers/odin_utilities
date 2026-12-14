@@ -204,6 +204,50 @@ test_a_module_in_odin_with_keys_indexes_and_a_schedule :: proc(t: ^testing.T) {
     _, short_answered := callProcedure(&pump, "board_total", {})
     testing.expect(t, !short_answered)
 
+    // ranges of an index. Ada has level 3: above 2, not above 3 (an excluded end)
+    for wanted in ([2][2]u32{{2, 1}, {3, 0}}) {
+        WriterReset(&args)
+        WriteU32(&args, wanted[0])
+        answer, answered := callProcedure(&pump, "players_above", WriterBytes(&args))
+        testing.expectf(t, answered, "players_above: %s", answer.message)
+        counted: Reader = ReaderMake(answer.value)
+        testing.expect_value(t, ReadU32(&counted), wanted[1])
+    }
+    // two columns: the game is fixed, the points are a range with the low end in and the high end out
+    Added :: struct { game: string, points: u32 }
+    for added in ([]Added{{"a", 10}, {"a", 20}, {"a", 30}, {"b", 20}}) {
+        WriterReset(&args)
+        WriteU64(&args, 0)
+        WriteString(&args, added.game)
+        WriteU32(&args, added.points)
+        outcome, text = callReducer(&pump, "add_score", WriterBytes(&args))
+        testing.expectf(t, outcome == .OK, "add_score: %v %s", outcome, text)
+    }
+    Asked :: struct { game: string, low, high, rows: u32 }
+    counts :: proc(t: ^testing.T, pump: ^Pump, asked: []Asked) {
+        for one in asked {
+            buffer: [64]u8
+            args: Writer = WriterMake(buffer[:])
+            WriteString(&args, one.game)
+            WriteU32(&args, one.low)
+            WriteU32(&args, one.high)
+            answer, answered := callProcedure(pump, "count_scores", WriterBytes(&args))
+            testing.expectf(t, answered, "count_scores: %s", answer.message)
+            counted: Reader = ReaderMake(answer.value)
+            testing.expectf(t, ReadU32(&counted) == one.rows, "scores of %s from %d to below %d: %d rows", one.game, one.low, one.high, one.rows)
+        }
+    }
+    counts(t, &pump, {{"a", 10, 30, 2}, {"a", 0, 100, 3}, {"a", 11, 20, 0}, {"b", 0, 100, 1}, {"c", 0, 100, 0}})
+    WriterReset(&args)
+    WriteString(&args, "a")
+    WriteU32(&args, 0)
+    WriteU32(&args, 20)
+    outcome, text = callReducer(&pump, "trim_scores", WriterBytes(&args))
+    testing.expectf(t, outcome == .OK, "trim_scores: %v %s", outcome, text)
+    counts(t, &pump, {{"a", 0, 100, 2}, {"b", 0, 100, 1}})
+    outcome, _ = callReducer(&pump, "trim_scores", WriterBytes(&args))
+    testing.expect_value(t, outcome, ReducerOutcomeKind.ERROR)          // nothing left there
+
     // a delete by the unique index
     WriterReset(&args)
     WriteString(&args, "Ada")
