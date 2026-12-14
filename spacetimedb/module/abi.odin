@@ -46,6 +46,19 @@ foreign spacetime_2 {
     host_get_jwt :: proc(connection_id: [^]u8, source: ^BytesSource) -> u16 ---
 }
 
+foreign import spacetime_3 "spacetime_10.3"
+
+@(default_calling_convention = "c")
+foreign spacetime_3 {
+    // the transaction of a procedure
+    @(link_name = "procedure_start_mut_tx")
+    host_transaction_begin :: proc(timestamp: ^i64) -> u16 ---
+    @(link_name = "procedure_commit_mut_tx")
+    host_transaction_commit :: proc() -> u16 ---
+    @(link_name = "procedure_abort_mut_tx")
+    host_transaction_abort :: proc() -> u16 ---
+}
+
 foreign import spacetime_5 "spacetime_10.5"
 
 @(default_calling_convention = "c")
