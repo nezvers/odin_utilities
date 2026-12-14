@@ -26,6 +26,7 @@ import "../tunnel"
 import "core:testing"
 
 SERVER_PORT :: 3000
+PING_INTERVAL_MS :: 500         // how often the other side is probed for the ping (about 30 bytes each)
 
 HostOptions :: struct {
     root: string,               // the folder of the server (its data and keys)
@@ -167,6 +168,7 @@ HostBegin :: proc(host: ^Host, options: HostOptions) -> bool {
         host.error = "no UDP socket"
         return false
     }
+    p2p.LinkProbeSet(host.link, PING_INTERVAL_MS)
     if options.derp { host.relay_used = derpBegin(host.link, host) }
     gatherBegin(host.link, options.internet)
     host.port = port
@@ -459,6 +461,7 @@ GuestBegin :: proc(guest: ^Guest, invite_text: string, options: GuestOptions) ->
         guest.error, guest.stage = "no UDP socket", .FAILED
         return false
     }
+    p2p.LinkProbeSet(guest.link, PING_INTERVAL_MS)
     gatherBegin(guest.link, options.internet)
     // the invite names a relay: connect to it too, the reply then goes through it by itself
     if invite.derp_server != 0 && !options.no_derp { p2p.LinkDerpBeginInvite(guest.link, invite, p2p.LinkNow()) }
@@ -502,6 +505,7 @@ GuestBeginRoom :: proc(guest: ^Guest, room: string, options: GuestOptions) -> bo
         guest.error, guest.stage = "no UDP socket", .FAILED
         return false
     }
+    p2p.LinkProbeSet(guest.link, PING_INTERVAL_MS)
     gatherBegin(guest.link, options.internet)
     if at >= 0 {
         p2p.LinkDerpBeginHost(guest.link, own[at], p2p.LinkNow())

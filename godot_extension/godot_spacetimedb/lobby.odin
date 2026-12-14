@@ -19,6 +19,7 @@ package godot_spacetimedb
 import "core:strings"
 import ge "../../godot_extension"
 import "../../spacetimedb/session"
+import "connections"
 
 FLAG_P2P :: 1
 FLAG_RELAY :: 2
@@ -86,6 +87,8 @@ lobby_methods := [?]ge.Method{
             object.relays, object.relays_or_public = strings.clone(string(a[0].text)), a[1].number != 0
             return {}
         }},
+        // connections(): an Array of {name, path ("lan", "direct" or "relay"), ping (ms, -1 until measured)}, one per friend that is connected (a guest: the host)
+        {"connections", {}, .ARRAY, proc(instance: rawptr, a: []ge.Value) -> ge.Value { return connections.ConnectionsValue(lobbyOf(instance)) }},
         {"update", {}, .NONE, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
             lobbyUpdate(instance)
             return {}
