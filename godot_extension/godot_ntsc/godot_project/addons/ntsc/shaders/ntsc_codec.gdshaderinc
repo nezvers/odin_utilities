@@ -10,14 +10,30 @@ layout(set = 0, binding = 0) uniform sampler2D source_texture;
 layout(rgba16f, set = 0, binding = 1) uniform restrict writeonly image2D target_image;
 #endif
 layout(set = 0, binding = 2, std430) restrict readonly buffer Codec { float c[]; };
-// `axis`: of the deblocking; for the blocks: 1 when the texture written to still holds the picture of the frame before
-#if !defined(CODEC_UPSAMPLE) && !defined(CODEC_ERRORS)
+// Errors carried from frame to frame (mosh.odin, when c[64] > 0): MOSH_SEARCH finds the vector of every block of 16 against the source of the step before, MOSH_CARRY moves the error of the
+// decoder's picture along (the compositor runs both once for each new source frame), CODEC_MOSH adds it to the decoded blocks.
+#if defined(MOSH_SEARCH) || defined(MOSH_CARRY)
+layout(set = 0, binding = 4) uniform sampler2D before_texture;      // the source of the step before
+#endif
+#if defined(MOSH_CARRY) || defined(CODEC_MOSH)
+layout(set = 0, binding = 5) uniform sampler2D error_texture;       // YIQ
+#endif
+#if defined(MOSH_CARRY)
+layout(set = 0, binding = 6) uniform sampler2D vector_texture;
+layout(rgba16f, set = 0, binding = 7) uniform restrict writeonly image2D keep_image;       // the source of this step
+#endif
+#if defined(CODEC_MOSH)
+layout(set = 0, binding = 8) uniform sampler2D kept_texture;        // the source of the last step
+#endif
+// `axis`: of the deblocking; for the blocks: 1 when the texture written to still holds the picture of the frame before; of MOSH_CARRY: 0 no frame before, 1 the errors are carried,
+// 2 keyframes were thrown away, 3 a keyframe came through before this frame
+#if !defined(CODEC_UPSAMPLE) && !defined(CODEC_ERRORS) && !defined(MOSH_SEARCH) && !defined(MOSH_CARRY) && !defined(CODEC_MOSH)
 // the detail of the picture in quarters of a code value, the transformed values by their size against their step, and what the steps are multiplied by
 layout(set = 0, binding = 3, std430) restrict buffer Rate { uint detail; uint bins[224]; float coarse; };
 #endif
 layout(push_constant, std430) uniform Push { vec2 size; float coding; float axis; } push;
 
-#if defined(CODEC_SOLVE)
+#if defined(CODEC_SOLVE) || defined(MOSH_SEARCH)
 layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
 #else
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
@@ -62,7 +78,7 @@ void codec_store(ivec2 pixel, vec3 yiq) {
 		int side = int(c[10]);
 		int n = int(c[1]);
 		ivec2 block = pixel / side;
-		float lost = c[64 + 3 * n * n + block.y * cols + block.x];
+		float lost = c[68 + 3 * n * n + block.y * cols + block.x];
 		if (lost > 0.0) {
 			int shows = int(c[8]);
 			if (shows == 0 && push.axis > 0.5) {
@@ -134,7 +150,7 @@ void main() {
 		int row = e - u;
 		float sum = 0.0;
 		for (int x = 0; x < n; x++) {
-			sum += c[64 + u * n + x] * first[row + x];
+			sum += c[68 + u * n + x] * first[row + x];
 		}
 		second[e] = sum;
 	}
@@ -159,9 +175,9 @@ void main() {
 		}
 		float sum = 0.0;
 		for (int y = 0; y < n; y++) {
-			sum += c[64 + v * n + y] * second[e - k + y * n + u];
+			sum += c[68 + v * n + y] * second[e - k + y * n + u];
 		}
-		float ratio = abs(sum) / max(1.0, floor(c[64 + (j < lumas ? area : 2 * area) + k] + 0.5));
+		float ratio = abs(sum) / max(1.0, floor(c[68 + (j < lumas ? area : 2 * area) + k] + 0.5));
 		if (ratio >= 0.125) {
 			uint bits = floatBitsToUint(ratio);
 			atomicAdd(counted[min((int(bits >> 23) - 124) * 16 + int((bits >> 19) & 15u), 223)], 1u);
@@ -181,9 +197,9 @@ void main() {
 		int v = k / n;
 		float sum = 0.0;
 		for (int y = 0; y < n; y++) {
-			sum += c[64 + v * n + y] * second[block + y * n + u];
+			sum += c[68 + v * n + y] * second[block + y * n + u];
 		}
-		float quant = max(1.0, floor(c[64 + (block / area < lumas ? area : 2 * area) + k] * coarse + 0.5));
+		float quant = max(1.0, floor(c[68 + (block / area < lumas ? area : 2 * area) + k] * coarse + 0.5));
 		first[e] = codec_round(sum / quant) * quant;
 	}
 	codec_wait();
@@ -195,7 +211,7 @@ void main() {
 		int y = k / n;
 		float sum = 0.0;
 		for (int v = 0; v < n; v++) {
-			sum += c[64 + v * n + y] * first[block + v * n + u];
+			sum += c[68 + v * n + y] * first[block + v * n + u];
 		}
 		second[e] = sum;
 	}
@@ -205,7 +221,7 @@ void main() {
 		int row = e - x;
 		float sum = 0.0;
 		for (int u = 0; u < n; u++) {
-			sum += c[64 + u * n + x] * second[row + u];
+			sum += c[68 + u * n + x] * second[row + u];
 		}
 		first[e] = sum;
 	}
@@ -561,7 +577,7 @@ void main() {
 	bool lost = false;
 	if (cols > 0) {
 		ivec2 block = pixel / side;
-		lost = c[64 + 3 * n * n + block.y * cols + block.x] > 0.0;
+		lost = c[68 + 3 * n * n + block.y * cols + block.x] > 0.0;
 	}
 	int x = pixel.x;
 	vec3 delta = vec3(0.0);
@@ -585,7 +601,7 @@ void main() {
 			ivec2 size_of = plane > 0 ? cell : ivec2(1);
 			ivec2 d = ivec2(x - left, pixel.y - int(c[at + 2]));
 			if (d.x >= 0 && d.y >= 0 && d.x < n * size_of.x && d.y < n * size_of.y) {
-				value = c[64 + int(c[at + 6]) * n + d.y / size_of.y] * c[64 + int(c[at + 5]) * n + d.x / size_of.x] * c[at + 3];
+				value = c[68 + int(c[at + 6]) * n + d.y / size_of.y] * c[68 + int(c[at + 5]) * n + d.x / size_of.x] * c[at + 3];
 			}
 		}
 		delta += vec3(plane == 0 ? value : 0.0, plane == 1 ? value : 0.0, plane == 2 ? value : 0.0);
@@ -600,6 +616,135 @@ void main() {
 		float dg = -(0.299 * dr + 0.114 * db) / 0.587;
 		yiq.yz += codec_yiq(vec3(dr, dg, db)).yz;
 		rgb = codec_rgb(yiq);
+	}
+	imageStore(target_image, pixel, vec4(rgb, 1.0));
+}
+#endif
+
+#ifdef MOSH_SEARCH
+float mosh_luma(sampler2D from, ivec2 at) {
+	return codec_yiq(texelFetch(from, at, 0).rgb).x;
+}
+
+// the difference of a block of this source and the block of the one before moved by v, every second sample of every second row
+float mosh_cost(ivec2 block, ivec2 v, float bias, float limit) {
+	if (abs(v.x) > 16 || abs(v.y) > 16) {
+		return 1e30;
+	}
+	ivec2 size = ivec2(push.size);
+	float sum = 0.0;
+	for (int y = block.y; y < min(block.y + 16, size.y); y += 2) {
+		for (int x = block.x; x < min(block.x + 16, size.x); x += 2) {
+			sum += abs(mosh_luma(source_texture, ivec2(x, y)) - mosh_luma(before_texture, clamp(ivec2(x, y) + v, ivec2(0), size - 1)));
+		}
+		if (sum + bias >= limit) {
+			break;
+		}
+	}
+	return sum + bias;
+}
+
+// one invocation a block: from zero (favoured, so a still block stays still) a shrinking diamond. The exact effect also starts from the vector of the block to the left.
+void main() {
+	ivec2 block = ivec2(gl_GlobalInvocationID.xy) * 16;
+	if (block.x >= int(push.size.x) || block.y >= int(push.size.y)) {
+		return;
+	}
+	ivec2 best = ivec2(0);
+	float best_cost = mosh_cost(block, best, -12.0, 1e30);
+	const ivec2 ways[4] = ivec2[4](ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1));
+	for (int step_size = 8; step_size >= 1; step_size /= 2) {
+		bool moved = true;
+		for (int guard = 0; moved && guard < 8; guard++) {
+			moved = false;
+			for (int k = 0; k < 4; k++) {
+				ivec2 v = best + ways[k] * step_size;
+				float cost = mosh_cost(block, v, 0.0, best_cost);
+				if (cost < best_cost) {
+					best_cost = cost;
+					best = v;
+					moved = true;
+				}
+			}
+		}
+	}
+	imageStore(target_image, ivec2(gl_GlobalInvocationID.xy), vec4(vec2(best), 0.0, 0.0));
+}
+#endif
+
+#if defined(MOSH_CARRY) || defined(CODEC_MOSH)
+// whether the block of the stream that holds a pixel was lost
+bool mosh_lost(ivec2 pixel) {
+	int cols = int(c[9]);
+	if (cols == 0) {
+		return false;
+	}
+	int n = int(c[1]);
+	ivec2 block = pixel / int(c[10]);
+	return c[68 + 3 * n * n + block.y * cols + block.x] > 0.0;
+}
+#endif
+
+#ifdef MOSH_CARRY
+void main() {
+	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+	ivec2 size = ivec2(push.size);
+	if (pixel.x >= size.x || pixel.y >= size.y) {
+		return;
+	}
+	vec3 rgb = texelFetch(source_texture, pixel, 0).rgb;
+	imageStore(keep_image, pixel, vec4(rgb, 1.0));
+	int mode = int(push.axis);
+	vec3 error = vec3(0.0);
+	if (mode != 0) {
+		ivec2 v = ivec2(0);
+		bool replace = mode == 2;
+		if (mode != 3) {
+			v = ivec2(texelFetch(vector_texture, pixel / 16, 0).xy);
+			int added = int(c[66]);
+			if (added > 0) {
+				int across = (size.x + 15) / 16;
+				int at = added + 2 * (pixel.y / 16 * across + pixel.x / 16);
+				v += ivec2(int(c[at]), int(c[at + 1]));
+				replace = true;
+			}
+		}
+		// the decoder repeats its last picture where it lost the block (when that is how it conceals)
+		if (int(c[8]) == 0 && mosh_lost(pixel)) {
+			v = ivec2(0);
+			replace = true;
+		}
+		ivec2 from = clamp(pixel + v, ivec2(0), size - 1);
+		if (mode != 3) {
+			error = texelFetch(error_texture, from, 0).rgb;
+		}
+		if (replace) {
+			error += codec_yiq(texelFetch(before_texture, from, 0).rgb) - codec_yiq(rgb);
+		}
+	}
+	imageStore(target_image, pixel, vec4(error, 0.0));
+}
+#endif
+
+#ifdef CODEC_MOSH
+void main() {
+	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+	if (pixel.x >= int(push.size.x) || pixel.y >= int(push.size.y)) {
+		return;
+	}
+	// the colour of a picture with subsampled chroma is one sample for a cell of pixels: the error of the cell's first pixel is what that sample carries
+	ivec2 cell = ivec2(int(c[2]), int(c[3]));
+	ivec2 first = pixel / cell * cell;
+	vec3 error = vec3(texelFetch(error_texture, pixel, 0).x, texelFetch(error_texture, first, 0).yz);
+	vec3 rgb = texelFetch(source_texture, pixel, 0).rgb;
+	if (mosh_lost(pixel)) {
+		int shows = int(c[8]);
+		if (shows == 0) {
+			// the last picture, with what was wrong with it
+			rgb = codec_rgb(codec_yiq(texelFetch(kept_texture, pixel, 0).rgb) + texelFetch(error_texture, pixel, 0).rgb);
+		}
+	} else {
+		rgb += codec_rgb(error);
 	}
 	imageStore(target_image, pixel, vec4(rgb, 1.0));
 }

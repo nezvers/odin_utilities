@@ -382,19 +382,30 @@ ProcessorCapture :: proc(processor: ^Processor, width, height, frame: int, sourc
 }
 
 // The numbers `ProcessorCompression` writes for a frame of this size, 0 when the look has no codec
-ProcessorCompressionFloats :: proc(processor: ^Processor, width, height, frame: int) -> int {
+ProcessorCompressionFloats :: proc(processor: ^Processor, width, height, frame: int, source_rate: f32 = 30) -> int {
     settings: ^ntsc.Settings = ProcessorSettings(processor)
     if !settings.compression.enabled || width <= 0 || height <= 0 { return 0 }
     cw, ch, _ := ntsc.CaptureSize(settings, width, height)
-    return ntsc.CompGpuFloats(settings.compression, frame, cw, ch)
+    comp, interval := processorCompressionAt(settings.compression, frame, source_rate)
+    return ntsc.CompGpuFloats(comp, frame, cw, ch, interval)
 }
 
 // The codec of a frame for the compute shaders of the compositor (ntsc.CompGpuData). As in the exact effect, the codec works on the small picture of the downscale (ntsc.CaptureSize), whose size
 // is in the data.
-ProcessorCompression :: proc(processor: ^Processor, width, height, frame: int, out: []f32) {
+ProcessorCompression :: proc(processor: ^Processor, width, height, frame: int, out: []f32, source_rate: f32 = 30) {
     settings: ^ntsc.Settings = ProcessorSettings(processor)
     cw, ch, _ := ntsc.CaptureSize(settings, width, height)
-    ntsc.CompGpuData(settings.compression, frame, cw, ch, out)
+    comp, interval := processorCompressionAt(settings.compression, frame, source_rate)
+    ntsc.CompGpuData(comp, frame, cw, ch, out, interval)
+}
+
+// The compression of one frame: a keyframe arrives whole, as in the exact effect
+@(private="file")
+processorCompressionAt :: proc(compression: ntsc.Compression, frame: int, source_rate: f32) -> (comp: ntsc.Compression, interval: int) {
+    comp = compression
+    interval = ntsc.MoshInterval(comp.keyframes, f64(source_rate))
+    comp.key_frame = ntsc.MoshIsKeyFrame(interval, frame)
+    return
 }
 
 // One line a control, for a host that builds its own controls: "name|label|group|kind|min|max|default|logarithmic|options". The kind is int, float, bool or choice; the options of a choice are
