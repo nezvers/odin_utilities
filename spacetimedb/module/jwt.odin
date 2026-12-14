@@ -19,16 +19,9 @@ Claims :: proc(connection: bsatn.ConnectionId) -> (claims: oidc.JwtClaims, ok: b
     connection := connection
     source: BytesSource
     if host_get_jwt(raw_data(connection[:]), &source) != 0 || source == 0 { return {}, false }
-    length: int
-    for {
-        count: uint = uint(len(jwt_buffer) - length)
-        if count == 0 { return {}, false }
-        result: i16 = host_bytes_source_read(source, raw_data(jwt_buffer[length:]), &count)
-        length += int(count)
-        if result == -1 { break }
-        if result != 0 { return {}, false }
-    }
-    return oidc.JwtPayloadClaims(string(jwt_buffer[:length]), jwt_scratch[:])
+    payload, read := readSource(source, jwt_buffer[:])
+    if !read { return {}, false }
+    return oidc.JwtPayloadClaims(string(payload), jwt_scratch[:])
 }
 
 // "" when the caller's token comes from an issuer in `issuers` (an empty list: any) and is for `audience` ("": any), else the text of the refusal. Call it first in `identity_connected` and return its
