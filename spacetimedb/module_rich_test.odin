@@ -4,6 +4,7 @@ package spacetimedb
 import "base:runtime"
 import "core:fmt"
 import "core:os"
+import "core:strings"
 import "core:testing"
 import "core:time"
 
@@ -100,11 +101,12 @@ test_a_module_in_odin_with_keys_indexes_and_a_schedule :: proc(t: ^testing.T) {
     player: int = CacheTableAdd(&cache, "player", 8)
     board: int = CacheTableAdd(&cache, "board", 8)
     tick_log: int = CacheTableAdd(&cache, "tick_log", 8)
+    unit: int = CacheTableAdd(&cache, "unit", 8)
     pump: Pump = {&connection, &cache, allocator}
 
     _, greeted := ConnectionWait(&connection, isInitial, nil, allocator)
     testing.expect(t, greeted)
-    queries: [3]string = {"SELECT * FROM player", "SELECT * FROM board", "SELECT * FROM tick_log"}
+    queries: [4]string = {"SELECT * FROM player", "SELECT * FROM board", "SELECT * FROM tick_log", "SELECT * FROM unit"}
     ConnectionSubscribe(&connection, 1, queries[:])
     applied, got_applied := ConnectionWait(&connection, isApplied, nil, allocator)
     testing.expect(t, got_applied)
@@ -168,6 +170,44 @@ test_a_module_in_odin_with_keys_indexes_and_a_schedule :: proc(t: ^testing.T) {
     outcome, text = callReducer(&pump, "remove_player", WriterBytes(&args))
     testing.expect_value(t, outcome, ReducerOutcomeKind.ERROR)
     testing.expect_value(t, text, "no such player")
+
+    // columns of an enum and a struct of the module: the arguments, the row, and a delete by the index of the enum
+    for team in ([3]u8{0, 1, 1}) {
+        WriterReset(&args)
+        WriteTag(&args, team)
+        WriteF32(&args, 2)
+        WriteF32(&args, 3)
+        outcome, text = callReducer(&pump, "spawn_unit", WriterBytes(&args))
+        testing.expectf(t, outcome == .OK, "spawn_unit: %v %s", outcome, text)
+    }
+    testing.expect_value(t, CacheCount(&cache, unit), 3)
+    unit_it: CacheIterator = {table = unit}
+    unit_row, has_unit := CacheNext(&cache, &unit_it)
+    testing.expect(t, has_unit)
+    reader = ReaderMake(unit_row)
+    _ = ReadU64(&reader)
+    _ = ReadTag(&reader)                                               // the team
+    testing.expect_value(t, ReadF32(&reader), 2)
+    testing.expect_value(t, ReadF32(&reader), 3)
+    testing.expect_value(t, ReadLength(&reader), 1)
+    _, _ = ReadF32(&reader), ReadF32(&reader)
+    testing.expect_value(t, ReadTag(&reader), 1)                       // target: none
+    testing.expect(t, !ReaderFailed(&reader) && ReaderLeft(&reader) == 0, "the row is what the types say")
+    WriterReset(&args)
+    WriteTag(&args, 1)
+    outcome, text = callReducer(&pump, "remove_team", WriterBytes(&args))
+    testing.expectf(t, outcome == .OK, "remove_team: %v %s", outcome, text)
+    testing.expect_value(t, CacheCount(&cache, unit), 1)
+
+    // the schema names the types, so generated code has them
+    schema_response: []u8 = make([]u8, 1 << 16, context.temp_allocator)
+    schema: HttpResult = DatabaseSchema(server.endpoint, "rich", token, schema_response)
+    testing.expect(t, schema.ok && schema.status == 200)
+    source, generated := GenerateSource(string(schema.body), {}, context.temp_allocator)
+    testing.expect(t, generated)
+    for wanted in ([]string{"Team :: enum u8", "Position :: struct", "path: []Position", "target: Maybe(Position)", "FindUnitByTeam ::", "CallSpawnUnit :: proc(connection: ^st.Connection, team: Team, at: Position)"}) {
+        testing.expectf(t, strings.contains(source, wanted), "the generated code has %s", wanted)
+    }
 
     // a scheduled reducer: it runs on its own, every 50 ms, until the schedule is cleared
     WriterReset(&args)

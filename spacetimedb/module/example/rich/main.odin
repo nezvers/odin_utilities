@@ -1,12 +1,12 @@
 package main
 
-// A module that uses what the library has besides primitive columns: an automatic increment primary key, a unique column, an index, identity, option, array and timestamp columns, an update
-// and a delete by index, and a scheduled reducer. The session test publishes it (bin/rich-odin.wasm, `odin run spacetimedb/tool/build_module -- spacetimedb/module/example/rich spacetimedb/bin/rich-odin.wasm`).
+// A module that uses what the library has besides primitive columns: an automatic increment primary key, a unique column, an index, identity, option, array and timestamp columns, columns of an
+// enum and a struct, an update and a delete by index, and a scheduled reducer. The session test publishes it (bin/rich-odin.wasm, `odin run spacetimedb/tool/build_module -- spacetimedb/module/example/rich spacetimedb/bin/rich-odin.wasm`).
 
 import "../../../bsatn"
 import module "../.."
 
-players, board, ticks, tick_log: module.Table
+players, board, ticks, tick_log, units: module.Table
 
 PLAYER_COLUMNS :: []module.Column{{"id", .U64, nil}, {"name", .STRING, nil}, {"level", .U32, nil}, {"owner", .IDENTITY, nil}, {"score", .OPTION, .U32}, {"tags", .ARRAY, .STRING}, {"joined", .TIMESTAMP, nil}}
 BOARD_COLUMNS :: []module.Column{{"id", .U64, nil}, {"name", .STRING, nil}, {"points", .U32, nil}}
@@ -29,6 +29,41 @@ define :: proc(m: ^module.Module) {
     module.ReducerAdd(m, "start_ticks", {{"milliseconds", .U64, nil}}, start_ticks)
     module.ReducerAdd(m, "stop_ticks", nil, stop_ticks)
     module.ReducerAddScheduled(m, "on_tick", ticks, on_tick)
+
+    // an enum and a struct of the module, as columns (with an index on the enum), in an array and an option, and as arguments
+    team: module.ColumnType = module.TypeAddEnum(m, "Team", {"Red", "Blue"})
+    position: module.ColumnType = module.TypeAddStruct(m, "Position", {{"x", .F32, nil}, {"y", .F32, nil}})
+    units = module.TableAdd(m, "unit", {{"id", .U64, nil}, {"team", team, nil}, {"at", position, nil}, {"path", .ARRAY, position}, {"target", .OPTION, position}}, public = true, primary_key = 0, options = {auto_increment = 0, has_auto_increment = true, indexes = {{columns = {1}}}})
+    module.ReducerAdd(m, "spawn_unit", {{"team", team, nil}, {"at", position, nil}}, spawn_unit)
+    module.ReducerAdd(m, "remove_team", {{"team", team, nil}}, remove_team)
+}
+
+// A unit stands where it is told, with a path of that one place and no target
+spawn_unit :: proc(ctx: ^module.ReducerContext, args: ^bsatn.Reader) -> string {
+    team: u8 = bsatn.ReadTag(args)
+    x: f32 = bsatn.ReadF32(args)
+    y: f32 = bsatn.ReadF32(args)
+    if bsatn.ReaderFailed(args) { return "the arguments are wrong" }
+    row: [64]u8
+    writer: bsatn.Writer = bsatn.WriterMake(row[:])
+    bsatn.WriteU64(&writer, 0)
+    bsatn.WriteTag(&writer, team)
+    bsatn.WriteF32(&writer, x)
+    bsatn.WriteF32(&writer, y)
+    bsatn.WriteLength(&writer, 1)
+    bsatn.WriteF32(&writer, x)
+    bsatn.WriteF32(&writer, y)
+    bsatn.WriteTag(&writer, 1)                      // target: none
+    return module.TableInsert(units, bsatn.WriterBytes(&writer))
+}
+
+remove_team :: proc(ctx: ^module.ReducerContext, args: ^bsatn.Reader) -> string {
+    key: [1]u8
+    key[0] = bsatn.ReadTag(args)
+    deleted, ok := module.TableDeleteBy(units, {1}, key[:])
+    if !ok { return "the delete failed" }
+    if deleted == 0 { return "no unit of that team" }
+    return ""
 }
 
 create_player :: proc(ctx: ^module.ReducerContext, args: ^bsatn.Reader) -> string {

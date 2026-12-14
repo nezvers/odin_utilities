@@ -29,7 +29,7 @@ websocket, *subscribes* to queries and receives the changes of the rows it asked
 | A client connection a game polls once a frame | done | `connection.odin`, `websocket.odin` |
 | A session that is tested: server, module (Rust and Odin), two clients, rows, updates, an error, the log | done | `spacetimedb_test.odin`, `tool/session` |
 | A client cache (the rows that are subscribed to, by table and key) and typed rows | done | `cache.odin` |
-| Modules written in Odin (WebAssembly, the module ABI) | done (tables of primitive columns, reducers, lifecycle, log) | `module/`, `tool/build_module` |
+| Modules written in Odin (WebAssembly, the module ABI) | done (tables with keys and indexes, enum and struct columns, reducers, schedules, lifecycle, log) | `module/`, `tool/build_module` |
 | Code generation from a schema (row types, reducer and procedure calls, views) | done | `codegen.odin`, `tool/generate` |
 | The Godot GDExtension (a separate library) | done | `../godot_extension/godot_spacetimedb` |
 
@@ -89,7 +89,7 @@ add :: proc(ctx: ^module.ReducerContext, args: ^bsatn.Reader) -> string {
 `odin run tool/build_module -- path/to/package out.wasm` builds it with `web_build.WasmBuild` (`-target:freestanding_wasm32 -no-entry-point`: 25 KB for the example, `module/example/basic`) and checks the result: the exports `__describe_module__`, `__call_reducer__` and `memory` are there and only the namespaces of the ABI are imported, `DatabasePublish` or `spacetime publish --bin-path` publishes it. There is no heap in a module: the buffers are fixed arrays, a call gets an arena in `ctx.allocator`. A table of primitive columns, reducers with parameters, the lifecycle reducers (`.INIT`, `.ON_CONNECT`, `.ON_DISCONNECT`), `TableInsert`, `TableScan`, `TableCount`, `TableClear` and `Log` are there; the session test runs the same steps against the Rust module and the Odin one.
 
 ## What a module in Odin can do
-Tables with a primary key, unique columns, an auto increment column and btree indexes; identity, timestamp, option and array columns; a reducer by name, lifecycle reducers and scheduled reducers; reads and deletes by an index, updates by a unique key, deletes by value (`module/example/rich`).
+Tables with a primary key, unique columns, an auto increment column and btree indexes; identity, timestamp, option and array columns; enums and structs of the module as column and argument types (`TypeAddEnum`, `TypeAddStruct`); a reducer by name, lifecycle reducers and scheduled reducers; reads and deletes by an index, updates by a unique key, deletes by value (`module/example/rich`).
 
 ## Is Rust needed?
 No. The server is a release binary that setup downloads, the client is Odin, a module can be Odin (`module/`), and a module is published over HTTP (the CLI is not needed for that). Rust is used for two optional things: the test modules `fixtures/basic-rs` and `fixtures/shapes-rs` (without cargo setup skips them: the session test runs with the Odin module alone, the tests of views, procedures and event tables are skipped) and building the server from source on a platform that has no release. A module can also be written in C#, TypeScript or C++ with their own toolchains: any `.wasm` that follows the module ABI is published the same way.
@@ -119,6 +119,6 @@ Give the endpoint `secure = true` (port 443) to reach a database on maincloud or
 
 ## Limits
 - `ws://` and `http://` only (a database behind TLS needs a proxy for now); no reconnect; websocket protocols v2 and v3; no Brotli or Gzip frames; the JSON helper reads strings only.
-- Modules in Odin: primitive column types only (no structs, enums, options or arrays of them in a table yet), no indexes, constraints, scheduled reducers, views or procedures, no automatic increment, a reducer has no return value, only the V9 description is written (TODO.md).
+- Modules in Odin: no views or procedures, no enum whose variants carry values as a column, a reducer has no return value, only the V9 description is written (TODO.md).
 - On Windows the output of the server is thrown away unless `show_output` is set (a child does not inherit a file handle made by `os.create`); the log of what a module writes is `DatabaseLogs`.
 - The CLI, when run, writes a `cli.toml` to the user's SpacetimeDB folder the first time; the server of the library keeps its own files in the `root` you pass.
