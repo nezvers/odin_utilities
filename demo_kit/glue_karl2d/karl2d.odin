@@ -51,7 +51,6 @@ Run :: proc(title: string, demos: []kit.Demo, width: int = 1280, height: int = 7
         previous_focus = kit.PassiveWindowBegin()
     } else {
         _ = previous_focus
-        if kit.FullscreenRequest() { run_options.window_mode = .Borderless_Fullscreen }
     }
     request: string = kit.DisplayRequest()
     display, display_found := findDisplay(request)

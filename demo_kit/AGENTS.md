@@ -30,7 +30,7 @@ What is not obvious from the code of this library. The rules that hold for every
 
 - No console window: the glues call `CloseOwnConsole` first (a console of its own only; a shared, redirected or debugged one stays), and the release tasks link with `-subsystem:windows`.
 
-- A powered down screen (a handheld driven from another computer): `ScreenWake` (`screen.odin`, Linux, reads `/sys/class/drm`) wakes it; both glues call it before a test window, `tool/steam --start` before a launch. `DEMO_FULLSCREEN=1` makes a normal window take the display (set by the Steam launcher).
+- A powered down screen (a handheld driven from another computer): `ScreenWake` (`screen.odin`, Linux, reads `/sys/class/drm`) wakes it; both glues call it before a test window, `tool/steam --start` before a launch. Demos are library use cases, not games: they stay 1280 x 720 windows.
 
 ## Screen capture tests
 - Step `kit.Capture("name")` compares the frame with `captures/<backend>/<name>.png` next to the script; only in a window with `-define:DEMO_CAPTURE=true` (missing goldens are written, `DEMO_CAPTURE_UPDATE=true` replaces them). Headless skips it. It uses up no frame: put `kit.Wait(1)` before input steps, else they are in the picture.

@@ -74,7 +74,6 @@ Run :: proc(title: string, demos: []kit.Demo, width: i32 = 1280, height: i32 = 7
         }
     } else {
         if kit.DisplayRequest() != "" { placeOnDisplay(width, height) }
-        if kit.FullscreenRequest() { rl.ToggleBorderlessWindowed() }
     }
     rl.InitAudioDevice()
     when kit.DEMO_SILENT { rl.SetMasterVolume(0) }
