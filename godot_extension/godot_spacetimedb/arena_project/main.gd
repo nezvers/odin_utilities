@@ -9,7 +9,7 @@ extends Control
 # From the command line (the start screen is skipped): `godot --path arena_project -- solo|host|join <code> [name]`, `--relay`, `--internet`, `--port=N`, `--relays=name,name` (relays of your own, the same on both sides; turns --relay on).
 # For trying two programs without anybody at them (also headless): `--bot` walks to the nearest coin and prints what this side sees every two seconds, `--seconds=N` leaves after N seconds of play,
 # `--codes=<folder>` hands the codes over as files: a host writes invite.txt there and accepts reply.txt when it appears, a guest writes reply.txt.
-# The field is 800 x 600 units, the database moves everybody (the server runs 20 steps a second); WASD or the arrows send the direction you hold.
+# The field is 800 x 600 units, the database moves everybody (the server runs 20 steps a second); WASD, the arrows or a gamepad (d-pad, left stick) send the direction you hold.
 
 const FIELD := Vector2(800, 600)
 const FIELD_POSITION := Vector2(10, 10)
@@ -289,7 +289,14 @@ func _held() -> Vector2i:
 		return Vector2i.ZERO
 	var x := int(Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT)) - int(Input.is_physical_key_pressed(KEY_A) or Input.is_physical_key_pressed(KEY_LEFT))
 	var y := int(Input.is_physical_key_pressed(KEY_S) or Input.is_physical_key_pressed(KEY_DOWN)) - int(Input.is_physical_key_pressed(KEY_W) or Input.is_physical_key_pressed(KEY_UP))
-	return Vector2i(x, y)
+	# a gamepad (the built-in one of a handheld is one too): the d-pad and the left stick
+	for pad in Input.get_connected_joypads():
+		x += int(Input.is_joy_button_pressed(pad, JOY_BUTTON_DPAD_RIGHT)) - int(Input.is_joy_button_pressed(pad, JOY_BUTTON_DPAD_LEFT))
+		y += int(Input.is_joy_button_pressed(pad, JOY_BUTTON_DPAD_DOWN)) - int(Input.is_joy_button_pressed(pad, JOY_BUTTON_DPAD_UP))
+		var stick := Vector2(Input.get_joy_axis(pad, JOY_AXIS_LEFT_X), Input.get_joy_axis(pad, JOY_AXIS_LEFT_Y))
+		x += int(stick.x > 0.5) - int(stick.x < -0.5)
+		y += int(stick.y > 0.5) - int(stick.y < -0.5)
+	return Vector2i(signi(x), signi(y))
 
 
 # ---- the snapshot of the extension -------------------------------------------------------------------------------------------------------------------------------

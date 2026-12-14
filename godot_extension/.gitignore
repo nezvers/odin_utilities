@@ -2,3 +2,5 @@ godot_api/
 *.lib
 *.exp
 *.pdb
+# written by tool/window_test while its scene runs
+override.cfg
