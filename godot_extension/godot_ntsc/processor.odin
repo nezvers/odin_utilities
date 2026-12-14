@@ -306,6 +306,7 @@ ProcessorGpuParameters :: proc(processor: ^Processor, width, height, frame: int,
         copy(p[96:100], signal.ghost.color[:])
         p[6], p[7], p[8] = signal.noise_luma, signal.noise_color, signal.noise_cells
         p[9], p[11] = signal.leak.x, signal.leak.y
+        processorRows(s, height, p)
         // the low resolution picture is made of the signal: a method that averages a block takes noise and jitter with it, nearest keeps them (the shader reads them once a block)
         if s.resolution.enabled && s.resolution.method != .NEAREST && s.resolution.method != .NEAREST_AA {
             wide, tall: f32 = f32(width) / max(p[0], 1), f32(height) / max(p[1], 1)
@@ -327,6 +328,25 @@ ProcessorGpuParameters :: proc(processor: ^Processor, width, height, frame: int,
     p[28], p[29], p[30], p[31] = crt.glow, crt.glow_radius, crt.corner_smooth, f32(max(crt.mask_size, 1))
     // p1.y: a late glow is the glow of the masked picture, so the shader needs how much light the mask leaves on average
     if crt.glow_late { p[5] = maskMean(crt, width) }
+}
+
+// What the signal stage does from row to row, in the free fourth numbers of the colour's samples (p17.w on): the shaders read other rows for it. Lengths are shares of the height.
+@(private="file")
+processorRows :: proc(s: ^ntsc.Settings, height: int, p: []f32) {
+    // with fields the chain sees every other row of the picture
+    step: f32 = (1 if s.use_field == .BOTH else 2) / f32(height)
+    down: int = int(math.round(f32(s.chroma_delay_vertical) * ntsc.ContextMake(s, height, 0, {1, 1}).vertical_scale))
+    p[71] = f32(down) * step                                        // the colour comes from this far above
+    // a row averaged with the one above it is read halfway between them
+    if s.chroma_vert_blend { p[75] += 0.5 * step }
+    #partial switch s.chroma_demodulation {
+    case .ONE_LINE_COMB:                                            // the colour carrier cancels against the row above, which blurs both downwards
+        p[75] += 0.5 * step
+        p[79] = 0.5 * step
+    case .TWO_LINE_COMB:                                            // 1 2 1 with the rows above and below: two reads half a row to each side
+        p[83] = 0.5 * step
+    }
+    if s.vhs.enabled { p[87] = s.vhs.chroma_loss }                  // the chance that a row loses its colour
 }
 
 // The mean gain of the phosphor mask over the screen (its patterns repeat within 24 x 24 pixels of a phosphor)
@@ -484,6 +504,34 @@ test_the_colour_blur_of_a_copy_is_in_both_ways_of_drawing :: proc(t: ^testing.T)
     testing.expect_value(t, copied[95], 12)
     // a running mean of 12 samples has a variance of about 12
     testing.expectf(t, spread(copied[:]) > spread(plain[:]) + 6, "the colour of the signal is spread further: %.1f against %.1f", spread(copied[:]), spread(plain[:]))
+}
+
+@(test)
+test_the_shaders_are_told_what_happens_from_row_to_row :: proc(t: ^testing.T) {
+    processor: ^Processor = new(Processor)
+    defer free(processor)
+    ProcessorInit(processor, 1)
+    defer ProcessorDestroy(processor)
+    p: [GPU_PARAMETER_FLOATS]f32
+    set :: proc(processor: ^Processor, p: []f32, demodulation: f64) {
+        ProcessorSet(processor, "chroma_demodulation", demodulation)
+        ProcessorGpuParameters(processor, 640, 480, 0, p)
+    }
+    ProcessorSet(processor, "use_field", 3)
+    ProcessorSet(processor, "chroma_delay_vertical", 4)
+    set(processor, p[:], 1)
+    testing.expect(t, p[71] == 4.0 / 480 && p[75] == 0 && p[79] == 0 && p[83] == 0, "the colour comes from four rows up")
+    ProcessorSet(processor, "use_field", 4)
+    ProcessorSet(processor, "chroma_vert_blend", 1)
+    set(processor, p[:], 2)
+    // with fields a row of the chain is two of the picture: blend and one line comb each read half of that further up
+    testing.expect(t, p[71] == 8.0 / 480 && p[75] == 2.0 / 480 && p[79] == 1.0 / 480 && p[83] == 0)
+    set(processor, p[:], 3)
+    testing.expect(t, p[75] == 1.0 / 480 && p[79] == 0 && p[83] == 1.0 / 480, "a two line comb reads to both sides")
+    ProcessorSet(processor, "vhs", 1)
+    ProcessorSet(processor, "vhs_chroma_loss", 0.25)
+    set(processor, p[:], 1)
+    testing.expect_value(t, p[87], 0.25)
 }
 
 @(test)

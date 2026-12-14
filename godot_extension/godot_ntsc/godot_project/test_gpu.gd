@@ -92,6 +92,13 @@ func _grab() -> Image:
 	return image
 
 
+# The picture through the compositor, else through the screen shader
+func _draw_either() -> Image:
+	_effect.enabled = _compositing
+	_screen.visible = not _compositing
+	return await _grab()
+
+
 func _difference(a: Image, b: Image) -> float:
 	var x := a.get_data()
 	var y := b.get_data()
@@ -274,6 +281,24 @@ func _run(picture: Image) -> void:
 	print("%-20s distance from the clean picture: exact %5.2f, shaders %5.2f" % ["tape", _difference(deck, plain), _difference(drawn, plain)])
 	check(absf(_difference(drawn, plain) / _difference(deck, plain) - 1.0) < 0.12, "the grain of the tape is as strong")
 	check(_difference(with_ghost, ghosted) < _difference(without_ghost, ghosted) * 0.7, "the ghost brings the picture closer")
+	# what the signal does from row to row, on the chart: colour moved down and blended with the row above, and the comb filters
+	_look.look_path = ""
+	for part in [["colour_down", {"chroma_delay_vertical": 8, "chroma_vert_blend": 1}], ["one_line_comb", {"chroma_demodulation": 2}], ["two_line_comb", {"chroma_demodulation": 3}]]:
+		var still := {"use_field": 3, "composite_noise": 0, "luma_noise": 0, "chroma_noise": 0, "chroma_phase_noise": 0, "snow": 0, "head_switching": 0, "tracking_noise": 0, "vhs": 0}
+		_look.overrides = still.duplicate()
+		var usual := _look.process_image(plain, _look.frame)
+		var usual_drawn := await _draw_either()
+		var moved := still.duplicate()
+		moved.merge(part[1], true)
+		_look.overrides = moved
+		var exact := _look.process_image(plain, _look.frame)
+		var drawn_rows := await _draw_either()
+		exact.save_png(_out + part[0] + "_cpu.png")
+		drawn_rows.save_png(_out + part[0] + "_gpu.png")
+		var with_it := _difference(drawn_rows, exact)
+		var without_it := _difference(usual_drawn, exact)
+		print("%-20s to the CPU picture: %5.2f, without it drawn %5.2f; the exact pictures differ by %5.2f" % [part[0], with_it, without_it, _difference(usual, exact)])
+		check(with_it < without_it, "%s: drawing it brings the picture closer" % part[0])
 	# the colour a third copy on a slow tape loses, without the signal: the columns' colour against the exact one (the deck's noise averages out down a column)
 	_look.look_path = ""
 	_look.overrides = {"ntsc_signal": 0, "use_field": 3, "vcr_deck": 1, "vcr_generation": 3, "vcr_speed": 2}
