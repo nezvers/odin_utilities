@@ -22,12 +22,14 @@
 - [x] (low) A sticky tape that grips makes the error of each line once (the table of a 480 row frame: 0.25 ms on one thread)
 - [x] CRT with signal or tape worked the source out twice a pixel: a pass of its own for the scanlines (compositor)
 - [ ] (low) The screen shader still does that (it would need a viewport of its own for the scanlines)
-- [ ] (low) Measure on a weaker GPU
+- [ ] (low) Measure on a weaker GPU: `bench_gpu.tscn` on a handheld GPU was started and stopped before it reported; the GPU scene passes there on all three renderers
 - [x] An editor inspector that lists the controls of a look
 - [ ] (later) Look at it by eye, waiting for the user: the three camera looks moving in the demo (frame rate hold, lost blocks) and the control list in the editor
 - [ ] (low) The control list shows control ids as names and no tooltips (the labels and hints of the effect would need an EditorInspectorPlugin)
 - [x] (low) `process_image` on a thread (`process_image_async`), so a photo mode does not stop the frame
-- [ ] (low) Build and try on Linux and macOS
+- [x] Linux x86_64: builds, headless tests and the GPU scene on all three renderers (the camera's point samples were off on AMD, fixed)
+- [ ] (low) Build and try on macOS (only type checked) and on ARM64
 - [ ] (later) Web export (the extension would have to be built for wasm)
 - [x] Keyframes, datamosh and the rest that needs the frames before in `process_image`, compared with the compositor (within 1 of 255)
 - [ ] (later) Keyframed looks
+- [ ] (low) Compare the interlaced camera fields and the slow camera of `process_image` with the plug-in (no test does)
