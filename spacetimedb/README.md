@@ -86,7 +86,33 @@ add :: proc(ctx: ^module.ReducerContext, args: ^bsatn.Reader) -> string {
     return module.TableInsert(people, bsatn.WriterBytes(&writer))        // "" is success, a text is an error: the call is rolled back
 }
 ```
-`odin run tool/build_module -- path/to/package out.wasm` builds it with `web_build.WasmBuild` (`-target:freestanding_wasm32 -no-entry-point`: 25 KB for the example, `module/example/basic`) and checks the result: the exports `__describe_module__`, `__call_reducer__` and `memory` are there and only the namespaces of the ABI are imported, `DatabasePublish` or `spacetime publish --bin-path` publishes it. There is no heap in a module: the buffers are fixed arrays, a call gets an arena in `ctx.allocator`. A table of primitive columns, reducers with parameters, the lifecycle reducers (`.INIT`, `.ON_CONNECT`, `.ON_DISCONNECT`), `TableInsert`, `TableScan`, `TableCount`, `TableClear` and `Log` are there; the session test runs the same steps against the Rust module and the Odin one.
+`odin run tool/build_module -- path/to/package out.wasm` builds it with `web_build.WasmBuild` (`-target:freestanding_wasm32 -no-entry-point`: 30 KB for the example, `module/example/basic`) and checks the result: the exports `__describe_module__`, `__call_reducer__` and `memory` are there and only the namespaces of the ABI are imported, `DatabasePublish` or `spacetime publish --bin-path` publishes it. There is no heap in a module: the buffers are fixed arrays, a call gets an arena in `ctx.allocator`. A table of primitive columns, reducers with parameters, the lifecycle reducers (`.INIT`, `.ON_CONNECT`, `.ON_DISCONNECT`), `TableInsert`, `TableScan`, `TableCount`, `TableClear` and `Log` are there; the session test runs the same steps against the Rust module and the Odin one.
+
+## Tables as Odin types
+A table, its column types and the arguments of a reducer can be Odin types, declared once (`module/typed.odin`):
+```odin
+Team :: enum { Red, Blue }
+
+Unit :: struct {
+    id: u64         `st:"key,auto"`,
+    team: Team      `st:"index"`,
+    path: []Position,
+    target: Maybe(Position),
+}
+
+Spawn :: struct { team: Team }
+
+units = module.TableAddOf(m, "unit", Unit, public = true)
+module.ReducerAddOf(m, "spawn", Spawn, spawn)
+
+spawn :: proc(ctx: ^module.ReducerContext, args: ^bsatn.Reader) -> string {
+    spawn: Spawn
+    if !bsatn.ReadValue(args, &spawn) { return "the arguments are wrong" }
+    unit: Unit = {team = spawn.team}
+    return module.TableInsertOf(units, &unit)       // unit.id is the number the database gave
+}
+```
+The words of the `st` tag: `key`, `auto`, `unique`, `index`, `schedule=<reducer>`; an index over several columns goes into `TableOptions`. `TableUpdateOf` replaces a row, `bsatn.ReadValue` reads one in a scan. Field types: bool, the integers of a fixed size (not `int`), f32, f64, string, the types of bsatn (Identity, Timestamp, ScheduleAt, ...), enums, structs, slices and `Maybe`.
 
 ## What a module in Odin can do
 Tables with a primary key, unique columns, an auto increment column and btree indexes; identity, timestamp, option and array columns; enums and structs of the module as column and argument types (`TypeAddEnum`, `TypeAddStruct`); a reducer by name, lifecycle reducers and scheduled reducers; reads and deletes by an index, updates by a unique key, deletes by value (`module/example/rich`).
