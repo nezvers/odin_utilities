@@ -128,6 +128,16 @@ What the module cannot describe (a tag word that does not exist, a field type th
 ## What a module in Odin can do
 Tables with a primary key, unique columns, an auto increment column and btree indexes; identity, timestamp, option and array columns; enums and structs of the module as column and argument types (`TypeAddEnum`, `TypeAddStruct`); a reducer by name, lifecycle reducers and scheduled reducers; reads and deletes by an index, exact (`TableFind`) or a range (`TableRange`, `TableDeleteRange`), updates by a unique key, deletes by value; views (for everybody or for the caller) and procedures (`module/example/rich`).
 
+## HTTP from a procedure
+```odin
+response_buffer: [64 * 1024]u8      // the response lives in it
+
+response, error := module.HttpSend({url = "https://example.com/scores", method = .POST, body = body,
+    headers = {{"content-type", "application/json"}}, timeout_ms = 5000}, response_buffer[:])
+```
+`error` is for a request that got no answer; a 404 is an answer (`response.status`). `HttpHeaderValue` reads a header of the response.
+Only a procedure can do this, and only with no transaction open: fetch first, then `TransactionBegin` to store. The server refuses private and loopback addresses.
+
 ## Ranges of an index
 ```odin
 // levels 3 to 9, and everything above 3
