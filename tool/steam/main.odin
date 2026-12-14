@@ -7,7 +7,7 @@ package main
 //   odin run tool/steam                          every library with a demo
 //   odin run tool/steam -- quadtree tilemap      only these
 //   odin run tool/steam -- --list                says what would be added, changes nothing
-//   odin run tool/steam -- --start quadtree      starts an added one through Steam, as from its library (with the screen off Steam waits for it to wake)
+//   odin run tool/steam -- --start quadtree      starts an added one through Steam, as from its library (wakes a powered down screen first)
 
 import "core:fmt"
 import "core:os"
@@ -15,6 +15,7 @@ import "core:slice"
 import "core:strings"
 import "core:testing"
 import "core:time"
+import kit "../../demo_kit"
 
 Demo :: struct {
     library: string,        // folder under the repository, "quadtree", "spacetimedb/arena"
@@ -161,7 +162,7 @@ containerName :: proc() -> string {
 
 // What Steam starts. It unsets what Steam puts into the environment for its own libraries, and ends the program with itself: stopping the game in Steam ends only this script otherwise.
 launcherText :: proc(folder, program, container: string) -> string {
-    head: string = "#!/bin/sh\n# written by: odin run tool/steam\nunset LD_PRELOAD LD_LIBRARY_PATH\n"
+    head: string = "#!/bin/sh\n# written by: odin run tool/steam\nunset LD_PRELOAD LD_LIBRARY_PATH\nexport DEMO_FULLSCREEN=1\n"
     if container == "" { return fmt.tprintf("%scd %s || exit 1\nexec %s\n", head, quoted(folder), quoted(program)) }
     return fmt.tprintf(
         "%scd %s || exit 1\n# the pattern is the whole command line: one that only contains the path (the pkill itself, what starts it) is left alone\ntrap 'distrobox enter -T %s -- pkill -f \"^%s$\"' TERM INT HUP\ndistrobox enter -T %s -- %s &\nwait $!\n",
@@ -216,6 +217,8 @@ startInSteam :: proc(home, library: string) -> bool {
         fmt.eprintfln("%s%s is not in Steam: odin run tool/steam -- %s", PREFIX, library, library)
         return false
     }
+    // Steam holds a launch while the screen is powered down
+    if kit.ScreenWake() { fmt.println("woke the screen") }
     command: [dynamic]string
     command.allocator = context.temp_allocator
     if containerName() != "" { append(&command, "distrobox-host-exec", "--yes") }
@@ -259,6 +262,7 @@ test_the_address_and_the_launcher :: proc(t: ^testing.T) {
     testing.expect_value(t, flatName("spacetimedb/arena"), "spacetimedb_arena")
     text: string = launcherText("/r/it's", "/p/quadtree", "dev")
     testing.expect(t, strings.contains(text, `cd '/r/it'\''s' || exit 1`))
+    testing.expect(t, strings.contains(text, "export DEMO_FULLSCREEN=1\n"))
     testing.expect(t, strings.contains(text, "distrobox enter -T dev -- '/p/quadtree' &\n"))
     testing.expect(t, strings.contains(text, `pkill -f "^/p/quadtree$"' TERM INT HUP`))
     testing.expect(t, strings.has_suffix(launcherText("/r", "/p/q", ""), "exec '/p/q'\n"))

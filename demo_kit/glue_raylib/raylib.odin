@@ -57,7 +57,12 @@ Run :: proc(title: string, demos: []kit.Demo, width: i32 = 1280, height: i32 = 7
     kit.CloseOwnConsole()
     // a test window does not keep the focus and does not take clicks (see passive_windows.odin)
     previous_focus: rawptr
-    when kit.DEMO_TEST { previous_focus = kit.PassiveWindowBegin() } else { _ = previous_focus }
+    when kit.DEMO_TEST {
+        kit.ScreenWake()
+        previous_focus = kit.PassiveWindowBegin()
+    } else {
+        _ = previous_focus
+    }
     rl.SetConfigFlags({.WINDOW_RESIZABLE, .VSYNC_HINT})
     rl.InitWindow(width, height, strings.clone_to_cstring(title, context.temp_allocator))
     when kit.DEMO_TEST { kit.PassiveWindowEnd(previous_focus) }
@@ -69,6 +74,7 @@ Run :: proc(title: string, demos: []kit.Demo, width: i32 = 1280, height: i32 = 7
         }
     } else {
         if kit.DisplayRequest() != "" { placeOnDisplay(width, height) }
+        if kit.FullscreenRequest() { rl.ToggleBorderlessWindowed() }
     }
     rl.InitAudioDevice()
     when kit.DEMO_SILENT { rl.SetMasterVolume(0) }

@@ -12,6 +12,11 @@ import "core:strings"
 
 DISPLAY_ENV :: "DEMO_MONITOR"
 DISPLAY_RECT_ENV :: "DEMO_MONITOR_RECT"         // "x,y,width,height" of the display on the desktop, set by the captures tool for the backends that cannot read names (raylib)
+FULLSCREEN_ENV :: "DEMO_FULLSCREEN"             // not empty: the window takes the whole display (what `tool/steam` sets; a test window keeps its own size)
+
+FullscreenRequest :: proc() -> bool {
+    return os.get_env(FULLSCREEN_ENV, context.temp_allocator) != ""
+}
 
 // The wanted display: a part of its name, empty for no wish.
 DisplayRequest :: proc() -> string {

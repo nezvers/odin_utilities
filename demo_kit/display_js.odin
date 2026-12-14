@@ -3,6 +3,10 @@ package demo_kit
 
 // A page in a browser has no displays to choose from and no environment: nothing is asked for (display.odin is the desktop side)
 
+FullscreenRequest :: proc() -> bool {
+    return false
+}
+
 DisplayRequest :: proc() -> string {
     return ""
 }
