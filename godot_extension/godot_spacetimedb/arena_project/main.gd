@@ -7,6 +7,8 @@ extends Control
 #   Join a game    paste the code or the room name of a host and press Connect
 #
 # From the command line (the start screen is skipped): `godot --path arena_project -- solo|host|join <code> [name]`, `--relay`, `--internet`, `--port=N`.
+# For trying two programs without anybody at them (also headless): `--bot` walks to the nearest coin and prints what this side sees every two seconds, `--seconds=N` leaves after N seconds of play,
+# `--codes=<folder>` hands the codes over as files: a host writes invite.txt there and accepts reply.txt when it appears, a guest writes reply.txt.
 # The field is 800 x 600 units, the database moves everybody (the server runs 20 steps a second); WASD or the arrows send the direction you hold.
 
 const FIELD := Vector2(800, 600)
@@ -31,6 +33,11 @@ var hosting := false                # a host that offers an invite (not solo)
 var snapshot := {"players": [], "coins": [], "phase": 0, "me": 0, "picked": 0}
 var frames := 0
 var told := false                  # the invite and the reply were printed to the console (for two windows started from a command line)
+var bot := false
+var codes := ""                    # the folder of --codes
+var seconds := 0.0                 # of play before leaving, 0: stay
+var played := 0.0
+var reported := 0.0
 
 # the screens
 var menu_box: VBoxContainer
@@ -71,6 +78,12 @@ func _ready() -> void:
 			relay_check.button_pressed = true
 		elif argument == "--internet":
 			internet_check.button_pressed = true
+		elif argument == "--bot":
+			bot = true
+		elif argument.begins_with("--codes="):
+			codes = argument.substr(8)
+		elif argument.begins_with("--seconds="):
+			seconds = float(argument.substr(10))
 	var words: Array[String] = []
 	for argument in arguments:
 		if not argument.begins_with("--"):
@@ -109,13 +122,15 @@ func _process(delta: float) -> void:
 				told = true
 				print("The host needs this reply code (paste it in its window):
 ", arena.reply())
+				_write_code("reply.txt", arena.reply())
 			if reply_box.visible and reply_edit.text != arena.reply():
 				reply_edit.text = arena.reply()
 		2:
 			if screen != Screen.PLAYING:
 				_show(Screen.PLAYING)
 			frames += 1
-			arena.set_input(_held().x, _held().y)
+			var direction := _toward_coin() if bot else _held()
+			arena.set_input(direction.x, direction.y)
 			snapshot = _read(arena.snapshot())
 			_update_side()
 			if hosting and not told and arena.invite() != "":
@@ -124,6 +139,12 @@ func _process(delta: float) -> void:
 ", arena.invite())
 				if arena.room() != "":
 					print("Or the room name: ", arena.room())
+				_write_code("invite.txt", arena.invite())
+			if hosting and codes != "" and FileAccess.file_exists(codes + "/reply.txt"):
+				if arena.accept_reply(FileAccess.get_file_as_string(codes + "/reply.txt").strip_edges()):
+					print("reply accepted")
+					DirAccess.remove_absolute(codes + "/reply.txt")
+			_unattended(delta)
 			field.queue_redraw()
 		3:
 			_fail(arena.error())
@@ -201,6 +222,50 @@ func _show(next: Screen) -> void:
 		wait_label.text = "Starting the server..."
 		wait_notice.text = ""
 		reply_box.visible = false
+
+
+# ---- unattended ------------------------------------------------------------------------------------------------------------------------------------------------
+
+# Written under another name first, so that who waits for the file never reads half a code
+func _write_code(file_name: String, code: String) -> void:
+	if codes == "":
+		return
+	var file := FileAccess.open(codes + "/" + file_name + ".part", FileAccess.WRITE)
+	if file == null:
+		print("cannot write ", codes, "/", file_name)
+		return
+	file.store_string(code)
+	file.close()
+	DirAccess.rename_absolute(codes + "/" + file_name + ".part", codes + "/" + file_name)
+
+
+func _toward_coin() -> Vector2i:
+	for player in snapshot["players"]:
+		if player["id"] != snapshot["me"]:
+			continue
+		var spot := Vector2(player["x"], player["y"])
+		var best := Vector2.ZERO
+		var nearest := INF
+		for coin in snapshot["coins"]:
+			if spot.distance_to(coin) < nearest:
+				nearest = spot.distance_to(coin)
+				best = coin - spot
+		return Vector2i(int(signf(best.x)) if absf(best.x) > 4.0 else 0, int(signf(best.y)) if absf(best.y) > 4.0 else 0) if nearest < INF else Vector2i.ZERO
+	return Vector2i.ZERO
+
+
+func _unattended(delta: float) -> void:
+	played += delta
+	reported -= delta
+	if bot and reported <= 0.0:
+		reported = 2.0
+		var seen := PackedStringArray()
+		for player in snapshot["players"]:
+			seen.append("%s %d at %d,%d%s" % [player["name"], player["score"], player["x"], player["y"], " (me)" if player["id"] == snapshot["me"] else ""])
+		print("t %d: %s; %s; %d coins" % [played, GAME_PHASES[snapshot["phase"]], ", ".join(seen), snapshot["coins"].size()])
+	if seconds > 0.0 and played >= seconds:
+		print("leaving after ", int(played), " s")
+		get_tree().quit()
 
 
 # ---- input -----------------------------------------------------------------------------------------------------------------------------------------------------
