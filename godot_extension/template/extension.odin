@@ -233,6 +233,11 @@ counter_class: ge.Class = {
             }
             return ge.ValueInt(connected)
         }},
+        // a Callable that the engine answers with (what the generated wrapper of `get_spawn_function` does), handed back to GDScript
+        {"spawn_function_of", {.OBJECT}, .CALLABLE, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
+            result, _ := ge.Call(a[0].object, "MultiplayerSpawner", "get_spawn_function", 1307783378, {})
+            return {kind = .CALLABLE, callable = result.callable}
+        }},
         {"kind_of", {.VARIANT}, .INT, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
             return ge.ValueInt(i64(a[0].kind))
         }},
