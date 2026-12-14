@@ -1,12 +1,12 @@
 package main
 
 // A module that uses what the library has besides primitive columns: an automatic increment primary key, a unique column, an index, identity, option, array and timestamp columns, columns of an
-// enum and a struct, an update and a delete by index, a scheduled reducer, views and procedures. The session test publishes it (bin/rich-odin.wasm, `odin run spacetimedb/tool/build_module -- spacetimedb/module/example/rich spacetimedb/bin/rich-odin.wasm`).
+// enum and a struct, an update and a delete by index, a scheduled reducer, views, procedures and index ranges. The session test publishes it (bin/rich-odin.wasm, `odin run spacetimedb/tool/build_module -- spacetimedb/module/example/rich spacetimedb/bin/rich-odin.wasm`).
 
 import "../../../bsatn"
 import module "../.."
 
-players, board, ticks, tick_log, units: module.Table
+players, board, ticks, tick_log, units, scores: module.Table
 
 PLAYER_COLUMNS :: []module.Column{{"id", .U64, nil}, {"name", .STRING, nil}, {"level", .U32, nil}, {"owner", .IDENTITY, nil}, {"score", .OPTION, .U32}, {"tags", .ARRAY, .STRING}, {"joined", .TIMESTAMP, nil}}
 
@@ -65,6 +65,22 @@ PointsAbove :: struct {
     points: u32,
 }
 
+Score :: struct {
+    id: u64             `st:"key,auto"`,
+    game: string,
+    points: u32,
+}
+
+// the scores of a game from `low` up to, not with, `high`
+ScoreRange :: struct {
+    game: string,
+    low, high: u32,
+}
+
+Count :: struct {
+    rows: u32,
+}
+
 BoardTotal :: struct {
     entries: u64,
     points: u64,
@@ -98,6 +114,61 @@ define :: proc(m: ^module.Module) {
     module.ViewAdd(m, "my_players", players, my_players)
     module.ProcedureAddOf(m, "board_total", PointsAbove, BoardTotal, board_total)
     module.ProcedureAddOf(m, "nothing", Nothing, Nothing, nothing)
+
+    // ranges: of an index of one column, and of the second column of one over two
+    scores = module.TableAddOf(m, "score", Score, public = true, options = {indexes = {{columns = {1, 2}}}})
+    module.ReducerAddOf(m, "add_score", Score, add_score)
+    module.ReducerAddOf(m, "trim_scores", ScoreRange, trim_scores)
+    module.ProcedureAddOf(m, "count_scores", ScoreRange, Count, count_scores)
+    module.ProcedureAddOf(m, "players_above", PointsAbove, Count, players_above)
+}
+
+add_score :: proc(ctx: ^module.ReducerContext, args: ^bsatn.Reader) -> string {
+    score: Score
+    if !bsatn.ReadValue(args, &score) { return "the arguments are wrong" }
+    return module.TableInsertOf(scores, &score)
+}
+
+trim_scores :: proc(ctx: ^module.ReducerContext, args: ^bsatn.Reader) -> string {
+    wanted: ScoreRange
+    if !bsatn.ReadValue(args, &wanted) { return "the arguments are wrong" }
+    deleted, ok := module.TableDeleteRange(scores, {1, 2}, module.Included(wanted.low), module.Excluded(wanted.high), prefix = {wanted.game})
+    if !ok { return "the delete failed" }
+    if deleted == 0 { return "no score in that range" }
+    return ""
+}
+
+count_scores :: proc(ctx: ^module.ProcedureContext, args: ^bsatn.Reader, result: ^bsatn.Writer) {
+    wanted: ScoreRange
+    if !bsatn.ReadValue(args, &wanted) { panic("the arguments are wrong") }
+    count: Count
+    if !module.TransactionBegin() { panic("no transaction") }
+    found: bool = module.TableRange(scores, {1, 2}, module.Included(wanted.low), module.Excluded(wanted.high), &count, proc(user: rawptr, row: ^bsatn.Reader) -> bool {
+        score: Score
+        if !bsatn.ReadValue(row, &score) { return false }
+        (^Count)(user).rows += 1
+        return true
+    }, prefix = {wanted.game})
+    module.TransactionCommit()
+    if !found { panic("the range could not be read") }
+    bsatn.WriteValue(result, count)
+}
+
+// Players with a level above this one (the index of `level`, open at the top)
+players_above :: proc(ctx: ^module.ProcedureContext, args: ^bsatn.Reader, result: ^bsatn.Writer) {
+    above: PointsAbove
+    if !bsatn.ReadValue(args, &above) { panic("the arguments are wrong") }
+    count: Count
+    if !module.TransactionBegin() { panic("no transaction") }
+    found: bool = module.TableRange(players, {2}, module.Excluded(above.points), module.Bound(u32){}, &count, proc(user: rawptr, row: ^bsatn.Reader) -> bool {
+        player: Player
+        if !bsatn.ReadValue(row, &player) { return false }
+        (^Count)(user).rows += 1
+        return true
+    })
+    module.TransactionCommit()
+    if !found { panic("the range could not be read") }
+    bsatn.WriteValue(result, count)
 }
 
 // The entries of the board with 20 points or more

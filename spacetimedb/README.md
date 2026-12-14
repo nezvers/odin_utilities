@@ -117,7 +117,17 @@ The words of the `st` tag: `key`, `auto`, `unique`, `index`, `schedule=<reducer>
 What the module cannot describe (a tag word that does not exist, a field type that no column can hold, a column number that the table does not have, too many of something) refuses the publish with a text that names it, for example ``table `unit`: field `id` cannot have `kye` in its st tag``.
 
 ## What a module in Odin can do
-Tables with a primary key, unique columns, an auto increment column and btree indexes; identity, timestamp, option and array columns; enums and structs of the module as column and argument types (`TypeAddEnum`, `TypeAddStruct`); a reducer by name, lifecycle reducers and scheduled reducers; reads and deletes by an index, updates by a unique key, deletes by value; views (for everybody or for the caller) and procedures (`module/example/rich`).
+Tables with a primary key, unique columns, an auto increment column and btree indexes; identity, timestamp, option and array columns; enums and structs of the module as column and argument types (`TypeAddEnum`, `TypeAddStruct`); a reducer by name, lifecycle reducers and scheduled reducers; reads and deletes by an index, exact (`TableFind`) or a range (`TableRange`, `TableDeleteRange`), updates by a unique key, deletes by value; views (for everybody or for the caller) and procedures (`module/example/rich`).
+
+## Ranges of an index
+```odin
+// levels 3 to 9, and everything above 3
+module.TableRange(players, {2}, module.Included(u32(3)), module.Excluded(u32(10)), nil, visit)
+module.TableRange(players, {2}, module.Excluded(u32(3)), module.Bound(u32){}, nil, visit)
+// an index over game and points: the game is fixed, the range is of the points
+module.TableDeleteRange(scores, {1, 2}, module.Bound(u32){}, module.Excluded(u32(20)), prefix = {game})
+```
+The values have to have the Odin types of the columns (a `u64` for a `u32` column is not the same bytes).
 
 ## Views and procedures
 ```odin
