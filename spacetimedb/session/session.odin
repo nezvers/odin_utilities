@@ -37,6 +37,8 @@ HostOptions :: struct {
     internet: bool,             // gather the public address with STUN so that a guest on another network can connect (needs the internet at the start)
     room: string,               // with `derp`: the name of the room ("" makes one): friends join by `HostRoom` (name and relay number), no long code. The name is the secret of the room.
     derp: bool,                 // also use a free DERP relay (Tailscale, no account): the invite names it, a guest connects through it with no reply code to send back, even behind strict NATs
+    relays: string,             // with `derp`: relays of your own, names with commas between ("derp.example.com, other.example.org:8443"), used instead of the public ones; the fastest is taken
+    relays_or_public: bool,     // none of `relays` answers: take a public one instead of going without a relay
     loopback: bool,             // also offer 127.0.0.1: two programs on one computer (tests)
     break_clients: bool,        // publish a module whose change breaks older game clients over the database of the last session; without it the host fails to start
 }
@@ -107,6 +109,11 @@ HostBegin :: proc(host: ^Host, options: HostOptions) -> bool {
     }
     cli: string = st.ServerCliPath()
     if options.server_folder != "" { cli = fmt.tprintf("%s/%s", options.server_folder, st.SERVER_CLI_FILE) }
+    own: [RELAY_MAX]string
+    if _, listed := relayList(options.relays, &own); !listed {
+        host.error = "the list of relays is not names with commas between (at most 8)"
+        return false
+    }
     if module_path == "" || !os.exists(module_path) || !os.exists(cli) {
         host.error = "the server or the module is not built: run `odin run spacetimedb/tool/setup`"
         return false
@@ -186,19 +193,57 @@ HostElapsedMs :: proc(host: ^Host) -> int {
     return int(time.duration_milliseconds(time.tick_since(host.stage_started)))
 }
 
-// The fastest of a few relays, connected before the invite is made (the invite then carries it); the connection takes a moment, so the gathering waits for it. The host is also the key of a room at
-// that relay (`DerpChannelKey` of the room name): a guest that knows the name and the relay number asks the relay who is there and gets the invite from the host, as in ai_messaging (channels).
+// The number in a room name is the relay: a place in p2p.DERP_SERVERS, or above this one a place in the game's own `relays` (which both sides then need, in the same order)
+ROOM_OWN_RELAY :: 100
+RELAY_MAX :: p2p.DERP_RACE_MAX
+
+// The names of a list with commas between, each a relay name; false when one is not a name or there are too many
+@(private)
+relayList :: proc(list: string, out: ^[RELAY_MAX]string) -> (count: int, ok: bool) {
+    rest: string = list
+    for part in strings.split_iterator(&rest, ",") {
+        name: string = strings.trim_space(part)
+        if name == "" { continue }
+        if count >= RELAY_MAX || len(name) > p2p.DERP_HOST_MAX || !p2p.RelayNameOk(name) { return count, false }
+        out[count] = name
+        count += 1
+    }
+    return count, true
+}
+
+// The fastest relay, of the game's own when it names some, else of a few public ones, connected before the invite is made (the invite then carries it); the connection takes a moment, so the
+// gathering waits for it. The host is also the key of a room at that relay (`DerpChannelKey` of the room name): a guest that knows the name and the relay number asks the relay who is there and
+// gets the invite from the host, as in ai_messaging (channels).
 @(private)
 derpBegin :: proc(link: ^p2p.Link, host: ^Host) -> bool {
-    candidates: [6]int = {4, 8, 1, 14, 22, 2}
-    server: int = p2p.DerpRace(candidates[:], 6000)
-    if server == 0 { return false }
+    own: [RELAY_MAX]string
+    own_count, _ := relayList(host.options.relays, &own)
+    server, number: int
+    name: string
+    if own_count > 0 {
+        if at := p2p.DerpRaceHosts(own[:own_count], 6000); at >= 0 {
+            name, server, number = own[at], p2p.DERP_CUSTOM, ROOM_OWN_RELAY + at + 1
+        } else if !host.options.relays_or_public {
+            host.notice_length = copy(host.notice[:], "none of the relays of the game answers: a friend has to send a reply code back")
+            return false
+        }
+    }
+    if server == 0 {
+        candidates: [6]int = {4, 8, 1, 14, 22, 2}
+        server = p2p.DerpRace(candidates[:], 6000)
+        if server == 0 { return false }
+        number = server
+    }
     room: string = host.options.room if host.options.room != "" else randomRoom()
     private, _ := p2p.DerpChannelKey(room)
     link.config.derp_private, link.config.derp_private_set = private, true
     link.config.discoverable = true                 // a room is found by its name
-    host.room_length = copy(host.room[:], fmt.tprintf("%s-%d", room, server))
-    p2p.LinkDerpBegin(link, server, p2p.LinkNow())
+    host.room_length = copy(host.room[:], fmt.tprintf("%s-%d", room, number))
+    if server == p2p.DERP_CUSTOM {
+        p2p.LinkDerpBeginHost(link, name, p2p.LinkNow())
+    } else {
+        p2p.LinkDerpBegin(link, server, p2p.LinkNow())
+    }
     return true
 }
 
@@ -361,6 +406,7 @@ HostStop :: proc(host: ^Host) {
 
 GuestOptions :: struct {
     no_derp: bool,              // ignore the relay that the invite names
+    relays: string,             // the host's `relays`, for joining by a room name on one of them (an invite code names its relay itself)
     internet: bool,
     loopback: bool,
     name: string,
@@ -433,12 +479,23 @@ GuestBeginRoom :: proc(guest: ^Guest, room: string, options: GuestOptions) -> bo
             server = server * 10 + int(c - '0')
         }
     }
-    if server < 1 || server > len(p2p.DERP_SERVERS) {
+    own: [RELAY_MAX]string
+    own_count, listed := relayList(options.relays, &own)
+    if !listed {
+        guest.error, guest.stage = "the list of relays is not names with commas between (at most 8)", .FAILED
+        return false
+    }
+    at: int = server - ROOM_OWN_RELAY - 1           // the place in `relays`, when the room is on one of them
+    if at >= 0 && at >= own_count {
+        guest.error, guest.stage = "that room is on a relay of the game's own: set the same relays as the host", .FAILED
+        return false
+    }
+    if at < 0 && (server < 1 || server > len(p2p.DERP_SERVERS)) {
         guest.error, guest.stage = "that is not a room name (name-name-number) or an invite code", .FAILED
         return false
     }
     _, guest.room_public = p2p.DerpChannelKey(room[:dash])
-    guest.room_mode, guest.relay_server = true, server
+    guest.room_mode, guest.relay_server = true, server if at < 0 else p2p.DERP_CUSTOM
     guest.link = new(p2p.Link)
     guest.tunnel = new(tunnel.Tunnel)
     if !p2p.LinkInit(guest.link, {include_loopback = true}) {
@@ -446,7 +503,12 @@ GuestBeginRoom :: proc(guest: ^Guest, room: string, options: GuestOptions) -> bo
         return false
     }
     gatherBegin(guest.link, options.internet)
-    p2p.LinkDerpBegin(guest.link, server, p2p.LinkNow())
+    if at >= 0 {
+        p2p.LinkDerpBeginHost(guest.link, own[at], p2p.LinkNow())
+    } else {
+        p2p.LinkDerpBegin(guest.link, server, p2p.LinkNow())
+    }
+    guest.options.relays = ""      // the caller's text: the link has its own copy of the name
     guest.stage, guest.stage_started = .GATHERING, time.tick_now()
     return true
 }
@@ -598,4 +660,71 @@ test_each_thread_steps_its_own_guest_while_it_waits :: proc(t: ^testing.T) {
     thread.join(worker)
     thread.destroy(worker)
     testing.expect(t, (cast(^IdlePair)st.StreamIdleUser).guest == mine, "another thread's SetIdle does not change what this thread steps")
+}
+
+@(test)
+test_the_relays_of_a_game_are_names_with_commas_between :: proc(t: ^testing.T) {
+    out: [RELAY_MAX]string
+    count, ok := relayList(" derp.example.com, other.example.org:8443,, ", &out)
+    testing.expect(t, ok)
+    testing.expect_value(t, count, 2)
+    testing.expect_value(t, out[0], "derp.example.com")
+    testing.expect_value(t, out[1], "other.example.org:8443")
+    none, empty_ok := relayList("", &out)
+    testing.expect(t, empty_ok && none == 0)
+    _, url_ok := relayList("https://derp.example.com", &out)
+    testing.expect(t, !url_ok, "an address is not a name")
+    _, many_ok := relayList("a.b,a.b,a.b,a.b,a.b,a.b,a.b,a.b,a.b", &out)
+    testing.expect(t, !many_ok, "more than RELAY_MAX")
+}
+
+@(test)
+test_a_room_on_a_relay_of_the_game_needs_its_list :: proc(t: ^testing.T) {
+    guest := new(Guest)
+    defer free(guest)
+    testing.expect(t, !GuestBeginRoom(guest, "maple-otter-102", {relays = "one.example.com"}), "the second relay of a list of one")
+    testing.expect_value(t, guest.error, "that room is on a relay of the game's own: set the same relays as the host")
+    testing.expect(t, !GuestBeginRoom(guest, "maple-otter-99", {}), "no such public relay")
+    testing.expect(t, !GuestBeginRoom(guest, "maple-otter-101", {relays = "not a name"}))
+}
+
+// A host and a guest through `relays`: the first name does not exist, so the second is taken. SPACETIMEDB_LIVE=1 (needs the internet): a public relay stands in for one of the game's own, by name.
+@(test)
+test_a_host_and_a_guest_meet_on_a_relay_given_by_name :: proc(t: ^testing.T) {
+    if os.get_env("SPACETIMEDB_LIVE", context.temp_allocator) != "1" {
+        fmt.println("SKIPPED: a live relay test, set SPACETIMEDB_LIVE=1")
+        return
+    }
+    module: string = st.FixturePath("basic-odin")
+    if module == "" || !os.exists(st.ServerCliPath()) {
+        fmt.println("SKIPPED: no SpacetimeDB server or module: odin run spacetimedb/tool/setup")
+        return
+    }
+    root: string = "session_test_relay"
+    st.ServerRemove(root)
+    defer st.ServerRemove(root)
+    relays: string = fmt.tprintf("relay.invalid, %s", p2p.DERP_SERVERS[3].host)
+    relays = strings.clone(relays)                // HostUpdate and the waits free the temp memory of others
+    defer delete(relays)
+    host := new(Host)
+    guest := new(Guest)
+    defer free(host)
+    defer free(guest)
+    if !testing.expect(t, HostStart(host, {root = root, port = 3261, module_path = module, database = "basic", name = "Ada", derp = true, relays = relays}), host.error) { return }
+    defer HostStop(host)
+    testing.expect(t, host.relay_used)
+    testing.expect(t, strings.has_suffix(HostRoom(host), "-102"), HostRoom(host))       // the second of the list
+    invite, decoded := p2p.InviteDecode(HostInvite(host))
+    testing.expect(t, decoded && invite.derp_server == p2p.DERP_CUSTOM)
+    testing.expect_value(t, p2p.InviteDerpHost(&invite), p2p.DERP_SERVERS[3].host)      // a guest with the code needs no list
+
+    if !testing.expect(t, GuestBeginRoom(guest, HostRoom(host), {name = "Bob", relays = relays}), guest.error) { return }
+    defer GuestStop(guest)
+    start: time.Tick = time.tick_now()
+    for !GuestConnected(guest) && guest.stage != .FAILED && time.tick_since(start) < 40 * time.Second {
+        HostUpdate(host)
+        GuestUpdate(guest)
+        time.sleep(5 * time.Millisecond)
+    }
+    testing.expectf(t, GuestConnected(guest), "connected by the room name: %v %s", guest.stage, guest.error)
 }

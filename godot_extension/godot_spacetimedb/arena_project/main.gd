@@ -6,7 +6,7 @@ extends Control
 #   Host a game    the same, and an invite code (and a room name with the free relay) for friends: Copy it and send it
 #   Join a game    paste the code or the room name of a host and press Connect
 #
-# From the command line (the start screen is skipped): `godot --path arena_project -- solo|host|join <code> [name]`, `--relay`, `--internet`, `--port=N`.
+# From the command line (the start screen is skipped): `godot --path arena_project -- solo|host|join <code> [name]`, `--relay`, `--internet`, `--port=N`, `--relays=name,name` (relays of your own, the same on both sides; turns --relay on).
 # For trying two programs without anybody at them (also headless): `--bot` walks to the nearest coin and prints what this side sees every two seconds, `--seconds=N` leaves after N seconds of play,
 # `--codes=<folder>` hands the codes over as files: a host writes invite.txt there and accepts reply.txt when it appears, a guest writes reply.txt.
 # The field is 800 x 600 units, the database moves everybody (the server runs 20 steps a second); WASD or the arrows send the direction you hold.
@@ -76,6 +76,9 @@ func _ready() -> void:
 			port = int(argument.substr(7))
 		elif argument == "--relay":
 			relay_check.button_pressed = true
+		elif argument.begins_with("--relays="):
+			relay_check.button_pressed = true
+			arena.set_relays(argument.substr(9), false)
 		elif argument == "--internet":
 			internet_check.button_pressed = true
 		elif argument == "--bot":

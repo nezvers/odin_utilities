@@ -270,39 +270,61 @@ DerpCloseConnection :: proc(derp: ^Derp) {
 }
 
 // Which relay answers fastest from here: connects to the candidates (server numbers, 1 = the first of DERP_SERVERS) all at once and
-// returns the first that is ready, 0 when none was within `timeout_ms`. The attempts that lose close themselves when they finish.
-// Their memory (about 110 KB each) is given back by whoever finishes last, the race or the thread of the attempt.
+// returns the first that is ready, 0 when none was within `timeout_ms`.
 DerpRace :: proc(candidates: []int, timeout_ms: i64) -> int {
-    clients: [8]^Derp
-    count: int = min(len(candidates), len(clients))
-    for i in 0 ..< count {
-        if candidates[i] < 1 || candidates[i] > len(DERP_SERVERS) {
+    hosts: [DERP_RACE_MAX]string
+    numbers: [DERP_RACE_MAX]int
+    count: int
+    for candidate in candidates {
+        if candidate < 1 || candidate > len(DERP_SERVERS) || count >= DERP_RACE_MAX {
             continue
         }
+        hosts[count], numbers[count] = DERP_SERVERS[candidate - 1].host, candidate
+        count += 1
+    }
+    winner: int = DerpRaceHosts(hosts[:count], timeout_ms)
+    return numbers[winner] if winner >= 0 else 0
+}
+
+DERP_RACE_MAX :: 8
+
+// The same for relays by name ("derp.example.com" or "name:port", your own): the place in `hosts` of the first that is ready, -1 when
+// none was within `timeout_ms` (sooner when every one has failed). Only the first DERP_RACE_MAX are tried. The attempts that lose
+// close themselves when they finish; their memory (about 110 KB each) is given back by whoever finishes last, the race or the thread.
+DerpRaceHosts :: proc(hosts: []string, timeout_ms: i64) -> int {
+    clients: [DERP_RACE_MAX]^Derp
+    count: int = min(len(hosts), len(clients))
+    for i in 0 ..< count {
         private, public: BoxKey
         BoxKeyGenerate(&private, &public)
         clients[i] = new(Derp, runtime.heap_allocator())          // freed by another thread: not through the allocator of the caller
-        DerpBegin(clients[i], DERP_SERVERS[candidates[i] - 1].host, private, detached = true)
+        DerpBegin(clients[i], hosts[i], private, detached = true)
     }
-    winner: int
+    winner: int = -1
     start: time.Tick = time.tick_now()
-    for winner == 0 && i64(time.duration_milliseconds(time.tick_since(start))) < timeout_ms {
+    for winner < 0 && i64(time.duration_milliseconds(time.tick_since(start))) < timeout_ms {
+        failed: int
         for i in 0 ..< count {
-            if clients[i] != nil && DerpGetState(clients[i]) == .READY {
-                winner = candidates[i]
+            state: DerpState = DerpGetState(clients[i])
+            if state == .READY {
+                winner = i
                 break
             }
+            if state == .FAILED {
+                failed += 1
+            }
         }
-        if winner == 0 {
+        if failed == count {
+            break
+        }
+        if winner < 0 {
             time.sleep(10 * time.Millisecond)
         }
     }
     for i in 0 ..< count {
-        if clients[i] != nil {
-            sync.atomic_store(&clients[i].abandoned, true)
-            DerpCloseConnection(clients[i])
-            DerpRelease(clients[i])
-        }
+        sync.atomic_store(&clients[i].abandoned, true)
+        DerpCloseConnection(clients[i])
+        DerpRelease(clients[i])
     }
     return winner
 }

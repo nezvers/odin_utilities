@@ -30,6 +30,8 @@ LobbyObject :: struct {
     lobby: session.Lobby,
     object: rawptr,
     server_folder: string,              // heap copy, "" for the built server of the library
+    relays: string,                     // heap copy, the game's own relays ("": the public ones)
+    relays_or_public: bool,
     was_ready, was_failed: bool,
     guests: int,
 }
@@ -57,7 +59,7 @@ lobby_methods := [?]ge.Method{
         {"host", {.STRING, .STRING, .STRING, .STRING, .INT, .INT}, .BOOL, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
             flags: int = int(a[5].number)
             options: session.HostOptions = {
-                server_folder = (cast(^LobbyObject)instance).server_folder, root = string(a[0].text), database = string(a[1].text), module_path = string(a[2].text), name = string(a[3].text), port = int(a[4].number),
+                server_folder = (cast(^LobbyObject)instance).server_folder, relays = (cast(^LobbyObject)instance).relays, relays_or_public = (cast(^LobbyObject)instance).relays_or_public, root = string(a[0].text), database = string(a[1].text), module_path = string(a[2].text), name = string(a[3].text), port = int(a[4].number),
                 internet = flags & FLAG_P2P != 0 && flags & FLAG_INTERNET != 0,
                 derp = flags & FLAG_P2P != 0 && flags & FLAG_RELAY != 0,
                 loopback = flags & FLAG_LOOPBACK != 0,
@@ -67,13 +69,21 @@ lobby_methods := [?]ge.Method{
         // join(code, database, name, flags): `code` is an invite code or a room name, `database` the name the host published
         {"join", {.STRING, .STRING, .STRING, .INT}, .BOOL, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
             flags: int = int(a[3].number)
-            return ge.ValueBool(session.LobbyJoin(lobbyOf(instance), string(a[0].text), string(a[1].text), {name = string(a[2].text), internet = flags & FLAG_INTERNET != 0, loopback = flags & FLAG_LOOPBACK != 0}))
+            return ge.ValueBool(session.LobbyJoin(lobbyOf(instance), string(a[0].text), string(a[1].text), {name = string(a[2].text), relays = (cast(^LobbyObject)instance).relays, internet = flags & FLAG_INTERNET != 0, loopback = flags & FLAG_LOOPBACK != 0}))
         }},
         // set_server_folder(folder): where the two programs of the server are, for an exported game that ships them ("": the built ones of the library)
         {"set_server_folder", {.STRING}, .NONE, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
             object: ^LobbyObject = cast(^LobbyObject)instance
             delete(object.server_folder)
             object.server_folder = strings.clone(string(a[0].text))
+            return {}
+        }},
+        // set_relays(names, public_too): relays of your own, names with commas between, used instead of the public ones (both sides set the same list); `public_too`: a public one when none of
+        // them answers. Before `host` and `join`.
+        {"set_relays", {.STRING, .BOOL}, .NONE, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
+            object: ^LobbyObject = cast(^LobbyObject)instance
+            delete(object.relays)
+            object.relays, object.relays_or_public = strings.clone(string(a[0].text)), a[1].number != 0
             return {}
         }},
         {"update", {}, .NONE, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
@@ -127,6 +137,7 @@ lobbyBind :: proc(instance: rawptr, object: rawptr) {
 lobbyDestroy :: proc(instance: rawptr) {
     session.LobbyLeave(lobbyOf(instance))
     delete((cast(^LobbyObject)instance).server_folder)
+    delete((cast(^LobbyObject)instance).relays)
     free(instance)
 }
 
