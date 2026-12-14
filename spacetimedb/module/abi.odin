@@ -80,6 +80,10 @@ foreign spacetime_4 {
 
 @(default_calling_convention = "c")
 foreign spacetime {
+    @(link_name = "datastore_index_scan_range_bsatn")
+    host_index_scan_range :: proc(index: IndexId, prefix: [^]u8, prefix_length: uint, prefix_columns: u16, low: [^]u8, low_length: uint, high: [^]u8, high_length: uint, out: ^RowIter) -> u16 ---
+    @(link_name = "datastore_delete_by_index_scan_range_bsatn")
+    host_delete_by_index_range :: proc(index: IndexId, prefix: [^]u8, prefix_length: uint, prefix_columns: u16, low: [^]u8, low_length: uint, high: [^]u8, high_length: uint, out: ^u32) -> u16 ---
     @(link_name = "datastore_update_bsatn")
     host_update :: proc(table: TableId, index: IndexId, row: [^]u8, row_length: ^uint) -> u16 ---
     @(link_name = "table_id_from_name")

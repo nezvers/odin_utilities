@@ -41,7 +41,7 @@ package spacetimedb_module
 //
 // In a row an enum is one byte, the number of its variant (`bsatn.WriteTag`, `bsatn.ReadTag`), and a struct is its fields one after the other.
 // A table can have a primary key, unique columns, an automatic increment column, btree indexes and a scheduled reducer (`TableOptions`); rows are read and deleted by an index (`TableFind`,
-// `TableDeleteBy`, `TableUpdate`) and deleted by value (`TableDelete`).
+// `TableDeleteBy`, `TableUpdate`) and deleted by value (`TableDelete`). Ranges of an index: range.odin.
 //
 // Views and procedures: functions.odin.
 //
