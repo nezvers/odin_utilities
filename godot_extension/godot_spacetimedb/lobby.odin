@@ -10,7 +10,7 @@ package godot_spacetimedb
 //     # or:  lobby.join(code_or_room, "mygame", "Bob", 0)                                           # a guest
 //     func _process(_delta):
 //         lobby.update()                                   # once a frame: the link, the tunnel, the stages (it emits the signals below)
-//         if lobby.ready() and not client.is_open():       # the host at once, a guest when the tunnel is open
+//         if lobby.is_ready() and not client.is_open():       # the host at once, a guest when the tunnel is open
 //             client.open(lobby.endpoint_host(), lobby.endpoint_port(), lobby.database(), "")
 //
 // The flags: 1 invite for friends (a host), 2 free relay (a friend joins with the room name or the one code, even behind strict NATs), 4 public address with STUN (needs the internet), 8 loopback (two
@@ -76,7 +76,7 @@ lobby_methods := [?]ge.Method{
             return {}
         }},
         // the game can connect: a host once its server is up, a guest once the tunnel is open
-        {"ready", {}, .BOOL, proc(instance: rawptr, a: []ge.Value) -> ge.Value { return ge.ValueBool(lobbyOf(instance).ready) }},
+        {"is_ready", {}, .BOOL, proc(instance: rawptr, a: []ge.Value) -> ge.Value { return ge.ValueBool(lobbyOf(instance).ready) }},
         {"failed", {}, .BOOL, proc(instance: rawptr, a: []ge.Value) -> ge.Value { return ge.ValueBool(lobbyOf(instance).failed) }},
         {"error", {}, .STRING, proc(instance: rawptr, a: []ge.Value) -> ge.Value { return ge.ValueText(session.LobbyError(lobbyOf(instance))) }},
         {"endpoint_host", {}, .STRING, proc(instance: rawptr, a: []ge.Value) -> ge.Value { return ge.ValueText(lobbyOf(instance).endpoint.host) }},
