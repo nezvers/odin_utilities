@@ -322,10 +322,12 @@ passVcrRows :: proc(ctx: ^Context, rows: ^Rows, vcr: Vcr, total: int) {
     track: VcrTrack = VcrTrackFor(vcr, ctx.frame)
     click_db: f32 = VcrClickBase(vcr, ctx.frame)
     damage: VcrRipple = VcrRippleFor(1, width)       // a ripple of one step of 255: the damage scales it by its loss
+    sticky: VcrSticky
+    VcrStickyBegin(&sticky, vcr, ctx.frame, total)
     for row in 0 ..< rows.count {
         at_row: int = rows.first + row
         effects: VcrRow = vcrRow(vcr, ctx.frame, at_row, total)
-        effects.shift += VcrFoldShift(&track, at_row, total) + VcrStickyShift(vcr, ctx.frame, at_row, total)
+        effects.shift += VcrFoldShift(&track, at_row, total) + VcrStickyRow(&sticky, at_row)
         rng: Rng = RngMix(RngForPass(ctx, .VCR), u64(at_row))
         y: []f32 = rows.y[row * width:(row + 1) * width]
         i: []f32 = rows.i[row * width:(row + 1) * width]

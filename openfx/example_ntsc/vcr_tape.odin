@@ -419,35 +419,66 @@ VcrStickyStrain :: proc(seed: u64, stickiness, x: f64) -> (strain: f64) {
     return
 }
 
-// The sideways shift of a row (of the width) from the stretch of a sticky tape: the time error grows along the field, the television follows with the same lag as after the head switch
-VcrStickyShift :: proc(vcr: Vcr, frame, row, total: int) -> f32 {
+// The errors of the last lines a row looks back over, kept so that every line's is made once for the rows of a field that are asked for one after another
+VCR_STICKY_HISTORY :: 1024
+
+VcrSticky :: struct {
+    on: bool,                       // this field passes tape that grips
+    seed: u64,
+    stickiness, field, advance, tau: f64,
+    blanking, lines, back: int,     // `back`: the lines a row looks back over
+    made: int,                      // the last line whose error is in `errors`
+    errors: [VCR_STICKY_HISTORY]f64,        // by line, a ring
+    weights: [VCR_STICKY_HISTORY]f64,       // exp(-back / tau)
+}
+
+VcrStickyBegin :: proc(sticky: ^VcrSticky, vcr: Vcr, frame, total: int) {
+    sticky.on = false
     stickiness: f64 = min(f64(vcr.sticky) + 0.25 * f64(vcr.mold), 1)
-    if stickiness <= 0 || total <= 0 { return 0 }
+    if stickiness <= 0 || total <= 0 { return }
     seed: u64 = u64(u32(i64(vcr.seed) * 7919 + 17))
     // Most fields pass no tape that grips (a little mold is enough to make a tape "sticky" and almost never grip): then every error below is zero, and the sum over some 75 lines a row can be skipped.
     // A field reads the tape from `field * advance` to `(field + 1) * advance`.
     passed: f64 = f64(frame * 2 + VCR_FIELD_AT_ZERO) * VCR_TAPE_ADVANCE / f64(int(vcr.speed) + 1)
-    if !vcrStickyGrips(seed, stickiness, passed, passed + VCR_TAPE_ADVANCE / f64(int(vcr.speed) + 1)) { return 0 }
-    blanking: int = max(int(f64(total) * 20 / 242.5 + 0.5), 12)
-    advance: f64 = VCR_TAPE_ADVANCE / f64(int(vcr.speed) + 1)
-    field: f64 = f64(frame * 2 + VCR_FIELD_AT_ZERO)
-    // the time error (µs) of a line of the field
-    error :: proc(seed: u64, stickiness, field, advance: f64, line, lines: int) -> f64 {
-        if line < 0 { return 0 }
-        share: f64 = f64(line) / f64(lines)
-        return VcrStickyStrain(seed, stickiness, (field + share) * advance) * share * 262.5 * 63.556
+    if !vcrStickyGrips(seed, stickiness, passed, passed + VCR_TAPE_ADVANCE / f64(int(vcr.speed) + 1)) { return }
+    sticky.on = true
+    sticky.seed, sticky.stickiness = seed, stickiness
+    sticky.blanking = max(int(f64(total) * 20 / 242.5 + 0.5), 12)
+    sticky.advance = VCR_TAPE_ADVANCE / f64(int(vcr.speed) + 1)
+    sticky.field = f64(frame * 2 + VCR_FIELD_AT_ZERO)
+    sticky.tau = 0.031 * f64(total)
+    sticky.lines = total + sticky.blanking
+    sticky.back = min(int(5 * sticky.tau) + 1, VCR_STICKY_HISTORY - 1)
+    sticky.made = min(int)
+    for &weight, back in sticky.weights[:sticky.back] { weight = math.exp(-f64(back) / sticky.tau) }
+}
+
+// The sideways shift of a row (of the width) from the stretch of a sticky tape: the time error grows along the field, the television follows with the same lag as after the head switch
+VcrStickyRow :: proc(sticky: ^VcrSticky, row: int) -> f32 {
+    if !sticky.on { return 0 }
+    line: int = row + sticky.blanking
+    // the time error (µs) of the lines up to this one that are not made yet (none before the field)
+    for at in max(sticky.made + 1 if sticky.made <= line else 0, line - sticky.back, 0) ..= line {
+        share: f64 = f64(at) / f64(sticky.lines)
+        sticky.errors[at % VCR_STICKY_HISTORY] = VcrStickyStrain(sticky.seed, sticky.stickiness, (sticky.field + share) * sticky.advance) * share * 262.5 * 63.556
     }
-    tau: f64 = 0.031 * f64(total)
-    line: int = row + blanking
-    lines: int = total + blanking
+    sticky.made = line
     shift: f64
-    after: f64 = error(seed, stickiness, field, advance, line, lines)
-    for back in 0 ..< min(int(5 * tau) + 1, line + 1) {
-        before: f64 = error(seed, stickiness, field, advance, line - back - 1, lines)
-        shift += (after - before) * math.exp(-f64(back) / tau)
+    after: f64 = sticky.errors[line % VCR_STICKY_HISTORY]
+    for back in 0 ..< min(sticky.back, line + 1) {
+        at: int = line - back - 1
+        before: f64 = sticky.errors[at % VCR_STICKY_HISTORY] if at >= 0 else 0
+        shift += (after - before) * sticky.weights[back]
         after = before
     }
     return f32(shift / VCR_ACTIVE_MICROSECONDS)
+}
+
+// The shift of one row on its own
+VcrStickyShift :: proc(vcr: Vcr, frame, row, total: int) -> f32 {
+    sticky: VcrSticky
+    VcrStickyBegin(&sticky, vcr, frame, total)
+    return VcrStickyRow(&sticky, row)
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
