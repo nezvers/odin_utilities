@@ -252,7 +252,7 @@ arena_methods := [?]ge.Method{
             if arena.game != nil { game_lib.GameInput(arena.game, i8(clamp(a[0].number, -1, 1)), i8(clamp(a[1].number, -1, 1))) }
             return {}
         }},
-        // input_delay(): ms from sending a direction until the database shows it for this player, -1 until measured
+        // input_delay(): ms from sending a direction until the database answers, -1 until measured
         {"input_delay", {}, .INT, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
             arena: ^Arena = arenaOf(instance)
             delay: f32 = arena.game.input_delay_ms if arena.game != nil else 0
