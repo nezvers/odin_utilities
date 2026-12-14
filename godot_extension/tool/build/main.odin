@@ -48,7 +48,7 @@ main :: proc() {
     if !os.is_directory(package_path) { fail(fmt.tprintf("%s is not a folder", package_path)) }
     if !os.exists(fmt.tprintf("%s/project.godot", project)) { fail(fmt.tprintf("%s has no project.godot", project)) }
 
-    if name == "" { name = folderName(package_path) }
+    if name == "" { name = packageName(package_path) }
     if entry == "" {
         found: bool
         entry, found = findEntry(package_path)
@@ -120,7 +120,13 @@ macos.release = "res://bin/lib%s.dylib"
     return strings.to_string(builder)
 }
 
-// The last folder of a path ("a/b/", "a\b" and "." give "b", "b" and the folder's own name is not known for ".": say --name then)
+// The name of the folder that a path leads to, so "." and ".." name it too
+packageName :: proc(package_path: string) -> string {
+    absolute, error := os.get_absolute_path(package_path, context.temp_allocator)
+    return folderName(absolute if error == nil else package_path)
+}
+
+// The last folder of a path ("a/b/" and "a\b" give "b")
 folderName :: proc(path: string) -> string {
     trimmed: string = strings.trim_right(path, "/\\")
     cut: int = max(strings.last_index(trimmed, "/"), strings.last_index(trimmed, "\\"))
@@ -150,6 +156,8 @@ findEntry :: proc(package_path: string) -> (entry: string, found: bool) {
 test_the_folder_name_and_the_entry_symbol_are_found :: proc(t: ^testing.T) {
     testing.expect_value(t, folderName("godot_extension/template"), "template")
     testing.expect_value(t, folderName(`a\b\`), "b")
+    testing.expect_value(t, packageName(#directory + "."), "build")
+    testing.expect_value(t, packageName(#directory + ".."), "tool")
     entry, found := findEntry(#directory + "../../template")
     testing.expect(t, found, "the template has an entry")
     testing.expect_value(t, entry, "template_entry")
