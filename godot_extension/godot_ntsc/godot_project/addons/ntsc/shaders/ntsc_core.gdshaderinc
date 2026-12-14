@@ -16,6 +16,8 @@
 // p10: shift of the head switch, rows of the tracking noise, its wave, its noise
 // p11 .. p16: the filters of the signal on the luma, two samples a vector (pixels to the left, weight)
 // p17 .. p22: the same for the colour, one sample a vector (pixels to the left, weight of I, weight of Q)
+// p17.w .. p21.w: from row to row, shares of the height: the colour comes from this far above; how much further up the colour is read (blend, comb), and the luma (comb);
+// half the distance of the two reads of a two line comb (0: one read); the chance that a row loses its colour
 // p23: the ghost of the aerial: pixels to the left, its share of the luma, what is left of the picture itself (1: no ghost); pixels the deck averages the colour over
 // p24: the ghost's colour: I from I, I from Q, Q from I, Q from Q
 
@@ -131,17 +133,26 @@ vec3 ntsc_source(vec2 uv, float pixel) {
 #ifdef NTSC_SIGNAL
     // what the filters of the signal do along the row: the same weights the CPU filters give a spike
     vec3 yiq = vec3(0.0);
-    for (int k = 0; k < 6; k++) {
-        vec4 two = p[11 + k];
-        if (two.y != 0.0) {
-            yiq.x += two.y * ntsc_read(uv - vec2(two.x * pixel, 0.0)).x;
-        }
-        if (two.w != 0.0) {
-            yiq.x += two.w * ntsc_read(uv - vec2(two.z * pixel, 0.0)).x;
-        }
-        vec4 color = p[17 + k];
-        if (color.y != 0.0 || color.z != 0.0) {
-            yiq.yz += color.yz * ntsc_read(uv - vec2(color.x * pixel, 0.0)).yz;
+    int reads = p[20].w > 0.0 ? 2 : 1;
+    // nothing is above the first row to take the colour from
+    float from_row = uv.y - p[17].w;
+    float colored = (from_row < 0.0 || from_row > 1.0 || ntsc_hash(line, frame, 111.0) < p[21].w) ? 0.0 : 1.0 / float(reads);
+    for (int r = 0; r < reads; r++) {
+        float side = reads == 2 ? float(2 * r - 1) * p[20].w : 0.0;
+        vec2 luma_at = vec2(uv.x, uv.y - p[19].w + side);
+        vec2 color_at = vec2(uv.x, from_row - p[18].w + side);
+        for (int k = 0; k < 6; k++) {
+            vec4 two = p[11 + k];
+            if (two.y != 0.0) {
+                yiq.x += two.y / float(reads) * ntsc_read(luma_at - vec2(two.x * pixel, 0.0)).x;
+            }
+            if (two.w != 0.0) {
+                yiq.x += two.w / float(reads) * ntsc_read(luma_at - vec2(two.z * pixel, 0.0)).x;
+            }
+            vec4 color = p[17 + k];
+            if (color.y != 0.0 || color.z != 0.0) {
+                yiq.yz += colored * color.yz * ntsc_read(color_at - vec2(color.x * pixel, 0.0)).yz;
+            }
         }
     }
     yiq.yz += vec2(p[2].y * yiq.z, p[2].w * yiq.y);
