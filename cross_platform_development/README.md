@@ -46,6 +46,8 @@ Downloads and remembered folders are in the per user cache (`<cache>/odin_utilit
 `CROSS_DEV_AARCH64_NONE_ELF`, `CROSS_DEV_SDE`, `CROSS_DEV_DFU_UTIL`, and `CROSS_DEV_ARM_ROOT` (a Linux folder with `usr/bin/qemu-aarch64` and `aarch64-linux-gnu-gcc` unpacked without rights). `CROSS_DEV_WSL_DISTRO` names the WSL
 distribution (default `Ubuntu`). The machine (image, disk, key) is in `CROSS_DEV_VM_DIR` (or `ODIN_VM_DIR`), by default `<home>/odin_vm` when that exists, else in the tools folder.
 
+How to see what happens on a system (input, picture, crashes, network): [docs/READING_PLATFORMS.md](docs/READING_PLATFORMS.md).
+
 ## Which to use
 
 | For | Use | Speed |
