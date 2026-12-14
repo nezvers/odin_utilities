@@ -60,10 +60,12 @@ vcrGpuBand :: proc(part, parts: int, arg: rawptr) {
     color_killer: f32 = 1 - clamp((abs(vcr.tracking) * VCR_TRACKING_SPEED[int(vcr.speed)] - 0.8) * 5, 0, 1)
     already: f32 = vcrLossGrain(job.base_db)
     weak: f32 = clamp((job.base_db - 6) / 12, 0, 1)
+    sticky: VcrSticky
+    VcrStickyBegin(&sticky, vcr, frame, rows)
     for row in rows * part / parts ..< rows * (part + 1) / parts {
         o: []f32 = job.out[row * job.stride:][:VCR_GPU_ROW_FLOATS]
         effects: VcrRow = vcrRow(vcr, frame, row, rows)
-        effects.shift += VcrFoldShift(&job.track, row, rows) + VcrStickyShift(vcr, frame, row, rows)
+        effects.shift += VcrFoldShift(&job.track, row, rows) + VcrStickyRow(&sticky, row)
         // the noise of `sigma * (r1 + r2 - 1)` has a standard deviation of 0.408 sigma
         flat: f32 = 0.408 * (base_noise + effects.noise)
         fine: f32 = 0.408 * 0.816 * VCR_LUMA_GRAIN
