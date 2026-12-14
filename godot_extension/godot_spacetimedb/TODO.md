@@ -17,6 +17,7 @@ A task starts with `(high)`, `(medium)` (the default) or `(low)`; `(later)` is p
 - [x] `SpacetimeDBLobbyNode`: the Node flavour of the lobby that updates itself
 - [x] `ArenaClientNode`: the Node flavour of the arena (`phase_changed`, `guest_count_changed`, `failed`)
 - [x] The arena between two windows and two computers (`--bot`, `--codes`): a desktop and a Linux handheld, either one hosting, with an invite and reply and with the room name of the free relay
+- [x] The arena across two networks (a home router and a phone carrier), either side hosting: direct with a reply code, and through the free relay by room name
 - [x] The arena exports as a game that can host (`tool/export`): the server and the module in a folder beside it
 - [ ] (later) Try an exported arena on a computer without the checkout or Godot
 - [x] Relays of the game's own (`set_relays`), instead of Tailscale's public ones
