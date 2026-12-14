@@ -19,7 +19,8 @@ package spacetimedb_module
 //         return module.TableInsertOf(units, &unit)       // `unit.id` now holds the number the database gave
 //     }
 //
-// The column types are those of bsatn.WriteValue. The words of a field's `st` tag: `key` (the primary key), `auto` (numbered by the database), `unique`, `index` (a btree index of this column) and
+// The column types are those of bsatn.WriteValue. A union of several named types is a column too (`Shape :: union #no_nil { Empty, Circle, Label }`, `Empty :: struct {}` carries nothing): use
+// `#no_nil`, a nil union cannot be written. The words of a field's `st` tag: `key` (the primary key), `auto` (numbered by the database), `unique`, `index` (a btree index of this column) and
 // `schedule=<reducer>` (on a bsatn.ScheduleAt field of a scheduled table). `TableOptions` adds what a tag cannot say, an index over several columns.
 
 import "base:runtime"
@@ -41,6 +42,10 @@ columnOf :: proc(m: ^Module, info: ^runtime.Type_Info, depth: int) -> (type: Col
     case bsatn.TimeDuration: return .TIME_DURATION, {}, true
     case bsatn.ScheduleAt: return .SCHEDULE_AT, {}, true
     case [32]u8: return .U256, {}, true
+    }
+    if depth > 8 { return }         // a type that holds itself through a slice has no description
+    // a distinct type is the column of what it is made of
+    switch runtime.type_info_base(info).id {
     case string: return .STRING, {}, true
     case bool: return .BOOL, {}, true
     case i8: return .I8, {}, true
@@ -56,14 +61,16 @@ columnOf :: proc(m: ^Module, info: ^runtime.Type_Info, depth: int) -> (type: Col
     case f32: return .F32, {}, true
     case f64: return .F64, {}, true
     }
-    if depth > 8 { return }         // a struct that holds itself through a slice has no description
     #partial switch variant in runtime.type_info_base(info).variant {
     case ^runtime.Type_Info_Slice:
         item, _, item_ok := columnOf(m, variant.elem, depth + 1)
         if !item_ok || item == .ARRAY || item == .OPTION { return }
         return .ARRAY, item, true
     case ^runtime.Type_Info_Union:
-        if len(variant.variants) != 1 { return }
+        if len(variant.variants) != 1 {
+            custom, added := customOf(m, info, depth)
+            return custom, {}, added
+        }
         item, _, item_ok := columnOf(m, variant.variants[0], depth + 1)
         if !item_ok || item == .ARRAY || item == .OPTION { return }
         return .OPTION, item, true
@@ -101,6 +108,30 @@ customOf :: proc(m: ^Module, info: ^runtime.Type_Info, depth: int) -> (type: Col
             columns[i] = {variant.names[i], field_type, element}
         }
         type = TypeAddStruct(m, named.name, columns[:variant.field_count])
+    case ^runtime.Type_Info_Union:
+        if len(variant.variants) > MAX_COLUMNS {
+            fail(m, "union `", named.name, "`: more variants than MAX_COLUMNS")
+            return
+        }
+        variants: [MAX_COLUMNS]Column
+        for candidate, i in variant.variants {
+            // the clients know a variant by the name of its type
+            variant_named, has_name := candidate.variant.(^runtime.Type_Info_Named)
+            if !has_name {
+                fail(m, "union `", named.name, "`: a variant needs a named type, such as `Radius :: distinct f32`")
+                return
+            }
+            variants[i] = {name = variant_named.name}
+            record, is_struct := runtime.type_info_base(candidate).variant.(^runtime.Type_Info_Struct)
+            if is_struct && record.field_count == 0 { continue }       // it carries nothing
+            field_type, element, field_ok := columnOf(m, candidate, depth + 1)
+            if !field_ok {
+                fail(m, "union `", named.name, "`: what `", variant_named.name, "` carries cannot be a column")
+                return
+            }
+            variants[i] = {variant_named.name, field_type, element}
+        }
+        type = TypeAddUnion(m, named.name, variants[:len(variant.variants)])
     case:
         return
     }

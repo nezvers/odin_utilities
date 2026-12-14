@@ -112,7 +112,16 @@ spawn :: proc(ctx: ^module.ReducerContext, args: ^bsatn.Reader) -> string {
     return module.TableInsertOf(units, &unit)       // unit.id is the number the database gave
 }
 ```
-The words of the `st` tag: `key`, `auto`, `unique`, `index`, `schedule=<reducer>`; an index over several columns goes into `TableOptions`. `TableUpdateOf` replaces a row, `bsatn.ReadValue` reads one in a scan. Field types: bool, the integers of a fixed size (not `int`), f32, f64, string, the types of bsatn (Identity, Timestamp, ScheduleAt, ...), enums, structs, slices and `Maybe`.
+The words of the `st` tag: `key`, `auto`, `unique`, `index`, `schedule=<reducer>`; an index over several columns goes into `TableOptions`. `TableUpdateOf` replaces a row, `bsatn.ReadValue` reads one in a scan. Field types: bool, the integers of a fixed size (not `int`), f32, f64, string, the types of bsatn (Identity, Timestamp, ScheduleAt, ...), enums, structs, slices, `Maybe` and unions.
+
+An Odin union is what a Rust module writes as an enum with values. Each variant is a named type; a `struct {}` one carries nothing:
+```odin
+Blank :: struct {}
+Circle :: struct { radius: f32 }
+Label :: distinct string
+Shape :: union #no_nil { Blank, Circle, Label }
+```
+`#no_nil` makes the first variant the zero value: a nil union cannot be written.
 
 What the module cannot describe (a tag word that does not exist, a field type that no column can hold, a column number that the table does not have, too many of something) refuses the publish with a text that names it, for example ``table `unit`: field `id` cannot have `kye` in its st tag``.
 
@@ -176,6 +185,6 @@ Give the endpoint `secure = true` (port 443) to reach a database on maincloud or
 
 ## Limits
 - `ws://` and `http://` only (a database behind TLS needs a proxy for now); no reconnect; websocket protocols v2 and v3; no Brotli or Gzip frames; the JSON helper reads strings only.
-- Modules in Odin: no enum whose variants carry values as a column, a view takes no parameters and gives at most 128 KB of rows, a reducer has no return value, only the V9 description is written (TODO.md).
+- Modules in Odin: a view takes no parameters and gives at most 128 KB of rows, a reducer has no return value, only the V9 description is written (TODO.md).
 - On Windows the output of the server is thrown away unless `show_output` is set (a child does not inherit a file handle made by `os.create`); the log of what a module writes is `DatabaseLogs`.
 - The CLI, when run, writes a `cli.toml` to the user's SpacetimeDB folder the first time; the server of the library keeps its own files in the `root` you pass.

@@ -31,7 +31,7 @@ package spacetimedb_module
 // call in `ctx.allocator` (cleared after the reducer).
 //
 // Column types: the primitive ones, `.IDENTITY`, `.CONNECTION_ID`, `.TIMESTAMP`, `.TIME_DURATION`, `.SCHEDULE_AT`, a type of the module, and `.ARRAY` / `.OPTION` of one of those (the `element` of
-// the column). A type of the module is an enum or a struct of columns (`TypeAddEnum`, `TypeAddStruct` return the `ColumnType` to use), for reducer parameters too:
+// the column). A type of the module is an enum, a struct of columns or a union (`TypeAddEnum`, `TypeAddStruct`, `TypeAddUnion` return the `ColumnType` to use), for reducer parameters too:
 //
 //     team: module.ColumnType = module.TypeAddEnum(m, "Team", {"Red", "Blue"})
 //     position: module.ColumnType = module.TypeAddStruct(m, "Position", {{"x", .F32, nil}, {"y", .F32, nil}})
@@ -39,13 +39,13 @@ package spacetimedb_module
 //
 // Tables, types and arguments can be described by Odin types instead (typed.odin), which also writes and reads the rows.
 //
-// In a row an enum is one byte, the number of its variant (`bsatn.WriteTag`, `bsatn.ReadTag`), and a struct is its fields one after the other.
+// In a row an enum is one byte, the number of its variant (`bsatn.WriteTag`, `bsatn.ReadTag`), a struct is its fields one after the other, and a union is that byte and then the variant's value.
 // A table can have a primary key, unique columns, an automatic increment column, btree indexes and a scheduled reducer (`TableOptions`); rows are read and deleted by an index (`TableFind`,
 // `TableDeleteBy`, `TableUpdate`) and deleted by value (`TableDelete`). Ranges of an index: range.odin.
 //
 // Views and procedures: functions.odin.
 //
-// Limits: a reducer has no return value; an enum whose variants carry values is not a column type; only the V9 description of the module is written.
+// Limits: a reducer has no return value; only the V9 description of the module is written.
 
 import "base:runtime"
 import "core:mem"
@@ -164,10 +164,16 @@ TableDef :: struct {
     row_id: typeid,                 // of the Odin type the table was made from (typed.odin)
 }
 
+TypeKind :: enum u8 {
+    STRUCT,
+    ENUM,               // variants that carry nothing
+    UNION,              // variants that carry a value each
+}
+
 TypeDef :: struct {
     name: string,
-    is_enum: bool,
-    columns: [MAX_COLUMNS]Column,   // of a struct
+    kind: TypeKind,
+    columns: [MAX_COLUMNS]Column,   // of a struct, the variants of a union (`.NOTHING`: one that carries nothing)
     variants: [MAX_VARIANTS]string, // of an enum
     count: int,                     // of the columns or the variants
     id: typeid,                     // of the Odin type it was made from (typed.odin), nil for one added by hand
@@ -246,7 +252,7 @@ TypeAddEnum :: proc(m: ^Module, name: string, variants: []string) -> ColumnType 
         return .CUSTOM
     }
     type: ^TypeDef = &m.types[m.type_count]
-    type^ = {name = name, is_enum = true, count = len(variants)}
+    type^ = {name = name, kind = .ENUM, count = len(variants)}
     for variant, i in variants { type.variants[i] = variant }
     m.type_count += 1
     return ColumnType(int(ColumnType.CUSTOM) + m.type_count - 1)
@@ -261,6 +267,19 @@ TypeAddStruct :: proc(m: ^Module, name: string, fields: []Column) -> ColumnType 
     type: ^TypeDef = &m.types[m.type_count]
     type^ = {name = name, count = len(fields)}
     for field, i in fields { type.columns[i] = field }
+    m.type_count += 1
+    return ColumnType(int(ColumnType.CUSTOM) + m.type_count - 1)
+}
+
+// And for a union, what a Rust module writes as an enum with values: a variant is its name and the type of what it carries (`.NOTHING` for none)
+TypeAddUnion :: proc(m: ^Module, name: string, variants: []Column) -> ColumnType {
+    if m.type_count >= MAX_TYPES || len(variants) == 0 || len(variants) > MAX_COLUMNS {
+        fail(m, "union `", name, "`: more types than MAX_TYPES, no variants or more than MAX_COLUMNS")
+        return .CUSTOM
+    }
+    type: ^TypeDef = &m.types[m.type_count]
+    type^ = {name = name, kind = .UNION, count = len(variants)}
+    for variant, i in variants { type.columns[i] = variant }
     m.type_count += 1
     return ColumnType(int(ColumnType.CUSTOM) + m.type_count - 1)
 }
@@ -468,10 +487,16 @@ describe :: proc(writer: ^bsatn.Writer) {
     }
     for i in 0 ..< module.type_count {
         type: ^TypeDef = &module.types[i]
-        if !type.is_enum {
+        switch type.kind {
+        case .STRUCT:
             bsatn.WriteTag(writer, 2)
             writeColumns(writer, type.columns[:type.count])
             continue
+        case .UNION:
+            bsatn.WriteTag(writer, 1)           // a sum; the variants are written like columns
+            writeColumns(writer, type.columns[:type.count])
+            continue
+        case .ENUM:
         }
         bsatn.WriteTag(writer, 1)               // a sum of variants that carry nothing
         bsatn.WriteLength(writer, type.count)

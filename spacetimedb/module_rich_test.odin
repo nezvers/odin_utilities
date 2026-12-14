@@ -112,7 +112,7 @@ test_a_module_in_odin_with_keys_indexes_and_a_schedule :: proc(t: ^testing.T) {
     buckets: [64]i32
     bytes: [8192]u8
     events: [32]CacheEvent
-    tables: [6]CacheTable
+    tables: [7]CacheTable
     cache: Cache
     CacheInit(&cache, {slots = slots[:], buckets = buckets[:], bytes = bytes[:], events = events[:], tables = tables[:]})
     player: int = CacheTableAdd(&cache, "player", 8)
@@ -121,11 +121,12 @@ test_a_module_in_odin_with_keys_indexes_and_a_schedule :: proc(t: ^testing.T) {
     unit: int = CacheTableAdd(&cache, "unit", 8)
     leaders: int = CacheTableAdd(&cache, "leaders")
     mine: int = CacheTableAdd(&cache, "my_players")
+    drawing: int = CacheTableAdd(&cache, "drawing", 8)
     pump: Pump = {&connection, &cache, allocator}
 
     _, greeted := ConnectionWait(&connection, isInitial, nil, allocator)
     testing.expect(t, greeted)
-    queries: [6]string = {"SELECT * FROM player", "SELECT * FROM board", "SELECT * FROM tick_log", "SELECT * FROM unit", "SELECT * FROM leaders", "SELECT * FROM my_players"}
+    queries: [7]string = {"SELECT * FROM drawing", "SELECT * FROM player", "SELECT * FROM board", "SELECT * FROM tick_log", "SELECT * FROM unit", "SELECT * FROM leaders", "SELECT * FROM my_players"}
     ConnectionSubscribe(&connection, 1, queries[:])
     applied, got_applied := ConnectionWait(&connection, isApplied, nil, allocator)
     testing.expect(t, got_applied)
@@ -248,6 +249,48 @@ test_a_module_in_odin_with_keys_indexes_and_a_schedule :: proc(t: ^testing.T) {
     outcome, _ = callReducer(&pump, "trim_scores", WriterBytes(&args))
     testing.expect_value(t, outcome, ReducerOutcomeKind.ERROR)          // nothing left there
 
+    // a union column: each variant goes in as arguments and comes back in a row
+    drawn: []u8
+    {
+        shapes: Writer = WriterMake(make([]u8, 128, context.temp_allocator))
+        WriteTag(&shapes, 0)                                 // Blank
+        first: int = shapes.length
+        WriteTag(&shapes, 1)                                 // Circle
+        WriteF32(&shapes, 2.5)
+        second: int = shapes.length
+        WriteTag(&shapes, 2)                                 // Label
+        WriteString(&shapes, "hi")
+        drawn = WriterBytes(&shapes)
+        for part in ([][]u8{drawn[:first], drawn[first:second], drawn[second:]}) {
+            WriterReset(&args)
+            WriteU64(&args, 0)
+            WriteRaw(&args, part)
+            outcome, text = callReducer(&pump, "draw", WriterBytes(&args))
+            testing.expectf(t, outcome == .OK, "draw: %v %s", outcome, text)
+        }
+    }
+    testing.expect_value(t, CacheCount(&cache, drawing), 3)
+    seen_shapes: int
+    drawing_it: CacheIterator = {table = drawing}
+    for stored in CacheNext(&cache, &drawing_it) {
+        shape: Reader = ReaderMake(stored)
+        _ = ReadU64(&shape)
+        switch ReadTag(&shape) {
+        case 0: seen_shapes |= 1
+        case 1: if ReadF32(&shape) == 2.5 { seen_shapes |= 2 }
+        case 2: if ReadString(&shape) == "hi" { seen_shapes |= 4 }
+        }
+        testing.expect(t, !ReaderFailed(&shape) && ReaderLeft(&shape) == 0)
+    }
+    testing.expect_value(t, seen_shapes, 7)
+    // the module sees which variant came
+    WriterReset(&args)
+    WriteU64(&args, 0)
+    WriteTag(&args, 1)
+    WriteF32(&args, 0)
+    outcome, text = callReducer(&pump, "draw", WriterBytes(&args))
+    testing.expect_value(t, text, "a circle needs a radius")
+
     // a delete by the unique index
     WriterReset(&args)
     WriteString(&args, "Ada")
@@ -291,11 +334,21 @@ test_a_module_in_odin_with_keys_indexes_and_a_schedule :: proc(t: ^testing.T) {
     schema_response: []u8 = make([]u8, 1 << 16, context.temp_allocator)
     schema: HttpResult = DatabaseSchema(server.endpoint, "rich", token, schema_response)
     testing.expect(t, schema.ok && schema.status == 200)
-    source, generated := GenerateSource(string(schema.body), {}, context.temp_allocator)
+    source, generated := GenerateSource(string(schema.body), {library = "../spacetimedb"}, context.temp_allocator)
     testing.expect(t, generated)
-    for wanted in ([]string{"Team :: enum u8", "Position :: struct", "path: []Position", "target: Maybe(Position)", "FindUnitByTeam ::", "leaders: int", "my_players: int", "ReadBoardTotalResult :: proc(result: st.ProcedureResult) -> (value: BoardTotal, ok: bool)", "CallNothing ::", "FindBoardByName :: proc(cache: ^st.Cache, tables: Tables, name: string) -> (row: Board, found: bool)", "CallSpawnUnit :: proc(connection: ^st.Connection, team: Team, at: Position)"}) {
+    for wanted in ([]string{"Team :: enum u8", "Position :: struct", "path: []Position", "target: Maybe(Position)", "FindUnitByTeam ::", "Shape :: union", "Shape_Blank :: struct {}", "Shape_Circle :: struct { value: Circle }", "Shape_Label :: struct { value: string }", "leaders: int", "my_players: int", "ReadBoardTotalResult :: proc(result: st.ProcedureResult) -> (value: BoardTotal, ok: bool)", "CallNothing ::", "FindBoardByName :: proc(cache: ^st.Cache, tables: Tables, name: string) -> (row: Board, found: bool)", "CallSpawnUnit :: proc(connection: ^st.Connection, team: Team, at: Position)"}) {
         testing.expectf(t, strings.contains(source, wanted), "the generated code has %s", wanted)
     }
+    // and it compiles, with everything this module has
+    FOLDER :: "spacetimedb_test_generated_rich"
+    os.make_directory(FOLDER)
+    defer {
+        os.remove(FOLDER + "/rich.odin")
+        os.remove(FOLDER)
+    }
+    testing.expect(t, os.write_entire_file(FOLDER + "/rich.odin", source) == nil)
+    check, _, check_errors, check_error := os.process_exec({command = {"odin", "check", FOLDER, "-no-entry-point", "-strict-style", "-vet"}}, context.temp_allocator)
+    testing.expectf(t, check_error == nil && check.exit_code == 0, "the generated code of the rich module compiles: %s", string(check_errors))
 
     // a scheduled reducer: it runs on its own, every 50 ms, until the schedule is cleared
     WriterReset(&args)
