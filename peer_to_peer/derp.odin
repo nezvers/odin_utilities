@@ -498,6 +498,7 @@ DerpFramesTest :: proc(t: ^testing.T) {
 @(test)
 DerpLiveTest :: proc(t: ^testing.T) {
     if os.get_env("P2P_LIVE", context.temp_allocator) == "" {
+        fmt.println("SKIPPED: a live relay test, set P2P_LIVE=1")
         return
     }
     private_a, public_a, private_b, public_b: BoxKey

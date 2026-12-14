@@ -184,7 +184,10 @@ test_without_a_protection_nothing_is_stored :: proc(t: ^testing.T) {
 
 @(test)
 test_a_stored_login_is_written_and_read_back :: proc(t: ^testing.T) {
-    if !StoreAvailable() { return }
+    if !StoreAvailable() {
+        fmt.println("SKIPPED: no protected store (secret-tool, a keychain) on this computer")
+        return
+    }
     path: string = testPath("roundtrip")
     defer testClean(path)
     stored: Stored = {provider = "Google", issuer = "https://accounts.google.com", client_id = "id-1", name = "Ada Lovelace", refresh_token = "1//refresh-token_value"}
@@ -224,7 +227,10 @@ test_a_stored_login_is_written_and_read_back :: proc(t: ^testing.T) {
 // The point of it all: what is on the disk says nothing
 @(test)
 test_the_file_on_the_disk_is_encrypted :: proc(t: ^testing.T) {
-    if !StoreAvailable() { return }
+    if !StoreAvailable() {
+        fmt.println("SKIPPED: no protected store (secret-tool, a keychain) on this computer")
+        return
+    }
     path: string = testPath("encrypted")
     defer testClean(path)
     testing.expect(t, StoreWrite(path, {provider = "Google", issuer = "https://accounts.google.com", client_id = "client-id-123", name = "Ada Lovelace", refresh_token = "1//SECRET-refresh-token-value"}))
@@ -241,7 +247,10 @@ test_the_file_on_the_disk_is_encrypted :: proc(t: ^testing.T) {
 
 @(test)
 test_a_changed_or_foreign_file_does_not_decrypt :: proc(t: ^testing.T) {
-    if !StoreAvailable() { return }
+    if !StoreAvailable() {
+        fmt.println("SKIPPED: no protected store (secret-tool, a keychain) on this computer")
+        return
+    }
     path: string = testPath("tampered")
     defer testClean(path)
     testing.expect(t, StoreWrite(path, {provider = "G", issuer = "https://i", client_id = "c", refresh_token = "token"}))

@@ -10,6 +10,7 @@ package p2p
 //   filtering  who may send to a public port: anybody (full cone), addresses we sent to, exact address and port we sent to
 //   hairpin    whether a host behind the NAT can reach another host of the same NAT through the NAT's public address
 
+import "core:fmt"
 import "core:mem"
 import "core:net"
 import "core:testing"
@@ -1002,6 +1003,7 @@ LinkIPv6LoopbackTest :: proc(t: ^testing.T) {
     defer LinkClose(a)
     defer LinkClose(b)
     if !a.has_v6 || !b.has_v6 {
+        fmt.println("SKIPPED: no IPv6 on this computer")
         return
     }
     message: []byte = {1, 2, 3}

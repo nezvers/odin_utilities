@@ -217,7 +217,8 @@ main :: proc() {
     random_run: RandomRun = {verbose = verbose}
     randomLibraries(&random_run, packages, selected, affected[:])
     random_thread: ^thread.Thread = randomStart(&random_run, jobs > 1)
-    runAll(order[:], verbose, jobs, &timings, &failures)
+    skips: int
+    runAll(order[:], verbose, jobs, &timings, &failures, &skips)
     if levels {
         for dir in order {
             uses: bool = dir == "simd_dispatch" || dir == "simd_dispatch/example"
@@ -250,6 +251,10 @@ main :: proc() {
     if failures > 0 {
         fmt.printfln("FAILED: %d failures in %d packages and browser checks (%.1f s)", failures, len(order), seconds)
         os.exit(1)
+    }
+    if skips > 0 {
+        fmt.printfln("all %d packages passed, %d tests skipped (the `skip` lines say why) (%.1f s)", len(order), skips, seconds)
+        return
     }
     fmt.printfln("all %d packages passed (%.1f s)", len(order), seconds)
 }
@@ -579,10 +584,10 @@ Job :: struct {
     results: []JobResult,
 }
 
-JobResult :: struct { ok: bool, output: string, seconds: f64 }
+JobResult :: struct { ok: bool, output: string, seconds: f64, skips: int }
 
 // The packages run `jobs` at a time; each one's lines are printed when that package is done (so a failure shows at once), never mixed with another's
-runAll :: proc(wanted: []string, verbose: bool, jobs: int, timings: ^[dynamic]Timing, failures: ^int) {
+runAll :: proc(wanted: []string, verbose: bool, jobs: int, timings: ^[dynamic]Timing, failures: ^int, skips: ^int) {
     // the long packages go first when they run side by side, else one of them starts last and the run waits for it alone: by the times of the last runs (`.test_times`),
     // the packages of SLOW_FIRST count as long until they were measured
     known: map[string]f64 = timesRead()
@@ -618,6 +623,7 @@ runAll :: proc(wanted: []string, verbose: bool, jobs: int, timings: ^[dynamic]Ti
     }
     for result, i in job.results {
         if !result.ok { failures^ += 1 } else { known[dirs[i]] = result.seconds }
+        skips^ += result.skips
         append(timings, Timing{dirs[i], result.seconds})
     }
     timesWrite(known)
@@ -655,8 +661,9 @@ jobWorker :: proc(data: rawptr) {
         sync.mutex_unlock(&job.print_lock)
         output: strings.Builder
         strings.builder_init(&output, context.allocator)
-        ok: bool = runPackage(job.dirs[index], job.verbose, &output)
-        job.results[index] = {ok, strings.to_string(output), time.duration_seconds(time.tick_since(start))}
+        skips: int
+        ok: bool = runPackage(job.dirs[index], job.verbose, &output, &skips)
+        job.results[index] = {ok, strings.to_string(output), time.duration_seconds(time.tick_since(start)), skips}
         finished: int = sync.atomic_add(&job.done, 1) + 1
         sync.mutex_lock(&job.print_lock)
         job.running[index] = false
@@ -680,7 +687,7 @@ runToFile :: proc(description: os.Process_Desc, log_name: string) -> (exit_code:
     return int(state.exit_code), string(data), nil
 }
 
-runPackage :: proc(dir: string, verbose: bool, out: ^strings.Builder) -> bool {
+runPackage :: proc(dir: string, verbose: bool, out: ^strings.Builder, skips: ^int) -> bool {
     start: time.Tick = time.tick_now()
     inside: bool
     for own in OWN_DIRECTORY {
@@ -714,6 +721,7 @@ runPackage :: proc(dir: string, verbose: bool, out: ^strings.Builder) -> bool {
     // the runner can exit with 0 when a test failed: its summary line is the truth
     if exit_code == 0 && summary != "" && !strings.contains(summary, "failed") {
         fmt.sbprintfln(out, "ok   %-28s %s (%.1f s)", dir, summary if summary != "" else "no summary", seconds)
+        skips^ = skipLines(dir, output, out)
         return true
     }
     fmt.sbprintfln(out, "FAIL %-28s %s (%.1f s)", dir, summary if summary != "" else "did not build or run", seconds)
@@ -726,7 +734,43 @@ runPackage :: proc(dir: string, verbose: bool, out: ^strings.Builder) -> bool {
         printed += 1
         if !verbose && printed >= MAX_ERROR_LINES * 2 { fmt.sbprintln(out, "     ... (--verbose for everything)"); break }
     }
+    skips^ = skipLines(dir, output, out)
     return false
+}
+
+SKIP_MARK :: "SKIPPED: "
+
+// A test that returns without testing (a program or a setting that is missing) prints `SKIPPED: why`: a passing package would hide it. One line per reason, with how many tests
+// said it; the number of them all.
+skipLines :: proc(dir: string, output: string, out: ^strings.Builder) -> (total: int) {
+    reasons: [dynamic]string
+    counts: [dynamic]int
+    reasons.allocator, counts.allocator = context.temp_allocator, context.temp_allocator
+    rest: string = output
+    for line in strings.split_lines_iterator(&rest) {
+        at: int = strings.index(line, SKIP_MARK)
+        if at < 0 { continue }
+        reason: string = strings.trim_space(line[at + len(SKIP_MARK):])
+        found: int = -1
+        for known, i in reasons {
+            if known == reason { found = i }
+        }
+        if found < 0 {
+            found = len(reasons)
+            append(&reasons, reason)
+            append(&counts, 0)
+        }
+        counts[found] += 1
+        total += 1
+    }
+    for reason, i in reasons {
+        if counts[i] > 1 {
+            fmt.sbprintfln(out, "skip %-28s %s (%d times)", dir, reason, counts[i])
+        } else {
+            fmt.sbprintfln(out, "skip %-28s %s", dir, reason)
+        }
+    }
+    return
 }
 
 // The levels of the instruction set that a package that uses the `simd_dispatch` library is run at: the test program is built once and run once for each, with SIMD_LEVEL in its environment
@@ -1011,4 +1055,14 @@ test_a_test_that_builds_a_package_runs_when_it_changes :: proc(t: ^testing.T) {
     changed["lib"] = true
     testing.expect(t, "lib/example" not_in withDependents(packages, &changed, true), "direct leaves out what imports")
     free_all(context.temp_allocator)
+}
+
+@(test)
+test_skipped_tests_are_told :: proc(t: ^testing.T) {
+    out: strings.Builder = strings.builder_make(context.temp_allocator)
+    total: int = skipLines("lib", "ok\nSKIPPED: no godot\r\n[INFO ] x\nSKIPPED: set LIVE=1\nSKIPPED: no godot\n", &out)
+    testing.expect_value(t, total, 3)
+    text: string = strings.to_string(out)
+    testing.expect(t, strings.contains(text, "no godot (2 times)\n"))
+    testing.expect(t, strings.has_suffix(text, "set LIVE=1\n"))
 }

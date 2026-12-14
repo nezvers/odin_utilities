@@ -17,7 +17,7 @@ PROJECT :: #directory + "../godot_project"
 test_the_template_extension_works_in_godot :: proc(t: ^testing.T) {
     version, _, _, version_error := os.process_exec({command = {"godot", "--version"}}, context.temp_allocator)
     if version_error != nil || version.exit_code != 0 {
-        fmt.println("[gdextension template] no godot in PATH: skipped")
+        fmt.println("SKIPPED: no godot in PATH")
         return
     }
     os.make_directory_all(PROJECT + "/bin")
@@ -45,7 +45,7 @@ test_the_template_extension_works_in_godot :: proc(t: ^testing.T) {
     // macOS does not unload the library on dlclose (Odin has thread local data in it), so the old build stays mapped and the object keeps answering with it: the CI run on macOS arm64 showed
     // that (2026-12-06). The reload is tested on Windows and Linux only.
     when ODIN_OS == .Darwin {
-        fmt.println("[gdextension template] hot reload is not tested on macOS (the library stays mapped): skipped")
+        fmt.println("SKIPPED: hot reload is not tested on macOS, the library stays mapped")
         return
     }
 

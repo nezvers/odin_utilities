@@ -198,5 +198,5 @@ test_a_page_that_starts_passes_and_a_page_that_does_not_fails_with_the_error :: 
         testing.expectf(t, bad.status == .FAILED, "%s: a page that does not start fails: %v", name, bad.status)
         testing.expectf(t, strings.contains(bad.message, "missingImportsOfThePage"), "%s: the message names what is missing: %s", name, bad.message)
     }
-    if ran == 0 { fmt.println("no browser: the page check test is skipped") }
+    if ran == 0 { fmt.println("SKIPPED: no browser for the page check") }
 }

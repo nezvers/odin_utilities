@@ -224,7 +224,7 @@ lobbyWait :: proc(a: ^Lobby, b: ^Lobby, milliseconds: int, done: proc(a: ^Lobby,
 test_a_lobby_hosts_and_joins_any_module :: proc(t: ^testing.T) {
     module: string = st.FixturePath("basic-odin")
     if module == "" || !os.exists(st.ServerCliPath()) {
-        fmt.println("[session] no server or no basic module: run `odin run spacetimedb/tool/setup` to test the lobby")
+        fmt.println("SKIPPED: no SpacetimeDB server or module: odin run spacetimedb/tool/setup")
         return
     }
     root: string = "session_test_host"

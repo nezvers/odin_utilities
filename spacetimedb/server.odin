@@ -156,7 +156,7 @@ ServerPing :: proc(endpoint: Endpoint) -> bool {
 @(test)
 test_a_server_writes_its_log_to_a_file_and_listens_on_the_network :: proc(t: ^testing.T) {
     if !os.exists(ServerCliPath()) {
-        fmt.println("[spacetimedb] no server: run `odin run spacetimedb/tool/setup`")
+        fmt.println("SKIPPED: no SpacetimeDB server or module: odin run spacetimedb/tool/setup")
         return
     }
     root: string = "spacetimedb_test_server_lan"
@@ -175,7 +175,10 @@ test_a_server_writes_its_log_to_a_file_and_listens_on_the_network :: proc(t: ^te
 // Needs the internet: `SPACETIMEDB_LIVE=1 odin test spacetimedb`. The public cloud answers /v1/ping over TLS: the handshake, the certificate check and HTTP over it.
 @(test)
 test_https_to_the_public_cloud :: proc(t: ^testing.T) {
-    if os.get_env("SPACETIMEDB_LIVE", context.temp_allocator) != "1" { return }
+    if os.get_env("SPACETIMEDB_LIVE", context.temp_allocator) != "1" {
+        fmt.println("SKIPPED: a live test against the public cloud, set SPACETIMEDB_LIVE=1")
+        return
+    }
     response: [1024]u8
     result: HttpResult = HttpRequest({host = "maincloud.spacetimedb.com", port = 443, secure = true}, .GET, "/v1/ping", nil, nil, response[:])
     testing.expectf(t, result.ok && result.status == 200, "ping over TLS: %v %d %s", result.ok, result.status, result.error)
@@ -190,7 +193,7 @@ test_https_to_the_public_cloud :: proc(t: ^testing.T) {
 @(test)
 test_identities_tokens_and_the_public_key :: proc(t: ^testing.T) {
     if !os.exists(ServerCliPath()) {
-        fmt.println("[spacetimedb] no server: run `odin run spacetimedb/tool/setup`")
+        fmt.println("SKIPPED: no SpacetimeDB server or module: odin run spacetimedb/tool/setup")
         return
     }
     root: string = "spacetimedb_test_server_auth"

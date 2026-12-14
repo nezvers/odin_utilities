@@ -270,7 +270,7 @@ idle :: proc(login: ^oidc.Login) {
 @(private = "file")
 available :: proc() -> bool {
     if spacetimedb.FixturePath("auth-odin") == "" || !os.exists(spacetimedb.ServerCliPath()) {
-        fmt.println("[auth_live] no server or no auth module: run `odin run spacetimedb/tool/setup`")
+        fmt.println("SKIPPED: no SpacetimeDB server or module: odin run spacetimedb/tool/setup")
         return false
     }
     return true
