@@ -136,8 +136,7 @@ QuadtreeChunksQueryPoint :: proc(world: ^QuadtreeChunks($W, $H, $E, $N, $L), poi
 
 // Items whose rectangle overlaps the circle (a rectangle that only touches it does not count)
 QuadtreeChunksQueryCircle :: proc(world: ^QuadtreeChunks($W, $H, $E, $N, $L), center: WorldVec, radius: f64, out: []Item, omit: Item = ITEM_NONE) -> int {
-    probe: ChunkProbe = {kind = .CIRCLE, rect = {center.x - radius, center.y - radius, radius * 2, radius * 2}, center = center, radius = radius}
-    return chunksQuery(world, probe, out, omit)
+    return chunksQuery(world, chunksCircle(center, radius), out, omit)
 }
 
 // Items whose rectangle the segment from `a` to `b` crosses (touching an edge counts, a segment inside a rectangle too), in no particular order. Chunks that the segment does not reach are skipped
@@ -219,6 +218,11 @@ QuadtreeChunksNearest :: proc(world: ^QuadtreeChunks($W, $H, $E, $N, $L), point:
         if nearestWants(&nearest, squared) { nearestAdd(&nearest, entry.item, squared) }
     }
     return nearestFinish(nearest.distances, nearest.count)
+}
+
+@(private)
+chunksCircle :: proc(center: WorldVec, radius: f64) -> ChunkProbe {
+    return {kind = .CIRCLE, rect = {center.x - radius, center.y - radius, radius * 2, radius * 2}, center = center, radius = radius}
 }
 
 @(private)

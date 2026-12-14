@@ -834,6 +834,93 @@ test_segments_through_corners_and_far_from_the_origin_are_found_exactly_once :: 
                 testing.expect(t, !seen[out[i]], "each item once")
                 seen[out[i]] = true
             }
+            it: QueryIterator
+            QuadtreeQuerySegmentBegin(&it, tree, a, b)
+            walked: int
+            for item in QuadtreeQueryNext(tree, &it) {
+                testing.expect(t, seen[item], "the iterator finds what the query found")
+                walked += 1
+            }
+            testing.expect_value(t, walked, count)
         }
+    }
+}
+
+// The segment iterators of the three trees against their slice queries: the same hits, each once. The world is far from the origin, has an item too big for a chunk, and every tenth segment is longer
+// than the window (the iterator then walks the slots)
+@(test)
+test_segment_iterators_give_the_same_hits_as_the_segment_queries :: proc(t: ^testing.T) {
+    tree: ^ShapeTree = new(ShapeTree)
+    defer free(tree)
+    retained: ^RetainedTestTree = new(RetainedTestTree)
+    defer free(retained)
+    world: ^ShapeWorld = new(ShapeWorld)
+    defer free(world)
+    area: Rect = {0, 0, 1000, 800}
+    BASE :: 1_000_000.0
+    QuadtreeInit(tree, area, 4, 6)
+    QuadtreeRetainedInit(retained, area, 4, 6)
+    QuadtreeChunksInit(world, 100, 30, 4, 5)
+    storage: [4]OversizeEntry
+    QuadtreeChunksOversize(world, storage[:])
+    QuadtreeChunksStream(world, {BASE + 50, BASE + 50}, 2, nil, proc(user: rawptr, cx: int, cy: int) {})
+    seed: rand.Default_Random_State = rand.create(93)
+    state: rand.Generator = rand.default_random_generator(&seed)
+    rects: [300]Rect
+    fillTree(tree, rects[:], state, area, 15)
+    for rect in rects { QuadtreeRetainedAdd(retained, rect) }
+    for i in 0 ..< 400 {
+        QuadtreeChunksInsert(world, {BASE + f64(rand.float32(state) * 480 - 190), BASE + f64(rand.float32(state) * 480 - 190), f64(1 + rand.float32(state) * 29), f64(1 + rand.float32(state) * 29)}, i)
+    }
+    testing.expect(t, QuadtreeChunksInsert(world, {BASE, BASE, 150, 120}, 400))
+
+    out: [512]Item
+    out_retained: [512]Handle
+    for round in 0 ..< 300 {
+        a: Vec2 = {rand.float32(state) * 1500 - 250, rand.float32(state) * 1000 - 100}
+        b: Vec2 = {rand.float32(state) * 1500 - 250, rand.float32(state) * 1000 - 100}
+        if round % 3 == 1 { b.y = a.y }
+        if round % 3 == 2 { b = a + (b - a) * 0.05 }
+        omit: Item = round % 300
+
+        seen: [300]bool
+        count: int
+        it: QueryIterator
+        QuadtreeQuerySegmentBegin(&it, tree, a, b, omit)
+        for item in QuadtreeQueryNext(tree, &it) {
+            testing.expect(t, !seen[item] && item != omit, "each item once, without the omitted one")
+            seen[item] = true
+            count += 1
+        }
+        expected: int = QuadtreeQuerySegment(tree, a, b, out[:], omit)
+        testing.expect_value(t, count, expected)
+        for i in 0 ..< expected { testing.expect(t, seen[out[i]], "the iterator found what the query found") }
+
+        count = 0
+        QuadtreeRetainedQuerySegmentBegin(&it, retained, a, b)
+        for _ in QuadtreeRetainedQueryNext(retained, &it) { count += 1 }
+        testing.expect_value(t, count, QuadtreeRetainedQuerySegment(retained, a, b, out_retained[:]))
+
+        reach: f64 = 1 if round % 10 != 0 else 4
+        from: WorldVec = {BASE + f64(a.x * 0.4 - 150) * reach, BASE + f64(a.y * 0.4 - 100) * reach}
+        to: WorldVec = {BASE + f64(b.x * 0.4 - 150) * reach, BASE + f64(b.y * 0.4 - 100) * reach}
+        expected = QuadtreeChunksQuerySegment(world, from, to, out[:])
+        found: map[Item]bool
+        found.allocator = context.temp_allocator
+        chunks: QuadtreeChunksIterator
+        QuadtreeChunksQuerySegmentBegin(&chunks, world, from, to)
+        for item in QuadtreeChunksQueryNext(world, &chunks) {
+            testing.expect(t, item not_in found, "an item comes once")
+            found[item] = true
+        }
+        testing.expect_value(t, len(found), expected)
+        for i in 0 ..< expected { testing.expect(t, out[i] in found, "the iterator found what the query found") }
+
+        center: WorldVec = from
+        radius: f64 = f64(rand.float32(state) * 150) * reach
+        count = 0
+        QuadtreeChunksQueryCircleBegin(&chunks, world, center, radius)
+        for _ in QuadtreeChunksQueryNext(world, &chunks) { count += 1 }
+        testing.expect_value(t, count, QuadtreeChunksQueryCircle(world, center, radius, out[:]))
     }
 }

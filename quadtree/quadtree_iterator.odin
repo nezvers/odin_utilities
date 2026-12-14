@@ -1,5 +1,5 @@
-// Queries without a result slice and without a callback: ask for the next hit, stop whenever you have what you need. Rectangle and point queries of the three trees, circle queries of the immediate and the
-// retained tree (segment queries have the slice version only).
+// Queries without a result slice and without a callback: ask for the next hit, stop whenever you have what you need. Rectangle, point, circle and segment queries of the three trees. The hits come in no
+// order, as with the slice queries: the first one along a segment is `SegmentFirst`.
 //
 //     it: quadtree.QueryIterator
 //     quadtree.QuadtreeQueryBegin(&it, &tree, rect, omit = me)
@@ -49,6 +49,12 @@ QuadtreeQueryCircleBegin :: proc(it: ^QueryIterator, tree: ^Quadtree($E, $N, $L)
     it.omit = omit
 }
 
+// Start a segment query: the elements whose rectangle the segment from `a` to `b` crosses (touching an edge counts)
+QuadtreeQuerySegmentBegin :: proc(it: ^QueryIterator, tree: ^Quadtree($E, $N, $L), a: Vec2, b: Vec2, omit: Item = ITEM_NONE) {
+    iteratorBegin(it, rootArea(tree), probeSegment(a, b))
+    it.omit = omit
+}
+
 // The next item, `ok` is false when there are no more. Each element comes once
 QuadtreeQueryNext :: proc(tree: ^Quadtree($E, $N, $L), it: ^QueryIterator) -> (item: Item, ok: bool) {
     for {
@@ -68,6 +74,11 @@ QuadtreeRetainedQueryCircleBegin :: proc(it: ^QueryIterator, tree: ^QuadtreeReta
     it.omit_handle = omit
 }
 
+QuadtreeRetainedQuerySegmentBegin :: proc(it: ^QueryIterator, tree: ^QuadtreeRetained($E, $N, $L), a: Vec2, b: Vec2, omit: Handle = HandleNone) {
+    iteratorBegin(it, retainedRootArea(tree), probeSegment(a, b))
+    it.omit_handle = omit
+}
+
 QuadtreeRetainedQueryPointBegin :: proc(it: ^QueryIterator, tree: ^QuadtreeRetained($E, $N, $L), point: Vec2) {
     iteratorBegin(it, retainedRootArea(tree), probePoint(point))
 }
@@ -82,8 +93,7 @@ QuadtreeRetainedQueryNext :: proc(tree: ^QuadtreeRetained($E, $N, $L), it: ^Quer
 
 // The chunked world: the chunks that can reach into the query are visited one after the other, each with the iterator of its tree
 QuadtreeChunksIterator :: struct {
-    rect: WorldRect,
-    point: bool,
+    probe: ChunkProbe,
     omit: Item,
     first_x, last_x, first_y, last_y: int,
     cx, cy: int,                // the coordinates of the next chunk to look at
@@ -96,11 +106,19 @@ QuadtreeChunksIterator :: struct {
 }
 
 QuadtreeChunksQueryBegin :: proc(it: ^QuadtreeChunksIterator, world: ^QuadtreeChunks($W, $H, $E, $N, $L), rect: WorldRect, omit: Item = ITEM_NONE) {
-    chunksIteratorBegin(it, world, rect, false, omit)
+    chunksIteratorBegin(it, world, {kind = .RECT, rect = rect}, omit)
 }
 
 QuadtreeChunksQueryPointBegin :: proc(it: ^QuadtreeChunksIterator, world: ^QuadtreeChunks($W, $H, $E, $N, $L), point: WorldVec) {
-    chunksIteratorBegin(it, world, {point.x, point.y, 0, 0}, true, ITEM_NONE)
+    chunksIteratorBegin(it, world, {kind = .POINT, rect = {point.x, point.y, 0, 0}}, ITEM_NONE)
+}
+
+QuadtreeChunksQueryCircleBegin :: proc(it: ^QuadtreeChunksIterator, world: ^QuadtreeChunks($W, $H, $E, $N, $L), center: WorldVec, radius: f64, omit: Item = ITEM_NONE) {
+    chunksIteratorBegin(it, world, chunksCircle(center, radius), omit)
+}
+
+QuadtreeChunksQuerySegmentBegin :: proc(it: ^QuadtreeChunksIterator, world: ^QuadtreeChunks($W, $H, $E, $N, $L), a: WorldVec, b: WorldVec, omit: Item = ITEM_NONE) {
+    chunksIteratorBegin(it, world, chunksSegment(a, b), omit)
 }
 
 QuadtreeChunksQueryNext :: proc(world: ^QuadtreeChunks($W, $H, $E, $N, $L), it: ^QuadtreeChunksIterator) -> (item: Item, ok: bool) {
@@ -120,13 +138,11 @@ QuadtreeChunksQueryNext :: proc(world: ^QuadtreeChunks($W, $H, $E, $N, $L), it: 
             for it.oversize_next < world.oversize_count {
                 entry: OversizeEntry = world.oversize[it.oversize_next]
                 it.oversize_next += 1
-                probe: ChunkProbe = {kind = .POINT if it.point else .RECT, rect = it.rect}
-                if entry.item != it.omit && oversizeHits(&probe, entry.rect) { return entry.item, true }
+                if entry.item != it.omit && oversizeHits(&it.probe, entry.rect) { return entry.item, true }
             }
             return ITEM_NONE, false
         }
-        local: Rect = chunksLocal(world, chunk, it.rect)
-        iteratorBegin(&it.inner, rootArea(&chunk.tree), probePoint({local.x, local.y}) if it.point else probeRect(local))
+        iteratorBegin(&it.inner, rootArea(&chunk.tree), chunksProbeLocal(world, chunk, &it.probe))
         it.current = int(uintptr(chunk) - uintptr(&world.chunks[0])) / size_of(QuadtreeChunk(E, N, L))
         it.active = true
     }
@@ -166,23 +182,28 @@ iteratorNext :: proc(tree: ^$T, it: ^QueryIterator) -> (link: i32, ok: bool) {
         }
         hit: [4]bool = quadrants(frame.area, rect)
         quadrant: i32 = frame.next
-        for quadrant < 4 && !hit[quadrant] { quadrant += 1 }
+        child_low, child_high: Vec2
+        for ; quadrant < 4; quadrant += 1 {
+            if !hit[quadrant] { continue }
+            child_low, child_high = extentChild(frame.low, frame.high, frame.area, int(quadrant))
+            // a long diagonal reaches several children by its box and crosses only some of them
+            if it.probe.kind != .SEGMENT || probeHitsExtent(&it.probe, child_low, child_high) { break }
+        }
         if quadrant >= 4 {
             it.depth -= 1
             continue
         }
         frame.next = quadrant + 1
-        child_low, child_high := extentChild(frame.low, frame.high, frame.area, int(quadrant))
         it.stack[it.depth] = {node = tree.nodes[frame.node].first + quadrant, next = 0, area = areaChild(frame.area, int(quadrant)), low = child_low, high = child_high}
         it.depth += 1
     }
 }
 
 @(private)
-chunksIteratorBegin :: proc(it: ^QuadtreeChunksIterator, world: ^QuadtreeChunks($W, $H, $E, $N, $L), rect: WorldRect, point: bool, omit: Item) {
-    it.rect = rect
-    it.point = point
+chunksIteratorBegin :: proc(it: ^QuadtreeChunksIterator, world: ^QuadtreeChunks($W, $H, $E, $N, $L), probe: ChunkProbe, omit: Item) {
+    it.probe = probe
     it.omit = omit
+    rect: WorldRect = probe.rect
     // the items that can reach into the rectangle have their top left corner up to `max_item_size` before it
     it.first_x = QuadtreeChunksCoord(world, rect.x - world.max_item_size)
     it.last_x = QuadtreeChunksCoord(world, rect.x + rect.w)
@@ -202,7 +223,7 @@ chunksIteratorChunk :: proc(world: ^QuadtreeChunks($W, $H, $E, $N, $L), it: ^Qua
         for it.slot < len(world.chunks) {
             candidate: ^QuadtreeChunk(E, N, L) = &world.chunks[it.slot]
             it.slot += 1
-            if candidate.loaded && candidate.cx >= it.first_x && candidate.cx <= it.last_x && candidate.cy >= it.first_y && candidate.cy <= it.last_y { return candidate, true }
+            if candidate.loaded && candidate.cx >= it.first_x && candidate.cx <= it.last_x && candidate.cy >= it.first_y && candidate.cy <= it.last_y && chunkReachable(world, candidate, &it.probe) { return candidate, true }
         }
         return nil, false
     }
@@ -210,7 +231,7 @@ chunksIteratorChunk :: proc(world: ^QuadtreeChunks($W, $H, $E, $N, $L), it: ^Qua
         for it.cx <= it.last_x {
             cx: int = it.cx
             it.cx += 1
-            if found, loaded := chunksFind(world, cx, it.cy); loaded { return found, true }
+            if found, loaded := chunksFind(world, cx, it.cy); loaded && chunkReachable(world, found, &it.probe) { return found, true }
         }
         it.cx = it.first_x
         it.cy += 1
