@@ -123,6 +123,8 @@ test_the_exported_arena_hosts_with_its_own_server :: proc(t: ^testing.T) {
         return
     }
     if !testing.expectf(t, exported_ok, "tool/export:\n%s", exported) { return }
+    license, license_error := os.read_entire_file(fmt.tprintf("%s/server/LICENSE-SpacetimeDB.txt", out), context.temp_allocator)
+    testing.expect(t, license_error == nil && strings.contains(string(license), "SPACETIMEDB BUSINESS SOURCE LICENSE"), "the license goes with the server")
 
     game: string = fmt.tprintf("%s/arena%s", out, ".exe" if ODIN_OS == .Windows else ".x86_64")
     play: []string = {game, "--headless", "--", "solo", "Exported", "--bot", "--seconds=3", "--port=3263"}

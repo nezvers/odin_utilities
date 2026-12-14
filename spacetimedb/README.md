@@ -35,7 +35,7 @@ websocket, *subscribes* to queries and receives the changes of the rows it asked
 
 ## Quick start
 ```
-odin run tool/setup        # clones the references (untracked), downloads the server of the release, builds the test module (needs Rust for that step)
+odin run tool/setup        # clones the references (untracked), downloads the server of the release and its license, builds the test module (needs Rust for that step)
 odin run tool/session      # starts a server, publishes a module, two clients subscribe and call a reducer, prints what they see
 odin test .                  # the same checked by assertions (a few seconds; the session is skipped when the server or the module is not set up)
 ```

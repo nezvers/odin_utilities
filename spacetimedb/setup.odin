@@ -192,7 +192,10 @@ releaseArchive :: proc() -> (name: string, zipped: bool, ok: bool) {
 SetupServer :: proc(options: SetupOptions = {}, root: string = "") -> bool {
     base: string = root if root != "" else SetupRoot()
     cli: string = ServerCliPath(base)
-    if os.exists(cli) { return true }
+    if os.exists(cli) {
+        SetupLicense(options, base)
+        return true
+    }
     archive, zipped, supported := releaseArchive()
     if !supported {
         setupSay(options, "no release of the server for this system: build it from spacetimedb/SpacetimeDB (cargo build -p spacetimedb-cli -p spacetimedb-standalone --release)")
@@ -216,7 +219,30 @@ SetupServer :: proc(options: SetupOptions = {}, root: string = "") -> bool {
         return false
     }
     os.remove(file)
+    SetupLicense(options, base)
     return os.exists(cli)
+}
+
+// The license of the server that setup downloads: whoever passes the server on has to show it with every copy
+ServerLicensePath :: proc(root: string = "") -> string {
+    return fmt.tprintf("%s/LICENSE-SpacetimeDB.txt", ServerBinFolder(root))
+}
+
+// Gets the license of the release SPACETIMEDB_VERSION next to the server when it is not there. False: it could not be downloaded (the server works without it).
+SetupLicense :: proc(options: SetupOptions = {}, root: string = "") -> bool {
+    base: string = root if root != "" else SetupRoot()
+    path: string = ServerLicensePath(base)
+    if os.exists(path) { return true }
+    os.make_directory_all(ServerBinFolder(base))
+    part: string = fmt.tprintf("%s.part", path)
+    url: string = fmt.tprintf("https://raw.githubusercontent.com/clockworklabs/SpacetimeDB/%s/LICENSE.txt", SPACETIMEDB_VERSION)
+    setupSay(options, fmt.tprintf("downloading %s", url))
+    if !runCommand({"curl", "-sL", "-f", "-o", part, url}) || os.rename(part, path) != nil {
+        os.remove(part)
+        setupSay(options, "the license of the server could not be downloaded: it has to go with every copy of the server that is passed on")
+        return false
+    }
+    return true
 }
 
 // Is `built` older than a file it is made of: a file of `folders`, or of a package an Odin file of them imports by a relative path (and so on)
