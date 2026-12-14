@@ -11,11 +11,12 @@ import spacetimedb "../../../../spacetimedb"
 import "../../gdscript"
 
 main :: proc() {
-    schema_path, server, database, out, class_name: string
+    schema_path, schema_v10_path, server, database, out, class_name: string
     for i := 1; i < len(os.args); i += 2 {
         value: string = os.args[i + 1] if i + 1 < len(os.args) else ""
         switch os.args[i] {
         case "--schema": schema_path = value
+        case "--schema-v10": schema_v10_path = value
         case "--server": server = value
         case "--database": database = value
         case "--out": out = value
@@ -25,7 +26,15 @@ main :: proc() {
             os.exit(2)
         }
     }
-    schema: string
+    schema, schema_v10: string
+    if schema_v10_path != "" {
+        bytes, error := os.read_entire_file(schema_v10_path, context.allocator)
+        if error != nil {
+            fmt.eprintln("cannot read", schema_v10_path)
+            os.exit(1)
+        }
+        schema_v10 = string(bytes)
+    }
     if schema_path != "" {
         bytes, error := os.read_entire_file(schema_path, context.allocator)
         if error != nil {
@@ -48,11 +57,14 @@ main :: proc() {
             os.exit(1)
         }
         schema = string(result.body)
+        keys_response := make([]u8, 1 << 20)
+        keys: spacetimedb.HttpResult = spacetimedb.DatabaseSchema({host = server, port = port, secure = secure}, database, "", keys_response, 10)
+        if keys.ok && keys.status == 200 { schema_v10 = string(keys.body) }      // an older server has none: views stay without keys
     } else {
-        fmt.eprintln("usage: generate (--schema file.json | --server [https://]host[:port] --database name) [--out db.gd] [--class Name]")
+        fmt.eprintln("usage: generate (--schema file.json | --server [https://]host[:port] --database name) [--schema-v10 file.json] [--out db.gd] [--class Name]")
         os.exit(2)
     }
-    source, problem := gdscript.Generate(schema, {class_name = class_name})
+    source, problem := gdscript.Generate(schema, {class_name = class_name, schema_v10 = schema_v10})
     if problem != "" {
         fmt.eprintln(problem)
         os.exit(1)

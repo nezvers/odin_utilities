@@ -38,9 +38,19 @@ Calling a reducer: `client.call_reducer("add", args_hex)` where `args_hex` is th
 | `subscribe(query) -> int` | one query per call; the request id, 0 when it could not be sent |
 | `call_reducer(name, args_hex) -> int`, `call_reducer_bytes(name, PackedByteArray) -> int` | the request id, 0 when it could not be sent |
 | `poll() -> int` | reads the network, returns how many events there are (and reconnects when the socket was lost) |
-| `next_event() -> bool`, `event_kind()`, `event_request()`, `event_ok()`, `event_table()`, `event_row()`, `event_text()`, `event_row_bytes() -> PackedByteArray` | the events of the last poll |
+| `next_event() -> bool`, `event_kind()`, `event_request()`, `event_ok()`, `event_table()`, `event_row()`, `event_text()`, `event_row_bytes() -> PackedByteArray`, `event_old_row_bytes()` | the events of the last poll |
+| `cache_table(table, key_size) -> bool`, `row_count(table) -> int`, `get_rows(table) -> Array`, `get_row(table, key) -> PackedByteArray` | the rows kept by the client, see below |
 
-Event kinds: 1 CONNECTED, 2 INSERT, 3 DELETE, 4 SUBSCRIBED, 5 REDUCER, 6 SUBSCRIPTION_ERROR, 7 DISCONNECTED, 8 RECONNECTED (see `client.odin`).
+Event kinds: 1 CONNECTED, 2 INSERT, 3 DELETE, 4 SUBSCRIBED, 5 REDUCER, 6 SUBSCRIPTION_ERROR, 7 DISCONNECTED, 8 RECONNECTED, 9 UPDATE (see `client.odin`).
+
+### Rows kept by the client
+`cache_table("person", 8)` before subscribing and the client keeps the rows of that table, so a script has no copy of its own. The second argument is the bytes of the primary key at the start of a row (a `u64` id: 8, an `Identity`: 32); 0 when the table has none or the key is not first or varies in size (a `String`).
+
+- A changed row of a table with a key comes as one UPDATE: `event_row_bytes()` is the new row, `event_old_row_bytes()` the old one (Node: `row_updated(table, old, new)`). Without a key it stays a DELETE and an INSERT.
+- `get_rows(table)` is every row as a `PackedByteArray`, `get_row(table, key)` the one with that key (empty when there is none; the key is the whole row without a key size).
+- A row that two subscriptions match is kept and reported once.
+- On a reconnect the rows are forgotten and come again as INSERT.
+- Room for 32768 rows, 4 MB and 64 tables; what does not fit is reported once as a SUBSCRIPTION_ERROR.
 
 ### The Node flavour: signals instead of polling (`SpacetimeDBClientNode`)
 The same class (same methods: `open`, `subscribe`, `call_reducer`, ...) as a Node. Add it to the tree and it reads the network every frame by itself and tells the script with signals; it closes when it leaves the tree. Do not call `poll()` or `next_event()` on it.
@@ -52,7 +62,7 @@ client.subscribed.connect(func(request: int) -> void: client.call_reducer_bytes(
 client.open("127.0.0.1", 3000, "mygame", "")
 client.subscribe("SELECT * FROM person")
 ```
-Signals: `connected(identity)`, `row_inserted(table, row)`, `row_deleted(table, row)` (an update is a delete and an insert of the same key), `subscribed(request)`, `reducer_result(request, ok, error)`, `subscription_error(text)`, `disconnected(text)`, `reconnected` (the rows of the subscriptions come again: clear what you keep).
+Signals: `connected(identity)`, `row_inserted(table, row)`, `row_deleted(table, row)` (an update is a delete and an insert of the same key), `row_updated(table, old, new)` (cached tables), `subscribed(request)`, `reducer_result(request, ok, error)`, `subscription_error(text)`, `disconnected(text)`, `reconnected` (the rows of the subscriptions come again: clear what you keep).
 
 ## A typed API from the schema
 The calls above pass bytes. `tool/generate` writes a GDScript for one database, from a running server (`--server`, `--database`) or a saved schema (`--schema file.json`, version 9), so a script uses names and values:
@@ -66,6 +76,15 @@ Db.spawn_unit(client, Db.TeamData.BLUE, position)                       # positi
 var row = Db.decode_row(client.event_table(), client.event_row_bytes())  # on an INSERT or DELETE: a Db.PlayerData, row.name, row.level
 ```
 With the Node flavour: `client.row_inserted.connect(func(table, bytes): var row = Db.decode_row(table, bytes))`.
+
+The script knows the keys of the tables, so the kept rows need no sizes:
+
+```gdscript
+Db.cache_all(client)                                                    # before subscribing: updates are one event from here
+var people = Db.get_rows(client, "player")                              # Array of Db.PlayerData
+var ada = Db.find_player(client, 7)                                     # by the primary key; null when there is none
+```
+A view has a `find_` when the module gives it a key (from a saved schema that needs `--schema-v10 file.json` too; `--server` fetches both).
 
 | In the schema | In the script |
 |---|---|
