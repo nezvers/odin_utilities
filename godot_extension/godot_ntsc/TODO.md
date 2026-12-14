@@ -18,7 +18,7 @@
 - [ ] (low) Signal stage leftovers: snow, tracking noise, head switch and edge wave are hand fits; the 2D comb filters are drawn as the notch
 - [x] GPU cost at 1080p and 4K on an RTX 2070 SUPER (`bench_gpu.tscn`, tables in README)
 - [x] The tape table: from 1.8 ms to 0.25..0.3 ms of CPU a frame (skip of a sticky tape that does not grip, rows shared over 4 threads), the same table bit for bit
-- [ ] (low) A sticky tape that grips still sums some 75 lines for every row (2.3 ms on one thread, 0.6 on four): make each line's error once
+- [x] (low) A sticky tape that grips makes the error of each line once (the table of a 480 row frame: 0.25 ms on one thread)
 - [x] CRT with signal or tape worked the source out twice a pixel: a pass of its own for the scanlines (compositor)
 - [ ] (low) The screen shader still does that (it would need a viewport of its own for the scanlines)
 - [ ] (low) Measure on a weaker GPU
