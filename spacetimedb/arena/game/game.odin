@@ -11,6 +11,7 @@ package arena_game
 // The rows come from the generated code of arena/schema (`odin run spacetimedb/arena/tool/schema` writes it from the module): `schema.Player`, `schema.CallJoin`, `schema.CallSetInput`.
 
 import "base:runtime"
+import "core:testing"
 import "core:time"
 import st "../.."
 import schema "../schema"
@@ -19,6 +20,10 @@ PLAYERS_MAX :: 16
 COINS_MAX :: 32
 FIELD_WIDTH :: 800
 FIELD_HEIGHT :: 600
+PLAYER_SPEED :: 120         // units a second: what arena/module moves a player (SPEED per tick)
+TICK_LAG_MS :: 25           // on average an input waits this long for the next step of the server
+DELAY_GUESS_MS :: 80        // the input delay used until one is measured
+HELD_RUNS :: 32             // changes of direction remembered for the prediction
 
 Phase :: enum u8 {
     CLOSED,
@@ -26,6 +31,12 @@ Phase :: enum u8 {
     JOINING,            // subscribed and joined, waiting for the first rows
     PLAYING,
     LOST,               // the connection is gone (it is reopened by itself)
+}
+
+// A direction and how long it was held
+HeldRun :: struct {
+    seconds: f32,
+    dx, dy: i8,
 }
 
 // Where a player is drawn: it follows the position of the database with a delay, so the 20 steps per second of the server look smooth
@@ -57,6 +68,11 @@ Game :: struct {
     smooth: [PLAYERS_MAX]Smooth,
     input_dx, input_dy: i8,
     sent_dx, sent_dy: i8,
+    input_waiting: bool,                // a direction was sent and our row does not show it yet
+    input_sent: time.Tick,
+    input_delay_ms: f32,                // from sending a direction until our row shows it (there and back through every hop, smoothed), 0: not measured yet
+    held: [HELD_RUNS]HeldRun,           // what was held lately, a ring: our own player is drawn ahead of the database by it
+    held_newest: int,
     error: string,                      // the last refusal of the server (a reducer result) or of the connection
     picked_up: int,                     // coins that disappeared from the field since the start (for sounds and effects: read and reset)
     opened: time.Tick,                  // when `GameOpen` was called
@@ -152,6 +168,7 @@ GamePoll :: proc(game: ^Game) {
         if event.table == game.tables.coin && event.kind == .DELETE { game.picked_up += 1 }
     }
     st.CacheClearEvents(&game.cache)
+    inputArrived(game)
     _ = coins_before
 }
 
@@ -159,12 +176,31 @@ GamePoll :: proc(game: ^Game) {
 GameInput :: proc(game: ^Game, dx: i8, dy: i8) {
     game.input_dx, game.input_dy = dx, dy
     if game.phase != .PLAYING || (dx == game.sent_dx && dy == game.sent_dy) { return }
-    if schema.CallSetInput(&game.connection, dx, dy) != 0 { game.sent_dx, game.sent_dy = dx, dy }
+    if schema.CallSetInput(&game.connection, dx, dy) != 0 {
+        game.sent_dx, game.sent_dy = dx, dy
+        me, joined := GameMe(game)
+        game.input_waiting = joined && (me.dx != dx || me.dy != dy)      // a row that has it already would answer at once
+        game.input_sent = time.tick_now()
+    }
 }
 
-// Moves what is drawn towards where the database has the players (`dt` in seconds)
+// Our row shows the direction that was sent last: that is how long the input took
+@(private)
+inputArrived :: proc(game: ^Game) {
+    if !game.input_waiting { return }
+    me, joined := GameMe(game)
+    if !joined || me.dx != game.sent_dx || me.dy != game.sent_dy { return }
+    game.input_waiting = false
+    took: f32 = f32(time.duration_milliseconds(time.tick_since(game.input_sent)))
+    game.input_delay_ms = took if game.input_delay_ms == 0 else game.input_delay_ms * 0.7 + took * 0.3
+}
+
+// Moves what is drawn towards where the database has the players (`dt` in seconds). The others are eased towards their rows; our own player moves at once with what is held and is pulled
+// towards where the database will have it (`ownTarget`), so it does not wait for the server to answer.
 GameSmooth :: proc(game: ^Game, dt: f32) {
     follow: f32 = min(1, dt * 14)
+    remember(game, dt)
+    me, joined := GameMe(game)
     for i in 0 ..< game.player_count {
         player: ^schema.Player = &game.players[i]
         slot: ^Smooth
@@ -181,6 +217,15 @@ GameSmooth :: proc(game: ^Game, dt: f32) {
             }
         }
         if slot == nil { continue }
+        if joined && player.id == me.id && game.phase == .PLAYING {
+            target_x, target_y: f32 = ownTarget(game, player)
+            slot.x = clamp(slot.x + f32(game.input_dx) * PLAYER_SPEED * dt, 0, FIELD_WIDTH)
+            slot.y = clamp(slot.y + f32(game.input_dy) * PLAYER_SPEED * dt, 0, FIELD_HEIGHT)
+            correct: f32 = min(1, dt * 8)
+            slot.x += (target_x - slot.x) * correct
+            slot.y += (target_y - slot.y) * correct
+            continue
+        }
         slot.x += (player.x - slot.x) * follow
         slot.y += (player.y - slot.y) * follow
     }
@@ -193,10 +238,63 @@ GameSmooth :: proc(game: ^Game, dt: f32) {
     }
 }
 
+@(private)
+remember :: proc(game: ^Game, dt: f32) {
+    run: ^HeldRun = &game.held[game.held_newest]
+    if run.dx != game.input_dx || run.dy != game.input_dy {
+        game.held_newest = (game.held_newest + 1) % HELD_RUNS
+        run = &game.held[game.held_newest]
+        run^ = {dx = game.input_dx, dy = game.input_dy}
+    }
+    run.seconds = min(run.seconds + dt, 10)     // no more than any delay that is predicted
+}
+
+// The row of our player is as old as the input delay: what was held in that time is not in it yet
+@(private)
+ownTarget :: proc(game: ^Game, player: ^schema.Player) -> (x: f32, y: f32) {
+    delay_ms: f32 = game.input_delay_ms if game.input_delay_ms > 0 else DELAY_GUESS_MS
+    left: f32 = min(delay_ms + TICK_LAG_MS, 600) / 1000
+    x, y = player.x, player.y
+    for back in 0 ..< HELD_RUNS {
+        run: HeldRun = game.held[(game.held_newest - back + HELD_RUNS) % HELD_RUNS]
+        seconds: f32 = min(run.seconds, left)
+        x += f32(run.dx) * PLAYER_SPEED * seconds
+        y += f32(run.dy) * PLAYER_SPEED * seconds
+        left -= seconds
+        if left <= 0 { break }
+    }
+    return clamp(x, 0, FIELD_WIDTH), clamp(y, 0, FIELD_HEIGHT)
+}
+
 // Where to draw a player
 GamePosition :: proc(game: ^Game, player: ^schema.Player) -> (x: f32, y: f32) {
     for entry in game.smooth {
         if entry.id == player.id && entry.id != 0 { return entry.x, entry.y }
     }
     return player.x, player.y
+}
+
+// A server that answers `delay` late, played without one: our dot moves on the first frame, stays with the held key and does not go back when it is let go
+@(test)
+test_our_own_player_does_not_wait_for_the_server :: proc(t: ^testing.T) {
+    game: ^Game = new(Game)
+    defer free(game)
+    game.phase = .PLAYING
+    game.player_count = 1
+    game.players[0] = {id = 1, x = 100, y = 300}       // its owner is the identity of the connection: both zero
+    DELAY :: 0.2
+    game.input_delay_ms = DELAY * 1000 - TICK_LAG_MS
+    DT :: f32(1.0 / 60.0)
+    HELD :: 60              // frames the key is down
+    GameSmooth(game, DT)    // the first frame places the dot
+    for frame in 1 ..= 100 {
+        game.input_dx = 1 if frame <= HELD else 0
+        shown: f32 = clamp(f32(frame) * DT - DELAY, 0, f32(HELD) * DT)                 // how long the row has moved
+        game.players[0].x = 100 + PLAYER_SPEED * f32(int(shown * 20)) / 20             // in the steps of the server
+        GameSmooth(game, DT)
+        x, _ := GamePosition(game, &game.players[0])
+        wanted: f32 = 100 + PLAYER_SPEED * f32(min(frame, HELD)) * DT
+        if frame == 1 { testing.expect(t, x > 101, "moves at once") }
+        testing.expectf(t, abs(x - wanted) < 8, "frame %d: drawn at %.1f, the key says %.1f", frame, x, wanted)
+    }
 }
