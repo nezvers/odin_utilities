@@ -11,6 +11,15 @@
             "preLaunchTask": "Build Tests"
         },
         {
+            "name": "Run generate (a local server, database chat)",
+            "type": "cppvsdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/generate.exe",
+            "args": ["--server", "127.0.0.1:3000", "--database", "chat", "--out", "test_project/generated_db.gd"],
+            "cwd": "${workspaceFolder}",
+            "preLaunchTask": "Build Generator"
+        },
+        {
             "name": "Run Test Script In Godot",
             "type": "cppvsdbg",
             "request": "launch",
