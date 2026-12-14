@@ -54,6 +54,7 @@ ViewDef :: struct {
     call: ViewProc,
     anonymous: bool,
     index: int,                     // among the views of its kind: the number the database calls it by
+    key: string,                    // the column that tells the rows apart, "" when none does
 }
 
 ProcedureDef :: struct {
@@ -73,26 +74,43 @@ TableRowType :: proc(table: Table) -> ColumnType {
     return ColumnType(int(ColumnType.TABLE_ROW) + table.index)
 }
 
-// Adds a view that gives rows of the table `rows`; `ViewAddOf` takes an Odin type instead
-ViewAdd :: proc(m: ^Module, name: string, rows: Table, call: ViewProc, anonymous: bool = false) {
+// Adds a view that gives rows of the table `rows`; `ViewAddOf` takes an Odin type instead. `key` names a column that is different in every row: a client then sees a row that changed as an
+// update, not as one row gone and another one come.
+ViewAdd :: proc(m: ^Module, name: string, rows: Table, call: ViewProc, anonymous: bool = false, key: string = "") {
     if rows.index < 0 || rows.index >= m.table_count {
         fail(m, "view `", name, "`: its table does not exist")
         return
     }
-    viewAddTyped(m, name, TableRowType(rows), call, anonymous)
+    viewAddTyped(m, name, TableRowType(rows), call, anonymous, key)
 }
 
 @(private)
-viewAddTyped :: proc(m: ^Module, name: string, row: ColumnType, call: ViewProc, anonymous: bool) {
+viewAddTyped :: proc(m: ^Module, name: string, row: ColumnType, call: ViewProc, anonymous: bool, key: string) {
     if m.view_count >= MAX_VIEWS {
         fail(m, "view `", name, "`: there are more views than MAX_VIEWS")
         return
+    }
+    if key != "" {
+        columns: []Column
+        if row >= .TABLE_ROW {
+            table: ^TableDef = &m.tables[int(row) - int(ColumnType.TABLE_ROW)]
+            columns = table.columns[:table.column_count]
+        } else {
+            type: ^TypeDef = &m.types[int(row) - int(ColumnType.CUSTOM)]
+            columns = type.columns[:type.count]
+        }
+        found: bool
+        for column in columns { found ||= column.name == key }
+        if !found {
+            fail(m, "view `", name, "`: its rows have no column `", key, "`")
+            return
+        }
     }
     index: int
     for view in m.views[:m.view_count] {
         if view.anonymous == anonymous { index += 1 }
     }
-    m.views[m.view_count] = {name = name, row = row, call = call, anonymous = anonymous, index = index}
+    m.views[m.view_count] = {name = name, row = row, call = call, anonymous = anonymous, index = index, key = key}
     m.view_count += 1
 }
 

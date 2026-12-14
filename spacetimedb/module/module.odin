@@ -45,7 +45,7 @@ package spacetimedb_module
 //
 // Views and procedures: functions.odin.
 //
-// Limits: a reducer has no return value; only the V9 description of the module is written.
+// Limits: a reducer has no return value.
 
 import "base:runtime"
 import "core:mem"
@@ -475,11 +475,45 @@ writeTypeName :: proc(writer: ^bsatn.Writer, name: string, place: int) {
     bsatn.WriteBool(writer, true)           // custom_ordering
 }
 
-// RawModuleDef::V9: the typespace (one product type for each table, then the types of the module), the tables, the reducers, the names of the table types, and the lists that are empty
+// The sections of RawModuleDef::V10 that are written here, by their number on the wire
 @(private)
-describe :: proc(writer: ^bsatn.Writer) {
-    bsatn.WriteTag(writer, 1)                   // V9
-    bsatn.WriteLength(writer, module.table_count + module.type_count)
+Section :: enum u8 {
+    TYPESPACE = 0,
+    TYPES = 1,
+    TABLES = 2,
+    REDUCERS = 3,
+    PROCEDURES = 4,
+    VIEWS = 5,
+    SCHEDULES = 6,
+    LIFECYCLE_REDUCERS = 7,
+    CASE_CONVERSION = 9,
+    VIEW_PRIMARY_KEYS = 13,
+}
+
+SECTION_COUNT :: 10
+
+// A section is its number and, for all but the case conversion, the length of the list that follows
+@(private)
+writeSection :: proc(writer: ^bsatn.Writer, section: Section, length: int) {
+    bsatn.WriteTag(writer, u8(section))
+    bsatn.WriteLength(writer, length)
+}
+
+@(private)
+writeNone :: proc(writer: ^bsatn.Writer) {
+    bsatn.WriteTag(writer, 1)
+}
+
+// Who may call: a client (1) or only the module and its owner (0)
+@(private)
+writeVisibility :: proc(writer: ^bsatn.Writer, client_callable: bool) {
+    bsatn.WriteTag(writer, 1 if client_callable else 0)
+}
+
+// The typespace: one product type for each table, then the types of the module
+@(private)
+writeTypespace :: proc(writer: ^bsatn.Writer) {
+    writeSection(writer, .TYPESPACE, module.table_count + module.type_count)
     for i in 0 ..< module.table_count {
         table: ^TableDef = &module.tables[i]
         bsatn.WriteTag(writer, 2)               // a product type
@@ -507,7 +541,26 @@ describe :: proc(writer: ^bsatn.Writer) {
             bsatn.WriteLength(writer, 0)
         }
     }
-    bsatn.WriteLength(writer, module.table_count)
+}
+
+// The names of the types of the rows (the table name with a capital), then of the types of the module
+@(private)
+writeTypeNames :: proc(writer: ^bsatn.Writer) {
+    writeSection(writer, .TYPES, module.table_count + module.type_count)
+    for i in 0 ..< module.table_count {
+        table: ^TableDef = &module.tables[i]
+        capitalised: [64]u8
+        count: int = min(len(table.name), len(capitalised))
+        copy(capitalised[:count], table.name[:count])
+        if count > 0 && capitalised[0] >= 'a' && capitalised[0] <= 'z' { capitalised[0] -= 32 }
+        writeTypeName(writer, string(capitalised[:count]), i)
+    }
+    for i in 0 ..< module.type_count { writeTypeName(writer, module.types[i].name, module.table_count + i) }
+}
+
+@(private)
+writeTables :: proc(writer: ^bsatn.Writer) {
+    writeSection(writer, .TABLES, module.table_count)
     for i in 0 ..< module.table_count {
         table: ^TableDef = &module.tables[i]
         bsatn.WriteString(writer, table.name)
@@ -524,47 +577,46 @@ describe :: proc(writer: ^bsatn.Writer) {
             name_buffer: [128]u8
             bsatn.WriteTag(writer, 0)           // name: Some (the one the database would make)
             bsatn.WriteString(writer, indexName(table, index, name_buffer[:]))
-            bsatn.WriteTag(writer, 1)           // accessor_name: None
+            writeNone(writer)                   // accessor_name
             bsatn.WriteTag(writer, 0)           // BTree
             writeColList(writer, index.columns[:index.count])
         }
         unique_total: int = table.unique_count + (1 if table.primary_key >= 0 else 0)
         bsatn.WriteLength(writer, unique_total)
         if table.primary_key >= 0 {
-            bsatn.WriteTag(writer, 1)           // name: None
+            writeNone(writer)                   // name
             bsatn.WriteTag(writer, 0)           // Unique
             key: [1]u16 = {u16(table.primary_key)}
             writeColList(writer, key[:])
         }
         for u in 0 ..< table.unique_count {
-            bsatn.WriteTag(writer, 1)
+            writeNone(writer)
             bsatn.WriteTag(writer, 0)
             writeColList(writer, table.unique[u:u + 1])
         }
         if table.auto_column >= 0 {
             bsatn.WriteLength(writer, 1)
-            bsatn.WriteTag(writer, 1)           // name: None
+            writeNone(writer)                   // name
             bsatn.WriteU16(writer, u16(table.auto_column))
-            bsatn.WriteTag(writer, 1)           // start, min, max: None
-            bsatn.WriteTag(writer, 1)
-            bsatn.WriteTag(writer, 1)
+            writeNone(writer)                   // start, min, max
+            writeNone(writer)
+            writeNone(writer)
             bsatn.WriteU64(writer, 1)           // increment: 1 as an i128
             bsatn.WriteU64(writer, 0)
         } else {
             bsatn.WriteLength(writer, 0)
         }
-        if table.schedule_reducer != "" {
-            bsatn.WriteTag(writer, 0)           // schedule: Some
-            bsatn.WriteTag(writer, 1)           // name: None
-            bsatn.WriteString(writer, table.schedule_reducer)
-            bsatn.WriteU16(writer, u16(table.schedule_column))
-        } else {
-            bsatn.WriteTag(writer, 1)           // schedule: None
-        }
-        bsatn.WriteU8(writer, 1)                // table_type: User
-        bsatn.WriteU8(writer, 0 if table.public else 1)     // table_access: Public, Private
+        bsatn.WriteTag(writer, 1)               // table_type: User
+        bsatn.WriteTag(writer, 0 if table.public else 1)     // table_access: Public, Private
+        bsatn.WriteLength(writer, 0)            // default_values
+        bsatn.WriteBool(writer, false)          // is_event
     }
-    bsatn.WriteLength(writer, module.reducer_count)
+}
+
+// The server makes the lifecycle and the scheduled reducers private itself
+@(private)
+writeReducers :: proc(writer: ^bsatn.Writer) {
+    writeSection(writer, .REDUCERS, module.reducer_count)
     for i in 0 ..< module.reducer_count {
         reducer: ^ReducerDef = &module.reducers[i]
         bsatn.WriteString(writer, reducer.name)
@@ -577,39 +629,52 @@ describe :: proc(writer: ^bsatn.Writer) {
         } else {
             writeColumns(writer, reducer.columns[:reducer.column_count])
         }
-        switch reducer.kind {
-        case .NORMAL:
-            bsatn.WriteTag(writer, 1)           // lifecycle: None
-        case .INIT:
-            bsatn.WriteTag(writer, 0)
-            bsatn.WriteU8(writer, 0)
-        case .ON_CONNECT:
-            bsatn.WriteTag(writer, 0)
-            bsatn.WriteU8(writer, 1)
-        case .ON_DISCONNECT:
-            bsatn.WriteTag(writer, 0)
-            bsatn.WriteU8(writer, 2)
-        }
+        writeVisibility(writer, reducer.kind == .NORMAL && reducer.scheduled_table < 0)
+        writeType(writer, .NOTHING, .NOTHING)   // what it returns: nothing,
+        writeType(writer, .STRING, .NOTHING)    // or the text of what went wrong
     }
-    bsatn.WriteLength(writer, module.table_count + module.type_count)       // the names of the types of the rows (the table name with a capital), then of the types of the module
+
+    lifecycle_count: int
+    for reducer in module.reducers[:module.reducer_count] {
+        if reducer.kind != .NORMAL { lifecycle_count += 1 }
+    }
+    writeSection(writer, .LIFECYCLE_REDUCERS, lifecycle_count)
+    for reducer in module.reducers[:module.reducer_count] {
+        if reducer.kind == .NORMAL { continue }
+        bsatn.WriteTag(writer, u8(reducer.kind) - u8(ReducerKind.INIT))      // Init, OnConnect, OnDisconnect
+        bsatn.WriteString(writer, reducer.name)
+    }
+}
+
+@(private)
+writeSchedules :: proc(writer: ^bsatn.Writer) {
+    count: int
+    for i in 0 ..< module.table_count {
+        if module.tables[i].schedule_reducer != "" { count += 1 }
+    }
+    writeSection(writer, .SCHEDULES, count)
     for i in 0 ..< module.table_count {
         table: ^TableDef = &module.tables[i]
-        capitalised: [64]u8
-        count: int = min(len(table.name), len(capitalised))
-        copy(capitalised[:count], table.name[:count])
-        if count > 0 && capitalised[0] >= 'a' && capitalised[0] <= 'z' { capitalised[0] -= 32 }
-        writeTypeName(writer, string(capitalised[:count]), i)
+        if table.schedule_reducer == "" { continue }
+        writeNone(writer)                       // name
+        bsatn.WriteString(writer, table.name)
+        bsatn.WriteU16(writer, u16(table.schedule_column))
+        bsatn.WriteString(writer, table.schedule_reducer)
     }
-    for i in 0 ..< module.type_count { writeTypeName(writer, module.types[i].name, module.table_count + i) }
-    bsatn.WriteLength(writer, module.procedure_count + module.view_count)     // misc_exports
+}
+
+@(private)
+writeFunctions :: proc(writer: ^bsatn.Writer) {
+    writeSection(writer, .PROCEDURES, module.procedure_count)
     for &procedure in module.procedures[:module.procedure_count] {
-        bsatn.WriteTag(writer, 1)               // a procedure
         bsatn.WriteString(writer, procedure.name)
         writeColumns(writer, procedure.columns[:procedure.column_count])
         writeType(writer, procedure.returns, procedure.element)
+        writeVisibility(writer, true)
     }
+    writeSection(writer, .VIEWS, module.view_count)
+    keyed: int
     for &view in module.views[:module.view_count] {
-        bsatn.WriteTag(writer, 2)               // a view
         bsatn.WriteString(writer, view.name)
         bsatn.WriteU32(writer, u32(view.index))
         bsatn.WriteBool(writer, true)           // public
@@ -617,8 +682,30 @@ describe :: proc(writer: ^bsatn.Writer) {
         bsatn.WriteLength(writer, 0)            // no parameters
         bsatn.WriteTag(writer, u8(ColumnType.ARRAY))
         writeType(writer, view.row, .NOTHING)
+        if view.key != "" { keyed += 1 }
     }
-    bsatn.WriteLength(writer, 0)                // row_level_security
+    writeSection(writer, .VIEW_PRIMARY_KEYS, keyed)
+    for &view in module.views[:module.view_count] {
+        if view.key == "" { continue }
+        bsatn.WriteString(writer, view.name)
+        bsatn.WriteLength(writer, 1)            // one column
+        bsatn.WriteString(writer, view.key)
+    }
+}
+
+// RawModuleDef::V10: a list of sections
+@(private)
+describe :: proc(writer: ^bsatn.Writer) {
+    bsatn.WriteTag(writer, 2)                   // V10
+    bsatn.WriteLength(writer, SECTION_COUNT)
+    writeTypespace(writer)
+    writeTypeNames(writer)
+    writeTables(writer)
+    writeReducers(writer)                       // and the lifecycle ones
+    writeSchedules(writer)
+    writeFunctions(writer)                      // procedures, views and the keys of views
+    bsatn.WriteTag(writer, u8(Section.CASE_CONVERSION))
+    bsatn.WriteTag(writer, 0)                   // None: the names stay as they are written (by default the server would make them snake_case)
 }
 
 @(private)

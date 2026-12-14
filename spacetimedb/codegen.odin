@@ -24,6 +24,7 @@ GenerateOptions :: struct {
     package_name: string,           // the package of the generated file
     library: string,                // the import path of this library, as written in the generated file ("../spacetimedb")
     call_buffer: int,               // bytes of the stack buffer of a reducer call (default 4096)
+    schema_v10: string,             // the version 10 schema of the same database, only for the keys of its views ("": a changed row of a view arrives as a delete and an insert)
 }
 
 @(private)
@@ -468,12 +469,14 @@ GenerateSource :: proc(schema_json: string, options: GenerateOptions, allocator:
         if jsonTableHidden(table) { continue }
         append(&kept, Kept{jsonStr(jsonField(table, "name") or_else nil), keySize(&g, table)})
     }
-    // a view is subscribed to like a table; its rows have no key, a change arrives as a delete and an insert
+    // a view is subscribed to like a table; its rows have a key only when the module names one (the version 9 schema does not say, the version 10 one does)
+    view_keys: json.Array = viewKeys(options.schema_v10, scratch)
     for entry in exports {
         tag, view, _ := jsonTag(entry)
         if tag != "View" { continue }
         if public, _ := (jsonField(view, "is_public") or_else nil).(json.Boolean); !public { continue }
-        append(&kept, Kept{jsonStr(jsonField(view, "name") or_else nil), 0})
+        name: string = jsonStr(jsonField(view, "name") or_else nil)
+        append(&kept, Kept{name, viewKeySize(&g, view, name, view_keys)})
     }
     fmt.sbprintln(&body, "// The tables and views that clients can subscribe to, kept in a `st.Cache` by `TablesAdd`")
     fmt.sbprintln(&body, "Tables :: struct {")
@@ -817,6 +820,45 @@ keySize :: proc(g: ^Generator, table: json.Value) -> int {
         total += size
     }
     return total
+}
+
+// The `ViewPrimaryKeys` section of a version 10 schema: `{"view_source_name": "mine", "columns": ["id"]}` for each view that has one
+@(private)
+viewKeys :: proc(schema_v10: string, allocator: runtime.Allocator) -> json.Array {
+    if schema_v10 == "" { return nil }
+    value, error := json.parse(transmute([]u8)schema_v10, allocator = allocator)
+    if error != nil { return nil }
+    sections, _ := jsonField(value, "sections")
+    for section in sections.(json.Array) or_else nil {
+        if tag, keys, ok := jsonTag(section); ok && tag == "ViewPrimaryKeys" { return keys.(json.Array) or_else nil }
+    }
+    return nil
+}
+
+// The bytes of the key at the start of a view's row, as `keySize` for a table: 0 when there is none, it is not the first column or its size varies
+@(private)
+viewKeySize :: proc(g: ^Generator, view: json.Value, name: string, keys: json.Array) -> int {
+    column: string
+    for key in keys {
+        if jsonStr(jsonField(key, "view_source_name") or_else nil) != name { continue }
+        columns: json.Array = (jsonField(key, "columns") or_else nil).(json.Array) or_else nil
+        if len(columns) == 1 { column = jsonStr(columns[0]) }
+    }
+    if column == "" { return 0 }
+    returned, _ := jsonField(view, "return_type")
+    tag, row, _ := jsonTag(returned)
+    if tag != "Array" { return 0 }
+    reference, referred, _ := jsonTag(row)
+    index: int = jsonInt(referred)
+    if reference != "Ref" || index < 0 || index >= len(g.types) { return 0 }
+    _, payload, _ := jsonTag(g.types[index])
+    elements: json.Array = (jsonField(payload, "elements") or_else nil).(json.Array) or_else nil
+    if len(elements) == 0 { return 0 }
+    first, _ := jsonField(elements[0], "name")
+    some, _ := jsonSome(first)
+    if jsonStr(some) != column { return 0 }
+    algebraic, _ := jsonField(elements[0], "algebraic_type")
+    return fixedSize(g, algebraic)
 }
 
 // ============================================================ tests
