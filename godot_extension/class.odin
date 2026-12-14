@@ -655,12 +655,16 @@ freeInstance :: proc "c" (class_userdata: rawptr, instance: GdInstance) {
     class.destroy(instance)
 }
 
-// A method named like one the parent has (its own or inherited: `get`, `call`, `get_name`, ...) would hide it: Godot 4.8 refuses every script that calls such a method
+// What the parent has under this name (its own or inherited), "" when the name is free. A method named like a method (`get`, `call`, `get_name`, ...) would hide it: Godot 4.8 refuses every
+// script that calls such a method. Named like a signal (`ready` of a Node) 4.8 does not register it.
 @(private)
-parentHasMethod :: proc(class: ^Class, name: cstring) -> bool {
+parentHasName :: proc(class: ^Class, name: cstring) -> string {
     singleton: GdStringName = stringName("ClassDB")
-    answer, ok := Call(gd.get_singleton(&singleton), "ClassDB", "class_has_method", 3860701026, {ValueText(string(class.parent)), ValueText(string(name))})
-    return ok && answer.number != 0
+    database: rawptr = gd.get_singleton(&singleton)
+    answer, ok := Call(database, "ClassDB", "class_has_method", 3860701026, {ValueText(string(class.parent)), ValueText(string(name))})
+    if ok && answer.number != 0 { return "method" }
+    answer, ok = Call(database, "ClassDB", "class_has_signal", 471820014, {ValueText(string(class.parent)), ValueText(string(name))})
+    return "signal" if ok && answer.number != 0 else ""
 }
 
 @(private)
@@ -703,8 +707,8 @@ registerClass :: proc "c" (class: ^Class) {
             arguments_info = &class.property_infos[i][1] if len(method.arguments) > 0 else nil,
             arguments_metadata = raw_data(metadata[:]) if len(method.arguments) > 0 else nil,
         }
-        if parentHasMethod(class, method.name) {
-            message: cstring = fmt.ctprintf("%s.%s is not registered: %s has a method of that name already, rename it", class.name, method.name, class.parent)
+        if taken := parentHasName(class, method.name); taken != "" {
+            message: cstring = fmt.ctprintf("%s.%s is not registered: %s has a %s of that name already, rename it", class.name, method.name, class.parent, taken)
             gd.print_error(message, "registerClass", #file, #line, 1)
             continue
         }

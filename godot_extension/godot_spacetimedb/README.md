@@ -113,14 +113,14 @@ lobby.host(OS.get_user_data_dir() + "/server", "mygame", ProjectSettings.globali
 # or a guest:  lobby.join(code_or_room, "mygame", "Bob", 0)
 func _process(_delta):
     lobby.update()                                                  # once a frame: the link, the tunnel, the stages
-    if lobby.ready() and not client.is_open():                      # a host at once, a guest when the tunnel is open
+    if lobby.is_ready() and not client.is_open():                      # a host at once, a guest when the tunnel is open
         client.open(lobby.endpoint_host(), lobby.endpoint_port(), lobby.database(), "")
     # ... client.poll() and the events, as in the first section
 ```
 | Method | |
 |---|---|
 | `host(root, database, module, name, port, flags) -> bool`, `join(code, database, name, flags) -> bool`, `leave()` | a host starts its server (a second or two); `error()` says why a call failed; close the client before `leave()` |
-| `update()`, `ready()`, `failed()`, `endpoint_host()`, `endpoint_port()`, `database()` | once a frame; where the game connects |
+| `update()`, `is_ready()`, `failed()`, `endpoint_host()`, `endpoint_port()`, `database()` | once a frame; where the game connects |
 | `invite()`, `room()`, `reply()`, `needs_reply()`, `relay_ready()`, `accept_reply(text) -> bool`, `guests()`, `notice()`, `stage()` | the codes: a host gives out the invite (or the room name with the relay); a guest of an invite with no relay sends its reply back and the host accepts it. `stage()`: 0 idle, 1 gathering, 2 relay, 3 finding a room, 4 ready, 5 connected, 6 failed |
 | `code_kind(text)` (0 empty, 1 not a code, 2 invite, 3 reply, 4 room), `code_from(text)` | what a pasted text is, before anything starts |
 
