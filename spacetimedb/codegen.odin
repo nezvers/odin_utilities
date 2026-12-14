@@ -2,7 +2,8 @@
 package spacetimedb
 
 // Code generation from the schema of a database (`GET /v1/database/<name>/schema?version=9`, see `DatabaseSchema`, or a saved copy): an Odin file with a struct for every type of the module, the
-// readers and writers of them (BSATN), one `Call<Reducer>` proc per reducer, and the tables to keep in a `Cache`, like `spacetime generate` does for the other languages. The generated code
+// readers and writers of them (BSATN), one `Call<Reducer>` proc per reducer and per procedure (with `Read<Procedure>Result` for what it answers), and the tables and views to keep in a `Cache`,
+// like `spacetime generate` does for the other languages. The generated code
 // uses this library for everything else, so what it contains is only what the module says.
 //
 //     source, ok := GenerateSource(schema_json, {package_name = "game_data", library = "../spacetimedb"}, context.allocator)
@@ -455,38 +456,39 @@ GenerateSource :: proc(schema_json: string, options: GenerateOptions, allocator:
 
     for _, index in types { emitType(&g, index) }
 
-    // the tables: their names, and the cache to keep them
+    // the tables and the views: their names, and the cache to keep them
     body: strings.Builder
     strings.builder_init(&body, scratch)
+    exports_value, _ := jsonField(value, "misc_exports")
+    exports: json.Array = exports_value.(json.Array) or_else nil
+    kept: [dynamic]Kept
+    kept.allocator = scratch
     tables_value, _ := jsonField(value, "tables")
-    tables: json.Array = tables_value.(json.Array) or_else nil
-    fmt.sbprintln(&body, "// The tables that clients can subscribe to, kept in a `st.Cache` by `TablesAdd`")
-    fmt.sbprintln(&body, "Tables :: struct {")
-    for table in tables {
+    for table in tables_value.(json.Array) or_else nil {
         if jsonTableHidden(table) { continue }
-        fmt.sbprintfln(&body, "    %s: int,", identifier(jsonStr(jsonField(table, "name") or_else nil), scratch))
+        append(&kept, Kept{jsonStr(jsonField(table, "name") or_else nil), keySize(&g, table)})
     }
+    // a view is subscribed to like a table; its rows have no key, a change arrives as a delete and an insert
+    for entry in exports {
+        tag, view, _ := jsonTag(entry)
+        if tag != "View" { continue }
+        if public, _ := (jsonField(view, "is_public") or_else nil).(json.Boolean); !public { continue }
+        append(&kept, Kept{jsonStr(jsonField(view, "name") or_else nil), 0})
+    }
+    fmt.sbprintln(&body, "// The tables and views that clients can subscribe to, kept in a `st.Cache` by `TablesAdd`")
+    fmt.sbprintln(&body, "Tables :: struct {")
+    for table in kept { fmt.sbprintfln(&body, "    %s: int,", identifier(table.name, scratch)) }
     fmt.sbprintln(&body, "}\n")
     fmt.sbprintln(&body, "TablesAdd :: proc(cache: ^st.Cache) -> Tables {")
     fmt.sbprintln(&body, "    tables: Tables")
-    for table in tables {
-        if jsonTableHidden(table) { continue }
-        table_name: string = jsonStr(jsonField(table, "name") or_else nil)
-        fmt.sbprintfln(&body, "    tables.%s = st.CacheTableAdd(cache, \"%s\", %d)", identifier(table_name, scratch), table_name, keySize(&g, table))
-    }
+    for table in kept { fmt.sbprintfln(&body, "    tables.%s = st.CacheTableAdd(cache, \"%s\", %d)", identifier(table.name, scratch), table.name, table.key_size) }
     fmt.sbprintln(&body, "    return tables\n}\n")
-    fmt.sbprintln(&body, "// Subscribes to every public table (`SELECT *` each); the cache then holds the whole database that this client may see")
+    fmt.sbprintln(&body, "// Subscribes to every public table and view (`SELECT *` each); the cache then holds the whole database that this client may see")
     fmt.sbprintln(&body, "SubscribeAll :: proc(connection: ^st.Connection, query_set_id: u32) -> u32 {")
-    fmt.sbprint(&body, "    queries: [")
-    count: int
-    for table in tables { if !jsonTableHidden(table) { count += 1 } }
-    fmt.sbprintf(&body, "%d]string = {{", count)
-    first: bool = true
-    for table in tables {
-        if jsonTableHidden(table) { continue }
-        if !first { fmt.sbprint(&body, ", ") }
-        first = false
-        fmt.sbprintf(&body, "\"SELECT * FROM %s\"", jsonStr(jsonField(table, "name") or_else nil))
+    fmt.sbprintf(&body, "    queries: [%d]string = {{", len(kept))
+    for table, i in kept {
+        if i > 0 { fmt.sbprint(&body, ", ") }
+        fmt.sbprintf(&body, "\"SELECT * FROM %s\"", table.name)
     }
     fmt.sbprintln(&body, "}")
     fmt.sbprintln(&body, "    return st.ConnectionSubscribe(connection, query_set_id, queries[:])\n}\n")
@@ -495,23 +497,15 @@ GenerateSource :: proc(schema_json: string, options: GenerateOptions, allocator:
     reducers_value, _ := jsonField(value, "reducers")
     for reducer in reducers_value.(json.Array) or_else nil {
         if _, lifecycle := jsonSome(jsonField(reducer, "lifecycle") or_else nil); lifecycle { continue }
-        reducer_name: string = jsonStr(jsonField(reducer, "name") or_else nil)
-        params, _ := jsonField(reducer, "params")
-        elements, _ := jsonField(params, "elements")
-        list: json.Array = elements.(json.Array) or_else nil
-        fmt.sbprintf(&body, "Call%s :: proc(connection: ^st.Connection", pascal(reducer_name, scratch))
-        for element, i in list {
-            algebraic, _ := jsonField(element, "algebraic_type")
-            fmt.sbprintf(&body, ", %s: %s", fieldName(&g, element, i), odinType(&g, algebraic))
-        }
-        fmt.sbprintln(&body, ") -> u32 {")
-        fmt.sbprintfln(&body, "    buffer: [%d]u8", buffer_size)
-        fmt.sbprintln(&body, "    writer: st.Writer = st.WriterMake(buffer[:])")
-        for element, i in list {
-            algebraic, _ := jsonField(element, "algebraic_type")
-            fmt.sbprintfln(&body, "    %s(&writer, %s)", writeProc(&g, algebraic), fieldName(&g, element, i))
-        }
-        fmt.sbprintfln(&body, "    return st.ConnectionCallReducer(connection, \"%s\", st.WriterBytes(&writer))\n}}\n", reducer_name)
+        emitCall(&g, &body, reducer, "st.ConnectionCallReducer", buffer_size)
+    }
+
+    // the procedures: called like a reducer, and they answer with a value
+    for entry in exports {
+        tag, procedure, _ := jsonTag(entry)
+        if tag != "Procedure" { continue }
+        emitCall(&g, &body, procedure, "st.ConnectionCallProcedure", buffer_size)
+        emitResult(&g, &body, procedure)
     }
 
     result: strings.Builder
@@ -541,6 +535,73 @@ writeTimeDuration :: proc(writer: ^st.Writer, value: st.TimeDuration) {
     strings.write_string(&result, strings.to_string(g.helpers))
     strings.write_string(&result, strings.to_string(body))
     return strings.to_string(result), true
+}
+
+// A table or a view that a client keeps
+@(private)
+Kept :: struct {
+    name: string,
+    key_size: int,
+}
+
+// `Call<Name>` of a reducer or a procedure: its arguments written one after the other
+@(private)
+emitCall :: proc(g: ^Generator, body: ^strings.Builder, function: json.Value, send: string, buffer_size: int) {
+    name: string = jsonStr(jsonField(function, "name") or_else nil)
+    params, _ := jsonField(function, "params")
+    elements, _ := jsonField(params, "elements")
+    list: json.Array = elements.(json.Array) or_else nil
+    fmt.sbprintf(body, "Call%s :: proc(connection: ^st.Connection", pascal(name, g.allocator))
+    for element, i in list {
+        algebraic, _ := jsonField(element, "algebraic_type")
+        fmt.sbprintf(body, ", %s: %s", fieldName(g, element, i), odinType(g, algebraic))
+    }
+    fmt.sbprintln(body, ") -> u32 {")
+    // no buffer when there is nothing to write: `-vet` refuses a writer that only passes through
+    if len(list) == 0 {
+        fmt.sbprintfln(body, "    return %s(connection, \"%s\", nil)\n}}\n", send, name)
+        return
+    }
+    fmt.sbprintfln(body, "    buffer: [%d]u8", buffer_size)
+    fmt.sbprintln(body, "    writer: st.Writer = st.WriterMake(buffer[:])")
+    for element, i in list {
+        algebraic, _ := jsonField(element, "algebraic_type")
+        fmt.sbprintfln(body, "    %s(&writer, %s)", writeProc(g, algebraic), fieldName(g, element, i))
+    }
+    fmt.sbprintfln(body, "    return %s(connection, \"%s\", st.WriterBytes(&writer))\n}}\n", send, name)
+}
+
+// Can the generator write a reader of this type? (a sum that is no option has a type only when the module names it)
+@(private)
+canRead :: proc(g: ^Generator, t: json.Value) -> bool {
+    tag, payload, _ := jsonTag(t)
+    if _, _, _, ok := primitiveType(tag); ok { return true }
+    if _, _, _, special := specialInline(t); special { return true }
+    switch tag {
+    case "Ref": return true
+    case "Array": return canRead(g, payload)
+    case "Sum":
+        if inner, ok := isOption(payload); ok { return canRead(g, inner) }
+    }
+    return false
+}
+
+// `Read<Procedure>Result`: the value that the answer of a procedure holds. Nothing for one that returns nothing.
+@(private)
+emitResult :: proc(g: ^Generator, body: ^strings.Builder, procedure: json.Value) {
+    name: string = jsonStr(jsonField(procedure, "name") or_else nil)
+    returns, _ := jsonField(procedure, "return_type")
+    if isUnit(returns) { return }
+    if !canRead(g, returns) {
+        fmt.sbprintfln(body, "// `%s` returns a type without a name in the schema: read `result.value` (BSATN) by hand\n", name)
+        return
+    }
+    fmt.sbprintfln(body, "// What `%s` answered: `ok` false when it failed (`result.message` says why) or the bytes are not this type", name)
+    fmt.sbprintfln(body, "Read%sResult :: proc(result: st.ProcedureResult) -> (value: %s, ok: bool) {{", pascal(name, g.allocator), odinType(g, returns))
+    fmt.sbprintln(body, "    if !result.returned { return }")
+    fmt.sbprintln(body, "    reader: st.Reader = st.ReaderMake(result.value)")
+    fmt.sbprintfln(body, "    value = %s(&reader)", readProc(g, returns))
+    fmt.sbprintln(body, "    return value, !st.ReaderFailed(&reader) && st.ReaderLeft(&reader) == 0\n}\n")
 }
 
 @(private)
@@ -602,6 +663,7 @@ checkGolden :: proc(t: ^testing.T, schema: string, package_name: string, golden:
 test_generator_output_is_the_committed_output :: proc(t: ^testing.T) {
     checkGolden(t, FIXTURES + "basic.schema.json", "basic", FIXTURES + "generated/basic/basic.odin")
     checkGolden(t, FIXTURES + "rich.schema.json", "rich", FIXTURES + "generated/rich/rich.odin")
+    checkGolden(t, FIXTURES + "shapes.schema.json", "shapes", FIXTURES + "generated/shapes/shapes.odin")
 }
 
 @(test)
@@ -612,6 +674,22 @@ test_generator_rejects_what_is_not_a_schema :: proc(t: ^testing.T) {
     testing.expect(t, !empty)
 }
 
+// What the module of fixtures/shapes-rs does not have: a private view, and a procedure whose result the schema does not name
+@(test)
+test_generator_leaves_out_what_it_cannot_give :: proc(t: ^testing.T) {
+    schema: string = `{"typespace": {"types": []}, "tables": [], "reducers": [], "misc_exports": [
+        {"View": {"name": "hidden", "is_public": false, "return_type": {"Array": {"U32": []}}}},
+        {"Procedure": {"name": "try_it", "params": {"elements": []}, "return_type": {"Sum": {"variants": [
+            {"name": {"some": "ok"}, "algebraic_type": {"U32": []}}, {"name": {"some": "err"}, "algebraic_type": {"String": []}}]}}}},
+        {"Procedure": {"name": "names", "params": {"elements": []}, "return_type": {"Array": {"String": []}}}}]}`
+    source, ok := GenerateSource(schema, {}, context.temp_allocator)
+    testing.expect(t, ok)
+    testing.expect(t, !strings.contains(source, "hidden"), "a private view cannot be subscribed to")
+    testing.expect(t, strings.contains(source, "CallTryIt ::"), "it can still be called")
+    testing.expect(t, !strings.contains(source, "ReadTryItResult"), "no reader that would not compile")
+    testing.expect(t, strings.contains(source, "ReadNamesResult :: proc(result: st.ProcedureResult) -> (value: []string, ok: bool)"))
+}
+
 @(test)
 test_generated_packages_build_and_work :: proc(t: ^testing.T) {
     check, _, check_errors, check_error := os.process_exec({command = {"odin", "check", FIXTURES + "generated/basic", "-no-entry-point", "-strict-style", "-vet"}}, context.temp_allocator)
@@ -619,4 +697,7 @@ test_generated_packages_build_and_work :: proc(t: ^testing.T) {
     run, run_output, run_errors, run_error := os.process_exec({command = {"odin", "test", FIXTURES + "generated/rich", "-strict-style", "-vet", "-out:" + "generated_rich_test.exe"}}, context.temp_allocator)
     testing.expectf(t, run_error == nil && run.exit_code == 0, "the generated rich package passes its tests: %s %s", string(run_output), string(run_errors))
     os.remove("generated_rich_test.exe")
+    // only checked: its tests start a server, `tool/test` runs them as a package of their own (twice at once they would share a port)
+    shapes, _, shapes_errors, shapes_error := os.process_exec({command = {"odin", "check", FIXTURES + "generated/shapes", "-no-entry-point", "-strict-style", "-vet"}}, context.temp_allocator)
+    testing.expectf(t, shapes_error == nil && shapes.exit_code == 0, "the generated shapes package compiles: %s", string(shapes_errors))
 }

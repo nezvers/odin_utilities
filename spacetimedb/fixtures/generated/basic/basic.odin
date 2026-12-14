@@ -35,7 +35,7 @@ PersonWrite :: proc(writer: ^st.Writer, value: Person) {
     st.WriteString(writer, value.name)
 }
 
-// The tables that clients can subscribe to, kept in a `st.Cache` by `TablesAdd`
+// The tables and views that clients can subscribe to, kept in a `st.Cache` by `TablesAdd`
 Tables :: struct {
     person: int,
 }
@@ -46,7 +46,7 @@ TablesAdd :: proc(cache: ^st.Cache) -> Tables {
     return tables
 }
 
-// Subscribes to every public table (`SELECT *` each); the cache then holds the whole database that this client may see
+// Subscribes to every public table and view (`SELECT *` each); the cache then holds the whole database that this client may see
 SubscribeAll :: proc(connection: ^st.Connection, query_set_id: u32) -> u32 {
     queries: [1]string = {"SELECT * FROM person"}
     return st.ConnectionSubscribe(connection, query_set_id, queries[:])
@@ -60,8 +60,6 @@ CallAdd :: proc(connection: ^st.Connection, name: string) -> u32 {
 }
 
 CallSayHello :: proc(connection: ^st.Connection) -> u32 {
-    buffer: [4096]u8
-    writer: st.Writer = st.WriterMake(buffer[:])
-    return st.ConnectionCallReducer(connection, "say_hello", st.WriterBytes(&writer))
+    return st.ConnectionCallReducer(connection, "say_hello", nil)
 }
 
