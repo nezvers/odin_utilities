@@ -582,14 +582,16 @@ test_the_stage_times_follow_the_time_scale :: proc(t: ^testing.T) {
 
 @(test)
 test_each_thread_steps_its_own_guest_while_it_waits :: proc(t: ^testing.T) {
-    mine, other: Guest
-    SetIdle(&mine)
+    mine, other := new(Guest), new(Guest)      // on the heap: SetIdle keeps the pointer
+    defer free(mine)
+    defer free(other)
+    SetIdle(mine)
     defer ClearIdle()
-    worker := thread.create_and_start_with_data(&other, proc(data: rawptr) {
+    worker := thread.create_and_start_with_data(other, proc(data: rawptr) {
         SetIdle(cast(^Guest)data)
         ClearIdle()
     })
     thread.join(worker)
     thread.destroy(worker)
-    testing.expect(t, (cast(^IdlePair)st.StreamIdleUser).guest == &mine, "another thread's SetIdle does not change what this thread steps")
+    testing.expect(t, (cast(^IdlePair)st.StreamIdleUser).guest == mine, "another thread's SetIdle does not change what this thread steps")
 }
