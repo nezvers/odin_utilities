@@ -5,6 +5,7 @@ package spacetimedb
 // `token` of `IdentityCreate` identifies the same client again and owns what it publishes.
 
 import "core:fmt"
+import "core:os"
 import "core:strings"
 import "core:testing"
 
@@ -48,9 +49,20 @@ bearer :: proc(token: string) -> [1]HttpHeader {
 
 // Publishes the module (the bytes of a .wasm) under `name`, a new database or an update of the one that has the name (`PUT /v1/database/<name>`); `clear` deletes the data of an existing one.
 // The answer is JSON (`JsonString(body, "database_identity")`, "op").
-DatabasePublish :: proc(endpoint: Endpoint, name: string, module: []u8, token: string, response: []u8, clear: bool = false) -> HttpResult {
+// The server refuses an update that breaks the clients of the database (a view that gets a key, a column that changes); `break_clients` allows it and keeps the data: it asks first
+// (`POST /v1/database/<name>/pre_publish`, the answer lands in `response` too) for the token that the publish then carries.
+DatabasePublish :: proc(endpoint: Endpoint, name: string, module: []u8, token: string, response: []u8, clear: bool = false, break_clients: bool = false) -> HttpResult {
     headers: [2]HttpHeader = {{"Content-Type", "application/octet-stream"}, bearer(token)[0]}
     path: string = fmt.tprintf("/v1/database/%s%s", name, "?clear=true" if clear else "")
+    if break_clients && !clear {
+        asked: HttpResult = HttpRequest(endpoint, .POST, fmt.tprintf("/v1/database/%s/pre_publish", name), headers[:], module, response)
+        if !asked.ok { return asked }
+        if asked.status != 404 {            // 404: there is no database yet, so nothing to break
+            if asked.status != 200 { return asked }
+            // no token: the change needs more than this can do, and the publish says what
+            if migration, found := JsonString(string(asked.body), "token"); found { path = fmt.tprintf("/v1/database/%s?policy=BreakClients&token=%s", name, migration) }
+        }
+    }
     return HttpRequest(endpoint, .PUT, path, headers[:], module, response)
 }
 
@@ -130,3 +142,42 @@ test_a_json_string_is_found_by_its_key :: proc(t: ^testing.T) {
 }
 
 // ---- a session of our own: the server, a module, two clients ---------------------------------------------------------------------------------------------------------
+
+@(test)
+test_a_publish_may_break_clients_when_asked_to :: proc(t: ^testing.T) {
+    if !os.exists(ServerCliPath()) {
+        fmt.println("SKIPPED: no SpacetimeDB server: odin run spacetimedb/tool/setup")
+        return
+    }
+    root: string = "spacetimedb_test_server_rekeyed"
+    defer ServerRemove(root)
+    server: Server
+    testing.expect(t, ServerStart(&server, {root = root, port = 3259, in_memory = true}), "the server starts")
+    defer ServerStop(&server)
+    response: [8192]u8
+    _, token_view, made := IdentityCreate(server.endpoint, response[:])
+    testing.expect(t, made)
+    token: string = fmt.tprintf("%s", token_view)
+
+    modules: [2][]u8
+    out: string = "spacetimedb_test_rekeyed.wasm"
+    defer os.remove(out)
+    for define, i in ([2]string{"-define:KEYED=false", "-define:KEYED=true"}) {
+        testing.expect(t, BuildModule(#directory + "fixtures/rekeyed-odin", out, {define}))
+        read_error: os.Error
+        modules[i], read_error = os.read_entire_file(out, context.temp_allocator)
+        testing.expect(t, read_error == nil)
+    }
+    // a new database: nothing to ask
+    published: HttpResult = DatabasePublish(server.endpoint, "rekeyed", modules[0], token, response[:], break_clients = true)
+    testing.expectf(t, published.status == 200, "a new database: %d %s", published.status, string(published.body))
+    inserted: HttpResult = DatabaseSql(server.endpoint, "rekeyed", "INSERT INTO entry (id) VALUES (4242)", token, response[:])
+    testing.expectf(t, inserted.status == 200, "insert: %d %s", inserted.status, string(inserted.body))
+    // the key breaks clients: refused unless asked for
+    published = DatabasePublish(server.endpoint, "rekeyed", modules[1], token, response[:])
+    testing.expectf(t, published.status != 200 && strings.contains(string(published.body), "client-breaking"), "without break_clients: %d %s", published.status, string(published.body))
+    published = DatabasePublish(server.endpoint, "rekeyed", modules[1], token, response[:], break_clients = true)
+    testing.expectf(t, published.status == 200 && strings.contains(string(published.body), "updated"), "with break_clients: %d %s", published.status, string(published.body))
+    kept: HttpResult = DatabaseSql(server.endpoint, "rekeyed", "SELECT * FROM entry", token, response[:])
+    testing.expectf(t, kept.status == 200 && strings.contains(string(kept.body), "4242"), "the data is still there: %d %s", kept.status, string(kept.body))
+}

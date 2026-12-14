@@ -8,6 +8,7 @@ What is not obvious from the code of this library. The rules that hold for every
 
 ## Client
 - `http.odin` `HttpRequest` into a caller buffer; `rest.odin`: identity, publish, delete, schema, SQL, call, logs.
+- A change that breaks clients needs `pre_publish` first: its token goes into the publish with `policy=BreakClients` (`DatabasePublish(..., break_clients = true)`; `fixtures/rekeyed-odin`, port 3259).
 - `bsatn/` is its own package (no sockets, builds for wasm); `bsatn_alias.odin` re-exports it. `Writer/Reader` work over caller memory and remember the first error.
 - `protocol.odin`: websocket protocol v2, and v3 on top (same messages; the connection offers `v3` first and the server may put several messages into one frame: `ServerMessageDecodeNext` gives the rest, `Connection.pending` holds it between polls, `Connection.coalesced` counts such frames; `WebSocketProtocol` says what the server chose. The client still sends one message per frame, which v3 allows). (`Encode...` for client messages, `ServerMessageDecode` with an allocator for arrays; strings and bytes point into the frame).
 - `cache.odin`: client cache over caller storage (`CacheInit`, `CacheTableAdd(name, key_size)`, `CacheApply(message)`, `CacheEvents`, `CacheFind`, `CacheNext`, `CacheCollect`). Rows keep an 8 byte header in `bytes` (compacted when full); a row points into the cache until the next apply; events point into the frame. Tests: at the bottom of `cache.odin`, and the session test.
