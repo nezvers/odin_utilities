@@ -3,7 +3,7 @@
 What is not obvious from the code of this library. The rules that hold for every library, the commands and the map of the libraries are in [../AGENTS.md](../AGENTS.md); the user facing description is in README.md. Next steps: `TODO.md`.
 
 ## Setup and server
-- `setup.odin` `SetupRun(options)`: clones SpacetimeDB into `spacetimedb/SpacetimeDB` (vendored, untracked via `spacetimedb/.gitignore`), the other references into `odin_utilities/references/` (own `.gitignore *`), downloads the server release (`SPACETIMEDB_VERSION`) into `spacetimedb/bin`, builds `fixtures/basic-rs` with cargo (skipped without cargo) and the Odin modules; a built `.wasm` older than its sources (imported packages too, `outOfDate`) is removed and built again. Other libraries call it from their setup. Run: `odin run spacetimedb/tool/setup`.
+- `setup.odin` `SetupRun(options)`: clones SpacetimeDB into `spacetimedb/SpacetimeDB` (vendored, untracked via `spacetimedb/.gitignore`), the other references into `odin_utilities/references/` (own `.gitignore *`), downloads the server release (`SPACETIMEDB_VERSION`) into `spacetimedb/bin`, builds `fixtures/basic-rs` and `fixtures/shapes-rs` with cargo (skipped without cargo) and the Odin modules; a built `.wasm` older than its sources (imported packages too, `outOfDate`) is removed and built again. Other libraries call it from their setup. Run: `odin run spacetimedb/tool/setup`.
 - `server.odin` `ServerStart/ServerStop`: start through the CLI with `--root-dir` (it makes the jwt keys and starts the standalone server as a child), so stop kills the whole tree. Output is discarded unless `show_output` or `log_file` (Windows: a generated `start_server.cmd` does the redirection, its path needs backslashes); `lan` listens on 0.0.0.0. Output is discarded unless `show_output` (an `os.create` handle is not inherited by children on Windows; an inherited test pipe hangs the runner).
 
 ## Client
@@ -21,7 +21,7 @@ What is not obvious from the code of this library. The rules that hold for every
 - Build with `tool/build_module` / `BuildModule` = `web_build.WasmBuild` + `WasmInspect` (checks exports, memory, import namespaces).
 
 ## Tests and tools
-- `spacetimedb_test.odin`: the session test is skipped when the server or module is missing. `tool/session` runs a session by hand. `fixtures/basic-rs`: Rust module (table `person`, reducer `add`).
+- `spacetimedb_test.odin`: the session test is skipped when the server or module is missing. `tool/session` runs a session by hand. `fixtures/basic-rs`: Rust module (table `person`, reducer `add`). `fixtures/shapes-rs`: a view, an event table, a scheduled reducer and a unique and indexed table (what the Odin module library cannot all describe), read through the cache by `shapes_session_test.odin` (its helpers are those of `module_rich_test.odin`).
 
 ## Where the truth is (shallow clones)
 - `SpacetimeDB/crates/client-api-messages/src/websocket/v2.rs` the protocol; `crates/bindings-sys` the module ABI; `crates/bindings-cpp` a non Rust module model; `docs/docs/00300-resources` HTTP, BSATN, ABI docs.
