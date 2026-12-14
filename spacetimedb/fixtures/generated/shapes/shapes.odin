@@ -118,6 +118,47 @@ SubscribeAll :: proc(connection: ^st.Connection, query_set_id: u32) -> u32 {
     return st.ConnectionSubscribe(connection, query_set_id, queries[:])
 }
 
+// The row of `score` with this `id` in the cache; its strings point into the cache
+FindScoreById :: proc(cache: ^st.Cache, tables: Tables, id: u64) -> (row: Score, found: bool) {
+    buffer: [8]u8
+    writer: st.Writer = st.WriterMake(buffer[:])
+    st.WriteU64(&writer, id)
+    stored: []u8 = st.CacheFind(cache, tables.score, st.WriterBytes(&writer)) or_return
+    reader: st.Reader = st.ReaderMake(stored)
+    return ScoreRead(&reader), true
+}
+
+// The row of `score` with this `name` in the cache; its strings point into the cache
+FindScoreByName :: proc(cache: ^st.Cache, tables: Tables, name: string) -> (row: Score, found: bool) {
+    it: st.CacheIterator = {table = tables.score}
+    for stored in st.CacheNext(cache, &it) {
+        reader: st.Reader = st.ReaderMake(stored)
+        _ = st.ReadU64(&reader)
+        if st.ReadString(&reader) != name { continue }
+        reader = st.ReaderMake(stored)
+        return ScoreRead(&reader), true
+    }
+    return
+}
+
+// The rows of `score` with this `team` in the cache, as many as `out` holds; their strings point into the cache
+FindScoreByTeam :: proc(cache: ^st.Cache, tables: Tables, team: u32, out: []Score) -> []Score {
+    count: int
+    it: st.CacheIterator = {table = tables.score}
+    for stored in st.CacheNext(cache, &it) {
+        if count >= len(out) { break }
+        reader: st.Reader = st.ReaderMake(stored)
+        _ = st.ReadU64(&reader)
+        _ = st.ReadString(&reader)
+        _ = st.ReadU32(&reader)
+        if st.ReadU32(&reader) != team { continue }
+        reader = st.ReaderMake(stored)
+        out[count] = ScoreRead(&reader)
+        count += 1
+    }
+    return out[:count]
+}
+
 CallRemind :: proc(connection: ^st.Connection, reminder: Reminder) -> u32 {
     buffer: [4096]u8
     writer: st.Writer = st.WriterMake(buffer[:])
