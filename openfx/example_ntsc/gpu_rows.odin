@@ -142,21 +142,25 @@ TvGpuRows :: proc(settings: ^Settings, frame, height, rows: int, out: []f32, str
 //   [6] threshold and [7] strength of the deblocking   [8] concealment of lost blocks   [9] lost blocks across (0: nothing is lost)   [10] side of a lost block in pixels
 //   [11] error limit of the block colours   [12 .. 14] the green of a lost block (YIQ)   [16 + 2k, 17 + 2k] where the grid of coding k starts (pixels)
 //   [58] [59] width and height of the picture the data is for
+//   [64] the frames between keyframes, when errors are carried from frame to frame (0: every frame is coded alone)   [65] the frames since the last keyframe the decoder received
+//   [66] where the added motion starts (0: none): the vector of every block of 16 x 16, row by row   [67] free
 //   [60] strictness of the fixed bitrate (0 off)   [61] the bits a frame may take (0: no limit)   [62] the coarsest the limit may go   [63] the table scale of the quality
 // With [60] or [61] set the renderer measures the picture, finds how much coarser (or finer) the steps get and rounds them itself: they are sent unrounded.
 // then the basis of the transform (t[u][x] at u * n + x), the quantiser steps of the luma and of the colour (v * n + u), and one number for every block that can be lost, row by row:
 // 0 it arrived, else 1 + the first row of the run of lost blocks above it (for the stretched concealment).
-// Left out: what needs earlier frames (keyframes, datamosh). Every frame is coded on its own, so the limit gives it exactly its share (the buffer is idle).
-COMP_GPU_HEADER :: 64
+// The renderer keeps the decoder's error between frames (mosh.odin, a step a frame instead of the replay from the keyframe). Left out: the buffer of the bitrate limit, so the limit gives every
+// frame exactly its share.
+COMP_GPU_HEADER :: 68
+COMP_GPU_BACK :: 1024                   // how far [65] counts
 COMP_GPU_PASSES :: 21
 
 // Numbers of one change of a bit error: kind, first pixel (x, y), amount, plane, the wrong coefficient (u, v), shift. A coefficient's amount has the gain of its block size in it.
 COMP_GPU_ERROR_FLOATS :: 8
 
 // The numbers `CompGpuData` writes for a frame of this size
-CompGpuFloats :: proc(comp: Compression, frame, width, height: int) -> int {
+CompGpuFloats :: proc(comp: Compression, frame, width, height: int, interval: int = 0) -> int {
     cols, rows := compGpuLostSize(comp, width, height)
-    total: int = COMP_GPU_HEADER + 3 * comp.block * comp.block + cols * rows
+    total: int = COMP_GPU_HEADER + 3 * comp.block * comp.block + cols * rows + compGpuVectorFloats(comp, interval, width, height)
     if comp.bit_errors > 0 {
         count: CompGpuErrors = {comp = comp, height = height}
         compErrorsEach(comp, frame, width, height, &count, compGpuError)
@@ -164,6 +168,12 @@ CompGpuFloats :: proc(comp: Compression, frame, width, height: int) -> int {
         for n in count.used[:compGpuErrorRows(comp, height)] { total += n * COMP_GPU_ERROR_FLOATS }
     }
     return total
+}
+
+@(private="file")
+compGpuVectorFloats :: proc(comp: Compression, interval, width, height: int) -> int {
+    if !moshWanted(comp, interval) || comp.motion == .NONE || comp.motion_speed == 0 { return 0 }
+    return 2 * ((width + MOSH_BLOCK - 1) / MOSH_BLOCK) * ((height + MOSH_BLOCK - 1) / MOSH_BLOCK)
 }
 
 @(private="file")
@@ -206,8 +216,8 @@ compGpuLostSize :: proc(comp: Compression, width, height: int) -> (cols, rows: i
     return
 }
 
-CompGpuData :: proc(comp: Compression, frame, width, height: int, out: []f32) {
-    assert(width > 0 && height > 0 && len(out) >= CompGpuFloats(comp, frame, width, height), "the data does not fit")
+CompGpuData :: proc(comp: Compression, frame, width, height: int, out: []f32, interval: int = 0) {
+    assert(width > 0 && height > 0 && len(out) >= CompGpuFloats(comp, frame, width, height, interval), "the data does not fit")
     n: int = comp.block
     cw, ch: int = compCell(comp.chroma)
     for &v in out[:COMP_GPU_HEADER] { v = 0 }
@@ -228,6 +238,13 @@ CompGpuData :: proc(comp: Compression, frame, width, height: int, out: []f32) {
     out[61] = f32(compBitsPerPixel(comp.bitrate) * f64(width * height)) if comp.codec != .BLOCK_COLORS else 0
     out[62] = compCoarsest(comp)
     out[63] = compTableScale(comp.quality)
+    vector_floats: int = compGpuVectorFloats(comp, interval, width, height)
+    if moshWanted(comp, interval) {
+        out[64] = f32(interval)
+        since: int = frame % interval
+        for index := frame / interval; index > 0 && since < COMP_GPU_BACK && MoshDropsKey(index, comp.datamosh); index -= 1 { since += interval }
+        out[65] = f32(min(since, COMP_GPU_BACK))
+    }
     rate_controlled: bool = out[60] > 0 || out[61] > 0
     for pass in 0 ..< passes {
         ox, oy: int = compOffset(comp, pass)
@@ -244,9 +261,21 @@ CompGpuData :: proc(comp: Compression, frame, width, height: int, out: []f32) {
         }
     }
     lost_map: []f32 = out[COMP_GPU_HEADER + 3 * n * n:][:cols * rows]
+    if vector_floats > 0 {
+        start: int = COMP_GPU_HEADER + 3 * n * n + cols * rows
+        out[66] = f32(start)
+        across: int = (width + MOSH_BLOCK - 1) / MOSH_BLOCK
+        for &v, k in out[start:][:vector_floats / 2 * 2] {
+            if k % 2 != 0 { continue }
+            block: int = k / 2
+            dx, dy: int = MoshAdded(comp.motion, comp.motion_speed, frame, block % across * MOSH_BLOCK, block / across * MOSH_BLOCK, width, height)
+            v = f32(dx)
+            out[start + k + 1] = f32(dy)
+        }
+    }
     // [15] where the bit errors start (0: none): for every row of macroblocks the number of the changes before it (one more number for the end), then the changes
     if comp.bit_errors > 0 {
-        start: int = COMP_GPU_HEADER + 3 * n * n + cols * rows
+        start: int = COMP_GPU_HEADER + 3 * n * n + cols * rows + vector_floats
         errors: CompGpuErrors = {comp = comp, height = height}
         compErrorsEach(comp, frame, width, height, &errors, compGpuError)
         count: int = compGpuErrorRows(comp, height)
@@ -269,7 +298,7 @@ CompGpuData :: proc(comp: Compression, frame, width, height: int, out: []f32) {
     for my in 0 ..< rows {
         line: []f32 = lost_map[my * cols:][:cols]
         for &v in line { v = 0 }
-        if !compLostRow(comp, frame, cols, rows, my, lost[:]) { continue }
+        if comp.key_frame || !compLostRow(comp, frame, cols, rows, my, lost[:]) { continue }
         if comp.concealment == .STRETCHED { stretchTops(comp, frame, cols, rows, my, lost[:], top[:]) }
         for &v, x in line {
             if lost[x] { v = 1 + (f32(top[x]) if comp.concealment == .STRETCHED else f32(my)) }
@@ -407,6 +436,31 @@ test_the_codec_data_lists_the_bit_errors_of_every_row_of_macroblocks :: proc(t: 
             }
         }
     }
+}
+
+@(test)
+test_the_codec_data_says_what_is_carried_between_keyframes :: proc(t: ^testing.T) {
+    width, height :: 160, 128
+    comp: Compression = SettingsDefault().compression
+    comp.enabled, comp.block, comp.loss = true, 8, 0
+    comp.datamosh, comp.motion, comp.motion_speed = 1, .ZOOM, 0.6
+    data: []f32 = make([]f32, CompGpuFloats(comp, 95, width, height, 30), context.temp_allocator)
+    CompGpuData(comp, 95, width, height, data, 30)
+    testing.expect(t, data[64] == 30 && data[65] == 95, "every keyframe after the first is thrown away")
+    start: int = int(data[66])
+    testing.expect_value(t, len(data), start + 2 * 10 * 8)
+    dx, dy: int = MoshAdded(comp.motion, comp.motion_speed, 95, 9 * MOSH_BLOCK, 7 * MOSH_BLOCK, width, height)
+    testing.expect(t, data[len(data) - 2] == f32(dx) && data[len(data) - 1] == f32(dy), "the added vector of the last block")
+    comp.datamosh, comp.motion = 0, .NONE
+    comp.loss, comp.concealment = 0.5, .LAST_PICTURE
+    still: []f32 = make([]f32, CompGpuFloats(comp, 95, width, height, 30), context.temp_allocator)
+    CompGpuData(comp, 95, width, height, still, 30)
+    testing.expect(t, still[64] == 30 && still[65] == 5 && still[66] == 0, "lost blocks are carried from the last keyframe")
+    CompGpuData(comp, 95, width, height, still)
+    testing.expect(t, still[64] == 0, "without keyframes every frame is coded alone")
+    comp.key_frame = true
+    CompGpuData(comp, 90, width, height, still, 30)
+    for v in still[COMP_GPU_HEADER + 3 * 64:] { testing.expect_value(t, v, 0) }
 }
 
 @(test)

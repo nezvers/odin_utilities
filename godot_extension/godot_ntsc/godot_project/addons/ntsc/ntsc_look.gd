@@ -187,7 +187,7 @@ func compression_data(size: Vector2i, at_frame: int) -> PackedFloat32Array:
 	var p := processor()
 	var out := PackedFloat32Array()
 	if p != null:
-		out = p.compression_data(size.x, size.y, at_frame)
+		out = p.compression_data(size.x, size.y, at_frame, frames_per_second)
 	_lock.unlock()
 	return out
 

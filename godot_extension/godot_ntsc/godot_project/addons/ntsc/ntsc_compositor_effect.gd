@@ -46,6 +46,7 @@ var _meter: RID
 var _meter_bytes := 0
 var _fields := {}                # view -> which of its two history textures holds the newest sensed picture of an interlaced camera
 var _held := {}                  # view -> [source frame, texture] of the capture picture a slow camera holds
+var _mosh := {}                  # view -> [source frame, which textures hold the decoder's error and the source of that frame]
 
 
 func _init() -> void:
@@ -386,14 +387,43 @@ func _find_coarseness(data: PackedFloat32Array, input: RID, size: Vector2i, peri
 	_dispatch(solve, [source, buffer, rate], size, Vector2i.ONE)
 
 
+## The error the decoder carries from frame to frame (keyframes, datamosh, added motion, lost blocks), a step for each new source frame. Returns [the error, the source of the last step].
+func _run_mosh(data: PackedFloat32Array, input: RID, buffers: RenderSceneBuffersRD, view: int, at_frame: int, size: Vector2i) -> Array[RID]:
+	var errors := _slices(buffers, &"mosh_a", &"mosh_b")
+	var kept := _slices(buffers, &"kept_a", &"kept_b")
+	var state: Array = _mosh.get(view, [])
+	if not state.is_empty() and state[0] == at_frame:
+		return [errors[state[1]], kept[state[1]]]
+	var search := _pass_pipeline(CODEC, "MOSH_SEARCH")
+	var carry := _pass_pipeline(CODEC, "MOSH_CARRY")
+	if search.is_empty() or carry.is_empty():
+		return []
+	# no frame before, or one that says nothing about this one; a keyframe that arrived in between; keyframes thrown away in between
+	var mode := 0
+	if not state.is_empty() and at_frame > state[0] and at_frame - state[0] <= 96:
+		var interval := int(data[64])
+		mode = 3 if at_frame - state[0] > int(data[65]) else 2 if at_frame / interval != state[0] / interval else 1
+	var now: int = 0 if state.is_empty() else 1 - state[1]
+	var before := _sampled(4, _nearest, kept[1 - now])
+	var vectors := buffers.get_texture_slice(&"ntsc", &"vectors", 0, 0, 1, 1)
+	if mode == 1 or mode == 2:
+		_dispatch(search, [_sampled(0, _nearest, input), _image(1, vectors), _storage(2, _codec_data), before], size, (size + Vector2i(15, 15)) / 16)
+	_dispatch(carry, [_sampled(0, _nearest, input), _image(1, errors[now]), _storage(2, _codec_data), before,
+		_sampled(5, _nearest, errors[1 - now]), _sampled(6, _nearest, vectors), _image(7, kept[now])], size, Vector2i.ZERO, Vector2(0.0, mode))
+	_mosh[view] = [at_frame, now]
+	return [errors[now], kept[now]]
+
+
 ## The passes of the codec on `input`, between the two textures of `pool`. Returns the texture that holds the picture after it.
 ## `previous`: the textures still hold the frame before, which a lost block may then keep showing.
-func _run_codec(data: PackedFloat32Array, input: RID, pool: Array[RID], size: Vector2i, previous: bool) -> RID:
+## `carried`: what _run_mosh returned, empty when every frame is coded alone.
+func _run_codec(data: PackedFloat32Array, input: RID, pool: Array[RID], size: Vector2i, previous: bool, carried: Array[RID] = []) -> RID:
 	var colors := data[0] > 0.5
 	var blocks := _pass_pipeline(CODEC, "CODEC_COLORS" if colors else "CODEC_BLOCKS")
 	var upsample := _pass_pipeline(CODEC, "CODEC_UPSAMPLE") if data[5] > 0.5 else []
 	var deblock := _pass_pipeline(CODEC, "CODEC_DEBLOCK") if data[7] > 0.0 else []
 	var errors := _pass_pipeline(CODEC, "CODEC_ERRORS") if data[15] > 0.0 else []
+	var add := _pass_pipeline(CODEC, "CODEC_MOSH") if not carried.is_empty() else []
 	if blocks.is_empty():
 		return input
 	var buffer := _storage(2, _codec_data)
@@ -408,7 +438,9 @@ func _run_codec(data: PackedFloat32Array, input: RID, pool: Array[RID], size: Ve
 		# a group codes a macroblock, of the block colours 2 x 2 blocks
 		var group := period * 2 if colors else period
 		var passes := [[blocks, (size - first + group - Vector2i.ONE) / group, 1 if previous else 0]]
-		# what goes wrong happens to the decoded blocks of the first coding, before the display filters
+		# what the decoder carries from the frames before is in the decoded blocks, and what goes wrong happens to them before the display filters
+		if coding == 0 and not carried.is_empty():
+			passes.append([add, Vector2i.ZERO, 0])
 		if coding == 0 and not errors.is_empty():
 			passes.append([errors, Vector2i.ZERO, 0])
 		if not upsample.is_empty():
@@ -418,7 +450,10 @@ func _run_codec(data: PackedFloat32Array, input: RID, pool: Array[RID], size: Ve
 			passes.append([deblock, Vector2i.ZERO, 1])
 		for entry in passes:
 			var uniforms: Array[RDUniform] = [_sampled(0, _nearest, current), _image(1, pool[next]), buffer]
-			if entry[0] != upsample and entry[0] != errors:
+			if entry[0] == add:
+				uniforms.append(_sampled(5, _nearest, carried[0]))
+				uniforms.append(_sampled(8, _nearest, carried[1]))
+			elif entry[0] != upsample and entry[0] != errors:
 				uniforms.append(rate)
 			_dispatch(entry[0], uniforms, size, entry[1], Vector2(coding, entry[2]))
 			current = pool[next]
@@ -500,6 +535,10 @@ func _render_callback(_type: int, render_data: RenderData) -> void:
 		_upload_codec(codec)
 		sizes[&"coded_a"] = small
 		sizes[&"coded_b"] = small
+		if codec[64] > 0.0:
+			for texture_name: StringName in [&"mosh_a", &"mosh_b", &"kept_a", &"kept_b"]:
+				sizes[texture_name] = small
+			sizes[&"vectors"] = (small + Vector2i(15, 15)) / 16
 	for texture_name: StringName in sizes:
 		if buffers.has_texture(&"ntsc", texture_name):
 			var made := buffers.get_texture_format(&"ntsc", texture_name)
@@ -508,6 +547,8 @@ func _render_callback(_type: int, render_data: RenderData) -> void:
 	var previous := buffers.has_texture(&"ntsc", &"coded_a")
 	if not buffers.has_texture(&"ntsc", &"field_a"):
 		_fields.clear()
+	if not sizes.has(&"mosh_a") or not buffers.has_texture(&"ntsc", &"mosh_a"):
+		_mosh.clear()
 	for texture_name: StringName in sizes:
 		buffers.create_texture(&"ntsc", texture_name, RenderingDevice.DATA_FORMAT_R16G16B16A16_SFLOAT,
 			RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT | RenderingDevice.TEXTURE_USAGE_STORAGE_BIT, RenderingDevice.TEXTURE_SAMPLES_1, sizes[texture_name], 1, 1, true, false)
@@ -542,7 +583,10 @@ func _render_callback(_type: int, render_data: RenderData) -> void:
 					history = [textures[now], textures[now if before < 0 else 1 - now]]
 				result = _run_camera(capture, _run_sensor(capture, result, pool, history, small), pool, small)
 		if not codec.is_empty():
-			result = _run_codec(codec, result, _slices(buffers, &"coded_a", &"coded_b"), small, previous)
+			var carried: Array[RID] = []
+			if sizes.has(&"mosh_a"):
+				carried = _run_mosh(codec, result, buffers, view, at_frame, small)
+			result = _run_codec(codec, result, _slices(buffers, &"coded_a", &"coded_b"), small, previous, carried)
 		# a small picture is drawn with hard pixels, as the exact effect expands it
 		var uniforms: Array[RDUniform] = [_sampled(0, _sampler if small == size else _nearest, result), _sampled(2, _nearest, _table), parameters]
 		if once:
