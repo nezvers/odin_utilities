@@ -9,6 +9,7 @@ odin run ../tool/build -- . <project> --release --import               # the ext
 odin test godot_test -strict-style -vet                                # needs Godot 4.4 in PATH and a SpacetimeDB server
 odin run tool/generate -- --server 127.0.0.1:3000 --database chat --out <project>/db.gd      # a typed GDScript API for a database
 odin test gdscript -strict-style -vet                                  # the generator
+odin run tool/export -- <folder>                                       # the arena as a game that can host
 ```
 
 A Godot 4 GDExtension written in Odin (a sub library of `odin_utilities/gdextension`) that connects a game to a SpacetimeDB database (`odin_utilities/spacetimedb`). GDScript gets a class, `SpacetimeDBClient`, that it polls from `_process` (or its Node flavour `SpacetimeDBClientNode` that polls itself and emits signals): no thread, no callback from the network into Godot.
@@ -119,6 +120,7 @@ func _process(_delta):
 ```
 | Method | |
 |---|---|
+| `set_server_folder(folder)` | where the two programs of the server are, for an exported game that ships them ("": the built ones of the library) |
 | `host(root, database, module, name, port, flags) -> bool`, `join(code, database, name, flags) -> bool`, `leave()` | a host starts its server (a second or two); `error()` says why a call failed; close the client before `leave()` |
 | `update()`, `is_ready()`, `failed()`, `endpoint_host()`, `endpoint_port()`, `database()` | once a frame; where the game connects |
 | `invite()`, `room()`, `reply()`, `needs_reply()`, `relay_ready()`, `accept_reply(text) -> bool`, `guests()`, `notice()`, `stage()` | the codes: a host gives out the invite (or the room name with the relay); a guest of an invite with no relay sends its reply back and the host accepts it. `stage()`: 0 idle, 1 gathering, 2 relay, 3 finding a room, 4 ready, 5 connected, 6 failed |
@@ -147,5 +149,10 @@ func _process(delta):
 `ArenaClient` has the lobby methods above (`phase()` 0 idle, 1 connecting, 2 playing, 3 failed; `game_phase()` 0 closed ... 3 playing, 4 lost; `waiting_ms()`).
 
 Two windows on one computer or two computers: `godot --path arena_project -- host` prints the invite, `... -- join <code>` joins (and prints the reply when the host used no relay: paste it in the host window); `--relay`, `--internet`, `--port=N`. `solo` plays alone. To try two programs without anybody at them (also with `--headless`): `--bot` walks to the coins and prints what that side sees, `--seconds=N` leaves after that much play, `--codes=<folder>` hands the invite and the reply over as files (`invite.txt` of the host, `reply.txt` of the guest, copied to the host's folder when the two are on different computers). The project needs the built library in `arena_project/bin` (`odin build . -build-mode:dll -out:gdextension/godot_spacetimedb/arena_project/bin/godot_spacetimedb.dll`) and `odin run spacetimedb/tool/setup` for the server and the modules. The tests (`godot_test`) play host and guest in one headless process, once with the arena and once with the `basic` module through the generic classes.
+
+### Export it
+`odin run tool/export -- <folder>` exports the arena for the system it runs on (needs the export templates of Godot and `odin run spacetimedb/tool/setup`): the game, and `server/` beside it with `spacetimedb-cli`, `spacetimedb-standalone`, the module and the license of SpacetimeDB. Give away the whole folder (about 135 MB of it is the server). The exported game hosts only with that folder; joining needs none of it. SpacetimeDB is under the Business Source License, not an open source one: read `server/LICENSE-SpacetimeDB.txt` before you publish a game with it.
+
+For a game of your own the same parts are `set_server_folder(folder)` of `SpacetimeDBLobby` (and `ArenaClient`) and a module that is a real file, both in a folder beside the executable (`OS.get_executable_path().get_base_dir()`): a pack of a game can hold neither a program to run nor a file for the extension to read.
 
 Limits and the list of what comes next: TODO.md.

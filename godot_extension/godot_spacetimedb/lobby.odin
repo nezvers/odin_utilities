@@ -16,6 +16,7 @@ package godot_spacetimedb
 // The flags: 1 invite for friends (a host), 2 free relay (a friend joins with the room name or the one code, even behind strict NATs), 4 public address with STUN (needs the internet), 8 loopback (two
 // programs on one computer). Close the game client before `leave()`.
 
+import "core:strings"
 import ge "../../godot_extension"
 import "../../spacetimedb/session"
 
@@ -28,6 +29,7 @@ FLAG_LOOPBACK :: 8
 LobbyObject :: struct {
     lobby: session.Lobby,
     object: rawptr,
+    server_folder: string,              // heap copy, "" for the built server of the library
     was_ready, was_failed: bool,
     guests: int,
 }
@@ -55,7 +57,7 @@ lobby_methods := [?]ge.Method{
         {"host", {.STRING, .STRING, .STRING, .STRING, .INT, .INT}, .BOOL, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
             flags: int = int(a[5].number)
             options: session.HostOptions = {
-                root = string(a[0].text), database = string(a[1].text), module_path = string(a[2].text), name = string(a[3].text), port = int(a[4].number),
+                server_folder = (cast(^LobbyObject)instance).server_folder, root = string(a[0].text), database = string(a[1].text), module_path = string(a[2].text), name = string(a[3].text), port = int(a[4].number),
                 internet = flags & FLAG_P2P != 0 && flags & FLAG_INTERNET != 0,
                 derp = flags & FLAG_P2P != 0 && flags & FLAG_RELAY != 0,
                 loopback = flags & FLAG_LOOPBACK != 0,
@@ -66,6 +68,13 @@ lobby_methods := [?]ge.Method{
         {"join", {.STRING, .STRING, .STRING, .INT}, .BOOL, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
             flags: int = int(a[3].number)
             return ge.ValueBool(session.LobbyJoin(lobbyOf(instance), string(a[0].text), string(a[1].text), {name = string(a[2].text), internet = flags & FLAG_INTERNET != 0, loopback = flags & FLAG_LOOPBACK != 0}))
+        }},
+        // set_server_folder(folder): where the two programs of the server are, for an exported game that ships them ("": the built ones of the library)
+        {"set_server_folder", {.STRING}, .NONE, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
+            object: ^LobbyObject = cast(^LobbyObject)instance
+            delete(object.server_folder)
+            object.server_folder = strings.clone(string(a[0].text))
+            return {}
         }},
         {"update", {}, .NONE, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
             lobbyUpdate(instance)
@@ -117,6 +126,7 @@ lobbyBind :: proc(instance: rawptr, object: rawptr) {
 @(private = "file")
 lobbyDestroy :: proc(instance: rawptr) {
     session.LobbyLeave(lobbyOf(instance))
+    delete((cast(^LobbyObject)instance).server_folder)
     free(instance)
 }
 
