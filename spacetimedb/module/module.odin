@@ -30,12 +30,19 @@ package spacetimedb_module
 // `DatabasePublish` or the CLI. There is no heap in the module: every buffer is a fixed array of this package or of the module (`CAPACITY` below); a reducer that needs memory gets the arena of its
 // call in `ctx.allocator` (cleared after the reducer).
 //
-// Column types: the primitive ones, `.IDENTITY`, `.CONNECTION_ID`, `.TIMESTAMP`, `.TIME_DURATION`, `.SCHEDULE_AT`, and `.ARRAY` / `.OPTION` of one of those (the `element` of the column).
+// Column types: the primitive ones, `.IDENTITY`, `.CONNECTION_ID`, `.TIMESTAMP`, `.TIME_DURATION`, `.SCHEDULE_AT`, a type of the module, and `.ARRAY` / `.OPTION` of one of those (the `element` of
+// the column). A type of the module is an enum or a struct of columns (`TypeAddEnum`, `TypeAddStruct` return the `ColumnType` to use), for reducer parameters too:
+//
+//     team: module.ColumnType = module.TypeAddEnum(m, "Team", {"Red", "Blue"})
+//     position: module.ColumnType = module.TypeAddStruct(m, "Position", {{"x", .F32, nil}, {"y", .F32, nil}})
+//     module.TableAdd(m, "unit", {{"id", .U64, nil}, {"team", team, nil}, {"at", position, nil}, {"path", .ARRAY, position}}, public = true)
+//
+// In a row an enum is one byte, the number of its variant (`bsatn.WriteTag`, `bsatn.ReadTag`), and a struct is its fields one after the other.
 // A table can have a primary key, unique columns, an automatic increment column, btree indexes and a scheduled reducer (`TableOptions`); rows are read and deleted by an index (`TableFind`,
 // `TableDeleteBy`, `TableUpdate`) and deleted by value (`TableDelete`).
 //
-// Limits: a reducer has no return value; views and procedures are not described yet (they need the V10 description, TODO.md); structs and enums are not column types (flatten them into
-// columns); only the V9 description of the module is written.
+// Limits: a reducer has no return value; views and procedures are not described yet (they need the V10 description, TODO.md); an enum whose variants carry values is not a column type; only the V9
+// description of the module is written.
 
 import "base:runtime"
 import "core:mem"
@@ -46,6 +53,8 @@ MAX_COLUMNS :: 16
 MAX_REDUCERS :: 32
 MAX_INDEXES :: 8
 MAX_INDEX_COLUMNS :: 4
+MAX_TYPES :: 16                     // enums and structs of the module
+MAX_VARIANTS :: 32                  // of an enum
 
 ARGUMENT_BUFFER :: 1 << 16          // the biggest argument list of a reducer
 DESCRIPTION_BUFFER :: 1 << 15       // the biggest description of the module
@@ -78,6 +87,8 @@ ColumnType :: enum u8 {
     TIMESTAMP = 103,
     TIME_DURATION = 104,
     SCHEDULE_AT = 105,  // Interval(TimeDuration) or Time(Timestamp): when a scheduled reducer runs
+    // from here on: the types of the module, in the order they were added (`TypeAddEnum`, `TypeAddStruct`)
+    CUSTOM = 128,
 }
 
 Column :: struct {
@@ -147,6 +158,14 @@ TableDef :: struct {
     schedule_column: int,
 }
 
+TypeDef :: struct {
+    name: string,
+    is_enum: bool,
+    columns: [MAX_COLUMNS]Column,   // of a struct
+    variants: [MAX_VARIANTS]string, // of an enum
+    count: int,                     // of the columns or the variants
+}
+
 ReducerDef :: struct {
     name: string,
     columns: [MAX_COLUMNS]Column,   // its parameters
@@ -161,7 +180,9 @@ Module :: struct {
     table_count: int,
     reducers: [MAX_REDUCERS]ReducerDef,
     reducer_count: int,
-    failed: bool,                   // more tables, reducers or columns were added than there is room for
+    types: [MAX_TYPES]TypeDef,
+    type_count: int,
+    failed: bool,                   // more tables, reducers, types or columns were added than there is room for
 }
 
 @(private)
@@ -195,6 +216,32 @@ ensureDefined :: proc() {
     defined = true
     module = {}
     if define_proc != nil { define_proc(&module) }
+}
+
+// Adds an enum and returns the type of a column that holds one. `name` is how clients know it and has to differ from the other types and from the table names with a capital.
+TypeAddEnum :: proc(m: ^Module, name: string, variants: []string) -> ColumnType {
+    if m.type_count >= MAX_TYPES || len(variants) == 0 || len(variants) > MAX_VARIANTS {
+        m.failed = true
+        return .CUSTOM
+    }
+    type: ^TypeDef = &m.types[m.type_count]
+    type^ = {name = name, is_enum = true, count = len(variants)}
+    for variant, i in variants { type.variants[i] = variant }
+    m.type_count += 1
+    return ColumnType(int(ColumnType.CUSTOM) + m.type_count - 1)
+}
+
+// The same for a struct: its fields are columns, of any column type (an enum or a struct that was added before too)
+TypeAddStruct :: proc(m: ^Module, name: string, fields: []Column) -> ColumnType {
+    if m.type_count >= MAX_TYPES || len(fields) > MAX_COLUMNS {
+        m.failed = true
+        return .CUSTOM
+    }
+    type: ^TypeDef = &m.types[m.type_count]
+    type^ = {name = name, count = len(fields)}
+    for field, i in fields { type.columns[i] = field }
+    m.type_count += 1
+    return ColumnType(int(ColumnType.CUSTOM) + m.type_count - 1)
 }
 
 // Adds a table. `columns` are its fields in the order of the rows. `public` tables can be subscribed to by clients; a private table is for the module only.
@@ -278,7 +325,13 @@ writeWrapper :: proc(writer: ^bsatn.Writer, field: string, tag: ColumnType) {
 
 @(private)
 writeType :: proc(writer: ^bsatn.Writer, type: ColumnType, element: ColumnType) {
-    switch type {
+    if type >= .CUSTOM {
+        // a reference into the typespace, where the types of the module follow the row types of the tables
+        bsatn.WriteTag(writer, 0)
+        bsatn.WriteU32(writer, u32(module.table_count + int(type) - int(ColumnType.CUSTOM)))
+        return
+    }
+    #partial switch type {
     case .ARRAY:
         bsatn.WriteTag(writer, 3)
         writeType(writer, element, .STRING)
@@ -305,8 +358,8 @@ writeType :: proc(writer: ^bsatn.Writer, type: ColumnType, element: ColumnType) 
         bsatn.WriteTag(writer, 0)
         bsatn.WriteString(writer, "Time")
         writeWrapper(writer, "__timestamp_micros_since_unix_epoch__", .I64)
-    case .STRING, .BOOL, .I8, .U8, .I16, .U16, .I32, .U32, .I64, .U64, .I128, .U128, .I256, .U256, .F32, .F64:
-        bsatn.WriteTag(writer, u8(type))
+    case:
+        bsatn.WriteTag(writer, u8(type))       // the primitive ones
     }
 }
 
@@ -344,15 +397,40 @@ writeColList :: proc(writer: ^bsatn.Writer, columns: []u16) {
     for column in columns { bsatn.WriteU16(writer, column) }
 }
 
-// RawModuleDef::V9: the typespace (one product type for each table), the tables, the reducers, the names of the table types, and the lists that are empty
+// A name of a type for the clients: no scope, its place in the typespace, fields in the order they were written
+@(private)
+writeTypeName :: proc(writer: ^bsatn.Writer, name: string, place: int) {
+    bsatn.WriteLength(writer, 0)            // scope
+    bsatn.WriteString(writer, name)
+    bsatn.WriteU32(writer, u32(place))      // ty
+    bsatn.WriteBool(writer, true)           // custom_ordering
+}
+
+// RawModuleDef::V9: the typespace (one product type for each table, then the types of the module), the tables, the reducers, the names of the table types, and the lists that are empty
 @(private)
 describe :: proc(writer: ^bsatn.Writer) {
     bsatn.WriteTag(writer, 1)                   // V9
-    bsatn.WriteLength(writer, module.table_count)
+    bsatn.WriteLength(writer, module.table_count + module.type_count)
     for i in 0 ..< module.table_count {
         table: ^TableDef = &module.tables[i]
         bsatn.WriteTag(writer, 2)               // a product type
         writeColumns(writer, table.columns[:table.column_count])
+    }
+    for i in 0 ..< module.type_count {
+        type: ^TypeDef = &module.types[i]
+        if !type.is_enum {
+            bsatn.WriteTag(writer, 2)
+            writeColumns(writer, type.columns[:type.count])
+            continue
+        }
+        bsatn.WriteTag(writer, 1)               // a sum of variants that carry nothing
+        bsatn.WriteLength(writer, type.count)
+        for variant in type.variants[:type.count] {
+            bsatn.WriteTag(writer, 0)           // the name is Some
+            bsatn.WriteString(writer, variant)
+            bsatn.WriteTag(writer, 2)
+            bsatn.WriteLength(writer, 0)
+        }
     }
     bsatn.WriteLength(writer, module.table_count)
     for i in 0 ..< module.table_count {
@@ -438,18 +516,16 @@ describe :: proc(writer: ^bsatn.Writer) {
             bsatn.WriteU8(writer, 2)
         }
     }
-    bsatn.WriteLength(writer, module.table_count)       // the names of the types of the rows: the table name with a capital
+    bsatn.WriteLength(writer, module.table_count + module.type_count)       // the names of the types of the rows (the table name with a capital), then of the types of the module
     for i in 0 ..< module.table_count {
         table: ^TableDef = &module.tables[i]
-        bsatn.WriteLength(writer, 0)            // scope
         capitalised: [64]u8
         count: int = min(len(table.name), len(capitalised))
         copy(capitalised[:count], table.name[:count])
         if count > 0 && capitalised[0] >= 'a' && capitalised[0] <= 'z' { capitalised[0] -= 32 }
-        bsatn.WriteString(writer, string(capitalised[:count]))
-        bsatn.WriteU32(writer, u32(i))          // ty
-        bsatn.WriteBool(writer, true)           // custom_ordering
+        writeTypeName(writer, string(capitalised[:count]), i)
     }
+    for i in 0 ..< module.type_count { writeTypeName(writer, module.types[i].name, module.table_count + i) }
     bsatn.WriteLength(writer, 0)                // misc_exports
     bsatn.WriteLength(writer, 0)                // row_level_security
 }
