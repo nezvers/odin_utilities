@@ -395,7 +395,7 @@ put :: proc(config: ^Config, local, remote: string) {
     if ODIN_OS == .Windows && rewritten(remote) { fail("%s is a path of this computer: in Git Bash put MSYS_NO_PATHCONV=1 before the command, or write ~/...", remote) }
     if config.inbox == "" { fail("put needs `inbox` (the --dir of the device) in the config") }
     path, path_error := os.get_absolute_path(local, context.temp_allocator)
-    if path_error != nil { fail("no file %s", local) }
+    if path_error != nil || !os.exists(path) { fail("no file %s (with MSYS_NO_PATHCONV=1 a path of this computer is written C:/..., not /c/...)", local) }
     ready(config)
     seen: int
     events(config, &seen)
