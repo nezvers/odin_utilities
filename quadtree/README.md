@@ -57,6 +57,7 @@ count := qt.QuadtreeChunksQuery(&world, view_rect, buffer[:])                // 
 ```
 - An item lives in ONE chunk, the one with its top left corner, and may stick out of it by up to `max_item_size` (a loose grid): no copies per chunk, no duplicates in results. A query looks at the chunks that can reach into it. A bigger item is refused: keep terrain and huge triggers in a separate list.
 - `Load` / `Unload` / `IsLoaded` / `Stream` (loads and unloads around a center, `fill` / `drop` callbacks), `Clear` (empties every loaded chunk but keeps it loaded: a second world of moving things, refilled each frame), `Query` / `QueryPoint` / `QueryCircle` / `QuerySegment` / `SegmentFirst`, `Visit` (nodes in world coordinates), `Usage` (also the largest chunk, to size E, N, L), `Coord`, `Bounds`.
+- A short result buffer over a big area: `QueryNear` / `QueryCircleNear` fill it from the chunks around the center of the query, `QuerySegmentNear` from the start of the segment on (by chunk, not item by item; the plain queries walk the chunks in coordinate order).
 - The ring needs 2 * radius + 1 <= W and <= H; two loaded chunks may not share a slot (`Load` says no, `Stream` unloads first).
 
 ## Retained mode (`quadtree_retained.odin`)
