@@ -26,6 +26,12 @@ func _init() -> void:
 	guest.became_ready.connect(func() -> void: events.append("guest ready"))
 	host.guest_joined.connect(func(count: int) -> void: events.append("joined %d" % count))
 	guest.became_failed.connect(func(error: String) -> void: events.append("failed " + error))
+	# the game's own relays reach the library: a room on the second of them is refused when the list has one
+	var stray := SpacetimeDBLobby.new()
+	stray.set_relays("one.example.com", false)
+	if stray.join("maple-otter-102", "basic", "Stray", 0) or not stray.error().contains("same relays"):
+		failures.append("set_relays: %s" % stray.error())
+	stray.leave()
 	if not host.host(root, "basic", module, "Ada", port, P2P | LOOPBACK):
 		print("FAIL host: ", host.error())
 		quit(1)

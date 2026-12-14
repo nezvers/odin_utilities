@@ -19,6 +19,8 @@ A task starts with `(high)`, `(medium)` (the default) or `(low)`; `(later)` is p
 - [x] The arena between two windows and two computers (`--bot`, `--codes`): a desktop and a Linux handheld, either one hosting, with an invite and reply and with the room name of the free relay
 - [x] The arena exports as a game that can host (`tool/export`): the server and the module in a folder beside it
 - [ ] (later) Try an exported arena on a computer without the checkout or Godot
+- [x] Relays of the game's own (`set_relays`), instead of Tailscale's public ones
+- [ ] (later) Try `set_relays` with a `derper` of our own (only a public relay given by name was tried; waiting for a server)
 - [ ] (later) Play the arena by hand on two computers: how it feels (latency, smoothing, the code forms)
 - [ ] (low) Run the SpacetimeDB server of a LAN game from the extension (`ServerStart` with `lan`)
 - [ ] (low) Web export (`wasm32` GDExtension) once the websocket goes through the browser instead of a socket

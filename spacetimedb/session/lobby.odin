@@ -87,6 +87,7 @@ LobbyLeave :: proc(lobby: ^Lobby) {
     delete(lobby.options.database)
     delete(lobby.options.name)
     delete(lobby.options.room)
+    delete(lobby.options.relays)
     delete(lobby.guest_name)
     lobby^ = {}
 }
@@ -101,6 +102,7 @@ LobbyHost :: proc(lobby: ^Lobby, options: HostOptions) -> bool {
     lobby.options.database = strings.clone(options.database)
     lobby.options.name = strings.clone(options.name if options.name != "" else "host")
     lobby.options.room = strings.clone(options.room)
+    lobby.options.relays = strings.clone(options.relays)
     lobby.kind = .HOST
     lobby.host = new(Host)
     if !HostBegin(lobby.host, lobby.options) {
