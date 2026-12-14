@@ -7,7 +7,7 @@ func _init() -> void:
 	var counter := Counter.new()
 	_check(failures, counter.add(5) == 5, "add 5")
 	_check(failures, counter.add(7) == 12, "add 7")
-	_check(failures, counter.get() == 12, "get")
+	_check(failures, counter.value() == 12, "get")
 	var seen := []
 	counter.changed.connect(func(total: int) -> void: seen.append(total))
 	counter.add(3)
@@ -28,7 +28,7 @@ func _init() -> void:
 	var untyped: Variant = counter
 	_check(failures, untyped.call("half", 9.0) == 4.5, "half through a Variant call")
 	counter.total = 40
-	_check(failures, counter.total == 40 and counter.get() == 40, "the property total writes and reads")
+	_check(failures, counter.total == 40 and counter.value() == 40, "the property total writes and reads")
 	_check(failures, counter.get_property_list().any(func(p: Dictionary) -> bool: return p.name == "total"), "the property is listed")
 	var main_font := SystemFont.new()
 	var fallback := SystemFont.new()
@@ -52,7 +52,7 @@ func _init() -> void:
 	var heard := []
 	_check(failures, counter.listen(counter, "changed", func(total: int) -> void: heard.append(total)) == OK, "Object.connect through a generated wrapper with a Callable")
 	counter.add(1)
-	_check(failures, heard == [counter.get()], "the connected lambda heard the signal: %s" % [heard])
+	_check(failures, heard == [counter.value()], "the connected lambda heard the signal: %s" % [heard])
 	var sprite := Sprite2D.new()
 	var camera := Camera2D.new()
 	var area := Area2D.new()
@@ -231,10 +231,10 @@ func _init() -> void:
 	_check(failures, counter.reverse(PackedByteArray()) == PackedByteArray(), "reverse of nothing")
 	_check(failures, counter.mix(-42, "text", true) == "text/yes/-42", "mix")
 	counter.reset()
-	_check(failures, counter.get() == 0, "reset")
+	_check(failures, counter.value() == 0, "reset")
 	# a second object has a state of its own
 	var other := Counter.new()
-	_check(failures, other.add(1) == 1 and counter.get() == 0, "objects are independent")
+	_check(failures, other.add(1) == 1 and counter.value() == 0, "objects are independent")
 	# typed GDScript calls the native way (ptrcall)
 	var typed: Counter = Counter.new()
 	var number: int = typed.add(3)
