@@ -12,7 +12,7 @@ Every command below runs from `odin_utilities`. To work on one library `cd` into
 
 ```sh
 odin run tool/setup                      # once on a fresh clone: the Karl2D checkout, on Linux also the libraries and tools the demos need (install clang first: Odin links with it)
-odin run tool/steam                      # Steam Deck: builds the demos and adds them to Steam as non-Steam games
+odin run tool/steam                      # Steam Deck: builds the demos and adds them to Steam as non-Steam games (`-- --start <library>` starts one)
 odin run tool/test                       # tests of the packages with uncommitted changes and of what imports them
 odin run tool/test -- --all              # every package (ends with "all N packages passed")
 odin run tool/test -- <lib> <lib>/demo_common   # chosen packages

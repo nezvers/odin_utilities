@@ -7,6 +7,7 @@ package main
 //   odin run tool/steam                          every library with a demo
 //   odin run tool/steam -- quadtree tilemap      only these
 //   odin run tool/steam -- --list                says what would be added, changes nothing
+//   odin run tool/steam -- --start quadtree      starts an added one through Steam, as from its library (with the screen off Steam waits for it to wake)
 
 import "core:fmt"
 import "core:os"
@@ -23,20 +24,28 @@ Demo :: struct {
 PREFIX :: "Odin: "
 
 main :: proc() {
-    list: bool
+    list, start: bool
     wanted: [dynamic]string
     for argument in os.args[1:] {
         switch {
         case argument == "--list": list = true
+        case argument == "--start": start = true
         case argument[0] != '-': append(&wanted, strings.trim_right(argument, "/\\"))
         case:
-            fmt.eprintln("usage: odin run tool/steam -- [--list] [<library> ...]")
+            fmt.eprintln("usage: odin run tool/steam -- [--list | --start] [<library> ...]")
             os.exit(2)
         }
     }
     if ODIN_OS != .Linux {
         fmt.eprintln("this adds programs to Steam on Linux (a Steam Deck)")
         os.exit(2)
+    }
+    if start {
+        if len(wanted) != 1 {
+            fmt.eprintln("--start takes one library")
+            os.exit(2)
+        }
+        os.exit(0 if startInSteam(os.get_env("HOME", context.allocator), wanted[0]) else 1)
     }
     if !os.exists("tool/steam") {
         fmt.eprintln("run this from the odin_utilities folder: odin run tool/steam")
@@ -190,6 +199,37 @@ steamShortcuts :: proc(home: string) -> string {
     return strings.to_string(builder)
 }
 
+// The number Steam gave the entry `name` in shortcuts.vdf: the last `appid` before the name
+shortcutId :: proc(shortcuts, name: string) -> (id: u32, ok: bool) {
+    at: int = strings.index(shortcuts, fmt.tprintf("\x00%s\x00", name))
+    if at < 0 { return }
+    KEY :: "\x02appid\x00"
+    key: int = strings.last_index(shortcuts[:at], KEY)
+    if key < 0 || key + len(KEY) + 4 > len(shortcuts) { return }
+    for i in 0 ..< 4 { id |= u32(shortcuts[key + len(KEY) + i]) << uint(8 * i) }
+    return id, true
+}
+
+startInSteam :: proc(home, library: string) -> bool {
+    id, found := shortcutId(steamShortcuts(home), fmt.tprintf("%s%s", PREFIX, library))
+    if !found {
+        fmt.eprintfln("%s%s is not in Steam: odin run tool/steam -- %s", PREFIX, library, library)
+        return false
+    }
+    command: [dynamic]string
+    command.allocator = context.temp_allocator
+    if containerName() != "" { append(&command, "distrobox-host-exec", "--yes") }
+    append(&command, "steam", fmt.tprintf("steam://rungameid/%d", u64(id) << 32 | 0x02000000))
+    // not waited for: without a running Steam this becomes Steam
+    _, error := os.process_start({command = command[:]})
+    if error != nil {
+        fmt.eprintfln("cannot run steam: %v", error)
+        return false
+    }
+    fmt.printfln("asked Steam to start %s%s", PREFIX, library)
+    return true
+}
+
 // As SteamOS's "Add to Steam" does it: a marker file, then an address Steam opens. From a container the host's steam is asked.
 addToSteam :: proc(entry: string, contained: bool) -> bool {
     if os.write_entire_file("/tmp/addnonsteamgamefile", "") != nil { return false }
@@ -201,6 +241,16 @@ addToSteam :: proc(entry: string, contained: bool) -> bool {
     // Steam takes the entries one at a time
     time.sleep(2 * time.Second)
     return error == nil && state.exit_code == 0
+}
+
+@(test)
+test_the_number_of_a_shortcut :: proc(t: ^testing.T) {
+    shortcuts: string = "\x02appid\x00\x01\x00\x00\x80\x01AppName\x00Odin: quadtree two\x00\x02appid\x00\x71\x0b\x7f\xbc\x01AppName\x00Odin: quadtree\x00"
+    id, ok := shortcutId(shortcuts, "Odin: quadtree")
+    testing.expect(t, ok)
+    testing.expect_value(t, id, 0xbc7f0b71)
+    _, ok = shortcutId(shortcuts, "Odin: quad")
+    testing.expect(t, !ok)
 }
 
 @(test)
