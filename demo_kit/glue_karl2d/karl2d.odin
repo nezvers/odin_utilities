@@ -46,7 +46,13 @@ Run :: proc(title: string, demos: []kit.Demo, width: int = 1280, height: int = 7
     when kit.DEMO_CAPTURE { run_options.depth_test = true }
     // a test window does not keep the focus and does not take clicks (see passive_windows.odin)
     previous_focus: rawptr
-    when kit.DEMO_TEST { previous_focus = kit.PassiveWindowBegin() } else { _ = previous_focus }
+    when kit.DEMO_TEST {
+        kit.ScreenWake()
+        previous_focus = kit.PassiveWindowBegin()
+    } else {
+        _ = previous_focus
+        if kit.FullscreenRequest() { run_options.window_mode = .Borderless_Fullscreen }
+    }
     request: string = kit.DisplayRequest()
     display, display_found := findDisplay(request)
     if !display_found { exit_process(false) }
