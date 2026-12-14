@@ -1,7 +1,7 @@
 package main
 
 // A module that uses what the library has besides primitive columns: an automatic increment primary key, a unique column, an index, identity, option, array and timestamp columns, columns of an
-// enum and a struct, an update and a delete by index, and a scheduled reducer. The session test publishes it (bin/rich-odin.wasm, `odin run spacetimedb/tool/build_module -- spacetimedb/module/example/rich spacetimedb/bin/rich-odin.wasm`).
+// enum and a struct, an update and a delete by index, a scheduled reducer, views and procedures. The session test publishes it (bin/rich-odin.wasm, `odin run spacetimedb/tool/build_module -- spacetimedb/module/example/rich spacetimedb/bin/rich-odin.wasm`).
 
 import "../../../bsatn"
 import module "../.."
@@ -48,6 +48,28 @@ RemoveTeam :: struct {
     team: Team,
 }
 
+// the rows of `player`, to read them by type
+Player :: struct {
+    id: u64,
+    name: string,
+    level: u32,
+    owner: bsatn.Identity,
+    score: Maybe(u32),
+    tags: []string,
+    joined: bsatn.Timestamp,
+}
+
+Nothing :: struct {}
+
+PointsAbove :: struct {
+    points: u32,
+}
+
+BoardTotal :: struct {
+    entries: u64,
+    points: u64,
+}
+
 @(export)
 __preinit__10_define :: proc "c" () {
     module.Define(define)
@@ -70,7 +92,59 @@ define :: proc(m: ^module.Module) {
     units = module.TableAddOf(m, "unit", Unit, public = true)
     module.ReducerAddOf(m, "spawn_unit", SpawnUnit, spawn_unit)
     module.ReducerAddOf(m, "remove_team", RemoveTeam, remove_team)
+
+    // a view for everybody, one for the caller, a procedure that answers and one that does not
+    module.ViewAddOf(m, "leaders", Board, leaders, anonymous = true)
+    module.ViewAdd(m, "my_players", players, my_players)
+    module.ProcedureAddOf(m, "board_total", PointsAbove, BoardTotal, board_total)
+    module.ProcedureAddOf(m, "nothing", Nothing, Nothing, nothing)
 }
+
+// The entries of the board with 20 points or more
+leaders :: proc(ctx: ^module.ViewContext) {
+    module.TableScan(board, ctx, proc(user: rawptr, row: ^bsatn.Reader) -> bool {
+        entry: Board
+        if !bsatn.ReadValue(row, &entry) { return false }
+        if entry.points >= 20 { module.ViewRowOf((^module.ViewContext)(user), entry) }
+        return true
+    })
+}
+
+my_players :: proc(ctx: ^module.ViewContext) {
+    module.TableScan(players, ctx, proc(user: rawptr, row: ^bsatn.Reader) -> bool {
+        view: ^module.ViewContext = (^module.ViewContext)(user)
+        player: Player
+        if !bsatn.ReadValue(row, &player) { return false }
+        if player.owner == view.sender { module.ViewRowOf(view, player) }
+        return true
+    })
+}
+
+// How many entries of the board have this many points or more, and what they have together
+board_total :: proc(ctx: ^module.ProcedureContext, args: ^bsatn.Reader, result: ^bsatn.Writer) {
+    above: PointsAbove
+    if !bsatn.ReadValue(args, &above) { panic("the arguments are wrong") }
+    Sum :: struct {
+        above: u32,
+        total: BoardTotal,
+    }
+    sum: Sum = {above = above.points}
+    if !module.TransactionBegin() { panic("no transaction") }
+    module.TableScan(board, &sum, proc(user: rawptr, row: ^bsatn.Reader) -> bool {
+        sum: ^Sum = (^Sum)(user)
+        entry: Board
+        if !bsatn.ReadValue(row, &entry) { return false }
+        if entry.points >= sum.above {
+            sum.total.entries += 1
+            sum.total.points += u64(entry.points)
+        }
+        return true
+    })
+    if !module.TransactionCommit() { panic("the transaction was not kept") }
+    bsatn.WriteValue(result, sum.total)
+}
+
+nothing :: proc(ctx: ^module.ProcedureContext, args: ^bsatn.Reader, result: ^bsatn.Writer) {}
 
 // A unit stands where it is told, with a path of that one place and no target
 spawn_unit :: proc(ctx: ^module.ReducerContext, args: ^bsatn.Reader) -> string {

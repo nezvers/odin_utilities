@@ -76,6 +76,10 @@ columnOf :: proc(m: ^Module, info: ^runtime.Type_Info, depth: int) -> (type: Col
 
 @(private)
 customOf :: proc(m: ^Module, info: ^runtime.Type_Info, depth: int) -> (type: ColumnType, ok: bool) {
+    // the row type of a table that was made from this struct, else a type the module has already
+    for i in 0 ..< m.table_count {
+        if m.tables[i].row_id == info.id { return TableRowType({index = i}), true }
+    }
     for i in 0 ..< m.type_count {
         if m.types[i].id == info.id { return ColumnType(int(ColumnType.CUSTOM) + i), true }
     }
@@ -192,7 +196,47 @@ tableAddTyped :: proc(m: ^Module, name: string, row: typeid, public: bool, optio
     }
     // TableAdd copies what these slices hold
     merged.unique, merged.indexes = unique[:unique_count], indexes[:index_count]
-    return TableAdd(m, name, columns[:count], public, primary_key, merged)
+    table: Table = TableAdd(m, name, columns[:count], public, primary_key, merged)
+    if table.index >= 0 { m.tables[table.index].row_id = row }
+    return table
+}
+
+// Adds a view whose rows are a struct: the one a table was made from (add the table first), or a type of its own
+ViewAddOf :: proc(m: ^Module, name: string, $Row: typeid, call: ViewProc, anonymous: bool = false) {
+    viewAddOfType(m, name, Row, call, anonymous)
+}
+
+@(private)
+viewAddOfType :: proc(m: ^Module, name: string, row: typeid, call: ViewProc, anonymous: bool) {
+    type, _, ok := columnOf(m, type_info_of(row), 0)
+    if !ok || type < .CUSTOM {
+        fail(m, "view `", name, "`: the rows of a view are a struct")
+        return
+    }
+    viewAddTyped(m, name, type, call, anonymous)
+}
+
+// Adds a procedure whose arguments are the fields of a struct, and that answers with a value of `Returns` (`struct {}`: with nothing). It reads and writes them with bsatn.ReadValue and WriteValue.
+ProcedureAddOf :: proc(m: ^Module, name: string, $Arguments, $Returns: typeid, call: ProcedureProc) {
+    procedureAddOfTypes(m, name, Arguments, Returns, call)
+}
+
+@(private)
+procedureAddOfTypes :: proc(m: ^Module, name: string, arguments: typeid, returns: typeid, call: ProcedureProc) {
+    columns: [MAX_COLUMNS]Column
+    count, ok := columnsOf(m, arguments, &columns)
+    if !ok { return }
+    type, element: ColumnType
+    info: ^runtime.Type_Info = type_info_of(returns)
+    record, is_struct := runtime.type_info_base(info).variant.(^runtime.Type_Info_Struct)
+    if !is_struct || record.field_count > 0 {
+        type, element, ok = columnOf(m, info, 0)
+        if !ok {
+            fail(m, "procedure `", name, "`: what it returns cannot be described")
+            return
+        }
+    }
+    ProcedureAdd(m, name, columns[:count], call, type, element)
 }
 
 // Adds a reducer whose arguments are the fields of a struct; it reads them with `bsatn.ReadValue(args, &value)`

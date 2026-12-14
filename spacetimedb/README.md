@@ -29,7 +29,7 @@ websocket, *subscribes* to queries and receives the changes of the rows it asked
 | A client connection a game polls once a frame | done | `connection.odin`, `websocket.odin` |
 | A session that is tested: server, module (Rust and Odin), two clients, rows, updates, an error, the log | done | `spacetimedb_test.odin`, `tool/session` |
 | A client cache (the rows that are subscribed to, by table and key) and typed rows | done | `cache.odin` |
-| Modules written in Odin (WebAssembly, the module ABI) | done (tables with keys and indexes, enum and struct columns, reducers, schedules, lifecycle, log) | `module/`, `tool/build_module` |
+| Modules written in Odin (WebAssembly, the module ABI) | done (tables with keys and indexes, enum and struct columns, reducers, schedules, views, procedures, lifecycle, log) | `module/`, `tool/build_module` |
 | Code generation from a schema (row types, reducer and procedure calls, views) | done | `codegen.odin`, `tool/generate` |
 | The Godot GDExtension (a separate library) | done | `../godot_extension/godot_spacetimedb` |
 
@@ -117,7 +117,26 @@ The words of the `st` tag: `key`, `auto`, `unique`, `index`, `schedule=<reducer>
 What the module cannot describe (a tag word that does not exist, a field type that no column can hold, a column number that the table does not have, too many of something) refuses the publish with a text that names it, for example ``table `unit`: field `id` cannot have `kye` in its st tag``.
 
 ## What a module in Odin can do
-Tables with a primary key, unique columns, an auto increment column and btree indexes; identity, timestamp, option and array columns; enums and structs of the module as column and argument types (`TypeAddEnum`, `TypeAddStruct`); a reducer by name, lifecycle reducers and scheduled reducers; reads and deletes by an index, updates by a unique key, deletes by value (`module/example/rich`).
+Tables with a primary key, unique columns, an auto increment column and btree indexes; identity, timestamp, option and array columns; enums and structs of the module as column and argument types (`TypeAddEnum`, `TypeAddStruct`); a reducer by name, lifecycle reducers and scheduled reducers; reads and deletes by an index, updates by a unique key, deletes by value; views (for everybody or for the caller) and procedures (`module/example/rich`).
+
+## Views and procedures
+```odin
+module.ViewAddOf(m, "leaders", Board, leaders, anonymous = true)     // rows of the struct the table `board` was made from
+module.ProcedureAddOf(m, "board_total", PointsAbove, BoardTotal, board_total)
+
+leaders :: proc(ctx: ^module.ViewContext) {
+    // read tables, and give each row of the view
+    module.ViewRowOf(ctx, Board{id = 1, name = "Ada", points = 20})
+}
+
+board_total :: proc(ctx: ^module.ProcedureContext, args: ^bsatn.Reader, result: ^bsatn.Writer) {
+    if !module.TransactionBegin() { panic("no transaction") }
+    total: BoardTotal = {entries = module.TableCount(board)}
+    module.TransactionCommit()
+    bsatn.WriteValue(result, total)
+}
+```
+A view is subscribed to like a table; one that is not anonymous runs for each caller (`ctx.sender`). A procedure answers with a value and reaches the tables only between `TransactionBegin` and `TransactionCommit`; it cannot answer with an error, a panic makes the call fail. `ViewAdd` and `ProcedureAdd` take a table and columns instead of Odin types.
 
 ## Is Rust needed?
 No. The server is a release binary that setup downloads, the client is Odin, a module can be Odin (`module/`), and a module is published over HTTP (the CLI is not needed for that). Rust is used for two optional things: the test modules `fixtures/basic-rs` and `fixtures/shapes-rs` (without cargo setup skips them: the session test runs with the Odin module alone, the tests of views, procedures and event tables are skipped) and building the server from source on a platform that has no release. A module can also be written in C#, TypeScript or C++ with their own toolchains: any `.wasm` that follows the module ABI is published the same way.
@@ -147,6 +166,6 @@ Give the endpoint `secure = true` (port 443) to reach a database on maincloud or
 
 ## Limits
 - `ws://` and `http://` only (a database behind TLS needs a proxy for now); no reconnect; websocket protocols v2 and v3; no Brotli or Gzip frames; the JSON helper reads strings only.
-- Modules in Odin: no views or procedures, no enum whose variants carry values as a column, a reducer has no return value, only the V9 description is written (TODO.md).
+- Modules in Odin: no enum whose variants carry values as a column, a view takes no parameters and gives at most 128 KB of rows, a reducer has no return value, only the V9 description is written (TODO.md).
 - On Windows the output of the server is thrown away unless `show_output` is set (a child does not inherit a file handle made by `os.create`); the log of what a module writes is `DatabaseLogs`.
 - The CLI, when run, writes a `cli.toml` to the user's SpacetimeDB folder the first time; the server of the library keeps its own files in the `root` you pass.

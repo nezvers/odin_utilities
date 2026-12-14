@@ -56,6 +56,23 @@ callReducer :: proc(pump: ^Pump, name: string, arguments: []u8) -> (outcome: Red
     return .INTERNAL_ERROR, "no answer"
 }
 
+// Calls a procedure and waits for its answer; every message that comes meanwhile goes to the cache
+@(private = "file")
+callProcedure :: proc(pump: ^Pump, name: string, arguments: []u8) -> (answer: ProcedureResult, returned: bool) {
+    request: u32 = ConnectionCallProcedure(pump.connection, name, arguments)
+    start: time.Tick = time.tick_now()
+    for time.tick_since(start) < 5 * time.Second {
+        message, got := ConnectionPoll(pump.connection, pump.allocator)
+        if !got {
+            time.sleep(2 * time.Millisecond)
+            continue
+        }
+        CacheApply(pump.cache, message)
+        if result, is_result := message.(ProcedureResult); is_result && result.request_id == request { return result, result.returned }
+    }
+    return {message = "no answer"}, false
+}
+
 @(private = "file")
 countAtLeast :: proc(pump: ^Pump, user: rawptr) -> bool {
     return CacheCount(pump.cache, (cast(^int)user)^) >= 2
@@ -95,18 +112,20 @@ test_a_module_in_odin_with_keys_indexes_and_a_schedule :: proc(t: ^testing.T) {
     buckets: [64]i32
     bytes: [8192]u8
     events: [32]CacheEvent
-    tables: [4]CacheTable
+    tables: [6]CacheTable
     cache: Cache
     CacheInit(&cache, {slots = slots[:], buckets = buckets[:], bytes = bytes[:], events = events[:], tables = tables[:]})
     player: int = CacheTableAdd(&cache, "player", 8)
     board: int = CacheTableAdd(&cache, "board", 8)
     tick_log: int = CacheTableAdd(&cache, "tick_log", 8)
     unit: int = CacheTableAdd(&cache, "unit", 8)
+    leaders: int = CacheTableAdd(&cache, "leaders")
+    mine: int = CacheTableAdd(&cache, "my_players")
     pump: Pump = {&connection, &cache, allocator}
 
     _, greeted := ConnectionWait(&connection, isInitial, nil, allocator)
     testing.expect(t, greeted)
-    queries: [4]string = {"SELECT * FROM player", "SELECT * FROM board", "SELECT * FROM tick_log", "SELECT * FROM unit"}
+    queries: [6]string = {"SELECT * FROM player", "SELECT * FROM board", "SELECT * FROM tick_log", "SELECT * FROM unit", "SELECT * FROM leaders", "SELECT * FROM my_players"}
     ConnectionSubscribe(&connection, 1, queries[:])
     applied, got_applied := ConnectionWait(&connection, isApplied, nil, allocator)
     testing.expect(t, got_applied)
@@ -138,6 +157,8 @@ test_a_module_in_odin_with_keys_indexes_and_a_schedule :: proc(t: ^testing.T) {
     testing.expect_value(t, ReadString(&reader), "bc")
     testing.expect(t, ReadI64(&reader) > 0 && !ReaderFailed(&reader), "the timestamp of the call")
 
+    testing.expect_value(t, CacheCount(&cache, mine), 1)             // the view of the caller
+
     // the name is unique: the second one is refused and nothing changes
     WriterReset(&args)
     WriteString(&args, "Ada")
@@ -158,8 +179,30 @@ test_a_module_in_odin_with_keys_indexes_and_a_schedule :: proc(t: ^testing.T) {
         testing.expectf(t, outcome == .OK, "set_points: %v %s", outcome, text)
     }
     testing.expect_value(t, CacheCount(&cache, board), 1)
-    events_seen: []CacheEvent = CacheEvents(&cache)
-    testing.expect(t, len(events_seen) == 1 && events_seen[0].kind == .UPDATE, "the second call is an update of the same key")
+    updates, others: int                                             // of the board alone: the view of the leaders has events too
+    for event in CacheEvents(&cache) {
+        if event.table != board { continue }
+        if event.kind == .UPDATE { updates += 1 } else { others += 1 }
+    }
+    testing.expect(t, updates == 1 && others == 0, "the second call is an update of the same key")
+
+    // the anonymous view holds the board entries with 20 points or more, and the procedure counts them
+    testing.expect_value(t, CacheCount(&cache, leaders), 1)
+    for wanted in ([2][3]u64{{20, 1, 20}, {21, 0, 0}}) {
+        WriterReset(&args)
+        WriteU32(&args, u32(wanted[0]))
+        answer, answered := callProcedure(&pump, "board_total", WriterBytes(&args))
+        testing.expectf(t, answered, "board_total: %s", answer.message)
+        total: Reader = ReaderMake(answer.value)
+        testing.expect_value(t, ReadU64(&total), wanted[1])
+        testing.expect_value(t, ReadU64(&total), wanted[2])
+        testing.expect(t, !ReaderFailed(&total) && ReaderLeft(&total) == 0)
+    }
+    nothing_answer, nothing_answered := callProcedure(&pump, "nothing", nil)
+    testing.expectf(t, nothing_answered && len(nothing_answer.value) == 0, "nothing: %s", nothing_answer.message)
+    // arguments that are too short make the procedure panic: the call fails
+    _, short_answered := callProcedure(&pump, "board_total", {})
+    testing.expect(t, !short_answered)
 
     // a delete by the unique index
     WriterReset(&args)
@@ -167,6 +210,7 @@ test_a_module_in_odin_with_keys_indexes_and_a_schedule :: proc(t: ^testing.T) {
     outcome, text = callReducer(&pump, "remove_player", WriterBytes(&args))
     testing.expectf(t, outcome == .OK, "remove_player: %v %s", outcome, text)
     testing.expect_value(t, CacheCount(&cache, player), 0)
+    testing.expect_value(t, CacheCount(&cache, mine), 0)
     outcome, text = callReducer(&pump, "remove_player", WriterBytes(&args))
     testing.expect_value(t, outcome, ReducerOutcomeKind.ERROR)
     testing.expect_value(t, text, "no such player")
@@ -205,7 +249,7 @@ test_a_module_in_odin_with_keys_indexes_and_a_schedule :: proc(t: ^testing.T) {
     testing.expect(t, schema.ok && schema.status == 200)
     source, generated := GenerateSource(string(schema.body), {}, context.temp_allocator)
     testing.expect(t, generated)
-    for wanted in ([]string{"Team :: enum u8", "Position :: struct", "path: []Position", "target: Maybe(Position)", "FindUnitByTeam ::", "FindBoardByName :: proc(cache: ^st.Cache, tables: Tables, name: string) -> (row: Board, found: bool)", "CallSpawnUnit :: proc(connection: ^st.Connection, team: Team, at: Position)"}) {
+    for wanted in ([]string{"Team :: enum u8", "Position :: struct", "path: []Position", "target: Maybe(Position)", "FindUnitByTeam ::", "leaders: int", "my_players: int", "ReadBoardTotalResult :: proc(result: st.ProcedureResult) -> (value: BoardTotal, ok: bool)", "CallNothing ::", "FindBoardByName :: proc(cache: ^st.Cache, tables: Tables, name: string) -> (row: Board, found: bool)", "CallSpawnUnit :: proc(connection: ^st.Connection, team: Team, at: Position)"}) {
         testing.expectf(t, strings.contains(source, wanted), "the generated code has %s", wanted)
     }
 
