@@ -121,6 +121,7 @@ func _process(_delta):
 | Method | |
 |---|---|
 | `connections()` | an Array of `{name, path, ping}`, one per friend that is connected (a guest: the host). `path` is `lan` (same network), `direct` (over the internet) or `relay`; `ping` is the round trip in ms, `-1` until it is measured, and includes the wait for each side's next `update` |
+| `input_delay()` (`ArenaClient`) | ms from sending a direction until the database shows it, `-1` until measured; the arena draws its own player ahead by it |
 | `set_relays(names, public_too)` | relays of your own instead of the public ones, see below |
 | `set_server_folder(folder)` | where the two programs of the server are, for an exported game that ships them ("": the built ones of the library) |
 | `host(root, database, module, name, port, flags) -> bool`, `join(code, database, name, flags) -> bool`, `leave()` | a host starts its server (a second or two); `error()` says why a call failed; close the client before `leave()` |

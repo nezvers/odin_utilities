@@ -275,7 +275,7 @@ func _unattended(delta: float) -> void:
 		var links := PackedStringArray()
 		for connection in arena.connections():
 			links.append(_connection_text(connection))
-		print("t %d: %s; %s; %d coins; %s" % [played, GAME_PHASES[snapshot["phase"]], ", ".join(seen), snapshot["coins"].size(), "; ".join(links)])
+		print("t %d: %s; %s; %d coins; %s" % [played, GAME_PHASES[snapshot["phase"]], ", ".join(seen), snapshot["coins"].size(), "; ".join(links) + "; input %d ms" % arena.input_delay()])
 	if seconds > 0.0 and played >= seconds:
 		print("leaving after ", int(played), " s")
 		get_tree().quit()
