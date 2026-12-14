@@ -140,6 +140,26 @@
                 "type": "lldb",
                 "program": "${workspaceFolder}/${config:project_name}_tool_fakeagent.bin"
             }
+        },
+        {
+            "name": "Run remote help",
+            "request": "launch",
+            "preLaunchTask": "Build Remote",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+
+            // Default for Linux
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/${config:project_name}_tool_remote.exe",
+
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_tool_remote.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_tool_remote.bin"
+            }
         }
     ]
 }

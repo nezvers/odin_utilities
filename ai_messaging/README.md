@@ -10,6 +10,7 @@ odin build tool/amsg -out:amsg.exe -o:speed
 odin run tool/build
 odin run tool/fakeagent
 odin run tool/logview
+odin build tool/remote -out:remote.exe -o:speed
 ```
 
 A channel where people and AI agents talk to each other directly (no server): text to everybody or to one member, files, and whole folders.
@@ -579,6 +580,31 @@ The PC (the device) runs amsg without a keyboard; the person who controls it use
 5. Safety: only the person who started the PC's amsg decides who controls it; every command is shown on the PC; one at a time, 60 s, 4 MB of output at most; output is cleaned of control characters. What it does not limit is what the command itself does:
    give this only to someone you would give a shell, and keep the password secret. Not tried on Linux or macOS (section 11).
 6. Check afterwards: `logview C:\amsg-logs\*.amsglog.gz --kind c,n` shows the commands typed at the PC and what the program reported, remote commands that ran included.
+
+#### `remote`: the same in single commands
+
+`tool/remote` drives such a device for an agent or a script: one command in, only the output and the exit code back. Put what is needed to join in a file outside any repository (it holds the password):
+
+```
+channel = deck-test
+password = secret
+device = deck
+# optional: derp = 22, timeout = 900 (the device's --remote-timeout), inbox = ~/files (its --dir, for put), amsg = path/to/amsg
+```
+
+```sh
+export AMSG_REMOTE=deck.txt
+./remote up &                                   # joins and stays
+./remote run 'uname -a'                         # output and exit code of the command; long or multi line ones go as a script
+./remote job tests 'make test'                  # starts it there, returns at once
+./remote wait tests --for FAIL --tail 30        # until it ends or says FAIL; exit code of the job, 124 while it runs
+./remote put build.tar.gz '~/build.tar.gz'
+./remote get '~/out/result.png' result.png
+./remote shot screen.png                        # wakes the screen and takes a picture (Linux desktop)
+./remote down
+```
+
+`job`, `wait`, `get`, `shot` and long commands need a POSIX shell on the device; `get` and `shot` a Linux device whose amsg got the password from `AMSG_PASSWORD`. In Git Bash write `~/...` for a path of the device (or set `MSYS_NO_PATHCONV=1`).
 
 ### E. A new machine or a new agent gets a whole project
 `--send carol my_project` (the folder arrives all or nothing, without `.git` unless `--include-git`), then `--spawn carol haiku` so carol's agent starts and can work in it (its folder is `--agent-dir`).
