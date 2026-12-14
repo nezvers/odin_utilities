@@ -233,18 +233,18 @@ tableAddTyped :: proc(m: ^Module, name: string, row: typeid, public: bool, optio
 }
 
 // Adds a view whose rows are a struct: the one a table was made from (add the table first), or a type of its own
-ViewAddOf :: proc(m: ^Module, name: string, $Row: typeid, call: ViewProc, anonymous: bool = false) {
-    viewAddOfType(m, name, Row, call, anonymous)
+ViewAddOf :: proc(m: ^Module, name: string, $Row: typeid, call: ViewProc, anonymous: bool = false, key: string = "") {
+    viewAddOfType(m, name, Row, call, anonymous, key)
 }
 
 @(private)
-viewAddOfType :: proc(m: ^Module, name: string, row: typeid, call: ViewProc, anonymous: bool) {
+viewAddOfType :: proc(m: ^Module, name: string, row: typeid, call: ViewProc, anonymous: bool, key: string) {
     type, _, ok := columnOf(m, type_info_of(row), 0)
     if !ok || type < .CUSTOM {
         fail(m, "view `", name, "`: the rows of a view are a struct")
         return
     }
-    viewAddTyped(m, name, type, call, anonymous)
+    viewAddTyped(m, name, type, call, anonymous, key)
 }
 
 // Adds a procedure whose arguments are the fields of a struct, and that answers with a value of `Returns` (`struct {}`: with nothing). It reads and writes them with bsatn.ReadValue and WriteValue.

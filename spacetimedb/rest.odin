@@ -59,10 +59,11 @@ DatabaseDelete :: proc(endpoint: Endpoint, name: string, token: string, response
     return HttpRequest(endpoint, .DELETE, fmt.tprintf("/v1/database/%s", name), headers[:], nil, response)
 }
 
-// The schema of a database as JSON (`GET /v1/database/<name>/schema?version=9`: the tables with their columns, the reducers with their arguments)
-DatabaseSchema :: proc(endpoint: Endpoint, name: string, token: string, response: []u8) -> HttpResult {
+// The schema of a database as JSON (`GET /v1/database/<name>/schema?version=9`: the tables with their columns, the reducers with their arguments). Version 10 is another layout of the same,
+// which the generator needs for the keys of views only.
+DatabaseSchema :: proc(endpoint: Endpoint, name: string, token: string, response: []u8, version: int = 9) -> HttpResult {
     headers: [1]HttpHeader = bearer(token)
-    return HttpRequest(endpoint, .GET, fmt.tprintf("/v1/database/%s/schema?version=9", name), headers[:], nil, response)
+    return HttpRequest(endpoint, .GET, fmt.tprintf("/v1/database/%s/schema?version=%d", name, version), headers[:], nil, response)
 }
 
 // A SQL query (`POST /v1/database/<name>/sql`): the answer is JSON, an array with a result for each statement (its `schema` and its `rows`)

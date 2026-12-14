@@ -29,6 +29,9 @@ Walker :: struct {
     walked: Uncountable,
 }
 
+units :: proc(ctx: ^module.ViewContext) {
+}
+
 @(export)
 __preinit__10_define :: proc "c" () {
     module.Define(define)
@@ -42,5 +45,7 @@ define :: proc(m: ^module.Module) {
         module.TableAddOf(m, "walker", Walker)
     } else when FLAW == "column" {
         module.TableAdd(m, "point", {{"x", .F32, nil}}, options = {indexes = {{columns = {1}}}})
+    } else when FLAW == "key" {
+        module.ViewAddOf(m, "units", Unit, units, key = "name")
     }
 }

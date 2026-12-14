@@ -24,10 +24,11 @@ test_a_flawed_module_is_refused_with_what_is_wrong :: proc(t: ^testing.T) {
     testing.expect(t, made)
     token: string = fmt.tprintf("%s", token_view)
 
-    flaws: [3][2]string = {
+    flaws: [4][2]string = {
         {"word", "table `misspelled`: field `id` cannot have `kye` in its st tag"},
         {"type", "`Uncountable.steps`: a field of this type cannot be a column"},
         {"column", "table `point`: a key, index, auto increment or schedule names a column that the table does not have"},
+        {"key", "view `units`: its rows have no column `name`"},
     }
     out: string = "spacetimedb_test_flawed.wasm"
     defer os.remove(out)

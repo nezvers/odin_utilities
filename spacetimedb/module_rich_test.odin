@@ -119,8 +119,8 @@ test_a_module_in_odin_with_keys_indexes_and_a_schedule :: proc(t: ^testing.T) {
     board: int = CacheTableAdd(&cache, "board", 8)
     tick_log: int = CacheTableAdd(&cache, "tick_log", 8)
     unit: int = CacheTableAdd(&cache, "unit", 8)
-    leaders: int = CacheTableAdd(&cache, "leaders")
-    mine: int = CacheTableAdd(&cache, "my_players")
+    leaders: int = CacheTableAdd(&cache, "leaders", 8)        // the module names `id` as the key of both views
+    mine: int = CacheTableAdd(&cache, "my_players", 8)
     drawing: int = CacheTableAdd(&cache, "drawing", 8)
     pump: Pump = {&connection, &cache, allocator}
 
@@ -186,6 +186,23 @@ test_a_module_in_odin_with_keys_indexes_and_a_schedule :: proc(t: ^testing.T) {
         if event.kind == .UPDATE { updates += 1 } else { others += 1 }
     }
     testing.expect(t, updates == 1 && others == 0, "the second call is an update of the same key")
+
+    // a view with a key: a row of it that changes is an update too
+    for points in ([2]u32{25, 20}) {
+        WriterReset(&args)
+        WriteU64(&args, 7)
+        WriteString(&args, "Ada")
+        WriteU32(&args, points)
+        CacheClearEvents(&cache)
+        outcome, text = callReducer(&pump, "set_points", WriterBytes(&args))
+        testing.expectf(t, outcome == .OK, "set_points: %v %s", outcome, text)
+        updates, others = 0, 0
+        for event in CacheEvents(&cache) {
+            if event.table != leaders { continue }
+            if event.kind == .UPDATE { updates += 1 } else { others += 1 }
+        }
+        testing.expectf(t, updates == 1 && others == 0, "the changed row of the view: %d updates, %d others", updates, others)
+    }
 
     // the anonymous view holds the board entries with 20 points or more, and the procedure counts them
     testing.expect_value(t, CacheCount(&cache, leaders), 1)
@@ -354,9 +371,12 @@ test_a_module_in_odin_with_keys_indexes_and_a_schedule :: proc(t: ^testing.T) {
     schema_response: []u8 = make([]u8, 1 << 16, context.temp_allocator)
     schema: HttpResult = DatabaseSchema(server.endpoint, "rich", token, schema_response)
     testing.expect(t, schema.ok && schema.status == 200)
-    source, generated := GenerateSource(string(schema.body), {library = "../spacetimedb"}, context.temp_allocator)
+    keys_response: []u8 = make([]u8, 1 << 16, context.temp_allocator)
+    keys: HttpResult = DatabaseSchema(server.endpoint, "rich", token, keys_response, 10)
+    testing.expect(t, keys.ok && keys.status == 200)
+    source, generated := GenerateSource(string(schema.body), {library = "../spacetimedb", schema_v10 = string(keys.body)}, context.temp_allocator)
     testing.expect(t, generated)
-    for wanted in ([]string{"Team :: enum u8", "Position :: struct", "path: []Position", "target: Maybe(Position)", "FindUnitByTeam ::", "Shape :: union", "Shape_Blank :: struct {}", "Shape_Circle :: struct { value: Circle }", "Shape_Label :: struct { value: string }", "leaders: int", "my_players: int", "ReadBoardTotalResult :: proc(result: st.ProcedureResult) -> (value: BoardTotal, ok: bool)", "CallNothing ::", "FindBoardByName :: proc(cache: ^st.Cache, tables: Tables, name: string) -> (row: Board, found: bool)", "CallSpawnUnit :: proc(connection: ^st.Connection, team: Team, at: Position)"}) {
+    for wanted in ([]string{"Team :: enum u8", "Position :: struct", "path: []Position", "target: Maybe(Position)", "FindUnitByTeam ::", "Shape :: union", "Shape_Blank :: struct {}", "Shape_Circle :: struct { value: Circle }", "Shape_Label :: struct { value: string }", "leaders: int", "my_players: int", "st.CacheTableAdd(cache, \"leaders\", 8)", "st.CacheTableAdd(cache, \"my_players\", 8)", "ReadBoardTotalResult :: proc(result: st.ProcedureResult) -> (value: BoardTotal, ok: bool)", "CallNothing ::", "FindBoardByName :: proc(cache: ^st.Cache, tables: Tables, name: string) -> (row: Board, found: bool)", "CallSpawnUnit :: proc(connection: ^st.Connection, team: Team, at: Position)"}) {
         testing.expectf(t, strings.contains(source, wanted), "the generated code has %s", wanted)
     }
     // and it compiles, with everything this module has

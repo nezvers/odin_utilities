@@ -141,8 +141,8 @@ define :: proc(m: ^module.Module) {
     module.ReducerAddOf(m, "remove_team", RemoveTeam, remove_team)
 
     // a view for everybody, one for the caller, a procedure that answers and one that does not
-    module.ViewAddOf(m, "leaders", Board, leaders, anonymous = true)
-    module.ViewAdd(m, "my_players", players, my_players)
+    module.ViewAddOf(m, "leaders", Board, leaders, anonymous = true, key = "id")
+    module.ViewAdd(m, "my_players", players, my_players, key = "id")
     module.ProcedureAddOf(m, "board_total", PointsAbove, BoardTotal, board_total)
     module.ProcedureAddOf(m, "nothing", Nothing, Nothing, nothing)
 
