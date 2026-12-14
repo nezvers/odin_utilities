@@ -1,6 +1,6 @@
 package shapes
 
-// Written by hand, next to the generated file: the generated views and procedure calls against a server that runs `fixtures/shapes-rs`
+// Written by hand, next to the generated file: the generated views, lookups and procedure calls against a server that runs `fixtures/shapes-rs`
 
 import "base:runtime"
 import "core:fmt"
@@ -94,6 +94,16 @@ test_generated_views_and_procedures_work_against_a_server :: proc(t: ^testing.T)
     second: []Score = st.CacheCollect(&cache, kept.second_team_first, ScoreRead, rows[:])
     testing.expect_value(t, len(second), 1)
     if len(second) == 1 { testing.expect_value(t, second[0].name, "Bob") }
+
+    // the lookups of the primary key, the unique column and the index
+    ada, by_name := FindScoreByName(&cache, kept, "Ada")
+    testing.expect(t, by_name)
+    testing.expect_value(t, ada.points, 10)
+    again, by_id := FindScoreById(&cache, kept, ada.id)
+    testing.expect(t, by_id)
+    testing.expect_value(t, again.name, "Ada")
+    testing.expect_value(t, len(FindScoreByTeam(&cache, kept, 1, rows[:])), 2)
+    testing.expect_value(t, len(FindScoreByTeam(&cache, kept, 3, rows[:])), 0)
 
     // a procedure that answers with a value
     answer, answered := waitFor(&connection, &cache, CallTeamTotal(&connection, 1), allocator)

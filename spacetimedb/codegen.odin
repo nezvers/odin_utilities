@@ -2,8 +2,8 @@
 package spacetimedb
 
 // Code generation from the schema of a database (`GET /v1/database/<name>/schema?version=9`, see `DatabaseSchema`, or a saved copy): an Odin file with a struct for every type of the module, the
-// readers and writers of them (BSATN), one `Call<Reducer>` proc per reducer and per procedure (with `Read<Procedure>Result` for what it answers), and the tables and views to keep in a `Cache`,
-// like `spacetime generate` does for the other languages. The generated code
+// readers and writers of them (BSATN), one `Call<Reducer>` proc per reducer and per procedure (with `Read<Procedure>Result` for what it answers), the tables and views to keep in a `Cache`, and a
+// `Find<Table>By<Columns>` for every primary key, unique column and index of a public table, like `spacetime generate` does for the other languages. The generated code
 // uses this library for everything else, so what it contains is only what the module says.
 //
 //     source, ok := GenerateSource(schema_json, {package_name = "game_data", library = "../spacetimedb"}, context.allocator)
@@ -493,6 +493,10 @@ GenerateSource :: proc(schema_json: string, options: GenerateOptions, allocator:
     fmt.sbprintln(&body, "}")
     fmt.sbprintln(&body, "    return st.ConnectionSubscribe(connection, query_set_id, queries[:])\n}\n")
 
+    for table in tables_value.(json.Array) or_else nil {
+        if !jsonTableHidden(table) { emitFinds(&g, &body, table) }
+    }
+
     // the reducers
     reducers_value, _ := jsonField(value, "reducers")
     for reducer in reducers_value.(json.Array) or_else nil {
@@ -604,6 +608,188 @@ emitResult :: proc(g: ^Generator, body: ^strings.Builder, procedure: json.Value)
     fmt.sbprintln(body, "    return value, !st.ReaderFailed(&reader) && st.ReaderLeft(&reader) == 0\n}\n")
 }
 
+// The columns of an index, a unique constraint or a primary key: a list of positions (a direct index names a single one)
+@(private)
+jsonColumns :: proc(value: json.Value, allocator: runtime.Allocator) -> []int {
+    list, is_list := value.(json.Array)
+    if !is_list {
+        columns: []int = make([]int, 1, allocator)
+        columns[0] = jsonInt(value)
+        return columns
+    }
+    columns: []int = make([]int, len(list), allocator)
+    for column, i in list { columns[i] = jsonInt(column) }
+    return columns
+}
+
+// Is every one of `part` in `whole`
+@(private)
+columnsWithin :: proc(part, whole: []int) -> bool {
+    outer: for column in part {
+        for other in whole {
+            if column == other { continue outer }
+        }
+        return false
+    }
+    return len(part) > 0
+}
+
+// Can two values of the type be compared with `!=` (what an index of the server can hold: integers, strings, bools, identities, times and enums)
+@(private)
+canCompare :: proc(g: ^Generator, t: json.Value) -> bool {
+    tag, payload, _ := jsonTag(t)
+    if _, _, _, ok := primitiveType(tag); ok { return true }
+    if odin, _, _, special := specialInline(t); special { return odin != "st.ScheduleAt" }
+    if tag != "Ref" { return false }
+    index: int = jsonInt(payload)
+    if odin, _, _, special := specialType(g, index); special { return odin != "st.ScheduleAt" }
+    if index < 0 || index >= len(g.types) { return false }
+    ref_tag, ref_payload, _ := jsonTag(g.types[index])
+    if ref_tag != "Sum" { return false }
+    variants, _ := jsonField(ref_payload, "variants")
+    for variant in variants.(json.Array) or_else nil {
+        algebraic, _ := jsonField(variant, "algebraic_type")
+        if !isUnit(algebraic) { return false }
+    }
+    return true
+}
+
+// A parameter named after a column must not hide what the body of a lookup uses
+@(private)
+parameterName :: proc(g: ^Generator, element: json.Value, index: int) -> string {
+    name: string = fieldName(g, element, index)
+    switch name {
+    case "cache", "tables", "out", "row", "found", "stored", "reader", "writer", "buffer", "it", "count", "st":
+        return strings.concatenate({name, "_"}, g.allocator)
+    }
+    return name
+}
+
+// The lookups of a table: one for the primary key, every unique column and every index
+@(private)
+emitFinds :: proc(g: ^Generator, body: ^strings.Builder, table: json.Value) {
+    index: int = jsonInt(jsonField(table, "product_type_ref") or_else nil)
+    if index < 0 || index >= len(g.types) { return }
+    _, payload, _ := jsonTag(g.types[index])
+    elements_value, _ := jsonField(payload, "elements")
+    elements: json.Array = elements_value.(json.Array) or_else nil
+
+    unique, sets: [dynamic][]int
+    unique.allocator, sets.allocator = g.allocator, g.allocator
+    key: []int = jsonColumns(jsonField(table, "primary_key") or_else nil, g.allocator)
+    if len(key) > 0 {
+        append(&unique, key)
+        append(&sets, key)
+    }
+    constraints, _ := jsonField(table, "constraints")
+    for constraint in constraints.(json.Array) or_else nil {
+        tag, data, _ := jsonTag(jsonField(constraint, "data") or_else nil)
+        if tag != "Unique" { continue }
+        columns: []int = jsonColumns(jsonField(data, "columns") or_else nil, g.allocator)
+        append(&unique, columns)
+        append(&sets, columns)
+    }
+    indexes, _ := jsonField(table, "indexes")
+    for entry in indexes.(json.Array) or_else nil {
+        _, columns, tagged := jsonTag(jsonField(entry, "algorithm") or_else nil)
+        if tagged { append(&sets, jsonColumns(columns, g.allocator)) }
+    }
+
+    emitted: map[string]bool = make(map[string]bool, g.allocator)
+    for columns in sets {
+        if len(columns) == 0 { continue }
+        is_unique: bool
+        for part in unique {
+            if columnsWithin(part, columns) { is_unique = true }
+        }
+        emitFind(g, body, table, index, elements, columns, is_unique, &emitted)
+    }
+}
+
+@(private)
+emitFind :: proc(g: ^Generator, body: ^strings.Builder, table: json.Value, type_index: int, elements: json.Array, columns: []int, is_unique: bool, emitted: ^map[string]bool) {
+    table_name: string = jsonStr(jsonField(table, "name") or_else nil)
+    name: strings.Builder
+    described: strings.Builder
+    parameters: strings.Builder
+    strings.builder_init(&name, g.allocator)
+    strings.builder_init(&described, g.allocator)
+    strings.builder_init(&parameters, g.allocator)
+    fmt.sbprintf(&name, "Find%sBy", pascal(table_name, g.allocator))
+    last: int
+    for column, i in columns {
+        if column < 0 || column >= len(elements) { return }
+        algebraic, _ := jsonField(elements[column], "algebraic_type")
+        if !canCompare(g, algebraic) { return }
+        column_name: string = fieldName(g, elements[column], column)
+        if i > 0 {
+            strings.write_string(&name, "And")
+            strings.write_string(&described, " and ")
+        }
+        strings.write_string(&name, pascal(column_name, g.allocator))
+        fmt.sbprintf(&described, "`%s`", column_name)
+        fmt.sbprintf(&parameters, ", %s: %s", parameterName(g, elements[column], column), odinType(g, algebraic))
+        last = max(last, column)
+    }
+    proc_name: string = strings.to_string(name)
+    if emitted[proc_name] { return }
+    emitted[proc_name] = true
+
+    row: string = typeName(g, type_index)
+    field: string = identifier(table_name, g.allocator)
+    if is_unique {
+        fmt.sbprintfln(body, "// The row of `%s` with this %s in the cache; its strings point into the cache", table_name, strings.to_string(described))
+        fmt.sbprintfln(body, "%s :: proc(cache: ^st.Cache, tables: Tables%s) -> (row: %s, found: bool) {{", proc_name, strings.to_string(parameters), row)
+    } else {
+        fmt.sbprintfln(body, "// The rows of `%s` with this %s in the cache, as many as `out` holds; their strings point into the cache", table_name, strings.to_string(described))
+        fmt.sbprintfln(body, "%s :: proc(cache: ^st.Cache, tables: Tables%s, out: []%s) -> []%s {{", proc_name, strings.to_string(parameters), row, row)
+    }
+
+    // the cache is indexed by the primary key when that is the start of the row: no other row is read then
+    key: []int = jsonColumns(jsonField(table, "primary_key") or_else nil, g.allocator)
+    key_size: int = keySize(g, table)
+    if key_size > 0 && len(columns) == len(key) && columnsWithin(key, columns) {
+        fmt.sbprintfln(body, "    buffer: [%d]u8", key_size)
+        fmt.sbprintln(body, "    writer: st.Writer = st.WriterMake(buffer[:])")
+        for column in key {
+            algebraic, _ := jsonField(elements[column], "algebraic_type")
+            fmt.sbprintfln(body, "    %s(&writer, %s)", writeProc(g, algebraic), parameterName(g, elements[column], column))
+        }
+        fmt.sbprintfln(body, "    stored: []u8 = st.CacheFind(cache, tables.%s, st.WriterBytes(&writer)) or_return", field)
+        fmt.sbprintln(body, "    reader: st.Reader = st.ReaderMake(stored)")
+        fmt.sbprintfln(body, "    return %sRead(&reader), true\n}}\n", row)
+        return
+    }
+
+    // every row of the table is read up to the last column of the index, and whole only when it matches
+    if !is_unique { fmt.sbprintln(body, "    count: int") }
+    fmt.sbprintfln(body, "    it: st.CacheIterator = {{table = tables.%s}}", field)
+    fmt.sbprintln(body, "    for stored in st.CacheNext(cache, &it) {")
+    if !is_unique { fmt.sbprintln(body, "        if count >= len(out) { break }") }
+    fmt.sbprintln(body, "        reader: st.Reader = st.ReaderMake(stored)")
+    for position in 0 ..= last {
+        algebraic, _ := jsonField(elements[position], "algebraic_type")
+        wanted: bool
+        for column in columns {
+            if column == position { wanted = true }
+        }
+        if wanted {
+            fmt.sbprintfln(body, "        if %s(&reader) != %s {{ continue }}", readProc(g, algebraic), parameterName(g, elements[position], position))
+        } else {
+            fmt.sbprintfln(body, "        _ = %s(&reader)", readProc(g, algebraic))
+        }
+    }
+    fmt.sbprintln(body, "        reader = st.ReaderMake(stored)")
+    if is_unique {
+        fmt.sbprintfln(body, "        return %sRead(&reader), true", row)
+        fmt.sbprintln(body, "    }\n    return\n}\n")
+    } else {
+        fmt.sbprintfln(body, "        out[count] = %sRead(&reader)", row)
+        fmt.sbprintln(body, "        count += 1")
+        fmt.sbprintln(body, "    }\n    return out[:count]\n}\n")
+    }
+}
+
 @(private)
 jsonTableHidden :: proc(table: json.Value) -> bool {
     access, _ := jsonField(table, "table_access")
@@ -688,6 +874,17 @@ test_generator_leaves_out_what_it_cannot_give :: proc(t: ^testing.T) {
     testing.expect(t, strings.contains(source, "CallTryIt ::"), "it can still be called")
     testing.expect(t, !strings.contains(source, "ReadTryItResult"), "no reader that would not compile")
     testing.expect(t, strings.contains(source, "ReadNamesResult :: proc(result: st.ProcedureResult) -> (value: []string, ok: bool)"))
+}
+
+// An index column named like something the lookup uses gets another name; a direct index names its column without a list
+@(test)
+test_generator_lookups_do_not_clash_with_their_columns :: proc(t: ^testing.T) {
+    schema: string = `{"typespace": {"types": [{"Product": {"elements": [{"name": {"some": "count"}, "algebraic_type": {"U32": []}}]}}]},
+        "types": [{"name": {"scope": [], "name": "Tally"}, "ty": 0}], "reducers": [],
+        "tables": [{"name": "tally", "product_type_ref": 0, "primary_key": [], "constraints": [], "indexes": [{"algorithm": {"Direct": 0}}]}]}`
+    source, ok := GenerateSource(schema, {}, context.temp_allocator)
+    testing.expect(t, ok)
+    testing.expect(t, strings.contains(source, "FindTallyByCount :: proc(cache: ^st.Cache, tables: Tables, count_: u32, out: []Tally) -> []Tally"))
 }
 
 @(test)

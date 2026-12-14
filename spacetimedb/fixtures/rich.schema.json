@@ -5,7 +5,7 @@
 {"Sum":{"variants":[{"name":{"some":"circle"},"algebraic_type":{"F32":[]}},{"name":{"some":"nothing"},"algebraic_type":{"Product":{"elements":[]}}}]}},
 {"Product":{"elements":[{"name":{"some":"__timestamp_micros_since_unix_epoch__"},"algebraic_type":{"I64":[]}}]}}
 ]},"tables":[
-{"name":"player","product_type_ref":0,"primary_key":[0],"indexes":[],"constraints":[],"sequences":[],"schedule":{"none":[]},"table_type":{"User":[]},"table_access":{"Public":[]}},
+{"name":"player","product_type_ref":0,"primary_key":[0],"indexes":[{"name":{"some":"player_id_idx_btree"},"accessor_name":{"some":"id"},"algorithm":{"BTree":[0]}},{"name":{"some":"player_name_idx_btree"},"accessor_name":{"some":"name"},"algorithm":{"BTree":[2]}},{"name":{"some":"player_owner_color_idx_btree"},"accessor_name":{"some":"owner_color"},"algorithm":{"BTree":[1,5]}},{"name":{"some":"player_shape_idx_btree"},"accessor_name":{"some":"shape"},"algorithm":{"BTree":[6]}}],"constraints":[{"name":{"some":"player_name_key"},"data":{"Unique":{"columns":[2]}}}],"sequences":[],"schedule":{"none":[]},"table_type":{"User":[]},"table_access":{"Public":[]}},
 {"name":"secret","product_type_ref":0,"primary_key":[],"indexes":[],"constraints":[],"sequences":[],"schedule":{"none":[]},"table_type":{"User":[]},"table_access":{"Private":[]}}
 ],"reducers":[
 {"name":"move_to","params":{"elements":[{"name":{"some":"id"},"algebraic_type":{"U64":[]}},{"name":{"some":"x"},"algebraic_type":{"F32":[]}},{"name":{"some":"tags"},"algebraic_type":{"Array":{"U8":[]}}}]},"lifecycle":{"none":[]}},
