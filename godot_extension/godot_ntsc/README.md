@@ -78,10 +78,10 @@ Measured on a Ryzen 9 9950X with an RTX 2070 SUPER (GPU at 1.7 to 2.0 GHz), medi
 | Look | Compositor 1080p | Compositor 4K | Screen shader 1080p | Screen shader 4K |
 |---|---|---|---|---|
 | clean_crt | 0.25 | 1.1 | 0.23 | 1.0 |
-| crt_aperture_mask | 0.32 | 1.1 | 0.43 | 2.0 |
-| mild_vhs | 0.29 | 1.2 | 0.46 | 2.1 |
-| medium_vhs | 0.29 | 1.2 | 0.49 | 2.3 |
-| dirty_vcr | 0.58 | 2.8 | 0.80 | 3.8 |
+| crt_aperture_mask | 0.29 | 1.1 | 0.44 | 2.1 |
+| mild_vhs | 0.28 | 1.2 | 0.57 | 2.5 |
+| medium_vhs | 0.28 | 1.2 | 0.61 | 2.7 |
+| dirty_vcr | 0.57 | 2.9 | 0.82 | 3.9 |
 | cheap_camcorder | 0.32 | 0.80 | not drawn | not drawn |
 | webcam_glitchy_dataloss | 0.25 | 0.65 | not drawn | not drawn |
 | glitchy_block_video | 0.24 | 0.64 | not drawn | not drawn |
