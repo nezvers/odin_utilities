@@ -20,6 +20,7 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:testing"
+import "core:time"
 import web_build "../web_build"
 
 SPACETIMEDB_VERSION :: "v2.16.1"                  // the release that the library is tested with: the protocol and the module ABI are of this one
@@ -145,12 +146,14 @@ FixturePath :: proc(name: string, root: string = "") -> string {
     return path if os.exists(path) else ""
 }
 
-// Builds a fixture module with cargo (when cargo is there and the module is not built yet): a table and a reducer that the tests of a session publish and call.
+// Builds a fixture module with cargo (when cargo is there and the module is not built or older than its source): a table and a reducer that the tests of a session publish and call.
 SetupFixture :: proc(options: SetupOptions, name: string, root: string = "") -> bool {
     base: string = root if root != "" else SetupRoot()
-    if FixturePath(name, base) != "" { return true }
     source: string = fmt.tprintf("%s/spacetimedb/fixtures/%s", base, name)
+    built_path: string = fmt.tprintf("%s/%s.wasm", ServerBinFolder(base), name)
+    if os.exists(built_path) && !outOfDate(built_path, {source, fmt.tprintf("%s/src", source)}) { return true }
     if !os.exists(source) { return false }
+    os.remove(built_path)       // out of date: a build that fails or cannot run must not leave it in use
     // Rust is only for this test module and for building the server from source: nothing else of the library needs it (the server is a release binary, a module can be written in Odin)
     if !runCommand({"cargo", "--version"}) {
         setupSay(options, fmt.tprintf("no Rust here: the module %s is skipped (the session test runs with the module in Odin, which needs only the Odin compiler)", name))
@@ -219,15 +222,56 @@ SetupServer :: proc(options: SetupOptions = {}, root: string = "") -> bool {
     return os.exists(cli)
 }
 
-// The module written in Odin of `module/example/<name>`, built into bin/<name>-odin.wasm when it is not there (the compiler is the one that runs setup: `odin` in the PATH)
+// Is `built` older than a file it is made of: a file of `folders`, or of a package an Odin file of them imports by a relative path (and so on)
+@(private)
+outOfDate :: proc(built: string, folders: []string) -> bool {
+    info, error := os.stat(built, context.temp_allocator)
+    if error != nil { return true }
+    seen: map[string]bool
+    seen.allocator = context.temp_allocator
+    for folder in folders {
+        if newerIn(folder, info.modification_time, &seen) { return true }
+    }
+    return false
+}
+
+@(private)
+newerIn :: proc(folder: string, since: time.Time, seen: ^map[string]bool) -> bool {
+    full, path_error := os.get_absolute_path(folder, context.temp_allocator)
+    if path_error != nil || full in seen^ { return false }
+    seen[full] = true
+    infos, error := os.read_all_directory_by_path(full, context.temp_allocator)
+    if error != nil { return false }
+    for info in infos {
+        if info.type != .Regular { continue }
+        if time.diff(since, info.modification_time) > 0 { return true }
+        if !strings.has_suffix(info.name, ".odin") { continue }
+        data, read_error := os.read_entire_file(info.fullpath, context.temp_allocator)
+        if read_error != nil { continue }
+        text: string = string(data)
+        for line in strings.split_lines_iterator(&text) {
+            if !strings.has_prefix(line, "import ") { continue }
+            open: int = strings.index(line, "\".")
+            if open < 0 { continue }
+            relative: string = line[open + 1:]
+            end: int = strings.index_byte(relative, '"')
+            if end < 0 { continue }
+            if newerIn(fmt.tprintf("%s/%s", full, relative[:end]), since, seen) { return true }
+        }
+    }
+    return false
+}
+
+// The module written in Odin of `module/example/<name>`, built into bin/<name>-odin.wasm when it is not there or older than its sources (the compiler is the one that runs setup: `odin` in the PATH)
 SetupOdinModule :: proc(options: SetupOptions, name: string, root: string = "") -> bool {
     base: string = root if root != "" else SetupRoot()
     out: string = fmt.tprintf("%s/%s-odin.wasm", ServerBinFolder(base), name)
-    if os.exists(out) { return true }
-    setupSay(options, fmt.tprintf("building the module %s in Odin", name))
-    os.make_directory_all(ServerBinFolder(base))
     package_path: string = fmt.tprintf("%s/spacetimedb/module/example/%s", base, name)
     if !os.exists(package_path) { package_path = fmt.tprintf("%s/spacetimedb/%s/module", base, name) }       // a game: spacetimedb/arena/module
+    if os.exists(out) && !outOfDate(out, {package_path}) { return true }
+    setupSay(options, fmt.tprintf("building the module %s in Odin", name))
+    os.make_directory_all(ServerBinFolder(base))
+    os.remove(out)      // a build that fails must not leave the old module behind as if it were this one
     return BuildModule(package_path, out)
 }
 
@@ -276,4 +320,27 @@ test_every_example_module_compiles :: proc(t: ^testing.T) {
         state, _, errors, error := os.process_exec({command = {"odin", "check", fmt.tprintf("%s%s", #directory, path), "-target:freestanding_wasm32", "-no-entry-point", "-strict-style", "-vet"}}, context.temp_allocator)
         testing.expectf(t, error == nil && state.exit_code == 0, "%s does not compile:\n%s", path, string(errors))
     }
+}
+
+@(test)
+test_a_module_is_rebuilt_when_a_source_or_an_import_is_newer :: proc(t: ^testing.T) {
+    root, error := os.make_directory_temp("", "outofdate_*", context.temp_allocator)
+    testing.expect(t, error == nil)
+    defer os.remove_all(root)
+    built: string = fmt.tprintf("%s/out.wasm", root)
+    app: string = fmt.tprintf("%s/app", root)
+    used: string = fmt.tprintf("%s/used/main.odin", root)
+    os.make_directory(app)
+    os.make_directory(fmt.tprintf("%s/used", root))
+    _ = os.write_entire_file(fmt.tprintf("%s/main.odin", app), "package app\nimport u \"../used\"\n")
+    _ = os.write_entire_file(used, "package used\n")
+    _ = os.write_entire_file(built, "x")
+    now: time.Time = time.now()
+    later: time.Time = time.time_add(now, time.Minute)
+    testing.expect(t, os.change_times(built, later, later) == nil)
+    testing.expect(t, !outOfDate(built, {app}))
+    newer: time.Time = time.time_add(now, 2 * time.Minute)
+    testing.expect(t, os.change_times(used, newer, newer) == nil)
+    testing.expect(t, outOfDate(built, {app}), "an imported package changed")
+    testing.expect(t, outOfDate(fmt.tprintf("%s/none.wasm", root), {app}))
 }
