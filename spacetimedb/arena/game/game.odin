@@ -24,6 +24,8 @@ PLAYER_SPEED :: 120         // units a second: what arena/module moves a player 
 TICK_LAG_MS :: 25           // on average an input waits this long for the next step of the server
 DELAY_GUESS_MS :: 80        // the input delay used until one is measured
 HELD_RUNS :: 32             // changes of direction remembered for the prediction
+SENT_INPUTS :: 16           // inputs whose answer is timed
+REST_SLACK :: 10            // units: while nothing is held a smaller difference to the database is left alone
 
 Phase :: enum u8 {
     CLOSED,
@@ -37,6 +39,12 @@ Phase :: enum u8 {
 HeldRun :: struct {
     seconds: f32,
     dx, dy: i8,
+}
+
+// A direction that was sent and not answered yet
+SentInput :: struct {
+    request: u32,               // of the reducer call, 0: none
+    at: time.Tick,
 }
 
 // Where a player is drawn: it follows the position of the database with a delay, so the 20 steps per second of the server look smooth
@@ -68,9 +76,8 @@ Game :: struct {
     smooth: [PLAYERS_MAX]Smooth,
     input_dx, input_dy: i8,
     sent_dx, sent_dy: i8,
-    input_waiting: bool,                // a direction was sent and our row does not show it yet
-    input_sent: time.Tick,
-    input_delay_ms: f32,                // from sending a direction until our row shows it (there and back through every hop, smoothed), 0: not measured yet
+    sent: [SENT_INPUTS]SentInput,       // by request id
+    input_delay_ms: f32,                // from sending a direction until the database answers, with our row (there and back through every hop, smoothed), 0: not measured yet
     held: [HELD_RUNS]HeldRun,           // what was held lately, a ring: our own player is drawn ahead of the database by it
     held_newest: int,
     error: string,                      // the last refusal of the server (a reducer result) or of the connection
@@ -147,6 +154,7 @@ GamePoll :: proc(game: ^Game) {
             game.phase = .PLAYING
             if game.synced_ms == 0 { game.synced_ms = max(f32(time.duration_milliseconds(time.tick_since(game.opened))), 1) }
         case st.ReducerResult:
+            inputAnswered(game, value.request_id)
             if value.outcome == .ERROR {
                 reader: st.Reader = st.ReaderMake(value.value)
                 game.error = st.ReadString(&reader)
@@ -168,7 +176,6 @@ GamePoll :: proc(game: ^Game) {
         if event.table == game.tables.coin && event.kind == .DELETE { game.picked_up += 1 }
     }
     st.CacheClearEvents(&game.cache)
-    inputArrived(game)
     _ = coins_before
 }
 
@@ -176,22 +183,19 @@ GamePoll :: proc(game: ^Game) {
 GameInput :: proc(game: ^Game, dx: i8, dy: i8) {
     game.input_dx, game.input_dy = dx, dy
     if game.phase != .PLAYING || (dx == game.sent_dx && dy == game.sent_dy) { return }
-    if schema.CallSetInput(&game.connection, dx, dy) != 0 {
-        game.sent_dx, game.sent_dy = dx, dy
-        me, joined := GameMe(game)
-        game.input_waiting = joined && (me.dx != dx || me.dy != dy)      // a row that has it already would answer at once
-        game.input_sent = time.tick_now()
-    }
+    request: u32 = schema.CallSetInput(&game.connection, dx, dy)
+    if request == 0 { return }
+    game.sent_dx, game.sent_dy = dx, dy
+    game.sent[request % SENT_INPUTS] = {request = request, at = time.tick_now()}
 }
 
-// Our row shows the direction that was sent last: that is how long the input took
+// The answer to a reducer call: when it is one of our inputs, that is how long an input takes. By its number, so a quick tap is not timed by the answer to the one before.
 @(private)
-inputArrived :: proc(game: ^Game) {
-    if !game.input_waiting { return }
-    me, joined := GameMe(game)
-    if !joined || me.dx != game.sent_dx || me.dy != game.sent_dy { return }
-    game.input_waiting = false
-    took: f32 = f32(time.duration_milliseconds(time.tick_since(game.input_sent)))
+inputAnswered :: proc(game: ^Game, request: u32) {
+    sent: ^SentInput = &game.sent[request % SENT_INPUTS]
+    if request == 0 || sent.request != request { return }
+    sent.request = 0
+    took: f32 = max(f32(time.duration_milliseconds(time.tick_since(sent.at))), 1)
     game.input_delay_ms = took if game.input_delay_ms == 0 else game.input_delay_ms * 0.7 + took * 0.3
 }
 
@@ -221,6 +225,10 @@ GameSmooth :: proc(game: ^Game, dt: f32) {
             target_x, target_y: f32 = ownTarget(game, player)
             slot.x = clamp(slot.x + f32(game.input_dx) * PLAYER_SPEED * dt, 0, FIELD_WIDTH)
             slot.y = clamp(slot.y + f32(game.input_dy) * PLAYER_SPEED * dt, 0, FIELD_HEIGHT)
+            off_x, off_y: f32 = target_x - slot.x, target_y - slot.y
+            // the database moves in steps, so a tap ends a few units off: pulling the dot there after the key is let go is seen, doing it with the next move is not
+            resting: bool = game.input_dx == 0 && game.input_dy == 0 && off_x * off_x + off_y * off_y < REST_SLACK * REST_SLACK
+            if resting { continue }
             correct: f32 = min(1, dt * 8)
             slot.x += (target_x - slot.x) * correct
             slot.y += (target_y - slot.y) * correct
@@ -297,4 +305,46 @@ test_our_own_player_does_not_wait_for_the_server :: proc(t: ^testing.T) {
         if frame == 1 { testing.expect(t, x > 101, "moves at once") }
         testing.expectf(t, abs(x - wanted) < 8, "frame %d: drawn at %.1f, the key says %.1f", frame, x, wanted)
     }
+}
+
+// A tap the server's steps missed leaves the dot where it was drawn; a real difference (the server did not move us) is still corrected
+@(test)
+test_a_tap_does_not_slide_back :: proc(t: ^testing.T) {
+    game: ^Game = new(Game)
+    defer free(game)
+    game.phase = .PLAYING
+    game.player_count = 1
+    game.players[0] = {id = 1, x = 100, y = 300}
+    game.input_delay_ms = 100
+    DT :: f32(1.0 / 60.0)
+    GameSmooth(game, DT)
+    furthest: f32 = 100
+    for frame in 1 ..= 40 {
+        game.input_dx = 1 if frame <= 4 else 0             // the row never moves
+        GameSmooth(game, DT)
+        x, _ := GamePosition(game, &game.players[0])
+        testing.expectf(t, x >= furthest - 0.01, "frame %d: went back from %.2f to %.2f", frame, furthest, x)
+        furthest = max(furthest, x)
+    }
+    testing.expect(t, furthest > 105 && furthest < 100 + REST_SLACK, "the tap shows")
+    game.players[0].x = 200
+    for _ in 0 ..< 60 { GameSmooth(game, DT) }
+    x, _ := GamePosition(game, &game.players[0])
+    testing.expectf(t, abs(x - 200) <= REST_SLACK, "a big difference is corrected: %.1f", x)
+}
+
+// The delay is timed by the number of the call, so the answer to an older tap does not count for a newer one
+@(test)
+test_an_answer_times_its_own_input :: proc(t: ^testing.T) {
+    game: ^Game = new(Game)
+    defer free(game)
+    old: time.Tick = time.tick_add(time.tick_now(), -200 * time.Millisecond)
+    game.sent[7 % SENT_INPUTS] = {request = 7, at = old}
+    game.sent[8 % SENT_INPUTS] = {request = 8, at = time.tick_now()}
+    inputAnswered(game, 7)
+    testing.expectf(t, game.input_delay_ms >= 200 && game.input_delay_ms < 260, "%.0f ms", game.input_delay_ms)
+    before: f32 = game.input_delay_ms
+    inputAnswered(game, 7)                                  // answered already
+    inputAnswered(game, 7 + SENT_INPUTS)                    // another call in the same place
+    testing.expect_value(t, game.input_delay_ms, before)
 }
