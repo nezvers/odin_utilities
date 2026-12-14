@@ -185,7 +185,17 @@ Module :: struct {
     reducer_count: int,
     types: [MAX_TYPES]TypeDef,
     type_count: int,
-    failed: bool,                   // more tables, reducers, types or columns were added than there is room for
+    failed: bool,                   // something could not be described (see `error`): the publish is refused
+    error: [256]u8,                 // what went wrong first, as the publish says it
+    error_length: int,
+}
+
+// Remembers the first thing that is wrong with the module; `__setup__` tells the database, which refuses the publish with it
+@(private)
+fail :: proc(m: ^Module, parts: ..string) {
+    if m.failed { return }
+    m.failed = true
+    for part in parts { m.error_length += copy(m.error[m.error_length:], part) }
 }
 
 @(private)
@@ -224,7 +234,7 @@ ensureDefined :: proc() {
 // Adds an enum and returns the type of a column that holds one. `name` is how clients know it and has to differ from the other types and from the table names with a capital.
 TypeAddEnum :: proc(m: ^Module, name: string, variants: []string) -> ColumnType {
     if m.type_count >= MAX_TYPES || len(variants) == 0 || len(variants) > MAX_VARIANTS {
-        m.failed = true
+        fail(m, "enum `", name, "`: more types than MAX_TYPES, no variants or more than MAX_VARIANTS")
         return .CUSTOM
     }
     type: ^TypeDef = &m.types[m.type_count]
@@ -237,7 +247,7 @@ TypeAddEnum :: proc(m: ^Module, name: string, variants: []string) -> ColumnType 
 // The same for a struct: its fields are columns, of any column type (an enum or a struct that was added before too)
 TypeAddStruct :: proc(m: ^Module, name: string, fields: []Column) -> ColumnType {
     if m.type_count >= MAX_TYPES || len(fields) > MAX_COLUMNS {
-        m.failed = true
+        fail(m, "struct `", name, "`: more types than MAX_TYPES or more fields than MAX_COLUMNS")
         return .CUSTOM
     }
     type: ^TypeDef = &m.types[m.type_count]
@@ -249,15 +259,31 @@ TypeAddStruct :: proc(m: ^Module, name: string, fields: []Column) -> ColumnType 
 
 // Adds a table. `columns` are its fields in the order of the rows. `public` tables can be subscribed to by clients; a private table is for the module only.
 TableAdd :: proc(m: ^Module, name: string, columns: []Column, public: bool = false, primary_key: int = -1, options: TableOptions = {}) -> Table {
-    if m.table_count >= MAX_TABLES || len(columns) > MAX_COLUMNS {
-        m.failed = true
+    if m.table_count >= MAX_TABLES {
+        fail(m, "table `", name, "`: there are more tables than MAX_TABLES")
+        return {index = -1}
+    }
+    if len(columns) > MAX_COLUMNS {
+        fail(m, "table `", name, "`: more columns than MAX_COLUMNS")
+        return {index = -1}
+    }
+    // a column number that is not there would be read past the columns
+    wrong: bool = primary_key < -1 || primary_key >= len(columns)
+    for column in options.unique { wrong ||= column < 0 || column >= len(columns) }
+    for index in options.indexes {
+        for column in index.columns { wrong ||= column < 0 || column >= len(columns) }
+    }
+    if options.has_auto_increment { wrong ||= options.auto_increment < 0 || options.auto_increment >= len(columns) }
+    if options.schedule_reducer != "" { wrong ||= options.schedule_column < 0 || options.schedule_column >= len(columns) }
+    if wrong {
+        fail(m, "table `", name, "`: a key, index, auto increment or schedule names a column that the table does not have")
         return {index = -1}
     }
     table: ^TableDef = &m.tables[m.table_count]
     table^ = {name = name, public = public, column_count = len(columns), primary_key = primary_key, auto_column = options.auto_increment if options.has_auto_increment else -1}
     table.schedule_reducer, table.schedule_column = options.schedule_reducer, options.schedule_column
     for column, i in columns { table.columns[i] = column }
-    if len(options.unique) > MAX_COLUMNS { m.failed = true }
+    if len(options.unique) > MAX_COLUMNS { fail(m, "table `", name, "`: more unique columns than MAX_COLUMNS") }
     for column in options.unique {
         if table.unique_count < MAX_COLUMNS {
             table.unique[table.unique_count] = u16(column)
@@ -274,8 +300,8 @@ TableAdd :: proc(m: ^Module, name: string, columns: []Column, public: bool = fal
 
 @(private)
 indexAdd :: proc(m: ^Module, table: ^TableDef, columns: []int) {
-    if len(columns) == 0 || len(columns) > MAX_INDEX_COLUMNS || table.index_count >= MAX_INDEXES {
-        m.failed = true
+    if len(columns) == 0 || len(columns) > MAX_INDEX_COLUMNS {
+        fail(m, "table `", table.name, "`: an index has no column or more than MAX_INDEX_COLUMNS")
         return
     }
     for i in 0 ..< table.index_count {
@@ -286,6 +312,10 @@ indexAdd :: proc(m: ^Module, table: ^TableDef, columns: []int) {
             if same { return }
         }
     }
+    if table.index_count >= MAX_INDEXES {
+        fail(m, "table `", table.name, "`: more indexes than MAX_INDEXES")
+        return
+    }
     definition: ^IndexDef = &table.indexes[table.index_count]
     definition^ = {count = len(columns)}
     for column, i in columns { definition.columns[i] = u16(column) }
@@ -295,7 +325,7 @@ indexAdd :: proc(m: ^Module, table: ^TableDef, columns: []int) {
 // Adds a reducer: `parameters` are the fields of its arguments in order (what a client sends is checked against them by the host, the reducer reads them from the Reader)
 ReducerAdd :: proc(m: ^Module, name: string, parameters: []Column, call: ReducerProc, kind: ReducerKind = .NORMAL) {
     if m.reducer_count >= MAX_REDUCERS || len(parameters) > MAX_COLUMNS {
-        m.failed = true
+        fail(m, "reducer `", name, "`: more reducers than MAX_REDUCERS or more parameters than MAX_COLUMNS")
         return
     }
     reducer: ^ReducerDef = &m.reducers[m.reducer_count]
@@ -307,7 +337,7 @@ ReducerAdd :: proc(m: ^Module, name: string, parameters: []Column, call: Reducer
 // Adds the reducer that a scheduled table runs for each of its rows (`TableOptions.schedule_reducer`): the one argument is a whole row of the table, which the reducer reads field by field.
 ReducerAddScheduled :: proc(m: ^Module, name: string, table: Table, call: ReducerProc) {
     if m.reducer_count >= MAX_REDUCERS {
-        m.failed = true
+        fail(m, "reducer `", name, "`: there are more reducers than MAX_REDUCERS")
         return
     }
     m.reducers[m.reducer_count] = {name = name, call = call, scheduled_table = table.index}
@@ -550,9 +580,26 @@ sinkWrite :: proc(sink: BytesSink, bytes: []u8) -> bool {
 __describe_module__ :: proc "c" (sink: BytesSink) {
     context = moduleContext()
     ensureDefined()
+    if module.failed { return }
     writer: bsatn.Writer = bsatn.WriterMake(description_buffer[:])
     describe(&writer)
-    if !bsatn.WriterFailed(&writer) && !module.failed { sinkWrite(sink, bsatn.WriterBytes(&writer)) }
+    if !bsatn.WriterFailed(&writer) { sinkWrite(sink, bsatn.WriterBytes(&writer)) }
+}
+
+// The host runs this when it makes an instance of the module: what is wrong with the description is told here, and the publish is refused with that text
+@(export)
+__setup__ :: proc "c" (error: BytesSink) -> i32 {
+    context = moduleContext()
+    ensureDefined()
+    message: string = string(module.error[:module.error_length])
+    if !module.failed {
+        writer: bsatn.Writer = bsatn.WriterMake(description_buffer[:])
+        describe(&writer)
+        if !bsatn.WriterFailed(&writer) { return 0 }
+        message = "the description of the module is bigger than DESCRIPTION_BUFFER"
+    }
+    sinkWrite(error, transmute([]u8)message)
+    return 1
 }
 
 @(private)

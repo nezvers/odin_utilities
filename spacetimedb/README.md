@@ -114,6 +114,8 @@ spawn :: proc(ctx: ^module.ReducerContext, args: ^bsatn.Reader) -> string {
 ```
 The words of the `st` tag: `key`, `auto`, `unique`, `index`, `schedule=<reducer>`; an index over several columns goes into `TableOptions`. `TableUpdateOf` replaces a row, `bsatn.ReadValue` reads one in a scan. Field types: bool, the integers of a fixed size (not `int`), f32, f64, string, the types of bsatn (Identity, Timestamp, ScheduleAt, ...), enums, structs, slices and `Maybe`.
 
+What the module cannot describe (a tag word that does not exist, a field type that no column can hold, a column number that the table does not have, too many of something) refuses the publish with a text that names it, for example ``table `unit`: field `id` cannot have `kye` in its st tag``.
+
 ## What a module in Odin can do
 Tables with a primary key, unique columns, an auto increment column and btree indexes; identity, timestamp, option and array columns; enums and structs of the module as column and argument types (`TypeAddEnum`, `TypeAddStruct`); a reducer by name, lifecycle reducers and scheduled reducers; reads and deletes by an index, updates by a unique key, deletes by value (`module/example/rich`).
 
