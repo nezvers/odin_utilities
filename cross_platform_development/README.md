@@ -38,6 +38,7 @@ terminal to programs.
 `desktop` looks for the window, input, graphics and sound libraries (by loading them), the programs that compile and link, and the C libraries of Odin's vendor collection (a compiler built from
 source comes without them). Where packages can be installed without a password (a container, root) it installs them itself (pacman, apt-get, dnf); otherwise it shows the command, waits and
 looks again. On a read only system (SteamOS, an ostree system) it says to work in a container. `--check` only lists what is missing. Windows and macOS have these already.
+Odin links with clang, so clang has to be there before any of these tools can be built. Run on Ubuntu 24.04, Fedora 43 and Arch in containers (2026-12-14).
 
 ## Where things are
 
