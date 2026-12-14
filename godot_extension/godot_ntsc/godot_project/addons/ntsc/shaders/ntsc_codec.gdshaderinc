@@ -1,5 +1,5 @@
 // The block codec of the effect (openfx/example_ntsc compression.odin, video1.odin) as compute passes of the compositor, with the same arithmetic. The compositor builds one shader for each of
-// CODEC_BLOCKS (the DCT blocks), CODEC_COLORS (block colours, Video 1), CODEC_UPSAMPLE (the colour interpolated back) and CODEC_DEBLOCK.
+// CODEC_BLOCKS (the DCT blocks), CODEC_COLORS (block colours, Video 1), CODEC_ERRORS (the bit errors, on the decoded blocks of the first coding), CODEC_UPSAMPLE (the colour interpolated back) and CODEC_DEBLOCK.
 // For a fixed bitrate or a bitrate limit three passes run before the coding: CODEC_DETAIL (how much there is to code), CODEC_COUNT (with CODEC_BLOCKS: the sizes of the transformed values,
 // only for the limit) and CODEC_SOLVE (one group: how much coarser the steps get).
 // It works on the small capture picture when the look downscales (ntsc_camera.gdshaderinc makes it). Pictures are encoded RGB, left unclamped between passes.
@@ -11,7 +11,7 @@ layout(rgba16f, set = 0, binding = 1) uniform restrict writeonly image2D target_
 #endif
 layout(set = 0, binding = 2, std430) restrict readonly buffer Codec { float c[]; };
 // `axis`: of the deblocking; for the blocks: 1 when the texture written to still holds the picture of the frame before
-#if !defined(CODEC_UPSAMPLE)
+#if !defined(CODEC_UPSAMPLE) && !defined(CODEC_ERRORS)
 // the detail of the picture in quarters of a code value, the transformed values by their size against their step, and what the steps are multiplied by
 layout(set = 0, binding = 3, std430) restrict buffer Rate { uint detail; uint bins[224]; float coarse; };
 #endif
@@ -539,5 +539,68 @@ void main() {
 		}
 	}
 	coarse = found;
+}
+#endif
+
+#ifdef CODEC_ERRORS
+// The changes of the row of macroblocks a pixel is in, walked from the last to the first: a moved row sends the pixel to where it came from, and what was added there before it moved comes along.
+// (The exact effect clips the brightness after every change, here once at the end.)
+void main() {
+	ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+	if (pixel.x >= int(push.size.x) || pixel.y >= int(push.size.y)) {
+		return;
+	}
+	int n = int(c[1]);
+	ivec2 cell = ivec2(int(c[2]), int(c[3]));
+	int side = int(c[10]);
+	int start = int(c[15]);
+	int rows = (int(c[59]) + side - 1) / side;
+	int row = pixel.y / side;
+	int cols = int(c[9]);
+	// a lost block shows what the decoder shows instead, errors or none
+	bool lost = false;
+	if (cols > 0) {
+		ivec2 block = pixel / side;
+		lost = c[64 + 3 * n * n + block.y * cols + block.x] > 0.0;
+	}
+	int x = pixel.x;
+	vec3 delta = vec3(0.0);
+	int from = lost ? 0 : int(c[start + row]);
+	int to = lost ? 0 : int(c[start + row + 1]);
+	for (int i = to - 1; i >= from; i--) {
+		int at = start + rows + 1 + i * 8;
+		int kind = int(c[at]);
+		int left = int(c[at + 1]);
+		if (kind == 2) {
+			if (x >= left) {
+				x -= int(c[at + 7]);
+			}
+			continue;
+		}
+		int plane = int(c[at + 4]);
+		float value = 0.0;
+		if (kind == 1) {
+			value = x >= left ? c[at + 3] : 0.0;
+		} else {
+			ivec2 size_of = plane > 0 ? cell : ivec2(1);
+			ivec2 d = ivec2(x - left, pixel.y - int(c[at + 2]));
+			if (d.x >= 0 && d.y >= 0 && d.x < n * size_of.x && d.y < n * size_of.y) {
+				value = c[64 + int(c[at + 6]) * n + d.y / size_of.y] * c[64 + int(c[at + 5]) * n + d.x / size_of.x] * c[at + 3];
+			}
+		}
+		delta += vec3(plane == 0 ? value : 0.0, plane == 1 ? value : 0.0, plane == 2 ? value : 0.0);
+	}
+	vec3 rgb = texelFetch(source_texture, ivec2(x, pixel.y), 0).rgb;
+	if (delta != vec3(0.0)) {
+		vec3 yiq = codec_yiq(rgb);
+		yiq.x = delta.x != 0.0 ? clamp(yiq.x + delta.x / 255.0, 0.0, 1.0) : yiq.x;
+		// the colour planes of the codec are Cb and Cr
+		float db = 1.772 * delta.y / 255.0;
+		float dr = 1.402 * delta.z / 255.0;
+		float dg = -(0.299 * dr + 0.114 * db) / 0.587;
+		yiq.yz += codec_yiq(vec3(dr, dg, db)).yz;
+		rgb = codec_rgb(yiq);
+	}
+	imageStore(target_image, pixel, vec4(rgb, 1.0));
 }
 #endif

@@ -381,12 +381,12 @@ ProcessorCapture :: proc(processor: ^Processor, width, height, frame: int, sourc
     return ntsc.CaptureGpuData(ProcessorSettings(processor), width, height, frame, source_rate, out)
 }
 
-// The numbers `ProcessorCompression` writes for a picture of this size, 0 when the look has no codec
-ProcessorCompressionFloats :: proc(processor: ^Processor, width, height: int) -> int {
+// The numbers `ProcessorCompression` writes for a frame of this size, 0 when the look has no codec
+ProcessorCompressionFloats :: proc(processor: ^Processor, width, height, frame: int) -> int {
     settings: ^ntsc.Settings = ProcessorSettings(processor)
     if !settings.compression.enabled || width <= 0 || height <= 0 { return 0 }
     cw, ch, _ := ntsc.CaptureSize(settings, width, height)
-    return ntsc.CompGpuFloats(settings.compression, cw, ch)
+    return ntsc.CompGpuFloats(settings.compression, frame, cw, ch)
 }
 
 // The codec of a frame for the compute shaders of the compositor (ntsc.CompGpuData). As in the exact effect, the codec works on the small picture of the downscale (ntsc.CaptureSize), whose size
@@ -576,9 +576,9 @@ test_the_codec_works_on_the_small_picture_of_the_downscale :: proc(t: ^testing.T
     defer free(processor)
     ProcessorInit(processor, 1)
     defer ProcessorDestroy(processor)
-    testing.expect_value(t, ProcessorCompressionFloats(processor, 640, 480), 0)
+    testing.expect_value(t, ProcessorCompressionFloats(processor, 640, 480, 3), 0)
     testing.expect(t, ProcessorStageSet(processor, "compression", true) && ProcessorStageSet(processor, "resolution", true) && ProcessorSet(processor, "resolution_width", 320))
-    data: []f32 = make([]f32, ProcessorCompressionFloats(processor, 1280, 960), context.temp_allocator)
+    data: []f32 = make([]f32, ProcessorCompressionFloats(processor, 1280, 960, 3), context.temp_allocator)
     ProcessorCompression(processor, 1280, 960, 3, data)
     testing.expect(t, data[58] == 320 && data[59] == 240, "the capture picture")
 }

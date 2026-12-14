@@ -56,7 +56,7 @@ All of them can also be set up in the inspector. In your own project copy `addon
 | Signal | `use_signal` | yes | the filters of the signal (blur, ringing, colour strength, bleed and delay: measured from the exact effect), noise, snow, edge wave, head switch, tracking noise |
 | Tape | `use_tape` | yes | the NTSCRT deck: blur, damage, shifted rows, its grain (per pixel, ripple, colour streaks), dashes. Which rows are hit is computed on the CPU by the same code as the exact effect |
 | TV | `use_tv` | yes | vertical and horizontal hold (both models), flagging, hum bars, tearing: the rows are computed on the CPU by the same code as the exact effect |
-| Compression | `use_compression` | compositor only | the block codec (DCT blocks of 4, 8 or 16, or the block colours of Video 1), subsampled colour, deblocking, generations, lost blocks, fixed bitrate and bitrate limit. Left out: bit errors, keyframes and datamosh (every frame is coded on its own, so the limit gives each its share and the Buffer is idle) |
+| Compression | `use_compression` | compositor only | the block codec (DCT blocks of 4, 8 or 16, or the block colours of Video 1), subsampled colour, deblocking, generations, lost blocks, bit errors, fixed bitrate and bitrate limit. Left out: keyframes and datamosh (every frame is coded on its own, so the limit gives each its share and the Buffer is idle) |
 | Resolution | `use_resolution` | yes | square pixels of a small picture |
 | CRT | `use_crt` | yes | scanlines, mask, curvature |
 | Glow | `use_glow` | yes | four more samples a pixel |

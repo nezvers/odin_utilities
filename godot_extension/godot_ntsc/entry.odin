@@ -76,7 +76,7 @@ processor_methods := [?]ge.Method{
     {"compression_data", {.INT, .INT, .INT}, .PACKED_FLOAT32S, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
         processor: ^Processor = processorOf(instance)
         width, height: int = clamp(int(a[0].number), 0, MAX_SIZE), clamp(int(a[1].number), 0, MAX_SIZE)
-        data: []f32 = make([]f32, ProcessorCompressionFloats(processor, width, height), context.temp_allocator)
+        data: []f32 = make([]f32, ProcessorCompressionFloats(processor, width, height, int(a[2].number)), context.temp_allocator)
         if len(data) > 0 { ProcessorCompression(processor, width, height, int(a[2].number), data) }
         return {kind = .PACKED_FLOAT32S, floats32 = data}
     }},

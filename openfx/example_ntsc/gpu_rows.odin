@@ -144,14 +144,56 @@ TvGpuRows :: proc(settings: ^Settings, frame, height, rows: int, out: []f32, str
 // With [60] or [61] set the renderer measures the picture, finds how much coarser (or finer) the steps get and rounds them itself: they are sent unrounded.
 // then the basis of the transform (t[u][x] at u * n + x), the quantiser steps of the luma and of the colour (v * n + u), and one number for every block that can be lost, row by row:
 // 0 it arrived, else 1 + the first row of the run of lost blocks above it (for the stretched concealment).
-// Left out: bit errors and what needs earlier frames (keyframes, datamosh). Every frame is coded on its own, so the limit gives it exactly its share (the buffer is idle).
+// Left out: what needs earlier frames (keyframes, datamosh). Every frame is coded on its own, so the limit gives it exactly its share (the buffer is idle).
 COMP_GPU_HEADER :: 64
 COMP_GPU_PASSES :: 21
 
-// The numbers `CompGpuData` writes for a picture of this size
-CompGpuFloats :: proc(comp: Compression, width, height: int) -> int {
+// Numbers of one change of a bit error: kind, first pixel (x, y), amount, plane, the wrong coefficient (u, v), shift. A coefficient's amount has the gain of its block size in it.
+COMP_GPU_ERROR_FLOATS :: 8
+
+// The numbers `CompGpuData` writes for a frame of this size
+CompGpuFloats :: proc(comp: Compression, frame, width, height: int) -> int {
     cols, rows := compGpuLostSize(comp, width, height)
-    return COMP_GPU_HEADER + 3 * comp.block * comp.block + cols * rows
+    total: int = COMP_GPU_HEADER + 3 * comp.block * comp.block + cols * rows
+    if comp.bit_errors > 0 {
+        count: CompGpuErrors = {comp = comp, height = height}
+        compErrorsEach(comp, frame, width, height, &count, compGpuError)
+        total += compGpuErrorRows(comp, height) + 1
+        for n in count.used[:compGpuErrorRows(comp, height)] { total += n * COMP_GPU_ERROR_FLOATS }
+    }
+    return total
+}
+
+@(private="file")
+compGpuErrorRows :: proc(comp: Compression, height: int) -> int {
+    size: int = errorBlock(comp)
+    return min((height + size - 1) / size, COMP_MB_COLS_MAX)
+}
+
+@(private="file")
+CompGpuErrors :: struct {
+    comp: Compression,
+    height: int,
+    used: [COMP_MB_COLS_MAX]int,            // changes of every row of macroblocks
+    at: [COMP_MB_COLS_MAX]int,              // where the next one of the row goes, when they are written
+    out: []f32,
+}
+
+// One error into the lists of the rows of macroblocks it changes (only counted while there is nowhere to write)
+@(private="file")
+compGpuError :: proc(user: rawptr, error: CompError) {
+    errors: ^CompGpuErrors = cast(^CompGpuErrors)user
+    rows: int = compGpuErrorRows(errors.comp, errors.height)
+    last: int = rows if error.kind == .LEVEL && error.to_end else min(error.my + 1, rows)
+    for row in error.my ..< last {
+        errors.used[row] += 1
+        if errors.out == nil { continue }
+        o: []f32 = errors.out[errors.at[row]:][:COMP_GPU_ERROR_FLOATS]
+        errors.at[row] += COMP_GPU_ERROR_FLOATS
+        gain: f32 = f32(errors.comp.block) / 8 if error.kind == .COEFFICIENT else 1
+        o[0], o[1], o[2], o[3] = f32(int(error.kind)), f32(error.x if row == error.my || error.kind != .LEVEL else 0), f32(error.y), error.amount * gain
+        o[4], o[5], o[6], o[7] = f32(error.plane), f32(error.u), f32(error.v), f32(error.shift)
+    }
 }
 
 @(private="file")
@@ -163,7 +205,7 @@ compGpuLostSize :: proc(comp: Compression, width, height: int) -> (cols, rows: i
 }
 
 CompGpuData :: proc(comp: Compression, frame, width, height: int, out: []f32) {
-    assert(width > 0 && height > 0 && len(out) >= CompGpuFloats(comp, width, height), "the data does not fit")
+    assert(width > 0 && height > 0 && len(out) >= CompGpuFloats(comp, frame, width, height), "the data does not fit")
     n: int = comp.block
     cw, ch: int = compCell(comp.chroma)
     for &v in out[:COMP_GPU_HEADER] { v = 0 }
@@ -200,6 +242,26 @@ CompGpuData :: proc(comp: Compression, frame, width, height: int, out: []f32) {
         }
     }
     lost_map: []f32 = out[COMP_GPU_HEADER + 3 * n * n:][:cols * rows]
+    // [15] where the bit errors start (0: none): for every row of macroblocks the number of the changes before it (one more number for the end), then the changes
+    if comp.bit_errors > 0 {
+        start: int = COMP_GPU_HEADER + 3 * n * n + cols * rows
+        errors: CompGpuErrors = {comp = comp, height = height}
+        compErrorsEach(comp, frame, width, height, &errors, compGpuError)
+        count: int = compGpuErrorRows(comp, height)
+        first: []f32 = out[start:][:count + 1]
+        base: int = start + count + 1
+        total: int
+        for row in 0 ..< count {
+            first[row] = f32(total)
+            errors.at[row] = base + total * COMP_GPU_ERROR_FLOATS
+            total += errors.used[row]
+        }
+        first[count] = f32(total)
+        errors.out = out
+        errors.used = {}
+        compErrorsEach(comp, frame, width, height, &errors, compGpuError)
+        out[15] = f32(start)
+    }
     lost: [COMP_MB_COLS_MAX]bool
     top: [COMP_MB_COLS_MAX]i32
     for my in 0 ..< rows {
@@ -217,7 +279,7 @@ CompGpuData :: proc(comp: Compression, frame, width, height: int, out: []f32) {
 //   [0] [1] width and height of the small picture   [2] 1: the camera is on   [3] [4] aliasing: share and detail boost of the point samples   [5] one chip sensor   [6] one field only
 //   [7] the source frame the camera holds (a camera slower than the source takes a new one less often)   [8] noise  [9] low light  [10] noise reduction  [11] smear  [12] CCD response
 //   [13] white balance  [14] tint  [15] saturation  [16] sharpening  [17] width of its halo in pixels  [18] the frame (moves the grain)   [19] 1: the camera is slower than the source (the renderer keeps its picture while [7] stays)
-// Left out: the one chip sensor's colour mosaic and weaving or blending of interlaced fields.
+//   [20] the sensor (0 three chips, 1 mosaic, 2 camcorder)   [21] the fields of an interlaced camera (CameraFields)
 CAPTURE_GPU_FLOATS :: 24
 
 // False when neither camera nor codec is on. `source_rate` is the frames a second of what is filmed.
@@ -300,7 +362,7 @@ test_the_codec_data_marks_the_blocks_the_loss_pass_loses :: proc(t: ^testing.T) 
     storage: []f32 = make([]f32, 4 * width * height, context.temp_allocator)
     picture: Rows = {width = width, count = height, y = storage[0:width * height], i = storage[width * height:2 * width * height], q = storage[2 * width * height:3 * width * height], scratch = storage[3 * width * height:]}
     data: [COMP_GPU_HEADER + 3 * 64 + 10 * 8]f32
-    testing.expect_value(t, CompGpuFloats(comp, width, height), len(data))
+    testing.expect_value(t, CompGpuFloats(comp, 3, width, height), len(data))
     ctx: Context = {frame = 3, capture = 3}
     for &v in picture.y { v = 0.9 }
     passCompLoss(&ctx, picture, &picture, comp, 0)
@@ -317,6 +379,32 @@ test_the_codec_data_marks_the_blocks_the_loss_pass_loses :: proc(t: ^testing.T) 
     testing.expect(t, lost > 0)
     testing.expect_value(t, data[1], f32(8))
     testing.expect_value(t, data[COMP_GPU_HEADER + 64], max(1, math.round(16 * compTableScale(comp.quality))))
+}
+
+@(test)
+test_the_codec_data_lists_the_bit_errors_of_every_row_of_macroblocks :: proc(t: ^testing.T) {
+    width, height :: 160, 128
+    comp: Compression = SettingsDefault().compression
+    comp.enabled, comp.block, comp.chroma, comp.bit_errors = true, 8, .FULL, 1
+    rows :: 8
+    for frame in 0 ..< 200 {
+        data: []f32 = make([]f32, CompGpuFloats(comp, frame, width, height), context.temp_allocator)
+        CompGpuData(comp, frame, width, height, data)
+        start: int = int(data[15])
+        testing.expect_value(t, start, COMP_GPU_HEADER + 3 * 64)
+        total: int = int(data[start + rows])
+        testing.expect_value(t, len(data), start + rows + 1 + total * COMP_GPU_ERROR_FLOATS)
+        for row in 0 ..< rows {
+            for i in int(data[start + row]) ..< int(data[start + row + 1]) {
+                o: []f32 = data[start + rows + 1 + i * COMP_GPU_ERROR_FLOATS:][:COMP_GPU_ERROR_FLOATS]
+                kind: CompErrorKind = CompErrorKind(int(o[0]))
+                testing.expect(t, kind >= .COEFFICIENT && kind <= .SHIFT && o[1] >= 0 && o[1] < width)
+                // a wrong coefficient and a moved row stay in their row of macroblocks, a level error may come from above
+                if kind != .LEVEL { testing.expectf(t, int(o[2]) / 16 == row, "%v at line %v in row %v", kind, o[2], row) }
+                if kind == .LEVEL { testing.expect(t, int(o[2]) / 16 <= row && (o[1] == 0 || int(o[2]) / 16 == row)) }
+            }
+        }
+    }
 }
 
 @(test)
