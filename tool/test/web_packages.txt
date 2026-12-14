@@ -120,6 +120,7 @@ spacetimedb/arena/module
 spacetimedb/arena/session
 spacetimedb/bsatn
 spacetimedb/fixtures/flawed-odin
+spacetimedb/fixtures/rekeyed-odin
 spacetimedb/module
 spacetimedb/module/example/auth
 spacetimedb/module/example/basic
