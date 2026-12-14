@@ -56,7 +56,7 @@ All of them can also be set up in the inspector. In your own project copy `addon
 | Signal | `use_signal` | yes | the filters of the signal (blur, ringing, colour strength, bleed and delay: measured from the exact effect), noise, snow, edge wave, head switch, tracking noise |
 | Tape | `use_tape` | yes | the NTSCRT deck: blur, damage, shifted rows, its grain (per pixel, ripple, colour streaks), dashes. Which rows are hit is computed on the CPU by the same code as the exact effect |
 | TV | `use_tv` | yes | vertical and horizontal hold (both models), flagging, hum bars, tearing: the rows are computed on the CPU by the same code as the exact effect |
-| Compression | `use_compression` | compositor only | the block codec (DCT blocks of 4, 8 or 16, or the block colours of Video 1), subsampled colour, deblocking, generations, lost blocks, bit errors, fixed bitrate and bitrate limit. Left out: keyframes and datamosh (every frame is coded on its own, so the limit gives each its share and the Buffer is idle) |
+| Compression | `use_compression` | compositor only | the block codec (DCT blocks of 4, 8 or 16, or the block colours of Video 1), subsampled colour, deblocking, generations, lost blocks, bit errors, fixed bitrate and bitrate limit, keyframes with datamosh, added motion and lost blocks that stay (the decoder's error is carried from the rendered frame before, not replayed from the keyframe: no cap on the interval, and it starts over after a jump in the frame number). Left out: the Buffer of the bitrate limit (every frame gets its share) |
 | Resolution | `use_resolution` | yes | square pixels of a small picture |
 | CRT | `use_crt` | yes | scanlines, mask, curvature |
 | Glow | `use_glow` | yes | four more samples a pixel |
@@ -69,7 +69,7 @@ All of them can also be set up in the inspector. In your own project copy `addon
 
 Select an `NtscLook` in the inspector: **Controls** lists every control of the effect, a section for each part, as a slider, checkbox or list of choices. A row shows what the look says. A change is kept in `overrides` (only that is saved with the resource), the revert arrow of a row takes it out again, and **Reset controls** takes out all. A part the look does not have is switched on with its own checkbox (the first of its section); a stage switch that is off still wins.
 
-From code: `look.overrides = {"vcr_wear": 0.4}`, or one at a time `look.set("controls/vcr/vcr_wear", 0.4)`. `look.control_list()` names them all. Keyframed animation and datamosh are not applied by any of these ways.
+From code: `look.overrides = {"vcr_wear": 0.4}`, or one at a time `look.set("controls/vcr/vcr_wear", 0.4)`. `look.control_list()` names them all. Keyframed animation is not applied by any of these ways; keyframes and datamosh of the compression only by the compositor (`process_image` codes every picture alone).
 
 ## What it costs
 
@@ -100,6 +100,7 @@ Measured on a Ryzen 9 9950X with an RTX 2070 SUPER (GPU at 1.7 to 2.0 GHz), medi
 | compression, no downscale (works at 1280 across) | 0.50 | 0.95 |
 | compression with a fixed bitrate, no downscale | 0.52 | 1.0 |
 | compression with a bitrate limit, no downscale | 0.95 | 1.5 |
+| compression with keyframes and datamosh, no downscale | 0.74 | 1.24 |
 | compression, block colours, no downscale | 0.21 | 0.65 |
 | camera, downscaled to 320 | 0.20 | 0.58 |
 | camera, no downscale (works at 1280 across) | 0.90 | 1.3 |

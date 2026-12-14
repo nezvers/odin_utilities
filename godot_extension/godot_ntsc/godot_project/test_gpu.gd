@@ -126,6 +126,76 @@ func _moving(speed: int) -> Image:
 	return image
 
 
+# Source frame `frame` drawn by the compositor
+func _at(frame: int) -> Image:
+	_look.frame = frame
+	return await _grab()
+
+
+# What the codec carries from frame to frame (keyframes a second apart, 30 frames): a thrown away keyframe, added motion, lost blocks
+func _carried_errors() -> void:
+	var held := _look.frame
+	_effect.enabled = true
+	_screen.visible = false
+	var codec := {"ntsc_signal": 0, "use_field": 3, "compression": 1, "compression_quality": 0.95, "compression_keyframes": 1.0}
+	var material: StandardMaterial3D = _quad.material_override
+	var first := material.albedo_texture
+	var other := first.get_image()
+	if other.is_compressed():
+		other.decompress()
+	other.flip_y()
+	var flipped := ImageTexture.create_from_image(other)
+	# the picture changes on a keyframe: thrown away, the old one stays, moved by what the new one suggests; received, the new one is there
+	for dropped in [1, 0]:
+		_look.overrides = codec.merged({"compression_datamosh": dropped})
+		material.albedo_texture = first
+		await _at(28)
+		var before := await _at(29)
+		material.albedo_texture = flipped
+		var after := await _at(30)
+		_look.overrides = codec
+		var right := await _at(0)
+		var to_old := _difference(after, before)
+		var to_new := _difference(after, right)
+		after.save_png(_out + "datamosh_%d.png" % dropped)
+		print("%-20s to the old picture %5.2f, to the new one %5.2f" % ["datamosh" if dropped == 1 else "keyframe", to_old, to_new])
+		if dropped == 1:
+			check(to_old < to_new * 0.5, "a thrown away keyframe leaves the old picture")
+		else:
+			check(to_new < 1.0, "a keyframe that arrives shows the new picture")
+	material.albedo_texture = first
+	# added motion: a pan of 8 pixels a frame (half of a fortieth of the width) that nothing corrects until the next keyframe
+	_look.overrides = codec.merged({"compression_mosh_motion": 1, "compression_mosh_speed": 0.5})
+	var still := await _at(30)
+	var panned: Image
+	for frame in [31, 32, 33, 34]:
+		panned = await _at(frame)
+	panned.save_png(_out + "added_pan.png")
+	var moved := _edge(panned, SIZE.y / 4) - _edge(still, SIZE.y / 4)
+	var repaired := _difference(await _at(60), still)
+	print("%-20s moved %d pixels after 4 frames, %5.2f from the still picture after the keyframe" % ["added_pan", moved, repaired])
+	check(moved == 32, "added motion moves the picture: %d" % moved)
+	check(repaired < 0.5, "the next keyframe repairs it")
+	# a block lost in one frame stays wrong in the next ones, until a keyframe: with the pictures changing, the old one is left there
+	var rest: Array[float] = []
+	for keyframes in [1.0, 0.0]:
+		_look.overrides = codec.merged({"compression_keyframes": keyframes, "compression_loss": 0.6}, true)
+		material.albedo_texture = first
+		await _at(30)
+		material.albedo_texture = flipped
+		for frame in [31, 32, 33]:
+			await _at(frame)
+		var shown := await _at(34)
+		_look.overrides = codec.merged({"compression_keyframes": 0.0}, true)
+		rest.append(_difference(shown, await _at(34)))
+		shown.save_png(_out + "lost_%d.png" % int(keyframes))
+	print("%-20s from the clean picture four frames after a change: carried %5.2f, every frame alone %5.2f" % ["lost_carried", rest[0], rest[1]])
+	check(rest[0] > rest[1] * 1.3, "lost blocks are carried to the next frames")
+	material.albedo_texture = first
+	_look.overrides = {}
+	_look.frame = held
+
+
 # Where the first colour bar ends on a row
 func _edge(image: Image, y: int) -> int:
 	var first := image.get_pixel(20, y)
@@ -263,6 +333,8 @@ func _run(picture: Image) -> void:
 		if not part[3]:
 			check(_difference(shaded, exact) < part[2], "%s: the screen shader too" % part[0])
 	_look.sharp_capture = false
+	if _compositing:
+		await _carried_errors()
 	# the camera, without its grain (that only matches in strength): at the picture's own size and on the capture picture
 	var camera_parts := [
 		["camera_exposure", {"camera": 1, "camera_response": 0.8, "camera_white_balance": 0.4, "camera_tint": -0.3, "camera_saturation": 1.4}, 1.5],

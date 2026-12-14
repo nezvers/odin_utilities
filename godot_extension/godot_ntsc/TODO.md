@@ -6,7 +6,8 @@
 - [x] The GPU scenes run on the chosen display only (`godot_extension/tool/window_test`)
 - [x] The sharp shrink of the exact effect as a switch (`sharp_capture`)
 - [x] (low) The bit errors of the compression in the compositor
-- [ ] (low) Compression left out on the GPU: keyframes and datamosh (and with them the buffer of the limit)
+- [x] (low) Keyframes, datamosh, added motion and carried lost blocks of the compression in the compositor
+- [ ] (low) The buffer of the bitrate limit on the GPU (every frame gets its share now)
 - [ ] (low) Camera and compression in the screen shader and Compatibility renderer (needs passes through viewports)
 - [x] The camera stage on the GPU (compositor only)
 - [x] (low) The camera's colour mosaic and grain of a one chip sensor and its woven and blended interlaced fields in the compositor
@@ -28,4 +29,4 @@
 - [ ] (low) `process_image` on a thread, so a photo mode does not stop the frame
 - [ ] (low) Build and try on Linux and macOS
 - [ ] (later) Web export (the extension would have to be built for wasm)
-- [ ] (later) Keyframed looks and datamosh
+- [ ] (later) Keyframed looks; keyframes and datamosh in `process_image` (they need the pictures before)

@@ -463,7 +463,6 @@ sourceRate :: proc(effect: ofx.OfxImageEffectHandle) -> f64 {
 }
 
 // Whether the compression has errors that persist from frame to frame (so the replay of the frames since the keyframe is needed)
-@(private="file")
 moshWanted :: proc(comp: Compression, interval: int) -> bool {
     lost: bool = comp.loss > 0 && comp.concealment == .LAST_PICTURE
     return comp.enabled && interval > 0 && (comp.datamosh > 0 || (comp.motion != .NONE && comp.motion_speed != 0) || lost)

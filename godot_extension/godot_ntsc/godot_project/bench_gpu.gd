@@ -23,6 +23,8 @@ const SETS := [
 	["bit limit at 1280", ["use_compression"], {"compression": 1, "compression_quality": 0.9, "compression_loss": 0.15, "compression_bitrate": 0.4}],
 	["no limit at 1280", ["use_compression"], {"compression": 1, "compression_quality": 0.9, "compression_loss": 0.15}],
 	["block colours 1280", ["use_compression"], {"compression": 1, "compression_codec": 1}],
+	# keyframes and datamosh: the vectors and the carried error are worked out for every new source frame, here every measured one
+	["datamosh at 1280", ["use_compression"], {"compression": 1, "compression_quality": 0.25, "compression_loss": 0.15, "compression_keyframes": 2.0, "compression_datamosh": 0.5}],
 	["camera at 1280", ["use_camera"], {"camera": 1, "camera_reduction": 0.5, "camera_sharpen": 0.8, "camera_response": 0.6, "camera_noise": 0.3}],
 	["camera at 320", ["use_camera", "use_resolution"], {"camera": 1, "camera_reduction": 0.5, "camera_sharpen": 0.8, "camera_response": 0.6, "camera_noise": 0.3, "resolution_width": 320, "resolution_aliasing": 0.8}],
 	["everything", ["use_signal", "use_tape", "use_resolution", "use_crt", "use_glow", "use_tv"]],
@@ -114,6 +116,8 @@ func _sample(compositing: bool, screening: bool) -> Array:
 	var whole: Array[float] = []
 	var own: Array[float] = []
 	for k in FRAMES:
+		if not _look.animate:
+			_look.frame += 1
 		await RenderingServer.frame_post_draw
 		whole.append(RenderingServer.viewport_get_measured_render_time_gpu(_viewport.get_viewport_rid()))
 		own.append(_effect.gpu_milliseconds)
@@ -154,7 +158,9 @@ func _run() -> void:
 			_look.overrides = overrides
 			for stage in STAGES:
 				_look.set(stage, entry[1].has(stage))
+			_look.animate = not overrides.has("compression_keyframes")
 			await _measure(entry[0])
+		_look.animate = true
 		print("--- %d x %d: the looks" % [size.x, size.y])
 		_look.overrides = {}
 		for stage in STAGES:
