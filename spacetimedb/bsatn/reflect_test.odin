@@ -90,6 +90,58 @@ test_a_value_is_written_as_its_parts :: proc(t: ^testing.T) {
     testing.expect_value(t, string(WriterBytes(&writer)), string(WriterBytes(&other)))
 }
 
+@(private = "file")
+Empty :: struct {}
+
+@(private = "file")
+Label :: distinct string
+
+@(private = "file")
+Shape :: union #no_nil {
+    Empty,
+    Position,
+    Label,
+}
+
+@(test)
+test_a_union_is_the_place_of_its_variant_and_the_value :: proc(t: ^testing.T) {
+    shapes: []Shape = {Empty{}, Position{1, 2}, Label("hi")}
+    by_type, by_hand: [64]u8
+    writer: Writer = WriterMake(by_type[:])
+    WriteValue(&writer, shapes)
+    other: Writer = WriterMake(by_hand[:])
+    WriteLength(&other, 3)
+    WriteTag(&other, 0)
+    WriteTag(&other, 1)
+    WriteF32(&other, 1)
+    WriteF32(&other, 2)
+    WriteTag(&other, 2)
+    WriteString(&other, "hi")
+    testing.expect_value(t, string(WriterBytes(&writer)), string(WriterBytes(&other)))
+
+    reader: Reader = ReaderMake(WriterBytes(&writer))
+    read: []Shape
+    context.allocator = context.temp_allocator
+    testing.expect(t, ReadValue(&reader, &read) && ReaderLeft(&reader) == 0)
+    testing.expect(t, len(read) == 3)
+    _, is_empty := read[0].(Empty)
+    position, is_position := read[1].(Position)
+    label, is_label := read[2].(Label)
+    testing.expect(t, is_empty && is_position && position == {1, 2} && is_label && label == "hi")
+
+    bad: [1]u8 = {3}
+    reader = ReaderMake(bad[:])
+    shape: Shape
+    testing.expect(t, !ReadValue(&reader, &shape), "a tag that the union does not have")
+
+    // a union that may be nil has no tag for it
+    Nillable :: union { Empty, Label }
+    writer = WriterMake(by_type[:])
+    nothing: Nillable
+    WriteValue(&writer, nothing)
+    testing.expect(t, WriterFailed(&writer))
+}
+
 @(test)
 test_values_without_a_form_on_the_wire_fail :: proc(t: ^testing.T) {
     buffer: [64]u8

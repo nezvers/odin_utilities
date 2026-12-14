@@ -1,12 +1,12 @@
 package main
 
 // A module that uses what the library has besides primitive columns: an automatic increment primary key, a unique column, an index, identity, option, array and timestamp columns, columns of an
-// enum and a struct, an update and a delete by index, a scheduled reducer, views, procedures and index ranges. The session test publishes it (bin/rich-odin.wasm, `odin run spacetimedb/tool/build_module -- spacetimedb/module/example/rich spacetimedb/bin/rich-odin.wasm`).
+// enum and a struct, an update and a delete by index, a scheduled reducer, views, procedures, index ranges and a union. The session test publishes it (bin/rich-odin.wasm, `odin run spacetimedb/tool/build_module -- spacetimedb/module/example/rich spacetimedb/bin/rich-odin.wasm`).
 
 import "../../../bsatn"
 import module "../.."
 
-players, board, ticks, tick_log, units, scores: module.Table
+players, board, ticks, tick_log, units, scores, drawings: module.Table
 
 PLAYER_COLUMNS :: []module.Column{{"id", .U64, nil}, {"name", .STRING, nil}, {"level", .U32, nil}, {"owner", .IDENTITY, nil}, {"score", .OPTION, .U32}, {"tags", .ARRAY, .STRING}, {"joined", .TIMESTAMP, nil}}
 
@@ -81,6 +81,26 @@ Count :: struct {
     rows: u32,
 }
 
+// a union: variants that carry nothing, a struct or a single value
+Blank :: struct {}
+
+Circle :: struct {
+    radius: f32,
+}
+
+Label :: distinct string
+
+Shape :: union #no_nil {
+    Blank,
+    Circle,
+    Label,
+}
+
+Drawing :: struct {
+    id: u64             `st:"key,auto"`,
+    shape: Shape,
+}
+
 BoardTotal :: struct {
     entries: u64,
     points: u64,
@@ -121,6 +141,16 @@ define :: proc(m: ^module.Module) {
     module.ReducerAddOf(m, "trim_scores", ScoreRange, trim_scores)
     module.ProcedureAddOf(m, "count_scores", ScoreRange, Count, count_scores)
     module.ProcedureAddOf(m, "players_above", PointsAbove, Count, players_above)
+
+    drawings = module.TableAddOf(m, "drawing", Drawing, public = true)
+    module.ReducerAddOf(m, "draw", Drawing, draw)
+}
+
+draw :: proc(ctx: ^module.ReducerContext, args: ^bsatn.Reader) -> string {
+    drawing: Drawing
+    if !bsatn.ReadValue(args, &drawing) { return "the arguments are wrong" }
+    if circle, is_circle := drawing.shape.(Circle); is_circle && circle.radius <= 0 { return "a circle needs a radius" }
+    return module.TableInsertOf(drawings, &drawing)
 }
 
 add_score :: proc(ctx: ^module.ReducerContext, args: ^bsatn.Reader) -> string {

@@ -7,7 +7,8 @@ package bsatn
 //     ok: bool = ReadValue(&reader, &player)
 //
 // bool, the integers of a fixed size, f32, f64, string, `[32]u8` (u256), Identity, ConnectionId, Timestamp, TimeDuration and ScheduleAt; a struct is its fields, a slice its length and items,
-// `Maybe(T)` an option, an enum the place of its value among the declared ones. Anything else (int, pointers, maps, unions with more variants) fails the Writer or Reader.
+// `Maybe(T)` an option, an enum the place of its value among the declared ones, a union of several types the place of the variant it holds and then that value (a nil union has no form:
+// `#no_nil` makes the first variant the zero value). Anything else (int, pointers, maps) fails the Writer or Reader.
 // Read strings point into the bytes of the reader; slices are made with `context.allocator`.
 
 import "base:runtime"
@@ -85,6 +86,14 @@ writeAny :: proc(writer: ^Writer, info: ^runtime.Type_Info, data: rawptr) {
                 writeAny(writer, variant.variants[0], data)
             }
             return
+        }
+        held: typeid = reflect.union_variant_typeid(any{data, info.id})
+        for candidate, i in variant.variants {
+            if candidate.id == held {
+                WriteTag(writer, u8(i))
+                writeAny(writer, candidate, data)
+                return
+            }
         }
     case ^runtime.Type_Info_Enum:
         value: any = {data, variant.base.id}
@@ -166,6 +175,13 @@ readAny :: proc(reader: ^Reader, info: ^runtime.Type_Info, data: rawptr) {
             case 1:
             case: reader.failed = true
             }
+            return
+        }
+        tag: int = int(ReadTag(reader))
+        if tag < len(variant.variants) {
+            mem.zero(data, info.size)
+            readAny(reader, variant.variants[tag], data)
+            reflect.set_union_variant_typeid(any{data, info.id}, variant.variants[tag].id)
             return
         }
     case ^runtime.Type_Info_Enum:
