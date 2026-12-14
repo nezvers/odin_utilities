@@ -149,6 +149,11 @@ VcrLumaSpread :: proc(vcr: Vcr, width: int) -> f32 {
     return spread + 0.5 * clamp(VCR_SPEED_LOSS[vcr.speed], 0, 0.8)
 }
 
+// How many samples of a row the deck averages the colour over (1: none): a copy of a copy and a slow tape keep less of it
+VcrChromaBlur :: proc(vcr: Vcr) -> int {
+    return 1 + int(f32(vcr.generation) * 3 + VCR_SPEED_LOSS[vcr.speed] * 8)
+}
+
 // The tape and the heads on one row: softness, noise, scratches, mold, then the shift
 // Noise on a coarse grid: independent values every `spacing` samples with straight lines between them, so neighbours go together. Adds `amplitude * (a [+ b]) ` to the line, the second
 // generator being the line above (a colour comb averages two lines: half of the noise is shared with the neighbour). `amplitude` scales a draw of u + u - 1 (standard deviation 0.408).
@@ -308,7 +313,7 @@ passVcrRows :: proc(ctx: ^Context, rows: ^Rows, vcr: Vcr, total: int) {
     blur: f32 = sigma_share * f32(width)
     reach: int = vcrBoxReach(blur)
     narrow: f32 = clamp(blur * blur * 0.5, 0, 0.33) if reach == 0 else 0           // under a sample and a half the three tap kernel (1 - 2a, a on each side) has the variance
-    chroma_blur: int = 1 + int(f32(vcr.generation) * 3 + speed_loss * 8)
+    chroma_blur: int = VcrChromaBlur(vcr)
     base_noise: f32 = VCR_GENERATION_NOISE[clamp(vcr.generation, 0, 3)] + 0.036 * speed_loss
     signal_std, signal_chroma, base_db := vcrSignalLoss(vcr, ctx.frame)
     ripple: VcrRipple = VcrRippleFor(signal_std, width)

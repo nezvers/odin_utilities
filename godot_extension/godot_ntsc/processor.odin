@@ -111,6 +111,19 @@ processorSignal :: proc(processor: ^Processor, width, height: int) -> ^ShaderSig
             }
         }
     }
+    // and the running mean of the deck over the colour: out[x] = the mean of in[x - n / 2 ..< x - n / 2 + n], so a spike arrives n / 2 - n + 1 .. n / 2 samples late
+    if s.vcr.enabled {
+        n: int = ntsc.VcrChromaBlur(s.vcr)
+        if n > 1 {
+            for plane in ([2]^Response{&i, &q}) {
+                narrow: Response = plane^
+                for &v, at in plane {
+                    v = 0
+                    for delay in n / 2 - n + 1 ..= n / 2 { v += narrow[clamp(at - delay, 0, RESPONSE_LENGTH - 1)] / f32(n) }
+                }
+            }
+        }
+    }
     offsets, weights: [LUMA_TAPS]f32
     ResponseTaps({&luma}, offsets[:], {weights[:]})
     for t in 0 ..< LUMA_TAPS { signal.taps[2 * t], signal.taps[2 * t + 1] = offsets[t], weights[t] }
@@ -265,6 +278,8 @@ ProcessorGpuParameters :: proc(processor: ^Processor, width, height, frame: int,
         p[12] = math.sqrt(2 * ntsc.VcrLumaSpread(s.vcr, width)) / f32(width)
         // 0.2487 is the standard deviation of the smooth noise of the shaders, added for two rows
         p[4] = ntsc.VcrColorGrain(s.vcr, frame) / 0.2487
+        // p23.w: the samples the deck averages the colour over (with the signal its taps have it already)
+        p[95] = f32(ntsc.VcrChromaBlur(s.vcr))
     }
     p[14] = 1 if s.crt.beam == .SMOOTH else 0
     p[15] = max(640 * s.chroma_noise.frequency, 4)           // cells of the colour noise across the picture
@@ -440,6 +455,35 @@ test_switched_off_stages_leave_the_picture_and_the_shaders_get_nothing_for_them 
     p: [GPU_PARAMETER_FLOATS]f32
     ProcessorGpuParameters(&processor, width, height, 0, p[:])
     testing.expect(t, p[0] == 0 && p[12] == 0, "no low resolution, no tape")
+}
+
+@(test)
+test_the_colour_blur_of_a_copy_is_in_both_ways_of_drawing :: proc(t: ^testing.T) {
+    processor: ^Processor = new(Processor)
+    defer free(processor)
+    ProcessorInit(processor, 1)
+    defer ProcessorDestroy(processor)
+    // how wide the colour taps of I spread
+    spread :: proc(p: []f32) -> f32 {
+        sum, mean, square: f32
+        for t in 0 ..< CHROMA_TAPS {
+            offset, weight: f32 = p[68 + 4 * t], p[68 + 4 * t + 1]
+            sum += weight
+            mean += weight * offset
+            square += weight * offset * offset
+        }
+        return square / sum - (mean / sum) * (mean / sum)
+    }
+    plain, copied: [GPU_PARAMETER_FLOATS]f32
+    ProcessorSet(processor, "vcr_deck", 1)
+    ProcessorGpuParameters(processor, 640, 480, 0, plain[:])
+    ProcessorSet(processor, "vcr_generation", 3)
+    ProcessorSet(processor, "vcr_speed", 2)
+    ProcessorGpuParameters(processor, 640, 480, 0, copied[:])
+    testing.expect_value(t, plain[95], 1)
+    testing.expect_value(t, copied[95], 12)
+    // a running mean of 12 samples has a variance of about 12
+    testing.expectf(t, spread(copied[:]) > spread(plain[:]) + 6, "the colour of the signal is spread further: %.1f against %.1f", spread(copied[:]), spread(plain[:]))
 }
 
 @(test)

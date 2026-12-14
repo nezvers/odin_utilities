@@ -16,7 +16,7 @@
 // p10: shift of the head switch, rows of the tracking noise, its wave, its noise
 // p11 .. p16: the filters of the signal on the luma, two samples a vector (pixels to the left, weight)
 // p17 .. p22: the same for the colour, one sample a vector (pixels to the left, weight of I, weight of Q)
-// p23: the ghost of the aerial: pixels to the left, its share of the luma, what is left of the picture itself (1: no ghost)
+// p23: the ghost of the aerial: pixels to the left, its share of the luma, what is left of the picture itself (1: no ghost); pixels the deck averages the colour over
 // p24: the ghost's colour: I from I, I from Q, Q from I, Q from Q
 
 float ntsc_hash(float a, float b, float c) {
@@ -167,6 +167,17 @@ vec3 ntsc_source(vec2 uv, float pixel) {
 #ifdef NTSC_TAPE
     if (p[3].x > 0.0) {
         yiq.x = (ntsc_pick(uv - vec2(p[3].x, 0.0)).x + 2.0 * yiq.x + ntsc_pick(uv + vec2(p[3].x, 0.0)).x) * 0.25;
+    }
+    // the deck's running mean of the colour: up to six samples, spread over the pixels it covers (between two pixels one read is their mean)
+    if (p[23].w > 1.0) {
+        int taps = min(int(p[23].w), 6);
+        float step_ = p[23].w / float(taps);
+        float first = -floor(p[23].w * 0.5) - 0.5;
+        vec2 color = vec2(0.0);
+        for (int k = 0; k < taps; k++) {
+            color += ntsc_pick(uv + vec2((first + (float(k) + 0.5) * step_) * pixel, 0.0)).yz;
+        }
+        yiq.yz = color / float(taps);
     }
 #endif
 #endif

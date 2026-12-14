@@ -105,6 +105,30 @@ func _difference(a: Image, b: Image) -> float:
 	return sum / count
 
 
+# The mean colour (blue and red less the brightness) of every column, and how far two pictures are apart in it
+func _colour_columns(image: Image) -> PackedFloat32Array:
+	var data := image.get_data()
+	var wide := image.get_width()
+	var columns := PackedFloat32Array()
+	columns.resize(wide * 2)
+	for y in image.get_height():
+		for x in wide:
+			var k := (y * wide + x) * 4
+			var light := 0.299 * data[k] + 0.587 * data[k + 1] + 0.114 * data[k + 2]
+			columns[x * 2] += (data[k + 2] - light) / image.get_height()
+			columns[x * 2 + 1] += (data[k] - light) / image.get_height()
+	return columns
+
+
+func _colour_difference(a: Image, b: Image) -> float:
+	var x := _colour_columns(a)
+	var y := _colour_columns(b)
+	var sum := 0.0
+	for k in x.size():
+		sum += absf(x[k] - y[k])
+	return sum / x.size()
+
+
 func _run(picture: Image) -> void:
 	_effect.enabled = false
 	_screen.visible = false
@@ -250,6 +274,19 @@ func _run(picture: Image) -> void:
 	print("%-20s distance from the clean picture: exact %5.2f, shaders %5.2f" % ["tape", _difference(deck, plain), _difference(drawn, plain)])
 	check(absf(_difference(drawn, plain) / _difference(deck, plain) - 1.0) < 0.12, "the grain of the tape is as strong")
 	check(_difference(with_ghost, ghosted) < _difference(without_ghost, ghosted) * 0.7, "the ghost brings the picture closer")
+	# the colour a third copy on a slow tape loses, without the signal: the columns' colour against the exact one (the deck's noise averages out down a column)
+	_look.look_path = ""
+	_look.overrides = {"ntsc_signal": 0, "use_field": 3, "vcr_deck": 1, "vcr_generation": 3, "vcr_speed": 2}
+	var copied := _look.process_image(plain, _look.frame)
+	_effect.enabled = _compositing
+	_screen.visible = not _compositing
+	var copy_drawn := await _grab()
+	copied.save_png(_out + "copy_cpu.png")
+	copy_drawn.save_png(_out + "copy_gpu.png")
+	var blurred := _colour_difference(copy_drawn, copied)
+	var sharp := _colour_difference(plain, copied)
+	print("%-20s colour of the columns to the CPU picture: %5.2f, of the clean one %5.2f" % ["copy_colour", blurred, sharp])
+	check(blurred < sharp * 0.5, "the deck's colour blur is drawn (%.2f against %.2f)" % [blurred, sharp])
 	_effect.enabled = false
 	_screen.visible = false
 	_look.overrides = {}
