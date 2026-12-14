@@ -218,7 +218,7 @@ CompGpuData :: proc(comp: Compression, frame, width, height: int, out: []f32) {
 //   [7] the source frame the camera holds (a camera slower than the source takes a new one less often)   [8] noise  [9] low light  [10] noise reduction  [11] smear  [12] CCD response
 //   [13] white balance  [14] tint  [15] saturation  [16] sharpening  [17] width of its halo in pixels  [18] the frame (moves the grain)   [19] 1: the camera is slower than the source (the renderer keeps its picture while [7] stays)
 // Left out: the one chip sensor's colour mosaic and weaving or blending of interlaced fields.
-CAPTURE_GPU_FLOATS :: 20
+CAPTURE_GPU_FLOATS :: 24
 
 // False when neither camera nor codec is on. `source_rate` is the frames a second of what is filmed.
 CaptureGpuData :: proc(settings: ^Settings, width, height, frame: int, source_rate: f32, out: []f32) -> bool {
@@ -241,6 +241,7 @@ CaptureGpuData :: proc(settings: ^Settings, width, height, frame: int, source_ra
     out[8], out[9], out[10], out[11], out[12] = camera.noise, camera.low_light, camera.reduction, camera.smear, camera.response
     out[13], out[14], out[15], out[16] = camera.white_balance, camera.tint, camera.saturation, camera.sharpen
     out[17], out[18] = cameraHalo(&ctx, camera), f32(frame)
+    if camera.enabled { out[20], out[21] = f32(camera.sensor), f32(camera.fields) }
     return true
 }
 

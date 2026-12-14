@@ -8,7 +8,7 @@
 - [ ] (low) Compression left out on the GPU: bit errors, keyframes (and with them the buffer of the limit)
 - [ ] (low) Camera and compression in the screen shader and Compatibility renderer (needs passes through viewports)
 - [x] The camera stage on the GPU (compositor only)
-- [ ] (low) Camera left out on the GPU: the colour mosaic and grain of a one chip sensor (minidv_tape), woven and blended interlaced fields
+- [x] (low) The camera's colour mosaic and grain of a one chip sensor and its woven and blended interlaced fields in the compositor
 - [x] Signal stage of the shaders closer to the CPU: filters and noise measured from the CPU chain
 - [x] Dirty VCR "20 off": nearly all noise on other pixels (floor 19); the tape's grain and blur and the signal's hue turn fixed on the way
 - [x] Signal + CRT on the test chart was far from the exact picture: not the colours but the tube (glow added in the wrong place and without the signal's colours, light of the two line beam lost, the beam shape of the control instead of the tube style's)
