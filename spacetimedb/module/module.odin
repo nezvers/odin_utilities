@@ -14,8 +14,8 @@ package spacetimedb_module
 //     __preinit__10_define :: proc "c" () { module.Define(define) }           // the database asks for the description after this
 //
 //     define :: proc(m: ^module.Module) {
-//         people = module.TableAdd(m, "person", {{"name", .STRING}}, public = true)
-//         module.ReducerAdd(m, "add", {{"name", .STRING}}, add)
+//         people = module.TableAdd(m, "person", {{name = "name", type = .STRING}}, public = true)
+//         module.ReducerAdd(m, "add", {{name = "name", type = .STRING}}, add)
 //     }
 //
 //     add :: proc(ctx: ^module.ReducerContext, args: ^bsatn.Reader) -> string {
