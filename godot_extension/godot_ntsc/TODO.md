@@ -29,4 +29,5 @@
 - [ ] (low) `process_image` on a thread, so a photo mode does not stop the frame
 - [ ] (low) Build and try on Linux and macOS
 - [ ] (later) Web export (the extension would have to be built for wasm)
-- [ ] (later) Keyframed looks; keyframes and datamosh in `process_image` (they need the pictures before)
+- [x] Keyframes, datamosh and the rest that needs the frames before in `process_image`, compared with the compositor (within 1 of 255)
+- [ ] (later) Keyframed looks

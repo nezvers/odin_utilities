@@ -469,13 +469,11 @@ moshWanted :: proc(comp: Compression, interval: int) -> bool {
 }
 
 // Whether the encoder of Video 1 needs its picture at the frame before (blocks that did not change are not sent); the replay of the keyframes of the decoder uses the same planes, so it wins
-@(private="file")
 videoWanted :: proc(comp: Compression, interval: int) -> bool {
     return comp.enabled && comp.codec == .BLOCK_COLORS && interval > 0 && !moshWanted(comp, interval)
 }
 
 // Whether the buffer of the bitrate limit is worked out from the frames since the keyframe
-@(private="file")
 rateWanted :: proc(comp: Compression, interval: int) -> bool {
     return comp.enabled && comp.codec == .DCT && interval > 0 && comp.bitrate > 0 && comp.buffer > 0
 }
