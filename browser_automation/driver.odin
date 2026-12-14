@@ -133,7 +133,8 @@ DriverStart :: proc(driver: ^Driver, config: DriverConfig) -> Error {
             "--no-default-browser-check", "--autoplay-policy=no-user-gesture-required", fmt.tprintf("--window-size=%d,%d", driver.config.width, driver.config.height))
         // Chrome 137+ ignores --load-extension in the branded build; with this switch the browser endpoint takes Extensions.loadUnpacked instead (driverLoadExtension), also in Edge
         if len(config.extension) > 0 { append(&command, "--enable-unsafe-extension-debugging") }
-        if !config.visible { append(&command, "--headless=new") }
+        // without a GPU (a container, a VM) WebGL needs the software renderer, which Chrome no longer falls back to by itself. It is "unsafe" for pages of strangers: headless only
+        if !config.visible { append(&command, "--headless=new", "--enable-unsafe-swiftshader") }
         if !config.sound { append(&command, "--mute-audio") }
         // A CI runner (GitHub sets CI=true) is a container or a VM where the sandbox of Chrome cannot start (user namespaces are restricted).
         when ODIN_OS == .Linux {

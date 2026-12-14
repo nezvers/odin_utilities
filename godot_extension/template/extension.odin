@@ -32,9 +32,9 @@ counter_class: ge.Class = {
     },
     bind = proc(instance: rawptr, object: rawptr) { (cast(^Counter)instance).object = object },
     // signals: connect from GDScript with `counter.changed.connect(callable)`
-    // a property is a name that GDScript reads and writes (`counter.total = 5`): it calls the methods `get` and `set_total`
+    // a property is a name that GDScript reads and writes (`counter.total = 5`): it calls the methods `value` and `set_total`
     properties = {
-        {"total", .INT, "get", "set_total"},
+        {"total", .INT, "value", "set_total"},
         {"mode", .INT, "get_mode", "set_mode"},
         {"gain", .FLOAT, "get_gain", "set_gain"},
     },
@@ -70,7 +70,7 @@ counter_class: ge.Class = {
             return {kind = .INT, number = i64(counter.total)}
         }},
         // nothing -> int
-        {"get", {}, .INT, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
+        {"value", {}, .INT, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
             return {kind = .INT, number = i64((cast(^Counter)instance).total)}
         }},
         {"twice", {.INT}, .INT, proc(instance: rawptr, a: []ge.Value) -> ge.Value { return ge.ValueInt(a[0].number * 2) }},      // static: `instance` is nil

@@ -30,7 +30,7 @@ func _run(new_library: String, loaded_library: String) -> void:
 	_check(failures, status == GDExtensionManager.LOAD_STATUS_OK, "the extension reloads: status %s" % [status])
 
 	_check(failures, counter.version() == 2, "the object that was made before the reload answers with the new build: %s" % [counter.version()])
-	_check(failures, counter.total == 7 and counter.get() == 7, "the property total was put back: %s" % [counter.total])
+	_check(failures, counter.total == 7 and counter.value() == 7, "the property total was put back: %s" % [counter.total])
 	_check(failures, kept.total == 5, "a second object too: %s" % [kept.total])
 	counter.add(3)
 	_check(failures, counter.total == 10, "the object works after the reload: %s" % [counter.total])
