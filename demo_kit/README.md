@@ -162,7 +162,7 @@ A host is built once per library and its seeds run beside each other (`--jobs`).
   `-- --monitor <name>`, else the variable, else the first line of the local file `demo_kit/monitor.txt` (git ignored: write the name of your test display there once). The tool looks the name up with Karl2D (raylib only knows
   "Generic PnP Monitor") and tells raylib where the display is (`DEMO_MONITOR_RECT`); a name nobody has stops the tool with the list of the connected displays. Each line of its report says where the run was
   (`on <display name>, scale 1.00, window 1280 x 720`). Without a request the window opens where the operating system puts it.
-- **Screen asleep and full screen** (Linux desktop, a Steam Deck): a test window first wakes a powered down screen (`kit.ScreenWake`, `kit.ScreenAsleep`), nothing would be drawn to see otherwise. `DEMO_FULLSCREEN=1` makes a demo take the whole display; the games that `tool/steam` adds set it.
+- **Screen asleep** (Linux desktop, a Steam Deck): a test window first wakes a powered down screen (`kit.ScreenWake`, `kit.ScreenAsleep`), nothing would be drawn to see otherwise.
 - Karl2D reads the screen back through the 3D layer of the fork, so `DEMO_CAPTURE` makes `Run` start Karl2D with `depth_test`.
 - `CaptureFrame` (pixels of the frame), `PngWrite`/`PngRead` (the writer compresses flat areas, a ui frame is about 50 KB) and `ImageDifference` are plain procs for your own checks.
 
