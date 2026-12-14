@@ -5,7 +5,7 @@ package oidc
 // (`security`) or the Secret Service of Linux (`secret-tool`, GNOME Keyring or KWallet). A copy of the store file is then useless without the login session of the person, like with DPAPI. Without the tool
 // (a server without a desktop, a BSD) nothing is stored: `StoreAvailable` is false and the person signs in again at every start, never a plain file.
 //
-// NOT TESTED on macOS or Linux (written on Windows and cross checked with `odin check -target:...`; the sealing is tested everywhere, the calls of the tools are not). Known limits: on macOS the key (not the
+// The store's tests pass on Linux (a KDE desktop with `secret-tool`); NOT TESTED on macOS (cross checked with `odin check -target:...`). Known limits: on macOS the key (not the
 // token) is an argument of `security add-generic-password` for a moment, so another process of the same user can see it in the process list while it is being stored (`security` cannot read a secret from a
 // pipe); on Linux the key goes to `secret-tool` through its input. A program of the same user can ask the keychain for the key as well: this protects the file at rest, like DPAPI does.
 
