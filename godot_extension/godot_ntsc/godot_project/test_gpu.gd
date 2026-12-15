@@ -44,7 +44,7 @@ func _ready() -> void:
 		_out = arguments[0].path_join("")
 		DirAccess.make_dir_recursive_absolute(_out)
 	var picture := _test_picture()
-	if arguments.size() > 1:
+	if arguments.size() > 1 and arguments[1] != "quick":
 		picture = Image.load_from_file(arguments[1])
 		picture.convert(Image.FORMAT_RGBA8)
 		picture.resize(SIZE.x, SIZE.y, Image.INTERPOLATE_LANCZOS)
@@ -585,7 +585,13 @@ func _run(picture: Image) -> void:
 	# every set of stages has to compile and bind, in both front ends (a missing one is an error in the log)
 	_look.look_path = "res://looks/dirty_vcr.json"
 	_look.overrides = {"resolution": 1, "crt_glow": 0.3, "tv": 1, "tv_hum": 0.3, "compression": 1, "camera": 1}
-	for bits in 256:
+	var sets: Array = range(256)
+	if OS.get_cmdline_user_args().has("quick"):
+		# a weak GPU spends minutes compiling all 256: none, all, each stage alone and each one missing
+		sets = [0, 255]
+		for stage in 8:
+			sets += [1 << stage, 255 ^ (1 << stage)]
+	for bits in sets:
 		_look.use_signal = bits & 1 != 0
 		_look.use_tape = bits & 2 != 0
 		_look.use_resolution = bits & 4 != 0

@@ -9,7 +9,7 @@ odin run ../tool/build -- . godot_project --name ntsc --release --import   # the
 godot --path godot_project                                                 # the demo (keys on screen; T: TV faults, C: video codec, L: next look, 1..8: stages)
 odin test . -strict-style -vet                                             # the processor, without Godot
 odin test godot_test -strict-style -vet                                    # builds and runs it in a headless Godot
-odin run ../tool/window_test -- godot_project test_gpu.tscn -- ../out/     # the shaders against the CPU picture (also --renderer mobile or gl_compatibility before the --)
+odin run ../tool/window_test -- godot_project test_gpu.tscn -- ../out/     # the shaders against the CPU picture (`-- ../out/ quick`: 18 sets of stages, not 256, for a slow GPU) (also --renderer mobile or gl_compatibility before the --)
 odin run ../tool/window_test -- godot_project bench_gpu.tscn --viewport 480x270     # GPU cost at 1080p and 4K
 ```
 
