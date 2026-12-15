@@ -117,9 +117,14 @@ void codec_store(ivec2 pixel, vec3 yiq) {
 
 #ifdef CODEC_BLOCKS
 // one group is a macroblock: the luma blocks of one colour sample's size and a block for each colour (at most 4 + 2 blocks of 16 x 16)
-shared float first[1536];
-shared float second[1536];
-shared float basis[256];   // the transform, once from the storage buffer
+// the compositor says how much a macroblock needs ((luma blocks + 2) x n x n values, n x n for the transform): the most is 1536 and 256, but a group that asks for 12 KB lets fewer of them run at once
+#ifndef CODEC_SHARED
+#define CODEC_SHARED 1536
+#define CODEC_BASIS 256
+#endif
+shared float first[CODEC_SHARED];
+shared float second[CODEC_SHARED];
+shared float basis[CODEC_BASIS];   // the transform, once from the storage buffer
 #ifdef CODEC_COUNT
 shared uint counted[224];
 #endif

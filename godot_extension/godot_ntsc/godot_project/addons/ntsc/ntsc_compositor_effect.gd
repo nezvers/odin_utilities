@@ -379,7 +379,7 @@ func _find_coarseness(data: PackedFloat32Array, input: RID, size: Vector2i, peri
 	var rate := _storage(3, _rate)
 	var solve := _pass_pipeline(CODEC, "CODEC_SOLVE")
 	var detail := _pass_pipeline(CODEC, "CODEC_DETAIL") if data[60] > 0.0 else []
-	var count := _pass_pipeline(CODEC, "CODEC_BLOCKS\n#define CODEC_COUNT") if data[61] > 0.0 else []
+	var count := _pass_pipeline(CODEC, "CODEC_BLOCKS\n#define CODEC_COUNT" + _shared(data)) if data[61] > 0.0 else []
 	if solve.is_empty():
 		return
 	if not detail.is_empty():
@@ -401,6 +401,12 @@ func _clear_rate() -> void:
 
 
 ## the groups that count the blocks, on the grid of the first coding
+## The shared memory a macroblock of the DCT codec needs, as defines for its shader
+func _shared(data: PackedFloat32Array) -> String:
+	var n := int(data[1])
+	return "\n#define CODEC_SHARED %d\n#define CODEC_BASIS %d" % [(int(data[2] * data[3]) + 2) * n * n, n * n]
+
+
 func _count_groups(data: PackedFloat32Array, size: Vector2i, period: Vector2i) -> Vector2i:
 	var offset := Vector2i(int(data[16]), int(data[17]))
 	var first := Vector2i(offset.x - period.x if offset.x > 0 else 0, offset.y - period.y if offset.y > 0 else 0)
@@ -413,7 +419,7 @@ func _run_buffer(data: PackedFloat32Array, input: RID, sent: RID, size: Vector2i
 	var period := Vector2i(int(data[1] * data[2]), int(data[1] * data[3]))
 	var key := _walked < 0 or _walked_to < _walked or _walked_to - _walked > mini(int(data[65]), 96) or int(data[65]) == 0
 	var keep := _pass_pipeline(CODEC, "CODEC_KEEP")
-	var count := _pass_pipeline(CODEC, "CODEC_BLOCKS\n#define CODEC_COUNT" + ("" if key else "\n#define CODEC_DIFF"))
+	var count := _pass_pipeline(CODEC, "CODEC_BLOCKS\n#define CODEC_COUNT" + _shared(data) + ("" if key else "\n#define CODEC_DIFF"))
 	var solve := _pass_pipeline(CODEC, "CODEC_WALK")
 	if keep.is_empty() or count.is_empty() or solve.is_empty():
 		return input
@@ -463,7 +469,7 @@ func _run_mosh(data: PackedFloat32Array, input: RID, buffers: RenderSceneBuffers
 ## `carried`: what _run_mosh returned, empty when every frame is coded alone.
 func _run_codec(data: PackedFloat32Array, input: RID, pool: Array[RID], size: Vector2i, previous: bool, carried: Array[RID] = []) -> RID:
 	var colors := data[0] > 0.5
-	var blocks := _pass_pipeline(CODEC, "CODEC_COLORS" if colors else "CODEC_BLOCKS")
+	var blocks := _pass_pipeline(CODEC, "CODEC_COLORS" if colors else "CODEC_BLOCKS" + _shared(data))
 	var upsample := _pass_pipeline(CODEC, "CODEC_UPSAMPLE") if data[5] > 0.5 else []
 	var deblock := _pass_pipeline(CODEC, "CODEC_DEBLOCK") if data[7] > 0.0 else []
 	var errors := _pass_pipeline(CODEC, "CODEC_ERRORS") if data[15] > 0.0 else []
