@@ -8,7 +8,8 @@
 - [x] (low) The bit errors of the compression in the compositor
 - [x] (low) Keyframes, datamosh, added motion and carried lost blocks of the compression in the compositor
 - [x] (low) The buffer of the bitrate limit and its skipped frames in the compositor
-- [ ] (low) Camera and compression in the screen shader and Compatibility renderer (needs passes through viewports)
+- [x] (medium) The colour part of the camera (exposure, flare, knee, white balance, tint, black level, saturation) is drawn by the screen shader, so Compatibility has it (`ntsc_camera_screen.gdshaderinc`; 1.7 from the exact picture against 17.5 without)
+- [ ] (low) Camera and compression in the screen shader and Compatibility renderer: what is left needs passes through viewports (grain, noise reduction, sharpening, smear, mosaic, fields, slow rate, aliasing; the whole codec)
 - [x] The camera stage on the GPU (compositor only)
 - [x] (low) The camera's colour mosaic and grain of a one chip sensor and its woven and blended interlaced fields in the compositor
 - [x] Signal stage of the shaders closer to the CPU: filters and noise measured from the CPU chain

@@ -49,6 +49,7 @@ A sub library of `godot_extension` (see ../AGENTS.md); the effect itself is `ope
 - A camera slower than the source keeps its capture picture (`shrunk`, allocated even at full size then) until `[7]` changes.
 - A one chip sensor and interlaced fields are two passes before the meter (`CAMERA_SENSOR`, `CAMERA_WEAVE`; the history of sensed pictures is `field_a`/`field_b`). Their grain is the noise of each photosite through the same reconstruction. Indexed writes into a `vec3` in the mosaic (`v[channel] = ...`) gave wrong values on every other row: it is written with swizzles.
 - A pass declares only the bindings it uses: Godot refuses a uniform set that does not cover every declared one.
+- The screen shader draws the colour part of the camera (`ntsc_camera_screen.gdshaderinc`, `NTSC_FETCH` goes through `ntsc_cam_apply`): a shader has no globals and the vertex stage cannot read the screen, so every fetch meters again from 3 x 3 points (the median is the mean brightness). `cam[6]` is the first 24 numbers of `capture_data`. Only exposure/colour looks are compared (`camera_exposure` in `test_gpu.gd` on Compatibility).
 
 ## TV and codec
 - Both are computed from the CPU code (`ntsc.TvGpuRows`, `ntsc.CompGpuData` in `openfx/example_ntsc/gpu_rows.odin`, each tested against the exact pass): change the effect and these follow. The row table is `TABLE_ROW_FLOATS`: 3 texels of the tape, 1 of the TV.
