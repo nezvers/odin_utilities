@@ -499,7 +499,7 @@ func _run(picture: Image) -> void:
 	check(_difference(with_ghost, ghosted) < _difference(without_ghost, ghosted) * 0.7, "the ghost brings the picture closer")
 	# what the signal does from row to row, on the chart: colour moved down and blended with the row above, and the comb filters
 	_look.look_path = ""
-	for part in [["colour_down", {"chroma_delay_vertical": 8, "chroma_vert_blend": 1}], ["one_line_comb", {"chroma_demodulation": 2}], ["two_line_comb", {"chroma_demodulation": 3}]]:
+	for part in [["colour_down", {"chroma_delay_vertical": 8, "chroma_vert_blend": 1}], ["one_line_comb", {"chroma_demodulation": 2}], ["two_line_comb", {"chroma_demodulation": 3}], ["two_d", {"chroma_demodulation": 4}], ["two_d_adaptive", {"chroma_demodulation": 5}]]:
 		var still := {"use_field": 3, "composite_noise": 0, "luma_noise": 0, "chroma_noise": 0, "chroma_phase_noise": 0, "snow": 0, "head_switching": 0, "tracking_noise": 0, "vhs": 0}
 		_look.overrides = still.duplicate()
 		var usual := _look.process_image(plain, _look.frame)
