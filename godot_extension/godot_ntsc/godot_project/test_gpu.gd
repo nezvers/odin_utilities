@@ -388,6 +388,26 @@ func _run(picture: Image) -> void:
 		_screen.visible = true
 		var shaded := await _grab()
 		shaded.save_png(_out + part[0] + "_screen.png")
+		if not _compositing and ["blocks", "blocks_4_dv_blocky", "blocks_16_deblocked", "downscaled_fine", "downscaled"].has(part[0]):
+			# the accurate codec: a source texture, the pass of its own
+			var copy := Image.new()
+			copy.copy_from(plain)
+			copy.generate_mipmaps()
+			_screen.source = ImageTexture.create_from_image(copy)
+			_screen.codec_tier = 1
+			for k in 3:
+				await RenderingServer.frame_post_draw
+			var accurate := await _grab()
+			accurate.save_png(_out + part[0] + "_accurate.png")
+			_screen.codec_tier = 0
+			_screen.source = null
+			var drawn_exact := _difference(accurate, exact)
+			print("%-20s accurate codec: %5.2f (fast %5.2f, none %5.2f)" % [part[0], drawn_exact, _difference(shaded, exact), untouched])
+			if part[0] == "downscaled_fine":
+				check(drawn_exact < untouched, "%s: the accurate codec of the screen shader is nearer than none (%.2f)" % [part[0], drawn_exact])
+			elif part[0] != "blocks_16_deblocked":
+				# blocks of 16 are drawn by the fast codec (the accurate one takes up to 8)
+				check(drawn_exact < 3.0, "%s: the accurate codec of the screen shader (%.2f)" % [part[0], drawn_exact])
 		_screen.visible = false
 		var against := _difference(composited, exact)
 		print("%-20s to the CPU picture: compositor %5.2f screen %5.2f untouched %5.2f" % [part[0], against, _difference(shaded, exact), untouched])
