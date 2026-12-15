@@ -15,7 +15,7 @@ A sub library of `godot_extension` (see ../AGENTS.md); the effect itself is `ope
 - To test the editor itself: a temporary `EditorPlugin` in a headless editor (`--headless --editor`), enabled in `project.godot` for the run: it can `inspect_object`, walk to the `EditorProperty` rows and use the editor's undo. `test_cpu.gd` covers the rest.
 
 ## Against the plug-in
-- `plugin_test.odin` renders `openfx/example_ntsc` in process through the mock host (every source frame is the image of its own time, `OfxMockSetClipImageAt`; heap memory, `OfxMockThreadsStats()` first because the first call of a thread resets the heap switch) with the control values of a `Processor` and compares each frame with `ProcessorProcess` (floor 0.25 of 255: the plug-in is float, we are 8 bit). Add a case to `cases` to compare another look.
+- `plugin_test.odin` renders `openfx/example_ntsc` in process through the mock host (every source frame is the image of its own time, `OfxMockSetClipImageAt`; heap memory, `OfxMockThreadsStats()` first because the first call of a thread resets the heap switch) with the control values of a `Processor` and compares each frame with `ProcessorProcess` (floor 0.25 of 255: the plug-in is float, we are 8 bit). Add a case to `cases` to compare another look (the plug-in's floats leave 0 .. 1: they are clamped before the comparison). Cases so far cover the camera, the compression with its frame dependent parts, signal, tape and television.
 
 ## Pictures on a thread
 - The exact effect has a processor of its own in `NtscLook` (`_exact`): sharing the shaders' one would make the render thread wait on its lock. It holds the kept frames.

@@ -5,7 +5,6 @@ package godot_ntsc
 // gives them) and `ProcessorProcess` gets the same frames in order with the same control values. A file of its own: it is an end to end test of two packages, not of one file.
 
 import "core:c"
-import "core:fmt"
 import "core:testing"
 import ofx "../../openfx"
 import ntsc "../../openfx/example_ntsc"
@@ -90,7 +89,7 @@ pluginDifferences :: proc(t: ^testing.T, processor: ^Processor, frames: int, rat
         for y in 0 ..< PLUGIN_HEIGHT {
             for x in 0 ..< PLUGIN_WIDTH {
                 for channel in 0 ..< 3 {
-                    theirs: f64 = f64(output[(PLUGIN_HEIGHT - 1 - y) * PLUGIN_WIDTH * 4 + x * 4 + channel]) * 255
+                    theirs: f64 = clamp(f64(output[(PLUGIN_HEIGHT - 1 - y) * PLUGIN_WIDTH * 4 + x * 4 + channel]) * 255, 0, 255)       // we are 8 bit, the floats of the plug-in may leave 0 .. 1
                     sum += abs(theirs - f64(mine[(y * PLUGIN_WIDTH + x) * 4 + channel]))
                 }
             }
@@ -101,32 +100,48 @@ pluginDifferences :: proc(t: ^testing.T, processor: ^Processor, frames: int, rat
 }
 
 @(test)
-test_process_image_gives_the_pictures_of_the_plugin_for_the_camera_fields_and_a_slow_camera :: proc(t: ^testing.T) {
+test_process_image_gives_the_pictures_of_the_plugin :: proc(t: ^testing.T) {
+    Control :: struct{name: string, value: f64}
     Case :: struct {
         name: string,
-        controls: []struct{name: string, value: f64},
+        stages: []string,
+        controls: []Control,
+        limit: f64,         // of 255; the rounding of the plug-in's floats is 0.25
     }
+    camera: []Control = {{"camera_noise", 0}, {"camera_reduction", 0}, {"camera_sharpen", 0}, {"camera_smear", 0}, {"camera_response", 0}, {"camera_low_light", 0}}
     cases: []Case = {
-        {"progressive", {}},
-        {"woven", {{"camera_fields", 2}}},
-        {"blended", {{"camera_fields", 3}}},
-        {"slow camera", {{"camera_frame_rate", 10}}},
-        {"woven, slow camera", {{"camera_fields", 2}, {"camera_frame_rate", 10}}},
-        {"woven, webcam sensor", {{"camera_fields", 2}, {"camera_sensor", 1}}},
+        {"progressive", {"camera"}, {}, 0.6},
+        {"woven", {"camera"}, {{"camera_fields", 2}}, 0.6},
+        {"blended", {"camera"}, {{"camera_fields", 3}}, 0.6},
+        {"slow camera", {"camera"}, {{"camera_frame_rate", 10}}, 0.6},
+        {"woven, slow camera", {"camera"}, {{"camera_fields", 2}, {"camera_frame_rate", 10}}, 0.6},
+        {"woven, webcam sensor", {"camera"}, {{"camera_fields", 2}, {"camera_sensor", 1}}, 0.6},
+        {"compression", {"compression"}, {{"compression_quality", 0.5}}, 0.6},
+        {"keyframes and datamosh", {"compression"}, {{"compression_quality", 0.9}, {"compression_keyframes", 0.1}, {"compression_datamosh", 1}}, 0.6},
+        {"lost blocks, last picture", {"compression"}, {{"compression_quality", 0.9}, {"compression_loss", 0.5}, {"compression_concealment", 1}}, 0.6},
+        {"signal, snow", {"signal"}, {{"composite_noise", 0}, {"luma_noise", 0}, {"chroma_noise", 0}, {"snow", 1}, {"chroma_phase_noise", 0}}, 0.6},
+        {"signal", {"signal"}, {}, 0.6},
+        {"bitrate limit with a buffer", {"compression"}, {{"compression_quality", 0.9}, {"compression_bitrate", 0.4}, {"compression_keyframes", 0.1}, {"compression_buffer", 1}}, 0.6},
+        {"fixed bitrate", {"compression"}, {{"compression_quality", 0.9}, {"compression_fixed_bitrate", 0.4}}, 0.6},
+        {"added motion", {"compression"}, {{"compression_quality", 0.9}, {"compression_keyframes", 0.1}, {"compression_mosh_motion", 1}, {"compression_mosh_speed", 0.5}}, 0.6},
+        {"Video 1 codec", {"compression"}, {{"compression_codec", 1}, {"compression_quality", 0.7}, {"compression_keyframes", 0.1}}, 0.6},
+        {"bit errors", {"compression"}, {{"compression_quality", 0.9}, {"compression_bit_errors", 0.5}}, 0.6},
+        {"camera, compression, signal, tape, television", {"camera", "compression", "signal", "vcr", "tv"}, {{"camera_fields", 2}, {"camera_frame_rate", 15}, {"compression_keyframes", 0.1}, {"compression_datamosh", 1}, {"compression_loss", 0.3}, {"compression_concealment", 1}}, 0.6},
+        {"tape", {"vcr"}, {}, 0.6},
+        {"television", {"tv"}, {}, 0.6},
     }
     for entry in cases {
         processor: Processor
         ProcessorInit(&processor, 1)
         defer ProcessorDestroy(&processor)
         for stage in STAGES { ProcessorStageSet(&processor, stage.name, false) }
-        ProcessorStageSet(&processor, "camera", true)
-        // noise left on in the camera would differ by the thread count of the bands only if it did; the fields are what is compared
+        for stage in entry.stages { assert(ProcessorStageSet(&processor, stage, true)) }
+        if len(entry.stages) > 0 && entry.stages[0] == "camera" { for control in camera { assert(ProcessorSet(&processor, control.name, control.value)) } }
         assert(ProcessorSet(&processor, "use_field", 3))
-        for control in entry.controls { assert(ProcessorSet(&processor, control.name, control.value)) }
-        differences: []f64 = pluginDifferences(t, &processor, 6, 30)
+        for control in entry.controls { assert(ProcessorSet(&processor, control.name, control.value), entry.name) }
+        differences: []f64 = pluginDifferences(t, &processor, 8, 30)
         for difference, k in differences {
-            testing.expectf(t, difference < 0.6, "%s, frame %d: %.2f of 255 from the plug-in", entry.name, k, difference)
+            testing.expectf(t, difference < entry.limit, "%s, frame %d: %.2f of 255 from the plug-in", entry.name, k, difference)
         }
-        fmt.println(entry.name, differences)
     }
 }
