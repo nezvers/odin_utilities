@@ -36,7 +36,9 @@ layout(set = 0, binding = 3, std430) restrict buffer Rate { uint detail; uint bi
 #endif
 layout(push_constant, std430) uniform Push { vec2 size; float coding; float axis; } push;
 
-#if defined(CODEC_SOLVE) || defined(CODEC_WALK) || defined(MOSH_SEARCH)
+#if defined(CODEC_SOLVE) || defined(CODEC_WALK)
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;   // the candidates of codec_fit, a thread each
+#elif defined(MOSH_SEARCH)
 layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
 #else
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
@@ -545,27 +547,48 @@ float codec_bits(float by) {
 	return total;
 }
 
-// compFit: how coarse the steps get to fit a budget, between `finest` and `coarsest`
+shared float fit_bits[65];
+
+// compFit: how coarse the steps get to fit a budget, between `finest` and `coarsest`. The exact effect halves the range of the logarithm ten times; here the group tries the 1024 steps of
+// that grid in two rounds (every 16th, then the 15 between), which finds the same one and does not leave one thread to walk the bins twelve times. Every thread of the group calls it.
 float codec_fit(float finest, float coarsest, float budget) {
-	if (codec_bits(finest) <= budget) {
-		return finest;
-	}
-	if (codec_bits(coarsest) > budget) {
-		return coarsest;
-	}
-	float found = coarsest;
+	int me = int(gl_LocalInvocationIndex);
 	float low = log(finest);
 	float high = log(coarsest);
-	for (int turn = 0; turn < 10; turn++) {
-		float middle = (low + high) * 0.5;
-		if (codec_bits(exp(middle)) <= budget) {
-			high = middle;
-			found = exp(middle);
-		} else {
-			low = middle;
+	// candidate 0 is the finest, 1 the coarsest, 2 to 64 the grid at 16, 32, ... 1008
+	for (int e = me; e < 65; e += 64) {
+		float by = e == 0 ? finest : e == 1 ? coarsest : exp(low + (high - low) * float(16 * (e - 1)) / 1024.0);
+		fit_bits[e] = codec_bits(by);
+	}
+	barrier();
+	if (fit_bits[0] <= budget) {
+		return finest;
+	}
+	if (fit_bits[1] > budget) {
+		return coarsest;
+	}
+	int first = 64;
+	for (int e = 2; e < 65; e++) {
+		if (fit_bits[e] <= budget) {
+			first = e - 1;
+			break;
 		}
 	}
-	return found;
+	int start = 16 * (first - 1);
+	barrier();
+	if (me >= 1 && me <= 15) {
+		fit_bits[me] = codec_bits(exp(low + (high - low) * float(start + me) / 1024.0));
+	}
+	barrier();
+	int found = first == 64 ? 1024 : 16 * first;
+	for (int k = 1; k <= 15; k++) {
+		if (fit_bits[k] <= budget) {
+			found = start + k;
+			break;
+		}
+	}
+	barrier();
+	return found >= 1024 ? coarsest : exp(low + (high - low) * float(found) / 1024.0);
 }
 #endif
 
@@ -584,7 +607,9 @@ void main() {
 		budget += max(0.0, c[67] - (c[67] > 0.0 ? fill_before : 0.0));
 		found = codec_fit(finest, max(c[62], finest), budget);
 	}
-	coarse = found;
+	if (gl_LocalInvocationIndex == 0u) {
+		coarse = found;
+	}
 }
 #endif
 
@@ -597,7 +622,11 @@ void main() {
 	float debt = key ? 0.0 : min(fill, capacity);
 	float coarsest = max(c[62], 1.0);
 	float room = share + max(0.0, capacity - debt);
-	float bits = codec_bits(codec_fit(1.0, coarsest, room));
+	float fitted = codec_fit(1.0, coarsest, room);
+	if (gl_LocalInvocationIndex != 0u) {
+		return;
+	}
+	float bits = codec_bits(fitted);
 	fill_before = debt;
 	if (!key && debt > 0.0 && bits > room) {
 		fill = max(0.0, debt - share);
