@@ -36,10 +36,8 @@ layout(set = 0, binding = 3, std430) restrict buffer Rate { uint detail; uint bi
 #endif
 layout(push_constant, std430) uniform Push { vec2 size; float coding; float axis; } push;
 
-#if defined(CODEC_SOLVE) || defined(CODEC_WALK)
-layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;   // the candidates of codec_fit, a thread each
-#elif defined(MOSH_SEARCH)
-layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
+#if defined(CODEC_SOLVE) || defined(CODEC_WALK) || defined(MOSH_SEARCH)
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;   // the candidates of codec_fit, a thread each; of MOSH_SEARCH a thread for each sample of the block
 #else
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 #endif
@@ -716,32 +714,41 @@ float mosh_luma(sampler2D from, ivec2 at) {
 	return codec_yiq(texelFetch(from, at, 0).rgb).x;
 }
 
-// the difference of a block of this source and the block of the one before moved by v, every second sample of every second row
-float mosh_cost(ivec2 block, ivec2 v, float bias, float limit) {
+shared float mosh_parts[64];
+
+// the difference of a block of this source and the block of the one before moved by v, every second sample of every second row: a thread takes one of the 8 x 8 samples and the group adds them
+float mosh_cost(ivec2 block, ivec2 v, float bias) {
 	if (abs(v.x) > 16 || abs(v.y) > 16) {
 		return 1e30;
 	}
 	ivec2 size = ivec2(push.size);
-	float sum = 0.0;
-	for (int y = block.y; y < min(block.y + 16, size.y); y += 2) {
-		for (int x = block.x; x < min(block.x + 16, size.x); x += 2) {
-			sum += abs(mosh_luma(source_texture, ivec2(x, y)) - mosh_luma(before_texture, clamp(ivec2(x, y) + v, ivec2(0), size - 1)));
-		}
-		if (sum + bias >= limit) {
-			break;
+	int me = int(gl_LocalInvocationIndex);
+	ivec2 at = block + ivec2(me % 8, me / 8) * 2;
+	float part = 0.0;
+	if (at.x < size.x && at.y < size.y) {
+		part = abs(mosh_luma(source_texture, at) - mosh_luma(before_texture, clamp(at + v, ivec2(0), size - 1)));
+	}
+	mosh_parts[me] = part;
+	for (int half_size = 32; half_size > 0; half_size /= 2) {
+		barrier();
+		if (me < half_size) {
+			mosh_parts[me] += mosh_parts[me + half_size];
 		}
 	}
+	barrier();
+	float sum = mosh_parts[0];
+	barrier();
 	return sum + bias;
 }
 
-// one invocation a block: from zero (favoured, so a still block stays still) a shrinking diamond. The exact effect also starts from the vector of the block to the left.
+// one group a block: from zero (favoured, so a still block stays still) a shrinking diamond. The exact effect also starts from the vector of the block to the left.
 void main() {
-	ivec2 block = ivec2(gl_GlobalInvocationID.xy) * 16;
+	ivec2 block = ivec2(gl_WorkGroupID.xy) * 16;
 	if (block.x >= int(push.size.x) || block.y >= int(push.size.y)) {
 		return;
 	}
 	ivec2 best = ivec2(0);
-	float best_cost = mosh_cost(block, best, -12.0, 1e30);
+	float best_cost = mosh_cost(block, best, -12.0);
 	const ivec2 ways[4] = ivec2[4](ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1));
 	for (int step_size = 8; step_size >= 1; step_size /= 2) {
 		bool moved = true;
@@ -749,7 +756,7 @@ void main() {
 			moved = false;
 			for (int k = 0; k < 4; k++) {
 				ivec2 v = best + ways[k] * step_size;
-				float cost = mosh_cost(block, v, 0.0, best_cost);
+				float cost = mosh_cost(block, v, 0.0);
 				if (cost < best_cost) {
 					best_cost = cost;
 					best = v;
@@ -758,7 +765,9 @@ void main() {
 			}
 		}
 	}
-	imageStore(target_image, ivec2(gl_GlobalInvocationID.xy), vec4(vec2(best), 0.0, 0.0));
+	if (gl_LocalInvocationIndex == 0u) {
+		imageStore(target_image, ivec2(gl_WorkGroupID.xy), vec4(vec2(best), 0.0, 0.0));
+	}
 }
 #endif
 
