@@ -71,7 +71,7 @@ All of them can also be set up in the inspector. In your own project copy `addon
 
 ## Changing controls
 
-Select an `NtscLook` in the inspector: **Controls** lists every control of the effect, a section for each part, as a slider, checkbox or list of choices. A row shows what the look says. A change is kept in `overrides` (only that is saved with the resource), the revert arrow of a row takes it out again, and **Reset controls** takes out all. A part the look does not have is switched on with its own checkbox (the first of its section); a stage switch that is off still wins.
+Select an `NtscLook` in the inspector: **Controls** lists every control of the effect, a section for each part, as a slider, checkbox or list of choices. A row has the name and the tooltip the effect gives the control (the plug-in `addons/ntsc/plugin.cfg` draws them: enable it under Project Settings, Plugins; the demo project has it on). A row shows what the look says. A change is kept in `overrides` (only that is saved with the resource), the revert arrow of a row takes it out again, and **Reset controls** takes out all. A part the look does not have is switched on with its own checkbox (the first of its section); a stage switch that is off still wins.
 
 From code: `look.overrides = {"vcr_wear": 0.4}`, or one at a time `look.set("controls/vcr/vcr_wear", 0.4)`. `look.control_list()` names them all. Keyframed animation is not applied by any of these ways; keyframes and datamosh of the compression by the compositor and by `process_image`.
 

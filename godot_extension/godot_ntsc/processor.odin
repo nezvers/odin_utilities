@@ -539,7 +539,7 @@ processorCompressionAt :: proc(compression: ntsc.Compression, frame: int, source
     return
 }
 
-// One line a control, for a host that builds its own controls: "name|label|group|kind|min|max|default|logarithmic|options". The kind is int, float, bool or choice; the options of a choice are
+// One line a control, for a host that builds its own controls: "name|label|group|kind|min|max|default|logarithmic|options|hint". The kind is int, float, bool or choice; the options of a choice are
 // separated by ';' (their names may have commas), its value is the number of the option.
 ControlLine :: proc(control: ntsc.Control, builder: ^strings.Builder) -> string {
     info: ntsc.ControlInfo = ntsc.CONTROLS[control]
@@ -563,6 +563,9 @@ ControlLine :: proc(control: ntsc.Control, builder: ^strings.Builder) -> string 
         if k > 0 { strings.write_byte(builder, ';') }
         strings.write_string(builder, string(option))
     }
+    // last, so it can stay empty; no hint has a '|' (the test below)
+    strings.write_byte(builder, '|')
+    strings.write_string(builder, string(info.hint))
     return strings.to_string(builder^)
 }
 
@@ -687,12 +690,12 @@ test_an_ntscrt_look_loads :: proc(t: ^testing.T) {
     testing.expect_value(t, ProcessorLoadLook(&processor, "not json"), -1)
     builder: strings.Builder = strings.builder_make(context.temp_allocator)
     testing.expect(t, strings.has_prefix(ControlLine(.VCR_DECK, &builder), "vcr_deck|VCR deck|"))
-    // an inspector splits the lines: nine parts each, and a choice names all its options
+    // an inspector splits the lines: ten parts each, and a choice names all its options
     for control in ntsc.Control {
         line: string = ControlLine(control, &builder)
-        testing.expectf(t, strings.count(line, "|") == 8, "%s", line)
+        testing.expectf(t, strings.count(line, "|") == 9, "%s", line)
         info: ntsc.ControlInfo = ntsc.CONTROLS[control]
-        if info.kind == .CHOICE { testing.expectf(t, strings.count(line, ";") == int(info.max), "%s", line) }
+        if info.kind == .CHOICE { testing.expectf(t, strings.count(line[:len(line) - len(info.hint)], ";") == int(info.max), "%s", line) }
     }
 }
 
