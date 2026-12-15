@@ -19,6 +19,10 @@ var _copies := {}
 ## Milliseconds the GPU needed for the effect in the last frame it was measured.
 var gpu_milliseconds: float = 0.0
 var failed: bool = false
+## On, every compute pass gets a time stamp and `pass_milliseconds` holds what each kind of pass took in the last frame (the stamps make the passes wait for each other: for finding where the time goes, not for the total).
+var profile: bool = false
+var pass_milliseconds := {}
+var _names := {}
 ## Off, the CRT works out its scanlines for every pixel again: only to compare the two.
 var share_scanlines: bool = true
 
@@ -250,6 +254,8 @@ func _dispatch(pipeline: Array, uniforms: Array[RDUniform], size: Vector2i, grou
 		groups = Vector2i((size.x + 7) / 8, (size.y + 7) / 8)
 	_device.compute_list_dispatch(list, groups.x, groups.y, 1)
 	_device.compute_list_end()
+	if profile:
+		_device.capture_timestamp("pass " + _names.get(pipeline[1], "main"))
 
 
 ## a shader of one of the includes of passes, built the first time
@@ -257,6 +263,8 @@ func _pass_pipeline(include: String, kind: String) -> Array:
 	var key := include + " " + kind
 	if not _variants.has(key):
 		_variants[key] = _compile("#version 450\n#define %s\n" % kind + (load(include) as ShaderInclude).code)
+		if not _variants[key].is_empty():
+			_names[_variants[key][1]] = kind.replace("\n#define ", "+")
 	return _variants[key]
 
 
@@ -500,6 +508,17 @@ func _run_codec(data: PackedFloat32Array, input: RID, pool: Array[RID], size: Ve
 func _read_timestamps() -> void:
 	var before := -1
 	var after := -1
+	if profile:
+		pass_milliseconds = {}
+		var last := 0
+		for k in _device.get_captured_timestamps_count():
+			var name := _device.get_captured_timestamp_name(k)
+			var at := _device.get_captured_timestamp_gpu_time(k)
+			if name == STAMP_BEFORE:
+				last = at
+			elif name.begins_with("pass "):
+				pass_milliseconds[name.substr(5)] = pass_milliseconds.get(name.substr(5), 0.0) + (at - last) / 1000000.0
+				last = at
 	for k in _device.get_captured_timestamps_count():
 		var stamp := _device.get_captured_timestamp_name(k)
 		if stamp == STAMP_BEFORE:

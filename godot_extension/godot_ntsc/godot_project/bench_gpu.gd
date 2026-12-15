@@ -35,6 +35,7 @@ const WARM_UP := 40
 const FRAMES := 160
 
 var _look := NtscLook.new()
+var _passes := {}
 var _effect := NtscCompositorEffect.new()
 var _screen := NtscScreen.new()
 var _viewport := SubViewport.new()
@@ -116,18 +117,28 @@ func _sample(compositing: bool, screening: bool) -> Array:
 		await RenderingServer.frame_post_draw
 	var whole: Array[float] = []
 	var own: Array[float] = []
+	_passes = {}
 	for k in FRAMES:
 		if not _look.animate:
 			_look.frame += 1
 		await RenderingServer.frame_post_draw
 		whole.append(RenderingServer.viewport_get_measured_render_time_gpu(_viewport.get_viewport_rid()))
 		own.append(_effect.gpu_milliseconds)
+		for name in _effect.pass_milliseconds:
+			_passes[name] = _passes.get(name, 0.0) + _effect.pass_milliseconds[name] / FRAMES
 	return _middle(whole) + _middle(own) + [_clock()]
 
 
 func _measure(title: String) -> void:
 	var off := await _sample(false, false)
+	_effect.profile = title in ["buffer at 1280", "datamosh at 1280", "bit limit at 1280"]
 	var composited := await _sample(true, false)
+	if _effect.profile:
+		var line := "   passes:"
+		for name in _passes:
+			line += "  %s %.2f" % [name, _passes[name]]
+		print(line)
+	_effect.profile = false
 	var screened := await _sample(false, true)
 	print("%-18s | compositor %5.2f ms (stamps %5.2f, 90%% %5.2f) %9s | screen %5.2f ms %9s" % [
 		title, composited[0] - off[0], composited[2], composited[3], composited[4], screened[0] - off[0], screened[4]])
