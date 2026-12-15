@@ -44,7 +44,10 @@ func _ready() -> void:
 		_out = arguments[0].path_join("")
 		DirAccess.make_dir_recursive_absolute(_out)
 	var picture := _test_picture()
-	if arguments.size() > 1 and arguments[1] != "quick":
+	# `stride` counts every second macroblock of the rate finding (what a big picture does by itself): the limits of the bitrate cases hold with it too
+	if arguments.has("stride"):
+		_effect.count_stride = 2
+	if arguments.size() > 1 and arguments[1] != "quick" and arguments[1] != "stride":
 		picture = Image.load_from_file(arguments[1])
 		picture.convert(Image.FORMAT_RGBA8)
 		picture.resize(SIZE.x, SIZE.y, Image.INTERPOLATE_LANCZOS)
