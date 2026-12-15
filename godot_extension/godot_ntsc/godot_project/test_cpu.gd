@@ -34,7 +34,7 @@ func _init() -> void:
 	check(look.processor().process(PackedByteArray([1, 2, 3]), 320, 240, 0, 30.0).is_empty(), "a wrong size is refused")
 
 	var data: Array = look.gpu_data(Vector2i(640, 480), 5)
-	check((data[0] as PackedFloat32Array).size() == 100, "100 shader numbers")
+	check((data[0] as PackedFloat32Array).size() == 104, "104 shader numbers")
 	check((data[1] as PackedByteArray).size() == look.tape_rows * 16 * 4, "a row table of four texels a row")
 
 	check(look.compression_data(Vector2i(640, 480), 5).is_empty(), "no codec data without compression")
