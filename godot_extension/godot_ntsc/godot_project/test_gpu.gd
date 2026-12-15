@@ -392,6 +392,8 @@ func _run(picture: Image) -> void:
 		print("%-20s to the CPU picture: compositor %5.2f screen %5.2f untouched %5.2f" % [part[0], against, _difference(shaded, exact), untouched])
 		if _compositing:
 			check(against < part[2], "%s: the compositor is the exact picture (%.2f)" % [part[0], against])
+		elif part[0] == "camera_exposure":
+			check(against < _difference(plain, exact) * 0.5, "%s: the screen shader draws the colour part of the camera (%.2f)" % [part[0], against])
 		if not part[3]:
 			check(_difference(shaded, exact) < part[2], "%s: the screen shader too" % part[0])
 	_look.sharp_capture = false
