@@ -44,7 +44,7 @@ func _rebuild() -> void:
 	var code := "shader_type canvas_item;\nrender_mode unshaded;\n"
 	for define in look.stage_defines():
 		code += "#define %s\n" % define
-	code += "uniform vec4 p[25];\nuniform sampler2D tape_table : filter_nearest;\n"
+	code += "uniform vec4 p[26];\nuniform sampler2D tape_table : filter_nearest;\n"
 	if source == null:
 		code += "uniform sampler2D source_texture : hint_screen_texture, filter_linear;\n"
 		code += "#define NTSC_FETCH(at) textureLod(source_texture, at, 0.0).rgb\n"
@@ -89,7 +89,7 @@ func _update() -> void:
 		_table.update(image)
 	var parameters: PackedFloat32Array = data[0]
 	var vectors: Array[Vector4] = []
-	for k in 25:
+	for k in 26:
 		vectors.append(Vector4(parameters[k * 4], parameters[k * 4 + 1], parameters[k * 4 + 2], parameters[k * 4 + 3]))
 	material.set_shader_parameter("p", vectors)
 	material.set_shader_parameter("tape_table", _table)

@@ -1,5 +1,5 @@
 // The real time version of the effect, written once for both front ends (a compute shader of the compositor and a canvas_item shader). It uses only what both languages understand.
-// The front end gives: `p[25]` (vec4, ProcessorGpuParameters), the sampler `tape_table` (4 texels a row: 3 of the tape, 1 of the television, ProcessorTapeRows) and the macro NTSC_FETCH(uv): the picture there, sRGB.
+// The front end gives: `p[26]` (vec4, ProcessorGpuParameters), the sampler `tape_table` (4 texels a row: 3 of the tape, 1 of the television, ProcessorTapeRows) and the macro NTSC_FETCH(uv): the picture there, sRGB.
 // Stages are compiled in by NTSC_SIGNAL, NTSC_TAPE, NTSC_TV, NTSC_RESOLUTION, NTSC_CRT and NTSC_GLOW: a stage that is off costs nothing.
 // (NTSC_CAMERA and NTSC_COMPRESSION are passes of their own in the compositor: ntsc_camera.gdshaderinc, ntsc_codec.gdshaderinc.)
 //
@@ -20,6 +20,7 @@
 // half the distance of the two reads of a two line comb (0: one read); the chance that a row loses its colour
 // p23: the ghost of the aerial: pixels to the left, its share of the luma, what is left of the picture itself (1: no ghost); pixels the deck averages the colour over
 // p24: the ghost's colour: I from I, I from Q, Q from I, Q from Q
+// p25: anisotropy of the snow, the snow of the tracking noise and its anisotropy
 
 float ntsc_hash(float a, float b, float c) {
     uvec3 v = uvec3(uint(int(a) + 32768), uint(int(b) + 32768), uint(int(c) + 32768));
@@ -106,6 +107,38 @@ vec3 ntsc_filtered(vec2 luma_at, vec2 color_at, float pixel) {
 }
 #endif
 
+// The snow of the signal as `rowSpeckles` of noise.odin makes it: bursts that start along a row, each with its own length and a ripple that fades. A burst may start up to 64 samples before the
+// sample, so the 16 slots of 4 samples before it are asked (one start in a slot, where it lies in it is hashed): the starts are as dense as the CPU's, not at the same places.
+float ntsc_snow(float x, float line, float frame, float intensity, float anisotropy) {
+    float chance = min(intensity * 0.01, 0.99);
+    float spread = chance * (1.0 - chance) * max(1.0 - anisotropy, 0.0001);
+    // from a flat chance to a row full of snow or empty with the anisotropy
+    float factor = exp(clamp((ntsc_hash(line, frame, 211.0) - chance) / spread, -30.0, 30.0));
+    float row = clamp((anisotropy / (1.0 + factor) + chance * (1.0 - anisotropy)) * 0.125, 0.0, 0.99);
+    if (row <= 0.0) {
+        return 0.0;
+    }
+    float start_chance = 1.0 - pow(1.0 - row, 4.0);
+    float sample_at = floor(x);
+    float added = 0.0;
+    for (int k = 0; k < 16; k++) {
+        float slot = floor(sample_at / 4.0) - float(k);
+        if (ntsc_hash(slot, line, frame + 223.0) >= start_chance) {
+            continue;
+        }
+        float start = slot * 4.0 + floor(ntsc_hash(slot, line, frame + 227.0) * 4.0);
+        float length = 8.0 + 56.0 * ntsc_hash(slot, line, frame + 229.0);
+        float along = sample_at - start;
+        if (along < 0.0 || along >= length) {
+            continue;
+        }
+        float frequency = length * (3.0 + 2.0 * ntsc_hash(slot, line, frame + 233.0));
+        float fade = 1.0 - along / length;
+        added += 0.8 * cos(along * 3.14159265 / frequency) * fade * fade * (3.0 * ntsc_hash(sample_at, line, frame + 239.0 + slot) - 1.0);
+    }
+    return added;
+}
+
 // The picture at uv after the signal, the tape and the television
 vec3 ntsc_source(vec2 uv, float pixel) {
 #ifdef NTSC_TV
@@ -176,14 +209,17 @@ vec3 ntsc_source(vec2 uv, float pixel) {
         yiq.yz = yiq.yz * p[23].z + vec2(dot(p[24].xy, ghost.yz), dot(p[24].zw, ghost.yz));
     }
     float grain = ntsc_noise(uv.x * p[2].x, line, frame) - 0.5;
-    yiq.x += (p[1].z + p[10].w * tracking) * grain;
+    yiq.x += (p[1].z + 2.26 * p[10].w * tracking * tracking) * grain;       // the noise of the last rows grows with the square of the way down
+    if (tracking > 0.0 && p[25].y > 0.0) {
+        // the snow of the last rows grows with the square of the way down (its chance is the intensity itself, ntsc_snow takes a hundredth of what it is given)
+        yiq.x += 1.25 * ntsc_snow(uv.x / pixel, line, frame + 313.0, p[25].y * tracking * tracking * 100.0, p[25].z);
+    }
     yiq.y += p[1].w * (ntsc_noise(uv.x * p[3].w, line, frame + 31.0) - 0.5);
     yiq.z += p[1].w * (ntsc_noise(uv.x * p[3].w, line, frame + 67.0) - 0.5);
     float turn = 6.2831853 * (p[8].y + p[8].x * 2.0 * (ntsc_hash(line, frame, 91.0) - 0.5));
     yiq.yz = vec2(yiq.y * cos(turn) - yiq.z * sin(turn), yiq.y * sin(turn) + yiq.z * cos(turn));
-    if (p[2].z > 0.0 && ntsc_hash(floor(uv.x * 160.0), line, frame + 101.0) < p[2].z * 0.002) {
-        yiq.x = 1.0;
-        yiq.yz = vec2(0.0);
+    if (p[2].z > 0.0) {
+        yiq.x += ntsc_snow(uv.x / pixel, line, frame, p[2].z, p[25].x);
     }
 #else
     vec3 yiq = ntsc_pick(uv);

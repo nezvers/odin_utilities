@@ -16,7 +16,8 @@
 - [x] Signal + CRT on the test chart was far from the exact picture: not the colours but the tube (glow added in the wrong place and without the signal's colours, light of the two line beam lost, the beam shape of the control instead of the tube style's)
 - [ ] (low) What is left on that chart is fine detail (8 pixel checker rows) and noise: signal + CRT 3.4 to 5.0 blurred against 1.5 to 3.6 for two exact pictures; medium_vhs on the photograph went from 5.2 to 5.5 blurred with the tube fixes
 - [x] (low) The deck's colour blur of slow speeds and copies is drawn, with the signal stage and without
-- [ ] (low) Signal stage leftovers: snow, tracking noise, head switch and edge wave are hand fits; the 2D comb filters are drawn as the notch
+- [x] (low) Snow is drawn as the exact bursts and snow, edge wave and tracking noise match the exact picture's strength within 25% (checked per part in `test_gpu.gd`)
+- [ ] (low) The 2D comb filters are drawn as the notch; the head switch of the bottom rows is 30% weaker than the exact one
 - [x] GPU cost at 1080p and 4K on an RTX 2070 SUPER (`bench_gpu.tscn`, tables in README)
 - [x] The tape table: from 1.8 ms to 0.25..0.3 ms of CPU a frame (skip of a sticky tape that does not grip, rows shared over 4 threads), the same table bit for bit
 - [x] (low) A sticky tape that grips makes the error of each line once (the table of a 480 row frame: 0.25 ms on one thread)

@@ -30,6 +30,10 @@ A sub library of `godot_extension` (see ../AGENTS.md); the effect itself is `ope
 - With `NTSC_CRT` and signal or tape the compositor runs `ntsc_source` in a pass of its own over (picture width) x (scanlines + 2) and the CRT reads it (`NTSC_LINES`, `ntsc_scanline`). The CRT must reach the picture only through `ntsc_scanline` (the glow reads `ntsc_lines` itself); row `k + 1` is line `k`, offset by the one line beam's phase.
 - `NtscCompositorEffect.share_scanlines` off is the old way: `test_gpu.gd` compares the two, `bench_gpu.gd` times them. The screen shader (one fragment pass) has no such pass.
 
+## Snow, edge wave, tracking noise
+- The snow is `ntsc_snow`: the bursts of `rowSpeckles` (start, length 8 to 64, fading ripple, the row chance with the anisotropy) found per sample by asking the 16 slots of 4 samples before it. Starts are as dense as the CPU's, not at the same places, and the burst is added after the filters (the CPU filters it afterwards), which is why it is scaled by 0.8. `test_gpu.gd` compares what each of these parts does to the picture (difference from the picture without it) on the exact and the drawn one and checks a ratio of 0.6 to 1.4; head switch is under the 0.3 floor of that check (0.17 against 0.24 at the bottom rows).
+- Fitted factors: edge wave 0.83 of the intensity, the tracking wave a quarter of it, its grain grows with the square of the way down times 2.26, its snow 1.25.
+
 ## How to judge noisy looks
 - A per pixel difference cannot go under the effect's own noise: render the exact picture twice with another `random_seed` and compare with that floor (dirty_vcr on the test photo: shaders 20.7, floor 19.3). Judge strength on flat patches and structure after a blur.
 - Noise made of cells needs a phase of its own on every row, or the cells stand over each other and show as columns (60 % modulation at the ripple's period without it).
@@ -58,8 +62,8 @@ A sub library of `godot_extension` (see ../AGENTS.md); the effect itself is `ope
 - The shrink is `CAPTURE_SHRINK` (average) or, with `sharp_capture`, `CAPTURE_ROWS` + `CAPTURE_COLUMNS` (captureTaps of capture.odin). The sharp one is memory bound: reading taps in pairs with the linear sampler and 8x8 groups with shared weights were both slower than 64x1 / 1x64 groups with plain reads. A coarse codec hides the shrink: test it at a fine quality (`downscaled_fine` / `downscaled_sharp`).
 - The ghost is one sample, measured by `SignalGhost` at the PEAK of what arrives (the centre of the absolute response was 2 samples late). Colour knob, smear, softness and crawl of the aerial are in the filter taps.
 
-## The parameter block `p[25]`
-Written by `ProcessorGpuParameters`, read by the include; the include's header lists it. A new number means: `GPU_PARAMETER_FLOATS`, the size in the include comment, the compositor's UBO, `ntsc_screen.gd` (declaration and loop), `test_cpu.gd`.
+## The parameter block `p[26]`
+Written by `ProcessorGpuParameters`, read by the include; the include's header lists it. The last vec4 (`p[25]`) is the snow: its anisotropy and the snow of the tracking noise with its anisotropy. A new number means: `GPU_PARAMETER_FLOATS`, the size in the include comment, the compositor's UBO, `ntsc_screen.gd` (declaration and loop), `test_cpu.gd`.
 
 ## Gotchas
 - A stage is a `#define`; both front ends build their shader at run time from `NtscLook.stage_defines()`. `test_gpu.gd` goes through all 256 sets: run it after touching the include (a handheld GPU needs 25 minutes for it after a shader change, `-- out/ quick` tries 18 sets and took 13 minutes there: the exact CPU pictures and shader compiles are the rest; give `window_test` a `--timeout` of 1000 or more).

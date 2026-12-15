@@ -26,7 +26,7 @@ STAGES :: [?]Stage{
 }
 
 // Numbers of the shaders, the order of `p[]` in addons/ntsc/shaders/ntsc_core.gdshaderinc (vec4 each)
-GPU_PARAMETER_FLOATS :: 25 * 4
+GPU_PARAMETER_FLOATS :: 26 * 4
 TABLE_ROW_FLOATS :: ntsc.VCR_GPU_ROW_FLOATS + ntsc.TV_GPU_ROW_FLOATS     // the tape, then the television: four texels a row
 LUMA_TAPS :: 12
 CHROMA_TAPS :: 6
@@ -402,6 +402,7 @@ ProcessorGpuParameters :: proc(processor: ^Processor, width, height, frame: int,
     p[2], p[3] = f32(frame), f32(s.random_seed)
     // p1, p2: noise of the signal (its filters are p11 on)
     p[10] = s.snow_intensity
+    p[100] = s.snow_anisotropy
     // p3: the tape
     if s.vcr.enabled {
         // without the signal's taps the shader blurs with three samples (1 2 1) this far apart: their spread is half the distance squared
@@ -419,13 +420,16 @@ ProcessorGpuParameters :: proc(processor: ^Processor, width, height, frame: int,
     if s.tv.enabled && s.tv.simulate { p[35] = 1 }       // p8.w: a shifted row wraps around (else black comes in)
     // p9, p10: the rows that a tape moves in the signal stage of ntsc-rs (not the deck of NTSCRT): edge wave, head switching, tracking noise
     if s.vhs.enabled && s.vhs.edge_wave {
-        p[36], p[37], p[38] = s.vhs.edge_wave_intensity / 640, s.vhs.edge_wave_frequency, s.vhs.edge_wave_speed
+        // 0.83: the smooth noise of the shader reaches further than the exact one (fitted)
+        p[36], p[37], p[38] = s.vhs.edge_wave_intensity * 0.83 / 640, s.vhs.edge_wave_frequency, s.vhs.edge_wave_speed
     }
     if s.head_switching.enabled {
         p[39], p[40] = f32(max(s.head_switching.height - s.head_switching.offset, 0)) / 480, s.head_switching.horizontal_shift / 640
     }
     if s.tracking_noise.enabled {
-        p[41], p[42], p[43] = f32(s.tracking_noise.height) / 480, s.tracking_noise.wave_intensity / 640, s.tracking_noise.noise_intensity
+        // the wave is a quarter of its intensity in samples at the bottom
+        p[41], p[42], p[43] = f32(s.tracking_noise.height) / 480, s.tracking_noise.wave_intensity * 0.25 / 640, s.tracking_noise.noise_intensity
+        p[101], p[102] = s.tracking_noise.snow_intensity, s.tracking_noise.snow_anisotropy
     }
     // p11 .. p16: the luma, two samples a vector (offset in samples, weight); p17 .. p22: the colour, one a vector (offset, weight of I, weight of Q)
     if s.signal {

@@ -512,6 +512,30 @@ func _run(picture: Image) -> void:
 		var without_it := _difference(usual_drawn, exact)
 		print("%-20s to the CPU picture: %5.2f, without it drawn %5.2f; the exact pictures differ by %5.2f" % [part[0], with_it, without_it, _difference(usual, exact)])
 		check(with_it < without_it, "%s: drawing it brings the picture closer" % part[0])
+	# the parts of the signal that move or spoil rows, each alone on the chart. What it does is the difference from the same picture without it: measured on the exact picture and on the drawn one (noise cannot be matched
+	# pixel for pixel, so its strength is what is compared; the head switch is not random: its rows too)
+	for part in [["head_switch", {"head_switching": 1, "head_switching_height": 12, "head_switching_offset": 3, "head_switching_horizontal_shift": 72, "head_switching_mid_line": 1}],
+			["edge_wave", {"vhs": 1, "vhs_tape_speed": 0, "vhs_chroma_loss": 0, "vhs_sharpen": 0, "vhs_edge_wave": 1, "vhs_edge_wave_intensity": 4}],
+			["tracking_noise", {"tracking_noise": 1, "tracking_noise_height": 40}], ["tracking_wave", {"tracking_noise": 1, "tracking_noise_height": 40, "tracking_noise_snow_intensity": 0, "tracking_noise_noise_intensity": 0}],
+			["tracking_grain", {"tracking_noise": 1, "tracking_noise_height": 40, "tracking_noise_snow_intensity": 0, "tracking_noise_wave_intensity": 0}],
+			["tracking_snow", {"tracking_noise": 1, "tracking_noise_height": 40, "tracking_noise_snow_intensity": 0.3, "tracking_noise_noise_intensity": 0, "tracking_noise_wave_intensity": 0}],
+			["snow_light", {"snow": 0.3}], ["snow", {"snow": 2.0}], ["snow_heavy", {"snow": 8.0}], ["snow_rows", {"snow": 2.0, "snow_anisotropy": 1.0}], ["snow_flat", {"snow": 2.0, "snow_anisotropy": 0.0}]]:
+		var calm := {"use_field": 3, "composite_noise": 0, "luma_noise": 0, "chroma_noise": 0, "chroma_phase_noise": 0, "snow": 0, "head_switching": 0, "tracking_noise": 0, "vhs": 0, "vcr_deck": 0}
+		_look.overrides = calm.duplicate()
+		var calm_exact := _look.process_image(plain, _look.frame)
+		var calm_drawn := await _draw_either()
+		var spoiled := calm.duplicate()
+		spoiled.merge(part[1], true)
+		_look.overrides = spoiled
+		var exact := _look.process_image(plain, _look.frame)
+		var drawn_part := await _draw_either()
+		exact.save_png(_out + part[0] + "_cpu.png")
+		drawn_part.save_png(_out + part[0] + "_gpu.png")
+		var strength := _difference(exact, calm_exact)
+		var drawn_strength := _difference(drawn_part, calm_drawn)
+		print("%-20s what it does to the picture: exact %5.2f, drawn %5.2f" % [part[0], strength, drawn_strength])
+		if _compositing and strength > 0.3:
+			check(drawn_strength / strength > 0.6 and drawn_strength / strength < 1.4, "%s: as strong as the exact one (%.2f against %.2f)" % [part[0], drawn_strength, strength])
 	# the colour a third copy on a slow tape loses, without the signal: the columns' colour against the exact one (the deck's noise averages out down a column)
 	_look.look_path = ""
 	_look.overrides = {"ntsc_signal": 0, "use_field": 3, "vcr_deck": 1, "vcr_generation": 3, "vcr_speed": 2}
