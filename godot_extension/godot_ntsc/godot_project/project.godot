@@ -11,3 +11,7 @@ window/size/viewport_height=720
 
 [rendering]
 renderer/rendering_method="forward_plus"
+
+[editor_plugins]
+
+enabled=PackedStringArray("res://addons/ntsc/plugin.cfg")

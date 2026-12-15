@@ -64,6 +64,7 @@ func _init() -> void:
 	check(rows.size() == look.control_list().size(), "a row for every control")
 	check(rows.all(func(p): return p.usage == PROPERTY_USAGE_EDITOR), "shown, not saved")
 	check(rows.all(func(p): return look.get(p.name) != null and typeof(look.get(p.name)) == p.type), "each has a value of its type")
+	check(look._control_table().all(func(c): return c.label != ""), "every control has a label for the editor")
 	var codec_row: Array = rows.filter(func(p): return p.name == "controls/compression/compression_codec")
 	check(codec_row[0].hint == PROPERTY_HINT_ENUM and codec_row[0].hint_string.split(",").size() == 2, "a choice names its options")
 	var wear: float = look.get("controls/vcr/vcr_wear")

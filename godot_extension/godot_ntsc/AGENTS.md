@@ -10,6 +10,7 @@ A sub library of `godot_extension` (see ../AGENTS.md); the effect itself is `ope
 
 ## Inspector
 - `NtscLook` makes the rows itself (`_get_property_list` from `control_list()`, whose line format is `ControlLine`): `controls/<group>/<name>`, usage EDITOR only, so `overrides` stays the one saved thing. A row set back to the look's value erases the override.
+- Names and tooltips: an inspector shows a row by its property name, so `addons/ntsc/ntsc_editor_plugin.gd` (EditorInspectorPlugin) draws each `controls/` row itself with the label and hint of the control line (ten parts, the hint last). The inspector sets label and tooltip text after the plugin made the row: the label is set again in `_ready`, the tooltip is `_make_custom_tooltip`.
 - `notify_property_list_changed` only on a new look or reset: calling it while a value is set would rebuild the inspector under a dragged slider.
 - To test the editor itself: a temporary `EditorPlugin` in a headless editor (`--headless --editor`), enabled in `project.godot` for the run: it can `inspect_object`, walk to the `EditorProperty` rows and use the editor's undo. `test_cpu.gd` covers the rest.
 
