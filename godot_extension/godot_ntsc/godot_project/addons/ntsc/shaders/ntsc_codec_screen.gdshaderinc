@@ -66,7 +66,12 @@ vec3 ntsc_codec_fetch(vec2 uv) {
 	vec2 x = (local + 0.5) / n;
 	float b0 = sqrt(1.0 / n);
 	vec2 b1 = sqrt(2.0 / n) * cos(3.14159265 * x);
-	float own = ntsc_codec_yiq(ntsc_codec_mean(pixel, vec2(1.0), solved)).x;
+	// the pixel itself, not the capture pixel's mean: the output keeps the detail of the screen's own resolution
+	vec3 raw = textureLod(source_texture, uv, 0.0).rgb;
+#ifdef NTSC_CODEC_CAMERA
+	raw = ntsc_cam_apply_with(raw, solved);
+#endif
+	float own = ntsc_codec_yiq(raw).x;
 	float luma = own + (e00 * b0 * b0 + e10 * b1.x * b0 + e01 * b0 * b1.y + e11 * b1.x * b1.y) / 255.0;
 	// the colour: one value for every cell of the macroblock, and the quantiser's error of the DC of the macroblock
 	vec2 period = n * cell;
