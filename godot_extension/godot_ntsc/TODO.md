@@ -32,4 +32,4 @@
 - [ ] (later) Web export (the extension would have to be built for wasm)
 - [x] Keyframes, datamosh and the rest that needs the frames before in `process_image`, compared with the compositor (within 1 of 255)
 - [ ] (later) Keyframed looks
-- [ ] (low) Compare the interlaced camera fields and the slow camera of `process_image` with the plug-in (no test does)
+- [x] (low) The interlaced camera fields and the slow camera of `process_image` are tested against the plug-in's rule (`history.odin`: even lines of the frame and odd lines of the one before, the frame `FrameHoldTime` names); a render through the mock host of the plug-in with its frames at several times is not compared

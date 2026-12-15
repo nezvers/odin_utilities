@@ -210,3 +210,80 @@ test_nothing_is_kept_when_every_frame_is_coded_alone :: proc(t: ^testing.T) {
     ProcessorProcess(&processor, picture, width, height, 2)
     testing.expect_value(t, len(processor.history.frames), 0)
 }
+
+// Vertical stripes moved `shift` pixels, the picture of a clip where something moves
+@(private="file")
+historyMoved :: proc(width, height, shift: int) -> []u8 {
+    rgba: []u8 = make([]u8, width * height * 4, context.temp_allocator)
+    for y in 0 ..< height {
+        for x in 0 ..< width {
+            v: u8 = 200 if ((x + shift) / 24) % 2 == 0 else 40
+            rgba[(y * width + x) * 4], rgba[(y * width + x) * 4 + 1], rgba[(y * width + x) * 4 + 2], rgba[(y * width + x) * 4 + 3] = v, v, v, 255
+        }
+    }
+    return rgba
+}
+
+// Only the camera, with everything that changes the levels of the picture off: what is left is which frame each line comes from
+@(private="file")
+historyCameraOnly :: proc(processor: ^Processor, fields: f64, frame_rate: f64) {
+    for stage in STAGES { ProcessorStageSet(processor, stage.name, false) }
+    ProcessorStageSet(processor, "camera", true)
+    for control in ([?]struct{name: string, value: f64}{
+        {"camera_noise", 0}, {"camera_reduction", 0}, {"camera_sharpen", 0}, {"camera_smear", 0}, {"camera_response", 0}, {"camera_low_light", 0},
+        {"camera_fields", fields}, {"camera_frame_rate", frame_rate}, {"use_field", 3},
+    }) { assert(ProcessorSet(processor, control.name, control.value)) }
+}
+
+// The lines of a picture that start at an even or an odd row
+@(private="file")
+historyLines :: proc(a, b: []u8, width: int, odd: bool) -> (mean: f64) {
+    rows: int = len(a) / (width * 4)
+    count: int
+    for y := 1 if odd else 0; y < rows; y += 2 {
+        mean += historyDifference(a[y * width * 4:][:width * 4], b[y * width * 4:][:width * 4])
+        count += 1
+    }
+    return mean / f64(count)
+}
+
+@(test)
+test_woven_fields_take_the_odd_lines_from_the_frame_before :: proc(t: ^testing.T) {
+    width, height :: 96, 64
+    before, now: []u8 = historyMoved(width, height, 0), historyMoved(width, height, 12)
+    results: [3][]u8
+    for fields, k in ([3]f64{0, 2, 3}) {
+        processor: Processor
+        ProcessorInit(&processor, 1)
+        defer ProcessorDestroy(&processor)
+        historyCameraOnly(&processor, fields, 0)
+        outputs: [][]u8 = historyFrames(&processor, {before, now}, width, height)
+        results[k] = outputs[1]
+    }
+    testing.expectf(t, historyDifference(before, now) > 20, "the two frames differ")
+    // progressive: the frame itself
+    testing.expectf(t, historyDifference(results[0], now) < 1.5, "progressive is the frame: %v", historyDifference(results[0], now))
+    // woven, as the plug-in reads it (even lines of the frame, odd lines of the one before)
+    even, odd: f64 = historyLines(results[1], now, width, false), historyLines(results[1], before, width, true)
+    testing.expectf(t, even < 1.5 && odd < 1.5, "woven: even lines from this frame %v, odd lines from the one before %v off", even, odd)
+    // blended: every line is a mix, so none of them is the frame or the one before
+    testing.expectf(t, historyLines(results[2], now, width, false) > 3 && historyLines(results[2], before, width, true) > 3, "blended mixes the lines")
+}
+
+@(test)
+test_a_slow_camera_shows_the_frame_it_took_last :: proc(t: ^testing.T) {
+    width, height :: 96, 64
+    pictures: [][]u8 = make([][]u8, 5, context.temp_allocator)
+    for &picture, k in pictures { picture = historyMoved(width, height, 12 * k) }
+    processor: Processor
+    ProcessorInit(&processor, 1)
+    defer ProcessorDestroy(&processor)
+    // 10 frames a second of a clip of 30: it takes every third one
+    historyCameraOnly(&processor, 0, 10)
+    outputs: [][]u8 = historyFrames(&processor, pictures, width, height)
+    for frame in 0 ..< len(pictures) {
+        taken: int = int(ntsc.FrameHoldTime(f64(frame), 10, 30))
+        testing.expectf(t, historyDifference(outputs[frame], pictures[taken]) < 1.5, "frame %d shows frame %d: %v off", frame, taken, historyDifference(outputs[frame], pictures[taken]))
+    }
+    testing.expect(t, historyDifference(outputs[2], pictures[2]) > 3, "and not its own")
+}
