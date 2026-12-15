@@ -362,7 +362,7 @@ sourceLoad :: proc(user: rawptr, frame: int, into: [3][]f32) -> bool {
 processorWeave :: proc(processor: ^Processor, at: ^sourceAt, frame: int, sense_first: bool) {
     workspace: ^ntsc.Workspace = at.workspace
     camera: ntsc.Camera = at.settings.camera
-    pixels, found := HistoryFind(at.history, sourceHeld(at, frame - 1))
+    pixels, found := HistoryFind(at.history, sourceHeld(at, frame) - 1)    // the plug-in asks for the frame before the one the camera took
     if !found { return }
     plane: int = at.width * at.height
     // without the room for a picture before, one is made for this frame
