@@ -119,6 +119,7 @@ void codec_store(ivec2 pixel, vec3 yiq) {
 // one group is a macroblock: the luma blocks of one colour sample's size and a block for each colour (at most 4 + 2 blocks of 16 x 16)
 shared float first[1536];
 shared float second[1536];
+shared float basis[256];   // the transform, once from the storage buffer
 #ifdef CODEC_COUNT
 shared uint counted[224];
 #endif
@@ -137,6 +138,9 @@ void main() {
 	int area = n * n;
 	int count = (lumas + 2) * area;
 	int me = int(gl_LocalInvocationIndex);
+	for (int e = me; e < area; e += 64) {
+		basis[e] = c[68 + e];
+	}
 	// the samples, in code values around the middle grey
 	for (int e = me; e < count; e += 64) {
 		int j = e / area;
@@ -169,7 +173,7 @@ void main() {
 		int row = e - u;
 		float sum = 0.0;
 		for (int x = 0; x < n; x++) {
-			sum += c[68 + u * n + x] * first[row + x];
+			sum += basis[u * n + x] * first[row + x];
 		}
 		second[e] = sum;
 	}
@@ -194,7 +198,7 @@ void main() {
 		}
 		float sum = 0.0;
 		for (int y = 0; y < n; y++) {
-			sum += c[68 + v * n + y] * second[e - k + y * n + u];
+			sum += basis[v * n + y] * second[e - k + y * n + u];
 		}
 		float ratio = abs(sum) / max(1.0, floor(c[68 + (j < lumas ? area : 2 * area) + k] + 0.5));
 		if (ratio >= 0.125) {
@@ -216,7 +220,7 @@ void main() {
 		int v = k / n;
 		float sum = 0.0;
 		for (int y = 0; y < n; y++) {
-			sum += c[68 + v * n + y] * second[block + y * n + u];
+			sum += basis[v * n + y] * second[block + y * n + u];
 		}
 		float quant = max(1.0, floor(c[68 + (block / area < lumas ? area : 2 * area) + k] * coarse + 0.5));
 		first[e] = codec_round(sum / quant) * quant;
@@ -230,7 +234,7 @@ void main() {
 		int y = k / n;
 		float sum = 0.0;
 		for (int v = 0; v < n; v++) {
-			sum += c[68 + v * n + y] * first[block + v * n + u];
+			sum += basis[v * n + y] * first[block + v * n + u];
 		}
 		second[e] = sum;
 	}
@@ -240,7 +244,7 @@ void main() {
 		int row = e - x;
 		float sum = 0.0;
 		for (int u = 0; u < n; u++) {
-			sum += c[68 + u * n + x] * second[row + u];
+			sum += basis[u * n + x] * second[row + u];
 		}
 		first[e] = sum;
 	}
