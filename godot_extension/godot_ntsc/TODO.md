@@ -17,6 +17,7 @@
 - [ ] (low) What is left on that chart is fine detail (8 pixel checker rows) and noise: signal + CRT 3.4 to 5.0 blurred against 1.5 to 3.6 for two exact pictures; medium_vhs on the photograph went from 5.2 to 5.5 blurred with the tube fixes
 - [x] (low) The deck's colour blur of slow speeds and copies is drawn, with the signal stage and without
 - [x] (low) Snow is drawn as the exact bursts and snow, edge wave and tracking noise match the exact picture's strength within 25% (checked per part in `test_gpu.gd`)
+- [ ] (low) Woven or blended fields with a slow camera in the compositor take the picture the camera took last time as the earlier field; the plug-in and `process_image` take the source frame before the one it took (the compositor would have to keep the frame before each take; `test_gpu` cannot check it, the slow camera needs `animate`, which follows the clock)
 - [ ] (low) The 2D comb filters are drawn as the notch; the head switch of the bottom rows is 30% weaker than the exact one
 - [x] GPU cost at 1080p and 4K on an RTX 2070 SUPER (`bench_gpu.tscn`, tables in README)
 - [x] The tape table: from 1.8 ms to 0.25..0.3 ms of CPU a frame (skip of a sticky tape that does not grip, rows shared over 4 threads), the same table bit for bit
