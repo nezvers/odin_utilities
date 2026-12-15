@@ -25,7 +25,7 @@
 - [x] Measured on a handheld GPU (README cost section); the bitrate buffer was 10.5 ms at 1080p there, 6.2 after the codec asked for only the shared memory it needs (it had asked for 12 KB a group whatever the block size). Not the search for the step (a whole group does it now, 0.2 ms gained): per pass at 1080p (`NtscCompositorEffect.profile`, printed by the bench): the shrink 1.4, the coding DCT 3.0, the counting DCT 1.9 (2.0 for the buffer's own count), the datamosh search 1.0, its carry 0.4; the walk and the keep are 0.3 together. Still the DCT: counting on a part of the blocks would be the way
 - [x] An editor inspector that lists the controls of a look
 - [ ] (later) Look at it by eye, waiting for the user: the three camera looks moving in the demo (frame rate hold, lost blocks) and the control list in the editor
-- [ ] (low) The control list shows control ids as names and no tooltips (the labels and hints of the effect would need an EditorInspectorPlugin)
+- [x] (low) The control list shows the labels and hints of the effect as names and tooltips (`ntsc_editor_plugin.gd`, an EditorInspectorPlugin drawing the rows)
 - [x] (low) `process_image` on a thread (`process_image_async`), so a photo mode does not stop the frame
 - [x] Linux x86_64: builds, headless tests and the GPU scene on all three renderers (the camera's point samples were off on AMD, fixed)
 - [ ] (low) Build and try on macOS (only type checked) and on ARM64

@@ -325,7 +325,7 @@ static func _control_table() -> Array:
 	for line: String in lister.control_list():
 		var part := line.split("|")
 		var group := part[2] if part[2] != "" else "general"
-		var control := {"name": part[0], "property": CONTROLS_PREFIX + group + "/" + part[0], "type": TYPE_FLOAT, "hint": PROPERTY_HINT_RANGE, "hint_string": "", "default": part[6].to_float()}
+		var control := {"name": part[0], "property": CONTROLS_PREFIX + group + "/" + part[0], "type": TYPE_FLOAT, "hint": PROPERTY_HINT_RANGE, "hint_string": "", "default": part[6].to_float(), "label": part[1], "min": part[4].to_float(), "max": part[5].to_float(), "log": part[7] == "1", "options": part[8].split(";") if part[8] != "" else PackedStringArray(), "tip": part[9] if part.size() > 9 else ""}
 		match part[3]:
 			"bool":
 				control.type = TYPE_BOOL
