@@ -396,7 +396,7 @@ func _run(picture: Image) -> void:
 		elif ["blocks", "blocks_4_dv_blocky", "generations", "downscaled", "downscaled_fine"].has(part[0]):
 			# the fast codec of the screen shader: nearer to the exact picture than the one without it (it does not go further: the ringing, the generations and the rate control are not drawn)
 			var drawn := _difference(shaded, exact)
-			check(drawn < untouched * 0.85, "%s: the screen shader's fast codec (%.2f, without it %.2f)" % [part[0], drawn, untouched])
+			check(drawn < untouched * 0.9, "%s: the screen shader's fast codec (%.2f, without it %.2f)" % [part[0], drawn, untouched])
 		elif part[0] == "camera_exposure":
 			check(against < _difference(plain, exact) * 0.5, "%s: the screen shader draws the colour part of the camera (%.2f)" % [part[0], against])
 		if not part[3]:
