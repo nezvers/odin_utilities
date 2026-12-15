@@ -22,7 +22,7 @@
 - [x] (low) A sticky tape that grips makes the error of each line once (the table of a 480 row frame: 0.25 ms on one thread)
 - [x] CRT with signal or tape worked the source out twice a pixel: a pass of its own for the scanlines (compositor)
 - [ ] (low) The screen shader still does that (it would need a viewport of its own for the scanlines)
-- [ ] (low) Measure on a weaker GPU: `bench_gpu.tscn` on a handheld GPU was started and stopped before it reported; the GPU scene passes there on all three renderers
+- [x] Measured on a handheld GPU (README cost section); the bitrate buffer (10.5 ms at 1080p) is the stage to make cheaper there
 - [x] An editor inspector that lists the controls of a look
 - [ ] (later) Look at it by eye, waiting for the user: the three camera looks moving in the demo (frame rate hold, lost blocks) and the control list in the editor
 - [ ] (low) The control list shows control ids as names and no tooltips (the labels and hints of the effect would need an EditorInspectorPlugin)

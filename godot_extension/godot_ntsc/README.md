@@ -111,6 +111,8 @@ Measured on a Ryzen 9 9950X with an RTX 2070 SUPER (GPU at 1.7 to 2.0 GHz), medi
 | camera, no downscale (works at 1280 across) | 0.90 | 1.3 |
 | everything but camera and compression | 0.37 | 1.5 |
 
+On a handheld (an AMD APU, Forward+, Linux) the same stages cost roughly 3 to 8 times as much at 1080p: signal 2.2 ms, tape 2.4, CRT 2.2 (2.2 with glow), TV 0.8, resolution 0.7, signal + tape 3.3, compression 4.0 (1.4 when it works at 320 across), datamosh 5.7, the bitrate buffer 10.5, camera 2.3 (0.8 at 320 across). At 4K the signal stage alone takes 8.6 ms, so only the cheap stages (resolution, TV, a downscaled codec) fit there. The bitrate buffer is the one to leave off on weak GPUs.
+
 With the CRT on, the compositor works out the signal and the tape once for each scanline (at the full width) and not for every pixel it lights: about half the cost of the VHS looks, the same picture without the glow (within 0.04 of 255 on a flat tube, about 1.5 on a curved one). The glow is taken from those finished scanlines, closer to the exact effect than the screen shader, which takes it from the untreated picture. So the CRT with them can cost less than they do alone. The screen shader cannot do that and pays for every pixel twice.
 
 - A GPU that has little else to do runs at a lower clock and then shows larger milliseconds (this one idles at 300 MHz).
