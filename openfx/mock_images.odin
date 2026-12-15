@@ -13,6 +13,8 @@ OfxMockClipImage :: struct {
     depth:      cstring,        // OFX_BIT_DEPTH_...
     components: cstring,        // OFX_IMAGE_COMPONENT_...
     pixel_aspect: c.double,     // 0 is a square pixel (1)
+    timed:      bool,           // the image of one time only (OfxMockSetClipImageAt); else it answers every time
+    time:       c.double,
 }
 
 // Give a clip (defined by the plug-in) a buffer of width x height pixels. The caller keeps the memory. Returns false for an unknown clip.
@@ -23,6 +25,13 @@ OfxMockSetClipImage :: proc(mock: ^OfxMockHost, clip: cstring, data: rawptr, wid
         clip = set, data = data, bounds = {0, 0, c.int(width), c.int(height)}, row_bytes = c.int(row_bytes), depth = depth, components = components,
     }
     mock.images_used += 1
+    return true
+}
+
+// The image of a clip at one time: a clip may have one for every frame (a plug-in that reads the frames around the one it renders). A time without an image gets the one that answers every time.
+OfxMockSetClipImageAt :: proc(mock: ^OfxMockHost, clip: cstring, time: f64, data: rawptr, width, height: int, row_bytes: int, depth: cstring, components: cstring = OFX_IMAGE_COMPONENT_RGBA) -> bool {
+    if !OfxMockSetClipImage(mock, clip, data, width, height, row_bytes, depth, components) { return false }
+    mock.images[mock.images_used - 1].timed, mock.images[mock.images_used - 1].time = true, time
     return true
 }
 
@@ -77,9 +86,14 @@ mockClipGetImage :: proc "c" (clip: OfxImageClipHandle, time: OfxTime, region: ^
     set: ^OfxMockSet = cast(^OfxMockSet)clip
     if set == nil { return OFX_STAT_ERR_BAD_HANDLE }
     mock: ^OfxMockHost = set.owner
+    found: int = -1
     for i in 0 ..< mock.images_used {
-        image: ^OfxMockClipImage = &mock.images[i]
-        if image.clip != set { continue }
+        if mock.images[i].clip != set { continue }
+        if mock.images[i].timed && abs(mock.images[i].time - time) < 1e-6 { found = i; break }
+        if !mock.images[i].timed && found < 0 { found = i }
+    }
+    if found >= 0 {
+        image: ^OfxMockClipImage = &mock.images[found]
         if mock.sets_used >= OFX_MOCK_SETS { return OFX_STAT_ERR_MEMORY }
         props: ^OfxMockSet = mockNewSet(mock)
         handle: OfxPropertySetHandle = OfxPropertySetHandle(props)

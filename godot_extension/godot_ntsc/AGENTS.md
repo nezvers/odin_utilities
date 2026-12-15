@@ -14,6 +14,9 @@ A sub library of `godot_extension` (see ../AGENTS.md); the effect itself is `ope
 - `notify_property_list_changed` only on a new look or reset: calling it while a value is set would rebuild the inspector under a dragged slider.
 - To test the editor itself: a temporary `EditorPlugin` in a headless editor (`--headless --editor`), enabled in `project.godot` for the run: it can `inspect_object`, walk to the `EditorProperty` rows and use the editor's undo. `test_cpu.gd` covers the rest.
 
+## Against the plug-in
+- `plugin_test.odin` renders `openfx/example_ntsc` in process through the mock host (every source frame is the image of its own time, `OfxMockSetClipImageAt`; heap memory, `OfxMockThreadsStats()` first because the first call of a thread resets the heap switch) with the control values of a `Processor` and compares each frame with `ProcessorProcess` (floor 0.25 of 255: the plug-in is float, we are 8 bit). Add a case to `cases` to compare another look.
+
 ## Pictures on a thread
 - The exact effect has a processor of its own in `NtscLook` (`_exact`): sharing the shaders' one would make the render thread wait on its lock. It holds the kept frames.
 - A job takes a snapshot of the look on the calling thread; the worker reads no property of the resource.
