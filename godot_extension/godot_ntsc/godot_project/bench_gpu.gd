@@ -51,6 +51,9 @@ func _ready() -> void:
 		return
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	Engine.max_fps = 0
+	# `all_blocks`: the rate finding counts every macroblock, not every second one (what a big picture does by itself)
+	if OS.get_cmdline_user_args().has("all_blocks"):
+		_effect.count_stride = 1
 	_build_viewport()
 	_run()
 
@@ -58,7 +61,7 @@ func _ready() -> void:
 func _build_viewport() -> void:
 	var picture: Image
 	var arguments := OS.get_cmdline_user_args()
-	if arguments.size() > 0:
+	if arguments.size() > 0 and arguments[0] != "all_blocks":
 		picture = Image.load_from_file(arguments[0])
 	else:
 		var noise := FastNoiseLite.new()

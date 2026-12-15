@@ -127,6 +127,10 @@ shared float second[CODEC_SHARED];
 shared float basis[CODEC_BASIS];   // the transform, once from the storage buffer
 #ifdef CODEC_COUNT
 shared uint counted[224];
+// Counting every STRIDE-th group of a checkerboard (2: half of the macroblocks) and multiplying what it found: a picture with thousands of them gives the same histogram within its noise
+#ifndef CODEC_STRIDE
+#define CODEC_STRIDE 1
+#endif
 #endif
 
 void codec_wait() {
@@ -135,6 +139,12 @@ void codec_wait() {
 }
 
 void main() {
+#if defined(CODEC_COUNT) && CODEC_STRIDE > 1
+	// the whole group leaves together, before any barrier
+	if (((gl_WorkGroupID.x + gl_WorkGroupID.y) % uint(CODEC_STRIDE)) != 0u) {
+		return;
+	}
+#endif
 	int n = int(c[1]);
 	ivec2 cell = ivec2(int(c[2]), int(c[3]));
 	ivec2 period = n * cell;
@@ -214,7 +224,7 @@ void main() {
 	codec_wait();
 	for (int e = me; e < 224; e += 64) {
 		if (counted[e] > 0u) {
-			atomicAdd(bins[e], counted[e]);
+			atomicAdd(bins[e], counted[e] * uint(CODEC_STRIDE));
 		}
 	}
 #else

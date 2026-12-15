@@ -25,6 +25,8 @@ var pass_milliseconds := {}
 var _names := {}
 ## Off, the CRT works out its scanlines for every pixel again: only to compare the two.
 var share_scanlines: bool = true
+## The rate finding counts one macroblock in this many (a checkerboard) and scales what it found: 0 chooses (2 from 2500 macroblocks up: a 1280 wide capture has 3600), 1 counts them all, as the exact effect does
+var count_stride: int = 0
 
 const CORE := "res://addons/ntsc/shaders/ntsc_core.gdshaderinc"
 const CODEC := "res://addons/ntsc/shaders/ntsc_codec.gdshaderinc"
@@ -379,7 +381,7 @@ func _find_coarseness(data: PackedFloat32Array, input: RID, size: Vector2i, peri
 	var rate := _storage(3, _rate)
 	var solve := _pass_pipeline(CODEC, "CODEC_SOLVE")
 	var detail := _pass_pipeline(CODEC, "CODEC_DETAIL") if data[60] > 0.0 else []
-	var count := _pass_pipeline(CODEC, "CODEC_BLOCKS\n#define CODEC_COUNT" + _shared(data)) if data[61] > 0.0 else []
+	var count := _pass_pipeline(CODEC, "CODEC_BLOCKS\n#define CODEC_COUNT" + _shared(data) + _stride_define(data, size, period)) if data[61] > 0.0 else []
 	if solve.is_empty():
 		return
 	if not detail.is_empty():
@@ -407,6 +409,18 @@ func _shared(data: PackedFloat32Array) -> String:
 	return "\n#define CODEC_SHARED %d\n#define CODEC_BASIS %d" % [(int(data[2] * data[3]) + 2) * n * n, n * n]
 
 
+## The share of the macroblocks the counting passes look at
+func _stride(data: PackedFloat32Array, size: Vector2i, period: Vector2i) -> int:
+	if count_stride > 0:
+		return count_stride
+	var groups := _count_groups(data, size, period)
+	return 2 if groups.x * groups.y >= 2500 else 1
+
+
+func _stride_define(data: PackedFloat32Array, size: Vector2i, period: Vector2i) -> String:
+	return "\n#define CODEC_STRIDE %d" % _stride(data, size, period)
+
+
 func _count_groups(data: PackedFloat32Array, size: Vector2i, period: Vector2i) -> Vector2i:
 	var offset := Vector2i(int(data[16]), int(data[17]))
 	var first := Vector2i(offset.x - period.x if offset.x > 0 else 0, offset.y - period.y if offset.y > 0 else 0)
@@ -419,7 +433,7 @@ func _run_buffer(data: PackedFloat32Array, input: RID, sent: RID, size: Vector2i
 	var period := Vector2i(int(data[1] * data[2]), int(data[1] * data[3]))
 	var key := _walked < 0 or _walked_to < _walked or _walked_to - _walked > mini(int(data[65]), 96) or int(data[65]) == 0
 	var keep := _pass_pipeline(CODEC, "CODEC_KEEP")
-	var count := _pass_pipeline(CODEC, "CODEC_BLOCKS\n#define CODEC_COUNT" + _shared(data) + ("" if key else "\n#define CODEC_DIFF"))
+	var count := _pass_pipeline(CODEC, "CODEC_BLOCKS\n#define CODEC_COUNT" + _shared(data) + _stride_define(data, size, period) + ("" if key else "\n#define CODEC_DIFF"))
 	var solve := _pass_pipeline(CODEC, "CODEC_WALK")
 	if keep.is_empty() or count.is_empty() or solve.is_empty():
 		return input
