@@ -20,7 +20,7 @@
 // half the distance of the two reads of a two line comb (0: one read); the chance that a row loses its colour
 // p23: the ghost of the aerial: pixels to the left, its share of the luma, what is left of the picture itself (1: no ghost); pixels the deck averages the colour over
 // p24: the ghost's colour: I from I, I from Q, Q from I, Q from Q
-// p25: anisotropy of the snow, the snow of the tracking noise and its anisotropy
+// p25: anisotropy of the snow, the snow of the tracking noise and its anisotropy, the off screen share of the head switch
 
 float ntsc_hash(float a, float b, float c) {
     uvec3 v = uvec3(uint(int(a) + 32768), uint(int(b) + 32768), uint(int(c) + 32768));
@@ -176,8 +176,9 @@ vec3 ntsc_source(vec2 uv, float pixel) {
         uv.x -= p[9].x * 2.0 * (ntsc_noise(along, 5.0, p[0].w) - 0.5);
     }
     if (below < p[9].w) {
-        float depth = 1.0 - below / p[9].w;
-        uv.x -= p[10].x * depth * depth;
+        // the shift is strongest at the top of the rows and falls toward the bottom (index / height to the 1.5, the off screen part counted in)
+        float depth = p[25].w + (1.0 - p[25].w) * below / p[9].w;
+        uv.x -= p[10].x * pow(depth, 1.5);
     }
     if (below < p[10].y) {
         tracking = 1.0 - below / p[10].y;

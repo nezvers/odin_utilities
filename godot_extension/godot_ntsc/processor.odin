@@ -425,6 +425,8 @@ ProcessorGpuParameters :: proc(processor: ^Processor, width, height, frame: int,
     }
     if s.head_switching.enabled {
         p[39], p[40] = f32(max(s.head_switching.height - s.head_switching.offset, 0)) / 480, s.head_switching.horizontal_shift / 640
+        // p25.w: the share of the artifact that is off screen (the shift at the bottom row is not zero)
+        if s.head_switching.height > 0 { p[103] = f32(s.head_switching.offset) / f32(s.head_switching.height) }
     }
     if s.tracking_noise.enabled {
         // the wave is a quarter of its intensity in samples at the bottom
