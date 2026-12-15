@@ -50,7 +50,11 @@ func _rebuild() -> void:
 	var defines := look.stage_defines()
 	_camera = defines.has("NTSC_CAMERA")
 	# the codec of the screen shader is the block one with a plain quantiser: the block colours and the rate control are not drawn
-	_codec = defines.has("NTSC_COMPRESSION") and look.compression_data(Vector2i(640, 480), 0).size() > 68 and look.compression_data(Vector2i(640, 480), 0)[0] < 0.5
+	_codec = false
+	if defines.has("NTSC_COMPRESSION"):
+		var sample := look.compression_data(Vector2i(640, 480), 0)
+		# the block codec without a rate control: with one the steps are searched for (compositor only)
+		_codec = sample.size() > 68 and sample[0] < 0.5 and sample[60] <= 0.0 and sample[61] <= 0.0
 	for define in defines:
 		code += "#define %s\n" % define
 	code += "uniform vec4 p[26];\nuniform sampler2D tape_table : filter_nearest;\n"
