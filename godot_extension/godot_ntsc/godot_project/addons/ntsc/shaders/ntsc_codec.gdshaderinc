@@ -39,7 +39,8 @@ layout(push_constant, std430) uniform Push { vec2 size; float coding; float axis
 #if defined(CODEC_SOLVE) || defined(CODEC_WALK)
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;   // the candidates of codec_fit, a thread each
 #elif defined(MOSH_SEARCH)
-layout(local_size_x = 1, local_size_y = 1, local_size_z = 1) in;
+// a thread for each block of 16, 64 of them to a group: with a group of one a whole wave runs for one block
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 #else
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 #endif
