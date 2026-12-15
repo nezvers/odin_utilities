@@ -10,6 +10,7 @@
 - [x] (low) The buffer of the bitrate limit and its skipped frames in the compositor
 - [x] (medium) The colour part of the camera (exposure, flare, knee, white balance, tint, black level, saturation) is drawn by the screen shader, so Compatibility has it (`ntsc_camera_screen.gdshaderinc`; 1.7 from the exact picture against 17.5 without)
 - [x] (low) Metering the camera once per picture instead of at every read: measured 2026-12-15 on the PC in Compatibility (640 x 480 test picture): 0.3 to 0.5 ms a frame with the 3 x 3 grid at every read, no difference to a coarse mip level, which is less exact (4.2 against 1.7 from the exact picture: it averages the coded values, the meter the light). Left as it is
+- [ ] (medium) An accurate codec for Compatibility: a SubViewport pass per stage with a per pixel DCT (source texture only), tiered against the fast one now in the screen shader (coarse looks improve, fine downscaled ones get worse: see AGENTS)
 - [ ] (low) Camera and compression in the screen shader and Compatibility renderer: what is left needs passes through viewports (grain, noise reduction, sharpening, smear, mosaic, fields, slow rate, aliasing; the whole codec)
 - [x] The camera stage on the GPU (compositor only)
 - [x] (low) The camera's colour mosaic and grain of a one chip sensor and its woven and blended interlaced fields in the compositor

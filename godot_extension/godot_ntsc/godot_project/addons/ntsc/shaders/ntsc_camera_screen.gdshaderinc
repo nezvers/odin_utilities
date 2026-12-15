@@ -61,11 +61,10 @@ vec4 ntsc_cam_solve() {
 	return vec4(gain, veil);
 }
 
-// The camera on one pixel: the exposure, the knee, black level and saturation
-vec3 ntsc_cam_apply(vec3 rgb) {
+// The camera on one pixel with a gain and veil that were metered already: the exposure, the knee, black level and saturation
+vec3 ntsc_cam_apply_with(vec3 rgb, vec4 solved) {
 	vec3 v = clamp(rgb, 0.0, 1.0) * 255.0;
 	float response = ntsc_cam_c(12);
-	vec4 solved = ntsc_cam_solve();
 	vec3 cam_gain = solved.xyz;
 	float cam_veil = solved.w;
 	if (any(notEqual(cam_gain, vec3(1.0))) || cam_veil > 0.0 || response > 0.0) {
@@ -93,4 +92,8 @@ vec3 ntsc_cam_apply(vec3 rgb) {
 	yiq.x = 16.0 / 255.0 * response + yiq.x * (1.0 - response * 16.0 / 255.0);
 	yiq.yz *= ntsc_cam_c(15) * (1.0 - response * (1.0 - 1.09 * 224.0 / 255.0));
 	return vec3(yiq.x + 0.956 * yiq.y + 0.619 * yiq.z, yiq.x - 0.272 * yiq.y - 0.647 * yiq.z, yiq.x - 1.106 * yiq.y + 1.703 * yiq.z);
+}
+
+vec3 ntsc_cam_apply(vec3 rgb) {
+	return ntsc_cam_apply_with(rgb, ntsc_cam_solve());
 }

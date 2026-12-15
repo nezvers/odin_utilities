@@ -5,7 +5,7 @@ extends ColorRect
 ## - over a game (2D or 3D, UI included when this is on top of it): put it last, in a CanvasLayer, covering the screen; it reads what is behind it.
 ## - on a picture of its own (`source`): a video, a SubViewport texture, a television inside the world (render this in a SubViewport and give that to a material).
 ## Works with the Compatibility renderer too, where the compositor does not.
-## The colour part of the camera is drawn here (exposure, white balance, saturation: `ntsc_camera_screen.gdshaderinc`); the rest of the camera and the compression need compute passes: use the compositor or `process_image` for them.
+## The colour part of the camera is drawn here (exposure, white balance, saturation: `ntsc_camera_screen.gdshaderinc`) and a fast approximation of the block codec (`ntsc_codec_screen.gdshaderinc`: block means, the first cosines, quantised with the look's steps); the rest of the camera and the exact codec need compute passes: use the compositor or `process_image` for them.
 
 @export var look: NtscLook:
 	set(value):
@@ -27,8 +27,10 @@ extends ColorRect
 
 const CORE := "res://addons/ntsc/shaders/ntsc_core.gdshaderinc"
 const CAMERA := "res://addons/ntsc/shaders/ntsc_camera_screen.gdshaderinc"
+const CODEC := "res://addons/ntsc/shaders/ntsc_codec_screen.gdshaderinc"
 
 var _camera := false
+var _codec := false
 
 var _table: ImageTexture
 var _table_rows := 0
@@ -47,18 +49,26 @@ func _rebuild() -> void:
 	var code := "shader_type canvas_item;\nrender_mode unshaded;\n"
 	var defines := look.stage_defines()
 	_camera = defines.has("NTSC_CAMERA")
+	# the codec of the screen shader is the block one with a plain quantiser: the block colours and the rate control are not drawn
+	_codec = defines.has("NTSC_COMPRESSION") and look.compression_data(Vector2i(640, 480), 0).size() > 68 and look.compression_data(Vector2i(640, 480), 0)[0] < 0.5
 	for define in defines:
 		code += "#define %s\n" % define
 	code += "uniform vec4 p[26];\nuniform sampler2D tape_table : filter_nearest;\n"
 	if source == null:
-		code += "uniform sampler2D source_texture : hint_screen_texture, filter_linear;\n"
+		code += "uniform sampler2D source_texture : hint_screen_texture, filter_linear%s;\n" % ("_mipmap" if _codec else "")
 	else:
-		code += "uniform sampler2D source_texture : filter_linear;\n"
+		code += "uniform sampler2D source_texture : filter_linear%s;\n" % ("_mipmap" if _codec else "")
 	code += "#define NTSC_RAW(at) textureLod(source_texture, at, 0.0).rgb\n"
 	if _camera:
 		# the meter of the camera looks at the whole picture, from every fetch (a shader has no globals)
 		code += "uniform vec4 cam[6];\n"
 		code += "#include \"%s\"\n" % CAMERA
+		if _codec:
+			code += "#define NTSC_CODEC_CAMERA\n"
+	if _codec:
+		code += "uniform vec4 cdc[4];\n#include \"%s\"\n" % CODEC
+		code += "#define NTSC_FETCH(at) ntsc_codec_fetch(at)\n"
+	elif _camera:
 		code += "#define NTSC_FETCH(at) ntsc_cam_apply(NTSC_RAW(at))\n"
 	else:
 		code += "#define NTSC_FETCH(at) NTSC_RAW(at)\n"
@@ -103,6 +113,19 @@ func _update() -> void:
 	for k in 26:
 		vectors.append(Vector4(parameters[k * 4], parameters[k * 4 + 1], parameters[k * 4 + 2], parameters[k * 4 + 3]))
 	material.set_shader_parameter("p", vectors)
+	if _codec:
+		var codec := look.compression_data(target, look.current_frame())
+		var capture := look.capture_data(target, look.current_frame())
+		var area := int(codec[1] * codec[1]) if codec.size() > 68 else 0
+		if area > 0 and codec.size() >= 68 + 3 * area and capture.size() > 1:
+			# the quantiser steps as the codec rounds them (without a rate control to scale them)
+			var step := func(table: int, k: int) -> float: return maxf(1.0, floorf(codec[68 + table * area + k] + 0.5))
+			var plan: Array[Vector4] = [
+				Vector4(codec[1], codec[2], codec[3], 0.0),
+				Vector4(capture[0], capture[1], codec[16], codec[17]),
+				Vector4(step.call(1, 0), step.call(1, 1), step.call(1, int(codec[1])), step.call(1, int(codec[1]) + 1)),
+				Vector4(step.call(2, 0), 0.0, 0.0, 0.0)]
+			material.set_shader_parameter("cdc", plan)
 	if _camera:
 		var capture := look.capture_data(target, look.current_frame())
 		var numbers: Array[Vector4] = []
