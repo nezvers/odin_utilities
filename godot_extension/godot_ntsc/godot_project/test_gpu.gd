@@ -387,11 +387,16 @@ func _run(picture: Image) -> void:
 		_effect.enabled = false
 		_screen.visible = true
 		var shaded := await _grab()
+		shaded.save_png(_out + part[0] + "_screen.png")
 		_screen.visible = false
 		var against := _difference(composited, exact)
 		print("%-20s to the CPU picture: compositor %5.2f screen %5.2f untouched %5.2f" % [part[0], against, _difference(shaded, exact), untouched])
 		if _compositing:
 			check(against < part[2], "%s: the compositor is the exact picture (%.2f)" % [part[0], against])
+		elif ["blocks", "blocks_4_dv_blocky", "generations", "downscaled"].has(part[0]):
+			# the fast codec of the screen shader: nearer to the exact picture than the one without it (it does not go further: the ringing, the generations and the rate control are not drawn)
+			var drawn := _difference(shaded, exact)
+			check(drawn < untouched * 0.85, "%s: the screen shader's fast codec (%.2f, without it %.2f)" % [part[0], drawn, untouched])
 		elif part[0] == "camera_exposure":
 			check(against < _difference(plain, exact) * 0.5, "%s: the screen shader draws the colour part of the camera (%.2f)" % [part[0], against])
 		if not part[3]:
