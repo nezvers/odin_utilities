@@ -30,13 +30,14 @@ const CORE := "res://addons/ntsc/shaders/ntsc_core.gdshaderinc"
 const CAMERA := "res://addons/ntsc/shaders/ntsc_camera_screen.gdshaderinc"
 const CODEC := "res://addons/ntsc/shaders/ntsc_codec_screen.gdshaderinc"
 
-const CODEC_EXACT := "res://addons/ntsc/shaders/ntsc_codec_exact.gdshaderinc"
+const CODEC_PASSES := "res://addons/ntsc/shaders/ntsc_codec_passes.gdshaderinc"
+const PASS_NAMES := ["FEED", "ROWS", "DOWN", "UP", "COLUMNS"]
 
 var _camera := false
 var _codec := false
-var _pass: SubViewport             # the accurate codec: a viewport the size of the capture picture and the rect that draws it
-var _pass_rect: ColorRect
-var _pass_material: ShaderMaterial
+var _passes: Array[SubViewport] = []      # the accurate codec: five viewports the size of the capture picture, each nested in the one that reads it (the engine draws the inner ones first)
+var _pass_rects: Array[ColorRect] = []
+var _pass_materials: Array[ShaderMaterial] = []
 
 var _table: ImageTexture
 var _table_rows := 0
@@ -73,7 +74,7 @@ func _rebuild() -> void:
 		code += "uniform sampler2D source_texture : hint_screen_texture, filter_linear%s;\n" % ("_mipmap" if _codec else "")
 	else:
 		# the picture of the accurate codec is in hard pixels of the capture picture
-		code += "uniform sampler2D source_texture : filter_%s;\n" % ("nearest" if _pass != null else "linear_mipmap" if _codec else "linear")
+		code += "uniform sampler2D source_texture : filter_%s;\n" % ("nearest" if not _passes.is_empty() else "linear_mipmap" if _codec else "linear")
 	code += "#define NTSC_RAW(at) textureLod(source_texture, at, 0.0).rgb\n"
 	if _camera:
 		# the meter of the camera looks at the whole picture, from every fetch (a shader has no globals)
@@ -149,43 +150,57 @@ func _update() -> void:
 			numbers.append(Vector4(capture[k * 4], capture[k * 4 + 1], capture[k * 4 + 2], capture[k * 4 + 3]) if capture.size() >= 24 else Vector4())
 		material.set_shader_parameter("cam", numbers)
 	material.set_shader_parameter("tape_table", _table)
-	if _pass != null:
+	if not _passes.is_empty():
 		_update_pass(target)
 	if source != null:
 		material.set_shader_parameter("target_size", Vector2(target))
 
 
 func _drop_pass() -> void:
-	if _pass != null:
-		_pass.queue_free()
-		_pass = null
-		_pass_rect = null
-		_pass_material = null
+	if not _passes.is_empty():
+		_passes[_passes.size() - 1].queue_free()
+		_passes.clear()
+		_pass_rects.clear()
+		_pass_materials.clear()
 
 
-## The pass of the accurate codec: a SubViewport holding a rect with the shader of `ntsc_codec_exact.gdshaderinc`.
+## The passes of the accurate codec: nested SubViewports, each with a rect whose shader is one of the passes of `ntsc_codec_passes.gdshaderinc`; the last one holds the picture.
 func _make_pass(with_camera: bool) -> void:
-	_pass = SubViewport.new()
-	_pass.disable_3d = true
-	_pass.transparent_bg = false
-	_pass.render_target_update_mode = SubViewport.UPDATE_ALWAYS
-	_pass.size = Vector2i(64, 64)
-	_pass_rect = ColorRect.new()
-	_pass_rect.size = Vector2(64, 64)
-	_pass.add_child(_pass_rect)
-	add_child(_pass)
-	var code := "shader_type canvas_item;\nrender_mode unshaded;\nuniform sampler2D source_texture : filter_linear_mipmap;\n"
-	code += "uniform vec4 cdc[2];\nuniform vec4 basis[16];\nuniform vec4 lstep[16];\nuniform vec4 cstep[16];\n"
-	code += "#define NTSC_RAW(at) textureLod(source_texture, at, 0.0).rgb\n"
-	if with_camera:
-		code += "uniform vec4 cam[6];\n#define NTSC_CODEC_CAMERA\n#include \"%s\"\n" % CAMERA
-	code += "#include \"%s\"\nvoid fragment() { COLOR = vec4(ntsc_codec_exact(UV), 1.0); }\n" % CODEC_EXACT
-	var shader := Shader.new()
-	shader.code = code
-	_pass_material = ShaderMaterial.new()
-	_pass_material.shader = shader
-	_pass_material.set_shader_parameter("source_texture", source)
-	_pass_rect.material = _pass_material
+	var inner: SubViewport = null
+	for name: String in PASS_NAMES:
+		var viewport := SubViewport.new()
+		viewport.disable_3d = true
+		viewport.transparent_bg = false
+		viewport.use_hdr_2d = true
+		viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+		viewport.size = Vector2i(64, 64)
+		var rect := ColorRect.new()
+		rect.size = Vector2(64, 64)
+		viewport.add_child(rect)
+		if inner != null:
+			# the last made is the outermost: it holds the one before, which the engine draws first
+			viewport.add_child(inner)
+		var code := "shader_type canvas_item;\nrender_mode unshaded;\n#define NTSC_PASS_%s\n" % name
+		code += "uniform vec4 cdc[2];\nuniform vec4 basis[16];\nuniform vec4 lstep[16];\nuniform vec4 cstep[16];\n"
+		if inner == null:
+			code += "uniform sampler2D source_texture : filter_linear_mipmap;\n#define NTSC_RAW(at) textureLod(source_texture, at, 0.0).rgb\n"
+			if with_camera:
+				code += "uniform vec4 cam[6];\n#define NTSC_CODEC_CAMERA\n#include \"%s\"\n" % CAMERA
+		else:
+			code += "uniform sampler2D prev : filter_nearest;\n"
+		code += "#include \"%s\"\nvoid fragment() { COLOR = vec4(ntsc_pass(floor(UV * cdc[1].xy)), 1.0); }\n" % CODEC_PASSES
+		var shader := Shader.new()
+		shader.code = code
+		var made := ShaderMaterial.new()
+		made.shader = shader
+		if inner != null:
+			made.set_shader_parameter("prev", inner.get_texture())
+		rect.material = made
+		_passes.append(viewport)
+		_pass_rects.append(rect)
+		_pass_materials.append(made)
+		inner = viewport
+	add_child(inner)
 
 
 func _update_pass(target: Vector2i) -> void:
@@ -196,9 +211,6 @@ func _update_pass(target: Vector2i) -> void:
 	if n <= 0 or capture.size() < 2:
 		return
 	var small := Vector2i(int(capture[0]), int(capture[1]))
-	if _pass.size != small:
-		_pass.size = small
-		_pass_rect.size = Vector2(small)
 	var area := n * n
 	var tables: Array = [[], [], []]
 	for t in 3:
@@ -210,14 +222,22 @@ func _update_pass(target: Vector2i) -> void:
 				v[j] = codec[68 + t * area + at] if at < area else 0.0
 			vectors.append(v)
 		tables[t] = vectors
-	_pass_material.set_shader_parameter("source_texture", source)
-	_pass_material.set_shader_parameter("cdc", [Vector4(n, codec[2], codec[3], 0.0), Vector4(small.x, small.y, codec[16], codec[17])] as Array[Vector4])
-	_pass_material.set_shader_parameter("basis", tables[0])
-	_pass_material.set_shader_parameter("lstep", tables[1])
-	_pass_material.set_shader_parameter("cstep", tables[2])
+	var plan: Array[Vector4] = [Vector4(n, codec[2], codec[3], 0.0), Vector4(small.x, small.y, codec[16], codec[17])]
+	var numbers: Array[Vector4] = []
 	if capture.size() >= 24:
-		var numbers: Array[Vector4] = []
 		for k in 6:
 			numbers.append(Vector4(capture[k * 4], capture[k * 4 + 1], capture[k * 4 + 2], capture[k * 4 + 3]))
-		_pass_material.set_shader_parameter("cam", numbers)
-	material.set_shader_parameter("source_texture", _pass.get_texture())
+	for k in _passes.size():
+		if _passes[k].size != small:
+			_passes[k].size = small
+			_pass_rects[k].size = Vector2(small)
+		var made := _pass_materials[k]
+		made.set_shader_parameter("cdc", plan)
+		made.set_shader_parameter("basis", tables[0])
+		made.set_shader_parameter("lstep", tables[1])
+		made.set_shader_parameter("cstep", tables[2])
+		if k == 0:
+			made.set_shader_parameter("source_texture", source)
+			if not numbers.is_empty():
+				made.set_shader_parameter("cam", numbers)
+	material.set_shader_parameter("source_texture", _passes[_passes.size() - 1].get_texture())
