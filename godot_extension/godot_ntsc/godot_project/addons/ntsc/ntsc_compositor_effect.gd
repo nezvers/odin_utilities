@@ -457,7 +457,7 @@ func _run_mosh(data: PackedFloat32Array, input: RID, buffers: RenderSceneBuffers
 	var before := _sampled(4, _nearest, kept[1 - now])
 	var vectors := buffers.get_texture_slice(&"ntsc", &"vectors", 0, 0, 1, 1)
 	if mode == 1 or mode == 2:
-		_dispatch(search, [_sampled(0, _nearest, input), _image(1, vectors), _storage(2, _codec_data), before], size, (size + Vector2i(127, 127)) / 128)
+		_dispatch(search, [_sampled(0, _nearest, input), _image(1, vectors), _storage(2, _codec_data), before], size, (size + Vector2i(15, 15)) / 16)
 	_dispatch(carry, [_sampled(0, _nearest, input), _image(1, errors[now]), _storage(2, _codec_data), before,
 		_sampled(5, _nearest, errors[1 - now]), _sampled(6, _nearest, vectors), _image(7, kept[now])], size, Vector2i.ZERO, Vector2(0.0, mode))
 	_mosh[view] = [at_frame, now]
