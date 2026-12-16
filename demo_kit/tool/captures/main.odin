@@ -11,7 +11,7 @@
 //   odin run demo_kit/tool/captures -- --monitor dell    the windows open on the display whose name holds "dell" (without regard to case)
 //   odin run demo_kit/tool/captures -- --vector-text slug ui    the text is drawn by the font library (odin_utilities/font) with that method (slug or scanline); the pictures are in captures/raylib_slug and so on
 //
-// The display: --monitor, else the environment variable DEMO_MONITOR, else the first line of the file demo_kit/monitor.txt (a local file, git ignored: write the name of the
+// The display: --monitor, else the environment variable DEMO_MONITOR, else `monitor` in demo_kit/test_settings.txt (a local file, git ignored: write the name of the
 // display your pictures are tested on once). The window is moved there and its drawing area is made exactly the size the demo asked for, whatever the scaling of that display
 // is, so the pictures always have the size of the stored ones; the report says which display and scale a run had. See demo_kit/display.odin.
 //
@@ -25,6 +25,7 @@ import "core:os"
 import "core:strconv"
 import "core:strings"
 import "../../../karl2d"
+import kit "../.."
 
 Result :: struct {
     library: string,
@@ -219,13 +220,7 @@ number_after :: proc(text: string, marker: string) -> int {
 choose_display :: proc(option: string) {
     name: string = strings.trim_space(option)
     if name == "" { name = strings.trim_space(os.get_env("DEMO_MONITOR", context.temp_allocator)) }
-    if name == "" {
-        data, err := os.read_entire_file("demo_kit/monitor.txt", context.temp_allocator)
-        if err == nil {
-            lines: []string = strings.split_lines(string(data), context.temp_allocator)
-            if len(lines) > 0 { name = strings.trim_space(lines[0]) }
-        }
-    }
+    if name == "" { name = kit.TestSetting("monitor") }
     if name == "" { return }
     // the name is looked up here (Karl2D reads the real names of the displays): the demo programs get the name and where the display is on the desktop
     monitors: []karl2d.Monitor_Info = karl2d.get_monitors(context.temp_allocator)

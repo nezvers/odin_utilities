@@ -159,7 +159,7 @@ A host is built once per library and its seeds run beside each other (`--jobs`).
   (a Karl2D window on a 150 % display used to be 1920 x 1080). Karl2D is started with `disable_auto_scale_hint` in a test run, raylib's window is set to its size after it settled on its display; a window that
   cannot get its size stops the run with a message that says the display, its size and its scale instead of failing every picture.
 - **Which display.** The environment variable `DEMO_MONITOR` (a part of the name of the display, without regard to case) moves the test window to that display (`kit.DisplayRequest`, `glue_raylib`, `glue_karl2d`); the tool sets it from
-  `-- --monitor <name>`, else the variable, else the first line of the local file `demo_kit/monitor.txt` (git ignored: write the name of your test display there once). The tool looks the name up with Karl2D (raylib only knows
+  `-- --monitor <name>`, else the variable, else the first line of the local file `demo_kit/test_settings.txt` (git ignored: write the name of your test display there once). The tool looks the name up with Karl2D (raylib only knows
   "Generic PnP Monitor") and tells raylib where the display is (`DEMO_MONITOR_RECT`); a name nobody has stops the tool with the list of the connected displays. Each line of its report says where the run was
   (`on <display name>, scale 1.00, window 1280 x 720`). Without a request the window opens where the operating system puts it.
 - **Screen asleep** (Linux desktop, a Steam Deck): a test window first wakes a powered down screen (`kit.ScreenWake`, `kit.ScreenAsleep`), nothing would be drawn to see otherwise.

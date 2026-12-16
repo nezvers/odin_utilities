@@ -2,7 +2,7 @@
 
 ## Build and run
 
-Run from this folder (Godot 4.4 or newer as `godot` in PATH). The two GPU scenes open a window and run only through `window_test`, which puts it on the display named in `demo_kit/monitor.txt` (or `--monitor <name>`) without taking the focus.
+Run from this folder (Godot 4.4 or newer as `godot` in PATH). The two GPU scenes open a window and run only through `window_test`, which puts it on the display named in `demo_kit/test_settings.txt` (or `--monitor <name>`) without taking the focus.
 
 ```sh
 odin run ../tool/build -- . godot_project --name ntsc --release --import   # the extension
