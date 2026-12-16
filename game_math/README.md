@@ -59,10 +59,11 @@ game_math.FractalZoomAt(&f, mouse_x, mouse_y, width, height, 0.8)   // the point
 
 | Field | What |
 |---|---|
-| `kind` | `MANDELBROT`, `BURNING_SHIP`, `TRICORN`, `CELTIC` (extra) |
+| `kind` | `MANDELBROT`, `BURNING_SHIP`, `TRICORN`, `CELTIC` (extra), `NEWTON` (extra: Newton's method on z^p - 1, coloured by the root it settles on) |
 | `julia`, `seed` | a Julia set of the seed (FractalX: JuliaMode, SeedX, SeedY) |
 | `start` | where a Mandelbrot orbit starts: 0 is the set, elsewhere a sibling of it (extra) |
 | `power` | 2 to 16, the exponent of z (FractalX: 2 to 6 as toggles) |
+| `relax` | Newton only: the step length, 1 is Newton's method, other values bend the basins; with `julia` the seed is added each step (the Nova fractal) |
 | `centre`, `scale`, `angle` | the view: the middle, the width in the complex plane, the turn |
 | `iterations`, `escape_radius` | the orbit limit and the circle it must leave |
 | `leafs`, `leaf_angle` | FractalX's "leafs": stop when dot(z, turned z of the step before) passes the radius squared |
