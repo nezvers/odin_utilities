@@ -46,7 +46,7 @@ julia_id: ui.Id                  // stored while the panel is declared: the scri
 kind_id: ui.Id
 open_sections: bool
 
-KIND_NAMES: []string = {"Mandelbrot", "Burning Ship", "Tricorn", "Celtic"}
+KIND_NAMES: []string = {"Mandelbrot", "Burning Ship", "Tricorn", "Celtic", "Newton"}
 SMOOTHING_NAMES: []string = {"None", "Linear", "Double exponential", "Continuous"}
 SYMMETRY_NAMES: []string = {"None", "x4", "x8"}
 PALETTE_NAMES: []string = {"Fire", "Ocean", "Rainbow", "Gray"}
@@ -153,7 +153,10 @@ panel :: proc(ctx: ^kit.Context) {
         if ui.UiScroll(c, "##fractal_scroll", {ui.Grow(), ui.Grow()}, {direction = .TOP_TO_BOTTOM, gap = 4, padding = {0, 12, 0, 0}}) {
             if ui.UiCollapsing(c, "Family##family", true) {
                 kind_id = ui.UiId(c, "Kind")
-                dropdown(c, "Kind", KIND_NAMES, &f.kind)
+                if dropdown(c, "Kind", KIND_NAMES, &f.kind) {
+                    // Newton lives around the origin, the others around the cardioid
+                    if f.kind == .NEWTON { f.centre, f.scale, f.power, f.iterations = {0, 0}, 3, 3, 60 } else { f.centre, f.scale, f.iterations = {-0.5, 0}, 3.5, 255 }
+                }
                 julia_id = ui.UiId(c, "Julia set")
                 if ui.UiToggle(c, "Julia set", &f.julia) { orbit_seed = false }
                 if f.julia {
@@ -165,6 +168,7 @@ panel :: proc(ctx: ^kit.Context) {
                     slider64(c, "Start y", &f.start.y, -1, 1)
                 }
                 ui.UiSliderInt(c, "Power", &f.power, 2, 16, {ui.Grow(), {}})
+                if f.kind == .NEWTON { slider64(c, "Relaxation", &f.relax, 0.2, 2.5) }
                 ui.UiToggle(c, "Leafs", &f.leafs)
                 if f.leafs {
                     angle: f32 = f32(f.leaf_angle)

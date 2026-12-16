@@ -12,6 +12,7 @@ FractalKind :: enum u8 {
     BURNING_SHIP,    // the same with |re| and |im| of z taken first
     TRICORN,         // the conjugate of z is taken first (Mandelbar)
     CELTIC,          // |re| of z^p is taken (the real part only), the imaginary part stays
+    NEWTON,          // Newton's method on z^p - 1 from the pixel; `relax` and `julia` give the Nova variants. Coloured by the root the orbit settles on
 }
 
 FractalSmoothing :: enum u8 {
@@ -34,6 +35,7 @@ Fractal :: struct {
     seed: [2]f64,                    // FractalX: JuliaSeedX, JuliaSeedY
     start: [2]f64,                   // where a Mandelbrot orbit starts (0, 0 is the set; elsewhere a sibling of it)
     power: int,                      // 2 to 16, the exponent of z
+    relax: f64,                      // Newton only: the step is multiplied by it (1 is Newton's method, other values bend the basins; Nova uses 1.5 to 2)
     centre: [2]f64,                  // the middle of the view in the complex plane
     scale: f64,                      // the width of the view in the complex plane (4 shows the whole set)
     angle: f64,                      // the view turned around the centre, radians
@@ -66,7 +68,7 @@ FRACTAL_PALETTE_GRAY: FractalPalette = {a = {0.5, 0.5, 0.5}, b = {0.5, 0.5, 0.5}
 
 FractalDefaults::proc()->Fractal {
     return Fractal{
-        kind = .MANDELBROT, seed = {-0.79, 0.15}, power = 2, centre = {-0.5, 0}, scale = 3.5, iterations = 255, escape_radius = 2,
+        kind = .MANDELBROT, seed = {-0.79, 0.15}, power = 2, relax = 1, centre = {-0.5, 0}, scale = 3.5, iterations = 255, escape_radius = 2,
         symmetry_mix = 1, smoothing = .CONTINUOUS, palette = FRACTAL_PALETTE_FIRE, colour_repeat = 3, shade_strength = 0.2,
         interior = {0, 0, 0},
     }
@@ -74,7 +76,8 @@ FractalDefaults::proc()->Fractal {
 
 // What one point of the plane came to
 FractalSample :: struct {
-    escaped: bool,
+    escaped: bool,                   // left the escape circle (Newton: settled on a root)
+    root: int,                       // Newton: which of the `power` roots of unity it settled on, counted from 1 counter clockwise
     steps: int,                      // iterations done when it left the escape circle (the limit when it did not)
     smooth_steps: f32,               // steps with the fraction that the continuous count adds
     z: [2]f64,                       // the orbit where it stopped
@@ -100,8 +103,47 @@ complexPower::proc(z: [2]f64, power: int)->[2]f64 {
     return result
 }
 
+// Newton's method z -> z - relax (z^p - 1) / (p z^(p-1)) (+ the julia seed, as the Nova fractal does): done when a step is shorter than NEWTON_TOLERANCE.
+// A point that never settles (relax or the seed push it around) stays an interior point.
+NEWTON_TOLERANCE :: 1e-7
+
+@(private="file")
+fractalNewton::proc(f: Fractal, at: [2]f64)->FractalSample {
+    power: int = clamp(f.power, 2, 16)
+    z: [2]f64 = at
+    c: [2]f64 = f.julia ? f.seed : {0, 0}
+    sample: FractalSample
+    for step in 0 ..< f.iterations {
+        pw1: [2]f64 = complexPower(z, power - 1)
+        pw: [2]f64 = complexMul(pw1, z)
+        top: [2]f64 = {pw.x - 1, pw.y}
+        bottom: [2]f64 = {f64(power) * pw1.x, f64(power) * pw1.y}
+        d: f64 = bottom.x * bottom.x + bottom.y * bottom.y
+        if d < 1e-300 { break }       // a flat spot: the step would be infinite
+        quotient: [2]f64 = {(top.x * bottom.x + top.y * bottom.y) / d, (top.y * bottom.x - top.x * bottom.y) / d}
+        move: [2]f64 = {f.relax * quotient.x, f.relax * quotient.y}
+        z = {z.x - move.x + c.x, z.y - move.y + c.y}
+        sample.steps = step + 1
+        length: f64 = math.sqrt(move.x * move.x + move.y * move.y)
+        if length < NEWTON_TOLERANCE && f.relax == 1 && c == {0, 0} || length < NEWTON_TOLERANCE * 0.01 {
+            sample.escaped = true
+            sample.smooth_steps = f32(step + 1)
+            if f.smoothing == .CONTINUOUS && length > 0 {
+                // the error squares each step: log(log step / log tolerance) / log 2 is the fraction of a step that was not needed
+                sample.smooth_steps = f32(f64(step + 1) - math.log2_f64(math.ln_f64(length) / math.ln_f64(NEWTON_TOLERANCE)))
+            }
+            turns: f64 = math.atan2(z.y, z.x) / (2 * math.PI)
+            sample.root = int(math.round(turns * f64(power) + f64(power))) % power + 1
+            break
+        }
+    }
+    sample.z = z
+    return sample
+}
+
 // One orbit from the point `at` of the complex plane (no view, symmetry or rotation: FractalView does those)
 FractalPoint::proc(f: Fractal, at: [2]f64)->FractalSample {
+    if f.kind == .NEWTON { return fractalNewton(f, at) }
     power: int = clamp(f.power, 2, 16)
     radius: f64 = max(f.escape_radius, 1.0000001)
     radius2: f64 = radius * radius
@@ -123,6 +165,7 @@ FractalPoint::proc(f: Fractal, at: [2]f64)->FractalSample {
             base = {z.x, -z.y}
         case .CELTIC:
             base = z
+        case .NEWTON:
         }
         if estimate {
             // d/dz of z^p is p z^(p-1): the derivative is multiplied by it and, for the set, 1 is added
@@ -188,6 +231,17 @@ FractalView::proc(f: Fractal, x, y: f64, width, height: int)->[2]f64 {
 // The colour of a sample; `time` in seconds moves the palette by colour_speed
 FractalColour::proc(f: Fractal, sample: FractalSample, time: f32)->[4]u8 {
     if !sample.escaped { return {f.interior.r, f.interior.g, f.interior.b, 255} }
+    if f.kind == .NEWTON {
+        // each root has its own place on the palette, the colour fades the longer the orbit needed
+        power: f32 = f32(clamp(f.power, 2, 16))
+        position: f32 = (f32(sample.root) - 1) / power + time * f.colour_speed + f.colour_shift
+        rgb: [3]f32
+        for k in 0 ..< 3 {
+            rgb[k] = f.palette.a[k] + f.palette.b[k] * math.cos(2 * math.PI * (f.palette.c[k] * position + f.palette.d[k]))
+        }
+        light: f32 = clamp(1.1 - 0.9 * math.sqrt(max(sample.smooth_steps, 0) / max(f32(f.iterations), 1)), 0.15, 1)
+        return {u8(clamp(rgb.r * light, 0, 1) * 255 + 0.5), u8(clamp(rgb.g * light, 0, 1) * 255 + 0.5), u8(clamp(rgb.b * light, 0, 1) * 255 + 0.5), 255}
+    }
     limit: f32 = max(f32(f.iterations), 1)
     // FractalX's sqrt(iter / max): the first steps spread out, the long ones bunch up
     t: f32 = math.sqrt(max(sample.smooth_steps, 0) / limit)
