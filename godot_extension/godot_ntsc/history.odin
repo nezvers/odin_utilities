@@ -35,7 +35,7 @@ TemporalOf :: proc(settings: ^ntsc.Settings, frame: int, source_rate: f32) -> (t
     comp: ntsc.Compression = settings.compression
     temporal.source_rate = source_rate if source_rate > 0 else 30
     temporal.interval = ntsc.MoshInterval(comp.keyframes, f64(temporal.source_rate))
-    comp.key_frame = ntsc.MoshIsKeyFrame(temporal.interval, frame)
+    comp.key_frame = ntsc.MoshIsKeyFrame(temporal.interval, frame) || (comp.hold && comp.hold_until == frame)
     comp.buffer_frames = ntsc.rateBufferFrames(comp.buffer, temporal.source_rate, temporal.interval)
     temporal.comp = comp
     temporal.previous = comp.enabled && comp.loss > 0 && comp.concealment == .LAST_PICTURE
@@ -65,14 +65,14 @@ HistoryRemember :: proc(history: ^History, temporal: Temporal, rgba: []u8, width
         HistoryClear(history)
         history.width, history.height = width, height
     }
-    if temporal.interval == 0 && !temporal.woven && !temporal.previous && temporal.camera_rate <= 0 {
+    if temporal.interval == 0 && !temporal.comp.hold && !temporal.woven && !temporal.previous && temporal.camera_rate <= 0 {
         HistoryClear(history)
         return
     }
     // the oldest that is still read: the last keyframe the decoder got, the frame before this one and the one a slow camera holds
     oldest: int = frame - 1
     if temporal.camera_rate > 0 { oldest = min(oldest, int(ntsc.FrameHoldTime(f64(frame), f64(temporal.camera_rate), f64(temporal.source_rate))) - 1) }
-    if temporal.interval > 0 { oldest = min(oldest, ntsc.MoshStart(temporal.comp, temporal.interval, frame)) }
+    if temporal.interval > 0 || temporal.comp.hold { oldest = min(oldest, ntsc.MoshStart(temporal.comp, temporal.interval, frame)) }
     // (the newest picture at or before it stays: it stands for the frames up to the next one)
     for len(history.frames) > 1 && history.frames[1].frame <= oldest && oldest < frame {
         delete(history.frames[0].pixels)
@@ -99,8 +99,9 @@ HistoryHasBefore :: proc(history: ^History, frame: int) -> bool {
 }
 
 // A key of everything the replays depend on but the pictures
-HistoryKey :: proc(values: ^ntsc.ControlValues, frame_mul: int) -> u64 {
-    return hash.fnv64a(slice.to_bytes(slice.enumerated_array(values)), u64(0xcbf29ce484222325) ~ u64(frame_mul))
+HistoryKey :: proc(values: ^ntsc.ControlValues, frame_mul: int, comp: ntsc.Compression = {}) -> u64 {
+    hold: u64 = (u64(comp.hold_from) << 1 | u64(comp.hold)) * 0x9E3779B97F4A7C15 + u64(comp.hold_until)
+    return hash.fnv64a(slice.to_bytes(slice.enumerated_array(values)), (u64(0xcbf29ce484222325) ~ u64(frame_mul)) ~ hold)
 }
 
 // The planes of an RGBA8 picture: the rows of `field`, as the render loads its source
