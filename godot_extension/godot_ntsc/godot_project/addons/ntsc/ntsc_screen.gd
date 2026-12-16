@@ -59,6 +59,11 @@ var _hold_id := -1                         # NtscLook.hold_count() the slots sta
 var _hold_serial := -1                     # the serial of the screen picture the hold started from
 var _hold_base_texture: ImageTexture
 var _sensor := 0                           # a one chip sensor read through the screen shader: 1 the webcam's mosaic (NTSC_CAM_MOSAIC), 2 the camcorder's lines (NTSC_CAM_LINES)
+var _weave := false                       # an interlaced camera: the odd lines are those of the frame before (NTSC_CAM_WEAVE)
+var _weave_slots: Array[SubViewport] = []  # copies of the source, one for each of the last two frames
+var _weave_turn := 0
+var _weave_frame := -1
+var _weave_prev: Texture2D
 var _reduce := false                      # the camera's noise reduction is on (NTSC_CAM_REDUCE)
 var _shown: Texture2D                      # what the shader reads as the source: the slot while held, else `source`
 
@@ -68,10 +73,17 @@ func _ready() -> void:
 	_rebuild()
 
 
-func _sensor_defines() -> String:
-	if _sensor == 0:
+func _sensor_defines(weave := false) -> String:
+	if _sensor == 0 and not weave:
 		return ""
-	return "#define %s\n#define NTSC_RAW_PLAIN(at) textureLod(source_texture, at, 0.0).rgb\n" % ("NTSC_CAM_MOSAIC" if _sensor == 1 else "NTSC_CAM_LINES")
+	var text := "#define NTSC_RAW_PLAIN(at) textureLod(source_texture, at, 0.0).rgb\n"
+	if _sensor == 1:
+		text += "#define NTSC_CAM_MOSAIC\n"
+	elif _sensor == 2:
+		text += "#define NTSC_CAM_LINES\n"
+	if weave:
+		text += "#define NTSC_CAM_WEAVE\nuniform sampler2D prev_texture : filter_nearest;\n"
+	return text
 
 
 ## A new shader with only the stages of the look in it.
@@ -88,6 +100,7 @@ func _rebuild() -> void:
 	var reduce_capture := look.capture_data(Vector2i(640, 480), 0) if _camera else PackedFloat32Array()
 	_reduce = reduce_capture.size() > 10 and reduce_capture[10] > 0.0
 	_sensor = int(reduce_capture[20]) if reduce_capture.size() > 20 and int(reduce_capture[20]) <= 2 else 0
+	_weave = source != null and reduce_capture.size() > 21 and reduce_capture[21] > 1.5
 	if defines.has("NTSC_COMPRESSION"):
 		var sample := look.compression_data(Vector2i(640, 480), 0)
 		# the block codec without a rate control: with one the steps are searched for (compositor only)
@@ -98,9 +111,11 @@ func _rebuild() -> void:
 			_make_pass(defines.has("NTSC_CAMERA"), look.capture_data(Vector2i(640, 480), 0)[16] > 0.0, sample[5] > 0.5, sample[7] > 0.0, int(sample[4]), sample[15] > 0.0, int(sample[8]) if sample[9] > 0.0 else -1, rated, sample[60] > 0.0)
 			_camera = false
 			_codec = false
+			_weave = false
 	if _codec:
 		_reduce = false   # the fast codec reads the camera at every tap
 		_sensor = 0
+		_weave = false
 	# sharpening reads a blurred picture from the mip levels
 	var sharp := false
 	if _camera and not _codec:
@@ -126,7 +141,7 @@ func _rebuild() -> void:
 			code += "#define NTSC_CAM_SHARPEN\n"
 		if _reduce:
 			code += "#define NTSC_CAM_REDUCE\n"
-		code += _sensor_defines()
+		code += _sensor_defines(_weave)
 		code += "#include \"%s\"\n" % CAMERA
 		if _codec:
 			code += "#define NTSC_CODEC_CAMERA\n"
@@ -150,11 +165,14 @@ func _rebuild() -> void:
 	material = made
 	if source != null:
 		made.set_shader_parameter("source_texture", _shown if _shown != null else source)
+		if _weave and _weave_prev != null:
+			made.set_shader_parameter("prev_texture", _weave_prev)
 	_table_rows = 0
 	_update()
 
 
 func _process(_delta: float) -> void:
+	_weave_step()
 	_hold_step()
 	_update()
 
@@ -227,6 +245,57 @@ void fragment() {
 	COLOR = vec4(rgb, dot(now, vec3(0.299, 0.587, 0.114)));
 }
 """
+
+
+func _weave_free() -> void:
+	for slot in _weave_slots:
+		slot.queue_free()
+	_weave_slots.clear()
+	_weave_frame = -1
+	_weave_prev = null
+
+
+## Keeps the last two source pictures for the fields: a copy is drawn once for every new frame, the shader reads the one drawn before.
+func _weave_step() -> void:
+	if not _weave or source == null or look == null or not is_inside_tree():
+		if not _weave_slots.is_empty():
+			_weave_free()
+		return
+	var size := Vector2i(source.get_size())
+	if size.x <= 0 or size.y <= 0:
+		return
+	if not _weave_slots.is_empty() and _weave_slots[0].size != size:
+		_weave_free()
+	var fresh := _weave_slots.is_empty()
+	if fresh:
+		for k in 2:
+			var viewport := SubViewport.new()
+			viewport.disable_3d = true
+			viewport.transparent_bg = true
+			viewport.use_hdr_2d = true
+			viewport.size = size
+			viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+			var copy := TextureRect.new()
+			copy.texture = source
+			copy.size = Vector2(size)
+			copy.stretch_mode = TextureRect.STRETCH_SCALE
+			copy.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+			viewport.add_child(copy)
+			add_child(viewport)
+			_weave_slots.append(viewport)
+	var frame := look.current_frame()
+	if frame == _weave_frame and not fresh:
+		return
+	_weave_frame = frame
+	var now := _weave_slots[_weave_turn]
+	now.render_target_update_mode = SubViewport.UPDATE_ONCE
+	if fresh:
+		# no frame before yet: the first picture stands in for it
+		_weave_slots[1 - _weave_turn].render_target_update_mode = SubViewport.UPDATE_ONCE
+	_weave_prev = _weave_slots[1 - _weave_turn].get_texture()
+	_weave_turn = 1 - _weave_turn
+	if material != null:
+		material.set_shader_parameter("prev_texture", _weave_prev)
 
 
 func _hold_free() -> void:
