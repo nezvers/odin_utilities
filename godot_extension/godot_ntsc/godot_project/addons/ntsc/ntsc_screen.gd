@@ -77,7 +77,11 @@ func _rebuild() -> void:
 	else:
 		# the picture of the accurate codec is in hard pixels of the capture picture
 		code += "uniform sampler2D source_texture : filter_%s;\n" % ("nearest" if not _passes.is_empty() else "linear_mipmap" if _codec else "linear")
-	code += "#define NTSC_RAW(at) textureLod(source_texture, at, 0.0).rgb\n"
+	if _passes.is_empty():
+		code += "#define NTSC_RAW(at) textureLod(source_texture, at, 0.0).rgb\n"
+	else:
+		# the picture of the accurate codec is the middle of a larger texture
+		code += "uniform vec4 crop;\n#define NTSC_RAW(at) textureLod(source_texture, (at) * crop.xy + crop.zw, 0.0).rgb\n"
 	if _camera:
 		# the meter of the camera looks at the whole picture, from every fetch (a shader has no globals)
 		code += "uniform vec4 cam[6];\n"
@@ -210,7 +214,7 @@ func _make_pass(with_camera: bool, smooth: bool, deblock: bool, codings: int) ->
 				code += "uniform vec4 cam[6];\n#define NTSC_CODEC_CAMERA\n#include \"%s\"\n" % CAMERA
 		else:
 			code += "uniform sampler2D prev : filter_nearest;\n"
-		code += "#include \"%s\"\nvoid fragment() { COLOR = vec4(ntsc_pass(floor(UV * cdc[1].xy)), 1.0); }\n" % CODEC_PASSES
+		code += "#include \"%s\"\nvoid fragment() { COLOR = vec4(ntsc_pass(floor(UV * (cdc[1].xy + 2.0 * cdc[2].yz)) - cdc[2].yz), 1.0); }\n" % CODEC_PASSES
 		var shader := Shader.new()
 		shader.code = code
 		var made := ShaderMaterial.new()
@@ -246,15 +250,18 @@ func _update_pass(target: Vector2i) -> void:
 		_tables = ImageTexture.create_from_image(image)
 	else:
 		_tables.update(image)
-	var plan: Array[Vector4] = [Vector4(n, codec[2], codec[3], codec[6]), Vector4(small.x, small.y, codec[16], codec[17]), Vector4(codec[7], 0.0, 0.0, 0.0)]
+	# the border holds the blocks that start before the picture or end after it
+	var border := Vector2(n * codec[2], n * codec[3])
+	var plan: Array[Vector4] = [Vector4(n, codec[2], codec[3], codec[6]), Vector4(small.x, small.y, codec[16], codec[17]), Vector4(codec[7], border.x, border.y, 0.0)]
 	var numbers: Array[Vector4] = []
 	if capture.size() >= 24:
 		for k in 6:
 			numbers.append(Vector4(capture[k * 4], capture[k * 4 + 1], capture[k * 4 + 2], capture[k * 4 + 3]))
 	for k in _passes.size():
-		if _passes[k].size != small:
-			_passes[k].size = small
-			_pass_rects[k].size = Vector2(small)
+		var full := small + Vector2i(border) * 2
+		if _passes[k].size != full:
+			_passes[k].size = full
+			_pass_rects[k].size = Vector2(full)
 		var made := _pass_materials[k]
 		var own: Array[Vector4] = plan.duplicate()
 		var coding := _pass_codings[k]
@@ -266,3 +273,6 @@ func _update_pass(target: Vector2i) -> void:
 			if not numbers.is_empty():
 				made.set_shader_parameter("cam", numbers)
 	material.set_shader_parameter("source_texture", _passes[_passes.size() - 1].get_texture())
+	# the picture is the middle of the last texture
+	var whole := Vector2(small) + border * 2.0
+	material.set_shader_parameter("crop", Vector4(small.x / whole.x, small.y / whole.y, border.x / whole.x, border.y / whole.y))
