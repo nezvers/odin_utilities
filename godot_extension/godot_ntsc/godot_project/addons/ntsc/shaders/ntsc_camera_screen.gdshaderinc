@@ -23,14 +23,15 @@ float ntsc_cam_sensor_gain(float median) {
 
 // The gain of the three colours and the veil (xyz, w) from a grid of 3 x 3 points of the picture (the meter and the solve of the compute passes). Godot has no global variables in a shader
 // and the vertex stage cannot read the screen, so every fetch works it out again: that is why the grid is small and the median is the mean of the brightness codes.
-vec4 ntsc_cam_solve_n(out float grain) {
+vec4 ntsc_cam_solve_n(out float grain, out float sensor_out) {
 	float response = ntsc_cam_c(12);
 	float noise = ntsc_cam_c(8);
 	grain = noise;
+	sensor_out = 1.0;
 	float low_light = ntsc_cam_c(9);
 	vec3 gain = vec3(1.0 + 0.25 * ntsc_cam_c(13), 1.0 - 0.15 * ntsc_cam_c(14), 1.0 - 0.25 * ntsc_cam_c(13));
 	float veil = 0.0;
-	if (response > 0.0 || (low_light > 0.0 && noise > 0.0)) {
+	if (response > 0.0 || (low_light > 0.0 && noise > 0.0) || ntsc_cam_c(11) > 0.0) {
 		vec3 light = vec3(0.0);
 		float weights = 0.0;
 		float code_sum = 0.0;
@@ -48,6 +49,7 @@ vec4 ntsc_cam_solve_n(out float grain) {
 			}
 		}
 		float sensor = ntsc_cam_sensor_gain(ntsc_cam_linear(code_sum / 9.0));
+		sensor_out = sensor;
 		if (low_light > 0.0 && noise > 0.0) {
 			// a dark picture is gained up and the grain with it
 			grain = noise * (1.0 + low_light * (sensor - 1.0));
@@ -68,7 +70,34 @@ vec4 ntsc_cam_solve_n(out float grain) {
 
 vec4 ntsc_cam_solve() {
 	float grain;
-	return ntsc_cam_solve_n(grain);
+	float sensor;
+	return ntsc_cam_solve_n(grain, sensor);
+}
+
+// how far a column of the picture is over white (the compute meter adds up every pixel of the column, here 8 rows)
+float ntsc_cam_column(float x) {
+	float sum = 0.0;
+	// the rows are at places that differ from column to column (a regular grid meets a checkerboard's rows the same way in every column)
+	float jitter = fract(sin(x * 12345.678) * 43758.5453);
+	for (int j = 0; j < 16; j++) {
+		vec3 code = floor(clamp(NTSC_RAW(vec2(x, (float(j) + jitter) / 16.0)), 0.0, 1.0) * 255.0 + 0.5);
+		float top = max(code.r, max(code.g, code.b));
+		if (top >= 235.0) {
+			sum += (top - 234.0) / 21.0;
+		}
+	}
+	return sum / 16.0;
+}
+
+// the streak of the column at `at`: light of the lamps over white smeared down the whole column (smeared sideways by the weights 1 2 1)
+float ntsc_cam_streak(vec2 at, float sensor) {
+	float width = ntsc_cam_c(0);
+	float px = floor(at.x * width);
+	float left = (max(px - 1.0, 0.0) + 0.5) / width;
+	float middle = (px + 0.5) / width;
+	float right = (min(px + 1.0, width - 1.0) + 0.5) / width;
+	float part = (ntsc_cam_column(left) + 2.0 * ntsc_cam_column(middle) + ntsc_cam_column(right)) / 4.0;
+	return min(1.0, sqrt(part) * ntsc_cam_c(11) * 1.25 * sqrt(sensor / 8.0));
 }
 
 // the grain is not the exact effect's (its generator runs along a row in 64 bit), the same shape and strength as the compute pass
@@ -133,7 +162,10 @@ vec3 ntsc_cam_apply(vec3 rgb) {
 }
 
 // With the grain and the sharpening: the brightness moves away from a box blur of the picture `halo` pixels (of the capture picture) wide, read at the mip level of that size
-vec3 ntsc_cam_apply_solved(vec3 rgb, vec2 at, vec4 solved, float grain) {
+vec3 ntsc_cam_apply_solved(vec3 rgb, vec2 at, vec4 solved, float grain, float sensor) {
+	if (ntsc_cam_c(11) > 0.0) {
+		solved.w += ntsc_cam_streak(at, sensor);
+	}
 	vec3 out_ = ntsc_cam_apply_full(rgb, solved, grain, at);
 #ifdef NTSC_CAM_SHARPEN
 	float sharpen = ntsc_cam_c(16);
@@ -149,6 +181,7 @@ vec3 ntsc_cam_apply_solved(vec3 rgb, vec2 at, vec4 solved, float grain) {
 
 vec3 ntsc_cam_apply_at(vec3 rgb, vec2 at) {
 	float grain;
-	vec4 solved = ntsc_cam_solve_n(grain);
-	return ntsc_cam_apply_solved(rgb, at, solved, grain);
+	float sensor;
+	vec4 solved = ntsc_cam_solve_n(grain, sensor);
+	return ntsc_cam_apply_solved(rgb, at, solved, grain, sensor);
 }

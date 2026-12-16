@@ -37,15 +37,15 @@ float ntsc_x_origin(float at, float stride, float shift) {
 #ifdef NTSC_PASS_FEED
 #ifdef NTSC_FEED_PREV
 // a later coding is given the picture the one before made, as it is (not rounded to 8 bits)
-vec3 ntsc_x_pixel(vec2 at, vec2 small, float lod, vec4 solved, float grain) {
+vec3 ntsc_x_pixel(vec2 at, vec2 small, float lod, vec4 solved, float grain, float sensor) {
 	return ntsc_x_yiq(NTSC_AT(int(clamp(at.x, 0.0, small.x - 1.0)), int(clamp(at.y, 0.0, small.y - 1.0))).rgb);
 }
 #else
-vec3 ntsc_x_pixel(vec2 at, vec2 small, float lod, vec4 solved, float grain) {
+vec3 ntsc_x_pixel(vec2 at, vec2 small, float lod, vec4 solved, float grain, float sensor) {
 	vec2 uv = (clamp(at, vec2(0.0), small - 1.0) + 0.5) / small;
 	vec3 rgb = textureLod(source_texture, uv, lod).rgb;
 #ifdef NTSC_CODEC_CAMERA
-	rgb = ntsc_cam_apply_solved(rgb, uv, solved, grain);
+	rgb = ntsc_cam_apply_solved(rgb, uv, solved, grain, sensor);
 #endif
 	return ntsc_x_yiq(floor(clamp(rgb, 0.0, 1.0) * 255.0 + 0.5) / 255.0);
 }
@@ -58,19 +58,20 @@ vec3 ntsc_pass_rgb(vec2 pixel) {
 	float lod = 0.0;
 	vec4 solved = vec4(1.0, 1.0, 1.0, 0.0);
 	float grain = 0.0;
+	float sensor = 1.0;
 #ifndef NTSC_FEED_PREV
 	vec2 texels = vec2(textureSize(source_texture, 0));
 	lod = max(0.0, log2(max(texels.x / small.x, texels.y / small.y)));
 #endif
 #ifdef NTSC_CODEC_CAMERA
-	solved = ntsc_cam_solve_n(grain);
+	solved = ntsc_cam_solve_n(grain, sensor);
 #endif
-	float luma = (ntsc_x_pixel(pixel, small, lod, solved, grain).x - 0.5) * 255.0;
+	float luma = (ntsc_x_pixel(pixel, small, lod, solved, grain, sensor).x - 0.5) * 255.0;
 	vec2 corner = floor((pixel - shift) / cell) * cell + shift;
 	vec2 sum = vec2(0.0);
 	for (int y = 0; y < int(cell.y); y++) {
 		for (int x = 0; x < int(cell.x); x++) {
-			sum += ntsc_x_pixel(corner + vec2(float(x), float(y)), small, lod, solved, grain).yz;
+			sum += ntsc_x_pixel(corner + vec2(float(x), float(y)), small, lod, solved, grain, sensor).yz;
 		}
 	}
 	return vec3(luma, sum / (cell.x * cell.y) * 255.0);

@@ -472,6 +472,8 @@ func _run(picture: Image) -> void:
 		print("%-20s to the CPU picture: compositor %5.2f untouched %5.2f" % [part[0], against, _difference(plain, exact)])
 		if _compositing:
 			check(against < part[2], "%s: the compositor is the exact picture (%.2f)" % [part[0], against])
+		elif part[0] == "camera_smear":
+			check(against < _difference(plain, exact) * 0.7, "%s: the screen shader smears (%.2f, without it %.2f)" % [part[0], against, _difference(plain, exact)])
 		elif part[0] == "camera_sharpen":
 			check(against < _difference(plain, exact) * 0.7, "%s: the screen shader sharpens (%.2f, without it %.2f)" % [part[0], against, _difference(plain, exact)])
 	# grain: the same strength as the exact effect's
