@@ -39,6 +39,8 @@ var _passes: Array[SubViewport] = []      # the accurate codec: five viewports t
 var _pass_rects: Array[ColorRect] = []
 var _pass_materials: Array[ShaderMaterial] = []
 var _pass_codings: Array[int] = []
+var _pass_age := 0                         # frames since the passes were made (the first ones have no frame before to keep)
+var _cdata: ImageTexture                   # the data of the look as floats, for the lost blocks and the bit errors
 var _tables: ImageTexture                  # the transform and the quantiser steps of the accurate codec
 
 var _table: ImageTexture
@@ -65,8 +67,8 @@ func _rebuild() -> void:
 		var sample := look.compression_data(Vector2i(640, 480), 0)
 		# the block codec without a rate control: with one the steps are searched for (compositor only)
 		_codec = sample.size() > 68 and sample[0] < 0.5 and sample[60] <= 0.0 and sample[61] <= 0.0
-		if _codec and codec_tier == 1 and source != null and sample[1] <= 16.0 and sample[4] <= 4.0 and is_inside_tree():
-			_make_pass(defines.has("NTSC_CAMERA"), sample[5] > 0.5, sample[7] > 0.0, int(sample[4]))
+		if _codec and codec_tier == 1 and source != null and sample[1] <= 16.0 and sample[4] <= 4.0 and sample[64] <= 0.0 and sample[67] <= 0.0 and (sample[9] <= 0.0 or sample[8] < 2.5) and is_inside_tree():
+			_make_pass(defines.has("NTSC_CAMERA"), sample[5] > 0.5, sample[7] > 0.0, int(sample[4]), sample[15] > 0.0, int(sample[8]) if sample[9] > 0.0 else -1)
 			_camera = false
 			_codec = false
 	for define in defines:
@@ -169,12 +171,15 @@ func _drop_pass() -> void:
 		_pass_rects.clear()
 		_pass_materials.clear()
 		_pass_codings.clear()
+		_pass_age = 0
 
 
 ## The passes of the accurate codec: nested SubViewports, each with a rect whose shader is one of the passes of `ntsc_codec_passes.gdshaderinc`; the last one holds the picture.
-func _make_pass(with_camera: bool, smooth: bool, deblock: bool, codings: int) -> void:
+func _make_pass(with_camera: bool, smooth: bool, deblock: bool, codings: int, errors: bool, loss: int) -> void:
 	var inner: SubViewport = null
 	var names: Array[String] = PASS_NAMES.duplicate()
+	if errors:
+		names.append("ERRORS")
 	if smooth:
 		names.append("UPSAMPLE")
 	if deblock:
@@ -188,11 +193,15 @@ func _make_pass(with_camera: bool, smooth: bool, deblock: bool, codings: int) ->
 	for index in names.size():
 		var name := names[index]
 		var coding := index / length
+		var drops := loss >= 0 and coding == 0 and name == "COLUMNS"
 		var viewport := SubViewport.new()
 		viewport.disable_3d = true
 		viewport.transparent_bg = false
 		viewport.use_hdr_2d = true
 		viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+		if drops and loss == 0:
+			# a lost block is not written: the texture keeps the picture of the frame before
+			viewport.render_target_clear_mode = SubViewport.CLEAR_MODE_NEVER
 		viewport.size = Vector2i(64, 64)
 		var rect := ColorRect.new()
 		rect.size = Vector2(64, 64)
@@ -205,16 +214,18 @@ func _make_pass(with_camera: bool, smooth: bool, deblock: bool, codings: int) ->
 			code += "#define NTSC_AXIS %s\n" % name.get_slice(" ", 1)
 		if name == "COLUMNS" and (smooth or deblock or coding < codings - 1):
 			code += "#define NTSC_UNCLAMPED\n"
+		if drops:
+			code += "#define NTSC_LOSS\n"
 		if name == "FEED" and inner != null:
 			code += "#define NTSC_FEED_PREV\n"
-		code += "uniform vec4 cdc[3];\nuniform sampler2D tables : filter_nearest;\n"
+		code += "uniform vec4 cdc[3];\nuniform sampler2D tables : filter_nearest;\nuniform sampler2D cdata : filter_nearest;\n"
 		if inner == null:
 			code += "uniform sampler2D source_texture : filter_linear_mipmap;\n#define NTSC_RAW(at) textureLod(source_texture, at, 0.0).rgb\n"
 			if with_camera:
 				code += "uniform vec4 cam[6];\n#define NTSC_CODEC_CAMERA\n#include \"%s\"\n" % CAMERA
 		else:
 			code += "uniform sampler2D prev : filter_nearest;\n"
-		code += "#include \"%s\"\nvoid fragment() { COLOR = vec4(ntsc_pass(floor(UV * (cdc[1].xy + 2.0 * cdc[2].yz)) - cdc[2].yz), 1.0); }\n" % CODEC_PASSES
+		code += "#include \"%s\"\nvoid fragment() { vec4 made = ntsc_pass(floor(UV * (cdc[1].xy + 2.0 * cdc[2].yz)) - cdc[2].yz); if (made.a < 0.5) { discard; } COLOR = made; }\n" % CODEC_PASSES
 		var shader := Shader.new()
 		shader.code = code
 		var made := ShaderMaterial.new()
@@ -252,7 +263,16 @@ func _update_pass(target: Vector2i) -> void:
 		_tables.update(image)
 	# the border holds the blocks that start before the picture or end after it
 	var border := Vector2(n * codec[2], n * codec[3])
-	var plan: Array[Vector4] = [Vector4(n, codec[2], codec[3], codec[6]), Vector4(small.x, small.y, codec[16], codec[17]), Vector4(codec[7], border.x, border.y, 0.0)]
+	var cwidth := 2048
+	var crows := (codec.size() + cwidth - 1) / cwidth
+	var cfloats := codec.duplicate()
+	cfloats.resize(crows * cwidth)
+	var cimage := Image.create_from_data(cwidth, crows, false, Image.FORMAT_RF, cfloats.to_byte_array())
+	if _cdata == null or _cdata.get_height() != crows:
+		_cdata = ImageTexture.create_from_image(cimage)
+	else:
+		_cdata.update(cimage)
+	var plan: Array[Vector4] = [Vector4(n, codec[2], codec[3], codec[6]), Vector4(small.x, small.y, codec[16], codec[17]), Vector4(codec[7], border.x, border.y, 1.0 if _pass_age < 2 else 0.0)]
 	var numbers: Array[Vector4] = []
 	if capture.size() >= 24:
 		for k in 6:
@@ -268,10 +288,12 @@ func _update_pass(target: Vector2i) -> void:
 		own[1] = Vector4(small.x, small.y, codec[16 + 2 * coding], codec[17 + 2 * coding])
 		made.set_shader_parameter("cdc", own)
 		made.set_shader_parameter("tables", _tables)
+		made.set_shader_parameter("cdata", _cdata)
 		if k == 0:
 			made.set_shader_parameter("source_texture", source)
 			if not numbers.is_empty():
 				made.set_shader_parameter("cam", numbers)
+	_pass_age += 1
 	material.set_shader_parameter("source_texture", _passes[_passes.size() - 1].get_texture())
 	# the picture is the middle of the last texture
 	var whole := Vector2(small) + border * 2.0

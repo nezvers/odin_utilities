@@ -48,7 +48,7 @@ vec3 ntsc_x_pixel(vec2 at, vec2 small, float lod, vec4 solved) {
 }
 #endif
 
-vec3 ntsc_pass(vec2 pixel) {
+vec3 ntsc_pass_rgb(vec2 pixel) {
 	vec2 small = cdc[1].xy;
 	vec2 shift = cdc[1].zw;
 	vec2 cell = cdc[0].yz;
@@ -74,7 +74,7 @@ vec3 ntsc_pass(vec2 pixel) {
 #endif
 
 #ifdef NTSC_PASS_ROWS
-vec3 ntsc_pass(vec2 pixel) {
+vec3 ntsc_pass_rgb(vec2 pixel) {
 	vec2 small = cdc[1].xy;
 	int n = int(cdc[0].x);
 	vec3 out_ = vec3(0.0);
@@ -94,7 +94,7 @@ vec3 ntsc_pass(vec2 pixel) {
 #endif
 
 #ifdef NTSC_PASS_DOWN
-vec3 ntsc_pass(vec2 pixel) {
+vec3 ntsc_pass_rgb(vec2 pixel) {
 	vec2 small = cdc[1].xy;
 	int n = int(cdc[0].x);
 	vec3 out_ = vec3(0.0);
@@ -116,7 +116,7 @@ vec3 ntsc_pass(vec2 pixel) {
 #endif
 
 #ifdef NTSC_PASS_UP
-vec3 ntsc_pass(vec2 pixel) {
+vec3 ntsc_pass_rgb(vec2 pixel) {
 	vec2 small = cdc[1].xy;
 	int n = int(cdc[0].x);
 	vec3 out_ = vec3(0.0);
@@ -136,7 +136,7 @@ vec3 ntsc_pass(vec2 pixel) {
 #endif
 
 #ifdef NTSC_PASS_COLUMNS
-vec3 ntsc_pass(vec2 pixel) {
+vec3 ntsc_pass_rgb(vec2 pixel) {
 	vec2 small = cdc[1].xy;
 	int n = int(cdc[0].x);
 	vec3 out_ = vec3(0.0);
@@ -174,7 +174,7 @@ vec3 ntsc_x_rgb(vec3 yiq) {
 
 // the colour put back from its samples by interpolation (a sample's value is in all of its pixels)
 #ifdef NTSC_PASS_UPSAMPLE
-vec3 ntsc_pass(vec2 pixel_) {
+vec3 ntsc_pass_rgb(vec2 pixel_) {
 	ivec2 pixel = ivec2(pixel_);
 	ivec2 size = ivec2(cdc[1].xy);
 	ivec2 cell = ivec2(cdc[0].yz);
@@ -228,7 +228,7 @@ vec3 ntsc_x_edge(ivec2 pixel, int plane) {
 	return delta * smooth_ * share * cdc[2].x;
 }
 
-vec3 ntsc_pass(vec2 pixel_) {
+vec3 ntsc_pass_rgb(vec2 pixel_) {
 	ivec2 pixel = ivec2(pixel_);
 	vec3 yiq = ntsc_x_pick(pixel);
 	vec3 luma = ntsc_x_edge(pixel, 0);
@@ -236,3 +236,105 @@ vec3 ntsc_pass(vec2 pixel_) {
 	return ntsc_x_rgb(yiq + vec3(luma.x, chroma.yz));
 }
 #endif
+
+// the data of the look in one float texture (`cdata`, 2048 wide): the header, the lost blocks and the list of bit errors, as the compute passes read them from `c`
+#define NTSC_C(i) texelFetch(cdata, ivec2((i) % 2048, (i) / 2048), 0).r
+
+// A lost block that is not written keeps what the texture held: the picture of the frame before (`cdc[2].w` says it is the first frame: nothing is held yet)
+#ifdef NTSC_LOSS
+bool ntsc_x_lost(ivec2 pixel) {
+	int n = int(NTSC_C(1));
+	int side = int(NTSC_C(10));
+	int cols = int(NTSC_C(9));
+	if (pixel.x < 0 || pixel.y < 0 || cols <= 0) {
+		return false;
+	}
+	ivec2 block = pixel / side;
+	return NTSC_C(68 + 3 * n * n + block.y * cols + block.x) > 0.0;
+}
+#endif
+
+#ifdef NTSC_PASS_ERRORS
+// The changes of the row of macroblocks a pixel is in, walked from the last to the first: a moved row sends the pixel to where it came from, and what was added there before it moved comes along.
+vec3 ntsc_pass_errors(vec2 pixel_) {
+	ivec2 pixel = ivec2(pixel_);
+	ivec2 size = ivec2(cdc[1].xy);
+	if (any(lessThan(pixel, ivec2(0))) || any(greaterThanEqual(pixel, size))) {
+		return vec3(0.0);
+	}
+	int n = int(NTSC_C(1));
+	ivec2 cell = ivec2(int(cdc[0].y), int(cdc[0].z));
+	int side = int(NTSC_C(10));
+	int start = int(NTSC_C(15));
+	int rows = (int(NTSC_C(59)) + side - 1) / side;
+	int row = pixel.y / side;
+	int cols = int(NTSC_C(9));
+	bool lost = false;
+	if (cols > 0) {
+		ivec2 block = pixel / side;
+		lost = NTSC_C(68 + 3 * n * n + block.y * cols + block.x) > 0.0;
+	}
+	int x = pixel.x;
+	vec3 delta = vec3(0.0);
+	int from = lost ? 0 : int(NTSC_C(start + row));
+	int to = lost ? 0 : int(NTSC_C(start + row + 1));
+	for (int i = to - 1; i >= from; i--) {
+		int at = start + rows + 1 + i * 8;
+		int kind = int(NTSC_C(at));
+		int left = int(NTSC_C(at + 1));
+		if (kind == 2) {
+			if (x >= left) {
+				x -= int(NTSC_C(at + 7));
+			}
+			continue;
+		}
+		int plane = int(NTSC_C(at + 4));
+		float value = 0.0;
+		if (kind == 1) {
+			value = x >= left ? NTSC_C(at + 3) : 0.0;
+		} else {
+			ivec2 size_of = plane > 0 ? cell : ivec2(1);
+			ivec2 d = ivec2(x - left, pixel.y - int(NTSC_C(at + 2)));
+			if (d.x >= 0 && d.y >= 0 && d.x < n * size_of.x && d.y < n * size_of.y) {
+				value = NTSC_C(68 + int(NTSC_C(at + 6)) * n + d.y / size_of.y) * NTSC_C(68 + int(NTSC_C(at + 5)) * n + d.x / size_of.x) * NTSC_C(at + 3);
+			}
+		}
+		delta += vec3(plane == 0 ? value : 0.0, plane == 1 ? value : 0.0, plane == 2 ? value : 0.0);
+	}
+	vec3 rgb = NTSC_AT(clamp(x, 0, size.x - 1), pixel.y).rgb;
+	if (delta != vec3(0.0)) {
+		vec3 yiq = ntsc_x_yiq(rgb);
+		yiq.x = delta.x != 0.0 ? clamp(yiq.x + delta.x / 255.0, 0.0, 1.0) : yiq.x;
+		// the colour planes of the codec are Cb and Cr
+		float db = 1.772 * delta.y / 255.0;
+		float dr = 1.402 * delta.z / 255.0;
+		float dg = -(0.299 * dr + 0.114 * db) / 0.587;
+		yiq.yz += ntsc_x_yiq(vec3(dr, dg, db)).yz;
+		rgb = ntsc_x_rgb(yiq);
+	}
+	return rgb;
+}
+#endif
+
+// What a pass writes; alpha 0 leaves the pixel as it was
+vec4 ntsc_pass(vec2 pixel) {
+#ifdef NTSC_PASS_ERRORS
+	return vec4(ntsc_pass_errors(pixel), 1.0);
+#else
+#ifdef NTSC_LOSS
+#ifdef NTSC_PASS_COLUMNS
+	if (ntsc_x_lost(ivec2(pixel))) {
+		int shows = int(NTSC_C(8));
+		if (shows == 0 && cdc[2].w < 0.5) {
+			return vec4(0.0);
+		} else if (shows == 1) {
+			return vec4(ntsc_x_rgb(vec3(0.5, 0.0, 0.0)), 1.0);
+		} else if (shows == 2) {
+			return vec4(ntsc_x_rgb(vec3(NTSC_C(12), NTSC_C(13), NTSC_C(14))), 1.0);
+		}
+	}
+#endif
+#endif
+	return vec4(ntsc_pass_rgb(pixel), 1.0);
+#endif
+}
