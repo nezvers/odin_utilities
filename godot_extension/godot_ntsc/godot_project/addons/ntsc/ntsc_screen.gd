@@ -64,6 +64,9 @@ var _weave_slots: Array[SubViewport] = []  # copies of the source, one for each 
 var _weave_turn := 0
 var _weave_frame := -1
 var _weave_prev: Texture2D
+var _slow := false                        # a camera slower than the source: it keeps its picture until it takes the next one
+var _slow_viewport: SubViewport
+var _slow_frame := -1
 var _reduce := false                      # the camera's noise reduction is on (NTSC_CAM_REDUCE)
 var _shown: Texture2D                      # what the shader reads as the source: the slot while held, else `source`
 
@@ -101,6 +104,7 @@ func _rebuild() -> void:
 	_reduce = reduce_capture.size() > 10 and reduce_capture[10] > 0.0
 	_sensor = int(reduce_capture[20]) if reduce_capture.size() > 20 and int(reduce_capture[20]) <= 2 else 0
 	_weave = source != null and reduce_capture.size() > 21 and reduce_capture[21] > 1.5
+	_slow = source != null and reduce_capture.size() > 19 and reduce_capture[19] > 0.5
 	if defines.has("NTSC_COMPRESSION"):
 		var sample := look.compression_data(Vector2i(640, 480), 0)
 		# the block codec without a rate control: with one the steps are searched for (compositor only)
@@ -172,6 +176,7 @@ func _rebuild() -> void:
 
 
 func _process(_delta: float) -> void:
+	_slow_step()
 	_weave_step()
 	_hold_step()
 	_update()
@@ -247,6 +252,62 @@ void fragment() {
 """
 
 
+## A SubViewport that holds a copy of `source` each time it is told to draw once.
+func _copy_viewport(size: Vector2i) -> SubViewport:
+	var viewport := SubViewport.new()
+	viewport.disable_3d = true
+	viewport.transparent_bg = true
+	viewport.use_hdr_2d = true
+	viewport.size = size
+	viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	var copy := TextureRect.new()
+	copy.texture = source
+	copy.size = Vector2(size)
+	copy.stretch_mode = TextureRect.STRETCH_SCALE
+	copy.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	viewport.add_child(copy)
+	add_child(viewport)
+	return viewport
+
+
+func _slow_free() -> void:
+	if _slow_viewport != null:
+		_slow_viewport.queue_free()
+		_slow_viewport = null
+		_slow_frame = -1
+		if _shown != null and not look.is_datamosh_held():
+			_shown = null
+			_rebuild()
+
+
+## A camera slower than the source takes one picture and keeps it until the source frame it holds changes ([7] of the capture data).
+func _slow_step() -> void:
+	if not _slow or source == null or look == null or not is_inside_tree() or look.is_datamosh_held():
+		if _slow_viewport != null:
+			_slow_free()
+		return
+	var size := Vector2i(source.get_size())
+	if size.x <= 0 or size.y <= 0:
+		return
+	if _slow_viewport != null and _slow_viewport.size != size:
+		_slow_free()
+	var fresh := _slow_viewport == null
+	if fresh:
+		_slow_viewport = _copy_viewport(size)
+	var capture := look.capture_data(size, look.current_frame())
+	var held := int(capture[7]) if capture.size() > 7 else 0
+	if held != _slow_frame or fresh:
+		_slow_frame = held
+		_slow_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
+	var shown := _slow_viewport.get_texture()
+	if _shown != shown:
+		_shown = shown
+		if _passes.is_empty():
+			material.set_shader_parameter("source_texture", shown)
+		elif not _pass_materials.is_empty():
+			_pass_materials[0].set_shader_parameter("source_texture", shown)
+
+
 func _weave_free() -> void:
 	for slot in _weave_slots:
 		slot.queue_free()
@@ -269,20 +330,7 @@ func _weave_step() -> void:
 	var fresh := _weave_slots.is_empty()
 	if fresh:
 		for k in 2:
-			var viewport := SubViewport.new()
-			viewport.disable_3d = true
-			viewport.transparent_bg = true
-			viewport.use_hdr_2d = true
-			viewport.size = size
-			viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
-			var copy := TextureRect.new()
-			copy.texture = source
-			copy.size = Vector2(size)
-			copy.stretch_mode = TextureRect.STRETCH_SCALE
-			copy.texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-			viewport.add_child(copy)
-			add_child(viewport)
-			_weave_slots.append(viewport)
+			_weave_slots.append(_copy_viewport(size))
 	var frame := look.current_frame()
 	if frame == _weave_frame and not fresh:
 		return

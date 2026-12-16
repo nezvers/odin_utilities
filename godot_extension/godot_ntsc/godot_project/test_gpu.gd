@@ -239,6 +239,41 @@ func _screen_fields(only: Dictionary) -> void:
 	await _grab()
 
 
+# A camera slower than the source in the screen shader: the source changes every frame, the picture only when the camera takes a new one
+func _screen_slow(only: Dictionary) -> void:
+	_effect.enabled = false
+	_screen.visible = false
+	var layer := CanvasLayer.new()
+	layer.layer = 5
+	add_child(layer)
+	var flat := Image.create(SIZE.x, SIZE.y, false, Image.FORMAT_RGBA8)
+	var texture := ImageTexture.create_from_image(flat)
+	var shown := NtscScreen.new()
+	shown.size = Vector2(SIZE)
+	shown.source = texture
+	shown.look = _look
+	layer.add_child(shown)
+	var wanted := only.duplicate()
+	wanted.merge({"camera": 1, "camera_noise": 0, "camera_reduction": 0, "camera_sharpen": 0, "camera_smear": 0, "camera_response": 0, "camera_low_light": 0, "camera_fields": 0, "camera_frame_rate": 10})
+	_look.overrides = wanted
+	var seen := []
+	for k in 12:
+		flat.fill(Color(0.1 + 0.06 * k, 0.1 + 0.06 * k, 0.1 + 0.06 * k))
+		texture.update(flat)
+		_look.frame = 40 + k
+		var drawn := await _grab()
+		var level := snappedf(drawn.get_pixel(50, 50).r, 0.01)
+		if not seen.has(level):
+			seen.append(level)
+	print("%-20s 12 source frames at ten pictures a second of thirty: %d different pictures" % ["screen_slow", seen.size()])
+	check(seen.size() >= 3 and seen.size() <= 6, "screen slow camera: pictures change only when the camera takes one (%d of 12)" % seen.size())
+	shown.queue_free()
+	layer.queue_free()
+	_effect.enabled = _compositing
+	_screen.visible = not _compositing
+	await _grab()
+
+
 # What the codec carries from frame to frame (keyframes a second apart, 30 frames): a thrown away keyframe, added motion, lost blocks
 func _carried_errors() -> void:
 	var held := _look.frame
@@ -712,6 +747,7 @@ func _run(picture: Image) -> void:
 		_effect.enabled = false
 	else:
 		await _screen_fields(only)
+		await _screen_slow(only)
 
 	_look.overrides = {"rf": 1, "rf_ghost": 0.6, "rf_ghost_delay": 30, "composite_noise": 0, "luma_noise": 0, "chroma_noise": 0, "use_field": 3}
 	var ghosted := _look.process_image(plain, _look.frame)
