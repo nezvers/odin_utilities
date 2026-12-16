@@ -12,7 +12,8 @@ float ntsc_cam_c(int k) {
 // capture pixel off green unless the sensor has one chip, and above one half the detail boosted. The shader works at the picture's size, so this reads the picture where the capture picture would
 vec3 ntsc_cam_point(vec2 uv, float boost) {   // boost 0: a single read
 	vec2 full = vec2(textureSize(source_texture, 0));
-	vec2 at = (floor(clamp(uv, vec2(0.0), vec2(1.0) - 0.25 / full) * full) + 0.5) / full;
+	// a product that is a whole number lands a hair below it on some GPUs (an exact half on the handheld's): the epsilon keeps the pixel the exact effect takes
+	vec2 at = (floor(clamp(uv, vec2(0.0), vec2(1.0) - 0.25 / full) * full + 0.001) + 0.5) / full;
 	vec3 v = textureLod(source_texture, at, 0.0).rgb;
 	if (!(boost > 0.0)) {
 		return v;
