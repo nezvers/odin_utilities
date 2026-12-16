@@ -73,6 +73,6 @@ game_math.FractalZoomAt(&f, mouse_x, mouse_y, width, height, 0.8)   // the point
 | `interior` | the colour of points that never leave (extra) |
 | `outline` | a dark line along the set from the distance estimate, 0 off, else the width in pixels (extra) |
 
-Helpers: `FractalPoint` (one orbit: steps, continuous count, end point, distance), `FractalView` (pixel to complex plane, with symmetry and turn), `FractalColour`, `FractalPan`, `FractalSeedOrbit` (a seed that circles, for an animated Julia set), `FractalIterationsFor` (more iterations as the scale shrinks). The demo "fractal" explores it: drag to pan, wheel to zoom, right button picks the Julia seed, keys for the rest (listed on screen).
+Helpers: `FractalPoint` (one orbit: steps, continuous count, end point, distance), `FractalView` (pixel to complex plane, with symmetry and turn), `FractalColour`, `FractalRenderThreads` (the same picture on several threads, rows dealt out in turn; not for the web), `FractalPan`, `FractalSeedOrbit` (a seed that circles, for an animated Julia set), `FractalIterationsFor` (more iterations as the scale shrinks). The demo "fractal" explores it: drag to pan, wheel to zoom, right button picks the Julia seed, keys for the rest (listed on screen).
 
-Limits: the distance estimate (and so the outline) is for the plain Mandelbrot family without leafs; the view has no perturbation theory, so zooms past 1e-13 turn to blocks; a render of 320 x 180 takes about 20 ms single threaded.
+Limits: the distance estimate (and so the outline) is for the plain Mandelbrot family without leafs; the view has no perturbation theory, so zooms past 1e-13 turn to blocks; a render of 320 x 180 takes about 18 ms single threaded and 4.8, 3.3, 2.6 ms on 4, 6, 8 threads (the demo uses 6).
