@@ -35,6 +35,57 @@ vec3 ntsc_cam_mosaic(vec2 at) {
 #define NTSC_RAW(at) ntsc_cam_mosaic(at)
 #endif
 
+#ifdef NTSC_CAM_LINES
+// the camcorder's complementary filters (cyan, yellow, magenta, green), two lines summed (camera_read_line of ntsc_camera.gdshaderinc): a line takes the colour it lacks from the line two away
+float ntsc_cam_site(int x, int y, vec3 v) {
+	bool even = (x & 1) == 0;
+	int kind = y & 3;
+	if (kind == 0 || kind == 2) {
+		return even ? v.g + v.b : v.r + v.g;
+	}
+	if (kind == 1) {
+		return even ? v.g : v.r + v.b;
+	}
+	return even ? v.r + v.b : v.g;
+}
+
+vec2 ntsc_cam_read_line(int x, int y, ivec2 size) {
+	float s[5];
+	for (int k = 0; k < 5; k++) {
+		int column = x + k - 2;
+		int at = clamp(column, 0, size.x - 1);
+		vec3 upper = pow(clamp(NTSC_RAW_PLAIN((vec2(float(at), float(y)) + 0.5) / vec2(size)), 0.0, 1.0), vec3(2.2));
+		vec3 lower = pow(clamp(NTSC_RAW_PLAIN((vec2(float(at), float(min(y + 1, size.y - 1))) + 0.5) / vec2(size)), 0.0, 1.0), vec3(2.2));
+		s[k] = ntsc_cam_site(column, y, upper) + ntsc_cam_site(column, y + 1, lower);
+	}
+	bool red_line = (y & 3) < 2;
+	float acc = 0.0;
+	for (int t = 0; t < 4; t++) {
+		float step_ = s[t + 1] - s[t];
+		acc += float(t == 0 || t == 3 ? 1 : 3) * ((((x + t) & 1) == 0) == red_line ? step_ : -step_);
+	}
+	return vec2((s[1] + 2.0 * s[2] + s[3]) * 0.25, acc * 0.125);
+}
+
+vec3 ntsc_cam_lines(vec2 at) {
+	vec2 size_f = vec2(ntsc_cam_c(0), ntsc_cam_c(1));
+	ivec2 size = ivec2(size_f);
+	if (size.x < 8 || size.y < 16) {
+		return NTSC_RAW_PLAIN(at);
+	}
+	ivec2 cell = clamp(ivec2(floor(at * size_f)), ivec2(0), size - 1);
+	vec2 own = ntsc_cam_read_line(cell.x, cell.y, size);
+	float other = ntsc_cam_read_line(cell.x, cell.y >= 2 ? cell.y - 2 : cell.y + 2, size).y;
+	bool red_line = (cell.y & 3) < 2;
+	float cr = red_line ? own.y : other;
+	float cb = red_line ? other : own.y;
+	float green = (2.0 * own.x - cr - cb) / 5.0;
+	return pow(clamp(vec3((cr + green) / 2.0, green, (cb + green) / 2.0), 0.0, 1.0), vec3(1.0 / 2.2));
+}
+#undef NTSC_RAW
+#define NTSC_RAW(at) ntsc_cam_lines(at)
+#endif
+
 float ntsc_cam_linear(float code) {
 	float v = clamp(code, 0.0, 255.0) / 255.0;
 	return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4);
