@@ -112,6 +112,10 @@ float ntsc_cam_gauss(uvec3 v) {
 	return (float(v.x >> 8u) / 16777216.0 + float(v.y >> 8u) / 16777216.0 - 1.0) * 2.449;
 }
 
+vec3 ntsc_cam_yiq(vec3 v) {
+	return vec3(dot(v, vec3(0.299, 0.587, 0.114)), dot(v, vec3(0.5959, -0.2746, -0.3213)), dot(v, vec3(0.2115, -0.5227, 0.3112)));
+}
+
 // The camera on one pixel with a gain and veil that were metered already: the exposure, the grain `noise` at the place `at` of the picture (0 .. 1), the knee, black level and saturation
 vec3 ntsc_cam_apply_full(vec3 rgb, vec4 solved, float noise, vec2 at) {
 	vec3 v = clamp(rgb, 0.0, 1.0) * 255.0;
@@ -167,6 +171,32 @@ vec3 ntsc_cam_apply_solved(vec3 rgb, vec2 at, vec4 solved, float grain, float se
 		solved.w += ntsc_cam_streak(at, sensor);
 	}
 	vec3 out_ = ntsc_cam_apply_full(rgb, solved, grain, at);
+#ifdef NTSC_CAM_REDUCE
+	float reduction = ntsc_cam_c(10);
+	if (reduction > 0.0) {
+		// noise reduction: the brightness moves towards the pixels of its 3 x 3 that are close to it, the colour towards their mean (the exact effect's colour reaches 5 x 5)
+		vec2 pixel = 1.0 / vec2(ntsc_cam_c(0), ntsc_cam_c(1));
+		vec3 centre = ntsc_cam_yiq(out_);
+		float threshold = (4.0 + 26.0 * reduction) / 255.0;
+		float sum = 0.0;
+		float taken = 0.0;
+		vec2 chroma = vec2(0.0);
+		for (int y = -1; y <= 1; y++) {
+			for (int x = -1; x <= 1; x++) {
+				vec2 near = clamp(at + vec2(float(x), float(y)) * pixel, vec2(0.0), vec2(1.0));
+				vec3 v = (x == 0 && y == 0) ? centre : ntsc_cam_yiq(ntsc_cam_apply_full(NTSC_RAW(near), solved, grain, near));
+				chroma += v.yz;
+				if (abs(v.x - centre.x) < threshold) {
+					sum += v.x;
+					taken += 1.0;
+				}
+			}
+		}
+		float luma = centre.x + (sum / max(taken, 1.0) - centre.x) * min(1.0, reduction * 1.2);
+		vec2 colour = mix(centre.yz, chroma / 9.0, min(1.0, reduction));
+		out_ = vec3(luma + 0.956 * colour.x + 0.619 * colour.y, luma - 0.272 * colour.x - 0.647 * colour.y, luma - 1.106 * colour.x + 1.703 * colour.y);
+	}
+#endif
 #ifdef NTSC_CAM_SHARPEN
 	float sharpen = ntsc_cam_c(16);
 	if (sharpen > 0.0) {
