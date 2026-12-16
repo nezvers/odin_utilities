@@ -726,8 +726,7 @@ func _run(picture: Image) -> void:
 		var drawn_strength := Vector2(_difference(noisy, quiet), _colour_noise(noisy, quiet))
 		noisy.save_png(_out + "camera_grain_%d.png" % sensor)
 		print("%-20s grain of sensor %d: exact %5.2f (colour %5.2f), compositor %5.2f (colour %5.2f)" % ["camera_grain", sensor, strength.x, strength.y, drawn_strength.x, drawn_strength.y])
-		if _compositing:
-			check(absf(drawn_strength.x / strength.x - 1.0) < 0.15 and absf(drawn_strength.y / strength.y - 1.0) < 0.2, "the grain of sensor %d is as strong" % sensor)
+		check(absf(drawn_strength.x / strength.x - 1.0) < 0.15 and absf(drawn_strength.y / strength.y - 1.0) < 0.2, "the grain of sensor %d is as strong" % sensor)
 	_effect.enabled = false
 	_screen.visible = false
 
