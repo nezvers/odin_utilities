@@ -8,6 +8,8 @@
 // the transform and the steps in one texture of 16 columns: rows 0 .. 15 the transform (row: the frequency), 16 .. 31 the luma steps, 32 .. 47 the colour steps
 // a block of the grid may start left of the picture or end past it, and its coefficients are stored at the places of its samples: the textures have `cdc[2].yz` extra pixels on every side, the
 // pass is called with the place in the picture (negative in the border) and reads add the border back
+// the data of the look in one float texture (`cdata`, 2048 wide): the header, the lost blocks and the list of bit errors, as the compute passes read them from `c`
+#define NTSC_C(i) texelFetch(cdata, ivec2((i) % 2048, (i) / 2048), 0).r
 #define NTSC_PAD ivec2(cdc[2].yz)
 #define NTSC_AT(x, y) texelFetch(prev, ivec2(x, y) + NTSC_PAD, 0)
 #define NTSC_BASIS(frequency, sample) texelFetch(tables, ivec2(sample, frequency), 0).r
@@ -93,22 +95,37 @@ vec3 ntsc_pass_rgb(vec2 pixel) {
 }
 #endif
 
-#ifdef NTSC_PASS_DOWN
-vec3 ntsc_pass_rgb(vec2 pixel) {
+#if defined(NTSC_PASS_DOWN) || defined(NTSC_PASS_SAMPLES)
+// the transformed value of a channel at a pixel, before the quantiser, and the step the look gives it
+float ntsc_x_coef(vec2 pixel, int c, out float base) {
 	vec2 small = cdc[1].xy;
 	int n = int(cdc[0].x);
+	vec2 s = ntsc_x_stride(c);
+	int u = int(floor((pixel.x - ntsc_x_origin(pixel.x, s.x, cdc[1].z)) / s.x));
+	float start = ntsc_x_origin(pixel.y, s.y, cdc[1].w);
+	int v = int(floor((pixel.y - start) / s.y));
+	float sum = 0.0;
+	for (int k = 0; k < n; k++) {
+		float at = clamp(start + float(k) * s.y, -cdc[2].z, small.y - 1.0 + cdc[2].z);
+		sum += NTSC_BASIS(v, k) * NTSC_AT(int(pixel.x), int(at))[c];
+	}
+	base = NTSC_STEP(c == 0 ? 0 : 1, v, u);
+	return sum;
+}
+#endif
+
+#ifdef NTSC_PASS_DOWN
+vec3 ntsc_pass_rgb(vec2 pixel) {
 	vec3 out_ = vec3(0.0);
+#ifdef NTSC_RATE
+	float coarse = texelFetch(rate, ivec2(0), 0).r;
+#else
+	float coarse = 1.0;
+#endif
 	for (int c = 0; c < 3; c++) {
-		vec2 s = ntsc_x_stride(c);
-		int u = int(floor((pixel.x - ntsc_x_origin(pixel.x, s.x, cdc[1].z)) / s.x));
-		float start = ntsc_x_origin(pixel.y, s.y, cdc[1].w);
-		int v = int(floor((pixel.y - start) / s.y));
-		float sum = 0.0;
-		for (int k = 0; k < n; k++) {
-			float at = clamp(start + float(k) * s.y, -cdc[2].z, small.y - 1.0 + cdc[2].z);
-			sum += NTSC_BASIS(v, k) * NTSC_AT(int(pixel.x), int(at))[c];
-		}
-		float step = max(1.0, floor(NTSC_STEP(c == 0 ? 0 : 1, v, u) + 0.5));
+		float base;
+		float sum = ntsc_x_coef(pixel, c, base);
+		float step = max(1.0, floor(base * coarse + 0.5));
 		out_[c] = ntsc_x_round(sum / step) * step;
 	}
 	return out_;
@@ -224,6 +241,10 @@ vec3 ntsc_x_edge(ivec2 pixel, int plane) {
 	vec3 q1 = ntsc_x_pick(q + step_);
 	vec3 delta = q0 - p0;
 	float threshold = cdc[0].w;
+#ifdef NTSC_RATE
+	// a rate controlled picture has coarser (or finer) steps, and its filter follows them
+	threshold = NTSC_C(7) * (4.0 + 0.9 * max(1.0, 16.0 * NTSC_C(63) * texelFetch(rate, ivec2(0), 0).r * sqrt(NTSC_C(1) / 8.0))) / 255.0;
+#endif
 	vec3 smooth_ = vec3(lessThan(abs(delta), vec3(threshold))) * vec3(lessThan(abs(p1 - p0), vec3(threshold / 2.0))) * vec3(lessThan(abs(q1 - q0), vec3(threshold / 2.0)));
 	return delta * smooth_ * share * cdc[2].x;
 }
@@ -237,8 +258,6 @@ vec3 ntsc_pass_rgb(vec2 pixel_) {
 }
 #endif
 
-// the data of the look in one float texture (`cdata`, 2048 wide): the header, the lost blocks and the list of bit errors, as the compute passes read them from `c`
-#define NTSC_C(i) texelFetch(cdata, ivec2((i) % 2048, (i) / 2048), 0).r
 
 // A lost block that is not written keeps what the texture held: the picture of the frame before (`cdc[2].w` says it is the first frame: nothing is held yet)
 #ifdef NTSC_LOSS
@@ -316,8 +335,138 @@ vec3 ntsc_pass_errors(vec2 pixel_) {
 }
 #endif
 
+// The rate control, three small passes after ROWS (what the exact effect does with atomics in compute): SAMPLES takes 128 x 128 places of the picture and writes the size of the transformed
+// value there against its step (luma, the two colours) and the gradient of the luma (what compDetail adds up); BITS has a pixel for each of 128 steps from the finest to the coarsest and
+// adds what the samples would cost at it (compBits, a sample standing for its share of the values); FIT takes the first that fits the budget (compSqueeze, compFit).
+#if defined(NTSC_PASS_SAMPLES) || defined(NTSC_PASS_GRAD0)
+float ntsc_x_feed_luma(ivec2 at) {
+	ivec2 size = ivec2(cdc[1].xy);
+	return texelFetch(feed, clamp(at, ivec2(0), size - 1) + NTSC_PAD, 0).r;
+}
+#endif
+
+#ifdef NTSC_PASS_SAMPLES
+float ntsc_x_hash(vec2 p) {
+	return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453);
+}
+
+vec4 ntsc_pass_rate(vec2 pixel) {
+	int n = int(cdc[0].x);
+	// every frequency of the transform gets the same share of the samples (its coefficients are few and large, the first ones decide the bits), the block is at random
+	int k = (int(pixel.y) * 128 + int(pixel.x)) % (n * n);
+	vec2 frequency = vec2(float(k % n), float(k / n));
+	vec2 place = floor(vec2(ntsc_x_hash(pixel), ntsc_x_hash(pixel + vec2(17.3, 5.1))) * cdc[1].xy);
+	vec2 luma_origin = vec2(ntsc_x_origin(place.x, 1.0, cdc[1].z), ntsc_x_origin(place.y, 1.0, cdc[1].w));
+	vec2 colour_origin = vec2(ntsc_x_origin(place.x, cdc[0].y, cdc[1].z), ntsc_x_origin(place.y, cdc[0].z, cdc[1].w));
+	vec3 ratios = vec3(0.0);
+	for (int c = 0; c < 3; c++) {
+		float base;
+		vec2 at = c == 0 ? luma_origin + frequency : colour_origin + frequency * cdc[0].yz;
+		float sum = ntsc_x_coef(at, c, base);
+		ratios[c] = abs(sum) / max(1.0, floor(base + 0.5));
+	}
+	return vec4(ratios, 0.0);
+}
+#endif
+
+// What there is to code (compDetail), exactly: the gradient of the luma summed over tiles of 8 x 8 pixels, then of 8 x 8 tiles (means, a half float holds no more than 65504)
+#ifdef NTSC_PASS_GRAD0
+vec4 ntsc_pass_rate(vec2 pixel) {
+	float sum = 0.0;
+	for (int j = 0; j < 8; j++) {
+		for (int i = 0; i < 8; i++) {
+			ivec2 at = ivec2(pixel) * 8 + ivec2(i, j);
+			if (all(lessThan(at, ivec2(cdc[1].xy)))) {
+				float luma = ntsc_x_feed_luma(at);
+				sum += abs(ntsc_x_feed_luma(at + ivec2(1, 0)) - luma) + abs(ntsc_x_feed_luma(at + ivec2(0, 1)) - luma);
+			}
+		}
+	}
+	return vec4(sum / 64.0, 0.0, 0.0, 0.0);
+}
+#endif
+
+#ifdef NTSC_PASS_GRAD1
+vec4 ntsc_pass_rate(vec2 pixel) {
+	ivec2 size = textureSize(prev, 0);
+	float sum = 0.0;
+	for (int j = 0; j < 8; j++) {
+		for (int i = 0; i < 8; i++) {
+			ivec2 at = ivec2(pixel) * 8 + ivec2(i, j);
+			if (at.x < size.x && at.y < size.y) {
+				sum += texelFetch(prev, at, 0).r;
+			}
+		}
+	}
+	return vec4(sum / 64.0, 0.0, 0.0, 0.0);
+}
+#endif
+
+#ifdef NTSC_PASS_BITS
+float ntsc_x_bits(float ratio, float by) {
+	if (ratio < 0.125) {
+		return 0.0;
+	}
+	int level = int(ratio / by + 0.5);
+	return level > 0 ? 2.0 + 2.0 * (floor(log2(float(level)) + 0.0001) + 1.0) : 0.0;
+}
+
+vec4 ntsc_pass_rate(vec2 pixel) {
+	int e = int(pixel.y) * 16 + int(pixel.x);
+	float finest = 1.0;
+#ifdef NTSC_SQUEEZE
+	if (NTSC_C(60) > 0.0) {
+		ivec2 tiles = textureSize(grad, 0);
+		float total = 0.0;
+		for (int y = 0; y < tiles.y; y++) {
+			for (int x = 0; x < tiles.x; x++) {
+				total += texelFetch(grad, ivec2(x, y), 0).r;
+			}
+		}
+		// every tile holds a 64th of a 64th of its pixels' sum
+		finest = clamp(pow(max(0.05, total * 4096.0 / (cdc[1].x * cdc[1].y) / 14.0), NTSC_C(60)), 0.5, 6.0);
+	}
+#endif
+	float coarsest = max(NTSC_C(62), finest);
+	float by = exp(log(finest) + (log(coarsest) - log(finest)) * float(e) / 127.0);
+	float luma_share = cdc[1].x * cdc[1].y / 16384.0;
+	float colour_share = luma_share / (cdc[0].y * cdc[0].z);
+	float bits = 0.0;
+	if (NTSC_C(61) > 0.0) {
+		for (int i = 0; i < 16384; i++) {
+			vec3 r = texelFetch(prev, ivec2(i % 128, i / 128), 0).rgb;
+			bits += luma_share * ntsc_x_bits(r.x, by) + colour_share * (ntsc_x_bits(r.y, by) + ntsc_x_bits(r.z, by));
+		}
+	}
+	// in units of 65536 bits: a half float holds no more than 65504
+	return vec4(bits / 65536.0, finest, coarsest, by);
+}
+#endif
+
+#ifdef NTSC_PASS_FIT
+vec4 ntsc_pass_rate(vec2 pixel) {
+	vec4 first = texelFetch(prev, ivec2(0), 0);
+	float budget = NTSC_C(61);
+	if (budget <= 0.0) {
+		return vec4(first.y);
+	}
+	float found = first.z;
+	for (int e = 0; e < 128; e++) {
+		vec4 v = texelFetch(prev, ivec2(e % 16, e / 16), 0);
+		if (v.x <= budget / 65536.0) {
+			found = v.w;
+			break;
+		}
+	}
+	return vec4(found);
+}
+#endif
+
 // What a pass writes; alpha 0 leaves the pixel as it was
 vec4 ntsc_pass(vec2 pixel) {
+#if defined(NTSC_PASS_SAMPLES) || defined(NTSC_PASS_BITS) || defined(NTSC_PASS_FIT) || defined(NTSC_PASS_GRAD0) || defined(NTSC_PASS_GRAD1)
+	return ntsc_pass_rate(pixel);
+#else
 #ifdef NTSC_PASS_ERRORS
 	return vec4(ntsc_pass_errors(pixel), 1.0);
 #else
@@ -336,5 +485,6 @@ vec4 ntsc_pass(vec2 pixel) {
 #endif
 #endif
 	return vec4(ntsc_pass_rgb(pixel), 1.0);
+#endif
 #endif
 }
