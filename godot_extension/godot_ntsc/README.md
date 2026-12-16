@@ -65,7 +65,7 @@ All of them can also be set up in the inspector. In your own project copy `addon
 | CRT | `use_crt` | yes | scanlines, mask, curvature |
 | Glow | `use_glow` | yes | four more samples a pixel |
 | RF aerial | (part of the signal) | partly | the ghost, the colour knob, smear, softness and edge crawl. Mistuning only in `process_image` |
-| Camera | `use_camera` | compositor; the screen shader (Compatibility too) draws its colour part: exposure, flare, white balance, tint, saturation | auto exposure and CCD response, white balance, flare, vertical smear, sensor grain, noise reduction, sharpening, aliasing of the downscale, a slow frame rate, the colour mosaic of the one chip sensors and their grain, woven and blended interlaced fields (of the rendered frame before) |
+| Camera | `use_camera` | compositor; the screen shader (Compatibility too) draws its colour part, the grain and the sharpening: exposure, flare, white balance, tint, saturation | auto exposure and CCD response, white balance, flare, vertical smear, sensor grain, noise reduction, sharpening, aliasing of the downscale, a slow frame rate, the colour mosaic of the one chip sensors and their grain, woven and blended interlaced fields (of the rendered frame before) |
 
 `NtscLook.sharp_capture` (off by default, compositor only) chooses how the picture is shrunk for the camera and the codec. Off: an average of what each pixel covers. On: the Lanczos filter of the exact effect, crisper detail in a downscaled picture at about 0.2 ms more at 1080p and 0.7 ms at 4K for a camera that takes every frame (cheap_camcorder).
 
