@@ -50,6 +50,16 @@ var _tables: ImageTexture                  # the transform and the quantiser ste
 var _table: ImageTexture
 var _table_rows := 0
 
+# A datamosh hold (NtscLook.hold_datamosh) on a `source` picture: two slots take turns, each a viewport the size of the source that holds the decoder's picture (alpha: the luma of the
+# source of that step) with the viewport of the block vectors nested in it. Only while the look is held; the screen then reads the slot instead of `source`.
+var _hold_slots: Array[Dictionary] = []
+var _hold_frame := -1                      # the source frame the last step was made for
+var _hold_turn := 0
+var _hold_id := -1                         # NtscLook.hold_count() the slots started from
+var _hold_serial := -1                     # the serial of the screen picture the hold started from
+var _hold_base_texture: ImageTexture
+var _shown: Texture2D                      # what the shader reads as the source: the slot while held, else `source`
+
 
 func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -122,13 +132,181 @@ func _rebuild() -> void:
 	made.shader = shader
 	material = made
 	if source != null:
-		made.set_shader_parameter("source_texture", source)
+		made.set_shader_parameter("source_texture", _shown if _shown != null else source)
 	_table_rows = 0
 	_update()
 
 
 func _process(_delta: float) -> void:
+	_hold_step()
 	_update()
+
+
+const HOLD_VECTORS := """shader_type canvas_item;
+render_mode unshaded, blend_disabled;
+uniform sampler2D source_texture : filter_nearest;
+uniform sampler2D prev : filter_nearest;
+float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
+// the difference of a block of this source and the block of the one before moved by v, every second sample of every second row (mosh.odin, MOSH_SEARCH)
+float cost(ivec2 block, ivec2 v, float bias, float limit) {
+	if (abs(v.x) > 16 || abs(v.y) > 16) {
+		return 1e30;
+	}
+	ivec2 size = textureSize(source_texture, 0);
+	float sum = 0.0;
+	for (int y = block.y; y < min(block.y + 16, size.y); y += 2) {
+		for (int x = block.x; x < min(block.x + 16, size.x); x += 2) {
+			sum += abs(luma(texelFetch(source_texture, ivec2(x, y), 0).rgb) - texelFetch(prev, clamp(ivec2(x, y) + v, ivec2(0), size - 1), 0).a);
+		}
+		if (sum + bias >= limit) {
+			break;
+		}
+	}
+	return sum + bias;
+}
+void fragment() {
+	ivec2 block = ivec2(floor(UV * vec2(textureSize(source_texture, 0)) / 16.0)) * 16;
+	ivec2 best = ivec2(0);
+	float best_cost = cost(block, best, -12.0, 1e30);
+	const ivec2 ways[4] = ivec2[4](ivec2(1, 0), ivec2(-1, 0), ivec2(0, 1), ivec2(0, -1));
+	for (int step_size = 8; step_size >= 1; step_size /= 2) {
+		bool moved = true;
+		for (int guard = 0; moved && guard < 8; guard++) {
+			moved = false;
+			for (int k = 0; k < 4; k++) {
+				ivec2 v = best + ways[k] * step_size;
+				float c = cost(block, v, 0.0, best_cost);
+				if (c < best_cost) {
+					best_cost = c;
+					best = v;
+					moved = true;
+				}
+			}
+		}
+	}
+	COLOR = vec4(vec2(best), 0.0, 1.0);
+}
+"""
+
+# mode 0: the picture is the source, 1: the picture of the screen the hold began from, 2: the picture before moved by the vector of its block
+const HOLD_STEP := """shader_type canvas_item;
+render_mode unshaded, blend_disabled;
+uniform sampler2D source_texture : filter_nearest;
+uniform sampler2D prev : filter_nearest;
+uniform sampler2D vectors : filter_nearest;
+uniform sampler2D base : filter_linear;
+uniform int mode;
+void fragment() {
+	ivec2 size = textureSize(source_texture, 0);
+	ivec2 pixel = ivec2(floor(UV * vec2(size)));
+	vec3 now = texelFetch(source_texture, pixel, 0).rgb;
+	vec3 rgb = now;
+	if (mode == 1) {
+		rgb = texture(base, UV).rgb;
+	} else if (mode == 2) {
+		ivec2 v = ivec2(texelFetch(vectors, pixel / 16, 0).xy);
+		rgb = texelFetch(prev, clamp(pixel + v, ivec2(0), size - 1), 0).rgb;
+	}
+	COLOR = vec4(rgb, dot(now, vec3(0.299, 0.587, 0.114)));
+}
+"""
+
+
+func _hold_free() -> void:
+	for slot in _hold_slots:
+		(slot.viewport as SubViewport).queue_free()
+	_hold_slots.clear()
+	_hold_frame = -1
+	_hold_id = -1
+	_hold_serial = -1
+	if _shown != null:
+		_shown = null
+		_rebuild()
+
+
+func _hold_slot(size: Vector2i) -> Dictionary:
+	var viewport := SubViewport.new()
+	viewport.disable_3d = true
+	viewport.transparent_bg = true
+	viewport.use_hdr_2d = true
+	viewport.size = size
+	viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	var rect := ColorRect.new()
+	rect.size = Vector2(size)
+	var step := ShaderMaterial.new()
+	step.shader = Shader.new()
+	step.shader.code = HOLD_STEP
+	rect.material = step
+	viewport.add_child(rect)
+	var vectors := SubViewport.new()
+	vectors.disable_3d = true
+	vectors.transparent_bg = false
+	vectors.use_hdr_2d = true
+	vectors.size = (size + Vector2i(15, 15)) / 16
+	vectors.render_target_update_mode = SubViewport.UPDATE_DISABLED
+	var vector_rect := ColorRect.new()
+	vector_rect.size = Vector2(vectors.size)
+	var search := ShaderMaterial.new()
+	search.shader = Shader.new()
+	search.shader.code = HOLD_VECTORS
+	vector_rect.material = search
+	vectors.add_child(vector_rect)
+	viewport.add_child(vectors)      # the inner one is drawn first
+	add_child(viewport)
+	return {"viewport": viewport, "vectors": vectors, "step": step, "search": search}
+
+
+## One step of the held decoder for each new source frame.
+func _hold_step() -> void:
+	if source == null or look == null or not is_inside_tree() or not look.is_datamosh_held():
+		if not _hold_slots.is_empty():
+			_hold_free()
+		return
+	var size := Vector2i(source.get_size())
+	if size.x <= 0 or size.y <= 0:
+		return
+	if not _hold_slots.is_empty() and (_hold_slots[0].viewport as SubViewport).size != size:
+		_hold_free()
+	if _hold_slots.is_empty():
+		_hold_slots = [_hold_slot(size), _hold_slot(size)]
+	var frame := look.current_frame()
+	if frame == _hold_frame:
+		return
+	# a new hold, a jump back or a long jump: the picture starts again from the source (or from the picture of the screen)
+	var base := look.hold_base()
+	var mode := 2
+	if _hold_frame < 0 or frame < _hold_frame or frame - _hold_frame > 96 or _hold_id != look.hold_count():
+		mode = 1 if not base.is_empty() else 0
+		_hold_id = look.hold_count()
+	elif not base.is_empty() and _hold_serial != base[0]:
+		mode = 1
+	if mode == 1:
+		_hold_serial = base[0]
+		if _hold_base_texture == null or _hold_base_texture.get_size() != Vector2((base[1] as Image).get_size()):
+			_hold_base_texture = ImageTexture.create_from_image(base[1])
+		else:
+			_hold_base_texture.update(base[1])
+	_hold_frame = frame
+	var now: Dictionary = _hold_slots[_hold_turn]
+	var before: Dictionary = _hold_slots[1 - _hold_turn]
+	(now.search as ShaderMaterial).set_shader_parameter("source_texture", source)
+	(now.search as ShaderMaterial).set_shader_parameter("prev", (before.viewport as SubViewport).get_texture())
+	var step: ShaderMaterial = now.step
+	step.set_shader_parameter("source_texture", source)
+	step.set_shader_parameter("prev", (before.viewport as SubViewport).get_texture())
+	step.set_shader_parameter("vectors", (now.vectors as SubViewport).get_texture())
+	step.set_shader_parameter("base", _hold_base_texture)
+	step.set_shader_parameter("mode", mode)
+	(now.vectors as SubViewport).render_target_update_mode = SubViewport.UPDATE_ONCE if mode == 2 else SubViewport.UPDATE_DISABLED
+	(now.viewport as SubViewport).render_target_update_mode = SubViewport.UPDATE_ONCE
+	_hold_turn = 1 - _hold_turn
+	var shown := (now.viewport as SubViewport).get_texture()
+	if _shown != shown:
+		_shown = shown
+		if _passes.is_empty():
+			material.set_shader_parameter("source_texture", shown)
+		elif not _pass_materials.is_empty():
+			_pass_materials[0].set_shader_parameter("source_texture", shown)
 
 
 func _update() -> void:
@@ -368,7 +546,7 @@ func _update_pass(target: Vector2i) -> void:
 		if name == "GRAD0" or name == "GRAD1":
 			made.set_shader_parameter("grid", Vector2(_passes[k].size))
 		if k == 0:
-			made.set_shader_parameter("source_texture", source)
+			made.set_shader_parameter("source_texture", _shown if _shown != null else source)
 			if not numbers.is_empty():
 				made.set_shader_parameter("cam", numbers)
 	_pass_age += 1

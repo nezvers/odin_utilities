@@ -174,6 +174,7 @@ func stage_defines() -> PackedStringArray:
 ## `frames` > 0 ends it by itself that many frames after it began (a whole picture arrives at from + frames); 0 holds until `release_datamosh`.
 func hold_datamosh(from_frame: int = -1, frames: int = 0) -> void:
 	_hold_base = null
+	_hold_count += 1
 	_hold_from = current_frame() if from_frame < 0 else from_frame
 	_hold_until = _hold_from + frames if frames > 0 else 0
 	_apply_hold()
@@ -199,6 +200,11 @@ func hold_datamosh_from_screen(viewport: Viewport = null, frames: int = 0) -> vo
 	_lock.unlock()
 
 
+## How many holds were begun: a screen that follows the hold starts again when it changes.
+func hold_count() -> int:
+	return _hold_count
+
+
 ## [serial, the Image] of the picture a hold from the screen started with, [] when it did not. Safe from the render thread.
 func hold_base() -> Array:
 	_lock.lock()
@@ -208,6 +214,7 @@ func hold_base() -> Array:
 
 
 var _hold_base: Image
+var _hold_count := 0
 var _exact_base_serial := -1
 var _exact_base_size := Vector2i.ZERO
 var _hold_serial := 0
