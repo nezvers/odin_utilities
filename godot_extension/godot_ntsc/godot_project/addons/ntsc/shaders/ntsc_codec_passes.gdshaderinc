@@ -2,7 +2,7 @@
 // FEED the picture the codec is given (the camera's, in 8 bits, the colour averaged over its cells), ROWS the transform along the rows, DOWN along the columns with the quantiser, UP back along the
 // columns, COLUMNS back along the rows and the colours again. Every pass is one texture of the capture picture's size in half floats: the channels are the luma and the two colour
 // planes in code values, the colour planes on a grid of cells (a cell holds one value for all its pixels, so a pass reads the same value from any pixel of a cell).
-// One coding, blocks of up to 16, the quantiser steps of the look as they are (a rate control is not searched); smoothed colour (UPSAMPLE) and deblocking (DEBLOCK, one pass for each axis) come after COLUMNS; no generations, loss, datamosh or bit errors.
+// One coding, blocks of up to 16, the quantiser steps of the look as they are (a rate control is not searched); smoothed colour (UPSAMPLE) and deblocking (DEBLOCK, one pass for each axis) come after COLUMNS; generations repeat the chain (NTSC_FEED_PREV reads the picture before) with the grid of each coding in `cdc[1].zw`; no loss, datamosh or bit errors.
 // The front end declares `cdc[3]` ([0] block size, colour cell columns and rows, the deblocking threshold; [1] the capture size and where the block grid starts; [2].x the deblocking strength), `tables` (the transform and the quantiser steps, see NTSC_BASIS), `prev` (the pass before; FEED has `source_texture` with mipmaps and, with the camera first, `cam[6]`, NTSC_RAW and NTSC_CODEC_CAMERA).
 
 // the transform and the steps in one texture of 16 columns: rows 0 .. 15 the transform (row: the frequency), 16 .. 31 the luma steps, 32 .. 47 the colour steps
@@ -29,6 +29,12 @@ float ntsc_x_origin(float at, float stride, float shift) {
 }
 
 #ifdef NTSC_PASS_FEED
+#ifdef NTSC_FEED_PREV
+// a later coding is given the picture the one before made, as it is (not rounded to 8 bits)
+vec3 ntsc_x_pixel(vec2 at, vec2 small, float lod, vec4 solved) {
+	return ntsc_x_yiq(texelFetch(prev, ivec2(clamp(at, vec2(0.0), small - 1.0)), 0).rgb);
+}
+#else
 vec3 ntsc_x_pixel(vec2 at, vec2 small, float lod, vec4 solved) {
 	vec3 rgb = textureLod(source_texture, (clamp(at, vec2(0.0), small - 1.0) + 0.5) / small, lod).rgb;
 #ifdef NTSC_CODEC_CAMERA
@@ -36,14 +42,18 @@ vec3 ntsc_x_pixel(vec2 at, vec2 small, float lod, vec4 solved) {
 #endif
 	return ntsc_x_yiq(floor(clamp(rgb, 0.0, 1.0) * 255.0 + 0.5) / 255.0);
 }
+#endif
 
 vec3 ntsc_pass(vec2 pixel) {
 	vec2 small = cdc[1].xy;
 	vec2 shift = cdc[1].zw;
 	vec2 cell = cdc[0].yz;
-	vec2 texels = vec2(textureSize(source_texture, 0));
-	float lod = max(0.0, log2(max(texels.x / small.x, texels.y / small.y)));
+	float lod = 0.0;
 	vec4 solved = vec4(1.0, 1.0, 1.0, 0.0);
+#ifndef NTSC_FEED_PREV
+	vec2 texels = vec2(textureSize(source_texture, 0));
+	lod = max(0.0, log2(max(texels.x / small.x, texels.y / small.y)));
+#endif
 #ifdef NTSC_CODEC_CAMERA
 	solved = ntsc_cam_solve();
 #endif
