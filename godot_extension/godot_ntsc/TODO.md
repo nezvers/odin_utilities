@@ -12,7 +12,7 @@
 - [x] (low) Metering the camera once per picture instead of at every read: measured 2026-12-15 on the PC in Compatibility (640 x 480 test picture): 0.3 to 0.5 ms a frame with the 3 x 3 grid at every read, no difference to a coarse mip level, which is less exact (4.2 against 1.7 from the exact picture: it averages the coded values, the meter the light). Left as it is
 - [x] (medium) An accurate codec for Compatibility: `NtscScreen.codec_tier` Accurate, a SubViewport pass with a per pixel DCT (source texture only); the fast tier stays for the screen
 - [ ] (low) Accurate codec: more than three generations (a pass chain each), stretched lost blocks (needs the source above the run), and what needs state: keyframes, datamosh, added motion and the buffer (fast tier for now); the rate control counts samples, an exact count would take a pass over every coefficient for a few candidates
-- [ ] (low) Camera and compression in the screen shader and Compatibility renderer: what is left needs passes through viewports (grain, noise reduction, sharpening, smear, mosaic, fields, slow rate, aliasing; the whole codec)
+- [ ] (low) Camera and compression in the screen shader and Compatibility renderer: what is left needs passes through viewports (noise reduction, smear, mosaic, fields, slow rate, aliasing, the grain of a one chip sensor, grain and sharpening with the codec; the grain and the sharpening of the plain camera are done)
 - [x] The camera stage on the GPU (compositor only)
 - [x] (low) The camera's colour mosaic and grain of a one chip sensor and its woven and blended interlaced fields in the compositor
 - [x] Signal stage of the shaders closer to the CPU: filters and noise measured from the CPU chain
