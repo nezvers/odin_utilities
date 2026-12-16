@@ -199,6 +199,46 @@ func _screen_hold(plain: Image, turned: Image, codec: Dictionary) -> void:
 	await _grab()
 
 
+# The fields of an interlaced camera in the screen shader: a picture whose edge moves 8 pixels a frame, the odd lines are the frame before
+func _screen_fields(only: Dictionary) -> void:
+	_effect.enabled = false
+	_screen.visible = false
+	var layer := CanvasLayer.new()
+	layer.layer = 5
+	add_child(layer)
+	var edge := Image.create(SIZE.x, SIZE.y, false, Image.FORMAT_RGBA8)
+	var texture := ImageTexture.create_from_image(edge)
+	var shown := NtscScreen.new()
+	shown.size = Vector2(SIZE)
+	shown.source = texture
+	shown.look = _look
+	layer.add_child(shown)
+	var wanted := only.duplicate()
+	wanted.merge({"camera": 1, "camera_noise": 0, "camera_reduction": 0, "camera_sharpen": 0, "camera_smear": 0, "camera_response": 0, "camera_low_light": 0, "camera_frame_rate": 0, "camera_fields": 2})
+	for fields in [2, 3]:
+		wanted["camera_fields"] = fields
+		_look.overrides = wanted.duplicate()
+		var drawn: Image
+		for k in 8:
+			edge.fill(Color(0.15, 0.15, 0.15))
+			edge.fill_rect(Rect2i(100 + k * 8, 0, SIZE.x, SIZE.y), Color(0.85, 0.85, 0.85))
+			texture.update(edge)
+			_look.frame = 40 + k
+			drawn = await _grab()
+		drawn.save_png(_out + ("fields_screen_%d.png" % fields))
+		var shift := _edge(drawn, 100) - _edge(drawn, 101)
+		print("%-20s moving 8 pixels a frame: the even lines are %d pixels ahead of the odd ones" % ["screen_fields_%d" % fields, shift])
+		if fields == 2:
+			check(absi(shift - 8) <= 1, "screen woven: the odd lines are a frame old")
+		else:
+			check(absi(shift) <= 4, "screen blended: the lines are mixed")
+	shown.queue_free()
+	layer.queue_free()
+	_effect.enabled = _compositing
+	_screen.visible = not _compositing
+	await _grab()
+
+
 # What the codec carries from frame to frame (keyframes a second apart, 30 frames): a thrown away keyframe, added motion, lost blocks
 func _carried_errors() -> void:
 	var held := _look.frame
@@ -670,6 +710,8 @@ func _run(picture: Image) -> void:
 		blended.save_png(_out + "blended.png")
 		check(absi(_edge(blended, 100) - _edge(blended, 101)) <= 1 and _difference(blended, woven) > 0.5, "blended: the lines are mixed")
 		_effect.enabled = false
+	else:
+		await _screen_fields(only)
 
 	_look.overrides = {"rf": 1, "rf_ghost": 0.6, "rf_ghost_delay": 30, "composite_noise": 0, "luma_noise": 0, "chroma_noise": 0, "use_field": 3}
 	var ghosted := _look.process_image(plain, _look.frame)
