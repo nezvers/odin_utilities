@@ -448,6 +448,7 @@ func _run(picture: Image) -> void:
 	# the camera, without its grain (that only matches in strength): at the picture's own size and on the capture picture
 	var camera_parts := [
 		["camera_exposure", {"camera": 1, "camera_response": 0.8, "camera_white_balance": 0.4, "camera_tint": -0.3, "camera_saturation": 1.4}, 1.5],
+		["camera_sharpen", {"camera": 1, "camera_sharpen": 1.0, "camera_halo": 1.5}, 1.5],
 		["camera_detail", {"camera": 1, "camera_reduction": 0.7, "camera_sharpen": 1.0, "camera_halo": 1.5}, 1.5],
 		["camera_smear", {"camera": 1, "camera_smear": 1.0}, 1.5],
 		["camera_points", {"camera": 1, "camera_response": 0.5, "camera_sharpen": 0.5, "resolution": 1, "resolution_width": 320, "resolution_aliasing": 1.0}, 2.5],
@@ -470,6 +471,8 @@ func _run(picture: Image) -> void:
 		print("%-20s to the CPU picture: compositor %5.2f untouched %5.2f" % [part[0], against, _difference(plain, exact)])
 		if _compositing:
 			check(against < part[2], "%s: the compositor is the exact picture (%.2f)" % [part[0], against])
+		elif part[0] == "camera_sharpen":
+			check(against < _difference(plain, exact) * 0.7, "%s: the screen shader sharpens (%.2f, without it %.2f)" % [part[0], against, _difference(plain, exact)])
 	# grain: the same strength as the exact effect's
 	var grain := only.duplicate()
 	grain.merge({"camera": 1, "camera_noise": 0.8, "camera_low_light": 0.5, "camera_reduction": 0, "camera_sharpen": 0, "camera_response": 0, "camera_fields": 0, "camera_frame_rate": 0})
@@ -479,6 +482,8 @@ func _run(picture: Image) -> void:
 	print("%-20s distance from the clean picture: exact %5.2f, compositor %5.2f" % ["camera_grain", _difference(grainy, plain), _difference(grained, plain)])
 	if _compositing:
 		check(absf(_difference(grained, plain) / _difference(grainy, plain) - 1.0) < 0.15, "the grain is as strong")
+	else:
+		check(absf(_difference(grained, plain) / _difference(grainy, plain) - 1.0) < 0.3, "the grain of the screen shader is as strong")
 	# the grain of the one chip sensors: the same strength too, and the colour in it (it comes through the colour filters)
 	for sensor in [1, 2]:
 		var one_chip := grain.duplicate()

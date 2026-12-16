@@ -1,6 +1,6 @@
 // The colour part of the camera for the screen shader, which has no compute passes (the Compatibility renderer): exposure and veiling flare from what the picture meters to, the knee and the
 // recovery of blown highlights, white balance and tint, black level and saturation: the arithmetic of ntsc_camera.gdshaderinc (CAMERA_SOLVE, CAMERA_PIXELS, CAMERA_FINISH) on the picture's own size.
-// What it does not do: sensor grain and noise reduction, sharpening, smear, the colour mosaic, fields, a slow frame rate, the aliasing of the shrink; the metering looks at a grid of 3 x 3 points
+// What it does not do: the grain of a one chip sensor, noise reduction, smear, the colour mosaic, fields, a slow frame rate, the aliasing of the shrink; the metering looks at a grid of 3 x 3 points
 // (the compute pass every second pixel, with the median) so it follows a busy picture less well. The front end declares `cam[6]` (the first 24 numbers of ProcessorCapture, as `c` there), and the macro NTSC_RAW(at), the picture there, encoded RGB; 
 
 float ntsc_cam_c(int k) {
@@ -23,9 +23,10 @@ float ntsc_cam_sensor_gain(float median) {
 
 // The gain of the three colours and the veil (xyz, w) from a grid of 3 x 3 points of the picture (the meter and the solve of the compute passes). Godot has no global variables in a shader
 // and the vertex stage cannot read the screen, so every fetch works it out again: that is why the grid is small and the median is the mean of the brightness codes.
-vec4 ntsc_cam_solve() {
+vec4 ntsc_cam_solve_n(out float grain) {
 	float response = ntsc_cam_c(12);
 	float noise = ntsc_cam_c(8);
+	grain = noise;
 	float low_light = ntsc_cam_c(9);
 	vec3 gain = vec3(1.0 + 0.25 * ntsc_cam_c(13), 1.0 - 0.15 * ntsc_cam_c(14), 1.0 - 0.25 * ntsc_cam_c(13));
 	float veil = 0.0;
@@ -46,8 +47,12 @@ vec4 ntsc_cam_solve() {
 				code_sum += dot(code, vec3(0.299, 0.587, 0.114));
 			}
 		}
+		float sensor = ntsc_cam_sensor_gain(ntsc_cam_linear(code_sum / 9.0));
+		if (low_light > 0.0 && noise > 0.0) {
+			// a dark picture is gained up and the grain with it
+			grain = noise * (1.0 + low_light * (sensor - 1.0));
+		}
 		if (response > 0.0) {
-			float sensor = ntsc_cam_sensor_gain(ntsc_cam_linear(code_sum / 9.0));
 			vec3 mean = light / weights;
 			float metered = dot(mean * gain, vec3(0.2126, 0.7152, 0.0722));
 			float full = min(4.0, max(0.5, 0.40 / max(metered, 1e-4)));
@@ -61,8 +66,25 @@ vec4 ntsc_cam_solve() {
 	return vec4(gain, veil);
 }
 
-// The camera on one pixel with a gain and veil that were metered already: the exposure, the knee, black level and saturation
-vec3 ntsc_cam_apply_with(vec3 rgb, vec4 solved) {
+vec4 ntsc_cam_solve() {
+	float grain;
+	return ntsc_cam_solve_n(grain);
+}
+
+// the grain is not the exact effect's (its generator runs along a row in 64 bit), the same shape and strength as the compute pass
+float ntsc_cam_gauss(uvec3 v) {
+	v = v * 1664525u + 1013904223u;
+	v.x += v.y * v.z;
+	v.y += v.z * v.x;
+	v.z += v.x * v.y;
+	v ^= v >> uvec3(16u);
+	v.x += v.y * v.z;
+	v.y += v.z * v.x;
+	return (float(v.x >> 8u) / 16777216.0 + float(v.y >> 8u) / 16777216.0 - 1.0) * 2.449;
+}
+
+// The camera on one pixel with a gain and veil that were metered already: the exposure, the grain `noise` at the place `at` of the picture (0 .. 1), the knee, black level and saturation
+vec3 ntsc_cam_apply_full(vec3 rgb, vec4 solved, float noise, vec2 at) {
 	vec3 v = clamp(rgb, 0.0, 1.0) * 255.0;
 	float response = ntsc_cam_c(12);
 	vec3 cam_gain = solved.xyz;
@@ -82,6 +104,14 @@ vec3 ntsc_cam_apply_with(vec3 rgb, vec4 solved) {
 			v[k] = ntsc_cam_srgb(ntsc_cam_linear(v[k]) * cam_gain[k] * over + cam_veil);
 		}
 	}
+	if (noise > 0.0) {
+		float shade = 1.3 - 0.6 * min(255.0, dot(v, vec3(0.299, 0.587, 0.114))) / 255.0;
+		uvec3 cell = uvec3(uvec2(floor(at * vec2(ntsc_cam_c(0), ntsc_cam_c(1)))), uint(int(ntsc_cam_c(18))) * 3u);
+		float n = ntsc_cam_gauss(cell) * 7.0 * noise * shade;
+		float nb = ntsc_cam_gauss(cell + uvec3(0u, 0u, 1u)) * 11.0 * noise * shade;
+		float nc = ntsc_cam_gauss(cell + uvec3(0u, 0u, 2u)) * 11.0 * noise * shade;
+		v += vec3(n + 1.402 * nc, n - 0.344136 * nb - 0.714136 * nc, n + 1.772 * nb);
+	}
 	if (response > 0.0) {
 		float knee = 183.6;
 		vec3 squeezed = min(vec3(255.0), vec3(knee) + (v - knee) * (1.0 - 0.62 * response));
@@ -94,6 +124,27 @@ vec3 ntsc_cam_apply_with(vec3 rgb, vec4 solved) {
 	return vec3(yiq.x + 0.956 * yiq.y + 0.619 * yiq.z, yiq.x - 0.272 * yiq.y - 0.647 * yiq.z, yiq.x - 1.106 * yiq.y + 1.703 * yiq.z);
 }
 
+vec3 ntsc_cam_apply_with(vec3 rgb, vec4 solved) {
+	return ntsc_cam_apply_full(rgb, solved, 0.0, vec2(0.0));
+}
+
 vec3 ntsc_cam_apply(vec3 rgb) {
 	return ntsc_cam_apply_with(rgb, ntsc_cam_solve());
+}
+
+// With the grain and the sharpening: the brightness moves away from a box blur of the picture `halo` pixels (of the capture picture) wide, read at the mip level of that size
+vec3 ntsc_cam_apply_at(vec3 rgb, vec2 at) {
+	float grain;
+	vec4 solved = ntsc_cam_solve_n(grain);
+	vec3 out_ = ntsc_cam_apply_full(rgb, solved, grain, at);
+#ifdef NTSC_CAM_SHARPEN
+	float sharpen = ntsc_cam_c(16);
+	if (sharpen > 0.0) {
+		float lod = log2(max(1.0, (2.0 * floor(ntsc_cam_c(17)) + 1.0) * float(textureSize(source_texture, 0).x) / max(1.0, ntsc_cam_c(0))));
+		vec3 soft = ntsc_cam_apply_full(textureLod(source_texture, at, lod).rgb, solved, 0.0, at);
+		float boost = 2.2 * sharpen * (dot(out_, vec3(0.299, 0.587, 0.114)) - dot(soft, vec3(0.299, 0.587, 0.114)));
+		out_ = clamp(out_ + vec3(boost), 0.0, 1.0);
+	}
+#endif
+	return out_;
 }

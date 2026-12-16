@@ -77,14 +77,19 @@ func _rebuild() -> void:
 			_make_pass(defines.has("NTSC_CAMERA"), sample[5] > 0.5, sample[7] > 0.0, int(sample[4]), sample[15] > 0.0, int(sample[8]) if sample[9] > 0.0 else -1, rated, sample[60] > 0.0)
 			_camera = false
 			_codec = false
+	# sharpening reads a blurred picture from the mip levels
+	var sharp := false
+	if _camera and not _codec:
+		var look_capture := look.capture_data(Vector2i(640, 480), 0)
+		sharp = look_capture.size() > 17 and look_capture[16] > 0.0
 	for define in defines:
 		code += "#define %s\n" % define
 	code += "uniform vec4 p[26];\nuniform sampler2D tape_table : filter_nearest;\n"
 	if source == null:
-		code += "uniform sampler2D source_texture : hint_screen_texture, filter_linear%s;\n" % ("_mipmap" if _codec else "")
+		code += "uniform sampler2D source_texture : hint_screen_texture, filter_linear%s;\n" % ("_mipmap" if _codec or sharp else "")
 	else:
 		# the picture of the accurate codec is in hard pixels of the capture picture
-		code += "uniform sampler2D source_texture : filter_%s;\n" % ("nearest" if not _passes.is_empty() else "linear_mipmap" if _codec else "linear")
+		code += "uniform sampler2D source_texture : filter_%s;\n" % ("nearest" if not _passes.is_empty() else "linear_mipmap" if _codec or sharp else "linear")
 	if _passes.is_empty():
 		code += "#define NTSC_RAW(at) textureLod(source_texture, at, 0.0).rgb\n"
 	else:
@@ -93,6 +98,8 @@ func _rebuild() -> void:
 	if _camera:
 		# the meter of the camera looks at the whole picture, from every fetch (a shader has no globals)
 		code += "uniform vec4 cam[6];\n"
+		if sharp:
+			code += "#define NTSC_CAM_SHARPEN\n"
 		code += "#include \"%s\"\n" % CAMERA
 		if _codec:
 			code += "#define NTSC_CODEC_CAMERA\n"
@@ -100,7 +107,7 @@ func _rebuild() -> void:
 		code += "uniform vec4 cdc[4];\n#include \"%s\"\n" % CODEC
 		code += "#define NTSC_FETCH(at) ntsc_codec_fetch(at)\n"
 	elif _camera:
-		code += "#define NTSC_FETCH(at) ntsc_cam_apply(NTSC_RAW(at))\n"
+		code += "#define NTSC_FETCH(at) ntsc_cam_apply_at(NTSC_RAW(at), at)\n"
 	else:
 		code += "#define NTSC_FETCH(at) NTSC_RAW(at)\n"
 	code += "#include \"%s\"\n" % CORE
