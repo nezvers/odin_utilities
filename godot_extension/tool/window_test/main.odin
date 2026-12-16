@@ -8,7 +8,7 @@ package main
 //
 // A test is not heard: the scene gets Godot's dummy audio driver unless --sound says that it has to be listened to.
 //
-// The display: --monitor, else the environment variable DEMO_MONITOR, else the first line of demo_kit/monitor.txt (a local, git ignored file), as the window captures of demo_kit. A name that no
+// The display: --monitor, else the environment variable DEMO_MONITOR, else `monitor` of demo_kit/test_settings.txt (a local, git ignored file; `test_settings.default.txt` is the committed default, `wake_screen` and `on_top` live there too), as the window captures of demo_kit. A name that no
 // connected display has ends the run: a window never goes to another display instead. The scene is told where it has to be in the environment variable WINDOW_TEST_RECT ("screen,x,y,width,height":
 // Godot's number of the screen and the place of the display in real pixels, or "any" when no display is named) and has to refuse to run elsewhere (godot_ntsc/godot_project/test_display.gd).
 // `godot_console` or `godot` in PATH, or the environment variable GODOT.
@@ -20,6 +20,7 @@ import "core:strings"
 import "core:testing"
 import "core:time"
 import "../../../karl2d"
+import kit "../../../demo_kit"
 
 MARKER :: "; written by godot_extension/tool/window_test, removed after the run\n"
 
@@ -99,14 +100,7 @@ findDisplay :: proc(monitors: []karl2d.Monitor_Info, name: string) -> (index: in
 displayName :: proc(option: string) -> string {
     name: string = strings.trim_space(option)
     if name == "" { name = strings.trim_space(os.get_env("DEMO_MONITOR", context.temp_allocator)) }
-    if name == "" {
-        data, err := os.read_entire_file(#directory + "/../../../demo_kit/monitor.txt", context.temp_allocator)
-        if err == nil {
-            line: string = string(data)
-            if end: int = strings.index_byte(line, '\n'); end >= 0 { line = line[:end] }
-            name = strings.trim_space(line)
-        }
-    }
+    if name == "" { name = kit.TestSetting("monitor") }
     return name
 }
 
@@ -133,7 +127,7 @@ main :: proc() {
         screen = index
         fmt.printfln("window_test: windows on the display \"%s\" (%d x %d at %d, %d)", name, rect[2], rect[3], rect[0], rect[1])
     } else {
-        fmt.println("window_test: no display named (demo_kit/monitor.txt): the window goes where Godot puts it")
+        fmt.println("window_test: no display named (monitor in demo_kit/test_settings.txt): the window goes where Godot puts it")
     }
 
     text, _ := overrideText(options.viewport)
@@ -147,6 +141,8 @@ main :: proc() {
         os.exit(2)
     }
 
+    // a powered down display shows nothing (a handheld left alone): the same wake the demo windows do
+    if kit.TestSettingOn("wake_screen", true) && kit.ScreenWake() { fmt.println("window_test: woke the screen") }
     command: [dynamic]string
     command.allocator = context.temp_allocator
     append(&command, "", "--path", options.project)
@@ -164,7 +160,7 @@ main :: proc() {
     started: bool
     seen: GodotWindows
     godotWindows(&seen)          // those that are open already stay as they are
-    seen.move = !options.on_top && os.get_env("DEMO_ON_TOP", context.temp_allocator) == ""
+    seen.move = !options.on_top && os.get_env("DEMO_ON_TOP", context.temp_allocator) == "" && !kit.TestSettingOn("on_top", false)
     for binary in binaries {
         if binary == "" { continue }
         command[0] = binary
