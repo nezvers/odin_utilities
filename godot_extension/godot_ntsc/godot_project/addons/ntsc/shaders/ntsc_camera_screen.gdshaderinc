@@ -133,9 +133,7 @@ vec3 ntsc_cam_apply(vec3 rgb) {
 }
 
 // With the grain and the sharpening: the brightness moves away from a box blur of the picture `halo` pixels (of the capture picture) wide, read at the mip level of that size
-vec3 ntsc_cam_apply_at(vec3 rgb, vec2 at) {
-	float grain;
-	vec4 solved = ntsc_cam_solve_n(grain);
+vec3 ntsc_cam_apply_solved(vec3 rgb, vec2 at, vec4 solved, float grain) {
 	vec3 out_ = ntsc_cam_apply_full(rgb, solved, grain, at);
 #ifdef NTSC_CAM_SHARPEN
 	float sharpen = ntsc_cam_c(16);
@@ -147,4 +145,10 @@ vec3 ntsc_cam_apply_at(vec3 rgb, vec2 at) {
 	}
 #endif
 	return out_;
+}
+
+vec3 ntsc_cam_apply_at(vec3 rgb, vec2 at) {
+	float grain;
+	vec4 solved = ntsc_cam_solve_n(grain);
+	return ntsc_cam_apply_solved(rgb, at, solved, grain);
 }
