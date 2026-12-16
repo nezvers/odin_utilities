@@ -563,6 +563,7 @@ func _run(picture: Image) -> void:
 	var camera_parts := [
 		["camera_exposure", {"camera": 1, "camera_response": 0.8, "camera_white_balance": 0.4, "camera_tint": -0.3, "camera_saturation": 1.4}, 1.5],
 		["camera_sharpen", {"camera": 1, "camera_sharpen": 1.0, "camera_halo": 1.5}, 1.5],
+		["camera_reduction", {"camera": 1, "camera_reduction": 1.0}, 1.5],
 		["camera_detail", {"camera": 1, "camera_reduction": 0.7, "camera_sharpen": 1.0, "camera_halo": 1.5}, 1.5],
 		["camera_smear", {"camera": 1, "camera_smear": 1.0}, 1.5],
 		["camera_points", {"camera": 1, "camera_response": 0.5, "camera_sharpen": 0.5, "resolution": 1, "resolution_width": 320, "resolution_aliasing": 1.0}, 2.5],
@@ -583,7 +584,7 @@ func _run(picture: Image) -> void:
 		composited.save_png(_out + part[0] + "_compositor.png")
 		var against := _difference(composited, exact)
 		print("%-20s to the CPU picture: compositor %5.2f untouched %5.2f" % [part[0], against, _difference(plain, exact)])
-		if not _compositing and ["camera_exposure", "camera_smear"].has(part[0]):
+		if not _compositing and ["camera_exposure", "camera_smear", "camera_reduction"].has(part[0]):
 			# what the screen shader costs a frame with the camera (smear reads whole columns)
 			DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 			for k in 5:
@@ -596,6 +597,8 @@ func _run(picture: Image) -> void:
 			check(against < part[2], "%s: the compositor is the exact picture (%.2f)" % [part[0], against])
 		elif part[0] == "camera_smear":
 			check(against < _difference(plain, exact) * 0.7, "%s: the screen shader smears (%.2f, without it %.2f)" % [part[0], against, _difference(plain, exact)])
+		elif part[0] == "camera_reduction":
+			check(against < _difference(plain, exact) * 0.7, "%s: the screen shader reduces (%.2f, without it %.2f)" % [part[0], against, _difference(plain, exact)])
 		elif part[0] == "camera_sharpen":
 			check(against < _difference(plain, exact) * 0.7, "%s: the screen shader sharpens (%.2f, without it %.2f)" % [part[0], against, _difference(plain, exact)])
 	# grain: the same strength as the exact effect's
@@ -609,6 +612,17 @@ func _run(picture: Image) -> void:
 		check(absf(_difference(grained, plain) / _difference(grainy, plain) - 1.0) < 0.15, "the grain is as strong")
 	else:
 		check(absf(_difference(grained, plain) / _difference(grainy, plain) - 1.0) < 0.3, "the grain of the screen shader is as strong")
+	# noise reduction takes the grain down by about as much as the exact one does
+	var reduced := grain.duplicate()
+	reduced["camera_reduction"] = 1.0
+	_look.overrides = reduced
+	var grainy_reduced := _look.process_image(plain, _look.frame)
+	var grained_reduced := await _grab()
+	var exact_left := _difference(grainy_reduced, plain) / _difference(grainy, plain)
+	var drawn_left := _difference(grained_reduced, plain) / _difference(grained, plain)
+	print("%-20s grain left: exact %5.2f, drawn %5.2f" % ["camera_reduction", exact_left, drawn_left])
+	if not _compositing:
+		check(drawn_left < 0.9 and absf(drawn_left - exact_left) < 0.3, "the screen shader reduces the grain (%.2f left, exact %.2f)" % [drawn_left, exact_left])
 	# the grain of the one chip sensors: the same strength too, and the colour in it (it comes through the colour filters)
 	for sensor in [1, 2]:
 		var one_chip := grain.duplicate()
