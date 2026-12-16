@@ -421,8 +421,7 @@ func _run(picture: Image) -> void:
 			print("%-20s accurate codec: %5.2f (fast %5.2f, none %5.2f)" % [part[0], drawn_exact, _difference(shaded, exact), untouched])
 			if part[0] == "downscaled_fine":
 				check(drawn_exact < untouched, "%s: the accurate codec of the screen shader is nearer than none (%.2f)" % [part[0], drawn_exact])
-			elif part[0] != "blocks_16_deblocked":
-				# blocks of 16 are drawn by the fast codec (the accurate one takes up to 8)
+			else:
 				check(drawn_exact < 3.0, "%s: the accurate codec of the screen shader (%.2f)" % [part[0], drawn_exact])
 		_screen.visible = false
 		var against := _difference(composited, exact)

@@ -2,11 +2,12 @@
 // FEED the picture the codec is given (the camera's, in 8 bits, the colour averaged over its cells), ROWS the transform along the rows, DOWN along the columns with the quantiser, UP back along the
 // columns, COLUMNS back along the rows and the colours again. Every pass is one texture of the capture picture's size in half floats: the channels are the luma and the two colour
 // planes in code values, the colour planes on a grid of cells (a cell holds one value for all its pixels, so a pass reads the same value from any pixel of a cell).
-// One coding, blocks of up to 8, the quantiser steps of the look as they are (a rate control is not searched); smoothed colour (UPSAMPLE) and deblocking (DEBLOCK, one pass for each axis) come after COLUMNS; no generations, loss, datamosh or bit errors.
-// The front end declares `cdc[3]` ([0] block size, colour cell columns and rows, the deblocking threshold; [1] the capture size and where the block grid starts; [2].x the deblocking strength), `basis[16]` (the transform), `lstep[16]` and `cstep[16]`
-// (the quantiser steps), `prev` (the pass before; FEED has `source_texture` with mipmaps and, with the camera first, `cam[6]`, NTSC_RAW and NTSC_CODEC_CAMERA).
+// One coding, blocks of up to 16, the quantiser steps of the look as they are (a rate control is not searched); smoothed colour (UPSAMPLE) and deblocking (DEBLOCK, one pass for each axis) come after COLUMNS; no generations, loss, datamosh or bit errors.
+// The front end declares `cdc[3]` ([0] block size, colour cell columns and rows, the deblocking threshold; [1] the capture size and where the block grid starts; [2].x the deblocking strength), `tables` (the transform and the quantiser steps, see NTSC_BASIS), `prev` (the pass before; FEED has `source_texture` with mipmaps and, with the camera first, `cam[6]`, NTSC_RAW and NTSC_CODEC_CAMERA).
 
-#define NTSC_BASIS(k) basis[(k) / 4][(k) % 4]
+// the transform and the steps in one texture of 16 columns: rows 0 .. 15 the transform (row: the frequency), 16 .. 31 the luma steps, 32 .. 47 the colour steps
+#define NTSC_BASIS(frequency, sample) texelFetch(tables, ivec2(sample, frequency), 0).r
+#define NTSC_STEP(plane, v, u) texelFetch(tables, ivec2(u, (plane) * 16 + 16 + (v)), 0).r
 
 vec3 ntsc_x_yiq(vec3 v) {
 	return vec3(dot(v, vec3(0.299, 0.587, 0.114)), dot(v, vec3(0.5959, -0.2746, -0.3213)), dot(v, vec3(0.2115, -0.5227, 0.3112)));
@@ -70,7 +71,7 @@ vec3 ntsc_pass(vec2 pixel) {
 		float sum = 0.0;
 		for (int k = 0; k < n; k++) {
 			float at = clamp(start + float(k) * s, 0.0, small.x - 1.0);
-			sum += NTSC_BASIS(u * n + k) * texelFetch(prev, ivec2(int(at), int(pixel.y)), 0)[c];
+			sum += NTSC_BASIS(u, k) * texelFetch(prev, ivec2(int(at), int(pixel.y)), 0)[c];
 		}
 		out_[c] = sum;
 	}
@@ -91,9 +92,9 @@ vec3 ntsc_pass(vec2 pixel) {
 		float sum = 0.0;
 		for (int k = 0; k < n; k++) {
 			float at = clamp(start + float(k) * s.y, 0.0, small.y - 1.0);
-			sum += NTSC_BASIS(v * n + k) * texelFetch(prev, ivec2(int(pixel.x), int(at)), 0)[c];
+			sum += NTSC_BASIS(v, k) * texelFetch(prev, ivec2(int(pixel.x), int(at)), 0)[c];
 		}
-		float step = max(1.0, floor((c == 0 ? lstep[(v * n + u) / 4][(v * n + u) % 4] : cstep[(v * n + u) / 4][(v * n + u) % 4]) + 0.5));
+		float step = max(1.0, floor(NTSC_STEP(c == 0 ? 0 : 1, v, u) + 0.5));
 		out_[c] = ntsc_x_round(sum / step) * step;
 	}
 	return out_;
@@ -112,7 +113,7 @@ vec3 ntsc_pass(vec2 pixel) {
 		float sum = 0.0;
 		for (int v = 0; v < n; v++) {
 			float row = clamp(start + float(v) * s, 0.0, small.y - 1.0);
-			sum += NTSC_BASIS(v * n + at_y) * texelFetch(prev, ivec2(int(pixel.x), int(row)), 0)[c];
+			sum += NTSC_BASIS(v, at_y) * texelFetch(prev, ivec2(int(pixel.x), int(row)), 0)[c];
 		}
 		out_[c] = sum;
 	}
@@ -132,7 +133,7 @@ vec3 ntsc_pass(vec2 pixel) {
 		float sum = 0.0;
 		for (int u = 0; u < n; u++) {
 			float column = clamp(start + float(u) * s, 0.0, small.x - 1.0);
-			sum += NTSC_BASIS(u * n + at_x) * texelFetch(prev, ivec2(int(column), int(pixel.y)), 0)[c];
+			sum += NTSC_BASIS(u, at_x) * texelFetch(prev, ivec2(int(column), int(pixel.y)), 0)[c];
 		}
 		out_[c] = sum;
 	}
