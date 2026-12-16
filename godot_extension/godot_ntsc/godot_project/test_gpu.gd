@@ -470,6 +470,15 @@ func _run(picture: Image) -> void:
 		composited.save_png(_out + part[0] + "_compositor.png")
 		var against := _difference(composited, exact)
 		print("%-20s to the CPU picture: compositor %5.2f untouched %5.2f" % [part[0], against, _difference(plain, exact)])
+		if not _compositing and ["camera_exposure", "camera_smear"].has(part[0]):
+			# what the screen shader costs a frame with the camera (smear reads whole columns)
+			DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+			for k in 5:
+				await RenderingServer.frame_post_draw
+			var started := Time.get_ticks_usec()
+			for k in 40:
+				await RenderingServer.frame_post_draw
+			print("TIMING screen camera (%s): %.2f ms a frame (%d x %d)" % [part[0], (Time.get_ticks_usec() - started) / 40000.0, SIZE.x, SIZE.y])
 		if _compositing:
 			check(against < part[2], "%s: the compositor is the exact picture (%.2f)" % [part[0], against])
 		elif part[0] == "camera_smear":
