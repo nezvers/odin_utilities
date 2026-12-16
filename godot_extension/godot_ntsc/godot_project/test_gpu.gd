@@ -176,6 +176,21 @@ func _screen_hold(plain: Image, turned: Image, codec: Dictionary) -> void:
 	print("%-20s from the exact effect %5.2f, to the held picture %5.2f, to the source %5.2f" % ["hold_screen", exact, to_shot, to_turned])
 	check(to_shot < to_turned * 0.5, "the screen shader keeps the held picture (%.2f against %.2f)" % [to_shot, to_turned])
 	check(exact < 4.0, "the screen shader hold: the exact effect (%.2f)" % exact)
+	# what a held frame costs: a new source frame every frame (the search runs each time), against the same picture not held
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	var costs := []
+	for held in [true, false]:
+		if not held:
+			_look.clear_datamosh()
+		for k in 5:
+			_look.frame += 1
+			await RenderingServer.frame_post_draw
+		var started := Time.get_ticks_usec()
+		for k in 40:
+			_look.frame += 1
+			await RenderingServer.frame_post_draw
+		costs.append((Time.get_ticks_usec() - started) / 40000.0)
+	print("TIMING screen hold: %.2f ms a frame held, %.2f ms not held (%d x %d)" % [costs[0], costs[1], SIZE.x, SIZE.y])
 	_look.clear_datamosh()
 	shown.queue_free()
 	layer.queue_free()
