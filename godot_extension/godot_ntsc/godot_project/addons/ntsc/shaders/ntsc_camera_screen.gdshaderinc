@@ -7,17 +7,29 @@ float ntsc_cam_c(int k) {
 	return cam[k / 4][k % 4];
 }
 
+#if defined(NTSC_CAM_MOSAIC) || defined(NTSC_CAM_LINES) || defined(NTSC_CAM_WEAVE)
+// the picture as the sensor reads it, or the one of the frame before (`earlier`: the fields of an interlaced camera, a picture the front end keeps)
+vec3 ntsc_cam_plain(vec2 at, bool earlier) {
+#ifdef NTSC_CAM_WEAVE
+	if (earlier) {
+		return textureLod(prev_texture, at, 0.0).rgb;
+	}
+#endif
+	return NTSC_RAW_PLAIN(at);
+}
+#endif
+
 #ifdef NTSC_CAM_MOSAIC
 // the webcam's mosaic of red, green and blue (ntsc_camera.gdshaderinc, camera_mosaic): a capture pixel reads one colour and takes the other two from its neighbours. The picture is read
 // through it from here on: the meter, the pixel and the neighbours of the noise reduction see the mosaic, as in the compute passes.
-vec3 ntsc_cam_mosaic(vec2 at) {
+vec3 ntsc_cam_mosaic(vec2 at, bool earlier) {
 	vec2 size = vec2(ntsc_cam_c(0), ntsc_cam_c(1));
 	vec2 step_ = 1.0 / size;
 	ivec2 cell = ivec2(floor(at * size));
 	vec3 n[9];
 	for (int y = 0; y < 3; y++) {
 		for (int x = 0; x < 3; x++) {
-			n[y * 3 + x] = NTSC_RAW_PLAIN(clamp(at + vec2(float(x - 1), float(y - 1)) * step_, vec2(0.0), vec2(1.0)));
+			n[y * 3 + x] = ntsc_cam_plain(clamp(at + vec2(float(x - 1), float(y - 1)) * step_, vec2(0.0), vec2(1.0)), earlier);
 		}
 	}
 	bool even_x = (cell.x & 1) == 0;
@@ -31,8 +43,6 @@ vec3 ntsc_cam_mosaic(vec2 at) {
 	}
 	return even_y ? vec3(row.r, n[4].g, column.b) : vec3(column.r, n[4].g, row.b);
 }
-#undef NTSC_RAW
-#define NTSC_RAW(at) ntsc_cam_mosaic(at)
 #endif
 
 #ifdef NTSC_CAM_LINES
@@ -49,13 +59,13 @@ float ntsc_cam_site(int x, int y, vec3 v) {
 	return even ? v.r + v.b : v.g;
 }
 
-vec2 ntsc_cam_read_line(int x, int y, ivec2 size) {
+vec2 ntsc_cam_read_line(int x, int y, ivec2 size, bool earlier) {
 	float s[5];
 	for (int k = 0; k < 5; k++) {
 		int column = x + k - 2;
 		int at = clamp(column, 0, size.x - 1);
-		vec3 upper = pow(clamp(NTSC_RAW_PLAIN((vec2(float(at), float(y)) + 0.5) / vec2(size)), 0.0, 1.0), vec3(2.2));
-		vec3 lower = pow(clamp(NTSC_RAW_PLAIN((vec2(float(at), float(min(y + 1, size.y - 1))) + 0.5) / vec2(size)), 0.0, 1.0), vec3(2.2));
+		vec3 upper = pow(clamp(ntsc_cam_plain((vec2(float(at), float(y)) + 0.5) / vec2(size), earlier), 0.0, 1.0), vec3(2.2));
+		vec3 lower = pow(clamp(ntsc_cam_plain((vec2(float(at), float(min(y + 1, size.y - 1))) + 0.5) / vec2(size), earlier), 0.0, 1.0), vec3(2.2));
 		s[k] = ntsc_cam_site(column, y, upper) + ntsc_cam_site(column, y + 1, lower);
 	}
 	bool red_line = (y & 3) < 2;
@@ -67,23 +77,59 @@ vec2 ntsc_cam_read_line(int x, int y, ivec2 size) {
 	return vec2((s[1] + 2.0 * s[2] + s[3]) * 0.25, acc * 0.125);
 }
 
-vec3 ntsc_cam_lines(vec2 at) {
+vec3 ntsc_cam_lines(vec2 at, bool earlier) {
 	vec2 size_f = vec2(ntsc_cam_c(0), ntsc_cam_c(1));
 	ivec2 size = ivec2(size_f);
 	if (size.x < 8 || size.y < 16) {
-		return NTSC_RAW_PLAIN(at);
+		return ntsc_cam_plain(at, earlier);
 	}
 	ivec2 cell = clamp(ivec2(floor(at * size_f)), ivec2(0), size - 1);
-	vec2 own = ntsc_cam_read_line(cell.x, cell.y, size);
-	float other = ntsc_cam_read_line(cell.x, cell.y >= 2 ? cell.y - 2 : cell.y + 2, size).y;
+	vec2 own = ntsc_cam_read_line(cell.x, cell.y, size, earlier);
+	float other = ntsc_cam_read_line(cell.x, cell.y >= 2 ? cell.y - 2 : cell.y + 2, size, earlier).y;
 	bool red_line = (cell.y & 3) < 2;
 	float cr = red_line ? own.y : other;
 	float cb = red_line ? other : own.y;
 	float green = (2.0 * own.x - cr - cb) / 5.0;
 	return pow(clamp(vec3((cr + green) / 2.0, green, (cb + green) / 2.0), 0.0, 1.0), vec3(1.0 / 2.2));
 }
+#endif
+
+#if defined(NTSC_CAM_MOSAIC) || defined(NTSC_CAM_LINES) || defined(NTSC_CAM_WEAVE)
+vec3 ntsc_cam_sensed(vec2 at, bool earlier) {
+#if defined(NTSC_CAM_MOSAIC)
+	return ntsc_cam_mosaic(at, earlier);
+#elif defined(NTSC_CAM_LINES)
+	return ntsc_cam_lines(at, earlier);
+#else
+	return ntsc_cam_plain(at, earlier);
+#endif
+}
+#endif
+
+#ifdef NTSC_CAM_WEAVE
+// an interlaced camera: the odd lines are those of the frame before; blended (c[21] 3) mixes every line 1 2 1 with the lines beside it (CAMERA_WEAVE of ntsc_camera.gdshaderinc)
+vec3 ntsc_cam_field(vec2 at) {
+	float rows = ntsc_cam_c(1);
+	int line = int(floor(clamp(at.y, 0.0, 1.0) * rows));
+	return ntsc_cam_sensed(vec2(at.x, clamp(at.y, 0.0, 1.0)), (clamp(line, 0, int(rows) - 1) & 1) == 1);
+}
+
+vec3 ntsc_cam_weave(vec2 at) {
+	vec3 v = ntsc_cam_field(at);
+	if (ntsc_cam_c(21) > 2.5) {
+		float line = 1.0 / ntsc_cam_c(1);
+		v = (ntsc_cam_field(at - vec2(0.0, line)) + 2.0 * v + ntsc_cam_field(at + vec2(0.0, line))) * 0.25;
+	}
+	return v;
+}
 #undef NTSC_RAW
-#define NTSC_RAW(at) ntsc_cam_lines(at)
+#define NTSC_RAW(at) ntsc_cam_weave(at)
+#elif defined(NTSC_CAM_MOSAIC)
+#undef NTSC_RAW
+#define NTSC_RAW(at) ntsc_cam_mosaic(at, false)
+#elif defined(NTSC_CAM_LINES)
+#undef NTSC_RAW
+#define NTSC_RAW(at) ntsc_cam_lines(at, false)
 #endif
 
 float ntsc_cam_linear(float code) {
