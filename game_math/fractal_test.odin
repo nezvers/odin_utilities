@@ -1,6 +1,7 @@
 #+build !js
 package game_math
 
+import "core:math"
 import "core:testing"
 
 @(test)
@@ -144,4 +145,24 @@ test_threads_make_the_same_picture :: proc(t: ^testing.T) {
         FractalRenderThreads(f, threaded[:], width, height, 0.25, threads)
         testing.expectf(t, serial == threaded, "%d threads: another picture", threads)
     }
+}
+
+@(test)
+test_newton_settles_on_the_roots_of_unity :: proc(t: ^testing.T) {
+    f: Fractal = FractalDefaults()
+    f.kind = .NEWTON
+    f.power = 3
+    seen: [4]bool
+    for k in 0 ..< 360 {
+        turn: f64 = f64(k) * 0.0174533
+        sample: FractalSample = FractalPoint(f, {1.5 * math.cos(turn), 1.5 * math.sin(turn)})
+        if sample.escaped { seen[sample.root] = true }
+    }
+    testing.expect(t, seen[1] && seen[2] && seen[3], "all three roots are reached")
+    near: FractalSample = FractalPoint(f, {1.01, 0.02})
+    testing.expect(t, near.escaped && near.root == 1 && near.steps <= 6, "next to 1 it settles on 1 at once")
+    other: FractalSample = FractalPoint(f, {-0.55, 0.8})
+    testing.expect(t, other.root == 2, "next to the second root")
+    f.relax = 1.9
+    testing.expect(t, !FractalPoint(f, {0.3, 0.3}).escaped || FractalPoint(f, {0.3, 0.3}).steps > near.steps, "an over relaxed step needs longer or never settles")
 }
