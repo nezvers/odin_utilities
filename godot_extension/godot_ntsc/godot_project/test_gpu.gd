@@ -405,7 +405,7 @@ func _run(picture: Image) -> void:
 				await RenderingServer.frame_post_draw
 			var accurate := await _grab()
 			accurate.save_png(_out + part[0] + "_accurate.png")
-			if part[0] == "blocks":
+			if part[0] == "blocks" or part[0] == "bitrate_middle":
 				# what a frame costs with each tier, the window's own frame time (the swap off so that it is not the display's)
 				DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 				var times := []
@@ -418,7 +418,7 @@ func _run(picture: Image) -> void:
 					for k in 40:
 						await RenderingServer.frame_post_draw
 					times.append((Time.get_ticks_usec() - started) / 40000.0)
-				print("TIMING screen codec: fast %.2f ms a frame, accurate %.2f ms a frame (%d x %d)" % [times[0], times[1], SIZE.x, SIZE.y])
+				print("TIMING screen codec (%s): fast %.2f ms a frame, accurate %.2f ms a frame (%d x %d)" % [part[0], times[0], times[1], SIZE.x, SIZE.y])
 				_screen.codec_tier = 1
 			_screen.codec_tier = 0
 			_screen.source = null
