@@ -67,6 +67,7 @@ var _weave_prev: Texture2D
 var _slow := false                        # a camera slower than the source: it keeps its picture until it takes the next one
 var _slow_viewport: SubViewport
 var _slow_frame := -1
+var _alias := false                       # a sensor that takes points of a picture it is shrunk from (NTSC_CAM_ALIAS)
 var _reduce := false                      # the camera's noise reduction is on (NTSC_CAM_REDUCE)
 var _shown: Texture2D                      # what the shader reads as the source: the slot while held, else `source`
 
@@ -77,9 +78,11 @@ func _ready() -> void:
 
 
 func _sensor_defines(weave := false) -> String:
-	if _sensor == 0 and not weave:
+	if _sensor == 0 and not weave and not _alias:
 		return ""
-	var text := "#define NTSC_RAW_PLAIN(at) textureLod(source_texture, at, 0.0).rgb\n"
+	var text := "#define NTSC_RAW_PLAIN(at) %s\n" % ("ntsc_cam_alias_with(at, %s)" % ("true" if _sensor == 0 else "false") if _alias else "textureLod(source_texture, at, 0.0).rgb")
+	if _alias:
+		text += "#define NTSC_CAM_ALIAS\n"
 	if _sensor == 1:
 		text += "#define NTSC_CAM_MOSAIC\n"
 	elif _sensor == 2:
@@ -104,6 +107,7 @@ func _rebuild() -> void:
 	_reduce = reduce_capture.size() > 10 and reduce_capture[10] > 0.0
 	_sensor = int(reduce_capture[20]) if reduce_capture.size() > 20 and int(reduce_capture[20]) <= 2 else 0
 	_weave = source != null and reduce_capture.size() > 21 and reduce_capture[21] > 1.5
+	_alias = reduce_capture.size() > 5 and reduce_capture[3] > 0.0
 	_slow = source != null and reduce_capture.size() > 19 and reduce_capture[19] > 0.5
 	if defines.has("NTSC_COMPRESSION"):
 		var sample := look.compression_data(Vector2i(640, 480), 0)
@@ -120,6 +124,7 @@ func _rebuild() -> void:
 		_reduce = false   # the fast codec reads the camera at every tap
 		_sensor = 0
 		_weave = false
+		_alias = false
 	# sharpening reads a blurred picture from the mip levels
 	var sharp := false
 	if _camera and not _codec:
@@ -129,10 +134,10 @@ func _rebuild() -> void:
 		code += "#define %s\n" % define
 	code += "uniform vec4 p[26];\nuniform sampler2D tape_table : filter_nearest;\n"
 	if source == null:
-		code += "uniform sampler2D source_texture : hint_screen_texture, filter_linear%s;\n" % ("_mipmap" if _codec or sharp else "")
+		code += "uniform sampler2D source_texture : hint_screen_texture, filter_linear%s;\n" % ("_mipmap" if _codec or sharp or _alias else "")
 	else:
 		# the picture of the accurate codec is in hard pixels of the capture picture
-		code += "uniform sampler2D source_texture : filter_%s;\n" % ("nearest" if not _passes.is_empty() else "linear_mipmap" if _codec or sharp else "linear")
+		code += "uniform sampler2D source_texture : filter_%s;\n" % ("nearest" if not _passes.is_empty() else "linear_mipmap" if _codec or sharp or _alias else "linear")
 	if _passes.is_empty():
 		code += "#define NTSC_RAW(at) textureLod(source_texture, at, 0.0).rgb\n"
 	else:
