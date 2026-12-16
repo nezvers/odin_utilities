@@ -23,12 +23,13 @@ layout(set = 0, binding = 5) uniform sampler2D error_texture;       // YIQ
 #if defined(MOSH_CARRY)
 layout(set = 0, binding = 6) uniform sampler2D vector_texture;
 layout(rgba16f, set = 0, binding = 7) uniform restrict writeonly image2D keep_image;       // the source of this step
+layout(set = 0, binding = 9) uniform sampler2D base_texture;       // mode 4: the picture a hold starts from
 #endif
 #if defined(CODEC_MOSH)
 layout(set = 0, binding = 8) uniform sampler2D kept_texture;        // the source of the last step
 #endif
 // `axis`: of the deblocking; for the blocks: 1 when the texture written to still holds the picture of the frame before; of MOSH_CARRY: 0 no frame before, 1 the errors are carried,
-// 2 keyframes were thrown away, 3 a keyframe came through before this frame; of CODEC_WALK: 1 a keyframe
+// 2 keyframes were thrown away, 3 a keyframe came through before this frame, 4 the decoder's picture is `base_texture` (a hold begun from a picture of the screen); of CODEC_WALK: 1 a keyframe
 #if !defined(CODEC_UPSAMPLE) && !defined(CODEC_ERRORS) && !defined(MOSH_SEARCH) && !defined(MOSH_CARRY) && !defined(CODEC_MOSH)
 // the detail of the picture in quarters of a code value, the transformed values by their size against their step, and what the steps are multiplied by
 // (the last three stay from frame to frame: the debt of the buffer, what it was before this frame, 1 when this frame is not sent)
@@ -805,7 +806,9 @@ void main() {
 	imageStore(keep_image, pixel, vec4(rgb, 1.0));
 	int mode = int(push.axis);
 	vec3 error = vec3(0.0);
-	if (mode != 0) {
+	if (mode == 4) {
+		error = codec_yiq(texture(base_texture, (vec2(pixel) + 0.5) / vec2(size)).rgb) - codec_yiq(rgb);
+	} else if (mode != 0) {
 		ivec2 v = ivec2(0);
 		bool replace = mode == 2;
 		if (mode != 3) {

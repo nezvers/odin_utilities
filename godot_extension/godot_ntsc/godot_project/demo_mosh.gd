@@ -12,6 +12,7 @@ const TRIGGER_AT := 0.35     # share of the trip where the cube is already on th
 var look := NtscLook.new()
 var _effect := NtscCompositorEffect.new()
 var _cube: MeshInstance3D
+var _scene := SubViewport.new()      # the 3D scene alone: the picture a hold takes has no text over it
 var _label := Label.new()
 var _auto := true
 var _out := ""
@@ -27,6 +28,12 @@ func _ready() -> void:
 		_out = arguments[0].path_join("")
 		DirAccess.make_dir_recursive_absolute(_out)
 		get_window().size = Vector2i(640, 480)
+	var container := SubViewportContainer.new()
+	container.stretch = true
+	container.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_scene.size = Vector2i(640, 480)
+	container.add_child(_scene)
+	add_child(container)
 	_build_world()
 	look.frames_per_second = FPS
 	look.animate = _out == ""
@@ -37,7 +44,7 @@ func _ready() -> void:
 	var world := WorldEnvironment.new()
 	world.environment = _environment()
 	world.compositor = compositor
-	add_child(world)
+	_scene.add_child(world)
 	var layer := CanvasLayer.new()
 	add_child(layer)
 	_label.position = Vector2(8, 8)
@@ -72,7 +79,7 @@ func _shape(mesh: Mesh, color: Color, at: Vector3, texture: Texture2D = null) ->
 	material.albedo_texture = texture
 	instance.material_override = material
 	instance.position = at
-	add_child(instance)
+	_scene.add_child(instance)
 	return instance
 
 
@@ -80,10 +87,10 @@ func _build_world() -> void:
 	var camera := Camera3D.new()
 	camera.position = Vector3(0, 1.6, 6)
 	camera.rotation_degrees = Vector3(-12, 0, 0)
-	add_child(camera)
+	_scene.add_child(camera)
 	var sun := DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-50, -30, 0)
-	add_child(sun)
+	_scene.add_child(sun)
 	var floor_mesh := PlaneMesh.new()
 	floor_mesh.size = Vector2(30, 30)
 	var ground := _shape(floor_mesh, Color.WHITE, Vector3(0, -0.5, 0), _checker(Color(0.3, 0.55, 0.3), Color(0.55, 0.75, 0.45), 8))
@@ -119,7 +126,7 @@ func _process(_delta: float) -> void:
 	_place(frame)
 	var trip := frame % TRIP
 	if _auto and trip == int(TRIP * TRIGGER_AT) and not look.is_datamosh_held(frame):
-		look.hold_datamosh(frame, HOLD_FRAMES)
+		look.hold_datamosh_from_screen(_scene, HOLD_FRAMES)
 	_label.text = "frame %d  %s\nSpace hold - R release - H auto hold %s" % [frame, "HELD" if look.is_datamosh_held(frame) else "whole", "on" if _auto else "off"]
 	if _out != "":
 		_script(frame)
@@ -130,7 +137,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		return
 	match event.keycode:
 		KEY_SPACE:
-			look.hold_datamosh()
+			look.hold_datamosh_from_screen(_scene)
 		KEY_R:
 			look.release_datamosh()
 		KEY_H:
