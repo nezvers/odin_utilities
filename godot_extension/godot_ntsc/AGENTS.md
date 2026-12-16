@@ -5,7 +5,7 @@ A sub library of `godot_extension` (see ../AGENTS.md); the effect itself is `ope
 ## Files
 - `response.odin`: the filters of the signal measured on the CPU effect (a spike in, `ResponseTaps` makes 12 luma and 6 colour samples of what comes out). A new linear filter of the effect is followed by itself; anything random or across rows must be switched off in the probe.
 - `processor.odin`: everything that is not Godot (tests at the bottom). `history.odin`: the pictures `ProcessorProcess` keeps for the frames after them and what loads them into the replays; `ProcessorProcess` follows the render of `openfx/example_ntsc/ntsc.odin` (change both), and `test_gpu.gd` compares the compositor with it frame by frame for keyframes. `entry.odin`: the class `NtscProcessor` over it. `openfx/example_ntsc/gpu_rows.odin`: the tape rows for the shaders.
-- `godot_project/demo_mosh.tscn` (+ `.gd`): the datamosh hold on a cube crossing a 3D scene; run through `window_test` with an output folder it saves pictures before, during and after the hold and prints PASS.
+- `godot_project/demo_mosh.tscn` (+ `.gd`): the datamosh hold (from the screen) on a cube crossing a 3D scene in a SubViewport; run through `window_test` with an output folder it saves pictures before, during and after the hold and prints PASS.
 - `godot_project/addons/ntsc/`: `ntsc_look.gd` (look + stage switches), `ntsc_screen.gd`, `ntsc_compositor_effect.gd`, `shaders/ntsc_core.gdshaderinc` (all picture math, shared by both).
 - The shader side is GDScript and GLSL because `godot_extension` has no virtuals with arguments and no RID kind, which a `CompositorEffect` in Odin would need.
 
