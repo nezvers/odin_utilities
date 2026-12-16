@@ -32,6 +32,7 @@ const CODEC := "res://addons/ntsc/shaders/ntsc_codec_screen.gdshaderinc"
 
 const CODEC_PASSES := "res://addons/ntsc/shaders/ntsc_codec_passes.gdshaderinc"
 const PASS_NAMES: Array[String] = ["FEED", "ROWS", "DOWN", "UP", "COLUMNS"]
+const RATE_EVERY := 8
 const RATE_NAMES: Array[String] = ["GRAD0", "GRAD1", "SAMPLES", "BITS", "FIT"]
 const RATE_SIZES: Array[Vector2i] = [Vector2i(2, 2), Vector2i(2, 2), Vector2i(128, 128), Vector2i(16, 8), Vector2i(2, 2)]
 
@@ -347,6 +348,9 @@ func _update_pass(target: Vector2i) -> void:
 		elif not RATE_NAMES.has(name) and _passes[k].size != full:
 			_passes[k].size = full
 			_pass_rects[k].size = Vector2(full)
+		if name == "SAMPLES" or name == "BITS" or name == "FIT":
+			# the search is the dearest part and the factor moves slowly: every RATE_EVERY frames (and on the first ones)
+			_passes[k].render_target_update_mode = SubViewport.UPDATE_ONCE if _pass_age < 3 or _pass_age % RATE_EVERY == 0 else SubViewport.UPDATE_DISABLED
 		var made := _pass_materials[k]
 		var own: Array[Vector4] = plan.duplicate()
 		var coding := _pass_codings[k]
