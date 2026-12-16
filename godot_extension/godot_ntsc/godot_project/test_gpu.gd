@@ -140,6 +140,50 @@ func _against_exact(source: Image, frame: int, drawn: Image) -> float:
 	return _difference(drawn, _look.process_image(source, frame))
 
 
+# A hold on a screen shader over a picture of its own (the Compatibility renderer has no compositor): the held picture is dragged by the motion of the source, as in the exact effect
+func _screen_hold(plain: Image, turned: Image, codec: Dictionary) -> void:
+	_effect.enabled = false
+	_screen.visible = false
+	var layer := CanvasLayer.new()
+	layer.layer = 5
+	add_child(layer)
+	var texture := ImageTexture.create_from_image(plain)
+	var shown := NtscScreen.new()
+	shown.size = Vector2(SIZE)
+	shown.source = texture
+	shown.look = _look
+	layer.add_child(shown)
+	_look.overrides = codec.merged({"compression_keyframes": 0.0}, true)
+	_look.forget_frames()
+	_look.frame = 29
+	await _grab()
+	_look.hold_datamosh(30)
+	_look.frame = 30
+	var shot := await _grab()
+	texture.update(turned)
+	var dragged: Image
+	for frame in [31, 32, 33]:
+		_look.frame = frame
+		dragged = await _grab()
+	_look.process_image(plain, 29)
+	_look.process_image(plain, 30)
+	_look.process_image(turned, 31)
+	_look.process_image(turned, 32)
+	var exact := _against_exact(turned, 33, dragged)
+	var to_shot := _difference(dragged, shot)
+	var to_turned := _difference(dragged, turned)
+	dragged.save_png(_out + "hold_screen.png")
+	print("%-20s from the exact effect %5.2f, to the held picture %5.2f, to the source %5.2f" % ["hold_screen", exact, to_shot, to_turned])
+	check(to_shot < to_turned * 0.5, "the screen shader keeps the held picture (%.2f against %.2f)" % [to_shot, to_turned])
+	check(exact < 4.0, "the screen shader hold: the exact effect (%.2f)" % exact)
+	_look.clear_datamosh()
+	shown.queue_free()
+	layer.queue_free()
+	_effect.enabled = _compositing
+	_screen.visible = not _compositing
+	await _grab()
+
+
 # What the codec carries from frame to frame (keyframes a second apart, 30 frames): a thrown away keyframe, added motion, lost blocks
 func _carried_errors() -> void:
 	var held := _look.frame
@@ -235,6 +279,8 @@ func _carried_errors() -> void:
 	var exact_dragged := _against_exact(turned, 33, dragged)
 	print("%-20s from the exact effect %5.2f" % ["hold_from_screen", exact_dragged])
 	check(exact_dragged < 2.0, "a hold from the screen: the exact effect (%.2f)" % exact_dragged)
+	_look.clear_datamosh()
+	await _screen_hold(plain, turned, codec)
 	_look.clear_datamosh()
 	material.albedo_texture = first
 	# added motion: a pan of 8 pixels a frame (half of a fortieth of the width) that nothing corrects until the next keyframe
@@ -493,6 +539,11 @@ func _run(picture: Image) -> void:
 	_look.sharp_capture = false
 	if _compositing:
 		await _carried_errors()
+	else:
+		var still := _test_picture()
+		var flipped_still := _test_picture()
+		flipped_still.flip_y()
+		await _screen_hold(still, flipped_still, {"ntsc_signal": 0, "use_field": 3, "compression": 1, "compression_quality": 0.95, "compression_keyframes": 1.0})
 	# the camera, without its grain (that only matches in strength): at the picture's own size and on the capture picture
 	var camera_parts := [
 		["camera_exposure", {"camera": 1, "camera_response": 0.8, "camera_white_balance": 0.4, "camera_tint": -0.3, "camera_saturation": 1.4}, 1.5],
