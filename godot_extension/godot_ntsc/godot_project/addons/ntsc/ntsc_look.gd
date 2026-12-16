@@ -173,9 +173,42 @@ func stage_defines() -> PackedStringArray:
 ## history and shows the picture without it). `process_image` shows it too, on the frames given in order.
 ## `frames` > 0 ends it by itself that many frames after it began (a whole picture arrives at from + frames); 0 holds until `release_datamosh`.
 func hold_datamosh(from_frame: int = -1, frames: int = 0) -> void:
+	_hold_base = null
 	_hold_from = current_frame() if from_frame < 0 else from_frame
 	_hold_until = _hold_from + frames if frames > 0 else 0
 	_apply_hold()
+
+
+## The hold starts from the picture on the screen: waits for the end of the frame being drawn (`RenderingServer.frame_post_draw`), takes the picture of `viewport` (default: the main
+## one, with the effect on it) and makes it the smear buffer the way `hold_datamosh` does, so the moshed picture is exactly what the player saw when the event happened.
+## The compositor only: the exact effect (`process_image`) holds the picture of the frame instead. Use it with `await`; `frames` as in `hold_datamosh`.
+func hold_datamosh_from_screen(viewport: Viewport = null, frames: int = 0) -> void:
+	var tree := Engine.get_main_loop() as SceneTree
+	if tree == null:
+		return
+	await RenderingServer.frame_post_draw
+	var shown := viewport if viewport != null else tree.root
+	var image := shown.get_texture().get_image()
+	if image == null or image.is_empty():
+		return
+	image.convert(Image.FORMAT_RGBA8)
+	hold_datamosh(-1, frames)
+	_lock.lock()
+	_hold_base = image
+	_hold_serial += 1
+	_lock.unlock()
+
+
+## [serial, the Image] of the picture a hold from the screen started with, [] when it did not. Safe from the render thread.
+func hold_base() -> Array:
+	_lock.lock()
+	var out := [] if _hold_base == null or _hold_from < 0 else [_hold_serial, _hold_base]
+	_lock.unlock()
+	return out
+
+
+var _hold_base: Image
+var _hold_serial := 0
 
 
 ## Ends the hold at `at_frame` (default: now): that frame is a whole picture. A frame in the future schedules the release; asking again moves it.
@@ -188,6 +221,7 @@ func release_datamosh(at_frame: int = -1) -> void:
 
 ## Forgets the hold and its release.
 func clear_datamosh() -> void:
+	_hold_base = null
 	_hold_from = -1
 	_hold_until = 0
 	_apply_hold()

@@ -214,6 +214,21 @@ func _carried_errors() -> void:
 	check(to_base < to_turned * 0.5, "a hold keeps the picture of its first frame")
 	check(released < 1.0, "a whole picture ends the hold (%.2f)" % released)
 	_look.clear_datamosh()
+	# a hold from the screen: the picture the viewport showed is the smear buffer
+	material.albedo_texture = first
+	_look.forget_frames()
+	await _at(29)
+	_look.hold_datamosh_from_screen(null, 0)
+	var shot := await _at(30)
+	material.albedo_texture = flipped
+	var dragged: Image
+	for frame in [31, 32, 33]:
+		dragged = await _at(frame)
+	var to_shot := _difference(dragged, shot)
+	var to_flipped := _difference(dragged, turned)
+	print("%-20s to the screen picture %5.2f, to the source %5.2f" % ["hold_from_screen", to_shot, to_flipped])
+	check(to_shot < to_flipped * 0.5, "a hold from the screen keeps the picture that was shown (%.2f against %.2f)" % [to_shot, to_flipped])
+	_look.clear_datamosh()
 	material.albedo_texture = first
 	# added motion: a pan of 8 pixels a frame (half of a fortieth of the width) that nothing corrects until the next keyframe
 	_look.overrides = codec.merged({"compression_mosh_motion": 1, "compression_mosh_speed": 0.5})

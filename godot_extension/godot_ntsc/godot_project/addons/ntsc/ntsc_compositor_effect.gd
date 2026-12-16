@@ -55,6 +55,9 @@ var _fields := {}                # view -> which of its two history textures hol
 var _held := {}                  # view -> [source frame, texture] of the capture picture a slow camera holds
 var _walked := -1                # the source frame the walk of the buffer is at
 var _walked_to := -1             # the source frame being drawn
+var _base := RID()               # the picture a hold from the screen starts from (NtscLook.hold_base), at the size of the capture picture
+var _base_serial := -1
+var _seeded := {}               # view -> the serial of the base it has started from
 var _mosh := {}                  # view -> [source frame, which textures hold the decoder's error and the source of that frame]
 
 
@@ -73,7 +76,7 @@ func _notification(what: int) -> void:
 		_device.free_rid(_encode[0])
 	if _copy_shader.is_valid():
 		_device.free_rid(_copy_shader)   # its pipelines go with it
-	for rid in [_sampler, _nearest, _parameters, _table, _codec_data, _rate, _capture_data, _meter]:
+	for rid in [_base, _sampler, _nearest, _parameters, _table, _codec_data, _rate, _capture_data, _meter]:
 		if rid.is_valid():
 			_device.free_rid(rid)
 
@@ -467,15 +470,38 @@ func _run_mosh(data: PackedFloat32Array, input: RID, buffers: RenderSceneBuffers
 	if not state.is_empty() and at_frame > state[0] and at_frame - state[0] <= 96:
 		var interval := absi(int(data[64]))
 		mode = 3 if at_frame - state[0] > int(data[65]) else 2 if data[64] < 0.0 or at_frame / interval != state[0] / interval else 1
+	var base := look.hold_base() if data[64] < 0.0 else []
+	var starting: bool = not base.is_empty() and _seeded.get(view, -1) != base[0] and _base_texture(base, size)
+	if starting:
+		mode = 4
+		_seeded[view] = base[0]
 	var now: int = 0 if state.is_empty() else 1 - state[1]
 	var before := _sampled(4, _nearest, kept[1 - now])
 	var vectors := buffers.get_texture_slice(&"ntsc", &"vectors", 0, 0, 1, 1)
 	if mode == 1 or mode == 2:
 		_dispatch(search, [_sampled(0, _nearest, input), _image(1, vectors), _storage(2, _codec_data), before], size, (size + Vector2i(15, 15)) / 16)
 	_dispatch(carry, [_sampled(0, _nearest, input), _image(1, errors[now]), _storage(2, _codec_data), before,
-		_sampled(5, _nearest, errors[1 - now]), _sampled(6, _nearest, vectors), _image(7, kept[now])], size, Vector2i.ZERO, Vector2(0.0, mode))
+		_sampled(5, _nearest, errors[1 - now]), _sampled(6, _nearest, vectors), _image(7, kept[now]), _sampled(9, _nearest, _base if mode == 4 else kept[1 - now])],
+		size, Vector2i.ZERO, Vector2(0.0, mode))
 	_mosh[view] = [at_frame, now]
 	return [errors[now], kept[now]]
+
+
+## Makes `_base` of a base of the look at `size`; false when the texture could not be made.
+func _base_texture(base: Array, size: Vector2i) -> bool:
+	if _base.is_valid():
+		_device.free_rid(_base)
+		_base = RID()
+	var image: Image = base[1].duplicate()
+	image.resize(size.x, size.y, Image.INTERPOLATE_BILINEAR)
+	image.convert(Image.FORMAT_RGBA8)
+	var format := RDTextureFormat.new()
+	format.format = RenderingDevice.DATA_FORMAT_R8G8B8A8_UNORM
+	format.width = size.x
+	format.height = size.y
+	format.usage_bits = RenderingDevice.TEXTURE_USAGE_SAMPLING_BIT
+	_base = _device.texture_create(format, RDTextureView.new(), [image.get_data()])
+	return _base.is_valid()
 
 
 ## The passes of the codec on `input`, between the two textures of `pool`. Returns the texture that holds the picture after it.
