@@ -58,6 +58,7 @@ var _hold_turn := 0
 var _hold_id := -1                         # NtscLook.hold_count() the slots started from
 var _hold_serial := -1                     # the serial of the screen picture the hold started from
 var _hold_base_texture: ImageTexture
+var _mosaic := false                      # a webcam sensor's mosaic (NTSC_CAM_MOSAIC)
 var _reduce := false                      # the camera's noise reduction is on (NTSC_CAM_REDUCE)
 var _shown: Texture2D                      # what the shader reads as the source: the slot while held, else `source`
 
@@ -80,6 +81,7 @@ func _rebuild() -> void:
 	_codec = false
 	var reduce_capture := look.capture_data(Vector2i(640, 480), 0) if _camera else PackedFloat32Array()
 	_reduce = reduce_capture.size() > 10 and reduce_capture[10] > 0.0
+	_mosaic = reduce_capture.size() > 20 and int(reduce_capture[20]) == 1
 	if defines.has("NTSC_COMPRESSION"):
 		var sample := look.compression_data(Vector2i(640, 480), 0)
 		# the block codec without a rate control: with one the steps are searched for (compositor only)
@@ -92,6 +94,7 @@ func _rebuild() -> void:
 			_codec = false
 	if _codec:
 		_reduce = false   # the fast codec reads the camera at every tap
+		_mosaic = false
 	# sharpening reads a blurred picture from the mip levels
 	var sharp := false
 	if _camera and not _codec:
@@ -117,6 +120,8 @@ func _rebuild() -> void:
 			code += "#define NTSC_CAM_SHARPEN\n"
 		if _reduce:
 			code += "#define NTSC_CAM_REDUCE\n"
+		if _mosaic:
+			code += "#define NTSC_CAM_MOSAIC\n#define NTSC_RAW_PLAIN(at) textureLod(source_texture, at, 0.0).rgb\n"
 		code += "#include \"%s\"\n" % CAMERA
 		if _codec:
 			code += "#define NTSC_CODEC_CAMERA\n"
@@ -444,7 +449,7 @@ func _make_pass(with_camera: bool, sharp: bool, smooth: bool, deblock: bool, cod
 		if inner == null:
 			code += "uniform sampler2D source_texture : filter_linear_mipmap;\n#define NTSC_RAW(at) textureLod(source_texture, at, 0.0).rgb\n"
 			if with_camera:
-				code += "uniform vec4 cam[6];\n#define NTSC_CODEC_CAMERA\n%s%s#include \"%s\"\n" % [("#define NTSC_CAM_SHARPEN\n" if sharp else ""), ("#define NTSC_CAM_REDUCE\n" if _reduce else ""), CAMERA]
+				code += "uniform vec4 cam[6];\n#define NTSC_CODEC_CAMERA\n%s%s%s#include \"%s\"\n" % [("#define NTSC_CAM_SHARPEN\n" if sharp else ""), ("#define NTSC_CAM_REDUCE\n" if _reduce else ""), ("#define NTSC_CAM_MOSAIC\n#define NTSC_RAW_PLAIN(at) textureLod(source_texture, at, 0.0).rgb\n" if _mosaic else ""), CAMERA]
 		else:
 			code += "uniform sampler2D prev : filter_nearest;\n"
 		if name == "SAMPLES" or name == "GRAD0":
