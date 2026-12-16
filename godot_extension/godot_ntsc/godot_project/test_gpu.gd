@@ -195,8 +195,7 @@ func _carried_errors() -> void:
 	_look.forget_frames()
 	_look.process_image(plain, 29)
 	await _at(29)
-	_look.hold_datamosh(30)
-	_look.release_datamosh(34)
+	_look.hold_datamosh(30, 4)
 	_look.process_image(plain, 30)
 	var base := await _at(30)
 	material.albedo_texture = flipped

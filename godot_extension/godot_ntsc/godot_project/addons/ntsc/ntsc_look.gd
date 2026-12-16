@@ -171,13 +171,14 @@ func stage_defines() -> PackedStringArray:
 ## Datamosh by hand: the decoder holds from `from_frame` (default: now). The picture of that frame stays as the smear buffer, every frame after it only moves it along with the motion of
 ## the source (no keyframe cleans it), until `release_datamosh` makes a whole picture arrive again. Needs the compression stage; the compositor draws it (the screen shader has no frame
 ## history and shows the picture without it). `process_image` shows it too, on the frames given in order.
-func hold_datamosh(from_frame: int = -1) -> void:
+## `frames` > 0 ends it by itself that many frames after it began (a whole picture arrives at from + frames); 0 holds until `release_datamosh`.
+func hold_datamosh(from_frame: int = -1, frames: int = 0) -> void:
 	_hold_from = current_frame() if from_frame < 0 else from_frame
-	_hold_until = 0
+	_hold_until = _hold_from + frames if frames > 0 else 0
 	_apply_hold()
 
 
-## Ends the hold at `at_frame` (default: now): that frame is a whole picture. Frames before it keep the smear when asked again.
+## Ends the hold at `at_frame` (default: now): that frame is a whole picture. A frame in the future schedules the release; asking again moves it.
 func release_datamosh(at_frame: int = -1) -> void:
 	if _hold_from < 0:
 		return
