@@ -365,8 +365,11 @@ func _run(picture: Image) -> void:
 		["downscaled_fine", {"compression": 1, "compression_quality": 0.9, "resolution": 1, "resolution_width": 320}, 6.0, true],
 		["downscaled_sharp", {"compression": 1, "compression_quality": 0.9, "resolution": 1, "resolution_width": 320}, 1.5, true],
 		["fixed_bitrate", {"compression": 1, "compression_quality": 0.5, "compression_fixed_bitrate": 1.0, "compression_deblocking": 0.6}, 2.0, true],
+		["fixed_plain", {"compression": 1, "compression_quality": 0.5, "compression_fixed_bitrate": 1.0}, 2.0, true],
 		["bitrate_limit", {"compression": 1, "compression_quality": 0.9, "compression_bitrate": 0.5}, 2.0, true],
 		# at 0.4 the test chart needs steps between the finest and the coarsest (the search), at 0.85 even the coarsest does not fit
+		["bitrate_45", {"compression": 1, "compression_quality": 0.9, "compression_bitrate": 0.45}, 2.0, true],
+		["bitrate_35", {"compression": 1, "compression_quality": 0.9, "compression_bitrate": 0.35}, 2.0, true],
 		["bitrate_middle", {"compression": 1, "compression_quality": 0.9, "compression_bitrate": 0.4}, 2.0, true],
 		["bitrate_starved", {"compression": 1, "compression_quality": 0.9, "compression_bitrate": 0.85, "compression_deblocking": 1.0}, 2.0, true],
 		["both_limits", {"compression": 1, "compression_quality": 0.8, "compression_fixed_bitrate": 0.5, "compression_bitrate": 0.4, "compression_block": 2}, 2.0, true],
@@ -391,7 +394,7 @@ func _run(picture: Image) -> void:
 		_screen.visible = true
 		var shaded := await _grab()
 		shaded.save_png(_out + part[0] + "_screen.png")
-		if not _compositing and ["blocks", "blocks_4_dv_blocky", "deblocked_8", "generations_2", "lost_last", "lost_gray", "bit_errors", "bit_errors_with_loss", "blocks_16_deblocked", "downscaled_fine", "downscaled"].has(part[0]):
+		if not _compositing and ["blocks", "blocks_4_dv_blocky", "deblocked_8", "generations_2", "lost_last", "lost_gray", "bit_errors", "bit_errors_with_loss", "blocks_16_deblocked", "downscaled_fine", "downscaled", "fixed_bitrate", "fixed_plain", "bitrate_45", "bitrate_35", "bitrate_middle", "bitrate_starved", "both_limits"].has(part[0]):
 			# the accurate codec: a source texture, the pass of its own
 			var copy := Image.new()
 			copy.copy_from(plain)
@@ -421,7 +424,8 @@ func _run(picture: Image) -> void:
 			_screen.source = null
 			var drawn_exact := _difference(accurate, exact)
 			print("%-20s accurate codec: %5.2f (fast %5.2f, none %5.2f)" % [part[0], drawn_exact, _difference(shaded, exact), untouched])
-			if part[0] == "downscaled_fine":
+			# the steps of a rate control are found from samples of the coefficients: near them, and with a picture this sensitive near is not exact (the limit 0.5 sits on the edge of the coarsest and is left out)
+			if part[0] == "downscaled_fine" or part[0].begins_with("bitrate") or part[0].begins_with("fixed") or part[0] == "both_limits":
 				check(drawn_exact < untouched, "%s: the accurate codec of the screen shader is nearer than none (%.2f)" % [part[0], drawn_exact])
 			else:
 				check(drawn_exact < 3.0, "%s: the accurate codec of the screen shader (%.2f)" % [part[0], drawn_exact])
