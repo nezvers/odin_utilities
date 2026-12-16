@@ -262,13 +262,17 @@ MoshCache :: struct {
 // With a `cache` (and the `key` of everything the picture depends on but the source) a render of the frame after the last one takes two steps instead of all of them. The source of the frame
 // before is loaded again and compared first, so a change of the last frame is seen; a change of an earlier one is not (leave the cache off to be exact then).
 MoshReplay :: proc(comp: Compression, interval, frame, width, height: int, planes: ^MoshPlanes, vectors: []f32, previous: [3][]f32,
-                   seed: u64, frame_mul: int, load: MoshLoad, user: rawptr, runner: Runner = {}, cache: ^MoshCache = nil, key: u64 = 0) -> bool {
+                   seed: u64, frame_mul: int, load: MoshLoad, user: rawptr, runner: Runner = {}, cache: ^MoshCache = nil, key: u64 = 0, load_base: MoshLoad = nil) -> bool {
     clear :: proc(planes: [3][]f32) { for plane in planes { for k in 0 ..< len(plane) { plane[k] = 0 } } }
     buffers: [4][3][]f32 = {planes.error, planes.next, planes.before, planes.now}
     start: int = MoshStart(comp, interval, frame)
     if start >= frame {
         clear(planes.error)
         if cache != nil { cache.valid = false }
+        if comp.hold && frame == comp.hold_from && load_base != nil && load(user, frame, buffers[3]) && load_base(user, frame, buffers[1]) {
+            // a hold that starts from a picture of the screen: the decoder's picture is that one, whatever the source says
+            for plane in 0 ..< 3 { for k in 0 ..< len(planes.error[plane]) { planes.error[plane][k] = buffers[1][plane][k] - buffers[3][plane][k] } }
+        }
         return true                                                      // a keyframe came through: the picture is right
     }
     error, next, before, now: int = 0, 1, 2, 3
@@ -285,7 +289,10 @@ MoshReplay :: proc(comp: Compression, interval, frame, width, height: int, plane
     if cache != nil { cache.valid = false }
     if !resumed {
         clear(buffers[error])
-        if !load(user, start, buffers[before]) { return false }          // (the error is zero)
+        if !load(user, start, buffers[before]) { return false }          // (the error is zero, or the screen's picture against the source for a hold)
+        if comp.hold && start == comp.hold_from && load_base != nil && load_base(user, start, buffers[now]) {
+            for plane in 0 ..< 3 { for k in 0 ..< len(buffers[error][plane]) { buffers[error][plane][k] = buffers[now][plane][k] - buffers[before][plane][k] } }
+        }
     }
     lost_wanted: bool = comp.loss > 0 && comp.concealment == .LAST_PICTURE
     dirty: bool = resumed
