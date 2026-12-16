@@ -74,7 +74,7 @@ func _rebuild() -> void:
 		var rated := sample.size() > 68 and (sample[60] > 0.0 or sample[61] > 0.0)
 		_codec = block and not rated
 		if block and codec_tier == 1 and source != null and sample[1] <= 16.0 and sample[4] <= 4.0 and sample[64] <= 0.0 and sample[67] <= 0.0 and (sample[9] <= 0.0 or sample[8] < 2.5) and is_inside_tree():
-			_make_pass(defines.has("NTSC_CAMERA"), sample[5] > 0.5, sample[7] > 0.0, int(sample[4]), sample[15] > 0.0, int(sample[8]) if sample[9] > 0.0 else -1, rated, sample[60] > 0.0)
+			_make_pass(defines.has("NTSC_CAMERA"), look.capture_data(Vector2i(640, 480), 0)[16] > 0.0, sample[5] > 0.5, sample[7] > 0.0, int(sample[4]), sample[15] > 0.0, int(sample[8]) if sample[9] > 0.0 else -1, rated, sample[60] > 0.0)
 			_camera = false
 			_codec = false
 	# sharpening reads a blurred picture from the mip levels
@@ -189,7 +189,7 @@ func _drop_pass() -> void:
 
 
 ## The passes of the accurate codec: nested SubViewports, each with a rect whose shader is one of the passes of `ntsc_codec_passes.gdshaderinc`; the last one holds the picture.
-func _make_pass(with_camera: bool, smooth: bool, deblock: bool, codings: int, errors: bool, loss: int, rated: bool, squeeze: bool) -> void:
+func _make_pass(with_camera: bool, sharp: bool, smooth: bool, deblock: bool, codings: int, errors: bool, loss: int, rated: bool, squeeze: bool) -> void:
 	var inner: SubViewport = null
 	var names: Array[String] = PASS_NAMES.duplicate()
 	if errors:
@@ -259,7 +259,7 @@ func _make_pass(with_camera: bool, smooth: bool, deblock: bool, codings: int, er
 		if inner == null:
 			code += "uniform sampler2D source_texture : filter_linear_mipmap;\n#define NTSC_RAW(at) textureLod(source_texture, at, 0.0).rgb\n"
 			if with_camera:
-				code += "uniform vec4 cam[6];\n#define NTSC_CODEC_CAMERA\n#include \"%s\"\n" % CAMERA
+				code += "uniform vec4 cam[6];\n#define NTSC_CODEC_CAMERA\n%s#include \"%s\"\n" % [("#define NTSC_CAM_SHARPEN\n" if sharp else ""), CAMERA]
 		else:
 			code += "uniform sampler2D prev : filter_nearest;\n"
 		if name == "SAMPLES" or name == "GRAD0":

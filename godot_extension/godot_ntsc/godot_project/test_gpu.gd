@@ -351,6 +351,7 @@ func _run(picture: Image) -> void:
 		["tv_torn", {"tv": 1, "tv_slide": -0.9, "tv_tear": 1.0}, 8.0, false],
 		["tv_circuits", {"tv": 1, "tv_model": 1, "tv_slide": 0.5, "tv_bend": 0.8, "tv_hum": 0.5}, 4.0, false],
 		["blocks", {"compression": 1, "compression_quality": 0.3, "compression_chroma": 2}, 1.5, true],
+		["camera_blocks", {"camera": 1, "camera_response": 0.6, "camera_sharpen": 0.9, "camera_halo": 1.5, "compression": 1, "compression_quality": 0.3, "compression_chroma": 2}, 1.5, true],
 		["blocks_4_dv_blocky", {"compression": 1, "compression_quality": 0.4, "compression_block": 0, "compression_chroma": 3, "compression_upsampling": 1}, 1.5, true],
 		["deblocked_8", {"compression": 1, "compression_quality": 0.2, "compression_block": 1, "compression_deblocking": 1.0}, 1.5, true],
 		["blocks_16_deblocked", {"compression": 1, "compression_quality": 0.2, "compression_block": 2, "compression_deblocking": 1.0}, 1.5, true],
@@ -394,7 +395,7 @@ func _run(picture: Image) -> void:
 		_screen.visible = true
 		var shaded := await _grab()
 		shaded.save_png(_out + part[0] + "_screen.png")
-		if not _compositing and ["blocks", "blocks_4_dv_blocky", "deblocked_8", "generations_2", "lost_last", "lost_gray", "bit_errors", "bit_errors_with_loss", "blocks_16_deblocked", "downscaled_fine", "downscaled", "fixed_bitrate", "fixed_plain", "bitrate_45", "bitrate_35", "bitrate_middle", "bitrate_starved", "both_limits"].has(part[0]):
+		if not _compositing and ["blocks", "camera_blocks", "blocks_4_dv_blocky", "deblocked_8", "generations_2", "lost_last", "lost_gray", "bit_errors", "bit_errors_with_loss", "blocks_16_deblocked", "downscaled_fine", "downscaled", "fixed_bitrate", "fixed_plain", "bitrate_45", "bitrate_35", "bitrate_middle", "bitrate_starved", "both_limits"].has(part[0]):
 			# the accurate codec: a source texture, the pass of its own
 			var copy := Image.new()
 			copy.copy_from(plain)
