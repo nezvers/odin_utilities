@@ -228,6 +228,13 @@ func _carried_errors() -> void:
 	var to_flipped := _difference(dragged, turned)
 	print("%-20s to the screen picture %5.2f, to the source %5.2f" % ["hold_from_screen", to_shot, to_flipped])
 	check(to_shot < to_flipped * 0.5, "a hold from the screen keeps the picture that was shown (%.2f against %.2f)" % [to_shot, to_flipped])
+	_look.process_image(plain, 29)
+	_look.process_image(plain, 30)
+	_look.process_image(turned, 31)
+	_look.process_image(turned, 32)
+	var exact_dragged := _against_exact(turned, 33, dragged)
+	print("%-20s from the exact effect %5.2f" % ["hold_from_screen", exact_dragged])
+	check(exact_dragged < 2.0, "a hold from the screen: the exact effect (%.2f)" % exact_dragged)
 	_look.clear_datamosh()
 	material.albedo_texture = first
 	# added motion: a pan of 8 pixels a frame (half of a fortieth of the width) that nothing corrects until the next keyframe

@@ -38,6 +38,11 @@ processor_methods := [?]ge.Method{
         ProcessorSetHold(processorOf(instance), int(a[0].number), int(a[1].number))
         return {}
     }},
+    // RGBA8 bytes, width, height: the picture of the screen a hold starts from (the exact effect); empty bytes drop it
+    {"set_hold_base", {.BYTES, .INT, .INT}, .NONE, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
+        ProcessorSetHoldBase(processorOf(instance), a[0].text, int(a[1].number), int(a[2].number))
+        return {}
+    }},
     {"set_stage", {.STRING, .BOOL}, .BOOL, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
         return ge.ValueBool(ProcessorStageSet(processorOf(instance), string(a[0].text), a[1].number != 0))
     }},
