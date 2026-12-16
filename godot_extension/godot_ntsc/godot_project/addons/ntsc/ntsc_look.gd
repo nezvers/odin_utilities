@@ -181,7 +181,7 @@ func hold_datamosh(from_frame: int = -1, frames: int = 0) -> void:
 
 ## The hold starts from the picture on the screen: waits for the end of the frame being drawn (`RenderingServer.frame_post_draw`), takes the picture of `viewport` (default: the main
 ## one, with the effect on it) and makes it the smear buffer the way `hold_datamosh` does, so the moshed picture is exactly what the player saw when the event happened.
-## The compositor only: the exact effect (`process_image`) holds the picture of the frame instead. Use it with `await`; `frames` as in `hold_datamosh`.
+## `process_image` starts from it too (scaled to the picture it is given), so the exact and the compositor pictures can be compared. Use it with `await`; `frames` as in `hold_datamosh`.
 func hold_datamosh_from_screen(viewport: Viewport = null, frames: int = 0) -> void:
 	var tree := Engine.get_main_loop() as SceneTree
 	if tree == null:
@@ -208,6 +208,8 @@ func hold_base() -> Array:
 
 
 var _hold_base: Image
+var _exact_base_serial := -1
+var _exact_base_size := Vector2i.ZERO
 var _hold_serial := 0
 
 
@@ -337,7 +339,7 @@ func _request(image: Image, at_frame: int, threads: int) -> Dictionary:
 			push_error("NtscLook: the extension is not loaded")
 			return {}
 		_exact = ClassDB.instantiate(&"NtscProcessor")
-	var request := {"source": image.duplicate(), "frame": at_frame, "threads": threads, "rate": frames_per_second, "settings": _settings(), "forget": _forget, "hold": [_hold_from, _hold_until]}
+	var request := {"source": image.duplicate(), "frame": at_frame, "threads": threads, "rate": frames_per_second, "settings": _settings(), "forget": _forget, "hold": [_hold_from, _hold_until], "base": hold_base()}
 	_forget = false
 	return request
 
@@ -354,6 +356,17 @@ func _make_exact(request: Dictionary) -> Image:
 		_exact_settings = request.settings
 		_apply(_exact, _exact_settings)
 	_exact.set_hold(request.hold[0], request.hold[1])
+	var base: Array = request.base
+	var serial: int = base[0] if not base.is_empty() else -1
+	if serial != _exact_base_serial or (serial >= 0 and source.get_size() != _exact_base_size):
+		_exact_base_serial = serial
+		_exact_base_size = source.get_size()
+		if serial < 0:
+			_exact.set_hold_base(PackedByteArray(), 0, 0)
+		else:
+			var picture: Image = (base[1] as Image).duplicate()
+			picture.resize(source.get_width(), source.get_height(), Image.INTERPOLATE_BILINEAR)
+			_exact.set_hold_base(picture.get_data(), picture.get_width(), picture.get_height())
 	_exact.set_threads(request.threads)
 	var bytes: PackedByteArray = _exact.process(source.get_data(), source.get_width(), source.get_height(), request.frame, request.rate)
 	_exact_lock.unlock()

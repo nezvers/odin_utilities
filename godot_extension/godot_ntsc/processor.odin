@@ -2,6 +2,7 @@
 package godot_ntsc
 
 import "core:math"
+import "core:slice"
 import "core:strings"
 import "core:testing"
 import ntsc "../../openfx/example_ntsc"
@@ -63,6 +64,8 @@ Processor :: struct {
     // the datamosh hold of the game (ProcessorSetHold): not a control, so a look and a reset leave it alone
     hold: bool,
     hold_from, hold_until: int,
+    hold_base: []u8,                    // RGBA8 picture of the screen the hold starts from (ProcessorSetHoldBase), at the size it was taken
+    hold_base_size: [2]int,
 }
 
 ProcessorInit :: proc(processor: ^Processor, threads: int = 4) {
@@ -213,6 +216,15 @@ ProcessorSettings :: proc(processor: ^Processor) -> ^ntsc.Settings {
     return &processor.settings
 }
 
+// The picture of the screen a hold starts from (RGBA8, `width` x `height`); empty ends its use. Used by the exact effect when the size of the picture is the same.
+ProcessorSetHoldBase :: proc(processor: ^Processor, rgba: []u8, width, height: int) {
+    delete(processor.hold_base)
+    processor.hold_base = nil
+    if len(rgba) == width * height * 4 && width > 0 { processor.hold_base = slice.clone(rgba) }
+    processor.hold_base_size = {width, height}
+    processor.history.mosh = {}
+}
+
 // The decoder holds from `from` on: it shows the picture of that frame dragged by the motion of the frames after it, until a whole picture arrives at `until` (0: it goes on). `from` below 0
 // ends it. The history of the frames is kept while it is on.
 ProcessorSetHold :: proc(processor: ^Processor, from, until: int) {
@@ -265,7 +277,7 @@ ProcessorProcess :: proc(processor: ^Processor, rgba: []u8, width, height, frame
 
     // a slow camera shows the picture it took last, when that one was given
     at: sourceAt = {history = history, row = processor.row, width = width, height = height, field = field, capture = capture, settings = &settings, rate = temporal.source_rate,
-                    workspace = workspace, runner = runner}
+                    workspace = workspace, runner = runner, base = processor.hold_base if processor.hold else nil}
     source: []u8 = rgba
     if held, found := HistoryFind(history, sourceHeld(&at, frame)); found { source = held }
     load: ntsc.Field = .BOTH if capture.wanted else field
@@ -295,7 +307,7 @@ ProcessorProcess :: proc(processor: ^Processor, rgba: []u8, width, height, frame
         history.mosh = {}
         if temporal.mosh {
             planes: ntsc.MoshPlanes = small.mosh
-            if ntsc.MoshReplay(temporal.comp, temporal.interval, frame, capture.width, capture.height, &planes, small.scratch, small.previous, seed, 1, sourceLoad, &at, runner) {
+            if ntsc.MoshReplay(temporal.comp, temporal.interval, frame, capture.width, capture.height, &planes, small.scratch, small.previous, seed, 1, sourceLoad, &at, runner, load_base = baseLoad) {
                 small.mosh = planes
                 small.mosh.active = true
             }
@@ -307,7 +319,7 @@ ProcessorProcess :: proc(processor: ^Processor, rgba: []u8, width, height, frame
             planes: ntsc.MoshPlanes = workspace.mosh
             frame_mul: int = 2 if interleaved else 1
             if ntsc.MoshReplay(temporal.comp, temporal.interval, frame, width, height, &planes, workspace.scratch, workspace.previous, seed, frame_mul, sourceLoad, &at, runner,
-                               &history.mosh, HistoryKey(&processor.values, frame_mul, settings.compression)) {
+                               &history.mosh, HistoryKey(&processor.values, frame_mul, settings.compression), baseLoad) {
                 workspace.mosh = planes
                 workspace.mosh.active = true
             }
@@ -343,6 +355,23 @@ sourceAt :: struct {
     rate: f32,
     workspace: ^ntsc.Workspace,
     runner: ntsc.Runner,
+    base: []u8,                     // the picture a hold from the screen starts from (RGBA8 at this size), else empty
+}
+
+// The picture a hold from the screen starts from, as the source is loaded (a callback of MoshReplay); false when there is none at this size
+@(private="file")
+baseLoad :: proc(user: rawptr, frame: int, into: [3][]f32) -> bool {
+    at: ^sourceAt = cast(^sourceAt)user
+    if len(at.base) != at.width * at.height * 4 { return false }
+    if !at.capture.wanted {
+        PictureLoad(at.base, at.width, at.height, at.field, into, at.row)
+        return true
+    }
+    full: ^ntsc.Workspace = at.workspace
+    PictureLoad(at.base, at.width, at.height, .BOTH, full.previous, at.row)
+    c: ntsc.CaptureSpec = at.capture
+    ntsc.CaptureFromYiq(full.previous, at.width, at.height, into, c.width, c.height, full.scratch, c.aliasing, c.one_chip, c.one_field, at.runner)
+    return true
 }
 
 // The frame a slow camera shows at `frame`
