@@ -20,7 +20,7 @@ extends ColorRect
 	set(value):
 		source = value
 		_rebuild()
-## How the block codec is drawn. Fast: one pass, block means and the first cosines (any picture, the screen too). Accurate: the codec's own transform for every pixel, in a pass of its own the size of the capture picture, the camera first; it needs a `source` texture with mipmaps, blocks of up to 8 and a look without rate control, else the fast one is drawn. Costs about 3000 multiply adds a pixel.
+## How the block codec is drawn. Fast: one pass, block means and the first cosines (any picture, the screen too). Accurate: the codec's own transform for every pixel, in passes of their own the size of the capture picture, the camera first; it needs a `source` texture with mipmaps, blocks of up to 16 and a look without rate control, else the fast one is drawn.
 @export_enum("Fast", "Accurate") var codec_tier: int = 0:
 	set(value):
 		codec_tier = value
@@ -38,6 +38,7 @@ var _codec := false
 var _passes: Array[SubViewport] = []      # the accurate codec: five viewports the size of the capture picture, each nested in the one that reads it (the engine draws the inner ones first)
 var _pass_rects: Array[ColorRect] = []
 var _pass_materials: Array[ShaderMaterial] = []
+var _tables: ImageTexture                  # the transform and the quantiser steps of the accurate codec
 
 var _table: ImageTexture
 var _table_rows := 0
@@ -63,7 +64,7 @@ func _rebuild() -> void:
 		var sample := look.compression_data(Vector2i(640, 480), 0)
 		# the block codec without a rate control: with one the steps are searched for (compositor only)
 		_codec = sample.size() > 68 and sample[0] < 0.5 and sample[60] <= 0.0 and sample[61] <= 0.0
-		if _codec and codec_tier == 1 and source != null and sample[1] <= 8.0 and is_inside_tree():
+		if _codec and codec_tier == 1 and source != null and sample[1] <= 16.0 and is_inside_tree():
 			_make_pass(defines.has("NTSC_CAMERA"), sample[5] > 0.5, sample[7] > 0.0)
 			_camera = false
 			_codec = false
@@ -191,7 +192,7 @@ func _make_pass(with_camera: bool, smooth: bool, deblock: bool) -> void:
 			code += "#define NTSC_AXIS %s\n" % name.get_slice(" ", 1)
 		if name == "COLUMNS" and (smooth or deblock):
 			code += "#define NTSC_UNCLAMPED\n"
-		code += "uniform vec4 cdc[3];\nuniform vec4 basis[16];\nuniform vec4 lstep[16];\nuniform vec4 cstep[16];\n"
+		code += "uniform vec4 cdc[3];\nuniform sampler2D tables : filter_nearest;\n"
 		if inner == null:
 			code += "uniform sampler2D source_texture : filter_linear_mipmap;\n#define NTSC_RAW(at) textureLod(source_texture, at, 0.0).rgb\n"
 			if with_camera:
@@ -222,16 +223,17 @@ func _update_pass(target: Vector2i) -> void:
 		return
 	var small := Vector2i(int(capture[0]), int(capture[1]))
 	var area := n * n
-	var tables: Array = [[], [], []]
-	for t in 3:
-		var vectors: Array[Vector4] = []
-		for k in 16:
-			var v := Vector4()
-			for j in 4:
-				var at := k * 4 + j
-				v[j] = codec[68 + t * area + at] if at < area else 0.0
-			vectors.append(v)
-		tables[t] = vectors
+	var values := PackedFloat32Array()
+	values.resize(16 * 48)
+	for plane in 3:
+		for v in n:
+			for u in n:
+				values[(plane * 16 + v) * 16 + u] = codec[68 + plane * area + v * n + u]
+	var image := Image.create_from_data(16, 48, false, Image.FORMAT_RF, values.to_byte_array())
+	if _tables == null:
+		_tables = ImageTexture.create_from_image(image)
+	else:
+		_tables.update(image)
 	var plan: Array[Vector4] = [Vector4(n, codec[2], codec[3], codec[6]), Vector4(small.x, small.y, codec[16], codec[17]), Vector4(codec[7], 0.0, 0.0, 0.0)]
 	var numbers: Array[Vector4] = []
 	if capture.size() >= 24:
@@ -243,9 +245,7 @@ func _update_pass(target: Vector2i) -> void:
 			_pass_rects[k].size = Vector2(small)
 		var made := _pass_materials[k]
 		made.set_shader_parameter("cdc", plan)
-		made.set_shader_parameter("basis", tables[0])
-		made.set_shader_parameter("lstep", tables[1])
-		made.set_shader_parameter("cstep", tables[2])
+		made.set_shader_parameter("tables", _tables)
 		if k == 0:
 			made.set_shader_parameter("source_texture", source)
 			if not numbers.is_empty():
