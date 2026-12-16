@@ -1,6 +1,6 @@
 extends Node3D
 ## Datamosh by hand: a cube turns and travels across a small scene. When it is on the screen the decoder is held (`hold_datamosh`), so the picture of that moment stays as the smear
-## buffer and the moving cube drags it along, until the hold ends and a whole picture comes back. Needs the compositor (Forward+ or Mobile).
+## buffer and the moving cube drags it along, until the hold ends and a whole picture comes back. The compositor draws it (Forward+, Mobile); with Compatibility the screen shader does, over the scene's own picture.
 ## Space: hold now - R: release now - H: hold for HOLD_FRAMES frames at the same spot automatically on or off (on at start).
 ## Scripted: `odin run godot_extension/tool/window_test -- godot_extension/godot_ntsc/godot_project demo_mosh.tscn -- <out folder>` saves a picture before, during and after the hold and quits.
 
@@ -43,10 +43,18 @@ func _ready() -> void:
 	compositor.compositor_effects = [_effect]
 	var world := WorldEnvironment.new()
 	world.environment = _environment()
-	world.compositor = compositor
-	_scene.add_child(world)
 	var layer := CanvasLayer.new()
 	add_child(layer)
+	if RenderingServer.get_rendering_device() != null:
+		world.compositor = compositor
+	else:
+		# Compatibility has no compositor: the screen shader draws the scene's picture (and the hold of it)
+		var screen := NtscScreen.new()
+		screen.look = look
+		screen.source = _scene.get_texture()
+		screen.set_anchors_preset(Control.PRESET_FULL_RECT)
+		layer.add_child(screen)
+	_scene.add_child(world)
 	_label.position = Vector2(8, 8)
 	layer.add_child(_label)
 
