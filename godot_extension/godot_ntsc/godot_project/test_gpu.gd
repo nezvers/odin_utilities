@@ -584,7 +584,7 @@ func _run(picture: Image) -> void:
 		composited.save_png(_out + part[0] + "_compositor.png")
 		var against := _difference(composited, exact)
 		print("%-20s to the CPU picture: compositor %5.2f untouched %5.2f" % [part[0], against, _difference(plain, exact)])
-		if not _compositing and ["camera_exposure", "camera_smear", "camera_reduction"].has(part[0]):
+		if not _compositing and ["camera_exposure", "camera_smear", "camera_reduction", "camera_mosaic"].has(part[0]):
 			# what the screen shader costs a frame with the camera (smear reads whole columns)
 			DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 			for k in 5:
@@ -597,6 +597,8 @@ func _run(picture: Image) -> void:
 			check(against < part[2], "%s: the compositor is the exact picture (%.2f)" % [part[0], against])
 		elif part[0] == "camera_smear":
 			check(against < _difference(plain, exact) * 0.7, "%s: the screen shader smears (%.2f, without it %.2f)" % [part[0], against, _difference(plain, exact)])
+		elif part[0] == "camera_mosaic":
+			check(against < _difference(plain, exact) * 0.7, "%s: the screen shader draws the mosaic (%.2f, without it %.2f)" % [part[0], against, _difference(plain, exact)])
 		elif part[0] == "camera_reduction":
 			check(against < _difference(plain, exact) * 0.7, "%s: the screen shader reduces (%.2f, without it %.2f)" % [part[0], against, _difference(plain, exact)])
 		elif part[0] == "camera_sharpen":
