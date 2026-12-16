@@ -641,6 +641,8 @@ func _run(picture: Image) -> void:
 		["camera_reduction", {"camera": 1, "camera_reduction": 1.0}, 1.5],
 		["camera_detail", {"camera": 1, "camera_reduction": 0.7, "camera_sharpen": 1.0, "camera_halo": 1.5}, 1.5],
 		["camera_smear", {"camera": 1, "camera_smear": 1.0}, 1.5],
+		["camera_alias", {"camera": 1, "resolution": 1, "resolution_width": 320, "resolution_aliasing": 0.5}, 2.5],
+		["camera_alias_full", {"camera": 1, "resolution": 1, "resolution_width": 320, "resolution_aliasing": 1.0}, 2.5],
 		["camera_points", {"camera": 1, "camera_response": 0.5, "camera_sharpen": 0.5, "resolution": 1, "resolution_width": 320, "resolution_aliasing": 1.0}, 2.5],
 		["camera_mosaic", {"camera": 1, "camera_sensor": 1}, 1.5],
 		["camera_camcorder", {"camera": 1, "camera_sensor": 2, "camera_sharpen": 0.5, "resolution": 1, "resolution_width": 320, "resolution_aliasing": 1.0}, 1.5],
@@ -676,6 +678,8 @@ func _run(picture: Image) -> void:
 			check(against < _difference(plain, exact) * 0.7, "%s: the screen shader draws the mosaic (%.2f, without it %.2f)" % [part[0], against, _difference(plain, exact)])
 		elif part[0] == "camera_camcorder":
 			check(against < _difference(plain, exact) * 0.5, "%s: the screen shader reads the camcorder's lines (%.2f, without it %.2f)" % [part[0], against, _difference(plain, exact)])
+		elif part[0] == "camera_alias_full":
+			check(against < _difference(plain, exact) * 0.3, "%s: the screen shader takes points (%.2f, without it %.2f)" % [part[0], against, _difference(plain, exact)])
 		elif part[0] == "camera_reduction":
 			check(against < _difference(plain, exact) * 0.7, "%s: the screen shader reduces (%.2f, without it %.2f)" % [part[0], against, _difference(plain, exact)])
 		elif part[0] == "camera_sharpen":

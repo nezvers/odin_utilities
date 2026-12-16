@@ -13,7 +13,7 @@
 - [x] (medium) An accurate codec for Compatibility: `NtscScreen.codec_tier` Accurate, a SubViewport pass with a per pixel DCT (source texture only); the fast tier stays for the screen
 - [x] (low) The datamosh hold in the screen shader (`NtscScreen` with a `source`), checked on Compatibility, Forward+ and Mobile
 - [ ] (low) Accurate codec: more than three generations (a pass chain each), stretched lost blocks (needs the source above the run), and what needs state: keyframes, datamosh, added motion and the buffer (fast tier for now); the rate control counts samples (an exact count was not built: 4 times the samples changed nothing, so the residual of 0.7 to 2.3 on the limit cases is not the sampling)
-- [ ] (low) Camera and compression in the screen shader and Compatibility renderer: what is left needs passes through viewports ( aliasing, the grain of a one chip sensor, grain and sharpening with the fast codec (tried: sharpening made it worse, see AGENTS); the grain, the sharpening, the smear and the noise reduction of the plain camera and of the accurate tier are done)
+- [ ] (low) Camera and compression in the screen shader and Compatibility renderer: what is left needs passes through viewports (the grain of a one chip sensor, grain and sharpening with the fast codec (tried: sharpening made it worse, see AGENTS); the grain, the sharpening, the smear and the noise reduction of the plain camera and of the accurate tier are done)
 - [x] The camera stage on the GPU (compositor only)
 - [x] (low) The camera's colour mosaic and grain of a one chip sensor and its woven and blended interlaced fields in the compositor
 - [x] Signal stage of the shaders closer to the CPU: filters and noise measured from the CPU chain
