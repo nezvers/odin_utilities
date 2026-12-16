@@ -1,0 +1,7 @@
+# Defaults of the tests that open windows, good on any machine. To change one for yours, write the same line in demo_kit/test_settings.txt
+# (git ignored, only yours): a key found there wins, the others stay as they are here. A line is `key: value`; the part after # is a comment.
+#
+# monitor: part of the name of the display the windows go to (the --monitor option and the environment variable DEMO_MONITOR win). Empty: where the system puts them.
+monitor:
+# wake_screen: wake a powered down display before a window opens (a handheld left alone, a desktop that went to sleep); false leaves it
+wake_screen: true

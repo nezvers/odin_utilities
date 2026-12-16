@@ -51,7 +51,7 @@ Console demo: `odin build demo_host -out:demo.exe` inside this folder, then `dem
 - The mock runs `multiThread` one index after the other on the calling thread; it is a test host, not a renderer.
 - Half float, YUVA and other components, pixel aspect, field order and extraction on the clips, animated curve points, and the OpenGL and OpenCL render suites are not covered by the mock.
 
-Tests: `odin test . -strict-style -vet`, the demo script: `odin test demo_common`, the pictures: `odin run ../demo_kit/tool/captures -- [--karl2d] openfx` (window tests, on the display of `demo_kit/monitor.txt`).
+Tests: `odin test . -strict-style -vet`, the demo script: `odin test demo_common`, the pictures: `odin run ../demo_kit/tool/captures -- [--karl2d] openfx` (window tests, on the display of `demo_kit/test_settings.txt`).
 
 ## License
 

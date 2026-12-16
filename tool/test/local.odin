@@ -71,6 +71,13 @@ localFacts :: proc() -> (facts: [dynamic]LocalFact) {
         if entry.name == root[slash + 1:] || os.exists(fmt.tprintf("%s/%s", root, entry.name)) { continue }
         localWord(&facts, "a folder next to this clone", entry.name)
     }
+    // the display named in the local settings (or in the older monitor.txt)
+    if data, read_error := os.read_entire_file(fmt.tprintf("%s/demo_kit/test_settings.txt", root), context.allocator); read_error == nil {
+        rest: string = string(data)
+        for line in strings.split_lines_iterator(&rest) {
+            if strings.has_prefix(line, "monitor:") { localWord(&facts, "the monitor of demo_kit/test_settings.txt", line[len("monitor:"):]) }
+        }
+    }
     if data, read_error := os.read_entire_file(fmt.tprintf("%s/demo_kit/monitor.txt", root), context.allocator); read_error == nil {
         localWord(&facts, "the display of demo_kit/monitor.txt", string(data))
     }
