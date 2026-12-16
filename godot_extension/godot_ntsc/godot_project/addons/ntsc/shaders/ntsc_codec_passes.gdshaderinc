@@ -3,9 +3,13 @@
 // columns, COLUMNS back along the rows and the colours again. Every pass is one texture of the capture picture's size in half floats: the channels are the luma and the two colour
 // planes in code values, the colour planes on a grid of cells (a cell holds one value for all its pixels, so a pass reads the same value from any pixel of a cell).
 // One coding, blocks of up to 16, the quantiser steps of the look as they are (a rate control is not searched); smoothed colour (UPSAMPLE) and deblocking (DEBLOCK, one pass for each axis) come after COLUMNS; generations repeat the chain (NTSC_FEED_PREV reads the picture before) with the grid of each coding in `cdc[1].zw`; no loss, datamosh or bit errors.
-// The front end declares `cdc[3]` ([0] block size, colour cell columns and rows, the deblocking threshold; [1] the capture size and where the block grid starts; [2].x the deblocking strength), `tables` (the transform and the quantiser steps, see NTSC_BASIS), `prev` (the pass before; FEED has `source_texture` with mipmaps and, with the camera first, `cam[6]`, NTSC_RAW and NTSC_CODEC_CAMERA).
+// The front end declares `cdc[3]` ([0] block size, colour cell columns and rows, the deblocking threshold; [1] the capture size and where the block grid starts; [2].x the deblocking strength, [2].yz the border), `tables` (the transform and the quantiser steps, see NTSC_BASIS), `prev` (the pass before; FEED has `source_texture` with mipmaps and, with the camera first, `cam[6]`, NTSC_RAW and NTSC_CODEC_CAMERA).
 
 // the transform and the steps in one texture of 16 columns: rows 0 .. 15 the transform (row: the frequency), 16 .. 31 the luma steps, 32 .. 47 the colour steps
+// a block of the grid may start left of the picture or end past it, and its coefficients are stored at the places of its samples: the textures have `cdc[2].yz` extra pixels on every side, the
+// pass is called with the place in the picture (negative in the border) and reads add the border back
+#define NTSC_PAD ivec2(cdc[2].yz)
+#define NTSC_AT(x, y) texelFetch(prev, ivec2(x, y) + NTSC_PAD, 0)
 #define NTSC_BASIS(frequency, sample) texelFetch(tables, ivec2(sample, frequency), 0).r
 #define NTSC_STEP(plane, v, u) texelFetch(tables, ivec2(u, (plane) * 16 + 16 + (v)), 0).r
 
@@ -32,7 +36,7 @@ float ntsc_x_origin(float at, float stride, float shift) {
 #ifdef NTSC_FEED_PREV
 // a later coding is given the picture the one before made, as it is (not rounded to 8 bits)
 vec3 ntsc_x_pixel(vec2 at, vec2 small, float lod, vec4 solved) {
-	return ntsc_x_yiq(texelFetch(prev, ivec2(clamp(at, vec2(0.0), small - 1.0)), 0).rgb);
+	return ntsc_x_yiq(NTSC_AT(int(clamp(at.x, 0.0, small.x - 1.0)), int(clamp(at.y, 0.0, small.y - 1.0))).rgb);
 }
 #else
 vec3 ntsc_x_pixel(vec2 at, vec2 small, float lod, vec4 solved) {
@@ -80,8 +84,8 @@ vec3 ntsc_pass(vec2 pixel) {
 		int u = int(floor((pixel.x - start) / s));
 		float sum = 0.0;
 		for (int k = 0; k < n; k++) {
-			float at = clamp(start + float(k) * s, 0.0, small.x - 1.0);
-			sum += NTSC_BASIS(u, k) * texelFetch(prev, ivec2(int(at), int(pixel.y)), 0)[c];
+			float at = clamp(start + float(k) * s, -cdc[2].y, small.x - 1.0 + cdc[2].y);
+			sum += NTSC_BASIS(u, k) * NTSC_AT(int(at), int(pixel.y))[c];
 		}
 		out_[c] = sum;
 	}
@@ -101,8 +105,8 @@ vec3 ntsc_pass(vec2 pixel) {
 		int v = int(floor((pixel.y - start) / s.y));
 		float sum = 0.0;
 		for (int k = 0; k < n; k++) {
-			float at = clamp(start + float(k) * s.y, 0.0, small.y - 1.0);
-			sum += NTSC_BASIS(v, k) * texelFetch(prev, ivec2(int(pixel.x), int(at)), 0)[c];
+			float at = clamp(start + float(k) * s.y, -cdc[2].z, small.y - 1.0 + cdc[2].z);
+			sum += NTSC_BASIS(v, k) * NTSC_AT(int(pixel.x), int(at))[c];
 		}
 		float step = max(1.0, floor(NTSC_STEP(c == 0 ? 0 : 1, v, u) + 0.5));
 		out_[c] = ntsc_x_round(sum / step) * step;
@@ -122,8 +126,8 @@ vec3 ntsc_pass(vec2 pixel) {
 		int at_y = int(floor((pixel.y - start) / s));
 		float sum = 0.0;
 		for (int v = 0; v < n; v++) {
-			float row = clamp(start + float(v) * s, 0.0, small.y - 1.0);
-			sum += NTSC_BASIS(v, at_y) * texelFetch(prev, ivec2(int(pixel.x), int(row)), 0)[c];
+			float row = clamp(start + float(v) * s, -cdc[2].z, small.y - 1.0 + cdc[2].z);
+			sum += NTSC_BASIS(v, at_y) * NTSC_AT(int(pixel.x), int(row))[c];
 		}
 		out_[c] = sum;
 	}
@@ -142,8 +146,8 @@ vec3 ntsc_pass(vec2 pixel) {
 		int at_x = int(floor((pixel.x - start) / s));
 		float sum = 0.0;
 		for (int u = 0; u < n; u++) {
-			float column = clamp(start + float(u) * s, 0.0, small.x - 1.0);
-			sum += NTSC_BASIS(u, at_x) * texelFetch(prev, ivec2(int(column), int(pixel.y)), 0)[c];
+			float column = clamp(start + float(u) * s, -cdc[2].y, small.x - 1.0 + cdc[2].y);
+			sum += NTSC_BASIS(u, at_x) * NTSC_AT(int(column), int(pixel.y))[c];
 		}
 		out_[c] = sum;
 	}
@@ -159,7 +163,7 @@ vec3 ntsc_pass(vec2 pixel) {
 
 #ifndef NTSC_PASS_FEED
 vec3 ntsc_x_pick(ivec2 at) {
-	return ntsc_x_yiq(texelFetch(prev, clamp(at, ivec2(0), ivec2(cdc[1].xy) - 1), 0).rgb);
+	return ntsc_x_yiq(NTSC_AT(clamp(at, ivec2(0), ivec2(cdc[1].xy) - 1).x, clamp(at, ivec2(0), ivec2(cdc[1].xy) - 1).y).rgb);
 }
 
 vec3 ntsc_x_rgb(vec3 yiq) {
