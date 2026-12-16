@@ -7,6 +7,34 @@ float ntsc_cam_c(int k) {
 	return cam[k / 4][k % 4];
 }
 
+#ifdef NTSC_CAM_MOSAIC
+// the webcam's mosaic of red, green and blue (ntsc_camera.gdshaderinc, camera_mosaic): a capture pixel reads one colour and takes the other two from its neighbours. The picture is read
+// through it from here on: the meter, the pixel and the neighbours of the noise reduction see the mosaic, as in the compute passes.
+vec3 ntsc_cam_mosaic(vec2 at) {
+	vec2 size = vec2(ntsc_cam_c(0), ntsc_cam_c(1));
+	vec2 step_ = 1.0 / size;
+	ivec2 cell = ivec2(floor(at * size));
+	vec3 n[9];
+	for (int y = 0; y < 3; y++) {
+		for (int x = 0; x < 3; x++) {
+			n[y * 3 + x] = NTSC_RAW_PLAIN(clamp(at + vec2(float(x - 1), float(y - 1)) * step_, vec2(0.0), vec2(1.0)));
+		}
+	}
+	bool even_x = (cell.x & 1) == 0;
+	bool even_y = (cell.y & 1) == 0;
+	vec3 row = (n[3] + n[5]) * 0.5;
+	vec3 column = (n[1] + n[7]) * 0.5;
+	if (even_x == even_y) {
+		float green = (row.g + column.g) * 0.5;
+		vec3 diagonal = (n[0] + n[2] + n[6] + n[8]) * 0.25;
+		return even_x ? vec3(n[4].r, green, diagonal.b) : vec3(diagonal.r, green, n[4].b);
+	}
+	return even_y ? vec3(row.r, n[4].g, column.b) : vec3(column.r, n[4].g, row.b);
+}
+#undef NTSC_RAW
+#define NTSC_RAW(at) ntsc_cam_mosaic(at)
+#endif
+
 float ntsc_cam_linear(float code) {
 	float v = clamp(code, 0.0, 255.0) / 255.0;
 	return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4);
