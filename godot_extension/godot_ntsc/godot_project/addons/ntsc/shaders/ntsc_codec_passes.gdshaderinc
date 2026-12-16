@@ -2,8 +2,8 @@
 // FEED the picture the codec is given (the camera's, in 8 bits, the colour averaged over its cells), ROWS the transform along the rows, DOWN along the columns with the quantiser, UP back along the
 // columns, COLUMNS back along the rows and the colours again. Every pass is one texture of the capture picture's size in half floats: the channels are the luma and the two colour
 // planes in code values, the colour planes on a grid of cells (a cell holds one value for all its pixels, so a pass reads the same value from any pixel of a cell).
-// One coding, blocks of up to 8, the quantiser steps of the look as they are (a rate control is not searched); no generations, deblocking, smoothed colour, loss, datamosh or bit errors.
-// The front end declares `cdc[2]` ([0] block size, colour cell columns and rows; [1] the capture size and where the block grid starts), `basis[16]` (the transform), `lstep[16]` and `cstep[16]`
+// One coding, blocks of up to 8, the quantiser steps of the look as they are (a rate control is not searched); smoothed colour (UPSAMPLE) and deblocking (DEBLOCK, one pass for each axis) come after COLUMNS; no generations, loss, datamosh or bit errors.
+// The front end declares `cdc[3]` ([0] block size, colour cell columns and rows, the deblocking threshold; [1] the capture size and where the block grid starts; [2].x the deblocking strength), `basis[16]` (the transform), `lstep[16]` and `cstep[16]`
 // (the quantiser steps), `prev` (the pass before; FEED has `source_texture` with mipmaps and, with the camera first, `cam[6]`, NTSC_RAW and NTSC_CODEC_CAMERA).
 
 #define NTSC_BASIS(k) basis[(k) / 4][(k) % 4]
@@ -137,6 +137,87 @@ vec3 ntsc_pass(vec2 pixel) {
 		out_[c] = sum;
 	}
 	vec3 yiq = vec3(out_.x / 255.0 + 0.5, out_.yz / 255.0);
-	return clamp(vec3(yiq.x + 0.956 * yiq.y + 0.619 * yiq.z, yiq.x - 0.272 * yiq.y - 0.647 * yiq.z, yiq.x - 1.106 * yiq.y + 1.703 * yiq.z), 0.0, 1.0);
+	vec3 rgb = vec3(yiq.x + 0.956 * yiq.y + 0.619 * yiq.z, yiq.x - 0.272 * yiq.y - 0.647 * yiq.z, yiq.x - 1.106 * yiq.y + 1.703 * yiq.z);
+#ifdef NTSC_UNCLAMPED
+	return rgb;
+#else
+	return clamp(rgb, 0.0, 1.0);
+#endif
+}
+#endif
+
+#ifndef NTSC_PASS_FEED
+vec3 ntsc_x_pick(ivec2 at) {
+	return ntsc_x_yiq(texelFetch(prev, clamp(at, ivec2(0), ivec2(cdc[1].xy) - 1), 0).rgb);
+}
+
+vec3 ntsc_x_rgb(vec3 yiq) {
+	return vec3(yiq.x + 0.956 * yiq.y + 0.619 * yiq.z, yiq.x - 0.272 * yiq.y - 0.647 * yiq.z, yiq.x - 1.106 * yiq.y + 1.703 * yiq.z);
+}
+
+#endif
+
+// the colour put back from its samples by interpolation (a sample's value is in all of its pixels)
+#ifdef NTSC_PASS_UPSAMPLE
+vec3 ntsc_pass(vec2 pixel_) {
+	ivec2 pixel = ivec2(pixel_);
+	ivec2 size = ivec2(cdc[1].xy);
+	ivec2 cell = ivec2(cdc[0].yz);
+	vec2 f = (vec2(pixel) + 0.5) / vec2(cell) - 0.5;
+	ivec2 base = ivec2(floor(f));
+	vec2 share = f - vec2(base);
+	ivec2 most = (size - 1) / cell;
+	ivec2 low = clamp(base, ivec2(0), most) * cell;
+	ivec2 high = clamp(base + 1, ivec2(0), most) * cell;
+	vec2 top = mix(ntsc_x_pick(low).yz, ntsc_x_pick(ivec2(high.x, low.y)).yz, share.x);
+	vec2 bottom = mix(ntsc_x_pick(ivec2(low.x, high.y)).yz, ntsc_x_pick(high).yz, share.x);
+	return ntsc_x_rgb(vec3(ntsc_x_pick(pixel).x, mix(top, bottom, share.y)));
+}
+#endif
+
+// the two pixels at each side of a block edge move towards each other when the step is the quantiser's and not the picture's (NTSC_AXIS 0 across the columns, 1 across the rows)
+#ifdef NTSC_PASS_DEBLOCK
+vec3 ntsc_x_edge(ivec2 pixel, int plane) {
+	int period = int(cdc[0].x) * (plane > 0 ? int(NTSC_AXIS == 0 ? cdc[0].y : cdc[0].z) : 1);
+	int offset = int(NTSC_AXIS == 0 ? cdc[1].z : cdc[1].w);
+	int at = NTSC_AXIS == 0 ? pixel.x : pixel.y;
+	int length_ = int(NTSC_AXIS == 0 ? cdc[1].x : cdc[1].y);
+	int phase = ((at - offset) % period + period) % period;
+	int edge = -1;
+	float share = 0.0;
+	if (phase == 0) {
+		edge = at;
+		share = -0.375;
+	} else if (phase == 1) {
+		edge = at - 1;
+		share = -0.125;
+	} else if (phase == period - 1) {
+		edge = at + 1;
+		share = 0.375;
+	} else if (phase == period - 2) {
+		edge = at + 2;
+		share = 0.125;
+	}
+	if (period < 4 || edge < 2 || edge + 1 >= length_) {
+		return vec3(0.0);
+	}
+	ivec2 step_ = NTSC_AXIS == 0 ? ivec2(1, 0) : ivec2(0, 1);
+	ivec2 q = pixel + step_ * (edge - at);
+	vec3 p1 = ntsc_x_pick(q - 2 * step_);
+	vec3 p0 = ntsc_x_pick(q - step_);
+	vec3 q0 = ntsc_x_pick(q);
+	vec3 q1 = ntsc_x_pick(q + step_);
+	vec3 delta = q0 - p0;
+	float threshold = cdc[0].w;
+	vec3 smooth_ = vec3(lessThan(abs(delta), vec3(threshold))) * vec3(lessThan(abs(p1 - p0), vec3(threshold / 2.0))) * vec3(lessThan(abs(q1 - q0), vec3(threshold / 2.0)));
+	return delta * smooth_ * share * cdc[2].x;
+}
+
+vec3 ntsc_pass(vec2 pixel_) {
+	ivec2 pixel = ivec2(pixel_);
+	vec3 yiq = ntsc_x_pick(pixel);
+	vec3 luma = ntsc_x_edge(pixel, 0);
+	vec3 chroma = ntsc_x_edge(pixel, 1);
+	return ntsc_x_rgb(yiq + vec3(luma.x, chroma.yz));
 }
 #endif

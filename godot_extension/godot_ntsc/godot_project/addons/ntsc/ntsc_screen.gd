@@ -31,7 +31,7 @@ const CAMERA := "res://addons/ntsc/shaders/ntsc_camera_screen.gdshaderinc"
 const CODEC := "res://addons/ntsc/shaders/ntsc_codec_screen.gdshaderinc"
 
 const CODEC_PASSES := "res://addons/ntsc/shaders/ntsc_codec_passes.gdshaderinc"
-const PASS_NAMES := ["FEED", "ROWS", "DOWN", "UP", "COLUMNS"]
+const PASS_NAMES: Array[String] = ["FEED", "ROWS", "DOWN", "UP", "COLUMNS"]
 
 var _camera := false
 var _codec := false
@@ -64,7 +64,7 @@ func _rebuild() -> void:
 		# the block codec without a rate control: with one the steps are searched for (compositor only)
 		_codec = sample.size() > 68 and sample[0] < 0.5 and sample[60] <= 0.0 and sample[61] <= 0.0
 		if _codec and codec_tier == 1 and source != null and sample[1] <= 8.0 and is_inside_tree():
-			_make_pass(defines.has("NTSC_CAMERA"))
+			_make_pass(defines.has("NTSC_CAMERA"), sample[5] > 0.5, sample[7] > 0.0)
 			_camera = false
 			_codec = false
 	for define in defines:
@@ -165,9 +165,15 @@ func _drop_pass() -> void:
 
 
 ## The passes of the accurate codec: nested SubViewports, each with a rect whose shader is one of the passes of `ntsc_codec_passes.gdshaderinc`; the last one holds the picture.
-func _make_pass(with_camera: bool) -> void:
+func _make_pass(with_camera: bool, smooth: bool, deblock: bool) -> void:
 	var inner: SubViewport = null
-	for name: String in PASS_NAMES:
+	var names: Array[String] = PASS_NAMES.duplicate()
+	if smooth:
+		names.append("UPSAMPLE")
+	if deblock:
+		names.append("DEBLOCK 0")
+		names.append("DEBLOCK 1")
+	for name: String in names:
 		var viewport := SubViewport.new()
 		viewport.disable_3d = true
 		viewport.transparent_bg = false
@@ -180,8 +186,12 @@ func _make_pass(with_camera: bool) -> void:
 		if inner != null:
 			# the last made is the outermost: it holds the one before, which the engine draws first
 			viewport.add_child(inner)
-		var code := "shader_type canvas_item;\nrender_mode unshaded;\n#define NTSC_PASS_%s\n" % name
-		code += "uniform vec4 cdc[2];\nuniform vec4 basis[16];\nuniform vec4 lstep[16];\nuniform vec4 cstep[16];\n"
+		var code := "shader_type canvas_item;\nrender_mode unshaded;\n#define NTSC_PASS_%s\n" % name.get_slice(" ", 0)
+		if name.contains(" "):
+			code += "#define NTSC_AXIS %s\n" % name.get_slice(" ", 1)
+		if name == "COLUMNS" and (smooth or deblock):
+			code += "#define NTSC_UNCLAMPED\n"
+		code += "uniform vec4 cdc[3];\nuniform vec4 basis[16];\nuniform vec4 lstep[16];\nuniform vec4 cstep[16];\n"
 		if inner == null:
 			code += "uniform sampler2D source_texture : filter_linear_mipmap;\n#define NTSC_RAW(at) textureLod(source_texture, at, 0.0).rgb\n"
 			if with_camera:
@@ -222,7 +232,7 @@ func _update_pass(target: Vector2i) -> void:
 				v[j] = codec[68 + t * area + at] if at < area else 0.0
 			vectors.append(v)
 		tables[t] = vectors
-	var plan: Array[Vector4] = [Vector4(n, codec[2], codec[3], 0.0), Vector4(small.x, small.y, codec[16], codec[17])]
+	var plan: Array[Vector4] = [Vector4(n, codec[2], codec[3], codec[6]), Vector4(small.x, small.y, codec[16], codec[17]), Vector4(codec[7], 0.0, 0.0, 0.0)]
 	var numbers: Array[Vector4] = []
 	if capture.size() >= 24:
 		for k in 6:
