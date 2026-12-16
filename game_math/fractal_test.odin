@@ -129,3 +129,19 @@ test_the_seed_orbit_and_the_iteration_count :: proc(t: ^testing.T) {
     testing.expect(t, abs(start.x - 0.7885) < 1e-12 && abs(quarter.y - 0.7885) < 1e-12, "a quarter turn in a quarter of the period")
     testing.expect(t, FractalIterationsFor(4) == 128 && FractalIterationsFor(0.004) == 128 + 150, "three decades of zoom: 150 more")
 }
+
+@(test)
+test_threads_make_the_same_picture :: proc(t: ^testing.T) {
+    f: Fractal = FractalDefaults()
+    f.iterations = 80
+    f.outline = 1.5
+    width, height: int = 64, 40
+    serial: [64 * 40 * 4]u8
+    threaded: [64 * 40 * 4]u8
+    FractalRender(f, serial[:], width, height, 0.25)
+    for threads in ([?]int{1, 3, 8, 100}) {
+        threaded = {}
+        FractalRenderThreads(f, threaded[:], width, height, 0.25, threads)
+        testing.expectf(t, serial == threaded, "%d threads: another picture", threads)
+    }
+}

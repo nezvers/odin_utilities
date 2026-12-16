@@ -123,7 +123,11 @@ update :: proc(ctx: ^kit.Context) {
         dirty = true
     }
     if dirty {
-        fr.FractalRender(f^, pixels[:], WIDTH, HEIGHT, clock)
+        when ODIN_OS == .JS {
+            fr.FractalRender(f^, pixels[:], WIDTH, HEIGHT, clock)
+        } else {
+            fr.FractalRenderThreads(f^, pixels[:], WIDTH, HEIGHT, clock, 6)
+        }
         kit.TextureUnload(ctx, texture)
         texture = kit.TextureFromPixels(ctx, WIDTH, HEIGHT, pixels[:])
         dirty = false
