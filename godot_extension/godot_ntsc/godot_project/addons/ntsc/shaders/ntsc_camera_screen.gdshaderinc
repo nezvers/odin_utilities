@@ -283,6 +283,64 @@ float ntsc_cam_gauss(uvec3 v) {
 	return (float(v.x >> 8u) / 16777216.0 + float(v.y >> 8u) / 16777216.0 - 1.0) * 2.449;
 }
 
+#if defined(NTSC_CAM_MOSAIC) || defined(NTSC_CAM_LINES)
+// the grain of a one chip sensor (camera_sensor_grain of ntsc_camera.gdshaderinc, camera_grain.odin): noise at every photosite put through the sensor's own reconstruction of the colours, so the
+// colour grain comes in blotches a few capture pixels across
+float ntsc_cam_photosite(int x, int y, int tag) {
+	return ntsc_cam_gauss(uvec3(uint(x + 2), uint(y + 4), uint(int(ntsc_cam_c(18))) * 5u + 7u + uint(tag)));
+}
+
+int ntsc_cam_bounce(int v, int count) {
+	return v < 0 ? -v : (v >= count ? 2 * count - 2 - v : v);
+}
+
+#ifdef NTSC_CAM_LINES
+vec2 ntsc_cam_noise_line(int x, int y) {
+	int tag = (y & 1) == 0 ? 2 : 3;
+	float s[5];
+	for (int k = 0; k < 5; k++) {
+		s[k] = ntsc_cam_photosite(x + k - 2, y, tag) + ntsc_cam_photosite(x + k - 2, y + 1, tag);
+	}
+	bool red_line = (y & 3) < 2;
+	float acc = 0.0;
+	for (int t = 0; t < 4; t++) {
+		float step_ = s[t + 1] - s[t];
+		acc += float(t == 0 || t == 3 ? 1 : 3) * ((((x + t) & 1) == 0) == red_line ? step_ : -step_);
+	}
+	return vec2((s[1] + 2.0 * s[2] + s[3]) * 0.25, acc * 0.125);
+}
+
+vec3 ntsc_cam_sensor_grain(ivec2 px) {
+	vec2 own = ntsc_cam_noise_line(px.x, px.y);
+	float other = ntsc_cam_noise_line(px.x, px.y >= 2 ? px.y - 2 : px.y + 2).y;
+	bool red_line = (px.y & 3) < 2;
+	float cr = red_line ? own.y : other;
+	float cb = red_line ? other : own.y;
+	float green = (2.0 * own.x - cr - cb) / 5.0;
+	return vec3((cr + green) / 2.0, green, (cb + green) / 2.0);
+}
+#else
+vec3 ntsc_cam_sensor_grain(ivec2 px) {
+	ivec2 size = ivec2(int(ntsc_cam_c(0)), int(ntsc_cam_c(1)));
+	float n[9];
+	for (int y = 0; y < 3; y++) {
+		for (int x = 0; x < 3; x++) {
+			n[y * 3 + x] = ntsc_cam_photosite(ntsc_cam_bounce(px.x + x - 1, size.x), ntsc_cam_bounce(px.y + y - 1, size.y), 1);
+		}
+	}
+	bool even_x = (px.x & 1) == 0;
+	bool even_y = (px.y & 1) == 0;
+	if (even_x == even_y) {
+		float diagonal = (n[0] + n[2] + n[6] + n[8]) * 0.25;
+		return vec3(even_x ? n[4] : diagonal, (n[3] + n[5] + n[1] + n[7]) * 0.25, even_x ? diagonal : n[4]);
+	}
+	float across = (n[3] + n[5]) * 0.5;
+	float along = (n[1] + n[7]) * 0.5;
+	return vec3(even_y ? across : along, n[4], even_y ? along : across);
+}
+#endif
+#endif
+
 vec3 ntsc_cam_yiq(vec3 v) {
 	return vec3(dot(v, vec3(0.299, 0.587, 0.114)), dot(v, vec3(0.5959, -0.2746, -0.3213)), dot(v, vec3(0.2115, -0.5227, 0.3112)));
 }
@@ -308,6 +366,12 @@ vec3 ntsc_cam_apply_full(vec3 rgb, vec4 solved, float noise, vec2 at) {
 			v[k] = ntsc_cam_srgb(ntsc_cam_linear(v[k]) * cam_gain[k] * over + cam_veil);
 		}
 	}
+#if defined(NTSC_CAM_MOSAIC) || defined(NTSC_CAM_LINES)
+	if (noise > 0.0) {
+		float shade = 1.3 - 0.6 * min(255.0, dot(v, vec3(0.299, 0.587, 0.114))) / 255.0;
+		v += 15.1 * noise * shade * ntsc_cam_sensor_grain(ivec2(floor(at * vec2(ntsc_cam_c(0), ntsc_cam_c(1)))));
+	}
+#else
 	if (noise > 0.0) {
 		float shade = 1.3 - 0.6 * min(255.0, dot(v, vec3(0.299, 0.587, 0.114))) / 255.0;
 		uvec3 cell = uvec3(uvec2(floor(at * vec2(ntsc_cam_c(0), ntsc_cam_c(1)))), uint(int(ntsc_cam_c(18))) * 3u);
@@ -316,6 +380,7 @@ vec3 ntsc_cam_apply_full(vec3 rgb, vec4 solved, float noise, vec2 at) {
 		float nc = ntsc_cam_gauss(cell + uvec3(0u, 0u, 2u)) * 11.0 * noise * shade;
 		v += vec3(n + 1.402 * nc, n - 0.344136 * nb - 0.714136 * nc, n + 1.772 * nb);
 	}
+#endif
 	if (response > 0.0) {
 		float knee = 183.6;
 		vec3 squeezed = min(vec3(255.0), vec3(knee) + (v - knee) * (1.0 - 0.62 * response));
