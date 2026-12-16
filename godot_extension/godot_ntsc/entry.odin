@@ -33,6 +33,11 @@ processor_methods := [?]ge.Method{
         control, found := ControlFind(string(a[0].text))
         return ge.ValueFloat(processorOf(instance).values[control] if found else 0)
     }},
+    // the datamosh hold: from frame, until frame (0: it goes on); a first frame below 0 ends it
+    {"set_hold", {.INT, .INT}, .NONE, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
+        ProcessorSetHold(processorOf(instance), int(a[0].number), int(a[1].number))
+        return {}
+    }},
     {"set_stage", {.STRING, .BOOL}, .BOOL, proc(instance: rawptr, a: []ge.Value) -> ge.Value {
         return ge.ValueBool(ProcessorStageSet(processorOf(instance), string(a[0].text), a[1].number != 0))
     }},

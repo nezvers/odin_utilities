@@ -50,6 +50,12 @@ MoshInterval :: proc(seconds: f32, frame_rate: f64) -> int {
     return max(2, int(math.round(f64(seconds) * frame_rate)))
 }
 
+// Whether the decoder holds at `frame` (a hold from code, see Compression.hold): its picture is the one before moved by the motion of the source, nothing corrects it. The frame the hold
+// starts at shows its own picture (that is the smear buffer), the frame it ends at is a whole picture again.
+MoshHeld :: proc(comp: Compression, frame: int) -> bool {
+    return comp.hold && frame > comp.hold_from && (comp.hold_until <= 0 || frame < comp.hold_until)
+}
+
 // Whether the keyframe numbered `index` is thrown away; the first is never
 MoshDropsKey :: proc(index: int, amount: f32) -> bool {
     if amount <= 0 || index <= 0 { return false }
@@ -64,11 +70,17 @@ MoshIsKeyFrame :: proc(interval, frame: int) -> bool {
 
 // The frame the decoder's picture is known from: the last keyframe it received at or before `frame`
 MoshStart :: proc(comp: Compression, interval, frame: int) -> int {
+    // a hold starts from the picture of its first frame
+    if comp.hold && frame >= comp.hold_from && (comp.hold_until <= 0 || frame < comp.hold_until) { return comp.hold_from }
     start: int = frame
-    for index := frame / interval; index >= 0; index -= 1 {
-        start = index * interval
-        if !MoshDropsKey(index, comp.datamosh) { break }
+    if interval > 0 {
+        for index := frame / interval; index >= 0; index -= 1 {
+            start = index * interval
+            if !MoshDropsKey(index, comp.datamosh) { break }
+        }
     }
+    // the whole picture that ends a hold is a keyframe the decoder got
+    if comp.hold && comp.hold_until > 0 && frame >= comp.hold_until { start = max(start, comp.hold_until) }
     // older than the cap: the first multiple of the step inside it (a pure function of the frame, so a cached replay and a fresh one agree)
     cap: int = frame - MOSH_MAX_FRAMES
     if start < cap { start = (cap + MOSH_START_STEP - 1) / MOSH_START_STEP * MOSH_START_STEP }
@@ -251,7 +263,6 @@ MoshCache :: struct {
 // before is loaded again and compared first, so a change of the last frame is seen; a change of an earlier one is not (leave the cache off to be exact then).
 MoshReplay :: proc(comp: Compression, interval, frame, width, height: int, planes: ^MoshPlanes, vectors: []f32, previous: [3][]f32,
                    seed: u64, frame_mul: int, load: MoshLoad, user: rawptr, runner: Runner = {}, cache: ^MoshCache = nil, key: u64 = 0) -> bool {
-    assert(interval > 0, "keyframes need an interval")
     clear :: proc(planes: [3][]f32) { for plane in planes { for k in 0 ..< len(plane) { plane[k] = 0 } } }
     buffers: [4][3][]f32 = {planes.error, planes.next, planes.before, planes.now}
     start: int = MoshStart(comp, interval, frame)
@@ -290,7 +301,7 @@ MoshReplay :: proc(comp: Compression, interval, frame, width, height: int, plane
             return false
         }
         planes.error, planes.next, planes.before, planes.now = buffers[error], buffers[next], buffers[before], buffers[now]
-        key_frame: bool = n % interval == 0                                // every keyframe after the start was thrown away
+        key_frame: bool = MoshHeld(comp, n) || (interval > 0 && n % interval == 0 && MoshDropsKey(n / interval, comp.datamosh))     // the keyframes after the start were thrown away, and a hold throws away every picture
         added: bool = comp.motion != .NONE && comp.motion_speed != 0
         lost: bool = lost_wanted && n < frame
         if n == frame {
@@ -526,3 +537,14 @@ test_only_the_frames_that_open_a_group_of_pictures_are_keyframes :: proc(t: ^tes
     testing.expect(t, !MoshIsKeyFrame(0, 0), "without keyframes every frame is coded alone and may lose blocks")
 }
 
+@(test)
+test_a_hold_starts_from_its_first_picture_and_ends_with_a_whole_one :: proc(t: ^testing.T) {
+    comp: Compression = SettingsDefault().compression
+    comp.hold, comp.hold_from, comp.hold_until = true, 40, 50
+    testing.expect_value(t, MoshStart(comp, 0, 45), 40)
+    testing.expect_value(t, MoshStart(comp, 0, 40), 40)
+    testing.expect_value(t, MoshStart(comp, 0, 55), 55)
+    testing.expect_value(t, MoshStart(comp, 10, 55), 50)
+    testing.expect_value(t, MoshStart(comp, 0, 30), 30)
+    testing.expect(t, MoshHeld(comp, 41) && !MoshHeld(comp, 40) && !MoshHeld(comp, 50), "held after its first frame, whole again at its end")
+}

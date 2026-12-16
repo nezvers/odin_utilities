@@ -465,8 +465,8 @@ func _run_mosh(data: PackedFloat32Array, input: RID, buffers: RenderSceneBuffers
 	# no frame before, or one that says nothing about this one; a keyframe that arrived in between; keyframes thrown away in between
 	var mode := 0
 	if not state.is_empty() and at_frame > state[0] and at_frame - state[0] <= 96:
-		var interval := int(data[64])
-		mode = 3 if at_frame - state[0] > int(data[65]) else 2 if at_frame / interval != state[0] / interval else 1
+		var interval := absi(int(data[64]))
+		mode = 3 if at_frame - state[0] > int(data[65]) else 2 if data[64] < 0.0 or at_frame / interval != state[0] / interval else 1
 	var now: int = 0 if state.is_empty() else 1 - state[1]
 	var before := _sampled(4, _nearest, kept[1 - now])
 	var vectors := buffers.get_texture_slice(&"ntsc", &"vectors", 0, 0, 1, 1)
@@ -612,7 +612,7 @@ func _render_callback(_type: int, render_data: RenderData) -> void:
 		sizes[&"coded_b"] = small
 		if codec[67] > 0.0:
 			sizes[&"sent"] = small
-		if codec[64] > 0.0:
+		if codec[64] != 0.0:
 			for texture_name: StringName in [&"mosh_a", &"mosh_b", &"kept_a", &"kept_b"]:
 				sizes[texture_name] = small
 			sizes[&"vectors"] = (small + Vector2i(15, 15)) / 16

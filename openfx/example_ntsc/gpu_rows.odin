@@ -142,7 +142,7 @@ TvGpuRows :: proc(settings: ^Settings, frame, height, rows: int, out: []f32, str
 //   [6] threshold and [7] strength of the deblocking   [8] concealment of lost blocks   [9] lost blocks across (0: nothing is lost)   [10] side of a lost block in pixels
 //   [11] error limit of the block colours   [12 .. 14] the green of a lost block (YIQ)   [16 + 2k, 17 + 2k] where the grid of coding k starts (pixels)
 //   [58] [59] width and height of the picture the data is for
-//   [64] the frames between keyframes, when errors are carried from frame to frame (0: every frame is coded alone)   [65] the frames since the last keyframe the decoder received
+//   [64] the frames between keyframes, when errors are carried from frame to frame (0: every frame is coded alone; negative while the decoder is held: every picture is a thrown away keyframe)   [65] the frames since the last keyframe the decoder received
 //   [66] where the added motion starts (0: none): the vector of every block of 16 x 16, row by row
 //   [67] the bits the buffer of the bitrate limit holds (0: every frame gets its share); with it [65] is set too, and `comp.buffer_frames` says how many frames it is worth
 //   [60] strictness of the fixed bitrate (0 off)   [61] the bits a frame may take (0: no limit)   [62] the coarsest the limit may go   [63] the table scale of the quality
@@ -239,11 +239,18 @@ CompGpuData :: proc(comp: Compression, frame, width, height: int, out: []f32, in
     out[62] = compCoarsest(comp)
     out[63] = compTableScale(comp.quality)
     vector_floats: int = compGpuVectorFloats(comp, interval, width, height)
-    if moshWanted(comp, interval) { out[64] = f32(interval) }
+    if moshWanted(comp, interval) { out[64] = f32(interval if interval > 0 else COMP_GPU_BACK * 1024) }
+    holding: bool = comp.hold && frame >= comp.hold_from && (comp.hold_until <= 0 || frame < comp.hold_until)
+    if holding && out[64] != 0 { out[64] = -out[64] }                    // a hold: every picture is a thrown away keyframe
     if interval > 0 { out[67] = comp.buffer_frames * out[61] }
-    if out[64] > 0 || out[67] > 0 {
-        since: int = frame % interval
-        for index := frame / interval; index > 0 && since < COMP_GPU_BACK && MoshDropsKey(index, comp.datamosh); index -= 1 { since += interval }
+    if out[64] != 0 || out[67] > 0 {
+        since: int = frame
+        if interval > 0 {
+            since = frame % interval
+            for index := frame / interval; index > 0 && since < COMP_GPU_BACK && MoshDropsKey(index, comp.datamosh); index -= 1 { since += interval }
+        }
+        if holding { since = frame - comp.hold_from }
+        else if comp.hold && comp.hold_until > 0 && frame >= comp.hold_until { since = min(since, frame - comp.hold_until) }
         out[65] = f32(min(since, COMP_GPU_BACK))
     }
     rate_controlled: bool = out[60] > 0 || out[61] > 0
@@ -462,6 +469,13 @@ test_the_codec_data_says_what_is_carried_between_keyframes :: proc(t: ^testing.T
     comp.loss, comp.bitrate, comp.buffer_frames = 0, 0.5, 15
     CompGpuData(comp, 95, width, height, still, 30)
     testing.expect(t, still[64] == 0 && still[65] == 5 && still[67] == 15 * still[61], "the buffer alone needs the keyframes too")
+    comp.loss, comp.bitrate, comp.buffer_frames = 0, 0, 0
+    comp.hold, comp.hold_from, comp.hold_until = true, 90, 0
+    CompGpuData(comp, 95, width, height, still)
+    testing.expect(t, still[64] < 0 && still[65] == 5, "a hold needs no keyframes: every frame since its first is thrown away")
+    comp.hold_until = 97
+    CompGpuData(comp, 99, width, height, still)
+    testing.expect(t, still[64] > 0 && still[65] == 2, "a whole picture ended the hold")
     comp.loss, comp.bitrate, comp.key_frame = 0.5, 0, true
     CompGpuData(comp, 90, width, height, still, 30)
     for v in still[COMP_GPU_HEADER + 3 * 64:] { testing.expect_value(t, v, 0) }
