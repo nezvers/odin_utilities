@@ -7,6 +7,41 @@ float ntsc_cam_c(int k) {
 	return cam[k / 4][k % 4];
 }
 
+#ifdef NTSC_CAM_ALIAS
+// the aliasing of a sensor that takes points instead of areas (capture_alias of ntsc_camera.gdshaderinc): the colours of a capture pixel come from points of the picture, red and blue a third of a
+// capture pixel off green unless the sensor has one chip, and above one half the detail boosted. The shader works at the picture's size, so this reads the picture where the capture picture would
+vec3 ntsc_cam_point(vec2 uv, float boost) {   // boost 0: a single read
+	vec2 full = vec2(textureSize(source_texture, 0));
+	vec2 at = (floor(clamp(uv, vec2(0.0), vec2(1.0) - 0.25 / full) * full) + 0.5) / full;
+	vec3 v = textureLod(source_texture, at, 0.0).rgb;
+	if (!(boost > 0.0)) {
+		return v;
+	}
+	vec3 sum = vec3(0.0);
+	for (int y = -1; y <= 1; y++) {
+		for (int x = -1; x <= 1; x++) {
+			sum += textureLod(source_texture, clamp(at + vec2(float(x), float(y)) / full, vec2(0.0), vec2(1.0)), 0.0).rgb;
+		}
+	}
+	return clamp(v + boost * (v - sum / 9.0), 0.0, 1.0);
+}
+
+vec3 ntsc_cam_alias_with(vec2 at, bool boosted) {
+	vec3 value = textureLod(source_texture, at, 0.0).rgb;
+	float share = ntsc_cam_c(3);
+	vec2 small = vec2(ntsc_cam_c(0), ntsc_cam_c(1));
+	if (!(share > 0.0) || small.x >= vec2(textureSize(source_texture, 0)).x) {
+		return value;
+	}
+	vec2 cell = floor(clamp(at, vec2(0.0), vec2(0.9999)) * small);
+	float boost = boosted ? ntsc_cam_c(4) : 0.0;   // a one chip sensor reads this twenty times a fetch: no 3 x 3 for the boost there
+	float off = ntsc_cam_c(5) < 0.5 ? 1.0 / 3.0 : 0.0;
+	vec3 taken = vec3(ntsc_cam_point((cell + vec2(0.5 - off, 0.5)) / small, boost).r, ntsc_cam_point((cell + 0.5) / small, boost).g, ntsc_cam_point((cell + vec2(0.5 + off, 0.5)) / small, boost).b);
+	return mix(value, taken, share);
+}
+
+#endif
+
 #if defined(NTSC_CAM_MOSAIC) || defined(NTSC_CAM_LINES) || defined(NTSC_CAM_WEAVE)
 // the picture as the sensor reads it, or the one of the frame before (`earlier`: the fields of an interlaced camera, a picture the front end keeps)
 vec3 ntsc_cam_plain(vec2 at, bool earlier) {
@@ -130,6 +165,16 @@ vec3 ntsc_cam_weave(vec2 at) {
 #elif defined(NTSC_CAM_LINES)
 #undef NTSC_RAW
 #define NTSC_RAW(at) ntsc_cam_lines(at, false)
+#elif defined(NTSC_CAM_ALIAS)
+#undef NTSC_RAW
+#define NTSC_RAW(at) ntsc_cam_alias_with(at, true)
+#endif
+
+#ifdef NTSC_CAM_ALIAS
+// the meter looks at the picture the way the capture picture would average it: a grid of 3 x 3 points on the aliased picture would hit the extremes of a busy one and meter another exposure
+#define NTSC_METER(at) textureLod(source_texture, at, max(0.0, log2(float(textureSize(source_texture, 0).x) / max(1.0, ntsc_cam_c(0)))) ).rgb
+#else
+#define NTSC_METER(at) NTSC_RAW(at)
 #endif
 
 float ntsc_cam_linear(float code) {
@@ -163,7 +208,7 @@ vec4 ntsc_cam_solve_n(out float grain, out float sensor_out) {
 		for (int j = 0; j < 3; j++) {
 			for (int i = 0; i < 3; i++) {
 				vec2 at = (vec2(float(i), float(j)) + 0.5) / 3.0;
-				vec3 code = floor(clamp(NTSC_RAW(at), 0.0, 1.0) * 255.0 + 0.5);
+				vec3 code = floor(clamp(NTSC_METER(at), 0.0, 1.0) * 255.0 + 0.5);
 				vec2 d = at * 2.0 - 1.0;
 				float weight = max(0.15, 1.0 - 0.6 * dot(d, d));
 				for (int k = 0; k < 3; k++) {
