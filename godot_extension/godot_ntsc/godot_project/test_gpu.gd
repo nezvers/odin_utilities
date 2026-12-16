@@ -190,6 +190,32 @@ func _carried_errors() -> void:
 		else:
 			check(to_new < 1.0, "a keyframe that arrives shows the new picture")
 	material.albedo_texture = first
+	# a hold from code: no keyframes at all, the picture of frame 30 stays while the source changes, until a whole picture arrives at frame 34
+	_look.overrides = codec.merged({"compression_keyframes": 0.0}, true)
+	_look.forget_frames()
+	_look.process_image(plain, 29)
+	await _at(29)
+	_look.hold_datamosh(30)
+	_look.release_datamosh(34)
+	_look.process_image(plain, 30)
+	var base := await _at(30)
+	material.albedo_texture = flipped
+	var smeared: Image
+	var worst_held := 0.0
+	for frame in [31, 32, 33]:
+		smeared = await _at(frame)
+		worst_held = maxf(worst_held, _against_exact(turned, frame, smeared))
+	var whole := await _at(34)
+	var to_base := _difference(smeared, base)
+	var to_turned := _difference(smeared, turned)
+	var released := _against_exact(turned, 34, whole)
+	smeared.save_png(_out + "hold.png")
+	print("%-20s from the exact effect %5.2f, to the held picture %5.2f, to the source %5.2f, released from the exact effect %5.2f" % ["hold", worst_held, to_base, to_turned, released])
+	check(worst_held < 2.0, "a hold: the exact effect (%.2f)" % worst_held)
+	check(to_base < to_turned * 0.5, "a hold keeps the picture of its first frame")
+	check(released < 1.0, "a whole picture ends the hold (%.2f)" % released)
+	_look.clear_datamosh()
+	material.albedo_texture = first
 	# added motion: a pan of 8 pixels a frame (half of a fortieth of the width) that nothing corrects until the next keyframe
 	_look.overrides = codec.merged({"compression_mosh_motion": 1, "compression_mosh_speed": 0.5})
 	_look.forget_frames()

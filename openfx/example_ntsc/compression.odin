@@ -57,6 +57,9 @@ Compression :: struct {
     key_frame: bool,                // this frame is a keyframe of the stream: it arrives whole, so no block of it is lost (set by the plug-in from the frame number, not a control)
     keyframes: f32,                 // seconds between keyframes (0: every frame is coded alone); acts through MoshReplay, which the plug-in runs
     datamosh: f32,                  // the chance that a keyframe is thrown away
+    hold: bool,                     // the decoder is told to hold (set by a host from code, not a control): from the frame `hold_from` on it shows its picture of that frame dragged along by the motion of the source, whole pictures or not
+    hold_from: int,                 // the frame whose picture is the smear buffer (it is shown as it is)
+    hold_until: int,                // the frame a whole picture arrives again (0: the hold goes on)
     motion: MoshMotion,             // motion the decoder is told about that never happened
     motion_speed: f32,              // -1 .. 1
     reuse: bool,                    // a render of the next frame builds on the last one (see MoshCache)

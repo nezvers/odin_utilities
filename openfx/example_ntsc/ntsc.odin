@@ -465,7 +465,7 @@ sourceRate :: proc(effect: ofx.OfxImageEffectHandle) -> f64 {
 // Whether the compression has errors that persist from frame to frame (so the replay of the frames since the keyframe is needed)
 moshWanted :: proc(comp: Compression, interval: int) -> bool {
     lost: bool = comp.loss > 0 && comp.concealment == .LAST_PICTURE
-    return comp.enabled && interval > 0 && (comp.datamosh > 0 || (comp.motion != .NONE && comp.motion_speed != 0) || lost)
+    return comp.enabled && ((interval > 0 && (comp.datamosh > 0 || (comp.motion != .NONE && comp.motion_speed != 0) || lost)) || comp.hold)
 }
 
 // Whether the encoder of Video 1 needs its picture at the frame before (blocks that did not change are not sent); the replay of the keyframes of the decoder uses the same planes, so it wins

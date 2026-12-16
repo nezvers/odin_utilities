@@ -73,7 +73,7 @@ func _rebuild() -> void:
 		var block := sample.size() > 68 and sample[0] < 0.5
 		var rated := sample.size() > 68 and (sample[60] > 0.0 or sample[61] > 0.0)
 		_codec = block and not rated
-		if block and codec_tier == 1 and source != null and sample[1] <= 16.0 and sample[4] <= 4.0 and sample[64] <= 0.0 and sample[67] <= 0.0 and (sample[9] <= 0.0 or sample[8] < 2.5) and is_inside_tree():
+		if block and codec_tier == 1 and source != null and sample[1] <= 16.0 and sample[4] <= 4.0 and sample[64] == 0.0 and sample[67] <= 0.0 and (sample[9] <= 0.0 or sample[8] < 2.5) and is_inside_tree():
 			_make_pass(defines.has("NTSC_CAMERA"), look.capture_data(Vector2i(640, 480), 0)[16] > 0.0, sample[5] > 0.5, sample[7] > 0.0, int(sample[4]), sample[15] > 0.0, int(sample[8]) if sample[9] > 0.0 else -1, rated, sample[60] > 0.0)
 			_camera = false
 			_codec = false

@@ -116,6 +116,7 @@ func processor() -> Object:
 	if _dirty:
 		_dirty = false
 		_apply(_processor, _settings())
+		_processor.set_hold(_hold_from, _hold_until)
 	return _processor
 
 
@@ -165,6 +166,48 @@ func stage_defines() -> PackedStringArray:
 				defines.append("NTSC_GLOW")
 	_lock.unlock()
 	return defines
+
+
+## Datamosh by hand: the decoder holds from `from_frame` (default: now). The picture of that frame stays as the smear buffer, every frame after it only moves it along with the motion of
+## the source (no keyframe cleans it), until `release_datamosh` makes a whole picture arrive again. Needs the compression stage; the compositor draws it (the screen shader has no frame
+## history and shows the picture without it). `process_image` shows it too, on the frames given in order.
+func hold_datamosh(from_frame: int = -1) -> void:
+	_hold_from = current_frame() if from_frame < 0 else from_frame
+	_hold_until = 0
+	_apply_hold()
+
+
+## Ends the hold at `at_frame` (default: now): that frame is a whole picture. Frames before it keep the smear when asked again.
+func release_datamosh(at_frame: int = -1) -> void:
+	if _hold_from < 0:
+		return
+	_hold_until = maxi(current_frame() if at_frame < 0 else at_frame, _hold_from + 1)
+	_apply_hold()
+
+
+## Forgets the hold and its release.
+func clear_datamosh() -> void:
+	_hold_from = -1
+	_hold_until = 0
+	_apply_hold()
+
+
+## Whether the decoder is held at `at_frame` (default: now).
+func is_datamosh_held(at_frame: int = -1) -> bool:
+	var now := current_frame() if at_frame < 0 else at_frame
+	return _hold_from >= 0 and now >= _hold_from and (_hold_until <= 0 or now < _hold_until)
+
+
+var _hold_from := -1
+var _hold_until := 0
+
+
+func _apply_hold() -> void:
+	_lock.lock()
+	var p := processor()
+	if p != null:
+		p.set_hold(_hold_from, _hold_until)
+	_lock.unlock()
 
 
 ## The frame to draw now.
@@ -259,7 +302,7 @@ func _request(image: Image, at_frame: int, threads: int) -> Dictionary:
 			push_error("NtscLook: the extension is not loaded")
 			return {}
 		_exact = ClassDB.instantiate(&"NtscProcessor")
-	var request := {"source": image.duplicate(), "frame": at_frame, "threads": threads, "rate": frames_per_second, "settings": _settings(), "forget": _forget}
+	var request := {"source": image.duplicate(), "frame": at_frame, "threads": threads, "rate": frames_per_second, "settings": _settings(), "forget": _forget, "hold": [_hold_from, _hold_until]}
 	_forget = false
 	return request
 
@@ -275,6 +318,7 @@ func _make_exact(request: Dictionary) -> Image:
 	if request.settings != _exact_settings:
 		_exact_settings = request.settings
 		_apply(_exact, _exact_settings)
+	_exact.set_hold(request.hold[0], request.hold[1])
 	_exact.set_threads(request.threads)
 	var bytes: PackedByteArray = _exact.process(source.get_data(), source.get_width(), source.get_height(), request.frame, request.rate)
 	_exact_lock.unlock()

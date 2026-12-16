@@ -60,6 +60,9 @@ Processor :: struct {
     storage, small_storage, row: []f32,
     workspace, small: ntsc.Workspace,
     history: History,                   // the pictures given before (history.odin)
+    // the datamosh hold of the game (ProcessorSetHold): not a control, so a look and a reset leave it alone
+    hold: bool,
+    hold_from, hold_until: int,
 }
 
 ProcessorInit :: proc(processor: ^Processor, threads: int = 4) {
@@ -206,7 +209,16 @@ ProcessorSettings :: proc(processor: ^Processor) -> ^ntsc.Settings {
         processor.dirty = false
         processor.signals = {}
     }
+    processor.settings.compression.hold, processor.settings.compression.hold_from, processor.settings.compression.hold_until = processor.hold, processor.hold_from, processor.hold_until
     return &processor.settings
+}
+
+// The decoder holds from `from` on: it shows the picture of that frame dragged by the motion of the frames after it, until a whole picture arrives at `until` (0: it goes on). `from` below 0
+// ends it. The history of the frames is kept while it is on.
+ProcessorSetHold :: proc(processor: ^Processor, from, until: int) {
+    processor.hold = from >= 0
+    processor.hold_from = max(from, 0)
+    processor.hold_until = until if until > from else 0
 }
 
 // The exact effect on a picture of RGBA bytes (sRGB, rows from the top), in place; alpha is kept. `frame` moves the noise, the tape and the television.
@@ -295,7 +307,7 @@ ProcessorProcess :: proc(processor: ^Processor, rgba: []u8, width, height, frame
             planes: ntsc.MoshPlanes = workspace.mosh
             frame_mul: int = 2 if interleaved else 1
             if ntsc.MoshReplay(temporal.comp, temporal.interval, frame, width, height, &planes, workspace.scratch, workspace.previous, seed, frame_mul, sourceLoad, &at, runner,
-                               &history.mosh, HistoryKey(&processor.values, frame_mul)) {
+                               &history.mosh, HistoryKey(&processor.values, frame_mul, settings.compression)) {
                 workspace.mosh = planes
                 workspace.mosh.active = true
             }
@@ -540,7 +552,7 @@ ProcessorCompression :: proc(processor: ^Processor, width, height, frame: int, o
 processorCompressionAt :: proc(compression: ntsc.Compression, frame: int, source_rate: f32) -> (comp: ntsc.Compression, interval: int) {
     comp = compression
     interval = ntsc.MoshInterval(comp.keyframes, f64(source_rate))
-    comp.key_frame = ntsc.MoshIsKeyFrame(interval, frame)
+    comp.key_frame = ntsc.MoshIsKeyFrame(interval, frame) || (comp.hold && comp.hold_until == frame)
     comp.buffer_frames = ntsc.rateBufferFrames(comp.buffer, source_rate, interval)
     return
 }
