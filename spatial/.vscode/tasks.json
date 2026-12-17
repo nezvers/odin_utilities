@@ -1,0 +1,86 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "Test All Pieces",
+            "type": "shell",
+            "command": "odin test geometry2d -strict-style -vet && odin test quadtree -strict-style -vet && odin test grid_collision2d -strict-style -vet",
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "group": "test"
+        },
+        {
+            "label": "Check All Pieces",
+            "type": "shell",
+            "command": "odin check geometry2d -no-entry-point -strict-style -vet && odin check quadtree -no-entry-point -strict-style -vet && odin check grid_collision2d -no-entry-point -strict-style -vet",
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "group": "build"
+        },
+        {
+            "label": "Run geometry2d/demo_raylib",
+            "type": "shell",
+            "command": "odin run geometry2d/demo_raylib -strict-style -vet",
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "group": "none"
+        },
+        {
+            "label": "Run geometry2d/demo_karl2d",
+            "type": "shell",
+            "command": "odin run geometry2d/demo_karl2d -strict-style -vet",
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "group": "none"
+        },
+        {
+            "label": "Run grid_collision2d/demo_raylib",
+            "type": "shell",
+            "command": "odin run grid_collision2d/demo_raylib -strict-style -vet",
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "group": "none"
+        },
+        {
+            "label": "Run grid_collision2d/demo_karl2d",
+            "type": "shell",
+            "command": "odin run grid_collision2d/demo_karl2d -strict-style -vet",
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "group": "none"
+        },
+        {
+            "label": "Run quadtree/demo_raylib",
+            "type": "shell",
+            "command": "odin run quadtree/demo_raylib -strict-style -vet",
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "group": "none"
+        },
+        {
+            "label": "Run quadtree/demo_karl2d",
+            "type": "shell",
+            "command": "odin run quadtree/demo_karl2d -strict-style -vet",
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "group": "none"
+        },
+        {
+            "label": "Run quadtree/tool/bench",
+            "type": "shell",
+            "command": "odin run quadtree/tool/bench -o:speed -strict-style -vet",
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "group": "none"
+        }
+    ]
+}
