@@ -38,6 +38,10 @@ hit, got := bsp3d.BspRaycast(&tree, origin, direction, 100)
 | `BspVisit` | every triangle piece near to far from a viewpoint, or far to near for the painter's order |
 | `BspTriangleCount`, `BspNodeCount` | sizes |
 
+## Demos
+
+`sight` (a top view, rays from the mouse and the height of the rays), `slide` (a sphere follows the mouse and slides along the surfaces, a height slider) and `capsule` (a character capsule with sliders for the height of its feet and the length of its body: boxes outside its height range are passed over, the others stop it and it slides along them).
+
 ## Measured
 
 `odin run tool/bench -o:speed`, 5000 queries on a field of boxes (points against a loop over the boxes' planes, rays of length 30 against a loop with `RaycastTriangle`, sweeps of radius 0.5 along 4 units against a loop with `geometry3d.SweepSphereTriangle` / `SweepCapsuleTriangle`, the capsule 1.5 long; the sweep loops are timed on 500 queries and scaled):
