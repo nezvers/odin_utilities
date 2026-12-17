@@ -50,7 +50,14 @@ A loose octree: a box is stored in exactly one node, the deepest whose cell is a
 | 10 000 | 0.38 ms | 5.3 / 18.2 ms | 14.7 / 31.8 ms |
 | 100 000 | 4.6 ms | 7.1 / 160.6 ms | 24.6 / 183.7 ms |
 
-Below a couple of thousand boxes a plain loop is as fast.
+Below a couple of thousand boxes a plain loop is as fast. The same scenes in a [grid_collision3d](../grid_collision3d/README.md) grid (cells 3 wide, same queries, equal counts; the bench prints both) are faster still on a uniform scene:
+
+| Boxes | grid build | grid box queries | grid rays (nearest) |
+|---|---|---|---|
+| 1 000 | 0.03 ms | 0.8 ms | 1.0 ms |
+| 10 000 | 0.24 ms | 1.0 ms | 1.4 ms |
+
+(the grid's handle map holds 65 535 colliders at most, so 100 000 was not run). Pick the octree when sizes and density vary a lot (one cell size would not fit), the world has no fixed extent, or boxes are many times larger than the others; pick the grid when the scene is roughly uniform and you tune the cell size.
 
 ## Known limits
 - Immediate only: no retained tree with move and remove, no chunked world (the quadtree has both).

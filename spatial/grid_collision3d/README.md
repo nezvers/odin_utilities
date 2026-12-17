@@ -35,4 +35,5 @@ result, _ := grid_collision3d.GridMapMoveAndSlide(&grid, handle, {0.2, -0.1, 0},
 - Colliders that stick out of the grid sit in the border cells: a ray that starts outside the grid only sees what the grid's own box holds, so keep colliders inside it when rays matter.
 - `GridMapMoveAndSlide` resolves one axis at a time in the order x, y, z: no slopes, no rotation, no continuous collision beyond the step splitting. A collider larger than a cell fills many handles.
 - A cell holds `N` handles at most; when one is full the add or move fails (and the mover stays where it was).
-- Not benchmarked against the octree yet.
+- A `Handle32` has a 16 bit index: at most 65 535 colliders per grid (the same in `grid_collision2d`).
+- Against the octree on uniform scenes of 1 000 and 10 000 boxes the grid built and queried 3 to 8 times faster (table in the [octree README](../octree/README.md)); it needs a cell size that fits the scene.
