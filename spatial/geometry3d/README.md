@@ -6,6 +6,7 @@ Run from this folder (`cd spatial/geometry3d`); the commands for checking the wh
 
 ```sh
 odin test . -strict-style -vet            # tests
+odin run tool/bench -o:speed              # ns per sweep call
 odin run demo_raylib                      # demo on raylib
 odin run demo_karl2d                      # the same demo on Karl2D (needs the Karl2D fork next to the libraries)
 odin test demo_common -strict-style -vet  # demo script, headless
@@ -23,11 +24,11 @@ Shapes and queries in 3D, on plain `[3]f32` vectors (`vec3`) and `core:math/lina
 |---|---|
 | Closest point of a shape to a point | `ClosestLinePoint`, `ClosestPlanePoint`, `ClosestSpherePoint`, `ClosestBoxPoint`, `ClosestCapsulePoint`, `ClosestTrianglePoint`; `ClosestLineLine` (both points and the squared distance) |
 | Contains | points in a sphere, box, capsule, triangle, line, plane; box, sphere and sphere in box and the other way |
-| Overlaps (touching counts) | sphere/sphere, box/box, sphere/box, sphere/plane, box/plane, sphere/triangle, box/triangle (separating axes), triangle/plane, capsule/sphere, capsule/capsule, capsule/box, capsule/obb, capsule/triangle, capsule/plane, triangle/triangle (separating axes, also in one plane), line/sphere, line/plane, line/box |
+| Overlaps (touching counts) | sphere/sphere, box/box, sphere/box, sphere/plane, box/plane, sphere/triangle, box/triangle (separating axes), triangle/plane, capsule/sphere, capsule/capsule, capsule/box, capsule/obb, capsule/triangle, capsule/plane, triangle/triangle (separating axes, also in one plane), obb/triangle (`OverlapsObbTriangle`), line/sphere, line/plane, line/box |
 | Raycast (nearest hit within `max_distance`) | plane, sphere, box (slab), triangle (both faces), capsule; `RaycastSpheres` over a slice |
 | Penetration (push the second shape out) | sphere/sphere, sphere/box, box/box |
 | Oriented box (`obb.odin`) | `ObbToLocal`, `ObbToWorld`, `ObbBounds`, `ObbCorners`, `ClosestObbPoint`, `ContainsObbPoint`, `RaycastObb`, `OverlapsSphereObb`, `OverlapsObbObb` (15 separating axes), `PenetrationSphereObb`, `PenetrationObbObb` |
-| Sweep (a moving shape against a still one, first contact, `t` is the fraction of `delta`) | `SweepSphereSphere`, `SweepSphereCapsule`, `SweepSpherePlane`, `SweepSphereBox`, `SweepSphereTriangle`, `SweepSphereObb`, `SweepBoxBox`; the same for a moving capsule: `SweepCapsuleSphere`, `SweepCapsuleCapsule`, `SweepCapsulePlane`, `SweepCapsuleBox`, `SweepCapsuleTriangle`, `SweepCapsuleObb` |
+| Sweep (a moving shape against a still one, first contact, `t` is the fraction of `delta`) | `SweepSphereSphere`, `SweepSphereCapsule`, `SweepSpherePlane`, `SweepSphereBox`, `SweepSphereTriangle`, `SweepSphereObb`, `SweepBoxBox`; the same for a moving capsule: `SweepCapsuleSphere`, `SweepCapsuleCapsule`, `SweepCapsulePlane`, `SweepCapsuleBox`, `SweepCapsuleTriangle`, `SweepCapsuleObb`; solids against solids: `SweepObbObb`, `SweepObbBox`, `SweepObbTriangle`, `SweepTriangleObb`, `SweepTriangleTriangle` |
 | Frustum (view volume, normals inward) | `FrustumFromCamera`, `FrustumFromViewProjection` (a matrix, OpenGL or 0 to 1 depth), `ContainsFrustumPoint`, `OverlapsFrustumSphere`, `OverlapsFrustumBox` (conservative at the corners: for culling) |
 | Helpers | `RayMake`, `RayAt`, `PlaneFromPoints`, `PlaneFromPointNormal`, `PlaneDistance`, `TriangleNormal`, `TriangleBounds`, `Box*`, `SphereBounds`, `CapsuleBounds`, `BoxCorners` |
 
@@ -40,6 +41,24 @@ A ray that starts inside a solid hits at t = 0 with the normal against the ray. 
 `rays`: a top view of a small scene; a fan of rays at an adjustable height shows what each ray hits and the normal there.
 
 ## Known limits
-- Sweeps move spheres, capsules and one axis aligned box against a box, not oriented boxes or triangles; a capsule that starts overlapping gets an approximate normal (nearest end or edge); `PenetrationObbObb` gives the push out along one axis, no contact points.
+- Sweeps move spheres, capsules, oriented boxes and triangles; no rotation during the move. A capsule that starts overlapping gets an approximate normal (nearest end or edge), a pair with a triangle that starts touching gets the triangle's face normal; `PenetrationObbObb` gives the push out along one axis, no contact points.
 - Directions of rays and normals of planes must be unit length (`RayMake`, `PlaneFromPoints` make them).
 - `f32` only; a ray starting very far from a small shape loses precision.
+
+## Sweep cost
+
+`odin run tool/bench -o:speed`, ns per call on one core of the development PC; "far" is a pair whose bounds the move does not reach (a box test rejects it first, most broad phase candidates are like that):
+
+| Sweep | meets | far |
+|---|---|---|
+| sphere / box | 46 | 33 |
+| sphere / triangle | 162 | 34 |
+| capsule / box | 780 | 33 |
+| capsule / triangle | 480 | 36 |
+| capsule / capsule | 200 | 47 |
+| axis aligned box / box | 33 | 32 |
+| obb / obb | 600 | 53 |
+| obb / triangle | 360 | 55 |
+| triangle / triangle | 230 | 65 |
+
+The first versions took 1 560 (capsule / box), 14 200 (obb / obb) and 3 780 (obb / triangle) ns: the box reject, skipping the capsules of a radius 0 edge pair and skipping edges the move cannot reach before the best contact gave the rest.
