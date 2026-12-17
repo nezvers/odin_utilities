@@ -21,6 +21,9 @@ LEAF_SOLID :: i32(-2)
 // Points closer than this to a cutting line count as on it
 EPSILON :: f32(1e-4)
 
+// Walls shorter than this are dropped by the build (no line, blocks nothing)
+MIN_LENGTH :: f32(1e-6)
+
 // The walls the cell of the node is cut by: `first`..`first + count` of the tree's pieces lie on the node's line (the first of them gives the line)
 @(private)
 Node :: struct {
@@ -55,8 +58,16 @@ BspBuild :: proc(tree: ^Bsp2($S, $N), walls: []Wall, scratch: []Wall) -> bool {
     if len(walls) > len(scratch) {
         return false
     }
-    copy(scratch, walls)
-    root, ok := buildNode(tree, scratch, 0, len(walls), len(walls), true)
+    // a wall shorter than MIN_LENGTH has no line (its direction is rounding) and blocks nothing: it is left out, else it could be chosen as a splitter and stop the build
+    count: int
+    for w in walls {
+        d: Vec2 = w.b - w.a
+        if d.x * d.x + d.y * d.y < MIN_LENGTH * MIN_LENGTH { continue }
+        scratch[count] = w
+        count += 1
+    }
+    if count == 0 { return true }
+    root, ok := buildNode(tree, scratch, 0, count, count, true)
     if !ok {
         tree.wall_count, tree.node_count = 0, 0
         tree.root = LEAF_EMPTY
@@ -204,11 +215,16 @@ chooseSplitter :: proc(list: []Wall) -> int {
 buildNode :: proc(tree: ^Bsp2($S, $N), scratch: []Wall, from, to, free: int, front_side: bool) -> (ref: i32, ok: bool) {
     if to == from { return LEAF_EMPTY if front_side else LEAF_SOLID, true }
     if int(tree.node_count) >= int(N) { return 0, false }
-    splitter: Wall = scratch[from + chooseSplitter(scratch[from:to])]
+    split_at: int = from + chooseSplitter(scratch[from:to])
+    splitter: Wall = scratch[split_at]
     n: Vec2 = WallNormal(splitter)
     index: i32 = tree.node_count
     tree.node_count += 1
-    tree.nodes[index] = {first = tree.wall_count, count = 0, front = LEAF_EMPTY, back = LEAF_SOLID}
+    // the node's line is that of its first stored piece, so the splitter goes first: a hair of a neighbour's wall that lands on the line (within EPSILON) must not define it
+    if int(tree.wall_count) >= int(S) { return 0, false }
+    tree.walls[tree.wall_count] = splitter
+    tree.nodes[index] = {first = tree.wall_count, count = 1, front = LEAF_EMPTY, back = LEAF_SOLID}
+    tree.wall_count += 1
     front_count, back_count: int
     for i in from ..< to {
         kind, _, _ := classify(scratch[i], splitter, n)
@@ -228,6 +244,7 @@ buildNode :: proc(tree: ^Bsp2($S, $N), scratch: []Wall, from, to, free: int, fro
         kind, front, back := classify(scratch[i], splitter, n)
         switch kind {
         case .ON:
+            if i == split_at { continue }
             if int(tree.wall_count) >= int(S) { return 0, false }
             tree.walls[tree.wall_count] = scratch[i]
             tree.wall_count += 1
