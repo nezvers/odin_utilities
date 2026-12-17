@@ -120,6 +120,9 @@ spacetimedb/module/example/basic
 spacetimedb/module/example/rich
 spacetimedb/session
 spacetimedb/tunnel
+spatial/geometry3d
+spatial/geometry3d/demo_common
+spatial/geometry3d/demo_karl2d
 spatial/grid_collision2d
 spatial/grid_collision2d/demo_common
 spatial/grid_collision2d/demo_karl2d
