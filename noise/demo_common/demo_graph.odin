@@ -38,9 +38,11 @@ add_kind: int
 add_open: bool
 
 // What the mouse is doing
-Drag :: enum {NONE, MOVE, CONNECT, CONNECT_REVERSE, PAN}
+Drag :: enum {NONE, MOVE, CONNECT, CONNECT_REVERSE, PAN, BOX_SELECT}
 drag: Drag
 drag_node: i32
+marked: [MAX_NODES]bool   // the group: boxes picked with a frame (Shift + drag) or Shift + click; without a group the selected box is the group
+box_start: kit.Vec2
 drag_row: int       // the input row a reverse connection started from
 drag_grab: kit.Vec2
 pan: kit.Vec2    // positions are in the graph's space, the canvas shows it moved by this
@@ -92,6 +94,7 @@ init :: proc(ctx: ^kit.Context) {
     setLookup(&tree, fbm, "Source", perlin)
     output, selected = fbm, fbm
     drag = .NONE
+    marked = {}
     status = "drag from a round port on the right of a box to a port on the left of another, drag the empty canvas to move the view, Delete removes a box"
     layout()
     texture = {}
@@ -121,6 +124,7 @@ restore :: proc(state: ^Snapshot) {
     for i in 0 ..< state.count { tree.nodes[i] = state.nodes[i] }
     positions = state.positions
     output, selected = state.output, state.selected
+    marked = {}
     dirty = true
 }
 
@@ -162,17 +166,45 @@ redo :: proc() {
     status = "redone"
 }
 
+// The boxes an action works on: the group, or the selected box alone
+inGroup :: proc(id: int) -> bool {
+    for m in 0 ..< tree.count { if marked[m] { return marked[id] } }
+    return i32(id) == selected
+}
+
+// Copies of the group (or the selected box), the wires inside the group copied with it, wires from outside it pointing at the same sources
 duplicateSelected :: proc() {
-    if selected == noise.NONE { return }
-    id: i32 = noise.NoiseNew(&tree, tree.nodes[selected].kind)
-    if id == noise.NONE {
+    copy_of: [MAX_NODES]i32
+    members: int
+    for i in 0 ..< tree.count { if inGroup(i) { members += 1 } }
+    if members == 0 { return }
+    if tree.count + members > MAX_NODES {
         status = "the tree is full"
         return
     }
-    // the same numbers and the same sources (a source can feed several boxes)
-    tree.nodes[id] = tree.nodes[selected]
-    positions[id] = positions[selected] + {24, 24}
-    selected = id
+    first_new: int = tree.count
+    for i in 0 ..< first_new {
+        copy_of[i] = noise.NONE
+        if !inGroup(i) { continue }
+        id: i32 = noise.NoiseNew(&tree, tree.nodes[i].kind)
+        tree.nodes[id] = tree.nodes[i]
+        positions[id] = positions[i] + {24, 24}
+        copy_of[i] = id
+    }
+    for n in first_new ..< tree.count {
+        node: ^noise.Node = &tree.nodes[n]
+        for r in 0 ..< len(node.lookups) {
+            if node.lookups[r] != noise.NONE && copy_of[node.lookups[r]] != noise.NONE { node.lookups[r] = copy_of[node.lookups[r]] }
+        }
+        for h in 0 ..< len(node.hybrids) {
+            if node.hybrids[h].node != noise.NONE && copy_of[node.hybrids[h].node] != noise.NONE { node.hybrids[h].node = copy_of[node.hybrids[h].node] }
+        }
+    }
+    // the copies become the group
+    marked = {}
+    if members > 1 { for n in first_new ..< tree.count { marked[n] = true } }
+    if selected != noise.NONE && copy_of[selected] != noise.NONE { selected = copy_of[selected] } else { selected = i32(first_new) }
+    status = fmt.tprintf("%d copied", members)
     edited, dirty = true, true
 }
 
@@ -274,13 +306,30 @@ layout :: proc() {
 // ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 // editing
 
-removeSelected :: proc() {
-    if selected == noise.NONE { return }
-    removed: i32 = selected
+// Takes one box out: the boxes after it shift down, so the positions and the marks do too
+removeNode :: proc(removed: i32) {
     noise.NoiseRemove(&tree, removed)
-    for i in int(removed) ..< tree.count { positions[i] = positions[i + 1] }
+    for i in int(removed) ..< tree.count {
+        positions[i] = positions[i + 1]
+        marked[i] = marked[i + 1]
+    }
+    marked[tree.count] = false
     if output == removed { output = noise.NONE } else if output > removed { output -= 1 }
+    if selected == removed { selected = noise.NONE } else if selected > removed { selected -= 1 }
+}
+
+removeSelected :: proc() {
+    doomed: [MAX_NODES]bool
+    any: bool
+    for i in 0 ..< tree.count {
+        doomed[i] = inGroup(i)
+        any |= doomed[i]
+    }
+    if !any { return }
+    // from the last, so the numbers of the boxes still to go do not move
+    for i := tree.count - 1; i >= 0; i -= 1 { if doomed[i] { removeNode(i32(i)) } }
     selected = noise.NONE
+    marked = {}
     dirty, edited = true, true
 }
 
@@ -331,6 +380,7 @@ loadText :: proc(text: string) {
         return
     }
     output, selected = root, root
+    marked = {}
     layout()
     status = fmt.tprintf("%d nodes read", tree.count)
     dirty, edited = true, true
@@ -369,11 +419,22 @@ render :: proc(ctx: ^kit.Context) {
     dirty = false
 }
 
+anyMarked :: proc() -> bool {
+    for i in 0 ..< tree.count { if marked[i] { return true } }
+    return false
+}
+
+// The rectangle between two corners, whichever way it was dragged
+frameRect :: proc(a, b: kit.Vec2) -> kit.Rect {
+    return {min(a.x, b.x), min(a.y, b.y), abs(a.x - b.x), abs(a.y - b.y)}
+}
+
 update :: proc(ctx: ^kit.Context) {
     mouse: kit.Vec2 = ctx.input.mouse_position
     in_minimap: bool = kit.PointInRect(mouse, MINIMAP)
     in_canvas: bool = kit.PointInRect(mouse, CANVAS) && !ctx.ui_hover && !add_open && !in_minimap
-    if in_minimap && kit.MouseDown(&ctx.input) && !add_open && drag == .NONE || drag == .PAN && in_minimap && false { minimapMove(mouse) }
+    if in_minimap && kit.MouseDown(&ctx.input) && !add_open && drag == .NONE { minimapMove(mouse) }
+    shift: bool = kit.ShiftDown(&ctx.input)
     if kit.MousePressed(&ctx.input) && in_canvas {
         if from, ok := hitOutput(mouse); ok {
             drag, drag_node = .CONNECT, from
@@ -389,28 +450,55 @@ update :: proc(ctx: ^kit.Context) {
                 drag, drag_node, drag_row = .CONNECT_REVERSE, to, row
             }
         } else if box, found := hitBox(mouse); found {
+            if shift {
+                // Shift + click adds the box to the group or takes it out
+                if !anyMarked() && selected != noise.NONE { marked[selected] = true }
+                marked[box] = !marked[box]
+            } else if !marked[box] {
+                marked = {}
+            }
             selected = box
             drag, drag_node = .MOVE, box
             drag_grab = mouse - positions[box] - pan
             dirty = true
         } else {
-            // the empty canvas: a click lets go of the selection, a drag moves the view
-            selected = noise.NONE
-            drag, drag_grab = .PAN, mouse - pan
+            // the empty canvas: a click lets go of the selection, a drag moves the view, Shift + drag draws a frame that picks the boxes in it
+            if shift {
+                drag, box_start = .BOX_SELECT, mouse
+            } else {
+                selected = noise.NONE
+                marked = {}
+                drag, drag_grab = .PAN, mouse - pan
+            }
             dirty = true
         }
     }
     if drag == .PAN && kit.MouseDown(&ctx.input) { pan = mouse - drag_grab }
     if drag == .MOVE && kit.MouseDown(&ctx.input) {
         moved: kit.Vec2 = mouse - drag_grab - pan
-        if moved != positions[drag_node] { edited = true }
-        positions[drag_node] = moved
+        by: kit.Vec2 = moved - positions[drag_node]
+        if by != {} { edited = true }
+        if marked[drag_node] {
+            for i in 0 ..< tree.count { if marked[i] { positions[i] += by } }
+        } else {
+            positions[drag_node] = moved
+        }
     }
     if kit.MouseReleased(&ctx.input) {
         if drag == .CONNECT {
             if to, row, hit := hitInput(mouse, drag_node); hit { connect(drag_node, to, row) }
         } else if drag == .CONNECT_REVERSE {
             if from, hit := hitOutput(mouse); hit && from != drag_node { connect(from, drag_node, drag_row) }
+        }
+        if drag == .BOX_SELECT {
+            frame: kit.Rect = frameRect(box_start, mouse)
+            marked = {}
+            for i in 0 ..< tree.count {
+                rect: kit.Rect = nodeRect(i32(i))
+                marked[i] = rect.x < frame.x + frame.z && frame.x < rect.x + rect.z && rect.y < frame.y + frame.w && frame.y < rect.y + rect.w
+            }
+            if anyMarked() { selected = noise.NONE; for i in 0 ..< tree.count { if marked[i] { selected = i32(i); break } } }
+            dirty = true
         }
         drag = .NONE
     }
@@ -470,7 +558,7 @@ drawGraph :: proc(ctx: ^kit.Context) {
         kit.DrawRect(ctx, rect, {250, 250, 252, 255})
         kit.DrawRect(ctx, {rect.x, rect.y, rect.z, HEADER}, {70, 80, 105, 255} if id != output else {40, 120, 80, 255})
         kit.DrawText(ctx, info.name, {rect.x + 8, rect.y + 4}, 16, kit.WHITE)
-        kit.DrawRectOutline(ctx, rect, 3 if id == selected else 1, kit.BLUE if id == selected else kit.DARK_GRAY)
+        kit.DrawRectOutline(ctx, rect, 3 if id == selected || marked[i] else 1, kit.ORANGE if marked[i] else kit.BLUE if id == selected else kit.DARK_GRAY)
         for r in 0 ..< rowCountOfInputs(id) {
             port: kit.Vec2 = inputPort(id, r)
             connected: bool = rowSource(id, r) != noise.NONE
@@ -479,6 +567,7 @@ drawGraph :: proc(ctx: ^kit.Context) {
         }
         kit.DrawCircle(ctx, outputPort(id), 6, kit.GREEN if id == output else kit.DARK_BLUE)
     }
+    if drag == .BOX_SELECT { kit.DrawRectOutline(ctx, frameRect(box_start, ctx.input.mouse_position), 1, kit.ORANGE) }
     kit.ClipEnd(ctx)
     kit.DrawRectOutline(ctx, CANVAS, 1, kit.DARK_GRAY)
     drawMinimap(ctx)
@@ -636,6 +725,18 @@ rules: []kit.Step = {
 script: []kit.Step = {
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return tree.count == 2 && output == 1 }, "the graph starts with a Perlin and a fractal"),
+    // Shift + drag on the empty canvas picks both boxes, Duplicate copies them with the wire between them, Undo takes the copies away
+    kit.KeyDownStep(.LEFT_SHIFT),
+    kit.Drag({5, 300}, {450, 45}, 6),
+    kit.KeyUpStep(.LEFT_SHIFT),
+    kit.Wait(1),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return marked[0] && marked[1] }, "a frame picks the boxes in it"),
+    kit.Click({1110, 20}),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return tree.count == 4 && tree.nodes[3].lookups[0] == 2 }, "Duplicate copies the group and the wire inside it"),
+    kit.Click({935, 20}),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return tree.count == 2 && !marked[0] }, "Undo takes the copies away"),
     kit.Click({295, 20}),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return tree.count == 3 }, "Add makes a box"),
     kit.Wait(1),
