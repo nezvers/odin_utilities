@@ -953,6 +953,10 @@ BROWSER_CHECKS := [?]BrowserCheck{
     // the content script on a mock short (served from 127.0.0.1, the Odin background answers it): Chrome and Edge, they use the build of the check above
     {"youtube_shorts content", {"odin", "run", "youtube_shorts/tool", "--", "chrome", "--no-build", "--drive", "chrome", "--content"}, "browser_extension", {"browser_extension", "browser_automation", "web_build", "web_file_server", "demo_kit", "simd_dispatch", "vector_font"}},
     {"youtube_shorts content edge", {"odin", "run", "youtube_shorts/tool", "--", "edge", "--no-build", "--drive", "edge", "--content"}, "browser_extension", {"browser_extension", "browser_automation", "web_build", "web_file_server", "demo_kit", "simd_dispatch", "vector_font"}},
+    // the GLSL ES shaders of noise compiled by WebGL 2 and compared with the CPU, in each browser (ANGLE refused what a desktop driver accepts)
+    {"noise webgl chrome", {"odin", "run", "noise/tool/webgl_check", "--", "chrome"}, "", {"noise", "browser_automation"}},
+    {"noise webgl edge", {"odin", "run", "noise/tool/webgl_check", "--", "edge"}, "", {"noise", "browser_automation"}},
+    {"noise webgl firefox", {"odin", "run", "noise/tool/webgl_check", "--", "firefox"}, "", {"noise", "browser_automation"}},
     {"youtube_shorts edge", {"odin", "run", "youtube_shorts/tool", "--", "edge", "--no-build", "--drive", "edge"}, "browser_extension", {"browser_extension", "browser_automation", "web_build", "web_file_server", "demo_kit", "simd_dispatch", "vector_font"}},
 }
 
