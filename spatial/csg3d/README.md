@@ -11,7 +11,7 @@ odin run demo_karl2d                        # the same demo on Karl2D (needs the
 odin test demo_common -strict-style -vet    # demo script, headless
 ```
 
-Constructive solid geometry without meshes, no allocations: a tree of convex primitives (sphere, box, turned box, capsule, half space) joined by union, intersection and subtraction. Build the tree in a buffer you give (`CsgInit`), then ask whether a point is inside, where a ray enters the solid (with the surface normal, also on the walls of a hole that was cut), and for a box around it. Changing the tree is cheap (a few node writes), so a drill that follows the mouse is rebuilt every frame. Shapes come from [geometry3d](../geometry3d/README.md).
+Constructive solid geometry in two forms, no allocations. First the tree of primitives, which never builds a surface: a tree of convex primitives (sphere, box, turned box, capsule, half space) joined by union, intersection and subtraction. Build the tree in a buffer you give (`CsgInit`), then ask whether a point is inside, where a ray enters the solid (with the surface normal, also on the walls of a hole that was cut), and for a box around it. Changing the tree is cheap (a few node writes), so a drill that follows the mouse is rebuilt every frame. Shapes come from [geometry3d](../geometry3d/README.md).
 
 ```odin
 buffer: [16]csg3d.Node
@@ -22,6 +22,12 @@ hole := csg3d.CsgSphere(&tree, geometry3d.Sphere{{0, 3, 0}, 2})
 solid := csg3d.CsgSubtract(&tree, block, hole)
 inside := csg3d.CsgContains(&tree, solid, point)
 hit, ok, exact := csg3d.CsgRaycast(&tree, solid, origin, direction, 100)
+```
+
+Second the boolean of two closed triangle meshes, which does build the new surface: `CsgMesh(tree_a, tree_b, .UNION | .INTERSECT | .DIFFERENCE, out)` takes two [bsp3d](../bsp3d/README.md) trees built from closed meshes with outward normals and writes the triangles of the combined solid into your buffer. The result is a closed mesh again (build a `bsp3d` tree of it to go on, or to ask points and rays).
+
+```odin
+count, ok := csg3d.CsgMesh(&tree_a, &tree_b, .DIFFERENCE, out[:])     // a without b
 ```
 
 ## API
@@ -36,7 +42,10 @@ hit, ok, exact := csg3d.CsgRaycast(&tree, solid, origin, direction, 100)
 | `CsgRaycast` | the first surface along a unit direction: `Hit{t, point, normal}` with the normal pointing out of the solid; a ray from inside hits at 0 with a zero normal; `exact` says no pairs were dropped |
 | `CsgRayIntervals` | where the line is inside the solid: sorted pairs of parameters with the normal at each end (the building block of the ray cast) |
 
+| `CsgMesh`, `MeshOp` | union, intersection or difference of two closed meshes (as `bsp3d` trees) into a triangle buffer; false when the buffer is full (the first triangles are in it) |
+
 ## Known limits
+- `CsgMesh`: the meshes must be closed with outward normals, each solid not overlapping itself; the pieces come out cut by the other mesh's planes (more triangles than a clean boolean, T junctions between neighbours, the solid is exact). Surfaces that coincide (a box on another box, a shared side, the same mesh twice) are handled: coincident faces are taken from one mesh only, touching opposite faces vanish. A coplanar triangle can be cut by the faces of one tree node into at most 48 pieces. Results are not welded or merged.
 - A node belongs to one parent (the tree has no sharing: build a leaf twice to use it twice).
 - A ray keeps at most `MAX_PAIRS` (16) separate entering and leaving pairs of any node; more are dropped and `exact` turns false (a union of many pieces along one line).
 - Convex primitives only; a concave shape is a subtraction. No meshes: the surface is never built, only asked.
