@@ -124,6 +124,10 @@ spatial/bsp2d
 spatial/bsp2d/demo_common
 spatial/bsp2d/demo_karl2d
 spatial/bsp2d/tool/bench
+spatial/bsp3d
+spatial/bsp3d/demo_common
+spatial/bsp3d/demo_karl2d
+spatial/bsp3d/tool/bench
 spatial/geometry3d
 spatial/geometry3d/demo_common
 spatial/geometry3d/demo_karl2d
