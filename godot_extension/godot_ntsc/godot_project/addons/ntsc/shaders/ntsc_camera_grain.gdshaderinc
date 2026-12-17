@@ -29,19 +29,23 @@ int ntsc_cam_bounce(int v, int count) {
 }
 
 #ifdef NTSC_CAM_LINES
+// two lines of five photosites summed; written out without an array and a loop: the handheld's driver kept `s[k]` in memory and left the loop rolled (the camcorder grain was 2.9 ms a frame there)
+float ntsc_cam_line_site(int x, int y, int tag) {
+	return ntsc_cam_photosite(x, y, tag) + ntsc_cam_photosite(x, y + 1, tag);
+}
+
 vec2 ntsc_cam_noise_line(int x, int y) {
 	int tag = (y & 1) == 0 ? 2 : 3;
-	float s[5];
-	for (int k = 0; k < 5; k++) {
-		s[k] = ntsc_cam_photosite(x + k - 2, y, tag) + ntsc_cam_photosite(x + k - 2, y + 1, tag);
-	}
+	float s0 = ntsc_cam_line_site(x - 2, y, tag);
+	float s1 = ntsc_cam_line_site(x - 1, y, tag);
+	float s2 = ntsc_cam_line_site(x, y, tag);
+	float s3 = ntsc_cam_line_site(x + 1, y, tag);
+	float s4 = ntsc_cam_line_site(x + 2, y, tag);
 	bool red_line = (y & 3) < 2;
-	float acc = 0.0;
-	for (int t = 0; t < 4; t++) {
-		float step_ = s[t + 1] - s[t];
-		acc += float(t == 0 || t == 3 ? 1 : 3) * ((((x + t) & 1) == 0) == red_line ? step_ : -step_);
-	}
-	return vec2((s[1] + 2.0 * s[2] + s[3]) * 0.25, acc * 0.125);
+	// the sign of step t is + when ((x + t) even) matches the red line, and alternates with t; the weights are 1 3 3 1
+	float sign0 = (((x & 1) == 0) == red_line) ? 1.0 : -1.0;
+	float acc = sign0 * ((s1 - s0) - 3.0 * (s2 - s1) + 3.0 * (s3 - s2) - (s4 - s3));
+	return vec2((s1 + 2.0 * s2 + s3) * 0.25, acc * 0.125);
 }
 
 vec3 ntsc_cam_sensor_grain_compute(ivec2 px) {
