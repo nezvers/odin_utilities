@@ -81,15 +81,31 @@ init :: proc(ctx: ^kit.Context) {
     defer free(scratch)
     ok := bsp.BspBuild(&tree, triangles[:], scratch[:])
     assert(ok)
-    feet = 0
-    body = 1.5
+    feet, placed_feet = 0, 0
+    body, placed_body = 1.5, 1.5
     position = {-40, RADIUS, -4}
     touches = 0
 }
 
+// What the capsule really is: the sliders (drawn after the update) may already show the next setting, which the next update checks first
+placed_feet: f32
+placed_body: f32 = 1.5
+
+inside_a_box :: proc(at: gm.vec3, length: f32) -> bool {
+    for b in boxes {
+        if gm.OverlapsCapsuleBox({at, at + {0, length, 0}, RADIUS * 0.99}, {{b[0], b[1], b[2]}, {b[3], b[4], b[5]}}) { return true }
+    }
+    return false
+}
+
 update :: proc(ctx: ^kit.Context) {
-    // the sliders set the vertical position directly: the capsule is on the ground plane of the slider
-    position.y = feet + RADIUS
+    // the sliders change the capsule's height and length at once, which no sweep can follow: a setting that would put the capsule into a box is refused (the slider springs back)
+    wanted: gm.vec3 = {position.x, feet + RADIUS, position.z}
+    if inside_a_box(wanted, body) {
+        feet, body = placed_feet, placed_body
+    } else {
+        position, placed_feet, placed_body = wanted, feet, body
+    }
     target: gm.vec3 = toWorld(ctx.input.mouse_position)
     toward: gm.vec3 = target - position
     distance: f32 = linalg.length(toward)
@@ -104,7 +120,7 @@ draw :: proc(ctx: ^kit.Context) {
     for b in boxes {
         at: kit.Vec2 = toScreen({b[0], 0, b[2]})
         // a box is in the capsule's way while the capsule's height range meets its height range
-        met: bool = position.y + body + RADIUS > b[1] && position.y - RADIUS < b[4]
+        met: bool = position.y + placed_body + RADIUS > b[1] && position.y - RADIUS < b[4]
         kit.DrawRect(ctx, {at.x, at.y, (b[3] - b[0]) * UNIT, (b[5] - b[2]) * UNIT}, kit.DARK_GRAY if met else kit.LIGHT_GRAY)
     }
     kit.DrawCircle(ctx, toScreen(position), RADIUS * UNIT, kit.ORANGE if touched else kit.BLUE)
@@ -117,7 +133,7 @@ draw :: proc(ctx: ^kit.Context) {
 rules: []kit.Step = {
     kit.Always(proc(ctx: ^kit.Context) -> bool {
         for b in boxes {
-            if gm.OverlapsCapsuleBox({position, position + {0, body, 0}, RADIUS * 0.98}, {{b[0], b[1], b[2]}, {b[3], b[4], b[5]}}) { return false }
+            if gm.OverlapsCapsuleBox({position, position + {0, placed_body, 0}, RADIUS * 0.98}, {{b[0], b[1], b[2]}, {b[3], b[4], b[5]}}) { return false }
         }
         return true
     }, "the capsule is never inside a box"),
