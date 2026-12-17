@@ -5,17 +5,16 @@ import "core:math"
 import "core:math/linalg"
 import gm "../geometry3d"
 
-// The first contact of a box moving by `delta` (it does not turn on the way). Same answer as BspSphereSweep: `t` the fraction of `delta` (0 = touching and moving into a surface, or a
-// corner inside a solid), `point` on the surface, `normal` toward the box (zero inside a solid). The box at the contact is `box.centre + delta * t`; make a box with
+// The first contact of a box moving by `delta` (it does not turn on the way). Same answer as BspSphereSweep: `t` the fraction of `delta` (0 = touching and moving into a surface, or the
+// centre inside a solid), `point` on the surface, `normal` toward the box (zero inside a solid). The box at the contact is `box.centre + delta * t`; make a box with
 // `geometry3d.ObbFromBox` or `ObbFromQuaternion`.
 //
 // The pieces are tested with `geometry3d.SweepObbTriangle` (corners against faces and edges against edges, exact). A box that already overlaps a piece gets the piece's face normal
 // when its move goes into it, which is approximate near the piece's edge.
 BspBoxSweep :: proc(tree: ^Bsp3($S, $N), box: gm.Obb, delta: vec3) -> (hit: Hit, ok: bool) {
     if BspPointSolid(tree, box.centre) { return {0, box.centre, {}}, true }
-    for corner in gm.ObbCorners(box) {
-        if BspPointSolid(tree, corner) { return {0, corner, {}}, true }
-    }
+    // only the centre is asked: a corner in a solid with the centre outside means a piece crosses the box, and SweepObbTriangle stops a move into an overlapped piece (eight more point walks
+    // cost more than the rest of the sweep)
     sweep: BoxSweep = {box = box, delta = delta, best = 2}
     sweep.bounds = gm.BoxMerge(gm.ObbBounds(box), gm.ObbBounds({box.centre + delta, box.half, box.axes}))
     boxNode(tree, tree.root, &sweep)

@@ -49,9 +49,9 @@ hit, got := bsp3d.BspRaycast(&tree, origin, direction, 100)
 
 | Boxes | Pieces | Build | Points tree / loop | Rays tree / loop | Sphere sweeps tree / loop | Capsule sweeps tree / loop | Box sweeps tree / loop |
 |---|---|---|---|---|---|---|---|
-| 64 | 956 | 0.6 ms | 0.25 / 2.9 ms | 1.3 / 19.1 ms | 1.7 / 59.9 ms | 4.9 / 73.5 ms | 5.5 / 169 ms |
-| 512 | 8,110 | 4.6 ms | 0.34 / 18.1 ms | 1.7 / 120.7 ms | 2.2 / 468 ms | 5.9 / 556 ms | 6.5 / 1,289 ms |
-| 1,000 | 14,524 | 8.4 ms | 0.38 / 33.8 ms | 1.8 / 220 ms | 2.3 / 909 ms | 5.9 / 1,080 ms | 7.1 / 2,508 ms |
+| 64 | 956 | 0.6 ms | 0.25 / 2.9 ms | 1.3 / 19.1 ms | 1.7 / 59.9 ms | 4.9 / 73.5 ms | 5.4 / 171 ms |
+| 512 | 8,110 | 4.6 ms | 0.34 / 18.1 ms | 1.7 / 120.7 ms | 2.2 / 468 ms | 5.9 / 556 ms | 6.1 / 1,295 ms |
+| 1,000 | 14,524 | 8.4 ms | 0.38 / 33.8 ms | 1.8 / 220 ms | 2.3 / 909 ms | 5.9 / 1,080 ms | 6.1 / 2,532 ms |
 
 Every node stores the bounds of the triangle pieces of its subtree; a sweep skips a subtree and a piece that the box around its whole path cannot reach (the sphere sweeps at 1,000 boxes went from 4.3 to 2.3 ms, the capsule sweeps from 6.6 to 5.9 ms: about 0.5 us of a capsule sweep is the one or two triangle sweeps that do reach).
 
