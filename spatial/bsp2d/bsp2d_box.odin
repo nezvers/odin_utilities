@@ -133,6 +133,23 @@ boxWall :: proc(w: Wall, sweep: ^BoxSweep) {
     }
     // the ends of the wall against the box: each travels backwards through it
     for end in ([2]Vec2{w.a, w.b}) {
+        // an end that is in the box (or on its boundary: rounding leaves a resting box a hair inside, which the shrunk overlap test above does not call overlapping): the way out
+        // is the nearest face, and only a move back toward the end is stopped
+        if end.x >= sweep.centre.x - sweep.half.x && end.x <= sweep.centre.x + sweep.half.x && end.y >= sweep.centre.y - sweep.half.y && end.y <= sweep.centre.y + sweep.half.y {
+            depth: f32 = max(f32)
+            inside_normal: Vec2
+            for axis in 0 ..< 2 {
+                to_low: f32 = end[axis] - (sweep.centre[axis] - sweep.half[axis])
+                to_high: f32 = (sweep.centre[axis] + sweep.half[axis]) - end[axis]
+                if min(to_low, to_high) < depth {
+                    depth = min(to_low, to_high)
+                    inside_normal = {}
+                    inside_normal[axis] = 1 if to_low < to_high else -1     // the end is near the low face: the box lies on the +axis side of it
+                }
+            }
+            boxOffer(sweep, 0, end, inside_normal)
+            continue
+        }
         t_near: f32 = 0
         t_far: f32 = 1
         axis_hit: int = -1
