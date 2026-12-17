@@ -75,6 +75,7 @@ microui_glue/kit
 noise
 noise/demo_common
 noise/demo_karl2d
+noise/glue_karl2d
 noise/glue_raylib
 openfx/ffmpeg_setup
 openid_connect

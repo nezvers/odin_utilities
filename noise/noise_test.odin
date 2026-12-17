@@ -138,3 +138,19 @@ test_every_kind_has_glsl :: proc(t: ^testing.T) {
         }
     }
 }
+
+// The Karl2D flavour is a picture shader without the bit casts its compiler lacks
+@(test)
+test_the_karl2d_shader_has_no_float_bit_casts :: proc(t: ^testing.T) {
+    nodes: [8]Node
+    tree: Noise
+    source: [65536]u8
+    NoiseInit(&tree, nodes[:])
+    perlin: i32 = NoiseNew(&tree, .Perlin)
+    text, ok := NoiseGlsl(&tree, perlin, 2, source[:], .IMAGE_KARL2D)
+    testing.expect(t, ok)
+    testing.expect(t, !strings.contains(text, "floatBitsToUint") && !strings.contains(text, "uintBitsToFloat"))
+    white: i32 = NoiseNew(&tree, .White)
+    _, white_ok := NoiseGlsl(&tree, white, 2, source[:], .IMAGE_KARL2D)
+    testing.expect(t, !white_ok)
+}

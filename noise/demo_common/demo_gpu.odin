@@ -33,6 +33,9 @@ pixels: [SIZE * SIZE * 4]u8
 cpu_texture, gpu_texture: kit.Texture
 cpu_ms, gpu_ms, difference: f32
 has_gpu: bool
+has_draw: bool    // the adapter draws the shader itself (no read back)
+gpu_text: string
+value_range: noise.MinMax
 note: string
 dirty: bool
 
@@ -52,7 +55,7 @@ finit :: proc(ctx: ^kit.Context) {
 
 toTexture :: proc(ctx: ^kit.Context, texture: ^kit.Texture, image: []f32) {
     for i in 0 ..< SIZE * SIZE {
-        shade: u8 = u8(clamp((image[i] + 1) * 0.5, 0, 1) * 255)
+        shade: u8 = u8(clamp((image[i] - value_range.min) / max(value_range.max - value_range.min, 0.000001), 0, 1) * 255)
         pixels[i * 4], pixels[i * 4 + 1], pixels[i * 4 + 2], pixels[i * 4 + 3] = shade, shade, shade, 255
     }
     if texture^ != {} { kit.TextureUnload(ctx, texture^) }
@@ -62,14 +65,16 @@ toTexture :: proc(ctx: ^kit.Context, texture: ^kit.Texture, image: []f32) {
 render :: proc(ctx: ^kit.Context) {
     root: i32 = PresetBuild(&tree, preset, options)
     started: time.Tick = time.tick_now()
-    noise.NoiseGrid2D(&tree, root, cpu[:], 0, 0, SIZE, SIZE, 0.5, 0.5, 1337)
+    value_range = noise.NoiseGrid2D(&tree, root, cpu[:], 0, 0, SIZE, SIZE, 0.5, 0.5, 1337)
     cpu_ms = f32(time.duration_milliseconds(time.tick_since(started)))
     toTexture(ctx, &cpu_texture, cpu[:])
-    has_gpu, note = false, "no GPU adapter"
+    has_gpu, has_draw, note = false, false, "no GPU adapter"
     difference = 0
-    text, ok := noise.NoiseGlsl(&tree, root, 2, source[:])
+    text, ok := noise.NoiseGlsl(&tree, root, 2, source[:], GpuFlavor)
     if !ok {
         note = "this tree has a node without GLSL"
+    } else if GpuDraw != nil {
+        gpu_text, has_draw = text, true
     } else if GpuRender != nil {
         started = time.tick_now()
         has_gpu = GpuRender(text, SIZE, SIZE, {0, 0}, {0.5, 0.5}, 1337, gpu[:], {0, 0})
@@ -90,10 +95,16 @@ update :: proc(ctx: ^kit.Context) {
 
 draw :: proc(ctx: ^kit.Context) {
     kit.DrawTexture(ctx, cpu_texture, LEFT)
-    if has_gpu { kit.DrawTexture(ctx, gpu_texture, RIGHT) } else { kit.DrawText(ctx, note, {RIGHT.x + 20, RIGHT.y + 20}, 20, kit.BLACK) }
+    if has_draw {
+        step: f32 = 0.5 * f32(SIZE) / RIGHT.z
+        has_draw = GpuDraw(gpu_text, {RIGHT.x, RIGHT.y, RIGHT.z, RIGHT.w}, {0, 0}, {step, step}, 1337, {0, 0}, {value_range.min, value_range.max})
+        if !has_draw { note = "the shader did not compile" }
+    }
+    if has_gpu { kit.DrawTexture(ctx, gpu_texture, RIGHT) } else if !has_draw { kit.DrawText(ctx, note, {RIGHT.x + 20, RIGHT.y + 20}, 20, kit.BLACK) }
     kit.DrawRectOutline(ctx, LEFT, 1, kit.DARK_GRAY)
     kit.DrawRectOutline(ctx, RIGHT, 1, kit.DARK_GRAY)
     kit.DrawText(ctx, fmt.tprintf("CPU %.2f ms", cpu_ms), {20, 628}, 18, kit.BLACK)
+    if has_draw { kit.DrawText(ctx, "GPU: drawn by the shader (no read back)", {660, 628}, 18, kit.BLACK) }
     if has_gpu { kit.DrawText(ctx, fmt.tprintf("GPU %.2f ms (with the read back), largest difference %g", gpu_ms, difference), {660, 628}, 18, kit.BLACK) }
     changed: bool
     changed |= kit.Slider(ctx, {400, 680, 400, 26}, "scale", &options.scale, 8, 120)

@@ -8,7 +8,7 @@ Run from the folder of the library (`cd noise`).
 odin test . -strict-style -vet               # the library tests
 odin test demo_common -strict-style -vet     # the scripts of the demos, headless
 odin run demo_raylib                         # the demos: texture, node chain, gpu
-odin run demo_karl2d                         # the same without the GPU side
+odin run demo_karl2d                         # the same, the GPU side drawn by the shader
 odin run tool/gpu_check                      # CPU against GPU on every preset (hidden window)
 ```
 
@@ -42,6 +42,6 @@ as a shared library into `references/FastNoise2/build_ref` (`STRICT_FP=ON`, no t
 
 ## Known limits
 - GLSL covers every kind (`odin run tool/gpu_check -- <Kind>` checks one against the CPU for 2, 3 and 4 axes). Values outside -8 .. 8 saturate in the shader's 24 bit output, `White` and `ConvertRGBA8` (their value is made of bits) are not compared. The shader has no fused multiply add, so values differ from the CPU by about 1e-6, and a sharp noise can differ by a few thousandths on a sample whose position is one ulp apart.
-- The GPU demo runs on raylib only; Karl2D draws the CPU side.
+- Karl2D can not read a picture back: its adapter (`glue_karl2d`, `GlslFlavor.IMAGE_KARL2D`) draws the shader on the screen, with no comparison against the CPU. Its shader language has no float bit casts, so `White` and `ConvertRGBA8` have no Karl2D shader (`ok == false`).
 - `GeneratorCache` does not remember anything (the source is evaluated again where the reference reuses its last answer); `Gen` of a node used by two parents is evaluated twice.
 - `DomainWarpFractalProgressive` and `Independent` agree with the reference to 3e-2, not 2e-4: they warp positions that were warped before, so the rounding difference of the reference's fused multiply adds grows with the octaves.
