@@ -478,3 +478,44 @@ test_a_tiny_triangle_as_the_splitter :: proc(t: ^testing.T) {
     h, ok := BspRaycast(tree, centre + {0.05, 0.001, 0.001}, {-1, 0, 0})
     testing.expect(t, ok && h.t > 0.04 && h.t < 0.06, "the ray hits the near face of the tetrahedron")
 }
+
+// Tiny tetrahedra (edges of 2e-3: above the build's smallest triangle `MIN_AREA2`, under the splitter preference `SPLITTER_MIN_AREA2`) among a large box and a smaller one: the build prefers the big planes but the tiny ones must stay right wherever
+// the cuts put them, and the big ones must not suffer from the tiny ones' planes
+@(test)
+test_tiny_tetrahedra_among_large_boxes :: proc(t: ^testing.T) {
+    tree: ^Tree = new(Tree)
+    defer free(tree)
+    S :: f32(2e-3)
+    boxes: [6]f32 = {-2, -2, -2, 2, 2, 2}
+    small: [6]f32 = {5, -1, -1, 7, 1, 1}
+    spots: [3]vec3 = {{0, 4, 0.3}, {3.3, 0.2, -0.4}, {1.1, -3.7, 2.9}} // three tetrahedra in free space between and around the boxes
+    triangles: [12 + 12 + 12]Triangle
+    boxTriangles(triangles[:], 0, {boxes[0], boxes[1], boxes[2]}, {boxes[3], boxes[4], boxes[5]})
+    boxTriangles(triangles[:], 12, {small[0], small[1], small[2]}, {small[3], small[4], small[5]})
+    for o, i in spots {
+        a, b, c, d: vec3 = o, o + {S, 0, 0}, o + {0, S, 0}, o + {0, 0, S}
+        triangles[24 + i * 4 + 0], triangles[24 + i * 4 + 1], triangles[24 + i * 4 + 2], triangles[24 + i * 4 + 3] = {a, c, b}, {a, b, d}, {a, d, c}, {b, c, d}
+    }
+    scratch: [36 * SCRATCH_PER_TRIANGLE + 64]Triangle
+    testing.expect(t, BspBuild(tree, triangles[:], scratch[:]), "builds")
+    // the big boxes against the formula
+    r: rand.Default_Random_State
+    context.random_generator = rand.default_random_generator(&r)
+    rand.reset(31)
+    for _ in 0 ..< 3000 {
+        p: vec3 = {rand.float32() * 12 - 3, rand.float32() * 10 - 5, rand.float32() * 8 - 4}
+        want: bool = insideBox(boxes, p) || insideBox(small, p)
+        testing.expectf(t, BspPointSolid(tree, p) == want, "%v: the tree says %v", p, !want)
+    }
+    // each tetrahedron: its centroid is solid, points 0.02 away are not
+    for o in spots {
+        centre: vec3 = o + vec3{S, S, S} / 4
+        testing.expectf(t, BspPointSolid(tree, centre), "the centroid at %v is solid", o)
+        for dir in ([]vec3{{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}}) {
+            testing.expectf(t, !BspPointSolid(tree, centre + dir * 0.02), "a point 0.02 from %v is outside", o)
+        }
+        // a ray along x at the centroid height from outside meets the tetrahedron (before or after the boxes, whatever is nearer)
+        h, ok := BspRaycast(tree, centre + vec3{0.5, 0, 0}, {-1, 0, 0})
+        testing.expectf(t, ok && h.t > 0.49 && h.t < 0.51, "a ray meets the tetrahedron at %v", o)
+    }
+}
