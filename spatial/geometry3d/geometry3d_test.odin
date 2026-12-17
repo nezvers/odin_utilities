@@ -274,3 +274,68 @@ test_box_helpers :: proc(t: ^testing.T) {
     r: Ray = RayMake({1, 1, 1}, {1, 1, 4})
     testing.expect(t, near(r.direction, {0, 0, 1}) && near(RayAt(r, 2), {1, 1, 3}), "ray make and at")
 }
+
+@(test)
+test_a_camera_frustum_holds_what_the_camera_sees :: proc(t: ^testing.T) {
+    f: Frustum = FrustumFromCamera({0, 0, 0}, {0, 0, -1}, {0, 1, 0}, math.to_radians(f32(90)), 2, 1, 100)
+    testing.expect(t, ContainsFrustumPoint(f, {0, 0, -10}), "ahead")
+    testing.expect(t, !ContainsFrustumPoint(f, {0, 0, 10}), "behind")
+    testing.expect(t, !ContainsFrustumPoint(f, {0, 0, -0.5}), "before the near plane")
+    testing.expect(t, !ContainsFrustumPoint(f, {0, 0, -101}), "past the far plane")
+    // 90 degrees up and down: at distance 10 the half height is 10, the half width 20
+    testing.expect(t, ContainsFrustumPoint(f, {19, 9, -10}) && !ContainsFrustumPoint(f, {21, 0, -10}) && !ContainsFrustumPoint(f, {0, 11, -10}) && !ContainsFrustumPoint(f, {0, -11, -10}), "the sides")
+    testing.expect(t, OverlapsFrustumBox(f, {{-1, -1, -11}, {1, 1, -9}}) && !OverlapsFrustumBox(f, {{40, -1, -11}, {42, 1, -9}}), "boxes")
+    testing.expect(t, OverlapsFrustumBox(f, {{-1, -1, -1.5}, {1, 1, -0.5}}), "a box through the near plane")
+    testing.expect(t, OverlapsFrustumSphere(f, {{22, 0, -10}, 3}) && !OverlapsFrustumSphere(f, {{30, 0, -10}, 3}), "spheres")
+}
+
+@(test)
+test_a_matrix_frustum_matches_the_camera_frustum :: proc(t: ^testing.T) {
+    r: rand.Default_Random_State
+    context.random_generator = rand.default_random_generator(&r)
+    rand.reset(8)
+    eye: vec3 = {3, 2, 5}
+    target: vec3 = {-4, 1, -8}
+    fov: f32 = math.to_radians(f32(60))
+    camera: Frustum = FrustumFromCamera(eye, target - eye, {0, 1, 0}, fov, 1.5, 0.5, 60)
+    view: matrix[4, 4]f32 = linalg.matrix4_look_at_f32(eye, target, {0, 1, 0})
+    for zero_to_one in ([]bool{false, true}) {
+        proj: matrix[4, 4]f32 = linalg.matrix4_perspective_f32(fov, 1.5, 0.5, 60, true)
+        if zero_to_one {
+            // depth z' = (z + w) / 2: the clip depth from 0 to 1
+            squash: matrix[4, 4]f32 = {1, 0, 0, 0,  0, 1, 0, 0,  0, 0, 0.5, 0.5,  0, 0, 0, 1}
+            proj = squash * proj
+        }
+        matrix_frustum: Frustum = FrustumFromViewProjection(proj * view, zero_to_one)
+        agree: int
+        inside: int
+        for _ in 0 ..< 2000 {
+            p: vec3 = {rand.float32() * 80 - 40, rand.float32() * 80 - 40, rand.float32() * 80 - 40}
+            a, b := ContainsFrustumPoint(camera, p), ContainsFrustumPoint(matrix_frustum, p)
+            if a == b { agree += 1 }
+            if a { inside += 1 }
+        }
+        testing.expect(t, inside > 30, "some points are inside")
+        testing.expectf(t, agree >= 1998, "zero_to_one %v: agree %d of 2000, inside %d", zero_to_one, agree, inside)
+    }
+}
+
+@(test)
+test_a_box_that_holds_an_inside_point_is_never_culled :: proc(t: ^testing.T) {
+    r: rand.Default_Random_State
+    context.random_generator = rand.default_random_generator(&r)
+    rand.reset(9)
+    f: Frustum = FrustumFromCamera({0, 0, 0}, {1, 0.2, -0.4}, {0, 1, 0}, math.to_radians(f32(50)), 1.3, 1, 40)
+    for _ in 0 ..< 3000 {
+        centre: vec3 = {rand.float32() * 80 - 40, rand.float32() * 80 - 40, rand.float32() * 80 - 40}
+        b: Box = BoxFromCentre(centre, {rand.float32() * 4, rand.float32() * 4, rand.float32() * 4})
+        // a sample inside of the box: when the frustum holds it the box must be reported
+        sample: vec3 = b.min + (b.max - b.min) * vec3{rand.float32(), rand.float32(), rand.float32()}
+        if ContainsFrustumPoint(f, sample) {
+            testing.expect(t, OverlapsFrustumBox(f, b), "not culled")
+        }
+        s: Sphere = {centre, rand.float32() * 4}
+        sample = centre + linalg.normalize0(vec3{rand.float32() - 0.5, rand.float32() - 0.5, rand.float32() - 0.5}) * s.radius * rand.float32()
+        if ContainsFrustumPoint(f, sample) { testing.expect(t, OverlapsFrustumSphere(f, s), "sphere not culled") }
+    }
+}

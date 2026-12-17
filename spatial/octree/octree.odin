@@ -8,6 +8,7 @@
 // Elements whose centre is outside of the bounds or that are larger than the bounds stay in the root and are tested by every query.
 package octree
 
+import "base:intrinsics"
 import "core:math"
 import gm "../geometry3d"
 
@@ -111,29 +112,38 @@ OctreeInsert :: proc(tree: ^Octree($E, $N), box: gm.Box, item: Item) -> bool {
 
 // Items of the elements whose box overlaps `box` (touching counts), each once, `omit` left out. Returns how many were written: results are limited by the size of `out`.
 // No query writes into the tree, so any number of threads may query one tree that nobody changes.
-OctreeQueryBox :: proc(tree: ^Octree($E, $N), box: gm.Box, out: []Item, omit: Item = ITEM_NONE) -> int {
+OctreeQueryBox :: proc(tree: ^$T, box: gm.Box, out: []Item, omit: Item = ITEM_NONE) -> int {
     query: Query = {kind = .BOX, box = box, out = out, omit = omit}
     nodeQuery(tree, 0, tree.centre, tree.half, &query)
     return query.count
 }
 
 // Items of the elements whose box contains the point
-OctreeQueryPoint :: proc(tree: ^Octree($E, $N), point: vec3, out: []Item, omit: Item = ITEM_NONE) -> int {
+OctreeQueryPoint :: proc(tree: ^$T, point: vec3, out: []Item, omit: Item = ITEM_NONE) -> int {
     query: Query = {kind = .POINT, box = {point, point}, out = out, omit = omit}
     nodeQuery(tree, 0, tree.centre, tree.half, &query)
     return query.count
 }
 
 // Items of the elements whose box overlaps the sphere (touching counts)
-OctreeQuerySphere :: proc(tree: ^Octree($E, $N), sphere: gm.Sphere, out: []Item, omit: Item = ITEM_NONE) -> int {
+OctreeQuerySphere :: proc(tree: ^$T, sphere: gm.Sphere, out: []Item, omit: Item = ITEM_NONE) -> int {
     query: Query = {kind = .SPHERE, box = gm.SphereBounds(sphere), sphere = sphere, out = out, omit = omit}
+    nodeQuery(tree, 0, tree.centre, tree.half, &query)
+    return query.count
+}
+
+// Items of the elements whose box is inside or crosses the view volume (touching counts). Conservative at the corners of the volume: a box outside of it but in front of every plane may be
+// reported (see geometry3d.OverlapsFrustumBox), which is what culling wants. The tree is pruned with the loose boxes of the nodes by the same test, so the result is exactly what a loop over
+// all boxes with OverlapsFrustumBox gives.
+OctreeQueryFrustum :: proc(tree: ^$T, frustum: gm.Frustum, out: []Item, omit: Item = ITEM_NONE) -> int {
+    query: Query = {kind = .FRUSTUM, frustum = frustum, out = out, omit = omit}
     nodeQuery(tree, 0, tree.centre, tree.half, &query)
     return query.count
 }
 
 // The first element a ray hits within `max_distance`: its item and the hit (the distance, the point and the face normal, see geometry3d.RaycastBox). A ray that starts inside a box hits it at 0.
 // Nodes are visited in the order the ray enters them and the walk stops at nodes behind the best hit. Reads the tree only, so it is thread safe.
-OctreeRayFirst :: proc(tree: ^Octree($E, $N), ray: gm.Ray, max_distance: f32 = math.F32_MAX, omit: Item = ITEM_NONE) -> (item: Item, hit: gm.Hit, ok: bool) {
+OctreeRayFirst :: proc(tree: ^$T, ray: gm.Ray, max_distance: f32 = math.F32_MAX, omit: Item = ITEM_NONE) -> (item: Item, hit: gm.Hit, ok: bool) {
     best: Best = {limit = max_distance, item = ITEM_NONE, omit = omit}
     nodeRay(tree, 0, tree.centre, tree.half, ray, &best)
     if best.item == ITEM_NONE { return ITEM_NONE, {}, false }
@@ -142,7 +152,7 @@ OctreeRayFirst :: proc(tree: ^Octree($E, $N), ray: gm.Ray, max_distance: f32 = m
 
 // The `k` (the shorter of `out` and `distances`) nearest elements to `point`, nearest first, with their distances (0 when the point is inside a box). `omit` is left out, elements farther than
 // `max_distance` are not looked for. Returns how many were found. Reads the tree only, so it is thread safe.
-OctreeNearest :: proc(tree: ^Octree($E, $N), point: vec3, out: []Item, distances: []f32, omit: Item = ITEM_NONE, max_distance: f32 = math.F32_MAX) -> int {
+OctreeNearest :: proc(tree: ^$T, point: vec3, out: []Item, distances: []f32, omit: Item = ITEM_NONE, max_distance: f32 = math.F32_MAX) -> int {
     k: int = min(len(out), len(distances))
     if k == 0 { return 0 }
     near: Near = {items = out[:k], squared = distances[:k], limit = max_distance * max_distance, omit = omit}
@@ -155,20 +165,21 @@ OctreeNearest :: proc(tree: ^Octree($E, $N), point: vec3, out: []Item, distances
 OctreeNodeProc :: proc(user: rawptr, cell: gm.Box, depth: int, leaf: bool, count: int)
 
 // Walk the nodes, branches before their children. For drawing the tree or counting
-OctreeVisit :: proc(tree: ^Octree($E, $N), user: rawptr, visit: OctreeNodeProc) {
+OctreeVisit :: proc(tree: ^$T, user: rawptr, visit: OctreeNodeProc) {
     nodeVisit(tree, 0, tree.centre, tree.half, 0, user, visit)
 }
 
 // ------------------------------------------------------------------------------------------------------------------------
 
 @(private)
-QueryKind :: enum {BOX, POINT, SPHERE}
+QueryKind :: enum {BOX, POINT, SPHERE, FRUSTUM}
 
 @(private)
 Query :: struct {
     kind:   QueryKind,
     box:    gm.Box,           // the box, the point as a box, the sphere's bounds
     sphere: gm.Sphere,
+    frustum: gm.Frustum,
     out:    []Item,
     omit:   Item,
     count:  int,
@@ -189,6 +200,35 @@ Near :: struct {
     count:   int,
     limit:   f32,
     omit:    Item,
+}
+
+// The walks serve the immediate tree and the retained one (octree_retained.odin): the element and the node come through these, the retained ones carry more fields around the same base
+@(private)
+elementOf :: #force_inline proc(tree: ^$T, index: i32) -> ^Element {
+    when intrinsics.type_has_field(T, "elements") {
+        return &tree.elements[index]
+    } else {
+        return &tree.pool.items[index].base
+    }
+}
+
+@(private)
+nodeOf :: #force_inline proc(tree: ^$T, index: i32) -> ^Node {
+    when intrinsics.type_has_field(T, "pool") {
+        return &tree.nodes[index].base
+    } else {
+        return &tree.nodes[index]
+    }
+}
+
+// Nothing to find in this node or below it. The immediate tree knows only its own elements and whether it has children; the retained one counts the whole subtree
+@(private)
+nodeIdle :: #force_inline proc(tree: ^$T, index: i32) -> bool {
+    when intrinsics.type_has_field(T, "pool") {
+        return tree.nodes[index].total == 0
+    } else {
+        return tree.nodes[index].count == 0 && tree.nodes[index].children < 0
+    }
 }
 
 @(private)
@@ -223,46 +263,47 @@ queryHits :: proc(query: ^Query, box: gm.Box) -> bool {
     case .BOX: return gm.OverlapsBoxBox(query.box, box)
     case .POINT: return gm.ContainsBoxPoint(box, query.box.min)
     case .SPHERE: return gm.OverlapsSphereBox(query.sphere, box)
+    case .FRUSTUM: return gm.OverlapsFrustumBox(query.frustum, box)
     }
     return false
 }
 
 @(private)
-nodeQuery :: proc(tree: ^Octree($E, $N), node: i32, centre: vec3, half: f32, query: ^Query) {
-    for element := tree.nodes[node].first; element != -1; element = tree.elements[element].next {
-        e: ^Element = &tree.elements[element]
+nodeQuery :: proc(tree: ^$T, node: i32, centre: vec3, half: f32, query: ^Query) {
+    for element := nodeOf(tree, node).first; element != -1; element = elementOf(tree, element).next {
+        e: ^Element = elementOf(tree, element)
         if e.item == query.omit || !queryHits(query, e.box) { continue }
         if query.count < len(query.out) {
             query.out[query.count] = e.item
             query.count += 1
         }
     }
-    children: i32 = tree.nodes[node].children
+    children: i32 = nodeOf(tree, node).children
     if children < 0 { return }
     for octant in 0 ..< 8 {
         child: vec3 = childCentre(centre, half, octant)
-        if tree.nodes[children + i32(octant)].count == 0 && tree.nodes[children + i32(octant)].children < 0 { continue }
+        if nodeIdle(tree, children + i32(octant)) { continue }
         if !queryHits(query, looseBox(child, half)) { continue }
         nodeQuery(tree, children + i32(octant), child, half * 0.5, query)
     }
 }
 
 @(private)
-nodeRay :: proc(tree: ^Octree($E, $N), node: i32, centre: vec3, half: f32, ray: gm.Ray, best: ^Best) {
-    for element := tree.nodes[node].first; element != -1; element = tree.elements[element].next {
-        e: ^Element = &tree.elements[element]
+nodeRay :: proc(tree: ^$T, node: i32, centre: vec3, half: f32, ray: gm.Ray, best: ^Best) {
+    for element := nodeOf(tree, node).first; element != -1; element = elementOf(tree, element).next {
+        e: ^Element = elementOf(tree, element)
         if e.item == best.omit { continue }
         if h, ok := gm.RaycastBox(ray, e.box, best.limit); ok && (best.item == ITEM_NONE || h.t < best.hit.t) {
             best.item, best.hit, best.limit = e.item, h, h.t
         }
     }
-    children: i32 = tree.nodes[node].children
+    children: i32 = nodeOf(tree, node).children
     if children < 0 { return }
     enters: [8]f32
     order: [8]int
     count: int
     for octant in 0 ..< 8 {
-        if tree.nodes[children + i32(octant)].count == 0 && tree.nodes[children + i32(octant)].children < 0 { continue }
+        if nodeIdle(tree, children + i32(octant)) { continue }
         h, ok := gm.RaycastBox(ray, looseBox(childCentre(centre, half, octant), half), best.limit)
         if !ok { continue }
         // insertion sort by the distance where the ray enters the box
@@ -301,19 +342,19 @@ nearAdd :: proc(near: ^Near, item: Item, squared: f32) {
 }
 
 @(private)
-nodeNearest :: proc(tree: ^Octree($E, $N), node: i32, centre: vec3, half: f32, point: vec3, near: ^Near) {
-    for element := tree.nodes[node].first; element != -1; element = tree.elements[element].next {
-        e: ^Element = &tree.elements[element]
+nodeNearest :: proc(tree: ^$T, node: i32, centre: vec3, half: f32, point: vec3, near: ^Near) {
+    for element := nodeOf(tree, node).first; element != -1; element = elementOf(tree, element).next {
+        e: ^Element = elementOf(tree, element)
         squared: f32 = gm.DistanceBoxPoint2(e.box, point)
         if e.item != near.omit && nearWants(near, squared) { nearAdd(near, e.item, squared) }
     }
-    children: i32 = tree.nodes[node].children
+    children: i32 = nodeOf(tree, node).children
     if children < 0 { return }
     squared: [8]f32
     order: [8]int
     count: int
     for octant in 0 ..< 8 {
-        if tree.nodes[children + i32(octant)].count == 0 && tree.nodes[children + i32(octant)].children < 0 { continue }
+        if nodeIdle(tree, children + i32(octant)) { continue }
         // every element of the child lies inside its loose box: the distance to that box is a lower bound
         d: f32 = gm.DistanceBoxPoint2(looseBox(childCentre(centre, half, octant), half), point)
         at: int = count
@@ -333,10 +374,10 @@ nodeNearest :: proc(tree: ^Octree($E, $N), node: i32, centre: vec3, half: f32, p
 }
 
 @(private)
-nodeVisit :: proc(tree: ^Octree($E, $N), node: i32, centre: vec3, half: f32, depth: int, user: rawptr, visit: OctreeNodeProc) {
+nodeVisit :: proc(tree: ^$T, node: i32, centre: vec3, half: f32, depth: int, user: rawptr, visit: OctreeNodeProc) {
     cell: gm.Box = {centre - half, centre + half}
-    children: i32 = tree.nodes[node].children
-    visit(user, cell, depth, children < 0, int(tree.nodes[node].count))
+    children: i32 = nodeOf(tree, node).children
+    visit(user, cell, depth, children < 0, int(nodeOf(tree, node).count))
     if children < 0 { return }
     for octant in 0 ..< 8 {
         nodeVisit(tree, children + i32(octant), childCentre(centre, half, octant), half * 0.5, depth + 1, user, visit)

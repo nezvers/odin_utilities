@@ -208,3 +208,31 @@ test_a_query_is_repeatable_it_writes_nothing :: proc(t: ^testing.T) {
     second: int = OctreeQuerySphere(tree, {{0, 0, 0}, 30}, again[:])
     testing.expect(t, first == second && slice.equal(sorted(out[:first]), sorted(again[:second])), "repeatable")
 }
+
+@(test)
+test_frustum_query_matches_brute_force :: proc(t: ^testing.T) {
+    r: rand.Default_Random_State
+    context.random_generator = rand.default_random_generator(&r)
+    rand.reset(15)
+    tree: ^Tree = new(Tree)
+    defer free(tree)
+    OctreeInit(tree, WORLD)
+    boxes: [1500]gm.Box
+    for &b in boxes { b = randomBox(60, 3) }
+    boxes[0] = {{-80, -80, -80}, {80, 80, 80}}
+    fill(tree, boxes[:])
+    out: [1500]Item
+    expected: [dynamic]Item
+    defer delete(expected)
+    for k in 0 ..< 60 {
+        eye: vec3 = {rand.float32() * 60 - 30, rand.float32() * 60 - 30, rand.float32() * 60 - 30}
+        toward: vec3 = {rand.float32() - 0.5, rand.float32() - 0.5, rand.float32() - 0.5}
+        frustum: gm.Frustum = gm.FrustumFromCamera(eye, toward, {0, 1, 0.1}, 0.4 + rand.float32(), 0.6 + rand.float32(), 0.5, 20 + rand.float32() * 60)
+        clear(&expected)
+        for b, i in boxes { if gm.OverlapsFrustumBox(frustum, b) { append(&expected, i) } }
+        found: int = OctreeQueryFrustum(tree, frustum, out[:])
+        testing.expect(t, found == len(expected), "same number of boxes")
+        testing.expect(t, slice.equal(sorted(out[:found]), sorted(expected[:])), "same boxes")
+        _ = k
+    }
+}
