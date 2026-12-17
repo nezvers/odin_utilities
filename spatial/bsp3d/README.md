@@ -34,6 +34,7 @@ hit, got := bsp3d.BspRaycast(&tree, origin, direction, 100)
 | `BspSphereBlocked` | a sphere touches a solid (may also report a near miss past the edge of a surface's plane, never the opposite) |
 | `BspSphereSweep` | the first contact of a sphere moving by `delta`: fraction of the move, the touching point and the surface normal (exact for faces, edges and corners of the stored triangles) |
 | `BspSphereSlide` | move a sphere by `delta` and slide along what it meets (a few iterations), keeps a small skin off the surface |
+| `BspCapsuleSweep`, `BspCapsuleSlide` | the same for a capsule (segment `a` to `b` and a radius, a character): tested with `geometry3d.SweepCapsuleTriangle`; the slide returns how far the capsule moved |
 | `BspVisit` | every triangle piece near to far from a viewpoint, or far to near for the painter's order |
 | `BspTriangleCount`, `BspNodeCount` | sizes |
 
@@ -50,5 +51,5 @@ hit, got := bsp3d.BspRaycast(&tree, origin, direction, 100)
 ## Known limits
 - Static: a change of the level is a new build. Overlapping solids give a wrong tree.
 - The splitter is chosen among up to 24 candidates (few cuts, even sides): not an optimal tree; a mesh of many small cuts can run out of the scratch (`SCRATCH_PER_TRIANGLE` 12), the build then fails cleanly.
-- Only spheres sweep (`BspSphereSweep`, `BspSphereSlide`): no box or capsule sweeps, no portals. A sweep visits every node whose plane is within the radius of the path and tests its triangles exactly, so a very long path through a dense level costs more than a ray. Triangles thousands of times larger than the sphere lose precision in the closest point test (f32).
+- Only spheres and capsules sweep: no box sweeps, no portals. A capsule that starts overlapping a piece gets an approximate normal, and a segment inside a solid with both ends outside it is not noticed. A sweep visits every node whose plane is within the radius of the path and tests its triangles exactly, so a very long path through a dense level costs more than a ray. Triangles thousands of times larger than the sphere lose precision in the closest point test (f32).
 - A ray exactly through an edge of two triangles is decided by the rounding.
