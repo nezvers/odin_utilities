@@ -51,6 +51,7 @@ odin run tool/ci                         # the newest GitHub workflow runs
 - ✅ Geometry3D `odin run spatial/geometry3d/demo_raylib`
 - ✅ Octree `odin run spatial/octree/demo_raylib`
 - ✅ Grid collision 3D `odin run spatial/grid_collision3d/demo_raylib`
+- ✅ BSP 2D `odin run spatial/bsp2d/demo_raylib`
 - ❎ Geometry2D `odin run spatial/geometry2d/demo_raylib`
     - ✅ shapes [point, line, circle, rectangle, triangle, ray]
     - ✅ overlap

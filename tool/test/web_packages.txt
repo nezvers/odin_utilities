@@ -120,6 +120,10 @@ spacetimedb/module/example/basic
 spacetimedb/module/example/rich
 spacetimedb/session
 spacetimedb/tunnel
+spatial/bsp2d
+spatial/bsp2d/demo_common
+spatial/bsp2d/demo_karl2d
+spatial/bsp2d/tool/bench
 spatial/geometry3d
 spatial/geometry3d/demo_common
 spatial/geometry3d/demo_karl2d
