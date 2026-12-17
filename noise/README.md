@@ -41,7 +41,7 @@ the reference on grids with defaults, changed values, hybrid nodes and every enu
 as a shared library into `references/FastNoise2/build_ref` (`STRICT_FP=ON`, no tools, no tests, Release); the DLL's folder has to be on `PATH` to run the tool. The committed tests do not need it.
 
 ## Known limits
-- GLSL covers the kinds up to the list in `NoiseGlsl` (Simplex, Cellular and the domain warps are checked with `ok == false`).
+- GLSL covers every kind (`odin run tool/gpu_check -- <Kind>` checks one against the CPU for 2, 3 and 4 axes). Values outside -8 .. 8 saturate in the shader's 24 bit output, `White` and `ConvertRGBA8` (their value is made of bits) are not compared. The shader has no fused multiply add, so values differ from the CPU by about 1e-6, and a sharp noise can differ by a few thousandths on a sample whose position is one ulp apart.
 - The GPU demo runs on raylib only; Karl2D draws the CPU side.
 - `GeneratorCache` does not remember anything (the source is evaluated again where the reference reuses its last answer); `Gen` of a node used by two parents is evaluated twice.
 - `DomainWarpFractalProgressive` and `Independent` agree with the reference to 3e-2, not 2e-4: they warp positions that were warped before, so the rounding difference of the reference's fused multiply adds grows with the octaves.
