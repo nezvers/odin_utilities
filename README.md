@@ -48,6 +48,7 @@ odin run tool/ci                         # the newest GitHub workflow runs
     - ✅ viewport scaling
 - ✅ Drag'n'Drop `odin run drag_drop/demo_raylib`
 - ✅ [FPS Controller][fps_controller] `odin run first_person_controller/demo_raylib -out:fps_controller/demo.exe`
+- ✅ Geometry3D `odin run spatial/geometry3d/demo_raylib`
 - ❎ Geometry2D `odin run spatial/geometry2d/demo_raylib`
     - ✅ shapes [point, line, circle, rectangle, triangle, ray]
     - ✅ overlap

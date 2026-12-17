@@ -1,0 +1,40 @@
+# Geometry3D
+
+## Build and run
+
+Run from this folder (`cd spatial/geometry3d`); the commands for checking the whole repository are in the root [README](../../README.md).
+
+```sh
+odin test . -strict-style -vet            # tests
+odin run demo_raylib                      # demo on raylib
+odin run demo_karl2d                      # the same demo on Karl2D (needs the Karl2D fork next to the libraries)
+odin test demo_common -strict-style -vet  # demo script, headless
+```
+
+Shapes and queries in 3D, on plain `[3]f32` vectors (`vec3`) and `core:math/linalg`, nothing allocated, builds for the web. The counterpart of [geometry2d](../geometry2d/README.md); the same procedure names (`Contains...`, `Overlaps...`, `Closest...`) with the shapes of 3D.
+
+## Shapes
+
+`Line` (segment a to b), `Ray` (origin and unit direction), `Plane` (unit normal and distance), `Sphere`, `Box` (axis aligned, min and max), `Triangle`, `Capsule` (segment and radius). `Hit` (distance, point, normal) and `Contact` (normal, depth) are what the queries return.
+
+## Queries
+
+| Family | Procs |
+|---|---|
+| Closest point of a shape to a point | `ClosestLinePoint`, `ClosestPlanePoint`, `ClosestSpherePoint`, `ClosestBoxPoint`, `ClosestCapsulePoint`, `ClosestTrianglePoint`; `ClosestLineLine` (both points and the squared distance) |
+| Contains | points in a sphere, box, capsule, triangle, line, plane; box, sphere and sphere in box and the other way |
+| Overlaps (touching counts) | sphere/sphere, box/box, sphere/box, sphere/plane, box/plane, sphere/triangle, box/triangle (separating axes), triangle/plane, capsule/sphere, capsule/capsule, line/sphere, line/plane, line/box |
+| Raycast (nearest hit within `max_distance`) | plane, sphere, box (slab), triangle (both faces), capsule; `RaycastSpheres` over a slice |
+| Penetration (push the second shape out) | sphere/sphere, sphere/box, box/box |
+| Helpers | `RayMake`, `RayAt`, `PlaneFromPoints`, `PlaneFromPointNormal`, `PlaneDistance`, `TriangleNormal`, `TriangleBounds`, `Box*`, `SphereBounds`, `CapsuleBounds`, `BoxCorners` |
+
+A ray that starts inside a solid hits at t = 0 with the normal against the ray. Normals of hits always face the ray.
+
+## Demo
+
+`rays`: a top view of a small scene; a fan of rays at an adjustable height shows what each ray hits and the normal there.
+
+## Known limits
+- No triangle/triangle, capsule/box, capsule/triangle or oriented box tests yet; no sweeps (a moving shape against a shape) beyond the ray casts.
+- Directions of rays and normals of planes must be unit length (`RayMake`, `PlaneFromPoints` make them).
+- `f32` only; a ray starting very far from a small shape loses precision.
