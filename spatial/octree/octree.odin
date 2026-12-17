@@ -141,6 +141,21 @@ OctreeQueryFrustum :: proc(tree: ^$T, frustum: gm.Frustum, out: []Item, omit: It
     return query.count
 }
 
+// Items of the elements whose box the segment `a` to `b` crosses or touches, in no particular order (the walk of OctreeRayFirst with every hit kept, not only the nearest): what a
+// laser, a bullet path or a line of sight wants to test further. Same exact loop result, since a segment that meets a box meets the loose box of its node.
+OctreeQuerySegment :: proc(tree: ^$T, a, b: vec3, out: []Item, omit: Item = ITEM_NONE) -> int {
+    query: Query = {kind = .SEGMENT, line = {a, b}, out = out, omit = omit}
+    nodeQuery(tree, 0, tree.centre, tree.half, &query)
+    return query.count
+}
+
+// Items of the elements whose box is within the capsule's radius of its segment (touching counts): a fat ray, the broad phase of a swept sphere or of a character capsule
+OctreeQueryCapsule :: proc(tree: ^$T, capsule: gm.Capsule, out: []Item, omit: Item = ITEM_NONE) -> int {
+    query: Query = {kind = .CAPSULE, capsule = capsule, out = out, omit = omit}
+    nodeQuery(tree, 0, tree.centre, tree.half, &query)
+    return query.count
+}
+
 // The first element a ray hits within `max_distance`: its item and the hit (the distance, the point and the face normal, see geometry3d.RaycastBox). A ray that starts inside a box hits it at 0.
 // Nodes are visited in the order the ray enters them and the walk stops at nodes behind the best hit. Reads the tree only, so it is thread safe.
 OctreeRayFirst :: proc(tree: ^$T, ray: gm.Ray, max_distance: f32 = math.F32_MAX, omit: Item = ITEM_NONE) -> (item: Item, hit: gm.Hit, ok: bool) {
@@ -172,7 +187,7 @@ OctreeVisit :: proc(tree: ^$T, user: rawptr, visit: OctreeNodeProc) {
 // ------------------------------------------------------------------------------------------------------------------------
 
 @(private)
-QueryKind :: enum {BOX, POINT, SPHERE, FRUSTUM}
+QueryKind :: enum {BOX, POINT, SPHERE, FRUSTUM, SEGMENT, CAPSULE}
 
 @(private)
 Query :: struct {
@@ -180,6 +195,8 @@ Query :: struct {
     box:    gm.Box,           // the box, the point as a box, the sphere's bounds
     sphere: gm.Sphere,
     frustum: gm.Frustum,
+    line:   gm.Line,
+    capsule: gm.Capsule,
     out:    []Item,
     omit:   Item,
     count:  int,
@@ -264,6 +281,8 @@ queryHits :: proc(query: ^Query, box: gm.Box) -> bool {
     case .POINT: return gm.ContainsBoxPoint(box, query.box.min)
     case .SPHERE: return gm.OverlapsSphereBox(query.sphere, box)
     case .FRUSTUM: return gm.OverlapsFrustumBox(query.frustum, box)
+    case .SEGMENT: return gm.OverlapsLineBox(query.line, box)
+    case .CAPSULE: return gm.OverlapsCapsuleBox(query.capsule, box)
     }
     return false
 }
