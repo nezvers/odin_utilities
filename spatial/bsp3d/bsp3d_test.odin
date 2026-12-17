@@ -316,3 +316,70 @@ test_a_slide_follows_a_wall_and_a_corner_and_never_enters :: proc(t: ^testing.T)
         testing.expectf(t, position.x < 3.01 && !BspSphereBlocked(tree, position, 0.99), "never inside: %v", position)
     }
 }
+
+@(test)
+test_capsule_sweeps_match_stepping :: proc(t: ^testing.T) {
+    tree: ^Tree = new(Tree)
+    defer free(tree)
+    scratch: [48 * 12 * SCRATCH_PER_TRIANGLE + 64]Triangle
+    STEPS :: 1000
+    hits: int
+    for seed in 1 ..= 3 {
+        scene: Scene = makeScene(u64(seed))
+        testing.expect(t, BspBuild(tree, scene.triangles[:scene.count * 12], scratch[:]), "builds")
+        r: rand.Default_Random_State
+        context.random_generator = rand.default_random_generator(&r)
+        rand.reset(u64(seed) + 900)
+        for _ in 0 ..< 250 {
+            a: vec3 = {rand.float32() * 50 - 5, rand.float32() * 40 - 5, rand.float32() * 50 - 5}
+            b: vec3 = a + linalg.normalize0(vec3{rand.float32() - 0.5, rand.float32() - 0.5, rand.float32() - 0.5}) * (0.5 + rand.float32() * 2)
+            radius: f32 = 0.3 + rand.float32() * 0.9
+            delta: vec3 = {rand.float32() * 24 - 12, rand.float32() * 24 - 12, rand.float32() * 24 - 12}
+            overlaps :: proc(scene: ^Scene, a, b: vec3, r: f32) -> bool {
+                for bx in scene.boxes[:scene.count] {
+                    if gm.OverlapsCapsuleBox({a, b, r}, {{bx[0], bx[1], bx[2]}, {bx[3], bx[4], bx[5]}}) { return true }
+                }
+                return false
+            }
+            if overlaps(&scene, a, b, radius) { continue }
+            first: int = -1
+            for k in 1 ..= STEPS {
+                f: f32 = f32(k) / STEPS
+                if overlaps(&scene, a + delta * f, b + delta * f, radius) { first = k; break }
+            }
+            h, ok := BspCapsuleSweep(tree, a, b, radius, delta)
+            if first < 0 {
+                testing.expect(t, !ok || h.t > 0, "no hit by stepping")
+            } else {
+                testing.expect(t, ok, "hit by stepping")
+                if ok {
+                    hits += 1
+                    testing.expectf(t, h.t <= f32(first) / STEPS + 1e-4 && h.t >= f32(first - 1) / STEPS - 3e-3, "time %v, stepping %v", h.t, f32(first) / STEPS)
+                }
+            }
+        }
+    }
+    testing.expect(t, hits > 60, "enough paths hit something")
+}
+
+@(test)
+test_a_capsule_slides_along_a_wall_and_stays_out :: proc(t: ^testing.T) {
+    tree: ^Tree = new(Tree)
+    defer free(tree)
+    scratch: [12 * SCRATCH_PER_TRIANGLE + 64]Triangle
+    tris: [12]Triangle
+    boxTriangles(tris[:], 0, {4, -100, -100}, {6, 100, 100})
+    testing.expect(t, BspBuild(tree, tris[:], scratch[:]), "builds")
+    a: vec3 = {0, 0, 0}
+    b: vec3 = {0, 1.5, 0}
+    moved, hit := BspCapsuleSlide(tree, a, b, 0.5, {10, 0, 5})
+    testing.expect(t, hit && math.abs(moved.x - 3.5) < 0.01 && math.abs(moved.z - 5) < 0.01, "stops at the wall and keeps the part along it")
+    // (the wall is 200 wide: triangles a thousand times bigger than the capsule lose precision in f32) a tilted capsule leads with its high end, and a long walk never gets through
+    a, b = {0, 0, 0}, {0.8, 1.2, 0}
+    for _ in 0 ..< 200 {
+        m, _ := BspCapsuleSlide(tree, a, b, 0.5, {0.7, 0.1, 0.4})
+        a += m
+        b += m
+        testing.expectf(t, a.x < 5.5 && b.x < 3.51 + 0.8 && !BspSphereBlocked(tree, b, 0.49) && !BspSphereBlocked(tree, a, 0.49), "never inside: %v %v", a, b)
+    }
+}
