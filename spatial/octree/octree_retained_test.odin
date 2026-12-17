@@ -164,3 +164,59 @@ test_a_small_step_in_the_same_node_keeps_the_node :: proc(t: ^testing.T) {
     testing.expect(t, OctreeQueryPoint(tree, {-40, -40, -40}, out[:]) == 1, "found at the new place")
     testing.expect(t, OctreeQueryPoint(tree, {10, 10, 10}, out[:]) == 0, "not at the old one")
 }
+
+@(test)
+test_compaction_gives_back_empty_nodes_and_keeps_every_answer :: proc(t: ^testing.T) {
+    r: rand.Default_Random_State
+    context.random_generator = rand.default_random_generator(&r)
+    rand.reset(71)
+    tree: ^Retained = new(Retained)
+    defer free(tree)
+    OctreeRetainedInit(tree, WORLD)
+    handles: [1500]Handle
+    boxes: [1500]gm.Box
+    for i in 0 ..< len(handles) {
+        boxes[i] = randomBox(45, 1)
+        h, ok := OctreeRetainedAdd(tree, boxes[i], i)
+        testing.expect(t, ok, "added")
+        handles[i] = h
+    }
+    grown: int = OctreeRetainedUsage(tree)
+    testing.expect(t, grown > 100, "the tree grew")
+    // most boxes leave: what is left sits in a few places
+    for i in 0 ..< 1400 { testing.expect(t, OctreeRetainedRemove(tree, handles[i]), "removed") }
+    testing.expect(t, OctreeRetainedUsage(tree) == grown, "removing does not give nodes back")
+    given: int = OctreeRetainedCompact(tree)
+    testing.expect(t, given > 0 && OctreeRetainedUsage(tree) == grown - given && given % 8 == 0, "nodes came back")
+    testing.expect(t, OctreeRetainedUsage(tree) < grown / 2, "most of the tree went")
+    out: [1500]Item
+    expected: [dynamic]Item
+    defer delete(expected)
+    for _ in 0 ..< 100 {
+        q: gm.Box = randomBox(50, 15)
+        clear(&expected)
+        for i in 1400 ..< 1500 { if gm.OverlapsBoxBox(q, boxes[i]) { append(&expected, i) } }
+        found: int = OctreeQueryBox(tree, q, out[:])
+        testing.expect(t, found == len(expected) && slice.equal(sorted(out[:found]), sorted(expected[:])), "queries after compaction")
+    }
+    // the handles of what stayed still work, and refilling reuses the given back groups: the nodes ever taken do not grow past the first peak
+    for i in 1400 ..< 1500 { _, _, ok := OctreeRetainedGet(tree, handles[i]); testing.expect(t, ok, "handle valid") }
+    for i in 0 ..< 1400 {
+        boxes[i] = randomBox(45, 1)
+        h, ok := OctreeRetainedAdd(tree, boxes[i], i)
+        testing.expect(t, ok, "added again")
+        handles[i] = h
+    }
+    testing.expect(t, int(tree.node_used) <= int(grown) + 64, "given back groups are reused")
+    for _ in 0 ..< 100 {
+        q: gm.Box = randomBox(50, 15)
+        clear(&expected)
+        for b, i in boxes { if gm.OverlapsBoxBox(q, b) { append(&expected, i) } }
+        found: int = OctreeQueryBox(tree, q, out[:])
+        testing.expect(t, found == len(expected), "queries after refilling")
+    }
+    // everything gone: one root again
+    for i in 0 ..< 1500 { OctreeRetainedRemove(tree, handles[i]) }
+    OctreeRetainedCompact(tree)
+    testing.expect(t, OctreeRetainedUsage(tree) == 1, "an empty tree is the root only")
+}
