@@ -12,6 +12,9 @@ package noise
 import "core:fmt"
 import "core:strings"
 
+// Which shader: one that writes the value packed into the colour (to read it back), or one that draws the picture (grey, scaled by `u_range`) for Karl2D, which cannot read a picture back
+GlslFlavor :: enum {PACKED, IMAGE_KARL2D}
+
 PACK_MIN :: f32(-8)
 PACK_MAX :: f32(8)
 GLSL_MAX_NODES :: 64
@@ -23,7 +26,7 @@ NoiseUnpack :: proc(r, g, b: u8) -> f32 {
 }
 
 @(private="file")
-GLSL_PRELUDE :: `#version 330
+GLSL_HEADER_PACKED :: `#version 330
 precision highp float;
 precision highp int;
 uniform vec2 u_offset;
@@ -31,9 +34,32 @@ uniform vec2 u_step;
 uniform vec2 u_zw;
 uniform int u_seed;
 out vec4 finalColor;
-const uint NZ_PRIMES[4] = uint[4](0xF797C5C7u, 0x6C060C89u, 0x465FD04Fu, 0xF7A62279u);
+`
+
+// The shader of a Karl2D draw: no version line (its compiler adds it), the picture's size and value range as uniforms, the position from the texture coordinates of the rectangle drawn
+@(private="file")
+GLSL_HEADER_IMAGE :: `uniform vec2 u_offset;
+uniform vec2 u_step;
+uniform vec2 u_zw;
+uniform vec2 u_size;
+uniform vec2 u_range;
+uniform float u_seed;
+in vec2 frag_texcoord;
+in vec4 frag_color;
+out vec4 final_color;
+`
+
+@(private="file")
+GLSL_PRELUDE :: `const uint NZ_PRIMES[4] = uint[4](0xF797C5C7u, 0x6C060C89u, 0x465FD04Fu, 0xF7A62279u);
 const uint NZ_MULT = 0xB7E0A5F5u;
-float nzSign(float v, uint h) { return uintBitsToFloat(floatBitsToUint(v) ^ (h << 31)); }
+// the sign of v flipped when bit 0 of h is set (the shaders of Karl2D have no bit casts of floats)
+float nzSign(float v, uint h) { return (h & 1u) != 0u ? -v : v; }
+float nzRoundEven(float x) {
+    float r = floor(x);
+    float d = x - r;
+    if (d > 0.5 || (d == 0.5 && mod(r, 2.0) != 0.0)) { r += 1.0; }
+    return r;
+}
 float nzGradient2(uint h, float fx, float fy) {
     float x = nzSign(fx, h), y = nzSign(fy, h >> 1);
     bool b = (h & 4u) != 0u;
@@ -91,7 +117,7 @@ float nzValueBits(uint h) { return float(int(h)); }
 float nzMod(float a, float b) { return a - trunc(a / b) * b; }
 float nzTerrace(float source, float steps, float smoothness) {
     source *= steps;
-    float rounded = roundEven(source);
+    float rounded = nzRoundEven(source);
     if (smoothness != 0.0) {
         float diff = rounded - source;
         bool negative = diff < 0.0;
@@ -110,6 +136,7 @@ Generator :: struct {
     noise:   ^Noise,
     done:    [GLSL_MAX_NODES][5]bool,    // per node and axis count, the function was written
     failed:  bool,
+    flavor:  GlslFlavor,
 }
 
 lit :: proc(value: f32) -> string {
@@ -156,13 +183,15 @@ glslBody :: proc(g: ^Generator, node: ^Node, dims: int) -> string {
     switch node.kind {
     case .Constant: fmt.sbprintf(&b, "    return %s;\n", lit(v[0].f))
     case .White:
+        // Karl2D shaders have no bit casts of floats: White and ConvertRGBA8 are made of those
+        if g.flavor == .IMAGE_KARL2D { g.failed = true }
         fmt.sbprintf(&b, "    uint s = seed + uint(%d);\n    uint h = s;\n", v[0].i)
         for i in 0 ..< dims { fmt.sbprintf(&b, "    h ^= (floatBitsToUint(p[%d]) ^ (floatBitsToUint(p[%d]) >> 16)) * NZ_PRIMES[%d];\n", i, i, i) }
         fmt.sbprintf(&b, "    h *= h * NZ_MULT;\n    return nzScaleOutput(float(int(h)), -2147483648.0, 2147483648.0, %s, %s);\n", lit(v[1].f), lit(v[2].f))
     case .Checkerboard:
-        fmt.sbprintf(&b, "    int c = int(roundEven(p[0] * %s))", lit(d[0]))
-        for i in 1 ..< dims { fmt.sbprintf(&b, " ^ int(roundEven(p[%d] * %s))", i, lit(d[0])) }
-        fmt.sbprintf(&b, ";\n    return nzScaleOutput(intBitsToFloat((c & 1) << 30), 0.0, 2.0, %s, %s);\n", lit(v[1].f), lit(v[2].f))
+        fmt.sbprintf(&b, "    int c = int(nzRoundEven(p[0] * %s))", lit(d[0]))
+        for i in 1 ..< dims { fmt.sbprintf(&b, " ^ int(nzRoundEven(p[%d] * %s))", i, lit(d[0])) }
+        fmt.sbprintf(&b, ";\n    return nzScaleOutput(float(c & 1) * 2.0, 0.0, 2.0, %s, %s);\n", lit(v[1].f), lit(v[2].f))
     case .SineWave:
         fmt.sbprintf(&b, "    float s = sin(p[0] * %s)", lit(d[0]))
         for i in 1 ..< dims { fmt.sbprintf(&b, " * sin(p[%d] * %s)", i, lit(d[0])) }
@@ -211,7 +240,8 @@ glslBody :: proc(g: ^Generator, node: ^Node, dims: int) -> string {
     case .SeedOffset: fmt.sbprintf(&b, "    return %s;\n", lookupCode(g, node, 0, dims, "p", fmt.tprintf("seed + uint(%d)", v[0].i)))
     case .GeneratorCache: fmt.sbprintf(&b, "    return %s;\n", lookupCode(g, node, 0, dims))
     case .ConvertRGBA8:
-        fmt.sbprintf(&b, "    float s = clamp(%s, %s, %s) - %s;\n    uint c = uint(roundEven(s * (255.0 / (%s - %s))));\n", lookupCode(g, node, 0, dims), lit(v[0].f), lit(v[1].f), lit(v[0].f), lit(v[1].f), lit(v[0].f))
+        if g.flavor == .IMAGE_KARL2D { g.failed = true }
+        fmt.sbprintf(&b, "    float s = clamp(%s, %s, %s) - %s;\n    uint c = uint(nzRoundEven(s * (255.0 / (%s - %s))));\n", lookupCode(g, node, 0, dims), lit(v[0].f), lit(v[1].f), lit(v[0].f), lit(v[1].f), lit(v[0].f))
         fmt.sbprintf(&b, "    return uintBitsToFloat(0xFF000000u | c | (c << 8) | (c << 16));\n")
     case .Fade:
         fmt.sbprintf(&b, "    float lo = %s, hi = %s, range = hi - lo;\n    float t = clamp((%s - lo) / range, 0.0, 1.0);\n", hybridCode(g, node, 1, dims), hybridCode(g, node, 2, dims), hybridCode(g, node, 0, dims))
@@ -323,16 +353,21 @@ glslRotatePlane :: proc(g: ^Generator, node: ^Node, dims: int, b: ^strings.Build
 
 // The shader of the tree `root` for `dims` axes (the pixel is at (x, y), z and w come from the uniform u_zw) written into `buffer`. ok is false when a node has no GLSL yet
 // (the kinds in the list of `NoiseGlslSupported`) or the buffer is too small.
-NoiseGlsl :: proc(noise: ^Noise, root: i32, dims: int, buffer: []u8) -> (text: string, ok: bool) {
+NoiseGlsl :: proc(noise: ^Noise, root: i32, dims: int, buffer: []u8, flavor: GlslFlavor = .PACKED) -> (text: string, ok: bool) {
     assert(dims >= 2 && dims <= 4 && noise.count <= GLSL_MAX_NODES)
-    g: Generator = {noise = noise}
+    g: Generator = {noise = noise, flavor = flavor}
     strings.builder_init_none(&g.out, context.temp_allocator)
-    fmt.sbprintf(&g.out, "%s%s%s%s", GLSL_PRELUDE, GLSL_SIMPLEX, GLSL_CELLULAR, GLSL_WARP)
+    fmt.sbprintf(&g.out, "%s%s%s%s%s", GLSL_HEADER_PACKED if flavor == .PACKED else GLSL_HEADER_IMAGE, GLSL_PRELUDE, GLSL_SIMPLEX, GLSL_CELLULAR, GLSL_WARP)
     emit(&g, root, dims)
-    fmt.sbprintf(&g.out, "void main() {{\n    vec2 pixel = vec2(gl_FragCoord.x - 0.5, gl_FragCoord.y - 0.5);\n    vec4 p = vec4(u_offset + pixel * u_step, u_zw);\n")
-    fmt.sbprintf(&g.out, "    float v = clamp(%s(p, uint(u_seed)), %s, %s);\n", name(root, dims), lit(PACK_MIN), lit(PACK_MAX))
-    fmt.sbprintf(&g.out, "    uint bits = min(uint((v - %s) / (%s - %s) * 16777215.0 + 0.5), 16777215u);\n", lit(PACK_MIN), lit(PACK_MAX), lit(PACK_MIN))
-    fmt.sbprintf(&g.out, "    finalColor = vec4(float((bits >> 16) & 255u), float((bits >> 8) & 255u), float(bits & 255u), 255.0) / 255.0;\n}}\n")
+    if flavor == .IMAGE_KARL2D {
+        fmt.sbprintf(&g.out, "void main() {{\n    vec2 pixel = frag_texcoord * u_size;\n    vec4 p = vec4(u_offset + pixel * u_step, u_zw);\n")
+        fmt.sbprintf(&g.out, "    float v = %s(p, uint(int(u_seed)));\n    float shade = clamp((v - u_range.x) / max(u_range.y - u_range.x, 0.000001), 0.0, 1.0);\n    final_color = vec4(shade, shade, shade, 1.0) * frag_color;\n}}\n", name(root, dims))
+    } else {
+        fmt.sbprintf(&g.out, "void main() {{\n    vec2 pixel = vec2(gl_FragCoord.x - 0.5, gl_FragCoord.y - 0.5);\n    vec4 p = vec4(u_offset + pixel * u_step, u_zw);\n")
+        fmt.sbprintf(&g.out, "    float v = clamp(%s(p, uint(u_seed)), %s, %s);\n", name(root, dims), lit(PACK_MIN), lit(PACK_MAX))
+        fmt.sbprintf(&g.out, "    uint bits = min(uint((v - %s) / (%s - %s) * 16777215.0 + 0.5), 16777215u);\n", lit(PACK_MIN), lit(PACK_MAX), lit(PACK_MIN))
+        fmt.sbprintf(&g.out, "    finalColor = vec4(float((bits >> 16) & 255u), float((bits >> 8) & 255u), float(bits & 255u), 255.0) / 255.0;\n}}\n")
+    }
     result: string = strings.to_string(g.out)
     if g.failed || len(result) > len(buffer) { return "", false }
     copy(buffer, result)

@@ -44,11 +44,11 @@ void nzCellSearch(vec4 q, int dims, uint seeded, float jitter, bool sized, float
     ivec4 bc = ivec4(0);
     vec4 bf = vec4(0.0);
     for (int a = 0; a < dims; a++) {
-        bc[a] = int(roundEven(q[a])) - 1;
+        bc[a] = int(nzRoundEven(q[a])) - 1;
         bf[a] = float(bc[a]);
         if (mode == 0) { bf[a] -= q[a]; }
     }
-    for (int i = 0; i < 4; i++) { dist[i] = uintBitsToFloat(0x7f800000u); vh[i] = 0u; }
+    for (int i = 0; i < 4; i++) { dist[i] = 3.0e38; vh[i] = 0u; }
     float nearest = 3.40282347e38;
     cell = vec4(0.0);
     int cells = dims == 2 ? 9 : (dims == 3 ? 27 : 81);
