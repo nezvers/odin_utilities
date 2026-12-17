@@ -42,6 +42,7 @@ odin run tool/ci                         # the newest GitHub workflow runs
 - ✅ [Atlas Packer][atlas_packer] `odin run atlas_packer/demo_raylib -out:atlas_packer/demo.exe`
 - ✅ Box2d Odin `odin run box2d_physics/demo_raylib`
 - ✅ Game math `odin run game_math/demo_raylib`
+- ✅ Noise `odin run noise/demo_raylib`
     - ❎ cool math (lerps, vectors, jump arcs)
     - ✅ springs
     - ✅ FABRIK inverse kinematics

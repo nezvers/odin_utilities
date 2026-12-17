@@ -72,6 +72,10 @@ microui_glue/demo_karl2d
 microui_glue/glue_karl2d
 microui_glue/glue_raylib
 microui_glue/kit
+noise
+noise/demo_common
+noise/demo_karl2d
+noise/glue_raylib
 openfx/ffmpeg_setup
 openid_connect
 openid_connect/blake3_hash
