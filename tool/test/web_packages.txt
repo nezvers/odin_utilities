@@ -131,6 +131,7 @@ spatial/bsp3d/tool/bench
 spatial/geometry3d
 spatial/geometry3d/demo_common
 spatial/geometry3d/demo_karl2d
+spatial/geometry3d/tool/bench
 spatial/grid_collision2d
 spatial/grid_collision2d/demo_common
 spatial/grid_collision2d/demo_karl2d
