@@ -122,6 +122,26 @@
             }
         },
         {
+            "name": "Run WebGL check",
+            "request": "launch",
+            "preLaunchTask": "Build WebGL Check",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+
+            // Default for Linux
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/${config:project_name}_webgl_check.exe",
+
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_webgl_check.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_webgl_check.bin"
+            }
+        },
+        {
             "name": "Debug Tests",
             "request": "launch",
             "preLaunchTask": "Build Tests",
