@@ -38,8 +38,10 @@ vec3 ntsc_codec_fetch(vec2 uv) {
 	vec2 shift = cdc[1].zw;
 	vec2 pixel = clamp(floor(uv * small), vec2(0.0), small - 1.0);
 	vec4 solved = vec4(1.0, 1.0, 1.0, 0.0);
+	float grain = 0.0;
 #ifdef NTSC_CODEC_CAMERA
-	solved = ntsc_cam_solve();
+	float sensor_gain;
+	solved = ntsc_cam_solve_n(grain, sensor_gain);
 #endif
 	vec2 block = floor((pixel - shift) / n);
 	vec2 corner = block * n + shift;
@@ -68,10 +70,16 @@ vec3 ntsc_codec_fetch(vec2 uv) {
 	vec2 b1 = sqrt(2.0 / n) * cos(3.14159265 * x);
 	// the pixel itself, not the capture pixel's mean: the output keeps the detail of the screen's own resolution
 	vec3 raw = textureLod(source_texture, uv, 0.0).rgb;
+	vec3 grained = vec3(0.0);
 #ifdef NTSC_CODEC_CAMERA
 	raw = ntsc_cam_apply_with(raw, solved);
+	if (grain > 0.0) {
+		grained = ntsc_cam_apply_full(textureLod(source_texture, uv, 0.0).rgb, solved, grain, uv) - raw;
+	}
 #endif
 	float own = ntsc_codec_yiq(raw).x;
+	// the camera's grain, in the luma only (the colour cells average it out); the exact codec keeps about as much of it at every quality tried (2.4, 1.3, 2.5 of 9), so it is not damped by the quantiser's step
+	own += ntsc_codec_yiq(grained).x;
 	float luma = own + (e00 * b0 * b0 + e10 * b1.x * b0 + e01 * b0 * b1.y + e11 * b1.x * b1.y) / 255.0;
 	// the colour: one value for every cell of the macroblock, and the quantiser's error of the DC of the macroblock
 	vec2 period = n * cell;

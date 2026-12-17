@@ -737,6 +737,21 @@ func _run(picture: Image) -> void:
 			for k in 40:
 				await RenderingServer.frame_post_draw
 			print("TIMING screen camera (sensor %d with grain): %.2f ms a frame (%d x %d)" % [sensor, (Time.get_ticks_usec() - started) / 40000.0, SIZE.x, SIZE.y])
+	# the grain under the fast codec: what the codec keeps of it at a fine and at a coarse quality, from the exact picture
+	if not _compositing:
+		var kept := 0.0
+		for quality in [0.95, 0.7, 0.4]:
+			var coded := {"camera": 1, "camera_noise": 0.0, "camera_low_light": 0.5, "camera_reduction": 0, "camera_sharpen": 0, "camera_response": 0, "camera_fields": 0, "camera_frame_rate": 0, "compression": 1, "compression_quality": quality}
+			_look.overrides = coded.duplicate()
+			var coded_quiet_cpu := _look.process_image(plain, _look.frame)
+			var coded_quiet := await _grab()
+			coded["camera_noise"] = 0.8
+			_look.overrides = coded
+			var coded_noisy_cpu := _look.process_image(plain, _look.frame)
+			var coded_noisy := await _grab()
+			print("%-20s grain under the codec at quality %.2f: exact %5.2f, drawn %5.2f" % ["camera_codec_grain", quality, _difference(coded_noisy_cpu, coded_quiet_cpu), _difference(coded_noisy, coded_quiet)])
+			kept += _difference(coded_noisy, coded_quiet) / _difference(coded_noisy_cpu, coded_quiet_cpu) / 3.0
+		check(absf(kept - 1.0) < 0.35, "the screen shader keeps as much grain under the fast codec as the exact one (%.2f of it)" % kept)
 	_effect.enabled = false
 	_screen.visible = false
 
