@@ -49,6 +49,6 @@ hit, got := bsp2d.BspRaycast(&tree, origin, direction, 100)
 
 ## Known limits
 - Static: a change of the level is a new build. Overlapping solids give a wrong tree.
-- The splitter is chosen among up to 24 candidates (few cuts, even sides): not an optimal tree.
+- The splitter is chosen among up to 24 candidates (few cuts, even sides) judged on a sample of about 256 walls of a long list (`SPLITTER_SAMPLE`; the build is 1.5 to 3 times faster for a tree 0.4 % larger) and abandoned early when its cuts alone lose: not an optimal tree.
 - Only circles sweep (`BspCircleSweep`, `BspCircleSlide`): no box sweeps, no portals, no point-in-leaf numbering. A sweep visits every node whose line is within the radius of the path and tests its walls exactly.
 - A ray exactly through a corner of two walls is decided by the rounding.
