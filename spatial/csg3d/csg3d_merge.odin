@@ -492,7 +492,9 @@ CsgMeshMerge :: proc(triangles: []gm.Triangle, tolerance: f32, points: []vec3, i
         pa, pb, pc: vec3 = points[a], points[b], points[c]
         normal: vec3 = linalg.cross(pb - pa, pc - pa)
         length: f32 = linalg.length(normal)
-        if length < tolerance * tolerance { continue }
+        // a sliver thinner than the tolerance has its far corner on its long edge: it would split that edge and double the coverage next to it
+        longest: f32 = max(linalg.length(pb - pa), linalg.length(pc - pb), linalg.length(pa - pc))
+        if length < tolerance * tolerance || length / longest < tolerance { continue }
         normal /= length
         keys[t * 4] = i32(math.round(normal.x * 1e4))
         keys[t * 4 + 1] = i32(math.round(normal.y * 1e4))
