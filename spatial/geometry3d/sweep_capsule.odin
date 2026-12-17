@@ -14,7 +14,7 @@ import "core:math/linalg"
 
 // Two segments, one moving by `length` along `direction`, in contact at some distance along the way (none when they pass each other); a point is a segment with e0 == e1
 @(private = "package")
-sweepSegments :: proc(a0, a1, e0, e1: vec3, radius: f32, direction: vec3, length: f32) -> (distance: f32, ok: bool) {
+sweepSegments :: proc(a0, a1, e0, e1: vec3, radius: f32, direction: vec3, length: f32, flat_only := false) -> (distance: f32, ok: bool) {
     u: vec3 = e1 - e0
     v: vec3 = a0 - a1
     p00: vec3 = e0 - a0
@@ -26,7 +26,7 @@ sweepSegments :: proc(a0, a1, e0, e1: vec3, radius: f32, direction: vec3, length
     sides: [4][2]vec3 = {{p00, p10}, {p01, p11}, {p00, p01}, {p10, p11}}
     // a radius of 0 (solid against solid, sweep_poly.odin) has only the flat part: the corners are rays of their own there
     for side in sides {
-        if radius <= 0 { break }
+        if radius <= 0 || flat_only { break }
         if h, got := RaycastCapsule(ray, {side[0], side[1], radius}, best); got && h.t <= best {
             best, ok = h.t, true
         }
@@ -131,6 +131,11 @@ SweepCapsulePlane :: proc(c: Capsule, delta: vec3, p: Plane) -> (hit: SweepHit, 
 }
 
 @(private = "file")
+corners_sign :: proc(corner: int, axis: uint) -> f32 {
+    return 1 if corner & (1 << axis) != 0 else -1
+}
+
+@(private = "file")
 boxEdges :: proc(corners: [8]vec3) -> (edges: [12][2]vec3) {
     n: int
     for i in 0 ..< 8 {
@@ -143,35 +148,67 @@ boxEdges :: proc(corners: [8]vec3) -> (edges: [12][2]vec3) {
     return
 }
 
-// Shared by the box and the triangle: end caps are sphere sweeps, the sides are the edges of the solid
+// Shared by the box and the triangle: end caps are sphere sweeps (they also cover the capsule's ends against the edges and corners), what is left is the capsule's side: against a
+// corner of the solid (a ray from the corner back through the capsule) and against the flat part of an edge pair (sweepSegments without its capsules, which the end caps and the corner
+// rays cover). Corners are not tested once per edge.
 @(private = "file")
-sweepCapsuleEdges :: proc(c: Capsule, delta: vec3, edges: [][2]vec3, cap_a, cap_b: SweepHit, got_a, got_b: bool) -> (hit: SweepHit, ok: bool) {
+sweepCapsuleEdges :: proc(c: Capsule, delta: vec3, corners: []vec3, edges: [][2]vec3, cap_a, cap_b: SweepHit, got_a, got_b: bool) -> (hit: SweepHit, ok: bool) {
     direction, length, _ := sweepDirection(delta)
     best: f32 = math.F32_MAX
-    winner: int = -1                  // -1 an end cap, else the edge
+    first, second: vec3                 // the contact's still segment when a side wins
+    side_wins: bool
     if got_a { best, hit, ok = cap_a.t, cap_a, true }
     if got_b && cap_b.t < best { best, hit, ok = cap_b.t, cap_b, true }
-    for e, i in edges {
-        // an edge that the capsule, travelling only as far as the best contact so far, cannot reach is skipped without a ray
+    for v in corners {
         reach: f32 = 1 if !ok else best
-        if !sweepMayMeet(CapsuleBounds(c), delta * reach, BoxGrow(BoxMerge({e[0], e[0]}, {e[1], e[1]}), 0)) { continue }
-        d, found := sweepSegments(c.a, c.b, e[0], e[1], c.radius, direction, length if !ok else best * length)
-        if found && d / length < best {
-            best, winner = d / length, i
+        if !sweepMayMeet(CapsuleBounds(c), delta * reach, {v, v}) { continue }
+        if h, got := RaycastCapsule({v, -direction}, c, reach * length); got && h.t / length < best {
+            best, first, second, side_wins = h.t / length, v, v, true
         }
     }
-    if winner >= 0 { return capsuleContact(c, delta, best, edges[winner][0], edges[winner][1], 0) }
-    return
+    for e in edges {
+        // an edge that the capsule, travelling only as far as the best contact so far, cannot reach is skipped without a ray
+        reach: f32 = 1 if !ok && !side_wins else best
+        if !sweepMayMeet(CapsuleBounds(c), delta * reach, {linalg.min(e[0], e[1]), linalg.max(e[0], e[1])}) { continue }
+        d, found := sweepSegments(c.a, c.b, e[0], e[1], c.radius, direction, reach * length, true)
+        if found && d / length < best {
+            best, first, second, side_wins = d / length, e[0], e[1], true
+        }
+    }
+    if side_wins { return capsuleContact(c, delta, best, first, second, 0) }
+    return hit, ok
 }
 
 SweepCapsuleBox :: proc(c: Capsule, delta: vec3, b: Box) -> (hit: SweepHit, ok: bool) {
     if linalg.dot(delta, delta) < EPSILON * EPSILON { return }
     if !sweepMayMeet(CapsuleBounds(c), delta, b) { return }
-    edges: [12][2]vec3 = boxEdges(BoxCorners(b))
-    if OverlapsCapsuleBox(c, b) { return capsuleStart(c, delta, edges[:], {ClosestBoxPoint(b, c.a), ClosestBoxPoint(b, c.b)}, {}) }
+    corners: [8]vec3 = BoxCorners(b)
+    if OverlapsCapsuleBox(c, b) {
+        edges: [12][2]vec3 = boxEdges(corners)
+        return capsuleStart(c, delta, edges[:], {ClosestBoxPoint(b, c.a), ClosestBoxPoint(b, c.b)}, {})
+    }
     cap_a, got_a := SweepSphereBox({c.a, c.radius}, delta, b)
     cap_b, got_b := SweepSphereBox({c.b, c.radius}, delta, b)
-    return sweepCapsuleEdges(c, delta, edges[:], cap_a, cap_b, got_a, got_b)
+    // only the edges that can have a contact against the move (see boxEdgeFaces)
+    facing: [12][2]vec3
+    count: int
+    for i in 0 ..< 8 {
+        for bit in ([3]int{1, 2, 4}) {
+            if i & bit != 0 || !boxEdgeFaces(i, bit, delta) { continue }
+            facing[count] = {corners[i], corners[i | bit]}
+            count += 1
+        }
+    }
+    // a corner matters only when one of its three faces faces against the move
+    seen: [8]vec3
+    seen_count: int
+    for i in 0 ..< 8 {
+        if (corners_sign(i, 0) * delta.x < 0) || (corners_sign(i, 1) * delta.y < 0) || (corners_sign(i, 2) * delta.z < 0) {
+            seen[seen_count] = corners[i]
+            seen_count += 1
+        }
+    }
+    return sweepCapsuleEdges(c, delta, seen[:seen_count], facing[:count], cap_a, cap_b, got_a, got_b)
 }
 
 SweepCapsuleTriangle :: proc(c: Capsule, delta: vec3, t: Triangle) -> (hit: SweepHit, ok: bool) {
@@ -183,7 +220,8 @@ SweepCapsuleTriangle :: proc(c: Capsule, delta: vec3, t: Triangle) -> (hit: Swee
     }
     cap_a, got_a := SweepSphereTriangle({c.a, c.radius}, delta, t)
     cap_b, got_b := SweepSphereTriangle({c.b, c.radius}, delta, t)
-    return sweepCapsuleEdges(c, delta, edges[:], cap_a, cap_b, got_a, got_b)
+    corners: [3]vec3 = {t.a, t.b, t.c}
+    return sweepCapsuleEdges(c, delta, corners[:], edges[:], cap_a, cap_b, got_a, got_b)
 }
 
 SweepCapsuleObb :: proc(c: Capsule, delta: vec3, o: Obb) -> (hit: SweepHit, ok: bool) {
