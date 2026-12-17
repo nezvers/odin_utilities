@@ -38,6 +38,10 @@ hit, got := bsp2d.BspRaycast(&tree, origin, direction, 100)
 | `BspVisit` | every wall piece near to far from a viewpoint, or far to near for the painter's order |
 | `BspWallCount`, `BspNodeCount`, `WallNormal` | sizes and the unit front normal |
 
+## Demos
+
+`sight` (rays from the mouse and a line of sight marker), `slide` (a circle follows the mouse and slides along the walls) and `box` (a box with sliders for its half width and half height slides along the walls with `BspBoxSlide`; a size that would put it into a wall is refused).
+
 ## Measured
 
 `odin run tool/bench -o:speed`, 20000 queries on a field of boxes (point tests against a loop over the boxes, rays of length 60 against a loop over the walls, circle sweeps of radius 0.5 along 4 units, which have no loop to compare with):
