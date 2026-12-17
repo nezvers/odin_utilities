@@ -16,7 +16,7 @@ SweepHit :: struct {
     normal: vec3,
 }
 
-@(private = "file")
+@(private = "package")
 sweepDirection :: proc(delta: vec3) -> (direction: vec3, length: f32, ok: bool) {
     length = linalg.length(delta)
     if length < EPSILON { return }
