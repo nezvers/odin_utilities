@@ -13,7 +13,7 @@ import "core:math/linalg"
 // that crosses a shape.
 
 // Two segments, one moving by `length` along `direction`, in contact at some distance along the way (none when they pass each other); a point is a segment with e0 == e1
-@(private = "file")
+@(private = "package")
 sweepSegments :: proc(a0, a1, e0, e1: vec3, radius: f32, direction: vec3, length: f32) -> (distance: f32, ok: bool) {
     u: vec3 = e1 - e0
     v: vec3 = a0 - a1
@@ -24,7 +24,9 @@ sweepSegments :: proc(a0, a1, e0, e1: vec3, radius: f32, direction: vec3, length
     ray: Ray = {{}, direction}
     best: f32 = length
     sides: [4][2]vec3 = {{p00, p10}, {p01, p11}, {p00, p01}, {p10, p11}}
+    // a radius of 0 (solid against solid, sweep_poly.odin) has only the flat part: the corners are rays of their own there
     for side in sides {
+        if radius <= 0 { break }
         if h, got := RaycastCapsule(ray, {side[0], side[1], radius}, best); got && h.t <= best {
             best, ok = h.t, true
         }
@@ -96,6 +98,7 @@ capsuleStart :: proc(c: Capsule, delta: vec3, edges: [][2]vec3, end_closest: [2]
 sweepCapsuleSegment :: proc(c: Capsule, delta: vec3, e0, e1: vec3, still_radius: f32, overlapping: bool) -> (hit: SweepHit, ok: bool) {
     direction, length, moving := sweepDirection(delta)
     if !moving { return }
+    if !sweepMayMeet(CapsuleBounds(c), delta, BoxGrow(BoxMerge({e0, e0}, {e1, e1}), still_radius)) && !overlapping { return }
     if overlapping { return capsuleStart(c, delta, [][2]vec3{{e0, e1}}, {ClosestLinePoint({e0, e1}, c.a), ClosestLinePoint({e0, e1}, c.b)}, {}) }
     d, found := sweepSegments(c.a, c.b, e0, e1, c.radius + still_radius, direction, length)
     if !found { return }
@@ -149,6 +152,9 @@ sweepCapsuleEdges :: proc(c: Capsule, delta: vec3, edges: [][2]vec3, cap_a, cap_
     if got_a { best, hit, ok = cap_a.t, cap_a, true }
     if got_b && cap_b.t < best { best, hit, ok = cap_b.t, cap_b, true }
     for e, i in edges {
+        // an edge that the capsule, travelling only as far as the best contact so far, cannot reach is skipped without a ray
+        reach: f32 = 1 if !ok else best
+        if !sweepMayMeet(CapsuleBounds(c), delta * reach, BoxGrow(BoxMerge({e[0], e[0]}, {e[1], e[1]}), 0)) { continue }
         d, found := sweepSegments(c.a, c.b, e[0], e[1], c.radius, direction, length if !ok else best * length)
         if found && d / length < best {
             best, winner = d / length, i
@@ -160,6 +166,7 @@ sweepCapsuleEdges :: proc(c: Capsule, delta: vec3, edges: [][2]vec3, cap_a, cap_
 
 SweepCapsuleBox :: proc(c: Capsule, delta: vec3, b: Box) -> (hit: SweepHit, ok: bool) {
     if linalg.dot(delta, delta) < EPSILON * EPSILON { return }
+    if !sweepMayMeet(CapsuleBounds(c), delta, b) { return }
     edges: [12][2]vec3 = boxEdges(BoxCorners(b))
     if OverlapsCapsuleBox(c, b) { return capsuleStart(c, delta, edges[:], {ClosestBoxPoint(b, c.a), ClosestBoxPoint(b, c.b)}, {}) }
     cap_a, got_a := SweepSphereBox({c.a, c.radius}, delta, b)
@@ -169,6 +176,7 @@ SweepCapsuleBox :: proc(c: Capsule, delta: vec3, b: Box) -> (hit: SweepHit, ok: 
 
 SweepCapsuleTriangle :: proc(c: Capsule, delta: vec3, t: Triangle) -> (hit: SweepHit, ok: bool) {
     if linalg.dot(delta, delta) < EPSILON * EPSILON { return }
+    if !sweepMayMeet(CapsuleBounds(c), delta, TriangleBounds(t)) { return }
     edges: [3][2]vec3 = {{t.a, t.b}, {t.b, t.c}, {t.c, t.a}}
     if OverlapsCapsuleTriangle(c, t) {
         return capsuleStart(c, delta, edges[:], {ClosestTrianglePoint(t, c.a), ClosestTrianglePoint(t, c.b)}, TriangleNormal(t))
