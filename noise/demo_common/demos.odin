@@ -6,4 +6,4 @@ package demo_common
 
 import kit "../../demo_kit"
 
-demos: []kit.Demo = {demo_texture, demo_editor, demo_gpu}
+demos: []kit.Demo = {demo_texture, demo_editor, demo_graph, demo_terrain, demo_gpu}
