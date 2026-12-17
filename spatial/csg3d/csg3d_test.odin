@@ -11,7 +11,7 @@ near :: proc(a, b: f32, tolerance: f32 = 1e-3) -> bool {
 }
 
 // A tree of every kind: ((box + sphere) - capsule) with a turned box intersected with a half space, all added to the first
-@(private="file")
+@(private)
 makeScene :: proc(csg: ^Csg) -> i32 {
     box: i32 = CsgBox(csg, {{-4, -3, -4}, {4, 3, 4}})
     ball: i32 = CsgSphere(csg, {{3, 1, 0}, 3})
