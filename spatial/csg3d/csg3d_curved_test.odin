@@ -239,3 +239,96 @@ test_the_same_icosphere_twice :: proc(t: ^testing.T) {
     testing.expectf(t, len(both.mesh.triangles) == len(a.mesh.triangles), "the intersection is the mesh once: %d of %d", len(both.mesh.triangles), len(a.mesh.triangles))
     testing.expectf(t, len(minus.mesh.triangles) == 0, "the difference is empty: %d", len(minus.mesh.triangles))
 }
+
+@(private="file")
+surfaceArea :: proc(triangles: []gm.Triangle) -> f32 {
+    sum: f32
+    for t in triangles { sum += 0.5 * linalg.length(linalg.cross(t.b - t.a, t.c - t.a)) }
+    return sum
+}
+
+// Merge the result `r` and check: fewer triangles, the same area, the same solid at random points, no doubled surface. Returns the counts.
+@(private="file")
+mergeChecked :: proc(t: ^testing.T, r: ^Solid, name: string) -> (before, after: int) {
+    n: int = len(r.mesh.triangles)
+    points: []vec3 = make([]vec3, n * MERGE_POINTS_PER_TRIANGLE)
+    ints: []i32 = make([]i32, MergeIntsNeeded(n))
+    out: []gm.Triangle = make([]gm.Triangle, n)
+    defer { delete(points); delete(ints); delete(out) }
+    count, ok := CsgMeshMerge(r.mesh.triangles[:], 1e-4, points, ints, out)
+    testing.expectf(t, ok, "%s: the merge fits", name)
+    testing.expectf(t, count <= n, "%s: not more triangles (%d of %d)", name, count, n)
+    area_before, area_after: f32 = surfaceArea(r.mesh.triangles[:]), surfaceArea(out[:count])
+    testing.expectf(t, abs(area_before - area_after) < 2e-3 * area_before, "%s: the area stays %v %v", name, area_before, area_after)
+    testing.expectf(t, doubled(out[:count]) == 0, "%s: no surface is covered twice after the merge", name)
+    merged: Solid = makeSolid({})
+    defer freeSolid(&merged)
+    for i in 0 ..< count { append(&merged.mesh.triangles, out[i]) }
+    build(t, &merged)
+    rr: rand.Default_Random_State
+    context.random_generator = rand.default_random_generator(&rr)
+    rand.reset(21)
+    disagree, checked: int
+    for _ in 0 ..< 4000 {
+        p: vec3 = {rand.float32() * 2 - 1, rand.float32() * 2 - 1, rand.float32() * 2 - 1} * 3.5
+        a, b: int = stable(r.tree, p), stable(merged.tree, p)
+        if a < 0 || b < 0 { continue }
+        checked += 1
+        if a != b { disagree += 1 }
+    }
+    testing.expectf(t, disagree == 0 && checked > 1000, "%s: the merged mesh is the same solid (%d of %d differ)", name, disagree, checked)
+    return n, count
+}
+
+@(test)
+test_merging_a_boolean_of_boxes :: proc(t: ^testing.T) {
+    a: Solid = makeSolid(boxOf({0, 0, 0}, {2, 2, 2}))
+    b: Solid = makeSolid(boxOf({1, 0.5, 0.3}, {1.5, 1, 1.2}))
+    defer { freeSolid(&a); freeSolid(&b) }
+    build(t, &a)
+    build(t, &b)
+    for op in MeshOp {
+        r: Solid = combine(t, &a, &b, op, "boxes")
+        before, after := mergeChecked(t, &r, "boxes")
+        testing.expectf(t, after < before || before <= 12, "boxes %v: %d -> %d", op, before, after)
+        freeSolid(&r)
+    }
+    // the difference of two boxes is a box with a notch: far fewer pieces than the cut produced
+    r: Solid = combine(t, &a, &b, .DIFFERENCE, "boxes")
+    defer freeSolid(&r)
+    before, after := mergeChecked(t, &r, "notch")
+    testing.expectf(t, after * 2 <= before, "the notch is at least halved: %d -> %d", before, after)
+}
+
+@(test)
+test_merging_the_chain :: proc(t: ^testing.T) {
+    sphere: Solid = makeSolid(icosphere({0, 0, 0}, 2, 1))
+    box: Solid = makeSolid(boxOf({1, 0, 0}, {1.6, 1.0, 1.0}))
+    bore_x: Solid = makeSolid(cylinder({0, 0, 0}, 0.6, 3, 12, linalg.quaternion_angle_axis_f32(math.PI / 2, vec3{0, 0, 1})))
+    defer { freeSolid(&sphere); freeSolid(&box); freeSolid(&bore_x) }
+    for s in ([]^Solid{&sphere, &box, &bore_x}) { build(t, s) }
+    joined: Solid = combine(t, &sphere, &box, .UNION, "chain 1")
+    drilled: Solid = combine(t, &joined, &bore_x, .DIFFERENCE, "chain 2")
+    defer { freeSolid(&joined); freeSolid(&drilled) }
+    before, after := mergeChecked(t, &drilled, "chain")
+    testing.expectf(t, after * 10 <= before * 6, "the chain loses at least 40 percent: %d -> %d", before, after)
+    testing.expect(t, after > 20, "the merged chain is still a mesh")
+}
+
+@(test)
+test_merge_small_scratch_and_full_output :: proc(t: ^testing.T) {
+    a: Solid = makeSolid(boxOf({0, 0, 0}, {2, 2, 2}))
+    defer freeSolid(&a)
+    points: [4]vec3
+    ints: [4]i32
+    out: [64]gm.Triangle
+    _, ok := CsgMeshMerge(a.mesh.triangles[:], 1e-4, points[:], ints[:], out[:])
+    testing.expect(t, !ok, "too little scratch is refused")
+    pts: [36]vec3
+    ints2: [800]i32
+    small: [3]gm.Triangle
+    count, ok2 := CsgMeshMerge(a.mesh.triangles[:], 1e-4, pts[:], ints2[:], small[:])
+    testing.expect(t, !ok2 && count == 3, "a full output reports false with the first triangles")
+    count, ok2 = CsgMeshMerge(a.mesh.triangles[:], 1e-4, pts[:], ints2[:], out[:])
+    testing.expectf(t, ok2 && count == 12, "a box stays 12 triangles: %d", count)
+}
