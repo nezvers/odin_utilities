@@ -2,7 +2,7 @@
 
 A folder of libraries (geometry, trees, grid collision, space partitioning), each piece a package with its own `AGENTS.md`, `README.md`, demos and tests, like `godot_extension/` holds several. Rules for every library and the map: [../AGENTS.md](../AGENTS.md). Open the `AGENTS.md` of the piece you touch.
 
-- Pieces: `geometry2d`, `quadtree` (imports nothing of the others; its `tool/bench` compares against `grid_collision2d`), `grid_collision2d` (was `grid_collision_map`, 2026-12-17). `geometry3d`, `octree` and `grid_collision3d` (both import `geometry3d`; 2026-12-17). Planned in this order: `bsp2d`, `bsp3d`.
+- Pieces: `geometry2d`, `quadtree` (imports nothing of the others; its `tool/bench` compares against `grid_collision2d`), `grid_collision2d` (was `grid_collision_map`, 2026-12-17). `geometry3d`, `octree` and `grid_collision3d` (both import `geometry3d`), `bsp2d` (2026-12-17). Planned: `bsp3d`.
 - Relative imports reach `demo_kit` as `../../../demo_kit` from a piece's demo folders; a piece imports a sibling as `../geometry2d`.
 - A piece's `TODO.md` is its own category for `odin run tool/todo`; `spatial` itself is one category with the neighbours in `tool/todo/neighbours.txt`.
 - New piece: copy the structure of `quadtree` (README starting with `## Build and run`, `.vscode`, `demo_common` with scripts and captures, thin `demo_raylib`/`demo_karl2d`), tests next to the tested file, update the table in README.md and the list in the root `AGENTS.md` and `README.md`; web capable packages are added with `odin run tool/test -- --update-web`.
