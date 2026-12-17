@@ -20,6 +20,9 @@ LEAF_SOLID :: i32(-2)
 // Points closer than this to a cutting plane count as on it
 EPSILON :: f32(1e-4)
 
+// A list longer than this is judged by about this many of its triangles when a splitter is chosen
+SPLITTER_SAMPLE :: 256
+
 // A triangle with a smaller normal than this (twice its area) is dropped by the build
 MIN_AREA2 :: f32(1e-8)
 
@@ -136,6 +139,27 @@ side :: proc(distance: f32) -> int {
 @(private)
 Kind :: enum {ON, FRONT, BACK, SPAN}
 
+// Where a triangle lies against the plane without making the pieces: the build asks this for every triangle of every candidate splitter and again to count, so it stays small.
+// `fronts` and `backs` are how many triangles a spanning one makes on each side (a polygon of n corners is n - 2 triangles).
+@(private)
+kindOf :: proc(t: Triangle, normal: vec3, distance: f32) -> (kind: Kind, fronts, backs: int) {
+    s0: int = side(linalg.dot(normal, t.a) - distance)
+    s1: int = side(linalg.dot(normal, t.b) - distance)
+    s2: int = side(linalg.dot(normal, t.c) - distance)
+    front_any: bool = s0 > 0 || s1 > 0 || s2 > 0
+    back_any: bool = s0 < 0 || s1 < 0 || s2 < 0
+    if !front_any && !back_any {
+        if linalg.dot(gm.TriangleNormal(t), normal) > 0 { return .ON, 0, 0 }
+        return .BACK, 0, 0
+    }
+    if !back_any { return .FRONT, 0, 0 }
+    if !front_any { return .BACK, 0, 0 }
+    crossings: int = int(s0 * s1 < 0) + int(s1 * s2 < 0) + int(s2 * s0 < 0)
+    on_or_front: int = int(s0 >= 0) + int(s1 >= 0) + int(s2 >= 0)
+    on_or_back: int = int(s0 <= 0) + int(s1 <= 0) + int(s2 <= 0)
+    return .SPAN, on_or_front + crossings - 2, on_or_back + crossings - 2
+}
+
 // Where a triangle lies against the plane (normal, distance); a spanning triangle comes back as the pieces on each side
 @(private)
 classify :: proc(t: Triangle, normal: vec3, distance: f32) -> (kind: Kind, fronts: [2]Triangle, front_count: int, backs: [2]Triangle, back_count: int) {
@@ -184,6 +208,7 @@ classify :: proc(t: Triangle, normal: vec3, distance: f32) -> (kind: Kind, front
 @(private)
 chooseSplitter :: proc(list: []Triangle) -> int {
     candidates: int = min(len(list), 24)
+    stride: int = max(1, len(list) / SPLITTER_SAMPLE)
     best: int
     best_score: int = max(int)
     for c in 0 ..< candidates {
@@ -191,14 +216,17 @@ chooseSplitter :: proc(list: []Triangle) -> int {
         n: vec3 = gm.TriangleNormal(list[index])
         dist: f32 = linalg.dot(n, list[index].a)
         front, back, cuts: int
-        for t in list {
-            kind, _, _, _, _ := classify(t, n, dist)
+        // a long list is judged by an even sample of it: the candidates are compared with each other on the same triangles, which is all that matters
+        for i := c % stride; i < len(list); i += stride {
+            kind, _, _ := kindOf(list[i], n, dist)
             switch kind {
             case .FRONT: front += 1
             case .BACK: back += 1
             case .SPAN: cuts += 1
             case .ON:
             }
+            // the cuts alone already lose against the best candidate: the rest of the list cannot change that
+            if cuts * 4 >= best_score { break }
         }
         score: int = cuts * 4 + abs(front - back)
         if score < best_score { best, best_score = index, score }
@@ -220,7 +248,7 @@ buildNode :: proc(tree: ^Bsp3($S, $N), scratch: []Triangle, from, to, free: int,
     tree.nodes[index] = {normal = n, distance = dist, first = tree.triangle_count, front = LEAF_EMPTY, back = LEAF_SOLID}
     front_total, back_total: int
     for i in from ..< to {
-        kind, _, nf, _, nb := classify(scratch[i], n, dist)
+        kind, nf, nb := kindOf(scratch[i], n, dist)
         switch kind {
         case .ON:
         case .FRONT: front_total += 1

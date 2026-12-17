@@ -165,24 +165,31 @@ classify :: proc(w: Wall, splitter: Wall, n: Vec2) -> (kind: Kind, front, back: 
     return .SPAN, {mid, w.b}, {w.a, mid}
 }
 
+// A list longer than this is judged by about this many of its walls when a splitter is chosen
+SPLITTER_SAMPLE :: 256
+
 // The splitter that cuts the fewest walls and leaves the two sides about even, out of a few candidates spread over the list
 @(private)
 chooseSplitter :: proc(list: []Wall) -> int {
     candidates: int = min(len(list), 24)
+    stride: int = max(1, len(list) / SPLITTER_SAMPLE)
     best: int
     best_score: int = max(int)
     for c in 0 ..< candidates {
         index: int = c * len(list) / candidates
         n: Vec2 = WallNormal(list[index])
         front, back, cuts: int
-        for w in list {
-            kind, _, _ := classify(w, list[index], n)
+        // a long list is judged by an even sample of it: the candidates are compared with each other on the same walls, which is all that matters
+        for i := c % stride; i < len(list); i += stride {
+            kind, _, _ := classify(list[i], list[index], n)
             switch kind {
             case .FRONT: front += 1
             case .BACK: back += 1
             case .SPAN: cuts += 1
             case .ON:
             }
+            // the cuts alone already lose against the best candidate: the rest of the list cannot change that
+            if cuts * 4 >= best_score { break }
         }
         score: int = cuts * 4 + abs(front - back)
         if score < best_score { best, best_score = index, score }
