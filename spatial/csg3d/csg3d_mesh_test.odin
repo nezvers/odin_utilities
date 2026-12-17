@@ -58,10 +58,10 @@ solidIn :: proc(o: gm.Obb, p: vec3) -> int {
     return 1 if inner else 0
 }
 
-// The number of edges of a mesh that have no partner: corners within `tol` are one vertex, a vertex on the middle of an edge splits it (the pieces of a boolean meet in T junctions),
+// The number of edges of a mesh that have no partner: corners within `tol` (1e-5: a coarser weld joined corners of neighbouring needles and made holes that are not there) are one vertex, a vertex within `on_edge` of the middle of an edge splits it (the pieces of a boolean meet in T junctions),
 // then each undirected edge must be walked once each way. A closed surface gives 0; a lost piece leaves the edges around the hole. Vertices live in hash grids (cells of `tol` for the weld,
 // COARSE for the edges), so a mesh of thousands of triangles takes a fraction of a second.
-openEdges :: proc(triangles: []gm.Triangle, tol: f32) -> int {
+openEdges :: proc(triangles: []gm.Triangle, tol: f32 = 1e-5, on_edge: f32 = 3e-4) -> int {
     COARSE :: f32(0.1)
     points: [dynamic]vec3
     defer delete(points)
@@ -131,7 +131,7 @@ openEdges :: proc(triangles: []gm.Triangle, tol: f32) -> int {
                                 if w == u || w == v || w in seen { continue }
                                 seen[w] = true
                                 s: f32 = linalg.dot(points[w] - pu, seg) / len2
-                                if s <= 0 || s >= 1 || linalg.length(points[w] - (pu + seg * s)) >= tol { continue }
+                                if s <= 0 || s >= 1 || linalg.length(points[w] - (pu + seg * s)) >= on_edge { continue }
                                 append(&on, struct{s: f32, w: int}{s, w})
                             }
                         }
@@ -217,7 +217,7 @@ checkBoxes :: proc(t: ^testing.T, a, b: gm.Obb, op: MeshOp, name: string, points
     count, ok := CsgMesh(tree_a, tree_b, op, out[:])
     testing.expectf(t, ok, "%s: the buffer holds the result", name)
     testing.expectf(t, doubled(out[:count]) == 0, "%s: no surface is covered twice", name)
-    testing.expectf(t, openEdges(out[:count], 1e-3) == 0, "%s: the surface is closed", name)
+    testing.expectf(t, openEdges(out[:count]) == 0, "%s: the surface is closed", name)
     built: bool = count == 0 || buildTree(result, out[:count])
     testing.expectf(t, built, "%s: the result builds a tree", name)
     r: rand.Default_Random_State
