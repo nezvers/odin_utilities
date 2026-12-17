@@ -27,7 +27,7 @@ CsgDistance :: proc(csg: ^Csg, node: i32, p: vec3) -> f32 {
     return 0
 }
 
-@(private="file")
+@(private)
 leafDistance :: proc(n: ^Node, p: vec3) -> f32 {
     switch n.shape {
     case .SPHERE: return linalg.length(p - n.sphere.centre) - n.sphere.radius
@@ -46,7 +46,7 @@ leafDistance :: proc(n: ^Node, p: vec3) -> f32 {
     return 0
 }
 
-@(private="file")
+@(private)
 boxDistance :: proc(local, half: vec3) -> f32 {
     q: vec3 = {abs(local.x) - half.x, abs(local.y) - half.y, abs(local.z) - half.z}
     outside: f32 = linalg.length(vec3{max(q.x, 0), max(q.y, 0), max(q.z, 0)})
@@ -180,16 +180,22 @@ clearanceOf :: proc(csg: ^Csg, node: i32, probe: ^Probe, offset: vec3) -> Cleara
         if length > 0 { segmentRefine(csg, node, a, b, da, db, &best, &at, slack) }
         return {safe = best - slack, best = best, at = at}
     case .BOX:
-        centre: vec3 = probe.obb.centre + offset
-        reach: f32 = linalg.length(probe.obb.half)
-        dc: f32 = CsgDistance(csg, node, centre)
-        if dc - reach > reach { return {safe = dc - reach, best = dc, at = centre} }
+        moved: gm.Obb = probe.obb
+        moved.centre += offset
+        reach: f32 = linalg.length(moved.half)
+        bound, exact := BoxBound(csg, node, moved)
+        // a union of leaves is known to the exact distance: away from contact that is the answer, no search
+        if exact && bound > SWEEP_TOUCH { return {safe = bound, best = bound, at = moved.centre} }
+        dc: f32 = CsgDistance(csg, node, moved.centre)
+        if !exact && dc - reach > reach { return {safe = max(bound, dc - reach), best = dc, at = moved.centre} }
         best: f32 = max(f32)
         at: vec3
         slack: f32 = SWEEP_SLACK * reach
         budget: int = 4000
-        boxRefine(csg, node, centre, probe.obb.axes, probe.obb.half, &best, &at, slack, &budget)
-        return {safe = best - slack, best = best, at = at}
+        boxRefine(csg, node, moved.centre, moved.axes, moved.half, &best, &at, slack, &budget)
+        // exact: the true distance (also the depth when overlapping) with the point where the grid found the nearest approach; else the better of the two lower bounds
+        if exact { return {safe = bound, best = bound, at = at} }
+        return {safe = max(bound, best - slack), best = best, at = at}
     }
     return {}
 }
