@@ -7,17 +7,24 @@ import "core:math/rand"
 import "core:time"
 import gm "../../../geometry3d"
 import oc "../.."
+import gc "../../../grid_collision3d"
 
 BOXES_MAX :: 100_000
+GRID_BOXES_MAX :: 60_000   // a Handle32 has a 16 bit index: the grid's handle map holds 65 535 colliders at most
 Tree :: oc.Octree(BOXES_MAX, 262_144)
+
+// The same scenes in a uniform grid of cells 3 wide (the width of the query boxes): 32 cells a side cover the biggest scene
+Grid :: gc.GridMap(32, 32, 32, 16, GRID_BOXES_MAX + 1)
 
 boxes: [BOXES_MAX]gm.Box
 tree: Tree
+grid: ^Grid
 
 main :: proc() {
     r: rand.Default_Random_State
     context.random_generator = rand.default_random_generator(&r)
     rand.reset(1)
+    grid = new(Grid)
     sizes: []int = {1_000, 10_000, 100_000}
     for count in sizes {
         // the density stays the same: the world grows with the cube root of the count
@@ -60,6 +67,7 @@ main :: proc() {
         }
         ray_loop_ms: f64 = time.duration_milliseconds(time.tick_since(started))
         if tree_hits != loop_hits { fmt.printfln("MISMATCH ray hits: tree %d, loop %d", tree_hits, loop_hits) }
+        if count <= GRID_BOXES_MAX { gridTimes(count, extent, queries[:], rays[:], tree_total, tree_hits) } else { fmt.printfln("%7d boxes: grid: not run, more colliders than its handles can index", count) }
         fmt.printfln("%7d boxes: build %6.2f ms | %d box queries: tree %7.2f ms, loop %8.2f ms | %d rays: tree %7.2f ms, loop (stops at any hit) %8.2f ms", count, build_ms, QUERIES, tree_ms, loop_ms, QUERIES, ray_tree_ms, ray_loop_ms)
     }
 }
@@ -70,4 +78,29 @@ cubeRoot :: proc(v: f32) -> f32 {
     guess: f32 = x
     for _ in 0 ..< 30 { guess = (2 * guess + x / (guess * guess)) / 3 }
     return guess
+}
+
+// The grid on the same scene and the same queries; its counts must equal the octree's (colliders refused by a full cell are said)
+gridTimes :: proc(count: int, extent: f32, queries: []gm.Box, rays: []gm.Ray, expect_boxes, expect_hits: int) {
+    gc.GridMapInit(grid, {-extent, -extent, -extent}, {3, 3, 3})
+    refused: int
+    started: time.Tick = time.tick_now()
+    for b in boxes[:count] {
+        if _, ok := gc.GridMapAdd(grid, b); !ok { refused += 1 }
+    }
+    build_ms: f64 = time.duration_milliseconds(time.tick_since(started))
+    out: []gc.Handle = make([]gc.Handle, BOXES_MAX)
+    defer delete(out)
+    total: int
+    started = time.tick_now()
+    for q in queries { total += gc.GridMapQuery(grid, q, out) }
+    query_ms: f64 = time.duration_milliseconds(time.tick_since(started))
+    hits: int
+    started = time.tick_now()
+    for ray in rays { if _, _, ok := gc.GridMapRaycast(grid, ray); ok { hits += 1 } }
+    ray_ms: f64 = time.duration_milliseconds(time.tick_since(started))
+    note: string = "" if refused == 0 else " (some refused, counts differ)"
+    if refused == 0 && total != expect_boxes { fmt.printfln("MISMATCH grid box queries: grid %d, octree %d", total, expect_boxes) }
+    if refused == 0 && hits != expect_hits { fmt.printfln("MISMATCH grid ray hits: grid %d, octree %d", hits, expect_hits) }
+    fmt.printfln("%7d boxes: grid: build %6.2f ms | box queries %7.2f ms | rays (nearest) %7.2f ms | refused %d%s", count, build_ms, query_ms, ray_ms, refused, note)
 }
