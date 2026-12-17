@@ -55,9 +55,10 @@ Below a couple of thousand boxes a plain loop is as fast. The same scenes in a [
 | Boxes | grid build | grid box queries | grid rays (nearest) |
 |---|---|---|---|
 | 1 000 | 0.03 ms | 0.8 ms | 1.0 ms |
-| 10 000 | 0.24 ms | 1.0 ms | 1.4 ms |
+| 10 000 | 0.29 ms | 1.0 ms | 1.4 ms |
+| 100 000 | 3.2 ms | 1.3 ms | 1.7 ms |
 
-(the grid's handle map holds 65 535 colliders at most, so 100 000 was not run). Pick the octree when sizes and density vary a lot (one cell size would not fit), the world has no fixed extent, or boxes are many times larger than the others; pick the grid when the scene is roughly uniform and you tune the cell size.
+(at 100 000 one box found its cell full, 16 handles a cell, and was refused: the bench says so and the counts then differ by it). Pick the octree when sizes and density vary a lot (one cell size would not fit), the world has no fixed extent, or boxes are many times larger than the others; pick the grid when the scene is roughly uniform and you tune the cell size.
 
 ## Known limits
 - Immediate only: no retained tree with move and remove, no chunked world (the quadtree has both).

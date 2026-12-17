@@ -6,7 +6,7 @@ package grid_collision2d
 import "core:math"
 import hm "core:container/handle_map"
 
-Handle :: hm.Handle32
+Handle :: hm.Handle64
 HandleNone :Handle: {}
 
 Vec2 :: [2]f32
