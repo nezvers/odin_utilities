@@ -57,6 +57,62 @@ solidIn :: proc(o: gm.Obb, p: vec3) -> int {
     return 1 if inner else 0
 }
 
+// The number of edges of a mesh that have no partner: corners within `tol` are one vertex, a vertex on the middle of an edge splits it (the pieces of a boolean meet in T junctions),
+// then each undirected edge must be walked once each way. A closed surface gives 0; a lost piece leaves the edges around the hole. Slow (vertices x edges): small meshes only.
+openEdges :: proc(triangles: []gm.Triangle, tol: f32) -> int {
+    points: [dynamic]vec3
+    defer delete(points)
+    ids: [dynamic][3]int
+    defer delete(ids)
+    for tri in triangles {
+        corner: [3]int
+        for p, k in ([3]vec3{tri.a, tri.b, tri.c}) {
+            found: int = -1
+            for q, index in points { if linalg.length(q - p) < tol { found = index; break } }
+            if found < 0 { append(&points, p); found = len(points) - 1 }
+            corner[k] = found
+        }
+        append(&ids, corner)
+    }
+    net: map[[2]int]int
+    defer delete(net)
+    for corner in ids {
+        if corner[0] == corner[1] || corner[1] == corner[2] || corner[0] == corner[2] { continue }
+        for k in 0 ..< 3 {
+            u, v: int = corner[k], corner[(k + 1) % 3]
+            pu, pv: vec3 = points[u], points[v]
+            seg: vec3 = pv - pu
+            len2: f32 = linalg.dot(seg, seg)
+            on: [dynamic]struct{s: f32, w: int}
+            defer delete(on)
+            for w in 0 ..< len(points) {
+                if w == u || w == v { continue }
+                s: f32 = linalg.dot(points[w] - pu, seg) / len2
+                if s <= 0 || s >= 1 || linalg.length(points[w] - (pu + seg * s)) >= tol { continue }
+                append(&on, struct{s: f32, w: int}{s, w})
+            }
+            for i in 1 ..< len(on) {
+                j: int = i
+                for j > 0 && on[j - 1].s > on[j].s { on[j - 1], on[j] = on[j], on[j - 1]; j -= 1 }
+            }
+            prev: int = u
+            for item in on {
+                step(&net, prev, item.w)
+                prev = item.w
+            }
+            step(&net, prev, v)
+        }
+    }
+    open: int
+    for _, count in net { if count != 0 { open += 1 } }
+    return open
+}
+
+@(private="file")
+step :: proc(net: ^map[[2]int]int, a, b: int) {
+    if a < b { net[{a, b}] += 1 } else { net[{b, a}] -= 1 }
+}
+
 // Is p inside the triangle by at least `margin` from every edge (p lies in its plane)?
 @(private="file")
 insideBy :: proc(t: gm.Triangle, p: vec3, margin: f32) -> bool {
@@ -114,6 +170,7 @@ checkBoxes :: proc(t: ^testing.T, a, b: gm.Obb, op: MeshOp, name: string, points
     count, ok := CsgMesh(tree_a, tree_b, op, out[:])
     testing.expectf(t, ok, "%s: the buffer holds the result", name)
     testing.expectf(t, doubled(out[:count]) == 0, "%s: no surface is covered twice", name)
+    testing.expectf(t, openEdges(out[:count], 1e-3) == 0, "%s: the surface is closed", name)
     built: bool = count == 0 || buildTree(result, out[:count])
     testing.expectf(t, built, "%s: the result builds a tree", name)
     r: rand.Default_Random_State
