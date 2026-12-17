@@ -41,7 +41,7 @@ hit, got := bsp3d.BspRaycast(&tree, origin, direction, 100)
 
 ## Demos
 
-`sight` (a top view, rays from the mouse and the height of the rays), `slide` (a sphere follows the mouse and slides along the surfaces, a height slider) and `capsule` (a character capsule with sliders for the height of its feet and the length of its body: boxes outside its height range are passed over, the others stop it and it slides along them).
+`sight` (a top view, rays from the mouse and the height of the rays), `slide` (a sphere follows the mouse and slides along the surfaces, a height slider) `box` (a crate of 3 x 3 x 1.5 with sliders for the height of its feet and its turn about the vertical axis: it slides along the surfaces with `BspBoxSlide`, a setting that would put it into a box is refused) and `capsule` (a character capsule with sliders for the height of its feet and the length of its body: boxes outside its height range are passed over, the others stop it and it slides along them).
 
 ## Measured
 
