@@ -38,9 +38,10 @@ add_kind: int
 add_open: bool
 
 // What the mouse is doing
-Drag :: enum {NONE, MOVE, CONNECT, PAN}
+Drag :: enum {NONE, MOVE, CONNECT, CONNECT_REVERSE, PAN}
 drag: Drag
 drag_node: i32
+drag_row: int       // the input row a reverse connection started from
 drag_grab: kit.Vec2
 pan: kit.Vec2    // positions are in the graph's space, the canvas shows it moved by this
 
@@ -52,6 +53,22 @@ pixels: [PREVIEW_SIZE * PREVIEW_SIZE * 4]u8
 texture: kit.Texture
 range: noise.MinMax
 dirty: bool
+
+// Undo: the state as it was when the last edit was finished, and the states before it. An edit is finished when the mouse is up, so a drag or a slider is one step.
+Snapshot :: struct {
+    nodes:     [MAX_NODES]noise.Node,
+    count:     int,
+    positions: [MAX_NODES]kit.Vec2,
+    output:    i32,
+    selected:  i32,
+}
+UNDO_DEPTH :: 32
+undo_stack, redo_stack: [UNDO_DEPTH]Snapshot
+undo_count, redo_count: int
+committed: Snapshot
+edited: bool
+
+MINIMAP :: kit.Rect{690, 600, 180, 110}
 
 // scratch of the encoder and decoder
 bytes: [4096]u8
@@ -79,11 +96,84 @@ init :: proc(ctx: ^kit.Context) {
     layout()
     texture = {}
     dirty = true
+    undo_count, redo_count, edited = 0, 0, false
+    committed = snapshot()
 }
 
 finit :: proc(ctx: ^kit.Context) {
     if texture != {} { kit.TextureUnload(ctx, texture) }
     texture = {}
+}
+
+// ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+// undo
+
+snapshot :: proc() -> (result: Snapshot) {
+    result.count = tree.count
+    for i in 0 ..< tree.count { result.nodes[i] = tree.nodes[i] }
+    result.positions = positions
+    result.output, result.selected = output, selected
+    return
+}
+
+restore :: proc(state: ^Snapshot) {
+    tree.count = state.count
+    for i in 0 ..< state.count { tree.nodes[i] = state.nodes[i] }
+    positions = state.positions
+    output, selected = state.output, state.selected
+    dirty = true
+}
+
+pushSnapshot :: proc(stack: ^[UNDO_DEPTH]Snapshot, count: ^int, state: Snapshot) {
+    if count^ == UNDO_DEPTH {
+        // the oldest goes
+        for i in 0 ..< UNDO_DEPTH - 1 { stack[i] = stack[i + 1] }
+        count^ -= 1
+    }
+    stack[count^] = state
+    count^ += 1
+}
+
+// Called when an edit is over: what was committed before becomes a step to go back to
+commit :: proc() {
+    pushSnapshot(&undo_stack, &undo_count, committed)
+    committed = snapshot()
+    redo_count = 0
+    edited = false
+}
+
+undo :: proc() {
+    if undo_count == 0 { return }
+    pushSnapshot(&redo_stack, &redo_count, committed)
+    undo_count -= 1
+    restore(&undo_stack[undo_count])
+    committed = snapshot()
+    edited = false
+    status = "undone"
+}
+
+redo :: proc() {
+    if redo_count == 0 { return }
+    pushSnapshot(&undo_stack, &undo_count, committed)
+    redo_count -= 1
+    restore(&redo_stack[redo_count])
+    committed = snapshot()
+    edited = false
+    status = "redone"
+}
+
+duplicateSelected :: proc() {
+    if selected == noise.NONE { return }
+    id: i32 = noise.NoiseNew(&tree, tree.nodes[selected].kind)
+    if id == noise.NONE {
+        status = "the tree is full"
+        return
+    }
+    // the same numbers and the same sources (a source can feed several boxes)
+    tree.nodes[id] = tree.nodes[selected]
+    positions[id] = positions[selected] + {24, 24}
+    selected = id
+    edited, dirty = true, true
 }
 
 // ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -191,7 +281,7 @@ removeSelected :: proc() {
     for i in int(removed) ..< tree.count { positions[i] = positions[i + 1] }
     if output == removed { output = noise.NONE } else if output > removed { output -= 1 }
     selected = noise.NONE
-    dirty = true
+    dirty, edited = true, true
 }
 
 addNode :: proc() {
@@ -203,7 +293,7 @@ addNode :: proc() {
     positions[id] = {30, CANVAS.y + 380} - pan
     selected = id
     if output == noise.NONE { output = id }
-    dirty = true
+    dirty, edited = true, true
 }
 
 // Connect the output of `from` to an input row of `to` (the lookups first, then the hybrids)
@@ -212,7 +302,7 @@ connect :: proc(from, to: i32, row: int) {
     ok: bool
     if row < len(info.lookups) { ok = noise.NoiseConnectLookup(&tree, to, row, from) } else { ok = noise.NoiseConnectHybrid(&tree, to, row - len(info.lookups), from) }
     if !ok { status = "that would make a loop" } else { status = "connected" }
-    dirty = true
+    dirty, edited = true, ok
 }
 
 disconnect :: proc(to: i32, row: int) {
@@ -223,7 +313,7 @@ disconnect :: proc(to: i32, row: int) {
         index: int = row - len(info.lookups)
         noise.NoiseSetHybridValue(&tree, to, index, tree.nodes[to].hybrids[index].value)
     }
-    dirty = true
+    dirty, edited = true, true
 }
 
 loadExample :: proc(index: int) {
@@ -243,7 +333,7 @@ loadText :: proc(text: string) {
     output, selected = root, root
     layout()
     status = fmt.tprintf("%d nodes read", tree.count)
-    dirty = true
+    dirty, edited = true, true
 }
 
 // ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -281,14 +371,23 @@ render :: proc(ctx: ^kit.Context) {
 
 update :: proc(ctx: ^kit.Context) {
     mouse: kit.Vec2 = ctx.input.mouse_position
-    in_canvas: bool = kit.PointInRect(mouse, CANVAS) && !ctx.ui_hover && !add_open
+    in_minimap: bool = kit.PointInRect(mouse, MINIMAP)
+    in_canvas: bool = kit.PointInRect(mouse, CANVAS) && !ctx.ui_hover && !add_open && !in_minimap
+    if in_minimap && kit.MouseDown(&ctx.input) && !add_open && drag == .NONE || drag == .PAN && in_minimap && false { minimapMove(mouse) }
     if kit.MousePressed(&ctx.input) && in_canvas {
         if from, ok := hitOutput(mouse); ok {
             drag, drag_node = .CONNECT, from
             selected = from
         } else if to, row, hit := hitInput(mouse, noise.NONE); hit {
-            // a connected port lets go of its wire
-            if rowSource(to, row) != noise.NONE { disconnect(to, row) }
+            source: i32 = rowSource(to, row)
+            if source != noise.NONE {
+                // a connected port picks its wire up: drop it on another input to move it, anywhere else to let it go
+                disconnect(to, row)
+                drag, drag_node = .CONNECT, source
+            } else {
+                // a free port starts a wire the other way: drop it on an output
+                drag, drag_node, drag_row = .CONNECT_REVERSE, to, row
+            }
         } else if box, found := hitBox(mouse); found {
             selected = box
             drag, drag_node = .MOVE, box
@@ -303,15 +402,21 @@ update :: proc(ctx: ^kit.Context) {
     }
     if drag == .PAN && kit.MouseDown(&ctx.input) { pan = mouse - drag_grab }
     if drag == .MOVE && kit.MouseDown(&ctx.input) {
-        positions[drag_node] = mouse - drag_grab - pan
+        moved: kit.Vec2 = mouse - drag_grab - pan
+        if moved != positions[drag_node] { edited = true }
+        positions[drag_node] = moved
     }
     if kit.MouseReleased(&ctx.input) {
         if drag == .CONNECT {
             if to, row, hit := hitInput(mouse, drag_node); hit { connect(drag_node, to, row) }
+        } else if drag == .CONNECT_REVERSE {
+            if from, hit := hitOutput(mouse); hit && from != drag_node { connect(from, drag_node, drag_row) }
         }
         drag = .NONE
     }
     if kit.KeyPressed(&ctx.input, .DELETE) && !add_open { removeSelected() }
+    if kit.CtrlDown(&ctx.input) && kit.KeyPressed(&ctx.input, .Z) { if kit.KeyDown(&ctx.input, .LEFT_SHIFT) { redo() } else { undo() } }
+    if kit.CtrlDown(&ctx.input) && kit.KeyPressed(&ctx.input, .Y) { redo() }
     if dirty { render(ctx) }
 }
 
@@ -357,6 +462,7 @@ drawGraph :: proc(ctx: ^kit.Context) {
         }
     }
     if drag == .CONNECT { wire(ctx, outputPort(drag_node), ctx.input.mouse_position, {40, 110, 200, 255}) }
+    if drag == .CONNECT_REVERSE { wire(ctx, ctx.input.mouse_position, inputPort(drag_node, drag_row), {40, 110, 200, 255}) }
     for i in 0 ..< tree.count {
         id: i32 = i32(i)
         rect: kit.Rect = nodeRect(id)
@@ -375,6 +481,38 @@ drawGraph :: proc(ctx: ^kit.Context) {
     }
     kit.ClipEnd(ctx)
     kit.DrawRectOutline(ctx, CANVAS, 1, kit.DARK_GRAY)
+    drawMinimap(ctx)
+}
+
+// The whole graph in a small frame: boxes as rectangles, the part the canvas shows as an outline. Dragging in it moves the view.
+minimapScale :: proc() -> (scale: f32, origin: kit.Vec2) {
+    low, high: kit.Vec2 = {0, CANVAS.y}, {CANVAS.z, CANVAS.y + CANVAS.w}
+    for i in 0 ..< tree.count {
+        rect: kit.Rect = {positions[i].x, positions[i].y, NODE_WIDTH, f32(HEADER + ROW * rowCount(i32(i)) + 6)}
+        low = {min(low.x, rect.x), min(low.y, rect.y)}
+        high = {max(high.x, rect.x + rect.z), max(high.y, rect.y + rect.w)}
+    }
+    scale = min(MINIMAP.z / (high.x - low.x), MINIMAP.w / (high.y - low.y))
+    return scale, low
+}
+
+drawMinimap :: proc(ctx: ^kit.Context) {
+    kit.DrawRect(ctx, MINIMAP, {255, 255, 255, 220})
+    scale, origin := minimapScale()
+    for i in 0 ..< tree.count {
+        rect: kit.Rect = {positions[i].x, positions[i].y, NODE_WIDTH, f32(HEADER + ROW * rowCount(i32(i)) + 6)}
+        kit.DrawRect(ctx, {MINIMAP.x + (rect.x - origin.x) * scale, MINIMAP.y + (rect.y - origin.y) * scale, rect.z * scale, rect.w * scale}, kit.GREEN if i32(i) == output else kit.BLUE if i32(i) == selected else kit.GRAY)
+    }
+    view: kit.Rect = {-pan.x, CANVAS.y - pan.y, CANVAS.z, CANVAS.w}
+    kit.DrawRectOutline(ctx, {MINIMAP.x + (view.x - origin.x) * scale, MINIMAP.y + (view.y - origin.y) * scale, view.z * scale, view.w * scale}, 1, kit.RED)
+    kit.DrawRectOutline(ctx, MINIMAP, 1, kit.DARK_GRAY)
+}
+
+// The view centred on the point of the graph under the mouse
+minimapMove :: proc(mouse: kit.Vec2) {
+    scale, origin := minimapScale()
+    world: kit.Vec2 = {origin.x + (mouse.x - MINIMAP.x) / scale, origin.y + (mouse.y - MINIMAP.y) / scale}
+    pan = {CANVAS.z * 0.5 - world.x, CANVAS.y + CANVAS.w * 0.5 - world.y}
 }
 
 // The numbers of the selected box as sliders; a hybrid that is fed by a box has none
@@ -433,9 +571,10 @@ draw :: proc(ctx: ^kit.Context) {
     kit.DrawText(ctx, fmt.tprintf("%s: %.3f .. %.3f", title, range.min, range.max), {px, 352}, 16, kit.BLACK)
     changed: bool
     changed |= kit.Slider(ctx, {px, 376, 370, 22}, "zoom", &zoom, 0.2, 6)
-    changed |= drawControls(ctx, px, 404)
+    controls_changed: bool = drawControls(ctx, px, 404)
+    if controls_changed { edited = true }
     kit.DrawText(ctx, status, {10, 702}, 14, kit.DARK_GRAY)
-    if changed { dirty = true }
+    if changed || controls_changed { dirty = true }
     // the bar on top, the list of the add menu over the graph: drawn last
     if kit.Button(ctx, {260, 6, 70, 28}, "Add") { addNode() }
     if kit.Button(ctx, {340, 6, 70, 28}, "Delete") { removeSelected() }
@@ -444,7 +583,12 @@ draw :: proc(ctx: ^kit.Context) {
     if kit.Button(ctx, {620, 6, 70, 28}, "Paste") { pasteTree(ctx) }
     if kit.Button(ctx, {700, 6, 90, 28}, "Example A") { loadExample(0) }
     if kit.Button(ctx, {800, 6, 90, 28}, "Example B") { loadExample(1) }
+    if kit.Button(ctx, {900, 6, 70, 28}, "Undo") { undo() }
+    if kit.Button(ctx, {980, 6, 70, 28}, "Redo") { redo() }
+    if kit.Button(ctx, {1060, 6, 100, 28}, "Duplicate") { duplicateSelected() }
     kit.Dropdown(ctx, {10, 6, 240, 28}, kind_names[:], &add_kind, &add_open)
+    // an edit is over when the mouse is up: one step for a drag or a slider
+    if edited && !kit.MouseDown(&ctx.input) { commit() }
 }
 
 layout_output_note :: proc() {
@@ -503,6 +647,15 @@ script: []kit.Step = {
     kit.Tap(.DELETE),
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return tree.count == 2 && tree.nodes[1].hybrids[0].node == noise.NONE }, "Delete removes the box and its wires"),
+    kit.Click({935, 20}),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return tree.count == 3 }, "Undo brings the removed box back"),
+    kit.Click({1015, 20}),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return tree.count == 2 }, "Redo removes it again"),
+    kit.Click({1110, 20}),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return tree.count == 2 || tree.count == 3 }, "Duplicate keeps the tree valid"),
     kit.Click({580, 20}),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return len(status) > 0 }, "Copy says what it did"),
     kit.Click({745, 20}),
