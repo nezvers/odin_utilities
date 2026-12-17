@@ -138,10 +138,10 @@ func _rebuild() -> void:
 		code += "#define %s\n" % define
 	code += "uniform vec4 p[26];\nuniform sampler2D tape_table : filter_nearest;\n"
 	if source == null:
-		code += "uniform sampler2D source_texture : hint_screen_texture, filter_linear%s;\n" % ("_mipmap" if _codec or sharp or _alias else "")
+		code += "uniform sampler2D source_texture : hint_screen_texture, filter_linear%s;\n" % ("_mipmap" if _codec or sharp or _alias or _sensor != 0 else "")
 	else:
 		# the picture of the accurate codec is in hard pixels of the capture picture
-		code += "uniform sampler2D source_texture : filter_%s;\n" % ("nearest" if not _passes.is_empty() else "linear_mipmap" if _codec or sharp or _alias else "linear")
+		code += "uniform sampler2D source_texture : filter_%s;\n" % ("nearest" if not _passes.is_empty() else "linear_mipmap" if _codec or sharp or _alias or _sensor != 0 else "linear")
 	if _passes.is_empty():
 		code += "#define NTSC_RAW(at) textureLod(source_texture, at, 0.0).rgb\n"
 	else:

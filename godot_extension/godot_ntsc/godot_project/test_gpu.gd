@@ -47,7 +47,7 @@ func _ready() -> void:
 	# `stride` counts every second macroblock of the rate finding (what a big picture does by itself): the limits of the bitrate cases hold with it too
 	if arguments.has("stride"):
 		_effect.count_stride = 2
-	if arguments.size() > 1 and arguments[1] != "quick" and arguments[1] != "stride":
+	if arguments.size() > 1 and arguments[1] != "quick" and arguments[1] != "stride" and arguments[1] != "grain_probe":
 		picture = Image.load_from_file(arguments[1])
 		picture.convert(Image.FORMAT_RGBA8)
 		picture.resize(SIZE.x, SIZE.y, Image.INTERPOLATE_LANCZOS)
@@ -488,12 +488,45 @@ func _colour_difference(a: Image, b: Image) -> float:
 	return sum / x.size()
 
 
+# `grain_probe`: only the frame time of the screen shader with the camera's grain, one part switched on or off at a time (where the camcorder's grain time goes, 2026-12-17)
+func _grain_probe() -> void:
+	_effect.enabled = false
+	_screen.visible = true
+	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	var base := {"ntsc_signal": 0, "use_field": 3, "camera": 1, "camera_response": 0, "camera_sharpen": 0, "camera_smear": 0, "camera_reduction": 0, "camera_fields": 0, "camera_frame_rate": 0}
+	var cases := [
+		["no sensor, no grain", {"camera_sensor": 0, "camera_noise": 0.0, "camera_low_light": 0.0}],
+		["no sensor, grain", {"camera_sensor": 0, "camera_noise": 0.8, "camera_low_light": 0.0}],
+		["mosaic, no grain", {"camera_sensor": 1, "camera_noise": 0.0, "camera_low_light": 0.0}],
+		["mosaic, grain", {"camera_sensor": 1, "camera_noise": 0.8, "camera_low_light": 0.0}],
+		["lines, no grain", {"camera_sensor": 2, "camera_noise": 0.0, "camera_low_light": 0.0}],
+		["lines, grain", {"camera_sensor": 2, "camera_noise": 0.8, "camera_low_light": 0.0}],
+		["lines, grain, low light", {"camera_sensor": 2, "camera_noise": 0.8, "camera_low_light": 0.5}],
+		["lines, no grain, low light", {"camera_sensor": 2, "camera_noise": 0.0, "camera_low_light": 0.5}],
+		["lines, grain 0.1", {"camera_sensor": 2, "camera_noise": 0.1, "camera_low_light": 0.0}],
+	]
+	for item in cases:
+		var wanted := base.duplicate()
+		wanted.merge(item[1], true)
+		_look.overrides = wanted
+		for k in 8:
+			await RenderingServer.frame_post_draw
+		var started := Time.get_ticks_usec()
+		for k in 60:
+			await RenderingServer.frame_post_draw
+		print("PROBE %-28s %.2f ms a frame" % [item[0], (Time.get_ticks_usec() - started) / 60000.0])
+
+
 func _run(picture: Image) -> void:
 	_effect.enabled = false
 	_screen.visible = false
 	var plain := await _grab()
 	plain.save_png(_out + "plain.png")
 	check(_difference(plain, picture) < 6.0, "the scene shows the still (difference %.1f)" % _difference(plain, picture))
+	if OS.get_cmdline_user_args().has("grain_probe"):
+		await _grain_probe()
+		get_tree().quit()
+		return
 
 	for look_name in LOOKS:
 		_look.look_path = "res://looks/%s.json" % look_name
