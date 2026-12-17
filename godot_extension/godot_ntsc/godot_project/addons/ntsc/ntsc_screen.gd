@@ -28,6 +28,7 @@ extends ColorRect
 
 const CORE := "res://addons/ntsc/shaders/ntsc_core.gdshaderinc"
 const CAMERA := "res://addons/ntsc/shaders/ntsc_camera_screen.gdshaderinc"
+const GRAIN := "res://addons/ntsc/shaders/ntsc_camera_grain.gdshaderinc"
 const CODEC := "res://addons/ntsc/shaders/ntsc_codec_screen.gdshaderinc"
 
 const CODEC_PASSES := "res://addons/ntsc/shaders/ntsc_codec_passes.gdshaderinc"
@@ -69,6 +70,8 @@ var _slow_viewport: SubViewport
 var _slow_frame := -1
 var _alias := false                       # a sensor that takes points of a picture it is shrunk from (NTSC_CAM_ALIAS)
 var _reduce := false                      # the camera's noise reduction is on (NTSC_CAM_REDUCE)
+var _grain_viewport: SubViewport          # the grain of a one chip sensor drawn once a frame at the capture size, read by every fetch (NTSC_CAM_GRAIN_TEXTURE)
+var _grain_seed := -1
 var _shown: Texture2D                      # what the shader reads as the source: the slot while held, else `source`
 
 
@@ -95,6 +98,7 @@ func _sensor_defines(weave := false) -> String:
 ## A new shader with only the stages of the look in it.
 func _rebuild() -> void:
 	_drop_pass()
+	_grain_free()
 	if look == null or look.processor() == null:
 		material = null
 		return
@@ -151,6 +155,8 @@ func _rebuild() -> void:
 		if _reduce:
 			code += "#define NTSC_CAM_REDUCE\n"
 		code += _sensor_defines(_weave)
+		if _sensor != 0 and is_inside_tree():
+			code += "#define NTSC_CAM_GRAIN_TEXTURE\n"
 		code += "#include \"%s\"\n" % CAMERA
 		if _codec:
 			code += "#define NTSC_CODEC_CAMERA\n"
@@ -487,11 +493,55 @@ func _update() -> void:
 		for k in 6:
 			numbers.append(Vector4(capture[k * 4], capture[k * 4 + 1], capture[k * 4 + 2], capture[k * 4 + 3]) if capture.size() >= 24 else Vector4())
 		material.set_shader_parameter("cam", numbers)
+		_grain_step(capture)
 	material.set_shader_parameter("tape_table", _table)
 	if not _passes.is_empty():
 		_update_pass(target)
 	if source != null:
 		material.set_shader_parameter("target_size", Vector2(target))
+
+
+func _grain_free() -> void:
+	if _grain_viewport != null:
+		_grain_viewport.queue_free()
+		_grain_viewport = null
+		_grain_seed = -1
+
+
+## The grain of the sensor at every capture pixel, drawn again when the frame's seed changes. The shader of the screen reads it with `texelFetch` at the pixel it would have hashed.
+func _grain_step(capture: PackedFloat32Array) -> void:
+	if _sensor == 0 or capture.size() < 24 or capture[0] < 1.0 or capture[1] < 1.0:
+		return
+	var size := Vector2i(int(capture[0]), int(capture[1]))
+	if _grain_viewport != null and _grain_viewport.size != size:
+		_grain_free()
+	if _grain_viewport == null:
+		var viewport := SubViewport.new()
+		viewport.disable_3d = true
+		viewport.transparent_bg = true
+		viewport.use_hdr_2d = true
+		viewport.size = size
+		viewport.render_target_update_mode = SubViewport.UPDATE_DISABLED
+		var shader := Shader.new()
+		shader.code = "shader_type canvas_item;\nrender_mode unshaded, blend_disabled;\n#define %s\nuniform vec4 cam[6];\n#include \"%s\"\nvoid fragment() { COLOR = vec4(ntsc_cam_sensor_grain_compute(ivec2(FRAGCOORD.xy)), 1.0); }\n" % ["NTSC_CAM_MOSAIC" if _sensor == 1 else "NTSC_CAM_LINES", GRAIN]
+		var rect := ColorRect.new()
+		rect.size = Vector2(size)
+		var made := ShaderMaterial.new()
+		made.shader = shader
+		rect.material = made
+		viewport.add_child(rect)
+		add_child(viewport)
+		_grain_viewport = viewport
+		_grain_seed = -1
+		material.set_shader_parameter("grain_texture", viewport.get_texture())
+	var numbers: Array[Vector4] = []
+	for k in 6:
+		numbers.append(Vector4(capture[k * 4], capture[k * 4 + 1], capture[k * 4 + 2], capture[k * 4 + 3]))
+	((_grain_viewport.get_child(0) as ColorRect).material as ShaderMaterial).set_shader_parameter("cam", numbers)
+	var seed_now := int(capture[18])
+	if seed_now != _grain_seed:
+		_grain_seed = seed_now
+		_grain_viewport.render_target_update_mode = SubViewport.UPDATE_ONCE
 
 
 func _drop_pass() -> void:
