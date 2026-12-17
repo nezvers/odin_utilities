@@ -40,13 +40,15 @@ hit, got := bsp3d.BspRaycast(&tree, origin, direction, 100)
 
 ## Measured
 
-`odin run tool/bench -o:speed`, 5000 queries on a field of boxes (points against a loop over the boxes' planes, rays of length 30 against a loop with `RaycastTriangle`):
+`odin run tool/bench -o:speed`, 5000 queries on a field of boxes (points against a loop over the boxes' planes, rays of length 30 against a loop with `RaycastTriangle`, sweeps of radius 0.5 along 4 units against a loop with `geometry3d.SweepSphereTriangle` / `SweepCapsuleTriangle`, the capsule 1.5 long; the sweep loops are timed on 500 queries and scaled):
 
-| Boxes | Pieces | Build | Points tree / loop | Rays tree / loop |
-|---|---|---|---|---|
-| 64 | 956 | 1.2 ms | 0.27 / 2.90 ms | 1.29 / 19.4 ms |
-| 512 | 7,916 | 19.0 ms | 0.41 / 24.9 ms | 1.74 / 124.2 ms |
-| 1,000 | 14,460 | 42.9 ms | 0.62 / 43.6 ms | 1.96 / 225.9 ms |
+| Boxes | Pieces | Build | Points tree / loop | Rays tree / loop | Sphere sweeps tree / loop | Capsule sweeps tree / loop |
+|---|---|---|---|---|---|---|
+| 64 | 956 | 0.6 ms | 0.25 / 2.9 ms | 1.3 / 19.1 ms | 1.7 / 59.9 ms | 4.9 / 73.5 ms |
+| 512 | 8,110 | 4.6 ms | 0.34 / 18.1 ms | 1.7 / 120.7 ms | 2.2 / 468 ms | 5.9 / 556 ms |
+| 1,000 | 14,524 | 8.4 ms | 0.38 / 33.8 ms | 1.8 / 220 ms | 2.3 / 909 ms | 5.9 / 1,080 ms |
+
+Every node stores the bounds of the triangle pieces of its subtree; a sweep skips a subtree and a piece that the box around its whole path cannot reach (the sphere sweeps at 1,000 boxes went from 4.3 to 2.3 ms, the capsule sweeps from 6.6 to 5.9 ms: about 0.5 us of a capsule sweep is the one or two triangle sweeps that do reach).
 
 ## Known limits
 - Static: a change of the level is a new build. Overlapping solids give a wrong tree.

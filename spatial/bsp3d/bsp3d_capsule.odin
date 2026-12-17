@@ -13,6 +13,7 @@ BspCapsuleSweep :: proc(tree: ^Bsp3($S, $N), a, b: vec3, radius: f32, delta: vec
     if BspPointSolid(tree, a) { return {0, a, {}}, true }
     if BspPointSolid(tree, b) { return {0, b, {}}, true }
     sweep: CapsuleSweep = {capsule = {a, b, radius}, delta = delta, best = 2}
+    sweep.bounds = gm.BoxMerge(gm.CapsuleBounds(sweep.capsule), gm.CapsuleBounds({a + delta, b + delta, radius}))
     capsuleNode(tree, tree.root, &sweep)
     if sweep.best > 1 { return {}, false }
     return {sweep.best, sweep.point, sweep.normal}, true
@@ -38,6 +39,7 @@ BspCapsuleSlide :: proc(tree: ^Bsp3($S, $N), a, b: vec3, radius: f32, delta: vec
 CapsuleSweep :: struct {
     capsule: gm.Capsule,
     delta:   vec3,
+    bounds:  gm.Box,       // where the capsule is anywhere on its way
     best:    f32,
     point:   vec3,
     normal:  vec3,
@@ -47,6 +49,7 @@ CapsuleSweep :: struct {
 capsuleNode :: proc(tree: ^Bsp3($S, $N), ref: i32, sweep: ^CapsuleSweep) {
     if ref < 0 { return }
     node: ^Node = &tree.nodes[ref]
+    if !gm.OverlapsBoxBox(sweep.bounds, gm.BoxGrow(node.bounds, 1e-3)) { return }
     c: gm.Capsule = sweep.capsule
     // the four end positions bound the distances of the whole sweep to the plane (it is linear)
     d: [4]f32 = {planeDistance(node, c.a), planeDistance(node, c.b), planeDistance(node, c.a + sweep.delta), planeDistance(node, c.b + sweep.delta)}
@@ -54,6 +57,7 @@ capsuleNode :: proc(tree: ^Bsp3($S, $N), ref: i32, sweep: ^CapsuleSweep) {
     high: f32 = max(d[0], d[1], d[2], d[3])
     if low <= c.radius && high >= -c.radius {
         for i in node.first ..< node.first + node.count {
+            if !gm.OverlapsBoxBox(sweep.bounds, gm.BoxGrow(gm.TriangleBounds(tree.triangles[i]), 1e-4)) { continue }
             h, ok := gm.SweepCapsuleTriangle(c, sweep.delta, tree.triangles[i])
             if ok && h.t < sweep.best { sweep.best, sweep.point, sweep.normal = h.t, h.point, h.normal }
         }

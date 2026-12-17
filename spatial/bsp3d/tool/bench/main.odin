@@ -43,7 +43,7 @@ main :: proc() {
     context.random_generator = rand.default_random_generator(&r)
     rand.reset(5)
     tree: ^Big = new(Big)
-    fmt.println("boxes   triangles   pieces   build ms   point tree/loop ms   ray tree/loop ms   (5000 queries)")
+    fmt.println("boxes   triangles   pieces   build ms   point tree/loop ms   ray tree/loop ms   sphere sweep tree/loop ms   capsule sweep tree/loop ms   (5000 queries)")
     for side in ([]int{4, 6, 8, 10}) {
         count: int = side * side * side
         tris := make([]bsp.Triangle, count * 12)
@@ -95,7 +95,26 @@ main :: proc() {
             }
         }
         l_ray: f64 = time.duration_milliseconds(time.tick_diff(start, time.tick_now()))
-        fmt.printf("%5d %9d %8d %10.2f %12.2f / %-9.2f %10.2f / %-9.2f\n", count, len(tris), bsp.BspTriangleCount(tree), build, t_point, l_point, t_ray, l_ray)
+        // sweeps of a sphere and of a capsule 1.5 units long, both of radius 0.5, 4 units along a random direction; the loop is the geometry3d sweep against every triangle
+        MOVE :: 4
+        start = time.tick_now()
+        for p, i in points { if _, hit := bsp.BspSphereSweep(tree, p, 0.5, dirs[i] * MOVE); hit { sink += 1 } }
+        t_sphere: f64 = time.duration_milliseconds(time.tick_diff(start, time.tick_now()))
+        start = time.tick_now()
+        for p, i in points { if _, hit := bsp.BspCapsuleSweep(tree, p, p + {0, 1.5, 0}, 0.5, dirs[i] * MOVE); hit { sink += 1 } }
+        t_capsule: f64 = time.duration_milliseconds(time.tick_diff(start, time.tick_now()))
+        // the loops run on 500 queries and are scaled to 5000: they are slow
+        start = time.tick_now()
+        for p, i in points[:500] {
+            for tri in tris { if _, got := gm.SweepSphereTriangle({p, 0.5}, dirs[i] * MOVE, tri); got { sink += 1 } }
+        }
+        l_sphere: f64 = time.duration_milliseconds(time.tick_diff(start, time.tick_now())) * 10
+        start = time.tick_now()
+        for p, i in points[:500] {
+            for tri in tris { if _, got := gm.SweepCapsuleTriangle({p, p + {0, 1.5, 0}, 0.5}, dirs[i] * MOVE, tri); got { sink += 1 } }
+        }
+        l_capsule: f64 = time.duration_milliseconds(time.tick_diff(start, time.tick_now())) * 10
+        fmt.printf("%5d %9d %8d %10.2f %12.2f / %-9.2f %10.2f / %-9.2f %10.2f / %-9.2f %10.2f / %-9.2f\n", count, len(tris), bsp.BspTriangleCount(tree), build, t_point, l_point, t_ray, l_ray, t_sphere, l_sphere, t_capsule, l_capsule)
         if sink < 0 { fmt.println(sink, math.PI) }
     }
 }
