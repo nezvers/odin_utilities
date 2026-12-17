@@ -54,6 +54,18 @@ sweepMayMeet :: proc(moving: Box, delta: vec3, still: Box) -> bool {
     return OverlapsBoxBox(swept, BoxGrow(still, 1e-4))
 }
 
+// Can the contact on this edge of a box oppose the move? The rounded edge has the normals between those of its two faces, so one of the faces has to face against `delta`.
+// `corner` and `bit` name the edge as BoxCorners numbers it (the corner at its min end and the axis it runs along). Most edges of a box do not qualify for a given move.
+@(private = "package")
+boxEdgeFaces :: proc(corner: int, bit: int, delta: vec3) -> bool {
+    for axis in 0 ..< 3 {
+        if bit == 1 << uint(axis) { continue }
+        sign: f32 = 1 if corner & (1 << uint(axis)) != 0 else -1
+        if sign * delta[axis] < 0 { return true }
+    }
+    return false
+}
+
 SweepSphereSphere :: proc(s: Sphere, delta: vec3, other: Sphere) -> (hit: SweepHit, ok: bool) {
     direction, length, moving := sweepDirection(delta)
     if !moving { return }
@@ -114,8 +126,13 @@ SweepSphereBox :: proc(s: Sphere, delta: vec3, b: Box) -> (hit: SweepHit, ok: bo
         corners: [8]vec3 = BoxCorners(b)
         for i in 0 ..< 8 {
             for bit in ([3]int{1, 2, 4}) {
-                if i & bit != 0 { continue }
-                e, got := RaycastCapsule({s.centre, direction}, {corners[i], corners[i | bit], s.radius}, length)
+                if i & bit != 0 || !boxEdgeFaces(i, bit, delta) { continue }
+                // the capsule around an edge lies in its box grown by the radius: a ray that misses the box (or meets it after the best contact) cannot touch the edge, and a slab
+                // test costs a fraction of the capsule test
+                edge_box: Box = {linalg.min(corners[i], corners[i | bit]) - s.radius, linalg.max(corners[i], corners[i | bit]) + s.radius}
+                reach: f32 = min(length, best)
+                if _, near := RaycastBox({s.centre, direction}, edge_box, reach); !near { continue }
+                e, got := RaycastCapsule({s.centre, direction}, {corners[i], corners[i | bit], s.radius}, reach)
                 if got && e.t < best { best = e.t }
             }
         }

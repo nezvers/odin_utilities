@@ -52,13 +52,13 @@ A ray that starts inside a solid hits at t = 0 with the normal against the ray. 
 | Sweep | meets | far |
 |---|---|---|
 | sphere / box | 46 | 33 |
-| sphere / triangle | 162 | 34 |
-| capsule / box | 780 | 33 |
-| capsule / triangle | 480 | 36 |
+| sphere / triangle | 160 | 34 |
+| capsule / box | 310 | 33 |
+| capsule / triangle | 300 | 35 |
 | capsule / capsule | 200 | 47 |
 | axis aligned box / box | 33 | 32 |
 | obb / obb | 600 | 53 |
 | obb / triangle | 360 | 55 |
 | triangle / triangle | 230 | 65 |
 
-The first versions took 1 560 (capsule / box), 14 200 (obb / obb) and 3 780 (obb / triangle) ns: the box reject, skipping the capsules of a radius 0 edge pair and skipping edges the move cannot reach before the best contact gave the rest.
+The first versions took 1 560 (capsule / box, 780 after the first round), 14 200 (obb / obb) and 3 780 (obb / triangle) ns: the box reject, skipping the capsules of a radius 0 edge pair and skipping edges the move cannot reach before the best contact gave the rest.
