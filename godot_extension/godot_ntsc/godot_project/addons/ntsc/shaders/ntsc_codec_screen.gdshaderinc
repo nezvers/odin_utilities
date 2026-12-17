@@ -5,6 +5,7 @@
 // The front end declares `source_texture` with mipmaps and `cdc[4]`: [0] block size, colour cell (columns, rows) of a macroblock; [1] the size of the capture picture and where the grid
 // starts; [2] the quantiser steps of the luma at (0,0) (1,0) (0,1) (1,1); [3].x the step of the colour DC. `NTSC_CODEC_CAMERA` says the camera comes first (ntsc_camera_screen.gdshaderinc).
 
+const float GRAIN_CHROMA = 0.2;
 vec3 ntsc_codec_rgb(vec3 yiq) {
 	return vec3(yiq.x + 0.956 * yiq.y + 0.619 * yiq.z, yiq.x - 0.272 * yiq.y - 0.647 * yiq.z, yiq.x - 1.106 * yiq.y + 1.703 * yiq.z);
 }
@@ -89,5 +90,6 @@ vec3 ntsc_codec_fetch(vec2 uv) {
 	vec2 error = (vec2(ntsc_codec_round(dc.x / cdc[3].x), ntsc_codec_round(dc.y / cdc[3].x)) * cdc[3].x - dc) / (n * 255.0);
 	vec2 corner_cell = origin + floor((pixel - origin) / cell) * cell;
 	vec2 chroma = ntsc_codec_yiq(ntsc_codec_mean(corner_cell, cell, solved)).yz + error;
+	chroma += ntsc_codec_yiq(grained).yz * GRAIN_CHROMA;
 	return clamp(ntsc_codec_rgb(vec3(luma, chroma)), 0.0, 1.0);
 }

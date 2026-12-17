@@ -751,6 +751,7 @@ func _run(picture: Image) -> void:
 			var coded_noisy := await _grab()
 			print("%-20s grain under the codec at quality %.2f: exact %5.2f, drawn %5.2f" % ["camera_codec_grain", quality, _difference(coded_noisy_cpu, coded_quiet_cpu), _difference(coded_noisy, coded_quiet)])
 			kept += _difference(coded_noisy, coded_quiet) / _difference(coded_noisy_cpu, coded_quiet_cpu) / 3.0
+			print("%-20s colour of it: exact %5.2f, drawn %5.2f" % ["camera_codec_grain", _colour_noise(coded_noisy_cpu, coded_quiet_cpu), _colour_noise(coded_noisy, coded_quiet)])
 		check(absf(kept - 1.0) < 0.35, "the screen shader keeps as much grain under the fast codec as the exact one (%.2f of it)" % kept)
 	_effect.enabled = false
 	_screen.visible = false
