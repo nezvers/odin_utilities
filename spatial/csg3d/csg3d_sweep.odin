@@ -183,9 +183,9 @@ clearanceOf :: proc(csg: ^Csg, node: i32, probe: ^Probe, offset: vec3) -> Cleara
         moved: gm.Obb = probe.obb
         moved.centre += offset
         reach: f32 = linalg.length(moved.half)
-        bound, exact := BoxBound(csg, node, moved)
-        // a union of leaves is known to the exact distance: away from contact that is the answer, no search
-        if exact && bound > SWEEP_TOUCH { return {safe = bound, best = bound, at = moved.centre} }
+        bound, exact, point := boxBound(csg, node, moved)
+        // the exact distance and the nearest point of the solid, when the tree gives them: no search (a touching point is on the surface, the gradient there is its normal)
+        if exact && bound > 0 { return {safe = bound, best = bound, at = point} }
         dc: f32 = CsgDistance(csg, node, moved.centre)
         if !exact && dc - reach > reach { return {safe = max(bound, dc - reach), best = dc, at = moved.centre} }
         best: f32 = max(f32)

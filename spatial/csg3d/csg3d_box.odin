@@ -10,7 +10,7 @@ import gm "../geometry3d"
 // Signed distance between two boxes: separated, the nearest pair of features (a corner against a box, an edge against an edge); overlapping, minus the least penetration (the separating axis
 // with the least overlap).
 @(private)
-obbObbDistance :: proc(a, b: gm.Obb) -> f32 {
+obbObbDistance :: proc(a, b: gm.Obb) -> (distance: f32, on_b: vec3) {
     t: vec3 = b.centre - a.centre
     gap: f32 = -max(f32)
     test :: proc(axis: vec3, a, b: gm.Obb, t: vec3, gap: ^f32) {
@@ -26,33 +26,39 @@ obbObbDistance :: proc(a, b: gm.Obb) -> f32 {
         test(b.axes[i], a, b, t, &gap)
         for j in 0 ..< 3 { test(linalg.cross(a.axes[i], b.axes[j]), a, b, t, &gap) }
     }
-    if gap <= 0 { return gap }
+    if gap <= 0 { return gap, b.centre }
     // separated: the nearest features
     least: f32 = max(f32)
+    nearest: vec3
     ca, cb: [8]vec3 = gm.ObbCorners(a), gm.ObbCorners(b)
-    for p in ca { least = min(least, linalg.length(gm.ClosestObbPoint(b, p) - p)) }
-    for p in cb { least = min(least, linalg.length(gm.ClosestObbPoint(a, p) - p)) }
+    for p in ca {
+        q: vec3 = gm.ClosestObbPoint(b, p)
+        if d: f32 = linalg.length(q - p); d < least { least, nearest = d, q }
+    }
+    for p in cb {
+        if d: f32 = linalg.length(gm.ClosestObbPoint(a, p) - p); d < least { least, nearest = d, p }
+    }
     for i in 0 ..< 8 {
         for bit in ([3]int{1, 2, 4}) {
             if i & bit != 0 { continue }
             for k in 0 ..< 8 {
                 for bit2 in ([3]int{1, 2, 4}) {
                     if k & bit2 != 0 { continue }
-                    least = min(least, segmentDistance(ca[i], ca[i | bit], cb[k], cb[k | bit2]))
+                    if d, q := segmentDistance(ca[i], ca[i | bit], cb[k], cb[k | bit2]); d < least { least, nearest = d, q }
                 }
             }
         }
     }
-    return least
+    return least, nearest
 }
 
 // Distance between segments p1-q1 and p2-q2 (the closest points of two segments, clamped)
 @(private)
-segmentDistance :: proc(p1, q1, p2, q2: vec3) -> f32 {
+segmentDistance :: proc(p1, q1, p2, q2: vec3) -> (distance: f32, on_second: vec3) {
     d1, d2, r: vec3 = q1 - p1, q2 - p2, p1 - p2
     a, e, f: f32 = linalg.dot(d1, d1), linalg.dot(d2, d2), linalg.dot(d2, r)
     s, t: f32
-    if a <= 1e-12 && e <= 1e-12 { return linalg.length(r) }
+    if a <= 1e-12 && e <= 1e-12 { return linalg.length(r), p2 }
     if a <= 1e-12 {
         t = clamp(f / e, 0, 1)
     } else {
@@ -71,7 +77,7 @@ segmentDistance :: proc(p1, q1, p2, q2: vec3) -> f32 {
             }
         }
     }
-    return linalg.length((p1 + d1 * s) - (p2 + d2 * t))
+    return linalg.length((p1 + d1 * s) - (p2 + d2 * t)), p2 + d2 * t
 }
 
 @(private)
@@ -80,11 +86,15 @@ boxDistanceSigned :: proc(o: gm.Obb, p: vec3) -> f32 {
     return boxDistance({linalg.dot(d, o.axes[0]), linalg.dot(d, o.axes[1]), linalg.dot(d, o.axes[2])}, o.half)
 }
 
-// Signed distance from the turned box `o` to the primitive of a leaf
+// Signed distance from the turned box `o` to the primitive of a leaf, and (when the two are apart) the point of the primitive nearest to the box
 @(private)
-leafBoxDistance :: proc(n: ^Node, o: gm.Obb) -> f32 {
+leafBoxDistance :: proc(n: ^Node, o: gm.Obb) -> (distance: f32, nearest: vec3) {
     switch n.shape {
-    case .SPHERE: return boxDistanceSigned(o, n.sphere.centre) - n.sphere.radius
+    case .SPHERE:
+        c: vec3 = n.sphere.centre
+        d: f32 = boxDistanceSigned(o, c)
+        p: vec3 = gm.ClosestObbPoint(o, c)
+        return d - n.sphere.radius, c + linalg.normalize0(p - c) * n.sphere.radius
     case .BOX: return obbObbDistance(o, gm.ObbFromBox(n.box))
     case .OBB: return obbObbDistance(o, n.obb)
     case .CAPSULE:
@@ -94,13 +104,16 @@ leafBoxDistance :: proc(n: ^Node, o: gm.Obb) -> f32 {
             m1, m2: f32 = lo + (hi - lo) / 3, hi - (hi - lo) / 3
             if boxDistanceSigned(o, n.capsule.a + (n.capsule.b - n.capsule.a) * m1) < boxDistanceSigned(o, n.capsule.a + (n.capsule.b - n.capsule.a) * m2) { hi = m2 } else { lo = m1 }
         }
-        return boxDistanceSigned(o, n.capsule.a + (n.capsule.b - n.capsule.a) * ((lo + hi) / 2)) - n.capsule.radius
+        c: vec3 = n.capsule.a + (n.capsule.b - n.capsule.a) * ((lo + hi) / 2)
+        p: vec3 = gm.ClosestObbPoint(o, c)
+        return boxDistanceSigned(o, c) - n.capsule.radius, c + linalg.normalize0(p - c) * n.capsule.radius
     case .PLANE:
         least: f32 = max(f32)
-        for c in gm.ObbCorners(o) { least = min(least, linalg.dot(n.plane.normal, c) - n.plane.distance) }
-        return least
+        corner: vec3
+        for c in gm.ObbCorners(o) { if d: f32 = linalg.dot(n.plane.normal, c) - n.plane.distance; d < least { least, corner = d, c } }
+        return least, corner - n.plane.normal * least
     }
-    return 0
+    return 0, {}
 }
 
 // How deep the box lies inside the subtracted node: the most any box point is inside it (minus the largest of its signed distances). A leaf's signed distance is convex, so its largest value over
@@ -116,23 +129,39 @@ insideDepth :: proc(csg: ^Csg, node: i32, o: gm.Obb) -> f32 {
     return -(CsgDistance(csg, node, o.centre) + linalg.length(o.half))
 }
 
-// A lower bound of the distance from the box to the solid of `node` (signed: negative when the box overlaps what it can tell), and whether it is the true value (a tree of unions only):
-// union the least of the two, intersection the larger (a point of both is in each), subtraction the larger of the left bound and the depth inside the right.
+// A lower bound of the distance from the box to the solid of `node` (signed: negative when the box overlaps what it can tell), and whether it is the true value. A leaf is exact; so is a union
+// whose nearer part is exact. Intersection and subtraction are exact when the nearest point of an exact part, which lies in the solid of that part, also satisfies the other part (inside the
+// intersected one, outside the subtracted one): that point belongs to the result and nothing of the part is nearer. Otherwise the intersection gives the larger of the two bounds and the
+// subtraction the larger of the left bound and the depth inside the right, not exact.
 BoxBound :: proc(csg: ^Csg, node: i32, o: gm.Obb) -> (distance: f32, exact: bool) {
+    d, e, _ := boxBound(csg, node, o)
+    return d, e
+}
+
+// The same with the point where the distance occurs (`point` is valid when `exact` and the distance is positive)
+@(private)
+boxBound :: proc(csg: ^Csg, node: i32, o: gm.Obb) -> (distance: f32, exact: bool, point: vec3) {
+    MARGIN :: f32(1e-4)
     n: ^Node = &csg.nodes[node]
     switch n.op {
-    case .LEAF: return leafBoxDistance(n, o), true
+    case .LEAF:
+        d, q := leafBoxDistance(n, o)
+        return d, true, q
     case .UNION:
-        da, ea := BoxBound(csg, n.left, o)
-        db, eb := BoxBound(csg, n.right, o)
-        return min(da, db), ea && eb
+        da, ea, qa := boxBound(csg, n.left, o)
+        db, eb, qb := boxBound(csg, n.right, o)
+        if da <= db { return da, ea, qa }
+        return db, eb, qb
     case .INTERSECT:
-        da, _ := BoxBound(csg, n.left, o)
-        db, _ := BoxBound(csg, n.right, o)
-        return max(da, db), false
+        da, ea, qa := boxBound(csg, n.left, o)
+        db, eb, qb := boxBound(csg, n.right, o)
+        if ea && da > 0 && da >= db && CsgDistance(csg, n.right, qa) < -MARGIN { return da, true, qa }
+        if eb && db > 0 && db >= da && CsgDistance(csg, n.left, qb) < -MARGIN { return db, true, qb }
+        return max(da, db), false, {}
     case .SUBTRACT:
-        da, _ := BoxBound(csg, n.left, o)
-        return max(da, insideDepth(csg, n.right, o)), false
+        da, ea, qa := boxBound(csg, n.left, o)
+        if ea && da > 0 && CsgDistance(csg, n.right, qa) > MARGIN { return da, true, qa }
+        return max(da, insideDepth(csg, n.right, o)), false, {}
     }
-    return 0, false
+    return 0, false, {}
 }
