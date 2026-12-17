@@ -205,3 +205,93 @@ test_circle_blocked :: proc(t: ^testing.T) {
     testing.expect(t, !BspCircleBlocked(tree, {1, 3}, 0.5), "clear")
     testing.expect(t, BspCircleBlocked(tree, {3, 3}, 0.1), "inside")
 }
+
+near :: proc(a, b: Vec2, tolerance: f32 = 1e-3) -> bool {
+    d: Vec2 = a - b
+    return math.sqrt(d.x * d.x + d.y * d.y) <= tolerance
+}
+
+@(test)
+test_a_circle_sweep_meets_a_face_and_a_corner :: proc(t: ^testing.T) {
+    tree: ^Tree = new(Tree)
+    defer free(tree)
+    scratch: [64]Wall
+    walls: [4]Wall
+    boxWalls(walls[:], 0, 4, -2, 6, 2)
+    testing.expect(t, BspBuild(tree, walls[:], scratch[:]), "builds")
+    h, ok := BspCircleSweep(tree, {0, 0}, 1, {10, 0})
+    testing.expect(t, ok && math.abs(h.t - 0.3) < 1e-4 && h.normal == Vec2{-1, 0} && math.abs(h.point.x - 4) < 1e-4, "the face: the centre stops one radius before it")
+    _, ok = BspCircleSweep(tree, {0, 0}, 1, {2, 0})
+    testing.expect(t, !ok, "too short to reach")
+    _, ok = BspCircleSweep(tree, {0, 3.2}, 1, {10, 0})
+    testing.expect(t, !ok, "passes above")
+    _, ok = BspCircleSweep(tree, {0, 2.5}, 1, {10, 0})
+    testing.expect(t, ok, "the corner is touched")
+    h, ok = BspCircleSweep(tree, {0, 3}, 1.5, {10, 0})
+    at: Vec2 = Vec2{0, 3} + Vec2{10, 0} * h.t
+    testing.expect(t, ok && near(h.point, {4, 2}) && near(at - h.point, {0, 0}, 1.5001) && math.abs(math.sqrt((at.x - 4) * (at.x - 4) + (at.y - 2) * (at.y - 2)) - 1.5) < 1e-3, "the corner: the centre is one radius from it")
+    h, ok = BspCircleSweep(tree, {5, 0}, 0.5, {10, 0})
+    testing.expect(t, ok && h.t == 0 && h.normal == Vec2{}, "inside a solid")
+    h, ok = BspCircleSweep(tree, {3.5, 0}, 1, {5, 0})
+    testing.expect(t, ok && h.t == 0 && h.normal == Vec2{-1, 0}, "touching and moving in")
+    _, ok = BspCircleSweep(tree, {3.5, 0}, 1, {-5, 0})
+    testing.expect(t, !ok, "touching and moving away")
+}
+
+// The first contact found by walking the path in small steps and testing the circle against the boxes: the sweep must agree to within a step
+@(test)
+test_circle_sweeps_match_stepping :: proc(t: ^testing.T) {
+    tree: ^Tree = new(Tree)
+    defer free(tree)
+    scratch: [144 * SCRATCH_PER_WALL + 64]Wall
+    STEPS :: 1000
+    for seed in 1 ..= 4 {
+        scene: Scene = makeScene(u64(seed))
+        testing.expect(t, BspBuild(tree, scene.walls[:scene.count * 4], scratch[:]), "builds")
+        r: rand.Default_Random_State
+        context.random_generator = rand.default_random_generator(&r)
+        rand.reset(u64(seed) + 500)
+        for _ in 0 ..< 400 {
+            centre: Vec2 = {rand.float32() * 70 - 5, rand.float32() * 70 - 5}
+            radius: f32 = 0.3 + rand.float32() * 1.2
+            delta: Vec2 = {rand.float32() * 24 - 12, rand.float32() * 24 - 12}
+            overlaps :: proc(scene: ^Scene, c: Vec2, r: f32) -> bool {
+                for b in scene.boxes[:scene.count] {
+                    nearest: Vec2 = {clamp(c.x, b[0], b[2]), clamp(c.y, b[1], b[3])}
+                    d: Vec2 = c - nearest
+                    if d.x * d.x + d.y * d.y <= r * r { return true }
+                }
+                return false
+            }
+            if overlaps(&scene, centre, radius) { continue }
+            first: int = -1
+            for k in 1 ..= STEPS {
+                if overlaps(&scene, centre + delta * (f32(k) / STEPS), radius) { first = k; break }
+            }
+            h, ok := BspCircleSweep(tree, centre, radius, delta)
+            if first < 0 {
+                testing.expect(t, !ok || h.t > 0, "no hit by stepping")
+            } else {
+                testing.expect(t, ok, "hit by stepping")
+                if ok { testing.expectf(t, h.t <= f32(first) / STEPS + 1e-4 && h.t >= f32(first - 1) / STEPS - 3e-3, "time %v, stepping %v", h.t, f32(first) / STEPS) }
+            }
+        }
+    }
+}
+
+@(test)
+test_a_slide_follows_a_wall_and_never_enters :: proc(t: ^testing.T) {
+    tree: ^Tree = new(Tree)
+    defer free(tree)
+    scratch: [64]Wall
+    walls: [4]Wall
+    boxWalls(walls[:], 0, 4, -300, 6, 300)
+    testing.expect(t, BspBuild(tree, walls[:], scratch[:]), "builds")
+    position, hit := BspCircleSlide(tree, {0, 0}, 1, {10, 5})
+    testing.expect(t, hit && math.abs(position.x - 3) < 0.01 && math.abs(position.y - 5) < 0.01, "stops at the wall and keeps the part along it")
+    position = {0, 0}
+    for _ in 0 ..< 200 {
+        position, _ = BspCircleSlide(tree, position, 1, {0.7, 0.4})
+        testing.expectf(t, position.x < 3.01 && !BspCircleBlocked(tree, position, 0.99), "never inside: %v", position)
+    }
+}
