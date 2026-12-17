@@ -33,7 +33,7 @@ range := noise.NoiseGrid2D(&tree, fbm, image[:], 0, 0, 256, 256, 1, 1, seed = 13
 - Generation: `NoiseGrid2D/3D/4D` (uniform grids), `NoisePositions2D/3D/4D` (position arrays), `NoiseSingle2D/3D/4D`, `NoiseTileable2D`; each returns the smallest and largest value.
 - Strings of the FastNoise2 Node Editor: `NoiseFromEncoded` builds the tree of an encoded string (a node used twice is one node), `NoiseToEncoded` writes one (the editor's own strings come back identical).
 - Editing: `NoiseConnectLookup/Hybrid` refuse a connection that would make a loop (`NoiseDepends`), `NoiseRemove` takes a node out and renumbers the sources.
-- GPU: `NoiseGlsl` writes a GLSL fragment shader of a tree (one function per node); `glue_raylib` runs it and reads the values back (`GlslFlavor.FLOAT_TARGET`: a 32 bit float target, exact; `FLOAT_TARGET_ES`: the same in GLSL ES 3.00 for WebGL 2 (`tool/gpu_check -- --es` checks it where the driver accepts that dialect); `PACKED`: 24 bits in an 8 bit target, limited to -8 .. 8). Demo `gpu` and `tool/gpu_check` compare it with the CPU.
+- GPU: `NoiseGlsl` writes a GLSL fragment shader of a tree (one function per node); `glue_raylib` runs it and reads the values back (`GlslFlavor.FLOAT_TARGET`: a 32 bit float target, exact; `FLOAT_TARGET_ES`: the same in GLSL ES 3.00 for WebGL 2 (`odin run tool/webgl_check` compiles every preset in a headless browser and compares it with the CPU; `tool/gpu_check -- --es` checks every kind on the desktop driver); `PACKED`: 24 bits in an 8 bit target, limited to -8 .. 8). Demo `gpu` and `tool/gpu_check` compare it with the CPU.
 
 ## The reference tool (local, optional)
 

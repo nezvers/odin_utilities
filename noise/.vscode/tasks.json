@@ -76,6 +76,18 @@
             }
         },
         {
+            "label": "Build WebGL Check",
+            "type": "shell",
+            "command": "odin build tool/webgl_check -strict-style -vet -out:${config:project_name}_webgl_check.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build tool/webgl_check -strict-style -vet -out:${config:project_name}_webgl_check.bin -debug"
+            },
+            "osx": {
+                "command": "odin build tool/webgl_check -strict-style -vet -out:${config:project_name}_webgl_check.bin -debug"
+            }
+        },
+        {
             "label": "Build Tests",
             "type": "shell",
             "command": "odin build . -strict-style -vet -build-mode:test -out:${config:project_name}_test.exe -debug",
