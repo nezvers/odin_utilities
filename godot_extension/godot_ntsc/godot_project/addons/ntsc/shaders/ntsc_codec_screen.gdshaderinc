@@ -80,7 +80,7 @@ vec3 ntsc_codec_fetch(vec2 uv) {
 #endif
 	float own = ntsc_codec_yiq(raw).x;
 	// the camera's grain, in the luma only (the colour cells average it out); the exact codec keeps about as much of it at every quality tried (2.4, 1.3, 2.5 of 9), so it is not damped by the quantiser's step
-	own += ntsc_codec_yiq(grained).x;
+	own += ntsc_codec_yiq(grained).x * 0.8;
 	float luma = own + (e00 * b0 * b0 + e10 * b1.x * b0 + e01 * b0 * b1.y + e11 * b1.x * b1.y) / 255.0;
 	// the colour: one value for every cell of the macroblock, and the quantiser's error of the DC of the macroblock
 	vec2 period = n * cell;
