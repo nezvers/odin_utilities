@@ -361,3 +361,70 @@ test_a_box_slides_along_a_wall_and_stays_out :: proc(t: ^testing.T) {
     position, hit = BspBoxSlide(tree, {0, 0}, {1, 1}, {10, 10})
     testing.expectf(t, hit && !(position.x > 3.011 && position.y > 3.011), "stopped at the corner: %v", position)
 }
+
+// Tiny and zero length walls: a regular polygon whose edges are cut by pieces a hair long, and a wall of no length. The tree must keep every piece (the stored length is the perimeter) and
+// answer points as the polygon does. A wall of no length has no line to split by and must not stop the build.
+@(test)
+test_tiny_and_empty_walls_are_kept :: proc(t: ^testing.T) {
+    tree: ^Tree = new(Tree)
+    defer free(tree)
+    SIDES :: 40
+    corners: [SIDES]Vec2
+    for i in 0 ..< SIDES {
+        angle: f32 = f32(i) * math.TAU / SIDES
+        corners[i] = {math.cos(angle) * 5, math.sin(angle) * 5}
+    }
+    for variant in 0 ..< 8 {
+        sizes: [4]f32 = {1e-3, 1e-4, 1e-5, 1e-6}
+        tiny: f32 = sizes[variant % 4]
+        empty_wall: bool = variant >= 4
+        walls: [SIDES * 3 + 1]Wall
+        count: int
+        perimeter: f32
+        for i in 0 ..< SIDES {
+            a, b: Vec2 = corners[i], corners[(i + 1) % SIDES]
+            d: Vec2 = b - a
+            length: f32 = math.sqrt(d.x * d.x + d.y * d.y)
+            // the edge in three pieces: a hair, the rest, and a hair again at the other end
+            e: Vec2 = d * (tiny / length)
+            walls[count + 0] = {a, a + e}
+            walls[count + 1] = {a + e, b - e}
+            walls[count + 2] = {b - e, b}
+            count += 3
+            perimeter += length
+        }
+        if empty_wall {
+            walls[count] = {{1, 1}, {1, 1}}
+            count += 1
+        }
+        scratch: [SIDES * 3 * SCRATCH_PER_WALL + 64]Wall
+        testing.expectf(t, BspBuild(tree, walls[:count], scratch[:]), "tiny %v (empty wall %v): the build holds", tiny, empty_wall)
+        stored: f32
+        for w in tree.walls[:tree.wall_count] {
+            d: Vec2 = w.b - w.a
+            stored += math.sqrt(d.x * d.x + d.y * d.y)
+        }
+        testing.expectf(t, math.abs(stored - perimeter) < 1e-3, "tiny %v (empty wall %v): the stored walls are as long as the perimeter: %v of %v", tiny, empty_wall, stored, perimeter)
+        r: rand.Default_Random_State
+        context.random_generator = rand.default_random_generator(&r)
+        rand.reset(3)
+        checked: int
+        for _ in 0 ..< 2000 {
+            p: Vec2 = {rand.float32() * 12 - 6, rand.float32() * 12 - 6}
+            inside: bool = true
+            margin: f32 = max(f32)
+            for i in 0 ..< SIDES {
+                a, b: Vec2 = corners[i], corners[(i + 1) % SIDES]
+                d: Vec2 = b - a
+                n: Vec2 = {d.y, -d.x} / math.sqrt(d.x * d.x + d.y * d.y)
+                s: f32 = n.x * (p.x - a.x) + n.y * (p.y - a.y)
+                if s > 0 { inside = false }
+                margin = min(margin, math.abs(s))
+            }
+            if inside || margin < 0.01 { if margin < 0.01 { continue } }
+            checked += 1
+            testing.expectf(t, BspPointSolid(tree, p) == inside, "tiny %v (empty wall %v): point %v", tiny, empty_wall, p)
+        }
+        testing.expect(t, checked > 1000, "enough points")
+    }
+}
