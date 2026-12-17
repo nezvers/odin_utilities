@@ -431,3 +431,41 @@ test_capsule_sweeps_in_a_union_touch_at_the_exact_distance :: proc(t: ^testing.T
     }
     testing.expect(t, stopped > 40, "many sweeps stopped")
 }
+
+// Inside a bore (a tube through a block): a segment or a box wholly in it is exactly as far from the wall as its farthest point from the axis, with the wall point on the tube
+@(test)
+test_bodies_in_a_bore_get_the_exact_wall_distance :: proc(t: ^testing.T) {
+    buffer: [8]Node
+    csg: Csg
+    CsgInit(&csg, buffer[:])
+    block: i32 = CsgBox(&csg, {{-10, -10, -10}, {10, 10, 10}})
+    tube: i32 = CsgCapsule(&csg, {{-14, 0, 0}, {14, 0, 0}, 3})
+    root: i32 = CsgSubtract(&csg, block, tube)
+    radial :: proc(p: vec3) -> f32 { return math.sqrt(p.y * p.y + p.z * p.z) }
+    r: rand.Default_Random_State
+    context.random_generator = rand.default_random_generator(&r)
+    rand.reset(96)
+    for k in 0 ..< 200 {
+        c: vec3 = {rand.float32() * 8 - 4, rand.float32() * 0.8 - 0.4, rand.float32() * 0.8 - 0.4}
+        if k % 2 == 0 {
+            a, b: vec3 = c, c + vec3{rand.float32() - 0.5, rand.float32() * 0.8 - 0.4, rand.float32() * 0.8 - 0.4}
+            d, exact, q := bodyBound(&csg, root, {a = a, b = b})
+            want: f32 = 3 - max(radial(a), radial(b))
+            testing.expectf(t, exact && abs(d - want) < 1e-3, "segment: exact %v, distance %v, wanted %v", exact, d, want)
+            testing.expectf(t, abs(radial(q) - 3) < 1e-3, "segment: the wall point is %v from the axis", radial(q))
+        } else {
+            box: gm.Obb = turned(c, {0.3, 0.3, 0.3}, rand.float32() * 3)
+            d, exact, q := bodyBound(&csg, root, {is_box = true, obb = box})
+            want: f32 = 3
+            for corner in gm.ObbCorners(box) { want = min(want, 3 - radial(corner)) }
+            testing.expectf(t, exact && abs(d - want) < 1e-3, "box: exact %v, distance %v, wanted %v", exact, d, want)
+            testing.expectf(t, abs(radial(q) - 3) < 1e-3, "box: the wall point is %v from the axis", radial(q))
+        }
+    }
+    // a box bore too (flat walls): the nearest face
+    hole: i32 = CsgBox(&csg, {{-12, -2, -1}, {12, 2, 1}})
+    root2: i32 = CsgSubtract(&csg, CsgBox(&csg, {{-10, -10, -10}, {10, 10, 10}}), hole)
+    d, exact, wall := bodyBound(&csg, root2, {a = {0, 0.5, 0.2}, b = {1, 0.2, 0.7}})
+    testing.expectf(t, abs(wall.z - 1) < 1e-3 && abs(wall.x - 1) < 1e-3 && abs(wall.y - 0.2) < 1e-3, "box bore: the wall point is %v", wall)
+    testing.expectf(t, exact && abs(d - 0.3) < 1e-3, "box bore: exact %v, distance %v, wanted 0.3", exact, d)
+}
