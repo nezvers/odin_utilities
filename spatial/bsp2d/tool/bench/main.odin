@@ -15,7 +15,7 @@ main :: proc() {
     context.random_generator = rand.default_random_generator(&r)
     rand.reset(5)
     tree: ^Big = new(Big)
-    fmt.println("boxes   walls   pieces   build ms   point tree/loop ms   ray tree/loop ms   circle sweep ms   (20000 queries)")
+    fmt.println("boxes   walls   pieces   build ms   point tree/loop ms   ray tree/loop ms   circle sweep ms   box sweep ms   (20000 queries)")
     for side in ([]int{8, 16, 32, 64}) {
         count: int = side * side
         walls := make([]bsp.Wall, count * 4)
@@ -87,7 +87,13 @@ main :: proc() {
             if _, hit := bsp.BspCircleSweep(tree, p, 0.5, {math.cos(a), math.sin(a)} * 4); hit { sink += 1 }
         }
         t_sweep: f64 = time.duration_milliseconds(time.tick_diff(start, time.tick_now()))
-        fmt.printf("%5d %7d %8d %10.2f %12.2f / %-9.2f %10.2f / %-9.2f %10.2f\n", count, len(walls), bsp.BspWallCount(tree), build, t_point, l_point, t_ray, l_ray, t_sweep)
+        start = time.tick_now()
+        for p in points {
+            a: f32 = rand.float32() * math.TAU
+            if _, hit := bsp.BspBoxSweep(tree, p, {0.5, 0.5}, {math.cos(a), math.sin(a)} * 4); hit { sink += 1 }
+        }
+        t_box: f64 = time.duration_milliseconds(time.tick_diff(start, time.tick_now()))
+        fmt.printf("%5d %7d %8d %10.2f %12.2f / %-9.2f %10.2f / %-9.2f %10.2f %10.2f\n", count, len(walls), bsp.BspWallCount(tree), build, t_point, l_point, t_ray, l_ray, t_sweep, t_box)
         if sink < 0 { fmt.println(sink) }
     }
 }

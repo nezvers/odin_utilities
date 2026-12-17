@@ -383,3 +383,75 @@ test_a_capsule_slides_along_a_wall_and_stays_out :: proc(t: ^testing.T) {
         testing.expectf(t, a.x < 5.5 && b.x < 3.51 + 0.8 && !BspSphereBlocked(tree, b, 0.49) && !BspSphereBlocked(tree, a, 0.49), "never inside: %v %v", a, b)
     }
 }
+
+@(test)
+test_box_sweeps_match_stepping :: proc(t: ^testing.T) {
+    tree: ^Tree = new(Tree)
+    defer free(tree)
+    scratch: [48 * 12 * SCRATCH_PER_TRIANGLE + 64]Triangle
+    STEPS :: 1000
+    hits: int
+    for seed in 1 ..= 3 {
+        scene: Scene = makeScene(u64(seed))
+        testing.expect(t, BspBuild(tree, scene.triangles[:scene.count * 12], scratch[:]), "builds")
+        r: rand.Default_Random_State
+        context.random_generator = rand.default_random_generator(&r)
+        rand.reset(u64(seed) + 1300)
+        for _ in 0 ..< 250 {
+            centre: vec3 = {rand.float32() * 50 - 5, rand.float32() * 40 - 5, rand.float32() * 50 - 5}
+            half: vec3 = {0.3 + rand.float32() * 0.8, 0.3 + rand.float32() * 0.8, 0.3 + rand.float32() * 0.8}
+            // half of the boxes are turned
+            mover: gm.Obb = gm.ObbFromBox(gm.BoxFromCentre(centre, half))
+            if rand.float32() < 0.5 {
+                axis: vec3 = linalg.normalize0(vec3{rand.float32() - 0.5, rand.float32() - 0.5, rand.float32() - 0.5} + {0, 0.01, 0})
+                mover = gm.ObbFromQuaternion(centre, half, linalg.quaternion_angle_axis_f32(rand.float32() * math.TAU, axis))
+            }
+            delta: vec3 = {rand.float32() * 24 - 12, rand.float32() * 24 - 12, rand.float32() * 24 - 12}
+            overlaps :: proc(scene: ^Scene, o: gm.Obb) -> bool {
+                for b in scene.boxes[:scene.count] {
+                    if gm.OverlapsObbObb(o, gm.ObbFromBox({{b[0], b[1], b[2]}, {b[3], b[4], b[5]}})) { return true }
+                }
+                return false
+            }
+            if overlaps(&scene, mover) { continue }
+            first: int = -1
+            for k in 1 ..= STEPS {
+                moved: gm.Obb = mover
+                moved.centre += delta * (f32(k) / STEPS)
+                if overlaps(&scene, moved) { first = k; break }
+            }
+            h, ok := BspBoxSweep(tree, mover, delta)
+            if first < 0 {
+                testing.expect(t, !ok || h.t > 0, "no hit by stepping")
+            } else {
+                testing.expect(t, ok, "hit by stepping")
+                if ok {
+                    hits += 1
+                    testing.expectf(t, h.t <= f32(first) / STEPS + 1e-4 && h.t >= f32(first - 1) / STEPS - 3e-3, "time %v, stepping %v", h.t, f32(first) / STEPS)
+                    testing.expect(t, linalg.dot(h.normal, delta) <= 1e-4, "the normal faces the motion")
+                }
+            }
+        }
+    }
+    testing.expect(t, hits > 60, "enough boxes were hit")
+}
+
+@(test)
+test_a_box_slides_along_a_wall_and_stays_out :: proc(t: ^testing.T) {
+    tree: ^Tree = new(Tree)
+    defer free(tree)
+    scratch: [12 * SCRATCH_PER_TRIANGLE + 64]Triangle
+    tris: [12]Triangle
+    boxTriangles(tris[:], 0, {4, -100, -100}, {6, 100, 100})
+    testing.expect(t, BspBuild(tree, tris[:], scratch[:]), "builds")
+    box: gm.Obb = gm.ObbFromBox(gm.BoxFromCentre({0, 0, 0}, {1, 2, 0.5}))
+    moved, hit := BspBoxSlide(tree, box, {10, 0, 5})
+    testing.expect(t, hit && math.abs(moved.x - 3) < 0.01 && math.abs(moved.z - 5) < 0.01, "stops at the wall and keeps the part along it")
+    // a turned box leads with its corner; a long walk never gets through
+    box = gm.ObbFromQuaternion({0, 0, 0}, {1, 2, 0.5}, linalg.quaternion_angle_axis_f32(0.6, {0, 1, 0}))
+    for _ in 0 ..< 200 {
+        m, _ := BspBoxSlide(tree, box, {0.7, 0.1, 0.4})
+        box.centre += m
+        for corner in gm.ObbCorners(box) { testing.expectf(t, corner.x < 4.001, "never inside: %v", corner) }
+    }
+}
