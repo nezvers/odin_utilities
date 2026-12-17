@@ -1,0 +1,52 @@
+# BSP 3D
+
+## Build and run
+
+Run from this folder (`cd spatial/bsp3d`); the commands for checking the whole repository are in the root [README](../../README.md).
+
+```sh
+odin test . -strict-style -vet              # tests
+odin run demo_raylib                        # demo on raylib
+odin run demo_karl2d                        # the same demo on Karl2D (needs the Karl2D fork next to the libraries)
+odin run tool/bench -o:speed                # build time and queries against a loop over the triangles
+odin test demo_common -strict-style -vet    # demo script, headless
+```
+
+A solid leaf BSP tree for 3D triangle meshes, no allocations: [bsp2d](../bsp2d/README.md) with planes. The space is cut by the planes of the triangles until every cell is empty or solid. Build it once from a list of triangles (a level) and ask: is this point inside a solid, what does this ray hit first, can A see B, and walk the triangles near to far from a viewpoint.
+
+A triangle's front is the side its normal `(b - a) x (c - a)` points to and is empty, the back is solid: a closed mesh with outward normals is an obstacle, with inward normals a room you stand in. Solids must not overlap. Triangles that cross a cutting plane are split into up to three pieces. `Bsp3($S, $N)` is a fixed struct (S triangle pieces, N nodes); building needs a scratch slice of `BspScratchSize(count)` triangles. Types come from [geometry3d](../geometry3d/README.md) (`Triangle`, `Hit`).
+
+```odin
+tree: bsp3d.Bsp3(65536, 65536)
+scratch := make([]geometry3d.Triangle, bsp3d.BspScratchSize(len(triangles)))
+ok := bsp3d.BspBuild(&tree, triangles, scratch)
+hit, got := bsp3d.BspRaycast(&tree, origin, direction, 100)
+```
+
+## API
+
+| Proc | What |
+|---|---|
+| `BspBuild`, `BspScratchSize` | build from triangles (degenerate ones are dropped); false (tree left empty) when pieces, nodes or the scratch run out |
+| `BspPointSolid` | the point is inside a solid (on a surface counts as empty) |
+| `BspRaycast` | first solid entered: `Hit{t, point, normal}`; a ray from inside hits at 0 with a zero normal |
+| `BspLineOfSight` | nothing solid between two points |
+| `BspSphereBlocked` | a sphere touches a solid (may also report a near miss past the edge of a surface's plane, never the opposite) |
+| `BspVisit` | every triangle piece near to far from a viewpoint, or far to near for the painter's order |
+| `BspTriangleCount`, `BspNodeCount` | sizes |
+
+## Measured
+
+`odin run tool/bench -o:speed`, 5000 queries on a field of boxes (points against a loop over the boxes' planes, rays of length 30 against a loop with `RaycastTriangle`):
+
+| Boxes | Pieces | Build | Points tree / loop | Rays tree / loop |
+|---|---|---|---|---|
+| 64 | 956 | 1.2 ms | 0.27 / 2.90 ms | 1.29 / 19.4 ms |
+| 512 | 7,916 | 19.0 ms | 0.41 / 24.9 ms | 1.74 / 124.2 ms |
+| 1,000 | 14,460 | 42.9 ms | 0.62 / 43.6 ms | 1.96 / 225.9 ms |
+
+## Known limits
+- Static: a change of the level is a new build. Overlapping solids give a wrong tree.
+- The splitter is chosen among up to 24 candidates (few cuts, even sides): not an optimal tree; a mesh of many small cuts can run out of the scratch (`SCRATCH_PER_TRIANGLE` 12), the build then fails cleanly.
+- Surfaces are planes, not thick: no sweeps of shapes beyond `BspSphereBlocked`, no portals.
+- A ray exactly through an edge of two triangles is decided by the rounding.
