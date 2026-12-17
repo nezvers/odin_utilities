@@ -126,6 +126,10 @@ spatial/geometry3d/demo_karl2d
 spatial/grid_collision2d
 spatial/grid_collision2d/demo_common
 spatial/grid_collision2d/demo_karl2d
+spatial/octree
+spatial/octree/demo_common
+spatial/octree/demo_karl2d
+spatial/octree/tool/bench
 spatial/quadtree
 spatial/quadtree/demo_common
 spatial/quadtree/demo_karl2d

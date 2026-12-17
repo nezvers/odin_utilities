@@ -17,7 +17,7 @@ One folder for everything that answers "what is near, inside or hit" in space. I
 | [quadtree](quadtree/README.md) | immediate, retained and chunked quadtrees with ray, radius and nearest queries | done |
 | [grid_collision2d](grid_collision2d/README.md) | grid collision map: movers against a tile grid | done |
 | [geometry3d](geometry3d/README.md) | the shapes in 3D: closest points, overlaps, ray casts, penetration | done |
-| octree | the quadtree in 3D | planned |
+| [octree](octree/README.md) | loose octree broad phase for 3D boxes: box, point, sphere queries, first ray hit, nearest | done |
 | grid_collision3d | the grid collision map in 3D | planned |
 | bsp2d, bsp3d | binary space partitioning | planned |
 
