@@ -4,7 +4,7 @@
         {
             "label": "Test All Pieces",
             "type": "shell",
-            "command": "odin test geometry2d -strict-style -vet && odin test quadtree -strict-style -vet && odin test grid_collision2d -strict-style -vet && odin test geometry3d -strict-style -vet && odin test octree -strict-style -vet",
+            "command": "odin test geometry2d -strict-style -vet && odin test quadtree -strict-style -vet && odin test grid_collision2d -strict-style -vet && odin test geometry3d -strict-style -vet && odin test octree -strict-style -vet && odin test grid_collision3d -strict-style -vet",
             "options": {
                 "cwd": "${workspaceFolder}"
             },
@@ -13,7 +13,7 @@
         {
             "label": "Check All Pieces",
             "type": "shell",
-            "command": "odin check geometry2d -no-entry-point -strict-style -vet && odin check quadtree -no-entry-point -strict-style -vet && odin check grid_collision2d -no-entry-point -strict-style -vet && odin check geometry3d -no-entry-point -strict-style -vet && odin check octree -no-entry-point -strict-style -vet",
+            "command": "odin check geometry2d -no-entry-point -strict-style -vet && odin check quadtree -no-entry-point -strict-style -vet && odin check grid_collision2d -no-entry-point -strict-style -vet && odin check geometry3d -no-entry-point -strict-style -vet && odin check octree -no-entry-point -strict-style -vet && odin check grid_collision3d -no-entry-point -strict-style -vet",
             "options": {
                 "cwd": "${workspaceFolder}"
             },
@@ -122,6 +122,24 @@
             "label": "Run octree/tool/bench",
             "type": "shell",
             "command": "odin run octree/tool/bench -o:speed -strict-style -vet",
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "group": "none"
+        },
+        {
+            "label": "Run grid_collision3d/demo_raylib",
+            "type": "shell",
+            "command": "odin run grid_collision3d/demo_raylib -strict-style -vet",
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "group": "none"
+        },
+        {
+            "label": "Run grid_collision3d/demo_karl2d",
+            "type": "shell",
+            "command": "odin run grid_collision3d/demo_karl2d -strict-style -vet",
             "options": {
                 "cwd": "${workspaceFolder}"
             },

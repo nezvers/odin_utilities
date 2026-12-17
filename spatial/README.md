@@ -18,7 +18,7 @@ One folder for everything that answers "what is near, inside or hit" in space. I
 | [grid_collision2d](grid_collision2d/README.md) | grid collision map: movers against a tile grid | done |
 | [geometry3d](geometry3d/README.md) | the shapes in 3D: closest points, overlaps, ray casts, penetration | done |
 | [octree](octree/README.md) | loose octree broad phase for 3D boxes: box, point, sphere queries, first ray hit, nearest | done |
-| grid_collision3d | the grid collision map in 3D | planned |
+| [grid_collision3d](grid_collision3d/README.md) | the grid collision map in 3D: box queries, ray casts through the grid, move and slide | done |
 | bsp2d, bsp3d | binary space partitioning | planned |
 
 Pieces keep their package names (`package quadtree`, imported as `import qt "../spatial/quadtree"`), so the names inside code did not change when the folders were merged; only `grid_collision_map` became `grid_collision2d`.
