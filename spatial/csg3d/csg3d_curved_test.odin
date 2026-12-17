@@ -380,3 +380,61 @@ test_merging_an_island_in_a_hole :: proc(t: ^testing.T) {
     testing.expect(t, !bsp.BspPointSolid(both.tree, {2.0, 0, 0}), "the gap between island and frame is empty")
     testing.expect(t, bsp.BspPointSolid(both.tree, {3.2, 0, 0}), "the frame is solid")
 }
+
+// The union of two meshes that were cut by each other's planes: the pieces meet at corners a few 1e-4 apart and overlap by hairs
+@(test)
+test_merging_a_union_of_cut_meshes :: proc(t: ^testing.T) {
+    plate: Solid = makeSolid(boxOf({0, 0, 0}, {4, 0.5, 4}))
+    window: Solid = makeSolid(boxOf({0, 0, 0}, {2.5, 1, 2.5}))
+    block: Solid = makeSolid(boxOf({0, 0, 0}, {1.5, 0.5, 1.5}))
+    bore: Solid = makeSolid(cylinder({0.1, 0, 0}, 0.7, 1, 10, {}))
+    defer { freeSolid(&plate); freeSolid(&window); freeSolid(&block); freeSolid(&bore) }
+    for s in ([]^Solid{&plate, &window, &block, &bore}) { build(t, s) }
+    frame: Solid = combine(t, &plate, &window, .DIFFERENCE, "frame")
+    island: Solid = combine(t, &block, &bore, .DIFFERENCE, "island")
+    defer { freeSolid(&frame); freeSolid(&island) }
+    both: Solid = combine(t, &frame, &island, .UNION, "frame and island")
+    defer freeSolid(&both)
+    before, after := mergeChecked(t, &both, "union")
+    testing.expectf(t, after * 10 <= before * 5, "the union loses half: %d -> %d", before, after)
+    testing.expectf(t, after < 130, "the union is a small mesh: %d", after)
+}
+
+// The pieces of a clip cover the triangle exactly: nothing is lost where a plane of the tree holds many faces (a ring face with a bore has dozens). A piece list of fixed size once dropped
+// pieces silently here and left holes in the surface of a boolean.
+@(test)
+test_clipping_keeps_the_whole_triangle :: proc(t: ^testing.T) {
+    block: Solid = makeSolid(boxOf({0, 0, 0}, {1.5, 0.5, 1.5}))
+    bore: Solid = makeSolid(cylinder({0.1, 0, 0}, 0.7, 1, 10, {}))
+    defer { freeSolid(&block); freeSolid(&bore) }
+    build(t, &block)
+    build(t, &bore)
+    island: Solid = combine(t, &block, &bore, .DIFFERENCE, "island")
+    defer freeSolid(&island)
+    build(t, &island)
+    Acc :: struct {
+        area: f32,
+        n:    int,
+    }
+    emit :: proc(user: rawptr, piece: gm.Triangle, region: bsp.Region) {
+        a: ^Acc = (^Acc)(user)
+        a.area += 0.5 * linalg.length(linalg.cross(piece.b - piece.a, piece.c - piece.a))
+        a.n += 1
+    }
+    r: rand.Default_Random_State
+    context.random_generator = rand.default_random_generator(&r)
+    rand.reset(31)
+    many: int
+    for k in 0 ..< 200 {
+        // the first half in the plane of the top face (y = 0.5), the rest anywhere
+        y :: proc() -> f32 { return rand.float32() * 2 - 1 }
+        tri: gm.Triangle = {{y() * 4, 0.5 if k < 100 else y(), y() * 4}, {y() * 4, 0.5 if k < 100 else y(), y() * 4}, {y() * 4, 0.5 if k < 100 else y(), y() * 4}}
+        want: f32 = 0.5 * linalg.length(linalg.cross(tri.b - tri.a, tri.c - tri.a))
+        if want < 0.05 { continue }
+        acc: Acc
+        bsp.BspClipTriangle(island.tree, tri, &acc, emit)
+        testing.expectf(t, abs(acc.area - want) < 1e-3 * want + 1e-4, "triangle %d keeps its area: %v of %v", k, acc.area, want)
+        if acc.n > 48 { many += 1 }
+    }
+    testing.expect(t, many > 0, "some triangle is cut into more pieces than the old fixed list held")
+}

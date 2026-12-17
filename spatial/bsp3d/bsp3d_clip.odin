@@ -15,10 +15,7 @@ BspClipTriangle :: proc(tree: ^Bsp3($S, $N), triangle: Triangle, user: rawptr, e
     clipNode(tree, tree.root, triangle, user, emit)
 }
 
-// Pieces of a coplanar triangle that the stored faces of a node cover or leave open: enough for a node with a few faces, extra pieces stay with the open ones
-@(private)
-CLIP_PIECES :: 48
-
+// A triangle cut by the three edge planes of a face has at most six corners; twelve leave room
 @(private)
 POLY_MAX :: 12
 
@@ -47,20 +44,13 @@ cutPolygon :: proc(p: Polygon, normal: vec3, distance: f32) -> (front: Polygon, 
     return
 }
 
+// The triangles of a polygon as a fan, without the slivers, one at a time through `each`
 @(private)
-Pieces :: struct {
-    list:  [CLIP_PIECES]Triangle,
-    count: int,
-}
-
-// A polygon as triangles of a fan, without the slivers
-@(private)
-fan :: proc(into: ^Pieces, p: Polygon) {
+fanEach :: proc(p: Polygon, tree: ^Bsp3($S, $N), node: ^Node, from: int, region: Region, user: rawptr, emit: BspClipProc, covered: bool) {
     for i in 1 ..< p.n - 1 {
         t: Triangle = {p.v[0], p.v[i], p.v[i + 1]}
-        if linalg.length(linalg.cross(t.b - t.a, t.c - t.a)) < 1e-6 || into.count >= CLIP_PIECES { continue }
-        into.list[into.count] = t
-        into.count += 1
+        if linalg.length(linalg.cross(t.b - t.a, t.c - t.a)) < 1e-6 { continue }
+        if covered { emit(user, t, region) } else { coverPiece(tree, node, from, t, region, user, emit) }
     }
 }
 
@@ -75,39 +65,37 @@ polygonOf :: proc(t: Triangle) -> Polygon {
     return {v = {0 = t.a, 1 = t.b, 2 = t.c}, n = 3}
 }
 
-// A coplanar triangle against the faces stored at a node: what they cover and what is left over
+// A coplanar piece against the faces stored at a node, from face `from` on: the part a face covers is a piece of the surface (`region`), the rest goes on to the next faces and, when no face
+// is left, into the space in front of the node (nothing is between the sides there). A face that misses the piece costs no recursion, so the depth is the number of faces that
+// really cut it, and nothing is dropped for a long list.
 @(private)
-coverage :: proc(tree: ^Bsp3($S, $N), node: ^Node, t: Triangle) -> (covered: Pieces, open: Pieces) {
-    open.list[0], open.count = t, 1
-    for f in node.first ..< node.first + node.count {
+coverPiece :: proc(tree: ^Bsp3($S, $N), node: ^Node, from: int, t: Triangle, region: Region, user: rawptr, emit: BspClipProc) {
+    for f in from ..< int(node.first + node.count) {
         face: Triangle = tree.triangles[f]
         fn: vec3 = normalOf(face)
         edges: [3][2]vec3 = {{face.a, face.b}, {face.b, face.c}, {face.c, face.a}}
-        next: Pieces
-        for r in 0 ..< open.count {
-            inside: Polygon = polygonOf(open.list[r])
-            for e in edges {
-                inward: vec3 = linalg.normalize0(linalg.cross(fn, e[1] - e[0]))
-                front, back := cutPolygon(inside, inward, linalg.dot(inward, e[0]))
-                fan(&next, back)
-                inside = front
-                if inside.n < 3 { break }
-            }
-            if inside.n >= 3 { fan(&covered, inside) }
+        inside: Polygon = polygonOf(t)
+        outside: [3]Polygon
+        no: int
+        for e in edges {
+            inward: vec3 = linalg.normalize0(linalg.cross(fn, e[1] - e[0]))
+            front, back := cutPolygon(inside, inward, linalg.dot(inward, e[0]))
+            if back.n >= 3 { outside[no] = back; no += 1 }
+            inside = front
+            if inside.n < 3 { break }
         }
-        open = next
-        if open.count == 0 { break }
+        if inside.n < 3 { continue }
+        fanEach(inside, tree, node, f + 1, region, user, emit, true)
+        for k in 0 ..< no { fanEach(outside[k], tree, node, f + 1, region, user, emit, false) }
+        return
     }
-    return
+    clipNode(tree, node.front, t, user, emit)
 }
 
-// In a proc of its own: the piece lists are big, and a deep tree must not carry them in every frame of its recursion
 @(private)
 clipCoplanar :: proc(tree: ^Bsp3($S, $N), node: ^Node, t: Triangle, user: rawptr, emit: BspClipProc) {
-    covered, open := coverage(tree, node, t)
     region: Region = .SAME if linalg.dot(normalOf(t), node.normal) > 0 else .OPPOSITE
-    for k in 0 ..< covered.count { emit(user, covered.list[k], region) }
-    for k in 0 ..< open.count { clipNode(tree, node.front, open.list[k], user, emit) }
+    coverPiece(tree, node, int(node.first), t, region, user, emit)
 }
 
 @(private)
