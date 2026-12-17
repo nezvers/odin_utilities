@@ -13,8 +13,8 @@ import "core:fmt"
 import "core:strings"
 
 // Which shader: one that writes the value packed into 24 bits of the colour (to read it back from an 8 bit target), one that writes it as a float into the red channel of a 32 bit float target
-// (no clamping, no packing), or one that draws the picture (grey, scaled by `u_range`) for Karl2D, which cannot read a picture back
-GlslFlavor :: enum {PACKED, IMAGE_KARL2D, FLOAT_TARGET}
+// (no clamping, no packing), the same for GLSL ES 3.00 (WebGL 2, OpenGL ES 3: `#version 300 es`; the code needs nothing else of the ES dialect), or one that draws the picture (grey, scaled by `u_range`) for Karl2D, which cannot read a picture back
+GlslFlavor :: enum {PACKED, IMAGE_KARL2D, FLOAT_TARGET, FLOAT_TARGET_ES}
 
 PACK_MIN :: f32(-8)
 PACK_MAX :: f32(8)
@@ -25,6 +25,17 @@ NoiseUnpack :: proc(r, g, b: u8) -> f32 {
     packed: f32 = f32(u32(r) << 16 | u32(g) << 8 | u32(b)) / 16777215
     return PACK_MIN + packed * (PACK_MAX - PACK_MIN)
 }
+
+@(private="file")
+GLSL_HEADER_ES :: `#version 300 es
+precision highp float;
+precision highp int;
+uniform vec2 u_offset;
+uniform vec2 u_step;
+uniform vec2 u_zw;
+uniform int u_seed;
+out vec4 finalColor;
+`
 
 @(private="file")
 GLSL_HEADER_PACKED :: `#version 330
@@ -358,12 +369,17 @@ NoiseGlsl :: proc(noise: ^Noise, root: i32, dims: int, buffer: []u8, flavor: Gls
     assert(dims >= 2 && dims <= 4 && noise.count <= GLSL_MAX_NODES)
     g: Generator = {noise = noise, flavor = flavor}
     strings.builder_init_none(&g.out, context.temp_allocator)
-    fmt.sbprintf(&g.out, "%s%s%s%s%s", GLSL_HEADER_IMAGE if flavor == .IMAGE_KARL2D else GLSL_HEADER_PACKED, GLSL_PRELUDE, GLSL_SIMPLEX, GLSL_CELLULAR, GLSL_WARP)
+    header: string = GLSL_HEADER_PACKED
+    #partial switch flavor {
+    case .IMAGE_KARL2D: header = GLSL_HEADER_IMAGE
+    case .FLOAT_TARGET_ES: header = GLSL_HEADER_ES
+    }
+    fmt.sbprintf(&g.out, "%s%s%s%s%s", header, GLSL_PRELUDE, GLSL_SIMPLEX, GLSL_CELLULAR, GLSL_WARP)
     emit(&g, root, dims)
     if flavor == .IMAGE_KARL2D {
         fmt.sbprintf(&g.out, "void main() {{\n    vec2 pixel = frag_texcoord * u_size;\n    vec4 p = vec4(u_offset + pixel * u_step, u_zw);\n")
         fmt.sbprintf(&g.out, "    float v = %s(p, uint(int(u_seed)));\n    float shade = clamp((v - u_range.x) / max(u_range.y - u_range.x, 0.000001), 0.0, 1.0);\n    final_color = vec4(shade, shade, shade, 1.0) * frag_color;\n}}\n", name(root, dims))
-    } else if flavor == .FLOAT_TARGET {
+    } else if flavor == .FLOAT_TARGET || flavor == .FLOAT_TARGET_ES {
         fmt.sbprintf(&g.out, "void main() {{\n    vec2 pixel = vec2(gl_FragCoord.x - 0.5, gl_FragCoord.y - 0.5);\n    vec4 p = vec4(u_offset + pixel * u_step, u_zw);\n")
         fmt.sbprintf(&g.out, "    finalColor = vec4(%s(p, uint(u_seed)), 0.0, 0.0, 1.0);\n}}\n", name(root, dims))
     } else {

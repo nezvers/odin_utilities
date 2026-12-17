@@ -3,6 +3,7 @@ package gpu_check
 // The CPU and the GPU on the same trees: renders each preset with the generated GLSL in a hidden window and compares it with the CPU grid. Exit 1 on a difference.
 //     odin run tool/gpu_check                  every preset, the shader writes a 32 bit float
 //     odin run tool/gpu_check -- <Kind>        one node kind in every configuration
+//     odin run tool/gpu_check -- --es          the GLSL ES 3.00 shader (WebGL 2) for the same checks, where the driver accepts it
 //     odin run tool/gpu_check -- --packed      the 24 bit packed output for an 8 bit target (values are limited to -8 .. 8)
 
 import "core:fmt"
@@ -15,8 +16,9 @@ import demo_common "../../demo_common"
 SIZE :: 64
 
 packed: bool
+es: bool
 
-flavor :: proc() -> noise.GlslFlavor { return .PACKED if packed else .FLOAT_TARGET }
+flavor :: proc() -> noise.GlslFlavor { return .PACKED if packed else .FLOAT_TARGET_ES if es else .FLOAT_TARGET }
 
 render :: proc(shader: rl.Shader, out: []f32, offset, step: [2]f32, seed: i32, zw: [2]f32) {
     if packed { noise_raylib.NoiseGpuRender(shader, out, SIZE, SIZE, offset, step, seed, zw) } else { noise_raylib.NoiseGpuRenderFloat(shader, out, SIZE, SIZE, offset, step, seed, zw) }
@@ -25,7 +27,7 @@ render :: proc(shader: rl.Shader, out: []f32, offset, step: [2]f32, seed: i32, z
 main :: proc() {
     kind_argument: string
     for argument in os.args[1:] {
-        if argument == "--packed" { packed = true } else { kind_argument = argument }
+        if argument == "--packed" { packed = true } else if argument == "--es" { es = true } else { kind_argument = argument }
     }
     rl.SetTraceLogLevel(.WARNING)
     rl.SetConfigFlags({.WINDOW_HIDDEN})

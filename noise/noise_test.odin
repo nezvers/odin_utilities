@@ -220,3 +220,16 @@ test_the_float_target_shader_writes_the_value_unpacked :: proc(t: ^testing.T) {
     testing.expect(t, strings.contains(text, "finalColor = vec4(n0_2(p, uint(u_seed)), 0.0, 0.0, 1.0)"))
     testing.expect(t, !strings.contains(text, "16777215"))
 }
+
+@(test)
+test_the_es_shader_has_the_es_version_line :: proc(t: ^testing.T) {
+    nodes: [8]Node
+    tree: Noise
+    source: [65536]u8
+    NoiseInit(&tree, nodes[:])
+    simplex: i32 = NoiseNew(&tree, .Simplex)
+    text, ok := NoiseGlsl(&tree, simplex, 3, source[:], .FLOAT_TARGET_ES)
+    testing.expect(t, ok)
+    testing.expect(t, strings.has_prefix(text, "#version 300 es\n"))
+    testing.expect(t, strings.contains(text, "finalColor = vec4("))
+}
