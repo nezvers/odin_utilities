@@ -50,6 +50,6 @@ hit, got := bsp3d.BspRaycast(&tree, origin, direction, 100)
 
 ## Known limits
 - Static: a change of the level is a new build. Overlapping solids give a wrong tree.
-- The splitter is chosen among up to 24 candidates (few cuts, even sides): not an optimal tree; a mesh of many small cuts can run out of the scratch (`SCRATCH_PER_TRIANGLE` 12), the build then fails cleanly.
+- The splitter is chosen among up to 24 candidates (few cuts, even sides) judged on a sample of about 256 triangles of a long list (`SPLITTER_SAMPLE`; the build is 1.5 to 3 times faster for a tree 0.4 % larger) and abandoned early when its cuts alone lose: not an optimal tree; a mesh of many small cuts can run out of the scratch (`SCRATCH_PER_TRIANGLE` 12), the build then fails cleanly.
 - Only spheres and capsules sweep: no box sweeps, no portals. A capsule that starts overlapping a piece gets an approximate normal, and a segment inside a solid with both ends outside it is not noticed. A sweep visits every node whose plane is within the radius of the path and tests its triangles exactly, so a very long path through a dense level costs more than a ray. Triangles thousands of times larger than the sphere lose precision in the closest point test (f32).
 - A ray exactly through an edge of two triangles is decided by the rounding.
