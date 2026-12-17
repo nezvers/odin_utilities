@@ -276,17 +276,19 @@ mergeGroup :: proc(m: ^Merge, members: []i32) -> GroupResult {
     }
     edges: [][2]i32 = m.edges[:ne]
     slice.sort_by(edges, edgeKeyLess)
-    // an edge met in both directions is inside the face; anything else seen twice is not a simple face
+    // an edge met in both directions is inside the face. A fold (two triangles that overlap by a hair, left by cuts that met at slightly different corners) meets an edge more often in
+    // one direction: the net count decides, so the overlap cancels and one edge stays when the face needs it
     nb: int
     i: int
     for i < ne {
         j: int = i + 1
         for j < ne && sameEdgeKey(edges[i], edges[j]) { j += 1 }
-        run: int = j - i
-        if run == 1 {
-            edges[nb] = edges[i]
+        forward: int
+        for e in i ..< j { forward += 1 if edges[e].x == edges[i].x && edges[e].y == edges[i].y else -1 }
+        if forward == 1 || forward == -1 {
+            edges[nb] = edges[i] if forward == 1 else [2]i32{edges[i].y, edges[i].x}
             nb += 1
-        } else if !(run == 2 && edges[i].x == edges[i + 1].y && edges[i].y == edges[i + 1].x) {
+        } else if forward != 0 {
             return .FALLBACK
         }
         i = j
@@ -492,9 +494,7 @@ CsgMeshMerge :: proc(triangles: []gm.Triangle, tolerance: f32, points: []vec3, i
         pa, pb, pc: vec3 = points[a], points[b], points[c]
         normal: vec3 = linalg.cross(pb - pa, pc - pa)
         length: f32 = linalg.length(normal)
-        // a sliver thinner than the tolerance has its far corner on its long edge: it would split that edge and double the coverage next to it
-        longest: f32 = max(linalg.length(pb - pa), linalg.length(pc - pb), linalg.length(pa - pc))
-        if length < tolerance * tolerance || length / longest < tolerance { continue }
+        if length < tolerance * tolerance { continue }
         normal /= length
         keys[t * 4] = i32(math.round(normal.x * 1e4))
         keys[t * 4 + 1] = i32(math.round(normal.y * 1e4))
