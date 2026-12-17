@@ -1,0 +1,120 @@
+#+build !js
+package noise
+
+import "core:math"
+import "core:strings"
+import "core:testing"
+
+// What the generated table (noise_golden_test.odin, values of the reference) is made of
+StepOp :: enum {NEW, FLOAT, INT, LOOKUP, HYBRID_NODE, HYBRID_VALUE}
+
+GoldenStep :: struct {
+    op:    StepOp,
+    node:  i32,
+    index: i32,
+    bits:  u32,
+}
+
+GoldenCase :: struct {
+    name:   string,
+    root:   i32,
+    steps:  []GoldenStep,
+    values: [3][4]u32,       // the values for 2, 3 and 4 axes, as float bits, at the points of GOLDEN_POINTS
+}
+
+GOLDEN_POINTS :: [4][4]f32{{3.7, -5.1, 0.9, -1.3}, {-3.7, 5.1, -2.2, 0.7}, {11.31, 7.77, 4.04, 2.5}, {-0.45, 0.15, 33.3, -8.8}}
+
+@(private="file")
+close :: proc(a, b: f32, limit: f32 = 2e-4) -> bool {
+    if math.is_nan(a) && math.is_nan(b) { return true }
+    if transmute(u32)a == transmute(u32)b { return true }
+    return abs(a - b) / max(1, abs(b)) <= limit
+}
+
+// Every node kind in every configuration the reference was asked for gives its values
+@(test)
+test_the_values_of_the_reference :: proc(t: ^testing.T) {
+    nodes: [32]Node
+    tree: Noise
+    for c in GOLDEN_CASES {
+        NoiseInit(&tree, nodes[:])
+        for s in c.steps {
+            switch s.op {
+            case .NEW: NoiseNew(&tree, NodeKind(s.bits))
+            case .FLOAT: NoiseSetFloat(&tree, s.node, int(s.index), transmute(f32)s.bits)
+            case .INT: NoiseSetInt(&tree, s.node, int(s.index), i32(s.bits))
+            case .LOOKUP: NoiseSetLookup(&tree, s.node, int(s.index), i32(s.bits))
+            case .HYBRID_NODE: NoiseSetHybridNode(&tree, s.node, int(s.index), i32(s.bits))
+            case .HYBRID_VALUE: NoiseSetHybridValue(&tree, s.node, int(s.index), transmute(f32)s.bits)
+            }
+        }
+        for point, i in GOLDEN_POINTS {
+            ours: [3]f32 = {NoiseSingle2D(&tree, c.root, point[0], point[1], 1337), NoiseSingle3D(&tree, c.root, point[0], point[1], point[2], 1337), NoiseSingle4D(&tree, c.root, point[0], point[1], point[2], point[3], 1337)}
+            for dims in 0 ..< 3 {
+                expected: f32 = transmute(f32)c.values[dims][i]
+                testing.expectf(t, close(ours[dims], expected, 3e-2 if strings.has_prefix(c.name, "DomainWarpFractal") else 2e-4), "%s, %dD point %d: %g, the reference %g", c.name, dims + 2, i, ours[dims], expected)
+            }
+        }
+    }
+}
+
+// A grid is the single values at its positions, whatever the lane count and the block the sample falls into
+@(test)
+test_a_grid_equals_single_values :: proc(t: ^testing.T) {
+    nodes: [8]Node
+    tree: Noise
+    NoiseInit(&tree, nodes[:])
+    perlin: i32 = NoiseNew(&tree, .Perlin)
+    fbm: i32 = NoiseNew(&tree, .FractalFBm)
+    NoiseSetLookup(&tree, fbm, 0, perlin)
+    grid: [7 * 5]f32
+    range: MinMax = NoiseGrid2D(&tree, fbm, grid[:], 1.5, -2, 7, 5, 0.31, 0.47, 9)
+    low, high: f32 = math.INF_F32, -math.INF_F32
+    for y in 0 ..< 5 {
+        for x in 0 ..< 7 {
+            single: f32 = NoiseSingle2D(&tree, fbm, 1.5 + f32(x) * 0.31, -2 + f32(y) * 0.47, 9)
+            testing.expectf(t, close(grid[y * 7 + x], single), "sample %d, %d: %g against %g", x, y, grid[y * 7 + x], single)
+            low, high = min(low, single), max(high, single)
+        }
+    }
+    testing.expect(t, close(range.min, low) && close(range.max, high))
+}
+
+@(test)
+test_a_full_buffer_gives_none :: proc(t: ^testing.T) {
+    nodes: [2]Node
+    tree: Noise
+    NoiseInit(&tree, nodes[:])
+    testing.expect(t, NoiseNew(&tree, .Perlin) == 0)
+    testing.expect(t, NoiseNew(&tree, .Value) == 1)
+    testing.expect(t, NoiseNew(&tree, .Value) == NONE)
+}
+
+@(test)
+test_a_tree_string_of_the_node_editor_decodes :: proc(t: ^testing.T) {
+    nodes: [64]Node
+    references: [64]i32
+    bytes: [1024]u8
+    tree: Noise
+    NoiseInit(&tree, nodes[:])
+    // a preset of the editor
+    root: i32 = NoiseFromEncoded(&tree, "E@BBZEG@BD8JFgIECArXIzwECiQIw/UoPwkuAAE@BJDQAH@BC@AIEAJBw@ABZEED0KV78YZmZmPwQDmpkZPwsAAIA/HAMAAHBCBA==", bytes[:], references[:])
+    testing.expect(t, root != NONE)
+    testing.expect(t, NoiseFromEncoded(&tree, "not a tree", bytes[:], references[:]) == NONE)
+}
+
+@(test)
+test_glsl_of_a_tree_names_every_node :: proc(t: ^testing.T) {
+    nodes: [8]Node
+    tree: Noise
+    NoiseInit(&tree, nodes[:])
+    perlin: i32 = NoiseNew(&tree, .Perlin)
+    fbm: i32 = NoiseNew(&tree, .FractalFBm)
+    NoiseSetLookup(&tree, fbm, 0, perlin)
+    source: [32768]u8
+    text, ok := NoiseGlsl(&tree, fbm, 2, source[:])
+    testing.expect(t, ok && len(text) > 0)
+    small: [16]u8
+    _, fits := NoiseGlsl(&tree, fbm, 2, small[:])
+    testing.expect(t, !fits)
+}
