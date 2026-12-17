@@ -22,7 +22,8 @@ warpFlip :: #force_inline proc "contextless" (v: f32, flip: bool) -> f32 {
 
 @(private = "file")
 warpFma :: #force_inline proc "contextless" (a, b, c: f32) -> f32 {
-    return intrinsics.fused_mul_add(a, b, c)
+    // WebAssembly has no fused operation: it becomes a call to `fmaf`, which a page does not provide
+    when ODIN_ARCH == .wasm32 || ODIN_ARCH == .wasm64p32 { return a * b + c } else { return intrinsics.fused_mul_add(a, b, c) }
 }
 
 // A logical shift right
