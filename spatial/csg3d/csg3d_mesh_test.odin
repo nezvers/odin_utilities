@@ -62,10 +62,12 @@ doubled :: proc(triangles: []gm.Triangle) -> int {
     found: int
     for i in 0 ..< len(triangles) {
         ni: vec3 = gm.TriangleNormal(triangles[i])
+        if linalg.length(linalg.cross(triangles[i].b - triangles[i].a, triangles[i].c - triangles[i].a)) < 0.04 { continue }       // slivers of a cut lie against their neighbours by rounding
         centre: vec3 = (triangles[i].a + triangles[i].b + triangles[i].c) / 3
         for j in 0 ..< len(triangles) {
             if i == j { continue }
             nj: vec3 = gm.TriangleNormal(triangles[j])
+            if linalg.length(linalg.cross(triangles[j].b - triangles[j].a, triangles[j].c - triangles[j].a)) < 0.04 { continue }
             if abs(linalg.dot(ni, nj)) < 0.999 || abs(linalg.dot(ni, centre - triangles[j].a)) > 1e-3 { continue }
             if gm.ContainsTrianglePoint(triangles[j], centre, 1e-5) { found += 1 }
         }

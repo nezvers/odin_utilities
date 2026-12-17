@@ -1,0 +1,241 @@
+#+build !js
+package csg3d
+
+import "core:math"
+import "core:math/linalg"
+import "core:math/rand"
+import "core:testing"
+import bsp "../bsp3d"
+import gm "../geometry3d"
+
+// Meshes of curved solids and chains of booleans. The truth is the trees of the input meshes themselves (a polyhedron stands for the sphere, so the inscribed shape is what is asked).
+
+@(private="file")
+Mesh :: struct {
+    triangles: [dynamic]gm.Triangle,
+}
+
+@(private="file")
+orient :: proc(mesh: ^Mesh, a, b, c: vec3, outward: vec3) {
+    t: gm.Triangle = {a, b, c}
+    if linalg.dot(linalg.cross(b - a, c - a), outward) < 0 { t = {a, c, b} }
+    append(&mesh.triangles, t)
+}
+
+// An icosphere of `levels` subdivisions: 20 * 4^levels triangles
+@(private="file")
+icosphere :: proc(centre: vec3, radius: f32, levels: int) -> (mesh: Mesh) {
+    phi: f32 = (1 + math.sqrt(f32(5))) / 2
+    corners: [12]vec3 = {{-1, phi, 0}, {1, phi, 0}, {-1, -phi, 0}, {1, -phi, 0}, {0, -1, phi}, {0, 1, phi}, {0, -1, -phi}, {0, 1, -phi}, {phi, 0, -1}, {phi, 0, 1}, {-phi, 0, -1}, {-phi, 0, 1}}
+    faces: [20][3]int = {{0, 11, 5}, {0, 5, 1}, {0, 1, 7}, {0, 7, 10}, {0, 10, 11}, {1, 5, 9}, {5, 11, 4}, {11, 10, 2}, {10, 7, 6}, {7, 1, 8}, {3, 9, 4}, {3, 4, 2}, {3, 2, 6}, {3, 6, 8}, {3, 8, 9}, {4, 9, 5}, {2, 4, 11}, {6, 2, 10}, {8, 6, 7}, {9, 8, 1}}
+    work: [dynamic]gm.Triangle
+    defer delete(work)
+    for f in faces { append(&work, gm.Triangle{linalg.normalize(corners[f[0]]), linalg.normalize(corners[f[1]]), linalg.normalize(corners[f[2]])}) }
+    for _ in 0 ..< levels {
+        next: [dynamic]gm.Triangle
+        for t in work {
+            ab, bc, ca: vec3 = linalg.normalize((t.a + t.b) / 2), linalg.normalize((t.b + t.c) / 2), linalg.normalize((t.c + t.a) / 2)
+            append(&next, gm.Triangle{t.a, ab, ca}, gm.Triangle{t.b, bc, ab}, gm.Triangle{t.c, ca, bc}, gm.Triangle{ab, bc, ca})
+        }
+        delete(work)
+        work = next
+    }
+    for t in work { orient(&mesh, centre + t.a * radius, centre + t.b * radius, centre + t.c * radius, t.a + t.b + t.c) }
+    return
+}
+
+// A cylinder along the direction of `turn` applied to y: `segments` sides, flat caps
+@(private="file")
+cylinder :: proc(centre: vec3, radius, half_height: f32, segments: int, turn: quaternion128) -> (mesh: Mesh) {
+    place :: proc(centre: vec3, turn: quaternion128, p: vec3) -> vec3 { return centre + linalg.quaternion_mul_vector3(turn, p) }
+    top: vec3 = place(centre, turn, {0, half_height, 0})
+    bottom: vec3 = place(centre, turn, {0, -half_height, 0})
+    for k in 0 ..< segments {
+        a0: f32 = f32(k) * math.TAU / f32(segments)
+        a1: f32 = f32(k + 1) * math.TAU / f32(segments)
+        r0: vec3 = {math.cos(a0) * radius, 0, math.sin(a0) * radius}
+        r1: vec3 = {math.cos(a1) * radius, 0, math.sin(a1) * radius}
+        p00, p01 := place(centre, turn, r0 + {0, half_height, 0}), place(centre, turn, r1 + {0, half_height, 0})
+        p10, p11 := place(centre, turn, r0 - {0, half_height, 0}), place(centre, turn, r1 - {0, half_height, 0})
+        out: vec3 = linalg.quaternion_mul_vector3(turn, r0 + r1)
+        orient(&mesh, p00, p01, p11, out)
+        orient(&mesh, p00, p11, p10, out)
+        orient(&mesh, top, p00, p01, linalg.quaternion_mul_vector3(turn, vec3{0, 1, 0}))
+        orient(&mesh, bottom, p10, p11, linalg.quaternion_mul_vector3(turn, vec3{0, -1, 0}))
+    }
+    return
+}
+
+@(private="file")
+boxOf :: proc(centre, half: vec3) -> (mesh: Mesh) {
+    for t in boxMesh(gm.ObbFromBox({centre - half, centre + half})) { append(&mesh.triangles, t) }
+    return
+}
+
+// room for the fragments of a chain of operations (a boolean cuts every piece by the planes of the other tree)
+@(private="file")
+HugeTree :: bsp.Bsp3(32768, 32768)
+
+@(private="file")
+Solid :: struct {
+    mesh: Mesh,
+    tree: ^HugeTree,
+}
+
+@(private="file")
+makeSolid :: proc(mesh: Mesh) -> (s: Solid) {
+    s.mesh = mesh
+    s.tree = new(HugeTree)
+    return
+}
+
+@(private="file")
+freeSolid :: proc(s: ^Solid) {
+    delete(s.mesh.triangles)
+    free(s.tree)
+}
+
+@(private="file")
+build :: proc(t: ^testing.T, s: ^Solid) {
+    testing.expect(t, buildTree(s.tree, s.mesh.triangles[:]), "the tree builds")
+}
+
+// a point with the answer of a tree, or -1 when a hair of movement changes it (a point on a surface)
+@(private="file")
+stable :: proc(tree: ^HugeTree, p: vec3) -> int {
+    base: bool = bsp.BspPointSolid(tree, p)
+    for d in ([6]vec3{{0.02, 0, 0}, {-0.02, 0, 0}, {0, 0.02, 0}, {0, -0.02, 0}, {0, 0, 0.02}, {0, 0, -0.02}}) {
+        if bsp.BspPointSolid(tree, p + d) != base { return -1 }
+    }
+    return 1 if base else 0
+}
+
+// The result of an operation as a solid again (its mesh is the output)
+@(private="file")
+combine :: proc(t: ^testing.T, a, b: ^Solid, op: MeshOp, name: string) -> (r: Solid) {
+    out: []gm.Triangle = make([]gm.Triangle, 16384)
+    defer delete(out)
+    count, ok := CsgMesh(a.tree, b.tree, op, out)
+    testing.expectf(t, ok, "%s: the buffer holds the result", name)
+    testing.expectf(t, doubled(out[:count]) == 0, "%s: no surface is covered twice", name)
+    r = makeSolid({})
+    for i in 0 ..< count { append(&r.mesh.triangles, out[i]) }
+    if count > 0 { build(t, &r) } else { r.tree.root = bsp.LEAF_EMPTY; r.tree.triangle_count, r.tree.node_count = 0, 0 }
+    return
+}
+
+// Points of a cloud against what the operation says about the inputs' own answers: returns how many were inside
+@(private="file")
+compare :: proc(t: ^testing.T, result: ^Solid, name: string, wanted: proc(inside: [3]bool) -> bool, inputs: []^Solid, extent: f32) -> int {
+    r: rand.Default_Random_State
+    context.random_generator = rand.default_random_generator(&r)
+    rand.reset(11)
+    inside: int
+    for _ in 0 ..< 4000 {
+        p: vec3 = {rand.float32() * 2 - 1, rand.float32() * 2 - 1, rand.float32() * 2 - 1} * extent
+        states: [3]bool
+        skip: bool
+        for s, i in inputs {
+            v: int = stable(s.tree, p)
+            if v < 0 { skip = true; break }
+            states[i] = v == 1
+        }
+        r_state: int = stable(result.tree, p)
+        if skip || r_state < 0 { continue }
+        want: bool = wanted(states)
+        testing.expectf(t, (r_state == 1) == want, "%s: point %v is %v, the inputs say %v", name, p, r_state == 1, want)
+        if want { inside += 1 }
+    }
+    return inside
+}
+
+@(private="file")
+ruleUnion :: proc(s: [3]bool) -> bool { return s[0] || s[1] }
+@(private="file")
+ruleBoth :: proc(s: [3]bool) -> bool { return s[0] && s[1] }
+@(private="file")
+ruleMinus :: proc(s: [3]bool) -> bool { return s[0] && !s[1] }
+
+@(test)
+test_two_icospheres :: proc(t: ^testing.T) {
+    a: Solid = makeSolid(icosphere({0, 0, 0}, 2, 1))
+    b: Solid = makeSolid(icosphere({1.4, 0.3, 0.2}, 1.6, 1))
+    defer { freeSolid(&a); freeSolid(&b) }
+    build(t, &a)
+    build(t, &b)
+    rules: [MeshOp]proc(s: [3]bool) -> bool = {.UNION = ruleUnion, .INTERSECT = ruleBoth, .DIFFERENCE = ruleMinus}
+    for op in MeshOp {
+        r: Solid = combine(t, &a, &b, op, "icospheres")
+        inside := compare(t, &r, "icospheres", rules[op], {&a, &b}, 4)
+        testing.expect(t, inside > 20, "the result has volume")
+        freeSolid(&r)
+    }
+}
+
+@(test)
+test_a_cylinder_drilled_through_a_sphere :: proc(t: ^testing.T) {
+    sphere: Solid = makeSolid(icosphere({0, 0, 0}, 2, 1))
+    bore: Solid = makeSolid(cylinder({0.2, 0, 0}, 0.7, 3, 12, linalg.quaternion_angle_axis_f32(math.PI / 2, vec3{0, 0, 1})))
+    defer { freeSolid(&sphere); freeSolid(&bore) }
+    build(t, &sphere)
+    build(t, &bore)
+    rules: [MeshOp]proc(s: [3]bool) -> bool = {.UNION = ruleUnion, .INTERSECT = ruleBoth, .DIFFERENCE = ruleMinus}
+    for op in MeshOp {
+        r: Solid = combine(t, &sphere, &bore, op, "sphere and bore")
+        inside := compare(t, &r, "sphere and bore", rules[op], {&sphere, &bore}, 4)
+        testing.expect(t, inside > 20, "the result has volume")
+        freeSolid(&r)
+    }
+    // the drilled sphere is hollow along the axis and solid beside it
+    r: Solid = combine(t, &sphere, &bore, .DIFFERENCE, "drilled")
+    defer freeSolid(&r)
+    testing.expect(t, !bsp.BspPointSolid(r.tree, {0.2, 0, 0}), "the bore is empty")
+    testing.expect(t, bsp.BspPointSolid(r.tree, {0, 1.4, 0}), "beside the bore it is solid")
+}
+
+// Chains: the result of one boolean is the input of the next, the truth is the formula of the original solids
+@(test)
+test_a_chain_of_three_operations :: proc(t: ^testing.T) {
+    sphere: Solid = makeSolid(icosphere({0, 0, 0}, 2, 1))
+    box: Solid = makeSolid(boxOf({1, 0, 0}, {1.6, 1.0, 1.0}))
+    bore_x: Solid = makeSolid(cylinder({0, 0, 0}, 0.6, 3, 12, linalg.quaternion_angle_axis_f32(math.PI / 2, vec3{0, 0, 1})))
+    bore_z: Solid = makeSolid(cylinder({0.5, 0, 0}, 0.5, 3, 12, linalg.quaternion_angle_axis_f32(math.PI / 2, vec3{1, 0, 0})))
+    defer { freeSolid(&sphere); freeSolid(&box); freeSolid(&bore_x); freeSolid(&bore_z) }
+    for s in ([]^Solid{&sphere, &box, &bore_x, &bore_z}) { build(t, s) }
+    // ((sphere + box) - bore_x) - bore_z
+    joined: Solid = combine(t, &sphere, &box, .UNION, "chain 1")
+    drilled: Solid = combine(t, &joined, &bore_x, .DIFFERENCE, "chain 2")
+    done: Solid = combine(t, &drilled, &bore_z, .DIFFERENCE, "chain 3")
+    defer { freeSolid(&joined); freeSolid(&drilled); freeSolid(&done) }
+    r: rand.Default_Random_State
+    context.random_generator = rand.default_random_generator(&r)
+    rand.reset(4)
+    inside: int
+    for _ in 0 ..< 6000 {
+        p: vec3 = {rand.float32() * 2 - 1, rand.float32() * 2 - 1, rand.float32() * 2 - 1} * 3.5
+        v: [4]int = {stable(sphere.tree, p), stable(box.tree, p), stable(bore_x.tree, p), stable(bore_z.tree, p)}
+        got: int = stable(done.tree, p)
+        if v[0] < 0 || v[1] < 0 || v[2] < 0 || v[3] < 0 || got < 0 { continue }
+        want: bool = (v[0] == 1 || v[1] == 1) && v[2] == 0 && v[3] == 0
+        testing.expectf(t, (got == 1) == want, "chain: point %v is %v, the formula says %v", p, got == 1, want)
+        if want { inside += 1 }
+    }
+    testing.expect(t, inside > 150, "the chain result has volume")
+}
+
+// A solid combined with itself: every face coincides (a curved mesh, so the faces are many small triangles)
+@(test)
+test_the_same_icosphere_twice :: proc(t: ^testing.T) {
+    a: Solid = makeSolid(icosphere({0, 0, 0}, 2, 1))
+    b: Solid = makeSolid(icosphere({0, 0, 0}, 2, 1))
+    defer { freeSolid(&a); freeSolid(&b) }
+    build(t, &a)
+    build(t, &b)
+    union_: Solid = combine(t, &a, &b, .UNION, "twice")
+    both: Solid = combine(t, &a, &b, .INTERSECT, "twice")
+    minus: Solid = combine(t, &a, &b, .DIFFERENCE, "twice")
+    defer { freeSolid(&union_); freeSolid(&both); freeSolid(&minus) }
+    testing.expectf(t, len(union_.mesh.triangles) == len(a.mesh.triangles), "the union is the mesh once: %d of %d", len(union_.mesh.triangles), len(a.mesh.triangles))
+    testing.expectf(t, len(both.mesh.triangles) == len(a.mesh.triangles), "the intersection is the mesh once: %d of %d", len(both.mesh.triangles), len(a.mesh.triangles))
+    testing.expectf(t, len(minus.mesh.triangles) == 0, "the difference is empty: %d", len(minus.mesh.triangles))
+}
