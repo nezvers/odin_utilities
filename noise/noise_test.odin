@@ -154,3 +154,55 @@ test_the_karl2d_shader_has_no_float_bit_casts :: proc(t: ^testing.T) {
     _, white_ok := NoiseGlsl(&tree, white, 2, source[:], .IMAGE_KARL2D)
     testing.expect(t, !white_ok)
 }
+
+// Writing a tree the way the editor does gives the strings of the editor back
+@(test)
+test_encoding_gives_the_editor_strings_back :: proc(t: ^testing.T) {
+    strings_to_try: []string = {
+        "E@BBZEG@BD8JFgIECArXIzwECiQIw/UoPwkuAAE@BJDQAH@BC@AIEAJBw@ABZEED0KV78YZmZmPwQDmpkZPwsAAIA/HAMAAHBCBA==",
+        "FgIcCS4AAQ@BklCQs@BlRBDNzMw9G@AIMAgAw@ADgC@BCiQIzczMPgkJ@BPkIQH4XrPhjNzEw/DBIkCM3MzD4JCQ@ADBCCAE@BQzczMvhg@B/JAL/BAAL7FE4PgQKFwkNCQg@CQQQDuB4FPwt7FC4/BAOPwnU8DA==",
+    }
+    for text in strings_to_try {
+        nodes: [64]Node
+        references: [64]i32
+        bytes: [2048]u8
+        out: [4096]u8
+        tree: Noise
+        NoiseInit(&tree, nodes[:])
+        root: i32 = NoiseFromEncoded(&tree, text, bytes[:], references[:])
+        testing.expect(t, root != NONE)
+        again, ok := NoiseToEncoded(&tree, root, bytes[:], references[:], out[:])
+        testing.expect(t, ok)
+        testing.expectf(t, again == text, "written again: %s", again)
+    }
+}
+
+@(test)
+test_removing_a_node_renumbers_the_sources :: proc(t: ^testing.T) {
+    nodes: [8]Node
+    tree: Noise
+    NoiseInit(&tree, nodes[:])
+    a: i32 = NoiseNew(&tree, .Perlin)
+    b: i32 = NoiseNew(&tree, .Value)
+    c: i32 = NoiseNew(&tree, .FractalFBm)
+    NoiseSetLookup(&tree, c, 0, b)
+    testing.expect(t, !NoiseConnectLookup(&tree, b, 0, c))
+    NoiseRemove(&tree, a)
+    testing.expect(t, tree.count == 2 && tree.nodes[1].lookups[0] == 0)
+    NoiseRemove(&tree, 0)
+    testing.expect(t, tree.count == 1 && tree.nodes[0].lookups[0] == NONE)
+}
+
+@(test)
+test_a_loop_is_refused :: proc(t: ^testing.T) {
+    nodes: [8]Node
+    tree: Noise
+    NoiseInit(&tree, nodes[:])
+    p: i32 = NoiseNew(&tree, .Perlin)
+    a: i32 = NoiseNew(&tree, .FractalFBm)
+    b: i32 = NoiseNew(&tree, .Abs)
+    testing.expect(t, NoiseConnectLookup(&tree, a, 0, p))
+    testing.expect(t, NoiseConnectLookup(&tree, b, 0, a))
+    testing.expect(t, !NoiseConnectLookup(&tree, a, 0, b))
+    testing.expect(t, !NoiseConnectLookup(&tree, a, 0, a))
+}
