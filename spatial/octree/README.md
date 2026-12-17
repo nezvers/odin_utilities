@@ -12,7 +12,7 @@ odin test demo_common -strict-style -vet    # demo script, headless
 odin run tool/bench -o:speed                # against a loop over all boxes
 ```
 
-A broad phase for 3D boxes: which of many boxes touch a box, a point or a sphere, what a ray hits first, which are nearest. The 3D counterpart of the [quadtree](../quadtree/README.md), built on [geometry3d](../geometry3d/README.md) (`Box`, `Sphere`, `Ray`). Immediate mode: clear and insert everything every frame, no remove, no move, no handles, no allocation (the tree is fixed arrays: `Octree($E, $N)` for E elements and N nodes).
+A broad phase for 3D boxes: which of many boxes touch a box, a point or a sphere, what a ray hits first, which are nearest. The 3D counterpart of the [quadtree](../quadtree/README.md), built on [geometry3d](../geometry3d/README.md) (`Box`, `Sphere`, `Ray`). Two trees with the same queries: the immediate `Octree($E, $N)` (clear and insert everything every frame, no remove, no move, no handles) and the retained `OctreeRetained($E, $N)` (boxes stay between frames, each with a stable `Handle`: add, move, remove). No allocation: both are fixed arrays, E elements and N nodes.
 
 ```odin
 tree: octree.Octree(10_000, 32_768)                      // in a global or your own struct
@@ -29,12 +29,22 @@ count := octree.OctreeQueryBox(&tree, wanted, found[:])
 | Proc | What |
 |---|---|
 | `OctreeInit`, `OctreeClear`, `OctreeInsert`, `OctreeLen`, `OctreeUsage` | build; insert fails only when the elements are full; `OctreeUsage` sizes N |
-| `OctreeQueryBox`, `OctreeQueryPoint`, `OctreeQuerySphere` | the items touching the shape, each once, `omit` leaves one out, the result is cut at the size of `out` |
+| `OctreeRetainedInit`, `OctreeRetainedClear`, `OctreeRetainedAdd`, `OctreeRetainedRemove`, `OctreeRetainedMove`, `OctreeRetainedGet`, `OctreeRetainedLen`, `OctreeRetainedUsage` | the retained tree; add fails only when the elements are full (capacity E - 1), move never fails and is cheap when the box stays in its node |
+| `OctreeQueryBox`, `OctreeQueryPoint`, `OctreeQuerySphere`, `OctreeQueryFrustum` | (all queries take either tree) the items touching the shape or inside the view volume (`geometry3d.Frustum`, conservative at its corners), each once, `omit` leaves one out, the result is cut at the size of `out` |
 | `OctreeRayFirst` | the nearest box a ray hits within `max_distance`: item and `geometry3d.Hit` |
 | `OctreeNearest` | the k nearest boxes to a point with their distances |
 | `OctreeVisit` | walk the nodes (for drawing or counting) |
 
 Queries only read the tree, so several threads may query one tree that nobody changes.
+
+```odin
+camera := geometry3d.FrustumFromCamera(eye, forward, {0, 1, 0}, fov_y, aspect, 0.1, 500)   // or FrustumFromViewProjection(proj * view)
+visible := octree.OctreeQueryFrustum(&tree, camera, found[:])
+
+retained: octree.OctreeRetained(10_001, 32_768)
+handle, _ := octree.OctreeRetainedAdd(&retained, box, id)
+octree.OctreeRetainedMove(&retained, handle, new_box)       // every frame for what moved
+```
 
 ## How it works
 
@@ -60,8 +70,18 @@ Below a couple of thousand boxes a plain loop is as fast. The same scenes in a [
 
 (at 100 000 one box found its cell full, 16 handles a cell, and was refused: the bench says so and the counts then differ by it). Pick the octree when sizes and density vary a lot (one cell size would not fit), the world has no fixed extent, or boxes are many times larger than the others; pick the grid when the scene is roughly uniform and you tune the cell size.
 
+The retained tree keeps one more number per node, the elements of its whole subtree, so a branch that removes and moves emptied costs a query one comparison; it never merges nodes back, a tree that saw a lot of churn keeps its shape until `OctreeRetainedClear`. `OctreeRetainedMove` writes only the box when the new box belongs to the same node (the usual small step), else it unlinks and links the element again. One frame of moves, 10 000 boxes, `tool/bench`:
+
+| Share moving | retained moves | immediate rebuild (all boxes) |
+|---|---|---|
+| 1 % | 0.01 ms | 0.40 ms |
+| 10 % | 0.07 ms | 0.40 ms |
+| 100 % | 0.70 ms | 0.40 ms |
+
+(100 000 boxes: 0.09, 0.9, 8.8 ms against 4.6 ms.) So the retained tree wins while fewer than about half of the boxes move in a frame, the rebuilt one when everything moves.
+
 ## Known limits
-- Immediate only: no retained tree with move and remove, no chunked world (the quadtree has both).
+- No chunked world (the quadtree has one); the retained tree does not merge nodes and has no compaction.
 - Elements are boxes; spheres and shapes go in as their bounds (`geometry3d.SphereBounds`) and are tested exactly by you afterwards.
 - Many boxes the size of the whole world stay in the root and make every query test them.
-- No segment query, no frustum query; `OctreeRayFirst` casts a ray (a segment is a ray with `max_distance`).
+- No segment query; `OctreeRayFirst` casts a ray (a segment is a ray with `max_distance`).
