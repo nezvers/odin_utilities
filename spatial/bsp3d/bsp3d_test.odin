@@ -455,3 +455,26 @@ test_a_box_slides_along_a_wall_and_stays_out :: proc(t: ^testing.T) {
         for corner in gm.ObbCorners(box) { testing.expectf(t, corner.x < 4.001, "never inside: %v", corner) }
     }
 }
+
+// A hair of a triangle as the splitter: a tetrahedron of 4e-3 edges far from the origin, every triangle of it small, so the splitter always is. Its plane is exact for the floats it was
+// given, so the tree must still answer as the solid does.
+@(test)
+test_a_tiny_triangle_as_the_splitter :: proc(t: ^testing.T) {
+    tree: ^Tree = new(Tree)
+    defer free(tree)
+    S :: f32(4e-3)
+    o: vec3 = {1000, 1000, 1000}
+    a, b, c, d: vec3 = o, o + {S, 0, 0}, o + {0, S, 0}, o + {0, 0, S}
+    // outward normals: front of (b - a) x (c - a)
+    tets: [4]Triangle = {{a, c, b}, {a, b, d}, {a, d, c}, {b, c, d}}
+    scratch: [4 * SCRATCH_PER_TRIANGLE + 64]Triangle
+    testing.expect(t, BspBuild(tree, tets[:], scratch[:]), "builds")
+    centre: vec3 = (a + b + c + d) / 4
+    testing.expect(t, BspPointSolid(tree, centre), "the centroid is inside")
+    for p in ([]vec3{centre + {0.02, 0, 0}, centre - {0.02, 0, 0}, centre + {0, 0.02, 0}, centre - {0, 0.02, 0}, centre + {0, 0, 0.02}, centre - {0, 0, 0.02}}) {
+        testing.expectf(t, !BspPointSolid(tree, p), "%v is outside", p)
+    }
+    // a ray from outside meets it
+    h, ok := BspRaycast(tree, centre + {0.05, 0.001, 0.001}, {-1, 0, 0})
+    testing.expect(t, ok && h.t > 0.04 && h.t < 0.06, "the ray hits the near face of the tetrahedron")
+}

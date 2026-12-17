@@ -428,3 +428,42 @@ test_tiny_and_empty_walls_are_kept :: proc(t: ^testing.T) {
         testing.expect(t, checked > 1000, "enough points")
     }
 }
+
+// A hair of a wall as the splitter: the first wall of the list is a chamfer of 1e-3 on a box far from the origin, and with nothing to prefer it is chosen (all scores tie). Its line is
+// exact for the floats it was given, so the tree must still answer as the polygon does. (A guard against such splitters was removed for lack of a failing case: this is the case.)
+@(test)
+test_a_tiny_wall_as_the_splitter :: proc(t: ^testing.T) {
+    tree: ^Tree = new(Tree)
+    defer free(tree)
+    X0, Y0, X1, Y1, C :: f32(1000), f32(1000), f32(1010), f32(1010), f32(1e-3)
+    chamfer: Wall = {{X1, Y1 - C}, {X1 - C, Y1}}
+    walls: [5]Wall = {
+        chamfer,
+        {{X0, Y0}, {X1, Y0}},
+        {{X1, Y0}, {X1, Y1 - C}},
+        {{X1 - C, Y1}, {X0, Y1}},
+        {{X0, Y1}, {X0, Y0}},
+    }
+    scratch: [5 * SCRATCH_PER_WALL + 64]Wall
+    testing.expect(t, BspBuild(tree, walls[:], scratch[:]), "builds")
+    testing.expect(t, tree.walls[tree.nodes[tree.root].first] == chamfer, "the chamfer is the splitter")
+    r: rand.Default_Random_State
+    context.random_generator = rand.default_random_generator(&r)
+    rand.reset(8)
+    checked: int
+    for _ in 0 ..< 3000 {
+        p: Vec2 = {995 + rand.float32() * 20, 995 + rand.float32() * 20}
+        near: f32 = min(math.abs(p.x - X0), math.abs(p.x - X1), math.abs(p.y - Y0), math.abs(p.y - Y1))
+        if near < 0.01 { continue }
+        checked += 1
+        inside: bool = p.x > X0 && p.x < X1 && p.y > Y0 && p.y < Y1
+        testing.expectf(t, BspPointSolid(tree, p) == inside, "point %v", p)
+    }
+    testing.expect(t, checked > 2000, "enough points")
+    // a box that is all hairs, far from the origin
+    small: [4]Wall
+    boxWalls(small[:], 0, 1000, 1000, 1000.004, 1000.004)
+    testing.expect(t, BspBuild(tree, small[:], scratch[:]), "the small box builds")
+    testing.expect(t, BspPointSolid(tree, {1000.002, 1000.002}), "inside the small box")
+    testing.expect(t, !BspPointSolid(tree, {1000.02, 1000.002}) && !BspPointSolid(tree, {999.99, 1000.002}), "outside the small box")
+}
