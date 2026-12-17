@@ -206,3 +206,17 @@ test_a_loop_is_refused :: proc(t: ^testing.T) {
     testing.expect(t, !NoiseConnectLookup(&tree, a, 0, b))
     testing.expect(t, !NoiseConnectLookup(&tree, a, 0, a))
 }
+
+// The float target writes the value as it is: no clamping and no packing in the shader
+@(test)
+test_the_float_target_shader_writes_the_value_unpacked :: proc(t: ^testing.T) {
+    nodes: [8]Node
+    tree: Noise
+    source: [65536]u8
+    NoiseInit(&tree, nodes[:])
+    perlin: i32 = NoiseNew(&tree, .Perlin)
+    text, ok := NoiseGlsl(&tree, perlin, 2, source[:], .FLOAT_TARGET)
+    testing.expect(t, ok)
+    testing.expect(t, strings.contains(text, "finalColor = vec4(n0_2(p, uint(u_seed)), 0.0, 0.0, 1.0)"))
+    testing.expect(t, !strings.contains(text, "16777215"))
+}

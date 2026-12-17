@@ -12,8 +12,9 @@ package noise
 import "core:fmt"
 import "core:strings"
 
-// Which shader: one that writes the value packed into the colour (to read it back), or one that draws the picture (grey, scaled by `u_range`) for Karl2D, which cannot read a picture back
-GlslFlavor :: enum {PACKED, IMAGE_KARL2D}
+// Which shader: one that writes the value packed into 24 bits of the colour (to read it back from an 8 bit target), one that writes it as a float into the red channel of a 32 bit float target
+// (no clamping, no packing), or one that draws the picture (grey, scaled by `u_range`) for Karl2D, which cannot read a picture back
+GlslFlavor :: enum {PACKED, IMAGE_KARL2D, FLOAT_TARGET}
 
 PACK_MIN :: f32(-8)
 PACK_MAX :: f32(8)
@@ -357,11 +358,14 @@ NoiseGlsl :: proc(noise: ^Noise, root: i32, dims: int, buffer: []u8, flavor: Gls
     assert(dims >= 2 && dims <= 4 && noise.count <= GLSL_MAX_NODES)
     g: Generator = {noise = noise, flavor = flavor}
     strings.builder_init_none(&g.out, context.temp_allocator)
-    fmt.sbprintf(&g.out, "%s%s%s%s%s", GLSL_HEADER_PACKED if flavor == .PACKED else GLSL_HEADER_IMAGE, GLSL_PRELUDE, GLSL_SIMPLEX, GLSL_CELLULAR, GLSL_WARP)
+    fmt.sbprintf(&g.out, "%s%s%s%s%s", GLSL_HEADER_IMAGE if flavor == .IMAGE_KARL2D else GLSL_HEADER_PACKED, GLSL_PRELUDE, GLSL_SIMPLEX, GLSL_CELLULAR, GLSL_WARP)
     emit(&g, root, dims)
     if flavor == .IMAGE_KARL2D {
         fmt.sbprintf(&g.out, "void main() {{\n    vec2 pixel = frag_texcoord * u_size;\n    vec4 p = vec4(u_offset + pixel * u_step, u_zw);\n")
         fmt.sbprintf(&g.out, "    float v = %s(p, uint(int(u_seed)));\n    float shade = clamp((v - u_range.x) / max(u_range.y - u_range.x, 0.000001), 0.0, 1.0);\n    final_color = vec4(shade, shade, shade, 1.0) * frag_color;\n}}\n", name(root, dims))
+    } else if flavor == .FLOAT_TARGET {
+        fmt.sbprintf(&g.out, "void main() {{\n    vec2 pixel = vec2(gl_FragCoord.x - 0.5, gl_FragCoord.y - 0.5);\n    vec4 p = vec4(u_offset + pixel * u_step, u_zw);\n")
+        fmt.sbprintf(&g.out, "    finalColor = vec4(%s(p, uint(u_seed)), 0.0, 0.0, 1.0);\n}}\n", name(root, dims))
     } else {
         fmt.sbprintf(&g.out, "void main() {{\n    vec2 pixel = vec2(gl_FragCoord.x - 0.5, gl_FragCoord.y - 0.5);\n    vec4 p = vec4(u_offset + pixel * u_step, u_zw);\n")
         fmt.sbprintf(&g.out, "    float v = clamp(%s(p, uint(u_seed)), %s, %s);\n", name(root, dims), lit(PACK_MIN), lit(PACK_MAX))

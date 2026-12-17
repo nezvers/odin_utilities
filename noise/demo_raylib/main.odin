@@ -6,6 +6,7 @@ import noise_raylib "../glue_raylib"
 
 // `odin run demo_raylib`. `-define:DEMO_TEST=true` plays the scripts of the demos with simulated input and exits with 1 on a failure.
 main :: proc() {
-	demo_common.GpuRender = noise_raylib.NoiseGpuRenderSource
+	demo_common.GpuRender = noise_raylib.NoiseGpuRenderFloatSource
+	demo_common.GpuFlavor = .FLOAT_TARGET
 	kit_raylib.Run("noise", demo_common.demos[:])
 }

@@ -1,7 +1,9 @@
 package gpu_check
 
 // The CPU and the GPU on the same trees: renders each preset with the generated GLSL in a hidden window and compares it with the CPU grid. Exit 1 on a difference.
-//     odin run tool/gpu_check
+//     odin run tool/gpu_check                  every preset, the shader writes a 32 bit float
+//     odin run tool/gpu_check -- <Kind>        one node kind in every configuration
+//     odin run tool/gpu_check -- --packed      the 24 bit packed output for an 8 bit target (values are limited to -8 .. 8)
 
 import "core:fmt"
 import "core:os"
@@ -12,7 +14,19 @@ import demo_common "../../demo_common"
 
 SIZE :: 64
 
+packed: bool
+
+flavor :: proc() -> noise.GlslFlavor { return .PACKED if packed else .FLOAT_TARGET }
+
+render :: proc(shader: rl.Shader, out: []f32, offset, step: [2]f32, seed: i32, zw: [2]f32) {
+    if packed { noise_raylib.NoiseGpuRender(shader, out, SIZE, SIZE, offset, step, seed, zw) } else { noise_raylib.NoiseGpuRenderFloat(shader, out, SIZE, SIZE, offset, step, seed, zw) }
+}
+
 main :: proc() {
+    kind_argument: string
+    for argument in os.args[1:] {
+        if argument == "--packed" { packed = true } else { kind_argument = argument }
+    }
     rl.SetTraceLogLevel(.WARNING)
     rl.SetConfigFlags({.WINDOW_HIDDEN})
     rl.InitWindow(64, 64, "noise gpu check")
@@ -25,7 +39,7 @@ main :: proc() {
     failures: int
     for preset in 0 ..< len(demo_common.PRESET_NAMES) {
         root: i32 = demo_common.PresetBuild(&tree, preset, demo_common.DEFAULT_OPTIONS)
-        text, ok := noise.NoiseGlsl(&tree, root, 2, source[:])
+        text, ok := noise.NoiseGlsl(&tree, root, 2, source[:], flavor())
         if !ok {
             fmt.printf("skipped %s: no GLSL yet\n", demo_common.PRESET_NAMES[preset])
             continue
@@ -38,7 +52,7 @@ main :: proc() {
             continue
         }
         noise.NoiseGrid2D(&tree, root, cpu[:], 3.5, -2.25, SIZE, SIZE, 0.7, 0.7, 1337)
-        noise_raylib.NoiseGpuRender(shader, gpu[:], SIZE, SIZE, {3.5, -2.25}, {0.7, 0.7}, 1337)
+        render(shader, gpu[:], {3.5, -2.25}, {0.7, 0.7}, 1337, {})
         worst: f32
         for i in 0 ..< SIZE * SIZE { worst = max(worst, abs(cpu[i] - gpu[i]) / max(1, abs(cpu[i]))) }
         status: string = "ok" if worst < 2e-3 else "FAIL"
@@ -46,7 +60,7 @@ main :: proc() {
         fmt.printf("%s %s: largest difference %g\n", status, demo_common.PRESET_NAMES[preset], worst)
         rl.UnloadShader(shader)
     }
-    if len(os.args) > 1 { failures += kindCheck(os.args[1], &tree, source[:]) }
+    if kind_argument != "" { failures += kindCheck(kind_argument, &tree, source[:]) }
     if failures > 0 { os.exit(1) }
 }
 
@@ -111,7 +125,7 @@ kindCheck :: proc(kind_name: string, tree: ^noise.Noise, source: []u8) -> (failu
             for h in 0 ..< len(info.hybrids) {
                 if config.tweak { noise.NoiseSetHybridValue(tree, id, h, info.hybrids[h].default * 0.8 + 0.3) }
             }
-            text, ok := noise.NoiseGlsl(tree, id, dims, source)
+            text, ok := noise.NoiseGlsl(tree, id, dims, source, flavor())
             if !ok {
                 fmt.printf("FAIL %s (%s) %dD: no GLSL\n", kind_name, config.label, dims)
                 failures += 1
@@ -128,15 +142,15 @@ kindCheck :: proc(kind_name: string, tree: ^noise.Noise, source: []u8) -> (failu
             if dims == 2 { noise.NoiseGrid2D(tree, id, cpu[:], 3.5, -2.25, SIZE, SIZE, 0.7, 0.7, 1337) }
             if dims == 3 { for y in 0 ..< SIZE { for x in 0 ..< SIZE { cpu[y * SIZE + x] = noise.NoiseSingle3D(tree, id, 3.5 + f32(x) * 0.7, -2.25 + f32(y) * 0.7, zw[0], 1337) } } }
             if dims == 4 { for y in 0 ..< SIZE { for x in 0 ..< SIZE { cpu[y * SIZE + x] = noise.NoiseSingle4D(tree, id, 3.5 + f32(x) * 0.7, -2.25 + f32(y) * 0.7, zw[0], zw[1], 1337) } } }
-            noise_raylib.NoiseGpuRender(shader, gpu[:], SIZE, SIZE, {3.5, -2.25}, {0.7, 0.7}, 1337, zw)
+            render(shader, gpu[:], {3.5, -2.25}, {0.7, 0.7}, 1337, zw)
             rl.UnloadShader(shader)
             // a position one ulp apart (the GPU adds offset and step its own way) moves a sharp noise by a few thousandths on a few samples: a few are allowed
             worst: f32
             off: int
             for i in 0 ..< SIZE * SIZE {
-                // the shader's picture holds values up to PACK_MIN .. PACK_MAX, and no NaN
+                // the packed picture holds values up to PACK_MIN .. PACK_MAX; NaN has no comparison
                 if cpu[i] != cpu[i] { continue }
-                cpu[i] = clamp(cpu[i], noise.PACK_MIN, noise.PACK_MAX)
+                if packed { cpu[i] = clamp(cpu[i], noise.PACK_MIN, noise.PACK_MAX) }
                 difference: f32 = abs(cpu[i] - gpu[i]) / max(1, abs(cpu[i]))
                 if (cpu[i] != cpu[i] && gpu[i] != gpu[i]) || cpu[i] == gpu[i] { difference = 0 }
                 worst = max(worst, difference)

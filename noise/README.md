@@ -33,7 +33,7 @@ range := noise.NoiseGrid2D(&tree, fbm, image[:], 0, 0, 256, 256, 1, 1, seed = 13
 - Generation: `NoiseGrid2D/3D/4D` (uniform grids), `NoisePositions2D/3D/4D` (position arrays), `NoiseSingle2D/3D/4D`, `NoiseTileable2D`; each returns the smallest and largest value.
 - Strings of the FastNoise2 Node Editor: `NoiseFromEncoded` builds the tree of an encoded string (a node used twice is one node), `NoiseToEncoded` writes one (the editor's own strings come back identical).
 - Editing: `NoiseConnectLookup/Hybrid` refuse a connection that would make a loop (`NoiseDepends`), `NoiseRemove` takes a node out and renumbers the sources.
-- GPU: `NoiseGlsl` writes a GLSL fragment shader of a tree (one function per node); `glue_raylib` runs it and reads the values back (24 bits per value). Demo `gpu` and `tool/gpu_check` compare it with the CPU.
+- GPU: `NoiseGlsl` writes a GLSL fragment shader of a tree (one function per node); `glue_raylib` runs it and reads the values back (`GlslFlavor.FLOAT_TARGET`: a 32 bit float target, exact; `PACKED`: 24 bits in an 8 bit target, limited to -8 .. 8). Demo `gpu` and `tool/gpu_check` compare it with the CPU.
 
 ## The reference tool (local, optional)
 
@@ -42,7 +42,7 @@ the reference on grids with defaults, changed values, hybrid nodes and every enu
 as a shared library into `references/FastNoise2/build_ref` (`STRICT_FP=ON`, no tools, no tests, Release); the DLL's folder has to be on `PATH` to run the tool. The committed tests do not need it.
 
 ## Known limits
-- GLSL covers every kind (`odin run tool/gpu_check -- <Kind>` checks one against the CPU for 2, 3 and 4 axes). Values outside -8 .. 8 saturate in the shader's 24 bit output, `White` and `ConvertRGBA8` (their value is made of bits) are not compared. The shader has no fused multiply add, so values differ from the CPU by about 1e-6, and a sharp noise can differ by a few thousandths on a sample whose position is one ulp apart.
+- GLSL covers every kind (`odin run tool/gpu_check -- <Kind>` checks one against the CPU for 2, 3 and 4 axes). The packed output (`--packed` of the check, for targets that are not float) saturates outside -8 .. 8; `White` and `ConvertRGBA8` (their value is made of bits) are not compared. The shader has no fused multiply add, so values differ from the CPU by about 1e-6, and a sharp noise can differ by a few thousandths on a sample whose position is one ulp apart.
 - The `node graph` demo is the editor view (boxes, wires, previews, copy and paste of the editor's strings); its view moves by dragging the empty canvas, it has no undo and no box groups.
 - Karl2D can not read a picture back: its adapter (`glue_karl2d`, `GlslFlavor.IMAGE_KARL2D`) draws the shader on the screen, with no comparison against the CPU. Its shader language has no float bit casts, so `White` and `ConvertRGBA8` have no Karl2D shader (`ok == false`).
 - `GeneratorCache` does not remember anything (the source is evaluated again where the reference reuses its last answer); `Gen` of a node used by two parents is evaluated twice.
