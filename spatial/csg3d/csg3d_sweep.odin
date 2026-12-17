@@ -170,7 +170,14 @@ clearanceOf :: proc(csg: ^Csg, node: i32, probe: ^Probe, offset: vec3) -> Cleara
         a, b: vec3 = probe.capsule.a + offset, probe.capsule.b + offset
         length: f32 = linalg.length(b - a)
         da, db: f32 = CsgDistance(csg, node, a), CsgDistance(csg, node, b)
-        result: Clearance = {safe = (da + db - length) / 2, best = min(da, db), at = a if da < db else b}
+        // the exact distance of the segment with the solid's nearest point, when the tree gives them: no search
+        bound, exact, point := bodyBound(csg, node, {a = a, b = b})
+        if exact && bound > 0 {
+            ab: vec3 = b - a
+            along: f32 = 0 if length == 0 else clamp(linalg.dot(point - a, ab) / (length * length), 0, 1)
+            return {safe = bound, best = bound, at = a + ab * along}
+        }
+        result: Clearance = {safe = max((da + db - length) / 2, bound), best = min(da, db), at = a if da < db else b}
         if length == 0 { result.safe = da }
         // far: the step the bound allows is more than the capsule's own reach (a bound that is only just past the radius is no answer: the sweep would call it contact)
         if result.safe - probe.capsule.radius > max(length / 2, probe.capsule.radius) { return result }
@@ -178,14 +185,17 @@ clearanceOf :: proc(csg: ^Csg, node: i32, probe: ^Probe, offset: vec3) -> Cleara
         at: vec3 = result.at
         slack: f32 = max(1e-4, CAPSULE_SLACK * probe.capsule.radius)
         if length > 0 { segmentRefine(csg, node, a, b, da, db, &best, &at, slack) }
-        return {safe = best - slack, best = best, at = at}
+        // exact but overlapping (the signed distance is the depth) is the truth for `best`; for a bound that is not exact the better lower bound
+        if exact { return {safe = bound, best = min(best, bound), at = at} }
+        return {safe = max(bound, best - slack), best = best, at = at}
     case .BOX:
         moved: gm.Obb = probe.obb
         moved.centre += offset
         reach: f32 = linalg.length(moved.half)
-        bound, exact, point := boxBound(csg, node, moved)
+        bound, exact, point := bodyBound(csg, node, {is_box = true, obb = moved})
         // the exact distance and the nearest point of the solid, when the tree gives them: no search (a touching point is on the surface, the gradient there is its normal)
-        if exact && bound > 0 { return {safe = bound, best = bound, at = point} }
+        // the point where the gradient is asked is the box's own nearest point (outside the solid), not the solid's: at a carved edge the field there is a mix of two surfaces
+        if exact && bound > 0 { return {safe = bound, best = bound, at = gm.ClosestObbPoint(moved, point)} }
         dc: f32 = CsgDistance(csg, node, moved.centre)
         if !exact && dc - reach > reach { return {safe = max(bound, dc - reach), best = dc, at = moved.centre} }
         best: f32 = max(f32)

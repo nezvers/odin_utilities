@@ -346,7 +346,7 @@ test_box_bound_through_carvings_is_exact_when_it_says_so :: proc(t: ^testing.T) 
     for _ in 0 ..< 300 {
         o: vec3 = {rand.float32() * 30 - 15, rand.float32() * 30 - 15, rand.float32() * 30 - 15}
         box: gm.Obb = turned(o, {0.3 + rand.float32() * 0.6, 0.3 + rand.float32() * 0.6, 0.3 + rand.float32() * 0.6}, rand.float32() * 3)
-        d, exact, q := boxBound(&csg, root, box)
+        d, exact, q := bodyBound(&csg, root, {is_box = true, obb = box})
         for p in solid { if d > 0 { testing.expectf(t, boxDistanceSigned(box, p) >= d - 1e-3, "a solid point is nearer (%v) than the bound %v", boxDistanceSigned(box, p), d) } }
         if !exact || d <= 0 { continue }
         exact_count += 1
@@ -354,4 +354,80 @@ test_box_bound_through_carvings_is_exact_when_it_says_so :: proc(t: ^testing.T) 
         testing.expectf(t, abs(boxDistanceSigned(box, q) - d) < 1e-3, "the point is %v from the box, the distance %v", boxDistanceSigned(box, q), d)
     }
     testing.expectf(t, exact_count > 100, "most boxes get an exact distance: %d", exact_count)
+}
+
+@(private="file")
+segmentPointDistance :: proc(a, b, p: vec3) -> f32 {
+    ab: vec3 = b - a
+    len2: f32 = linalg.dot(ab, ab)
+    s: f32 = 0 if len2 == 0 else clamp(linalg.dot(p - a, ab) / len2, 0, 1)
+    return linalg.length(p - (a + ab * s))
+}
+
+// The segment of a capsule through carvings and unions, like the box: the bound never exceeds the distance to a solid point, an exact one has its point on the surface at that distance
+@(test)
+test_segment_bound_is_exact_when_it_says_so :: proc(t: ^testing.T) {
+    buffer: [32]Node
+    csg: Csg
+    CsgInit(&csg, buffer[:])
+    scenes: [2]i32 = {makeScene(&csg), 0}
+    other: Csg
+    buffer2: [32]Node
+    CsgInit(&other, buffer2[:])
+    scenes[1] = unionScene(&other)
+    trees: [2]^Csg = {&csg, &other}
+    r: rand.Default_Random_State
+    context.random_generator = rand.default_random_generator(&r)
+    rand.reset(74)
+    for scene in 0 ..< 2 {
+        tree: ^Csg = trees[scene]
+        solid: [dynamic]vec3
+        defer delete(solid)
+        for len(solid) < 6000 {
+            p: vec3 = {rand.float32() * 40 - 20, rand.float32() * 40 - 20, rand.float32() * 40 - 20}
+            if CsgContains(tree, scenes[scene], p) { append(&solid, p) }
+        }
+        exact_count: int
+        for _ in 0 ..< 300 {
+            a: vec3 = {rand.float32() * 30 - 15, rand.float32() * 30 - 15, rand.float32() * 30 - 15}
+            b: vec3 = a + vec3{rand.float32() * 2 - 1, rand.float32() * 2 - 1, rand.float32() * 2 - 1} * 1.5
+            d, exact, q := bodyBound(tree, scenes[scene], {a = a, b = b})
+            if d > 0 { for p in solid { testing.expectf(t, segmentPointDistance(a, b, p) >= d - 1e-3, "scene %d: a solid point is nearer (%v) than the bound %v", scene, segmentPointDistance(a, b, p), d) } }
+            if !exact || d <= 0 { continue }
+            exact_count += 1
+            testing.expectf(t, abs(CsgDistance(tree, scenes[scene], q)) < 3e-4, "scene %d: the point is %v from the surface", scene, CsgDistance(tree, scenes[scene], q))
+            testing.expectf(t, abs(segmentPointDistance(a, b, q) - d) < 1e-3, "scene %d: the point is %v from the segment, the distance %v", scene, segmentPointDistance(a, b, q), d)
+        }
+        testing.expectf(t, exact_count > 100, "scene %d: most segments get an exact distance: %d", scene, exact_count)
+    }
+}
+
+// Capsule sweeps in a union touch at the true distance: the segment is `radius` + at most 3e-4 from the solid where it stops, and the path before never overlaps
+@(test)
+test_capsule_sweeps_in_a_union_touch_at_the_exact_distance :: proc(t: ^testing.T) {
+    buffer: [32]Node
+    csg: Csg
+    CsgInit(&csg, buffer[:])
+    root: i32 = unionScene(&csg)
+    r: rand.Default_Random_State
+    context.random_generator = rand.default_random_generator(&r)
+    rand.reset(85)
+    stopped: int
+    for _ in 0 ..< 200 {
+        o: vec3 = {rand.float32() * 24 - 12, rand.float32() * 14 - 4, rand.float32() * 24 - 12}
+        d: vec3 = linalg.normalize(vec3{rand.float32() * 2 - 1, rand.float32() * 2 - 1, rand.float32() * 2 - 1})
+        capsule: gm.Capsule = {o, o + vec3{0.3, 0.9, 0.2} * (0.5 + rand.float32()), 0.25 + rand.float32() * 0.3}
+        if start, _ := SegmentBound(&csg, root, capsule.a, capsule.b); start - capsule.radius <= 0.01 { continue }
+        hit, ok, _ := CsgCapsuleSweep(&csg, root, capsule, d * 14)
+        end: f32 = hit.t * 14 if ok else 14
+        for s: f32 = 0; s <= end; s += 0.05 {
+            clear, _ := SegmentBound(&csg, root, capsule.a + d * s, capsule.b + d * s)
+            testing.expectf(t, clear - capsule.radius > -1e-3, "the path overlaps at %v (clearance %v)", s, clear - capsule.radius)
+        }
+        if !ok { continue }
+        stopped += 1
+        touching, _ := SegmentBound(&csg, root, capsule.a + d * end, capsule.b + d * end)
+        testing.expectf(t, abs(touching - capsule.radius) < 3e-4, "the capsule stops %v from the solid", touching - capsule.radius)
+    }
+    testing.expect(t, stopped > 40, "many sweeps stopped")
 }
