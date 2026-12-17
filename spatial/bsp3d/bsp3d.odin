@@ -38,6 +38,7 @@ Node :: struct {
     count:    i32,
     front:    i32,
     back:     i32,
+    bounds:   gm.Box,       // every triangle piece of this node and below: the sweeps skip a subtree that their path cannot reach
 }
 
 // S = stored triangle pieces (the input plus the pieces the cuts make), N = nodes
@@ -285,6 +286,11 @@ buildNode :: proc(tree: ^Bsp3($S, $N), scratch: []Triangle, from, to, free: int,
     back_ref := buildNode(tree, scratch, free + front_total, next_free, next_free, false) or_return
     tree.nodes[index].front = front_ref
     tree.nodes[index].back = back_ref
+    bounds: gm.Box = gm.TriangleBounds(tree.triangles[tree.nodes[index].first])
+    for i in tree.nodes[index].first ..< tree.nodes[index].first + tree.nodes[index].count { bounds = gm.BoxMerge(bounds, gm.TriangleBounds(tree.triangles[i])) }
+    if front_ref >= 0 { bounds = gm.BoxMerge(bounds, tree.nodes[front_ref].bounds) }
+    if back_ref >= 0 { bounds = gm.BoxMerge(bounds, tree.nodes[back_ref].bounds) }
+    tree.nodes[index].bounds = bounds
     return index, true
 }
 

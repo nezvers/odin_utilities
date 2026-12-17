@@ -16,6 +16,7 @@ SLIDE_SKIN :: f32(1e-3)
 BspSphereSweep :: proc(tree: ^Bsp3($S, $N), centre: vec3, radius: f32, delta: vec3) -> (hit: Hit, ok: bool) {
     if BspPointSolid(tree, centre) { return {0, centre, {}}, true }
     sweep: Sweep = {centre = centre, radius = radius, delta = delta, length = linalg.length(delta), best = 2}
+    sweep.bounds = gm.BoxMerge(gm.SphereBounds({centre, radius}), gm.SphereBounds({centre + delta, radius}))
     if sweep.length > 0 { sweep.direction = delta / sweep.length }
     sweepNode(tree, tree.root, &sweep)
     if sweep.best > 1 { return {}, false }
@@ -47,6 +48,7 @@ Sweep :: struct {
     delta:     vec3,
     direction: vec3,
     length:    f32,
+    bounds:    gm.Box,       // where the sphere is anywhere on its way
     best:      f32,          // the fraction of the best contact, 2 for none
     point:     vec3,
     normal:    vec3,
@@ -56,6 +58,7 @@ Sweep :: struct {
 sweepNode :: proc(tree: ^Bsp3($S, $N), ref: i32, sweep: ^Sweep) {
     if ref < 0 { return }
     node: ^Node = &tree.nodes[ref]
+    if !gm.OverlapsBoxBox(sweep.bounds, gm.BoxGrow(node.bounds, 1e-3)) { return }
     d1: f32 = planeDistance(node, sweep.centre)
     d2: f32 = planeDistance(node, sweep.centre + sweep.delta)
     low, high: f32 = min(d1, d2), max(d1, d2)
@@ -74,6 +77,8 @@ sweepOffer :: proc(sweep: ^Sweep, fraction: f32, point, normal: vec3) {
 
 @(private)
 sweepTriangle :: proc(t: Triangle, sweep: ^Sweep) {
+    // the box of the whole path (radius included) against the triangle's box: most pieces of a node the path came near are far from it
+    if !gm.OverlapsBoxBox(sweep.bounds, gm.BoxGrow(gm.TriangleBounds(t), 1e-4)) { return }
     nearest: vec3 = gm.ClosestTrianglePoint(t, sweep.centre)
     away: vec3 = sweep.centre - nearest
     if linalg.length2(away) < sweep.radius * sweep.radius {
