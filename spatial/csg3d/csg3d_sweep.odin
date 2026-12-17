@@ -130,7 +130,8 @@ Clearance :: struct {
 
 // Refinement stops when a piece is this fraction of the probe's reach: contact is called that much early, never late, and the work is bounded for a flat face lying on the solid
 // (every piece of it is equally near).
-SWEEP_SLACK :: 0.02
+SWEEP_SLACK :: 0.04
+CAPSULE_SLACK :: 0.02
 
 @(private="file")
 segmentRefine :: proc(csg: ^Csg, node: i32, a, b: vec3, da, db: f32, best: ^f32, at: ^vec3, slack: f32) {
@@ -175,7 +176,7 @@ clearanceOf :: proc(csg: ^Csg, node: i32, probe: ^Probe, offset: vec3) -> Cleara
         if result.safe - probe.capsule.radius > max(length / 2, probe.capsule.radius) { return result }
         best: f32 = result.best
         at: vec3 = result.at
-        slack: f32 = max(1e-4, SWEEP_SLACK * probe.capsule.radius)
+        slack: f32 = max(1e-4, CAPSULE_SLACK * probe.capsule.radius)
         if length > 0 { segmentRefine(csg, node, a, b, da, db, &best, &at, slack) }
         return {safe = best - slack, best = best, at = at}
     case .BOX:
