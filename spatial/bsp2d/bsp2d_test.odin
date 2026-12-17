@@ -295,3 +295,69 @@ test_a_slide_follows_a_wall_and_never_enters :: proc(t: ^testing.T) {
         testing.expectf(t, position.x < 3.01 && !BspCircleBlocked(tree, position, 0.99), "never inside: %v", position)
     }
 }
+
+@(test)
+test_box_sweeps_match_stepping :: proc(t: ^testing.T) {
+    tree: ^Tree = new(Tree)
+    defer free(tree)
+    scratch: [144 * SCRATCH_PER_WALL + 64]Wall
+    STEPS :: 1000
+    hits: int
+    for seed in 1 ..= 4 {
+        scene: Scene = makeScene(u64(seed))
+        testing.expect(t, BspBuild(tree, scene.walls[:scene.count * 4], scratch[:]), "builds")
+        r: rand.Default_Random_State
+        context.random_generator = rand.default_random_generator(&r)
+        rand.reset(u64(seed) + 700)
+        for _ in 0 ..< 400 {
+            centre: Vec2 = {rand.float32() * 70 - 5, rand.float32() * 70 - 5}
+            half: Vec2 = {0.3 + rand.float32() * 1.2, 0.3 + rand.float32() * 1.2}
+            delta: Vec2 = {rand.float32() * 24 - 12, rand.float32() * 24 - 12}
+            overlaps :: proc(scene: ^Scene, c, h: Vec2) -> bool {
+                for b in scene.boxes[:scene.count] {
+                    if c.x + h.x >= b[0] && c.x - h.x <= b[2] && c.y + h.y >= b[1] && c.y - h.y <= b[3] { return true }
+                }
+                return false
+            }
+            if overlaps(&scene, centre, half) { continue }
+            first: int = -1
+            for k in 1 ..= STEPS {
+                if overlaps(&scene, centre + delta * (f32(k) / STEPS), half) { first = k; break }
+            }
+            h, ok := BspBoxSweep(tree, centre, half, delta)
+            if first < 0 {
+                testing.expect(t, !ok || h.t > 0, "no hit by stepping")
+            } else {
+                testing.expect(t, ok, "hit by stepping")
+                if ok {
+                    hits += 1
+                    testing.expectf(t, h.t <= f32(first) / STEPS + 1e-4 && h.t >= f32(first - 1) / STEPS - 3e-3, "time %v, stepping %v", h.t, f32(first) / STEPS)
+                    testing.expect(t, h.normal.x * delta.x + h.normal.y * delta.y <= 1e-4, "the normal faces the motion")
+                }
+            }
+        }
+    }
+    testing.expect(t, hits > 100, "enough boxes were hit")
+}
+
+@(test)
+test_a_box_slides_along_a_wall_and_stays_out :: proc(t: ^testing.T) {
+    tree: ^Tree = new(Tree)
+    defer free(tree)
+    scratch: [64]Wall
+    walls: [4]Wall
+    boxWalls(walls[:], 0, 4, -300, 6, 300)
+    testing.expect(t, BspBuild(tree, walls[:], scratch[:]), "builds")
+    position, hit := BspBoxSlide(tree, {0, 0}, {1, 2}, {10, 5})
+    testing.expect(t, hit && math.abs(position.x - 3) < 0.01 && math.abs(position.y - 5) < 0.01, "stops at the wall and keeps the part along it")
+    position = {0, 0}
+    for _ in 0 ..< 200 {
+        position, _ = BspBoxSlide(tree, position, {1, 2}, {0.7, 0.4})
+        testing.expectf(t, position.x < 3.01, "never inside: %v", position)
+    }
+    // heading at the corner of a small box: the contact stops the box, the slide keeps what is left along the face it chose, never inside the box
+    boxWalls(walls[:], 0, 4, 4, 8, 8)
+    testing.expect(t, BspBuild(tree, walls[:], scratch[:]), "builds again")
+    position, hit = BspBoxSlide(tree, {0, 0}, {1, 1}, {10, 10})
+    testing.expectf(t, hit && !(position.x > 3.011 && position.y > 3.011), "stopped at the corner: %v", position)
+}
