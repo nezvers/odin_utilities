@@ -118,10 +118,10 @@ combine :: proc(t: ^testing.T, a, b: ^Solid, op: MeshOp, name: string) -> (r: So
     count, ok := CsgMesh(a.tree, b.tree, op, out)
     testing.expectf(t, ok, "%s: the buffer holds the result", name)
     testing.expectf(t, doubled(out[:count]) == 0, "%s: no surface is covered twice", name)
-    open_edges: int = openEdges(out[:count], 8e-3)
-    // Cut points of curved surfaces lie off long edges by a few thousandths, so the checker misses some T junctions in big meshes: those may keep a few percent of open edges, small ones (under 800 triangles) none
-    allowed: int = 0 if count < 800 else count / 50
-    testing.expectf(t, open_edges <= allowed, "%s: the surface is closed (%d open edges of %d triangles)", name, open_edges, count)
+    open_edges: int = openEdges(out[:count])
+    testing.expectf(t, open_edges == 0, "%s: the surface is closed (%d open edges of %d triangles)", name, open_edges, count)
+    // the check must see a hole: without the first triangle the edges around it have no partner
+    if count > 3 { testing.expectf(t, openEdges(out[1:count]) > 0, "%s: a missing triangle is seen", name) }
     r = makeSolid({})
     for i in 0 ..< count { append(&r.mesh.triangles, out[i]) }
     if count > 0 { build(t, &r) } else { r.tree.root = bsp.LEAF_EMPTY; r.tree.triangle_count, r.tree.node_count = 0, 0 }
