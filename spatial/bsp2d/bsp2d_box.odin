@@ -2,16 +2,15 @@
 package bsp2d
 
 // The first contact of the box around `centre` with half sizes `half` moving to `centre + delta`. Same answer as BspCircleSweep: `t` the fraction of `delta` (0 = already touching and
-// moving into a wall, or a corner inside a solid), `point` on the wall, `normal` the wall's side toward the box (zero when a corner is inside a solid).
+// moving into a wall, or the centre inside a solid), `point` on the wall, `normal` the wall's side toward the box (zero when the centre is inside a solid).
 //
 // Two convex shapes meet first with a corner of one on an edge of the other: the four corners of the box are rays along `delta` against each wall, and the two ends of the wall are rays
 // along `-delta` against the box (exact). A box that already overlaps a wall (not just touches it) is stopped by a move into it with the wall's normal, which is approximate when
 // only the end of the wall is inside the box.
 BspBoxSweep :: proc(tree: ^Bsp2($S, $N), centre, half: Vec2, delta: Vec2) -> (hit: Hit, ok: bool) {
     if BspPointSolid(tree, centre) { return {0, centre, {}}, true }
-    for corner in boxCorners(centre, half) {
-        if BspPointSolid(tree, corner) { return {0, corner, {}}, true }
-    }
+    // only the centre is asked: a corner in a solid with the centre outside means a wall crosses the box, which the walls' own overlap test below stops (four more point walks cost as much
+    // as the whole sweep)
     sweep: BoxSweep = {centre = centre, half = half, delta = delta, best = 2}
     end: Vec2 = centre + delta
     sweep.lo = {min(centre.x, end.x) - half.x, min(centre.y, end.y) - half.y}
@@ -47,11 +46,6 @@ BoxSweep :: struct {
     best:   f32,         // the fraction of the best contact, 2 for none
     point:  Vec2,
     normal: Vec2,
-}
-
-@(private)
-boxCorners :: proc(centre, half: Vec2) -> [4]Vec2 {
-    return {centre + {-half.x, -half.y}, centre + {half.x, -half.y}, centre + {half.x, half.y}, centre + {-half.x, half.y}}
 }
 
 @(private)
@@ -122,17 +116,30 @@ boxWall :: proc(w: Wall, sweep: ^BoxSweep) {
     if dot(sweep.delta, sweep.delta) == 0 { return }
     // the corners of the box against the wall: the corner's ray along the move meets the segment
     wall_normal: Vec2 = n if dot(n, sweep.delta) < 0 else -n
-    for corner in boxCorners(sweep.centre, sweep.half) {
-        den: f32 = sweep.delta.x * edge.y - sweep.delta.y * edge.x
-        if abs(den) < 1e-12 { continue }
-        q: Vec2 = w.a - corner
-        t: f32 = (q.x * edge.y - q.y * edge.x) / den
-        u: f32 = (q.x * sweep.delta.y - q.y * sweep.delta.x) / den
-        if t < 0 || t > 1 || u < 0 || u > 1 { continue }
-        boxOffer(sweep, t, w.a + edge * u, wall_normal)
+    // only the corner that leads toward the wall (the support point against its normal; both corners of a face that runs along it) can meet the segment first: a later corner that meets it
+    // means the wall's end was inside the box already, and the end test below finds that earlier
+    xs: [2]f32 = {-sweep.half.x, sweep.half.x}
+    ys: [2]f32 = {-sweep.half.y, sweep.half.y}
+    x_from, x_to: int = 0, 2
+    y_from, y_to: int = 0, 2
+    if wall_normal.x > 1e-6 { x_from, x_to = 0, 1 } else if wall_normal.x < -1e-6 { x_from, x_to = 1, 2 }
+    if wall_normal.y > 1e-6 { y_from, y_to = 0, 1 } else if wall_normal.y < -1e-6 { y_from, y_to = 1, 2 }
+    for xi in x_from ..< x_to {
+        for yi in y_from ..< y_to {
+            corner: Vec2 = sweep.centre + {xs[xi], ys[yi]}
+            den: f32 = sweep.delta.x * edge.y - sweep.delta.y * edge.x
+            if abs(den) < 1e-12 { continue }
+            q: Vec2 = w.a - corner
+            t: f32 = (q.x * edge.y - q.y * edge.x) / den
+            u: f32 = (q.x * sweep.delta.y - q.y * sweep.delta.x) / den
+            if t < 0 || t > 1 || u < 0 || u > 1 { continue }
+            boxOffer(sweep, t, w.a + edge * u, wall_normal)
+        }
     }
     // the ends of the wall against the box: each travels backwards through it
     for end in ([2]Vec2{w.a, w.b}) {
+        // an end outside the box of the whole path is never met
+        if end.x < sweep.lo.x - 1e-4 || end.x > sweep.hi.x + 1e-4 || end.y < sweep.lo.y - 1e-4 || end.y > sweep.hi.y + 1e-4 { continue }
         // an end that is in the box (or on its boundary: rounding leaves a resting box a hair inside, which the shrunk overlap test above does not call overlapping): the way out
         // is the nearest face, and only a move back toward the end is stopped
         if end.x >= sweep.centre.x - sweep.half.x && end.x <= sweep.centre.x + sweep.half.x && end.y >= sweep.centre.y - sweep.half.y && end.y <= sweep.centre.y + sweep.half.y {
