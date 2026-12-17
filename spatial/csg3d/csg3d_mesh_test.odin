@@ -57,19 +57,46 @@ solidIn :: proc(o: gm.Obb, p: vec3) -> int {
     return 1 if inner else 0
 }
 
-// Surface that is covered twice (a face of one mesh left on top of the same or the opposite face of the other): a centroid of one triangle inside another one on the same plane
+// Is p inside the triangle by at least `margin` from every edge (p lies in its plane)?
+@(private="file")
+insideBy :: proc(t: gm.Triangle, p: vec3, margin: f32) -> bool {
+    n: vec3 = linalg.normalize(linalg.cross(t.b - t.a, t.c - t.a))
+    corners: [3]vec3 = {t.a, t.b, t.c}
+    for k in 0 ..< 3 {
+        a, b: vec3 = corners[k], corners[(k + 1) % 3]
+        edge: vec3 = b - a
+        if linalg.dot(linalg.cross(edge, p - a), n) / linalg.length(edge) < margin { return false }
+    }
+    return true
+}
+
+@(private="file")
+altitude :: proc(t: gm.Triangle) -> f32 {
+    longest: f32 = max(linalg.length(t.b - t.a), linalg.length(t.c - t.b), linalg.length(t.a - t.c))
+    return linalg.length(linalg.cross(t.b - t.a, t.c - t.a)) / longest
+}
+
+// Count the triangles that lie on another one: the centroid and three points toward the corners of a triangle are inside a coplanar triangle by a margin. Needles (thinner than 1e-3)
+// are left out as the covered ones: their points are never inside anything by the margin, and the cuts of a curved face leave needles a hair wide that rounding puts against
+// their neighbours. Big triangles are all checked (an exemption by area once hid a boolean that lost pieces).
 doubled :: proc(triangles: []gm.Triangle) -> int {
     found: int
+    MARGIN :: f32(1e-4)
     for i in 0 ..< len(triangles) {
-        ni: vec3 = gm.TriangleNormal(triangles[i])
-        if linalg.length(linalg.cross(triangles[i].b - triangles[i].a, triangles[i].c - triangles[i].a)) < 0.04 { continue }       // slivers of a cut lie against their neighbours by rounding
-        centre: vec3 = (triangles[i].a + triangles[i].b + triangles[i].c) / 3
+        ti: gm.Triangle = triangles[i]
+        if altitude(ti) < 1e-3 { continue }
+        ni: vec3 = gm.TriangleNormal(ti)
+        centre: vec3 = (ti.a + ti.b + ti.c) / 3
+        samples: [4]vec3 = {centre, centre * 0.6 + ti.a * 0.4, centre * 0.6 + ti.b * 0.4, centre * 0.6 + ti.c * 0.4}
         for j in 0 ..< len(triangles) {
             if i == j { continue }
             nj: vec3 = gm.TriangleNormal(triangles[j])
-            if linalg.length(linalg.cross(triangles[j].b - triangles[j].a, triangles[j].c - triangles[j].a)) < 0.04 { continue }
-            if abs(linalg.dot(ni, nj)) < 0.999 || abs(linalg.dot(ni, centre - triangles[j].a)) > 1e-3 { continue }
-            if gm.ContainsTrianglePoint(triangles[j], centre, 1e-5) { found += 1 }
+            if abs(linalg.dot(ni, nj)) < 0.999999 { continue }
+            doubled_here: bool
+            for p in samples {
+                if abs(linalg.dot(ni, p - triangles[j].a)) <= 1e-3 && insideBy(triangles[j], p, MARGIN) { doubled_here = true; break }
+            }
+            if doubled_here { found += 1 }
         }
     }
     return found
