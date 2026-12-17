@@ -236,3 +236,33 @@ test_frustum_query_matches_brute_force :: proc(t: ^testing.T) {
         _ = k
     }
 }
+
+@(test)
+test_segment_and_capsule_queries_match_brute_force :: proc(t: ^testing.T) {
+    r: rand.Default_Random_State
+    context.random_generator = rand.default_random_generator(&r)
+    rand.reset(61)
+    tree: ^Tree = new(Tree)
+    defer free(tree)
+    OctreeInit(tree, WORLD)
+    boxes: [1500]gm.Box
+    for &b in boxes { b = randomBox(60, 3) }
+    boxes[0] = {{-80, -80, -80}, {80, 80, 80}}
+    fill(tree, boxes[:])
+    out: [1500]Item
+    expected: [dynamic]Item
+    defer delete(expected)
+    for _ in 0 ..< 200 {
+        a: vec3 = randomBox(55, 0).min
+        b: vec3 = a + randomBox(20, 0).min
+        clear(&expected)
+        for box, i in boxes { if gm.OverlapsLineBox({a, b}, box) { append(&expected, i) } }
+        found: int = OctreeQuerySegment(tree, a, b, out[:])
+        testing.expect(t, found == len(expected) && slice.equal(sorted(out[:found]), sorted(expected[:])), "segment")
+        capsule: gm.Capsule = {a, b, rand.float32() * 3}
+        clear(&expected)
+        for box, i in boxes { if gm.OverlapsCapsuleBox(capsule, box) { append(&expected, i) } }
+        found = OctreeQueryCapsule(tree, capsule, out[:])
+        testing.expect(t, found == len(expected) && slice.equal(sorted(out[:found]), sorted(expected[:])), "capsule")
+    }
+}
