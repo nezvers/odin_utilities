@@ -5,6 +5,7 @@ import "core:math"
 import "core:math/linalg"
 import "core:math/rand"
 import "core:testing"
+import gm "../geometry3d"
 
 // Points inside a sphere: the centre and a shell of the radius (a Fibonacci spiral). A sphere touches the solid when one of them is inside it (a few points can miss a thin contact,
 // which only makes the tests below a little forgiving in one direction).
@@ -123,9 +124,132 @@ test_a_sphere_passes_a_bore_it_fits :: proc(t: ^testing.T) {
     testing.expect(t, big_ok, "a sphere of 1.3 does not")
     // the walk ignores the bore until the sphere is in it, so it stops at the face of the block (a lower bound: early, never late)
     testing.expectf(t, big_ok && big.t * 10 > 0.5 && big.t * 10 < 1.3, "it stops at the block: %v", big.t * 10)
+    // the overlap test: the sphere that does not fit the bore reaches the wall, the one that fits does not, and a capsule or box likewise
+    small_probe: Probe = {kind = .CAPSULE, capsule = {{0, 0, 0}, {0, 0, 0}, 0.6}}
+    big_probe: Probe = {kind = .CAPSULE, capsule = {{0, 0, 0}, {0, 0, 0}, 1.3}}
+    box_probe: Probe = {kind = .BOX, obb = {{0, 0, 0}, {0.5, 0.5, 2}, {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}}}
+    wide_box: Probe = {kind = .BOX, obb = {{0, 0, 0}, {1.4, 0.5, 2}, {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}}}
+    testing.expect(t, !CsgProbeOverlaps(&csg, root, &small_probe) && CsgProbeOverlaps(&csg, root, &big_probe), "a sphere overlaps the bore wall only when it is wider than the bore")
+    testing.expect(t, !CsgProbeOverlaps(&csg, root, &box_probe) && CsgProbeOverlaps(&csg, root, &wide_box), "a box likewise")
     // already inside the solid, and touching but moving away
     in_hit, in_ok, _ := CsgSphereSweep(&csg, root, {2, 2, 2}, 0.5, {1, 0, 0})
     testing.expect(t, in_ok && in_hit.t == 0 && in_hit.normal == {}, "a centre in the solid is a hit at 0")
     _, away_ok, _ := CsgSphereSweep(&csg, root, {0, 0, 3.5}, 0.5, {0, 0, 5})
     testing.expect(t, !away_ok, "touching the top and moving away is no hit")
+}
+
+// Points of a capsule (along the axis, on shells of the radius) and of a turned box (a grid inside it), scaled by `shrink` for the "never inside" checks
+@(private="file")
+capsuleTouches :: proc(csg: ^Csg, root: i32, c: gm.Capsule, shrink: f32) -> bool {
+    for k in 0 ..= 8 {
+        centre: vec3 = c.a + (c.b - c.a) * (f32(k) / 8)
+        if CsgContains(csg, root, centre) { return true }
+        for s in 0 ..< 60 { if CsgContains(csg, root, shellPoint(centre, c.radius * shrink, s * SHELL / 60)) { return true } }
+    }
+    return false
+}
+
+@(private="file")
+boxTouches :: proc(csg: ^Csg, root: i32, o: gm.Obb, shrink: f32) -> bool {
+    for i in -3 ..= 3 {
+        for j in -3 ..= 3 {
+            for k in -3 ..= 3 {
+                p: vec3 = o.centre + o.axes[0] * (o.half.x * shrink * f32(i) / 3) + o.axes[1] * (o.half.y * shrink * f32(j) / 3) + o.axes[2] * (o.half.z * shrink * f32(k) / 3)
+                if CsgContains(csg, root, p) { return true }
+            }
+        }
+    }
+    return false
+}
+
+@(private="file")
+turned :: proc(centre, half: vec3, angle: f32) -> gm.Obb {
+    c, s: f32 = math.cos(angle), math.sin(angle)
+    return {centre, half, {{c, s, 0}, {-s, c, 0}, {0, 0, 1}}}
+}
+
+@(test)
+test_capsule_and_box_sweeps_stop_where_stepping_does :: proc(t: ^testing.T) {
+    buffer: [32]Node
+    csg: Csg
+    CsgInit(&csg, buffer[:])
+    root: i32 = unionScene(&csg)
+    r: rand.Default_Random_State
+    context.random_generator = rand.default_random_generator(&r)
+    rand.reset(15)
+    hits: [2]int
+    for k in 0 ..< 240 {
+        o: vec3 = {rand.float32() * 24 - 12, rand.float32() * 14 - 4, rand.float32() * 24 - 12}
+        d: vec3 = linalg.normalize(vec3{rand.float32() * 2 - 1, rand.float32() * 2 - 1, rand.float32() * 2 - 1})
+        LENGTH :: f32(14)
+        is_box: bool = k % 2 == 1
+        capsule: gm.Capsule = {o, o + vec3{0.3, 0.9, 0.2} * (0.5 + rand.float32()), 0.25 + rand.float32() * 0.3}
+        box: gm.Obb = turned(o, {0.3 + rand.float32() * 0.4, 0.3 + rand.float32() * 0.4, 0.3 + rand.float32() * 0.4}, rand.float32() * 3)
+        touches_at :: proc(csg: ^Csg, root: i32, is_box: bool, capsule: gm.Capsule, box: gm.Obb, shift: vec3, shrink: f32) -> bool {
+            if is_box {
+                moved: gm.Obb = box
+                moved.centre += shift
+                return boxTouches(csg, root, moved, shrink)
+            }
+            moved: gm.Capsule = capsule
+            moved.a += shift
+            moved.b += shift
+            return capsuleTouches(csg, root, moved, shrink)
+        }
+        if touches_at(&csg, root, is_box, capsule, box, {}, 1.02) { continue }
+        hit: gm.SweepHit
+        ok: bool
+        if is_box { hit, ok, _ = CsgBoxSweep(&csg, root, box, d * LENGTH) } else { hit, ok, _ = CsgCapsuleSweep(&csg, root, capsule, d * LENGTH) }
+        STEP :: f32(0.03)
+        first: f32 = -1
+        for s: f32 = STEP; s <= LENGTH; s += STEP {
+            if touches_at(&csg, root, is_box, capsule, box, d * s, 1) { first = s; break }
+        }
+        if first < 0 && !ok { continue }
+        if !ok {
+            testing.expectf(t, first < 0, "stepping touches at %v, the sweep found nothing (%v, box %v)", first, o, is_box)
+            continue
+        }
+        if first < 0 { continue }
+        hits[int(is_box)] += 1
+        travelled: f32 = hit.t * LENGTH
+        // never later than stepping (a touch found by sampling is a little late itself); early by the slack of the box or the sampling, more at a grazing angle
+        graze: f32 = max(-linalg.dot(hit.normal, d), 0.1)
+        testing.expectf(t, travelled <= first + 0.05 && travelled >= first - 0.25 / graze, "box %v: the sweep stops at %v, stepping at %v", is_box, travelled, first)
+    }
+    testing.expectf(t, hits[0] > 30 && hits[1] > 30, "enough sweeps hit: %v", hits)
+}
+
+@(test)
+test_capsule_and_box_slides_stay_out_of_a_carved_solid :: proc(t: ^testing.T) {
+    buffer: [32]Node
+    csg: Csg
+    CsgInit(&csg, buffer[:])
+    root: i32 = makeScene(&csg)
+    r: rand.Default_Random_State
+    context.random_generator = rand.default_random_generator(&r)
+    rand.reset(22)
+    slid: int
+    for k in 0 ..< 160 {
+        o: vec3 = {rand.float32() * 20 - 10, rand.float32() * 20 - 10, rand.float32() * 20 - 10}
+        probe: Probe
+        if k % 2 == 0 {
+            probe = {kind = .CAPSULE, capsule = {o, o + vec3{0, 1.2, 0.3}, 0.3 + rand.float32() * 0.3}}
+            if capsuleTouches(&csg, root, probe.capsule, 1.02) { continue }
+        } else {
+            probe = {kind = .BOX, obb = turned(o, {0.4, 0.5, 0.35}, rand.float32() * 3)}
+            if boxTouches(&csg, root, probe.obb, 1.02) { continue }
+        }
+        for _ in 0 ..< 10 {
+            delta: vec3 = {rand.float32() * 5 - 2.5, rand.float32() * 5 - 2.5, rand.float32() * 5 - 2.5}
+            moved, hit := CsgProbeSlide(&csg, root, &probe, delta)
+            probe.capsule.a += moved
+            probe.capsule.b += moved
+            probe.obb.centre += moved
+            inside: bool = capsuleTouches(&csg, root, probe.capsule, 0.97) if probe.kind == .CAPSULE else boxTouches(&csg, root, probe.obb, 0.97)
+            testing.expectf(t, !inside, "the %v slid into the solid at %v", probe.kind, o)
+            if hit { slid += 1 }
+        }
+    }
+    testing.expect(t, slid > 80, "many slides met the solid")
 }

@@ -111,3 +111,148 @@ CsgSphereSlide :: proc(csg: ^Csg, node: i32, centre: vec3, radius: f32, delta: v
     }
     return position, hit
 }
+
+// What sweeps besides a sphere: a capsule (a segment and a radius) or a turned box. The clearance of a probe is the least distance from its points to the solid (minus the radius for the
+// capsule), found by branch and bound on the Lipschitz 1 field: a piece of the probe whose centre is `d` away cannot hold a point closer than `d` minus its reach.
+Probe :: struct {
+    kind:    enum u8 {CAPSULE, BOX},
+    capsule: gm.Capsule,
+    obb:     gm.Obb,
+}
+
+// Least distance from the probe moved by `offset` to the solid: `safe` is never more than the true value, `best` is a distance that really occurs (so `best` is an upper bound), `at` is the point
+// where it occurs. A probe far from the solid is answered by one bound (no refinement); near it, pieces are split until the bound closes to SLACK of the probe's reach.
+@(private="file")
+Clearance :: struct {
+    safe, best: f32,
+    at:         vec3,
+}
+
+// Refinement stops when a piece is this fraction of the probe's reach: contact is called that much early, never late, and the work is bounded for a flat face lying on the solid
+// (every piece of it is equally near).
+SWEEP_SLACK :: 0.02
+
+@(private="file")
+segmentRefine :: proc(csg: ^Csg, node: i32, a, b: vec3, da, db: f32, best: ^f32, at: ^vec3, slack: f32) {
+    length: f32 = linalg.length(b - a)
+    if (da + db - length) / 2 >= best^ - slack { return }
+    mid: vec3 = (a + b) / 2
+    dm: f32 = CsgDistance(csg, node, mid)
+    if dm < best^ { best^, at^ = dm, mid }
+    if length / 2 < slack { return }
+    segmentRefine(csg, node, a, mid, da, dm, best, at, slack)
+    segmentRefine(csg, node, mid, b, dm, db, best, at, slack)
+}
+
+@(private="file")
+boxRefine :: proc(csg: ^Csg, node: i32, centre: vec3, axes: [3]vec3, half: vec3, best: ^f32, at: ^vec3, slack: f32, budget: ^int) {
+    reach: f32 = linalg.length(half)
+    dc: f32 = CsgDistance(csg, node, centre)
+    if dc < best^ { best^, at^ = dc, centre }
+    if dc - reach >= best^ - slack || reach < slack || budget^ <= 0 { return }
+    budget^ -= 1
+    for sx in ([2]f32{-1, 1}) {
+        for sy in ([2]f32{-1, 1}) {
+            for sz in ([2]f32{-1, 1}) {
+                child_half: vec3 = half / 2
+                child: vec3 = centre + axes[0] * (sx * child_half.x) + axes[1] * (sy * child_half.y) + axes[2] * (sz * child_half.z)
+                boxRefine(csg, node, child, axes, child_half, best, at, slack, budget)
+            }
+        }
+    }
+}
+
+@(private="file")
+clearanceOf :: proc(csg: ^Csg, node: i32, probe: ^Probe, offset: vec3) -> Clearance {
+    switch probe.kind {
+    case .CAPSULE:
+        a, b: vec3 = probe.capsule.a + offset, probe.capsule.b + offset
+        length: f32 = linalg.length(b - a)
+        da, db: f32 = CsgDistance(csg, node, a), CsgDistance(csg, node, b)
+        result: Clearance = {safe = (da + db - length) / 2, best = min(da, db), at = a if da < db else b}
+        if length == 0 { result.safe = da }
+        // far: the step the bound allows is more than the capsule's own reach (a bound that is only just past the radius is no answer: the sweep would call it contact)
+        if result.safe - probe.capsule.radius > max(length / 2, probe.capsule.radius) { return result }
+        best: f32 = result.best
+        at: vec3 = result.at
+        slack: f32 = max(1e-4, SWEEP_SLACK * probe.capsule.radius)
+        if length > 0 { segmentRefine(csg, node, a, b, da, db, &best, &at, slack) }
+        return {safe = best - slack, best = best, at = at}
+    case .BOX:
+        centre: vec3 = probe.obb.centre + offset
+        reach: f32 = linalg.length(probe.obb.half)
+        dc: f32 = CsgDistance(csg, node, centre)
+        if dc - reach > reach { return {safe = dc - reach, best = dc, at = centre} }
+        best: f32 = max(f32)
+        at: vec3
+        slack: f32 = SWEEP_SLACK * reach
+        budget: int = 4000
+        boxRefine(csg, node, centre, probe.obb.axes, probe.obb.half, &best, &at, slack, &budget)
+        return {safe = best - slack, best = best, at = at}
+    }
+    return {}
+}
+
+// Does the probe reach into the solid (by more than 1e-3)? Exact enough for the cases a sample of points misses: a thin wall between a bore and a surface passes between the samples.
+// A capsule with both ends equal is a sphere.
+CsgProbeOverlaps :: proc(csg: ^Csg, node: i32, probe: ^Probe) -> bool {
+    radius: f32 = probe.capsule.radius if probe.kind == .CAPSULE else 0
+    return clearanceOf(csg, node, probe, {}).best - radius < -1e-3
+}
+
+// The first touch of a probe moved by `delta` against the solid of `node`. Same results as `CsgSphereSweep`: t is the fraction of delta, `point` is where the probe meets the solid, the
+// normal points away from it; a probe overlapping the solid is a hit at 0 with no normal.
+CsgProbeSweep :: proc(csg: ^Csg, node: i32, probe: ^Probe, delta: vec3) -> (hit: gm.SweepHit, ok: bool, exact: bool) {
+    length: f32 = linalg.length(delta)
+    if length == 0 { return {}, false, true }
+    direction: vec3 = delta / length
+    radius: f32 = probe.capsule.radius if probe.kind == .CAPSULE else 0
+    start: Clearance = clearanceOf(csg, node, probe, {})
+    if start.best - radius < -1e-3 { return {0, start.at, {}}, true, true }
+    travelled: f32
+    for _ in 0 ..< SWEEP_STEPS {
+        c: Clearance = clearanceOf(csg, node, probe, direction * travelled)
+        if c.safe - radius <= SWEEP_TOUCH {
+            normal: vec3 = gradient(csg, node, c.at)
+            if linalg.dot(normal, direction) < 0 {
+                return {travelled / length, c.at - normal * radius, normal}, true, true
+            }
+            travelled += max(SWEEP_TOUCH * 10, 0.01 * max(radius, 0.1))
+        } else {
+            travelled += c.safe - radius
+        }
+        if travelled >= length { return {}, false, true }
+    }
+    c: Clearance = clearanceOf(csg, node, probe, direction * travelled)
+    return {travelled / length, c.at, gradient(csg, node, c.at)}, true, false
+}
+
+CsgCapsuleSweep :: proc(csg: ^Csg, node: i32, capsule: gm.Capsule, delta: vec3) -> (hit: gm.SweepHit, ok: bool, exact: bool) {
+    probe: Probe = {kind = .CAPSULE, capsule = capsule}
+    return CsgProbeSweep(csg, node, &probe, delta)
+}
+
+CsgBoxSweep :: proc(csg: ^Csg, node: i32, box: gm.Obb, delta: vec3) -> (hit: gm.SweepHit, ok: bool, exact: bool) {
+    probe: Probe = {kind = .BOX, obb = box}
+    return CsgProbeSweep(csg, node, &probe, delta)
+}
+
+// Move a probe by `delta` and slide along what it meets; returns the offset moved.
+CsgProbeSlide :: proc(csg: ^Csg, node: i32, probe: ^Probe, delta: vec3, iterations: int = 4) -> (moved: vec3, hit: bool) {
+    remaining: vec3 = delta
+    for _ in 0 ..< iterations {
+        shifted: Probe = probe^
+        shifted.capsule.a += moved
+        shifted.capsule.b += moved
+        shifted.obb.centre += moved
+        h, ok, _ := CsgProbeSweep(csg, node, &shifted, remaining)
+        if !ok { return moved + remaining, hit }
+        hit = true
+        if h.normal == {} { return moved, true }
+        moved += remaining * h.t + h.normal * SLIDE_SKIN
+        remaining *= 1 - h.t
+        remaining -= h.normal * linalg.dot(remaining, h.normal)
+        if linalg.length2(remaining) < 1e-12 { break }
+    }
+    return moved, hit
+}
