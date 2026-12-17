@@ -3,10 +3,10 @@ package noise
 // The GPU alternative: the tree written out as a GLSL fragment shader (GLSL 330 / ES 300 integer arithmetic). One function per node and axis count, so what a node does with its sources is
 // the code of the CPU evaluator with the numbers of the node baked in; change a variable and generate again.
 //
-//     source: [16384]u8
+//     source: [65536]u8
 //     text, ok := noise.NoiseGlsl(&tree, root, 2, source[:])
 //
-// The shader reads `uniform vec2 u_offset` (the position of the pixel (0, 0)), `uniform vec2 u_step` (the distance between pixels), `uniform int u_seed` and writes the value packed in 24 bits of the
+// The shader reads `uniform vec2 u_offset` (the position of the pixel (0, 0)), `uniform vec2 u_step` (the distance between pixels), `uniform vec2 u_zw` (the other two axes), `uniform int u_seed` and writes the value packed in 24 bits of the
 // red, green and blue channels (`NoiseUnpack` is the inverse): the value is clamped to [PACK_MIN, PACK_MAX], a picture of 8 bit channels would lose most of it.
 
 import "core:fmt"
@@ -28,6 +28,7 @@ precision highp float;
 precision highp int;
 uniform vec2 u_offset;
 uniform vec2 u_step;
+uniform vec2 u_zw;
 uniform int u_seed;
 out vec4 finalColor;
 const uint NZ_PRIMES[4] = uint[4](0xF797C5C7u, 0x6C060C89u, 0x465FD04Fu, 0xF7A62279u);
@@ -104,7 +105,6 @@ float nzTerrace(float source, float steps, float smoothness) {
 }
 `
 
-@(private="file")
 Generator :: struct {
     out:     strings.Builder,
     noise:   ^Noise,
@@ -112,20 +112,17 @@ Generator :: struct {
     failed:  bool,
 }
 
-@(private="file")
 lit :: proc(value: f32) -> string {
     text: string = fmt.tprintf("%.9g", value)
     if !strings.contains_any(text, ".en") { text = fmt.tprintf("%s.0", text) }
     return text
 }
 
-@(private="file")
 name :: proc(node: i32, dims: int) -> string {
     return fmt.tprintf("n%d_%d", node, dims)
 }
 
 // The code of a hybrid source at the positions `p`: a call or a constant
-@(private="file")
 hybridCode :: proc(g: ^Generator, node: ^Node, index: int, dims: int, p: string = "p", seed: string = "seed") -> string {
     source: Hybrid = node.hybrids[index]
     if source.node == NONE { return lit(source.value) }
@@ -133,7 +130,6 @@ hybridCode :: proc(g: ^Generator, node: ^Node, index: int, dims: int, p: string 
     return fmt.tprintf("%s(%s, %s)", name(source.node, dims), p, seed)
 }
 
-@(private="file")
 lookupCode :: proc(g: ^Generator, node: ^Node, index: int, dims: int, p: string = "p", seed: string = "seed") -> string {
     source: i32 = node.lookups[index]
     if source == NONE { return "0.0" }
@@ -142,7 +138,6 @@ lookupCode :: proc(g: ^Generator, node: ^Node, index: int, dims: int, p: string 
 }
 
 // Writes the function of a node (after those of its sources)
-@(private="file")
 emit :: proc(g: ^Generator, id: i32, dims: int) {
     if g.done[id][dims] { return }
     g.done[id][dims] = true
@@ -201,7 +196,7 @@ glslBody :: proc(g: ^Generator, node: ^Node, dims: int) -> string {
     case .PowFloat:
         fmt.sbprintf(&b, "    float a = abs(%s), e = %s;\n    return a > 0.0 ? pow(a, e) : 0.0;\n", hybridCode(g, node, 0, dims), hybridCode(g, node, 1, dims))
     case .PowInt:
-        fmt.sbprintf(&b, "    float s = %s;\n    float r = s * s;\n    for (int i = 2; i < %d; i++) { r *= s; }\n    return r;\n", lookupCode(g, node, 0, dims), v[0].i)
+        fmt.sbprintf(&b, "    float s = %s;\n    float r = s * s;\n    for (int i = 2; i < %d; i++) {{ r *= s; }}\n    return r;\n", lookupCode(g, node, 0, dims), v[0].i)
     case .DomainScale: fmt.sbprintf(&b, "    return %s;\n", lookupCode(g, node, 0, dims, fmt.tprintf("p * %s", lit(v[0].f))))
     case .DomainOffset:
         fmt.sbprintf(&b, "    vec4 q = p;\n")
@@ -225,7 +220,7 @@ glslBody :: proc(g: ^Generator, node: ^Node, dims: int) -> string {
         case .HERMITE: fmt.sbprintf(&b, "    t = t * t * (3.0 - 2.0 * t);\n")
         case .QUINTIC: fmt.sbprintf(&b, "    t = t * t * t * (t * (t * 6.0 - 15.0) + 10.0);\n")
         }
-        fmt.sbprintf(&b, "    if (range == 0.0) { t = 0.5; }\n    return mix(%s, %s, t);\n", lookupCode(g, node, 0, dims), lookupCode(g, node, 1, dims))
+        fmt.sbprintf(&b, "    if (range == 0.0) {{ t = 0.5; }}\n    return mix(%s, %s, t);\n", lookupCode(g, node, 0, dims), lookupCode(g, node, 1, dims))
     case .Remap:
         fmt.sbprintf(&b, "    float s = %s, a = %s, c = %s, x = %s, y = %s;\n", lookupCode(g, node, 0, dims), hybridCode(g, node, 0, dims), hybridCode(g, node, 1, dims), hybridCode(g, node, 2, dims), hybridCode(g, node, 3, dims))
         fmt.sbprintf(&b, "    float r = x + ((s - a) / (c - a) * (y - x));\n")
@@ -254,9 +249,9 @@ glslBody :: proc(g: ^Generator, node: ^Node, dims: int) -> string {
             fmt.sbprintf(&b, "    return %s;\n", lookupCode(g, node, 0, dims - 1, "q"))
         }
     case .Modulus: fmt.sbprintf(&b, "    return nzMod(%s, %s);\n", hybridCode(g, node, 0, dims), hybridCode(g, node, 1, dims))
-    case .Simplex, .SuperSimplex, .CellularValue, .CellularDistance, .CellularLookup, .DomainWarpSimplex, .DomainWarpSuperSimplex, .DomainWarpGradient, .DomainWarpFractalProgressive, .DomainWarpFractalIndependent:
-        g.failed = true
-        fmt.sbprintf(&b, "    return 0.0;\n")
+    case .Simplex, .SuperSimplex: glslSimplex(g, node, dims, &b)
+    case .CellularValue, .CellularDistance, .CellularLookup: glslCellular(g, node, dims, &b)
+    case .DomainWarpSimplex, .DomainWarpSuperSimplex, .DomainWarpGradient, .DomainWarpFractalProgressive, .DomainWarpFractalIndependent: glslWarp(g, node, dims, &b)
     }
     return strings.to_string(b)
 }
@@ -267,7 +262,7 @@ glslDistance :: proc(g: ^Generator, node: ^Node, dims: int, b: ^strings.Builder)
     fmt.sbprintf(b, "    float o[4];\n")
     for i in 0 ..< dims { fmt.sbprintf(b, "    o[%d] = p[%d] - %s;\n", i, i, hybridCode(g, node, i, dims)) }
     sum :: proc(b: ^strings.Builder, dims: int, term: string) {
-        fmt.sbprintf(b, "    float r = 0.0;\n    for (int i = 0; i < %d; i++) { %s }\n", dims, term)
+        fmt.sbprintf(b, "    float r = 0.0;\n    for (int i = 0; i < %d; i++) {{ %s }}\n", dims, term)
     }
     switch function {
     case .EUCLIDEAN: sum(b, dims, "r += o[i] * o[i];"); fmt.sbprintf(b, "    return sqrt(r);\n")
@@ -286,11 +281,11 @@ glslDistance :: proc(g: ^Generator, node: ^Node, dims: int, b: ^strings.Builder)
 glslFractal :: proc(g: ^Generator, node: ^Node, dims: int, b: ^strings.Builder) {
     ridged: bool = node.kind == .FractalRidged
     fmt.sbprintf(b, "    uint s = seed;\n    vec4 q = p;\n    float gain = %s, weighted = %s;\n    float amp = 1.0;\n", hybridCode(g, node, 0, dims), hybridCode(g, node, 1, dims))
-    fmt.sbprintf(b, "    float value = %s%s;\n", "abs" if ridged else "", lookupCode(g, node, 0, dims, "q", "s"))
+    fmt.sbprintf(b, "    float value = %s;\n", fmt.tprintf("abs(%s)", lookupCode(g, node, 0, dims, "q", "s")) if ridged else lookupCode(g, node, 0, dims, "q", "s"))
     fmt.sbprintf(b, "    float sum = %s * amp;\n", "(value * -2.0 + 1.0)" if ridged else "value")
     fmt.sbprintf(b, "    for (int i = 1; i < %d; i++) {{\n        s += 1u;\n", node.vars[0].i)
     fmt.sbprintf(b, "        amp *= mix(1.0, %s, weighted);\n        amp *= gain;\n        q *= %s;\n", "1.0 - value" if ridged else "(value + 1.0) * 0.5", lit(node.vars[1].f))
-    fmt.sbprintf(b, "        value = %s%s;\n        sum += %s * amp;\n    }}\n    return sum;\n", "abs" if ridged else "", lookupCode(g, node, 0, dims, "q", "s"), "(value * -2.0 + 1.0)" if ridged else "value")
+    fmt.sbprintf(b, "        value = %s;\n        sum += %s * amp;\n    }}\n    return sum;\n", fmt.tprintf("abs(%s)", lookupCode(g, node, 0, dims, "q", "s")) if ridged else lookupCode(g, node, 0, dims, "q", "s"), "(value * -2.0 + 1.0)" if ridged else "value")
 }
 
 @(private="file")
@@ -301,6 +296,8 @@ glslRotate :: proc(g: ^Generator, node: ^Node, dims: int, b: ^strings.Builder) {
     case dims == 2 && d[11] == 0:
         fmt.sbprintf(b, "    vec4 q = vec4(p.x * %s - p.y * %s, p.x * %s + p.y * %s, 0.0, 0.0);\n    return %s;\n", lit(d[9]), lit(d[10]), lit(d[10]), lit(d[9]), lookupCode(g, node, 0, 2, "q"))
     case:
+        // the axes the input does not have are 0 (the shader's z and w are those of the 3D and 4D picture)
+        if dims == 2 { fmt.sbprintf(b, "    p.z = 0.0;\n") }
         fmt.sbprintf(b, "    vec4 q = vec4(0.0);\n")
         for row in 0 ..< 3 {
             fmt.sbprintf(b, "    q[%d] = p.x * %s + p.y * %s + p.z * %s;\n", row, lit(d[row * 3]), lit(d[row * 3 + 1]), lit(d[row * 3 + 2]))
@@ -313,6 +310,7 @@ glslRotate :: proc(g: ^Generator, node: ^Node, dims: int, b: ^strings.Builder) {
 glslRotatePlane :: proc(g: ^Generator, node: ^Node, dims: int, b: ^strings.Builder) {
     kind: PlaneRotationType = .IMPROVE_XY if dims == 2 else PlaneRotationType(node.vars[0].i)
     out_dims: int = 3 if dims < 4 else 4
+    if dims == 2 { fmt.sbprintf(b, "    p.z = 0.0;\n") }
     if kind == .IMPROVE_XY {
         fmt.sbprintf(b, "    float xy = p.x + p.y;\n    float s2 = xy * -0.211324865405187;\n    float nz = p.z * 0.577350269189626;\n")
         fmt.sbprintf(b, "    vec4 q = vec4(p.x + s2 - nz, p.y + s2 - nz, nz + xy * 0.577350269189626, p.w);\n")
@@ -323,17 +321,17 @@ glslRotatePlane :: proc(g: ^Generator, node: ^Node, dims: int, b: ^strings.Build
     fmt.sbprintf(b, "    return %s;\n", lookupCode(g, node, 0, out_dims, "q"))
 }
 
-// The shader of the tree `root` for `dims` axes (2 or 3: the pixel is at (x, y) and z is 0; 4: the same with w 0) written into `buffer`. ok is false when a node has no GLSL yet
+// The shader of the tree `root` for `dims` axes (the pixel is at (x, y), z and w come from the uniform u_zw) written into `buffer`. ok is false when a node has no GLSL yet
 // (the kinds in the list of `NoiseGlslSupported`) or the buffer is too small.
 NoiseGlsl :: proc(noise: ^Noise, root: i32, dims: int, buffer: []u8) -> (text: string, ok: bool) {
     assert(dims >= 2 && dims <= 4 && noise.count <= GLSL_MAX_NODES)
     g: Generator = {noise = noise}
     strings.builder_init_none(&g.out, context.temp_allocator)
-    fmt.sbprintf(&g.out, "%s", GLSL_PRELUDE)
+    fmt.sbprintf(&g.out, "%s%s%s%s", GLSL_PRELUDE, GLSL_SIMPLEX, GLSL_CELLULAR, GLSL_WARP)
     emit(&g, root, dims)
-    fmt.sbprintf(&g.out, "void main() {{\n    vec2 pixel = vec2(gl_FragCoord.x - 0.5, gl_FragCoord.y - 0.5);\n    vec4 p = vec4(u_offset + pixel * u_step, 0.0, 0.0);\n")
+    fmt.sbprintf(&g.out, "void main() {{\n    vec2 pixel = vec2(gl_FragCoord.x - 0.5, gl_FragCoord.y - 0.5);\n    vec4 p = vec4(u_offset + pixel * u_step, u_zw);\n")
     fmt.sbprintf(&g.out, "    float v = clamp(%s(p, uint(u_seed)), %s, %s);\n", name(root, dims), lit(PACK_MIN), lit(PACK_MAX))
-    fmt.sbprintf(&g.out, "    uint bits = uint((v - %s) / (%s - %s) * 16777215.0 + 0.5);\n", lit(PACK_MIN), lit(PACK_MAX), lit(PACK_MIN))
+    fmt.sbprintf(&g.out, "    uint bits = min(uint((v - %s) / (%s - %s) * 16777215.0 + 0.5), 16777215u);\n", lit(PACK_MIN), lit(PACK_MAX), lit(PACK_MIN))
     fmt.sbprintf(&g.out, "    finalColor = vec4(float((bits >> 16) & 255u), float((bits >> 8) & 255u), float(bits & 255u), 255.0) / 255.0;\n}}\n")
     result: string = strings.to_string(g.out)
     if g.failed || len(result) > len(buffer) { return "", false }

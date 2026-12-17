@@ -14,11 +14,12 @@ NoiseGpuLoad :: proc(source: string) -> rl.Shader {
 }
 
 // Renders `width` x `height` samples of the shader into `out` (row y at out[y * width]): pixel (x, y) is at offset + (x, y) * step. The shader is of a tree for 2, 3 (z = 0) or 4 axes.
-NoiseGpuRender :: proc(shader: rl.Shader, out: []f32, width, height: int, offset, step: [2]f32, seed: i32) {
+NoiseGpuRender :: proc(shader: rl.Shader, out: []f32, width, height: int, offset, step: [2]f32, seed: i32, zw: [2]f32 = {}) {
     assert(len(out) >= width * height)
     target: rl.RenderTexture2D = rl.LoadRenderTexture(c.int(width), c.int(height))
     defer rl.UnloadRenderTexture(target)
-    offset_value, step_value, seed_value := offset, step, seed
+    offset_value, step_value, seed_value, zw_value := offset, step, seed, zw
+    rl.SetShaderValue(shader, rl.GetShaderLocation(shader, "u_zw"), &zw_value, .VEC2)
     rl.SetShaderValue(shader, rl.GetShaderLocation(shader, "u_offset"), &offset_value, .VEC2)
     rl.SetShaderValue(shader, rl.GetShaderLocation(shader, "u_step"), &step_value, .VEC2)
     rl.SetShaderValue(shader, rl.GetShaderLocation(shader, "u_seed"), &seed_value, .INT)
@@ -45,7 +46,7 @@ cache_length: int
 cache_shader: rl.Shader
 
 // What a demo of the library asks for the GPU: the shader of `source` (made again only when the text changes) rendered into `out`. False when the source does not compile.
-NoiseGpuRenderSource :: proc(source: string, width, height: int, offset, step: [2]f32, seed: i32, out: []f32) -> bool {
+NoiseGpuRenderSource :: proc(source: string, width, height: int, offset, step: [2]f32, seed: i32, out: []f32, zw: [2]f32) -> bool {
     if len(source) >= len(cache_source) { return false }
     if cache_length == 0 || string(cache_source[:cache_length]) != source {
         if cache_length != 0 { rl.UnloadShader(cache_shader) }
@@ -55,6 +56,6 @@ NoiseGpuRenderSource :: proc(source: string, width, height: int, offset, step: [
         cache_shader = NoiseGpuLoad(string(cache_source[:len(source)]))
     }
     if !rl.IsShaderValid(cache_shader) { return false }
-    NoiseGpuRender(cache_shader, out, width, height, offset, step, seed)
+    NoiseGpuRender(cache_shader, out, width, height, offset, step, seed, zw)
     return true
 }

@@ -111,10 +111,30 @@ test_glsl_of_a_tree_names_every_node :: proc(t: ^testing.T) {
     perlin: i32 = NoiseNew(&tree, .Perlin)
     fbm: i32 = NoiseNew(&tree, .FractalFBm)
     NoiseSetLookup(&tree, fbm, 0, perlin)
-    source: [32768]u8
+    source: [65536]u8
     text, ok := NoiseGlsl(&tree, fbm, 2, source[:])
     testing.expect(t, ok && len(text) > 0)
     small: [16]u8
     _, fits := NoiseGlsl(&tree, fbm, 2, small[:])
     testing.expect(t, !fits)
+}
+
+// Every kind has GLSL: a node of it with sources made of Perlin gives a shader, for 2, 3 and 4 axes
+@(test)
+test_every_kind_has_glsl :: proc(t: ^testing.T) {
+    nodes: [16]Node
+    tree: Noise
+    source: [65536]u8
+    for kind in NodeKind {
+        for dims in 2 ..= 4 {
+            NoiseInit(&tree, nodes[:])
+            id: i32 = NoiseNew(&tree, kind)
+            for l in 0 ..< len(NODE_INFO[kind].lookups) {
+                source_kind: NodeKind = .DomainWarpGradient if kind == .DomainWarpFractalProgressive || kind == .DomainWarpFractalIndependent else .Perlin
+                NoiseSetLookup(&tree, id, l, NoiseNew(&tree, source_kind))
+            }
+            _, ok := NoiseGlsl(&tree, id, dims, source[:])
+            testing.expectf(t, ok, "%s, %d axes: no GLSL", NODE_INFO[kind].name, dims)
+        }
+    }
 }
