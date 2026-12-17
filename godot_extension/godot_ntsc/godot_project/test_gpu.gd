@@ -727,6 +727,16 @@ func _run(picture: Image) -> void:
 		noisy.save_png(_out + "camera_grain_%d.png" % sensor)
 		print("%-20s grain of sensor %d: exact %5.2f (colour %5.2f), compositor %5.2f (colour %5.2f)" % ["camera_grain", sensor, strength.x, strength.y, drawn_strength.x, drawn_strength.y])
 		check(absf(drawn_strength.x / strength.x - 1.0) < 0.15 and absf(drawn_strength.y / strength.y - 1.0) < 0.2, "the grain of sensor %d is as strong" % sensor)
+		if not _compositing:
+			# what the sensor's grain adds to the frame (the exposure case above runs without grain)
+			_look.overrides = one_chip
+			DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+			for k in 5:
+				await RenderingServer.frame_post_draw
+			var started := Time.get_ticks_usec()
+			for k in 40:
+				await RenderingServer.frame_post_draw
+			print("TIMING screen camera (sensor %d with grain): %.2f ms a frame (%d x %d)" % [sensor, (Time.get_ticks_usec() - started) / 40000.0, SIZE.x, SIZE.y])
 	_effect.enabled = false
 	_screen.visible = false
 
