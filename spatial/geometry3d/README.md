@@ -26,6 +26,7 @@ Shapes and queries in 3D, on plain `[3]f32` vectors (`vec3`) and `core:math/lina
 | Overlaps (touching counts) | sphere/sphere, box/box, sphere/box, sphere/plane, box/plane, sphere/triangle, box/triangle (separating axes), triangle/plane, capsule/sphere, capsule/capsule, line/sphere, line/plane, line/box |
 | Raycast (nearest hit within `max_distance`) | plane, sphere, box (slab), triangle (both faces), capsule; `RaycastSpheres` over a slice |
 | Penetration (push the second shape out) | sphere/sphere, sphere/box, box/box |
+| Frustum (view volume, normals inward) | `FrustumFromCamera`, `FrustumFromViewProjection` (a matrix, OpenGL or 0 to 1 depth), `ContainsFrustumPoint`, `OverlapsFrustumSphere`, `OverlapsFrustumBox` (conservative at the corners: for culling) |
 | Helpers | `RayMake`, `RayAt`, `PlaneFromPoints`, `PlaneFromPointNormal`, `PlaneDistance`, `TriangleNormal`, `TriangleBounds`, `Box*`, `SphereBounds`, `CapsuleBounds`, `BoxCorners` |
 
 A ray that starts inside a solid hits at t = 0 with the normal against the ray. Normals of hits always face the ray.
