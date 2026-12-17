@@ -1,6 +1,7 @@
 #+build !js
 package csg3d
 
+import "core:math"
 import "core:math/linalg"
 import "core:math/rand"
 import "core:testing"
@@ -58,21 +59,51 @@ solidIn :: proc(o: gm.Obb, p: vec3) -> int {
 }
 
 // The number of edges of a mesh that have no partner: corners within `tol` are one vertex, a vertex on the middle of an edge splits it (the pieces of a boolean meet in T junctions),
-// then each undirected edge must be walked once each way. A closed surface gives 0; a lost piece leaves the edges around the hole. Slow (vertices x edges): small meshes only.
+// then each undirected edge must be walked once each way. A closed surface gives 0; a lost piece leaves the edges around the hole. Vertices live in hash grids (cells of `tol` for the weld,
+// COARSE for the edges), so a mesh of thousands of triangles takes a fraction of a second.
 openEdges :: proc(triangles: []gm.Triangle, tol: f32) -> int {
+    COARSE :: f32(0.1)
     points: [dynamic]vec3
     defer delete(points)
     ids: [dynamic][3]int
     defer delete(ids)
+    fine: map[[3]int][dynamic]int
+    defer { for _, list in fine { delete(list) }; delete(fine) }
+    cellOf :: proc(p: vec3, size: f32) -> [3]int {
+        return {int(math.floor(p.x / size)), int(math.floor(p.y / size)), int(math.floor(p.z / size))}
+    }
     for tri in triangles {
         corner: [3]int
         for p, k in ([3]vec3{tri.a, tri.b, tri.c}) {
             found: int = -1
-            for q, index in points { if linalg.length(q - p) < tol { found = index; break } }
-            if found < 0 { append(&points, p); found = len(points) - 1 }
+            c: [3]int = cellOf(p, tol)
+            search: for dx in -1 ..= 1 {
+                for dy in -1 ..= 1 {
+                    for dz in -1 ..= 1 {
+                        for index in fine[{c.x + dx, c.y + dy, c.z + dz}] {
+                            if linalg.length(points[index] - p) < tol { found = index; break search }
+                        }
+                    }
+                }
+            }
+            if found < 0 {
+                append(&points, p)
+                found = len(points) - 1
+                list: [dynamic]int = fine[c]
+                append(&list, found)
+                fine[c] = list
+            }
             corner[k] = found
         }
         append(&ids, corner)
+    }
+    coarse: map[[3]int][dynamic]int
+    defer { for _, list in coarse { delete(list) }; delete(coarse) }
+    for p, index in points {
+        key: [3]int = cellOf(p, COARSE)
+        list: [dynamic]int = coarse[key]
+        append(&list, index)
+        coarse[key] = list
     }
     net: map[[2]int]int
     defer delete(net)
@@ -83,13 +114,29 @@ openEdges :: proc(triangles: []gm.Triangle, tol: f32) -> int {
             pu, pv: vec3 = points[u], points[v]
             seg: vec3 = pv - pu
             len2: f32 = linalg.dot(seg, seg)
+            length: f32 = math.sqrt(len2)
             on: [dynamic]struct{s: f32, w: int}
             defer delete(on)
-            for w in 0 ..< len(points) {
-                if w == u || w == v { continue }
-                s: f32 = linalg.dot(points[w] - pu, seg) / len2
-                if s <= 0 || s >= 1 || linalg.length(points[w] - (pu + seg * s)) >= tol { continue }
-                append(&on, struct{s: f32, w: int}{s, w})
+            seen: map[int]bool
+            defer delete(seen)
+            // walk the segment in half cells and look at the cells around each sample
+            samples: int = int(length / (COARSE * 0.5)) + 1
+            for q in 0 ..= samples {
+                at: vec3 = pu + seg * (f32(q) / f32(samples))
+                c: [3]int = cellOf(at, COARSE)
+                for dx in -1 ..= 1 {
+                    for dy in -1 ..= 1 {
+                        for dz in -1 ..= 1 {
+                            for w in coarse[{c.x + dx, c.y + dy, c.z + dz}] {
+                                if w == u || w == v || w in seen { continue }
+                                seen[w] = true
+                                s: f32 = linalg.dot(points[w] - pu, seg) / len2
+                                if s <= 0 || s >= 1 || linalg.length(points[w] - (pu + seg * s)) >= tol { continue }
+                                append(&on, struct{s: f32, w: int}{s, w})
+                            }
+                        }
+                    }
+                }
             }
             for i in 1 ..< len(on) {
                 j: int = i
