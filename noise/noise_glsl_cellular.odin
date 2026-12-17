@@ -37,7 +37,9 @@ float nzCellMeasure(int fn, float mp, float o[4], int dims) {
 }
 void nzCellSearch(vec4 q, int dims, uint seeded, float jitter, bool sized, float sizeStep, int fn, float mp, int mode, int valueIndex,
         out float dist[4], out uint vh[4], out vec4 cell) {
-    uint shifts[4] = dims == 2 ? uint[4](0u, 21u, 0u, 0u) : (dims == 3 ? uint[4](0u, 11u, 22u, 0u) : uint[4](0u, 8u, 16u, 24u));
+    // (a ternary on arrays is not allowed in WebGL)
+    uint shifts[4] = uint[4](0u, 8u, 16u, 24u);
+    if (dims == 2) { shifts = uint[4](0u, 21u, 0u, 0u); } else if (dims == 3) { shifts = uint[4](0u, 11u, 22u, 0u); }
     int maskBits = dims == 2 ? 0x7ff : (dims == 3 ? 0x3ff : 0xff);
     uint mask = uint(maskBits);
     float half_ = float(maskBits) / 2.0;
@@ -49,7 +51,7 @@ void nzCellSearch(vec4 q, int dims, uint seeded, float jitter, bool sized, float
         if (mode == 0) { bf[a] -= q[a]; }
     }
     for (int i = 0; i < 4; i++) { dist[i] = 3.0e38; vh[i] = 0u; }
-    float nearest = 3.40282347e38;
+    float nearest = 3.0e38;
     cell = vec4(0.0);
     int cells = dims == 2 ? 9 : (dims == 3 ? 27 : 81);
     for (int k = 0; k < cells; k++) {
