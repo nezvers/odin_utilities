@@ -32,6 +32,8 @@ hit, got := bsp2d.BspRaycast(&tree, origin, direction, 100)
 | `BspRaycast` | first solid entered: `Hit{t, point, normal}`; a ray from inside hits at 0 |
 | `BspLineOfSight` | nothing solid between two points |
 | `BspCircleBlocked` | a circle touches a solid (may also report a near miss past the end of a wall's line, never the opposite) |
+| `BspCircleSweep` | the first contact of a circle moving by `delta`: fraction of the move, the touching point and the wall normal (exact for faces and ends of the stored walls) |
+| `BspCircleSlide` | move a circle by `delta` and slide along the walls it meets (a few iterations), keeps a small skin off the wall |
 | `BspVisit` | every wall piece near to far from a viewpoint, or far to near for the painter's order |
 | `BspWallCount`, `BspNodeCount`, `WallNormal` | sizes and the unit front normal |
 
@@ -48,5 +50,5 @@ hit, got := bsp2d.BspRaycast(&tree, origin, direction, 100)
 ## Known limits
 - Static: a change of the level is a new build. Overlapping solids give a wrong tree.
 - The splitter is chosen among up to 24 candidates (few cuts, even sides): not an optimal tree.
-- Walls are lines, not thick: no sweeps of shapes beyond `BspCircleBlocked`, no portals, no point-in-leaf numbering.
+- Only circles sweep (`BspCircleSweep`, `BspCircleSlide`): no box sweeps, no portals, no point-in-leaf numbering. A sweep visits every node whose line is within the radius of the path and tests its walls exactly.
 - A ray exactly through a corner of two walls is decided by the rounding.

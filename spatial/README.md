@@ -19,8 +19,8 @@ One folder for everything that answers "what is near, inside or hit" in space. I
 | [geometry3d](geometry3d/README.md) | the shapes in 3D: closest points, overlaps, ray casts, penetration | done |
 | [octree](octree/README.md) | loose octree for 3D boxes, immediate and retained (add, move, remove): box, point, sphere, frustum queries, first ray hit, nearest | done |
 | [grid_collision3d](grid_collision3d/README.md) | the grid collision map in 3D: box queries, ray casts through the grid, move and slide | done |
-| [bsp2d](bsp2d/README.md) | BSP tree for 2D walls: point in solid, ray cast, line of sight, near to far walk | done |
-| [bsp3d](bsp3d/README.md) | the same with triangles and planes | done |
+| [bsp2d](bsp2d/README.md) | BSP tree for 2D walls: point in solid, ray cast, line of sight, circle sweep and slide, near to far walk | done |
+| [bsp3d](bsp3d/README.md) | the same with triangles and planes, with sphere sweep and slide | done |
 
 Which structure when: a uniform grid (`grid_collision2d`, `grid_collision3d`) is the fastest for roughly uniform scenes whose cell size you can tune and gives move and slide; the trees (`quadtree`, `octree`) need no cell size and cope with mixed sizes and densities (the quadtree also has a retained and a chunked world); the BSP trees (`bsp2d`, `bsp3d`) are for static walls and meshes: point in solid, ray cast and line of sight against a whole level.
 

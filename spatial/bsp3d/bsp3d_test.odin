@@ -5,6 +5,7 @@ import "core:math"
 import "core:math/linalg"
 import "core:math/rand"
 import "core:testing"
+import gm "../geometry3d"
 
 // The library builds for the web, `core:testing` does not: the tests live here.
 
@@ -216,4 +217,102 @@ test_visit_goes_near_to_far :: proc(t: ^testing.T) {
     defer free(back)
     BspVisit(tree, {-5, 1, 1}, back, collect, true)
     testing.expect(t, back.n == v.n && back.list[0].a.x > 9, "back to front starts at the far side")
+}
+
+@(test)
+test_a_sphere_sweep_meets_a_face_an_edge_and_a_corner :: proc(t: ^testing.T) {
+    tree: ^Tree = new(Tree)
+    defer free(tree)
+    scratch: [12 * SCRATCH_PER_TRIANGLE + 64]Triangle
+    tris: [12]Triangle
+    boxTriangles(tris[:], 0, {4, -2, -2}, {6, 2, 2})
+    testing.expect(t, BspBuild(tree, tris[:], scratch[:]), "builds")
+    h, ok := BspSphereSweep(tree, {0, 0, 0}, 1, {10, 0, 0})
+    testing.expect(t, ok && math.abs(h.t - 0.3) < 1e-4 && h.normal == vec3{-1, 0, 0} && math.abs(h.point.x - 4) < 1e-4, "the face: the centre stops one radius before it")
+    _, ok = BspSphereSweep(tree, {0, 0, 0}, 1, {2, 0, 0})
+    testing.expect(t, !ok, "too short to reach")
+    _, ok = BspSphereSweep(tree, {0, 4, 0}, 1, {10, 0, 0})
+    testing.expect(t, !ok, "passes above, 2 clear of the top")
+    // the top edge at (4, 2): a sphere flying along x at height 2.5 with radius 1 skims it; at 3.2 it clears it
+    _, ok = BspSphereSweep(tree, {0, 2.5, 0}, 1, {10, 0, 0})
+    testing.expect(t, ok, "the edge is touched")
+    _, ok = BspSphereSweep(tree, {0, 3.2, 0}, 1, {10, 0, 0})
+    testing.expect(t, !ok, "the edge is cleared")
+    // the corner (4, 2, 2): the contact lies on it, the normal points from it to the centre
+    start: vec3 = {0, 3, 3}
+    h, ok = BspSphereSweep(tree, start, 1.5, {10, 0, 0})
+    centre_at: vec3 = start + vec3{10, 0, 0} * h.t
+    testing.expect(t, ok && near(h.point, {4, 2, 2}) && math.abs(linalg.length(centre_at - h.point) - 1.5) < 1e-3, "the corner: the centre is one radius from it")
+    // inside a solid and overlapping
+    h, ok = BspSphereSweep(tree, {5, 0, 0}, 0.5, {10, 0, 0})
+    testing.expect(t, ok && h.t == 0 && h.normal == vec3{}, "inside a solid")
+    h, ok = BspSphereSweep(tree, {3.5, 0, 0}, 1, {5, 0, 0})
+    testing.expect(t, ok && h.t == 0 && h.normal == vec3{-1, 0, 0}, "touching and moving in")
+    _, ok = BspSphereSweep(tree, {3.5, 0, 0}, 1, {-5, 0, 0})
+    testing.expect(t, !ok, "touching and moving away")
+}
+
+near :: proc(a, b: vec3, tolerance: f32 = 1e-3) -> bool {
+    return linalg.length(a - b) <= tolerance
+}
+
+// The first contact found by walking the path in small steps and testing the sphere against the boxes: the sweep must agree to within a step
+@(test)
+test_sphere_sweeps_match_stepping :: proc(t: ^testing.T) {
+    tree: ^Tree = new(Tree)
+    defer free(tree)
+    scratch: [48 * 12 * SCRATCH_PER_TRIANGLE + 64]Triangle
+    STEPS :: 1000
+    for seed in 1 ..= 3 {
+        scene: Scene = makeScene(u64(seed))
+        testing.expect(t, BspBuild(tree, scene.triangles[:scene.count * 12], scratch[:]), "builds")
+        r: rand.Default_Random_State
+        context.random_generator = rand.default_random_generator(&r)
+        rand.reset(u64(seed) + 500)
+        for _ in 0 ..< 300 {
+            centre: vec3 = {rand.float32() * 50 - 5, rand.float32() * 40 - 5, rand.float32() * 50 - 5}
+            radius: f32 = 0.3 + rand.float32() * 1.2
+            delta: vec3 = {rand.float32() * 24 - 12, rand.float32() * 24 - 12, rand.float32() * 24 - 12}
+            overlaps :: proc(scene: ^Scene, c: vec3, r: f32) -> bool {
+                for b in scene.boxes[:scene.count] {
+                    if gm.OverlapsSphereBox({c, r}, {{b[0], b[1], b[2]}, {b[3], b[4], b[5]}}) { return true }
+                }
+                return false
+            }
+            if overlaps(&scene, centre, radius) { continue }
+            first: int = -1
+            for k in 1 ..= STEPS {
+                if overlaps(&scene, centre + delta * (f32(k) / STEPS), radius) { first = k; break }
+            }
+            h, ok := BspSphereSweep(tree, centre, radius, delta)
+            if first < 0 {
+                // a graze between two steps may be found by the sweep: it must then be a hair of a touch
+                testing.expect(t, !ok || h.t > 0, "no hit by stepping")
+            } else {
+                testing.expect(t, ok, "hit by stepping")
+                // the sweep is the exact time, stepping the first step that overlaps: the exact time lies in the step before it
+                if ok { testing.expectf(t, h.t <= f32(first) / STEPS + 1e-4 && h.t >= f32(first - 1) / STEPS - 3e-3, "time %v, stepping %v", h.t, f32(first) / STEPS) }
+            }
+        }
+    }
+}
+
+@(test)
+test_a_slide_follows_a_wall_and_a_corner_and_never_enters :: proc(t: ^testing.T) {
+    tree: ^Tree = new(Tree)
+    defer free(tree)
+    scratch: [12 * SCRATCH_PER_TRIANGLE + 64]Triangle
+    tris: [12]Triangle
+    boxTriangles(tris[:], 0, {4, -20, -20}, {6, 20, 20})                // a wall across x
+    testing.expect(t, BspBuild(tree, tris[:], scratch[:]), "builds")
+    position, hit := BspSphereSlide(tree, {0, 0, 0}, 1, {10, 0, 5})
+    testing.expect(t, hit && math.abs(position.x - 3) < 0.01 && math.abs(position.z - 5) < 0.01, "stops at the wall and keeps the part along it")
+    // a long walk against the wall does not get through
+    boxTriangles(tris[:], 0, {4, -300, -300}, {6, 300, 300})
+    testing.expect(t, BspBuild(tree, tris[:], scratch[:]), "builds again")
+    position = {0, 0, 0}
+    for _ in 0 ..< 200 {
+        position, _ = BspSphereSlide(tree, position, 1, {0.7, 0.1, 0.4})
+        testing.expectf(t, position.x < 3.01 && !BspSphereBlocked(tree, position, 0.99), "never inside: %v", position)
+    }
 }
