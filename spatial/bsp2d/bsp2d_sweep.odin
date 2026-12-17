@@ -15,6 +15,9 @@ SLIDE_SKIN :: f32(1e-3)
 BspCircleSweep :: proc(tree: ^Bsp2($S, $N), centre: Vec2, radius: f32, delta: Vec2) -> (hit: Hit, ok: bool) {
     if BspPointSolid(tree, centre) { return {0, centre, {}}, true }
     sweep: Sweep = {centre = centre, radius = radius, delta = delta, best = 2}
+    end: Vec2 = centre + delta
+    sweep.lo = {min(centre.x, end.x) - radius, min(centre.y, end.y) - radius}
+    sweep.hi = {max(centre.x, end.x) + radius, max(centre.y, end.y) + radius}
     sweepNode(tree, tree.root, &sweep)
     if sweep.best > 1 { return {}, false }
     return {sweep.best, sweep.point, sweep.normal}, true
@@ -43,6 +46,7 @@ Sweep :: struct {
     centre: Vec2,
     radius: f32,
     delta:  Vec2,
+    lo, hi: Vec2,        // the box around the circle anywhere on its way
     best:   f32,         // the fraction of the best contact, 2 for none
     point:  Vec2,
     normal: Vec2,
@@ -57,6 +61,7 @@ dot :: proc(a, b: Vec2) -> f32 {
 sweepNode :: proc(tree: ^Bsp2($S, $N), ref: i32, sweep: ^Sweep) {
     if ref < 0 { return }
     node: ^Node = &tree.nodes[ref]
+    if sweep.hi.x < node.lo.x - 1e-3 || sweep.lo.x > node.hi.x + 1e-3 || sweep.hi.y < node.lo.y - 1e-3 || sweep.lo.y > node.hi.y + 1e-3 { return }
     d1: f32 = planeDistance(tree, node, sweep.centre)
     d2: f32 = planeDistance(tree, node, sweep.centre + sweep.delta)
     low, high: f32 = min(d1, d2), max(d1, d2)
@@ -75,6 +80,8 @@ sweepOffer :: proc(sweep: ^Sweep, fraction: f32, point, normal: Vec2) {
 
 @(private)
 sweepWall :: proc(w: Wall, sweep: ^Sweep) {
+    // the box of the whole path against the wall's box: most pieces of a node the path came near are far from it
+    if sweep.hi.x < min(w.a.x, w.b.x) - 1e-4 || sweep.lo.x > max(w.a.x, w.b.x) + 1e-4 || sweep.hi.y < min(w.a.y, w.b.y) - 1e-4 || sweep.lo.y > max(w.a.y, w.b.y) + 1e-4 { return }
     edge: Vec2 = w.b - w.a
     edge_length2: f32 = dot(edge, edge)
     u: f32 = clamp(dot(sweep.centre - w.a, edge) / edge_length2, 0, 1)

@@ -28,6 +28,7 @@ Node :: struct {
     count: i32,
     front: i32,
     back:  i32,
+    lo, hi: Vec2,        // the box around every wall piece of this node and below: the sweeps skip a subtree their path cannot reach
 }
 
 // S = stored wall pieces (the input walls plus the pieces the cuts make), N = nodes. Size N like S; a level of W walls takes about 1.3 W pieces.
@@ -249,6 +250,19 @@ buildNode :: proc(tree: ^Bsp2($S, $N), scratch: []Wall, from, to, free: int, fro
     back_ref := buildNode(tree, scratch, free + front_count, next_free, next_free, false) or_return
     tree.nodes[index].front = front_ref
     tree.nodes[index].back = back_ref
+    lo: Vec2 = {max(f32), max(f32)}
+    hi: Vec2 = {-max(f32), -max(f32)}
+    for i in tree.nodes[index].first ..< tree.nodes[index].first + tree.nodes[index].count {
+        w: Wall = tree.walls[i]
+        lo = {min(lo.x, w.a.x, w.b.x), min(lo.y, w.a.y, w.b.y)}
+        hi = {max(hi.x, w.a.x, w.b.x), max(hi.y, w.a.y, w.b.y)}
+    }
+    for child in ([2]i32{front_ref, back_ref}) {
+        if child < 0 { continue }
+        lo = {min(lo.x, tree.nodes[child].lo.x), min(lo.y, tree.nodes[child].lo.y)}
+        hi = {max(hi.x, tree.nodes[child].hi.x), max(hi.y, tree.nodes[child].hi.y)}
+    }
+    tree.nodes[index].lo, tree.nodes[index].hi = lo, hi
     return index, true
 }
 

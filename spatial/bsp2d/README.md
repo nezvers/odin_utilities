@@ -39,13 +39,15 @@ hit, got := bsp2d.BspRaycast(&tree, origin, direction, 100)
 
 ## Measured
 
-`odin run tool/bench -o:speed`, 20000 queries on a field of boxes (point tests against a loop over the boxes, rays of length 60 against a loop over the walls):
+`odin run tool/bench -o:speed`, 20000 queries on a field of boxes (point tests against a loop over the boxes, rays of length 60 against a loop over the walls, circle sweeps of radius 0.5 along 4 units, which have no loop to compare with):
 
-| Boxes | Pieces | Build | Points tree / loop | Rays tree / loop |
-|---|---|---|---|---|
-| 64 | 268 | 0.11 ms | 1.96 / 5.09 ms | 4.90 / 9.86 ms |
-| 1,024 | 4,285 | 2.1 ms | 3.20 / 65.6 ms | 7.45 / 140.6 ms |
-| 4,096 | 17,491 | 10.0 ms | 3.84 / 258.9 ms | 8.01 / 555.7 ms |
+| Boxes | Pieces | Build | Points tree / loop | Rays tree / loop | Circle sweeps |
+|---|---|---|---|---|---|
+| 64 | 268 | 0.10 ms | 1.95 / 5.1 ms | 4.9 / 9.9 ms | 4.6 ms |
+| 1,024 | 4,319 | 1.5 ms | 3.1 / 65.2 ms | 7.3 / 141 ms | 7.2 ms |
+| 4,096 | 17,334 | 6.4 ms | 3.8 / 257 ms | 7.9 / 557 ms | 8.6 ms |
+
+Every node stores the box around the wall pieces of its subtree; a circle sweep skips a subtree and a piece that the box around its whole path cannot reach (4,096 boxes: 9.8 to 8.6 ms for 20,000 sweeps, a smaller gain than in 3D, the 2D walk is already short; the rest of a sweep is the random direction and the point test of the bench itself).
 
 ## Known limits
 - Static: a change of the level is a new build. Overlapping solids give a wrong tree.
