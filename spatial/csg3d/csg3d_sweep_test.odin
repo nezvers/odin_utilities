@@ -324,3 +324,34 @@ test_box_sweeps_in_a_union_touch_at_the_exact_distance :: proc(t: ^testing.T) {
     }
     testing.expect(t, stopped > 40, "many sweeps stopped")
 }
+
+// Through subtractions and intersections: when `BoxBound` says exact, its point lies on the solid (within 3e-4 of the field's surface) at that distance from the box, and no random point of the
+// solid is nearer; when it says lower bound, no random point of the solid is nearer either
+@(test)
+test_box_bound_through_carvings_is_exact_when_it_says_so :: proc(t: ^testing.T) {
+    buffer: [32]Node
+    csg: Csg
+    CsgInit(&csg, buffer[:])
+    root: i32 = makeScene(&csg)
+    r: rand.Default_Random_State
+    context.random_generator = rand.default_random_generator(&r)
+    rand.reset(63)
+    solid: [dynamic]vec3
+    defer delete(solid)
+    for len(solid) < 6000 {
+        p: vec3 = {rand.float32() * 40 - 20, rand.float32() * 40 - 20, rand.float32() * 40 - 20}
+        if CsgContains(&csg, root, p) { append(&solid, p) }
+    }
+    exact_count: int
+    for _ in 0 ..< 300 {
+        o: vec3 = {rand.float32() * 30 - 15, rand.float32() * 30 - 15, rand.float32() * 30 - 15}
+        box: gm.Obb = turned(o, {0.3 + rand.float32() * 0.6, 0.3 + rand.float32() * 0.6, 0.3 + rand.float32() * 0.6}, rand.float32() * 3)
+        d, exact, q := boxBound(&csg, root, box)
+        for p in solid { if d > 0 { testing.expectf(t, boxDistanceSigned(box, p) >= d - 1e-3, "a solid point is nearer (%v) than the bound %v", boxDistanceSigned(box, p), d) } }
+        if !exact || d <= 0 { continue }
+        exact_count += 1
+        testing.expectf(t, abs(CsgDistance(&csg, root, q)) < 3e-4, "the point is %v from the surface", CsgDistance(&csg, root, q))
+        testing.expectf(t, abs(boxDistanceSigned(box, q) - d) < 1e-3, "the point is %v from the box, the distance %v", boxDistanceSigned(box, q), d)
+    }
+    testing.expectf(t, exact_count > 100, "most boxes get an exact distance: %d", exact_count)
+}
