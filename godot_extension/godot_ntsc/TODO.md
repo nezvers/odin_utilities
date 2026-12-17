@@ -15,7 +15,7 @@
 - [ ] (low) Accurate codec: more than three generations (a pass chain each), stretched lost blocks (needs the source above the run), and what needs state: keyframes, datamosh, added motion and the buffer (fast tier for now); the rate control counts samples (an exact count was not built: 4 times the samples changed nothing, so the residual of 0.7 to 2.3 on the limit cases is not the sampling)
 - [ ] (low) Camera and compression in the screen shader and Compatibility renderer: what is left needs passes through viewports (grain and sharpening with the fast codec (tried: sharpening made it worse, see AGENTS); the grain, the sharpening, the smear and the noise reduction of the plain camera and of the accurate tier are done)
 - [x] A timing case with the one chip sensor grain on (2026-12-17, `TIMING screen camera (sensor N with grain)`: PC webcam 1.05 ms, camcorder 2.60 ms; Deck 0.97 and 4.48 ms)
-- [ ] (low) The camcorder's grain costs 4.5 ms a frame on the Deck (20 reads a fetch, each with its own noise): fewer reads for the grain or a cheaper reconstruction
+- [ ] (low) The camcorder's grain costs 4.5 ms a frame on the Deck (20 reads a fetch, each with its own noise): tried 2026-12-17: a lighter hash for the photosites kept the strength (6.18, 4.95) and changed no time (2.5 to 2.8 ms on the PC, noise 0.2), so the hash is not the cost; what is left is the 20 dependent reads' arithmetic or the register use of the two noise lines: try a different structure, or fewer taps if the colour blotches survive
 - [ ] (low) Grain with the fast codec in the screen shader (the sharpening there made the picture worse, so it may stay out)
 - [ ] (low) Build and try the extension on macOS and ARM64
 - [x] The camera stage on the GPU (compositor only)
