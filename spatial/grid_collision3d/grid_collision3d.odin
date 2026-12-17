@@ -7,7 +7,7 @@ import "core:math"
 import hm "core:container/handle_map"
 import gm "../geometry3d"
 
-Handle :: hm.Handle32
+Handle :: hm.Handle64
 HandleNone :Handle: {}
 
 vec3 :: gm.vec3

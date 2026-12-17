@@ -10,11 +10,10 @@ import oc "../.."
 import gc "../../../grid_collision3d"
 
 BOXES_MAX :: 100_000
-GRID_BOXES_MAX :: 60_000   // a Handle32 has a 16 bit index: the grid's handle map holds 65 535 colliders at most
 Tree :: oc.Octree(BOXES_MAX, 262_144)
 
 // The same scenes in a uniform grid of cells 3 wide (the width of the query boxes): 32 cells a side cover the biggest scene
-Grid :: gc.GridMap(32, 32, 32, 16, GRID_BOXES_MAX + 1)
+Grid :: gc.GridMap(32, 32, 32, 16, BOXES_MAX + 1)
 
 boxes: [BOXES_MAX]gm.Box
 tree: Tree
@@ -67,7 +66,7 @@ main :: proc() {
         }
         ray_loop_ms: f64 = time.duration_milliseconds(time.tick_since(started))
         if tree_hits != loop_hits { fmt.printfln("MISMATCH ray hits: tree %d, loop %d", tree_hits, loop_hits) }
-        if count <= GRID_BOXES_MAX { gridTimes(count, extent, queries[:], rays[:], tree_total, tree_hits) } else { fmt.printfln("%7d boxes: grid: not run, more colliders than its handles can index", count) }
+        gridTimes(count, extent, queries[:], rays[:], tree_total, tree_hits)
         fmt.printfln("%7d boxes: build %6.2f ms | %d box queries: tree %7.2f ms, loop %8.2f ms | %d rays: tree %7.2f ms, loop (stops at any hit) %8.2f ms", count, build_ms, QUERIES, tree_ms, loop_ms, QUERIES, ray_tree_ms, ray_loop_ms)
     }
 }

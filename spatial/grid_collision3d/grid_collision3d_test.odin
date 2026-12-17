@@ -186,3 +186,23 @@ test_push_out_takes_the_shortest_way :: proc(t: ^testing.T) {
     testing.expect(t, !hit, "touching")
     testing.expect(t, BoxContainsPoint({{0, 0, 0}, {1, 1, 1}}, {0, 0, 0}) && !BoxContainsPoint({{0, 0, 0}, {1, 1, 1}}, {1, 0, 0}), "min inclusive, max exclusive")
 }
+
+@(test)
+test_more_colliders_than_a_16_bit_index_holds :: proc(t: ^testing.T) {
+    big: ^GridMap(40, 40, 40, 8, 70_000) = new(GridMap(40, 40, 40, 8, 70_000))
+    defer free(big)
+    GridMapInit(big, {0, 0, 0}, {2, 2, 2})
+    last: Handle
+    for i in 0 ..< 69_000 {
+        // one small collider in each cell, about one in a cell: 64 000 cells, so the first cells get a second one
+        c: vec3 = {f32(i % 40) * 2 + 1, f32((i / 40) % 40) * 2 + 1, f32(i / 1600 % 40) * 2 + 1}
+        ok: bool
+        last, ok = GridMapAdd(big, gm.BoxFromCentre(c, {0.2, 0.2, 0.2}))
+        testing.expect(t, ok, "added")
+        if !ok { return }
+    }
+    testing.expect(t, GridMapLen(big) == 69_000, "all there")
+    out: [4]Handle
+    testing.expect(t, GridMapQuery(big, gm.BoxFromCentre({1, 1, 1}, {0.1, 0.1, 0.1}), out[:]) >= 1, "found")
+    testing.expect(t, GridMapRemove(big, last), "the last one is valid")
+}
