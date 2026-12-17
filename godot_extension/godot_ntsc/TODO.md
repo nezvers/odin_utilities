@@ -16,7 +16,7 @@
 - [ ] (low) Camera and compression in the screen shader and Compatibility renderer: what is left needs passes through viewports (grain and sharpening with the fast codec (tried: sharpening made it worse, see AGENTS); the grain, the sharpening, the smear and the noise reduction of the plain camera and of the accurate tier are done)
 - [x] A timing case with the one chip sensor grain on (2026-12-17, `TIMING screen camera (sensor N with grain)`: PC webcam 1.05 ms, camcorder 2.60 ms; Deck 0.97 and 4.48 ms)
 - [ ] (low) The camcorder's grain costs 4.5 ms a frame on the Deck (20 reads a fetch, each with its own noise): tried 2026-12-17: a lighter hash for the photosites kept the strength (6.18, 4.95) and changed no time (2.5 to 2.8 ms on the PC, noise 0.2), so the hash is not the cost; what is left is the 20 dependent reads' arithmetic or the register use of the two noise lines: try a different structure, or fewer taps if the colour blotches survive
-- [x] Grain with the fast codec in the screen shader (2026-12-17, luma only, 2.3 against the exact 2.4, 1.3, 2.5; sharpening stays out). Open: the colour grain under the fast codec (low)
+- [x] Grain with the fast codec in the screen shader (2026-12-17, luma only, 2.3 against the exact 2.4, 1.3, 2.5; sharpening stays out). The colour grain under it too (`GRAIN_CHROMA`)
 - [ ] (low) Build and try the extension on macOS and ARM64
 - [x] The camera stage on the GPU (compositor only)
 - [x] (low) The camera's colour mosaic and grain of a one chip sensor and its woven and blended interlaced fields in the compositor
