@@ -13,7 +13,7 @@ ai_messaging: peer_to_peer web_file_server
 web_file_server: web_build peer_to_peer browser_extension
 web_build: web_file_server browser_extension
 browser_extension: web_build web_file_server
-tilemap: sprite_animation atlas_packer grid_collision_map quadtree
+tilemap: sprite_animation atlas_packer spatial
 sprite_animation: tilemap atlas_packer
 property_tween: timer event_signals game_math
 timer: property_tween event_signals
@@ -22,6 +22,5 @@ game_math: property_tween timer
 scene_prefabs: event_signals binary_serialization
 binary_serialization: scene_prefabs save_file
 save_file: binary_serialization scene_prefabs
-box2d_physics: grid_collision_map geometry2d
-grid_collision_map: tilemap box2d_physics geometry2d quadtree
-quadtree: grid_collision_map tilemap
+box2d_physics: spatial
+spatial: tilemap box2d_physics

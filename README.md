@@ -48,7 +48,7 @@ odin run tool/ci                         # the newest GitHub workflow runs
     - ✅ viewport scaling
 - ✅ Drag'n'Drop `odin run drag_drop/demo_raylib`
 - ✅ [FPS Controller][fps_controller] `odin run first_person_controller/demo_raylib -out:fps_controller/demo.exe`
-- ❎ Geometry2D `odin run geometry2d/demo_raylib`
+- ❎ Geometry2D `odin run spatial/geometry2d/demo_raylib`
     - ✅ shapes [point, line, circle, rectangle, triangle, ray]
     - ✅ overlap
     - ✅ contains
@@ -77,10 +77,10 @@ odin run tool/ci                         # the newest GitHub workflow runs
 - ✅ Fake LAN (play LAN games over the internet, forwards the game ports over p2p) `odin run virtual_lan/demo_raylib`
 - ✅ File browser (open/save dialog, desktop and web) `odin run file_browser/demo_raylib`
 - ✅ Font (vector fonts from outlines) `odin run vector_font/demo_raylib`
-- ✅ Grid collision map `odin run grid_collision_map/demo_raylib`
+- ✅ Grid collision 2D `odin run spatial/grid_collision2d/demo_raylib`
 - ✅ Hot reload `odin run hot_reload/demo_raylib`
 - ✅ OpenFX (video effect plug-ins, NTSC) `odin run openfx/demo_raylib`
-- ✅ Quadtree `odin run quadtree/demo_raylib`
+- ✅ Quadtree `odin run spatial/quadtree/demo_raylib`
 - ✅ Reports `odin run reports/demo_raylib`
 - ✅ Scene `odin run scene_prefabs/demo_karl2d`
 - ✅ Signal `odin run event_signals/demo_raylib`
