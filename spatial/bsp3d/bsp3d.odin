@@ -23,8 +23,11 @@ EPSILON :: f32(1e-4)
 // A list longer than this is judged by about this many of its triangles when a splitter is chosen
 SPLITTER_SAMPLE :: 256
 
-// A triangle with a smaller normal than this (twice its area) is dropped by the build
-MIN_AREA2 :: f32(1e-8)
+// A triangle with a smaller normal than this (the square of twice its area: a cross product shorter than 1e-6) is dropped by the build. It was 1e-8, which dropped the small triangles
+// around the bore of a boolean and left holes in the stored surface (found with a closedness check); small triangles are kept now and only never chosen as a splitter while a larger
+// candidate exists, because the plane of a tiny triangle is mostly rounding.
+MIN_AREA2 :: f32(1e-12)
+SPLITTER_MIN_AREA2 :: f32(1e-8)
 
 // The scratch holds the list being cut and the lists of every level below it: this many triangles per input triangle, plus some
 SCRATCH_PER_TRIANGLE :: 12
@@ -212,8 +215,17 @@ chooseSplitter :: proc(list: []Triangle) -> int {
     stride: int = max(1, len(list) / SPLITTER_SAMPLE)
     best: int
     best_score: int = max(int)
+    big: bool
+    for c in 0 ..< candidates {
+        t: Triangle = list[c * len(list) / candidates]
+        if linalg.length2(linalg.cross(t.b - t.a, t.c - t.a)) >= SPLITTER_MIN_AREA2 { big = true; break }
+    }
     for c in 0 ..< candidates {
         index: int = c * len(list) / candidates
+        if big {
+            t: Triangle = list[index]
+            if linalg.length2(linalg.cross(t.b - t.a, t.c - t.a)) < SPLITTER_MIN_AREA2 { continue }
+        }
         n: vec3 = gm.TriangleNormal(list[index])
         dist: f32 = linalg.dot(n, list[index].a)
         front, back, cuts: int
