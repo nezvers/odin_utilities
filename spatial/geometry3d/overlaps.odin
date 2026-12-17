@@ -94,3 +94,70 @@ OverlapsLineBox :: proc(l: Line, b: Box) -> bool {
     _, hit := RaycastBox({l.a, (l.b - l.a) / length}, b, length)
     return hit
 }
+
+// A capsule touches a convex shape when some point of its segment is within the radius of it: a sphere (the radius) is swept along the segment, which is exact and also
+// catches a segment that passes through the shape between its two ends
+OverlapsCapsuleBox :: proc(c: Capsule, b: Box) -> bool {
+    if DistanceBoxPoint2(b, c.a) <= square(c.radius) || DistanceBoxPoint2(b, c.b) <= square(c.radius) { return true }
+    _, ok := SweepSphereBox({c.a, c.radius}, c.b - c.a, b)
+    return ok
+}
+
+OverlapsCapsuleObb :: proc(c: Capsule, o: Obb) -> bool {
+    return OverlapsCapsuleBox({ObbToLocal(o, c.a), ObbToLocal(o, c.b), c.radius}, obbLocalBox(o))
+}
+
+OverlapsCapsuleTriangle :: proc(c: Capsule, t: Triangle) -> bool {
+    if DistanceTrianglePoint(t, c.a) <= c.radius || DistanceTrianglePoint(t, c.b) <= c.radius { return true }
+    _, ok := SweepSphereTriangle({c.a, c.radius}, c.b - c.a, t)
+    return ok
+}
+
+// The segment is within the radius of the plane, or its ends are on different sides
+OverlapsCapsulePlane :: proc(c: Capsule, p: Plane) -> bool {
+    da: f32 = PlaneDistance(p, c.a)
+    db: f32 = PlaneDistance(p, c.b)
+    return math.abs(da) <= c.radius || math.abs(db) <= c.radius || (da < 0) != (db < 0)
+}
+
+// The separating axis test (touching counts): the two normals, the nine pairs of edges and, for triangles in one plane, the in plane normals of the edges
+OverlapsTriangleTriangle :: proc(a, b: Triangle) -> bool {
+    ea: [3]vec3 = {a.b - a.a, a.c - a.b, a.a - a.c}
+    eb: [3]vec3 = {b.b - b.a, b.c - b.b, b.a - b.c}
+    na: vec3 = linalg.cross(ea[0], ea[1])
+    nb: vec3 = linalg.cross(eb[0], eb[1])
+    va: [3]vec3 = {a.a, a.b, a.c}
+    vb: [3]vec3 = {b.a, b.b, b.c}
+    axes: [17]vec3
+    count: int
+    axes[count] = na
+    count += 1
+    axes[count] = nb
+    count += 1
+    for i in 0 ..< 3 {
+        for j in 0 ..< 3 {
+            axes[count] = linalg.cross(ea[i], eb[j])
+            count += 1
+        }
+        axes[count] = linalg.cross(na, ea[i])
+        count += 1
+        axes[count] = linalg.cross(nb, eb[i])
+        count += 1
+    }
+    for k in 0 ..< count {
+        axis: vec3 = axes[k]
+        length2: f32 = linalg.dot(axis, axis)
+        if length2 < 1e-12 { continue }
+        axis /= math.sqrt(length2)
+        low_a, high_a: f32 = math.F32_MAX, -math.F32_MAX
+        low_b, high_b: f32 = math.F32_MAX, -math.F32_MAX
+        for i in 0 ..< 3 {
+            pa: f32 = linalg.dot(axis, va[i])
+            pb: f32 = linalg.dot(axis, vb[i])
+            low_a, high_a = min(low_a, pa), max(high_a, pa)
+            low_b, high_b = min(low_b, pb), max(high_b, pb)
+        }
+        if high_a < low_b || high_b < low_a { return false }
+    }
+    return true
+}
