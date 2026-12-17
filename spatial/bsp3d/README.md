@@ -36,6 +36,7 @@ hit, got := bsp3d.BspRaycast(&tree, origin, direction, 100)
 | `BspSphereSlide` | move a sphere by `delta` and slide along what it meets (a few iterations), keeps a small skin off the surface |
 | `BspBoxSweep`, `BspBoxSlide` | the same for a box, axis aligned or turned (`geometry3d.Obb`, it does not turn on the way): tested with `geometry3d.SweepObbTriangle`; the slide returns how far the box moved |
 | `BspCapsuleSweep`, `BspCapsuleSlide` | the same for a capsule (segment `a` to `b` and a radius, a character): tested with `geometry3d.SweepCapsuleTriangle`; the slide returns how far the capsule moved |
+| `BspClipTriangle` | cut a triangle by the tree and give each piece with its region (outside, inside, on a stored face facing the same or the other way): the block of a boolean of meshes (`csg3d.CsgMesh`) |
 | `BspVisit` | every triangle piece near to far from a viewpoint, or far to near for the painter's order |
 | `BspTriangleCount`, `BspNodeCount` | sizes |
 
