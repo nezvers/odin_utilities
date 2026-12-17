@@ -245,9 +245,16 @@ buildNode :: proc(tree: ^Bsp2($S, $N), scratch: []Wall, from, to, free: int, fro
             back_at += 1
         }
     }
-    next_free: int = free + front_count + back_count
-    front_ref := buildNode(tree, scratch, free, free + front_count, next_free, true) or_return
-    back_ref := buildNode(tree, scratch, free + front_count, next_free, next_free, false) or_return
+    // the list of this node is used up (what lies on its plane is stored): when the two new lists are no longer than it they move down over it, so a level costs nothing and a chain
+    // of single cuts (a convex mesh) takes memory of the order of the list, not of its square. A level that grows keeps its lists above, where the siblings are not touched.
+    total: int = front_count + back_count
+    list_from, next_free: int = free, free + total
+    if total <= to - from {
+        copy(scratch[from:from + total], scratch[free:free + total])
+        list_from, next_free = from, free
+    }
+    front_ref := buildNode(tree, scratch, list_from, list_from + front_count, next_free, true) or_return
+    back_ref := buildNode(tree, scratch, list_from + front_count, list_from + total, next_free, false) or_return
     tree.nodes[index].front = front_ref
     tree.nodes[index].back = back_ref
     lo: Vec2 = {max(f32), max(f32)}

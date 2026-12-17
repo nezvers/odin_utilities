@@ -101,6 +101,15 @@ coverage :: proc(tree: ^Bsp3($S, $N), node: ^Node, t: Triangle) -> (covered: Pie
     return
 }
 
+// In a proc of its own: the piece lists are big, and a deep tree must not carry them in every frame of its recursion
+@(private)
+clipCoplanar :: proc(tree: ^Bsp3($S, $N), node: ^Node, t: Triangle, user: rawptr, emit: BspClipProc) {
+    covered, open := coverage(tree, node, t)
+    region: Region = .SAME if linalg.dot(normalOf(t), node.normal) > 0 else .OPPOSITE
+    for k in 0 ..< covered.count { emit(user, covered.list[k], region) }
+    for k in 0 ..< open.count { clipNode(tree, node.front, open.list[k], user, emit) }
+}
+
 @(private)
 clipNode :: proc(tree: ^Bsp3($S, $N), ref: i32, t: Triangle, user: rawptr, emit: BspClipProc) {
     if ref == LEAF_EMPTY { emit(user, t, .OUTSIDE); return }
@@ -111,10 +120,7 @@ clipNode :: proc(tree: ^Bsp3($S, $N), ref: i32, t: Triangle, user: rawptr, emit:
     s2: int = side(planeDistance(node, t.c))
     if s0 == 0 && s1 == 0 && s2 == 0 {
         // on the node's plane: what the stored faces cover coincides with the surface, the rest is open space that the tree decides by the side in front (nothing is between the sides there)
-        covered, open := coverage(tree, node, t)
-        region: Region = .SAME if linalg.dot(normalOf(t), node.normal) > 0 else .OPPOSITE
-        for k in 0 ..< covered.count { emit(user, covered.list[k], region) }
-        for k in 0 ..< open.count { clipNode(tree, node.front, open.list[k], user, emit) }
+        clipCoplanar(tree, node, t, user, emit)
         return
     }
     kind, fronts, nf, backs, nb := classify(t, node.normal, node.distance)
