@@ -27,7 +27,7 @@ tree: noise.Noise
 options: Options
 preset: int
 dropdown_open: bool
-source: [32768]u8
+source: [65536]u8
 cpu, gpu: [SIZE * SIZE]f32
 pixels: [SIZE * SIZE * 4]u8
 cpu_texture, gpu_texture: kit.Texture
@@ -72,7 +72,7 @@ render :: proc(ctx: ^kit.Context) {
         note = "this tree has a node without GLSL"
     } else if GpuRender != nil {
         started = time.tick_now()
-        has_gpu = GpuRender(text, SIZE, SIZE, {0, 0}, {0.5, 0.5}, 1337, gpu[:])
+        has_gpu = GpuRender(text, SIZE, SIZE, {0, 0}, {0.5, 0.5}, 1337, gpu[:], {0, 0})
         gpu_ms = f32(time.duration_milliseconds(time.tick_since(started)))
         if has_gpu {
             for i in 0 ..< SIZE * SIZE { difference = max(difference, abs(cpu[i] - gpu[i])) }
