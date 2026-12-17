@@ -169,8 +169,10 @@ vec3 ntsc_cam_weave(vec2 at) {
 #define NTSC_RAW(at) ntsc_cam_alias_with(at, true)
 #endif
 
-#ifdef NTSC_CAM_ALIAS
-// the meter looks at the picture the way the capture picture would average it: a grid of 3 x 3 points on the aliased picture would hit the extremes of a busy one and meter another exposure
+#if defined(NTSC_CAM_ALIAS) || defined(NTSC_CAM_MOSAIC) || defined(NTSC_CAM_LINES)
+// the meter looks at the picture the way the capture picture would average it: a grid of 3 x 3 points on the aliased picture would hit the extremes of a busy one and meter another exposure.
+// A one chip sensor takes this way too: its colour reads (up to twenty a point) times nine points of the grid made the grain's low light gain cost 3 ms a frame on the handheld, and the mean brightness
+// that the meter wants is the same with or without the sensor's filters
 #define NTSC_METER(at) textureLod(source_texture, at, max(0.0, log2(float(textureSize(source_texture, 0).x) / max(1.0, ntsc_cam_c(0)))) ).rgb
 #else
 #define NTSC_METER(at) NTSC_RAW(at)
