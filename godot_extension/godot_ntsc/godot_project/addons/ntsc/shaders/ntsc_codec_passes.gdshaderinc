@@ -264,15 +264,20 @@ vec3 ntsc_pass_rgb(vec2 pixel_) {
 
 // A lost block that is not written keeps what the texture held: the picture of the frame before (`cdc[2].w` says it is the first frame: nothing is held yet)
 #ifdef NTSC_LOSS
-bool ntsc_x_lost(ivec2 pixel) {
+// The map of lost blocks holds 1 + the block row the stretch comes from (the top of the run of lost blocks) for the stretched concealment, else 1 + the block's own row
+float ntsc_x_lost_value(ivec2 pixel) {
 	int n = int(NTSC_C(1));
 	int side = int(NTSC_C(10));
 	int cols = int(NTSC_C(9));
 	if (pixel.x < 0 || pixel.y < 0 || cols <= 0) {
-		return false;
+		return 0.0;
 	}
 	ivec2 block = pixel / side;
-	return NTSC_C(68 + 3 * n * n + block.y * cols + block.x) > 0.0;
+	return NTSC_C(68 + 3 * n * n + block.y * cols + block.x);
+}
+
+bool ntsc_x_lost(ivec2 pixel) {
+	return ntsc_x_lost_value(pixel) > 0.0;
 }
 #endif
 
@@ -477,7 +482,19 @@ vec4 ntsc_pass(vec2 pixel) {
 #ifdef NTSC_PASS_COLUMNS
 	if (ntsc_x_lost(ivec2(pixel))) {
 		int shows = int(NTSC_C(8));
-		if (shows == 0 && cdc[2].w < 0.5) {
+		if (shows == 3) {
+			// stretched: the row of the picture just above the run of lost blocks goes down over it; a run that starts at the top keeps the picture before, one that
+			// starts at the first block row takes the last row of that block row from this picture (the exact effect takes it from the picture before)
+			int side = int(NTSC_C(10));
+			int top = int(ntsc_x_lost_value(ivec2(pixel))) - 1;
+			if (top > 0) {
+				return vec4(ntsc_pass_rgb(vec2(pixel.x, float(top * side - 1) + 0.5)), 1.0);
+			} else if (int(pixel.y) / side > 0) {
+				return vec4(ntsc_pass_rgb(vec2(pixel.x, float(side - 1) + 0.5)), 1.0);
+			} else if (cdc[2].w < 0.5) {
+				return vec4(0.0);
+			}
+		} else if (shows == 0 && cdc[2].w < 0.5) {
 			return vec4(0.0);
 		} else if (shows == 1) {
 			return vec4(ntsc_x_rgb(vec3(0.5, 0.0, 0.0)), 1.0);

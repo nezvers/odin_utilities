@@ -578,7 +578,7 @@ func _run(picture: Image) -> void:
 		_screen.visible = true
 		var shaded := await _grab()
 		shaded.save_png(_out + part[0] + "_screen.png")
-		if not _compositing and ["blocks", "camera_blocks", "blocks_4_dv_blocky", "deblocked_8", "generations_2", "lost_last", "lost_gray", "bit_errors", "bit_errors_with_loss", "blocks_16_deblocked", "downscaled_fine", "downscaled", "fixed_bitrate", "fixed_plain", "bitrate_45", "bitrate_35", "bitrate_middle", "bitrate_starved", "both_limits"].has(part[0]):
+		if not _compositing and ["blocks", "camera_blocks", "blocks_4_dv_blocky", "deblocked_8", "generations_2", "lost_last", "lost_gray", "lost_stretched", "bit_errors", "bit_errors_with_loss", "blocks_16_deblocked", "downscaled_fine", "downscaled", "fixed_bitrate", "fixed_plain", "bitrate_45", "bitrate_35", "bitrate_middle", "bitrate_starved", "both_limits"].has(part[0]):
 			# the accurate codec: a source texture, the pass of its own
 			var copy := Image.new()
 			copy.copy_from(plain)
