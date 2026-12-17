@@ -332,3 +332,21 @@ test_merge_small_scratch_and_full_output :: proc(t: ^testing.T) {
     count, ok2 = CsgMeshMerge(a.mesh.triangles[:], 1e-4, pts[:], ints2[:], out[:])
     testing.expectf(t, ok2 && count == 12, "a box stays 12 triangles: %d", count)
 }
+
+// A plate with a round bore and a square window: the top and the bottom are faces with holes
+@(test)
+test_merging_faces_with_holes :: proc(t: ^testing.T) {
+    plate: Solid = makeSolid(boxOf({0, 0, 0}, {3, 0.5, 3}))
+    bore: Solid = makeSolid(cylinder({-1, 0, 0}, 0.8, 1, 12, {}))
+    window: Solid = makeSolid(boxOf({1.4, 0, 0.6}, {0.7, 1, 1.1}))
+    defer { freeSolid(&plate); freeSolid(&bore); freeSolid(&window) }
+    for s in ([]^Solid{&plate, &bore, &window}) { build(t, s) }
+    drilled: Solid = combine(t, &plate, &bore, .DIFFERENCE, "plate 1")
+    defer freeSolid(&drilled)
+    cut: Solid = combine(t, &drilled, &window, .DIFFERENCE, "plate 2")
+    defer freeSolid(&cut)
+    before, after := mergeChecked(t, &cut, "plate")
+    testing.expectf(t, after * 10 <= before * 5, "the plate loses half: %d -> %d", before, after)
+    // plate: 2 faces with two holes (12 + 4 corners and the outline: about 24 each), the sides: 4 + 24 + 8 -> well under a hundred
+    testing.expectf(t, after < 100, "the plate is a small mesh: %d", after)
+}

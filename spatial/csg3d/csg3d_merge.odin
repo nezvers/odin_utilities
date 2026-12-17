@@ -20,6 +20,8 @@ MERGE_INTS_EXTRA :: 256
 LOOP_MAX :: 256
 @(private="file")
 SPLITS_MAX :: 16
+@(private="file")
+LOOPS_MAX :: 16
 
 // The size of the `ints` scratch for a mesh of `count` triangles.
 MergeIntsNeeded :: proc(count: int) -> int {
@@ -140,12 +142,11 @@ Split :: struct {
     w: i32,
 }
 
-// The outline `lp` (k corners, in the winding of the group) as triangles: straight-through corners dropped, then ears cut.
+// Drop the corners of an outline that lie on the line between their neighbours; the new count, or false for a spike or a collapsed outline.
 @(private="file")
-cutLoop :: proc(m: ^Merge, lp: ^[LOOP_MAX]i32, k_in: int, gn: vec3, area: f32) -> GroupResult {
+dropStraight :: proc(m: ^Merge, lp: ^[LOOP_MAX]i32, k_in: int) -> (k: int, ok: bool) {
     tol: f32 = m.tol
-    flat: f32 = tol * tol * 0.1
-    k: int = k_in
+    k = k_in
     changed: bool = true
     for changed && k >= 3 {
         changed = false
@@ -154,9 +155,9 @@ cutLoop :: proc(m: ^Merge, lp: ^[LOOP_MAX]i32, k_in: int, gn: vec3, area: f32) -
             p, v, n: vec3 = m.points[lp[(i + k - 1) % k]], m.points[lp[i]], m.points[lp[(i + 1) % k]]
             e1, e2: vec3 = v - p, n - v
             base: f32 = linalg.length(n - p)
-            if base < tol { return .FALLBACK }
+            if base < tol { return 0, false }
             if linalg.length(linalg.cross(e1, e2)) / base < tol {
-                if linalg.dot(e1, e2) < 0 { return .FALLBACK }
+                if linalg.dot(e1, e2) < 0 { return 0, false }
                 for j in i ..< k - 1 { lp[j] = lp[j + 1] }
                 k -= 1
                 changed = true
@@ -165,6 +166,15 @@ cutLoop :: proc(m: ^Merge, lp: ^[LOOP_MAX]i32, k_in: int, gn: vec3, area: f32) -
             }
         }
     }
+    return k, k >= 3
+}
+
+// The outline `lp` (k corners, in the winding of the group, bridges to holes included) as triangles by ear clipping; `area` is what the triangles must add up to.
+@(private="file")
+cutLoop :: proc(m: ^Merge, lp: ^[LOOP_MAX]i32, k_in: int, gn: vec3, area: f32) -> GroupResult {
+    tol: f32 = m.tol
+    flat: f32 = tol * tol * 0.1
+    k: int = k_in
     if k < 3 { return .FALLBACK }
     emitted: f32
     for k > 3 {
@@ -287,6 +297,10 @@ mergeGroup :: proc(m: ^Merge, members: []i32) -> GroupResult {
     for e in 1 ..< nb { if boundary[e].x == boundary[e - 1].x { return .FALLBACK } }
     flags: []i32 = m.flags[:nb]
     for e in 0 ..< nb { flags[e] = 0 }
+    all: [LOOP_MAX]i32
+    starts, counts: [LOOPS_MAX]int
+    areas: [LOOPS_MAX]f32
+    nl, total: int
     for s in 0 ..< nb {
         if flags[s] != 0 { continue }
         lp: [LOOP_MAX]i32
@@ -306,12 +320,144 @@ mergeGroup :: proc(m: ^Merge, members: []i32) -> GroupResult {
         sum: vec3
         for c in 0 ..< k { sum += linalg.cross(m.points[lp[c]], m.points[lp[(c + 1) % k]]) }
         area: f32 = 0.5 * linalg.dot(sum, gn)
-        // a negative outline is a hole: not handled
-        if area <= tol * tol { return .FALLBACK }
-        result: GroupResult = cutLoop(m, &lp, k, gn, area)
+        if abs(area) <= tol * tol { return .FALLBACK }
+        ok: bool
+        k, ok = dropStraight(m, &lp, k)
+        if !ok || nl >= LOOPS_MAX || total + k > LOOP_MAX { return .FALLBACK }
+        starts[nl], counts[nl], areas[nl] = total, k, area
+        for c in 0 ..< k { all[total + c] = lp[c] }
+        total += k
+        nl += 1
+    }
+    // a basis of the plane, turning the same way as the group normal, for the bridge tests
+    axis_u: vec3 = linalg.normalize(linalg.cross(gn, vec3{1, 0, 0} if abs(gn.x) < 0.9 else vec3{0, 1, 0}))
+    plane: Plane2 = {m.points, axis_u, linalg.cross(gn, axis_u)}
+    for o in 0 ..< nl {
+        if areas[o] <= 0 { continue }
+        comb: [LOOP_MAX]i32
+        kc: int = counts[o]
+        for c in 0 ..< kc { comb[c] = all[starts[o] + c] }
+        area: f32 = areas[o]
+        // the holes of this outline: the ones whose smallest containing outline it is
+        hole_list: [LOOPS_MAX]int
+        nh: int
+        for h in 0 ..< nl {
+            if areas[h] >= 0 { continue }
+            owner: int = -1
+            for q in 0 ..< nl {
+                if areas[q] <= 0 { continue }
+                if inside2(&plane, all[starts[q]:starts[q] + counts[q]], all[starts[h]]) && (owner < 0 || areas[q] < areas[owner]) { owner = q }
+            }
+            if owner < 0 { return .FALLBACK }
+            if owner == o { hole_list[nh] = h; nh += 1 }
+        }
+        for hi in 0 ..< nh {
+            h: int = hole_list[hi]
+            hole: []i32 = all[starts[h]:starts[h] + counts[h]]
+            // the shortest bridge from a corner of the hole to a corner of the outline that crosses no edge and stays inside
+            best: f32 = max(f32)
+            bj, bi: int = -1, -1
+            for j in 0 ..< len(hole) {
+                for ci in 0 ..< kc {
+                    d: f32 = linalg.length(m.points[hole[j]] - m.points[comb[ci]])
+                    if d >= best { continue }
+                    if !bridgeFree(&plane, m.tol, comb[:kc], hole, all[:], starts[:], counts[:], areas[:], nl, hole[j], comb[ci]) { continue }
+                    best, bj, bi = d, j, ci
+                }
+            }
+            if bj < 0 || kc + len(hole) + 2 > LOOP_MAX { return .FALLBACK }
+            // outline up to the bridge, around the hole from its corner and back to it, the bridge again, the rest of the outline
+            joined: [LOOP_MAX]i32
+            n: int
+            for ci in 0 ..= bi { joined[n] = comb[ci]; n += 1 }
+            for j in 0 ..< len(hole) { joined[n] = hole[(bj + j) % len(hole)]; n += 1 }
+            joined[n] = hole[bj]
+            n += 1
+            for ci in bi ..< kc { joined[n] = comb[ci]; n += 1 }
+            comb = joined
+            kc = n
+            area += areas[h]
+        }
+        result: GroupResult = cutLoop(m, &comb, kc, gn, area)
         if result != .OK { return result }
     }
     return .OK
+}
+
+// The plane of a group as two axes (u x v is the group normal), to ask 2D questions about outlines
+@(private="file")
+Plane2 :: struct {
+    points: []vec3,
+    u, v:   vec3,
+}
+
+@(private="file")
+at2 :: proc(pl: ^Plane2, id: i32) -> [2]f32 {
+    p: vec3 = pl.points[id]
+    return {linalg.dot(p, pl.u), linalg.dot(p, pl.v)}
+}
+
+// Even-odd test of the point `id` against the outline `poly`
+@(private="file")
+inside2 :: proc(pl: ^Plane2, poly: []i32, id: i32) -> bool {
+    p: [2]f32 = at2(pl, id)
+    result: bool
+    for i in 0 ..< len(poly) {
+        a, b: [2]f32 = at2(pl, poly[i]), at2(pl, poly[(i + 1) % len(poly)])
+        if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x { result = !result }
+    }
+    return result
+}
+
+@(private="file")
+cross2 :: proc(o, a, b: [2]f32) -> f32 {
+    return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x)
+}
+
+// Does the segment p..q run into the edge c..d (a proper crossing), or through the corner c?
+@(private="file")
+meets :: proc(pl: ^Plane2, tol: f32, p, q, c, d: i32) -> bool {
+    if p == c || p == d || q == c || q == d { return false }
+    a, b, e, f: [2]f32 = at2(pl, p), at2(pl, q), at2(pl, c), at2(pl, d)
+    o1, o2, o3, o4: f32 = cross2(a, b, e), cross2(a, b, f), cross2(e, f, a), cross2(e, f, b)
+    if o1 * o2 < 0 && o3 * o4 < 0 { return true }
+    // a corner of the other edge on the segment
+    length: f32 = linalg.length(b - a)
+    if length == 0 { return false }
+    s: f32 = linalg.dot(e - a, b - a) / (length * length)
+    return s > 0 && s < 1 && abs(o1) / length < tol
+}
+
+@(private="file")
+bridgeFree :: proc(pl: ^Plane2, tol: f32, comb, hole: []i32, all: []i32, starts, counts: []int, areas: []f32, nl: int, from, to: i32) -> bool {
+    for i in 0 ..< len(comb) {
+        if meets(pl, tol, from, to, comb[i], comb[(i + 1) % len(comb)]) { return false }
+    }
+    for h in 0 ..< nl {
+        if areas[h] >= 0 { continue }
+        ring: []i32 = all[starts[h]:starts[h] + counts[h]]
+        for i in 0 ..< len(ring) {
+            if meets(pl, tol, from, to, ring[i], ring[(i + 1) % len(ring)]) { return false }
+        }
+    }
+    // inside the outline, not inside a hole: a chord across a notch crosses no edge but lies outside
+    return midpointInside(pl, comb, hole, from, to)
+}
+
+// The middle of from..to lies inside the outline `comb` and outside the hole being bridged
+@(private="file")
+midpointInside :: proc(pl: ^Plane2, comb, hole: []i32, from, to: i32) -> bool {
+    a, b: [2]f32 = at2(pl, from), at2(pl, to)
+    mid: [2]f32 = (a + b) / 2
+    inRing :: proc(pl: ^Plane2, ring: []i32, p: [2]f32) -> bool {
+        result: bool
+        for i in 0 ..< len(ring) {
+            c, d: [2]f32 = at2(pl, ring[i]), at2(pl, ring[(i + 1) % len(ring)])
+            if (c.y > p.y) != (d.y > p.y) && p.x < (d.x - c.x) * (p.y - c.y) / (d.y - c.y) + c.x { result = !result }
+        }
+        return result
+    }
+    return inRing(pl, comb, mid) && !inRing(pl, hole, mid)
 }
 
 // Merge the coplanar fragments of `triangles` (a boolean's output, or any closed mesh) into `out`; `tolerance` is the distance within which corners are one and a surface is flat
