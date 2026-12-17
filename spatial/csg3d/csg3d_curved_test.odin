@@ -350,3 +350,33 @@ test_merging_faces_with_holes :: proc(t: ^testing.T) {
     // plate: 2 faces with two holes (12 + 4 corners and the outline: about 24 each), the sides: 4 + 24 + 8 -> well under a hundred
     testing.expectf(t, after < 100, "the plate is a small mesh: %d", after)
 }
+
+// A plate with a square window, and in the window a separate block with a bore, in the same planes: the top face is an outline, a hole, an island inside the hole and a hole
+// inside the island, so the hole of the island is inside two outlines and must go to the smaller one
+@(test)
+test_merging_an_island_in_a_hole :: proc(t: ^testing.T) {
+    plate: Solid = makeSolid(boxOf({0, 0, 0}, {4, 0.5, 4}))
+    window: Solid = makeSolid(boxOf({0, 0, 0}, {2.5, 1, 2.5}))
+    block: Solid = makeSolid(boxOf({0, 0, 0}, {1.5, 0.5, 1.5}))
+    bore: Solid = makeSolid(cylinder({0.1, 0, 0}, 0.7, 1, 10, {}))
+    defer { freeSolid(&plate); freeSolid(&window); freeSolid(&block); freeSolid(&bore) }
+    for s in ([]^Solid{&plate, &window, &block, &bore}) { build(t, s) }
+    frame: Solid = combine(t, &plate, &window, .DIFFERENCE, "frame")
+    island: Solid = combine(t, &block, &bore, .DIFFERENCE, "island")
+    defer { freeSolid(&frame); freeSolid(&island) }
+    // the two parts side by side, not united: a boolean between them would cut every piece by the other's planes and fragment the faces too finely for the bridges
+    both: Solid = makeSolid({})
+    defer freeSolid(&both)
+    for tri in frame.mesh.triangles { append(&both.mesh.triangles, tri) }
+    for tri in island.mesh.triangles { append(&both.mesh.triangles, tri) }
+    build(t, &both)
+    before, after := mergeChecked(t, &both, "island")
+    testing.expectf(t, after * 10 <= before * 5, "the nested faces lose half: %d -> %d", before, after)
+    // the frame: 2 faces of 8 triangles, 8 sides; the island: 2 faces around a 10-gon, about 20 each, 4 outer + 20 bore sides
+    testing.expectf(t, after < 130, "the mesh is small: %d", after)
+    // and the island is really there: solid beside the bore, empty in the bore and in the window ring
+    testing.expect(t, bsp.BspPointSolid(both.tree, {1.2, 0, 1.2}), "the island is solid beside the bore")
+    testing.expect(t, !bsp.BspPointSolid(both.tree, {0.1, 0, 0}), "the bore is empty")
+    testing.expect(t, !bsp.BspPointSolid(both.tree, {2.0, 0, 0}), "the gap between island and frame is empty")
+    testing.expect(t, bsp.BspPointSolid(both.tree, {3.2, 0, 0}), "the frame is solid")
+}
