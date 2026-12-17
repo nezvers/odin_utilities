@@ -116,4 +116,6 @@ script: []kit.Step = {
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return cpu_texture != {} }, "the CPU image is drawn"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !has_gpu || difference < 0.01 }, "the GPU agrees with the CPU"),
+    // a shader that Karl2D (a window or a page) could not compile sets has_draw back to false when it is drawn
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return GpuDraw == nil || has_draw }, "the shader compiled and draws"),
 }
