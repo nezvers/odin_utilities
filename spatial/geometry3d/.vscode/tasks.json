@@ -74,6 +74,12 @@
             "type": "shell",
             "command": "odin check . -no-entry-point -strict-style -vet",
             "group": "test"
+        },
+        {
+            "label": "Run Geometry3D Bench",
+            "type": "shell",
+            "command": "odin run tool/bench -strict-style -vet -o:speed",
+            "group": "test"
         }
     ]
 }

@@ -46,9 +46,18 @@ sweepContact :: proc(delta: vec3, fraction: f32, at: vec3, point: vec3) -> (hit:
     return {max(fraction, 0), point, normal}, true
 }
 
+// Can the mover's box, swept along `delta`, reach the still shape's box at all: the cheap reject before the rays (most pairs a broad phase hands over do not touch). The margin keeps a
+// contact that rounding puts a hair outside of the box from being lost.
+@(private = "package")
+sweepMayMeet :: proc(moving: Box, delta: vec3, still: Box) -> bool {
+    swept: Box = BoxMerge(moving, {moving.min + delta, moving.max + delta})
+    return OverlapsBoxBox(swept, BoxGrow(still, 1e-4))
+}
+
 SweepSphereSphere :: proc(s: Sphere, delta: vec3, other: Sphere) -> (hit: SweepHit, ok: bool) {
     direction, length, moving := sweepDirection(delta)
     if !moving { return }
+    if !sweepMayMeet(SphereBounds(s), delta, SphereBounds(other)) { return }
     if h, got, done := sweepStart(s.centre, s.radius, ClosestSpherePoint(other, s.centre), delta); done { return h, got }
     r, found := RaycastSphere({s.centre, direction}, {other.centre, other.radius + s.radius}, length)
     if !found { return }
@@ -59,6 +68,7 @@ SweepSphereSphere :: proc(s: Sphere, delta: vec3, other: Sphere) -> (hit: SweepH
 SweepSphereCapsule :: proc(s: Sphere, delta: vec3, c: Capsule) -> (hit: SweepHit, ok: bool) {
     direction, length, moving := sweepDirection(delta)
     if !moving { return }
+    if !sweepMayMeet(SphereBounds(s), delta, CapsuleBounds(c)) { return }
     if h, got, done := sweepStart(s.centre, s.radius, ClosestCapsulePoint(c, s.centre), delta); done { return h, got }
     r, found := RaycastCapsule({s.centre, direction}, {c.a, c.b, c.radius + s.radius}, length)
     if !found { return }
@@ -90,6 +100,7 @@ SweepSpherePlane :: proc(s: Sphere, delta: vec3, p: Plane) -> (hit: SweepHit, ok
 SweepSphereBox :: proc(s: Sphere, delta: vec3, b: Box) -> (hit: SweepHit, ok: bool) {
     direction, length, moving := sweepDirection(delta)
     if !moving { return }
+    if !sweepMayMeet(SphereBounds(s), delta, b) { return }
     if h, got, done := sweepStart(s.centre, s.radius, ClosestBoxPoint(b, s.centre), delta); done { return h, got }
     r, found := RaycastBox({s.centre, direction}, BoxGrow(b, s.radius), length)
     if !found { return }
@@ -118,6 +129,7 @@ SweepSphereBox :: proc(s: Sphere, delta: vec3, b: Box) -> (hit: SweepHit, ok: bo
 SweepSphereTriangle :: proc(s: Sphere, delta: vec3, tri: Triangle) -> (hit: SweepHit, ok: bool) {
     direction, length, moving := sweepDirection(delta)
     if !moving { return }
+    if !sweepMayMeet(SphereBounds(s), delta, TriangleBounds(tri)) { return }
     if h, got, done := sweepStart(s.centre, s.radius, ClosestTrianglePoint(tri, s.centre), delta); done {
         result: SweepHit = h
         if got && result.normal == {} {

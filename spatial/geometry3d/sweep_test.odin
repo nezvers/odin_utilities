@@ -414,3 +414,117 @@ test_a_capsule_lands_on_a_box_and_stops_in_contact :: proc(t: ^testing.T) {
     h, ok = SweepCapsuleBox(resting, {0, -1, 0}, b)
     testing.expect(t, ok && h.t == 0 && near(h.normal, {0, 1, 0}), "pressing in stops at once")
 }
+
+// Shapes that are moved by `delta * f`
+movedObb :: proc(o: Obb, delta: vec3, f: f32) -> Obb {
+    m: Obb = o
+    m.centre += delta * f
+    return m
+}
+
+movedTriangle :: proc(tri: Triangle, delta: vec3, f: f32) -> Triangle {
+    return {tri.a + delta * f, tri.b + delta * f, tri.c + delta * f}
+}
+
+// Steps the move and compares the first step that touches with the sweep (see checkCapsuleSweep); `touches(f)` says whether the mover at fraction f touches
+checkPolySweep :: proc(t: ^testing.T, delta: vec3, hit: SweepHit, ok: bool, touches: proc(f: f32, data: rawptr) -> bool, data: rawptr, label: string) -> bool {
+    STEPS :: 3000
+    if touches(0, data) { return false }
+    first: int = -1
+    for i in 1 ..= STEPS {
+        if touches(f32(i) / STEPS, data) {
+            first = i
+            break
+        }
+    }
+    if first >= 0 {
+        testing.expectf(t, ok, "%s: steps touch at %d but no hit", label, first)
+        if ok {
+            testing.expectf(t, hit.t * STEPS <= f32(first) + 0.01 && hit.t * STEPS >= f32(first) - 1.01, "%s: fraction %v, steps say %v", label, hit.t, f32(first) / STEPS)
+            testing.expectf(t, linalg.dot(hit.normal, delta) <= 1e-4, "%s: the normal faces the motion", label)
+        }
+        return ok
+    }
+    if ok {
+        // a graze the steps jumped over: something has to touch within a hair after the hit
+        near_hit: bool
+        for k in 0 ..= 20 { if touches(min(hit.t + f32(k) * 2e-4, 1), data) { near_hit = true } }
+        testing.expectf(t, near_hit, "%s: hit at %v but the steps never touch", label, hit.t)
+    }
+    return ok
+}
+
+PolyPair :: struct {
+    mover_obb:  Obb,
+    mover_tri:  Triangle,
+    still_obb:  Obb,
+    still_tri:  Triangle,
+    delta:      vec3,
+}
+
+@(test)
+test_oriented_box_and_triangle_sweeps_match_stepping :: proc(t: ^testing.T) {
+    r: rand.Default_Random_State
+    context.random_generator = rand.default_random_generator(&r)
+    rand.reset(81)
+    hits: [4]int
+    for _ in 0 ..< 500 {
+        pair: PolyPair = {
+            mover_obb = random_obb(5),
+            mover_tri = {random_vec(5), random_vec(5), random_vec(5)},
+            still_obb = random_obb(3),
+            still_tri = {random_vec(4), random_vec(4), random_vec(4)},
+            delta = random_vec(10),
+        }
+        pair.mover_obb.half *= 0.6
+        h, ok := SweepObbObb(pair.mover_obb, pair.delta, pair.still_obb)
+        if checkPolySweep(t, pair.delta, h, ok, proc(f: f32, d: rawptr) -> bool {
+            p: ^PolyPair = cast(^PolyPair)d
+            return OverlapsObbObb(movedObb(p.mover_obb, p.delta, f), p.still_obb)
+        }, &pair, "obb/obb") { hits[0] += 1 }
+
+        h, ok = SweepObbTriangle(pair.mover_obb, pair.delta, pair.still_tri)
+        if checkPolySweep(t, pair.delta, h, ok, proc(f: f32, d: rawptr) -> bool {
+            p: ^PolyPair = cast(^PolyPair)d
+            return OverlapsObbTriangle(movedObb(p.mover_obb, p.delta, f), p.still_tri)
+        }, &pair, "obb/triangle") { hits[1] += 1 }
+
+        h, ok = SweepTriangleObb(pair.mover_tri, pair.delta, pair.still_obb)
+        if checkPolySweep(t, pair.delta, h, ok, proc(f: f32, d: rawptr) -> bool {
+            p: ^PolyPair = cast(^PolyPair)d
+            return OverlapsObbTriangle(p.still_obb, movedTriangle(p.mover_tri, p.delta, f))
+        }, &pair, "triangle/obb") { hits[2] += 1 }
+
+        h, ok = SweepTriangleTriangle(pair.mover_tri, pair.delta, pair.still_tri)
+        if checkPolySweep(t, pair.delta, h, ok, proc(f: f32, d: rawptr) -> bool {
+            p: ^PolyPair = cast(^PolyPair)d
+            return OverlapsTriangleTriangle(movedTriangle(p.mover_tri, p.delta, f), p.still_tri)
+        }, &pair, "triangle/triangle") { hits[3] += 1 }
+    }
+    for count, i in hits { testing.expectf(t, count > 20, "pair %d was hit only %d times of 500", i, count) }
+}
+
+@(test)
+test_a_turned_box_lands_on_a_floor_and_a_triangle_on_a_box :: proc(t: ^testing.T) {
+    floor: Obb = ObbFromBox({{-10, -1, -10}, {10, 0, 10}})
+    // a cube turned 45 degrees about z rests on its corner: the lowest point is sqrt(2) below the centre
+    q: quaternion128 = linalg.quaternion_angle_axis_f32(math.PI / 4, {0, 0, 1})
+    cube: Obb = ObbFromQuaternion({0, 5, 0}, {1, 1, 1}, q)
+    h, ok := SweepObbObb(cube, {0, -10, 0}, floor)
+    testing.expect(t, ok && math.abs(h.t - (5 - math.SQRT_TWO) / 10) < 1e-4 && near(h.normal, {0, 1, 0}) && math.abs(h.point.y) < 1e-4, "lands on its corner")
+    // a triangle above a box, falling
+    tri: Triangle = {{-1, 3, -1}, {1, 3, -1}, {0, 3, 1}}
+    h, ok = SweepTriangleObb(tri, {0, -6, 0}, floor)
+    testing.expect(t, ok && math.abs(h.t - 0.5) < 1e-4 && near(h.normal, {0, 1, 0}), "triangle lands")
+    // resting: free along and away, stopped into
+    resting: Obb = ObbFromBox({{-1, 0, -1}, {1, 2, 1}})
+    _, ok = SweepObbObb(resting, {3, 0, 0}, floor)
+    testing.expect(t, !ok, "sliding along is free")
+    _, ok = SweepObbObb(resting, {0, 1, 0}, floor)
+    testing.expect(t, !ok, "leaving is free")
+    h, ok = SweepObbObb(resting, {0, -1, 0}, floor)
+    testing.expect(t, ok && h.t == 0 && near(h.normal, {0, 1, 0}), "pressing in stops at once")
+    // two triangles crossing: an edge through a face
+    h, ok = SweepTriangleTriangle({{-1, 2, 0}, {1, 2, 0}, {0, 2, 2}}, {0, -4, 0}, {{-2, 0, -1}, {2, 0, -1}, {0, 0, 3}})
+    testing.expect(t, ok && math.abs(h.t - 0.5) < 1e-4, "triangle on triangle")
+}
