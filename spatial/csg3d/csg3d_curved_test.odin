@@ -118,6 +118,7 @@ combine :: proc(t: ^testing.T, a, b: ^Solid, op: MeshOp, name: string) -> (r: So
     count, ok := CsgMesh(a.tree, b.tree, op, out)
     testing.expectf(t, ok, "%s: the buffer holds the result", name)
     testing.expectf(t, doubled(out[:count]) == 0, "%s: no surface is covered twice", name)
+    if count < 2500 { testing.expectf(t, openEdges(out[:count], 1e-3) == 0, "%s: the surface is closed (%d open edges)", name, openEdges(out[:count], 1e-3)) }
     r = makeSolid({})
     for i in 0 ..< count { append(&r.mesh.triangles, out[i]) }
     if count > 0 { build(t, &r) } else { r.tree.root = bsp.LEAF_EMPTY; r.tree.triangle_count, r.tree.node_count = 0, 0 }
