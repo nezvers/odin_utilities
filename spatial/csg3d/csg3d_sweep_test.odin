@@ -253,3 +253,74 @@ test_capsule_and_box_slides_stay_out_of_a_carved_solid :: proc(t: ^testing.T) {
     }
     testing.expect(t, slid > 80, "many slides met the solid")
 }
+
+// The exact distance of a turned box to each kind of leaf against the points of the box: no point is nearer than the distance (a lower bound), and the nearest of 9^3 points is within the spacing of it
+@(test)
+test_box_distance_to_every_primitive_matches_points :: proc(t: ^testing.T) {
+    buffer: [32]Node
+    csg: Csg
+    CsgInit(&csg, buffer[:])
+    leaves: [5]i32 = {
+        CsgSphere(&csg, {{0, 0, 0}, 1.5}),
+        CsgBox(&csg, {{-1, -1, -1}, {1, 1, 1}}),
+        CsgCapsule(&csg, {{-1, -2, 0.5}, {1, 2, 0}, 0.7}),
+        CsgObb(&csg, {{0, 0, 0}, {1.2, 0.6, 0.9}, {{0.8, 0.6, 0}, {-0.6, 0.8, 0}, {0, 0, 1}}}),
+        CsgPlane(&csg, {linalg.normalize(vec3{0.3, 1, 0.2}), 0.5}),
+    }
+    r: rand.Default_Random_State
+    context.random_generator = rand.default_random_generator(&r)
+    rand.reset(41)
+    for k in 0 ..< 400 {
+        half: vec3 = {0.2 + rand.float32() * 0.5, 0.2 + rand.float32() * 0.5, 0.2 + rand.float32() * 0.5}
+        box: gm.Obb = turned({rand.float32() * 8 - 4, rand.float32() * 8 - 4, rand.float32() * 8 - 4}, half, rand.float32() * 3)
+        leaf: i32 = leaves[k % 5]
+        distance, exact := BoxBound(&csg, leaf, box)
+        testing.expect(t, exact, "a leaf is exact")
+        nearest: f32 = max(f32)
+        for i in -4 ..= 4 {
+            for j in -4 ..= 4 {
+                for l in -4 ..= 4 {
+                    p: vec3 = box.centre + box.axes[0] * (half.x * f32(i) / 4) + box.axes[1] * (half.y * f32(j) / 4) + box.axes[2] * (half.z * f32(l) / 4)
+                    nearest = min(nearest, CsgDistance(&csg, leaf, p))
+                }
+            }
+        }
+        testing.expectf(t, distance <= nearest + 1e-3, "leaf %d: the bound %v is above a point at %v", k % 5, distance, nearest)
+        // sample spacing is a quarter of the half size at most (0.175 on the diagonal) and the nearest feature may fall between the samples
+        testing.expectf(t, distance >= nearest - 0.2, "leaf %d: the bound %v is far under the nearest point %v", k % 5, distance, nearest)
+    }
+}
+
+// In a union of leaves the box sweep touches at the true distance: where it stops the box is within 2e-4 of the solid, a little earlier it is clear, and the path to it never overlaps
+@(test)
+test_box_sweeps_in_a_union_touch_at_the_exact_distance :: proc(t: ^testing.T) {
+    buffer: [32]Node
+    csg: Csg
+    CsgInit(&csg, buffer[:])
+    root: i32 = unionScene(&csg)
+    r: rand.Default_Random_State
+    context.random_generator = rand.default_random_generator(&r)
+    rand.reset(52)
+    stopped: int
+    for _ in 0 ..< 200 {
+        o: vec3 = {rand.float32() * 24 - 12, rand.float32() * 14 - 4, rand.float32() * 24 - 12}
+        d: vec3 = linalg.normalize(vec3{rand.float32() * 2 - 1, rand.float32() * 2 - 1, rand.float32() * 2 - 1})
+        box: gm.Obb = turned(o, {0.3 + rand.float32() * 0.4, 0.3 + rand.float32() * 0.4, 0.3 + rand.float32() * 0.4}, rand.float32() * 3)
+        if start, _ := BoxBound(&csg, root, box); start <= 0.01 { continue }
+        hit, ok, _ := CsgBoxSweep(&csg, root, box, d * 14)
+        end: f32 = hit.t * 14 if ok else 14
+        for s: f32 = 0; s <= end; s += 0.05 {
+            at: gm.Obb = box
+            at.centre += d * s
+            clear, _ := BoxBound(&csg, root, at)
+            testing.expectf(t, clear > -1e-3, "the path overlaps at %v (distance %v)", s, clear)
+        }
+        if !ok { continue }
+        stopped += 1
+        at: gm.Obb = box
+        at.centre += d * end
+        touching, _ := BoxBound(&csg, root, at)
+        testing.expectf(t, abs(touching) < 2e-4 + 1e-4, "the box stops %v from the solid", touching)
+    }
+    testing.expect(t, stopped > 40, "many sweeps stopped")
+}
