@@ -50,9 +50,6 @@ godot_extension/godot_spacetimedb/arena_example
 godot_extension/godot_spacetimedb/godot_test
 godot_extension/template
 godot_extension/template/template_test
-grid_collision_map
-grid_collision_map/demo_common
-grid_collision_map/demo_karl2d
 icon_font
 immediate_ui
 immediate_ui/default_style
@@ -93,10 +90,6 @@ peer_to_peer/webrtc
 property_tween
 property_tween/demo_common
 property_tween/demo_karl2d
-quadtree
-quadtree/demo_common
-quadtree/demo_karl2d
-quadtree/kit
 reports
 reports/demo_common
 reports/demo_karl2d
@@ -127,6 +120,13 @@ spacetimedb/module/example/basic
 spacetimedb/module/example/rich
 spacetimedb/session
 spacetimedb/tunnel
+spatial/grid_collision2d
+spatial/grid_collision2d/demo_common
+spatial/grid_collision2d/demo_karl2d
+spatial/quadtree
+spatial/quadtree/demo_common
+spatial/quadtree/demo_karl2d
+spatial/quadtree/kit
 sprite_animation
 sprite_animation/demo_common
 sprite_animation/demo_karl2d

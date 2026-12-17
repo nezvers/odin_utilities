@@ -1,0 +1,24 @@
+# Spatial
+
+## Build and run
+
+Each piece is a package of its own with its own tests and demos. From this folder (`cd spatial`) or inside the piece's own folder:
+
+```sh
+odin test geometry2d -strict-style -vet
+odin run quadtree/demo_raylib
+```
+
+One folder for everything that answers "what is near, inside or hit" in space. Import only the piece you need; the pieces that depend on another say so below.
+
+| Piece | What it is | State |
+|---|---|---|
+| [geometry2d](geometry2d/README.md) | shapes (point, line, circle, rectangle, triangle, ray), overlaps, intersections, closest points, projection | done |
+| [quadtree](quadtree/README.md) | immediate, retained and chunked quadtrees with ray, radius and nearest queries | done |
+| [grid_collision2d](grid_collision2d/README.md) | grid collision map: movers against a tile grid | done |
+| geometry3d | the shapes in 3D | planned |
+| octree | the quadtree in 3D | planned |
+| grid_collision3d | the grid collision map in 3D | planned |
+| bsp2d, bsp3d | binary space partitioning | planned |
+
+Pieces keep their package names (`package quadtree`, imported as `import qt "../spatial/quadtree"`), so the names inside code did not change when the folders were merged; only `grid_collision_map` became `grid_collision2d`.
