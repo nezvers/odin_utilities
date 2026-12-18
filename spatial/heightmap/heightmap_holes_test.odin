@@ -203,3 +203,48 @@ test_the_rim_hangs_from_the_surface_and_stops_at_the_border :: proc(t: ^testing.
     _, west := HeightmapSphereSweep(&f.map_, {2, 10, 18}, 0.3, {-10, 0, 0})
     testing.expect(t, !west)
 }
+
+@(test)
+test_a_hole_with_a_floor_is_a_pit :: proc(t: ^testing.T) {
+    f: Fixture
+    setup(&f)
+    HeightmapSetFloor(&f.map_, 4)
+    testing.expect(t, f.map_.rim_depth == 4, "the floor raises the rim: a pit needs its walls")
+    HeightmapSetRim(&f.map_, 1)
+    testing.expect(t, f.map_.rim_depth == 4, "and the rim never goes under the floor")
+    // the height to stand on: the surface, the floor in the hole
+    h, ok := HeightmapFloorHeight(&f.map_, 10, 10)
+    testing.expect(t, ok && h == 10)
+    h, ok = HeightmapFloorHeight(&f.map_, 18, 18)
+    testing.expect(t, ok && h == 6, "the floor is 4 under the surface")
+    _, ok = HeightmapFloorHeight(&f.map_, -5, 18)
+    testing.expect(t, !ok)
+    // a ray down the pit hits the floor, facing up; a sweep lands on it
+    ray, hit := HeightmapRaycast(&f.map_, {{18, 20, 18}, {0, -1, 0}})
+    testing.expect(t, hit && abs(ray.point.y - 6) < 1e-4 && ray.normal.y > 0.99, "the ray ends on the floor")
+    sphere, landed := HeightmapSphereSweep(&f.map_, {18, 14, 18}, 0.5, {0, -20, 0})
+    testing.expectf(t, landed && abs(14 - 20 * sphere.t - 6.5) < 1e-3, "the sphere lands on the floor: %v", sphere)
+    capsule, stands := HeightmapCapsuleSweep(&f.map_, {18, 12, 18}, {18, 13.8, 18}, 0.4, {0, -20, 0})
+    testing.expect(t, stands && abs(12 - 20 * capsule.t - 6.4) < 1e-3)
+    // it cannot leave through the walls, and a slide along the floor stays on it
+    _, walled := HeightmapSphereSweep(&f.map_, {18, 8, 18}, 0.5, {-10, 0, 0})
+    testing.expect(t, walled, "the wall holds it")
+    position, _ := HeightmapSphereSlide(&f.map_, {16, 6.5, 18}, 0.5, {1.5, -1, 0})
+    testing.expect(t, abs(position.y - 6.5) < 1e-3 && position.x > 17, "sliding along the floor")
+    // under the floor is inside the ground, with or without a thickness; at the surface level outside the pit too
+    testing.expect(t, HeightmapSphereBlocked(&f.map_, {18, 5, 18}, 0.5), "a centre under the floor is blocked")
+    testing.expect(t, !HeightmapSphereBlocked(&f.map_, {18, 8, 18}, 0.5), "a centre in the pit is free")
+    // the coarse blocks and the contacts see the floor
+    blocks: [2 * 3 * 3]f32
+    HeightmapSetBlocks(&f.map_, blocks[:], 8)
+    ray, hit = HeightmapRaycast(&f.map_, {{18, 20, 18}, {0, -1, 0}})
+    testing.expect(t, hit && abs(ray.point.y - 6) < 1e-4)
+    c, touching := HeightmapSphereContact(&f.map_, {18, 6.3, 18}, 0.5)
+    testing.expect(t, touching && c.normal.y > 0.99 && abs(c.depth - 0.2) < 0.02)
+    // take the floor away: open again (the rim stays)
+    HeightmapSetFloor(&f.map_, 0)
+    _, ok = HeightmapFloorHeight(&f.map_, 18, 18)
+    testing.expect(t, !ok)
+    _, landed = HeightmapSphereSweep(&f.map_, {18, 14, 18}, 0.5, {0, -20, 0})
+    testing.expect(t, !landed)
+}

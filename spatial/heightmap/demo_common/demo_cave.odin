@@ -46,7 +46,9 @@ speed_y: f32
 on_ground: bool
 hole_open: bool
 rim_on: bool
+floor_on: bool
 RIM_DEPTH :: f32(8)
+FLOOR_DEPTH :: f32(8)
 camera: f32
 mouse_world: [2]f32
 ray_end: [2]f32
@@ -65,9 +67,16 @@ init :: proc(ctx: ^kit.Context) {
     hm.HeightmapSetThickness(&strip, THICKNESS)
     hm.HeightmapCutHole(&strip, HOLE_LOW, HOLE_HIGH)
     hole_open = true
-    rim_on = false
+    rim_on, floor_on = false, false
+    hm.HeightmapSetFloor(&strip, 0)
     hm.HeightmapSetRim(&strip, 0)
     restart()
+}
+
+// The rim and the floor of the hole from the two buttons (a floor needs walls as deep as itself: `HeightmapSetFloor` raises the rim, switching the floor off puts it back)
+applyGround :: proc() {
+    hm.HeightmapSetFloor(&strip, FLOOR_DEPTH if floor_on else 0)
+    strip.rim_depth = max(RIM_DEPTH if rim_on else 0, FLOOR_DEPTH if floor_on else 0)
 }
 
 restart :: proc() {
@@ -169,11 +178,20 @@ draw :: proc(ctx: ^kit.Context) {
         kit.DrawRect(ctx, {px, sy(surface), 2, THICKNESS * SCALE}, {86, 140, 72, 255})
         if in_room { kit.DrawRect(ctx, {px, sy(surface - THICKNESS), 2, (surface - THICKNESS - FLOOR_TOP) * SCALE}, AIR) }
     }
-    if rim_on && hole_open {
+    if floor_on && hole_open {
+        for px: f32 = 0; px < 1280; px += 2 {
+            world_x: f32 = camera + (px - 640) / SCALE
+            if hm.HeightmapHole(&strip, world_x, LANE) {
+                top, _ := hm.HeightmapHeight(&strip, world_x, LANE)
+                kit.DrawRect(ctx, {px, sy(top - FLOOR_DEPTH), 2, 4}, {60, 40, 30, 255})
+            }
+        }
+    }
+    if (rim_on || floor_on) && hole_open {
         // the walls of the hole: they hang from the surface at its two edges
         for edge in ([2]f32{HOLE_LOW.x, HOLE_HIGH.x}) {
             top, _ := hm.HeightmapHeight(&strip, edge, LANE)
-            kit.DrawRect(ctx, {sx(edge) - 2, sy(top), 4, RIM_DEPTH * SCALE}, {60, 40, 30, 255})
+            kit.DrawRect(ctx, {sx(edge) - 2, sy(top), 4, (RIM_DEPTH if rim_on else FLOOR_DEPTH) * SCALE}, {60, 40, 30, 255})
         }
     }
     for box in boxes {
@@ -196,7 +214,11 @@ draw :: proc(ctx: ^kit.Context) {
     if kit.Button(ctx, {180, 20, 120, 28}, "Restart") { restart() }
     if kit.Button(ctx, {310, 20, 150, 28}, "Rim wall: on" if rim_on else "Rim wall: off") {
         rim_on = !rim_on
-        hm.HeightmapSetRim(&strip, RIM_DEPTH if rim_on else 0)
+        applyGround()
+    }
+    if kit.Button(ctx, {470, 20, 150, 28}, "Floor: on" if floor_on else "Floor: off") {
+        floor_on = !floor_on
+        applyGround()
     }
 }
 
@@ -240,6 +262,19 @@ script: []kit.Step = {
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool { _, hit := hm.HeightmapSphereSweep(&strip, {108, 20, LANE}, 0.5, {-10, 0, 0}); return hit }, "with a rim the sphere meets the wall of the hole"),
     kit.Click({385, 34}),
+    kit.Wait(2),
+    // a floor makes the hole a pit: a sphere dropped into it stops on the floor instead of falling to the room
+    kit.Check(proc(ctx: ^kit.Context) -> bool { _, hit := hm.HeightmapSphereSweep(&strip, {108, 40, LANE}, 0.5, {0, -40, 0}); return !hit }, "without a floor a sphere falls through the hole"),
+    kit.Click({545, 34}),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        h, hit := hm.HeightmapSphereSweep(&strip, {108, 40, LANE}, 0.5, {0, -40, 0})
+        floor, ok := hm.HeightmapFloorHeight(&strip, 108, LANE)
+        // the floor slopes with the ground: the centre rests a radius over it, a little more on a slope
+        rest: f32 = 40 - 40 * h.t - floor
+        return hit && ok && rest > 0.45 && rest < 1.2
+    }, "with a floor it lands on it"),
+    kit.Click({545, 34}),
     kit.Wait(2),
     // the line up through the open hole goes out
     kit.Click({385, 34}),
