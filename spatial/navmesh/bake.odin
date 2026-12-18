@@ -50,10 +50,11 @@ BakeConfigDefault :: proc() -> BakeConfig {
 // A shape that is not walkable, projected onto the ground (Godot's ProjectedObstruction): `carve` cuts it out after the agent radius was applied, so a
 // door that is exactly as wide as the carve stays open; without it the area is eroded like any wall
 Obstruction :: struct {
-    outline:   []vec3, // a convex polygon, x and z count
+    outline:   []vec3, // a polygon (convex or not, not self crossing), x and z count
     elevation: f32,
     height:    f32,
     carve:     bool,
+    invert:    bool, // the area OUTSIDE the outline is the obstruction (the walkable outline of a level)
 }
 
 // The step the baker is on (Godot's NavMeshBakeState), written to `progress` when the caller gives one, so another thread or the next frame can show it
@@ -200,7 +201,7 @@ NavMeshBake :: proc(mesh: ^NavMesh, config: BakeConfig, triangles: []geo.Triangl
     // obstructions that the agent radius grows (everything but `carve`), before the erosion
     for o in obstructions {
         if !o.carve && len(o.outline) >= 3 {
-            compactMarkPolygon(&chf, o.outline, o.elevation, o.elevation + o.height, AREA_NULL)
+            compactMarkPolygon(&chf, o.outline, o.elevation, o.elevation + o.height, AREA_NULL, o.invert)
         }
     }
 
@@ -210,7 +211,7 @@ NavMeshBake :: proc(mesh: ^NavMesh, config: BakeConfig, triangles: []geo.Triangl
     }
     for o in obstructions {
         if o.carve && len(o.outline) >= 3 {
-            compactMarkPolygon(&chf, o.outline, o.elevation, o.elevation + o.height, AREA_NULL)
+            compactMarkPolygon(&chf, o.outline, o.elevation, o.elevation + o.height, AREA_NULL, o.invert)
         }
     }
 

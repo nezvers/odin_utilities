@@ -37,8 +37,9 @@ What Godot has (NavigationMesh, NavigationRegion, NavigationLink, NavigationObst
 - (done) Serialisation: `NavMeshWrite` / `NavMeshRead` (chunk NAVM v1).
 - (medium) Serialisation left: the `JointDef` list and the editor outlines as chunks, a pre-baked tiles file with one chunk per tile.
 - (done) 2D navigation on the 3D baker: `NavMesh2DBake`, `Obstacles2D`, `NavMeshPath2D`, `NavMeshClosestPoint2D`, adapters for grid_collision2d, quadtree and solid cell runs.
-- (medium) 2D left: a 2D demo (obstacles by mouse, `navmesh/kit` already draws on the ground plane), concave obstacle and floor outlines (`NavigationPolygon` outer and holes: needs polygon union/offset and convex decomposition), bsp2d as a source, a `tilemap` glue that calls `SolidCellObstacles`, agent avoidance with 2D obstacles as walls (`AvoidanceWallsFromPolygon` takes them).
+- (medium) 2D left: bsp2d as a source; obstacles that touch the floor outline or sit inside each other are not merged (the baker just marks cells).
 - (done) The `flat` demo: 2D obstacles by mouse, crowd with avoidance and the mesh border as walls.
 - (done) `TilemapObstacles` / `TilemapBounds` in `navmesh/sources` (tilemap stays independent: the adapter imports it).
 - (done) Karl2D window captures of the five demos (`demo_common/captures/karl2d`, `odin run demo_kit/tool/captures -- spatial/navmesh --karl2d`).
 - (done) Random play 1..90 x 3000 frames is clean: the bake demo judges a vertex height against the terrain one cell round it (steep ridge), the agents demo excuses a pair that both press against the mesh edge in a one agent wide passage. The wall sliver at the map border did not show again in these seeds; the tiles demo rule still waits while tiles are pending.
+- (done) Concave obstacles and a concave floor outline (`Obstacles2DSetFloor`, `Obstruction.invert`): NavigationPolygon's outer outline and holes. Obstacles2DMake takes the corner pool size.
