@@ -254,6 +254,7 @@ test_a_hole_with_a_floor_is_a_pit :: proc(t: ^testing.T) {
 FineFixture :: struct {
     store:   [20 * 20]f32,
     partial: [19 * 19]u16,
+    whole:   [19 * 19]u8,
     map_:    Heightmap,
 }
 
@@ -325,4 +326,38 @@ test_a_cell_cut_in_every_part_is_a_hole_cell_with_a_rim :: proc(t: ^testing.T) {
     HeightmapSetRim(&f.map_, 5)
     _, wall := HeightmapSphereSweep(&f.map_, {15, 8, 15}, 0.3, {-5, 0, 0})
     testing.expect(t, wall, "the whole cell has its rim")
+}
+
+@(test)
+test_fine_holes_have_a_rim_and_a_floor :: proc(t: ^testing.T) {
+    f: FineFixture
+    HeightmapInit(&f.map_, f.store[:], 20, 20, 2)
+    for &h in f.map_.heights { h = 10 }
+    HeightmapRefresh(&f.map_)
+    HeightmapSetFineHoles(&f.map_, f.partial[:])
+    // a well 2 x 2 m over the corner of four cells
+    HeightmapCutHoleFine(&f.map_, {15, 15}, {17, 17})
+    HeightmapSetFloor(&f.map_, 4)
+    HeightmapSetRim(&f.map_, 4)
+    h, ok := HeightmapFloorHeight(&f.map_, 16, 16)
+    testing.expect(t, ok && h == 6, "the well has a floor")
+    ray, hit := HeightmapRaycast(&f.map_, {{16, 20, 16}, {0, -1, 0}})
+    testing.expect(t, hit && abs(ray.point.y - 6) < 1e-4 && ray.normal.y > 0.99, "a ray down the well ends on its floor")
+    ball, landed := HeightmapSphereSweep(&f.map_, {16, 14, 16}, 0.4, {0, -20, 0})
+    testing.expect(t, landed && abs(14 - 20 * ball.t - 6.4) < 1e-3, "a sphere lands on it")
+    // the wall holds a sphere in the well, from every side, and the ground beside it is not walled
+    for direction in ([]geo.vec3{{-10, 0, 0}, {10, 0, 0}, {0, 0, -10}, {0, 0, 10}}) {
+        _, held := HeightmapSphereSweep(&f.map_, {16, 8, 16}, 0.4, direction)
+        testing.expectf(t, held, "the wall of the well holds a sphere going %v", direction)
+    }
+    wall, _ := HeightmapRaycast(&f.map_, {{16, 8, 16}, {-1, 0, 0}})
+    testing.expect(t, wall.normal.x > 0.99, "the wall faces into the well")
+    _, free := HeightmapSphereSweep(&f.map_, {12, 14, 12}, 0.4, {0, -20, 0})
+    testing.expect(t, free, "ground beside the well is ground")
+    testing.expect(t, !HeightmapSphereBlocked(&f.map_, {16, 8, 16}, 0.4) && HeightmapSphereBlocked(&f.map_, {16, 5, 16}, 0.4))
+    // against a hole cell: a whole cell next to the well gets a wall only where the part next to it is ground
+    HeightmapSetHoles(&f.map_, f.whole[:])
+    HeightmapCutHole(&f.map_, {12, 14}, {14, 16})
+    _, held := HeightmapSphereSweep(&f.map_, {13, 8, 15}, 0.4, {10, 0, 0})
+    testing.expect(t, held, "a hole cell is walled from the ground part beside it")
 }
