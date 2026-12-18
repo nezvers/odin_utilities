@@ -18,11 +18,12 @@ HeightmapTiles :: struct {
     origin:     [2]f32,        // world x and z of the first sample of tile (0, 0)
     thickness:  f32,           // given to every tile when it is attached, see HeightmapTilesSetGround
     rim_depth:  f32,
+    floor_depth: f32,
 }
 
 // How thick the ground is and how deep the wall around a hole goes (`HeightmapSetThickness`, `HeightmapSetRim`) for the tiles attached from now on
-HeightmapTilesSetGround :: proc(world: ^HeightmapTiles, thickness: f32, rim_depth: f32) {
-    world.thickness, world.rim_depth = thickness, rim_depth
+HeightmapTilesSetGround :: proc(world: ^HeightmapTiles, thickness: f32, rim_depth: f32, floor_depth: f32 = 0) {
+    world.thickness, world.rim_depth, world.floor_depth = thickness, rim_depth, floor_depth
 }
 
 // `storage` holds count_x * count_z tiles; none is loaded yet
@@ -52,6 +53,7 @@ HeightmapTilesAttach :: proc(world: ^HeightmapTiles, tx, tz: int, heights: []f32
     HeightmapSetHoles(&world.tiles[tz * world.count_x + tx], holes)
     HeightmapSetThickness(&world.tiles[tz * world.count_x + tx], world.thickness)
     HeightmapSetRim(&world.tiles[tz * world.count_x + tx], world.rim_depth)
+    HeightmapSetFloor(&world.tiles[tz * world.count_x + tx], world.floor_depth)
 }
 
 HeightmapTilesDetach :: proc(world: ^HeightmapTiles, tx, tz: int) {

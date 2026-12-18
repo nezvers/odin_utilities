@@ -25,6 +25,7 @@ Heightmap :: struct {
     block_cells: int,
     thickness: f32,    // how deep the ground is solid under the surface, 0 = all the way down; see HeightmapSetThickness
     rim_depth: f32,    // the depth of the wall around a hole, 0 = none; see HeightmapSetRim
+    floor_depth: f32,  // how far under the surface a hole has a floor, 0 = none; see HeightmapSetFloor
     holes:   []u8,     // one flag per cell, nonzero = no ground there (a cave mouth, a pit), (width - 1) * (depth - 1) of them or none; see HeightmapSetHoles
 }
 
@@ -95,7 +96,13 @@ isHole :: proc(map_: ^Heightmap, ix, iz: int) -> bool {
 underSurface :: proc(map_: ^Heightmap, p: vec3) -> (surface: f32, under: bool) {
     inside: bool
     surface, inside = HeightmapHeight(map_, p.x, p.z)
-    if !inside || p.y >= surface || HeightmapHole(map_, p.x, p.z) { return }
+    if !inside { return }
+    if HeightmapHole(map_, p.x, p.z) {
+        // over a hole there is ground only where it has a floor, and that is the floor
+        if map_.floor_depth <= 0 { return }
+        surface -= map_.floor_depth
+    }
+    if p.y >= surface { return }
     return surface, map_.thickness <= 0 || p.y > surface - map_.thickness
 }
 
@@ -287,17 +294,25 @@ cellTriangles :: proc(map_: ^Heightmap, ix, iz: int) -> [2]geo.Triangle {
 // What is solid in a cell: its two surface triangles, or, for a hole, the wall triangles on the sides where the neighbour is ground (when the map has a rim depth), otherwise nothing.
 // The walls face into the hole. A hole's side at the border of the map has no wall.
 @(private = "package")
-cellSolids :: proc(map_: ^Heightmap, ix, iz: int) -> (solids: [8]geo.Triangle, count: int) {
+cellSolids :: proc(map_: ^Heightmap, ix, iz: int) -> (solids: [10]geo.Triangle, count: int) {
     if !isHole(map_, ix, iz) {
         pair: [2]geo.Triangle = cellTriangles(map_, ix, iz)
         solids[0], solids[1] = pair[0], pair[1]
         return solids, 2
     }
-    if map_.rim_depth <= 0 { return }
+    if map_.rim_depth <= 0 && map_.floor_depth <= 0 { return }
     h00, h10, h01, h11 := corners(map_, ix, iz)
     x0: f32 = map_.origin.x + f32(ix) * map_.cell
     z0: f32 = map_.origin.y + f32(iz) * map_.cell
     x1, z1: f32 = x0 + map_.cell, z0 + map_.cell
+    if map_.floor_depth > 0 {
+        // the floor is the cell's own two triangles, moved down
+        drop: vec3 = {0, map_.floor_depth, 0}
+        solids[0] = {vec3{x0, h00, z0} - drop, vec3{x0, h01, z1} - drop, vec3{x1, h11, z1} - drop}
+        solids[1] = {vec3{x0, h00, z0} - drop, vec3{x1, h11, z1} - drop, vec3{x1, h10, z0} - drop}
+        count = 2
+    }
+    if map_.rim_depth <= 0 { return }
     solid_neighbour :: proc(map_: ^Heightmap, ix, iz: int) -> bool {
         return ix >= 0 && iz >= 0 && ix < map_.width - 1 && iz < map_.depth - 1 && !isHole(map_, ix, iz)
     }
@@ -310,7 +325,7 @@ cellSolids :: proc(map_: ^Heightmap, ix, iz: int) -> (solids: [8]geo.Triangle, c
 
 // A wall under the edge a to b (the top corners) down `depth`, two triangles wound so that the normal (cross of c - a and b - a, as the rest of the file reads it) points `inward`
 @(private = "file")
-wallTriangles :: proc(solids: ^[8]geo.Triangle, count: ^int, a, b: vec3, depth: f32, inward: vec3) {
+wallTriangles :: proc(solids: ^[10]geo.Triangle, count: ^int, a, b: vec3, depth: f32, inward: vec3) {
     a_low: vec3 = a - {0, depth, 0}
     b_low: vec3 = b - {0, depth, 0}
     pair: [2]geo.Triangle = {{a, b, b_low}, {a, b_low, a_low}}
@@ -325,7 +340,26 @@ wallTriangles :: proc(solids: ^[8]geo.Triangle, count: ^int, a, b: vec3, depth: 
 // Without it a shape inside a hole moves sideways under the ground freely; with it a cave mouth has walls and the cave needs no shaft of its own. The wall hangs from the surface
 // at the edge, so it is as deep as `depth` under it everywhere. Tiles do not wall a seam between two of their holes.
 HeightmapSetRim :: proc(map_: ^Heightmap, depth: f32) {
-    map_.rim_depth = depth
+    map_.rim_depth = max(depth, map_.floor_depth)
+}
+
+// Gives every hole a floor `depth` under the surface (the cell's own triangles moved down, so it follows the ground): a pit, a well, a cellar hatch with no cave geometry under it. 0,
+// the start, leaves the hole open. A pit needs walls as deep as its floor, so the rim is raised to at least `depth` (`HeightmapSetRim` never goes below the floor either). Everything
+// that meets the ground meets the floor too; under the floor counts as inside the ground (within the thickness). `HeightmapFloorHeight` is the height to stand on.
+HeightmapSetFloor :: proc(map_: ^Heightmap, depth: f32) {
+    map_.floor_depth = depth
+    map_.rim_depth = max(map_.rim_depth, depth)
+}
+
+// The height of the ground to stand on at a point: the surface, the floor of a hole that has one, and `ok` false over a hole with no floor or outside the map
+HeightmapFloorHeight :: proc(map_: ^Heightmap, x, z: f32) -> (height: f32, ok: bool) {
+    surface, inside := HeightmapHeight(map_, x, z)
+    if !inside { return }
+    if HeightmapHole(map_, x, z) {
+        if map_.floor_depth <= 0 { return }
+        return surface - map_.floor_depth, true
+    }
+    return surface, true
 }
 
 // The first point of the surface that the ray meets within `max_distance`; the normal points up. A ray that starts below the surface hits it from underneath.
