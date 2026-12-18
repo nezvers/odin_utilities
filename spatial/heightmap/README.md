@@ -31,6 +31,8 @@ hit, ok := hm.HeightmapRaycast(&terrain, ray, 200)      // geometry3d.Ray, geome
 seen := hm.HeightmapLineOfSight(&terrain, eye, target)
 moved := hm.HeightmapResolveSphere(&terrain, &centre, 0.5)   // pushes a ball that dips into the ground out
 low, high := hm.HeightmapRegionBounds(&terrain, {0, 0}, {10, 10})
+hit2, touched := hm.HeightmapSphereSweep(&terrain, centre, 0.5, delta)   // first touch of a moving sphere: t is a fraction of delta
+position, hit3 := hm.HeightmapSphereSlide(&terrain, centre, 0.5, delta)    // moves and slides along the ground; never ends inside it
 hm.HeightmapErode(&terrain, scratch[:], 10, 0.9)        // thermal erosion, scratch holds as many floats as the map
 ```
 
@@ -38,6 +40,6 @@ hm.HeightmapErode(&terrain, scratch[:], 10, 0.9)        // thermal erosion, scra
 
 The ray cast walks the cells the ray crosses (Amanatides and Woo) and tests a cell's two triangles only when the ray's height range over the cell meets the cell's, so its cost grows with the cells crossed, not with the size of the map.
 
-Demo `biomes` (needs the `noise` library): elevation, temperature and moisture are three noise fields, the biome of each sample comes from them (water, beach, tundra, taiga, grassland, forest, desert, savanna, rainforest, rock on steep or high ground, snow at the top), the picture is lit with `HeightmapNormal`. Drag over the map to lay a line: the profile is `HeightmapHeight` along it and every point is tested with `HeightmapLineOfSight` from an eye at the start (green seen, red hidden). Sliders: seed, sea level, height, warmth, wetness, eye height; Erode runs `HeightmapErode`.
+Demo `biomes` (needs the `noise` library): elevation, temperature and moisture are three noise fields, the biome of each sample comes from them (water, beach, tundra, taiga, grassland, forest, desert, savanna, rainforest, rock on steep or high ground, snow at the top), the picture is lit with `HeightmapNormal`. Drag over the map to lay a line: the profile is `HeightmapHeight` along it and every point is tested with `HeightmapLineOfSight` from an eye at the start (green seen, red hidden). Sliders: seed, sea level, height, warmth, wetness, eye height; Erode runs `HeightmapErode`; Drop ball lets a ball fall on the map and WASD or the arrows roll it with `HeightmapSphereSlide` (up slopes, along cliffs).
 
-Limits: one resolution and one cell size for the whole map (no levels of detail, no holes), the surface is the triangles, not smoothed; a ray outside the map's footprint misses; heights written straight into `heights` need `HeightmapRefresh` before a ray cast; `HeightmapResolveSphere` is a push out of the nearest triangles (a ball in a crevice narrower than itself ends on top of it), not a swept move.
+Limits: one resolution and one cell size for the whole map (no levels of detail, no holes), the surface is the triangles, not smoothed; a ray outside the map's footprint misses; heights written straight into `heights` need `HeightmapRefresh` before a ray cast; `HeightmapResolveSphere` is a push out of the nearest triangles (a ball in a crevice narrower than itself ends on top of it); only spheres sweep, no capsules or boxes.

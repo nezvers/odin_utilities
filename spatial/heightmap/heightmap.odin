@@ -305,3 +305,57 @@ HeightmapErode :: proc(map_: ^Heightmap, scratch: []f32, rounds: int, talus: f32
     }
     HeightmapRefresh(map_)
 }
+
+// The first touch of a sphere (centre, radius) moving by `delta` over the surface: `t` is the fraction of `delta`, `point` the touching point on the surface, `normal` points away from
+// the ground (up on a floor). Faces, edges and corners are exact (each is `geometry3d.SweepSphereTriangle`); only the cells under the sphere's path are looked at. A centre below the surface
+// is inside the ground: a hit at 0 with a zero normal. A sphere that already touches only hits when the move goes into the ground.
+HeightmapSphereSweep :: proc(map_: ^Heightmap, centre: vec3, radius: f32, delta: vec3) -> (hit: geo.SweepHit, ok: bool) {
+    if surface, _ := HeightmapHeight(map_, centre.x, centre.z); centre.y < surface { return {0, centre, {}}, true }
+    low: [2]f32 = {min(centre.x, centre.x + delta.x) - radius, min(centre.z, centre.z + delta.z) - radius}
+    high: [2]f32 = {max(centre.x, centre.x + delta.x) + radius, max(centre.z, centre.z + delta.z) + radius}
+    x0: int = clamp(int(math.floor((low.x - map_.origin.x) / map_.cell)), 0, map_.width - 2)
+    x1: int = clamp(int(math.floor((high.x - map_.origin.x) / map_.cell)), 0, map_.width - 2)
+    z0: int = clamp(int(math.floor((low.y - map_.origin.y) / map_.cell)), 0, map_.depth - 2)
+    z1: int = clamp(int(math.floor((high.y - map_.origin.y) / map_.cell)), 0, map_.depth - 2)
+    // the cells the box covers, skipped when they lie entirely below the lowest point of the sphere's path
+    path_low: f32 = min(centre.y, centre.y + delta.y) - radius
+    for iz in z0 ..= z1 {
+        for ix in x0 ..= x1 {
+            h00, h10, h01, h11 := corners(map_, ix, iz)
+            if path_low > max(h00, h10, h01, h11) { continue }
+            for triangle in cellTriangles(map_, ix, iz) {
+                if h, got := geo.SweepSphereTriangle({centre, radius}, delta, triangle); got && (!ok || h.t < hit.t) {
+                    hit, ok = h, true
+                }
+            }
+        }
+    }
+    if ok && hit.normal.y < 0 { hit.normal = -hit.normal }
+    return
+}
+
+// How far a slide keeps off the surface it touched, so the next sweep does not start in contact
+HEIGHTMAP_SLIDE_SKIN :: 1e-4
+
+// Moves a sphere by `delta` and slides along the ground it meets: what is left of the move after a hit loses its part into the surface, up to `iterations` times. Gives the new
+// centre and whether the ground stopped it at all. Where a slide runs along one triangle into the crease of the next the sweeps can leave the sphere a little inside (a sweep of a
+// sphere that already touches ignores a surface it only moves along), so the end is pushed out with `HeightmapResolveSphere`: the result never dips into the ground.
+HeightmapSphereSlide :: proc(map_: ^Heightmap, centre: vec3, radius: f32, delta: vec3, iterations: int = 4) -> (position: vec3, hit: bool) {
+    position = centre
+    remaining: vec3 = delta
+    for _ in 0 ..< iterations {
+        h, ok := HeightmapSphereSweep(map_, position, radius, remaining)
+        if !ok {
+            position += remaining
+            break
+        }
+        hit = true
+        if h.normal == {} { return position, true }
+        position += remaining * h.t + h.normal * HEIGHTMAP_SLIDE_SKIN
+        remaining *= 1 - h.t
+        remaining -= h.normal * linalg.dot(remaining, h.normal)
+        if linalg.length2(remaining) < 1e-12 { break }
+    }
+    if HeightmapResolveSphere(map_, &position, radius) { hit = true }
+    return position, hit
+}
