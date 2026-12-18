@@ -397,10 +397,10 @@ test_a_capsule_slide_never_ends_in_the_ground :: proc(t: ^testing.T) {
             moved, hit := HeightmapCapsuleSlide(&map_, a, b, radius, delta)
             if hit { touched += 1 }
             a, b = a + moved, b + moved
-            // the axis, sampled four times denser than the resolve does, keeps off the ground (the dent between spheres is 13 % of the radius)
+            // the whole axis keeps its radius off the ground (the resolve is exact: no dent between sample spheres)
             for k in 0 ..< 20 {
                 p: vec3 = a + (b - a) * (f32(k) / 19)
-                testing.expectf(t, groundDistance(&map_, p) > radius * 0.85 - 0.02, "the capsule at %v ended %v from the ground", a, groundDistance(&map_, p))
+                testing.expectf(t, groundDistance(&map_, p) > radius - 0.02, "the capsule at %v ended %v from the ground", a, groundDistance(&map_, p))
             }
         }
     }
@@ -597,4 +597,42 @@ test_materials_follow_the_cells :: proc(t: ^testing.T) {
     testing.expect(t, ok && id == 8)
     id, ok = HeightmapTilesMaterial(&world, 0.5, 1.5)
     testing.expect(t, ok && id == 3)
+}
+
+@(test)
+test_capsule_and_box_contacts_agree_with_the_blocked_tests :: proc(t: ^testing.T) {
+    store: [14 * 14]f32
+    map_: Heightmap
+    roughMap(&map_, store[:], 14, 14, 71)
+    state: rand.Default_Random_State = rand.create(72)
+    gen: rand.Generator = rand.default_random_generator(&state)
+    capsules, boxes, capsule_stuck, box_stuck: int
+    for _ in 0 ..< 400 {
+        a: vec3 = {rand.float32_range(0, 18, gen), rand.float32_range(0, 7, gen), rand.float32_range(6, 22, gen)}
+        b: vec3 = a + randomUnit(gen) * rand.float32_range(0.3, 2, gen)
+        radius: f32 = rand.float32_range(0.3, 0.9, gen)
+        _, ok := HeightmapCapsuleContact(&map_, a, b, radius)
+        testing.expect(t, ok == HeightmapCapsuleBlocked(&map_, a, b, radius), "capsule: contact and blocked disagree")
+        if ok {
+            capsules += 1
+            ra, rb: vec3 = a, b
+            HeightmapCapsuleResolve(&map_, &ra, &rb, radius)
+            if HeightmapCapsuleBlocked(&map_, ra, rb, radius - 5e-3) { capsule_stuck += 1 }
+        }
+        half: vec3 = {rand.float32_range(0.2, 0.9, gen), rand.float32_range(0.2, 0.9, gen), rand.float32_range(0.2, 0.9, gen)}
+        centre: vec3 = a
+        box: geo.Box = {centre - half, centre + half}
+        _, box_ok := HeightmapBoxContact(&map_, geo.ObbFromBox(box))
+        testing.expect(t, box_ok == HeightmapBoxBlocked(&map_, box), "box: contact and blocked disagree")
+        if box_ok {
+            boxes += 1
+            moved: geo.Obb = geo.ObbFromBox(box)
+            HeightmapBoxResolve(&map_, &moved)
+            shrunk: geo.Box = {moved.centre - half + 5e-3, moved.centre + half - 5e-3}
+            if HeightmapBoxBlocked(&map_, shrunk) { box_stuck += 1 }
+        }
+    }
+    testing.expect(t, capsules > 40 && boxes > 40, "shapes should often be in the ground")
+    // random shapes thrown into needle terrain (heights 0 .. 6 per 1.5 cell), some of them buried in a pocket the push out cannot leave in 16 rounds: nearly all come out
+    testing.expectf(t, capsule_stuck * 20 <= capsules && box_stuck * 20 <= boxes, "stuck after the resolve: %v of %v capsules, %v of %v boxes", capsule_stuck, capsules, box_stuck, boxes)
 }
