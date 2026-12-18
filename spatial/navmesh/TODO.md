@@ -40,3 +40,4 @@ What Godot has (NavigationMesh, NavigationRegion, NavigationLink, NavigationObst
 - (medium) 2D left: a 2D demo (obstacles by mouse, `navmesh/kit` already draws on the ground plane), concave obstacle and floor outlines (`NavigationPolygon` outer and holes: needs polygon union/offset and convex decomposition), bsp2d as a source, a `tilemap` glue that calls `SolidCellObstacles`, agent avoidance with 2D obstacles as walls (`AvoidanceWallsFromPolygon` takes them).
 - (done) The `flat` demo: 2D obstacles by mouse, crowd with avoidance and the mesh border as walls.
 - (done) `TilemapObstacles` / `TilemapBounds` in `navmesh/sources` (tilemap stays independent: the adapter imports it).
+- (done) Karl2D window captures of the five demos (`demo_common/captures/karl2d`, `odin run demo_kit/tool/captures -- spatial/navmesh --karl2d`).
