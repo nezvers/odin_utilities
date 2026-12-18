@@ -46,7 +46,7 @@ NavMeshClosestPoint :: proc(mesh: ^NavMesh, p: vec3, layers: u32 = LAYERS_ALL) -
     result: ClosestPoint = {polygon = NONE, distance_squared = max(f32)}
     for i in 0 ..< mesh.polygon_count {
         poly: Polygon = mesh.polygons[i]
-        if poly.layers & layers == 0 || boxDistanceSquared(p, poly.lo, poly.hi) >= result.distance_squared {
+        if !polygonOn(mesh, i, layers) || boxDistanceSquared(p, poly.lo, poly.hi) >= result.distance_squared {
             continue
         }
         q, d := polygonClosest(mesh, i, p)
@@ -88,7 +88,7 @@ NavMeshFindPolygon :: proc(mesh: ^NavMesh, p: vec3, up, down: f32, layers: u32 =
     best_dy: f32 = max(f32)
     for i in 0 ..< mesh.polygon_count {
         poly: Polygon = mesh.polygons[i]
-        if poly.layers & layers == 0 || p.x < poly.lo.x || p.x > poly.hi.x || p.z < poly.lo.z || p.z > poly.hi.z {
+        if !polygonOn(mesh, i, layers) || p.x < poly.lo.x || p.x > poly.hi.x || p.z < poly.lo.z || p.z > poly.hi.z {
             continue
         }
         y, ok := NavMeshHeightAt(mesh, i, p.x, p.z)
@@ -152,7 +152,7 @@ NavMeshRaycast :: proc(mesh: ^NavMesh, polygon: int, from, to: vec3, layers: u32
             return hit
         }
         next: int = NavMeshNeighbour(mesh, current, exit_edge)
-        if next == NONE || mesh.polygons[next].layers & layers == 0 {
+        if next == NONE || !polygonOn(mesh, next, layers) {
             a, b := NavMeshEdge(mesh, current, exit_edge)
             hit.t = exit_t
             hit.polygon = current
@@ -186,7 +186,7 @@ NavMeshRandomPoint :: proc(mesh: ^NavMesh, r: [4]f32, layers: u32 = LAYERS_ALL, 
     total: f32 = 0
     count: int = 0
     for i in 0 ..< mesh.polygon_count {
-        if mesh.polygons[i].layers & layers == 0 {
+        if !polygonOn(mesh, i, layers) {
             continue
         }
         count += 1
@@ -199,7 +199,7 @@ NavMeshRandomPoint :: proc(mesh: ^NavMesh, r: [4]f32, layers: u32 = LAYERS_ALL, 
     chosen: int = NONE
     sum: f32 = 0
     for i in 0 ..< mesh.polygon_count {
-        if mesh.polygons[i].layers & layers == 0 {
+        if !polygonOn(mesh, i, layers) {
             continue
         }
         chosen = i

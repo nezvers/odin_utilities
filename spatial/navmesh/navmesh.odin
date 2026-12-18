@@ -72,6 +72,16 @@ NavMesh :: struct {
 NavRegion :: struct {
     travel_cost: f32,
     enter_cost:  f32,
+    disabled:    bool, // Godot's `enabled` = false: queries ignore the region's polygons (a door that is shut, a bridge that is up); no rebake needed
+}
+
+// Whether queries may use the polygon: a layer in common and its region not disabled
+polygonOn :: proc(mesh: ^NavMesh, polygon: int, layers: u32) -> bool {
+    poly: Polygon = mesh.polygons[polygon]
+    if poly.layers & layers == 0 {
+        return false
+    }
+    return !(int(poly.region) < len(mesh.regions) && mesh.regions[poly.region].disabled)
 }
 
 // A joint between polygons of different regions (`NavMeshLinkRegions`): their edges do not share vertices, differ in length and lie a margin apart, and one
