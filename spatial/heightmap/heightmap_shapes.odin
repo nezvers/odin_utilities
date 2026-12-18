@@ -35,6 +35,7 @@ HeightmapTriangles :: proc(map_: ^Heightmap, box: geo.Box, out: []geo.Triangle) 
         for ix in x0 ..= x1 {
             h00, h10, h01, h11 := corners(map_, ix, iz)
             if box.min.y > max(h00, h10, h01, h11) { continue }
+            if isHole(map_, ix, iz) { continue }
             for triangle in cellTriangles(map_, ix, iz) {
                 if count == len(out) { return }
                 out[count] = triangle
@@ -48,8 +49,8 @@ HeightmapTriangles :: proc(map_: ^Heightmap, box: geo.Box, out: []geo.Triangle) 
 // A point under the surface: outside the footprint there is no surface (the height there is the border's, but nothing is solid), so a tile answers only for its own columns
 @(private = "package")
 below :: proc(map_: ^Heightmap, p: vec3) -> bool {
-    surface, inside := HeightmapHeight(map_, p.x, p.z)
-    return inside && p.y < surface
+    _, under := underSurface(map_, p)
+    return under
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -61,6 +62,7 @@ HeightmapSphereBlocked :: proc(map_: ^Heightmap, centre: vec3, radius: f32) -> b
     if !any { return false }
     for iz in z0 ..= z1 {
         for ix in x0 ..= x1 {
+            if isHole(map_, ix, iz) { continue }
             for triangle in cellTriangles(map_, ix, iz) {
                 if geo.OverlapsSphereTriangle({centre, radius}, triangle) { return true }
             }
@@ -76,6 +78,7 @@ HeightmapCapsuleBlocked :: proc(map_: ^Heightmap, a, b: vec3, radius: f32) -> bo
     if !any { return false }
     for iz in z0 ..= z1 {
         for ix in x0 ..= x1 {
+            if isHole(map_, ix, iz) { continue }
             for triangle in cellTriangles(map_, ix, iz) {
                 if geo.OverlapsCapsuleTriangle({a, b, radius}, triangle) { return true }
             }
@@ -92,6 +95,7 @@ HeightmapBoxBlocked :: proc(map_: ^Heightmap, box: geo.Box) -> bool {
     if !any { return false }
     for iz in z0 ..= z1 {
         for ix in x0 ..= x1 {
+            if isHole(map_, ix, iz) { continue }
             for triangle in cellTriangles(map_, ix, iz) {
                 if geo.OverlapsBoxTriangle(box, triangle) { return true }
             }
@@ -106,13 +110,14 @@ HeightmapBoxBlocked :: proc(map_: ^Heightmap, box: geo.Box) -> bool {
 // How deep a sphere sits in the surface: the deepest triangle. `normal` is the way out (from the ground toward the sphere), moving the sphere by `normal * depth` separates them
 // (`geometry3d.Contact`'s convention with the ground as the first shape). A centre under the surface gets the surface normal and the depth to the surface plus the radius.
 HeightmapSphereContact :: proc(map_: ^Heightmap, centre: vec3, radius: f32) -> (contact: geo.Contact, ok: bool) {
-    if surface, inside := HeightmapHeight(map_, centre.x, centre.z); inside && centre.y < surface {
+    if surface, under := underSurface(map_, centre); under {
         return {HeightmapNormal(map_, centre.x, centre.z), surface - centre.y + radius}, true
     }
     x0, x1, z0, z1, any := cellsUnder(map_, {centre - radius, centre + radius})
     if !any { return }
     for iz in z0 ..= z1 {
         for ix in x0 ..= x1 {
+            if isHole(map_, ix, iz) { continue }
             for triangle in cellTriangles(map_, ix, iz) {
                 away: vec3 = centre - geo.ClosestTrianglePoint(triangle, centre)
                 distance: f32 = linalg.length(away)
@@ -133,7 +138,7 @@ HeightmapSphereContact :: proc(map_: ^Heightmap, centre: vec3, radius: f32) -> (
 // end under the surface is lifted like a sphere centre. Exact: no sampling of the axis.
 HeightmapCapsuleContact :: proc(map_: ^Heightmap, a, b: vec3, radius: f32) -> (contact: geo.Contact, ok: bool) {
     for end in ([2]vec3{a, b}) {
-        if surface, inside := HeightmapHeight(map_, end.x, end.z); inside && end.y < surface {
+        if surface, under := underSurface(map_, end); under {
             if h: geo.Contact = {HeightmapNormal(map_, end.x, end.z), surface - end.y + radius}; !ok || h.depth > contact.depth { contact, ok = h, true }
         }
     }
@@ -141,6 +146,7 @@ HeightmapCapsuleContact :: proc(map_: ^Heightmap, a, b: vec3, radius: f32) -> (c
     if !any { return }
     for iz in z0 ..= z1 {
         for ix in x0 ..= x1 {
+            if isHole(map_, ix, iz) { continue }
             for triangle in cellTriangles(map_, ix, iz) {
                 if h, got := geo.PenetrationCapsuleTriangle({a, b, radius}, triangle, {0, 1, 0}); got && (!ok || h.depth > contact.depth) { contact, ok = h, true }
             }
@@ -152,7 +158,7 @@ HeightmapCapsuleContact :: proc(map_: ^Heightmap, a, b: vec3, radius: f32) -> (c
 // The deepest contact of an oriented box (`geometry3d.PenetrationObbTriangle`, the plate's face pushes up). A centre under the surface is lifted straight up until the box's lowest point is on it.
 HeightmapBoxContact :: proc(map_: ^Heightmap, box: geo.Obb) -> (contact: geo.Contact, ok: bool) {
     // buried (the plate does not cross it): the centre under the surface, lifted straight up until the lowest point of the box is on it
-    if surface, inside := HeightmapHeight(map_, box.centre.x, box.centre.z); inside && box.centre.y < surface {
+    if surface, under := underSurface(map_, box.centre); under {
         reach: f32 = box.half.x * abs(box.axes[0].y) + box.half.y * abs(box.axes[1].y) + box.half.z * abs(box.axes[2].y)
         contact, ok = {{0, 1, 0}, surface - (box.centre.y - reach)}, true
     }
@@ -160,6 +166,7 @@ HeightmapBoxContact :: proc(map_: ^Heightmap, box: geo.Obb) -> (contact: geo.Con
     if !any { return }
     for iz in z0 ..= z1 {
         for ix in x0 ..= x1 {
+            if isHole(map_, ix, iz) { continue }
             for triangle in cellTriangles(map_, ix, iz) {
                 if h, got := geo.PenetrationObbTriangle(box, triangle, {0, 1, 0}); got && (!ok || h.depth > contact.depth) { contact, ok = h, true }
             }
@@ -207,6 +214,7 @@ HeightmapCapsuleSweep :: proc(map_: ^Heightmap, a, b: vec3, radius: f32, delta: 
         for ix in x0 ..= x1 {
             h00, h10, h01, h11 := corners(map_, ix, iz)
             if bounds.min.y > max(h00, h10, h01, h11) { continue }
+            if isHole(map_, ix, iz) { continue }
             for triangle in cellTriangles(map_, ix, iz) {
                 // computed around the capsule's start: squared distances lose their precision far from the origin (see HeightmapSphereSweep)
                 local: geo.Triangle = {triangle.a - a, triangle.b - a, triangle.c - a}
@@ -234,6 +242,7 @@ HeightmapBoxSweep :: proc(map_: ^Heightmap, box: geo.Obb, delta: vec3) -> (hit: 
         for ix in x0 ..= x1 {
             h00, h10, h01, h11 := corners(map_, ix, iz)
             if bounds.min.y > max(h00, h10, h01, h11) { continue }
+            if isHole(map_, ix, iz) { continue }
             for triangle in cellTriangles(map_, ix, iz) {
                 local: geo.Triangle = {triangle.a - box.centre, triangle.b - box.centre, triangle.c - box.centre}
                 if h, got := geo.SweepObbTriangle(local_box, delta, local); got && (!ok || h.t < hit.t) {
@@ -343,8 +352,8 @@ HeightmapCapsuleManifold :: proc(map_: ^Heightmap, a, b: vec3, radius: f32, out:
 HeightmapBoxManifold :: proc(map_: ^Heightmap, box: geo.Obb, out: []HeightmapContact) -> (count: int) {
     for corner in geo.ObbCorners(box) {
         if count == len(out) { return }
-        surface, inside := HeightmapHeight(map_, corner.x, corner.z)
-        if !inside || corner.y >= surface { continue }
+        surface, under := underSurface(map_, corner)
+        if !under { continue }
         normal: vec3 = HeightmapNormal(map_, corner.x, corner.z)
         out[count] = {corner, normal, (surface - corner.y) * normal.y}
         count += 1
