@@ -14,8 +14,33 @@ PathPostprocess :: enum {
 }
 
 PathQuery :: struct {
-    layers:      u32,
-    postprocess: PathPostprocess,
+    layers:           u32,
+    postprocess:      PathPostprocess,
+    // Godot's included_regions / excluded_regions: the path may only enter these regions (none given = any), and never these
+    included_regions: []i32,
+    excluded_regions: []i32,
+    // Godot's path_return_max_length: the path is cut where it is this long (metres, 0 = whole); the status stays FOUND, `PathResult.cut` says it was cut
+    max_length:       f32,
+    // Godot's simplify_path with its epsilon: points that lie within the epsilon of the line between their neighbours are dropped (0 = off)
+    simplify_epsilon: f32,
+}
+
+regionAllowed :: proc(mesh: ^NavMesh, polygon: int, query: PathQuery) -> bool {
+    region: i32 = mesh.polygons[polygon].region
+    for r in query.excluded_regions {
+        if r == region {
+            return false
+        }
+    }
+    if len(query.included_regions) == 0 {
+        return true
+    }
+    for r in query.included_regions {
+        if r == region {
+            return true
+        }
+    }
+    return false
 }
 
 PathStatus :: enum {
@@ -29,6 +54,7 @@ PathResult :: struct {
     count:  int, // points written to `out`
     status: PathStatus,
     length: f32,
+    cut:    bool, // `max_length` ended the path early
 }
 
 PathNode :: struct {
@@ -179,7 +205,7 @@ NavMeshPath :: proc(mesh: ^NavMesh, storage: ^PathStorage, from, to: vec3, out: 
                 j: int = first_joint + k - edge_count - bridges
                 joint: Joint = mesh.joints[j]
                 next = int(joint.other)
-                if joint.layers & query.layers == 0 || mesh.polygons[next].layers & query.layers == 0 {
+                if joint.layers & query.layers == 0 || !polygonOn(mesh, next, query.layers) || !regionAllowed(mesh, next, query) {
                     continue
                 }
                 ne: ^PathNode = &storage.nodes[next]
@@ -215,7 +241,7 @@ NavMeshPath :: proc(mesh: ^NavMesh, storage: ^PathStorage, from, to: vec3, out: 
                 a, b = mesh.bridges[bridge].a, mesh.bridges[bridge].b
                 via = i32(-2 - bridge)
             }
-            if mesh.polygons[next].layers & query.layers == 0 {
+            if !polygonOn(mesh, next, query.layers) || !regionAllowed(mesh, next, query) {
                 continue
             }
             ne: ^PathNode = &storage.nodes[next]
@@ -305,14 +331,46 @@ NavMeshPath :: proc(mesh: ^NavMesh, storage: ^PathStorage, from, to: vec3, out: 
         }
         funnel(mesh, storage, segment, count, segment_start, end_point, out, &written, &result)
         // the funnel wrote the end point itself
-        result.count = written
-        result.length = pathLength(out[:written])
+        finishPath(&result, out, written, query)
         return result
     }
     emit(out, &written, &result, end_point)
+    finishPath(&result, out, written, query)
+    return result
+}
+
+// The options that work on the finished path: simplify, then cut to the maximum length
+finishPath :: proc(result: ^PathResult, out: []vec3, count: int, query: PathQuery) {
+    written: int = count
+    if query.simplify_epsilon > 0 && written > 2 {
+        // Douglas-Peucker without a stack: keep a point when it is farther than epsilon from the line of the kept neighbours (single forward pass, enough for a path)
+        kept: int = 1
+        anchor: int = 0
+        for i in 1 ..< written - 1 {
+            if segmentDistance(out[i], out[anchor], out[i + 1]) > query.simplify_epsilon {
+                out[kept] = out[i]
+                kept += 1
+                anchor = kept - 1
+            }
+        }
+        out[kept] = out[written - 1]
+        written = kept + 1
+    }
+    if query.max_length > 0 {
+        walked: f32 = 0
+        for i in 1 ..< written {
+            leg: f32 = length3(out[i - 1], out[i])
+            if walked + leg > query.max_length {
+                out[i] = out[i - 1] + (out[i] - out[i - 1]) * ((query.max_length - walked) / leg)
+                written = i + 1
+                result.cut = true
+                break
+            }
+            walked += leg
+        }
+    }
     result.count = written
     result.length = pathLength(out[:written])
-    return result
 }
 
 pathLength :: proc(points: []vec3) -> f32 {

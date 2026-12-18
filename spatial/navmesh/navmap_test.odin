@@ -76,7 +76,7 @@ test_the_region_costs_choose_the_route :: proc(t: ^testing.T) {
     for p in out[:straight.count] {
         testing.expect(t, p.z > 4.9, "without costs the straight way through the north strip")
     }
-    regions: [4]NavRegion = {{1, 0}, {10, 0}, {1, 0}, {1, 0}}
+    regions: [4]NavRegion = {{travel_cost = 1}, {travel_cost = 10}, {travel_cost = 1}, {travel_cost = 1}}
     mesh.regions = regions[:]
     around: PathResult = pathOn(&mesh, {2, 0, 7.5}, {10, 0, 7.5}, out[:])
     testing.expect_value(t, around.status, PathStatus.FOUND)
@@ -314,4 +314,63 @@ test_a_rebake_job_bakes_one_tile_per_step_and_takes_new_changes :: proc(t: ^test
     testing.expect(t, pathOn(&live, {25, 0, 5}, {38, 0, 5}, out[:]).length > 20, "round the wall")
     // a new change after the job ended starts a fresh queue
     testing.expect_value(t, RebakeJobAdd(&job, config, wall), 1)
+}
+
+// A corridor of three rooms, one region each: the middle one can be shut, excluded, or the path cut short
+roomsMap :: proc() -> (NavMeshStorage, NavMesh) {
+    storage: NavMeshStorage = NavMeshStorageMake(200, 800, 100, 16)
+    mesh: NavMesh
+    NavMeshInit(&mesh, storage)
+    addRect(&mesh, 0, 0, 10, 10, 0)
+    addRect(&mesh, 10, 0, 20, 10, 1)
+    addRect(&mesh, 20, 0, 30, 10, 2)
+    NavMeshLinkAll(&mesh, 0.1)
+    return storage, mesh
+}
+
+@(test)
+test_a_disabled_region_is_not_walked_and_not_found :: proc(t: ^testing.T) {
+    storage, mesh := roomsMap()
+    defer NavMeshStorageFree(storage)
+    regions: [3]NavRegion = {{travel_cost = 1}, {travel_cost = 1}, {travel_cost = 1}}
+    mesh.regions = regions[:]
+    out: [16]vec3
+    testing.expect_value(t, pathOn(&mesh, {2, 0, 5}, {28, 0, 5}, out[:]).status, PathStatus.FOUND)
+    regions[1].disabled = true
+    testing.expect_value(t, pathOn(&mesh, {2, 0, 5}, {28, 0, 5}, out[:]).status, PathStatus.PARTIAL)
+    testing.expect_value(t, NavMeshClosestPoint(&mesh, {15, 0, 5}).polygon != 1, true)
+    regions[1].disabled = false
+    testing.expect_value(t, pathOn(&mesh, {2, 0, 5}, {28, 0, 5}, out[:]).status, PathStatus.FOUND)
+}
+
+@(test)
+test_excluded_and_included_regions_limit_a_query :: proc(t: ^testing.T) {
+    storage, mesh := roomsMap()
+    defer NavMeshStorageFree(storage)
+    paths: PathStorage = PathStorageMake(mesh.polygon_count)
+    defer PathStorageFree(paths)
+    out: [16]vec3
+    excluded: [1]i32 = {1}
+    testing.expect_value(t, NavMeshPath(&mesh, &paths, {2, 0, 5}, {28, 0, 5}, out[:], PathQuery{layers = LAYERS_ALL, excluded_regions = excluded[:]}).status, PathStatus.PARTIAL)
+    included: [2]i32 = {0, 1}
+    testing.expect_value(t, NavMeshPath(&mesh, &paths, {2, 0, 5}, {28, 0, 5}, out[:], PathQuery{layers = LAYERS_ALL, included_regions = included[:]}).status, PathStatus.PARTIAL)
+    all: [3]i32 = {0, 1, 2}
+    testing.expect_value(t, NavMeshPath(&mesh, &paths, {2, 0, 5}, {28, 0, 5}, out[:], PathQuery{layers = LAYERS_ALL, included_regions = all[:]}).status, PathStatus.FOUND)
+}
+
+@(test)
+test_a_path_is_cut_to_a_maximum_length_and_simplified :: proc(t: ^testing.T) {
+    storage, mesh := roomsMap()
+    defer NavMeshStorageFree(storage)
+    paths: PathStorage = PathStorageMake(mesh.polygon_count)
+    defer PathStorageFree(paths)
+    out: [16]vec3
+    cut: PathResult = NavMeshPath(&mesh, &paths, {2, 0, 5}, {28, 0, 5}, out[:], PathQuery{layers = LAYERS_ALL, max_length = 12})
+    testing.expect(t, cut.cut && cut.length > 11.99 && cut.length < 12.01, "cut to 12 m")
+    testing.expect_value(t, out[cut.count - 1].x, f32(14))
+    // the straight way over three rooms in the no postprocess mode has a point in every room; simplified they are a line
+    plain: PathResult = NavMeshPath(&mesh, &paths, {2, 0, 5}, {28, 0, 5}, out[:], PathQuery{layers = LAYERS_ALL, postprocess = .EDGE_CENTERED})
+    simple: PathResult = NavMeshPath(&mesh, &paths, {2, 0, 5}, {28, 0, 5}, out[:], PathQuery{layers = LAYERS_ALL, postprocess = .EDGE_CENTERED, simplify_epsilon = 0.1})
+    testing.expect(t, plain.count > 2 && simple.count == 2, "the middle points were on the line")
+    testing.expect(t, abs(plain.length - simple.length) < 0.01)
 }
