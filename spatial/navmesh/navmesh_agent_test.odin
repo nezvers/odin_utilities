@@ -1,0 +1,152 @@
+#+build !js
+package navmesh
+
+import "core:math"
+import "core:testing"
+
+// A wide open floor of 40 x 40 as one quad
+openFloor :: proc() -> (NavMeshStorage, NavMesh) {
+    storage: NavMeshStorage = NavMeshStorageMake(100, 400, 50)
+    mesh: NavMesh
+    NavMeshInit(&mesh, storage)
+    addRect(&mesh, 0, 0, 40, 40, 0)
+    NavMeshLink(&mesh)
+    return storage, mesh
+}
+
+@(test)
+test_an_agent_walks_an_l_shaped_corridor_to_its_target :: proc(t: ^testing.T) {
+    storage: NavMeshStorage = NavMeshStorageMake(100, 400, 50)
+    defer NavMeshStorageFree(storage)
+    mesh: NavMesh
+    NavMeshInit(&mesh, storage)
+    addRect(&mesh, 0, 0, 16, 4, 0)
+    addRect(&mesh, 16, 0, 20, 4, 0)
+    addRect(&mesh, 16, 4, 20, 20, 0)
+    NavMeshLink(&mesh)
+    paths: PathStorage = PathStorageMake(mesh.polygon_count)
+    defer PathStorageFree(paths)
+    buffer: [32]vec3
+    agent: Agent = AgentMake(buffer[:])
+    AgentSetTarget(&agent, {18, 0, 18})
+    position: vec3 = {2, 0, 2}
+    steps: int = 0
+    for !agent.finished && steps < 1000 {
+        next: vec3 = AgentNextPosition(&agent, &mesh, &paths, position)
+        v: Vec2 = AgentVelocity(position, next, 4)
+        position += {v.x, 0, v.y} * 0.05
+        steps += 1
+        // the corner is cut by up to the path distance: the funnel path touches the reflex vertex, the agent turns early
+        testing.expect(t, NavMeshClosestPoint(&mesh, position).distance_squared < 1.0, "the agent leaves the corridor")
+    }
+    testing.expect(t, agent.finished, "arrived")
+    testing.expect(t, length3(position, {18, 0, 18}) <= 1.2)
+    testing.expect_value(t, agent.status, PathStatus.FOUND)
+    // 16 m along then 16 m up, about 30 with the corner cut
+    testing.expect(t, f32(steps) * 0.2 > 24 && f32(steps) * 0.2 < 32, "the walk is about as long as the path")
+}
+
+@(test)
+test_an_agent_pushed_off_its_path_asks_again :: proc(t: ^testing.T) {
+    storage, mesh := openFloor()
+    defer NavMeshStorageFree(storage)
+    paths: PathStorage = PathStorageMake(mesh.polygon_count)
+    defer PathStorageFree(paths)
+    buffer: [8]vec3
+    agent: Agent = AgentMake(buffer[:])
+    agent.path_max_distance = 3
+    AgentSetTarget(&agent, {38, 0, 2})
+    AgentNextPosition(&agent, &mesh, &paths, {2, 0, 2})
+    testing.expect_value(t, agent.path_count, 2)
+    // thrown 20 m sideways: farther than the maximum from the leg
+    next: vec3 = AgentNextPosition(&agent, &mesh, &paths, {2, 0, 22})
+    testing.expect(t, length3(agent.path[0], {2, 0, 22}) < 0.01, "the new path starts where the agent is")
+    testing.expect(t, next.x > 30, "and leads to the target")
+    // a new target is searched at once
+    AgentSetTarget(&agent, {2, 0, 38})
+    next = AgentNextPosition(&agent, &mesh, &paths, {2, 0, 22})
+    testing.expect(t, next.z > 30)
+    AgentClearTarget(&agent)
+    testing.expect(t, AgentNextPosition(&agent, &mesh, &paths, {2, 0, 22}) == vec3{2, 0, 22})
+}
+
+// A crowd: every agent walks to its goal with the safe velocity; gives the deepest overlap seen and how many arrived
+simulate :: proc(agents: []AvoidAgent, goals: []Vec2, steps: int) -> (worst: f32, arrived: int) {
+    storage: AvoidStorage = AvoidStorageMake(16)
+    defer AvoidStorageFree(storage)
+    dt: f32 = 0.1
+    for step in 0 ..< steps {
+        for &agent, i in agents {
+            to_goal: Vec2 = goals[i] - agent.position
+            speed: f32 = min(agent.max_speed, math.sqrt(lengthSquared2(to_goal)) / dt)
+            agent.preferred = normalize2(to_goal) * speed
+        }
+        AvoidanceNudge(agents, u32(step))
+        AvoidanceStep(agents, storage, dt)
+        for &agent in agents {
+            agent.velocity = agent.safe_velocity
+            agent.position += agent.velocity * dt
+        }
+        for a, i in agents {
+            for j in i + 1 ..< len(agents) {
+                gap: f32 = math.sqrt(lengthSquared2(agents[j].position - a.position)) - (a.radius + agents[j].radius)
+                worst = max(worst, -gap)
+            }
+        }
+    }
+    for a, i in agents {
+        if lengthSquared2(goals[i] - a.position) < 0.3 * 0.3 {
+            arrived += 1
+        }
+    }
+    return
+}
+
+crowdAgent :: proc(position: Vec2) -> AvoidAgent {
+    return AvoidAgent{position = position, radius = 0.5, max_speed = 2, neighbor_distance = 15, max_neighbors = 10, time_horizon = 5, layers = 1, mask = 1}
+}
+
+@(test)
+test_two_agents_meeting_head_on_pass_each_other :: proc(t: ^testing.T) {
+    agents: [2]AvoidAgent = {crowdAgent({0, 0}), crowdAgent({20, 0.05})}
+    goals: [2]Vec2 = {{20, 0}, {0, 0}}
+    worst, arrived := simulate(agents[:], goals[:], 400)
+    testing.expect(t, worst < 0.05, "they did not overlap")
+    testing.expect_value(t, arrived, 2)
+}
+
+@(test)
+test_a_ring_of_agents_crosses_to_the_other_side :: proc(t: ^testing.T) {
+    agents: [12]AvoidAgent
+    goals: [12]Vec2
+    for i in 0 ..< 12 {
+        angle: f32 = f32(i) / 12 * 2 * math.PI
+        // three ring radii: agents that all reach the middle at the same instant freeze there, as every ORCA crowd does (the avoidance slows them
+        // all and none picks a side); arriving in turns is what a real crowd does
+        radius: f32 = 8 + 1.1 * f32(i % 3)
+        p: Vec2 = {math.cos(angle) * radius, math.sin(angle) * radius}
+        agents[i] = crowdAgent(p)
+        goals[i] = -p
+    }
+    worst, arrived := simulate(agents[:], goals[:], 1200)
+    testing.expect(t, worst < 0.1, "a crowd through the middle stays apart")
+    testing.expect_value(t, arrived, 12)
+}
+
+@(test)
+test_a_standing_agent_is_walked_round_and_masks_decide_who_avoids :: proc(t: ^testing.T) {
+    // the second agent does not move: the first must go round it, taking all the evasion
+    agents: [2]AvoidAgent = {crowdAgent({0, 0.01}), crowdAgent({10, 0})}
+    agents[1].max_speed = 0
+    goals: [2]Vec2 = {{20, 0}, {10, 0}}
+    worst, arrived := simulate(agents[:], goals[:], 400)
+    testing.expect(t, worst < 0.05, "it does not walk into the one that stands")
+    testing.expect_value(t, arrived, 2)
+    // with masks that do not meet, agents walk through each other
+    a: [2]AvoidAgent = {crowdAgent({0, 0}), crowdAgent({20, 0})}
+    a[0].layers, a[0].mask = 1, 2
+    a[1].layers, a[1].mask = 4, 8
+    goals2: [2]Vec2 = {{20, 0}, {0, 0}}
+    worst2, _ := simulate(a[:], goals2[:], 150)
+    testing.expect(t, worst2 > 0.9, "without a shared layer they overlap fully")
+}
