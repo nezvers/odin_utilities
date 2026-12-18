@@ -128,7 +128,7 @@ test_blocks_make_long_rays_cheaper :: proc(t: ^testing.T) {
 }
 
 @(test)
-test_blocks_make_long_sweeps_cheaper :: proc(t: ^testing.T) {
+test_long_sweeps_cost_the_cells_along_their_path :: proc(t: ^testing.T) {
     W, D :: 513, 513
     store: []f32 = make([]f32, W * D)
     defer delete(store)
@@ -163,7 +163,7 @@ test_blocks_make_long_sweeps_cheaper :: proc(t: ^testing.T) {
         xb, xb_ok := HeightmapBoxSweep(&fast, box, short)
         testing.expectf(t, xa_ok == xb_ok && (!xa_ok || (xa.t == xb.t && (xa.t == 0 || xa.point == xb.point))), "the box sweep differs: %v %v against %v %v", xa_ok, xa.t, xb_ok, xb.t)
     }
-    log.infof("%v diagonal sweeps of 400 to 1000 m: %v without blocks, %v with", SWEEPS, plain_time, fast_time)
+    log.infof("%v diagonal sweeps of 400 to 1000 m: %v without blocks, %v with (the cells along the path are the same work)", SWEEPS, plain_time, fast_time)
 }
 
 @(test)
@@ -193,6 +193,50 @@ test_blocks_do_not_change_sweeps_near_the_ground :: proc(t: ^testing.T) {
             xa, xa_ok := HeightmapBoxSweep(&plain, box, delta)
             xb, xb_ok := HeightmapBoxSweep(&fast, box, delta)
             testing.expectf(t, xa_ok == xb_ok && (!xa_ok || (xa.t == xb.t && (xa.t == 0 || xa.point == xb.point))), "box %v %v: %v %v against %v %v", start, delta, xa_ok, xa.t, xb_ok, xb.t)
+        }
+    }
+}
+
+@(test)
+test_the_cells_along_the_path_are_all_the_sweeps_need :: proc(t: ^testing.T) {
+    // the reference: every triangle under the box of the move, swept one by one (no block, no row span); the sweeps of the library must find the same first hit
+    W, D :: 71, 53
+    store: [W * D]f32
+    blocks: [2 * 24 * 18]f32
+    triangles: [8192]geo.Triangle
+    state: rand.Default_Random_State = rand.create(404)
+    gen: rand.Generator = rand.default_random_generator(&state)
+    for kind in 0 ..< 2 {
+        map_: Heightmap
+        if kind == 0 { hills(&map_, store[:], W, D) } else { roughMap(&map_, store[:], W, D, 5) }
+        if kind == 1 { HeightmapSetBlocks(&map_, blocks[:], 4) }
+        top: f32 = 45 if kind == 0 else 7
+        for _ in 0 ..< 1500 {
+            start: geo.vec3 = {rand.float32_range(-5, 140, gen), rand.float32_range(0, top, gen), rand.float32_range(-5, 105, gen)}
+            delta: geo.vec3 = {rand.float32_range(-30, 30, gen), rand.float32_range(-8, 8, gen), rand.float32_range(-30, 30, gen)}
+            if HeightmapSphereBlocked(&map_, start, 0.7) { continue }
+            // a sphere
+            bounds: geo.Box = geo.BoxMerge(geo.SphereBounds({start, 0.7}), geo.SphereBounds({start + delta, 0.7}))
+            count := HeightmapTriangles(&map_, bounds, triangles[:])
+            best: f32 = 2
+            for triangle in triangles[:count] {
+                local: geo.Triangle = {triangle.a - start, triangle.b - start, triangle.c - start}
+                if h, got := geo.SweepSphereTriangle({{}, 0.7}, delta, local); got { best = min(best, h.t) }
+            }
+            hit, ok := HeightmapSphereSweep(&map_, start, 0.7, delta)
+            testing.expectf(t, ok == (best <= 1) && (!ok || hit.t == best), "sphere %v %v: reference %v, got %v %v", start, delta, best, ok, hit.t)
+            // a capsule
+            a, b: geo.vec3 = start, start + {0, 1.5, 0}
+            if HeightmapCapsuleBlocked(&map_, a, b, 0.5) { continue }
+            bounds = geo.BoxMerge(geo.CapsuleBounds({a, b, 0.5}), geo.CapsuleBounds({a + delta, b + delta, 0.5}))
+            count = HeightmapTriangles(&map_, bounds, triangles[:])
+            best = 2
+            for triangle in triangles[:count] {
+                local: geo.Triangle = {triangle.a - a, triangle.b - a, triangle.c - a}
+                if h, got := geo.SweepCapsuleTriangle({{}, b - a, 0.5}, delta, local); got { best = min(best, h.t) }
+            }
+            chit, cok := HeightmapCapsuleSweep(&map_, a, b, 0.5, delta)
+            testing.expectf(t, cok == (best <= 1) && (!cok || chit.t == best), "capsule %v %v: reference %v, got %v %v", start, delta, best, cok, chit.t)
         }
     }
 }
