@@ -480,52 +480,76 @@ test_terrain_and_boxes_stop_a_capsule_together :: proc(t: ^testing.T) {
     }
 }
 
-@(test)
-test_tiles_answer_like_one_map :: proc(t: ^testing.T) {
-    // one 17 x 9 sample map and the same surface as two 9 x 9 tiles that share the middle column of samples: a sweep against the tiles (smallest t) equals the sweep against the whole
-    whole_store: [17 * 9]f32
-    left_store, right_store: [9 * 9]f32
-    whole, left, right: Heightmap
-    roughMap(&whole, whole_store[:], 17, 9, 49)
-    HeightmapInit(&whole, whole_store[:], 17, 9, 2, {0, 0})
-    state: rand.Default_Random_State = rand.create(50)
-    gen: rand.Generator = rand.default_random_generator(&state)
-    for i in 0 ..< len(whole_store) { whole.heights[i] = rand.float32_range(0, 4, gen) }
-    HeightmapRefresh(&whole)
-    HeightmapInit(&left, left_store[:], 9, 9, 2, {0, 0})
-    HeightmapInit(&right, right_store[:], 9, 9, 2, {16, 0})
-    for iz in 0 ..< 9 {
-        for ix in 0 ..< 9 {
-            left.heights[iz * 9 + ix] = whole.heights[iz * 17 + ix]
-            right.heights[iz * 9 + ix] = whole.heights[iz * 17 + ix + 8]
-        }
-    }
-    HeightmapRefresh(&left)
-    HeightmapRefresh(&right)
-    tiles: [2]^Heightmap = {&left, &right}
-    for _ in 0 ..< 300 {
-        centre: vec3 = {rand.float32_range(2, 30, gen), rand.float32_range(3, 8, gen), rand.float32_range(2, 14, gen)}
-        delta: vec3 = randomUnit(gen) * rand.float32_range(1, 8, gen)
-        expected, expected_ok := HeightmapSphereSweep(&whole, centre, 0.5, delta)
-        best: geo.SweepHit
-        found: bool
-        for tile in tiles {
-            if h, ok := HeightmapSphereSweep(tile, centre, 0.5, delta); ok && (!found || h.t < best.t) { best, found = h, true }
-        }
-        testing.expect(t, found == expected_ok)
-        if found && expected_ok { testing.expectf(t, abs(best.t - expected.t) < 1e-4, "tiles %v, whole %v", best.t, expected.t) }
-    }
+@(private = "file")
+surface :: proc(x, z: f32) -> f32 {
+    return 3 + 2.5 * math.sin(x * 0.9 + 1) * math.cos(z * 1.3) + 1.2 * math.sin(x * 2.1 + z * 1.7)
 }
 
 @(test)
-test_a_sweep_far_from_the_origin_still_hits :: proc(t: ^testing.T) {
-    // a flat plain 4 km out: the same sweep that hits near the origin has to hit there (floats lose the squared distances of a sweep computed in world coordinates)
-    store: [30 * 30]f32
-    map_: Heightmap
-    HeightmapInit(&map_, store[:], 30, 30, 8, {2000, 1000})
-    for &h in map_.heights { h = 78 }
-    HeightmapRefresh(&map_)
-    hit, ok := HeightmapSphereSweep(&map_, {2100, 91.4, 1100}, 1, {-14.1, -18.7, -2.5})
-    testing.expect(t, ok)
-    testing.expectf(t, abs(hit.point.y - 78) < 1e-3 && hit.normal.y > 0.99, "hit %v", hit)
+test_tiles_answer_like_one_map :: proc(t: ^testing.T) {
+    // 4 x 2 tiles of 8 cells (cell 1.5, origin (-3, 2)) against one map of the same surface: every query gives what the one map gives
+    CELL :: f32(1.5)
+    origin: [2]f32 = {-3, 2}
+    whole_store: [33 * 17]f32
+    whole: Heightmap
+    HeightmapInit(&whole, whole_store[:], 33, 17, CELL, origin)
+    for iz in 0 ..< 17 { for ix in 0 ..< 33 { whole.heights[iz * 33 + ix] = surface(origin.x + f32(ix) * CELL, origin.y + f32(iz) * CELL) } }
+    HeightmapRefresh(&whole)
+    storage: [8]Heightmap
+    world: HeightmapTiles
+    HeightmapTilesInit(&world, storage[:], 4, 2, 8, CELL, origin)
+    heights: [8][81]f32
+    testing.expect(t, HeightmapTilesSamples(&world) == 81)
+    for tz in 0 ..< 2 {
+        for tx in 0 ..< 4 {
+            tile_heights: []f32 = heights[tz * 4 + tx][:]
+            for iz in 0 ..< 9 {
+                for ix in 0 ..< 9 {
+                    tile_heights[iz * 9 + ix] = surface(origin.x + f32(tx * 8 + ix) * CELL, origin.y + f32(tz * 8 + iz) * CELL)
+                }
+            }
+            HeightmapTilesAttach(&world, tx, tz, tile_heights)
+        }
+    }
+    state: rand.Default_Random_State = rand.create(50)
+    gen: rand.Generator = rand.default_random_generator(&state)
+    for _ in 0 ..< 300 {
+        centre: vec3 = {rand.float32_range(-2, 44, gen), rand.float32_range(3, 9, gen), rand.float32_range(3, 25, gen)}
+        delta: vec3 = randomUnit(gen) * rand.float32_range(1, 9, gen)
+        // a height, a ray, the three sweeps and the blocked test
+        h_tiles, in_tiles := HeightmapTilesHeight(&world, centre.x, centre.z)
+        h_whole, in_whole := HeightmapHeight(&whole, centre.x, centre.z)
+        testing.expect(t, in_tiles == in_whole && abs(h_tiles - h_whole) < 1e-4, "heights differ")
+        ray_a, ok_a := HeightmapTilesRaycast(&world, {centre, linalg.normalize(delta)}, 40)
+        ray_b, ok_b := HeightmapRaycast(&whole, {centre, linalg.normalize(delta)}, 40)
+        testing.expect(t, ok_a == ok_b && (!ok_a || abs(ray_a.t - ray_b.t) < 1e-3), "rays differ")
+        testing.expect(t, HeightmapTilesLineOfSight(&world, centre, centre + delta) == HeightmapLineOfSight(&whole, centre, centre + delta), "sight differs")
+        testing.expect(t, HeightmapTilesSphereBlocked(&world, centre, 0.8) == HeightmapSphereBlocked(&whole, centre, 0.8), "blocked differs")
+        s_a, sok_a := HeightmapTilesSphereSweep(&world, centre, 0.5, delta)
+        s_b, sok_b := HeightmapSphereSweep(&whole, centre, 0.5, delta)
+        testing.expectf(t, sok_a == sok_b && (!sok_a || abs(s_a.t - s_b.t) < 1e-4), "sphere sweeps differ %v %v", s_a, s_b)
+        c_a, cok_a := HeightmapTilesCapsuleSweep(&world, centre, centre + {0, 1, 0}, 0.4, delta)
+        c_b, cok_b := HeightmapCapsuleSweep(&whole, centre, centre + {0, 1, 0}, 0.4, delta)
+        testing.expectf(t, cok_a == cok_b && (!cok_a || abs(c_a.t - c_b.t) < 1e-4), "capsule sweeps differ %v %v", c_a, c_b)
+        box: geo.Obb = geo.ObbFromBox({centre - 0.4, centre + 0.4})
+        b_a, bok_a := HeightmapTilesBoxSweep(&world, box, delta)
+        b_b, bok_b := HeightmapBoxSweep(&whole, box, delta)
+        testing.expectf(t, bok_a == bok_b && (!bok_a || abs(b_a.t - b_b.t) < 1e-4), "box sweeps differ %v %v", b_a, b_b)
+    }
+    // a slide across a seam never ends inside the ground
+    for _ in 0 ..< 100 {
+        centre: vec3 = {rand.float32_range(4, 8, gen), rand.float32_range(5, 9, gen), rand.float32_range(4, 20, gen)}
+        HeightmapTilesResolveSphere(&world, &centre, 0.5)
+        for _ in 0 ..< 30 {
+            centre, _ = HeightmapTilesSphereSlide(&world, centre, 0.5, {rand.float32_range(-0.5, 2, gen), rand.float32_range(-1, 0.3, gen), rand.float32_range(-1, 1, gen)})
+            testing.expectf(t, !HeightmapTilesSphereBlocked(&world, centre, 0.5 - 0.02), "ended in the ground at %v", centre)
+        }
+    }
+    // an unloaded tile is not there: nothing is solid over it, and a sweep over it hits nothing
+    HeightmapTilesDetach(&world, 1, 0)
+    testing.expect(t, HeightmapTilesGet(&world, 1, 0) == nil && HeightmapTilesAt(&world, 15, 5) == nil)
+    _, hit := HeightmapTilesSphereSweep(&world, {15, 8, 5}, 0.5, {0, -9, 0})
+    testing.expect(t, !hit, "the unloaded tile was hit")
+    _, hit_next := HeightmapTilesSphereSweep(&world, {27, 8, 5}, 0.5, {0, -9, 0})
+    testing.expect(t, hit_next, "the loaded tile next to it was not hit")
 }
