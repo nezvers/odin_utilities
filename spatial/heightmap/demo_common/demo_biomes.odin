@@ -4,7 +4,8 @@ package demo_common
 // A map made with the noise library and asked through the heightmap: elevation, temperature and moisture are three noise fields, the biome of every sample comes from
 // them (water below the sea level, beach, then by temperature and moisture, rock on steep slopes and high ground, snow at the top), and the picture is lit with the normals
 // of `HeightmapNormal`. Drag over the map to lay a line: the profile on the right is `HeightmapHeight` along it, and every point of it is tested for line of sight from an eye
-// at the start with `HeightmapLineOfSight` (green seen, red hidden). Erode runs `HeightmapErode` on the heights.
+// at the start with `HeightmapLineOfSight` (green seen, red hidden). Erode runs `HeightmapErode` on the heights. Drop ball lets a ball fall on the map; WASD or the arrows roll it, and
+// `HeightmapSphereSlide` keeps it on the ground, up the slopes and along the cliffs.
 
 import "core:fmt"
 import "core:math"
@@ -73,11 +74,18 @@ hover_valid: bool
 hover_point: [2]f32
 hover_height, hover_slope, hover_error: f32
 
+// the ball: a sphere that falls and rolls over the map
+BALL_RADIUS :: f32(0.7)
+ball: [3]f32
+ball_speed_y: f32
+ball_on_ground: bool
+has_ball: bool
+
 init :: proc(ctx: ^kit.Context) {
     noise.NoiseInit(&tree, nodes[:])
     hm.HeightmapInit(&terrain, store[:], N, N, CELL)
     seed, sea, vscale, warmth, wetness, eye_height = 7, 0.32, 28, 0, 0, 2
-    has_line, dragging, hover_valid = false, false, false
+    has_line, dragging, hover_valid, has_ball = false, false, false, false
     texture = {}
     regenerate = true
     refresh(ctx)
@@ -280,6 +288,39 @@ update :: proc(ctx: ^kit.Context) {
         lookAlong()
     }
     if kit.MouseReleased(&ctx.input) { dragging = false }
+    if has_ball { rollBall(ctx) }
+}
+
+dropBall :: proc() {
+    spot: [2]f32 = hover_point if hover_valid else {f32(N - 1) * CELL * 0.5, f32(N - 1) * CELL * 0.5}
+    ground, _ := hm.HeightmapHeight(&terrain, spot.x, spot.y)
+    ball = {spot.x, ground + 12, spot.y}
+    ball_speed_y, ball_on_ground, has_ball = 0, false, true
+}
+
+// One step of the ball: gravity and the keys make a move, the slide over the ground carries it out
+rollBall :: proc(ctx: ^kit.Context) {
+    STEP :: f32(1) / 60
+    move: [2]f32
+    if !ctx.ui_focus {
+        if kit.KeyDown(&ctx.input, .A) || kit.KeyDown(&ctx.input, .LEFT) { move.x -= 1 }
+        if kit.KeyDown(&ctx.input, .D) || kit.KeyDown(&ctx.input, .RIGHT) { move.x += 1 }
+        if kit.KeyDown(&ctx.input, .W) || kit.KeyDown(&ctx.input, .UP) { move.y -= 1 }
+        if kit.KeyDown(&ctx.input, .S) || kit.KeyDown(&ctx.input, .DOWN) { move.y += 1 }
+    }
+    // the ground may have changed under it (sea level, height, erosion, a new seed): out of it first
+    hm.HeightmapResolveSphere(&terrain, &ball, BALL_RADIUS)
+    ball_speed_y -= 25 * STEP
+    delta: [3]f32 = {move.x * 9 * STEP, ball_speed_y * STEP, move.y * 9 * STEP}
+    before: [3]f32 = ball
+    moved, _ := hm.HeightmapSphereSlide(&terrain, ball, BALL_RADIUS, delta)
+    // on the ground when the fall was stopped: it ended higher than the fall alone would have taken it
+    ball_on_ground = ball_speed_y < 0 && moved.y > before.y + delta.y + 1e-4
+    if ball_on_ground { ball_speed_y = 0 }
+    // the map is a wall at its border
+    limit: f32 = f32(N - 1) * CELL
+    moved.x, moved.z = clamp(moved.x, 0, limit), clamp(moved.z, 0, limit)
+    ball = moved
 }
 
 // ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -297,6 +338,11 @@ draw :: proc(ctx: ^kit.Context) {
         kit.DrawCircle(ctx, screenOf(line_a), 6, kit.WHITE)
         kit.DrawCircle(ctx, screenOf(line_a), 4, kit.BLACK)
         kit.ClipEnd(ctx)
+    }
+    if has_ball {
+        at: kit.Vec2 = screenOf({ball.x, ball.z})
+        kit.DrawCircle(ctx, at, 7, kit.BLACK)
+        kit.DrawCircle(ctx, at, 5, kit.ORANGE)
     }
     drawProfile(ctx)
     drawReadout(ctx)
@@ -340,7 +386,15 @@ drawReadout :: proc(ctx: ^kit.Context) {
     iz: int = clamp(int(hover_point.y / CELL + 0.5), 0, N - 1)
     i: int = iz * N + ix
     kit.DrawText(ctx, fmt.tprintf("%s   height %.1f   slope %.0f deg", BIOME_NAMES[biome[i]], hover_height, hover_slope * 180 / math.PI), {PROFILE.x, y}, 16, kit.BLACK)
+    if has_ball {
+        kit.DrawText(ctx, fmt.tprintf("ball %.1f above the ground, %s", ball.y - BALL_RADIUS - groundUnder(ball), "rolling" if ball_on_ground else "falling"), {PROFILE.x + 300, y + 20}, 16, kit.BLACK)
+    }
     kit.DrawText(ctx, fmt.tprintf("temperature %.2f   moisture %.2f", clamp(temperature[i] + warmth, 0, 1), clamp(moisture[i] + wetness, 0, 1)), {PROFILE.x, y + 20}, 16, kit.BLACK)
+}
+
+groundUnder :: proc(point: [3]f32) -> f32 {
+    h, _ := hm.HeightmapHeight(&terrain, point.x, point.z)
+    return h
 }
 
 drawControls :: proc(ctx: ^kit.Context) {
@@ -353,6 +407,7 @@ drawControls :: proc(ctx: ^kit.Context) {
     if kit.Slider(ctx, {x, 440, 300, 22}, "eye height", &eye_height, 0.5, 8) && has_line { lookAlong() }
     if kit.Button(ctx, {x, 474, 140, 28}, "Erode") { erode() }
     if kit.Button(ctx, {x + 150, 474, 150, 28}, "Regenerate") { regenerate = true }
+    if kit.Button(ctx, {x + 310, 474, 120, 28}, "Drop ball") { dropBall() }
 }
 
 // Thermal erosion of the raw heights (the map over `unit` has the cell that makes a slope per cell mean the same as in the world)
@@ -384,10 +439,13 @@ rules: []kit.Step = {
         return total == N * N
     }, "every sample has a biome"),
     kit.Always(proc(ctx: ^kit.Context) -> bool { return !hover_valid || hover_error < 0.02 }, "a ray from above lands at the height the map gives"),
+    // the ball is never inside the ground: its centre is at least the radius above the surface under it, less what a slope takes (the sphere touches the slope sideways)
+    kit.Always(proc(ctx: ^kit.Context) -> bool { return !has_ball || ball.y >= groundUnder(ball) - 0.02 }, "the ball stays above the ground"),
     kit.Always(proc(ctx: ^kit.Context) -> bool { return visible_count >= 0 && visible_count <= PROFILE_SAMPLES }, "the points in sight are counted"),
 }
 
 ocean_before: int
+ball_before: f32
 steep_before: f32
 
 oceanShare :: proc() -> int {
@@ -417,6 +475,14 @@ script: []kit.Step = {
     kit.Click({750, 488}),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return steepest <= steep_before }, "erosion does not make the slopes steeper"),
+    // a ball dropped on the map lands and rolls where the key sends it
+    kit.MoveTo({300, 400}),
+    kit.Click({1050, 488}),
+    kit.Wait(90),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { ball_before = ball.x; return has_ball && ball_on_ground }, "the ball lands on the ground"),
+    kit.Hold(.D, 40),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return ball.x > ball_before + 1 }, "the ball rolls with the key"),
     kit.MoveTo({400, 300}),
     kit.Wait(2),
     kit.Capture("biomes"),
