@@ -114,3 +114,22 @@ HeightmapFlowDirection :: proc(map_: ^Heightmap, drain: []i32, x, z: f32) -> [2]
     length: f32 = math.sqrt(dx * dx + dz * dz)
     return {dx / length, dz / length}
 }
+
+// Follows the drains from a world point downstream and writes every `every`th sample's x and z to `out`, until an outlet or until `out` is full: returns how many. A start for an artist
+// to move the points of a river from, not a river (the path of the water is rough: pass a bigger `every` for fewer points).
+HeightmapFlowTrace :: proc(map_: ^Heightmap, drain: []i32, x, z: f32, out: [][2]f32, every: int = 4) -> (count: int) {
+    gx: f32 = (x - map_.origin.x) / map_.cell
+    gz: f32 = (z - map_.origin.y) / map_.cell
+    at: int = clamp(int(math.round(gz)), 0, map_.depth - 1) * map_.width + clamp(int(math.round(gx)), 0, map_.width - 1)
+    steps: int
+    for count < len(out) {
+        if steps % max(every, 1) == 0 || drain[at] < 0 {
+            out[count] = {map_.origin.x + f32(at % map_.width) * map_.cell, map_.origin.y + f32(at / map_.width) * map_.cell}
+            count += 1
+        }
+        if drain[at] < 0 { break }
+        at = int(drain[at])
+        steps += 1
+    }
+    return
+}
