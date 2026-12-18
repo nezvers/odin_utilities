@@ -19,10 +19,12 @@ What Godot has (NavigationMesh, NavigationRegion, NavigationLink, NavigationObst
 - (medium) The agent follower of `NavigationAgent`: target position, `next_path_position`, `path_desired_distance`, `target_desired_distance`, `is_navigation_finished`, `is_target_reachable`, repath interval; headless and with the collision libraries moving the body.
 - (medium) 2D: `NavigationPolygon` outlines (counter clockwise outer, clockwise holes) baked by polygon union and offset (Clipper2's job in Godot) and ear clipping into convex polygons, sources from `tilemap`, `grid_collision2d`, `bsp2d`, `quadtree`; a 2D map is a mesh with y = 0 and a vec2 wrapper for the path.
 - (done) `navmesh/kit`: gizmos (`DrawNavMesh`: polygons, borders, bridges; `DrawPath`), `View`, `OutlineEditor` (add, move, insert on the nearest edge, delete) and `OutlineHull`, with the editor demo.
-- (medium) Editor left: link end points (`NavigationLink` editor), the bake button state (baking, failed with the message of the bake step), the gizmo for obstacles' height, several outlines, a 3D gizmo drawing.
+- (medium) Editor left: the bake button state (baking, failed with the message of the bake step), the gizmo for obstacles' height, several outlines, a 3D gizmo drawing.
 - (done) Bake demo (`demo_common/demo_bake.odin`): the heightmap source with a ridge, a hill, a pit and a pillar, the parameters as sliders, the path between clicks; capture for raylib.
 - (medium) More demos: moving obstacles for the agents, a tiled bake demo, links in the editor; the Karl2D capture.
 - (medium) Serialise the baked mesh with `binary_serialization` so a game loads it instead of baking.
 - (medium) Baking on a worker (`thread_lanes`) with the bake state message Godot shows ("Creating heightfield...").
 - (medium) Faster point queries on big meshes: a grid over the polygons (`NavMeshClosestPoint` and `NavMeshFindPolygon` are linear with a box reject).
 - (low) A vertex hash that welds points across a cell border (the weld is a rounding grid, as Godot's merge rasterizer).
+- (done) Joints (`NavigationLink`): `JointDef`, `NavMeshLinkJoints`, joints in the path search and the three post processes, editor demo with draggable ends.
+- (medium) Joints left: a way for the follower to know it is on a joint (`Agent` walks the line from the start to the landing now), joints between maps/meshes by region, ends that follow a moving node, a one off `link_connection_radius` per definition.
