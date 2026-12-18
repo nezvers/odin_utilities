@@ -16,12 +16,19 @@ HeightmapTiles :: struct {
     tile_cells: int,
     cell:       f32,
     origin:     [2]f32,        // world x and z of the first sample of tile (0, 0)
+    thickness:  f32,           // given to every tile when it is attached, see HeightmapTilesSetGround
+    rim_depth:  f32,
+}
+
+// How thick the ground is and how deep the wall around a hole goes (`HeightmapSetThickness`, `HeightmapSetRim`) for the tiles attached from now on
+HeightmapTilesSetGround :: proc(world: ^HeightmapTiles, thickness: f32, rim_depth: f32) {
+    world.thickness, world.rim_depth = thickness, rim_depth
 }
 
 // `storage` holds count_x * count_z tiles; none is loaded yet
 HeightmapTilesInit :: proc(world: ^HeightmapTiles, storage: []Heightmap, count_x, count_z, tile_cells: int, cell: f32, origin: [2]f32 = {}) {
     assert(len(storage) >= count_x * count_z && tile_cells >= 1)
-    world^ = {storage[:count_x * count_z], count_x, count_z, tile_cells, cell, origin}
+    world^ = {tiles = storage[:count_x * count_z], count_x = count_x, count_z = count_z, tile_cells = tile_cells, cell = cell, origin = origin}
     for &tile in world.tiles { tile = {} }
 }
 
@@ -43,6 +50,8 @@ HeightmapTilesAttach :: proc(world: ^HeightmapTiles, tx, tz: int, heights: []f32
     HeightmapView(&world.tiles[tz * world.count_x + tx], heights, world.tile_cells + 1, world.tile_cells + 1, world.cell, {world.origin.x + f32(tx) * size, world.origin.y + f32(tz) * size})
     HeightmapSetMaterials(&world.tiles[tz * world.count_x + tx], materials)
     HeightmapSetHoles(&world.tiles[tz * world.count_x + tx], holes)
+    HeightmapSetThickness(&world.tiles[tz * world.count_x + tx], world.thickness)
+    HeightmapSetRim(&world.tiles[tz * world.count_x + tx], world.rim_depth)
 }
 
 HeightmapTilesDetach :: proc(world: ^HeightmapTiles, tx, tz: int) {

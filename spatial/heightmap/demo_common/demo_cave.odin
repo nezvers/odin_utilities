@@ -4,7 +4,7 @@ package demo_common
 // A cave under the ground, side on. The ground is a heightmap (a strip 256 m long) with a hole cut in it and a thin ground (`HeightmapSetThickness`): solid only 4 m under the
 // surface, so the room below it is not "inside the ground". The room is three boxes (floor and two walls), the game's own geometry. The walker is one capsule moved the way a physics
 // layer combines colliders: the sweeps of the heightmap and of the boxes, the smallest `t`, one slide. Walk (A D) to the hole and fall into the cave; Space jumps; the toggle closes and
-// opens the hole (`HeightmapCutHole`). The line from the walker to the mouse is `HeightmapRaycast` and `RaycastBox`: green when it reaches the mouse, red where something stops it.
+// opens the hole (`HeightmapCutHole`); the rim button gives the hole walls (`HeightmapSetRim`). The line from the walker to the mouse is `HeightmapRaycast` and `RaycastBox`: green when it reaches the mouse, red where something stops it.
 
 import "core:fmt"
 import "core:math"
@@ -45,6 +45,8 @@ foot: [3]f32
 speed_y: f32
 on_ground: bool
 hole_open: bool
+rim_on: bool
+RIM_DEPTH :: f32(8)
 camera: f32
 mouse_world: [2]f32
 ray_end: [2]f32
@@ -63,6 +65,8 @@ init :: proc(ctx: ^kit.Context) {
     hm.HeightmapSetThickness(&strip, THICKNESS)
     hm.HeightmapCutHole(&strip, HOLE_LOW, HOLE_HIGH)
     hole_open = true
+    rim_on = false
+    hm.HeightmapSetRim(&strip, 0)
     restart()
 }
 
@@ -165,6 +169,13 @@ draw :: proc(ctx: ^kit.Context) {
         kit.DrawRect(ctx, {px, sy(surface), 2, THICKNESS * SCALE}, {86, 140, 72, 255})
         if in_room { kit.DrawRect(ctx, {px, sy(surface - THICKNESS), 2, (surface - THICKNESS - FLOOR_TOP) * SCALE}, AIR) }
     }
+    if rim_on && hole_open {
+        // the walls of the hole: they hang from the surface at its two edges
+        for edge in ([2]f32{HOLE_LOW.x, HOLE_HIGH.x}) {
+            top, _ := hm.HeightmapHeight(&strip, edge, LANE)
+            kit.DrawRect(ctx, {sx(edge) - 2, sy(top), 4, RIM_DEPTH * SCALE}, {60, 40, 30, 255})
+        }
+    }
     for box in boxes {
         kit.DrawRect(ctx, {sx(box.min.x), sy(box.max.y), (box.max.x - box.min.x) * SCALE, (box.max.y - box.min.y) * SCALE}, {138, 138, 150, 255})
     }
@@ -183,6 +194,10 @@ draw :: proc(ctx: ^kit.Context) {
         hm.HeightmapCutHole(&strip, HOLE_LOW, HOLE_HIGH, hole_open)
     }
     if kit.Button(ctx, {180, 20, 120, 28}, "Restart") { restart() }
+    if kit.Button(ctx, {310, 20, 150, 28}, "Rim wall: on" if rim_on else "Rim wall: off") {
+        rim_on = !rim_on
+        hm.HeightmapSetRim(&strip, RIM_DEPTH if rim_on else 0)
+    }
 }
 
 rules: []kit.Step = {
@@ -219,7 +234,15 @@ script: []kit.Step = {
     kit.Click({95, 34}),
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return hm.HeightmapHole(&strip, 108, LANE) }, "and opens it again"),
+    // a rim gives the hole walls: a sphere inside it is stopped sideways, without the rim it is not
+    kit.Check(proc(ctx: ^kit.Context) -> bool { _, hit := hm.HeightmapSphereSweep(&strip, {108, 20, LANE}, 0.5, {-10, 0, 0}); return !hit }, "without a rim the hole has no sides"),
+    kit.Click({385, 34}),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { _, hit := hm.HeightmapSphereSweep(&strip, {108, 20, LANE}, 0.5, {-10, 0, 0}); return hit }, "with a rim the sphere meets the wall of the hole"),
+    kit.Click({385, 34}),
+    kit.Wait(2),
     // the line up through the open hole goes out
+    kit.Click({385, 34}),
     kit.Hold(.D, 20),
     kit.MoveTo({640, 80}),
     kit.Wait(2),

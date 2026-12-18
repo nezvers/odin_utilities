@@ -35,8 +35,8 @@ HeightmapTriangles :: proc(map_: ^Heightmap, box: geo.Box, out: []geo.Triangle) 
         for ix in x0 ..= x1 {
             h00, h10, h01, h11 := corners(map_, ix, iz)
             if box.min.y > max(h00, h10, h01, h11) { continue }
-            if isHole(map_, ix, iz) { continue }
-            for triangle in cellTriangles(map_, ix, iz) {
+            solids, solid_count := cellSolids(map_, ix, iz)
+            for triangle in solids[:solid_count] {
                 if count == len(out) { return }
                 out[count] = triangle
                 count += 1
@@ -62,8 +62,8 @@ HeightmapSphereBlocked :: proc(map_: ^Heightmap, centre: vec3, radius: f32) -> b
     if !any { return false }
     for iz in z0 ..= z1 {
         for ix in x0 ..= x1 {
-            if isHole(map_, ix, iz) { continue }
-            for triangle in cellTriangles(map_, ix, iz) {
+            solids, solid_count := cellSolids(map_, ix, iz)
+            for triangle in solids[:solid_count] {
                 if geo.OverlapsSphereTriangle({centre, radius}, triangle) { return true }
             }
         }
@@ -78,8 +78,8 @@ HeightmapCapsuleBlocked :: proc(map_: ^Heightmap, a, b: vec3, radius: f32) -> bo
     if !any { return false }
     for iz in z0 ..= z1 {
         for ix in x0 ..= x1 {
-            if isHole(map_, ix, iz) { continue }
-            for triangle in cellTriangles(map_, ix, iz) {
+            solids, solid_count := cellSolids(map_, ix, iz)
+            for triangle in solids[:solid_count] {
                 if geo.OverlapsCapsuleTriangle({a, b, radius}, triangle) { return true }
             }
         }
@@ -95,8 +95,8 @@ HeightmapBoxBlocked :: proc(map_: ^Heightmap, box: geo.Box) -> bool {
     if !any { return false }
     for iz in z0 ..= z1 {
         for ix in x0 ..= x1 {
-            if isHole(map_, ix, iz) { continue }
-            for triangle in cellTriangles(map_, ix, iz) {
+            solids, solid_count := cellSolids(map_, ix, iz)
+            for triangle in solids[:solid_count] {
                 if geo.OverlapsBoxTriangle(box, triangle) { return true }
             }
         }
@@ -117,8 +117,8 @@ HeightmapSphereContact :: proc(map_: ^Heightmap, centre: vec3, radius: f32) -> (
     if !any { return }
     for iz in z0 ..= z1 {
         for ix in x0 ..= x1 {
-            if isHole(map_, ix, iz) { continue }
-            for triangle in cellTriangles(map_, ix, iz) {
+            solids, solid_count := cellSolids(map_, ix, iz)
+            for triangle in solids[:solid_count] {
                 away: vec3 = centre - geo.ClosestTrianglePoint(triangle, centre)
                 distance: f32 = linalg.length(away)
                 if distance >= radius { continue }
@@ -146,8 +146,8 @@ HeightmapCapsuleContact :: proc(map_: ^Heightmap, a, b: vec3, radius: f32) -> (c
     if !any { return }
     for iz in z0 ..= z1 {
         for ix in x0 ..= x1 {
-            if isHole(map_, ix, iz) { continue }
-            for triangle in cellTriangles(map_, ix, iz) {
+            solids, solid_count := cellSolids(map_, ix, iz)
+            for triangle in solids[:solid_count] {
                 if h, got := geo.PenetrationCapsuleTriangle({a, b, radius}, triangle, {0, 1, 0}); got && (!ok || h.depth > contact.depth) { contact, ok = h, true }
             }
         }
@@ -166,8 +166,8 @@ HeightmapBoxContact :: proc(map_: ^Heightmap, box: geo.Obb) -> (contact: geo.Con
     if !any { return }
     for iz in z0 ..= z1 {
         for ix in x0 ..= x1 {
-            if isHole(map_, ix, iz) { continue }
-            for triangle in cellTriangles(map_, ix, iz) {
+            solids, solid_count := cellSolids(map_, ix, iz)
+            for triangle in solids[:solid_count] {
                 if h, got := geo.PenetrationObbTriangle(box, triangle, {0, 1, 0}); got && (!ok || h.depth > contact.depth) { contact, ok = h, true }
             }
         }
@@ -214,8 +214,8 @@ HeightmapCapsuleSweep :: proc(map_: ^Heightmap, a, b: vec3, radius: f32, delta: 
         for ix in x0 ..= x1 {
             h00, h10, h01, h11 := corners(map_, ix, iz)
             if bounds.min.y > max(h00, h10, h01, h11) { continue }
-            if isHole(map_, ix, iz) { continue }
-            for triangle in cellTriangles(map_, ix, iz) {
+            solids, solid_count := cellSolids(map_, ix, iz)
+            for triangle in solids[:solid_count] {
                 // computed around the capsule's start: squared distances lose their precision far from the origin (see HeightmapSphereSweep)
                 local: geo.Triangle = {triangle.a - a, triangle.b - a, triangle.c - a}
                 if h, got := geo.SweepCapsuleTriangle({{}, b - a, radius}, delta, local); got && (!ok || h.t < hit.t) {
@@ -242,8 +242,8 @@ HeightmapBoxSweep :: proc(map_: ^Heightmap, box: geo.Obb, delta: vec3) -> (hit: 
         for ix in x0 ..= x1 {
             h00, h10, h01, h11 := corners(map_, ix, iz)
             if bounds.min.y > max(h00, h10, h01, h11) { continue }
-            if isHole(map_, ix, iz) { continue }
-            for triangle in cellTriangles(map_, ix, iz) {
+            solids, solid_count := cellSolids(map_, ix, iz)
+            for triangle in solids[:solid_count] {
                 local: geo.Triangle = {triangle.a - box.centre, triangle.b - box.centre, triangle.c - box.centre}
                 if h, got := geo.SweepObbTriangle(local_box, delta, local); got && (!ok || h.t < hit.t) {
                     hit, ok = h, true
