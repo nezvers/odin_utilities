@@ -26,6 +26,7 @@ Heightmap :: struct {
     thickness: f32,    // how deep the ground is solid under the surface, 0 = all the way down; see HeightmapSetThickness
     rim_depth: f32,    // the depth of the wall around a hole, 0 = none; see HeightmapSetRim
     floor_depth: f32,  // how far under the surface a hole has a floor, 0 = none; see HeightmapSetFloor
+    partial: []u16,    // one 4 x 4 bit mask per cell of fine holes (bit j * 4 + i = the part i along x, j along z), or none; see HeightmapSetFineHoles
     holes:   []u8,     // one flag per cell, nonzero = no ground there (a cave mouth, a pit), (width - 1) * (depth - 1) of them or none; see HeightmapSetHoles
 }
 
@@ -59,11 +60,64 @@ HeightmapSetHoles :: proc(map_: ^Heightmap, holes: []u8) {
     map_.holes = holes[:(map_.width - 1) * (map_.depth - 1)] if holes != nil else nil
 }
 
-// Is the point over a hole? False outside the map and on a map without holes.
+// Is the point over a hole, a whole cell or a part of one? False outside the map and on a map without holes.
 HeightmapHole :: proc(map_: ^Heightmap, x, z: f32) -> bool {
-    if map_.holes == nil { return false }
-    ix, iz, _, _, inside := locate(map_, x, z)
-    return inside && map_.holes[iz * (map_.width - 1) + ix] != 0
+    return holeKind(map_, x, z) != .NONE
+}
+
+// How many parts a cell is cut into along each side for fine holes
+HEIGHTMAP_SUBCELLS :: 4
+
+@(private = "package")
+HoleKind :: enum u8 { NONE, PART, WHOLE }
+
+// Over ground, over a part of a cell cut away, or over a hole cell (only those have a rim and a floor)
+@(private = "package")
+holeKind :: proc(map_: ^Heightmap, x, z: f32) -> HoleKind {
+    if map_.holes == nil && map_.partial == nil { return .NONE }
+    ix, iz, u, v, inside := locate(map_, x, z)
+    if !inside { return .NONE }
+    if isHole(map_, ix, iz) { return .WHOLE }
+    if map_.partial != nil {
+        i: int = min(int(u * HEIGHTMAP_SUBCELLS), HEIGHTMAP_SUBCELLS - 1)
+        j: int = min(int(v * HEIGHTMAP_SUBCELLS), HEIGHTMAP_SUBCELLS - 1)
+        if map_.partial[iz * (map_.width - 1) + ix] & (1 << u16(j * HEIGHTMAP_SUBCELLS + i)) != 0 { return .PART }
+    }
+    return .NONE
+}
+
+// Fine holes: a 4 x 4 grid of parts in every cell, so an opening can be a quarter of a cell (2 m in an 8 m grid). `partial` holds one u16 per cell (bit j * 4 + i is the part i along
+// x, j along z), kept by the map, not copied; nil removes them. A cell with all 16 parts cut is a hole cell. The parts of a cell that is cut only in part are left out of the surface
+// (the rest of the cell is cut into triangles that follow the same surface exactly), but they have no rim and no floor: those belong to whole cells.
+HeightmapSetFineHoles :: proc(map_: ^Heightmap, partial: []u16) {
+    assert(partial == nil || len(partial) >= (map_.width - 1) * (map_.depth - 1))
+    map_.partial = partial[:(map_.width - 1) * (map_.depth - 1)] if partial != nil else nil
+}
+
+// Cuts the parts whose centre lies in the world rectangle `low` .. `high` (or fills them with `hole = false`); returns how many parts changed. Needs `HeightmapSetFineHoles`.
+HeightmapCutHoleFine :: proc(map_: ^Heightmap, low, high: [2]f32, hole: bool = true) -> (changed: int) {
+    assert(map_.partial != nil)
+    part: f32 = map_.cell / HEIGHTMAP_SUBCELLS
+    for iz in 0 ..< map_.depth - 1 {
+        for ix in 0 ..< map_.width - 1 {
+            cell_low: [2]f32 = {map_.origin.x + f32(ix) * map_.cell, map_.origin.y + f32(iz) * map_.cell}
+            if cell_low.x > high.x || cell_low.y > high.y || cell_low.x + map_.cell < low.x || cell_low.y + map_.cell < low.y { continue }
+            for j in 0 ..< HEIGHTMAP_SUBCELLS {
+                for i in 0 ..< HEIGHTMAP_SUBCELLS {
+                    x: f32 = cell_low.x + (f32(i) + 0.5) * part
+                    z: f32 = cell_low.y + (f32(j) + 0.5) * part
+                    if x < low.x || x > high.x || z < low.y || z > high.y { continue }
+                    bit: u16 = 1 << u16(j * HEIGHTMAP_SUBCELLS + i)
+                    mask: ^u16 = &map_.partial[iz * (map_.width - 1) + ix]
+                    if (mask^ & bit != 0) != hole {
+                        mask^ = mask^ | bit if hole else mask^ & ~bit
+                        changed += 1
+                    }
+                }
+            }
+        }
+    }
+    return
 }
 
 // Makes the cells whose centre lies in the world rectangle `low` .. `high` (x and z) holes, or ground again with `hole = false`; returns how many cells changed. The map needs
@@ -87,7 +141,7 @@ HeightmapCutHole :: proc(map_: ^Heightmap, low, high: [2]f32, hole: bool = true)
 
 @(private = "package")
 isHole :: proc(map_: ^Heightmap, ix, iz: int) -> bool {
-    return map_.holes != nil && map_.holes[iz * (map_.width - 1) + ix] != 0
+    return (map_.holes != nil && map_.holes[iz * (map_.width - 1) + ix] != 0) || (map_.partial != nil && map_.partial[iz * (map_.width - 1) + ix] == 0xFFFF)
 }
 
 // Is the point inside the ground, and the surface height over it: inside the footprint, not over a hole, below the surface and (when the ground has a thickness) not deeper than
@@ -97,7 +151,10 @@ underSurface :: proc(map_: ^Heightmap, p: vec3) -> (surface: f32, under: bool) {
     inside: bool
     surface, inside = HeightmapHeight(map_, p.x, p.z)
     if !inside { return }
-    if HeightmapHole(map_, p.x, p.z) {
+    switch holeKind(map_, p.x, p.z) {
+    case .NONE:
+    case .PART: return    // a part of a cell has no floor
+    case .WHOLE:
         // over a hole there is ground only where it has a floor, and that is the floor
         if map_.floor_depth <= 0 { return }
         surface -= map_.floor_depth
@@ -291,14 +348,16 @@ cellTriangles :: proc(map_: ^Heightmap, ix, iz: int) -> [2]geo.Triangle {
     }
 }
 
-// What is solid in a cell: its two surface triangles, or, for a hole, the wall triangles on the sides where the neighbour is ground (when the map has a rim depth), otherwise nothing.
-// The walls face into the hole. A hole's side at the border of the map has no wall.
+// What is solid in a cell, written to `solids` (the caller's buffer, nothing is cleared), and how many triangles: its two surface triangles, or the triangles of the parts of it that are
+// not cut away, or, for a hole cell, its floor and the wall triangles on the sides where the neighbour is ground (when the map has a floor or a rim depth), otherwise nothing. The
+// walls face into the hole. A hole's side at the border of the map has no wall.
 @(private = "package")
-cellSolids :: proc(map_: ^Heightmap, ix, iz: int) -> (solids: [10]geo.Triangle, count: int) {
+cellSolids :: proc(map_: ^Heightmap, ix, iz: int, solids: ^[64]geo.Triangle) -> (count: int) {
     if !isHole(map_, ix, iz) {
+        if map_.partial != nil && map_.partial[iz * (map_.width - 1) + ix] != 0 { return partCellTriangles(map_, ix, iz, solids) }
         pair: [2]geo.Triangle = cellTriangles(map_, ix, iz)
         solids[0], solids[1] = pair[0], pair[1]
-        return solids, 2
+        return 2
     }
     if map_.rim_depth <= 0 && map_.floor_depth <= 0 { return }
     h00, h10, h01, h11 := corners(map_, ix, iz)
@@ -316,16 +375,48 @@ cellSolids :: proc(map_: ^Heightmap, ix, iz: int) -> (solids: [10]geo.Triangle, 
     solid_neighbour :: proc(map_: ^Heightmap, ix, iz: int) -> bool {
         return ix >= 0 && iz >= 0 && ix < map_.width - 1 && iz < map_.depth - 1 && !isHole(map_, ix, iz)
     }
-    if solid_neighbour(map_, ix - 1, iz) { wallTriangles(&solids, &count, {x0, h00, z0}, {x0, h01, z1}, map_.rim_depth, {1, 0, 0}) }
-    if solid_neighbour(map_, ix + 1, iz) { wallTriangles(&solids, &count, {x1, h10, z0}, {x1, h11, z1}, map_.rim_depth, {-1, 0, 0}) }
-    if solid_neighbour(map_, ix, iz - 1) { wallTriangles(&solids, &count, {x0, h00, z0}, {x1, h10, z0}, map_.rim_depth, {0, 0, 1}) }
-    if solid_neighbour(map_, ix, iz + 1) { wallTriangles(&solids, &count, {x0, h01, z1}, {x1, h11, z1}, map_.rim_depth, {0, 0, -1}) }
+    if solid_neighbour(map_, ix - 1, iz) { wallTriangles(solids, &count, {x0, h00, z0}, {x0, h01, z1}, map_.rim_depth, {1, 0, 0}) }
+    if solid_neighbour(map_, ix + 1, iz) { wallTriangles(solids, &count, {x1, h10, z0}, {x1, h11, z1}, map_.rim_depth, {-1, 0, 0}) }
+    if solid_neighbour(map_, ix, iz - 1) { wallTriangles(solids, &count, {x0, h00, z0}, {x1, h10, z0}, map_.rim_depth, {0, 0, 1}) }
+    if solid_neighbour(map_, ix, iz + 1) { wallTriangles(solids, &count, {x0, h01, z1}, {x1, h11, z1}, map_.rim_depth, {0, 0, -1}) }
+    return
+}
+
+// The triangles of a cell that is cut away in part: every part that is left is two triangles, split from its (0, 0) to its (1, 1) corner like the cell. The corners are on the
+// cell's surface (`partHeight`), and a part that the cell's own diagonal crosses is split along it, so the pieces lie exactly on the two planes of the cell.
+@(private = "file")
+partCellTriangles :: proc(map_: ^Heightmap, ix, iz: int, solids: ^[64]geo.Triangle) -> (count: int) {
+    h00, h10, h01, h11 := corners(map_, ix, iz)
+    mask: u16 = map_.partial[iz * (map_.width - 1) + ix]
+    x0: f32 = map_.origin.x + f32(ix) * map_.cell
+    z0: f32 = map_.origin.y + f32(iz) * map_.cell
+    step: f32 = 1.0 / HEIGHTMAP_SUBCELLS
+    point :: proc(h00, h10, h01, h11, x0, z0, cell, u, v: f32) -> vec3 {
+        // the plane of the triangle the point is in: u >= v is the triangle with the (1, 0) corner
+        h: f32 = h00 + u * (h10 - h00) + v * (h11 - h10) if u >= v else h00 + u * (h11 - h01) + v * (h01 - h00)
+        return {x0 + u * cell, h, z0 + v * cell}
+    }
+    for j in 0 ..< HEIGHTMAP_SUBCELLS {
+        for i in 0 ..< HEIGHTMAP_SUBCELLS {
+            if mask & (1 << u16(j * HEIGHTMAP_SUBCELLS + i)) != 0 { continue }
+            u0, u1: f32 = f32(i) * step, f32(i + 1) * step
+            v0, v1: f32 = f32(j) * step, f32(j + 1) * step
+            p00: vec3 = point(h00, h10, h01, h11, x0, z0, map_.cell, u0, v0)
+            p10: vec3 = point(h00, h10, h01, h11, x0, z0, map_.cell, u1, v0)
+            p01: vec3 = point(h00, h10, h01, h11, x0, z0, map_.cell, u0, v1)
+            p11: vec3 = point(h00, h10, h01, h11, x0, z0, map_.cell, u1, v1)
+            // the corner points of a part on the cell's diagonal sit on one plane each side; for the other parts either split is the same plane
+            solids[count] = {p00, p01, p11}
+            solids[count + 1] = {p00, p11, p10}
+            count += 2
+        }
+    }
     return
 }
 
 // A wall under the edge a to b (the top corners) down `depth`, two triangles wound so that the normal (cross of c - a and b - a, as the rest of the file reads it) points `inward`
 @(private = "file")
-wallTriangles :: proc(solids: ^[10]geo.Triangle, count: ^int, a, b: vec3, depth: f32, inward: vec3) {
+wallTriangles :: proc(solids: ^[64]geo.Triangle, count: ^int, a, b: vec3, depth: f32, inward: vec3) {
     a_low: vec3 = a - {0, depth, 0}
     b_low: vec3 = b - {0, depth, 0}
     pair: [2]geo.Triangle = {{a, b, b_low}, {a, b_low, a_low}}
@@ -355,7 +446,10 @@ HeightmapSetFloor :: proc(map_: ^Heightmap, depth: f32) {
 HeightmapFloorHeight :: proc(map_: ^Heightmap, x, z: f32) -> (height: f32, ok: bool) {
     surface, inside := HeightmapHeight(map_, x, z)
     if !inside { return }
-    if HeightmapHole(map_, x, z) {
+    switch holeKind(map_, x, z) {
+    case .NONE:
+    case .PART: return
+    case .WHOLE:
         if map_.floor_depth <= 0 { return }
         return surface - map_.floor_depth, true
     }
@@ -446,7 +540,8 @@ HeightmapRaycast :: proc(map_: ^Heightmap, ray: geo.Ray, max_distance: f32 = mat
         // a little slack: the clip and the traversal are rounded, the triangles decide
         slack: f32 = 1e-3 * max(1, abs(cell_high - cell_low))
         if min(y0, y1) <= cell_high + slack && max(y0, y1) >= cell_low - slack {
-            triangles, triangle_count := cellSolids(map_, ix, iz)
+            triangles: [64]geo.Triangle = ---
+            triangle_count := cellSolids(map_, ix, iz, &triangles)
             best: geo.Hit
             found: bool
             for triangle in triangles[:triangle_count] {
@@ -503,7 +598,8 @@ HeightmapResolveSphere :: proc(map_: ^Heightmap, centre: ^vec3, radius: f32) -> 
             for dx in -reach ..= reach {
                 cx, cz: int = ix + dx, iz + dz
                 if cx < 0 || cz < 0 || cx > map_.width - 2 || cz > map_.depth - 2 { continue }
-                solids, solid_count := cellSolids(map_, cx, cz)
+                solids: [64]geo.Triangle = ---
+                solid_count := cellSolids(map_, cx, cz, &solids)
                 for triangle in solids[:solid_count] {
                     n: vec3 = linalg.normalize0(linalg.cross(triangle.c - triangle.a, triangle.b - triangle.a))
                     if n.y < 0 { n = -n }
@@ -581,7 +677,8 @@ HeightmapSphereSweep :: proc(map_: ^Heightmap, centre: vec3, radius: f32, delta:
                 for ix in max(x0, bx * size, span_low) ..= min(x1, bx * size + size - 1, span_high) {
                     h00, h10, h01, h11 := corners(map_, ix, iz)
                     if path_low > max(h00, h10, h01, h11) { continue }
-                    solids, solid_count := cellSolids(map_, ix, iz)
+                    solids: [64]geo.Triangle = ---
+                    solid_count := cellSolids(map_, ix, iz, &solids)
                     for triangle in solids[:solid_count] {
                         // computed around the sphere's start: the sweep squares distances, and at a few kilometres from the origin a float cannot hold them (a hit was missed at x = 2000)
                         local: geo.Triangle = {triangle.a - centre, triangle.b - centre, triangle.c - centre}
