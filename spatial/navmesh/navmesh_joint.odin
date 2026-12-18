@@ -1,0 +1,93 @@
+package navmesh
+
+import "core:slice"
+
+// Godot's NavigationLink: a connection between two points that are not joined by the mesh (a jump, a ladder, a teleporter, a door the mesh does not
+// cross). The definition (`JointDef`) has the two end points; `NavMeshLinkJoints` finds the polygon under each end and stores directed `Joint`s, a
+// bidirectional definition makes two. The path search steps through a joint like through an edge, pays its costs, and the path writes the point where the
+// walker has to start the jump and the point it lands on one after the other: the game plays the jump between them.
+
+// What the game defines, as NavigationLink3D has it
+JointDef :: struct {
+    start, end:    vec3,
+    bidirectional: bool,
+    enter_cost:    f32, // paid once when the path takes it
+    travel_cost:   f32, // per metre of the straight line between the ends (0 is free)
+    layers:        u32, // a query takes it only when its layers share a bit
+}
+
+// One direction of a definition, tied to the polygons
+Joint :: struct {
+    polygon, other: i32,
+    from, to:       vec3, // on the mesh: the ends moved to the nearest point of their polygon
+    enter_cost:     f32,
+    travel_cost:    f32,
+    layers:         u32,
+    def:            i32, // index in the definitions given to NavMeshLinkJoints
+}
+
+// Join the polygons under the ends of every definition (an end farther than `radius` from the mesh makes the definition unused: Godot's link_connection_radius is
+// 1 m). Replaces what was linked before. Gives the number of directed joints; stops with false when `mesh.joints` is too small. Call it again after the mesh
+// changed (a rebake or a removed region moves polygon numbers).
+NavMeshLinkJoints :: proc(mesh: ^NavMesh, defs: []JointDef, radius: f32 = 1) -> (count: int, ok: bool) {
+    mesh.joint_count = 0
+    ok = true
+    for def, i in defs {
+        a: ClosestPoint = NavMeshClosestPoint(mesh, def.start)
+        b: ClosestPoint = NavMeshClosestPoint(mesh, def.end)
+        if a.polygon == NONE || b.polygon == NONE || a.distance_squared > radius * radius || b.distance_squared > radius * radius {
+            continue
+        }
+        for direction in 0 ..< (2 if def.bidirectional else 1) {
+            if mesh.joint_count == len(mesh.joints) {
+                ok = false
+                break
+            }
+            from, to: ClosestPoint = a, b
+            if direction == 1 {
+                from, to = b, a
+            }
+            mesh.joints[mesh.joint_count] = Joint{
+                polygon = i32(from.polygon), other = i32(to.polygon), from = from.point, to = to.point,
+                enter_cost = def.enter_cost, travel_cost = def.travel_cost, layers = def.layers, def = i32(i),
+            }
+            mesh.joint_count += 1
+        }
+    }
+    slice.stable_sort_by(mesh.joints[:mesh.joint_count], proc(a, b: Joint) -> bool {
+        return a.polygon < b.polygon
+    })
+    return mesh.joint_count, ok
+}
+
+// Index of the first joint of a polygon (sorted by polygon) and how many there are
+jointsOf :: proc(mesh: ^NavMesh, polygon: int) -> int {
+    lo: int = 0
+    hi: int = mesh.joint_count
+    for lo < hi {
+        mid: int = (lo + hi) / 2
+        if int(mesh.joints[mid].polygon) < polygon {
+            lo = mid + 1
+        } else {
+            hi = mid
+        }
+    }
+    return lo
+}
+
+jointCount :: proc(mesh: ^NavMesh, polygon: int, first: int) -> int {
+    count: int = 0
+    for first + count < mesh.joint_count && int(mesh.joints[first + count].polygon) == polygon {
+        count += 1
+    }
+    return count
+}
+
+// The joint a path node was reached by (`via_edge` of the node), if it was one: edges are numbers from 0, bridges -2 - n, joints -2 - bridge_count - n
+jointOf :: proc(mesh: ^NavMesh, via: i32) -> (joint: Joint, is_joint: bool) {
+    n: int = -2 - int(via) - mesh.bridge_count
+    if via >= 0 || n < 0 {
+        return {}, false
+    }
+    return mesh.joints[n], true
+}
