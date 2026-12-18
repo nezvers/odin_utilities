@@ -197,6 +197,22 @@ fly :: proc(ctx: ^kit.Context) {
     eye = position
 }
 
+// What the ground under a point is, from the heightmap's material ids (they are the biomes), and how fast a walker goes on it
+groundBiome :: proc(at: [3]f32) -> Biome {
+    id, _ := hm.HeightmapMaterial(&terrain, at.x, at.z)
+    return Biome(id)
+}
+
+groundSpeed :: proc(at: [3]f32) -> f32 {
+    #partial switch groundBiome(at) {
+    case .DEEP_OCEAN, .OCEAN: return 0.45      // wading
+    case .BEACH, .DESERT: return 0.8
+    case .SNOW: return 0.65
+    case .TUNDRA, .MOUNTAIN, .RAINFOREST: return 0.85
+    }
+    return 1
+}
+
 walk :: proc(ctx: ^kit.Context) {
     input: ^kit.Input = &ctx.input
     // the wish: relative to where the view looks
@@ -216,7 +232,7 @@ walk :: proc(ctx: ^kit.Context) {
         if climb := dot(wish, downhill); climb < 0 { wish -= downhill * (climb / max(dot(downhill, downhill), 1e-6)) }
     }
     if dot(wish, wish) > 0.01 { walker_yaw = math.atan2(wish.x, wish.z) }
-    pace: f32 = RUN_SPEED if kit.ShiftDown(input) else WALK_SPEED
+    pace: f32 = (RUN_SPEED if kit.ShiftDown(input) else WALK_SPEED) * groundSpeed(foot)
     delta: [3]f32 = wish * (pace * STEP)
     if grounded && !steep {
         walker_speed_y = 0
@@ -518,7 +534,8 @@ drawControls :: proc(ctx: ^kit.Context) {
     help: string = "WASD fly   Space/E up   Ctrl/Q down   Shift fast   C mode" if mode == .FLY else "WASD walk   Space jump   Shift run   C mode"
     kit.DrawText(ctx, help, {810, 6}, 14, kit.DARK_GRAY)
     height_above: f32 = (position.y - groundUnder(position) - CAMERA_RADIUS) if mode == .FLY else (foot.y - groundUnder(foot))
-    kit.DrawText(ctx, fmt.tprintf("seed %d    %.0f m above the ground    drag or arrows look", int(seed), height_above), {810, 22}, 14, kit.DARK_GRAY)
+    standing: string = fmt.tprintf("   on %s (x%.2f)", BIOME_NAMES[groundBiome(foot)], groundSpeed(foot)) if mode == .WALK else ""
+    kit.DrawText(ctx, fmt.tprintf("seed %d    %.0f m above the ground%s", int(seed), height_above, standing), {810, 22}, 14, kit.DARK_GRAY)
 }
 
 // ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -567,6 +584,11 @@ script: []kit.Step = {
         d: [3]f32 = foot - start_foot
         return d.x * d.x + d.z * d.z > 4 * 4
     }, "W walks"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        // the ground under the feet is the biome of the cell the map says it is (the material ids ARE the biomes)
+        ix, iz: int = clamp(int(foot.x / CELL), 0, N - 2), clamp(int(foot.z / CELL), 0, N - 2)
+        return groundBiome(foot) == Biome(cell_biome[iz * (N - 1) + ix]) && groundSpeed(foot) > 0
+    }, "the walker knows what it stands on"),
     kit.Tap(.SPACE),
     kit.Wait(10),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return !grounded && foot.y > groundUnder(foot) + 0.3 }, "Space jumps"),
