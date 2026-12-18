@@ -215,3 +215,22 @@ OutlineHull :: proc(points: []Vec2, out: []Vec2) -> int {
     }
     return n - 1
 }
+
+// The joints (NavigationLink) as arrows from the start to the end of each direction, with a dot on the start. One line per definition when it is bidirectional.
+DrawJoints :: proc(ctx: ^kit.Context, mesh: ^nav.NavMesh, view: View, color: kit.Color = {120, 60, 200, 255}) {
+    for k in 0 ..< mesh.joint_count {
+        joint: nav.Joint = mesh.joints[k]
+        a: kit.Vec2 = ViewScreen(view, {joint.from.x, joint.from.z})
+        b: kit.Vec2 = ViewScreen(view, {joint.to.x, joint.to.z})
+        kit.DrawLine(ctx, a, b, 2, color)
+        kit.DrawCircle(ctx, a, 4, color)
+        // the arrow head
+        d: kit.Vec2 = b - a
+        length: f32 = math.sqrt(d.x * d.x + d.y * d.y)
+        if length > 1 {
+            d /= length
+            n: kit.Vec2 = {-d.y, d.x}
+            kit.DrawTriangle(ctx, b, b - d * 10 + n * 5, b - d * 10 - n * 5, color)
+        }
+    }
+}

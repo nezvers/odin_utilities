@@ -28,6 +28,7 @@ SIZE :: f32(32)
 MAP :: kit.Rect{20, 40, 640, 640}
 VIEW :: nav_kit.View{rect = MAP, world_min = {0, 0}, scale = 20}
 START :: [2]f32{3, 3}
+mode_names: [3]string = {"Mode: edit outline", "Mode: set goal", "Mode: move joint end"}
 
 storage: nav.NavMeshStorage
 mesh: nav.NavMesh
@@ -40,14 +41,16 @@ outline: nav_kit.OutlineEditor
 hull: [32 * 2 + 2][2]f32
 hull_count: int
 goal: [2]f32
-goal_mode: bool
+mode: int // 0 edit the outline, 1 set the goal, 2 move a joint end
+joint_ends: [2][2]f32
+grabbed_end: int = -1
 carve: bool
 dirty: bool
 route: [128][3]f32
 route_result: nav.PathResult
 
 init :: proc(ctx: ^kit.Context) {
-    storage = nav.NavMeshStorageMake(20000, 100000, 20000)
+    storage = nav.NavMeshStorageMake(20000, 100000, 20000, 0, 8)
     nav.NavMeshInit(&mesh, storage)
     paths = nav.PathStorageMake(20000)
     triangles = make([]geo.Triangle, 16)
@@ -57,7 +60,9 @@ init :: proc(ctx: ^kit.Context) {
     start_points: [5][2]f32 = {{12, 10}, {20, 10}, {21, 18}, {16, 22}, {11, 18}}
     copy(outline.points, start_points[:])
     outline.count = 5
-    goal, goal_mode, carve = {29, 29}, false, false
+    goal, mode, carve = {29, 29}, 0, false
+    joint_ends = {{8, 17}, {24, 17}}
+    grabbed_end = -1
     dirty = true
 }
 
@@ -97,15 +102,36 @@ bake :: proc() {
 findRoute :: proc() {
     route_result = {}
     if mesh.polygon_count > 0 {
+        defs: [1]nav.JointDef = {{start = {joint_ends[0].x, 0, joint_ends[0].y}, end = {joint_ends[1].x, 0, joint_ends[1].y}, bidirectional = true, travel_cost = 0, enter_cost = 2, layers = 1}}
+        nav.NavMeshLinkJoints(&mesh, defs[:], 2)
         route_result = nav.NavMeshPath(&mesh, &paths, {START.x, 0, START.y}, {goal.x, 0, goal.y}, route[:])
     }
 }
 
 update :: proc(ctx: ^kit.Context) {
-    if goal_mode {
-        if kit.MousePressed(&ctx.input) && kit.PointInRect(ctx.input.mouse_position, MAP) && !ctx.ui_hover {
-            goal = nav_kit.ViewWorld(VIEW, ctx.input.mouse_position)
+    mouse: kit.Vec2 = ctx.input.mouse_position
+    if mode == 1 {
+        if kit.MousePressed(&ctx.input) && kit.PointInRect(mouse, MAP) && !ctx.ui_hover {
+            goal = nav_kit.ViewWorld(VIEW, mouse)
             findRoute()
+        }
+    } else if mode == 2 {
+        if kit.MousePressed(&ctx.input) && kit.PointInRect(mouse, MAP) && !ctx.ui_hover {
+            grabbed_end = -1
+            for end, i in joint_ends {
+                d: kit.Vec2 = nav_kit.ViewScreen(VIEW, end) - mouse
+                if d.x * d.x + d.y * d.y <= 12 * 12 {
+                    grabbed_end = i
+                }
+            }
+        }
+        if grabbed_end >= 0 {
+            if kit.MouseDown(&ctx.input) {
+                joint_ends[grabbed_end] = nav_kit.ViewWorld(VIEW, mouse)
+                findRoute()
+            } else {
+                grabbed_end = -1
+            }
         }
     } else if nav_kit.OutlineEditorUpdate(ctx, &outline, VIEW) {
         dirty = true
@@ -124,14 +150,18 @@ draw :: proc(ctx: ^kit.Context) {
     kit.ClipBegin(ctx, MAP)
     nav_kit.DrawNavMesh(ctx, &mesh, VIEW)
     nav_kit.DrawPath(ctx, route[:route_result.count], VIEW)
-    nav_kit.OutlineEditorDraw(ctx, &outline, VIEW, kit.RED if !goal_mode else kit.GRAY)
+    nav_kit.DrawJoints(ctx, &mesh, VIEW)
+    for end in joint_ends {
+        kit.DrawCircleOutline(ctx, nav_kit.ViewScreen(VIEW, end), 9, 2, {120, 60, 200, 255})
+    }
+    nav_kit.OutlineEditorDraw(ctx, &outline, VIEW, kit.RED if mode == 0 else kit.GRAY)
     kit.DrawCircle(ctx, nav_kit.ViewScreen(VIEW, START), 6, kit.GREEN)
     kit.DrawCircleOutline(ctx, nav_kit.ViewScreen(VIEW, goal), 8, 2, kit.RED)
     kit.ClipEnd(ctx)
     kit.DrawRectOutline(ctx, MAP, 1, kit.DARK_GRAY)
     x: f32 = 690
-    if kit.Button(ctx, {x, 60, 240, 28}, "Mode: set goal" if goal_mode else "Mode: edit outline") {
-        goal_mode = !goal_mode
+    if kit.Button(ctx, {x, 60, 240, 28}, mode_names[mode]) {
+        mode = (mode + 1) % 3
     }
     if kit.Button(ctx, {x, 100, 240, 28}, "Carve on" if carve else "Carve off") {
         carve = !carve
@@ -185,6 +215,19 @@ script: []kit.Step = {
     kit.Click({800, 74}),
     kit.Click({580, 160}),
     kit.Wait(3),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return goal_mode && goal.x > 27 && goal.y < 9 && route_result.status == .FOUND }, "the goal mode moves the goal"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return mode == 1 && goal.x > 27 && goal.y < 9 && route_result.status == .FOUND }, "the goal mode moves the goal"),
+    // the joint across the obstacle: from a goal on the other side the path takes it
+    kit.Click({580, 380}),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        for i in 0 ..< route_result.count {
+            if route[i].x > 7.9 && route[i].x < 8.1 && route[i].z > 16.9 && route[i].z < 17.1 { return true }
+        }
+        return false
+    }, "the path walks over the joint across the obstacle"),
+    kit.Click({800, 74}),
+    kit.Drag({180, 380}, {180, 460}, 10),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return joint_ends[0].y > 19.5 }, "the joint end was dragged"),
     kit.Capture("editor"),
 }

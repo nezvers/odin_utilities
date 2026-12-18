@@ -1,0 +1,83 @@
+#+build !js
+package navmesh
+
+import "core:testing"
+
+// Two floors that nothing joins, 10 m apart, and a ladder from one to the other
+jointMap :: proc() -> (NavMeshStorage, NavMesh) {
+    storage: NavMeshStorage = NavMeshStorageMake(200, 800, 100, 0, 8)
+    mesh: NavMesh
+    NavMeshInit(&mesh, storage)
+    addRect(&mesh, 0, 0, 10, 10, 0)
+    addRect(&mesh, 20, 0, 30, 10, 0, 4)
+    NavMeshLink(&mesh)
+    return storage, mesh
+}
+
+@(test)
+test_a_path_takes_a_joint_and_writes_both_ends :: proc(t: ^testing.T) {
+    storage, mesh := jointMap()
+    defer NavMeshStorageFree(storage)
+    out: [16]vec3
+    testing.expect_value(t, pathOn(&mesh, {5, 0, 5}, {25, 4, 5}, out[:]).status, PathStatus.PARTIAL)
+    defs: [1]JointDef = {{start = {10, 0, 5}, end = {20, 4, 5}, bidirectional = true, travel_cost = 1, layers = 1}}
+    count, ok := NavMeshLinkJoints(&mesh, defs[:])
+    testing.expect(t, ok)
+    testing.expect_value(t, count, 2)
+    for mode in PathPostprocess {
+        paths: PathStorage = PathStorageMake(mesh.polygon_count)
+        defer PathStorageFree(paths)
+        result: PathResult = NavMeshPath(&mesh, &paths, {5, 0, 5}, {25, 4, 5}, out[:], PathQuery{layers = LAYERS_ALL, postprocess = mode})
+        testing.expect_value(t, result.status, PathStatus.FOUND)
+        // the point where the walker starts the jump and the one it lands on are both in the path, in this order
+        at_start, at_end: int = -1, -1
+        for k in 0 ..< result.count {
+            if out[k] == {10, 0, 5} && at_start < 0 { at_start = k }
+            if out[k] == {20, 4, 5} && at_end < 0 { at_end = k }
+        }
+        testing.expectf(t, at_start >= 0 && at_end == at_start + 1, "%v: the jump is in the path (%d, %d)", mode, at_start, at_end)
+    }
+    // and back
+    result: PathResult = pathOn(&mesh, {25, 4, 5}, {5, 0, 5}, out[:])
+    testing.expect_value(t, result.status, PathStatus.FOUND)
+}
+
+@(test)
+test_a_one_way_joint_and_its_layers :: proc(t: ^testing.T) {
+    storage, mesh := jointMap()
+    defer NavMeshStorageFree(storage)
+    out: [16]vec3
+    defs: [1]JointDef = {{start = {10, 0, 5}, end = {20, 4, 5}, travel_cost = 1, layers = 2}}
+    NavMeshLinkJoints(&mesh, defs[:])
+    paths: PathStorage = PathStorageMake(mesh.polygon_count)
+    defer PathStorageFree(paths)
+    // a query without the joint's layer does not take it
+    testing.expect_value(t, NavMeshPath(&mesh, &paths, {5, 0, 5}, {25, 4, 5}, out[:], PathQuery{layers = 1}).status, PathStatus.PARTIAL)
+    testing.expect_value(t, NavMeshPath(&mesh, &paths, {5, 0, 5}, {25, 4, 5}, out[:], PathQuery{layers = LAYERS_ALL}).status, PathStatus.FOUND)
+    // one way only: not back
+    testing.expect_value(t, NavMeshPath(&mesh, &paths, {25, 4, 5}, {5, 0, 5}, out[:], PathQuery{layers = LAYERS_ALL}).status, PathStatus.PARTIAL)
+}
+
+@(test)
+test_a_costly_joint_loses_to_the_long_way_round :: proc(t: ^testing.T) {
+    storage: NavMeshStorage = NavMeshStorageMake(200, 800, 100, 0, 8)
+    defer NavMeshStorageFree(storage)
+    mesh: NavMesh
+    NavMeshInit(&mesh, storage)
+    addRect(&mesh, 0, 0, 10, 10, 0)
+    addRect(&mesh, 20, 0, 30, 10, 0)
+    // a corridor round the top joins the two rooms
+    addRect(&mesh, 0, 10, 10, 14, 0)
+    addRect(&mesh, 10, 10, 20, 14, 0)
+    addRect(&mesh, 20, 10, 30, 14, 0)
+    NavMeshLink(&mesh)
+    out: [16]vec3
+    defs: [1]JointDef = {{start = {10, 0, 2}, end = {20, 0, 2}, bidirectional = true, travel_cost = 1, layers = 1}}
+    NavMeshLinkJoints(&mesh, defs[:])
+    short: PathResult = pathOn(&mesh, {5, 0, 2}, {25, 0, 2}, out[:])
+    testing.expect(t, short.length < 21, "the joint is the short way")
+    defs[0].enter_cost = 100
+    NavMeshLinkJoints(&mesh, defs[:])
+    long: PathResult = pathOn(&mesh, {5, 0, 2}, {25, 0, 2}, out[:])
+    testing.expect(t, long.length > 25, "the cost sends it round the corridor")
+}

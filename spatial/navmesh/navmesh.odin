@@ -47,6 +47,7 @@ NavMeshStorage :: struct {
     lookup:     []i32,
     edges:      []EdgeKey,
     bridges:    []Bridge, // may be empty: a mesh of one region needs none
+    joints:     []Joint,  // may be empty: no jumps or ladders
 }
 
 NavMesh :: struct {
@@ -62,6 +63,7 @@ NavMesh :: struct {
     // set by NavMeshLink: polygon edges shared with another polygon
     link_count:     int,
     bridge_count:   int, // sorted by polygon after NavMeshLinkRegions
+    joint_count:    int, // sorted by polygon after NavMeshLinkJoints
     // Optional costs per region (index = Polygon.region); without them every polygon uses travel_cost and enter_cost above
     regions:        []NavRegion,
 }
@@ -81,7 +83,7 @@ Bridge :: struct {
 }
 
 // Allocate the arrays once (top level setup). `max_corners` is the sum of the vertex counts of all polygons.
-NavMeshStorageMake :: proc(max_vertices, max_corners, max_polygons: int, max_bridges: int = 0, allocator := context.allocator) -> NavMeshStorage {
+NavMeshStorageMake :: proc(max_vertices, max_corners, max_polygons: int, max_bridges: int = 0, max_joints: int = 0, allocator := context.allocator) -> NavMeshStorage {
     size: int = 1
     for size < max_vertices * 2 {
         size *= 2
@@ -94,6 +96,7 @@ NavMeshStorageMake :: proc(max_vertices, max_corners, max_polygons: int, max_bri
         lookup     = make([]i32, size, allocator),
         edges      = make([]EdgeKey, max_corners, allocator),
         bridges    = make([]Bridge, max_bridges, allocator),
+        joints     = make([]Joint, max_joints, allocator),
     }
 }
 
@@ -105,6 +108,7 @@ NavMeshStorageFree :: proc(storage: NavMeshStorage, allocator := context.allocat
     delete(storage.lookup, allocator)
     delete(storage.edges, allocator)
     delete(storage.bridges, allocator)
+    delete(storage.joints, allocator)
 }
 
 NavMeshInit :: proc(mesh: ^NavMesh, storage: NavMeshStorage, weld: f32 = DEFAULT_WELD) {
@@ -121,6 +125,7 @@ NavMeshClear :: proc(mesh: ^NavMesh) {
     mesh.polygon_count = 0
     mesh.link_count = 0
     mesh.bridge_count = 0
+    mesh.joint_count = 0
 }
 
 vertexKey :: proc(mesh: ^NavMesh, p: vec3) -> [3]i32 {

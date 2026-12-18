@@ -134,7 +134,13 @@ NavMeshPath :: proc(mesh: ^NavMesh, storage: ^PathStorage, from, to: vec3, out: 
     storage.stamp += 1
     stamp: u32 = storage.stamp
     storage.nodes[start.polygon] = PathNode{stamp = stamp, entry = start.point, parent = NONE, via_edge = NONE, heap_pos = 0, g = 0}
-    storage.nodes[start.polygon].f = length3(start.point, goal.point)
+    // a joint can skip any distance, so the straight line to the goal is too long an estimate by what the joints may save (else a path round the long way
+    // is taken before the one over a ladder is looked at)
+    shortcut: f32 = 0
+    for k in 0 ..< mesh.joint_count {
+        shortcut += length3(mesh.joints[k].from, mesh.joints[k].to)
+    }
+    storage.nodes[start.polygon].f = max(length3(start.point, goal.point) - shortcut, 0)
     storage.heap[0] = i32(start.polygon)
     heap_size: int = 1
     best: int = start.polygon // the polygon the search got nearest to the goal, for a partial path
@@ -162,10 +168,40 @@ NavMeshPath :: proc(mesh: ^NavMesh, storage: ^PathStorage, from, to: vec3, out: 
         poly: Polygon = mesh.polygons[current]
         first_bridge: int = bridgesOf(mesh, current)
         edge_count: int = int(poly.count)
-        for k in 0 ..< edge_count + bridgeCount(mesh, current, first_bridge) {
+        bridges: int = bridgeCount(mesh, current, first_bridge)
+        first_joint: int = jointsOf(mesh, current)
+        for k in 0 ..< edge_count + bridges + jointCount(mesh, current, first_joint) {
             next: int
             a, b: vec3
             via: i32
+            if k >= edge_count + bridges {
+                // a joint: leave the polygon at `from`, arrive in the other at `to`
+                j: int = first_joint + k - edge_count - bridges
+                joint: Joint = mesh.joints[j]
+                next = int(joint.other)
+                if joint.layers & query.layers == 0 || mesh.polygons[next].layers & query.layers == 0 {
+                    continue
+                }
+                ne: ^PathNode = &storage.nodes[next]
+                if ne.stamp == stamp && ne.heap_pos == NONE {
+                    continue
+                }
+                g: f32 = node.g + length3(node.entry, joint.from) * regionTravel(mesh, poly.region) + length3(joint.from, joint.to) * joint.travel_cost + joint.enter_cost
+                if ne.stamp == stamp && g >= ne.g {
+                    continue
+                }
+                was_open: bool = ne.stamp == stamp
+                ne^ = PathNode{stamp = stamp, g = g, f = g + max(length3(joint.to, goal.point) - shortcut, 0), entry = joint.to, parent = i32(current), via_edge = i32(-2 - mesh.bridge_count - j), heap_pos = ne.heap_pos}
+                if was_open {
+                    heapUp(storage, int(ne.heap_pos))
+                } else {
+                    ne.heap_pos = i32(heap_size)
+                    storage.heap[heap_size] = i32(next)
+                    heap_size += 1
+                    heapUp(storage, heap_size - 1)
+                }
+                continue
+            }
             if k < edge_count {
                 next = NavMeshNeighbour(mesh, current, k)
                 if next == NONE {
@@ -195,7 +231,7 @@ NavMeshPath :: proc(mesh: ^NavMesh, storage: ^PathStorage, from, to: vec3, out: 
                 continue
             }
             was_open: bool = ne.stamp == stamp
-            ne^ = PathNode{stamp = stamp, g = g, f = g + length3(entry, goal.point), entry = entry, parent = i32(current), via_edge = via, heap_pos = ne.heap_pos}
+            ne^ = PathNode{stamp = stamp, g = g, f = g + max(length3(entry, goal.point) - shortcut, 0), entry = entry, parent = i32(current), via_edge = via, heap_pos = ne.heap_pos}
             if was_open {
                 heapUp(storage, int(ne.heap_pos))
             } else {
@@ -238,16 +274,36 @@ NavMeshPath :: proc(mesh: ^NavMesh, storage: ^PathStorage, from, to: vec3, out: 
     switch query.postprocess {
     case .NONE:
         for i in 1 ..< count {
-            emit(out, &written, &result, storage.nodes[storage.corridor[i]].entry)
+            node: PathNode = storage.nodes[storage.corridor[i]]
+            if joint, is_joint := jointOf(mesh, node.via_edge); is_joint {
+                emit(out, &written, &result, joint.from)
+            }
+            emit(out, &written, &result, node.entry)
         }
     case .EDGE_CENTERED:
         for i in 1 ..< count {
             node: PathNode = storage.nodes[storage.corridor[i]]
+            if joint, is_joint := jointOf(mesh, node.via_edge); is_joint {
+                emit(out, &written, &result, joint.from)
+                emit(out, &written, &result, joint.to)
+                continue
+            }
             a, b := NavMeshPortal(mesh, int(node.parent), int(node.via_edge))
             emit(out, &written, &result, (a + b) * 0.5)
         }
     case .CORRIDOR_FUNNEL:
-        funnel(mesh, storage, count, start.point, end_point, out, &written, &result)
+        // the corridor is pulled tight between the joints: each one is walked from its start to its end as it is
+        segment: int = 0
+        segment_start: vec3 = start.point
+        for i in 1 ..< count {
+            node: PathNode = storage.nodes[storage.corridor[i]]
+            if joint, is_joint := jointOf(mesh, node.via_edge); is_joint {
+                funnel(mesh, storage, segment, i, segment_start, joint.from, out, &written, &result)
+                emit(out, &written, &result, joint.to)
+                segment, segment_start = i, joint.to
+            }
+        }
+        funnel(mesh, storage, segment, count, segment_start, end_point, out, &written, &result)
         // the funnel wrote the end point itself
         result.count = written
         result.length = pathLength(out[:written])
@@ -269,12 +325,12 @@ pathLength :: proc(points: []vec3) -> f32 {
 
 // String pulling (Mikko Mononen's "simple stupid funnel algorithm"): walk the portals keeping the narrowest wedge from the apex, and every time one side
 // crosses the other the crossed corner becomes a path point.
-funnel :: proc(mesh: ^NavMesh, storage: ^PathStorage, corridor_count: int, start, end: vec3, out: []vec3, written: ^int, result: ^PathResult) {
+funnel :: proc(mesh: ^NavMesh, storage: ^PathStorage, first, last: int, start, end: vec3, out: []vec3, written: ^int, result: ^PathResult) {
     portals: []Portal = storage.portals
     n: int = 0
     portals[n] = Portal{start, start}
     n += 1
-    for i in 1 ..< corridor_count {
+    for i in first + 1 ..< last {
         node: PathNode = storage.nodes[storage.corridor[i]]
         a, b := NavMeshPortal(mesh, int(node.parent), int(node.via_edge))
         // leaving a counter clockwise polygon through the edge a to b: b is on the left, a on the right
