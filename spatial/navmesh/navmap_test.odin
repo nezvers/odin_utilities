@@ -207,3 +207,66 @@ test_a_world_baked_in_tiles_gives_the_same_ways_as_one_bake :: proc(t: ^testing.
     testing.expect(t, b.length > 30.5, "the tiled map goes round the wall too")
     testing.expect(t, abs(a.length - b.length) < 0.06 * a.length, "the same length within 6 percent")
 }
+
+@(test)
+test_a_changed_wall_rebakes_only_the_tiles_it_touches :: proc(t: ^testing.T) {
+    triangles: [96]geo.Triangle
+    count: int = plateTriangles(0, 0, 40, 20, 0, triangles[:])
+    plain: int = count
+    // a wall deep inside the second tile (x 20 to 40), 11 m from the seam
+    count += boxTriangles(geo.Box{{30, 0, 0}, {32, 2, 14}}, triangles[count:])
+    list: TriangleList = {triangles = triangles[:plain]}
+    source: Source = SourceFromList(&list)
+    config: BakeConfig = testConfig(.WATERSHED)
+    config.agent_radius = 0.4
+    scratch: []byte = make([]byte, 24 * 1024 * 1024)
+    defer delete(scratch)
+    pool: []geo.Triangle = make([]geo.Triangle, 200)
+    defer delete(pool)
+    tile_storage: NavMeshStorage = NavMeshStorageMake(10000, 50000, 10000)
+    defer NavMeshStorageFree(tile_storage)
+    tile: NavMesh
+    NavMeshInit(&tile, tile_storage)
+    map_storage: NavMeshStorage = NavMeshStorageMake(20000, 100000, 20000, 1000)
+    defer NavMeshStorageFree(map_storage)
+    live: NavMesh
+    NavMeshInit(&live, map_storage)
+    area: geo.Box = {{0, -1, 0}, {40, 3, 20}}
+    testing.expect_value(t, NavMeshBakeTiles(&live, &tile, config, source, area, 20, 0.4, pool, nil, scratch), BakeError.NONE)
+    first_tile_polygons: int
+    for p in 0 ..< live.polygon_count {
+        if live.polygons[p].region == 0 { first_tile_polygons += 1 }
+    }
+    out: [64]vec3
+    before: PathResult = pathOn(&live, {25, 0, 5}, {38, 0, 5}, out[:])
+    testing.expect(t, before.length < 13.5, "straight before the wall")
+
+    // the wall appears; only its tile is baked again
+    list.triangles = triangles[:count]
+    baked, err := NavMeshRebakeTiles(&live, &tile, config, source, area, 20, 0.4, geo.Box{{30, 0, 0}, {32, 2, 14}}, pool, nil, scratch)
+    testing.expect_value(t, err, BakeError.NONE)
+    testing.expect_value(t, baked, 1)
+    kept: int
+    for p in 0 ..< live.polygon_count {
+        if live.polygons[p].region == 0 { kept += 1 }
+    }
+    testing.expect_value(t, kept, first_tile_polygons)
+    after: PathResult = pathOn(&live, {25, 0, 5}, {38, 0, 5}, out[:])
+    testing.expect_value(t, after.status, PathStatus.FOUND)
+    testing.expect(t, after.length > 20, "round the new wall")
+
+    // the same as baking everything with the wall
+    fresh_storage: NavMeshStorage = NavMeshStorageMake(20000, 100000, 20000, 1000)
+    defer NavMeshStorageFree(fresh_storage)
+    fresh: NavMesh
+    NavMeshInit(&fresh, fresh_storage)
+    testing.expect_value(t, NavMeshBakeTiles(&fresh, &tile, config, source, area, 20, 0.4, pool, nil, scratch), BakeError.NONE)
+    testing.expect_value(t, live.polygon_count, fresh.polygon_count)
+
+    // a change far from both seams and tiles bakes nothing; one on the seam bakes both
+    baked, err = NavMeshRebakeTiles(&live, &tile, config, source, area, 20, 0.4, geo.Box{{100, 0, 100}, {101, 1, 101}}, pool, nil, scratch)
+    testing.expect_value(t, baked, 0)
+    baked, err = NavMeshRebakeTiles(&live, &tile, config, source, area, 20, 0.4, geo.Box{{19.5, 0, 5}, {20.5, 1, 6}}, pool, nil, scratch)
+    testing.expect_value(t, baked, 2)
+    testing.expect_value(t, live.polygon_count, fresh.polygon_count)
+}

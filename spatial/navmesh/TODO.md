@@ -8,7 +8,7 @@ What Godot has (NavigationMesh, NavigationRegion, NavigationLink, NavigationObst
 - (done) Source adapter `sources/heightmap_source.odin` (`HeightmapSource`, holes, rims and floors included) and `NavMeshBakeSource` (collect a box, bake it).
 - (done) Adapters `BspSource`, `GridSource`, `OctreeSource` (boxes of its items through a `box_of` callback) and `SinkAddBox`; a `csg3d` result is a bsp tree or a triangle list (`SourceFromList`).
 - (medium) Adapter left: `geometry3d` shapes (obb, capsule, sphere as obstruction) and a ground plane helper.
-- (done) Tiled bake (`bake_tiles.odin`, `NavMeshBakeTiles`): tiles with a border as regions, seams joined; the test compares the ways with one bake. Not yet: rebaking one tile when the world changed (remove its region, bake it, link), a demo of it.
+- (done) Tiled bake (`bake_tiles.odin`, `NavMeshBakeTiles`): tiles with a border as regions, seams joined; the test compares the ways with one bake. Rebaking the tiles a change touches: `NavMeshRebakeTiles`, with the tiles demo.
 - (done) The map (`navmap.odin`): regions in one mesh (`NavMeshAppend`, `NavMeshRemoveRegion`), joints within a margin as `Bridge`s with the overlap as portal, costs per region.
 - (medium) Map leftovers: a region `enabled` flag, a ray that crosses bridges, an incremental relink (only the changed region) instead of a full `NavMeshLinkAll`, `link_connection_radius` (NavigationLink) joints.
 - (medium) Path query options of `NavigationPathQueryParameters`: excluded and included regions, `path_return_max_length`, `path_return_max_radius`, `path_search_max_polygons`, `path_search_max_distance`, path simplification (Ramer Douglas Peucker, `simplify_epsilon`), path metadata (the type of each point: start, end, link; the region it lies in).
@@ -21,7 +21,7 @@ What Godot has (NavigationMesh, NavigationRegion, NavigationLink, NavigationObst
 - (done) `navmesh/kit`: gizmos (`DrawNavMesh`: polygons, borders, bridges; `DrawPath`), `View`, `OutlineEditor` (add, move, insert on the nearest edge, delete) and `OutlineHull`, with the editor demo.
 - (medium) Editor left: the bake button state (baking, failed with the message of the bake step), the gizmo for obstacles' height, several outlines, a 3D gizmo drawing.
 - (done) Bake demo (`demo_common/demo_bake.odin`): the heightmap source with a ridge, a hill, a pit and a pillar, the parameters as sliders, the path between clicks; capture for raylib.
-- (medium) More demos: moving obstacles for the agents, a tiled bake demo, links in the editor; the Karl2D capture.
+- (medium) More demos: moving obstacles for the agents, links in the editor; the Karl2D capture.
 - (medium) Serialise the baked mesh with `binary_serialization` so a game loads it instead of baking.
 - (medium) Baking on a worker (`thread_lanes`) with the bake state message Godot shows ("Creating heightfield...").
 - (medium) Faster point queries on big meshes: a grid over the polygons (`NavMeshClosestPoint` and `NavMeshFindPolygon` are linear with a box reject).

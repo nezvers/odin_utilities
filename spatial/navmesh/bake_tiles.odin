@@ -14,28 +14,78 @@ NavMeshBakeTiles :: proc(map_: ^NavMesh, tile: ^NavMesh, config: BakeConfig, sou
     if tile_size <= 0 || config.cell_size <= 0 {
         return .BAD_CONFIG
     }
-    cfg: BakeConfig = config
-    cfg.border_size = max(config.border_size, config.agent_radius + 3 * config.cell_size)
-    columns: int = max(1, int(math.ceil((area.max.x - area.min.x) / tile_size)))
-    rows: int = max(1, int(math.ceil((area.max.z - area.min.z) / tile_size)))
+    columns, rows: int = tileGrid(area, tile_size)
     for row in 0 ..< rows {
         for column in 0 ..< columns {
-            low: vec3 = {area.min.x + f32(column) * tile_size, area.min.y, area.min.z + f32(row) * tile_size}
-            box: geo.Box = {low, {min(low.x + tile_size, area.max.x), area.max.y, min(low.z + tile_size, area.max.z)}}
-            // the box of a tile is its own: a baking box in the config would bake the same place every time
-            cfg.baking_box = {}
-            err: BakeError = NavMeshBakeSource(tile, cfg, source, box, triangles, obstructions, scratch, progress)
-            if err == .NO_GEOMETRY {
-                continue
-            }
+            err: BakeError = bakeOneTile(map_, tile, config, source, area, tile_size, column, row, columns, triangles, obstructions, scratch, progress, false)
             if err != .NONE {
                 return err
-            }
-            if !NavMeshAppend(map_, tile, i32(column + row * columns)) {
-                return .MESH_FULL
             }
         }
     }
     NavMeshLinkAll(map_, margin)
+    return .NONE
+}
+
+// Bake again only the tiles that the box `changed` touches (a wall moved, an obstacle was edited): each is baked into `tile`, and only when that worked its
+// old region leaves the map and the new one goes in, so a failed bake leaves the map as it was. The tile grid is that of `NavMeshBakeTiles` (same `area` and
+// `tile_size`). `changed` is grown by the border the baker uses, as a wall just outside a tile still pushes the agent from its edge. A tile that is empty now
+// loses its region. The seams are joined again at the end (and `mesh.joints` need `NavMeshLinkJoints` again, as after any change of polygons). Gives how many
+// tiles were baked; stops at the first error (`.MESH_FULL` when the map ran out of room while the new region went in: that tile is then missing).
+NavMeshRebakeTiles :: proc(map_: ^NavMesh, tile: ^NavMesh, config: BakeConfig, source: Source, area: geo.Box, tile_size, margin: f32, changed: geo.Box, triangles: []geo.Triangle, obstructions: []Obstruction, scratch: []byte, progress: ^BakeStep = nil) -> (baked: int, err: BakeError) {
+    if tile_size <= 0 || config.cell_size <= 0 {
+        return 0, .BAD_CONFIG
+    }
+    columns, rows: int = tileGrid(area, tile_size)
+    grow: f32 = max(config.border_size, config.agent_radius + 3 * config.cell_size)
+    for row in 0 ..< rows {
+        for column in 0 ..< columns {
+            low: vec3 = {area.min.x + f32(column) * tile_size, area.min.y, area.min.z + f32(row) * tile_size}
+            high: vec3 = {min(low.x + tile_size, area.max.x), area.max.y, min(low.z + tile_size, area.max.z)}
+            if changed.max.x < low.x - grow || changed.min.x > high.x + grow || changed.max.z < low.z - grow || changed.min.z > high.z + grow {
+                continue
+            }
+            err = bakeOneTile(map_, tile, config, source, area, tile_size, column, row, columns, triangles, obstructions, scratch, progress, true)
+            if err != .NONE {
+                return baked, err
+            }
+            baked += 1
+        }
+    }
+    if baked > 0 {
+        NavMeshLinkAll(map_, margin)
+    }
+    return baked, .NONE
+}
+
+tileGrid :: proc(area: geo.Box, tile_size: f32) -> (columns, rows: int) {
+    return max(1, int(math.ceil((area.max.x - area.min.x) / tile_size))), max(1, int(math.ceil((area.max.z - area.min.z) / tile_size)))
+}
+
+// One tile of the grid into `tile`, then into the map as region column + row * columns (replacing the old region when `replace`)
+bakeOneTile :: proc(map_: ^NavMesh, tile: ^NavMesh, config: BakeConfig, source: Source, area: geo.Box, tile_size: f32, column, row, columns: int, triangles: []geo.Triangle, obstructions: []Obstruction, scratch: []byte, progress: ^BakeStep, replace: bool) -> BakeError {
+    cfg: BakeConfig = config
+    cfg.border_size = max(config.border_size, config.agent_radius + 3 * config.cell_size)
+    low: vec3 = {area.min.x + f32(column) * tile_size, area.min.y, area.min.z + f32(row) * tile_size}
+    box: geo.Box = {low, {min(low.x + tile_size, area.max.x), area.max.y, min(low.z + tile_size, area.max.z)}}
+    // the box of a tile is its own: a baking box in the config would bake the same place every time
+    cfg.baking_box = {}
+    region: i32 = i32(column + row * columns)
+    err: BakeError = NavMeshBakeSource(tile, cfg, source, box, triangles, obstructions, scratch, progress)
+    if err == .NO_GEOMETRY {
+        if replace {
+            NavMeshRemoveRegion(map_, region)
+        }
+        return .NONE
+    }
+    if err != .NONE {
+        return err
+    }
+    if replace {
+        NavMeshRemoveRegion(map_, region)
+    }
+    if !NavMeshAppend(map_, tile, region) {
+        return .MESH_FULL
+    }
     return .NONE
 }

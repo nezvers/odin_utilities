@@ -5,4 +5,4 @@ package demo_common
 
 import kit "../../../demo_kit"
 
-demos: []kit.Demo = {demo_bake, demo_agents, demo_editor}
+demos: []kit.Demo = {demo_bake, demo_agents, demo_editor, demo_tiles}
