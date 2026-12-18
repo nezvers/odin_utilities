@@ -2,6 +2,7 @@
 package navmesh
 
 import "core:testing"
+import geo "../geometry3d"
 
 addRect :: proc(mesh: ^NavMesh, x0, z0, x1, z1: f32, region: i32, y: f32 = 0) -> int {
     return NavMeshAddPolygon(mesh, []vec3{{x0, y, z0}, {x0, y, z1}, {x1, y, z1}, {x1, y, z0}}, 1, region)
@@ -142,4 +143,67 @@ test_a_mesh_appended_as_two_regions_forms_one_map :: proc(t: ^testing.T) {
     tiny: NavMesh
     NavMeshInit(&tiny, tiny_storage)
     testing.expect(t, !NavMeshAppend(&tiny, &mesh, 0))
+}
+
+@(test)
+test_a_world_baked_in_tiles_gives_the_same_ways_as_one_bake :: proc(t: ^testing.T) {
+    triangles: [64]geo.Triangle
+    count: int = plateTriangles(0, 0, 40, 20, 0, triangles[:])
+    // a wall across the seam of the two tiles (x = 20), open at the far end
+    count += boxTriangles(geo.Box{{19, 0, 0}, {21, 2, 12}}, triangles[count:])
+    list: TriangleList = {triangles = triangles[:count]}
+    source: Source = SourceFromList(&list)
+    config: BakeConfig = testConfig(.WATERSHED)
+    config.agent_radius = 0.4
+    scratch: []byte = make([]byte, 24 * 1024 * 1024)
+    defer delete(scratch)
+    pool: []geo.Triangle = make([]geo.Triangle, 200)
+    defer delete(pool)
+
+    whole_storage: NavMeshStorage = NavMeshStorageMake(10000, 50000, 10000)
+    defer NavMeshStorageFree(whole_storage)
+    whole: NavMesh
+    NavMeshInit(&whole, whole_storage)
+    testing.expect_value(t, NavMeshBake(&whole, config, triangles[:count], nil, scratch), BakeError.NONE)
+
+    tile_storage: NavMeshStorage = NavMeshStorageMake(10000, 50000, 10000)
+    defer NavMeshStorageFree(tile_storage)
+    tile: NavMesh
+    NavMeshInit(&tile, tile_storage)
+    map_storage: NavMeshStorage = NavMeshStorageMake(20000, 100000, 20000, 1000)
+    defer NavMeshStorageFree(map_storage)
+    tiled: NavMesh
+    NavMeshInit(&tiled, map_storage)
+    area: geo.Box = {{0, -1, 0}, {40, 3, 20}}
+    testing.expect_value(t, NavMeshBakeTiles(&tiled, &tile, config, source, area, 20, 0.4, pool, nil, scratch), BakeError.NONE)
+    // the seam is joined: by shared vertices where both tiles put one on the same cell, by bridges elsewhere
+    joined: int = tiled.bridge_count
+    for p in 0 ..< tiled.polygon_count {
+        for e in 0 ..< int(tiled.polygons[p].count) {
+            n: int = NavMeshNeighbour(&tiled, p, e)
+            if n != NONE && tiled.polygons[n].region != tiled.polygons[p].region {
+                joined += 1
+            }
+        }
+    }
+    testing.expect(t, joined > 0, "the two tiles are joined")
+    // every polygon lies in its own tile (region 0: x up to 20, region 1: from 20)
+    for p in 0 ..< tiled.polygon_count {
+        points: [MAX_CORNERS]vec3
+        n: int = NavMeshPolygonPoints(&tiled, p, points[:])
+        for v in points[:n] {
+            if tiled.polygons[p].region == 0 {
+                testing.expect(t, v.x <= 20.01, "a vertex of the first tile outside it")
+            } else {
+                testing.expect(t, v.x >= 19.99, "a vertex of the second tile outside it")
+            }
+        }
+    }
+    out: [64]vec3
+    a: PathResult = pathOn(&whole, {5, 0, 5}, {35, 0, 5}, out[:])
+    b: PathResult = pathOn(&tiled, {5, 0, 5}, {35, 0, 5}, out[:])
+    testing.expect_value(t, a.status, PathStatus.FOUND)
+    testing.expect_value(t, b.status, PathStatus.FOUND)
+    testing.expect(t, b.length > 30.5, "the tiled map goes round the wall too")
+    testing.expect(t, abs(a.length - b.length) < 0.06 * a.length, "the same length within 6 percent")
 }
