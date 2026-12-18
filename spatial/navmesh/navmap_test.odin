@@ -270,3 +270,48 @@ test_a_changed_wall_rebakes_only_the_tiles_it_touches :: proc(t: ^testing.T) {
     testing.expect_value(t, baked, 2)
     testing.expect_value(t, live.polygon_count, fresh.polygon_count)
 }
+
+@(test)
+test_a_rebake_job_bakes_one_tile_per_step_and_takes_new_changes :: proc(t: ^testing.T) {
+    triangles: [96]geo.Triangle
+    count: int = plateTriangles(0, 0, 40, 20, 0, triangles[:])
+    plain: int = count
+    count += boxTriangles(geo.Box{{30, 0, 0}, {32, 2, 14}}, triangles[count:])
+    list: TriangleList = {triangles = triangles[:plain]}
+    source: Source = SourceFromList(&list)
+    config: BakeConfig = testConfig(.WATERSHED)
+    config.agent_radius = 0.4
+    scratch: []byte = make([]byte, 24 * 1024 * 1024)
+    defer delete(scratch)
+    pool: []geo.Triangle = make([]geo.Triangle, 200)
+    defer delete(pool)
+    tile_storage: NavMeshStorage = NavMeshStorageMake(10000, 50000, 10000)
+    defer NavMeshStorageFree(tile_storage)
+    tile: NavMesh
+    NavMeshInit(&tile, tile_storage)
+    map_storage: NavMeshStorage = NavMeshStorageMake(20000, 100000, 20000, 1000)
+    defer NavMeshStorageFree(map_storage)
+    live: NavMesh
+    NavMeshInit(&live, map_storage)
+    area: geo.Box = {{0, -1, 0}, {40, 3, 20}}
+    testing.expect_value(t, NavMeshBakeTiles(&live, &tile, config, source, area, 20, 0.4, pool, nil, scratch), BakeError.NONE)
+    queue: [4]i32
+    job: RebakeJob = RebakeJobMake(queue[:], area, 20, 0.4)
+    list.triangles = triangles[:count]
+    wall: geo.Box = {{30, 0, 0}, {32, 2, 14}}
+    testing.expect_value(t, RebakeJobAdd(&job, config, wall), 1)
+    testing.expect_value(t, RebakeJobAdd(&job, config, wall), 0) // already waiting
+    // a change on the seam joins the queue: the tile already there is not counted again
+    testing.expect_value(t, RebakeJobAdd(&job, config, geo.Box{{19.5, 0, 5}, {20.5, 1, 6}}), 1)
+    testing.expect_value(t, RebakeJobPending(&job), 2)
+    testing.expect(t, !RebakeJobStep(&job, &live, &tile, config, source, pool, nil, scratch), "one tile is left")
+    testing.expect_value(t, RebakeJobPending(&job), 1)
+    testing.expect(t, RebakeJobStep(&job, &live, &tile, config, source, pool, nil, scratch), "done")
+    testing.expect_value(t, job.baked, 2)
+    testing.expect_value(t, job.error, BakeError.NONE)
+    testing.expect(t, RebakeJobStep(&job, &live, &tile, config, source, pool, nil, scratch), "an empty job is done")
+    out: [64]vec3
+    testing.expect(t, pathOn(&live, {25, 0, 5}, {38, 0, 5}, out[:]).length > 20, "round the wall")
+    // a new change after the job ended starts a fresh queue
+    testing.expect_value(t, RebakeJobAdd(&job, config, wall), 1)
+}
