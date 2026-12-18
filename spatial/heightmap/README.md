@@ -33,13 +33,30 @@ moved := hm.HeightmapResolveSphere(&terrain, &centre, 0.5)   // pushes a ball th
 low, high := hm.HeightmapRegionBounds(&terrain, {0, 0}, {10, 10})
 hit2, touched := hm.HeightmapSphereSweep(&terrain, centre, 0.5, delta)   // first touch of a moving sphere: t is a fraction of delta
 position, hit3 := hm.HeightmapSphereSlide(&terrain, centre, 0.5, delta)    // moves and slides along the ground; never ends inside it
-foot2, hit4 := hm.HeightmapCapsuleSlide(&terrain, foot, 0.4, 1.8, delta)         // the same for a vertical capsule (feet point, radius, height); also HeightmapCapsuleSweep / Resolve
+moved, hit4 := hm.HeightmapCapsuleSlide(&terrain, a, b, 0.4, delta)         // the same for a capsule (end centres a, b, radius): exact, `moved` is the offset of both ends
+movedb, hit5 := hm.HeightmapBoxSlide(&terrain, geo.ObbFromBox(box), delta)       // and for a box that does not turn
 hm.HeightmapErode(&terrain, scratch[:], 10, 0.9)        // thermal erosion, scratch holds as many floats as the map
 ```
 
 `HeightmapView` makes a map over heights that already hold values (`HeightmapInit` clears them), `HeightmapRange` stretches the heights between two values, `HeightmapSet` / `HeightmapAt` read and write one sample.
 
 The ray cast walks the cells the ray crosses (Amanatides and Woo) and tests a cell's two triangles only when the ray's height range over the cell meets the cell's, so its cost grows with the cells crossed, not with the size of the map.
+
+## For a physics layer and an open world
+
+The queries are the ones `bsp3d` has, with the same names and answers, so a simplified physics layer asks every collider the same way and keeps the smallest `t` (`geometry3d.SweepHit`: `t` a fraction of `delta`, `point` on the surface, `normal` away from the ground, a zero normal when the shape starts inside):
+
+| | sphere | capsule | box |
+|---|---|---|---|
+| sweep | `HeightmapSphereSweep` | `HeightmapCapsuleSweep` | `HeightmapBoxSweep` (`geometry3d.Obb`) |
+| slide | `HeightmapSphereSlide` | `HeightmapCapsuleSlide` | `HeightmapBoxSlide` |
+| blocked | `HeightmapSphereBlocked` | `HeightmapCapsuleBlocked` | `HeightmapBoxBlocked` (axis aligned) |
+| contact (normal, depth) | `HeightmapSphereContact` | `HeightmapCapsuleContact` | (use the sweep) |
+| push out | `HeightmapResolveSphere` | `HeightmapCapsuleResolve` | |
+
+Also `HeightmapRaycast`, `HeightmapLineOfSight`, `HeightmapBounds` (the box a broadphase stores) and `HeightmapTriangles(map, box, out)` (the triangles under a box, for a narrowphase of your own). The sweeps are exact (`geometry3d` does the triangle work); the capsule contact and push out sample the axis with spheres a radius apart (the surface can dip in by 13 % of the radius between two).
+
+An open world is an array of `Heightmap` tiles with their `origin`s (adjacent tiles share a column of samples, so no cell is missing between them): ask the tiles whose `HeightmapBounds` meet the shape's swept box and keep the smallest `t`; load or drop a tile by giving it or taking away its heights. Outside a tile's footprint nothing is solid, so a tile answers only for its own columns (the tests compare two tiles with one map: the same hits). Terrain and boxes together: sweep every collider, take the smallest `t`, slide once (`test_terrain_and_boxes_stop_a_capsule_together` is the 12 line loop).
 
 Demo `biomes` (needs the `noise` library): elevation, temperature and moisture are three noise fields, the biome of each sample comes from them (water, beach, tundra, taiga, grassland, forest, desert, savanna, rainforest, rock on steep or high ground, snow at the top), the picture is lit with `HeightmapNormal`. Drag over the map to lay a line: the profile is `HeightmapHeight` along it and every point is tested with `HeightmapLineOfSight` from an eye at the start (green seen, red hidden). Sliders: seed, sea level, height, warmth, wetness, eye height; Erode runs `HeightmapErode`; Drop ball lets a ball fall on the map and WASD or the arrows roll it with `HeightmapSphereSlide` (up slopes, along cliffs).
 

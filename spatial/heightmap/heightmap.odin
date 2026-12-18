@@ -84,7 +84,7 @@ locate :: proc(map_: ^Heightmap, x, z: f32) -> (ix, iz: int, u, v: f32, inside: 
 }
 
 // The four corner heights of a cell: h00, h10 (next along x), h01 (next along z), h11
-@(private = "file")
+@(private = "package")
 corners :: proc(map_: ^Heightmap, ix, iz: int) -> (h00, h10, h01, h11: f32) {
     row: int = iz * map_.width + ix
     return map_.heights[row], map_.heights[row + 1], map_.heights[row + map_.width], map_.heights[row + map_.width + 1]
@@ -239,7 +239,7 @@ HeightmapLineOfSight :: proc(map_: ^Heightmap, a, b: vec3) -> bool {
 // surface is lifted onto it first. Several overlapping triangles are resolved one after another, up to 64 rounds, the deepest dent each time, which settles a sphere in a valley.
 HeightmapResolveSphere :: proc(map_: ^Heightmap, centre: ^vec3, radius: f32) -> (moved: bool) {
     // a centre inside the ground is lifted onto the surface first: the push below only knows the side of a triangle's plane
-    if surface, _ := HeightmapHeight(map_, centre.x, centre.z); centre.y < surface {
+    if surface, inside := HeightmapHeight(map_, centre.x, centre.z); inside && centre.y < surface {
         centre.y = surface
         moved = true
     }
@@ -310,7 +310,7 @@ HeightmapErode :: proc(map_: ^Heightmap, scratch: []f32, rounds: int, talus: f32
 // the ground (up on a floor). Faces, edges and corners are exact (each is `geometry3d.SweepSphereTriangle`); only the cells under the sphere's path are looked at. A centre below the surface
 // is inside the ground: a hit at 0 with a zero normal. A sphere that already touches only hits when the move goes into the ground.
 HeightmapSphereSweep :: proc(map_: ^Heightmap, centre: vec3, radius: f32, delta: vec3) -> (hit: geo.SweepHit, ok: bool) {
-    if surface, _ := HeightmapHeight(map_, centre.x, centre.z); centre.y < surface { return {0, centre, {}}, true }
+    if below(map_, centre) { return {0, centre, {}}, true }
     low: [2]f32 = {min(centre.x, centre.x + delta.x) - radius, min(centre.z, centre.z + delta.z) - radius}
     high: [2]f32 = {max(centre.x, centre.x + delta.x) + radius, max(centre.z, centre.z + delta.z) + radius}
     x0: int = clamp(int(math.floor((low.x - map_.origin.x) / map_.cell)), 0, map_.width - 2)
@@ -360,68 +360,5 @@ HeightmapSphereSlide :: proc(map_: ^Heightmap, centre: vec3, radius: f32, delta:
         if linalg.length2(remaining) < 1e-12 { break }
     }
     if HeightmapResolveSphere(map_, &position, radius) { hit = true }
-    return position, hit
-}
-
-// A vertical capsule (feet point, radius, total height) is stood in for by spheres of that radius a radius apart along its axis, bottom and top included. For a height field that is
-// enough: the ground only reaches the capsule from below and the side, and between two spheres a radius apart the surface can dip into the capsule by at most radius * (1 - sqrt(0.75)),
-// 13 % of the radius (a sharp ridge poking in between the spheres). The count is `HeightmapCapsuleSpheres`, the centre of sphere `k` `HeightmapCapsuleCentre`.
-HeightmapCapsuleSpheres :: proc(radius, height: f32) -> int {
-    assert(height >= 2 * radius)
-    return max(2, int(math.ceil((height - 2 * radius) / radius)) + 1)
-}
-
-HeightmapCapsuleCentre :: proc(foot: vec3, radius, height: f32, k: int) -> vec3 {
-    count: int = HeightmapCapsuleSpheres(radius, height)
-    return foot + {0, radius + (height - 2 * radius) * f32(k) / f32(count - 1), 0}
-}
-
-// Pushes a capsule out of the ground, sphere by sphere (`HeightmapResolveSphere`), a few rounds: true when it moved. Returns the new feet point through `foot`.
-HeightmapCapsuleResolve :: proc(map_: ^Heightmap, foot: ^vec3, radius, height: f32) -> (moved: bool) {
-    count: int = HeightmapCapsuleSpheres(radius, height)
-    for _ in 0 ..< 8 {
-        changed: bool
-        for k in 0 ..< count {
-            centre: vec3 = HeightmapCapsuleCentre(foot^, radius, height, k)
-            before: vec3 = centre
-            if HeightmapResolveSphere(map_, &centre, radius) {
-                foot^ += centre - before
-                changed, moved = true, true
-            }
-        }
-        if !changed { break }
-    }
-    return
-}
-
-// The first touch of a capsule moving by `delta`: the smallest of the sweeps of its spheres (`HeightmapSphereSweep`), `t` a fraction of `delta`, `normal` away from the ground.
-HeightmapCapsuleSweep :: proc(map_: ^Heightmap, foot: vec3, radius, height: f32, delta: vec3) -> (hit: geo.SweepHit, ok: bool) {
-    count: int = HeightmapCapsuleSpheres(radius, height)
-    for k in 0 ..< count {
-        if h, got := HeightmapSphereSweep(map_, HeightmapCapsuleCentre(foot, radius, height, k), radius, delta); got && (!ok || h.t < hit.t) {
-            hit, ok = h, true
-        }
-    }
-    return
-}
-
-// `HeightmapSphereSlide` for a capsule: moves the feet point by `delta`, sliding along the ground; gives the new feet point and whether the ground stopped the move.
-HeightmapCapsuleSlide :: proc(map_: ^Heightmap, foot: vec3, radius, height: f32, delta: vec3, iterations: int = 4) -> (position: vec3, hit: bool) {
-    position = foot
-    remaining: vec3 = delta
-    for _ in 0 ..< iterations {
-        h, ok := HeightmapCapsuleSweep(map_, position, radius, height, remaining)
-        if !ok {
-            position += remaining
-            break
-        }
-        hit = true
-        if h.normal == {} { return position, true }
-        position += remaining * h.t + h.normal * HEIGHTMAP_SLIDE_SKIN
-        remaining *= 1 - h.t
-        remaining -= h.normal * linalg.dot(remaining, h.normal)
-        if linalg.length2(remaining) < 1e-12 { break }
-    }
-    if HeightmapCapsuleResolve(map_, &position, radius, height) { hit = true }
     return position, hit
 }
