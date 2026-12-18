@@ -84,7 +84,8 @@ HeightmapCapsuleBlocked :: proc(map_: ^Heightmap, a, b: vec3, radius: f32) -> bo
     return false
 }
 
-// An axis aligned box overlaps the surface, or its centre is under it
+// An axis aligned box overlaps the surface, or its centre is under it (the map has no wall at its border: a box buried only by the part of the ground that is beyond the footprint is not
+// noticed)
 HeightmapBoxBlocked :: proc(map_: ^Heightmap, box: geo.Box) -> bool {
     if below(map_, (box.min + box.max) * 0.5) { return true }
     x0, x1, z0, z1, any := cellsUnder(map_, box)
@@ -148,11 +149,12 @@ HeightmapCapsuleContact :: proc(map_: ^Heightmap, a, b: vec3, radius: f32) -> (c
     return
 }
 
-// The deepest contact of an oriented box (`geometry3d.PenetrationObbTriangle`, the plate's face pushes up). A centre under the surface is lifted until the box's lowest point is on it.
+// The deepest contact of an oriented box (`geometry3d.PenetrationObbTriangle`, the plate's face pushes up). A centre under the surface is lifted straight up until the box's lowest point is on it.
 HeightmapBoxContact :: proc(map_: ^Heightmap, box: geo.Obb) -> (contact: geo.Contact, ok: bool) {
+    // buried (the plate does not cross it): the centre under the surface, lifted straight up until the lowest point of the box is on it
     if surface, inside := HeightmapHeight(map_, box.centre.x, box.centre.z); inside && box.centre.y < surface {
         reach: f32 = box.half.x * abs(box.axes[0].y) + box.half.y * abs(box.axes[1].y) + box.half.z * abs(box.axes[2].y)
-        contact, ok = {HeightmapNormal(map_, box.centre.x, box.centre.z), surface - (box.centre.y - reach)}, true
+        contact, ok = {{0, 1, 0}, surface - (box.centre.y - reach)}, true
     }
     x0, x1, z0, z1, any := cellsUnder(map_, geo.ObbBounds(box))
     if !any { return }
@@ -295,4 +297,64 @@ HeightmapBoxSlide :: proc(map_: ^Heightmap, box: geo.Obb, delta: vec3, iteration
         hit = true
     }
     return moved, hit
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+// manifolds: several contact points of one shape, for a solver that wants a body to rest steadily
+
+// One contact of a shape with the terrain: where (on the shape), the way out (up from the ground, unit) and how deep along it
+HeightmapContact :: struct {
+    point:  vec3,
+    normal: vec3,
+    depth:  f32,
+}
+
+// The contacts of a sphere: one (the deepest triangle), `point` the sphere's lowest point toward the ground
+HeightmapSphereManifold :: proc(map_: ^Heightmap, centre: vec3, radius: f32, out: []HeightmapContact) -> (count: int) {
+    contact, ok := HeightmapSphereContact(map_, centre, radius)
+    if !ok || len(out) == 0 { return }
+    out[0] = {centre - contact.normal * radius, contact.normal, contact.depth}
+    return 1
+}
+
+// The contacts of a capsule: its two end spheres and the middle of the axis, each as a sphere contact (the points a body turns about). A ridge between them that is deeper than any of
+// the three is added as one more contact (its point is the middle of the axis moved toward the ground, approximate). Fills `out` (at most len(out)) and returns how many.
+HeightmapCapsuleManifold :: proc(map_: ^Heightmap, a, b: vec3, radius: f32, out: []HeightmapContact) -> (count: int) {
+    deepest: f32
+    for centre in ([3]vec3{a, (a + b) * 0.5, b}) {
+        if count == len(out) { return }
+        if got := HeightmapSphereManifold(map_, centre, radius, out[count:count + 1]); got > 0 {
+            deepest = max(deepest, out[count].depth)
+            count += got
+        }
+    }
+    if count < len(out) {
+        if contact, ok := HeightmapCapsuleContact(map_, a, b, radius); ok && contact.depth > deepest + 1e-3 {
+            out[count] = {(a + b) * 0.5 - contact.normal * radius, contact.normal, contact.depth}
+            count += 1
+        }
+    }
+    return
+}
+
+// The contacts of an oriented box: every corner under the surface (point the corner, normal the surface's there, depth along the normal), so a box lying on the ground has its four
+// low corners. A ridge or an edge that cuts into the box with no corner under the surface is the one contact of `HeightmapBoxContact` (its point is the box's support point against
+// the normal, approximate). Fills `out` (at most len(out)) and returns how many.
+HeightmapBoxManifold :: proc(map_: ^Heightmap, box: geo.Obb, out: []HeightmapContact) -> (count: int) {
+    for corner in geo.ObbCorners(box) {
+        if count == len(out) { return }
+        surface, inside := HeightmapHeight(map_, corner.x, corner.z)
+        if !inside || corner.y >= surface { continue }
+        normal: vec3 = HeightmapNormal(map_, corner.x, corner.z)
+        out[count] = {corner, normal, (surface - corner.y) * normal.y}
+        count += 1
+    }
+    if count == 0 && len(out) > 0 {
+        if contact, ok := HeightmapBoxContact(map_, box); ok {
+            reach: f32 = box.half.x * abs(linalg.dot(box.axes[0], contact.normal)) + box.half.y * abs(linalg.dot(box.axes[1], contact.normal)) + box.half.z * abs(linalg.dot(box.axes[2], contact.normal))
+            out[0] = {box.centre - contact.normal * reach, contact.normal, contact.depth}
+            count = 1
+        }
+    }
+    return
 }

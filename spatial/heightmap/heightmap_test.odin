@@ -636,3 +636,52 @@ test_capsule_and_box_contacts_agree_with_the_blocked_tests :: proc(t: ^testing.T
     // random shapes thrown into needle terrain (heights 0 .. 6 per 1.5 cell), some of them buried in a pocket the push out cannot leave in 16 rounds: nearly all come out
     testing.expectf(t, capsule_stuck * 20 <= capsules && box_stuck * 20 <= boxes, "stuck after the resolve: %v of %v capsules, %v of %v boxes", capsule_stuck, capsules, box_stuck, boxes)
 }
+
+@(test)
+test_a_box_resting_on_the_ground_has_four_contacts :: proc(t: ^testing.T) {
+    store: [8 * 8]f32
+    map_: Heightmap
+    HeightmapInit(&map_, store[:], 8, 8, 2)
+    for &h in map_.heights { h = 5 }
+    HeightmapRefresh(&map_)
+    // a 2 x 1 x 2 box (half 1, 0.5, 1) whose bottom is 0.05 under the ground, and one lifted clear
+    contacts: [16]HeightmapContact
+    n := HeightmapBoxManifold(&map_, geo.ObbFromBox({{5, 4.55, 5}, {7, 5.55, 7}}), contacts[:])
+    testing.expect(t, n == 4)
+    for c in contacts[:n] {
+        testing.expectf(t, abs(c.depth - 0.45) < 1e-4 && c.normal.y > 0.999 && abs(c.point.y - 4.55) < 1e-4, "contact %v", c)
+    }
+    testing.expect(t, HeightmapBoxManifold(&map_, geo.ObbFromBox({{5, 5.1, 5}, {7, 6.1, 7}}), contacts[:]) == 0)
+    // two end spheres and the middle of a lying capsule
+    c3 := HeightmapCapsuleManifold(&map_, {4, 4.7, 8}, {8, 4.7, 8}, 0.5, contacts[:])
+    testing.expectf(t, c3 == 3, "a lying capsule has %v contacts", c3)
+    // a sphere: one
+    testing.expect(t, HeightmapSphereManifold(&map_, {6, 4.8, 6}, 0.5, contacts[:]) == 1 && abs(contacts[0].depth - 0.7) < 1e-4 && abs(contacts[0].point.y - 4.3) < 1e-4)
+}
+
+@(test)
+test_manifolds_exist_exactly_when_a_shape_is_blocked :: proc(t: ^testing.T) {
+    store: [14 * 14]f32
+    map_: Heightmap
+    roughMap(&map_, store[:], 14, 14, 81)
+    state: rand.Default_Random_State = rand.create(82)
+    gen: rand.Generator = rand.default_random_generator(&state)
+    contacts: [16]HeightmapContact
+    in_ground: int
+    for _ in 0 ..< 400 {
+        // inside the footprint (x -4 .. 16.5, z 3 .. 24): the ground has no wall at the border
+        a: vec3 = {rand.float32_range(-2, 13, gen), rand.float32_range(0, 7, gen), rand.float32_range(6, 21, gen)}
+        b: vec3 = a + randomUnit(gen) * rand.float32_range(0.3, 2, gen)
+        radius: f32 = rand.float32_range(0.3, 0.9, gen)
+        n := HeightmapCapsuleManifold(&map_, a, b, radius, contacts[:])
+        testing.expect(t, (n > 0) == HeightmapCapsuleBlocked(&map_, a, b, radius), "capsule manifold and blocked disagree")
+        for c in contacts[:n] { testing.expectf(t, c.depth > 0 && abs(linalg.length(c.normal) - 1) < 1e-3, "capsule contact %v", c) }
+        half: vec3 = {rand.float32_range(0.2, 0.9, gen), rand.float32_range(0.2, 0.9, gen), rand.float32_range(0.2, 0.9, gen)}
+        box: geo.Box = {a - half, a + half}
+        m := HeightmapBoxManifold(&map_, geo.ObbFromBox(box), contacts[:])
+        testing.expectf(t, (m > 0) == HeightmapBoxBlocked(&map_, box), "box manifold %v and blocked %v disagree, box %v", m, HeightmapBoxBlocked(&map_, box), box)
+        if m > 0 { in_ground += 1 }
+        for c in contacts[:m] { testing.expectf(t, c.depth > 0 && abs(linalg.length(c.normal) - 1) < 1e-3, "box contact %v", c) }
+    }
+    testing.expect(t, in_ground > 40)
+}
