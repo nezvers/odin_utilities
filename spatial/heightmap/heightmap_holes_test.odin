@@ -138,3 +138,68 @@ test_tiles_carry_holes :: proc(t: ^testing.T) {
     h, hit_ground := HeightmapTilesSphereSweep(&world, {4, 14, 4}, 0.4, {0, -20, 0})
     testing.expect(t, hit_ground && abs(h.t * 20 - 3.6) < 1e-3, "the first tile has no hole")
 }
+
+@(test)
+test_a_rim_gives_the_hole_walls :: proc(t: ^testing.T) {
+    f: Fixture
+    setup(&f)
+    // without a rim a sphere inside the hole moves sideways under the ground as if it were not there
+    _, open := HeightmapSphereSweep(&f.map_, {18, 8, 18}, 0.5, {-10, 0, 0})
+    testing.expect(t, !open)
+    testing.expect(t, !HeightmapSphereBlocked(&f.map_, {14.2, 8, 18}, 0.5))
+    _, open = HeightmapRaycast(&f.map_, {{18, 8, 18}, {-1, 0, 0}})
+    testing.expect(t, !open)
+    // with a rim of 6 (walls from 10 down to 4) it stops at the wall of the west side (x = 14), facing the sphere
+    HeightmapSetRim(&f.map_, 6)
+    h, wall := HeightmapSphereSweep(&f.map_, {18, 8, 18}, 0.5, {-10, 0, 0})
+    testing.expectf(t, wall && abs(18 - 10 * h.t - 14.5) < 1e-3 && h.normal.x > 0.99, "the wall: %v %v", wall, h)
+    testing.expect(t, HeightmapSphereBlocked(&f.map_, {14.2, 8, 18}, 0.5), "a sphere in the wall is blocked")
+    ray, hit := HeightmapRaycast(&f.map_, {{18, 8, 18}, {-1, 0, 0}})
+    testing.expect(t, hit && abs(ray.point.x - 14) < 1e-3 && ray.normal.x > 0.99, "a ray from inside meets the wall, the normal facing it")
+    // under the wall (it ends at 4) and over the hole's middle there is nothing
+    _, under := HeightmapSphereSweep(&f.map_, {18, 2, 18}, 0.5, {-10, 0, 0})
+    testing.expect(t, !under, "below the wall it is open")
+    _, middle := HeightmapSphereSweep(&f.map_, {18, 8, 18}, 0.5, {0, -20, 0})
+    testing.expect(t, !middle, "down the middle of the shaft")
+    // the four sides all have a wall, and the capsule and the box see it too
+    for side in ([][3]f32{{20, 0, 0}, {0, 0, 20}, {0, 0, -20}}) {
+        _, got := HeightmapSphereSweep(&f.map_, {18, 8, 18}, 0.5, side)
+        testing.expectf(t, got, "no wall toward %v", side)
+    }
+    _, got := HeightmapCapsuleSweep(&f.map_, {18, 7, 18}, {18, 8.8, 18}, 0.4, {-10, 0, 0})
+    testing.expect(t, got, "the capsule meets the wall")
+    _, got = HeightmapBoxSweep(&f.map_, {{18, 8, 18}, {0.5, 0.5, 0.5}, {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}}, {-10, 0, 0})
+    testing.expect(t, got, "the box meets the wall")
+    // a ray from outside, under the surface, toward the hole's wall from the ground side meets nothing of the hole (the ground itself is there, not the wall: the wall is only seen from inside)
+    // and the ground beside the hole is the same as before
+    ground, ok := HeightmapRaycast(&f.map_, {{10, 20, 10}, {0, -1, 0}})
+    testing.expect(t, ok && abs(ground.point.y - 10) < 1e-4)
+    // through the coarse blocks, too
+    blocks: [2 * 3 * 3]f32
+    HeightmapSetBlocks(&f.map_, blocks[:], 8)
+    ray, hit = HeightmapRaycast(&f.map_, {{18, 8, 18}, {-1, 0, 0}})
+    testing.expect(t, hit && abs(ray.point.x - 14) < 1e-3)
+    // the manifold and the contact see it
+    c, touching := HeightmapSphereContact(&f.map_, {14.2, 8, 18}, 0.5)
+    testing.expect(t, touching && c.normal.x > 0.9 && abs(c.depth - 0.3) < 0.02, "the contact pushes the sphere into the hole")
+}
+
+@(test)
+test_the_rim_hangs_from_the_surface_and_stops_at_the_border :: proc(t: ^testing.T) {
+    // a hole on the map's border has no wall there; the map falls toward x = 0 so the wall's top is the surface at its edge
+    f: Fixture
+    HeightmapInit(&f.map_, f.store[:], 20, 20, 2)
+    for iz in 0 ..< 20 { for ix in 0 ..< 20 { f.map_.heights[iz * 20 + ix] = 10 + f32(ix) } }
+    HeightmapRefresh(&f.map_)
+    HeightmapSetHoles(&f.map_, f.holes[:])
+    HeightmapSetRim(&f.map_, 5)
+    HeightmapCutHole(&f.map_, {0, 14}, {6, 22})
+    // x = 6 is the east edge of the hole: the surface there is 10 + 3 = 13, the wall from 13 down to 8
+    h, wall := HeightmapSphereSweep(&f.map_, {2, 10, 18}, 0.3, {10, 0, 0})
+    testing.expectf(t, wall && abs(2 + 10 * h.t - 5.7) < 1e-3, "the east wall: %v", h)
+    _, over := HeightmapSphereSweep(&f.map_, {2, 14, 18}, 0.3, {3.6, 0, 0})
+    testing.expect(t, !over, "above the wall's top the way is clear")
+    // the border side of the hole: nothing there
+    _, west := HeightmapSphereSweep(&f.map_, {2, 10, 18}, 0.3, {-10, 0, 0})
+    testing.expect(t, !west)
+}

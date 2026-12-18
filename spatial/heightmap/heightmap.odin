@@ -24,6 +24,7 @@ Heightmap :: struct {
     blocks:  []f32,    // the lowest and highest sample of every block of block_cells x block_cells cells (two floats a block) or none; see HeightmapSetBlocks
     block_cells: int,
     thickness: f32,    // how deep the ground is solid under the surface, 0 = all the way down; see HeightmapSetThickness
+    rim_depth: f32,    // the depth of the wall around a hole, 0 = none; see HeightmapSetRim
     holes:   []u8,     // one flag per cell, nonzero = no ground there (a cave mouth, a pit), (width - 1) * (depth - 1) of them or none; see HeightmapSetHoles
 }
 
@@ -283,13 +284,57 @@ cellTriangles :: proc(map_: ^Heightmap, ix, iz: int) -> [2]geo.Triangle {
     }
 }
 
+// What is solid in a cell: its two surface triangles, or, for a hole, the wall triangles on the sides where the neighbour is ground (when the map has a rim depth), otherwise nothing.
+// The walls face into the hole. A hole's side at the border of the map has no wall.
+@(private = "package")
+cellSolids :: proc(map_: ^Heightmap, ix, iz: int) -> (solids: [8]geo.Triangle, count: int) {
+    if !isHole(map_, ix, iz) {
+        pair: [2]geo.Triangle = cellTriangles(map_, ix, iz)
+        solids[0], solids[1] = pair[0], pair[1]
+        return solids, 2
+    }
+    if map_.rim_depth <= 0 { return }
+    h00, h10, h01, h11 := corners(map_, ix, iz)
+    x0: f32 = map_.origin.x + f32(ix) * map_.cell
+    z0: f32 = map_.origin.y + f32(iz) * map_.cell
+    x1, z1: f32 = x0 + map_.cell, z0 + map_.cell
+    solid_neighbour :: proc(map_: ^Heightmap, ix, iz: int) -> bool {
+        return ix >= 0 && iz >= 0 && ix < map_.width - 1 && iz < map_.depth - 1 && !isHole(map_, ix, iz)
+    }
+    if solid_neighbour(map_, ix - 1, iz) { wallTriangles(&solids, &count, {x0, h00, z0}, {x0, h01, z1}, map_.rim_depth, {1, 0, 0}) }
+    if solid_neighbour(map_, ix + 1, iz) { wallTriangles(&solids, &count, {x1, h10, z0}, {x1, h11, z1}, map_.rim_depth, {-1, 0, 0}) }
+    if solid_neighbour(map_, ix, iz - 1) { wallTriangles(&solids, &count, {x0, h00, z0}, {x1, h10, z0}, map_.rim_depth, {0, 0, 1}) }
+    if solid_neighbour(map_, ix, iz + 1) { wallTriangles(&solids, &count, {x0, h01, z1}, {x1, h11, z1}, map_.rim_depth, {0, 0, -1}) }
+    return
+}
+
+// A wall under the edge a to b (the top corners) down `depth`, two triangles wound so that the normal (cross of c - a and b - a, as the rest of the file reads it) points `inward`
+@(private = "file")
+wallTriangles :: proc(solids: ^[8]geo.Triangle, count: ^int, a, b: vec3, depth: f32, inward: vec3) {
+    a_low: vec3 = a - {0, depth, 0}
+    b_low: vec3 = b - {0, depth, 0}
+    pair: [2]geo.Triangle = {{a, b, b_low}, {a, b_low, a_low}}
+    for &triangle in pair {
+        if linalg.dot(linalg.cross(triangle.c - triangle.a, triangle.b - triangle.a), inward) < 0 { triangle.b, triangle.c = triangle.c, triangle.b }
+        solids[count^] = triangle
+        count^ += 1
+    }
+}
+
+// Gives the holes a rim: a wall of this depth under the edge of every hole where the ground goes on, facing into the hole (0, the start, leaves the edge open: a gap with no side).
+// Without it a shape inside a hole moves sideways under the ground freely; with it a cave mouth has walls and the cave needs no shaft of its own. The wall hangs from the surface
+// at the edge, so it is as deep as `depth` under it everywhere. Tiles do not wall a seam between two of their holes.
+HeightmapSetRim :: proc(map_: ^Heightmap, depth: f32) {
+    map_.rim_depth = depth
+}
+
 // The first point of the surface that the ray meets within `max_distance`; the normal points up. A ray that starts below the surface hits it from underneath.
 // It walks the cells the ray crosses (grid traversal of Amanatides and Woo) and tests a cell's two triangles only when the ray's height range over the cell meets the cell's.
 HeightmapRaycast :: proc(map_: ^Heightmap, ray: geo.Ray, max_distance: f32 = math.F32_MAX) -> (hit: geo.Hit, ok: bool) {
     // the ray in cell units, clipped to the box of the map
     origin: vec3 = {(ray.origin.x - map_.origin.x) / map_.cell, ray.origin.y, (ray.origin.z - map_.origin.y) / map_.cell}
     direction: vec3 = {ray.direction.x / map_.cell, ray.direction.y, ray.direction.z / map_.cell}
-    box_low: vec3 = {0, map_.low, 0}
+    box_low: vec3 = {0, map_.low - (map_.rim_depth if map_.holes != nil else 0), 0}
     box_high: vec3 = {f32(map_.width - 1), map_.high, f32(map_.depth - 1)}
     t_in, t_out: f32 = 0, max_distance
     for axis in 0 ..< 3 {
@@ -330,7 +375,7 @@ HeightmapRaycast :: proc(map_: ^Heightmap, ray: geo.Ray, max_distance: f32 = mat
             B: int = map_.block_cells
             block_x, block_z = ix / B, iz / B
             across: int = blocksAcross(map_.width, B)
-            block_low: f32 = map_.blocks[2 * (block_z * across + block_x)]
+            block_low: f32 = map_.blocks[2 * (block_z * across + block_x)] - (map_.rim_depth if map_.holes != nil else 0)
             block_high: f32 = map_.blocks[2 * (block_z * across + block_x) + 1]
             leave_x: f32 = math.INF_F32
             leave_z: f32 = math.INF_F32
@@ -359,23 +404,27 @@ HeightmapRaycast :: proc(map_: ^Heightmap, ray: geo.Ray, max_distance: f32 = mat
             t_exit = min(next_x, next_z, t_out)
         }
         h00, h10, h01, h11 := corners(map_, ix, iz)
-        cell_low: f32 = min(h00, h10, h01, h11)
+        in_hole: bool = isHole(map_, ix, iz)
+        cell_low: f32 = min(h00, h10, h01, h11) - (map_.rim_depth if in_hole else 0)
         cell_high: f32 = max(h00, h10, h01, h11)
         y0: f32 = origin.y + direction.y * t
         y1: f32 = origin.y + direction.y * t_exit
         // a little slack: the clip and the traversal are rounded, the triangles decide
         slack: f32 = 1e-3 * max(1, abs(cell_high - cell_low))
-        if !isHole(map_, ix, iz) && min(y0, y1) <= cell_high + slack && max(y0, y1) >= cell_low - slack {
-            triangles: [2]geo.Triangle = cellTriangles(map_, ix, iz)
+        if min(y0, y1) <= cell_high + slack && max(y0, y1) >= cell_low - slack {
+            triangles, triangle_count := cellSolids(map_, ix, iz)
             best: geo.Hit
             found: bool
-            for triangle in triangles {
+            for triangle in triangles[:triangle_count] {
                 if h, got := geo.RaycastTriangle(ray, triangle, max_distance); got && (!found || h.t < best.t) {
                     best, found = h, true
                 }
             }
             if found {
-                if best.normal.y < 0 { best.normal = -best.normal }
+                // the ground is hit from above (or from under it, the normal still up); the wall of a hole faces the ray
+                if in_hole {
+                    if linalg.dot(best.normal, ray.direction) > 0 { best.normal = -best.normal }
+                } else if best.normal.y < 0 { best.normal = -best.normal }
                 return best, true
             }
         }
@@ -420,8 +469,8 @@ HeightmapResolveSphere :: proc(map_: ^Heightmap, centre: ^vec3, radius: f32) -> 
             for dx in -reach ..= reach {
                 cx, cz: int = ix + dx, iz + dz
                 if cx < 0 || cz < 0 || cx > map_.width - 2 || cz > map_.depth - 2 { continue }
-                if isHole(map_, cx, cz) { continue }
-                for triangle in cellTriangles(map_, cx, cz) {
+                solids, solid_count := cellSolids(map_, cx, cz)
+                for triangle in solids[:solid_count] {
                     n: vec3 = linalg.normalize0(linalg.cross(triangle.c - triangle.a, triangle.b - triangle.a))
                     if n.y < 0 { n = -n }
                     nearest: vec3 = geo.ClosestTrianglePoint(triangle, centre^)
@@ -491,8 +540,8 @@ HeightmapSphereSweep :: proc(map_: ^Heightmap, centre: vec3, radius: f32, delta:
         for ix in x0 ..= x1 {
             h00, h10, h01, h11 := corners(map_, ix, iz)
             if path_low > max(h00, h10, h01, h11) { continue }
-            if isHole(map_, ix, iz) { continue }
-            for triangle in cellTriangles(map_, ix, iz) {
+            solids, solid_count := cellSolids(map_, ix, iz)
+            for triangle in solids[:solid_count] {
                 // computed around the sphere's start: the sweep squares distances, and at a few kilometres from the origin a float cannot hold them (a hit was missed at x = 2000)
                 local: geo.Triangle = {triangle.a - centre, triangle.b - centre, triangle.c - centre}
                 if h, got := geo.SweepSphereTriangle({{}, radius}, delta, local); got && (!ok || h.t < hit.t) {
