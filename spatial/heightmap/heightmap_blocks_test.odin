@@ -237,6 +237,22 @@ test_the_cells_along_the_path_are_all_the_sweeps_need :: proc(t: ^testing.T) {
             }
             chit, cok := HeightmapCapsuleSweep(&map_, a, b, 0.5, delta)
             testing.expectf(t, cok == (best <= 1) && (!cok || chit.t == best), "capsule %v %v: reference %v, got %v %v", start, delta, best, cok, chit.t)
+            // a box that turns with the seed of the move
+            axes: [3]geo.vec3 = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}
+            if kind == 1 { axes = {{0.8, 0, 0.6}, {0, 1, 0}, {-0.6, 0, 0.8}} }
+            box: geo.Obb = {start, {0.8, 0.5, 1.1}, axes}
+            if _, touching := HeightmapBoxContact(&map_, box); touching { continue }
+            bounds = geo.BoxMerge(geo.ObbBounds(box), geo.ObbBounds({box.centre + delta, box.half, box.axes}))
+            count = HeightmapTriangles(&map_, bounds, triangles[:])
+            best = 2
+            local_box: geo.Obb = box
+            local_box.centre = {}
+            for triangle in triangles[:count] {
+                local: geo.Triangle = {triangle.a - start, triangle.b - start, triangle.c - start}
+                if h, got := geo.SweepObbTriangle(local_box, delta, local); got { best = min(best, h.t) }
+            }
+            xhit, xok := HeightmapBoxSweep(&map_, box, delta)
+            testing.expectf(t, xok == (best <= 1) && (!xok || xhit.t == best), "box %v %v: reference %v, got %v %v", start, delta, best, xok, xhit.t)
         }
     }
 }
