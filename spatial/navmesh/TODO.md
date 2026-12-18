@@ -38,3 +38,4 @@ What Godot has (NavigationMesh, NavigationRegion, NavigationLink, NavigationObst
 - (medium) Serialisation left: the `JointDef` list and the editor outlines as chunks, a pre-baked tiles file with one chunk per tile.
 - (done) 2D navigation on the 3D baker: `NavMesh2DBake`, `Obstacles2D`, `NavMeshPath2D`, `NavMeshClosestPoint2D`, adapters for grid_collision2d, quadtree and solid cell runs.
 - (medium) 2D left: a 2D demo (obstacles by mouse, `navmesh/kit` already draws on the ground plane), concave obstacle and floor outlines (`NavigationPolygon` outer and holes: needs polygon union/offset and convex decomposition), bsp2d as a source, a `tilemap` glue that calls `SolidCellObstacles`, agent avoidance with 2D obstacles as walls (`AvoidanceWallsFromPolygon` takes them).
+- (done) The `flat` demo: 2D obstacles by mouse, crowd with avoidance and the mesh border as walls.
