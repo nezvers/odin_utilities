@@ -32,6 +32,7 @@ hit := navmesh.NavMeshRaycast(&mesh, near.polygon, near.point, target)   // walk
 | `NavMeshRaycast` | line of walk over the surface: how far a straight walk gets, with the border edge and its normal |
 | `NavMeshRandomPoint` | a random point (by surface or by polygon), from numbers you supply |
 | `NavMeshAppend`, `NavMeshLinkAll`, `NavMeshRemoveRegion` | the map: regions (a baked tile, a placed piece) added to one mesh, joined by shared vertices and by edges within a margin (Godot's `edge_connection_margin`), costs per region (`NavMesh.regions`) |
+| `NavMeshBakeTiles` | bake a big area tile by tile (one region per tile, a border so walls outside still count), then join the seams |
 | `Source`, `TriangleSink` | how a collision library hands triangles to a baker (the interface the adapters implement) |
 
 Known limits: queries are linear in the polygon count (with a box reject per polygon); polygons must be convex; a surface ray stops at a joint between regions (it does not cross the margin); an edge joined across regions needs room in `bridges` (`NavMeshStorageMake(..., max_bridges)`, two per joint).
