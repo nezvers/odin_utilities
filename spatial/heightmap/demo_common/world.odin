@@ -39,6 +39,11 @@ biome: [N * N]Biome
 cell_biome: [(N - 1) * (N - 1)]u8   // the biome of each cell (its first sample), the heightmap's material ids
 terrain: hm.Heightmap
 pixels: [N * N * 4]u8        // the map as a picture, lit from the north west
+flow: [N * N]f32                  // the catchment of every sample (HeightmapFlow), rivers are where it is big
+drain: [N * N]i32                 // the sample each one drains to
+flow_ints: [2 * N * N]i32
+flow_floats: [N * N]f32
+RIVER_SAMPLES :: 60               // a river: the water of at least this many samples (60 of 263 000: a map of islands has short rivers)
 layer_a, layer_b, layer_c: [N * N]f32   // the noise layers while a world is made (too big for the stack)
 lit: [N * N][3]f32            // the colour of every sample with the same light (0 .. 255), for the views that draw triangles
 shares: [Biome]int
@@ -130,6 +135,7 @@ generate :: proc() {
 rebuild :: proc() {
     for i in 0 ..< N * N { store[i] = max(unit[i], sea) * vscale }
     hm.HeightmapRefresh(&terrain)
+    hm.HeightmapFlow(&terrain, flow[:], drain[:], flow_ints[:], flow_floats[:], sea * vscale)
 }
 
 // ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -191,6 +197,11 @@ paint :: proc() {
             } else {
                 n: [3]f32 = hm.HeightmapNormal(&terrain, f32(ix) * CELL, f32(iz) * CELL)
                 shade = clamp(0.55 + 0.75 * (n.x * light.x + n.y * light.y + n.z * light.z) - 0.2, 0.4, 1.25)
+            }
+            // a river over land: bluer the more water gathers there
+            if river := flow[i] / (CELL * CELL); river >= RIVER_SAMPLES && biome[i] != .DEEP_OCEAN && biome[i] != .OCEAN {
+                t: f32 = 0.7 + 0.3 * clamp((river - RIVER_SAMPLES) / (RIVER_SAMPLES * 10), 0, 1)
+                color = {u8(f32(color.r) * (1 - t) + 40 * t), u8(f32(color.g) * (1 - t) + 100 * t), u8(f32(color.b) * (1 - t) + 210 * t), 255}
             }
             lit[i] = {clamp(f32(color.r) * shade, 0, 255), clamp(f32(color.g) * shade, 0, 255), clamp(f32(color.b) * shade, 0, 255)}
             pixels[i * 4 + 0], pixels[i * 4 + 1], pixels[i * 4 + 2], pixels[i * 4 + 3] = u8(lit[i].r), u8(lit[i].g), u8(lit[i].b), 255
