@@ -73,3 +73,39 @@ test_a_carved_obstacle_is_cut_after_the_agent_radius :: proc(t: ^testing.T) {
     testing.expect(t, nearest[0] > 1.4 && nearest[0] < 1.6, "grown: the floor ends about 1.5 m from the centre of the wall")
     testing.expect(t, nearest[1] > 0.9 && nearest[1] < 1.1, "carved: the floor ends at the wall")
 }
+
+@(test)
+test_a_concave_floor_outline_with_a_hole :: proc(t: ^testing.T) {
+    // an L shaped floor (30 x 30 with the corner x > 15, y > 15 cut away) and a pillar hole in the lower arm
+    obstacles: Obstacles2D = Obstacles2DMake(4)
+    defer Obstacles2DFree(obstacles)
+    testing.expect(t, Obstacles2DSetFloor(&obstacles, []Vec2f{{0, 0}, {0, 30}, {15, 30}, {15, 15}, {30, 15}, {30, 0}}))
+    // the hole is a concave U (six points), not a rectangle
+    testing.expect(t, Obstacles2DAddPolygon(&obstacles, []Vec2f{{20, 3}, {20, 9}, {22, 9}, {22, 5}, {26, 5}, {26, 3}}))
+    storage: NavMeshStorage = NavMeshStorageMake(20000, 100000, 20000)
+    defer NavMeshStorageFree(storage)
+    mesh: NavMesh
+    NavMeshInit(&mesh, storage)
+    scratch: []byte = make([]byte, 16 * 1024 * 1024)
+    defer delete(scratch)
+    testing.expect_value(t, NavMesh2DBake(&mesh, config2D(), {0, 0}, {1, 1}, &obstacles, scratch), BakeError.NONE)
+    // nothing of the mesh in the cut away corner
+    for i in 0 ..< mesh.vertex_count {
+        v: vec3 = mesh.vertices[i]
+        testing.expect(t, !(v.x > 15.4 && v.z > 15.4), "a vertex in the part outside the outline")
+    }
+    // the floor outside the outline is not found, the arm is
+    p, _ := NavMeshClosestPoint2D(&mesh, {25, 25})
+    testing.expect(t, p.x < 15.1 || p.y < 15.1, "the closest floor to a point outside is on the outline side")
+    paths: PathStorage = PathStorageMake(mesh.polygon_count)
+    defer PathStorageFree(paths)
+    out: [32]Vec2f
+    buffer: [32]vec3
+    // from the top of the upright arm round the corner to the end of the other arm
+    result: PathResult = NavMeshPath2D(&mesh, &paths, {5, 28}, {28, 3}, out[:], buffer[:])
+    testing.expect_value(t, result.status, PathStatus.FOUND)
+    // a point inside the concave hole (24, 4) is moved out of it: the nearest floor is more than the agent radius away
+    moved, found := NavMeshClosestPoint2D(&mesh, {24, 4})
+    d: Vec2f = moved - Vec2f{24, 4}
+    testing.expect(t, found && d.x * d.x + d.y * d.y > 0.64, "a point in the hole is moved out of it")
+}
