@@ -1,0 +1,330 @@
+package navmesh
+
+import "core:math"
+import geo "../geometry3d"
+
+// The path search of Godot's NavMeshQueries3D: A* over polygons where a node is a polygon entered at a point of the edge it was entered by (the point of the
+// edge nearest to where the walk came from), then the corridor of polygons is turned into a path. Godot calls the three ways
+// PATH_POSTPROCESSING_CORRIDORFUNNEL (string pulling, the default), EDGECENTERED and NONE.
+
+PathPostprocess :: enum {
+    CORRIDOR_FUNNEL, // the shortest path inside the corridor
+    EDGE_CENTERED,   // start, the middle of every edge crossed, end
+    NONE,            // start, the entry point the search used for every polygon, end
+}
+
+PathQuery :: struct {
+    layers:      u32,
+    postprocess: PathPostprocess,
+}
+
+PathStatus :: enum {
+    FOUND,    // the path ends at the target point (projected onto the mesh)
+    PARTIAL,  // the target cannot be reached: the path ends at the nearest point the search got to
+    NO_START, // no polygon matches the layers
+    FULL,     // the output array was too short: the path is cut
+}
+
+PathResult :: struct {
+    count:  int, // points written to `out`
+    status: PathStatus,
+    length: f32,
+}
+
+PathNode :: struct {
+    stamp:    u32, // the query that wrote the node: nothing is cleared between queries
+    g:        f32,
+    f:        f32,
+    entry:    vec3,
+    parent:   i32,
+    via_edge: i32, // the edge of the PARENT that was crossed
+    heap_pos: i32, // position in the open heap, NONE when closed
+}
+
+Portal :: struct {
+    left, right: vec3,
+}
+
+// Work arrays of a search, sized by the polygon count of the mesh. One per thread; the same storage serves any mesh up to that size.
+PathStorage :: struct {
+    nodes:    []PathNode,
+    heap:     []i32,
+    corridor: []i32,
+    portals:  []Portal,
+    stamp:    u32,
+}
+
+PathStorageMake :: proc(polygon_count: int, allocator := context.allocator) -> PathStorage {
+    return PathStorage{
+        nodes    = make([]PathNode, polygon_count, allocator),
+        heap     = make([]i32, polygon_count, allocator),
+        corridor = make([]i32, polygon_count, allocator),
+        portals  = make([]Portal, polygon_count + 2, allocator),
+    }
+}
+
+PathStorageFree :: proc(storage: PathStorage, allocator := context.allocator) {
+    delete(storage.nodes, allocator)
+    delete(storage.heap, allocator)
+    delete(storage.corridor, allocator)
+    delete(storage.portals, allocator)
+}
+
+heapSwap :: proc(storage: ^PathStorage, i, j: int) {
+    storage.heap[i], storage.heap[j] = storage.heap[j], storage.heap[i]
+    storage.nodes[storage.heap[i]].heap_pos = i32(i)
+    storage.nodes[storage.heap[j]].heap_pos = i32(j)
+}
+
+heapUp :: proc(storage: ^PathStorage, start: int) {
+    i: int = start
+    for i > 0 {
+        parent: int = (i - 1) / 2
+        if storage.nodes[storage.heap[i]].f >= storage.nodes[storage.heap[parent]].f {
+            break
+        }
+        heapSwap(storage, i, parent)
+        i = parent
+    }
+}
+
+heapDown :: proc(storage: ^PathStorage, size, start: int) {
+    i: int = start
+    for {
+        smallest: int = i
+        for child in ([2]int{2 * i + 1, 2 * i + 2}) {
+            if child < size && storage.nodes[storage.heap[child]].f < storage.nodes[storage.heap[smallest]].f {
+                smallest = child
+            }
+        }
+        if smallest == i {
+            return
+        }
+        heapSwap(storage, i, smallest)
+        i = smallest
+    }
+}
+
+length3 :: proc(a, b: vec3) -> f32 {
+    return math.sqrt(distanceSquared(a, b))
+}
+
+// cross product of (b - a) and (c - a) seen from above: positive when c lies left of a to b
+side :: proc(a, b, c: vec3) -> f32 {
+    return (b.x - a.x) * (c.z - a.z) - (b.z - a.z) * (c.x - a.x)
+}
+
+sameXZ :: proc(a, b: vec3) -> bool {
+    dx: f32 = a.x - b.x
+    dz: f32 = a.z - b.z
+    return dx * dx + dz * dz < 1e-12
+}
+
+// A path from `from` to `to` over the mesh, written to `out`. Both points are first moved to the nearest point of the mesh; Godot does the same. Costs follow
+// Godot: the distance walked times the mesh's travel_cost, plus enter_cost once for the mesh's polygons the walk steps onto from outside (a single mesh has
+// none; the map of several meshes does).
+NavMeshPath :: proc(mesh: ^NavMesh, storage: ^PathStorage, from, to: vec3, out: []vec3, query: PathQuery = {layers = LAYERS_ALL}) -> PathResult {
+    assert(len(storage.nodes) >= mesh.polygon_count, "PathStorage is smaller than the mesh")
+    result: PathResult = {status = .NO_START}
+    start: ClosestPoint = NavMeshClosestPoint(mesh, from, query.layers)
+    goal: ClosestPoint = NavMeshClosestPoint(mesh, to, query.layers)
+    if start.polygon == NONE || goal.polygon == NONE || len(out) == 0 {
+        return result
+    }
+    storage.stamp += 1
+    stamp: u32 = storage.stamp
+    storage.nodes[start.polygon] = PathNode{stamp = stamp, entry = start.point, parent = NONE, via_edge = NONE, heap_pos = 0, g = 0}
+    storage.nodes[start.polygon].f = length3(start.point, goal.point)
+    storage.heap[0] = i32(start.polygon)
+    heap_size: int = 1
+    best: int = start.polygon // the polygon the search got nearest to the goal, for a partial path
+    best_h: f32 = storage.nodes[start.polygon].f
+    reached: bool = false
+    travel: f32 = mesh.travel_cost
+    for heap_size > 0 {
+        current: int = int(storage.heap[0])
+        heap_size -= 1
+        if heap_size > 0 {
+            storage.heap[0] = storage.heap[heap_size]
+            storage.nodes[storage.heap[0]].heap_pos = 0
+            heapDown(storage, heap_size, 0)
+        }
+        storage.nodes[current].heap_pos = NONE
+        if current == goal.polygon {
+            reached = true
+            break
+        }
+        node: PathNode = storage.nodes[current]
+        h_here: f32 = length3(node.entry, goal.point)
+        if h_here < best_h {
+            best_h = h_here
+            best = current
+        }
+        poly: Polygon = mesh.polygons[current]
+        for edge in 0 ..< int(poly.count) {
+            next: int = NavMeshNeighbour(mesh, current, edge)
+            if next == NONE || mesh.polygons[next].layers & query.layers == 0 {
+                continue
+            }
+            ne: ^PathNode = &storage.nodes[next]
+            if ne.stamp == stamp && ne.heap_pos == NONE {
+                continue // closed
+            }
+            a, b := NavMeshEdge(mesh, current, edge)
+            entry: vec3 = geo.ClosestLinePoint(geo.Line{a, b}, node.entry)
+            g: f32 = node.g + length3(node.entry, entry) * travel
+            if ne.stamp == stamp && g >= ne.g {
+                continue
+            }
+            was_open: bool = ne.stamp == stamp
+            ne^ = PathNode{stamp = stamp, g = g, f = g + length3(entry, goal.point), entry = entry, parent = i32(current), via_edge = i32(edge), heap_pos = ne.heap_pos}
+            if was_open {
+                heapUp(storage, int(ne.heap_pos))
+            } else {
+                ne.heap_pos = i32(heap_size)
+                storage.heap[heap_size] = i32(next)
+                heap_size += 1
+                heapUp(storage, heap_size - 1)
+            }
+        }
+    }
+    end_polygon: int = goal.polygon
+    end_point: vec3 = goal.point
+    result.status = .FOUND
+    if !reached {
+        end_polygon = best
+        end_point, _ = polygonClosest(mesh, best, to)
+        result.status = .PARTIAL
+    }
+
+    // the corridor, from the start polygon to the end polygon
+    count: int = 0
+    for p: int = end_polygon; p != NONE; p = int(storage.nodes[p].parent) {
+        storage.corridor[count] = i32(p)
+        count += 1
+    }
+    for i in 0 ..< count / 2 {
+        storage.corridor[i], storage.corridor[count - 1 - i] = storage.corridor[count - 1 - i], storage.corridor[i]
+    }
+
+    written: int = 0
+    emit := proc(out: []vec3, written: ^int, result: ^PathResult, p: vec3) {
+        if written^ >= len(out) {
+            result.status = .FULL
+            return
+        }
+        out[written^] = p
+        written^ += 1
+    }
+    emit(out, &written, &result, start.point)
+    switch query.postprocess {
+    case .NONE:
+        for i in 1 ..< count {
+            emit(out, &written, &result, storage.nodes[storage.corridor[i]].entry)
+        }
+    case .EDGE_CENTERED:
+        for i in 1 ..< count {
+            node: PathNode = storage.nodes[storage.corridor[i]]
+            a, b := NavMeshEdge(mesh, int(node.parent), int(node.via_edge))
+            emit(out, &written, &result, (a + b) * 0.5)
+        }
+    case .CORRIDOR_FUNNEL:
+        funnel(mesh, storage, count, start.point, end_point, out, &written, &result)
+        // the funnel wrote the end point itself
+        result.count = written
+        result.length = pathLength(out[:written])
+        return result
+    }
+    emit(out, &written, &result, end_point)
+    result.count = written
+    result.length = pathLength(out[:written])
+    return result
+}
+
+pathLength :: proc(points: []vec3) -> f32 {
+    sum: f32 = 0
+    for i in 1 ..< len(points) {
+        sum += length3(points[i - 1], points[i])
+    }
+    return sum
+}
+
+// String pulling (Mikko Mononen's "simple stupid funnel algorithm"): walk the portals keeping the narrowest wedge from the apex, and every time one side
+// crosses the other the crossed corner becomes a path point.
+funnel :: proc(mesh: ^NavMesh, storage: ^PathStorage, corridor_count: int, start, end: vec3, out: []vec3, written: ^int, result: ^PathResult) {
+    portals: []Portal = storage.portals
+    n: int = 0
+    portals[n] = Portal{start, start}
+    n += 1
+    for i in 1 ..< corridor_count {
+        node: PathNode = storage.nodes[storage.corridor[i]]
+        a, b := NavMeshEdge(mesh, int(node.parent), int(node.via_edge))
+        // leaving a counter clockwise polygon through the edge a to b: b is on the left, a on the right
+        portals[n] = Portal{left = b, right = a}
+        n += 1
+    }
+    portals[n] = Portal{end, end}
+    n += 1
+
+    push := proc(out: []vec3, written: ^int, result: ^PathResult, p: vec3) {
+        if written^ >= len(out) {
+            result.status = .FULL
+            return
+        }
+        // the start point is already written: a repeated point is dropped
+        if written^ > 0 && out[written^ - 1] == p {
+            return
+        }
+        out[written^] = p
+        written^ += 1
+    }
+
+    apex: vec3 = start
+    left: vec3 = start
+    right: vec3 = start
+    apex_index: int = 0
+    left_index: int = 0
+    right_index: int = 0
+    i: int = 1
+    for i < n {
+        l: vec3 = portals[i].left
+        r: vec3 = portals[i].right
+        // tighten the right side
+        if side(apex, right, r) >= 0 {
+            if sameXZ(apex, right) || side(apex, left, r) < 0 {
+                right = r
+                right_index = i
+            } else {
+                // the right side crossed the left: the left corner is on the path
+                push(out, written, result, left)
+                apex = left
+                apex_index = left_index
+                left = apex
+                right = apex
+                left_index = apex_index
+                right_index = apex_index
+                i = apex_index + 1
+                continue
+            }
+        }
+        // tighten the left side
+        if side(apex, left, l) <= 0 {
+            if sameXZ(apex, left) || side(apex, right, l) > 0 {
+                left = l
+                left_index = i
+            } else {
+                push(out, written, result, right)
+                apex = right
+                apex_index = right_index
+                left = apex
+                right = apex
+                left_index = apex_index
+                right_index = apex_index
+                i = apex_index + 1
+                continue
+            }
+        }
+        i += 1
+    }
+    push(out, written, result, end)
+}
