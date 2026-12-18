@@ -256,3 +256,86 @@ test_a_bake_without_memory_or_with_a_full_mesh_says_so :: proc(t: ^testing.T) {
     config.max_cells = 100
     testing.expect_value(t, bakeScene(&mesh, config, triangles[:count]), BakeError.GRID_TOO_BIG)
 }
+
+// A smooth hill as a grid of triangles, 1 m cells, 20 x 20 m
+hillHeight :: proc(x, z: f32) -> f32 {
+    dx: f32 = x - 10
+    dz: f32 = z - 10
+    return 3 * math.exp(-(dx * dx + dz * dz) / 20)
+}
+
+hillTriangles :: proc(out: []geo.Triangle) -> int {
+    n: int = 0
+    for iz in 0 ..< 20 {
+        for ix in 0 ..< 20 {
+            x0, x1, z0, z1: f32 = f32(ix), f32(ix + 1), f32(iz), f32(iz + 1)
+            a: vec3 = {x0, hillHeight(x0, z0), z0}
+            b: vec3 = {x0, hillHeight(x0, z1), z1}
+            c: vec3 = {x1, hillHeight(x1, z0), z0}
+            d: vec3 = {x1, hillHeight(x1, z1), z1}
+            out[n] = geo.Triangle{a, b, c}
+            out[n + 1] = geo.Triangle{c, b, d}
+            n += 2
+        }
+    }
+    return n
+}
+
+hillError :: proc(t: ^testing.T, detail_distance: f32) -> (worst: f32, polygons: int) {
+    triangles: [800]geo.Triangle
+    count: int = hillTriangles(triangles[:])
+    storage: NavMeshStorage = NavMeshStorageMake(60000, 300000, 60000)
+    defer NavMeshStorageFree(storage)
+    mesh: NavMesh
+    NavMeshInit(&mesh, storage)
+    config: BakeConfig = testConfig(.WATERSHED)
+    config.agent_radius = 0
+    config.agent_max_slope = 50
+    config.agent_max_climb = 0.5
+    config.detail_sample_distance = detail_distance
+    testing.expect_value(t, bakeScene(&mesh, config, triangles[:count]), BakeError.NONE)
+    for z: f32 = 2; z <= 18; z += 0.7 {
+        for x: f32 = 2; x <= 18; x += 0.7 {
+            p: int = NavMeshFindPolygon(&mesh, {x, hillHeight(x, z), z}, 0.5, 0.5)
+            if p == NONE {
+                continue
+            }
+            h, ok := NavMeshHeightAt(&mesh, p, x, z)
+            if ok {
+                worst = max(worst, abs(h - hillHeight(x, z)))
+            }
+        }
+    }
+    return worst, mesh.polygon_count
+}
+
+@(test)
+test_the_detail_mesh_follows_a_hill_closer_than_the_flat_polygons :: proc(t: ^testing.T) {
+    detailed, detailed_count := hillError(t, 6)
+    flat, _ := hillError(t, 10000)
+    testing.expect(t, detailed_count > 0)
+    testing.expect(t, detailed < 0.45, "the detail mesh stays near the surface")
+    testing.expect(t, detailed < flat, "sampling the surface beats the polygon frame")
+}
+
+@(test)
+test_a_border_size_changes_the_grid_but_not_where_the_mesh_lies :: proc(t: ^testing.T) {
+    triangles: [8]geo.Triangle
+    count: int = plateTriangles(0, 0, 20, 20, 0, triangles[:])
+    areas: [2]f32
+    for mode in 0 ..< 2 {
+        storage: NavMeshStorage = NavMeshStorageMake(8000, 40000, 8000)
+        defer NavMeshStorageFree(storage)
+        mesh: NavMesh
+        NavMeshInit(&mesh, storage)
+        config: BakeConfig = testConfig(.WATERSHED)
+        config.border_size = mode == 1 ? 1 : 0
+        testing.expect_value(t, bakeScene(&mesh, config, triangles[:count]), BakeError.NONE)
+        areas[mode] = totalArea(&mesh)
+        for i in 0 ..< mesh.vertex_count {
+            v: vec3 = mesh.vertices[i]
+            testing.expect(t, v.x > 0.1 && v.x < 19.9 && v.z > 0.1 && v.z < 19.9, "the mesh left the floor")
+        }
+    }
+    testing.expect(t, areas[0] > 300 && areas[1] > 300, "both bakes cover the floor")
+}
