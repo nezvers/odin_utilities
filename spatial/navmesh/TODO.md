@@ -10,8 +10,9 @@ What Godot has (NavigationMesh, NavigationRegion, NavigationLink, NavigationObst
 - (medium) Adapter left: `geometry3d` shapes (obb, capsule, sphere as obstruction) and a ground plane helper.
 - (done) Tiled bake (`bake_tiles.odin`, `NavMeshBakeTiles`): tiles with a border as regions, seams joined; the test compares the ways with one bake. Rebaking the tiles a change touches: `NavMeshRebakeTiles`, with the tiles demo.
 - (done) The map (`navmap.odin`): regions in one mesh (`NavMeshAppend`, `NavMeshRemoveRegion`), joints within a margin as `Bridge`s with the overlap as portal, costs per region.
-- (medium) Map leftovers: a region `enabled` flag, a ray that crosses bridges, an incremental relink (only the changed region) instead of a full `NavMeshLinkAll`, `link_connection_radius` (NavigationLink) joints.
-- (medium) Path query options of `NavigationPathQueryParameters`: excluded and included regions, `path_return_max_length`, `path_return_max_radius`, `path_search_max_polygons`, `path_search_max_distance`, path simplification (Ramer Douglas Peucker, `simplify_epsilon`), path metadata (the type of each point: start, end, link; the region it lies in).
+- (medium) Map leftovers: a ray that crosses bridges, an incremental relink (only the changed region) instead of a full `NavMeshLinkAll`, `link_connection_radius` (NavigationLink) joints.
+- (done) Region `disabled` flag (`NavRegion.disabled`, queries skip it) and `PathQuery` options: `included_regions`, `excluded_regions`, `max_length` (`PathResult.cut`), `simplify_epsilon`.
+- (medium) Path query options left: `path_return_max_radius`, `path_search_max_polygons`, `path_search_max_distance`, a true Ramer Douglas Peucker (the simplify is one forward pass), path metadata (the type of each point: start, end, link; the region it lies in).
 - (medium) Links (`NavigationLink`): start and end position, bidirectional, enter and travel cost, layers; a jump or a ladder is a link the game walks itself.
 - (done) Agent follower (`navmesh_agent.odin`) and RVO2 agent avoidance (`navmesh_avoid.odin`), agents demo.
 - (done) Walls and polygon obstacles as hard avoidance lines (segments; mesh border, obstacle outlines).
