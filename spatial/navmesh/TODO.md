@@ -6,7 +6,8 @@ What Godot has (NavigationMesh, NavigationRegion, NavigationLink, NavigationObst
 - (done) Detail mesh (`bake_detail.odin`, `RecastMeshDetail.cpp`): the NavMesh polygons are the detail triangles, as in Godot.
 - (medium) `RecastLayers` (the layer partition is the regions only; tiles with layers are not built), and a check of `border_size` tiles against their neighbour tile.
 - (done) Source adapter `sources/heightmap_source.odin` (`HeightmapSource`, holes, rims and floors included) and `NavMeshBakeSource` (collect a box, bake it).
-- (high) The other adapters in `navmesh/sources`, each answering `Source.collect` for a box: `bsp3d` (the solid's triangles), `csg3d` (a result mesh), `octree` (the boxes of its items as obstacles or floors), `grid_collision3d` (solid cells), `geometry3d` shapes (box, obb, triangle, capsule as obstruction). 
+- (done) Adapters `BspSource`, `GridSource`, `OctreeSource` (boxes of its items through a `box_of` callback) and `SinkAddBox`; a `csg3d` result is a bsp tree or a triangle list (`SourceFromList`).
+- (medium) Adapter left: `geometry3d` shapes (obb, capsule, sphere as obstruction) and a ground plane helper.
 - (done) Tiled bake (`bake_tiles.odin`, `NavMeshBakeTiles`): tiles with a border as regions, seams joined; the test compares the ways with one bake. Not yet: rebaking one tile when the world changed (remove its region, bake it, link), a demo of it.
 - (done) The map (`navmap.odin`): regions in one mesh (`NavMeshAppend`, `NavMeshRemoveRegion`), joints within a margin as `Bridge`s with the overlap as portal, costs per region.
 - (medium) Map leftovers: a region `enabled` flag, a ray that crosses bridges, an incremental relink (only the changed region) instead of a full `NavMeshLinkAll`, `link_connection_radius` (NavigationLink) joints.
