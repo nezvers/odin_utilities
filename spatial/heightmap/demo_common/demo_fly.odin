@@ -17,6 +17,7 @@ import hm ".."
 import geo "../../geometry3d"
 import oc "../../octree"
 import bsp "../../bsp3d"
+import csg "../../csg3d"
 
 @(private="package")
 demo_fly: kit.Demo = {
@@ -141,8 +142,11 @@ HUT_HALF :: f32(8)
 HUT_WALL :: f32(1)
 HUT_HEIGHT :: f32(7)
 HUT_ITEM :: -1
-hut_tree: bsp.Bsp3(1024, 1024)
-hut_scratch: [84 * 12 + 64]geo.Triangle   // BspScratchSize(84)
+Small :: bsp.Bsp3(512, 512)
+hut_tree: bsp.Bsp3(2048, 2048)
+hut_a, hut_b, hut_c: Small                // the parts while the hut is made
+hut_mesh: [3][1024]geo.Triangle           // the result of each boolean
+hut_scratch: [1024 * 12 + 64]geo.Triangle   // BspScratchSize(1024), the biggest build
 hut_box: geo.Box              // the whole hut, for the frustum
 hut_ok: bool
 hut_door: [3]f32              // the middle of the doorway on the ground
@@ -199,25 +203,35 @@ placeHut :: proc() {
         t: f32 = HUT_WALL
         h: f32 = HUT_HALF
         door: f32 = 2
-        // solids must not overlap or share a face in a BSP tree: the parts are cut a hair apart (1 cm, a capsule is 80 cm wide)
-        g: f32 = 0.01
-        boxes: [7]geo.Box = {
-            {{cx - h, bottom, cz - h}, {cx - door - g, top, cz - h + t}},                      // south wall, left of the door
-            {{cx + door + g, bottom, cz - h}, {cx + h, top, cz - h + t}},                      // right of the door
-            {{cx - door + g, high + 4.5, cz - h}, {cx + door - g, top, cz - h + t}},           // above the door
-            {{cx - h, bottom, cz + h - t}, {cx + h, top, cz + h}},                             // north
-            {{cx - h, bottom, cz - h + t + g}, {cx - h + t, top, cz + h - t - g}},             // west
-            {{cx + h - t, bottom, cz - h + t + g}, {cx + h, top, cz + h - t - g}},             // east
-            {{cx - h - 1, top + 2 * g, cz - h - 1}, {cx + h + 1, top + 1.5, cz + h + 1}},      // roof
+        // The walls are one mesh made with csg3d: (shell + roof) minus (room + doorway). Every boolean takes two closed meshes as BSP trees and gives a closed mesh again; no two
+        // parts share a face (the room is lower than the shell, the doorway starts outside it and ends inside the room), so no hairline gaps are needed.
+        box_tree :: proc(tree: ^Small, lo, hi: [3]f32) -> bool {
+            tris: [12]geo.Triangle
+            boxTriangles(tris[:], 0, lo, hi)
+            return bsp.BspBuild(tree, tris[:], hut_scratch[:])
         }
-        triangles: [84]geo.Triangle
-        for box, i in boxes { boxTriangles(triangles[:], i * 12, box.min, box.max) }
-        if !bsp.BspBuild(&hut_tree, triangles[:], hut_scratch[:]) { continue }
+        mesh_tree :: proc(tree: ^Small, tris: []geo.Triangle) -> bool {
+            return bsp.BspBuild(tree, tris, hut_scratch[:])
+        }
+        ok: bool = box_tree(&hut_a, {cx - h, bottom, cz - h}, {cx + h, top, cz + h})
+        ok = ok && box_tree(&hut_b, {cx - h - 1, top - 0.5, cz - h - 1}, {cx + h + 1, top + 1.5, cz + h + 1})
+        n1, ok1 := csg.CsgMesh(&hut_a, &hut_b, .UNION, hut_mesh[0][:])
+        ok = ok && ok1 && mesh_tree(&hut_a, hut_mesh[0][:n1])
+        ok = ok && box_tree(&hut_b, {cx - h + t, bottom - 1, cz - h + t}, {cx + h - t, top - t, cz + h - t})
+        ok = ok && box_tree(&hut_c, {cx - door, bottom - 2, cz - h - 1}, {cx + door, high + 4.5, cz - h + t + 0.5})
+        n2, ok2 := csg.CsgMesh(&hut_b, &hut_c, .UNION, hut_mesh[1][:])
+        ok = ok && ok2 && mesh_tree(&hut_b, hut_mesh[1][:n2])
+        n3, ok3 := csg.CsgMesh(&hut_a, &hut_b, .DIFFERENCE, hut_mesh[2][:])
+        if !(ok && ok3) || !mesh_tree_big(hut_mesh[2][:n3]) { continue }
         hut_box = {{cx - h - 1, bottom, cz - h - 1}, {cx + h + 1, top + 1.5, cz + h + 1}}
         hut_door = {cx, high, cz - h}
         hut_ok = true
         return
     }
+}
+
+mesh_tree_big :: proc(tris: []geo.Triangle) -> bool {
+    return bsp.BspBuild(&hut_tree, tris, hut_scratch[:])
 }
 
 // The hut's triangles as the painter's order gives them, the ones facing the eye only
