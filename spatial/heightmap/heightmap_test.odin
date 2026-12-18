@@ -553,3 +553,48 @@ test_tiles_answer_like_one_map :: proc(t: ^testing.T) {
     _, hit_next := HeightmapTilesSphereSweep(&world, {27, 8, 5}, 0.5, {0, -9, 0})
     testing.expect(t, hit_next, "the loaded tile next to it was not hit")
 }
+
+@(test)
+test_materials_follow_the_cells :: proc(t: ^testing.T) {
+    store: [6 * 5]f32
+    materials: [5 * 4]u8
+    map_: Heightmap
+    HeightmapInit(&map_, store[:], 6, 5, 2, {10, -4})
+    _, none := HeightmapMaterial(&map_, 11, -3)
+    testing.expect(t, !none, "no materials, no answer")
+    for i in 0 ..< len(materials) { materials[i] = u8(i + 1) }
+    HeightmapSetMaterials(&map_, materials[:])
+    // the middle of every cell, then outside
+    for iz in 0 ..< 4 {
+        for ix in 0 ..< 5 {
+            id, ok := HeightmapMaterial(&map_, 10 + (f32(ix) + 0.5) * 2, -4 + (f32(iz) + 0.5) * 2)
+            testing.expectf(t, ok && id == u8(iz * 5 + ix + 1), "cell %v %v is %v", ix, iz, id)
+        }
+    }
+    _, outside := HeightmapMaterial(&map_, 9, -3)
+    testing.expect(t, !outside)
+    _, outside = HeightmapMaterial(&map_, 15, 5)
+    testing.expect(t, !outside)
+    // the last edge belongs to the last cell
+    id, ok := HeightmapMaterial(&map_, 20, 4)
+    testing.expect(t, ok && id == 20)
+    // a ray's hit point names the cell it landed in
+    for i in 0 ..< len(store) { store[i] = 1 }
+    HeightmapRefresh(&map_)
+    hit, got := HeightmapRaycast(&map_, {{13, 6, 1}, {0, -1, 0}})
+    id, ok = HeightmapMaterial(&map_, hit.point.x, hit.point.z)
+    testing.expect(t, got && ok && id == u8(2 * 5 + 1 + 1), "the ray landed in cell (1, 2)")
+    // tiles: each tile's own ids
+    storage: [2]Heightmap
+    world: HeightmapTiles
+    HeightmapTilesInit(&world, storage[:], 2, 1, 2, 1)
+    heights_a, heights_b: [9]f32
+    HeightmapTilesAttach(&world, 0, 0, heights_a[:], []u8{1, 2, 3, 4})
+    HeightmapTilesAttach(&world, 1, 0, heights_b[:], []u8{5, 6, 7, 8})
+    id, ok = HeightmapTilesMaterial(&world, 2.5, 0.5)
+    testing.expect(t, ok && id == 5, "tile 1, cell (0, 0) is 5")
+    id, ok = HeightmapTilesMaterial(&world, 3.5, 1.5)
+    testing.expect(t, ok && id == 8)
+    id, ok = HeightmapTilesMaterial(&world, 0.5, 1.5)
+    testing.expect(t, ok && id == 3)
+}

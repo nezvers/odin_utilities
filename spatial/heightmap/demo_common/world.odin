@@ -36,6 +36,7 @@ scratch: [N * N]f32
 temperature: [N * N]f32
 moisture: [N * N]f32
 biome: [N * N]Biome
+cell_biome: [(N - 1) * (N - 1)]u8   // the biome of each cell (its first sample), the heightmap's material ids
 terrain: hm.Heightmap
 pixels: [N * N * 4]u8        // the map as a picture, lit from the north west
 layer_a, layer_b, layer_c: [N * N]f32   // the noise layers while a world is made (too big for the stack)
@@ -53,6 +54,7 @@ world_version: int            // counts the refreshes: a demo that keeps a textu
 WorldReset :: proc() {
     noise.NoiseInit(&tree, nodes[:])
     hm.HeightmapInit(&terrain, store[:], N, N, CELL)
+    hm.HeightmapSetMaterials(&terrain, cell_biome[:])
     seed, sea, vscale, warmth, wetness = 7, 0.27, 500, 0, 0
     regenerate = true
     world_ready = true
@@ -169,6 +171,7 @@ classifyBiomes :: proc() {
                 }
             }
             biome[i] = result
+            if ix < N - 1 && iz < N - 1 { cell_biome[iz * (N - 1) + ix] = u8(result) }
             shares[result] += 1
         }
     }

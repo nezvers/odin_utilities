@@ -20,6 +20,7 @@ Heightmap :: struct {
     origin:  [2]f32,   // x and z of sample (0, 0)
     low:     f32,      // the lowest and the highest sample, kept by HeightmapRefresh (a ray cast uses them to skip the empty space)
     high:    f32,
+    materials: []u8,   // one id per cell (what the ground is made of), (width - 1) * (depth - 1) of them or none; see HeightmapSetMaterials
 }
 
 // A map over heights that already hold values (a noise grid written by the caller): they stay as they are
@@ -34,6 +35,22 @@ HeightmapView :: proc(map_: ^Heightmap, heights: []f32, width, depth: int, cell:
 HeightmapInit :: proc(map_: ^Heightmap, heights: []f32, width, depth: int, cell: f32, origin: [2]f32 = {}) {
     for i in 0 ..< min(len(heights), width * depth) { heights[i] = 0 }
     HeightmapView(map_, heights, width, depth, cell, origin)
+}
+
+// Gives every cell a material id (grass, sand, snow ... the game's own numbers), row after row: cell (ix, iz) is materials[iz * (width - 1) + ix]. Kept by the map, not copied; nil removes
+// them. Written after `HeightmapInit` / `HeightmapView` (they start a map without materials).
+HeightmapSetMaterials :: proc(map_: ^Heightmap, materials: []u8) {
+    assert(materials == nil || len(materials) >= (map_.width - 1) * (map_.depth - 1))
+    map_.materials = materials[:(map_.width - 1) * (map_.depth - 1)] if materials != nil else nil
+}
+
+// What the ground is made of under a point: the material of the cell, `ok` false outside the map or when it has no materials. For a hit of a ray or a sweep ask at `hit.point`
+// (a point on a shared edge belongs to the cell on its higher side).
+HeightmapMaterial :: proc(map_: ^Heightmap, x, z: f32) -> (material: u8, ok: bool) {
+    if map_.materials == nil { return }
+    ix, iz, _, _, inside := locate(map_, x, z)
+    if !inside { return }
+    return map_.materials[iz * (map_.width - 1) + ix], true
 }
 
 // The world rectangle the map covers: x and z of the first sample and of the last
