@@ -183,7 +183,7 @@ test_solid_cells_become_one_rectangle_per_run :: proc(t: ^testing.T) {
     testing.expect_value(t, obstacles.count, 4) // run of 3, single, then two singles in row 2
     testing.expect(t, !obstacles.overflow)
     // the first: columns 1..3 of row 0 = x 11 to 14, y 20 to 21
-    c: [8][3]f32 = obstacles.corners[0]
+    c: []([3]f32) = obstacles.points[obstacles.starts[0]:][:obstacles.counts[0]]
     lo, hi: f32 = 1000, -1000
     for k in 0 ..< obstacles.counts[0] {
         lo, hi = min(lo, c[k].x), max(hi, c[k].x)

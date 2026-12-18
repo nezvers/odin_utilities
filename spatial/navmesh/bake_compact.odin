@@ -206,14 +206,19 @@ pointInPolygonXZ :: proc(polygon: []vec3, x, z: f32) -> bool {
     return inside
 }
 
-// Give every walkable span whose cell centre lies inside the convex outline (seen from above) and between the two heights the area id: how Godot's baker
+// Give every walkable span whose cell centre lies inside the outline (outside it with `invert`) (seen from above) and between the two heights the area id: how Godot's baker
 // carves projected obstructions (AREA_NULL) and what a game uses for water or road areas (rcMarkConvexPolyArea)
-compactMarkPolygon :: proc(chf: ^CompactHeightfield, outline: []vec3, min_y, max_y: f32, area: u8) {
+compactMarkPolygon :: proc(chf: ^CompactHeightfield, outline: []vec3, min_y, max_y: f32, area: u8, invert: bool = false) {
     lo: vec3 = outline[0]
     hi: vec3 = outline[0]
     for p in outline {
         lo = {min(lo.x, p.x), 0, min(lo.z, p.z)}
         hi = {max(hi.x, p.x), 0, max(hi.z, p.z)}
+    }
+    if invert {
+        // everything round the outline counts: the box is the whole grid
+        lo = {chf.bmin.x - 1, 0, chf.bmin.z - 1}
+        hi = {chf.bmin.x + f32(chf.width + 1) * chf.cs, 0, chf.bmin.z + f32(chf.height + 1) * chf.cs}
     }
     min_x: int = int((lo.x - chf.bmin.x) / chf.cs)
     max_x: int = int((hi.x - chf.bmin.x) / chf.cs)
@@ -237,7 +242,7 @@ compactMarkPolygon :: proc(chf: ^CompactHeightfield, outline: []vec3, min_y, max
                 }
                 px: f32 = chf.bmin.x + (f32(x) + 0.5) * chf.cs
                 pz: f32 = chf.bmin.z + (f32(z) + 0.5) * chf.cs
-                if pointInPolygonXZ(outline, px, pz) {
+                if pointInPolygonXZ(outline, px, pz) != invert {
                     chf.areas[i] = area
                 }
             }
