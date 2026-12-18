@@ -15,6 +15,7 @@ import "core:math"
 import kit "../../../demo_kit"
 import hm ".."
 import geo "../../geometry3d"
+import oc "../../octree"
 
 @(private="package")
 demo_fly: kit.Demo = {
@@ -88,8 +89,130 @@ pick: [3]f32
 pick_distance: f32
 pick_error: f32
 
+// Props: stone blocks scattered over the world, kept in an octree. Drawing asks the tree for the ones in the view frustum (`OctreeQueryFrustum`, the same frustum that culls the
+// terrain cells), keeps those the terrain does not hide (`HeightmapLineOfSight` from the eye to the top) and draws them far to near; the walker is pushed out of them (spheres along
+// the capsule against the boxes found by `OctreeQueryBox`), so one world answers to the heightmap and the octree together.
+PROP_COUNT :: 600
+props: [PROP_COUNT]geo.Box
+prop_count: int
+prop_tree: oc.Octree(1024, 4096)
+prop_found: [PROP_COUNT]oc.Item
+prop_order: [PROP_COUNT]int
+prop_distance: [PROP_COUNT]f32
+props_in_view: int
+props_drawn: int
+
+placeProps :: proc() {
+    oc.OctreeInit(&prop_tree, {{0, terrain.low - 50, 0}, {WORLD_SIZE, terrain.high + 200, WORLD_SIZE}}, 7)
+    prop_count = 0
+    seed: u32 = 12345
+    next :: proc(seed: ^u32) -> f32 {
+        seed^ = seed^ * 1664525 + 1013904223
+        return f32(seed^ >> 8) / f32(1 << 24)
+    }
+    for attempt in 0 ..< PROP_COUNT * 3 {
+        if prop_count == PROP_COUNT { break }
+        x, z: f32 = 40 + next(&seed) * (WORLD_SIZE - 80), 40 + next(&seed) * (WORLD_SIZE - 80)
+        // the first ones around where the walker starts, so there is something to walk into and look at
+        if attempt < 200 { x, z = WORLD_SIZE * 0.5 - 150 + next(&seed) * 300, WORLD_SIZE * 0.5 - 150 + next(&seed) * 300 }
+        width: f32 = 6 + next(&seed) * 10
+        tall: f32 = 10 + next(&seed) * 30
+        // on land only, standing on the highest ground under its footprint
+        base: f32 = -1e9
+        for corner in ([4][2]f32{{-1, -1}, {1, -1}, {-1, 1}, {1, 1}}) {
+            h, _ := hm.HeightmapHeight(&terrain, x + corner.x * width * 0.5, z + corner.y * width * 0.5)
+            base = max(base, h)
+        }
+        if base <= terrain.low + 0.5 { continue }
+        box: geo.Box = {{x - width * 0.5, base - 2, z - width * 0.5}, {x + width * 0.5, base + tall, z + width * 0.5}}
+        props[prop_count] = box
+        oc.OctreeInsert(&prop_tree, box, oc.Item(prop_count))
+        prop_count += 1
+    }
+}
+
+// The walker's capsule (three spheres) pushed out of every prop it overlaps; `landed` is true when a prop's top holds it up
+pushOutOfProps :: proc(at: [3]f32) -> (pushed: [3]f32, landed: bool) {
+    pushed = at
+    for _ in 0 ..< 3 {
+        found: [32]oc.Item
+        n: int = oc.OctreeQueryBox(&prop_tree, {{pushed.x - 1, pushed.y - 1, pushed.z - 1}, {pushed.x + 1, pushed.y + WALKER_HEIGHT + 1, pushed.z + 1}}, found[:])
+        moved: bool
+        for item in found[:n] {
+            for height in ([]f32{WALKER_RADIUS, WALKER_HEIGHT * 0.5, WALKER_HEIGHT - WALKER_RADIUS}) {
+                contact, hit := geo.PenetrationSphereBox({pushed + {0, height, 0}, WALKER_RADIUS}, props[item])
+                if !hit { continue }
+                pushed -= contact.normal * contact.depth
+                moved = true
+                if contact.normal.y < -0.7 { landed = true }
+            }
+        }
+        if !moved { break }
+    }
+    return
+}
+
+// A prop as the visible faces of its box, shaded by direction and fogged like the ground
+drawProp :: proc(ctx: ^kit.Context, box: geo.Box, b: Basis, focal: f32) {
+    centre: [3]f32 = (box.min + box.max) * 0.5
+    rel0: [3]f32 = centre - eye
+    far: f32 = math.sqrt(dot(rel0, rel0))
+    fog: f32 = clamp((far - FOG_START) / (FOG_END - FOG_START), 0, 1)
+    corner :: proc(box: geo.Box, i: int) -> [3]f32 {
+        return {box.max.x if i & 1 != 0 else box.min.x, box.max.y if i & 2 != 0 else box.min.y, box.max.z if i & 4 != 0 else box.min.z}
+    }
+    // faces: the axis, the side (0 low, 1 high), the corner indices around it, the shade
+    Face :: struct { axis, side: int, ids: [4]int, shade: f32 }
+    faces: [6]Face = {
+        {0, 0, {0, 2, 6, 4}, 0.7}, {0, 1, {1, 3, 7, 5}, 0.8},
+        {1, 0, {0, 1, 5, 4}, 0.5}, {1, 1, {2, 3, 7, 6}, 1.0},
+        {2, 0, {0, 1, 3, 2}, 0.75}, {2, 1, {4, 5, 7, 6}, 0.85},
+    }
+    for face in faces {
+        low: f32 = box.min[face.axis]
+        high: f32 = box.max[face.axis]
+        if face.side == 0 && eye[face.axis] >= low { continue }
+        if face.side == 1 && eye[face.axis] <= high { continue }
+        colour: [3]f32 = mix([3]f32{150, 140, 130} * face.shade, SKY_HORIZON, fog * fog)
+        v: [4]View
+        for k in 0 ..< 4 {
+            rel: [3]f32 = corner(box, face.ids[k]) - eye
+            v[k] = {{dot(rel, b.right), dot(rel, b.up), dot(rel, b.forward)}, colour}
+        }
+        emitTriangle(ctx, {v[0], v[1], v[2]}, focal)
+        emitTriangle(ctx, {v[0], v[2], v[3]}, focal)
+    }
+}
+
+drawProps :: proc(ctx: ^kit.Context, b: Basis, focal: f32) {
+    n: int = oc.OctreeQueryFrustum(&prop_tree, view_frustum, prop_found[:])
+    props_in_view, props_drawn = n, 0
+    count: int
+    for item in prop_found[:n] {
+        box: geo.Box = props[item]
+        top: [3]f32 = {(box.min.x + box.max.x) * 0.5, box.max.y, (box.min.z + box.max.z) * 0.5}
+        rel: [3]f32 = top - eye
+        d: f32 = dot(rel, rel)
+        if d > FOG_END * FOG_END * 1.2 { continue }
+        // hidden behind a hill: the ground is already drawn, so a prop whose top the eye cannot see is not drawn over it
+        if !hm.HeightmapLineOfSight(&terrain, eye, top) { continue }
+        // far to near (insertion into the sorted list)
+        at: int = count
+        for at > 0 && prop_distance[at - 1] < d {
+            prop_distance[at], prop_order[at] = prop_distance[at - 1], prop_order[at - 1]
+            at -= 1
+        }
+        prop_distance[at], prop_order[at] = d, int(item)
+        count += 1
+    }
+    for i in 0 ..< count { drawProp(ctx, props[prop_order[i]], b, focal) }
+    flush(ctx)
+    props_drawn = count
+}
+
 init :: proc(ctx: ^kit.Context) {
     WorldEnsure()
+    placeProps()
     fov, speed, distance = 70, 220, 9
     foot = {WORLD_SIZE * 0.5, 0, WORLD_SIZE * 0.5}
     walker_speed_y, walker_yaw = 0, 0
@@ -271,6 +394,10 @@ walk :: proc(ctx: ^kit.Context) {
         }
     }
     moved.x, moved.z = clamp(moved.x, 0, WORLD_SIZE), clamp(moved.z, 0, WORLD_SIZE)
+    if pushed, landed := pushOutOfProps(moved); pushed != moved {
+        moved = pushed
+        if landed { walker_speed_y, grounded = max(walker_speed_y, 0), true }
+    }
     foot = moved
     keepOutOfGround()
     // the camera: behind the walker, pulled in when the ground is between
@@ -494,6 +621,7 @@ draw :: proc(ctx: ^kit.Context) {
     view_frustum = geo.FrustumFromCamera(eye, b.forward, b.up, fov * math.PI / 180, SCREEN.x / SCREEN.y, NEAR, 1e6)
     cells_culled, cells_kept = 0, 0
     drawGround(ctx, b)
+    drawProps(ctx, b, focalLength())
     if mode == .WALK { drawWalker(ctx, b) }
     if pick_valid { drawPick(ctx, b) }
     drawMinimap(ctx)
@@ -573,6 +701,15 @@ start_foot: [3]f32
 script: []kit.Step = {
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return triangles > 5000 }, "the ground is drawn"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return prop_count > 400 && props_in_view < prop_count && props_drawn <= props_in_view }, "the octree culls the props with the frustum"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        // a walker in the middle of a prop is pushed out of it, one beside it is left alone
+        box: geo.Box = props[0]
+        inside: [3]f32 = {(box.min.x + box.max.x) * 0.5, box.min.y + 1, (box.min.z + box.max.z) * 0.5}
+        pushed, _ := pushOutOfProps(inside)
+        free, _ := pushOutOfProps({box.max.x + 3, box.max.y + 20, box.max.z + 3})
+        return pushed != inside && free == {box.max.x + 3, box.max.y + 20, box.max.z + 3}
+    }, "a prop pushes the walker out"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return cells_culled > cells_kept / 4 && cells_kept > 1000 }, "cells outside the view are culled with the frustum"),
     // flying forward
     kit.Check(proc(ctx: ^kit.Context) -> bool { start_z = position.z; return true }, "z before"),
