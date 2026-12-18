@@ -61,8 +61,9 @@ sampleRange :: proc(map_: ^Heightmap, low, high: [2]f32) -> (x0, x1, z0, z1: int
     return x0, x1, z0, z1, x0 <= x1 && z0 <= z1
 }
 
-// Sets the level to the lowest ground along the outline minus `sink` (the water stands at the lowest rim, a little under it). The outline is sampled every half cell.
-HeightmapLakeFitLevel :: proc(map_: ^Heightmap, lake: ^HeightmapLake, sink: f32 = 0) {
+// Sets the level to the lowest ground along the outline minus `sink` (the water stands at the lowest rim, a little under it) and returns where that rim is: the outflow, the place where
+// a river leaves the lake (`HeightmapRiverFromLake`). The outline is sampled every half cell. Call it before carving: afterwards the edge is cut down to the level.
+HeightmapLakeFitLevel :: proc(map_: ^Heightmap, lake: ^HeightmapLake, sink: f32 = 0) -> (outflow: [2]f32) {
     lowest: f32 = math.F32_MAX
     count: int = len(lake.points)
     for i in 0 ..< count {
@@ -72,10 +73,45 @@ HeightmapLakeFitLevel :: proc(map_: ^Heightmap, lake: ^HeightmapLake, sink: f32 
         for k in 0 ..< steps {
             p: [2]f32 = a + edge * (f32(k) / f32(steps))
             h, _ := HeightmapHeight(map_, p.x, p.y)
-            lowest = min(lowest, h)
+            if h < lowest { lowest, outflow = h, p }
         }
     }
     lake.level = lowest - sink
+    return
+}
+
+// The points of a river that leaves the lake at `outflow` (from `HeightmapLakeFitLevel`) and runs down the way the water flows (`drain` of `HeightmapFlow`, computed on the uncarved
+// map): the first point is the outflow with the lake's level, then a point every `every` samples of the flow path, until the outlet or until `points` is full. Levels come from the ground
+// less `sink` and never rise downstream. Returns how many points; `HeightmapRiverInit` them. Edit them freely afterwards: this is a start.
+HeightmapRiverFromLake :: proc(map_: ^Heightmap, lake: ^HeightmapLake, outflow: [2]f32, drain: []i32, points: []HeightmapRiverPoint, width, depth, bank: f32, every: int = 10, sink: f32 = 1) -> int {
+    TRACE :: 64
+    assert(len(points) <= TRACE)
+    trace: [TRACE][2]f32
+    count: int = HeightmapFlowTrace(map_, drain, outflow.x, outflow.y, trace[:len(points)], every)
+    if count == 0 { return 0 }
+    trace[0] = outflow
+    for i in 0 ..< count {
+        ground, _ := HeightmapHeight(map_, trace[i].x, trace[i].y)
+        points[i] = {trace[i], width, depth, ground - sink, bank}
+        if i > 0 { points[i].level = min(points[i].level, points[i - 1].level) } else { points[i].level = lake.level }
+    }
+    return count
+}
+
+// Lets a river cross a lake: its points inside the outline get the lake's level and no extra depth (the lake's bed is the river's there), the points upstream are raised to at least
+// that level and the levels downstream never exceed it. Call it after `HeightmapRiverFitLevels` and `HeightmapLakeFitLevel`, before carving.
+HeightmapRiverThroughLake :: proc(river: ^HeightmapRiver, lake: ^HeightmapLake) {
+    first, last: int = -1, -1
+    for &p, i in river.points {
+        if HeightmapLakeContains(lake, p.position.x, p.position.y) {
+            p.level, p.depth = lake.level, 0
+            if first < 0 { first = i }
+            last = i
+        }
+    }
+    if first < 0 { return }
+    for i in 0 ..< first { river.points[i].level = max(river.points[i].level, lake.level) }
+    for i in 1 ..< len(river.points) { river.points[i].level = min(river.points[i].level, river.points[i - 1].level) }
 }
 
 // Cuts the basin: inside the outline the bed is `level - depth * s` with s easing from 0 at the edge to 1 `shore` in; outside, over `bank`, the ground blends from the level up to itself.

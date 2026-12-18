@@ -43,6 +43,9 @@ branch: hm.HeightmapRiver
 lake_store: [LAKE_POINTS][2]f32
 lake: hm.HeightmapLake
 lake_on: bool
+OUTLET_POINTS :: 8
+outlet_store: [OUTLET_POINTS]hm.HeightmapRiverPoint   // the river that leaves the lake at its lowest rim, made again at every rebuild
+outlet: hm.HeightmapRiver
 grabbing: bool
 dirty: bool
 
@@ -141,13 +144,20 @@ rebuildRiver :: proc(ctx: ^kit.Context) {
     hm.HeightmapRiverFitLevels(&terrain, &river, SINK)
     hm.HeightmapRiverFitLevels(&terrain, &branch, SINK)
     hm.HeightmapRiverJoin(&branch, &river)
-    if lake_on { hm.HeightmapLakeFitLevel(&terrain, &lake, 0.5) }
+    outlet_count: int
+    if lake_on {
+        outflow: [2]f32 = hm.HeightmapLakeFitLevel(&terrain, &lake, 0.5)
+        outlet_count = hm.HeightmapRiverFromLake(&terrain, &lake, outflow, drain[:], outlet_store[:], 28, 3, 24, 8, SINK)
+    }
+    hm.HeightmapRiverInit(&outlet, outlet_store[:outlet_count])
     hm.HeightmapCarveRiver(&terrain, &river)
+    hm.HeightmapCarveRiver(&terrain, &outlet)
     hm.HeightmapCarveRiver(&terrain, &branch)
     if lake_on { hm.HeightmapCarveLake(&terrain, &lake) }
     for &m in mask { m = 0 }
     hm.HeightmapRiverMask(&terrain, &river, mask[:], 1)
     hm.HeightmapRiverMask(&terrain, &branch, mask[:], 1)
+    hm.HeightmapRiverMask(&terrain, &outlet, mask[:], 1)
     if lake_on { hm.HeightmapLakeMask(&terrain, &lake, mask[:], 1) }
     paint()
     for i in 0 ..< N * N {
@@ -245,6 +255,14 @@ draw :: proc(ctx: ^kit.Context) {
         at: kit.Vec2 = screenOf(hm.HeightmapRiverAt(&branch, f32(k) / STEPS).position)
         kit.DrawLine(ctx, last, at, 1, kit.YELLOW)
         last = at
+    }
+    if len(outlet.points) >= 2 {
+        last = screenOf(hm.HeightmapRiverAt(&outlet, 0).position)
+        for k in 1 ..= (len(outlet.points) - 1) * STEPS {
+            at: kit.Vec2 = screenOf(hm.HeightmapRiverAt(&outlet, f32(k) / STEPS).position)
+            kit.DrawLine(ctx, last, at, 1, kit.YELLOW)
+            last = at
+        }
     }
     if lake_on {
         for k in 0 ..< LAKE_POINTS { kit.DrawLine(ctx, screenOf(lake_store[k]), screenOf(lake_store[(k + 1) % LAKE_POINTS]), 1, kit.YELLOW) }
@@ -352,8 +370,10 @@ rules: []kit.Step = {
         if dirty { return true }
         end: hm.HeightmapRiverPoint = branch_store[BRANCH_POINTS - 1]
         _, distance, sample, _ := hm.HeightmapRiverNearest(&river, end.position.x, end.position.y)
-        return distance < 0.5 && end.level == sample.level && end.depth == sample.depth
-    }, "the branch ends on the river"),
+        joined: bool = distance < 0.5 && end.level == sample.level && end.depth == sample.depth
+        // and the river out of the lake starts at the lake's level
+        return joined && (!lake_on || len(outlet.points) == 0 || outlet.points[0].level == lake.level)
+    }, "the branch ends on the river and the river out of the lake starts at its level"),
     // the middle of the lake is under its water
     kit.Always(proc(ctx: ^kit.Context) -> bool {
         if dirty || !lake_on { return true }
@@ -388,14 +408,15 @@ script: []kit.Step = {
         info := hm.HeightmapLakeWater(&terrain, &lake, centre.x, centre.y)
         return lake_on && info.in_water && info.depth > 2
     }, "the lake holds water in its middle"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return len(outlet.points) >= 2 }, "a river leaves the lake"),
     // the lake switches off and on
     kit.Click({1060, 334}),
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool {
         centre: [2]f32
         for p in lake_store { centre += p / LAKE_POINTS }
-        return !lake_on && !hm.HeightmapLakeWater(&terrain, &lake, centre.x, centre.y).in_water || !lake_on
-    }, "no lake with the lake off"),
+        return !lake_on && !hm.HeightmapLakeWater(&terrain, &lake, centre.x, centre.y).in_water && len(outlet.points) == 0
+    }, "no lake and no river out of it with the lake off"),
     kit.Click({1060, 334}),
     kit.Wait(2),
     // drag a point: it follows the mouse and the river is cut there
