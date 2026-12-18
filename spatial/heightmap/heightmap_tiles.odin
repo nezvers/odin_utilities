@@ -45,12 +45,13 @@ HeightmapTilesSize :: proc(world: ^HeightmapTiles) -> f32 {
 
 // Gives tile (tx, tz) its heights (`HeightmapTilesSamples` floats, row by row along x, kept by the map, not copied) and loads it, with the material ids of its cells when given
 // (`tile_cells * tile_cells` of them). Write the heights before or after: call `HeightmapRefresh(tile)` when they change (`HeightmapTilesGet`).
-HeightmapTilesAttach :: proc(world: ^HeightmapTiles, tx, tz: int, heights: []f32, materials: []u8 = nil, holes: []u8 = nil) {
+HeightmapTilesAttach :: proc(world: ^HeightmapTiles, tx, tz: int, heights: []f32, materials: []u8 = nil, holes: []u8 = nil, fine_holes: []u16 = nil) {
     assert(tx >= 0 && tz >= 0 && tx < world.count_x && tz < world.count_z)
     size: f32 = HeightmapTilesSize(world)
     HeightmapView(&world.tiles[tz * world.count_x + tx], heights, world.tile_cells + 1, world.tile_cells + 1, world.cell, {world.origin.x + f32(tx) * size, world.origin.y + f32(tz) * size})
     HeightmapSetMaterials(&world.tiles[tz * world.count_x + tx], materials)
     HeightmapSetHoles(&world.tiles[tz * world.count_x + tx], holes)
+    HeightmapSetFineHoles(&world.tiles[tz * world.count_x + tx], fine_holes)
     HeightmapSetThickness(&world.tiles[tz * world.count_x + tx], world.thickness)
     HeightmapSetRim(&world.tiles[tz * world.count_x + tx], world.rim_depth)
     HeightmapSetFloor(&world.tiles[tz * world.count_x + tx], world.floor_depth)

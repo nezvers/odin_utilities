@@ -1,6 +1,7 @@
 #+build !js
 package heightmap
 
+import "core:math/rand"
 import "core:testing"
 import geo "../geometry3d"
 
@@ -247,4 +248,81 @@ test_a_hole_with_a_floor_is_a_pit :: proc(t: ^testing.T) {
     testing.expect(t, !ok)
     _, landed = HeightmapSphereSweep(&f.map_, {18, 14, 18}, 0.5, {0, -20, 0})
     testing.expect(t, !landed)
+}
+
+@(private = "file")
+FineFixture :: struct {
+    store:   [20 * 20]f32,
+    partial: [19 * 19]u16,
+    map_:    Heightmap,
+}
+
+@(test)
+test_fine_holes_cut_a_part_of_a_cell :: proc(t: ^testing.T) {
+    f: FineFixture
+    HeightmapInit(&f.map_, f.store[:], 20, 20, 2)
+    for &h in f.map_.heights { h = 10 }
+    HeightmapRefresh(&f.map_)
+    HeightmapSetFineHoles(&f.map_, f.partial[:])
+    // 2 x 2 m over the corner where four cells meet: 4 x 4 parts of half a metre
+    changed := HeightmapCutHoleFine(&f.map_, {15, 15}, {17, 17})
+    testing.expectf(t, changed == 16, "%v parts", changed)
+    testing.expect(t, HeightmapHole(&f.map_, 15.5, 15.5) && HeightmapHole(&f.map_, 16.9, 16.9) && HeightmapHole(&f.map_, 15.1, 16.9))
+    testing.expect(t, !HeightmapHole(&f.map_, 14.9, 15.5) && !HeightmapHole(&f.map_, 15.5, 17.1) && !HeightmapHole(&f.map_, 10, 10))
+    testing.expect(t, HeightmapCutHoleFine(&f.map_, {15, 15}, {17, 17}) == 0, "again changes nothing")
+    // a ray down the opening passes, beside it (even in the same cell) it lands
+    _, hit := HeightmapRaycast(&f.map_, {{16, 20, 16}, {0, -1, 0}})
+    testing.expect(t, !hit)
+    h, ground := HeightmapRaycast(&f.map_, {{14.5, 20, 14.5}, {0, -1, 0}})
+    testing.expect(t, ground && abs(h.point.y - 10) < 1e-4, "the rest of the same cell is ground")
+    // a sphere that fits falls through, one that does not stops on the edge
+    _, small := HeightmapSphereSweep(&f.map_, {16, 14, 16}, 0.4, {0, -20, 0})
+    testing.expect(t, !small, "a sphere of 0.4 passes a hole of 2 m")
+    big, wide := HeightmapSphereSweep(&f.map_, {16, 14, 16}, 1.5, {0, -20, 0})
+    testing.expect(t, wide && big.t * 20 < 14, "a sphere of 1.5 does not")
+    // nothing is solid over the opening; beside it the ground is
+    testing.expect(t, !HeightmapSphereBlocked(&f.map_, {16, 5, 16}, 0.4) && HeightmapSphereBlocked(&f.map_, {14.3, 5, 14.3}, 0.4))
+    _, ok := HeightmapFloorHeight(&f.map_, 16, 16)
+    testing.expect(t, !ok, "no floor over a part of a cell")
+    // filled again, it is ground
+    testing.expect(t, HeightmapCutHoleFine(&f.map_, {15, 15}, {17, 17}, false) == 16)
+    _, hit = HeightmapRaycast(&f.map_, {{16, 20, 16}, {0, -1, 0}})
+    testing.expect(t, hit)
+}
+
+@(test)
+test_the_pieces_of_a_cut_cell_lie_on_the_surface :: proc(t: ^testing.T) {
+    // a bumpy surface, random masks, random vertical rays: a ray lands exactly where the surface is when the point is not cut, and passes where it is
+    W, D :: 20, 20
+    store: [W * D]f32
+    partial: [19 * 19]u16
+    map_: Heightmap
+    roughMap(&map_, store[:], W, D, 61)
+    HeightmapSetFineHoles(&map_, partial[:])
+    state: rand.Default_Random_State = rand.create(62)
+    gen: rand.Generator = rand.default_random_generator(&state)
+    for &mask in partial { mask = u16(rand.uint32(gen)) if rand.int_max(3, gen) == 0 else 0 }
+    for _ in 0 ..< 4000 {
+        x: f32 = map_.origin.x + rand.float32_range(0.01, f32(W - 1) * map_.cell - 0.01, gen)
+        z: f32 = map_.origin.y + rand.float32_range(0.01, f32(D - 1) * map_.cell - 0.01, gen)
+        hit, ok := HeightmapRaycast(&map_, {{x, 40, z}, {0, -1, 0}})
+        height, _ := HeightmapHeight(&map_, x, z)
+        cut: bool = HeightmapHole(&map_, x, z)
+        testing.expectf(t, ok == !cut || (!ok && cut), "at %v %v: cut %v, hit %v", x, z, cut, ok)
+        if ok { testing.expectf(t, abs(hit.point.y - height) < 1e-3, "the piece at %v %v is at %v, the surface at %v", x, z, hit.point.y, height) }
+    }
+}
+
+@(test)
+test_a_cell_cut_in_every_part_is_a_hole_cell_with_a_rim :: proc(t: ^testing.T) {
+    f: FineFixture
+    HeightmapInit(&f.map_, f.store[:], 20, 20, 2)
+    for &h in f.map_.heights { h = 10 }
+    HeightmapRefresh(&f.map_)
+    HeightmapSetFineHoles(&f.map_, f.partial[:])
+    HeightmapCutHoleFine(&f.map_, {14, 14}, {16, 16})
+    testing.expect(t, f.partial[7 * 19 + 7] == 0xFFFF)
+    HeightmapSetRim(&f.map_, 5)
+    _, wall := HeightmapSphereSweep(&f.map_, {15, 8, 15}, 0.3, {-5, 0, 0})
+    testing.expect(t, wall, "the whole cell has its rim")
 }

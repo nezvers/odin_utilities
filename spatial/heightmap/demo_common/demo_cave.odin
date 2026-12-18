@@ -36,6 +36,10 @@ STEP :: f32(1) / 60
 
 strip_store: [STRIP_W * STRIP_D]f32
 strip_holes: [(STRIP_W - 1) * (STRIP_D - 1)]u8
+strip_parts: [(STRIP_W - 1) * (STRIP_D - 1)]u16   // the fine holes: parts of a cell
+SLOT_LOW :: [2]f32{124, -1}                     // a slot 2 m wide, a quarter of a cell at either end: only fine holes can do that
+SLOT_HIGH :: [2]f32{126, 17}
+slot_on: bool
 strip: hm.Heightmap
 // the room: floor (top at 10) and two walls, all under the ground (its lowest surface is at 19 and the ground's slab reaches 4 down)
 boxes: [3]geo.Box = {{{88, 0, -2}, {132, 10, 18}}, {{88, 0, -2}, {92, 14, 18}}, {{128, 0, -2}, {132, 14, 18}}}
@@ -64,6 +68,9 @@ init :: proc(ctx: ^kit.Context) {
     hm.HeightmapRefresh(&strip)
     for &h in strip_holes { h = 0 }
     hm.HeightmapSetHoles(&strip, strip_holes[:])
+    for &m in strip_parts { m = 0 }
+    hm.HeightmapSetFineHoles(&strip, strip_parts[:])
+    slot_on = false
     hm.HeightmapSetThickness(&strip, THICKNESS)
     hm.HeightmapCutHole(&strip, HOLE_LOW, HOLE_HIGH)
     hole_open = true
@@ -216,6 +223,10 @@ draw :: proc(ctx: ^kit.Context) {
         rim_on = !rim_on
         applyGround()
     }
+    if kit.Button(ctx, {630, 20, 150, 28}, "Slot: on" if slot_on else "Slot: off") {
+        slot_on = !slot_on
+        hm.HeightmapCutHoleFine(&strip, SLOT_LOW, SLOT_HIGH, slot_on)
+    }
     if kit.Button(ctx, {470, 20, 150, 28}, "Floor: on" if floor_on else "Floor: off") {
         floor_on = !floor_on
         applyGround()
@@ -276,6 +287,15 @@ script: []kit.Step = {
     }, "with a floor it lands on it"),
     kit.Click({545, 34}),
     kit.Wait(2),
+    // a slot cut in parts of cells: 2 m wide, so a capsule fits and a sphere of 1.5 does not
+    kit.Check(proc(ctx: ^kit.Context) -> bool { _, hit := hm.HeightmapSphereSweep(&strip, {125, 40, LANE}, 0.5, {0, -40, 0}); return hit }, "the ground is closed where the slot will be"),
+    kit.Click({705, 34}),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        _, small := hm.HeightmapSphereSweep(&strip, {125, 40, LANE}, 0.5, {0, -40, 0})
+        _, wide := hm.HeightmapSphereSweep(&strip, {125, 40, LANE}, 1.5, {0, -40, 0})
+        return !small && wide && hm.HeightmapHole(&strip, 125, LANE) && !hm.HeightmapHole(&strip, 123.5, LANE) && !hm.HeightmapHole(&strip, 126.5, LANE)
+    }, "a slot of parts of cells lets a sphere of 0.5 through and stops one of 1.5"),
     // the line up through the open hole goes out
     kit.Click({385, 34}),
     kit.Hold(.D, 20),
