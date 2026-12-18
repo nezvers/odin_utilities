@@ -36,6 +36,7 @@ scratch: [N * N]f32
 temperature: [N * N]f32
 moisture: [N * N]f32
 biome: [N * N]Biome
+world_blocks: [2 * ((N - 1) / 8) * ((N - 1) / 8)]f32   // the coarse level of the heightmap: long sight lines skip what they pass over
 cell_biome: [(N - 1) * (N - 1)]u8   // the biome of each cell (its first sample), the heightmap's material ids
 terrain: hm.Heightmap
 pixels: [N * N * 4]u8        // the map as a picture, lit from the north west
@@ -60,6 +61,7 @@ WorldReset :: proc() {
     noise.NoiseInit(&tree, nodes[:])
     hm.HeightmapInit(&terrain, store[:], N, N, CELL)
     hm.HeightmapSetMaterials(&terrain, cell_biome[:])
+    hm.HeightmapSetBlocks(&terrain, world_blocks[:], 8)
     seed, sea, vscale, warmth, wetness = 7, 0.27, 500, 0, 0
     regenerate = true
     world_ready = true
