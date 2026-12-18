@@ -186,3 +186,44 @@ test_walls_stop_agents_and_let_them_slide :: proc(t: ^testing.T) {
     inside: bool = agents[1].position.x > 3.5 && agents[1].position.x < 6.5 && agents[1].position.y > 3.5 && agents[1].position.y < 6.5
     testing.expect(t, !inside, "walked into the obstacle")
 }
+
+// A follower on a path with a ladder between two floors stops at the ladder's foot, says it is on a joint, and walks on after the landing
+@(test)
+test_a_follower_crosses_a_joint :: proc(t: ^testing.T) {
+    storage: NavMeshStorage = NavMeshStorageMake(200, 800, 100, 0, 8)
+    defer NavMeshStorageFree(storage)
+    mesh: NavMesh
+    NavMeshInit(&mesh, storage)
+    addRect(&mesh, 0, 0, 10, 10, 0)
+    addRect(&mesh, 20, 0, 30, 10, 0, 4)
+    NavMeshLink(&mesh)
+    defs: [1]JointDef = {{start = {10, 0, 5}, end = {20, 4, 5}, bidirectional = true, travel_cost = 1, layers = 1}}
+    NavMeshLinkJoints(&mesh, defs[:])
+    paths: PathStorage = PathStorageMake(mesh.polygon_count)
+    defer PathStorageFree(paths)
+    buffer: [16]vec3
+    agent: Agent = AgentMake(buffer[:])
+    AgentSetTarget(&agent, {28, 4, 5})
+    position: vec3 = {2, 0, 5}
+    jumped: bool = false
+    for _ in 0 ..< 400 {
+        next: vec3 = AgentNextPosition(&agent, &mesh, &paths, position)
+        joint, on_joint := AgentJoint(&agent)
+        if on_joint {
+            // the game plays the ladder: here the body is simply put on the landing after a few frames
+            testing.expect(t, length3(position, joint.from) < 1.01, "the jump starts at the foot")
+            jumped = true
+            position = joint.to
+            continue
+        }
+        if agent.finished {
+            break
+        }
+        d: vec3 = next - position
+        n: f32 = length3(next, position)
+        position += d / max(n, 1e-6) * min(0.2, n)
+    }
+    testing.expect(t, jumped, "the agent reported the joint")
+    testing.expect(t, agent.finished, "and walked on to the target")
+    testing.expect(t, position.x > 26, "on the upper floor")
+}
