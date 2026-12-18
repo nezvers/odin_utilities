@@ -150,3 +150,39 @@ test_a_standing_agent_is_walked_round_and_masks_decide_who_avoids :: proc(t: ^te
     worst2, _ := simulate(a[:], goals2[:], 150)
     testing.expect(t, worst2 > 0.9, "without a shared layer they overlap fully")
 }
+
+// Walking straight at a wall (and at an obstacle outline) the agent slides along it and never reaches it
+@(test)
+test_walls_stop_agents_and_let_them_slide :: proc(t: ^testing.T) {
+    walls: [8]AvoidWall
+    count: int
+    ok: bool
+    // a wall along x = 10 for z in 0..20, and a square obstacle at (4..6, 4..6) that keeps the radius as margin
+    walls[0] = AvoidWall{a = {10, 20}, b = {10, 0}}
+    count = 1
+    count, ok = AvoidanceWallsFromPolygon([]Vec2{{4, 4}, {6, 4}, {6, 6}, {4, 6}}, 0.5, walls[:], count)
+    testing.expect(t, ok)
+    storage: AvoidStorage = AvoidStorageMake(4, 4)
+    defer AvoidStorageFree(storage)
+    storage.walls = walls[:count]
+    agents: [2]AvoidAgent
+    agents[0] = AvoidAgent{position = {8, 8}, radius = 0.5, max_speed = 3, neighbor_distance = 10, max_neighbors = 4, time_horizon = 1.5, layers = 1, mask = 1}
+    agents[1] = AvoidAgent{position = {0, 5}, radius = 0.5, max_speed = 3, neighbor_distance = 10, max_neighbors = 4, time_horizon = 1.5, layers = 2, mask = 0}
+    deepest: f32 = 0
+    for _ in 0 ..< 300 {
+        agents[0].preferred = {3, 1}
+        agents[1].preferred = {3, 0}
+        AvoidanceStep(agents[:], storage, 1.0 / 30)
+        for &agent in agents {
+            agent.velocity = agent.safe_velocity
+            agent.position += agent.velocity / 30
+        }
+        deepest = max(deepest, agents[0].position.x)
+    }
+    // the first reached the wall at x = 10 side and slid up along it
+    testing.expect(t, deepest <= 10.01, "crossed the wall")
+    testing.expect(t, agents[0].position.y > 12, "did not slide along the wall")
+    // the second walked at the obstacle: it stays out of the margin box 3.5..6.5 (its own centre) until it slid round
+    inside: bool = agents[1].position.x > 3.5 && agents[1].position.x < 6.5 && agents[1].position.y > 3.5 && agents[1].position.y < 6.5
+    testing.expect(t, !inside, "walked into the obstacle")
+}

@@ -6,9 +6,11 @@ import "core:math"
 // (`preferred`, towards the next path point) and gets back `safe_velocity` that keeps it clear of the others for `time_horizon` seconds; the caller moves the
 // body with it (Godot's `velocity_computed`). Godot's 3D server uses the 3D variant of RVO2: this one works in x and z, which is what ground agents need.
 // A moving circle that must be avoided but does not avoid (a crate pushed by something, a vehicle) is an agent with `max_speed` 0: the others then take the whole
-// share of the evasion. Static walls are not handled here: the mesh keeps agents inside, `NavMeshClosestPoint` puts one back.
+// share of the evasion. Static walls are segments in `AvoidStorage.walls` (`AvoidanceWallsFromMesh` takes the border of a mesh, `AvoidanceWallsFromPolygon` an obstacle
+// such as Godot's NavigationObstacle vertices): they are hard limits, a wall line is never given up for a neighbour's, so a crowd slides along an edge instead of
+// pressing on it.
 //
-// Limits: neighbours are found by a linear scan (fine for hundreds of agents), polygon obstacles (`NavigationObstacle` with vertices) are not done.
+// Limits: neighbours and walls are found by a linear scan (fine for hundreds of agents and a few hundred wall segments), walls are solid from both sides.
 
 Vec2 :: [2]f32
 
@@ -35,6 +37,15 @@ AvoidStorage :: struct {
     lines:      []OrcaLine,
     projected:  []OrcaLine,
     neighbours: []AvoidNeighbour,
+    wall_hits:  []AvoidNeighbour,
+    walls:      []AvoidWall, // set by the caller: the filled part of its buffer; the nearest ones of each agent (as many as `max_walls`) count
+}
+
+// A segment no agent centre may cross. `margin` is the distance the centre keeps from it: 0 for the border of a mesh (Recast already eroded it by the agent
+// radius), the agent radius for the outline of an obstacle (a negative margin lets it go a little past).
+AvoidWall :: struct {
+    a, b:   Vec2,
+    margin: f32,
 }
 
 AvoidNeighbour :: struct {
@@ -42,11 +53,12 @@ AvoidNeighbour :: struct {
     index:            int,
 }
 
-AvoidStorageMake :: proc(max_neighbors: int, allocator := context.allocator) -> AvoidStorage {
+AvoidStorageMake :: proc(max_neighbors: int, max_walls: int = 0, allocator := context.allocator) -> AvoidStorage {
     return AvoidStorage{
-        lines      = make([]OrcaLine, max_neighbors, allocator),
-        projected  = make([]OrcaLine, max_neighbors, allocator),
+        lines      = make([]OrcaLine, max_neighbors + max_walls, allocator),
+        projected  = make([]OrcaLine, max_neighbors + max_walls, allocator),
         neighbours = make([]AvoidNeighbour, max_neighbors, allocator),
+        wall_hits  = make([]AvoidNeighbour, max_walls, allocator),
     }
 }
 
@@ -54,6 +66,7 @@ AvoidStorageFree :: proc(storage: AvoidStorage, allocator := context.allocator) 
     delete(storage.lines, allocator)
     delete(storage.projected, allocator)
     delete(storage.neighbours, allocator)
+    delete(storage.wall_hits, allocator)
 }
 
 ORCA_EPSILON :: f32(1e-5)
@@ -149,12 +162,14 @@ linearProgram2 :: proc(lines: []OrcaLine, radius: f32, optimal: Vec2, direction_
 }
 
 // No velocity satisfies every line: the one that goes least wrong (the largest violation made as small as possible)
-linearProgram3 :: proc(lines: []OrcaLine, projected: []OrcaLine, begin_line: int, radius: f32, result: ^Vec2) {
+linearProgram3 :: proc(lines: []OrcaLine, hard: int, projected: []OrcaLine, begin_line: int, radius: f32, result: ^Vec2) {
     distance: f32 = 0
     for i in begin_line ..< len(lines) {
         if det2(lines[i].direction, lines[i].point - result^) > distance {
-            count: int = 0
-            for j in 0 ..< i {
+            // the first `hard` lines (walls) stay as they are in every projection
+            copy(projected[:hard], lines[:hard])
+            count: int = hard
+            for j in hard ..< i {
                 line: OrcaLine
                 determinant: f32 = det2(lines[i].direction, lines[j].direction)
                 if abs(determinant) <= ORCA_EPSILON {
@@ -223,6 +238,105 @@ orcaLine :: proc(agent, other: AvoidAgent, time_step: f32) -> OrcaLine {
     return line
 }
 
+// The nearest walls of an agent within its neighbour distance into storage.wall_hits (sorted by distance), their number
+nearestWalls :: proc(agent: AvoidAgent, storage: AvoidStorage) -> int {
+    limit: int = len(storage.wall_hits)
+    found: int = 0
+    range_sq: f32 = agent.neighbor_distance * agent.neighbor_distance
+    for wall, j in storage.walls {
+        d: f32 = lengthSquared2(wallClosest(wall, agent.position) - agent.position)
+        if d >= range_sq || limit == 0 {
+            continue
+        }
+        if found < limit {
+            found += 1
+        } else if d >= storage.wall_hits[found - 1].distance_squared {
+            continue
+        }
+        k: int = found - 1
+        for k > 0 && storage.wall_hits[k - 1].distance_squared > d {
+            storage.wall_hits[k] = storage.wall_hits[k - 1]
+            k -= 1
+        }
+        storage.wall_hits[k] = AvoidNeighbour{distance_squared = d, index = j}
+    }
+    return found
+}
+
+wallClosest :: proc(wall: AvoidWall, p: Vec2) -> Vec2 {
+    ab: Vec2 = wall.b - wall.a
+    len_sq: f32 = lengthSquared2(ab)
+    t: f32 = 0 if len_sq <= 0 else clamp(dot2(p - wall.a, ab) / len_sq, 0, 1)
+    return wall.a + ab * t
+}
+
+// The half plane of velocities that do not reach the wall (plus its margin) within the time horizon. On the wall itself the side is the right of a to b, the
+// outside of a counter clockwise mesh border.
+wallLine :: proc(agent: AvoidAgent, wall: AvoidWall) -> OrcaLine {
+    to_wall: Vec2 = wallClosest(wall, agent.position) - agent.position
+    dist: f32 = math.sqrt(lengthSquared2(to_wall))
+    normal: Vec2
+    if dist > 1e-6 {
+        normal = to_wall / dist
+    } else {
+        edge: Vec2 = normalize2(wall.b - wall.a)
+        normal = {edge.y, -edge.x}
+    }
+    // already inside the margin: no movement towards the wall at all
+    allowed: f32 = max(dist - wall.margin, 0) / agent.time_horizon
+    return OrcaLine{point = normal * allowed, direction = {-normal.y, normal.x}}
+}
+
+// The border of the mesh as walls: polygon edges without a neighbour and without a bridge near them (`bridge_margin` is how far a bridge end may lie from the edge).
+// `slack` lets the centre go that far past the border: a funnel path runs through the corners of the border, and a hard wall exactly there would stop the agent
+// short of its path points. Gives how many were written; false when `out` was too small (the walls written are valid, the rest is missing).
+AvoidanceWallsFromMesh :: proc(mesh: ^NavMesh, out: []AvoidWall, bridge_margin: f32 = 0.5, slack: f32 = 0.5) -> (count: int, ok: bool) {
+    for p in 0 ..< mesh.polygon_count {
+        first_bridge: int = bridgesOf(mesh, p)
+        bridges: int = bridgeCount(mesh, p, first_bridge)
+        for e in 0 ..< int(mesh.polygons[p].count) {
+            if NavMeshNeighbour(mesh, p, e) != NONE {
+                continue
+            }
+            a, b: vec3 = NavMeshEdge(mesh, p, e)
+            wall: AvoidWall = {a = {a.x, a.z}, b = {b.x, b.z}, margin = -slack}
+            bridged: bool = false
+            for k in first_bridge ..< first_bridge + bridges {
+                bridge: Bridge = mesh.bridges[k]
+                for end in ([2]vec3{bridge.a, bridge.b}) {
+                    c: Vec2 = wallClosest(wall, {end.x, end.z})
+                    if lengthSquared2(c - Vec2{end.x, end.z}) <= bridge_margin * bridge_margin {
+                        bridged = true
+                    }
+                }
+            }
+            if bridged {
+                continue
+            }
+            if count == len(out) {
+                return count, false
+            }
+            out[count] = wall
+            count += 1
+        }
+    }
+    return count, true
+}
+
+// A closed outline (an obstacle's vertices) as walls, appended to `out` at `count`; give the vertices counter clockwise. Returns the new count and false when
+// `out` is full.
+AvoidanceWallsFromPolygon :: proc(points: []Vec2, margin: f32, out: []AvoidWall, count: int) -> (new_count: int, ok: bool) {
+    new_count = count
+    for i in 0 ..< len(points) {
+        if new_count == len(out) {
+            return new_count, false
+        }
+        out[new_count] = AvoidWall{a = points[i], b = points[(i + 1) % len(points)], margin = margin}
+        new_count += 1
+    }
+    return new_count, true
+}
+
 // The safe velocity of every agent for a step of `time_step` seconds (`safe_velocity` is written; positions and velocities are not changed, so the order
 // of the agents makes no difference). `storage` must hold the largest `max_neighbors`.
 AvoidanceStep :: proc(agents: []AvoidAgent, storage: AvoidStorage, time_step: f32) {
@@ -255,14 +369,19 @@ AvoidanceStep :: proc(agents: []AvoidAgent, storage: AvoidStorage, time_step: f3
             }
             storage.neighbours[k] = AvoidNeighbour{distance_squared = d, index = j}
         }
-        for n in 0 ..< found {
-            storage.lines[n] = orcaLine(agent, agents[storage.neighbours[n].index], time_step)
+        wall_count: int = nearestWalls(agent, storage)
+        for n in 0 ..< wall_count {
+            storage.lines[n] = wallLine(agent, storage.walls[storage.wall_hits[n].index])
         }
-        lines: []OrcaLine = storage.lines[:found]
+        for n in 0 ..< found {
+            storage.lines[wall_count + n] = orcaLine(agent, agents[storage.neighbours[n].index], time_step)
+        }
+        total: int = wall_count + found
+        lines: []OrcaLine = storage.lines[:total]
         result: Vec2
         failed: int = linearProgram2(lines, agent.max_speed, agent.preferred, false, &result)
-        if failed < found {
-            linearProgram3(lines, storage.projected, failed, agent.max_speed, &result)
+        if failed < total {
+            linearProgram3(lines, wall_count, storage.projected, failed, agent.max_speed, &result)
         }
         agent.safe_velocity = result
     }

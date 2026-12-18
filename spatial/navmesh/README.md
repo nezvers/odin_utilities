@@ -34,6 +34,7 @@ hit := navmesh.NavMeshRaycast(&mesh, near.polygon, near.point, target)   // walk
 | `NavMeshAppend`, `NavMeshLinkAll`, `NavMeshRemoveRegion` | the map: regions (a baked tile, a placed piece) added to one mesh, joined by shared vertices and by edges within a margin (Godot's `edge_connection_margin`), costs per region (`NavMesh.regions`) |
 | `Agent`, `AgentNextPosition` | the follower of Godot's NavigationAgent: target, path_desired_distance, target_desired_distance, path_max_distance (asks again when pushed off), layers; the path lives in your buffer |
 | `AvoidAgent`, `AvoidanceStep` | RVO2 avoidance in the ground plane (neighbour distance, max neighbours, time horizon, avoidance layers and mask): preferred velocity in, safe velocity out; `max_speed` 0 makes a standing obstacle; `AvoidanceNudge` breaks perfect symmetry |
+| `AvoidWall`, `AvoidanceWallsFromMesh`, `AvoidanceWallsFromPolygon` | static walls as hard lines of the avoidance (set `AvoidStorage.walls`): the border of a mesh, or the outline of an obstacle like Godot's NavigationObstacle vertices; agents slide along them |
 | `NavMeshBakeTiles` | bake a big area tile by tile (one region per tile, a border so walls outside still count), then join the seams |
 | `Source`, `TriangleSink` | how a collision library hands triangles to a baker (the interface the adapters implement) |
 
