@@ -262,3 +262,22 @@ detailMeshToNavMesh :: proc(mesh: ^NavMesh, detail: ^DetailMesh) -> BakeError {
     NavMeshLink(mesh)
     return .NONE
 }
+
+// Collect the triangles of `source` inside `box` into the caller's `triangles` and bake them. `box` is the area to bake (a tile of a big world, or the whole
+// `source.bounds`); a world that has more triangles than fit gives `OUT_OF_SPANS`-like trouble the caller should avoid by a smaller box, so it is its own error.
+NavMeshBakeSource :: proc(mesh: ^NavMesh, config: BakeConfig, source: Source, box: geo.Box, triangles: []geo.Triangle, obstructions: []Obstruction, scratch: []byte, progress: ^BakeStep = nil, append: bool = false) -> BakeError {
+    sink: TriangleSink = {triangles = triangles}
+    // the agent needs room around the tile: a wall just outside it still blocks the border
+    margin: f32 = config.agent_radius + config.border_size + config.cell_size
+    wide: geo.Box = {box.min - {margin, 0, margin}, box.max + {margin, 0, margin}}
+    SourceCollect(source, wide, &sink)
+    if sink.overflow {
+        return .SOURCE_FULL
+    }
+    cfg: BakeConfig = config
+    if cfg.baking_box.max.x <= cfg.baking_box.min.x {
+        cfg.baking_box = box
+        cfg.baking_box_offset = {}
+    }
+    return NavMeshBake(mesh, cfg, sink.triangles[:sink.count], obstructions, scratch, progress, append)
+}

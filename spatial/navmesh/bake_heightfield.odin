@@ -40,6 +40,7 @@ BakeError :: enum {
     OUT_OF_SPANS,  // the span pool is full: raise `max_spans`
     MESH_FULL,     // the NavMesh arrays are too small for the result
     BAD_CONFIG,
+    SOURCE_FULL,   // the source had more triangles than the caller's buffer: bake a smaller box
 }
 
 DIR_X: [4]int = {-1, 0, 1, 0}
