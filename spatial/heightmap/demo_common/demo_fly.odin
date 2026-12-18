@@ -16,6 +16,7 @@ import kit "../../../demo_kit"
 import hm ".."
 import geo "../../geometry3d"
 import oc "../../octree"
+import bsp "../../bsp3d"
 
 @(private="package")
 demo_fly: kit.Demo = {
@@ -103,6 +104,7 @@ props_in_view: int
 props_drawn: int
 
 placeProps :: proc() {
+    placeHut()
     oc.OctreeInit(&prop_tree, {{0, terrain.low - 50, 0}, {WORLD_SIZE, terrain.high + 200, WORLD_SIZE}}, 7)
     prop_count = 0
     seed: u32 = 12345
@@ -125,10 +127,125 @@ placeProps :: proc() {
         }
         if base <= terrain.low + 0.5 { continue }
         box: geo.Box = {{x - width * 0.5, base - 2, z - width * 0.5}, {x + width * 0.5, base + tall, z + width * 0.5}}
+        if hut_ok && geo.OverlapsBoxBox(box, {hut_box.min - {6, 0, 6}, hut_box.max + {6, 0, 6}}) { continue }
         props[prop_count] = box
         oc.OctreeInsert(&prop_tree, box, oc.Item(prop_count))
         prop_count += 1
     }
+}
+
+// The hut: a building near the spawn made of wall boxes (a door in the south wall) as a BSP tree of triangles. It answers the walker (`BspCapsuleSlide`), the camera (`BspSphereSweep`)
+// and is drawn from the tree itself: `BspVisit` back to front from the eye is the painter's order, so no sorting of its triangles is needed. It stands in the list of props by
+// distance as one item (-1), so props in front of it are drawn over it and those behind are covered.
+HUT_HALF :: f32(8)
+HUT_WALL :: f32(1)
+HUT_HEIGHT :: f32(7)
+HUT_ITEM :: -1
+hut_tree: bsp.Bsp3(1024, 1024)
+hut_scratch: [84 * 12 + 64]geo.Triangle   // BspScratchSize(84)
+hut_box: geo.Box              // the whole hut, for the frustum
+hut_ok: bool
+hut_door: [3]f32              // the middle of the doorway on the ground
+
+// The 12 triangles of a box, the fronts pointing outward
+boxTriangles :: proc(out: []geo.Triangle, at: int, lo, hi: [3]f32) {
+    n: int = at
+    for axis in 0 ..< 3 {
+        u: int = (axis + 1) % 3
+        w: int = (axis + 2) % 3
+        for sign in 0 ..< 2 {
+            corners: [4][3]f32
+            for k in 0 ..< 4 {
+                c: [3]f32
+                c[axis] = hi[axis] if sign == 1 else lo[axis]
+                c[u] = hi[u] if (k == 1 || k == 2) else lo[u]
+                c[w] = hi[w] if (k == 2 || k == 3) else lo[w]
+                corners[k] = c
+            }
+            outward: [3]f32
+            outward[axis] = 1 if sign == 1 else -1
+            for tri in ([2][3]int{{0, 1, 2}, {0, 2, 3}}) {
+                t: geo.Triangle = {corners[tri[0]], corners[tri[1]], corners[tri[2]]}
+                if dot(cross(t.b - t.a, t.c - t.a), outward) < 0 { t.b, t.c = t.c, t.b }
+                out[n] = t
+                n += 1
+            }
+        }
+    }
+}
+
+cross :: proc(a, b: [3]f32) -> [3]f32 {
+    return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}
+}
+
+// Looks for flat land around the point below the start camera and builds the hut there; without land (a world made of sea) there is no hut
+placeHut :: proc() {
+    hut_ok = false
+    for step in 1 ..= 60 {
+        // rings of candidates around the spawn: the flattest land that is not the sea
+        angle: f32 = f32(step) * 2.4
+        cx: f32 = WORLD_SIZE * 0.5 + math.cos(angle) * (30 + f32(step) * 6)
+        cz: f32 = WORLD_SIZE * 0.3 + math.sin(angle) * (30 + f32(step) * 6)
+        low, high: f32 = 1e9, -1e9
+        for dz: f32 = -HUT_HALF; dz <= HUT_HALF; dz += 4 {
+            for dx: f32 = -HUT_HALF; dx <= HUT_HALF; dx += 4 {
+                h, _ := hm.HeightmapHeight(&terrain, cx + dx, cz + dz)
+                low, high = min(low, h), max(high, h)
+            }
+        }
+        if low <= terrain.low + 0.5 || high - low > 10 { continue }
+        bottom: f32 = low - 3
+        top: f32 = high + HUT_HEIGHT
+        t: f32 = HUT_WALL
+        h: f32 = HUT_HALF
+        door: f32 = 2
+        // solids must not overlap or share a face in a BSP tree: the parts are cut a hair apart (1 cm, a capsule is 80 cm wide)
+        g: f32 = 0.01
+        boxes: [7]geo.Box = {
+            {{cx - h, bottom, cz - h}, {cx - door - g, top, cz - h + t}},                      // south wall, left of the door
+            {{cx + door + g, bottom, cz - h}, {cx + h, top, cz - h + t}},                      // right of the door
+            {{cx - door + g, high + 4.5, cz - h}, {cx + door - g, top, cz - h + t}},           // above the door
+            {{cx - h, bottom, cz + h - t}, {cx + h, top, cz + h}},                             // north
+            {{cx - h, bottom, cz - h + t + g}, {cx - h + t, top, cz + h - t - g}},             // west
+            {{cx + h - t, bottom, cz - h + t + g}, {cx + h, top, cz + h - t - g}},             // east
+            {{cx - h - 1, top + 2 * g, cz - h - 1}, {cx + h + 1, top + 1.5, cz + h + 1}},      // roof
+        }
+        triangles: [84]geo.Triangle
+        for box, i in boxes { boxTriangles(triangles[:], i * 12, box.min, box.max) }
+        if !bsp.BspBuild(&hut_tree, triangles[:], hut_scratch[:]) { continue }
+        hut_box = {{cx - h - 1, bottom, cz - h - 1}, {cx + h + 1, top + 1.5, cz + h + 1}}
+        hut_door = {cx, high, cz - h}
+        hut_ok = true
+        return
+    }
+}
+
+// The hut's triangles as the painter's order gives them, the ones facing the eye only
+HutDraw :: struct {
+    ctx:   ^kit.Context,
+    b:     Basis,
+    focal: f32,
+}
+
+drawHutTriangle :: proc(user: rawptr, triangle: geo.Triangle) {
+    draw: ^HutDraw = (^HutDraw)(user)
+    normal: [3]f32 = cross(triangle.b - triangle.a, triangle.c - triangle.a)
+    if dot(normal, eye - triangle.a) <= 0 { return }
+    length: f32 = math.sqrt(dot(normal, normal))
+    if length < 1e-9 { return }
+    normal /= length
+    shade: f32 = 0.62 + 0.25 * abs(normal.y) + 0.13 * abs(normal.x)
+    centre: [3]f32 = (triangle.a + triangle.b + triangle.c) / 3
+    rel0: [3]f32 = centre - eye
+    far: f32 = math.sqrt(dot(rel0, rel0))
+    fog: f32 = clamp((far - FOG_START) / (FOG_END - FOG_START), 0, 1)
+    colour: [3]f32 = mix([3]f32{190, 160, 120} * shade, SKY_HORIZON, fog * fog)
+    v: [3]View
+    for point, k in ([3][3]f32{triangle.a, triangle.b, triangle.c}) {
+        rel: [3]f32 = point - eye
+        v[k] = {{dot(rel, draw.b.right), dot(rel, draw.b.up), dot(rel, draw.b.forward)}, colour}
+    }
+    emitTriangle(draw.ctx, v, draw.focal)
 }
 
 // The walker's capsule (three spheres) pushed out of every prop it overlaps; `landed` is true when a prop's top holds it up
@@ -205,7 +322,25 @@ drawProps :: proc(ctx: ^kit.Context, b: Basis, focal: f32) {
         prop_distance[at], prop_order[at] = d, int(item)
         count += 1
     }
-    for i in 0 ..< count { drawProp(ctx, props[prop_order[i]], b, focal) }
+    if hut_ok && geo.OverlapsFrustumBox(view_frustum, hut_box) {
+        centre: [3]f32 = (hut_box.min + hut_box.max) * 0.5 - eye
+        d: f32 = dot(centre, centre)
+        at: int = count
+        for at > 0 && prop_distance[at - 1] < d {
+            prop_distance[at], prop_order[at] = prop_distance[at - 1], prop_order[at - 1]
+            at -= 1
+        }
+        prop_distance[at], prop_order[at] = d, HUT_ITEM
+        count += 1
+    }
+    for i in 0 ..< count {
+        if prop_order[i] == HUT_ITEM {
+            draw: HutDraw = {ctx, b, focal}
+            bsp.BspVisit(&hut_tree, eye, &draw, drawHutTriangle, true)
+        } else {
+            drawProp(ctx, props[prop_order[i]], b, focal)
+        }
+    }
     flush(ctx)
     props_drawn = count
 }
@@ -394,6 +529,16 @@ walk :: proc(ctx: ^kit.Context) {
         }
     }
     moved.x, moved.z = clamp(moved.x, 0, WORLD_SIZE), clamp(moved.z, 0, WORLD_SIZE)
+    if hut_ok {
+        // the walls: slide the move of this step along the hut's triangles; a roof stops a fall like ground
+        a, b := walkerEnds(foot)
+        step: [3]f32 = moved - foot
+        slid, hit := bsp.BspCapsuleSlide(&hut_tree, a, b, WALKER_RADIUS, step)
+        if hit {
+            if step.y < 0 && slid.y > step.y + 1e-4 { walker_speed_y, grounded = max(walker_speed_y, 0), true }
+            moved = foot + slid
+        }
+    }
     if pushed, landed := pushOutOfProps(moved); pushed != moved {
         moved = pushed
         if landed { walker_speed_y, grounded = max(walker_speed_y, 0), true }
@@ -406,6 +551,9 @@ walk :: proc(ctx: ^kit.Context) {
     away: [3]f32 = -b.forward * distance
     if hit, ok := hm.HeightmapSphereSweep(&terrain, target, CAMERA_RADIUS * 0.5, away); ok {
         away *= hit.t
+    }
+    if hut_ok {
+        if hit, ok := bsp.BspSphereSweep(&hut_tree, target, CAMERA_RADIUS * 0.5, away); ok { away *= hit.t }
     }
     eye = target + away
 }
@@ -710,6 +858,19 @@ script: []kit.Step = {
         free, _ := pushOutOfProps({box.max.x + 3, box.max.y + 20, box.max.z + 3})
         return pushed != inside && free == {box.max.x + 3, box.max.y + 20, box.max.z + 3}
     }, "a prop pushes the walker out"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        // the hut: a wall is solid, the doorway and the inside are not, a capsule goes through the door and not through the wall
+        if !hut_ok { return false }
+        mid: [3]f32 = (hut_box.min + hut_box.max) * 0.5
+        wall: [3]f32 = {mid.x - 5, hut_door.y + 2, hut_box.min.z + 1.5}
+        inside: [3]f32 = {mid.x, hut_door.y + 2, mid.z}
+        door: [3]f32 = {hut_door.x, hut_door.y + 2, hut_door.z + 0.5}
+        a, b := walkerEnds({hut_door.x, hut_door.y, hut_door.z - 3})
+        _, through := bsp.BspCapsuleSweep(&hut_tree, a, b, WALKER_RADIUS, {0, 0, 6})
+        a, b = walkerEnds({hut_door.x - 5, hut_door.y, hut_door.z - 3})
+        _, stopped := bsp.BspCapsuleSweep(&hut_tree, a, b, WALKER_RADIUS, {0, 0, 6})
+        return bsp.BspPointSolid(&hut_tree, wall) && !bsp.BspPointSolid(&hut_tree, inside) && !bsp.BspPointSolid(&hut_tree, door) && !through && stopped
+    }, "the hut has walls and a door"),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return cells_culled > cells_kept / 4 && cells_kept > 1000 }, "cells outside the view are culled with the frustum"),
     // flying forward
     kit.Check(proc(ctx: ^kit.Context) -> bool { start_z = position.z; return true }, "z before"),
