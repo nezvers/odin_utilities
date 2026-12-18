@@ -290,3 +290,26 @@ HeightmapTilesBoxContact :: proc(world: ^HeightmapTiles, box: geo.Obb) -> (conta
     }
     return
 }
+
+// The manifold of a capsule or a box over the tiles it meets: the contacts of each tile one after another (see `HeightmapCapsuleManifold`, `HeightmapBoxManifold`)
+HeightmapTilesCapsuleManifold :: proc(world: ^HeightmapTiles, a, b: vec3, radius: f32, out: []HeightmapContact) -> (count: int) {
+    tx0, tx1, tz0, tz1, any := tileRange(world, geo.CapsuleBounds({a, b, radius}))
+    if !any { return }
+    for tz in tz0 ..= tz1 {
+        for tx in tx0 ..= tx1 {
+            if tile := HeightmapTilesGet(world, tx, tz); tile != nil && count < len(out) { count += HeightmapCapsuleManifold(tile, a, b, radius, out[count:]) }
+        }
+    }
+    return
+}
+
+HeightmapTilesBoxManifold :: proc(world: ^HeightmapTiles, box: geo.Obb, out: []HeightmapContact) -> (count: int) {
+    tx0, tx1, tz0, tz1, any := tileRange(world, geo.ObbBounds(box))
+    if !any { return }
+    for tz in tz0 ..= tz1 {
+        for tx in tx0 ..= tx1 {
+            if tile := HeightmapTilesGet(world, tx, tz); tile != nil && count < len(out) { count += HeightmapBoxManifold(tile, box, out[count:]) }
+        }
+    }
+    return
+}
