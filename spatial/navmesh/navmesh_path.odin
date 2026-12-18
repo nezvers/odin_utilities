@@ -37,7 +37,7 @@ PathNode :: struct {
     f:        f32,
     entry:    vec3,
     parent:   i32,
-    via_edge: i32, // the edge of the PARENT that was crossed
+    via_edge: i32, // the edge of the PARENT that was crossed, or -2 - n for bridge n
     heap_pos: i32, // position in the open heap, NONE when closed
 }
 
@@ -140,7 +140,6 @@ NavMeshPath :: proc(mesh: ^NavMesh, storage: ^PathStorage, from, to: vec3, out: 
     best: int = start.polygon // the polygon the search got nearest to the goal, for a partial path
     best_h: f32 = storage.nodes[start.polygon].f
     reached: bool = false
-    travel: f32 = mesh.travel_cost
     for heap_size > 0 {
         current: int = int(storage.heap[0])
         heap_size -= 1
@@ -161,23 +160,42 @@ NavMeshPath :: proc(mesh: ^NavMesh, storage: ^PathStorage, from, to: vec3, out: 
             best = current
         }
         poly: Polygon = mesh.polygons[current]
-        for edge in 0 ..< int(poly.count) {
-            next: int = NavMeshNeighbour(mesh, current, edge)
-            if next == NONE || mesh.polygons[next].layers & query.layers == 0 {
+        first_bridge: int = bridgesOf(mesh, current)
+        edge_count: int = int(poly.count)
+        for k in 0 ..< edge_count + bridgeCount(mesh, current, first_bridge) {
+            next: int
+            a, b: vec3
+            via: i32
+            if k < edge_count {
+                next = NavMeshNeighbour(mesh, current, k)
+                if next == NONE {
+                    continue
+                }
+                a, b = NavMeshEdge(mesh, current, k)
+                via = i32(k)
+            } else {
+                bridge: int = first_bridge + k - edge_count
+                next = int(mesh.bridges[bridge].other)
+                a, b = mesh.bridges[bridge].a, mesh.bridges[bridge].b
+                via = i32(-2 - bridge)
+            }
+            if mesh.polygons[next].layers & query.layers == 0 {
                 continue
             }
             ne: ^PathNode = &storage.nodes[next]
             if ne.stamp == stamp && ne.heap_pos == NONE {
                 continue // closed
             }
-            a, b := NavMeshEdge(mesh, current, edge)
             entry: vec3 = geo.ClosestLinePoint(geo.Line{a, b}, node.entry)
-            g: f32 = node.g + length3(node.entry, entry) * travel
+            g: f32 = node.g + length3(node.entry, entry) * regionTravel(mesh, poly.region)
+            if mesh.polygons[next].region != poly.region {
+                g += regionEnter(mesh, mesh.polygons[next].region)
+            }
             if ne.stamp == stamp && g >= ne.g {
                 continue
             }
             was_open: bool = ne.stamp == stamp
-            ne^ = PathNode{stamp = stamp, g = g, f = g + length3(entry, goal.point), entry = entry, parent = i32(current), via_edge = i32(edge), heap_pos = ne.heap_pos}
+            ne^ = PathNode{stamp = stamp, g = g, f = g + length3(entry, goal.point), entry = entry, parent = i32(current), via_edge = via, heap_pos = ne.heap_pos}
             if was_open {
                 heapUp(storage, int(ne.heap_pos))
             } else {
@@ -225,7 +243,7 @@ NavMeshPath :: proc(mesh: ^NavMesh, storage: ^PathStorage, from, to: vec3, out: 
     case .EDGE_CENTERED:
         for i in 1 ..< count {
             node: PathNode = storage.nodes[storage.corridor[i]]
-            a, b := NavMeshEdge(mesh, int(node.parent), int(node.via_edge))
+            a, b := NavMeshPortal(mesh, int(node.parent), int(node.via_edge))
             emit(out, &written, &result, (a + b) * 0.5)
         }
     case .CORRIDOR_FUNNEL:
@@ -258,7 +276,7 @@ funnel :: proc(mesh: ^NavMesh, storage: ^PathStorage, corridor_count: int, start
     n += 1
     for i in 1 ..< corridor_count {
         node: PathNode = storage.nodes[storage.corridor[i]]
-        a, b := NavMeshEdge(mesh, int(node.parent), int(node.via_edge))
+        a, b := NavMeshPortal(mesh, int(node.parent), int(node.via_edge))
         // leaving a counter clockwise polygon through the edge a to b: b is on the left, a on the right
         portals[n] = Portal{left = b, right = a}
         n += 1
