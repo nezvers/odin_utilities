@@ -61,6 +61,7 @@ NavMeshRemoveRegion :: proc(map_: ^NavMesh, region: i32) -> int {
         kept += 1
     }
     map_.polygon_count = kept
+    map_.revision += 1
     map_.bridge_count = 0
     map_.joint_count = 0
     map_.corner_count = corners

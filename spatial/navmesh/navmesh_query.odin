@@ -43,6 +43,9 @@ polygonClosest :: proc(mesh: ^NavMesh, polygon: int, p: vec3) -> (vec3, f32) {
 
 // The nearest point of the mesh to `p` over the polygons that share a layer with `layers`
 NavMeshClosestPoint :: proc(mesh: ^NavMesh, p: vec3, layers: u32 = LAYERS_ALL) -> ClosestPoint {
+    if grid := activeGrid(mesh); grid != nil {
+        return closestWithGrid(mesh, grid, p, layers)
+    }
     result: ClosestPoint = {polygon = NONE, distance_squared = max(f32)}
     for i in 0 ..< mesh.polygon_count {
         poly: Polygon = mesh.polygons[i]
@@ -86,7 +89,17 @@ NavMeshHeightAt :: proc(mesh: ^NavMesh, polygon: int, x, z: f32) -> (y: f32, ok:
 NavMeshFindPolygon :: proc(mesh: ^NavMesh, p: vec3, up, down: f32, layers: u32 = LAYERS_ALL) -> int {
     best: int = NONE
     best_dy: f32 = max(f32)
-    for i in 0 ..< mesh.polygon_count {
+    candidates: []i32
+    grid: ^NavGrid = activeGrid(mesh)
+    if grid != nil {
+        candidates = gridCell(grid, int((p.x - grid.origin.x) / grid.cell), int((p.z - grid.origin.y) / grid.cell))
+        if p.x < grid.origin.x || p.z < grid.origin.y {
+            candidates = nil
+        }
+    }
+    count: int = len(candidates) if grid != nil else mesh.polygon_count
+    for n in 0 ..< count {
+        i: int = int(candidates[n]) if grid != nil else n
         poly: Polygon = mesh.polygons[i]
         if !polygonOn(mesh, i, layers) || p.x < poly.lo.x || p.x > poly.hi.x || p.z < poly.lo.z || p.z > poly.hi.z {
             continue

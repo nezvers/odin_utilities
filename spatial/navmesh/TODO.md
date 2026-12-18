@@ -32,3 +32,5 @@ What Godot has (NavigationMesh, NavigationRegion, NavigationLink, NavigationObst
 - (done) Async bake in slices: `RebakeJob` (queue of tiles, one tile per step, new changes join the queue).
 - (medium) Async left: a worker thread wrapper (`thread_lanes`, behind `#+build !js`) with a double buffered map so queries never see a half swapped tile, and an abort for a job whose change was undone.
 - (done) The follower knows joints: `Agent.on_joint`, `AgentJoint`, `AgentJointDone`.
+- (done) Query acceleration: `NavGrid` for closest point and find polygon (200 times faster at 40,000 polygons).
+- (medium) Acceleration left: the grid for `NavMeshRandomPoint` and the neighbour search of the avoidance, an incremental grid update for `RebakeJob` (it builds again after a swap now), the raycast starting polygon.
