@@ -4,7 +4,7 @@ package demo_common
 // The world of the biomes demo (4 km a side) in 3D, drawn with the kit's coloured triangles: no 3D backend, the points are projected here. Two ways to be in it, switched with C, Tab or the
 // Mode button:
 //   fly: a sphere camera moved with `HeightmapSphereSlide`, so it slides along hills and cannot enter the ground. WASD, Space/E up, Ctrl/Q down, Shift fast.
-//   walk: a capsule (`HeightmapCapsuleSlide`) seen from behind: WASD relative to the view, Space jumps, Shift runs. It walks up and down the terrain, is stopped by cliffs (slopes steeper
+//   walk: a capsule (`HeightmapCapsuleSlide`, exact against the triangles) seen from behind: WASD relative to the view, Space jumps, Shift runs. It walks up and down the terrain, is stopped by cliffs (slopes steeper
 //   than about 53 degrees cannot be climbed, it slides down them) and the camera behind it is pulled in with a sweep when a hill is in the way.
 // A drag with the left mouse button or the arrows turn the view in both. The mouse also points: the point of the ground under it is found with `HeightmapRaycast` through that pixel.
 // The ground is drawn in three levels of detail (every cell, every 4th, every 16th sample around the camera), far to near, each over the coarser one so no crack shows; a triangle is clipped
@@ -114,9 +114,15 @@ resetCamera :: proc() {
 // What moves is never in the ground: lifted out of it when the world changed under it
 keepOutOfGround :: proc() {
     hm.HeightmapResolveSphere(&terrain, &position, CAMERA_RADIUS)
-    hm.HeightmapCapsuleResolve(&terrain, &foot, WALKER_RADIUS, WALKER_HEIGHT)
+    a, b := walkerEnds(foot)
+    if hm.HeightmapCapsuleResolve(&terrain, &a, &b, WALKER_RADIUS) { foot = a - {0, WALKER_RADIUS, 0} }
     // (the camera of the frame too: a button pressed while drawing changes the world after the update)
     hm.HeightmapResolveSphere(&terrain, &eye, CAMERA_RADIUS * 0.5)
+}
+
+// The centres of the two end spheres of the walker's capsule
+walkerEnds :: proc(at: [3]f32) -> (a, b: [3]f32) {
+    return at + {0, WALKER_RADIUS, 0}, at + {0, WALKER_HEIGHT - WALKER_RADIUS, 0}
 }
 
 toggleMode :: proc() {
@@ -222,8 +228,11 @@ walk :: proc(ctx: ^kit.Context) {
     moved: [3]f32
     if grounded && !steep {
         // on the ground: slide the walk, then look down for the ground again without sliding (a slide of the snap would carry it down the slope)
-        moved, _ = hm.HeightmapCapsuleSlide(&terrain, foot, WALKER_RADIUS, WALKER_HEIGHT, delta)
-        if hit, ok := hm.HeightmapCapsuleSweep(&terrain, moved, WALKER_RADIUS, WALKER_HEIGHT, {0, -SNAP, 0}); ok {
+        a, b := walkerEnds(foot)
+        slid, _ := hm.HeightmapCapsuleSlide(&terrain, a, b, WALKER_RADIUS, delta)
+        moved = foot + slid
+        a, b = walkerEnds(moved)
+        if hit, ok := hm.HeightmapCapsuleSweep(&terrain, a, b, WALKER_RADIUS, {0, -SNAP, 0}); ok {
             moved.y -= SNAP * hit.t
             grounded = hit.normal == {} || hit.normal.y >= WALKABLE
         } else {
@@ -233,7 +242,9 @@ walk :: proc(ctx: ^kit.Context) {
         walker_speed_y -= GRAVITY * STEP
         delta.y = walker_speed_y * STEP
         if steep { delta += downhill / max(math.sqrt(dot(downhill, downhill)), 1e-6) * (5 * STEP) }
-        moved, _ = hm.HeightmapCapsuleSlide(&terrain, foot, WALKER_RADIUS, WALKER_HEIGHT, delta)
+        a, b := walkerEnds(foot)
+        slid, _ := hm.HeightmapCapsuleSlide(&terrain, a, b, WALKER_RADIUS, delta)
+        moved = foot + slid
         // stopped by the ground when it ended higher than the move alone would have taken it
         if moved.y > before.y + delta.y + 1e-4 && delta.y < 0 {
             grounded = hm.HeightmapNormal(&terrain, moved.x, moved.z).y >= WALKABLE
@@ -390,8 +401,7 @@ project :: proc(b: Basis, point: [3]f32) -> (at: kit.Vec2, depth: f32) {
 
 // The walker: two circles and the band between them, with a nose the way it faces. Drawn after the ground, so only when nothing of the ground is between it and the camera.
 drawWalker :: proc(ctx: ^kit.Context, b: Basis) {
-    low: [3]f32 = hm.HeightmapCapsuleCentre(foot, WALKER_RADIUS, WALKER_HEIGHT, 0)
-    high: [3]f32 = hm.HeightmapCapsuleCentre(foot, WALKER_RADIUS, WALKER_HEIGHT, hm.HeightmapCapsuleSpheres(WALKER_RADIUS, WALKER_HEIGHT) - 1)
+    low, high := walkerEnds(foot)
     chest: [3]f32 = (low + high) * 0.5
     if !hm.HeightmapLineOfSight(&terrain, eye, chest) { return }
     a, depth_a := project(b, low)
