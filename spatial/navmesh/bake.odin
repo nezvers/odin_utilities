@@ -1,0 +1,270 @@
+package navmesh
+
+import "core:math"
+import "core:mem"
+import geo "../geometry3d"
+
+// The baker: triangles in, a NavMesh out. Godot's NavigationMesh holds the settings (here `BakeConfig`, same names and defaults) and its generator runs the
+// Recast steps in this order; `BakeStep` is the message the editor shows while it works.
+
+BakeConfig :: struct {
+    partition:               PartitionType, // sample_partition_type
+    cell_size:               f32,
+    cell_height:             f32,
+    border_size:             f32,  // a margin that is rasterized but not contoured, for tiles
+    agent_height:            f32,
+    agent_radius:            f32,
+    agent_max_climb:         f32,
+    agent_max_slope:         f32,  // degrees
+    region_min_size:         f32,
+    region_merge_size:       f32,
+    edge_max_length:         f32,
+    edge_max_error:          f32,
+    vertices_per_polygon:    int,
+    filter_low_hanging_obstacles:      bool,
+    filter_ledge_spans:                bool,
+    filter_walkable_low_height_spans:  bool,
+    // filter_baking_aabb: when it has a volume, only this box (moved by the offset) is baked instead of the box around all triangles
+    baking_box:              geo.Box,
+    baking_box_offset:       vec3,
+    // What no `NavigationMesh` has because Godot grows its arrays: the limits of this baker. 0 asks for a value from the grid.
+    max_cells:               int, // Godot refuses grids of more than 30 000 000 cells; the default here is 16 000 000
+    max_spans:               int, // the span pool, default 4 per cell
+}
+
+// The defaults of Godot's NavigationMesh
+BakeConfigDefault :: proc() -> BakeConfig {
+    return BakeConfig{
+        partition = .WATERSHED,
+        cell_size = 0.25, cell_height = 0.25,
+        agent_height = 1.5, agent_radius = 0.5, agent_max_climb = 0.25, agent_max_slope = 45,
+        region_min_size = 2, region_merge_size = 20,
+        edge_max_length = 12, edge_max_error = 1.3,
+        vertices_per_polygon = 6,
+    }
+}
+
+// A shape that is not walkable, projected onto the ground (Godot's ProjectedObstruction): `carve` cuts it out after the agent radius was applied, so a
+// door that is exactly as wide as the carve stays open; without it the area is eroded like any wall
+Obstruction :: struct {
+    outline:   []vec3, // a convex polygon, x and z count
+    elevation: f32,
+    height:    f32,
+    carve:     bool,
+}
+
+// The step the baker is on (Godot's NavMeshBakeState), written to `progress` when the caller gives one, so another thread or the next frame can show it
+BakeStep :: enum {
+    NONE,
+    CONFIGURATION,
+    CALC_GRID_SIZE,
+    CREATE_HEIGHTFIELD,
+    MARK_WALKABLE_TRIANGLES,
+    CONSTRUCT_COMPACT_HEIGHTFIELD,
+    ERODE_WALKABLE_AREA,
+    SAMPLE_PARTITIONING,
+    CREATING_CONTOURS,
+    CREATING_POLYMESH,
+    CONVERTING_NATIVE_NAVMESH,
+    FINISHED,
+}
+
+BAKE_STEP_MESSAGES: [BakeStep]string = {
+    .NONE = "",
+    .CONFIGURATION = "Setting up configuration...",
+    .CALC_GRID_SIZE = "Calculating grid size...",
+    .CREATE_HEIGHTFIELD = "Creating heightfield...",
+    .MARK_WALKABLE_TRIANGLES = "Marking walkable triangles...",
+    .CONSTRUCT_COMPACT_HEIGHTFIELD = "Constructing compact heightfield...",
+    .ERODE_WALKABLE_AREA = "Eroding walkable area...",
+    .SAMPLE_PARTITIONING = "Sample partitioning...",
+    .CREATING_CONTOURS = "Creating contours...",
+    .CREATING_POLYMESH = "Creating polymesh...",
+    .CONVERTING_NATIVE_NAVMESH = "Converting to native navigation mesh...",
+    .FINISHED = "Baking finished.",
+}
+
+// How many bytes of scratch a bake of `bounds` needs, with room to spare: an arena of this size (`make([]byte, BakeScratchSize(...))`, once at setup) is enough
+// for a level of ordinary geometry; `OUT_OF_MEMORY` says when it was not.
+BakeScratchSize :: proc(config: BakeConfig, bounds: geo.Box) -> int {
+    cells: int = int((bounds.max.x - bounds.min.x) / config.cell_size + 1) * int((bounds.max.z - bounds.min.z) / config.cell_size + 1)
+    return cells * 220 + 4 * 1024 * 1024
+}
+
+setStep :: proc(progress: ^BakeStep, step: BakeStep) {
+    if progress != nil {
+        progress^ = step
+    }
+}
+
+trianglesBounds :: proc(triangles: []geo.Triangle) -> geo.Box {
+    box: geo.Box = {{max(f32), max(f32), max(f32)}, {min(f32), min(f32), min(f32)}}
+    for t in triangles {
+        for p in ([3]vec3{t.a, t.b, t.c}) {
+            box.min = {min(box.min.x, p.x), min(box.min.y, p.y), min(box.min.z, p.z)}
+            box.max = {max(box.max.x, p.x), max(box.max.y, p.y), max(box.max.z, p.z)}
+        }
+    }
+    return box
+}
+
+// Bake `triangles` into `mesh`. The mesh is cleared first, or added to when `append` is set (tiles). `scratch` is the memory of the whole bake and is
+// not kept: it can be reused for the next bake as it is.
+NavMeshBake :: proc(mesh: ^NavMesh, config: BakeConfig, triangles: []geo.Triangle, obstructions: []Obstruction, scratch: []byte, progress: ^BakeStep = nil, append: bool = false) -> BakeError {
+    setStep(progress, .CONFIGURATION)
+    if !append {
+        NavMeshClear(mesh)
+    }
+    if len(triangles) == 0 {
+        return .NO_GEOMETRY
+    }
+    if config.cell_size <= 0 || config.cell_height <= 0 || config.vertices_per_polygon < 3 || config.vertices_per_polygon > MAX_CORNERS {
+        return .BAD_CONFIG
+    }
+    arena: mem.Arena
+    mem.arena_init(&arena, scratch)
+    allocator: mem.Allocator = mem.arena_allocator(&arena)
+
+    cs: f32 = config.cell_size
+    ch: f32 = config.cell_height
+    border: int = config.border_size > 0 ? int(math.ceil(config.border_size / cs)) : 0
+    walkable_height: int = int(math.ceil(config.agent_height / ch))
+    walkable_climb: int = int(math.floor(config.agent_max_climb / ch))
+    walkable_radius: int = int(math.ceil(config.agent_radius / cs))
+    max_edge_len: int = int(config.edge_max_length / cs)
+    min_region_area: int = int(config.region_min_size * config.region_min_size)
+    merge_region_area: int = int(config.region_merge_size * config.region_merge_size)
+
+    box: geo.Box = trianglesBounds(triangles)
+    volume: vec3 = config.baking_box.max - config.baking_box.min
+    if volume.x > 0 && volume.y > 0 && volume.z > 0 {
+        box.min = config.baking_box.min + config.baking_box_offset
+        box.max = box.min + volume
+    }
+
+    setStep(progress, .CALC_GRID_SIZE)
+    width: int = int((box.max.x - box.min.x) / cs + 0.5)
+    depth: int = int((box.max.z - box.min.z) / cs + 0.5)
+    max_cells: int = config.max_cells > 0 ? config.max_cells : 16_000_000
+    if width <= 0 || depth <= 0 {
+        return .NO_GEOMETRY
+    }
+    if width * depth > max_cells {
+        return .GRID_TOO_BIG
+    }
+    // the border is part of the grid: the box grows by it on every side
+    if border > 0 {
+        pad: f32 = f32(border) * cs
+        box.min.x -= pad
+        box.min.z -= pad
+        box.max.x += pad
+        box.max.z += pad
+        width += border * 2
+        depth += border * 2
+    }
+
+    setStep(progress, .CREATE_HEIGHTFIELD)
+    hf: Heightfield
+    max_spans: int = config.max_spans > 0 ? config.max_spans : width * depth * 4
+    if !heightfieldInit(&hf, width, depth, box.min, box.max, cs, ch, max_spans, allocator) {
+        return .OUT_OF_MEMORY
+    }
+
+    setStep(progress, .MARK_WALKABLE_TRIANGLES)
+    for t in triangles {
+        if !rasterizeTriangle(&hf, t, slopeArea(t, config.agent_max_slope), walkable_climb) {
+            return .OUT_OF_SPANS
+        }
+    }
+    if config.filter_low_hanging_obstacles {
+        filterLowHangingObstacles(&hf, walkable_climb)
+    }
+    if config.filter_ledge_spans {
+        filterLedgeSpans(&hf, walkable_height, walkable_climb)
+    }
+    if config.filter_walkable_low_height_spans {
+        filterLowHeightSpans(&hf, walkable_height)
+    }
+
+    setStep(progress, .CONSTRUCT_COMPACT_HEIGHTFIELD)
+    chf: CompactHeightfield
+    if err := compactHeightfieldBuild(&chf, &hf, walkable_height, walkable_climb, allocator); err != .NONE {
+        return err
+    }
+    if chf.span_count == 0 {
+        return .NO_GEOMETRY
+    }
+    // obstructions that the agent radius grows (everything but `carve`), before the erosion
+    for o in obstructions {
+        if !o.carve && len(o.outline) >= 3 {
+            compactMarkPolygon(&chf, o.outline, o.elevation, o.elevation + o.height, AREA_NULL)
+        }
+    }
+
+    setStep(progress, .ERODE_WALKABLE_AREA)
+    if err := compactErode(&chf, walkable_radius, allocator); err != .NONE {
+        return err
+    }
+    for o in obstructions {
+        if o.carve && len(o.outline) >= 3 {
+            compactMarkPolygon(&chf, o.outline, o.elevation, o.elevation + o.height, AREA_NULL)
+        }
+    }
+
+    setStep(progress, .SAMPLE_PARTITIONING)
+    if err := buildRegions(&chf, config.partition, border, min_region_area, merge_region_area, allocator); err != .NONE {
+        return err
+    }
+
+    setStep(progress, .CREATING_CONTOURS)
+    contours: ContourSet
+    if err := buildContours(&contours, &chf, config.edge_max_error, max_edge_len, allocator); err != .NONE {
+        return err
+    }
+
+    setStep(progress, .CREATING_POLYMESH)
+    poly_mesh: PolyMesh
+    if err := buildPolyMesh(&poly_mesh, &contours, config.vertices_per_polygon, allocator); err != .NONE {
+        return err
+    }
+
+    setStep(progress, .CONVERTING_NATIVE_NAVMESH)
+    if err := polyMeshToNavMesh(mesh, &poly_mesh); err != .NONE {
+        return err
+    }
+    setStep(progress, .FINISHED)
+    return .NONE
+}
+
+// The Recast polygons (voxel coordinates) as NavMesh polygons in world units, joined along their shared edges
+polyMeshToNavMesh :: proc(mesh: ^NavMesh, poly_mesh: ^PolyMesh) -> BakeError {
+    nvp: int = poly_mesh.nvp
+    points: [MAX_CORNERS]vec3
+    for i in 0 ..< poly_mesh.poly_count {
+        count: int = 0
+        for j in 0 ..< nvp {
+            v: u16 = poly_mesh.polys[i * nvp + j]
+            if v == MESH_NULL_IDX {
+                break
+            }
+            p: []u16 = poly_mesh.verts[int(v) * 3:]
+            points[count] = {
+                poly_mesh.bmin.x + f32(p[0]) * poly_mesh.cs,
+                poly_mesh.bmin.y + f32(p[1]) * poly_mesh.ch,
+                poly_mesh.bmin.z + f32(p[2]) * poly_mesh.cs,
+            }
+            count += 1
+        }
+        if count < 3 {
+            continue
+        }
+        if NavMeshAddPolygon(mesh, points[:count]) == NONE {
+            // refused: either an array is full or the polygon has no area seen from above (a sliver at the border of the grid)
+            if mesh.polygon_count >= len(mesh.polygons) || mesh.corner_count + count > len(mesh.corners) || mesh.vertex_count >= len(mesh.vertices) {
+                return .MESH_FULL
+            }
+        }
+    }
+    NavMeshLink(mesh)
+    return .NONE
+}
