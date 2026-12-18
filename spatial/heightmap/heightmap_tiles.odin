@@ -35,12 +35,13 @@ HeightmapTilesSize :: proc(world: ^HeightmapTiles) -> f32 {
     return f32(world.tile_cells) * world.cell
 }
 
-// Gives tile (tx, tz) its heights (`HeightmapTilesSamples` floats, row by row along x, kept by the map, not copied) and loads it. Write the heights before or after: call
-// `HeightmapRefresh(tile)` when they change (`HeightmapTilesGet`).
-HeightmapTilesAttach :: proc(world: ^HeightmapTiles, tx, tz: int, heights: []f32) {
+// Gives tile (tx, tz) its heights (`HeightmapTilesSamples` floats, row by row along x, kept by the map, not copied) and loads it, with the material ids of its cells when given
+// (`tile_cells * tile_cells` of them). Write the heights before or after: call `HeightmapRefresh(tile)` when they change (`HeightmapTilesGet`).
+HeightmapTilesAttach :: proc(world: ^HeightmapTiles, tx, tz: int, heights: []f32, materials: []u8 = nil) {
     assert(tx >= 0 && tz >= 0 && tx < world.count_x && tz < world.count_z)
     size: f32 = HeightmapTilesSize(world)
     HeightmapView(&world.tiles[tz * world.count_x + tx], heights, world.tile_cells + 1, world.tile_cells + 1, world.cell, {world.origin.x + f32(tx) * size, world.origin.y + f32(tz) * size})
+    HeightmapSetMaterials(&world.tiles[tz * world.count_x + tx], materials)
 }
 
 HeightmapTilesDetach :: proc(world: ^HeightmapTiles, tx, tz: int) {
@@ -68,6 +69,11 @@ HeightmapTilesAt :: proc(world: ^HeightmapTiles, x, z: f32) -> ^Heightmap {
 HeightmapTilesHeight :: proc(world: ^HeightmapTiles, x, z: f32) -> (height: f32, inside: bool) {
     if tile := HeightmapTilesAt(world, x, z); tile != nil { return HeightmapHeight(tile, x, z) }
     return 0, false
+}
+
+HeightmapTilesMaterial :: proc(world: ^HeightmapTiles, x, z: f32) -> (material: u8, ok: bool) {
+    if tile := HeightmapTilesAt(world, x, z); tile != nil { return HeightmapMaterial(tile, x, z) }
+    return
 }
 
 // The tiles a box covers in x and z, a hair wider so a shape on a shared edge meets both
