@@ -128,37 +128,64 @@ HeightmapSphereContact :: proc(map_: ^Heightmap, centre: vec3, radius: f32) -> (
     return
 }
 
-// The deepest contact of a capsule: its axis is sampled by spheres a radius apart (between two the surface can dip in by 13 % of the radius at most: a sharp ridge), so use the sweep for
-// motion and this for pushing a capsule out of a map that changed under it.
+// The deepest contact of a capsule (the segment `a` to `b`): `geometry3d.PenetrationCapsuleTriangle` against the triangles under it, pushed out upward when the plate cuts it, and an
+// end under the surface is lifted like a sphere centre. Exact: no sampling of the axis.
 HeightmapCapsuleContact :: proc(map_: ^Heightmap, a, b: vec3, radius: f32) -> (contact: geo.Contact, ok: bool) {
-    count: int = capsuleSamples(a, b, radius)
-    for k in 0 ..< count {
-        c: vec3 = a + (b - a) * (f32(k) / f32(count - 1))
-        if h, got := HeightmapSphereContact(map_, c, radius); got && (!ok || h.depth > contact.depth) { contact, ok = h, true }
+    for end in ([2]vec3{a, b}) {
+        if surface, inside := HeightmapHeight(map_, end.x, end.z); inside && end.y < surface {
+            if h: geo.Contact = {HeightmapNormal(map_, end.x, end.z), surface - end.y + radius}; !ok || h.depth > contact.depth { contact, ok = h, true }
+        }
+    }
+    x0, x1, z0, z1, any := cellsUnder(map_, geo.CapsuleBounds({a, b, radius}))
+    if !any { return }
+    for iz in z0 ..= z1 {
+        for ix in x0 ..= x1 {
+            for triangle in cellTriangles(map_, ix, iz) {
+                if h, got := geo.PenetrationCapsuleTriangle({a, b, radius}, triangle, {0, 1, 0}); got && (!ok || h.depth > contact.depth) { contact, ok = h, true }
+            }
+        }
     }
     return
 }
 
-@(private = "file")
-capsuleSamples :: proc(a, b: vec3, radius: f32) -> int {
-    return max(2, int(math.ceil(linalg.length(b - a) / radius)) + 1)
-}
-
-// Pushes a capsule out of the ground, a few rounds of `HeightmapResolveSphere` over the sample spheres of its axis: true when it moved. `a` and `b` move together.
-HeightmapCapsuleResolve :: proc(map_: ^Heightmap, a, b: ^vec3, radius: f32) -> (moved: bool) {
-    count: int = capsuleSamples(a^, b^, radius)
-    for _ in 0 ..< 8 {
-        changed: bool
-        for k in 0 ..< count {
-            centre: vec3 = a^ + (b^ - a^) * (f32(k) / f32(count - 1))
-            before: vec3 = centre
-            if HeightmapResolveSphere(map_, &centre, radius) {
-                a^ += centre - before
-                b^ += centre - before
-                changed, moved = true, true
+// The deepest contact of an oriented box (`geometry3d.PenetrationObbTriangle`, the plate's face pushes up). A centre under the surface is lifted until the box's lowest point is on it.
+HeightmapBoxContact :: proc(map_: ^Heightmap, box: geo.Obb) -> (contact: geo.Contact, ok: bool) {
+    if surface, inside := HeightmapHeight(map_, box.centre.x, box.centre.z); inside && box.centre.y < surface {
+        reach: f32 = box.half.x * abs(box.axes[0].y) + box.half.y * abs(box.axes[1].y) + box.half.z * abs(box.axes[2].y)
+        contact, ok = {HeightmapNormal(map_, box.centre.x, box.centre.z), surface - (box.centre.y - reach)}, true
+    }
+    x0, x1, z0, z1, any := cellsUnder(map_, geo.ObbBounds(box))
+    if !any { return }
+    for iz in z0 ..= z1 {
+        for ix in x0 ..= x1 {
+            for triangle in cellTriangles(map_, ix, iz) {
+                if h, got := geo.PenetrationObbTriangle(box, triangle, {0, 1, 0}); got && (!ok || h.depth > contact.depth) { contact, ok = h, true }
             }
         }
-        if !changed { break }
+    }
+    return
+}
+
+// Pushes a capsule out of the ground: the deepest contact each round, up to 16 rounds. `a` and `b` move together; true when they moved.
+HeightmapCapsuleResolve :: proc(map_: ^Heightmap, a, b: ^vec3, radius: f32) -> (moved: bool) {
+    for _ in 0 ..< 16 {
+        contact, ok := HeightmapCapsuleContact(map_, a^, b^, radius)
+        if !ok { break }
+        shift: vec3 = contact.normal * (contact.depth + 1e-5)
+        a^ += shift
+        b^ += shift
+        moved = true
+    }
+    return
+}
+
+// The same for a box
+HeightmapBoxResolve :: proc(map_: ^Heightmap, box: ^geo.Obb) -> (moved: bool) {
+    for _ in 0 ..< 16 {
+        contact, ok := HeightmapBoxContact(map_, box^)
+        if !ok { break }
+        box.centre += contact.normal * (contact.depth + 1e-5)
+        moved = true
     }
     return
 }
@@ -243,21 +270,29 @@ HeightmapCapsuleSlide :: proc(map_: ^Heightmap, a, b: vec3, radius: f32, delta: 
     return moved, hit
 }
 
-// Moves a box by `delta` sliding along the ground. No push out at the end (a box has no cheap one): the sweep keeps it off the surface it touched, and a box already in the ground is
-// the caller's to lift (`HeightmapBoxBlocked`, `HeightmapHeight`).
+// Moves a box by `delta` sliding along the ground; the end is pushed out of the ground (`HeightmapBoxResolve`) like the others.
 HeightmapBoxSlide :: proc(map_: ^Heightmap, box: geo.Obb, delta: vec3, iterations: int = 4) -> (moved: vec3, hit: bool) {
     remaining: vec3 = delta
     for _ in 0 ..< iterations {
         moving: geo.Obb = box
         moving.centre += moved
         h, ok := HeightmapBoxSweep(map_, moving, remaining)
-        if !ok { return moved + remaining, hit }
+        if !ok {
+            moved += remaining
+            break
+        }
         hit = true
         if h.normal == {} { return moved, true }
         moved += remaining * h.t + h.normal * HEIGHTMAP_SLIDE_SKIN
         remaining *= 1 - h.t
         remaining -= h.normal * linalg.dot(remaining, h.normal)
         if linalg.length2(remaining) < 1e-12 { break }
+    }
+    end: geo.Obb = box
+    end.centre += moved
+    if HeightmapBoxResolve(map_, &end) {
+        moved = end.centre - box.centre
+        hit = true
     }
     return moved, hit
 }
