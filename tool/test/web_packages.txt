@@ -152,6 +152,7 @@ spatial/heightmap/demo_karl2d
 spatial/navmesh
 spatial/navmesh/demo_common
 spatial/navmesh/demo_karl2d
+spatial/navmesh/kit
 spatial/navmesh/sources
 spatial/octree
 spatial/octree/demo_common
