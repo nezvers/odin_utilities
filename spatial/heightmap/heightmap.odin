@@ -542,7 +542,9 @@ HeightmapSphereSweep :: proc(map_: ^Heightmap, centre: vec3, radius: f32, delta:
         for bx in bx0 ..= bx1 {
             if blockMissed(map_, bx, bz, centre, radius, delta) { continue }
             for iz in max(z0, bz * size) ..= min(z1, bz * size + size - 1) {
-                for ix in max(x0, bx * size) ..= min(x1, bx * size + size - 1) {
+                span_low, span_high, reached := rowSpan(map_, iz, centre, radius, delta)
+                if !reached { continue }
+                for ix in max(x0, bx * size, span_low) ..= min(x1, bx * size + size - 1, span_high) {
                     h00, h10, h01, h11 := corners(map_, ix, iz)
                     if path_low > max(h00, h10, h01, h11) { continue }
                     solids, solid_count := cellSolids(map_, ix, iz)
@@ -581,6 +583,26 @@ blockMissed :: proc(map_: ^Heightmap, bx, bz: int, centre: vec3, reach: f32, del
     low: vec3 = {map_.origin.x + f32(bx) * side - centre.x, map_.blocks[2 * (bz * across + bx)] - rim - centre.y, map_.origin.y + f32(bz) * side - centre.z}
     high: vec3 = {low.x + side, map_.blocks[2 * (bz * across + bx) + 1] - centre.y, low.z + side}
     return !geo.OverlapsCapsuleBox({{}, delta, reach + 1e-2}, {low - 1e-3, high + 1e-3})
+}
+
+// The cells of row `iz` that a shape within `reach` of `centre` moving by `delta` can touch: the part of the move (seen from above) inside the row's band widened by `reach`, widened by
+// `reach` along x. `reached` false when the move never comes near the row. Together with `blockMissed` it makes a long diagonal sweep look at the cells along its path, not the box.
+@(private = "package")
+rowSpan :: proc(map_: ^Heightmap, iz: int, centre: vec3, reach: f32, delta: vec3) -> (low, high: int, reached: bool) {
+    band_low: f32 = map_.origin.y + f32(iz) * map_.cell - reach - 1e-2 - centre.z
+    band_high: f32 = band_low + map_.cell + 2 * (reach + 1e-2)
+    u0, u1: f32 = 0, 1
+    if abs(delta.z) < 1e-9 {
+        if 0 < band_low || 0 > band_high { return }
+    } else {
+        a, b: f32 = band_low / delta.z, band_high / delta.z
+        u0, u1 = max(u0, min(a, b)), min(u1, max(a, b))
+        if u0 > u1 { return }
+    }
+    x_a, x_b: f32 = centre.x + delta.x * u0, centre.x + delta.x * u1
+    low = int(math.floor((min(x_a, x_b) - reach - 1e-2 - map_.origin.x) / map_.cell))
+    high = int(math.floor((max(x_a, x_b) + reach + 1e-2 - map_.origin.x) / map_.cell))
+    return low, high, low <= high
 }
 
 // How far a slide keeps off the surface it touched, so the next sweep does not start in contact
