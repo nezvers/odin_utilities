@@ -9,7 +9,7 @@ odin test . -strict-style -vet              # tests
 odin run demo_raylib                        # the demos: bake, agents (demo_karl2d for Karl2D)
 ```
 
-A navigation mesh in the way Godot has it (NavigationMesh, the path queries of NavigationServer), for every piece of [spatial](../README.md): convex polygons an agent can stand on, joined along shared edges, with the path search, the nearest point, the height and a ray along the surface. Nothing is allocated: you give the arrays. It imports only [geometry3d](../geometry3d/README.md); `NavMeshBake` makes a mesh out of triangles (a port of Recast as Godot uses it, with the detail mesh); `navmesh/sources` has the adapters (heightmap so far: `NavMeshBakeSource(mesh, config, HeightmapSource(&map), box, ...)`); the other adapters and the editor tools are planned, see [TODO.md](TODO.md).
+A navigation mesh in the way Godot has it (NavigationMesh, the path queries of NavigationServer), for every piece of [spatial](../README.md): convex polygons an agent can stand on, joined along shared edges, with the path search, the nearest point, the height and a ray along the surface. Nothing is allocated: you give the arrays. It imports only [geometry3d](../geometry3d/README.md); `NavMeshBake` makes a mesh out of triangles (a port of Recast as Godot uses it, with the detail mesh); `navmesh/sources` has the adapters (`HeightmapSource`, `BspSource` (also for a `csg3d` result), `GridSource`, `OctreeSource`, `SinkAddBox` for solid boxes: `NavMeshBakeSource(mesh, config, HeightmapSource(&map), box, ...)`); the editor tools are planned, see [TODO.md](TODO.md).
 
 ```odin
 storage := navmesh.NavMeshStorageMake(max_vertices, max_corners, max_polygons)   // once, at setup
