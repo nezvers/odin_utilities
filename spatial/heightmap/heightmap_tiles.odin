@@ -262,3 +262,31 @@ HeightmapTilesBoxSlide :: proc(world: ^HeightmapTiles, box: geo.Obb, delta: vec3
     }
     return moved, hit
 }
+
+// The deepest contact of a capsule over the tiles it meets (see `HeightmapCapsuleContact`)
+HeightmapTilesCapsuleContact :: proc(world: ^HeightmapTiles, a, b: vec3, radius: f32) -> (contact: geo.Contact, ok: bool) {
+    tx0, tx1, tz0, tz1, any := tileRange(world, geo.CapsuleBounds({a, b, radius}))
+    if !any { return }
+    for tz in tz0 ..= tz1 {
+        for tx in tx0 ..= tx1 {
+            tile: ^Heightmap = HeightmapTilesGet(world, tx, tz)
+            if tile == nil { continue }
+            if h, got := HeightmapCapsuleContact(tile, a, b, radius); got && (!ok || h.depth > contact.depth) { contact, ok = h, true }
+        }
+    }
+    return
+}
+
+// The deepest contact of a box over the tiles it meets (see `HeightmapBoxContact`)
+HeightmapTilesBoxContact :: proc(world: ^HeightmapTiles, box: geo.Obb) -> (contact: geo.Contact, ok: bool) {
+    tx0, tx1, tz0, tz1, any := tileRange(world, geo.ObbBounds(box))
+    if !any { return }
+    for tz in tz0 ..= tz1 {
+        for tx in tx0 ..= tx1 {
+            tile: ^Heightmap = HeightmapTilesGet(world, tx, tz)
+            if tile == nil { continue }
+            if h, got := HeightmapBoxContact(tile, box); got && (!ok || h.depth > contact.depth) { contact, ok = h, true }
+        }
+    }
+    return
+}
