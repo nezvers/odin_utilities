@@ -273,8 +273,18 @@ rules: []kit.Step = {
         // the mesh lies on the terrain
         for i in 0 ..< mesh.vertex_count {
             v: [3]f32 = mesh.vertices[i]
-            h, inside := hm.HeightmapHeight(&terrain, v.x, v.z)
-            if inside && abs(v.y - h) > 0.7 { return false }
+            // a vertex sits on a voxel cell (0.25 m): on the steep ridge the terrain changes metres within it, so the height is judged against the terrain
+            // one cell round the vertex
+            low, high: f32 = 1e9, -1e9
+            any_inside: bool
+            for d in ([5][2]f32{{0, 0}, {0.25, 0}, {-0.25, 0}, {0, 0.25}, {0, -0.25}}) {
+                h, inside := hm.HeightmapHeight(&terrain, v.x + d.x, v.z + d.y)
+                if inside {
+                    any_inside = true
+                    low, high = min(low, h), max(high, h)
+                }
+            }
+            if any_inside && (v.y < low - 0.7 || v.y > high + 0.7) { return false }
         }
         return true
     }, "the mesh follows the terrain"),

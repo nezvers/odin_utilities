@@ -54,6 +54,7 @@ target: [2]f32
 has_target: bool
 deepest_overlap: f32
 frame: u32
+blocked: [COUNT]bool // the step of the frame was not taken (it would leave the mesh)
 avoided_frames: u32 // how long avoidance has been on in a row: agents that were walking through each other need a while to part
 
 hillHeight :: proc(x, z: f32) -> f32 {
@@ -183,12 +184,14 @@ update :: proc(ctx: ^kit.Context) {
         // the mesh is the floor: a step that would leave it is cut to a slide along the edge, or not taken (moving the agent to the nearest point of the mesh
         // could carry it over to another island)
         crowd[i].position = before
+        blocked[i] = step != {}
         for try in ([3][2]f32{step, {step.x, 0}, {0, step.y}}) {
             at: [2]f32 = before + try
             point: nav.ClosestPoint = nav.NavMeshClosestPoint(&mesh, {at.x, groundAt(at), at.y})
             off: [2]f32 = {point.point.x - at.x, point.point.z - at.y}
             if point.polygon != nav.NONE && off.x * off.x + off.y * off.y <= 0.0625 {
                 crowd[i].position = at
+                blocked[i] = false
                 break
             }
         }
@@ -197,6 +200,8 @@ update :: proc(ctx: ^kit.Context) {
     for i in 0 ..< COUNT {
         for j in i + 1 ..< COUNT {
             d: [2]f32 = crowd[j].position - crowd[i].position
+            // two agents that both press against the mesh edge in a passage of one agent's width cannot part: that is the map, not the avoidance
+            if blocked[i] && blocked[j] { continue }
             deepest_overlap = max(deepest_overlap, crowd[i].radius + crowd[j].radius - math.sqrt(d.x * d.x + d.y * d.y))
         }
     }

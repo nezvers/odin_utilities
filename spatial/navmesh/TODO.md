@@ -41,3 +41,4 @@ What Godot has (NavigationMesh, NavigationRegion, NavigationLink, NavigationObst
 - (done) The `flat` demo: 2D obstacles by mouse, crowd with avoidance and the mesh border as walls.
 - (done) `TilemapObstacles` / `TilemapBounds` in `navmesh/sources` (tilemap stays independent: the adapter imports it).
 - (done) Karl2D window captures of the five demos (`demo_common/captures/karl2d`, `odin run demo_kit/tool/captures -- spatial/navmesh --karl2d`).
+- (done) Random play 1..90 x 3000 frames is clean: the bake demo judges a vertex height against the terrain one cell round it (steep ridge), the agents demo excuses a pair that both press against the mesh edge in a one agent wide passage. The wall sliver at the map border did not show again in these seeds; the tiles demo rule still waits while tiles are pending.
