@@ -101,7 +101,8 @@ bake :: proc() {
     nav.NavMesh2DBake(&mesh, config, {0, 0}, {W, H}, &obstacles, scratch)
     count, _ := nav.AvoidanceWallsFromMesh(&mesh, wall_buffer)
     avoid_storage.walls = wall_buffer[:count]
-    // an agent that now stands inside an obstacle is put on the nearest floor
+    // an agent that now stands inside an obstacle is put on the nearest floor (several may land on one spot: the overlap rule waits for them to part)
+    avoided_frames = 0
     for i in 0 ..< COUNT {
         point, found := nav.NavMeshClosestPoint2D(&mesh, crowd[i].position)
         if found {
