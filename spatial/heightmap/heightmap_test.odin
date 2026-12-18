@@ -308,3 +308,46 @@ test_a_slide_over_the_ground_never_ends_inside_it :: proc(t: ^testing.T) {
     }
     testing.expect(t, touched > 200, "the slides should meet the ground")
 }
+
+@(test)
+test_a_capsule_slide_never_ends_in_the_ground :: proc(t: ^testing.T) {
+    store: [20 * 20]f32
+    map_: Heightmap
+    roughMap(&map_, store[:], 20, 20, 31)
+    state: rand.Default_Random_State = rand.create(32)
+    gen: rand.Generator = rand.default_random_generator(&state)
+    radius: f32 = 0.5
+    height: f32 = 2.2
+    count: int = HeightmapCapsuleSpheres(radius, height)
+    testing.expect(t, count >= 4)
+    touched: int
+    for _ in 0 ..< 200 {
+        foot: vec3 = {rand.float32_range(2, 24, gen), rand.float32_range(3, 9, gen), rand.float32_range(6, 30, gen)}
+        HeightmapCapsuleResolve(&map_, &foot, radius, height)
+        for _ in 0 ..< 20 {
+            delta: vec3 = {rand.float32_range(-1.5, 1.5, gen), rand.float32_range(-1.5, 0.5, gen), rand.float32_range(-1.5, 1.5, gen)}
+            next, hit := HeightmapCapsuleSlide(&map_, foot, radius, height, delta)
+            if hit { touched += 1 }
+            // every sphere of the stand-in, and the points between them (where the 13 % dent may be), keep off the ground
+            for k in 0 ..< 4 * count {
+                p: vec3 = next + {0, radius + (height - 2 * radius) * f32(k) / f32(4 * count - 1), 0}
+                testing.expectf(t, groundDistance(&map_, p) > radius * 0.85 - 0.02, "the capsule at %v ended %v from the ground at axis point %v", next, groundDistance(&map_, p), k)
+            }
+            foot = next
+        }
+    }
+    testing.expect(t, touched > 100, "the ground should stop it often")
+}
+
+@(test)
+test_a_sweep_far_from_the_origin_still_hits :: proc(t: ^testing.T) {
+    // a flat plain 4 km out: the same sweep that hits near the origin has to hit there (floats lose the squared distances of a sweep computed in world coordinates)
+    store: [30 * 30]f32
+    map_: Heightmap
+    HeightmapInit(&map_, store[:], 30, 30, 8, {2000, 1000})
+    for &h in map_.heights { h = 78 }
+    HeightmapRefresh(&map_)
+    hit, ok := HeightmapSphereSweep(&map_, {2100, 91.4, 1100}, 1, {-14.1, -18.7, -2.5})
+    testing.expect(t, ok)
+    testing.expectf(t, abs(hit.point.y - 78) < 1e-3 && hit.normal.y > 0.99, "hit %v", hit)
+}
