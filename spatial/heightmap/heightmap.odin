@@ -23,6 +23,8 @@ Heightmap :: struct {
     materials: []u8,   // one id per cell (what the ground is made of), (width - 1) * (depth - 1) of them or none; see HeightmapSetMaterials
     blocks:  []f32,    // the lowest and highest sample of every block of block_cells x block_cells cells (two floats a block) or none; see HeightmapSetBlocks
     block_cells: int,
+    thickness: f32,    // how deep the ground is solid under the surface, 0 = all the way down; see HeightmapSetThickness
+    holes:   []u8,     // one flag per cell, nonzero = no ground there (a cave mouth, a pit), (width - 1) * (depth - 1) of them or none; see HeightmapSetHoles
 }
 
 // A map over heights that already hold values (a noise grid written by the caller): they stay as they are
@@ -44,6 +46,63 @@ HeightmapInit :: proc(map_: ^Heightmap, heights: []f32, width, depth: int, cell:
 HeightmapSetMaterials :: proc(map_: ^Heightmap, materials: []u8) {
     assert(materials == nil || len(materials) >= (map_.width - 1) * (map_.depth - 1))
     map_.materials = materials[:(map_.width - 1) * (map_.depth - 1)] if materials != nil else nil
+}
+
+// Marks cells as holes: no ground there. Row after row like the materials (cell (ix, iz) is holes[iz * (width - 1) + ix], nonzero = a hole), kept by the map, not copied; nil removes
+// them. Written after `HeightmapInit` / `HeightmapView`. A hole is skipped by every query that meets the ground: a ray passes through it, a sphere, capsule or box falls through
+// it, nothing is solid there, and the ground around it keeps its own triangles (the edge of the opening is the neighbours' cells: no wall is added, the cave's own geometry has to
+// meet the rim). `HeightmapHeight` and `HeightmapNormal` still answer with the surface that would be there, for placing things; ask `HeightmapHole` first.
+HeightmapSetHoles :: proc(map_: ^Heightmap, holes: []u8) {
+    assert(holes == nil || len(holes) >= (map_.width - 1) * (map_.depth - 1))
+    map_.holes = holes[:(map_.width - 1) * (map_.depth - 1)] if holes != nil else nil
+}
+
+// Is the point over a hole? False outside the map and on a map without holes.
+HeightmapHole :: proc(map_: ^Heightmap, x, z: f32) -> bool {
+    if map_.holes == nil { return false }
+    ix, iz, _, _, inside := locate(map_, x, z)
+    return inside && map_.holes[iz * (map_.width - 1) + ix] != 0
+}
+
+// Makes the cells whose centre lies in the world rectangle `low` .. `high` (x and z) holes, or ground again with `hole = false`; returns how many cells changed. The map needs
+// `HeightmapSetHoles` first. Centres, not overlap: a rectangle of two cells by two cells at cell centres cuts exactly four cells.
+HeightmapCutHole :: proc(map_: ^Heightmap, low, high: [2]f32, hole: bool = true) -> (changed: int) {
+    assert(map_.holes != nil)
+    for iz in 0 ..< map_.depth - 1 {
+        for ix in 0 ..< map_.width - 1 {
+            x: f32 = map_.origin.x + (f32(ix) + 0.5) * map_.cell
+            z: f32 = map_.origin.y + (f32(iz) + 0.5) * map_.cell
+            if x < low.x || x > high.x || z < low.y || z > high.y { continue }
+            flag: u8 = 1 if hole else 0
+            if map_.holes[iz * (map_.width - 1) + ix] != flag {
+                map_.holes[iz * (map_.width - 1) + ix] = flag
+                changed += 1
+            }
+        }
+    }
+    return
+}
+
+@(private = "package")
+isHole :: proc(map_: ^Heightmap, ix, iz: int) -> bool {
+    return map_.holes != nil && map_.holes[iz * (map_.width - 1) + ix] != 0
+}
+
+// Is the point inside the ground, and the surface height over it: inside the footprint, not over a hole, below the surface and (when the ground has a thickness) not deeper than
+// that. What every lift and "under the ground" test asks.
+@(private = "package")
+underSurface :: proc(map_: ^Heightmap, p: vec3) -> (surface: f32, under: bool) {
+    inside: bool
+    surface, inside = HeightmapHeight(map_, p.x, p.z)
+    if !inside || p.y >= surface || HeightmapHole(map_, p.x, p.z) { return }
+    return surface, map_.thickness <= 0 || p.y > surface - map_.thickness
+}
+
+// Makes the ground a slab: solid only down to `thickness` below the surface, nothing under it (0, the start, is solid all the way down). Caves under the map need it, else every
+// point of a cave counts as inside the ground and is lifted onto the surface. The surface still blocks from below (a sweep up inside a cave meets it), only the "already inside" tests,
+// lifts and contacts of a start position stop at the slab. Pick a thickness bigger than the deepest a shape can sink in one move and smaller than the roof of any cave.
+HeightmapSetThickness :: proc(map_: ^Heightmap, thickness: f32) {
+    map_.thickness = thickness
 }
 
 // What the ground is made of under a point: the material of the cell, `ok` false outside the map or when it has no materials. For a hit of a ray or a sweep ask at `hit.point`
@@ -306,7 +365,7 @@ HeightmapRaycast :: proc(map_: ^Heightmap, ray: geo.Ray, max_distance: f32 = mat
         y1: f32 = origin.y + direction.y * t_exit
         // a little slack: the clip and the traversal are rounded, the triangles decide
         slack: f32 = 1e-3 * max(1, abs(cell_high - cell_low))
-        if min(y0, y1) <= cell_high + slack && max(y0, y1) >= cell_low - slack {
+        if !isHole(map_, ix, iz) && min(y0, y1) <= cell_high + slack && max(y0, y1) >= cell_low - slack {
             triangles: [2]geo.Triangle = cellTriangles(map_, ix, iz)
             best: geo.Hit
             found: bool
@@ -347,7 +406,7 @@ HeightmapLineOfSight :: proc(map_: ^Heightmap, a, b: vec3) -> bool {
 // surface is lifted onto it first. Several overlapping triangles are resolved one after another, up to 64 rounds, the deepest dent each time, which settles a sphere in a valley.
 HeightmapResolveSphere :: proc(map_: ^Heightmap, centre: ^vec3, radius: f32) -> (moved: bool) {
     // a centre inside the ground is lifted onto the surface first: the push below only knows the side of a triangle's plane
-    if surface, inside := HeightmapHeight(map_, centre.x, centre.z); inside && centre.y < surface {
+    if surface, under := underSurface(map_, centre^); under {
         centre.y = surface
         moved = true
     }
@@ -361,6 +420,7 @@ HeightmapResolveSphere :: proc(map_: ^Heightmap, centre: ^vec3, radius: f32) -> 
             for dx in -reach ..= reach {
                 cx, cz: int = ix + dx, iz + dz
                 if cx < 0 || cz < 0 || cx > map_.width - 2 || cz > map_.depth - 2 { continue }
+                if isHole(map_, cx, cz) { continue }
                 for triangle in cellTriangles(map_, cx, cz) {
                     n: vec3 = linalg.normalize0(linalg.cross(triangle.c - triangle.a, triangle.b - triangle.a))
                     if n.y < 0 { n = -n }
@@ -431,6 +491,7 @@ HeightmapSphereSweep :: proc(map_: ^Heightmap, centre: vec3, radius: f32, delta:
         for ix in x0 ..= x1 {
             h00, h10, h01, h11 := corners(map_, ix, iz)
             if path_low > max(h00, h10, h01, h11) { continue }
+            if isHole(map_, ix, iz) { continue }
             for triangle in cellTriangles(map_, ix, iz) {
                 // computed around the sphere's start: the sweep squares distances, and at a few kilometres from the origin a float cannot hold them (a hit was missed at x = 2000)
                 local: geo.Triangle = {triangle.a - centre, triangle.b - centre, triangle.c - centre}

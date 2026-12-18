@@ -1,0 +1,140 @@
+#+build !js
+package heightmap
+
+import "core:testing"
+import geo "../geometry3d"
+
+// A flat ground at height 10, 20 x 20 samples of 2 (0 .. 38), with a hole over x and z 14 .. 22 (cells 7 .. 10: 16 cells) and a cave floor under it
+@(private = "file")
+Fixture :: struct {
+    store: [20 * 20]f32,
+    holes: [19 * 19]u8,
+    map_:  Heightmap,
+}
+
+@(private = "file")
+setup :: proc(f: ^Fixture) {
+    HeightmapInit(&f.map_, f.store[:], 20, 20, 2)
+    for &h in f.map_.heights { h = 10 }
+    HeightmapRefresh(&f.map_)
+    HeightmapSetHoles(&f.map_, f.holes[:])
+    HeightmapCutHole(&f.map_, {14, 14}, {22, 22})
+}
+
+@(test)
+test_a_cut_hole_marks_the_cells_whose_centre_is_inside :: proc(t: ^testing.T) {
+    f: Fixture
+    setup(&f)
+    count: int
+    for flag in f.holes { if flag != 0 { count += 1 } }
+    testing.expectf(t, count == 16, "%v cells", count)
+    testing.expect(t, HeightmapHole(&f.map_, 18, 18) && HeightmapHole(&f.map_, 14.1, 21.9))
+    testing.expect(t, !HeightmapHole(&f.map_, 13.9, 18) && !HeightmapHole(&f.map_, 10, 10) && !HeightmapHole(&f.map_, 22.1, 18))
+    testing.expect(t, !HeightmapHole(&f.map_, -5, 18) && !HeightmapHole(&f.map_, 18, 90), "outside the map is no hole")
+    // cutting the same again changes nothing, filling returns the ground
+    testing.expect(t, HeightmapCutHole(&f.map_, {14, 14}, {22, 22}) == 0)
+    testing.expect(t, HeightmapCutHole(&f.map_, {14, 14}, {22, 22}, false) == 16)
+    testing.expect(t, !HeightmapHole(&f.map_, 18, 18))
+    // a map without holes has none
+    plain: Heightmap
+    HeightmapInit(&plain, f.store[:], 20, 20, 2)
+    testing.expect(t, !HeightmapHole(&plain, 18, 18))
+}
+
+@(test)
+test_rays_pass_through_a_hole :: proc(t: ^testing.T) {
+    f: Fixture
+    setup(&f)
+    _, hit := HeightmapRaycast(&f.map_, {{18, 20, 18}, {0, -1, 0}})
+    testing.expect(t, !hit, "a ray down the hole meets nothing")
+    h, ground := HeightmapRaycast(&f.map_, {{10, 20, 10}, {0, -1, 0}})
+    testing.expect(t, ground && abs(h.point.y - 10) < 1e-4, "beside the hole the ground is there")
+    // a slanting ray that would meet the ground at x = 15, inside the hole, goes on under the surface and meets nothing; with the hole filled it hits at 15
+    ray: geo.Ray = {{10, 12, 18}, {1, -0.4, 0}}
+    _, through := HeightmapRaycast(&f.map_, ray)
+    testing.expect(t, !through)
+    HeightmapCutHole(&f.map_, {14, 14}, {22, 22}, false)
+    h, ground = HeightmapRaycast(&f.map_, ray)
+    testing.expect(t, ground && abs(h.point.x - 15) < 1e-3, "filled, the ground is hit at 15")
+    // the same through the coarse blocks
+    blocks: [2 * 3 * 3]f32
+    HeightmapSetBlocks(&f.map_, blocks[:], 8)
+    HeightmapCutHole(&f.map_, {14, 14}, {22, 22})
+    _, through = HeightmapRaycast(&f.map_, ray)
+    testing.expect(t, !through)
+}
+
+@(test)
+test_shapes_fall_through_a_hole_and_stand_on_the_ground_beside_it :: proc(t: ^testing.T) {
+    f: Fixture
+    setup(&f)
+    // the whole shape is over the hole: nothing is hit going down
+    _, hit := HeightmapSphereSweep(&f.map_, {18, 14, 18}, 0.5, {0, -20, 0})
+    testing.expect(t, !hit)
+    _, hit = HeightmapCapsuleSweep(&f.map_, {18, 12, 18}, {18, 13.8, 18}, 0.4, {0, -20, 0})
+    testing.expect(t, !hit)
+    _, hit = HeightmapBoxSweep(&f.map_, {{18, 13, 18}, {0.5, 0.5, 0.5}, {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}}, {0, -20, 0})
+    testing.expect(t, !hit)
+    // beside it they stop
+    h, stopped := HeightmapCapsuleSweep(&f.map_, {10, 12, 10}, {10, 13.8, 10}, 0.4, {0, -20, 0})
+    testing.expect(t, stopped && abs(h.t * 20 - 1.6) < 1e-3, "the capsule stops on the ground at 10.4")
+    // nothing is inside the ground over the hole, whatever the height
+    testing.expect(t, !HeightmapSphereBlocked(&f.map_, {18, 5, 18}, 0.5) && !HeightmapCapsuleBlocked(&f.map_, {18, 5, 18}, {18, 6.8, 18}, 0.4))
+    testing.expect(t, HeightmapSphereBlocked(&f.map_, {10, 5, 10}, 0.5), "beside the hole the same depth is ground")
+    // sliding over the edge: a capsule walking toward the hole at ground level drops into it
+    a, b: [3]f32 = {12, 10.41, 18}, {12, 12.2, 18}
+    for _ in 0 ..< 12 {
+        moved, _ := HeightmapCapsuleSlide(&f.map_, a, b, 0.4, {0.5, -0.3, 0})
+        a, b = a + moved, b + moved
+    }
+    testing.expect(t, a.x > 16 && a.y < 9, "walking into the hole it falls")
+}
+
+@(test)
+test_a_cave_under_the_map_needs_a_thin_ground_and_works_with_one :: proc(t: ^testing.T) {
+    f: Fixture
+    setup(&f)
+    // the cave: a floor slab with its top at 0 and a room around it; inside it a capsule is 9.6 under the surface
+    floor: geo.Box = {{8, -5, 8}, {30, 0, 30}}
+    a, b: [3]f32 = {18, 12, 18}, {18, 13.8, 18}
+    inside_before: bool = HeightmapCapsuleBlocked(&f.map_, {18, 0.4, 28}, {18, 2.2, 28}, 0.4)
+    testing.expect(t, inside_before, "with a ground that goes all the way down, a cave counts as inside it")
+    HeightmapSetThickness(&f.map_, 3)
+    testing.expect(t, !HeightmapCapsuleBlocked(&f.map_, {18, 0.4, 28}, {18, 2.2, 28}, 0.4), "with a thin ground the cave is free")
+    testing.expect(t, HeightmapSphereBlocked(&f.map_, {10, 9, 10}, 0.5), "just under the surface is still ground")
+    // falls through the hole and lands on the cave floor
+    for _ in 0 ..< 3 {
+        delta: [3]f32 = {0, -20, 0}
+        best, ok := HeightmapCapsuleSweep(&f.map_, a, b, 0.4, delta)
+        if h, got := geo.SweepCapsuleBox({a, b, 0.4}, delta, floor); got && (!ok || h.t < best.t) { best, ok = h, true }
+        if !ok { break }
+        a, b = a + delta * best.t, b + delta * best.t
+        break
+    }
+    testing.expectf(t, abs(a.y - 0.4) < 1e-3, "it lands on the floor of the cave: %v", a)
+    testing.expect(t, !HeightmapCapsuleBlocked(&f.map_, a, b, 0.4))
+    // from the cave, up under the hole there is the open air; up beside it the ground stops it from underneath
+    hole_hit, up_hole := HeightmapCapsuleSweep(&f.map_, {18, 0.4, 18}, {18, 2.2, 18}, 0.4, {0, 20, 0})
+    _ = hole_hit
+    testing.expect(t, !up_hole, "up the hole")
+    roof, up_roof := HeightmapCapsuleSweep(&f.map_, {28, 0.4, 18}, {28, 2.2, 18}, 0.4, {0, 20, 0})
+    testing.expect(t, up_roof && abs(roof.point.y - 10) < 1e-3, "up beside the hole the surface stops it from underneath")
+}
+
+@(test)
+test_tiles_carry_holes :: proc(t: ^testing.T) {
+    storage: [2]Heightmap
+    world: HeightmapTiles
+    HeightmapTilesInit(&world, storage[:], 2, 1, 4, 2)
+    heights: [2][25]f32
+    holes: [2][16]u8
+    for tile in 0 ..< 2 { for &h in heights[tile] { h = 10 } }
+    // the hole is in the second tile only (x 8 .. 16)
+    holes[1] = {0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 0, 0, 0}
+    HeightmapTilesAttach(&world, 0, 0, heights[0][:], nil, holes[0][:])
+    HeightmapTilesAttach(&world, 1, 0, heights[1][:], nil, holes[1][:])
+    _, hit := HeightmapTilesSphereSweep(&world, {12, 14, 4}, 0.4, {0, -20, 0})
+    testing.expect(t, !hit, "down the hole of the second tile")
+    h, hit_ground := HeightmapTilesSphereSweep(&world, {4, 14, 4}, 0.4, {0, -20, 0})
+    testing.expect(t, hit_ground && abs(h.t * 20 - 3.6) < 1e-3, "the first tile has no hole")
+}
