@@ -55,6 +55,7 @@ odin run tool/ci                         # the newest GitHub workflow runs
 - ✅ BSP 2D `odin run spatial/bsp2d/demo_raylib`
 - ✅ BSP 3D `odin run spatial/bsp3d/demo_raylib`
 - ✅ CSG 3D `odin run spatial/csg3d/demo_raylib`
+- ✅ Heightmap (biomes from noise) `odin run spatial/heightmap/demo_raylib`
 - ❎ Geometry2D `odin run spatial/geometry2d/demo_raylib`
     - ✅ shapes [point, line, circle, rectangle, triangle, ray]
     - ✅ overlap

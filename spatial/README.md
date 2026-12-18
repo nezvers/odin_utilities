@@ -22,7 +22,8 @@ One folder for everything that answers "what is near, inside or hit" in space. I
 | [bsp2d](bsp2d/README.md) | BSP tree for 2D walls: point in solid, ray cast, line of sight, circle sweep and slide, near to far walk | done |
 | [bsp3d](bsp3d/README.md) | the same with triangles and planes, with sphere, capsule and box sweeps and slides | done |
 | [csg3d](csg3d/README.md) | constructive solid geometry: a tree of primitives with point test, ray cast and bounds, and the boolean of two closed triangle meshes | done |
+| [heightmap](heightmap/README.md) | height field terrain: height, normal and slope, ray cast, line of sight, sphere contact, region bounds, thermal erosion; the demo draws biomes from noise | done |
 
-Which structure when: a uniform grid (`grid_collision2d`, `grid_collision3d`) is the fastest for roughly uniform scenes whose cell size you can tune and gives move and slide; the trees (`quadtree`, `octree`) need no cell size and cope with mixed sizes and densities (the quadtree also has a retained and a chunked world); the BSP trees (`bsp2d`, `bsp3d`) are for static walls and meshes: point in solid, ray cast and line of sight against a whole level.
+Which structure when: a uniform grid (`grid_collision2d`, `grid_collision3d`) is the fastest for roughly uniform scenes whose cell size you can tune and gives move and slide; the trees (`quadtree`, `octree`) need no cell size and cope with mixed sizes and densities (the quadtree also has a retained and a chunked world); the height field (`heightmap`) is for terrain given as a grid of heights; the BSP trees (`bsp2d`, `bsp3d`) are for static walls and meshes: point in solid, ray cast and line of sight against a whole level.
 
 Pieces keep their package names (`package quadtree`, imported as `import qt "../spatial/quadtree"`), so the names inside code did not change when the folders were merged; only `grid_collision_map` became `grid_collision2d`.
