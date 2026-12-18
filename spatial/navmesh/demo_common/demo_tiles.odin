@@ -2,8 +2,8 @@
 package demo_common
 
 // A floor baked in tiles (`NavMeshBakeTiles`): click to put a wall box down (or take the last one away with a right click), and only the tiles the change
-// touches are baked again (`NavMeshRebakeTiles`). The tile grid is drawn, a tile that was just baked is tinted for a moment; the counter says how many of the
-// tiles the last change cost.
+// touches are baked again, one tile per frame through a `RebakeJob` (the way over a long bake stays usable meanwhile). The tile grid is drawn, a tile that was
+// just baked is tinted for a moment; the counter says how many tiles the last change queued.
 
 import "core:fmt"
 import kit "../../../demo_kit"
@@ -48,6 +48,8 @@ route: [128][3]f32
 route_result: nav.PathResult
 baked_last: int // tiles of the last change
 baked_total: int
+job: nav.RebakeJob
+job_queue: [TILES * TILES]i32
 flash: [TILES * TILES]u8 // frames left of the tint of a tile that was just baked
 config: nav.BakeConfig
 area: geo.Box = {{0, -1, 0}, {SIZE, 3, SIZE}}
@@ -72,6 +74,7 @@ init :: proc(ctx: ^kit.Context) {
     source: nav.Source = nav.SourceFromList(&list)
     nav.NavMeshBakeTiles(&mesh, &tile, config, source, area, TILE, 0.5, pool, nil, scratch)
     baked_last = TILES * TILES
+    job = nav.RebakeJobMake(job_queue[:], area, TILE, 0.5)
     findRoute()
 }
 
@@ -98,32 +101,20 @@ findRoute :: proc() {
     route_result = nav.NavMeshPath(&mesh, &paths, {START.x, 0, START.y}, {GOAL.x, 0, GOAL.y}, route[:])
 }
 
-// A change of the walls: the soup is rebuilt and the tiles that `changed` reaches are baked again
+// A change of the walls: the soup is rebuilt and the tiles that `changed` reaches are queued; `update` bakes one per frame (an async bake in slices)
 rebake :: proc(changed: geo.Box) {
     rebuildSoup()
-    source: nav.Source = nav.SourceFromList(&list)
-    before: [TILES * TILES]i32
-    for p in 0 ..< mesh.polygon_count {
-        before[mesh.polygons[p].region] += 1
-    }
-    baked: int
-    baked, _ = nav.NavMeshRebakeTiles(&mesh, &tile, config, source, area, TILE, 0.5, changed, pool, nil, scratch)
-    baked_last = baked
-    baked_total += baked
-    // tint the tiles of the change
-    grow: f32 = config.agent_radius + 3 * config.cell_size
-    for row in 0 ..< TILES {
-        for column in 0 ..< TILES {
-            lo: [2]f32 = {f32(column) * TILE - grow, f32(row) * TILE - grow}
-            if changed.max.x >= lo.x && changed.min.x <= lo.x + TILE + 2 * grow && changed.max.z >= lo.y && changed.min.z <= lo.y + TILE + 2 * grow {
-                flash[column + row * TILES] = 45
-            }
-        }
-    }
-    findRoute()
+    baked_last = nav.RebakeJobAdd(&job, config, changed)
+    baked_total += baked_last
 }
 
 update :: proc(ctx: ^kit.Context) {
+    if nav.RebakeJobPending(&job) > 0 {
+        source: nav.Source = nav.SourceFromList(&list)
+        nav.RebakeJobStep(&job, &mesh, &tile, config, source, pool, nil, scratch)
+        flash[job.last] = 45
+        findRoute()
+    }
     mouse: kit.Vec2 = ctx.input.mouse_position
     if !kit.PointInRect(mouse, MAP) || ctx.ui_hover {
         return
@@ -174,7 +165,7 @@ draw :: proc(ctx: ^kit.Context) {
     kit.DrawRectOutline(ctx, MAP, 1, kit.DARK_GRAY)
     x: f32 = 690
     kit.DrawText(ctx, fmt.tprintf("%d walls, %d polygons", wall_count, mesh.polygon_count), {x, 60}, 16, kit.BLACK)
-    kit.DrawText(ctx, fmt.tprintf("last change: %d of %d tiles baked again   (all changes: %d)", baked_last, TILES * TILES, baked_total), {x, 90}, 16, kit.BLACK)
+    kit.DrawText(ctx, fmt.tprintf("last change: %d of %d tiles, %d waiting   (all changes: %d)", baked_last, TILES * TILES, nav.RebakeJobPending(&job), baked_total), {x, 90}, 16, kit.BLACK)
     kit.DrawText(ctx, fmt.tprintf("path %v  %.1f m", route_result.status, route_result.length), {x, 120}, 16, kit.BLACK)
     kit.DrawText(ctx, "click: put a wall   right click: take the last away", {x, 150}, 16, kit.GRAY)
 }
@@ -184,7 +175,7 @@ draw :: proc(ctx: ^kit.Context) {
 rules: []kit.Step = {
     kit.Always(proc(ctx: ^kit.Context) -> bool {
         // no corner of a path that was found inside a wall (walls may close the way or cover the start: the path then ends short at the nearest bit of mesh)
-        if route_result.status != .FOUND { return true }
+        if route_result.status != .FOUND || nav.RebakeJobPending(&job) > 0 { return true } // a tile that waits still has the old mesh
         for i in 0 ..< route_result.count {
             for w in 0 ..< wall_count {
                 p: [3]f32 = route[i]
@@ -196,15 +187,15 @@ rules: []kit.Step = {
 }
 
 script: []kit.Step = {
-    kit.Wait(3),
+    kit.Wait(10),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return mesh.polygon_count > 20 && route_result.status == .FOUND && baked_last == TILES * TILES }, "the whole floor is baked in sixteen tiles"),
     // a wall in the middle of a tile (the tile at column 1, row 1 spans screen 180..340): only that tile and its neighbours inside the border are baked again
     kit.Click({260, 260}),
-    kit.Wait(3),
+    kit.Wait(10),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return baked_last >= 1 && baked_last <= 4 && wall_count == 1 }, "one wall costs a few tiles, not all"),
     kit.Click({420, 420}),
     kit.Click({420, 420}, .RIGHT),
-    kit.Wait(3),
+    kit.Wait(10),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return wall_count == 1 && baked_last <= 4 && route_result.status == .FOUND }, "taking a wall away bakes its tiles again"),
     kit.Click({300, 300}),
     kit.Wait(40),

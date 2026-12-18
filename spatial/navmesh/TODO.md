@@ -28,3 +28,5 @@ What Godot has (NavigationMesh, NavigationRegion, NavigationLink, NavigationObst
 - (low) A vertex hash that welds points across a cell border (the weld is a rounding grid, as Godot's merge rasterizer).
 - (done) Joints (`NavigationLink`): `JointDef`, `NavMeshLinkJoints`, joints in the path search and the three post processes, editor demo with draggable ends.
 - (medium) Joints left: a way for the follower to know it is on a joint (`Agent` walks the line from the start to the landing now), joints between maps/meshes by region, ends that follow a moving node, a one off `link_connection_radius` per definition.
+- (done) Async bake in slices: `RebakeJob` (queue of tiles, one tile per step, new changes join the queue).
+- (medium) Async left: a worker thread wrapper (`thread_lanes`, behind `#+build !js`) with a double buffered map so queries never see a half swapped tile, and an abort for a job whose change was undone.
