@@ -34,3 +34,5 @@ What Godot has (NavigationMesh, NavigationRegion, NavigationLink, NavigationObst
 - (done) The follower knows joints: `Agent.on_joint`, `AgentJoint`, `AgentJointDone`.
 - (done) Query acceleration: `NavGrid` for closest point and find polygon (200 times faster at 40,000 polygons).
 - (medium) Acceleration left: the grid for `NavMeshRandomPoint` and the neighbour search of the avoidance, an incremental grid update for `RebakeJob` (it builds again after a swap now), the raycast starting polygon.
+- (done) Serialisation: `NavMeshWrite` / `NavMeshRead` (chunk NAVM v1).
+- (medium) Serialisation left: the `JointDef` list and the editor outlines as chunks, a pre-baked tiles file with one chunk per tile.
