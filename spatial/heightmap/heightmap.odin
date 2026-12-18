@@ -324,8 +324,11 @@ HeightmapSphereSweep :: proc(map_: ^Heightmap, centre: vec3, radius: f32, delta:
             h00, h10, h01, h11 := corners(map_, ix, iz)
             if path_low > max(h00, h10, h01, h11) { continue }
             for triangle in cellTriangles(map_, ix, iz) {
-                if h, got := geo.SweepSphereTriangle({centre, radius}, delta, triangle); got && (!ok || h.t < hit.t) {
+                // computed around the sphere's start: the sweep squares distances, and at a few kilometres from the origin a float cannot hold them (a hit was missed at x = 2000)
+                local: geo.Triangle = {triangle.a - centre, triangle.b - centre, triangle.c - centre}
+                if h, got := geo.SweepSphereTriangle({{}, radius}, delta, local); got && (!ok || h.t < hit.t) {
                     hit, ok = h, true
+                    hit.point += centre
                 }
             }
         }
@@ -357,5 +360,68 @@ HeightmapSphereSlide :: proc(map_: ^Heightmap, centre: vec3, radius: f32, delta:
         if linalg.length2(remaining) < 1e-12 { break }
     }
     if HeightmapResolveSphere(map_, &position, radius) { hit = true }
+    return position, hit
+}
+
+// A vertical capsule (feet point, radius, total height) is stood in for by spheres of that radius a radius apart along its axis, bottom and top included. For a height field that is
+// enough: the ground only reaches the capsule from below and the side, and between two spheres a radius apart the surface can dip into the capsule by at most radius * (1 - sqrt(0.75)),
+// 13 % of the radius (a sharp ridge poking in between the spheres). The count is `HeightmapCapsuleSpheres`, the centre of sphere `k` `HeightmapCapsuleCentre`.
+HeightmapCapsuleSpheres :: proc(radius, height: f32) -> int {
+    assert(height >= 2 * radius)
+    return max(2, int(math.ceil((height - 2 * radius) / radius)) + 1)
+}
+
+HeightmapCapsuleCentre :: proc(foot: vec3, radius, height: f32, k: int) -> vec3 {
+    count: int = HeightmapCapsuleSpheres(radius, height)
+    return foot + {0, radius + (height - 2 * radius) * f32(k) / f32(count - 1), 0}
+}
+
+// Pushes a capsule out of the ground, sphere by sphere (`HeightmapResolveSphere`), a few rounds: true when it moved. Returns the new feet point through `foot`.
+HeightmapCapsuleResolve :: proc(map_: ^Heightmap, foot: ^vec3, radius, height: f32) -> (moved: bool) {
+    count: int = HeightmapCapsuleSpheres(radius, height)
+    for _ in 0 ..< 8 {
+        changed: bool
+        for k in 0 ..< count {
+            centre: vec3 = HeightmapCapsuleCentre(foot^, radius, height, k)
+            before: vec3 = centre
+            if HeightmapResolveSphere(map_, &centre, radius) {
+                foot^ += centre - before
+                changed, moved = true, true
+            }
+        }
+        if !changed { break }
+    }
+    return
+}
+
+// The first touch of a capsule moving by `delta`: the smallest of the sweeps of its spheres (`HeightmapSphereSweep`), `t` a fraction of `delta`, `normal` away from the ground.
+HeightmapCapsuleSweep :: proc(map_: ^Heightmap, foot: vec3, radius, height: f32, delta: vec3) -> (hit: geo.SweepHit, ok: bool) {
+    count: int = HeightmapCapsuleSpheres(radius, height)
+    for k in 0 ..< count {
+        if h, got := HeightmapSphereSweep(map_, HeightmapCapsuleCentre(foot, radius, height, k), radius, delta); got && (!ok || h.t < hit.t) {
+            hit, ok = h, true
+        }
+    }
+    return
+}
+
+// `HeightmapSphereSlide` for a capsule: moves the feet point by `delta`, sliding along the ground; gives the new feet point and whether the ground stopped the move.
+HeightmapCapsuleSlide :: proc(map_: ^Heightmap, foot: vec3, radius, height: f32, delta: vec3, iterations: int = 4) -> (position: vec3, hit: bool) {
+    position = foot
+    remaining: vec3 = delta
+    for _ in 0 ..< iterations {
+        h, ok := HeightmapCapsuleSweep(map_, position, radius, height, remaining)
+        if !ok {
+            position += remaining
+            break
+        }
+        hit = true
+        if h.normal == {} { return position, true }
+        position += remaining * h.t + h.normal * HEIGHTMAP_SLIDE_SKIN
+        remaining *= 1 - h.t
+        remaining -= h.normal * linalg.dot(remaining, h.normal)
+        if linalg.length2(remaining) < 1e-12 { break }
+    }
+    if HeightmapCapsuleResolve(map_, &position, radius, height) { hit = true }
     return position, hit
 }
