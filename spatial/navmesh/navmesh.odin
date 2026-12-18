@@ -11,7 +11,7 @@ import geo "../geometry3d"
 // make them so, a hand made one is trusted), and edge i of a polygon runs from corner i to corner i + 1.
 //
 // Limits: queries are linear in the polygon count (every polygon has a box that rejects most of them cheaply); a 2D map is a mesh with y = 0 and a map that is
-// several meshes is joined by `NavMapLink` (not yet written, see TODO.md).
+// several meshes is one mesh with regions (`NavMeshAppend`, `NavMeshLinkRegions`).
 
 vec3 :: geo.vec3
 
@@ -28,6 +28,7 @@ Polygon :: struct {
     first:  i32, // index of the first corner in NavMesh.corners
     count:  i32,
     layers: u32, // navigation layers: a query only walks polygons that share a bit with its own mask
+    region: i32, // which region of a map the polygon came from (`NavMeshAppend`); its costs are in NavMesh.regions
     lo, hi: vec3, // box around the corners, so a query skips a far polygon without looking at its corners
 }
 
@@ -45,6 +46,7 @@ NavMeshStorage :: struct {
     polygons:   []Polygon,
     lookup:     []i32,
     edges:      []EdgeKey,
+    bridges:    []Bridge, // may be empty: a mesh of one region needs none
 }
 
 NavMesh :: struct {
@@ -59,10 +61,27 @@ NavMesh :: struct {
     enter_cost:     f32,
     // set by NavMeshLink: polygon edges shared with another polygon
     link_count:     int,
+    bridge_count:   int, // sorted by polygon after NavMeshLinkRegions
+    // Optional costs per region (index = Polygon.region); without them every polygon uses travel_cost and enter_cost above
+    regions:        []NavRegion,
+}
+
+// What Godot's NavigationRegion has: the walk inside it costs `travel_cost` per metre, stepping onto it from another region `enter_cost` once
+NavRegion :: struct {
+    travel_cost: f32,
+    enter_cost:  f32,
+}
+
+// A joint between polygons of different regions (`NavMeshLinkRegions`): their edges do not share vertices, differ in length and lie a margin apart, and one
+// edge can face several polygons, so these are a list beside `neighbours`. `a` to `b` is the part of the edge a path crosses, seen leaving `polygon`
+// (a is on the right, b on the left, as for an edge).
+Bridge :: struct {
+    polygon, other: i32,
+    a, b:           vec3,
 }
 
 // Allocate the arrays once (top level setup). `max_corners` is the sum of the vertex counts of all polygons.
-NavMeshStorageMake :: proc(max_vertices, max_corners, max_polygons: int, allocator := context.allocator) -> NavMeshStorage {
+NavMeshStorageMake :: proc(max_vertices, max_corners, max_polygons: int, max_bridges: int = 0, allocator := context.allocator) -> NavMeshStorage {
     size: int = 1
     for size < max_vertices * 2 {
         size *= 2
@@ -74,6 +93,7 @@ NavMeshStorageMake :: proc(max_vertices, max_corners, max_polygons: int, allocat
         polygons   = make([]Polygon, max_polygons, allocator),
         lookup     = make([]i32, size, allocator),
         edges      = make([]EdgeKey, max_corners, allocator),
+        bridges    = make([]Bridge, max_bridges, allocator),
     }
 }
 
@@ -84,6 +104,7 @@ NavMeshStorageFree :: proc(storage: NavMeshStorage, allocator := context.allocat
     delete(storage.polygons, allocator)
     delete(storage.lookup, allocator)
     delete(storage.edges, allocator)
+    delete(storage.bridges, allocator)
 }
 
 NavMeshInit :: proc(mesh: ^NavMesh, storage: NavMeshStorage, weld: f32 = DEFAULT_WELD) {
@@ -99,6 +120,7 @@ NavMeshClear :: proc(mesh: ^NavMesh) {
     mesh.corner_count = 0
     mesh.polygon_count = 0
     mesh.link_count = 0
+    mesh.bridge_count = 0
 }
 
 vertexKey :: proc(mesh: ^NavMesh, p: vec3) -> [3]i32 {
@@ -145,7 +167,7 @@ signedArea :: proc(points: []vec3) -> f32 {
 
 // Add a convex polygon of 3 to MAX_CORNERS points. A clockwise one is turned around; one with no area seen from above (a wall) is refused. Gives the polygon
 // index, or NONE when it was refused or an array is full (a vertex array that fills up midway leaves its new vertices behind, unused).
-NavMeshAddPolygon :: proc(mesh: ^NavMesh, points: []vec3, layers: u32 = 1) -> int {
+NavMeshAddPolygon :: proc(mesh: ^NavMesh, points: []vec3, layers: u32 = 1, region: i32 = 0) -> int {
     count: int = len(points)
     if count < 3 || count > MAX_CORNERS || mesh.polygon_count >= len(mesh.polygons) || mesh.corner_count + count > len(mesh.corners) {
         return NONE
@@ -154,7 +176,7 @@ NavMeshAddPolygon :: proc(mesh: ^NavMesh, points: []vec3, layers: u32 = 1) -> in
     if math.abs(area) < 1e-9 {
         return NONE
     }
-    poly: Polygon = {first = i32(mesh.corner_count), count = i32(count), layers = layers, lo = points[0], hi = points[0]}
+    poly: Polygon = {first = i32(mesh.corner_count), count = i32(count), layers = layers, region = region, lo = points[0], hi = points[0]}
     for i in 0 ..< count {
         source: int = i if area > 0 else count - 1 - i
         p: vec3 = points[source]
@@ -226,6 +248,7 @@ NavMeshLink :: proc(mesh: ^NavMesh) -> int {
     for i in 0 ..< mesh.corner_count {
         mesh.neighbours[i] = NONE
     }
+    mesh.bridge_count = 0
     count: int = 0
     for p in 0 ..< mesh.polygon_count {
         poly: Polygon = mesh.polygons[p]
