@@ -23,8 +23,8 @@ demo_biomes: kit.Demo = {
     rules = rules,
 }
 
-PIXELS :: 5
-MAP :: kit.Rect{20, 40, N * PIXELS, N * PIXELS}
+MAP :: kit.Rect{20, 40, 640, 640}
+PIXELS :: f32(MAP.z) / (N - 1)
 PROFILE :: kit.Rect{680, 40, 580, 190}
 PROFILE_SAMPLES :: 200
 
@@ -44,7 +44,7 @@ hover_point: [2]f32
 hover_height, hover_slope, hover_error: f32
 
 // the ball: a sphere that falls and rolls over the map
-BALL_RADIUS :: f32(0.7)
+BALL_RADIUS :: f32(0.7) * CELL
 ball: [3]f32
 ball_speed_y: f32
 ball_on_ground: bool
@@ -52,7 +52,7 @@ has_ball: bool
 
 init :: proc(ctx: ^kit.Context) {
     WorldReset()
-    eye_height = 2
+    eye_height = 2 * CELL
     has_line, dragging, hover_valid, has_ball = false, false, false, false
     texture = {}
     refresh(ctx)
@@ -133,7 +133,7 @@ update :: proc(ctx: ^kit.Context) {
 dropBall :: proc() {
     spot: [2]f32 = hover_point if hover_valid else {f32(N - 1) * CELL * 0.5, f32(N - 1) * CELL * 0.5}
     ground, _ := hm.HeightmapHeight(&terrain, spot.x, spot.y)
-    ball = {spot.x, ground + 12, spot.y}
+    ball = {spot.x, ground + 12 * CELL, spot.y}
     ball_speed_y, ball_on_ground, has_ball = 0, false, true
 }
 
@@ -149,8 +149,8 @@ rollBall :: proc(ctx: ^kit.Context) {
     }
     // the ground may have changed under it (sea level, height, erosion, a new seed): out of it first
     hm.HeightmapResolveSphere(&terrain, &ball, BALL_RADIUS)
-    ball_speed_y -= 25 * STEP
-    delta: [3]f32 = {move.x * 9 * STEP, ball_speed_y * STEP, move.y * 9 * STEP}
+    ball_speed_y -= 25 * CELL * STEP
+    delta: [3]f32 = {move.x * 9 * CELL * STEP, ball_speed_y * STEP, move.y * 9 * CELL * STEP}
     before: [3]f32 = ball
     moved, _ := hm.HeightmapSphereSlide(&terrain, ball, BALL_RADIUS, delta)
     // on the ground when the fall was stopped: it ended higher than the fall alone would have taken it
@@ -235,10 +235,10 @@ drawControls :: proc(ctx: ^kit.Context) {
     x: f32 = PROFILE.x
     if kit.Slider(ctx, {x, 300, 300, 22}, "seed", &seed, 0, 40) { seed = math.round(seed); regenerate = true }
     if kit.Slider(ctx, {x, 328, 300, 22}, "sea level", &sea, 0.2, 0.6) { classify = true }
-    if kit.Slider(ctx, {x, 356, 300, 22}, "height", &vscale, 8, 60) { classify = true }
+    if kit.Slider(ctx, {x, 356, 300, 22}, "height", &vscale, 100, 1000) { classify = true }
     if kit.Slider(ctx, {x, 384, 300, 22}, "warmth", &warmth, -0.4, 0.4) { classify = true }
     if kit.Slider(ctx, {x, 412, 300, 22}, "wetness", &wetness, -0.4, 0.4) { classify = true }
-    if kit.Slider(ctx, {x, 440, 300, 22}, "eye height", &eye_height, 0.5, 8) && has_line { lookAlong() }
+    if kit.Slider(ctx, {x, 440, 300, 22}, "eye height", &eye_height, 4, 64) && has_line { lookAlong() }
     if kit.Button(ctx, {x, 474, 140, 28}, "Erode") { erode() }
     if kit.Button(ctx, {x + 150, 474, 150, 28}, "Regenerate") { regenerate = true }
     if kit.Button(ctx, {x + 310, 474, 120, 28}, "Drop ball") { dropBall() }

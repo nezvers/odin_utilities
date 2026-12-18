@@ -8,8 +8,11 @@ import kit "../../../demo_kit"
 import noise "../../../noise"
 import hm ".."
 
-N :: 128
-CELL :: f32(1)
+// An open world: 512 x 512 cells of 8 m, about 4 km a side. Odd sample count: 513 samples make 512 cells, which every level of detail of the fly demo divides.
+N :: 513
+CELL :: f32(8)
+WORLD_SIZE :: f32(N - 1) * CELL
+FEATURES :: f32(2.5)         // how much bigger the noise features are in samples than on the small map this started as
 
 Biome :: enum u8 {
     DEEP_OCEAN, OCEAN, BEACH, DESERT, SAVANNA, GRASSLAND, FOREST, RAINFOREST, TAIGA, TUNDRA, MOUNTAIN, SNOW,
@@ -35,6 +38,7 @@ moisture: [N * N]f32
 biome: [N * N]Biome
 terrain: hm.Heightmap
 pixels: [N * N * 4]u8        // the map as a picture, lit from the north west
+layer_a, layer_b, layer_c: [N * N]f32   // the noise layers while a world is made (too big for the stack)
 lit: [N * N][3]f32            // the colour of every sample with the same light (0 .. 255), for the views that draw triangles
 shares: [Biome]int
 steepest: f32
@@ -49,7 +53,7 @@ world_version: int            // counts the refreshes: a demo that keeps a textu
 WorldReset :: proc() {
     noise.NoiseInit(&tree, nodes[:])
     hm.HeightmapInit(&terrain, store[:], N, N, CELL)
-    seed, sea, vscale, warmth, wetness = 7, 0.32, 28, 0, 0
+    seed, sea, vscale, warmth, wetness = 7, 0.27, 500, 0, 0
     regenerate = true
     world_ready = true
     WorldRefresh()
@@ -100,15 +104,13 @@ field :: proc(root: i32, out: []f32, offset: f32, field_seed: i32) {
 
 generate :: proc() {
     noise.NoiseClear(&tree)
-    mountains: [N * N]f32
-    continent: [N * N]f32
-    rolling: [N * N]f32
+    mountains, continent, rolling := &layer_a, &layer_b, &layer_c
     s: i32 = i32(seed)
-    field(fractal(.FractalFBm, .Simplex, 45, 5), rolling[:], 0, s)
-    field(fractal(.FractalRidged, .Simplex, 32, 4), mountains[:], 0, s + 100)
-    field(fractal(.FractalFBm, .Simplex, 110, 2), continent[:], 0, s + 200)
-    field(fractal(.FractalFBm, .Perlin, 140, 2), temperature[:], 0, s + 300)
-    field(fractal(.FractalFBm, .Simplex, 80, 3), moisture[:], 0, s + 400)
+    field(fractal(.FractalFBm, .Simplex, FEATURES * 45, 5), rolling[:], 0, s)
+    field(fractal(.FractalRidged, .Simplex, FEATURES * 32, 4), mountains[:], 0, s + 100)
+    field(fractal(.FractalFBm, .Simplex, FEATURES * 110, 2), continent[:], 0, s + 200)
+    field(fractal(.FractalFBm, .Perlin, FEATURES * 140, 2), temperature[:], 0, s + 300)
+    field(fractal(.FractalFBm, .Simplex, FEATURES * 80, 3), moisture[:], 0, s + 400)
     low, high: f32 = math.F32_MAX, -math.F32_MAX
     for i in 0 ..< N * N {
         // ridges only where the continent is high, so mountain chains stand on land

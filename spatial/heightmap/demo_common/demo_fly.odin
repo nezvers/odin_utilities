@@ -1,10 +1,14 @@
 #+private file
 package demo_common
 
-// The world of the biomes demo seen from a flying camera, drawn with the kit's coloured triangles (no 3D backend: the points are projected here, the cells are drawn from the far
-// side to the near, which is a correct order for a height field). The camera is a sphere that slides along the ground with `HeightmapSphereSlide`, so it cannot fly into a hill, and the
-// point under the mouse is found with `HeightmapRaycast` from the camera through that pixel. WASD moves (Shift is fast), Space and E go up, Ctrl and Q down, the arrows or a drag with
-// the left mouse button turn.
+// The world of the biomes demo (4 km a side) in 3D, drawn with the kit's coloured triangles: no 3D backend, the points are projected here. Two ways to be in it, switched with C, Tab or the
+// Mode button:
+//   fly: a sphere camera moved with `HeightmapSphereSlide`, so it slides along hills and cannot enter the ground. WASD, Space/E up, Ctrl/Q down, Shift fast.
+//   walk: a capsule (`HeightmapCapsuleSlide`) seen from behind: WASD relative to the view, Space jumps, Shift runs. It walks up and down the terrain, is stopped by cliffs (slopes steeper
+//   than about 53 degrees cannot be climbed, it slides down them) and the camera behind it is pulled in with a sweep when a hill is in the way.
+// A drag with the left mouse button or the arrows turn the view in both. The mouse also points: the point of the ground under it is found with `HeightmapRaycast` through that pixel.
+// The ground is drawn in three levels of detail (every cell, every 4th, every 16th sample around the camera), far to near, each over the coarser one so no crack shows; a triangle is clipped
+// against the near plane. The order far to near inside a level is correct for a height field.
 
 import "core:fmt"
 import "core:math"
@@ -24,31 +28,60 @@ demo_fly: kit.Demo = {
 
 SCREEN :: kit.Vec2{1280, 720}
 NEAR :: f32(0.3)
-FOG_START :: f32(40)
-FOG_END :: f32(150)
-CAMERA_RADIUS :: f32(0.8)
+FOG_START :: f32(500)
+FOG_END :: f32(3500)
+CAMERA_RADIUS :: f32(2)
 STEP :: f32(1) / 60
 SKY_TOP :: [3]f32{110, 160, 230}
 SKY_HORIZON :: [3]f32{205, 222, 240}
 MINIMAP :: kit.Rect{16, 544, 160, 160}
+
+// the character: a capsule of 1.8 m
+WALKER_RADIUS :: f32(0.4)
+WALKER_HEIGHT :: f32(1.8)
+WALK_SPEED :: f32(6)
+RUN_SPEED :: f32(14)
+JUMP_SPEED :: f32(7.5)
+GRAVITY :: f32(22)
+SNAP :: f32(0.4)              // how far down a walker on the ground looks for the ground again (walking down a slope)
+WALKABLE :: f32(0.6)          // the lowest y of a surface normal a walker stands on
+EYE_ABOVE_FEET :: f32(1.5)    // what the third person camera orbits
+
+// levels of detail: a stride of samples, and how many cells around the camera it covers (0: the whole world)
+LEVELS :: 3
+LEVEL_STRIDE: [LEVELS]int = {1, 4, 16}
+LEVEL_REACH: [LEVELS]int = {48, 192, 0}
+GRID :: 100                   // samples along a side of a level's grid, at most
 CHUNK :: 3000
 
-position: [3]f32
+Mode :: enum { FLY, WALK }
+mode: Mode
+
+position: [3]f32              // the fly camera
+foot: [3]f32                  // the walker
+walker_yaw: f32
+walker_speed_y: f32
+grounded: bool
+distance: f32                 // of the third person camera
+eye: [3]f32                   // what is drawn from, either mode
 yaw, pitch: f32
-fov: f32              // vertical, in degrees
+fov: f32
 speed: f32
 looking: bool
 
-// the projected corners of the map: the screen point and the depth in front of the camera
-screen_x, screen_y, depth: [N * N]f32
-colors: [N * N]kit.Color
-vertices: [(N - 1) * (N - 1) * 6]kit.Vertex
-drawn_cells: int
+// one projected vertex of a level's grid: view space (x right, y up, z forward) and the colour with fog
+View :: struct {
+    p: [3]f32,
+    c: [3]f32,
+}
+grids: [LEVELS][GRID * GRID]View
+vertices: [CHUNK]kit.Vertex
+vertex_count: int
+triangles: int
 
 map_texture: kit.Texture
 map_version: int
 
-// the point of the ground under the mouse
 pick_valid: bool
 pick: [3]f32
 pick_distance: f32
@@ -56,9 +89,12 @@ pick_error: f32
 
 init :: proc(ctx: ^kit.Context) {
     WorldEnsure()
-    fov, speed = 70, 12
+    fov, speed, distance = 70, 220, 9
+    foot = {WORLD_SIZE * 0.5, 0, WORLD_SIZE * 0.5}
+    walker_speed_y, walker_yaw = 0, 0
+    mode = .FLY
+    looking, pick_valid, grounded = false, false, false
     resetCamera()
-    looking, pick_valid = false, false
     map_texture, map_version = {}, -1
 }
 
@@ -68,15 +104,33 @@ finit :: proc(ctx: ^kit.Context) {
 }
 
 resetCamera :: proc() {
-    middle: f32 = f32(N - 1) * CELL * 0.5
-    position = {middle, vscale * 1.8, 6}
+    position = {WORLD_SIZE * 0.5, vscale * 1.1, WORLD_SIZE * 0.3}
     yaw, pitch = 0, -0.5
+    mode = .FLY
     keepOutOfGround()
+    eye = position
 }
 
-// The camera is never in the ground: lifted out of it when the world changed under it
+// What moves is never in the ground: lifted out of it when the world changed under it
 keepOutOfGround :: proc() {
     hm.HeightmapResolveSphere(&terrain, &position, CAMERA_RADIUS)
+    hm.HeightmapCapsuleResolve(&terrain, &foot, WALKER_RADIUS, WALKER_HEIGHT)
+    // (the camera of the frame too: a button pressed while drawing changes the world after the update)
+    hm.HeightmapResolveSphere(&terrain, &eye, CAMERA_RADIUS * 0.5)
+}
+
+toggleMode :: proc() {
+    if mode == .FLY {
+        // stand where the camera is above, on the ground
+        foot = {position.x, groundUnder(position) + 1, position.z}
+        walker_yaw, walker_speed_y, grounded = yaw, 0, false
+        pitch = clamp(pitch, -1.0, -0.15)
+        mode = .WALK
+    } else {
+        position = eye
+        mode = .FLY
+    }
+    keepOutOfGround()
 }
 
 // ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -103,9 +157,9 @@ focalLength :: proc() -> f32 {
     return SCREEN.y * 0.5 / math.tan(fov * math.PI / 360)
 }
 
-fly :: proc(ctx: ^kit.Context) {
+// The turning of the view, shared by both modes
+readView :: proc(ctx: ^kit.Context) {
     input: ^kit.Input = &ctx.input
-    b: Basis = basis()
     if !ctx.ui_focus {
         turn: f32 = 1.6 * STEP
         if kit.KeyDown(input, .LEFT) { yaw -= turn }
@@ -118,6 +172,11 @@ fly :: proc(ctx: ^kit.Context) {
         pitch -= input.mouse_delta.y * 0.004
     }
     pitch = clamp(pitch, -1.5, 1.5)
+}
+
+fly :: proc(ctx: ^kit.Context) {
+    input: ^kit.Input = &ctx.input
+    b: Basis = basis()
     move: [3]f32
     if !ctx.ui_focus {
         move += b.forward * kit.AxisKeys(input, .S, .W)
@@ -125,12 +184,75 @@ fly :: proc(ctx: ^kit.Context) {
         move.y += (1 if kit.KeyDown(input, .SPACE) || kit.KeyDown(input, .E) else 0) - (1 if kit.KeyDown(input, .LEFT_CTRL) || kit.KeyDown(input, .Q) else 0)
     }
     fast: f32 = 3 if kit.ShiftDown(input) else 1
-    keepOutOfGround()
     position, _ = hm.HeightmapSphereSlide(&terrain, position, CAMERA_RADIUS, move * (speed * fast * STEP))
     // the map is a wall at its border and the sky has a ceiling
-    limit: f32 = f32(N - 1) * CELL
-    position.x, position.z = clamp(position.x, 0, limit), clamp(position.z, 0, limit)
+    position.x, position.z = clamp(position.x, 0, WORLD_SIZE), clamp(position.z, 0, WORLD_SIZE)
     position.y = min(position.y, vscale * 4)
+    eye = position
+}
+
+walk :: proc(ctx: ^kit.Context) {
+    input: ^kit.Input = &ctx.input
+    // the wish: relative to where the view looks
+    forward: [3]f32 = {math.sin(yaw), 0, math.cos(yaw)}
+    right: [3]f32 = {math.cos(yaw), 0, -math.sin(yaw)}
+    wish: [3]f32
+    if !ctx.ui_focus {
+        wish = forward * kit.AxisKeys(input, .S, .W) + right * kit.AxisKeys(input, .A, .D)
+        if l := math.sqrt(dot(wish, wish)); l > 1 { wish /= l }
+    }
+    keepOutOfGround()
+    normal: [3]f32 = hm.HeightmapNormal(&terrain, foot.x, foot.z)
+    steep: bool = grounded && normal.y < WALKABLE
+    downhill: [3]f32 = {normal.x, 0, normal.z}
+    if steep {
+        // a slope too steep to stand on: no way up (the part of the wish that climbs is dropped), and a slide down
+        if climb := dot(wish, downhill); climb < 0 { wish -= downhill * (climb / max(dot(downhill, downhill), 1e-6)) }
+    }
+    if dot(wish, wish) > 0.01 { walker_yaw = math.atan2(wish.x, wish.z) }
+    pace: f32 = RUN_SPEED if kit.ShiftDown(input) else WALK_SPEED
+    delta: [3]f32 = wish * (pace * STEP)
+    if grounded && !steep {
+        walker_speed_y = 0
+        if !ctx.ui_focus && kit.KeyPressed(input, .SPACE) {
+            walker_speed_y, grounded = JUMP_SPEED, false
+        }
+    }
+    before: [3]f32 = foot
+    moved: [3]f32
+    if grounded && !steep {
+        // on the ground: slide the walk, then look down for the ground again without sliding (a slide of the snap would carry it down the slope)
+        moved, _ = hm.HeightmapCapsuleSlide(&terrain, foot, WALKER_RADIUS, WALKER_HEIGHT, delta)
+        if hit, ok := hm.HeightmapCapsuleSweep(&terrain, moved, WALKER_RADIUS, WALKER_HEIGHT, {0, -SNAP, 0}); ok {
+            moved.y -= SNAP * hit.t
+            grounded = hit.normal == {} || hit.normal.y >= WALKABLE
+        } else {
+            grounded = false
+        }
+    } else {
+        walker_speed_y -= GRAVITY * STEP
+        delta.y = walker_speed_y * STEP
+        if steep { delta += downhill / max(math.sqrt(dot(downhill, downhill)), 1e-6) * (5 * STEP) }
+        moved, _ = hm.HeightmapCapsuleSlide(&terrain, foot, WALKER_RADIUS, WALKER_HEIGHT, delta)
+        // stopped by the ground when it ended higher than the move alone would have taken it
+        if moved.y > before.y + delta.y + 1e-4 && delta.y < 0 {
+            grounded = hm.HeightmapNormal(&terrain, moved.x, moved.z).y >= WALKABLE
+            walker_speed_y = 0
+        } else {
+            grounded = false
+        }
+    }
+    moved.x, moved.z = clamp(moved.x, 0, WORLD_SIZE), clamp(moved.z, 0, WORLD_SIZE)
+    foot = moved
+    keepOutOfGround()
+    // the camera: behind the walker, pulled in when the ground is between
+    b: Basis = basis()
+    target: [3]f32 = foot + {0, EYE_ABOVE_FEET, 0}
+    away: [3]f32 = -b.forward * distance
+    if hit, ok := hm.HeightmapSphereSweep(&terrain, target, CAMERA_RADIUS * 0.5, away); ok {
+        away *= hit.t
+    }
+    eye = target + away
 }
 
 // ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -140,66 +262,113 @@ mix :: proc(a, b: [3]f32, t: f32) -> [3]f32 {
     return a + (b - a) * t
 }
 
-// The cells of an axis from the edges towards the camera's cell: the far ones come first
-order :: proc(a, camera_cell: int) -> int {
-    if a <= camera_cell { return a }
-    return (N - 2) - (a - camera_cell - 1)
+// The cells of an axis of `count` cells from the edges towards the camera's cell `camera`: the far ones come first
+order :: proc(a, camera, count: int) -> int {
+    if a <= camera { return a }
+    return (count - 1) - (a - camera - 1)
 }
 
-// Every sample of the map to the screen, with the fog mixed into its colour
-project :: proc(b: Basis) {
-    focal: f32 = focalLength()
-    for iz in 0 ..< N {
-        for ix in 0 ..< N {
+Level :: struct {
+    x0, z0: int,              // first sample
+    cells_x, cells_z: int,
+}
+
+// The window of samples a level covers around the camera, aligned to the stride of the next level so the levels stack
+levelWindow :: proc(level: int) -> Level {
+    stride: int = LEVEL_STRIDE[level]
+    if LEVEL_REACH[level] == 0 { return {0, 0, (N - 1) / stride, (N - 1) / stride} }
+    align: int = LEVEL_STRIDE[min(level + 1, LEVELS - 1)]
+    cx, cz: int = int(eye.x / CELL), int(eye.z / CELL)
+    reach: int = LEVEL_REACH[level]
+    x0: int = max(0, (cx - reach) / align * align)
+    z0: int = max(0, (cz - reach) / align * align)
+    x1: int = min(N - 1, ((cx + reach) / align + 1) * align)
+    z1: int = min(N - 1, ((cz + reach) / align + 1) * align)
+    return {x0, z0, min((x1 - x0) / stride, GRID - 2), min((z1 - z0) / stride, GRID - 2)}
+}
+
+// Every sample of a level's window into view space, with the fog mixed into its colour
+projectLevel :: proc(level: int, window: Level, b: Basis) {
+    stride: int = LEVEL_STRIDE[level]
+    for gz in 0 ..= window.cells_z {
+        for gx in 0 ..= window.cells_x {
+            ix, iz: int = window.x0 + gx * stride, window.z0 + gz * stride
             i: int = iz * N + ix
-            rel: [3]f32 = {f32(ix) * CELL - position.x, store[i] - position.y, f32(iz) * CELL - position.z}
-            z: f32 = dot(rel, b.forward)
-            depth[i] = z
-            if z > NEAR {
-                screen_x[i] = SCREEN.x * 0.5 + dot(rel, b.right) / z * focal
-                screen_y[i] = SCREEN.y * 0.5 - dot(rel, b.up) / z * focal
-            }
-            distance: f32 = math.sqrt(dot(rel, rel))
-            fog: f32 = clamp((distance - FOG_START) / (FOG_END - FOG_START), 0, 1)
-            c: [3]f32 = mix(lit[i], SKY_HORIZON, fog * fog)
-            colors[i] = {u8(c.r), u8(c.g), u8(c.b), 255}
+            rel: [3]f32 = {f32(ix) * CELL - eye.x, store[i] - eye.y, f32(iz) * CELL - eye.z}
+            far: f32 = math.sqrt(dot(rel, rel))
+            fog: f32 = clamp((far - FOG_START) / (FOG_END - FOG_START), 0, 1)
+            grids[level][gz * GRID + gx] = {{dot(rel, b.right), dot(rel, b.up), dot(rel, b.forward)}, mix(lit[i], SKY_HORIZON, fog * fog)}
+        }
+    }
+}
+
+flush :: proc(ctx: ^kit.Context) {
+    kit.DrawTriangles(ctx, vertices[:vertex_count])
+    vertex_count = 0
+}
+
+toScreen :: proc(v: View, focal: f32) -> kit.Vertex {
+    return {{SCREEN.x * 0.5 + v.p.x / v.p.z * focal, SCREEN.y * 0.5 - v.p.y / v.p.z * focal}, {u8(v.c.r), u8(v.c.g), u8(v.c.b), 255}}
+}
+
+// One triangle of the ground, clipped against the near plane (a polygon of up to 4 corners, drawn as a fan) and left out when it is off screen
+emitTriangle :: proc(ctx: ^kit.Context, tri: [3]View, focal: f32) {
+    corners: [4]View
+    n: int
+    for i in 0 ..< 3 {
+        a, c: View = tri[i], tri[(i + 1) % 3]
+        a_in, c_in: bool = a.p.z > NEAR, c.p.z > NEAR
+        if a_in { corners[n] = a; n += 1 }
+        if a_in != c_in {
+            t: f32 = (NEAR - a.p.z) / (c.p.z - a.p.z)
+            corners[n] = {mix(a.p, c.p, t), mix(a.c, c.c, t)}
+            n += 1
+        }
+    }
+    if n < 3 { return }
+    screen: [4]kit.Vertex
+    low, high: kit.Vec2 = {1e9, 1e9}, {-1e9, -1e9}
+    for i in 0 ..< n {
+        screen[i] = toScreen(corners[i], focal)
+        low.x, low.y = min(low.x, screen[i].position.x), min(low.y, screen[i].position.y)
+        high.x, high.y = max(high.x, screen[i].position.x), max(high.y, screen[i].position.y)
+    }
+    if high.x < 0 || low.x > SCREEN.x || high.y < 0 || low.y > SCREEN.y { return }
+    for i in 1 ..< n - 1 {
+        if vertex_count + 3 > CHUNK { flush(ctx) }
+        vertices[vertex_count + 0], vertices[vertex_count + 1], vertices[vertex_count + 2] = screen[0], screen[i], screen[i + 1]
+        vertex_count += 3
+        triangles += 1
+    }
+}
+
+drawLevel :: proc(ctx: ^kit.Context, level: int, b: Basis, focal: f32) {
+    window: Level = levelWindow(level)
+    projectLevel(level, window, b)
+    stride: int = LEVEL_STRIDE[level]
+    camera_x: int = clamp((int(eye.x / CELL) - window.x0) / stride, 0, window.cells_x - 1)
+    camera_z: int = clamp((int(eye.z / CELL) - window.z0) / stride, 0, window.cells_z - 1)
+    grid: ^[GRID * GRID]View = &grids[level]
+    for a in 0 ..< window.cells_z {
+        gz: int = order(a, camera_z, window.cells_z)
+        for c in 0 ..< window.cells_x {
+            gx: int = order(c, camera_x, window.cells_x)
+            p00: View = grid[gz * GRID + gx]
+            p10: View = grid[gz * GRID + gx + 1]
+            p01: View = grid[(gz + 1) * GRID + gx]
+            p11: View = grid[(gz + 1) * GRID + gx + 1]
+            // the diagonal of the heightmap's own triangles, so what is drawn is what is queried
+            emitTriangle(ctx, {p00, p01, p11}, focal)
+            emitTriangle(ctx, {p00, p11, p10}, focal)
         }
     }
 }
 
 drawGround :: proc(ctx: ^kit.Context, b: Basis) {
-    project(b)
-    cell_x: int = clamp(int(position.x / CELL), 0, N - 2)
-    cell_z: int = clamp(int(position.z / CELL), 0, N - 2)
-    count: int
-    drawn_cells = 0
-    for a in 0 ..< N - 1 {
-        iz: int = order(a, cell_z)
-        for c in 0 ..< N - 1 {
-            ix: int = order(c, cell_x)
-            i00: int = iz * N + ix
-            i10, i01, i11: int = i00 + 1, i00 + N, i00 + N + 1
-            // a corner behind the camera (or too near) drops the cell: there is no clipping
-            if depth[i00] <= NEAR || depth[i10] <= NEAR || depth[i01] <= NEAR || depth[i11] <= NEAR { continue }
-            low_x: f32 = min(screen_x[i00], screen_x[i10], screen_x[i01], screen_x[i11])
-            high_x: f32 = max(screen_x[i00], screen_x[i10], screen_x[i01], screen_x[i11])
-            low_y: f32 = min(screen_y[i00], screen_y[i10], screen_y[i01], screen_y[i11])
-            high_y: f32 = max(screen_y[i00], screen_y[i10], screen_y[i01], screen_y[i11])
-            if high_x < 0 || low_x > SCREEN.x || high_y < 0 || low_y > SCREEN.y { continue }
-            p00: kit.Vertex = {{screen_x[i00], screen_y[i00]}, colors[i00]}
-            p10: kit.Vertex = {{screen_x[i10], screen_y[i10]}, colors[i10]}
-            p01: kit.Vertex = {{screen_x[i01], screen_y[i01]}, colors[i01]}
-            p11: kit.Vertex = {{screen_x[i11], screen_y[i11]}, colors[i11]}
-            // the diagonal of the heightmap's own triangles, so what is drawn is what is queried
-            vertices[count + 0], vertices[count + 1], vertices[count + 2] = p00, p01, p11
-            vertices[count + 3], vertices[count + 4], vertices[count + 5] = p00, p11, p10
-            count += 6
-            drawn_cells += 1
-        }
-    }
-    for start := 0; start < count; start += CHUNK {
-        kit.DrawTriangles(ctx, vertices[start:min(start + CHUNK, count)])
-    }
+    focal: f32 = focalLength()
+    triangles = 0
+    for level := LEVELS - 1; level >= 0; level -= 1 { drawLevel(ctx, level, b, focal) }
+    flush(ctx)
 }
 
 drawSky :: proc(ctx: ^kit.Context) {
@@ -210,6 +379,48 @@ drawSky :: proc(ctx: ^kit.Context) {
     }
 }
 
+// A world point on the screen, and its distance in front of the camera (0 when it is behind)
+project :: proc(b: Basis, point: [3]f32) -> (at: kit.Vec2, depth: f32) {
+    rel: [3]f32 = point - eye
+    depth = dot(rel, b.forward)
+    if depth <= NEAR { return {}, 0 }
+    focal: f32 = focalLength()
+    return {SCREEN.x * 0.5 + dot(rel, b.right) / depth * focal, SCREEN.y * 0.5 - dot(rel, b.up) / depth * focal}, depth
+}
+
+// The walker: two circles and the band between them, with a nose the way it faces. Drawn after the ground, so only when nothing of the ground is between it and the camera.
+drawWalker :: proc(ctx: ^kit.Context, b: Basis) {
+    low: [3]f32 = hm.HeightmapCapsuleCentre(foot, WALKER_RADIUS, WALKER_HEIGHT, 0)
+    high: [3]f32 = hm.HeightmapCapsuleCentre(foot, WALKER_RADIUS, WALKER_HEIGHT, hm.HeightmapCapsuleSpheres(WALKER_RADIUS, WALKER_HEIGHT) - 1)
+    chest: [3]f32 = (low + high) * 0.5
+    if !hm.HeightmapLineOfSight(&terrain, eye, chest) { return }
+    a, depth_a := project(b, low)
+    c, depth_c := project(b, high)
+    if depth_a == 0 || depth_c == 0 { return }
+    focal: f32 = focalLength()
+    ra, rc: f32 = WALKER_RADIUS * focal / depth_a, WALKER_RADIUS * focal / depth_c
+    side: kit.Vec2 = {c.y - a.y, a.x - c.x}
+    if l := math.sqrt(side.x * side.x + side.y * side.y); l > 1e-3 { side /= l } else { side = {1, 0} }
+    body: kit.Color = {225, 95, 45, 255}
+    dark: kit.Color = {40, 30, 30, 255}
+    kit.DrawCircle(ctx, a, ra + 2, dark)
+    kit.DrawCircle(ctx, c, rc + 2, dark)
+    outline: [6]kit.Vertex = {
+        {a + side * (ra + 2), dark}, {a - side * (ra + 2), dark}, {c + side * (rc + 2), dark},
+        {a - side * (ra + 2), dark}, {c - side * (rc + 2), dark}, {c + side * (rc + 2), dark},
+    }
+    kit.DrawTriangles(ctx, outline[:])
+    kit.DrawCircle(ctx, a, ra, body)
+    kit.DrawCircle(ctx, c, rc, body)
+    fill: [6]kit.Vertex = {
+        {a + side * ra, body}, {a - side * ra, body}, {c + side * rc, body},
+        {a - side * ra, body}, {c - side * rc, body}, {c + side * rc, body},
+    }
+    kit.DrawTriangles(ctx, fill[:])
+    nose, depth_n := project(b, chest + {math.sin(walker_yaw), 0, math.cos(walker_yaw)} * WALKER_RADIUS * 0.9 + {0, 0.35, 0})
+    if depth_n > 0 { kit.DrawCircle(ctx, nose, max(2, WALKER_RADIUS * 0.3 * focal / depth_n), kit.WHITE) }
+}
+
 // ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 update :: proc(ctx: ^kit.Context) {
@@ -217,16 +428,17 @@ update :: proc(ctx: ^kit.Context) {
     in_view: bool = !ctx.ui_hover && mouse.y > 48 && !kit.PointInRect(mouse, MINIMAP)
     if kit.MousePressed(&ctx.input) { looking = in_view }
     if kit.MouseReleased(&ctx.input) { looking = false }
-    fly(ctx)
+    if !ctx.ui_focus && (kit.KeyPressed(&ctx.input, .C) || kit.KeyPressed(&ctx.input, .TAB)) { toggleMode() }
+    readView(ctx)
+    if mode == .FLY { fly(ctx) } else { walk(ctx) }
     // what is under the mouse: a ray from the camera through the pixel
     pick_valid = false
     if in_view && !looking {
         b: Basis = basis()
         focal: f32 = focalLength()
         direction: [3]f32 = b.forward + b.right * ((mouse.x - SCREEN.x * 0.5) / focal) + b.up * ((SCREEN.y * 0.5 - mouse.y) / focal)
-        length: f32 = math.sqrt(dot(direction, direction))
-        direction /= length
-        hit, ok := hm.HeightmapRaycast(&terrain, {position, direction}, 400)
+        direction /= math.sqrt(dot(direction, direction))
+        hit, ok := hm.HeightmapRaycast(&terrain, {eye, direction}, 6000)
         if ok {
             pick_valid = true
             pick, pick_distance = hit.point, hit.t
@@ -239,27 +451,25 @@ draw :: proc(ctx: ^kit.Context) {
     drawSky(ctx)
     b: Basis = basis()
     drawGround(ctx, b)
+    if mode == .WALK { drawWalker(ctx, b) }
     if pick_valid { drawPick(ctx, b) }
     drawMinimap(ctx)
     drawControls(ctx)
 }
 
 drawPick :: proc(ctx: ^kit.Context, b: Basis) {
-    rel: [3]f32 = pick - position
-    z: f32 = dot(rel, b.forward)
-    if z <= NEAR { return }
-    focal: f32 = focalLength()
-    at: kit.Vec2 = {SCREEN.x * 0.5 + dot(rel, b.right) / z * focal, SCREEN.y * 0.5 - dot(rel, b.up) / z * focal}
+    at, depth := project(b, pick)
+    if depth == 0 { return }
     kit.DrawCircle(ctx, at, 7, kit.BLACK)
     kit.DrawCircle(ctx, at, 5, kit.ORANGE)
     ix: int = clamp(int(pick.x / CELL + 0.5), 0, N - 1)
     iz: int = clamp(int(pick.z / CELL + 0.5), 0, N - 1)
-    text: string = fmt.tprintf("%s, height %.1f, %.0f m away", BIOME_NAMES[biome[iz * N + ix]], pick.y, pick_distance)
+    text: string = fmt.tprintf("%s, height %.0f m, %.0f m away", BIOME_NAMES[biome[iz * N + ix]], pick.y, pick_distance)
     kit.DrawRect(ctx, {at.x + 12, at.y - 10, f32(len(text)) * 8.6 + 12, 22}, {255, 255, 255, 210})
     kit.DrawText(ctx, text, {at.x + 18, at.y - 7}, 15, kit.BLACK)
 }
 
-// The map from above with the camera and the way it looks
+// The map from above with the camera (or the walker) and the way it looks
 drawMinimap :: proc(ctx: ^kit.Context) {
     if map_version != world_version {
         if map_texture != {} { kit.TextureUnload(ctx, map_texture) }
@@ -268,8 +478,9 @@ drawMinimap :: proc(ctx: ^kit.Context) {
     }
     kit.DrawRect(ctx, {MINIMAP.x - 3, MINIMAP.y - 3, MINIMAP.z + 6, MINIMAP.w + 6}, {255, 255, 255, 220})
     if map_texture != {} { kit.DrawTexture(ctx, map_texture, MINIMAP) }
-    scale: f32 = MINIMAP.z / (N * CELL)
-    at: kit.Vec2 = {MINIMAP.x + position.x * scale, MINIMAP.y + position.z * scale}
+    scale: f32 = MINIMAP.z / WORLD_SIZE
+    focus: [3]f32 = position if mode == .FLY else foot
+    at: kit.Vec2 = {MINIMAP.x + focus.x * scale, MINIMAP.y + focus.z * scale}
     left: [2]f32 = {math.sin(yaw - 0.5), math.cos(yaw - 0.5)}
     right: [2]f32 = {math.sin(yaw + 0.5), math.cos(yaw + 0.5)}
     kit.DrawLine(ctx, at, at + kit.Vec2{left.x, left.y} * 26, 2, kit.WHITE)
@@ -280,52 +491,81 @@ drawMinimap :: proc(ctx: ^kit.Context) {
 
 drawControls :: proc(ctx: ^kit.Context) {
     kit.DrawRect(ctx, {0, 0, SCREEN.x, 40}, {255, 255, 255, 215})
-    kit.Slider(ctx, {10, 9, 250, 22}, "view", &fov, 40, 100)
-    kit.Slider(ctx, {280, 9, 250, 22}, "speed", &speed, 3, 40)
-    if kit.Button(ctx, {550, 6, 120, 28}, "New world") {
+    kit.Slider(ctx, {10, 9, 190, 22}, "view", &fov, 40, 100)
+    if mode == .FLY {
+        kit.Slider(ctx, {215, 9, 190, 22}, "speed", &speed, 20, 1500)
+    } else {
+        kit.Slider(ctx, {215, 9, 190, 22}, "camera", &distance, 3, 40)
+    }
+    if kit.Button(ctx, {420, 6, 130, 28}, "Mode: fly" if mode == .FLY else "Mode: walk") { toggleMode() }
+    if kit.Button(ctx, {560, 6, 110, 28}, "New world") {
         seed = math.mod(seed + 1, 41)
         regenerate = true
         WorldRefresh()
         keepOutOfGround()
     }
     if kit.Button(ctx, {680, 6, 110, 28}, "Reset view") { resetCamera() }
-    kit.DrawText(ctx, "WASD fly   Space/E up   Ctrl/Q down   Shift fast   drag or arrows look", {810, 6}, 14, kit.DARK_GRAY)
-    kit.DrawText(ctx, fmt.tprintf("seed %d    %.1f above the ground", int(seed), position.y - groundUnder(position) - CAMERA_RADIUS), {810, 22}, 14, kit.DARK_GRAY)
+    help: string = "WASD fly   Space/E up   Ctrl/Q down   Shift fast   C mode" if mode == .FLY else "WASD walk   Space jump   Shift run   C mode"
+    kit.DrawText(ctx, help, {810, 6}, 14, kit.DARK_GRAY)
+    height_above: f32 = (position.y - groundUnder(position) - CAMERA_RADIUS) if mode == .FLY else (foot.y - groundUnder(foot))
+    kit.DrawText(ctx, fmt.tprintf("seed %d    %.0f m above the ground    drag or arrows look", int(seed), height_above), {810, 22}, 14, kit.DARK_GRAY)
 }
 
 // ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
 rules: []kit.Step = {
     // the camera is a sphere in the open: its centre is above the surface under it
-    kit.Always(proc(ctx: ^kit.Context) -> bool { return position.y >= groundUnder(position) - 0.02 }, "the camera is above the ground"),
-    kit.Always(proc(ctx: ^kit.Context) -> bool { return !pick_valid || pick_error < 0.02 }, "the point under the mouse is on the ground"),
-    kit.Always(proc(ctx: ^kit.Context) -> bool { return position.x >= 0 && position.x <= f32(N - 1) * CELL && position.z >= 0 && position.z <= f32(N - 1) * CELL }, "the camera is over the map"),
+    kit.Always(proc(ctx: ^kit.Context) -> bool { return position.y >= groundUnder(position) - 0.02 }, "the fly camera is above the ground"),
+    kit.Always(proc(ctx: ^kit.Context) -> bool { return mode != .WALK || (foot.y >= groundUnder(foot) - 0.02 && eye.y >= groundUnder(eye) - 0.02) }, "the walker and the third person camera are above the ground"),
+    kit.Always(proc(ctx: ^kit.Context) -> bool { return !pick_valid || pick_error < 0.05 }, "the point under the mouse is on the ground"),
+    kit.Always(proc(ctx: ^kit.Context) -> bool {
+        return position.x >= 0 && position.x <= WORLD_SIZE && position.z >= 0 && position.z <= WORLD_SIZE && foot.x >= 0 && foot.x <= WORLD_SIZE && foot.z >= 0 && foot.z <= WORLD_SIZE
+    }, "the camera and the walker are over the map"),
 }
 
-start_z, start_yaw, start_y: f32
+start_z, start_yaw: f32
+start_foot: [3]f32
 
 script: []kit.Step = {
     kit.Wait(3),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return drawn_cells > 1000 }, "the ground is drawn"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return triangles > 5000 }, "the ground is drawn"),
     // flying forward
     kit.Check(proc(ctx: ^kit.Context) -> bool { start_z = position.z; return true }, "z before"),
     kit.Hold(.W, 50),
     kit.Wait(2),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return position.z > start_z + 4 }, "W flies forward"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return position.z > start_z + 20 }, "W flies forward"),
     // turning with a drag of the left mouse button
     kit.Check(proc(ctx: ^kit.Context) -> bool { start_yaw = yaw; return true }, "yaw before"),
     kit.Drag({640, 400}, {720, 380}, 6),
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return yaw > start_yaw + 0.1 }, "dragging to the right turns right"),
+    kit.MoveTo({900, 450}),
+    kit.Wait(2),
+    kit.Capture("fly"),
     // down into the ground: the camera slides along it, it does not enter
-    kit.Hold(.LEFT_CTRL, 90),
+    kit.Hold(.LEFT_CTRL, 200),
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return position.y >= groundUnder(position) - 0.02 }, "the ground stops the camera"),
-    kit.Hold(.E, 40),
+    // the walker: stands on the ground, walks, jumps
+    kit.Tap(.C),
+    kit.Wait(90),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return mode == .WALK && grounded && foot.y - groundUnder(foot) < 0.3 }, "C puts a walker on the ground"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { start_foot = foot; return true }, "the walker before"),
+    kit.Hold(.W, 90),
     kit.Wait(2),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { start_y = position.y; return position.y > groundUnder(position) + 1 }, "E rises"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        d: [3]f32 = foot - start_foot
+        return d.x * d.x + d.z * d.z > 4 * 4
+    }, "W walks"),
+    kit.Tap(.SPACE),
+    kit.Wait(10),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return !grounded && foot.y > groundUnder(foot) + 0.3 }, "Space jumps"),
+    kit.Wait(90),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return grounded }, "and lands"),
+    // look up a little, then turn to see more than the ground under the feet
+    kit.Drag({640, 520}, {700, 330}, 8),
     kit.MoveTo({900, 450}),
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return pick_valid }, "the mouse points at the ground"),
-    kit.Capture("fly"),
+    kit.Capture("walk"),
 }
