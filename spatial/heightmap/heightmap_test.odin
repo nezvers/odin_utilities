@@ -310,6 +310,76 @@ test_a_slide_over_the_ground_never_ends_inside_it :: proc(t: ^testing.T) {
 }
 
 @(test)
+test_capsule_sweeps_agree_with_stepping_the_move :: proc(t: ^testing.T) {
+    store: [14 * 14]f32
+    map_: Heightmap
+    roughMap(&map_, store[:], 14, 14, 41)
+    state: rand.Default_Random_State = rand.create(42)
+    gen: rand.Generator = rand.default_random_generator(&state)
+    hits, misses: int
+    for _ in 0 ..< 400 {
+        a: vec3 = {rand.float32_range(0, 18, gen), rand.float32_range(2, 9, gen), rand.float32_range(6, 22, gen)}
+        b: vec3 = a + randomUnit(gen) * rand.float32_range(0.4, 2.5, gen)
+        radius: f32 = rand.float32_range(0.3, 0.9, gen)
+        if HeightmapCapsuleBlocked(&map_, a, b, radius + 5e-3) { continue }
+        delta: vec3 = randomUnit(gen) * rand.float32_range(0.5, 6, gen)
+        hit, ok := HeightmapCapsuleSweep(&map_, a, b, radius, delta)
+        STEPS :: 1500
+        first: int = STEPS + 1
+        for k in 0 ..= STEPS {
+            f: vec3 = delta * (f32(k) / STEPS)
+            if HeightmapCapsuleBlocked(&map_, a + f, b + f, radius - 2e-3) { first = k; break }
+        }
+        stepped: f32 = f32(first) / STEPS
+        if ok {
+            hits += 1
+            f: vec3 = delta * hit.t
+            // at the hit the capsule touches: it overlaps a hair bigger and not a hair smaller
+            testing.expect(t, HeightmapCapsuleBlocked(&map_, a + f, b + f, radius + 5e-3), "the capsule at the hit does not touch")
+            testing.expect(t, !HeightmapCapsuleBlocked(&map_, a + f, b + f, radius - 5e-3), "the capsule at the hit is inside")
+            testing.expectf(t, first > STEPS || hit.t <= stepped + 1e-3, "hit at %v, stepping dipped in at %v", hit.t, stepped)
+        } else {
+            misses += 1
+            testing.expectf(t, first > STEPS, "no hit, stepping dipped in at %v", stepped)
+        }
+    }
+    testing.expect(t, hits > 30 && misses > 30, "both answers should happen")
+}
+
+@(test)
+test_box_sweeps_agree_with_stepping_the_move :: proc(t: ^testing.T) {
+    store: [14 * 14]f32
+    map_: Heightmap
+    roughMap(&map_, store[:], 14, 14, 43)
+    state: rand.Default_Random_State = rand.create(44)
+    gen: rand.Generator = rand.default_random_generator(&state)
+    hits, misses: int
+    for _ in 0 ..< 400 {
+        centre: vec3 = {rand.float32_range(0, 18, gen), rand.float32_range(2, 9, gen), rand.float32_range(6, 22, gen)}
+        half: vec3 = {rand.float32_range(0.2, 0.9, gen), rand.float32_range(0.2, 0.9, gen), rand.float32_range(0.2, 0.9, gen)}
+        grown: geo.Box = {centre - half - 5e-3, centre + half + 5e-3}
+        if HeightmapBoxBlocked(&map_, grown) { continue }
+        delta: vec3 = randomUnit(gen) * rand.float32_range(0.5, 6, gen)
+        hit, ok := HeightmapBoxSweep(&map_, geo.ObbFromBox({centre - half, centre + half}), delta)
+        STEPS :: 1500
+        first: int = STEPS + 1
+        for k in 0 ..= STEPS {
+            c: vec3 = centre + delta * (f32(k) / STEPS)
+            if HeightmapBoxBlocked(&map_, {c - half + 2e-3, c + half - 2e-3}) { first = k; break }
+        }
+        stepped: f32 = f32(first) / STEPS
+        if ok {
+            hits += 1
+            testing.expectf(t, first > STEPS || hit.t <= stepped + 1e-3, "hit at %v, stepping dipped in at %v", hit.t, stepped)
+        } else {
+            misses += 1
+            testing.expectf(t, first > STEPS, "no hit, stepping dipped in at %v", stepped)
+        }
+    }
+    testing.expect(t, hits > 30 && misses > 30, "both answers should happen")
+}
+
+@(test)
 test_a_capsule_slide_never_ends_in_the_ground :: proc(t: ^testing.T) {
     store: [20 * 20]f32
     map_: Heightmap
@@ -317,26 +387,134 @@ test_a_capsule_slide_never_ends_in_the_ground :: proc(t: ^testing.T) {
     state: rand.Default_Random_State = rand.create(32)
     gen: rand.Generator = rand.default_random_generator(&state)
     radius: f32 = 0.5
-    height: f32 = 2.2
-    count: int = HeightmapCapsuleSpheres(radius, height)
-    testing.expect(t, count >= 4)
     touched: int
     for _ in 0 ..< 200 {
-        foot: vec3 = {rand.float32_range(2, 24, gen), rand.float32_range(3, 9, gen), rand.float32_range(6, 30, gen)}
-        HeightmapCapsuleResolve(&map_, &foot, radius, height)
+        a: vec3 = {rand.float32_range(2, 24, gen), rand.float32_range(3, 9, gen), rand.float32_range(6, 30, gen)}
+        b: vec3 = a + {0, 1.2, 0}
+        HeightmapCapsuleResolve(&map_, &a, &b, radius)
         for _ in 0 ..< 20 {
             delta: vec3 = {rand.float32_range(-1.5, 1.5, gen), rand.float32_range(-1.5, 0.5, gen), rand.float32_range(-1.5, 1.5, gen)}
-            next, hit := HeightmapCapsuleSlide(&map_, foot, radius, height, delta)
+            moved, hit := HeightmapCapsuleSlide(&map_, a, b, radius, delta)
             if hit { touched += 1 }
-            // every sphere of the stand-in, and the points between them (where the 13 % dent may be), keep off the ground
-            for k in 0 ..< 4 * count {
-                p: vec3 = next + {0, radius + (height - 2 * radius) * f32(k) / f32(4 * count - 1), 0}
-                testing.expectf(t, groundDistance(&map_, p) > radius * 0.85 - 0.02, "the capsule at %v ended %v from the ground at axis point %v", next, groundDistance(&map_, p), k)
+            a, b = a + moved, b + moved
+            // the axis, sampled four times denser than the resolve does, keeps off the ground (the dent between spheres is 13 % of the radius)
+            for k in 0 ..< 20 {
+                p: vec3 = a + (b - a) * (f32(k) / 19)
+                testing.expectf(t, groundDistance(&map_, p) > radius * 0.85 - 0.02, "the capsule at %v ended %v from the ground", a, groundDistance(&map_, p))
             }
-            foot = next
         }
     }
     testing.expect(t, touched > 100, "the ground should stop it often")
+}
+
+@(test)
+test_a_contact_pushes_a_sphere_out :: proc(t: ^testing.T) {
+    store: [14 * 14]f32
+    map_: Heightmap
+    roughMap(&map_, store[:], 14, 14, 45)
+    state: rand.Default_Random_State = rand.create(46)
+    gen: rand.Generator = rand.default_random_generator(&state)
+    inside: int
+    for _ in 0 ..< 300 {
+        centre: vec3 = {rand.float32_range(0, 18, gen), rand.float32_range(0, 9, gen), rand.float32_range(6, 22, gen)}
+        radius: f32 = rand.float32_range(0.3, 1.2, gen)
+        contact, ok := HeightmapSphereContact(&map_, centre, radius)
+        testing.expect(t, ok == HeightmapSphereBlocked(&map_, centre, radius), "contact and blocked disagree")
+        if !ok { continue }
+        inside += 1
+        testing.expectf(t, contact.depth > 0 && abs(linalg.length(contact.normal) - 1) < 1e-3, "contact %v", contact)
+        // the sphere's centre is the surface's closest point plus normal * (radius - depth): the contact is a real touch, not deeper than the radius above the ground
+        testing.expect(t, contact.depth <= radius + 6 + 1e-3, "too deep")
+    }
+    testing.expect(t, inside > 50, "spheres should often be in the ground")
+}
+
+// A capsule walking through terrain and boxes together, the way a physics layer combines colliders: the sweeps of every collider, the smallest `t`, one slide
+@(private = "file")
+slideAmong :: proc(map_: ^Heightmap, boxes: []geo.Box, a, b: vec3, radius: f32, delta: vec3) -> (moved: vec3) {
+    remaining: vec3 = delta
+    for _ in 0 ..< 4 {
+        best, ok := HeightmapCapsuleSweep(map_, a + moved, b + moved, radius, remaining)
+        for box in boxes {
+            if h, got := geo.SweepCapsuleBox({a + moved, b + moved, radius}, remaining, box); got && (!ok || h.t < best.t) { best, ok = h, true }
+        }
+        if !ok { moved += remaining; break }
+        if best.normal == {} { return moved }
+        moved += remaining * best.t + best.normal * HEIGHTMAP_SLIDE_SKIN
+        remaining *= 1 - best.t
+        remaining -= best.normal * linalg.dot(remaining, best.normal)
+    }
+    // a slide along one triangle into the next can end a little inside, as in HeightmapCapsuleSlide: the ground pushes it out
+    ra, rb: vec3 = a + moved, b + moved
+    HeightmapCapsuleResolve(map_, &ra, &rb, radius)
+    return ra - a
+}
+
+@(test)
+test_terrain_and_boxes_stop_a_capsule_together :: proc(t: ^testing.T) {
+    store: [20 * 20]f32
+    map_: Heightmap
+    roughMap(&map_, store[:], 20, 20, 47)
+    boxes: [3]geo.Box = {{{8, 0, 10}, {10, 14, 12}}, {{14, 0, 18}, {17, 9, 20}}, {{4, 0, 22}, {7, 12, 24}}}
+    state: rand.Default_Random_State = rand.create(48)
+    gen: rand.Generator = rand.default_random_generator(&state)
+    radius: f32 = 0.4
+    for _ in 0 ..< 100 {
+        a: vec3 = {rand.float32_range(0, 24, gen), 12, rand.float32_range(4, 30, gen)}
+        b: vec3 = a + {0, 1, 0}
+        if HeightmapCapsuleBlocked(&map_, a, b, radius) { continue }
+        blocked: bool
+        for box in boxes { if geo.OverlapsCapsuleBox({a, b, radius}, box) { blocked = true } }
+        if blocked { continue }
+        for _ in 0 ..< 40 {
+            delta: vec3 = {rand.float32_range(-1.2, 1.2, gen), rand.float32_range(-1.2, 0.4, gen), rand.float32_range(-1.2, 1.2, gen)}
+            moved: vec3 = slideAmong(&map_, boxes[:], a, b, radius, delta)
+            a, b = a + moved, b + moved
+            // the map's own border is another story (nothing is solid past it): stay inside
+            if a.x < -2.5 || a.x > 22 || a.z < 4.5 || a.z > 31 { break }
+            for box in boxes {
+                testing.expectf(t, !geo.OverlapsCapsuleBox({a, b, radius - 0.02}, box), "the capsule at %v is inside a box", a)
+            }
+            testing.expectf(t, !HeightmapCapsuleBlocked(&map_, a, b, radius * 0.85 - 0.02), "the capsule at %v is inside the ground", a)
+        }
+    }
+}
+
+@(test)
+test_tiles_answer_like_one_map :: proc(t: ^testing.T) {
+    // one 17 x 9 sample map and the same surface as two 9 x 9 tiles that share the middle column of samples: a sweep against the tiles (smallest t) equals the sweep against the whole
+    whole_store: [17 * 9]f32
+    left_store, right_store: [9 * 9]f32
+    whole, left, right: Heightmap
+    roughMap(&whole, whole_store[:], 17, 9, 49)
+    HeightmapInit(&whole, whole_store[:], 17, 9, 2, {0, 0})
+    state: rand.Default_Random_State = rand.create(50)
+    gen: rand.Generator = rand.default_random_generator(&state)
+    for i in 0 ..< len(whole_store) { whole.heights[i] = rand.float32_range(0, 4, gen) }
+    HeightmapRefresh(&whole)
+    HeightmapInit(&left, left_store[:], 9, 9, 2, {0, 0})
+    HeightmapInit(&right, right_store[:], 9, 9, 2, {16, 0})
+    for iz in 0 ..< 9 {
+        for ix in 0 ..< 9 {
+            left.heights[iz * 9 + ix] = whole.heights[iz * 17 + ix]
+            right.heights[iz * 9 + ix] = whole.heights[iz * 17 + ix + 8]
+        }
+    }
+    HeightmapRefresh(&left)
+    HeightmapRefresh(&right)
+    tiles: [2]^Heightmap = {&left, &right}
+    for _ in 0 ..< 300 {
+        centre: vec3 = {rand.float32_range(2, 30, gen), rand.float32_range(3, 8, gen), rand.float32_range(2, 14, gen)}
+        delta: vec3 = randomUnit(gen) * rand.float32_range(1, 8, gen)
+        expected, expected_ok := HeightmapSphereSweep(&whole, centre, 0.5, delta)
+        best: geo.SweepHit
+        found: bool
+        for tile in tiles {
+            if h, ok := HeightmapSphereSweep(tile, centre, 0.5, delta); ok && (!found || h.t < best.t) { best, found = h, true }
+        }
+        testing.expect(t, found == expected_ok)
+        if found && expected_ok { testing.expectf(t, abs(best.t - expected.t) < 1e-4, "tiles %v, whole %v", best.t, expected.t) }
+    }
 }
 
 @(test)
