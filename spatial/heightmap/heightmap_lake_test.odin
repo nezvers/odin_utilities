@@ -89,3 +89,53 @@ test_a_tributary_joins_the_main_river :: proc(t: ^testing.T) {
     bed: f32 = here.level - here.depth
     testing.expectf(t, abs(HeightmapAt(&map_, int(math.round(here.position.x)), int(math.round(here.position.y))) - bed) < 0.3, "the junction is at the bed: %v", HeightmapAt(&map_, int(math.round(here.position.x)), int(math.round(here.position.y))))
 }
+
+@(test)
+test_a_river_leaves_the_lake_at_its_lowest_rim :: proc(t: ^testing.T) {
+    // a plane that falls toward x = 0 (a little toward z = 0 too, so every sample drains), a lake across it
+    W, D :: 80, 50
+    store: [W * D]f32
+    flow: [W * D]f32
+    drain: [W * D]i32
+    ints: [2 * W * D]i32
+    floats: [W * D]f32
+    map_: Heightmap
+    HeightmapInit(&map_, store[:], W, D, 1)
+    for iz in 0 ..< D { for ix in 0 ..< W { map_.heights[iz * W + ix] = 10 + f32(ix) * 0.2 + f32(iz) * 0.01 } }
+    HeightmapRefresh(&map_)
+    HeightmapFlow(&map_, flow[:], drain[:], ints[:], floats[:])
+    outline: [4][2]f32 = {{30, 15}, {50, 15}, {50, 35}, {30, 35}}
+    lake: HeightmapLake = {points = outline[:], depth = 3, shore = 5, bank = 4}
+    outflow := HeightmapLakeFitLevel(&map_, &lake, 0.5)
+    testing.expectf(t, abs(outflow.x - 30) < 1e-3 && abs(outflow.y - 15) < 1e-3, "the lowest rim is the south west corner: %v", outflow)
+    testing.expect(t, abs(lake.level - (10 + 30 * 0.2 + 15 * 0.01 - 0.5)) < 1e-3)
+    points: [12]HeightmapRiverPoint
+    count := HeightmapRiverFromLake(&map_, &lake, outflow, drain[:], points[:], 6, 2, 4, 4, 0.5)
+    testing.expect(t, count >= 3, "a river runs on")
+    testing.expect(t, points[0].position == outflow && points[0].level == lake.level, "it starts at the outflow with the lake's level")
+    for i in 1 ..< count {
+        testing.expect(t, points[i].level <= points[i - 1].level + 1e-5, "levels never rise")
+        testing.expect(t, points[i].position.x <= points[i - 1].position.x + 1e-4, "it runs downhill")
+    }
+    testing.expect(t, points[count - 1].position.x < 2 || points[count - 1].position.y < 2, "to the border")
+}
+
+@(test)
+test_a_river_can_cross_a_lake :: proc(t: ^testing.T) {
+    outline: [4][2]f32 = {{30, 15}, {50, 15}, {50, 35}, {30, 35}}
+    lake: HeightmapLake = {points = outline[:], level = 8, depth = 3, shore = 5}
+    points: [5]HeightmapRiverPoint = {{{5, 25}, 4, 2, 9.5, 3}, {{20, 25}, 4, 2, 8.5, 3}, {{40, 25}, 4, 2, 8.2, 3}, {{60, 25}, 4, 2, 7.9, 3}, {{75, 25}, 4, 2, 7, 3}}
+    river: HeightmapRiver
+    HeightmapRiverInit(&river, points[:])
+    HeightmapRiverThroughLake(&river, &lake)
+    testing.expect(t, points[2].level == 8 && points[2].depth == 0, "inside the lake the river has the lake's level and no extra depth")
+    testing.expect(t, points[1].level >= 8 && points[0].level >= 8, "upstream stays at least at the lake's level")
+    testing.expect(t, points[3].level <= 8 && points[4].level <= points[3].level, "downstream never above it")
+    for i in 1 ..< 5 { testing.expect(t, points[i].level <= points[i - 1].level) }
+    // no lake on the path changes nothing
+    far: [3][2]f32 = {{200, 200}, {210, 200}, {210, 210}}
+    lake.points = far[:]
+    before := points
+    HeightmapRiverThroughLake(&river, &lake)
+    testing.expect(t, before == points)
+}
