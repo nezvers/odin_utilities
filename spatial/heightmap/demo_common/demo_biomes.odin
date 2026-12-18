@@ -4,7 +4,7 @@ package demo_common
 // A map made with the noise library and asked through the heightmap: elevation, temperature and moisture are three noise fields, the biome of every sample comes from
 // them (water below the sea level, beach, then by temperature and moisture, rock on steep slopes and high ground, snow at the top), and the picture is lit with the normals
 // of `HeightmapNormal`. Drag over the map to lay a line: the profile on the right is `HeightmapHeight` along it, and every point of it is tested for line of sight from an eye
-// at the start with `HeightmapLineOfSight` (green seen, red hidden). Erode runs `HeightmapErode` on the heights. Drop ball lets a ball fall on the map; WASD or the arrows roll it, and
+// at the start with `HeightmapLineOfSight` (green seen, red hidden). Erode runs `HeightmapErode` on the heights and Rain `HeightmapErodeHydraulic` (valleys and silt). Drop ball lets a ball fall on the map; WASD or the arrows roll it, and
 // `HeightmapSphereSlide` keeps it on the ground, up the slopes and along the cliffs.
 
 import "core:fmt"
@@ -242,6 +242,7 @@ drawControls :: proc(ctx: ^kit.Context) {
     if kit.Button(ctx, {x, 474, 140, 28}, "Erode") { erode() }
     if kit.Button(ctx, {x + 150, 474, 150, 28}, "Regenerate") { regenerate = true }
     if kit.Button(ctx, {x + 310, 474, 120, 28}, "Drop ball") { dropBall() }
+    if kit.Button(ctx, {x + 440, 474, 120, 28}, "Rain") { rain() }
 }
 
 // Thermal erosion of the raw heights (the map over `unit` has the cell that makes a slope per cell mean the same as in the world)
@@ -249,6 +250,15 @@ erode :: proc() {
     raw: hm.Heightmap
     hm.HeightmapView(&raw, unit[:], N, N, CELL / vscale)
     hm.HeightmapErode(&raw, scratch[:], 10, 0.9)
+    classify = true
+}
+
+// Hydraulic erosion of the raw heights: 300 000 droplets cut valleys and lay the silt below (each press rains with a new seed, so it goes on carving)
+rain :: proc() {
+    raw: hm.Heightmap
+    hm.HeightmapView(&raw, unit[:], N, N, CELL / vscale)
+    rain_count += 1
+    hm.HeightmapErodeHydraulic(&raw, 300000, u64(seed) * 1000 + u64(rain_count))
     classify = true
 }
 
@@ -281,6 +291,22 @@ rules: []kit.Step = {
 ocean_before: int
 ball_before: f32
 steep_before: f32
+rain_count: int
+unit_sum_before: f64
+unit_copy: [N * N]f32
+
+unitSum :: proc() -> f64 {
+    sum: f64
+    for h in unit { sum += f64(h) }
+    return sum
+}
+
+// How many samples differ from the copy taken before
+changedCount :: proc() -> int {
+    count: int
+    for i in 0 ..< N * N { if abs(unit[i] - unit_copy[i]) > 1e-4 { count += 1 } }
+    return count
+}
 
 oceanShare :: proc() -> int {
     return shares[.DEEP_OCEAN] + shares[.OCEAN]
@@ -309,6 +335,11 @@ script: []kit.Step = {
     kit.Click({750, 488}),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return steepest <= steep_before }, "erosion does not make the slopes steeper"),
+    // rain cuts valleys: the heights change and the earth is the same
+    kit.Check(proc(ctx: ^kit.Context) -> bool { unit_sum_before = unitSum(); unit_copy = unit; return true }, "the heights before the rain"),
+    kit.Click({1240, 488}),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return abs(unitSum() - unit_sum_before) < unit_sum_before * 1e-3 && changedCount() > 2000 }, "rain moves earth and keeps the total"),
     // a ball dropped on the map lands and rolls where the key sends it
     kit.MoveTo({300, 400}),
     kit.Click({1050, 488}),
