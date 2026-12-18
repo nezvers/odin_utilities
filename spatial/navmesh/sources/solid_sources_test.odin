@@ -8,6 +8,7 @@ import bsp "../../bsp3d"
 import grid3 "../../grid_collision3d"
 import grid2 "../../grid_collision2d"
 import qt "../../quadtree"
+import tm "../../../tilemap"
 import octree "../../octree"
 
 // A floor slab 20 x 20 with a wall across the middle that has a gap at one end: a path from one side to the other must go through the gap
@@ -189,4 +190,43 @@ test_solid_cells_become_one_rectangle_per_run :: proc(t: ^testing.T) {
     }
     testing.expect_value(t, lo, f32(11))
     testing.expect_value(t, hi, f32(14))
+}
+
+@(test)
+test_a_tilemap_of_walls_is_the_obstacles :: proc(t: ^testing.T) {
+    // 20 x 10 tiles of 2 m: a wall of tile 3 in column 9 and 10 from row 2 down (the gap is at the top), tile 1 is floor decoration and no obstacle
+    cells: [20 * 10]tm.TileID
+    map_: tm.Tilemap = tm.TilemapInit({0, 0}, {20, 10}, {2, 2}, cells[:])
+    tm.TilemapClear(&map_)
+    for y in 2 ..< 10 {
+        tm.TilemapSetTile(&map_, {9, i32(y)}, 3)
+        tm.TilemapSetTile(&map_, {10, i32(y)}, 3)
+    }
+    tm.TilemapSetTile(&map_, {2, 2}, 1)
+    obstacles: nav.Obstacles2D = nav.Obstacles2DMake(32)
+    defer nav.Obstacles2DFree(obstacles)
+    TilemapObstacles(&map_, nil, proc(user: rawptr, tile: tm.TileID) -> bool { return tile == 3 }, &obstacles)
+    testing.expect_value(t, obstacles.count, 8) // one rectangle per row of the wall
+    low, high := TilemapBounds(&map_)
+    testing.expect_value(t, high, [2]f32{40, 20})
+    // bake the floor of the tilemap with the tilemap's own units: the path goes round the top of the wall
+    storage: nav.NavMeshStorage = nav.NavMeshStorageMake(20000, 100000, 20000)
+    defer nav.NavMeshStorageFree(storage)
+    mesh: nav.NavMesh
+    nav.NavMeshInit(&mesh, storage)
+    scratch: []byte = make([]byte, 16 * 1024 * 1024)
+    defer delete(scratch)
+    config: nav.BakeConfig = nav.BakeConfigDefault()
+    config.cell_size = 0.25
+    config.cell_height = 0.1
+    config.agent_radius = 0.5
+    config.region_min_size = 1
+    testing.expect_value(t, nav.NavMesh2DBake(&mesh, config, low, high, &obstacles, scratch), nav.BakeError.NONE)
+    paths: nav.PathStorage = nav.PathStorageMake(mesh.polygon_count)
+    defer nav.PathStorageFree(paths)
+    out: [32][2]f32
+    buffer: [32][3]f32
+    result: nav.PathResult = nav.NavMeshPath2D(&mesh, &paths, {5, 14}, {35, 14}, out[:], buffer[:])
+    testing.expect_value(t, result.status, nav.PathStatus.FOUND)
+    testing.expect(t, result.length > 34, "round the top of the wall (straight is 30)")
 }
