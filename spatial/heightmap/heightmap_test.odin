@@ -1,0 +1,235 @@
+#+build !js
+package heightmap
+
+import "core:math"
+import "core:math/linalg"
+import "core:math/rand"
+import "core:testing"
+import geo "../geometry3d"
+
+// A rough map: random heights, smoothed a little so slopes are not all needles
+@(private = "file")
+roughMap :: proc(map_: ^Heightmap, store: []f32, width, depth: int, seed: u64) {
+    HeightmapInit(map_, store, width, depth, 1.5, {-4, 3})
+    state: rand.Default_Random_State = rand.create(seed)
+    gen: rand.Generator = rand.default_random_generator(&state)
+    for i in 0 ..< len(map_.heights) { map_.heights[i] = rand.float32_range(0, 6, gen) }
+    HeightmapRefresh(map_)
+}
+
+@(private = "file")
+randomUnit :: proc(gen: rand.Generator) -> vec3 {
+    for {
+        v: vec3 = {rand.float32_range(-1, 1, gen), rand.float32_range(-1, 1, gen), rand.float32_range(-1, 1, gen)}
+        if l := linalg.length(v); l > 0.1 && l <= 1 { return v / l }
+    }
+}
+
+// Every triangle of the map against one ray, the nearest hit
+@(private = "file")
+bruteRay :: proc(map_: ^Heightmap, ray: geo.Ray, max_distance: f32) -> (best: geo.Hit, found: bool) {
+    for iz in 0 ..< map_.depth - 1 {
+        for ix in 0 ..< map_.width - 1 {
+            for triangle in cellTriangles(map_, ix, iz) {
+                if h, ok := geo.RaycastTriangle(ray, triangle, max_distance); ok && (!found || h.t < best.t) { best, found = h, true }
+            }
+        }
+    }
+    return
+}
+
+@(test)
+test_height_is_the_sample_at_a_sample_and_lies_in_the_triangle_plane :: proc(t: ^testing.T) {
+    store: [20 * 15]f32
+    map_: Heightmap
+    roughMap(&map_, store[:], 20, 15, 1)
+    for iz in 0 ..< 15 {
+        for ix in 0 ..< 20 {
+            h, inside := HeightmapHeight(&map_, map_.origin.x + f32(ix) * map_.cell, map_.origin.y + f32(iz) * map_.cell)
+            testing.expect(t, inside)
+            testing.expect(t, abs(h - HeightmapAt(&map_, ix, iz)) < 1e-4)
+        }
+    }
+    state: rand.Default_Random_State = rand.create(2)
+    gen: rand.Generator = rand.default_random_generator(&state)
+    for _ in 0 ..< 500 {
+        x: f32 = rand.float32_range(-4, 24, gen)
+        z: f32 = rand.float32_range(3, 23, gen)
+        h, _ := HeightmapHeight(&map_, x, z)
+        // the surface point and the normal: a nearby point of the same triangle stays in its plane
+        n: vec3 = HeightmapNormal(&map_, x, z)
+        testing.expect(t, abs(linalg.length(n) - 1) < 1e-4 && n.y > 0)
+        h2, _ := HeightmapHeight(&map_, x + 0.01, z)
+        h3, _ := HeightmapHeight(&map_, x, z + 0.01)
+        // inside one triangle the height is linear: the slope seen by the normal is the slope measured
+        same_cell: bool = int((x - map_.origin.x) / map_.cell) == int((x + 0.01 - map_.origin.x) / map_.cell) && int((z - map_.origin.y) / map_.cell) == int((z + 0.01 - map_.origin.y) / map_.cell)
+        // and one triangle: the cell's diagonal is where the two planes meet
+        fx: f32 = (x - map_.origin.x) / map_.cell - math.floor((x - map_.origin.x) / map_.cell)
+        fz: f32 = (z - map_.origin.y) / map_.cell - math.floor((z - map_.origin.y) / map_.cell)
+        if same_cell && abs(fx - fz) > 0.05 && abs(h3 - h) < 5 {
+            testing.expect(t, abs((h2 - h) / 0.01 + n.x / n.y) < 0.2, "slope along x")
+            testing.expect(t, abs((h3 - h) / 0.01 + n.z / n.y) < 0.2, "slope along z")
+        }
+    }
+    _, inside := HeightmapHeight(&map_, 100, 0)
+    testing.expect(t, !inside)
+}
+
+@(test)
+test_ray_casts_agree_with_testing_every_triangle :: proc(t: ^testing.T) {
+    store: [24 * 18]f32
+    map_: Heightmap
+    roughMap(&map_, store[:], 24, 18, 3)
+    state: rand.Default_Random_State = rand.create(4)
+    gen: rand.Generator = rand.default_random_generator(&state)
+    hits: int
+    for _ in 0 ..< 3000 {
+        origin: vec3 = {rand.float32_range(-10, 40, gen), rand.float32_range(-3, 12, gen), rand.float32_range(-8, 36, gen)}
+        ray: geo.Ray = {origin, randomUnit(gen)}
+        limit: f32 = rand.float32_range(1, 80, gen)
+        got, ok := HeightmapRaycast(&map_, ray, limit)
+        want, found := bruteRay(&map_, ray, limit)
+        // a ray that only grazes an edge may be called either way
+        if ok != found {
+            near_edge: bool = (ok && abs(got.t) >= 0) || (found && abs(want.t) >= 0)
+            testing.expectf(t, near_edge && graze(&map_, ray, got, want, ok), "ray %v: raycast %v, every triangle %v", ray, ok, found)
+            continue
+        }
+        if ok {
+            hits += 1
+            testing.expectf(t, abs(got.t - want.t) < 1e-3, "ray %v: t %v against %v", ray, got.t, want.t)
+            testing.expect(t, got.normal.y > 0)
+        }
+    }
+    testing.expect(t, hits > 300, "the rays should hit the map often enough to mean something")
+}
+
+// A disagreement is allowed only when the one hit that exists is within a hair of the end of its distance or of an edge: measured by the surface height there
+@(private = "file")
+graze :: proc(map_: ^Heightmap, ray: geo.Ray, got, want: geo.Hit, got_ok: bool) -> bool {
+    hit: geo.Hit = got if got_ok else want
+    return hit.t < 1e-2 || hit.t > 0 && hit.point.y >= map_.low - 1e-2 && hit.point.y <= map_.high + 1e-2 && onCellEdge(map_, hit.point)
+}
+
+@(private = "file")
+onCellEdge :: proc(map_: ^Heightmap, p: vec3) -> bool {
+    gx: f32 = (p.x - map_.origin.x) / map_.cell
+    gz: f32 = (p.z - map_.origin.y) / map_.cell
+    fx, fz: f32 = gx - math.floor(gx), gz - math.floor(gz)
+    return fx < 1e-3 || fx > 1 - 1e-3 || fz < 1e-3 || fz > 1 - 1e-3 || abs(fx - fz) < 1e-3
+}
+
+@(test)
+test_a_ray_straight_down_hits_the_height_at_that_point :: proc(t: ^testing.T) {
+    store: [16 * 16]f32
+    map_: Heightmap
+    roughMap(&map_, store[:], 16, 16, 5)
+    state: rand.Default_Random_State = rand.create(6)
+    gen: rand.Generator = rand.default_random_generator(&state)
+    for _ in 0 ..< 400 {
+        x: f32 = rand.float32_range(-3.9, 17.9, gen)
+        z: f32 = rand.float32_range(3.1, 24.9, gen)
+        h, _ := HeightmapHeight(&map_, x, z)
+        down, ok := HeightmapRaycast(&map_, {{x, 50, z}, {0, -1, 0}})
+        testing.expect(t, ok)
+        testing.expectf(t, abs(down.point.y - h) < 1e-3, "down at (%v, %v): %v, height %v", x, z, down.point.y, h)
+        up, up_ok := HeightmapRaycast(&map_, {{x, -50, z}, {0, 1, 0}})
+        testing.expect(t, up_ok && abs(up.point.y - h) < 1e-3 && up.normal.y > 0)
+    }
+    // off the map's footprint a vertical ray misses
+    _, ok := HeightmapRaycast(&map_, {{100, 50, 0}, {0, -1, 0}})
+    testing.expect(t, !ok)
+}
+
+@(test)
+test_line_of_sight_agrees_with_testing_every_triangle :: proc(t: ^testing.T) {
+    store: [20 * 20]f32
+    map_: Heightmap
+    roughMap(&map_, store[:], 20, 20, 7)
+    state: rand.Default_Random_State = rand.create(8)
+    gen: rand.Generator = rand.default_random_generator(&state)
+    clear, blocked: int
+    for _ in 0 ..< 1500 {
+        a: vec3 = {rand.float32_range(-4, 24, gen), rand.float32_range(0, 9, gen), rand.float32_range(3, 31, gen)}
+        b: vec3 = {rand.float32_range(-4, 24, gen), rand.float32_range(0, 9, gen), rand.float32_range(3, 31, gen)}
+        length: f32 = linalg.length(b - a)
+        _, found := bruteRay(&map_, geo.RayMake(a, b), length * (1 - 1e-5))
+        see: bool = HeightmapLineOfSight(&map_, a, b)
+        if see == !found { if see { clear += 1 } else { blocked += 1 } } else {
+            // only a grazing line may differ
+            testing.expectf(t, false, "line of sight %v from %v to %v, every triangle blocked: %v", see, a, b, found)
+        }
+    }
+    testing.expect(t, clear > 100 && blocked > 100, "both answers should happen")
+}
+
+@(test)
+test_a_resolved_sphere_does_not_dip_into_the_surface :: proc(t: ^testing.T) {
+    store: [14 * 14]f32
+    map_: Heightmap
+    roughMap(&map_, store[:], 14, 14, 9)
+    state: rand.Default_Random_State = rand.create(10)
+    gen: rand.Generator = rand.default_random_generator(&state)
+    moved_count: int
+    for _ in 0 ..< 600 {
+        centre: vec3 = {rand.float32_range(-2, 15, gen), rand.float32_range(1, 8, gen), rand.float32_range(5, 21, gen)}
+        radius: f32 = rand.float32_range(0.3, 1.5, gen)
+        if HeightmapResolveSphere(&map_, &centre, radius) { moved_count += 1 }
+        // the distance to the nearest triangle of the whole map
+        nearest: f32 = math.F32_MAX
+        for iz in 0 ..< 13 {
+            for ix in 0 ..< 13 {
+                for triangle in cellTriangles(&map_, ix, iz) {
+                    nearest = min(nearest, linalg.length(centre - geo.ClosestTrianglePoint(triangle, centre)))
+                }
+            }
+        }
+        testing.expectf(t, nearest > radius - 0.05, "the sphere at %v with radius %v is %v from the surface", centre, radius, nearest)
+    }
+    testing.expect(t, moved_count > 50)
+}
+
+@(test)
+test_erosion_keeps_the_total_and_lowers_the_steepest_slope :: proc(t: ^testing.T) {
+    store, scratch: [32 * 32]f32
+    map_: Heightmap
+    roughMap(&map_, store[:], 32, 32, 11)
+    before: f32
+    steepest := proc(map_: ^Heightmap) -> f32 {
+        worst: f32
+        for iz in 0 ..< map_.depth {
+            for ix in 0 ..< map_.width - 1 { worst = max(worst, abs(HeightmapAt(map_, ix + 1, iz) - HeightmapAt(map_, ix, iz))) }
+        }
+        return worst
+    }
+    sum_before: f32
+    for h in map_.heights { sum_before += h }
+    before = steepest(&map_)
+    HeightmapErode(&map_, scratch[:], 30, 0.3)
+    sum_after: f32
+    for h in map_.heights { sum_after += h }
+    testing.expectf(t, abs(sum_after - sum_before) < 0.5, "total height %v became %v", sum_before, sum_after)
+    testing.expectf(t, steepest(&map_) < before * 0.6, "steepest step %v became %v", before, steepest(&map_))
+    testing.expect(t, map_.high - map_.low < 6)
+}
+
+@(test)
+test_region_bounds_hold_every_surface_point :: proc(t: ^testing.T) {
+    store: [18 * 18]f32
+    map_: Heightmap
+    roughMap(&map_, store[:], 18, 18, 12)
+    state: rand.Default_Random_State = rand.create(13)
+    gen: rand.Generator = rand.default_random_generator(&state)
+    for _ in 0 ..< 200 {
+        x0: f32 = rand.float32_range(-4, 18, gen)
+        z0: f32 = rand.float32_range(3, 25, gen)
+        x1, z1: f32 = x0 + rand.float32_range(0.1, 6, gen), z0 + rand.float32_range(0.1, 6, gen)
+        low, high := HeightmapRegionBounds(&map_, {x0, z0}, {x1, z1})
+        for _ in 0 ..< 20 {
+            h, _ := HeightmapHeight(&map_, rand.float32_range(x0, x1, gen), rand.float32_range(z0, z1, gen))
+            testing.expect(t, h >= low - 1e-4 && h <= high + 1e-4)
+        }
+    }
+    HeightmapRange(&map_, 2, 5)
+    testing.expect(t, abs(map_.low - 2) < 1e-5 && abs(map_.high - 5) < 1e-5)
+}
