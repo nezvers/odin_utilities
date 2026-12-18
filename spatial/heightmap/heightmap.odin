@@ -230,7 +230,7 @@ HeightmapSetBlocks :: proc(map_: ^Heightmap, storage: []f32, block_cells: int = 
     buildBlocks(map_)
 }
 
-@(private = "file")
+@(private = "package")
 blocksAcross :: proc(samples, block_cells: int) -> int {
     return (samples - 1 + block_cells - 1) / block_cells
 }

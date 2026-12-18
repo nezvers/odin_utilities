@@ -14,6 +14,7 @@ import "core:fmt"
 import "core:math"
 import kit "../../../demo_kit"
 import hm ".."
+import geo "../../geometry3d"
 
 @(private="package")
 demo_fly: kit.Demo = {
@@ -369,6 +370,11 @@ emitTriangle :: proc(ctx: ^kit.Context, tri: [3]View, focal: f32) {
     }
 }
 
+// The view as a frustum of geometry3d (the same type the octree culls with): the cells of a level outside it are not projected into triangles at all
+view_frustum: geo.Frustum
+cells_culled: int
+cells_kept: int
+
 drawLevel :: proc(ctx: ^kit.Context, level: int, b: Basis, focal: f32) {
     window: Level = levelWindow(level)
     projectLevel(level, window, b)
@@ -380,6 +386,15 @@ drawLevel :: proc(ctx: ^kit.Context, level: int, b: Basis, focal: f32) {
         gz: int = order(a, camera_z, window.cells_z)
         for c in 0 ..< window.cells_x {
             gx: int = order(c, camera_x, window.cells_x)
+            // the box of the cell as drawn: the four samples of its corners (a coarse level draws the stride's triangles, not the fine surface)
+            ix, iz: int = window.x0 + gx * stride, window.z0 + gz * stride
+            low: f32 = min(store[iz * N + ix], store[iz * N + ix + stride], store[(iz + stride) * N + ix], store[(iz + stride) * N + ix + stride])
+            high: f32 = max(store[iz * N + ix], store[iz * N + ix + stride], store[(iz + stride) * N + ix], store[(iz + stride) * N + ix + stride])
+            if !geo.OverlapsFrustumBox(view_frustum, {{f32(ix) * CELL, low, f32(iz) * CELL}, {f32(ix + stride) * CELL, high, f32(iz + stride) * CELL}}) {
+                cells_culled += 1
+                continue
+            }
+            cells_kept += 1
             p00: View = grid[gz * GRID + gx]
             p10: View = grid[gz * GRID + gx + 1]
             p01: View = grid[(gz + 1) * GRID + gx]
@@ -476,6 +491,8 @@ update :: proc(ctx: ^kit.Context) {
 draw :: proc(ctx: ^kit.Context) {
     drawSky(ctx)
     b: Basis = basis()
+    view_frustum = geo.FrustumFromCamera(eye, b.forward, b.up, fov * math.PI / 180, SCREEN.x / SCREEN.y, NEAR, 1e6)
+    cells_culled, cells_kept = 0, 0
     drawGround(ctx, b)
     if mode == .WALK { drawWalker(ctx, b) }
     if pick_valid { drawPick(ctx, b) }
@@ -556,6 +573,7 @@ start_foot: [3]f32
 script: []kit.Step = {
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return triangles > 5000 }, "the ground is drawn"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return cells_culled > cells_kept / 4 && cells_kept > 1000 }, "cells outside the view are culled with the frustum"),
     // flying forward
     kit.Check(proc(ctx: ^kit.Context) -> bool { start_z = position.z; return true }, "z before"),
     kit.Hold(.W, 50),
