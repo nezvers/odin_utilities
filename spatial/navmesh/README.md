@@ -1,0 +1,35 @@
+# navmesh
+
+## Build and run
+
+Run from this folder (`cd spatial/navmesh`); the commands for checking the whole repository are in the root [README](../../README.md).
+
+```sh
+odin test . -strict-style -vet              # tests
+```
+
+A navigation mesh in the way Godot has it (NavigationMesh, the path queries of NavigationServer), for every piece of [spatial](../README.md): convex polygons an agent can stand on, joined along shared edges, with the path search, the nearest point, the height and a ray along the surface. Nothing is allocated: you give the arrays. It imports only [geometry3d](../geometry3d/README.md); the baker that makes a mesh out of the geometry of the other pieces and the editor tools are planned, see [TODO.md](TODO.md).
+
+```odin
+storage := navmesh.NavMeshStorageMake(max_vertices, max_corners, max_polygons)   // once, at setup
+mesh: navmesh.NavMesh
+navmesh.NavMeshInit(&mesh, storage)
+navmesh.NavMeshAddPolygon(&mesh, {a, b, c, d})      // convex, any winding, vertices are welded
+navmesh.NavMeshLink(&mesh)                          // polygons that share an edge become neighbours
+
+paths := navmesh.PathStorageMake(mesh.polygon_count)
+out: [64]navmesh.vec3
+result := navmesh.NavMeshPath(&mesh, &paths, from, to, out[:])    // result.status FOUND, PARTIAL (nearest reachable), NO_START or FULL
+near := navmesh.NavMeshClosestPoint(&mesh, point)                  // point, polygon, distance
+hit := navmesh.NavMeshRaycast(&mesh, near.polygon, near.point, target)   // walk the surface until the mesh ends
+```
+
+| | |
+|---|---|
+| `NavMeshPath` | A* over polygons, then Godot's three postprocess modes: `CORRIDOR_FUNNEL` (shortest path inside the corridor), `EDGE_CENTERED`, `NONE`; layers mask |
+| `NavMeshClosestPoint`, `NavMeshFindPolygon`, `NavMeshHeightAt` | nearest point; the polygon under a point by height (several floors); the surface height |
+| `NavMeshRaycast` | line of walk over the surface: how far a straight walk gets, with the border edge and its normal |
+| `NavMeshRandomPoint` | a random point (by surface or by polygon), from numbers you supply |
+| `Source`, `TriangleSink` | how a collision library hands triangles to a baker (the interface the adapters implement) |
+
+Known limits: queries are linear in the polygon count (with a box reject per polygon); polygons must be convex; two meshes cannot be searched together yet.
