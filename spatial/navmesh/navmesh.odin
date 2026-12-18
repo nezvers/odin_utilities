@@ -66,6 +66,9 @@ NavMesh :: struct {
     joint_count:    int, // sorted by polygon after NavMeshLinkJoints
     // Optional costs per region (index = Polygon.region); without them every polygon uses travel_cost and enter_cost above
     regions:        []NavRegion,
+    // Optional acceleration (`NavMeshGridBuild`); used while its revision is the mesh's
+    grid:           ^NavGrid,
+    revision:       u32, // counts changes of the polygons
 }
 
 // What Godot's NavigationRegion has: the walk inside it costs `travel_cost` per metre, stepping onto it from another region `enter_cost` once
@@ -133,6 +136,7 @@ NavMeshClear :: proc(mesh: ^NavMesh) {
     mesh.vertex_count = 0
     mesh.corner_count = 0
     mesh.polygon_count = 0
+    mesh.revision += 1
     mesh.link_count = 0
     mesh.bridge_count = 0
     mesh.joint_count = 0
@@ -206,6 +210,7 @@ NavMeshAddPolygon :: proc(mesh: ^NavMesh, points: []vec3, layers: u32 = 1, regio
     mesh.corner_count += count
     mesh.polygons[mesh.polygon_count] = poly
     mesh.polygon_count += 1
+    mesh.revision += 1
     return mesh.polygon_count - 1
 }
 
