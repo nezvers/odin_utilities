@@ -536,23 +536,51 @@ HeightmapSphereSweep :: proc(map_: ^Heightmap, centre: vec3, radius: f32, delta:
     z1: int = clamp(int(math.floor((high.y - map_.origin.y) / map_.cell)), 0, map_.depth - 2)
     // the cells the box covers, skipped when they lie entirely below the lowest point of the sphere's path
     path_low: f32 = min(centre.y, centre.y + delta.y) - radius
-    for iz in z0 ..= z1 {
-        for ix in x0 ..= x1 {
-            h00, h10, h01, h11 := corners(map_, ix, iz)
-            if path_low > max(h00, h10, h01, h11) { continue }
-            solids, solid_count := cellSolids(map_, ix, iz)
-            for triangle in solids[:solid_count] {
-                // computed around the sphere's start: the sweep squares distances, and at a few kilometres from the origin a float cannot hold them (a hit was missed at x = 2000)
-                local: geo.Triangle = {triangle.a - centre, triangle.b - centre, triangle.c - centre}
-                if h, got := geo.SweepSphereTriangle({{}, radius}, delta, local); got && (!ok || h.t < hit.t) {
-                    hit, ok = h, true
-                    hit.point += centre
+    // block by block: a block the swept shape cannot reach is passed over whole (without blocks the whole range is one block)
+    size, bx0, bx1, bz0, bz1 := sweepBlocks(map_, x0, x1, z0, z1)
+    for bz in bz0 ..= bz1 {
+        for bx in bx0 ..= bx1 {
+            if blockMissed(map_, bx, bz, centre, radius, delta) { continue }
+            for iz in max(z0, bz * size) ..= min(z1, bz * size + size - 1) {
+                for ix in max(x0, bx * size) ..= min(x1, bx * size + size - 1) {
+                    h00, h10, h01, h11 := corners(map_, ix, iz)
+                    if path_low > max(h00, h10, h01, h11) { continue }
+                    solids, solid_count := cellSolids(map_, ix, iz)
+                    for triangle in solids[:solid_count] {
+                        // computed around the sphere's start: the sweep squares distances, and at a few kilometres from the origin a float cannot hold them (a hit was missed at x = 2000)
+                        local: geo.Triangle = {triangle.a - centre, triangle.b - centre, triangle.c - centre}
+                        if h, got := geo.SweepSphereTriangle({{}, radius}, delta, local); got && (!ok || h.t < hit.t) {
+                            hit, ok = h, true
+                            hit.point += centre
+                        }
+                    }
                 }
             }
         }
     }
     if ok && hit.normal.y < 0 { hit.normal = -hit.normal }
     return
+}
+
+// The blocks of the cell range (x0 .. x1, z0 .. z1): their size in cells and the range of block indices. Without blocks the whole range is one block.
+@(private = "package")
+sweepBlocks :: proc(map_: ^Heightmap, x0, x1, z0, z1: int) -> (size, bx0, bx1, bz0, bz1: int) {
+    if map_.blocks == nil { return max(map_.width, map_.depth), 0, 0, 0, 0 }
+    size = map_.block_cells
+    return size, x0 / size, x1 / size, z0 / size, z1 / size
+}
+
+// Can a shape that stays within `reach` of `centre` while it moves by `delta` not touch anything of block (bx, bz)? Always false without blocks. Worked around `centre`, like the
+// sweeps (floats far from the origin).
+@(private = "package")
+blockMissed :: proc(map_: ^Heightmap, bx, bz: int, centre: vec3, reach: f32, delta: vec3) -> bool {
+    if map_.blocks == nil { return false }
+    across: int = blocksAcross(map_.width, map_.block_cells)
+    rim: f32 = map_.rim_depth if map_.holes != nil else 0
+    side: f32 = f32(map_.block_cells) * map_.cell
+    low: vec3 = {map_.origin.x + f32(bx) * side - centre.x, map_.blocks[2 * (bz * across + bx)] - rim - centre.y, map_.origin.y + f32(bz) * side - centre.z}
+    high: vec3 = {low.x + side, map_.blocks[2 * (bz * across + bx) + 1] - centre.y, low.z + side}
+    return !geo.OverlapsCapsuleBox({{}, delta, reach + 1e-2}, {low - 1e-3, high + 1e-3})
 }
 
 // How far a slide keeps off the surface it touched, so the next sweep does not start in contact
