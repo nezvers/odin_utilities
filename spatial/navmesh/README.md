@@ -6,7 +6,7 @@ Run from this folder (`cd spatial/navmesh`); the commands for checking the whole
 
 ```sh
 odin test . -strict-style -vet              # tests
-odin run demo_raylib                        # the demos: bake, agents (demo_karl2d for Karl2D)
+odin run demo_raylib                        # the demos: bake, agents, editor (demo_karl2d for Karl2D)
 ```
 
 A navigation mesh in the way Godot has it (NavigationMesh, the path queries of NavigationServer), for every piece of [spatial](../README.md): convex polygons an agent can stand on, joined along shared edges, with the path search, the nearest point, the height and a ray along the surface. Nothing is allocated: you give the arrays. It imports only [geometry3d](../geometry3d/README.md); `NavMeshBake` makes a mesh out of triangles (a port of Recast as Godot uses it, with the detail mesh); `navmesh/sources` has the adapters (`HeightmapSource`, `BspSource` (also for a `csg3d` result), `GridSource`, `OctreeSource`, `SinkAddBox` for solid boxes: `NavMeshBakeSource(mesh, config, HeightmapSource(&map), box, ...)`); the editor tools are planned, see [TODO.md](TODO.md).
@@ -32,6 +32,7 @@ hit := navmesh.NavMeshRaycast(&mesh, near.polygon, near.point, target)   // walk
 | `NavMeshRaycast` | line of walk over the surface: how far a straight walk gets, with the border edge and its normal |
 | `NavMeshRandomPoint` | a random point (by surface or by polygon), from numbers you supply |
 | `NavMeshAppend`, `NavMeshLinkAll`, `NavMeshRemoveRegion` | the map: regions (a baked tile, a placed piece) added to one mesh, joined by shared vertices and by edges within a margin (Godot's `edge_connection_margin`), costs per region (`NavMesh.regions`) |
+| `navmesh/kit`: `DrawNavMesh`, `DrawPath`, `View`, `OutlineEditor`, `OutlineHull` | the editor tools over the demo kit: gizmos for polygons, borders, joints and a path; an outline editor (click adds a point, drag moves, right click deletes) and the convex hull a baker obstruction needs |
 | `Agent`, `AgentNextPosition` | the follower of Godot's NavigationAgent: target, path_desired_distance, target_desired_distance, path_max_distance (asks again when pushed off), layers; the path lives in your buffer |
 | `AvoidAgent`, `AvoidanceStep` | RVO2 avoidance in the ground plane (neighbour distance, max neighbours, time horizon, avoidance layers and mask): preferred velocity in, safe velocity out; `max_speed` 0 makes a standing obstacle; `AvoidanceNudge` breaks perfect symmetry |
 | `AvoidWall`, `AvoidanceWallsFromMesh`, `AvoidanceWallsFromPolygon` | static walls as hard lines of the avoidance (set `AvoidStorage.walls`): the border of a mesh, or the outline of an obstacle like Godot's NavigationObstacle vertices; agents slide along them |
