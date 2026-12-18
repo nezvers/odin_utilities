@@ -233,3 +233,78 @@ test_region_bounds_hold_every_surface_point :: proc(t: ^testing.T) {
     HeightmapRange(&map_, 2, 5)
     testing.expect(t, abs(map_.low - 2) < 1e-5 && abs(map_.high - 5) < 1e-5)
 }
+
+// The distance from a point to the nearest triangle of the whole map
+@(private = "file")
+groundDistance :: proc(map_: ^Heightmap, p: vec3) -> f32 {
+    nearest: f32 = math.F32_MAX
+    for iz in 0 ..< map_.depth - 1 {
+        for ix in 0 ..< map_.width - 1 {
+            for triangle in cellTriangles(map_, ix, iz) { nearest = min(nearest, linalg.length(p - geo.ClosestTrianglePoint(triangle, p))) }
+        }
+    }
+    return nearest
+}
+
+@(test)
+test_sphere_sweeps_agree_with_stepping_the_move :: proc(t: ^testing.T) {
+    store: [14 * 14]f32
+    map_: Heightmap
+    roughMap(&map_, store[:], 14, 14, 21)
+    state: rand.Default_Random_State = rand.create(22)
+    gen: rand.Generator = rand.default_random_generator(&state)
+    hits, misses: int
+    for _ in 0 ..< 400 {
+        centre: vec3 = {rand.float32_range(0, 18, gen), rand.float32_range(2, 9, gen), rand.float32_range(6, 22, gen)}
+        radius: f32 = rand.float32_range(0.3, 1.2, gen)
+        HeightmapResolveSphere(&map_, &centre, radius)
+        // a start in contact is a different question (the slide test): here there is room between the sphere and the ground
+        centre.y += 0.02
+        if groundDistance(&map_, centre) < radius + 5e-3 { continue }
+        delta: vec3 = randomUnit(gen) * rand.float32_range(0.5, 6, gen)
+        hit, ok := HeightmapSphereSweep(&map_, centre, radius, delta)
+        // step the move: the first step that dips in the ground
+        STEPS :: 1500
+        first: int = STEPS + 1
+        for k in 0 ..= STEPS {
+            if groundDistance(&map_, centre + delta * (f32(k) / STEPS)) < radius - 2e-3 { first = k; break }
+        }
+        stepped: f32 = f32(first) / STEPS
+        if ok {
+            hits += 1
+            // the sphere at the hit touches: its distance to the ground is its radius (exact, not stepped)
+            at_hit: f32 = groundDistance(&map_, centre + delta * hit.t)
+            testing.expectf(t, abs(at_hit - radius) < 5e-3, "the sphere at the hit %v is %v from the ground, radius %v", hit.t, at_hit, radius)
+            // the touch is never after the first step that dips in (stepping notices later, much later when the path grazes the ground, or never)
+            testing.expectf(t, first > STEPS || hit.t <= stepped + 1e-3, "hit at %v, stepping dipped in at %v", hit.t, stepped)
+            testing.expect(t, hit.normal.y > 0 || hit.normal == {})
+        } else {
+            misses += 1
+            testing.expectf(t, first > STEPS, "no hit, stepping dipped in at %v (centre %v, radius %v, delta %v)", stepped, centre, radius, delta)
+        }
+    }
+    testing.expect(t, hits > 30 && misses > 30, "both answers should happen")
+}
+
+@(test)
+test_a_slide_over_the_ground_never_ends_inside_it :: proc(t: ^testing.T) {
+    store: [20 * 20]f32
+    map_: Heightmap
+    roughMap(&map_, store[:], 20, 20, 23)
+    state: rand.Default_Random_State = rand.create(24)
+    gen: rand.Generator = rand.default_random_generator(&state)
+    touched: int
+    for _ in 0 ..< 300 {
+        centre: vec3 = {rand.float32_range(2, 24, gen), rand.float32_range(3, 9, gen), rand.float32_range(6, 30, gen)}
+        radius: f32 = rand.float32_range(0.3, 1.0, gen)
+        HeightmapResolveSphere(&map_, &centre, radius)
+        for _ in 0 ..< 20 {
+            delta: vec3 = {rand.float32_range(-1.5, 1.5, gen), rand.float32_range(-1.5, 0.5, gen), rand.float32_range(-1.5, 1.5, gen)}
+            next, hit := HeightmapSphereSlide(&map_, centre, radius, delta)
+            if hit { touched += 1 }
+            testing.expectf(t, groundDistance(&map_, next) > radius - 0.02, "the slide from %v by %v ended %v from the ground (radius %v)", centre, delta, groundDistance(&map_, next), radius)
+            centre = next
+        }
+    }
+    testing.expect(t, touched > 200, "the slides should meet the ground")
+}
