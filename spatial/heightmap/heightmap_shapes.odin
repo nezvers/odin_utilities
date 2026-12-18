@@ -216,7 +216,9 @@ HeightmapCapsuleSweep :: proc(map_: ^Heightmap, a, b: vec3, radius: f32, delta: 
         for bx in bx0 ..= bx1 {
             if blockMissed(map_, bx, bz, (a + b) * 0.5, linalg.length(b - a) * 0.5 + radius, delta) { continue }
             for iz in max(z0, bz * size) ..= min(z1, bz * size + size - 1) {
-                for ix in max(x0, bx * size) ..= min(x1, bx * size + size - 1) {
+                span_low, span_high, reached := rowSpan(map_, iz, (a + b) * 0.5, linalg.length(b - a) * 0.5 + radius, delta)
+                if !reached { continue }
+                for ix in max(x0, bx * size, span_low) ..= min(x1, bx * size + size - 1, span_high) {
                     h00, h10, h01, h11 := corners(map_, ix, iz)
                     if bounds.min.y > max(h00, h10, h01, h11) { continue }
                     solids, solid_count := cellSolids(map_, ix, iz)
@@ -251,7 +253,9 @@ HeightmapBoxSweep :: proc(map_: ^Heightmap, box: geo.Obb, delta: vec3) -> (hit: 
         for bx in bx0 ..= bx1 {
             if blockMissed(map_, bx, bz, box.centre, linalg.length(box.half), delta) { continue }
             for iz in max(z0, bz * size) ..= min(z1, bz * size + size - 1) {
-                for ix in max(x0, bx * size) ..= min(x1, bx * size + size - 1) {
+                span_low, span_high, reached := rowSpan(map_, iz, box.centre, linalg.length(box.half), delta)
+                if !reached { continue }
+                for ix in max(x0, bx * size, span_low) ..= min(x1, bx * size + size - 1, span_high) {
                     h00, h10, h01, h11 := corners(map_, ix, iz)
                     if bounds.min.y > max(h00, h10, h01, h11) { continue }
                     solids, solid_count := cellSolids(map_, ix, iz)
