@@ -4,7 +4,7 @@ package demo_common
 // A map made with the noise library and asked through the heightmap: elevation, temperature and moisture are three noise fields, the biome of every sample comes from
 // them (water below the sea level, beach, then by temperature and moisture, rock on steep slopes and high ground, snow at the top), and the picture is lit with the normals
 // of `HeightmapNormal`. Drag over the map to lay a line: the profile on the right is `HeightmapHeight` along it, and every point of it is tested for line of sight from an eye
-// at the start with `HeightmapLineOfSight` (green seen, red hidden). Erode runs `HeightmapErode` on the heights and Rain `HeightmapErodeHydraulic` (valleys and silt). Drop ball lets a ball fall on the map; WASD or the arrows roll it, and
+// at the start with `HeightmapLineOfSight` (green seen, red hidden). Erode runs `HeightmapErode` on the heights and Rain `HeightmapErodeHydraulic` (valleys and silt). Rivers are drawn where `HeightmapFlow` gathers the water of 60 samples or more (the readout gives the catchment as "water"). Drop ball lets a ball fall on the map; WASD or the arrows roll it, and
 // `HeightmapSphereSlide` keeps it on the ground, up the slopes and along the cliffs.
 
 import "core:fmt"
@@ -226,9 +226,9 @@ drawReadout :: proc(ctx: ^kit.Context) {
     i: int = iz * N + ix
     kit.DrawText(ctx, fmt.tprintf("%s   height %.1f   slope %.0f deg", BIOME_NAMES[biome[i]], hover_height, hover_slope * 180 / math.PI), {PROFILE.x, y}, 16, kit.BLACK)
     if has_ball {
-        kit.DrawText(ctx, fmt.tprintf("ball %.1f above the ground, %s", ball.y - BALL_RADIUS - groundUnder(ball), "rolling" if ball_on_ground else "falling"), {PROFILE.x + 300, y + 20}, 16, kit.BLACK)
+        kit.DrawText(ctx, fmt.tprintf("ball %.0f m up, %s", ball.y - BALL_RADIUS - groundUnder(ball), "rolling" if ball_on_ground else "falling"), {PROFILE.x + 330, y}, 16, kit.BLACK)
     }
-    kit.DrawText(ctx, fmt.tprintf("temperature %.2f   moisture %.2f", clamp(temperature[i] + warmth, 0, 1), clamp(moisture[i] + wetness, 0, 1)), {PROFILE.x, y + 20}, 16, kit.BLACK)
+    kit.DrawText(ctx, fmt.tprintf("temperature %.2f   moisture %.2f   water %.0f", clamp(temperature[i] + warmth, 0, 1), clamp(moisture[i] + wetness, 0, 1), flow[i] / (CELL * CELL)), {PROFILE.x, y + 20}, 16, kit.BLACK)
 }
 
 drawControls :: proc(ctx: ^kit.Context) {

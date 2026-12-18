@@ -8,7 +8,7 @@ import "core:testing"
 import geo "../geometry3d"
 
 // A rough map: random heights, smoothed a little so slopes are not all needles
-@(private = "file")
+@(private = "package")
 roughMap :: proc(map_: ^Heightmap, store: []f32, width, depth: int, seed: u64) {
     HeightmapInit(map_, store, width, depth, 1.5, {-4, 3})
     state: rand.Default_Random_State = rand.create(seed)
