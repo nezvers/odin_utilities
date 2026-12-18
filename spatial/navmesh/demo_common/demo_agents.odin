@@ -47,6 +47,7 @@ buffers: [COUNT][64][3]f32
 crowd: [COUNT]nav.AvoidAgent
 heights_y: [COUNT]f32
 avoid_storage: nav.AvoidStorage
+wall_buffer: []nav.AvoidWall // the mesh border: agents slide along it
 avoidance_on: bool
 max_speed: f32
 target: [2]f32
@@ -87,7 +88,8 @@ init :: proc(ctx: ^kit.Context) {
     storage = nav.NavMeshStorageMake(40000, 200000, 40000)
     nav.NavMeshInit(&mesh, storage)
     paths = nav.PathStorageMake(40000)
-    avoid_storage = nav.AvoidStorageMake(10)
+    avoid_storage = nav.AvoidStorageMake(10, 8)
+    wall_buffer = make([]nav.AvoidWall, 4000)
     config: nav.BakeConfig = nav.BakeConfigDefault()
     config.cell_size = 0.25
     config.cell_height = 0.1
@@ -104,6 +106,8 @@ init :: proc(ctx: ^kit.Context) {
     nav.NavMeshBakeSource(&mesh, config, source, source.bounds, triangles, nil, scratch)
     delete(triangles)
     delete(scratch)
+    wall_count, _ := nav.AvoidanceWallsFromMesh(&mesh, wall_buffer)
+    avoid_storage.walls = wall_buffer[:wall_count]
 
     avoided_frames = 0
     avoidance_on, max_speed, has_target, deepest_overlap, frame = true, 3, false, 0, 0
@@ -126,6 +130,7 @@ finit :: proc(ctx: ^kit.Context) {
     nav.NavMeshStorageFree(storage)
     nav.PathStorageFree(paths)
     nav.AvoidStorageFree(avoid_storage)
+    delete(wall_buffer)
 }
 
 worldOf :: proc(screen: kit.Vec2) -> [2]f32 {
@@ -256,7 +261,7 @@ rules: []kit.Step = {
         }
         return true
     }, "the agents stay on the mesh"),
-    kit.Always(proc(ctx: ^kit.Context) -> bool { return avoided_frames < 240 || deepest_overlap < 0.7 }, "with avoidance they never end up on top of each other (a wall can still pin one)"),
+    kit.Always(proc(ctx: ^kit.Context) -> bool { return avoided_frames < 240 || deepest_overlap < 0.5 }, "with avoidance they do not walk into each other"),
 }
 
 script: []kit.Step = {
