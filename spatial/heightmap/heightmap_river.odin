@@ -239,3 +239,18 @@ HeightmapRiverWater :: proc(map_: ^Heightmap, river: ^HeightmapRiver, x, z: f32)
     }
     return info, true
 }
+
+// Ends a tributary on another river: the last point of `river` moves to the closest place of `main`'s path and takes its width, depth, level and bank there, so the two beds meet
+// without a step; the points before it are raised where they would lie below that level (water does not run uphill). Call it after `HeightmapRiverFitLevels` of both and before
+// carving. Returns the `t` of `main` it joined at.
+HeightmapRiverJoin :: proc(river: ^HeightmapRiver, main: ^HeightmapRiver) -> (t: f32, ok: bool) {
+    count: int = len(river.points)
+    if count < 1 || len(main.points) < 1 { return }
+    last: ^HeightmapRiverPoint = &river.points[count - 1]
+    sample: HeightmapRiverSample
+    t, _, sample, ok = HeightmapRiverNearest(main, last.position.x, last.position.y)
+    last^ = {sample.position, sample.width, sample.depth, sample.level, sample.bank}
+    for i in 0 ..< count - 1 { river.points[i].level = max(river.points[i].level, sample.level) }
+    for i in 1 ..< count { river.points[i].level = min(river.points[i].level, river.points[i - 1].level) }
+    return t, true
+}

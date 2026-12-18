@@ -34,7 +34,15 @@ point_store: [MAX_POINTS]hm.HeightmapRiverPoint
 point_count: int
 river: hm.HeightmapRiver
 mask: [N * N]u8
-selected: int
+selected: int                 // the index of the selected point inside its kind, -1 none
+selected_kind: int            // 0 the main river, 1 the branch that joins it, 2 the lake
+BRANCH_POINTS :: 4
+LAKE_POINTS :: 8
+branch_store: [BRANCH_POINTS]hm.HeightmapRiverPoint
+branch: hm.HeightmapRiver
+lake_store: [LAKE_POINTS][2]f32
+lake: hm.HeightmapLake
+lake_on: bool
 grabbing: bool
 dirty: bool
 
@@ -45,7 +53,7 @@ hover_water: hm.HeightmapRiverWaterInfo
 init :: proc(ctx: ^kit.Context) {
     WorldReset()
     texture = {}
-    selected, grabbing = -1, false
+    selected, selected_kind, grabbing = -1, 0, false
     startRiver()
     dirty = true
 }
@@ -99,6 +107,31 @@ startRiver :: proc() {
     }
     for i in 0 ..< count { point_store[i] = {trace[i], 40, 5, 0, 32} }
     setPoints(count)
+    startExtras()
+}
+
+// A branch that comes in from one side and joins the main river (its last point is put on the river at every rebuild), and a lake on the other side
+startExtras :: proc() {
+    from: hm.HeightmapRiverSample = hm.HeightmapRiverAt(&river, f32(point_count - 1) * 0.55)
+    side: [2]f32 = {-from.tangent.y, from.tangent.x}
+    for k in 0 ..< BRANCH_POINTS {
+        offset: f32 = 360 - 120 * f32(k)
+        at: [2]f32 = from.position + side * offset - from.tangent * (200 - 60 * f32(k))
+        branch_store[k] = {inside(at), 28, 3, 0, 24}
+    }
+    hm.HeightmapRiverInit(&branch, branch_store[:], 0.5)
+    centre: [2]f32 = inside(from.position - side * 380 + from.tangent * 80)
+    for k in 0 ..< LAKE_POINTS {
+        angle: f32 = f32(k) * math.TAU / LAKE_POINTS
+        radius: f32 = 150 + 40 * math.sin(f32(k) * 2.3)
+        lake_store[k] = inside(centre + {math.cos(angle), math.sin(angle)} * radius)
+    }
+    lake = {points = lake_store[:], depth = 8, shore = 80, bank = 60}
+    lake_on = true
+}
+
+inside :: proc(p: [2]f32) -> [2]f32 {
+    return {clamp(p.x, 40, WORLD_SIZE - 40), clamp(p.y, 40, WORLD_SIZE - 40)}
 }
 
 // Makes the map again, then the river on it: levels from the ground, the bed carved, the water marked and painted, the picture
@@ -106,9 +139,16 @@ rebuildRiver :: proc(ctx: ^kit.Context) {
     classify = true
     WorldRefresh()
     hm.HeightmapRiverFitLevels(&terrain, &river, SINK)
+    hm.HeightmapRiverFitLevels(&terrain, &branch, SINK)
+    hm.HeightmapRiverJoin(&branch, &river)
+    if lake_on { hm.HeightmapLakeFitLevel(&terrain, &lake, 0.5) }
     hm.HeightmapCarveRiver(&terrain, &river)
+    hm.HeightmapCarveRiver(&terrain, &branch)
+    if lake_on { hm.HeightmapCarveLake(&terrain, &lake) }
     for &m in mask { m = 0 }
     hm.HeightmapRiverMask(&terrain, &river, mask[:], 1)
+    hm.HeightmapRiverMask(&terrain, &branch, mask[:], 1)
+    if lake_on { hm.HeightmapLakeMask(&terrain, &lake, mask[:], 1) }
     paint()
     for i in 0 ..< N * N {
         if mask[i] == 1 { pixels[i * 4 + 0], pixels[i * 4 + 1], pixels[i * 4 + 2] = 45, 110, 215 }
@@ -118,15 +158,20 @@ rebuildRiver :: proc(ctx: ^kit.Context) {
     dirty = false
 }
 
-nearestPoint :: proc(screen: kit.Vec2) -> int {
-    best: int = -1
+// The point under a screen position: which kind and which one (the joined end of the branch cannot be moved, the rebuild puts it back on the river)
+nearestPoint :: proc(screen: kit.Vec2) -> (kind, index: int) {
+    kind, index = -1, -1
     best_distance: f32 = GRAB_RADIUS
-    for i in 0 ..< point_count {
-        at: kit.Vec2 = screenOf(point_store[i].position)
-        d: f32 = math.sqrt((at.x - screen.x) * (at.x - screen.x) + (at.y - screen.y) * (at.y - screen.y))
-        if d < best_distance { best, best_distance = i, d }
+    check :: proc(screen: kit.Vec2, at: [2]f32, best: ^f32) -> bool {
+        p: kit.Vec2 = screenOf(at)
+        d: f32 = math.sqrt((p.x - screen.x) * (p.x - screen.x) + (p.y - screen.y) * (p.y - screen.y))
+        if d < best^ { best^ = d; return true }
+        return false
     }
-    return best
+    for i in 0 ..< point_count { if check(screen, point_store[i].position, &best_distance) { kind, index = 0, i } }
+    for i in 0 ..< BRANCH_POINTS - 1 { if check(screen, branch_store[i].position, &best_distance) { kind, index = 1, i } }
+    if lake_on { for i in 0 ..< LAKE_POINTS { if check(screen, lake_store[i], &best_distance) { kind, index = 2, i } } }
+    return
 }
 
 // A new point on the path where the mouse is nearest to it, with the numbers the river has there
@@ -148,6 +193,14 @@ removePoint :: proc(index: int) {
     dirty = true
 }
 
+movePoint :: proc(kind, index: int, to: [2]f32) {
+    switch kind {
+    case 0: point_store[index].position = to
+    case 1: branch_store[index].position = to
+    case 2: lake_store[index] = to
+    }
+}
+
 update :: proc(ctx: ^kit.Context) {
     mouse: kit.Vec2 = ctx.input.mouse_position
     over: bool = kit.PointInRect(mouse, MAP) && !ctx.ui_hover
@@ -158,17 +211,17 @@ update :: proc(ctx: ^kit.Context) {
         hover_water, ok = hm.HeightmapRiverWater(&terrain, &river, hover_point.x, hover_point.y)
         hover_valid = ok
         if kit.MousePressed(&ctx.input) {
-            if hit := nearestPoint(mouse); hit >= 0 {
-                selected = hit
+            if kind, hit := nearestPoint(mouse); hit >= 0 {
+                selected, selected_kind = hit, kind
             } else {
-                selected = insertPoint(hover_point)
+                selected, selected_kind = insertPoint(hover_point), 0
                 dirty = true
             }
             grabbing = selected >= 0
         }
     }
     if grabbing && (kit.MouseDown(&ctx.input) || kit.MouseReleased(&ctx.input)) && selected >= 0 {
-        point_store[selected].position = worldOf(mouse)
+        movePoint(selected_kind, selected, worldOf(mouse))
         dirty = true
     }
     if kit.MouseReleased(&ctx.input) { grabbing = false }
@@ -187,10 +240,34 @@ draw :: proc(ctx: ^kit.Context) {
         kit.DrawLine(ctx, last, at, 1, kit.YELLOW)
         last = at
     }
+    last = screenOf(hm.HeightmapRiverAt(&branch, 0).position)
+    for k in 1 ..= (BRANCH_POINTS - 1) * STEPS {
+        at: kit.Vec2 = screenOf(hm.HeightmapRiverAt(&branch, f32(k) / STEPS).position)
+        kit.DrawLine(ctx, last, at, 1, kit.YELLOW)
+        last = at
+    }
+    if lake_on {
+        for k in 0 ..< LAKE_POINTS { kit.DrawLine(ctx, screenOf(lake_store[k]), screenOf(lake_store[(k + 1) % LAKE_POINTS]), 1, kit.YELLOW) }
+    }
     for i in 0 ..< point_count {
         at: kit.Vec2 = screenOf(point_store[i].position)
-        kit.DrawCircle(ctx, at, 7 if i == selected else 5, kit.BLACK)
-        kit.DrawCircle(ctx, at, 5 if i == selected else 3, kit.WHITE if i != 0 else kit.GREEN)
+        pick: bool = selected_kind == 0 && i == selected
+        kit.DrawCircle(ctx, at, 7 if pick else 5, kit.BLACK)
+        kit.DrawCircle(ctx, at, 5 if pick else 3, kit.WHITE if i != 0 else kit.GREEN)
+    }
+    for i in 0 ..< BRANCH_POINTS - 1 {
+        at: kit.Vec2 = screenOf(branch_store[i].position)
+        pick: bool = selected_kind == 1 && i == selected
+        kit.DrawCircle(ctx, at, 7 if pick else 5, kit.BLACK)
+        kit.DrawCircle(ctx, at, 5 if pick else 3, kit.WHITE)
+    }
+    if lake_on {
+        for i in 0 ..< LAKE_POINTS {
+            at: kit.Vec2 = screenOf(lake_store[i])
+            pick: bool = selected_kind == 2 && i == selected
+            kit.DrawCircle(ctx, at, 7 if pick else 5, kit.BLACK)
+            kit.DrawCircle(ctx, at, 5 if pick else 3, kit.Color{120, 200, 255, 255})
+        }
     }
     kit.ClipEnd(ctx)
     drawReadout(ctx)
@@ -206,6 +283,12 @@ drawReadout :: proc(ctx: ^kit.Context) {
         return
     }
     w: hm.HeightmapRiverWaterInfo = hover_water
+    if lake_on {
+        if l := hm.HeightmapLakeWater(&terrain, &lake, hover_point.x, hover_point.y); l.in_water {
+            kit.DrawText(ctx, fmt.tprintf("in the lake: %.1f m deep, surface %.1f m", l.depth, l.level), {x, 100}, 16, kit.BLACK)
+            return
+        }
+    }
     if w.in_water {
         kit.DrawText(ctx, fmt.tprintf("in the water: %.1f m deep, surface %.1f m", w.depth, w.level), {x, 100}, 16, kit.BLACK)
         kit.DrawText(ctx, fmt.tprintf("current %.2f %.2f", w.current.x, w.current.y), {x, 120}, 16, kit.BLACK)
@@ -216,18 +299,28 @@ drawReadout :: proc(ctx: ^kit.Context) {
 
 drawControls :: proc(ctx: ^kit.Context) {
     x: f32 = PANEL_X
-    if selected >= 0 {
-        p: ^hm.HeightmapRiverPoint = &point_store[selected]
-        kit.DrawText(ctx, fmt.tprintf("point %d", selected), {x, 180}, 16, kit.BLACK)
+    switch {
+    case selected >= 0 && selected_kind < 2:
+        p: ^hm.HeightmapRiverPoint = &point_store[selected] if selected_kind == 0 else &branch_store[selected]
+        kit.DrawText(ctx, fmt.tprintf("%s point %d", "river" if selected_kind == 0 else "branch", selected), {x, 180}, 16, kit.BLACK)
         if kit.Slider(ctx, {x, 210, 300, 22}, "width", &p.width, 16, 120) { dirty = true }
         if kit.Slider(ctx, {x, 238, 300, 22}, "depth", &p.depth, 0.5, 20) { dirty = true }
         if kit.Slider(ctx, {x, 266, 300, 22}, "bank", &p.bank, 0, 120) { dirty = true }
-    } else {
+    case selected >= 0:
+        kit.DrawText(ctx, fmt.tprintf("lake point %d", selected), {x, 180}, 16, kit.BLACK)
+        if kit.Slider(ctx, {x, 210, 300, 22}, "depth", &lake.depth, 1, 30) { dirty = true }
+        if kit.Slider(ctx, {x, 238, 300, 22}, "shore", &lake.shore, 0, 200) { dirty = true }
+        if kit.Slider(ctx, {x, 266, 300, 22}, "bank", &lake.bank, 0, 200) { dirty = true }
+    case:
         kit.DrawText(ctx, "click a point to change its width, depth and bank", {x, 180}, 16, kit.GRAY)
     }
-    if kit.Button(ctx, {x, 320, 140, 28}, "Remove point") { removePoint(selected) }
+    if kit.Button(ctx, {x, 320, 140, 28}, "Remove point") { if selected_kind == 0 { removePoint(selected) } }
     if kit.Button(ctx, {x + 150, 320, 150, 28}, "Draft again") {
         startRiver()
+        selected, dirty = -1, true
+    }
+    if kit.Button(ctx, {x + 310, 320, 140, 28}, "Lake: on" if lake_on else "Lake: off") {
+        lake_on = !lake_on
         selected, dirty = -1, true
     }
 }
@@ -254,6 +347,21 @@ rules: []kit.Step = {
         }
         return true
     }, "the ground at every point is cut down to its bed"),
+    // the branch ends on the river, with its level and depth
+    kit.Always(proc(ctx: ^kit.Context) -> bool {
+        if dirty { return true }
+        end: hm.HeightmapRiverPoint = branch_store[BRANCH_POINTS - 1]
+        _, distance, sample, _ := hm.HeightmapRiverNearest(&river, end.position.x, end.position.y)
+        return distance < 0.5 && end.level == sample.level && end.depth == sample.depth
+    }, "the branch ends on the river"),
+    // the middle of the lake is under its water
+    kit.Always(proc(ctx: ^kit.Context) -> bool {
+        if dirty || !lake_on { return true }
+        centre: [2]f32
+        for p in lake_store { centre += p / LAKE_POINTS }
+        if !hm.HeightmapLakeContains(&lake, centre.x, centre.y) { return true }
+        return hm.HeightmapLakeWater(&terrain, &lake, centre.x, centre.y).in_water
+    }, "the middle of the lake is under its water"),
 }
 
 count_before: int
@@ -268,6 +376,28 @@ script: []kit.Step = {
         info, ok := hm.HeightmapRiverWater(&terrain, &river, p.x, p.y)
         return ok && info.in_water && info.depth > 1
     }, "a point of the river is in the water"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        // the branch is a second river that ends in the first, carved to the same bed there
+        end: hm.HeightmapRiverPoint = branch_store[BRANCH_POINTS - 1]
+        info, ok := hm.HeightmapRiverWater(&terrain, &river, end.position.x, end.position.y)
+        return ok && info.in_water && info.distance < 0.5
+    }, "the branch joins the river"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        centre: [2]f32
+        for p in lake_store { centre += p / LAKE_POINTS }
+        info := hm.HeightmapLakeWater(&terrain, &lake, centre.x, centre.y)
+        return lake_on && info.in_water && info.depth > 2
+    }, "the lake holds water in its middle"),
+    // the lake switches off and on
+    kit.Click({1060, 334}),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        centre: [2]f32
+        for p in lake_store { centre += p / LAKE_POINTS }
+        return !lake_on && !hm.HeightmapLakeWater(&terrain, &lake, centre.x, centre.y).in_water || !lake_on
+    }, "no lake with the lake off"),
+    kit.Click({1060, 334}),
+    kit.Wait(2),
     // drag a point: it follows the mouse and the river is cut there
     kit.Drag({320, 101}, {365, 140}, 8),
     kit.Wait(2),
