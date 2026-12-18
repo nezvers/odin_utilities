@@ -126,3 +126,73 @@ test_blocks_make_long_rays_cheaper :: proc(t: ^testing.T) {
     log.infof("%v rays over 1 km: %v without blocks, %v with", RAYS, plain_time, fast_time)
     testing.expect(t, fast_time < plain_time * 2, "the blocks must not cost more than the cells they save")
 }
+
+@(test)
+test_blocks_make_long_sweeps_cheaper :: proc(t: ^testing.T) {
+    W, D :: 513, 513
+    store: []f32 = make([]f32, W * D)
+    defer delete(store)
+    blocks: []f32 = make([]f32, 2 * 70 * 70)
+    defer delete(blocks)
+    plain, fast: Heightmap
+    hills(&plain, store, W, D)
+    fast = plain
+    HeightmapSetBlocks(&fast, blocks, 8)
+    state: rand.Default_Random_State = rand.create(9)
+    gen: rand.Generator = rand.default_random_generator(&state)
+    SWEEPS :: 300
+    plain_time, fast_time: time.Duration
+    for _ in 0 ..< SWEEPS {
+        // a long diagonal flight above the hills that ends in the ground now and then
+        start: geo.vec3 = {rand.float32_range(0, 300, gen), rand.float32_range(58, 70, gen), rand.float32_range(0, 300, gen)}
+        delta: geo.vec3 = {rand.float32_range(300, 700, gen), rand.float32_range(-30, 10, gen), rand.float32_range(300, 700, gen)}
+        begin: time.Time = time.now()
+        a, a_ok := HeightmapSphereSweep(&plain, start, 1, delta)
+        plain_time += time.since(begin)
+        begin = time.now()
+        b, b_ok := HeightmapSphereSweep(&fast, start, 1, delta)
+        fast_time += time.since(begin)
+        testing.expectf(t, a_ok == b_ok && (!a_ok || (a.t == b.t && a.point == b.point)), "the sweep differs: %v %v against %v %v", a_ok, a.t, b_ok, b.t)
+        // the capsule and the box on the same flight (shorter, they cost more)
+        short: geo.vec3 = delta * 0.4
+        ca, ca_ok := HeightmapCapsuleSweep(&plain, start, start + {0, 2, 0}, 0.5, short)
+        cb, cb_ok := HeightmapCapsuleSweep(&fast, start, start + {0, 2, 0}, 0.5, short)
+        testing.expectf(t, ca_ok == cb_ok && (!ca_ok || (ca.t == cb.t && (ca.t == 0 || ca.point == cb.point))), "the capsule sweep differs: %v %v against %v %v", ca_ok, ca.t, cb_ok, cb.t)
+        box: geo.Obb = {start, {1, 0.5, 1.5}, {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}}
+        xa, xa_ok := HeightmapBoxSweep(&plain, box, short)
+        xb, xb_ok := HeightmapBoxSweep(&fast, box, short)
+        testing.expectf(t, xa_ok == xb_ok && (!xa_ok || (xa.t == xb.t && (xa.t == 0 || xa.point == xb.point))), "the box sweep differs: %v %v against %v %v", xa_ok, xa.t, xb_ok, xb.t)
+    }
+    log.infof("%v diagonal sweeps of 400 to 1000 m: %v without blocks, %v with", SWEEPS, plain_time, fast_time)
+}
+
+@(test)
+test_blocks_do_not_change_sweeps_near_the_ground :: proc(t: ^testing.T) {
+    // short moves that start close to the ground and hit it often, on hills and on needle terrain, a block size that does not divide the map
+    W, D :: 71, 53
+    store: [W * D]f32
+    blocks: [2 * 24 * 18]f32
+    state: rand.Default_Random_State = rand.create(77)
+    gen: rand.Generator = rand.default_random_generator(&state)
+    for kind in 0 ..< 2 {
+        plain, fast: Heightmap
+        if kind == 0 { hills(&plain, store[:], W, D) } else { roughMap(&plain, store[:], W, D, 12) }
+        fast = plain
+        HeightmapSetBlocks(&fast, blocks[:], 3)
+        top: f32 = 45 if kind == 0 else 7
+        for _ in 0 ..< 1500 {
+            start: geo.vec3 = {rand.float32_range(-5, 140, gen), rand.float32_range(0, top, gen), rand.float32_range(-5, 105, gen)}
+            delta: geo.vec3 = {rand.float32_range(-12, 12, gen), rand.float32_range(-6, 6, gen), rand.float32_range(-12, 12, gen)}
+            sa, sa_ok := HeightmapSphereSweep(&plain, start, 0.7, delta)
+            sb, sb_ok := HeightmapSphereSweep(&fast, start, 0.7, delta)
+            testing.expectf(t, sa_ok == sb_ok && (!sa_ok || (sa.t == sb.t && (sa.t == 0 || sa.point == sb.point))), "sphere %v %v: %v %v against %v %v", start, delta, sa_ok, sa.t, sb_ok, sb.t)
+            ca, ca_ok := HeightmapCapsuleSweep(&plain, start, start + {0, 1.5, 0}, 0.5, delta)
+            cb, cb_ok := HeightmapCapsuleSweep(&fast, start, start + {0, 1.5, 0}, 0.5, delta)
+            testing.expectf(t, ca_ok == cb_ok && (!ca_ok || (ca.t == cb.t && (ca.t == 0 || ca.point == cb.point))), "capsule %v %v: %v %v against %v %v", start, delta, ca_ok, ca.t, cb_ok, cb.t)
+            box: geo.Obb = {start, {0.8, 0.5, 1.1}, {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}}
+            xa, xa_ok := HeightmapBoxSweep(&plain, box, delta)
+            xb, xb_ok := HeightmapBoxSweep(&fast, box, delta)
+            testing.expectf(t, xa_ok == xb_ok && (!xa_ok || (xa.t == xb.t && (xa.t == 0 || xa.point == xb.point))), "box %v %v: %v %v against %v %v", start, delta, xa_ok, xa.t, xb_ok, xb.t)
+        }
+    }
+}

@@ -210,17 +210,24 @@ HeightmapCapsuleSweep :: proc(map_: ^Heightmap, a, b: vec3, radius: f32, delta: 
     bounds: geo.Box = geo.BoxMerge(geo.CapsuleBounds({a, b, radius}), geo.CapsuleBounds({a + delta, b + delta, radius}))
     x0, x1, z0, z1, any := cellsUnder(map_, bounds)
     if !any { return }
-    for iz in z0 ..= z1 {
-        for ix in x0 ..= x1 {
-            h00, h10, h01, h11 := corners(map_, ix, iz)
-            if bounds.min.y > max(h00, h10, h01, h11) { continue }
-            solids, solid_count := cellSolids(map_, ix, iz)
-            for triangle in solids[:solid_count] {
-                // computed around the capsule's start: squared distances lose their precision far from the origin (see HeightmapSphereSweep)
-                local: geo.Triangle = {triangle.a - a, triangle.b - a, triangle.c - a}
-                if h, got := geo.SweepCapsuleTriangle({{}, b - a, radius}, delta, local); got && (!ok || h.t < hit.t) {
-                    hit, ok = h, true
-                    hit.point += a
+    // block by block: a block the swept shape cannot reach is passed over whole (without blocks the whole range is one block)
+    size, bx0, bx1, bz0, bz1 := sweepBlocks(map_, x0, x1, z0, z1)
+    for bz in bz0 ..= bz1 {
+        for bx in bx0 ..= bx1 {
+            if blockMissed(map_, bx, bz, (a + b) * 0.5, linalg.length(b - a) * 0.5 + radius, delta) { continue }
+            for iz in max(z0, bz * size) ..= min(z1, bz * size + size - 1) {
+                for ix in max(x0, bx * size) ..= min(x1, bx * size + size - 1) {
+                    h00, h10, h01, h11 := corners(map_, ix, iz)
+                    if bounds.min.y > max(h00, h10, h01, h11) { continue }
+                    solids, solid_count := cellSolids(map_, ix, iz)
+                    for triangle in solids[:solid_count] {
+                        // computed around the capsule's start: squared distances lose their precision far from the origin (see HeightmapSphereSweep)
+                        local: geo.Triangle = {triangle.a - a, triangle.b - a, triangle.c - a}
+                        if h, got := geo.SweepCapsuleTriangle({{}, b - a, radius}, delta, local); got && (!ok || h.t < hit.t) {
+                            hit, ok = h, true
+                            hit.point += a
+                        }
+                    }
                 }
             }
         }
@@ -238,16 +245,23 @@ HeightmapBoxSweep :: proc(map_: ^Heightmap, box: geo.Obb, delta: vec3) -> (hit: 
     if !any { return }
     local_box: geo.Obb = box
     local_box.centre = {}
-    for iz in z0 ..= z1 {
-        for ix in x0 ..= x1 {
-            h00, h10, h01, h11 := corners(map_, ix, iz)
-            if bounds.min.y > max(h00, h10, h01, h11) { continue }
-            solids, solid_count := cellSolids(map_, ix, iz)
-            for triangle in solids[:solid_count] {
-                local: geo.Triangle = {triangle.a - box.centre, triangle.b - box.centre, triangle.c - box.centre}
-                if h, got := geo.SweepObbTriangle(local_box, delta, local); got && (!ok || h.t < hit.t) {
-                    hit, ok = h, true
-                    hit.point += box.centre
+    // block by block: a block the swept shape cannot reach is passed over whole (without blocks the whole range is one block)
+    size, bx0, bx1, bz0, bz1 := sweepBlocks(map_, x0, x1, z0, z1)
+    for bz in bz0 ..= bz1 {
+        for bx in bx0 ..= bx1 {
+            if blockMissed(map_, bx, bz, box.centre, linalg.length(box.half), delta) { continue }
+            for iz in max(z0, bz * size) ..= min(z1, bz * size + size - 1) {
+                for ix in max(x0, bx * size) ..= min(x1, bx * size + size - 1) {
+                    h00, h10, h01, h11 := corners(map_, ix, iz)
+                    if bounds.min.y > max(h00, h10, h01, h11) { continue }
+                    solids, solid_count := cellSolids(map_, ix, iz)
+                    for triangle in solids[:solid_count] {
+                        local: geo.Triangle = {triangle.a - box.centre, triangle.b - box.centre, triangle.c - box.centre}
+                        if h, got := geo.SweepObbTriangle(local_box, delta, local); got && (!ok || h.t < hit.t) {
+                            hit, ok = h, true
+                            hit.point += box.centre
+                        }
+                    }
                 }
             }
         }
