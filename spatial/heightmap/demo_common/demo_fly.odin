@@ -930,4 +930,36 @@ script: []kit.Step = {
     kit.Wait(2),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return pick_valid }, "the mouse points at the ground"),
     kit.Capture("walk"),
+    // to the hut: stand 6 m south of the door looking north, walk in through it, a wall beside the door stops the walk
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        foot = {hut_door.x, hut_door.y + 0.5, hut_door.z - 6}
+        yaw, pitch, walker_yaw, walker_speed_y, grounded, distance = 0, -0.2, 0, 0, false, 6
+        return hut_ok
+    }, "the walker is put before the door"),
+    kit.Wait(30),
+    kit.Hold(.W, 100),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        return foot.z > hut_door.z + 0.8 && abs(foot.x - hut_door.x) < 2 && eye.z < foot.z
+    }, "the walker went through the door"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        // the walls hold: from beside the door the same walk stops outside
+        foot = {hut_door.x - 5, hut_door.y + 0.5, hut_door.z - 4}
+        walker_speed_y, grounded = 0, false
+        return true
+    }, "the walker is put beside the door"),
+    kit.Wait(30),
+    kit.Hold(.W, 100),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return foot.z < hut_door.z + 0.01 }, "a wall stops the walker"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool {
+        foot = {hut_door.x, hut_door.y + 0.5, hut_door.z - 6}
+        walker_speed_y, grounded = 0, false
+        return true
+    }, "the walker is put before the door again"),
+    kit.Wait(30),
+    kit.Hold(.W, 70),
+    kit.MoveTo({900, 450}),
+    kit.Wait(2),
+    kit.Capture("hut"),
 }
