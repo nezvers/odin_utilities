@@ -21,6 +21,8 @@ BakeConfig :: struct {
     edge_max_length:         f32,
     edge_max_error:          f32,
     vertices_per_polygon:    int,
+    detail_sample_distance:  f32,  // in cells; 6 like Godot
+    detail_sample_max_error: f32,  // in cell heights
     filter_low_hanging_obstacles:      bool,
     filter_ledge_spans:                bool,
     filter_walkable_low_height_spans:  bool,
@@ -41,6 +43,7 @@ BakeConfigDefault :: proc() -> BakeConfig {
         region_min_size = 2, region_merge_size = 20,
         edge_max_length = 12, edge_max_error = 1.3,
         vertices_per_polygon = 6,
+        detail_sample_distance = 6, detail_sample_max_error = 1,
     }
 }
 
@@ -228,40 +231,31 @@ NavMeshBake :: proc(mesh: ^NavMesh, config: BakeConfig, triangles: []geo.Triangl
         return err
     }
 
+    detail: DetailMesh
+    if err := buildPolyMeshDetail(&detail, &poly_mesh, &chf, max(cs * config.detail_sample_distance, 0.1), ch * config.detail_sample_max_error, allocator); err != .NONE {
+        return err
+    }
+
     setStep(progress, .CONVERTING_NATIVE_NAVMESH)
-    if err := polyMeshToNavMesh(mesh, &poly_mesh); err != .NONE {
+    if err := detailMeshToNavMesh(mesh, &detail); err != .NONE {
         return err
     }
     setStep(progress, .FINISHED)
     return .NONE
 }
 
-// The Recast polygons (voxel coordinates) as NavMesh polygons in world units, joined along their shared edges
-polyMeshToNavMesh :: proc(mesh: ^NavMesh, poly_mesh: ^PolyMesh) -> BakeError {
-    nvp: int = poly_mesh.nvp
-    points: [MAX_CORNERS]vec3
-    for i in 0 ..< poly_mesh.poly_count {
-        count: int = 0
-        for j in 0 ..< nvp {
-            v: u16 = poly_mesh.polys[i * nvp + j]
-            if v == MESH_NULL_IDX {
-                break
-            }
-            p: []u16 = poly_mesh.verts[int(v) * 3:]
-            points[count] = {
-                poly_mesh.bmin.x + f32(p[0]) * poly_mesh.cs,
-                poly_mesh.bmin.y + f32(p[1]) * poly_mesh.ch,
-                poly_mesh.bmin.z + f32(p[2]) * poly_mesh.cs,
-            }
-            count += 1
-        }
-        if count < 3 {
-            continue
-        }
-        if NavMeshAddPolygon(mesh, points[:count]) == NONE {
-            // refused: either an array is full or the polygon has no area seen from above (a sliver at the border of the grid)
-            if mesh.polygon_count >= len(mesh.polygons) || mesh.corner_count + count > len(mesh.corners) || mesh.vertex_count >= len(mesh.vertices) {
-                return .MESH_FULL
+// The detail triangles as NavMesh polygons (what Godot does: the big polygons are only the frame for the detail), joined along their shared edges
+detailMeshToNavMesh :: proc(mesh: ^NavMesh, detail: ^DetailMesh) -> BakeError {
+    for m in detail.meshes {
+        for j in 0 ..< int(m[3]) {
+            t: [4]u8 = detail.tris[int(m[2]) + j]
+            // indices 1 and 2 swapped, the winding Godot wants; AddPolygon turns it again if it is the other way
+            points: [3]vec3 = {detail.verts[int(m[0]) + int(t[0])], detail.verts[int(m[0]) + int(t[2])], detail.verts[int(m[0]) + int(t[1])]}
+            if NavMeshAddPolygon(mesh, points[:]) == NONE {
+                // refused: an array is full, or the triangle has no area seen from above
+                if mesh.polygon_count >= len(mesh.polygons) || mesh.corner_count + 3 > len(mesh.corners) || mesh.vertex_count + 3 > len(mesh.vertices) {
+                    return .MESH_FULL
+                }
             }
         }
     }
