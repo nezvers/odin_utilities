@@ -23,6 +23,8 @@ Heightmap :: struct {
     materials: []u8,   // one id per cell (what the ground is made of), (width - 1) * (depth - 1) of them or none; see HeightmapSetMaterials
     blocks:  []f32,    // the lowest and highest sample of every block of block_cells x block_cells cells (two floats a block) or none; see HeightmapSetBlocks
     block_cells: int,
+    blocks2: []f32,    // a second, coarser level over blocks of block_factor x block_factor blocks (see HeightmapSetBlocks), or none
+    block_factor: int,
     thickness: f32,    // how deep the ground is solid under the surface, 0 = all the way down; see HeightmapSetThickness
     rim_depth: f32,    // the depth of the wall around a hole, 0 = none; see HeightmapSetRim
     floor_depth: f32,  // how far under the surface a hole has a floor, 0 = none; see HeightmapSetFloor
@@ -200,23 +202,32 @@ HeightmapRefresh :: proc(map_: ^Heightmap) {
     if map_.blocks != nil { buildBlocks(map_) }
 }
 
-// How many floats `HeightmapSetBlocks` needs: two per block of `block_cells` x `block_cells` cells
-HeightmapBlocksSize :: proc(map_: ^Heightmap, block_cells: int = 8) -> int {
-    return 2 * blocksAcross(map_.width, block_cells) * blocksAcross(map_.depth, block_cells)
+// How many floats `HeightmapSetBlocks` needs: two per block of `block_cells` x `block_cells` cells, and with `factor` above 1 two per block of that many blocks a side for the second level
+HeightmapBlocksSize :: proc(map_: ^Heightmap, block_cells: int = 8, factor: int = 1) -> int {
+    size: int = 2 * blocksAcross(map_.width, block_cells) * blocksAcross(map_.depth, block_cells)
+    if factor > 1 { size += 2 * blocksAcross(map_.width, block_cells * factor) * blocksAcross(map_.depth, block_cells * factor) }
+    return size
 }
 
 // Gives the map a coarse level of lowest and highest heights over blocks of cells (`storage` is `HeightmapBlocksSize` floats, kept by reference like the heights; written after
 // `HeightmapInit` / `HeightmapView`, which start a map without it; nil removes it). A ray cast then skips a whole block whose height range the ray does not meet, so a long sight
-// line over a big map looks at a few blocks and the cells of the ones it passes near, not every cell under it. `HeightmapRefresh` (and what calls it) keeps it true; `HeightmapSet`
-// widens it. Answers do not change, only the cost. 8 to 16 suits maps of 500 samples a side; tiles can take one each.
-HeightmapSetBlocks :: proc(map_: ^Heightmap, storage: []f32, block_cells: int = 8) {
-    assert(block_cells >= 2)
+// line over a big map looks at a few blocks and the cells of the ones it passes near, not every cell under it. With `factor` above 1 there is a second level of blocks of `factor` x
+// `factor` blocks that is tried first: for maps of thousands of samples a side (a level of 8 cell blocks has thousands of blocks to walk then). `HeightmapRefresh` (and what calls it)
+// keeps it true; `HeightmapSet` widens it. Answers do not change, only the cost. 8 to 16 suits maps of 500 samples a side, 8 with factor 8 maps of 4 000; tiles can take one each.
+HeightmapSetBlocks :: proc(map_: ^Heightmap, storage: []f32, block_cells: int = 8, factor: int = 1) {
+    assert(block_cells >= 2 && factor >= 1)
     if storage == nil {
-        map_.blocks, map_.block_cells = nil, 0
+        map_.blocks, map_.blocks2, map_.block_cells, map_.block_factor = nil, nil, 0, 0
         return
     }
     map_.block_cells = block_cells
-    map_.blocks = storage[:HeightmapBlocksSize(map_, block_cells)]
+    first: int = 2 * blocksAcross(map_.width, block_cells) * blocksAcross(map_.depth, block_cells)
+    map_.blocks = storage[:first]
+    map_.blocks2, map_.block_factor = nil, 0
+    if factor > 1 {
+        map_.blocks2 = storage[first:HeightmapBlocksSize(map_, block_cells, factor)]
+        map_.block_factor = factor
+    }
     buildBlocks(map_)
 }
 
@@ -242,6 +253,22 @@ buildBlocks :: proc(map_: ^Heightmap) {
             map_.blocks[2 * (bz * across + bx)], map_.blocks[2 * (bz * across + bx) + 1] = low, high
         }
     }
+    if map_.blocks2 == nil { return }
+    // the second level: the range of the blocks under each of its blocks
+    f: int = map_.block_factor
+    across2: int = blocksAcross(map_.width, map_.block_cells * f)
+    down2: int = blocksAcross(map_.depth, map_.block_cells * f)
+    for sz in 0 ..< down2 {
+        for sx in 0 ..< across2 {
+            low, high: f32 = math.F32_MAX, -math.F32_MAX
+            for bz in sz * f ..< min((sz + 1) * f, down) {
+                for bx in sx * f ..< min((sx + 1) * f, across) {
+                    low, high = min(low, map_.blocks[2 * (bz * across + bx)]), max(high, map_.blocks[2 * (bz * across + bx) + 1])
+                }
+            }
+            map_.blocks2[2 * (sz * across2 + sx)], map_.blocks2[2 * (sz * across2 + sx) + 1] = low, high
+        }
+    }
 }
 
 HeightmapSet :: proc(map_: ^Heightmap, ix, iz: int, height: f32) {
@@ -255,6 +282,16 @@ HeightmapSet :: proc(map_: ^Heightmap, ix, iz: int, height: f32) {
             for bx in max((ix - 1) / map_.block_cells, 0) ..= min(ix / map_.block_cells, across - 1) {
                 b: int = 2 * (bz * across + bx)
                 map_.blocks[b], map_.blocks[b + 1] = min(map_.blocks[b], height), max(map_.blocks[b + 1], height)
+            }
+        }
+        if map_.blocks2 != nil {
+            size: int = map_.block_cells * map_.block_factor
+            across2: int = blocksAcross(map_.width, size)
+            for bz in max((iz - 1) / size, 0) ..= min(iz / size, blocksAcross(map_.depth, size) - 1) {
+                for bx in max((ix - 1) / size, 0) ..= min(ix / size, across2 - 1) {
+                    b: int = 2 * (bz * across2 + bx)
+                    map_.blocks2[b], map_.blocks2[b + 1] = min(map_.blocks2[b], height), max(map_.blocks2[b + 1], height)
+                }
             }
         }
     }
@@ -495,39 +532,46 @@ HeightmapRaycast :: proc(map_: ^Heightmap, ray: geo.Ray, max_distance: f32 = mat
         next_z = (f32(iz + (1 if step_z > 0 else 0)) - origin.z) / direction.z
     }
     t: f32 = t_in
-    block_x, block_z: int = -1, -1
-    for t <= t_out {
+    last_x, last_z: [2]int = {-1, -1}, {-1, -1}
+    levels: int = 2 if map_.blocks2 != nil else 1
+    walk: for t <= t_out {
         t_exit: f32 = min(next_x, next_z, t_out)
-        if map_.blocks != nil && (ix / map_.block_cells != block_x || iz / map_.block_cells != block_z) {
-            // entering a block: when the ray stays above or below everything in it, the whole block is passed at once
-            B: int = map_.block_cells
-            block_x, block_z = ix / B, iz / B
-            across: int = blocksAcross(map_.width, B)
-            block_low: f32 = map_.blocks[2 * (block_z * across + block_x)] - (map_.rim_depth if map_.holes != nil else 0)
-            block_high: f32 = map_.blocks[2 * (block_z * across + block_x) + 1]
-            leave_x: f32 = math.INF_F32
-            leave_z: f32 = math.INF_F32
-            if abs(direction.x) > 1e-12 { leave_x = (f32((block_x + (1 if step_x > 0 else 0)) * B) - origin.x) / direction.x }
-            if abs(direction.z) > 1e-12 { leave_z = (f32((block_z + (1 if step_z > 0 else 0)) * B) - origin.z) / direction.z }
-            leave: f32 = min(leave_x, leave_z, t_out)
-            y_a: f32 = origin.y + direction.y * t
-            y_b: f32 = origin.y + direction.y * leave
-            slack: f32 = 1e-3 * max(1, block_high - block_low)
-            if min(y_a, y_b) > block_high + slack || max(y_a, y_b) < block_low - slack {
-                if leave >= t_out { break }
-                // the first cell past the block, on the side the ray leaves through (the other index is where the ray is then, kept inside the block's range)
-                if leave_x <= leave_z {
-                    ix = (block_x + 1) * B if step_x > 0 else block_x * B - 1
-                    iz = clamp(int(math.floor(origin.z + direction.z * leave)), block_z * B, block_z * B + B - 1)
-                } else {
-                    iz = (block_z + 1) * B if step_z > 0 else block_z * B - 1
-                    ix = clamp(int(math.floor(origin.x + direction.x * leave)), block_x * B, block_x * B + B - 1)
+        if map_.blocks != nil {
+            // entering a block, the coarse level first: when the ray stays above or below everything in it, the whole block is passed at once
+            for pass in 0 ..< levels {
+                coarse: bool = levels == 2 && pass == 0
+                size: int = map_.block_cells * (map_.block_factor if coarse else 1)
+                if ix / size == last_x[pass] && iz / size == last_z[pass] { continue }
+                block_x, block_z: int = ix / size, iz / size
+                last_x[pass], last_z[pass] = block_x, block_z
+                across: int = blocksAcross(map_.width, size)
+                table: []f32 = map_.blocks2 if coarse else map_.blocks
+                block_low: f32 = table[2 * (block_z * across + block_x)] - (map_.rim_depth if map_.holes != nil else 0)
+                block_high: f32 = table[2 * (block_z * across + block_x) + 1]
+                leave_x: f32 = math.INF_F32
+                leave_z: f32 = math.INF_F32
+                if abs(direction.x) > 1e-12 { leave_x = (f32((block_x + (1 if step_x > 0 else 0)) * size) - origin.x) / direction.x }
+                if abs(direction.z) > 1e-12 { leave_z = (f32((block_z + (1 if step_z > 0 else 0)) * size) - origin.z) / direction.z }
+                leave: f32 = min(leave_x, leave_z, t_out)
+                y_a: f32 = origin.y + direction.y * t
+                y_b: f32 = origin.y + direction.y * leave
+                slack: f32 = 1e-3 * max(1, block_high - block_low)
+                if min(y_a, y_b) > block_high + slack || max(y_a, y_b) < block_low - slack {
+                    if leave >= t_out { break walk }
+                    // the first cell past the block, on the side the ray leaves through (the other index is where the ray is then, kept inside the block's range)
+                    if leave_x <= leave_z {
+                        ix = (block_x + 1) * size if step_x > 0 else block_x * size - 1
+                        iz = clamp(int(math.floor(origin.z + direction.z * leave)), block_z * size, block_z * size + size - 1)
+                    } else {
+                        iz = (block_z + 1) * size if step_z > 0 else block_z * size - 1
+                        ix = clamp(int(math.floor(origin.x + direction.x * leave)), block_x * size, block_x * size + size - 1)
+                    }
+                    if ix < 0 || ix > map_.width - 2 || iz < 0 || iz > map_.depth - 2 { break walk }
+                    t = leave
+                    if abs(direction.x) > 1e-12 { next_x = (f32(ix + (1 if step_x > 0 else 0)) - origin.x) / direction.x }
+                    if abs(direction.z) > 1e-12 { next_z = (f32(iz + (1 if step_z > 0 else 0)) - origin.z) / direction.z }
+                    continue walk
                 }
-                if ix < 0 || ix > map_.width - 2 || iz < 0 || iz > map_.depth - 2 { break }
-                t = leave
-                if abs(direction.x) > 1e-12 { next_x = (f32(ix + (1 if step_x > 0 else 0)) - origin.x) / direction.x }
-                if abs(direction.z) > 1e-12 { next_z = (f32(iz + (1 if step_z > 0 else 0)) - origin.z) / direction.z }
-                continue
             }
             t_exit = min(next_x, next_z, t_out)
         }

@@ -256,3 +256,85 @@ test_the_cells_along_the_path_are_all_the_sweeps_need :: proc(t: ^testing.T) {
         }
     }
 }
+
+@(test)
+test_a_second_block_level_gives_the_same_answers :: proc(t: ^testing.T) {
+    // the coarse level over blocks of blocks: every ray equals the plain one to the bit, also after HeightmapSet widened it and after a Refresh
+    W, D :: 121, 83
+    store: [W * D]f32
+    plain, fast: Heightmap
+    hills(&plain, store[:], W, D)
+    blocks: [2 * 60 * 42 + 2 * 30 * 21]f32
+    fast = plain
+    testing.expect(t, HeightmapBlocksSize(&fast, 2, 2) <= len(blocks))
+    state: rand.Default_Random_State = rand.create(77)
+    gen: rand.Generator = rand.default_random_generator(&state)
+    for config in ([][2]int{{2, 2}, {4, 3}, {8, 4}, {3, 5}}) {
+        HeightmapSetBlocks(&fast, blocks[:], config.x, config.y)
+        for round in 0 ..< 2 {
+            if round == 1 {
+                // a spike written with Set must be found through both levels
+                HeightmapSet(&plain, 77, 41, 90)
+                HeightmapSet(&fast, 77, 41, 90)
+            }
+            for _ in 0 ..< 2000 {
+                origin: geo.vec3 = {rand.float32_range(-30, 250, gen), rand.float32_range(-10, 120, gen), rand.float32_range(-30, 180, gen)}
+                direction: geo.vec3
+                for {
+                    direction = {rand.float32_range(-1, 1, gen), rand.float32_range(-0.3, 0.3, gen), rand.float32_range(-1, 1, gen)}
+                    if l := linalg.length(direction); l > 0.1 { direction /= l; break }
+                }
+                a, a_ok := HeightmapRaycast(&plain, {origin, direction})
+                b, b_ok := HeightmapRaycast(&fast, {origin, direction})
+                testing.expectf(t, sameHit(a, b, a_ok, b_ok), "levels %v round %v: ray %v %v: %v %v against %v %v", config, round, origin, direction, a_ok, a.t, b_ok, b.t)
+            }
+        }
+        // back to the start for the next configuration
+        HeightmapSet(&plain, 77, 41, 30)
+        HeightmapSet(&fast, 77, 41, 30)
+        HeightmapRefresh(&plain)
+        HeightmapRefresh(&fast)
+    }
+}
+
+@(test)
+test_the_second_level_costs_little_on_a_huge_map :: proc(t: ^testing.T) {
+    W, D :: 2049, 2049
+    store: []f32 = make([]f32, W * D)
+    defer delete(store)
+    one_level: []f32 = make([]f32, HEIGHTMAP_BIG_BLOCKS)
+    defer delete(one_level)
+    two_levels: []f32 = make([]f32, HEIGHTMAP_BIG_BLOCKS * 2)
+    defer delete(two_levels)
+    a, b: Heightmap
+    hills(&a, store, W, D)
+    // lower hills, so a ray at 37 sees the whole map from above: the cost is the walk over the blocks
+    for &h in store { h = 30 + (h - 30) * 0.3 }
+    HeightmapRefresh(&a)
+    b = a
+    HeightmapSetBlocks(&a, one_level, 8)
+    HeightmapSetBlocks(&b, two_levels, 8, 8)
+    state: rand.Default_Random_State = rand.create(9)
+    gen: rand.Generator = rand.default_random_generator(&state)
+    RAYS :: 500
+    sink: f32
+    start: time.Time = time.now()
+    for _ in 0 ..< RAYS {
+        h, ok := HeightmapRaycast(&a, {{-10, 37, rand.float32_range(0, 4000, gen)}, {1, 0, 0}})
+        sink += h.t if ok else 1
+    }
+    one: time.Duration = time.since(start)
+    state = rand.create(9)
+    start = time.now()
+    for _ in 0 ..< RAYS {
+        h, ok := HeightmapRaycast(&b, {{-10, 37, rand.float32_range(0, 4000, gen)}, {1, 0, 0}})
+        sink += h.t if ok else 1
+    }
+    two: time.Duration = time.since(start)
+    _ = sink
+    log.infof("%v rays across 4 km (over most blocks): %v with one block level, %v with two", RAYS, one, two)
+    testing.expect(t, two < one * 2)
+}
+
+@(private = "file")
+HEIGHTMAP_BIG_BLOCKS :: 2 * 257 * 257 + 2 * 33 * 33
