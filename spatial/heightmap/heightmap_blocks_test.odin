@@ -1,0 +1,128 @@
+#+build !js
+package heightmap
+
+import "core:log"
+import "core:math"
+import "core:math/linalg"
+import "core:math/rand"
+import "core:testing"
+import "core:time"
+import geo "../geometry3d"
+
+@(private = "file")
+hills :: proc(map_: ^Heightmap, store: []f32, width, depth: int) {
+    HeightmapInit(map_, store, width, depth, 2, {-10, 7})
+    for iz in 0 ..< depth {
+        for ix in 0 ..< width {
+            x, z: f32 = f32(ix), f32(iz)
+            map_.heights[iz * width + ix] = 30 + 20 * math.sin(x * 0.07) * math.cos(z * 0.05) + 6 * math.sin(x * 0.31 + z * 0.23)
+        }
+    }
+    HeightmapRefresh(map_)
+}
+
+@(private = "file")
+sameHit :: proc(a, b: geo.Hit, a_ok, b_ok: bool) -> bool {
+    if a_ok != b_ok { return false }
+    return !a_ok || (a.t == b.t && a.point == b.point && a.normal == b.normal)
+}
+
+@(test)
+test_blocks_change_the_cost_not_the_answer :: proc(t: ^testing.T) {
+    // the same rays through the same heights with and without the coarse level (every block size, a size that does not divide the map): the hit, to the bit, is the same
+    W, D :: 121, 83
+    store: [W * D]f32
+    plain, fast: Heightmap
+    hills(&plain, store[:], W, D)
+    blocks: [2 * 60 * 42]f32
+    state: rand.Default_Random_State = rand.create(33)
+    gen: rand.Generator = rand.default_random_generator(&state)
+    for size in ([]int{2, 3, 8, 16, 50}) {
+        fast = plain
+        testing.expect(t, HeightmapBlocksSize(&fast, size) <= len(blocks))
+        HeightmapSetBlocks(&fast, blocks[:], size)
+        for _ in 0 ..< 3000 {
+            origin: geo.vec3 = {rand.float32_range(-30, 250, gen), rand.float32_range(-10, 70, gen), rand.float32_range(-30, 180, gen)}
+            direction: geo.vec3
+            for {
+                direction = {rand.float32_range(-1, 1, gen), rand.float32_range(-0.3, 0.3, gen), rand.float32_range(-1, 1, gen)}
+                if l := linalg.length(direction); l > 0.1 { direction /= l; break }
+            }
+            distance: f32 = math.F32_MAX if rand.int_max(2, gen) == 0 else rand.float32_range(5, 200, gen)
+            a, a_ok := HeightmapRaycast(&plain, {origin, direction}, distance)
+            b, b_ok := HeightmapRaycast(&fast, {origin, direction}, distance)
+            testing.expectf(t, sameHit(a, b, a_ok, b_ok), "block %v: ray %v %v: %v %v against %v %v", size, origin, direction, a_ok, a.t, b_ok, b.t)
+        }
+    }
+}
+
+@(test)
+test_blocks_follow_the_heights :: proc(t: ^testing.T) {
+    W, D :: 60, 60
+    store: [W * D]f32
+    blocks: [2 * 8 * 8]f32
+    map_: Heightmap
+    HeightmapInit(&map_, store[:], W, D, 1)
+    HeightmapSetBlocks(&map_, blocks[:], 8)
+    // a ray along the flat ground a little above it passes
+    _, hit := HeightmapRaycast(&map_, {{-5, 1, 30}, {1, 0, 0}})
+    testing.expect(t, !hit)
+    // a peak written with HeightmapSet (no Refresh) is hit, also on a block's edge, from every side
+    for spot in ([][2]int{{30, 30}, {32, 30}, {31, 16}, {16, 16}}) {
+        HeightmapSet(&map_, spot.x, spot.y, 9)
+        origin: geo.vec3 = {f32(spot.x) - 20, 5, f32(spot.y)}
+        _, found := HeightmapRaycast(&map_, {origin, {1, 0, 0}})
+        testing.expectf(t, found, "the peak at %v is missed", spot)
+        origin = {f32(spot.x), 5, f32(spot.y) + 20}
+        _, found = HeightmapRaycast(&map_, {origin, {0, 0, -1}})
+        testing.expectf(t, found, "the peak at %v is missed from the south", spot)
+    }
+    // Refresh after writing the heights directly keeps the blocks true
+    for &h in map_.heights { h = 0 }
+    map_.heights[10 * W + 10] = 50
+    HeightmapRefresh(&map_)
+    _, found := HeightmapRaycast(&map_, {{10.1, 60, 10.05}, {0, -1, 0}})
+    testing.expect(t, found)
+    _, found = HeightmapRaycast(&map_, {{0, 20, 10.5}, {1, 0, 0}})
+    testing.expect(t, found, "a ray at half the peak's height meets its slope")
+    // taking the blocks away
+    HeightmapSetBlocks(&map_, nil)
+    testing.expect(t, map_.blocks == nil)
+}
+
+@(test)
+test_blocks_make_long_rays_cheaper :: proc(t: ^testing.T) {
+    W, D :: 513, 513
+    store: []f32 = make([]f32, W * D)
+    defer delete(store)
+    blocks: []f32 = make([]f32, 2 * 70 * 70)
+    defer delete(blocks)
+    plain, fast: Heightmap
+    hills(&plain, store, W, D)
+    // the hills of the test are at 10 .. 56: a ray at 58 sinking slowly passes over most blocks
+    fast = plain
+    HeightmapSetBlocks(&fast, blocks, 8)
+    state: rand.Default_Random_State = rand.create(5)
+    gen: rand.Generator = rand.default_random_generator(&state)
+    RAYS :: 4000
+    start: time.Time = time.now()
+    sink: f32
+    for _ in 0 ..< RAYS {
+        z: f32 = rand.float32_range(0, 1000, gen)
+        h, ok := HeightmapRaycast(&plain, {{-10, 58, z}, {1, -0.015, 0}})
+        sink += h.t if ok else 1
+    }
+    plain_time: time.Duration = time.since(start)
+    state = rand.create(5)
+    start = time.now()
+    for _ in 0 ..< RAYS {
+        z: f32 = rand.float32_range(0, 1000, gen)
+        h, ok := HeightmapRaycast(&fast, {{-10, 58, z}, {1, -0.015, 0}})
+        sink += h.t if ok else 1
+    }
+    fast_time: time.Duration = time.since(start)
+    _ = sink
+    // the speed is printed for the README, only a very wrong result fails (a machine under load may be slow)
+    log.infof("%v rays over 1 km: %v without blocks, %v with", RAYS, plain_time, fast_time)
+    testing.expect(t, fast_time < plain_time * 2, "the blocks must not cost more than the cells they save")
+}
