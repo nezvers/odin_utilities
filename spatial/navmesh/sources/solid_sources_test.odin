@@ -6,6 +6,8 @@ import nav ".."
 import geo "../../geometry3d"
 import bsp "../../bsp3d"
 import grid3 "../../grid_collision3d"
+import grid2 "../../grid_collision2d"
+import qt "../../quadtree"
 import octree "../../octree"
 
 // A floor slab 20 x 20 with a wall across the middle that has a gap at one end: a path from one side to the other must go through the gap
@@ -106,4 +108,85 @@ test_a_bsp_tree_of_boxes_bakes :: proc(t: ^testing.T) {
     testing.expect(t, bsp.BspBuild(tree, list[:sink.count], scratch))
     data: BspSourceData(1024, 512)
     bakeAndCheck(t, BspSource(&data, tree))
+}
+
+// ------------------------------------------------------------------------------------------------------------------------
+// 2D obstacles
+
+// A 40 x 20 floor with a wall at x 19 to 21 from y 4 down: a path from the left to the right must go through the gap at the top (small y)
+bake2DAndCheck :: proc(t: ^testing.T, obstacles: ^nav.Obstacles2D) {
+    storage: nav.NavMeshStorage = nav.NavMeshStorageMake(20000, 100000, 20000)
+    defer nav.NavMeshStorageFree(storage)
+    mesh: nav.NavMesh
+    nav.NavMeshInit(&mesh, storage)
+    scratch: []byte = make([]byte, 16 * 1024 * 1024)
+    defer delete(scratch)
+    config: nav.BakeConfig = nav.BakeConfigDefault()
+    config.cell_size = 0.25
+    config.cell_height = 0.1
+    config.agent_radius = 0.5
+    config.region_min_size = 1
+    testing.expect_value(t, nav.NavMesh2DBake(&mesh, config, {0, 0}, {40, 20}, obstacles, scratch), nav.BakeError.NONE)
+    paths: nav.PathStorage = nav.PathStorageMake(mesh.polygon_count)
+    defer nav.PathStorageFree(paths)
+    out: [32][2]f32
+    buffer: [32][3]f32
+    result: nav.PathResult = nav.NavMeshPath2D(&mesh, &paths, {5, 10}, {35, 10}, out[:], buffer[:])
+    testing.expect_value(t, result.status, nav.PathStatus.FOUND)
+    testing.expect(t, result.length > 31, "round the wall")
+}
+
+@(test)
+test_a_grid_of_2d_colliders_is_the_obstacles :: proc(t: ^testing.T) {
+    grid: ^grid2.GridMap(20, 10, 8, 64) = new(grid2.GridMap(20, 10, 8, 64))
+    defer free(grid)
+    grid2.GridMapInit(grid, {0, 0}, {2, 2})
+    _, ok := grid2.GridMapAdd(grid, grid2.Rect{19, 4, 2, 16})
+    testing.expect(t, ok)
+    obstacles: nav.Obstacles2D = nav.Obstacles2DMake(8)
+    defer nav.Obstacles2DFree(obstacles)
+    handles: [32]grid2.Handle
+    GridMap2DObstacles(grid, {0, 0}, {40, 20}, handles[:], &obstacles)
+    testing.expect_value(t, obstacles.count, 1)
+    bake2DAndCheck(t, &obstacles)
+}
+
+@(test)
+test_a_quadtree_of_rects_is_the_obstacles :: proc(t: ^testing.T) {
+    tree: ^qt.Quadtree(32, 128, 128) = new(qt.Quadtree(32, 128, 128))
+    defer free(tree)
+    qt.QuadtreeInit(tree, qt.Rect{0, 0, 40, 20})
+    rects: [1]qt.Rect = {{19, 4, 2, 16}}
+    testing.expect(t, qt.QuadtreeInsert(tree, rects[0], 0))
+    obstacles: nav.Obstacles2D = nav.Obstacles2DMake(8)
+    defer nav.Obstacles2DFree(obstacles)
+    items: [16]qt.Item
+    QuadtreeObstacles(tree, {0, 0}, {40, 20}, items[:], &rects, proc(user: rawptr, item: qt.Item) -> qt.Rect {
+        return (cast(^[1]qt.Rect)user)[item]
+    }, &obstacles)
+    testing.expect_value(t, obstacles.count, 1)
+    bake2DAndCheck(t, &obstacles)
+}
+
+@(test)
+test_solid_cells_become_one_rectangle_per_run :: proc(t: ^testing.T) {
+    // 8 x 4 cells of 1 m; two rows with a run of 3 and a separate cell, one row empty
+    cells: [4][8]bool
+    cells[0] = {false, true, true, true, false, false, true, false}
+    cells[2] = {true, false, false, false, false, false, false, true}
+    obstacles: nav.Obstacles2D = nav.Obstacles2DMake(8)
+    defer nav.Obstacles2DFree(obstacles)
+    SolidCellObstacles(8, 4, {10, 20}, 1, &cells, proc(user: rawptr, column, row: int) -> bool {
+        return (cast(^[4][8]bool)user)[row][column]
+    }, &obstacles)
+    testing.expect_value(t, obstacles.count, 4) // run of 3, single, then two singles in row 2
+    testing.expect(t, !obstacles.overflow)
+    // the first: columns 1..3 of row 0 = x 11 to 14, y 20 to 21
+    c: [8][3]f32 = obstacles.corners[0]
+    lo, hi: f32 = 1000, -1000
+    for k in 0 ..< obstacles.counts[0] {
+        lo, hi = min(lo, c[k].x), max(hi, c[k].x)
+    }
+    testing.expect_value(t, lo, f32(11))
+    testing.expect_value(t, hi, f32(14))
 }
