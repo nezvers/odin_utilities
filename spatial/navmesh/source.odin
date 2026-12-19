@@ -1,26 +1,17 @@
 package navmesh
 
 import geo "../geometry3d"
+import mesh "../mesh3d"
 
 // How a collision library hands its geometry to a baker. Godot's NavigationMeshSourceGeometryData3D is a triangle soup that parsers fill from nodes; here
 // the baker asks a `Source` for the triangles inside a box and the library answers through a procedure, so a huge heightmap or octree is only asked for the
 // tile being baked, and no library has to import this one (the adapters live in `navmesh/sources`, one per library).
 
 // A buffer of the caller's that a source fills. `overflow` is set when a triangle did not fit: the baker then bakes a smaller box or reports the failure.
-TriangleSink :: struct {
-    triangles: []geo.Triangle,
-    count:     int,
-    overflow:  bool,
-}
+TriangleSink :: mesh.Buffer
 
 SinkAdd :: proc(sink: ^TriangleSink, t: geo.Triangle) -> bool {
-    if sink.count >= len(sink.triangles) {
-        sink.overflow = true
-        return false
-    }
-    sink.triangles[sink.count] = t
-    sink.count += 1
-    return true
+    return mesh.BufferAdd(sink, t)
 }
 
 SinkClear :: proc(sink: ^TriangleSink) {

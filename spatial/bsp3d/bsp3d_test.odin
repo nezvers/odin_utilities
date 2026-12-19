@@ -6,6 +6,7 @@ import "core:math/linalg"
 import "core:math/rand"
 import "core:testing"
 import gm "../geometry3d"
+import mesh "../mesh3d"
 
 // The library builds for the web, `core:testing` does not: the tests live here.
 
@@ -13,30 +14,8 @@ Tree :: Bsp3(4096, 4096)
 
 // The 12 triangles of a box with the fronts pointing outward
 boxTriangles :: proc(out: []Triangle, at: int, lo, hi: vec3) {
-    n: int = at
-    for axis in 0 ..< 3 {
-        u: int = (axis + 1) % 3
-        w: int = (axis + 2) % 3
-        for sign in 0 ..< 2 {
-            at_axis: f32 = hi[axis] if sign == 1 else lo[axis]
-            corners: [4]vec3
-            for k in 0 ..< 4 {
-                c: vec3
-                c[axis] = at_axis
-                c[u] = hi[u] if (k == 1 || k == 2) else lo[u]
-                c[w] = hi[w] if (k == 2 || k == 3) else lo[w]
-                corners[k] = c
-            }
-            outward: vec3
-            outward[axis] = 1 if sign == 1 else -1
-            for tri in ([2][3]int{{0, 1, 2}, {0, 2, 3}}) {
-                t: Triangle = {corners[tri[0]], corners[tri[1]], corners[tri[2]]}
-                if linalg.dot(linalg.cross(t.b - t.a, t.c - t.a), outward) < 0 { t.b, t.c = t.c, t.b }
-                out[n] = t
-                n += 1
-            }
-        }
-    }
+    buffer: mesh.Buffer = mesh.BufferMake(out[at:])
+    mesh.BufferAddBox(&buffer, {lo, hi})
 }
 
 insideBox :: proc(b: [6]f32, p: vec3) -> bool {

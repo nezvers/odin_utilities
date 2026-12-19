@@ -23,6 +23,7 @@ One folder for everything that answers "what is near, inside or hit" in space. I
 | [bsp3d](bsp3d/README.md) | the same with triangles and planes, with sphere, capsule and box sweeps and slides | done |
 | [csg3d](csg3d/README.md) | constructive solid geometry: a tree of primitives with point test, ray cast and bounds, and the boolean of two closed triangle meshes | done |
 | [heightmap](heightmap/README.md) | height field terrain: height, normal and slope, ray cast, line of sight, sphere contact, region bounds, thermal erosion; the demo draws biomes from noise | done |
+| [mesh3d](mesh3d/README.md) | triangle meshes in your storage and the shape generators (box, oriented box, sphere, capsule, cylinder, ground) with outward fronts, plus bounds, flip, translate, volume | done |
 | [navmesh](navmesh/README.md) | navigation mesh as in Godot: polygons joined by edges, path search with funnel, nearest point, surface ray, the source interface for bakers; baker, regions, agents and editor tools follow (see its TODO) | in progress |
 
 Which structure when: a uniform grid (`grid_collision2d`, `grid_collision3d`) is the fastest for roughly uniform scenes whose cell size you can tune and gives move and slide; the trees (`quadtree`, `octree`) need no cell size and cope with mixed sizes and densities (the quadtree also has a retained and a chunked world); the height field (`heightmap`) is for terrain given as a grid of heights; the BSP trees (`bsp2d`, `bsp3d`) are for static walls and meshes: point in solid, ray cast and line of sight against a whole level.

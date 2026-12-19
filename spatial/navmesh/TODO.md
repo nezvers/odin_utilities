@@ -60,3 +60,4 @@ What Godot has (NavigationMesh, NavigationRegion, NavigationLink, NavigationObst
 - (done) `HeightGizmo` in `navmesh/kit` and the height mode of the editor demo.
 - (done) Several outlines in the editor (`OutlinesPick`, add/remove, one height each).
 - (done) A streamed map: one chunk per tile (`NavTileWrite/Load/Unload`).
+- (done) Shapes and the triangle sink moved to the shared `spatial/mesh3d`.

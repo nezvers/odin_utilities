@@ -149,6 +149,7 @@ spatial/grid_collision3d/demo_karl2d
 spatial/heightmap
 spatial/heightmap/demo_common
 spatial/heightmap/demo_karl2d
+spatial/mesh3d
 spatial/navmesh
 spatial/navmesh/demo_common
 spatial/navmesh/demo_karl2d

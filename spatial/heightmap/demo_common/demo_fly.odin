@@ -15,6 +15,7 @@ import "core:math"
 import kit "../../../demo_kit"
 import hm ".."
 import geo "../../geometry3d"
+import mesh "../../mesh3d"
 import oc "../../octree"
 import bsp "../../bsp3d"
 import csg "../../csg3d"
@@ -153,29 +154,8 @@ hut_door: [3]f32              // the middle of the doorway on the ground
 
 // The 12 triangles of a box, the fronts pointing outward
 boxTriangles :: proc(out: []geo.Triangle, at: int, lo, hi: [3]f32) {
-    n: int = at
-    for axis in 0 ..< 3 {
-        u: int = (axis + 1) % 3
-        w: int = (axis + 2) % 3
-        for sign in 0 ..< 2 {
-            corners: [4][3]f32
-            for k in 0 ..< 4 {
-                c: [3]f32
-                c[axis] = hi[axis] if sign == 1 else lo[axis]
-                c[u] = hi[u] if (k == 1 || k == 2) else lo[u]
-                c[w] = hi[w] if (k == 2 || k == 3) else lo[w]
-                corners[k] = c
-            }
-            outward: [3]f32
-            outward[axis] = 1 if sign == 1 else -1
-            for tri in ([2][3]int{{0, 1, 2}, {0, 2, 3}}) {
-                t: geo.Triangle = {corners[tri[0]], corners[tri[1]], corners[tri[2]]}
-                if dot(cross(t.b - t.a, t.c - t.a), outward) < 0 { t.b, t.c = t.c, t.b }
-                out[n] = t
-                n += 1
-            }
-        }
-    }
+    buffer: mesh.Buffer = mesh.BufferMake(out[at:])
+    mesh.BufferAddBox(&buffer, {lo, hi})
 }
 
 cross :: proc(a, b: [3]f32) -> [3]f32 {
