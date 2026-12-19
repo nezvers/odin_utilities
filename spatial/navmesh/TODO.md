@@ -24,7 +24,7 @@ What Godot has (NavigationMesh, NavigationRegion, NavigationLink, NavigationObst
 - (medium) Faster point queries on big meshes: a grid over the polygons (`NavMeshClosestPoint` and `NavMeshFindPolygon` are linear with a box reject).
 - (low) A vertex hash that welds points across a cell border (the weld is a rounding grid, as Godot's merge rasterizer).
 - (done) Joints (`NavigationLink`): `JointDef`, `NavMeshLinkJoints`, joints in the path search and the three post processes, editor demo with draggable ends.
-- (medium) Joints left: joints between maps/meshes by region, ends that follow a moving node, a one off `link_connection_radius` per definition.
+- (medium) Joints left: joints between maps/meshes by region, ends that follow a moving node.
 - (done) Async bake in slices: `RebakeJob` (queue of tiles, one tile per step, new changes join the queue).
 - (done) The follower knows joints: `Agent.on_joint`, `AgentJoint`, `AgentJointDone`.
 - (done) Query acceleration: `NavGrid` for closest point and find polygon (200 times faster at 40,000 polygons).
