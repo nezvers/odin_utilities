@@ -3,6 +3,7 @@ package navmesh
 
 import "core:testing"
 import serial "../../binary_serialization"
+import geo "../geometry3d"
 
 @(test)
 test_a_saved_mesh_loads_into_another_and_answers_the_same :: proc(t: ^testing.T) {
@@ -200,4 +201,85 @@ test_joint_definitions_of_version_one_load_without_a_radius :: proc(t: ^testing.
     testing.expect(t, ok)
     testing.expect_value(t, count, 1)
     testing.expect_value(t, defs[0], JointDef{start = {1, 2, 3}, end = {4, 5, 6}, bidirectional = true, enter_cost = 2, travel_cost = 0.5, layers = 3})
+}
+
+@(test)
+test_tiles_stream_in_and_out_of_a_map :: proc(t: ^testing.T) {
+    triangles: [64]geo.Triangle
+    count: int = plateTriangles(0, 0, 40, 20, 0, triangles[:])
+    count += boxTriangles(geo.Box{{19, 0, 0}, {21, 2, 12}}, triangles[count:])
+    list: TriangleList = {triangles = triangles[:count]}
+    source: Source = SourceFromList(&list)
+    config: BakeConfig = testConfig(.WATERSHED)
+    config.agent_radius = 0.4
+    scratch: []byte = make([]byte, 24 * 1024 * 1024)
+    defer delete(scratch)
+    pool: []geo.Triangle = make([]geo.Triangle, 200)
+    defer delete(pool)
+    tile_storage: NavMeshStorage = NavMeshStorageMake(10000, 50000, 10000)
+    defer NavMeshStorageFree(tile_storage)
+    tile: NavMesh
+    NavMeshInit(&tile, tile_storage)
+    full_storage: NavMeshStorage = NavMeshStorageMake(20000, 100000, 20000, 1000)
+    defer NavMeshStorageFree(full_storage)
+    full: NavMesh
+    NavMeshInit(&full, full_storage)
+    area: geo.Box = {{0, -1, 0}, {40, 3, 20}}
+    testing.expect_value(t, NavMeshBakeTiles(&full, &tile, config, source, area, 20, 0.4, pool, nil, scratch), BakeError.NONE)
+
+    // every tile of the baked map as a chunk of a file
+    counting: serial.Writer
+    serial.WriterInitCounting(&counting)
+    serial.FileBegin(&counting)
+    for i in 0 ..< 2 {
+        testing.expect(t, NavTileWrite(&counting, &full, i32(i), &tile))
+    }
+    buffer: []byte = make([]byte, serial.WriterNeeded(&counting))
+    defer delete(buffer)
+    writer: serial.Writer
+    serial.WriterInit(&writer, buffer)
+    serial.FileBegin(&writer)
+    for i in 0 ..< 2 {
+        NavTileWrite(&writer, &full, i32(i), &tile)
+    }
+    bytes: []byte = serial.FileEnd(&writer)
+    testing.expect(t, bytes != nil)
+    file, _, opened := serial.FileOpen(bytes)
+    testing.expect(t, opened)
+    testing.expect_value(t, NavTileCount(file), 2)
+    testing.expect(t, !NavTileWrite(&counting, &full, 7, &tile), "a region that is not there writes nothing")
+
+    // load them into an empty map one at a time
+    map_storage: NavMeshStorage = NavMeshStorageMake(20000, 100000, 20000, 1000)
+    defer NavMeshStorageFree(map_storage)
+    streamed: NavMesh
+    NavMeshInit(&streamed, map_storage)
+    out: [64]vec3
+    paths: PathStorage = PathStorageMake(20000)
+    defer PathStorageFree(paths)
+    testing.expect(t, NavTileLoad(file, 0, &streamed, &tile, 0.4))
+    testing.expect(t, streamed.polygon_count > 0 && streamed.polygon_count < full.polygon_count)
+    across: PathResult = NavMeshPath(&streamed, &paths, {5, 0, 5}, {35, 0, 5}, out[:])
+    testing.expect_value(t, across.status, PathStatus.PARTIAL) // the other half is not there yet
+    testing.expect(t, NavTileLoad(file, 1, &streamed, &tile, 0.4))
+    testing.expect_value(t, streamed.polygon_count, full.polygon_count)
+    a: PathResult = NavMeshPath(&streamed, &paths, {5, 0, 5}, {35, 0, 5}, out[:])
+    b: PathResult = NavMeshPath(&full, &paths, {5, 0, 5}, {35, 0, 5}, out[:])
+    testing.expect_value(t, a.status, PathStatus.FOUND)
+    testing.expect(t, abs(a.length - b.length) < 0.05, "the streamed map answers like the baked one")
+    // loading a tile again replaces it
+    testing.expect(t, NavTileLoad(file, 1, &streamed, &tile, 0.4))
+    testing.expect_value(t, streamed.polygon_count, full.polygon_count)
+    // unloading takes it out
+    removed: int = NavTileUnload(&streamed, 1, 0.4)
+    testing.expect(t, removed > 0)
+    testing.expect_value(t, streamed.polygon_count + removed, full.polygon_count)
+    // a tile that is not in the file, and a map without room, leave the map as it was
+    testing.expect(t, !NavTileLoad(file, 5, &streamed, &tile, 0.4))
+    small_storage: NavMeshStorage = NavMeshStorageMake(20, 40, 4, 8)
+    defer NavMeshStorageFree(small_storage)
+    small: NavMesh
+    NavMeshInit(&small, small_storage)
+    testing.expect(t, !NavTileLoad(file, 0, &small, &tile, 0.4))
+    testing.expect_value(t, small.polygon_count, 0)
 }

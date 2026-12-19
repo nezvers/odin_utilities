@@ -16,6 +16,12 @@ NAVMESH_CHUNK_VERSION :: u16(1)
 // The chunk of a mesh. Use `WriterInitCounting` first to learn the size.
 NavMeshWrite :: proc(writer: ^serial.Writer, mesh: ^NavMesh) {
     serial.ChunkBegin(writer, TAG_NAVMESH(), NAVMESH_CHUNK_VERSION)
+    writeMeshBody(writer, mesh)
+    serial.ChunkEnd(writer)
+}
+
+// What a mesh chunk holds, also the body of a tile chunk
+writeMeshBody :: proc(writer: ^serial.Writer, mesh: ^NavMesh) {
     serial.WriteF32(writer, mesh.weld)
     serial.WriteF32(writer, mesh.travel_cost)
     serial.WriteF32(writer, mesh.enter_cost)
@@ -63,7 +69,6 @@ NavMeshWrite :: proc(writer: ^serial.Writer, mesh: ^NavMesh) {
         serial.WriteF32(writer, region.enter_cost)
         serial.WriteBool(writer, region.disabled)
     }
-    serial.ChunkEnd(writer)
 }
 
 writeVec3 :: proc(writer: ^serial.Writer, v: vec3) {
@@ -86,6 +91,12 @@ NavMeshRead :: proc(file: serial.Reader, mesh: ^NavMesh) -> bool {
     if !found || version > NAVMESH_CHUNK_VERSION {
         return false
     }
+    return readMeshBody(&payload, mesh)
+}
+
+// Read what `writeMeshBody` wrote (the reader stands at its start) into `mesh`; the checks and the rules of `NavMeshRead` apply
+readMeshBody :: proc(source: ^serial.Reader, mesh: ^NavMesh) -> bool {
+    payload: serial.Reader = source^
     reader: ^serial.Reader = &payload
     weld: f32 = serial.ReadF32(reader)
     travel: f32 = serial.ReadF32(reader)
@@ -343,4 +354,87 @@ OutlineRead :: proc(file: serial.Reader, id: u32, out: [][2]f32) -> (count: int,
         }
         return count, true
     }
+}
+
+// ------------------------------------------------------------------------------------------------------------------------------------------------------------
+// A streamed map: one chunk per tile (`NavMeshBakeTiles` makes a tile a region: region = column + row * columns), so a game loads the tiles near the player and
+// drops the far ones instead of holding the whole level. A tile chunk is a small mesh of its own (its polygons, moved into the map as a region on load).
+
+TAG_TILE :: #force_inline proc "contextless" () -> serial.Tag { return serial.MakeTag('N', 'A', 'V', 'L') }
+
+// Write region `tile` of `map_` as a chunk. `scratch` is a mesh made over storage big enough for one tile (the baker's `tile` mesh will do): the region is copied
+// into it first. False when the region has no polygon or does not fit.
+NavTileWrite :: proc(writer: ^serial.Writer, map_: ^NavMesh, tile: i32, scratch: ^NavMesh) -> bool {
+    NavMeshClear(scratch)
+    scratch.weld = map_.weld
+    points: [MAX_CORNERS]vec3
+    for p in 0 ..< map_.polygon_count {
+        if map_.polygons[p].region != tile {
+            continue
+        }
+        n: int = NavMeshPolygonPoints(map_, p, points[:])
+        if NavMeshAddPolygon(scratch, points[:n], map_.polygons[p].layers, tile) == NONE {
+            if scratch.polygon_count >= len(scratch.polygons) || scratch.corner_count + n > len(scratch.corners) || scratch.vertex_count + n > len(scratch.vertices) {
+                return false
+            }
+        }
+    }
+    if scratch.polygon_count == 0 {
+        return false
+    }
+    NavMeshLink(scratch)
+    serial.ChunkBegin(writer, TAG_TILE(), SERIAL_EXTRA_VERSION)
+    serial.WriteU32(writer, u32(tile))
+    writeMeshBody(writer, scratch)
+    serial.ChunkEnd(writer)
+    return true
+}
+
+// How many tile chunks a file has
+NavTileCount :: proc(file: serial.Reader) -> int {
+    return serial.ChunkCount(file, TAG_TILE())
+}
+
+// Put the tile into the map as region `tile`, replacing the region when it is loaded already (reloading is how a changed file goes in). `scratch` is the mesh
+// the chunk is read into (storage for one tile). `margin` > 0 joins the seams afterwards (`NavMeshLinkAll`, cheap for a few tiles, 10 ms at 40,000 polygons);
+// 0 leaves that to the caller, who loads several tiles and links once. Joints need `NavMeshLinkJoints` again. False for a tile that is not in the file, bad
+// data or a map that is full (a tile that did not fit is taken out again).
+NavTileLoad :: proc(file: serial.Reader, tile: i32, map_: ^NavMesh, scratch: ^NavMesh, margin: f32 = 0) -> bool {
+    scan: serial.Reader = file
+    for {
+        tag, version, payload, ok := serial.ChunkNext(&scan)
+        if !ok {
+            return false
+        }
+        if tag != TAG_TILE() || version > SERIAL_EXTRA_VERSION {
+            continue
+        }
+        reader: ^serial.Reader = &payload
+        if i32(serial.ReadU32(reader)) != tile || !serial.ReaderOk(reader) {
+            continue
+        }
+        if !readMeshBody(reader, scratch) {
+            return false
+        }
+        NavMeshRemoveRegion(map_, tile)
+        if !NavMeshAppend(map_, scratch, tile) {
+            NavMeshRemoveRegion(map_, tile)
+            return false
+        }
+        if margin > 0 {
+            NavMeshLinkAll(map_, margin)
+            NavMeshGridRefresh(map_)
+        }
+        return true
+    }
+}
+
+// Take the tile out of the map again (the region goes, the seams are joined again when `margin` > 0). Gives how many polygons went.
+NavTileUnload :: proc(map_: ^NavMesh, tile: i32, margin: f32 = 0) -> int {
+    removed: int = NavMeshRemoveRegion(map_, tile)
+    if removed > 0 && margin > 0 {
+        NavMeshLinkAll(map_, margin)
+        NavMeshGridRefresh(map_)
+    }
+    return removed
 }
