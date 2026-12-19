@@ -1010,3 +1010,68 @@ test_a_boost_is_taken_and_ends_by_itself :: proc(t: ^testing.T) {
     testing.expectf(t, seconds > 3 && seconds < 8, "after about 5 s: %v", seconds)
     testing.expect_value(t, game.error, "")
 }
+
+// A guest that leaves cleanly is gone from the field at once: its tunnel connections are closed on the host (CLOSE frames) and the server sees its client leave. Before, the host only let
+// go after the guest's peer had had no path for 5 s, and a ghost player stood on the field meanwhile.
+@(test)
+test_a_guest_that_leaves_is_not_a_ghost_on_the_field :: proc(t: ^testing.T) {
+    if st.FixturePath("arena-odin") == "" || !os.exists(st.ServerCliPath()) {
+        fmt.println("SKIPPED: no SpacetimeDB server or module: odin run spacetimedb/tool/setup")
+        return
+    }
+    root: string = "arena_test_ghost"
+    defer st.ServerRemove(root)
+    host := new(Host)
+    defer free(host)
+    if !HostStart(host, {root = root, port = 3163, loopback = true, name = "Ada"}) {
+        testing.fail_now(t, host.error)
+    }
+    defer HostStop(host)
+    guest := new(Guest)
+    defer free(guest)
+    testing.expect(t, GuestJoin(guest, HostInvite(host), {loopback = true, name = "Bob"}), guest.error)
+    testing.expect(t, HostAcceptReply(host, GuestReply(guest)))
+    for deadline := wait_for.DeadlineStart(10); !wait_for.DeadlineExpired(&deadline); {
+        HostUpdate(host)
+        GuestUpdate(guest)
+        time.sleep(time.Millisecond)
+        if GuestConnected(guest) && HostConnectedGuests(host) == 1 { break }
+    }
+    testing.expect(t, GuestConnected(guest) && HostConnectedGuests(host) == 1)
+    host_game := new(game_lib.Game)
+    defer free(host_game)
+    testing.expect(t, game_lib.GameOpen(host_game, host.server.endpoint, "Ada"), host_game.error)
+    defer game_lib.GameClose(host_game)
+    testing.expect(t, GuestStartTunnel(guest))
+    SetIdle(guest, host)
+    defer ClearIdle()
+    guest_game := new(game_lib.Game)
+    defer free(guest_game)
+    testing.expect(t, game_lib.GameOpen(guest_game, GuestEndpoint(guest), "Bob"), guest_game.error)
+
+    both: bool
+    for deadline := wait_for.DeadlineStart(20); !wait_for.DeadlineExpired(&deadline); {
+        HostUpdate(host)
+        GuestUpdate(guest)
+        game_lib.GamePoll(host_game)
+        game_lib.GamePoll(guest_game)
+        time.sleep(time.Millisecond)
+        if host_game.player_count == 2 { both = true; break }
+    }
+    testing.expect(t, both, "both players are on the field")
+    if !both { return }
+
+    game_lib.GameClose(guest_game)
+    GuestStop(guest)
+    began: time.Tick = time.tick_now()
+    gone: bool
+    for deadline := wait_for.DeadlineStart(15); !wait_for.DeadlineExpired(&deadline); {
+        HostUpdate(host)
+        game_lib.GamePoll(host_game)
+        time.sleep(time.Millisecond)
+        if host_game.player_count == 1 { gone = true; break }
+    }
+    seconds: f64 = time.duration_seconds(time.tick_since(began))
+    testing.expect(t, gone, "the guest's player left the field")
+    testing.expectf(t, seconds < 3, "and it did not take the 5 s of a vanished peer: %v s", seconds)
+}
