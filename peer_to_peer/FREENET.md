@@ -41,7 +41,7 @@ The same run with the contract changed to keep one timestamp per peer (state a f
 
 ## Plan, if it is taken further
 
-1. Rendezvous first: a room contract with the host's invite and the guests' replies, behind a small interface in `peer_to_peer` (paste codes, DERP rooms, Freenet), as an optional glue package so the core library keeps no dependency on a node.
+1. Rendezvous first (the interface exists: `rendezvous.odin`, `Rendezvous.post/fetch`): a room contract with the host's invite and the guests' replies, behind a small interface in `peer_to_peer` (paste codes, DERP rooms, Freenet), as an optional glue package so the core library keeps no dependency on a node.
 2. Then state sync of slow things (arena records, rounds, scores) as contract updates: 1 to 2 per second is what the measurement supports.
 3. Game input stays on the direct UDP path; DERP stays as its relay fallback.
 
