@@ -341,6 +341,7 @@ update :: proc(ctx: ^kit.Context) {
         dx: i8 = i8(kit.AxisKeys(&ctx.input, .A, .D)) + i8(kit.AxisKeys(&ctx.input, .LEFT, .RIGHT))
         dy: i8 = i8(kit.AxisKeys(&ctx.input, .W, .S)) + i8(kit.AxisKeys(&ctx.input, .UP, .DOWN))
         game_lib.GameInput(game, clamp(dx, -1, 1), clamp(dy, -1, 1))
+        if kit.KeyPressed(&ctx.input, .SPACE) { game_lib.GameDash(game) }
     } else {
         game_lib.GameInput(game, 0, 0)
     }

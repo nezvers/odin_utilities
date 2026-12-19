@@ -15,6 +15,8 @@ COIN_TARGET :: 8
 MAX_PLAYERS :: 16
 MAX_COINS :: 32
 TICK_MICROSECONDS :: 50_000
+DASH_COST :: 1              // coins that a dash costs (taken from the score of the round)
+DASH_DISTANCE :: 120.0      // units: 20 steps of walking in one jump
 ROUND_TICKS :: 1200         // a round lasts a minute; the player with the most coins at its end wins and everybody starts again at 0
 ROUND_PUBLISH_TICKS :: 20   // the public row of the round is written once a second, not at every step
 
@@ -82,6 +84,7 @@ define :: proc(m: ^sdb.Module) {
     sdb.ReducerAdd(m, "identity_disconnected", nil, disconnected, .ON_DISCONNECT)
     sdb.ReducerAdd(m, "join", {{"name", .STRING, nil}}, join)
     sdb.ReducerAdd(m, "set_round_ticks", {{"ticks", .U32, nil}}, set_round_ticks)
+    sdb.ReducerAdd(m, "dash", nil, dash)
     sdb.ReducerAdd(m, "set_input", {{"dx", .I8, nil}, {"dy", .I8, nil}}, set_input)
     sdb.ReducerAddScheduled(m, "tick", ticks, tick)
 }
@@ -343,6 +346,18 @@ set_input :: proc(ctx: ^sdb.ReducerContext, args: ^bsatn.Reader) -> string {
     dx, dy = clamp(dx, -1, 1), clamp(dy, -1, 1)
     if player.dx == dx && player.dy == dy { return "" }
     player.dx, player.dy = dx, dy
+    return savePlayer(&player)
+}
+
+// A jump in the direction that is held, paid with coins of this round: a reducer with a cost. A refusal rolls everything back and tells the caller why.
+dash :: proc(ctx: ^sdb.ReducerContext, args: ^bsatn.Reader) -> string {
+    player, exists := findPlayer(ctx.sender)
+    if !exists { return "join first" }
+    if player.dx == 0 && player.dy == 0 { return "hold a direction to dash" }
+    if player.score < DASH_COST { return "a dash costs a coin" }
+    player.score -= DASH_COST
+    player.x = clamp(player.x + f32(player.dx) * DASH_DISTANCE, 0, FIELD_WIDTH)
+    player.y = clamp(player.y + f32(player.dy) * DASH_DISTANCE, 0, FIELD_HEIGHT)
     return savePlayer(&player)
 }
 
