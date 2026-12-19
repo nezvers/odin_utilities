@@ -124,8 +124,12 @@ RebakeJobPending :: proc(job: ^RebakeJob) -> int {
 // Queue the tiles that the box `changed` touches (grown by the border), those already waiting are not queued twice. Gives how many were added.
 RebakeJobAdd :: proc(job: ^RebakeJob, config: BakeConfig, changed: geo.Box) -> int {
     grow: f32 = max(config.border_size, config.agent_radius + 3 * config.cell_size)
-    if job.next == job.count {
-        job.count, job.next = 0, 0
+    // the queue is a plain array: the tiles already baked make room again (a game that adds a change every frame while one tile is baked per frame would
+    // otherwise run off the end)
+    if job.next > 0 {
+        copy(job.queue[:], job.queue[job.next:job.count])
+        job.count -= job.next
+        job.next = 0
     }
     added: int
     for row in 0 ..< job.rows {
