@@ -95,6 +95,14 @@
             "linux": {
                 "command": "odin build arena/tool/schema -strict-style -vet -out:${config:project_name}_arena_tool_schema.bin -debug"
             },
+        {
+            "label": "Build Arena Server",
+            "type": "shell",
+            "command": "odin build arena/tool/server -strict-style -vet -out:${config:project_name}_arena_tool_server.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build arena/tool/server -strict-style -vet -out:${config:project_name}_arena_tool_server.bin -debug"
+            },
             "osx": {
                 "command": "odin build arena/tool/schema -strict-style -vet -out:${config:project_name}_arena_tool_schema.bin -debug"
             }
