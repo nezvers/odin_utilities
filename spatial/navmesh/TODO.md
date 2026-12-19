@@ -9,7 +9,7 @@ What Godot has (NavigationMesh, NavigationRegion, NavigationLink, NavigationObst
 - (done) Adapters `BspSource`, `GridSource`, `OctreeSource` (boxes of its items through a `box_of` callback) and `SinkAddBox`; a `csg3d` result is a bsp tree or a triangle list (`SourceFromList`).
 - (done) Tiled bake (`bake_tiles.odin`, `NavMeshBakeTiles`): tiles with a border as regions, seams joined; the test compares the ways with one bake. Rebaking the tiles a change touches: `NavMeshRebakeTiles`, with the tiles demo.
 - (done) The map (`navmap.odin`): regions in one mesh (`NavMeshAppend`, `NavMeshRemoveRegion`), joints within a margin as `Bridge`s with the overlap as portal, costs per region.
-- (medium) Map leftovers: a ray that crosses bridges, `link_connection_radius` (NavigationLink) joints.
+- (medium) Map leftovers: `link_connection_radius` (NavigationLink) joints.
 - (done) Region `disabled` flag (`NavRegion.disabled`, queries skip it) and `PathQuery` options: `included_regions`, `excluded_regions`, `max_length` (`PathResult.cut`), `simplify_epsilon`.
 - (medium) Links (`NavigationLink`): start and end position, bidirectional, enter and travel cost, layers; a jump or a ladder is a link the game walks itself.
 - (done) Agent follower (`navmesh_agent.odin`) and RVO2 agent avoidance (`navmesh_avoid.odin`), agents demo.
