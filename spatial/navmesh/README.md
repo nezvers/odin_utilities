@@ -42,6 +42,7 @@ hit := navmesh.NavMeshRaycast(&mesh, near.polygon, near.point, target)   // walk
 | `NavSampler`, `NavSamplerBuild`, `NavMeshRandomPointSampled` | random points from a table of running sums: the same point as `NavMeshRandomPoint`, 0.16 us instead of 256 us on 40,000 polygons |
 | `Bsp2dSource` (package `navmesh_sources`) | a `bsp2d` tree as walls over a flat ground, for `NavMeshBakeSource` |
 | `AsyncBakeStartChanged`, `NavMeshCopy` | the threaded bake of only the tiles a changed box touches |
+| `OrbitView`, `OrbitProject`, `DrawNavMesh3D`, `DrawPrism3D`, `DrawBox3D`, `DrawPath3D`, `DrawJoints3D` | a perspective wireframe view over the 2D kit lines: how high obstacles are, where a joint goes between floors |
 | `OutlinesPick` | which of several `OutlineEditor`s owns the point under the mouse |
 | `HeightGizmo`, `HeightGizmoUpdate/Draw/ValueAt` (package `navmesh_kit`) | a handle dragged up and down for the height of an obstacle |
 | `NavTileWrite`, `NavTileLoad`, `NavTileUnload`, `NavTileCount` | a streamed map: one chunk per tile, load the tiles near the player and drop the far ones |
