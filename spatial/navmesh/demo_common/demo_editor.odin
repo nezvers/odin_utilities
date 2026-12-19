@@ -28,6 +28,7 @@ SIZE :: f32(32)
 MAP :: kit.Rect{20, 40, 640, 640}
 VIEW :: nav_kit.View{rect = MAP, world_min = {0, 0}, scale = 20}
 START :: [2]f32{3, 3}
+INSET :: kit.Rect{690, 330, 560, 350} // the 3D view: how high things are
 HEIGHT_BLOCKS :: f32(0.05)
 mode_names: [4]string = {"Mode: edit outline", "Mode: set goal", "Mode: move joint end", "Mode: obstacle height"}
 
@@ -46,6 +47,9 @@ current: int // the outline the editor and the height gizmo work on
 hulls: [MAX_OUTLINES][POINTS * 2 + 2][2]f32
 hull_counts: [MAX_OUTLINES]int
 goal: [2]f32
+orbit: nav_kit.OrbitView
+orbit_drag: bool
+last_mouse: kit.Vec2
 mode: int // 0 edit the outline, 1 set the goal, 2 move a joint end, 3 drag the height of the obstacle
 heights: [MAX_OUTLINES]nav_kit.HeightGizmo // the top of the obstacle above the floor; below HEIGHT_BLOCKS there is no obstacle at all (it lies under the floor)
 joint_ends: [2][2]f32
@@ -72,6 +76,8 @@ init :: proc(ctx: ^kit.Context) {
     outlines[0].count = 5
     outline_count, current = 1, 0
     goal, mode, carve = {29, 29}, 0, false
+    orbit = nav_kit.OrbitViewMake(INSET, {SIZE / 2, 0, SIZE / 2}, 40)
+    orbit_drag = false
     for i in 0 ..< MAX_OUTLINES {
         heights[i] = nav_kit.HeightGizmoMake(3, 0, 4)
     }
@@ -162,6 +168,15 @@ outlineAnchor :: proc() -> kit.Vec2 {
 
 update :: proc(ctx: ^kit.Context) {
     mouse: kit.Vec2 = ctx.input.mouse_position
+    // a drag in the 3D view turns the camera
+    if kit.MousePressed(&ctx.input) && kit.PointInRect(mouse, INSET) && !ctx.ui_hover {
+        orbit_drag = true
+    } else if orbit_drag && !kit.MouseDown(&ctx.input) {
+        orbit_drag = false
+    } else if orbit_drag {
+        nav_kit.OrbitViewRotate(&orbit, mouse - last_mouse)
+    }
+    last_mouse = mouse
     if mode == 1 {
         if kit.MousePressed(&ctx.input) && kit.PointInRect(mouse, MAP) && !ctx.ui_hover {
             goal = nav_kit.ViewWorld(VIEW, mouse)
@@ -228,6 +243,7 @@ draw :: proc(ctx: ^kit.Context) {
     kit.DrawCircleOutline(ctx, nav_kit.ViewScreen(VIEW, goal), 8, 2, kit.RED)
     kit.ClipEnd(ctx)
     kit.DrawRectOutline(ctx, MAP, 1, kit.DARK_GRAY)
+    drawInset(ctx)
     x: f32 = 690
     if kit.Button(ctx, {x, 60, 240, 28}, mode_names[mode]) {
         mode = (mode + 1) % 4
@@ -250,6 +266,23 @@ draw :: proc(ctx: ^kit.Context) {
         kit.DrawText(ctx, nav.BakeErrorMessage(bake_error), {x, 260}, 16, kit.RED)
     }
     kit.DrawText(ctx, "click: add a point   drag: move it   right click: delete it", {x, 230}, 16, kit.GRAY)
+}
+
+// The same scene from an orbit camera: the floor, the obstacles as prisms as high as their top, the joints and the path
+drawInset :: proc(ctx: ^kit.Context) {
+    kit.DrawRect(ctx, INSET, {238, 240, 236, 255})
+    kit.ClipBegin(ctx, INSET)
+    nav_kit.DrawNavMesh3D(ctx, &mesh, orbit)
+    for k in 0 ..< outline_count {
+        if hull_counts[k] >= 3 && heights[k].value >= HEIGHT_BLOCKS {
+            nav_kit.DrawPrism3D(ctx, orbit, hulls[k][:hull_counts[k]], 0, heights[k].value, kit.RED if k == current else kit.GRAY)
+        }
+    }
+    nav_kit.DrawJoints3D(ctx, &mesh, orbit)
+    nav_kit.DrawPath3D(ctx, route[:route_result.count], orbit)
+    kit.ClipEnd(ctx)
+    kit.DrawRectOutline(ctx, INSET, 1, kit.DARK_GRAY)
+    kit.DrawText(ctx, "3D view: drag to turn", {INSET.x + 8, INSET.y + 6}, 14, kit.GRAY)
 }
 
 // ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -335,5 +368,9 @@ script: []kit.Step = {
     kit.Click({260, 200}),
     kit.Wait(3),
     kit.Check(proc(ctx: ^kit.Context) -> bool { return current == 0 }, "a press on a point of the first outline selects it"),
+    // a drag in the 3D view turns the camera
+    kit.Drag({900, 500}, {980, 520}, 8),
+    kit.Wait(2),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return orbit.yaw < 0.5 && orbit.pitch > 0.7 }, "a drag in the 3D view turns the camera"),
     kit.Capture("editor"),
 }
