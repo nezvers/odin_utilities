@@ -82,6 +82,32 @@ CoinWrite :: proc(writer: ^st.Writer, value: Coin) {
     st.WriteF32(writer, value.y)
 }
 
+Record :: struct {
+    owner: st.Identity,
+    name: string,
+    coins: u64,
+    best: u32,
+    sessions: u32,
+}
+
+RecordRead :: proc(reader: ^st.Reader) -> Record {
+    value: Record
+    value.owner = st.ReadIdentity(reader)
+    value.name = st.ReadString(reader)
+    value.coins = st.ReadU64(reader)
+    value.best = st.ReadU32(reader)
+    value.sessions = st.ReadU32(reader)
+    return value
+}
+
+RecordWrite :: proc(writer: ^st.Writer, value: Record) {
+    st.WriteIdentity(writer, value.owner)
+    st.WriteString(writer, value.name)
+    st.WriteU64(writer, value.coins)
+    st.WriteU32(writer, value.best)
+    st.WriteU32(writer, value.sessions)
+}
+
 World :: struct {
     id: u64,
     seed: u64,
@@ -119,23 +145,68 @@ Tick_scheduleWrite :: proc(writer: ^st.Writer, value: Tick_schedule) {
     st.WriteScheduleAt(writer, value.scheduled_at)
 }
 
-// The tables that clients can subscribe to, kept in a `st.Cache` by `TablesAdd`
+// The tables and views that clients can subscribe to, kept in a `st.Cache` by `TablesAdd`
 Tables :: struct {
     coin: int,
     player: int,
+    record: int,
 }
 
 TablesAdd :: proc(cache: ^st.Cache) -> Tables {
     tables: Tables
     tables.coin = st.CacheTableAdd(cache, "coin", 8)
     tables.player = st.CacheTableAdd(cache, "player", 8)
+    tables.record = st.CacheTableAdd(cache, "record", 32)
     return tables
 }
 
-// Subscribes to every public table (`SELECT *` each); the cache then holds the whole database that this client may see
+// Subscribes to every public table and view (`SELECT *` each); the cache then holds the whole database that this client may see
 SubscribeAll :: proc(connection: ^st.Connection, query_set_id: u32) -> u32 {
-    queries: [2]string = {"SELECT * FROM coin", "SELECT * FROM player"}
+    queries: [3]string = {"SELECT * FROM coin", "SELECT * FROM player", "SELECT * FROM record"}
     return st.ConnectionSubscribe(connection, query_set_id, queries[:])
+}
+
+// The row of `coin` with this `id` in the cache; its strings point into the cache
+FindCoinById :: proc(cache: ^st.Cache, tables: Tables, id: u64) -> (row: Coin, found: bool) {
+    buffer: [8]u8
+    writer: st.Writer = st.WriterMake(buffer[:])
+    st.WriteU64(&writer, id)
+    stored: []u8 = st.CacheFind(cache, tables.coin, st.WriterBytes(&writer)) or_return
+    reader: st.Reader = st.ReaderMake(stored)
+    return CoinRead(&reader), true
+}
+
+// The row of `player` with this `id` in the cache; its strings point into the cache
+FindPlayerById :: proc(cache: ^st.Cache, tables: Tables, id: u64) -> (row: Player, found: bool) {
+    buffer: [8]u8
+    writer: st.Writer = st.WriterMake(buffer[:])
+    st.WriteU64(&writer, id)
+    stored: []u8 = st.CacheFind(cache, tables.player, st.WriterBytes(&writer)) or_return
+    reader: st.Reader = st.ReaderMake(stored)
+    return PlayerRead(&reader), true
+}
+
+// The row of `player` with this `owner` in the cache; its strings point into the cache
+FindPlayerByOwner :: proc(cache: ^st.Cache, tables: Tables, owner: st.Identity) -> (row: Player, found: bool) {
+    it: st.CacheIterator = {table = tables.player}
+    for stored in st.CacheNext(cache, &it) {
+        reader: st.Reader = st.ReaderMake(stored)
+        _ = st.ReadU64(&reader)
+        if st.ReadIdentity(&reader) != owner { continue }
+        reader = st.ReaderMake(stored)
+        return PlayerRead(&reader), true
+    }
+    return
+}
+
+// The row of `record` with this `owner` in the cache; its strings point into the cache
+FindRecordByOwner :: proc(cache: ^st.Cache, tables: Tables, owner: st.Identity) -> (row: Record, found: bool) {
+    buffer: [32]u8
+    writer: st.Writer = st.WriterMake(buffer[:])
+    st.WriteIdentity(&writer, owner)
+    stored: []u8 = st.CacheFind(cache, tables.record, st.WriterBytes(&writer)) or_return
+    reader: st.Reader = st.ReaderMake(stored)
+    return RecordRead(&reader), true
 }
 
 CallJoin :: proc(connection: ^st.Connection, name: string) -> u32 {

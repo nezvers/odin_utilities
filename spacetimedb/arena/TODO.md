@@ -15,5 +15,5 @@ A task starts with `(high)`, `(medium)` (the default) or `(low)`; `(later)` is p
 - [x] Join by a room name through the relay (no code to paste)
 - [x] Sign in with an account in the game (`openid_connect`, `immediate_ui`): the name from the claims and the identity of the person in the database (tested with a provider of our own and real servers)
 - [x] The sign in is remembered between runs (refresh token in a file of the user, `offline_access`)
-- [ ] (medium) A module that keeps scores per person (the identity is now the one of the account)
+- [x] A module that keeps scores per person: table `record` (key = identity: name, coins ever, best in one session, sessions) written by `join` and by every pickup of `tick`, kept when the player leaves; `GameMyRecord`, an "All time" window (button in Players, off at the start so the pictures do not depend on old records); test `test_a_person_keeps_a_record_over_sessions` (port 3157)
 - [ ] (low) A module that only lets in a trusted provider (`module/example/auth` shows how)

@@ -27,6 +27,8 @@ UiState :: struct {
     ready: bool,
     players_position: ui.Vec2,
     connection_position: ui.Vec2,
+    records_position: ui.Vec2,
+    show_records: bool,                  // the all time window (off at the start, so the pictures of the game do not depend on what people took before)
 }
 
 ui_state: UiState
@@ -51,6 +53,7 @@ uiInit :: proc() {
     ui_state.ready = true
     ui_state.players_position = {900, 60}
     ui_state.connection_position = {900, 230}
+    ui_state.records_position = {620, 60}
 }
 
 // One ui frame over the frame of the kit
@@ -67,6 +70,7 @@ uiFrame :: proc(kit_ctx: ^kit.Context) {
     case .PLAYING:
         waitingNotice(c, state.game)
         playersWindow(c)
+        if ui_state.show_records { recordsWindow(c) }
         connectionWindow(c)
     case .FAILED: failedScreen(c)
     case .SIGN_IN: signInScreen(c)
@@ -353,6 +357,24 @@ playersWindow :: proc(c: ^ui.Context) {
             ui.UiLabel(c, fmt.tprintf("%s   %d", player.name, player.score))
         }
         if game.player_count == 0 { ui.UiLabelColored(c, "nobody yet", DIM) }
+        if ui.UiButton(c, "Hide all time" if ui_state.show_records else "All time", {ui.Grow(), ui.Fixed(28)}) { ui_state.show_records = !ui_state.show_records }
+    }
+}
+
+// What every person did over all sessions, the most coins first (the database keeps it when a player leaves the field)
+recordsWindow :: proc(c: ^ui.Context) {
+    game := state.game
+    if ui.UiWindowTitled(c, "All time", &ui_state.records_position, {ui.Fixed(260), ui.Fit()}, {direction = .TOP_TO_BOTTOM, padding = ui.PaddingAll(10), gap = 4}) {
+        order: [game_lib.RECORDS_MAX]int
+        for i in 0 ..< game.record_count { order[i] = i }
+        for i in 1 ..< game.record_count {
+            for j := i; j > 0 && game.records[order[j]].coins > game.records[order[j - 1]].coins; j -= 1 { order[j], order[j - 1] = order[j - 1], order[j] }
+        }
+        for rank in 0 ..< min(game.record_count, 8) {
+            record: ^schema.Record = &game.records[order[rank]]
+            ui.UiLabel(c, fmt.tprintf("%s   %d coins   best %d   %d games", record.name, record.coins, record.best, record.sessions))
+        }
+        if game.record_count == 0 { ui.UiLabelColored(c, "nothing yet", DIM) }
     }
 }
 
