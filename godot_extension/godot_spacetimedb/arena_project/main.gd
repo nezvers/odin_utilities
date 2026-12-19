@@ -33,7 +33,7 @@ var _root := ""                     # the folder of the database of a host ("": 
 var _port := 0                      # the port of the server of a host (0: the default)
 var hosting := false                # a host that offers an invite (not solo)
 
-var snapshot := {"players": [], "coins": [], "phase": 0, "me": 0, "picked": 0}
+var snapshot := {"players": [], "coins": [], "boosts": [], "boosted": false, "phase": 0, "me": 0, "picked": 0}
 var frames := 0
 var told := false                  # the invite and the reply were printed to the console (for two windows started from a command line)
 var bot := false
@@ -220,7 +220,7 @@ func _fail(text: String) -> void:
 
 func _back(text: String) -> void:
 	arena.leave()
-	snapshot = {"players": [], "coins": [], "phase": 0, "me": 0, "picked": 0}
+	snapshot = {"players": [], "coins": [], "boosts": [], "boosted": false, "phase": 0, "me": 0, "picked": 0}
 	message_label.text = text
 	message_label.add_theme_color_override("font_color", WARNING)
 	_show(Screen.MENU)
@@ -325,8 +325,17 @@ func _read(bytes: PackedByteArray) -> Dictionary:
 		coins.append(Vector2(0, 0))
 		buffer.get_u64()
 		coins[i] = Vector2(buffer.get_float(), buffer.get_float())
+	var boosts := []
+	var boosted := false
+	if buffer.get_available_bytes() >= 4:
+		var boost_count := buffer.get_u32()
+		for i in boost_count:
+			boosts.append(Vector2(buffer.get_float(), buffer.get_float()))
+		boosted = buffer.get_u8() == 1
 	result["players"] = players
 	result["coins"] = coins
+	result["boosts"] = boosts
+	result["boosted"] = boosted
 	return result
 
 
@@ -344,12 +353,17 @@ func _draw_field() -> void:
 	for coin in snapshot["coins"]:
 		field.draw_circle(coin, 7.0, Color(1.0, 0.82, 0.25))
 		field.draw_arc(coin, 7.0, 0, TAU, 16, Color(0.6, 0.45, 0.1), 1.5)
+	for boost in snapshot["boosts"]:
+		field.draw_circle(boost, 11.0, Color(0.35, 0.86, 1.0))
+		field.draw_arc(boost, 13.0, 0, TAU, 20, Color.WHITE, 2.0)
 	for player in snapshot["players"]:
 		var spot := Vector2(player["x"], player["y"])
 		var color := Color.from_hsv(float(player["hue"]) / 255.0, 0.65, 0.95)
 		field.draw_circle(spot, 14.0, color)
 		if player["id"] == snapshot["me"]:
 			field.draw_arc(spot, 17.0, 0, TAU, 28, Color.WHITE, 2.5)
+			if snapshot["boosted"]:
+				field.draw_arc(spot, 21.0, 0, TAU, 32, Color(0.35, 0.86, 1.0), 3.0)
 		field.draw_string(ThemeDB.fallback_font, spot + Vector2(-40, -22), player["name"], HORIZONTAL_ALIGNMENT_CENTER, 80, 14, Color(0.9, 0.9, 0.95))
 
 

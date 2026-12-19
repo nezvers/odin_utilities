@@ -12,6 +12,7 @@ package arena_example
 //     u32 game phase (see GamePhase), u32 players, u32 coins, u32 coins picked up since the start, u64 id of this player (0: not joined yet)
 //     per player: u64 id, f32 x, f32 y (where to draw: smoothed), u32 score, u32 hue (0..255), u8 name length, the name
 //     per coin: u64 id, f32 x, f32 y
+//     then (added later, a reader that stops after the coins still works): u32 boosts, per boost f32 x, f32 y, then u8 1 when this player has a speed boost
 // The field is 800 x 600 (arena_game FIELD_WIDTH, FIELD_HEIGHT).
 
 import "core:encoding/endian"
@@ -197,6 +198,13 @@ arenaSnapshot :: proc(arena: ^Arena) -> []u8 {
         putf(buffer, &at, coin.x)
         putf(buffer, &at, coin.y)
     }
+    put32(buffer, &at, u32(game.boost_count))
+    for i in 0 ..< game.boost_count {
+        putf(buffer, &at, game.boosts[i].x)
+        putf(buffer, &at, game.boosts[i].y)
+    }
+    buffer[at] = 1 if game.boosted else 0
+    at += 1
     return buffer[:at]
 }
 
