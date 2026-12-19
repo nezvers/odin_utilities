@@ -346,3 +346,24 @@ test_every_bake_error_has_a_message :: proc(t: ^testing.T) {
         testing.expect(t, len(BakeErrorMessage(error)) > 0, "a bake error without a message")
     }
 }
+
+@(test)
+test_the_ground_under_a_solid_is_shut_but_not_under_a_bridge :: proc(t: ^testing.T) {
+    triangles: [64]geo.Triangle
+    count: int = plateTriangles(0, 0, 40, 20, 0, triangles[:])
+    // a solid crate on the ground, and a thin slab floating 5 m up (a bridge: the ground under it stays)
+    count += boxTriangles(geo.Box{{5, 0, 5}, {9, 3, 9}}, triangles[count:])
+    count += boxTriangles(geo.Box{{25, 5, 5}, {35, 5.2, 15}}, triangles[count:])
+    storage: NavMeshStorage = NavMeshStorageMake(20000, 100000, 20000)
+    defer NavMeshStorageFree(storage)
+    mesh: NavMesh
+    NavMeshInit(&mesh, storage)
+    testing.expect_value(t, bakeScene(&mesh, testConfig(.WATERSHED), triangles[:count]), BakeError.NONE)
+    // queries, not vertices: a big flat polygon has its corners far from the middle
+    crate: ClosestPoint = NavMeshClosestPoint(&mesh, {7, 0, 7})
+    testing.expect(t, abs(crate.point.x - 7) > 1.5 || abs(crate.point.z - 7) > 1.5, "floor under a crate that stands on the ground")
+    under: ClosestPoint = NavMeshClosestPoint(&mesh, {30, 0.2, 10})
+    testing.expect(t, under.polygon != NONE && under.point.y < 0.5 && under.distance_squared < 0.01, "the ground under a bridge is still floor")
+    on_top: ClosestPoint = NavMeshClosestPoint(&mesh, {30, 5.2, 10})
+    testing.expect(t, on_top.polygon != NONE && on_top.point.y > 4.5 && on_top.distance_squared < 0.25, "the thin slab is walkable on top")
+}
