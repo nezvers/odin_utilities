@@ -23,6 +23,7 @@ RECORDS_MAX :: 64
 STEPS_PER_SECOND :: 20      // the database steps every 50 ms
 FIELD_WIDTH :: field.WIDTH
 FIELD_HEIGHT :: field.HEIGHT
+BOOST_SECONDS :: 5            // how long the database keeps a boost (BOOST_MICROSECONDS of the module)
 BOOST_FACTOR :: 2           // what arena/module multiplies a boosted player's speed by
 BOOSTS_MAX :: 4
 PLAYER_SPEED :: 120         // units a second: what arena/module moves a player (SPEED per tick)
@@ -80,6 +81,7 @@ Game :: struct {
     coin_count: int,
     boosts: [BOOSTS_MAX]schema.Boost,   // speed boosts lying on the field
     boost_count: int,
+    boost_began: time.Tick,             // when this client saw its boost start: the database sends the end as a row change, the countdown is counted from here
     boosted: bool,                      // our player has a speed boost now (a row of `effect` with our identity): the prediction moves it faster
     records: [RECORDS_MAX]schema.Record, // what every person has done over all sessions (also of people who are not on the field now), by the order of the cache
     record_count: int,
@@ -138,6 +140,13 @@ GameMyRecord :: proc(game: ^Game) -> (record: ^schema.Record, found: bool) {
         if game.records[i].owner == game.connection.identity { return &game.records[i], true }
     }
     return nil, false
+}
+
+// The seconds a boost of ours has left (0 without one): counted from when this client saw it begin, so it is as exact as the delay of the row (a second boost taken while one runs
+// is not told apart from the first: the countdown then reaches 0 early and the row ends it later)
+GameBoostLeft :: proc(game: ^Game) -> f32 {
+    if !game.boosted { return 0 }
+    return max(BOOST_SECONDS - f32(time.duration_seconds(time.tick_since(game.boost_began))), 0.05)
 }
 
 // The round that is being played: its number, the seconds left (the row is written once a second) and the winner of the last round ('' when nobody took a coin)
@@ -200,10 +209,13 @@ GamePoll :: proc(game: ^Game) {
     game.coin_count = len(st.CacheCollect(&game.cache, game.tables.coin, schema.CoinRead, game.coins[:]))
     game.boost_count = len(st.CacheCollect(&game.cache, game.tables.boost, schema.BoostRead, game.boosts[:]))
     effects: [PLAYERS_MAX]schema.Effect
+    boosted_before: bool = game.boosted
     game.boosted = false
     for effect in st.CacheCollect(&game.cache, game.tables.effect, schema.EffectRead, effects[:]) {
         if effect.owner == game.connection.identity { game.boosted = true }
     }
+    // a boost renewed while it runs changes the row but not this flag: the countdown is not restarted then (see GameBoostLeft)
+    if game.boosted && !boosted_before { game.boost_began = time.tick_now() }
     game.record_count = len(st.CacheCollect(&game.cache, game.tables.record, schema.RecordRead, game.records[:]))
     game.round_count = len(st.CacheCollect(&game.cache, game.tables.round, schema.RoundRead, game.rounds[:]))
     for event in st.CacheEvents(&game.cache) {
