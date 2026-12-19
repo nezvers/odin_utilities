@@ -314,6 +314,23 @@ main :: proc() {
                 Exit(2)
             }
             session_config.embed_allow = allow
+        case "--device":
+            // what a borrowed agent may reach on this device: none, folder, full, default
+            i += 1
+            switch strings.to_lower(arguments[i] if i < len(arguments) else "", context.temp_allocator) {
+            case "none":
+                session_config.embed_scope = .NONE
+            case "folder":
+                session_config.embed_scope = .FOLDER
+                session_config.embed_allow = .ASK       // paired: a command cannot be confined to a folder, so all of them ask (--allow after it changes that)
+            case "full":
+                session_config.embed_scope = .FULL
+            case "default":
+                session_config.embed_scope = .DEFAULT
+            case:
+                fmt.eprintln("--device needs none, folder, full or default")
+                Exit(2)
+            }
         case "--folder":
             // the folder of the agent this line names: where a borrowed agent works here (--embed), else where your own agent keeps its files
             i += 1
@@ -1430,6 +1447,8 @@ Command :: proc(m: ^ai.Messenger, raw: string, now: i64) {
             session.config.agent_allow_all = word == "all"
         }
         Info(fmt.tprintf("your own agent's tools %s", "run without a question" if session.config.agent_allow_all else "ask before commands and changes"))
+    case line == "--device" || strings.has_prefix(line, "--device "):
+        Info(ai.EmbedDeviceCommand(session, strings.trim_space(line[len("--device"):]), now))
     case line == "--embed-allow" || strings.has_prefix(line, "--embed-allow "):
         allow, allow_ok := ai.EmbedAllowFromText(line[len("--embed-allow"):])
         if allow_ok {
@@ -1736,6 +1755,12 @@ ShowSession :: proc(out: ^ai.SessionOut) {
     }
 }
 
+// Does the line name the agent that is borrowed here?
+borrowed_rest_ok :: proc(text: string) -> bool {
+    _, ok := BorrowedHandle(text, string(session.embed.host_name[:session.embed.host_name_length]))
+    return ok
+}
+
 // A typed line that is no command: a message when it starts with `@name`, else for the agent that works here (yours or a borrowed one), else a
 // command for this device's shell. It reaches the group only by `@name`, `@all`, `--to` or `--all`.
 Plain :: proc(m: ^ai.Messenger, text: string, now: i64) {
@@ -1750,6 +1775,13 @@ Plain :: proc(m: ^ai.Messenger, text: string, now: i64) {
     }
     append(&names, "all")
     switch {
+    case session.embed.borrow == .ACTIVE && borrowed_rest_ok(text):
+        rest, _ := BorrowedHandle(text, string(session.embed.host_name[:session.embed.host_name_length]))
+        if rest == "" {
+            Info("say what to ask the agent after its name: @name-agent text")
+        } else {
+            ai.SessionLine(session, rest, now)
+        }
     case AddressedTo(text, names[:]):
         Say(m, ai.ALL, text, now)
     case ai.SessionLine(session, text, now):

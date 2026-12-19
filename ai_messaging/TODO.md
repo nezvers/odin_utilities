@@ -36,3 +36,4 @@
 - [x] (low) Up and Down keep the column in cells (wide characters, tabs).
 - [x] (low) Emoji built from several code points are one character in the typed line, the log and tables (the screen is `terminal_ui`'s, which places what follows them by position).
 - [x] (low) The question modal and the streamed answer were driven in a Linux pty (ARM64 VM) with `tool/fakeagent` (`ask:<command>`, `stream:<text>`): 1 allows, Escape and a typed reason refuse.
+- [x] (high) A lent agent has several borrowers: `@lender-agent` reaches it from each of them, one turn at a time with a "N prompts ahead of yours" note, tools on the speaker's device (`--device NAME`, the agent's `device` tool), `--device none|folder|full|default` and a Device row on the settings tab (2026-12-19; `EmbedManyTest`). Not tried with real computers yet.

@@ -64,6 +64,10 @@ An agent of another device that works HERE (it runs there, on their account; its
                                   (ask or all); at the start it follows --embed member [model] or --agent. Any other text after --allow is a command rule.
                                   --model and --folder at the start work the same way: for the agent the line names. (The old names --agent-allow, --embed-allow,
                                   --agent-model, --agent-dir, --embed-dir, --agent-trust still work.)
+  --device none|folder [path]|full|default   what a borrowed agent may reach on THIS device (none: nothing, folder: only inside it, full: the whole
+                                device; default: the folder is free as --allow says, other places ask). Several people may borrow one lent agent
+                                (--embed alice, one turn at a time: "N prompts ahead of yours" says where yours waits); @alice-agent text reaches it
+  --device bob / me             whose device your prompts work on while you borrow (bob's own --device limits still apply); the agent has a device tool too
   at start, on the lender: --lend alice (lent without asking; needs a password), else --yes agent when they ask
   --owner-password P (AMSG_OWNER_PASSWORD) and --control pc: a device with an owner password gives nothing without it
 One agent for several people or devices (a shared view: they see its replies and tool calls as they happen, what they type goes to it):
@@ -111,7 +115,7 @@ HelpFor :: proc() -> string {
 }
 
 // The words that only a person at the keyboard has. Nothing of the agent side may contain them.
-USER_ONLY_WORDS :: [?]string{"--subscribe_idle", "--unsubscribe_idle", "--subscribe_spawned", "--unsubscribe_spawned", "--remote", "--run ", "--headless", "--kick", "--ban", "--close_group", "--spawn", "--dismiss", "--group_msg", "--group ", "--trust", "--listen", "--prompt", "--get-config", "--embed", "--lend", "--share", "--join", "--agents", "--ask-remote-agent", "--agent-trust", "--agent-model", "--cmd", "--private", "--yes", "--no ", "--quit", "--send", "--to "}
+USER_ONLY_WORDS :: [?]string{"--subscribe_idle", "--unsubscribe_idle", "--subscribe_spawned", "--unsubscribe_spawned", "--remote", "--run ", "--headless", "--kick", "--ban", "--close_group", "--spawn", "--dismiss", "--group_msg", "--group ", "--trust", "--listen", "--prompt", "--get-config", "--embed", "--device", "--lend", "--share", "--join", "--agents", "--ask-remote-agent", "--agent-trust", "--agent-model", "--cmd", "--private", "--yes", "--no ", "--quit", "--send", "--to "}
 
 @(test)
 HelpSplitTest :: proc(t: ^testing.T) {

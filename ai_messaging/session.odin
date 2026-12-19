@@ -81,6 +81,7 @@ SessionConfig :: struct {
     prompts: ^Prompts,                   // the person's own prompts (prompts.odin), copied; nil = none
     // embed.odin: an agent of another device that works here, lending one, and the owner password
     embed_allow: EmbedAllow,             // what a borrowed agent may do here without asking
+    embed_scope: EmbedScope,             // what it may reach here at all (--device)
     embed_dir: string,                   // the folder it works in ("" = the current one)
     lend_names: string,                  // members that are lent an agent without a question ("bob,carol")
     share_names: string,                 // members that may see and type to your agent whenever they ask (share.odin)
@@ -844,6 +845,10 @@ SessionOnEvent :: proc(s: ^Session, event: ^Event, now_ms: i64) {
         remote: bool = int(event.member) < MAX_MEMBERS && s.remote.allowed[event.member] && event.to != ALL
         line: string = fmt.tprintf("[remote %s] %s", who, text) if remote else fmt.tprintf("[%s %s] %s", scope, who, text)
         InboxAdd(s, line)
+        if s.embed.lend == .ACTIVE && !event.agent && SessionMentions(text, MessengerName(s.m, MessengerSelf(s.m))) {
+            // the one place a lent agent hears the channel: a borrower's line that names it (a person's, never an agent's), as that member's turn
+            EmbedLendMention(s, event.member, text, now_ms)
+        }
         if AgentRunning(&s.agent) && s.embed.lend != .ACTIVE && (remote || s.config.listen != .NONE) {
             if remote || s.config.listen == .ALL || SessionMentions(text, MessengerName(s.m, MessengerSelf(s.m))) ||
                 !event.agent && SessionMentionsAll(text) {       // only a person wakes every agent: agents would answer each other on and on
@@ -1315,6 +1320,10 @@ SessionUpdate :: proc(s: ^Session, now_ms: i64) {
             EmbedTool(s, &request, now_ms)               // answered when the borrower's result comes
             continue
         }
+        if request.command == "device" && s.embed.lend == .ACTIVE {
+            ControlReply(&request, EmbedTargetSet(s, request.args))
+            continue
+        }
         if request.command == "approve" && s.embed.lend == .NONE {
             ShareShow(s, .INFO, "the agent may wait for a yes of its person now")
             PermissionAsk(s, &request, now_ms)           // answered when the person says
@@ -1442,6 +1451,7 @@ SessionUpdate :: proc(s: ^Session, now_ms: i64) {
             if s.embed.lend == .ACTIVE {
                 // the borrower sees what the turn cost too: after a NUL, "input output cache_read cache_write cost"
                 EmbedPost(s, s.embed.guest, .DONE, 2 if event.interrupted else 1 if event.is_error else 0, fmt.tprintf("%s\x00%d %d %d %d %.6f", text, event.usage.input, event.usage.output, event.usage.cache_read, event.usage.cache_write, event.cost))
+                EmbedNextTurn(s, now_ms)
             } else {
                 SessionTurnEnded(s, &event, now_ms)
             }
@@ -1452,7 +1462,13 @@ SessionUpdate :: proc(s: ^Session, now_ms: i64) {
             lent: bool = s.embed.lend == .ACTIVE
             refused_thoughts: bool
             if s.embed.lend == .ACTIVE {
-                EmbedPost(s, s.embed.guest, .END, 0, "the agent process ended")
+                for member in 0 ..< MAX_MEMBERS {
+                    if s.embed.guests[member].active {
+                        EmbedPost(s, u8(member), .END, 0, "the agent process ended")
+                    }
+                }
+                s.embed.guests = {}
+                EmbedTurnsClear(&s.embed)
                 s.embed.lend = .NONE
                 if s.embed.held {
                     s.embed.held = false
