@@ -13,7 +13,7 @@ A task starts with `(high)`, `(medium)` (the default) or `(low)`; `(later)` is p
 - [ ] (medium) Game: obstacles, more than coins; shows more of the database (tables with indexes, a scheduled event)
 - [x] Client side prediction for the own player (`GameSmooth`: drawn at its row plus what was held during the measured input delay; no slide back after a tap, `REST_SLACK`; found stale 2026-12-19, it was done in 617b38a6 and b1643da6). Not done: rollback of a wrong guess against the 50 ms steps (a collision with another player is only seen when the row arrives).
 - [x] The same game from Godot (`godot_extension/godot_spacetimedb`: the class `ArenaClient` with host and join, the project `arena_project/`; tested headless with a host and a guest)
-- [ ] (low) A dedicated server mode (`host --no-window`) for a machine that only hosts
+- [x] A dedicated server mode: `tool/server` (a program of its own, no window, no player; tested by `server_test.odin`). Still open (low): it ends only when killed, no console command to stop it or to list the guests
 - [x] Join by a room name through the relay (no code to paste)
 - [x] Sign in with an account in the game (`openid_connect`, `immediate_ui`): the name from the claims and the identity of the person in the database (tested with a provider of our own and real servers)
 - [x] The sign in is remembered between runs (refresh token in a file of the user, `offline_access`)

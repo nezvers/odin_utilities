@@ -64,3 +64,5 @@ providers.local.txt
 /web_demos/
 /random_demos/
 terminal_ui/widgets/captures/*.actual.txt
+# left by the test of the arena server tool when it is killed
+/arena_server_tool_test/
