@@ -54,3 +54,4 @@ What Godot has (NavigationMesh, NavigationRegion, NavigationLink, NavigationObst
 - (done) `AvoidGrid`: the neighbour and wall search of `AvoidanceStep` over a grid, identical results.
 - (done) Serial chunks for the joint definitions, the tile layout and editor outlines.
 - (done) `NavSampler` for random points (a table of running sums, not a grid: the pick is global).
+- (done) `Bsp2dSource`: bsp2d walls as vertical quads over a ground.
