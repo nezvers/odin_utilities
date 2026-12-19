@@ -275,6 +275,8 @@ insideHull :: proc(k: int, p: [2]f32) -> bool {
 rules: []kit.Step = {
     kit.Always(proc(ctx: ^kit.Context) -> bool { return bake_error == .NONE || bake_error == .NO_GEOMETRY }, "the bake does not fail"),
     kit.Always(proc(ctx: ^kit.Context) -> bool {
+        // the buttons change the outlines while drawing: the bake that follows is the next update
+        if dirty { return true }
         for i in 0 ..< route_result.count {
             for k in 0 ..< outline_count {
                 if insideHull(k, {route[i].x, route[i].z}) { return false }
