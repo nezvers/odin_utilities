@@ -48,6 +48,8 @@ carve: bool
 dirty: bool
 route: [128][3]f32
 route_result: nav.PathResult
+bake_error: nav.BakeError
+bake_step: nav.BakeStep
 
 init :: proc(ctx: ^kit.Context) {
     storage = nav.NavMeshStorageMake(20000, 100000, 20000, 0, 8)
@@ -95,7 +97,7 @@ bake :: proc() {
     }
     list: nav.TriangleList = {triangles = floor[:]}
     source: nav.Source = nav.SourceFromList(&list)
-    nav.NavMeshBakeSource(&mesh, config, source, source.bounds, triangles, obstructions[:count], scratch)
+    bake_error = nav.NavMeshBakeSource(&mesh, config, source, source.bounds, triangles, obstructions[:count], scratch, &bake_step)
     findRoute()
 }
 
@@ -168,6 +170,11 @@ draw :: proc(ctx: ^kit.Context) {
         dirty = true
     }
     kit.DrawText(ctx, fmt.tprintf("%d points, %d polygons, path %v  %.1f m", outline.count, mesh.polygon_count, route_result.status, route_result.length), {x, 150}, 16, kit.BLACK)
+    if bake_error == .NONE {
+        kit.DrawText(ctx, nav.BAKE_STEP_MESSAGES[bake_step], {x, 210}, 16, kit.DARK_GRAY)
+    } else {
+        kit.DrawText(ctx, nav.BakeErrorMessage(bake_error), {x, 210}, 16, kit.RED)
+    }
     kit.DrawText(ctx, "click: add a point   drag: move it   right click: delete it", {x, 180}, 16, kit.GRAY)
 }
 
@@ -190,6 +197,7 @@ insideHull :: proc(p: [2]f32) -> bool {
 }
 
 rules: []kit.Step = {
+    kit.Always(proc(ctx: ^kit.Context) -> bool { return bake_error == .NONE || bake_error == .NO_GEOMETRY }, "the bake does not fail"),
     kit.Always(proc(ctx: ^kit.Context) -> bool {
         for i in 0 ..< route_result.count {
             if insideHull({route[i].x, route[i].z}) { return false }
