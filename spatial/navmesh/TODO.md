@@ -34,7 +34,6 @@ What Godot has (NavigationMesh, NavigationRegion, NavigationLink, NavigationObst
 - (done) The `flat` demo: 2D obstacles by mouse, crowd with avoidance and the mesh border as walls.
 - (done) `TilemapObstacles` / `TilemapBounds` in `navmesh/sources` (tilemap stays independent: the adapter imports it).
 - (done) Karl2D window captures of the five demos (`demo_common/captures/karl2d`, `odin run demo_kit/tool/captures -- spatial/navmesh --karl2d`).
-- (done) Random play 1..90 x 3000 frames is clean: the bake demo judges a vertex height against the terrain one cell round it (steep ridge), the agents demo excuses a pair that both press against the mesh edge in a one agent wide passage. The wall sliver at the map border did not show again in these seeds; the tiles demo rule still waits while tiles are pending.
 - (done) Concave obstacles and a concave floor outline (`Obstacles2DSetFloor`, `Obstruction.invert`): NavigationPolygon's outer outline and holes. Obstacles2DMake takes the corner pool size.
 - (done) Path simplification is a true Ramer-Douglas-Peucker (`simplifyPath`, in place, no allocation).
 - (done) Path metadata (`PathQuery.meta`, `PathPoint`); simplify keeps joint ends.
@@ -65,3 +64,4 @@ What Godot has (NavigationMesh, NavigationRegion, NavigationLink, NavigationObst
 - (done) `mesh3d`: `BufferAddPrism` (extruded simple outline with ear clipped caps), `Weld` and `IndexedMesh`.
 - (done) Seam test: both tiles end on the seam and cover the same stretch of it, with and without a wall near it.
 - (done) `NavMeshRelinkJoint`: one definition linked again when its ends move.
+- (done) Border stress test over 30 random levels: radius kept everywhere; the "wall sliver" is a thin detail triangle, not a defect.
