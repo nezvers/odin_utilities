@@ -115,7 +115,7 @@ The examples below that show `*` lines of that second kind assume `--verbose`.
     in `--json`: lan / direct / relay / unknown). The host sees every member's path; a guest only the one to the host, because nobody measures the path between two guests (they show
     nothing). A VPN with private addresses also reads as LAN. In code: `p2p.LinkPeerPath`, `ai.MessengerPath`.
   - In a terminal screen a message you send is echoed with the time it was sent, and a message a member writes shows the time it arrived (`14:02 <bob> hello`, your machine's clock, dim) in front of its first line. Agents' answers, notes, the program's output and prompts have no time.
-  - `--all text` or `@all text`: a message to everybody (`--everybody` and `--group_msg` are old names). `@all` written by a person also reaches every member's agent.
+  - `--all text` or `@all text`: a message to everybody (`--everybody` and `--group_msg` are old names). `@all` written by a person is also passed to the agent that runs in each member's own session (not to a lent agent, and not with `--listen none`); an agent's `@all` is never passed on.
   - `--trust ask|members|bob,carol`: how far your agent believes what other members write (section 11).
   - `--spawn [model]` / `--dismiss`: start or end your agent; `--spawn bob [model]` / `--dismiss bob` ask bob to do it for their agent; `--agents`, `--listen all|mentions|none`; `--yes agent` / `--no agent`.
   - `--to bob text`: a private message to one member.
@@ -357,7 +357,7 @@ Every `amsg` can have a **private AI agent**: a Claude Code process (`claude -p`
   else), and, even from a trusted member, to ask first when a request looks harmful or would spend a lot. The names in the messages are the channel's (the host checks the sender
   of every frame, names are unique), but trust is only a prompt: the real limit is what the agent can do (next paragraph). Tried with real Claude (haiku): `ask` and a list
   without bob = it asks; `members` = it posts the word.
-- **What the channel passes to it** (`--listen mentions|all|none`, also typed during the session): `mentions` (default) = only messages that name it, `@alice-agent` (or `@all` written by a person);
+- **What the channel passes to it** (`--listen mentions|all|none`, also typed during the session): `mentions` (default) = only messages that name it, `@alice-agent` (or `@all` written by a person: not for a lent agent, which hears only a borrower's line that names it);
   `all` = every message; `none` = nothing by itself. Whatever it did not get waits in its inbox (the last 100 lines: messages, files offered, members coming and going).
 - **One agent for several people or devices** (a shared view; `--share`, `--unshare`, `--join`; `share.odin`): alice's agent keeps one conversation, and the members she names work with it.
   - alice types `--share bob` (or gives the names at the start, `--share bob --share carol`, or in **Share** on the settings page); bob types `--join alice` (at the start: `--join alice`; or **Join** on the page's "Start an agent" tab). `--unshare bob`, or `--unshare` for everybody, ends it; bob leaves with `--dismiss`.
@@ -521,7 +521,7 @@ A line is a command only when it starts with `--` and a letter; a leading space 
 | `@bob text`, `@bob-agent text` | to everybody, naming bob or their agent |
 | `--stop` | stop the terminal command that runs (also Esc) |
 | `/compact`, `/clear`, `/context` ... | a slash command of Claude Code, to your own agent untouched |
-| `--all text` (`--everybody`, `--group_msg`), `@all text` | a message to everybody; `@all` from a person reaches their agents too |
+| `--all text` (`--everybody`, `--group_msg`), `@all text` | a message to everybody; `@all` from a person is also passed to each member's own running agent (not a lent one) |
 | `--group name` (`--channel`) | leave the group and join another |
 | `--to bob text` | a private message |
 | `--send bob path` / `--send all path` | a file or a whole folder |
