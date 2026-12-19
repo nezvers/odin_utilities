@@ -34,7 +34,7 @@ What Godot has (NavigationMesh, NavigationRegion, NavigationLink, NavigationObst
 - (done) Serialisation: `NavMeshWrite` / `NavMeshRead` (chunk NAVM v1).
 - (medium) Serialisation left: one chunk per tile (a streamed map).
 - (done) 2D navigation on the 3D baker: `NavMesh2DBake`, `Obstacles2D`, `NavMeshPath2D`, `NavMeshClosestPoint2D`, adapters for grid_collision2d, quadtree and solid cell runs.
-- (medium) 2D left: bsp2d as a source; obstacles that touch the floor outline or sit inside each other are not merged (the baker just marks cells).
+- (medium) 2D left: obstacles that touch the floor outline or sit inside each other are not merged (the baker just marks cells).
 - (done) The `flat` demo: 2D obstacles by mouse, crowd with avoidance and the mesh border as walls.
 - (done) `TilemapObstacles` / `TilemapBounds` in `navmesh/sources` (tilemap stays independent: the adapter imports it).
 - (done) Karl2D window captures of the five demos (`demo_common/captures/karl2d`, `odin run demo_kit/tool/captures -- spatial/navmesh --karl2d`).
@@ -55,3 +55,4 @@ What Godot has (NavigationMesh, NavigationRegion, NavigationLink, NavigationObst
 - (done) Serial chunks for the joint definitions, the tile layout and editor outlines.
 - (done) `NavSampler` for random points (a table of running sums, not a grid: the pick is global).
 - (done) `Bsp2dSource`: bsp2d walls as vertical quads over a ground.
+- (done) `AsyncBakeStartChanged`: threaded bake of the changed tiles only.
