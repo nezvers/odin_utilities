@@ -296,6 +296,9 @@ test_a_rebake_job_bakes_one_tile_per_step_and_takes_new_changes :: proc(t: ^test
     area: geo.Box = {{0, -1, 0}, {40, 3, 20}}
     testing.expect_value(t, NavMeshBakeTiles(&live, &tile, config, source, area, 20, 0.4, pool, nil, scratch), BakeError.NONE)
     queue: [4]i32
+    grid: NavGrid = NavGridMake(4000, 100000)
+    defer NavGridFree(grid)
+    testing.expect(t, NavMeshGridBuild(&live, &grid))
     job: RebakeJob = RebakeJobMake(queue[:], area, 20, 0.4)
     list.triangles = triangles[:count]
     wall: geo.Box = {{30, 0, 0}, {32, 2, 14}}
@@ -306,8 +309,19 @@ test_a_rebake_job_bakes_one_tile_per_step_and_takes_new_changes :: proc(t: ^test
     testing.expect_value(t, RebakeJobPending(&job), 2)
     testing.expect(t, !RebakeJobStep(&job, &live, &tile, config, source, pool, nil, scratch), "one tile is left")
     testing.expect_value(t, RebakeJobPending(&job), 1)
+    testing.expect(t, activeGrid(&live) != nil, "the grid follows a tile swap, queries between steps stay fast")
     testing.expect(t, RebakeJobStep(&job, &live, &tile, config, source, pool, nil, scratch), "done")
     testing.expect_value(t, job.baked, 2)
+    testing.expect(t, activeGrid(&live) != nil)
+    // and it answers as the scan does
+    for p in ([3]vec3{{25, 0, 5}, {31, 0, 16}, {-4, 0, 30}}) {
+        with_grid: ClosestPoint = NavMeshClosestPoint(&live, p)
+        saved: ^NavGrid = live.grid
+        live.grid = nil
+        scan: ClosestPoint = NavMeshClosestPoint(&live, p)
+        live.grid = saved
+        testing.expect_value(t, with_grid.polygon, scan.polygon)
+    }
     testing.expect_value(t, job.error, BakeError.NONE)
     testing.expect(t, RebakeJobStep(&job, &live, &tile, config, source, pool, nil, scratch), "an empty job is done")
     out: [64]vec3

@@ -32,7 +32,7 @@ What Godot has (NavigationMesh, NavigationRegion, NavigationLink, NavigationObst
 - (medium) Async left: a worker thread wrapper (`thread_lanes`, behind `#+build !js`) with a double buffered map so queries never see a half swapped tile, and an abort for a job whose change was undone.
 - (done) The follower knows joints: `Agent.on_joint`, `AgentJoint`, `AgentJointDone`.
 - (done) Query acceleration: `NavGrid` for closest point and find polygon (200 times faster at 40,000 polygons).
-- (medium) Acceleration left: the grid for `NavMeshRandomPoint` and the neighbour search of the avoidance, an incremental grid update for `RebakeJob` (it builds again after a swap now), the raycast starting polygon.
+- (medium) Acceleration left: the grid for `NavMeshRandomPoint` and the neighbour search of the avoidance (it builds again after a swap now), the raycast starting polygon.
 - (done) Serialisation: `NavMeshWrite` / `NavMeshRead` (chunk NAVM v1).
 - (medium) Serialisation left: the `JointDef` list and the editor outlines as chunks, a pre-baked tiles file with one chunk per tile.
 - (done) 2D navigation on the 3D baker: `NavMesh2DBake`, `Obstacles2D`, `NavMeshPath2D`, `NavMeshClosestPoint2D`, adapters for grid_collision2d, quadtree and solid cell runs.
@@ -45,3 +45,4 @@ What Godot has (NavigationMesh, NavigationRegion, NavigationLink, NavigationObst
 - (done) Path simplification is a true Ramer-Douglas-Peucker (`simplifyPath`, in place, no allocation).
 - (done) Path metadata (`PathQuery.meta`, `PathPoint`); simplify keeps joint ends.
 - (done) Query limits `search_max_polygons`, `search_max_distance`, `return_max_radius`.
+- (done) The grid follows rebakes: `NavMeshGridRefresh` after every tile of `RebakeJobStep` and `NavMeshRebakeTiles`.
