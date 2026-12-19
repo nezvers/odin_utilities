@@ -5,6 +5,7 @@ import "core:fmt"
 import "core:math/linalg"
 import bsp ".."
 import gm "../../geometry3d"
+import mesh "../../mesh3d"
 import kit "../../../demo_kit"
 
 // A sphere walks toward the mouse (in x and z, at the height of the slider) through the level of the sight demo and slides along the surfaces with BspSphereSlide. Boxes lower than the
@@ -47,29 +48,8 @@ toScreen :: proc(p: gm.vec3) -> kit.Vec2 {
 
 // 12 triangles of a box with outward fronts
 boxTriangles :: proc(out: []bsp.Triangle, at: int, lo, hi: gm.vec3) {
-    n: int = at
-    for axis in 0 ..< 3 {
-        u: int = (axis + 1) % 3
-        w: int = (axis + 2) % 3
-        for sign in 0 ..< 2 {
-            corners: [4]gm.vec3
-            for k in 0 ..< 4 {
-                c: gm.vec3
-                c[axis] = hi[axis] if sign == 1 else lo[axis]
-                c[u] = hi[u] if (k == 1 || k == 2) else lo[u]
-                c[w] = hi[w] if (k == 2 || k == 3) else lo[w]
-                corners[k] = c
-            }
-            outward: gm.vec3
-            outward[axis] = 1 if sign == 1 else -1
-            for tri in ([2][3]int{{0, 1, 2}, {0, 2, 3}}) {
-                t: bsp.Triangle = {corners[tri[0]], corners[tri[1]], corners[tri[2]]}
-                if linalg.dot(linalg.cross(t.b - t.a, t.c - t.a), outward) < 0 { t.b, t.c = t.c, t.b }
-                out[n] = t
-                n += 1
-            }
-        }
-    }
+    buffer: mesh.Buffer = mesh.BufferMake(out[at:])
+    mesh.BufferAddBox(&buffer, {lo, hi})
 }
 
 init :: proc(ctx: ^kit.Context) {
