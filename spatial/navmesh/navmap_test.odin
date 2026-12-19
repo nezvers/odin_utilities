@@ -488,3 +488,55 @@ test_a_surface_ray_crosses_a_bridge_between_regions :: proc(t: ^testing.T) {
     hit = NavMeshRaycast(&mesh, first, {2, 0, 5}, {18, 0, 5}, 1)
     testing.expect(t, hit.t < 0.9999, "the other layer stops the ray at the gap")
 }
+
+// The length of the polygon edges of `region` that lie on the line x = `seam` (within half a cell): where that tile stops at the seam (an edge may have a neighbour of the other tile, when both put a vertex on the same cell)
+seamCoverage :: proc(mesh: ^NavMesh, region: i32, seam: f32) -> f32 {
+    total: f32 = 0
+    for p in 0 ..< mesh.polygon_count {
+        if mesh.polygons[p].region != region {
+            continue
+        }
+        for e in 0 ..< int(mesh.polygons[p].count) {
+            a, b := NavMeshEdge(mesh, p, e)
+            if abs(a.x - seam) < 0.125 && abs(b.x - seam) < 0.125 {
+                total += abs(a.z - b.z)
+            }
+        }
+    }
+    return total
+}
+
+@(test)
+test_two_tiles_end_on_the_same_line_and_cover_the_same_stretch_of_the_seam :: proc(t: ^testing.T) {
+    for wall_x in ([3]f32{-1, 22, 17}) {
+        triangles: [64]geo.Triangle
+        count: int = plateTriangles(0, 0, 40, 20, 0, triangles[:])
+        // a wall near the seam on one side or the other (or none): the border of the tiles has to see it from both
+        if wall_x > 0 {
+            count += boxTriangles(geo.Box{{wall_x, 0, 0}, {wall_x + 1.5, 2, 12}}, triangles[count:])
+        }
+        list: TriangleList = {triangles = triangles[:count]}
+        source: Source = SourceFromList(&list)
+        config: BakeConfig = testConfig(.WATERSHED)
+        config.agent_radius = 0.4
+        scratch: []byte = make([]byte, 24 * 1024 * 1024)
+        defer delete(scratch)
+        pool: []geo.Triangle = make([]geo.Triangle, 200)
+        defer delete(pool)
+        tile_storage: NavMeshStorage = NavMeshStorageMake(10000, 50000, 10000)
+        defer NavMeshStorageFree(tile_storage)
+        tile: NavMesh
+        NavMeshInit(&tile, tile_storage)
+        map_storage: NavMeshStorage = NavMeshStorageMake(20000, 100000, 20000, 1000)
+        defer NavMeshStorageFree(map_storage)
+        tiled: NavMesh
+        NavMeshInit(&tiled, map_storage)
+        area: geo.Box = {{0, -1, 0}, {40, 3, 20}}
+        testing.expect_value(t, NavMeshBakeTiles(&tiled, &tile, config, source, area, 20, 0.4, pool, nil, scratch), BakeError.NONE)
+        left: f32 = seamCoverage(&tiled, 0, 20)
+        right: f32 = seamCoverage(&tiled, 1, 20)
+        testing.expectf(t, left > 5, "wall at %v: the first tile reaches the seam (%v m)", wall_x, left)
+        // the same stretch of the seam is walkable from both tiles, give or take a cell
+        testing.expectf(t, abs(left - right) <= 0.5, "wall at %v: seam coverage %v m on the left, %v m on the right", wall_x, left, right)
+    }
+}
