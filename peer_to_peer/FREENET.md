@@ -39,6 +39,10 @@ The measurement is not a verdict on the design: it is one contract, loopback, th
 
 The same run with the contract changed to keep one timestamp per peer (state a few dozen bytes) and its 30 log calls removed. It was not faster: 2 per second 51 and 81 ms (as before), 5 per second 454 and 425 ms median (p95 above 1.1 s, worse than before), 10 per second 2.6 and 7.9 s, 20 per second the same "contract queue full" errors. So the limit is not the size of the state or the contract's logging: it is the node's handling of one update (validate, merge, summary, fan out, in a Wasm sandbox) and its queue per contract. Writing at game rates needs batching (one update per 200 to 500 ms carrying many inputs) or is simply the wrong tool; one contract per player pair would not change the per-update cost, only spread the queue.
 
+## Done: the room provider
+
+The `freenet` library (next to this one) implements it: a client of the local node written from the wire format, a room contract and `freenet.RoomProvider` for `LinkRendezvousUpdate`. Two real UDP links that knew only a room name met through two local nodes in about 1.5 s (live test `RoomConnectsTwoLinksTest`).
+
 ## Plan, if it is taken further
 
 1. Rendezvous first (the interface exists: `rendezvous.odin`, `Rendezvous.post/fetch`): a room contract with the host's invite and the guests' replies, behind a small interface in `peer_to_peer` (paste codes, DERP rooms, Freenet), as an optional glue package so the core library keeps no dependency on a node.
