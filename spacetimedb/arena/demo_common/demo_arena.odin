@@ -417,6 +417,12 @@ drawField :: proc(ctx: ^kit.Context) {
             kit.DrawText(ctx, last, {FIELD_X + 300, FIELD_Y - 36}, 16, kit.RAY_WHITE)
         }
     }
+    for i in 0 ..< game.boost_count {
+        boost: schema.Boost = game.boosts[i]
+        center: kit.Vec2 = {FIELD_X + boost.x, FIELD_Y + boost.y}
+        kit.DrawCircle(ctx, center, 11, {90, 220, 255, 255})
+        kit.DrawCircleOutline(ctx, center, 13, 2, kit.WHITE)
+    }
     for i in 0 ..< game.coin_count {
         coin: schema.Coin = game.coins[i]
         kit.DrawCircle(ctx, {FIELD_X + coin.x, FIELD_Y + coin.y}, 8, kit.YELLOW)
@@ -428,6 +434,7 @@ drawField :: proc(ctx: ^kit.Context) {
         center: kit.Vec2 = {FIELD_X + x, FIELD_Y + y}
         kit.DrawCircle(ctx, center, 14, hueColor(player.hue))
         if has_me && player.id == me.id { kit.DrawCircleOutline(ctx, center, 17, 2, kit.WHITE) }
+        if has_me && player.id == me.id && game.boosted { kit.DrawCircleOutline(ctx, center, 21, 3, {90, 220, 255, 255}) }
         kit.DrawTextCentered(ctx, player.name, {center.x, center.y - 26}, 16, kit.RAY_WHITE)
     }
 }
