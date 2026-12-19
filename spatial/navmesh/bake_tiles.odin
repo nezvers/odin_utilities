@@ -54,6 +54,7 @@ NavMeshRebakeTiles :: proc(map_: ^NavMesh, tile: ^NavMesh, config: BakeConfig, s
     }
     if baked > 0 {
         NavMeshLinkAll(map_, margin)
+        NavMeshGridRefresh(map_)
     }
     return baked, .NONE
 }
@@ -166,6 +167,8 @@ RebakeJobStep :: proc(job: ^RebakeJob, map_: ^NavMesh, tile: ^NavMesh, config: B
         return true
     }
     job.baked += 1
+    // the polygons moved: queries between two steps keep the grid
+    NavMeshGridRefresh(map_)
     if job.next == job.count {
         NavMeshLinkAll(map_, job.margin)
         return true
