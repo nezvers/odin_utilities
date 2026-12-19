@@ -16,6 +16,7 @@ package freenet
 // the higher stamp of a key wins. Stamps are the writer's wall clock in milliseconds, so notes older than ROOM_NOTE_AGE_MS are not
 // handed out (a host that left): the clocks of the members must agree to within that.
 
+import "core:fmt"
 import "core:time"
 
 import p2p "../peer_to_peer"
@@ -61,15 +62,23 @@ RoomParameters :: proc(name: string) -> (parameters: [HASH_SIZE]u8) {
 }
 
 // Connects to the node at `endpoint` (the node's own default is 127.0.0.1:7509) and puts and subscribes the room's contract.
-// False when the node does not answer.
-RoomOpen :: proc(room: ^Room, name: string, endpoint: st.Endpoint = {host = "127.0.0.1", port = 7509}) -> bool {
+// A node on another computer is the same call with its address (`secure` for TLS behind a proxy); the node itself only answers sources that it trusts (its own network, or the ones the
+// operator allowed). `token` is the credential of a hosted node, sent as `Authorization: Bearer <token>` ("": none, what a node of your own wants).
+// False when the node does not answer; `room.error` says why (a refused token has its own text, see `RoomCloseReason`).
+RoomOpen :: proc(room: ^Room, name: string, endpoint: st.Endpoint = {host = "127.0.0.1", port = 7509}, token: string = "") -> bool {
     assert(len(name) > 0)
     room^ = {}
     contract, ok := ContractFileParse(ROOM_CONTRACT)
     assert(ok)
     room.parameters = RoomParameters(name)
     room.key = ContractKeyOf(contract.code_hash, room.parameters[:])
-    if !st.WebSocketOpen(&room.socket, endpoint, "/v1/contract/command?encodingProtocol=native", nil, nil, room.receive[:], room.message[:]) {
+    bearer: string
+    headers: []st.HttpHeader
+    if token != "" {
+        bearer = fmt.tprintf("Bearer %s", token)
+        headers = {{"Authorization", bearer}}
+    }
+    if !st.WebSocketOpen(&room.socket, endpoint, "/v1/contract/command?encodingProtocol=native", nil, headers, room.receive[:], room.message[:]) {
         room.error = room.socket.error
         return false
     }
@@ -80,6 +89,16 @@ RoomOpen :: proc(room: ^Room, name: string, endpoint: st.Endpoint = {host = "127
         return false
     }
     return true
+}
+
+// What a close code of the node says (the node uses the private range 4000..4999 for a credential that it does not take).
+RoomCloseReason :: proc(code: u16) -> string {
+    switch code {
+    case 4401: return "the node does not take the token (it is stale, or the node is full): ask it for a new one"
+    case 4403: return "the token is not usable at this node"
+    case 4503: return "the node cannot check tokens just now: try again later"
+    }
+    return "the node closed the connection"
 }
 
 RoomClose :: proc(room: ^Room) {
@@ -109,7 +128,7 @@ RoomUpdate :: proc(room: ^Room) {
         case .NONE:
             return
         case .CLOSED, .ERROR:
-            room.error = "the node closed the connection"
+            room.error = RoomCloseReason(room.socket.close_code)
             return
         case:
         }

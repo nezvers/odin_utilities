@@ -2,9 +2,12 @@
 package freenet
 
 import "core:fmt"
+import "core:net"
 import "core:os"
 import "core:strconv"
+import "core:strings"
 import "core:testing"
+import "core:thread"
 import "core:time"
 
 import p2p "../peer_to_peer"
@@ -135,4 +138,62 @@ RoomConnectsTwoLinksTest :: proc(t: ^testing.T) {
     fmt.printfln("two links met through Freenet in %v", time.since(started))
     testing.expect_value(t, p2p.LinkPeerName(host, 0), "Guest")
     testing.expect_value(t, p2p.LinkPeerName(guest, 0), "Host")
+}
+
+// A fake node: takes one connection, keeps the request that it read and hangs up (the open fails, what is tested is what was sent).
+@(private = "file")
+FakeNode :: struct {
+    socket: net.TCP_Socket,
+    request: [2048]u8,
+    length: int,
+}
+
+@(private = "file")
+fakeNodeServe :: proc(node: ^FakeNode) {
+    client, _, accept_error := net.accept_tcp(node.socket)
+    if accept_error != nil { return }
+    defer net.close(client)
+    net.set_option(client, .Receive_Timeout, 3 * time.Second)
+    count, _ := net.recv_tcp(client, node.request[:])
+    node.length = max(count, 0)
+}
+
+@(test)
+RoomSendsTheTokenAsBearerHeaderTest :: proc(t: ^testing.T) {
+    node := new(FakeNode)
+    defer free(node)
+    listener, listen_error := net.listen_tcp({address = net.IP4_Loopback, port = 3270})
+    if !testing.expectf(t, listen_error == nil, "listen: %v", listen_error) { return }
+    node.socket = listener
+    server: ^thread.Thread = thread.create_and_start_with_poly_data(node, fakeNodeServe)
+    room := new(Room)
+    defer free(room)
+    opened: bool = RoomOpen(room, "a room", st.Endpoint{host = "127.0.0.1", port = 3270}, "secret-token")
+    thread.join(server)
+    thread.destroy(server)
+    net.close(listener)
+    testing.expect(t, !opened, "the fake node does not upgrade")
+    request: string = string(node.request[:node.length])
+    testing.expect(t, strings.contains(request, "GET /v1/contract/command?encodingProtocol=native HTTP/1.1"), "the path")
+    testing.expect(t, strings.contains(request, "Authorization: Bearer secret-token\r\n"), "the token is sent")
+
+    // without a token no Authorization header goes out
+    listener2, listen_error2 := net.listen_tcp({address = net.IP4_Loopback, port = 3270})
+    if !testing.expectf(t, listen_error2 == nil, "listen again: %v", listen_error2) { return }
+    node.socket = listener2
+    node.length = 0
+    defer net.close(listener2)
+    server = thread.create_and_start_with_poly_data(node, fakeNodeServe)
+    _ = RoomOpen(room, "a room", st.Endpoint{host = "127.0.0.1", port = 3270})
+    thread.join(server)
+    thread.destroy(server)
+    testing.expect(t, node.length > 0 && !strings.contains(string(node.request[:node.length]), "Authorization"), "no token, no header")
+}
+
+@(test)
+RoomCloseReasonTest :: proc(t: ^testing.T) {
+    testing.expect(t, strings.contains(RoomCloseReason(4401), "token"))
+    testing.expect(t, strings.contains(RoomCloseReason(4403), "not usable"))
+    testing.expect(t, strings.contains(RoomCloseReason(4503), "try again"))
+    testing.expect_value(t, RoomCloseReason(1006), "the node closed the connection")
 }
