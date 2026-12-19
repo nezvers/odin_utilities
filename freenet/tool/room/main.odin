@@ -5,6 +5,7 @@ package main
 //
 //   odin run freenet/tool/room            starts three nodes, runs `odin test freenet` with FREENET_PORTS set, stops the nodes
 //   odin run freenet/tool/room -- up      starts them and keeps them, prints the FREENET_PORTS line; `-- down` stops them
+//   odin run freenet/tool/room -- check   exit 0 when the node program is there, 3 when it is not (`tool/test` runs the live tests only then)
 
 import "core:crypto"
 import "core:crypto/x25519"
@@ -28,6 +29,9 @@ main :: proc() {
     os.set_working_directory(#directory + "/../../..")
     mode: string = os.args[1] if len(os.args) > 1 else "test"
     root: string = fmt.tprintf("%s/freenet_room_nodes", os.temp_dir(context.temp_allocator) or_else ".")
+    if mode == "check" {
+        os.exit(0 if nodeProgramThere() else 3)
+    }
     if mode == "down" {
         os.exit(down(root))
     }
@@ -52,11 +56,18 @@ main :: proc() {
     os.exit(exit_code)
 }
 
-start :: proc(nodes: ^[NODES]Node, root: string) -> bool {
+nodeProgram :: proc() -> string {
     binary: string = os.get_env("FREENET_BIN", context.temp_allocator)
-    if len(binary) == 0 {
-        binary = "freenet"
-    }
+    return binary if len(binary) > 0 else "freenet"
+}
+
+nodeProgramThere :: proc() -> bool {
+    state, _, _, error := os.process_exec({command = {nodeProgram(), "--version"}}, context.temp_allocator)
+    return error == nil && state.exit_code == 0
+}
+
+start :: proc(nodes: ^[NODES]Node, root: string) -> bool {
+    binary: string = nodeProgram()
     os.make_directory_all(root)
     public_keys: [NODES][32]u8
     gateway_text: string

@@ -236,6 +236,7 @@ main :: proc() {
     }
     failures += browser_run.failures
     randomEnd(&random_run, random_thread, &failures)
+    freenetLive(selected, affected[:], &failures)
     // where a long run went (the packages that import a changed one are often the slow ones: --direct leaves them out)
     if len(timings) >= 4 {
         slice.sort_by(timings[:], proc(a, b: Timing) -> bool { return a.seconds > b.seconds })
