@@ -2,6 +2,7 @@
 package main
 
 import "core:fmt"
+import "core:net"
 import "core:os"
 import "core:strings"
 import "core:testing"
@@ -87,4 +88,18 @@ test_a_guest_joins_the_server_without_window :: proc(t: ^testing.T) {
         time.sleep(time.Millisecond)
     }
     testing.expectf(t, ready, "the guest sees itself and the coins of the server: %d players, %d coins (%s)", game.player_count, game.coin_count, game.error)
+    if !ready { return }
+
+    // `status` is answered (its text goes to the console of the server, which a test cannot read), then `stop` ends the program by itself with exit code 0 and takes the game server with it
+    game_lib.GameClose(game)
+    session.GuestStop(guest)
+    session.ClearIdle()
+    _, _ = os.write(in_write, transmute([]u8)string("status\n"))
+    time.sleep(300 * time.Millisecond)
+    _, _ = os.write(in_write, transmute([]u8)string("stop\n"))
+    state, wait_error := os.process_wait(process, 30 * time.Second)
+    testing.expectf(t, wait_error == nil && state.exited && state.exit_code == 0, "stop ends the server cleanly: %v %v", wait_error, state)
+    endpoint, dial_error := net.dial_tcp_from_hostname_and_port_string("127.0.0.1:3160")
+    if dial_error == nil { net.close(endpoint) }
+    testing.expect(t, dial_error != nil, "the game server is gone with the program")
 }
