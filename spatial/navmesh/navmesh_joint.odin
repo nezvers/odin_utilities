@@ -14,6 +14,7 @@ JointDef :: struct {
     enter_cost:    f32, // paid once when the path takes it
     travel_cost:   f32, // per metre of the straight line between the ends (0 is free)
     layers:        u32, // a query takes it only when its layers share a bit
+    radius:        f32, // how far an end may be from the mesh (Godot's link_connection_radius); 0 takes the `radius` of `NavMeshLinkJoints`
 }
 
 // One direction of a definition, tied to the polygons
@@ -26,7 +27,7 @@ Joint :: struct {
     def:            i32, // index in the definitions given to NavMeshLinkJoints
 }
 
-// Join the polygons under the ends of every definition (an end farther than `radius` from the mesh makes the definition unused: Godot's link_connection_radius is
+// Join the polygons under the ends of every definition (an end farther than the definition's `radius`, else `radius`, from the mesh makes the definition unused: Godot's link_connection_radius is
 // 1 m). Replaces what was linked before. Gives the number of directed joints; stops with false when `mesh.joints` is too small. Call it again after the mesh
 // changed (a rebake or a removed region moves polygon numbers).
 NavMeshLinkJoints :: proc(mesh: ^NavMesh, defs: []JointDef, radius: f32 = 1) -> (count: int, ok: bool) {
@@ -35,7 +36,8 @@ NavMeshLinkJoints :: proc(mesh: ^NavMesh, defs: []JointDef, radius: f32 = 1) -> 
     for def, i in defs {
         a: ClosestPoint = NavMeshClosestPoint(mesh, def.start)
         b: ClosestPoint = NavMeshClosestPoint(mesh, def.end)
-        if a.polygon == NONE || b.polygon == NONE || a.distance_squared > radius * radius || b.distance_squared > radius * radius {
+        reach: f32 = def.radius if def.radius > 0 else radius
+        if a.polygon == NONE || b.polygon == NONE || a.distance_squared > reach * reach || b.distance_squared > reach * reach {
             continue
         }
         for direction in 0 ..< (2 if def.bidirectional else 1) {
