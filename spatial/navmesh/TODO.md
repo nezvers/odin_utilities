@@ -30,7 +30,6 @@ What Godot has (NavigationMesh, NavigationRegion, NavigationLink, NavigationObst
 - (done) Query acceleration: `NavGrid` for closest point and find polygon (200 times faster at 40,000 polygons).
 - (medium) Acceleration left: the grid for `NavMeshRandomPoint` and the neighbour search of the avoidance (it builds again after a swap now), the raycast starting polygon.
 - (done) Serialisation: `NavMeshWrite` / `NavMeshRead` (chunk NAVM v1).
-- (medium) Serialisation left: one chunk per tile (a streamed map).
 - (done) 2D navigation on the 3D baker: `NavMesh2DBake`, `Obstacles2D`, `NavMeshPath2D`, `NavMeshClosestPoint2D`, adapters for grid_collision2d, quadtree and solid cell runs.
 - (medium) 2D left: obstacles that touch the floor outline or sit inside each other are not merged (the baker just marks cells).
 - (done) The `flat` demo: 2D obstacles by mouse, crowd with avoidance and the mesh border as walls.
@@ -60,3 +59,4 @@ What Godot has (NavigationMesh, NavigationRegion, NavigationLink, NavigationObst
 - (done) `JointDef.radius`: a connection radius per joint definition (serial chunk NAVJ v2).
 - (done) `HeightGizmo` in `navmesh/kit` and the height mode of the editor demo.
 - (done) Several outlines in the editor (`OutlinesPick`, add/remove, one height each).
+- (done) A streamed map: one chunk per tile (`NavTileWrite/Load/Unload`).
