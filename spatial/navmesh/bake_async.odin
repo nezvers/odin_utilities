@@ -12,7 +12,7 @@ import geo "../geometry3d"
 //
 // Rules: the `source` callbacks run on the worker thread and the data behind them (the heightmap, the colliders, `Obstruction` outlines, `JointDef` list) must not
 // change until the bake is done (`AsyncBakeBusy`): copy a changed level first or wait. A map pointer from `AsyncBakeFront` is valid until the next poll that
-// reports a swap: an agent asks for it every frame. The bake cannot be interrupted (a tile is one call): `AsyncBakeAbort` makes the poll drop its result.
+// reports a swap: an agent asks for it every frame. A bake stops between tiles: `AsyncBakeAbort` raises the flag the worker checks before each tile (a tile in progress finishes), and the poll drops the result.
 // `AsyncBakeStartChanged` bakes only the tiles a changed box touches (the back map starts as a copy of the front one). Limits: one bake at a time; a grid on a map (`mesh.grid`) is refreshed on the thread, so both maps need their own `NavGrid` storage if they have one.
 
 AsyncState :: enum i32 {
@@ -105,13 +105,13 @@ asyncWorker :: proc(t: ^thread.Thread) {
     back: ^NavMesh = job.maps[1 - job.front]
     if job.incremental {
         if NavMeshCopy(back, job.maps[job.front]) {
-            _, job.error = NavMeshRebakeTiles(back, job.tile, job.config, job.source, job.area, job.tile_size, job.margin, job.changed, job.pool, job.obstructions, job.scratch, &job.step)
+            _, job.error = NavMeshRebakeTiles(back, job.tile, job.config, job.source, job.area, job.tile_size, job.margin, job.changed, job.pool, job.obstructions, job.scratch, &job.step, &job.abort)
         } else {
             job.error = .MESH_FULL
         }
     } else {
         NavMeshClear(back)
-        job.error = NavMeshBakeTiles(back, job.tile, job.config, job.source, job.area, job.tile_size, job.margin, job.pool, job.obstructions, job.scratch, &job.step)
+        job.error = NavMeshBakeTiles(back, job.tile, job.config, job.source, job.area, job.tile_size, job.margin, job.pool, job.obstructions, job.scratch, &job.step, &job.abort)
     }
     if job.error == .NONE {
         if len(job.joints) > 0 {
@@ -122,7 +122,7 @@ asyncWorker :: proc(t: ^thread.Thread) {
     sync.atomic_store_explicit(&job.state, .DONE, .Release)
 }
 
-// Ask for the result to be dropped. The thread still runs to the end of its bake (it cannot be stopped); the poll after that returns without a swap.
+// Ask for the bake to stop: the worker quits before its next tile (one tile of delay at most) and the poll after that returns without a swap.
 AsyncBakeAbort :: proc(job: ^AsyncBake) {
     sync.atomic_store_explicit(&job.abort, true, .Release)
 }
