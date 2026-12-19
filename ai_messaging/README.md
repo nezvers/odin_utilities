@@ -439,6 +439,16 @@ amsg my-team --name me --embed pc --embed-allow all --ask "run the tests and say
   from your own computers or people you would give one. A path that goes through a link counts as outside the folder, so it asks (or is refused with `read`).
 - Needs both programs from this version on.
 
+### Several people on one lent agent
+One lent agent can have several borrowers: every member who types `--embed pc` (or is named with `--lend`) borrows the same agent, which runs on pc's account. The lender sees `bob borrows your agent too`; each request is asked, or lent without asking, the same way as the first.
+
+- **Addressing:** `@pc-agent text` (the lender's name, not the name of whoever introduced the agent) reaches the agent from any borrower, as a plain line would. A member who does not borrow it gets a hint on how to (`--embed pc`) and the line stays a group message.
+- **One turn at a time:** a line that arrives while the agent works waits in a queue of 8, and its sender is told `2 prompts ahead of yours`. A line that starts at once shows no such note. Each person gets their own answer, whole, when their turn is done; nobody sees another's fragments. Esc takes a waiting line out of the queue.
+- **Whose computer:** the tools act on the computer of whoever's line is being answered (the agent is told whose, per line). `--device bob` makes your prompts work on bob's computer instead (`--device me` back); the agent can move itself with its `device` tool, and both people are told. What it may do there is bob's decision:
+  - `--device none|folder [PATH]|full|default` (also at the start, and the **Device** row of the second tab of `--settings`, "Agents and control"): `none` refuses everything, `folder` only allows files inside the folder and sets the gate to `--allow ask` with it (a command cannot be confined to a folder, so every one asks; `--allow` afterwards changes that), `full` counts the whole device as the folder, `default` keeps the folder free and asks for other places.
+  - The permission gate stays `--allow ask|read|edit|all` (the **Borrowed** row next to it): ask for each call, read free, files in the folder free, or no questions. `--never` rules hold in every case. A bare `--device` shows both.
+- The agent stays while at least one borrower is left; `--dismiss` on the lender ends it for all.
+
 ### The owner password
 The channel password is shared by everybody in the channel, and a member's name can be taken by any of them when you are away. A device that is started with `--owner-password` (or `AMSG_OWNER_PASSWORD`, which stays
 out of the process list) gives neither an agent (`--embed`) nor remote control by name (`--remote`) to a member who has not proved they know it too. It never travels: the device sends a random challenge, the answer is a keyed
@@ -514,6 +524,8 @@ A line is a command only when it starts with `--` and a letter; a leading space 
 | `--help` | this list, short |
 | `--embed pc [model]` / `--embed-allow ...` | borrow an agent that works here / what it may do without asking |
 | `--yes tool` / `--no tool` | answer a call of the borrowed agent |
+| `--device none\|folder [path]\|full\|default` / `--device NAME` / `--device me` | what a borrowed agent may reach on this device / whose device your prompts work on (also `--device` at the start for the first) |
+| `@pc-agent text` | the borrowed agent of pc, from any member that borrows it (section 11) |
 | `--verbose` | switch between quiet and showing everything |
 | `--quit` | leave |
 | `--spawn [model]` / `--dismiss` | start or end your agent |

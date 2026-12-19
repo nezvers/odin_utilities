@@ -7,7 +7,7 @@
 //     stream:<text> (the text in fragments of 4 bytes, ASCII, then whole)
 //     think:<ms> (reports 204 tokens of thought, waits, answers)
 //     hang (sends a thought and waits for the next line, an interrupt: ends the turn as Claude Code does then)
-//     say:<text>   tell:<name>:<text>   send:<name>:<path>   inbox   who   prompt (prints the system prompt file)   die (exits)
+//     device:<name> (the device tool: the tools act on that member's device)   say:<text>   tell:<name>:<text>   send:<name>:<path>   inbox   who   prompt (prints the system prompt file)   die (exits)
 //     then it prints the answer of the door as a second assistant text
 // The end of its input ends it.
 package main
@@ -142,6 +142,8 @@ Handle :: proc(line: string, address: string, token: string, prompt_path: string
         if Door(address, token, "approve", fmt.tprintf("1\x00%s\x00runs the command", command[4:])) {
             return
         }
+    case strings.has_prefix(command, "device:"):
+        Door(address, token, "device", command[7:])
     case command == "inbox":
         Door(address, token, "inbox", "")
     case command == "who":

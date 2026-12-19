@@ -39,6 +39,7 @@ LaunchFromSession :: proc(l: ^Launch, s: ^Session, allocator := context.temp_all
     l.session.trust = s.config.trust
     l.session.trusted = s.config.trusted
     l.session.embed_allow = s.embed.allow
+    l.session.embed_scope = s.embed.scope
     l.session.agent_allow_all = s.config.agent_allow_all
     l.prompts = &s.prompts
     // remote access: the names trusted when they join, and who has it now
@@ -243,6 +244,15 @@ LaunchArguments :: proc(l: ^Launch, allocator := context.temp_allocator) -> []st
         if l.embed_model != "" {
             append(&out, l.embed_model)
         }
+    }
+    switch s.embed_scope {
+    case .DEFAULT:
+    case .NONE:
+        append(&out, "--device", "none")
+    case .FOLDER:
+        append(&out, "--device", "folder")
+    case .FULL:
+        append(&out, "--device", "full")
     }
     switch s.embed_allow {
     case .ASK:

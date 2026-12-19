@@ -54,6 +54,7 @@ Spec :: struct {
 MODELS :: []string{"haiku", "sonnet", "opus"}
 ASK_ALL :: []string{"ask", "all"}
 EMBED_ALLOWS :: []string{"ask", "read", "edit", "all"}
+DEVICE_SCOPES :: []string{"none", "folder", "full", "default", "me"}
 LISTEN :: []string{"mentions", "all", "none"}
 TRUST :: []string{"ask", "members"}
 SHELLS :: []string{"sh", "powershell"}
@@ -93,6 +94,7 @@ SPECS := []Spec{
     {"--trust", "how far your agent believes other members", {{values = TRUST, members = true}}},
     {"--prompts", "your prompts: --prompts file, or alone to show them", {{path = true, optional = true}}},
     {"--prompt", "one prompt: --prompt trigger text|@file|-", {{values = PROMPT_TRIGGERS}, {path = true, optional = true, free = true}}},
+    {"--device", "what a borrowed agent may reach here (none, folder [path], full, default), or whose device your prompts work on: --device bob", {{values = DEVICE_SCOPES, members = true, optional = true}, {path = true, optional = true}}},
     {"--embed", "ask a member's agent to work here: --embed pc [model]", {{members = true}, {values = MODELS, optional = true}}},
     {"--allow", "ask|read|edit|all: what the agent may do without asking; else a command rule: git status (exact), git push * (all that start so)", {{values = EMBED_ALLOWS, asked = true, rest = true}}},
     {"--never", "a rule that is always refused", {{asked = true, rest = true}}},

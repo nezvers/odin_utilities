@@ -1311,7 +1311,7 @@ SettingsState :: struct {
     page: int,
     control, lend, share: widgets.TextInputState,
     control_text, lend_text, share_text: [SETTINGS_TEXT]u8,
-    embed_allow, listen: widgets.SelectState,
+    embed_allow, embed_scope, listen: widgets.SelectState,
     agent_all, others_start: bool,
     // the third page: which agent to start, with what freedom, and where
     agent_choice: int,                                   // AGENT_CHOICES: 0 default model, 1..3 Claude Code models, 4 a custom agent
@@ -1363,6 +1363,7 @@ AgentPick :: struct {
 agent_pick: AgentPick
 agent_command_start: string                              // the program the session started with: what a model of Claude Code goes back to
 @(rodata)
+SETTINGS_SCOPE := []string{"Default: asks outside the folder", "None: no agent here", "Folder only, outside refused", "Whole device is the folder"}
 SETTINGS_EMBED := []string{"Ask before everything", "Reading is free, the rest asks", "Reading and editing files is free", "Everything is free"}
 @(rodata)
 SETTINGS_LISTEN := []string{"Only what names it", "Every message of the group", "Nothing is pushed to it"}
@@ -1408,13 +1409,14 @@ SettingsOpen :: proc() {
     widgets.TextInputInit(&s.control, s.control_text[:])
     widgets.TextInputInit(&s.lend, s.lend_text[:])
     widgets.TextInputInit(&s.share, s.share_text[:])
-    s.embed_allow, s.listen = {}, {}
+    s.embed_allow, s.embed_scope, s.listen = {}, {}, {}
     s.agent_all, s.others_start = false, false
     if session != nil {
         widgets.TextInputSet(&s.control, ai.RemoteNames(session))
         widgets.TextInputSet(&s.lend, ai.EmbedLendNames(session))
         widgets.TextInputSet(&s.share, ai.ShareNames(session))
         s.embed_allow.selected = int(session.embed.allow)
+        s.embed_scope.selected = int(session.embed.scope)
         s.listen.selected = int(session.config.listen)
         s.agent_all, s.others_start = session.config.agent_allow_all, session.config.allow_remote
     }
@@ -1503,7 +1505,12 @@ SettingsApply :: proc() -> bool {
         if share != ai.ShareNames(session) {
             ai.ShareNamesSet(session, share)
         }
+        scope: ai.EmbedScope = ai.EmbedScope(clamp(s.embed_scope.selected, 0, int(max(ai.EmbedScope))))
+        if scope == .FOLDER && session.embed.scope != .FOLDER {
+            s.embed_allow.selected = int(ai.EmbedAllow.ASK)     // choosing folder scope pairs it with asking
+        }
         session.embed.allow = ai.EmbedAllow(clamp(s.embed_allow.selected, 0, int(max(ai.EmbedAllow))))
+        session.embed.scope = scope
         session.config.listen = ai.ListenMode(clamp(s.listen.selected, 0, int(max(ai.ListenMode))))
         session.config.agent_allow_all, session.config.allow_remote = s.agent_all, s.others_start
     }
@@ -1649,6 +1656,7 @@ SettingsLaunch :: proc() -> ai.Launch {
     l.session.lend_names = strings.trim_space(widgets.TextInputText(&s.lend))
     l.session.share_names = strings.trim_space(widgets.TextInputText(&s.share))
     l.session.embed_allow = ai.EmbedAllow(clamp(s.embed_allow.selected, 0, int(max(ai.EmbedAllow))))
+    l.session.embed_scope = ai.EmbedScope(clamp(s.embed_scope.selected, 0, int(max(ai.EmbedScope))))
     l.session.listen = ai.ListenMode(clamp(s.listen.selected, 0, int(max(ai.ListenMode))))
     l.session.agent_allow_all, l.session.allow_remote = s.agent_all, s.others_start
     if s.agent_choice < len(AGENT_MODEL_IDS) {
@@ -1849,6 +1857,9 @@ ScreenSettings :: proc(screen: tui.Rect) {
         row(inner, y, "Borrowed")
         widgets.Select(ui, {field_x, y, field_width, 1}, SETTINGS_EMBED, &s.embed_allow)
         y += 1
+        row(inner, y, "Device")
+        widgets.Select(ui, {field_x, y, field_width, 1}, SETTINGS_SCOPE, &s.embed_scope)
+        y += 1
         row(inner, y, "Hears")
         widgets.Select(ui, {field_x, y, field_width, 1}, SETTINGS_LISTEN, &s.listen)
         y += 2
@@ -1856,7 +1867,7 @@ ScreenSettings :: proc(screen: tui.Rect) {
         y += 1
         widgets.Checkbox(ui, {inner.x, y, inner.width, 1}, "Others start my agent without asking", &s.others_start)
         y += 2
-        for id in ([?]rawptr{&s.control, &s.lend, &s.share, &s.embed_allow, &s.listen, &s.agent_all, &s.others_start}) {
+        for id in ([?]rawptr{&s.control, &s.lend, &s.share, &s.embed_allow, &s.embed_scope, &s.listen, &s.agent_all, &s.others_start}) {
             order[count] = id
             count += 1
         }
@@ -1940,6 +1951,13 @@ ScreenAsks :: proc(m: ^ai.Messenger, asks: []Ask) -> (count: int) {
         who: string = ai.MessengerName(m, session.pending.member)
         what: string = ai.RequestWhat(who, session.pending.action, string(session.pending.argument[:session.pending.argument_length]))
         asks[count] = {text = fmt.tprintf("%s asks you to %s", who, what), yes_label = "Yes", no_label = "No", yes = "--yes agent", no = "--no agent"}
+        count += 1
+    }
+    if session.embed.join == .ASKING && count < len(asks) {
+        asks[count] = {
+            text = fmt.tprintf("%s asks to borrow your lent agent too (it spends your usage)", ai.MessengerName(m, session.embed.joiner)),
+            yes_label = "Yes", no_label = "No", yes = "--yes agent", no = "--no agent",
+        }
         count += 1
     }
     if session.embed.lend == .ASKING && count < len(asks) {

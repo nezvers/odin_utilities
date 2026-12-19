@@ -42,7 +42,8 @@ MCP_EMBED_TOOLS :: `[` +
     `{"name":"list_files","description":"What is in a folder of the person's computer; with a pattern, every file below it that fits (* in a name, ** across folders). Links are not followed; .git, node_modules, __pycache__ and what .gitignore names are left out (give such a path to look inside it).","inputSchema":{"type":"object","properties":{"path":{"type":"string","description":"A folder (default: the working folder)."},"pattern":{"type":"string","description":"For example *.odin or src/**/*.md"}}}},` +
     `{"name":"search_files","description":"Find the lines that match a regular expression in a file, or in the files below a folder, as path:line: text. What .gitignore names is left out of a folder.","inputSchema":{"type":"object","properties":{"regex":{"type":"string"},"path":{"type":"string","description":"A file or folder (default: the working folder)."},"pattern":{"type":"string","description":"Only files that fit, for example *.odin"},"ignore_case":{"type":"boolean"}},"required":["regex"]}},` +
     `{"name":"write_file","description":"Write a file on the person's computer, at most 15000 bytes in one call; for more, call again with append true.","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"},"append":{"type":"boolean"}},"required":["path","content"]}},` +
-    `{"name":"edit_file","description":"Replace one place in a file of the person's computer: old_text must occur exactly once.","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"old_text":{"type":"string"},"new_text":{"type":"string"}},"required":["path","old_text","new_text"]}}` +
+    `{"name":"edit_file","description":"Replace one place in a file of the person's computer: old_text must occur exactly once.","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"old_text":{"type":"string"},"new_text":{"type":"string"}},"required":["path","old_text","new_text"]}},` +
+    `{"name":"device","description":"Choose whose computer your tools act on for the rest of this turn, when several people use you. By default it is the computer of the person whose line you answer. Give the name of another person who borrows you; that person's own limits and questions still apply.","inputSchema":{"type":"object","properties":{"member":{"type":"string","description":"The person's name."}},"required":["member"]}}` +
     `]`
 
 // Claude Code's permission question (--permission-prompt-tool), listed only when the agent has tools that may need one.
@@ -158,6 +159,9 @@ McpToolRequest :: proc(name: string, arguments: json.Object) -> (command: string
         return "tell", strings.concatenate({to, "\n", text}, context.temp_allocator), has_to && has_text && to != "" && text != "" && !strings.contains_rune(to, '\n')
     case "send":
         return "send", strings.concatenate({to, "\n", path}, context.temp_allocator), has_to && has_path && to != "" && path != "" && !strings.contains_rune(to, '\n')
+    case "device":
+        member, has_member := arguments["member"].(json.String)
+        return "device", member, has_member && strings.trim_space(member) != "" && clean(member)
     case "inbox":
         return "inbox", "", true
     case "who":
@@ -322,7 +326,7 @@ McpEmbedTest :: proc(t: ^testing.T) {
     root, _ := value.(json.Object)
     result, _ := root["result"].(json.Object)
     tools, _ := result["tools"].(json.Array)
-    testing.expect_value(t, len(tools), 6)
+    testing.expect_value(t, len(tools), 7)
     for line in ([?]string{
         `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"shell","arguments":{"command":"dir"}}}`,
         `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"read_file","arguments":{"path":"a","offset":3}}}`,
