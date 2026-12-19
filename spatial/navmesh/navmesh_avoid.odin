@@ -10,6 +10,8 @@ import "core:math"
 // such as Godot's NavigationObstacle vertices): they are hard limits, a wall line is never given up for a neighbour's, so a crowd slides along an edge instead of
 // pressing on it.
 //
+// Flying agents are not served on purpose: they have no surface to follow, so a game moves them by querying its physics (the collision library's sweeps and
+// slides) and keeps the navmesh for walkers (decided 2026-12-19; real 3D ORCA is open if that changes).
 // Limits: planar (x, z), with a floor filter by `elevation` and `height`; neighbours and walls are found by a linear scan unless `AvoidStorage.grid` is set (`AvoidGridMake`: the cells round an agent only, same answers), walls are solid from both sides.
 
 Vec2 :: [2]f32

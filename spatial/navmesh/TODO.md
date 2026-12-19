@@ -65,3 +65,4 @@ What Godot has (NavigationMesh, NavigationRegion, NavigationLink, NavigationObst
 - (done) `NavMeshRelinkJoint`: one definition linked again when its ends move.
 - (done) Border stress test over 30 random levels: radius kept everywhere; the "wall sliver" is a thin detail triangle, not a defect.
 - (done) Joint ends pinned to a region (`JointDef.start_region/end_region`, serial NAVJ v3): joints between separately baked maps and stacked floors.
+- (later) Real 3D avoidance (ORCA in three dimensions) for flying agents: decided 2026-12-19 that flyers move by querying physics instead; open only if that changes. Floors are filtered already.
