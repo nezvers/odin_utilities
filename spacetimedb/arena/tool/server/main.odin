@@ -6,8 +6,9 @@ package main
 //
 // With `--derp` (a free relay) a guest needs only the code. Without it each friend sends back a reply code: paste it here and press Enter.
 // The world is kept in the root folder (`arena_server`), so the next start continues it. Commands, typed in the console (or sent to its standard input by a service manager):
-// `stop` ends the game server and the program cleanly (exit 0), `status` prints the stage, the friends connected and how long it runs, `help` lists them. Any other line is a reply code.
+// `stop` ends the game server and the program cleanly (exit 0), `status` prints the stage, the friends connected, how long it runs and the players on the field with their scores (asked of the database), `help` lists them. Any other line is a reply code.
 
+import "core:encoding/json"
 import "core:fmt"
 import "core:os"
 import "core:strconv"
@@ -17,6 +18,7 @@ import "core:thread"
 import "core:time"
 
 import session "../../session"
+import st "../../.."
 
 Mailbox :: struct {
     line: [2048]u8,
@@ -115,6 +117,7 @@ main :: proc() {
                 os.exit(0)
             case "status":
                 fmt.printfln("stage %v, friends connected: %d, running %d s", host.stage, session.HostConnectedGuests(host), int(time.duration_seconds(time.tick_since(started))))
+                printPlayers(host)
             case "help":
                 fmt.println("stop: end the server. status: stage, friends, uptime. A reply code of a friend: accept it.")
             case:
@@ -134,4 +137,31 @@ main :: proc() {
     fmt.eprintln("arena server:", host.error)
     session.HostStop(host)
     os.exit(1)
+}
+
+// The players on the field with their scores, asked of the database itself (the `player` table is public, an anonymous identity may read it): the link only knows peers, not names.
+// A blocking call to the local server, fine for a command typed by a person.
+printPlayers :: proc(host: ^session.Host) {
+    response: [8192]u8
+    _, token, made := st.IdentityCreate(host.server.endpoint, response[:])
+    if !made { return }
+    token_copy: string = strings.clone(token, context.temp_allocator)
+    answer: st.HttpResult = st.DatabaseSql(host.server.endpoint, host.options.database, "SELECT name, score FROM player", token_copy, response[:])
+    if answer.status != 200 { return }
+    value, error := json.parse(answer.body, allocator = context.temp_allocator)
+    if error != .None { return }
+    results, is_array := value.(json.Array)
+    if !is_array || len(results) == 0 { return }
+    result, is_object := results[0].(json.Object)
+    if !is_object { return }
+    rows, has_rows := result["rows"].(json.Array)
+    if !has_rows { return }
+    fmt.printfln("players on the field: %d", len(rows))
+    for row in rows {
+        fields, is_row := row.(json.Array)
+        if !is_row || len(fields) < 2 { continue }
+        name, _ := fields[0].(json.String)
+        score, _ := fields[1].(json.Float)
+        fmt.printfln("  %s  %d", name, int(score))
+    }
 }
