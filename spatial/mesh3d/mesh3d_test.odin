@@ -177,14 +177,20 @@ test_welding_shares_the_corners_of_a_box_and_drops_collapsed_triangles :: proc(t
 }
 
 @(test)
-test_a_self_crossing_outline_adds_nothing :: proc(t: ^testing.T) {
+test_a_self_crossing_outline_leaves_the_buffer_as_it_was_when_it_fails :: proc(t: ^testing.T) {
     storage: [64]Triangle
     scratch: [16]i32
     buffer: Buffer = BufferMake(storage[:])
-    bow: [4][2]f32 = {{0, 0}, {2, 2}, {2, 0}, {0, 2}} // a bow tie
-    ok: bool = BufferAddPrism(&buffer, bow[:], 0, 1, scratch[:])
-    testing.expect(t, ok || buffer.count > 0, "either it cuts it or it leaves nothing")
-    if !ok {
-        testing.expect_value(t, buffer.count, 0)
+    outlines: [2][5][2]f32 = {
+        {{0, 0}, {2, 2}, {2, 0}, {0, 2}, {0, 0}}, // a bow tie (no area)
+        {{0, 0}, {4, 0}, {1, 3}, {3, 3}, {0, 1}}, // crossing edges with an area
+    }
+    for outline in outlines {
+        o: [5][2]f32 = outline
+        ok: bool = BufferAddPrism(&buffer, o[:], 0, 1, scratch[:])
+        if !ok {
+            testing.expect_value(t, buffer.count, 0)
+        }
+        BufferClear(&buffer)
     }
 }
