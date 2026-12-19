@@ -1496,6 +1496,12 @@ Command :: proc(m: ^ai.Messenger, raw: string, now: i64) {
         ShowCode(m, "your code")
     case line == "--reconnect":
         reopen_requested = true
+    case line == "--tour":
+        if scr.active {
+            TourStart()
+        } else {
+            Info("--tour needs a terminal screen (not --json, --compact or a pipe)")
+        }
     case line == "--settings":
         if scr.active {
             SettingsOpen()
