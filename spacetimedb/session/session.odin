@@ -609,6 +609,7 @@ GuestStop :: proc(guest: ^Guest) {
         free(guest.tunnel)
     }
     if guest.link != nil {
+        p2p.LinkUpdate(guest.link, p2p.LinkNow())      // the CLOSE frames of the tunnel go out before the goodbye of the link
         p2p.LinkClose(guest.link)
         free(guest.link)
     }

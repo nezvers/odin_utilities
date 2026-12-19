@@ -88,8 +88,12 @@ TunnelGuestInit :: proc(tunnel: ^Tunnel, link: ^p2p.Link, peer: int, port: int) 
     return true
 }
 
+// A guest tells the host about each open connection (a CLOSE frame, sent at once) before it lets go: the host then ends them now and the server sees its clients leave, instead of
+// waiting for the host to notice that the whole peer is gone (a ghost player stayed on the field until then). Call `p2p.LinkUpdate` before closing the link so that the frames are out.
 TunnelClose :: proc(tunnel: ^Tunnel) {
+    now: i64 = p2p.LinkNow()
     for &connection in tunnel.connections {
+        if connection.active && tunnel.mode == .GUEST && tunnel.link != nil { sendFrame(tunnel, connection.peer, .CLOSE, connection.id, now) }
         if connection.active { net.close(connection.socket) }
         connection = {}
     }
@@ -437,6 +441,7 @@ test_a_new_guest_does_not_inherit_the_connections_of_the_one_that_left :: proc(t
         testing.expect_value(t, TunnelConnectionCount(host_tunnel), 1)
         // the guest "leaves": its sockets and listener go, no CLOSE frame is sent
         net.close(client)
+        guest_tunnel.link = nil                     // a program that is killed says nothing (TunnelClose sends CLOSE frames when it can)
         TunnelClose(guest_tunnel)
         echo.count = min(echo.count, len(echo.clients) - 1)     // the echo has room for the next one
     }
@@ -450,5 +455,42 @@ test_a_new_guest_does_not_inherit_the_connections_of_the_one_that_left :: proc(t
         if TunnelConnectionCount(host_tunnel) == 0 { break }
         time.sleep(time.Millisecond)
     }
+    testing.expect_value(t, TunnelConnectionCount(host_tunnel), 0)
+}
+
+// A guest that ends cleanly tells the host about its connections: the host's ends are gone at once, not after the 5 s of a peer without a path
+@(test)
+test_a_guest_that_closes_tells_the_host :: proc(t: ^testing.T) {
+    host := new(p2p.Link)
+    guest := new(p2p.Link)
+    host_tunnel := new(Tunnel)
+    guest_tunnel := new(Tunnel)
+    defer { free(host); free(guest); free(host_tunnel); free(guest_tunnel) }
+    testing.expect(t, p2p.LinkInit(host, {include_loopback = true}))
+    testing.expect(t, p2p.LinkInit(guest, {include_loopback = true}))
+    defer p2p.LinkClose(host)
+    defer p2p.LinkClose(guest)
+    now: i64
+    if !connectLinks(t, host, guest, &now) { return }
+    echo: Echo
+    listen_error: net.Network_Error
+    echo.listener, listen_error = net.listen_tcp({address = net.IP4_Loopback, port = 0})
+    testing.expect(t, listen_error == nil)
+    net.set_blocking(echo.listener, false)
+    defer net.close(echo.listener)
+    server, _ := net.bound_endpoint(echo.listener)
+    TunnelHostInit(host_tunnel, host, server)
+    defer TunnelClose(host_tunnel)
+    testing.expect(t, TunnelGuestInit(guest_tunnel, guest, 0, 0))
+    client, dial_error := net.dial_tcp_from_endpoint({address = net.IP4_Loopback, port = guest_tunnel.port})
+    testing.expect(t, dial_error == nil)
+    net.set_blocking(client, false)
+    net.send_tcp(client, transmute([]u8)string("hi"))
+    answer: []u8 = readAll(t, client, 2, host, guest, host_tunnel, guest_tunnel, &echo, &now)
+    testing.expect_value(t, string(answer), "hi")
+    testing.expect_value(t, TunnelConnectionCount(host_tunnel), 1)
+    net.close(client)
+    TunnelClose(guest_tunnel)
+    pump(host, guest, host_tunnel, nil, &now, 30)       // 300 ms of this test's clock, far under the 5 s of a vanished peer
     testing.expect_value(t, TunnelConnectionCount(host_tunnel), 0)
 }
