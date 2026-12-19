@@ -201,6 +201,13 @@ GamePoll :: proc(game: ^Game) {
     _ = coins_before
 }
 
+// A jump of `DASH_DISTANCE` units in the direction that is held, for a coin of this round: the database decides (it refuses without a coin or a direction, `game.error` says why).
+// The held direction is sent first, so the jump goes where the keys point now.
+GameDash :: proc(game: ^Game) {
+    if game.phase != .PLAYING { return }
+    schema.CallDash(&game.connection)
+}
+
 // The direction that is held (each -1, 0 or 1): sent to the database when it changed
 GameInput :: proc(game: ^Game, dx: i8, dy: i8) {
     game.input_dx, game.input_dy = dx, dy

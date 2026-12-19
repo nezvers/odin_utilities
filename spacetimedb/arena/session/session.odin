@@ -819,3 +819,90 @@ test_a_round_ends_with_a_winner_and_only_the_owner_sets_its_length :: proc(t: ^t
     record, has_record := game_lib.GameMyRecord(game)
     testing.expect(t, has_record && record.wins == 1, "the win is in the record")
 }
+
+// A dash is a reducer with a cost: without a coin the database refuses it and says why, with one it jumps 120 units in the held direction and takes the coin from the score.
+@(test)
+test_a_dash_costs_a_coin_and_jumps :: proc(t: ^testing.T) {
+    if st.FixturePath("arena-odin") == "" || !os.exists(st.ServerCliPath()) {
+        fmt.println("SKIPPED: no SpacetimeDB server or module: odin run spacetimedb/tool/setup")
+        return
+    }
+    root: string = "arena_test_dash"
+    defer st.ServerRemove(root)
+    host := new(Host)
+    defer free(host)
+    if !HostStart(host, {root = root, port = 3159, name = "Host"}) { testing.fail_now(t, host.error) }
+    defer HostStop(host)
+    game := new(game_lib.Game)
+    defer free(game)
+    testing.expect(t, game_lib.GameOpen(game, host.server.endpoint, "Ada"), game.error)
+    defer game_lib.GameClose(game)
+    for deadline := wait_for.DeadlineStart(30); !wait_for.DeadlineExpired(&deadline); {
+        game_lib.GamePoll(game)
+        time.sleep(time.Millisecond)
+        if _, joined := game_lib.GameMe(game); joined && game.phase == .PLAYING { break }
+    }
+    // no direction held: refused, and with a direction but no coin: refused for the coin
+    game_lib.GameDash(game)
+    for deadline := wait_for.DeadlineStart(10); !wait_for.DeadlineExpired(&deadline); {
+        game_lib.GamePoll(game)
+        time.sleep(time.Millisecond)
+        if game.error != "" { break }
+    }
+    testing.expect(t, strings.contains(game.error, "direction"), game.error)
+    game.error = ""
+    game_lib.GameInput(game, 1, 0)
+    game_lib.GameDash(game)
+    for deadline := wait_for.DeadlineStart(10); !wait_for.DeadlineExpired(&deadline); {
+        game_lib.GamePoll(game)
+        time.sleep(time.Millisecond)
+        if game.error != "" { break }
+    }
+    testing.expect(t, strings.contains(game.error, "coin"), game.error)
+    game.error = ""
+
+    // take a coin
+    for deadline := wait_for.DeadlineStart(40); !wait_for.DeadlineExpired(&deadline); {
+        game_lib.GamePoll(game)
+        time.sleep(time.Millisecond)
+        me, found := game_lib.GameMe(game)
+        if !found { continue }
+        if me.score >= 1 { break }
+        best: int = -1
+        best_distance: f32 = 1e30
+        for i in 0 ..< game.coin_count {
+            ox, oy: f32 = game.coins[i].x - me.x, game.coins[i].y - me.y
+            if ox * ox + oy * oy < best_distance { best_distance, best = ox * ox + oy * oy, i }
+        }
+        if best < 0 { continue }
+        dx, dy: i8
+        if game.coins[best].x > me.x + 4 { dx = 1 } else if game.coins[best].x < me.x - 4 { dx = -1 }
+        if game.coins[best].y > me.y + 4 { dy = 1 } else if game.coins[best].y < me.y - 4 { dy = -1 }
+        game_lib.GameInput(game, dx, dy)
+    }
+    me, found := game_lib.GameMe(game)
+    testing.expect(t, found && me.score >= 1, "the player took a coin")
+    if !found || me.score < 1 { return }
+
+    // walk away from the nearer side edge so that the jump is not cut by the wall, wait until the row shows the direction, then dash
+    direction: i8 = 1 if me.x < game_lib.FIELD_WIDTH / 2 else -1
+    game_lib.GameInput(game, direction, 0)
+    for deadline := wait_for.DeadlineStart(10); !wait_for.DeadlineExpired(&deadline); {
+        game_lib.GamePoll(game)
+        time.sleep(time.Millisecond)
+        if mine, has := game_lib.GameMe(game); has && mine.dx == direction { break }
+    }
+    before, _ := game_lib.GameMe(game)
+    x_before, score_before: f32 = before.x, f32(before.score)
+    game_lib.GameDash(game)
+    jumped: bool
+    for deadline := wait_for.DeadlineStart(10); !wait_for.DeadlineExpired(&deadline); {
+        game_lib.GamePoll(game)
+        time.sleep(time.Millisecond)
+        if mine, has := game_lib.GameMe(game); has && abs(mine.x - x_before) >= 100 { jumped = true; break }
+    }
+    testing.expect(t, jumped, "the player jumped at least 100 units")
+    after, _ := game_lib.GameMe(game)
+    testing.expect(t, f32(after.score) <= score_before, "the coin was paid (a coin at the landing may give it back)")
+    testing.expect_value(t, game.error, "")
+}
