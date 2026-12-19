@@ -95,6 +95,17 @@ NavMeshGridBuild :: proc(mesh: ^NavMesh, grid: ^NavGrid, cell: f32 = 0) -> bool 
     return true
 }
 
+// Bring a grid that the mesh has outgrown up to date (same storage, same cell size): the rebake calls do it after every change, so a game that built a grid once
+// keeps the fast queries while it edits its level. A counting sort over the polygons, far cheaper than the bake that made the change. When the items no longer
+// fit the mesh keeps scanning (false). Without a grid, or with a current one, nothing happens.
+NavMeshGridRefresh :: proc(mesh: ^NavMesh) -> bool {
+    grid: ^NavGrid = mesh.grid
+    if grid == nil || grid.revision == mesh.revision {
+        return grid != nil
+    }
+    return NavMeshGridBuild(mesh, grid, grid.cell)
+}
+
 gridRange :: proc(grid: ^NavGrid, poly: Polygon) -> (c0, c1, r0, r1: int) {
     c0 = clamp(int((poly.lo.x - grid.origin.x) / grid.cell), 0, grid.columns - 1)
     c1 = clamp(int((poly.hi.x - grid.origin.x) / grid.cell), 0, grid.columns - 1)
