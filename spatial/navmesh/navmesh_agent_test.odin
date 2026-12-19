@@ -227,3 +227,58 @@ test_a_follower_crosses_a_joint :: proc(t: ^testing.T) {
     testing.expect(t, agent.finished, "and walked on to the target")
     testing.expect(t, position.x > 26, "on the upper floor")
 }
+
+@(test)
+test_the_avoidance_grid_gives_the_answers_of_the_scan :: proc(t: ^testing.T) {
+    COUNT :: 400
+    agents: [COUNT]AvoidAgent
+    seed: u32 = 12345
+    next := proc(seed: ^u32) -> f32 {
+        seed^ = seed^ * 1664525 + 1013904223
+        return f32(seed^ >> 8) / f32(1 << 24)
+    }
+    for &a in agents {
+        a = AvoidAgent{
+            position = {next(&seed) * 60, next(&seed) * 60}, radius = 0.4, max_speed = 3, neighbor_distance = 3 + next(&seed) * 5, max_neighbors = 8,
+            time_horizon = 1.5, layers = 1, mask = 1,
+            preferred = {next(&seed) * 4 - 2, next(&seed) * 4 - 2},
+        }
+    }
+    // equal distances on purpose: a row of agents spaced exactly 1 m
+    for i in 0 ..< 20 {
+        agents[i].position = {10 + f32(i), 30}
+        agents[i].neighbor_distance = 6
+    }
+    walls: [150]AvoidWall
+    for &w in walls {
+        a: Vec2 = {next(&seed) * 60, next(&seed) * 60}
+        w = AvoidWall{a = a, b = a + Vec2{next(&seed) * 8 - 4, next(&seed) * 8 - 4}, margin = 0.4}
+    }
+    scan: AvoidStorage = AvoidStorageMake(8, 6)
+    defer AvoidStorageFree(scan)
+    scan.walls = walls[:]
+    fast: AvoidStorage = AvoidStorageMake(8, 6)
+    defer AvoidStorageFree(fast)
+    fast.walls = walls[:]
+    grid: AvoidGrid = AvoidGridMake(4000, COUNT, 4000, len(walls))
+    defer AvoidGridFree(grid)
+    fast.grid = &grid
+    a: [COUNT]AvoidAgent = agents
+    b: [COUNT]AvoidAgent = agents
+    AvoidanceStep(a[:], scan, 1.0 / 60)
+    AvoidanceStep(b[:], fast, 1.0 / 60)
+    testing.expect(t, grid.active, "the grid was built")
+    for i in 0 ..< COUNT {
+        testing.expectf(t, a[i].safe_velocity == b[i].safe_velocity, "agent %d: scan %v grid %v", i, a[i].safe_velocity, b[i].safe_velocity)
+    }
+    // a grid too small for the scene is not used and the step scans
+    tiny: AvoidGrid = AvoidGridMake(4, 2, 2, 1)
+    defer AvoidGridFree(tiny)
+    fast.grid = &tiny
+    c: [COUNT]AvoidAgent = agents
+    AvoidanceStep(c[:], fast, 1.0 / 60)
+    testing.expect(t, !tiny.active)
+    for i in 0 ..< COUNT {
+        testing.expect(t, a[i].safe_velocity == c[i].safe_velocity)
+    }
+}
