@@ -48,3 +48,30 @@ test_a_press_picks_the_outline_that_owns_the_nearest_point :: proc(t: ^testing.T
     testing.expect_value(t, OutlinesPick(editors[:], view, {100, 52}), 0)
     testing.expect_value(t, OutlinesPick(editors[:], view, {300, 300}), -1)
 }
+
+@(test)
+test_the_orbit_view_puts_its_target_in_the_middle_and_nearer_things_larger :: proc(t: ^testing.T) {
+    view: OrbitView = OrbitViewMake({100, 50, 400, 300}, {10, 0, 10}, 30)
+    middle, ok := OrbitProject(view, {10, 0, 10})
+    testing.expect(t, ok)
+    testing.expect(t, abs(middle.x - 300) < 0.01 && abs(middle.y - 200) < 0.01, "the target is at the centre of the rectangle")
+    // a metre to the side is the same number of pixels left and right of the centre
+    a, _ := OrbitProject(view, {10, 1, 10})
+    testing.expect(t, a.y < middle.y, "higher is up on the screen")
+    // behind the camera
+    eye, _, _, forward := orbitBasis(view)
+    _, behind := OrbitProject(view, eye - forward * 5)
+    testing.expect(t, !behind)
+    // a point toward the camera is bigger than the same offset farther away
+    right: Vec3
+    _, right, _, _ = orbitBasis(view)
+    near_a, _ := OrbitProject(view, {10, 0, 10} - forward * 10)
+    near_b, _ := OrbitProject(view, {10, 0, 10} - forward * 10 + right)
+    far_a, _ := OrbitProject(view, {10, 0, 10} + forward * 10)
+    far_b, _ := OrbitProject(view, {10, 0, 10} + forward * 10 + right)
+    testing.expect(t, abs(near_b.x - near_a.x) > abs(far_b.x - far_a.x), "perspective")
+    OrbitViewRotate(&view, {100, 0})
+    testing.expect(t, view.yaw < 0.6)
+    OrbitViewRotate(&view, {0, 10000})
+    testing.expect_value(t, view.pitch, f32(1.5))
+}
