@@ -10,7 +10,7 @@ import "core:math"
 // such as Godot's NavigationObstacle vertices): they are hard limits, a wall line is never given up for a neighbour's, so a crowd slides along an edge instead of
 // pressing on it.
 //
-// Limits: neighbours and walls are found by a linear scan (fine for hundreds of agents and a few hundred wall segments), walls are solid from both sides.
+// Limits: neighbours and walls are found by a linear scan unless `AvoidStorage.grid` is set (`AvoidGridMake`: the cells round an agent only, same answers), walls are solid from both sides.
 
 Vec2 :: [2]f32
 
@@ -39,6 +39,7 @@ AvoidStorage :: struct {
     neighbours: []AvoidNeighbour,
     wall_hits:  []AvoidNeighbour,
     walls:      []AvoidWall, // set by the caller: the filled part of its buffer; the nearest ones of each agent (as many as `max_walls`) count
+    grid:       ^AvoidGrid,  // optional: the searches look at the cells round an agent (see navmesh_avoid_grid.odin)
 }
 
 // A segment no agent centre may cross. `margin` is the distance the centre keeps from it: 0 for the border of a mesh (Recast already eroded it by the agent
@@ -238,27 +239,59 @@ orcaLine :: proc(agent, other: AvoidAgent, time_step: f32) -> OrcaLine {
     return line
 }
 
-// The nearest walls of an agent within its neighbour distance into storage.wall_hits (sorted by distance), their number
-nearestWalls :: proc(agent: AvoidAgent, storage: AvoidStorage) -> int {
+// Keep the nearest `limit` candidates in `list`, ordered by (distance, index): `found` is how many it holds. The index tie break makes the answer the same
+// whatever order the candidates come in (a scan, a grid).
+keepNearest :: proc(list: []AvoidNeighbour, found: ^int, limit: int, d: f32, index: int) {
+    if limit == 0 {
+        return
+    }
+    if found^ < limit {
+        found^ += 1
+    } else {
+        last: AvoidNeighbour = list[found^ - 1]
+        if d > last.distance_squared || (d == last.distance_squared && index > last.index) {
+            return
+        }
+    }
+    k: int = found^ - 1
+    for k > 0 && (list[k - 1].distance_squared > d || (list[k - 1].distance_squared == d && list[k - 1].index > index)) {
+        list[k] = list[k - 1]
+        k -= 1
+    }
+    list[k] = AvoidNeighbour{distance_squared = d, index = index}
+}
+
+// The nearest walls of an agent within its neighbour distance into storage.wall_hits (sorted by distance), their number. `stamp` (the agent's number + 1) lets the
+// grid take a wall that lies in several cells once.
+nearestWalls :: proc(agent: AvoidAgent, storage: AvoidStorage, stamp: u32 = 0) -> int {
     limit: int = len(storage.wall_hits)
     found: int = 0
     range_sq: f32 = agent.neighbor_distance * agent.neighbor_distance
-    for wall, j in storage.walls {
-        d: f32 = lengthSquared2(wallClosest(wall, agent.position) - agent.position)
-        if d >= range_sq || limit == 0 {
-            continue
+    consider := proc(agent: AvoidAgent, storage: AvoidStorage, j: int, range_sq: f32, found: ^int, limit: int) {
+        d: f32 = lengthSquared2(wallClosest(storage.walls[j], agent.position) - agent.position)
+        if d < range_sq {
+            keepNearest(storage.wall_hits, found, limit, d, j)
         }
-        if found < limit {
-            found += 1
-        } else if d >= storage.wall_hits[found - 1].distance_squared {
-            continue
+    }
+    grid: ^AvoidGrid = storage.grid
+    if grid != nil && grid.active && stamp != 0 {
+        c, r: int = avoidCellOf(grid, agent.position)
+        for rr in max(r - 1, 0) ..= min(r + 1, grid.rows - 1) {
+            for cc in max(c - 1, 0) ..= min(c + 1, grid.columns - 1) {
+                index: int = cc + rr * grid.columns
+                for item in grid.wall_items[grid.wall_starts[index]:grid.wall_starts[index + 1]] {
+                    if grid.seen[item] == stamp {
+                        continue
+                    }
+                    grid.seen[item] = stamp
+                    consider(agent, storage, int(item), range_sq, &found, limit)
+                }
+            }
         }
-        k: int = found - 1
-        for k > 0 && storage.wall_hits[k - 1].distance_squared > d {
-            storage.wall_hits[k] = storage.wall_hits[k - 1]
-            k -= 1
-        }
-        storage.wall_hits[k] = AvoidNeighbour{distance_squared = d, index = j}
+        return found
+    }
+    for j in 0 ..< len(storage.walls) {
+        consider(agent, storage, j, range_sq, &found, limit)
     }
     return found
 }
@@ -340,6 +373,9 @@ AvoidanceWallsFromPolygon :: proc(points: []Vec2, margin: f32, out: []AvoidWall,
 // The safe velocity of every agent for a step of `time_step` seconds (`safe_velocity` is written; positions and velocities are not changed, so the order
 // of the agents makes no difference). `storage` must hold the largest `max_neighbors`.
 AvoidanceStep :: proc(agents: []AvoidAgent, storage: AvoidStorage, time_step: f32) {
+    if storage.grid != nil {
+        AvoidGridBuild(storage.grid, agents, storage.walls)
+    }
     for &agent, i in agents {
         if agent.max_speed <= 0 {
             agent.safe_velocity = {}
@@ -348,28 +384,36 @@ AvoidanceStep :: proc(agents: []AvoidAgent, storage: AvoidStorage, time_step: f3
         limit: int = min(agent.max_neighbors, len(storage.neighbours))
         found: int = 0
         range_sq: f32 = agent.neighbor_distance * agent.neighbor_distance
-        for other, j in agents {
-            if j == i || agent.mask & other.layers == 0 {
-                continue
+        grid: ^AvoidGrid = storage.grid
+        if grid != nil && grid.active {
+            c, r: int = avoidCellOf(grid, agent.position)
+            for rr in max(r - 1, 0) ..= min(r + 1, grid.rows - 1) {
+                for cc in max(c - 1, 0) ..= min(c + 1, grid.columns - 1) {
+                    index: int = cc + rr * grid.columns
+                    for item in grid.agent_items[grid.agent_starts[index]:grid.agent_starts[index + 1]] {
+                        j: int = int(item)
+                        if j == i || agent.mask & agents[j].layers == 0 {
+                            continue
+                        }
+                        d: f32 = lengthSquared2(agents[j].position - agent.position)
+                        if d < range_sq {
+                            keepNearest(storage.neighbours, &found, limit, d, j)
+                        }
+                    }
+                }
             }
-            d: f32 = lengthSquared2(other.position - agent.position)
-            if d >= range_sq {
-                continue
+        } else {
+            for other, j in agents {
+                if j == i || agent.mask & other.layers == 0 {
+                    continue
+                }
+                d: f32 = lengthSquared2(other.position - agent.position)
+                if d < range_sq {
+                    keepNearest(storage.neighbours, &found, limit, d, j)
+                }
             }
-            // the nearest `limit` kept in order (insertion into a short sorted list)
-            if found < limit {
-                found += 1
-            } else if d >= storage.neighbours[found - 1].distance_squared {
-                continue
-            }
-            k: int = found - 1
-            for k > 0 && storage.neighbours[k - 1].distance_squared > d {
-                storage.neighbours[k] = storage.neighbours[k - 1]
-                k -= 1
-            }
-            storage.neighbours[k] = AvoidNeighbour{distance_squared = d, index = j}
         }
-        wall_count: int = nearestWalls(agent, storage)
+        wall_count: int = nearestWalls(agent, storage, u32(i + 1))
         for n in 0 ..< wall_count {
             storage.lines[n] = wallLine(agent, storage.walls[storage.wall_hits[n].index])
         }
