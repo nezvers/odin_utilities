@@ -10,7 +10,7 @@ What Godot has (NavigationMesh, NavigationRegion, NavigationLink, NavigationObst
 - (medium) Adapter left: `geometry3d` shapes (obb, capsule, sphere as obstruction) and a ground plane helper.
 - (done) Tiled bake (`bake_tiles.odin`, `NavMeshBakeTiles`): tiles with a border as regions, seams joined; the test compares the ways with one bake. Rebaking the tiles a change touches: `NavMeshRebakeTiles`, with the tiles demo.
 - (done) The map (`navmap.odin`): regions in one mesh (`NavMeshAppend`, `NavMeshRemoveRegion`), joints within a margin as `Bridge`s with the overlap as portal, costs per region.
-- (medium) Map leftovers: a ray that crosses bridges, an incremental relink (only the changed region) instead of a full `NavMeshLinkAll`, `link_connection_radius` (NavigationLink) joints.
+- (medium) Map leftovers: a ray that crosses bridges, `link_connection_radius` (NavigationLink) joints.
 - (done) Region `disabled` flag (`NavRegion.disabled`, queries skip it) and `PathQuery` options: `included_regions`, `excluded_regions`, `max_length` (`PathResult.cut`), `simplify_epsilon`.
 - (medium) Links (`NavigationLink`): start and end position, bidirectional, enter and travel cost, layers; a jump or a ladder is a link the game walks itself.
 - (done) Agent follower (`navmesh_agent.odin`) and RVO2 agent avoidance (`navmesh_avoid.odin`), agents demo.
@@ -46,3 +46,4 @@ What Godot has (NavigationMesh, NavigationRegion, NavigationLink, NavigationObst
 - (done) Path metadata (`PathQuery.meta`, `PathPoint`); simplify keeps joint ends.
 - (done) Query limits `search_max_polygons`, `search_max_distance`, `return_max_radius`.
 - (done) The grid follows rebakes: `NavMeshGridRefresh` after every tile of `RebakeJobStep` and `NavMeshRebakeTiles`.
+- (later) Incremental relink (only the changed region instead of `NavMeshLinkAll`): measured 2026-12-19 with `-o:speed`, 40,000 polygons in 4 regions: a full `NavMeshLinkAll` takes 9.7 ms, against tens of ms for the tile bake that caused it, so it is not the cost of an edit yet. Worth doing only for maps of several hundred thousand polygons.
