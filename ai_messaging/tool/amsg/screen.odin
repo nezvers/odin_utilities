@@ -1321,6 +1321,10 @@ SettingsState :: struct {
     filled: bool,                                        // the fields hold what was filled in (`source` says from what)
     source: u64,
     buttons: [4]widgets.ButtonState,
+    warn_open: bool,                                     // the popup "no password on the group" is shown instead of the page
+    warn_buttons: [2]widgets.ButtonState,
+    warned: bool,                                        // the person chose to connect anyway: the next apply does not ask again
+    apply_again: bool,                                   // applies on the next frame (the answer of the popup)
     // the second page: what other members may do with this device and its agent
     page: int,
     control, lend, share: widgets.TextInputState,
@@ -1492,6 +1496,13 @@ SettingsApply :: proc() -> bool {
     if (control != "" || lend != "" || share != "") && password == "" {
         // a name alone proves nothing: the password of the group is what keeps a stranger from taking it
         return reject(s, "control, lend and share need a password on the group")
+    }
+    // after the checks above, so that a refusal says what is wrong first; the popup is the answer to the last thing that could stop the person
+    if s.warned {
+        s.warned = false
+    } else if SettingsNeedsPasswordWarning() {
+        s.warn_open = true
+        return false
     }
     role: ai.Role = SETTINGS_ROLE_VALUES[clamp(s.role.selected, 0, len(SETTINGS_ROLE_VALUES) - 1)]
     changed: bool = name != current.name || group != current.channel || password != current.password || role != current.role ||
@@ -1796,6 +1807,10 @@ ScreenSettings :: proc(screen: tui.Rect) {
     width: int = clamp(screen.width - 2, 30, 74)
     height: int = clamp(screen.height - 2, 8, 20)
     area: tui.Rect = {screen.x + (screen.width - width) / 2, screen.y + (screen.height - height) / 2, width, height}
+    if s.warn_open {
+        SettingsWarning(ui, screen)
+        return
+    }
     inner: tui.Rect = widgets.Modal(ui, area, &scr.settings_open, "amsg settings")
     if !scr.settings_open {
         SettingsDraftSave()                              // Escape closed it
@@ -1803,7 +1818,8 @@ ScreenSettings :: proc(screen: tui.Rect) {
     label_width: int = 11
     field_x: int = inner.x + label_width
     field_width: int = max(inner.width - label_width, 4)
-    apply: bool
+    apply: bool = s.apply_again
+    s.apply_again = false
     row :: proc(inner: tui.Rect, y: int, label: string) {
         widgets.TextDraw(&scr.terminal, inner.x, y, label, scr.ui.theme.muted, 10)
     }
@@ -1994,6 +2010,46 @@ ScreenSettings :: proc(screen: tui.Rect) {
         if SettingsApply() {
             scr.settings_open = false
         }
+    }
+}
+
+// Others may send prompts to the agent of a group, and a group without a password is open to anybody who learns its name: the person is told before
+// joining it like that (only when it matters: connecting, or applying a changed group, password or "others can send prompts").
+@(private = "file")
+SettingsNeedsPasswordWarning :: proc() -> bool {
+    s: ^SettingsState = &scr.settings
+    group: string = strings.trim_space(widgets.TextInputText(&s.group))
+    password: string = widgets.TextInputText(&s.password)
+    if group == "" || password != "" || !s.others_prompt {
+        return false
+    }
+    return idle || group != current.channel || password != current.password || (session != nil && !session.config.prompts_open)
+}
+
+// The popup: Back (also Escape) returns to the page, Connect anyway goes on. It replaces the page while it is open, so nothing under it reacts.
+@(private = "file")
+SettingsWarning :: proc(ui: ^widgets.Ui, screen: tui.Rect) {
+    s: ^SettingsState = &scr.settings
+    width: int = clamp(screen.width - 2, 30, 60)
+    height: int = clamp(screen.height - 2, 9, 11)
+    area: tui.Rect = {screen.x + (screen.width - width) / 2, screen.y + (screen.height - height) / 2, width, height}
+    inner: tui.Rect = widgets.Modal(ui, area, &s.warn_open, "No password on this group")
+    if !s.warn_open {
+        return
+    }
+    widgets.Paragraph(ui, {inner.x, inner.y, inner.width, max(inner.height - 2, 1)},
+        "Anybody who learns the name of the group can join it, and \"Others can send prompts to my agent\" is on: they could give your agent work. Set a password for the group, or switch that setting off.",
+        nil, {wrap = .WORD})
+    y: int = inner.y + inner.height - 1
+    back: string = " Back "
+    anyway: string = " Connect anyway " if idle else " Apply anyway "
+    back_pressed: bool = widgets.Button(ui, {inner.x, y, len(back) + 2, 1}, back, &s.warn_buttons[0])
+    anyway_pressed: bool = widgets.Button(ui, {inner.x + len(back) + 3, y, len(anyway) + 2, 1}, anyway, &s.warn_buttons[1])
+    widgets.UiFocusOrder(ui, {&s.warn_buttons[0], &s.warn_buttons[1]})
+    if back_pressed {
+        s.warn_open = false
+    } else if anyway_pressed {
+        s.warn_open, s.warned, s.apply_again = false, true, true
     }
 }
 
@@ -2591,6 +2647,65 @@ ScreenModalButtonsTest :: proc(t: ^testing.T) {
     scr.terminal = {}
 }
 
+// A group without a password warns before it is joined (others can prompt the agent): Escape goes back to the page, a password makes the warning go away.
+@(test)
+ScreenSettingsPasswordWarningTest :: proc(t: ^testing.T) {
+    sync.mutex_guard(&scr_lock)
+    @(static)
+    memory: tui.MemoryBackend
+    tui.MemoryBackendInit(&memory, 80, 24)
+    defer tui.MemoryBackendDestroy(&memory)
+    _, ok := tui.TuiInit(&scr.terminal, {
+        backend = tui.TuiMemoryBackend(&memory), options = tui.OPTIONS_DEFAULT,
+        cells = scr.cells[:], output = scr.output[:], events = scr.events[:], paste = scr.paste[:], clusters = scr.clusters[:], links = scr.links[:],
+    })
+    testing.expect(t, ok)
+    widgets.UiInit(&scr.ui, &scr.terminal)
+    folder: string = fmt.tprintf("%s/amsg_screen_warning_test", os.temp_dir(context.temp_allocator) or_else ".")
+    os.remove_all(folder)
+    os.set_env(SETTINGS_OVERRIDE, folder)
+    saved_current, saved_idle, saved_group := current, idle, remembered_group
+    remembered_group = ""
+    defer {
+        remembered_group = saved_group
+        os.unset_env(SETTINGS_OVERRIDE)
+        os.remove_all(folder)
+        current, idle = saved_current, saved_idle
+        reopen_requested = false
+        scr.settings_open = false
+        scr.settings.warn_open, scr.settings.warned = false, false
+        scr.terminal = {}
+    }
+    current = {name = "alice", lan = true, role = .AUTO}
+    idle = true
+    reopen_requested = false
+    SettingsOpen()
+    frame :: proc() {
+        tui.TuiClear(&scr.terminal)
+        widgets.UiBegin(&scr.ui)
+        ScreenSettings(tui.TuiScreenRect(&scr.terminal))
+        widgets.UiEnd(&scr.ui)
+    }
+    frame()
+    for character in "team" {
+        tui.TuiPushEvent(&scr.terminal, tui.Key{code = .CHARACTER, character = character})
+    }
+    tui.TuiPushEvent(&scr.terminal, tui.Key{code = .ENTER})
+    frame()
+    testing.expect(t, scr.settings.warn_open && scr.settings_open && !reopen_requested)
+    frame()
+    tui.TuiPushEvent(&scr.terminal, tui.Key{code = .ESCAPE})
+    frame()
+    frame()
+    testing.expect(t, !scr.settings.warn_open && scr.settings_open && !reopen_requested && current.channel == "")      // Back: nothing was applied
+    // with a password there is nothing to warn about
+    widgets.TextInputSet(&scr.settings.password, "secret")
+    widgets.UiFocus(&scr.ui, &scr.settings.group)
+    tui.TuiPushEvent(&scr.terminal, tui.Key{code = .ENTER})
+    frame()
+    testing.expect(t, !scr.settings.warn_open && !scr.settings_open && reopen_requested && current.channel == "team")
+}
+
 // The settings page: typing a group and pressing Enter applies it and asks for the connection; a bad name is refused and the page stays.
 @(test)
 ScreenSettingsTest :: proc(t: ^testing.T) {
@@ -2640,6 +2755,20 @@ ScreenSettingsTest :: proc(t: ^testing.T) {
         tui.TuiPushEvent(&scr.terminal, tui.Key{code = .CHARACTER, character = character})
     }
     tui.TuiPushEvent(&scr.terminal, tui.Key{code = .ENTER})
+    frame()
+    // a group without a password: the popup asks first, Connect anyway goes on
+    testing.expect(t, scr.settings.warn_open && scr.settings_open && !reopen_requested)
+    frame()
+    for y in 0 ..< 24 {
+        line: string = tui.TuiRowText(&scr.terminal, y, buffer[:])
+        if at := strings.index(line, "Connect anyway"); at >= 0 {
+            x: int = widgets.TextCells(line[:at]) + 1
+            tui.TuiPushEvent(&scr.terminal, tui.Mouse{kind = .PRESS, button = .LEFT, x = x, y = y})
+            tui.TuiPushEvent(&scr.terminal, tui.Mouse{kind = .RELEASE, button = .LEFT, x = x, y = y})
+            break
+        }
+    }
+    frame()
     frame()
     testing.expect_value(t, current.channel, "team")
     testing.expect_value(t, current.name, "alice")

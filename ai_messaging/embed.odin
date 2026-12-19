@@ -1473,14 +1473,19 @@ EmbedLendLine :: proc(s: ^Session, from: u8, text: string, now_ms: i64, sender: 
     sender: u8 = from if sender == UNKNOWN_ID else sender
     busy: bool = AgentBusy(&s.agent)
     if busy || e.waiting_count > 0 {
+        senders: [EMBED_TURNS]u8
+        for i in 0 ..< e.waiting_count {
+            senders[i] = e.waiting[i].sender
+        }
+        holders: string = QueueHolders(s, e.sender if busy else UNKNOWN_ID, senders[:e.waiting_count])
         if e.waiting_count >= EMBED_TURNS {
-            EmbedTell(s, sender, "too many prompts wait for the agent: try again when some are answered")
+            EmbedTell(s, sender, fmt.tprintf("too many prompts wait for the agent (%s): try again when some are answered", holders))
             return
         }
         ahead: int = e.waiting_count + (1 if busy else 0)
         e.waiting[e.waiting_count] = {from, strings.clone(text), sender}
         e.waiting_count += 1
-        EmbedTell(s, sender, fmt.tprintf("%d prompt%s ahead of yours: it starts when %s answered", ahead, "" if ahead == 1 else "s", "that one is" if ahead == 1 else "those are"))
+        EmbedTell(s, sender, fmt.tprintf("%d prompt%s ahead of yours (%s): it starts when %s answered", ahead, "" if ahead == 1 else "s", holders, "that one is" if ahead == 1 else "those are"))
         return
     }
     EmbedRunTurn(s, from, text, now_ms, sender)
@@ -2303,6 +2308,7 @@ EmbedManyTest :: proc(t: ^testing.T) {
         return nodes[0].session.embed.turns == 1 && nodes[2].session.embed.turns == 1
     }))
     testing.expect(t, NoteHas(bob, "1 prompt ahead of yours"))
+    testing.expect(t, NoteHasWrapped(bob, "alice (running)"))           // who holds the place is shown
     testing.expect(t, !NoteHas(alice, "ahead of yours"))
     testing.expect(t, NoteHasWrapped(bob, "door read: 1\tbob file"))
     testing.expect(t, !NoteHasWrapped(alice, "bob file"))
