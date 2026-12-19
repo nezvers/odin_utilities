@@ -141,3 +141,33 @@ test_a_threaded_rebake_of_changed_tiles_equals_a_full_bake :: proc(t: ^testing.T
     testing.expect(t, !swapped)
     testing.expect_value(t, err, BakeError.MESH_FULL)
 }
+
+@(test)
+test_a_cancel_flag_stops_the_tile_loop_before_the_next_tile :: proc(t: ^testing.T) {
+    triangles: [32]geo.Triangle
+    count: int = plateTriangles(0, 0, 40, 20, 0, triangles[:])
+    list: TriangleList = {triangles = triangles[:count]}
+    source: Source = SourceFromList(&list)
+    config: BakeConfig = testConfig(.WATERSHED)
+    scratch: []byte = make([]byte, 24 * 1024 * 1024)
+    defer delete(scratch)
+    pool: []geo.Triangle = make([]geo.Triangle, 100)
+    defer delete(pool)
+    tile_storage: NavMeshStorage = NavMeshStorageMake(10000, 50000, 10000)
+    defer NavMeshStorageFree(tile_storage)
+    tile: NavMesh
+    NavMeshInit(&tile, tile_storage)
+    storage: NavMeshStorage = NavMeshStorageMake(20000, 100000, 20000, 1000)
+    defer NavMeshStorageFree(storage)
+    mesh: NavMesh
+    NavMeshInit(&mesh, storage)
+    area: geo.Box = {{0, -1, 0}, {40, 3, 20}}
+    cancel: bool = true
+    testing.expect_value(t, NavMeshBakeTiles(&mesh, &tile, config, source, area, 20, 0.4, pool, nil, scratch, nil, &cancel), BakeError.CANCELLED)
+    testing.expect_value(t, mesh.polygon_count, 0)
+    _, err := NavMeshRebakeTiles(&mesh, &tile, config, source, area, 20, 0.4, area, pool, nil, scratch, nil, &cancel)
+    testing.expect_value(t, err, BakeError.CANCELLED)
+    cancel = false
+    testing.expect_value(t, NavMeshBakeTiles(&mesh, &tile, config, source, area, 20, 0.4, pool, nil, scratch, nil, &cancel), BakeError.NONE)
+    testing.expect(t, mesh.polygon_count > 0)
+}

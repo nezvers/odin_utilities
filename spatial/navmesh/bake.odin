@@ -107,6 +107,8 @@ BakeErrorMessage :: proc(error: BakeError) -> string {
         return "The bake settings are not valid."
     case .SOURCE_FULL:
         return "The triangle buffer is full: more triangles than its room."
+    case .CANCELLED:
+        return "The bake was cancelled."
     }
     return ""
 }
