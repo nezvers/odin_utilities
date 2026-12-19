@@ -462,3 +462,29 @@ test_a_rebake_job_queue_does_not_run_off_its_end :: proc(t: ^testing.T) {
         testing.expect(t, job.count <= len(queue))
     }
 }
+
+@(test)
+test_a_surface_ray_crosses_a_bridge_between_regions :: proc(t: ^testing.T) {
+    storage, mesh := smallMap()
+    defer NavMeshStorageFree(storage)
+    first: int = addRect(&mesh, 0, 0, 10, 10, 0)
+    second: int = addRect(&mesh, 10.05, 0, 20, 10, 1)
+    third: int = addRect(&mesh, 10.05, 10, 20, 20, 1) // above the second, shares its edge
+    NavMeshLinkAll(&mesh, 0.1)
+    testing.expect(t, mesh.bridge_count > 0)
+    // straight across the gap
+    hit: SurfaceHit = NavMeshRaycast(&mesh, first, {2, 0, 5}, {18, 0, 5})
+    testing.expect(t, hit.t >= 0.9999, "the ray reaches the far side")
+    testing.expect_value(t, hit.polygon, second)
+    // a slanted ray that crosses the gap and then the shared edge of the two region 1 polygons
+    hit = NavMeshRaycast(&mesh, first, {2, 0, 2}, {18, 0, 14})
+    testing.expect(t, hit.t >= 0.9999, "a slanted ray")
+    testing.expect_value(t, hit.polygon, third)
+    // a ray that leaves the first polygon where no bridge is (above the second region's extent) stops at the border
+    hit = NavMeshRaycast(&mesh, first, {2, 0, 5}, {18, 0, 25})
+    testing.expect(t, hit.t < 0.9999)
+    // layers: a polygon of another layer blocks it
+    mesh.polygons[second].layers = 2
+    hit = NavMeshRaycast(&mesh, first, {2, 0, 5}, {18, 0, 5}, 1)
+    testing.expect(t, hit.t < 0.9999, "the other layer stops the ray at the gap")
+}

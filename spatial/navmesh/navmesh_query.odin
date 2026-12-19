@@ -165,6 +165,14 @@ NavMeshRaycast :: proc(mesh: ^NavMesh, polygon: int, from, to: vec3, layers: u32
             return hit
         }
         next: int = NavMeshNeighbour(mesh, current, exit_edge)
+        if next == NONE {
+            // a free edge may be joined to another region by a bridge: carry on in that polygon
+            across: int = bridgeAcross(mesh, current, exit_edge, {from.x + sx * exit_t, 0, from.z + sz * exit_t}, layers)
+            if across != NONE {
+                current = across
+                continue
+            }
+        }
         if next == NONE || !polygonOn(mesh, next, layers) {
             a, b := NavMeshEdge(mesh, current, exit_edge)
             hit.t = exit_t
@@ -185,6 +193,58 @@ NavMeshRaycast :: proc(mesh: ^NavMesh, polygon: int, from, to: vec3, layers: u32
         current = next
     }
     return hit
+}
+
+// The polygon on the far side of a bridge that leaves `polygon` through its edge `edge` where the ray crosses it at `crossing` (xz), NONE when there is none. A
+// bridge has no edge number: it belongs to the edge whose line both its ends are nearest to, and the crossing has to lie within its extent along that edge.
+bridgeAcross :: proc(mesh: ^NavMesh, polygon, edge: int, crossing: vec3, layers: u32) -> int {
+    first: int = bridgesOf(mesh, polygon)
+    count: int = bridgeCount(mesh, polygon, first)
+    if count == 0 {
+        return NONE
+    }
+    a, b := NavMeshEdge(mesh, polygon, edge)
+    along: vec3 = {b.x - a.x, 0, b.z - a.z}
+    length: f32 = math.sqrt(along.x * along.x + along.z * along.z)
+    if length <= 0 {
+        return NONE
+    }
+    along = along / length
+    for k in first ..< first + count {
+        bridge: Bridge = mesh.bridges[k]
+        if !polygonOn(mesh, int(bridge.other), layers) {
+            continue
+        }
+        // the edge whose line the bridge ends are nearest to
+        mine: f32 = max(edgeLineDistance(a, b, bridge.a), edgeLineDistance(a, b, bridge.b))
+        nearest: bool = true
+        for i in 0 ..< int(mesh.polygons[polygon].count) {
+            if i == edge {
+                continue
+            }
+            p, q := NavMeshEdge(mesh, polygon, i)
+            if max(edgeLineDistance(p, q, bridge.a), edgeLineDistance(p, q, bridge.b)) < mine {
+                nearest = false
+                break
+            }
+        }
+        if !nearest {
+            continue
+        }
+        ta: f32 = (bridge.a.x - a.x) * along.x + (bridge.a.z - a.z) * along.z
+        tb: f32 = (bridge.b.x - a.x) * along.x + (bridge.b.z - a.z) * along.z
+        t: f32 = (crossing.x - a.x) * along.x + (crossing.z - a.z) * along.z
+        if t >= min(ta, tb) - REACH_TOLERANCE && t <= max(ta, tb) + REACH_TOLERANCE {
+            return int(bridge.other)
+        }
+    }
+    return NONE
+}
+
+edgeLineDistance :: proc(a, b, p: vec3) -> f32 {
+    dx: f32 = b.x - a.x
+    dz: f32 = b.z - a.z
+    return abs(dx * (p.z - a.z) - dz * (p.x - a.x)) / max(math.sqrt(dx * dx + dz * dz), 1e-12)
 }
 
 triangleArea :: proc(a, b, c: vec3) -> f32 {
