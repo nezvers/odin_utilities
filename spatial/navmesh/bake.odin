@@ -203,6 +203,7 @@ NavMeshBake :: proc(mesh: ^NavMesh, config: BakeConfig, triangles: []geo.Triangl
             return .OUT_OF_SPANS
         }
     }
+    heightfieldClearCeilings(&hf)
     if config.filter_low_hanging_obstacles {
         filterLowHangingObstacles(&hf, walkable_climb)
     }

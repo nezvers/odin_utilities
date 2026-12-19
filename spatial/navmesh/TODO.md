@@ -48,4 +48,4 @@ What Godot has (NavigationMesh, NavigationRegion, NavigationLink, NavigationObst
 - (done) `AsyncBake`: worker thread bakes into a back map, the poll swaps (`bake_async.odin`, not on the web).
 - (done) `BakeErrorMessage` and the bake state line in the editor and bake demos (`BAKE_STEP_MESSAGES` while fine, the error in red when not).
 - (done) `ShapeSource` for geometry3d boxes, oriented boxes, spheres, capsules and a flat ground (`SinkAddGround`).
-- (medium) Solids leave a floor pocket under them and a walkable island on top (the baker rasterizes triangles, not volumes): mark the spans under a non-walkable solid, or give the adapters a way to say "this is a solid" so the baker fills it.
+- (done) The floor under a solid is shut (`AREA_CEILING`: the underside of a solid vetoes the ground it stands on; a thin slab above ground stays walkable).
