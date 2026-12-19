@@ -40,6 +40,12 @@
             "group": "build"
         },
         {
+            "label": "Run Server (no window)",
+            "type": "shell",
+            "command": "odin run tool/server -strict-style -vet -- --derp",
+            "group": "build"
+        },
+        {
             "label": "Build Tests",
             "type": "shell",
             "command": "odin build session -strict-style -vet -build-mode:test -out:${config:project_name}_test.exe -debug",
