@@ -87,6 +87,9 @@ To try two computers without anybody at the keys, `odin run tool/coinbot -- --ho
 - `derp.odin`: the DERP client (frames, handshake, send / poll, a race to find the fastest relay), `derp_link.odin`: DERP inside the Link (relay candidate,
   SIGNAL packets, short codes), `tls13.odin`: a small TLS 1.3 client (Odin has none in core; the server certificate is checked by `tls_verify.odin`, see "Certificate checking" below: fine for DERP
   because the payload is sealed end to end, not for anything else), `nacl.odin`: NaCl box (X25519 + XSalsa20 + Poly1305) checked against the derpnet C code.
+- `rendezvous.odin`: `Rendezvous` (two procs: leave a note in a room, read the notes of a room) and `LinkRendezvousUpdate`: a host and guests that know only a room
+  name find each other through any board that keeps small values by key, no pasting. `RendezvousBoard` is the in memory board (tests, one process). A Freenet or web
+  board would be one more provider, see `FREENET.md`. The room name is the secret of the room (the host's note holds the session secret).
 - `turn.odin`: TURN client (allocation, refresh, permissions, Send/Data indications), non blocking from `LinkUpdate`.
 - `relay_find.odin`: `RelayFind`, which relay (TURN) servers answer from this network, with their free sign-up pages.
 - `wireguard/`: optional encrypted tunnel (separate package), see "Encryption with WireGuard" below.

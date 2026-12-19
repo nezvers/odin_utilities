@@ -1,0 +1,162 @@
+#+build !js
+package p2p
+
+import "core:net"
+import "core:testing"
+
+// The flow of `LinkRendezvousUpdate` in the simulated internet: nobody pastes anything, the notes of a board are all that passes.
+// Returns the milliseconds until every guest and the host see each other, or -1.
+SimConnectBoard :: proc(sim: ^Sim, host: ^Link, guests: []^Link, now: ^i64, board: ^RendezvousBoard, limit_ms: i64 = 30000) -> i64 {
+    servers: [2]net.Endpoint = {sim.stuns[0].endpoint, sim.stuns[1].endpoint}
+    LinkGatherBegin(host, servers[:], now^)
+    for guest in guests {
+        LinkGatherBegin(guest, servers[:], now^)
+    }
+    for {
+        done: bool = LinkGathered(host)
+        for guest in guests {
+            done &&= LinkGathered(guest)
+        }
+        if done {
+            break
+        }
+        now^ += 10
+        sim.now_ms = now^
+        LinkUpdate(host, now^)
+        for guest in guests {
+            LinkUpdate(guest, now^)
+        }
+        if now^ > 20000 {
+            return -1
+        }
+    }
+    provider: Rendezvous = RendezvousBoardProvider(board)
+    host_state: RendezvousState
+    RendezvousBegin(&host_state, "room-one")
+    LinkHost(host, "host")
+    guest_states: [3]RendezvousState
+    for i in 0 ..< len(guests) {
+        RendezvousBegin(&guest_states[i], "room-one")
+    }
+    started: i64 = now^
+    for now^ - started < limit_ms {
+        now^ += 10
+        sim.now_ms = now^
+        LinkUpdate(host, now^)
+        LinkRendezvousUpdate(host, provider, &host_state, "host", now^)
+        connected: bool = LinkPeerCount(host) == len(guests)
+        for guest, i in guests {
+            LinkUpdate(guest, now^)
+            LinkRendezvousUpdate(guest, provider, &guest_states[i], "guest", now^)
+            connected &&= LinkPeerCount(guest) == 1
+        }
+        if connected {
+            return now^ - started
+        }
+    }
+    return -1
+}
+
+@(test)
+RendezvousBoardTest :: proc(t: ^testing.T) {
+    board: ^RendezvousBoard = new(RendezvousBoard)
+    defer free(board)
+    provider: Rendezvous = RendezvousBoardProvider(board)
+    first: [3]byte = {1, 2, 3}
+    second: [2]byte = {9, 9}
+    testing.expect(t, provider.post(provider.user, "a", 0, first[:]))
+    testing.expect(t, provider.post(provider.user, "a", 7, second[:]))
+    testing.expect(t, provider.post(provider.user, "b", 0, second[:]))
+    first[0] = 5
+    testing.expect(t, provider.post(provider.user, "a", 0, first[:]))             // replaces, does not add
+
+    out: [16]byte
+    count: int
+    for index in 0 ..< 8 {
+        _, ok := provider.fetch(provider.user, "a", index, out[:])
+        if ok {
+            count += 1
+        }
+    }
+    testing.expect_value(t, count, 2)
+    length, ok := provider.fetch(provider.user, "b", 0, out[:])
+    testing.expect(t, ok && length == 2)
+    _, found := provider.fetch(provider.user, "c", 0, out[:])
+    testing.expect(t, !found)
+
+    // a full board refuses instead of overwriting somebody else's note
+    for key in 100 ..< 100 + BOARD_NOTES {
+        provider.post(provider.user, "a", u32(key), first[:])
+    }
+    testing.expect(t, !provider.post(provider.user, "z", 1, first[:]))
+}
+
+// Every pair of NAT kinds that the pasted codes can connect connects through the board too: it carries the same invites.
+@(test)
+RendezvousNatMatrixTest :: proc(t: ^testing.T) {
+    for a in SimKind {
+        for b in SimKind {
+            if !SimExpected(a, b) {
+                continue
+            }
+            sim: ^Sim = new(Sim)
+            SimInit(sim)
+            host_a: ^SimHost = SimAddHost(sim, -1 if a == .PUBLIC else SimAddNat(sim, SimConfigOf(a)))
+            host_b: ^SimHost = SimAddHost(sim, -1 if b == .PUBLIC else SimAddNat(sim, SimConfigOf(b)))
+            link_a: ^Link = SimLink(host_a)
+            link_b: ^Link = SimLink(host_b)
+            board: ^RendezvousBoard = new(RendezvousBoard)
+            now: i64
+            guests: [1]^Link = {link_b}
+            milliseconds: i64 = SimConnectBoard(sim, link_a, guests[:], &now, board)
+            testing.expectf(t, milliseconds >= 0, "%v with %v: not connected through the board", a, b)
+            free(board)
+            free(link_a)
+            free(link_b)
+            free(sim)
+        }
+    }
+}
+
+// Three guests find one host in the same room, and a guest of another room finds nothing.
+@(test)
+RendezvousManyGuestsTest :: proc(t: ^testing.T) {
+    sim: ^Sim = new(Sim)
+    defer free(sim)
+    SimInit(sim)
+    host: ^Link = SimLink(SimAddHost(sim, SimAddNat(sim, SimConfigOf(.PORT_RESTRICTED))))
+    guests: [3]^Link
+    for i in 0 ..< len(guests) {
+        guests[i] = SimLink(SimAddHost(sim, SimAddNat(sim, SimConfigOf(.ADDRESS_RESTRICTED)) if i == 0 else -1))
+    }
+    stranger: ^Link = SimLink(SimAddHost(sim, -1))
+    board: ^RendezvousBoard = new(RendezvousBoard)
+    defer {
+        free(host)
+        for guest in guests {
+            free(guest)
+        }
+        free(stranger)
+        free(board)
+    }
+    now: i64
+    milliseconds: i64 = SimConnectBoard(sim, host, guests[:], &now, board)
+    testing.expect(t, milliseconds >= 0)
+
+    // the stranger asks for another room: it never gets a role
+    servers: [2]net.Endpoint = {sim.stuns[0].endpoint, sim.stuns[1].endpoint}
+    LinkGatherBegin(stranger, servers[:], now)
+    for !LinkGathered(stranger) && now < 60000 {
+        now += 10
+        sim.now_ms = now
+        LinkUpdate(stranger, now)
+    }
+    state: RendezvousState
+    RendezvousBegin(&state, "room-two")
+    for _ in 0 ..< 300 {
+        now += 10
+        LinkUpdate(stranger, now)
+        LinkRendezvousUpdate(stranger, RendezvousBoardProvider(board), &state, "stranger", now)
+    }
+    testing.expect(t, stranger.role == .NONE)
+}
