@@ -3,7 +3,7 @@ package main
 // A guest without a window that plays like a bot: it joins the code (or room) of a host, walks to the nearest coin for some seconds and says how the connection went. For trying the
 // arena between two computers on different networks: the host runs `tool/server --derp --internet`, this runs on the other computer.
 //
-//   odin run spacetimedb/arena/tool/join -- CODE [--room] [--seconds N] [--internet] [--name NAME] [--relays a,b]
+//   odin run spacetimedb/arena/tool/join -- CODE [--room] [--seconds N] [--internet] [--relay-only] [--name NAME] [--relays a,b]
 //
 // CODE is the invite code printed by the server; with `--room` it is the room name instead. Prints the path of the connection (same network, direct over the internet, or through a
 // relay), the round trip in milliseconds and the coins taken. Exit code 0 when the guest connected, saw the field and took a coin, 1 when not.
@@ -26,6 +26,7 @@ main :: proc() {
         switch os.args[i] {
         case "--room": room = true
         case "--internet": options.internet = true
+        case "--relay-only": options.relay_only = true
         case "--seconds", "--name", "--relays":
             flag: string = os.args[i]
             i += 1
