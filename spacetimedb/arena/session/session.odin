@@ -883,8 +883,9 @@ test_a_dash_costs_a_coin_and_jumps :: proc(t: ^testing.T) {
     // (and a direction without a wall in the way: the jump goes as far as the walls of `field` let it)
     direction: i8 = 1 if me.x < game_lib.FIELD_WIDTH / 2 else -1
     for candidate in ([?]i8{direction, -direction}) {
-        reached, _ := field.Move(me.x, me.y, f32(candidate) * 200, 0)
-        if abs(reached - me.x) >= 150 { direction = candidate; break }
+        // room for the jump (120) plus what the player walks before it (the row shows the direction a few steps later)
+        reached, _ := field.Move(me.x, me.y, f32(candidate) * 300, 0)
+        if abs(reached - me.x) >= 220 { direction = candidate; break }
     }
     game_lib.GameInput(game, direction, 0)
     for deadline := wait_for.DeadlineStart(10); !wait_for.DeadlineExpired(&deadline); {
