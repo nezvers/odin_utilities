@@ -61,3 +61,4 @@ What Godot has (NavigationMesh, NavigationRegion, NavigationLink, NavigationObst
 - (done) A streamed map: one chunk per tile (`NavTileWrite/Load/Unload`).
 - (done) Shapes and the triangle sink moved to the shared `spatial/mesh3d`.
 - (done) A 3D wireframe view in `navmesh/kit` (`OrbitView`) and an inset in the editor demo.
+- (done) Floors in avoidance: elevation and height filter agents and walls.

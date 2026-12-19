@@ -10,7 +10,7 @@ import "core:math"
 // such as Godot's NavigationObstacle vertices): they are hard limits, a wall line is never given up for a neighbour's, so a crowd slides along an edge instead of
 // pressing on it.
 //
-// Limits: neighbours and walls are found by a linear scan unless `AvoidStorage.grid` is set (`AvoidGridMake`: the cells round an agent only, same answers), walls are solid from both sides.
+// Limits: planar (x, z), with a floor filter by `elevation` and `height`; neighbours and walls are found by a linear scan unless `AvoidStorage.grid` is set (`AvoidGridMake`: the cells round an agent only, same answers), walls are solid from both sides.
 
 Vec2 :: [2]f32
 
@@ -25,6 +25,8 @@ AvoidAgent :: struct {
     time_horizon:      f32,    // seconds of foresight (Godot: 1.0 for agents)
     layers:            u32,    // avoidance_layers: what this agent is, for the others' masks
     mask:              u32,    // avoidance_mask: which layers this agent avoids
+    elevation:         f32,    // the height of its feet; with `height` > 0 it ignores agents and walls that are on another floor (0 = planar, as before)
+    height:            f32,    // its extent upward
     safe_velocity:     Vec2,   // the answer
 }
 
@@ -47,6 +49,20 @@ AvoidStorage :: struct {
 AvoidWall :: struct {
     a, b:   Vec2,
     margin: f32,
+    y_low:  f32, // the heights the wall stands at; y_high <= y_low = every height. Only agents with a `height` look at it.
+    y_high: f32,
+}
+
+// Agents whose bodies do not share a height (one on each floor) do not see each other; an agent without `height` sees everybody
+verticalApart :: proc(a, b: AvoidAgent) -> bool {
+    if a.height <= 0 || b.height <= 0 {
+        return false
+    }
+    return a.elevation >= b.elevation + b.height || b.elevation >= a.elevation + a.height
+}
+
+wallApart :: proc(agent: AvoidAgent, wall: AvoidWall) -> bool {
+    return agent.height > 0 && wall.y_high > wall.y_low && (agent.elevation < wall.y_low || agent.elevation > wall.y_high)
 }
 
 AvoidNeighbour :: struct {
@@ -268,6 +284,9 @@ nearestWalls :: proc(agent: AvoidAgent, storage: AvoidStorage, stamp: u32 = 0) -
     found: int = 0
     range_sq: f32 = agent.neighbor_distance * agent.neighbor_distance
     consider := proc(agent: AvoidAgent, storage: AvoidStorage, j: int, range_sq: f32, found: ^int, limit: int) {
+        if wallApart(agent, storage.walls[j]) {
+            return
+        }
         d: f32 = lengthSquared2(wallClosest(storage.walls[j], agent.position) - agent.position)
         if d < range_sq {
             keepNearest(storage.wall_hits, found, limit, d, j)
@@ -322,8 +341,9 @@ wallLine :: proc(agent: AvoidAgent, wall: AvoidWall) -> OrcaLine {
 
 // The border of the mesh as walls: polygon edges without a neighbour and without a bridge near them (`bridge_margin` is how far a bridge end may lie from the edge).
 // `slack` lets the centre go that far past the border: a funnel path runs through the corners of the border, and a hard wall exactly there would stop the agent
-// short of its path points. Gives how many were written; false when `out` was too small (the walls written are valid, the rest is missing).
-AvoidanceWallsFromMesh :: proc(mesh: ^NavMesh, out: []AvoidWall, bridge_margin: f32 = 0.5, slack: f32 = 0.5) -> (count: int, ok: bool) {
+// short of its path points. The walls stand at the height of their edge, `vertical_reach` metres up and down (steps and slopes), and only agents that have a
+// `height` look at the height: a wall of another floor is not theirs. Gives how many were written; false when `out` was too small (the walls written are valid, the rest is missing).
+AvoidanceWallsFromMesh :: proc(mesh: ^NavMesh, out: []AvoidWall, bridge_margin: f32 = 0.5, slack: f32 = 0.5, vertical_reach: f32 = 1.5) -> (count: int, ok: bool) {
     for p in 0 ..< mesh.polygon_count {
         first_bridge: int = bridgesOf(mesh, p)
         bridges: int = bridgeCount(mesh, p, first_bridge)
@@ -332,7 +352,7 @@ AvoidanceWallsFromMesh :: proc(mesh: ^NavMesh, out: []AvoidWall, bridge_margin: 
                 continue
             }
             a, b: vec3 = NavMeshEdge(mesh, p, e)
-            wall: AvoidWall = {a = {a.x, a.z}, b = {b.x, b.z}, margin = -slack}
+            wall: AvoidWall = {a = {a.x, a.z}, b = {b.x, b.z}, margin = -slack, y_low = min(a.y, b.y) - vertical_reach, y_high = max(a.y, b.y) + vertical_reach}
             bridged: bool = false
             for k in first_bridge ..< first_bridge + bridges {
                 bridge: Bridge = mesh.bridges[k]
@@ -392,7 +412,7 @@ AvoidanceStep :: proc(agents: []AvoidAgent, storage: AvoidStorage, time_step: f3
                     index: int = cc + rr * grid.columns
                     for item in grid.agent_items[grid.agent_starts[index]:grid.agent_starts[index + 1]] {
                         j: int = int(item)
-                        if j == i || agent.mask & agents[j].layers == 0 {
+                        if j == i || agent.mask & agents[j].layers == 0 || verticalApart(agent, agents[j]) {
                             continue
                         }
                         d: f32 = lengthSquared2(agents[j].position - agent.position)
@@ -404,7 +424,7 @@ AvoidanceStep :: proc(agents: []AvoidAgent, storage: AvoidStorage, time_step: f3
             }
         } else {
             for other, j in agents {
-                if j == i || agent.mask & other.layers == 0 {
+                if j == i || agent.mask & other.layers == 0 || verticalApart(agent, other) {
                     continue
                 }
                 d: f32 = lengthSquared2(other.position - agent.position)
