@@ -142,6 +142,28 @@ NavMeshClear :: proc(mesh: ^NavMesh) {
     mesh.joint_count = 0
 }
 
+// Make `dst` the same map as `src` (both made over storage of the same sizes: the weld table has to match). Only the filled part is copied. `dst` keeps its own
+// grid and `regions` slices (the costs of regions are copied when they fit); its revision moves on so a grid built before is seen as stale. False when dst is too small.
+NavMeshCopy :: proc(dst, src: ^NavMesh) -> bool {
+    if src.vertex_count > len(dst.vertices) || src.corner_count > len(dst.corners) || src.polygon_count > len(dst.polygons) ||
+       src.bridge_count > len(dst.bridges) || src.joint_count > len(dst.joints) || len(dst.lookup) != len(src.lookup) || len(src.regions) > len(dst.regions) {
+        return false
+    }
+    copy(dst.vertices[:src.vertex_count], src.vertices[:src.vertex_count])
+    copy(dst.corners[:src.corner_count], src.corners[:src.corner_count])
+    copy(dst.neighbours[:src.corner_count], src.neighbours[:src.corner_count])
+    copy(dst.polygons[:src.polygon_count], src.polygons[:src.polygon_count])
+    copy(dst.bridges[:src.bridge_count], src.bridges[:src.bridge_count])
+    copy(dst.joints[:src.joint_count], src.joints[:src.joint_count])
+    copy(dst.lookup, src.lookup)
+    copy(dst.regions, src.regions)
+    dst.vertex_count, dst.corner_count, dst.polygon_count = src.vertex_count, src.corner_count, src.polygon_count
+    dst.bridge_count, dst.joint_count, dst.link_count = src.bridge_count, src.joint_count, src.link_count
+    dst.weld, dst.travel_cost, dst.enter_cost = src.weld, src.travel_cost, src.enter_cost
+    dst.revision += 1
+    return true
+}
+
 vertexKey :: proc(mesh: ^NavMesh, p: vec3) -> [3]i32 {
     inv: f32 = 1 / mesh.weld
     return {i32(math.floor(p.x * inv + 0.5)), i32(math.floor(p.y * inv + 0.5)), i32(math.floor(p.z * inv + 0.5))}
