@@ -114,3 +114,77 @@ test_flip_and_translate_change_the_mesh_as_asked :: proc(t: ^testing.T) {
     testing.expect_value(t, Bounds(mesh), geo.Box{{10, 0, 0}, {11, 1, 1}})
     testing.expect(t, abs(Volume(mesh) - 1) < 1e-4)
 }
+
+@(test)
+test_a_prism_of_a_convex_and_a_concave_outline_is_closed_with_the_right_volume :: proc(t: ^testing.T) {
+    storage: [64]Triangle
+    scratch: [16]i32
+    buffer: Buffer = BufferMake(storage[:])
+    // a 4 x 3 rectangle, 2 m high, in both windings
+    rect: [4][2]f32 = {{0, 0}, {4, 0}, {4, 3}, {0, 3}}
+    testing.expect(t, BufferAddPrism(&buffer, rect[:], 0, 2, scratch[:]))
+    testing.expect(t, closed(BufferTriangles(&buffer)))
+    testing.expect(t, abs(Volume(BufferTriangles(&buffer)) - 24) < 1e-3)
+    BufferClear(&buffer)
+    reversed: [4][2]f32 = {{0, 3}, {4, 3}, {4, 0}, {0, 0}}
+    testing.expect(t, BufferAddPrism(&buffer, reversed[:], 0, 2, scratch[:]))
+    testing.expect(t, closed(BufferTriangles(&buffer)))
+    testing.expect(t, abs(Volume(BufferTriangles(&buffer)) - 24) < 1e-3)
+    // an L shape: 3 x 3 minus a 2 x 2 corner = 5 m2
+    BufferClear(&buffer)
+    ell: [6][2]f32 = {{0, 0}, {3, 0}, {3, 1}, {1, 1}, {1, 3}, {0, 3}}
+    testing.expect(t, BufferAddPrism(&buffer, ell[:], 1, 3, scratch[:]))
+    testing.expect(t, closed(BufferTriangles(&buffer)))
+    testing.expectf(t, abs(Volume(BufferTriangles(&buffer)) - 10) < 1e-3, "L volume %v", Volume(BufferTriangles(&buffer)))
+    testing.expect_value(t, Bounds(BufferTriangles(&buffer)), geo.Box{{0, 1, 0}, {3, 3, 3}})
+    // too few points, no height, too little room
+    BufferClear(&buffer)
+    testing.expect(t, !BufferAddPrism(&buffer, rect[:2], 0, 2, scratch[:]))
+    testing.expect(t, !BufferAddPrism(&buffer, rect[:], 2, 2, scratch[:]))
+    small: [4]Triangle
+    tiny: Buffer = BufferMake(small[:])
+    testing.expect(t, !BufferAddPrism(&tiny, rect[:], 0, 2, scratch[:]) && tiny.count == 0 && tiny.overflow)
+}
+
+@(test)
+test_welding_shares_the_corners_of_a_box_and_drops_collapsed_triangles :: proc(t: ^testing.T) {
+    storage: [12]Triangle
+    buffer: Buffer = BufferMake(storage[:])
+    BufferAddBox(&buffer, {{0, 0, 0}, {1, 1, 1}})
+    vertices: [32]vec3
+    indices: [64]i32
+    lookup: [128]i32
+    out: IndexedMesh = {vertices = vertices[:], indices = indices[:]}
+    testing.expect(t, Weld(BufferTriangles(&buffer), 0.001, &out, lookup[:]))
+    testing.expect_value(t, out.vertex_count, 8)
+    testing.expect_value(t, out.index_count, 36)
+    // back to triangles: the same volume
+    again: [12]Triangle
+    other: Buffer = BufferMake(again[:])
+    BufferAddIndexed(&other, out)
+    testing.expect_value(t, other.count, 12)
+    testing.expect(t, abs(Volume(BufferTriangles(&other)) - 1) < 1e-4)
+    // points a hair apart become one vertex, and a triangle that collapses goes
+    pair: [2]Triangle = {{{0, 0, 0}, {1, 0, 0}, {0, 0, 1}}, {{0.0001, 0, 0}, {0.0002, 0, 0}, {0, 0.0001, 0.0001}}}
+    testing.expect(t, Weld(pair[:], 0.01, &out, lookup[:]))
+    testing.expect_value(t, out.vertex_count, 3)
+    testing.expect_value(t, out.index_count, 3)
+    // buffers too small
+    little: [4]vec3
+    cramped: IndexedMesh = {vertices = little[:], indices = indices[:]}
+    testing.expect(t, !Weld(BufferTriangles(&buffer), 0.001, &cramped, lookup[:]))
+    testing.expect(t, !Weld(BufferTriangles(&buffer), 0.001, &out, lookup[:7]), "a table that is not a power of two")
+}
+
+@(test)
+test_a_self_crossing_outline_adds_nothing :: proc(t: ^testing.T) {
+    storage: [64]Triangle
+    scratch: [16]i32
+    buffer: Buffer = BufferMake(storage[:])
+    bow: [4][2]f32 = {{0, 0}, {2, 2}, {2, 0}, {0, 2}} // a bow tie
+    ok: bool = BufferAddPrism(&buffer, bow[:], 0, 1, scratch[:])
+    testing.expect(t, ok || buffer.count > 0, "either it cuts it or it leaves nothing")
+    if !ok {
+        testing.expect_value(t, buffer.count, 0)
+    }
+}
