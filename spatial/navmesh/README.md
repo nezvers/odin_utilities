@@ -6,7 +6,7 @@ Run from this folder (`cd spatial/navmesh`); the commands for checking the whole
 
 ```sh
 odin test . -strict-style -vet              # tests
-odin run demo_raylib                        # the demos: bake, agents, editor, tiles, flat (demo_karl2d for Karl2D)
+odin run demo_raylib                        # the demos: bake, agents, editor, tiles, flat, obstacles (demo_karl2d for Karl2D)
 ```
 
 A navigation mesh in the way Godot has it (NavigationMesh, the path queries of NavigationServer), for every piece of [spatial](../README.md): convex polygons an agent can stand on, joined along shared edges, with the path search, the nearest point, the height and a ray along the surface. Nothing is allocated: you give the arrays. It imports only [geometry3d](../geometry3d/README.md) (and [binary_serialization](../../binary_serialization/README.MD) for `navmesh_serial.odin`); `NavMeshBake` makes a mesh out of triangles (a port of Recast as Godot uses it, with the detail mesh); `navmesh/sources` has the adapters (`HeightmapSource`, `BspSource` (also for a `csg3d` result), `GridSource`, `OctreeSource`, `SinkAddBox` for solid boxes, `ShapeSource` for `geometry3d` boxes, oriented boxes, spheres and capsules with a flat ground (`SinkAddGround`): `NavMeshBakeSource(mesh, config, HeightmapSource(&map), box, ...)`); the editor tools are planned, see [TODO.md](TODO.md).

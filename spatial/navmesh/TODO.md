@@ -50,3 +50,4 @@ What Godot has (NavigationMesh, NavigationRegion, NavigationLink, NavigationObst
 - (done) `ShapeSource` for geometry3d boxes, oriented boxes, spheres, capsules and a flat ground (`SinkAddGround`).
 - (done) The floor under a solid is shut (`AREA_CEILING`: the underside of a solid vetoes the ground it stands on; a thin slab above ground stays walkable).
 - (done) `ObstacleSet`: placed, moved and removed obstacles that cut the mesh through the tile rebake (Godot's NavigationObstacle affect_navigation_mesh).
+- (done) The `obstacles` demo: crates placed, dragged and removed with the tile rebake following.
