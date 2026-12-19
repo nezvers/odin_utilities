@@ -101,3 +101,78 @@ test_a_chunk_with_indices_out_of_range_is_refused :: proc(t: ^testing.T) {
     testing.expect(t, !NavMeshRead(file, &other))
     testing.expect_value(t, other.polygon_count, 0)
 }
+
+@(test)
+test_a_file_holds_the_mesh_the_joint_definitions_the_tile_layout_and_outlines :: proc(t: ^testing.T) {
+    defs: [2]JointDef = {{start = {1, 2, 3}, end = {4, 5, 6}, bidirectional = true, enter_cost = 2, travel_cost = 0.5, layers = 3}, {start = {7, 0, 7}, end = {8, 1, 8}, layers = 1}}
+    layout: TileLayout = {area = {{0, -1, 0}, {40, 3, 20}}, tile_size = 20, margin = 0.4}
+    outline_a: [3][2]f32 = {{0, 0}, {4, 0}, {2, 3}}
+    outline_b: [4][2]f32 = {{10, 10}, {12, 10}, {12, 12}, {10, 12}}
+    storage, mesh := smallMap()
+    defer NavMeshStorageFree(storage)
+    addRect(&mesh, 0, 0, 10, 10, 0)
+
+    counting: serial.Writer
+    serial.WriterInitCounting(&counting)
+    serial.FileBegin(&counting)
+    write := proc(writer: ^serial.Writer, mesh: ^NavMesh, defs: []JointDef, layout: TileLayout, a, b: [][2]f32) {
+        NavMeshWrite(writer, mesh)
+        JointDefsWrite(writer, defs)
+        TileLayoutWrite(writer, layout)
+        OutlineWrite(writer, 7, a)
+        OutlineWrite(writer, 9, b)
+    }
+    write(&counting, &mesh, defs[:], layout, outline_a[:], outline_b[:])
+    buffer: []byte = make([]byte, serial.WriterNeeded(&counting))
+    defer delete(buffer)
+    writer: serial.Writer
+    serial.WriterInit(&writer, buffer)
+    serial.FileBegin(&writer)
+    write(&writer, &mesh, defs[:], layout, outline_a[:], outline_b[:])
+    bytes: []byte = serial.FileEnd(&writer)
+    testing.expect(t, bytes != nil)
+
+    file, _, opened := serial.FileOpen(bytes)
+    testing.expect(t, opened)
+    read_defs: [4]JointDef
+    count, ok := JointDefsRead(file, read_defs[:])
+    testing.expect(t, ok)
+    testing.expect_value(t, count, 2)
+    testing.expect_value(t, read_defs[0], defs[0])
+    testing.expect_value(t, read_defs[1], defs[1])
+    // too short a buffer: refused, nothing written
+    short: [1]JointDef
+    _, ok = JointDefsRead(file, short[:])
+    testing.expect(t, !ok)
+    got, got_ok := TileLayoutRead(file)
+    testing.expect(t, got_ok)
+    testing.expect_value(t, got, layout)
+    points: [8][2]f32
+    n: int
+    n, ok = OutlineRead(file, 9, points[:])
+    testing.expect(t, ok)
+    testing.expect_value(t, n, 4)
+    testing.expect_value(t, points[2], [2]f32{12, 12})
+    n, ok = OutlineRead(file, 7, points[:])
+    testing.expect_value(t, n, 3)
+    testing.expect_value(t, points[1], [2]f32{4, 0})
+    _, ok = OutlineRead(file, 8, points[:])
+    testing.expect(t, !ok, "an id that is not in the file")
+    // a file without them says so
+    counting2: serial.Writer
+    serial.WriterInitCounting(&counting2)
+    serial.FileBegin(&counting2)
+    NavMeshWrite(&counting2, &mesh)
+    buffer2: []byte = make([]byte, serial.WriterNeeded(&counting2))
+    defer delete(buffer2)
+    writer2: serial.Writer
+    serial.WriterInit(&writer2, buffer2)
+    serial.FileBegin(&writer2)
+    NavMeshWrite(&writer2, &mesh)
+    bytes2: []byte = serial.FileEnd(&writer2)
+    file2, _, _ := serial.FileOpen(bytes2)
+    _, ok = JointDefsRead(file2, read_defs[:])
+    testing.expect(t, !ok)
+    _, got_ok = TileLayoutRead(file2)
+    testing.expect(t, !got_ok)
+}
