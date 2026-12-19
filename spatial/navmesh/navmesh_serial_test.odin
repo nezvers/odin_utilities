@@ -105,7 +105,7 @@ test_a_chunk_with_indices_out_of_range_is_refused :: proc(t: ^testing.T) {
 
 @(test)
 test_a_file_holds_the_mesh_the_joint_definitions_the_tile_layout_and_outlines :: proc(t: ^testing.T) {
-    defs: [2]JointDef = {{start = {1, 2, 3}, end = {4, 5, 6}, bidirectional = true, enter_cost = 2, travel_cost = 0.5, layers = 3, radius = 2.5}, {start = {7, 0, 7}, end = {8, 1, 8}, layers = 1}}
+    defs: [2]JointDef = {{start = {1, 2, 3}, end = {4, 5, 6}, bidirectional = true, enter_cost = 2, travel_cost = 0.5, layers = 3, radius = 2.5}, {start = {7, 0, 7}, end = {8, 1, 8}, layers = 1, start_region = 3, end_region = 5}}
     layout: TileLayout = {area = {{0, -1, 0}, {40, 3, 20}}, tile_size = 20, margin = 0.4}
     outline_a: [3][2]f32 = {{0, 0}, {4, 0}, {2, 3}}
     outline_b: [4][2]f32 = {{10, 10}, {12, 10}, {12, 12}, {10, 12}}

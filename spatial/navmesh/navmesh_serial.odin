@@ -232,9 +232,9 @@ TAG_TILE_LAYOUT :: #force_inline proc "contextless" () -> serial.Tag { return se
 TAG_OUTLINE :: #force_inline proc "contextless" () -> serial.Tag { return serial.MakeTag('N', 'A', 'V', 'O') }
 
 SERIAL_EXTRA_VERSION :: u16(1)
-JOINT_DEFS_VERSION :: u16(2) // 2: a definition has a radius (version 1 chunks are still read)
+JOINT_DEFS_VERSION :: u16(3) // 2: a definition has a radius, 3: and the two regions (older chunks are still read)
 
-JOINT_DEF_SIZE :: 41 // two points, the flag, two costs, the layers, the radius (version 1 has no radius: 37)
+JOINT_DEF_SIZE :: 49 // two points, the flag, two costs, the layers, the radius, the two regions (version 2 has no regions: 41, version 1 no radius: 37)
 
 JointDefsWrite :: proc(writer: ^serial.Writer, defs: []JointDef) {
     serial.ChunkBegin(writer, TAG_JOINT_DEFS(), JOINT_DEFS_VERSION)
@@ -247,6 +247,8 @@ JointDefsWrite :: proc(writer: ^serial.Writer, defs: []JointDef) {
         serial.WriteF32(writer, def.travel_cost)
         serial.WriteU32(writer, def.layers)
         serial.WriteF32(writer, def.radius)
+        serial.WriteU32(writer, u32(def.start_region))
+        serial.WriteU32(writer, u32(def.end_region))
     }
     serial.ChunkEnd(writer)
 }
@@ -258,7 +260,7 @@ JointDefsRead :: proc(file: serial.Reader, out: []JointDef) -> (count: int, ok: 
         return 0, false
     }
     reader: ^serial.Reader = &payload
-    size: int = JOINT_DEF_SIZE if version >= 2 else JOINT_DEF_SIZE - 4
+    size: int = JOINT_DEF_SIZE if version >= 3 else (JOINT_DEF_SIZE - 8 if version == 2 else JOINT_DEF_SIZE - 12)
     count = serial.ReadCount(reader, len(out), size)
     if !serial.ReaderOk(reader) {
         return 0, false
@@ -273,6 +275,10 @@ JointDefsRead :: proc(file: serial.Reader, out: []JointDef) -> (count: int, ok: 
         def.layers = serial.ReadU32(reader)
         if version >= 2 {
             def.radius = serial.ReadF32(reader)
+        }
+        if version >= 3 {
+            def.start_region = i32(serial.ReadU32(reader))
+            def.end_region = i32(serial.ReadU32(reader))
         }
         out[i] = def
     }
