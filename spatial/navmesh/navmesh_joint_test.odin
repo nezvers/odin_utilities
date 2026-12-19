@@ -127,3 +127,52 @@ test_a_definition_has_its_own_connection_radius :: proc(t: ^testing.T) {
     count, _ = NavMeshLinkJoints(&mesh, defs[:], 4)
     testing.expect_value(t, count, 2)
 }
+
+@(test)
+test_one_definition_can_be_relinked_when_its_end_moves :: proc(t: ^testing.T) {
+    storage, mesh := jointMap()
+    defer NavMeshStorageFree(storage)
+    addRect(&mesh, 40, 0, 50, 10, 0, 8) // a third floor, 8 m up
+    NavMeshLink(&mesh)
+    defs: [2]JointDef = {
+        {start = {10, 0, 5}, end = {20, 4, 5}, bidirectional = true, travel_cost = 1, layers = 1},   // a ladder to the second floor
+        {start = {10, 0, 8}, end = {20, 4, 8}, bidirectional = false, travel_cost = 1, layers = 1},  // and a one way jump beside it
+    }
+    count, _ := NavMeshLinkJoints(&mesh, defs[:])
+    testing.expect_value(t, count, 3)
+    out: [16]vec3
+    testing.expect_value(t, pathOn(&mesh, {5, 0, 5}, {45, 8, 5}, out[:]).status, PathStatus.PARTIAL)
+    // the lift carries the ladder's far end up to the third floor
+    defs[0].end = {40, 8, 5}
+    testing.expect(t, NavMeshRelinkJoint(&mesh, defs[:], 0))
+    testing.expect_value(t, mesh.joint_count, 3)
+    result: PathResult = pathOn(&mesh, {5, 0, 5}, {45, 8, 5}, out[:])
+    testing.expect_value(t, result.status, PathStatus.FOUND)
+    // sorted by polygon: the binary search of the path still finds every joint
+    for i in 1 ..< mesh.joint_count {
+        testing.expect(t, mesh.joints[i - 1].polygon <= mesh.joints[i].polygon)
+    }
+    // the other definition was not touched
+    other: int = 0
+    for i in 0 ..< mesh.joint_count {
+        if mesh.joints[i].def == 1 {
+            other += 1
+            testing.expect_value(t, mesh.joints[i].to, vec3{20, 4, 8})
+        }
+    }
+    testing.expect_value(t, other, 1)
+    // an end out of reach unlinks the definition, back in reach links it again
+    defs[0].end = {60, 8, 5}
+    testing.expect(t, NavMeshRelinkJoint(&mesh, defs[:], 0))
+    testing.expect_value(t, mesh.joint_count, 1)
+    defs[0].end = {20, 4, 5}
+    NavMeshRelinkJoint(&mesh, defs[:], 0)
+    testing.expect_value(t, mesh.joint_count, 3)
+    // the same joints as a full link
+    full: [8]Joint
+    copy(full[:], mesh.joints[:3])
+    NavMeshLinkJoints(&mesh, defs[:])
+    for i in 0 ..< 3 {
+        testing.expect_value(t, mesh.joints[i], full[i])
+    }
+}

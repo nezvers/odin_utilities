@@ -34,32 +34,61 @@ NavMeshLinkJoints :: proc(mesh: ^NavMesh, defs: []JointDef, radius: f32 = 1) -> 
     mesh.joint_count = 0
     ok = true
     for def, i in defs {
-        a: ClosestPoint = NavMeshClosestPoint(mesh, def.start)
-        b: ClosestPoint = NavMeshClosestPoint(mesh, def.end)
-        reach: f32 = def.radius if def.radius > 0 else radius
-        if a.polygon == NONE || b.polygon == NONE || a.distance_squared > reach * reach || b.distance_squared > reach * reach {
-            continue
-        }
-        for direction in 0 ..< (2 if def.bidirectional else 1) {
-            if mesh.joint_count == len(mesh.joints) {
-                ok = false
-                break
-            }
-            from, to: ClosestPoint = a, b
-            if direction == 1 {
-                from, to = b, a
-            }
-            mesh.joints[mesh.joint_count] = Joint{
-                polygon = i32(from.polygon), other = i32(to.polygon), from = from.point, to = to.point,
-                enter_cost = def.enter_cost, travel_cost = def.travel_cost, layers = def.layers, def = i32(i),
-            }
-            mesh.joint_count += 1
+        if !addJointsOf(mesh, def, i, radius) {
+            ok = false
         }
     }
-    slice.stable_sort_by(mesh.joints[:mesh.joint_count], proc(a, b: Joint) -> bool {
-        return a.polygon < b.polygon
-    })
+    sortJoints(mesh)
     return mesh.joint_count, ok
+}
+
+// The directed joints of one definition appended at the end (unsorted); false when `mesh.joints` is full. An end too far from the mesh adds nothing.
+addJointsOf :: proc(mesh: ^NavMesh, def: JointDef, index: int, radius: f32) -> bool {
+    a: ClosestPoint = NavMeshClosestPoint(mesh, def.start)
+    b: ClosestPoint = NavMeshClosestPoint(mesh, def.end)
+    reach: f32 = def.radius if def.radius > 0 else radius
+    if a.polygon == NONE || b.polygon == NONE || a.distance_squared > reach * reach || b.distance_squared > reach * reach {
+        return true
+    }
+    for direction in 0 ..< (2 if def.bidirectional else 1) {
+        if mesh.joint_count == len(mesh.joints) {
+            return false
+        }
+        from, to: ClosestPoint = a, b
+        if direction == 1 {
+            from, to = b, a
+        }
+        mesh.joints[mesh.joint_count] = Joint{
+            polygon = i32(from.polygon), other = i32(to.polygon), from = from.point, to = to.point,
+            enter_cost = def.enter_cost, travel_cost = def.travel_cost, layers = def.layers, def = i32(index),
+        }
+        mesh.joint_count += 1
+    }
+    return true
+}
+
+sortJoints :: proc(mesh: ^NavMesh) {
+    slice.stable_sort_by(mesh.joints[:mesh.joint_count], proc(a, b: Joint) -> bool {
+        // by polygon, then by definition: the order does not depend on which definition was linked last
+        return a.polygon < b.polygon || (a.polygon == b.polygon && a.def < b.def)
+    })
+}
+
+// Link one definition again after the game moved its ends (a lift, a boat, a door that was carried away): the joints of `defs[index]` are taken out and made from
+// the new ends, the others stay as they are, so a platform that moves every frame costs a closest point query per end and a sort of the joint list, not a link of
+// all of them. An end that is out of reach now leaves the definition unused until it comes back. False when `mesh.joints` is full (the definition is then unlinked).
+NavMeshRelinkJoint :: proc(mesh: ^NavMesh, defs: []JointDef, index: int, radius: f32 = 1) -> bool {
+    kept: int = 0
+    for i in 0 ..< mesh.joint_count {
+        if int(mesh.joints[i].def) != index {
+            mesh.joints[kept] = mesh.joints[i]
+            kept += 1
+        }
+    }
+    mesh.joint_count = kept
+    ok: bool = addJointsOf(mesh, defs[index], index, radius)
+    sortJoints(mesh)
+    return ok
 }
 
 // Index of the first joint of a polygon (sorted by polygon) and how many there are
