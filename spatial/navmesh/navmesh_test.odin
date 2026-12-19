@@ -492,3 +492,27 @@ test_a_source_gives_the_triangles_in_a_box_and_says_when_it_overflowed :: proc(t
     SourceCollect(source, source.bounds, &small)
     testing.expect(t, small.count == 1 && small.overflow)
 }
+
+@(test)
+test_simplify_keeps_every_point_that_matters_and_none_that_does_not :: proc(t: ^testing.T) {
+    // a straight run with a bump of 0.5 in the middle and a tiny wobble of 0.05 before it
+    points: [9]vec3 = {{0, 0, 0}, {1, 0, 0.05}, {2, 0, 0}, {3, 0, 0}, {4, 0, 0.5}, {5, 0, 0}, {6, 0, 0}, {7, 0, 0}, {8, 0, 0}}
+    count: int = simplifyPath(points[:], 0.1)
+    // the wobble goes; the bump keeps its foot points (3 and 5 are 0.37 from the line 0 to the peak, well over 0.1)
+    testing.expect_value(t, count, 5)
+    testing.expect_value(t, points[0], vec3{0, 0, 0})
+    testing.expect_value(t, points[1], vec3{3, 0, 0})
+    testing.expect_value(t, points[2], vec3{4, 0, 0.5})
+    testing.expect_value(t, points[3], vec3{5, 0, 0})
+    testing.expect_value(t, points[4], vec3{8, 0, 0})
+    // a corner at the end of a long run stays whatever the number of points before it
+    run: [50]vec3
+    for i in 0 ..< 49 {
+        run[i] = {f32(i), 0, 0}
+    }
+    run[49] = {48, 0, 10}
+    count = simplifyPath(run[:], 0.01)
+    testing.expect_value(t, count, 3)
+    testing.expect_value(t, run[1], vec3{48, 0, 0})
+    testing.expect_value(t, run[2], vec3{48, 0, 10})
+}

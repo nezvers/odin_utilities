@@ -343,18 +343,7 @@ NavMeshPath :: proc(mesh: ^NavMesh, storage: ^PathStorage, from, to: vec3, out: 
 finishPath :: proc(result: ^PathResult, out: []vec3, count: int, query: PathQuery) {
     written: int = count
     if query.simplify_epsilon > 0 && written > 2 {
-        // Douglas-Peucker without a stack: keep a point when it is farther than epsilon from the line of the kept neighbours (single forward pass, enough for a path)
-        kept: int = 1
-        anchor: int = 0
-        for i in 1 ..< written - 1 {
-            if segmentDistance(out[i], out[anchor], out[i + 1]) > query.simplify_epsilon {
-                out[kept] = out[i]
-                kept += 1
-                anchor = kept - 1
-            }
-        }
-        out[kept] = out[written - 1]
-        written = kept + 1
+        written = simplifyPath(out[:written], query.simplify_epsilon)
     }
     if query.max_length > 0 {
         walked: f32 = 0
@@ -371,6 +360,50 @@ finishPath :: proc(result: ^PathResult, out: []vec3, count: int, query: PathQuer
     }
     result.count = written
     result.length = pathLength(out[:written])
+}
+
+// Ramer-Douglas-Peucker in place, no allocation: a range keeps its farthest point when that is farther than epsilon from the line of the range's ends and the two
+// halves are done left to right, so the kept points come out in path order and are written over the points already read (the write index never passes the read
+// one). A range remembers its first point itself: the slot it came from can be overwritten by then. The pending ranges wait on a fixed stack; a path that needs
+// more than SIMPLIFY_DEPTH nested splits (a zig zag of hundreds of corners) keeps its ends of that range only.
+SIMPLIFY_DEPTH :: 256
+
+simplifyPath :: proc(points: []vec3, epsilon: f32) -> int {
+    n: int = len(points)
+    if n <= 2 {
+        return n
+    }
+    Range :: struct {
+        lo, hi: int,
+        start:  vec3,
+    }
+    stack: [SIMPLIFY_DEPTH]Range
+    top: int = 1
+    stack[0] = Range{0, n - 1, points[0]}
+    written: int = 1 // points[0] stays where it is
+    for top > 0 {
+        top -= 1
+        r: Range = stack[top]
+        end: vec3 = points[r.hi]
+        farthest: int = -1
+        best: f32 = epsilon
+        for i in r.lo + 1 ..< r.hi {
+            d: f32 = segmentDistance(points[i], r.start, end)
+            if d > best {
+                best, farthest = d, i
+            }
+        }
+        if farthest < 0 || top + 2 > SIMPLIFY_DEPTH {
+            points[written] = end
+            written += 1
+            continue
+        }
+        middle: vec3 = points[farthest]
+        stack[top] = Range{farthest, r.hi, middle}
+        stack[top + 1] = Range{r.lo, farthest, r.start}
+        top += 2
+    }
+    return written
 }
 
 pathLength :: proc(points: []vec3) -> f32 {
