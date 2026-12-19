@@ -1,0 +1,36 @@
+# freenet
+
+## Build and run
+```
+odin test . -strict-style -vet                       # offline tests: the bytes match the Rust library
+FREENET_PORTS=7511,7512 odin test . -strict-style -vet   # plus the live tests against two connected local nodes
+odin check . -no-entry-point -strict-style -vet
+```
+
+A client of a local [Freenet](https://freenet.org) node, written from its wire format (WebSocket on `127.0.0.1:7509`, bincode), and a **room**: small notes by key that
+everybody who knows the room's name can read and leave, as the meeting place of `peer_to_peer` (`p2p.Rendezvous`). Two programs that know only a name find each other
+through the Freenet network, then connect directly; no relay server of ours, no code pasted by hand.
+
+```odin
+room := new(freenet.Room)                                   // about 270 kB
+if freenet.RoomOpen(room, "a long secret room name") {      // the node must be running
+    // every frame:
+    freenet.RoomUpdate(room)
+    p2p.LinkRendezvousUpdate(link, freenet.RoomProvider(room), &state, "my name", now_ms)
+}
+```
+
+- `freenet.odin`: the requests (put, get, subscribe, update, close) and the answers of the node, `ContractKeyOf`, `Base58Id`. Allocation free: the caller gives the buffers.
+- `room.odin`: `Room` (a WebSocket, the contract of the room, a cache of its notes), `RoomOpen/RoomUpdate/RoomPost/RoomClose`, `RoomProvider`.
+- `room_contract/`: the contract (Rust, see AGENTS.md for building it), `room_contract.wasm`: the built contract that is embedded.
+
+## What it needs and costs
+- A node on the computer (`freenet` from freenet.org, runs as a service); it carries the traffic, finds the other members, punches its own holes.
+- A note takes a fraction of a second to a second to reach the others (measured, `peer_to_peer/FREENET.md`); a room is for meeting and slow state, not for game input.
+- The room name is the secret: the contract's address is a hash of it, the notes are not encrypted by the room (the invites carry their own session secret, as every invite does).
+- The clocks of the members must agree to within 30 s (a note carries its writer's time; older ones are ignored).
+
+## Known limits
+- Local node only, no TLS, no authentication token (a node that requires one is not supported yet).
+- Notes are at most 512 bytes, a room keeps 32.
+- A put of the contract goes out on every open (about 90 kB); the node merges it into the existing contract.

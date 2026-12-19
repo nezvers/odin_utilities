@@ -1,0 +1,24 @@
+[package]
+name = "room-contract"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+freenet-stdlib = { version = "0.8.0", features = ["contract"] }
+
+[features]
+default = ["contract"]
+contract = ["freenet-stdlib/contract"]
+freenet-main-contract = []
+
+[profile.release]
+lto = true
+opt-level = 's'
+debug = false
+codegen-units = 1
+panic = 'abort'
+strip = true
