@@ -76,6 +76,43 @@ AskSession :: proc(s: ^Session, member: u8, text: string) -> (message: string, o
     return fmt.tprintf("sent to %s-agent: you see here what it does", who), true
 }
 
+// Who holds the places of a queue of prompts, the running turn first and then the waiting ones, a name once with a count when it holds several:
+// "alice (running), bob x2, carol". Nobody is limited to a share of the places: the people who use one agent sort that out between them, and this
+// is what they need to see for it.
+QueueHolders :: proc(s: ^Session, running: u8, waiting: []u8) -> string {
+    builder: strings.Builder
+    strings.builder_init(&builder, context.temp_allocator)
+    name :: proc(s: ^Session, member: u8) -> string {
+        who: string = MessengerName(s.m, member) if int(member) < MAX_MEMBERS else ""
+        return who if who != "" else "somebody"
+    }
+    if running != UNKNOWN_ID {
+        fmt.sbprintf(&builder, "%s (running)", name(s, running))
+    }
+    counted: [MAX_MEMBERS]bool
+    for member in waiting {
+        if int(member) >= MAX_MEMBERS || counted[member] {
+            continue
+        }
+        counted[member] = true
+        count: int
+        for other in waiting {
+            if other == member {
+                count += 1
+            }
+        }
+        if strings.builder_len(builder) > 0 {
+            strings.write_string(&builder, ", ")
+        }
+        if count > 1 {
+            fmt.sbprintf(&builder, "%s x%d", name(s, member), count)
+        } else {
+            strings.write_string(&builder, name(s, member))
+        }
+    }
+    return strings.to_string(builder)
+}
+
 // Whether `member` runs a prompt of ours: what they send as a view of their session is for us.
 AskSentTo :: proc(s: ^Session, member: u8) -> bool {
     return int(member) < MAX_MEMBERS && s.ask.sent[member] > 0
@@ -133,19 +170,30 @@ AskReceive :: proc(s: ^Session, from: u8, watch: bool, text: string, now_ms: i64
     case !has_agent:
         AskRefuse(s, from, fmt.tprintf("%s has no agent in their session right now", own))
     case s.ask.count >= ASK_QUEUE:
-        AskRefuse(s, from, fmt.tprintf("too many prompts wait for %s-agent", own))
+        AskRefuse(s, from, fmt.tprintf("too many prompts wait for %s-agent (%s)", own, AskHolders(s)))
     case:
         busy: bool = s.ask.current != 0 || !AskIdle(s)
         ahead: int = s.ask.count + (1 if busy else 0)
+        holders: string = AskHolders(s)                       // before this prompt takes its place
         line: ^AskLine = &s.ask.queue[s.ask.count]
         line.member, line.watch, line.length = from, watch, len(text)
         copy(line.text[:], text)
         s.ask.count += 1
         if ahead > 0 {
-            EmbedPost(s, from, .SHARE_SHOW, u32(SessionOutKind.INFO), fmt.tprintf("%d prompt%s ahead of yours", ahead, "" if ahead == 1 else "s"))
+            EmbedPost(s, from, .SHARE_SHOW, u32(SessionOutKind.INFO), fmt.tprintf("%d prompt%s ahead of yours%s", ahead, "" if ahead == 1 else "s", fmt.tprintf(" (%s)", holders) if holders != "" else ""))
         }
         AskPump(s, now_ms)
     }
+}
+
+// The holders of the places of this session's queue of prompts (`QueueHolders`).
+@(private)
+AskHolders :: proc(s: ^Session) -> string {
+    waiting: [ASK_QUEUE]u8
+    for i in 0 ..< s.ask.count {
+        waiting[i] = s.ask.queue[i].member
+    }
+    return QueueHolders(s, u8(s.ask.current - 1) if s.ask.current != 0 else UNKNOWN_ID, waiting[:s.ask.count])
 }
 
 // Starts the next prompt when the agent is quiet.
@@ -347,6 +395,7 @@ AskTest :: proc(t: ^testing.T) {
         return nodes[1].session.ask.sent[MessengerFindMember(nodes[1].m, "alice")] == 0
     }))
     testing.expect(t, NoteHas(pc, "1 prompt ahead of yours"))
+    testing.expect(t, NoteHasWrapped(pc, "alice (running)") || NoteHasWrapped(pc, "pc (running)"))     // the holder of the place is named
     testing.expect(t, NoteHas(alice, "ASKED: pc: think:400") && NoteHas(alice, "ASKED: pc: read:f.txt"))
     testing.expect(t, NoteHasWrapped(pc, "door read: 1\talice file"))
 
