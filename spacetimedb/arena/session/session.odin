@@ -996,6 +996,8 @@ test_a_boost_is_taken_and_ends_by_itself :: proc(t: ^testing.T) {
     if !took { return }
     game_lib.GameInput(game, 0, 0)
     testing.expect_value(t, game.boost_count, 0)
+    left: f32 = game_lib.GameBoostLeft(game)
+    testing.expectf(t, left > 3 && left <= game_lib.BOOST_SECONDS, "the countdown starts near 5 s: %v", left)
     // the database ends it: 5 s, not at once and not much later
     began: time.Tick = time.tick_now()
     ended: bool
@@ -1007,6 +1009,7 @@ test_a_boost_is_taken_and_ends_by_itself :: proc(t: ^testing.T) {
     }
     seconds: f64 = time.duration_seconds(time.tick_since(began))
     testing.expect(t, ended, "the boost ended")
+    testing.expect_value(t, game_lib.GameBoostLeft(game), 0)
     testing.expectf(t, seconds > 3 && seconds < 8, "after about 5 s: %v", seconds)
     testing.expect_value(t, game.error, "")
 }
