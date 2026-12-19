@@ -19,7 +19,7 @@ What Godot has (NavigationMesh, NavigationRegion, NavigationLink, NavigationObst
 - (medium) The agent follower of `NavigationAgent`: target position, `next_path_position`, `path_desired_distance`, `target_desired_distance`, `is_navigation_finished`, `is_target_reachable`, repath interval; headless and with the collision libraries moving the body.
 - (medium) 2D: `NavigationPolygon` outlines (counter clockwise outer, clockwise holes) baked by polygon union and offset (Clipper2's job in Godot) and ear clipping into convex polygons, sources from `tilemap`, `grid_collision2d`, `bsp2d`, `quadtree`; a 2D map is a mesh with y = 0 and a vec2 wrapper for the path.
 - (done) `navmesh/kit`: gizmos (`DrawNavMesh`: polygons, borders, bridges; `DrawPath`), `View`, `OutlineEditor` (add, move, insert on the nearest edge, delete) and `OutlineHull`, with the editor demo.
-- (medium) Editor left: the bake button state (baking, failed with the message of the bake step), the gizmo for obstacles' height, several outlines, a 3D gizmo drawing.
+- (medium) Editor left: the gizmo for obstacles' height, several outlines, a 3D gizmo drawing.
 - (done) Bake demo (`demo_common/demo_bake.odin`): the heightmap source with a ridge, a hill, a pit and a pillar, the parameters as sliders, the path between clicks; capture for raylib.
 - (medium) More demos: moving obstacles for the agents, links in the editor; the Karl2D capture.
 - (medium) Serialise the baked mesh with `binary_serialization` so a game loads it instead of baking.
