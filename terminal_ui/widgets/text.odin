@@ -391,6 +391,42 @@ PenMarkup :: proc(p: ^Pen, src: string, base: tui.Style = {}) {
     }
 }
 
+// `src` without its markup tags ("[b]CPU[/] [[1]" gives "CPU [1]"): what a person reads, for a name that a test or an agent looks for. Lives in the temp
+// allocator (one frame). Text that is not a tag is kept, as `PenMarkup` writes it.
+MarkupPlain :: proc(src: string) -> string {
+    if !strings.contains_rune(src, '[') {
+        return src
+    }
+    builder: strings.Builder
+    strings.builder_init(&builder, context.temp_allocator)
+    rest: string = src
+    for len(rest) > 0 {
+        open: int = strings.index_byte(rest, '[')
+        if open < 0 {
+            strings.write_string(&builder, rest)
+            break
+        }
+        strings.write_string(&builder, rest[:open])
+        rest = rest[open:]
+        if strings.has_prefix(rest, "[[") {
+            strings.write_byte(&builder, '[')
+            rest = rest[2:]
+            continue
+        }
+        close: int = strings.index_byte(rest, ']')
+        if close < 0 {
+            strings.write_string(&builder, rest)
+            break
+        }
+        tag: string = rest[1:close]
+        if _, ok := MarkupTag(tag); !ok && tag != "/" {
+            strings.write_string(&builder, rest[:close + 1])
+        }
+        rest = rest[close + 1:]
+    }
+    return strings.to_string(builder)
+}
+
 // The inside of a tag ("b red on #202020") as a style; false when a word is not known.
 MarkupTag :: proc(tag: string) -> (style: tui.Style, ok: bool) {
     words: string = tag
