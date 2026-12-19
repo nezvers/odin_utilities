@@ -282,3 +282,66 @@ test_the_avoidance_grid_gives_the_answers_of_the_scan :: proc(t: ^testing.T) {
         testing.expect(t, a[i].safe_velocity == c[i].safe_velocity)
     }
 }
+
+@(test)
+test_agents_on_different_floors_do_not_avoid_each_other_and_walls_have_a_floor :: proc(t: ^testing.T) {
+    storage: AvoidStorage = AvoidStorageMake(4, 4)
+    defer AvoidStorageFree(storage)
+    // head on over the same ground position: on one floor they swerve, on two floors the first keeps its wish
+    make_pair :: proc(second_elevation: f32, height: f32) -> [2]AvoidAgent {
+        a: [2]AvoidAgent = {crowdAgent({0, 0}), crowdAgent({3, 0.05})}
+        a[0].preferred, a[1].preferred = {2, 0}, {-2, 0}
+        a[0].velocity, a[1].velocity = a[0].preferred, a[1].preferred
+        a[0].height, a[1].height = height, height
+        a[1].elevation = second_elevation
+        return a
+    }
+    same: [2]AvoidAgent = make_pair(0, 1.8)
+    AvoidanceStep(same[:], storage, 1.0 / 30)
+    testing.expect(t, same[0].safe_velocity != same[0].preferred, "one floor: it avoids")
+    apart: [2]AvoidAgent = make_pair(4, 1.8)
+    AvoidanceStep(apart[:], storage, 1.0 / 30)
+    testing.expect_value(t, apart[0].safe_velocity, apart[0].preferred)
+    // height 0 is the old planar behaviour whatever the elevation
+    planar: [2]AvoidAgent = make_pair(4, 0)
+    AvoidanceStep(planar[:], storage, 1.0 / 30)
+    testing.expect(t, planar[0].safe_velocity != planar[0].preferred)
+    // overlapping heights (a step up of 1 m with bodies 1.8 m tall) still see each other
+    near: [2]AvoidAgent = make_pair(1, 1.8)
+    AvoidanceStep(near[:], storage, 1.0 / 30)
+    testing.expect(t, near[0].safe_velocity != near[0].preferred)
+
+    // a wall of the upper floor is not in the way of an agent on the lower one
+    walls: [1]AvoidWall = {{a = {1, 5}, b = {1, -5}, y_low = 3, y_high = 5}}
+    storage.walls = walls[:]
+    low: AvoidAgent = crowdAgent({0, 0})
+    low.preferred, low.velocity, low.height, low.elevation = {2, 0}, {2, 0}, 1.8, 0
+    high: AvoidAgent = low
+    high.elevation = 4
+    one: [1]AvoidAgent = {low}
+    AvoidanceStep(one[:], storage, 1.0 / 30)
+    testing.expect_value(t, one[0].safe_velocity, Vec2{2, 0})
+    one[0] = high
+    AvoidanceStep(one[:], storage, 1.0 / 30)
+    testing.expect(t, one[0].safe_velocity.x < 2, "the wall of its own floor slows it")
+    // an agent without a height sees every wall
+    one[0] = low
+    one[0].height = 0
+    AvoidanceStep(one[:], storage, 1.0 / 30)
+    testing.expect(t, one[0].safe_velocity.x < 2)
+}
+
+@(test)
+test_walls_from_a_mesh_stand_at_the_height_of_their_edge :: proc(t: ^testing.T) {
+    storage, mesh := jointMap()
+    defer NavMeshStorageFree(storage)
+    walls: [16]AvoidWall
+    count, ok := AvoidanceWallsFromMesh(&mesh, walls[:], 0.5, 0, 1)
+    testing.expect(t, ok)
+    testing.expect_value(t, count, 8)
+    for wall in walls[:count] {
+        testing.expect(t, wall.y_high > wall.y_low)
+        // the floors are at 0 and 4
+        testing.expect(t, (wall.y_low == -1 && wall.y_high == 1) || (wall.y_low == 3 && wall.y_high == 5))
+    }
+}
