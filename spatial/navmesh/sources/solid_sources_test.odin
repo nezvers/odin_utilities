@@ -5,6 +5,7 @@ import "core:testing"
 import nav ".."
 import geo "../../geometry3d"
 import bsp "../../bsp3d"
+import bsp2 "../../bsp2d"
 import grid3 "../../grid_collision3d"
 import grid2 "../../grid_collision2d"
 import qt "../../quadtree"
@@ -229,4 +230,16 @@ test_a_tilemap_of_walls_is_the_obstacles :: proc(t: ^testing.T) {
     result: nav.PathResult = nav.NavMeshPath2D(&mesh, &paths, {5, 14}, {35, 14}, out[:], buffer[:])
     testing.expect_value(t, result.status, nav.PathStatus.FOUND)
     testing.expect(t, result.length > 34, "round the top of the wall (straight is 30)")
+}
+
+@(test)
+test_a_bsp2d_tree_of_walls_bakes :: proc(t: ^testing.T) {
+    // the wall of BOXES in 2D: x 9..11, z 0..14, outward facing walls
+    walls: [4]bsp2.Wall = {{{9, 0}, {11, 0}}, {{11, 0}, {11, 14}}, {{11, 14}, {9, 14}}, {{9, 14}, {9, 0}}}
+    tree: ^bsp2.Bsp2(64, 64) = new(bsp2.Bsp2(64, 64))
+    defer free(tree)
+    scratch: [128]bsp2.Wall
+    testing.expect(t, bsp2.BspBuild(tree, walls[:], scratch[:]))
+    data: Bsp2dSourceData(64, 64)
+    bakeAndCheck(t, Bsp2dSource(&data, tree, {0, 0}, {20, 20}))
 }
