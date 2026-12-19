@@ -12,6 +12,7 @@ package tunnel
 // The tunnel owns the messages of its Link (it reads the inbox). Frames are `[kind u8][connection u16][bytes]` in reliable Link messages, so a stream arrives complete and in order; a socket
 // is read only while the Link has room, which is the back pressure. Fixed storage: no allocation after the Tunnel exists (about 0.6 MB: place it once).
 
+import "core:crypto"
 import "core:net"
 import p2p "../../peer_to_peer"
 import "core:testing"
@@ -20,6 +21,7 @@ import wait_for "../../timed_wait"
 
 MAX_CONNECTIONS :: 32
 CHUNK :: p2p.MAX_PAYLOAD - 3                    // bytes of a stream in one frame
+GONE_MS :: 5000                                  // a peer without a path for this long: its connections are dropped (host)
 OUT_BUFFER :: 1 << 14                           // bytes waiting for a socket that cannot take them yet
 
 FrameKind :: enum u8 {
@@ -44,6 +46,7 @@ Connection :: struct {
     frame: [p2p.MAX_PAYLOAD]u8, // a frame read from the socket that the Link had no room for yet
     frame_length: int,
     close_after_flush: bool,
+    gone_since: i64,            // host: since when the peer of this connection has no path (0: it has one)
 }
 
 Tunnel :: struct {
@@ -68,6 +71,11 @@ TunnelHostInit :: proc(tunnel: ^Tunnel, link: ^p2p.Link, target: net.Endpoint) {
 // The guest side: listens on 127.0.0.1:`port` (0: any free port, read it from `tunnel.port`) and sends what comes in to `peer` (the host: 0). False when the port cannot be bound.
 TunnelGuestInit :: proc(tunnel: ^Tunnel, link: ^p2p.Link, peer: int, port: int) -> bool {
     tunnel^ = {mode = .GUEST, link = link, peer = peer}
+    // ids start somewhere random: a host that still holds a connection of an earlier guest of this peer slot (it left without a CLOSE) must not take its data for ours, and data that
+    // is still on its way for that old id finds no connection here and is dropped
+    start: [2]u8
+    crypto.rand_bytes(start[:])
+    tunnel.next_id = u16(start[0]) | u16(start[1]) << 8
     listener, listen_error := net.listen_tcp({address = net.IP4_Loopback, port = port})
     if listen_error != nil { return false }
     endpoint, endpoint_error := net.bound_endpoint(listener)
@@ -155,7 +163,20 @@ TunnelUpdate :: proc(tunnel: ^Tunnel, now: i64) -> (frames: int) {
         }
     }
     for &connection in tunnel.connections {
-        if connection.active { pumpSocket(tunnel, &connection, now) }
+        if !connection.active { continue }
+        // the host lets go of the connections of a guest that has been gone for a while (its program ended without a CLOSE): else they pile up until the 32 places are used
+        if tunnel.mode == .HOST {
+            if p2p.LinkPeerPath(tunnel.link, connection.peer) == .NONE {
+                if connection.gone_since == 0 { connection.gone_since = now }
+                if now - connection.gone_since > GONE_MS {
+                    drop(&connection)
+                    continue
+                }
+            } else {
+                connection.gone_since = 0
+            }
+        }
+        pumpSocket(tunnel, &connection, now)
     }
     return
 }
@@ -185,6 +206,9 @@ openRemote :: proc(tunnel: ^Tunnel, peer: int, id: u16, now: i64) {
         sendFrame(tunnel, peer, .CLOSE, id, now)
         return
     }
+    // A guest that left without a CLOSE (its program ended, its link dropped) leaves its connections here, and the next guest on the same peer slot starts counting ids at 1 again:
+    // the new OPEN replaces the old connection of that id, else its data would go to the dead one and the new client would get no answer (found between two computers, joining again and again)
+    if stale: ^Connection = find(tunnel, peer, id); stale != nil { drop(stale) }
     socket, dial_error := net.dial_tcp_from_endpoint(tunnel.target)
     if dial_error != nil {
         sendFrame(tunnel, peer, .CLOSE, id, now)
@@ -374,4 +398,57 @@ test_a_tcp_connection_goes_through_a_p2p_link :: proc(t: ^testing.T) {
     pump(host, guest, host_tunnel, guest_tunnel, &now, 60)
     testing.expect_value(t, TunnelConnectionCount(guest_tunnel), 1)
     testing.expect_value(t, TunnelConnectionCount(host_tunnel), 1)
+}
+
+// A guest program that ended without closing its connections and a new one on the same peer slot: the ids start at 1 again, the new connection must not be tied to the old one
+@(test)
+test_a_new_guest_does_not_inherit_the_connections_of_the_one_that_left :: proc(t: ^testing.T) {
+    host := new(p2p.Link)
+    guest := new(p2p.Link)
+    host_tunnel := new(Tunnel)
+    guest_tunnel := new(Tunnel)
+    defer { free(host); free(guest); free(host_tunnel); free(guest_tunnel) }
+    testing.expect(t, p2p.LinkInit(host, {include_loopback = true}))
+    testing.expect(t, p2p.LinkInit(guest, {include_loopback = true}))
+    defer p2p.LinkClose(host)
+    defer p2p.LinkClose(guest)
+    now: i64
+    if !connectLinks(t, host, guest, &now) { return }
+    echo: Echo
+    listen_error: net.Network_Error
+    echo.listener, listen_error = net.listen_tcp({address = net.IP4_Loopback, port = 0})
+    testing.expect(t, listen_error == nil)
+    net.set_blocking(echo.listener, false)
+    defer net.close(echo.listener)
+    server, _ := net.bound_endpoint(echo.listener)
+    TunnelHostInit(host_tunnel, host, server)
+    defer TunnelClose(host_tunnel)
+
+    for round in 0 ..< 3 {
+        testing.expect(t, TunnelGuestInit(guest_tunnel, guest, 0, 0))
+        guest_tunnel.next_id = 0                  // the worst case: the same ids as the guest before (they are random in a real start)
+        client, dial_error := net.dial_tcp_from_endpoint({address = net.IP4_Loopback, port = guest_tunnel.port})
+        testing.expect(t, dial_error == nil)
+        net.set_blocking(client, false)
+        net.send_tcp(client, transmute([]u8)string("hello"))
+        answer: []u8 = readAll(t, client, 5, host, guest, host_tunnel, guest_tunnel, &echo, &now)
+        testing.expectf(t, string(answer) == "hello", "round %d: the echo comes back through the new connection: %q", round, string(answer))
+        // (the dead connection of the guest before would have taken the data: two connections here instead of one)
+        testing.expect_value(t, TunnelConnectionCount(host_tunnel), 1)
+        // the guest "leaves": its sockets and listener go, no CLOSE frame is sent
+        net.close(client)
+        TunnelClose(guest_tunnel)
+        echo.count = min(echo.count, len(echo.clients) - 1)     // the echo has room for the next one
+    }
+
+    // the guest program is gone altogether (its link says goodbye): after a while the host lets go of what is left of its connections
+    p2p.LinkClose(guest)
+    for _ in 0 ..< 800 {
+        now += 10
+        p2p.LinkUpdate(host, now)
+        TunnelUpdate(host_tunnel, now)
+        if TunnelConnectionCount(host_tunnel) == 0 { break }
+        time.sleep(time.Millisecond)
+    }
+    testing.expect_value(t, TunnelConnectionCount(host_tunnel), 0)
 }
