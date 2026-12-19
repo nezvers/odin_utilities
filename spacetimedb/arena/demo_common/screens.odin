@@ -372,7 +372,7 @@ recordsWindow :: proc(c: ^ui.Context) {
         }
         for rank in 0 ..< min(game.record_count, 8) {
             record: ^schema.Record = &game.records[order[rank]]
-            ui.UiLabel(c, fmt.tprintf("%s   %d coins   best %d   %d games", record.name, record.coins, record.best, record.sessions))
+            ui.UiLabel(c, fmt.tprintf("%s   %d coins   %d wins   best %d   %d games", record.name, record.coins, record.wins, record.best, record.sessions))
         }
         if game.record_count == 0 { ui.UiLabelColored(c, "nothing yet", DIM) }
     }

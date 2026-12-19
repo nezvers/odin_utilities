@@ -403,6 +403,13 @@ drawField :: proc(ctx: ^kit.Context) {
     kit.DrawRect(ctx, {FIELD_X, FIELD_Y, game_lib.FIELD_WIDTH, game_lib.FIELD_HEIGHT}, {38, 46, 62, 255})
     kit.DrawRectOutline(ctx, {FIELD_X, FIELD_Y, game_lib.FIELD_WIDTH, game_lib.FIELD_HEIGHT}, 2, {90, 110, 150, 255})
     game: ^game_lib.Game = state.game
+    if round, seconds, found := game_lib.GameRound(game); found {
+        kit.DrawText(ctx, fmt.tprintf("Round %d   %d:%02d", round.number, seconds / 60, seconds % 60), {FIELD_X, FIELD_Y - 40}, 20, kit.RAY_WHITE)
+        if round.number > 1 {
+            last: string = fmt.tprintf("last round: %s took %d", round.winner, round.winner_score) if round.winner != "" else "last round: nobody won"
+            kit.DrawText(ctx, last, {FIELD_X + 300, FIELD_Y - 36}, 16, kit.RAY_WHITE)
+        }
+    }
     for i in 0 ..< game.coin_count {
         coin: schema.Coin = game.coins[i]
         kit.DrawCircle(ctx, {FIELD_X + coin.x, FIELD_Y + coin.y}, 8, kit.YELLOW)

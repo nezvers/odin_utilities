@@ -15,6 +15,8 @@ COIN_TARGET :: 8
 MAX_PLAYERS :: 16
 MAX_COINS :: 32
 TICK_MICROSECONDS :: 50_000
+ROUND_TICKS :: 1200         // a round lasts a minute; the player with the most coins at its end wins and everybody starts again at 0
+ROUND_PUBLISH_TICKS :: 20   // the public row of the round is written once a second, not at every step
 
 Player :: struct {
     id: u64,
@@ -40,16 +42,27 @@ Record :: struct {
     name: [32]u8,
     name_length: int,
     coins: u64,         // every coin ever taken
-    best: u32,          // the most coins in one session
+    best: u32,          // the most coins in one round
     sessions: u32,      // how often the person joined (a join that takes over a running player is not a new session)
+    wins: u32,          // rounds won
 }
 
-players, coins, world, ticks, records: sdb.Table
+// The round everybody sees (a single row, id 1); `left` counts the steps to its end. `winner` is the last round's.
+Round :: struct {
+    number: u32,
+    left: u32,
+    winner: [32]u8,
+    winner_length: int,
+    winner_score: u32,
+}
+
+players, coins, world, ticks, records, rounds: sdb.Table
 
 PLAYER_COLUMNS :: []sdb.Column{{"id", .U64, nil}, {"owner", .IDENTITY, nil}, {"name", .STRING, nil}, {"x", .F32, nil}, {"y", .F32, nil}, {"dx", .I8, nil}, {"dy", .I8, nil}, {"score", .U32, nil}, {"hue", .U8, nil}, {"connection", .CONNECTION_ID, nil}}
 COIN_COLUMNS :: []sdb.Column{{"id", .U64, nil}, {"x", .F32, nil}, {"y", .F32, nil}}
-WORLD_COLUMNS :: []sdb.Column{{"id", .U64, nil}, {"seed", .U64, nil}, {"ticks", .U64, nil}}
-RECORD_COLUMNS :: []sdb.Column{{"owner", .IDENTITY, nil}, {"name", .STRING, nil}, {"coins", .U64, nil}, {"best", .U32, nil}, {"sessions", .U32, nil}}
+WORLD_COLUMNS :: []sdb.Column{{"id", .U64, nil}, {"seed", .U64, nil}, {"ticks", .U64, nil}, {"round_start", .U64, nil}, {"round_ticks", .U64, nil}, {"owner", .IDENTITY, nil}}
+ROUND_COLUMNS :: []sdb.Column{{"id", .U64, nil}, {"number", .U32, nil}, {"left", .U32, nil}, {"winner", .STRING, nil}, {"winner_score", .U32, nil}}
+RECORD_COLUMNS :: []sdb.Column{{"owner", .IDENTITY, nil}, {"name", .STRING, nil}, {"coins", .U64, nil}, {"best", .U32, nil}, {"sessions", .U32, nil}, {"wins", .U32, nil}}
 TICK_COLUMNS :: []sdb.Column{{"scheduled_id", .U64, nil}, {"scheduled_at", .SCHEDULE_AT, nil}}
 
 @(export)
@@ -61,12 +74,14 @@ define :: proc(m: ^sdb.Module) {
     players = sdb.TableAdd(m, "player", PLAYER_COLUMNS, public = true, primary_key = 0, options = {unique = {1}, auto_increment = 0, has_auto_increment = true})
     coins = sdb.TableAdd(m, "coin", COIN_COLUMNS, public = true, primary_key = 0, options = {auto_increment = 0, has_auto_increment = true})
     records = sdb.TableAdd(m, "record", RECORD_COLUMNS, public = true, primary_key = 0)
+    rounds = sdb.TableAdd(m, "round", ROUND_COLUMNS, public = true, primary_key = 0)
     world = sdb.TableAdd(m, "world", WORLD_COLUMNS, primary_key = 0)
     ticks = sdb.TableAdd(m, "tick_schedule", TICK_COLUMNS, primary_key = 0, options = {auto_increment = 0, has_auto_increment = true, schedule_reducer = "tick", schedule_column = 1})
     sdb.ReducerAdd(m, "init", nil, initialise, .INIT)
     sdb.ReducerAdd(m, "identity_connected", nil, connected, .ON_CONNECT)
     sdb.ReducerAdd(m, "identity_disconnected", nil, disconnected, .ON_DISCONNECT)
     sdb.ReducerAdd(m, "join", {{"name", .STRING, nil}}, join)
+    sdb.ReducerAdd(m, "set_round_ticks", {{"ticks", .U32, nil}}, set_round_ticks)
     sdb.ReducerAdd(m, "set_input", {{"dx", .I8, nil}, {"dy", .I8, nil}}, set_input)
     sdb.ReducerAddScheduled(m, "tick", ticks, tick)
 }
@@ -108,6 +123,7 @@ readRecord :: proc(reader: ^bsatn.Reader) -> Record {
     record.coins = bsatn.ReadU64(reader)
     record.best = bsatn.ReadU32(reader)
     record.sessions = bsatn.ReadU32(reader)
+    record.wins = bsatn.ReadU32(reader)
     return record
 }
 
@@ -117,6 +133,7 @@ writeRecord :: proc(writer: ^bsatn.Writer, record: ^Record) {
     bsatn.WriteU64(writer, record.coins)
     bsatn.WriteU32(writer, record.best)
     bsatn.WriteU32(writer, record.sessions)
+    bsatn.WriteU32(writer, record.wins)
 }
 
 findRecord :: proc(owner: bsatn.Identity) -> (record: Record, found: bool) {
@@ -177,6 +194,9 @@ savePlayer :: proc(player: ^Player) -> string {
 World :: struct {
     seed: u64,
     ticks: u64,
+    round_start: u64,       // the step at which the round began
+    round_ticks: u64,       // how many steps it lasts
+    owner: bsatn.Identity,  // who published the database (the `init` caller): only that identity changes the length of a round
 }
 
 readWorld :: proc() -> World {
@@ -185,18 +205,53 @@ readWorld :: proc() -> World {
         state: ^World = cast(^World)user
         _ = bsatn.ReadU64(row)
         state.seed, state.ticks = bsatn.ReadU64(row), bsatn.ReadU64(row)
+        state.round_start, state.round_ticks = bsatn.ReadU64(row), bsatn.ReadU64(row)
+        state.owner = bsatn.ReadIdentity(row)
         return false
     })
     return state
 }
 
+writeWorldRow :: proc(writer: ^bsatn.Writer, state: World) {
+    bsatn.WriteU64(writer, 1)
+    bsatn.WriteU64(writer, state.seed)
+    bsatn.WriteU64(writer, state.ticks)
+    bsatn.WriteU64(writer, state.round_start)
+    bsatn.WriteU64(writer, state.round_ticks)
+    bsatn.WriteIdentity(writer, state.owner)
+}
+
 writeWorld :: proc(state: World) -> string {
-    row: [24]u8
+    row: [96]u8
+    writer: bsatn.Writer = bsatn.WriterMake(row[:])
+    writeWorldRow(&writer, state)
+    return sdb.TableUpdate(world, {0}, bsatn.WriterBytes(&writer))
+}
+
+readRound :: proc() -> Round {
+    round: Round
+    sdb.TableScan(rounds, &round, proc(user: rawptr, row: ^bsatn.Reader) -> bool {
+        round: ^Round = cast(^Round)user
+        _ = bsatn.ReadU64(row)
+        round.number, round.left = bsatn.ReadU32(row), bsatn.ReadU32(row)
+        name: string = bsatn.ReadString(row)
+        round.winner_length = copy(round.winner[:], name)
+        round.winner_score = bsatn.ReadU32(row)
+        return false
+    })
+    return round
+}
+
+writeRound :: proc(round: ^Round, is_new: bool) -> string {
+    row: [96]u8
     writer: bsatn.Writer = bsatn.WriterMake(row[:])
     bsatn.WriteU64(&writer, 1)
-    bsatn.WriteU64(&writer, state.seed)
-    bsatn.WriteU64(&writer, state.ticks)
-    return sdb.TableUpdate(world, {0}, bsatn.WriterBytes(&writer))
+    bsatn.WriteU32(&writer, round.number)
+    bsatn.WriteU32(&writer, round.left)
+    bsatn.WriteString(&writer, string(round.winner[:round.winner_length]))
+    bsatn.WriteU32(&writer, round.winner_score)
+    if is_new { return sdb.TableInsert(rounds, bsatn.WriterBytes(&writer)) }
+    return sdb.TableUpdate(rounds, {0}, bsatn.WriterBytes(&writer))
 }
 
 // 0 ..< 1
@@ -212,17 +267,31 @@ random :: proc(state: ^World) -> f32 {
 // ---- reducers ---------------------------------------------------------------------------------------------------------------------------------------------------
 
 initialise :: proc(ctx: ^sdb.ReducerContext, args: ^bsatn.Reader) -> string {
-    row: [24]u8
+    row: [96]u8
     writer: bsatn.Writer = bsatn.WriterMake(row[:])
-    bsatn.WriteU64(&writer, 1)
-    bsatn.WriteU64(&writer, 0x9E3779B97F4A7C15)
-    bsatn.WriteU64(&writer, 0)
+    writeWorldRow(&writer, World{seed = 0x9E3779B97F4A7C15, round_ticks = ROUND_TICKS, owner = ctx.sender})
     if message := sdb.TableInsert(world, bsatn.WriterBytes(&writer)); message != "" { return message }
+    round: Round = {number = 1, left = ROUND_TICKS}
+    if message := writeRound(&round, true); message != "" { return message }
     schedule: [32]u8
     schedule_writer: bsatn.Writer = bsatn.WriterMake(schedule[:])
     bsatn.WriteU64(&schedule_writer, 0)
     sdb.WriteScheduleInterval(&schedule_writer, TICK_MICROSECONDS)
     return sdb.TableInsert(ticks, bsatn.WriterBytes(&schedule_writer))
+}
+
+// The owner of the database sets how long a round lasts (a new round begins at once); the tests use it to see a round end in seconds
+set_round_ticks :: proc(ctx: ^sdb.ReducerContext, args: ^bsatn.Reader) -> string {
+    length: u32 = bsatn.ReadU32(args)
+    if bsatn.ReaderFailed(args) { return "a round lasts a number of steps" }
+    state: World = readWorld()
+    if ctx.sender != state.owner { return "only the owner of the database sets the round" }
+    state.round_ticks = u64(clamp(length, 20, 72000))
+    state.round_start = state.ticks
+    round: Round = readRound()
+    round.left = u32(state.round_ticks)
+    if message := writeRound(&round, false); message != "" { return message }
+    return writeWorld(state)
 }
 
 connected :: proc(ctx: ^sdb.ReducerContext, args: ^bsatn.Reader) -> string {
@@ -338,6 +407,7 @@ tick :: proc(ctx: ^sdb.ReducerContext, args: ^bsatn.Reader) -> string {
             if message := savePlayer(player); message != "" { return message }
         }
     }
+    round_over: bool = state.ticks >= state.round_start + state.round_ticks
     remaining: int = counts.coins
     for j in 0 ..< counts.coins {
         if !taken[j] { continue }
@@ -355,6 +425,35 @@ tick :: proc(ctx: ^sdb.ReducerContext, args: ^bsatn.Reader) -> string {
         bsatn.WriteF32(&writer, 20 + random(&state) * (FIELD_HEIGHT - 40))
         if message := sdb.TableInsert(coins, bsatn.WriterBytes(&writer)); message != "" { return message }
         remaining += 1
+    }
+    round: Round
+    if round_over || state.ticks % ROUND_PUBLISH_TICKS == 0 {
+        round = readRound()
+        if round_over {
+            // the most coins wins (the first of equal scores); nobody who took none wins
+            best: int = -1
+            for i in 0 ..< counts.players {
+                if field_players[i].score > 0 && (best < 0 || field_players[i].score > field_players[best].score) { best = i }
+            }
+            round.winner_length, round.winner_score = 0, 0
+            if best >= 0 {
+                round.winner_length = copy(round.winner[:], string(field_players[best].name[:field_players[best].name_length]))
+                round.winner_score = field_players[best].score
+                if record, found := findRecord(field_players[best].owner); found {
+                    record.wins += 1
+                    if message := saveRecord(&record, false); message != "" { return message }
+                }
+            }
+            for i in 0 ..< counts.players {
+                if field_players[i].score == 0 { continue }
+                field_players[i].score = 0
+                if message := savePlayer(&field_players[i]); message != "" { return message }
+            }
+            round.number += 1
+            state.round_start = state.ticks
+        }
+        round.left = u32(state.round_start + state.round_ticks - min(state.ticks, state.round_start + state.round_ticks))
+        if message := writeRound(&round, false); message != "" { return message }
     }
     return writeWorld(state)
 }
