@@ -18,6 +18,7 @@ import schema "../schema"
 
 PLAYERS_MAX :: 16
 COINS_MAX :: 32
+RECORDS_MAX :: 64
 FIELD_WIDTH :: 800
 FIELD_HEIGHT :: 600
 PLAYER_SPEED :: 120         // units a second: what arena/module moves a player (SPEED per tick)
@@ -73,6 +74,8 @@ Game :: struct {
     player_count: int,
     coins: [COINS_MAX]schema.Coin,
     coin_count: int,
+    records: [RECORDS_MAX]schema.Record, // what every person has done over all sessions (also of people who are not on the field now), by the order of the cache
+    record_count: int,
     smooth: [PLAYERS_MAX]Smooth,
     input_dx, input_dy: i8,
     sent_dx, sent_dy: i8,
@@ -118,6 +121,14 @@ GameOpen :: proc(game: ^Game, endpoint: st.Endpoint, name: string, token: string
 GameClose :: proc(game: ^Game) {
     if game.phase != .CLOSED { st.ConnectionClose(&game.connection) }
     game.phase = .CLOSED
+}
+
+// The all time record of this client's person (its identity), when the database has one
+GameMyRecord :: proc(game: ^Game) -> (record: ^schema.Record, found: bool) {
+    for i in 0 ..< game.record_count {
+        if game.records[i].owner == game.connection.identity { return &game.records[i], true }
+    }
+    return nil, false
 }
 
 // The identity of this client and its row, when it has joined
@@ -172,6 +183,7 @@ GamePoll :: proc(game: ^Game) {
     }
     game.player_count = len(st.CacheCollect(&game.cache, game.tables.player, schema.PlayerRead, game.players[:]))
     game.coin_count = len(st.CacheCollect(&game.cache, game.tables.coin, schema.CoinRead, game.coins[:]))
+    game.record_count = len(st.CacheCollect(&game.cache, game.tables.record, schema.RecordRead, game.records[:]))
     for event in st.CacheEvents(&game.cache) {
         if event.table == game.tables.coin && event.kind == .DELETE { game.picked_up += 1 }
     }
