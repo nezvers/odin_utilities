@@ -94,6 +94,7 @@ SPECS := []Spec{
     {"--trust", "how far your agent believes other members", {{values = TRUST, members = true}}},
     {"--prompts", "your prompts: --prompts file, or alone to show them", {{path = true, optional = true}}},
     {"--prompt", "one prompt: --prompt trigger text|@file|-", {{values = PROMPT_TRIGGERS}, {path = true, optional = true, free = true}}},
+    {"--others-prompt", "on|off: other members may send prompts to your agent (@you-agent text)", {{values = {"on", "off"}, optional = true}}},
     {"--device", "what a borrowed agent may reach here (none, folder [path], full, default), or whose device your prompts work on: --device bob", {{values = DEVICE_SCOPES, members = true, optional = true}, {path = true, optional = true}}},
     {"--embed", "ask a member's agent to work here: --embed pc [model]", {{members = true}, {values = MODELS, optional = true}}},
     {"--allow", "ask|read|edit|all: what the agent may do without asking; else a command rule: git status (exact), git push * (all that start so)", {{values = EMBED_ALLOWS, asked = true, rest = true}}},

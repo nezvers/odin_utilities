@@ -20,7 +20,7 @@ Status: the channel, the files, the terminal tool `amsg` and a private Claude Co
 tested, see section 11.
 
 
-**Permissions are wide open by default.** amsg is meant for your own devices and for people you know: agents run their tools without asking, members may start your agent or borrow one from you, your agent does what they ask, and a borrowed agent may do anything in and beyond your folder (`--never` rules still hold). Anyone who joins the group gets this, so **give the group a password** (amsg says so when it has none). `--allow ask` at the start restricts all of it; `--allow`, `--trust` and the settings page change it while running. A restriction is not saved in the settings file, but `--get-config` and Copy config write it into the line.
+**Permissions are wide open by default.** amsg is meant for your own devices and for people you know: agents run their tools without asking, members may start your agent or borrow one from you, your agent does what they ask, and a borrowed agent may do anything in and beyond your folder (`--never` rules still hold). Anyone who joins the group gets this, so **give the group a password** (amsg says so when it has none). `--allow ask` at the start restricts all of it; `--allow`, `--trust` and the settings page change it while running. What you set on the second tab of `--settings` is kept in the settings file and used again when amsg starts with no arguments; a restriction given on the command line is not saved, but `--get-config` and Copy config write it into the line.
 ## Answering an agent's question
 
 Before a command or a change, amsg shows all of it and takes the next line as the answer (your own agent and a borrowed one alike):
@@ -443,11 +443,21 @@ amsg my-team --name me --embed pc --embed-allow all --ask "run the tests and say
 One lent agent can have several borrowers: every member who types `--embed pc` (or is named with `--lend`) borrows the same agent, which runs on pc's account. The lender sees `bob borrows your agent too`; each request is asked, or lent without asking, the same way as the first.
 
 - **Addressing:** `@pc-agent text` (the lender's name, not the name of whoever introduced the agent) reaches the agent from any borrower, as a plain line would. A member who does not borrow it gets a hint on how to (`--embed pc`) and the line stays a group message.
+- **Prompting somebody's session:** see the next section: `@bob-agent text` from any member. `@pc-agent:bob text` (the lender's name, then the session) does the same through the lender and gives the sender only a short private answer; a member who borrows nothing and writes `@pc-agent text` prompts the only session there is, or is told the sessions when there are several.
 - **One turn at a time:** a line that arrives while the agent works waits in a queue of 8, and its sender is told `2 prompts ahead of yours`. A line that starts at once shows no such note. Each person gets their own answer, whole, when their turn is done; nobody sees another's fragments. Esc takes a waiting line out of the queue.
 - **Whose computer:** the tools act on the computer of whoever's line is being answered (the agent is told whose, per line). `--device bob` makes your prompts work on bob's computer instead (`--device me` back); the agent can move itself with its `device` tool, and both people are told. What it may do there is bob's decision:
   - `--device none|folder [PATH]|full|default` (also at the start, and the **Device** row of the second tab of `--settings`, "Agents and control"): `none` refuses everything, `folder` only allows files inside the folder and sets the gate to `--allow ask` with it (a command cannot be confined to a folder, so every one asks; `--allow` afterwards changes that), `full` counts the whole device as the folder, `default` keeps the folder free and asks for other places.
   - The permission gate stays `--allow ask|read|edit|all` (the **Borrowed** row next to it): ask for each call, read free, files in the folder free, or no questions. `--never` rules hold in every case. A bare `--device` shows both.
 - The agent stays while at least one borrower is left; `--dismiss` on the lender ends it for all.
+
+### Prompting another member's session
+`@bob-agent do this`, typed by anybody in the channel (a guest, the host, a member with no agent of their own), runs in **bob's session** as if bob had typed it: bob's agent (his own, or the one he borrows), his device, his `--device` and `--allow` limits. On bob's screen it is a prompt with the sender's name (`> alice: do this`) and the agent is told who wrote it (`[shared alice] ...` for his own agent, `[from alice] ...` for a borrowed one).
+
+- **The sender sees the work:** while that turn runs, alice gets what bob sees of the agent: the answer as it is written, tool actions and their output, the activity line and the thinking, and the end of the turn (or "interrupted"). This is the view of a shared agent (`--share`), for that one turn only. Questions of the agent (a gated command) stay with bob: alice cannot answer them, and cannot type to the agent afterwards.
+- **A queue, not a collision:** one turn runs at a time. A prompt that comes while the agent works waits (8 at most) and its sender is told `2 prompts ahead of yours`; a prompt that starts at once says nothing. Bob's Esc stops the running turn and the next prompt starts.
+- **Bob decides:** the checkbox **Others can send prompts to my agent** on the second tab of `--settings` ("Agents and control"), on by default; typed `--others-prompt on|off` (also a start option). Off: the sender is told that bob does not take prompts. Nobody without an agent in their session can be prompted (the sender is told). `@bob text` (without `-agent`) is still a plain message to the person.
+- **An agent that is lent from bob's computer** is not "bob's session" (it works for others): there `@bob-agent text` follows the rule of the lender above.
+- **`--settings` remembers everything** that was entered, the second tab included (control, lend and share names, the Borrowed gate, Device scope, Hears, the three checkboxes), in the settings file; a start with no arguments uses them again. (That makes the grants of that page last between runs: clear a field and apply to take it back.)
 
 ### The owner password
 The channel password is shared by everybody in the channel, and a member's name can be taken by any of them when you are away. A device that is started with `--owner-password` (or `AMSG_OWNER_PASSWORD`, which stays
@@ -525,7 +535,7 @@ A line is a command only when it starts with `--` and a letter; a leading space 
 | `--embed pc [model]` / `--embed-allow ...` | borrow an agent that works here / what it may do without asking |
 | `--yes tool` / `--no tool` | answer a call of the borrowed agent |
 | `--device none\|folder [path]\|full\|default` / `--device NAME` / `--device me` | what a borrowed agent may reach on this device / whose device your prompts work on (also `--device` at the start for the first) |
-| `@pc-agent text` | the borrowed agent of pc, from any member that borrows it (section 11) |
+| `@pc-agent text` / `@pc-agent:bob text` | the borrowed agent of pc, in your own session / as a prompt in the session of bob, from anybody (section 11) |
 | `--verbose` | switch between quiet and showing everything |
 | `--quit` | leave |
 | `--spawn [model]` / `--dismiss` | start or end your agent |

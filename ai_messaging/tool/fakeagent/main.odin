@@ -93,6 +93,13 @@ Handle :: proc(line: string, address: string, token: string, prompt_path: string
     command: string = content
     if close := strings.index(content, "] "); close >= 0 {
         command = content[close + 2:]
+        for strings.has_prefix(command, "[") {                        // "[bob | ...] [from alice] read:f.txt": more than one tag
+            more: int = strings.index(command, "] ")
+            if more < 0 {
+                break
+            }
+            command = command[more + 2:]
+        }
     }
     switch {
     case strings.has_prefix(command, "say:"):
