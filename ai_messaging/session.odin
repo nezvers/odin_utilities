@@ -346,7 +346,7 @@ InboxTake :: proc(s: ^Session) -> string {
 
 // ---------------------------------------------------------------------------------------------------------------- starting and ending the agent
 
-// "@all" as a word of its own: everybody, their agents too.
+// "@all" as a word of its own: everybody. A person's one is also passed to an agent that runs in its owner's session (not a lent one).
 SessionMentionsAll :: proc(text: string) -> bool {
     rest: string = text
     for {
@@ -381,7 +381,7 @@ SessionPrompt :: proc(s: ^Session, model: string) -> string {
     listen: string
     switch s.config.listen {
     case .MENTIONS:
-        listen = fmt.tprintf("Messages from other members reach you only when they name you (\"@%s-agent\", or a person writes \"@all\"); everything else waits in the inbox, read it with the inbox tool when it helps.", name)
+        listen = fmt.tprintf("Messages from other members reach you only when they name you (\"@%s-agent\", or a person writes \"@all\", unless your agent is lent); everything else waits in the inbox, read it with the inbox tool when it helps.", name)
     case .ALL:
         listen = "Every message of the channel is passed to you as it arrives."
     case .NONE:
@@ -1940,6 +1940,11 @@ SessionTest :: proc(t: ^testing.T) {
         return NoteHas(nodes[0], "echo: [group bob] @Alice-Agent are you there")
     }))
     testing.expect(t, !NoteHas(alice, "echo: [group bob] plain chatter"))
+    // a person's "@all" reaches the agent that runs here too (not a lent one)
+    testing.expect(t, MessengerSendText(bob.m, ALL, "@all say hi", p2p.LinkNow()))
+    testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
+        return NoteHas(nodes[0], "echo: [group bob] @all say hi")
+    }))
     testing.expect(t, SessionLine(alice.session, "inbox", p2p.LinkNow()))
     testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
         return NoteHas(nodes[0], "door inbox:")

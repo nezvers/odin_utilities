@@ -208,7 +208,7 @@ CompleteMention :: proc(text: string, cursor: int, members: []string, out: ^[dyn
     }
     everybody: string = "@all"
     if len(everybody) >= len(word) && strings.equal_fold(everybody[:len(word)], word) && len(out) < COMPLETE_MAX {
-        append(out, Candidate{"@all", "everybody, their agents too"})
+        append(out, Candidate{"@all", "everybody; their own running agents too"})
     }
     return word_start, true
 }
