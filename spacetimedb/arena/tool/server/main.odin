@@ -2,7 +2,7 @@ package main
 
 // A machine that only hosts: the arena server and the p2p side, no window and no player of its own. Friends join with the printed code (or room name).
 //
-//   odin run spacetimedb/arena/tool/server -- [--derp] [--room NAME] [--internet] [--port N] [--root FOLDER] [--name NAME] [--relays a,b] [--invite-file FILE]
+//   odin run spacetimedb/arena/tool/server -- [--derp] [--room NAME] [--internet] [--port N] [--root FOLDER] [--name NAME] [--relays a,b] [--invite-file FILE] [--relay-only]
 //
 // With `--derp` (a free relay) a guest needs only the code. Without it each friend sends back a reply code: paste it here and press Enter.
 // The world is kept in the root folder (`arena_server`), so the next start continues it. Commands, typed in the console (or sent to its standard input by a service manager):
@@ -62,6 +62,7 @@ main :: proc() {
         case "--derp": options.derp = true
         case "--internet": options.internet = true
         case "--loopback": options.loopback = true            // for a friend on this computer (tests)
+        case "--relay-only": options.relay_only, options.derp = true, true    // no address in the code: all play goes through the relay (what the fallback costs)
         case "--room", "--root", "--name", "--relays", "--port", "--invite-file":
             flag: string = os.args[i]
             i += 1

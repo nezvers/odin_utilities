@@ -41,6 +41,7 @@ HostOptions :: struct {
     relays: string,             // with `derp`: relays of your own, names with commas between ("derp.example.com, other.example.org:8443"), used instead of the public ones; the fastest is taken
     relays_or_public: bool,     // none of `relays` answers: take a public one instead of going without a relay
     loopback: bool,             // also offer 127.0.0.1: two programs on one computer (tests)
+    relay_only: bool,           // with `derp`: offer no address, everything goes through the relay (to measure what the fallback costs; needs `relay_only` on the guest too)
     break_clients: bool,        // publish a module whose change breaks older game clients over the database of the last session; without it the host fails to start
 }
 
@@ -164,7 +165,7 @@ HostBegin :: proc(host: ^Host, options: HostOptions) -> bool {
     }
     host.link = new(p2p.Link)
     host.tunnel = new(tunnel.Tunnel)
-    if !p2p.LinkInit(host.link, {include_loopback = true}) {
+    if !p2p.LinkInit(host.link, {include_loopback = true, derp_only = options.relay_only}) {
         host.error = "no UDP socket"
         return false
     }
@@ -411,6 +412,7 @@ GuestOptions :: struct {
     relays: string,             // the host's `relays`, for joining by a room name on one of them (an invite code names its relay itself)
     internet: bool,
     loopback: bool,
+    relay_only: bool,           // do not offer our addresses either: the whole conversation goes through the relay
     name: string,
 }
 
@@ -457,7 +459,7 @@ GuestBegin :: proc(guest: ^Guest, invite_text: string, options: GuestOptions) ->
     guest.invite = invite
     guest.link = new(p2p.Link)
     guest.tunnel = new(tunnel.Tunnel)
-    if !p2p.LinkInit(guest.link, {include_loopback = true}) {
+    if !p2p.LinkInit(guest.link, {include_loopback = true, derp_only = options.relay_only}) {
         guest.error, guest.stage = "no UDP socket", .FAILED
         return false
     }
@@ -501,7 +503,7 @@ GuestBeginRoom :: proc(guest: ^Guest, room: string, options: GuestOptions) -> bo
     guest.room_mode, guest.relay_server = true, server if at < 0 else p2p.DERP_CUSTOM
     guest.link = new(p2p.Link)
     guest.tunnel = new(tunnel.Tunnel)
-    if !p2p.LinkInit(guest.link, {include_loopback = true}) {
+    if !p2p.LinkInit(guest.link, {include_loopback = true, derp_only = options.relay_only}) {
         guest.error, guest.stage = "no UDP socket", .FAILED
         return false
     }
