@@ -57,3 +57,4 @@ What Godot has (NavigationMesh, NavigationRegion, NavigationLink, NavigationObst
 - (done) `AsyncBakeStartChanged`: threaded bake of the changed tiles only.
 - (done) Real abort: the tile loops check a cancel flag before every tile (`BakeError.CANCELLED`).
 - (done) Demo `async`: the obstacles demo on a worker thread, abort on every change.
+- (done) `NavMeshRaycast` crosses bridges between regions.
