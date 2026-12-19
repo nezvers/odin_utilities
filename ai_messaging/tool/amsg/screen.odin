@@ -1480,6 +1480,9 @@ SettingsApply :: proc() -> bool {
     if name == "" || strings.contains_any(name, " \t") {
         return reject(s, "the name is one word")
     }
+    if problem := ai.NameProblem(name); problem != "" {
+        return reject(s, problem)
+    }
     if strings.contains_any(group, " \t") {
         return reject(s, "the group is one word (or empty: no group)")
     }
