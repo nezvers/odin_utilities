@@ -234,3 +234,62 @@ DrawJoints :: proc(ctx: ^kit.Context, mesh: ^nav.NavMesh, view: View, color: kit
         }
     }
 }
+
+// ------------------------------------------------------------------------------------------------------------------------
+// The height gizmo: a handle that stands over an anchor point and is dragged up and down on the screen (the top view has no third axis, so a metre is a fixed
+// number of pixels). Godot's obstacle gizmo has the same handle for the height of the obstacle.
+
+HeightGizmo :: struct {
+    value:     f32, // metres
+    min_value: f32,
+    max_value: f32,
+    grabbed:   bool,
+}
+
+HEIGHT_GIZMO_PIXELS :: f32(24) // per metre
+HEIGHT_GIZMO_GRAB :: f32(10)   // pixels
+
+HeightGizmoMake :: proc(value, min_value, max_value: f32) -> HeightGizmo {
+    return HeightGizmo{value = clamp(value, min_value, max_value), min_value = min_value, max_value = max_value}
+}
+
+// Where the handle is drawn for an anchor
+HeightGizmoHandle :: proc(gizmo: HeightGizmo, anchor: kit.Vec2) -> kit.Vec2 {
+    return {anchor.x, anchor.y - gizmo.value * HEIGHT_GIZMO_PIXELS}
+}
+
+// The value a mouse position gives: up is taller, clamped to the range
+HeightGizmoValueAt :: proc(gizmo: HeightGizmo, anchor, mouse: kit.Vec2) -> f32 {
+    return clamp((anchor.y - mouse.y) / HEIGHT_GIZMO_PIXELS, gizmo.min_value, gizmo.max_value)
+}
+
+// One frame: a press on the handle grabs it, while the button is down the value follows the mouse. True when the value changed. `ctx.ui_hover` blocks the grab.
+HeightGizmoUpdate :: proc(ctx: ^kit.Context, gizmo: ^HeightGizmo, anchor: kit.Vec2) -> (changed: bool) {
+    mouse: kit.Vec2 = ctx.input.mouse_position
+    if !gizmo.grabbed {
+        handle: kit.Vec2 = HeightGizmoHandle(gizmo^, anchor)
+        d: kit.Vec2 = handle - mouse
+        if kit.MousePressed(&ctx.input) && !ctx.ui_hover && d.x * d.x + d.y * d.y <= HEIGHT_GIZMO_GRAB * HEIGHT_GIZMO_GRAB {
+            gizmo.grabbed = true
+        }
+        return false
+    }
+    if !kit.MouseDown(&ctx.input) {
+        gizmo.grabbed = false
+        return false
+    }
+    value: f32 = HeightGizmoValueAt(gizmo^, anchor, mouse)
+    if value != gizmo.value {
+        gizmo.value = value
+        changed = true
+    }
+    return
+}
+
+HeightGizmoDraw :: proc(ctx: ^kit.Context, gizmo: HeightGizmo, anchor: kit.Vec2, color: kit.Color) {
+    handle: kit.Vec2 = HeightGizmoHandle(gizmo, anchor)
+    kit.DrawLine(ctx, anchor, handle, 2, color)
+    kit.DrawCircle(ctx, anchor, 3, color)
+    kit.DrawCircle(ctx, handle, 6, kit.WHITE)
+    kit.DrawCircleOutline(ctx, handle, 6, 2 if gizmo.grabbed else 1, color)
+}

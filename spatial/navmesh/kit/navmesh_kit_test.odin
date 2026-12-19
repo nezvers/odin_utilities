@@ -24,3 +24,14 @@ test_the_view_maps_both_ways :: proc(t: ^testing.T) {
     testing.expect_value(t, screen, [2]f32{50, 80})
     testing.expect_value(t, ViewWorld(view, screen), Vec2{5, 7})
 }
+
+@(test)
+test_the_height_gizmo_follows_the_mouse_up_and_stays_in_its_range :: proc(t: ^testing.T) {
+    gizmo: HeightGizmo = HeightGizmoMake(3, 0, 4)
+    anchor: [2]f32 = {100, 300}
+    testing.expect_value(t, HeightGizmoHandle(gizmo, anchor), [2]f32{100, 300 - 3 * HEIGHT_GIZMO_PIXELS})
+    testing.expect_value(t, HeightGizmoValueAt(gizmo, anchor, {100, 300 - 2 * HEIGHT_GIZMO_PIXELS}), f32(2))
+    testing.expect_value(t, HeightGizmoValueAt(gizmo, anchor, {100, 500}), f32(0))
+    testing.expect_value(t, HeightGizmoValueAt(gizmo, anchor, {100, 0}), f32(4))
+    testing.expect_value(t, HeightGizmoMake(9, 0, 4).value, f32(4))
+}
