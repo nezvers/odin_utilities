@@ -12,7 +12,7 @@ What Godot has (NavigationMesh, NavigationRegion, NavigationLink, NavigationObst
 - (done) The map (`navmap.odin`): regions in one mesh (`NavMeshAppend`, `NavMeshRemoveRegion`), joints within a margin as `Bridge`s with the overlap as portal, costs per region.
 - (medium) Map leftovers: a ray that crosses bridges, an incremental relink (only the changed region) instead of a full `NavMeshLinkAll`, `link_connection_radius` (NavigationLink) joints.
 - (done) Region `disabled` flag (`NavRegion.disabled`, queries skip it) and `PathQuery` options: `included_regions`, `excluded_regions`, `max_length` (`PathResult.cut`), `simplify_epsilon`.
-- (medium) Path query options left: `path_return_max_radius`, `path_search_max_polygons`, `path_search_max_distance`, a true Ramer Douglas Peucker (the simplify is one forward pass), path metadata (the type of each point: start, end, link; the region it lies in).
+- (medium) Path query options left: `path_return_max_radius`, `path_search_max_polygons`, `path_search_max_distance`, path metadata (the type of each point: start, end, link; the region it lies in).
 - (medium) Links (`NavigationLink`): start and end position, bidirectional, enter and travel cost, layers; a jump or a ladder is a link the game walks itself.
 - (done) Agent follower (`navmesh_agent.odin`) and RVO2 agent avoidance (`navmesh_avoid.odin`), agents demo.
 - (done) Walls and polygon obstacles as hard avoidance lines (segments; mesh border, obstacle outlines).
@@ -43,3 +43,4 @@ What Godot has (NavigationMesh, NavigationRegion, NavigationLink, NavigationObst
 - (done) Karl2D window captures of the five demos (`demo_common/captures/karl2d`, `odin run demo_kit/tool/captures -- spatial/navmesh --karl2d`).
 - (done) Random play 1..90 x 3000 frames is clean: the bake demo judges a vertex height against the terrain one cell round it (steep ridge), the agents demo excuses a pair that both press against the mesh edge in a one agent wide passage. The wall sliver at the map border did not show again in these seeds; the tiles demo rule still waits while tiles are pending.
 - (done) Concave obstacles and a concave floor outline (`Obstacles2DSetFloor`, `Obstruction.invert`): NavigationPolygon's outer outline and holes. Obstacles2DMake takes the corner pool size.
+- (done) Path simplification is a true Ramer-Douglas-Peucker (`simplifyPath`, in place, no allocation).
