@@ -23,13 +23,12 @@ What Godot has (NavigationMesh, NavigationRegion, NavigationLink, NavigationObst
 - (done) Bake demo (`demo_common/demo_bake.odin`): the heightmap source with a ridge, a hill, a pit and a pillar, the parameters as sliders, the path between clicks; capture for raylib.
 - (medium) More demos: moving obstacles for the agents, links in the editor; the Karl2D capture.
 - (medium) Serialise the baked mesh with `binary_serialization` so a game loads it instead of baking.
-- (medium) Baking on a worker (`thread_lanes`) with the bake state message Godot shows ("Creating heightfield...").
 - (medium) Faster point queries on big meshes: a grid over the polygons (`NavMeshClosestPoint` and `NavMeshFindPolygon` are linear with a box reject).
 - (low) A vertex hash that welds points across a cell border (the weld is a rounding grid, as Godot's merge rasterizer).
 - (done) Joints (`NavigationLink`): `JointDef`, `NavMeshLinkJoints`, joints in the path search and the three post processes, editor demo with draggable ends.
 - (medium) Joints left: joints between maps/meshes by region, ends that follow a moving node, a one off `link_connection_radius` per definition.
 - (done) Async bake in slices: `RebakeJob` (queue of tiles, one tile per step, new changes join the queue).
-- (medium) Async left: a worker thread wrapper (`thread_lanes`, behind `#+build !js`) with a double buffered map so queries never see a half swapped tile, and an abort for a job whose change was undone.
+- (medium) Async left: a job that bakes only the changed tiles on the thread (`AsyncBake` bakes the whole area), a real abort (the bake runs to its end today), showing `AsyncBakeStep` in the editor demo as Godot's bake state message.
 - (done) The follower knows joints: `Agent.on_joint`, `AgentJoint`, `AgentJointDone`.
 - (done) Query acceleration: `NavGrid` for closest point and find polygon (200 times faster at 40,000 polygons).
 - (medium) Acceleration left: the grid for `NavMeshRandomPoint` and the neighbour search of the avoidance (it builds again after a swap now), the raycast starting polygon.
@@ -47,3 +46,4 @@ What Godot has (NavigationMesh, NavigationRegion, NavigationLink, NavigationObst
 - (done) Query limits `search_max_polygons`, `search_max_distance`, `return_max_radius`.
 - (done) The grid follows rebakes: `NavMeshGridRefresh` after every tile of `RebakeJobStep` and `NavMeshRebakeTiles`.
 - (later) Incremental relink (only the changed region instead of `NavMeshLinkAll`): measured 2026-12-19 with `-o:speed`, 40,000 polygons in 4 regions: a full `NavMeshLinkAll` takes 9.7 ms, against tens of ms for the tile bake that caused it, so it is not the cost of an edit yet. Worth doing only for maps of several hundred thousand polygons.
+- (done) `AsyncBake`: worker thread bakes into a back map, the poll swaps (`bake_async.odin`, not on the web).
