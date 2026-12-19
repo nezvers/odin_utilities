@@ -27,7 +27,6 @@ What Godot has (NavigationMesh, NavigationRegion, NavigationLink, NavigationObst
 - (done) Joints (`NavigationLink`): `JointDef`, `NavMeshLinkJoints`, joints in the path search and the three post processes, editor demo with draggable ends.
 - (medium) Joints left: joints between maps/meshes by region, ends that follow a moving node, a one off `link_connection_radius` per definition.
 - (done) Async bake in slices: `RebakeJob` (queue of tiles, one tile per step, new changes join the queue).
-- (medium) Async left: an async demo.
 - (done) The follower knows joints: `Agent.on_joint`, `AgentJoint`, `AgentJointDone`.
 - (done) Query acceleration: `NavGrid` for closest point and find polygon (200 times faster at 40,000 polygons).
 - (medium) Acceleration left: the grid for `NavMeshRandomPoint` and the neighbour search of the avoidance (it builds again after a swap now), the raycast starting polygon.
@@ -57,3 +56,4 @@ What Godot has (NavigationMesh, NavigationRegion, NavigationLink, NavigationObst
 - (done) `Bsp2dSource`: bsp2d walls as vertical quads over a ground.
 - (done) `AsyncBakeStartChanged`: threaded bake of the changed tiles only.
 - (done) Real abort: the tile loops check a cancel flag before every tile (`BakeError.CANCELLED`).
+- (done) Demo `async`: the obstacles demo on a worker thread, abort on every change.

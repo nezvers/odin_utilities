@@ -5,4 +5,9 @@ package demo_common
 
 import kit "../../../demo_kit"
 
-demos: []kit.Demo = {demo_bake, demo_agents, demo_editor, demo_tiles, demo_flat, demo_obstacles}
+// The async demo needs threads, which the browser has not
+when ODIN_OS == .JS {
+    demos: []kit.Demo = {demo_bake, demo_agents, demo_editor, demo_tiles, demo_flat, demo_obstacles}
+} else {
+    demos: []kit.Demo = {demo_bake, demo_agents, demo_editor, demo_tiles, demo_flat, demo_obstacles, demo_async}
+}
