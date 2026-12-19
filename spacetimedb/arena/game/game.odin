@@ -410,7 +410,7 @@ test_an_answer_times_its_own_input :: proc(t: ^testing.T) {
 @(test)
 test_steering_gets_around_the_walls :: proc(t: ^testing.T) {
     // from and to, with a wall (or the block in the middle) between
-    pairs: [5][4]f32 = {{400, 200, 600, 200}, {620, 330, 450, 330}, {300, 300, 500, 300}, {450, 300, 340, 300}, {240, 100, 240, 440}}
+    pairs: [9][4]f32 = {{400, 200, 600, 200}, {620, 330, 450, 330}, {300, 300, 500, 300}, {450, 300, 340, 300}, {240, 100, 240, 440}, {678, 263, 569, 450}, {678, 263, 545, 453}, {678, 263, 479, 494}, {678, 263, 585, 541}}
     for pair in pairs {
         x, y: f32 = pair[0], pair[1]
         arrived: bool
@@ -421,4 +421,30 @@ test_steering_gets_around_the_walls :: proc(t: ^testing.T) {
         }
         testing.expectf(t, arrived, "from (%v, %v) to (%v, %v): stopped at (%v, %v)", pair[0], pair[1], pair[2], pair[3], x, y)
     }
+}
+
+// Every spot of the field where a coin can lie (where a player can stand) is reached from several starts: nothing a coin can be placed at traps a walking bot (one did, next to a wall)
+@(test)
+test_steering_reaches_every_coin_spot :: proc(t: ^testing.T) {
+    starts: [3][2]f32 = {{60, 60}, {400, 540}, {678, 263}}
+    failures: int
+    for start in starts {
+        for target_y: f32 = 20; target_y <= 580; target_y += 40 {
+            for target_x: f32 = 20; target_x <= 780; target_x += 40 {
+                if field.Blocked(target_x, target_y) { continue }
+                x, y: f32 = start[0], start[1]
+                arrived: bool
+                for _ in 0 ..< 1200 {
+                    dx, dy := GameSteer(x, y, target_x, target_y)
+                    x, y = field.Move(x, y, f32(dx) * 6, f32(dy) * 6)
+                    if (x - target_x) * (x - target_x) + (y - target_y) * (y - target_y) < 22 * 22 { arrived = true; break }
+                }
+                if !arrived && failures < 5 {
+                    testing.expectf(t, false, "from (%v, %v) to (%v, %v): stopped at (%v, %v)", start[0], start[1], target_x, target_y, x, y)
+                }
+                if !arrived { failures += 1 }
+            }
+        }
+    }
+    testing.expect_value(t, failures, 0)
 }

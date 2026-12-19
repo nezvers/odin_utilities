@@ -29,7 +29,7 @@ Blocked :: proc(x, y: f32) -> bool {
     return false
 }
 
-// Whether this point is in a wall itself (a coin must not be: nobody could stand there, a coin at the edge is taken from where a player can stand).
+// Whether this point is in a wall itself (the wall without the margin of a player).
 InWall :: proc(x, y: f32) -> bool {
     obstacles := OBSTACLES
     for wall in obstacles {
@@ -51,6 +51,8 @@ Touching :: proc(x, y: f32) -> (cx: f32, cy: f32, found: bool) {
 }
 
 CELL :: 20.0
+REACH :: 22.0               // a player takes a coin from this far (PICKUP of the module)
+GOAL_RADIUS :: REACH + CELL / 2     // a square whose centre is this near the target ends the search: the last steps are straight (a square is 20 wide, a centre may be 10 off)
 COLUMNS :: int(WIDTH / CELL)        // 40
 ROWS :: int(HEIGHT / CELL)          // 30
 
@@ -64,20 +66,38 @@ Direction :: proc(x, y, target_x, target_y: f32) -> (dx: i8, dy: i8) {
     if abs(here_column - goal_column) <= 1 && abs(here_row - goal_row) <= 1 {
         if target_x - x > 4 { dx = 1 } else if target_x - x < -4 { dx = -1 }
         if target_y - y > 4 { dy = 1 } else if target_y - y < -4 { dy = -1 }
-        return
+        moved_x, moved_y := Move(x, y, f32(dx) * 6, f32(dy) * 6)
+        if abs(moved_x - x) + abs(moved_y - y) >= 3 || dx == 0 && dy == 0 { return }
+        dx, dy = 0, 0                                   // a wall right there: the search below finds the way round it
     }
     steps: [ROWS][COLUMNS]i16
     for row in 0 ..< ROWS { for column in 0 ..< COLUMNS { steps[row][column] = -1 } }
     queue: [ROWS * COLUMNS][2]i8
     head, tail: int
-    steps[goal_row][goal_column] = 0
-    queue[tail] = {i8(goal_column), i8(goal_row)}
-    tail += 1
+    // A square is free when its centre is (a player stands at the centre), a step from one square to the next when the real `Move` of CELL units from the centre lands on the next centre:
+    // no corner is cut and no wall is crossed, and a coin close to a wall is reachable from the squares beside it (a rule that wanted the whole square clear had no way to such a coin)
     free :: proc(column, row: int) -> bool {
-        if column < 0 || column >= COLUMNS || row < 0 || row >= ROWS { return false }
-        // the whole square is clear (its four corners and its middle), so that any walk from square to square is possible
-        left, top: f32 = f32(column) * CELL, f32(row) * CELL
-        return !Blocked(left, top) && !Blocked(left + CELL, top) && !Blocked(left, top + CELL) && !Blocked(left + CELL, top + CELL) && !Blocked(left + CELL / 2, top + CELL / 2)
+        return column >= 0 && column < COLUMNS && row >= 0 && row < ROWS && !Blocked((f32(column) + 0.5) * CELL, (f32(row) + 0.5) * CELL)
+    }
+    walkable :: proc(column, row, step_column, step_row: int) -> bool {
+        from_x, from_y: f32 = (f32(column) + 0.5) * CELL, (f32(row) + 0.5) * CELL
+        to_x, to_y := Move(from_x, from_y, f32(step_column) * CELL, f32(step_row) * CELL)
+        return abs(to_x - from_x - f32(step_column) * CELL) < 0.5 && abs(to_y - from_y - f32(step_row) * CELL) < 0.5
+    }
+    // The goal is every free square near the target (GOAL_RADIUS); the square of the target itself when no free one is that near.
+    for row in 0 ..< ROWS {
+        for column in 0 ..< COLUMNS {
+            centre_x, centre_y: f32 = (f32(column) + 0.5) * CELL, (f32(row) + 0.5) * CELL
+            if (centre_x - target_x) * (centre_x - target_x) + (centre_y - target_y) * (centre_y - target_y) > GOAL_RADIUS * GOAL_RADIUS || !free(column, row) { continue }
+            steps[row][column] = 0
+            queue[tail] = {i8(column), i8(row)}
+            tail += 1
+        }
+    }
+    if tail == 0 {
+        steps[goal_row][goal_column] = 0
+        queue[tail] = {i8(goal_column), i8(goal_row)}
+        tail += 1
     }
     for head < tail {
         column, row: int = int(queue[head][0]), int(queue[head][1])
@@ -87,13 +107,20 @@ Direction :: proc(x, y, target_x, target_y: f32) -> (dx: i8, dy: i8) {
                 if step_row == 0 && step_column == 0 { continue }
                 next_column, next_row: int = column + step_column, row + step_row
                 if !free(next_column, next_row) || steps[next_row][next_column] >= 0 { continue }
-                // a diagonal step needs both of its sides free, or the player would clip a corner
-                if step_row != 0 && step_column != 0 && (!free(column + step_column, row) || !free(column, row + step_row)) { continue }
+                // the walk goes from the new square towards the goal square: it has to be possible that way
+                if !walkable(next_column, next_row, -step_column, -step_row) { continue }
                 steps[next_row][next_column] = steps[row][column] + 1
                 queue[tail] = {i8(next_column), i8(next_row)}
                 tail += 1
             }
         }
+    }
+    if steps[here_row][here_column] == 0 {
+        // in a goal square: the rest is straight at the target (a wall in the way is slid along by Move, and the search below does not apply)
+        dx, dy = i8(clamp(int(target_x - x), -1, 1)), i8(clamp(int(target_y - y), -1, 1))
+        moved_x, moved_y := Move(x, y, f32(dx) * 6, f32(dy) * 6)
+        if abs(moved_x - x) + abs(moved_y - y) >= 3 { return }
+        dx, dy = 0, 0
     }
     best: i16 = steps[here_row][here_column] if steps[here_row][here_column] >= 0 else max(i16)
     for step_row in -1 ..= 1 {
@@ -101,9 +128,23 @@ Direction :: proc(x, y, target_x, target_y: f32) -> (dx: i8, dy: i8) {
             if step_row == 0 && step_column == 0 { continue }
             next_column, next_row: int = here_column + step_column, here_row + step_row
             if !free(next_column, next_row) || steps[next_row][next_column] < 0 || steps[next_row][next_column] >= best { continue }
-            if step_row != 0 && step_column != 0 && (!free(here_column + step_column, here_row) || !free(here_column, here_row + step_row)) { continue }
+            // the player is not at the centre of its square: the step has to really get somewhere from where it stands
+            moved_x, moved_y := Move(x, y, f32(step_column) * 6, f32(step_row) * 6)
+            if abs(moved_x - x) + abs(moved_y - y) < 3 { continue }
             best = steps[next_row][next_column]
             dx, dy = i8(step_column), i8(step_row)
+        }
+    }
+    if dx != 0 || dy != 0 { return }
+    // Last resort (the player stands in a place where no square step is possible, flush against a wall): of the directions that get anywhere, the one that ends nearest to the target
+    nearest: f32 = 1e30
+    for step_row in -1 ..= 1 {
+        for step_column in -1 ..= 1 {
+            if step_row == 0 && step_column == 0 { continue }
+            moved_x, moved_y := Move(x, y, f32(step_column) * 6, f32(step_row) * 6)
+            if abs(moved_x - x) + abs(moved_y - y) < 3 { continue }
+            distance: f32 = (moved_x - target_x) * (moved_x - target_x) + (moved_y - target_y) * (moved_y - target_y)
+            if distance < nearest { nearest, dx, dy = distance, i8(step_column), i8(step_row) }
         }
     }
     return
