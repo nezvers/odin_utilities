@@ -32,6 +32,6 @@ if freenet.RoomOpen(room, "a long secret room name") {      // the node must be 
 - The clocks of the members must agree to within 30 s (a note carries its writer's time; older ones are ignored).
 
 ## Known limits
-- Local node only, no TLS, no authentication token (a node that requires one is not supported yet).
+- `RoomOpen(room, name, endpoint, token)`: a node on another computer is the same call with its address (`secure` for TLS), `token` goes out as `Authorization: Bearer`. Only the plumbing is tested (a fake node checks the request, close codes 4401, 4403 and 4503 have their own error text); a real hosted node was not available. The node answers only sources it trusts (its own network, or what the operator allowed). The `userToken` query of the node (for delegates) is not used.
 - Notes are at most 512 bytes, a room keeps 32.
 - A put of the contract goes out on every open (about 90 kB); the node merges it into the existing contract.
