@@ -7,6 +7,7 @@ package navmesh
 
 import "core:math"
 import serial "../../binary_serialization"
+import geo "../geometry3d"
 
 TAG_NAVMESH :: #force_inline proc "contextless" () -> serial.Tag { return serial.MakeTag('N', 'A', 'V', 'M') }
 
@@ -208,5 +209,132 @@ rebuildLookup :: proc(mesh: ^NavMesh) {
             slot = (slot + 1) & mask
         }
         mesh.lookup[slot] = i32(v + 1)
+    }
+}
+
+// ------------------------------------------------------------------------------------------------------------------------------------------------------------
+// What belongs to a shipped bake besides the mesh: the joint definitions (to link the ladders again after a rebake), the layout of the tiles (to go on rebaking
+// tile by tile) and the outlines an editor made (to open them again). Each is a chunk of its own, so a file holds what the game needs.
+
+TAG_JOINT_DEFS :: #force_inline proc "contextless" () -> serial.Tag { return serial.MakeTag('N', 'A', 'V', 'J') }
+TAG_TILE_LAYOUT :: #force_inline proc "contextless" () -> serial.Tag { return serial.MakeTag('N', 'A', 'V', 'T') }
+TAG_OUTLINE :: #force_inline proc "contextless" () -> serial.Tag { return serial.MakeTag('N', 'A', 'V', 'O') }
+
+SERIAL_EXTRA_VERSION :: u16(1)
+
+JOINT_DEF_SIZE :: 37 // two points, the flag, two costs, the layers
+
+JointDefsWrite :: proc(writer: ^serial.Writer, defs: []JointDef) {
+    serial.ChunkBegin(writer, TAG_JOINT_DEFS(), SERIAL_EXTRA_VERSION)
+    serial.WriteU32(writer, u32(len(defs)))
+    for def in defs {
+        writeVec3(writer, def.start)
+        writeVec3(writer, def.end)
+        serial.WriteBool(writer, def.bidirectional)
+        serial.WriteF32(writer, def.enter_cost)
+        serial.WriteF32(writer, def.travel_cost)
+        serial.WriteU32(writer, def.layers)
+    }
+    serial.ChunkEnd(writer)
+}
+
+// Read the definitions into `out`; gives how many and false for no chunk, bad data or an `out` that is too short (nothing written then)
+JointDefsRead :: proc(file: serial.Reader, out: []JointDef) -> (count: int, ok: bool) {
+    version, payload, found := serial.ChunkFind(file, TAG_JOINT_DEFS())
+    if !found || version > SERIAL_EXTRA_VERSION {
+        return 0, false
+    }
+    reader: ^serial.Reader = &payload
+    count = serial.ReadCount(reader, len(out), JOINT_DEF_SIZE)
+    if !serial.ReaderOk(reader) {
+        return 0, false
+    }
+    for i in 0 ..< count {
+        def: JointDef
+        def.start = readVec3(reader)
+        def.end = readVec3(reader)
+        def.bidirectional = serial.ReadBool(reader)
+        def.enter_cost = serial.ReadF32(reader)
+        def.travel_cost = serial.ReadF32(reader)
+        def.layers = serial.ReadU32(reader)
+        out[i] = def
+    }
+    if !serial.ReaderOk(reader) {
+        return 0, false
+    }
+    return count, true
+}
+
+// How a map was cut into tiles: what `NavMeshRebakeTiles` and `RebakeJobMake` need besides the config (which the game keeps in code)
+TileLayout :: struct {
+    area:      geo.Box,
+    tile_size: f32,
+    margin:    f32,
+}
+
+TileLayoutWrite :: proc(writer: ^serial.Writer, layout: TileLayout) {
+    serial.ChunkBegin(writer, TAG_TILE_LAYOUT(), SERIAL_EXTRA_VERSION)
+    writeVec3(writer, layout.area.min)
+    writeVec3(writer, layout.area.max)
+    serial.WriteF32(writer, layout.tile_size)
+    serial.WriteF32(writer, layout.margin)
+    serial.ChunkEnd(writer)
+}
+
+TileLayoutRead :: proc(file: serial.Reader) -> (layout: TileLayout, ok: bool) {
+    version, payload, found := serial.ChunkFind(file, TAG_TILE_LAYOUT())
+    if !found || version > SERIAL_EXTRA_VERSION {
+        return {}, false
+    }
+    reader: ^serial.Reader = &payload
+    layout.area.min = readVec3(reader)
+    layout.area.max = readVec3(reader)
+    layout.tile_size = serial.ReadF32(reader)
+    layout.margin = serial.ReadF32(reader)
+    if !serial.ReaderOk(reader) || !(layout.tile_size > 0) || math.is_nan(layout.margin) {
+        return {}, false
+    }
+    return layout, true
+}
+
+// An outline of 2D points (the corners an `OutlineEditor` works on) under a number of the game's choosing: several outlines live in one file
+OutlineWrite :: proc(writer: ^serial.Writer, id: u32, points: [][2]f32) {
+    serial.ChunkBegin(writer, TAG_OUTLINE(), SERIAL_EXTRA_VERSION)
+    serial.WriteU32(writer, id)
+    serial.WriteU32(writer, u32(len(points)))
+    for p in points {
+        serial.WriteF32(writer, p.x)
+        serial.WriteF32(writer, p.y)
+    }
+    serial.ChunkEnd(writer)
+}
+
+// The outline with this id into `out`; gives how many points
+OutlineRead :: proc(file: serial.Reader, id: u32, out: [][2]f32) -> (count: int, ok: bool) {
+    scan: serial.Reader = file
+    for {
+        tag, version, payload, next_ok := serial.ChunkNext(&scan)
+        if !next_ok {
+            return 0, false
+        }
+        if tag != TAG_OUTLINE() || version > SERIAL_EXTRA_VERSION {
+            continue
+        }
+        reader: ^serial.Reader = &payload
+        found_id: u32 = serial.ReadU32(reader)
+        if found_id != id {
+            continue
+        }
+        count = serial.ReadCount(reader, len(out), 8)
+        if !serial.ReaderOk(reader) {
+            return 0, false
+        }
+        for i in 0 ..< count {
+            out[i] = {serial.ReadF32(reader), serial.ReadF32(reader)}
+        }
+        if !serial.ReaderOk(reader) {
+            return 0, false
+        }
+        return count, true
     }
 }
