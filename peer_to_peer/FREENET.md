@@ -33,7 +33,11 @@ Three local nodes on 127.x.0.1 (one gateway, two peers; `--min-number-of-connect
 
 What this says: a contract that every player writes to at 20 steps a second does not work (the node rejects and queues), and the ping contract (whole state merged for every update) is not a tuned contract. Up to about 2 updates per second per writer the delay is a good fraction of a second even with a network delay added; 5 per second has a bad tail.
 
-The measurement is not a verdict on the design: it is one contract, loopback, three nodes, a node that was not tuned. Things that would change the numbers: a contract with a tiny state and delta (the ping state grows with every peer's timestamps), one contract per pair of players, a real network, more nodes between the two peers.
+The measurement is not a verdict on the design: it is one contract, loopback, three nodes, a node that was not tuned. Not changed by a tiny state (see the second measurement); still untested: a real network and more nodes between the two peers.
+
+## Second measurement: tiny state, no logging
+
+The same run with the contract changed to keep one timestamp per peer (state a few dozen bytes) and its 30 log calls removed. It was not faster: 2 per second 51 and 81 ms (as before), 5 per second 454 and 425 ms median (p95 above 1.1 s, worse than before), 10 per second 2.6 and 7.9 s, 20 per second the same "contract queue full" errors. So the limit is not the size of the state or the contract's logging: it is the node's handling of one update (validate, merge, summary, fan out, in a Wasm sandbox) and its queue per contract. Writing at game rates needs batching (one update per 200 to 500 ms carrying many inputs) or is simply the wrong tool; one contract per player pair would not change the per-update cost, only spread the queue.
 
 ## Plan, if it is taken further
 
