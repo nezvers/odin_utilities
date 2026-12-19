@@ -5,7 +5,8 @@ package main
 //   odin run spacetimedb/arena/tool/server -- [--derp] [--room NAME] [--internet] [--port N] [--root FOLDER] [--name NAME] [--relays a,b] [--invite-file FILE]
 //
 // With `--derp` (a free relay) a guest needs only the code. Without it each friend sends back a reply code: paste it here and press Enter.
-// The world is kept in the root folder (`arena_server`), so the next start continues it. Stop it by closing the console or killing the process.
+// The world is kept in the root folder (`arena_server`), so the next start continues it. Commands, typed in the console (or sent to its standard input by a service manager):
+// `stop` ends the game server and the program cleanly (exit 0), `status` prints the stage, the friends connected and how long it runs, `help` lists them. Any other line is a reply code.
 
 import "core:fmt"
 import "core:os"
@@ -89,6 +90,7 @@ main :: proc() {
         os.exit(1)
     }
     thread.create_and_start(read_lines, context)
+    started: time.Tick = time.tick_now()
     printed: bool
     guests: int = -1
     notice: string
@@ -105,7 +107,18 @@ main :: proc() {
             if !options.derp { fmt.println("Without a relay: paste the reply code of each friend here and press Enter.") }
         }
         if line: string = take_line(reply[:]); line != "" {
-            if session.HostAcceptReply(host, line) { fmt.println("reply accepted") } else { fmt.println("that is not a reply code of this host") }
+            switch line {
+            case "stop":
+                fmt.println("stopping")
+                session.HostStop(host)
+                os.exit(0)
+            case "status":
+                fmt.printfln("stage %v, friends connected: %d, running %d s", host.stage, session.HostConnectedGuests(host), int(time.duration_seconds(time.tick_since(started))))
+            case "help":
+                fmt.println("stop: end the server. status: stage, friends, uptime. A reply code of a friend: accept it.")
+            case:
+                if session.HostAcceptReply(host, line) { fmt.println("reply accepted") } else { fmt.println("that is not a reply code of this host (stop, status and help are the commands)") }
+            }
         }
         if now: int = session.HostConnectedGuests(host); now != guests {
             guests = now
