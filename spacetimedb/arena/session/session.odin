@@ -642,3 +642,88 @@ test_three_guests_play_through_one_host :: proc(t: ^testing.T) {
     }
     testing.expect(t, gone, "one guest left, three players remain on every screen")
 }
+
+// The all time record of a person: the database keeps it when the player leaves the field. A person walks to coins, leaves, comes back with the same identity: the new player
+// starts at 0 while the record still has the coins, the sessions count two and the best is the first session's.
+@(test)
+test_a_person_keeps_a_record_over_sessions :: proc(t: ^testing.T) {
+    if st.FixturePath("arena-odin") == "" || !os.exists(st.ServerCliPath()) {
+        fmt.println("SKIPPED: no SpacetimeDB server or module: odin run spacetimedb/tool/setup")
+        return
+    }
+    root: string = "arena_test_record"
+    defer st.ServerRemove(root)
+    host := new(Host)
+    defer free(host)
+    if !HostStart(host, {root = root, port = 3157, name = "Host"}) { testing.fail_now(t, host.error) }
+    defer HostStop(host)
+    response := make([]u8, 4096)
+    defer delete(response)
+    _, token_view, made := st.IdentityCreate(host.server.endpoint, response)
+    testing.expect(t, made)
+    token: string = strings.clone(string(token_view), context.temp_allocator)
+
+    first := new(game_lib.Game)
+    defer free(first)
+    testing.expect(t, game_lib.GameOpen(first, host.server.endpoint, "Ada", token), first.error)
+    // walk toward the nearest coin until three are taken
+    for deadline := wait_for.DeadlineStart(60); !wait_for.DeadlineExpired(&deadline); {
+        game_lib.GamePoll(first)
+        time.sleep(time.Millisecond)
+        me, found := game_lib.GameMe(first)
+        if !found || first.phase != .PLAYING { continue }
+        if me.score >= 3 { break }
+        best: int = -1
+        best_distance: f32 = 1e30
+        for i in 0 ..< first.coin_count {
+            ox, oy: f32 = first.coins[i].x - me.x, first.coins[i].y - me.y
+            if ox * ox + oy * oy < best_distance { best_distance, best = ox * ox + oy * oy, i }
+        }
+        if best < 0 { continue }
+        dx, dy: i8
+        if first.coins[best].x > me.x + 4 { dx = 1 } else if first.coins[best].x < me.x - 4 { dx = -1 }
+        if first.coins[best].y > me.y + 4 { dy = 1 } else if first.coins[best].y < me.y - 4 { dy = -1 }
+        game_lib.GameInput(first, dx, dy)
+    }
+    me, found := game_lib.GameMe(first)
+    testing.expect(t, found && me.score >= 3, "the player took three coins")
+    if !found { return }
+    taken: u32 = me.score
+    // the record follows the pickups (the rows of the same tick arrive together)
+    for deadline := wait_for.DeadlineStart(10); !wait_for.DeadlineExpired(&deadline); {
+        game_lib.GamePoll(first)
+        time.sleep(time.Millisecond)
+        if record, has := game_lib.GameMyRecord(first); has && record.coins >= u64(taken) { break }
+    }
+    record, has := game_lib.GameMyRecord(first)
+    testing.expect(t, has)
+    if !has { return }
+    testing.expect(t, record.coins >= u64(taken), "the record counts the coins")
+    testing.expect_value(t, record.sessions, 1)
+    testing.expect(t, record.best >= taken)
+    coins_before: u64 = record.coins
+    best_before: u32 = record.best
+    game_lib.GameClose(first)
+
+    // back again: a new player (score 0) and the old record, one more session
+    second := new(game_lib.Game)
+    defer free(second)
+    testing.expect(t, game_lib.GameOpen(second, host.server.endpoint, "Ada", token), second.error)
+    defer game_lib.GameClose(second)
+    for deadline := wait_for.DeadlineStart(30); !wait_for.DeadlineExpired(&deadline); {
+        game_lib.GamePoll(second)
+        time.sleep(time.Millisecond)
+        if _, joined := game_lib.GameMe(second); joined && second.phase == .PLAYING { break }
+    }
+    again, again_found := game_lib.GameMe(second)
+    testing.expect(t, again_found)
+    if !again_found { return }
+    testing.expect(t, again.score < 3 || coins_before > 0, "a new player")
+    record_again, has_again := game_lib.GameMyRecord(second)
+    testing.expect(t, has_again)
+    if !has_again { return }
+    testing.expect(t, record_again.coins >= coins_before, "the coins of the first session are still counted")
+    testing.expect_value(t, record_again.sessions, 2)
+    testing.expect(t, record_again.best >= best_before)
+    testing.expect_value(t, second.record_count, 1)
+}

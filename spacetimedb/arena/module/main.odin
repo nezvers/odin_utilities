@@ -34,11 +34,22 @@ Coin :: struct {
     x, y: f32,
 }
 
-players, coins, world, ticks: sdb.Table
+// What a person has done over all their sessions, kept when the player leaves the field: the key is the identity, which a signed in person keeps in every window and every game
+Record :: struct {
+    owner: bsatn.Identity,
+    name: [32]u8,
+    name_length: int,
+    coins: u64,         // every coin ever taken
+    best: u32,          // the most coins in one session
+    sessions: u32,      // how often the person joined (a join that takes over a running player is not a new session)
+}
+
+players, coins, world, ticks, records: sdb.Table
 
 PLAYER_COLUMNS :: []sdb.Column{{"id", .U64, nil}, {"owner", .IDENTITY, nil}, {"name", .STRING, nil}, {"x", .F32, nil}, {"y", .F32, nil}, {"dx", .I8, nil}, {"dy", .I8, nil}, {"score", .U32, nil}, {"hue", .U8, nil}, {"connection", .CONNECTION_ID, nil}}
 COIN_COLUMNS :: []sdb.Column{{"id", .U64, nil}, {"x", .F32, nil}, {"y", .F32, nil}}
 WORLD_COLUMNS :: []sdb.Column{{"id", .U64, nil}, {"seed", .U64, nil}, {"ticks", .U64, nil}}
+RECORD_COLUMNS :: []sdb.Column{{"owner", .IDENTITY, nil}, {"name", .STRING, nil}, {"coins", .U64, nil}, {"best", .U32, nil}, {"sessions", .U32, nil}}
 TICK_COLUMNS :: []sdb.Column{{"scheduled_id", .U64, nil}, {"scheduled_at", .SCHEDULE_AT, nil}}
 
 @(export)
@@ -49,6 +60,7 @@ __preinit__10_define :: proc "c" () {
 define :: proc(m: ^sdb.Module) {
     players = sdb.TableAdd(m, "player", PLAYER_COLUMNS, public = true, primary_key = 0, options = {unique = {1}, auto_increment = 0, has_auto_increment = true})
     coins = sdb.TableAdd(m, "coin", COIN_COLUMNS, public = true, primary_key = 0, options = {auto_increment = 0, has_auto_increment = true})
+    records = sdb.TableAdd(m, "record", RECORD_COLUMNS, public = true, primary_key = 0)
     world = sdb.TableAdd(m, "world", WORLD_COLUMNS, primary_key = 0)
     ticks = sdb.TableAdd(m, "tick_schedule", TICK_COLUMNS, primary_key = 0, options = {auto_increment = 0, has_auto_increment = true, schedule_reducer = "tick", schedule_column = 1})
     sdb.ReducerAdd(m, "init", nil, initialise, .INIT)
@@ -86,6 +98,52 @@ writePlayer :: proc(writer: ^bsatn.Writer, player: ^Player) {
     bsatn.WriteU32(writer, player.score)
     bsatn.WriteU8(writer, player.hue)
     bsatn.WriteConnectionId(writer, player.connection)
+}
+
+readRecord :: proc(reader: ^bsatn.Reader) -> Record {
+    record: Record
+    record.owner = bsatn.ReadIdentity(reader)
+    name: string = bsatn.ReadString(reader)
+    record.name_length = copy(record.name[:], name)
+    record.coins = bsatn.ReadU64(reader)
+    record.best = bsatn.ReadU32(reader)
+    record.sessions = bsatn.ReadU32(reader)
+    return record
+}
+
+writeRecord :: proc(writer: ^bsatn.Writer, record: ^Record) {
+    bsatn.WriteIdentity(writer, record.owner)
+    bsatn.WriteString(writer, string(record.name[:record.name_length]))
+    bsatn.WriteU64(writer, record.coins)
+    bsatn.WriteU32(writer, record.best)
+    bsatn.WriteU32(writer, record.sessions)
+}
+
+findRecord :: proc(owner: bsatn.Identity) -> (record: Record, found: bool) {
+    Found :: struct {
+        record: Record,
+        found: bool,
+    }
+    result: Found
+    key: [32]u8
+    writer: bsatn.Writer = bsatn.WriterMake(key[:])
+    bsatn.WriteIdentity(&writer, owner)
+    sdb.TableFind(records, {0}, bsatn.WriterBytes(&writer), &result, proc(user: rawptr, row: ^bsatn.Reader) -> bool {
+        found: ^Found = cast(^Found)user
+        found.record = readRecord(row)
+        found.found = true
+        return false
+    })
+    return result.record, result.found
+}
+
+// Inserts the record of a person who has none yet, else writes the changed one
+saveRecord :: proc(record: ^Record, is_new: bool) -> string {
+    row: [128]u8
+    writer: bsatn.Writer = bsatn.WriterMake(row[:])
+    writeRecord(&writer, record)
+    if is_new { return sdb.TableInsert(records, bsatn.WriterBytes(&writer)) }
+    return sdb.TableUpdate(records, {0}, bsatn.WriterBytes(&writer))
 }
 
 // The player of an identity (the unique index on `owner`)
@@ -188,11 +246,17 @@ join :: proc(ctx: ^sdb.ReducerContext, args: ^bsatn.Reader) -> string {
     if bsatn.ReaderFailed(args) || len(name) == 0 || len(name) > 24 { return "a player needs a name of 1 to 24 letters" }
     state: World = readWorld()
     player, exists := findPlayer(ctx.sender)
+    record, has_record := findRecord(ctx.sender)
+    record.owner = ctx.sender
+    record.name_length = copy(record.name[:], name)
     if exists {
         player.name_length = copy(player.name[:], name)
         player.connection = ctx.connection          // the player is taken over by the connection that joins now
+        if message := saveRecord(&record, !has_record); message != "" { return message }
         return savePlayer(&player)
     }
+    record.sessions += 1
+    if message := saveRecord(&record, !has_record); message != "" { return message }
     player = {owner = ctx.sender, connection = ctx.connection, x = random(&state) * FIELD_WIDTH, y = random(&state) * FIELD_HEIGHT, hue = u8(random(&state) * 255)}
     player.name_length = copy(player.name[:], name)
     row: [128]u8
@@ -263,6 +327,11 @@ tick :: proc(ctx: ^sdb.ReducerContext, args: ^bsatn.Reader) -> string {
                 taken[j] = true
                 player.score += 1
                 changed = true
+                if record, found := findRecord(player.owner); found {
+                    record.coins += 1
+                    record.best = max(record.best, player.score)
+                    if message := saveRecord(&record, false); message != "" { return message }
+                }
             }
         }
         if changed {
