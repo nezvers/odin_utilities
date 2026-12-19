@@ -417,6 +417,10 @@ drawField :: proc(ctx: ^kit.Context) {
             kit.DrawText(ctx, last, {FIELD_X + 300, FIELD_Y - 36}, 16, kit.RAY_WHITE)
         }
     }
+    if left: f32 = game_lib.GameBoostLeft(game); left > 0 {
+        kit.DrawRect(ctx, {FIELD_X + 520, FIELD_Y - 30, 160 * left / game_lib.BOOST_SECONDS, 10}, {90, 220, 255, 255})
+        kit.DrawText(ctx, fmt.tprintf("Boost %.1f s", left), {FIELD_X + 690, FIELD_Y - 36}, 16, kit.RAY_WHITE)
+    }
     for i in 0 ..< game.boost_count {
         boost: schema.Boost = game.boosts[i]
         center: kit.Vec2 = {FIELD_X + boost.x, FIELD_Y + boost.y}
