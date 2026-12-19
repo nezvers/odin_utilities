@@ -23,6 +23,13 @@ PathQuery :: struct {
     max_length:       f32,
     // Godot's simplify_path with its epsilon: points that lie within the epsilon of the line between their neighbours are dropped (0 = off)
     simplify_epsilon: f32,
+    // Godot's path_search_max_polygons: the search gives up after expanding this many polygons (0 = no limit) and answers with the nearest it got to (PARTIAL);
+    // a bound on the time of one query
+    search_max_polygons: int,
+    // Godot's path_search_max_distance: polygons entered farther than this from the start (straight line, metres, 0 = no limit) are not searched
+    search_max_distance: f32,
+    // Godot's path_return_max_radius: the path is cut where it leaves the sphere of this radius round its start (0 = whole), `PathResult.cut` says it was cut
+    return_max_radius: f32,
     // Room for what each path point is (`PathPoint`), as many as fit in `out`; empty = not asked for (the regions cost a closest point search per point)
     meta:             []PathPoint,
 }
@@ -188,6 +195,7 @@ NavMeshPath :: proc(mesh: ^NavMesh, storage: ^PathStorage, from, to: vec3, out: 
     best: int = start.polygon // the polygon the search got nearest to the goal, for a partial path
     best_h: f32 = storage.nodes[start.polygon].f
     reached: bool = false
+    expanded: int = 0
     for heap_size > 0 {
         current: int = int(storage.heap[0])
         heap_size -= 1
@@ -201,6 +209,10 @@ NavMeshPath :: proc(mesh: ^NavMesh, storage: ^PathStorage, from, to: vec3, out: 
             reached = true
             break
         }
+        if query.search_max_polygons > 0 && expanded >= query.search_max_polygons {
+            break
+        }
+        expanded += 1
         node: PathNode = storage.nodes[current]
         h_here: f32 = length3(node.entry, goal.point)
         if h_here < best_h {
@@ -226,6 +238,9 @@ NavMeshPath :: proc(mesh: ^NavMesh, storage: ^PathStorage, from, to: vec3, out: 
                 }
                 ne: ^PathNode = &storage.nodes[next]
                 if ne.stamp == stamp && ne.heap_pos == NONE {
+                    continue
+                }
+                if query.search_max_distance > 0 && length3(joint.to, start.point) > query.search_max_distance {
                     continue
                 }
                 g: f32 = node.g + length3(node.entry, joint.from) * regionTravel(mesh, poly.region) + length3(joint.from, joint.to) * joint.travel_cost + joint.enter_cost
@@ -265,6 +280,9 @@ NavMeshPath :: proc(mesh: ^NavMesh, storage: ^PathStorage, from, to: vec3, out: 
                 continue // closed
             }
             entry: vec3 = geo.ClosestLinePoint(geo.Line{a, b}, node.entry)
+            if query.search_max_distance > 0 && length3(entry, start.point) > query.search_max_distance {
+                continue
+            }
             g: f32 = node.g + length3(node.entry, entry) * regionTravel(mesh, poly.region)
             if mesh.polygons[next].region != poly.region {
                 g += regionEnter(mesh, mesh.polygons[next].region)
@@ -360,6 +378,26 @@ finishPath :: proc(mesh: ^NavMesh, result: ^PathResult, out: []vec3, count: int,
     written: int = count
     if query.simplify_epsilon > 0 && written > 2 {
         written = simplifyBetweenJoints(mesh, out[:written], query.simplify_epsilon)
+    }
+    if query.return_max_radius > 0 {
+        for i in 1 ..< written {
+            if length3(out[0], out[i]) > query.return_max_radius {
+                // the point where the leg crosses the sphere: solve |p0 + t d - s|^2 = r^2 for the leg p0 -> p1
+                d: vec3 = out[i] - out[i - 1]
+                m: vec3 = out[i - 1] - out[0]
+                qa: f32 = d.x * d.x + d.y * d.y + d.z * d.z
+                qb: f32 = m.x * d.x + m.y * d.y + m.z * d.z
+                qc: f32 = m.x * m.x + m.y * m.y + m.z * m.z - query.return_max_radius * query.return_max_radius
+                t: f32 = 0
+                if qa > 0 {
+                    t = clamp((-qb + math.sqrt(max(qb * qb - qa * qc, 0))) / qa, 0, 1)
+                }
+                out[i] = out[i - 1] + d * t
+                written = i + 1
+                result.cut = true
+                break
+            }
+        }
     }
     if query.max_length > 0 {
         walked: f32 = 0

@@ -516,3 +516,35 @@ test_simplify_keeps_every_point_that_matters_and_none_that_does_not :: proc(t: ^
     testing.expect_value(t, run[1], vec3{48, 0, 0})
     testing.expect_value(t, run[2], vec3{48, 0, 10})
 }
+
+@(test)
+test_path_search_limits_and_the_return_radius :: proc(t: ^testing.T) {
+    storage: NavMeshStorage = NavMeshStorageMake(400, 1600, 200)
+    defer NavMeshStorageFree(storage)
+    mesh: NavMesh
+    NavMeshInit(&mesh, storage)
+    // a corridor of ten 10 m rooms in a row
+    for i in 0 ..< 10 {
+        addRect(&mesh, f32(i) * 10, 0, f32(i + 1) * 10, 10, 0)
+    }
+    NavMeshLink(&mesh)
+    paths: PathStorage = PathStorageMake(mesh.polygon_count)
+    defer PathStorageFree(paths)
+    out: [32]vec3
+    from, to: vec3 = {5, 0, 5}, {95, 0, 5}
+    free: PathResult = NavMeshPath(&mesh, &paths, from, to, out[:], PathQuery{layers = LAYERS_ALL})
+    testing.expect_value(t, free.status, PathStatus.FOUND)
+    // only a few polygons may be expanded: the search ends short and answers with the nearest it reached
+    few: PathResult = NavMeshPath(&mesh, &paths, from, to, out[:], PathQuery{layers = LAYERS_ALL, search_max_polygons = 3})
+    testing.expect_value(t, few.status, PathStatus.PARTIAL)
+    testing.expect(t, few.length < free.length && few.length > 10)
+    // nothing is entered farther than 30 m from the start (the edge at x 40 is 35 away)
+    near: PathResult = NavMeshPath(&mesh, &paths, from, to, out[:], PathQuery{layers = LAYERS_ALL, search_max_distance = 30})
+    testing.expect_value(t, near.status, PathStatus.PARTIAL)
+    testing.expectf(t, out[near.count - 1].x < 45, "ends at %v after %d points", out[near.count - 1], near.count)
+    // the full path is cut at 30 m from the start, on the sphere
+    cut: PathResult = NavMeshPath(&mesh, &paths, from, to, out[:], PathQuery{layers = LAYERS_ALL, return_max_radius = 30})
+    testing.expect_value(t, cut.status, PathStatus.FOUND)
+    testing.expect(t, cut.cut)
+    testing.expect(t, abs(length3(out[0], out[cut.count - 1]) - 30) < 0.01)
+}
