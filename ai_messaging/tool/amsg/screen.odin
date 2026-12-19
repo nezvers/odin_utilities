@@ -588,6 +588,7 @@ ScreenFrame :: proc(m: ^ai.Messenger) {
     ui: ^widgets.Ui = &scr.ui
     tui.TuiPoll(t, 5)
     widgets.UiBegin(ui)
+    TourKeys()
     for event in ui.events {
         if key, is_key := event.(tui.Key); is_key && key.code == .CHARACTER && .CTRL in key.modifiers {
             switch key.character {
@@ -658,6 +659,16 @@ ScreenFrame :: proc(m: ^ai.Messenger) {
     if !scr.settings_open {
         widgets.UiFocus(ui, &scr.input)
     }
+    TourMark(.LOG, log_area)
+    TourMark(.STATUS, status)
+    if input_area.height > 0 {
+        marked: tui.Rect = input_area
+        if PopupVisible() {
+            marked.y -= POPUP_ROWS_MAX + 1
+            marked.height += POPUP_ROWS_MAX + 1
+        }
+        TourMark(.INPUT, marked)
+    }
 
     tui.TuiFill(t, separator, '─', ui.theme.muted)
     if under.height > 0 {
@@ -686,6 +697,7 @@ ScreenFrame :: proc(m: ^ai.Messenger) {
         ScreenPopup(input_area)
     }
     widgets.UiEnd(ui)
+    TourDraw()
     tui.TuiPresent(t)
 }
 
@@ -1205,6 +1217,7 @@ ScreenSubmit :: proc(text: string) {
     if text == "" {
         return
     }
+    TourSubmitted(text)
     if widgets.LogCount(&scr.log) > 0 {
         widgets.LogAppend(&scr.log, "")                  // an empty line sets what was typed apart from what came before
     }
@@ -1792,6 +1805,7 @@ ScreenSettings :: proc(screen: tui.Rect) {
         widgets.TextDraw(&scr.terminal, inner.x, y, label, scr.ui.theme.muted, 10)
     }
     widgets.Tabs(ui, {inner.x, inner.y, inner.width, 1}, SETTINGS_PAGES, &s.page)
+    TourMark(.SETTINGS_TABS, {inner.x, inner.y, inner.width, 1})
     y: int = inner.y + 2
     order: [20]rawptr
     count: int
@@ -1803,6 +1817,7 @@ ScreenSettings :: proc(screen: tui.Rect) {
         apply ||= s.name.submitted
         y += 1
         row(inner, y, "Group")
+        TourMark(.SETTINGS_GROUP, {inner.x, y, inner.width, 2})      // group and password
         widgets.TextInput(ui, {field_x, y, field_width, 1}, &s.group, {placeholder = "the name of the group to join"})
         SettingsMembers(&s.group, false, ChannelsSeen())     // the groups of earlier runs and of this one
         apply ||= s.group.submitted
@@ -1812,6 +1827,7 @@ ScreenSettings :: proc(screen: tui.Rect) {
         apply ||= s.password.submitted
         y += 1
         row(inner, y, "Role")
+        TourMark(.SETTINGS_ROLE, {inner.x, y, inner.width, 1})
         widgets.Select(ui, {field_x, y, field_width, 1}, SETTINGS_ROLES, &s.role)
         y += 2
         checks: [6]struct {
@@ -1821,6 +1837,7 @@ ScreenSettings :: proc(screen: tui.Rect) {
             {"Find others on this network", &s.lan}, {"Put the public address in the code", &s.stun}, {"Find others over the internet (a free relay)", &s.relay},
             {"Accept files without asking", &s.accept}, {"Join again by itself when the host is lost", &s.rejoin}, {"Show everything that happens", &s.verbose},
         }
+        TourMark(.SETTINGS_CHECKS, {inner.x, y, inner.width, len(checks)})
         for check in checks {
             widgets.Checkbox(ui, {inner.x, y, inner.width, 1}, check.label, check.value)
             y += 1
@@ -1833,6 +1850,7 @@ ScreenSettings :: proc(screen: tui.Rect) {
         widgets.TextDraw(&scr.terminal, inner.x, y, "Which agent to start, how free it is, and where it runs.", ui.theme.muted, inner.width)
         y += 2
         row(inner, y, "Agent")
+        TourMark(.SETTINGS_AGENT, {inner.x, y, inner.width, 1})
         pick: tui.Rect = {field_x, y, field_width, 1}
         if widgets.Button(ui, pick, fmt.tprintf("%s ▾", AGENT_CHOICES[clamp(s.agent_choice, 0, len(AGENT_CHOICES) - 1)]), &s.agent_pick_button) {
             widgets.MenuContextOpen(&s.agent_menu, pick.x, pick.y + 1)
@@ -1854,6 +1872,7 @@ ScreenSettings :: proc(screen: tui.Rect) {
             count += 2
         }
         row(inner, y, "Allow")
+        TourMark(.SETTINGS_ALLOW, {inner.x, y, inner.width, 1})
         allow: tui.Rect = {field_x, y, field_width, 1}
         if widgets.Button(ui, allow, AllowSummary(), &s.allow_pick_button) {
             widgets.MenuContextOpen(&s.allow_menu, allow.x, allow.y + 1)
@@ -1871,6 +1890,7 @@ ScreenSettings :: proc(screen: tui.Rect) {
         order[count] = &s.member
         count += 1
         spawn_labels: [4]string = {" Start here ", " Ask member ", " Borrow ", " Join "}
+        TourMark(.SETTINGS_SPAWN, {inner.x, y, inner.width, 1})
         x: int = inner.x
         for label, index in spawn_labels {
             button_width: int = len(label) + 2
@@ -1886,6 +1906,7 @@ ScreenSettings :: proc(screen: tui.Rect) {
         widgets.TextDraw(&scr.terminal, inner.x, y + 1, "borrow: theirs works on this device  |  join: see theirs and type to it", ui.theme.muted, inner.width)
     } else {
         row(inner, y, "Control")
+        TourMark(.SETTINGS_CONTROL, {inner.x, y, inner.width, 3})
         widgets.TextInput(ui, {field_x, y, field_width, 1}, &s.control, {placeholder = "members who may run commands here"})
         SettingsMembers(&s.control, true, scr.lists.members)
         apply ||= s.control.submitted
@@ -1901,6 +1922,7 @@ ScreenSettings :: proc(screen: tui.Rect) {
         apply ||= s.share.submitted
         y += 1
         row(inner, y, "Borrowed")
+        TourMark(.SETTINGS_BORROWED, {inner.x, y, inner.width, 2})
         widgets.Select(ui, {field_x, y, field_width, 1}, SETTINGS_EMBED, &s.embed_allow)
         y += 1
         row(inner, y, "Device")
@@ -1921,6 +1943,7 @@ ScreenSettings :: proc(screen: tui.Rect) {
         }
     }
     y = inner.y + inner.height - 3
+    TourMark(.SETTINGS_BUTTONS, {inner.x, y, inner.width, 1})
     labels: [4]string = {" Connect " if idle else " Apply ", " Leave group ", " Close ", " Copy config "}  // in a group nothing is connected anew unless it has to be
     x: int = inner.x
     for label, index in labels {
