@@ -585,11 +585,18 @@ main :: proc() {
         Exit(2)
     }
     m: ^ai.Messenger = new(ai.Messenger)
+    if problem := ai.NameProblem(config.name); problem != "" {
+        cleaned: string = ai.NameClean(config.name)      // the account's name may not be one (`@`, a space...); a name given with --name is told about
+        if len(os.args) > 1 {
+            Eprintln(fmt.tprintf("%s: using %s", problem, cleaned))
+        }
+        config.name = cleaned
+    }
     config.name = strings.clone(config.name)             // typed names replace it later, and the screen shows it while no group is open
     if len(os.args) == 1 {
         // started with nothing: what the page was left with last time
         if stored, found := StoredLoad(); found {
-            config.name = stored.name if stored.name != "" else config.name
+            config.name = ai.NameClean(stored.name) if stored.name != "" else config.name
             config.role = SETTINGS_ROLE_VALUES[stored.role]
             config.lan, config.use_stun, config.auto_accept = stored.lan, stored.stun, stored.accept
             use_derp, auto_reconnect, verbose = stored.relay, stored.rejoin, stored.verbose
@@ -1188,6 +1195,10 @@ ChangeGroup :: proc(m: ^ai.Messenger, line: string) {
     }
     if value == "" || strings.contains_any(value, " \t") {
         Info(fmt.tprintf("usage: %s <one word>", word))
+        return
+    }
+    if problem := ai.NameProblem(value); word == "--name" && problem != "" {
+        Info(problem)
         return
     }
     switch word {
