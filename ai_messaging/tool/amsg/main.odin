@@ -1818,7 +1818,7 @@ Plain :: proc(m: ^ai.Messenger, text: string, now: i64) {
             append(&names, name)
         }
     }
-    append(&names, "all")
+    append(&names, "all", "all-agents")
     prompt_member, prompt_text, prompt_ok := ai.AskHandle(session, text)
     switch {
     case session.embed.lend == .ACTIVE && lent_mention(text):
