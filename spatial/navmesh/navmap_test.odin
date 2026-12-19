@@ -446,3 +446,19 @@ test_obstacles_placed_moved_and_removed_rebake_only_their_tiles :: proc(t: ^test
     _, moved := ObstacleMove(&set, id, {1, 0, 0})
     testing.expect(t, !moved, "the old id does not move the new obstacle")
 }
+
+@(test)
+test_a_rebake_job_queue_does_not_run_off_its_end :: proc(t: ^testing.T) {
+    queue: [4]i32
+    area: geo.Box = {{0, -1, 0}, {40, 3, 20}}
+    job: RebakeJob = RebakeJobMake(queue[:], area, 20, 0.4)
+    config: BakeConfig = testConfig(.WATERSHED)
+    // a change every frame while a tile is taken off the queue every frame (the step is not run: the queue is advanced by hand)
+    for i in 0 ..< 100 {
+        RebakeJobAdd(&job, config, geo.Box{{f32(i % 40), 0, 5}, {f32(i % 40) + 1, 1, 6}})
+        if RebakeJobPending(&job) > 0 && i % 2 == 0 {
+            job.next += 1
+        }
+        testing.expect(t, job.count <= len(queue))
+    }
+}
