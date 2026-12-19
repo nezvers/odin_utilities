@@ -533,3 +533,112 @@ test_a_pasted_text_is_told_apart :: proc(t: ^testing.T) {
     kind, _, _ = CodeInspect(invite_text[:len(invite_text) / 2])
     testing.expect_value(t, kind, CodeKind.NOT_A_CODE)
 }
+
+// More than one guest (the tunnel and the link serve several, but the tests had one): a host and three guests, each with its own invite reply and tunnel, play in one process.
+// Everyone sees four players, the guests' players move on the host's screen, and one guest leaving removes only that player. One thread steps all of them, which is slower than
+// separate computers: it shows that the host's stepping reaches everyone, not how many players fit.
+@(test)
+test_three_guests_play_through_one_host :: proc(t: ^testing.T) {
+    if st.FixturePath("arena-odin") == "" || !os.exists(st.ServerCliPath()) {
+        fmt.println("SKIPPED: no SpacetimeDB server or module: odin run spacetimedb/tool/setup")
+        return
+    }
+    GUESTS :: 3
+    root: string = "arena_test_guests"
+    defer st.ServerRemove(root)
+    host := new(Host)
+    defer free(host)
+    if !HostStart(host, {root = root, port = 3156, loopback = true, name = "Ada"}) {
+        testing.fail_now(t, host.error)
+    }
+    defer HostStop(host)
+    guests: [GUESTS]^Guest
+    games: [GUESTS]^game_lib.Game
+    names: [GUESTS]string = {"Bob", "Cy", "Di"}
+    for i in 0 ..< GUESTS {
+        guests[i] = new(Guest)
+        games[i] = new(game_lib.Game)
+    }
+    defer for i in 0 ..< GUESTS {
+        free(guests[i])
+        free(games[i])
+    }
+    // the same invite for everybody; each guest's reply is pasted into the host
+    for i in 0 ..< GUESTS {
+        testing.expect(t, GuestJoin(guests[i], HostInvite(host), {loopback = true, name = names[i]}), guests[i].error)
+        testing.expect(t, HostAcceptReply(host, GuestReply(guests[i])))
+        for deadline := wait_for.DeadlineStart(10); !wait_for.DeadlineExpired(&deadline); {
+            HostUpdate(host)
+            for k in 0 ..= i { GuestUpdate(guests[k]) }
+            time.sleep(time.Millisecond)
+            if GuestConnected(guests[i]) && HostConnectedGuests(host) == i + 1 { break }
+        }
+        testing.expectf(t, GuestConnected(guests[i]) && HostConnectedGuests(host) == i + 1, "guest %d is connected (host counts %d)", i, HostConnectedGuests(host))
+    }
+    defer for i in 0 ..< GUESTS { GuestStop(guests[i]) }
+    testing.expect_value(t, HostGuests(host), GUESTS)
+
+    host_game := new(game_lib.Game)
+    defer free(host_game)
+    testing.expect(t, game_lib.GameOpen(host_game, host.server.endpoint, "Ada"), host_game.error)
+    defer game_lib.GameClose(host_game)
+    // a blocking open steps its own guest and the host; the guests already open are stepped between the opens
+    for i in 0 ..< GUESTS {
+        testing.expect(t, GuestStartTunnel(guests[i]))
+        SetIdle(guests[i], host)
+        testing.expect(t, game_lib.GameOpen(games[i], GuestEndpoint(guests[i]), names[i]), games[i].error)
+    }
+    defer ClearIdle()
+    defer for i in 0 ..< GUESTS { game_lib.GameClose(games[i]) }
+
+    all_step :: proc(host: ^Host, guests: []^Guest, host_game: ^game_lib.Game, games: []^game_lib.Game) {
+        HostUpdate(host)
+        for g in guests { GuestUpdate(g) }
+        game_lib.GamePoll(host_game)
+        for g in games { game_lib.GamePoll(g) }
+        time.sleep(time.Millisecond)
+    }
+    ready: bool
+    for deadline := wait_for.DeadlineStart(60); !wait_for.DeadlineExpired(&deadline); {
+        all_step(host, guests[:], host_game, games[:])
+        everyone: bool = host_game.phase == .PLAYING && host_game.player_count == GUESTS + 1
+        for g in games { everyone = everyone && g.phase == .PLAYING && g.player_count == GUESTS + 1 && g.coin_count > 0 }
+        if everyone { ready = true; break }
+    }
+    testing.expectf(t, ready, "everyone sees four players and the coins: host %d players, guests %d %d %d (%s)", host_game.player_count, games[0].player_count, games[1].player_count, games[2].player_count, games[0].error)
+    if !ready { return }
+
+    // each guest holds a direction of its own: all three players move on the host's screen
+    before: [GUESTS]f32
+    for i in 0 ..< GUESTS {
+        me, found := game_lib.GameMe(games[i])
+        testing.expect(t, found)
+        before[i] = me.x
+    }
+    moved: [GUESTS]bool
+    for deadline := wait_for.DeadlineStart(40); !wait_for.DeadlineExpired(&deadline); {
+        all_step(host, guests[:], host_game, games[:])
+        for i in 0 ..< GUESTS {
+            game_lib.GameInput(games[i], 1 if before[i] < 600 else -1, 0)
+            for k in 0 ..< host_game.player_count {
+                if host_game.players[k].owner == games[i].connection.identity && abs(host_game.players[k].x - before[i]) > 30 { moved[i] = true }
+            }
+        }
+        if moved[0] && moved[1] && moved[2] { break }
+    }
+    testing.expectf(t, moved[0] && moved[1] && moved[2], "all guests moved on the host's screen: %v", moved)
+
+    // one guest leaves: the host sees three players, the others stay
+    game_lib.GameClose(games[1])
+    gone: bool
+    for deadline := wait_for.DeadlineStart(30); !wait_for.DeadlineExpired(&deadline); {
+        HostUpdate(host)
+        for g in guests { GuestUpdate(g) }
+        game_lib.GamePoll(host_game)
+        game_lib.GamePoll(games[0])
+        game_lib.GamePoll(games[2])
+        time.sleep(time.Millisecond)
+        if host_game.player_count == GUESTS && games[0].player_count == GUESTS && games[2].player_count == GUESTS { gone = true; break }
+    }
+    testing.expect(t, gone, "one guest left, three players remain on every screen")
+}
