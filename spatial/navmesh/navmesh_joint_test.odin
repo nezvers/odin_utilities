@@ -105,3 +105,25 @@ test_path_points_say_what_they_are_and_a_joint_survives_simplify :: proc(t: ^tes
     testing.expect_value(t, meta[0].joint, i32(-1))
     testing.expect_value(t, meta[0].region, i32(0))
 }
+
+@(test)
+test_a_definition_has_its_own_connection_radius :: proc(t: ^testing.T) {
+    storage, mesh := jointMap()
+    defer NavMeshStorageFree(storage)
+    // the ends hang 3 m beside the floors: the default radius of 1 m does not reach, a radius of 4 on the definition does
+    defs: [2]JointDef = {
+        {start = {13, 0, 5}, end = {17, 4, 5}, bidirectional = true, layers = 1},
+        {start = {13, 0, 5}, end = {17, 4, 5}, bidirectional = true, layers = 1, radius = 4},
+    }
+    count, _ := NavMeshLinkJoints(&mesh, defs[:])
+    testing.expect_value(t, count, 2)
+    for i in 0 ..< mesh.joint_count {
+        testing.expect_value(t, mesh.joints[i].def, 1)
+    }
+    // a wide default radius takes the first one too, a definition's radius still wins when it is smaller
+    count, _ = NavMeshLinkJoints(&mesh, defs[:], 4)
+    testing.expect_value(t, count, 4)
+    defs[1].radius = 0.5
+    count, _ = NavMeshLinkJoints(&mesh, defs[:], 4)
+    testing.expect_value(t, count, 2)
+}
