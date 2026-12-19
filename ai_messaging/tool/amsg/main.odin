@@ -150,7 +150,7 @@ main :: proc() {
     config: ai.MessengerConfig
     // amsg is for one's own devices and for people one knows: everything is allowed unless the line or the person restricts it
     session_config: ai.SessionConfig = {
-        agent_command = "claude", agent_dir = "agent_files", agent_allow_all = true, embed_allow = .ALL, allow_remote = true, trust = .MEMBERS, // local-ok
+        agent_command = "claude", agent_dir = "agent_files", agent_allow_all = true, embed_allow = .ALL, allow_remote = true, trust = .MEMBERS, prompts_open = true, // local-ok
     }
     remote_given, trust_given: bool
     config.lan = true
@@ -314,6 +314,35 @@ main :: proc() {
                 Exit(2)
             }
             session_config.embed_allow = allow
+        case "--device":
+            // what a borrowed agent may reach on this device: none, folder, full, default
+            i += 1
+            switch strings.to_lower(arguments[i] if i < len(arguments) else "", context.temp_allocator) {
+            case "none":
+                session_config.embed_scope = .NONE
+            case "folder":
+                session_config.embed_scope = .FOLDER
+                session_config.embed_allow = .ASK       // paired: a command cannot be confined to a folder, so all of them ask (--allow after it changes that)
+            case "full":
+                session_config.embed_scope = .FULL
+            case "default":
+                session_config.embed_scope = .DEFAULT
+            case:
+                fmt.eprintln("--device needs none, folder, full or default")
+                Exit(2)
+            }
+        case "--others-prompt":
+            // may other members send prompts to the agent of this session (@name-agent text)
+            i += 1
+            switch strings.to_lower(arguments[i] if i < len(arguments) else "", context.temp_allocator) {
+            case "on":
+                session_config.prompts_open = true
+            case "off":
+                session_config.prompts_open = false
+            case:
+                fmt.eprintln("--others-prompt needs on or off")
+                Exit(2)
+            }
         case "--folder":
             // the folder of the agent this line names: where a borrowed agent works here (--embed), else where your own agent keeps its files
             i += 1
@@ -556,11 +585,18 @@ main :: proc() {
         Exit(2)
     }
     m: ^ai.Messenger = new(ai.Messenger)
+    if problem := ai.NameProblem(config.name); problem != "" {
+        cleaned: string = ai.NameClean(config.name)      // the account's name may not be one (`@`, a space...); a name given with --name is told about
+        if len(os.args) > 1 {
+            Eprintln(fmt.tprintf("%s: using %s", problem, cleaned))
+        }
+        config.name = cleaned
+    }
     config.name = strings.clone(config.name)             // typed names replace it later, and the screen shows it while no group is open
     if len(os.args) == 1 {
         // started with nothing: what the page was left with last time
         if stored, found := StoredLoad(); found {
-            config.name = stored.name if stored.name != "" else config.name
+            config.name = ai.NameClean(stored.name) if stored.name != "" else config.name
             config.role = SETTINGS_ROLE_VALUES[stored.role]
             config.lan, config.use_stun, config.auto_accept = stored.lan, stored.stun, stored.accept
             use_derp, auto_reconnect, verbose = stored.relay, stored.rejoin, stored.verbose
@@ -568,7 +604,19 @@ main :: proc() {
             if config.password == "" {                   // AMSG_PASSWORD goes first
                 config.password = stored.password
             }
-            agent_pick = {choice = int(stored.agent_choice), command = stored.agent_command, model = stored.agent_model}
+            agent_pick = {choice = int(stored.agent_choice), command = stored.agent_command, model = stored.agent_model, member = stored.member}
+            if stored.grants {
+                // the page "Agents and control" as it was left (the owner's choice: it is what he set last time). A name needs the password of
+                // the group, as when it is typed.
+                session_config.embed_allow = ai.EmbedAllow(stored.embed_allow)
+                session_config.embed_scope = ai.EmbedScope(stored.embed_scope)
+                session_config.listen = ai.ListenMode(stored.listen)
+                session_config.agent_allow_all, session_config.allow_remote, session_config.prompts_open = stored.agent_all, stored.others_start, !stored.prompts_off
+                if config.password != "" {
+                    session_config.remote_names, session_config.lend_names, session_config.share_names = stored.control, stored.lend, stored.share
+                }
+                launch.session = session_config
+            }
             for i := min(stored.group_count, GROUPS_KEPT) - 1; i >= 0; i -= 1 {
                 ChannelSeen(stored.groups[i])             // oldest first, so the newest ends in front
             }
@@ -1149,6 +1197,10 @@ ChangeGroup :: proc(m: ^ai.Messenger, line: string) {
         Info(fmt.tprintf("usage: %s <one word>", word))
         return
     }
+    if problem := ai.NameProblem(value); word == "--name" && problem != "" {
+        Info(problem)
+        return
+    }
     switch word {
     case "--name":
         current.name = strings.clone(value)
@@ -1430,6 +1482,17 @@ Command :: proc(m: ^ai.Messenger, raw: string, now: i64) {
             session.config.agent_allow_all = word == "all"
         }
         Info(fmt.tprintf("your own agent's tools %s", "run without a question" if session.config.agent_allow_all else "ask before commands and changes"))
+    case line == "--others-prompt" || strings.has_prefix(line, "--others-prompt "):
+        word: string = strings.to_lower(strings.trim_space(line[len("--others-prompt"):]), context.temp_allocator)
+        if word == "on" || word == "off" {
+            session.config.prompts_open = word == "on"
+        } else if word != "" {
+            Info("--others-prompt on|off")
+            break
+        }
+        Info(fmt.tprintf("other members %s send prompts to the agent of this session (@%s-agent text)", "may" if session.config.prompts_open else "may not", ai.MessengerName(session.m, ai.MessengerSelf(session.m))))
+    case line == "--device" || strings.has_prefix(line, "--device "):
+        Info(ai.EmbedDeviceCommand(session, strings.trim_space(line[len("--device"):]), now))
     case line == "--embed-allow" || strings.has_prefix(line, "--embed-allow "):
         allow, allow_ok := ai.EmbedAllowFromText(line[len("--embed-allow"):])
         if allow_ok {
@@ -1444,6 +1507,12 @@ Command :: proc(m: ^ai.Messenger, raw: string, now: i64) {
         ShowCode(m, "your code")
     case line == "--reconnect":
         reopen_requested = true
+    case line == "--tour":
+        if scr.active {
+            TourStart()
+        } else {
+            Info("--tour needs a terminal screen (not --json, --compact or a pipe)")
+        }
     case line == "--settings":
         if scr.active {
             SettingsOpen()
@@ -1736,6 +1805,18 @@ ShowSession :: proc(out: ^ai.SessionOut) {
     }
 }
 
+// Does the line start with the handle of the agent that is lent from here (`@me-agent` or `@me-agent:bob`)?
+lent_mention :: proc(text: string) -> bool {
+    handle: string = fmt.tprintf("@%s-agent", ai.MessengerName(session.m, ai.MessengerSelf(session.m)))
+    return len(text) >= len(handle) && strings.equal_fold(text[:len(handle)], handle) && (len(text) == len(handle) || strings.contains_rune(" \t\n,:", rune(text[len(handle)])))
+}
+
+// Does the line name the agent that is borrowed here?
+borrowed_rest_ok :: proc(text: string) -> bool {
+    _, ok := BorrowedHandle(text, string(session.embed.host_name[:session.embed.host_name_length]))
+    return ok
+}
+
 // A typed line that is no command: a message when it starts with `@name`, else for the agent that works here (yours or a borrowed one), else a
 // command for this device's shell. It reaches the group only by `@name`, `@all`, `--to` or `--all`.
 Plain :: proc(m: ^ai.Messenger, text: string, now: i64) {
@@ -1748,8 +1829,26 @@ Plain :: proc(m: ^ai.Messenger, text: string, now: i64) {
             append(&names, name)
         }
     }
-    append(&names, "all")
+    append(&names, "all", "all-agents")
+    prompt_member, prompt_text, prompt_ok := ai.AskHandle(session, text)
     switch {
+    case session.embed.lend == .ACTIVE && lent_mention(text):
+        ai.EmbedLendMention(session, ai.MessengerSelf(m), text, now)
+    case session.embed.borrow == .ACTIVE && borrowed_rest_ok(text):
+        rest, _ := BorrowedHandle(text, string(session.embed.host_name[:session.embed.host_name_length]))
+        if rest == "" {
+            Info("say what to ask the agent after its name: @name-agent text")
+        } else {
+            ai.SessionLine(session, rest, now)
+        }
+    case prompt_ok:
+        // @bob-agent text: a prompt in bob's session, run there as bob's own, and what the agent does shows here (ask.odin)
+        if prompt_text == "" {
+            Info(fmt.tprintf("say what to ask the agent after its name: @%s-agent text", ai.MessengerName(m, prompt_member)))
+        } else {
+            message, _ := ai.AskSession(session, prompt_member, prompt_text)
+            Info(message)
+        }
     case AddressedTo(text, names[:]):
         Say(m, ai.ALL, text, now)
     case ai.SessionLine(session, text, now):

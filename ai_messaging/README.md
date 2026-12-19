@@ -20,7 +20,7 @@ Status: the channel, the files, the terminal tool `amsg` and a private Claude Co
 tested, see section 11.
 
 
-**Permissions are wide open by default.** amsg is meant for your own devices and for people you know: agents run their tools without asking, members may start your agent or borrow one from you, your agent does what they ask, and a borrowed agent may do anything in and beyond your folder (`--never` rules still hold). Anyone who joins the group gets this, so **give the group a password** (amsg says so when it has none). `--allow ask` at the start restricts all of it; `--allow`, `--trust` and the settings page change it while running. A restriction is not saved in the settings file, but `--get-config` and Copy config write it into the line.
+**Permissions are wide open by default.** amsg is meant for your own devices and for people you know: agents run their tools without asking, members may start your agent or borrow one from you, your agent does what they ask, and a borrowed agent may do anything in and beyond your folder (`--never` rules still hold). Anyone who joins the group gets this, so **give the group a password** (amsg says so when it has none). `--allow ask` at the start restricts all of it; `--allow`, `--trust` and the settings page change it while running. What you set on the second tab of `--settings` is kept in the settings file and used again when amsg starts with no arguments; a restriction given on the command line is not saved, but `--get-config` and Copy config write it into the line.
 ## Answering an agent's question
 
 Before a command or a change, amsg shows all of it and takes the next line as the answer (your own agent and a borrowed one alike):
@@ -115,7 +115,7 @@ The examples below that show `*` lines of that second kind assume `--verbose`.
     in `--json`: lan / direct / relay / unknown). The host sees every member's path; a guest only the one to the host, because nobody measures the path between two guests (they show
     nothing). A VPN with private addresses also reads as LAN. In code: `p2p.LinkPeerPath`, `ai.MessengerPath`.
   - In a terminal screen a message you send is echoed with the time it was sent, and a message a member writes shows the time it arrived (`14:02 <bob> hello`, your machine's clock, dim) in front of its first line. Agents' answers, notes, the program's output and prompts have no time.
-  - `--all text` or `@all text`: a message to everybody (`--everybody` and `--group_msg` are old names). `@all` written by a person also reaches every member's agent.
+  - `--all text` or `@all text`: a message to everybody (`--everybody` and `--group_msg` are old names). `@all` is for the people: it does not wake any agent. `@all-agents text` is the same message, and a person's one is also passed to the agent that runs in each member's own session (not to a lent agent, and not with `--listen none`); an agent's `@all-agents` is never passed on.
   - `--trust ask|members|bob,carol`: how far your agent believes what other members write (section 11).
   - `--spawn [model]` / `--dismiss`: start or end your agent; `--spawn bob [model]` / `--dismiss bob` ask bob to do it for their agent; `--agents`, `--listen all|mentions|none`; `--yes agent` / `--no agent`.
   - `--to bob text`: a private message to one member.
@@ -131,7 +131,7 @@ The examples below that show `*` lines of that second kind assume `--verbose`.
   - **Copy config** (the button at the bottom of every tab) copies the line that starts amsg with what the page is filled with to the clipboard and prints it in the log (the page closes). Nothing is applied or joined, no group is needed (without one the line starts amsg idle). The line holds the passwords, so keep it where only you can read it. The page keeps what you typed when you open it again, until the program's own settings change.
   - Tab in the Group field completes from the groups you joined before (the last 8, kept in the settings file, and the ones of this run). A group found on the network cannot be listed: only a hash of its name is sent, so the name has to be known.
   - The page is remembered: applying it writes `settings.bin` (name, last group and the 8 groups used last, the group password, role and the options; the password is in the file as it is, readable by your user only, and one given by `AMSG_PASSWORD` is not written; a `binary_serialization` file with a checksum, written whole and moved into place) and `amsg` started with no arguments fills the page from it (nothing joins by itself). The folder follows the system: `%LocalAppData%\amsg` on Windows (what Odin's `os.user_config_dir` gives), `~/Library/Application Support/amsg` on macOS, `$XDG_CONFIG_HOME/amsg` or `~/.config/amsg` on Linux and other Unix systems (Flatpak and Snap set that variable to their own folder). `AMSG_CONFIG_DIR` names another folder, and an empty file `amsg.portable` beside the program keeps everything in `amsg_settings` there. The permission rules and (with `AMSG_HISTORY=1`) the typed lines live in the same folder. With arguments the command line is the whole truth and the file is not read.
-  - `--name bob`: change your name, which joins the group again under it. `--group team` (`--channel` is the old name): leave the group you are in and join `team`. `--password text`: the password of the group (joins again). `--leave`: leave the group and stay open. `amsg` alone (no group) starts in a terminal and waits for `--channel`; the options given at the start (`--host`, `--derp`, ...) are kept for the next group.
+  - `--name bob`: change your name, which joins the group again under it. A name is one word of letters, digits, `_ - .` (up to 24 bytes); `all`, `all-agents`, `everybody`, `you`, a name that ends in `-agent` or `-agents`, one that starts with `-`, and one with `@ : , [ ] / \` or a space are refused (they are how a message is addressed). A joining program that has such a name gets a cleaned one (`all_`). `--group team` (`--channel` is the old name): leave the group you are in and join `team`. `--password text`: the password of the group (joins again). `--leave`: leave the group and stay open. `amsg` alone (no group) starts in a terminal and waits for `--channel`; the options given at the start (`--host`, `--derp`, ...) are kept for the next group.
   - Tab completes every command, then each argument one by one: members, models, values, files, the offers and transfers that wait, rules, the groups joined in this run (`--channel`) and the names (`--name`); a password is never listed. The first Tab puts the first match in (member names before `all`), Tab again the next one. Enter takes the option that is marked in the list instead of sending (see below). In a message, `@` completes to the handle of a member's agent (`@bob-agent`).
   - `--reconnect`: leave and join again. `--version`: which build this is. `--help`: the list.
   - Agents and devices: `--spawn`, `--dismiss`, `--agents`, `--listen`, `--trust`, `--cmd`, `--subscribe_idle`, `--subscribe_spawned` (section 11); `--remote`, `--remote_disable`, `--run` (section 11 and scenario D);
@@ -357,7 +357,7 @@ Every `amsg` can have a **private AI agent**: a Claude Code process (`claude -p`
   else), and, even from a trusted member, to ask first when a request looks harmful or would spend a lot. The names in the messages are the channel's (the host checks the sender
   of every frame, names are unique), but trust is only a prompt: the real limit is what the agent can do (next paragraph). Tried with real Claude (haiku): `ask` and a list
   without bob = it asks; `members` = it posts the word.
-- **What the channel passes to it** (`--listen mentions|all|none`, also typed during the session): `mentions` (default) = only messages that name it, `@alice-agent` (or `@all` written by a person);
+- **What the channel passes to it** (`--listen mentions|all|none`, also typed during the session): `mentions` (default) = only messages that name it, `@alice-agent` (or `@all-agents` written by a person: not for a lent agent, which hears only a borrower's line that names it);
   `all` = every message; `none` = nothing by itself. Whatever it did not get waits in its inbox (the last 100 lines: messages, files offered, members coming and going).
 - **One agent for several people or devices** (a shared view; `--share`, `--unshare`, `--join`; `share.odin`): alice's agent keeps one conversation, and the members she names work with it.
   - alice types `--share bob` (or gives the names at the start, `--share bob --share carol`, or in **Share** on the settings page); bob types `--join alice` (at the start: `--join alice`; or **Join** on the page's "Start an agent" tab). `--unshare bob`, or `--unshare` for everybody, ends it; bob leaves with `--dismiss`.
@@ -439,6 +439,26 @@ amsg my-team --name me --embed pc --embed-allow all --ask "run the tests and say
   from your own computers or people you would give one. A path that goes through a link counts as outside the folder, so it asks (or is refused with `read`).
 - Needs both programs from this version on.
 
+### Several people on one lent agent
+One lent agent can have several borrowers: every member who types `--embed pc` (or is named with `--lend`) borrows the same agent, which runs on pc's account. The lender sees `bob borrows your agent too`; each request is asked, or lent without asking, the same way as the first.
+
+- **Addressing:** `@pc-agent text` (the lender's name, not the name of whoever introduced the agent) reaches the agent from any borrower, as a plain line would. A member who does not borrow it gets a hint on how to (`--embed pc`) and the line stays a group message.
+- **Prompting somebody's session:** see the next section: `@bob-agent text` from any member. `@pc-agent:bob text` (the lender's name, then the session) does the same through the lender and gives the sender only a short private answer; a member who borrows nothing and writes `@pc-agent text` prompts the only session there is, or is told the sessions when there are several.
+- **One turn at a time:** a line that arrives while the agent works waits in a queue of 8, and its sender is told `2 prompts ahead of yours`. A line that starts at once shows no such note. Each person gets their own answer, whole, when their turn is done; nobody sees another's fragments. Esc takes a waiting line out of the queue.
+- **Whose computer:** the tools act on the computer of whoever's line is being answered (the agent is told whose, per line). `--device bob` makes your prompts work on bob's computer instead (`--device me` back); the agent can move itself with its `device` tool, and both people are told. What it may do there is bob's decision:
+  - `--device none|folder [PATH]|full|default` (also at the start, and the **Device** row of the second tab of `--settings`, "Agents and control"): `none` refuses everything, `folder` only allows files inside the folder and sets the gate to `--allow ask` with it (a command cannot be confined to a folder, so every one asks; `--allow` afterwards changes that), `full` counts the whole device as the folder, `default` keeps the folder free and asks for other places.
+  - The permission gate stays `--allow ask|read|edit|all` (the **Borrowed** row next to it): ask for each call, read free, files in the folder free, or no questions. `--never` rules hold in every case. A bare `--device` shows both.
+- The agent stays while at least one borrower is left; `--dismiss` on the lender ends it for all.
+
+### Prompting another member's session
+`@bob-agent do this`, typed by anybody in the channel (a guest, the host, a member with no agent of their own), runs in **bob's session** as if bob had typed it: bob's agent (his own, or the one he borrows), his device, his `--device` and `--allow` limits. On bob's screen it is a prompt with the sender's name (`> alice: do this`) and the agent is told who wrote it (`[shared alice] ...` for his own agent, `[from alice] ...` for a borrowed one).
+
+- **The sender sees the work:** while that turn runs, alice gets what bob sees of the agent: the answer as it is written, tool actions and their output, the activity line and the thinking, and the end of the turn (or "interrupted"). This is the view of a shared agent (`--share`), for that one turn only. Questions of the agent (a gated command) stay with bob: alice cannot answer them, and cannot type to the agent afterwards.
+- **A queue, not a collision:** one turn runs at a time. A prompt that comes while the agent works waits (8 at most) and its sender is told `2 prompts ahead of yours`; a prompt that starts at once says nothing. Bob's Esc stops the running turn and the next prompt starts.
+- **Bob decides:** the checkbox **Others can send prompts to my agent** on the second tab of `--settings` ("Agents and control"), on by default; typed `--others-prompt on|off` (also a start option). Connecting (or applying a changed group) to a group WITHOUT a password while it is on shows a popup first: Back, or Connect anyway (anybody who learns the name of such a group can join it and give your agent work). Prompts wait one turn at a time, at most 8 places, and nobody is limited to a share of them: the writer is told who holds the places ("2 prompts ahead of yours (alice (running), bob)"), and the people who use one agent sort the use out between them. Off: the sender is told that bob does not take prompts. Nobody without an agent in their session can be prompted (the sender is told). `@bob text` (without `-agent`) is still a plain message to the person.
+- **An agent that is lent from bob's computer** is not "bob's session" (it works for others): there `@bob-agent text` follows the rule of the lender above.
+- **`--settings` remembers everything** that was entered, the second tab included (control, lend and share names, the Borrowed gate, Device scope, Hears, the three checkboxes), in the settings file; a start with no arguments uses them again. (That makes the grants of that page last between runs: clear a field and apply to take it back.)
+
 ### The owner password
 The channel password is shared by everybody in the channel, and a member's name can be taken by any of them when you are away. A device that is started with `--owner-password` (or `AMSG_OWNER_PASSWORD`, which stays
 out of the process list) gives neither an agent (`--embed`) nor remote control by name (`--remote`) to a member who has not proved they know it too. It never travels: the device sends a random challenge, the answer is a keyed
@@ -501,7 +521,8 @@ A line is a command only when it starts with `--` and a letter; a leading space 
 | `@bob text`, `@bob-agent text` | to everybody, naming bob or their agent |
 | `--stop` | stop the terminal command that runs (also Esc) |
 | `/compact`, `/clear`, `/context` ... | a slash command of Claude Code, to your own agent untouched |
-| `--all text` (`--everybody`, `--group_msg`), `@all text` | a message to everybody; `@all` from a person reaches their agents too |
+| `--all text` (`--everybody`, `--group_msg`), `@all text` | a message to everybody; agents do not act on it |
+| `@all-agents text` | a message to everybody that a person's is also passed to each member's own running agent (not a lent one) |
 | `--group name` (`--channel`) | leave the group and join another |
 | `--to bob text` | a private message |
 | `--send bob path` / `--send all path` | a file or a whole folder |
@@ -514,6 +535,8 @@ A line is a command only when it starts with `--` and a letter; a leading space 
 | `--help` | this list, short |
 | `--embed pc [model]` / `--embed-allow ...` | borrow an agent that works here / what it may do without asking |
 | `--yes tool` / `--no tool` | answer a call of the borrowed agent |
+| `--device none\|folder [path]\|full\|default` / `--device NAME` / `--device me` | what a borrowed agent may reach on this device / whose device your prompts work on (also `--device` at the start for the first) |
+| `@pc-agent text` / `@pc-agent:bob text` | the borrowed agent of pc, in your own session / as a prompt in the session of bob, from anybody (section 11) |
 | `--verbose` | switch between quiet and showing everything |
 | `--quit` | leave |
 | `--spawn [model]` / `--dismiss` | start or end your agent |

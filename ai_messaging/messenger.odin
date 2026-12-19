@@ -723,6 +723,76 @@ MemberSet :: proc(m: ^Messenger, id: u8, name: string) {
     copy(member.name[:member.name_length], name)
 }
 
+// Words that mean somebody else in what a person types (`@all`, `--to you`), so no member may be called one.
+@(rodata)
+NAMES_RESERVED := [?]string{"all", "all-agents", "everybody", "you"}
+
+// Why a name cannot be a member's, or "" when it can. The name is what `@name`, `@name-agent`, `--to name` and the log lines address, so it may hold only
+// what a word of those holds: letters, digits, `_ - .` and non ASCII text. No `@ : , [ ] / \` or space (they end or break an address, a label or a
+// file name), not a first `-` (it would read as an option), not a reserved word, not ending in `-agent` / `-agents` (`@bob-agent` is bob's agent, and
+// `@all-agents` is every agent), and at most NAME_MAX bytes (a longer one was cut silently, so two names could become one).
+NameProblem :: proc(name: string) -> string {
+    if name == "" {
+        return "the name is empty"
+    }
+    if len(name) > NAME_MAX {
+        return fmt.tprintf("the name is longer than %d bytes", NAME_MAX)
+    }
+    if name[0] == '-' {
+        return "the name cannot start with -"
+    }
+    for byte in transmute([]u8)name {
+        switch byte {
+        case 'a' ..= 'z', 'A' ..= 'Z', '0' ..= '9', '_', '-', '.', 0x80 ..= 0xFF:
+        case:
+            return "the name may hold letters, digits, _ - . only (no space, @ : , [ ] / \\)"
+        }
+    }
+    lowered: string = strings.to_lower(name, context.temp_allocator)
+    for word in NAMES_RESERVED {
+        if lowered == word {
+            return fmt.tprintf("\"%s\" means everybody or somebody else in a message: pick another name", name)
+        }
+    }
+    if strings.has_suffix(lowered, "-agent") || strings.has_suffix(lowered, "-agents") {
+        return "a name cannot end in -agent or -agents (that is how a member's agent is addressed)"
+    }
+    return ""
+}
+
+// The nearest name that `NameProblem` accepts, for a name that came from outside (another program, the account): bad characters become `_`, a reserved
+// or agent-like name gets a `_` at its end, an empty one is "member".
+NameClean :: proc(name: string) -> string {
+    if NameProblem(name) == "" {
+        return name
+    }
+    builder: strings.Builder
+    strings.builder_init(&builder, context.temp_allocator)
+    for byte in transmute([]u8)name {
+        switch byte {
+        case 'a' ..= 'z', 'A' ..= 'Z', '0' ..= '9', '_', '-', '.', 0x80 ..= 0xFF:
+            strings.write_byte(&builder, byte)
+        case:
+            strings.write_byte(&builder, '_')
+        }
+    }
+    cleaned: string = strings.trim_left(strings.to_string(builder), "-")
+    if len(cleaned) > NAME_MAX - 1 {                      // room for a `_` below
+        cut: int = NAME_MAX - 1
+        for cut > 0 && cleaned[cut] & 0xC0 == 0x80 {      // not in the middle of a character
+            cut -= 1
+        }
+        cleaned = cleaned[:cut]
+    }
+    if cleaned == "" {
+        return "member"
+    }
+    if NameProblem(cleaned) != "" {
+        cleaned = strings.concatenate({cleaned, "_"}, context.temp_allocator)
+    }
+    return cleaned
+}
+
 // A free, unique name: "bob" -> "bob2" when somebody already has it.
 @(private)
 NameUnique :: proc(m: ^Messenger, wanted: string) -> string {
@@ -788,7 +858,7 @@ LinkEvents :: proc(m: ^Messenger, now_ms: i64) {
                     EventPush(m, .ERROR, 0, fmt.tprintf("a banned name (%s) tried to join again: refused", p2p.LinkPeerName(&m.link, event.peer)))
                     continue
                 }
-                name: string = NameUnique(m, p2p.LinkPeerName(&m.link, event.peer))
+                name: string = NameUnique(m, NameClean(p2p.LinkPeerName(&m.link, event.peer)))     // a program that does not check its names
                 MemberSet(m, id, name)
                 EventPush(m, .MEMBER_JOINED, id, name)
                 RosterSend(m, now_ms)
@@ -3133,4 +3203,21 @@ AskedHostTest :: proc(t: ^testing.T) {
     }
     testing.expect(t, PumpUntil(nodes, gave_way, 8000))
     testing.expect(t, !chosen.m.demoted)
+}
+
+@(test)
+NameProblemTest :: proc(t: ^testing.T) {
+    for name in ([?]string{"bob", "Bob_2", "a.b-c", "Agnis_Aldiņš", "agent", "all2", "allison", "bob-agentx"}) {
+        testing.expectf(t, NameProblem(name) == "", "%q should be a name: %s", name, NameProblem(name))
+    }
+    for name in ([?]string{"", "all", "ALL", "All-Agents", "all-agents", "everybody", "you", "bob-agent", "Bob-Agents", "-bob", "a b", "a@b", "a:b", "a,b", "a[b", "a]b", "a/b", "a\\b", "bob\n", "abcdefghijklmnopqrstuvwxyz"}) {
+        testing.expectf(t, NameProblem(name) != "", "%q should not be a name", name)
+    }
+    for name in ([?]string{"", "all", "all-agents", "bob-agent", "-x", "a b@c", "abcdefghijklmnopqrstuvwxyz0123", "Agnis Aldiņš", "@@"}) {
+        cleaned: string = NameClean(name)
+        testing.expectf(t, NameProblem(cleaned) == "", "%q cleaned to %q: %s", name, cleaned, NameProblem(cleaned))
+    }
+    testing.expect_value(t, NameClean("bob"), "bob")
+    testing.expect_value(t, NameClean("all"), "all_")
+    testing.expect_value(t, NameClean("a b"), "a_b")
 }

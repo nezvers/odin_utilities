@@ -105,6 +105,36 @@ AddressedTo :: proc(text: string, names: []string) -> bool {
     return false
 }
 
+// A line that starts with `@host-agent` while that member's agent is borrowed: the rest of it is for the borrowed agent (and not a group message).
+BorrowedHandle :: proc(text: string, host: string) -> (rest: string, ok: bool) {
+    if host == "" || len(text) < 2 || text[0] != '@' {
+        return
+    }
+    end: int = strings.index_any(text, " \t\n,:")
+    word: string = text[1:end if end >= 0 else len(text)]
+    if !strings.equal_fold(word, strings.concatenate({host, "-agent"}, context.temp_allocator)) {
+        return
+    }
+    if end < 0 {
+        return "", true
+    }
+    return strings.trim_left(text[end:], " \t\n,:"), true
+}
+
+@(test)
+BorrowedHandleTest :: proc(t: ^testing.T) {
+    rest, ok := BorrowedHandle("@Pc-agent, list the files", "pc")
+    testing.expect(t, ok && rest == "list the files", rest)
+    rest, ok = BorrowedHandle("@pc-agent", "pc")
+    testing.expect(t, ok && rest == "")
+    for line in ([?]string{"@pc hi", "@pc-agents hi", "hi @pc-agent", "@bob-agent hi", ""}) {
+        _, ok = BorrowedHandle(line, "pc")
+        testing.expect(t, !ok, line)
+    }
+    _, ok = BorrowedHandle("@-agent hi", "")
+    testing.expect(t, !ok)
+}
+
 @(test)
 TerminalLineTest :: proc(t: ^testing.T) {
     folder, is_cd := TerminalCd("cd \"my folder\"")
@@ -117,8 +147,8 @@ TerminalLineTest :: proc(t: ^testing.T) {
         _, is_cd = TerminalCd(line)
         testing.expect(t, !is_cd, line)
     }
-    names: []string = {"bob", "carol", "all"}
-    testing.expect(t, AddressedTo("@bob hi", names) && AddressedTo("@Carol-agent, run it", names) && AddressedTo("@bob", names) && AddressedTo("@all stop", names))
+    names: []string = {"bob", "carol", "all", "all-agents"}
+    testing.expect(t, AddressedTo("@bob hi", names) && AddressedTo("@Carol-agent, run it", names) && AddressedTo("@bob", names) && AddressedTo("@all stop", names) && AddressedTo("@all-agents stop", names))
     for line in ([?]string{"hi @bob", "@bobby hi", "@src/main.odin explain", "@", "bob hi"}) {
         testing.expect(t, !AddressedTo(line, names), line)
     }

@@ -1,5 +1,6 @@
 # ai_messaging: to do
 
+- [x] (high) `@bob-agent text` runs in bob's session as his own prompt (his agent, device and limits), and the writer sees the work as it happens (`ask.odin`); "Others can send prompts to my agent" on the settings page, on by default; the settings page keeps the Agents and control tab between runs. Not tried between real computers yet. Left: the writer cannot stop the turn with Esc.
 - [x] (medium) Faster file transfer: 192 chunks ahead to or from the host, 48 from guest to guest, instead of 12. Measured with updates each 5 ms: 1.6 to 4.5 MB/s to the host, 0.8 to 2.3 MB/s between guests.
 - [ ] (high) `--embed` between two real computers: done with a Windows lender and a Linux borrower (relay path, 2026-12-08); a Linux lender (its Claude login had expired) and a streamed answer over the network are left.
 - [x] (medium) `--embed` shows the answer while the agent writes it.
@@ -36,3 +37,4 @@
 - [x] (low) Up and Down keep the column in cells (wide characters, tabs).
 - [x] (low) Emoji built from several code points are one character in the typed line, the log and tables (the screen is `terminal_ui`'s, which places what follows them by position).
 - [x] (low) The question modal and the streamed answer were driven in a Linux pty (ARM64 VM) with `tool/fakeagent` (`ask:<command>`, `stream:<text>`): 1 allows, Escape and a typed reason refuse.
+- [x] (high) A lent agent has several borrowers: `@lender-agent` reaches it from each of them, one turn at a time with a "N prompts ahead of yours" note, tools on the speaker's device (`--device NAME`, the agent's `device` tool), `--device none|folder|full|default` and a Device row on the settings tab (2026-12-19; `EmbedManyTest`). Not tried with real computers yet.

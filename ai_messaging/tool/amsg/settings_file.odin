@@ -6,6 +6,7 @@ import "core:strings"
 import "core:sync"
 import "core:testing"
 import serial "../../../binary_serialization"
+import ai "../.."
 
 // What the settings page remembers between runs (with the password of the group, readable by this user only), kept with `serial`: a checksummed file with one versioned chunk, so a
 // damaged or newer file is dropped instead of half read. The file is used when the program starts with no arguments (with arguments the command
@@ -32,6 +33,11 @@ Stored :: struct {
     agent_choice: u8,                                    // version 3: the model menu of the agent page (0 default, 1..3 Claude Code models, 4 custom)
     agent_command, agent_model: string,                  // of the custom agent
     password: string,                                    // version 4: of `group`
+    // version 5: the page "Agents and control" as it was left (`grants`: it was saved at all, else the defaults of the program stay)
+    grants: bool,
+    control, lend, share, member: string,
+    embed_allow, embed_scope, listen: u8,
+    agent_all, others_start, prompts_off: bool,          // prompts_off: "Others can send prompts to my agent" is on unless this says otherwise
 }
 
 // The folder of the settings, the permissions rules and the history of typed lines: the first that applies of
@@ -70,7 +76,7 @@ StoredBytes :: proc(stored: Stored, buffer: []byte) -> []byte {
     writer: serial.Writer
     serial.WriterInit(&writer, buffer)
     serial.FileBegin(&writer)
-    serial.ChunkBegin(&writer, SETTINGS_TAG, 4)
+    serial.ChunkBegin(&writer, SETTINGS_TAG, 5)
     serial.WriteString(&writer, stored.name)
     serial.WriteString(&writer, stored.group)
     serial.WriteU8(&writer, stored.role)
@@ -89,6 +95,20 @@ StoredBytes :: proc(stored: Stored, buffer: []byte) -> []byte {
     serial.WriteString(&writer, stored.agent_command)
     serial.WriteString(&writer, stored.agent_model)
     serial.WriteString(&writer, stored.password)
+    grant_flags: u8
+    for value, bit in ([?]bool{stored.grants, stored.agent_all, stored.others_start, stored.prompts_off}) {
+        if value {
+            grant_flags |= 1 << u8(bit)
+        }
+    }
+    serial.WriteU8(&writer, grant_flags)
+    serial.WriteString(&writer, stored.control)
+    serial.WriteString(&writer, stored.lend)
+    serial.WriteString(&writer, stored.share)
+    serial.WriteString(&writer, stored.member)
+    serial.WriteU8(&writer, stored.embed_allow)
+    serial.WriteU8(&writer, stored.embed_scope)
+    serial.WriteU8(&writer, stored.listen)
     serial.ChunkEnd(&writer)
     return serial.FileEnd(&writer)
 }
@@ -100,7 +120,7 @@ StoredFrom :: proc(data: []byte) -> (stored: Stored, ok: bool) {
         return
     }
     version, payload, found := serial.ChunkFind(file, SETTINGS_TAG)
-    if !found || version < 1 || version > 4 {
+    if !found || version < 1 || version > 5 {
         return
     }
     stored.name = serial.ReadString(&payload)
@@ -123,6 +143,17 @@ StoredFrom :: proc(data: []byte) -> (stored: Stored, ok: bool) {
     if version >= 4 {
         stored.password = serial.ReadString(&payload)
     }
+    if version >= 5 {
+        grant_flags: u8 = serial.ReadU8(&payload)
+        stored.grants, stored.agent_all, stored.others_start, stored.prompts_off = grant_flags & 1 != 0, grant_flags & 2 != 0, grant_flags & 4 != 0, grant_flags & 8 != 0
+        stored.control = serial.ReadString(&payload)
+        stored.lend = serial.ReadString(&payload)
+        stored.share = serial.ReadString(&payload)
+        stored.member = serial.ReadString(&payload)
+        stored.embed_allow = min(serial.ReadU8(&payload), u8(max(ai.EmbedAllow)))
+        stored.embed_scope = min(serial.ReadU8(&payload), u8(max(ai.EmbedScope)))
+        stored.listen = min(serial.ReadU8(&payload), u8(max(ai.ListenMode)))
+    }
     return stored, serial.ReaderOk(&payload) && stored.role <= 2
 }
 
@@ -142,6 +173,10 @@ StoredLoad :: proc(allocator := context.allocator) -> (stored: Stored, ok: bool)
     stored.agent_command = strings.clone(stored.agent_command, allocator)
     stored.agent_model = strings.clone(stored.agent_model, allocator)
     stored.password = strings.clone(stored.password, allocator)
+    stored.control = strings.clone(stored.control, allocator)
+    stored.lend = strings.clone(stored.lend, allocator)
+    stored.share = strings.clone(stored.share, allocator)
+    stored.member = strings.clone(stored.member, allocator)
     for i in 0 ..< stored.group_count {
         stored.groups[i] = strings.clone(stored.groups[i], allocator)
     }
@@ -157,7 +192,7 @@ StoredSave :: proc(stored: Stored) -> bool {
     if !os.exists(folder) && os.make_directory_all(folder) != nil {
         return false
     }
-    buffer: [4096]byte
+    buffer: [8192]byte
     bytes: []byte = StoredBytes(stored, buffer[:])
     if bytes == nil {
         return false
@@ -221,7 +256,8 @@ SettingsFolderTest :: proc(t: ^testing.T) {
 @(test)
 StoredTest :: proc(t: ^testing.T) {
     buffer: [1024]byte
-    bytes: []byte = StoredBytes({agent_choice = 4, agent_command = "my-agent", agent_model = "m-1", name = "alice", group = "team", role = 1, lan = true, relay = true, verbose = true, groups = {"team", "lab", "", "", "", "", "", ""}, group_count = 2}, buffer[:])
+    bytes: []byte = StoredBytes({agent_choice = 4, agent_command = "my-agent", agent_model = "m-1", name = "alice", group = "team", role = 1, lan = true, relay = true, verbose = true, groups = {"team", "lab", "", "", "", "", "", ""}, group_count = 2,
+        grants = true, control = "bob", lend = "carol", share = "dave", member = "erin", embed_allow = 2, embed_scope = 1, listen = 1, agent_all = true, prompts_off = true}, buffer[:])
     testing.expect(t, bytes != nil)
     stored, ok := StoredFrom(bytes)
     testing.expect(t, ok)
@@ -232,6 +268,8 @@ StoredTest :: proc(t: ^testing.T) {
     testing.expect_value(t, stored.group_count, 2)
     testing.expect_value(t, stored.groups[1], "lab")
     testing.expect(t, stored.agent_choice == 4 && stored.agent_command == "my-agent" && stored.agent_model == "m-1")
+    testing.expect(t, stored.grants && stored.control == "bob" && stored.lend == "carol" && stored.share == "dave" && stored.member == "erin")
+    testing.expect(t, stored.embed_allow == 2 && stored.embed_scope == 1 && stored.listen == 1 && stored.agent_all && !stored.others_start && stored.prompts_off)
     // a changed byte, and a file that is cut
     damaged: [1024]byte
     copy(damaged[:], bytes)

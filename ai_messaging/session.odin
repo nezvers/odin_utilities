@@ -71,6 +71,7 @@ SessionConfig :: struct {
     watch: bool,                         // a person watches a screen: a lender is asked what its agent does (embed.odin)
     agent_dir: string,                   // its working folder: the only place it can send files from (made when needed)
     allow_remote: bool,                  // requests from other members are done without asking this person
+    prompts_open: bool,                  // other members may send prompts to the agent of this session (ask.odin); tool/amsg turns it on
     listen: ListenMode,
     excludes: []string,                  // names left out when the agent sends a folder
     program: string,                     // path of this program, for the MCP bridge ("" = the running executable)
@@ -81,6 +82,7 @@ SessionConfig :: struct {
     prompts: ^Prompts,                   // the person's own prompts (prompts.odin), copied; nil = none
     // embed.odin: an agent of another device that works here, lending one, and the owner password
     embed_allow: EmbedAllow,             // what a borrowed agent may do here without asking
+    embed_scope: EmbedScope,             // what it may reach here at all (--device)
     embed_dir: string,                   // the folder it works in ("" = the current one)
     lend_names: string,                  // members that are lent an agent without a question ("bob,carol")
     share_names: string,                 // members that may see and type to your agent whenever they ask (share.odin)
@@ -135,6 +137,7 @@ Session :: struct {
     prompts: Prompts,                    // texts of the person put in front of what happens (prompts.odin)
     embed: Embed,
     share: Share,                        // who sees your agent, and whose you joined (share.odin)
+    ask: Ask,                            // prompts of other members for this session, and ours for theirs (ask.odin)
     agent: Agent,
     thought: [THOUGHT_MAX]byte,          // the summary of what an agent (own, lent or borrowed) thinks now: for a screen, the end is kept
     thought_length: int,
@@ -343,8 +346,9 @@ InboxTake :: proc(s: ^Session) -> string {
 
 // ---------------------------------------------------------------------------------------------------------------- starting and ending the agent
 
-// "@all" as a word of its own: everybody, their agents too.
-SessionMentionsAll :: proc(text: string) -> bool {
+// "@all-agents" as a word of its own: every agent of the group. Only this wakes agents that were not named; "@all" is for the people. A person's one is
+// passed to an agent that runs in its owner's session (not a lent one).
+SessionMentionsAllAgents :: proc(text: string) -> bool {
     rest: string = text
     for {
         at: int = strings.index_byte(rest, '@')
@@ -352,11 +356,11 @@ SessionMentionsAll :: proc(text: string) -> bool {
             return false
         }
         rest = rest[at + 1:]
-        if len(rest) >= 3 && strings.equal_fold(rest[:3], "all") {
-            if len(rest) == 3 {
+        if len(rest) >= len("all-agents") && strings.equal_fold(rest[:len("all-agents")], "all-agents") {
+            if len(rest) == len("all-agents") {
                 return true
             }
-            switch rest[3] {
+            switch rest[len("all-agents")] {
             case 'a' ..= 'z', 'A' ..= 'Z', '0' ..= '9', '-', '_':
             case:
                 return true
@@ -378,7 +382,7 @@ SessionPrompt :: proc(s: ^Session, model: string) -> string {
     listen: string
     switch s.config.listen {
     case .MENTIONS:
-        listen = fmt.tprintf("Messages from other members reach you only when they name you (\"@%s-agent\", or a person writes \"@all\"); everything else waits in the inbox, read it with the inbox tool when it helps.", name)
+        listen = fmt.tprintf("Messages from other members reach you only when they name you (\"@%s-agent\", or a person writes \"@all-agents\", unless your agent is lent); everything else waits in the inbox, read it with the inbox tool when it helps.", name)
     case .ALL:
         listen = "Every message of the channel is passed to you as it arrives."
     case .NONE:
@@ -673,6 +677,7 @@ SessionDismiss :: proc(s: ^Session, now_ms: i64) -> (message: string, ok: bool) 
     MessengerSendAgentStatus(s.m, ALL, false, "", "dismissed", now_ms)
     ShareForget(s)
     ShareShow(s, .INFO, "the agent was dismissed")
+    AskAbort(s, "the agent was dismissed")
     return "your agent was dismissed", true
 }
 
@@ -808,6 +813,7 @@ SessionOnEvent :: proc(s: ^Session, event: ^Event, now_ms: i64) {
     #partial switch event.kind {
     case .CONNECTED:
         ShareOnConnected(s)
+        AskOnConnected(s)
     case .MEMBER_JOINED:
         ShareOnJoin(s, event.member, text)
         InboxAdd(s, fmt.tprintf("* %s joined the channel", text))
@@ -822,6 +828,7 @@ SessionOnEvent :: proc(s: ^Session, event: ^Event, now_ms: i64) {
         InboxAdd(s, fmt.tprintf("* %s left the channel", text))
         RemoteOnLeft(s, event.member)
         ShareOnLeft(s, event.member)
+        AskOnLeft(s, event.member)
         EmbedOnLeft(s, event.member, now_ms)
         SessionPromptEvent(s, .LEAVE, fmt.tprintf("[left] %s left the channel", text), text)
         if int(event.member) < MAX_MEMBERS {
@@ -844,9 +851,13 @@ SessionOnEvent :: proc(s: ^Session, event: ^Event, now_ms: i64) {
         remote: bool = int(event.member) < MAX_MEMBERS && s.remote.allowed[event.member] && event.to != ALL
         line: string = fmt.tprintf("[remote %s] %s", who, text) if remote else fmt.tprintf("[%s %s] %s", scope, who, text)
         InboxAdd(s, line)
+        if s.embed.lend == .ACTIVE && !event.agent && SessionMentions(text, MessengerName(s.m, MessengerSelf(s.m))) {
+            // the one place a lent agent hears the channel: a borrower's line that names it (a person's, never an agent's), as that member's turn
+            EmbedLendMention(s, event.member, text, now_ms)
+        }
         if AgentRunning(&s.agent) && s.embed.lend != .ACTIVE && (remote || s.config.listen != .NONE) {
             if remote || s.config.listen == .ALL || SessionMentions(text, MessengerName(s.m, MessengerSelf(s.m))) ||
-                !event.agent && SessionMentionsAll(text) {       // only a person wakes every agent: agents would answer each other on and on
+                !event.agent && SessionMentionsAllAgents(text) {       // only a person wakes every agent: agents would answer each other on and on
                 // it has this one: counts as read when everything before it was read too (else the inbox shows it again, harmlessly)
                 passed: string = SessionPrompted(s, line, name, .REMOTE) if remote else SessionPrompted(s, line, name, .MESSAGE, .GROUP if event.to == ALL else .PRIVATE)
                 if SessionToAgent(s, passed) && s.inbox_read == s.inbox_total - 1 {
@@ -1123,6 +1134,7 @@ SessionWatcherRemove :: proc(s: ^Session, member: u8) {
 // SessionUpdate fires the report when it has passed without a new message.
 @(private)
 SessionTurnEnded :: proc(s: ^Session, event: ^AgentEvent, now_ms: i64) {
+    AskTurnEnd(s, event.is_error)                                  // whoever prompted this session is told that it is over
     if !s.intro_done {
         s.intro_done = true                                        // its answer to the introduction is not a report
         s.turn_text_length = 0
@@ -1306,6 +1318,7 @@ SessionUpdate :: proc(s: ^Session, now_ms: i64) {
     RemoteUpdate(s, now_ms)
     EmbedUpdate(s, now_ms)
     ShareStatus(s, now_ms)
+    AskPump(s, now_ms)
     LogTick(&s.log, now_ms)
     PermissionUpdate(s, now_ms)
     // what the agent's tools ask for
@@ -1313,6 +1326,10 @@ SessionUpdate :: proc(s: ^Session, now_ms: i64) {
     for ControlPoll(&s.control, &request) {
         if s.embed.lend == .ACTIVE && (request.command == "shell" || request.command == "read" || request.command == "write" || request.command == "edit" || request.command == "list" || request.command == "search") {
             EmbedTool(s, &request, now_ms)               // answered when the borrower's result comes
+            continue
+        }
+        if request.command == "device" && s.embed.lend == .ACTIVE {
+            ControlReply(&request, EmbedTargetSet(s, request.args))
             continue
         }
         if request.command == "approve" && s.embed.lend == .NONE {
@@ -1442,6 +1459,8 @@ SessionUpdate :: proc(s: ^Session, now_ms: i64) {
             if s.embed.lend == .ACTIVE {
                 // the borrower sees what the turn cost too: after a NUL, "input output cache_read cache_write cost"
                 EmbedPost(s, s.embed.guest, .DONE, 2 if event.interrupted else 1 if event.is_error else 0, fmt.tprintf("%s\x00%d %d %d %d %.6f", text, event.usage.input, event.usage.output, event.usage.cache_read, event.usage.cache_write, event.cost))
+                EmbedAnswerSender(s, text)
+                EmbedNextTurn(s, now_ms)
             } else {
                 SessionTurnEnded(s, &event, now_ms)
             }
@@ -1452,7 +1471,13 @@ SessionUpdate :: proc(s: ^Session, now_ms: i64) {
             lent: bool = s.embed.lend == .ACTIVE
             refused_thoughts: bool
             if s.embed.lend == .ACTIVE {
-                EmbedPost(s, s.embed.guest, .END, 0, "the agent process ended")
+                for member in 0 ..< MAX_MEMBERS {
+                    if s.embed.guests[member].active {
+                        EmbedPost(s, u8(member), .END, 0, "the agent process ended")
+                    }
+                }
+                s.embed.guests = {}
+                EmbedTurnsClear(&s.embed)
                 s.embed.lend = .NONE
                 if s.embed.held {
                     s.embed.held = false
@@ -1462,6 +1487,7 @@ SessionUpdate :: proc(s: ^Session, now_ms: i64) {
             SessionNote(s, .INFO, "your agent ended (see --spawn to start one again)")
             if !lent {
                 ShareShow(s, .INFO, "the agent ended")
+                AskAbort(s, "the agent ended")
             }
             if s.folder != "" {
                 log_text, log_error := os.read_entire_file(fmt.tprintf("%s/agent.log", s.folder), context.temp_allocator)
@@ -1668,8 +1694,8 @@ SessionMentionTest :: proc(t: ^testing.T) {
     testing.expect(t, !SessionMentions("hello alice", "alice"))
     testing.expect(t, !SessionMentions("@bob-agent hi", "alice"))
     testing.expect(t, !SessionMentions("@alice agent", "alice"))
-    testing.expect(t, SessionMentionsAll("@all stop") && SessionMentionsAll("hi @ALL, look") && SessionMentionsAll("mail@x @all"))
-    testing.expect(t, !SessionMentionsAll("@allison hi") && !SessionMentionsAll("all of you") && !SessionMentionsAll("@al"))
+    testing.expect(t, SessionMentionsAllAgents("@all-agents stop") && SessionMentionsAllAgents("hi @ALL-Agents, look") && SessionMentionsAllAgents("mail@x @all-agents"))
+    testing.expect(t, !SessionMentionsAllAgents("@all stop") && !SessionMentionsAllAgents("@all-agentsx hi") && !SessionMentionsAllAgents("all-agents of you") && !SessionMentionsAllAgents("@al"))
 }
 
 // The stand-in for Claude Code (tool/fakeagent), built once for the tests that start an agent. The tests run from the odin_utilities folder.
@@ -1915,6 +1941,14 @@ SessionTest :: proc(t: ^testing.T) {
         return NoteHas(nodes[0], "echo: [group bob] @Alice-Agent are you there")
     }))
     testing.expect(t, !NoteHas(alice, "echo: [group bob] plain chatter"))
+    // "@all" is for the people: it does not wake the agent. A person's "@all-agents" reaches the agent that runs here (not a lent one); the messages
+    // arrive in order, so when the second one is there the first one has been judged
+    testing.expect(t, MessengerSendText(bob.m, ALL, "@all say hi", p2p.LinkNow()))
+    testing.expect(t, MessengerSendText(bob.m, ALL, "@all-agents say hello", p2p.LinkNow()))
+    testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
+        return NoteHas(nodes[0], "echo: [group bob] @all-agents say hello")
+    }))
+    testing.expect(t, !NoteHas(alice, "echo: [group bob] @all say hi"))
     testing.expect(t, SessionLine(alice.session, "inbox", p2p.LinkNow()))
     testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
         return NoteHas(nodes[0], "door inbox:")

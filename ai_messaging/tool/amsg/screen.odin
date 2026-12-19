@@ -588,6 +588,7 @@ ScreenFrame :: proc(m: ^ai.Messenger) {
     ui: ^widgets.Ui = &scr.ui
     tui.TuiPoll(t, 5)
     widgets.UiBegin(ui)
+    TourKeys()
     for event in ui.events {
         if key, is_key := event.(tui.Key); is_key && key.code == .CHARACTER && .CTRL in key.modifiers {
             switch key.character {
@@ -658,6 +659,16 @@ ScreenFrame :: proc(m: ^ai.Messenger) {
     if !scr.settings_open {
         widgets.UiFocus(ui, &scr.input)
     }
+    TourMark(.LOG, log_area)
+    TourMark(.STATUS, status)
+    if input_area.height > 0 {
+        marked: tui.Rect = input_area
+        if PopupVisible() {
+            marked.y -= POPUP_ROWS_MAX + 1
+            marked.height += POPUP_ROWS_MAX + 1
+        }
+        TourMark(.INPUT, marked)
+    }
 
     tui.TuiFill(t, separator, '─', ui.theme.muted)
     if under.height > 0 {
@@ -686,13 +697,14 @@ ScreenFrame :: proc(m: ^ai.Messenger) {
         ScreenPopup(input_area)
     }
     widgets.UiEnd(ui)
+    TourDraw()
     tui.TuiPresent(t)
 }
 
 // True while an agent works on an answer: your own, the one lent to another device, or the one borrowed from it. Keeps the time it began.
 @(private = "file")
 ScreenBusy :: proc() -> bool {
-    busy: bool = ai.AgentBusy(&session.agent) || (session.embed.borrow == .ACTIVE && session.embed.working) || (session.share.view == .ACTIVE && session.share.working)
+    busy: bool = ai.AgentBusy(&session.agent) || (session.embed.borrow == .ACTIVE && session.embed.working) || (session.share.view == .ACTIVE || ai.AskWatching(session)) && session.share.working
     if busy && !scr.busy {
         scr.busy_since = time.tick_now()
     }
@@ -749,12 +761,13 @@ ScreenActivity :: proc(area: tui.Rect) {
     elapsed: time.Duration = time.tick_since(scr.busy_since)
     activity: ai.AgentActivity = .THINKING
     tokens: i64
-    if session.embed.borrow != .ACTIVE && session.share.view != .ACTIVE {
+    prompted: bool = ai.AskWatching(session) && session.share.working          // a prompt of ours works in another member's session
+    if session.embed.borrow != .ACTIVE && session.share.view != .ACTIVE && !prompted {
         activity = sync.atomic_load(&session.agent.activity)
         tokens = sync.atomic_load(&session.agent.thinking_tokens)
     } else {
         // a borrowed or joined agent runs on the other device, which says (an older one does not: then the text that comes shows that it writes)
-        if session.share.view == .ACTIVE {
+        if session.share.view == .ACTIVE || prompted {
             activity, tokens = session.share.activity, session.share.thinking_tokens
         } else {
             activity, tokens = session.embed.activity, session.embed.thinking_tokens
@@ -1204,6 +1217,7 @@ ScreenSubmit :: proc(text: string) {
     if text == "" {
         return
     }
+    TourSubmitted(text)
     if widgets.LogCount(&scr.log) > 0 {
         widgets.LogAppend(&scr.log, "")                  // an empty line sets what was typed apart from what came before
     }
@@ -1307,12 +1321,17 @@ SettingsState :: struct {
     filled: bool,                                        // the fields hold what was filled in (`source` says from what)
     source: u64,
     buttons: [4]widgets.ButtonState,
+    warn_open: bool,                                     // the popup "no password on the group" is shown instead of the page
+    warn_buttons: [2]widgets.ButtonState,
+    warned: bool,                                        // the person chose to connect anyway: the next apply does not ask again
+    apply_again: bool,                                   // applies on the next frame (the answer of the popup)
     // the second page: what other members may do with this device and its agent
     page: int,
     control, lend, share: widgets.TextInputState,
     control_text, lend_text, share_text: [SETTINGS_TEXT]u8,
-    embed_allow, listen: widgets.SelectState,
+    embed_allow, embed_scope, listen: widgets.SelectState,
     agent_all, others_start: bool,
+    others_prompt: bool,                                 // other members may send prompts to my agent (ask.odin)
     // the third page: which agent to start, with what freedom, and where
     agent_choice: int,                                   // AGENT_CHOICES: 0 default model, 1..3 Claude Code models, 4 a custom agent
     agent_menu, allow_menu: widgets.MenuState,
@@ -1358,11 +1377,13 @@ ALLOW_MENU := []widgets.MenuItem{
 AgentPick :: struct {
     choice: int,
     command, model: string,
+    member: string,                                      // the member field of the agent page
 }
 
 agent_pick: AgentPick
 agent_command_start: string                              // the program the session started with: what a model of Claude Code goes back to
 @(rodata)
+SETTINGS_SCOPE := []string{"Default: asks outside the folder", "None: no agent here", "Folder only, outside refused", "Whole device is the folder"}
 SETTINGS_EMBED := []string{"Ask before everything", "Reading is free, the rest asks", "Reading and editing files is free", "Everything is free"}
 @(rodata)
 SETTINGS_LISTEN := []string{"Only what names it", "Every message of the group", "Nothing is pushed to it"}
@@ -1374,7 +1395,7 @@ SettingsSource :: proc() -> u64 {
     fmt.sbprint(&text, current.name, current.channel, current.password, current.role, current.lan, current.use_stun, relay_wanted, current.auto_accept, auto_reconnect, verbose,
         remembered_group, agent_pick.choice, agent_pick.command, agent_pick.model, sep = "\x00")
     if session != nil {
-        fmt.sbprint(&text, ai.RemoteNames(session), ai.EmbedLendNames(session), session.embed.allow, session.config.listen, session.config.agent_allow_all, session.config.allow_remote, sep = "\x00")
+        fmt.sbprint(&text, ai.RemoteNames(session), ai.EmbedLendNames(session), session.embed.allow, session.config.listen, session.config.agent_allow_all, session.config.allow_remote, session.config.prompts_open, session.embed.scope, ai.ShareNames(session), sep = "\x00")
     }
     return hash.fnv64a(text.buf[:])
 }
@@ -1390,6 +1411,7 @@ SettingsOpen :: proc() {
         return
     }
     s.filled, s.source = true, source
+    member_kept: string = strings.clone(widgets.TextInputText(&s.member), context.temp_allocator)    // what was typed there stays
     widgets.TextInputInit(&s.name, s.name_text[:])
     widgets.TextInputInit(&s.group, s.group_text[:])
     widgets.TextInputInit(&s.password, s.password_text[:])
@@ -1408,19 +1430,22 @@ SettingsOpen :: proc() {
     widgets.TextInputInit(&s.control, s.control_text[:])
     widgets.TextInputInit(&s.lend, s.lend_text[:])
     widgets.TextInputInit(&s.share, s.share_text[:])
-    s.embed_allow, s.listen = {}, {}
-    s.agent_all, s.others_start = false, false
+    s.embed_allow, s.embed_scope, s.listen = {}, {}, {}
+    s.agent_all, s.others_start, s.others_prompt = false, false, true
     if session != nil {
         widgets.TextInputSet(&s.control, ai.RemoteNames(session))
         widgets.TextInputSet(&s.lend, ai.EmbedLendNames(session))
         widgets.TextInputSet(&s.share, ai.ShareNames(session))
         s.embed_allow.selected = int(session.embed.allow)
+        s.embed_scope.selected = int(session.embed.scope)
         s.listen.selected = int(session.config.listen)
         s.agent_all, s.others_start = session.config.agent_allow_all, session.config.allow_remote
+        s.others_prompt = session.config.prompts_open
     }
     widgets.TextInputInit(&s.agent_command, s.agent_command_text[:])
     widgets.TextInputInit(&s.agent_model, s.agent_model_text[:])
     widgets.TextInputInit(&s.member, s.member_text[:])
+    widgets.TextInputSet(&s.member, member_kept if member_kept != "" else agent_pick.member)
     s.agent_choice = clamp(agent_pick.choice, 0, len(AGENT_CHOICES) - 1)
     widgets.TextInputSet(&s.agent_command, agent_pick.command)
     widgets.TextInputSet(&s.agent_model, agent_pick.model)
@@ -1459,6 +1484,9 @@ SettingsApply :: proc() -> bool {
     if name == "" || strings.contains_any(name, " \t") {
         return reject(s, "the name is one word")
     }
+    if problem := ai.NameProblem(name); problem != "" {
+        return reject(s, problem)
+    }
     if strings.contains_any(group, " \t") {
         return reject(s, "the group is one word (or empty: no group)")
     }
@@ -1468,6 +1496,13 @@ SettingsApply :: proc() -> bool {
     if (control != "" || lend != "" || share != "") && password == "" {
         // a name alone proves nothing: the password of the group is what keeps a stranger from taking it
         return reject(s, "control, lend and share need a password on the group")
+    }
+    // after the checks above, so that a refusal says what is wrong first; the popup is the answer to the last thing that could stop the person
+    if s.warned {
+        s.warned = false
+    } else if SettingsNeedsPasswordWarning() {
+        s.warn_open = true
+        return false
     }
     role: ai.Role = SETTINGS_ROLE_VALUES[clamp(s.role.selected, 0, len(SETTINGS_ROLE_VALUES) - 1)]
     changed: bool = name != current.name || group != current.channel || password != current.password || role != current.role ||
@@ -1503,15 +1538,26 @@ SettingsApply :: proc() -> bool {
         if share != ai.ShareNames(session) {
             ai.ShareNamesSet(session, share)
         }
+        scope: ai.EmbedScope = ai.EmbedScope(clamp(s.embed_scope.selected, 0, int(max(ai.EmbedScope))))
+        if scope == .FOLDER && session.embed.scope != .FOLDER {
+            s.embed_allow.selected = int(ai.EmbedAllow.ASK)     // choosing folder scope pairs it with asking
+        }
         session.embed.allow = ai.EmbedAllow(clamp(s.embed_allow.selected, 0, int(max(ai.EmbedAllow))))
+        session.embed.scope = scope
         session.config.listen = ai.ListenMode(clamp(s.listen.selected, 0, int(max(ai.ListenMode))))
         session.config.agent_allow_all, session.config.allow_remote = s.agent_all, s.others_start
+        session.config.prompts_open = s.others_prompt
     }
     AgentPickRemember()
     stored: Stored = {
         name = name, group = group, role = u8(role), lan = s.lan, stun = s.stun, relay = s.relay, accept = s.accept, rejoin = s.rejoin, verbose = s.verbose,
         agent_choice = u8(agent_pick.choice), agent_command = agent_pick.command, agent_model = agent_pick.model,
         password = StoredPassword(password),
+        // the page "Agents and control" as it is left: used again when the program starts with no arguments
+        grants = true, control = control, lend = lend, share = share, member = agent_pick.member,
+        embed_allow = u8(clamp(s.embed_allow.selected, 0, int(max(ai.EmbedAllow)))), embed_scope = u8(clamp(s.embed_scope.selected, 0, int(max(ai.EmbedScope)))),
+        listen = u8(clamp(s.listen.selected, 0, int(max(ai.ListenMode)))),
+        agent_all = s.agent_all, others_start = s.others_start, prompts_off = !s.others_prompt,
     }
     for known in channels_seen {
         if known != "" && stored.group_count < GROUPS_KEPT {
@@ -1536,7 +1582,38 @@ AgentPickRemember :: proc() {
     agent_pick = {
         choice = s.agent_choice, command = strings.clone(strings.trim_space(widgets.TextInputText(&s.agent_command))),
         model = strings.clone(strings.trim_space(widgets.TextInputText(&s.agent_model))),
+        member = strings.clone(strings.trim_space(widgets.TextInputText(&s.member))),
     }
+}
+
+// What the page holds goes into the settings file when it is left without Apply (Cancel, Escape, a start button): the last entered values come back
+// at the next start. Nothing is applied to the session; a name or group that is not valid stays as the file had it.
+@(private = "file")
+SettingsDraftSave :: proc() {
+    s: ^SettingsState = &scr.settings
+    if !s.filled {
+        return
+    }
+    AgentPickRemember()
+    stored, _ := StoredLoad(context.temp_allocator)
+    name: string = strings.trim_space(widgets.TextInputText(&s.name))
+    group: string = strings.trim_space(widgets.TextInputText(&s.group))
+    if name != "" && !strings.contains_any(name, " \t") && !strings.contains_any(group, " \t") {
+        password: string = widgets.TextInputText(&s.password)
+        stored.name, stored.group, stored.password = name, group, StoredPassword(password)
+        stored.role = u8(SETTINGS_ROLE_VALUES[clamp(s.role.selected, 0, len(SETTINGS_ROLE_VALUES) - 1)])
+        stored.lan, stored.stun, stored.relay, stored.accept, stored.rejoin, stored.verbose = s.lan, s.stun, s.relay, s.accept, s.rejoin, s.verbose
+    }
+    stored.agent_choice, stored.agent_command, stored.agent_model, stored.member = u8(agent_pick.choice), agent_pick.command, agent_pick.model, agent_pick.member
+    stored.grants = true
+    stored.control = strings.trim_space(widgets.TextInputText(&s.control))
+    stored.lend = strings.trim_space(widgets.TextInputText(&s.lend))
+    stored.share = strings.trim_space(widgets.TextInputText(&s.share))
+    stored.embed_allow = u8(clamp(s.embed_allow.selected, 0, int(max(ai.EmbedAllow))))
+    stored.embed_scope = u8(clamp(s.embed_scope.selected, 0, int(max(ai.EmbedScope))))
+    stored.listen = u8(clamp(s.listen.selected, 0, int(max(ai.ListenMode))))
+    stored.agent_all, stored.others_start, stored.prompts_off = s.agent_all, s.others_start, !s.others_prompt
+    StoredSave(stored)
 }
 
 // The model word that --spawn and --embed take for the choice of the page ("" = the default one), and false with `message` filled when the
@@ -1607,7 +1684,7 @@ AgentStart :: proc(target: int) {
     if !usable {
         return
     }
-    AgentPickRemember()
+    SettingsDraftSave()
     session.config.agent_allow_all, session.config.allow_remote = s.agent_all, s.others_start
     session.embed.allow = ai.EmbedAllow(clamp(s.embed_allow.selected, 0, int(max(ai.EmbedAllow))))
     switch target {
@@ -1649,8 +1726,9 @@ SettingsLaunch :: proc() -> ai.Launch {
     l.session.lend_names = strings.trim_space(widgets.TextInputText(&s.lend))
     l.session.share_names = strings.trim_space(widgets.TextInputText(&s.share))
     l.session.embed_allow = ai.EmbedAllow(clamp(s.embed_allow.selected, 0, int(max(ai.EmbedAllow))))
+    l.session.embed_scope = ai.EmbedScope(clamp(s.embed_scope.selected, 0, int(max(ai.EmbedScope))))
     l.session.listen = ai.ListenMode(clamp(s.listen.selected, 0, int(max(ai.ListenMode))))
-    l.session.agent_allow_all, l.session.allow_remote = s.agent_all, s.others_start
+    l.session.agent_allow_all, l.session.allow_remote, l.session.prompts_open = s.agent_all, s.others_start, s.others_prompt
     if s.agent_choice < len(AGENT_MODEL_IDS) {
         l.session.agent_model = AGENT_MODEL_IDS[s.agent_choice]
         l.session.agent_command = agent_command_start if agent_command_start != "" else l.session.agent_command
@@ -1729,15 +1807,24 @@ ScreenSettings :: proc(screen: tui.Rect) {
     width: int = clamp(screen.width - 2, 30, 74)
     height: int = clamp(screen.height - 2, 8, 20)
     area: tui.Rect = {screen.x + (screen.width - width) / 2, screen.y + (screen.height - height) / 2, width, height}
+    if s.warn_open {
+        SettingsWarning(ui, screen)
+        return
+    }
     inner: tui.Rect = widgets.Modal(ui, area, &scr.settings_open, "amsg settings")
+    if !scr.settings_open {
+        SettingsDraftSave()                              // Escape closed it
+    }
     label_width: int = 11
     field_x: int = inner.x + label_width
     field_width: int = max(inner.width - label_width, 4)
-    apply: bool
+    apply: bool = s.apply_again
+    s.apply_again = false
     row :: proc(inner: tui.Rect, y: int, label: string) {
         widgets.TextDraw(&scr.terminal, inner.x, y, label, scr.ui.theme.muted, 10)
     }
     widgets.Tabs(ui, {inner.x, inner.y, inner.width, 1}, SETTINGS_PAGES, &s.page)
+    TourMark(.SETTINGS_TABS, {inner.x, inner.y, inner.width, 1})
     y: int = inner.y + 2
     order: [20]rawptr
     count: int
@@ -1749,6 +1836,7 @@ ScreenSettings :: proc(screen: tui.Rect) {
         apply ||= s.name.submitted
         y += 1
         row(inner, y, "Group")
+        TourMark(.SETTINGS_GROUP, {inner.x, y, inner.width, 2})      // group and password
         widgets.TextInput(ui, {field_x, y, field_width, 1}, &s.group, {placeholder = "the name of the group to join"})
         SettingsMembers(&s.group, false, ChannelsSeen())     // the groups of earlier runs and of this one
         apply ||= s.group.submitted
@@ -1758,6 +1846,7 @@ ScreenSettings :: proc(screen: tui.Rect) {
         apply ||= s.password.submitted
         y += 1
         row(inner, y, "Role")
+        TourMark(.SETTINGS_ROLE, {inner.x, y, inner.width, 1})
         widgets.Select(ui, {field_x, y, field_width, 1}, SETTINGS_ROLES, &s.role)
         y += 2
         checks: [6]struct {
@@ -1767,6 +1856,7 @@ ScreenSettings :: proc(screen: tui.Rect) {
             {"Find others on this network", &s.lan}, {"Put the public address in the code", &s.stun}, {"Find others over the internet (a free relay)", &s.relay},
             {"Accept files without asking", &s.accept}, {"Join again by itself when the host is lost", &s.rejoin}, {"Show everything that happens", &s.verbose},
         }
+        TourMark(.SETTINGS_CHECKS, {inner.x, y, inner.width, len(checks)})
         for check in checks {
             widgets.Checkbox(ui, {inner.x, y, inner.width, 1}, check.label, check.value)
             y += 1
@@ -1779,6 +1869,7 @@ ScreenSettings :: proc(screen: tui.Rect) {
         widgets.TextDraw(&scr.terminal, inner.x, y, "Which agent to start, how free it is, and where it runs.", ui.theme.muted, inner.width)
         y += 2
         row(inner, y, "Agent")
+        TourMark(.SETTINGS_AGENT, {inner.x, y, inner.width, 1})
         pick: tui.Rect = {field_x, y, field_width, 1}
         if widgets.Button(ui, pick, fmt.tprintf("%s ▾", AGENT_CHOICES[clamp(s.agent_choice, 0, len(AGENT_CHOICES) - 1)]), &s.agent_pick_button) {
             widgets.MenuContextOpen(&s.agent_menu, pick.x, pick.y + 1)
@@ -1800,6 +1891,7 @@ ScreenSettings :: proc(screen: tui.Rect) {
             count += 2
         }
         row(inner, y, "Allow")
+        TourMark(.SETTINGS_ALLOW, {inner.x, y, inner.width, 1})
         allow: tui.Rect = {field_x, y, field_width, 1}
         if widgets.Button(ui, allow, AllowSummary(), &s.allow_pick_button) {
             widgets.MenuContextOpen(&s.allow_menu, allow.x, allow.y + 1)
@@ -1817,6 +1909,7 @@ ScreenSettings :: proc(screen: tui.Rect) {
         order[count] = &s.member
         count += 1
         spawn_labels: [4]string = {" Start here ", " Ask member ", " Borrow ", " Join "}
+        TourMark(.SETTINGS_SPAWN, {inner.x, y, inner.width, 1})
         x: int = inner.x
         for label, index in spawn_labels {
             button_width: int = len(label) + 2
@@ -1832,6 +1925,7 @@ ScreenSettings :: proc(screen: tui.Rect) {
         widgets.TextDraw(&scr.terminal, inner.x, y + 1, "borrow: theirs works on this device  |  join: see theirs and type to it", ui.theme.muted, inner.width)
     } else {
         row(inner, y, "Control")
+        TourMark(.SETTINGS_CONTROL, {inner.x, y, inner.width, 3})
         widgets.TextInput(ui, {field_x, y, field_width, 1}, &s.control, {placeholder = "members who may run commands here"})
         SettingsMembers(&s.control, true, scr.lists.members)
         apply ||= s.control.submitted
@@ -1847,7 +1941,11 @@ ScreenSettings :: proc(screen: tui.Rect) {
         apply ||= s.share.submitted
         y += 1
         row(inner, y, "Borrowed")
+        TourMark(.SETTINGS_BORROWED, {inner.x, y, inner.width, 2})
         widgets.Select(ui, {field_x, y, field_width, 1}, SETTINGS_EMBED, &s.embed_allow)
+        y += 1
+        row(inner, y, "Device")
+        widgets.Select(ui, {field_x, y, field_width, 1}, SETTINGS_SCOPE, &s.embed_scope)
         y += 1
         row(inner, y, "Hears")
         widgets.Select(ui, {field_x, y, field_width, 1}, SETTINGS_LISTEN, &s.listen)
@@ -1855,13 +1953,16 @@ ScreenSettings :: proc(screen: tui.Rect) {
         widgets.Checkbox(ui, {inner.x, y, inner.width, 1}, "My agent's tools run without asking", &s.agent_all)
         y += 1
         widgets.Checkbox(ui, {inner.x, y, inner.width, 1}, "Others start my agent without asking", &s.others_start)
+        y += 1
+        widgets.Checkbox(ui, {inner.x, y, inner.width, 1}, "Others can send prompts to my agent", &s.others_prompt)
         y += 2
-        for id in ([?]rawptr{&s.control, &s.lend, &s.share, &s.embed_allow, &s.listen, &s.agent_all, &s.others_start}) {
+        for id in ([?]rawptr{&s.control, &s.lend, &s.share, &s.embed_allow, &s.embed_scope, &s.listen, &s.agent_all, &s.others_start, &s.others_prompt}) {
             order[count] = id
             count += 1
         }
     }
     y = inner.y + inner.height - 3
+    TourMark(.SETTINGS_BUTTONS, {inner.x, y, inner.width, 1})
     labels: [4]string = {" Connect " if idle else " Apply ", " Leave group ", " Close ", " Copy config "}  // in a group nothing is connected anew unless it has to be
     x: int = inner.x
     for label, index in labels {
@@ -1874,6 +1975,7 @@ ScreenSettings :: proc(screen: tui.Rect) {
                 leave_requested = true
                 scr.settings_open = false
             case 2:
+                SettingsDraftSave()
                 scr.settings_open = false
             case 3:
                 // the line that starts amsg as the page is filled in, without joining anything; it holds the passwords. It goes to the clipboard
@@ -1911,6 +2013,46 @@ ScreenSettings :: proc(screen: tui.Rect) {
     }
 }
 
+// Others may send prompts to the agent of a group, and a group without a password is open to anybody who learns its name: the person is told before
+// joining it like that (only when it matters: connecting, or applying a changed group, password or "others can send prompts").
+@(private = "file")
+SettingsNeedsPasswordWarning :: proc() -> bool {
+    s: ^SettingsState = &scr.settings
+    group: string = strings.trim_space(widgets.TextInputText(&s.group))
+    password: string = widgets.TextInputText(&s.password)
+    if group == "" || password != "" || !s.others_prompt {
+        return false
+    }
+    return idle || group != current.channel || password != current.password || (session != nil && !session.config.prompts_open)
+}
+
+// The popup: Back (also Escape) returns to the page, Connect anyway goes on. It replaces the page while it is open, so nothing under it reacts.
+@(private = "file")
+SettingsWarning :: proc(ui: ^widgets.Ui, screen: tui.Rect) {
+    s: ^SettingsState = &scr.settings
+    width: int = clamp(screen.width - 2, 30, 60)
+    height: int = clamp(screen.height - 2, 9, 11)
+    area: tui.Rect = {screen.x + (screen.width - width) / 2, screen.y + (screen.height - height) / 2, width, height}
+    inner: tui.Rect = widgets.Modal(ui, area, &s.warn_open, "No password on this group")
+    if !s.warn_open {
+        return
+    }
+    widgets.Paragraph(ui, {inner.x, inner.y, inner.width, max(inner.height - 2, 1)},
+        "Anybody who learns the name of the group can join it, and \"Others can send prompts to my agent\" is on: they could give your agent work. Set a password for the group, or switch that setting off.",
+        nil, {wrap = .WORD})
+    y: int = inner.y + inner.height - 1
+    back: string = " Back "
+    anyway: string = " Connect anyway " if idle else " Apply anyway "
+    back_pressed: bool = widgets.Button(ui, {inner.x, y, len(back) + 2, 1}, back, &s.warn_buttons[0])
+    anyway_pressed: bool = widgets.Button(ui, {inner.x + len(back) + 3, y, len(anyway) + 2, 1}, anyway, &s.warn_buttons[1])
+    widgets.UiFocusOrder(ui, {&s.warn_buttons[0], &s.warn_buttons[1]})
+    if back_pressed {
+        s.warn_open = false
+    } else if anyway_pressed {
+        s.warn_open, s.warned, s.apply_again = false, true, true
+    }
+}
+
 ASKS_MAX :: 3
 
 // A request that waits for a yes or a no and does not stop the typing: shown as a row above the typing area, with its buttons. The commands are what
@@ -1940,6 +2082,13 @@ ScreenAsks :: proc(m: ^ai.Messenger, asks: []Ask) -> (count: int) {
         who: string = ai.MessengerName(m, session.pending.member)
         what: string = ai.RequestWhat(who, session.pending.action, string(session.pending.argument[:session.pending.argument_length]))
         asks[count] = {text = fmt.tprintf("%s asks you to %s", who, what), yes_label = "Yes", no_label = "No", yes = "--yes agent", no = "--no agent"}
+        count += 1
+    }
+    if session.embed.join == .ASKING && count < len(asks) {
+        asks[count] = {
+            text = fmt.tprintf("%s asks to borrow your lent agent too (it spends your usage)", ai.MessengerName(m, session.embed.joiner)),
+            yes_label = "Yes", no_label = "No", yes = "--yes agent", no = "--no agent",
+        }
         count += 1
     }
     if session.embed.lend == .ASKING && count < len(asks) {
@@ -2498,6 +2647,65 @@ ScreenModalButtonsTest :: proc(t: ^testing.T) {
     scr.terminal = {}
 }
 
+// A group without a password warns before it is joined (others can prompt the agent): Escape goes back to the page, a password makes the warning go away.
+@(test)
+ScreenSettingsPasswordWarningTest :: proc(t: ^testing.T) {
+    sync.mutex_guard(&scr_lock)
+    @(static)
+    memory: tui.MemoryBackend
+    tui.MemoryBackendInit(&memory, 80, 24)
+    defer tui.MemoryBackendDestroy(&memory)
+    _, ok := tui.TuiInit(&scr.terminal, {
+        backend = tui.TuiMemoryBackend(&memory), options = tui.OPTIONS_DEFAULT,
+        cells = scr.cells[:], output = scr.output[:], events = scr.events[:], paste = scr.paste[:], clusters = scr.clusters[:], links = scr.links[:],
+    })
+    testing.expect(t, ok)
+    widgets.UiInit(&scr.ui, &scr.terminal)
+    folder: string = fmt.tprintf("%s/amsg_screen_warning_test", os.temp_dir(context.temp_allocator) or_else ".")
+    os.remove_all(folder)
+    os.set_env(SETTINGS_OVERRIDE, folder)
+    saved_current, saved_idle, saved_group := current, idle, remembered_group
+    remembered_group = ""
+    defer {
+        remembered_group = saved_group
+        os.unset_env(SETTINGS_OVERRIDE)
+        os.remove_all(folder)
+        current, idle = saved_current, saved_idle
+        reopen_requested = false
+        scr.settings_open = false
+        scr.settings.warn_open, scr.settings.warned = false, false
+        scr.terminal = {}
+    }
+    current = {name = "alice", lan = true, role = .AUTO}
+    idle = true
+    reopen_requested = false
+    SettingsOpen()
+    frame :: proc() {
+        tui.TuiClear(&scr.terminal)
+        widgets.UiBegin(&scr.ui)
+        ScreenSettings(tui.TuiScreenRect(&scr.terminal))
+        widgets.UiEnd(&scr.ui)
+    }
+    frame()
+    for character in "team" {
+        tui.TuiPushEvent(&scr.terminal, tui.Key{code = .CHARACTER, character = character})
+    }
+    tui.TuiPushEvent(&scr.terminal, tui.Key{code = .ENTER})
+    frame()
+    testing.expect(t, scr.settings.warn_open && scr.settings_open && !reopen_requested)
+    frame()
+    tui.TuiPushEvent(&scr.terminal, tui.Key{code = .ESCAPE})
+    frame()
+    frame()
+    testing.expect(t, !scr.settings.warn_open && scr.settings_open && !reopen_requested && current.channel == "")      // Back: nothing was applied
+    // with a password there is nothing to warn about
+    widgets.TextInputSet(&scr.settings.password, "secret")
+    widgets.UiFocus(&scr.ui, &scr.settings.group)
+    tui.TuiPushEvent(&scr.terminal, tui.Key{code = .ENTER})
+    frame()
+    testing.expect(t, !scr.settings.warn_open && !scr.settings_open && reopen_requested && current.channel == "team")
+}
+
 // The settings page: typing a group and pressing Enter applies it and asks for the connection; a bad name is refused and the page stays.
 @(test)
 ScreenSettingsTest :: proc(t: ^testing.T) {
@@ -2547,6 +2755,20 @@ ScreenSettingsTest :: proc(t: ^testing.T) {
         tui.TuiPushEvent(&scr.terminal, tui.Key{code = .CHARACTER, character = character})
     }
     tui.TuiPushEvent(&scr.terminal, tui.Key{code = .ENTER})
+    frame()
+    // a group without a password: the popup asks first, Connect anyway goes on
+    testing.expect(t, scr.settings.warn_open && scr.settings_open && !reopen_requested)
+    frame()
+    for y in 0 ..< 24 {
+        line: string = tui.TuiRowText(&scr.terminal, y, buffer[:])
+        if at := strings.index(line, "Connect anyway"); at >= 0 {
+            x: int = widgets.TextCells(line[:at]) + 1
+            tui.TuiPushEvent(&scr.terminal, tui.Mouse{kind = .PRESS, button = .LEFT, x = x, y = y})
+            tui.TuiPushEvent(&scr.terminal, tui.Mouse{kind = .RELEASE, button = .LEFT, x = x, y = y})
+            break
+        }
+    }
+    frame()
     frame()
     testing.expect_value(t, current.channel, "team")
     testing.expect_value(t, current.name, "alice")
@@ -2824,13 +3046,14 @@ ScreenSettingsSessionTest :: proc(t: ^testing.T) {
     widgets.TextInputSet(&s.share, "erin")
     s.agent_all, s.others_start = true, true
     s.embed_allow.selected, s.listen.selected = int(ai.EmbedAllow.EDIT), int(ai.ListenMode.ALL)
+    s.others_prompt = true
     widgets.UiFocus(&scr.ui, &s.control)
     tui.TuiPushEvent(&scr.terminal, tui.Key{code = .ENTER})
     frame()
     testing.expect(t, scr.settings_open && s.message_length > 0)
     testing.expect_value(t, ai.RemoteNames(session), "old")
     testing.expect_value(t, ai.EmbedLendNames(session), "")
-    testing.expect(t, !session.config.agent_allow_all && !session.config.allow_remote)
+    testing.expect(t, !session.config.agent_allow_all && !session.config.allow_remote && !session.config.prompts_open)
     testing.expect(t, session.embed.allow == .ASK && session.config.listen == .MENTIONS)
     // with the password of the group: everything is taken over
     s.page = 0
@@ -2843,21 +3066,24 @@ ScreenSettingsSessionTest :: proc(t: ^testing.T) {
     testing.expect_value(t, ai.RemoteNames(session), "bob, carol")
     testing.expect_value(t, ai.EmbedLendNames(session), "dave")
     testing.expect_value(t, ai.ShareNames(session), "erin")
-    testing.expect(t, session.config.agent_allow_all && session.config.allow_remote)
+    testing.expect(t, session.config.agent_allow_all && session.config.allow_remote && session.config.prompts_open)
     testing.expect(t, session.embed.allow == .EDIT && session.config.listen == .ALL)
     testing.expect_value(t, current.password, "a long password")
     kept, kept_found := StoredLoad(context.temp_allocator)
     testing.expect(t, kept_found && kept.password == "a long password")
     testing.expect(t, reopen_requested)                  // the password changed: the group is joined again with it
-    // the grants are not written to the settings file
+    // the page "Agents and control" is kept in the settings file too: it is what the program starts with next time
     stored, found := StoredLoad(context.temp_allocator)
-    testing.expect(t, found && stored.name == "me")
+    testing.expect(t, found && stored.name == "me" && stored.grants)
+    testing.expect(t, stored.control == "bob, carol" && stored.lend == "dave" && stored.share == "erin")
+    testing.expect(t, stored.agent_all && stored.others_start && !stored.prompts_off)
+    testing.expect(t, stored.embed_allow == u8(ai.EmbedAllow.EDIT) && stored.listen == u8(ai.ListenMode.ALL))
     // the page shows what the session has when it is opened again, and an empty field takes the names back
     SettingsOpen()
     testing.expect_value(t, widgets.TextInputText(&s.control), "bob, carol")
     testing.expect_value(t, widgets.TextInputText(&s.lend), "dave")
     testing.expect_value(t, widgets.TextInputText(&s.share), "erin")
-    testing.expect(t, s.agent_all && s.others_start && s.embed_allow.selected == int(ai.EmbedAllow.EDIT))
+    testing.expect(t, s.agent_all && s.others_start && s.embed_allow.selected == int(ai.EmbedAllow.EDIT) && s.others_prompt)
     widgets.TextInputSet(&s.control, "")
     widgets.TextInputSet(&s.lend, "")
     widgets.TextInputSet(&s.share, "")
