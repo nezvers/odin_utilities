@@ -23,6 +23,22 @@ PathQuery :: struct {
     max_length:       f32,
     // Godot's simplify_path with its epsilon: points that lie within the epsilon of the line between their neighbours are dropped (0 = off)
     simplify_epsilon: f32,
+    // Room for what each path point is (`PathPoint`), as many as fit in `out`; empty = not asked for (the regions cost a closest point search per point)
+    meta:             []PathPoint,
+}
+
+PathPointKind :: enum u8 {
+    MIDDLE,     // a corner or crossing of the walk
+    START,
+    END,
+    JOINT_FROM, // the game plays the crossing from here ...
+    JOINT_TO,   // ... to here: the next point of the path
+}
+
+PathPoint :: struct {
+    kind:   PathPointKind,
+    joint:  i32, // JOINT_FROM / JOINT_TO: index in `mesh.joints`, else -1
+    region: i32, // the region of the polygon under the point, -1 when none
 }
 
 regionAllowed :: proc(mesh: ^NavMesh, polygon: int, query: PathQuery) -> bool {
@@ -331,19 +347,19 @@ NavMeshPath :: proc(mesh: ^NavMesh, storage: ^PathStorage, from, to: vec3, out: 
         }
         funnel(mesh, storage, segment, count, segment_start, end_point, out, &written, &result)
         // the funnel wrote the end point itself
-        finishPath(&result, out, written, query)
+        finishPath(mesh, &result, out, written, query)
         return result
     }
     emit(out, &written, &result, end_point)
-    finishPath(&result, out, written, query)
+    finishPath(mesh, &result, out, written, query)
     return result
 }
 
 // The options that work on the finished path: simplify, then cut to the maximum length
-finishPath :: proc(result: ^PathResult, out: []vec3, count: int, query: PathQuery) {
+finishPath :: proc(mesh: ^NavMesh, result: ^PathResult, out: []vec3, count: int, query: PathQuery) {
     written: int = count
     if query.simplify_epsilon > 0 && written > 2 {
-        written = simplifyPath(out[:written], query.simplify_epsilon)
+        written = simplifyBetweenJoints(mesh, out[:written], query.simplify_epsilon)
     }
     if query.max_length > 0 {
         walked: f32 = 0
@@ -360,6 +376,67 @@ finishPath :: proc(result: ^PathResult, out: []vec3, count: int, query: PathQuer
     }
     result.count = written
     result.length = pathLength(out[:written])
+    if len(query.meta) > 0 {
+        fillPathMeta(mesh, out[:written], query)
+    }
+}
+
+// The index k of the joint whose `from` and `to` are the points i and i + 1 (a path writes a joint's ends as consecutive points), else -1
+jointLegAt :: proc(mesh: ^NavMesh, points: []vec3, i: int) -> int {
+    if i + 1 >= len(points) {
+        return -1
+    }
+    for k in 0 ..< mesh.joint_count {
+        if mesh.joints[k].from == points[i] && mesh.joints[k].to == points[i + 1] {
+            return k
+        }
+    }
+    return -1
+}
+
+// Simplify each walk between joints on its own: the two points of a joint leg are the game's cue to jump and must stay
+simplifyBetweenJoints :: proc(mesh: ^NavMesh, points: []vec3, epsilon: f32) -> int {
+    if mesh.joint_count == 0 {
+        return simplifyPath(points, epsilon)
+    }
+    written: int = 0
+    start: int = 0
+    for i in 0 ..< len(points) {
+        if jointLegAt(mesh, points, i) < 0 && i != len(points) - 1 {
+            continue
+        }
+        // the stretch start..i (i is a joint's start point or the end): the walk to it
+        kept: int = simplifyPath(points[start:i + 1], epsilon)
+        for k in 0 ..< kept {
+            points[written + k] = points[start + k]
+        }
+        written += kept
+        start = i + 1
+    }
+    return written
+}
+
+fillPathMeta :: proc(mesh: ^NavMesh, points: []vec3, query: PathQuery) {
+    for i in 0 ..< min(len(points), len(query.meta)) {
+        info: PathPoint = {kind = .MIDDLE, joint = -1, region = -1}
+        if i == 0 {
+            info.kind = .START
+        } else if i == len(points) - 1 {
+            info.kind = .END
+        }
+        if k := jointLegAt(mesh, points, i); k >= 0 {
+            info.kind, info.joint = .JOINT_FROM, i32(k)
+        } else if i > 0 {
+            if k = jointLegAt(mesh, points, i - 1); k >= 0 {
+                info.kind, info.joint = .JOINT_TO, i32(k)
+            }
+        }
+        found: ClosestPoint = NavMeshClosestPoint(mesh, points[i], query.layers)
+        if found.polygon != NONE {
+            info.region = mesh.polygons[found.polygon].region
+        }
+        query.meta[i] = info
+    }
 }
 
 // Ramer-Douglas-Peucker in place, no allocation: a range keeps its farthest point when that is farther than epsilon from the line of the range's ends and the two

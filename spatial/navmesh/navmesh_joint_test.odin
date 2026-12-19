@@ -81,3 +81,27 @@ test_a_costly_joint_loses_to_the_long_way_round :: proc(t: ^testing.T) {
     long: PathResult = pathOn(&mesh, {5, 0, 2}, {25, 0, 2}, out[:])
     testing.expect(t, long.length > 25, "the cost sends it round the corridor")
 }
+
+@(test)
+test_path_points_say_what_they_are_and_a_joint_survives_simplify :: proc(t: ^testing.T) {
+    storage, mesh := jointMap()
+    defer NavMeshStorageFree(storage)
+    defs: [1]JointDef = {{start = {10, 0, 5}, end = {20, 4, 5}, bidirectional = true, travel_cost = 1, layers = 1}}
+    NavMeshLinkJoints(&mesh, defs[:])
+    paths: PathStorage = PathStorageMake(mesh.polygon_count)
+    defer PathStorageFree(paths)
+    out: [16]vec3
+    meta: [16]PathPoint
+    // a huge epsilon drops every corner it may: the ends of the jump must stay
+    result: PathResult = NavMeshPath(&mesh, &paths, {5, 0, 5}, {25, 4, 5}, out[:], PathQuery{layers = LAYERS_ALL, simplify_epsilon = 100, meta = meta[:]})
+    testing.expect_value(t, result.status, PathStatus.FOUND)
+    testing.expect_value(t, result.count, 4)
+    kinds: [4]PathPointKind = {.START, .JOINT_FROM, .JOINT_TO, .END}
+    for k in 0 ..< 4 {
+        testing.expect_value(t, meta[k].kind, kinds[k])
+    }
+    testing.expect_value(t, meta[1].joint, meta[2].joint)
+    testing.expect(t, meta[1].joint >= 0 && mesh.joints[meta[1].joint].from == out[1])
+    testing.expect_value(t, meta[0].joint, i32(-1))
+    testing.expect_value(t, meta[0].region, i32(0))
+}
