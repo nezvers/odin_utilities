@@ -6,9 +6,10 @@ package main
 
 import "../../bsatn"
 import sdb "../../module"
+import "../field"
 
-FIELD_WIDTH :: 800.0
-FIELD_HEIGHT :: 600.0
+FIELD_WIDTH :: field.WIDTH
+FIELD_HEIGHT :: field.HEIGHT
 SPEED :: 6.0                // units per tick: 120 per second
 PICKUP :: 22.0              // distance at which a player takes a coin
 COIN_TARGET :: 8
@@ -329,7 +330,12 @@ join :: proc(ctx: ^sdb.ReducerContext, args: ^bsatn.Reader) -> string {
     }
     record.sessions += 1
     if message := saveRecord(&record, !has_record); message != "" { return message }
-    player = {owner = ctx.sender, connection = ctx.connection, x = random(&state) * FIELD_WIDTH, y = random(&state) * FIELD_HEIGHT, hue = u8(random(&state) * 255)}
+    player = {owner = ctx.sender, connection = ctx.connection, hue = u8(random(&state) * 255)}
+    // somewhere with room to walk in every direction: not in a wall, not squeezed against one (the walls take a small part of the field, a few tries are plenty)
+    for _ in 0 ..< 64 {
+        player.x, player.y = random(&state) * FIELD_WIDTH, random(&state) * FIELD_HEIGHT
+        if field.Roomy(player.x, player.y) { break }
+    }
     player.name_length = copy(player.name[:], name)
     row: [128]u8
     writer: bsatn.Writer = bsatn.WriterMake(row[:])
@@ -356,8 +362,7 @@ dash :: proc(ctx: ^sdb.ReducerContext, args: ^bsatn.Reader) -> string {
     if player.dx == 0 && player.dy == 0 { return "hold a direction to dash" }
     if player.score < DASH_COST { return "a dash costs a coin" }
     player.score -= DASH_COST
-    player.x = clamp(player.x + f32(player.dx) * DASH_DISTANCE, 0, FIELD_WIDTH)
-    player.y = clamp(player.y + f32(player.dy) * DASH_DISTANCE, 0, FIELD_HEIGHT)
+    player.x, player.y = field.Move(player.x, player.y, f32(player.dx) * DASH_DISTANCE, f32(player.dy) * DASH_DISTANCE)
     return savePlayer(&player)
 }
 
@@ -400,8 +405,7 @@ tick :: proc(ctx: ^sdb.ReducerContext, args: ^bsatn.Reader) -> string {
         player: ^Player = &field_players[i]
         changed: bool
         if player.dx != 0 || player.dy != 0 {
-            player.x = clamp(player.x + f32(player.dx) * SPEED, 0, FIELD_WIDTH)
-            player.y = clamp(player.y + f32(player.dy) * SPEED, 0, FIELD_HEIGHT)
+            player.x, player.y = field.Move(player.x, player.y, f32(player.dx) * SPEED, f32(player.dy) * SPEED)
             changed = true
         }
         for j in 0 ..< counts.coins {
@@ -436,8 +440,13 @@ tick :: proc(ctx: ^sdb.ReducerContext, args: ^bsatn.Reader) -> string {
         row: [16]u8
         writer: bsatn.Writer = bsatn.WriterMake(row[:])
         bsatn.WriteU64(&writer, 0)
-        bsatn.WriteF32(&writer, 20 + random(&state) * (FIELD_WIDTH - 40))
-        bsatn.WriteF32(&writer, 20 + random(&state) * (FIELD_HEIGHT - 40))
+        coin_x, coin_y: f32
+        for _ in 0 ..< 32 {
+            coin_x, coin_y = 20 + random(&state) * (FIELD_WIDTH - 40), 20 + random(&state) * (FIELD_HEIGHT - 40)
+            if !field.InWall(coin_x, coin_y) { break }
+        }
+        bsatn.WriteF32(&writer, coin_x)
+        bsatn.WriteF32(&writer, coin_y)
         if message := sdb.TableInsert(coins, bsatn.WriterBytes(&writer)); message != "" { return message }
         remaining += 1
     }

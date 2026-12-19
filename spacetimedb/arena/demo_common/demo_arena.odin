@@ -23,6 +23,7 @@ import game_lib "../game"
 import oidc "../../../openid_connect"
 import "../session"
 import schema "../schema"
+import "../field"
 
 Mode :: enum u8 {
     SOLO,
@@ -403,6 +404,11 @@ draw :: proc(ctx: ^kit.Context) {
 drawField :: proc(ctx: ^kit.Context) {
     kit.DrawRect(ctx, {FIELD_X, FIELD_Y, game_lib.FIELD_WIDTH, game_lib.FIELD_HEIGHT}, {38, 46, 62, 255})
     kit.DrawRectOutline(ctx, {FIELD_X, FIELD_Y, game_lib.FIELD_WIDTH, game_lib.FIELD_HEIGHT}, 2, {90, 110, 150, 255})
+    walls := field.OBSTACLES
+    for wall in walls {
+        kit.DrawRect(ctx, {FIELD_X + wall.x, FIELD_Y + wall.y, wall.w, wall.h}, {78, 90, 118, 255})
+        kit.DrawRectOutline(ctx, {FIELD_X + wall.x, FIELD_Y + wall.y, wall.w, wall.h}, 2, {120, 140, 180, 255})
+    }
     game: ^game_lib.Game = state.game
     if round, seconds, found := game_lib.GameRound(game); found {
         kit.DrawText(ctx, fmt.tprintf("Round %d   %d:%02d", round.number, seconds / 60, seconds % 60), {FIELD_X, FIELD_Y - 40}, 20, kit.RAY_WHITE)

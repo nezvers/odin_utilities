@@ -127,7 +127,7 @@ test_the_exported_arena_hosts_with_its_own_server :: proc(t: ^testing.T) {
     testing.expect(t, license_error == nil && strings.contains(string(license), "SPACETIMEDB BUSINESS SOURCE LICENSE"), "the license goes with the server")
 
     game: string = fmt.tprintf("%s/arena%s", out, ".exe" if ODIN_OS == .Windows else ".x86_64")
-    play: []string = {game, "--headless", "--", "solo", "Exported", "--bot", "--seconds=3", "--port=3263"}
+    play: []string = {game, "--headless", "--", "solo", "Exported", "--bot", "--seconds=3", "--port=3263", fmt.tprintf("--root=%s/database", out)}
     played, played_ok := run(play)
     testing.expectf(t, played_ok && strings.contains(played, "playing; Exported"), "the exported arena plays:\n%s", played)
 

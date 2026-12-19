@@ -22,6 +22,7 @@ import wait_for "../../../timed_wait"
 import p2p "../../../peer_to_peer"
 import game_lib "../game"
 import schema "../schema"
+import "../field"
 
 ARENA_DATABASE :: "arena"
 
@@ -680,9 +681,7 @@ test_a_person_keeps_a_record_over_sessions :: proc(t: ^testing.T) {
             if ox * ox + oy * oy < best_distance { best_distance, best = ox * ox + oy * oy, i }
         }
         if best < 0 { continue }
-        dx, dy: i8
-        if first.coins[best].x > me.x + 4 { dx = 1 } else if first.coins[best].x < me.x - 4 { dx = -1 }
-        if first.coins[best].y > me.y + 4 { dy = 1 } else if first.coins[best].y < me.y - 4 { dy = -1 }
+        dx, dy: i8 = game_lib.GameSteer(me.x, me.y, first.coins[best].x, first.coins[best].y)
         game_lib.GameInput(first, dx, dy)
     }
     me, found := game_lib.GameMe(first)
@@ -800,9 +799,7 @@ test_a_round_ends_with_a_winner_and_only_the_owner_sets_its_length :: proc(t: ^t
             if ox * ox + oy * oy < best_distance { best_distance, best = ox * ox + oy * oy, i }
         }
         if best < 0 { continue }
-        dx, dy: i8
-        if game.coins[best].x > me.x + 4 { dx = 1 } else if game.coins[best].x < me.x - 4 { dx = -1 }
-        if game.coins[best].y > me.y + 4 { dy = 1 } else if game.coins[best].y < me.y - 4 { dy = -1 }
+        dx, dy: i8 = game_lib.GameSteer(me.x, me.y, game.coins[best].x, game.coins[best].y)
         game_lib.GameInput(game, dx, dy)
     }
     round, _, _ := game_lib.GameRound(game)
@@ -875,9 +872,7 @@ test_a_dash_costs_a_coin_and_jumps :: proc(t: ^testing.T) {
             if ox * ox + oy * oy < best_distance { best_distance, best = ox * ox + oy * oy, i }
         }
         if best < 0 { continue }
-        dx, dy: i8
-        if game.coins[best].x > me.x + 4 { dx = 1 } else if game.coins[best].x < me.x - 4 { dx = -1 }
-        if game.coins[best].y > me.y + 4 { dy = 1 } else if game.coins[best].y < me.y - 4 { dy = -1 }
+        dx, dy: i8 = game_lib.GameSteer(me.x, me.y, game.coins[best].x, game.coins[best].y)
         game_lib.GameInput(game, dx, dy)
     }
     me, found := game_lib.GameMe(game)
@@ -885,7 +880,12 @@ test_a_dash_costs_a_coin_and_jumps :: proc(t: ^testing.T) {
     if !found || me.score < 1 { return }
 
     // walk away from the nearer side edge so that the jump is not cut by the wall, wait until the row shows the direction, then dash
+    // (and a direction without a wall in the way: the jump goes as far as the walls of `field` let it)
     direction: i8 = 1 if me.x < game_lib.FIELD_WIDTH / 2 else -1
+    for candidate in ([?]i8{direction, -direction}) {
+        reached, _ := field.Move(me.x, me.y, f32(candidate) * 200, 0)
+        if abs(reached - me.x) >= 150 { direction = candidate; break }
+    }
     game_lib.GameInput(game, direction, 0)
     for deadline := wait_for.DeadlineStart(10); !wait_for.DeadlineExpired(&deadline); {
         game_lib.GamePoll(game)
@@ -905,4 +905,53 @@ test_a_dash_costs_a_coin_and_jumps :: proc(t: ^testing.T) {
     after, _ := game_lib.GameMe(game)
     testing.expect(t, f32(after.score) <= score_before, "the coin was paid (a coin at the landing may give it back)")
     testing.expect_value(t, game.error, "")
+}
+
+// A player holds every direction in turn for a while, a long dash included: the row of the database is never inside a wall, and the player stays on the field. The walls
+// are those of `field`, the same that the module moves with.
+@(test)
+test_players_do_not_walk_through_walls :: proc(t: ^testing.T) {
+    if st.FixturePath("arena-odin") == "" || !os.exists(st.ServerCliPath()) {
+        fmt.println("SKIPPED: no SpacetimeDB server or module: odin run spacetimedb/tool/setup")
+        return
+    }
+    root: string = "arena_test_walls"
+    defer st.ServerRemove(root)
+    host := new(Host)
+    defer free(host)
+    if !HostStart(host, {root = root, port = 3161, loopback = true, name = "Ada"}) {
+        testing.fail_now(t, host.error)
+    }
+    defer HostStop(host)
+    game := new(game_lib.Game)
+    defer free(game)
+    testing.expect(t, game_lib.GameOpen(game, host.server.endpoint, "Ada"), game.error)
+    defer game_lib.GameClose(game)
+    for deadline := wait_for.DeadlineStart(20); !wait_for.DeadlineExpired(&deadline); {
+        HostUpdate(host)
+        game_lib.GamePoll(game)
+        if _, found := game_lib.GameMe(game); found { break }
+        time.sleep(time.Millisecond)
+    }
+    me, found := game_lib.GameMe(game)
+    testing.expect(t, found)
+    if !found { return }
+    testing.expect(t, !field.Blocked(me.x, me.y), "the player is not placed inside a wall")
+
+    directions: [8][2]i8 = {{1, 0}, {0, 1}, {-1, 0}, {0, -1}, {1, 1}, {-1, 1}, {-1, -1}, {1, -1}}
+    inside, samples: int
+    for direction in directions {
+        game_lib.GameInput(game, direction[0], direction[1])
+        for deadline := wait_for.DeadlineStart(3); !wait_for.DeadlineExpired(&deadline); {
+            HostUpdate(host)
+            game_lib.GamePoll(game)
+            if mine, has := game_lib.GameMe(game); has {
+                samples += 1
+                if field.Blocked(mine.x, mine.y) || mine.x < 0 || mine.x > field.WIDTH || mine.y < 0 || mine.y > field.HEIGHT { inside += 1 }
+            }
+            time.sleep(time.Millisecond)
+        }
+    }
+    testing.expect(t, samples > 100, "the rows were read")
+    testing.expect_value(t, inside, 0)
 }
