@@ -46,6 +46,12 @@
             "group": "build"
         },
         {
+            "label": "Run Join bot (no window)",
+            "type": "shell",
+            "command": "odin run tool/join -strict-style -vet -- ${input:inviteCode}",
+            "group": "build"
+        },
+        {
             "label": "Build Tests",
             "type": "shell",
             "command": "odin build session -strict-style -vet -build-mode:test -out:${config:project_name}_test.exe -debug",
@@ -63,5 +69,6 @@
             "command": "odin test session -strict-style -vet && odin test demo_common -strict-style -vet",
             "group": "test"
         }
-    ]
+    ],
+    "inputs": [{"id": "inviteCode", "type": "promptString", "description": "The invite code printed by the arena server"}]
 }
