@@ -35,3 +35,16 @@ test_the_height_gizmo_follows_the_mouse_up_and_stays_in_its_range :: proc(t: ^te
     testing.expect_value(t, HeightGizmoValueAt(gizmo, anchor, {100, 0}), f32(4))
     testing.expect_value(t, HeightGizmoMake(9, 0, 4).value, f32(4))
 }
+
+@(test)
+test_a_press_picks_the_outline_that_owns_the_nearest_point :: proc(t: ^testing.T) {
+    view: View = {rect = {0, 0, 400, 400}, world_min = {0, 0}, scale = 10}
+    first: [4]Vec2
+    second: [4]Vec2
+    editors: [2]OutlineEditor = {OutlineEditorMake(first[:]), OutlineEditorMake(second[:])}
+    editors[0].points[0], editors[0].points[1], editors[0].count = {5, 5}, {10, 5}, 2
+    editors[1].points[0], editors[1].count = {20, 20}, 1
+    testing.expect_value(t, OutlinesPick(editors[:], view, {201, 199}), 1)
+    testing.expect_value(t, OutlinesPick(editors[:], view, {100, 52}), 0)
+    testing.expect_value(t, OutlinesPick(editors[:], view, {300, 300}), -1)
+}

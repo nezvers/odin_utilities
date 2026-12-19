@@ -174,6 +174,23 @@ OutlineEditorDraw :: proc(ctx: ^kit.Context, editor: ^OutlineEditor, view: View,
     }
 }
 
+// The editor that owns the point nearest to a screen position (within the grab distance), -1 for none: with several outlines a press on a point of another one
+// selects that outline first
+OutlinesPick :: proc(editors: []OutlineEditor, view: View, screen: kit.Vec2) -> int {
+    best: int = -1
+    best_distance: f32 = OUTLINE_GRAB * OUTLINE_GRAB
+    for &editor, i in editors {
+        for k in 0 ..< editor.count {
+            d: kit.Vec2 = ViewScreen(view, editor.points[k]) - screen
+            if d.x * d.x + d.y * d.y <= best_distance {
+                best_distance = d.x * d.x + d.y * d.y
+                best = i
+            }
+        }
+    }
+    return best
+}
+
 // The convex hull of the outline (counter clockwise seen from above): a baker's `Obstruction` outline must be convex, the editor lets the user draw anything.
 // Gives how many points were written to `out` (at least as long as `points`).
 OutlineHull :: proc(points: []Vec2, out: []Vec2) -> int {
