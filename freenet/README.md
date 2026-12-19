@@ -3,7 +3,8 @@
 ## Build and run
 ```
 odin test . -strict-style -vet                       # offline tests: the bytes match the Rust library
-FREENET_PORTS=7511,7512 odin test . -strict-style -vet   # plus the live tests against two connected local nodes
+odin run tool/room                                   # starts three local nodes (`freenet` in the PATH or FREENET_BIN), runs the tests with the live ones, stops them
+FREENET_PORTS=7511,7512 odin test . -strict-style -vet   # the same against nodes that are running already
 odin check . -no-entry-point -strict-style -vet
 ```
 

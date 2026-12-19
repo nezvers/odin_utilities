@@ -2,6 +2,46 @@
     "version": "0.2.0",
     "configurations": [
         {
+            "name": "Run room (live tests)",
+            "request": "launch",
+            "preLaunchTask": "Build Room",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+
+            // Default for Windows
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/${config:project_name}_room.exe",
+
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_room.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_room.bin"
+            }
+        },
+        {
+            "name": "Run room (live tests)",
+            "request": "launch",
+            "preLaunchTask": "Build Room",
+            "args": [],
+            "cwd": "${workspaceFolder}",
+
+            // Default for Windows
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/${config:project_name}_room.exe",
+
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_room.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_room.bin"
+            }
+        },
+        {
             "name": "Debug Tests",
             "request": "launch",
             "preLaunchTask": "Build Tests",
