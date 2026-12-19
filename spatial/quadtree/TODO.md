@@ -21,4 +21,4 @@ Next steps, most valuable first. A task starts with `(high)`, `(medium)` or `(lo
 - [x] Chunked tree: a query of many chunks with a limit (`QuadtreeChunksQueryNear`, `QuadtreeChunksQueryCircleNear`: nearest chunks first; `QuadtreeChunksQuerySegmentNear`: from the start of the segment on)
 - [x] One shared debug draw (`quadtree/kit`) for all demos
 - [x] Build from a whole array: tried (top down partition), not faster than insert + compaction, dropped (see AGENTS.md)
-- [ ] (low) A build by Morton code sort for static scenes, only if it can beat insert + compaction (2.8 ms at 50k) by a clear margin
+- [x] A build by Morton code sort for static scenes: measured and dropped (the sort is 0.13 ms at 50k but the links per leaf still cost a descent per element; at best about 1.3 times, see AGENTS.md)
