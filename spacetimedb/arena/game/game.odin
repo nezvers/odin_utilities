@@ -82,6 +82,7 @@ Game :: struct {
     boosts: [BOOSTS_MAX]schema.Boost,   // speed boosts lying on the field
     boost_count: int,
     boost_began: time.Tick,             // when this client saw its boost start: the database sends the end as a row change, the countdown is counted from here
+    boost_until: st.Timestamp,          // the `until` of our effect row: a second boost changes it, and the countdown starts again
     boosted: bool,                      // our player has a speed boost now (a row of `effect` with our identity): the prediction moves it faster
     records: [RECORDS_MAX]schema.Record, // what every person has done over all sessions (also of people who are not on the field now), by the order of the cache
     record_count: int,
@@ -212,10 +213,12 @@ GamePoll :: proc(game: ^Game) {
     boosted_before: bool = game.boosted
     game.boosted = false
     for effect in st.CacheCollect(&game.cache, game.tables.effect, schema.EffectRead, effects[:]) {
-        if effect.owner == game.connection.identity { game.boosted = true }
+        if effect.owner == game.connection.identity {
+            game.boosted = true
+            if !boosted_before || effect.until != game.boost_until { game.boost_began = time.tick_now() }
+            game.boost_until = effect.until
+        }
     }
-    // a boost renewed while it runs changes the row but not this flag: the countdown is not restarted then (see GameBoostLeft)
-    if game.boosted && !boosted_before { game.boost_began = time.tick_now() }
     game.record_count = len(st.CacheCollect(&game.cache, game.tables.record, schema.RecordRead, game.records[:]))
     game.round_count = len(st.CacheCollect(&game.cache, game.tables.round, schema.RoundRead, game.rounds[:]))
     for event in st.CacheEvents(&game.cache) {
