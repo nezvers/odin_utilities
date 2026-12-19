@@ -106,7 +106,7 @@ menu_script: []kit.Step = {
     // host: the invite code is shown, Copy puts it on the clipboard
     kit.Check(aimHost, "the Host a game button is on the screen"),
     kit.ClickAt(&target),
-    kit.WaitUntil(proc(ctx: ^kit.Context) -> bool { return state.phase == .PLAYING && state.host != nil && state.host.stage == .READY && aimCopyInvite(ctx) }, "Host a game starts the game and the invite is ready", 60),
+    kit.WaitUntil(proc(ctx: ^kit.Context) -> bool { return state.phase == .PLAYING && state.host != nil && state.host.stage == .READY && state.game != nil && state.game.phase == .PLAYING && state.game.player_count == 1 && aimCopyInvite(ctx) }, "Host a game starts the game, the player joined and the invite is ready", 60),
     kit.Wait(15),
     kit.CaptureIn("host_ready", panel_frames),
     kit.Wait(1),

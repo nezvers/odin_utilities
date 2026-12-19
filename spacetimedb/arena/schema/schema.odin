@@ -137,6 +137,63 @@ RoundWrite :: proc(writer: ^st.Writer, value: Round) {
     st.WriteU32(writer, value.winner_score)
 }
 
+Boost :: struct {
+    id: u64,
+    x: f32,
+    y: f32,
+}
+
+BoostRead :: proc(reader: ^st.Reader) -> Boost {
+    value: Boost
+    value.id = st.ReadU64(reader)
+    value.x = st.ReadF32(reader)
+    value.y = st.ReadF32(reader)
+    return value
+}
+
+BoostWrite :: proc(writer: ^st.Writer, value: Boost) {
+    st.WriteU64(writer, value.id)
+    st.WriteF32(writer, value.x)
+    st.WriteF32(writer, value.y)
+}
+
+Effect :: struct {
+    owner: st.Identity,
+    until: st.Timestamp,
+}
+
+EffectRead :: proc(reader: ^st.Reader) -> Effect {
+    value: Effect
+    value.owner = st.ReadIdentity(reader)
+    value.until = readTimestamp(reader)
+    return value
+}
+
+EffectWrite :: proc(writer: ^st.Writer, value: Effect) {
+    st.WriteIdentity(writer, value.owner)
+    writeTimestamp(writer, value.until)
+}
+
+Boost_expiry :: struct {
+    scheduled_id: u64,
+    scheduled_at: st.ScheduleAt,
+    owner: st.Identity,
+}
+
+Boost_expiryRead :: proc(reader: ^st.Reader) -> Boost_expiry {
+    value: Boost_expiry
+    value.scheduled_id = st.ReadU64(reader)
+    value.scheduled_at = st.ReadScheduleAt(reader)
+    value.owner = st.ReadIdentity(reader)
+    return value
+}
+
+Boost_expiryWrite :: proc(writer: ^st.Writer, value: Boost_expiry) {
+    st.WriteU64(writer, value.scheduled_id)
+    st.WriteScheduleAt(writer, value.scheduled_at)
+    st.WriteIdentity(writer, value.owner)
+}
+
 World :: struct {
     id: u64,
     seed: u64,
@@ -185,7 +242,9 @@ Tick_scheduleWrite :: proc(writer: ^st.Writer, value: Tick_schedule) {
 
 // The tables and views that clients can subscribe to, kept in a `st.Cache` by `TablesAdd`
 Tables :: struct {
+    boost: int,
     coin: int,
+    effect: int,
     player: int,
     record: int,
     round: int,
@@ -193,7 +252,9 @@ Tables :: struct {
 
 TablesAdd :: proc(cache: ^st.Cache) -> Tables {
     tables: Tables
+    tables.boost = st.CacheTableAdd(cache, "boost", 8)
     tables.coin = st.CacheTableAdd(cache, "coin", 8)
+    tables.effect = st.CacheTableAdd(cache, "effect", 32)
     tables.player = st.CacheTableAdd(cache, "player", 8)
     tables.record = st.CacheTableAdd(cache, "record", 32)
     tables.round = st.CacheTableAdd(cache, "round", 8)
@@ -202,8 +263,18 @@ TablesAdd :: proc(cache: ^st.Cache) -> Tables {
 
 // Subscribes to every public table and view (`SELECT *` each); the cache then holds the whole database that this client may see
 SubscribeAll :: proc(connection: ^st.Connection, query_set_id: u32) -> u32 {
-    queries: [4]string = {"SELECT * FROM coin", "SELECT * FROM player", "SELECT * FROM record", "SELECT * FROM round"}
+    queries: [6]string = {"SELECT * FROM boost", "SELECT * FROM coin", "SELECT * FROM effect", "SELECT * FROM player", "SELECT * FROM record", "SELECT * FROM round"}
     return st.ConnectionSubscribe(connection, query_set_id, queries[:])
+}
+
+// The row of `boost` with this `id` in the cache; its strings point into the cache
+FindBoostById :: proc(cache: ^st.Cache, tables: Tables, id: u64) -> (row: Boost, found: bool) {
+    buffer: [8]u8
+    writer: st.Writer = st.WriterMake(buffer[:])
+    st.WriteU64(&writer, id)
+    stored: []u8 = st.CacheFind(cache, tables.boost, st.WriterBytes(&writer)) or_return
+    reader: st.Reader = st.ReaderMake(stored)
+    return BoostRead(&reader), true
 }
 
 // The row of `coin` with this `id` in the cache; its strings point into the cache
@@ -214,6 +285,16 @@ FindCoinById :: proc(cache: ^st.Cache, tables: Tables, id: u64) -> (row: Coin, f
     stored: []u8 = st.CacheFind(cache, tables.coin, st.WriterBytes(&writer)) or_return
     reader: st.Reader = st.ReaderMake(stored)
     return CoinRead(&reader), true
+}
+
+// The row of `effect` with this `owner` in the cache; its strings point into the cache
+FindEffectByOwner :: proc(cache: ^st.Cache, tables: Tables, owner: st.Identity) -> (row: Effect, found: bool) {
+    buffer: [32]u8
+    writer: st.Writer = st.WriterMake(buffer[:])
+    st.WriteIdentity(&writer, owner)
+    stored: []u8 = st.CacheFind(cache, tables.effect, st.WriterBytes(&writer)) or_return
+    reader: st.Reader = st.ReaderMake(stored)
+    return EffectRead(&reader), true
 }
 
 // The row of `player` with this `id` in the cache; its strings point into the cache
@@ -290,5 +371,12 @@ CallTick :: proc(connection: ^st.Connection, arg: Tick_schedule) -> u32 {
     writer: st.Writer = st.WriterMake(buffer[:])
     Tick_scheduleWrite(&writer, arg)
     return st.ConnectionCallReducer(connection, "tick", st.WriterBytes(&writer))
+}
+
+CallExpireBoost :: proc(connection: ^st.Connection, arg: Boost_expiry) -> u32 {
+    buffer: [4096]u8
+    writer: st.Writer = st.WriterMake(buffer[:])
+    Boost_expiryWrite(&writer, arg)
+    return st.ConnectionCallReducer(connection, "expire_boost", st.WriterBytes(&writer))
 }
 

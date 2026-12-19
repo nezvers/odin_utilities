@@ -8,7 +8,7 @@ odin run demo_raylib               # solo: starts a server and a game, nobody el
 odin run demo_raylib -- host --derp      # host: prints and draws an invite code, friends join with this one code (free relay, works behind strict NATs)
 odin run demo_raylib -- join <code>      # a friend: the code is all that is needed
 ```
-`demo_karl2d` is the same on Karl2D. Move with WASD or the arrows; the grey blocks are walls that nobody walks through. Options: `host` without `--derp` makes a code that needs a reply: the friend's program prints a reply code, paste it into the console of the host and press Enter. `--internet` adds the public address (STUN) so that a friend on another network can connect directly. `--port N` is the port of the server (3000). The last argument is your name.
+`demo_karl2d` is the same on Karl2D. Move with WASD or the arrows; the grey blocks are walls that nobody walks through, and a cyan boost that shows up now and then makes you twice as fast for five seconds. Options: `host` without `--derp` makes a code that needs a reply: the friend's program prints a reply code, paste it into the console of the host and press Enter. `--internet` adds the public address (STUN) so that a friend on another network can connect directly. `--port N` is the port of the server (3000). The last argument is your name.
 
 **A machine that only hosts** (no window, no player): `odin run tool/server -- --derp` (or `--room NAME`, `--internet`, `--port N`, `--root FOLDER`, `--invite-file FILE`) starts the server and prints the code; without `--derp` paste each friend's reply code into its console. Friends join as usual. Stop it by closing the console or killing the process.
 
