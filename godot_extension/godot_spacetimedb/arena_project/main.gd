@@ -12,6 +12,8 @@ extends Control
 # The field is 800 x 600 units, the database moves everybody (the server runs 20 steps a second); WASD, the arrows or a gamepad (d-pad, left stick) send the direction you hold.
 
 const FIELD := Vector2(800, 600)
+# The walls of the arena (spacetimedb/arena/field): the database moves players around them, here they are only drawn
+const WALLS := [Rect2(180, 120, 120, 24), Rect2(500, 110, 24, 170), Rect2(200, 400, 170, 24), Rect2(570, 380, 24, 150), Rect2(370, 262, 60, 76)]
 const FIELD_POSITION := Vector2(10, 10)
 const PANEL_X := 830.0
 const STAGES := ["idle", "looking for the addresses a friend can reach", "reaching the free relay", "asking the relay who hosts the room", "ready", "connected", "failed"]
@@ -27,6 +29,7 @@ var screen := Screen.MENU
 var pending := ""                  # what to start in the next frame, so that "Starting..." is drawn first
 var pending_code := ""
 var flags_value := 0
+var _root := ""                     # the folder of the database of a host ("": arena_server in the user folder); `--root=` for a run that must start empty
 var _port := 0                      # the port of the server of a host (0: the default)
 var hosting := false                # a host that offers an invite (not solo)
 
@@ -81,6 +84,8 @@ func _ready() -> void:
 			arena.set_relays(argument.substr(9), false)
 		elif argument == "--internet":
 			internet_check.button_pressed = true
+		elif argument.begins_with("--root="):
+			_root = argument.substr(7)
 		elif argument == "--bot":
 			bot = true
 		elif argument.begins_with("--codes="):
@@ -185,7 +190,7 @@ func _launch(what: String) -> void:
 	if what == "join":
 		started = arena.join(pending_code, player, flags_value)
 	else:
-		var root := OS.get_user_data_dir() + "/arena_server"
+		var root := _root if _root != "" else OS.get_user_data_dir() + "/arena_server"
 		arena.set_server_folder(_server_folder())
 		started = arena.host(player, root, _port, flags_value, _module_path())
 	if not started:
@@ -334,6 +339,8 @@ func _draw_field() -> void:
 		var text: String = GAME_PHASES[snapshot["phase"]] if snapshot["phase"] < GAME_PHASES.size() else ""
 		field.draw_string(ThemeDB.fallback_font, Vector2(20, 40), "Joining the game: " + text if snapshot["phase"] == 2 else text.capitalize(), HORIZONTAL_ALIGNMENT_LEFT, -1, 22, DIM)
 		return
+	for wall in WALLS:
+		field.draw_rect(wall, Color(0.3, 0.35, 0.46))
 	for coin in snapshot["coins"]:
 		field.draw_circle(coin, 7.0, Color(1.0, 0.82, 0.25))
 		field.draw_arc(coin, 7.0, 0, TAU, 16, Color(0.6, 0.45, 0.1), 1.5)

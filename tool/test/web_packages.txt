@@ -114,6 +114,7 @@ sound_effects/demo_web/game
 sound_effects/glue_karl2d
 sound_effects/glue_raylib
 spacetimedb/arena/demo_common
+spacetimedb/arena/field
 spacetimedb/arena/game
 spacetimedb/arena/module
 spacetimedb/arena/session
