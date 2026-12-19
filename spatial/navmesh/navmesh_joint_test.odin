@@ -176,3 +176,39 @@ test_one_definition_can_be_relinked_when_its_end_moves :: proc(t: ^testing.T) {
         testing.expect_value(t, mesh.joints[i], full[i])
     }
 }
+
+@(test)
+test_a_joint_end_can_be_pinned_to_a_region :: proc(t: ^testing.T) {
+    storage: NavMeshStorage = NavMeshStorageMake(200, 800, 100, 0, 8)
+    defer NavMeshStorageFree(storage)
+    mesh: NavMesh
+    NavMeshInit(&mesh, storage)
+    addRect(&mesh, 0, 0, 10, 10, 0)           // polygon 0: the lower room, region 0
+    addRect(&mesh, 0, 0, 10, 10, 1, 3)        // polygon 1: a room above it, region 1
+    addRect(&mesh, 20, 0, 30, 10, 2)          // polygon 2: the far room, region 2
+    NavMeshLink(&mesh)
+    // the start hangs 2.5 m up: the upper room is the nearer one (0.5 m against 2.5 m)
+    defs: [1]JointDef = {{start = {5, 2.5, 5}, end = {25, 0, 5}, bidirectional = false, travel_cost = 1, layers = 1, radius = 4}}
+    NavMeshLinkJoints(&mesh, defs[:])
+    testing.expect_value(t, mesh.joint_count, 1)
+    testing.expect_value(t, mesh.joints[0].polygon, 1)
+    // pinned to region 0 (stored +1) it lands in the lower room
+    defs[0].start_region = 1
+    NavMeshLinkJoints(&mesh, defs[:])
+    testing.expect_value(t, mesh.joint_count, 1)
+    testing.expect_value(t, mesh.joints[0].polygon, 0)
+    testing.expect_value(t, mesh.joints[0].from.y, 0)
+    // a region that has no polygon near enough: no joint
+    defs[0].start_region = 4
+    NavMeshLinkJoints(&mesh, defs[:])
+    testing.expect_value(t, mesh.joint_count, 0)
+    // the end pinned to the wrong region is out of reach too (region 1 is 25 m away in x)
+    defs[0].start_region = 0
+    defs[0].end_region = 2
+    NavMeshLinkJoints(&mesh, defs[:])
+    testing.expect_value(t, mesh.joint_count, 0)
+    defs[0].end_region = 3
+    NavMeshLinkJoints(&mesh, defs[:])
+    testing.expect_value(t, mesh.joint_count, 1)
+    testing.expect_value(t, mesh.joints[0].other, 2)
+}
