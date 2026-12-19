@@ -4,7 +4,6 @@ What Godot has (NavigationMesh, NavigationRegion, NavigationLink, NavigationObst
 
 - (done) 3D baker (`NavMeshBake`, `bake*.odin`): a port of Recast as Godot calls it, heightfield to polygon mesh, all three partitions, projected obstructions with and without carve, `BakeConfig` with the fields of `NavigationMesh`, scratch arena from the caller, `BakeError` instead of growth.
 - (done) Detail mesh (`bake_detail.odin`, `RecastMeshDetail.cpp`): the NavMesh polygons are the detail triangles, as in Godot.
-- (medium) A check of `border_size` tiles against their neighbour tile.
 - (later) Out of scope: `rcBuildHeightfieldLayers` (RecastLayers.cpp, heightfield layers for Detour's tile cache); Godot does not use it and `PartitionType.LAYERS` (regions that never overlap in height) is ported already. Port it only if a tile cache (compressed layers streamed with obstacle carving) is wanted; `RebakeJob`, `AsyncBake` and the tile chunks cover the same need here.
 - (done) Source adapter `sources/heightmap_source.odin` (`HeightmapSource`, holes, rims and floors included) and `NavMeshBakeSource` (collect a box, bake it).
 - (done) Adapters `BspSource`, `GridSource`, `OctreeSource` (boxes of its items through a `box_of` callback) and `SinkAddBox`; a `csg3d` result is a bsp tree or a triangle list (`SourceFromList`).
@@ -64,3 +63,4 @@ What Godot has (NavigationMesh, NavigationRegion, NavigationLink, NavigationObst
 - (done) A 3D wireframe view in `navmesh/kit` (`OrbitView`) and an inset in the editor demo.
 - (done) Floors in avoidance: elevation and height filter agents and walls.
 - (done) `mesh3d`: `BufferAddPrism` (extruded simple outline with ear clipped caps), `Weld` and `IndexedMesh`.
+- (done) Seam test: both tiles end on the seam and cover the same stretch of it, with and without a wall near it.
