@@ -53,3 +53,4 @@ What Godot has (NavigationMesh, NavigationRegion, NavigationLink, NavigationObst
 - (done) The `obstacles` demo: crates placed, dragged and removed with the tile rebake following.
 - (done) `AvoidGrid`: the neighbour and wall search of `AvoidanceStep` over a grid, identical results.
 - (done) Serial chunks for the joint definitions, the tile layout and editor outlines.
+- (done) `NavSampler` for random points (a table of running sums, not a grid: the pick is global).

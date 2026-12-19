@@ -548,3 +548,52 @@ test_path_search_limits_and_the_return_radius :: proc(t: ^testing.T) {
     testing.expect(t, cut.cut)
     testing.expect(t, abs(length3(out[0], out[cut.count - 1]) - 30) < 0.01)
 }
+
+@(test)
+test_the_sampler_picks_what_the_scan_picks :: proc(t: ^testing.T) {
+    // a field of 300 quads of different sizes on two layers
+    storage: NavMeshStorage = NavMeshStorageMake(2000, 2000, 400)
+    defer NavMeshStorageFree(storage)
+    mesh: NavMesh
+    NavMeshInit(&mesh, storage)
+    for i in 0 ..< 300 {
+        size: f32 = 0.5 + f32(i % 7)
+        x: f32 = f32(i % 20) * 9
+        z: f32 = f32(i / 20) * 9
+        addRect(&mesh, x, z, x + size, z + size, 0, 0)
+        mesh.polygons[mesh.polygon_count - 1].layers = 1 if i % 3 != 0 else 2
+    }
+    NavMeshLink(&mesh)
+    sampler: NavSampler = NavSamplerMake(400)
+    defer NavSamplerFree(sampler)
+    state: rand.Default_Random_State = rand.create(11)
+    gen: rand.Generator = rand.default_random_generator(&state)
+    for layers in ([3]u32{LAYERS_ALL, 1, 2}) {
+        for uniformly in ([2]bool{true, false}) {
+            testing.expect(t, NavSamplerBuild(&mesh, &sampler, layers, uniformly))
+            for _ in 0 ..< 500 {
+                r: [4]f32 = {rand.float32(gen), rand.float32(gen), rand.float32(gen), rand.float32(gen)}
+                p, poly := NavMeshRandomPoint(&mesh, r, layers, uniformly)
+                q, other := NavMeshRandomPointSampled(&mesh, &sampler, r)
+                testing.expect_value(t, other, poly)
+                testing.expect_value(t, q, p)
+            }
+        }
+    }
+    // a table that no longer fits the mesh is noticed and the answer is still right
+    NavSamplerBuild(&mesh, &sampler, 1)
+    addRect(&mesh, 500, 500, 502, 502, 0, 0)
+    testing.expect(t, !NavSamplerCurrent(&mesh, &sampler))
+    r: [4]f32 = {0.3, 0.2, 0.7, 0.4}
+    p, poly := NavMeshRandomPoint(&mesh, r, 1)
+    q, other := NavMeshRandomPointSampled(&mesh, &sampler, r)
+    testing.expect_value(t, other, poly)
+    testing.expect_value(t, q, p)
+    // none matching
+    NavSamplerBuild(&mesh, &sampler, 8)
+    _, none := NavMeshRandomPointSampled(&mesh, &sampler, r)
+    testing.expect_value(t, none, NONE)
+    small: NavSampler = NavSamplerMake(2)
+    defer NavSamplerFree(small)
+    testing.expect(t, !NavSamplerBuild(&mesh, &small))
+}
