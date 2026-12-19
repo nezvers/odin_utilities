@@ -67,16 +67,21 @@ test_a_level_of_primitives_bakes_with_a_walkable_ground :: proc(t: ^testing.T) {
     result: nav.PathResult = nav.NavMeshPath(&mesh, &paths, {5, 0, 3}, {35, 0, 3}, out[:])
     testing.expect_value(t, result.status, nav.PathStatus.FOUND)
     testing.expect(t, result.length > 31, "through the gap, not through the wall")
-    // a solid is a hollow shell for the baker: its top is a walkable island and the ground under it a pocket (the known pitfall of every solid adapter), so the
-    // checks look at what is reachable from the start: the path stays out of the wall and the pillar
-    for i in 0 ..< result.count {
-        v: [3]f32 = out[i]
-        testing.expectf(t, !(v.x > 19.5 && v.x < 20.5 && (v.z < 7.5 || v.z > 12.5)), "a path point in the wall %v", v)
-        testing.expectf(t, !(abs(v.x - 30) < 0.7 && abs(v.z - 10) < 0.7), "a path point in the pillar %v", v)
-        testing.expect(t, v.y < 0.5, "a path point up on a solid")
+    // the ground under a solid is not floor (the underside of the solid shuts it), the top of a solid is a walkable island at its own height: every vertex at
+    // ground level lies outside the footprints
+    for i in 0 ..< mesh.vertex_count {
+        v: [3]f32 = mesh.vertices[i]
+        if v.y > 0.5 {
+            continue
+        }
+        testing.expectf(t, !(v.x > 19.6 && v.x < 20.4 && (v.z < 7.5 || v.z > 12.5)), "a ground vertex in the wall %v", v)
+        testing.expectf(t, !(abs(v.x - 30) < 0.7 && abs(v.z - 10) < 0.7), "a ground vertex in the pillar %v", v)
+        testing.expectf(t, !(v.x > 8.3 && v.x < 9.7 && v.z > 8.3 && v.z < 9.7), "a ground vertex under the turned box %v", v)
     }
-    // from a point inside the pillar the closest floor found first is the ground reachable from outside or its pocket: the pocket is the pitfall, so only say
-    // that the answer is on the mesh
+    for i in 0 ..< result.count {
+        testing.expect(t, out[i].y < 0.5, "a path point up on a solid")
+    }
+    // a point inside the pillar is moved out to the ground round it, not into a pocket under it
     point: nav.ClosestPoint = nav.NavMeshClosestPoint(&mesh, {30, 0, 10})
-    testing.expect(t, point.polygon != nav.NONE)
+    testing.expect(t, point.polygon != nav.NONE && abs(point.point.x - 30) + abs(point.point.z - 10) > 1)
 }

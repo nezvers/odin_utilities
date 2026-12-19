@@ -10,6 +10,9 @@ import geo "../geometry3d"
 
 AREA_NULL :: u8(0)
 AREA_WALKABLE :: u8(63)
+// The underside of a solid (a triangle facing down). It only lives in the heightfield while rasterizing: where it meets a walkable span from below (the ground a
+// box stands on) it vetoes it, because the box fills the space above that ground; `heightfieldClearCeilings` turns what is left into AREA_NULL.
+AREA_CEILING :: u8(1)
 
 NOT_CONNECTED :: u32(0x3f)
 SPAN_MAX_HEIGHT :: 0x1fff
@@ -96,6 +99,38 @@ freeSpan :: proc(hf: ^Heightfield, index: i32) {
     hf.free_head = index
 }
 
+// The area of two merged spans: the larger id (walkable beats the walls round it), except that a ceiling at or above a walkable span's top shuts it. A walkable top
+// above the ceiling is the upper face of a thin slab (a bridge) and stays.
+mergeAreas :: proc(a: u8, a_top: u16, b: u8, b_top: u16) -> (area: u8, top: u16) {
+    if a == AREA_CEILING && b == AREA_WALKABLE {
+        if a_top >= b_top {
+            return AREA_CEILING, a_top
+        }
+        return AREA_WALKABLE, b_top
+    }
+    if b == AREA_CEILING && a == AREA_WALKABLE {
+        if b_top >= a_top {
+            return AREA_CEILING, b_top
+        }
+        return AREA_WALKABLE, a_top
+    }
+    if a >= b {
+        return a, a_top
+    }
+    return b, b_top
+}
+
+// Spans still marked as the underside of a solid are not walkable
+heightfieldClearCeilings :: proc(hf: ^Heightfield) {
+    for i in 0 ..< len(hf.columns) {
+        for s: i32 = hf.columns[i]; s >= 0; s = hf.spans[s].next {
+            if hf.spans[s].area == AREA_CEILING {
+                hf.spans[s].area = AREA_NULL
+            }
+        }
+    }
+}
+
 // Recast's addSpan: the new span swallows every span of the column it touches; where their tops are within `merge_threshold` the larger area id wins
 heightfieldAddSpan :: proc(hf: ^Heightfield, x, z: int, smin, smax: u16, area: u8, merge_threshold: int) -> bool {
     new_index: i32 = allocSpan(hf)
@@ -107,6 +142,7 @@ heightfieldAddSpan :: proc(hf: ^Heightfield, x, z: int, smin, smax: u16, area: u
     column: int = x + z * hf.width
     previous: i32 = -1
     current: i32 = hf.columns[column]
+    area_top: u16 = smax // the top of the span whose area `fresh` has now
     for current >= 0 {
         span: ^Span = &hf.spans[current]
         if span.smin > fresh.smax {
@@ -124,7 +160,7 @@ heightfieldAddSpan :: proc(hf: ^Heightfield, x, z: int, smin, smax: u16, area: u
             fresh.smax = span.smax
         }
         if abs(int(fresh.smax) - int(span.smax)) <= merge_threshold {
-            fresh.area = max(fresh.area, span.area)
+            fresh.area, area_top = mergeAreas(fresh.area, area_top, span.area, span.smax)
         }
         next: i32 = span.next
         freeSpan(hf, current)
@@ -269,6 +305,9 @@ slopeArea :: proc(t: geo.Triangle, slope_degrees: f32) -> u8 {
     }
     if n.y / length > math.cos(slope_degrees * math.PI / 180) {
         return AREA_WALKABLE
+    }
+    if n.y / length < -0.7 {
+        return AREA_CEILING
     }
     return AREA_NULL
 }
