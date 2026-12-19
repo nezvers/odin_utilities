@@ -15,6 +15,27 @@ JointDef :: struct {
     travel_cost:   f32, // per metre of the straight line between the ends (0 is free)
     layers:        u32, // a query takes it only when its layers share a bit
     radius:        f32, // how far an end may be from the mesh (Godot's link_connection_radius); 0 takes the `radius` of `NavMeshLinkJoints`
+    start_region:  i32, // region number + 1 the start has to land in (a room, a tile, a platform); 0 = the nearest polygon of any region
+    end_region:    i32, // the same for the end
+}
+
+// The nearest point of the polygons of `region` (`region_plus_one` 0 = every polygon), over every layer
+closestInRegion :: proc(mesh: ^NavMesh, p: vec3, region_plus_one: i32) -> ClosestPoint {
+    if region_plus_one == 0 {
+        return NavMeshClosestPoint(mesh, p)
+    }
+    result: ClosestPoint = {polygon = NONE, distance_squared = max(f32)}
+    for i in 0 ..< mesh.polygon_count {
+        poly: Polygon = mesh.polygons[i]
+        if poly.region != region_plus_one - 1 || boxDistanceSquared(p, poly.lo, poly.hi) >= result.distance_squared {
+            continue
+        }
+        q, d := polygonClosest(mesh, i, p)
+        if d < result.distance_squared {
+            result = ClosestPoint{point = q, polygon = i, distance_squared = d}
+        }
+    }
+    return result
 }
 
 // One direction of a definition, tied to the polygons
@@ -44,8 +65,8 @@ NavMeshLinkJoints :: proc(mesh: ^NavMesh, defs: []JointDef, radius: f32 = 1) -> 
 
 // The directed joints of one definition appended at the end (unsorted); false when `mesh.joints` is full. An end too far from the mesh adds nothing.
 addJointsOf :: proc(mesh: ^NavMesh, def: JointDef, index: int, radius: f32) -> bool {
-    a: ClosestPoint = NavMeshClosestPoint(mesh, def.start)
-    b: ClosestPoint = NavMeshClosestPoint(mesh, def.end)
+    a: ClosestPoint = closestInRegion(mesh, def.start, def.start_region)
+    b: ClosestPoint = closestInRegion(mesh, def.end, def.end_region)
     reach: f32 = def.radius if def.radius > 0 else radius
     if a.polygon == NONE || b.polygon == NONE || a.distance_squared > reach * reach || b.distance_squared > reach * reach {
         return true
