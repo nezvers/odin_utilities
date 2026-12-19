@@ -346,8 +346,9 @@ InboxTake :: proc(s: ^Session) -> string {
 
 // ---------------------------------------------------------------------------------------------------------------- starting and ending the agent
 
-// "@all" as a word of its own: everybody. A person's one is also passed to an agent that runs in its owner's session (not a lent one).
-SessionMentionsAll :: proc(text: string) -> bool {
+// "@all-agents" as a word of its own: every agent of the group. Only this wakes agents that were not named; "@all" is for the people. A person's one is
+// passed to an agent that runs in its owner's session (not a lent one).
+SessionMentionsAllAgents :: proc(text: string) -> bool {
     rest: string = text
     for {
         at: int = strings.index_byte(rest, '@')
@@ -355,11 +356,11 @@ SessionMentionsAll :: proc(text: string) -> bool {
             return false
         }
         rest = rest[at + 1:]
-        if len(rest) >= 3 && strings.equal_fold(rest[:3], "all") {
-            if len(rest) == 3 {
+        if len(rest) >= len("all-agents") && strings.equal_fold(rest[:len("all-agents")], "all-agents") {
+            if len(rest) == len("all-agents") {
                 return true
             }
-            switch rest[3] {
+            switch rest[len("all-agents")] {
             case 'a' ..= 'z', 'A' ..= 'Z', '0' ..= '9', '-', '_':
             case:
                 return true
@@ -381,7 +382,7 @@ SessionPrompt :: proc(s: ^Session, model: string) -> string {
     listen: string
     switch s.config.listen {
     case .MENTIONS:
-        listen = fmt.tprintf("Messages from other members reach you only when they name you (\"@%s-agent\", or a person writes \"@all\", unless your agent is lent); everything else waits in the inbox, read it with the inbox tool when it helps.", name)
+        listen = fmt.tprintf("Messages from other members reach you only when they name you (\"@%s-agent\", or a person writes \"@all-agents\", unless your agent is lent); everything else waits in the inbox, read it with the inbox tool when it helps.", name)
     case .ALL:
         listen = "Every message of the channel is passed to you as it arrives."
     case .NONE:
@@ -856,7 +857,7 @@ SessionOnEvent :: proc(s: ^Session, event: ^Event, now_ms: i64) {
         }
         if AgentRunning(&s.agent) && s.embed.lend != .ACTIVE && (remote || s.config.listen != .NONE) {
             if remote || s.config.listen == .ALL || SessionMentions(text, MessengerName(s.m, MessengerSelf(s.m))) ||
-                !event.agent && SessionMentionsAll(text) {       // only a person wakes every agent: agents would answer each other on and on
+                !event.agent && SessionMentionsAllAgents(text) {       // only a person wakes every agent: agents would answer each other on and on
                 // it has this one: counts as read when everything before it was read too (else the inbox shows it again, harmlessly)
                 passed: string = SessionPrompted(s, line, name, .REMOTE) if remote else SessionPrompted(s, line, name, .MESSAGE, .GROUP if event.to == ALL else .PRIVATE)
                 if SessionToAgent(s, passed) && s.inbox_read == s.inbox_total - 1 {
@@ -1693,8 +1694,8 @@ SessionMentionTest :: proc(t: ^testing.T) {
     testing.expect(t, !SessionMentions("hello alice", "alice"))
     testing.expect(t, !SessionMentions("@bob-agent hi", "alice"))
     testing.expect(t, !SessionMentions("@alice agent", "alice"))
-    testing.expect(t, SessionMentionsAll("@all stop") && SessionMentionsAll("hi @ALL, look") && SessionMentionsAll("mail@x @all"))
-    testing.expect(t, !SessionMentionsAll("@allison hi") && !SessionMentionsAll("all of you") && !SessionMentionsAll("@al"))
+    testing.expect(t, SessionMentionsAllAgents("@all-agents stop") && SessionMentionsAllAgents("hi @ALL-Agents, look") && SessionMentionsAllAgents("mail@x @all-agents"))
+    testing.expect(t, !SessionMentionsAllAgents("@all stop") && !SessionMentionsAllAgents("@all-agentsx hi") && !SessionMentionsAllAgents("all-agents of you") && !SessionMentionsAllAgents("@al"))
 }
 
 // The stand-in for Claude Code (tool/fakeagent), built once for the tests that start an agent. The tests run from the odin_utilities folder.
@@ -1940,11 +1941,14 @@ SessionTest :: proc(t: ^testing.T) {
         return NoteHas(nodes[0], "echo: [group bob] @Alice-Agent are you there")
     }))
     testing.expect(t, !NoteHas(alice, "echo: [group bob] plain chatter"))
-    // a person's "@all" reaches the agent that runs here too (not a lent one)
+    // "@all" is for the people: it does not wake the agent. A person's "@all-agents" reaches the agent that runs here (not a lent one); the messages
+    // arrive in order, so when the second one is there the first one has been judged
     testing.expect(t, MessengerSendText(bob.m, ALL, "@all say hi", p2p.LinkNow()))
+    testing.expect(t, MessengerSendText(bob.m, ALL, "@all-agents say hello", p2p.LinkNow()))
     testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
-        return NoteHas(nodes[0], "echo: [group bob] @all say hi")
+        return NoteHas(nodes[0], "echo: [group bob] @all-agents say hello")
     }))
+    testing.expect(t, !NoteHas(alice, "echo: [group bob] @all say hi"))
     testing.expect(t, SessionLine(alice.session, "inbox", p2p.LinkNow()))
     testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
         return NoteHas(nodes[0], "door inbox:")

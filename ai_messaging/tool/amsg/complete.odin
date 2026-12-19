@@ -209,7 +209,11 @@ CompleteMention :: proc(text: string, cursor: int, members: []string, out: ^[dyn
     }
     everybody: string = "@all"
     if len(everybody) >= len(word) && strings.equal_fold(everybody[:len(word)], word) && len(out) < COMPLETE_MAX {
-        append(out, Candidate{"@all", "everybody; their own running agents too"})
+        append(out, Candidate{"@all", "everybody (the people; agents only hear it when named)"})
+    }
+    all_agents: string = "@all-agents"
+    if len(all_agents) >= len(word) && strings.equal_fold(all_agents[:len(word)], word) && len(out) < COMPLETE_MAX {
+        append(out, Candidate{"@all-agents", "every member's running agent"})
     }
     return word_start, true
 }
@@ -501,7 +505,7 @@ CompleteMentionTest :: proc(t: ^testing.T) {
     members: []string = {"bob", "Carol"}
     out: [dynamic]Candidate = make([dynamic]Candidate, context.temp_allocator)
     testing.expect_value(t, Complete("@", 1, {members = members}, false, &out), 0)
-    testing.expect_value(t, Texts(out[:]), "@bob-agent @bob @Carol-agent @Carol @all")
+    testing.expect_value(t, Texts(out[:]), "@bob-agent @bob @Carol-agent @Carol @all @all-agents")
     clear(&out)
     testing.expect_value(t, Complete("hey @ca", 7, {members = members}, false, &out), 4)     // any case
     testing.expect_value(t, Texts(out[:]), "@Carol-agent @Carol")
