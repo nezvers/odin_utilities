@@ -1,7 +1,7 @@
 #+private file
 package demo_common
 
-// The editor tools over a flat floor: the outline of an obstacle is edited with the mouse (click on empty space adds a point, drag a point to move it, right
+// The editor tools over a flat floor: up to four outlines of obstacles are edited with the mouse (a press on a point of another outline selects it) (click on empty space adds a point, drag a point to move it, right
 // click on a point deletes it; `navmesh/kit` `OutlineEditor`) and the mesh is baked again at every change, with the convex hull of the outline as a baker
 // obstruction (Godot's NavigationObstacle / region outline editing). "Goal" mode moves the goal of the path from the fixed start; Carve cuts the obstacle
 // after the agent radius instead of growing it.
@@ -37,13 +37,17 @@ paths: nav.PathStorage
 floor: [2]geo.Triangle
 triangles: []geo.Triangle
 scratch: []byte
-outline_points: [32][2]f32
-outline: nav_kit.OutlineEditor
-hull: [32 * 2 + 2][2]f32
-hull_count: int
+MAX_OUTLINES :: 4
+POINTS :: 32
+outline_points: [MAX_OUTLINES][POINTS][2]f32
+outlines: [MAX_OUTLINES]nav_kit.OutlineEditor // the first `outline_count` are in use
+outline_count: int
+current: int // the outline the editor and the height gizmo work on
+hulls: [MAX_OUTLINES][POINTS * 2 + 2][2]f32
+hull_counts: [MAX_OUTLINES]int
 goal: [2]f32
 mode: int // 0 edit the outline, 1 set the goal, 2 move a joint end, 3 drag the height of the obstacle
-height: nav_kit.HeightGizmo // the top of the obstacle above the floor; below HEIGHT_BLOCKS there is no obstacle at all (it lies under the floor)
+heights: [MAX_OUTLINES]nav_kit.HeightGizmo // the top of the obstacle above the floor; below HEIGHT_BLOCKS there is no obstacle at all (it lies under the floor)
 joint_ends: [2][2]f32
 grabbed_end: int = -1
 carve: bool
@@ -60,12 +64,17 @@ init :: proc(ctx: ^kit.Context) {
     triangles = make([]geo.Triangle, 16)
     scratch = make([]byte, 16 * 1024 * 1024)
     floor = {{{0, 0, 0}, {0, 0, SIZE}, {SIZE, 0, 0}}, {{SIZE, 0, SIZE}, {SIZE, 0, 0}, {0, 0, SIZE}}}
-    outline = nav_kit.OutlineEditorMake(outline_points[:])
+    for i in 0 ..< MAX_OUTLINES {
+        outlines[i] = nav_kit.OutlineEditorMake(outline_points[i][:])
+    }
     start_points: [5][2]f32 = {{12, 10}, {20, 10}, {21, 18}, {16, 22}, {11, 18}}
-    copy(outline.points, start_points[:])
-    outline.count = 5
+    copy(outlines[0].points, start_points[:])
+    outlines[0].count = 5
+    outline_count, current = 1, 0
     goal, mode, carve = {29, 29}, 0, false
-    height = nav_kit.HeightGizmoMake(3, 0, 4)
+    for i in 0 ..< MAX_OUTLINES {
+        heights[i] = nav_kit.HeightGizmoMake(3, 0, 4)
+    }
     joint_ends = {{8, 17}, {24, 17}}
     grabbed_end = -1
     dirty = true
@@ -87,16 +96,18 @@ bake :: proc() {
     config.agent_height = 1.2
     config.region_min_size = 1
     config.region_merge_size = 4
-    hull_count = nav_kit.OutlineHull(outline.points[:outline.count], hull[:])
-    shape: [32][3]f32
-    obstructions: [1]nav.Obstruction
+    shapes: [MAX_OUTLINES][POINTS * 2 + 2][3]f32
+    obstructions: [MAX_OUTLINES]nav.Obstruction
     count: int = 0
-    if hull_count >= 3 && height.value >= HEIGHT_BLOCKS {
-        for i in 0 ..< hull_count {
-            shape[i] = {hull[i].x, 0, hull[i].y}
+    for k in 0 ..< outline_count {
+        hull_counts[k] = nav_kit.OutlineHull(outlines[k].points[:outlines[k].count], hulls[k][:])
+        if hull_counts[k] >= 3 && heights[k].value >= HEIGHT_BLOCKS {
+            for i in 0 ..< hull_counts[k] {
+                shapes[k][i] = {hulls[k][i].x, 0, hulls[k][i].y}
+            }
+            obstructions[count] = nav.Obstruction{outline = shapes[k][:hull_counts[k]], elevation = -1, height = heights[k].value + 1, carve = carve}
+            count += 1
         }
-        obstructions[0] = nav.Obstruction{outline = shape[:hull_count], elevation = -1, height = height.value + 1, carve = carve}
-        count = 1
     }
     list: nav.TriangleList = {triangles = floor[:]}
     source: nav.Source = nav.SourceFromList(&list)
@@ -113,13 +124,40 @@ findRoute :: proc() {
     }
 }
 
+// A new outline: a small square in the first free spot of a row along the bottom left, selected
+addOutline :: proc() {
+    at: [2]f32 = {3 + f32(outline_count - 1) * 6, 24}
+    editor: ^nav_kit.OutlineEditor = &outlines[outline_count]
+    square: [4][2]f32 = {{at.x, at.y}, {at.x + 4, at.y}, {at.x + 4, at.y + 4}, {at.x, at.y + 4}}
+    copy(editor.points, square[:])
+    editor.count, editor.grabbed, editor.selected = 4, -1, -1
+    heights[outline_count] = nav_kit.HeightGizmoMake(3, 0, 4)
+    current = outline_count
+    outline_count += 1
+    dirty = true
+}
+
+// Take the current outline away; the last one takes its place
+removeOutline :: proc() {
+    last: int = outline_count - 1
+    if current != last {
+        outlines[current].count = outlines[last].count
+        copy(outlines[current].points, outlines[last].points[:outlines[last].count])
+        heights[current] = heights[last]
+    }
+    outline_count -= 1
+    current = min(current, outline_count - 1)
+    dirty = true
+}
+
 // The foot of the height gizmo: the middle of the outline points
 outlineAnchor :: proc() -> kit.Vec2 {
     sum: [2]f32
-    for i in 0 ..< outline.count {
-        sum += outline.points[i]
+    editor: nav_kit.OutlineEditor = outlines[current]
+    for i in 0 ..< editor.count {
+        sum += editor.points[i]
     }
-    return nav_kit.ViewScreen(VIEW, sum / f32(max(outline.count, 1)))
+    return nav_kit.ViewScreen(VIEW, sum / f32(max(editor.count, 1)))
 }
 
 update :: proc(ctx: ^kit.Context) {
@@ -148,11 +186,19 @@ update :: proc(ctx: ^kit.Context) {
             }
         }
     } else if mode == 3 {
-        if nav_kit.HeightGizmoUpdate(ctx, &height, outlineAnchor()) {
+        if nav_kit.HeightGizmoUpdate(ctx, &heights[current], outlineAnchor()) {
             dirty = true
         }
-    } else if nav_kit.OutlineEditorUpdate(ctx, &outline, VIEW) {
-        dirty = true
+    } else {
+        // a press on a point of another outline selects that outline, and the same press grabs the point
+        if kit.MousePressed(&ctx.input) && outlines[current].grabbed < 0 && kit.PointInRect(mouse, MAP) && !ctx.ui_hover {
+            if picked := nav_kit.OutlinesPick(outlines[:outline_count], VIEW, mouse); picked >= 0 {
+                current = picked
+            }
+        }
+        if nav_kit.OutlineEditorUpdate(ctx, &outlines[current], VIEW) {
+            dirty = true
+        }
     }
     // while a point is dragged the bake runs at every change: a flat 32 m floor takes a few milliseconds
     if dirty {
@@ -172,9 +218,11 @@ draw :: proc(ctx: ^kit.Context) {
     for end in joint_ends {
         kit.DrawCircleOutline(ctx, nav_kit.ViewScreen(VIEW, end), 9, 2, {120, 60, 200, 255})
     }
-    nav_kit.OutlineEditorDraw(ctx, &outline, VIEW, kit.RED if mode == 0 else kit.GRAY)
+    for i in 0 ..< outline_count {
+        nav_kit.OutlineEditorDraw(ctx, &outlines[i], VIEW, kit.RED if mode == 0 && i == current else kit.GRAY)
+    }
     if mode == 3 {
-        nav_kit.HeightGizmoDraw(ctx, height, outlineAnchor(), {200, 120, 20, 255})
+        nav_kit.HeightGizmoDraw(ctx, heights[current], outlineAnchor(), {200, 120, 20, 255})
     }
     kit.DrawCircle(ctx, nav_kit.ViewScreen(VIEW, START), 6, kit.GREEN)
     kit.DrawCircleOutline(ctx, nav_kit.ViewScreen(VIEW, goal), 8, 2, kit.RED)
@@ -188,21 +236,29 @@ draw :: proc(ctx: ^kit.Context) {
         carve = !carve
         dirty = true
     }
-    kit.DrawText(ctx, fmt.tprintf("%d points, %d polygons, path %v  %.1f m", outline.count, mesh.polygon_count, route_result.status, route_result.length), {x, 150}, 16, kit.BLACK)
-    kit.DrawText(ctx, fmt.tprintf("obstacle top %.1f m above the floor", height.value) if height.value >= HEIGHT_BLOCKS else "obstacle under the floor: none", {x, 240}, 16, kit.DARK_GRAY)
-    if bake_error == .NONE {
-        kit.DrawText(ctx, nav.BAKE_STEP_MESSAGES[bake_step], {x, 210}, 16, kit.DARK_GRAY)
-    } else {
-        kit.DrawText(ctx, nav.BakeErrorMessage(bake_error), {x, 210}, 16, kit.RED)
+    if kit.Button(ctx, {x, 140, 116, 28}, "Add outline") && outline_count < MAX_OUTLINES {
+        addOutline()
     }
-    kit.DrawText(ctx, "click: add a point   drag: move it   right click: delete it", {x, 180}, 16, kit.GRAY)
+    if kit.Button(ctx, {x + 124, 140, 116, 28}, "Remove outline") && outline_count > 1 {
+        removeOutline()
+    }
+    kit.DrawText(ctx, fmt.tprintf("outline %d of %d: %d points, %d polygons, path %v  %.1f m", current + 1, outline_count, outlines[current].count, mesh.polygon_count, route_result.status, route_result.length), {x, 190}, 16, kit.BLACK)
+    kit.DrawText(ctx, fmt.tprintf("obstacle top %.1f m above the floor", heights[current].value) if heights[current].value >= HEIGHT_BLOCKS else "obstacle under the floor: none", {x, 290}, 16, kit.DARK_GRAY)
+    if bake_error == .NONE {
+        kit.DrawText(ctx, nav.BAKE_STEP_MESSAGES[bake_step], {x, 260}, 16, kit.DARK_GRAY)
+    } else {
+        kit.DrawText(ctx, nav.BakeErrorMessage(bake_error), {x, 260}, 16, kit.RED)
+    }
+    kit.DrawText(ctx, "click: add a point   drag: move it   right click: delete it", {x, 230}, 16, kit.GRAY)
 }
 
 // ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
 
-// A path corner inside the convex hull of the outline would be a path through the obstacle
-insideHull :: proc(p: [2]f32) -> bool {
-    if hull_count < 3 || height.value < HEIGHT_BLOCKS {
+// A path corner inside the convex hull of an outline would be a path through the obstacle
+insideHull :: proc(k: int, p: [2]f32) -> bool {
+    hull: [POINTS * 2 + 2][2]f32 = hulls[k]
+    hull_count: int = hull_counts[k]
+    if hull_count < 3 || heights[k].value < HEIGHT_BLOCKS {
         return false
     }
     for i in 0 ..< hull_count {
@@ -220,7 +276,9 @@ rules: []kit.Step = {
     kit.Always(proc(ctx: ^kit.Context) -> bool { return bake_error == .NONE || bake_error == .NO_GEOMETRY }, "the bake does not fail"),
     kit.Always(proc(ctx: ^kit.Context) -> bool {
         for i in 0 ..< route_result.count {
-            if insideHull({route[i].x, route[i].z}) { return false }
+            for k in 0 ..< outline_count {
+                if insideHull(k, {route[i].x, route[i].z}) { return false }
+            }
         }
         return true
     }, "the path never goes through the obstacle"),
@@ -232,14 +290,14 @@ script: []kit.Step = {
     // drag the top left point up
     kit.Drag({260, 240}, {260, 200}, 10),
     kit.Wait(3),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return outline.points[0] == [2]f32{12, 8} || (outline.points[0].y < 8.5 && outline.points[0].y > 7.5) }, "the dragged point moved"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return outlines[0].points[0] == [2]f32{12, 8} || (outlines[0].points[0].y < 8.5 && outlines[0].points[0].y > 7.5) }, "the dragged point moved"),
     // a click on empty space adds a point, a right click on it deletes it again
     kit.Click({200, 320}),
     kit.Wait(3),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return outline.count == 6 }, "a click adds a point"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return outlines[0].count == 6 }, "a click adds a point"),
     kit.Click({200, 320}, .RIGHT),
     kit.Wait(3),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return outline.count == 5 }, "a right click deletes it"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return outlines[0].count == 5 }, "a right click deletes it"),
     kit.Click({800, 74}),
     kit.Click({580, 160}),
     kit.Wait(3),
@@ -262,9 +320,18 @@ script: []kit.Step = {
     kit.Check(proc(ctx: ^kit.Context) -> bool { return mode == 3 }, "the fourth mode is the obstacle height"),
     kit.Drag({340, 272}, {340, 420}, 10),
     kit.Wait(3),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return height.value < HEIGHT_BLOCKS && route_result.status == .FOUND && route_result.length < 30 }, "an obstacle under the floor is gone and the path is straight"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return heights[0].value < HEIGHT_BLOCKS && route_result.status == .FOUND && route_result.length < 30 }, "an obstacle under the floor is gone and the path is straight"),
     kit.Drag({340, 344}, {340, 290}, 10),
     kit.Wait(3),
-    kit.Check(proc(ctx: ^kit.Context) -> bool { return height.value > 1.5 && height.value < 2.5 && route_result.status == .FOUND }, "dragged up it is an obstacle again"),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return heights[0].value > 1.5 && heights[0].value < 2.5 && route_result.status == .FOUND }, "dragged up it is an obstacle again"),
+    // several outlines: a second one appears beside the first, the path still finds its way
+    kit.Click({800, 74}),
+    kit.Click({748, 154}),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return outline_count == 2 && current == 1 && mode == 0 && route_result.status == .FOUND }, "a second outline is added and selected"),
+    // a press on a point of the first outline selects it again
+    kit.Click({260, 200}),
+    kit.Wait(3),
+    kit.Check(proc(ctx: ^kit.Context) -> bool { return current == 0 }, "a press on a point of the first outline selects it"),
     kit.Capture("editor"),
 }
