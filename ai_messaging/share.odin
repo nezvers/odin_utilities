@@ -136,7 +136,7 @@ ShareNamesSet :: proc(s: ^Session, list: string) {
     s.share.name_count = 0
     EmbedNameAdd(&s.share.names, &s.share.name_lengths, &s.share.name_count, list)
     for id in 0 ..< MAX_MEMBERS {
-        if s.share.viewing[id] && !ShareAllowed(s, u8(id)) {
+        if s.share.viewing[id] && !ShareAllowed(s, u8(id)) && s.ask.current != id + 1 {
             ShareDrop(s, u8(id), "the access was taken back")
         }
     }
@@ -239,9 +239,10 @@ ShareShow :: proc(s: ^Session, kind: SessionOutKind, text: string, except := UNK
 // most twice a second.
 @(private)
 ShareStatus :: proc(s: ^Session, now_ms: i64) {
-    working: bool = AgentRunning(&s.agent) && s.embed.lend != .ACTIVE && AgentBusy(&s.agent)
-    activity: AgentActivity = sync.atomic_load(&s.agent.activity) if working else .THINKING
-    tokens: i64 = sync.atomic_load(&s.agent.thinking_tokens) if working else 0
+    borrowed: bool = s.embed.borrow == .ACTIVE && s.embed.working      // a prompted session's agent works on the lender's side
+    working: bool = borrowed || AgentRunning(&s.agent) && s.embed.lend != .ACTIVE && AgentBusy(&s.agent)
+    activity: AgentActivity = s.embed.activity if borrowed else sync.atomic_load(&s.agent.activity) if working else .THINKING
+    tokens: i64 = s.embed.thinking_tokens if borrowed else sync.atomic_load(&s.agent.thinking_tokens) if working else 0
     for id in 0 ..< MAX_MEMBERS {
         member: u8 = u8(id)
         if !s.share.watches[id] || !ShareSees(s, member) {
@@ -419,7 +420,7 @@ ShareMessage :: proc(s: ^Session, from: u8, type: EmbedType, job: u32, message: 
             SessionNote(s, .INFO, fmt.tprintf("you joined the agent of %s%s. What you type goes to it, --dismiss leaves", name, fmt.tprintf(" (%s)", RemoteCleanLine(message)) if message != "" else " (none runs right now)"))
         }
     case .SHARE_SHOW:
-        if joined && job <= u32(max(SessionOutKind)) {
+        if (joined || AskSentTo(s, from)) && job <= u32(max(SessionOutKind)) {
             s.thought_length = 0                         // it does something else now
             SessionNote(s, SessionOutKind(job), RemoteClean(message))
         }
@@ -438,7 +439,7 @@ ShareMessage :: proc(s: ^Session, from: u8, type: EmbedType, job: u32, message: 
             EmbedPost(s, from, .SHARE_SHOW, u32(SessionOutKind.INFO), "the agent does not take messages any more")
         }
     case .SHARE_STATUS:
-        if joined {
+        if joined || AskSentTo(s, from) {
             busy, _, rest := strings.partition(message, " ")
             activity, _, tokens := strings.partition(rest, " ")
             number, _ := strconv.parse_int(activity)
@@ -452,7 +453,7 @@ ShareMessage :: proc(s: ^Session, from: u8, type: EmbedType, job: u32, message: 
             }
         }
     case .SHARE_THOUGHT:
-        if joined {
+        if joined || AskSentTo(s, from) {
             SessionThought(s, RemoteClean(message))
         }
     case .SHARE_STOP:

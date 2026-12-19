@@ -71,6 +71,7 @@ SessionConfig :: struct {
     watch: bool,                         // a person watches a screen: a lender is asked what its agent does (embed.odin)
     agent_dir: string,                   // its working folder: the only place it can send files from (made when needed)
     allow_remote: bool,                  // requests from other members are done without asking this person
+    prompts_open: bool,                  // other members may send prompts to the agent of this session (ask.odin); tool/amsg turns it on
     listen: ListenMode,
     excludes: []string,                  // names left out when the agent sends a folder
     program: string,                     // path of this program, for the MCP bridge ("" = the running executable)
@@ -136,6 +137,7 @@ Session :: struct {
     prompts: Prompts,                    // texts of the person put in front of what happens (prompts.odin)
     embed: Embed,
     share: Share,                        // who sees your agent, and whose you joined (share.odin)
+    ask: Ask,                            // prompts of other members for this session, and ours for theirs (ask.odin)
     agent: Agent,
     thought: [THOUGHT_MAX]byte,          // the summary of what an agent (own, lent or borrowed) thinks now: for a screen, the end is kept
     thought_length: int,
@@ -674,6 +676,7 @@ SessionDismiss :: proc(s: ^Session, now_ms: i64) -> (message: string, ok: bool) 
     MessengerSendAgentStatus(s.m, ALL, false, "", "dismissed", now_ms)
     ShareForget(s)
     ShareShow(s, .INFO, "the agent was dismissed")
+    AskAbort(s, "the agent was dismissed")
     return "your agent was dismissed", true
 }
 
@@ -809,6 +812,7 @@ SessionOnEvent :: proc(s: ^Session, event: ^Event, now_ms: i64) {
     #partial switch event.kind {
     case .CONNECTED:
         ShareOnConnected(s)
+        AskOnConnected(s)
     case .MEMBER_JOINED:
         ShareOnJoin(s, event.member, text)
         InboxAdd(s, fmt.tprintf("* %s joined the channel", text))
@@ -823,6 +827,7 @@ SessionOnEvent :: proc(s: ^Session, event: ^Event, now_ms: i64) {
         InboxAdd(s, fmt.tprintf("* %s left the channel", text))
         RemoteOnLeft(s, event.member)
         ShareOnLeft(s, event.member)
+        AskOnLeft(s, event.member)
         EmbedOnLeft(s, event.member, now_ms)
         SessionPromptEvent(s, .LEAVE, fmt.tprintf("[left] %s left the channel", text), text)
         if int(event.member) < MAX_MEMBERS {
@@ -1128,6 +1133,7 @@ SessionWatcherRemove :: proc(s: ^Session, member: u8) {
 // SessionUpdate fires the report when it has passed without a new message.
 @(private)
 SessionTurnEnded :: proc(s: ^Session, event: ^AgentEvent, now_ms: i64) {
+    AskTurnEnd(s, event.is_error)                                  // whoever prompted this session is told that it is over
     if !s.intro_done {
         s.intro_done = true                                        // its answer to the introduction is not a report
         s.turn_text_length = 0
@@ -1311,6 +1317,7 @@ SessionUpdate :: proc(s: ^Session, now_ms: i64) {
     RemoteUpdate(s, now_ms)
     EmbedUpdate(s, now_ms)
     ShareStatus(s, now_ms)
+    AskPump(s, now_ms)
     LogTick(&s.log, now_ms)
     PermissionUpdate(s, now_ms)
     // what the agent's tools ask for
@@ -1451,6 +1458,7 @@ SessionUpdate :: proc(s: ^Session, now_ms: i64) {
             if s.embed.lend == .ACTIVE {
                 // the borrower sees what the turn cost too: after a NUL, "input output cache_read cache_write cost"
                 EmbedPost(s, s.embed.guest, .DONE, 2 if event.interrupted else 1 if event.is_error else 0, fmt.tprintf("%s\x00%d %d %d %d %.6f", text, event.usage.input, event.usage.output, event.usage.cache_read, event.usage.cache_write, event.cost))
+                EmbedAnswerSender(s, text)
                 EmbedNextTurn(s, now_ms)
             } else {
                 SessionTurnEnded(s, &event, now_ms)
@@ -1478,6 +1486,7 @@ SessionUpdate :: proc(s: ^Session, now_ms: i64) {
             SessionNote(s, .INFO, "your agent ended (see --spawn to start one again)")
             if !lent {
                 ShareShow(s, .INFO, "the agent ended")
+                AskAbort(s, "the agent ended")
             }
             if s.folder != "" {
                 log_text, log_error := os.read_entire_file(fmt.tprintf("%s/agent.log", s.folder), context.temp_allocator)

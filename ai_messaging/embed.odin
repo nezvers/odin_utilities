@@ -66,7 +66,10 @@ EmbedType :: enum u8 {
     SHARE_THOUGHT,                       // to a viewer with a screen: a fragment of the summary of the thinking
     SHARE_STOP,                          // a viewer stops the turn in progress
     NOTICE,                              // the lender to a borrower: a line for the person (your prompt waits, the agent works elsewhere now)
+    PROMPT,                              // the lender to a borrower: somebody else's prompt runs in your session ("name\x00text"): shown as a prompt
     DEVICE,                              // a borrower to the lender: the device its next turns work on (a member's name, empty: its own)
+    ASK,                                 // ask.odin, member to member: a prompt for your session (`job` 1: the writer has a screen)
+    ASK_END,                             // the session to the writer: their prompt's turn is over (`job` 0), or it did not run, and why (`job` 1)
 }
 
 EmbedAllow :: enum {
@@ -98,8 +101,9 @@ EmbedGuest :: struct {
 
 // A line that waits for its turn.
 EmbedTurn :: struct {
-    member: u8,
+    member: u8,                          // whose session runs it
     text: string,                        // allocated
+    sender: u8,                          // who wrote it (the member itself, or somebody who prompts its session)
 }
 
 BorrowState :: enum {
@@ -157,6 +161,7 @@ Embed :: struct {
     look: LookJob,                       // a list or search running on its thread (search.odin)
     // the lender's side
     lend: LendState,
+    sender: u8,                          // who wrote the line of the running turn (the speaker, or another member)
     guest: u8,                           // the borrower whose line the agent works on now (the speaker); before the start, the one who asked
     guests: [MAX_MEMBERS]EmbedGuest,     // everybody who borrows it
     target: u8,                          // the member whose device the tool calls of this turn go to
@@ -398,6 +403,8 @@ EmbedMessage :: proc(s: ^Session, from: u8, type: EmbedType, job: u32, message: 
     case .NONE:
     case .SHARE_OFFER, .SHARE_JOIN, .SHARE_JOINED, .SHARE_SHOW, .SHARE_SAY, .SHARE_END, .SHARE_STATUS, .SHARE_THOUGHT, .SHARE_STOP:
         ShareMessage(s, from, type, job, message)
+    case .ASK, .ASK_END:
+        AskMessage(s, from, type, job, message, now_ms)
     case .BUILD:
         e.peer_build_from = from
         e.peer_build_length = copy(e.peer_build[:], RemoteCleanLine(message))
@@ -427,6 +434,11 @@ EmbedMessage :: proc(s: ^Session, from: u8, type: EmbedType, job: u32, message: 
         if lent {
             EmbedGuestTarget(s, from, message)
         }
+    case .PROMPT:
+        if borrowed {
+            who, _, text := strings.partition(message, "\x00")
+            SessionNote(s, .ASKED, fmt.tprintf("%s: %s", RemoteCleanLine(who), RemoteClean(text)))     // as a typed prompt is shown, the agent works on it here
+        }
     case .NOTICE:
         if borrowed {
             SessionNote(s, .INFO, RemoteCleanLine(message))
@@ -435,17 +447,20 @@ EmbedMessage :: proc(s: ^Session, from: u8, type: EmbedType, job: u32, message: 
         if borrowed {
             s.thought_length = 0
             SessionNote(s, .WRITTEN if job == 1 else .REPLY, RemoteClean(message))
+            ShareShow(s, .WRITTEN if job == 1 else .REPLY, RemoteClean(message))     // whoever prompted this session sees it too (ask.odin)
         }
     case .PARTIAL:
         if borrowed {
             s.thought_length = 0
             SessionNote(s, .PARTIAL, RemoteClean(message))
+            ShareShow(s, .PARTIAL, RemoteClean(message))
         }
     case .WATCH:
         e.watch_from = int(from) + 1                     // known when the agent starts: that decides if it sends its thoughts
     case .THOUGHT:
         if borrowed {
             SessionThought(s, RemoteClean(message))
+            ShareThought(s, RemoteClean(message))
         }
     case .INTERRUPT:
         if lent {
@@ -494,9 +509,12 @@ EmbedMessage :: proc(s: ^Session, from: u8, type: EmbedType, job: u32, message: 
             }
             if job == 1 {
                 SessionNote(s, .INFO, fmt.tprintf("the agent could not finish: %s", RemoteClean(text)))
+                ShareShow(s, .INFO, fmt.tprintf("the agent could not finish: %s", RemoteClean(text)))
             } else if job == 2 {
                 SessionNote(s, .INTERRUPTED, AGENT_INTERRUPTED)
+                ShareShow(s, .INTERRUPTED, AGENT_INTERRUPTED)
             }
+            AskTurnEnd(s, job == 1)
         }
     case .END:
         if borrowed {
@@ -667,6 +685,7 @@ EmbedBorrowOver :: proc(s: ^Session) {
     e.borrow = .NONE
     e.working = false
     e.ended = true
+    AskAbort(s, "the agent of that session ended")
 }
 
 // A line typed by the person while the agent of the other device is theirs.
@@ -824,6 +843,7 @@ EmbedReply :: proc(s: ^Session, job: u32, text: string) {
         result = result[:EMBED_MAX]
     }
     SessionNote(s, .OUTPUT, ViewLines(text, "", VIEW_LINES))
+    ShareShow(s, .OUTPUT, ViewLines(text, "", VIEW_LINES))
     EmbedPost(s, s.embed.host, .RESULT, job, result)
 }
 
@@ -1027,7 +1047,9 @@ EmbedExecute :: proc(s: ^Session, job: u32, message: string, now_ms: i64) {
     case "write":
         change = ViewLines(fields[2], "+ ", VIEW_CHANGE)
     }
-    SessionNote(s, .ACTION, fmt.tprintf("agent: %s%s%s", described, "\n" if change != "" else "", change))
+    action: string = fmt.tprintf("agent: %s%s%s", described, "\n" if change != "" else "", change)
+    SessionNote(s, .ACTION, action)
+    ShareShow(s, .ACTION, action)
     LogRecord(&s.log, now_ms, "r", fmt.tprintf("%d", e.host), fmt.tprintf("%d", job), described)
     full, _ := PathInside(e.folder, fields[1])
     switch tool {
@@ -1446,28 +1468,34 @@ EmbedJoinClear :: proc(s: ^Session) {
 
 // A line of a borrower: it starts a turn, or waits behind the ones before it (one turn runs at a time).
 @(private)
-EmbedLendLine :: proc(s: ^Session, from: u8, text: string, now_ms: i64) {
+EmbedLendLine :: proc(s: ^Session, from: u8, text: string, now_ms: i64, sender: u8 = UNKNOWN_ID) {
     e: ^Embed = &s.embed
+    sender: u8 = from if sender == UNKNOWN_ID else sender
     busy: bool = AgentBusy(&s.agent)
     if busy || e.waiting_count > 0 {
         if e.waiting_count >= EMBED_TURNS {
-            EmbedPost(s, from, .DONE, 1, "too many prompts wait for the agent: try again when some are answered")
+            EmbedTell(s, sender, "too many prompts wait for the agent: try again when some are answered")
             return
         }
         ahead: int = e.waiting_count + (1 if busy else 0)
-        e.waiting[e.waiting_count] = {from, strings.clone(text)}
+        e.waiting[e.waiting_count] = {from, strings.clone(text), sender}
         e.waiting_count += 1
-        EmbedPost(s, from, .NOTICE, 0, fmt.tprintf("%d prompt%s ahead of yours: it starts when %s answered", ahead, "" if ahead == 1 else "s", "that one is" if ahead == 1 else "those are"))
+        EmbedTell(s, sender, fmt.tprintf("%d prompt%s ahead of yours: it starts when %s answered", ahead, "" if ahead == 1 else "s", "that one is" if ahead == 1 else "those are"))
         return
     }
-    EmbedRunTurn(s, from, text, now_ms)
+    EmbedRunTurn(s, from, text, now_ms, sender)
 }
 
 // The agent works on the line of `from`: its answers go to them, its tools act on their device (or the one they chose with --device).
 @(private)
-EmbedRunTurn :: proc(s: ^Session, from: u8, text: string, now_ms: i64) {
+EmbedRunTurn :: proc(s: ^Session, from: u8, text: string, now_ms: i64, sender: u8) {
     e: ^Embed = &s.embed
     e.guest = from
+    e.sender = sender
+    if sender != from {
+        // somebody else prompts this session: it shows there as a prompt, with their name
+        EmbedPost(s, from, .PROMPT, 0, fmt.tprintf("%s\x00%s", MessengerName(s.m, sender), text))
+    }
     e.watched = e.guests[from].watched
     e.stream_broken = false
     target: u8 = from
@@ -1479,6 +1507,10 @@ EmbedRunTurn :: proc(s: ^Session, from: u8, text: string, now_ms: i64) {
     name: string = MessengerName(s.m, from)
     line: string
     switch {
+    case sender != from:
+        // the line says who wrote it: the agent answers them, and the borrower's session shows it as a prompt
+        where_: string = "their computer" if target == from else fmt.tprintf("the computer of %s", MessengerName(s.m, target))
+        line = fmt.tprintf("[%s writes in %s's session | your tools act on %s: %s] %s", MessengerName(s.m, sender), name, where_, string(e.guests[target].desc[:e.guests[target].desc_length]), text)
     case alone && strings.has_prefix(text, "/"):         // a slash command has to be the whole line, and only one person may give it
         line = text
     case alone && target == from:
@@ -1492,6 +1524,27 @@ EmbedRunTurn :: proc(s: ^Session, from: u8, text: string, now_ms: i64) {
     }
 }
 
+// The turn of a line that somebody else wrote in this session is over: they get the answer (the borrower has it on the screen already).
+EmbedAnswerSender :: proc(s: ^Session, fallback: string) {
+    e: ^Embed = &s.embed
+    if e.sender == e.guest || e.sender == UNKNOWN_ID {
+        return
+    }
+    answer: string = strings.trim_space(string(s.turn_text[:s.turn_text_length]))
+    if answer == "" {
+        answer = strings.trim_space(fallback)
+    }
+    if answer == "" {
+        answer = "(done, no text)"
+    }
+    cut: int = min(len(answer), 700)
+    for cut > 0 && cut < len(answer) && answer[cut] & 0xC0 == 0x80 {
+        cut -= 1
+    }
+    EmbedTell(s, e.sender, fmt.tprintf("%s's session: %s%s", MessengerName(s.m, e.guest), answer[:cut], "..." if cut < len(answer) else ""))
+    e.sender = UNKNOWN_ID
+}
+
 // The turn is over: the next line that waits starts.
 EmbedNextTurn :: proc(s: ^Session, now_ms: i64) {
     e: ^Embed = &s.embed
@@ -1501,7 +1554,7 @@ EmbedNextTurn :: proc(s: ^Session, now_ms: i64) {
         e.waiting_count -= 1
         e.waiting[e.waiting_count] = {}
         if e.guests[turn.member].active {
-            EmbedRunTurn(s, turn.member, turn.text, now_ms)
+            EmbedRunTurn(s, turn.member, turn.text, now_ms, turn.sender)
         }
         delete(turn.text)
     }
@@ -1520,17 +1573,68 @@ EmbedLendInterrupt :: proc(s: ^Session, from: u8, now_ms: i64) {
     }
 }
 
-// `@owner-agent ...` in the channel while the agent is lent: a borrower's mention is a line for it, anybody else is told how to borrow.
+// Where a line that names the agent is for: `@owner-agent:bob text` is a prompt for bob's session (any member may write it, bob's own limits
+// still decide what it may do), `@owner-agent text` is the writer's own session.
+@(private)
+EmbedMentionTarget :: proc(s: ^Session, text: string) -> (target: string, rest: string) {
+    handle: string = fmt.tprintf("@%s-agent", MessengerName(s.m, MessengerSelf(s.m)))
+    if len(text) < len(handle) || !strings.equal_fold(text[:len(handle)], handle) {
+        return "", text
+    }
+    after: string = text[len(handle):]
+    if len(after) > 1 && after[0] == ':' {
+        end: int = strings.index_any(after, " \t\n,")
+        if end < 0 {
+            return after[1:], ""
+        }
+        return after[1:end], strings.trim_left(after[end:], " \t\n,")
+    }
+    return "", strings.trim_left(after, " \t\n,:")
+}
+
+// A message to a member from the lender's program (a notice about their prompt).
+@(private)
+EmbedTell :: proc(s: ^Session, member: u8, text: string) {
+    if member == MessengerSelf(s.m) {
+        SessionNote(s, .INFO, text)
+    } else if int(member) < MAX_MEMBERS && s.embed.guests[member].active {
+        EmbedPost(s, member, .NOTICE, 0, text)
+    } else {
+        MessengerSendText(s.m, member, text, p2p.LinkNow(), true)
+    }
+}
+
+// `@owner-agent ...` while the agent is lent: a borrower's line is a prompt of their session, `@owner-agent:bob` a prompt for the session of
+// bob from anybody (the lender types it too: `from` is then the lender itself). A member who borrows nothing and names nobody is told how.
 EmbedLendMention :: proc(s: ^Session, from: u8, text: string, now_ms: i64) {
     e: ^Embed = &s.embed
-    if e.lend != .ACTIVE || int(from) >= MAX_MEMBERS || from == MessengerSelf(s.m) {
+    if e.lend != .ACTIVE || int(from) >= MAX_MEMBERS {
         return
     }
-    if e.guests[from].active {
-        EmbedLendLine(s, from, text, now_ms)
+    target, rest := EmbedMentionTarget(s, text)
+    if rest == "" {
+        EmbedTell(s, from, "say what the agent should do after its name")
         return
     }
-    MessengerSendText(s.m, from, fmt.tprintf("my agent is lent and works on the device of whoever borrows it: type --embed %s to borrow it too, then @%s-agent reaches it", MessengerName(s.m, MessengerSelf(s.m)), MessengerName(s.m, MessengerSelf(s.m))), now_ms, true)
+    session: u8 = from
+    switch {
+    case target != "":
+        session = SessionMemberOf(s, target)
+        if session == UNKNOWN_ID || int(session) >= MAX_MEMBERS || !e.guests[session].active {
+            EmbedTell(s, from, fmt.tprintf("%s has no session with this agent. Sessions: %s", target, EmbedGuestNames(s)))
+            return
+        }
+    case !e.guests[from].active && EmbedGuestCount(e) == 1:
+        for member in 0 ..< MAX_MEMBERS {
+            if e.guests[member].active {
+                session = u8(member)
+            }
+        }
+    case !e.guests[from].active:
+        EmbedTell(s, from, fmt.tprintf("the agent has several sessions (%s): @%s-agent:NAME text prompts one of them. To use it on your device: --embed %s", EmbedGuestNames(s), MessengerName(s.m, MessengerSelf(s.m)), MessengerName(s.m, MessengerSelf(s.m))))
+        return
+    }
+    EmbedLendLine(s, session, rest, now_ms, from)
 }
 
 @(private)
@@ -1554,7 +1658,7 @@ Your tools: list_files and search_files to look around, read_file, write_file, e
 
 Lines of %s arrive as "[%s] text". Your replies are shown in their terminal, so answer them as you would in a terminal session. Follow the CLAUDE.md and AGENTS.md files of the project.
 
-Other people may use you too, one turn at a time. When a line starts with "[name | your tools act on ...: system, shell, folder]" your tools act on the computer that header names, not on the one above, and you answer the person named first. A plain "[name]" line is for your first person's computer. The device tool chooses another person's computer for the rest of a turn; the limits and questions of whoever owns the computer still apply.%s
+Other people may use you too, one turn at a time. When a line starts with "[name | your tools act on ...: system, shell, folder]" your tools act on the computer that header names, not on the one above, and you answer the person named first. A plain "[name]" line is for your first person's computer. A line that goes on with "[from other] text" was written by that other person in the session of the one named first: do what it asks for the computer of the one named first, and answer in your normal reply. The device tool chooses another person's computer for the rest of a turn; the limits and questions of whoever owns the computer still apply.%s
 
 # Environment
 This describes %s's computer, where you work. It replaces what you are told elsewhere about an environment.
@@ -2117,7 +2221,7 @@ EmbedSessionTest :: proc(t: ^testing.T) {
     testing.expect(t, Until(nodes, proc(nodes: []^Node) -> bool {
         return nodes[0].session.embed.turns == 11
     }, EmbedState))
-    testing.expect(t, NoteHasWrapped(alice, "echo: [alice] @pc-agent hello over the channel"))
+    testing.expect(t, NoteHasWrapped(alice, "echo: [alice] hello over the channel"))
     testing.expect(t, !NoteHas(pc, "echo: [private alice]"))
 
     // dismissing ends it on both sides
@@ -2239,16 +2343,43 @@ EmbedManyTest :: proc(t: ^testing.T) {
     testing.expect(t, NoteHasWrapped(bob, "your tools act on the computer of alice"))
     testing.expect(t, NoteHas(alice, "the agent works on your device for the prompt of bob"))
 
+    // the lender and a member who borrows nothing prompt bob's session: it shows there as a prompt with their name, the answer comes back to them
+    EmbedDeviceCommand(alice.session, "me", p2p.LinkNow())
+    testing.expect(t, Until(all, proc(nodes: []^Node) -> bool {
+        return NoteHas(nodes[0], "work on your own device") || NoteHas(nodes[0], "your prompts work on your own device")
+    }))
+    EmbedLendMention(pc.session, MessengerSelf(pc.m), "@pc-agent:bob read:f.txt", p2p.LinkNow())
+    testing.expect(t, Until(all, proc(nodes: []^Node) -> bool {
+        return nodes[2].session.embed.turns == 4
+    }))
+    testing.expect(t, NoteHas(bob, "> pc: read:f.txt") || NoteHas(bob, "ASKED: pc: read:f.txt"))
+    testing.expect(t, NoteHasWrapped(bob, "echo: [pc writes in bob's session"))
+    testing.expect(t, NoteHasWrapped(bob, "door read: 1\tbob file"))
+    testing.expect(t, Until(all, proc(nodes: []^Node) -> bool {
+        return NoteHasWrapped(nodes[1], "bob's session:")
+    }))
+    EmbedLendMention(pc.session, MessengerSelf(pc.m), "@pc-agent:nobody hi", p2p.LinkNow())
+    Pump(all, 50)
+    testing.expect(t, NoteHas(pc, "nobody has no session with this agent"))
+    EmbedLendMention(pc.session, MessengerSelf(pc.m), "@pc-agent hi", p2p.LinkNow())          // two sessions: the lender has to say which
+    Pump(all, 50)
+    testing.expect(t, NoteHas(pc, "has several sessions"))
+
     // bob stops borrowing: his mention is only a hint now, and the agent stays with alice
     message, ok = SessionDismiss(bob.session, p2p.LinkNow())
     testing.expect(t, ok, message)
     testing.expect(t, Until(all, proc(nodes: []^Node) -> bool {
         return EmbedGuestCount(&nodes[1].session.embed) == 1
     }))
+    // with one session left a member who borrows nothing prompts that one
     testing.expect(t, MessengerSendText(bob.m, pc_id, "@pc-agent still there?", p2p.LinkNow()))
     testing.expect(t, Until(all, proc(nodes: []^Node) -> bool {
+        return nodes[0].session.embed.turns == 4
+    }))
+    testing.expect(t, NoteHas(alice, "ASKED: bob: still there?"))
+    testing.expect(t, Until(all, proc(nodes: []^Node) -> bool {
         for text in nodes[2].texts {
-            if strings.contains(text, "my agent is lent") {
+            if strings.contains(text, "alice's session:") {
                 return true
             }
         }
