@@ -88,6 +88,29 @@ BAKE_STEP_MESSAGES: [BakeStep]string = {
     .FINISHED = "Baking finished.",
 }
 
+// What a failed bake says, for a status line (Godot shows the state and the error in the editor next to the bake button)
+BakeErrorMessage :: proc(error: BakeError) -> string {
+    switch error {
+    case .NONE:
+        return "Baking finished."
+    case .NO_GEOMETRY:
+        return "Nothing to walk on: no geometry, or it is all covered or too steep."
+    case .GRID_TOO_BIG:
+        return "The area is too big for this cell size: use a bigger cell or bake in tiles."
+    case .OUT_OF_MEMORY:
+        return "The scratch memory is too small for this area."
+    case .OUT_OF_SPANS:
+        return "Too many voxel spans: a bigger cell size or a smaller area."
+    case .MESH_FULL:
+        return "The mesh storage is full."
+    case .BAD_CONFIG:
+        return "The bake settings are not valid."
+    case .SOURCE_FULL:
+        return "The triangle buffer is full: more triangles than its room."
+    }
+    return ""
+}
+
 // How many bytes of scratch a bake of `bounds` needs, with room to spare: an arena of this size (`make([]byte, BakeScratchSize(...))`, once at setup) is enough
 // for a level of ordinary geometry; `OUT_OF_MEMORY` says when it was not.
 BakeScratchSize :: proc(config: BakeConfig, bounds: geo.Box) -> int {

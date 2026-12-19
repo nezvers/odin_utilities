@@ -339,3 +339,10 @@ test_a_border_size_changes_the_grid_but_not_where_the_mesh_lies :: proc(t: ^test
     }
     testing.expect(t, areas[0] > 300 && areas[1] > 300, "both bakes cover the floor")
 }
+
+@(test)
+test_every_bake_error_has_a_message :: proc(t: ^testing.T) {
+    for error in BakeError {
+        testing.expect(t, len(BakeErrorMessage(error)) > 0, "a bake error without a message")
+    }
+}

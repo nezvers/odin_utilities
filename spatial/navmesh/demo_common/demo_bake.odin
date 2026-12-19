@@ -245,7 +245,7 @@ drawControls :: proc(ctx: ^kit.Context) {
 drawReadout :: proc(ctx: ^kit.Context) {
     x: f32 = 690
     if bake_error != .NONE {
-        kit.DrawText(ctx, fmt.tprintf("bake failed: %v", bake_error), {x, 260}, 16, kit.RED)
+        kit.DrawText(ctx, nav.BakeErrorMessage(bake_error), {x, 260}, 16, kit.RED)
     } else {
         kit.DrawText(ctx, fmt.tprintf("%s   %d polygons", nav.BAKE_STEP_MESSAGES[bake_step], mesh.polygon_count), {x, 260}, 16, kit.BLACK)
     }
