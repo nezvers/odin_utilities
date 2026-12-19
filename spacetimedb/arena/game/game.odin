@@ -19,6 +19,7 @@ import schema "../schema"
 PLAYERS_MAX :: 16
 COINS_MAX :: 32
 RECORDS_MAX :: 64
+STEPS_PER_SECOND :: 20      // the database steps every 50 ms
 FIELD_WIDTH :: 800
 FIELD_HEIGHT :: 600
 PLAYER_SPEED :: 120         // units a second: what arena/module moves a player (SPEED per tick)
@@ -76,6 +77,8 @@ Game :: struct {
     coin_count: int,
     records: [RECORDS_MAX]schema.Record, // what every person has done over all sessions (also of people who are not on the field now), by the order of the cache
     record_count: int,
+    rounds: [1]schema.Round,            // the single row of the round: its number, the steps left and the winner of the last one
+    round_count: int,
     smooth: [PLAYERS_MAX]Smooth,
     input_dx, input_dy: i8,
     sent_dx, sent_dy: i8,
@@ -131,6 +134,12 @@ GameMyRecord :: proc(game: ^Game) -> (record: ^schema.Record, found: bool) {
     return nil, false
 }
 
+// The round that is being played: its number, the seconds left (the row is written once a second) and the winner of the last round ('' when nobody took a coin)
+GameRound :: proc(game: ^Game) -> (round: ^schema.Round, seconds_left: int, found: bool) {
+    if game.round_count == 0 { return nil, 0, false }
+    return &game.rounds[0], int(game.rounds[0].left + STEPS_PER_SECOND - 1) / STEPS_PER_SECOND, true
+}
+
 // The identity of this client and its row, when it has joined
 GameMe :: proc(game: ^Game) -> (player: ^schema.Player, found: bool) {
     for i in 0 ..< game.player_count {
@@ -184,6 +193,7 @@ GamePoll :: proc(game: ^Game) {
     game.player_count = len(st.CacheCollect(&game.cache, game.tables.player, schema.PlayerRead, game.players[:]))
     game.coin_count = len(st.CacheCollect(&game.cache, game.tables.coin, schema.CoinRead, game.coins[:]))
     game.record_count = len(st.CacheCollect(&game.cache, game.tables.record, schema.RecordRead, game.records[:]))
+    game.round_count = len(st.CacheCollect(&game.cache, game.tables.round, schema.RoundRead, game.rounds[:]))
     for event in st.CacheEvents(&game.cache) {
         if event.table == game.tables.coin && event.kind == .DELETE { game.picked_up += 1 }
     }

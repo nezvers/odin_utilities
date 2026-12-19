@@ -727,3 +727,95 @@ test_a_person_keeps_a_record_over_sessions :: proc(t: ^testing.T) {
     testing.expect(t, record_again.best >= best_before)
     testing.expect_value(t, second.record_count, 1)
 }
+
+// A round ends after its time: the player with the most coins wins, the winner is told in the round row and counted in the record, everybody starts at 0 again. Only the owner of the
+// database (the host, whose token is in the folder of the server) can shorten a round; the test does that to see one end in 10 seconds instead of a minute.
+@(test)
+test_a_round_ends_with_a_winner_and_only_the_owner_sets_its_length :: proc(t: ^testing.T) {
+    if st.FixturePath("arena-odin") == "" || !os.exists(st.ServerCliPath()) {
+        fmt.println("SKIPPED: no SpacetimeDB server or module: odin run spacetimedb/tool/setup")
+        return
+    }
+    root: string = "arena_test_round"
+    defer st.ServerRemove(root)
+    host := new(Host)
+    defer free(host)
+    if !HostStart(host, {root = root, port = 3158, name = "Host"}) { testing.fail_now(t, host.error) }
+    defer HostStop(host)
+    owner_token, token_error := os.read_entire_file(fmt.tprintf("%s/owner.token", root), context.temp_allocator)
+    testing.expect(t, token_error == nil)
+    response := make([]u8, 4096)
+    defer delete(response)
+    _, stranger_view, made := st.IdentityCreate(host.server.endpoint, response)
+    testing.expect(t, made)
+
+    // somebody else asks for a one second round: refused, with the reason
+    stranger := new(game_lib.Game)
+    defer free(stranger)
+    testing.expect(t, game_lib.GameOpen(stranger, host.server.endpoint, "Eve", strings.clone(string(stranger_view), context.temp_allocator)), stranger.error)
+    defer game_lib.GameClose(stranger)
+    for deadline := wait_for.DeadlineStart(30); !wait_for.DeadlineExpired(&deadline); {
+        game_lib.GamePoll(stranger)
+        time.sleep(time.Millisecond)
+        if stranger.phase == .PLAYING { break }
+    }
+    schema.CallSetRoundTicks(&stranger.connection, 20)
+    for deadline := wait_for.DeadlineStart(10); !wait_for.DeadlineExpired(&deadline); {
+        game_lib.GamePoll(stranger)
+        time.sleep(time.Millisecond)
+        if stranger.error != "" { break }
+    }
+    testing.expect(t, strings.contains(stranger.error, "owner"), stranger.error)
+
+    // the owner plays and sets the round to 12 seconds
+    game := new(game_lib.Game)
+    defer free(game)
+    testing.expect(t, game_lib.GameOpen(game, host.server.endpoint, "Ada", string(owner_token)), game.error)
+    defer game_lib.GameClose(game)
+    for deadline := wait_for.DeadlineStart(30); !wait_for.DeadlineExpired(&deadline); {
+        game_lib.GamePoll(game)
+        time.sleep(time.Millisecond)
+        if _, joined := game_lib.GameMe(game); joined && game.phase == .PLAYING { break }
+    }
+    first_round, _, has_round := game_lib.GameRound(game)
+    testing.expect(t, has_round)
+    if !has_round { return }
+    testing.expect_value(t, first_round.number, 1)
+    schema.CallSetRoundTicks(&game.connection, 240)
+
+    // walk to the nearest coin until the round number changes; remember the best score of the round
+    top: u32
+    for deadline := wait_for.DeadlineStart(40); !wait_for.DeadlineExpired(&deadline); {
+        game_lib.GamePoll(game)
+        time.sleep(time.Millisecond)
+        round, _, _ := game_lib.GameRound(game)
+        if round != nil && round.number > 1 { break }
+        me, found := game_lib.GameMe(game)
+        if !found || game.phase != .PLAYING { continue }
+        top = max(top, me.score)
+        best: int = -1
+        best_distance: f32 = 1e30
+        for i in 0 ..< game.coin_count {
+            ox, oy: f32 = game.coins[i].x - me.x, game.coins[i].y - me.y
+            if ox * ox + oy * oy < best_distance { best_distance, best = ox * ox + oy * oy, i }
+        }
+        if best < 0 { continue }
+        dx, dy: i8
+        if game.coins[best].x > me.x + 4 { dx = 1 } else if game.coins[best].x < me.x - 4 { dx = -1 }
+        if game.coins[best].y > me.y + 4 { dy = 1 } else if game.coins[best].y < me.y - 4 { dy = -1 }
+        game_lib.GameInput(game, dx, dy)
+    }
+    round, _, _ := game_lib.GameRound(game)
+    testing.expect(t, round != nil && round.number == 2, "the round ended and the next began")
+    if round == nil { return }
+    testing.expect(t, top >= 1, "the player took a coin")
+    testing.expectf(t, round.winner == "Ada" && round.winner_score >= 1, "Ada won the round: %q with %d", round.winner, round.winner_score)
+    // everybody starts again at 0, the record counts the win
+    for deadline := wait_for.DeadlineStart(5); !wait_for.DeadlineExpired(&deadline); {
+        game_lib.GamePoll(game)
+        time.sleep(time.Millisecond)
+        if record, has := game_lib.GameMyRecord(game); has && record.wins >= 1 { break }
+    }
+    record, has_record := game_lib.GameMyRecord(game)
+    testing.expect(t, has_record && record.wins == 1, "the win is in the record")
+}

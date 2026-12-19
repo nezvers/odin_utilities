@@ -88,6 +88,7 @@ Record :: struct {
     coins: u64,
     best: u32,
     sessions: u32,
+    wins: u32,
 }
 
 RecordRead :: proc(reader: ^st.Reader) -> Record {
@@ -97,6 +98,7 @@ RecordRead :: proc(reader: ^st.Reader) -> Record {
     value.coins = st.ReadU64(reader)
     value.best = st.ReadU32(reader)
     value.sessions = st.ReadU32(reader)
+    value.wins = st.ReadU32(reader)
     return value
 }
 
@@ -106,12 +108,42 @@ RecordWrite :: proc(writer: ^st.Writer, value: Record) {
     st.WriteU64(writer, value.coins)
     st.WriteU32(writer, value.best)
     st.WriteU32(writer, value.sessions)
+    st.WriteU32(writer, value.wins)
+}
+
+Round :: struct {
+    id: u64,
+    number: u32,
+    left: u32,
+    winner: string,
+    winner_score: u32,
+}
+
+RoundRead :: proc(reader: ^st.Reader) -> Round {
+    value: Round
+    value.id = st.ReadU64(reader)
+    value.number = st.ReadU32(reader)
+    value.left = st.ReadU32(reader)
+    value.winner = st.ReadString(reader)
+    value.winner_score = st.ReadU32(reader)
+    return value
+}
+
+RoundWrite :: proc(writer: ^st.Writer, value: Round) {
+    st.WriteU64(writer, value.id)
+    st.WriteU32(writer, value.number)
+    st.WriteU32(writer, value.left)
+    st.WriteString(writer, value.winner)
+    st.WriteU32(writer, value.winner_score)
 }
 
 World :: struct {
     id: u64,
     seed: u64,
     ticks: u64,
+    round_start: u64,
+    round_ticks: u64,
+    owner: st.Identity,
 }
 
 WorldRead :: proc(reader: ^st.Reader) -> World {
@@ -119,6 +151,9 @@ WorldRead :: proc(reader: ^st.Reader) -> World {
     value.id = st.ReadU64(reader)
     value.seed = st.ReadU64(reader)
     value.ticks = st.ReadU64(reader)
+    value.round_start = st.ReadU64(reader)
+    value.round_ticks = st.ReadU64(reader)
+    value.owner = st.ReadIdentity(reader)
     return value
 }
 
@@ -126,6 +161,9 @@ WorldWrite :: proc(writer: ^st.Writer, value: World) {
     st.WriteU64(writer, value.id)
     st.WriteU64(writer, value.seed)
     st.WriteU64(writer, value.ticks)
+    st.WriteU64(writer, value.round_start)
+    st.WriteU64(writer, value.round_ticks)
+    st.WriteIdentity(writer, value.owner)
 }
 
 Tick_schedule :: struct {
@@ -150,6 +188,7 @@ Tables :: struct {
     coin: int,
     player: int,
     record: int,
+    round: int,
 }
 
 TablesAdd :: proc(cache: ^st.Cache) -> Tables {
@@ -157,12 +196,13 @@ TablesAdd :: proc(cache: ^st.Cache) -> Tables {
     tables.coin = st.CacheTableAdd(cache, "coin", 8)
     tables.player = st.CacheTableAdd(cache, "player", 8)
     tables.record = st.CacheTableAdd(cache, "record", 32)
+    tables.round = st.CacheTableAdd(cache, "round", 8)
     return tables
 }
 
 // Subscribes to every public table and view (`SELECT *` each); the cache then holds the whole database that this client may see
 SubscribeAll :: proc(connection: ^st.Connection, query_set_id: u32) -> u32 {
-    queries: [3]string = {"SELECT * FROM coin", "SELECT * FROM player", "SELECT * FROM record"}
+    queries: [4]string = {"SELECT * FROM coin", "SELECT * FROM player", "SELECT * FROM record", "SELECT * FROM round"}
     return st.ConnectionSubscribe(connection, query_set_id, queries[:])
 }
 
@@ -209,11 +249,28 @@ FindRecordByOwner :: proc(cache: ^st.Cache, tables: Tables, owner: st.Identity) 
     return RecordRead(&reader), true
 }
 
+// The row of `round` with this `id` in the cache; its strings point into the cache
+FindRoundById :: proc(cache: ^st.Cache, tables: Tables, id: u64) -> (row: Round, found: bool) {
+    buffer: [8]u8
+    writer: st.Writer = st.WriterMake(buffer[:])
+    st.WriteU64(&writer, id)
+    stored: []u8 = st.CacheFind(cache, tables.round, st.WriterBytes(&writer)) or_return
+    reader: st.Reader = st.ReaderMake(stored)
+    return RoundRead(&reader), true
+}
+
 CallJoin :: proc(connection: ^st.Connection, name: string) -> u32 {
     buffer: [4096]u8
     writer: st.Writer = st.WriterMake(buffer[:])
     st.WriteString(&writer, name)
     return st.ConnectionCallReducer(connection, "join", st.WriterBytes(&writer))
+}
+
+CallSetRoundTicks :: proc(connection: ^st.Connection, ticks: u32) -> u32 {
+    buffer: [4096]u8
+    writer: st.Writer = st.WriterMake(buffer[:])
+    st.WriteU32(&writer, ticks)
+    return st.ConnectionCallReducer(connection, "set_round_ticks", st.WriterBytes(&writer))
 }
 
 CallSetInput :: proc(connection: ^st.Connection, dx: i8, dy: i8) -> u32 {
