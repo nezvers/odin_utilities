@@ -221,7 +221,11 @@ NavMeshRandomPoint :: proc(mesh: ^NavMesh, r: [4]f32, layers: u32 = LAYERS_ALL, 
             break
         }
     }
-    // pick a fan triangle by its surface, then a point in it
+    return pointInPolygon(mesh, chosen, r), chosen
+}
+
+// A point in one polygon from `r.y` (the fan triangle, by surface), `r.z` and `r.w` (the place in it)
+pointInPolygon :: proc(mesh: ^NavMesh, chosen: int, r: [4]f32) -> vec3 {
     poly: Polygon = mesh.polygons[chosen]
     base: int = int(poly.first)
     a: vec3 = mesh.vertices[mesh.corners[base]]
@@ -239,7 +243,71 @@ NavMeshRandomPoint :: proc(mesh: ^NavMesh, r: [4]f32, layers: u32 = LAYERS_ALL, 
     c: vec3 = mesh.vertices[mesh.corners[base + k + 1]]
     s: f32 = math.sqrt(r.z)
     u: f32 = r.w
-    return a * (1 - s) + b * (s * (1 - u)) + c * (s * u), chosen
+    return a * (1 - s) + b * (s * (1 - u)) + c * (s * u)
+}
+
+// A table of running sums over the polygons that match one layer mask: `NavMeshRandomPoint` adds up every polygon at every call, with the table a pick is a binary
+// search. The caller's storage (one number per polygon); built for a mesh revision, a changed polygon list makes it stale (`NavSamplerCurrent`). Disabled regions
+// are read when it is built: build it again after `NavRegion.disabled` changes.
+NavSampler :: struct {
+    sums:     []f32, // sums[i] = weight of the matching polygons up to and including polygon i
+    total:    f32,
+    layers:   u32,
+    uniformly: bool, // weighted by surface (else every polygon the same)
+    revision: u32,
+    built:    bool,
+}
+
+NavSamplerMake :: proc(max_polygons: int, allocator := context.allocator) -> NavSampler {
+    return NavSampler{sums = make([]f32, max_polygons, allocator)}
+}
+
+NavSamplerFree :: proc(sampler: NavSampler, allocator := context.allocator) {
+    delete(sampler.sums, allocator)
+}
+
+// False when the mesh has more polygons than the table
+NavSamplerBuild :: proc(mesh: ^NavMesh, sampler: ^NavSampler, layers: u32 = LAYERS_ALL, uniformly: bool = true) -> bool {
+    sampler.built = false
+    if mesh.polygon_count > len(sampler.sums) {
+        return false
+    }
+    total: f32 = 0
+    for i in 0 ..< mesh.polygon_count {
+        if polygonOn(mesh, i, layers) {
+            total += uniformly ? polygonSurface(mesh, i) : 1
+        }
+        sampler.sums[i] = total
+    }
+    sampler.total, sampler.layers, sampler.uniformly, sampler.revision, sampler.built = total, layers, uniformly, mesh.revision, true
+    return true
+}
+
+NavSamplerCurrent :: proc(mesh: ^NavMesh, sampler: ^NavSampler) -> bool {
+    return sampler.built && sampler.revision == mesh.revision
+}
+
+// The same answer as `NavMeshRandomPoint` for the same four numbers (its scan stops at the first polygon whose running sum passes the target: so does the search),
+// without the scan. Falls back to the scan when the table is stale.
+NavMeshRandomPointSampled :: proc(mesh: ^NavMesh, sampler: ^NavSampler, r: [4]f32) -> (vec3, int) {
+    if !NavSamplerCurrent(mesh, sampler) {
+        return NavMeshRandomPoint(mesh, r, sampler.layers, sampler.uniformly)
+    }
+    if sampler.total <= 0 {
+        return {}, NONE
+    }
+    target: f32 = min(r.x, 0.999999) * sampler.total
+    // the first polygon whose sum is above the target
+    lo, hi: int = 0, mesh.polygon_count - 1
+    for lo < hi {
+        middle: int = (lo + hi) / 2
+        if sampler.sums[middle] > target {
+            hi = middle
+        } else {
+            lo = middle + 1
+        }
+    }
+    return pointInPolygon(mesh, lo, r), lo
 }
 
 polygonSurface :: proc(mesh: ^NavMesh, polygon: int) -> f32 {
