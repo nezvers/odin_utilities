@@ -14,7 +14,7 @@ What Godot has (NavigationMesh, NavigationRegion, NavigationLink, NavigationObst
 - (medium) Links (`NavigationLink`): start and end position, bidirectional, enter and travel cost, layers; a jump or a ladder is a link the game walks itself.
 - (done) Agent follower (`navmesh_agent.odin`) and RVO2 agent avoidance (`navmesh_avoid.odin`), agents demo.
 - (done) Walls and polygon obstacles as hard avoidance lines (segments; mesh border, obstacle outlines).
-- (medium) Obstacles left: carving the mesh by obstacles (`NavigationObstacle` affect_navigation_mesh), obstacle height, a spatial grid for the neighbour and wall search, avoidance in 3D (Godot's server uses RVO2-3D; this is the ground plane version).
+- (medium) Obstacles left: obstacle height, a spatial grid for the neighbour and wall search, avoidance in 3D (Godot's server uses RVO2-3D; this is the ground plane version).
 - (medium) The agent follower of `NavigationAgent`: target position, `next_path_position`, `path_desired_distance`, `target_desired_distance`, `is_navigation_finished`, `is_target_reachable`, repath interval; headless and with the collision libraries moving the body.
 - (medium) 2D: `NavigationPolygon` outlines (counter clockwise outer, clockwise holes) baked by polygon union and offset (Clipper2's job in Godot) and ear clipping into convex polygons, sources from `tilemap`, `grid_collision2d`, `bsp2d`, `quadtree`; a 2D map is a mesh with y = 0 and a vec2 wrapper for the path.
 - (done) `navmesh/kit`: gizmos (`DrawNavMesh`: polygons, borders, bridges; `DrawPath`), `View`, `OutlineEditor` (add, move, insert on the nearest edge, delete) and `OutlineHull`, with the editor demo.
@@ -49,3 +49,4 @@ What Godot has (NavigationMesh, NavigationRegion, NavigationLink, NavigationObst
 - (done) `BakeErrorMessage` and the bake state line in the editor and bake demos (`BAKE_STEP_MESSAGES` while fine, the error in red when not).
 - (done) `ShapeSource` for geometry3d boxes, oriented boxes, spheres, capsules and a flat ground (`SinkAddGround`).
 - (done) The floor under a solid is shut (`AREA_CEILING`: the underside of a solid vetoes the ground it stands on; a thin slab above ground stays walkable).
+- (done) `ObstacleSet`: placed, moved and removed obstacles that cut the mesh through the tile rebake (Godot's NavigationObstacle affect_navigation_mesh).

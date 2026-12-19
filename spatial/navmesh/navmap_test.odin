@@ -388,3 +388,61 @@ test_a_path_is_cut_to_a_maximum_length_and_simplified :: proc(t: ^testing.T) {
     testing.expect(t, plain.count > 2 && simple.count == 2, "the middle points were on the line")
     testing.expect(t, abs(plain.length - simple.length) < 0.01)
 }
+
+@(test)
+test_obstacles_placed_moved_and_removed_rebake_only_their_tiles :: proc(t: ^testing.T) {
+    triangles: [8]geo.Triangle
+    count: int = plateTriangles(0, 0, 40, 20, 0, triangles[:])
+    list: TriangleList = {triangles = triangles[:count]}
+    source: Source = SourceFromList(&list)
+    config: BakeConfig = testConfig(.WATERSHED)
+    config.agent_radius = 0.4
+    scratch: []byte = make([]byte, 24 * 1024 * 1024)
+    defer delete(scratch)
+    pool: []geo.Triangle = make([]geo.Triangle, 200)
+    defer delete(pool)
+    tile_storage: NavMeshStorage = NavMeshStorageMake(10000, 50000, 10000)
+    defer NavMeshStorageFree(tile_storage)
+    tile: NavMesh
+    NavMeshInit(&tile, tile_storage)
+    map_storage: NavMeshStorage = NavMeshStorageMake(20000, 100000, 20000, 1000)
+    defer NavMeshStorageFree(map_storage)
+    live: NavMesh
+    NavMeshInit(&live, map_storage)
+    area: geo.Box = {{0, -1, 0}, {40, 3, 20}}
+    set: ObstacleSet = ObstacleSetMake(4)
+    defer ObstacleSetFree(set)
+    obstructions: [4]Obstruction
+    testing.expect_value(t, NavMeshBakeTiles(&live, &tile, config, source, area, 20, 0.4, pool, nil, scratch), BakeError.NONE)
+    out: [64]vec3
+    open: f32 = pathOn(&live, {25, 0, 5}, {38, 0, 5}, out[:]).length
+
+    // a wall across x 30 to 32, z 0 to 14: the path goes round its top
+    wall: [4]vec3 = {{30, 0, 0}, {30, 0, 14}, {32, 0, 14}, {32, 0, 0}}
+    id, changed, ok := ObstacleAdd(&set, wall[:], -1, 4)
+    testing.expect(t, ok)
+    n: int = ObstacleObstructions(&set, obstructions[:])
+    baked, err := NavMeshRebakeTiles(&live, &tile, config, source, area, 20, 0.4, changed, pool, obstructions[:n], scratch)
+    testing.expect_value(t, err, BakeError.NONE)
+    testing.expect(t, baked >= 1 && baked <= 4)
+    testing.expect(t, pathOn(&live, {25, 0, 5}, {38, 0, 5}, out[:]).length > open + 10, "round the wall")
+
+    // moved to the far end: the old place and the new one are rebaked, the path is open again at x 30
+    changed, ok = ObstacleMove(&set, id, {-18, 0, 0})
+    testing.expect(t, ok)
+    testing.expect(t, changed.min.x < 13 && changed.max.x > 31, "the box holds the old and the new place")
+    n = ObstacleObstructions(&set, obstructions[:])
+    _, err = NavMeshRebakeTiles(&live, &tile, config, source, area, 20, 0.4, changed, pool, obstructions[:n], scratch)
+    testing.expect_value(t, err, BakeError.NONE)
+    testing.expect(t, abs(pathOn(&live, {25, 0, 5}, {38, 0, 5}, out[:]).length - open) < 1, "the way is open again")
+
+    // removed: the old id is dead, a new obstacle in its slot has a new id
+    changed, ok = ObstacleRemove(&set, id)
+    testing.expect(t, ok)
+    _, ok = ObstacleRemove(&set, id)
+    testing.expect(t, !ok, "an id works once")
+    id2, _, ok2 := ObstacleAdd(&set, wall[:], -1, 4)
+    testing.expect(t, ok2 && id2.index == id.index && id2.generation != id.generation)
+    _, moved := ObstacleMove(&set, id, {1, 0, 0})
+    testing.expect(t, !moved, "the old id does not move the new obstacle")
+}
