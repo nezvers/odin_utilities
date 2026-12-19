@@ -32,7 +32,7 @@ What Godot has (NavigationMesh, NavigationRegion, NavigationLink, NavigationObst
 - (done) Query acceleration: `NavGrid` for closest point and find polygon (200 times faster at 40,000 polygons).
 - (medium) Acceleration left: the grid for `NavMeshRandomPoint` and the neighbour search of the avoidance (it builds again after a swap now), the raycast starting polygon.
 - (done) Serialisation: `NavMeshWrite` / `NavMeshRead` (chunk NAVM v1).
-- (medium) Serialisation left: the `JointDef` list and the editor outlines as chunks, a pre-baked tiles file with one chunk per tile.
+- (medium) Serialisation left: one chunk per tile (a streamed map).
 - (done) 2D navigation on the 3D baker: `NavMesh2DBake`, `Obstacles2D`, `NavMeshPath2D`, `NavMeshClosestPoint2D`, adapters for grid_collision2d, quadtree and solid cell runs.
 - (medium) 2D left: bsp2d as a source; obstacles that touch the floor outline or sit inside each other are not merged (the baker just marks cells).
 - (done) The `flat` demo: 2D obstacles by mouse, crowd with avoidance and the mesh border as walls.
@@ -52,3 +52,4 @@ What Godot has (NavigationMesh, NavigationRegion, NavigationLink, NavigationObst
 - (done) `ObstacleSet`: placed, moved and removed obstacles that cut the mesh through the tile rebake (Godot's NavigationObstacle affect_navigation_mesh).
 - (done) The `obstacles` demo: crates placed, dragged and removed with the tile rebake following.
 - (done) `AvoidGrid`: the neighbour and wall search of `AvoidanceStep` over a grid, identical results.
+- (done) Serial chunks for the joint definitions, the tile layout and editor outlines.
