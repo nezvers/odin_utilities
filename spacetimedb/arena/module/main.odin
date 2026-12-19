@@ -16,6 +16,10 @@ COIN_TARGET :: 8
 MAX_PLAYERS :: 16
 MAX_COINS :: 32
 TICK_MICROSECONDS :: 50_000
+BOOST_FACTOR :: 2.0         // a player with a speed boost moves this many times as far in a step
+BOOST_MICROSECONDS :: 5_000_000     // how long a boost lasts: a one shot scheduled reducer (`expire_boost`) takes it away after this time
+BOOST_EVERY_TICKS :: 200    // a boost lies on the field every 10 s while none is there
+MAX_BOOSTS :: 2
 DASH_COST :: 1              // coins that a dash costs (taken from the score of the round)
 DASH_DISTANCE :: 120.0      // units: 20 steps of walking in one jump
 ROUND_TICKS :: 1200         // a round lasts a minute; the player with the most coins at its end wins and everybody starts again at 0
@@ -59,13 +63,28 @@ Round :: struct {
     winner_score: u32,
 }
 
-players, coins, world, ticks, records, rounds: sdb.Table
+// A speed boost lying on the field (taken like a coin, then it is gone)
+Boost :: struct {
+    id: u64,
+    x, y: f32,
+}
+
+// Who has a speed boost now (one row per person, key = the identity; a second boost renews it). The row is the truth: `tick` moves a player faster while it exists, `expire_boost` deletes it.
+Effect :: struct {
+    owner: bsatn.Identity,
+    until: i64,             // microseconds since the Unix epoch: when the boost ends. A scheduled call that comes for an older boost finds a later time here and leaves the row
+}
+
+players, coins, world, ticks, records, rounds, boosts, effects, expiries: sdb.Table
 
 PLAYER_COLUMNS :: []sdb.Column{{"id", .U64, nil}, {"owner", .IDENTITY, nil}, {"name", .STRING, nil}, {"x", .F32, nil}, {"y", .F32, nil}, {"dx", .I8, nil}, {"dy", .I8, nil}, {"score", .U32, nil}, {"hue", .U8, nil}, {"connection", .CONNECTION_ID, nil}}
 COIN_COLUMNS :: []sdb.Column{{"id", .U64, nil}, {"x", .F32, nil}, {"y", .F32, nil}}
 WORLD_COLUMNS :: []sdb.Column{{"id", .U64, nil}, {"seed", .U64, nil}, {"ticks", .U64, nil}, {"round_start", .U64, nil}, {"round_ticks", .U64, nil}, {"owner", .IDENTITY, nil}}
 ROUND_COLUMNS :: []sdb.Column{{"id", .U64, nil}, {"number", .U32, nil}, {"left", .U32, nil}, {"winner", .STRING, nil}, {"winner_score", .U32, nil}}
 RECORD_COLUMNS :: []sdb.Column{{"owner", .IDENTITY, nil}, {"name", .STRING, nil}, {"coins", .U64, nil}, {"best", .U32, nil}, {"sessions", .U32, nil}, {"wins", .U32, nil}}
+BOOST_COLUMNS :: []sdb.Column{{"id", .U64, nil}, {"x", .F32, nil}, {"y", .F32, nil}}
+EFFECT_COLUMNS :: []sdb.Column{{"owner", .IDENTITY, nil}, {"until", .TIMESTAMP, nil}}
+EXPIRY_COLUMNS :: []sdb.Column{{"scheduled_id", .U64, nil}, {"scheduled_at", .SCHEDULE_AT, nil}, {"owner", .IDENTITY, nil}}
 TICK_COLUMNS :: []sdb.Column{{"scheduled_id", .U64, nil}, {"scheduled_at", .SCHEDULE_AT, nil}}
 
 @(export)
@@ -78,6 +97,9 @@ define :: proc(m: ^sdb.Module) {
     coins = sdb.TableAdd(m, "coin", COIN_COLUMNS, public = true, primary_key = 0, options = {auto_increment = 0, has_auto_increment = true})
     records = sdb.TableAdd(m, "record", RECORD_COLUMNS, public = true, primary_key = 0)
     rounds = sdb.TableAdd(m, "round", ROUND_COLUMNS, public = true, primary_key = 0)
+    boosts = sdb.TableAdd(m, "boost", BOOST_COLUMNS, public = true, primary_key = 0, options = {auto_increment = 0, has_auto_increment = true})
+    effects = sdb.TableAdd(m, "effect", EFFECT_COLUMNS, public = true, primary_key = 0)
+    expiries = sdb.TableAdd(m, "boost_expiry", EXPIRY_COLUMNS, primary_key = 0, options = {auto_increment = 0, has_auto_increment = true, schedule_reducer = "expire_boost", schedule_column = 1})
     world = sdb.TableAdd(m, "world", WORLD_COLUMNS, primary_key = 0)
     ticks = sdb.TableAdd(m, "tick_schedule", TICK_COLUMNS, primary_key = 0, options = {auto_increment = 0, has_auto_increment = true, schedule_reducer = "tick", schedule_column = 1})
     sdb.ReducerAdd(m, "init", nil, initialise, .INIT)
@@ -88,6 +110,7 @@ define :: proc(m: ^sdb.Module) {
     sdb.ReducerAdd(m, "dash", nil, dash)
     sdb.ReducerAdd(m, "set_input", {{"dx", .I8, nil}, {"dy", .I8, nil}}, set_input)
     sdb.ReducerAddScheduled(m, "tick", ticks, tick)
+    sdb.ReducerAddScheduled(m, "expire_boost", expiries, expire_boost)
 }
 
 // ---- rows ---------------------------------------------------------------------------------------------------------------------------------------------------------
@@ -165,6 +188,60 @@ saveRecord :: proc(record: ^Record, is_new: bool) -> string {
     writeRecord(&writer, record)
     if is_new { return sdb.TableInsert(records, bsatn.WriterBytes(&writer)) }
     return sdb.TableUpdate(records, {0}, bsatn.WriterBytes(&writer))
+}
+
+findEffect :: proc(owner: bsatn.Identity) -> (effect: Effect, found: bool) {
+    Found :: struct {
+        effect: Effect,
+        found: bool,
+    }
+    result: Found
+    key: [32]u8
+    writer: bsatn.Writer = bsatn.WriterMake(key[:])
+    bsatn.WriteIdentity(&writer, owner)
+    sdb.TableFind(effects, {0}, bsatn.WriterBytes(&writer), &result, proc(user: rawptr, row: ^bsatn.Reader) -> bool {
+        found: ^Found = cast(^Found)user
+        found.effect = {owner = bsatn.ReadIdentity(row), until = bsatn.ReadI64(row)}
+        found.found = true
+        return false
+    })
+    return result.effect, result.found
+}
+
+// A person gets a boost for `BOOST_MICROSECONDS` from `now`: the effect row is written (or renewed), and the end is scheduled once, as a row of `boost_expiry`
+giveBoost :: proc(owner: bsatn.Identity, now: bsatn.Timestamp) -> string {
+    until: i64 = i64(now) + BOOST_MICROSECONDS
+    row: [48]u8
+    writer: bsatn.Writer = bsatn.WriterMake(row[:])
+    bsatn.WriteIdentity(&writer, owner)
+    bsatn.WriteI64(&writer, until)
+    _, has := findEffect(owner)
+    if has {
+        if message := sdb.TableUpdate(effects, {0}, bsatn.WriterBytes(&writer)); message != "" { return message }
+    } else {
+        if message := sdb.TableInsert(effects, bsatn.WriterBytes(&writer)); message != "" { return message }
+    }
+    schedule: [64]u8
+    schedule_writer: bsatn.Writer = bsatn.WriterMake(schedule[:])
+    bsatn.WriteU64(&schedule_writer, 0)
+    sdb.WriteScheduleTime(&schedule_writer, bsatn.Timestamp(until))
+    bsatn.WriteIdentity(&schedule_writer, owner)
+    return sdb.TableInsert(expiries, bsatn.WriterBytes(&schedule_writer))
+}
+
+// The scheduled end of one boost (the row is the argument). A person who took another boost meanwhile has a later `until`: that boost has its own call, this one does nothing.
+expire_boost :: proc(ctx: ^sdb.ReducerContext, args: ^bsatn.Reader) -> string {
+    _ = bsatn.ReadU64(args)
+    _ = bsatn.ReadScheduleAt(args)
+    owner: bsatn.Identity = bsatn.ReadIdentity(args)
+    if bsatn.ReaderFailed(args) { return "a scheduled boost end has its row" }
+    effect, found := findEffect(owner)
+    if !found || effect.until > i64(ctx.timestamp) { return "" }
+    key: [32]u8
+    writer: bsatn.Writer = bsatn.WriterMake(key[:])
+    bsatn.WriteIdentity(&writer, owner)
+    sdb.TableDeleteBy(effects, {0}, bsatn.WriterBytes(&writer))
+    return ""
 }
 
 // The player of an identity (the unique index on `owner`)
@@ -371,6 +448,10 @@ dash :: proc(ctx: ^sdb.ReducerContext, args: ^bsatn.Reader) -> string {
 field_players: [MAX_PLAYERS]Player
 @(private = "file")
 field_coins: [MAX_COINS]Coin
+@(private = "file")
+field_boosts: [MAX_BOOSTS]Boost
+@(private = "file")
+boosted: [MAX_PLAYERS]bsatn.Identity
 
 tick :: proc(ctx: ^sdb.ReducerContext, args: ^bsatn.Reader) -> string {
     state: World = readWorld()
@@ -400,13 +481,42 @@ tick :: proc(ctx: ^sdb.ReducerContext, args: ^bsatn.Reader) -> string {
         return true
     })
 
+    boost_count, boosted_count: int
+    sdb.TableScan(boosts, &boost_count, proc(user: rawptr, row: ^bsatn.Reader) -> bool {
+        count: ^int = cast(^int)user
+        boost: Boost = {id = bsatn.ReadU64(row), x = bsatn.ReadF32(row), y = bsatn.ReadF32(row)}
+        if count^ < MAX_BOOSTS {
+            field_boosts[count^] = boost
+            count^ += 1
+        }
+        return true
+    })
+    sdb.TableScan(effects, &boosted_count, proc(user: rawptr, row: ^bsatn.Reader) -> bool {
+        count: ^int = cast(^int)user
+        if count^ < MAX_PLAYERS {
+            boosted[count^] = bsatn.ReadIdentity(row)
+            count^ += 1
+        }
+        return true
+    })
+    boost_taken: [MAX_BOOSTS]bool
     taken: [MAX_COINS]bool
     for i in 0 ..< counts.players {
         player: ^Player = &field_players[i]
         changed: bool
         if player.dx != 0 || player.dy != 0 {
-            player.x, player.y = field.Move(player.x, player.y, f32(player.dx) * SPEED, f32(player.dy) * SPEED)
+            speed: f32 = SPEED
+            for k in 0 ..< boosted_count { if boosted[k] == player.owner { speed *= BOOST_FACTOR } }
+            player.x, player.y = field.Move(player.x, player.y, f32(player.dx) * speed, f32(player.dy) * speed)
             changed = true
+        }
+        for j in 0 ..< boost_count {
+            if boost_taken[j] { continue }
+            ox, oy: f32 = field_boosts[j].x - player.x, field_boosts[j].y - player.y
+            if ox * ox + oy * oy <= PICKUP * PICKUP {
+                boost_taken[j] = true
+                if message := giveBoost(player.owner, ctx.timestamp); message != "" { return message }
+            }
         }
         for j in 0 ..< counts.coins {
             if taken[j] { continue }
@@ -425,6 +535,27 @@ tick :: proc(ctx: ^sdb.ReducerContext, args: ^bsatn.Reader) -> string {
         if changed {
             if message := savePlayer(player); message != "" { return message }
         }
+    }
+    for j in 0 ..< boost_count {
+        if !boost_taken[j] { continue }
+        key: [8]u8
+        writer: bsatn.Writer = bsatn.WriterMake(key[:])
+        bsatn.WriteU64(&writer, field_boosts[j].id)
+        sdb.TableDeleteBy(boosts, {0}, bsatn.WriterBytes(&writer))
+        boost_count -= 1
+    }
+    if boost_count == 0 && counts.players > 0 && state.ticks % BOOST_EVERY_TICKS == 0 {
+        boost_x, boost_y: f32
+        for _ in 0 ..< 32 {
+            boost_x, boost_y = 20 + random(&state) * (FIELD_WIDTH - 40), 20 + random(&state) * (FIELD_HEIGHT - 40)
+            if field.Roomy(boost_x, boost_y) { break }
+        }
+        row: [16]u8
+        writer: bsatn.Writer = bsatn.WriterMake(row[:])
+        bsatn.WriteU64(&writer, 0)
+        bsatn.WriteF32(&writer, boost_x)
+        bsatn.WriteF32(&writer, boost_y)
+        if message := sdb.TableInsert(boosts, bsatn.WriterBytes(&writer)); message != "" { return message }
     }
     round_over: bool = state.ticks >= state.round_start + state.round_ticks
     remaining: int = counts.coins

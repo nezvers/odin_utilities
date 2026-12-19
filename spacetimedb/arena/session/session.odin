@@ -955,3 +955,57 @@ test_players_do_not_walk_through_walls :: proc(t: ^testing.T) {
     testing.expect(t, samples > 100, "the rows were read")
     testing.expect_value(t, inside, 0)
 }
+
+// A boost lies on the field every 10 s: whoever takes it gets a row in `effect`, and the database ends it by itself after 5 s (a scheduled one shot call, `boost_expiry`). The client sees
+// both changes as rows, and its player is predicted at double speed while the row is there.
+@(test)
+test_a_boost_is_taken_and_ends_by_itself :: proc(t: ^testing.T) {
+    if st.FixturePath("arena-odin") == "" || !os.exists(st.ServerCliPath()) {
+        fmt.println("SKIPPED: no SpacetimeDB server or module: odin run spacetimedb/tool/setup")
+        return
+    }
+    root: string = "arena_test_boost"
+    defer st.ServerRemove(root)
+    host := new(Host)
+    defer free(host)
+    if !HostStart(host, {root = root, port = 3162, loopback = true, name = "Ada"}) {
+        testing.fail_now(t, host.error)
+    }
+    defer HostStop(host)
+    game := new(game_lib.Game)
+    defer free(game)
+    testing.expect(t, game_lib.GameOpen(game, host.server.endpoint, "Ada"), game.error)
+    defer game_lib.GameClose(game)
+
+    // walk to the boost as soon as it lies there
+    took: bool
+    for deadline := wait_for.DeadlineStart(40); !wait_for.DeadlineExpired(&deadline); {
+        HostUpdate(host)
+        game_lib.GamePoll(game)
+        time.sleep(time.Millisecond)
+        me, found := game_lib.GameMe(game)
+        if !found { continue }
+        if game.boosted { took = true; break }
+        if game.boost_count > 0 {
+            dx, dy := game_lib.GameSteer(me.x, me.y, game.boosts[0].x, game.boosts[0].y)
+            game_lib.GameInput(game, dx, dy)
+        }
+    }
+    testing.expect(t, took, "the player took the boost")
+    if !took { return }
+    game_lib.GameInput(game, 0, 0)
+    testing.expect_value(t, game.boost_count, 0)
+    // the database ends it: 5 s, not at once and not much later
+    began: time.Tick = time.tick_now()
+    ended: bool
+    for deadline := wait_for.DeadlineStart(15); !wait_for.DeadlineExpired(&deadline); {
+        HostUpdate(host)
+        game_lib.GamePoll(game)
+        time.sleep(time.Millisecond)
+        if !game.boosted { ended = true; break }
+    }
+    seconds: f64 = time.duration_seconds(time.tick_since(began))
+    testing.expect(t, ended, "the boost ended")
+    testing.expectf(t, seconds > 3 && seconds < 8, "after about 5 s: %v", seconds)
+    testing.expect_value(t, game.error, "")
+}

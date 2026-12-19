@@ -23,6 +23,8 @@ RECORDS_MAX :: 64
 STEPS_PER_SECOND :: 20      // the database steps every 50 ms
 FIELD_WIDTH :: field.WIDTH
 FIELD_HEIGHT :: field.HEIGHT
+BOOST_FACTOR :: 2           // what arena/module multiplies a boosted player's speed by
+BOOSTS_MAX :: 4
 PLAYER_SPEED :: 120         // units a second: what arena/module moves a player (SPEED per tick)
 TICK_LAG_MS :: 25           // on average an input waits this long for the next step of the server
 DELAY_GUESS_MS :: 80        // the input delay used until one is measured
@@ -65,7 +67,7 @@ Game :: struct {
     buckets: [128]i32,
     bytes: [1 << 14]u8,
     events: [64]st.CacheEvent,
-    tables_storage: [4]st.CacheTable,
+    tables_storage: [8]st.CacheTable,
     tables: schema.Tables,
     phase: Phase,
     name: [32]u8,
@@ -76,6 +78,9 @@ Game :: struct {
     player_count: int,
     coins: [COINS_MAX]schema.Coin,
     coin_count: int,
+    boosts: [BOOSTS_MAX]schema.Boost,   // speed boosts lying on the field
+    boost_count: int,
+    boosted: bool,                      // our player has a speed boost now (a row of `effect` with our identity): the prediction moves it faster
     records: [RECORDS_MAX]schema.Record, // what every person has done over all sessions (also of people who are not on the field now), by the order of the cache
     record_count: int,
     rounds: [1]schema.Round,            // the single row of the round: its number, the steps left and the winner of the last one
@@ -193,6 +198,12 @@ GamePoll :: proc(game: ^Game) {
     }
     game.player_count = len(st.CacheCollect(&game.cache, game.tables.player, schema.PlayerRead, game.players[:]))
     game.coin_count = len(st.CacheCollect(&game.cache, game.tables.coin, schema.CoinRead, game.coins[:]))
+    game.boost_count = len(st.CacheCollect(&game.cache, game.tables.boost, schema.BoostRead, game.boosts[:]))
+    effects: [PLAYERS_MAX]schema.Effect
+    game.boosted = false
+    for effect in st.CacheCollect(&game.cache, game.tables.effect, schema.EffectRead, effects[:]) {
+        if effect.owner == game.connection.identity { game.boosted = true }
+    }
     game.record_count = len(st.CacheCollect(&game.cache, game.tables.record, schema.RecordRead, game.records[:]))
     game.round_count = len(st.CacheCollect(&game.cache, game.tables.round, schema.RoundRead, game.rounds[:]))
     for event in st.CacheEvents(&game.cache) {
@@ -253,7 +264,8 @@ GameSmooth :: proc(game: ^Game, dt: f32) {
         if slot == nil { continue }
         if joined && player.id == me.id && game.phase == .PLAYING {
             target_x, target_y: f32 = ownTarget(game, player)
-            slot.x, slot.y = field.Move(slot.x, slot.y, f32(game.input_dx) * PLAYER_SPEED * dt, f32(game.input_dy) * PLAYER_SPEED * dt)
+            speed: f32 = PLAYER_SPEED * (BOOST_FACTOR if game.boosted else 1)
+            slot.x, slot.y = field.Move(slot.x, slot.y, f32(game.input_dx) * speed * dt, f32(game.input_dy) * speed * dt)
             off_x, off_y: f32 = target_x - slot.x, target_y - slot.y
             // the database moves in steps, so a tap ends a few units off: pulling the dot there after the key is let go is seen, doing it with the next move is not
             resting: bool = game.input_dx == 0 && game.input_dy == 0 && off_x * off_x + off_y * off_y < REST_SLACK * REST_SLACK
@@ -295,7 +307,8 @@ ownTarget :: proc(game: ^Game, player: ^schema.Player) -> (x: f32, y: f32) {
     for back in 0 ..< HELD_RUNS {
         run: HeldRun = game.held[(game.held_newest - back + HELD_RUNS) % HELD_RUNS]
         seconds: f32 = min(run.seconds, left)
-        x, y = field.Move(x, y, f32(run.dx) * PLAYER_SPEED * seconds, f32(run.dy) * PLAYER_SPEED * seconds)
+        speed: f32 = PLAYER_SPEED * (BOOST_FACTOR if game.boosted else 1)
+        x, y = field.Move(x, y, f32(run.dx) * speed * seconds, f32(run.dy) * speed * seconds)
         left -= seconds
         if left <= 0 { break }
     }
