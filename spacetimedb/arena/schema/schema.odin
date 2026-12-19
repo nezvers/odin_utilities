@@ -273,6 +273,10 @@ CallSetRoundTicks :: proc(connection: ^st.Connection, ticks: u32) -> u32 {
     return st.ConnectionCallReducer(connection, "set_round_ticks", st.WriterBytes(&writer))
 }
 
+CallDash :: proc(connection: ^st.Connection) -> u32 {
+    return st.ConnectionCallReducer(connection, "dash", nil)
+}
+
 CallSetInput :: proc(connection: ^st.Connection, dx: i8, dy: i8) -> u32 {
     buffer: [4096]u8
     writer: st.Writer = st.WriterMake(buffer[:])
