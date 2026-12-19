@@ -4,24 +4,13 @@ package navmesh
 import "core:math"
 import "core:testing"
 import geo "../geometry3d"
+import mesh "../mesh3d"
 
 // A box as 12 triangles, every face wound so that its normal points out of the box (the top faces up)
 boxTriangles :: proc(box: geo.Box, out: []geo.Triangle) -> int {
-    lo: vec3 = box.min
-    hi: vec3 = box.max
-    c: [8]vec3 = {
-        {lo.x, lo.y, lo.z}, {hi.x, lo.y, lo.z}, {hi.x, hi.y, lo.z}, {lo.x, hi.y, lo.z},
-        {lo.x, lo.y, hi.z}, {hi.x, lo.y, hi.z}, {hi.x, hi.y, hi.z}, {lo.x, hi.y, hi.z},
-    }
-    // quads as corner indices, counter clockwise seen from outside
-    quads: [6][4]int = {{0, 3, 2, 1}, {4, 5, 6, 7}, {0, 4, 7, 3}, {1, 2, 6, 5}, {0, 1, 5, 4}, {3, 7, 6, 2}}
-    n: int = 0
-    for q in quads {
-        out[n] = geo.Triangle{c[q[0]], c[q[1]], c[q[2]]}
-        out[n + 1] = geo.Triangle{c[q[0]], c[q[2]], c[q[3]]}
-        n += 2
-    }
-    return n
+    buffer: mesh.Buffer = mesh.BufferMake(out)
+    mesh.BufferAddBox(&buffer, box)
+    return buffer.count
 }
 
 // A flat plate facing up
