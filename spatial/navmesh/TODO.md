@@ -28,7 +28,7 @@ What Godot has (NavigationMesh, NavigationRegion, NavigationLink, NavigationObst
 - (done) Joints (`NavigationLink`): `JointDef`, `NavMeshLinkJoints`, joints in the path search and the three post processes, editor demo with draggable ends.
 - (medium) Joints left: joints between maps/meshes by region, ends that follow a moving node, a one off `link_connection_radius` per definition.
 - (done) Async bake in slices: `RebakeJob` (queue of tiles, one tile per step, new changes join the queue).
-- (medium) Async left: a job that bakes only the changed tiles on the thread (`AsyncBake` bakes the whole area), a real abort (the bake runs to its end today), showing `AsyncBakeStep` in the editor demo as Godot's bake state message.
+- (medium) Async left: a job that bakes only the changed tiles on the thread (`AsyncBake` bakes the whole area), a real abort (the bake runs to its end today).
 - (done) The follower knows joints: `Agent.on_joint`, `AgentJoint`, `AgentJointDone`.
 - (done) Query acceleration: `NavGrid` for closest point and find polygon (200 times faster at 40,000 polygons).
 - (medium) Acceleration left: the grid for `NavMeshRandomPoint` and the neighbour search of the avoidance (it builds again after a swap now), the raycast starting polygon.
@@ -47,3 +47,4 @@ What Godot has (NavigationMesh, NavigationRegion, NavigationLink, NavigationObst
 - (done) The grid follows rebakes: `NavMeshGridRefresh` after every tile of `RebakeJobStep` and `NavMeshRebakeTiles`.
 - (later) Incremental relink (only the changed region instead of `NavMeshLinkAll`): measured 2026-12-19 with `-o:speed`, 40,000 polygons in 4 regions: a full `NavMeshLinkAll` takes 9.7 ms, against tens of ms for the tile bake that caused it, so it is not the cost of an edit yet. Worth doing only for maps of several hundred thousand polygons.
 - (done) `AsyncBake`: worker thread bakes into a back map, the poll swaps (`bake_async.odin`, not on the web).
+- (done) `BakeErrorMessage` and the bake state line in the editor and bake demos (`BAKE_STEP_MESSAGES` while fine, the error in red when not).
