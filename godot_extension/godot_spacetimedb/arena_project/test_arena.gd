@@ -62,6 +62,10 @@ func _init() -> void:
 	if host.game_phase() != 3 or guest.game_phase() != 3:
 		failures.append("game phases %d %d" % [host.game_phase(), guest.game_phase()])
 
+	# a speed boost lies on the field every 10 s: both sides get it in the snapshot (it is the end of the layout)
+	if not _until(func() -> bool: return _read(host.snapshot())["boosts"].size() > 0 and _read(guest.snapshot())["boosts"].size() > 0, 25000):
+		failures.append("no speed boost on the field after 25 s")
+
 	# the guest walks: the host sees it move (through the database)
 	var guest_before := _player(host_view, guest_view["me"])
 	guest.set_input(1, 0)
@@ -125,6 +129,11 @@ func _read(bytes: PackedByteArray) -> Dictionary:
 	for i in coin_count:
 		buffer.get_u64()
 		coins.append(Vector2(buffer.get_float(), buffer.get_float()))
+	var boosts := []
+	if buffer.get_available_bytes() >= 4:
+		for i in buffer.get_u32():
+			boosts.append(Vector2(buffer.get_float(), buffer.get_float()))
 	result["players"] = players
 	result["coins"] = coins
+	result["boosts"] = boosts
 	return result
