@@ -574,7 +574,7 @@ tick :: proc(ctx: ^sdb.ReducerContext, args: ^bsatn.Reader) -> string {
         coin_x, coin_y: f32
         for _ in 0 ..< 32 {
             coin_x, coin_y = 20 + random(&state) * (FIELD_WIDTH - 40), 20 + random(&state) * (FIELD_HEIGHT - 40)
-            if !field.InWall(coin_x, coin_y) { break }
+            if !field.Blocked(coin_x, coin_y) { break }      // where a player can stand: a coin in the margin of a wall would be reachable from one side only
         }
         bsatn.WriteF32(&writer, coin_x)
         bsatn.WriteF32(&writer, coin_y)
