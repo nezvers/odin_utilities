@@ -221,11 +221,12 @@ TAG_TILE_LAYOUT :: #force_inline proc "contextless" () -> serial.Tag { return se
 TAG_OUTLINE :: #force_inline proc "contextless" () -> serial.Tag { return serial.MakeTag('N', 'A', 'V', 'O') }
 
 SERIAL_EXTRA_VERSION :: u16(1)
+JOINT_DEFS_VERSION :: u16(2) // 2: a definition has a radius (version 1 chunks are still read)
 
-JOINT_DEF_SIZE :: 37 // two points, the flag, two costs, the layers
+JOINT_DEF_SIZE :: 41 // two points, the flag, two costs, the layers, the radius (version 1 has no radius: 37)
 
 JointDefsWrite :: proc(writer: ^serial.Writer, defs: []JointDef) {
-    serial.ChunkBegin(writer, TAG_JOINT_DEFS(), SERIAL_EXTRA_VERSION)
+    serial.ChunkBegin(writer, TAG_JOINT_DEFS(), JOINT_DEFS_VERSION)
     serial.WriteU32(writer, u32(len(defs)))
     for def in defs {
         writeVec3(writer, def.start)
@@ -234,6 +235,7 @@ JointDefsWrite :: proc(writer: ^serial.Writer, defs: []JointDef) {
         serial.WriteF32(writer, def.enter_cost)
         serial.WriteF32(writer, def.travel_cost)
         serial.WriteU32(writer, def.layers)
+        serial.WriteF32(writer, def.radius)
     }
     serial.ChunkEnd(writer)
 }
@@ -241,11 +243,12 @@ JointDefsWrite :: proc(writer: ^serial.Writer, defs: []JointDef) {
 // Read the definitions into `out`; gives how many and false for no chunk, bad data or an `out` that is too short (nothing written then)
 JointDefsRead :: proc(file: serial.Reader, out: []JointDef) -> (count: int, ok: bool) {
     version, payload, found := serial.ChunkFind(file, TAG_JOINT_DEFS())
-    if !found || version > SERIAL_EXTRA_VERSION {
+    if !found || version > JOINT_DEFS_VERSION {
         return 0, false
     }
     reader: ^serial.Reader = &payload
-    count = serial.ReadCount(reader, len(out), JOINT_DEF_SIZE)
+    size: int = JOINT_DEF_SIZE if version >= 2 else JOINT_DEF_SIZE - 4
+    count = serial.ReadCount(reader, len(out), size)
     if !serial.ReaderOk(reader) {
         return 0, false
     }
@@ -257,6 +260,9 @@ JointDefsRead :: proc(file: serial.Reader, out: []JointDef) -> (count: int, ok: 
         def.enter_cost = serial.ReadF32(reader)
         def.travel_cost = serial.ReadF32(reader)
         def.layers = serial.ReadU32(reader)
+        if version >= 2 {
+            def.radius = serial.ReadF32(reader)
+        }
         out[i] = def
     }
     if !serial.ReaderOk(reader) {

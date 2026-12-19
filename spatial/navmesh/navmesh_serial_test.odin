@@ -104,7 +104,7 @@ test_a_chunk_with_indices_out_of_range_is_refused :: proc(t: ^testing.T) {
 
 @(test)
 test_a_file_holds_the_mesh_the_joint_definitions_the_tile_layout_and_outlines :: proc(t: ^testing.T) {
-    defs: [2]JointDef = {{start = {1, 2, 3}, end = {4, 5, 6}, bidirectional = true, enter_cost = 2, travel_cost = 0.5, layers = 3}, {start = {7, 0, 7}, end = {8, 1, 8}, layers = 1}}
+    defs: [2]JointDef = {{start = {1, 2, 3}, end = {4, 5, 6}, bidirectional = true, enter_cost = 2, travel_cost = 0.5, layers = 3, radius = 2.5}, {start = {7, 0, 7}, end = {8, 1, 8}, layers = 1}}
     layout: TileLayout = {area = {{0, -1, 0}, {40, 3, 20}}, tile_size = 20, margin = 0.4}
     outline_a: [3][2]f32 = {{0, 0}, {4, 0}, {2, 3}}
     outline_b: [4][2]f32 = {{10, 10}, {12, 10}, {12, 12}, {10, 12}}
@@ -175,4 +175,29 @@ test_a_file_holds_the_mesh_the_joint_definitions_the_tile_layout_and_outlines ::
     testing.expect(t, !ok)
     _, got_ok = TileLayoutRead(file2)
     testing.expect(t, !got_ok)
+}
+
+@(test)
+test_joint_definitions_of_version_one_load_without_a_radius :: proc(t: ^testing.T) {
+    buffer: [256]byte
+    writer: serial.Writer
+    serial.WriterInit(&writer, buffer[:])
+    serial.FileBegin(&writer)
+    serial.ChunkBegin(&writer, TAG_JOINT_DEFS(), 1)
+    serial.WriteU32(&writer, 1)
+    writeVec3(&writer, {1, 2, 3})
+    writeVec3(&writer, {4, 5, 6})
+    serial.WriteBool(&writer, true)
+    serial.WriteF32(&writer, 2)
+    serial.WriteF32(&writer, 0.5)
+    serial.WriteU32(&writer, 3)
+    serial.ChunkEnd(&writer)
+    bytes: []byte = serial.FileEnd(&writer)
+    file, _, opened := serial.FileOpen(bytes)
+    testing.expect(t, opened)
+    defs: [2]JointDef
+    count, ok := JointDefsRead(file, defs[:])
+    testing.expect(t, ok)
+    testing.expect_value(t, count, 1)
+    testing.expect_value(t, defs[0], JointDef{start = {1, 2, 3}, end = {4, 5, 6}, bidirectional = true, enter_cost = 2, travel_cost = 0.5, layers = 3})
 }
