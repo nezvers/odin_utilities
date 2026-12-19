@@ -15,13 +15,14 @@ import "core:testing"
 import "core:time"
 import st "../.."
 import schema "../schema"
+import "../field"
 
 PLAYERS_MAX :: 16
 COINS_MAX :: 32
 RECORDS_MAX :: 64
 STEPS_PER_SECOND :: 20      // the database steps every 50 ms
-FIELD_WIDTH :: 800
-FIELD_HEIGHT :: 600
+FIELD_WIDTH :: field.WIDTH
+FIELD_HEIGHT :: field.HEIGHT
 PLAYER_SPEED :: 120         // units a second: what arena/module moves a player (SPEED per tick)
 TICK_LAG_MS :: 25           // on average an input waits this long for the next step of the server
 DELAY_GUESS_MS :: 80        // the input delay used until one is measured
@@ -252,8 +253,7 @@ GameSmooth :: proc(game: ^Game, dt: f32) {
         if slot == nil { continue }
         if joined && player.id == me.id && game.phase == .PLAYING {
             target_x, target_y: f32 = ownTarget(game, player)
-            slot.x = clamp(slot.x + f32(game.input_dx) * PLAYER_SPEED * dt, 0, FIELD_WIDTH)
-            slot.y = clamp(slot.y + f32(game.input_dy) * PLAYER_SPEED * dt, 0, FIELD_HEIGHT)
+            slot.x, slot.y = field.Move(slot.x, slot.y, f32(game.input_dx) * PLAYER_SPEED * dt, f32(game.input_dy) * PLAYER_SPEED * dt)
             off_x, off_y: f32 = target_x - slot.x, target_y - slot.y
             // the database moves in steps, so a tap ends a few units off: pulling the dot there after the key is let go is seen, doing it with the next move is not
             resting: bool = game.input_dx == 0 && game.input_dy == 0 && off_x * off_x + off_y * off_y < REST_SLACK * REST_SLACK
@@ -295,12 +295,16 @@ ownTarget :: proc(game: ^Game, player: ^schema.Player) -> (x: f32, y: f32) {
     for back in 0 ..< HELD_RUNS {
         run: HeldRun = game.held[(game.held_newest - back + HELD_RUNS) % HELD_RUNS]
         seconds: f32 = min(run.seconds, left)
-        x += f32(run.dx) * PLAYER_SPEED * seconds
-        y += f32(run.dy) * PLAYER_SPEED * seconds
+        x, y = field.Move(x, y, f32(run.dx) * PLAYER_SPEED * seconds, f32(run.dy) * PLAYER_SPEED * seconds)
         left -= seconds
         if left <= 0 { break }
     }
-    return clamp(x, 0, FIELD_WIDTH), clamp(y, 0, FIELD_HEIGHT)
+    return x, y
+}
+
+// The direction for a player at (x, y) to walk to the target around the walls (a bot or a test that goes to a coin): `field.Direction`.
+GameSteer :: proc(x, y, target_x, target_y: f32) -> (dx: i8, dy: i8) {
+    return field.Direction(x, y, target_x, target_y)
 }
 
 // Where to draw a player
@@ -376,4 +380,20 @@ test_an_answer_times_its_own_input :: proc(t: ^testing.T) {
     inputAnswered(game, 7)                                  // answered already
     inputAnswered(game, 7 + SENT_INPUTS)                    // another call in the same place
     testing.expect_value(t, game.input_delay_ms, before)
+}
+
+@(test)
+test_steering_gets_around_the_walls :: proc(t: ^testing.T) {
+    // from and to, with a wall (or the block in the middle) between
+    pairs: [5][4]f32 = {{400, 200, 600, 200}, {620, 330, 450, 330}, {300, 300, 500, 300}, {450, 300, 340, 300}, {240, 100, 240, 440}}
+    for pair in pairs {
+        x, y: f32 = pair[0], pair[1]
+        arrived: bool
+        for _ in 0 ..< 900 {
+            dx, dy := GameSteer(x, y, pair[2], pair[3])
+            x, y = field.Move(x, y, f32(dx) * 6, f32(dy) * 6)
+            if (x - pair[2]) * (x - pair[2]) + (y - pair[3]) * (y - pair[3]) < 22 * 22 { arrived = true; break }
+        }
+        testing.expectf(t, arrived, "from (%v, %v) to (%v, %v): stopped at (%v, %v)", pair[0], pair[1], pair[2], pair[3], x, y)
+    }
 }
