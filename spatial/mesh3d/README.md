@@ -19,10 +19,12 @@ A closed shape has its fronts (the side a counter clockwise triangle faces) poin
 | `BufferAddSphere`, `BufferAddCapsule` | rings of `segments` points (default 12) with half spheres at the ends; the points lie on the true surface, so a coarse mesh is slightly smaller than the shape |
 | `BufferAddCylinder` | sides and flat caps |
 | `BufferAddGround` | a rectangle at one height, facing up |
+| `BufferAddPrism` | an outline (x, z) of a simple polygon, either winding, convex or concave, lifted to a bottom and a top, caps by ear clipping (the caller gives an int scratch) |
+| `Weld`, `IndexedMesh`, `BufferAddIndexed` | triangles to shared vertices and indices (a rounding grid and the caller's hash table), and back |
 | `Bounds`, `FlipWinding`, `Translate`, `Volume`, `Area` | tools on a `[]Triangle` (`Volume` is negative for a mesh turned inside out) |
 
 ## Known limits
 
-- Triangle lists only: no shared vertices. Welding into an indexed mesh is what the navmesh does for its polygons, and nothing here yet.
-- Shapes are convex or capsule like; an extruded outline, a cone or a torus are not there.
-- Count needed per shape: box and oriented box 12, ground 2, cylinder 4 x segments, capsule (2 x (segments / 4 + 1) - 1) x segments x 2 (a sphere with 24 segments: 624).
+- `Weld` joins vertices on a rounding grid: two points that straddle a cell border stay two vertices.
+- Shapes: no cone or torus; a prism's outline must not cross itself.
+- Count needed per shape: box and oriented box 12, ground 2, cylinder 4 x segments, prism 2n + 2(n - 2) for n points, capsule (2 x (segments / 4 + 1) - 1) x segments x 2 (a sphere with 24 segments: 624).
