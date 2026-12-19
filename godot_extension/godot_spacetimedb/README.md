@@ -155,7 +155,7 @@ arena.host("Ada", OS.get_user_data_dir() + "/arena_server", 0, 1, "")      # nam
 func _process(delta):
     arena.update(int(delta * 1000))          # the lobby, the game client and the smoothing
     arena.set_input(dx, dy)                  # -1, 0 or 1
-    var snapshot := arena.snapshot()         # PackedByteArray: players (smoothed) and coins, layout at the top of arena_example/arena.odin
+    var snapshot := arena.snapshot()         # PackedByteArray: players (smoothed), coins, speed boosts and whether this player is boosted, layout at the top of arena_example/arena.odin
 ```
 `ArenaClientNode` is the same class as a Node (it updates itself, no `update` call) with the signals `phase_changed(phase)`, `guest_count_changed(count)` and `failed(error)`; `arena_project/test_arena_node.gd` uses it.
 
