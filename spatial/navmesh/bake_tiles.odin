@@ -1,5 +1,6 @@
 package navmesh
 
+import "base:intrinsics"
 import "core:math"
 import geo "../geometry3d"
 
@@ -10,13 +11,17 @@ import geo "../geometry3d"
 // Bake `area` (a box; y is the extent searched for ground) in squares of `tile_size` metres into `map_`, one region per tile (region = tile column + row * columns).
 // `tile` is a NavMesh that the caller made with its own storage, big enough for one tile: it is cleared for every tile. `margin` joins the seams: about the cell
 // size times two plus the climb. The border is made at least the agent radius plus three cells. Empty tiles are skipped. The map is linked at the end.
-NavMeshBakeTiles :: proc(map_: ^NavMesh, tile: ^NavMesh, config: BakeConfig, source: Source, area: geo.Box, tile_size, margin: f32, triangles: []geo.Triangle, obstructions: []Obstruction, scratch: []byte, progress: ^BakeStep = nil) -> BakeError {
+// `cancel` (optional) is read between tiles, from another thread if need be: set, the loop returns `.CANCELLED` with the map half done (the caller drops it).
+NavMeshBakeTiles :: proc(map_: ^NavMesh, tile: ^NavMesh, config: BakeConfig, source: Source, area: geo.Box, tile_size, margin: f32, triangles: []geo.Triangle, obstructions: []Obstruction, scratch: []byte, progress: ^BakeStep = nil, cancel: ^bool = nil) -> BakeError {
     if tile_size <= 0 || config.cell_size <= 0 {
         return .BAD_CONFIG
     }
     columns, rows: int = tileGrid(area, tile_size)
     for row in 0 ..< rows {
         for column in 0 ..< columns {
+            if cancelled(cancel) {
+                return .CANCELLED
+            }
             err: BakeError = bakeOneTile(map_, tile, config, source, area, tile_size, column, row, columns, triangles, obstructions, scratch, progress, false)
             if err != .NONE {
                 return err
@@ -32,7 +37,7 @@ NavMeshBakeTiles :: proc(map_: ^NavMesh, tile: ^NavMesh, config: BakeConfig, sou
 // `tile_size`). `changed` is grown by the border the baker uses, as a wall just outside a tile still pushes the agent from its edge. A tile that is empty now
 // loses its region. The seams are joined again at the end (and `mesh.joints` need `NavMeshLinkJoints` again, as after any change of polygons). Gives how many
 // tiles were baked; stops at the first error (`.MESH_FULL` when the map ran out of room while the new region went in: that tile is then missing).
-NavMeshRebakeTiles :: proc(map_: ^NavMesh, tile: ^NavMesh, config: BakeConfig, source: Source, area: geo.Box, tile_size, margin: f32, changed: geo.Box, triangles: []geo.Triangle, obstructions: []Obstruction, scratch: []byte, progress: ^BakeStep = nil) -> (baked: int, err: BakeError) {
+NavMeshRebakeTiles :: proc(map_: ^NavMesh, tile: ^NavMesh, config: BakeConfig, source: Source, area: geo.Box, tile_size, margin: f32, changed: geo.Box, triangles: []geo.Triangle, obstructions: []Obstruction, scratch: []byte, progress: ^BakeStep = nil, cancel: ^bool = nil) -> (baked: int, err: BakeError) {
     if tile_size <= 0 || config.cell_size <= 0 {
         return 0, .BAD_CONFIG
     }
@@ -44,6 +49,9 @@ NavMeshRebakeTiles :: proc(map_: ^NavMesh, tile: ^NavMesh, config: BakeConfig, s
             high: vec3 = {min(low.x + tile_size, area.max.x), area.max.y, min(low.z + tile_size, area.max.z)}
             if changed.max.x < low.x - grow || changed.min.x > high.x + grow || changed.max.z < low.z - grow || changed.min.z > high.z + grow {
                 continue
+            }
+            if cancelled(cancel) {
+                return baked, .CANCELLED
             }
             err = bakeOneTile(map_, tile, config, source, area, tile_size, column, row, columns, triangles, obstructions, scratch, progress, true)
             if err != .NONE {
@@ -64,6 +72,10 @@ tileGrid :: proc(area: geo.Box, tile_size: f32) -> (columns, rows: int) {
 }
 
 // One tile of the grid into `tile`, then into the map as region column + row * columns (replacing the old region when `replace`)
+cancelled :: proc(flag: ^bool) -> bool {
+    return flag != nil && intrinsics.atomic_load_explicit(flag, .Acquire)
+}
+
 bakeOneTile :: proc(map_: ^NavMesh, tile: ^NavMesh, config: BakeConfig, source: Source, area: geo.Box, tile_size: f32, column, row, columns: int, triangles: []geo.Triangle, obstructions: []Obstruction, scratch: []byte, progress: ^BakeStep, replace: bool) -> BakeError {
     cfg: BakeConfig = config
     cfg.border_size = max(config.border_size, config.agent_radius + 3 * config.cell_size)

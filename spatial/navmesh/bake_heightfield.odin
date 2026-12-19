@@ -44,6 +44,7 @@ BakeError :: enum {
     MESH_FULL,     // the NavMesh arrays are too small for the result
     BAD_CONFIG,
     SOURCE_FULL,   // the source had more triangles than the caller's buffer: bake a smaller box
+    CANCELLED,     // a tile bake was stopped by its `cancel` flag (`AsyncBakeAbort`): the map is half done
 }
 
 DIR_X: [4]int = {-1, 0, 1, 0}
