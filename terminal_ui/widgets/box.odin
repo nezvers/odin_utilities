@@ -30,6 +30,9 @@ Box :: proc(ui: ^Ui, area: tui.Rect, title: string = "", options: BoxOptions = {
     if fill, ok := options.fill.?; ok {
         tui.TuiFill(ui.t, area, ' ', fill)
     }
+    if title != "" {
+        UiAccess(ui, {role = .GROUP, name = MarkupPlain(title), rect = area})
+    }
     kind: Border = options.border.? or_else ui.theme.border_kind
     if kind == .NONE {
         BoxTitle(ui, {area.x, area.y, area.width, 1}, title, options.align)

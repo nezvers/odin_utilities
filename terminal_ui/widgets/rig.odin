@@ -91,6 +91,12 @@ UiTest :: proc(t: ^testing.T) {
     testing.expect_value(t, UiRigRow(rig, 0), "╭ Hi ──────╮")
     testing.expect_value(t, UiRigRow(rig, 3), "╰──────────╯")
     testing.expect(t, .BOLD in UiRigCell(rig, 2, 0).style.attrs)
+    // the box lists itself with the title as a person reads it
+    group, found := UiAccessFind(&rig.ui, .GROUP, "Hi")
+    testing.expect(t, found)
+    testing.expect_value(t, group.rect, tui.Rect{0, 0, 12, 4})
+    testing.expect_value(t, MarkupPlain("[b]CPU[/] [[1] [x] [red on #202020]r[/]"), "CPU [1] [x] r")
+    testing.expect_value(t, MarkupPlain("no tags"), "no tags")
 
     // a double click: two presses on one cell in time
     UiRigMouse(rig, .PRESS, 3, 2)

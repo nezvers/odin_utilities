@@ -37,6 +37,7 @@ AccessRole :: enum u8 {
     CHART,                                               // a chart, a canvas, a heat map, an image
     VIEW,                                                // a scrolling text view: a log, code, markdown, a paragraph
     STATUS,                                              // a status bar, key hints, a spinner
+    GROUP,                                               // a box with a title: `name` is the title without its markup
     OTHER,
 }
 
@@ -58,7 +59,7 @@ ACCESS_ROLE_NAMES := [AccessRole]string {
     .TEXT = "text", .BUTTON = "button", .CHECKBOX = "checkbox", .RADIO = "radio", .TOGGLE = "toggle", .SLIDER = "slider", .NUMBER = "number",
     .TEXT_FIELD = "textbox", .COMBO_BOX = "combobox", .OPTION = "option", .TAB = "tab", .LIST_ITEM = "listitem", .LIST = "list", .TABLE = "table",
     .TREE = "tree", .TREE_ITEM = "treeitem", .MENU = "menu", .MENU_ITEM = "menuitem", .DIALOG = "dialog", .TOAST = "toast", .TOOLTIP = "tooltip",
-    .GAUGE = "gauge", .SCROLLBAR = "scrollbar", .CHART = "chart", .VIEW = "view", .STATUS = "status", .OTHER = "other",
+    .GAUGE = "gauge", .SCROLLBAR = "scrollbar", .CHART = "chart", .VIEW = "view", .STATUS = "status", .GROUP = "group", .OTHER = "other",
 }
 
 // Lists a thing of this frame. A widget calls it once, with the rectangle it was given (not cut by the clip: a test can see what is scrolled out).
