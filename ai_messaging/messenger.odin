@@ -275,6 +275,7 @@ Messenger :: struct {
     derp_finding: bool,
     freenet_node: ^light.Light,          // heap, about 600 kB; nil without `config.freenet`
     freenet_state: p2p.RendezvousState,
+    freenet_error: string,
     derp_was_lost: bool,
     banned: [MAX_BANS][NAME_MAX]byte,    // host: names that may not join again while this host runs
     banned_length: [MAX_BANS]int,
@@ -410,6 +411,12 @@ FreenetStart :: proc(m: ^Messenger) -> bool {
 @(private)
 FreenetUpdate :: proc(m: ^Messenger, now_ms: i64) {
     light.LightUpdate(m.freenet_node, now_ms)
+    if m.freenet_node.error != m.freenet_error {
+        m.freenet_error = m.freenet_node.error             // static text of the light node: nothing to copy
+        if m.freenet_error != "" {
+            EventPush(m, .ERROR, 0, fmt.tprintf("freenet: %s", m.freenet_error))
+        }
+    }
     p2p.LinkRendezvousUpdate(&m.link, p2p.RendezvousFreenet(m.freenet_node), &m.freenet_state, m.config.name, now_ms)
     if !m.is_host && !m.joined && m.link.role == .GUEST {
         m.joined = true             // the link joined the invite it found in the room
