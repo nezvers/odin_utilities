@@ -104,6 +104,7 @@ Light :: struct {
     notes: fn.RoomNotes,            // the cache of the room, merged by the rule of the contract
 
     gateways: []Gateway,
+    gateway_patch, gateway_floor: u16,  // the version the gateway of this session runs and the lowest it accepts (0 = not known yet)
     attempts: int,                  // sessions tried so far, two per gateway
     wait_until: i64,
     now_ms: i64,                    // the clock of the last LightUpdate
@@ -298,6 +299,14 @@ resolvedFind :: proc(name: string) -> (endpoint: net.Endpoint, found: bool) {
     return
 }
 
+// What the version of the gateway says about us ("" = fine or unknown): a floor above the version we announce means every intro would be dropped.
+LightVersionNote :: proc(light: ^Light) -> string {
+    if light.gateway_floor > VERSION_PATCH {
+        return "the gateway accepts only newer versions than this node announces: update the library (freenet/light/AGENTS.md, version floor)"
+    }
+    return ""
+}
+
 NO_ANSWER :: "the gateway did not answer: its minimum version may have moved past ours (see FINDINGS)"
 
 lightBegin :: proc(light: ^Light, now_ms: i64) {
@@ -408,6 +417,15 @@ lightAck :: proc(light: ^Light, packet: []u8, now_ms: i64) -> bool {
     switch tag {
     case PAYLOAD_ACK_V2:
         key = inBytes(&in_, 16)
+        // then our address as the gateway sees it (SocketAddr: tag 0 + 4 bytes, or 1 + 16 bytes, then the port) and its version:
+        // [0xff, 0, 2, patch u16 BE, floor u16 BE, format]
+        _ = inBytes(&in_, 4 if inU32(&in_) == 0 else 16)
+        _ = inU16(&in_)
+        version: []u8 = inBytes(&in_, 8)
+        if !in_.failed && version[0] == 0xff {
+            light.gateway_patch = u16(version[3]) << 8 | u16(version[4])
+            light.gateway_floor = u16(version[5]) << 8 | u16(version[6])
+        }
     case PAYLOAD_ACK_CONNECTION:
         if inU32(&in_) != 0 {           // Result::Err(text)
             lightFailAttempt(light, now_ms, "the gateway refused us (a version that it does not accept any more?)")

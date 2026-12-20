@@ -102,6 +102,12 @@ TwoLightsExchangeNotesThroughAFakeGatewayTest :: proc(t: ^testing.T) {
     }), "four notes of 400 bytes arrive as a stream")
     testing.expect(t, gateway.streamed_answers > 0, "the fake sent a long answer as fragments")
     testing.expect_value(t, a.error, "")
+    // The version the gateway announced in its ack is kept: 0.2.178, floor 157 (below ours, so no note).
+    testing.expect_value(t, a.gateway_patch, 178)
+    testing.expect_value(t, a.gateway_floor, 157)
+    testing.expect_value(t, LightVersionNote(a), "")
+    a.gateway_floor = VERSION_PATCH + 1
+    testing.expect(t, LightVersionNote(a) != "", "a floor above our version is said")
     LightClose(a)
     LightClose(b)
 }
