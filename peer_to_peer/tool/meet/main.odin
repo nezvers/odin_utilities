@@ -60,7 +60,7 @@ main :: proc() {
     started: i64 = p2p.LinkNow()
     last_send: i64
     last_error: string
-    sent, received: int
+    sent, received, notes_seen: int
     reported_connected: bool
     buffer: [p2p.MAX_PAYLOAD]byte
     for p2p.LinkNow() - started < i64(seconds) * 1000 {
@@ -68,6 +68,16 @@ main :: proc() {
         light.LightUpdate(node, now)
         p2p.LinkUpdate(link, now)
         p2p.LinkRendezvousUpdate(link, provider, &state, name, now)
+        visible: int
+        for {
+            _, found := light.LightFetch(node, visible, buffer[:])
+            if !found { break }
+            visible += 1
+        }
+        if visible != notes_seen {
+            notes_seen = visible
+            fmt.printfln("t %d s: %d note(s) in the room", (now - started) / 1000, visible)
+        }
         if node.error != "" && node.error != last_error {
             last_error = node.error
             fmt.printfln("freenet: %s", node.error)
