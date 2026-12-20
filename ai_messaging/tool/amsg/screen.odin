@@ -1520,6 +1520,9 @@ SettingsApply :: proc() -> bool {
     }
     current.role, current.lan, current.use_stun, current.auto_accept = role, s.lan, s.stun, s.accept
     current.freenet = s.freenet
+    if s.freenet && len(current.freenet_gateways) == 0 {
+        p2p.FreenetGatewaysPrefetch()       // the list is read while the group opens
+    }
     relay_wanted = s.relay
     if !relay_wanted {
         current.derp_server = 0
@@ -2758,6 +2761,7 @@ ScreenSettingsFreenetHintTest :: proc(t: ^testing.T) {
 @(test)
 ScreenSettingsTest :: proc(t: ^testing.T) {
     sync.mutex_guard(&scr_lock)
+    reopen_requested = false            // other tests (not under this lock) set it as a side effect
     @(static)
     memory: tui.MemoryBackend
     tui.MemoryBackendInit(&memory, 80, 24)
