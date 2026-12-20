@@ -97,6 +97,7 @@ MessengerConfig :: struct {
     freenet: bool,
     freenet_gateways: []light.Gateway,   // empty: the list read from freenet.org at start, else the built in one. Tests give a gateway of their own on loopback; the slice must outlive the messenger
     freenet_poll_ms: i64,                // how often the room is read (0: the light node's default)
+    freenet_file_lanes: int,             // lanes (contracts) a file on the slow path uses at once, 1 to 8 (0: 8); each is one more gateway session
     freenet_mailbox_off: bool,           // default: a slow text only fallback through the room itself (p2p.Mailbox) when no direct path opens, so Freenet needs no relay
     use_stun: bool,                      // look up the public address for codes that are sent over the internet (blocking at open)
     receive_dir: string,                 // incoming files go here ("" refuses all)
@@ -1688,7 +1689,7 @@ SlowFree :: proc(slow: ^light.Transfer) {
 
 @(private)
 SlowOptions :: proc(m: ^Messenger) -> light.TransferOptions {
-    return {gateways = m.config.freenet_gateways}
+    return {gateways = m.config.freenet_gateways, lanes = m.config.freenet_file_lanes}
 }
 
 @(private)
@@ -3697,6 +3698,75 @@ MessengerFreenetMailboxThreeTest :: proc(t: ^testing.T) {
         time.sleep(time.Millisecond)
     }
     testing.expect(t, heard, "the star delivers in every direction")
+}
+
+// The same on the fake gateway that runs the blob contract: a guest sends a file to the host with no direct path, the host sends one back.
+@(test)
+MessengerFreenetFileTest :: proc(t: ^testing.T) {
+    gateway := new(light.FakeGateway)
+    defer free(gateway)
+    if !light.FakeGatewayStart(gateway, 3289) {
+        testing.fail_now(t, "the fake gateway could not bind")
+    }
+    defer net.close(gateway.socket)
+    contract: []byte = fnet.CHUNK_CONTRACT
+    light.FakeGatewayBlobs(gateway, contract)
+    list: [1]light.Gateway = {{"127.0.0.1:3289", string(gateway.public_hex[:])}}
+    random: [4]byte
+    crypto.rand_bytes(random[:])
+    channel: string = fmt.aprintf("freenet-file-fake-%x", random)
+    defer delete(channel)
+    folder: string = TempFolder("freenet_file_fake")
+    defer delete(folder)
+    only: p2p.LinkConfig = {mailbox_only = true}
+    host: ^Node = NodeOpen({channel = channel, name = "host", role = .HOST, password = "pw", freenet = true, freenet_gateways = list[:], freenet_poll_ms = 50, freenet_file_lanes = 2, link = only, receive_dir = fmt.tprintf("%s/host_in", folder), auto_accept = true})
+    guest: ^Node = NodeOpen({channel = channel, name = "guest", role = .GUEST, password = "pw", freenet = true, freenet_gateways = list[:], freenet_poll_ms = 50, freenet_file_lanes = 2, link = only, receive_dir = fmt.tprintf("%s/guest_in", folder), auto_accept = true})
+    testing.expect(t, host != nil && guest != nil)
+    if host == nil || guest == nil {
+        return
+    }
+    defer NodeClose(host)
+    defer NodeClose(guest)
+    nodes: [2]^Node = {host, guest}
+    connected: bool
+    for deadline := wait_for.DeadlineStart(90); !wait_for.DeadlineExpired(&deadline); {
+        light.FakeGatewayPump(gateway)
+        for node in nodes {
+            NodeUpdate(node)
+        }
+        if guest.connected && host.joined == 1 {
+            connected = true
+            break
+        }
+        time.sleep(time.Millisecond)
+    }
+    testing.expect(t, connected, "they meet through the mailbox")
+    data: []byte = make([]byte, 250 * 1024 + 7)
+    defer delete(data)
+    crypto.rand_bytes(data)
+    source: string = fmt.tprintf("%s/source.bin", folder)
+    testing.expect(t, os.write_entire_file(source, data) == nil)
+    _, started := MessengerSendFile(guest.m, HOST_ID, source, p2p.LinkNow())
+    testing.expect(t, started, "the offer goes out on the mailbox path")
+    finished: bool
+    for deadline := wait_for.DeadlineStart(120); !wait_for.DeadlineExpired(&deadline); {
+        light.FakeGatewayPump(gateway)
+        for node in nodes {
+            NodeUpdate(node)
+        }
+        if len(host.done) > 0 && len(guest.done) > 0 {
+            finished = true
+            break
+        }
+        time.sleep(time.Millisecond)
+    }
+    testing.expect(t, finished, "the transfer ends on both sides")
+    if finished {
+        testing.expect(t, host.done[0].ok && guest.done[0].ok, "both ends say ok")
+        saved, read_error := os.read_entire_file(string(host.done[0].text[:host.done[0].text_length]), context.allocator)
+        defer delete(saved)
+        testing.expect(t, read_error == nil && string(saved) == string(data), "the bytes are equal")
+    }
 }
 
 // A file through the Freenet contracts when the only path is the mailbox, on the PUBLIC network (set P2P_LIVE=1: the normal run does not
