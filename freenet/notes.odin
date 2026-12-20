@@ -23,6 +23,7 @@ RoomNote :: struct {
     key: u32,
     stamp: u64,
     seen: u64,                      // our wall clock when this stamp first arrived
+    updates: u32,                   // how often its writer replaced it with a newer stamp while we watched: a writer that is still there keeps doing it
     length: int,
     data: [ROOM_NOTE_MAX]u8,
 }
@@ -75,6 +76,7 @@ RoomNotesMerge :: proc(notes: ^RoomNotes, state: []u8) {
 // The rule of the contract: per key the higher stamp wins, equal stamps the larger bytes. Full cache: the oldest note makes room.
 RoomNotesPut :: proc(notes: ^RoomNotes, key: u32, stamp: u64, data: []u8) {
     now: u64 = RoomWallMs()
+    updates: u32
     if now > stamp + ROOM_NOTE_SKEW_MS {
         return
     }
@@ -95,6 +97,9 @@ RoomNotesPut :: proc(notes: ^RoomNotes, key: u32, stamp: u64, data: []u8) {
             if stamp == note.stamp {
                 now = note.seen
             }
+            if stamp > note.stamp {
+                updates = note.updates + 1
+            }
             free_slot = i
             break
         }
@@ -110,6 +115,7 @@ RoomNotesPut :: proc(notes: ^RoomNotes, key: u32, stamp: u64, data: []u8) {
     note.key = key
     note.stamp = stamp
     note.seen = now
+    note.updates = updates
     note.length = len(data)
     copy(note.data[:], data)
 }
@@ -147,4 +153,22 @@ RoomNotesFetch :: proc(notes: ^RoomNotes, index: int, out: []u8) -> (length: int
         seen += 1
     }
     return 0, false
+}
+
+// Whether the writer of the index-th fresh note (the same numbering as RoomNotesFetch) was seen replacing it: a note that was only found, and never
+// renewed, may belong to a writer that left (its note stays until it ages out); one that was renewed is there now.
+RoomNotesLive :: proc(notes: ^RoomNotes, index: int) -> bool {
+    now: u64 = RoomWallMs()
+    seen: int
+    for i in 0 ..< ROOM_NOTES {
+        note: ^RoomNote = &notes.notes[i]
+        if !note.used || now > note.seen + ROOM_NOTE_AGE_MS {
+            continue
+        }
+        if seen == index {
+            return note.updates > 0
+        }
+        seen += 1
+    }
+    return false
 }
