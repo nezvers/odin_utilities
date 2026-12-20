@@ -2,6 +2,26 @@
     "version": "0.2.0",
     "configurations": [
         {
+            "name": "Run speed (live, public network)",
+            "request": "launch",
+            "preLaunchTask": "Build Speed",
+            "args": ["--rounds", "3", "--gap", "150"],
+            "cwd": "${workspaceFolder}",
+
+            // Default for Windows
+            "type": "cppvsdbg",
+            "program": "${workspaceFolder}/${config:project_name}_speed.exe",
+
+            "linux": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_speed.bin"
+            },
+            "osx": {
+                "type": "lldb",
+                "program": "${workspaceFolder}/${config:project_name}_speed.bin"
+            }
+        },
+        {
             "name": "Run room (live tests)",
             "request": "launch",
             "preLaunchTask": "Build Room",
