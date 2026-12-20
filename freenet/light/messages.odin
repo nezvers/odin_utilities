@@ -203,6 +203,20 @@ Answer :: struct {
 }
 
 // Reads one NetMessage that came from the gateway.
+// The payload of a stream that answers a GET (GetStreamingPayload, bincode: key, StoreResponse): the state when the bytes are exactly that.
+MessageParseStreamedState :: proc(data: []u8) -> (state: []u8, ok: bool) {
+    in_: In = {data = data}
+    _ = inBytes(&in_, 64)
+    if inU8(&in_) != 1 {                // StoreResponse { state: Option, contract: Option }: the state is there, the contract is not
+        return nil, false
+    }
+    state = inBlob(&in_)
+    if inU8(&in_) != 0 || in_.failed || in_.at != len(data) {
+        return nil, false
+    }
+    return state, true
+}
+
 MessageParse :: proc(data: []u8) -> (answer: Answer) {
     in_: In = {data = data}
     if inU32(&in_) != 0 {

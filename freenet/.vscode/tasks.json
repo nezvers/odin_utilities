@@ -4,6 +4,18 @@
     "args": [],
     "tasks": [
         {
+            "label": "Build Chunk",
+            "type": "shell",
+            "command": "odin build tool/chunk -strict-style -vet -out:${config:project_name}_chunk.exe -debug",
+            "group": "build",
+            "linux": {
+                "command": "odin build tool/chunk -strict-style -vet -out:${config:project_name}_chunk.bin -debug"
+            },
+            "osx": {
+                "command": "odin build tool/chunk -strict-style -vet -out:${config:project_name}_chunk.bin -debug"
+            }
+        },
+        {
             "label": "Build Speed",
             "type": "shell",
             "command": "odin build tool/speed -strict-style -vet -out:${config:project_name}_speed.exe -debug",

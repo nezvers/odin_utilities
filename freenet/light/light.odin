@@ -40,7 +40,7 @@ FRAGMENT :: 1130                             // payload of a stream fragment: DA
 SHORT_MAX :: 1000
 SHORTS :: 8
 FRAGMENTS :: 128
-LIGHT_RECEIVE :: 32 * 1024                   // the biggest answer (a stream of fragments) that is put together
+LIGHT_RECEIVE :: 128 * 1024                  // the biggest answer (a stream of fragments) that is put together
 LIGHT_SEND :: 128 * 1024                     // the body of the put of the room contract (92 kB)
 POLL_MS_DEFAULT :: 3000
 PING_MS :: 5000
@@ -66,6 +66,7 @@ INTRO_GIVE_UP_MS :: 6600
 LightOptions :: struct {
     gateways: []Gateway,            // empty: GATEWAYS_DEFAULT. The slice must outlive the Light.
     poll_ms: i64,                   // how often the room is read (0: 3000)
+    blob_contract: []u8,            // a contract file whose state is one blob instead of the room notes (`LightBlobPut`, `LightBlob`); empty: the room
     give_up_ms: i64,                // how long an intro is repeated before the next gateway is tried (0: 6600; shorter in tests)
 }
 
@@ -102,6 +103,11 @@ Light :: struct {
     options: LightOptions,
     poll_ms: i64,
     notes: fn.RoomNotes,            // the cache of the room, merged by the rule of the contract
+    blob_mode: bool,                // a blob contract: `blob` is the state of the last answer, `notes` stay empty
+    blob: [LIGHT_RECEIVE]u8,
+    blob_length: int,
+    blob_changes: int,              // how many answers brought a state different from the one before
+    put_state: []u8,                // the state a stream put carries (the caller's memory, valid until the put is stored)
 
     gateways: []Gateway,
     gateway_patch, gateway_floor: u16,  // the version the gateway of this session runs and the lowest it accepts (0 = not known yet)
@@ -151,7 +157,9 @@ Light :: struct {
     rx_got: int,
     rx_active: bool,
     rx_seen: [LIGHT_RECEIVE / FRAGMENT + 2]bool,
-    rx_buffer: [LIGHT_RECEIVE]u8,
+    rx_buffer: [LIGHT_RECEIVE + FRAGMENT]u8,
+    rx_last_ms: i64,                // when the last fragment of the stream in progress came
+    rx_first: int,                  // length of fragment 1: a stream that an operation announced carries the message in it, so it holds less
 
     error_text: [200]u8,
 }
@@ -160,17 +168,39 @@ Light :: struct {
 LightOpen :: proc(light: ^Light, name: string, options: LightOptions = {}) -> bool {
     assert(len(name) > 0)
     mem.zero_item(light)
-    contract, ok := fn.ContractFileParse(fn.ROOM_CONTRACT)
+    contract, ok := fn.ContractFileParse(options.blob_contract if len(options.blob_contract) > 0 else fn.ROOM_CONTRACT)
     assert(ok)
     light.wasm = contract.wasm
     light.parameters = fn.RoomParameters(name)
     light.key = fn.ContractKeyOf(contract.code_hash, light.parameters[:])
     light.options = options
+    light.blob_mode = len(options.blob_contract) > 0
     light.poll_ms = options.poll_ms if options.poll_ms > 0 else POLL_MS_DEFAULT
     light.gateways = options.gateways if len(options.gateways) > 0 else GATEWAYS_DEFAULT[:]
     crypto.rand_bytes(light.identity[:])
     light.state = .BEGIN
     return true
+}
+
+// The latest state of a blob contract (what the last answer held) and how many different ones came so far.
+LightBlob :: proc(light: ^Light) -> (state: []u8, changes: int) {
+    return light.blob[:light.blob_length], light.blob_changes
+}
+
+// Puts a new state of a blob contract as a stream (the contract goes along: the gateway may not know it): up to LIGHT_SEND bytes with the code.
+// `state` must stay as it is until `LightBlobStored` says it arrived. False when the session is not ready or the state is too big.
+LightBlobPut :: proc(light: ^Light, state: []u8, now_ms: i64) -> bool {
+    if !light.blob_mode || !LightReady(light) || light.stage != .READY || len(state) + len(light.wasm) + 256 > LIGHT_SEND {
+        return false
+    }
+    light.put_state = state
+    lightStreamStart(light, now_ms)
+    return light.stage == .STREAM
+}
+
+// True while a blob put is on its way (false again when the gateway answered "stored").
+LightBlobSending :: proc(light: ^Light) -> bool {
+    return light.stage == .STREAM || light.stage == .PUT
 }
 
 LightClose :: proc(light: ^Light) {
@@ -657,34 +687,50 @@ lightReceipt :: proc(light: ^Light, id: u32) {
 }
 
 // A piece of a long message. Only the streams of the transport (top bit clear) are put together: the whole NetMessage is in them.
-// (A stream that an operation announced, top bit set, would be a message that we have no use for.)
 lightFragment :: proc(light: ^Light, stream: u32, total: u64, number: u32, payload: []u8, now_ms: i64) {
-    if stream & STREAM_NAMED_BIT != 0 {
-        return
-    }
     if total > LIGHT_RECEIVE {
         lightSetError(light, "an answer of the gateway is bigger than this client keeps")
         return
     }
+    // One stream at a time: the answers of polls that overlap would restart each other for ever. A stream that made no progress for 2 s is left.
+    if light.rx_active && light.rx_stream != stream && now_ms - light.rx_last_ms < 2000 {
+        return
+    }
+    light.rx_last_ms = now_ms
     if !light.rx_active || light.rx_stream != stream {
         light.rx_active = true
         light.rx_stream = stream
         light.rx_total = int(total)
         light.rx_got = 0
+        light.rx_first = 0
         light.rx_seen = {}
     }
     if number == 0 || int(number) >= len(light.rx_seen) || light.rx_seen[number] {
         return
     }
+    // Every fragment lands at (number - 1) * FRAGMENT; when the first one was short the others move up to it once the stream is whole.
     offset: int = int(number - 1) * FRAGMENT
-    if offset + len(payload) > light.rx_total {
+    if offset + len(payload) > light.rx_total + FRAGMENT {
         return
     }
     copy(light.rx_buffer[offset:], payload)
     light.rx_seen[number] = true
     light.rx_got += len(payload)
+    if number == 1 {
+        light.rx_first = len(payload)
+    }
     if light.rx_got == light.rx_total {
         light.rx_active = false
+        if light.rx_first > 0 && light.rx_first < FRAGMENT && light.rx_total > light.rx_first {
+            copy(light.rx_buffer[light.rx_first:light.rx_total], light.rx_buffer[FRAGMENT:FRAGMENT + light.rx_total - light.rx_first])
+        }
+        if stream & STREAM_NAMED_BIT != 0 {
+            // a stream that an operation announced: for us only the state of a GET (ResponseCodeHashStreaming, answers above 64 kB)
+            if state, ok := MessageParseStreamedState(light.rx_buffer[:light.rx_total]); ok {
+                lightAnswer(light, {kind = .GET_FOUND, state = state}, now_ms)
+            }
+            return
+        }
         lightAnswer(light, MessageParse(light.rx_buffer[:light.rx_total]), now_ms)
     }
 }
@@ -693,7 +739,15 @@ lightFragment :: proc(light: ^Light, stream: u32, total: u64, number: u32, paylo
 lightAnswer :: proc(light: ^Light, answer: Answer, now_ms: i64) {
     #partial switch answer.kind {
     case .GET_FOUND:
-        fn.RoomNotesMerge(&light.notes, answer.state)
+        if light.blob_mode {
+            if len(answer.state) <= len(light.blob) && !(len(answer.state) == light.blob_length && mem.compare(answer.state, light.blob[:light.blob_length]) == 0) {
+                copy(light.blob[:], answer.state)
+                light.blob_length = len(answer.state)
+                light.blob_changes += 1
+            }
+        } else {
+            fn.RoomNotesMerge(&light.notes, answer.state)
+        }
         if light.stage == .GET || light.stage == .PUT {
             light.stage = .READY
             light.error = ""
@@ -745,7 +799,9 @@ lightRoom :: proc(light: ^Light, now_ms: i64) {
             light.stream_count = 0
         }
     case .READY:
-        if now_ms - light.poll_sent_ms >= light.poll_ms {
+        // no new poll while the answer of the last one is still arriving (a big state takes longer than a short poll interval)
+        receiving: bool = light.rx_active && now_ms - light.rx_last_ms < 2000
+        if !receiving && now_ms - light.poll_sent_ms >= light.poll_ms {
             light.poll_sent_ms = now_ms
             lightQueue(light, MessageGet(message[:], TransactionNew(NET_GET, fn.RoomWallMs()), light.key.id, false), now_ms)
         }
@@ -755,7 +811,7 @@ lightRoom :: proc(light: ^Light, now_ms: i64) {
 // The put of the contract as a stream: an announcing message, then the fragments of the body (see lightStreamStep).
 lightStreamStart :: proc(light: ^Light, now_ms: i64) {
     empty: [2]u8
-    body: []u8 = MessagePutBody(light.send_body[:], light.wasm, light.key, light.parameters[:], empty[:])
+    body: []u8 = MessagePutBody(light.send_body[:], light.wasm, light.key, light.parameters[:], light.put_state if light.put_state != nil else empty[:])
     if body == nil {
         lightSetError(light, "the contract does not fit the send buffer")
         return

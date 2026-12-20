@@ -208,3 +208,20 @@ AGatewayNameThatFailsToResolveUsesTheLastAddressTest :: proc(t: ^testing.T) {
     testing.expect_value(t, light.state, LightState.INTRO)
     LightClose(light)
 }
+
+// The payload of a streamed GET answer (key, StoreResponse): the state comes out, anything else is refused.
+@(test)
+StreamedStateParsesTest :: proc(t: ^testing.T) {
+    data: [64 + 1 + 8 + 5 + 1]u8
+    data[64] = 1
+    data[65] = 5
+    copy(data[73:], "hello")
+    state, ok := MessageParseStreamedState(data[:])
+    testing.expect(t, ok)
+    testing.expect_value(t, string(state), "hello")
+    data[len(data) - 1] = 1                 // a contract came along: not for us
+    _, ok = MessageParseStreamedState(data[:])
+    testing.expect(t, !ok)
+    _, ok = MessageParseStreamedState(data[:40])
+    testing.expect(t, !ok)
+}
