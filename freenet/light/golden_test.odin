@@ -118,7 +118,18 @@ GetAnswersCarryTheStateTest :: proc(t: ^testing.T) {
     testing.expect_value(t, len(found.state), 42)
     notes := new(fn.RoomNotes)
     defer free(notes)
-    fn.RoomNotesMerge(notes, found.state)
+    // The captured stamps are old by now and a relic is not taken: stamp the notes with the clock of this run.
+    state: [64]u8
+    copy(state[:], found.state)
+    at: int = 2
+    for _ in 0 ..< int(state[0]) {
+        now: u64 = fn.RoomWallMs()
+        for i in 0 ..< 8 {
+            state[at + 4 + i] = u8(now >> uint(8 * i))
+        }
+        at += 14 + int(state[at + 12]) + int(state[at + 13]) << 8
+    }
+    fn.RoomNotesMerge(notes, state[:len(found.state)])
     testing.expect_value(t, notes.notes[0].key, 1)
     testing.expect_value(t, notes.notes[1].key, 2)
     testing.expect_value(t, string(notes.notes[1].data[:notes.notes[1].length]), "hello2")
