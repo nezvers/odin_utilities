@@ -28,6 +28,7 @@ Stored :: struct {
     name, group: string,
     role: u8,
     lan, stun, relay, accept, rejoin, verbose: bool,
+    freenet: bool,                                       // bit 64 of the flags byte (older files have it 0)
     groups: [GROUPS_KEPT]string,                         // version 2 of the chunk
     group_count: int,
     agent_choice: u8,                                    // version 3: the model menu of the agent page (0 default, 1..3 Claude Code models, 4 custom)
@@ -81,7 +82,7 @@ StoredBytes :: proc(stored: Stored, buffer: []byte) -> []byte {
     serial.WriteString(&writer, stored.group)
     serial.WriteU8(&writer, stored.role)
     flags: u8
-    for value, bit in ([?]bool{stored.lan, stored.stun, stored.relay, stored.accept, stored.rejoin, stored.verbose}) {
+    for value, bit in ([?]bool{stored.lan, stored.stun, stored.relay, stored.accept, stored.rejoin, stored.verbose, stored.freenet}) {
         if value {
             flags |= 1 << u8(bit)
         }
@@ -129,6 +130,7 @@ StoredFrom :: proc(data: []byte) -> (stored: Stored, ok: bool) {
     flags: u8 = serial.ReadU8(&payload)
     stored.lan, stored.stun, stored.relay = flags & 1 != 0, flags & 2 != 0, flags & 4 != 0
     stored.accept, stored.rejoin, stored.verbose = flags & 8 != 0, flags & 16 != 0, flags & 32 != 0
+    stored.freenet = flags & 64 != 0
     if version >= 2 {
         stored.group_count = min(int(serial.ReadU8(&payload)), GROUPS_KEPT)
         for i in 0 ..< stored.group_count {

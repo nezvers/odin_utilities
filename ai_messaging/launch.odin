@@ -152,6 +152,7 @@ LaunchArguments :: proc(l: ^Launch, allocator := context.temp_allocator) -> []st
         }
     }
     flag(&out, "--derp-only", m.link.derp_only)
+    flag(&out, "--freenet", m.freenet)
     flag(&out, "--auto-reconnect", l.auto_reconnect)
     value(&out, "--dir", m.receive_dir, "received")
     flag(&out, "--auto-accept", m.auto_accept)

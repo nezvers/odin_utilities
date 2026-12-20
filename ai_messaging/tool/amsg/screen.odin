@@ -1317,7 +1317,7 @@ SettingsState :: struct {
     name, group, password: widgets.TextInputState,
     name_text, group_text, password_text: [SETTINGS_TEXT]u8,
     role: widgets.SelectState,
-    lan, stun, relay, accept, rejoin, verbose: bool,
+    lan, stun, relay, freenet, accept, rejoin, verbose: bool,
     filled: bool,                                        // the fields hold what was filled in (`source` says from what)
     source: u64,
     buttons: [4]widgets.ButtonState,
@@ -1392,7 +1392,7 @@ SETTINGS_LISTEN := []string{"Only what names it", "Every message of the group", 
 @(private = "file")
 SettingsSource :: proc() -> u64 {
     text: strings.Builder = strings.builder_make(context.temp_allocator)
-    fmt.sbprint(&text, current.name, current.channel, current.password, current.role, current.lan, current.use_stun, relay_wanted, current.auto_accept, auto_reconnect, verbose,
+    fmt.sbprint(&text, current.name, current.channel, current.password, current.role, current.lan, current.use_stun, relay_wanted, current.freenet, current.auto_accept, auto_reconnect, verbose,
         remembered_group, agent_pick.choice, agent_pick.command, agent_pick.model, sep = "\x00")
     if session != nil {
         fmt.sbprint(&text, ai.RemoteNames(session), ai.EmbedLendNames(session), session.embed.allow, session.config.listen, session.config.agent_allow_all, session.config.allow_remote, session.config.prompts_open, session.embed.scope, ai.ShareNames(session), sep = "\x00")
@@ -1425,6 +1425,7 @@ SettingsOpen :: proc() {
         }
     }
     s.lan, s.stun, s.relay, s.accept, s.rejoin, s.verbose = current.lan, current.use_stun, relay_wanted, current.auto_accept, auto_reconnect, verbose
+    s.freenet = current.freenet
     s.message_length = 0
     s.page = 0
     widgets.TextInputInit(&s.control, s.control_text[:])
@@ -1506,7 +1507,7 @@ SettingsApply :: proc() -> bool {
     }
     role: ai.Role = SETTINGS_ROLE_VALUES[clamp(s.role.selected, 0, len(SETTINGS_ROLE_VALUES) - 1)]
     changed: bool = name != current.name || group != current.channel || password != current.password || role != current.role ||
-        s.lan != current.lan || s.stun != current.use_stun || s.relay != relay_wanted || s.accept != current.auto_accept
+        s.lan != current.lan || s.stun != current.use_stun || s.relay != relay_wanted || s.freenet != current.freenet || s.accept != current.auto_accept
     if name != current.name {
         current.name = strings.clone(name)
     }
@@ -1518,6 +1519,7 @@ SettingsApply :: proc() -> bool {
         current.password = strings.clone(password)
     }
     current.role, current.lan, current.use_stun, current.auto_accept = role, s.lan, s.stun, s.accept
+    current.freenet = s.freenet
     relay_wanted = s.relay
     if !relay_wanted {
         current.derp_server = 0
@@ -1550,7 +1552,7 @@ SettingsApply :: proc() -> bool {
     }
     AgentPickRemember()
     stored: Stored = {
-        name = name, group = group, role = u8(role), lan = s.lan, stun = s.stun, relay = s.relay, accept = s.accept, rejoin = s.rejoin, verbose = s.verbose,
+        name = name, group = group, role = u8(role), lan = s.lan, stun = s.stun, relay = s.relay, freenet = s.freenet, accept = s.accept, rejoin = s.rejoin, verbose = s.verbose,
         agent_choice = u8(agent_pick.choice), agent_command = agent_pick.command, agent_model = agent_pick.model,
         password = StoredPassword(password),
         // the page "Agents and control" as it is left: used again when the program starts with no arguments
@@ -1603,6 +1605,7 @@ SettingsDraftSave :: proc() {
         stored.name, stored.group, stored.password = name, group, StoredPassword(password)
         stored.role = u8(SETTINGS_ROLE_VALUES[clamp(s.role.selected, 0, len(SETTINGS_ROLE_VALUES) - 1)])
         stored.lan, stored.stun, stored.relay, stored.accept, stored.rejoin, stored.verbose = s.lan, s.stun, s.relay, s.accept, s.rejoin, s.verbose
+        stored.freenet = s.freenet
     }
     stored.agent_choice, stored.agent_command, stored.agent_model, stored.member = u8(agent_pick.choice), agent_pick.command, agent_pick.model, agent_pick.member
     stored.grants = true
@@ -1717,6 +1720,7 @@ SettingsLaunch :: proc() -> ai.Launch {
     m.password = widgets.TextInputText(&s.password)
     m.role = SETTINGS_ROLE_VALUES[clamp(s.role.selected, 0, len(SETTINGS_ROLE_VALUES) - 1)]
     m.lan, m.use_stun, m.auto_accept = s.lan, s.stun, s.accept
+    m.freenet = s.freenet
     l.relay = s.relay
     if !s.relay {
         m.derp_server, m.derp_host = 0, ""
@@ -1805,7 +1809,7 @@ ScreenSettings :: proc(screen: tui.Rect) {
     ui: ^widgets.Ui = &scr.ui
     s: ^SettingsState = &scr.settings
     width: int = clamp(screen.width - 2, 30, 74)
-    height: int = clamp(screen.height - 2, 8, 20)
+    height: int = clamp(screen.height - 2, 8, 22)
     area: tui.Rect = {screen.x + (screen.width - width) / 2, screen.y + (screen.height - height) / 2, width, height}
     if s.warn_open {
         SettingsWarning(ui, screen)
@@ -1849,11 +1853,12 @@ ScreenSettings :: proc(screen: tui.Rect) {
         TourMark(.SETTINGS_ROLE, {inner.x, y, inner.width, 1})
         widgets.Select(ui, {field_x, y, field_width, 1}, SETTINGS_ROLES, &s.role)
         y += 2
-        checks: [6]struct {
+        checks: [7]struct {
             label: string,
             value: ^bool,
         } = {
-            {"Find others on this network", &s.lan}, {"Put the public address in the code", &s.stun}, {"Find others over the internet (a free relay)", &s.relay},
+            {"Find others on this network", &s.lan}, {"Put the public address in the code", &s.stun}, {"Internet: Tailscale DERP relays (free, relay fallback)", &s.relay},
+            {"Internet: Freenet network (free, direct only)", &s.freenet},
             {"Accept files without asking", &s.accept}, {"Join again by itself when the host is lost", &s.rejoin}, {"Show everything that happens", &s.verbose},
         }
         TourMark(.SETTINGS_CHECKS, {inner.x, y, inner.width, len(checks)})
@@ -1861,7 +1866,7 @@ ScreenSettings :: proc(screen: tui.Rect) {
             widgets.Checkbox(ui, {inner.x, y, inner.width, 1}, check.label, check.value)
             y += 1
         }
-        for id in ([?]rawptr{&s.name, &s.group, &s.password, &s.role, &s.lan, &s.stun, &s.relay, &s.accept, &s.rejoin, &s.verbose}) {
+        for id in ([?]rawptr{&s.name, &s.group, &s.password, &s.role, &s.lan, &s.stun, &s.relay, &s.freenet, &s.accept, &s.rejoin, &s.verbose}) {
             order[count] = id
             count += 1
         }

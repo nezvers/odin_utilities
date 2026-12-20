@@ -2,7 +2,7 @@
 // works for the person at the keyboard: this is the part that talks to the channel, to the person and to the agent.
 //
 //   amsg [<channel>] [--name N] [--dir received] [--auto-accept] [--host | --guest] [--no-lan] [--stun] [--max-mb N]
-//                  [--json] [--exclude name]... [--include-git] [--keep-exec] [--derp [N]] [--derp-host name] [--derp-only] [--auto-reconnect]
+//                  [--json] [--exclude name]... [--include-git] [--keep-exec] [--derp [N]] [--derp-host name] [--freenet] [--derp-only] [--auto-reconnect]
 //                  [--agent [model]] [--agent-model M] [--agent-cmd claude] [--agent-tools Read,Glob] [--allow ask|all] [--agent-dir folder]
 //                  [--listen mentions|all|none] [--agent-trust ask|members|name,name] [--allow-remote-agent]
 //
@@ -34,6 +34,9 @@
 // --derp: find the others over the internet by the channel name alone, through a free Tailscale DERP relay (no account, nothing to paste).
 // Everybody uses the same relay: N is its number (see peer_to_peer/tool/derp), without N the fastest one is looked for (so give N when members start
 // at different places). --derp-only sends everything through the relay (no addresses offered): for tests and privacy.
+// --freenet: find the others over the internet through the public Freenet network (no account, nothing to paste, no node program to install): the host
+// leaves its invite in a room made from the channel name and password. A separate way from --derp (the Tailscale relays), they may be combined. There
+// is no relay: when no direct path works the connection fails. Finding takes some seconds. Use a password: the name and password make the room.
 // --derp-host name: any DERP server by name instead of the built in list (a relay of your own, or a current one from `derp -- map`).
 // --reconnect (a command) closes this member and joins the channel again; --auto-reconnect does it by itself when the host is lost, so
 // the channel finds a new host (whoever searches first takes over) and everybody comes back.
@@ -208,6 +211,8 @@ main :: proc() {
             config.derp_host = arguments[i]
         case "--auto-reconnect":
             auto_reconnect = true
+        case "--freenet":
+            config.freenet = true
         case "--derp-only":
             use_derp = true
             config.link.derp_only = true
@@ -600,6 +605,7 @@ main :: proc() {
             config.role = SETTINGS_ROLE_VALUES[stored.role]
             config.lan, config.use_stun, config.auto_accept = stored.lan, stored.stun, stored.accept
             use_derp, auto_reconnect, verbose = stored.relay, stored.rejoin, stored.verbose
+            config.freenet = stored.freenet
             remembered_group, remembered_password = stored.group, stored.password
             if config.password == "" {                   // AMSG_PASSWORD goes first
                 config.password = stored.password

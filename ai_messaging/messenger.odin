@@ -28,6 +28,7 @@ import "base:runtime"
 import "core:crypto"
 import "core:crypto/argon2id"
 import "core:crypto/sha2"
+import light "../freenet/light"
 import "core:fmt"
 import "core:net"
 import "core:os"
@@ -67,6 +68,8 @@ Role :: enum {
     GUEST,                               // only look (and accept a pasted code): never become the host
 }
 
+FREENET_READY_MS :: 25_000              // an AUTO member waits this long for the gateway before it hosts anyway
+
 MessengerConfig :: struct {
     channel: string,
     // Optional: makes the channel private. The name alone finds a channel, so anybody who guesses "test" could join, listen to the beacon
@@ -84,6 +87,11 @@ MessengerConfig :: struct {
     // 255 (p2p.DERP_CUSTOM) with `derp_host`: any DERP server by name (a relay of your own, or one that is not in the built in list).
     derp_server: int,
     derp_host: string,
+    // Over the internet by channel name alone, through the public Freenet network (freenet/light: UDP to a public gateway, no node program, no
+    // account): the host leaves its invite in a room made from the channel name and password, guests read it and join, then everything goes
+    // direct. A separate way from the Tailscale DERP relays above (there is no relay: when no direct path works the connection fails), may be
+    // combined with them. Finding takes a few seconds (the network is polled). The name is the secret: use a password.
+    freenet: bool,
     use_stun: bool,                      // look up the public address for codes that are sent over the internet (blocking at open)
     receive_dir: string,                 // incoming files go here ("" refuses all)
     auto_accept: bool,                   // accept offers without asking (else a FILE_OFFERED event, then MessengerFileAnswer)
@@ -265,6 +273,8 @@ Messenger :: struct {
     channel_private: p2p.BoxKey,         // the channel's identity at the relay (derived from its name)
     channel_public: p2p.BoxKey,
     derp_finding: bool,
+    freenet_node: ^light.Light,          // heap, about 600 kB; nil without `config.freenet`
+    freenet_state: p2p.RendezvousState,
     derp_was_lost: bool,
     banned: [MAX_BANS][NAME_MAX]byte,    // host: names that may not join again while this host runs
     banned_length: [MAX_BANS]int,
@@ -318,6 +328,9 @@ MessengerOpen :: proc(m: ^Messenger, config: MessengerConfig, now_ms: i64) -> bo
     if !p2p.LinkInit(&m.link, link_config) {
         return false
     }
+    if config.freenet && !FreenetStart(m) {
+        return false
+    }
     if config.use_stun {
         m.stun_count = p2p.LinkResolveStun(m.stun[:])
     }
@@ -367,6 +380,43 @@ ChannelId :: proc(m: ^Messenger) -> string {
     return string(m.channel_id_buffer[:length])
 }
 
+// The room of the channel on Freenet: a hash of the name and the password, so the room name is not guessable from the channel name alone.
+@(private)
+FreenetStart :: proc(m: ^Messenger) -> bool {
+    hasher: sha2.Context_256
+    sha2.init_256(&hasher)
+    prefix: string = "amsg-freenet-v1:"
+    sha2.update(&hasher, transmute([]byte)prefix)
+    sha2.update(&hasher, transmute([]byte)ChannelId(m))
+    digest: [32]byte
+    sha2.final(&hasher, digest[:])
+    HEX := "0123456789abcdef"
+    room: [64]byte
+    for value, i in digest {
+        room[i * 2] = HEX[value >> 4]
+        room[i * 2 + 1] = HEX[value & 15]
+    }
+    m.freenet_node = new(light.Light)
+    if !light.LightOpen(m.freenet_node, string(room[:])) {
+        free(m.freenet_node)
+        m.freenet_node = nil
+        return false
+    }
+    p2p.RendezvousBegin(&m.freenet_state, string(room[:]))
+    return true
+}
+
+// Every frame: the gateway session, and the invite / reply notes of the room (the link decides from its role what to leave and what to read).
+@(private)
+FreenetUpdate :: proc(m: ^Messenger, now_ms: i64) {
+    light.LightUpdate(m.freenet_node, now_ms)
+    p2p.LinkRendezvousUpdate(&m.link, p2p.RendezvousFreenet(m.freenet_node), &m.freenet_state, m.config.name, now_ms)
+    if !m.is_host && !m.joined && m.link.role == .GUEST {
+        m.joined = true             // the link joined the invite it found in the room
+        m.phase = .RUNNING
+    }
+}
+
 @(private)
 DerpStart :: proc(m: ^Messenger, now_ms: i64) -> bool {
     if m.config.derp_server == p2p.DERP_CUSTOM {
@@ -397,6 +447,11 @@ MessengerClose :: proc(m: ^Messenger) {
     BeaconClose(&m.beacon)
     p2p.ChannelProbeClose(&m.probe)
     p2p.LinkClose(&m.link)
+    if m.freenet_node != nil {
+        light.LightClose(m.freenet_node)
+        free(m.freenet_node)
+        m.freenet_node = nil
+    }
     m.phase = .CLOSED
 }
 
@@ -503,6 +558,9 @@ MessengerUpdate :: proc(m: ^Messenger, now_ms: i64) {
         return
     }
     p2p.LinkUpdate(&m.link, now_ms)
+    if m.freenet_node != nil && (m.phase == .SEARCHING || m.phase == .RUNNING) {
+        FreenetUpdate(m, now_ms)
+    }
     switch m.phase {
     case .GATHERING:
         if p2p.LinkGathered(&m.link) {
@@ -592,7 +650,7 @@ ProbeNext :: proc(m: ^Messenger, now_ms: i64) {
 @(private)
 Start :: proc(m: ^Messenger, now_ms: i64) {
     m.self_id = UNKNOWN_ID
-    wants_host: bool = m.config.role == .HOST || m.config.role == .AUTO && !m.config.lan && m.config.derp_server == 0
+    wants_host: bool = m.config.role == .HOST || m.config.role == .AUTO && !m.config.lan && m.config.derp_server == 0 && !m.config.freenet
     if wants_host {
         BecomeHost(m, now_ms)
         return
@@ -609,6 +667,10 @@ Start :: proc(m: ^Messenger, now_ms: i64) {
         // the relay needs its round trips: do not take over a channel whose host just has not answered yet. The spread is wide so that,
         // when a host is lost and everybody searches again, one member finishes first and the others find it instead of all hosting.
         m.search_ms += 3000 + i64(jitter[0]) * 3000 / 255
+    }
+    if m.config.freenet {
+        // a session with the gateway, then a poll of the room: seconds before "nobody hosts here" is true
+        m.search_ms += 8000 + i64(jitter[0]) * 3000 / 255
     }
     m.ask_ms = now_ms - ASK_INTERVAL_MS
 }
@@ -649,6 +711,9 @@ Search :: proc(m: ^Messenger, now_ms: i64) {
         p2p.LinkDerpFind(&m.link, m.channel_public, now_ms)
     }
     if m.config.role == .AUTO && now_ms - m.search_start_ms >= m.search_ms {
+        if m.config.freenet && !light.LightReady(m.freenet_node) && now_ms - m.search_start_ms < FREENET_READY_MS {
+            return                  // hosting before the room can be read would make a second host of a channel that has one
+        }
         if m.config.derp_server != 0 && m.link.derp.public != m.channel_public {
             // nobody answered: this member becomes the host, which at the relay means to be the channel key
             p2p.LinkDerpClose(&m.link)
