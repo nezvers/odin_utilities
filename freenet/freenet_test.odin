@@ -120,3 +120,19 @@ ContractFileHashIsTheCodeHashTest :: proc(t: ^testing.T) {
     blake3.Blake3Hash(contract.wasm, hash[:])
     testing.expect(t, hash == contract.code_hash)
 }
+
+// A note whose writer replaced it while we watched is from a writer that is there; a note that was only found may be a leftover.
+@(test)
+RoomNotesLiveTest :: proc(t: ^testing.T) {
+    notes := new(RoomNotes)
+    defer free(notes)
+    now: u64 = RoomWallMs()
+    data: [3]u8 = {1, 2, 3}
+    RoomNotesPut(notes, 5, now, data[:])
+    testing.expect(t, !RoomNotesLive(notes, 0), "found, never renewed")
+    RoomNotesPut(notes, 5, now, data[:])
+    testing.expect(t, !RoomNotesLive(notes, 0), "the same stamp again is not a renewal")
+    RoomNotesPut(notes, 5, now + 1000, data[:])
+    testing.expect(t, RoomNotesLive(notes, 0), "renewed with a newer stamp")
+    testing.expect(t, !RoomNotesLive(notes, 1), "past the last note")
+}

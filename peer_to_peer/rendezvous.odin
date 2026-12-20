@@ -25,6 +25,9 @@ Rendezvous :: struct {
     post: proc(user: rawptr, room: string, key: u32, data: []byte) -> bool,
     // Note number `index` (0 and up, any order, stable while nothing is posted) of `room`. Not ok past the last one.
     fetch: proc(user: rawptr, room: string, index: int, out: []byte) -> (length: int, ok: bool),
+    // Optional: whether the writer of note `index` (numbered as in `fetch`) was seen renewing it, so it is there now and not a note that a writer that left
+    // keeps until the board forgets it. Without it a host cannot tell a second host from an old note (see `RendezvousState.rival`).
+    live: proc(user: rawptr, room: string, index: int) -> bool,
 }
 
 RendezvousState :: struct {
@@ -32,8 +35,8 @@ RendezvousState :: struct {
     room_length: int,
     post_ms: i64,
     poll_ms: i64,
-    // Host: the id of another host's invite that appeared after this one started hosting (0 = none seen). Invites that were there at the first poll are
-    // not counted: a host that stopped leaves its note until the board forgets it, and the guest search before hosting would have joined a live one.
+    // Host: the id of another host's invite (0 = none seen). With `Rendezvous.live` it must have been seen renewed; without it invites that were there at the
+    // first poll are not counted: a host that stopped leaves its note until the board forgets it, and the guest search before hosting would have joined a live one.
     rival: u32,
     polled: bool,
     stale: [RENDEZVOUS_STALE_MAX]u32,
@@ -123,7 +126,13 @@ LinkRendezvousUpdate :: proc(link: ^Link, rendezvous: Rendezvous, state: ^Rendez
                 LinkAcceptReply(link, reply, now_ms)
             }
             if valid && reply.kind == .INVITE && reply.id != link.id {
-                rendezvousRival(state, reply.id)
+                if rendezvous.live != nil {
+                    if rendezvous.live(rendezvous.user, room, index) {
+                        state.rival = reply.id                  // renewed in front of us: a host that is running, however long ago it started
+                    }
+                } else {
+                    rendezvousRival(state, reply.id)
+                }
             }
         }
         state.polled = true

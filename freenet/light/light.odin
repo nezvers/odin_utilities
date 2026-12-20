@@ -209,6 +209,11 @@ LightFetch :: proc(light: ^Light, index: int, out: []u8) -> (length: int, ok: bo
     return fn.RoomNotesFetch(&light.notes, index, out)
 }
 
+// Whether the writer of that note (numbered as LightFetch does) was seen renewing it: see fn.RoomNotesLive.
+LightLive :: proc(light: ^Light, index: int) -> bool {
+    return fn.RoomNotesLive(&light.notes, index)
+}
+
 // Call it every frame with a clock in milliseconds (any origin, it only has to run forward). Reads the socket, sends what is due.
 LightUpdate :: proc(light: ^Light, now_ms: i64) {
     light.now_ms = now_ms

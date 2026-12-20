@@ -21,12 +21,17 @@ import "core:testing"
 import light "../freenet/light"
 
 RendezvousFreenet :: proc(node: ^light.Light) -> Rendezvous {
-    return {user = node, post = rendezvousFreenetPost, fetch = rendezvousFreenetFetch}
+    return {user = node, post = rendezvousFreenetPost, fetch = rendezvousFreenetFetch, live = rendezvousFreenetLive}
 }
 
 @(private = "file")
 rendezvousFreenetPost :: proc(user: rawptr, room: string, key: u32, data: []byte) -> bool {
     return light.LightPost(cast(^light.Light)user, key, data)
+}
+
+@(private = "file")
+rendezvousFreenetLive :: proc(user: rawptr, room: string, index: int) -> bool {
+    return light.LightLive(cast(^light.Light)user, index)
 }
 
 @(private = "file")

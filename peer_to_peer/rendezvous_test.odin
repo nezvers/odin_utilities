@@ -181,3 +181,49 @@ RendezvousRivalTest :: proc(t: ^testing.T) {
     testing.expect(t, RendezvousHostKey(a) != RendezvousReplyKey(a) && RendezvousHostKey(b) != RendezvousReplyKey(b))
     testing.expect(t, RendezvousReplyKey(a) != 0)
 }
+
+// With a provider that says which notes are renewed, a host counts a second host that is live at once, however old its note is, and ignores one that is not.
+@(test)
+RendezvousLiveRivalTest :: proc(t: ^testing.T) {
+    Fake :: struct {
+        live: bool,
+        note: [CODE_BINARY_MAX]byte,
+        length: int,
+    }
+    fake: Fake
+    link: ^Link = new(Link)
+    defer free(link)
+    link.id = 100
+    link.role = .HOST
+    link.gather = .DONE
+    rival: ^Link = new(Link)                       // the other host: its own invite is the note
+    defer free(rival)
+    rival.id = 7
+    rival.role = .HOST
+    LinkAddCandidate(rival, {address = net.IP4_Address{203, 0, 113, 7}, port = 4000})      // a code without an address is not valid
+    fake.length = InviteToBinary(LinkMakeInvite(rival), fake.note[:])
+    testing.expect(t, fake.length > 0)
+    provider: Rendezvous = {
+        user = &fake,
+        post = proc(user: rawptr, room: string, key: u32, data: []byte) -> bool { return true },
+        fetch = proc(user: rawptr, room: string, index: int, out: []byte) -> (int, bool) {
+            fake: ^Fake = cast(^Fake)user
+            if index != 0 {
+                return 0, false
+            }
+            copy(out, fake.note[:fake.length])
+            return fake.length, true
+        },
+        live = proc(user: rawptr, room: string, index: int) -> bool { return (cast(^Fake)user).live },
+    }
+    state: RendezvousState
+    RendezvousBegin(&state, "room")
+    LinkRendezvousUpdate(link, provider, &state, "me", 1000)
+    testing.expect_value(t, state.rival, 0)        // found at the first poll, never renewed: a host that left
+    _, decoded := InviteFromBinary(fake.note[:fake.length])
+    testing.expect(t, decoded, "the other host's invite decodes")
+    testing.expect(t, LinkGathered(link), "gathered")
+    fake.live = true
+    LinkRendezvousUpdate(link, provider, &state, "me", 2000)
+    testing.expect_value(t, state.rival, 7)        // renewed since: running
+}
