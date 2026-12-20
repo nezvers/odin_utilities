@@ -3,7 +3,7 @@ package main
 // Runs the live tests of the freenet library against nodes that it starts itself: one gateway and two peers on loopback addresses of their own, so
 // they never touch a node of the person who runs it. The node program is `freenet` from the PATH or FREENET_BIN (a release of freenet-core).
 //
-//   odin run freenet/tool/room            starts three nodes, runs `odin test freenet` with FREENET_PORTS set, stops the nodes
+//   odin run freenet/tool/room            starts three nodes, runs `odin test freenet/local_node` with FREENET_PORTS set, stops the nodes
 //   odin run freenet/tool/room -- up      starts them and keeps them, prints the FREENET_PORTS line; `-- down` stops them
 //   odin run freenet/tool/room -- check   exit 0 when the node program is there, 3 when it is not (`tool/test` runs the live tests only then)
 
@@ -134,7 +134,7 @@ run_tests :: proc(ports: string) -> int {
     }
     append(&environment, fmt.tprintf("FREENET_PORTS=%s", ports))
     state, stdout, stderr, error := os.process_exec({
-        command = {"odin", "test", "freenet", "-strict-style", "-vet"},
+        command = {"odin", "test", "freenet/local_node", "-strict-style", "-vet"},
         env = environment[:],
     }, context.temp_allocator)
     fmt.print(string(stdout))

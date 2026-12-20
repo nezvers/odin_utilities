@@ -41,6 +41,7 @@ first_person_controller/box3d
 first_person_controller/demo_common
 first_person_controller/demo_karl2d
 freenet
+freenet/local_node
 game_math
 game_math/demo_common
 game_math/demo_karl2d

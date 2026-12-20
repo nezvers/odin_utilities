@@ -13,16 +13,17 @@ everybody who knows the room's name can read and leave, as the meeting place of 
 through the Freenet network, then connect directly; no relay server of ours, no code pasted by hand.
 
 ```odin
-room := new(freenet.Room)                                   // about 270 kB
-if freenet.RoomOpen(room, "a long secret room name") {      // the node must be running
+room := new(local_node.Room)                                // about 270 kB; import "odin_utilities/freenet/local_node"
+if local_node.RoomOpen(room, "a long secret room name") {   // the node must be running
     // every frame:
-    freenet.RoomUpdate(room)
-    p2p.LinkRendezvousUpdate(link, freenet.RoomProvider(room), &state, "my name", now_ms)
+    local_node.RoomUpdate(room)
+    p2p.LinkRendezvousUpdate(link, local_node.RoomProvider(room), &state, "my name", now_ms)
 }
 ```
 
 - `freenet.odin`: the requests (put, get, subscribe, update, close) and the answers of the node, `ContractKeyOf`, `Base58Id`. Allocation free: the caller gives the buffers.
-- `room.odin`: `Room` (a WebSocket, the contract of the room, a cache of its notes), `RoomOpen/RoomUpdate/RoomPost/RoomClose`, `RoomProvider`.
+- `notes.odin` (package `freenet`, pure, also builds for the web): the notes of a room, `RoomNotes`, the merge rule of the contract, `RoomParameters`, `RoomNotesFetch`. Shared by every client of a room.
+- `local_node/` (package `local_node`): the client of a node on this computer or another one: `Room` (a WebSocket, the contract of the room, a cache of its notes), `RoomOpen/RoomUpdate/RoomPost/RoomClose`, `RoomProvider`. Imports `peer_to_peer` and `spacetimedb`.
 - `room_contract/`: the contract (Rust, see AGENTS.md for building it), `room_contract.wasm`: the built contract that is embedded.
 
 ## What it needs and costs

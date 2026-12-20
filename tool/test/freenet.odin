@@ -9,7 +9,7 @@ import "core:slice"
 import "core:strings"
 
 freenetLive :: proc(selected: map[string]bool, affected: []string, failures: ^int) {
-    if !selected["freenet"] && !slice.contains(affected, "freenet") { return }
+    if !selected["freenet"] && !slice.contains(affected, "freenet") && !selected["freenet/local_node"] && !slice.contains(affected, "freenet/local_node") { return }
     if exit_code, _, err := runToFile({command = {"odin", "run", "freenet/tool/room", "-out:freenet_room_check.exe", "--", "check"}}, "freenet_room_check.log"); err != nil || exit_code != 0 {
         os.remove("freenet_room_check.exe")
         fmt.println("skip freenet live                 no node program (set FREENET_BIN, or put `freenet` in the PATH): the live tests were not run against nodes")

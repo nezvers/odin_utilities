@@ -1,0 +1,138 @@
+package freenet
+
+// The notes of a room: what the room contract stores and what every client of it keeps as its local copy (the client of a local node in
+// `local_node`, the light node that talks to a gateway itself). One note per key, merged by the rule of the contract, so every client that
+// reads the same states ends with the same notes. Pure data and rules: no sockets, so it also builds for the web.
+//
+// Stamps are the writer's wall clock in milliseconds, so notes older than ROOM_NOTE_AGE_MS are not handed out (a host that left): the
+// clocks of the members must agree to within that.
+
+import "core:time"
+
+import blake3 "../openid_connect/blake3_hash"
+
+ROOM_NOTES :: 32
+ROOM_NOTE_MAX :: 512
+ROOM_NOTE_AGE_MS :: 30_000
+
+RoomNote :: struct {
+    used: bool,
+    key: u32,
+    stamp: u64,
+    length: int,
+    data: [ROOM_NOTE_MAX]u8,
+}
+
+RoomNotes :: struct {
+    notes: [ROOM_NOTES]RoomNote,
+}
+
+// The parameter of a room's contract: a hash of its name (the node does not see the name).
+RoomParameters :: proc(name: string) -> (parameters: [HASH_SIZE]u8) {
+    hasher: blake3.Blake3Hasher
+    blake3.Blake3Init(&hasher)
+    prefix: string = "freenet-room-v1:"
+    blake3.Blake3Update(&hasher, transmute([]u8)prefix)
+    blake3.Blake3Update(&hasher, transmute([]u8)name)
+    blake3.Blake3Final(&hasher, parameters[:])
+    return
+}
+
+RoomWallMs :: proc() -> u64 {
+    return u64(time.to_unix_nanoseconds(time.now()) / 1_000_000)
+}
+
+// Merges an encoded state (count u16, then per note key u32, stamp u64, length u16, bytes: the layout of the contract) into the cache.
+RoomNotesMerge :: proc(notes: ^RoomNotes, state: []u8) {
+    if len(state) < 2 {
+        return
+    }
+    count: int = int(state[0]) | int(state[1]) << 8
+    at: int = 2
+    for _ in 0 ..< count {
+        if at + 14 > len(state) {
+            return
+        }
+        key: u32 = u32(state[at]) | u32(state[at + 1]) << 8 | u32(state[at + 2]) << 16 | u32(state[at + 3]) << 24
+        stamp: u64
+        for i in 0 ..< 8 {
+            stamp |= u64(state[at + 4 + i]) << uint(8 * i)
+        }
+        length: int = int(state[at + 12]) | int(state[at + 13]) << 8
+        at += 14
+        if length > ROOM_NOTE_MAX || at + length > len(state) {
+            return
+        }
+        RoomNotesPut(notes, key, stamp, state[at:at + length])
+        at += length
+    }
+}
+
+// The rule of the contract: per key the higher stamp wins, equal stamps the larger bytes. Full cache: the oldest note makes room.
+RoomNotesPut :: proc(notes: ^RoomNotes, key: u32, stamp: u64, data: []u8) {
+    free_slot: int = -1
+    oldest: int = 0
+    for i in 0 ..< ROOM_NOTES {
+        note: ^RoomNote = &notes.notes[i]
+        if !note.used {
+            if free_slot < 0 {
+                free_slot = i
+            }
+            continue
+        }
+        if note.key == key {
+            if stamp < note.stamp {
+                return
+            }
+            free_slot = i
+            break
+        }
+        if note.stamp < notes.notes[oldest].stamp || !notes.notes[oldest].used {
+            oldest = i
+        }
+    }
+    if free_slot < 0 {
+        free_slot = oldest
+    }
+    note: ^RoomNote = &notes.notes[free_slot]
+    note.used = true
+    note.key = key
+    note.stamp = stamp
+    note.length = len(data)
+    copy(note.data[:], data)
+}
+
+// The state that holds one note (what an update of the room carries): `buffer` has room for ROOM_NOTE_STATE_MAX bytes.
+ROOM_NOTE_STATE_MAX :: 16 + ROOM_NOTE_MAX
+RoomNoteState :: proc(buffer: []u8, key: u32, stamp: u64, data: []u8) -> []u8 {
+    assert(len(buffer) >= ROOM_NOTE_STATE_MAX && len(data) <= ROOM_NOTE_MAX)
+    buffer[0], buffer[1] = 1, 0
+    for i in 0 ..< 4 {
+        buffer[2 + i] = u8(key >> uint(8 * i))
+    }
+    for i in 0 ..< 8 {
+        buffer[6 + i] = u8(stamp >> uint(8 * i))
+    }
+    buffer[14] = u8(len(data))
+    buffer[15] = u8(len(data) >> 8)
+    copy(buffer[16:], data)
+    return buffer[:16 + len(data)]
+}
+
+// The index-th note that is fresh enough to be handed out (the order of the cache), or false: what a Rendezvous fetch answers.
+RoomNotesFetch :: proc(notes: ^RoomNotes, index: int, out: []u8) -> (length: int, ok: bool) {
+    now: u64 = RoomWallMs()
+    seen: int
+    for i in 0 ..< ROOM_NOTES {
+        note: ^RoomNote = &notes.notes[i]
+        if !note.used || now > note.stamp + ROOM_NOTE_AGE_MS || len(out) < note.length {
+            continue
+        }
+        if seen == index {
+            copy(out, note.data[:note.length])
+            return note.length, true
+        }
+        seen += 1
+    }
+    return 0, false
+}
