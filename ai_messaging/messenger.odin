@@ -3511,3 +3511,55 @@ MessengerFreenetMailboxTest :: proc(t: ^testing.T) {
     _, started := MessengerSendFile(guest.m, HOST_ID, "AGENTS.md", p2p.LinkNow())
     testing.expect(t, !started, "a file is refused on the slow path")
 }
+
+// A host and two guests with no direct path: all three directions of the star share the one mailbox room (32 notes), and the texts of both
+// guests and the host's answer still arrive.
+@(test)
+MessengerFreenetMailboxThreeTest :: proc(t: ^testing.T) {
+    gateway := new(light.FakeGateway)
+    defer free(gateway)
+    if !light.FakeGatewayStart(gateway, 3296) {
+        testing.fail_now(t, "the fake gateway could not bind")
+    }
+    defer net.close(gateway.socket)
+    list: [1]light.Gateway = {{"127.0.0.1:3296", string(gateway.public_hex[:])}}
+    random: [4]byte
+    crypto.rand_bytes(random[:])
+    channel: string = fmt.aprintf("freenet-mail3-%x", random)
+    defer delete(channel)
+    only: p2p.LinkConfig = {mailbox_only = true}
+    host: ^Node = NodeOpen({channel = channel, name = "host", role = .HOST, password = "pw", freenet = true, freenet_gateways = list[:], freenet_poll_ms = 100, link = only})
+    one: ^Node = NodeOpen({channel = channel, name = "one", role = .GUEST, password = "pw", freenet = true, freenet_gateways = list[:], freenet_poll_ms = 100, link = only})
+    two: ^Node = NodeOpen({channel = channel, name = "two", role = .GUEST, password = "pw", freenet = true, freenet_gateways = list[:], freenet_poll_ms = 100, link = only})
+    testing.expect(t, host != nil && one != nil && two != nil)
+    defer NodeClose(host)
+    defer NodeClose(one)
+    defer NodeClose(two)
+    nodes: [3]^Node = {host, one, two}
+    connected: bool
+    for deadline := wait_for.DeadlineStart(90); !wait_for.DeadlineExpired(&deadline); {
+        light.FakeGatewayPump(gateway)
+        for node in nodes {
+            NodeUpdate(node)
+        }
+        if one.connected && two.connected && host.joined == 2 {
+            connected = true
+            break
+        }
+        time.sleep(time.Millisecond)
+    }
+    testing.expect(t, connected, "both guests meet the host through the mailbox")
+    testing.expect(t, MessengerSendText(one.m, ALL, "text from one", p2p.LinkNow()))
+    testing.expect(t, MessengerSendText(two.m, ALL, "text from two", p2p.LinkNow()))
+    testing.expect(t, MessengerSendText(host.m, ALL, "text from host", p2p.LinkNow()))
+    heard: bool
+    for deadline := wait_for.DeadlineStart(60); !wait_for.DeadlineExpired(&deadline) && !heard; {
+        light.FakeGatewayPump(gateway)
+        for node in nodes {
+            NodeUpdate(node)
+        }
+        heard = Heard(host, "text from one") && Heard(host, "text from two") && Heard(one, "text from host") && Heard(two, "text from host")
+        time.sleep(time.Millisecond)
+    }
+    testing.expect(t, heard, "the star delivers in every direction")
+}
