@@ -1,6 +1,6 @@
 package chunk_contract
 
-// A Freenet contract written in Odin (WASM, `freestanding_wasm32`): the state is ONE blob of bytes and an update replaces it. It exists to
+// A Freenet contract written in Odin (WASM, `freestanding_wasm32`): the state is ONE blob of bytes, an update with a newer version replaces it. It exists to
 // measure how fast the network moves a big state in one streamed update (the room contract takes 500 byte notes, one UPDATE each, about 7
 // a second); it is no finished storage. Build: `odin run freenet/tool/chunk -- build` (see freenet/AGENTS.md).
 //
@@ -206,7 +206,19 @@ validate_state :: proc "c" (parameters: i64, state: i64, related: i64) -> i64 {
     return finish(KIND_VALIDATE_STATE, out[:8])
 }
 
-// The update replaces the state with the last full state or delta it carries (`Vec<UpdateData>`: State 0, Delta 1, StateAndDelta 2).
+// The first 8 bytes of a state are its version (little endian, a wall clock in milliseconds by convention); a state shorter than that has
+// version 0. The newest version wins and a tie keeps the state that is there, so an old or repeated update (a peer creating the contract
+// with an empty state, a late retransmission) can never replace newer data.
+versionOf :: proc "contextless" (state: []u8) -> u64 {
+    if len(state) < 8 {
+        return 0
+    }
+    at: int
+    value, _ := getU64(state, &at)
+    return value
+}
+
+// The update takes the newest of the states and deltas it carries (`Vec<UpdateData>`: State 0, Delta 1, StateAndDelta 2) when it is newer than the current one.
 @(export, link_name = "update_state")
 update_state :: proc "c" (parameters: i64, state: i64, updates: i64) -> i64 {
     scratch_used = 0
@@ -237,7 +249,9 @@ update_state :: proc "c" (parameters: i64, state: i64, updates: i64) -> i64 {
         if !length_ok || at + int(length) > len(data) {
             return 0
         }
-        chosen = data[at:at + int(length)]
+        if candidate := data[at:at + int(length)]; versionOf(candidate) > versionOf(chosen) {
+            chosen = candidate
+        }
         at += int(length)
     }
     // Ok(UpdateModification { new_state: Some(bytes), related: [] })

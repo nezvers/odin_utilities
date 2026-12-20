@@ -7,6 +7,7 @@ package main
 //   odin run freenet/tool/chunk                         builds the contract, then measures 4, 16, 32 and 100 kB, three times each
 //   odin run freenet/tool/chunk -- --sizes 8,64 --times 5 --poll 200
 //   odin run freenet/tool/chunk -- --hash               only checks how the code hash of a contract file is made
+//   odin run freenet/tool/chunk -- --write freenet/chunk_contract.contract    builds the contract and writes the contract file that `freenet` embeds
 
 import "core:crypto"
 import "core:fmt"
@@ -27,10 +28,14 @@ main :: proc() {
     times: int = 3
     poll_ms: i64 = 200
     only_hash: bool
+    write_to: string
     for i := 1; i < len(os.args); i += 1 {
         switch os.args[i] {
         case "--hash":
             only_hash = true
+        case "--write":
+            i += 1
+            write_to = os.args[i]
         case "--times":
             i += 1
             times, _ = strconv.parse_int(os.args[i])
@@ -61,6 +66,14 @@ main :: proc() {
         return
     }
     defer delete(contract)
+    if write_to != "" {
+        if os.write_entire_file(write_to, contract) != nil {
+            fmt.eprintln("cannot write", write_to)
+        } else {
+            fmt.printfln("wrote %s: %d bytes", write_to, len(contract))
+        }
+        return
+    }
     fmt.printfln("contract built: %d bytes of wasm", len(contract) - fn.CONTRACT_FILE_HEADER)
 
     name: string = fmt.tprintf("chunk-%d-%d", fn.RoomWallMs(), os.get_pid())
@@ -95,6 +108,10 @@ main :: proc() {
     for size in sizes {
         for round in 0 ..< times {
             crypto.rand_bytes(state[:size])
+            version := u64(fn.RoomWallMs()) + u64(round)         // the contract keeps the newest version, the first 8 bytes
+            for i in 0 ..< 8 {
+                state[i] = u8(version >> (8 * u64(i)))
+            }
             wanted: []u8 = state[:size]
             _, before := light.LightBlob(reader)
             begin: i64 = clock(started)
