@@ -3,6 +3,7 @@
 //
 //   odin run peer_to_peer/tool/meet -- ROOM host [--seconds N]     one side leaves its invite in the room
 //   odin run peer_to_peer/tool/meet -- ROOM guest [--seconds N]    the other side finds it
+//   --mailbox-only on both sides: no address but the Freenet mailbox goes in the invites (the slow last-resort path, for a live test)
 //
 // The room name is the secret of the room (the invite note is only readable by those who know it): use a long random one. Updates through the
 // network take seconds (a poll every 3 s), so finding each other takes a few of them. Exit 0 when a message of the other side arrived.
@@ -25,15 +26,17 @@ main :: proc() {
     room: string = os.args[1]
     is_host: bool = os.args[2] == "host"
     seconds: int = 120
-    for i := 3; i + 1 < len(os.args); i += 1 {
-        if os.args[i] == "--seconds" {
+    mailbox_only: bool
+    for i := 3; i < len(os.args); i += 1 {
+        if os.args[i] == "--seconds" && i + 1 < len(os.args) {
             seconds, _ = strconv.parse_int(os.args[i + 1])
         }
+        mailbox_only ||= os.args[i] == "--mailbox-only"
     }
     name: string = "host" if is_host else "guest"
 
     link: ^p2p.Link = new(p2p.Link)
-    if !p2p.LinkInit(link, {}) {
+    if !p2p.LinkInit(link, {mailbox_only = mailbox_only}) {
         fmt.eprintln("cannot open the UDP socket")
         os.exit(1)
     }
@@ -50,6 +53,8 @@ main :: proc() {
         os.exit(1)
     }
     provider: p2p.Rendezvous = p2p.RendezvousFreenet(node)
+    mailbox: ^p2p.Mailbox = new(p2p.Mailbox)
+    p2p.MailboxBegin(mailbox, provider, room, link)
     state: p2p.RendezvousState
     p2p.RendezvousBegin(&state, room)
     if is_host {
@@ -68,6 +73,8 @@ main :: proc() {
         light.LightUpdate(node, now)
         p2p.LinkUpdate(link, now)
         p2p.LinkRendezvousUpdate(link, provider, &state, name, now)
+        p2p.MailboxUpdate(mailbox, link, now)
+        light.LightSetPollMs(node, 600 if p2p.MailboxActive(mailbox, now) else 0)
         visible: int
         for {
             _, found := light.LightFetch(node, visible, buffer[:])
