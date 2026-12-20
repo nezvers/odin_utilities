@@ -4,8 +4,10 @@ package freenet
 // `local_node`, the light node that talks to a gateway itself). One note per key, merged by the rule of the contract, so every client that
 // reads the same states ends with the same notes. Pure data and rules: no sockets, so it also builds for the web.
 //
-// Stamps are the writer's wall clock in milliseconds, so notes older than ROOM_NOTE_AGE_MS are not handed out (a host that left): the
-// clocks of the members must agree to within that.
+// Stamps are the writer's wall clock in milliseconds and only order the notes of one key. How old a note is follows OUR clock: the time we first saw
+// that stamp (`seen`), so computers whose clocks differ by minutes (a Steam Deck 92 s behind a PC, found 2026-12-20) still see each other. A note whose
+// stamp is more than ROOM_NOTE_SKEW_MS behind our clock is a relic (a host that left long ago) and is not taken at all. A writer that is still
+// there posts again before ROOM_NOTE_AGE_MS passes, which brings a new stamp.
 
 import "core:time"
 
@@ -14,11 +16,13 @@ import blake3 "../openid_connect/blake3_hash"
 ROOM_NOTES :: 32
 ROOM_NOTE_MAX :: 512
 ROOM_NOTE_AGE_MS :: 30_000
+ROOM_NOTE_SKEW_MS :: 300_000
 
 RoomNote :: struct {
     used: bool,
     key: u32,
     stamp: u64,
+    seen: u64,                      // our wall clock when this stamp first arrived
     length: int,
     data: [ROOM_NOTE_MAX]u8,
 }
@@ -70,6 +74,10 @@ RoomNotesMerge :: proc(notes: ^RoomNotes, state: []u8) {
 
 // The rule of the contract: per key the higher stamp wins, equal stamps the larger bytes. Full cache: the oldest note makes room.
 RoomNotesPut :: proc(notes: ^RoomNotes, key: u32, stamp: u64, data: []u8) {
+    now: u64 = RoomWallMs()
+    if now > stamp + ROOM_NOTE_SKEW_MS {
+        return
+    }
     free_slot: int = -1
     oldest: int = 0
     for i in 0 ..< ROOM_NOTES {
@@ -83,6 +91,9 @@ RoomNotesPut :: proc(notes: ^RoomNotes, key: u32, stamp: u64, data: []u8) {
         if note.key == key {
             if stamp < note.stamp {
                 return
+            }
+            if stamp == note.stamp {
+                now = note.seen
             }
             free_slot = i
             break
@@ -98,6 +109,7 @@ RoomNotesPut :: proc(notes: ^RoomNotes, key: u32, stamp: u64, data: []u8) {
     note.used = true
     note.key = key
     note.stamp = stamp
+    note.seen = now
     note.length = len(data)
     copy(note.data[:], data)
 }
@@ -125,7 +137,7 @@ RoomNotesFetch :: proc(notes: ^RoomNotes, index: int, out: []u8) -> (length: int
     seen: int
     for i in 0 ..< ROOM_NOTES {
         note: ^RoomNote = &notes.notes[i]
-        if !note.used || now > note.stamp + ROOM_NOTE_AGE_MS || len(out) < note.length {
+        if !note.used || now > note.seen + ROOM_NOTE_AGE_MS || len(out) < note.length {
             continue
         }
         if seen == index {
