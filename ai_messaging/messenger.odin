@@ -3564,8 +3564,8 @@ MessengerFreenetMailboxThreeTest :: proc(t: ^testing.T) {
     testing.expect(t, heard, "the star delivers in every direction")
 }
 
-// A host and four guests chatting at once, no direct path: the most the 32 notes of the mailbox room hold (MailboxSlots). With five guests the
-// room overflows and the members drop out (measured 2026-12-20, freenet/TODO.md).
+// A host and four guests chatting at once, no direct path. Five guests also work now that a member counts the writers it sees in the room
+// (measured alone: all connect and every text arrives), but take minutes when the whole suite runs side by side, so the test keeps four.
 @(test)
 MessengerFreenetMailboxCrowdTest :: proc(t: ^testing.T) {
     GUESTS :: 4

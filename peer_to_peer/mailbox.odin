@@ -82,6 +82,7 @@ Mailbox :: struct {
     active_ms: i64,
     sent_datagrams: int,
     received_datagrams: int,
+    writers: int,                   // members whose notes the last poll saw in the room, ourselves not counted (a guest sees only its own direction, the room shows the crowd)
     out: [MAILBOX_PEERS]MailboxOut,
     sources: [MAILBOX_PEERS]MailboxSource,
     scan: [MAILBOX_SCAN]MailboxChunk,
@@ -216,7 +217,8 @@ mailboxFlush :: proc(mailbox: ^Mailbox, out: ^MailboxOut) {
     for &other in mailbox.out {
         used += int(other.used && mailbox.now_ms - other.sent_ms < MAILBOX_IDLE_MS)
     }
-    slots: int = MailboxSlots(used)
+    // the room shows how many others write: a guest talks to one member but shares the 32 notes with all of them
+    slots: int = MailboxSlots(max(used, mailbox.writers))
     room: string = string(mailbox.room[:mailbox.room_length])
     // what does not fit the ring goes: the newest datagrams are the ones that still matter
     for out.length > slots * MAILBOX_CHUNK {
@@ -251,15 +253,30 @@ mailboxPoll :: proc(mailbox: ^Mailbox, link: ^Link) {
         chunk.used = false
     }
     note: [MAILBOX_NOTE_MAX]byte
+    seen: [MAILBOX_PEERS]u32
+    seen_count: int
     for index in 0 ..< 64 {
         length, ok := mailbox.rendezvous.fetch(mailbox.rendezvous.user, room, index, note[:])
         if !ok {
             break
         }
-        if length < MAILBOX_HEADER || note[0] != MAILBOX_MAGIC || GetU32BE(note[5:]) != mailbox.me {
+        if length < MAILBOX_HEADER || note[0] != MAILBOX_MAGIC {
             continue
         }
         source: u32 = GetU32BE(note[1:])
+        if source != mailbox.me {
+            known: bool
+            for i in 0 ..< seen_count {
+                known ||= seen[i] == source
+            }
+            if !known && seen_count < len(seen) {
+                seen[seen_count] = source
+                seen_count += 1
+            }
+        }
+        if GetU32BE(note[5:]) != mailbox.me {
+            continue
+        }
         batch: u32 = GetU32BE(note[9:])
         position: u8 = note[13]
         count: u8 = note[14]
@@ -278,6 +295,7 @@ mailboxPoll :: proc(mailbox: ^Mailbox, link: ^Link) {
             }
         }
     }
+    mailbox.writers = seen_count
     for &state in mailbox.sources {
         if state.used {
             mailboxDeliver(mailbox, link, &state)
