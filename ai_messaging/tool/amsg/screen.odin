@@ -1871,7 +1871,7 @@ ScreenSettings :: proc(screen: tui.Rect) {
         }
         if s.freenet {
             // said before it matters: a file offered over that path is refused, the person should know why in advance
-            widgets.TextDraw(&scr.terminal, inner.x, y, "Freenet: with no direct path text still goes (slowly), files do not.", ui.theme.muted, inner.width)
+            widgets.TextDraw(&scr.terminal, inner.x, y, "Freenet: text slow, files ~100 kB/s, folders no.", ui.theme.muted, inner.width)
             y += 1
         }
         for id in ([?]rawptr{&s.name, &s.group, &s.password, &s.role, &s.lan, &s.stun, &s.relay, &s.freenet, &s.accept, &s.rejoin, &s.verbose}) {
@@ -2753,7 +2753,7 @@ ScreenSettingsFreenetHintTest :: proc(t: ^testing.T) {
         widgets.UiEnd(&scr.ui)
     }
     for y in 0 ..< 24 {
-        hint ||= strings.contains(tui.TuiRowText(&scr.terminal, y, buffer[:]), "files do not")
+        hint ||= strings.contains(tui.TuiRowText(&scr.terminal, y, buffer[:]), "folders no.")
     }
     testing.expect(t, hint, "the hint is on the page when Freenet is on")
 }

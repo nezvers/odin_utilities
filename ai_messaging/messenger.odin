@@ -28,6 +28,7 @@ import "base:runtime"
 import "core:crypto"
 import "core:crypto/argon2id"
 import "core:crypto/sha2"
+import fnet "../freenet"
 import light "../freenet/light"
 import "core:fmt"
 import "core:net"
@@ -50,6 +51,8 @@ FILE_WINDOW_FORWARDED :: 48 * FILE_CHUNK // from guest to guest: the host holds 
 CREDIT_EVERY :: 8 * FILE_CHUNK
 #assert((FILE_WINDOW + FILE_WINDOW_FORWARDED) / FILE_CHUNK < p2p.WINDOW)
 #assert(FILE_WINDOW_FORWARDED / MAX_OUT >= CREDIT_EVERY)    // each share reaches the receiver's next credit, else nothing moves
+SLOW_SECRET :: 32                          // hex characters (128 bits) of the secret of a file that goes through Freenet
+SLOW_VERDICT_MS :: 120000                // the verdict of the receiver comes by the mailbox
 OFFER_TIMEOUT_MS :: 30000
 STALL_TIMEOUT_MS :: 30000
 SEARCH_MS :: 1500                        // how long a newcomer asks around before it becomes the host (plus up to 700 ms of jitter)
@@ -196,6 +199,9 @@ OutTransfer :: struct {
     bundle: ^Bundle,                     // a folder: the stream comes from here instead of the file
     pending: [FILE_CHUNK]byte,           // the next chunk, read already, waiting for room in the window
     pending_length: int,
+    slow: ^light.Transfer,               // the file goes through Freenet contracts (the path to `to` is the mailbox): heap, about 1 MB, made when the offer is accepted
+    secret: [SLOW_SECRET]byte,           // names and seals those contracts; it travels in the offer, which the mailbox carries sealed
+    secret_length: int,
 }
 
 InState :: enum {
@@ -222,6 +228,9 @@ InTransfer :: struct {
     folder: bool,
     files: u32,
     reader: BundleReader,
+    slow: ^light.Transfer,               // see OutTransfer: the file arrives through Freenet contracts
+    secret: [SLOW_SECRET]byte,
+    secret_length: int,
 }
 
 Forward :: struct {
@@ -1512,9 +1521,12 @@ OutOffer :: proc(m: ^Messenger, out: ^OutTransfer, name: string, folder: bool, f
     FrameBegin(&writer, m.scratch[:], .FILE_OFFER, m.self_id, out.to)
     serial.WriteU16(&writer, out.id)
     serial.WriteU64(&writer, out.size)
-    serial.WriteU8(&writer, 1 if folder else 0)
+    serial.WriteU8(&writer, 2 if out.secret_length > 0 else 1 if folder else 0)
     serial.WriteU32(&writer, files)
     serial.WriteString(&writer, FileNameSafe(safe[:], name))
+    if out.secret_length > 0 {
+        serial.WriteString(&writer, string(out.secret[:out.secret_length]))
+    }
     return FrameSend(m, out.to, serial.WriterBytes(&writer), now_ms, true)
 }
 
@@ -1532,14 +1544,31 @@ TransferId :: proc(m: ^Messenger) -> u16 {
     return m.next_transfer
 }
 
-// The path to `to` is the Freenet mailbox: seconds of delay and a few kB per second, a file would never arrive. Says so as an error event.
+// The path to `to` is the Freenet mailbox: seconds of delay and a few kB per second. Text is fine; a file goes through Freenet contracts
+// instead (`light.Transfer`, about 100 kB/s), a folder does not go. Says so as an error event when it cannot.
 @(private)
-SlowPath :: proc(m: ^Messenger, to: u8) -> bool {
+SlowPath :: proc(m: ^Messenger, to: u8, file: bool) -> bool {
     if MessengerPath(m, to) != .MAILBOX {
         return false
     }
-    EventPush(m, .ERROR, to, "this path is too slow for files (only text goes through the Freenet mailbox)")
+    if file && m.config.freenet {
+        return false
+    }
+    EventPush(m, .ERROR, to, "this path is too slow for a file without the Freenet option" if file else "this path is too slow for folders (only a file or text goes through the Freenet mailbox)")
     return true
+}
+
+// The secret of a file that goes through Freenet: random, 32 hex characters.
+@(private)
+SlowSecretMake :: proc(out: ^OutTransfer) {
+    random: [SLOW_SECRET / 2]byte
+    crypto.rand_bytes(random[:])
+    HEX := "0123456789abcdef"
+    for value, i in random {
+        out.secret[i * 2] = HEX[value >> 4]
+        out.secret[i * 2 + 1] = HEX[value & 15]
+    }
+    out.secret_length = SLOW_SECRET
 }
 
 // Offers a file to one member. Returns the transfer id (events carry it); false when it cannot start (no such file, no free slot).
@@ -1547,7 +1576,7 @@ MessengerSendFile :: proc(m: ^Messenger, to: u8, path: string, now_ms: i64) -> (
     if !TransferTargetOk(m, to) {
         return
     }
-    if SlowPath(m, to) {
+    if SlowPath(m, to, true) {
         return
     }
     slot: ^OutTransfer = OutSlot(m)
@@ -1565,6 +1594,9 @@ MessengerSendFile :: proc(m: ^Messenger, to: u8, path: string, now_ms: i64) -> (
     }
     slot^ = {state = .OFFERED, id = TransferId(m), to = to, file = file, size = u64(size), active_ms = now_ms, progress_ms = now_ms}
     sha2.init_256(&slot.hash)
+    if MessengerPath(m, to) == .MAILBOX {
+        SlowSecretMake(slot)
+    }
     if !OutOffer(m, slot, path, false, 0, now_ms) {
         os.close(file)
         slot^ = {}
@@ -1579,7 +1611,7 @@ MessengerSendFolder :: proc(m: ^Messenger, to: u8, path: string, excludes: []str
     if !TransferTargetOk(m, to) {
         return
     }
-    if SlowPath(m, to) {
+    if SlowPath(m, to, false) {
         return
     }
     slot: ^OutTransfer = OutSlot(m)
@@ -1627,6 +1659,7 @@ OutFinish :: proc(m: ^Messenger, out: ^OutTransfer, ok: bool, reason: string) {
     if out.file != nil {
         os.close(out.file)
     }
+    SlowFree(out.slow)
     folder: bool = out.bundle != nil
     files: u32
     if folder {
@@ -1646,6 +1679,83 @@ OutFinish :: proc(m: ^Messenger, out: ^OutTransfer, ok: bool, reason: string) {
 }
 
 @(private)
+SlowFree :: proc(slow: ^light.Transfer) {
+    if slow != nil {
+        light.TransferClose(slow)
+        free(slow)
+    }
+}
+
+@(private)
+SlowOptions :: proc(m: ^Messenger) -> light.TransferOptions {
+    return {gateways = m.config.freenet_gateways}
+}
+
+@(private)
+SlowSource :: proc(user: rawptr, offset: u64, out: []byte) -> int {
+    transfer: ^OutTransfer = cast(^OutTransfer)user
+    count, error := os.read_at(transfer.file, out, i64(offset))
+    return count if error == nil || error == .EOF else -1
+}
+
+@(private)
+SlowSink :: proc(user: rawptr, offset: u64, data: []byte) -> bool {
+    transfer: ^InTransfer = cast(^InTransfer)user
+    count, error := os.write_at(transfer.file, data, i64(offset))
+    return error == nil && count == len(data)
+}
+
+// The offer was accepted: the file goes into the contracts the secret names (the receiver opens the same ones).
+@(private)
+SlowSendStart :: proc(m: ^Messenger, out: ^OutTransfer, now_ms: i64) {
+    out.slow = new(light.Transfer)
+    contract: []byte = fnet.CHUNK_CONTRACT
+    if !light.TransferSend(out.slow, string(out.secret[:out.secret_length]), "file", out.size, contract, SlowSource, out, SlowOptions(m)) {
+        OutFinish(m, out, false, "cannot open the Freenet connection for the file")
+    }
+}
+
+@(private)
+SlowOutPump :: proc(m: ^Messenger, out: ^OutTransfer, now_ms: i64) {
+    light.TransferUpdate(out.slow, now_ms)
+    done, _, _ := light.TransferProgress(out.slow)
+    out.sent = done
+    out.active_ms = now_ms
+    Progress(m, out.to, out.id, false, done, out.size, &out.progress_ms, now_ms)
+    #partial switch out.slow.state {
+    case .FAILED:
+        OutFinish(m, out, false, out.slow.error)
+    case .DONE:
+        out.state = .FINISHING          // the receiver's verdict ends it; no END frame is needed, the contracts carried everything
+        out.end_sent = true
+    }
+}
+
+@(private)
+SlowInPump :: proc(m: ^Messenger, in_: ^InTransfer, now_ms: i64) {
+    light.TransferUpdate(in_.slow, now_ms)
+    done, _, _ := light.TransferProgress(in_.slow)
+    in_.received = done
+    in_.active_ms = now_ms
+    Progress(m, in_.from, in_.id, true, done, in_.size, &in_.progress_ms, now_ms)
+    #partial switch in_.slow.state {
+    case .FAILED:
+        InFail(m, in_, in_.slow.error, now_ms)
+    case .DONE:
+        os.close(in_.file)
+        in_.file = nil
+        final: string = FileUniquePath(m.config.receive_dir, string(in_.name[:in_.name_length]))
+        if os.rename(string(in_.part_path[:in_.part_length]), final) != nil {
+            InFail(m, in_, "cannot save it", now_ms)
+            return
+        }
+        in_.part_length = 0
+        InVerdict(m, in_, true, "received and verified", now_ms)       // every chunk was sealed and checked
+        InFinish(m, in_, true, final)
+    }
+}
+
+@(private)
 OutReceive :: proc(m: ^Messenger, frame: ^Frame, now_ms: i64) {
     id: u16 = serial.ReadU16(&frame.body)
     out: ^OutTransfer = OutFind(m, frame.from, id)
@@ -1657,7 +1767,9 @@ OutReceive :: proc(m: ^Messenger, frame: ^Frame, now_ms: i64) {
     case .FILE_ACCEPT:
         if out.state == .OFFERED {
             out.state = .SENDING
-            if serial.ReaderRemaining(&frame.body) > 0 {
+            if out.secret_length > 0 {
+                SlowSendStart(m, out, now_ms)
+            } else if serial.ReaderRemaining(&frame.body) > 0 {
                 OutResume(m, out, serial.ReadU64(&frame.body), serial.ReadBytes(&frame.body, HASH_SIZE), now_ms)
             }
         }
@@ -1759,7 +1871,11 @@ OfferReceive :: proc(m: ^Messenger, frame: ^Frame, now_ms: i64) {
     kind: u8 = serial.ReadU8(&frame.body)
     files: u32 = serial.ReadU32(&frame.body)
     wanted: string = serial.ReadString(&frame.body)
-    if !serial.ReaderOk(&frame.body) || kind > 1 {
+    secret: string
+    if kind == 2 {
+        secret = serial.ReadString(&frame.body)
+    }
+    if !serial.ReaderOk(&frame.body) || kind > 2 || kind == 2 && len(secret) != SLOW_SECRET {
         return
     }
     slot: ^InTransfer
@@ -1784,8 +1900,12 @@ OfferReceive :: proc(m: ^Messenger, frame: ^Frame, now_ms: i64) {
     case slot == nil:
         OfferReject(m, frame.from, id, "too many transfers at once", now_ms)
         return
+    case kind == 2 && !m.config.freenet:
+        OfferReject(m, frame.from, id, "this member has no Freenet connection for a file on a slow path", now_ms)
+        return
     }
     slot^ = {state = .PENDING, from = frame.from, id = id, size = size, active_ms = now_ms, progress_ms = now_ms, folder = kind == 1, files = files}
+    slot.secret_length = copy(slot.secret[:], secret)
     name: [FILE_NAME_MAX]byte
     safe: string = FileNameSafe(name[:], wanted)
     slot.name_length = len(safe)
@@ -1882,7 +2002,7 @@ InAccept :: proc(m: ^Messenger, in_: ^InTransfer, now_ms: i64) {
         // the leftover of an interrupted transfer of this name: continue it (the sender checks the start against its own file)
         resume: string = fmt.tprintf("%s/%s.part", m.config.receive_dir, string(in_.name[:in_.name_length]))
         resumed: bool
-        if os.is_file(resume) && !PartInUse(m, in_, resume) {
+        if in_.secret_length == 0 && os.is_file(resume) && !PartInUse(m, in_, resume) {
             if file, error := os.open(resume, {.Read, .Write}); error == nil {
                 size, size_error := os.file_size(file)
                 sha2.init_256(&in_.hash)
@@ -1928,6 +2048,13 @@ InAccept :: proc(m: ^Messenger, in_: ^InTransfer, now_ms: i64) {
         EventPush(m, .ERROR, in_.from, fmt.tprintf("continuing an interrupted transfer of %s from %d bytes", string(in_.name[:in_.name_length]), in_.received))
     }
     FrameSend(m, in_.from, serial.WriterBytes(&writer), now_ms, true)
+    if in_.secret_length > 0 {
+        in_.slow = new(light.Transfer)
+        contract: []byte = fnet.CHUNK_CONTRACT
+        if !light.TransferReceive(in_.slow, string(in_.secret[:in_.secret_length]), contract, SlowSink, in_, SlowOptions(m)) {
+            InFail(m, in_, "cannot open the Freenet connection for the file", now_ms)
+        }
+    }
 }
 
 @(private)
@@ -1942,6 +2069,8 @@ InFinish :: proc(m: ^Messenger, in_: ^InTransfer, ok: bool, text: string, keep_p
     if in_.folder {
         BundleReaderClose(&in_.reader)
     }
+    SlowFree(in_.slow)
+    in_.slow = nil
     // an interrupted file or folder (the link was lost, the program closed) keeps what arrived: sending the same one again continues there
     if !ok && in_.part_length > 0 && !keep_part {
         part: string = string(in_.part_path[:in_.part_length])
@@ -2079,6 +2208,10 @@ TransfersPump :: proc(m: ^Messenger, now_ms: i64) {
                 OutFinish(m, &out, false, "nobody answered the offer")
             }
         case .SENDING:
+            if out.slow != nil {
+                SlowOutPump(m, &out, now_ms)
+                continue
+            }
             OutPump(m, &out, now_ms)
             if out.state == .SENDING && now_ms - out.active_ms > STALL_TIMEOUT_MS && out.sent - out.credited >= CREDIT_EVERY {     // a credit is overdue
                 OutFinish(m, &out, false, "the receiver stopped answering")
@@ -2087,7 +2220,7 @@ TransfersPump :: proc(m: ^Messenger, now_ms: i64) {
             if !out.end_sent {
                 OutEnd(m, &out, now_ms)
             }
-            if now_ms - out.active_ms > STALL_TIMEOUT_MS {
+            if now_ms - out.active_ms > (SLOW_VERDICT_MS if out.slow != nil else STALL_TIMEOUT_MS) {
                 OutFinish(m, &out, false, "no verdict from the receiver")
             }
         }
@@ -2096,6 +2229,8 @@ TransfersPump :: proc(m: ^Messenger, now_ms: i64) {
         if in_.state == .PENDING && now_ms - in_.active_ms > OFFER_TIMEOUT_MS * 2 {
             OfferReject(m, in_.from, in_.id, "nobody answered the offer in time", now_ms)
             in_ = {}
+        } else if in_.state == .RECEIVING && in_.slow != nil {
+            SlowInPump(m, &in_, now_ms)
         } else if in_.state == .RECEIVING && now_ms - in_.active_ms > STALL_TIMEOUT_MS {
             InFail(m, &in_, "the sender stopped sending", now_ms)
         }
@@ -3508,8 +3643,8 @@ MessengerFreenetMailboxTest :: proc(t: ^testing.T) {
         time.sleep(time.Millisecond)
     }
     testing.expect(t, heard)
-    _, started := MessengerSendFile(guest.m, HOST_ID, "AGENTS.md", p2p.LinkNow())
-    testing.expect(t, !started, "a file is refused on the slow path")
+    _, started := MessengerSendFolder(guest.m, HOST_ID, "tool", nil, p2p.LinkNow())
+    testing.expect(t, !started, "a folder is refused on the slow path")
 }
 
 // A host and two guests with no direct path: all three directions of the star share the one mailbox room (32 notes), and the texts of both
@@ -3562,6 +3697,51 @@ MessengerFreenetMailboxThreeTest :: proc(t: ^testing.T) {
         time.sleep(time.Millisecond)
     }
     testing.expect(t, heard, "the star delivers in every direction")
+}
+
+// A file through the Freenet contracts when the only path is the mailbox, on the PUBLIC network (set P2P_LIVE=1: the normal run does not
+// touch it; the fake gateway has no blob contracts). The bytes arrive equal, the sender hears the verdict.
+@(test)
+MessengerFreenetFileLiveTest :: proc(t: ^testing.T) {
+    if os.get_env("P2P_LIVE", context.temp_allocator) == "" {
+        fmt.println("SKIPPED: a file over the public Freenet network, set P2P_LIVE=1")
+        return
+    }
+    random: [4]byte
+    crypto.rand_bytes(random[:])
+    channel: string = fmt.aprintf("freenet-file-%x", random)
+    defer delete(channel)
+    folder: string = TempFolder("freenet_file")
+    defer delete(folder)
+    only: p2p.LinkConfig = {mailbox_only = true}
+    host: ^Node = NodeOpen({channel = channel, name = "host", role = .HOST, password = "pw", freenet = true, link = only, receive_dir = fmt.tprintf("%s/host_in", folder), auto_accept = true})
+    guest: ^Node = NodeOpen({channel = channel, name = "guest", role = .GUEST, password = "pw", freenet = true, link = only, receive_dir = fmt.tprintf("%s/guest_in", folder), auto_accept = true})
+    testing.expect(t, host != nil && guest != nil)
+    if host == nil || guest == nil {
+        return
+    }
+    defer NodeClose(host)
+    defer NodeClose(guest)
+    nodes: [2]^Node = {host, guest}
+    testing.expect(t, PumpUntil(nodes[:], proc(nodes: []^Node) -> bool {
+        return nodes[1].connected && nodes[0].joined == 1
+    }, 120000), "they meet through the mailbox")
+    data: []byte = make([]byte, 300 * 1024)
+    defer delete(data)
+    crypto.rand_bytes(data)
+    source: string = fmt.tprintf("%s/source.bin", folder)
+    testing.expect(t, os.write_entire_file(source, data) == nil)
+    _, started := MessengerSendFile(guest.m, HOST_ID, source, p2p.LinkNow())
+    testing.expect(t, started, "the offer goes out on the mailbox path")
+    testing.expect(t, PumpUntil(nodes[:], proc(nodes: []^Node) -> bool {
+        return len(nodes[0].done) > 0 && len(nodes[1].done) > 0
+    }, 180000), "the transfer ends on both sides")
+    if len(host.done) > 0 && len(guest.done) > 0 {
+        testing.expect(t, host.done[0].ok && guest.done[0].ok, "both ends say ok")
+        saved, read_error := os.read_entire_file(string(host.done[0].text[:host.done[0].text_length]), context.allocator)
+        defer delete(saved)
+        testing.expect(t, read_error == nil && string(saved) == string(data), "the bytes are equal")
+    }
 }
 
 // A host and four guests chatting at once, no direct path. Five guests also work now that a member counts the writers it sees in the room
